@@ -85,7 +85,19 @@ fn summarize_entries(
                 .map_err(|u| format!("`{}` is UNKNOWN: {:?} at pc {}", e.symbol, u.reason, u.pc))?;
             let mut paths = Vec::with_capacity(lifts.len());
             for l in &lifts {
-                paths.push(Resolve::new(g, role, e, l).leaf()?);
+                let mut leaf = Resolve::new(g, role, e, l).leaf()?;
+                prune_noop_inf_guards(
+                    g,
+                    role,
+                    e,
+                    &set.artifact,
+                    manifest.function_index,
+                    profile,
+                    args,
+                    l,
+                    &mut leaf,
+                );
+                paths.push(leaf);
             }
             let part = match &e.kind {
                 EntryKind::Setup(_) => Part::Setup,
@@ -128,6 +140,94 @@ fn summarize_entries(
         origins,
         gap: None,
     })
+}
+
+/// Removes a `(Eq(Field(v), Identity), false)` guard when `v` is an untouched 65-byte
+/// secp256k1 point state field whose `INF` flag branch changes only `v`'s own 65 state bytes
+/// (verified concretely on the VM), and `(Eq(Inbox(v), Identity), false)` when `encodes_identity`
+/// is false (`mbg_decode` never yields the identity).
+#[allow(clippy::too_many_arguments)]
+fn prune_noop_inf_guards(
+    g: &Generated,
+    role: &Role,
+    entry: &milkybar_proto::Entry,
+    artifact: &milkybar_vm::VerifiedArtifact,
+    func: usize,
+    profile: &Profile,
+    honest_args: &[Vec<u8>],
+    lift: &Lift,
+    leaf: &mut Leaf,
+) {
+    if Elem::identity(g.backend.profile.group).encode().is_some()
+        || leaf.guards.is_empty()
+        || matches!(entry.kind, EntryKind::Verify)
+    {
+        return;
+    }
+    let Outcome::Success {
+        output: honest_out, ..
+    } = &lift.outcome
+    else {
+        return;
+    };
+    let word = |b: &[u8]| {
+        let mut out = Vec::with_capacity(b.len());
+        for chunk in b.chunks(32) {
+            let mut w = [0u8; 32];
+            w[..chunk.len()].copy_from_slice(chunk);
+            out.push(U256::from_be_bytes(&w));
+        }
+        out
+    };
+    let mut inf = [0u8; 65];
+    inf[64] = 1;
+    fn is_id_eq(leaf: &Leaf, n: TermId) -> Option<(&str, bool)> {
+        let Term::Eq(a, b) = leaf.nodes[n as usize] else {
+            return None;
+        };
+        let other = match (&leaf.nodes[a as usize], &leaf.nodes[b as usize]) {
+            (o, Term::Identity) | (Term::Identity, o) => o,
+            _ => return None,
+        };
+        match other {
+            Term::Field(v) => Some((v.as_str(), false)),
+            Term::Inbox(v) => Some((v.as_str(), true)),
+            _ => None,
+        }
+    }
+    let mut keep = Vec::with_capacity(leaf.guards.len());
+    for &(n, dir) in &leaf.guards {
+        let drop = !dir
+            && match is_id_eq(leaf, n) {
+                Some((_, true)) => true,
+                Some((v, false))
+                    if entry.takes_state
+                        && leaf.writes.iter().all(|(w, _)| w != v)
+                        && role.state.iter().any(|s| {
+                            s.name == v && s.ty == Ty::Point && g.backend.state_len(s.ty) == 65
+                        }) =>
+                {
+                    let field = role.state.iter().find(|s| s.name == v).unwrap();
+                    let off = field.offset;
+                    let mut mod_args = honest_args.to_vec();
+                    mod_args[0][off..off + 65].copy_from_slice(&inf);
+                    let words: Vec<U256> = mod_args.iter().flat_map(|a| word(a)).collect();
+                    matches!(
+                        artifact.execute(func, &words, profile),
+                        Ok(Outcome::Success { output, .. })
+                            if output.len() == honest_out.len()
+                                && output[..off] == honest_out[..off]
+                                && output[off..off + 65] == inf
+                                && output[off + 65..] == honest_out[off + 65..]
+                    )
+                }
+                _ => false,
+            };
+        if !drop {
+            keep.push((n, dir));
+        }
+    }
+    leaf.guards = keep;
 }
 
 /// The pinned rows of `group`, as the manifest names them (`tests/lift_corpus.rs`).
