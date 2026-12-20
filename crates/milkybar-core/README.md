@@ -916,7 +916,7 @@ Each decision has a recommendation.
 
 ## Weak secrets and PAKEs (WS20 design, part e)
 
-Status: design for owner review. Nothing below is implemented. It covers WS20
+Status: design signed off by the owner on 2026-12-20, all 14 decisions as recommended (decision 14 moot: part b M1 has landed). Nothing below is implemented; implementation is scheduled after WS18 M12. It covers WS20
 20.d: low-entropy secrets (passwords, PINs) and an attacker that guesses
 them, so that PAKEs (SPAKE2, CPace, later OPAQUE) can be analysed. It builds
 on part a's `psk` (#212), part b's `Bytes<N>` (#213), part d's `hash_point`
@@ -1296,7 +1296,7 @@ Each decision has a recommendation.
 
 ## XOR and byte strings (WS20 design, 20.b)
 
-Status: design for owner review. Nothing below is implemented. It covers WS20
+Status: design signed off by the owner on 2026-12-20, all 14 decisions as recommended (decision 14 moot: part b M1 has landed). Nothing below is implemented; implementation is scheduled after WS18 M12. It covers WS20
 20.b: an XOR operator on byte strings, the attacker theory `xor/1` over GF(2)
 that WS15 tabled (`src/attack/README.md` §2.2, §2.4, decision 4, milestone
 M15.10), and the generated code that runs it on the VM. It builds on part b's
