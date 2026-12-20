@@ -240,13 +240,6 @@ pub(super) fn expr_refs(e: &Expr, out: &mut BTreeSet<String>) {
     }
 }
 
-pub(super) fn ident_name(e: &Expr) -> Option<String> {
-    match &e.kind {
-        ExprKind::Ident(n) => Some(n.clone()),
-        _ => None,
-    }
-}
-
 pub(super) fn verifier_trusts(
     proto: &Protocol,
     verifier: &str,
