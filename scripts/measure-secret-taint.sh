@@ -583,10 +583,10 @@ fn main() {
     let root = std::env::args()
         .nth(1)
         .expect("usage: measure-secret-taint ROOT");
-    // (lib/lang/bundles.txt bundle, [(entry, secret params)])
-    let bundles: Vec<(&str, Vec<(&str, Vec<&str>)>)> = vec![
+    // (lib/lang root file, [(entry, secret params)])
+    let roots: Vec<(&str, Vec<(&str, Vec<&str>)>)> = vec![
         (
-            "Curve25519",
+            "ed25519.mb",
             vec![
                 ("emul", vec!["k"]),
                 ("emul_base", vec!["k"]),
@@ -594,7 +594,7 @@ fn main() {
             ],
         ),
         (
-            "secp256k1",
+            "secp256k1.mb",
             vec![
                 ("pmul", vec!["k"]),
                 ("pmul_base", vec!["k"]),
@@ -602,33 +602,33 @@ fn main() {
             ],
         ),
         (
-            "Ristretto255",
+            "ristretto255.mb",
             vec![("rist_encode", vec!["p"]), ("rist_eq", vec!["a"])],
         ),
         (
-            "Ed25519",
+            "ed25519_sig.mb",
             vec![
                 ("ed25519_sign", vec!["seed"]),
                 ("ed25519_public_key", vec!["seed"]),
             ],
         ),
         (
-            "ECDSA",
+            "ecdsa_secp256k1.mb",
             vec![("ecdsa_sign", vec!["sk"]), ("ecdsa_public_key", vec!["sk"])],
         ),
         (
-            "BIP-340",
+            "bip340.mb",
             vec![
                 ("bip340_sign", vec!["sk", "aux"]),
                 ("bip340_key", vec!["sk"]),
             ],
         ),
         (
-            "ECDH",
+            "ecdh_secp256k1.mb",
             vec![("ecdh_shared", vec!["scalar"])],
         ),
         (
-            "Protocol-ristretto255",
+            "mb_ristretto255.mb",
             vec![
                 ("mbg_mul", vec!["k"]),
                 ("mbg_encode", vec!["p"]),
@@ -638,7 +638,7 @@ fn main() {
             ],
         ),
         (
-            "Protocol-secp256k1",
+            "mb_secp256k1.mb",
             vec![
                 ("mbg_mul", vec!["k"]),
                 ("mbg_encode", vec!["p"]),
@@ -661,14 +661,13 @@ fn main() {
     let mut secret_rets: BTreeSet<String> = BTreeSet::new();
     let mut mixed: BTreeSet<String> = BTreeSet::new();
     let mut sites: BTreeMap<String, BTreeSet<String>> = BTreeMap::new();
-    for (bundle, seeds) in &bundles {
+    for (bundle, seeds) in &roots {
         let mut files = Files {
             parts: vec![],
             source: String::new(),
         };
         // A library that imports (WS17 M7) comes after its imports, with them blanked.
-        let bundle_files = milkybar_lang::stdlib::bundle(bundle).expect("bundle in lib/lang/bundles.txt");
-        for n in milkybar_lang::stdlib::import_closure(&bundle_files) {
+        for n in milkybar_lang::stdlib::import_closure(&[*bundle]) {
             let path = format!("lib/lang/{n}");
             files.parts.push((files.source.len(), path.clone()));
             let text = std::fs::read_to_string(format!("{root}/{path}")).unwrap();

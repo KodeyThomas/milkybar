@@ -82,10 +82,6 @@ fn flag_values_are_checked_before_any_file_is_read() {
         &["lower", "run", "missing.mb", "--seed", "1"],
         "`--seed` can only apply to `lower ct`",
     );
-    assert_usage_error(
-        &["lower", "exec", "missing.mbvm", "--bundle", "foo"],
-        "`--bundle` can only apply to",
-    );
     assert_usage_error(&["lang", "frob", "missing.mb"], "unknown `lang` action");
 }
 
@@ -205,7 +201,6 @@ fn nested_and_group_help_are_contextual() {
         text.starts_with("Usage: milkybar lang test <file.mb>..."),
         "{text}"
     );
-    assert!(text.contains("--bundle NAME"), "{text}");
     assert!(text.contains("--fuel N"), "{text}");
     assert!(text.contains("--mem N"), "{text}");
     assert!(text.contains("--depth N"), "{text}");

@@ -16,7 +16,21 @@ fn read(file: &str) -> String {
     std::fs::read_to_string(format!("{ROOT}/lib/lang/{file}")).expect("library source")
 }
 
-/// Every library, and every bundle of `lib/lang/bundles.txt` (the last file keeps its tests).
+const LIB_ROOTS: &[(&str, &str)] = &[
+    ("Curve25519", "ed25519.mb"),
+    ("secp256k1", "secp256k1.mb"),
+    ("ECDSA", "ecdsa_secp256k1.mb"),
+    ("ECDH", "ecdh_secp256k1.mb"),
+    ("BIP-340", "bip340.mb"),
+    ("Ed25519", "ed25519_sig.mb"),
+    ("Ristretto255", "ristretto255.mb"),
+    ("Protocol-ristretto255", "mb_ristretto255.mb"),
+    ("Protocol-secp256k1", "mb_secp256k1.mb"),
+    ("Sig-ed25519", "mbs_ed25519.mb"),
+    ("Sig-bip340", "mbs_bip340.mb"),
+];
+
+/// Every library, and each root library concatenated with its import closure.
 fn sources() -> Vec<(String, String)> {
     let mut paths: Vec<_> = std::fs::read_dir(format!("{ROOT}/lib/lang"))
         .expect("lib/lang")
@@ -32,15 +46,15 @@ fn sources() -> Vec<(String, String)> {
     paths.sort();
     let mut out: Vec<_> = paths.into_iter().map(|p| (p.clone(), read(&p))).collect();
     // A library that imports (WS17 M7) pastes in after its imports, with them blanked.
-    for (name, files) in stdlib::bundles() {
-        let files = stdlib::import_closure(&files);
-        let (last, parts) = files.split_last().expect("bundle files");
+    for (name, root_file) in LIB_ROOTS {
+        let files = stdlib::import_closure(&[*root_file]);
+        let (last, parts) = files.split_last().expect("closure files");
         let mut source: String = parts
             .iter()
             .map(|p| stdlib::strip_tests(&stdlib::unimported(&read(p))))
             .collect();
         source.push_str(&stdlib::unimported(&read(last)));
-        out.push((format!("bundle {name}"), source));
+        out.push((format!("root {name}"), source));
     }
     out
 }

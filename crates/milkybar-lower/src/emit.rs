@@ -11,7 +11,7 @@
 //! layout and cross calls through the `MARGS`/`MRETS` buffers (README,
 //! "`bytes` at `vm-isa-2`").
 
-use std::collections::HashMap;
+use std::collections::{BTreeMap, HashMap};
 
 use milkybar_lang::TARGET_ISA;
 use milkybar_lang::ir::{self, BinOp, Expr, Place, Stmt, UnOp};
@@ -424,6 +424,7 @@ fn lower_function(
         emitter.start_heap(sig.fflags & FuncMeta::MARGS != 0, func.span)?;
     }
     emitter.function_prologue(&sig.params, &func.body, func.span)?;
+    emitter.mark_prologue_end();
     emitter.record(func.span);
     let flow = emitter.lower_block(&func.body)?;
     match flow {
@@ -444,6 +445,7 @@ fn lower_function(
     emitter.label(&epilogue);
     emitter.op(opcode::RET);
     emitter.emit_overflow_traps();
+    emitter.finish_prologue()?;
     emitter.finish_heap();
     Ok(emitter.items)
 }
@@ -469,6 +471,7 @@ fn lower_entry_function(
         emitter.start_heap(false, func.span)?;
     }
     emitter.entry_prologue(&plan.params, func.span)?;
+    emitter.mark_prologue_end();
     emitter.record(func.span);
     let flow = emitter.lower_block(&func.body)?;
     match flow {
@@ -489,6 +492,7 @@ fn lower_entry_function(
     emitter.label(&epilogue);
     emitter.op(opcode::RET);
     emitter.emit_overflow_traps();
+    emitter.finish_prologue()?;
     emitter.finish_heap();
     Ok(emitter.items)
 }
@@ -665,6 +669,14 @@ struct FuncEmitter<'a> {
     heap_base_pushes: Vec<(usize, u32)>,
     /// `for` bodies around the statement being lowered.
     loops: u32,
+    /// Item index and local pc right after parameter unpacking, where
+    /// prologue-only initializations are spliced before the body runs.
+    prologue_end: usize,
+    prologue_len: u32,
+    /// Field ID -> frame word slot holding its modulus, initialized in the prologue.
+    field_moduli: BTreeMap<usize, u64>,
+    /// Constant index in `Program::consts` -> base frame word slot, initialized in the prologue.
+    const_slots: BTreeMap<usize, u64>,
     state: &'a mut EmitState,
 }
 
@@ -711,6 +723,10 @@ impl<'a> FuncEmitter<'a> {
             heap: false,
             heap_base_pushes: Vec::new(),
             loops: 0,
+            prologue_end: 0,
+            prologue_len: 0,
+            field_moduli: BTreeMap::new(),
+            const_slots: BTreeMap::new(),
             state,
         }
     }
@@ -1291,23 +1307,25 @@ impl<'a> FuncEmitter<'a> {
                 Ok(())
             }
             Expr::Const { name, ty, span } => {
-                let Some(def) = self.program().const_by_name(name) else {
+                let Some(const_id) = self.program().consts.iter().position(|c| c.name == *name)
+                else {
                     return Err(LowerError {
                         span: *span,
                         kind: LowerErrorKind::UnknownConstant(name.clone()),
                     });
                 };
-                // A constant aggregate or `bytes` value is materialized on read,
-                // so a mutable copy never aliases the constant.
+                let def = &self.program().consts[const_id];
+                // A constant `bytes` value is materialized on read; a constant
+                // aggregate is initialized once in the function prologue and is
+                // never mutated in place (every `let`/`=` copies into its target).
                 if let ir::ConstValue::Bytes(value) = &def.value {
                     return self.push_bytes_value(value, *span);
                 }
                 match self.words(ty) {
                     None => self.push_const_scalar(&def.value, ty, *span),
                     Some(words) => {
-                        let base = self.alloc_words(words, *span)?;
-                        self.store_const(&def.value, ty, base, *span)?;
-                        self.push_u64(self.byte_offset(base));
+                        let addr = self.const_aggregate_addr(const_id, words, *span)?;
+                        self.push_u64(addr);
                         Ok(())
                     }
                 }
@@ -1366,12 +1384,10 @@ impl<'a> FuncEmitter<'a> {
                     });
                 };
                 let from = ir::expr_type(value).int_bits().unwrap_or(256);
-                // A `bool` is already the word 0 or 1, which every width holds. A narrowing cast
-                // traps unless the bounds prove the value fits; then it is free.
-                if ir::expr_type(value) == Type::Bool {
-                } else if from <= to.width() {
-                    self.mask(ty);
-                } else if !bound.fits {
+                // A `bool` is already the word 0 or 1, and every integer value is already
+                // masked to its width, so widening and same-width casts are free. A narrowing
+                // cast traps unless the bounds prove the value fits; then it is free.
+                if ir::expr_type(value) != Type::Bool && from > to.width() && !bound.fits {
                     self.trap_if_high(to.width(), *span);
                 }
                 Ok(())
@@ -2497,6 +2513,84 @@ impl<'a> FuncEmitter<'a> {
     fn push_heap_base(&mut self) {
         self.heap_base_pushes.push((self.items.len(), self.len));
         self.push_bytes(&[0]);
+    }
+
+    /// Byte address of the prologue-initialized slot holding constant aggregate `const_id`.
+    fn const_aggregate_addr(
+        &mut self,
+        const_id: usize,
+        words: u64,
+        span: Span,
+    ) -> Result<u64, LowerError> {
+        if let Some(&slot) = self.const_slots.get(&const_id) {
+            return Ok(self.byte_offset(slot));
+        }
+        let slot = self.alloc_words(words, span)?;
+        self.const_slots.insert(const_id, slot);
+        Ok(self.byte_offset(slot))
+    }
+
+    fn mark_prologue_end(&mut self) {
+        self.prologue_end = self.items.len();
+        self.prologue_len = self.len;
+    }
+
+    /// Emits deduplicated field moduli and constant aggregates in deterministic
+    /// order and splices them right after parameter unpacking, shifting later
+    /// heap-base patch sites and source-map entries.
+    fn finish_prologue(&mut self) -> Result<(), LowerError> {
+        if self.field_moduli.is_empty() && self.const_slots.is_empty() {
+            return Ok(());
+        }
+        let saved_items = std::mem::take(&mut self.items);
+        let saved_len = self.len;
+        self.len = 0;
+
+        let moduli: Vec<(usize, u64)> = self
+            .field_moduli
+            .iter()
+            .map(|(&id, &slot)| (id, slot))
+            .collect();
+        for (id, slot) in moduli {
+            let m = VmU256(self.program().fields[id].modulus.limbs);
+            self.push_u256(m);
+            self.store_slot(slot);
+        }
+        let consts: Vec<(usize, u64)> = self
+            .const_slots
+            .iter()
+            .map(|(&id, &slot)| (id, slot))
+            .collect();
+        for (id, slot) in consts {
+            let def = &self.program().consts[id];
+            self.store_const(&def.value, &def.ty, slot, def.span)?;
+        }
+
+        let init_len = self.len;
+        let init_items = std::mem::replace(&mut self.items, saved_items);
+        let init_count = init_items.len();
+        self.len = saved_len;
+        if init_len == 0 {
+            return Ok(());
+        }
+
+        self.items
+            .splice(self.prologue_end..self.prologue_end, init_items);
+        self.len += init_len;
+        for (idx, pc) in &mut self.heap_base_pushes {
+            if *idx >= self.prologue_end {
+                *idx += init_count;
+                *pc += init_len;
+            }
+        }
+        let func = self.func_index;
+        let split = self.prologue_len;
+        for entry in self.state.map.iter_mut().filter(|(f, ..)| *f == func) {
+            if entry.1 >= split {
+                entry.1 += init_len;
+            }
+        }
+        Ok(())
     }
 
     /// Writes the final heap base into each of its `PUSH`es and moves every
