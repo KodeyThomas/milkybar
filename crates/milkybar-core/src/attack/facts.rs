@@ -4,7 +4,12 @@
 
 use std::collections::BTreeSet;
 
-use super::summary::{Entry, Node, NodeId, Origin, Part, Summary};
+use super::summary::{Entry, Leaf, Node, NodeId, Origin, Part, Summary};
+
+/// The sole leaf of `e`, when `e` has exactly one path.
+pub(super) fn leaf(e: &Entry) -> Option<&Leaf> {
+    e.single()
+}
 
 /// What the rebased rules read about a protocol: its entry summaries and messages.
 pub(super) struct Facts<'s>(pub(super) &'s Summary);
@@ -16,11 +21,12 @@ impl<'s> Facts<'s> {
         let summary: &'s Summary = self.0;
         (summary.entries.iter())
             .filter(|e| e.role == role && e.part != Part::Verify)
-            .flat_map(|e| e.writes.iter().map(move |(v, n)| (e, v, *n)))
-            .filter(|(e, v, n)| {
-                *v == var && !matches!(&e.nodes[*n as usize], Node::Inbox(w) if w == var)
+            .filter_map(|e| e.single().map(|l| (e, l)))
+            .flat_map(|(e, l)| l.writes.iter().map(move |(v, n)| (e, l, v, *n)))
+            .filter(|(_, l, v, n)| {
+                *v == var && !matches!(&l.nodes[*n as usize], Node::Inbox(w) if w == var)
             })
-            .map(|(e, _, n)| (e, n))
+            .map(|(e, _, _, n)| (e, n))
             .collect()
     }
 
@@ -61,17 +67,21 @@ impl<'s> Facts<'s> {
 
 /// The nodes of `e` that node `n` is built from, `n` included.
 pub(super) fn reachable(e: &Entry, n: NodeId, out: &mut BTreeSet<NodeId>) {
+    let Some(l) = leaf(e) else {
+        return;
+    };
     if !out.insert(n) {
         return;
     }
     let mut go = |m: &NodeId| reachable(e, *m, out);
-    match &e.nodes[n as usize] {
+    match &l.nodes[n as usize] {
         Node::Field(_)
         | Node::Inbox(_)
         | Node::Draw { .. }
         | Node::Generator(_)
         | Node::Identity
         | Node::Const(_)
+        | Node::Bytes(_)
         | Node::True => {}
         Node::Add(a, b)
         | Node::Sub(a, b)
@@ -87,7 +97,9 @@ pub(super) fn reachable(e: &Entry, n: NodeId, out: &mut BTreeSet<NodeId>) {
         | Node::PointDbl(a)
         | Node::PointNeg(a)
         | Node::Not(a)
-        | Node::NonZero(a) => go(a),
+        | Node::NonZero(a)
+        | Node::Slice { base: a, .. } => go(a),
+        Node::Concat(parts) => parts.iter().for_each(go),
         Node::Msm(terms) => terms.iter().for_each(|(k, p)| {
             go(k);
             go(p);
@@ -98,10 +110,13 @@ pub(super) fn reachable(e: &Entry, n: NodeId, out: &mut BTreeSet<NodeId>) {
 
 /// The variables node `n` of `e` reads: the fields and deliveries it depends on.
 pub(super) fn node_refs(e: &Entry, n: NodeId) -> BTreeSet<&str> {
+    let Some(l) = leaf(e) else {
+        return BTreeSet::new();
+    };
     let mut nodes = BTreeSet::new();
     reachable(e, n, &mut nodes);
     (nodes.into_iter())
-        .filter_map(|m| match &e.nodes[m as usize] {
+        .filter_map(|m| match &l.nodes[m as usize] {
             Node::Field(v) | Node::Inbox(v) => Some(v.as_str()),
             _ => None,
         })
@@ -110,14 +125,15 @@ pub(super) fn node_refs(e: &Entry, n: NodeId) -> BTreeSet<&str> {
 
 /// The node that holds `var` once `e` has run: its write, else the field it received.
 pub(super) fn value(e: &Entry, var: &str) -> Option<NodeId> {
+    let l = leaf(e)?;
     let field = || {
-        let at = e
+        let at = l
             .nodes
             .iter()
             .position(|n| matches!(n, Node::Field(v) if v == var))?;
         Some(at as NodeId)
     };
-    (e.writes.iter())
+    (l.writes.iter())
         .find(|(v, _)| v == var)
         .map(|w| w.1)
         .or_else(field)
@@ -126,11 +142,12 @@ pub(super) fn value(e: &Entry, var: &str) -> Option<NodeId> {
 /// The variable node `n` of `e` stands for: a field the entry does not rebind, a delivery,
 /// a draw, or a value the entry writes.
 pub(super) fn var_name(e: &Entry, n: NodeId) -> Option<&str> {
-    let written = |v: &str| e.writes.iter().any(|w| w.0 == v);
-    match &e.nodes[n as usize] {
+    let l = leaf(e)?;
+    let written = |v: &str| l.writes.iter().any(|w| w.0 == v);
+    match &l.nodes[n as usize] {
         Node::Field(v) if !written(v) => Some(v),
         Node::Inbox(v) | Node::Draw { var: v, .. } => Some(v),
-        _ => (e.writes.iter()).find(|w| w.1 == n).map(|w| w.0.as_str()),
+        _ => (l.writes.iter()).find(|w| w.1 == n).map(|w| w.0.as_str()),
     }
 }
 

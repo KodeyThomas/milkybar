@@ -46,6 +46,14 @@ pub(crate) enum Rule {
     Wide,
     /// Two points to their group equality.
     PointEq,
+    /// Whether a point has a wire encoding (`!p.inf` on secp256k1).
+    EncodablePoint,
+    /// Two points to their sum (secp256k1 library wrapper).
+    PointAdd,
+    /// One point to its negation (secp256k1 library wrapper).
+    PointNeg,
+    /// `(scalar, point)` to their scalar product (secp256k1 library wrapper).
+    PointMul,
 }
 
 impl Rule {
@@ -64,6 +72,7 @@ impl Rule {
             ("codec.mbg_scalar_from32", _) => Rule::FromBytes(Codec::Scalar),
             ("codec.mbg_encode", _) => Rule::EncodePoint,
             ("codec.mbg_decode", _) => Rule::DecodePoint,
+            ("codec.mbg_encodable", S) => Rule::EncodablePoint,
             ("codec.mb_scalar_decode", _) => Rule::DecodeScalar,
             ("codec.mbg_wire_bytes" | "hash.mb_bytes32", _) => Rule::Copy,
             ("hash.mb_item_scalar", _) => Rule::Item(1),
@@ -73,6 +82,9 @@ impl Rule {
             ("hash.mb_hash_scalar", _) => Rule::Hash { scalar: true },
             ("draw.mb_scalar_from_wide", _) => Rule::Wide,
             ("group.mbg_eq", _) => Rule::PointEq,
+            ("group.mbg_add", S) => Rule::PointAdd,
+            ("group.mbg_neg", S) => Rule::PointNeg,
+            ("group.mbg_mul", S) => Rule::PointMul,
             _ => return None,
         })
     }
@@ -280,13 +292,27 @@ impl Lifter<'_> {
         }
         match tags[0] {
             Tag::Coord(n, 0)
-                if (tags.iter().zip(0..)).all(|(&t, k)| t == Tag::Coord(n, k))
-                    && matches!(self.val(n), Val::Point(_))
-                    && self.group.lib_point(words) == Some(self.point_val(n)) =>
+                if matches!(self.val(n), Val::Point(_))
+                    && self.group.lib_point(words) == Some(self.point_val(n))
+                    && (tags.iter().zip(0..)).all(|(&t, k)| {
+                        t == Tag::Coord(n, k) || (k == 2 && self.is_point_inf(t, n))
+                    }) =>
             {
                 Ok(n)
             }
             _ => self.stored(tags, words).ok_or(Reason::SplitPoint),
+        }
+    }
+
+    /// Whether `t` is the Bool node `n == Identity` (secp256k1's `p.inf` slot).
+    fn is_point_inf(&self, t: Tag, p: NodeId) -> bool {
+        let Tag::Whole(b) = t else { return false };
+        match self.nodes[b as usize].0 {
+            Node::Eq(a, c) => {
+                (a == p && matches!(self.nodes[c as usize].0, Node::Identity))
+                    || (c == p && matches!(self.nodes[a as usize].0, Node::Identity))
+            }
+            _ => false,
         }
     }
 
@@ -396,7 +422,11 @@ impl Lifter<'_> {
                             return Err(Reason::Mismatch);
                         }
                         let n = self.node(Node::Decode(Codec::Point, b), Val::Point(p));
-                        (0..g.coords() as u8).map(|k| Tag::Coord(n, k)).collect()
+                        if g.prime_order() {
+                            self.lib_point_tags(n, p)
+                        } else {
+                            (0..g.coords() as u8).map(|k| Tag::Coord(n, k)).collect()
+                        }
                     }
                     false => vec![Tag::Opaque(call.pc); g.coords()],
                 };
@@ -450,7 +480,13 @@ impl Lifter<'_> {
                         let [(src, data)] = &Self::blocks(call, 1)?[..] else {
                             unreachable!("one block")
                         };
-                        (self.whole(src, data)?, data.to_vec())
+                        let parts = self.parts(src, data)?;
+                        let of = match parts[..] {
+                            [] => self.node(Node::Bytes(Vec::new()), Val::Bytes(Vec::new())),
+                            [n] => n,
+                            _ => self.node(Node::Concat(parts), Val::Bytes(data.to_vec())),
+                        };
+                        (of, data.to_vec())
                     }
                 };
                 let item = [&[kind][..], &(inner.len() as u32).to_le_bytes(), &inner].concat();
@@ -529,7 +565,58 @@ impl Lifter<'_> {
                     Vec::new(),
                 )
             }
+            Rule::EncodablePoint => {
+                let p = self.lib_point(&call.tags, &call.words)?;
+                let ok = g.encode(self.point_val(p)).is_some();
+                if rets != [U256::from_u64(ok.into())] {
+                    return Err(Reason::Mismatch);
+                }
+                let id = self.node(Node::Identity, Val::Point(g.identity()));
+                let is_id = self.node(Node::Eq(p, id), Val::Bool(!ok));
+                let enc = self.node(Node::Not(is_id), Val::Bool(ok));
+                (vec![Tag::Whole(enc)], Vec::new())
+            }
+            Rule::PointAdd => {
+                let c = g.coords();
+                let a = self.lib_point(&call.tags[..c], &call.words[..c])?;
+                let b = self.lib_point(&call.tags[c..], &call.words[c..])?;
+                let p = self.point_val(a) + self.point_val(b);
+                if g.lib_point(rets) != Some(p) {
+                    return Err(Reason::Mismatch);
+                }
+                let n = self.node(Node::PointAdd(a, b), Val::Point(p));
+                (self.lib_point_tags(n, p), Vec::new())
+            }
+            Rule::PointNeg => {
+                let a = self.lib_point(&call.tags, &call.words)?;
+                let p = -self.point_val(a);
+                if g.lib_point(rets) != Some(p) {
+                    return Err(Reason::Mismatch);
+                }
+                let n = self.node(Node::PointNeg(a), Val::Point(p));
+                (self.lib_point_tags(n, p), Vec::new())
+            }
+            Rule::PointMul => {
+                let c = g.coords();
+                let k = self.scalar_arg(call.tags[0], call.words[0])?;
+                let a = self.lib_point(&call.tags[1..1 + c], &call.words[1..1 + c])?;
+                let p = self.point_val(a) * call.words[0];
+                if g.lib_point(rets) != Some(p) {
+                    return Err(Reason::Mismatch);
+                }
+                let n = self.node(Node::Msm(vec![(k, a)]), Val::Point(p));
+                (self.lib_point_tags(n, p), Vec::new())
+            }
         })
+    }
+
+    /// The tags of a secp256k1 library point `[x, y, inf]`: coordinates 0 and 1, and `p == id`
+    /// for the `inf` Bool slot so `if p.inf` branches remain modelled.
+    fn lib_point_tags(&mut self, n: NodeId, p: crate::group::Point) -> Vec<Tag> {
+        let g = self.group;
+        let id = self.node(Node::Identity, Val::Point(g.identity()));
+        let inf = self.node(Node::Eq(n, id), Val::Bool(p == g.identity()));
+        vec![Tag::Coord(n, 0), Tag::Coord(n, 1), Tag::Whole(inf)]
     }
 }
 
@@ -709,7 +796,8 @@ mod tests {
         assert!(matches!(dtags[0], Tag::Whole(_)));
         assert!(matches!(
             &dtags[1..],
-            &[Tag::Coord(n, 0), Tag::Coord(m, 1), Tag::Coord(k, 2)] if n == m && m == k
+            &[Tag::Coord(n, 0), Tag::Coord(m, 1), inf @ Tag::Whole(_)]
+                if n == m && l.is_point_inf(inf, n)
         ));
         assert_eq!(
             l.intrinsic(&dec, &[U256::ONE, gx, gy, U256::ONE], &[]),

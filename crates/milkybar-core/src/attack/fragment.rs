@@ -420,19 +420,23 @@ pub(super) fn summary_in_fragment(
             "the symbolic VM has no summary of the protocol: {gap}"
         ));
     }
+    if summary.has_branches() {
+        return Err("a branching summary is not yet supported by the fragment check".into());
+    }
     fragment_structure(proto, verifier)?;
     // The roots: every write, and both sides of every `verify` constraint.
     let mut roots: Vec<(&Entry, NodeId)> = Vec::new();
     for e in &summary.entries {
-        roots.extend(e.writes.iter().map(|w| (e, w.1)));
+        let l = &e.paths[0];
+        roots.extend(l.writes.iter().map(|w| (e, w.1)));
         if e.part != Part::Verify {
             continue;
         }
-        for &(n, want, ref check) in &e.constraints {
+        for &(n, want, ref check) in &l.constraints {
             if !matches!(check, Check::Protocol(_)) {
                 continue;
             }
-            let Node::Eq(l, r) = e.nodes[n as usize] else {
+            let Node::Eq(l, r) = l.nodes[n as usize] else {
                 return Err("a verify assert is not an equality".into());
             };
             if !want {
@@ -445,7 +449,7 @@ pub(super) fn summary_in_fragment(
         let mut nodes = BTreeSet::new();
         reachable(e, n, &mut nodes);
         for m in nodes {
-            node_construct(&e.nodes[m as usize])?;
+            node_construct(&e.paths[0].nodes[m as usize])?;
         }
     }
     // Degrees by name, to a fixpoint over every write.
@@ -453,7 +457,7 @@ pub(super) fn summary_in_fragment(
     for _ in 0..=roots.len() {
         let mut changed = false;
         for e in &summary.entries {
-            for (v, n) in &e.writes {
+            for (v, n) in &e.paths[0].writes {
                 let d = node_degree(e, *n, &degs);
                 let entry = degs.entry(v.as_str()).or_insert(0);
                 if d > *entry {
@@ -481,7 +485,7 @@ fn node_construct(node: &Node) -> Result<(), String> {
     match node {
         Node::Field(_)
         | Node::Inbox(_)
-        | Node::Draw { bytes: false, .. }
+        | Node::Draw { bytes: None, .. }
         | Node::Generator(_)
         | Node::Const(_)
         | Node::Add(..)
@@ -492,7 +496,10 @@ fn node_construct(node: &Node) -> Result<(), String> {
         | Node::PointNeg(_)
         | Node::Msm(_)
         | Node::Hash { .. } => Ok(()),
-        Node::Draw { bytes: true, .. } => Err("a Bytes value appears".into()),
+        Node::Draw { bytes: Some(_), .. }
+        | Node::Bytes(_)
+        | Node::Slice { .. }
+        | Node::Concat(_) => Err("a Bytes value appears".into()),
         Node::Inv(_) => Err("inv appears in a protocol expression".into()),
         Node::Eq(..) | Node::Not(_) | Node::NonZero(_) | Node::True => {
             Err("a comparison (Bool) appears".into())
@@ -508,9 +515,9 @@ fn node_construct(node: &Node) -> Result<(), String> {
 /// variable's.
 fn node_degree(e: &Entry, n: NodeId, degs: &BTreeMap<&str, u32>) -> u32 {
     let named = |v: &str| degs.get(v).copied().unwrap_or(1).min(3);
-    let own = match &e.nodes[n as usize] {
+    let own = match &e.paths[0].nodes[n as usize] {
         Node::Field(v) | Node::Inbox(v) => named(v),
-        Node::Generator(_) | Node::Const(_) | Node::Identity | Node::True => 0,
+        Node::Generator(_) | Node::Const(_) | Node::Bytes(_) | Node::Identity | Node::True => 0,
         Node::Draw { .. } | Node::Hash { .. } => 1,
         &Node::Add(a, b) | &Node::Sub(a, b) | &Node::PointAdd(a, b) => {
             node_degree(e, a, degs).max(node_degree(e, b, degs))
@@ -523,6 +530,8 @@ fn node_degree(e: &Entry, n: NodeId, degs: &BTreeMap<&str, u32>) -> u32 {
             .unwrap_or(0),
         _ => 3,
     };
-    let written = (e.writes.iter()).filter(|w| w.1 == n).map(|w| named(&w.0));
+    let written = (e.paths[0].writes.iter())
+        .filter(|w| w.1 == n)
+        .map(|w| named(&w.0));
     written.fold(own, u32::max)
 }

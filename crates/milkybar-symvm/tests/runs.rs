@@ -244,13 +244,53 @@ fn a_summary_off_its_path_holds_nothing() {
             .any(|g| matches!(g.verdict, Verdict::Holds(_)))
     );
     let guard = (summary.entries.iter_mut())
-        .flat_map(|e| e.guards.iter_mut())
+        .flat_map(|e| e.paths.iter_mut().flat_map(|l| l.guards.iter_mut()))
         .next()
         .expect("a guard");
     guard.1 = !guard.1;
     let report = vm_attack(&proto, &summary, &options).unwrap();
     assert!(!report.exhaustive);
     for g in &report.results {
+        assert!(
+            !matches!(g.verdict, Verdict::Holds(_) | Verdict::Vacuous(_)),
+            "{g:?}"
+        );
+    }
+}
+
+/// A branching summary (`paths.len() > 1`) fails closed for syntactic `HOLDS` rules:
+/// no goal may report `HOLDS` or `VACUOUS`. Overlapping guards also set a run gap.
+#[test]
+fn a_branching_summary_fails_closed() {
+    let path = root().join("examples/corpus/schnorr_fiat_shamir.mb");
+    let (_, proto, mut summary) = summarized(&path).unwrap();
+    assert!(summary.gap.is_none(), "{:?}", summary.gap);
+    let entry = summary
+        .entries
+        .iter_mut()
+        .find(|e| !e.paths[0].guards.is_empty())
+        .expect("an entry with a guard");
+    let mut alt = entry.paths[0].clone();
+    alt.guards[0].1 = !alt.guards[0].1;
+    entry.paths.push(alt);
+    assert!(summary.has_branches());
+    let report = vm_attack(&proto, &summary, &AttackOptions::default()).unwrap();
+    for g in &report.results {
+        assert!(
+            !matches!(g.verdict, Verdict::Holds(_) | Verdict::Vacuous(_)),
+            "{g:?}"
+        );
+    }
+    // Overlapping guards fail closed with a run gap too.
+    let entry = summary
+        .entries
+        .iter_mut()
+        .find(|e| e.paths.len() == 2)
+        .expect("the branching entry");
+    entry.paths[1].guards[0].1 = entry.paths[0].guards[0].1;
+    let overlap = vm_attack(&proto, &summary, &AttackOptions::default()).unwrap();
+    assert!(!overlap.exhaustive);
+    for g in &overlap.results {
         assert!(
             !matches!(g.verdict, Verdict::Holds(_) | Verdict::Vacuous(_)),
             "{g:?}"

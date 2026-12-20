@@ -56,6 +56,8 @@ pub enum Reason {
     Unbound,
     /// An intrinsic argument that is not a whole node of the declared kind.
     IntrinsicArgument,
+    /// More distinct guarded execution paths than `max_paths` allows.
+    PathLimit,
 }
 
 /// A lift that stopped: where, and why.
@@ -509,6 +511,10 @@ impl<'a> Lifter<'a> {
         let n = match cond {
             Tag::Clear => return,
             Tag::Whole(n) if matches!(self.val(n), Val::Bool(_)) => n,
+            Tag::Chain(c) => match self.finish_lit_chain(c, taken) {
+                Some(n) => n,
+                None => return self.fail(pc, Reason::BranchOnUnmodelled),
+            },
             _ => return self.fail(pc, Reason::BranchOnUnmodelled),
         };
         let target = self.cfg.target(top.func, pc);
@@ -590,6 +596,37 @@ impl<'a> Lifter<'a> {
         self.push(tag);
     }
 
+    /// Finalizes a literal byte-equality chain into `Node::Eq(window(a, start, len), Bytes(lit))`
+    /// when its compared indices form a single contiguous range and the concrete result matches
+    /// `want`.
+    fn finish_lit_chain(&mut self, id: u32, want: bool) -> Option<NodeId> {
+        let Chain::Lit { a, mut bytes } = self.chains[id as usize].clone() else {
+            return None;
+        };
+        bytes.sort_by_key(|&(i, _)| i);
+        bytes.dedup();
+        let &(start, _) = bytes.first()?;
+        if !bytes
+            .iter()
+            .enumerate()
+            .all(|(k, &(i, _))| i == start + k as u32)
+        {
+            return None;
+        }
+        let lit: Vec<u8> = bytes.into_iter().map(|(_, b)| b).collect();
+        let len = lit.len() as u32;
+        if start.checked_add(len)? > self.bytes_len(a) {
+            return None;
+        }
+        let lhs = self.window(a, start, len);
+        let rhs = self.node(Node::Bytes(lit.clone()), Val::Bytes(lit));
+        let eq = self.val(lhs) == self.val(rhs);
+        if eq != want {
+            return None;
+        }
+        Some(self.node(Node::Eq(lhs, rhs), Val::Bool(eq)))
+    }
+
     /// The `EQ`, `AND`, `ISZERO`, `MOD`, `ADDMOD` and `MULMOD` rules; `None` for `Opaque`.
     fn rule(&mut self, op: Op, tags: &[Tag], args: &[U256]) -> Result<Option<Tag>, Reason> {
         let bool_node =
@@ -643,7 +680,20 @@ impl<'a> Lifter<'a> {
                     let mut covered = vec![false; ls as usize];
                     covered[short as usize] = true;
                     let off = long - short;
-                    self.chains.push(Chain { a, b, off, covered });
+                    self.chains.push(Chain::Pair { a, b, off, covered });
+                    Tag::Chain(self.chains.len() as u32 - 1)
+                })
+            }
+            (Op::Eq, &[Tag::Byte(a, i), Tag::Clear] | &[Tag::Clear, Tag::Byte(a, i)]) => {
+                let lit_word = args[usize::from(tags[0] != Tag::Clear)];
+                let Some(b) = lit_word.as_u64().and_then(|v| u8::try_from(v).ok()) else {
+                    return Ok(None);
+                };
+                (i < self.bytes_len(a)).then(|| {
+                    self.chains.push(Chain::Lit {
+                        a,
+                        bytes: vec![(i, b)],
+                    });
                     Tag::Chain(self.chains.len() as u32 - 1)
                 })
             }
@@ -652,31 +702,69 @@ impl<'a> Lifter<'a> {
                 (one && (bool_node(self, t) || matches!(t, Tag::Chain(_)))).then_some(t)
             }
             (Op::And, &[Tag::Chain(x), Tag::Chain(y)]) => {
-                let (cx, cy) = (&self.chains[x as usize], &self.chains[y as usize]);
-                if (cx.a, cx.b, cx.off) != (cy.a, cy.b, cy.off) {
-                    return Ok(None);
-                }
-                let covered: Vec<bool> = (cx.covered.iter().zip(&cy.covered))
-                    .map(|(p, q)| *p || *q)
-                    .collect();
-                let (a, b, off) = (cx.a, cx.b, cx.off);
-                if covered.iter().all(|&c| c) {
-                    // The bytes of the longer operand that the shorter one was compared with.
-                    let ls = covered.len() as u32;
-                    let (a, b) = match self.bytes_len(a) >= self.bytes_len(b) {
-                        true => (self.window(a, off, ls), b),
-                        false => (a, self.window(b, off, ls)),
-                    };
-                    let eq = self.val(a) == self.val(b);
-                    checked(self, Node::Eq(a, b), Val::Bool(eq))
-                } else {
-                    self.chains.push(Chain { a, b, off, covered });
-                    Some(Tag::Chain(self.chains.len() as u32 - 1))
+                match (&self.chains[x as usize], &self.chains[y as usize]) {
+                    (
+                        Chain::Pair {
+                            a: ax,
+                            b: bx,
+                            off: ox,
+                            covered: cx,
+                        },
+                        Chain::Pair {
+                            a: ay,
+                            b: by,
+                            off: oy,
+                            covered: cy,
+                        },
+                    ) => {
+                        if (ax, bx, ox) != (ay, by, oy) {
+                            return Ok(None);
+                        }
+                        let covered: Vec<bool> =
+                            (cx.iter().zip(cy)).map(|(p, q)| *p || *q).collect();
+                        let (a, b, off) = (*ax, *bx, *ox);
+                        if covered.iter().all(|&c| c) {
+                            // The bytes of the longer operand that the shorter one was compared with.
+                            let ls = covered.len() as u32;
+                            let (a, b) = match self.bytes_len(a) >= self.bytes_len(b) {
+                                true => (self.window(a, off, ls), b),
+                                false => (a, self.window(b, off, ls)),
+                            };
+                            let eq = self.val(a) == self.val(b);
+                            checked(self, Node::Eq(a, b), Val::Bool(eq))
+                        } else {
+                            self.chains.push(Chain::Pair { a, b, off, covered });
+                            Some(Tag::Chain(self.chains.len() as u32 - 1))
+                        }
+                    }
+                    (Chain::Lit { a: ax, bytes: bx }, Chain::Lit { a: ay, bytes: by })
+                        if ax == ay =>
+                    {
+                        let mut bytes = bx.clone();
+                        for &(i, b) in by {
+                            if bytes.iter().any(|&(j, c)| j == i && c != b) {
+                                return Ok(None);
+                            }
+                            if !bytes.iter().any(|&(j, _)| j == i) {
+                                bytes.push((i, b));
+                            }
+                        }
+                        self.chains.push(Chain::Lit { a: *ax, bytes });
+                        Some(Tag::Chain(self.chains.len() as u32 - 1))
+                    }
+                    _ => return Ok(None),
                 }
             }
             (Op::IsZero, &[Tag::Whole(n)]) if bool_node(self, Tag::Whole(n)) => {
                 let v = matches!(self.val(n), Val::Bool(false));
                 checked(self, Node::Not(n), Val::Bool(v))
+            }
+            (Op::IsZero, &[Tag::Chain(c)]) => {
+                let want = !args[0].is_zero();
+                let Some(n) = self.finish_lit_chain(c, want) else {
+                    return Ok(None);
+                };
+                checked(self, Node::Not(n), Val::Bool(!want))
             }
             (Op::AddMod | Op::MulMod, &[x, y, Tag::Clear]) if args[2] == self.group.order() => {
                 let g = self.group;
@@ -954,10 +1042,16 @@ impl<'a> Lifter<'a> {
     }
 
     /// A point whose coordinates were each decoded from the next 32 bytes of one bytes node,
-    /// as a role reads a point from its state: that point, decoded from those bytes.
+    /// as a role reads a point from its state: that point, decoded from those bytes. On
+    /// secp256k1, the third slot is the 1-byte `inf` flag at offset `+64`.
     fn stored(&mut self, tags: &[Tag], words: &[U256]) -> Option<NodeId> {
         let mut at: Option<(Codec, NodeId, u32)> = None;
-        for (k, &t) in (0..).zip(tags) {
+        let coord_count = if self.group.prime_order() && tags.len() == 3 {
+            2
+        } else {
+            tags.len()
+        };
+        for (k, &t) in (0..).zip(&tags[..coord_count]) {
             let Tag::Whole(d) = t else { return None };
             let Node::Decode(c @ Codec::Word(_), b) = self.nodes[d as usize].0 else {
                 return None;
@@ -974,8 +1068,21 @@ impl<'a> Lifter<'a> {
         let (Codec::Word(e), base, off) = at? else {
             return None;
         };
-        let p = self.group.point(words)?;
-        let len = 32 * tags.len() as u32;
+        let (p, len) = if self.group.prime_order() && tags.len() == 3 {
+            let inf_ok = match tags[2] {
+                Tag::Chain(id) => matches!(
+                    &self.chains[id as usize],
+                    Chain::Lit { a, bytes } if *a == base && bytes.as_slice() == [(off + 64, 1)]
+                ),
+                _ => false,
+            };
+            if !inf_ok {
+                return None;
+            }
+            (self.group.lib_point(words)?, 65u32)
+        } else {
+            (self.group.point(words)?, 32 * tags.len() as u32)
+        };
         let Val::Bytes(all) = self.val(base) else {
             return None;
         };

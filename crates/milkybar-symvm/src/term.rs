@@ -39,6 +39,8 @@ pub enum Node {
     Bytes(Vec<u8>),
     /// `len` bytes of a bytes node from `offset`.
     Slice(NodeId, u32, u32),
+    /// Concatenation of bytes nodes.
+    Concat(Vec<NodeId>),
     /// Bytes: coordinate `k` of a point node, or (`k = 0`) a scalar or word node, in a codec.
     Encode(Codec, NodeId, u8),
     /// The value a bytes node holds in a codec: a word, a scalar (0 if not
@@ -148,12 +150,19 @@ impl ByteTag {
     };
 }
 
-/// The `EQ`s so far of the bytes of the shorter of `a` and `b` (`b` if equally long) with the
-/// bytes of the longer one from `off` on: byte `i` of the shorter one for each covered `i`.
+/// The `EQ`s so far of a byte comparison chain: either two bytes nodes (`Pair`: the shorter of
+/// `a` and `b`, or `b` if equally long, against `b` from `off` on), or a bytes node against
+/// literal bytes (`Lit`: `(byte_index, value)` pairs).
 #[derive(Clone, Debug)]
-pub(crate) struct Chain {
-    pub(crate) a: NodeId,
-    pub(crate) b: NodeId,
-    pub(crate) off: u32,
-    pub(crate) covered: Vec<bool>,
+pub(crate) enum Chain {
+    Pair {
+        a: NodeId,
+        b: NodeId,
+        off: u32,
+        covered: Vec<bool>,
+    },
+    Lit {
+        a: NodeId,
+        bytes: Vec<(u32, u8)>,
+    },
 }

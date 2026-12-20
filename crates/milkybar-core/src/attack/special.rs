@@ -423,16 +423,17 @@ struct PointTerm<'e> {
 
 /// A bare point: a generator, or a field the entry does not rebind.
 fn pt(e: &Entry, n: NodeId) -> Option<Pt<'_>> {
-    match &e.nodes[n as usize] {
+    let l = e.single()?;
+    match &l.nodes[n as usize] {
         Node::Generator(g) => Some(Pt::Gen(g)),
-        Node::Field(v) if e.writes.iter().all(|w| w.0 != *v) => Some(Pt::Var(v)),
+        Node::Field(v) if l.writes.iter().all(|w| w.0 != *v) => Some(Pt::Var(v)),
         _ => None,
     }
 }
 
 /// Flatten a sum of point terms of `e`; `None` outside that shape.
 fn point_terms<'e>(e: &'e Entry, n: NodeId, neg: bool, out: &mut Vec<PointTerm<'e>>) -> Option<()> {
-    match &e.nodes[n as usize] {
+    match &e.single()?.nodes[n as usize] {
         Node::PointAdd(a, b) => {
             point_terms(e, *a, neg, out)?;
             point_terms(e, *b, neg, out)?;
@@ -467,7 +468,7 @@ struct SummarySigma<'e> {
 }
 
 fn summary_sigma(e: &Entry, n: NodeId) -> Option<SummarySigma<'_>> {
-    let Node::Eq(left, right) = e.nodes[n as usize] else {
+    let Node::Eq(left, right) = e.single()?.nodes[n as usize] else {
         return None;
     };
     let mut all = Vec::new();
@@ -489,7 +490,7 @@ fn summary_sigma(e: &Entry, n: NodeId) -> Option<SummarySigma<'_>> {
     };
     let mut responses = Vec::new();
     for t in all.iter().filter(|t| t.factor.is_some() && is_gen(t.point)) {
-        let s = match &e.nodes[t.factor? as usize] {
+        let s = match &e.single()?.nodes[t.factor? as usize] {
             Node::Field(s) => s.as_str(),
             _ => return None,
         };
@@ -530,6 +531,7 @@ pub(super) fn summary_special_soundness<F: Field>(
     if verifier == owner
         || !clean
         || summary.gap.is_some()
+        || summary.has_branches()
         || run.accepted.iter().any(|a| !a.contains(verifier))
     {
         return None;
@@ -544,8 +546,10 @@ pub(super) fn summary_special_soundness<F: Field>(
         let [m] = into[..] else { return None };
         let receiver = (summary.entries.iter()).position(|e| {
             e.role == verifier
-                && (e.writes.iter())
-                    .any(|(v, w)| v == n && e.nodes[*w as usize] == Node::Inbox(n.to_string()))
+                && e.single().is_some_and(|l| {
+                    (l.writes.iter())
+                        .any(|(v, w)| v == n && l.nodes[*w as usize] == Node::Inbox(n.to_string()))
+                })
         });
         (m.from == owner && once(verifier, n)).then_some(receiver?)
     };
@@ -554,7 +558,8 @@ pub(super) fn summary_special_soundness<F: Field>(
     let (Some(block), None) = (verifies.next(), verifies.next()) else {
         return None;
     };
-    let sigmas = (block.constraints.iter())
+    let block_leaf = block.single()?;
+    let sigmas = (block_leaf.constraints.iter())
         .filter(|c| matches!(c.2, Check::Protocol(_)))
         .map(|&(n, want, _)| want.then(|| summary_sigma(block, n)).flatten())
         .collect::<Option<Vec<_>>>()?;
@@ -587,7 +592,7 @@ pub(super) fn summary_special_soundness<F: Field>(
             let drawn = match facts.writers(owner, a)[..] {
                 [(e, n)] => {
                     e.part == Part::Setup
-                        && matches!(&e.nodes[n as usize], Node::Draw { var, bytes: false } if var == a)
+                        && matches!(&e.single()?.nodes[n as usize], Node::Draw { var, bytes: None } if var == a)
                 }
                 _ => false,
             };
@@ -611,13 +616,13 @@ pub(super) fn summary_special_soundness<F: Field>(
             scalar: true,
             items,
             ..
-        } = &e.nodes[n as usize]
+        } = &e.single()?.nodes[n as usize]
         else {
             return None;
         };
         let mut names = BTreeSet::new();
         for &(_, m) in items {
-            if matches!(e.nodes[m as usize], Node::Const(_)) {
+            if matches!(e.single()?.nodes[m as usize], Node::Const(_)) {
                 continue;
             }
             // Delivered, imported or freshly drawn by the verifier: any other verifier
@@ -625,7 +630,10 @@ pub(super) fn summary_special_soundness<F: Field>(
             let v = var_name(e, m)?;
             let fresh = facts.writers(verifier, v).iter().all(|(w, k)| {
                 w.part == Part::Setup
-                    || matches!(w.nodes[*k as usize], Node::Draw { bytes: false, .. })
+                    || matches!(
+                        w.paths[0].nodes[*k as usize],
+                        Node::Draw { bytes: None, .. }
+                    )
             });
             if !once(verifier, v) || !fresh {
                 return None;
@@ -637,7 +645,7 @@ pub(super) fn summary_special_soundness<F: Field>(
         });
         covers.then_some("a `hash_scalar` over every commitment, computed by the verifier (forking lemma, random-oracle model)")
     };
-    let how = match &block.nodes[challenge as usize] {
+    let how = match &block_leaf.nodes[challenge as usize] {
         Node::Field(c) if once(verifier, c) => {
             let [(e, at)] = facts.writers(verifier, c)[..] else {
                 return None;
@@ -645,8 +653,8 @@ pub(super) fn summary_special_soundness<F: Field>(
             if !matches!(e.part, Part::Step(_)) || facts.index(e) < committed {
                 return None;
             }
-            match &e.nodes[at as usize] {
-                Node::Draw { bytes: false, .. } => {
+            match &e.single()?.nodes[at as usize] {
+                Node::Draw { bytes: None, .. } => {
                     "the verifier's fresh `random(Scalar)`, drawn after every commitment arrived (reset lemma)"
                 }
                 _ => hashed(e, at)?,

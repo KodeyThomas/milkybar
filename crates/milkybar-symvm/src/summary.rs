@@ -13,7 +13,7 @@
 use std::collections::HashMap;
 
 use milkybar_core::attack::summary::{
-    Check, Entry, Message, Node as Term, NodeId as TermId, Origin as SOrigin, Part, Summary,
+    Check, Entry, Leaf, Message, Node as Term, NodeId as TermId, Origin as SOrigin, Part, Summary,
 };
 use milkybar_core::group::{Elem, Fq};
 use milkybar_proto::artifact::{self, Artifacts};
@@ -22,7 +22,7 @@ use milkybar_proto::{AssertKind, Channel, EntryKind, Generated, Origin, Role, Ty
 use milkybar_vm::{Outcome, Profile, U256};
 
 use crate::pin::PINS;
-use crate::{Codec, Group, Input, Intrinsic, Lift, Node, NodeId, Tag, lift};
+use crate::{Codec, Group, Input, Intrinsic, Lift, MAX_PATHS, Node, NodeId, Tag, lift_paths};
 
 /// The summary of every entry of `g`, lifted from `artifacts` at `profile` and each checked on
 /// `checks` random inputs (README, section 4.1, asks for 16).
@@ -44,13 +44,6 @@ fn summarize_entries(
     profile: &Profile,
     checks: usize,
 ) -> Result<Summary, String> {
-    // A `Bytes<N>` other than 32 bytes has slot widths the summary does not model.
-    let mut tys = (g.roles.iter().flat_map(|r| &r.state).map(|v| v.ty))
-        .chain(g.messages.iter().map(|m| m.ty))
-        .chain(g.draws.iter().map(|d| d.ty));
-    if let Some(ty) = tys.find(|t| matches!(t, Ty::Bytes(n) if *n != 32)) {
-        return Err(format!("a `{}` value", ty.name()));
-    }
     let c = &g.curve;
     let generators: Vec<[U256; 2]> = (c.generators.iter())
         .map(|g| g.affine.map(|x| U256(x.limbs)))
@@ -81,24 +74,30 @@ fn summarize_entries(
                 .get(&e.symbol)
                 .ok_or("an entry without artifact")?;
             let bound = intrinsics(set, &group);
-            let run = |inputs: &[Input]| {
-                let (a, f) = (&set.artifact, manifest.function_index);
-                lift(a, f, inputs, &group, &bound, profile).map_err(|e| format!("{e:?}"))
-            };
             let inputs: Vec<Input> = args.iter().cloned().map(Input::Bytes).collect();
-            let honest = run(&inputs)?
-                .map_err(|u| format!("`{}` is UNKNOWN: {:?} at pc {}", e.symbol, u.reason, u.pc))?;
+            let mut probes = Vec::with_capacity(checks);
             for _ in 0..checks {
-                let random = random_inputs(g, e, args, &mut rng)?;
-                let other = run(&random)?;
-                if !other.is_ok_and(|o| same_path(&honest, &o)) {
-                    return Err(format!(
-                        "`{}` leaves its summary on a random input",
-                        e.symbol
-                    ));
-                }
+                probes.push(random_inputs(g, e, args, &mut rng)?);
             }
-            entries.push(Resolve::new(g, role, e, &honest).entry()?);
+            let (a, f) = (&set.artifact, manifest.function_index);
+            let lifts = lift_paths(a, f, &inputs, &probes, &group, &bound, profile, MAX_PATHS)
+                .map_err(|err| format!("{err:?}"))?
+                .map_err(|u| format!("`{}` is UNKNOWN: {:?} at pc {}", e.symbol, u.reason, u.pc))?;
+            let mut paths = Vec::with_capacity(lifts.len());
+            for l in &lifts {
+                paths.push(Resolve::new(g, role, e, l).leaf()?);
+            }
+            let part = match &e.kind {
+                EntryKind::Setup(_) => Part::Setup,
+                EntryKind::Step { step, .. } => Part::Step(step.clone()),
+                EntryKind::Verify => Part::Verify,
+            };
+            entries.push(Entry {
+                symbol: e.symbol.clone(),
+                role: role.name.clone(),
+                part,
+                paths,
+            });
         }
     }
     let messages = (g.messages.iter())
@@ -198,33 +197,6 @@ fn random_inputs(
     Ok(out)
 }
 
-/// Whether `other`, a lift of the same entry on other inputs, follows `honest`'s path: the same
-/// nodes, constraints, guards and output tags, or a prefix of them that ends in the rejection
-/// of one of `honest`'s constraints.
-fn same_path(honest: &Lift, other: &Lift) -> bool {
-    let nodes = |l: &Lift| l.nodes.iter().map(|(n, _)| n.clone()).collect::<Vec<_>>();
-    let (a, b) = (nodes(honest), nodes(other));
-    match other.outcome {
-        Outcome::Success { .. } => {
-            a == b
-                && honest.constraints == other.constraints
-                && honest.guards == other.guards
-                && honest.output == other.output
-        }
-        Outcome::Revert { .. } => {
-            let Some((&(n, v), before)) = other.constraints.split_last() else {
-                return false;
-            };
-            let at = before.len();
-            a.starts_with(&b)
-                && honest.guards.starts_with(&other.guards)
-                && honest.constraints.starts_with(before)
-                && honest.constraints.get(at) == Some(&(n, !v))
-        }
-        _ => false,
-    }
-}
-
 /// What an entry input holds.
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Arg {
@@ -269,7 +241,7 @@ impl<'a> Resolve<'a> {
         }
     }
 
-    fn entry(mut self) -> Result<Entry, String> {
+    fn leaf(mut self) -> Result<Leaf, String> {
         let e: &'a milkybar_proto::Entry = self.entry;
         let symbol = &e.symbol;
         let fail = |what: &str| format!("`{symbol}`: {what}");
@@ -304,7 +276,7 @@ impl<'a> Resolve<'a> {
             let m = &self.g.messages[slot.message];
             let at = self.role.state_len + slot.offset;
             let tags = &self.lift.output[at..at + self.g.backend.wire_len(m.ty)];
-            let sent = self.sent(m.ty, tags).map_err(|w| fail(&w))?;
+            let sent = self.sent(m.ty, at, tags).map_err(|w| fail(&w))?;
             let var = (writes.iter()).find(|(v, _)| *v == m.var).map(|w| w.1);
             if Some(sent) != var.or_else(|| self.ids.get(&Term::Field(m.var.clone())).copied()) {
                 return Err(fail(&format!("sends something other than `{}`", m.var)));
@@ -334,15 +306,7 @@ impl<'a> Resolve<'a> {
         for &(n, dir) in &self.lift.guards {
             guards.push((self.term(n).map_err(|w| fail(&w))?, dir));
         }
-        let part = match &self.entry.kind {
-            EntryKind::Setup(_) => Part::Setup,
-            EntryKind::Step { step, .. } => Part::Step(step.clone()),
-            EntryKind::Verify => Part::Verify,
-        };
-        Ok(Entry {
-            symbol: symbol.clone(),
-            role: self.role.name.clone(),
-            part,
+        Ok(Leaf {
             nodes: self.terms,
             writes,
             constraints,
@@ -398,6 +362,77 @@ impl<'a> Resolve<'a> {
         &self.lift.nodes[n as usize].0
     }
 
+    /// A byte slice of arbitrary tags: maximal `Clear` literal runs and consecutive `Tag::Byte`
+    /// runs, joined with [`Term::Concat`] when more than one.
+    fn bytes_term(&mut self, at: usize, tags: &[crate::ByteTag]) -> Result<TermId, String> {
+        if tags.is_empty() {
+            return Err("an empty bytes field".into());
+        }
+        let mut parts = Vec::new();
+        let mut i = 0;
+        while i < tags.len() {
+            let start = i;
+            match tags[start].word {
+                Tag::Clear => {
+                    i += 1;
+                    while i < tags.len() && tags[i].word == Tag::Clear {
+                        i += 1;
+                    }
+                    let slice = self
+                        .bytes()
+                        .get(at + start..at + i)
+                        .ok_or("a bytes field out of output bounds")?;
+                    parts.push(self.intern(Term::Bytes(slice.to_vec())));
+                }
+                Tag::Byte(b, off) if tags[start].byte == 31 => {
+                    i += 1;
+                    while i < tags.len()
+                        && tags[i].word == Tag::Byte(b, off + (i - start) as u32)
+                        && tags[i].byte == 31
+                    {
+                        i += 1;
+                    }
+                    parts.push(self.bytes_part(b, off, i - start)?);
+                }
+                _ => return Err("a bytes field that is no bytes node".into()),
+            }
+        }
+        if parts.len() == 1 {
+            Ok(parts[0])
+        } else {
+            Ok(self.intern(Term::Concat(parts)))
+        }
+    }
+
+    /// Bytes `off..off + len` of lifted node `b` as a summary term.
+    fn bytes_part(&mut self, b: NodeId, off: u32, len: usize) -> Result<TermId, String> {
+        if let Some((arg, base, _)) = self.bytes_ref(b) {
+            return self
+                .input_bytes(arg, base + off as usize, len)
+                .ok_or_else(|| "a bytes field of no input bytes".into());
+        }
+        if let Node::Bytes(data) = self.node(b) {
+            let slice = data
+                .get(off as usize..off as usize + len)
+                .ok_or("a bytes slice out of range")?;
+            return Ok(self.intern(Term::Bytes(slice.to_vec())));
+        }
+        let whole_len = match &self.lift.nodes[b as usize].1 {
+            crate::Val::Bytes(v) => v.len(),
+            _ => return Err("a bytes part of a non-bytes node".into()),
+        };
+        let base = self.term(b)?;
+        if off == 0 && len == whole_len {
+            Ok(base)
+        } else {
+            Ok(self.intern(Term::Slice {
+                base,
+                offset: off as usize,
+                len,
+            }))
+        }
+    }
+
     /// The value a state field of type `ty` at `offset` holds after the entry.
     fn stored(&mut self, ty: Ty, offset: usize, tags: &[crate::ByteTag]) -> Result<TermId, String> {
         match ty {
@@ -405,16 +440,46 @@ impl<'a> Resolve<'a> {
                 Some(&Node::Encode(Codec::Scalar, n, 0)) => self.term(n),
                 _ => Err("a scalar field that is no scalar encoding".into()),
             },
-            Ty::Bytes(_) => match self.bytes_of(tags) {
-                Some((b, 0)) if self.bytes_ref(b).is_none() => self.term(b),
-                // Bytes of an input, such as the field itself left unchanged.
-                Some((b, at)) => match self.bytes_ref(b) {
-                    Some((arg, off, _)) => self.input_at(arg, off + at as usize, 32, Ty::BYTES, 32),
-                    None => None,
+            Ty::Bytes(_) => self.bytes_term(offset, tags),
+            Ty::Point if tags.len() == 65 => {
+                let mut coords = Vec::with_capacity(2);
+                for k in 0..2 {
+                    match self.whole(&tags[32 * k..32 * k + 32]).map(|e| self.node(e)) {
+                        Some(&Node::Encode(Codec::Word(_), m, c)) => coords.push((m, c)),
+                        _ => return Err("a point field that is no coordinate words".into()),
+                    }
                 }
-                .ok_or_else(|| "a bytes field of no input bytes".into()),
-                None => Err("a bytes field that is no bytes node".into()),
-            },
+                if tags[64].word != Tag::Clear {
+                    return Err("a point field with a non-clear infinity flag".into());
+                }
+                let (p, _) = coords[0];
+                if (0..).zip(&coords).all(|(k, &(m, c))| m == p && c == k) {
+                    return self.term(p);
+                }
+                let read = |(k, &(m, _)): (usize, &(NodeId, u8))| match self.node(m) {
+                    Node::Decode(Codec::Word(_), s) => {
+                        self.bytes_ref(*s) == Some((Arg::State, offset + 32 * k, 32))
+                    }
+                    _ => false,
+                };
+                if coords.iter().enumerate().all(read) {
+                    return Ok(self.field(offset, 65).expect("the field itself"));
+                }
+                let from = |(k, &(m, _)): (usize, &(NodeId, u8))| match self.node(m) {
+                    Node::Decode(Codec::Word(_), s) => match self.bytes_ref(*s) {
+                        Some((Arg::State, off, 32)) => off.checked_sub(32 * k),
+                        _ => None,
+                    },
+                    _ => None,
+                };
+                let offs: Vec<_> = coords.iter().enumerate().map(from).collect();
+                match offs[0] {
+                    Some(off) if offs.iter().all(|&o| o == Some(off)) => self
+                        .field(off, 65)
+                        .ok_or_else(|| "a point copied from no field".into()),
+                    _ => Err("a point field mixing coordinates".into()),
+                }
+            }
             Ty::Point if tags.len() == 128 => {
                 let mut coords = Vec::new();
                 for k in 0..4 {
@@ -457,14 +522,12 @@ impl<'a> Resolve<'a> {
         }
     }
 
-    /// The value an outbox slot of type `ty` carries.
-    fn sent(&mut self, ty: Ty, tags: &[crate::ByteTag]) -> Result<TermId, String> {
+    /// The value an outbox slot of type `ty` at byte offset `at` carries.
+    fn sent(&mut self, ty: Ty, at: usize, tags: &[crate::ByteTag]) -> Result<TermId, String> {
         if matches!(ty, Ty::Bytes(_)) {
-            return self.stored(ty, usize::MAX, tags);
+            return self.bytes_term(at, tags);
         }
         if tags.iter().all(|t| t.word == Tag::Clear) {
-            let at = tags.as_ptr() as usize - self.lift.output.as_ptr() as usize;
-            let at = at / std::mem::size_of::<crate::ByteTag>();
             let bytes = &self.bytes()[at..at + tags.len()];
             let group = self.g.backend.profile.group;
             let constant = match ty {
@@ -518,6 +581,27 @@ impl<'a> Resolve<'a> {
     /// constants, which the AST engine keeps as an atom.
     fn constant(&mut self, ty: Ty, bytes: &[u8]) -> Option<TermId> {
         let term = match ty {
+            Ty::Bytes(_) => Term::Bytes(bytes.to_vec()),
+            Ty::Point if bytes.len() == 65 => {
+                let be = |x: [u64; 4]| {
+                    x.iter()
+                        .rev()
+                        .flat_map(|l| l.to_be_bytes())
+                        .collect::<Vec<_>>()
+                };
+                if bytes == self.default(ty) {
+                    Term::Identity
+                } else {
+                    if bytes[64] != 0 {
+                        return None;
+                    }
+                    let g = (self.g.curve.generators.iter()).find(|g| {
+                        let [x, y] = g.affine.map(|c| be(c.limbs));
+                        bytes[..32] == x[..] && bytes[32..64] == y[..]
+                    })?;
+                    Term::Generator(g.name.clone())
+                }
+            }
             Ty::Point if bytes.len() == 128 => {
                 let word = |k: usize| &bytes[32 * k..32 * k + 32];
                 let le = |x: [u64; 4]| x.iter().flat_map(|l| l.to_le_bytes()).collect::<Vec<_>>();
@@ -571,6 +655,53 @@ impl<'a> Resolve<'a> {
         self.input_at(arg, off, len, ty, draw_len)
     }
 
+    /// A byte slice of an entry input: a whole field, inbox slot or `Bytes<N>` draw, or a
+    /// slice within one.
+    fn input_bytes(&mut self, arg: Arg, off: usize, len: usize) -> Option<TermId> {
+        if let Some(whole) = self.input_at(arg, off, len, Ty::Bytes(len), len) {
+            return Some(whole);
+        }
+        let end = off.checked_add(len)?;
+        let (base, rel) = match arg {
+            Arg::State => {
+                let v = (self.role.state.iter()).find(
+                    |v| matches!(v.ty, Ty::Bytes(w) if v.offset <= off && end <= v.offset + w),
+                )?;
+                (self.intern(Term::Field(v.name.clone())), off - v.offset)
+            }
+            Arg::Inbox => {
+                let s = (self.entry.inbox.iter()).find(|s| {
+                    matches!(self.g.messages[s.message].ty, Ty::Bytes(w) if s.offset <= off && end <= s.offset + w)
+                })?;
+                let m = &self.g.messages[s.message];
+                (self.intern(Term::Inbox(m.var.clone())), off - s.offset)
+            }
+            Arg::Rand => {
+                let slot = off / 64;
+                let base_off = slot * 64;
+                let d = &self.g.draws[*self.entry.draws.get(slot)?];
+                let Ty::Bytes(w) = d.ty else {
+                    return None;
+                };
+                if end > base_off + w {
+                    return None;
+                }
+                (
+                    self.intern(Term::Draw {
+                        var: d.var.clone(),
+                        bytes: Some(w),
+                    }),
+                    off - base_off,
+                )
+            }
+        };
+        Some(self.intern(Term::Slice {
+            base,
+            offset: rel,
+            len,
+        }))
+    }
+
     fn input_at(
         &mut self,
         arg: Arg,
@@ -593,7 +724,10 @@ impl<'a> Resolve<'a> {
             }
             Arg::Rand => {
                 let d = &self.g.draws[*self.entry.draws.get(off / 64)?];
-                let bytes = ty == Ty::BYTES;
+                let bytes = match ty {
+                    Ty::Bytes(n) => Some(n),
+                    _ => None,
+                };
                 (off.is_multiple_of(64) && len == draw_len && d.ty == ty).then(|| Term::Draw {
                     var: d.var.clone(),
                     bytes,
@@ -611,14 +745,28 @@ impl<'a> Resolve<'a> {
         let node = self.node(n);
         let none = |what: &str| format!("{what} ({node:?})");
         let t = match node {
-            Node::Input(_) | Node::Slice(..) => self
-                .input(n, Ty::BYTES, 32)
-                .ok_or_else(|| none("bytes that are no input value"))?,
+            Node::Bytes(b) => self.intern(Term::Bytes(b.clone())),
+            Node::Concat(parts) => {
+                let mut ps = Vec::with_capacity(parts.len());
+                for &p in parts {
+                    ps.push(self.term(p)?);
+                }
+                self.intern(Term::Concat(ps))
+            }
+            Node::Input(_) | Node::Slice(..) => match self.bytes_ref(n) {
+                Some((arg, off, len)) => self
+                    .input_bytes(arg, off, len)
+                    .ok_or_else(|| none("bytes that are no input value"))?,
+                None => match node {
+                    &Node::Slice(m, off, len) => self.bytes_part(m, off, len as usize)?,
+                    _ => return Err(none("bytes that are no input value")),
+                },
+            },
             &Node::Decode(Codec::Scalar, b) => self
                 .input(b, Ty::Scalar, 0)
                 .ok_or_else(|| none("a scalar decoded from no input"))?,
             &Node::Decode(Codec::Coords(_), b) => match self.bytes_ref(b) {
-                Some((Arg::State, off, 128)) => self.field(off, 128),
+                Some((Arg::State, off, len @ (65 | 128))) => self.field(off, len),
                 _ => None,
             }
             .ok_or_else(|| none("a point read from no state field"))?,
@@ -657,7 +805,10 @@ impl<'a> Resolve<'a> {
             &Node::Sub(a, b) => self.pair(a, b, Term::Sub)?,
             &Node::Mul(a, b) => self.pair(a, b, Term::Mul)?,
             &Node::PointAdd(a, b) => self.pair(a, b, Term::PointAdd)?,
-            &Node::Eq(a, b) => self.pair(a, b, Term::Eq)?,
+            &Node::Eq(a, b) => match self.point_inf_eq(a, b).or_else(|| self.point_inf_eq(b, a)) {
+                Some(t) => t,
+                None => self.pair(a, b, Term::Eq)?,
+            },
             &Node::Neg(a) => self.one(a, Term::Neg)?,
             &Node::Inv(a) => self.one(a, Term::Inv)?,
             &Node::PointDbl(a) => self.one(a, Term::PointDbl)?,
@@ -694,6 +845,26 @@ impl<'a> Resolve<'a> {
         };
         self.memo.insert(n, t);
         Ok(t)
+    }
+
+    /// `state[v.offset + 64] == 1` for a 65-byte secp256k1 point state field `v` is
+    /// `v == Identity`.
+    fn point_inf_eq(&mut self, slice: NodeId, lit: NodeId) -> Option<TermId> {
+        let Node::Bytes(b) = self.node(lit) else {
+            return None;
+        };
+        if b.as_slice() != [1] {
+            return None;
+        }
+        let (Arg::State, off, 1) = self.bytes_ref(slice)? else {
+            return None;
+        };
+        let v = (self.role.state.iter()).find(|v| {
+            v.ty == Ty::Point && self.g.backend.state_len(v.ty) == 65 && v.offset + 64 == off
+        })?;
+        let f = self.intern(Term::Field(v.name.clone()));
+        let id = self.intern(Term::Identity);
+        Some(self.intern(Term::Eq(f, id)))
     }
 
     fn pair(

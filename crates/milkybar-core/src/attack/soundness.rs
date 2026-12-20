@@ -838,7 +838,7 @@ pub(super) fn summary_analyze_soundness<F: Field>(
         nonce: None,
         challenge_form: None,
     };
-    if summary.gap.is_some() {
+    if summary.gap.is_some() || summary.has_branches() {
         shape.gate = SoundnessGate::NoSummary;
         return shape;
     }
@@ -847,7 +847,7 @@ pub(super) fn summary_analyze_soundness<F: Field>(
         .filter(|e| e.role == verifier && e.part == Part::Verify)
         .collect();
     let asserts: Vec<At> = (verify.iter())
-        .flat_map(|e| e.constraints.iter().map(move |c| (*e, c)))
+        .flat_map(|e| e.paths[0].constraints.iter().map(move |c| (*e, c)))
         .filter(|(_, c)| matches!(c.2, Check::Protocol(_)))
         .map(|(e, c)| (e, c.0))
         .collect();
@@ -858,12 +858,12 @@ pub(super) fn summary_analyze_soundness<F: Field>(
         let mut nodes = BTreeSet::new();
         reachable(e, n, &mut nodes);
         nodes.into_iter().any(|m| {
-            matches!(&e.nodes[m as usize], Node::Field(v) | Node::Inbox(v) | Node::Draw { var: v, .. } if v == var)
+            matches!(&e.paths[0].nodes[m as usize], Node::Field(v) | Node::Inbox(v) | Node::Draw { var: v, .. } if v == var)
         })
     };
     let statement_vars: Vec<String> = (summary.entries.iter())
         .filter(|e| e.role == owner && e.part == Part::Setup)
-        .flat_map(|e| e.writes.iter().map(move |w| (e, w)))
+        .flat_map(|e| e.paths[0].writes.iter().map(move |w| (e, w)))
         .filter(|(e, (v, n))| {
             facts.origin(owner, v) == Some(Origin::Public) && reads((e, *n), witness)
         })
@@ -875,10 +875,11 @@ pub(super) fn summary_analyze_soundness<F: Field>(
     let steps =
         || (summary.entries.iter()).filter(|e| e.role == owner && matches!(e.part, Part::Step(_)));
     // The response: the first write of the owner's steps that reads the witness.
-    let Some(entry) = steps().find(|e| e.writes.iter().any(|w| reads((e, w.1), witness))) else {
+    let Some(entry) = steps().find(|e| e.paths[0].writes.iter().any(|w| reads((e, w.1), witness)))
+    else {
         return shape;
     };
-    let [(response, at)] = (entry.writes.iter())
+    let [(response, at)] = (entry.paths[0].writes.iter())
         .filter(|w| reads((entry, w.1), witness))
         .map(|w| (w.0.as_str(), w.1))
         .collect::<Vec<_>>()[..]
@@ -887,13 +888,14 @@ pub(super) fn summary_analyze_soundness<F: Field>(
         return shape;
     };
     shape.response = Some(response.to_string());
-    let is_witness = |n: NodeId| matches!(&entry.nodes[n as usize], Node::Field(v) if v == witness);
-    let cofactor = |n: NodeId| match entry.nodes[n as usize] {
+    let is_witness =
+        |n: NodeId| matches!(&entry.paths[0].nodes[n as usize], Node::Field(v) if v == witness);
+    let cofactor = |n: NodeId| match entry.paths[0].nodes[n as usize] {
         Node::Mul(a, b) if is_witness(a) => Some(b),
         Node::Mul(a, b) if is_witness(b) => Some(a),
         _ => None,
     };
-    let (nonce, challenge) = match (cofactor(at), &entry.nodes[at as usize]) {
+    let (nonce, challenge) = match (cofactor(at), &entry.paths[0].nodes[at as usize]) {
         (Some(c), _) => (None, Some(c)),
         (None, &Node::Add(a, b)) => match (cofactor(a), cofactor(b)) {
             (_, Some(c)) => (var_name(entry, a), Some(c)),
@@ -905,11 +907,11 @@ pub(super) fn summary_analyze_soundness<F: Field>(
     shape.nonce = nonce.map(String::from);
     if let Some(k) = nonce {
         // The first write of the owner's steps that reads the nonce and a generator.
-        let commitments = steps().flat_map(|e| e.writes.iter().map(move |w| (e, w)));
+        let commitments = steps().flat_map(|e| e.paths[0].writes.iter().map(move |w| (e, w)));
         let generator = |(e, n): At| {
             let mut nodes = BTreeSet::new();
             reachable(e, n, &mut nodes);
-            (nodes.into_iter()).any(|m| matches!(e.nodes[m as usize], Node::Generator(_)))
+            (nodes.into_iter()).any(|m| matches!(e.paths[0].nodes[m as usize], Node::Generator(_)))
         };
         shape.commitment = commitments
             .filter(|(e, (_, n))| reads((e, *n), k) && generator((e, *n)))
@@ -947,7 +949,7 @@ pub(super) fn summary_analyze_soundness<F: Field>(
     if shape.gate != SoundnessGate::VacuousVerify {
         let start = (entry, challenge);
         let resolved = resolve(&facts, owner, start);
-        let receives = match &resolved.0.nodes[resolved.1 as usize] {
+        let receives = match &resolved.0.paths[0].nodes[resolved.1 as usize] {
             Node::Field(v) | Node::Inbox(v) => facts.delivered(owner, v),
             _ => false,
         };
@@ -970,7 +972,7 @@ pub(super) fn summary_analyze_soundness<F: Field>(
 
 /// A constraint `l == r` whose sides have the same integer polynomial normal form.
 fn tautology((e, n): At) -> bool {
-    let Node::Eq(l, r) = e.nodes[n as usize] else {
+    let Node::Eq(l, r) = e.paths[0].nodes[n as usize] else {
         return false;
     };
     l == r || matches!((summary_nf(e, l), summary_nf(e, r)), (Some(a), Some(b)) if a == b)
@@ -1006,7 +1008,7 @@ fn summary_nf(e: &Entry, n: NodeId) -> Option<BTreeMap<Vec<NodeId>, i128>> {
         Some(out)
     }
     let atom = || Some(BTreeMap::from([(vec![n], 1)]));
-    match &e.nodes[n as usize] {
+    match &e.paths[0].nodes[n as usize] {
         Node::Const(le) if le[8..].iter().all(|b| *b == 0) => {
             let v = i128::from(u64::from_le_bytes(le[..8].try_into().expect("8 bytes")));
             Some(
@@ -1032,7 +1034,7 @@ fn summary_nf(e: &Entry, n: NodeId) -> Option<BTreeMap<Vec<NodeId>, i128>> {
 /// Follows a field or delivery through the owner's bindings, as `let c = c0` aliases `c0`.
 fn resolve<'s>(facts: &Facts<'s>, owner: &str, mut at: At<'s>) -> At<'s> {
     for _ in 0..16 {
-        let (Node::Field(v) | Node::Inbox(v)) = &at.0.nodes[at.1 as usize] else {
+        let (Node::Field(v) | Node::Inbox(v)) = &at.0.paths[0].nodes[at.1 as usize] else {
             break;
         };
         match first_writer(facts, owner, v) {
@@ -1052,7 +1054,7 @@ fn summary_payload<F: Field>(e: &Entry, items: &[(u8, NodeId)]) -> Payload<F> {
             out.insert(v.to_string());
             return;
         }
-        match &e.nodes[n as usize] {
+        match &e.paths[0].nodes[n as usize] {
             Node::Generator(g) => {
                 out.insert(g.clone());
             }
@@ -1060,6 +1062,7 @@ fn summary_payload<F: Field>(e: &Entry, items: &[(u8, NodeId)]) -> Payload<F> {
             | Node::Inbox(_)
             | Node::Draw { .. }
             | Node::Const(_)
+            | Node::Bytes(_)
             | Node::Identity
             | Node::True => {}
             Node::Add(a, b)
@@ -1076,7 +1079,9 @@ fn summary_payload<F: Field>(e: &Entry, items: &[(u8, NodeId)]) -> Payload<F> {
             | Node::PointDbl(a)
             | Node::PointNeg(a)
             | Node::Not(a)
-            | Node::NonZero(a) => names(e, *a, out),
+            | Node::NonZero(a)
+            | Node::Slice { base: a, .. } => names(e, *a, out),
+            Node::Concat(parts) => parts.iter().for_each(|p| names(e, *p, out)),
             Node::Msm(pairs) => pairs.iter().for_each(|&(k, p)| {
                 names(e, k, out);
                 names(e, p, out);
@@ -1087,13 +1092,15 @@ fn summary_payload<F: Field>(e: &Entry, items: &[(u8, NodeId)]) -> Payload<F> {
     let mut refs = BTreeSet::new();
     items.iter().for_each(|&(_, m)| names(e, m, &mut refs));
     let args = (items.iter())
-        .map(|&(_, m)| match (&e.nodes[m as usize], var_name(e, m)) {
-            (Node::Const(le), _) => {
-                const_scalar(F::GROUP, le).map_or(Arg::Other, |x| Arg::Const(F::from_fq(x)))
-            }
-            (_, Some(v)) => Arg::Name(v.to_string()),
-            _ => Arg::Other,
-        })
+        .map(
+            |&(_, m)| match (&e.paths[0].nodes[m as usize], var_name(e, m)) {
+                (Node::Const(le), _) => {
+                    const_scalar(F::GROUP, le).map_or(Arg::Other, |x| Arg::Const(F::from_fq(x)))
+                }
+                (_, Some(v)) => Arg::Name(v.to_string()),
+                _ => Arg::Other,
+            },
+        )
         .collect();
     Payload { args, refs }
 }
@@ -1114,7 +1121,7 @@ fn summary_linear<F: Field>(
         constant: c,
     };
     let go = |m: NodeId| summary_linear::<F>(facts, owner, (e, m), depth + 1);
-    match &e.nodes[n as usize] {
+    match &e.paths[0].nodes[n as usize] {
         Node::Field(v) | Node::Inbox(v) => {
             summary_linear::<F>(facts, owner, first_writer(facts, owner, v)?, depth + 1)
         }
@@ -1144,8 +1151,8 @@ fn summary_linear<F: Field>(
                 hash_coef: f.hash_coef * k,
                 constant: f.constant * k,
             };
-            let sub = matches!(e.nodes[n as usize], Node::Sub(..));
-            match &e.nodes[n as usize] {
+            let sub = matches!(e.paths[0].nodes[n as usize], Node::Sub(..));
+            match &e.paths[0].nodes[n as usize] {
                 Node::Add(..) | Node::Sub(..) if l.hash.is_none() || r.hash.is_none() => {
                     let sign = if sub { -F::ONE } else { F::ONE };
                     let (hash, hash_coef) = match r.hash.is_some() {
@@ -1185,7 +1192,7 @@ fn summary_single<F: Field>(
             Err(_) => None,
         }
     };
-    match &e.nodes[n as usize] {
+    match &e.paths[0].nodes[n as usize] {
         Node::Field(v) | Node::Inbox(v) => {
             summary_single::<F>(facts, owner, first_writer(facts, owner, v)?, depth + 1)
         }

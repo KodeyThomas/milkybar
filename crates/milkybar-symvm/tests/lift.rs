@@ -2,7 +2,7 @@
 //! check, each branch rule gives its constraint or guard, and each case that gives `UNKNOWN`
 //! has a fixture.
 
-use milkybar_symvm::{Group, Input, Lift, Node, Reason, Tag, Unknown, Val, lift};
+use milkybar_symvm::{Group, Input, Lift, Node, Reason, Tag, Unknown, Val, lift, lift_paths};
 use milkybar_vm::asm::Program;
 use milkybar_vm::opcode::{self, Isa};
 use milkybar_vm::precompile;
@@ -349,6 +349,35 @@ fn branch_rules() {
         reason("bytes_eq_reversed", &g, &[long(), b()]),
         Reason::BranchOnUnmodelled
     );
+}
+
+#[test]
+fn lift_paths_collects_both_branches_and_enforces_cap() {
+    let g = ed();
+    let (artifact, e) = fixture("eq_guard");
+    let same = vec![scalar(4), scalar(4)];
+    let diff = vec![scalar(4), scalar(5)];
+    let same2 = vec![scalar(7), scalar(7)];
+    let leaves = lift_paths(
+        &artifact,
+        e,
+        &same,
+        &[diff.clone(), same2.clone()],
+        &g,
+        &[],
+        &profile(),
+        2,
+    )
+    .expect("runs")
+    .expect("both paths lift");
+    assert_eq!(leaves.len(), 2);
+    assert!(matches!(leaves[0].guards[..], [(_, true)]));
+    assert!(matches!(leaves[1].guards[..], [(_, false)]));
+    // A cap of 1 rejects the second distinct guard path with PathLimit.
+    let err = lift_paths(&artifact, e, &same, &[diff], &g, &[], &profile(), 1)
+        .expect("runs")
+        .expect_err("PathLimit");
+    assert_eq!(err.reason, Reason::PathLimit);
 }
 
 #[test]
