@@ -1,11 +1,14 @@
-// ECDSA secp256k1/SHA-256 (include secp256k1.mb, sha256.mb first): RFC 6979 signing with a
+// ECDSA secp256k1/SHA-256 on secp256k1.mb and sha256.mb: RFC 6979 signing with a
 // 256-attempt retry bound, low-S strict-DER output; strict-DER verify accepts low and high S.
 // Signing is constant-time in the key and the nonce (the retry loop branches only with
 // negligible probability); verification is variable-time.
 
+import "secp256k1.mb" as secp;
+import "sha256.mb" as sha256;
+
 pub struct EcdsaKeyRes {
     ok: bool,
-    e: Enc,
+    e: secp::Enc,
 }
 
 // DER signature output: `len` bytes of `b` are the signature; bytes past
@@ -34,7 +37,7 @@ struct EcdsaParseRes {
 }
 
 fn ecdsa_key_bad() -> EcdsaKeyRes {
-    return EcdsaKeyRes { ok: false, e: encode(INF, true) };
+    return EcdsaKeyRes { ok: false, e: secp::encode(secp::INF, true) };
 }
 
 fn ecdsa_sig_bad() -> EcdsaSig {
@@ -43,19 +46,19 @@ fn ecdsa_sig_bad() -> EcdsaSig {
 
 // All-ones unless 0 < d < N, computed without branching on the secret d; callers reject once.
 fn ecdsa_bad_key_mask(d: u256) -> u256 {
-    return ct_eq_mask(d, 0u256) | ~borrow_mask(d, N);
+    return secp::ct_eq_mask(d, 0u256) | ~secp::borrow_mask(d, secp::N);
 }
 
 pub fn ecdsa_public_key(sk: secret bytes) -> EcdsaKeyRes {
     if len(sk) != 32u64 {
         return ecdsa_key_bad();
     }
-    let d = be_at(sk, 0u64);
+    let d = secp::be_at(sk, 0u64);
     if declassify(ecdsa_bad_key_mask(d) != 0u256, "an invalid key is rejected once, after a branch-free check") {
         return ecdsa_key_bad();
     }
-    let p = pmul(d, G);
-    return EcdsaKeyRes { ok: true, e: encode(p, true) };
+    let p = secp::pmul(d, secp::G);
+    return EcdsaKeyRes { ok: true, e: secp::encode(p, true) };
 }
 
 // Append one minimal DER INTEGER for `v` at `buf.len`; `len` starts at 2 (the SEQUENCE tag
@@ -67,21 +70,21 @@ fn ecdsa_put_int(buf: EcdsaDerBuf, v: u256) -> EcdsaDerBuf {
     // Significant bytes of v (at least one), then a 0x00 pad if the top one has its high bit.
     let mut sig: u256 = 0u256;
     for j in 0..32u64 {
-        sig = sig + (1u256 & ~ct_eq_mask(v >> (8u64 * j), 0u256));
+        sig = sig + (1u256 & ~secp::ct_eq_mask(v >> (8u64 * j), 0u256));
     }
-    sig = sig + (1u256 & ct_eq_mask(sig, 0u256));
+    sig = sig + (1u256 & secp::ct_eq_mask(sig, 0u256));
     let top = (v >> (8u64 * ((sig - 1u256) as u64))) & 0xFFu256;
     let n = sig + (top >> 7u64);
     let pos = b.len as u256;
     for i in 0..72u64 {
         let rel = (i as u256) -% pos;
-        let content = ~borrow_mask(rel, 2u256) & borrow_mask(rel, n + 2u256);
+        let content = ~secp::borrow_mask(rel, 2u256) & secp::borrow_mask(rel, n + 2u256);
         // Byte q of the n-byte big-endian encoding: v >> 8 * (n - 1 - q), in two shifts so
         // neither reaches 256 (the pad byte is v >> 8 * sig = 0).
         let half = 4u64 * (((n + 1u256 -% rel) & content) as u64);
         let byte = ((v >> half) >> half) & 0xFFu256 & content;
-        let tag = 0x02u256 & ct_eq_mask(rel, 0u256);
-        let length = n & ct_eq_mask(rel, 1u256);
+        let tag = 0x02u256 & secp::ct_eq_mask(rel, 0u256);
+        let length = n & secp::ct_eq_mask(rel, 1u256);
         b.b[i] = b.b[i] | ((byte | tag | length) as u8);
     }
     b.len = b.len + 2u64 + (n as u64);
@@ -118,46 +121,46 @@ pub fn ecdsa_sign(sk: secret bytes, msg: bytes) -> EcdsaSig {
     if len(sk) != 32u64 {
         return ecdsa_sig_bad();
     }
-    let d = be_at(sk, 0u64);
+    let d = secp::be_at(sk, 0u64);
     if declassify(ecdsa_bad_key_mask(d) != 0u256, "an invalid key is rejected once, after a branch-free check") {
         return ecdsa_sig_bad();
     }
-    let z = from_be32(sha256_msg(msg));
+    let z = secp::from_be32(sha256::sha256_msg(msg));
     let mut z_mod = z;
-    if z_mod >= N {
-        z_mod = z_mod - N;
+    if z_mod >= secp::N {
+        z_mod = z_mod - secp::N;
     }
-    let x_arr = to_be32(d);
-    let h_arr = to_be32(z_mod);
+    let x_arr = secp::to_be32(d);
+    let h_arr = secp::to_be32(z_mod);
     let mut v_arr: [u8; 32] = [1u8; 32];
     let mut k_arr: [u8; 32] = [0u8; 32];
-    k_arr = sha256_hmac32_4(k_arr, v_arr, 0x00u8, x_arr, h_arr);
-    v_arr = sha256_hmac32_1(k_arr, v_arr);
-    k_arr = sha256_hmac32_4(k_arr, v_arr, 0x01u8, x_arr, h_arr);
-    v_arr = sha256_hmac32_1(k_arr, v_arr);
+    k_arr = sha256::sha256_hmac32_4(k_arr, v_arr, 0x00u8, x_arr, h_arr);
+    v_arr = sha256::sha256_hmac32_1(k_arr, v_arr);
+    k_arr = sha256::sha256_hmac32_4(k_arr, v_arr, 0x01u8, x_arr, h_arr);
+    v_arr = sha256::sha256_hmac32_1(k_arr, v_arr);
 
     let mut out = ecdsa_sig_bad();
     let mut found = false;
     for attempt in 0..256u64 {
         if !found {
             // RFC 6979 step h: T = HMAC_K(V), qlen = 256 so one block.
-            v_arr = sha256_hmac32_1(k_arr, v_arr);
-            let kk = from_be32(v_arr);
+            v_arr = sha256::sha256_hmac32_1(k_arr, v_arr);
+            let kk = secp::from_be32(v_arr);
             let kk_ok = ecdsa_bad_key_mask(kk) == 0u256;
             if declassify(kk_ok, "an out-of-range RFC 6979 candidate has probability < 2^-128") {
-                let pt = pmul(kk, G);
+                let pt = secp::pmul(kk, secp::G);
                 let mut r = declassify(pt.x, "r is published in the signature");
-                if r >= N {
-                    r = r - N;
+                if r >= secp::N {
+                    r = r - secp::N;
                 }
                 if r != 0u256 {
-                    let kinv = sinv(kk);
-                    let rd = smul(r, d);
-                    let sum = sadd(z_mod, rd.v);
-                    let s0 = smul(kinv.v, sum.v);
+                    let kinv = secp::sinv(kk);
+                    let rd = secp::smul(r, d);
+                    let sum = secp::sadd(z_mod, rd.v);
+                    let s0 = secp::smul(kinv.v, sum.v);
                     if declassify(s0.v != 0u256, "s = 0 has probability < 2^-128") {
                         // Low S, selected without branching on s.
-                        let low = ct_select(borrow_mask(N / 2u256, s0.v), N -% s0.v, s0.v);
+                        let low = secp::ct_select(secp::borrow_mask(secp::N / 2u256, s0.v), secp::N -% s0.v, s0.v);
                         let s = declassify(low, "s is published in the signature");
                         out = ecdsa_der_of(r, s);
                         found = true;
@@ -166,8 +169,8 @@ pub fn ecdsa_sign(sk: secret bytes, msg: bytes) -> EcdsaSig {
             }
             if !found {
                 // K = HMAC_K(V || 0x00); V = HMAC_K(V) with the new K.
-                k_arr = sha256_hmac32_2(k_arr, v_arr, 0x00u8);
-                v_arr = sha256_hmac32_1(k_arr, v_arr);
+                k_arr = sha256::sha256_hmac32_2(k_arr, v_arr, 0x00u8);
+                v_arr = sha256::sha256_hmac32_1(k_arr, v_arr);
             }
         }
     }
@@ -240,11 +243,11 @@ fn ecdsa_parse_der(sig: bytes) -> EcdsaDer {
         return bad;
     }
     let rp = ecdsa_parse_int(sig, 2u64);
-    if rp.ok == false || rp.v == 0u256 || rp.v >= N {
+    if rp.ok == false || rp.v == 0u256 || rp.v >= secp::N {
         return bad;
     }
     let sp = ecdsa_parse_int(sig, rp.next);
-    if sp.ok == false || sp.v == 0u256 || sp.v >= N {
+    if sp.ok == false || sp.v == 0u256 || sp.v >= secp::N {
         return bad;
     }
     if sp.next != n {
@@ -258,28 +261,28 @@ pub fn ecdsa_verify(pk: bytes, msg: bytes, sig: bytes) -> bool {
     if der.ok == false {
         return false;
     }
-    let key = decode(pk);
+    let key = secp::decode(pk);
     if key.ok == false || key.p.inf {
         return false;
     }
-    let z = from_be32(sha256_msg(msg));
+    let z = secp::from_be32(sha256::sha256_msg(msg));
     let mut z_mod = z;
-    if z_mod >= N {
-        z_mod = z_mod - N;
+    if z_mod >= secp::N {
+        z_mod = z_mod - secp::N;
     }
-    let w = sinv(der.s);
+    let w = secp::sinv(der.s);
     if w.ok == false {
         return false;
     }
-    let u1 = smul(z_mod, w.v);
-    let u2 = smul(der.r, w.v);
-    let pt = pmul_double_vartime(u1.v, u2.v, key.p);
+    let u1 = secp::smul(z_mod, w.v);
+    let u2 = secp::smul(der.r, w.v);
+    let pt = secp::pmul_double_vartime(u1.v, u2.v, key.p);
     if pt.inf {
         return false;
     }
     let mut rx = pt.x;
-    if rx >= N {
-        rx = rx - N;
+    if rx >= secp::N {
+        rx = rx - secp::N;
     }
     return rx == der.r;
 }
@@ -290,7 +293,7 @@ test "ecdsa: public key and deterministic low-S sign (sk=1)" {
     let sk = b"\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x01";
     let k = ecdsa_public_key(sk);
     assert(k.ok);
-    assert(enc_eq(k.e, b"\x02\x79\xbe\x66\x7e\xf9\xdc\xbb\xac\x55\xa0\x62\x95\xce\x87\x0b\x07\x02\x9b\xfc\xdb\x2d\xce\x28\xd9\x59\xf2\x81\x5b\x16\xf8\x17\x98"));
+    assert(secp::enc_eq(k.e, b"\x02\x79\xbe\x66\x7e\xf9\xdc\xbb\xac\x55\xa0\x62\x95\xce\x87\x0b\x07\x02\x9b\xfc\xdb\x2d\xce\x28\xd9\x59\xf2\x81\x5b\x16\xf8\x17\x98"));
     let sig = ecdsa_sign(sk, b"");
     assert(sig.ok);
     assert(ecdsa_der_eq(sig, b"\x30\x44\x02\x20\x77\xc8\xd3\x36\x57\x2f\x6f\x46\x60\x55\xb5\xf7\x0f\x43\x38\x51\xf8\xf5\x35\xf6\xc4\xfc\x71\x13\x3a\x6c\xfd\x71\x07\x9d\x03\xb7\x02\x20\x0e\xd9\xf5\xeb\x8a\xa5\xb2\x66\xab\xac\x35\xd4\x16\xc3\x20\x7e\x7a\x53\x8b\xf5\xf3\x76\x49\x72\x7d\x7a\x98\x23\xb1\x06\x95\x77"));
@@ -298,7 +301,7 @@ test "ecdsa: public key and deterministic low-S sign (sk=1)" {
     assert(ecdsa_der_eq(sig2, b"\x30\x44\x02\x20\x77\xc8\xd3\x36\x57\x2f\x6f\x46\x60\x55\xb5\xf7\x0f\x43\x38\x51\xf8\xf5\x35\xf6\xc4\xfc\x71\x13\x3a\x6c\xfd\x71\x07\x9d\x03\xb7\x02\x20\x0e\xd9\xf5\xeb\x8a\xa5\xb2\x66\xab\xac\x35\xd4\x16\xc3\x20\x7e\x7a\x53\x8b\xf5\xf3\x76\x49\x72\x7d\x7a\x98\x23\xb1\x06\x95\x77"));
     let der = ecdsa_parse_der(b"\x30\x44\x02\x20\x77\xc8\xd3\x36\x57\x2f\x6f\x46\x60\x55\xb5\xf7\x0f\x43\x38\x51\xf8\xf5\x35\xf6\xc4\xfc\x71\x13\x3a\x6c\xfd\x71\x07\x9d\x03\xb7\x02\x20\x0e\xd9\xf5\xeb\x8a\xa5\xb2\x66\xab\xac\x35\xd4\x16\xc3\x20\x7e\x7a\x53\x8b\xf5\xf3\x76\x49\x72\x7d\x7a\x98\x23\xb1\x06\x95\x77");
     assert(der.ok);
-    assert(der.s <= N / 2u256);
+    assert(der.s <= secp::N / 2u256);
 }
 
 test "ecdsa: strict DER parser accepts minimal and rejects malformed" {

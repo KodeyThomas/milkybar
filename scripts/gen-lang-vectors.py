@@ -34,13 +34,14 @@ def manifest_bundle(name):
     raise KeyError("no bundle %s in lib/lang/bundles.txt" % name)
 
 
-# A curve library goes after the rest of its bundle (prims.mb, whose field precompiles it calls),
-# tests stripped; the suites below list bundles without that prefix, which read_library adds.
-CURVE_LIBS = {"ed25519.mb": ("prims.mb",), "secp256k1.mb": manifest_bundle("secp256k1")[:-1]}
-# Libraries that import their dependencies (WS17 M7(b)), with their aliases. A suite of only
-# these is a root that imports them and calls `ALIAS::name` (`qualify`); pasted into a suite of
-# legacy files, one loses its imports and qualifiers (`read_library`).
-IMPORTED = {"ed25519.mb": "ed", "ristretto255.mb": "rist"}
+# A curve library pasted into a suite of legacy files goes after prims.mb, whose field
+# precompiles it calls, tests stripped; the suites below list files without it, which
+# read_library adds.
+CURVE_LIBS = {"ed25519.mb": ("prims.mb",), "secp256k1.mb": ("prims.mb",)}
+# Libraries that import their dependencies (WS17 M7(b), M7(c)), with their aliases. A suite of
+# only these is a root that imports them and calls `ALIAS::name` (`qualify`); pasted into a suite
+# of legacy files, one loses its imports and qualifiers (`read_library`).
+IMPORTED = {"ed25519.mb": "ed", "ristretto255.mb": "rist", "secp256k1.mb": "secp"}
 # SUITE name -> (vector file under generated/, library file(s), pinned data-line count, curve tag)
 RISTRETTO_LIBS = ("ed25519.mb", "ristretto255.mb")
 SUITES = {

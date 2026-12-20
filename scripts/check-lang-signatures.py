@@ -123,51 +123,6 @@ def read_text(path):
         return fh.read()
 
 
-def manifest_bundle(name):
-    """The files of the lib/lang/bundles.txt bundle `name`, in include order."""
-    for line in read_text(os.path.join(LIB, "bundles.txt")).splitlines():
-        head, _, files = line.partition(":")
-        if not line.startswith("#") and head == name:
-            return files.split()
-    raise RunnerError("no bundle %s in lib/lang/bundles.txt" % name)
-
-
-# A curve library goes after the rest of its bundle: prims.mb, whose field precompiles it calls.
-# ed25519.mb imports prims.mb itself (WS17 M7(b)), and the Ed25519 suites import it.
-CURVE_LIBRARIES = {b[-1]: b[:-1] for b in map(manifest_bundle, ("secp256k1",))}
-
-
-def library(name):
-    text = read_text(os.path.join(LIB, name))
-    if name in CURVE_LIBRARIES:
-        deps = "".join(strip_tests(read_text(os.path.join(LIB, d))) for d in CURVE_LIBRARIES[name])
-        return deps + "\n" + text
-    return text
-
-
-def strip_tests(source):
-    """Remove top-level `test "..." { ... }` blocks from a library file.
-
-    Test blocks in lib/lang/ close with a lone `}` in column 0; the runner
-    keeps them only in the dedicated self-test programs.
-    """
-    out = []
-    lines = source.splitlines(True)
-    i = 0
-    while i < len(lines):
-        line = lines[i]
-        if line.startswith('test "'):
-            while i < len(lines) and lines[i].rstrip("\n") != "}":
-                i += 1
-            if i >= len(lines):
-                raise RunnerError("unterminated test block while stripping tests")
-            i += 1
-            continue
-        out.append(line)
-        i += 1
-    return "".join(out)
-
-
 def manifest_pins():
     pins = {}
     for raw in read_text(MANIFEST).splitlines():
@@ -225,25 +180,17 @@ def write_program(filename, library_text, blocks):
 
 
 def self_programs():
-    sha_both = library("sha256.mb").rstrip("\n") + "\n\n" + library("sha512.mb")
-    ecdsa_text = strip_tests(library("secp256k1.mb")) + "\n" + strip_tests(library("sha256.mb")) + "\n" + library("ecdsa_secp256k1.mb")
-    ecdh_text = strip_tests(library("secp256k1.mb")) + "\n" + library("ecdh_secp256k1.mb")
-    bip_text = strip_tests(library("secp256k1.mb")) + "\n" + strip_tests(library("sha256.mb")) + "\n" + library("bip340.mb")
-    programs = [
-        ("self_hashes", "self_hashes.mb", sha_both, None),
-        ("self_ecdsa", "self_ecdsa.mb", ecdsa_text, None),
-        ("self_bip340", "self_bip340.mb", bip_text, None),
-        ("self_ecdh", "self_ecdh.mb", ecdh_text, None),
-    ]
-    out = []
-    for name, filename, text, _ in programs:
-        path = os.path.join(OUT, filename)
-        os.makedirs(OUT, exist_ok=True)
-        with open(path, "w", encoding="utf-8") as fh:
-            fh.write(text.rstrip("\n") + "\n")
-        out.append((name, path, None))
-    # ed25519_sig.mb imports what it uses (WS17 M7(b)): its self-tests run with it as the root.
-    out.append(("self_ed25519", os.path.join(LIB, "ed25519_sig.mb"), None))
+    """The library self-test programs: both hashes in one file, then each signature library as
+    its own root, since it imports what it uses (WS17 M7(b), M7(c))."""
+    os.makedirs(OUT, exist_ok=True)
+    hashes = os.path.join(OUT, "self_hashes.mb")
+    texts = [read_text(os.path.join(LIB, f)).rstrip("\n") for f in ("sha256.mb", "sha512.mb")]
+    with open(hashes, "w", encoding="utf-8") as fh:
+        fh.write("\n\n".join(texts) + "\n")
+    out = [("self_hashes", hashes, None)]
+    for name, filename in (("self_ecdsa", "ecdsa_secp256k1.mb"), ("self_bip340", "bip340.mb"),
+                           ("self_ecdh", "ecdh_secp256k1.mb"), ("self_ed25519", "ed25519_sig.mb")):
+        out.append((name, os.path.join(LIB, filename), None))
     return out
 
 
@@ -252,16 +199,11 @@ def ed25519_lib_text():
     return 'import "std/ed25519_sig.mb" as edsig;\n'
 
 
-def ecdsa_lib_text():
-    return strip_tests(library("secp256k1.mb")) + "\n" + strip_tests(library("sha256.mb")) + "\n" + strip_tests(library("ecdsa_secp256k1.mb"))
-
-
-def ecdh_lib_text():
-    return strip_tests(library("secp256k1.mb")) + "\n" + strip_tests(library("ecdh_secp256k1.mb"))
-
-
-def bip340_lib_text():
-    return strip_tests(library("secp256k1.mb")) + "\n" + strip_tests(library("sha256.mb")) + "\n" + strip_tests(library("bip340.mb"))
+# The secp256k1 suites' roots import the library they test, which imports what it uses (WS17
+# M7(c)).
+ECDSA_IMPORT = 'import "std/ecdsa_secp256k1.mb" as ecdsa;\n'
+ECDH_IMPORT = 'import "std/ecdh_secp256k1.mb" as ecdh;\n'
+BIP340_IMPORT = 'import "std/bip340.mb" as bip340;\n'
 
 
 def suite_ed25519_rfc8032(pins, tamper_index=None):
@@ -407,14 +349,14 @@ def suite_ecdsa_wycheproof(pins, full=False):
             "let pk = %s;" % bytes_lit(row["pk"]),
             "let msg = %s;" % bytes_lit(row["msg"]),
             "let sig = %s;" % bytes_lit(row["sig"]),
-            "assert(ecdsa_verify(pk, msg, sig) == %s);" % ("true" if expected else "false"),
+            "assert(ecdsa::ecdsa_verify(pk, msg, sig) == %s);" % ("true" if expected else "false"),
         ]
         blocks.append(make_block("wycheproof_ecdsa_%d" % row["tcId"], body))
     if full and len(blocks) != ECDSA_WYCHEPROOF_TOTAL:
         raise RunnerError("materialized %d Wycheproof ECDSA vectors, want %d" % (len(blocks), ECDSA_WYCHEPROOF_TOTAL))
     if full and acceptable != 0:
         raise RunnerError("expected 0 acceptable Wycheproof ECDSA rows, got %d" % acceptable)
-    return ecdsa_lib_text(), blocks, ECDSA_POLICY
+    return ECDSA_IMPORT, blocks, ECDSA_POLICY
 
 
 def canonical_ecdh_scalar(raw):
@@ -492,16 +434,16 @@ def suite_ecdh_secp256k1(pins):
                 "let pub = %s;" % pub,
                 "let sk = %s;" % sk,
                 "let want = %s;" % bytes_lit(row["shared"]),
-                "let r = ecdh_shared(pub, sk);",
+                "let r = ecdh::ecdh_shared(pub, sk);",
                 "assert(r.ok);",
-                "assert(ecdh_eq(r, want));",
+                "assert(ecdh::ecdh_eq(r, want));",
             ]
         else:
             rejected += 1
             body = [
                 "let pub = %s;" % pub,
                 "let sk = %s;" % sk,
-                "assert(ecdh_shared(pub, sk).ok == false);",
+                "assert(ecdh::ecdh_shared(pub, sk).ok == false);",
             ]
         blocks.append(make_block("wycheproof_ecdh_%d" % row["tcId"], body))
     if len(blocks) != ECDH_WYCHEPROOF_TOTAL:
@@ -512,7 +454,7 @@ def suite_ecdh_secp256k1(pins):
             % (acceptable, acceptable_accepted, ECDH_ACCEPTABLE_TOTAL, ECDH_ACCEPTABLE_ACCEPTED))
     if accepted + rejected != ECDH_WYCHEPROOF_TOTAL:
         raise RunnerError("ECDH accepted+rejected count mismatch: %d+%d" % (accepted, rejected))
-    return ecdh_lib_text(), blocks, ECDH_POLICY
+    return ECDH_IMPORT, blocks, ECDH_POLICY
 
 
 def suite_bip340(pins):
@@ -538,7 +480,7 @@ def suite_bip340(pins):
             "let pk = %s;" % bytes_lit(pk),
             "let msg = %s;" % bytes_lit(msg),
             "let sig = %s;" % bytes_lit(sig),
-            "assert(bip340_verify(pk, msg, sig) == %s);" % ("true" if expected else "false"),
+            "assert(bip340::bip340_verify(pk, msg, sig) == %s);" % ("true" if expected else "false"),
         ]
         if sk_hex:
             sign_indices.append(index)
@@ -546,13 +488,13 @@ def suite_bip340(pins):
             body += [
                 "let sk = %s;" % bytes_lit(sk),
                 "let aux = %s;" % bytes_lit(aux),
-                "assert(bip340_key_eq(bip340_key(sk), pk));",
-                "assert(bip340_sig_eq(bip340_sign(sk, msg, aux), sig));",
+                "assert(bip340::bip340_key_eq(bip340::bip340_key(sk), pk));",
+                "assert(bip340::bip340_sig_eq(bip340::bip340_sign(sk, msg, aux), sig));",
             ]
         blocks.append(make_block("bip340_%d" % index, body))
     if sign_indices != BIP340_SIGN_INDICES:
         raise RunnerError("unexpected BIP-340 secret-key rows: %r (want %r)" % (sign_indices, BIP340_SIGN_INDICES))
-    return bip340_lib_text(), blocks, BIP340_POLICY
+    return BIP340_IMPORT, blocks, BIP340_POLICY
 
 
 def suite_generated(pins):
@@ -593,16 +535,16 @@ def suite_generated(pins):
         sk = hex_bytes(cols[1])
         pk = hex_bytes(cols[2])
         secp_blocks.append(make_block("gen_ecdsa_key_%d" % idx, [
-            "let k = ecdsa_public_key(%s);" % bytes_lit(sk),
+            "let k = ecdsa::ecdsa_public_key(%s);" % bytes_lit(sk),
             "assert(k.ok);",
-            "assert(enc_eq(k.e, %s));" % bytes_lit(pk),
+            "assert(secp::enc_eq(k.e, %s));" % bytes_lit(pk),
         ]))
     for idx, cols in enumerate(pick(secp_lines, "ecdsa_sign", 3)):
         sk = hex_bytes(cols[1])
         msg = hex_bytes(cols[2], allow_dash=True)
         sig = hex_bytes(cols[3])
         secp_blocks.append(make_block("gen_ecdsa_sign_%d" % idx, [
-            "assert(ecdsa_der_eq(ecdsa_sign(%s, %s), %s));" % (bytes_lit(sk), bytes_lit(msg), bytes_lit(sig)),
+            "assert(ecdsa::ecdsa_der_eq(ecdsa::ecdsa_sign(%s, %s), %s));" % (bytes_lit(sk), bytes_lit(msg), bytes_lit(sig)),
         ]))
     verify_rows = pick_value(secp_lines, "ecdsa_verify", 3, 1) + pick_value(secp_lines, "ecdsa_verify", 1, 0)
     for idx, cols in enumerate(verify_rows):
@@ -611,14 +553,14 @@ def suite_generated(pins):
         sig = hex_bytes(cols[3])
         want = cols[4] == "1"
         secp_blocks.append(make_block("gen_ecdsa_verify_%d" % idx, [
-            "assert(ecdsa_verify(%s, %s, %s) == %s);" % (
+            "assert(ecdsa::ecdsa_verify(%s, %s, %s) == %s);" % (
                 bytes_lit(pk), bytes_lit(msg), bytes_lit(sig), "true" if want else "false"),
         ]))
     for idx, cols in enumerate(pick(secp_lines, "bip340_key", 2)):
         sk = hex_bytes(cols[1])
         pk = hex_bytes(cols[2])
         secp_blocks.append(make_block("gen_bip340_key_%d" % idx, [
-            "assert(bip340_key_eq(bip340_key(%s), %s));" % (bytes_lit(sk), bytes_lit(pk)),
+            "assert(bip340::bip340_key_eq(bip340::bip340_key(%s), %s));" % (bytes_lit(sk), bytes_lit(pk)),
         ]))
     for idx, cols in enumerate(pick(secp_lines, "bip340_sign", 2)):
         sk = hex_bytes(cols[1])
@@ -626,7 +568,7 @@ def suite_generated(pins):
         aux = hex_bytes(cols[3])
         sig = hex_bytes(cols[4])
         secp_blocks.append(make_block("gen_bip340_sign_%d" % idx, [
-            "assert(bip340_sig_eq(bip340_sign(%s, %s, %s), %s));" % (
+            "assert(bip340::bip340_sig_eq(bip340::bip340_sign(%s, %s, %s), %s));" % (
                 bytes_lit(sk), bytes_lit(msg), bytes_lit(aux), bytes_lit(sig)),
         ]))
     bverify_rows = pick_value(secp_lines, "bip340_verify", 2, 1) + pick_value(secp_lines, "bip340_verify", 1, 0)
@@ -636,7 +578,7 @@ def suite_generated(pins):
         sig = hex_bytes(cols[3])
         want = cols[4] == "1"
         secp_blocks.append(make_block("gen_bip340_verify_%d" % idx, [
-            "assert(bip340_verify(%s, %s, %s) == %s);" % (
+            "assert(bip340::bip340_verify(%s, %s, %s) == %s);" % (
                 bytes_lit(pk), bytes_lit(msg), bytes_lit(sig), "true" if want else "false"),
         ]))
 
@@ -665,7 +607,7 @@ def suite_generated(pins):
                 bytes_lit(pk), bytes_lit(msg), bytes_lit(sig), "true" if want else "false"),
         ]))
 
-    secp_text = ecdsa_lib_text() + "\n" + strip_tests(library("bip340.mb"))
+    secp_text = 'import "std/secp256k1.mb" as secp;\n' + ECDSA_IMPORT + BIP340_IMPORT
     return [
         ("generated_secp_sign_subset", secp_text, secp_blocks,
          "pinned-generated-oracle-sign-verify-subset", GENERATED_SECP_SOURCE),

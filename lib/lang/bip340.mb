@@ -1,6 +1,9 @@
-// BIP-340 Schnorr over secp256k1 (include secp256k1.mb, sha256.mb first).
+// BIP-340 Schnorr over secp256k1 on secp256k1.mb and sha256.mb.
 // x-only even-y keys, 64-byte r || s, 32-byte aux on signing. Key derivation and signing are
 // constant-time in the key and the nonce; verification is variable-time.
+
+import "secp256k1.mb" as secp;
+import "sha256.mb" as sha256;
 
 pub struct Bip340Key {
     ok: bool,
@@ -71,13 +74,13 @@ fn bip340_prepare(sk: bytes) -> Bip340Prep {
         return bad;
     }
     // The range check and the even-y negation are masks over the secret d; reject once.
-    let d = be_at(sk, 0u64);
-    if declassify((ct_eq_mask(d, 0u256) | ~borrow_mask(d, N)) != 0u256, "an invalid key is rejected once, after a branch-free check") {
+    let d = secp::be_at(sk, 0u64);
+    if declassify((secp::ct_eq_mask(d, 0u256) | ~secp::borrow_mask(d, secp::N)) != 0u256, "an invalid key is rejected once, after a branch-free check") {
         return bad;
     }
-    let p = pmul(d, G);
-    let dp = ct_select(0u256 -% (p.y & 1u256), N -% d, d);
-    let pk = to_be32(declassify(p.x, "the x-only public key is published"));
+    let p = secp::pmul(d, secp::G);
+    let dp = secp::ct_select(0u256 -% (p.y & 1u256), secp::N -% d, d);
+    let pk = secp::to_be32(declassify(p.x, "the x-only public key is published"));
     return Bip340Prep { ok: true, d: dp, pk: pk };
 }
 
@@ -89,29 +92,29 @@ pub fn bip340_key(sk: secret bytes) -> Bip340Key {
     return Bip340Key { ok: true, b: p.pk };
 }
 
-fn bip340_tag_state(tag: bytes) -> Sha256State {
-    let th = sha256_msg(tag);
-    let mut s = sha256_init();
-    s = sha256_update_arr32(s, th);
-    s = sha256_update_arr32(s, th);
+fn bip340_tag_state(tag: bytes) -> sha256::Sha256State {
+    let th = sha256::sha256_msg(tag);
+    let mut s = sha256::sha256_init();
+    s = sha256::sha256_update_arr32(s, th);
+    s = sha256::sha256_update_arr32(s, th);
     return s;
 }
 
 fn bip340_aux_hash(aux: bytes) -> [u8; 32] {
     let mut s = bip340_tag_state(BIP340_AUX_TAG);
-    s = sha256_update_bytes(s, aux);
-    return sha256_final(s);
+    s = sha256::sha256_update_bytes(s, aux);
+    return sha256::sha256_final(s);
 }
 
 fn bip340_challenge(r_arr: [u8; 32], pk_arr: [u8; 32], msg: bytes) -> u256 {
     let mut s = bip340_tag_state(BIP340_CHALLENGE_TAG);
-    s = sha256_update_arr32(s, r_arr);
-    s = sha256_update_arr32(s, pk_arr);
-    s = sha256_update_bytes(s, msg);
-    let h = sha256_final(s);
-    let mut e = from_be32(h);
-    if e >= N {
-        e = e - N;
+    s = sha256::sha256_update_arr32(s, r_arr);
+    s = sha256::sha256_update_arr32(s, pk_arr);
+    s = sha256::sha256_update_bytes(s, msg);
+    let h = sha256::sha256_final(s);
+    let mut e = secp::from_be32(h);
+    if e >= secp::N {
+        e = e - secp::N;
     }
     return e;
 }
@@ -122,30 +125,30 @@ pub fn bip340_sign(sk: secret bytes, msg: bytes, aux: secret bytes) -> Bip340Sig
         return bip340_sig_bad();
     }
     let ah = bip340_aux_hash(aux);
-    let d_arr = to_be32(p.d);
+    let d_arr = secp::to_be32(p.d);
     let mut t: [u8; 32] = [0u8; 32];
     for i in 0..32u64 {
         t[i] = d_arr[i] ^ ah[i];
     }
     let mut s = bip340_tag_state(BIP340_NONCE_TAG);
-    s = sha256_update_arr32(s, t);
-    s = sha256_update_arr32(s, p.pk);
-    s = sha256_update_bytes(s, msg);
-    let rand = sha256_final(s);
+    s = sha256::sha256_update_arr32(s, t);
+    s = sha256::sha256_update_arr32(s, p.pk);
+    s = sha256::sha256_update_bytes(s, msg);
+    let rand = sha256::sha256_final(s);
     // The nonce is secret: reduce and negate under masks (k' = 0 has negligible probability).
-    let raw = from_be32(rand);
-    // Wrapping: N is subtracted only when raw >= N, so this never wraps (L0422).
-    let kp = raw -% (N & ~borrow_mask(raw, N));
+    let raw = secp::from_be32(rand);
+    // Wrapping: secp::N is subtracted only when raw >= secp::N, so this never wraps (L0422).
+    let kp = raw -% (secp::N & ~secp::borrow_mask(raw, secp::N));
     if declassify(kp == 0u256, "k' = 0 has probability < 2^-128") {
         return bip340_sig_bad();
     }
-    let rp = pmul(kp, G);
-    let k = ct_select(0u256 -% (rp.y & 1u256), N -% kp, kp);
-    let r_arr = to_be32(declassify(rp.x, "R.x is published in the signature"));
+    let rp = secp::pmul(kp, secp::G);
+    let k = secp::ct_select(0u256 -% (rp.y & 1u256), secp::N -% kp, kp);
+    let r_arr = secp::to_be32(declassify(rp.x, "R.x is published in the signature"));
     let e = bip340_challenge(r_arr, p.pk, msg);
-    let ed = smul(e, p.d);
-    let sv = sadd(k, ed.v);
-    let s_arr = to_be32(sv.v);
+    let ed = secp::smul(e, p.d);
+    let sv = secp::sadd(k, ed.v);
+    let s_arr = secp::to_be32(sv.v);
     let mut out: [u8; 64] = [0u8; 64];
     for i in 0..32u64 {
         out[i] = r_arr[i];
@@ -160,20 +163,20 @@ pub fn bip340_verify(pk: bytes, msg: bytes, sig: bytes) -> bool {
     }
     let pk_arr = bip340_arr32_from_bytes(pk, 0u64);
     let r_arr = bip340_arr32_from_bytes(sig, 0u64);
-    let r = from_be32(r_arr);
-    if r >= P {
+    let r = secp::from_be32(r_arr);
+    if r >= secp::P {
         return false;
     }
-    let s = be_at(sig, 32u64);
-    if s >= N {
+    let s = secp::be_at(sig, 32u64);
+    if s >= secp::N {
         return false;
     }
-    let lifted = decode(b"\x02" + pk);
+    let lifted = secp::decode(b"\x02" + pk);
     if lifted.ok == false {
         return false;
     }
     let e = bip340_challenge(r_arr, pk_arr, msg);
-    let rp = pmul_double_vartime(s, e, pneg(lifted.p));
+    let rp = secp::pmul_double_vartime(s, e, secp::pneg(lifted.p));
     if rp.inf {
         return false;
     }

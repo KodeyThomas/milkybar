@@ -11,7 +11,7 @@ use milkybar_lang::{SourceMap, Span, ir, module, stdlib};
 
 /// The root's program and the files it was loaded from. With `bundle`, the root comes after
 /// that bundle's files, from the embedded `lib/lang`, except its last when the root has that
-/// file name: `lib/lang/ecdsa_secp256k1.mb --bundle ECDSA` runs the bundle as written.
+/// file name: `lib/lang/mb_secp256k1.mb --bundle Protocol-secp256k1` runs the bundle as written.
 pub(crate) fn compile(path: &str, bundle: Option<&str>) -> (ir::Program, SourceMap) {
     let line: Vec<String> = match bundle.map(|b| (b, stdlib::bundle(b))) {
         None => Vec::new(),

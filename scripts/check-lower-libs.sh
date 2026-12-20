@@ -116,15 +116,15 @@ while IFS='|' read -r bundle flags wrapper; do
 done <<<"$ct_entries"
 
 if [ "$gas_report" = 1 ]; then
-    # Small roots: one that imports ed25519.mb, one after a bundle (`--bundle`). Lowering emits
-    # only the functions an entry reaches, so the rest of a library or bundle changes no byte
-    # and no gas.
+    # Small roots that import ed25519.mb and sha256.mb. Lowering emits only the functions an
+    # entry reaches, so the rest of a library changes no byte and no gas.
     printf '%s\n' 'import "std/ed25519.mb" as ed;' \
         'fn emul_x(k: u256) -> u256 { return ed::emul(k, ed::B).x; }' >"$work/emul.mb"
-    echo 'fn digest(m: bytes) -> [u8; 32] { return sha256_final(sha256_update_bytes(sha256_init(), m)); }' >"$work/sha.mb"
+    printf '%s\n' 'import "std/sha256.mb" as sha;' \
+        'fn digest(m: bytes) -> [u8; 32] { return sha::sha256_final(sha::sha256_update_bytes(sha::sha256_init(), m)); }' >"$work/sha.mb"
     scalar=0x$(printf 'f%.0s' {1..63})
     message=0x$(printf '61%.0s' {1..64})
-    for run in "emul $work/emul.mb emul_x $scalar" "sha256-64-bytes $work/sha.mb digest $message --bytes-arg m=2 --bundle ECDSA"; do
+    for run in "emul $work/emul.mb emul_x $scalar" "sha256-64-bytes $work/sha.mb digest $message --bytes-arg m=2"; do
         read -ra args <<<"$run"
         gas=$("$bin" lower run "${args[1]}" --entry "${args[2]}" "${budget[@]:0:4}" --arg "${args[3]}" "${args[@]:4}" | awk '/^gas_used:/ { print $2 }')
         echo "gas ${args[0]}: ${gas:?no gas reported}"
