@@ -277,8 +277,9 @@ fn fragment_structure(proto: &Protocol, verifier: &str) -> Result<(), String> {
 ///   * a single verifier role, no global `verify`, every verify assert an
 ///     equality `l == r`;
 ///   * every expression in roles, steps and verify is built from `+ - *`,
-///     constants, variables, `G` and `random(Scalar)`, with polynomial degree at
-///     most 2; no `hash`, `hash_scalar`, `inv`, `Str`, `Bool`, `Bytes`, or
+///     constants, variables, `G`, `random(Scalar)`, and `hash`/`hash_scalar`
+///     with a string tag over such values (a hash counts as degree 1), with
+///     polynomial degree at most 2; no `inv`, other `Str`, `Bool`, `Bytes`, or
 ///     comparison anywhere;
 ///   * no step-level assert, no step-level `public` binding;
 ///   * no `passive`, `corrupt` or `leak` in the threat model.
