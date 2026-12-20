@@ -176,6 +176,7 @@ pub fn to_json(
                     AssertKind::Protocol => ("assert", None),
                     AssertKind::Decode(m) => ("decode", Some(m)),
                     AssertKind::Encode(m) => ("encode", m),
+                    AssertKind::Decrypt => ("decrypt", None),
                 };
                 Some(J::Obj(vec![
                     ("tag", t.tag.into()),
@@ -290,7 +291,7 @@ pub fn to_json(
             J::Obj(fields)
         });
     // Lines of the compiled program (`Generated::program`), as the lowered pc map records them.
-    let prelude = g.backend.prelude().lines().count();
+    let prelude = g.preamble_lines();
     let source_map = g.source_map.iter().map(|r| {
         J::Obj(vec![
             ("first", (prelude + r.first).into()),
@@ -301,6 +302,22 @@ pub fn to_json(
         ])
     });
     let names = |v: &[String]| J::Arr(v.iter().map(|n| n.as_str().into()).collect());
+    let primitives = g.primitives.iter().map(|p| {
+        J::Obj(vec![
+            ("name", p.name.as_str().into()),
+            ("kind", p.kind.into()),
+            ("scheme", p.scheme.as_str().into()),
+            ("module", p.module.as_str().into()),
+        ])
+    });
+    let psks = g.psks.iter().map(|p| {
+        J::Obj(vec![
+            ("name", p.name.as_str().into()),
+            ("type", ty(p.ty)),
+            ("len", g.backend.state_len(p.ty).into()),
+            ("roles", names(&p.roles)),
+        ])
+    });
     let goals = g.goals.iter().map(|goal| {
         J::Obj(vec![
             ("kind", goal.kind.into()),
@@ -348,7 +365,7 @@ pub fn to_json(
         ("end", source.len().into()),
         ("sha256", J::Str(hex(&Sha256::digest(source)))),
     ])];
-    let json = J::Obj(vec![
+    let mut json = J::Obj(vec![
         ("format", FORMAT.into()),
         ("protocol", g.protocol.as_str().into()),
         ("source_sha256", J::Str(hex(&Sha256::digest(source)))),
@@ -412,6 +429,18 @@ pub fn to_json(
         ("files", J::Arr(files.into())),
         ("source_map", J::Arr(source_map.collect())),
     ]);
+    // WS20 part a's declarations, after the draws; absent without any, so other manifests keep
+    // their bytes.
+    if let J::Obj(fields) = &mut json
+        && !(g.primitives.is_empty() && g.psks.is_empty())
+    {
+        let at = fields
+            .iter()
+            .position(|(k, _)| *k == "draws")
+            .map_or(0, |i| i + 1);
+        fields.insert(at, ("psks", J::Arr(psks.collect())));
+        fields.insert(at, ("primitives", J::Arr(primitives.collect())));
+    }
     let mut out = String::new();
     json.write(&mut out, 0).expect("writing to a String");
     out + "\n"

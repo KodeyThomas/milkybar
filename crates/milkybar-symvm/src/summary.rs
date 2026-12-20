@@ -325,6 +325,8 @@ impl<'a> Resolve<'a> {
                 AssertKind::Protocol => Check::Protocol(site.span),
                 AssertKind::Decode(_) => Check::Decode,
                 AssertKind::Encode(_) => Check::Encode,
+                // A decryption check has no summary term until the AEAD rows (WS20 part a M6).
+                AssertKind::Decrypt => return Err(fail("a decryption check")),
             };
             constraints.push((self.term(n).map_err(|w| fail(&w))?, want, check));
         }

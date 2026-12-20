@@ -321,7 +321,7 @@ impl<'a> Fuzzer<'a> {
         trial.rejection = self
             .verify
             .and_then(|v| run.step(Some(0), v))
-            .and_then(|s| Some((program_line(s.rejected.as_ref()?.line), s.gas())));
+            .and_then(|s| Some((program_line(self.g, s.rejected.as_ref()?.line), s.gas())));
         let k = self.config.gas_factor;
         let heavy = run.steps.iter().find(|s| {
             self.baseline
@@ -545,8 +545,8 @@ impl<'a> Fuzzer<'a> {
 }
 
 /// The line of [`Generated::program`] for line `line` of [`Generated::source`].
-fn program_line(line: usize) -> usize {
-    milkybar_proto::prelude().lines().count() + line
+fn program_line(g: &Generated, line: usize) -> usize {
+    g.preamble_lines() + line
 }
 
 /// A uniform-enough index below `n` (`n > 0`).

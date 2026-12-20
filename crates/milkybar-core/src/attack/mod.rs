@@ -77,6 +77,22 @@ pub use declared::{TraceReplay, VmReplay};
 pub use driver::attack;
 pub use source::{Agreement, RuleOutcome, attack_with_summary, compare, compare_rules};
 
+/// The concrete symmetric schemes of WS20 part a (`hmac_sha256`, `hkdf_sha256`,
+/// `chacha20_poly1305`) on bytes, as the generated code computes them. Part a decision 5 keeps
+/// their implementations in `lib/lang` only, so `milkybar-core` holds none: a caller that runs
+/// those (the CLI, through `milkybar-proto`) supplies them. `None` from a method is a failure of
+/// the implementation.
+pub trait Schemes: std::fmt::Debug + Send + Sync {
+    /// HMAC-SHA-256(key, msg).
+    fn hmac(&self, key: &[u8], msg: &[u8]) -> Option<Vec<u8>>;
+    /// HKDF-Expand(prk, info, len).
+    fn hkdf_expand(&self, prk: &[u8], info: &[u8], len: usize) -> Option<Vec<u8>>;
+    /// ChaCha20-Poly1305 encryption: the ciphertext and its 16-byte tag.
+    fn seal(&self, key: &[u8], nonce: &[u8], ad: &[u8], m: &[u8]) -> Option<Vec<u8>>;
+    /// ChaCha20-Poly1305 decryption: the plaintext, empty when the tag does not verify.
+    fn open(&self, key: &[u8], nonce: &[u8], ad: &[u8], c: &[u8]) -> Option<Vec<u8>>;
+}
+
 #[derive(Debug, Clone)]
 pub enum Verdict {
     Holds(String),
