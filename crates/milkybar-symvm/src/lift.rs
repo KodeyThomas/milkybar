@@ -634,6 +634,19 @@ impl<'a> Lifter<'a> {
                 let (a, b) = if right { (c, n) } else { (n, c) };
                 checked(self, Node::Eq(a, b), Val::Bool(eq))
             }
+            // A byte against a constant (a `Bool` state field read back as `state[i] == 1u8`).
+            (Op::Eq, &[Tag::Clear, Tag::Byte(n, i)] | &[Tag::Byte(n, i), Tag::Clear])
+                if args[usize::from(tags[1] == Tag::Clear)] <= U256::from_u64(255)
+                    && matches!(self.val(n), Val::Bytes(b) if (i as usize) < b.len()) =>
+            {
+                let right = tags[0] != Tag::Clear;
+                let w = args[usize::from(right)].as_u64().expect("a byte") as u8;
+                let byte = self.window(n, i, 1);
+                let eq = self.val(byte) == &Val::Bytes(vec![w]);
+                let c = self.node(Node::Bytes(vec![w]), Val::Bytes(vec![w]));
+                let (a, b) = if right { (c, byte) } else { (byte, c) };
+                checked(self, Node::Eq(a, b), Val::Bool(eq))
+            }
             (Op::Eq, &[Tag::Byte(b, j), Tag::Byte(a, i)]) => {
                 let (la, lb) = (self.bytes_len(a), self.bytes_len(b));
                 // The shorter operand's byte, and where it sits in the longer one.

@@ -529,6 +529,11 @@ impl<'a> Resolve<'a> {
                     Term::Generator(g.name.clone())
                 }
             }
+            Ty::Bool if bytes[..] == [1] => Term::True,
+            Ty::Bool if bytes[..] == [0] => {
+                let t = self.intern(Term::True);
+                Term::Not(t)
+            }
             _ => return None,
         };
         Some(self.intern(term))
@@ -654,6 +659,11 @@ impl<'a> Resolve<'a> {
             &Node::Sub(a, b) => self.pair(a, b, Term::Sub)?,
             &Node::Mul(a, b) => self.pair(a, b, Term::Mul)?,
             &Node::PointAdd(a, b) => self.pair(a, b, Term::PointAdd)?,
+            // A `Bool` field read back from its state byte: `state[i] == 1u8`.
+            &Node::Eq(a, b) if matches!(self.node(b), Node::Bytes(w) if w[..] == [1]) => {
+                self.input(a, Ty::Bool, 0)
+                    .ok_or_else(|| none("a byte compared with 1 that is no `Bool` field"))?
+            }
             &Node::Eq(a, b) => self.pair(a, b, Term::Eq)?,
             &Node::Neg(a) => self.one(a, Term::Neg)?,
             &Node::Inv(a) => self.one(a, Term::Inv)?,
