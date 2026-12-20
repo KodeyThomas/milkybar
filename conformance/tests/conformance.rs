@@ -1,6 +1,3 @@
-//! Check the manifest, public suites and fixed-seed generated vectors against the reference oracle,
-//! then print the result record. It is `tier=B`: tier A obligations belong to a library adapter.
-
 #[path = "support/mod.rs"]
 mod support;
 

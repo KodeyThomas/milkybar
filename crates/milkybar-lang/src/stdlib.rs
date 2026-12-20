@@ -1,11 +1,7 @@
-//! The embedded standard library (WS17 M1; README, "Modules (WS17 design)"): every
-//! `lib/lang/*.mb` file.
-
 use std::ops::Range;
 
 use crate::token::TokenKind;
 
-/// Each `lib/lang` file, by name, in name order.
 pub const FILES: &[(&str, &str)] = &[
     ("bip340.mb", include_str!("../../../lib/lang/bip340.mb")),
     (
@@ -69,7 +65,6 @@ pub const FILES: &[(&str, &str)] = &[
     ("x25519.mb", include_str!("../../../lib/lang/x25519.mb")),
 ];
 
-/// The text of the `lib/lang` file `name`.
 pub fn file(name: &str) -> Option<&'static str> {
     FILES
         .iter()
@@ -77,9 +72,6 @@ pub fn file(name: &str) -> Option<&'static str> {
         .map(|(_, text)| *text)
 }
 
-/// `files` with the `lib/lang` files each one imports before it, transitively and once each, in
-/// the order modules flatten (README, "Modules (WS17 design)", §4): the bundle a migrated
-/// library was before it imported.
 pub fn import_closure<'a>(files: &[&'a str]) -> Vec<&'a str> {
     fn visit<'a>(f: &'a str, out: &mut Vec<&'a str>) {
         if out.contains(&f) {
@@ -102,8 +94,6 @@ pub fn import_closure<'a>(files: &[&'a str]) -> Vec<&'a str> {
     out
 }
 
-/// `text` without its top-level `test` blocks, which open with `test "` and close with `}` in
-/// column 0; every kept line ends in `\n`.
 pub fn strip_tests(text: &str) -> String {
     let mut out = String::new();
     let mut skip = false;
@@ -118,8 +108,6 @@ pub fn strip_tests(text: &str) -> String {
     out
 }
 
-/// `text` with its `import` lines and each `ALIAS::` of an import blanked out, byte for byte,
-/// so that it pastes into a concatenation (`milkybar lang audit`) with every span unmoved.
 pub fn unimported(text: &str) -> String {
     let mut out = String::new();
     for line in text.split_inclusive('\n') {
@@ -138,8 +126,6 @@ pub fn unimported(text: &str) -> String {
     out
 }
 
-/// The byte range of each `ALIAS::` in `text` whose alias an `import` line names; none if
-/// `text` does not lex, which its compilation then reports.
 fn qualifiers(text: &str) -> Vec<Range<usize>> {
     let aliases: Vec<&str> = text
         .lines()
@@ -166,7 +152,6 @@ fn qualifiers(text: &str) -> Vec<Range<usize>> {
 mod tests {
     use super::*;
 
-    /// The table lists exactly `lib/lang/*.mb`.
     #[test]
     fn table_lists_every_library() {
         let dir = concat!(env!("CARGO_MANIFEST_DIR"), "/../../lib/lang");
@@ -188,7 +173,6 @@ mod tests {
             import_closure(&["ristretto255.mb", "sha512.mb", "prims.mb"]),
             ["prims.mb", "ed25519.mb", "ristretto255.mb", "sha512.mb"]
         );
-        // The secp256k1 family's closures are its old bundles (WS17 M7(c)).
         assert_eq!(
             import_closure(&["ecdsa_secp256k1.mb"]),
             [
@@ -206,8 +190,6 @@ mod tests {
             import_closure(&["ecdh_secp256k1.mb"]),
             ["prims.mb", "secp256k1.mb", "ecdh_secp256k1.mb"]
         );
-        // The adapters' closures are their old Protocol lines, with `mb_wire.mb` in place of
-        // `mb_protocol.mb` and before the adapter (WS17 M7(d)).
         assert_eq!(
             import_closure(&["mb_ristretto255.mb"]),
             [

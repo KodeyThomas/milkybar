@@ -1,8 +1,3 @@
-//! The `group` declaration's profile (plan WS9.2): the analyzer checks it against
-//! the catalog, the legacy form is an exact alias, and the attack engine treats
-//! the hash function as a random oracle. `proto` and `record`, which support
-//! only Ristretto255, test their refusal of other profiles themselves.
-
 use std::fs;
 use std::path::Path;
 
@@ -73,7 +68,6 @@ fn analyzer_checks_the_catalog() {
     assert_eq!(errors(&unknown), ["unknown group `P256`"]);
 }
 
-/// Renames every string literal injectively: a tag `t` becomes `t/ro-2`.
 fn retag(src: &str) -> String {
     let mut out = String::new();
     let mut parts = src.split('"');
@@ -98,13 +92,6 @@ fn kind(v: &Verdict) -> &'static str {
     }
 }
 
-/// The attack engine treats `hash` and `hash_scalar` as random oracles, so the
-/// choice of hash function cannot change a symbolic verdict. A different hash
-/// id changes the hash domain (D7), which makes every hash an independent keyed
-/// instance `H(domain || ...)`. Renaming every tag injectively does the same
-/// through the tag, which the runtime hashes after the domain, so it is the
-/// observable stand-in until a second hash function lands: every verdict on the
-/// goal examples and the held-out set that use a hash must stay the same.
 #[test]
 fn hash_choice_cannot_change_a_verdict() {
     let mut checked = 0;
@@ -117,7 +104,6 @@ fn hash_choice_cannot_change_a_verdict() {
         files.sort();
         for path in files {
             let src = fs::read_to_string(&path).unwrap();
-            // The explicit profile names its hash; only the protocol's own use counts.
             if !src
                 .replace(&Profile::LEGACY.to_string(), "")
                 .contains("hash")

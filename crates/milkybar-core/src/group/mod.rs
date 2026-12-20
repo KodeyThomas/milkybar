@@ -1,35 +1,21 @@
-//! The closed, built-in catalog of prime-order groups, wire encodings and hash
-//! functions a protocol may declare (plan WS9, decision D11).
-//!
-//! Every entry is pinned: changing a constant changes what every layer computes,
-//! so the tests below check each one independently (primality, size, and
-//! agreement with `curve25519-dalek` and `k256`). Names not in the catalog are
-//! refused; a few common ones are refused with a reason, see [`refusal`].
-
 mod field;
 mod profile;
 
 pub use field::{Coeff, Elem, Field, Fq};
 pub use profile::{Domain, Profile, require_legacy, twin};
 
-/// A group in the catalog.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum GroupId {
     Ristretto255,
     Secp256k1,
 }
 
-/// A wire encoding: a complete profile for points and scalars of one group.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum EncodingId {
-    /// 32-byte RFC 9496 points; 32-byte little-endian scalars below the order.
     Ristretto255,
-    /// 33-byte `02`/`03` || big-endian x points; 32-byte big-endian scalars below
-    /// the order. The identity has no encoding (decision D10).
     Sec1Compressed,
 }
 
-/// A hash function protocols may use for `hash` and `hash_scalar`.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum HashId {
     Sha256,
@@ -45,16 +31,10 @@ pub enum Endian {
 pub struct GroupSpec {
     pub id: GroupId,
     pub name: &'static str,
-    /// The prime group order q, big-endian.
     pub order: [u8; 32],
-    /// The prime modulus of the curve's base field, big-endian.
     pub field: [u8; 32],
-    /// The standard generator in the group's canonical encoding.
     pub generator: &'static [u8],
-    /// Bytes reduced mod q to hash to a scalar: at least bits(q) + 128 bits, so
-    /// the bias of the reduction is below 2^-128.
     pub wide_len: usize,
-    /// The encodings accepted for this group; the first is its canonical one.
     pub encodings: &'static [EncodingId],
 }
 
@@ -124,7 +104,6 @@ pub const HASHES: [HashSpec; 1] = [HashSpec {
     output_len: 32,
 }];
 
-/// Names refused on purpose, with the reason the catalog leaves them out.
 const REFUSED: [(&str, &str); 3] = [
     (
         "Ed25519",
@@ -170,7 +149,6 @@ pub fn hash(name: &str) -> Option<HashId> {
     HASHES.iter().find(|h| h.name == name).map(|h| h.id)
 }
 
-/// Why `name` is deliberately not in the catalog, if it is a known refusal.
 pub fn refusal(name: &str) -> Option<&'static str> {
     REFUSED
         .iter()
@@ -216,11 +194,6 @@ mod tests {
         U256::from_be_bytes(*be).bits()
     }
 
-    /// A fixed-base strong probable-prime test (Miller–Rabin with the first 32
-    /// primes as bases). Fixed bases give no error bound against an adversarial
-    /// composite; this guards pinned, publicly known primes against a typo. The
-    /// exact values are pinned deterministically by `ristretto255_matches_dalek`
-    /// and `secp256k1_matches_k256`, which compare them with the libraries.
     fn is_probable_prime(be: &[u8; 32]) -> bool {
         const BASES: [u64; 32] = [
             2, 3, 5, 7, 11, 13, 17, 19, 23, 29, 31, 37, 41, 43, 47, 53, 59, 61, 67, 71, 73, 79, 83,
@@ -250,7 +223,7 @@ mod tests {
 
     #[test]
     fn miller_rabin_separates_primes_from_composites() {
-        let prime = U256::from_u64(0xffff_ffff_ffff_ffc5).to_be_bytes(); // 2^64 - 59
+        let prime = U256::from_u64(0xffff_ffff_ffff_ffc5).to_be_bytes();
         let carmichael = U256::from_u64(561).to_be_bytes();
         let semiprime = U256::from_u64(4_294_967_291 * 4_294_967_279).to_be_bytes();
         assert!(is_probable_prime(&prime));
@@ -258,8 +231,6 @@ mod tests {
         assert!(!is_probable_prime(&semiprime));
     }
 
-    /// The orders and fields are well-known primes; the exact values are checked
-    /// against dalek, k256 and their closed forms below.
     #[test]
     fn orders_and_fields_are_large_primes() {
         for g in &GROUPS {
@@ -316,7 +287,6 @@ mod tests {
         let g = GroupId::Ristretto255.spec();
         let mut le = g.order;
         le.reverse();
-        // q itself is not canonical, q - 1 is: that pins q exactly.
         assert!(bool::from(Scalar::from_canonical_bytes(le).is_none()));
         le[0] -= 1;
         assert!(bool::from(Scalar::from_canonical_bytes(le).is_some()));

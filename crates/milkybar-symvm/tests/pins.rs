@@ -1,11 +1,3 @@
-//! R11 check 3 (`crates/milkybar-vm/README.md`): every row of [`PINS`] equals the
-//! `function_hash` its library function has in every protocol artifact the lowering emits at
-//! `vm-isa-2`, and [`bind`] fails closed. The artifacts are those of every protocol under
-//! `examples/` (outside `examples/lang`) that generates, and of the secp256k1 twin of each.
-//!
-//! After a deliberate library change, `cargo test --release -p milkybar-symvm --test pins --
-//! --ignored --nocapture` prints the table with the new hashes.
-
 use std::collections::BTreeSet;
 use std::path::{Path, PathBuf};
 use std::thread;
@@ -30,7 +22,6 @@ fn walk(dir: &Path, out: &mut Vec<PathBuf>) {
     }
 }
 
-/// Every protocol that generates, with its group and artifacts.
 fn protocols() -> Vec<(String, Group, milkybar_proto::artifact::Artifacts)> {
     let mut files = Vec::new();
     walk(&root().join("examples"), &mut files);
@@ -54,8 +45,6 @@ fn protocols() -> Vec<(String, Group, milkybar_proto::artifact::Artifacts)> {
                     let group = match g.backend.profile {
                         group::Profile::LEGACY => Group::Ristretto255,
                         group::Profile::SECP256K1 => Group::Secp256k1,
-                        // A protocol with no group (WS20 part a) has no pin group: symvm lifts
-                        // group protocols only (README, section 4.8).
                         group::Profile::NONE => return None,
                         other => panic!("{name}: no pin group for {other}"),
                     };
@@ -75,14 +64,11 @@ fn protocols() -> Vec<(String, Group, milkybar_proto::artifact::Artifacts)> {
     })
 }
 
-/// The index of `pin`'s function in `set`, if the artifact has it. The lowered name carries the
-/// module's path, so a generated function of the same name never matches.
 fn find(set: &LoweredSet, pin: &Pin) -> Option<usize> {
     let f = (set.functions.iter()).find(|f| !f.is_wrapper && f.name == pin.lowered_name())?;
     Some(f.vm_index)
 }
 
-/// Per row of [`PINS`], the function hashes seen and where the first was seen.
 fn observed() -> Vec<(BTreeSet<[u8; 32]>, Option<String>)> {
     let protocols = protocols();
     assert!(protocols.len() >= 100, "only {} protocols", protocols.len());
@@ -108,7 +94,6 @@ fn hex(bytes: &[u8]) -> String {
     bytes.iter().map(|b| format!("{b:02x}")).collect()
 }
 
-/// The [`PINS`] table as `src/pin.rs` writes it, with `hashes` in place of the pinned ones.
 fn table(hashes: &[Option<[u8; 32]>]) -> String {
     PINS.iter()
         .zip(hashes)
@@ -178,8 +163,6 @@ fn rows_are_unique() {
     assert_eq!(functions.len(), PINS.len(), "a function is pinned twice");
 }
 
-/// The first protocol artifact over `pin`'s group that has `pin`'s function,
-/// with that function's index.
 fn artifact_with(pin: &Pin) -> (LoweredSet, usize) {
     protocols()
         .into_iter()
@@ -217,7 +200,6 @@ fn bind_fails_closed() {
             group
         })
     );
-    // The secp256k1 row's body differs: its adapter reads the group's constants.
     assert_eq!(
         bind(a, i, hash, meaning, Group::Secp256k1),
         Err(BindError::PinMismatch {
@@ -240,7 +222,6 @@ fn bind_fails_closed() {
         bind(a, i, Some(tampered), meaning, group),
         Err(BindError::ManifestMismatch { function: i })
     );
-    // Another function, with the manifest naming it honestly: its body is not the pinned one.
     let j = (0..n).find(|&j| j != i).unwrap();
     assert_eq!(
         bind(a, j, Some(a.function_hash(j)), meaning, group),

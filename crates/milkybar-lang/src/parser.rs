@@ -1,5 +1,3 @@
-//! Recursive-descent parser for the implementation-tier language.
-
 use crate::ast::*;
 use crate::codes;
 use crate::span::{Diagnostic, Span};
@@ -10,20 +8,14 @@ pub fn parse(tokens: &[Token]) -> Result<Program, Vec<Diagnostic>> {
     Parser::new(tokens).parse_program()
 }
 
-/// Deepest syntax tree the parser builds: blocks, statements, types and expressions together,
-/// counting each link of an operator chain. Later passes recurse on the tree, so this bounds
-/// their stack use too.
 pub const MAX_DEPTH: usize = 256;
 
 struct Parser<'t> {
     tokens: &'t [Token],
     pos: usize,
     errors: Vec<Diagnostic>,
-    /// When set, `ident {` is not a struct literal (`for`/`if` heads end in a block).
     no_struct_lit: bool,
-    /// Nesting of the node being parsed; see [`MAX_DEPTH`].
     depth: usize,
-    /// Set once the depth limit is hit: parsing stops and later errors are suppressed.
     too_deep: bool,
 }
 
@@ -39,7 +31,6 @@ impl<'t> Parser<'t> {
         }
     }
 
-    /// Run `f` one level deeper, failing past [`MAX_DEPTH`].
     fn nested<T>(&mut self, f: impl FnOnce(&mut Self) -> Option<T>) -> Option<T> {
         if self.depth >= MAX_DEPTH {
             self.depth_error(self.peek_span());
@@ -51,7 +42,6 @@ impl<'t> Parser<'t> {
         result
     }
 
-    /// Check a node built by a loop (operator, postfix or cast chain) against [`MAX_DEPTH`].
     fn fits(&mut self, expr: Expr) -> Option<Expr> {
         if self.depth + height(&expr) <= MAX_DEPTH {
             return Some(expr);
@@ -96,8 +86,6 @@ impl<'t> Parser<'t> {
         let mut tests = Vec::new();
 
         while !self.at(&TokenKind::Eof) {
-            // `field` is a keyword only here, at the start of an item.
-            // `import` and `pub` are keywords only here, at the start of an item.
             if self.at_ident("import") {
                 if let Some(i) = self.parse_import() {
                     imports.push(i);
@@ -177,7 +165,6 @@ impl<'t> Parser<'t> {
         }
     }
 
-    /// `field NAME = MODULUS;` or `field NAME = MODULUS by { CERT };`, after any `pub`.
     fn parse_field(&mut self, public: bool) -> Option<FieldDecl> {
         let start = self.peek_span();
         self.pos += 1;
@@ -198,7 +185,6 @@ impl<'t> Parser<'t> {
         })
     }
 
-    /// `import "PATH" as ALIAS;`
     fn parse_import(&mut self) -> Option<Import> {
         let start = self.peek_span();
         self.pos += 1;
@@ -217,7 +203,6 @@ impl<'t> Parser<'t> {
         })
     }
 
-    /// An optional `by { q^e: a, ... }`, each factor optionally with its own `by { ... }`.
     fn parse_certificate(&mut self) -> Option<Option<Vec<CertFactor>>> {
         if !self.at_ident("by") {
             return Some(None);
@@ -348,16 +333,13 @@ impl<'t> Parser<'t> {
 
     fn parse_test(&mut self) -> Option<TestDef> {
         let start = self.expect(&TokenKind::Test)?;
-        let name = match self.peek() {
-            TokenKind::Str(s) => {
-                let s = s.clone();
-                self.pos += 1;
-                s
-            }
-            _ => {
-                self.error_here("expected a string test name after `test`");
-                "unnamed".to_string()
-            }
+        let name = if let TokenKind::Str(s) = self.peek() {
+            let s = s.clone();
+            self.pos += 1;
+            s
+        } else {
+            self.error_here("expected a string test name after `test`");
+            "unnamed".to_string()
         };
         let body = self.parse_block()?;
         Some(TestDef {
@@ -374,7 +356,6 @@ impl<'t> Parser<'t> {
     fn parse_type_inner(&mut self) -> Option<Type> {
         let tok = self.peek().clone();
         match tok {
-            // `secret`/`public` qualify only when a type follows, so a struct may still use the name.
             TokenKind::Ident(s)
                 if Label::from_name(&s).is_some()
                     && matches!(
@@ -471,7 +452,6 @@ impl<'t> Parser<'t> {
 
     fn parse_stmt(&mut self) -> Option<Stmt> {
         match self.peek() {
-            // `Stmt::Block` and `Stmt::For` wrap a block, so they cost a level of their own.
             TokenKind::LBrace => self.nested(Self::parse_block).map(Stmt::Block),
             TokenKind::Let => self.parse_let(),
             TokenKind::Ident(s) if s == "pub" && self.peek_nth(1) == &TokenKind::Let => {
@@ -578,7 +558,6 @@ impl<'t> Parser<'t> {
     }
 
     fn parse_assign_or_expr(&mut self) -> Option<Stmt> {
-        // `place = expr;` is an assignment; otherwise a call statement.
         let expr = self.parse_expr()?;
         if self.at(&TokenKind::Assign) {
             let place = self.expr_to_place(expr)?;
@@ -587,7 +566,7 @@ impl<'t> Parser<'t> {
                 Place::Index { span, .. } => *span,
                 Place::Field { span, .. } => *span,
             };
-            self.pos += 1; // consume `=`
+            self.pos += 1;
             let value = self.parse_expr()?;
             let span = Span::new(span_start.start, value.span().end);
             self.expect(&TokenKind::Semicolon)?;
@@ -632,8 +611,6 @@ impl<'t> Parser<'t> {
         self.parse_binary(0)
     }
 
-    /// Left-associative binary operators binding at least as tightly as `min_level`, by
-    /// precedence climbing: a chain loops, and only a tighter operator recurses.
     fn parse_binary(&mut self, min_level: usize) -> Option<Expr> {
         let mut lhs = self.parse_cast()?;
         while let Some((level, op)) = binop(self.peek()).filter(|&(level, _)| level >= min_level) {
@@ -845,7 +822,6 @@ impl<'t> Parser<'t> {
         }
     }
 
-    /// The rest of a path `first::b::c` whose first segment is already consumed.
     fn parse_path(&mut self, mut path: String) -> Option<String> {
         while self.eat(&TokenKind::ColonColon) {
             let segment = self.expect_ident("expected a name after `::`")?;
@@ -855,9 +831,8 @@ impl<'t> Parser<'t> {
         Some(path)
     }
 
-    /// `declassify(value, "reason")`; the name is already consumed.
     fn parse_declassify(&mut self, start: Span) -> Option<Expr> {
-        self.pos += 1; // consume `(`
+        self.pos += 1;
         let value = self.parse_expr()?;
         let reason = match (self.eat(&TokenKind::Comma), self.peek().clone()) {
             (true, TokenKind::Str(reason)) if !reason.is_empty() => {
@@ -886,7 +861,7 @@ impl<'t> Parser<'t> {
     }
 
     fn parse_struct_lit(&mut self, name: String, name_span: Span) -> Option<Expr> {
-        self.pos += 1; // consume `{`
+        self.pos += 1;
         let mut fields = Vec::new();
         while !self.at(&TokenKind::RBrace) {
             if self.at(&TokenKind::Eof) {
@@ -1010,15 +985,12 @@ impl<'t> Parser<'t> {
     }
 
     fn expect_ident(&mut self, msg: &str) -> Option<String> {
-        match self.peek().clone() {
-            TokenKind::Ident(s) => {
-                self.pos += 1;
-                Some(s)
-            }
-            _ => {
-                self.error_here(msg);
-                None
-            }
+        if let TokenKind::Ident(s) = self.peek().clone() {
+            self.pos += 1;
+            Some(s)
+        } else {
+            self.error_here(msg);
+            None
         }
     }
 
@@ -1032,7 +1004,6 @@ impl<'t> Parser<'t> {
         Span::new(start.start, end.end)
     }
 
-    /// Skip tokens until a plausible item boundary after a parse error.
     fn recover_item(&mut self) {
         while !self.at(&TokenKind::Eof) {
             if matches!(
@@ -1074,7 +1045,6 @@ impl<'t> Parser<'t> {
     }
 }
 
-/// Height of an expression tree; only called on trees already bounded by [`MAX_DEPTH`].
 fn height(expr: &Expr) -> usize {
     1 + match expr {
         Expr::Unary { operand: e, .. }
@@ -1102,7 +1072,6 @@ fn height(expr: &Expr) -> usize {
     }
 }
 
-/// A binary operator and its precedence level, loosest first.
 fn binop(kind: &TokenKind) -> Option<(usize, BinOp)> {
     use TokenKind as T;
     Some(match kind {
@@ -1224,7 +1193,7 @@ mod tests {
     #[test]
     fn parses_for_and_mutation() {
         let p = parse_src(
-            r#"
+            r"
             fn sum(n: u64) -> u64 {
                 let mut acc: u64 = 0;
                 for i in 0..n {
@@ -1232,7 +1201,7 @@ mod tests {
                 }
                 return acc;
             }
-            "#,
+            ",
         );
         assert_eq!(p.funcs[0].body.stmts.len(), 3);
     }
@@ -1240,11 +1209,11 @@ mod tests {
     #[test]
     fn parses_slice_and_len() {
         let p = parse_src(
-            r#"
+            r"
             fn first(b: bytes) -> u8 { return b[0]; }
             fn head(b: bytes) -> bytes { return b[0..4]; }
             fn size(b: bytes) -> u64 { return len(b); }
-            "#,
+            ",
         );
         assert_eq!(p.funcs.len(), 3);
     }
@@ -1316,13 +1285,13 @@ mod tests {
 
     #[test]
     fn parses_paths_wherever_a_name_goes() {
-        let src = r#"
+        let src = r"
             fn f(p: secret ed::EPoint, q: [a::b::T; 2]) -> u8 {
                 let s = ed::EPoint { x: ed::fe_mul(p.x, ed::P), y: 0 };
                 if a::b::c(s) { return 1; }
                 return ed::L;
             }
-            "#;
+            ";
         let f = &parse_src(src).funcs[0];
         let named = |s: &str| Box::new(Type::Named(s.into()));
         assert_eq!(
@@ -1357,7 +1326,7 @@ mod tests {
     #[test]
     fn import_and_pub_are_identifiers_inside_items() {
         let p = parse_src(
-            r#"
+            r"
             struct S { pub: u8, import: u8 }
             fn import(pub: u8) -> u8 {
                 let import = pub;
@@ -1366,7 +1335,7 @@ mod tests {
                 return pub;
             }
             fn g() -> u8 { return import(S { pub: 1, import: 2 }.pub); }
-            "#,
+            ",
         );
         assert!(p.imports.is_empty());
         assert!(!p.structs[0].public && p.funcs.iter().all(|f| !f.public));

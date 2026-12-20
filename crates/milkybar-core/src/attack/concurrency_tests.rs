@@ -42,7 +42,6 @@ fn blind_schnorr_unblinds_the_signers_response() {
     }
 }
 
-/// Two signers that each sign on their own keep their special-soundness HOLDS.
 #[test]
 fn separate_signers_are_not_guarded() {
     assert_eq!(shape_of("goals/two_signers"), None);
@@ -52,8 +51,6 @@ fn separate_signers_are_not_guarded() {
     }
 }
 
-/// The same signers with their responses summed into one output: each
-/// soundness HOLDS becomes UNKNOWN, with the special-soundness reasoning kept.
 #[test]
 fn summed_responses_turn_soundness_holds_unknown() {
     let s = shape_of("goals/half_aggregate").expect("shape");
@@ -66,8 +63,6 @@ fn summed_responses_turn_soundness_holds_unknown() {
     }
 }
 
-/// One proof with a response per secret (Okamoto's `s1*G + s2*H`) is not two
-/// signing sessions, and neither is plain Schnorr.
 #[test]
 fn single_proofs_are_not_guarded() {
     for name in ["corpus/okamoto", "corpus/chaum_pedersen", "goals/schnorr"] {
@@ -75,7 +70,6 @@ fn single_proofs_are_not_guarded() {
     }
 }
 
-/// A sum inside a product is multiplied out: `(sa + sb) * G` aggregates too.
 #[test]
 fn a_sum_inside_a_product_is_an_aggregate() {
     let path = format!(
@@ -89,7 +83,6 @@ fn a_sum_inside_a_product_is_an_aggregate() {
     assert_eq!(s, "`S` in Agg sums nonces of A and B");
 }
 
-/// `name` with `threat { rom programmable; }` added after its group line.
 fn rom_programmable(name: &str) -> super::AttackReport {
     let path = format!("{}/../../examples/{name}.mb", env!("CARGO_MANIFEST_DIR"));
     let src = std::fs::read_to_string(path).unwrap().replacen(
@@ -100,7 +93,6 @@ fn rom_programmable(name: &str) -> super::AttackReport {
     super::tests::run_src(&src)
 }
 
-/// Under `rom programmable` a guarded HOLDS carries a RosLinear note.
 #[test]
 fn rom_programmable_notes_the_guarded_goals() {
     let plain = run_file("goals/half_aggregate");
@@ -118,7 +110,6 @@ fn rom_programmable_notes_the_guarded_goals() {
     }
 }
 
-/// `rom programmable` never gives HOLDS, and notes nothing off the guarded shapes.
 #[test]
 fn rom_programmable_never_holds() {
     let r = rom_programmable("goals/two_signers");
@@ -132,8 +123,6 @@ fn rom_programmable_never_holds() {
     }
 }
 
-/// The guard lifts for the aggregate shape (README §4.7): interleaved,
-/// exhaustive, and no signer's challenge steerable after its nonce is out.
 #[test]
 fn an_aggregate_with_no_ros_precondition_lifts_the_guard() {
     let src = example("concurrent/nonce_fold");
@@ -155,8 +144,6 @@ fn an_aggregate_with_no_ros_precondition_lifts_the_guard() {
     );
 }
 
-/// Without interleaving, or with a sampled menu, the guard stays; with a leak
-/// or a corruption the goal is not HOLDS either way.
 #[test]
 fn the_guard_stays_without_each_condition() {
     let src = example("concurrent/nonce_fold");
@@ -181,8 +168,6 @@ fn the_guard_stays_without_each_condition() {
     }
 }
 
-/// Two-round MuSig and blind Schnorr hand the signer its challenge after its
-/// nonce is out, which is ROS's precondition, so they keep their UNKNOWN.
 #[test]
 fn a_challenge_delivered_after_the_nonce_is_a_ros_risk() {
     for (name, role) in [
@@ -198,8 +183,6 @@ fn a_challenge_delivered_after_the_nonce_is_a_ros_risk() {
     }
 }
 
-/// Three-round MuSig: each signer commits to its nonce point before either
-/// reveals one and checks the other's reveal against that commitment.
 const MUSIG_3ROUND: &str = r#"protocol MuSig3 {
     group G = Ristretto255 encoding ristretto255 hash sha256;
     threat { sessions B = 2; interleave; }
@@ -219,9 +202,6 @@ const MUSIG_3ROUND: &str = r#"protocol MuSig3 {
     goal soundness V accepts => knows A.xa;
 }"#;
 
-/// A commitment received before the reveal and checked before the response
-/// binds the late value; without the check, or with the commitment arriving
-/// after the reveal, the late value is a ROS risk.
 #[test]
 fn a_commitment_binds_a_value_received_after_the_nonce() {
     assert_eq!(ros_risk(&parse(MUSIG_3ROUND)), None);
@@ -235,9 +215,6 @@ fn a_commitment_binds_a_value_received_after_the_nonce() {
     assert!(why.contains("`sb` of B depends on `RA`"), "{why}");
 }
 
-/// Three-round MuSig also unblinds (A offsets B's response by its own
-/// nonce). Its six wire slots per session give a sampled menu, so the guard
-/// stays even though no signer's challenge is steerable.
 #[test]
 fn three_round_musig_stays_guarded_on_a_sampled_menu() {
     let kinds: Vec<Kind> = shapes(&parse(MUSIG_3ROUND))
@@ -251,9 +228,6 @@ fn three_round_musig_stays_guarded_on_a_sampled_menu() {
     assert!(!is_holds(v), "{v:?}");
 }
 
-/// The summed-responses and unblinding shapes lift as the aggregate does
-/// (README §4.7), each on its acceptance example, and stay guarded when the
-/// interleaved menu is sampled or sessions run sequentially.
 #[test]
 fn summed_responses_and_unblinding_lift_the_guard() {
     for (name, kind, shape, goal) in [
@@ -295,8 +269,6 @@ fn summed_responses_and_unblinding_lift_the_guard() {
     }
 }
 
-/// A `public` binding reveals a nonce as a send does: published before the
-/// other signer's commitment arrives, B's nonce leaves that commitment late.
 #[test]
 fn a_public_binding_reveals_the_nonce() {
     let published = MUSIG_3ROUND.replace("let RB = kb * G;", "public RB = kb * G;");

@@ -2,7 +2,6 @@ use crate::codes;
 use crate::span::{Diagnostic, Span};
 use crate::token::{Token, TokenKind};
 
-/// Tokenize Milkybar source code into a stream of `Token`s ending with `TokenKind::Eof`.
 pub fn lex(source: &str) -> Result<Vec<Token>, Vec<Diagnostic>> {
     let mut lexer = Lexer::new(source);
     lexer.tokenize()
@@ -112,7 +111,6 @@ impl<'src> Lexer<'src> {
         }
     }
 
-    /// `0x` and an even, non-zero number of hex digits: one byte per pair.
     fn lex_hex(&mut self, start: usize) -> Result<Token, Diagnostic> {
         self.pos += 1;
         let digits = self.pos;
@@ -145,8 +143,6 @@ impl<'src> Lexer<'src> {
         Ok(Token::new(TokenKind::Bytes(bytes), span))
     }
 
-    /// `b"..."` after its opening `b"`: printable ASCII and the escapes `\\`, `\"`, `\n`,
-    /// `\t` and `\xNN`, at least one byte.
     fn lex_byte_string(&mut self, start: usize) -> Result<Token, Diagnostic> {
         let mut value = Vec::new();
         let bad = |msg: String, span: Span| Diagnostic::error(codes::BAD_BYTE_LITERAL, msg, span);
@@ -205,7 +201,6 @@ impl<'src> Lexer<'src> {
     }
 
     fn lex_string(&mut self, start: usize) -> Result<Token, Diagnostic> {
-        // Opening `"` already consumed.
         let mut value = String::new();
         while let Some(b) = self.peek() {
             match b {
@@ -367,7 +362,6 @@ impl<'src> Lexer<'src> {
                     tokens.push(self.lex_ident_or_keyword(start));
                 }
                 _ => {
-                    // Advance past full UTF-8 char if non-ASCII.
                     self.pos = start;
                     let ch = self.source[start..].chars().next().unwrap();
                     self.pos += ch.len_utf8();

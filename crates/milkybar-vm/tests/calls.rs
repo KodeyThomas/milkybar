@@ -1,7 +1,3 @@
-//! Call protocol: every `REVERT` ends the execution with its origin, and
-//! `CALL`/`RET` carry no status word. Any sticky failure aborts the whole
-//! invocation.
-
 mod support;
 
 use milkybar_vm::asm::Program;
@@ -28,7 +24,6 @@ fn execute(p: &Program, entry: usize, prof: &Profile) -> Outcome {
     support::execute(&art, entry, &[], prof).expect("executes")
 }
 
-/// Adds function 0 (`nrets = 2`), which reverts with the bytes `AB CD`.
 fn reverting_callee(p: &mut Program) {
     p.func(0, 2)
         .push_u64(0xAB)
@@ -47,7 +42,7 @@ fn success_return_clears_returndata() {
     let mut p = Program::new();
     p.func(0, 2).push_u64(7).push_u64(9).op(RET);
     p.func(0, 0)
-        .call(0) // [7, 9]
+        .call(0)
         .push_u64(0)
         .op(MSTORE)
         .push_u64(32)
@@ -60,13 +55,11 @@ fn success_return_clears_returndata() {
         .op(RETURN);
     let out = output(&p, 1);
     assert_eq!(out.len(), 96);
-    // ret_1, ret_0, returndatasize
     assert_eq!((out[31], out[63], out[95]), (9, 7, 0));
 }
 
 #[test]
 fn call_clears_stale_returndata() {
-    // Function 0 returns two bytes through its result buffer; function 1 returns none.
     let mut p = Program::new();
     p.func(0, 0)
         .flags(FuncMeta::MRETS)
@@ -120,7 +113,6 @@ fn sticky_failure_in_a_callee_aborts_the_invocation() {
     );
     assert_eq!(got.class(), OutcomeClass::Unknown);
 
-    // Gas for the CALL's base cost only: the callee runs out, never the caller.
     let mut p = Program::new();
     p.func(0, 0).push_u64(1).op(STOP);
     p.func(0, 0).call(0).push_u64(0).push_u64(0).op(RETURN);
@@ -159,7 +151,6 @@ fn stop_inside_a_callee_ends_the_invocation_successfully() {
 
 #[test]
 fn arguments_are_passed_in_order() {
-    // The caller passes (1, 2): arg_0 = 1 is deepest, arg_1 = 2 on top.
     let mut p = Program::new();
     p.func(2, 2)
         .push_u64(0)
@@ -186,15 +177,12 @@ fn arguments_are_passed_in_order() {
     assert_eq!((out.len(), out[31], out[63]), (64, 2, 1));
 }
 
-/// Function 0 reverts with `AB CD`, function 1
-/// (`nrets = 2`) returns `7, 9`, and function 2, the entry, calls 1 and then
-/// 0, storing what it can between them.
 fn revert_program() -> Program {
     let mut p = Program::new();
     reverting_callee(&mut p);
     p.func(0, 2).push_u64(7).push_u64(9).op(RET);
     p.func(0, 0)
-        .call(1) // [7, 9]: no status word
+        .call(1)
         .push_u64(0)
         .op(MSTORE)
         .push_u64(32)
@@ -217,7 +205,6 @@ fn callee_revert_ends_the_execution_with_its_origin() {
         .execute_observed(2, &[], &profile(), &mut trace)
         .unwrap();
     assert_eq!(got, support::execute(&art, 2, &[], &profile()).unwrap());
-    // `REVERT` is function 0's last instruction, at offset 12.
     let origin = RevertOrigin {
         function: 0,
         offset: 12,
@@ -232,8 +219,6 @@ fn callee_revert_ends_the_execution_with_its_origin() {
     };
     assert_eq!((output.as_slice(), got_origin), (&[0xAB, 0xCD][..], origin));
     assert_eq!(got.class(), OutcomeClass::NormalRejection);
-    // One `RET` from function 1, none from the reverting call, and nothing of
-    // the entry runs after it.
     let rets = trace
         .events
         .iter()
@@ -249,8 +234,6 @@ fn callee_revert_ends_the_execution_with_its_origin() {
         panic!("no steps")
     };
     assert_eq!((*func, *opcode), (0, REVERT));
-    // The callee's `REVERT` is the outcome's whole gas: nothing is charged
-    // for a return to the entry.
     let steps: u64 = trace
         .events
         .iter()
@@ -272,7 +255,6 @@ fn callee_revert_ends_the_execution_with_its_origin() {
 
 #[test]
 fn call_and_ret_push_exactly_the_results() {
-    // Without the revert, the entry returns `9, 7` as function 1 left them.
     let mut p = Program::new();
     p.func(0, 2).push_u64(7).push_u64(9).op(RET);
     p.func(0, 0)
@@ -291,7 +273,6 @@ fn call_and_ret_push_exactly_the_results() {
     };
     assert_eq!((output[31], output[63]), (9, 7));
 
-    // A `POP` of a status word that is not there underflows the verifier.
     let mut p = Program::new();
     p.func(0, 0).op(RET);
     p.func(0, 0).call(0).op(POP).op(STOP);

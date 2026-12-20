@@ -1,46 +1,3 @@
-//! The symmetric theories (WS15 M15.8, the theory half of WS20 20.a): `mac/1`,
-//! `kdf/1` and `aead/1` over the declarations `mac M = hmac_sha256;`,
-//! `kdf K = hkdf_sha256;` and `aead E = chacha20_poly1305;`, and `psk`.
-//!
-//! **Terms.** Every operation is an interned atom of its declaration, like a
-//! hash: `M.mac(k, x..)`, `K.extract(s, x..)` and `K.expand(p, i)` are free
-//! functions, so the attacker computes one exactly when it derives every
-//! argument, and `E.enc(k, n, ad, m)` is a constructor with the destructor
-//! `dec(k, n, ad, enc(k, n, ad, m)) = m`: the attacker learns `m` from a
-//! ciphertext once it derives `k`, `n` and `ad` (`Know`'s decryption rule).
-//! `M.mac` and `K.extract` are one function, HMAC keyed by the key or the
-//! salt, so the equation `mac(k, x..) = extract(k, x..)` holds by congruence.
-//! `K.expand` is indexed by its output length. A `psk` is a long-term secret
-//! atom every sharing role holds.
-//!
-//! **Concrete values** are the schemes' bytes when the caller passes
-//! [`Schemes`] (the `lib/lang` implementations the generated code runs, WS20
-//! part a decision 5), laid out as the generated code lays out its inputs
-//! (milkybar-proto, `prims.rs`); every ATTACK then needs its VM replay to
-//! stand (decision 6), which [`AttackReport::replay_required`] tells the caller.
-//! Without them they come from ideal stand-ins over the protocol's hash
-//! (§3.4): keyed random-oracle constructions that satisfy exactly the equations
-//! above. They are not the schemes' bytes, so an attack found on them is an
-//! attack in the ideal model only, which cannot replay, and [`settle`] reports
-//! it UNKNOWN.
-//!
-//! [`AttackReport::replay_required`]: super::AttackReport::replay_required
-//!
-//! **Completeness.** A failed derivation is evidence only inside the fragment
-//! these theories are complete for; outside it a secrecy goal stays UNKNOWN:
-//!
-//! * every `E.enc` takes a nonce drawn by `random(E.Nonce)` earlier in its own
-//!   block, used by no other encryption (WS20 part a §3.3 item 2): the theory
-//!   knows nothing of keystream reuse;
-//! * every `K.expand` of one declaration has one output length: HKDF's
-//!   shorter output is a prefix of the longer, an equation the theory lacks;
-//! * no HMAC key (a MAC key, an extract salt or an expand PRK) depends on a
-//!   delivered value while the protocol declares both a `mac` and a `kdf`: the
-//!   attacker could steer it onto another HMAC use's key;
-//! * the attacker derives no key an honest role decrypts with, nor, when a
-//!   step asserts, any MAC key: the search delivers no forged ciphertext or
-//!   tag, so a role that would accept one is never explored.
-
 use std::cell::RefCell;
 use std::collections::{BTreeMap, BTreeSet};
 use std::sync::Arc;
@@ -61,51 +18,32 @@ use crate::ast::{
 use crate::group::{Elem, Field, Fq, Profile};
 use crate::term::{Value, hash};
 
-/// What a run records for the completeness checks of [`run_gap`].
 #[derive(Clone, Debug)]
 pub(super) enum Use<F: Field> {
-    /// The key of an honest `E.dec`.
     DecKey(Sym<F>),
-    /// The key of an `M.mac`.
     MacKey(Sym<F>),
-    /// The public key of an `S.verify` outside a `verify` block, with its
-    /// declaration (`asym.rs`).
     Verify(String, Sym<F>),
-    /// A step the theories do not decide, with the reason.
     Unmodelled(&'static str),
 }
 
-/// The symmetric part of an evaluation context.
 #[derive(Debug)]
 pub(super) struct State<F: Field> {
-    /// Each declaration's kind, by name.
     pub(super) prims: BTreeMap<String, PrimKind>,
-    /// Each declaration's scheme, by name.
     pub(super) scheme_of: BTreeMap<String, String>,
-    /// The type annotation of the binding being evaluated, which fixes the
-    /// sort `E.dec` decodes and the length `K.expand` derives.
     pub(super) expect: Option<String>,
     pub(super) uses: Vec<Use<F>>,
-    /// A role asserted inside a step in this run.
     pub(super) step_checks: bool,
-    /// A `verify` block is being evaluated.
     pub(super) in_verify: bool,
-    /// The ideal signature and KEM stand-ins' tables (`asym.rs`): every key
-    /// pair `(decl, pk, sk)` and encapsulation `(decl, c, pk, r)` computed.
     pub(super) keys: Vec<(String, Value, Value)>,
     pub(super) encaps: Vec<(String, Value, Value, Value)>,
-    /// Attacker ciphertexts, each an encapsulation under the attacker's coins
-    /// to whichever key decapsulates it.
     pub(super) wild: BTreeSet<usize>,
-    /// With the concrete KEM, each attacker ciphertext and the coins it was made with.
     pub(super) wild_coins: Vec<(Value, Value)>,
-    /// The concrete schemes, or `None` for the ideal stand-ins.
     pub(super) schemes: Option<Arc<dyn Schemes>>,
 }
 
 impl<F: Field> Default for State<F> {
     fn default() -> Self {
-        State {
+        Self {
             prims: BTreeMap::new(),
             scheme_of: BTreeMap::new(),
             expect: None,
@@ -123,7 +61,7 @@ impl<F: Field> Default for State<F> {
 
 impl<F: Field> State<F> {
     pub(super) fn of(proto: &Protocol) -> Self {
-        State {
+        Self {
             prims: proto
                 .prims
                 .iter()
@@ -133,20 +71,15 @@ impl<F: Field> State<F> {
                 .map(|d| (d.name.name.clone(), d.scheme.name.clone()))
                 .collect(),
             schemes: SCHEMES.with(|s| s.borrow().clone()),
-            ..State::default()
+            ..Self::default()
         }
     }
 }
 
 thread_local! {
-    /// The schemes of the `attack` call running on this thread. Every run the engine builds
-    /// starts in `sim::simulate_on`, which has no options parameter; the driver sets this for the
-    /// duration of one call instead of threading it through every run. When the `RunSource` seam
-    /// (WS18 M9) lands, its AST source should carry them.
     static SCHEMES: RefCell<Option<Arc<dyn Schemes>>> = const { RefCell::new(None) };
 }
 
-/// Run `f` with `schemes` as the concrete schemes of every run it builds.
 pub(super) fn with_schemes<T>(schemes: Option<Arc<dyn Schemes>>, f: impl FnOnce() -> T) -> T {
     let outer = SCHEMES.with(|s| s.replace(schemes));
     let out = f();
@@ -154,7 +87,6 @@ pub(super) fn with_schemes<T>(schemes: Option<Arc<dyn Schemes>>, f: impl FnOnce(
     out
 }
 
-/// Items framed as `hash` frames its payload: each `type tag || LE32(len) || encoding`.
 pub(super) fn frame(vals: &[Value]) -> Option<Vec<u8>> {
     let mut out = Vec::new();
     for v in vals {
@@ -166,7 +98,6 @@ pub(super) fn frame(vals: &[Value]) -> Option<Vec<u8>> {
     Some(out)
 }
 
-/// An HMAC key, salt or PRK: a byte string, or a string's bytes.
 fn key_bytes(v: &Value) -> Option<Vec<u8>> {
     match v {
         Value::Bytes(b) => Some(b.clone()),
@@ -175,14 +106,12 @@ fn key_bytes(v: &Value) -> Option<Vec<u8>> {
     }
 }
 
-/// A plaintext: its sort tag, then its wire bytes (WS20 part a §3.2).
 fn plain_bytes(m: &Value) -> Option<Vec<u8>> {
     let mut body = vec![sort_of(m)];
     body.extend(m.encode()?);
     Some(body)
 }
 
-/// A plaintext's value, if its sort is the one `expect` names and its bytes decode.
 fn decode_plain(profile: Profile, plain: &[u8], expect: Option<&str>) -> Option<Value> {
     let (sort, bytes) = plain.split_first()?;
     if expect.is_some_and(|t| sort_of_annotation(t) != *sort) {
@@ -197,13 +126,10 @@ fn decode_plain(profile: Profile, plain: &[u8], expect: Option<&str>) -> Option<
     })
 }
 
-/// Whether the protocol declares a symmetric primitive or a `psk`.
 pub(super) fn uses_primitives(proto: &Protocol) -> bool {
     !proto.prims.is_empty() || !proto.psks.is_empty()
 }
 
-/// The annotation `E.dec` and `K.expand` read: the binding's type, when the
-/// operation is its whole right-hand side (as the analyzer requires).
 pub(super) fn annotation(b: &BindingStmt) -> Option<String> {
     match &b.value.kind {
         ExprKind::Call { callee, .. } if callee.name.contains('.') => {
@@ -213,8 +139,6 @@ pub(super) fn annotation(b: &BindingStmt) -> Option<String> {
     }
 }
 
-/// The byte length of a value of the declared type `ty`: an AEAD nonce is 12
-/// bytes, every other key, PRK, tag or `Bytes` 32.
 pub(super) fn type_len(ty: &str) -> usize {
     match ty.rsplit_once('.') {
         Some((_, "Nonce")) => 12,
@@ -222,9 +146,6 @@ pub(super) fn type_len(ty: &str) -> usize {
     }
 }
 
-/// The interned atom tag of an operation. HMAC is one function whether it is
-/// called as `M.mac` or `K.extract`; the tag starts with a byte no source
-/// string contains, so it never meets a protocol `hash` tag.
 fn atom_tag(decl: &str, op: &str, len: usize) -> String {
     match op {
         "mac" | "extract" => "\0hmac".into(),
@@ -233,8 +154,6 @@ fn atom_tag(decl: &str, op: &str, len: usize) -> String {
     }
 }
 
-/// Whether an interned atom is an `E.enc` ciphertext: its four arguments
-/// `[k, n, ad, m]`.
 pub(super) fn enc_args<F: Field>(key: &Option<(bool, String, Vec<Sym<F>>)>) -> Option<&[Sym<F>]> {
     match key {
         Some((false, tag, deps)) if tag.starts_with('\0') && tag.ends_with(".enc") => {
@@ -244,8 +163,6 @@ pub(super) fn enc_args<F: Field>(key: &Option<(bool, String, Vec<Sym<F>>)>) -> O
     }
 }
 
-/// The frame sort of a plaintext, as `hash` items carry it: the decoder of an
-/// annotated `E.dec` must find its own. Every declared type is a byte string.
 fn sort_of(v: &Value) -> u8 {
     match v {
         Value::Scalar(_) => 1,
@@ -271,8 +188,6 @@ pub(super) fn prf(profile: Profile, tag: &str, vals: &[Value]) -> Option<Vec<u8>
     }
 }
 
-/// The ideal AEAD: the framed plaintext XOR a keystream of `(k, n)`, then a
-/// tag over `(k, n, ad, body)`.
 pub(super) fn seal(
     profile: Profile,
     decl: &str,
@@ -292,8 +207,6 @@ pub(super) fn seal(
     Some(Value::Bytes(body))
 }
 
-/// `seal`'s inverse: `None` on a bad tag, a short ciphertext, or a plaintext
-/// of another sort than `expect` (WS20 part a §3.2, plaintext framing).
 pub(super) fn open(
     profile: Profile,
     decl: &str,
@@ -321,12 +234,10 @@ pub(super) fn open(
     decode_plain(profile, &plain, expect)
 }
 
-/// Whether an AEAD call's key and nonce have their types' lengths, 32 and 12 bytes.
 fn aead_lengths(vals: &[Value]) -> bool {
     matches!((&vals[0], &vals[1]), (Value::Bytes(k), Value::Bytes(n)) if k.len() == 32 && n.len() == 12)
 }
 
-/// `E.enc` through the concrete scheme: the framed `ad`, the framed plaintext.
 fn real_seal(s: &dyn Schemes, vals: &[Value]) -> Option<Vec<u8>> {
     let (Value::Bytes(k), Value::Bytes(n)) = (&vals[0], &vals[1]) else {
         return None;
@@ -334,8 +245,6 @@ fn real_seal(s: &dyn Schemes, vals: &[Value]) -> Option<Vec<u8>> {
     s.seal(k, n, &frame(&vals[2..3])?, &plain_bytes(&vals[3])?)
 }
 
-/// `E.dec` through the concrete scheme: `None` if the scheme fails, `Some(None)` if the
-/// ciphertext does not open.
 fn real_open(s: &dyn Schemes, [k, n, ad, c]: [&Value; 4]) -> Option<Option<Vec<u8>>> {
     let (Value::Bytes(k), Value::Bytes(n)) = (k, n) else {
         return None;
@@ -361,7 +270,6 @@ fn xor_stream(profile: Profile, decl: &str, k: &Value, n: &Value, buf: &mut [u8]
 }
 
 impl<R: RngCore + CryptoRng, F: Field> Ctx<'_, R, F> {
-    /// `random(E.Key)`: fresh bytes of the declared type's length.
     pub(super) fn draw_declared(&mut self, ty: &str) -> Dual<F> {
         let mut b = vec![0u8; type_len(ty)];
         self.rng.fill_bytes(&mut b);
@@ -370,7 +278,6 @@ impl<R: RngCore + CryptoRng, F: Field> Ctx<'_, R, F> {
         self.fresh_bytes(label, false, b)
     }
 
-    /// The declaration and operation a qualified callee names.
     fn prim_op<'n>(&self, callee: &'n Ident) -> Result<(&'n str, &'n str), Ev> {
         let (decl, op) = callee
             .name
@@ -387,7 +294,6 @@ impl<R: RngCore + CryptoRng, F: Field> Ctx<'_, R, F> {
         }
     }
 
-    /// `NAME.op(args)` on concrete and symbolic values together.
     pub(super) fn call_prim(
         &mut self,
         env: &Env<F>,
@@ -431,24 +337,21 @@ impl<R: RngCore + CryptoRng, F: Field> Ctx<'_, R, F> {
                     _ => 32,
                 };
                 let tag = atom_tag(&decl, &op, len);
-                let val = match &self.sym.schemes {
-                    Some(s) => {
-                        let key = key_bytes(&vals[0])
-                            .ok_or_else(|| Ev::fatal("an HMAC key must be a byte string"))?;
-                        let real = match op.as_str() {
-                            "expand" => {
-                                frame(&vals[1..]).and_then(|info| s.hkdf_expand(&key, &info, len))
-                            }
-                            _ => frame(&vals[1..]).and_then(|msg| s.hmac(&key, &msg)),
-                        };
-                        real.filter(|v| v.len() == len)
-                            .ok_or_else(|| Ev::fatal(format!("`{}` failed", callee.name)))?
-                    }
-                    None => {
-                        let mut val = prf(profile, &tag, &vals).ok_or(Ev::Unbound)?;
-                        val.truncate(len);
-                        val
-                    }
+                let val = if let Some(s) = &self.sym.schemes {
+                    let key = key_bytes(&vals[0])
+                        .ok_or_else(|| Ev::fatal("an HMAC key must be a byte string"))?;
+                    let real = match op.as_str() {
+                        "expand" => {
+                            frame(&vals[1..]).and_then(|info| s.hkdf_expand(&key, &info, len))
+                        }
+                        _ => frame(&vals[1..]).and_then(|msg| s.hmac(&key, &msg)),
+                    };
+                    real.filter(|v| v.len() == len)
+                        .ok_or_else(|| Ev::fatal(format!("`{}` failed", callee.name)))?
+                } else {
+                    let mut val = prf(profile, &tag, &vals).ok_or(Ev::Unbound)?;
+                    val.truncate(len);
+                    val
                 };
                 let val = Value::Bytes(val);
                 let id = self.intern(false, &tag, syms, val.clone());
@@ -458,8 +361,6 @@ impl<R: RngCore + CryptoRng, F: Field> Ctx<'_, R, F> {
                     val,
                 })
             }
-            // A key or nonce of another length than its type's arrives on no wire slot: the
-            // run is not one the VM can have, and the role stops there.
             "enc" | "dec" if self.sym.schemes.is_some() && !aead_lengths(&vals) => Err(Ev::Unbound),
             "enc" => {
                 let val = match &self.sym.schemes {
@@ -490,10 +391,7 @@ impl<R: RngCore + CryptoRng, F: Field> Ctx<'_, R, F> {
                 let plain = self.rewrite_dec(&decl, &syms)?;
                 match (opened, plain) {
                     (Some(val), Some(sym)) => Ok(Dual { sym, val }),
-                    // Both fail: the receiver aborts, as a failed `E.dec` does.
                     (None, None) => Err(Ev::Unbound),
-                    // The rewrite applies but the bytes do not open: only a
-                    // plaintext of the wrong sort does that.
                     (None, Some(_)) => Err(Ev::Unbound),
                     (Some(_), None) => Err(Ev::fatal(
                         "a ciphertext decrypts concretely but is no encryption of the run",
@@ -503,9 +401,6 @@ impl<R: RngCore + CryptoRng, F: Field> Ctx<'_, R, F> {
         }
     }
 
-    /// `dec(k, n, ad, enc(k, n, ad, m)) = m`, or `None` when no rule applies.
-    /// A ciphertext the derivation search solves for is outside the theory's
-    /// rewriting here: the search stops rather than guess its plaintext.
     fn rewrite_dec(&self, decl: &str, syms: &[Sym<F>]) -> Result<Option<Sym<F>>, Ev> {
         let Sym::Bytes(c) = &syms[3] else {
             return Ok(None);
@@ -526,7 +421,6 @@ impl<R: RngCore + CryptoRng, F: Field> Ctx<'_, R, F> {
             .map(|a| a[3].clone()))
     }
 
-    /// The symbolic-only twin of [`Ctx::call_prim`], for marker runs.
     pub(super) fn call_prim_sym(
         &mut self,
         env: &Env<F>,
@@ -546,18 +440,16 @@ impl<R: RngCore + CryptoRng, F: Field> Ctx<'_, R, F> {
         for a in args {
             syms.push(self.eval_sym(env, a)?);
         }
-        match op.as_str() {
-            "dec" => self.rewrite_dec(&decl, &syms)?.ok_or(Ev::Unbound),
-            _ => {
-                let len = type_len(expect.as_deref().unwrap_or("Bytes"));
-                let id = self.intern_sym(false, &atom_tag(&decl, &op, len), syms);
-                Ok(Sym::Bytes(id))
-            }
+        if op.as_str() == "dec" {
+            self.rewrite_dec(&decl, &syms)?.ok_or(Ev::Unbound)
+        } else {
+            let len = type_len(expect.as_deref().unwrap_or("Bytes"));
+            let id = self.intern_sym(false, &atom_tag(&decl, &op, len), syms);
+            Ok(Sym::Bytes(id))
         }
     }
 }
 
-/// Every expression of the protocol with the role that evaluates it.
 pub(super) fn owned_exprs(proto: &Protocol) -> Vec<(&str, &Expr, Option<&Ident>)> {
     let mut out: Vec<(&str, &Expr, Option<&Ident>)> = bindings_with_owner(proto)
         .into_iter()
@@ -582,7 +474,6 @@ pub(super) fn owned_exprs(proto: &Protocol) -> Vec<(&str, &Expr, Option<&Ident>)
     out
 }
 
-/// Every call in `e`, nested ones included.
 pub(super) fn calls(e: &Expr) -> Vec<(&Ident, &[Expr])> {
     let mut out = Vec::new();
     let mut stack = vec![e];
@@ -600,8 +491,6 @@ pub(super) fn calls(e: &Expr) -> Vec<(&Ident, &[Expr])> {
     out
 }
 
-/// Whether `e`, evaluated by `role`, may depend on a value delivered to it:
-/// any name it reaches through `role`'s bindings arrives on a wire.
 pub(super) fn delivered(proto: &Protocol, role: &str, e: &Expr) -> bool {
     let bindings = bindings_with_owner(proto);
     let mut names = BTreeSet::new();
@@ -623,8 +512,6 @@ pub(super) fn delivered(proto: &Protocol, role: &str, e: &Expr) -> bool {
     false
 }
 
-/// The completeness conditions that need only the protocol's text: the AEAD
-/// nonce rule, one output length per KDF and no attacker-steered HMAC key.
 pub(super) fn static_gap(proto: &Protocol) -> Option<String> {
     if !uses_primitives(proto) {
         return None;
@@ -635,7 +522,6 @@ pub(super) fn static_gap(proto: &Protocol) -> Option<String> {
     ) -> Option<(PrimKind, &'a PrimDecl, &'c str)> {
         proto.prim_item(&c.name).map(|(d, op)| (d.kind, d, op))
     }
-    // The nonce rule, block by block: a role's level, or one step's block.
     let mut blocks: Vec<Vec<(&str, &Expr)>> = proto
         .roles
         .iter()
@@ -669,9 +555,6 @@ pub(super) fn static_gap(proto: &Protocol) -> Option<String> {
         let mut drawn: BTreeMap<&str, (&str, &str, bool)> = BTreeMap::new();
         for (name, e) in block {
             for (callee, args) in calls(e) {
-                // The AEAD nonce rule, and its KEM twin: coins drawn for one
-                // encapsulation (the theory knows nothing of coin reuse, which
-                // gives ML-KEM's coins away to a key the attacker holds).
                 let ty = match kind(proto, callee) {
                     Some((PrimKind::Aead, d, "enc")) => ("Nonce", d),
                     Some((PrimKind::Kem, d, "encaps")) => ("Coins", d),
@@ -685,7 +568,7 @@ pub(super) fn static_gap(proto: &Protocol) -> Option<String> {
                     (Some((decl, t, used)), (want, d))
                         if *decl == d.name.name && *t == want && !*used =>
                     {
-                        *used = true
+                        *used = true;
                     }
                     (_, ("Nonce", d)) => {
                         return Some(format!(
@@ -718,7 +601,6 @@ pub(super) fn static_gap(proto: &Protocol) -> Option<String> {
         }
     }
     let exprs = owned_exprs(proto);
-    // One output length per `K.expand`.
     let mut lengths: BTreeMap<&str, BTreeSet<usize>> = BTreeMap::new();
     for (_, e, ann) in &exprs {
         if let ExprKind::Call { callee, .. } = &e.kind
@@ -733,7 +615,6 @@ pub(super) fn static_gap(proto: &Protocol) -> Option<String> {
             "`{k}.expand` derives outputs of different lengths, and the KDF theory does not model that a shorter HKDF output is a prefix of a longer one"
         ));
     }
-    // An HMAC key the attacker can steer, next to another HMAC use.
     let has = |k: PrimKind| proto.prims.iter().any(|d| d.kind == k);
     if has(PrimKind::Mac) && has(PrimKind::Kdf) {
         for (role, e, _) in &exprs {
@@ -752,11 +633,6 @@ pub(super) fn static_gap(proto: &Protocol) -> Option<String> {
     super::asym::static_gap(proto)
 }
 
-/// The completeness conditions of one run: the attacker forges no ciphertext
-/// an honest role decrypts and, when a step asserts, no MAC. Judged on the
-/// knowledge it may use for a delivery: the threat's untimed compromise and
-/// any timed one placed before the run's last slot, never `forward`, which
-/// only follows the run.
 pub(super) fn run_gap<R: RngCore + CryptoRng, F: Field>(
     run: &RunData<'_, R, F>,
     spec: &KnowledgeSpec<'_>,
@@ -820,17 +696,6 @@ pub(super) fn run_gap<R: RngCore + CryptoRng, F: Field>(
         .map(|(_, why)| why)
 }
 
-/// The verdicts M15.8 and M15.9 stand behind for a protocol with primitive
-/// declarations. An ATTACK found on the concrete schemes (`real`, only when
-/// every declaration is symmetric) stays an ATTACK, which the caller keeps only
-/// once it replays on the VM, and only when the VM runs every declared scheme
-/// (`ASYM_SCHEMES`: Ed25519 and BIP-340, WS20 part a M5a). Any other ATTACK is
-/// UNKNOWN: it holds in the ideal model, whose bytes are not the schemes', so
-/// it cannot replay; so is one that reads a signed message. A HOLDS stands for secrecy only: the
-/// derivation search and the soundness rules do not model these theories, so
-/// agreement and soundness never reach HOLDS here. A best-effort signature
-/// scheme or a probabilistic decapsulation turns a HOLDS into UNKNOWN too
-/// (`asym.rs`).
 pub(super) fn settle(proto: &Protocol, kind: &GoalKind, v: &mut Verdict, real: bool) {
     let schemes: Vec<String> = proto
         .prims
@@ -856,7 +721,6 @@ pub(super) fn settle(proto: &Protocol, kind: &GoalKind, v: &mut Verdict, real: b
         ),
     };
     let probabilistic = super::asym::probabilistic(proto, kind);
-    // The declarations the VM does not run; without any, an attack's trace can replay there.
     let ideal_only: Vec<String> = (proto.prims.iter())
         .filter(|d| matches!(d.kind, PrimKind::Sig | PrimKind::Kem))
         .filter(|d| !super::ASYM_SCHEMES.contains(&d.scheme.name.as_str()))
@@ -864,10 +728,6 @@ pub(super) fn settle(proto: &Protocol, kind: &GoalKind, v: &mut Verdict, real: b
         .collect();
     let replayable = ideal_only.is_empty();
     *v = match (&*v, kind) {
-        // The theory lets the attacker read a signed message (WS15 §2.2's optional rule, the
-        // attacker-favourable choice); Ed25519 and BIP-340 do not reveal it, and a replay checks
-        // the trace's bytes, not that the attacker could compute the value, so such an attack
-        // never stands.
         (
             Verdict::Attack {
                 summary,

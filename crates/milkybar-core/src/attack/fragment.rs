@@ -4,7 +4,6 @@ use super::facts::reachable;
 use super::summary::{Check, Entry, Node, NodeId, Part, Summary};
 use crate::ast::{BinaryOp, BindingKind, Expr, ExprKind, LocalStmt, Protocol, RoleItem, StepItem};
 
-/// Whitelist pass for expression constructs, independent of degree.
 fn check_construct(e: &Expr) -> Result<(), String> {
     match &e.kind {
         ExprKind::Int(_) | ExprKind::Ident(_) => Ok(()),
@@ -48,9 +47,6 @@ fn check_construct(e: &Expr) -> Result<(), String> {
     }
 }
 
-/// Conservative syntactic degree: identifiers unknown to the map count as
-/// degree 1, generators and literals as 0. Anything unsupported is clamped to 3
-/// so it is caught by the whitelist check, not by this pass.
 fn expr_degree_raw(e: &Expr, gens: &BTreeSet<String>, degs: &BTreeMap<String, u32>) -> u32 {
     match &e.kind {
         ExprKind::Int(_) => 0,
@@ -174,9 +170,6 @@ fn check_expr(
     }
 }
 
-/// The fragment's conditions on the protocol's structure: the threat model, the `verify`
-/// blocks, step-level asserts and `public` bindings, generator names and count. Both views
-/// of the protocol read them from the AST.
 fn fragment_structure(proto: &Protocol, verifier: &str) -> Result<(), String> {
     if let Some(t) = &proto.threat {
         if t.passive {
@@ -233,9 +226,6 @@ fn fragment_structure(proto: &Protocol, verifier: &str) -> Result<(), String> {
         }
     }
 
-    // Generator names are resolved by identity: a binding named like a group
-    // generator would shadow it during concrete evaluation but not in the
-    // syntactic degree pass, so the whole protocol is out of fragment.
     for r in &proto.roles {
         for it in &r.items {
             if let RoleItem::Binding(b) = it
@@ -267,22 +257,6 @@ fn fragment_structure(proto: &Protocol, verifier: &str) -> Result<(), String> {
     Ok(())
 }
 
-/// Default-deny syntactic whitelist for the derivation search.
-///
-/// The search is only allowed to run when the entire protocol lies in this
-/// fragment:
-///   * any number of declared generators, each its own symbolic atom; with
-///     more than one, the search itself accepts only scalar deliveries and no
-///     hash, and splits each point assert per generator (`search.rs`);
-///   * a single verifier role, no global `verify`, every verify assert an
-///     equality `l == r`;
-///   * every expression in roles, steps and verify is built from `+ - *`,
-///     constants, variables, `G`, `random(Scalar)`, and `hash`/`hash_scalar`
-///     with a string tag over such values (a hash counts as degree 1), with
-///     polynomial degree at most 2; no `inv`, other `Str`, `Bool`, `Bytes`, or
-///     comparison anywhere;
-///   * no step-level assert, no step-level `public` binding;
-///   * no `passive`, `corrupt` or `leak` in the threat model.
 pub(super) fn in_fragment(proto: &Protocol, verifier: &str) -> Result<(), String> {
     fragment_structure(proto, verifier)?;
     let gens: BTreeSet<String> = proto
@@ -291,8 +265,6 @@ pub(super) fn in_fragment(proto: &Protocol, verifier: &str) -> Result<(), String
         .map(|g| g.generator.name.clone())
         .collect();
 
-    // Constructs first, so the reason names the offending construct rather
-    // than a knock-on degree effect.
     for v in &proto.verifies {
         for a in &v.asserts {
             if let ExprKind::Binary {
@@ -326,10 +298,6 @@ pub(super) fn in_fragment(proto: &Protocol, verifier: &str) -> Result<(), String
         }
     }
 
-    // Propagate a conservative degree for every bound variable across roles and
-    // steps (globally, and taking the maximum when a name is reused), so that
-    // chains of squarings like a2 = a1 * a1 cannot hide unbounded degree behind
-    // an identifier.
     let mut bindings: Vec<(String, &Expr)> = Vec::new();
     for r in &proto.roles {
         for it in &r.items {
@@ -402,14 +370,6 @@ pub(super) fn in_fragment(proto: &Protocol, verifier: &str) -> Result<(), String
     Ok(())
 }
 
-/// [`in_fragment`] over the entry summaries (WS18 M10): the structural conditions from the
-/// protocol, and the expression whitelist and degree bound over summary node kinds. Every
-/// value an entry writes and both sides of every `verify` constraint are built from fields,
-/// deliveries, scalar draws, generators and constants with `+ - *` and products by points,
-/// and hashes of such values (degree 1), of degree at most 2; an inverse, power, comparison,
-/// bytes draw or identity anywhere is outside it. A variable's degree is the largest of all writes of its name, as the AST's
-/// is the largest of all bindings, so evaluating within an entry hides no degree. A summary
-/// with a gap is outside the fragment.
 pub(super) fn summary_in_fragment(
     proto: &Protocol,
     summary: &Summary,
@@ -424,7 +384,6 @@ pub(super) fn summary_in_fragment(
         return Err("a branching summary is not yet supported by the fragment check".into());
     }
     fragment_structure(proto, verifier)?;
-    // The roots: every write, and both sides of every `verify` constraint.
     let mut roots: Vec<(&Entry, NodeId)> = Vec::new();
     for e in &summary.entries {
         let l = &e.paths[0];
@@ -452,7 +411,6 @@ pub(super) fn summary_in_fragment(
             node_construct(&e.paths[0].nodes[m as usize])?;
         }
     }
-    // Degrees by name, to a fixpoint over every write.
     let mut degs: BTreeMap<&str, u32> = BTreeMap::new();
     for _ in 0..=roots.len() {
         let mut changed = false;
@@ -480,7 +438,6 @@ pub(super) fn summary_in_fragment(
     Ok(())
 }
 
-/// Whether a node kind is inside the fragment's whitelist.
 fn node_construct(node: &Node) -> Result<(), String> {
     match node {
         Node::Field(_)
@@ -509,9 +466,6 @@ fn node_construct(node: &Node) -> Result<(), String> {
     }
 }
 
-/// The degree of node `n` of `e`, capped at 3: a variable's is the largest of its name's
-/// writes (1 for a name nothing writes), and a node an entry writes is at least its
-/// variable's.
 fn node_degree(e: &Entry, n: NodeId, degs: &BTreeMap<&str, u32>) -> u32 {
     let named = |v: &str| degs.get(v).copied().unwrap_or(1).min(3);
     let own = match &e.paths[0].nodes[n as usize] {

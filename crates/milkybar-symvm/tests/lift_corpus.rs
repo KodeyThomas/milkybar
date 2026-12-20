@@ -1,12 +1,3 @@
-//! WS18 M8 on the corpus: every entry call of an honest session of each protocol under
-//! `examples/` (outside `examples/lang`) that generates, at `vm-isa-2`, lifts with its state,
-//! message and draw arguments as byte inputs and the pinned rows of `PINS` as its intrinsics.
-//! No lift may mismatch its concrete check, lose its shadow state, drift from
-//! `VerifiedArtifact::execute` or meet a body that is not the pinned one (re-pin after a
-//! library change; `src/pin.rs`), and at least 85% lift whole. The test prints the `UNKNOWN`
-//! reasons, by the function they stop in, and the lift's cost against plain runs (README,
-//! section 8, M8).
-
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 use std::thread;
@@ -52,7 +43,6 @@ struct Tally {
     reasons: BTreeMap<String, usize>,
     lift: Duration,
     plain: Duration,
-    /// Over the calls that lifted whole.
     lift_whole: Duration,
     plain_whole: Duration,
 }
@@ -133,7 +123,6 @@ impl Executor for Lifts<'_> {
     }
 }
 
-/// The manifest's intrinsics: each pinned row's function, by name, with its `body_sha256`.
 fn intrinsics(set: &LoweredSet, group: &Group) -> Vec<Intrinsic> {
     PINS.iter()
         .filter(|p| p.group == group.pin_group())
@@ -151,7 +140,6 @@ fn intrinsics(set: &LoweredSet, group: &Group) -> Vec<Intrinsic> {
         .collect()
 }
 
-/// Lifts every call of an honest session of `name`; `None` when it does not generate.
 fn session(name: &Path) -> Option<Tally> {
     let source = std::fs::read_to_string(name).unwrap();
     let proto = milkybar_core::parser::parse_str(&source).ok()?;
@@ -191,7 +179,7 @@ fn corpus_entries_lift_or_fail_closed() {
     mb_files(&root().join("examples"), &mut files);
     files.sort();
     let wall = Instant::now();
-    let workers = thread::available_parallelism().map_or(4, |n| n.get());
+    let workers = thread::available_parallelism().map_or(4, std::num::NonZero::get);
     let chunk = files.len().div_ceil(workers);
     let tallies: Vec<Tally> = thread::scope(|s| {
         let handles: Vec<_> = (files.chunks(chunk))

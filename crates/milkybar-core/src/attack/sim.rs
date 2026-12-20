@@ -27,12 +27,12 @@ pub(super) enum Opt<F: Field> {
 impl<F: Field> Opt<F> {
     pub(super) fn label(&self) -> String {
         match self {
-            Opt::Honest => "honest".into(),
-            Opt::Replay(j) => format!("REPLAYED from session {j}"),
-            Opt::Chosen => "ATTACKER-CHOSEN value".into(),
-            Opt::Offset => "TAMPERED (+1 / +G)".into(),
-            Opt::Identity => "ATTACKER-CHOSEN zero/identity".into(),
-            Opt::Derived(d) => format!("DERIVED {}", d.describe()),
+            Self::Honest => "honest".into(),
+            Self::Replay(j) => format!("REPLAYED from session {j}"),
+            Self::Chosen => "ATTACKER-CHOSEN value".into(),
+            Self::Offset => "TAMPERED (+1 / +G)".into(),
+            Self::Identity => "ATTACKER-CHOSEN zero/identity".into(),
+            Self::Derived(d) => format!("DERIVED {}", d.describe()),
         }
     }
 }
@@ -51,27 +51,18 @@ pub(super) struct Wire<F: Field> {
     pub(super) aborted_delivery: bool,
 }
 
-/// Both sides' values of `verify` equalities, by the assertion's span.
 pub(super) type Sides<F> = HashMap<Span, (Dual<F>, Dual<F>)>;
 
 pub(super) struct RunData<'a, R: RngCore + CryptoRng, F: Field> {
     pub(super) ctx: Ctx<'a, R, F>,
     pub(super) longterm: BTreeMap<String, Env<F>>,
     pub(super) envs: Vec<BTreeMap<String, Env<F>>>,
-    /// Role-level bindings whose final declaration is `public` (by identity:
-    /// role, variable). A later `secret`/`let` binding with the same name
-    /// removes the earlier public declaration.
     pub(super) role_publics: BTreeMap<String, BTreeSet<String>>,
-    /// Public bindings visible in each session's environment, tracking
-    /// shadowing by step-level bindings and later deliveries.
     pub(super) session_publics: Vec<BTreeMap<String, BTreeSet<String>>>,
     pub(super) wires: Vec<Wire<F>>,
     pub(super) accepted: Vec<BTreeSet<String>>,
-    /// Roles that aborted in each session.
     pub(super) aborted: Vec<BTreeSet<String>>,
     pub(super) solve: Option<SolveTrace<F>>,
-    /// Per session, both sides' values of each `verify` equality the VM source checked, by
-    /// the assertion's span (empty on the AST engine, which evaluates the expressions).
     pub(super) verify_sides: Vec<Sides<F>>,
 }
 
@@ -105,8 +96,6 @@ pub(super) fn options_for<F: Field>(session: usize, passive: bool) -> Vec<Opt<F>
     o
 }
 
-/// The menu when sessions interleave: a replay may copy any other session,
-/// later ones included.
 pub(super) fn interleaved_options<F: Field>(session: usize, sessions: usize) -> Vec<Opt<F>> {
     let mut o = vec![Opt::Honest];
     o.extend((0..sessions).filter(|&j| j != session).map(Opt::Replay));
@@ -114,42 +103,26 @@ pub(super) fn interleaved_options<F: Field>(session: usize, sessions: usize) -> 
     o
 }
 
-/// Requests that every delivery in one session be replaced by an unknown, so the
-/// verifier's acceptance condition can be solved for the delivered values.
 pub(super) struct MarkerPlan {
     pub(super) session: usize,
-    /// Whose `verify` block is the acceptance condition (asserts are collected
-    /// for this role only).
     pub(super) role: String,
-    /// Mark every session's deliveries instead, each concretely the honest
-    /// value so no role aborts, and a point spanning every generator.
     pub(super) generic: bool,
 }
 
-/// One delivered value the marker run left as an unknown.
 #[derive(Clone, Debug)]
 pub(super) struct MarkedSlot<F: Field> {
-    /// Global slot index (`session * slots_per_session + slot`).
     pub(super) slot: usize,
     pub(super) is_point: bool,
     pub(super) var: String,
-    /// Atom standing for the unknown in the assert polynomials.
     pub(super) marker: usize,
-    /// The value the sender put on the wire, as a polynomial.
     pub(super) sent: Poly<F>,
 }
 
-/// What a marker run leaves behind.
 pub(super) struct SolveTrace<F: Field> {
-    /// Marked deliveries in delivery order.
     pub(super) slots: Vec<MarkedSlot<F>>,
-    /// The verifier's acceptance condition, as polynomials.
     pub(super) asserts: Vec<Poly<F>>,
     pub(super) algebraic: bool,
-    /// The session's roles assert inside a step, so acceptance is not only
-    /// `verify { .. }`.
     pub(super) step_asserts: bool,
-    /// Atoms carrying `Bytes` deliveries, which the search cannot rewrite.
     pub(super) bytes_atoms: Vec<usize>,
 }
 
@@ -249,9 +222,6 @@ fn placeholder_for_type<R: RngCore + CryptoRng, F: Field>(
     }
 }
 
-/// A type-only template for a delivery whose nominal sender aborted before
-/// producing the value. The attacker can still choose a value of the wire's
-/// type; never use another role's private state as that value.
 #[allow(clippy::too_many_arguments)]
 fn aborted_sender_template<R: RngCore + CryptoRng, F: Field>(
     ctx: &mut Ctx<'_, R, F>,
@@ -273,8 +243,6 @@ fn aborted_sender_template<R: RngCore + CryptoRng, F: Field>(
         return Some(placeholder_for_type(ctx, &label, t));
     }
     let gens: BTreeSet<String> = ctx.generators.keys().cloned().collect();
-    // Prefer the current step's binding before the send; an earlier value of
-    // the same name in `env` may have a different (stale) type.
     for st in &proto.steps {
         if st.name.name != step {
             continue;
@@ -334,29 +302,18 @@ fn aborted_sender_template<R: RngCore + CryptoRng, F: Field>(
     None
 }
 
-/// Whether `v` survives the group's wire codec, `decode(encode(v))`: always for
-/// Ristretto255; every value but the identity for secp256k1.
 fn encodable<F: Field>(v: &Value) -> bool {
     F::GROUP == GroupId::Ristretto255 || v.transmit(None).is_some()
 }
 
-/// Whether the group's encoding represents the identity point.
 pub(super) fn identity_encodable<F: Field>() -> bool {
     encodable::<F>(&Value::Point(F::identity().into()))
 }
 
-/// Whether one generator anchors every point. Each declared generator is its
-/// own atom with its own concrete point, but derived point terms, constant
-/// deliveries and the knowledge closure's scalar-times-point rows are built
-/// over the first generator only, so with several generators they stay off;
-/// the agreement search runs a narrower scalar-only shape (`search.rs`).
 pub(super) fn derived_terms_allowed(proto: &Protocol) -> bool {
     proto.groups.len() <= 1
 }
 
-/// Why a symbolic run could not be completed: a malformed protocol
-/// expression (located when the evaluator knows where) or an unresolvable
-/// configuration.
 #[derive(Debug)]
 pub(super) struct SimError {
     pub(super) message: String,
@@ -364,8 +321,6 @@ pub(super) struct SimError {
 }
 
 impl SimError {
-    /// A diagnostic at the failing expression, or at `fallback` when the
-    /// failure has no source location.
     pub(super) fn diagnostic(self, fallback: Span) -> Diagnostic {
         Diagnostic::error(
             codes::SIMULATION,
@@ -376,8 +331,8 @@ impl SimError {
 }
 
 impl<T: Into<String>> From<T> for SimError {
-    fn from(message: T) -> SimError {
-        SimError {
+    fn from(message: T) -> Self {
+        Self {
             message: message.into(),
             span: None,
         }
@@ -390,8 +345,6 @@ impl std::fmt::Display for SimError {
     }
 }
 
-/// The AST engine's sequential run, which the tests call directly; the engine goes through
-/// [`RunSource`](super::source::RunSource).
 #[cfg(test)]
 pub(super) fn simulate<'a, R: RngCore + CryptoRng, F: Field>(
     proto: &Protocol,
@@ -405,7 +358,6 @@ pub(super) fn simulate<'a, R: RngCore + CryptoRng, F: Field>(
     Ast(proto).run(rng, sessions, config, rewind, markers)
 }
 
-/// [`simulate`] over an explicit schedule of `sessions` sessions' events.
 pub(super) fn simulate_on<'a, R: RngCore + CryptoRng, F: Field>(
     proto: &Protocol,
     rng: &'a mut R,
@@ -420,8 +372,6 @@ pub(super) fn simulate_on<'a, R: RngCore + CryptoRng, F: Field>(
     )
 }
 
-/// [`simulate_on`], with every binding and assertion evaluated from the entry summaries of
-/// `vm` when given (`summary.rs`); the statement skeleton stays the protocol's.
 #[allow(clippy::too_many_arguments)]
 pub(super) fn simulate_with<'a, R: RngCore + CryptoRng, F: Field>(
     proto: &Protocol,
@@ -438,8 +388,6 @@ pub(super) fn simulate_with<'a, R: RngCore + CryptoRng, F: Field>(
         span: Some(d.span),
     })?;
     let mut atoms_seed: Vec<Atom<F>> = Vec::new();
-    // One atom per declared generator, each holding its concrete point. The
-    // first declared group is the group's standard generator, matching `run`.
     let mut generator_atoms: BTreeMap<String, usize> = BTreeMap::new();
     let mut gen0 = None;
     for (index, g) in proto.groups.iter().enumerate() {
@@ -498,8 +446,6 @@ pub(super) fn simulate_with<'a, R: RngCore + CryptoRng, F: Field>(
         }
     }
 
-    // A `psk` is one long-term secret every sharing role holds, labelled as a role-level draw
-    // of its first role: the generated code draws it there (milkybar-proto, `prims.rs`).
     for p in &proto.psks {
         let holder = p.roles.first().map_or("", |r| r.name.as_str());
         ctx.label = format!("{holder}.{}", p.name.name);
@@ -572,7 +518,6 @@ pub(super) fn simulate_with<'a, R: RngCore + CryptoRng, F: Field>(
         pending = next;
         pass += 1;
     }
-    // A `knows` import the encoding cannot carry aborts its owner, as in a replay.
     let longterm_aborted = setup.aborted(|owner, var| encodable::<F>(&longterm[owner][var].val));
 
     let mut run = Run {
@@ -640,8 +585,6 @@ pub(super) fn simulate_with<'a, R: RngCore + CryptoRng, F: Field>(
     Ok(run.finish(role_publics))
 }
 
-/// One session's state: each role's environment and visible public names, the
-/// roles that aborted, and the roles whose `verify` accepted.
 struct Session<F: Field> {
     env: BTreeMap<String, Env<F>>,
     publics: BTreeMap<String, BTreeSet<String>>,
@@ -663,9 +606,6 @@ impl<F: Field> Session<F> {
     }
 }
 
-/// A sent value awaiting delivery: `vars[var]` of the send at
-/// `proto.steps[step].items[item]`, `None` when its sender aborted or never
-/// bound it.
 struct InFlight<F: Field> {
     session: usize,
     step: usize,
@@ -674,7 +614,6 @@ struct InFlight<F: Field> {
     sent: Option<Dual<F>>,
 }
 
-/// The state `simulate` threads through the schedule's events.
 struct Run<'a, 'p, 'v, 'w, R: RngCore + CryptoRng, F: Field> {
     proto: &'p Protocol,
     config: &'p [Opt<F>],
@@ -684,7 +623,6 @@ struct Run<'a, 'p, 'v, 'w, R: RngCore + CryptoRng, F: Field> {
     longterm: BTreeMap<String, Env<F>>,
     sessions: Vec<Session<F>>,
     in_flight: BTreeMap<usize, InFlight<F>>,
-    /// Every value put on the wire, by session and position in the protocol.
     sent: BTreeMap<(usize, usize, usize, usize), Dual<F>>,
     wires: Vec<Wire<F>>,
     random_cache: HashMap<(String, String), Dual<F>>,
@@ -692,8 +630,6 @@ struct Run<'a, 'p, 'v, 'w, R: RngCore + CryptoRng, F: Field> {
     bytes_atoms: Vec<usize>,
     step_asserts: bool,
     solve: Option<SolveTrace<F>>,
-    /// Each wire slot's `Bytes<N>` width (`analyzer::wire_types`), worked out
-    /// on first need: only a stopped sender's slot lacks a value to read it from.
     widths: std::cell::OnceCell<Vec<Option<usize>>>,
     vm: &'v mut Option<VmRun<'w, F>>,
 }
@@ -781,8 +717,6 @@ impl<'a, R: RngCore + CryptoRng, F: Field> Run<'a, '_, '_, '_, R, F> {
                         Err(Ev::Fatal(message, span)) => return Err(SimError { message, span }),
                     }
                 }
-                // `attack::state::outside` keeps persistent state from the
-                // engine until its theory lands (WS20 part b, M4).
                 LocalStmt::Set(st) => {
                     return Err(SimError {
                         message: "`set` is outside the engine".into(),
@@ -812,8 +746,6 @@ impl<'a, R: RngCore + CryptoRng, F: Field> Run<'a, '_, '_, '_, R, F> {
             .get(&sd.from.name)
             .and_then(|e| e.get(&sd.vars[var].name))
             .cloned();
-        // A value the encoding cannot represent never reaches the wire: its
-        // sender aborts, as in a replay.
         if bound.as_ref().is_some_and(|d| !encodable::<F>(&d.val)) {
             sess.aborted.insert(sd.from.name.clone());
         }
@@ -834,7 +766,6 @@ impl<'a, R: RngCore + CryptoRng, F: Field> Run<'a, '_, '_, '_, R, F> {
         Ok(())
     }
 
-    /// The `Bytes<N>` width of run slot `k`, `None` for another type.
     fn wire_width(&self, k: usize) -> Option<usize> {
         let widths = self.widths.get_or_init(|| {
             crate::analyzer::wire_types(self.proto)
@@ -871,9 +802,6 @@ impl<'a, R: RngCore + CryptoRng, F: Field> Run<'a, '_, '_, '_, R, F> {
             sd.vars[var_index].name.as_str(),
         );
         let opt = self.config.get(k).cloned().unwrap_or(Opt::Honest);
-        // A replay copies session `j`'s wire at this position: as delivered
-        // when it already was, else as sent, which an interleaved schedule can
-        // reach before session `j`'s own delivery.
         let replayed = match &opt {
             Opt::Replay(j) => self
                 .wires
@@ -920,8 +848,6 @@ impl<'a, R: RngCore + CryptoRng, F: Field> Run<'a, '_, '_, '_, R, F> {
                 (template, true)
             }
         };
-        // The slot's width; a stopped sender's template takes it from the
-        // protocol, so a chosen value has it too.
         let width = match sent.val.width() {
             Some(n) if !aborted_delivery => Some(n),
             _ => self.wire_width(k),
@@ -963,8 +889,6 @@ impl<'a, R: RngCore + CryptoRng, F: Field> Run<'a, '_, '_, '_, R, F> {
                 _ => {}
             }
             match &opt {
-                // A derived delivery that cannot be rebuilt is a defect, never
-                // a quiet fall back to honest.
                 Opt::Derived(d) => {
                     resolve_deriv(d, &sent, k, &self.wires, &self.longterm, &mut self.ctx)
                         .ok_or("a derived delivery could not be replayed")?
@@ -973,8 +897,6 @@ impl<'a, R: RngCore + CryptoRng, F: Field> Run<'a, '_, '_, '_, R, F> {
                 other => apply_opt(&mut self.ctx, other, &sent, s, step, var),
             }
         };
-        // Bytes that do not decode abort the receiver, as does a byte string
-        // of another width than the slot's.
         let sess = &mut self.sessions[s];
         let wrong_width = width
             .zip(delivered.val.width())
@@ -1045,7 +967,7 @@ impl<'a, R: RngCore + CryptoRng, F: Field> Run<'a, '_, '_, '_, R, F> {
         }
         sess.accepted = roles_with_verify
             .difference(&failed)
-            .map(|r| r.to_string())
+            .map(std::string::ToString::to_string)
             .collect();
 
         if let Some(plan) = self.markers.filter(|p| p.session == s) {
@@ -1061,8 +983,9 @@ impl<'a, R: RngCore + CryptoRng, F: Field> Run<'a, '_, '_, '_, R, F> {
                 for a in &v.asserts {
                     if let Some(vm) = self.vm.as_mut() {
                         match vm.sides(&mut self.ctx, s, &plan.role, a.span) {
-                            Some((Sym::Scalar(l), Sym::Scalar(r)))
-                            | Some((Sym::Point(l), Sym::Point(r))) => asserts.push(l.sub(&r)),
+                            Some(
+                                (Sym::Scalar(l), Sym::Scalar(r)) | (Sym::Point(l), Sym::Point(r)),
+                            ) => asserts.push(l.sub(&r)),
                             _ => algebraic = false,
                         }
                         continue;
@@ -1141,9 +1064,7 @@ fn apply_opt<R: RngCore + CryptoRng, F: Field>(
     var: &str,
 ) -> Dual<F> {
     let label = format!("attacker@{step}.{var}#{session}");
-    // A public key or a KEM ciphertext the attacker chooses is its own
-    // (`asym.rs`).
-    if let Opt::Chosen = opt
+    if matches!(opt, Opt::Chosen)
         && let Some(d) = super::asym::chosen(ctx, honest, &label)
     {
         return d;
@@ -1175,9 +1096,6 @@ fn apply_opt<R: RngCore + CryptoRng, F: Field>(
                 val: Value::Scalar(*s + F::ONE.into()),
             },
             (Sym::Point(p), Value::Point(q)) => {
-                // Add the generator the value is expressed over, so `R + H` stays
-                // the matching offset for an `H`-commitment. A value mixing
-                // generators falls back to the basepoint, as before.
                 let (g, at) = ctx.offset_generator(p);
                 Dual {
                     sym: Sym::Point(p.add(&Poly::atom(g))),
@@ -1207,8 +1125,6 @@ fn apply_opt<R: RngCore + CryptoRng, F: Field>(
             Value::Bytes(_) => ctx.fresh_bytes(label, true, Vec::new()),
             _ => honest.clone(),
         },
-        // Replays and derivations are resolved in `deliver`; reaching here
-        // would mean a silent fallback to the honest value.
         Opt::Replay(_) | Opt::Derived(_) => unreachable!("resolved in deliver"),
     }
 }

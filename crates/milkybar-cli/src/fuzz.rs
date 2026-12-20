@@ -1,7 +1,3 @@
-//! `milkybar fuzz <file.mb> --role R [--profile P] [--gas N] [--iterations N]
-//! [--seed HEX] [--replay SCRIPT] [--unchecked]`: the implementation-level attacker of
-//! `milkybar-fuzz` on one role.
-
 use std::fs;
 use std::process;
 
@@ -10,7 +6,6 @@ use milkybar_fuzz::{Config, Fuzzer};
 
 use crate::vm_run::{CheckPolicy, fail, load_protocol, named_profile};
 
-/// The CLI's exit codes: 1 usage or parse error, 2 a finding, 3 the protocol cannot be fuzzed.
 const ERROR: i32 = 1;
 const FINDINGS: i32 = 2;
 const CANNOT_FUZZ: i32 = 3;

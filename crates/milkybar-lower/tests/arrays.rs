@@ -1,9 +1,3 @@
-//! Differential checks for fixed-size arrays of scalars.
-//!
-//! The reference interpreter is the semantic oracle for values, normal
-//! rejections and sticky bounds traps. Compiled gas and memory are
-//! deliberately not compared.
-
 mod common;
 
 use common::compile_ok;
@@ -99,9 +93,6 @@ fn check(lowered: &Lowered, program: &Program, entry: &str, args: &[Value], vm_a
     }
 }
 
-/// Both sides must trap `IndexOutOfBounds` at the same source span. The
-/// compiled side reports `User(TRAP_INDEX_OUT_OF_BOUNDS)` and a pc; the
-/// compiler's source map resolves that pc to the index span.
 fn check_bounds_trap(
     lowered: &Lowered,
     program: &Program,
@@ -145,7 +136,7 @@ fn check_bounds_trap(
 
 #[test]
 fn construction_read_and_len_differential() {
-    let source = r#"
+    let source = r"
 fn list(a: u8) -> u32 {
     let xs = [1u8, a, 3u8];
     let ys = [a; 4];
@@ -164,7 +155,7 @@ fn wide(a: u256) -> u256 {
     let xs = [a, a + 1u256];
     return xs[0] ^ xs[1];
 }
-"#;
+";
     let program = compile_ok(source);
     let lowered = lower_ok(&program, "list");
     for a in [0u64, 1, 2, 7, 128, 255] {
@@ -195,7 +186,7 @@ fn wide(a: u256) -> u256 {
 
 #[test]
 fn copy_and_value_semantics_differential() {
-    let source = r#"
+    let source = r"
 fn copy(a: u8) -> u32 {
     let mut xs = [1u8, a, 3u8];
     let mut ys = xs;
@@ -227,7 +218,7 @@ fn empty_copy() -> u64 {
     let ys = xs;
     return len(ys);
 }
-"#;
+";
     let program = compile_ok(source);
     for entry in ["copy", "reassign", "alias"] {
         let lowered = lower_ok(&program, entry);
@@ -241,7 +232,7 @@ fn empty_copy() -> u64 {
 
 #[test]
 fn evaluation_order_and_repeat_once_differential() {
-    let source = r#"
+    let source = r"
 fn reject_first() -> u8 { assert(false); return 1u8; }
 fn reject_second() -> u8 { assert(false); return 2u8; }
 fn reject_index() -> u64 { assert(false); return 0u64; }
@@ -261,7 +252,7 @@ fn write_order() -> u8 {
 fn read_base_before_index() -> u8 {
     return [reject_first(), 2u8][reject_index()];
 }
-"#;
+";
     let program = compile_ok(source);
     for entry in [
         "literal_order",
@@ -276,7 +267,7 @@ fn read_base_before_index() -> u8 {
 
 #[test]
 fn bounds_traps_map_to_the_source_site() {
-    let source = r#"
+    let source = r"
 fn read(a: u64) -> u8 {
     let xs = [1u8, 2u8, 3u8];
     return xs[a];
@@ -297,7 +288,7 @@ fn at(a: u64) -> u8 {
 fn entry(a: u64) -> u8 {
     return at(a);
 }
-"#;
+";
     let program = compile_ok(source);
     let read = lower_ok(&program, "read");
     let write = lower_ok(&program, "write");
@@ -324,10 +315,7 @@ fn entry(a: u64) -> u8 {
 
 #[test]
 fn keccak_shaped_lane_traversal_differential() {
-    // A benign 25-lane array traversal: construct, copy, rotate each lane and
-    // fold a 5x5 grid. It is not Keccak and makes no performance claim; it
-    // exercises the shapes a lane-based hash would need.
-    let source = r#"
+    let source = r"
 fn lane_mix(seed: u64) -> u64 {
     let mut lanes = [0u64; 25];
     for i in 0u64..25u64 {
@@ -346,7 +334,7 @@ fn lane_mix(seed: u64) -> u64 {
     }
     return acc ^ lanes[0] ^ copy[24];
 }
-"#;
+";
     let program = compile_ok(source);
     let lowered = lower_ok(&program, "lane_mix");
     for seed in [
@@ -370,7 +358,7 @@ fn lane_mix(seed: u64) -> u64 {
 
 #[test]
 fn arrays_in_callees_and_nested_loops_differential() {
-    let source = r#"
+    let source = r"
 fn row_sum(a: u64) -> u64 {
     let xs = [a, a + 1u64, a + 2u64];
     let mut acc: u64 = 0u64;
@@ -391,7 +379,7 @@ fn toggle(a: bool) -> bool {
     xs[0] = !xs[1];
     return xs[0];
 }
-"#;
+";
     let program = compile_ok(source);
     let lowered = lower_ok(&program, "entry");
     for a in [0u64, 1, 2, 7, 100, u64::MAX] {
@@ -421,7 +409,7 @@ fn toggle(a: bool) -> bool {
 
 #[test]
 fn literal_index_shadowing_and_loop_local_differential() {
-    let source = r#"
+    let source = r"
 fn literal_index(a: u64) -> u8 {
     return [10u8, 20u8][a];
 }
@@ -443,7 +431,7 @@ fn loop_local(n: u8) -> u64 {
     }
     return acc;
 }
-"#;
+";
     let program = compile_ok(source);
     let literal = lower_ok(&program, "literal_index");
     for a in [0u64, 1] {
@@ -482,7 +470,7 @@ fn loop_local(n: u8) -> u64 {
 
 #[test]
 fn len_of_array_expressions_differential() {
-    let source = r#"
+    let source = r"
 fn lens(a: u8) -> u64 {
     return len([a, a, a]) + len([a; 4]) + len([0u8; 0]);
 }
@@ -494,7 +482,7 @@ fn empty_literal() -> u64 {
     let xs: [u8; 0] = [];
     return len(xs);
 }
-"#;
+";
     let program = compile_ok(source);
     for entry in ["lens", "local_len"] {
         let lowered = lower_ok(&program, entry);

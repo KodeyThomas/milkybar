@@ -1,7 +1,3 @@
-//! Planning and emission in one pass over the macro-expanded protocol, in the runtime's
-//! evaluation order (`milkybar_oracle::run`): role-level resolution, then steps, then
-//! `verify` blocks. Anything outside the supported slice is rejected with its span.
-
 use std::collections::{BTreeSet, HashMap};
 use std::fmt::Write;
 use std::sync::OnceLock;
@@ -26,8 +22,6 @@ fn reject<T>(msg: impl Into<String>, span: Span) -> Res<T> {
     ))
 }
 
-/// The implementation-language name of a protocol variable; `$fn_N` macro temporaries get their
-/// own prefix so they cannot collide with a source name.
 pub(crate) fn field(name: &str) -> String {
     match name.strip_prefix('$') {
         Some(rest) => format!("h_{rest}"),
@@ -36,8 +30,6 @@ pub(crate) fn field(name: &str) -> String {
 }
 
 pub(crate) enum Op {
-    /// The statement binding `var`, the protocol binding it implements, and the variables its
-    /// value reads.
     Bind {
         var: String,
         code: String,
@@ -45,15 +37,12 @@ pub(crate) enum Op {
         kind: BindingKind,
         reads: Vec<String>,
     },
-    /// An `assert` and the variables its condition reads.
     Assert {
         code: String,
         span: Span,
         kind: AssertKind,
         reads: Vec<String>,
     },
-    /// `set var = value;` (WS20 part b) of a `state` binding of this kind, and the variables
-    /// the value reads.
     Set {
         var: String,
         value: String,
@@ -65,10 +54,8 @@ pub(crate) enum Op {
     Send(usize),
 }
 
-/// A global `verify` assert: code, span, kind and the `Role.var` names it reads.
 pub(crate) type GlobalAssert = (String, Span, AssertKind, Vec<String>);
 
-/// The variables `e` reads: `var`, or `Role.var` when qualified, each once, in order.
 pub(crate) fn reads(e: &Expr) -> Vec<String> {
     fn walk(e: &Expr, out: &mut Vec<String>) {
         let name = match &e.kind {
@@ -96,9 +83,7 @@ pub(crate) fn reads(e: &Expr) -> Vec<String> {
 pub(crate) struct Build {
     pub(crate) entry: Entry,
     pub(crate) ops: Vec<Op>,
-    /// Holds code or sends, so a later receive starts a new entry.
     sealed: bool,
-    /// Call order: (phase, step, position, is a receive, creation).
     pub(crate) key: (usize, usize, usize, bool, usize),
 }
 
@@ -106,9 +91,7 @@ pub(crate) struct RoleGen {
     pub(crate) name: String,
     pub(crate) fields: Vec<(String, Ty)>,
     pub(crate) entries: Vec<Build>,
-    /// The role's `state` bindings (WS20 part b).
     pub(crate) persistent: Vec<String>,
-    /// Role-level variable -> the setup entry that bound or imported it.
     bound_in: HashMap<String, usize>,
 }
 
@@ -118,7 +101,6 @@ impl RoleGen {
     }
 }
 
-/// Where `random(...)` may appear: the binding of `var` in a role entry.
 struct Site<'a> {
     entry: usize,
     var: &'a str,
@@ -138,62 +120,44 @@ pub(crate) struct Gen<'p> {
     pub(crate) messages: Vec<Message>,
     pub(crate) message_spans: Vec<Span>,
     pub(crate) draws: Vec<Draw>,
-    /// Roles a global `verify` block reads.
     pub(crate) referenced: BTreeSet<usize>,
     wire: usize,
-    /// Longest `bytes` value a hash builds: the domain, counter, tag and payload items.
     pub(crate) hash_input: usize,
     created: usize,
     pub(crate) backend: &'static Backend,
-    /// Points the expression being generated hashes, which the statement checks are encodable
-    /// first when the group's encoding cannot carry every point, with the variables each reads.
     hashed: Vec<(String, Span, Vec<String>)>,
-    /// The span of each `inv` call site; call site `i` goes through its own `mbp_inv_{i}`, so a
-    /// trap on a zero input names its protocol span.
     pub(crate) invs: Vec<Span>,
-    /// The byte-string helpers the code calls (WS20 part b).
     pub(crate) helpers: BTreeSet<Helper>,
-    /// `Counter`s the expression being generated increments, which the statement checks are
-    /// below 2^64 - 1 first, with the variables each reads: overflow is the role's `REVERT`.
     incremented: Vec<(String, Span, Vec<String>)>,
-    /// The annotation of the binding being generated, which fixes `K.expand`'s output type.
     expect: Option<String>,
     tmp: usize,
 }
 
-/// A generated helper on `[u8; N]` values, one per shape (WS20 part b).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
 pub(crate) enum Helper {
-    /// `random(Bytes<n>)`, `n != 32`: the first `n` bytes of a 64-byte draw.
     First(usize),
-    /// `[u8; a] ++ [u8; b]`.
     Cat(usize, usize),
-    /// `[u8; n][i..j]`.
     Slice(usize, usize, usize),
-    /// `[u8; n]` as `bytes`, for a hash item (`mb_bytes32` for 32).
     Bytes(usize),
-    /// A `Counter` (`u64`) as 8 big-endian bytes, and back.
     Be64,
     FromBe64,
-    /// The first `n` bytes of a scheme's `bytes` output as `[u8; n]` (WS20 part a).
     Arr(usize),
 }
 
 impl Helper {
     pub(crate) fn name(self) -> String {
         match self {
-            Helper::First(n) => format!("mbp_first{n}"),
-            Helper::Cat(a, b) => format!("mbp_cat_{a}_{b}"),
-            Helper::Slice(n, i, j) => format!("mbp_slice_{n}_{i}_{j}"),
-            Helper::Bytes(n) => format!("mbp_bytes{n}"),
-            Helper::Be64 => "mbp_be64".into(),
-            Helper::FromBe64 => "mbp_from_be64".into(),
-            Helper::Arr(n) => format!("mbp_arr{n}"),
+            Self::First(n) => format!("mbp_first{n}"),
+            Self::Cat(a, b) => format!("mbp_cat_{a}_{b}"),
+            Self::Slice(n, i, j) => format!("mbp_slice_{n}_{i}_{j}"),
+            Self::Bytes(n) => format!("mbp_bytes{n}"),
+            Self::Be64 => "mbp_be64".into(),
+            Self::FromBe64 => "mbp_from_be64".into(),
+            Self::Arr(n) => format!("mbp_arr{n}"),
         }
     }
 }
 
-/// Generate the implementation-language source for every role of a macro-expanded protocol.
 pub fn generate(proto: &Protocol) -> Result<Generated, Diagnostic> {
     let profile = proto.group_profile()?;
     let Some(backend) = Backend::of(profile) else {
@@ -241,7 +205,6 @@ pub fn generate(proto: &Protocol) -> Result<Generated, Diagnostic> {
             bound_in: HashMap::new(),
         });
     }
-    // ML-KEM stays symbolic (WS20 part a decision 5): only DHKEM runs on the VM.
     if let Some(d) = (proto.prims.iter())
         .find(|d| d.kind == PrimKind::Kem && d.scheme.name != "dhkem_x25519_hkdf_sha256")
     {
@@ -282,7 +245,6 @@ pub(crate) fn threat(proto: &Protocol) -> Option<Threat> {
     })
 }
 
-/// The roles and variables an expression names, each once, in order.
 fn names(e: &Expr, roles: &mut Vec<String>, vars: &mut Vec<String>) {
     let add = |out: &mut Vec<String>, n: &str| {
         if !out.iter().any(|v| v == n) {
@@ -358,12 +320,9 @@ pub(crate) fn goals(proto: &Protocol) -> Vec<Goal> {
         .collect()
 }
 
-/// The manifest's helpers over the backend's imports, compiled once per backend for the reference
-/// interpreter.
 fn reference(b: &'static Backend) -> Result<&'static milkybar_lang::ir::Program, String> {
     static PROGRAMS: [OnceLock<Result<milkybar_lang::ir::Program, String>>; 2] =
         [OnceLock::new(), OnceLock::new()];
-    // By adapter: `NOGROUP` shares the Ristretto255 adapter and its strings.
     let slot = usize::from(b.adapter != RISTRETTO255.adapter);
     PROGRAMS[slot]
         .get_or_init(|| {
@@ -404,8 +363,6 @@ fn words<const N: usize>(v: Option<Value>) -> Option<[U256; N]> {
     ints.try_into().ok()
 }
 
-/// The group order, the precompile descriptor `[p, a, b|d]` and each declared generator's affine
-/// coordinates, as the artifact computes them.
 fn curve(b: &'static Backend, groups: &[GroupDecl], points: &[Value]) -> Res<Curve> {
     let span = groups.first().map_or(Span::new(0, 0), |g| g.span);
     let [order, p, a, d] = words(call(b, "mbp_curve", vec![])).ok_or_else(|| {
@@ -456,9 +413,6 @@ fn curve(b: &'static Backend, groups: &[GroupDecl], points: &[Value]) -> Res<Cur
     })
 }
 
-/// Each declared generator as code: the first is the standard generator, every further one a
-/// constant computed once by the reference interpreter from `mbg_generator` (the runtime's
-/// construction). Also each generator's point value.
 fn generator_points(
     b: &'static Backend,
     groups: &[GroupDecl],
@@ -542,7 +496,7 @@ fn has_random(e: &Expr) -> bool {
     }
 }
 
-impl<'p> Gen<'p> {
+impl Gen<'_> {
     pub(crate) fn proto_name(&self) -> &str {
         &self.proto.name.name
     }
@@ -638,9 +592,6 @@ impl<'p> Gen<'p> {
         self.messages.len() - 1
     }
 
-    /// Role-level items in the runtime's fixed-point order (`init_roles`): each pass runs every
-    /// role's pending items until one is blocked on a value not yet bound. The items one role runs
-    /// in one pass form one setup entry.
     fn setup(&mut self) -> Res<()> {
         let mut pending: Vec<(usize, &RoleItem)> = self
             .proto
@@ -649,7 +600,6 @@ impl<'p> Gen<'p> {
             .enumerate()
             .flat_map(|(i, r)| r.items.iter().map(move |item| (i, item)))
             .collect();
-        // Pass 0 belongs to the `psk` entries, when there are any.
         let mut pass = usize::from(!self.proto.psks.is_empty());
         while !pending.is_empty() {
             let before = pending.len();
@@ -713,7 +663,6 @@ impl<'p> Gen<'p> {
         }
     }
 
-    /// Every plain name in `e` is bound in role `r` or is a generator (the runtime's `Unbound`).
     fn bound(&self, r: usize, e: &Expr) -> bool {
         match &e.kind {
             ExprKind::Ident(n) => self.roles[r].ty(n).is_some() || self.generators.contains_key(n),
@@ -742,7 +691,6 @@ impl<'p> Gen<'p> {
             },
             k.span,
         );
-        // The owner exports the value at the end of the setup entry that bound it.
         let source = self.roles[owner].bound_in[&k.var.name];
         self.push(owner, source, Op::Send(m));
         self.push(r, e, Op::Recv(m));
@@ -770,7 +718,6 @@ impl<'p> Gen<'p> {
             return self.bind_kem(r, e, b, (&alias, op), args);
         }
         let counter = b.ty.as_ref().is_some_and(|t| t.name == "Counter");
-        // A `Counter` literal is already public.
         let literal = counter && matches!(b.value.kind, ExprKind::Int(_));
         self.expect = b.ty.as_ref().map(|t| t.name.clone());
         let (code, ty) = match &b.value.kind {
@@ -788,7 +735,6 @@ impl<'p> Gen<'p> {
         }
         self.bind_field(r, &b.name.name, ty, b.span)?;
         self.check_hashed(r, e);
-        // WS14 §5: the analyzer has checked that a `public` binding's value is strictly public.
         let code = match b.kind {
             BindingKind::Public if !literal => format!("declassify({code}, \"public binding\")"),
             _ => code,
@@ -807,10 +753,6 @@ impl<'p> Gen<'p> {
         Ok(())
     }
 
-    /// Before the statement that hashes them, each point the group cannot encode is the role's
-    /// `REVERT`, as the runtime aborts the role (`EvalError::Unencodable`).
-    /// So is each `Counter` the statement increments past 2^64 - 1, as the runtime aborts the
-    /// role on the overflow.
     fn check_hashed(&mut self, r: usize, e: usize) {
         for (point, span, reads) in std::mem::take(&mut self.hashed) {
             let op = Op::Assert {
@@ -832,7 +774,6 @@ impl<'p> Gen<'p> {
         }
     }
 
-    /// `set NAME = EXPR;`: the checker has made `NAME` a `state` binding of role `r`.
     fn set(&mut self, r: usize, e: usize, st: &SetStmt) -> Res<()> {
         let name = &st.name.name;
         let Some(want) = self.roles[r].ty(name) else {
@@ -877,8 +818,6 @@ impl<'p> Gen<'p> {
         })
     }
 
-    /// A role's activity in one step, in item order, split so each entry receives before it
-    /// computes or sends: `recv* (code | send)*`.
     fn step(&mut self, index: usize, step: &StepDecl) -> Res<()> {
         let mut open: Vec<Option<usize>> = vec![None; self.roles.len()];
         let mut counts = vec![0; self.roles.len()];
@@ -955,8 +894,6 @@ impl<'p> Gen<'p> {
         Ok(())
     }
 
-    /// Role `verify` blocks become one entry per role; global blocks are returned as asserts
-    /// over the roles they read (see `referenced`).
     fn verify(&mut self) -> Res<Option<Vec<GlobalAssert>>> {
         let mut global: Option<Vec<GlobalAssert>> = None;
         let mut entries: Vec<Option<usize>> = vec![None; self.roles.len()];
@@ -989,7 +926,6 @@ impl<'p> Gen<'p> {
         Ok(global)
     }
 
-    /// The name of `h`, which the program then defines.
     fn helper(&mut self, h: Helper) -> String {
         self.helpers.insert(h);
         h.name()
@@ -1059,7 +995,6 @@ impl<'p> Gen<'p> {
             ExprKind::Binary { op, left, right } => {
                 let (mut l, mut lt) = self.expr(scope, left)?;
                 let (mut r, mut rt) = self.expr(scope, right)?;
-                // An integer literal next to a `Counter` is a `Counter`.
                 match (&left.kind, lt, &right.kind, rt) {
                     (_, Ty::Counter, ExprKind::Int(n), _) => (r, rt) = (format!("{n}u64"), lt),
                     (ExprKind::Int(n), _, _, Ty::Counter) => (l, lt) = (format!("{n}u64"), rt),
@@ -1135,7 +1070,6 @@ impl<'p> Gen<'p> {
                     return reject("`random` is only supported in a binding", span);
                 };
                 let (r, entry, var, step) = (*r, site.entry, site.var, site.step);
-                // `rand` is secret; a draw a `let` binds is public, as the labels say (WS14 §5).
                 let public = site.kind == BindingKind::Let;
                 Ok((self.draw((r, entry), var, step, ty, public), ty))
             }
@@ -1212,7 +1146,6 @@ impl<'p> Gen<'p> {
                 let tag = bytes_literal(tag);
                 Ok(match (callee.name.as_str(), self.backend.domain) {
                     ("hash", None) => (format!("g::mb_hash_bytes({tag}, {payload})"), Ty::BYTES),
-                    // `g::mb_hash_bytes` with the backend's own domain (counter 0).
                     ("hash", Some(d)) => (
                         format!("sha256::sha256_msg({d} + wire::mb_item(0u8, {tag}) + {payload})"),
                         Ty::BYTES,

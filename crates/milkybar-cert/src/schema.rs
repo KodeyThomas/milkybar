@@ -1,5 +1,3 @@
-//! Typed decoding for `mb-model-check-cert-v1` and its companion files.
-
 use std::collections::BTreeMap;
 
 use crate::digest::parse_hex32;
@@ -254,7 +252,7 @@ pub fn parse_decimal(s: &str, pointer: &str, what: &str) -> Result<u128, Error> 
         ));
     }
     let bytes = s.as_bytes();
-    if !bytes.iter().all(|b| b.is_ascii_digit()) {
+    if !bytes.iter().all(u8::is_ascii_digit) {
         return Err(Error::new(
             ErrorCode::IntFormat,
             pointer,

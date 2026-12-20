@@ -8,8 +8,6 @@ use super::syntax::{
 };
 use crate::ast::{BinaryOp, BindingKind, Expr, ExprKind, GoalKind, LocalStmt, Protocol, StepItem};
 
-/// The hash label and payload arguments of a `hash` or `hash_scalar` call whose
-/// first argument is a string literal.
 pub(super) fn hash_call_parts(e: &Expr) -> Option<(&str, &[Expr])> {
     let ExprKind::Call { callee, args } = &e.kind else {
         return None;
@@ -31,9 +29,6 @@ fn is_inv_call(e: &Expr) -> bool {
     matches!(&e.kind, ExprKind::Call { callee, .. } if callee.name == "inv")
 }
 
-/// Follow identifier aliases in `role` and arithmetic structure to the first
-/// call `is_target` accepts. The flag says whether the call was reached through
-/// arithmetic or a non-alias call rather than directly through aliases.
 fn resolve_call<'a>(
     proto: &'a Protocol,
     role: &str,
@@ -73,7 +68,6 @@ fn resolve_call<'a>(
     }
 }
 
-/// Follow identifier aliases in `role` to the first `hash` tag call reached.
 fn resolve_hash_tag<'a>(
     proto: &'a Protocol,
     role: &str,
@@ -83,7 +77,6 @@ fn resolve_hash_tag<'a>(
     resolve_call(proto, role, expr, visited, is_hash_tag_call)
 }
 
-/// Follow identifier aliases in `role` to the first `inv` call reached.
 fn resolve_inv_call<'a>(
     proto: &'a Protocol,
     role: &str,
@@ -93,9 +86,6 @@ fn resolve_inv_call<'a>(
     resolve_call(proto, role, expr, visited, is_inv_call)
 }
 
-/// Whether the payloads of two same-label tags have no distinguishing literal
-/// or role qualifier at the same argument position. A differing literal such as
-/// a direction string separates the tags even though their label matches.
 fn tag_payloads_lack_direction_separation(a: &Expr, b: &Expr) -> bool {
     let (Some((_, a_args)), Some((_, b_args))) = (hash_call_parts(a), hash_call_parts(b)) else {
         return false;
@@ -192,25 +182,6 @@ fn expand_binding_refs(proto: &Protocol, role: &str, names: &mut BTreeSet<String
     }
 }
 
-/// The delivery menu copies a value only on its own slot (`Replay`) or replaces
-/// it outright (`Chosen`, `Offset`, `Identity`), so several agreement tuples sit
-/// outside what the search covers. This is a verdict-boundary predicate: it
-/// names missing coverage, it does not search for anything.
-///
-/// * a tuple variable is a plain copy of a received wire value, so the attacker
-///   would have to move that value onto a different wire;
-/// * a wire-delivered tuple hash whose binding expression is computable from wire
-///   values (directly or nested in arithmetic), so the menu cannot synthesise an
-///   attacker-chosen hash on that wire;
-/// * a wire-delivered tuple inverse whose binding expression is computable from
-///   wire values (directly or nested in arithmetic), so the menu cannot
-///   synthesise an attacker-chosen inverse on that wire;
-/// * two wire tags from distinct roles share a hash label and a payload with no
-///   distinguishing literal or role qualifier, so the menu cannot copy a tag
-///   from one role's wire onto another (reflection);
-/// * the verifier's acceptance depends on a public value delivered on the wire
-///   without `knows`, so the menu cannot substitute that value and synthesise the
-///   matching tag (unknown key share).
 pub(super) fn agreement_coverage_gap(proto: &Protocol, goal: &GoalKind) -> Option<String> {
     let GoalKind::Agreement { verifier, vars, .. } = goal else {
         return None;
@@ -377,13 +348,6 @@ pub(super) fn agreement_coverage_gap(proto: &Protocol, goal: &GoalKind) -> Optio
     None
 }
 
-/// Secrecy is decided over concrete runs whose deliveries come from the menu
-/// and one-slot constants, so a delivery chosen in relation to other wires is
-/// never tried. That is complete only while no delivered value can reshape
-/// what is revealed: in a product of a value depending on a delivery with a
-/// value the attacker cannot compute, the delivery may cancel a mask (for
-/// example `k * (u - 2*v - 3)` with `u = 2*v + 3`), so a secrecy HOLDS is not
-/// claimed for such a protocol.
 pub(super) fn secrecy_coverage_gap(proto: &Protocol) -> Option<String> {
     for (owner, b) in bindings_with_owner(proto) {
         let delivered = |side: &Expr| {
@@ -417,12 +381,6 @@ pub(super) fn secrecy_coverage_gap(proto: &Protocol) -> Option<String> {
     None
 }
 
-/// Whether `e`, evaluated by `owner`, depends on a value of `owner` the
-/// attacker may be unable to compute: a secret, a nonce or a local `random`
-/// draw, sent or not, since a sent draw under the same name in another step
-/// does not make this one known. Every binding of `owner` with a referenced
-/// name counts, so neither shadowing nor a same-named value of another role
-/// hides one; names `owner` does not bind (received or imported) stop the walk.
 fn hidden_in(proto: &Protocol, owner: &str, e: &Expr) -> bool {
     fn draws(e: &Expr) -> bool {
         match &e.kind {
@@ -458,10 +416,8 @@ fn hidden_in(proto: &Protocol, owner: &str, e: &Expr) -> bool {
     false
 }
 
-/// A summary node in its entry.
 type At<'s> = (&'s Entry, NodeId);
 
-/// The children of a summary node.
 fn children(node: &Node) -> Vec<NodeId> {
     match node {
         Node::Field(_)
@@ -491,15 +447,12 @@ fn children(node: &Node) -> Vec<NodeId> {
     }
 }
 
-/// The coverage predicates over the entry summaries (WS18 M10). They over-approximate the
-/// AST's: every value a predicate cannot tell is treated as the one that reports a gap.
 struct Cover<'s> {
     facts: Facts<'s>,
     summary: &'s Summary,
 }
 
 impl<'s> Cover<'s> {
-    /// Every binding: a setup or step write other than a received value's own.
     fn bindings(&self) -> Vec<(&'s str, &'s str, At<'s>)> {
         let summary: &'s Summary = self.summary;
         (summary.entries.iter())
@@ -511,8 +464,6 @@ impl<'s> Cover<'s> {
             .collect()
     }
 
-    /// Every node `kind` accepts that `at` reaches, through `role`'s bindings of the names it
-    /// reads, each with whether arithmetic or a call lies on the way.
     fn reach(&self, role: &str, at: At<'s>, kind: fn(&Node) -> bool) -> Vec<(At<'s>, bool)> {
         let mut out = Vec::new();
         let mut seen = BTreeSet::new();
@@ -536,8 +487,6 @@ impl<'s> Cover<'s> {
         out
     }
 
-    /// The first node `kind` accepts that `at` reaches, as the AST's `resolve_call` finds it:
-    /// a name through `role`'s first binding of it, else the parts in source order.
     fn first(
         &self,
         role: &str,
@@ -559,9 +508,6 @@ impl<'s> Cover<'s> {
         }
     }
 
-    /// Whether the attacker may compute node `at` of `role` from its parts: `false` only for
-    /// a draw, or a name labelled secret or nonce (or a binding built from one), that no wire
-    /// carries. A part the entry writes to a wire-sent name is known as such.
     fn computable(&self, role: &str, (e, n): At<'s>, visiting: &mut BTreeSet<String>) -> bool {
         match &e.paths[0].nodes[n as usize] {
             Node::Field(v) | Node::Inbox(v) => self.name_computable(role, v, visiting),
@@ -594,8 +540,6 @@ impl<'s> Cover<'s> {
     }
 }
 
-/// [`agreement_coverage_gap`] over the entry summaries: the same five gaps, each reported
-/// wherever the summary cannot rule it out. A summary with a gap is a coverage gap.
 pub(super) fn summary_agreement_coverage_gap(summary: &Summary, goal: &GoalKind) -> Option<String> {
     let GoalKind::Agreement { verifier, vars, .. } = goal else {
         return None;
@@ -615,7 +559,6 @@ pub(super) fn summary_agreement_coverage_gap(summary: &Summary, goal: &GoalKind)
     let facts = &cover.facts;
     let tuple: BTreeSet<&str> = vars.iter().map(|v| v.name.as_str()).collect();
     let bindings = cover.bindings();
-    // A plain copy of a received value.
     for &(role, var, (e, n)) in &bindings {
         let (Node::Field(src) | Node::Inbox(src)) = &e.paths[0].nodes[n as usize] else {
             continue;
@@ -662,10 +605,8 @@ pub(super) fn summary_agreement_coverage_gap(summary: &Summary, goal: &GoalKind)
             }
         }
     }
-    // Wire tags of two roles that share a label without a separating constant.
     let mut tags: Vec<(&str, &str, At)> = Vec::new();
     for &(role, var, at) in bindings.iter().filter(|b| facts.wire_sent(b.1)) {
-        // The first hash, as the AST takes it: a later one is not the wire's tag.
         let first = cover.first(role, at, is_hash, &mut BTreeSet::new());
         tags.extend(first.map(|t| (role, var, t)));
     }
@@ -704,7 +645,6 @@ pub(super) fn summary_agreement_coverage_gap(summary: &Summary, goal: &GoalKind)
             }
         }
     }
-    // A public value of another role, delivered without `knows`, that acceptance reads.
     let has_tag = (bindings.iter())
         .any(|&(role, var, at)| tuple.contains(var) && !cover.reach(role, at, is_hash).is_empty());
     if has_tag {
@@ -748,10 +688,6 @@ pub(super) fn summary_agreement_coverage_gap(summary: &Summary, goal: &GoalKind)
     None
 }
 
-/// [`secrecy_coverage_gap`] over the entry summaries: a product, anywhere in a role's setup
-/// or step entries, of a value that reaches a delivery with one that reaches a draw, or a
-/// name labelled secret or nonce (or not labelled at all). A summary with a gap is a
-/// coverage gap.
 pub(super) fn summary_secrecy_coverage_gap(summary: &Summary) -> Option<String> {
     if let Some(gap) = &summary.gap {
         return Some(format!(
@@ -762,7 +698,6 @@ pub(super) fn summary_secrecy_coverage_gap(summary: &Summary) -> Option<String> 
         return Some("a branching summary is not yet supported by coverage analysis".into());
     }
     let facts = Facts(summary);
-    // Whether a node reaches a name of `role` that `bad` accepts, through `role`'s bindings.
     let reaches =
         |role: &str, (e, n): At, bad: &dyn Fn(&str) -> bool, stop: &dyn Fn(&str) -> bool| {
             let mut seen = BTreeSet::new();

@@ -1,8 +1,5 @@
 #![allow(dead_code)]
 
-//! Shared test/example support: reference oracle, vector adapters and
-//! deterministic generated-vector producers.
-
 pub mod generated;
 pub mod hex;
 pub mod oracle;
@@ -16,12 +13,10 @@ use std::path::Path;
 
 use sha2::{Digest, Sha256};
 
-/// SHA-256 of a byte slice as lowercase hex.
 pub fn sha256_hex(bytes: &[u8]) -> String {
     hex::encode(Sha256::digest(bytes))
 }
 
-/// SHA-256 over `(relative path, file digest)` pairs in order: the suite content hash.
 pub fn content_sha256(vectors_dir: &Path, files: &[String]) -> String {
     let mut hasher = Sha256::new();
     for relative in files {
@@ -36,7 +31,6 @@ pub fn content_sha256(vectors_dir: &Path, files: &[String]) -> String {
     hex::encode(hasher.finalize())
 }
 
-/// Result summary for one vector suite.
 #[derive(Clone, Debug)]
 pub struct SuiteReport {
     pub name: &'static str,
@@ -45,13 +39,9 @@ pub struct SuiteReport {
     pub mismatches: usize,
     pub failures: Vec<String>,
     pub note: Option<String>,
-    /// Declared verification policy exercised by this suite (tier B contract).
     pub policy: Option<&'static str>,
-    /// Fixed generator seed for generated differential suites.
     pub seed: Option<u64>,
-    /// Vector files whose bytes define this suite's content hash.
     pub files: Vec<String>,
-    /// Content hash of `files`, filled in by [`finalize`](Self::finalize).
     pub sha256: Option<String>,
 }
 
@@ -81,25 +71,24 @@ impl SuiteReport {
         }
     }
 
-    /// Record the files, policy and (for generated suites) fixed seed that
-    /// define what this suite exercised.
     pub fn declare(
         mut self,
         files: &[&str],
         policy: Option<&'static str>,
         seed: Option<u64>,
     ) -> Self {
-        self.files = files.iter().map(|path| path.to_string()).collect();
+        self.files = files.iter().map(std::string::ToString::to_string).collect();
         self.policy = policy;
         self.seed = seed;
         self
     }
 
-    /// Compute this suite's content hash from the committed vector files.
     pub fn finalize(&mut self, vectors_dir: &Path) {
-        if self.files.is_empty() {
-            panic!("suite {} declares no vector files", self.name);
-        }
+        assert!(
+            !self.files.is_empty(),
+            "suite {} declares no vector files",
+            self.name
+        );
         self.sha256 = Some(content_sha256(vectors_dir, &self.files));
     }
 
@@ -124,7 +113,6 @@ impl SuiteReport {
     }
 }
 
-/// Check a vector file whose data lines are `<op> <args>... <expected>` against `expected`.
 pub fn check_lines(
     file: &str,
     text: &str,
@@ -143,16 +131,12 @@ pub fn check_lines(
     }
 }
 
-/// Finalize every suite's content hash.
 pub fn finalize_reports(reports: &mut [SuiteReport], vectors_dir: &Path) {
     for report in reports.iter_mut() {
         report.finalize(vectors_dir);
     }
 }
 
-/// SHA-256 over the manifest bytes, then over every suite's identity, content
-/// hash, counts, declared policy and fixed seed: the single `suites_sha256`
-/// recorded in the result.
 pub fn suites_sha256(manifest_sha256: &str, reports: &[SuiteReport]) -> String {
     let mut sorted: Vec<&SuiteReport> = reports.iter().collect();
     sorted.sort_by_key(|report| report.name);

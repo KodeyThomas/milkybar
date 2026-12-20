@@ -10,20 +10,16 @@ use milkybar_vm::{
 };
 use reference::{RefOutcome, RefProfile};
 
-/// Stores the top word at offset 0 and returns those 32 bytes.
 pub fn return_top(f: &mut FuncAsm) {
     f.push_u64(0).op(MSTORE).push_u64(32).push_u64(0).op(RETURN);
 }
 
-/// Builds a one-function program (entry 0) with `nargs` arguments.
 pub fn single(nargs: u16, body: impl FnOnce(&mut FuncAsm)) -> Program {
     let mut p = Program::new();
     body(p.func(nargs, 0));
     p
 }
 
-/// Executes `entry` unobserved, then under both stock observers (once through
-/// `&mut dyn Observer`), and asserts all three results are identical.
 pub fn execute(
     art: &VerifiedArtifact,
     entry: usize,
@@ -46,14 +42,11 @@ pub fn execute(
     plain
 }
 
-/// Builds and runs a zero-argument, one-function program.
 pub fn run(profile: &Profile, body: impl FnOnce(&mut FuncAsm)) -> Outcome {
     let art = single(0, body).build(profile, Some(0)).expect("verifies");
     execute(&art, 0, &[], profile).expect("executes")
 }
 
-/// Runs `entry` on both the VM and the reference interpreter, asserts they
-/// agree exactly, and returns the VM outcome.
 pub fn run_both(p: &Program, entry: usize, args: &[U256], profile: &Profile) -> Outcome {
     let (bytes, art) = p.build_with_bytes(profile, Some(entry)).expect("verifies");
     run_both_artifact(&bytes, &art, entry, args, profile)
@@ -73,7 +66,7 @@ pub fn run_both_artifact(
         mem: profile.memory_bytes,
         gas: profile.gas_limit,
     };
-    let words: Vec<_> = args.iter().map(|a| a.to_be_bytes()).collect();
+    let words: Vec<_> = args.iter().map(milkybar_vm::U256::to_be_bytes).collect();
     let want = reference::run(bytes, entry, &words, refp);
     let as_ref = match &got {
         Outcome::Success { output, gas_used } => RefOutcome::Success(output.clone(), *gas_used),
@@ -87,7 +80,6 @@ pub fn run_both_artifact(
     got
 }
 
-/// Parses big-endian hex of any length up to 64 digits.
 pub fn hex_word(s: &str) -> U256 {
     let s = if s.len() % 2 == 1 {
         format!("0{s}")

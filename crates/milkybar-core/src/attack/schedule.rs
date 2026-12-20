@@ -1,26 +1,15 @@
-//! The event schedule `simulate` executes (README §4.1–4.2).
-//!
-//! A run is a list of events over role instances `(session, role)`. Sequential
-//! composition runs every event of session 0, then session 1, and so on, with
-//! each delivery immediately after its send. [`interleaved`] orders the same
-//! events so that a delivery may copy a value another session sent later.
-
 use std::cmp::Reverse;
 use std::collections::{BTreeMap, BinaryHeap};
 
 use crate::ast::{Protocol, StepItem};
 
-/// One scheduled event. `step` and `item` index `proto.steps[step].items[item]`.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(super) enum Event {
-    /// Run one role block of a session.
     Step {
         session: usize,
         step: usize,
         item: usize,
     },
-    /// Put the sender's value for `vars[var]` of a send on the wire at the
-    /// global `slot` (`session * slots_per_session + slot`).
     Send {
         session: usize,
         step: usize,
@@ -28,13 +17,14 @@ pub(super) enum Event {
         var: usize,
         slot: usize,
     },
-    /// The attacker hands the value in flight at `slot` to its receiver.
-    Deliver { slot: usize },
-    /// Run a session's `verify` blocks.
-    Verify { session: usize },
+    Deliver {
+        slot: usize,
+    },
+    Verify {
+        session: usize,
+    },
 }
 
-/// Sessions run one after another, each delivered as soon as it is sent.
 pub(super) fn sequential(proto: &Protocol, sessions: usize) -> Vec<Event> {
     let mut events = Vec::new();
     let mut slot = 0;
@@ -68,19 +58,6 @@ pub(super) fn sequential(proto: &Protocol, sessions: usize) -> Vec<Event> {
     events
 }
 
-/// One representative schedule for a run whose delivery at global slot `k`
-/// copies the value sent at `source(k)`, or `None` when no schedule can
-/// (README §4.2).
-///
-/// Events of one role instance keep their protocol order, a delivery follows
-/// its own send, and a copying delivery follows the send it copies. Events
-/// related by none of these commute: they touch different instances' state,
-/// and the only state instances share is the sent values, so every schedule
-/// that respects these edges produces the same run up to the order of fresh
-/// draws. One topological order therefore stands for all of them; picking the
-/// lowest sequential position first makes it [`sequential`] whenever every
-/// source is an earlier session. A cycle means the copies need a value before
-/// it exists, which no execution realises.
 pub(super) fn interleaved(
     proto: &Protocol,
     sessions: usize,

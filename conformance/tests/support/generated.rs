@@ -1,6 +1,3 @@
-//! Fixed-seed SplitMix64 generators with oracle-computed expectations, and the checker for the
-//! committed `vectors/generated/*.vec` files (which must regenerate byte-identically).
-
 use std::fs;
 use std::path::Path;
 
@@ -22,8 +19,6 @@ const SECP256K1_G_COMPRESSED: &str =
 const ED25519_L_LE_HEX: &str = "edd3f55c1a631258d69cf7a2def9de1400000000000000000000000000000010";
 const ED25519_P_LE_HEX: &str = "edffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff7f";
 
-/// Deterministic SplitMix64 stream; fixed seeds make generated vectors
-/// reproducible across runs and platforms.
 pub(super) struct SplitMix64 {
     state: u64,
 }
@@ -302,7 +297,7 @@ fn generate_secp256k1_arith() -> String {
             kind,
             op_name(op),
             hex::encode(a),
-            b.map(hex::encode).unwrap_or_else(|| "-".to_string()),
+            b.map_or_else(|| "-".to_string(), hex::encode),
             result_token(result)
         ));
     };
@@ -577,7 +572,7 @@ fn generate_ed25519_arith() -> String {
                 kind,
                 op_name(op),
                 hex::encode(a),
-                b.map(hex::encode).unwrap_or_else(|| "-".to_string()),
+                b.map_or_else(|| "-".to_string(), hex::encode),
                 result_token(result)
             ));
         };
@@ -819,7 +814,6 @@ fn generate_secp256k1_sign() -> String {
             ));
         }
     }
-    // Tamper and wrong-message rejection examples.
     let sig0 = oracle
         .sign(
             SigScheme::Secp256k1EcdsaSha256,
@@ -1137,12 +1131,11 @@ fn check_hashes_file(oracle: &ReferenceOracle, text: &str, report: &mut SuiteRep
             }
             Some("shake256") if cols.len() == 4 => {
                 let msg = parse_opt_bytes(cols[1]);
-                let out_len: usize = match cols[2].parse() {
-                    Ok(v) => v,
-                    Err(_) => {
-                        report.check(false, || format!("hashes.vec:{line_no}: bad out_len"));
-                        continue;
-                    }
+                let out_len: usize = if let Ok(v) = cols[2].parse() {
+                    v
+                } else {
+                    report.check(false, || format!("hashes.vec:{line_no}: bad out_len"));
+                    continue;
                 };
                 let expected = bytes_token(&oracle.shake256(&msg, out_len));
                 report.check(expected == cols[3], || {
@@ -1215,30 +1208,26 @@ fn check_sign_file(oracle: &ReferenceOracle, text: &str, report: &mut SuiteRepor
                 let sk = parse_32(cols[1]);
                 oracle
                     .public_key(SigScheme::Secp256k1EcdsaSha256, &sk)
-                    .map(|v| bytes_token(&v) == cols[2])
-                    .unwrap_or(false)
+                    .is_ok_and(|v| bytes_token(&v) == cols[2])
             }
             Some("bip340_key") if cols.len() == 3 => {
                 let sk = parse_32(cols[1]);
                 oracle
                     .public_key(SigScheme::Secp256k1Bip340, &sk)
-                    .map(|v| bytes_token(&v) == cols[2])
-                    .unwrap_or(false)
+                    .is_ok_and(|v| bytes_token(&v) == cols[2])
             }
             Some("ed25519_key") if cols.len() == 3 => {
                 let seed = parse_32(cols[1]);
                 oracle
                     .public_key(SigScheme::Ed25519, &seed)
-                    .map(|v| bytes_token(&v) == cols[2])
-                    .unwrap_or(false)
+                    .is_ok_and(|v| bytes_token(&v) == cols[2])
             }
             Some("ecdsa_sign") if cols.len() == 4 => {
                 let sk = parse_32(cols[1]);
                 let msg = parse_opt_bytes(cols[2]);
                 oracle
                     .sign(SigScheme::Secp256k1EcdsaSha256, &sk, &msg, None)
-                    .map(|v| bytes_token(&v) == cols[3])
-                    .unwrap_or(false)
+                    .is_ok_and(|v| bytes_token(&v) == cols[3])
             }
             Some("bip340_sign") if cols.len() == 5 => {
                 let sk = parse_32(cols[1]);
@@ -1246,16 +1235,14 @@ fn check_sign_file(oracle: &ReferenceOracle, text: &str, report: &mut SuiteRepor
                 let aux = parse_32(cols[3]);
                 oracle
                     .sign(SigScheme::Secp256k1Bip340, &sk, &msg, Some(&aux))
-                    .map(|v| bytes_token(&v) == cols[4])
-                    .unwrap_or(false)
+                    .is_ok_and(|v| bytes_token(&v) == cols[4])
             }
             Some("ed25519_sign") if cols.len() == 4 => {
                 let seed = parse_32(cols[1]);
                 let msg = parse_opt_bytes(cols[2]);
                 oracle
                     .sign(SigScheme::Ed25519, &seed, &msg, None)
-                    .map(|v| bytes_token(&v) == cols[3])
-                    .unwrap_or(false)
+                    .is_ok_and(|v| bytes_token(&v) == cols[3])
             }
             Some("ecdsa_verify") if cols.len() == 5 => {
                 let pk = parse_opt_bytes(cols[1]);
@@ -1326,11 +1313,11 @@ pub fn check_generated_vectors(vectors_dir: &Path) -> Vec<SuiteReport> {
             "keccak_f.vec" => check_keccak_f_file(&oracle, &committed, &mut report),
             "hashes.vec" => check_hashes_file(&oracle, &committed, &mut report),
             "secp256k1_arith.vec" => {
-                check_arith_file(&oracle, Curve::Secp256k1, &committed, &mut report)
+                check_arith_file(&oracle, Curve::Secp256k1, &committed, &mut report);
             }
             "secp256k1_sign.vec" => check_sign_file(&oracle, &committed, &mut report),
             "ed25519_arith.vec" => {
-                check_arith_file(&oracle, Curve::Ed25519, &committed, &mut report)
+                check_arith_file(&oracle, Curve::Ed25519, &committed, &mut report);
             }
             "ed25519_sign.vec" => check_sign_file(&oracle, &committed, &mut report),
             "ristretto255.vec" => super::check_lines(

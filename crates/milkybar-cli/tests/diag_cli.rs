@@ -1,6 +1,3 @@
-//! Piped diagnostics stay plain whatever `--color` says, and `milkybar explain`
-//! reads the registry.
-
 mod common;
 
 use common::milkybar;

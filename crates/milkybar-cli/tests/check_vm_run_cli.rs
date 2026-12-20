@@ -1,5 +1,3 @@
-//! CLI checks for `milkybar check`'s notes, `milkybar run` on the VM and `milkybar vm-run --seed`.
-
 use std::path::Path;
 use std::process::{Command, Output};
 
@@ -24,7 +22,6 @@ fn vm_run_with_a_hex_seed_matches_run() {
     assert_eq!((code(&run), &run.stdout), (code(&vm), &vm.stdout));
     let engine = milkybar(&["run", file, "--engine", "vm", "--seed", seed]);
     assert_eq!((code(&run), &run.stdout), (code(&engine), &engine.stdout));
-    // The AST runtime is a test oracle only (WS18 M5); usage errors exit 1 (WS19 M3).
     for gone in ["runtime", "ast"] {
         assert_eq!(
             code(&milkybar(&["run", file, "--engine", gone])),
@@ -32,12 +29,10 @@ fn vm_run_with_a_hex_seed_matches_run() {
             "{gone}"
         );
     }
-    // Hex only: the decimal `SplitMix64` seed is gone (WS19 M3).
     for bad in ["5", "0x12"] {
         let out = milkybar(&["vm-run", file, "--profile", "default", "--seed", bad]);
         assert_eq!(code(&out), 1, "--seed {bad}");
     }
-    // Seed stderr behavior: `run` prints `seed: 0x...`, `vm-run` does not.
     let run_stderr = String::from_utf8(run.stderr).unwrap();
     let vm_stderr = String::from_utf8(vm.stderr).unwrap();
     assert!(
@@ -111,7 +106,6 @@ fn run_and_vm_run_match_on_trace_and_static_errors() {
     );
     assert_eq!(run_trace, vm_trace);
 
-    // Static error refusal matches between `run` and `vm-run`.
     let bad = "examples/bad_fn_inv_zero_param.mb";
     let run_err = milkybar(&["run", bad, "--seed", seed]);
     let vm_err = milkybar(&["vm-run", bad, "--profile", "default", "--seed", seed]);
@@ -146,8 +140,6 @@ fn vm_run_exits_3_on_gas_exhaustion() {
     );
 }
 
-/// A VM trap names the protocol code behind it, as the runtime's error does, and exits 1 from
-/// `run` and `vm-run` alike.
 #[test]
 fn run_maps_an_inv_zero_trap_to_its_protocol_line() {
     let file = "examples/bad_fn_inv_zero_param.mb";
@@ -169,7 +161,6 @@ fn run_maps_an_inv_zero_trap_to_its_protocol_line() {
 
 #[test]
 fn check_prints_the_alias_note_without_failing() {
-    // The one example left in the legacy form; its certificate pins its bytes.
     let out = milkybar(&["check", "examples/checks/paired_echo.mb"]);
     assert_eq!(code(&out), 0);
     let stderr = String::from_utf8(out.stderr).unwrap();

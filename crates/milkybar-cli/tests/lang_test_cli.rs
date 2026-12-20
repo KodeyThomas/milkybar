@@ -1,5 +1,3 @@
-//! Integration tests for `milkybar lang test` and backward compatibility of `milkybar lang run`.
-
 mod common;
 
 use std::fs;

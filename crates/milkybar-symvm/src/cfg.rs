@@ -1,13 +1,8 @@
-//! The artifact's control flow, for the branch rules of README section 4.5: which successors
-//! only reject, and which branches sit on a cycle. Jump targets are immediates, so each
-//! function's graph is static; both answers are memoised per pc.
-
 use std::collections::{HashMap, HashSet};
 
 use milkybar_vm::opcode::{Isa, Op};
 use milkybar_vm::{FuncMeta, VerifiedArtifact};
 
-/// Instructions a reject-only path may run before the answer is "no".
 const REJECT_PATH: usize = 256;
 
 pub(crate) struct Cfg<'a> {
@@ -21,7 +16,7 @@ pub(crate) struct Cfg<'a> {
 }
 
 impl<'a> Cfg<'a> {
-    pub(crate) fn new(artifact: &'a VerifiedArtifact) -> Cfg<'a> {
+    pub(crate) fn new(artifact: &'a VerifiedArtifact) -> Self {
         Cfg {
             code: artifact.code(),
             funcs: artifact.funcs(),
@@ -52,15 +47,11 @@ impl<'a> Cfg<'a> {
         )
     }
 
-    /// The target of the `JUMP`/`JUMPI` at `pc` of function `func`: its immediate counts from
-    /// [`Isa::jump_base`].
     pub(crate) fn target(&self, func: usize, pc: u32) -> u32 {
         let base = self.isa.jump_base(self.funcs[func].entry_pc);
         base.saturating_add(self.imm(pc))
     }
 
-    /// The global function the `CALL` at `pc` of function `func` names, through its import
-    /// list ([`Isa::call_target`]).
     pub(crate) fn callee(&self, func: usize, pc: u32) -> Option<usize> {
         let g = self.isa.call_target(self.imports[func], self.imm(pc))? as usize;
         (g < self.funcs.len()).then_some(g)
@@ -70,7 +61,6 @@ impl<'a> Cfg<'a> {
         (self.funcs[func].entry_pc..self.region_end[func]).contains(&pc)
     }
 
-    /// Successors within the function; `None` for an instruction that leaves it.
     fn next(&self, func: usize, pc: u32) -> Option<Vec<u32>> {
         let (op, len) = self.op(pc)?;
         Some(match op {
@@ -81,8 +71,6 @@ impl<'a> Cfg<'a> {
         })
     }
 
-    /// Every path from `pc` reaches `REVERT` within the function, through no call, return,
-    /// stop, trap or backward jump, in at most [`REJECT_PATH`] instructions.
     fn reject_only(&mut self, func: usize, pc: u32) -> bool {
         if let Some(&r) = self.reject.get(&pc) {
             return r;
@@ -109,14 +97,10 @@ impl<'a> Cfg<'a> {
         ok
     }
 
-    /// Not reaching `pc` of function `func` leaves the entry without output: `pc` only
-    /// rejects. A `vm-isa-2` `REVERT` ends the execution from any frame, so the callers do not
-    /// matter.
     pub(crate) fn rejects(&mut self, func: usize, pc: u32) -> bool {
         self.reject_only(func, pc)
     }
 
-    /// `pc` of function `func` lies on a cycle of its graph.
     pub(crate) fn on_cycle(&mut self, func: usize, pc: u32) -> bool {
         if let Some(&c) = self.cycle.get(&pc) {
             return c;

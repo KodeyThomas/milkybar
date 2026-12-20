@@ -1,20 +1,3 @@
-//! Test-block lowering into zero-argument `vm-isa-2` drivers and the
-//! differential against the reference interpreter.
-//!
-//! Each `test` block is lowered as its own zero-argument, unit-returning entry
-//! behind the standard entry wrapper. The block's `assert`s become `REVERT`
-//! rejection tags just as in an ordinary function, and a successful run
-//! returns through the wrapper with empty output. Because every driver is a
-//! separate artifact, one block's calls and locals cannot affect another.
-//!
-//! [`run_tests_differential`] runs the reference interpreter over the same
-//! program and compares each block's outcome class: `Ok` against `RETURN`,
-//! `Reject` against `REVERT` (with the rejection tag resolving to the same
-//! assert span), `Trap` against the matching VM trap, and `OutOfGas` against
-//! `OutOfGas`. A test block outside the lowering slice is reported as a
-//! lowering error, never as agreement or as a pass. Gas and fuel are recorded
-//! separately and never compared.
-
 use milkybar_lang::ir;
 use milkybar_lang::span::Span;
 use milkybar_lang::types::Type;
@@ -30,13 +13,8 @@ use crate::{
     TRAP_INDEX_OUT_OF_BOUNDS, TRAP_SLICE_OUT_OF_BOUNDS, lower_program_with_shape,
 };
 
-/// Prefix for the synthetic zero-argument function emitted for a `test` block.
-/// The `<` and `>` characters cannot occur in a source identifier, so the name
-/// can never collide with a user function.
 pub const TEST_DRIVER_PREFIX: &str = "<test driver ";
 
-/// One lowered test block. `driver` is the verified artifact whose entry
-/// wrapper takes no arguments and returns no values.
 #[derive(Clone, Debug)]
 pub struct LoweredTestDriver {
     pub index: usize,
@@ -60,10 +38,6 @@ fn driver_name(program: &ir::Program, index: usize) -> String {
     }
 }
 
-/// Lower every `test` block in source order as an independent zero-argument
-/// driver. A block that uses a construct outside the supported slice yields
-/// its lowering errors in [`LoweredTestDriver::driver`] without affecting the
-/// other blocks.
 pub fn lower_test_drivers(program: &ir::Program, profile: &Profile) -> Vec<LoweredTestDriver> {
     program
         .tests
@@ -91,7 +65,6 @@ pub fn lower_test_drivers(program: &ir::Program, profile: &Profile) -> Vec<Lower
         .collect()
 }
 
-/// Summary of one interpreter `test` outcome.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum InterpTestOutcome {
     Ok {
@@ -121,7 +94,7 @@ impl InterpTestOutcome {
             InterpRawOutcome::Ok {
                 fuel_used,
                 mem_used,
-            } => InterpTestOutcome::Ok {
+            } => Self::Ok {
                 fuel_used: *fuel_used,
                 mem_used: *mem_used,
             },
@@ -129,7 +102,7 @@ impl InterpTestOutcome {
                 span,
                 fuel_used,
                 mem_used,
-            } => InterpTestOutcome::Reject {
+            } => Self::Reject {
                 span: *span,
                 fuel_used: *fuel_used,
                 mem_used: *mem_used,
@@ -139,7 +112,7 @@ impl InterpTestOutcome {
                 span,
                 fuel_used,
                 mem_used,
-            } => InterpTestOutcome::Trap {
+            } => Self::Trap {
                 kind: *kind,
                 span: *span,
                 fuel_used: *fuel_used,
@@ -148,7 +121,7 @@ impl InterpTestOutcome {
             InterpRawOutcome::OutOfGas {
                 fuel_used,
                 mem_used,
-            } => InterpTestOutcome::OutOfGas {
+            } => Self::OutOfGas {
                 fuel_used: *fuel_used,
                 mem_used: *mem_used,
             },
@@ -157,33 +130,30 @@ impl InterpTestOutcome {
 
     pub fn fuel_used(&self) -> u64 {
         match self {
-            InterpTestOutcome::Ok { fuel_used, .. }
-            | InterpTestOutcome::Reject { fuel_used, .. }
-            | InterpTestOutcome::Trap { fuel_used, .. }
-            | InterpTestOutcome::OutOfGas { fuel_used, .. } => *fuel_used,
+            Self::Ok { fuel_used, .. }
+            | Self::Reject { fuel_used, .. }
+            | Self::Trap { fuel_used, .. }
+            | Self::OutOfGas { fuel_used, .. } => *fuel_used,
         }
     }
 
     pub fn mem_used(&self) -> u64 {
         match self {
-            InterpTestOutcome::Ok { mem_used, .. }
-            | InterpTestOutcome::Reject { mem_used, .. }
-            | InterpTestOutcome::Trap { mem_used, .. }
-            | InterpTestOutcome::OutOfGas { mem_used, .. } => *mem_used,
+            Self::Ok { mem_used, .. }
+            | Self::Reject { mem_used, .. }
+            | Self::Trap { mem_used, .. }
+            | Self::OutOfGas { mem_used, .. } => *mem_used,
         }
     }
 
     pub fn is_ok(&self) -> bool {
-        matches!(self, InterpTestOutcome::Ok { .. })
+        matches!(self, Self::Ok { .. })
     }
 }
 
-/// Outcome of executing one compiled test driver.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum CompiledTestOutcome {
-    /// `RETURN` with the unit output the driver's manifest expects.
     Return,
-    /// `REVERT` with a rejection tag when the output resolves to one.
     Reject {
         tag: Option<RejectTag>,
         output: Vec<u8>,
@@ -195,15 +165,12 @@ pub enum CompiledTestOutcome {
         exhaustion: bool,
     },
     OutOfGas,
-    /// The driver returned bytes the manifest could not decode as unit.
     Malformed {
         detail: String,
     },
-    /// The test block uses constructs outside the lowering slice.
     LowerRejected {
         errors: Vec<LowerError>,
     },
-    /// The VM host refused to execute the artifact under the profile.
     HostError {
         message: String,
     },
@@ -211,18 +178,16 @@ pub enum CompiledTestOutcome {
 
 impl CompiledTestOutcome {
     pub fn is_return(&self) -> bool {
-        matches!(self, CompiledTestOutcome::Return)
+        matches!(self, Self::Return)
     }
 }
 
-/// Whether one test block's interpreter and compiled outcomes agree.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum DifferentialVerdict {
     Agree,
     Disagree { detail: String },
 }
 
-/// Differential record for one test block.
 #[derive(Clone, Debug)]
 pub struct TestDifferentialRun {
     pub index: usize,
@@ -240,7 +205,6 @@ impl TestDifferentialRun {
     }
 }
 
-/// Differential record for a whole program's `test` blocks.
 #[derive(Clone, Debug)]
 pub struct TestDifferentialReport {
     pub profile_record: String,
@@ -449,12 +413,6 @@ fn judge(
     }
 }
 
-/// Run every `test` block through both the reference interpreter and the
-/// lowered VM driver under `profile` (for lowering and execution) and
-/// `interp_options` (for the interpreter), then compare outcome classes.
-///
-/// Fuel and gas are reported in separate fields and are never compared. The
-/// interpreter's `target_isa()` is `vm-isa-2`, as in the lowering.
 pub fn run_tests_differential(
     program: &ir::Program,
     profile: &Profile,

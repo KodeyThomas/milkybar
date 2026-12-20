@@ -1,10 +1,5 @@
-//! An `ATTACK` trace as a message sequence chart, for a terminal: one lane per
-//! role and one for the attacker, an arrow per delivery and a marker per
-//! attacker computation, with each row's label on the right.
-
 use milkybar_core::attack::{AttackClaim, AttackTrace, WireAction};
 
-/// What a cell is drawn in: plain, the attacker's red, or the claim's bold red.
 #[derive(Clone, Copy, PartialEq)]
 enum Ink {
     Plain,
@@ -15,14 +10,13 @@ enum Ink {
 impl Ink {
     fn sgr(self) -> &'static str {
         match self {
-            Ink::Plain => "",
-            Ink::Attacker => "\x1b[31m",
-            Ink::Claim => "\x1b[1;31m",
+            Self::Plain => "",
+            Self::Attacker => "\x1b[31m",
+            Self::Claim => "\x1b[1;31m",
         }
     }
 }
 
-/// The chart's glyphs: box drawing on a UTF-8 terminal, else ASCII.
 struct Glyphs {
     lane: char,
     line: char,
@@ -81,7 +75,6 @@ impl Chart {
         cells
     }
 
-    /// The row's cells, then its label in `label_ink`.
     fn push(&mut self, cells: Vec<(char, Ink)>, label: &str, label_ink: Ink) {
         let mut row = String::new();
         let mut ink = Ink::Plain;
@@ -131,7 +124,6 @@ impl Chart {
     }
 }
 
-/// The chart's rows, without indentation; `unicode` picks the glyphs.
 pub fn draw(trace: &AttackTrace, unicode: bool, color: bool) -> Vec<String> {
     let mut names: Vec<String> = Vec::new();
     let claim_roles = match &trace.claim {
@@ -148,7 +140,6 @@ pub fn draw(trace: &AttackTrace, unicode: bool, color: bool) -> Vec<String> {
             names.push(role.clone());
         }
     }
-    // Role names are identifiers, so a parenthesised name cannot collide.
     let attacker = if names.iter().any(|n| n == "attacker") {
         "(attacker)"
     } else {
@@ -366,7 +357,6 @@ mod tests {
         );
     }
 
-    /// The claim's lanes are drawn even when no wire names them.
     #[test]
     fn claim_roles_get_lanes() {
         let mut t = trace();

@@ -1,17 +1,3 @@
-//! Generative false-HOLDS test (closeout plan, WS8).
-//!
-//! Every generated protocol has a goal whose target the attacker can derive or
-//! forge *by construction*, so `HOLDS` is always wrong; `ATTACK` and `UNKNOWN`
-//! are both acceptable. Each shape's `why` is the proof that the target is
-//! reachable. #193's false HOLDS had a shape no test file had: this test exists
-//! to find the next one.
-//!
-//! `cargo test` runs a fixed seed. For fresh seeds (nightly) set
-//! `MILKYBAR_FALSE_HOLDS_SEED=<64 hex digits>` and `MILKYBAR_FALSE_HOLDS_CASES=<n>`,
-//! or run `scripts/false-holds-nightly.sh`. A failure prints the seed, the case
-//! number, the shape, the reason the target is derivable and the protocol with
-//! its removable noise stripped as far as the false HOLDS survives.
-
 use std::collections::BTreeMap;
 use std::fmt::Write as _;
 
@@ -21,11 +7,8 @@ use rand_core::{CryptoRng, RngCore};
 use sha2::{Digest, Sha256};
 
 const DEFAULT_SEED: [u8; 32] = *b"milkybar-false-holds-gen-seed-01";
-/// About 10 s in release; debug builds run far slower, so they run fewer.
 const DEFAULT_CASES: usize = if cfg!(debug_assertions) { 30 } else { 240 };
 
-/// `sha256-ctr-drbg-v1`, as in `milkybar-record` (which depends on this crate,
-/// so it cannot be a dev-dependency): block `i` is `SHA-256(master || i BE)`.
 struct Drbg {
     master: [u8; 32],
     counter: u64,
@@ -35,7 +18,7 @@ struct Drbg {
 
 impl Drbg {
     fn new(master: [u8; 32]) -> Self {
-        Drbg {
+        Self {
             master,
             counter: 0,
             block: [0; 32],
@@ -51,7 +34,6 @@ impl Drbg {
         self.below(den) < num
     }
 
-    /// A nonzero coefficient in `-9..=9`.
     fn coef(&mut self) -> i64 {
         let c = 1 + self.below(9) as i64;
         if self.chance(1, 2) { -c } else { c }
@@ -100,7 +82,6 @@ impl RngCore for Drbg {
 
 impl CryptoRng for Drbg {}
 
-/// An affine form `sum(coef * var) + c` over integer coefficients.
 #[derive(Clone, Default)]
 struct Lin {
     terms: BTreeMap<String, i64>,
@@ -109,13 +90,13 @@ struct Lin {
 
 impl Lin {
     fn constant(c: i64) -> Self {
-        Lin {
+        Self {
             c,
-            ..Lin::default()
+            ..Self::default()
         }
     }
 
-    fn add_scaled(&mut self, k: i64, other: &Lin) {
+    fn add_scaled(&mut self, k: i64, other: &Self) {
         for (v, a) in &other.terms {
             *self.terms.entry(v.clone()).or_default() += k * a;
         }
@@ -123,9 +104,8 @@ impl Lin {
         self.c += k * other.c;
     }
 
-    /// A random form over `vars`: each var with probability 2/3, at least one.
     fn random(g: &mut Drbg, vars: &[String]) -> Self {
-        let mut l = Lin::constant(if g.chance(1, 2) { g.coef() } else { 0 });
+        let mut l = Self::constant(if g.chance(1, 2) { g.coef() } else { 0 });
         for v in vars {
             if g.chance(2, 3) {
                 l.terms.insert(v.clone(), g.coef());
@@ -137,9 +117,8 @@ impl Lin {
         l
     }
 
-    /// `c0 * f0 + c1 * f1 + .. + d` for random `c_i`, `d`.
-    fn combine(g: &mut Drbg, forms: &[Lin]) -> Self {
-        let mut t = Lin::constant(g.coef());
+    fn combine(g: &mut Drbg, forms: &[Self]) -> Self {
+        let mut t = Self::constant(g.coef());
         for f in forms {
             t.add_scaled(g.coef(), f);
         }
@@ -148,7 +127,6 @@ impl Lin {
 }
 
 impl std::fmt::Display for Lin {
-    /// `3 * x - 2 * y + 5`; a leading negative term is written `0 - ..`.
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         let mut out = String::new();
         let parts = self
@@ -170,14 +148,11 @@ impl std::fmt::Display for Lin {
     }
 }
 
-/// One line of protocol source; `noise` lines may be dropped (by id) when
-/// minimising a failure, and every line with the same id goes together.
 struct Line {
     text: String,
     noise: Option<usize>,
 }
 
-/// A protocol under construction: role bodies, steps and trailing items.
 #[derive(Default)]
 struct Proto {
     group: &'static str,
@@ -187,22 +162,20 @@ struct Proto {
     threat: Vec<String>,
     goal: String,
     noise: usize,
-    /// Declare a second generator `H` in the same group.
     second_gen: bool,
-    /// Primitive and `psk` declarations (WS20 part a).
     decls: Vec<String>,
 }
 
 impl Proto {
     fn new(g: &mut Drbg, roles: &[&str]) -> Self {
-        Proto {
+        Self {
             group: if g.chance(1, 4) {
                 "Secp256k1 encoding sec1_compressed hash sha256"
             } else {
                 "Ristretto255"
             },
             roles: roles.iter().map(|r| (r.to_string(), Vec::new())).collect(),
-            ..Proto::default()
+            ..Self::default()
         }
     }
 
@@ -222,10 +195,6 @@ impl Proto {
         });
     }
 
-    /// Unrelated material owned by `owner`: a secret, masked by a fresh nonce
-    /// and sent to `peer` at a random point, sometimes with a public point and
-    /// sometimes hashed. It only adds attacker knowledge, so it never makes
-    /// the target underivable.
     fn add_noise(&mut self, g: &mut Drbg, owner: &str, peer: &str) {
         let id = self.noise;
         self.noise += 1;
@@ -304,9 +273,6 @@ fn lit(c: i64) -> String {
     Lin::constant(c).to_string()
 }
 
-/// Alice's secrets `x*` and nonces `k*` feed wires `w*` (random affine forms),
-/// sent to Bob over one or two steps. `target` sees the forms and returns
-/// statements for the last step's `Alice { .. }` block.
 fn wires(g: &mut Drbg, p: &mut Proto, target: impl FnOnce(&mut Drbg, &[Lin]) -> String) {
     let xs = names("x", 1 + g.below(3));
     let ks = names("k", g.below(3));
@@ -351,8 +317,6 @@ fn wires(g: &mut Drbg, p: &mut Proto, target: impl FnOnce(&mut Drbg, &[Lin]) -> 
     }
 }
 
-/// Why: `t` is written over the secrets and nonces, but equals an affine
-/// combination of the sent `w_i`.
 fn linear_wire(g: &mut Drbg) -> Case {
     let mut p = Proto::new(g, &["Alice", "Bob"]);
     let mut why = String::new();
@@ -370,10 +334,6 @@ fn linear_wire(g: &mut Drbg) -> Case {
     }
 }
 
-/// Why: every factor of every product in the target is a wire value (named
-/// or written out over the secrets beneath it), the inverse of one, or a public
-/// scalar such as `A0 = x0 * x1` (#193's shape), and points are public. The
-/// target is outside the affine closure, so only `ATTACK` or `UNKNOWN` is sound.
 fn nonlinear(g: &mut Drbg) -> Case {
     let mut p = Proto::new(g, &["Alice", "Bob"]);
     let second_gen = g.chance(1, 2);
@@ -422,8 +382,6 @@ fn nonlinear(g: &mut Drbg) -> Case {
     }
 }
 
-/// Why: `e` is an affine combination of the sent `w_i`, `Y` is public, and
-/// `K` is `e*G`, `e*Y` or `e*G + c*Y`.
 fn point_target(g: &mut Drbg) -> Case {
     let mut p = Proto::new(g, &["Alice", "Bob"]);
     p.role("Alice", "secret y = random(Scalar); public Y = y * G;");
@@ -451,9 +409,6 @@ fn point_target(g: &mut Drbg) -> Case {
     }
 }
 
-/// Why: every `x_i` in `t` is revealed on the wire or leaked by the threat;
-/// or `t` is over role-level secrets only and the goal is `forward`, which
-/// hands the attacker every long-term secret after the run.
 fn reveal_leak(g: &mut Drbg) -> Case {
     let mut p = Proto::new(g, &["Alice", "Bob"]);
     let xs = names("x", 1 + g.below(3));
@@ -507,9 +462,6 @@ fn reveal_leak(g: &mut Drbg) -> Case {
     }
 }
 
-/// Why: Alice sends `v` and `u = a*v + b` (or the points `V`, `U`), so on
-/// honest delivery Bob's bracket is zero and the secret `k` multiplying it
-/// cancels, leaving an affine combination of wire values.
 fn cancel(g: &mut Drbg) -> Case {
     let mut p = Proto::new(g, &["Alice", "Bob"]);
     p.role("Bob", "secret k = random(Scalar);");
@@ -570,8 +522,6 @@ fn cancel(g: &mut Drbg) -> Case {
     }
 }
 
-/// Why: nothing authenticates `A`, so the attacker delivers `A' = z*G` and
-/// computes `b*A' = z*B` from the public `B`.
 fn mitm_dh(g: &mut Drbg) -> Case {
     let mut p = Proto::new(g, &["Alice", "Bob"]);
     p.role("Bob", "secret b = random(Scalar); public B = b * G;");
@@ -590,7 +540,6 @@ fn mitm_dh(g: &mut Drbg) -> Case {
     }
 }
 
-/// Why: Carol is corrupt, so the attacker has `z` and computes `z*E = e*Z`.
 fn corrupt_dh(g: &mut Drbg) -> Case {
     let mut p = Proto::new(g, &["Alice", "Carol"]);
     p.role("Carol", "secret z = random(Scalar); public Z = z * G;");
@@ -613,8 +562,6 @@ fn corrupt_dh(g: &mut Drbg) -> Case {
     }
 }
 
-/// Why: every hash input is on the wire or revealed, so the attacker
-/// recomputes the hash; for `x`, `x = (s - h) / a` with `h` recomputed.
 fn hash_known(g: &mut Drbg) -> Case {
     let mut p = Proto::new(g, &["Alice", "Bob"]);
     let challenge = "step s0 { Bob { let c = random(Scalar); } Bob -> Alice: c; }";
@@ -669,9 +616,6 @@ fn hash_known(g: &mut Drbg) -> Case {
     }
 }
 
-/// Why: the tag check uses only public values (the agreed `m` or `M`, the
-/// challenge `c`, public `P`, literals), so the attacker replaces `m` by
-/// `m + 1` (or `M` by `M + G`) and recomputes the tag.
 fn agreement_forge(g: &mut Drbg) -> Case {
     let mut p = Proto::new(g, &["Alice", "Bob"]);
     p.role("Alice", "secret p = random(Scalar); public P = p * G;");
@@ -682,7 +626,7 @@ fn agreement_forge(g: &mut Drbg) -> Case {
     }
     let vars: Vec<String> = ["m", "c"][..1 + challenge as usize]
         .iter()
-        .map(|v| v.to_string())
+        .map(std::string::ToString::to_string)
         .collect();
     let mut lin = Lin::random(g, &vars);
     lin.terms.entry("m".into()).or_insert_with(|| g.coef());
@@ -718,8 +662,6 @@ fn agreement_forge(g: &mut Drbg) -> Case {
     }
 }
 
-/// Why: no fresh challenge, so the attacker replays Alice's session-0
-/// messages into Bob's session 1: two Bob acceptances, one Alice run.
 fn replay(g: &mut Drbg) -> Case {
     let mut p = Proto::new(g, &["Alice", "Bob"]);
     let (a, b) = (g.coef().abs(), g.coef().abs());
@@ -741,8 +683,6 @@ fn replay(g: &mut Drbg) -> Case {
     }
 }
 
-/// Why: the role-level `k` is reused across two sessions, so
-/// `s1 - s2 = b*(c1 - c2)*x` with public challenges gives `x`, then `k`.
 fn multi_session_nonce(g: &mut Drbg) -> Case {
     let mut p = Proto::new(g, &["Alice", "Bob"]);
     let s = Lin {
@@ -768,8 +708,6 @@ fn multi_session_nonce(g: &mut Drbg) -> Case {
     }
 }
 
-/// Why: with no challenge, or a challenge sent before the commitment, the
-/// forger picks `s` and solves `R = (s*G - b*c*X) / a` from public values.
 fn soundness_forge(g: &mut Drbg) -> Case {
     let mut p = Proto::new(g, &["Alice", "Bob"]);
     let (a, b) = (g.coef().abs(), g.coef().abs());
@@ -794,8 +732,6 @@ fn soundness_forge(g: &mut Drbg) -> Case {
     }
 }
 
-/// Why: the tag key is `a*B = b*A` and the threat leaks `a` or `b`, so the
-/// attacker recomputes the tag for a different `m`.
 fn leaked_key_mac(g: &mut Drbg) -> Case {
     let mut p = Proto::new(g, &["Alice", "Bob"]);
     p.role(
@@ -829,9 +765,6 @@ fn leaked_key_mac(g: &mut Drbg) -> Case {
     }
 }
 
-/// Why: the AEAD key is the attacker's (sent in the clear, a `psk` of a
-/// corrupt or leaking role, or derived from public values), and the nonce,
-/// associated data and ciphertext are on the wire, so it decrypts `m`.
 fn aead_known_key(g: &mut Drbg) -> Case {
     let mut p = Proto::new(g, &["Alice", "Bob"]);
     p.decls.push("aead E = chacha20_poly1305;".into());
@@ -872,8 +805,6 @@ fn aead_known_key(g: &mut Drbg) -> Case {
     }
 }
 
-/// Why: two encryptions under one key and one nonce share a keystream, and
-/// one plaintext is public, so `ct1 XOR ct2` gives the other.
 fn aead_nonce_reuse(g: &mut Drbg) -> Case {
     let mut p = Proto::new(g, &["Alice", "Bob"]);
     p.decls.push("aead E = chacha20_poly1305;".into());
@@ -902,8 +833,6 @@ fn aead_nonce_reuse(g: &mut Drbg) -> Case {
     }
 }
 
-/// Why: HKDF's 12-byte output is a prefix of its 32-byte output for the same
-/// PRK and info, and the 32-byte one leaks.
 fn kdf_prefix(g: &mut Drbg) -> Case {
     let mut p = Proto::new(g, &["Alice", "Bob"]);
     p.decls.push("aead E = chacha20_poly1305;".into());
@@ -923,8 +852,6 @@ fn kdf_prefix(g: &mut Drbg) -> Case {
     }
 }
 
-/// Why: `mac` and `extract` are both HMAC; the attacker delivers the public
-/// salt as Alice's MAC key, so Alice's tag over `ikm` is the PRK.
 fn hmac_steer(g: &mut Drbg) -> Case {
     let mut p = Proto::new(g, &["Alice", "Bob"]);
     p.decls.push("mac M = hmac_sha256;".into());
@@ -944,7 +871,6 @@ fn hmac_steer(g: &mut Drbg) -> Case {
     }
 }
 
-/// Why: the MAC key is a `psk` whose copy leaks, so the attacker tags any `m`.
 fn mac_forge(g: &mut Drbg) -> Case {
     let mut p = Proto::new(g, &["Alice", "Bob"]);
     p.decls.push("mac M = hmac_sha256;".into());
@@ -964,8 +890,6 @@ fn mac_forge(g: &mut Drbg) -> Case {
     }
 }
 
-/// Bob's half of a signed KEM offer: he checks `t` on `epk` in the step and
-/// encapsulates to `epk`, so whoever signs for `vk` learns his key `k`.
 fn kem_answer(p: &mut Proto, signed: &str) {
     p.step(format!(
         "step s1 {{ Bob {{ assert S.verify(vk, {signed}, t); secret r = random(Q.Coins); let c = Q.encaps(epk, r); secret k = Q.key(epk, r); }} Bob -> Alice: c; }}"
@@ -973,9 +897,6 @@ fn kem_answer(p: &mut Proto, signed: &str) {
     p.goal = "secrecy Bob.k".into();
 }
 
-/// Why: the attacker signs for `vk` (its key leaks or is sent, Alice is
-/// corrupt, or `vk` itself arrives on the wire and the attacker sends its
-/// own), so it offers its own KEM key and decapsulates Bob's ciphertext.
 fn sig_forge(g: &mut Drbg) -> Case {
     let mut p = Proto::new(g, &["Alice", "Bob"]);
     p.decls.push("sig S = ed25519;".into());
@@ -1013,8 +934,6 @@ fn sig_forge(g: &mut Drbg) -> Case {
     }
 }
 
-/// Why: the signature does not bind the key Bob encapsulates to (it covers a
-/// tag, or another value), so the attacker replaces `epk` with its own.
 fn sig_unbound(g: &mut Drbg) -> Case {
     let mut p = Proto::new(g, &["Alice", "Bob"]);
     p.decls.push("sig S = ed25519;".into());
@@ -1037,8 +956,6 @@ fn sig_unbound(g: &mut Drbg) -> Case {
     }
 }
 
-/// Why: Alice's KEM secret key is the attacker's (it leaks, Alice is corrupt,
-/// or it is sent in the clear), so it decapsulates Bob's ciphertext.
 fn kem_known_key(g: &mut Drbg) -> Case {
     let mut p = Proto::new(g, &["Alice", "Bob"]);
     let scheme = if g.chance(1, 2) {
@@ -1075,9 +992,6 @@ fn kem_known_key(g: &mut Drbg) -> Case {
     }
 }
 
-/// Why: ML-KEM decapsulation recovers the coins, and Bob encapsulates with one
-/// `r` both to Alice's key and to a key from the wire, which the attacker
-/// replaces with its own: it learns `r` and computes key(pk, r).
 fn kem_coin_reuse(g: &mut Drbg) -> Case {
     let mut p = Proto::new(g, &["Alice", "Bob"]);
     p.decls.push("kem Q = ml_kem_768;".into());
@@ -1102,9 +1016,6 @@ fn kem_coin_reuse(g: &mut Drbg) -> Case {
     }
 }
 
-/// Why: every delivery is a scalar and Bob's point equation over `G` and `H`
-/// is a function of public and delivered values only, so a changed `m` with
-/// recomputed `t` and `u` (or `t = m = 0` against `Q = q * H`) passes.
 fn two_generator_forge(g: &mut Drbg) -> Case {
     let mut p = Proto::new(g, &["Alice", "Bob"]);
     p.second_gen = true;
@@ -1116,7 +1027,7 @@ fn two_generator_forge(g: &mut Drbg) -> Case {
     }
     let vars: Vec<String> = ["m", "c"][..1 + challenge as usize]
         .iter()
-        .map(|v| v.to_string())
+        .map(std::string::ToString::to_string)
         .collect();
     let (lg, lh) = (Lin::random(g, &vars), Lin::random(g, &vars));
     let (lets, check, how) = match g.below(3) {
@@ -1185,7 +1096,6 @@ fn generate(seed: [u8; 32]) -> Case {
     case
 }
 
-/// The verdict's kind, or a panic message naming a generator bug.
 fn verdict(src: &str, seed: [u8; 32]) -> &'static str {
     let proto = parse_str(src).unwrap_or_else(|e| panic!("generator bug: {e:?}\n{src}"));
     let report = attack(&proto, &AttackOptions::default(), &mut Drbg::new(seed))
@@ -1200,7 +1110,6 @@ fn verdict(src: &str, seed: [u8; 32]) -> &'static str {
     }
 }
 
-/// Drop noise groups one at a time while the verdict stays `bad`.
 fn minimise(case: &Case, seed: [u8; 32], bad: &str) -> String {
     let mut drop = Vec::new();
     for id in 0..case.proto.noise {

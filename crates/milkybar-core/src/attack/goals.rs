@@ -12,7 +12,6 @@ use super::{AttackClaim, Verdict};
 use crate::group::Field;
 use crate::term::Value;
 
-/// An agreement goal: `verifier` accepts with `peer` on `vars`.
 pub(super) struct Agreement<'a> {
     pub(super) verifier: &'a str,
     pub(super) peer: &'a str,
@@ -49,12 +48,6 @@ pub(super) fn max_matching(adj: &[Vec<usize>], sess: usize) -> usize {
     matched
 }
 
-/// Does accepting session `target` itself violate agreement? For non-injective
-/// agreement it must have no matching peer session. For injective agreement it
-/// must either have no match or be part of an injectivity conflict: the
-/// maximum matching over all matchable accepting sessions is smaller than the
-/// number of matchable accepting sessions, and removing `target` leaves that
-/// maximum matching size unchanged (so `target` participates in the conflict).
 pub(super) fn agreement_violated_target<R: RngCore + CryptoRng, F: Field>(
     run: &RunData<'_, R, F>,
     verifier: &str,
@@ -91,9 +84,6 @@ pub(super) fn agreement_violated_target<R: RngCore + CryptoRng, F: Field>(
     if adj[pos].is_empty() {
         return true;
     }
-    // Sessions with no matching peer are violated on their own; do not let
-    // them taint a repaired target session. Check injectivity among the
-    // matchable accepting sessions only.
     let matchable: Vec<usize> = (0..adj.len()).filter(|i| !adj[*i].is_empty()).collect();
     let Some(mpos) = matchable.iter().position(|i| *i == pos) else {
         return false;
@@ -109,13 +99,9 @@ pub(super) fn agreement_violated_target<R: RngCore + CryptoRng, F: Field>(
         .filter(|(i, _)| *i != mpos)
         .map(|(_, a)| a.clone())
         .collect();
-    // Target is part of the injectivity conflict exactly when removing it
-    // does not reduce the maximum matching size.
     max_matching(&remaining, sess) == full_max
 }
 
-/// Each distinct value `owner.var` takes, named, with its session (`None` for
-/// the role-level binding).
 pub(super) fn targets<R: RngCore + CryptoRng, F: Field>(
     run: &RunData<'_, R, F>,
     owner: &str,
@@ -135,20 +121,6 @@ pub(super) fn targets<R: RngCore + CryptoRng, F: Field>(
     out
 }
 
-/// Ask whether the affine closure can be trusted for this target. `HOLDS` is a
-/// claim that the attacker's span is complete, and the span is only complete for
-/// affine rows (`design/false-holds-root-causes.md` §3.1). Two shapes fall outside
-/// it, and both are reported rather than guessed at:
-///
-/// * the target is a product of three or more unknown factors, which one round of
-///   pairwise products cannot reach (`prod3_leak`);
-/// * a row is a product of the target and another row, so the attacker would
-///   recover the target by dividing two observed rows (`ratio_composite_divisor`).
-///
-/// A point target is held to the same rules, with its base point not counted as a factor:
-/// the point closure multiplies an observed point by one observed scalar row at a time, so
-/// `A*B*P` is outside it. Only the first generator gets every scalar row, products included,
-/// so an unknown scalar on any other base point (a second generator, say) is outside it too.
 fn fragment_gap<F: Field>(know: &Know<F>, target: &Poly<F>, gen0: Option<usize>) -> Option<String> {
     let t = reduced(know, target);
     let is_point = |a: usize| matches!(know.atoms[a].val, Value::Point(_));
@@ -175,9 +147,6 @@ fn fragment_gap<F: Field>(know: &Know<F>, target: &Poly<F>, gen0: Option<usize>)
             "the target is degree {degree} in attacker-unknown values, and the closure forms only one round of pairwise products"
         ));
     }
-    // §3.1's row condition: every observed scalar row must reduce to degree <= 1.
-    // A product row that is not the target-times-a-row shape still leaves the span
-    // unable to reach products the attacker can actually form.
     for (name, row, _) in &know.scalars {
         let row = reduced(know, row);
         let row_degree = row
@@ -223,11 +192,6 @@ fn fragment_gap<F: Field>(know: &Know<F>, target: &Poly<F>, gen0: Option<usize>)
     None
 }
 
-/// The group theory's completeness test for one target: the affine-closure
-/// conditions of [`fragment_gap`] and the `inv` conditions of [`inv_gap`], applied
-/// to the target and to every input of an underived hash in it ([`inputs`]).
-/// `None` means a failed derivation is evidence for this target.
-/// [`super::theory::GroupTheory::complete_for_target`] is the caller.
 pub(super) fn affine_gap<F: Field>(know: &Know<F>, target: &Sym<F>) -> Option<String> {
     inputs(know, target).iter().find_map(|sym| {
         let affine = match sym {
@@ -238,21 +202,10 @@ pub(super) fn affine_gap<F: Field>(know: &Know<F>, target: &Sym<F>) -> Option<St
     })
 }
 
-/// The group theory's normal form, as `fragment_gap` and `inv_gap` need it.
 fn reduced<F: Field>(know: &Know<F>, p: &Poly<F>) -> Poly<F> {
     GroupTheory.normalise(know, p)
 }
 
-/// Ask whether an `inv` atom leaves the closure possibly incomplete for this
-/// target. The closure treats `inv(p)` as an opaque value and, once that value is
-/// derivable, inverts it to learn `p`. Every other algebraic relation between
-/// `inv(p)` and `p` (`p * inv(p) = 1`, or `inv(p) + r` next to `p + r`, which
-/// gives a quadratic in `p`) is invisible to the span. So when an `inv` atom
-/// whose value the attacker has not derived still occurs in an observed scalar
-/// or point row, or in the target itself, the span is not shown complete and a
-/// failed derivation is not evidence of secrecy. An `inv` atom the attacker has
-/// derived is folded into the coefficients by `reduce` and does not count, and a
-/// protocol without `inv` never reaches this gate.
 fn inv_gap<F: Field>(know: &Know<F>, target: &Sym<F>) -> Option<String> {
     let unknown_inv = |p: &Poly<F>| {
         reduced(know, p).0.keys().any(|m| {
@@ -282,8 +235,6 @@ fn inv_gap<F: Field>(know: &Know<F>, target: &Sym<F>) -> Option<String> {
     None
 }
 
-/// `p / atom` when the atom divides every term with exponent one, which is what a
-/// product row such as `r2 = a*(b + c)` looks like after expansion.
 fn divide_by_atom<F: Field>(p: &Poly<F>, atom: usize) -> Option<Poly<F>> {
     let mut out = Poly::default();
     for (m, c) in &p.0 {
@@ -307,9 +258,6 @@ fn divide_by_atom<F: Field>(p: &Poly<F>, atom: usize) -> Option<Poly<F>> {
     (!out.0.is_empty()).then_some(out)
 }
 
-/// The target and, through every hash the attacker has not derived, the inputs that
-/// hash is over: the attacker learns the hash exactly when it derives all of them, so
-/// each one must be inside the closure's fragment for a failed derivation to count.
 fn inputs<F: Field>(know: &Know<F>, target: &Sym<F>) -> Vec<Sym<F>> {
     let (mut out, mut seen, mut i) = (vec![target.clone()], HashSet::new(), 0);
     while let Some(sym) = out.get(i) {
@@ -350,8 +298,6 @@ pub(super) fn check_secrecy<R: RngCore + CryptoRng, F: Field>(
         .find_map(|(_, _, t)| theory.complete_for_target(&know, &t.sym));
     for (name, session, t) in targets(run, owner, var) {
         let verdict = match theory.deduce(&mut know, &t) {
-            // Not in the attacker's span. Whether that is evidence is the
-            // caller's decision, taken from `gap` and the truncation flag.
             Answer::No(_) => continue,
             Answer::Yes(Recipe {
                 how,
@@ -382,7 +328,7 @@ pub(super) fn check_secrecy<R: RngCore + CryptoRng, F: Field>(
                 "{name} looked derivable but has no derivation to confirm"
             )),
         };
-        return (Some(verdict), know.is_truncated(), gap.clone());
+        return (Some(verdict), know.is_truncated(), gap);
     }
     let gap = gap.or_else(|| super::symmetric::run_gap(run, spec, budget));
     (None, know.is_truncated(), gap)

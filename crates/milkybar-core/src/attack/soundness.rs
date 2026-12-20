@@ -15,36 +15,19 @@ use crate::ast::{
 };
 use crate::group::Field;
 
-/// Why a soundness goal's proof structure fails the rewind extractor's
-/// preconditions. `Pass` means the extractor's `HOLDS` is meaningful.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub(super) enum SoundnessGate<F: Field> {
     Pass,
-    /// The verifier's `verify` block accepts without constraining the proof.
     VacuousVerify,
-    /// The Fiat-Shamir challenge does not bind the commitment (a constant,
-    /// computed only from the statement, or computed from an unrelated wire).
     ChallengeNotBoundToCommitment,
-    /// The owner's commitment could not be identified, so there is nothing to
-    /// show the challenge binds. Default-deny: never `HOLDS`.
     CommitmentUnknown,
-    /// The Fiat-Shamir challenge does not bind the statement, and the verifier
-    /// does not hold a trusted copy of it.
     StatementNotBound,
-    /// The challenge is a hash expression this gate cannot read as one linear
-    /// Fiat-Shamir form. Classifying it as sound would be a guess, so it declines
-    /// to `UNKNOWN` instead.
     ChallengeUnreadable,
-    /// The challenge is a constant, so it is known before the commitment and a
-    /// forger can satisfy the verification equation.
     ConstantChallenge(F),
-    /// The symbolic VM has no faithful summary of the protocol, or one whose response or
-    /// commitment it cannot single out: never `HOLDS`.
     NoSummary,
 }
 
 impl<F: Field> SoundnessShape<F> {
-    /// The gate and the names it read, for the engines' differential.
     pub(super) fn describe(&self) -> String {
         format!(
             "{}; statement {:?}, response {:?}, nonce {:?}, commitment {:?}, challenge {:?}",
@@ -61,53 +44,39 @@ impl<F: Field> SoundnessShape<F> {
 impl<F: Field> SoundnessGate<F> {
     pub(super) fn reason(&self) -> &'static str {
         match self {
-            SoundnessGate::Pass => "soundness preconditions pass",
-            SoundnessGate::VacuousVerify => {
-                "the verifier's verify block does not constrain the proof"
-            }
-            SoundnessGate::ChallengeNotBoundToCommitment => {
+            Self::Pass => "soundness preconditions pass",
+            Self::VacuousVerify => "the verifier's verify block does not constrain the proof",
+            Self::ChallengeNotBoundToCommitment => {
                 "the Fiat-Shamir challenge does not bind the commitment"
             }
-            SoundnessGate::CommitmentUnknown => "the owner's commitment could not be identified",
-            SoundnessGate::StatementNotBound => {
+            Self::CommitmentUnknown => "the owner's commitment could not be identified",
+            Self::StatementNotBound => {
                 "the Fiat-Shamir challenge does not bind the statement and the verifier does not hold it"
             }
-            SoundnessGate::ChallengeUnreadable => {
+            Self::ChallengeUnreadable => {
                 "the challenge is not a single readable Fiat-Shamir hash form"
             }
-            SoundnessGate::ConstantChallenge(_) => {
+            Self::ConstantChallenge(_) => {
                 "the challenge is a constant, so it is known before the commitment"
             }
-            SoundnessGate::NoSummary => {
+            Self::NoSummary => {
                 "the symbolic VM has no summary, or one that does not single out the proof's response"
             }
         }
     }
 }
 
-/// The pieces of a Schnorr-style soundness goal needed to detect a weak
-/// challenge and to forge a transcript when one exists.
 pub(super) struct SoundnessShape<F: Field> {
     pub(super) gate: SoundnessGate<F>,
-    /// Owner's public statement bound to the witness (`X` in `public X = x*G`).
     statement: Option<String>,
-    /// The response the owner sends (`s` in `s = k + c*x`).
     response: Option<String>,
-    /// The commitment the owner sends before responding (`R` in `R = k*G`).
     commitment: Option<String>,
-    /// The nonce's integer coefficient `a` in the response `s = a*k + c*x`.
     nonce_coef: u64,
-    /// The `let` name holding the challenge, when it is bound by name.
     challenge: Option<String>,
-    /// The nonce the response adds (`k` in `s = k + c*x`).
     nonce: Option<String>,
-    /// The challenge as a linear form over one Fiat-Shamir hash plus a constant.
-    /// Used by the forger to rebuild the challenge exactly.
     challenge_form: Option<ChallengeForm<F>>,
 }
 
-/// `c = hash_coef * hash_scalar(tag, payload) + constant`. A bare hash call is
-/// `hash_coef = 1, constant = 0`; a constant challenge has no hash term.
 #[derive(Debug, Clone)]
 struct ChallengeForm<F: Field> {
     hash: Option<(String, Payload<F>)>,
@@ -115,8 +84,6 @@ struct ChallengeForm<F: Field> {
     constant: F,
 }
 
-/// A challenge hash's payload: each argument as the forger resolves it, and the names the
-/// arguments read.
 #[derive(Debug, Clone)]
 struct Payload<F: Field> {
     args: Vec<Arg<F>>,
@@ -130,7 +97,6 @@ enum Arg<F: Field> {
     Other,
 }
 
-/// The payload of a `hash_scalar` call's arguments after the tag.
 fn payload<F: Field>(args: &[Expr]) -> Payload<F> {
     let mut refs = BTreeSet::new();
     args.iter().for_each(|a| expr_refs(a, &mut refs));
@@ -144,8 +110,6 @@ fn payload<F: Field>(args: &[Expr]) -> Payload<F> {
     Payload { args, refs }
 }
 
-/// The non-witness operand of `witness * x` (or `x * witness`), i.e. the
-/// challenge coefficient in a response `s = k + c*x`.
 fn mul_cofactor<'a>(e: &'a Expr, witness: &str) -> Option<&'a Expr> {
     if let ExprKind::Binary {
         op: BinaryOp::Mul,
@@ -167,11 +131,8 @@ fn mul_cofactor<'a>(e: &'a Expr, witness: &str) -> Option<&'a Expr> {
     None
 }
 
-/// A response's nonce: its name and integer coefficient.
 type Nonce = (String, u64);
 
-/// A nonce term of a response: `k`, or `a * k` (either order) with `a` a
-/// nonzero integer literal; the nonce's name and `a`.
 fn nonce_term(e: &Expr) -> Option<Nonce> {
     match &e.kind {
         ExprKind::Ident(n) => Some((n.clone(), 1)),
@@ -191,8 +152,6 @@ fn nonce_term(e: &Expr) -> Option<Nonce> {
     }
 }
 
-/// Split a response expression `a*k + c*x` into its nonce term (name and `a`)
-/// and challenge coefficient.
 fn response_parts<'a>(e: &'a Expr, witness: &str) -> (Option<Nonce>, Option<&'a Expr>) {
     if let Some(c) = mul_cofactor(e, witness) {
         return (None, Some(c));
@@ -213,9 +172,6 @@ fn response_parts<'a>(e: &'a Expr, witness: &str) -> (Option<Nonce>, Option<&'a 
     (None, None)
 }
 
-/// A polynomial normal form with integer coefficients, used only to recognise an
-/// assertion whose two sides are identically equal (`R + s*G == s*G + R`). `None`
-/// means the expression is outside this small normal form, not that it is unequal.
 fn poly_nf(e: &Expr) -> Option<BTreeMap<String, i64>> {
     fn atom_key(e: &Expr) -> String {
         format!("{:?}", e.kind)
@@ -291,8 +247,6 @@ fn poly_nf(e: &Expr) -> Option<BTreeMap<String, i64>> {
     }
 }
 
-/// `assert a == a` in any arrangement: the verifier imposes no constraint, so the
-/// rewind extractor's `HOLDS` would be meaningless.
 fn assert_is_tautology(e: &Expr) -> bool {
     let ExprKind::Binary {
         op: BinaryOp::Eq,
@@ -351,10 +305,6 @@ fn owner_statement_vars(proto: &Protocol, owner: &str, witness: &str) -> Vec<Str
     out
 }
 
-/// True when the (alias-resolved) challenge is a value the owner receives on a
-/// wire, which is what an interactive challenge looks like. Everything else — a
-/// constant, an expression over public points, or a hash wrapped in arithmetic —
-/// is not an interactive challenge and must not reach the extractor unclassified.
 fn owner_receives(proto: &Protocol, owner: &str, expr: &Expr) -> bool {
     let ExprKind::Ident(n) = &expr.kind else {
         return false;
@@ -371,9 +321,6 @@ fn owner_receives(proto: &Protocol, owner: &str, expr: &Expr) -> bool {
     })
 }
 
-/// The one `hash_scalar` call inside an expression, with its tag and payload,
-/// after resolving the owner's bindings. Two different hash calls mean the
-/// challenge mixes hashes, which this check cannot classify.
 fn single_hash_call(
     proto: &Protocol,
     owner: &str,
@@ -409,9 +356,6 @@ fn single_hash_call(
     }
 }
 
-/// Read a challenge as `k * hash_scalar(tag, ...) + n` for constants `k`, `n`.
-/// Anything else — two different hashes, a point, an unbound variable — is not
-/// readable, and the caller declines to `UNKNOWN` rather than assume it sound.
 fn linear_challenge<F: Field>(
     proto: &Protocol,
     owner: &str,
@@ -454,8 +398,6 @@ fn linear_challenge<F: Field>(
             })
         }
         ExprKind::Binary { op, left, right } => {
-            // `e - e` is zero even when `e` is not constant: that is what a
-            // call-by-value macro such as `fn zero(c) { c - c }` leaves behind.
             if *op == BinaryOp::Sub && same_expr(left, right) {
                 return Some(const_form(F::ZERO));
             }
@@ -500,10 +442,6 @@ fn linear_challenge<F: Field>(
     }
 }
 
-/// The names the verifier's `verify` block reads, expanded through the
-/// verifier's own `let` bindings. A tautology such as `assert R + G == R + G`
-/// never mentions the response, so it constrains nothing and must count as
-/// vacuous.
 fn verifier_assert_refs(proto: &Protocol, verifier: &str) -> BTreeSet<String> {
     let mut refs = BTreeSet::new();
     for v in &proto.verifies {
@@ -536,7 +474,6 @@ fn verifier_assert_refs(proto: &Protocol, verifier: &str) -> BTreeSet<String> {
     refs
 }
 
-/// (slot index, wire variable, sender) in delivery order.
 fn owner_wire_slots(proto: &Protocol) -> Vec<(usize, String, String)> {
     let mut v = Vec::new();
     let mut k = 0usize;
@@ -590,10 +527,6 @@ fn find_commitment(proto: &Protocol, owner: &str, nonce: &str) -> Option<String>
     None
 }
 
-/// Map one payload argument of the challenge hash to an atom the forger can
-/// resolve. Only the statement and integer literals are supported; anything
-/// else (wire values, hashes) is outside the forger's fragment and yields
-/// `None`, which degrades the soundness goal to `UNKNOWN`.
 fn hash_arg_atom<F: Field>(
     e: &Arg<F>,
     owner: &str,
@@ -606,10 +539,6 @@ fn hash_arg_atom<F: Field>(
             role: owner.to_string(),
             var: n.clone(),
         })),
-        // A wire value the forger leaves untouched: the payload is then exactly
-        // what the verifier will hash. Anything else (a value the forger also
-        // rewrites) would make the challenge unknown, and the confirmed-transcript
-        // check below rejects the result rather than guessing.
         Arg::Name(n) => {
             slot_index(slots, owner, n).map(|slot| DAtom::Item(ItemPath::Wire { slot }))
         }
@@ -617,11 +546,6 @@ fn hash_arg_atom<F: Field>(
     }
 }
 
-/// Classify a response's challenge: a `hash_scalar` call must bind both the
-/// commitment and (when the verifier does not hold it) the statement, or the
-/// rewind extractor would report a false `HOLDS`. Also returns the challenge's
-/// tag and payload when it is a `hash_scalar` call, so the forger can recompute
-/// it concretely.
 fn classify_challenge<F: Field>(
     proto: &Protocol,
     owner: &str,
@@ -630,9 +554,6 @@ fn classify_challenge<F: Field>(
     trusted: bool,
     commitment: Option<&str>,
 ) -> (SoundnessGate<F>, Option<ChallengeForm<F>>) {
-    // Resolve the challenge through its binding chain first: `let c = c0` must not
-    // hide what `c0` hashes, or a weak challenge reaches the extractor through an
-    // alias.
     let mut resolved: &Expr = challenge;
     for _ in 0..16 {
         let ExprKind::Ident(n) = &resolved.kind else {
@@ -657,8 +578,6 @@ fn classify_challenge<F: Field>(
     )
 }
 
-/// The gate of a challenge read as: one the owner receives (interactive), a linear form over
-/// one hash, or else the one hash call it contains. Shared by both views of the protocol.
 fn challenge_gate<F: Field>(
     receives: bool,
     linear: impl FnOnce() -> Option<ChallengeForm<F>>,
@@ -667,17 +586,10 @@ fn challenge_gate<F: Field>(
     trusted: bool,
     commitment: Option<&str>,
 ) -> (SoundnessGate<F>, Option<ChallengeForm<F>>) {
-    // An interactive challenge is the verifier's own random value, and the rewind
-    // extractor already separates interactive from no-challenge proofs.
     if receives {
         return (SoundnessGate::Pass, None);
     }
     let Some(form) = linear() else {
-        // Not a form this check can read linearly. If it still contains exactly one
-        // hash call, classify that hash by name: a payload that binds the commitment
-        // stays with the rewind extractor (an OR-proof branch simulation, say), and
-        // one that does not is immediately reported as not binding. Guessing `Pass`
-        // for the rest is how a forgeable challenge reaches the extractor.
         let Some((tag, payload)) = single() else {
             return (SoundnessGate::ChallengeUnreadable, None);
         };
@@ -692,8 +604,6 @@ fn challenge_gate<F: Field>(
         return if !binds_commitment {
             (SoundnessGate::ChallengeNotBoundToCommitment, Some(form))
         } else if !binds_statement && !trusted {
-            // The same statement test as the linear branch: a challenge that binds
-            // the commitment but not the statement lets a forger choose both wires.
             (SoundnessGate::StatementNotBound, Some(form))
         } else {
             (SoundnessGate::Pass, Some(form))
@@ -706,9 +616,6 @@ fn challenge_gate<F: Field>(
     if refs.is_empty() {
         return (SoundnessGate::ChallengeNotBoundToCommitment, Some(form));
     }
-    // The challenge must hash the commitment the owner actually built from its
-    // nonce. Any other owner wire (a decoy scalar, say) binds nothing the
-    // verifier's equation depends on, so it cannot discharge this precondition.
     let Some(commitment) = commitment else {
         return (SoundnessGate::CommitmentUnknown, Some(form));
     };
@@ -773,7 +680,7 @@ pub(super) fn analyze_soundness<F: Field>(
     let Some((response_var, nonce, challenge_expr)) = response else {
         return shape;
     };
-    shape.response = Some(response_var.clone());
+    shape.response = Some(response_var);
     shape.nonce = nonce.as_ref().map(|(n, _)| n.clone());
     if let Some((n, a)) = &nonce {
         shape.commitment = find_commitment(proto, owner, n);
@@ -786,9 +693,6 @@ pub(super) fn analyze_soundness<F: Field>(
         shape.challenge = Some(n.clone());
     }
 
-    // A verify block that does not read both the commitment and the response
-    // accepts a transcript the sender's constraint cannot tie together, which is
-    // exactly the vacuity this gate exists to catch.
     if shape.gate != SoundnessGate::VacuousVerify {
         let refs = verifier_assert_refs(proto, verifier);
         let reads_both = shape.response.as_ref().is_some_and(|r| refs.contains(r))
@@ -813,14 +717,8 @@ pub(super) fn analyze_soundness<F: Field>(
     shape
 }
 
-/// A summary node in its entry.
 type At<'s> = (&'s Entry, NodeId);
 
-/// [`analyze_soundness`] over the entry summaries (WS18 M10): the same gate, with the
-/// response, nonce, commitment and challenge read from the owner's entries in execution
-/// order, the statement from the manifest's `public` labels, and the `verify` constraints
-/// and bindings from the verifier's entries. A summary with a gap, or a response or
-/// commitment that one entry writes twice over, is [`SoundnessGate::NoSummary`].
 pub(super) fn summary_analyze_soundness<F: Field>(
     summary: &Summary,
     verifier: &str,
@@ -832,7 +730,6 @@ pub(super) fn summary_analyze_soundness<F: Field>(
         statement: None,
         response: None,
         commitment: None,
-        // The summary names a nonce only when the response adds it bare, so `a` is 1.
         nonce_coef: 1,
         challenge: None,
         nonce: None,
@@ -874,7 +771,6 @@ pub(super) fn summary_analyze_soundness<F: Field>(
         .any(|m| m.known && m.from == owner && m.to == verifier && statement_vars.contains(&m.var));
     let steps =
         || (summary.entries.iter()).filter(|e| e.role == owner && matches!(e.part, Part::Step(_)));
-    // The response: the first write of the owner's steps that reads the witness.
     let Some(entry) = steps().find(|e| e.paths[0].writes.iter().any(|w| reads((e, w.1), witness)))
     else {
         return shape;
@@ -906,7 +802,6 @@ pub(super) fn summary_analyze_soundness<F: Field>(
     };
     shape.nonce = nonce.map(String::from);
     if let Some(k) = nonce {
-        // The first write of the owner's steps that reads the nonce and a generator.
         let commitments = steps().flat_map(|e| e.paths[0].writes.iter().map(move |w| (e, w)));
         let generator = |(e, n): At| {
             let mut nodes = BTreeSet::new();
@@ -923,7 +818,6 @@ pub(super) fn summary_analyze_soundness<F: Field>(
     };
     shape.challenge = var_name(entry, challenge).map(String::from);
     if shape.gate != SoundnessGate::VacuousVerify {
-        // Every name the `verify` constraints read, through the verifier's own bindings.
         let mut refs: BTreeSet<String> = (asserts.iter())
             .flat_map(|&(e, n)| node_refs(e, n))
             .map(String::from)
@@ -970,7 +864,6 @@ pub(super) fn summary_analyze_soundness<F: Field>(
     shape
 }
 
-/// A constraint `l == r` whose sides have the same integer polynomial normal form.
 fn tautology((e, n): At) -> bool {
     let Node::Eq(l, r) = e.paths[0].nodes[n as usize] else {
         return false;
@@ -978,8 +871,6 @@ fn tautology((e, n): At) -> bool {
     l == r || matches!((summary_nf(e, l), summary_nf(e, r)), (Some(a), Some(b)) if a == b)
 }
 
-/// The polynomial normal form of node `n` over its non-arithmetic nodes, with integer
-/// coefficients; `None` outside it.
 fn summary_nf(e: &Entry, n: NodeId) -> Option<BTreeMap<Vec<NodeId>, i128>> {
     fn add(
         mut a: BTreeMap<Vec<NodeId>, i128>,
@@ -1031,7 +922,6 @@ fn summary_nf(e: &Entry, n: NodeId) -> Option<BTreeMap<Vec<NodeId>, i128>> {
     }
 }
 
-/// Follows a field or delivery through the owner's bindings, as `let c = c0` aliases `c0`.
 fn resolve<'s>(facts: &Facts<'s>, owner: &str, mut at: At<'s>) -> At<'s> {
     for _ in 0..16 {
         let (Node::Field(v) | Node::Inbox(v)) = &at.0.paths[0].nodes[at.1 as usize] else {
@@ -1045,10 +935,7 @@ fn resolve<'s>(facts: &Facts<'s>, owner: &str, mut at: At<'s>) -> At<'s> {
     at
 }
 
-/// The payload of a summary hash node's items.
 fn summary_payload<F: Field>(e: &Entry, items: &[(u8, NodeId)]) -> Payload<F> {
-    // The names an item reads, as a protocol expression would name them: a variable for a
-    // node that is one, else the names of its parts.
     fn names(e: &Entry, n: NodeId, out: &mut BTreeSet<String>) {
         if let Some(v) = var_name(e, n) {
             out.insert(v.to_string());
@@ -1105,7 +992,6 @@ fn summary_payload<F: Field>(e: &Entry, items: &[(u8, NodeId)]) -> Payload<F> {
     Payload { args, refs }
 }
 
-/// [`linear_challenge`] over a summary node.
 fn summary_linear<F: Field>(
     facts: &Facts<'_>,
     owner: &str,
@@ -1174,7 +1060,6 @@ fn summary_linear<F: Field>(
     }
 }
 
-/// [`single_hash_call`] over a summary node.
 fn summary_single<F: Field>(
     facts: &Facts<'_>,
     owner: &str,
@@ -1212,10 +1097,6 @@ fn summary_single<F: Field>(
     }
 }
 
-/// The facts the rewind `Attack` summary claims, checked against the run that was
-/// already produced: both sessions accept, the challenge differs, and the nonce the
-/// response uses is the one session 1 replayed. `Err` names the missing fact; the
-/// caller reports `UNKNOWN` rather than claiming an extractor that is not there.
 pub(super) fn two_session_facts<F: Field>(
     shape: &SoundnessShape<F>,
     run: &RunData<'_, impl RngCore + CryptoRng, F>,
@@ -1227,8 +1108,6 @@ pub(super) fn two_session_facts<F: Field>(
             "the attacker-programmed session is not accepted by {verifier}, so there is no second accepting transcript"
         ));
     }
-    // The response names its nonce and its challenge (`analyze_soundness`), and only a
-    // direct `random(...)` binding is replayed by the cache.
     if shape.response.is_none() {
         return Err("the response names no nonce or challenge to compare".into());
     }
@@ -1268,17 +1147,12 @@ pub(super) fn two_session_facts<F: Field>(
                 "{owner}.{name} is missing from one of the two sessions"
             )),
         },
-        // A challenge that is not a binding cannot be shown to differ between the
-        // two runs, so the summary's claim is not established.
         None => {
             Err("the challenge is not bound by a name the two sessions can be compared on".into())
         }
     }
 }
 
-/// Construct and concretely confirm a transcript the verifier accepts without
-/// the witness, for a weak soundness shape. Returns the confirmed `ATTACK`, or
-/// `None` when no forger could be built (the caller then degrades to `UNKNOWN`).
 pub(super) fn forge_soundness<R: RngCore + CryptoRng, F: Field, S: RunSource<F>>(
     proto: &Protocol,
     src: &S,
@@ -1298,8 +1172,6 @@ pub(super) fn forge_soundness<R: RngCore + CryptoRng, F: Field, S: RunSource<F>>
     let summary: String;
     match shape.gate {
         SoundnessGate::VacuousVerify | SoundnessGate::StatementNotBound => {
-            // A vacuous verify block accepts anything, so where the identity
-            // has no encoding the forger sends chosen values instead.
             let opt = if shape.gate == SoundnessGate::VacuousVerify && !identity_encodable::<F>() {
                 Opt::Chosen
             } else {
@@ -1325,8 +1197,6 @@ pub(super) fn forge_soundness<R: RngCore + CryptoRng, F: Field, S: RunSource<F>>
             let commitment = shape.commitment.as_ref()?;
             let response = shape.response.as_ref()?;
             let form = shape.challenge_form.as_ref()?;
-            // `s = a*k + c*x` checks as `s*G == a*R + c*X`, so `R' = -(c/a)*X`
-            // and `s' = 0`; the run below confirms the verifier accepts it.
             let a = shape.nonce_coef;
             let scale = F::from(a).invert();
             let statement_atom = DAtom::Item(ItemPath::Public {
@@ -1365,8 +1235,7 @@ pub(super) fn forge_soundness<R: RngCore + CryptoRng, F: Field, S: RunSource<F>>
             if form.constant != F::ZERO || shown.is_empty() {
                 shown.push(
                     scalar_small_int(&form.constant)
-                        .map(|v| v.to_string())
-                        .unwrap_or_else(|| "<constant>".into()),
+                        .map_or_else(|| "<constant>".into(), |v| v.to_string()),
                 );
             }
             let coefficient = if shown.len() == 1 {

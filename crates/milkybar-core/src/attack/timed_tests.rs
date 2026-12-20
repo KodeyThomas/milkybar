@@ -1,6 +1,3 @@
-//! Timed corruption, `leak .. after step`, and the `forward`/`healing after
-//! step` goals (attack README §5, WS15 M15.7).
-
 use std::collections::BTreeSet;
 
 use curve25519_dalek::scalar::Scalar;
@@ -20,7 +17,6 @@ fn parse(src: &str) -> Protocol {
     parse_str(src).expect("parse")
 }
 
-/// Every value the run holds: wires, long-term and session state.
 fn values<'r, R: RngCore + rand_core::CryptoRng>(
     run: &'r RunData<'_, R, Scalar>,
 ) -> Vec<&'r Sym<Scalar>> {
@@ -39,7 +35,6 @@ fn values<'r, R: RngCore + rand_core::CryptoRng>(
     wires.chain(longterm).chain(sessions).collect()
 }
 
-/// Which of `syms` the attacker derives under `spec`, before `before`.
 fn derived<R: RngCore + rand_core::CryptoRng>(
     run: &RunData<'_, R, Scalar>,
     spec: &KnowledgeSpec<'_>,
@@ -51,8 +46,6 @@ fn derived<R: RngCore + rand_core::CryptoRng>(
     syms.iter().map(|s| know.derivable(s)).collect()
 }
 
-/// Every grant the protocol admits: each role corrupted, and each long-term
-/// value leaked, after each step.
 fn every_grant(proto: &Protocol) -> Vec<Grant> {
     let mut out = Vec::new();
     for step in 0..proto.steps.len() {
@@ -76,9 +69,6 @@ const SOURCES: [&str; 5] = [
     "goals/schnorr",
 ];
 
-/// README §7.1 risk 6: the timed view only grows with time and never exceeds
-/// the untimed one, `knowledge(before = ∞) ⊇ knowledge(before = t)`, with
-/// every timed grant in play, over honest and attacked runs.
 #[test]
 fn knowledge_is_monotone_in_time() {
     let mut rng = OsRng;
@@ -126,17 +116,16 @@ fn knowledge_is_monotone_in_time() {
     }
 }
 
-/// A timed grant reaches the timed view exactly at its slot.
 #[test]
 fn a_timed_leak_arrives_at_its_slot() {
     let proto = parse(
-        r#"protocol L {
+        r"protocol L {
             group G = Ristretto255;
             role A { secret x = random(Scalar); }
             role B {}
             step s0 { A { let m = random(Scalar); } A -> B: m; }
             step s1 { A { let n = random(Scalar); } A -> B: n; }
-        }"#,
+        }",
     );
     let mut rng = OsRng;
     let run = simulate::<_, Scalar>(&proto, &mut rng, 1, &[], None, None).unwrap();
@@ -156,8 +145,6 @@ fn a_timed_leak_arrives_at_its_slot() {
     assert!(at(None));
 }
 
-/// A corruption after the last step of a single session reveals what an
-/// untimed `corrupt` does.
 #[test]
 fn corruption_at_the_end_equals_untimed_corruption() {
     let mut rng = OsRng;
@@ -197,13 +184,13 @@ fn corruption_at_the_end_equals_untimed_corruption() {
 #[test]
 fn held_state_is_what_is_bound_by_the_step() {
     let proto = parse(
-        r#"protocol H {
+        r"protocol H {
             group G = Ristretto255;
             role A { secret s = random(Scalar); }
             role B {}
             step s0 { A { let x = random(Scalar); let r = x; } B { let m = random(Scalar); } B -> A: m; }
             step s1 { A { let y = random(Scalar); let r = y; } }
-        }"#,
+        }",
     );
     let (held, exact) = timed::held_after(&proto, "A", 0);
     assert_eq!(held, BTreeSet::from(["m".into(), "x".into()]));
@@ -223,7 +210,7 @@ fn held_state_is_what_is_bound_by_the_step() {
 #[test]
 fn timed_syntax_parses() {
     let p = parse(
-        r#"protocol P {
+        r"protocol P {
             role A { secret x = random(Scalar); }
             role B {}
             step s { A { let k = random(Scalar); } }
@@ -231,7 +218,7 @@ fn timed_syntax_parses() {
             goal secrecy A.k forward after step s;
             goal secrecy A.k healing after step s;
             goal secrecy A.k forward;
-        }"#,
+        }",
     );
     let t = p.threat.as_ref().unwrap();
     assert_eq!(t.corrupt.len(), 1);
@@ -278,14 +265,14 @@ fn attack_err(src: &str) -> String {
 fn unknown_steps_and_held_healing_targets_are_errors() {
     let base = |extra: &str| {
         format!(
-            r#"protocol P {{
+            r"protocol P {{
                 group G = Ristretto255;
                 role A {{ secret x = random(Scalar); }}
                 role B {{}}
                 step s0 {{ A {{ let k = random(Scalar); }} A -> B: k; }}
                 step s1 {{ A {{ let j = random(Scalar); }} }}
                 {extra}
-            }}"#
+            }}"
         )
     };
     for extra in [
@@ -313,7 +300,6 @@ fn unknown_steps_and_held_healing_targets_are_errors() {
     }
 }
 
-/// The acceptance example: forward secrecy decided both ways.
 #[test]
 fn forward_secrecy_is_decided_both_ways() {
     let r = run_file("timed/forward_secrecy");
@@ -343,13 +329,11 @@ fn timed_corruption_reveals_state_then_and_keeps_later_goals() {
     assert!(matches!(verdict(&r, "agreement"), Verdict::Vacuous(_)));
 }
 
-/// A HOLDS never stands while an attacker-chosen delivery follows the
-/// compromise: the search does not forge with compromised keys.
 #[test]
 fn no_holds_while_a_chosen_delivery_follows_the_compromise() {
     let src = |goal: &str, threat: &str| {
         format!(
-            r#"protocol P {{
+            r"protocol P {{
                 group G = Ristretto255;
                 role A {{ secret x = random(Scalar); }}
                 role B {{}}
@@ -357,7 +341,7 @@ fn no_holds_while_a_chosen_delivery_follows_the_compromise() {
                 step s1 {{ A {{ let n = random(Scalar); }} A -> B: n; }}
                 threat {{ {threat} }}
                 goal secrecy A.t{goal};
-            }}"#
+            }}"
         )
     };
     let only = |goal: &str, threat: &str| run_src(&src(goal, threat)).results[0].verdict.clone();
@@ -385,12 +369,10 @@ fn no_holds_while_a_chosen_delivery_follows_the_compromise() {
     assert!(!is_holds(&interleaved), "{interleaved:?}");
 }
 
-/// A value rebound across the corruption's step is left out of the revealed
-/// state, so no HOLDS is claimed on it.
 #[test]
 fn an_inexact_corruption_never_holds() {
     let r = run_src(
-        r#"protocol P {
+        r"protocol P {
             group G = Ristretto255;
             role A { secret x = random(Scalar); }
             role B {}
@@ -398,7 +380,7 @@ fn an_inexact_corruption_never_holds() {
             step s1 { B { let r = random(Scalar); } }
             threat { network passive; corrupt B after step s0; }
             goal secrecy A.x;
-        }"#,
+        }",
     );
     let v = &r.results[0].verdict;
     assert!(

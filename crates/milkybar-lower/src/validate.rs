@@ -1,18 +1,3 @@
-//! Pre-lowering validation over the reachable function graph.
-//!
-//! The emitter can assume every reachable node is in the supported slice, and
-//! every unsupported construct is reported once, with its source span, even
-//! when the construct sits in statically unreachable statements.
-//!
-//! Types are checked by position. Scalar positions (operands, conditions,
-//! indices, loop bounds, call arguments and array elements) accept only
-//! `u8..u256` and `bool`. Aggregate positions (a local's initializer, a
-//! whole-value assignment, an index or field base, a `len` target and the
-//! operands of `==`/`!=` on aggregates) accept a fixed-size array whose
-//! elements are scalars, or a struct whose fields are scalars or such
-//! aggregates. This keeps aggregate values out of operations that are only
-//! defined on scalars.
-
 use std::collections::{HashMap, HashSet};
 
 use milkybar_lang::TARGET_ISA;
@@ -25,9 +10,6 @@ use crate::contract::Precompiles;
 use crate::error::{LowerError, LowerErrorKind};
 use crate::{aggregate_words, is_scalar};
 
-/// Where an expression sits. A unit-valued call produces no operand word, so
-/// it is only legal as a discarded statement or as the value of a unit
-/// function's `return`; every other position is rejected before emission.
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum ExprPosition {
     Operand,
@@ -35,8 +17,6 @@ enum ExprPosition {
     UnitReturn,
 }
 
-/// The kind of value a position expects: one scalar word, or an array value
-/// with its own layout and copy semantics.
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum ValueMode {
     Scalar,
@@ -44,12 +24,10 @@ enum ValueMode {
     Bytes,
 }
 
-/// The program being validated.
 struct Cx<'a> {
     program: &'a ir::Program,
 }
 
-/// The value mode of `ty`, or `None` for a type no position supports.
 fn mode_of(cx: &Cx, ty: &Type) -> Option<ValueMode> {
     if is_scalar(ty) {
         Some(ValueMode::Scalar)
@@ -65,8 +43,8 @@ struct Scopes {
 }
 
 impl Scopes {
-    fn new() -> Scopes {
-        Scopes { frames: Vec::new() }
+    fn new() -> Self {
+        Self { frames: Vec::new() }
     }
 
     fn push(&mut self) {
@@ -148,7 +126,6 @@ pub(crate) fn reachable_functions(
             &mut calls,
             &mut errors,
         );
-        // `target_isa()` is a constant and a contract prim an `XOP`.
         let inline = |name: &str| name == TARGET_ISA || prims.op(name).is_some();
         for (name, span) in calls.into_iter().filter(|(name, _)| !inline(name)) {
             match by_name.get(name.as_str()) {
@@ -338,7 +315,6 @@ fn check_stmt(
     }
 }
 
-/// Check one assignment target and return the type being assigned into.
 fn check_place(
     cx: &Cx,
     scopes: &mut Scopes,
@@ -348,16 +324,17 @@ fn check_place(
     errors: &mut Vec<LowerError>,
 ) -> Option<Type> {
     match place {
-        Place::Local { name } => match scopes.lookup(name) {
-            Some(ty) => Some(ty.clone()),
-            None => {
+        Place::Local { name } => {
+            if let Some(ty) = scopes.lookup(name) {
+                Some(ty.clone())
+            } else {
                 errors.push(LowerError {
                     span: fallback,
                     kind: LowerErrorKind::Internal("assignment to an undeclared local"),
                 });
                 None
             }
-        },
+        }
         Place::Index { base, index } => {
             let dest = match check_place(cx, scopes, base, fallback, calls, errors) {
                 Some(Type::Array(elem, _)) => Some(*elem),
@@ -400,8 +377,6 @@ fn check_expr(
 ) {
     match expr {
         Expr::Declassify { value, .. } => check_expr(cx, value, mode, position, calls, errors),
-        // A built-in takes and returns scalars, except the byte arrays of the conversions and
-        // the `Checked` structs.
         Expr::Builtin { args, ty, span, .. } => {
             if mode_of(cx, ty).filter(|m| *m != ValueMode::Bytes) != Some(mode) {
                 errors.push(LowerError {
@@ -499,8 +474,6 @@ fn check_expr(
             span,
             ..
         } => {
-            // `==`/`!=` also compare aggregates and `bytes`, and `+` concatenates
-            // `bytes`; every other operator takes scalars.
             let operands = match (op, mode_of(cx, &ir::expr_type(lhs))) {
                 (BinOp::Eq | BinOp::Ne, Some(mode)) => mode,
                 (BinOp::Add, Some(ValueMode::Bytes)) => ValueMode::Bytes,
@@ -759,7 +732,6 @@ fn check_const_value(cx: &Cx, def: &ir::ConstDef, span: Span, errors: &mut Vec<L
     }
 }
 
-/// Whether a folded constant has exactly the shape of its flat-layout type.
 fn const_matches(cx: &Cx, value: &ir::ConstValue, ty: &Type) -> bool {
     use ir::ConstValue as C;
     match (value, ty) {

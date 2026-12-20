@@ -1,10 +1,3 @@
-//! The constant-time `ADDMOD`/`MULMOD` division, comparisons and shifts of `U256` against the
-//! variable-time implementations they replaced (Knuth's algorithm D, a limb-by-limb early-exit
-//! `cmp`, and shifts over `4 - s / 64` limbs), kept here verbatim as the oracle; `DIV`, `SDIV`,
-//! `MOD` and `SMOD` still use that Knuth division (`divrem_public`) and are checked too. Edge
-//! words, every shift amount and seeded random words must give bit-identical results. The masked
-//! `CSELECT` (`U256::cselect`) is checked against a branching select the same way.
-
 use std::cmp::Ordering;
 
 use milkybar_vm::u256::U256;
@@ -31,10 +24,10 @@ mod old {
     pub fn shift_left(a: U256, s: u32) -> U256 {
         let (limb, bit) = ((s / 64) as usize, s % 64);
         let mut r = [0u64; 4];
-        for i in limb..4 {
-            r[i] = a.0[i - limb] << bit;
+        for (i, r) in r.iter_mut().enumerate().skip(limb) {
+            *r = a.0[i - limb] << bit;
             if bit != 0 && i > limb {
-                r[i] |= a.0[i - limb - 1] >> (64 - bit);
+                *r |= a.0[i - limb - 1] >> (64 - bit);
             }
         }
         U256(r)
@@ -43,10 +36,10 @@ mod old {
     pub fn shift_right(a: U256, s: u32) -> U256 {
         let (limb, bit) = ((s / 64) as usize, s % 64);
         let mut r = [0u64; 4];
-        for i in 0..4 - limb {
-            r[i] = a.0[i + limb] >> bit;
+        for (i, r) in r.iter_mut().enumerate().take(4 - limb) {
+            *r = a.0[i + limb] >> bit;
             if bit != 0 && i + limb + 1 < 4 {
-                r[i] |= a.0[i + limb + 1] << (64 - bit);
+                *r |= a.0[i + limb + 1] << (64 - bit);
             }
         }
         U256(r)
@@ -104,10 +97,10 @@ mod old {
         }
         let mut s = [0u64; 8];
         let mut c = 0u64;
-        for i in 0..4 {
-            let (s1, c1) = a.0[i].overflowing_add(o.0[i]);
+        for ((s, a), o) in s.iter_mut().zip(a.0).zip(o.0) {
+            let (s1, c1) = a.overflowing_add(o);
             let (s2, c2) = s1.overflowing_add(c);
-            s[i] = s2;
+            *s = s2;
             c = (c1 | c2) as u64;
         }
         s[4] = c;
@@ -135,7 +128,7 @@ mod old {
         let a = if na { a.wrapping_neg() } else { a };
         let b = if nb { o.wrapping_neg() } else { o };
         let (q, _) = div_rem(a, b);
-        if na != nb { q.wrapping_neg() } else { q }
+        if na == nb { q } else { q.wrapping_neg() }
     }
 
     pub fn smod(a: U256, o: U256) -> U256 {
@@ -149,7 +142,6 @@ mod old {
         if na { r.wrapping_neg() } else { r }
     }
 
-    /// Knuth algorithm D, as it was.
     fn divrem(u: &[u64; 8], v: &[u64; 4]) -> ([u64; 8], [u64; 8]) {
         let mut n = 4;
         while n > 0 && v[n - 1] == 0 {
@@ -252,8 +244,6 @@ impl SplitMix {
         z ^ (z >> 31)
     }
 
-    /// A random word, with a random number of top limbs cleared and the occasional limb set
-    /// to all ones, so short operands and Knuth's `qhat` corrections are both exercised.
     fn word(&mut self) -> U256 {
         let mut w = U256([self.next(), self.next(), self.next(), self.next()]);
         let top = (self.next() % 5) as usize;
@@ -265,7 +255,6 @@ impl SplitMix {
     }
 }
 
-/// 0, 1, 2, all ones, every power of two, its neighbours, single-limb and sign-bit words.
 fn edges() -> Vec<U256> {
     let mut v = vec![U256::ZERO, U256::ONE, U256::from_u64(2), U256::MAX];
     for b in 0..256 {
@@ -313,7 +302,6 @@ fn shifts_match_for_every_amount() {
             assert_eq!(a.shift_right(s), old::shift_right(a, s), "shr {a:?} {s}");
             assert_eq!(a.sar(s), old::sar(a, s), "sar {a:?} {s}");
         }
-        // Rotations take any amount mod 256.
         for s in [0, 1, 63, 64, 65, 128, 255, 256, 257, 511, 512, u32::MAX] {
             assert_eq!(a.rotl(s), old::rotl(a, s), "rotl {a:?} {s}");
             assert_eq!(a.rotr(s), old::rotr(a, s), "rotr {a:?} {s}");
@@ -363,7 +351,7 @@ fn cselect_matches_the_branching_oracle() {
     for c in &w {
         let a = w[(rng.next() % w.len() as u64) as usize];
         let b = w[(rng.next() % w.len() as u64) as usize];
-        let want = if *c != U256::ZERO { a.0 } else { b.0 };
+        let want = if *c == U256::ZERO { b.0 } else { a.0 };
         assert_eq!(U256::cselect(*c, a, b).0, want, "cselect {c:?}");
         assert_eq!(U256::cselect(*c, a, a), a);
     }

@@ -1,17 +1,8 @@
-//! Terminal graphics: verdict badges and gas bars on stdout, a progress line
-//! on stderr (the attack chart is in [`crate::chart`]).
-//!
-//! Both are drawn only when their stream is a terminal; anywhere else (a pipe,
-//! a file, CI) the output is the plain text, byte for byte. Color follows
-//! `--color` and `NO_COLOR` (see [`crate::diag`]); glyphs fall back to ASCII
-//! when the locale is not UTF-8.
-
 use std::io::{IsTerminal, Write};
 use std::sync::mpsc::{self, RecvTimeoutError, Sender};
 use std::thread::{self, JoinHandle};
 use std::time::{Duration, Instant};
 
-/// Test-only hook: when set, stdout and stderr count as terminals.
 const FORCE_TTY: &str = "MILKYBAR_TEST_FORCE_TTY";
 
 fn forced() -> bool {
@@ -26,8 +17,6 @@ pub fn stderr_is_tty() -> bool {
     forced() || std::io::stderr().is_terminal()
 }
 
-/// Whether the terminal takes UTF-8: the first set of `LC_ALL`, `LC_CTYPE`
-/// and `LANG` names it. Unset everywhere means the C locale, so ASCII.
 pub fn unicode() -> bool {
     ["LC_ALL", "LC_CTYPE", "LANG"]
         .iter()
@@ -42,7 +31,6 @@ fn render_badge(label: &str, color: bool) -> String {
     if !color {
         return format!("{:<13}", format!("[{label}]"));
     }
-    // Bold black on a background; the label, not the color, carries the meaning.
     let bg = match label {
         "HOLDS" => "42",
         "ATTACK" => "41",
@@ -52,7 +40,6 @@ fn render_badge(label: &str, color: bool) -> String {
     format!("\x1b[1;30;{bg}m {label:<11} \x1b[0m")
 }
 
-/// The verdict line: `line N: GOAL  LABEL` when piped, the badge first on a terminal.
 pub fn verdict_line(line: usize, goal: &str, label: &str) -> String {
     if stdout_is_tty() {
         let badge = render_badge(label, crate::diag::use_color());
@@ -62,14 +49,12 @@ pub fn verdict_line(line: usize, goal: &str, label: &str) -> String {
     }
 }
 
-/// A live status line on stderr, redrawn at most ten times a second and
-/// cleared when dropped. Inert unless stderr is a terminal (and not `TERM=dumb`).
 pub struct Progress(Option<(Sender<()>, JoinHandle<()>)>);
 
 impl Progress {
-    pub fn start(message: impl Into<String>) -> Progress {
+    pub fn start(message: impl Into<String>) -> Self {
         if !stderr_is_tty() || std::env::var("TERM").is_ok_and(|t| t == "dumb") {
-            return Progress(None);
+            return Self(None);
         }
         let message = message.into();
         let (unicode, color) = (unicode(), crate::diag::use_color());
@@ -89,7 +74,7 @@ impl Progress {
             let _ = write!(stderr, "\r\x1b[2K");
             let _ = stderr.flush();
         });
-        Progress(Some((stop, draw)))
+        Self(Some((stop, draw)))
     }
 }
 
@@ -118,8 +103,6 @@ fn frame(tick: usize, elapsed: Duration, message: &str, unicode: bool, color: bo
     }
 }
 
-/// One gas bar per row, `name  ▕███▍    ▏ gas`, each scaled to the largest
-/// gas, or with `limit` to the limit, followed by the percentage of it.
 pub fn gas_bars(rows: &[(&str, u64)], limit: Option<u64>) -> Vec<String> {
     let (unicode, color) = (unicode(), crate::diag::use_color());
     let scale = limit.unwrap_or_else(|| rows.iter().map(|r| r.1).max().unwrap_or(0));
@@ -144,12 +127,9 @@ pub fn gas_bars(rows: &[(&str, u64)], limit: Option<u64>) -> Vec<String> {
         .collect()
 }
 
-/// A bar 24 cells wide, filled in `gas / scale`: in eighths of a cell between
-/// `▕` and `▏`, or in whole `#` cells between `[` and `]` without UTF-8.
 fn render_bar(gas: u64, scale: u64, unicode: bool, color: bool) -> String {
     const WIDTH: u64 = 24;
     let steps = if unicode { 8 } else { 1 };
-    // Rounded up, so any gas at all shows.
     let filled = match scale {
         0 => 0,
         s => (u128::from(gas.min(s)) * u128::from(WIDTH * steps)).div_ceil(u128::from(s)) as u64,
@@ -215,12 +195,10 @@ mod tests {
             render_bar(0, 0, true, false),
             format!("▕{}▏", " ".repeat(24))
         );
-        // A sliver of gas still shows; ASCII rounds up to a whole cell.
         assert_eq!(
             render_bar(1, 1000, false, false),
             format!("[#{}]", ".".repeat(23))
         );
-        // ASCII fallback, and color.
         assert_eq!(
             render_bar(1, 2, false, false),
             format!("[{}{}]", "#".repeat(12), ".".repeat(12))
@@ -236,7 +214,6 @@ mod tests {
         let t = Duration::from_millis(1300);
         assert_eq!(frame(0, t, "searching", true, false), "⠋ searching  1.3s");
         assert_eq!(frame(11, t, "searching", true, false), "⠙ searching  1.3s");
-        // ASCII fallback.
         assert_eq!(frame(0, t, "searching", false, false), "| searching  1.3s");
         assert_eq!(frame(3, t, "searching", false, false), "\\ searching  1.3s");
         assert_eq!(

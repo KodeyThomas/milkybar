@@ -1,7 +1,3 @@
-//! Several entries lowered into one artifact: each runs exactly as when lowered
-//! alone, they share helpers, rejection tags and the `bytes` capacity, and an
-//! entry called by another entry is rejected.
-
 use milkybar_lang::compile;
 use milkybar_lang::u256::U256;
 use milkybar_lang::value::Value;
@@ -49,7 +45,6 @@ fn entries_share_one_artifact_and_run_as_when_lowered_alone() {
         .map(|f| f.name.as_str())
         .collect();
     assert_eq!(wrappers, ["<entry add>", "<entry tag>"]);
-    // `bump` is lowered once and shared.
     assert_eq!(set.functions.iter().filter(|f| f.name == "bump").count(), 1);
 
     let cases: [(usize, Vec<Value>); 3] = [

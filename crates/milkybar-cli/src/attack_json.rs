@@ -1,6 +1,3 @@
-//! `milkybar attack --json`: one JSON object per goal. Values use the text form
-//! of `Value::display`, as in the human-readable report.
-
 use milkybar_core::attack::{AttackClaim, AttackTrace, GoalResult, Verdict, WireAction};
 use milkybar_core::term::Value;
 
@@ -23,7 +20,6 @@ fn named(values: &[(String, Value)]) -> Json {
         .collect()
 }
 
-/// One goal; an `ATTACK` carries `vm_replay`, its VM replay or `disabled` without one.
 pub(crate) fn goal(line: usize, r: &GoalResult, replay: Option<&(Replay, u16)>) -> Json {
     let mut out = Json::obj([
         ("goal", r.goal.as_str().into()),
@@ -50,9 +46,6 @@ pub(crate) fn goal(line: usize, r: &GoalResult, replay: Option<&(Replay, u16)>) 
     out
 }
 
-/// `engine` on every goal but the default engine's, and under `--engine both` the engines'
-/// own verdicts (`engines`: `ast` and `vm`, each `verdict` and `reason`, and `conflict`)
-/// where they differ.
 pub(crate) fn with_engine(mut goal: Json, engine: Engine, d: Option<&Disagreement>) -> Json {
     let Json::Obj(map) = &mut goal else {
         return goal;
@@ -77,8 +70,6 @@ pub(crate) fn with_engine(mut goal: Json, engine: Engine, d: Option<&Disagreemen
     goal
 }
 
-/// `{"status": "confirmed" | "not_reproduced" | "unknown" | "skipped" | "disabled", ..}`, with the
-/// `isa` the replay lowered for.
 fn vm_replay(replay: Option<&(Replay, u16)>) -> Json {
     let Some((replay, isa)) = replay else {
         return Json::obj([("status", "disabled".into())]);

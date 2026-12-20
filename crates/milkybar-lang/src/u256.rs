@@ -1,31 +1,28 @@
-//! Minimal 256-bit unsigned integer carrying every `u8..u256` value, masked to its width.
-
 use std::cmp::Ordering;
 use std::fmt;
 
-/// Little-endian 4×u64 limbs: `limbs[0]` is the least significant word.
 #[derive(Clone, Copy, PartialEq, Eq, Hash, Default)]
 pub struct U256 {
     pub limbs: [u64; 4],
 }
 
 impl U256 {
-    pub const ZERO: U256 = U256 { limbs: [0; 4] };
-    pub const ONE: U256 = U256 {
+    pub const ZERO: Self = Self { limbs: [0; 4] };
+    pub const ONE: Self = Self {
         limbs: [1, 0, 0, 0],
     };
-    pub const MAX: U256 = U256 {
+    pub const MAX: Self = Self {
         limbs: [u64::MAX; 4],
     };
 
-    pub const fn from_u64(v: u64) -> U256 {
-        U256 {
+    pub const fn from_u64(v: u64) -> Self {
+        Self {
             limbs: [v, 0, 0, 0],
         }
     }
 
-    pub fn from_u128(v: u128) -> U256 {
-        U256 {
+    pub fn from_u128(v: u128) -> Self {
+        Self {
             limbs: [v as u64, (v >> 64) as u64, 0, 0],
         }
     }
@@ -34,12 +31,10 @@ impl U256 {
         self.limbs == [0; 4]
     }
 
-    /// The value is representable in a `u64`.
     pub fn fits_u64(self) -> bool {
         self.limbs[1] == 0 && self.limbs[2] == 0 && self.limbs[3] == 0
     }
 
-    /// Low 64 bits; check [`U256::fits_u64`] first when the full value matters.
     pub fn as_u64(self) -> u64 {
         self.limbs[0]
     }
@@ -48,7 +43,6 @@ impl U256 {
         self.fits_u64().then(|| self.limbs[0])
     }
 
-    /// Bit length: 0 for zero, else the 1-based index of the highest set bit.
     pub fn bit_len(self) -> u32 {
         for i in (0..4).rev() {
             if self.limbs[i] != 0 {
@@ -58,14 +52,13 @@ impl U256 {
         0
     }
 
-    /// A mask with the low `bits` bits set (`bits` in 0..=256).
-    pub fn mask(bits: u32) -> U256 {
+    pub fn mask(bits: u32) -> Self {
         debug_assert!(bits <= 256);
         if bits == 256 {
-            return U256::MAX;
+            return Self::MAX;
         }
         if bits == 0 {
-            return U256::ZERO;
+            return Self::ZERO;
         }
         let limb = (bits / 64) as usize;
         let rem = bits % 64;
@@ -81,10 +74,9 @@ impl U256 {
                 };
             }
         }
-        U256 { limbs }
+        Self { limbs }
     }
 
-    /// Shift amount clamped to the 256-bit domain: a huge amount clears, never truncates.
     pub fn shift_amount(self) -> u32 {
         match self.to_u64() {
             Some(v) if v < 256 => v as u32,
@@ -92,30 +84,27 @@ impl U256 {
         }
     }
 
-    /// Truncate to the low `bits` bits.
-    pub fn truncate(self, bits: u32) -> U256 {
-        self.and_bits(U256::mask(bits))
+    pub fn truncate(self, bits: u32) -> Self {
+        self.and_bits(Self::mask(bits))
     }
 
-    pub fn wrapping_add(self, o: U256) -> U256 {
+    pub fn wrapping_add(self, o: Self) -> Self {
         let mut out = [0u64; 4];
         let mut carry = 0u64;
-        for i in 0..4 {
-            let (s, c1) = self.limbs[i].overflowing_add(o.limbs[i]);
+        for ((out, a), b) in out.iter_mut().zip(self.limbs).zip(o.limbs) {
+            let (s, c1) = a.overflowing_add(b);
             let (s, c2) = s.overflowing_add(carry);
-            out[i] = s;
-            carry = c1 as u64 + c2 as u64;
+            *out = s;
+            carry = u64::from(c1 | c2);
         }
-        U256 { limbs: out }
+        Self { limbs: out }
     }
 
-    /// `self - o` mod 2^256 (two's complement).
-    pub fn wrapping_sub(self, o: U256) -> U256 {
-        self.wrapping_add(o.complement()).wrapping_add(U256::ONE)
+    pub fn wrapping_sub(self, o: Self) -> Self {
+        self.wrapping_add(o.complement()).wrapping_add(Self::ONE)
     }
 
-    /// Low 256 bits of the exact product.
-    pub fn wrapping_mul(self, o: U256) -> U256 {
+    pub fn wrapping_mul(self, o: Self) -> Self {
         let mut result = [0u64; 8];
         for i in 0..4 {
             let mut carry: u128 = 0;
@@ -132,15 +121,14 @@ impl U256 {
                 k += 1;
             }
         }
-        U256 {
+        Self {
             limbs: [result[0], result[1], result[2], result[3]],
         }
     }
 
-    /// Logical shift left by `n` bits; `n >= 256` yields zero.
-    pub fn wrapping_shl(self, n: u32) -> U256 {
+    pub fn wrapping_shl(self, n: u32) -> Self {
         if n >= 256 {
-            return U256::ZERO;
+            return Self::ZERO;
         }
         let limb = (n / 64) as usize;
         let bit = n % 64;
@@ -160,13 +148,12 @@ impl U256 {
                 out[i] = hi | lo;
             }
         }
-        U256 { limbs: out }
+        Self { limbs: out }
     }
 
-    /// Logical shift right by `n` bits; `n >= 256` yields zero.
-    pub fn wrapping_shr(self, n: u32) -> U256 {
+    pub fn wrapping_shr(self, n: u32) -> Self {
         if n >= 256 {
-            return U256::ZERO;
+            return Self::ZERO;
         }
         let limb = (n / 64) as usize;
         let bit = n % 64;
@@ -174,21 +161,21 @@ impl U256 {
         if bit == 0 {
             out[..(4 - limb)].copy_from_slice(&self.limbs[limb..]);
         } else {
-            for i in 0..(4 - limb) {
+            for (i, out) in out.iter_mut().enumerate().take(4 - limb) {
                 let lo = self.limbs[i + limb] >> bit;
                 let hi = if i + limb + 1 < 4 {
                     self.limbs[i + limb + 1] << (64 - bit)
                 } else {
                     0
                 };
-                out[i] = lo | hi;
+                *out = lo | hi;
             }
         }
-        U256 { limbs: out }
+        Self { limbs: out }
     }
 
-    pub fn and_bits(self, o: U256) -> U256 {
-        U256 {
+    pub fn and_bits(self, o: Self) -> Self {
+        Self {
             limbs: [
                 self.limbs[0] & o.limbs[0],
                 self.limbs[1] & o.limbs[1],
@@ -198,8 +185,8 @@ impl U256 {
         }
     }
 
-    pub fn or_bits(self, o: U256) -> U256 {
-        U256 {
+    pub fn or_bits(self, o: Self) -> Self {
+        Self {
             limbs: [
                 self.limbs[0] | o.limbs[0],
                 self.limbs[1] | o.limbs[1],
@@ -209,8 +196,8 @@ impl U256 {
         }
     }
 
-    pub fn xor_bits(self, o: U256) -> U256 {
-        U256 {
+    pub fn xor_bits(self, o: Self) -> Self {
+        Self {
             limbs: [
                 self.limbs[0] ^ o.limbs[0],
                 self.limbs[1] ^ o.limbs[1],
@@ -220,8 +207,8 @@ impl U256 {
         }
     }
 
-    pub fn complement(self) -> U256 {
-        U256 {
+    pub fn complement(self) -> Self {
+        Self {
             limbs: [
                 !self.limbs[0],
                 !self.limbs[1],
@@ -231,52 +218,48 @@ impl U256 {
         }
     }
 
-    /// Truncated division and remainder; division by zero is `(0, 0)`.
-    pub fn div_rem(self, d: U256) -> (U256, U256) {
+    pub fn div_rem(self, d: Self) -> (Self, Self) {
         if d.is_zero() {
-            return (U256::ZERO, U256::ZERO);
+            return (Self::ZERO, Self::ZERO);
         }
-        let mut q = U256::ZERO;
-        let mut r = U256::ZERO;
+        let mut q = Self::ZERO;
+        let mut r = Self::ZERO;
         for i in (0..256).rev() {
             r = r.wrapping_shl(1);
             if (self.wrapping_shr(i).limbs[0] & 1) == 1 {
-                r = r.or_bits(U256::ONE);
+                r = r.or_bits(Self::ONE);
             }
             if r >= d {
                 r = r.wrapping_sub(d);
-                q = q.or_bits(U256::ONE.wrapping_shl(i));
+                q = q.or_bits(Self::ONE.wrapping_shl(i));
             }
         }
         (q, r)
     }
 
-    /// Parse a base-`radix` (2..=16) literal; `None` on a bad digit or overflow.
-    pub fn parse(s: &str, radix: u32) -> Option<U256> {
+    pub fn parse(s: &str, radix: u32) -> Option<Self> {
         if s.is_empty() || !(2..=16).contains(&radix) {
             return None;
         }
-        let mut acc = U256::ZERO;
+        let mut acc = Self::ZERO;
         for ch in s.chars() {
             let d = ch.to_digit(radix)? as u64;
-            // acc = acc * radix + d, rejecting any overflow past U256::MAX.
             if acc
-                > U256::MAX
-                    .wrapping_sub(U256::from_u64(d))
+                > Self::MAX
+                    .wrapping_sub(Self::from_u64(d))
                     .div_small(radix as u64)
             {
                 return None;
             }
-            acc = acc.wrapping_mul(U256::from_u64(radix as u64));
-            acc = acc.wrapping_add(U256::from_u64(d));
+            acc = acc.wrapping_mul(Self::from_u64(radix as u64));
+            acc = acc.wrapping_add(Self::from_u64(d));
         }
         Some(acc)
     }
 
-    /// Exact division by a small `u64` divisor (used only in overflow checks).
-    fn div_small(self, d: u64) -> U256 {
+    fn div_small(self, d: u64) -> Self {
         if d == 0 {
-            return U256::ZERO;
+            return Self::ZERO;
         }
         let mut out = [0u64; 4];
         let mut rem: u128 = 0;
@@ -285,12 +268,11 @@ impl U256 {
             out[i] = (cur / d as u128) as u64;
             rem = cur % d as u128;
         }
-        U256 { limbs: out }
+        Self { limbs: out }
     }
 
-    /// Lowercase `0x`-prefixed hex, e.g. `0x1f2a`.
     pub fn to_hex(self) -> String {
-        let s = format!("{:x}", self);
+        let s = format!("{self:x}");
         format!("0x{s}")
     }
 }
@@ -314,7 +296,6 @@ impl PartialOrd for U256 {
 }
 
 impl fmt::Display for U256 {
-    /// Decimal rendering.
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         if self.is_zero() {
             return write!(f, "0");
@@ -322,7 +303,7 @@ impl fmt::Display for U256 {
         let mut digits: Vec<u8> = Vec::new();
         let mut n = *self;
         while !n.is_zero() {
-            let (q, r) = n.div_rem(U256::from_u64(10));
+            let (q, r) = n.div_rem(Self::from_u64(10));
             digits.push(r.limbs[0] as u8);
             n = q;
         }

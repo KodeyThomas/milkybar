@@ -1,6 +1,3 @@
-//! Field types (WS16 M6): declarations and their primality proofs, the type rules, and the
-//! interpreter's native field arithmetic. One fixture per diagnostic, L0423–L0427.
-
 use milkybar_lang::{InterpOptions, Outcome, TrapKind, compile, run_tests, secrecy};
 
 const FIELDS: &str = "
@@ -11,7 +8,6 @@ field Zq = 3329;
 field K1 = 0xFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFEFFFFFC2Fu256;
 ";
 
-/// Run every test of `FIELDS + src` and return `(name, outcome)`.
 fn run(src: &str) -> Vec<(String, Outcome)> {
     let src = format!("{FIELDS}{src}");
     let program = compile(&src).unwrap_or_else(|d| {
@@ -30,7 +26,6 @@ fn passes(src: &str) {
     }
 }
 
-/// `(code, message)` of every error for `FIELDS + src`.
 fn errors(src: &str) -> Vec<(&'static str, String)> {
     let src = format!("{FIELDS}{src}");
     compile(&src)
@@ -169,27 +164,22 @@ fn moduli_below_2_64_are_proven() {
     }
 }
 
-/// Certificates for primes off the built-in list (generated offline, checked here).
 #[test]
 fn certificates_prove_primes_above_2_64() {
     let ok = [
-        // BLS12-381 scalar order.
         "field R = 0x73eda753299d7d483339d80809a1d80553bda402fffe5bfeffffffff00000001u256 by {
             2^32: 5, 3: 2, 11: 2, 19: 2, 10177: 2, 125527: 2, 859267: 2, 906349^2: 2,
         };",
-        // BN254 scalar order.
         "field R = 0x30644e72e131a029b85045b68181585d2833e84879b9709143e1f593f0000001u256 by {
             2^28: 5, 3^2: 3, 13: 5, 29: 2, 983: 2, 11003: 2, 237073: 2, 405928799: 2,
             1670836401704629: 2,
         };",
-        // BN254 base field: one factor above 2^64, with its own certificate.
         "const Q: u256 = 0x2775dec4d2fd445d02a32aa0f59b66aa11u256;
         field P = 0x30644e72e131a029b85045b68181585d97816a916871ca8d3c208c16d87cfd47u256 by {
             2: 3, 3^2: 3, 13: 2, 29: 2, 67: 2, 229: 2, 311: 2, 983: 2, 11003: 2, 405928799: 2,
             11465965001: 2,
             Q: 2 by { 2^4: 17, 3: 2, 7: 2, 11: 2, 1853641: 2, 4562087: 2, 173171039: 2 },
         };",
-        // P-256's field prime: on the list, and also certified, two levels deep.
         "field P = 0xffffffff00000001000000000000000000000000ffffffffffffffffffffffffu256 by {
             2: 3, 3: 2, 5^2: 2, 17: 2, 257: 2, 641: 2, 1531: 2, 65537: 2, 490463: 2, 6700417: 2,
             0x926d1276e41fae13fdda5f78edb7802a76951509u256: 2 by {
@@ -269,12 +259,10 @@ fn l0426_invalid_declarations() {
         ("field F = 1;", "odd and at least 3"),
         ("field F = 3327;", "not proven prime"),
         ("field F = 3215031751u64;", "not proven prime"),
-        // 2^255 - 19 + 2 is composite (divisible by 3).
         (
             "field F = 0x7FFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFEFu256;",
             "not proven prime",
         ),
-        // The BLS12-381 scalar order is prime, but needs a certificate.
         (
             "field F = 0x73eda753299d7d483339d80809a1d80553bda402fffe5bfeffffffff00000001u256;",
             "not proven prime",
@@ -314,7 +302,6 @@ fn l0427_secret_zero_tests() {
     };
     assert_eq!(warnings("return p / k;"), ["L0427"]);
     assert_eq!(warnings("return inv(k);"), ["L0427"]);
-    // Every other field operation is constant time, and a secret dividend is fine.
     assert_eq!(
         warnings(
             "let t = try_inv(k); let s = sqrt(k); return k / p + k * k - pow(k, 3u256) + select(t.ok, k, s.v) + -k;"

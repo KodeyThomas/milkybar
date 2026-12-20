@@ -1,6 +1,3 @@
-//! Bugs planted in test-only generated source are each found within a fixed budget; the honest
-//! Schnorr and Fiat-Shamir verifiers give no finding; a run is a function of its seed.
-
 use milkybar_fuzz::{Class, Config, Fuzzer, Report};
 use milkybar_proto::{Generated, artifact};
 use milkybar_vm::Profile;
@@ -9,8 +6,6 @@ const SCHNORR: &str = include_str!("../../../examples/schnorr.mb");
 const FIAT_SHAMIR: &str = include_str!("../../../examples/corpus/schnorr_fiat_shamir.mb");
 const BUDGET: usize = 120;
 
-/// Fuzz `role` of `src` for `n` cases after `plant` edits the generated code. A plant must keep
-/// every line where it is: rejections map to protocol asserts by line.
 fn fuzz(src: &str, role: &str, n: usize, plant: impl Fn(&mut Generated)) -> Report {
     let proto = milkybar_core::parser::parse_str(src).unwrap();
     let mut g = milkybar_proto::generate(&proto).unwrap();
@@ -23,8 +18,6 @@ fn fuzz(src: &str, role: &str, n: usize, plant: impl Fn(&mut Generated)) -> Repo
     f.fuzz(n)
 }
 
-/// The little-endian value of `b[0..32]`, for the planted decoders (`ristretto255.mb`'s
-/// `rist_le` is private).
 const LE: &str = "
 fn mbx_le(b: bytes) -> u256 {
     let mut v: u256 = 0u256;
@@ -35,7 +28,6 @@ fn mbx_le(b: bytes) -> u256 {
 }
 ";
 
-/// Route every call of `from(` in the generated entries to `to(`, defined after them.
 fn reroute(g: &mut Generated, from: &str, to: &str, def: &str) {
     assert!(g.source.contains(from));
     g.source = g.source.replace(from, to) + def;
@@ -57,7 +49,7 @@ fn a_decode_without_the_canonical_scalar_check() {
             &format!(
                 "fn mbx_lax_scalar(b: bytes) -> ed::FRes {{\n    return ed::FRes {{ ok: true, v: mbx_le(b) % ed::L }};\n}}\n{LE}"
             ),
-        )
+        );
     });
     let classes = [Class::Malleability, Class::Divergence];
     assert!(found(&r, &classes, "respond.s"), "{r:#?}");
@@ -93,7 +85,7 @@ fn mbx_abs(x: u256) -> u256 {
             "g::mbg_decode(g::mbg_wire_bytes(",
             "mbx_lax_point(g::mbg_wire_bytes(",
             &(def.to_string() + LE),
-        )
+        );
     });
     let classes = [Class::Malleability, Class::Divergence];
     assert!(found(&r, &classes, "commit.R"), "{r:#?}");
@@ -116,7 +108,7 @@ fn mbx_indexed_scalar(b: bytes) -> ed::FRes {
             "g::mb_scalar_decode(wire::mb_bytes32(",
             "mbx_indexed_scalar(wire::mb_bytes32(",
             def,
-        )
+        );
     });
     assert!(found(&r, &[Class::Crash], "respond.s"), "{r:#?}");
 }
@@ -138,7 +130,7 @@ fn mbx_slow_scalar(b: bytes) -> ed::FRes {
             "g::mb_scalar_decode(wire::mb_bytes32(",
             "mbx_slow_scalar(wire::mb_bytes32(",
             def,
-        )
+        );
     });
     assert!(found(&r, &[Class::Exhaustion], "respond.s"), "{r:#?}");
 }

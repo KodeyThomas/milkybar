@@ -1,10 +1,3 @@
-//! Scalars and points of a catalog group, as enums over the `curve25519-dalek`
-//! and `k256` types (plan WS9 design item 5).
-//!
-//! Every operation dispatches on the variant. Both operands of a binary
-//! operation always come from the same group, because a protocol declares
-//! exactly one; mixing them is a bug and panics rather than computing nonsense.
-
 use super::{GroupId, GroupSpec};
 use curve25519_dalek::constants::RISTRETTO_BASEPOINT_POINT;
 use curve25519_dalek::ristretto::CompressedRistretto;
@@ -20,14 +13,12 @@ use std::fmt::Debug;
 use std::iter::Sum;
 use std::ops::{Add, AddAssign, Mul, MulAssign, Neg, Sub, SubAssign};
 
-/// An element of the scalar field Z_q of a catalog group.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Fq {
     Ristretto255(RScalar),
     Secp256k1(KScalar),
 }
 
-/// An element of a catalog group.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Elem {
     Ristretto255(RistrettoPoint),
@@ -59,9 +50,6 @@ impl Fq {
         }
     }
 
-    /// A uniform scalar: [`GroupSpec::wide_len`] bytes from `rng`, reduced as
-    /// [`Fq::from_wide`] does. For Ristretto255 that is exactly dalek's
-    /// `Scalar::random`, so draws stay byte-identical.
     pub fn random<R: RngCore + CryptoRng>(g: GroupId, rng: &mut R) -> Self {
         let mut wide = [0u8; 64];
         let wide = &mut wide[..g.spec().wide_len];
@@ -69,8 +57,6 @@ impl Fq {
         Self::from_wide(g, wide)
     }
 
-    /// Reduces exactly [`GroupSpec::wide_len`] bytes mod q, read in the byte
-    /// order of the group's scalar encoding.
     pub fn from_wide(g: GroupId, bytes: &[u8]) -> Self {
         assert_eq!(bytes.len(), g.spec().wide_len, "wide input length");
         match g {
@@ -85,8 +71,6 @@ impl Fq {
         }
     }
 
-    /// Decodes a canonical scalar: exactly 32 bytes, below q, in the byte order
-    /// of the group's scalar encoding.
     pub fn from_canonical(g: GroupId, bytes: &[u8]) -> Option<Self> {
         let bytes: [u8; 32] = bytes.try_into().ok()?;
         match g {
@@ -99,7 +83,6 @@ impl Fq {
         }
     }
 
-    /// The canonical 32-byte encoding; inverse of [`Fq::from_canonical`].
     pub fn to_bytes(&self) -> [u8; 32] {
         match self {
             Self::Ristretto255(a) => a.to_bytes(),
@@ -127,8 +110,6 @@ impl Fq {
         }
     }
 
-    /// The multiplicative inverse, with `invert(0) == 0` as in dalek, so results
-    /// over Ristretto255 stay identical to the dalek-based engine.
     #[inline]
     pub fn invert(&self) -> Self {
         match self {
@@ -137,7 +118,6 @@ impl Fq {
         }
     }
 
-    /// The multiplicative inverse, or `None` for zero.
     #[inline]
     pub fn checked_invert(&self) -> Option<Self> {
         (!self.is_zero()).then(|| self.invert())
@@ -153,7 +133,6 @@ impl Elem {
         }
     }
 
-    /// The group's standard generator, as pinned in the catalog.
     #[inline]
     pub fn generator(g: GroupId) -> Self {
         match g {
@@ -175,8 +154,6 @@ impl Elem {
         *self == Self::identity(self.group())
     }
 
-    /// The point in the group's canonical wire encoding, or `None` if the
-    /// encoding cannot represent it (the secp256k1 identity, decision D10).
     pub fn encode(&self) -> Option<Vec<u8>> {
         match self {
             Self::Ristretto255(p) => Some(p.compress().as_bytes().to_vec()),
@@ -185,10 +162,6 @@ impl Elem {
         }
     }
 
-    /// Decodes the group's canonical wire encoding strictly; inverse of
-    /// [`Elem::encode`]. Ristretto255: 32 bytes, RFC 9496. `sec1_compressed`:
-    /// exactly 33 bytes, prefix `02` or `03`, then a big-endian x below p with
-    /// x³ + 7 a square; no other prefix, length or reduction is accepted.
     pub fn decode(g: GroupId, bytes: &[u8]) -> Option<Self> {
         match g {
             GroupId::Ristretto255 => CompressedRistretto::from_slice(bytes)
@@ -243,10 +216,10 @@ impl Mul<Elem> for Fq {
 }
 
 impl Neg for Fq {
-    type Output = Fq;
+    type Output = Self;
 
     #[inline]
-    fn neg(self) -> Fq {
+    fn neg(self) -> Self {
         match self {
             Self::Ristretto255(a) => Self::Ristretto255(-a),
             Self::Secp256k1(a) => Self::Secp256k1(-a),
@@ -255,10 +228,10 @@ impl Neg for Fq {
 }
 
 impl Neg for Elem {
-    type Output = Elem;
+    type Output = Self;
 
     #[inline]
-    fn neg(self) -> Elem {
+    fn neg(self) -> Self {
         match self {
             Self::Ristretto255(a) => Self::Ristretto255(-a),
             Self::Secp256k1(a) => Self::Secp256k1(-a),
@@ -266,15 +239,6 @@ impl Neg for Elem {
     }
 }
 
-/// The field arithmetic Gaussian elimination and polynomial algebra need, with
-/// no group attached: every operation of a commutative field, and nothing that
-/// names a curve, a point or [`Fq`].
-///
-/// [`Field`] is the catalog case, one scalar field per group. Splitting the
-/// arithmetic out lets `attack::algebra` and `attack::linalg` be generic over
-/// the coefficients, so a theory whose coefficients are not a group's scalars —
-/// GF(2) for the XOR theory, for example — reuses the same echelon form
-/// (`crates/milkybar-core/src/attack/README.md`, WS15 §2.4).
 pub trait Coeff:
     Copy
     + Eq
@@ -293,15 +257,9 @@ pub trait Coeff:
     const ZERO: Self;
     const ONE: Self;
 
-    /// The multiplicative inverse, with `invert(0) == 0` as [`Fq::invert`].
     fn invert(&self) -> Self;
 }
 
-/// A catalog group's scalar field as its raw library type, for hot loops that
-/// are generic over the group and monomorphised once per group: `Fq` pays its
-/// dispatch on every operation (about +7% on mul and +22% on add, #119).
-/// [`Fq`] and [`Elem`] stay the boundary types; `from_fq`, `from_elem` and
-/// `Into` convert.
 pub trait Field: Coeff + Into<Fq> {
     type Point: Copy + Eq + Debug + Into<Elem> + AddAssign + Mul<Self, Output = Self::Point>;
 
@@ -309,18 +267,13 @@ pub trait Field: Coeff + Into<Fq> {
 
     fn generator() -> Self::Point;
     fn identity() -> Self::Point;
-    /// The raw scalar; panics on a scalar of another group.
     fn from_fq(x: Fq) -> Self;
-    /// The raw point; panics on a point of another group.
     fn from_elem(p: Elem) -> Self::Point;
 
-    /// A uniform scalar, drawn as [`Fq::random`] draws it.
     fn random<R: RngCore + CryptoRng>(rng: &mut R) -> Self {
         Self::from_fq(Fq::random(Self::GROUP, rng))
     }
 
-    /// The canonical residue in `0..q`, little-endian whatever the group's
-    /// scalar encoding.
     fn to_le_bytes(&self) -> [u8; 32] {
         let mut b = Into::<Fq>::into(*self).to_bytes();
         if Self::GROUP == GroupId::Secp256k1 {
@@ -415,7 +368,6 @@ mod tests {
 
     const GROUPS: [GroupId; 2] = [GroupId::Ristretto255, GroupId::Secp256k1];
 
-    /// SplitMix64: a fixed, dependency-free source of test inputs.
     struct Seeded(u64);
 
     impl Seeded {
@@ -430,7 +382,6 @@ mod tests {
             std::array::from_fn(|_| self.next() as u8)
         }
 
-        /// Uniform-ish scalars plus the edge cases 0, 1, -1 and 2 up front.
         fn scalars(&mut self, g: GroupId, n: usize) -> Vec<Fq> {
             let one = Fq::one(g);
             let edges = [Fq::zero(g), one, -one, one + one];
@@ -493,8 +444,6 @@ mod tests {
         }
     }
 
-    /// Both variants against plain modular arithmetic mod the catalog's pinned
-    /// order: ties the arithmetic to the constants and to each other.
     #[test]
     fn field_ops_match_bigint_oracle() {
         for (seed, g) in GROUPS.into_iter().enumerate() {
@@ -521,7 +470,6 @@ mod tests {
                     None => assert!(a.is_zero() && a.invert().is_zero()),
                 }
             }
-            // q - 1 decodes, q does not.
             let q_minus_1 = q.wrapping_sub(&U256::ONE);
             assert_eq!(to_be(-Fq::one(g)), q_minus_1);
             let mut q_bytes = spec.order;
@@ -530,7 +478,6 @@ mod tests {
             }
             assert_eq!(Fq::from_canonical(g, &q_bytes), None);
             assert_eq!(Fq::from_canonical(g, &q_bytes[1..]), None);
-            // from_wide is reduction of the wide integer mod q.
             let wide: [u8; 64] = rng.bytes();
             let wide = &wide[..spec.wide_len];
             let mut be = [0u8; 64];
@@ -591,15 +538,12 @@ mod tests {
         }
     }
 
-    /// `sec1_compressed` decodes only `02`/`03` || a big-endian x below p with
-    /// x³ + 7 a square, and scalars only below n.
     #[test]
     fn sec1_compressed_rejects_malformed_inputs() {
         let g = GroupId::Secp256k1;
         let p = U256::from_be_bytes(g.spec().field);
         let params = DynResidueParams::new(&p);
         let half = p.wrapping_sub(&U256::ONE).shr_vartime(1);
-        // Euler's criterion, computed apart from k256.
         let square = |x: U256| {
             let x = DynResidue::new(&x, params);
             let rhs = x
@@ -664,7 +608,6 @@ mod tests {
         let _ = Fq::one(GroupId::Secp256k1) * Elem::generator(GroupId::Ristretto255);
     }
 
-    /// The raw [`Field`] types compute exactly what `Fq` and `Elem` do.
     #[test]
     fn field_matches_fq() {
         fn check<F: Field>(g: GroupId) {
@@ -694,8 +637,6 @@ mod tests {
         let _ = RScalar::from_fq(Fq::one(GroupId::Secp256k1));
     }
 
-    /// Enum dispatch against raw dalek scalars. Run with
-    /// `cargo test --release -p milkybar-core dispatch_overhead -- --ignored --nocapture`.
     #[test]
     #[ignore = "benchmark; run in release with --nocapture"]
     fn dispatch_overhead() {

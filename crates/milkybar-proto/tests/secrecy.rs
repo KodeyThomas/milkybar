@@ -1,6 +1,3 @@
-//! WS14 M8: the generated program carries the labels as `secret`/`public` qualifiers, and the
-//! secrecy checker accepts it except where a library function is not yet constant-time.
-
 mod common;
 
 use milkybar_lang::codes::{SECRET_BRANCH, SECRET_IN_CALLEE, SECRET_TO_PUBLIC};
@@ -13,9 +10,6 @@ fn compile(name: &str, g: &Generated) -> Program {
         .unwrap_or_else(|d| panic!("{name}: generated source does not type-check: {d:?}"))
 }
 
-/// The state struct's qualifiers are exactly the manifest labels; every role entry takes a
-/// secret state and draws and public messages, and returns its state secret and its outbox
-/// public.
 #[test]
 fn qualifiers_are_the_manifest_labels() {
     let (mut secret, mut outboxes) = (0, 0);
@@ -68,10 +62,6 @@ fn qualifiers_are_the_manifest_labels() {
     );
 }
 
-/// Every runnable protocol's program checks clean but for the known gaps of
-/// [`milkybar_proto::gaps`], of which there are none left. In particular no secret reaches an
-/// outbox (L0409), a protocol check (L0408), a needless `declassify` (L0412), a library sink
-/// (L0402) or a branch (L0401).
 #[test]
 fn generated_programs_check_up_to_library_gaps() {
     let (mut clean, mut gaps, mut bool_stores) = (0, 0, 0);
@@ -94,9 +84,6 @@ fn generated_programs_check_up_to_library_gaps() {
     );
 }
 
-/// A secret sink the gap list does not name is not a known gap, so `milkybar compile` refuses
-/// it: a planted secret branch in generated code, a secret reaching a library branch (the old
-/// `mulmod(.., MBG_Q)` scalar product, L0402), and a secret sent without `reveal` (L0409).
 #[test]
 fn a_new_secret_sink_is_not_a_known_gap() {
     let src = "protocol P {
@@ -146,8 +133,6 @@ fn a_new_secret_sink_is_not_a_known_gap() {
     assert!(refused.iter().any(|d| d.code == SECRET_TO_PUBLIC));
 }
 
-/// A secret sent without `reveal` reaches the public outbox: the analyzer's error is also the
-/// language's (L0409), with nothing generated to hide it.
 #[test]
 fn a_secret_sent_without_reveal_is_l0409() {
     let src = "protocol Leak {

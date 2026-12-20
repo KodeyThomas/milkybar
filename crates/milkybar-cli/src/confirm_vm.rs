@@ -1,7 +1,3 @@
-//! `milkybar attack <file.mb> [--profile P] [--gas N]`: replays each `ATTACK`'s trace
-//! on the protocol's lowered roles through `milkybar-host`, then checks its claim against the
-//! roles' serialised states on the VM. On by default; `--no-confirm-vm` turns it off.
-
 use std::process;
 
 use milkybar_core::ast::Protocol;
@@ -13,58 +9,44 @@ use milkybar_proto::drive::{Abort, Session};
 use milkybar_proto::{Channel, EntryKind, Generated, Ty};
 use milkybar_vm::Profile;
 
-/// The exit code when an `ATTACK` does not reproduce on the VM: the model and the implementation
-/// disagree. Distinct from `milkybar attack`'s 0 (decided, no attack), 1 (error), 2 (attack) and 3
-/// (undecided), and it takes precedence over all of them.
 pub const NOT_REPRODUCED: i32 = 4;
 
-/// The VM replay of one `ATTACK`.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Replay {
-    /// The claim holds on the VM: the claim role's artifact, the run's total gas and each
-    /// VM call's symbol (with its session when there are several) and gas, in order.
     Confirmed {
         sha256: String,
         gas: u64,
         steps: Vec<(String, u64)>,
     },
-    /// The first point where the VM run departs from the trace or its claim.
     NotReproduced(String),
-    /// A trap, exhaustion or a claim the VM cannot run: no evidence either way.
     Unknown(String),
-    /// The protocol does not compile, so nothing ran: the AST verdict stands unconfirmed.
     Skipped(String),
 }
 
 impl Replay {
-    /// The replay's report, naming the ISA it ran on (`vm-isa-{isa}`).
     pub fn line(&self, isa: u16) -> String {
         match self {
-            Replay::Confirmed { sha256, gas, .. } => {
+            Self::Confirmed { sha256, gas, .. } => {
                 format!("confirmed on vm-isa-{isa} (artifact sha256={sha256}, gas={gas})")
             }
-            Replay::NotReproduced(why) => format!("NOT reproduced on vm-isa-{isa}: {why}"),
-            Replay::Unknown(why) => format!("replay UNKNOWN: {why}"),
-            Replay::Skipped(why) => format!(
+            Self::NotReproduced(why) => format!("NOT reproduced on vm-isa-{isa}: {why}"),
+            Self::Unknown(why) => format!("replay UNKNOWN: {why}"),
+            Self::Skipped(why) => format!(
                 "replay skipped, the protocol does not compile ({why}); the AST verdict stands unconfirmed"
             ),
         }
     }
 
-    /// The stable `status` of `milkybar attack --json`'s `vm_replay` field.
     pub fn status(&self) -> &'static str {
         match self {
-            Replay::Confirmed { .. } => "confirmed",
-            Replay::NotReproduced(_) => "not_reproduced",
-            Replay::Unknown(_) => "unknown",
-            Replay::Skipped(_) => "skipped",
+            Self::Confirmed { .. } => "confirmed",
+            Self::NotReproduced(_) => "not_reproduced",
+            Self::Unknown(_) => "unknown",
+            Self::Skipped(_) => "skipped",
         }
     }
 }
 
-/// Keep an ATTACK only if its replay confirmed it; otherwise it becomes UNKNOWN, naming why. For
-/// an attack through a WS20 primitive, whose concrete values only the VM's run of the real
-/// scheme demonstrates (part a decision 6).
 pub fn require_replay(verdict: &mut Verdict, replay: Option<&(Replay, u16)>) {
     let Verdict::Attack { summary, .. } = &*verdict else {
         return;
@@ -81,8 +63,6 @@ pub fn require_replay(verdict: &mut Verdict, replay: Option<&(Replay, u16)>) {
     ));
 }
 
-/// The VM replay of one `milkybar attack` run: the profile, the protocol lowered on first use,
-/// and how many attacks failed to reproduce.
 pub struct ConfirmVm {
     profile: Profile,
     lowered: Option<Result<Lowered, String>>,
@@ -90,10 +70,7 @@ pub struct ConfirmVm {
 }
 
 impl ConfirmVm {
-    /// Reads `--no-confirm-vm`, `--confirm-vm` (the default, kept as a no-op), `--profile P`,
-    /// and `--gas N` from the `attack` flags; `None` with `--no-confirm-vm`. Exits 1 on a usage
-    /// error, as `milkybar attack` does.
-    pub fn from_flags(args: &crate::flags::Args) -> Option<ConfirmVm> {
+    pub fn from_flags(args: &crate::flags::Args) -> Option<Self> {
         let name = args.value("--profile");
         let gas = args.value("--gas");
         if args.has("--no-confirm-vm") {
@@ -106,24 +83,21 @@ impl ConfirmVm {
             return None;
         }
         let profile = crate::vm_run::named_profile("attack", name, gas, None);
-        Some(ConfirmVm {
+        Some(Self {
             profile,
             lowered: None,
             not_reproduced: 0,
         })
     }
 
-    /// The profile replays lower for.
     pub fn profile(&self) -> &Profile {
         &self.profile
     }
 
-    /// The ISA version the profile lowers for.
     pub fn isa(&self) -> u16 {
         milkybar_vm::verifier::ISA_VERSION
     }
 
-    /// Skip every replay: an ill-formed protocol is never compiled (symvm README §3, C3).
     pub fn ill_formed(&mut self, errors: &[milkybar_core::span::Diagnostic]) {
         if let Some(first) = errors.first() {
             let why = format!(
@@ -135,7 +109,6 @@ impl ConfirmVm {
         }
     }
 
-    /// Replay one attack of `proto` (whose text is `source`) on the VM.
     pub fn confirm(&mut self, proto: &Protocol, source: &str, trace: &AttackTrace) -> Replay {
         let _progress = crate::tty::Progress::start("replaying the attack on the VM");
         let profile = &self.profile;
@@ -146,7 +119,6 @@ impl ConfirmVm {
             Ok(lowered) => lowered.replay(profile, trace),
             Err(e) => Replay::Skipped(e.clone()),
         };
-        // Test-only hook: a replay that disagrees with the engine, to check it is never silent.
         let replay = match std::env::var_os("MILKYBAR_TEST_FORCE_VM_MISMATCH") {
             Some(_) => Replay::NotReproduced("forced by MILKYBAR_TEST_FORCE_VM_MISMATCH".into()),
             None => replay,
@@ -155,7 +127,6 @@ impl ConfirmVm {
         replay
     }
 
-    /// Exit with [`NOT_REPRODUCED`] if any attack failed to reproduce.
     pub fn exit_if_not_reproduced(&self) {
         if self.not_reproduced > 0 {
             eprintln!(
@@ -168,7 +139,6 @@ impl ConfirmVm {
     }
 }
 
-/// A protocol's text, generated program and lowered roles.
 pub struct Lowered {
     source: String,
     g: Generated,
@@ -186,28 +156,22 @@ fn show(ty: Ty, bytes: Option<&[u8]>) -> String {
 }
 
 impl Lowered {
-    pub fn new(proto: &Protocol, source: &str, profile: &Profile) -> Result<Lowered, String> {
+    pub fn new(proto: &Protocol, source: &str, profile: &Profile) -> Result<Self, String> {
         milkybar_proto::generate(proto)
             .map_err(|d| format!("generation: {}", d.message))
-            .and_then(|g| Lowered::from_generated(source, g, profile))
+            .and_then(|g| Self::from_generated(source, g, profile))
     }
 
-    /// Lower an already generated program (a test may alter it first).
-    pub fn from_generated(
-        source: &str,
-        g: Generated,
-        profile: &Profile,
-    ) -> Result<Lowered, String> {
+    pub fn from_generated(source: &str, g: Generated, profile: &Profile) -> Result<Self, String> {
         let artifacts = milkybar_proto::artifact::lower(&g, profile)
             .map_err(|e| format!("lowering failed: {e}"))?;
-        Ok(Lowered {
+        Ok(Self {
             source: source.to_string(),
             g,
             artifacts,
         })
     }
 
-    /// Replay `trace` through a [`ScriptedNetwork`] and [`TraceDraws`], then check its claim.
     pub fn replay(&self, profile: &Profile, trace: &AttackTrace) -> Replay {
         let run = || {
             let mut host = Host::new(&self.g, &self.artifacts, profile.clone());
@@ -239,7 +203,6 @@ impl Lowered {
         run().unwrap_or_else(|r| r)
     }
 
-    /// The first divergence, as role, step, variable, expected and got.
     fn divergence(&self, host: &Host, run: &Run, d: &Divergence) -> String {
         let m = &self.g.messages[d.message];
         let Channel::Wire { step, .. } = &m.channel else {
@@ -263,7 +226,6 @@ impl Lowered {
         s
     }
 
-    /// Why a role stopped, naming the step and protocol line of a rejection.
     fn abort(&self, host: &Host, abort: &Abort) -> String {
         match abort {
             Abort::Rejected(site) => {
@@ -300,8 +262,6 @@ impl Lowered {
             .ok_or_else(|| Replay::Unknown(format!("the run has no session {s}")))
     }
 
-    /// `role.var`'s wire encoding in a session's final state: `None` if the role never ran or has
-    /// no such variable.
     fn value(&self, s: &Session, role: usize, var: &str) -> Result<Option<Vec<u8>>, Replay> {
         let r = &self.g.roles[role];
         let (Some(v), Some(state)) = (r.state.iter().find(|v| v.name == var), &s.states[role])
@@ -319,7 +279,6 @@ impl Lowered {
         }
     }
 
-    /// The first of `values` that `role` does not hold in `s`, as `variable X: expected .., got ..`.
     fn mismatch(
         &self,
         s: &Session,
@@ -340,7 +299,6 @@ impl Lowered {
         Ok(None)
     }
 
-    /// `role` accepted in `s`, or why not.
     fn accepts(&self, host: &Host, run: &Run, role: usize, s: usize) -> Result<(), Replay> {
         let session = self.session(run, s)?;
         if session.accepted[role] {
@@ -357,7 +315,6 @@ impl Lowered {
         )))
     }
 
-    /// Check the claim on the VM run; the role whose artifact it rests on.
     fn check(&self, host: &Host, run: &Run, claim: &AttackClaim) -> Result<usize, Replay> {
         match claim {
             AttackClaim::SecrecyDerived {
@@ -392,8 +349,6 @@ impl Lowered {
                         "role {verifier}, session {session} state, {m}"
                     )));
                 }
-                // As the engine counts: sessions where the role holds the values (and, for the
-                // verifier, accepted).
                 let matching = |r: usize| -> Result<Vec<usize>, Replay> {
                     let mut out = Vec::new();
                     for (i, s) in run.sessions.iter().enumerate() {

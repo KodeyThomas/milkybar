@@ -1,12 +1,3 @@
-//! `milkybar lower exec <artifact>`: run a compiled `MBVM` artifact without its source.
-//!
-//! `lower compile` writes `<artifact>.manifest.json` beside the artifact: the entry signature
-//! and shape (from which `milkybar_lower::entry_manifest` rebuilds the argument and result
-//! layout), the `assert` tags with their lines, and a pc-to-line map. `exec` re-verifies the
-//! artifact under the given profile and refuses a sidecar whose hash or arity disagrees. An
-//! artifact with several entries has one sidecar per entry, `<artifact>.<entry>.manifest.json`,
-//! selected with `--entry NAME`.
-
 use std::fs;
 use std::process;
 
@@ -19,11 +10,8 @@ use milkybar_vm::{Profile, VerifiedArtifact};
 use crate::json::Json;
 use crate::lower::{Parsed, ReportSites, encode_cli_args, hex_of, report_outcome};
 
-/// Version 2 adds each tag's scope (tags are per-function ordinals), so a version 1 sidecar,
-/// whose tags carry none, is refused, and so is a tag without one.
 const FORMAT: &str = "milkybar-lower-manifest-2";
 
-/// The sidecar of `artifact`, or of its entry `entry` when it holds several.
 pub(crate) fn sidecar_path(artifact: &str, entry: Option<&str>) -> String {
     match entry {
         Some(entry) => format!("{artifact}.{entry}.manifest.json"),
@@ -31,9 +19,6 @@ pub(crate) fn sidecar_path(artifact: &str, entry: Option<&str>) -> String {
     }
 }
 
-/// Render the sidecar manifest for entry `m` of a lowered artifact. Its lines are lines of the
-/// root, `source_path`; a span in an imported module has line 0, unknown, since the format
-/// names one file.
 pub(crate) fn sidecar_json(
     artifact: &VerifiedArtifact,
     functions: &[LoweredFunction],
@@ -78,7 +63,6 @@ pub(crate) fn sidecar_json(
             u64::from(end).into(),
         ])
     });
-    // Sorted as `Lowered::span_at` breaks ties, so the last entry at or before a pc wins.
     let mut lines: Vec<_> = source_map
         .iter()
         .map(|p| (p.pc, p.span.start, line(p.span)))
@@ -110,12 +94,10 @@ pub(crate) fn sidecar_json(
     format!("{json}\n")
 }
 
-/// A sidecar manifest read back from disk.
 pub(crate) struct Sidecar {
     manifest: Manifest,
     artifact_sha256: String,
     source_path: String,
-    /// Each tag's word and scope, and its line.
     tag_lines: Vec<((u64, usize), usize)>,
     functions: Vec<(String, u64, u64)>,
     lines: Vec<(u64, usize)>,
@@ -165,7 +147,6 @@ fn line(json: &Json) -> Result<usize, String> {
     usize::try_from(json.num()?).map_err(|_| "line out of range".to_string())
 }
 
-/// Each element of the array field `key`, which must be a fixed-length tuple.
 fn tuples<'a, const N: usize>(json: &'a Json, key: &str) -> Result<Vec<&'a [Json; N]>, String> {
     json.get(key)?
         .arr()?

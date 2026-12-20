@@ -1,41 +1,3 @@
-//! Knowledge soundness by special soundness, for Schnorr-style proofs
-//! (Schnorr, Chaum-Pedersen, Okamoto; interactive or Fiat-Shamir).
-//!
-//! The rule applies when every assert in the verifier's `verify` block reads
-//! `s1*B1 + .. + sn*Bn == R + c*Y` in some arrangement (or `a*R` for a nonzero
-//! integer literal `a`, as from a response `s = a*k + c*x`), where
-//! - the `Bj` are distinct group generators, hashed to the curve, so no party
-//!   knows a discrete-log relation between them;
-//! - `R` and the `sj` reach the verifier only on wires from the prover;
-//! - `Y` is the prover's long-term `public Y = a1*B1 + .. + an*Bn` over its
-//!   secrets, imported by the verifier with `knows` and never overwritten;
-//! - every assert multiplies its statement by the same challenge `c`.
-//!
-//! Two accepting transcripts with the same commitments and challenges `c != c'`
-//! (the scale `a` cancels with the shared `R`) give `wj = (sj - sj') / (c - c')` with `w1*B1 + .. + wn*Bn = Y` for every
-//! assert. With one generator `w1` is `a1`; with several, `(wj) != (aj)` would
-//! be a discrete-log relation between the generators. So `wj = aj`, and the
-//! witness is one of the `aj`.
-//!
-//! The pair is obtained by rewinding the attacker (with every honest role it
-//! drives) to just after the commitments are fixed and answering with a fresh
-//! challenge. That needs a challenge the attacker cannot predict once the
-//! commitments are fixed and cannot choose:
-//! - interactive: the verifier's own per-session `random(Scalar)`, drawn after
-//!   every commitment was delivered to it (reset lemma);
-//! - Fiat-Shamir: a `hash_scalar` the verifier computes over every commitment,
-//!   in the random-oracle model (forking lemma). The statement is fixed by
-//!   `knows`, so it need not be hashed; the responses must not be.
-//!
-//! Replaying an honest prover's transcript to another session is extracted the
-//! same way, by rewinding that prover, so the rule does not depend on the
-//! session count. Corrupt roles and leaks are outside it. Every condition is
-//! syntactic; nothing here depends on a search budget.
-//!
-//! [`special_soundness`] reads the conditions from the protocol's syntax (the AST engine);
-//! [`summary_special_soundness`] reads them from the entry summaries' dataflow and the
-//! manifest's messages (the symbolic VM, WS18 M10; its README, sections 2 and 6.10).
-
 use std::collections::BTreeSet;
 
 use rand_core::{CryptoRng, RngCore};
@@ -52,14 +14,12 @@ use crate::ast::{
 use crate::group::Field;
 use crate::term::Value;
 
-/// One signed term `factor * point` (or a bare `point`) of a point equation.
 struct Term<'e> {
     neg: bool,
     factor: Option<&'e Expr>,
     point: &'e str,
 }
 
-/// Flatten a sum of point terms; `None` outside that shape.
 fn terms<'e>(
     e: &'e Expr,
     neg: bool,
@@ -109,15 +69,11 @@ fn terms<'e>(
     Some(())
 }
 
-/// `s1*B1 + .. + sn*Bn == R + c*Y` (or `a*R` for a nonzero integer literal
-/// `a`), read from one assert.
 struct Sigma<'e> {
     commitment: &'e str,
-    /// The literal `a` scaling the commitment, when there is one.
     scale: Option<u64>,
     challenge: &'e Expr,
     statement: &'e str,
-    /// (response, generator) pairs.
     responses: Vec<(&'e str, &'e str)>,
 }
 
@@ -137,10 +93,6 @@ fn sigma<'e>(
     let mut all = Vec::new();
     terms(left, false, is_point, &mut all)?;
     terms(right, true, is_point, &mut all)?;
-    // `R` and `c*Y` share a sign, opposite to every response term. The
-    // commitment may carry a nonzero integer literal `a`: two transcripts with
-    // the same `R` still subtract to `(c - c')*Y`. With two scaled terms, the
-    // commitment is the one scaled by a literal; both or neither is no shape.
     let literal = |t: &Term| match t.factor.map(|f| &f.kind) {
         Some(ExprKind::Int(a)) if *a != 0 => Some(*a),
         _ => None,
@@ -180,13 +132,11 @@ fn sigma<'e>(
     })
 }
 
-/// The names as a set, when none repeats.
 fn distinct<'a>(mut names: impl Iterator<Item = &'a str>) -> Option<BTreeSet<&'a str>> {
     let mut set = BTreeSet::new();
     names.all(|n| set.insert(n)).then_some(set)
 }
 
-/// Global positions of the step items matching `f`, in execution order.
 fn positions(proto: &Protocol, f: impl Fn(&StepItem) -> bool) -> Vec<usize> {
     let items = proto.steps.iter().flat_map(|st| &st.items);
     items
@@ -196,7 +146,6 @@ fn positions(proto: &Protocol, f: impl Fn(&StepItem) -> bool) -> Vec<usize> {
         .collect()
 }
 
-/// The single step-level binding of `name` by `role`, with its position.
 fn step_binding<'p>(proto: &'p Protocol, role: &str, name: &str) -> Option<(usize, &'p Expr)> {
     let mut items = proto.steps.iter().flat_map(|st| &st.items).enumerate();
     items.find_map(|(i, it)| match it {
@@ -208,7 +157,6 @@ fn step_binding<'p>(proto: &'p Protocol, role: &str, name: &str) -> Option<(usiz
     })
 }
 
-/// The owner's long-term binding of `name`, when it has kind `kind`.
 fn long_term<'p>(
     proto: &'p Protocol,
     owner: &str,
@@ -231,10 +179,6 @@ fn is_random_scalar(e: &Expr) -> bool {
         && matches!(&args[..], [a] if matches!(&a.kind, ExprKind::Ident(t) if t == "Scalar")))
 }
 
-/// Why the verifier's acceptance implies knowledge of `owner.witness`, or
-/// `None` when any condition of the module's rule fails. `run` is an honest
-/// run; every one of its sessions must accept, as a check that the shape read
-/// here is the one that runs.
 pub(super) fn special_soundness<F: Field>(
     proto: &Protocol,
     run: &RunData<'_, impl RngCore + CryptoRng, F>,
@@ -258,7 +202,6 @@ pub(super) fn special_soundness<F: Field>(
     let is_point =
         |n: &str| is_gen(n) || env.get(n).is_some_and(|d| matches!(d.val, Value::Point(_)));
     let once = |role: &str, n: &str| definitions(proto, role, n) == 1;
-    // Delivered to the verifier exactly once, and only by the owner.
     let from_owner = |n: &str| {
         let into = positions(
             proto,
@@ -290,7 +233,6 @@ pub(super) fn special_soundness<F: Field>(
         for (r, _) in &s.responses {
             from_owner(r)?;
         }
-        // `Y = a1*B1 + .. + an*Bn` over the owner's secrets, on the same generators.
         let y = s.statement;
         if !same_expr(s.challenge, challenge)
             || !verifier_trusts(proto, verifier, owner, y)
@@ -326,7 +268,6 @@ pub(super) fn special_soundness<F: Field>(
     if !bound {
         return None;
     }
-    // The challenge: the verifier's own, fixed only after every commitment.
     let hashed = |e: &Expr| {
         let (_, args) = hash_call_parts(e).filter(
             |_| matches!(&e.kind, ExprKind::Call { callee, .. } if callee.name == "hash_scalar"),
@@ -334,8 +275,6 @@ pub(super) fn special_soundness<F: Field>(
         let names: BTreeSet<&str> = args
             .iter()
             .map(|a| match &a.kind {
-                // Delivered, imported or freshly drawn by the verifier: any
-                // other verifier binding could alias a response.
                 ExprKind::Ident(n)
                     if once(verifier, n)
                         && step_binding(proto, verifier, n)
@@ -399,7 +338,6 @@ pub(super) fn special_soundness<F: Field>(
     ))
 }
 
-/// A point of a summary's point equation: a declared generator or a role's point variable.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
 enum Pt<'e> {
     Gen(&'e str),
@@ -414,14 +352,12 @@ impl<'e> Pt<'e> {
     }
 }
 
-/// One signed term `factor * point` (or a bare `point`) of a summary point equation.
 struct PointTerm<'e> {
     neg: bool,
     factor: Option<NodeId>,
     point: Pt<'e>,
 }
 
-/// A bare point: a generator, or a field the entry does not rebind.
 fn pt(e: &Entry, n: NodeId) -> Option<Pt<'_>> {
     let l = e.single()?;
     match &l.nodes[n as usize] {
@@ -431,7 +367,6 @@ fn pt(e: &Entry, n: NodeId) -> Option<Pt<'_>> {
     }
 }
 
-/// Flatten a sum of point terms of `e`; `None` outside that shape.
 fn point_terms<'e>(e: &'e Entry, n: NodeId, neg: bool, out: &mut Vec<PointTerm<'e>>) -> Option<()> {
     match &e.single()?.nodes[n as usize] {
         Node::PointAdd(a, b) => {
@@ -458,12 +393,10 @@ fn point_terms<'e>(e: &'e Entry, n: NodeId, neg: bool, out: &mut Vec<PointTerm<'
     Some(())
 }
 
-/// `s1*B1 + .. + sn*Bn == R + c*Y`, read from one constraint of a `verify` entry.
 struct SummarySigma<'e> {
     commitment: &'e str,
     challenge: NodeId,
     statement: &'e str,
-    /// (response, generator) pairs.
     responses: Vec<(&'e str, &'e str)>,
 }
 
@@ -512,10 +445,6 @@ fn summary_sigma(e: &Entry, n: NodeId) -> Option<SummarySigma<'_>> {
     })
 }
 
-/// [`special_soundness`] over the entry summaries: the verifier's `verify` constraints are
-/// the point equations, the owner's setup writes give the statement and its secrets, the
-/// messages give who delivers what, and the verifier's entry order gives when the challenge
-/// is fixed. The threat block is still read from `proto`.
 pub(super) fn summary_special_soundness<F: Field>(
     proto: &Protocol,
     summary: &Summary,
@@ -538,7 +467,6 @@ pub(super) fn summary_special_soundness<F: Field>(
     }
     let facts = Facts(summary);
     let once = |role: &str, n: &str| facts.definitions(role, n) == 1;
-    // Delivered to the verifier exactly once, and only by the owner: the entry that receives it.
     let from_owner = |n: &str| {
         let into: Vec<_> = (summary.messages.iter())
             .filter(|m| !m.known && m.to == verifier && m.var == n)
@@ -571,7 +499,6 @@ pub(super) fn summary_special_soundness<F: Field>(
         for (r, _) in &s.responses {
             from_owner(r)?;
         }
-        // `Y = a1*B1 + .. + an*Bn` over the owner's secrets, on the same generators.
         let y = s.statement;
         let imported = (summary.messages.iter())
             .any(|m| m.known && m.from == owner && m.to == verifier && m.var == y);
@@ -610,7 +537,6 @@ pub(super) fn summary_special_soundness<F: Field>(
     if !bound {
         return None;
     }
-    // The challenge: the verifier's own, fixed only after every commitment.
     let hashed = |e: &Entry, n: NodeId| {
         let Node::Hash {
             scalar: true,
@@ -625,8 +551,6 @@ pub(super) fn summary_special_soundness<F: Field>(
             if matches!(e.single()?.nodes[m as usize], Node::Const(_)) {
                 continue;
             }
-            // Delivered, imported or freshly drawn by the verifier: any other verifier
-            // binding could alias a response.
             let v = var_name(e, m)?;
             let fresh = facts.writers(verifier, v).iter().all(|(w, k)| {
                 w.part == Part::Setup

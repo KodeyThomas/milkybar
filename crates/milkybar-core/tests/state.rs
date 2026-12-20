@@ -1,6 +1,3 @@
-//! Persistent state (WS20 part b, M3): `state`, `set`, `Counter`, the orderings and `be_bytes`
-//! in the lexer, parser, analyzer and runtime; the engine leaves them UNKNOWN until M4.
-
 use milkybar_core::analyzer::analyze;
 use milkybar_core::attack::{AttackOptions, Verdict, attack};
 use milkybar_core::lexer::lex;
@@ -10,7 +7,6 @@ use milkybar_core::span::Severity;
 use milkybar_core::term::Value;
 use milkybar_core::token::TokenKind;
 
-/// Role `A` with the role-level items `items` and the step block `body`; role `B` imports `A.p`.
 fn proto(items: &str, body: &str) -> String {
     format!(
         "protocol P {{ group G = Ristretto255; \
@@ -65,7 +61,6 @@ fn accepts_state_set_and_counters() {
 
 #[test]
 fn rejects_bad_state() {
-    // Only a role-level `secret` or `public` binding is `state`, and none is imported.
     assert_eq!(codes(&proto("state let q = p;", "")), ["M0225"]);
     let src = "protocol P { group G = Ristretto255; role A { state public p = 0 * G; } \
                role B { knows A.p; } step go { A { let q = p; } } }";
@@ -75,15 +70,14 @@ fn rejects_bad_state() {
 #[test]
 fn rejects_bad_set() {
     for (items, body) in [
-        ("", "set p = p;"),                                          // not a state binding
-        (COUNTER, "let c2 = c; set c2 = c;"),                        // a step binding
-        (COUNTER, "set c = c + 1; set c = c + 1;"),                  // twice in one block
-        (COUNTER, "set c = k;"),                                     // another type
-        ("secret t = k * G; state public q = 0 * G;", "set q = t;"), // a secret into `state public`
+        ("", "set p = p;"),
+        (COUNTER, "let c2 = c; set c2 = c;"),
+        (COUNTER, "set c = c + 1; set c = c + 1;"),
+        (COUNTER, "set c = k;"),
+        ("secret t = k * G; state public q = 0 * G;", "set q = t;"),
     ] {
         assert_eq!(codes(&proto(items, body)), ["M0226"], "{items} {body}");
     }
-    // Another role's state.
     let src = proto(COUNTER, "").replace(
         "role B { knows A.p; }",
         "role B { knows A.p; } step b { B { set c = 1; } }",
@@ -137,7 +131,6 @@ fn state_persists_and_a_failed_block_stores_nothing() {
         (0..3).map(|s| last(&r, s)).collect::<Vec<_>>(),
         [1, 2, 3].map(Value::Counter)
     );
-    // Session 1's counter replayed in session 2 is rejected, and `last` stays 2.
     let r = replay(&proto, &plan([(2, Some(Value::Counter(1)))].into())).unwrap();
     assert!(r.accepted[1].contains("Server") && !r.accepted[2].contains("Server"));
     let r2 = replay(&proto, &plan([(1, Some(Value::Counter(1)))].into())).unwrap();

@@ -1,12 +1,7 @@
-//! The hash compression ops against the FIPS 180-4 / FIPS 202 known answers
-//! (hashed through the ops with the standard padding and sponge) and, on
-//! random states and blocks, against the `sha2` and `keccak` crates.
-
 use milkybar_vm::U256;
 use milkybar_vm::precompile::{KECCAK_F1600, SHA256_BLOCK, SHA512_BLOCK, run_hash};
 use sha2::Digest;
 
-/// SplitMix64.
 struct Rng(u64);
 
 impl Rng {
@@ -29,7 +24,6 @@ fn words(v: impl IntoIterator<Item = u64>) -> Vec<U256> {
     v.into_iter().map(U256::from_u64).collect()
 }
 
-/// Merkle-Damgard padding to `block` bytes with a `len_bytes` big-endian bit length.
 fn md_pad(msg: &[u8], block: usize, len_bytes: usize) -> Vec<u8> {
     let mut m = msg.to_vec();
     m.push(0x80);
@@ -79,7 +73,6 @@ fn sha512_op(msg: &[u8]) -> Vec<u8> {
     h.iter().flat_map(|w| w.0[0].to_be_bytes()).collect()
 }
 
-/// The rate-136 sponge with domain byte `suffix` (0x06 SHA3-256, 0x01 Keccak-256).
 fn keccak_op(msg: &[u8], suffix: u8) -> Vec<u8> {
     let mut m = msg.to_vec();
     m.push(suffix);
@@ -168,7 +161,6 @@ fn the_ops_hash_the_fips_known_answers() {
         "c5d2460186f7233c927e7db2dcc703c0e500b653ca82273b7bfad8045d85a470",
         "Keccak-256 of the empty string"
     );
-    // Keccak-f[1600] of the zero state (the Keccak team's KAT): first and last lanes.
     let z = run_hash(KECCAK_F1600, &[U256::ZERO; 25]);
     assert_eq!(
         (z[0].0[0], z[24].0[0]),
@@ -176,8 +168,6 @@ fn the_ops_hash_the_fips_known_answers() {
     );
 }
 
-/// NIST-style short and long messages (every length to 300 bytes, then
-/// multi-block lengths) against the `sha2` and `sha3` crates.
 #[test]
 fn every_message_length_agrees_with_the_sha2_and_sha3_crates() {
     let mut rng = Rng(1);
@@ -207,8 +197,6 @@ fn every_message_length_agrees_with_the_sha2_and_sha3_crates() {
     }
 }
 
-/// Random states and blocks against the crates' raw compression functions,
-/// with random high bits in every slot, which the ops ignore.
 #[test]
 fn random_states_and_blocks_agree_with_the_raw_compressions() {
     let mut rng = Rng(2);

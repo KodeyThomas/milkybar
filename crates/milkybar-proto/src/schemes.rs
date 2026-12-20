@@ -1,8 +1,3 @@
-//! The concrete schemes for the attack engine ([`milkybar_core::attack::Schemes`]):
-//! the `lib/lang` modules generated code imports, executed on `vm-isa-2`. WS20 part a
-//! decision 5 keeps the schemes in `lib/lang` only, so the engine's concrete values and the VM's
-//! come from the same code and bytecode; the VM replay of each attack checks the two agree.
-
 use std::collections::{HashMap, VecDeque};
 use std::sync::{Arc, Mutex, OnceLock};
 
@@ -22,13 +17,11 @@ fn s_seal(key: [u8; 32], nonce: [u8; 12], ad: bytes, m: bytes) -> bytes { return
 fn s_open(key: [u8; 32], nonce: [u8; 12], ad: bytes, c: bytes) -> bytes { return aead::dec(key, nonce, ad, c); }
 "#;
 
-/// Calls kept by [`LangSchemes`] before evicting the oldest entry (FIFO).
 const CACHE: usize = 1 << 14;
 
 type CacheKey = (&'static str, Vec<Vec<u8>>);
 type ShapeKey = (&'static str, Vec<u64>);
 
-/// Bounded FIFO cache of scheme call results by function and inputs.
 #[derive(Default)]
 struct Cache {
     map: HashMap<CacheKey, Option<Vec<u8>>>,
@@ -57,9 +50,6 @@ impl Cache {
     }
 }
 
-/// `hmac_sha256`, `hkdf_sha256` and `chacha20_poly1305` from `lib/lang`, lowered on demand onto
-/// `vm-isa-2` per `(entry, shape)`. The engine computes the same operation many times (both roles
-/// of a run, and the runs that probe it again), so both lowered sets and results are cached.
 pub struct LangSchemes {
     program: &'static ir::Program,
     profile: Profile,
@@ -74,14 +64,13 @@ impl std::fmt::Debug for LangSchemes {
 }
 
 impl LangSchemes {
-    /// The modules, compiled once per process.
-    pub fn new() -> Result<LangSchemes, String> {
+    pub fn new() -> Result<Self, String> {
         static PROGRAM: OnceLock<Result<ir::Program, String>> = OnceLock::new();
         let program = PROGRAM
             .get_or_init(|| milkybar_lang::compile(SOURCE).map_err(|d| d[0].message.clone()))
             .as_ref()
             .map_err(Clone::clone)?;
-        Ok(LangSchemes {
+        Ok(Self {
             program,
             profile: Profile {
                 gas_schedule_id: 2,
@@ -92,7 +81,6 @@ impl LangSchemes {
         })
     }
 
-    /// Lowered artifact holding `name` with `shape`, cached per `(name, shape_key)`.
     fn sym_set(
         &self,
         name: &'static str,
@@ -110,7 +98,6 @@ impl LangSchemes {
         Some(set)
     }
 
-    /// `name` on `inputs`, executed on `vm-isa-2` through the cache.
     fn cached(
         &self,
         name: &'static str,
@@ -135,10 +122,6 @@ impl LangSchemes {
     }
 }
 
-/// A signature scheme's adapter (`std/mbs_<scheme>.mb`) on `vm-isa-2`. The engine's signatures
-/// come from the VM: the interpreter takes about a second for each, and the replay runs the
-/// same bytecode. An entry's `bytes` argument has a fixed word count, so the entries are lowered
-/// once for each message length in words, as the engine first needs it.
 struct SigVm {
     scheme: &'static str,
     program: ir::Program,
@@ -147,7 +130,7 @@ struct SigVm {
 }
 
 impl SigVm {
-    fn of(scheme: &str) -> Option<&'static SigVm> {
+    fn of(scheme: &str) -> Option<&'static Self> {
         static ED25519: OnceLock<Option<SigVm>> = OnceLock::new();
         static BIP340: OnceLock<Option<SigVm>> = OnceLock::new();
         let (slot, scheme) = match scheme {
@@ -162,7 +145,7 @@ impl SigVm {
                  fn mbs_{scheme}_sign(sk: secret [u8; 32], msg: bytes) -> [u8; 64] {{ return s::mbs_{scheme}_sign(sk, msg); }}\n\
                  fn mbs_{scheme}_verify(pk: [u8; 32], msg: bytes, sig: [u8; 64]) -> bool {{ return s::mbs_{scheme}_verify(pk, msg, sig); }}\n"
             );
-            Some(SigVm {
+            Some(Self {
                 scheme,
                 program: milkybar_lang::compile(&src).ok()?,
                 profile: Profile {
@@ -175,7 +158,6 @@ impl SigVm {
         .as_ref()
     }
 
-    /// The entries `pk`, `sign` and `verify` for a message of `words` words.
     fn set(&self, words: u64) -> Option<Arc<LoweredSet>> {
         if let Some(set) = self.sets.lock().ok()?.get(&words) {
             return Some(set.clone());
@@ -193,16 +175,12 @@ impl SigVm {
         Some(set)
     }
 
-    /// Entry `name` on `args`, with a message of `words` words: its byte-array result, or a
-    /// `bool` as one byte.
     fn call(&self, name: &str, args: Vec<Value>, words: u64) -> Option<Vec<u8>> {
         let set = self.set(words)?;
         execute_bytes(&set, name, &args, &self.profile)
     }
 }
 
-/// Execute entry `name` of `set` on `args` and return its byte string, byte array, or `bool`
-/// (as one byte).
 fn execute_bytes(
     set: &LoweredSet,
     name: &str,
@@ -220,7 +198,6 @@ fn execute_bytes(
     bytes_of(manifest.decode_result(&output).ok()?)
 }
 
-/// A result's bytes: a byte string, a byte array, or a `bool` as one byte.
 fn bytes_of(v: Value) -> Option<Vec<u8>> {
     match v {
         Value::Bytes(b) => Some(b),
@@ -251,8 +228,6 @@ fn bytes(b: &[u8]) -> Value {
 }
 
 impl LangSchemes {
-    /// DHKEM's `op` on the VM, through the cache: `key` and `decaps` answer empty when the
-    /// scheme refuses (an all-zero Diffie-Hellman output).
     fn kem(&self, op: &str, args: &[&[u8]]) -> Option<Vec<u8>> {
         let name = match op {
             "pk" => "k_pk",
@@ -279,9 +254,6 @@ impl LangSchemes {
     }
 }
 
-/// `std/dhkem_x25519_hkdf_sha256.mb` behind entries of byte arrays, lowered once on `vm-isa-2`
-/// (an X25519 ladder is about 5 * 10^5 gas there, and 1.3 * 10^8 bytes of interpreter memory at
-/// isa 1). `key` and `decaps` put the module's `ok` in byte 0.
 struct KemVm {
     set: LoweredSet,
     profile: Profile,
@@ -302,7 +274,7 @@ fn k_decaps(sk: [u8; 32], c: [u8; 32]) -> [u8; 33] { return k_out(q::decaps(sk, 
 "#;
 
 impl KemVm {
-    fn get() -> Option<&'static KemVm> {
+    fn get() -> Option<&'static Self> {
         static KEM: OnceLock<Option<KemVm>> = OnceLock::new();
         KEM.get_or_init(|| {
             let program = milkybar_lang::compile(KEM_SOURCE).ok()?;
@@ -312,7 +284,7 @@ impl KemVm {
             };
             let entries = ["k_pk", "k_encaps", "k_key", "k_decaps"].map(|n| (n, EntryShape::new()));
             let set = milkybar_lower::lower_entries(&program, &entries, &profile).ok()?;
-            Some(KemVm { set, profile })
+            Some(Self { set, profile })
         })
         .as_ref()
     }

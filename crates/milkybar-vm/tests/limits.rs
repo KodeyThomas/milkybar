@@ -1,6 +1,3 @@
-//! Every resource-limit exhaustion is a sticky failure mapping to `UNKNOWN`,
-//! never a normal rejection or an accept.
-
 mod support;
 
 use milkybar_vm::asm::Program;
@@ -10,7 +7,6 @@ use milkybar_vm::u256::U256;
 use milkybar_vm::{Outcome, OutcomeClass, RejectReason, TrapKind};
 use support::single;
 
-/// Researcher profile with `(memory, call depth, gas)` overrides.
 fn profile(memory: u64, depth: u64, gas: u64) -> Profile {
     let mut p = Profile::researcher(gas);
     p.memory_bytes = memory;
@@ -27,7 +23,6 @@ fn execute(p: &Program, entry: usize, prof: &Profile) -> Outcome {
     support::execute(&art, entry, &[], prof).expect("executes")
 }
 
-/// Function 0 calls itself forever.
 fn recursive() -> Program {
     single(0, |f| {
         f.call(0).op(STOP);
@@ -69,7 +64,6 @@ fn stack_limit_is_static() {
 
 #[test]
 fn recursion_exhausts_memory_depth_or_gas() {
-    // Each frame costs 64 bytes of overhead, so 200 bytes cannot hold a fourth.
     let cases = [
         (
             profile(200, 1_000, 1_000_000_000),
@@ -90,7 +84,6 @@ fn recursion_exhausts_memory_depth_or_gas() {
         };
         assert_eq!(got_kind, kind, "{got}");
     }
-    // Depth 1 forbids any call; CALL's base gas is charged first.
     let got = execute(&recursive(), 0, &profile(1 << 20, 1, 1_000_000_000));
     assert!(
         matches!(
@@ -108,7 +101,6 @@ fn recursion_exhausts_memory_depth_or_gas() {
 #[test]
 fn memory_limit_traps() {
     let cases: [(u64, Program, usize); 4] = [
-        // Linear memory growth.
         (
             256,
             single(0, |f| {
@@ -116,7 +108,6 @@ fn memory_limit_traps() {
             }),
             0,
         ),
-        // A RETURN larger than the cap.
         (
             128,
             single(0, |f| {
@@ -124,7 +115,6 @@ fn memory_limit_traps() {
             }),
             0,
         ),
-        // MCOPY destination beyond the cap with the source inside it.
         (
             256,
             single(0, |f| {
@@ -136,8 +126,6 @@ fn memory_limit_traps() {
             }),
             0,
         ),
-        // A callee's REVERT whose bytes exceed the memory budget traps
-        // instead of rejecting.
         (
             128,
             {

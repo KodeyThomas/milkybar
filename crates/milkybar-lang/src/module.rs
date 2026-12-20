@@ -1,21 +1,11 @@
-//! The module loader and resolver (README, "Modules (WS17 design)", §3 and §4). [`compile_root`]
-//! loads a root file and its imports, resolves every name and path, and flattens the modules into
-//! one AST for the checker. Root items keep their names; an imported item is named
-//! `<canonical path>::<item>`. Modules are flattened in depth-first post-order over their imports,
-//! the root last, so a library that imports its dependencies in bundle order keeps its IR order.
-//! Flattening also reports dead code (§5): an unused import (L0450) and a private item that nothing
-//! reaches (L0451).
-
 use std::collections::{HashMap, HashSet};
 
 use crate::ast::{Block, Expr, Place, Program, Stmt, Type};
 use crate::span::{Diagnostic, SourceMap, Span};
 use crate::{codes, ir, lexer, parser, stdlib};
 
-/// The root path [`crate::compile`] gives its source.
 pub const SOURCE: &str = "<source>";
 
-/// A program checked from a root file, with the files it was loaded from.
 #[derive(Debug)]
 pub struct Loaded {
     pub sources: SourceMap,
@@ -23,18 +13,10 @@ pub struct Loaded {
     pub warnings: Vec<Diagnostic>,
 }
 
-/// Load `root` and every module it imports, resolve them, and check the result as one program.
-/// `resolve` maps a canonical path to its text: a `std/` path names a `lib/lang` file, and any
-/// other path is relative to the root's directory.
 pub fn compile_root(root: &str, resolve: impl FnMut(&str) -> Option<String>) -> Loaded {
     compile_bundle(&[], root, resolve)
 }
 
-/// [`compile_root`] for a transitional bundle (§6): `root` comes after the files of `line`,
-/// canonical paths loaded in order, each its own module. A file of the line or the root that has
-/// no `import` (a *legacy* file) sees every item of the line's other files unqualified, as their
-/// concatenation does; a name two of them define is L0448 where it is used. The root starts at
-/// offset 0 and keeps its tests; the line's files are flattened before it, in order.
 pub fn compile_bundle(
     line: &[&str],
     root: &str,
@@ -88,14 +70,12 @@ pub fn compile_bundle(
     }
 }
 
-/// The embedded text of a `std/` path.
 pub fn std_file(path: &str) -> Option<String> {
     path.strip_prefix("std/")
         .and_then(stdlib::file)
         .map(String::from)
 }
 
-/// An error unless `entry` names a root function: an imported function cannot be an entry (§3).
 pub fn check_entry(entry: &str) -> Result<(), Diagnostic> {
     match entry.rsplit_once("::") {
         None => Ok(()),
@@ -110,7 +90,6 @@ pub fn check_entry(entry: &str) -> Result<(), Diagnostic> {
     }
 }
 
-/// The canonical path of `path` imported from `importer` (§3).
 pub fn canonical(importer: &str, path: &str) -> Result<String, &'static str> {
     if path.is_empty() {
         return Err("the path is empty");
@@ -143,7 +122,6 @@ pub fn canonical(importer: &str, path: &str) -> Result<String, &'static str> {
     })
 }
 
-/// `path` without `.` and empty segments, each `a/..` removed; `None` if nothing is left.
 fn normalise(path: &str) -> Option<String> {
     let mut out: Vec<&str> = Vec::new();
     for seg in path.split('/') {
@@ -169,30 +147,23 @@ enum Kind {
 struct Module {
     path: String,
     ast: Program,
-    /// Each item's kind and whether it is `pub`.
     items: HashMap<String, (Kind, bool)>,
     aliases: HashMap<String, usize>,
-    /// For a legacy file of a transitional bundle, the line's other modules, whose items it sees
-    /// unqualified (§6).
     legacy: Vec<usize>,
 }
 
 struct Loader<R> {
     resolve: R,
     sources: SourceMap,
-    /// Loaded modules in post-order.
     modules: Vec<Module>,
     done: HashMap<String, usize>,
-    /// The paths being loaded, outermost first.
     stack: Vec<String>,
-    /// Each loaded text, and the first path it was loaded from.
     texts: HashMap<String, String>,
     errors: Vec<Diagnostic>,
     warnings: Vec<Diagnostic>,
 }
 
 impl<R: FnMut(&str) -> Option<String>> Loader<R> {
-    /// Load `path`, imported at `at`, and its imports; its module index, unless it failed.
     fn load(&mut self, path: String, at: Span) -> Option<usize> {
         if let Some(&i) = self.done.get(&path) {
             return Some(i);
@@ -211,8 +182,6 @@ impl<R: FnMut(&str) -> Option<String>> Loader<R> {
         self.module(path, &text, base)
     }
 
-    /// The text of `path`, imported at `at`; L0440 if it does not resolve, L0452 if another path
-    /// loaded the same text.
     fn fetch(&mut self, path: &str, at: Span) -> Option<String> {
         let Some(text) = (self.resolve)(path) else {
             self.errors.push(
@@ -242,7 +211,6 @@ impl<R: FnMut(&str) -> Option<String>> Loader<R> {
         Some(text)
     }
 
-    /// Parse `text`, the file `path` at offset `base`, load its imports, and add it as a module.
     fn module(&mut self, path: String, text: &str, base: usize) -> Option<usize> {
         let ast = match parse(text, base) {
             Ok(ast) => ast,
@@ -320,8 +288,6 @@ impl<R: FnMut(&str) -> Option<String>> Loader<R> {
         Some(i)
     }
 
-    /// `ds` with each IR name `PATH::item` written as the module its span falls in names it:
-    /// `item` for its own items and a legacy file's line, `alias::item` for an import's.
     fn unmangle(&self, mut ds: Vec<Diagnostic>) -> Vec<Diagnostic> {
         for d in &mut ds {
             let Some(&m) = self.done.get(self.sources.file(d.span.start).1) else {
@@ -332,7 +298,6 @@ impl<R: FnMut(&str) -> Option<String>> Loader<R> {
             for (alias, &t) in &module.aliases {
                 let prefix = format!("{alias}::");
                 let path = self.modules[t].path.as_str();
-                // One alias per path, the same on every run.
                 if shown.get(path).is_none_or(|p| prefix < *p) {
                     shown.insert(path, prefix);
                 }
@@ -349,7 +314,6 @@ impl<R: FnMut(&str) -> Option<String>> Loader<R> {
     }
 }
 
-/// `text` with each `PATH::` that `shown` lists replaced by its entry.
 fn unmangle(text: &str, shown: &HashMap<&str, String>) -> String {
     let path_char = |c: char| c.is_ascii_alphanumeric() || "_-./".contains(c);
     let mut out = String::new();
@@ -372,7 +336,6 @@ fn unmangle(text: &str, shown: &HashMap<&str, String>) -> String {
     out
 }
 
-/// Lex and parse `text`, which starts at offset `base`.
 fn parse(text: &str, base: usize) -> Result<Program, Vec<Diagnostic>> {
     let shift = |s: Span| Span::new(s.start + base, s.end + base);
     let mut tokens = lexer::lex(text).map_err(|mut ds| {
@@ -386,13 +349,8 @@ fn parse(text: &str, base: usize) -> Result<Program, Vec<Diagnostic>> {
     parser::parse(&tokens)
 }
 
-/// An item: its module and name.
 type Item = (usize, String);
 
-/// One program from `modules`, in post-order, every name resolved to its IR name; only the
-/// root's tests are kept. With it, for each field, the number of constants checked before it
-/// (its module's earlier constants, and those of every module before it), and the dead-code
-/// warnings: L0450 and L0451.
 #[allow(clippy::type_complexity)]
 fn flatten(modules: &[Module]) -> Result<(Program, Vec<usize>, Vec<Diagnostic>), Vec<Diagnostic>> {
     let mut out = Program {
@@ -406,7 +364,6 @@ fn flatten(modules: &[Module]) -> Result<(Program, Vec<usize>, Vec<Diagnostic>),
     let mut slots = Vec::new();
     let mut errors = Vec::new();
     let mut warnings = Vec::new();
-    // What each item names, and the items every test block names.
     let mut uses: HashMap<Item, Vec<Item>> = HashMap::new();
     let mut seeds: Vec<Item> = Vec::new();
     let root = modules.len() - 1;
@@ -465,7 +422,6 @@ fn flatten(modules: &[Module]) -> Result<(Program, Vec<usize>, Vec<Diagnostic>),
             uses.insert((m, name), r.take_uses());
         }
         for t in &ast.tests {
-            // An imported module's tests are not kept or checked, but what they use is used.
             let mut t = t.clone();
             let mark = r.errors.len();
             r.locals.clear();
@@ -498,9 +454,6 @@ fn flatten(modules: &[Module]) -> Result<(Program, Vec<usize>, Vec<Diagnostic>),
     Ok((out, slots, warnings))
 }
 
-/// L0451 for each private item of an imported module that no `pub` item, `test` block or root
-/// item reaches through `uses`. A file of a transitional bundle never warns: its private items
-/// are its line's, as in their concatenation (§6).
 fn unused_items(
     modules: &[Module],
     uses: HashMap<Item, Vec<Item>>,
@@ -563,15 +516,11 @@ fn unused_items(
 
 struct Resolver<'a> {
     modules: &'a [Module],
-    /// The module being resolved.
     m: usize,
     root: usize,
-    /// The locals in scope, innermost last.
     locals: Vec<String>,
     errors: Vec<Diagnostic>,
-    /// The items named since the last [`Resolver::take_uses`].
     uses: Vec<Item>,
-    /// The import aliases of this module that a path names.
     aliases: HashSet<String>,
 }
 
@@ -580,22 +529,18 @@ impl Resolver<'_> {
         std::mem::take(&mut self.uses)
     }
 
-    /// The IR name of item `name` of module `m`.
     fn ir_name(&self, m: usize, name: &str) -> String {
-        // Built-ins keep their name in every module: `check` resolves them before any item.
         match m == self.root || ir::Builtin::reserved(name) {
             true => name.to_string(),
             false => format!("{}::{name}", self.modules[m].path),
         }
     }
 
-    /// The IR name of `name`, an item or a path `alias::item`, used at `span`.
     fn resolve(&mut self, name: &str, span: Span) -> String {
         let module = &self.modules[self.m];
         let Some((alias, item)) = name.split_once("::") else {
             return self.unqualified(name, span);
         };
-        // `F::member` calls a built-in of this module's field type `F`.
         if let Some((Kind::Field, _)) = module.items.get(alias) {
             return format!("{}::{item}", self.ir_name(self.m, alias));
         }
@@ -609,7 +554,6 @@ impl Resolver<'_> {
         };
         self.aliases.insert(alias.to_string());
         let target = &self.modules[t];
-        // `alias::F::member` calls a built-in of the field type `F` of `alias`.
         let (item, member) = match item.split_once("::") {
             Some((item, member)) => (item, Some(member)),
             None => (item, None),
@@ -617,10 +561,10 @@ impl Resolver<'_> {
         let kind = target.items.get(item);
         match kind {
             Some((k, _)) if member.is_some_and(|m| *k != Kind::Field || m.contains("::")) => {
-                self.errors.push(
-                    error(format!("unresolved path `{name}`"))
-                        .with_help("a path is `ALIAS::ITEM` or `ALIAS::FIELD::MEMBER`".to_string()),
-                )
+                self.errors
+                    .push(error(format!("unresolved path `{name}`")).with_help(
+                        "a path is `ALIAS::ITEM` or `ALIAS::FIELD::MEMBER`".to_string(),
+                    ));
             }
             None => {
                 let mut d = error(format!("no item `{item}` in `{}`", target.path));
@@ -643,9 +587,6 @@ impl Resolver<'_> {
         name.to_string()
     }
 
-    /// The IR name of the unqualified `name`: an item of this module or, in a legacy file, of
-    /// exactly one other file of its line (L0448 if two define it). Anything else is left to the
-    /// checker, as an item of this module.
     fn unqualified(&mut self, name: &str, span: Span) -> String {
         let module = &self.modules[self.m];
         if module.items.contains_key(name) {
@@ -680,7 +621,6 @@ impl Resolver<'_> {
         }
     }
 
-    /// L0446 for each `pub` item of this module whose signature names one of its private structs.
     fn private_in_public(&mut self) {
         let module = &self.modules[self.m];
         let ast = &module.ast;
@@ -839,7 +779,6 @@ impl Resolver<'_> {
     }
 }
 
-/// The unqualified struct or field type name `ty` mentions, if any.
 fn named(mut ty: &Type) -> Option<&str> {
     while let Type::Array(t, _) | Type::Checked(t) | Type::Qualified(_, t) = ty {
         ty = t;
@@ -850,7 +789,6 @@ fn named(mut ty: &Type) -> Option<&str> {
     }
 }
 
-/// The name in `names` nearest `name`, within an edit distance of 2.
 fn nearest<'a>(name: &str, names: impl Iterator<Item = &'a String>) -> Option<&'a str> {
     let distance = |a: &str, b: &str| {
         let b: Vec<char> = b.chars().collect();

@@ -1,7 +1,3 @@
-//! The protocols under `examples/` (outside `examples/lang/`) that `milkybar run` accepts: no
-//! static error, and every check passes on an honest run. The legacy group profile
-//! (Ristretto255), and the secp256k1 twins of those examples with the ones in `examples/groups/`.
-//! Each test binary uses a part of this module.
 #![allow(dead_code)]
 
 use std::path::{Path, PathBuf};
@@ -23,7 +19,6 @@ fn walk(dir: &Path, out: &mut Vec<PathBuf>) {
     }
 }
 
-/// `(path relative to the repository, source)` of every example, sorted.
 pub fn sources() -> Vec<(String, String)> {
     let root = root();
     let mut files = Vec::new();
@@ -39,7 +34,6 @@ pub fn sources() -> Vec<(String, String)> {
         .collect()
 }
 
-/// The protocol, if it has `profile`, no static error and passes every check honestly.
 fn runs(source: &str, profile: Profile) -> Option<Protocol> {
     let proto = milkybar_core::parser::parse_str(source).ok()?;
     let analysis = milkybar_core::analyzer::analyze(&proto);
@@ -54,7 +48,6 @@ fn runs(source: &str, profile: Profile) -> Option<Protocol> {
     }
 }
 
-/// `(path relative to the repository, source, protocol)` for every runnable legacy example.
 pub fn runnable() -> Vec<(String, String, Protocol)> {
     sources()
         .into_iter()
@@ -63,8 +56,6 @@ pub fn runnable() -> Vec<(String, String, Protocol)> {
         .collect()
 }
 
-/// The runnable secp256k1 protocols: the twin of every legacy example (named `<path>@secp256k1`)
-/// and the secp256k1 examples themselves.
 pub fn secp256k1() -> Vec<(String, String, Protocol)> {
     let profile = Profile::SECP256K1;
     sources()
@@ -81,10 +72,6 @@ pub fn secp256k1() -> Vec<(String, String, Protocol)> {
         .collect()
 }
 
-/// `(path relative to the repository, source, protocol)` for every example that parses with no
-/// ill-formed error, discipline errors and failing honest runs included: what `attack` compiles.
-/// WS20 part a's ML-KEM declarations and ECDSA signatures are left out: the generator refuses them
-/// (ML-KEM stays symbolic; ECDSA has no fixed-length signature).
 pub fn checked() -> Vec<(String, String, Protocol)> {
     sources()
         .into_iter()
@@ -96,7 +83,11 @@ pub fn checked() -> Vec<(String, String, Protocol)> {
                 (d.kind == Kem && d.scheme.name.starts_with("ml_kem"))
                     || (d.kind == Sig && d.scheme.name.starts_with("ecdsa"))
             });
-            (!asym && !analysis.iter().any(|d| d.is_ill_formed())).then_some((name, source, proto))
+            (!asym
+                && !analysis
+                    .iter()
+                    .any(milkybar_core::span::Diagnostic::is_ill_formed))
+            .then_some((name, source, proto))
         })
         .collect()
 }
@@ -105,8 +96,6 @@ pub fn root() -> &'static Path {
     Path::new(concat!(env!("CARGO_MANIFEST_DIR"), "/../.."))
 }
 
-/// The program of `files`, the last the root (with its imports loaded), and its sources joined
-/// as the source map lays them out, so spans index the text.
 pub fn bundle(files: &[String]) -> (milkybar_lang::ir::Program, String) {
     let last = files.last().unwrap();
     let loaded = milkybar_lang::compile_root(last, |p| match p.starts_with("std/") {
@@ -122,8 +111,6 @@ pub fn bundle(files: &[String]) -> (milkybar_lang::ir::Program, String) {
     (loaded.program.expect("compiles"), text)
 }
 
-/// The programs `scripts/check-lower-libs.sh` runs: every `lib/lang/*.mb` library and every
-/// `examples/lang/*.mb` program.
 pub fn programs() -> Vec<(String, Vec<String>)> {
     let mut out = Vec::new();
     for dir in ["lib/lang", "examples/lang"] {

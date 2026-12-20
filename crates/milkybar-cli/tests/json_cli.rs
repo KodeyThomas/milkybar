@@ -1,6 +1,3 @@
-//! `milkybar attack --json`: byte snapshots of its output, and a check of every line against the
-//! schema documented in the crate README. `MILKYBAR_BLESS=1` rewrites the snapshots.
-
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 use std::process::Command;
@@ -13,7 +10,6 @@ use json::Json;
 
 const SEED: &str = "0x0707070707070707070707070707070707070707070707070707070707070707";
 
-/// Every verdict and claim kind but `no_extractor`, with the exit code each run must give.
 const CASES: &[(&str, i32)] = &[
     ("examples/goals/bad_nonce_reuse.mb", 2),
     ("examples/goals/diffie_hellman.mb", 2),
@@ -27,7 +23,6 @@ fn root() -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR")).join("../..")
 }
 
-/// Runs `attack --json` on `file`; returns (exit code, stdout).
 fn attack(file: &str, extra: &[&str], env: &[(&str, &str)]) -> (i32, String) {
     let out = Command::new(env!("CARGO_BIN_EXE_milkybar"))
         .current_dir(root())
@@ -83,7 +78,6 @@ fn json_is_the_same_on_a_terminal() {
     assert_eq!(attack(file, &["--no-confirm-vm"], &tty), piped);
 }
 
-/// `v`'s fields, which must be exactly `keys`.
 fn exact<'a>(v: &'a Json, keys: &[&str]) -> &'a BTreeMap<String, Json> {
     let Json::Obj(map) = v else {
         panic!("expected an object, got {v}")
@@ -117,7 +111,6 @@ fn arr(v: &Json) -> &[Json] {
     v.arr().unwrap_or_else(|e| panic!("{e}"))
 }
 
-/// A value in the text report's form, such as `Scalar(<hex>)`.
 fn value(v: &Json) {
     let s = text(v);
     assert!(
@@ -134,7 +127,6 @@ fn named(v: &Json) {
     }
 }
 
-/// One line of output: a goal object, whose `vm_replay`, on an `ATTACK`, has status `replay`.
 fn goal(line: &str, replay: &str) {
     let v = Json::parse(line).unwrap_or_else(|e| panic!("{e}: {line}"));
     let base = ["goal", "line", "verdict", "reason"];

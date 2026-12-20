@@ -1,5 +1,3 @@
-//! CLI checks for `milkybar compile --emit-source-only`.
-
 use std::path::PathBuf;
 
 mod common;
@@ -31,8 +29,6 @@ fn emits_a_program_that_type_checks() {
             .contains("fn Verifier_verify(state: secret [u8; 320]) -> ()")
     );
     let check = run(&["lang", "check", file.to_str().unwrap()]);
-    // Until the scalar product goes through `smul` (#276), its one secrecy error is the known
-    // `mulmod_ref` gap (`milkybar_proto::gaps`); any other error fails.
     let output = text(&check);
     let errors: Vec<&str> = output.lines().filter(|l| l.starts_with("error")).collect();
     assert!(
@@ -62,7 +58,6 @@ fn rejects_unsupported_constructs_with_a_span() {
         dir.to_str().unwrap(),
     ]);
     assert_eq!(out.status.code(), Some(1), "{}", text(&out));
-    // The analyzer rejects this before generation, at the generator's span (#114).
     assert!(
         text(&out).contains("a string literal is only allowed"),
         "{}",
@@ -78,7 +73,6 @@ fn refuses_a_protocol_with_static_errors() {
     let dir = temp_dir("nonce");
     std::fs::create_dir_all(&dir).unwrap();
     let file = dir.join("nonce.mb");
-    // A role-level nonce masks a response in each of two sessions: key recovery.
     std::fs::write(
         &file,
         "protocol N {
@@ -153,7 +147,6 @@ fn lowers_each_role_to_one_artifact_with_a_manifest() {
     ] {
         assert!(manifest.contains(needle), "missing {needle} in\n{manifest}");
     }
-    // Each entry runs on its own through `lower exec --entry` and its sidecar.
     let prover = dir.join("Prover.mbvm");
     let rand = format!("0x{}", "01".repeat(64));
     let exec = |entry: &[&str]| {
@@ -235,7 +228,6 @@ fn profile_flags_are_checked() {
             "takes no --profile",
         ),
     ] {
-        // Validate profile flags before reading the protocol file.
         let out = run(&[&["compile", "does-not-exist.mb"][..], args].concat());
         assert_eq!(out.status.code(), Some(1), "{args:?}: {}", text(&out));
         assert!(
@@ -322,8 +314,6 @@ fn compile_lowers_for_vm_isa_2_and_records_it() {
     assert!(manifest.contains("\"gas_schedule\": \"mb-vm-gas-v2\""));
     let prover = dir.join("Prover.mbvm");
     assert_eq!(std::fs::read(&prover).unwrap()[4..6], [0, 2]);
-    // Each function's `body_sha256` is the VM's function hash, and a library function's is the
-    // same in both roles.
     let profile = milkybar_vm::Profile::default_profile();
     let art = milkybar_vm::verify(&std::fs::read(&prover).unwrap(), &profile, None).unwrap();
     let hash: String = art
@@ -353,7 +343,6 @@ fn compile_lowers_for_vm_isa_2_and_records_it() {
     let v2 = exec(&[]);
     assert!(v2.status.success(), "{}", text(&v2));
     assert!(text(&v2).contains("gas_schedule_id=2"), "{}", text(&v2));
-    // `--isa` is gone: an unknown flag.
     let isa = exec(&["--isa", "2"]);
     assert!(!isa.status.success());
     assert!(

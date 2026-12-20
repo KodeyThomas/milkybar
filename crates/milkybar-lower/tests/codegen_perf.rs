@@ -1,10 +1,3 @@
-//! Checks for `milkybar-lower` codegen optimizations:
-//! - `select(c, a, b)` lowers to `SWAP2; CSELECT` (preserving source evaluation order).
-//! - Each used field modulus is initialized once in the function prologue.
-//! - Each used constant aggregate is initialized once in the function prologue and never mutated.
-//! - Widening and same-width integer casts skip redundant `AND` masking, while narrowing casts
-//!   still trap on overflow when unchecked.
-
 mod common;
 
 use common::compile_ok;
@@ -18,7 +11,6 @@ fn profile() -> Profile {
     Profile::researcher(10_000_000)
 }
 
-/// Decodes every instruction in `func_name`'s region as `(opcode, push_immediate)`.
 fn func_ops<'a>(lowered: &'a Lowered, func_name: &str) -> Vec<(u8, &'a [u8])> {
     let func = lowered
         .function(func_name)
@@ -53,7 +45,7 @@ fn run(lowered: &Lowered, args: &[Value]) -> Outcome {
 
 #[test]
 fn select_emits_cselect_in_source_order() {
-    let src = r#"
+    let src = r"
 fn pick(c: bool, a: u64, b: u64) -> u64 {
     return select(c, a, b);
 }
@@ -61,7 +53,7 @@ fn pick(c: bool, a: u64, b: u64) -> u64 {
 fn pick_order(c: bool, x: u64, y: u64) -> u64 {
     return select(c, 100u64 / x, 100u64 / y);
 }
-"#;
+";
     let program = compile_ok(src);
     let lowered = lower_program(&program, "pick", &profile()).expect("lowers");
     let ops = func_ops(&lowered, "pick");
@@ -92,7 +84,6 @@ fn pick_order(c: bool, x: u64, y: u64) -> u64 {
         }
     }
 
-    // Both divisions run in source order regardless of `c`.
     let order = lower_program(&program, "pick_order", &profile()).expect("lowers");
     let out = run(
         &order,
@@ -122,7 +113,7 @@ fn field_modulus_is_initialized_once_in_prologue() {
         .limbs,
     )
     .to_be_bytes();
-    let src = r#"
+    let src = r"
 field F = 0x7FFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFEDu256;
 
 fn entry(branch: bool, a: u256, b: u256) -> u256 {
@@ -139,7 +130,7 @@ fn entry(branch: bool, a: u256, b: u256) -> u256 {
     }
     return to_u256(acc);
 }
-"#;
+";
     let program = compile_ok(src);
     let lowered = lower_program(&program, "entry", &profile()).expect("lowers");
     let ops = func_ops(&lowered, "entry");
@@ -149,7 +140,6 @@ fn entry(branch: bool, a: u256, b: u256) -> u256 {
         "expected field modulus pushed once per function, got {mod_pushes}"
     );
 
-    // Execute both branches to confirm prologue initialization feeds every path.
     for branch in [true, false] {
         let out = run(
             &lowered,
@@ -159,13 +149,7 @@ fn entry(branch: bool, a: u256, b: u256) -> u256 {
                 Value::Int(U256::from_u64(5)),
             ],
         );
-        let want = if branch {
-            // (7+5)*7 - 5 + 0 + 1 = 80
-            80u64
-        } else {
-            // (7+5) + 7*5 + 0 + 1 = 48
-            48u64
-        };
+        let want = if branch { 80u64 } else { 48u64 };
         match out {
             Outcome::Success { output, .. } => {
                 assert_eq!(
@@ -183,7 +167,7 @@ fn constant_aggregate_is_initialized_once_and_never_mutated() {
     let k0: [u8; 8] = 0x1122_3344_5566_7788u64.to_be_bytes();
     let k1: [u8; 8] = 0x2233_4455_6677_8899u64.to_be_bytes();
     let k_unused: [u8; 8] = 0xDEAD_BEEF_CAFE_BABEu64.to_be_bytes();
-    let src = r#"
+    let src = r"
 const USED: [u64; 2] = [0x1122334455667788u64, 0x2233445566778899u64];
 const UNUSED: [u64; 2] = [0xDEADBEEFCAFEBABEu64, 0x0102030405060708u64];
 
@@ -198,7 +182,7 @@ fn entry(flag: bool) -> u64 {
     sum = sum ^ USED[1];
     return sum;
 }
-"#;
+";
     let program = compile_ok(src);
     let lowered = lower_program(&program, "entry", &profile()).expect("lowers");
     let ops = func_ops(&lowered, "entry");
@@ -233,7 +217,7 @@ fn entry(flag: bool) -> u64 {
 
 #[test]
 fn widening_and_same_width_casts_skip_masks_narrowing_traps() {
-    let src = r#"
+    let src = r"
 fn widen(x: u8) -> u256 {
     let a: u64 = x as u64;
     let b: u64 = a as u64;
@@ -243,7 +227,7 @@ fn widen(x: u8) -> u256 {
 fn narrow(x: u64) -> u8 {
     return x as u8;
 }
-"#;
+";
     let program = compile_ok(src);
     let widened = lower_program(&program, "widen", &profile()).expect("lowers");
     let ops = func_ops(&widened, "widen");

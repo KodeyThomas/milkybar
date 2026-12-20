@@ -7,7 +7,6 @@ use super::source::Ast;
 use super::tests::{is_attack, is_holds, run_src, verdict};
 use crate::group::GroupId;
 
-/// [`certify`] for `owner.var` of `src`, in the protocol's group.
 fn shield(src: &str, owner: &str, var: &str, forward: bool) -> Result<&'static str, String> {
     let proto = crate::parser::parse_str(src).expect("parse");
     let budget = WorkBudget::new(MAX_ATTACK_WORK / 8);
@@ -48,7 +47,6 @@ fn refused(src: &str, owner: &str, var: &str, condition: &str) {
     }
 }
 
-/// The nine corpus goals the cross-wire gap leaves UNKNOWN, all HOLDS by ground truth.
 #[test]
 fn hashed_session_keys_are_certified() {
     for (file, goals) in [
@@ -74,7 +72,6 @@ fn hashed_session_keys_are_certified() {
     }
 }
 
-/// Bob's key is a hash of the delivered `A` alone (ground truth ATTACK).
 #[test]
 fn a_key_over_a_delivered_point_is_refused() {
     let src = example("corpus/key_confusion_unknown_key_share");
@@ -82,8 +79,6 @@ fn a_key_over_a_delivered_point_is_refused() {
     assert!(is_attack(verdict(&run_src(&src), "secrecy Bob.K_b")));
 }
 
-/// Bob hashes whatever point he is sent under Alice's label: delivering `A` makes his
-/// revealed tag Alice's key.
 #[test]
 fn a_shared_label_with_an_oracle_hash_is_refused() {
     let src = r#"protocol O { group G = Ristretto255;
@@ -98,8 +93,6 @@ fn a_shared_label_with_an_oracle_hash_is_refused() {
     assert!(!is_holds(verdict(&run_src(src), "secrecy")));
 }
 
-/// The oracle hash is observed in one session and the target hash is computed in another:
-/// delivering session 0's `N` to Bob in session 1 makes his tag session 0's key.
 #[test]
 fn a_shared_label_across_sessions_is_refused() {
     let src = r#"protocol O { group G = Ristretto255;
@@ -114,7 +107,6 @@ fn a_shared_label_across_sessions_is_refused() {
     assert!(!is_holds(verdict(&run_src(src), "secrecy")));
 }
 
-/// `u` is chosen after the attacker sees `h`; delivering `u = h` cancels the mask on `x`.
 #[test]
 fn an_adaptive_delivery_that_cancels_a_mask_is_refused() {
     let src = r#"protocol A { group G = Ristretto255;
@@ -129,8 +121,6 @@ fn an_adaptive_delivery_that_cancels_a_mask_is_refused() {
     assert!(!is_holds(verdict(&run_src(src), "secrecy")));
 }
 
-/// The same adaptive choice of `u`, but `u` reaches the attacker only through a hash under its
-/// own label, so no choice of `u` reveals `x`.
 #[test]
 fn an_adaptive_delivery_into_a_hash_is_certified() {
     let src = r#"protocol A { group G = Ristretto255;
@@ -148,19 +138,18 @@ fn an_adaptive_delivery_into_a_hash_is_certified() {
     );
 }
 
-/// Shapes outside S1: a delivery in a sent polynomial, Fiat-Shamir style, and under `inv`.
 #[test]
 fn deliveries_outside_hashes_are_refused() {
     let respond = |body: &str| {
         format!(
-            r#"protocol P {{ group G = Ristretto255;
+            r"protocol P {{ group G = Ristretto255;
               role Prover {{ secret x = random(Scalar); public X = x * G; }}
               role Verifier {{ knows Prover.X; }}
               step commit {{ Prover {{ nonce k = random(Scalar); let R = k * G; }} Prover -> Verifier: R; }}
               step challenge {{ Verifier {{ let c = random(Scalar); let v = random(Scalar); }} Verifier -> Prover: c, v; }}
               step respond {{ Prover {{ {body} }} Prover -> Verifier: s; }}
               threat {{ sessions Prover = 1, Verifier = 1; network active; }}
-              goal secrecy Prover.x; }}"#
+              goal secrecy Prover.x; }}"
         )
     };
     for body in [
@@ -172,11 +161,9 @@ fn deliveries_outside_hashes_are_refused() {
     }
 }
 
-/// A point target reached by repeated multiplication with observed scalar products, which
-/// the closure's single round of products does not model (pullfrog, #191).
 #[test]
 fn a_point_target_outside_the_closure_fragment_is_refused() {
-    let src = r#"protocol P { group G = Ristretto255;
+    let src = r"protocol P { group G = Ristretto255;
       role Alice {
         secret x = random(Scalar); secret y = random(Scalar); secret z = random(Scalar);
         secret w = random(Scalar); secret u = random(Scalar); secret v = random(Scalar);
@@ -185,14 +172,10 @@ fn a_point_target_outside_the_closure_fragment_is_refused() {
         let K = A * B * C * P;
       }
       threat { sessions Alice = 1; network active; }
-      goal secrecy Alice.K; }"#;
+      goal secrecy Alice.K; }";
     refused(src, "Alice", "K", "S4a");
 }
 
-/// The completeness test `check_secrecy` uses refuses these too: an unknown scalar on a second
-/// generator (`A*H`), which the closure multiplies into the first generator only, and a hash
-/// whose input the attacker computes as `D*D*E` from affine rows, a product of three the
-/// closure's single round of products never forms.
 #[test]
 fn second_generator_and_hash_input_targets_are_refused() {
     for (publics, key, why) in [
@@ -240,9 +223,6 @@ fn corruption_leaks_and_forward_goals_are_out_of_scope() {
     refused(&passive, "Alice", "K_a", "S0");
 }
 
-/// Report-only sweep: every secrecy goal of `examples/heldout` and `examples/corpus`, whether
-/// the certificate would decide it, and its ground truth. A certified goal whose ground truth is
-/// not HOLDS fails. `cargo test -p milkybar-core shield_sweep -- --nocapture` prints the table.
 #[test]
 fn shield_sweep() {
     let root = format!("{}/../../examples", env!("CARGO_MANIFEST_DIR"));
@@ -285,7 +265,6 @@ fn shield_sweep() {
     );
 }
 
-/// WS8 P1 PR2: the driver settles the nine certified corpus goals as HOLDS.
 #[test]
 fn certified_corpus_goals_hold_end_to_end() {
     for (file, goals) in [
@@ -310,9 +289,6 @@ fn certified_corpus_goals_hold_end_to_end() {
     }
 }
 
-/// Near misses of `dh_mac_hash` that `certify` refuses keep the cross-wire gap's UNKNOWN:
-/// the revealed tag shares its label with the marker-free static-key hash (S2), or Alice
-/// also sends the delivery-dependent point `ea * EB` outside any hash (S1).
 #[test]
 fn refused_near_misses_stay_unknown() {
     let src = example("corpus/dh_mac_hash");

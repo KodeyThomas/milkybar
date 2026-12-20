@@ -17,15 +17,11 @@ use crate::group::{Coeff, Field};
 use crate::span::Span;
 use crate::term::{Value, hash};
 
-// ---------------------------------------------------------------------------
-// Deterministic RNG (SplitMix64) standing in for `OsRng`
-// ---------------------------------------------------------------------------
-
 struct SeededRng(u64);
 
 impl SeededRng {
     fn new(seed: u64) -> Self {
-        SeededRng(seed)
+        Self(seed)
     }
 
     fn next_word(&mut self) -> u64 {
@@ -69,12 +65,6 @@ impl RngCore for SeededRng {
 
 impl CryptoRng for SeededRng {}
 
-// ---------------------------------------------------------------------------
-// Polynomial helpers
-// ---------------------------------------------------------------------------
-
-/// A random polynomial in atoms `0..atoms` with `terms` monomials of one or two
-/// factors, so that squares and mixed terms both appear.
 fn rand_poly(rng: &mut SeededRng, atoms: usize, terms: usize) -> Poly<Scalar> {
     let mut p = Poly::default();
     for _ in 0..terms {
@@ -109,7 +99,6 @@ fn random_coefs(rng: &mut SeededRng, n: usize) -> Vec<Scalar> {
     (0..n).map(|_| rng.scalar()).collect()
 }
 
-/// Canonical form: no zero coefficients, monomials sorted with positive exponents.
 fn canonical(p: &Poly<Scalar>) -> bool {
     p.0.iter().all(|(m, c)| {
         *c != Scalar::ZERO
@@ -117,10 +106,6 @@ fn canonical(p: &Poly<Scalar>) -> bool {
             && m.0.windows(2).all(|w| w[0].0 < w[1].0)
     })
 }
-
-// ---------------------------------------------------------------------------
-// Concrete evaluation, used to confirm symbolic results against real scalars
-// ---------------------------------------------------------------------------
 
 fn scalar_value(atoms: &[Atom<Scalar>], id: usize) -> Scalar {
     match atoms[id].val {
@@ -148,10 +133,6 @@ fn eval_point(p: &Poly<Scalar>, atoms: &[Atom<Scalar>]) -> RistrettoPoint {
     eval(p, atoms) * RISTRETTO_BASEPOINT_POINT
 }
 
-// ---------------------------------------------------------------------------
-// An independent Gaussian elimination, used to cross-check `Space`
-// ---------------------------------------------------------------------------
-
 fn monomials(polys: &[&Poly<Scalar>]) -> Vec<Mono> {
     let mut set = BTreeSet::new();
     for p in polys {
@@ -177,15 +158,15 @@ fn rank(mut rows: Vec<Vec<Scalar>>, cols: usize) -> usize {
         };
         rows.swap(r, p);
         let inv = rows[r][c].invert();
-        for x in rows[r].iter_mut() {
+        for x in &mut rows[r] {
             *x *= inv;
         }
         for i in 0..rows.len() {
             if i != r && rows[i][c] != Scalar::ZERO {
                 let f = rows[i][c];
-                for j in 0..cols {
-                    let pivot = rows[r][j];
-                    rows[i][j] -= f * pivot;
+                let pivot = rows[r].clone();
+                for (x, p) in rows[i].iter_mut().zip(pivot) {
+                    *x -= f * p;
                 }
             }
         }
@@ -194,7 +175,6 @@ fn rank(mut rows: Vec<Vec<Scalar>>, cols: usize) -> usize {
     r
 }
 
-/// Reference membership test: `t` is in the span of `basis` iff it adds no rank.
 fn in_span(basis: &[Poly<Scalar>], t: &Poly<Scalar>) -> bool {
     let mut all: Vec<&Poly<Scalar>> = basis.iter().collect();
     all.push(t);
@@ -210,10 +190,6 @@ fn recombine(basis: &[Poly<Scalar>], coefs: &[Scalar]) -> Poly<Scalar> {
     linear_combination(basis, coefs)
 }
 
-// ---------------------------------------------------------------------------
-// Atom / Know scaffolding
-// ---------------------------------------------------------------------------
-
 fn scalar_atom(atoms: &mut Vec<Atom<Scalar>>, label: &str, v: Scalar, attacker: bool) -> usize {
     atoms.push(Atom {
         label: label.to_string(),
@@ -226,7 +202,6 @@ fn scalar_atom(atoms: &mut Vec<Atom<Scalar>>, label: &str, v: Scalar, attacker: 
     atoms.len() - 1
 }
 
-/// Mirrors `Ctx::intern` for `hash_scalar(...)`: an opaque atom depending on its args.
 fn hash_scalar_atom(
     atoms: &mut Vec<Atom<Scalar>>,
     tag: &str,
@@ -292,8 +267,6 @@ fn know_with<'a>(atoms: &'a [Atom<Scalar>], values: &[(&str, Dual<Scalar>)]) -> 
     k
 }
 
-/// Reproduces `Know::explain`'s coefficient computation and hands back the
-/// coefficients, the concrete row values, and the row names they index.
 fn tracked_scalar_coefficients(
     k: &mut Know<'_, Scalar>,
     target: &Poly<Scalar>,
@@ -315,10 +288,6 @@ fn tracked_scalar_coefficients(
         .expect("target is in the span");
     (coef, k.sc_vals.clone(), k.names.clone())
 }
-
-// ---------------------------------------------------------------------------
-// (a) Poly algebra laws
-// ---------------------------------------------------------------------------
 
 #[test]
 fn poly_addition_laws_hold() {
@@ -429,10 +398,6 @@ fn poly_zero_terms_are_dropped() {
     }
 }
 
-// ---------------------------------------------------------------------------
-// (b) Space::query soundness and completeness
-// ---------------------------------------------------------------------------
-
 #[test]
 fn space_query_recombines_exactly_for_span_targets() {
     let mut rng = SeededRng::new(0xD3_B1);
@@ -467,7 +432,6 @@ fn space_query_agrees_with_independent_rank() {
     for trial in 0..120 {
         let n = 1 + rng.below(6);
         let mut basis: Vec<Poly<Scalar>> = (0..n).map(|_| rand_poly(&mut rng, 4, 3)).collect();
-        // Mix in dependent rows, duplicates and a zero row the way `Know` does.
         let extra = match rng.below(3) {
             0 => {
                 let coefs = random_coefs(&mut rng, n);
@@ -571,10 +535,6 @@ fn space_rejects_foreign_monomials_and_handles_degenerate_bases() {
     assert_eq!(any_constant[0] * Scalar::from(5u64), Scalar::from(7u64));
 }
 
-// ---------------------------------------------------------------------------
-// (c) Rank and closure
-// ---------------------------------------------------------------------------
-
 #[test]
 fn echelon_keeps_only_independent_rows() {
     let e1 = vec![Scalar::ONE, Scalar::ZERO, Scalar::ZERO];
@@ -654,7 +614,7 @@ fn duplicate_rows_leave_their_coefficient_slot_empty() {
     let mut rng = SeededRng::new(0xD3_C2);
     let a = rand_poly(&mut rng, 3, 3);
     let b = rand_poly(&mut rng, 3, 3);
-    let basis = vec![a.clone(), b.clone(), a.clone()];
+    let basis = vec![a.clone(), b, a];
     let space = Space::build(&basis, true);
     let target = linear_combination(&basis[..2], &random_coefs(&mut rng, 2));
     let coefs = space.query(&target).expect("target is in the span");
@@ -667,11 +627,6 @@ fn duplicate_rows_leave_their_coefficient_slot_empty() {
     assert_eq!(recombine(&basis, &coefs), target);
 }
 
-// ---------------------------------------------------------------------------
-// (d) Know::derivable on hand-built cases
-// ---------------------------------------------------------------------------
-
-/// s1 = k + c1*x, s2 = k + c2*x, with x and k unknown to the attacker.
 fn nonce_reuse_scene(
     seed: u64,
     c1: Scalar,
@@ -856,10 +811,9 @@ fn quadratic_products_of_observed_forms_are_derivable() {
         "(a+b)^2 - (a-b)^2 = 4ab"
     );
 
-    // u = a*x and v = b*x are observed; a*b*x^2 needs the product closure.
     let u = Poly::atom(a).mul(&Poly::atom(x));
     let v = Poly::atom(b).mul(&Poly::atom(x));
-    let target = u.clone().mul(&v);
+    let target = u.mul(&v);
     let know = know_with(
         &atoms,
         &[("u", scalar_dual(&atoms, u)), ("v", scalar_dual(&atoms, v))],
@@ -910,10 +864,6 @@ fn knowledge_closure_is_monotone_and_idempotent() {
         "close adds nothing the second time"
     );
 }
-
-// ---------------------------------------------------------------------------
-// (e) Hash atoms stay opaque
-// ---------------------------------------------------------------------------
 
 #[test]
 fn a_hash_atom_hides_its_argument() {
@@ -1093,10 +1043,6 @@ fn call_expr(name: &str, args: Vec<Expr>) -> Expr {
     }
 }
 
-// ---------------------------------------------------------------------------
-// (f) `explain` coefficients reproduce the concrete target
-// ---------------------------------------------------------------------------
-
 #[test]
 fn explain_coefficients_reproduce_the_concrete_scalar() {
     let mut rng = SeededRng::new(0xD3_F1);
@@ -1107,7 +1053,7 @@ fn explain_coefficients_reproduce_the_concrete_scalar() {
     let mut know = know_with(
         &atoms,
         &[
-            ("u", scalar_dual(&atoms, masked.clone())),
+            ("u", scalar_dual(&atoms, masked)),
             ("n", scalar_dual(&atoms, Poly::atom(n))),
         ],
     );
@@ -1215,7 +1161,7 @@ fn point_knowledge_follows_group_combinations_only() {
         ],
     );
     assert!(
-        know.derivable(&Sym::Point(xg.clone().add(&yg))),
+        know.derivable(&Sym::Point(xg.add(&yg))),
         "X + Y is a group combination"
     );
     assert!(know.derivable(&Sym::Point(scaled(&xg, Scalar::from(5u64)))));
@@ -1288,13 +1234,6 @@ fn every_derivation_confirms_against_the_concrete_values() {
     );
 }
 
-/// The product closure is bounded by a row cap (14 observed scalar rows) and a
-/// product term budget, so a target that is only reachable as a product of two
-/// observed values stays derivable in a long transcript with fourteen
-/// observations.
-///
-/// Two observed masked products u = a*x and v = b*x, plus twelve unrelated
-/// observations: `a*b*x^2` must be derivable.
 #[test]
 fn quadratic_derivations_survive_a_long_transcript() {
     let mut rng = SeededRng::new(0xD3_D10);
@@ -1312,7 +1251,7 @@ fn quadratic_derivations_survive_a_long_transcript() {
 
     let u = Poly::atom(a).mul(&Poly::atom(x));
     let v = Poly::atom(b).mul(&Poly::atom(x));
-    let target = u.clone().mul(&v);
+    let target = u.mul(&v);
 
     let mut know = Know::new(&atoms);
     know.add("u", &scalar_dual(&atoms, u));
@@ -1329,9 +1268,6 @@ fn quadratic_derivations_survive_a_long_transcript() {
     );
 }
 
-/// R8-B1/R8-B2: a point closure with many points and the full fourteen-row
-/// product closure must cap its matrix dimensions before allocating, and mark
-/// the knowledge truncated rather than building a dense point matrix.
 #[test]
 fn r8_b1_point_span_is_cell_capped_before_dense_allocation() {
     let mut rng = SeededRng::new(0xD3_D80);
@@ -1373,9 +1309,6 @@ fn r8_b1_point_span_is_cell_capped_before_dense_allocation() {
     );
 }
 
-/// The hot core is generic over the group's field: over secp256k1's scalars it
-/// finds the same combinations, certificates, quotients and derivations as over
-/// Ristretto255's.
 #[test]
 fn the_core_runs_over_either_field() {
     fn check<F: Field>() {
@@ -1438,90 +1371,79 @@ fn the_core_runs_over_either_field() {
     check::<k256::Scalar>();
 }
 
-// ---------------------------------------------------------------------------
-// GF(2): the echelon form and the polynomial algebra over coefficients that are
-// not a group's scalar field. These tests are the regression gate for the
-// `Coeff`/`Field` split (WS15 M15.1): if `Poly`, `Echelon` or `Space` regrow a
-// dependency on a group — a generator, a point, a curve order — they stop
-// instantiating here and the crate fails to compile.
-// ---------------------------------------------------------------------------
-
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 struct F2(bool);
 
-// In GF(2) addition really is XOR and multiplication really is AND, which is
-// exactly the shape `suspicious_arithmetic_impl` flags in these bodies.
-
 #[allow(clippy::suspicious_arithmetic_impl)]
 impl std::ops::Add for F2 {
-    type Output = F2;
+    type Output = Self;
 
-    fn add(self, o: F2) -> F2 {
-        F2(self.0 ^ o.0)
+    fn add(self, o: Self) -> Self {
+        Self(self.0 ^ o.0)
     }
 }
 
 #[allow(clippy::suspicious_arithmetic_impl)]
 impl std::ops::Sub for F2 {
-    type Output = F2;
+    type Output = Self;
 
-    fn sub(self, o: F2) -> F2 {
-        F2(self.0 ^ o.0)
+    fn sub(self, o: Self) -> Self {
+        Self(self.0 ^ o.0)
     }
 }
 
 #[allow(clippy::suspicious_arithmetic_impl)]
 impl std::ops::Mul for F2 {
-    type Output = F2;
+    type Output = Self;
 
-    fn mul(self, o: F2) -> F2 {
-        F2(self.0 & o.0)
+    fn mul(self, o: Self) -> Self {
+        Self(self.0 & o.0)
     }
 }
 
 impl std::ops::Neg for F2 {
-    type Output = F2;
+    type Output = Self;
 
-    fn neg(self) -> F2 {
+    fn neg(self) -> Self {
         self
     }
 }
 
 impl std::ops::AddAssign for F2 {
-    fn add_assign(&mut self, o: F2) {
+    fn add_assign(&mut self, o: Self) {
         *self = *self + o;
     }
 }
 
 impl std::ops::SubAssign for F2 {
-    fn sub_assign(&mut self, o: F2) {
+    fn sub_assign(&mut self, o: Self) {
         *self = *self - o;
     }
 }
 
 impl std::ops::MulAssign for F2 {
-    fn mul_assign(&mut self, o: F2) {
+    fn mul_assign(&mut self, o: Self) {
         *self = *self * o;
     }
 }
 
 impl From<u64> for F2 {
-    fn from(x: u64) -> F2 {
-        F2(x & 1 == 1)
+    fn from(x: u64) -> Self {
+        Self(x & 1 == 1)
     }
 }
 
 impl std::iter::Sum for F2 {
-    fn sum<I: Iterator<Item = F2>>(it: I) -> F2 {
-        it.fold(F2::ZERO, |a, b| a + b)
+    fn sum<I: Iterator<Item = Self>>(it: I) -> Self {
+        it.fold(Self::ZERO, |a, b| a + b)
     }
 }
 
 impl Coeff for F2 {
-    const ZERO: F2 = F2(false);
-    const ONE: F2 = F2(true);
+    const ZERO: Self = Self(false);
+    const ONE: Self = Self(true);
 
-    fn invert(&self) -> F2 {
+    fn invert(&self) -> Self {
         *self
     }
 }
@@ -1530,18 +1452,12 @@ impl Coeff for F2 {
 fn f2_echelon_solves_a_linear_system() {
     let (o, z) = (F2::ONE, F2::ZERO);
     let mut e: Echelon<F2> = Echelon::new(3, true);
-    // Rows over three atoms: a + b, b + c, a + c. The third is their sum, so
-    // the echelon reports it as dependent and returns the combination.
     assert_eq!(e.insert(vec![o, o, z], 0), None);
     assert_eq!(e.insert(vec![z, o, o], 1), None);
-    // The tracked vector is a null-space certificate over all three rows, and
-    // in characteristic two the new row's own coefficient has the same sign as
-    // the others: (a + b) + (b + c) + (a + c) = 0.
     let combo = e
         .insert(vec![o, z, o], 2)
         .expect("a + c = (a + b) + (b + c)");
     assert_eq!(combo, vec![o, o, o]);
-    // `a` alone is not in the span: every row has even weight.
     assert_eq!(e.solve(vec![o, z, z]), None);
     assert_eq!(e.solve(vec![o, z, o]), Some(vec![o, o, z]));
 }
@@ -1550,11 +1466,9 @@ fn f2_echelon_solves_a_linear_system() {
 fn f2_poly_is_a_ring_with_no_group_attached() {
     let one: Poly<F2> = Poly::constant(F2::ONE);
     let (x, y) = (Poly::<F2>::atom(0), Poly::<F2>::atom(1));
-    // Characteristic two: x + x = 0, so negation is the identity.
     assert_eq!(x.add(&x), Poly::default());
     assert_eq!(x.neg(), x);
     assert_eq!(x.sub(&y), x.add(&y));
-    // (x + 1)(y + 1) = xy + x + y + 1, and dividing it back is exact.
     let product = x.add(&one).mul(&y.add(&one));
     assert_eq!(product.degree(), 2);
     assert_eq!(

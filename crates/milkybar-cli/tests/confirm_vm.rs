@@ -1,8 +1,3 @@
-//! `milkybar attack` replays every `ATTACK` on the VM by default: every one in `examples/goals`
-//! and `examples/heldout`, and in their secp256k1 twins, is confirmed on `vm-isa-2`, and the replay
-//! changes no verdict line. A protocol that does not compile keeps its verdict, and a replay that
-//! disagrees is never silent.
-
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
@@ -13,8 +8,6 @@ fn attack(path: &Path, flags: &[&str]) -> (String, Option<i32>) {
     (out, code)
 }
 
-/// `milkybar attack`, with the test hook that forces every replay to disagree if `mismatch`:
-/// stdout, stderr and the exit code.
 fn attack_env(path: &Path, flags: &[&str], mismatch: bool) -> (String, String, Option<i32>) {
     let mut cmd = Command::new(env!("CARGO_BIN_EXE_milkybar"));
     cmd.arg("attack").arg(path).args(flags);
@@ -32,7 +25,6 @@ fn example(name: &str) -> PathBuf {
         .join(name)
 }
 
-/// The examples under `examples/goals` and `examples/heldout`, sorted.
 fn goals_and_heldout() -> Vec<PathBuf> {
     let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../examples");
     let mut files: Vec<PathBuf> = ["goals", "heldout"]
@@ -47,7 +39,6 @@ fn goals_and_heldout() -> Vec<PathBuf> {
 
 #[test]
 fn every_example_attack_is_confirmed_on_the_vm() {
-    // 11 in examples/goals/expected.txt, 30 in examples/heldout/expected-ground-truth.txt.
     assert_eq!(confirm_all(&goals_and_heldout()), 41);
 }
 
@@ -84,8 +75,6 @@ fn every_secp256k1_twin_attack_is_confirmed_on_the_vm() {
     assert_eq!(confirmed, 41);
 }
 
-/// Every `ATTACK` of `files` confirmed on `vm-isa-2`, and the verdict lines and exit code the
-/// same as with `--no-confirm-vm`; the number confirmed.
 fn confirm_all(files: &[PathBuf]) -> usize {
     std::thread::scope(|scope| {
         let handles: Vec<_> = files
@@ -104,10 +93,7 @@ fn confirm_all(files: &[PathBuf]) -> usize {
     })
 }
 
-/// `vm` has the verdict lines of `plain` and a `vm: confirmed on vm-isa-2` line for each
-/// `ATTACK`; how many.
 fn confirmed_lines(plain: &str, vm: &str, name: &str) -> usize {
-    // Concrete values vary between runs: compare the verdict lines.
     let verdicts = |out: &str| -> Vec<String> {
         out.lines()
             .filter(|l| l.starts_with("  line "))
@@ -138,7 +124,6 @@ fn replay_flags() {
     ] {
         assert_eq!(attack(&path, bad).1, Some(1), "{bad:?}");
     }
-    // `--confirm-vm` is the default, kept for compatibility.
     for flags in [&[][..], &["--confirm-vm"], &["--profile", "default"]] {
         let (out, code) = attack(&path, flags);
         assert_eq!(code, Some(2), "{flags:?}");
@@ -146,7 +131,6 @@ fn replay_flags() {
     }
 }
 
-/// `--json` carries the replay in a stable `vm_replay` field on each `ATTACK`.
 #[test]
 fn json_reports_the_replay() {
     let path = example("goals/bad_nonce_reuse.mb");
@@ -167,9 +151,6 @@ fn json_reports_the_replay() {
     assert_eq!(status(&["--no-confirm-vm"]), "disabled");
 }
 
-/// An ill-formed protocol (a role that acts but holds no state) is never compiled, though its
-/// discipline error (nonce reuse) alone would be: it keeps its `ATTACK`, with a note that the
-/// replay was skipped and why; the exit code is unchanged.
 #[test]
 fn an_uncompilable_protocol_keeps_its_verdict_unconfirmed() {
     let source = std::fs::read_to_string(example("goals/bad_nonce_reuse.mb"))
@@ -202,8 +183,6 @@ fn an_uncompilable_protocol_keeps_its_verdict_unconfirmed() {
     assert!(json.contains("\"vm_replay\":{\"isa\":\"vm-isa-2\",\"reason\":\"1 ill-formed error(s), first: role `Idle` acts but holds no state\",\"status\":\"skipped\"}"), "{json}");
 }
 
-/// A replay that disagrees (forced by the test hook) keeps the `ATTACK`, says so on its line and
-/// in an error, and exits 4, in text and JSON.
 #[test]
 fn a_replay_mismatch_is_never_silent() {
     let path = example("goals/bad_nonce_reuse.mb");
@@ -228,13 +207,9 @@ fn a_replay_mismatch_is_never_silent() {
     assert_eq!(code, Some(4));
     assert!(json.contains("\"verdict\":\"ATTACK\",\"vm_replay\":{\"isa\":\"vm-isa-2\",\"reason\":\"forced by MILKYBAR_TEST_FORCE_VM_MISMATCH\",\"status\":\"not_reproduced\"}"), "{json}");
     assert!(err.contains(error), "{err}");
-    // Off, nothing is replayed, so the hook has nothing to disagree with.
     assert_eq!(attack_env(&path, &["--no-confirm-vm"], true).2, Some(2));
 }
 
-/// An attack through a WS20 primitive stands only with a confirming replay (part a decision 6):
-/// confirmed it is ATTACK (exit 2); with the replay off it is UNKNOWN (exit 3); a replay that
-/// disagrees makes it UNKNOWN and exits 4. `psk_corrupt.mb` has two such attacks.
 #[test]
 fn a_primitive_attack_needs_its_vm_replay() {
     let path = example("primitives/psk_corrupt.mb");
@@ -260,7 +235,6 @@ fn a_primitive_attack_needs_its_vm_replay() {
     assert!(out.contains("NOT reproduced"), "{out}");
 }
 
-/// Every attack of `examples/primitives` is confirmed on the VM.
 #[test]
 fn every_primitive_example_attack_is_confirmed() {
     let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../examples/primitives");

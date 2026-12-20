@@ -1,10 +1,3 @@
-//! Front-end smoke test: mutated and deeply nested sources through both parsers, the protocol
-//! analyzer and the lang checker end in diagnostics, never a panic or a stack overflow. Trees just
-//! under the parser depth limit also pass the later stages (interpreter, lowering, VM).
-//!
-//! The depth limit is sized for the CLI's 8 MiB main thread, so each test runs on one that size:
-//! release builds also fit a 2 MiB test thread, debug builds do not.
-
 use std::path::Path;
 
 use milkybar_core::runtime::OsRng;
@@ -16,7 +9,6 @@ use milkybar_vm::u256::U256 as VmU256;
 use milkybar_vm::{Outcome as VmOutcome, Profile};
 use rand_core::RngCore;
 
-/// Tokens of both languages, spliced in to make near-miss sources and nesting bombs.
 const FRAGMENTS: &[&str] = &[
     "(", ")", "{", "}", "[", "]", ";", ",", ".", ":", "+", "-", "*", "/", "==", "=", "->", "=>",
     "!", "~", "<<", "&&", "..", " as u8", "if true ", " else ", "fn ", "let ", "return ", "G", "x",
@@ -40,7 +32,6 @@ fn below(rng: &mut SplitMix64, n: usize) -> usize {
     (rng.next_u64() % n.max(1) as u64) as usize
 }
 
-/// One to four byte-level edits: delete, duplicate, splice a fragment, or repeat one many times.
 fn mutate(rng: &mut SplitMix64, src: &str) -> String {
     let mut b = src.as_bytes().to_vec();
     for _ in 0..1 + below(rng, 4) {
@@ -74,7 +65,6 @@ fn check_lang(src: &str) {
     let _ = milkybar_lang::compile(src);
 }
 
-/// Run `f` on a thread with the CLI main thread's 8 MiB stack.
 fn on_main_stack(f: fn()) {
     std::thread::Builder::new()
         .stack_size(8 << 20)
@@ -99,9 +89,10 @@ fn mutated_sources() {
         for _ in 0..2000 {
             let seed = &seeds[below(&mut rng, seeds.len())];
             let src = mutate(&mut rng, seed);
-            if std::panic::catch_unwind(|| front_end(&src)).is_err() {
-                panic!("front end panicked on:\n{src}");
-            }
+            assert!(
+                !std::panic::catch_unwind(|| front_end(&src)).is_err(),
+                "front end panicked on:\n{src}"
+            );
         }
     }
 }
@@ -182,7 +173,6 @@ fn run_lang(body: &str, expected: u64) {
     );
 }
 
-/// The deepest trees the parsers accept still pass every later stage.
 #[test]
 fn trees_at_the_depth_limit_pass_later_stages() {
     on_main_stack(at_the_limit);

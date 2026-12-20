@@ -1,17 +1,3 @@
-//! Body stability, check 1 of `crates/milkybar-vm/README.md` R11: a `lib/lang` function
-//! compiles to one body in every artifact. It lowers at `vm-isa-2` every `lib/lang` and
-//! `examples/lang` test block, every `lib/lang/*.mb` library (the signature libraries
-//! among them) and every protocol under `examples/` that generates, with the secp256k1 twin of
-//! each. For each library function it requires one `function_hash` across all the artifacts that
-//! contain it, and names the function and two artifacts that disagree.
-//!
-//! A function is keyed by its defining file and its name, so one body must hold across every
-//! bundle that includes the file. The one exception is the group-generic layer
-//! ([`GROUP_GENERIC`]): `mb_protocol.mb` reads the group's constants and calls the group's codecs,
-//! so its functions differ between the Ristretto255 and secp256k1 bundles by design (census
-//! source f), and they are keyed by the group module the program includes as well. That is
-//! stricter than keying every function by its whole bundle, which the lead's R11 note allows.
-
 mod common;
 
 use std::collections::{BTreeMap, BTreeSet};
@@ -21,24 +7,17 @@ use milkybar_core::group::{Profile as Group, twin};
 use milkybar_lower::{LoweredFunction, TEST_DRIVER_PREFIX};
 use milkybar_vm::{Profile, VerifiedArtifact};
 
-/// A `lib/lang` file: its name, its text as a bundle's last file includes it, and its text
-/// without `test` blocks, as the other files of a bundle and a protocol's prelude include it.
 struct LibFile {
     name: String,
     full: String,
     bare: String,
 }
 
-/// Library files whose functions depend on the group module the program includes, with those
-/// modules.
 const GROUP_GENERIC: &[(&str, &[&str])] =
     &[("mb_protocol.mb", &["mb_ristretto255.mb", "mb_secp256k1.mb"])];
 
-/// A library function: its defining files (more than one only if several included files have
-/// the same text), its name and, for a [`GROUP_GENERIC`] file, the group modules included.
 type Key = (String, String, String);
 
-/// One artifact's library functions, each with its `function_hash`.
 type Bodies = Vec<(Key, [u8; 32])>;
 
 fn library() -> Vec<LibFile> {
@@ -105,7 +84,6 @@ fn isa_2(base: Profile) -> Profile {
     }
 }
 
-/// Every test block of one program, lowered.
 fn test_blocks(label: &str, files: &[String], lib: &[LibFile]) -> Vec<(String, Bodies)> {
     let (program, source) = common::bundle(files);
     let profile = isa_2(Profile::researcher(1_000_000_000_000));
@@ -122,7 +100,6 @@ fn test_blocks(label: &str, files: &[String], lib: &[LibFile]) -> Vec<(String, B
         .collect()
 }
 
-/// Every artifact of one protocol, lowered; none if it does not parse or generate.
 fn protocol(name: &str, text: &str, lib: &[LibFile]) -> Vec<(String, Bodies)> {
     let Ok(proto) = milkybar_core::parser::parse_str(text) else {
         return Vec::new();
@@ -205,7 +182,6 @@ fn every_library_function_has_one_body_hash() {
         errors.join("\n")
     );
 
-    // Fail closed if the file detection breaks: every library file defines some function seen.
     let files: BTreeSet<&str> = seen.keys().flat_map(|(file, ..)| file.split(' ')).collect();
     let missing: Vec<&str> = lib
         .iter()

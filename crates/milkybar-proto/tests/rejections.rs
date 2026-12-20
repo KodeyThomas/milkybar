@@ -1,5 +1,3 @@
-//! Constructs outside the generator's slice are rejected with a span, never approximated.
-
 fn rejects(body: &str, message: &str, at: &str) {
     let src = format!("protocol T {{ group G = Ristretto255; {body} }}");
     let proto = milkybar_core::parser::parse_str(&src).expect("parses");
@@ -33,7 +31,7 @@ fn string_value() {
 #[test]
 fn non_literal_hash_tag() {
     rejects(
-        r#"role A { secret x = random(Scalar); let h = hash_scalar(x, x); }"#,
+        r"role A { secret x = random(Scalar); let h = hash_scalar(x, x); }",
         "string literal tag",
         "hash_scalar(x, x)",
     );
@@ -138,8 +136,6 @@ fn unbound_name_in_global_verify() {
     );
 }
 
-/// `check` and `run` refuse the values the generator has no encoding for, at the same span, so
-/// `run` and `compile` agree on which protocols are valid.
 #[test]
 fn analyzer_rejects_what_the_generator_cannot_encode() {
     for body in [
@@ -157,7 +153,7 @@ fn analyzer_rejects_what_the_generator_cannot_encode() {
         let rejected = milkybar_proto::generate(&proto).expect_err(body).span;
         let errors = milkybar_core::analyzer::analyze(&proto)
             .into_iter()
-            .filter(|d| d.is_ill_formed());
+            .filter(milkybar_core::span::Diagnostic::is_ill_formed);
         assert!(
             errors
                 .map(|d| d.span)
@@ -170,7 +166,6 @@ fn analyzer_rejects_what_the_generator_cannot_encode() {
 
 #[test]
 fn generated_names_collide() {
-    // `A_step_x` acting in step `y` and `A` acting in step `x_step_y` both make `A_step_x_step_y_0`.
     rejects(
         "role A { secret a = random(Scalar); } role A_step_x { secret b = random(Scalar); } \
          step y { A_step_x { let c = b + b; } } step x_step_y { A { let d = a + a; } }",
@@ -191,7 +186,6 @@ fn secp256k1_profile_uses_its_backend() {
     assert!(std::ptr::eq(g.backend, &milkybar_proto::SECP256K1));
     assert_eq!(g.roles[0].state_len, 32 + 65);
     assert_eq!(g.roles[0].entries[0].outbox_len, 33);
-    // `X` reads the secret `x`, so the export declassifies it (WS14 M8).
     assert!(
         g.program()
             .contains(r#"g::mbg_encodable(declassify(st.v_X, "knows export"))"#)
@@ -199,8 +193,6 @@ fn secp256k1_profile_uses_its_backend() {
     assert!(g.imports.contains("import \"std/secp256k1.mb\" as secp;"));
 }
 
-/// The generated program is a root that imports the adapter as `g` and the curve library; it
-/// imports `mb_wire.mb` only where it frames bytes itself (a received scalar, a hashed `Bytes`).
 #[test]
 fn generated_code_imports_the_adapter_and_its_curve() {
     let generate = |src: &str| {

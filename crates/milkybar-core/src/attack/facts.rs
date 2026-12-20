@@ -1,22 +1,14 @@
-//! Dataflow facts about a protocol's entry summaries and the manifest's messages, which the
-//! syntactic HOLDS rules read once rebased onto summaries (WS18 M10; the symbolic VM's
-//! README, section 2).
-
 use std::collections::BTreeSet;
 
 use super::summary::{Entry, Leaf, Node, NodeId, Origin, Part, Summary};
 
-/// The sole leaf of `e`, when `e` has exactly one path.
 pub(super) fn leaf(e: &Entry) -> Option<&Leaf> {
     e.single()
 }
 
-/// What the rebased rules read about a protocol: its entry summaries and messages.
 pub(super) struct Facts<'s>(pub(super) &'s Summary);
 
 impl<'s> Facts<'s> {
-    /// The setup and step entries of `role` that write `var` other than by receiving it,
-    /// with the node they write.
     pub(super) fn writers(&self, role: &str, var: &str) -> Vec<(&'s Entry, NodeId)> {
         let summary: &'s Summary = self.0;
         (summary.entries.iter())
@@ -30,18 +22,15 @@ impl<'s> Facts<'s> {
             .collect()
     }
 
-    /// Whether another role sends `var` to `role` on the network.
     pub(super) fn delivered(&self, role: &str, var: &str) -> bool {
         (self.0.messages.iter()).any(|m| !m.known && m.to == role && m.from != role && m.var == var)
     }
 
-    /// How many times `role` gets a value named `var`: writes, imports and deliveries.
     pub(super) fn definitions(&self, role: &str, var: &str) -> usize {
         let received = (self.0.messages.iter()).filter(|m| m.to == role && m.var == var);
         self.writers(role, var).len() + received.count()
     }
 
-    /// Whether `role`'s single value of `var` never depends on a delivered value.
     pub(super) fn network_independent(
         &self,
         role: &str,
@@ -55,7 +44,6 @@ impl<'s> Facts<'s> {
             return true;
         }
         match (self.definitions(role, var), &self.writers(role, var)[..]) {
-            // Not a value of the role, or a `knows` import.
             (0, _) | (1, []) => true,
             (1, [(e, n)]) => {
                 (node_refs(e, *n).iter()).all(|r| self.network_independent(role, r, seen))
@@ -65,7 +53,6 @@ impl<'s> Facts<'s> {
     }
 }
 
-/// The nodes of `e` that node `n` is built from, `n` included.
 pub(super) fn reachable(e: &Entry, n: NodeId, out: &mut BTreeSet<NodeId>) {
     let Some(l) = leaf(e) else {
         return;
@@ -108,7 +95,6 @@ pub(super) fn reachable(e: &Entry, n: NodeId, out: &mut BTreeSet<NodeId>) {
     }
 }
 
-/// The variables node `n` of `e` reads: the fields and deliveries it depends on.
 pub(super) fn node_refs(e: &Entry, n: NodeId) -> BTreeSet<&str> {
     let Some(l) = leaf(e) else {
         return BTreeSet::new();
@@ -123,7 +109,6 @@ pub(super) fn node_refs(e: &Entry, n: NodeId) -> BTreeSet<&str> {
         .collect()
 }
 
-/// The node that holds `var` once `e` has run: its write, else the field it received.
 pub(super) fn value(e: &Entry, var: &str) -> Option<NodeId> {
     let l = leaf(e)?;
     let field = || {
@@ -139,8 +124,6 @@ pub(super) fn value(e: &Entry, var: &str) -> Option<NodeId> {
         .or_else(field)
 }
 
-/// The variable node `n` of `e` stands for: a field the entry does not rebind, a delivery,
-/// a draw, or a value the entry writes.
 pub(super) fn var_name(e: &Entry, n: NodeId) -> Option<&str> {
     let l = leaf(e)?;
     let written = |v: &str| l.writes.iter().any(|w| w.0 == v);
@@ -151,8 +134,7 @@ pub(super) fn var_name(e: &Entry, n: NodeId) -> Option<&str> {
     }
 }
 
-impl<'s> Facts<'s> {
-    /// The label of `role`'s state variable `var`, if the manifest names it.
+impl Facts<'_> {
     pub(super) fn origin(&self, role: &str, var: &str) -> Option<Origin> {
         let origins = &self.0.origins;
         (origins.iter())
@@ -160,12 +142,10 @@ impl<'s> Facts<'s> {
             .map(|o| o.2)
     }
 
-    /// Whether another role sends `var` on the network.
     pub(super) fn wire_sent(&self, var: &str) -> bool {
         (self.0.messages.iter()).any(|m| !m.known && m.var == var)
     }
 
-    /// The position of `e` among the summary's entries.
     pub(super) fn index(&self, e: &Entry) -> usize {
         (self.0.entries.iter())
             .position(|x| std::ptr::eq(x, e))
@@ -173,7 +153,6 @@ impl<'s> Facts<'s> {
     }
 }
 
-/// The node a role binds `var` to first: its first step write, else its setup write.
 pub(super) fn first_writer<'s>(
     facts: &Facts<'s>,
     role: &str,

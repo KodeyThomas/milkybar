@@ -1,6 +1,3 @@
-//! Offline checker for `mb-model-check-cert-v1` records. Acceptance means the record is well-formed
-//! and correctly scoped, not that the claim is true.
-
 pub mod check;
 pub mod digest;
 pub mod error;

@@ -1,6 +1,3 @@
-//! The run seam (WS18 M9a): the engine builds every run through its [`RunSource`], and a
-//! source that reports a gap gets no `HOLDS`.
-
 use std::cell::Cell;
 use std::mem::discriminant;
 
@@ -18,7 +15,6 @@ use super::tests::{is_holds, verdict};
 use super::{AttackOptions, AttackReport, Verdict, attack};
 use crate::ast::Protocol;
 
-/// The AST engine, counting its runs and reporting `gap`.
 struct Probe<'p> {
     ast: Ast<'p>,
     runs: Cell<usize>,

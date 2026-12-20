@@ -1,10 +1,3 @@
-//! `milkybar vm-run` against `milkybar run`: under the same seeded RNG, the host's output for the
-//! lowered roles on the VM equals the runtime's, honest and under `--tamper` / `--drop`.
-//!
-//! The default tests cover Schnorr and Diffie-Hellman with every fault, and the secp256k1 twin of
-//! every runnable example (`group::twin`: each Ristretto255 declaration names
-//! `Secp256k1 encoding sec1_compressed hash sha256` instead); the full legacy sweep is `cargo test -p milkybar-host --release -- --ignored`.
-
 use std::path::{Path, PathBuf};
 
 use milkybar_core::ast::Protocol;
@@ -28,7 +21,6 @@ fn walk(dir: &Path, out: &mut Vec<PathBuf>) {
     }
 }
 
-/// Every example (outside `examples/lang/`) that `milkybar run` accepts, sorted.
 fn runnable() -> Vec<(String, String, Protocol)> {
     let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
     let mut files = Vec::new();
@@ -52,20 +44,15 @@ fn runnable() -> Vec<(String, String, Protocol)> {
         .collect()
 }
 
-/// How a run with faults compared.
 #[derive(Debug, Default)]
 struct Tally {
     same: usize,
-    /// The host stopped a role the runtime kept running: equal wherever both ran.
     stopped: usize,
-    /// A role blocked on a dropped message it never reads: the runtime runs on, the host refuses.
     refused: usize,
 }
 
-/// What a command prints, or its error.
 type Printed = Result<Output, String>;
 
-/// `milkybar run` (`Err`: the runtime's error) and `milkybar vm-run` for one fault set.
 fn outputs(
     host: &Host,
     proto: &Protocol,
@@ -91,8 +78,6 @@ fn outputs(
     Ok((ours, host_output(host, proto, source, &run, trace)))
 }
 
-/// The host's output may differ only where it stopped a role: a check it never ran or a message
-/// it never sent. Never may it accept what the runtime rejects.
 fn compare(
     faults: &[Fault],
     strict: bool,
@@ -132,7 +117,6 @@ fn compare(
     Ok(())
 }
 
-/// Honest (with `--trace`), then `--tamper` and `--drop` of every wire variable.
 fn check(
     name: &str,
     source: &str,
@@ -157,7 +141,7 @@ fn check(
         .filter(|m| matches!(m.channel, Channel::Wire { .. }))
         .map(|m| m.var.as_str())
         .collect();
-    vars.sort();
+    vars.sort_unstable();
     vars.dedup();
     for var in vars {
         for fault in [Fault::Tamper(var.into()), Fault::Drop(var.into())] {
@@ -174,7 +158,7 @@ fn sweep(filter: impl Fn(&str) -> bool, strict: bool) {
 }
 
 fn sweep_over(examples: Vec<(String, String, Protocol)>, strict: bool) {
-    let threads = std::thread::available_parallelism().map_or(4, |n| n.get());
+    let threads = std::thread::available_parallelism().map_or(4, std::num::NonZero::get);
     let started = std::time::Instant::now();
     let results: Vec<(Vec<String>, Tally)> = std::thread::scope(|scope| {
         let handles: Vec<_> = (0..threads)
@@ -234,7 +218,6 @@ fn every_example_matches_the_runtime() {
     sweep(|_| true, false);
 }
 
-/// The secp256k1 twin of every runnable legacy example that `milkybar run` accepts.
 #[test]
 fn secp256k1_twins_match_the_runtime() {
     let twins = runnable()

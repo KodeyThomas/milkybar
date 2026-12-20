@@ -1,9 +1,3 @@
-//! Attacks on agreement goals whose acceptance condition the derivation search
-//! cannot solve (a `hash`, `hash_scalar` or `inv` in `verify`, several verifying
-//! roles, step asserts). The attacker delivers on a wire exactly the value the
-//! verifier's assert compares it with, and the delivery is kept only when the
-//! attacker's knowledge before that slot already derives the value.
-
 use std::mem::discriminant;
 
 use rand_core::{CryptoRng, RngCore};
@@ -23,8 +17,6 @@ use crate::group::Field;
 use crate::span::Span;
 use crate::term::Value;
 
-/// A recording RNG: rewinding it replays the same draws, so a run can be
-/// repeated with one delivery changed and every honest value kept.
 struct Tape<'r, R> {
     rng: &'r mut R,
     log: Vec<u8>,
@@ -59,27 +51,19 @@ impl<R: RngCore> RngCore for Tape<'_, R> {
 
 impl<R: CryptoRng> CryptoRng for Tape<'_, R> {}
 
-/// One send slot of a session, seen from the verifier.
 pub(super) struct Slot<'p> {
     pub(super) var: &'p str,
     pub(super) to_verifier: bool,
-    /// What the verifier compares the delivered value with, when one of its
-    /// `verify` asserts is `var == E` or `E == var`.
     pub(super) expected: Option<Expected<'p>>,
 }
 
-/// The other side of the `verify` equality a delivered value is compared with.
 #[derive(Clone, Copy)]
 pub(super) enum Expected<'p> {
-    /// On the AST engine, the expression `E`.
     Expr(&'p Expr),
-    /// On the VM source, the side (`true`: the right one) of the summary's equality for the
-    /// assertion at the span, whose value the run records.
     Side(Span, bool),
 }
 
 impl Expected<'_> {
-    /// The value the verifier of `session` compares with in `run`.
     fn value<R: RngCore + CryptoRng, F: Field>(
         self,
         run: &mut RunData<'_, R, F>,
@@ -96,13 +80,11 @@ impl Expected<'_> {
     }
 }
 
-/// The wires whose expected value the oracle knows, for the engines' differential.
 pub(super) fn describe_slots(slots: &[Slot<'_>]) -> String {
     let named = slots.iter().filter(|s| s.expected.is_some()).map(|s| s.var);
     named.collect::<Vec<_>>().join(", ")
 }
 
-/// The send slots of a session in protocol order, each to the verifier or not.
 fn send_slots<'p>(
     proto: &'p Protocol,
     verifier: &str,
@@ -148,9 +130,6 @@ pub(super) fn slots<'p>(proto: &'p Protocol, verifier: &str) -> Vec<Slot<'p>> {
     send_slots(proto, verifier, compared)
 }
 
-/// [`slots`] from the summaries: a wire's expected value is the other side of the first
-/// protocol equality of the verifier's `verify` entry, in line order, that compares the
-/// delivered variable itself (its field or delivery) with something.
 pub(super) fn summary_slots<'p>(
     proto: &'p Protocol,
     summary: &Summary,
@@ -187,7 +166,6 @@ pub(super) fn summary_slots<'p>(
     send_slots(proto, verifier, compared)
 }
 
-/// The oracle search for one agreement goal.
 pub(super) struct Oracle<'a, S> {
     pub(super) src: &'a S,
     pub(super) sessions: usize,
@@ -197,10 +175,6 @@ pub(super) struct Oracle<'a, S> {
 }
 
 impl<S> Oracle<'_, S> {
-    /// Search menu configurations in which some wires to the verifier carry the
-    /// value its assert expects. A run is reported only when it violates the
-    /// goal and every such value is derivable from what the attacker held before
-    /// its slot, confirmed against the concrete value.
     pub(super) fn attack<R: RngCore + CryptoRng, F: Field>(
         &self,
         rng: &mut R,
@@ -233,11 +207,6 @@ impl<S> Oracle<'_, S> {
                 .collect()
         };
         let kind = |k: usize| sent[k].as_ref().map(discriminant);
-        // `None` is the oracle delivery, placed right after `Honest`. A wire to
-        // the verifier may also carry a copy of an earlier wire of its session
-        // with the same type. Offset is left out: its Bytes form is an attacker
-        // atom built from the honest value, which the timed knowledge would
-        // treat as known before that value exists.
         let menus: Vec<Vec<Option<Opt<F>>>> = (0..honest.len())
             .map(|k| {
                 let mut opts: Vec<Option<Opt<F>>> = options_for(k / nslots, false)
@@ -260,9 +229,6 @@ impl<S> Oracle<'_, S> {
                 opts
             })
             .collect();
-        // Wires with an expected value come first, then the other wires to the
-        // verifier, so an oracle delivery with a few changed wires is reached
-        // however many wires precede it.
         let mut order: Vec<usize> = (0..menus.len()).collect();
         order.sort_by_key(|k| {
             let slot = &slots[k % nslots];
@@ -304,9 +270,6 @@ impl<S> Oracle<'_, S> {
     {
         let (verifier, nslots) = (self.goal.verifier, choice.len() / self.sessions);
         let mut values: Vec<Option<Value>> = vec![None; oracle.len()];
-        // The expected value can depend on the delivery itself through later
-        // steps; repeat until the delivered value is the one the verifier
-        // expects.
         for _ in 0..3 {
             tape.pos = 0;
             let mut config: Vec<Opt<F>> = choice
@@ -402,8 +365,6 @@ fn forced<F: Field>(var: &str, verifier: &str, val: &Value) -> Opt<F> {
     })
 }
 
-/// Up to `cap` menu configurations, fewest non-honest wires first; each
-/// menu's first option is `Honest`, and wires are varied in `order`.
 fn by_deviations<F: Field>(
     menus: &[Vec<Option<Opt<F>>>],
     order: &[usize],

@@ -1,10 +1,3 @@
-//! The main correctness gate: for every runnable example, and over secp256k1 for its twin and
-//! the secp256k1 examples, the generated entries driven on the reference interpreter, and as
-//! lowered artifacts on the VM, under the runtime's recorded RNG stream reproduce the runtime's
-//! wire bytes, final role state and check results, honest and under `milkybar run --tamper VAR`;
-//! and a flipped wire bit is accepted or rejected exactly as the runtime's replay of that
-//! delivery.
-
 mod common;
 
 use std::collections::{BTreeMap, BTreeSet, HashSet};
@@ -21,15 +14,14 @@ use milkybar_proto::{AssertKind, Channel, Generated, Ty};
 use milkybar_vm::Profile;
 use rand_core::{CryptoRng, RngCore};
 
-/// A deterministic RNG that records every `fill_bytes` call: one call per `random(...)`.
 struct Recorder {
     state: u64,
     draws: Vec<Vec<u8>>,
 }
 
 impl Recorder {
-    fn new(seed: u64) -> Recorder {
-        Recorder {
+    fn new(seed: u64) -> Self {
+        Self {
             state: seed,
             draws: Vec::new(),
         }
@@ -47,7 +39,6 @@ impl RngCore for Recorder {
 
     fn fill_bytes(&mut self, dest: &mut [u8]) {
         for b in dest.iter_mut() {
-            // splitmix64
             self.state = self.state.wrapping_add(0x9E37_79B9_7F4A_7C15);
             let mut z = self.state;
             z = (z ^ (z >> 30)).wrapping_mul(0xBF58_476D_1CE4_E5B9);
@@ -65,7 +56,6 @@ impl RngCore for Recorder {
 
 impl CryptoRng for Recorder {}
 
-/// A value's wire encoding: `None` for a point with none (the secp256k1 identity).
 fn encode(v: &Value) -> Option<Vec<u8>> {
     Some(match v {
         Value::Scalar(s) => s.to_bytes().to_vec(),
@@ -87,8 +77,6 @@ fn decode(group: GroupId, ty: Ty, b: &[u8]) -> Option<Value> {
     }
 }
 
-/// The runtime's `--tamper` corruption, applied to a wire encoding: `None` when the corrupted
-/// value has no encoding, which the runtime's codec loses.
 fn corrupt(group: GroupId, ty: Ty, b: &[u8]) -> Option<Vec<u8>> {
     encode(
         &match decode(group, ty, b).expect("honest wire value decodes") {
@@ -105,7 +93,6 @@ fn corrupt(group: GroupId, ty: Ty, b: &[u8]) -> Option<Vec<u8>> {
     )
 }
 
-/// How each flipped wire bit was checked.
 #[derive(Default)]
 struct Flips {
     invalid: usize,
@@ -118,13 +105,11 @@ struct Case<'a> {
     g: &'a Generated,
     group: GroupId,
     exec: Box<dyn Executor + 'a>,
-    /// Converts state points to their encoding.
     interp: Interp,
     seed: u64,
 }
 
 impl Case<'_> {
-    /// The runtime under a recorded stream, and that stream as the generated draws.
     fn runtime(&self, faults: Vec<Fault>) -> Result<(RunReport, Vec<[u8; 64]>), String> {
         let mut rng = Recorder::new(self.seed);
         let report = milkybar_host::oracle::run(self.proto, &RunOptions { faults }, &mut rng)
@@ -221,7 +206,6 @@ impl Case<'_> {
                         .map_err(|e| format!("{e:?}"))?,
                     _ => raw.to_vec(),
                 };
-                // `mbp_point_wire` gives the identity, which has no encoding, as all zero.
                 let theirs = &report.roles[&role.name][&v.name];
                 let zero = || vec![0; self.g.backend.wire_len(v.ty)];
                 if ours != encode(theirs).unwrap_or_else(zero) {
@@ -232,7 +216,6 @@ impl Case<'_> {
         Ok(draws)
     }
 
-    /// `milkybar run --tamper VAR` against the same corruption on the generated roles' wire.
     fn tamper(&mut self, var: &str) -> Result<(), String> {
         let (report, draws) = self.runtime(vec![Fault::Tamper(var.to_string())])?;
         let (msgs, group) = (self.g.messages.clone(), self.group);
@@ -276,10 +259,6 @@ impl Case<'_> {
         Ok(())
     }
 
-    /// Flip the low bit of byte `at` of a wire message (from the end when negative). An invalid
-    /// encoding must be rejected by its receiver's decode; a valid one must give the same
-    /// accepting roles as the runtime's replay of that delivery (`runtime::replay`, which aborts a
-    /// role on a failed assert as the generated code does).
     fn flip(
         &mut self,
         draws: &[[u8; 64]],
@@ -342,9 +321,6 @@ impl Case<'_> {
             .filter(|(_, a)| **a)
             .map(|(r, _)| r.name.clone())
             .collect();
-        // The replay delivers nothing after an aborted sender and aborts a receiver only when it
-        // reads the missing value; the generated host blocks the receiving entry. So a role that
-        // blocked may accept in the replay only; otherwise acceptance must match exactly.
         let blocked = s
             .aborted
             .iter()
@@ -368,7 +344,6 @@ impl Case<'_> {
     }
 }
 
-/// The whole gate for one example, on the interpreter or (with a profile) on the VM.
 fn check(name: &str, proto: &Protocol, vm: Option<&Profile>, n: &mut Flips) -> Result<(), String> {
     let g = milkybar_proto::generate(proto).map_err(|d| d.message)?;
     let options = InterpOptions {
@@ -404,8 +379,6 @@ fn check(name: &str, proto: &Protocol, vm: Option<&Profile>, n: &mut Flips) -> R
     for var in &vars {
         case.tamper(var)?;
     }
-    // The first byte, and over secp256k1 also the last: flipping a compressed point's prefix
-    // only negates it, while its x is invalid about half the time.
     let at: &[isize] = match case.group {
         GroupId::Ristretto255 => &[0],
         GroupId::Secp256k1 => &[0, -1],
@@ -419,7 +392,7 @@ fn check(name: &str, proto: &Protocol, vm: Option<&Profile>, n: &mut Flips) -> R
 }
 
 fn sweep(examples: Vec<(String, String, Protocol)>, vm: Option<&Profile>) {
-    let threads = std::thread::available_parallelism().map_or(4, |n| n.get());
+    let threads = std::thread::available_parallelism().map_or(4, std::num::NonZero::get);
     let results: Vec<(Vec<String>, Flips)> = std::thread::scope(|scope| {
         let handles: Vec<_> = (0..threads)
             .map(|t| {
@@ -484,8 +457,6 @@ fn compiled_secp256k1_roles_match_the_runtime() {
     sweep(common::secp256k1(), Some(&Profile::default_profile()));
 }
 
-/// `vm-isa-2`, where the curve arithmetic and the hash compressions are precompiles: the same
-/// wire bytes, so the frozen v1 protocol hash is unchanged.
 fn isa_2() -> Profile {
     Profile {
         gas_schedule_id: 2,
@@ -521,9 +492,6 @@ fn inverse_of_zero_traps() {
     assert!(err.contains("Trap"), "{err}");
 }
 
-/// Over secp256k1 the identity has no encoding: sending it is the sender's `REVERT` and hashing it
-/// the hashing role's, as the runtime's replay aborts that role and `run` refuses. The receiver
-/// blocks, where the replay, which never makes it read the value, accepts it.
 #[test]
 fn secp256k1_identity_is_the_senders_revert() {
     let sources = [
@@ -579,9 +547,6 @@ fn secp256k1_identity_is_the_senders_revert() {
     }
 }
 
-/// Over secp256k1 a `knows` import of the identity aborts the owner and blocks the importer,
-/// in the runtime's replay (`run` refuses it, as a send) and in the generated code on the
-/// interpreter and the VM.
 #[test]
 fn secp256k1_knows_of_the_identity_aborts_the_owner() {
     let src = "protocol T { group G = Secp256k1 encoding sec1_compressed hash sha256; \

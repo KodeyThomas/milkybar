@@ -1,14 +1,3 @@
-//! The calibration harness of `crates/milkybar-vm/README.md`, section 6: it
-//! measures the `vm-isa-2` bytecode throughput `k` (gas per ns, the median over
-//! lowered workloads that call no precompile) and the worst-case time `t` of
-//! every precompile on worst-case public parameters, derives each schedule 2
-//! constant by the rule `ceil(1.5 k t)`, and fails if any price is below it.
-//!
-//! Run on an idle machine with `scripts/calibrate-precompiles.sh`; it waits
-//! for the one-minute load average to fall below `CALIBRATION_MAX_LOAD`
-//! (default 1) before each of `CALIBRATION_RUNS` runs (default 5) and keeps
-//! the worst time of each case.
-
 use std::collections::BTreeMap;
 use std::hint::black_box;
 use std::time::{Duration, Instant};
@@ -32,7 +21,6 @@ fn n(v: u64) -> U256 {
     U256::from_u64(v)
 }
 
-/// SplitMix64 words.
 fn word(i: u64) -> U256 {
     let mut s = 0x1234_5678u64.wrapping_mul(i + 1);
     U256(std::array::from_fn(|_| {
@@ -42,7 +30,6 @@ fn word(i: u64) -> U256 {
     }))
 }
 
-/// The best time per call in ns over five batches of about 20 ms each.
 fn time(mut f: impl FnMut()) -> f64 {
     let start = Instant::now();
     f();
@@ -59,7 +46,6 @@ fn time(mut f: impl FnMut()) -> f64 {
         .fold(f64::MAX, f64::min)
 }
 
-/// The one-minute load average, where the platform reports it.
 fn load() -> Option<f64> {
     let text = std::fs::read_to_string("/proc/loadavg").ok().or_else(|| {
         let out = std::process::Command::new("sysctl")
@@ -72,15 +58,14 @@ fn load() -> Option<f64> {
         .find_map(|w| w.trim_matches(['{', '}']).parse().ok())
 }
 
-/// A prime `c 2^s + 1` (Fermat to five bases, enough for a timing input)
-/// and its least quadratic non-residue.
 fn prime_with_two_adicity(s: usize) -> (U256, U256) {
     let pow = |a: U256, e: U256, m: U256| run(F_POW, &[a, e, m]).0;
     for c in (1u64..).step_by(2) {
         let m = n(c).shift_left(s as u32).wrapping_add(U256::ONE);
-        if m.shift_right(s as u32) != n(c) {
-            panic!("no prime with 2-adicity {s} below 2^256");
-        }
+        assert!(
+            m.shift_right(s as u32) == n(c),
+            "no prime with 2-adicity {s} below 2^256"
+        );
         let minus = m.wrapping_sub(U256::ONE);
         if [2, 3, 5, 7, 11]
             .iter()
@@ -94,10 +79,8 @@ fn prime_with_two_adicity(s: usize) -> (U256, U256) {
     unreachable!()
 }
 
-/// One measured case: `(op, mode, n)` and the label of its input.
 type Case = (u8, u8, usize, String);
 
-/// Every case's worst-case input words.
 fn cases() -> Vec<(Case, Vec<U256>)> {
     let p25519 = hex("7fffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffed");
     let psecp = hex("fffffffffffffffffffffffffffffffffffffffffffffffffffffffefffffc2f");
@@ -120,19 +103,15 @@ fn cases() -> Vec<(Case, Vec<U256>)> {
         }
         push(F_POW, FIELD_256, 1, label, vec![a, U256::MAX, m]);
     }
-    // F_SQRT over the public 2-adicity `s` of `m - 1`.
     let bls = hex("73eda753299d7d483339d80809a1d80553bda402fffe5bfeffffffff00000001");
     let mut sqrt = vec![(psecp, n(3)), (p25519, n(2)), (bls, n(7))];
     sqrt.extend([64, 128, 192, 224].map(prime_with_two_adicity));
-    // The descriptor takes any odd modulus, so `s` runs to 255 (`2^255 + 1`), past the last prime
-    // (224); a composite modulus runs the same constant-time loop, with any `z`.
     let top = U256::ONE.shift_left(255).wrapping_add(U256::ONE);
     sqrt.extend([232, 240, 248].map(|s| (top.wrapping_add(U256::ONE.shift_left(s)), n(3))));
     sqrt.push((top, n(3)));
     for (m, z) in sqrt {
         push(F_SQRT, FIELD_256, 1, "", vec![n(4), z, m]);
     }
-    // Curves: edwards25519 and secp256k1, their base points.
     let ed = [
         p25519,
         p25519.wrapping_sub(U256::ONE),
@@ -157,7 +136,6 @@ fn cases() -> Vec<(Case, Vec<U256>)> {
         ("secp256k1", SW_256, vec![gx, gy, U256::ONE], sw),
     ];
     for (label, mode, base, desc) in shapes {
-        // A second point, 7 * base, at a non-trivial projective scale.
         let mut q = run_op(EC_SMUL, mode, &[[n(7)].as_slice(), &base, &desc].concat()).0
             [..base.len()]
             .to_vec();
@@ -176,7 +154,6 @@ fn cases() -> Vec<(Case, Vec<U256>)> {
             push(EC_SMUL, mode, 1, &format!("{label}, {what}"), words.clone());
             push(EC_SMUL_VT, mode, 1, &format!("{label}, {what}"), words);
         }
-        // Distinct points (i + 2) * base for up to 256 terms.
         let points: Vec<Vec<U256>> = (0..MAX_TERMS)
             .map(|i| {
                 let w = [&[n(i + 2)], p.as_slice(), &desc].concat();
@@ -213,8 +190,6 @@ fn measure_op((op, mode, _, _): &Case, words: &[U256]) -> f64 {
     }
 }
 
-/// `k`: gas per ns of `vm-isa-2` bytecode on lowered workloads that call no precompile (the
-/// `lib/lang` libraries call them at isa 2, so they would measure the prices being derived).
 fn throughput() -> Vec<(&'static str, f64)> {
     let file = |f: &str| {
         let path = format!("{}/../../{f}", env!("CARGO_MANIFEST_DIR"));
@@ -262,7 +237,6 @@ fn throughput() -> Vec<(&'static str, f64)> {
         .collect()
 }
 
-/// Up to 1,000 gas, a multiple of 8; above, of 100.
 fn round(g: f64) -> u64 {
     let g = g.ceil().max(1.0) as u64;
     let step = if g <= 1_000 { 8 } else { 100 };
@@ -296,8 +270,6 @@ fn calibrate() {
     let cases = cases();
     let mut worst = vec![0f64; cases.len()];
     let mut k_runs = Vec::new();
-    // Earlier reports (`CALIBRATION_PRIOR`, comma-separated paths) count as runs too: the
-    // last report in each gives its `k` and the worst time of every case it has, by row.
     let prior = std::env::var("CALIBRATION_PRIOR").unwrap_or_default();
     for path in prior.split(',').filter(|p| !p.is_empty()) {
         let text = std::fs::read_to_string(path).expect("prior report readable");
@@ -351,7 +323,6 @@ fn calibrate() {
                 .join(", ")
         );
         k_runs.push(median);
-        // A full report after every run, so a run cut short still leaves one.
         println!("\n## After {r} of {runs} runs\n");
         under = report(&cases, &worst, &k_runs);
     }
@@ -362,10 +333,7 @@ fn calibrate() {
     );
 }
 
-/// Prints every case's worst time, `ceil(1.5 k t)` and price, and the schedule
-/// constants derived from them; returns the cases priced below the rule.
 fn report(cases: &[(Case, Vec<U256>)], worst: &[f64], k_runs: &[f64]) -> Vec<String> {
-    // The pessimistic pairing: the largest `k` with every case's worst time.
     let k = k_runs.iter().copied().fold(0.0, f64::max);
     let needs = |t: f64| (1.5 * k * t).ceil();
     println!("\nk = {k:.4} gas/ns (largest per-run median)\n");
@@ -393,7 +361,6 @@ fn report(cases: &[(Case, Vec<U256>)], worst: &[f64], k_runs: &[f64]) -> Vec<Str
         let e = need.entry(key).or_default();
         *e = e.max(g);
     }
-    // The constants, derived from the needs.
     let get = |op, mode, terms| need[&(op, mode, terms, String::new())];
     let max = |keys: &[(u8, u8)]| keys.iter().map(|&(o, m)| get(o, m, 1)).fold(0.0, f64::max);
     let mut derived: Vec<(&str, u64, u64)> = vec![
@@ -413,7 +380,6 @@ fn report(cases: &[(Case, Vec<U256>)], worst: &[f64], k_runs: &[f64]) -> Vec<Str
     let (s0, g0) = sqrt.iter().min_by_key(|(s, _)| *s).copied().unwrap();
     let step = sqrt
         .iter()
-        // The loop's slope, from the large `s` where it dominates the noise.
         .filter(|(s, _)| *s >= 32)
         .map(|&(s, g)| ((g - g0) / (s * s - s0 * s0) as f64).ceil() as u64)
         .max()
@@ -439,9 +405,6 @@ fn report(cases: &[(Case, Vec<U256>)], worst: &[f64], k_runs: &[f64]) -> Vec<Str
         G_EC_NEG,
         round(max(&[(EC_NEG, SW_256), (EC_NEG, TE_256)])),
     ));
-    // `V`: Weierstrass validation is a discriminant, priced at its M4 value;
-    // the Edwards `V` is what Edwards `EC_ON_CURVE` costs beyond the shared
-    // `G_EC_ON_CURVE`, itself the Weierstrass price less `V_SW`.
     let v_sw = G_EC_V_SW;
     let on_curve = round(get(EC_ON_CURVE, SW_256, 1) - v_sw as f64);
     let v_te = round(get(EC_ON_CURVE, TE_256, 1) - on_curve as f64);
@@ -481,7 +444,6 @@ fn report(cases: &[(Case, Vec<U256>)], worst: &[f64], k_runs: &[f64]) -> Vec<Str
             ["G_EC_SMUL_VT_TE", "G_EC_MSM_VT_TE"],
         ),
     ] {
-        // One term of `EC_MSM*` runs the `EC_SMUL*` code: both bound the base.
         let base = round(get(smul, mode, 1).max(get(msm, mode, 1)) - v as f64);
         let total = (base + v) as f64;
         let term = need
@@ -518,7 +480,6 @@ fn report(cases: &[(Case, Vec<U256>)], worst: &[f64], k_runs: &[f64]) -> Vec<Str
     under
 }
 
-/// A case's row key in the report: op, mode, terms and its input label (`s` for `F_SQRT`).
 fn row(&(op, mode, terms, ref label): &Case, words: &[U256]) -> String {
     let label = match op {
         F_SQRT => format!("s = {}", two_adicity(*words.last().unwrap())),

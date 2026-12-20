@@ -11,36 +11,34 @@ use crate::term::Value;
 pub(super) struct Mono(pub(super) Vec<(usize, u32)>);
 
 impl Mono {
-    fn one() -> Mono {
-        Mono(Vec::new())
+    fn one() -> Self {
+        Self(Vec::new())
     }
 
-    pub(super) fn mul(&self, o: &Mono) -> Mono {
+    pub(super) fn mul(&self, o: &Self) -> Self {
         let mut m: BTreeMap<usize, u32> = BTreeMap::new();
         for (a, e) in self.0.iter().chain(o.0.iter()) {
             let slot = m.entry(*a).or_insert(0);
             *slot = slot.saturating_add(*e);
         }
-        Mono(m.into_iter().collect())
+        Self(m.into_iter().collect())
     }
 
     fn degree(&self) -> u64 {
         self.0.iter().map(|(_, e)| u64::from(*e)).sum()
     }
 
-    /// `self / o` when `o` divides it.
-    fn div(&self, o: &Mono) -> Option<Mono> {
+    fn div(&self, o: &Self) -> Option<Self> {
         let mut m: BTreeMap<usize, u32> = self.0.iter().copied().collect();
         for (a, e) in &o.0 {
             let slot = m.get_mut(a).filter(|x| **x >= *e)?;
             *slot -= e;
         }
-        Some(Mono(m.into_iter().filter(|(_, e)| *e > 0).collect()))
+        Some(Self(m.into_iter().filter(|(_, e)| *e > 0).collect()))
     }
 
-    /// Graded lexicographic order, a monomial order as exact division needs.
-    fn grlex(&self, o: &Mono) -> Ordering {
-        let exp = |m: &Mono| -> BTreeMap<usize, u32> { m.0.iter().copied().collect() };
+    fn grlex(&self, o: &Self) -> Ordering {
+        let exp = |m: &Self| -> BTreeMap<usize, u32> { m.0.iter().copied().collect() };
         let (a, b) = (exp(self), exp(o));
         let atoms: BTreeSet<usize> = a.keys().chain(b.keys()).copied().collect();
         self.degree().cmp(&o.degree()).then_with(|| {
@@ -53,30 +51,27 @@ impl Mono {
     }
 }
 
-/// A polynomial over the atoms with coefficients in `F`, the engine's field,
-/// monomorphised per group.
 #[derive(Clone, PartialEq, Eq, Debug)]
 pub(super) struct Poly<F: Coeff>(pub(super) BTreeMap<Mono, F>);
 
 impl<F: Coeff> Default for Poly<F> {
     fn default() -> Self {
-        Poly(BTreeMap::new())
+        Self(BTreeMap::new())
     }
 }
 
-/// An exact division that ran out of reduction steps before it was settled.
 #[derive(Debug, PartialEq, Eq)]
 pub(super) struct StepsCut;
 
 impl<F: Coeff> Poly<F> {
     pub(super) fn constant(s: F) -> Self {
-        let mut p = Poly::default();
+        let mut p = Self::default();
         p.add_term(Mono::one(), s);
         p
     }
 
     pub(super) fn atom(id: usize) -> Self {
-        let mut p = Poly::default();
+        let mut p = Self::default();
         p.add_term(Mono(vec![(id, 1)]), F::ONE);
         p
     }
@@ -98,7 +93,7 @@ impl<F: Coeff> Poly<F> {
     }
 
     pub(super) fn neg(&self) -> Self {
-        Poly(self.0.iter().map(|(m, c)| (m.clone(), -*c)).collect())
+        Self(self.0.iter().map(|(m, c)| (m.clone(), -*c)).collect())
     }
 
     pub(super) fn sub(&self, o: &Self) -> Self {
@@ -106,7 +101,7 @@ impl<F: Coeff> Poly<F> {
     }
 
     pub(super) fn mul(&self, o: &Self) -> Self {
-        let mut r = Poly::default();
+        let mut r = Self::default();
         for (m1, c1) in &self.0 {
             for (m2, c2) in &o.0 {
                 r.add_term(m1.mul(m2), *c1 * *c2);
@@ -119,10 +114,6 @@ impl<F: Coeff> Poly<F> {
         self.0.keys().map(Mono::degree).max().unwrap_or(0)
     }
 
-    /// `Ok(Some(self / o))` when `o` divides `self` exactly and `Ok(None)` when
-    /// it does not, by multivariate division with at most `steps` reduction
-    /// steps; `Err(StepsCut)` when the steps ran out before either was settled.
-    /// The quotient is checked by multiplying back.
     pub(super) fn exact_div(&self, o: &Self, steps: usize) -> Result<Option<Self>, StepsCut> {
         let lead = |p: &Self| {
             p.0.iter()
@@ -132,16 +123,15 @@ impl<F: Coeff> Poly<F> {
         let Some((om, oc)) = lead(o) else {
             return Ok(None);
         };
-        let (mut rest, mut q) = (self.clone(), Poly::default());
+        let (mut rest, mut q) = (self.clone(), Self::default());
         for _ in 0..steps {
             let Some((m, c)) = lead(&rest) else {
                 return Ok((q.mul(o) == *self).then_some(q));
             };
-            // While `o` divides `rest`, its leading term divides rest's.
             let Some(d) = m.div(&om) else {
                 return Ok(None);
             };
-            let mut t = Poly::default();
+            let mut t = Self::default();
             t.add_term(d, c * oc.invert());
             rest = rest.sub(&t.mul(o));
             q = q.add(&t);
@@ -154,7 +144,7 @@ impl<F: Coeff> Poly<F> {
     }
 
     pub(super) fn scale(&self, k: &F) -> Self {
-        let mut out = Poly::default();
+        let mut out = Self::default();
         for (m, c) in &self.0 {
             let v = *c * *k;
             if v != F::ZERO {
@@ -169,9 +159,7 @@ impl<F: Coeff> Poly<F> {
 pub(super) enum Sym<F: Field> {
     Scalar(Poly<F>),
     Point(Poly<F>),
-    /// A whole byte atom.
     Bytes(usize),
-    /// Any other byte string, in the `bytes/1` normal form (`bytes.rs`).
     Cat(Vec<Part>),
     Bool,
     Str(String),
@@ -189,27 +177,22 @@ pub(super) struct Atom<F: Field> {
     pub(super) deps: Option<Vec<Sym<F>>>,
     pub(super) attacker: bool,
     pub(super) key: Option<(bool, String, Vec<Sym<F>>)>,
-    /// The concrete values a destructor yields: the plaintext of an `E.enc`
-    /// ciphertext, the items of an `S.sign` signature.
     pub(super) plain: Vec<Value>,
 }
 
 pub(super) enum Ev {
     Unbound,
-    /// A malformed protocol expression. The span is that of the innermost
-    /// expression whose evaluation raised it, filled in by `Ctx::eval`.
     Fatal(String, Option<Span>),
 }
 
 impl Ev {
-    pub(super) fn fatal(message: impl Into<String>) -> Ev {
-        Ev::Fatal(message.into(), None)
+    pub(super) fn fatal(message: impl Into<String>) -> Self {
+        Self::Fatal(message.into(), None)
     }
 
-    /// Attach `span` to a fatal error that has none yet; inner spans win.
-    pub(super) fn at(self, span: Span) -> Ev {
+    pub(super) fn at(self, span: Span) -> Self {
         match self {
-            Ev::Fatal(message, None) => Ev::Fatal(message, Some(span)),
+            Self::Fatal(message, None) => Self::Fatal(message, Some(span)),
             other => other,
         }
     }
@@ -217,12 +200,6 @@ impl Ev {
 
 pub(super) type Env<F> = HashMap<String, Dual<F>>;
 
-/// Split a point equation `p == 0` over several declared generators into one
-/// scalar equation per generator: the coefficient of each. Hashed-to-curve
-/// generators have no known discrete-log relation, so `p` vanishes exactly when
-/// every coefficient does. A polynomial without a generator is a scalar equation
-/// and comes back whole. `None` when a term holds two generators, a generator to
-/// a power, or mixes generator terms with generator-free ones.
 pub(super) fn split_generators<F: Coeff>(p: &Poly<F>, gens: &[usize]) -> Option<Vec<Poly<F>>> {
     let mut parts: BTreeMap<Option<usize>, Poly<F>> = BTreeMap::new();
     for (m, c) in &p.0 {
@@ -241,10 +218,6 @@ pub(super) fn split_generators<F: Coeff>(p: &Poly<F>, gens: &[usize]) -> Option<
     Some(parts.into_values().filter(|q| !q.0.is_empty()).collect())
 }
 
-/// Strip the anchor generator from a polynomial, turning a point into the scalar
-/// polynomial that names it relative to that generator. Returns `None` when the
-/// polynomial is not uniformly one generator deep (an identity point or a value
-/// mixing generators), where the linear attacker model does not apply.
 pub(super) fn strip_gen0<F: Coeff>(p: &Poly<F>, gen0: Option<usize>) -> Option<Poly<F>> {
     let Some(g) = gen0 else {
         return Some(p.clone());
@@ -295,9 +268,6 @@ pub(super) fn poly_mul_bounded<F: Coeff>(a: &Poly<F>, b: &Poly<F>) -> Option<Pol
     (r.0.len() <= MAX_SUBST_TERMS).then_some(r)
 }
 
-/// Replace the given atoms by polynomials, expanding monomials. Substitutions are
-/// applied in delivery order, so one pass is enough. Returns `None` if the
-/// expansion exceeds the term budget.
 pub(super) fn subst_poly<F: Coeff>(p: &Poly<F>, map: &HashMap<usize, Poly<F>>) -> Option<Poly<F>> {
     if map.is_empty() {
         return Some(p.clone());
@@ -337,8 +307,6 @@ pub(super) fn marker_linear_poly<F: Coeff>(p: &Poly<F>, markers: &BTreeSet<usize
     true
 }
 
-/// Every atom the given polynomials depend on, including atoms reached through
-/// the inputs of hashes and inverses.
 pub(super) fn atom_closure<F: Field>(atoms: &[Atom<F>], roots: Vec<usize>) -> BTreeSet<usize> {
     let mut seen: BTreeSet<usize> = BTreeSet::new();
     let mut todo = roots;

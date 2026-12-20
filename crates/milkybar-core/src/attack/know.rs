@@ -15,7 +15,6 @@ use super::timed::Grant;
 use crate::group::Field;
 use crate::term::Value;
 
-/// A named row of the attacker's knowledge: its polynomial and concrete value.
 type Row<F, V> = (String, Poly<F>, V);
 type PtInputs<F> = (
     Vec<Row<F, F>>,
@@ -29,7 +28,6 @@ pub(super) struct Know<'a, F: Field> {
     pub(super) scalars: Vec<Row<F, F>>,
     pub(super) points: Vec<Row<F, F::Point>>,
     bytes: BTreeSet<usize>,
-    /// Byte ranges of atoms the attacker holds (`bytes/1`).
     ranges: Ranges,
     pub(super) known: BTreeSet<usize>,
     pub(super) sc_space: Option<Space<F>>,
@@ -37,38 +35,21 @@ pub(super) struct Know<'a, F: Field> {
     pub(super) pt_vals: std::cell::OnceCell<Vec<F::Point>>,
     pt_names: std::cell::OnceCell<Vec<String>>,
     pt_inputs: PtInputs<F>,
-    /// First declared generator atom, the base for `z * G` point rows.
     pub(super) gen0: Option<usize>,
-    /// Every declared generator atom. Each one has its own concrete point, so the
-    /// point span must carry a row per generator: otherwise `X + H` looks
-    /// underivable even though the attacker knows both `X` and `H`.
     generators: Vec<usize>,
     pub(super) sc_vals: Vec<F>,
     pub(super) names: Vec<String>,
-    /// The pairwise-product closure was cut by a budget, so `derivable` can
-    /// answer "no" for a target that really is derivable.
     truncated: bool,
-    /// Point-span construction hit its row/term budget.
     pub(super) pt_truncated: std::cell::Cell<bool>,
     budget: WorkBudget,
-    /// `inv` atoms whose argument has already been added as a scalar row because
-    /// the atom's value became derivable (`p = 1 / inv(p)`).
     inverted: BTreeSet<usize>,
-    /// Quotient rows added by `divide_rows`.
     quotients: usize,
-    /// Constructor atoms (`E.enc`, `S.sign`, `Q.encaps`) a destructor rule
-    /// has opened.
     opened: BTreeSet<usize>,
-    /// Byte atoms learnt by a destructor rule, with the atom each came from
-    /// and the rule's explanation.
     decrypted: BTreeMap<usize, (usize, (&'static str, &'static str))>,
 }
 
-/// Name prefix of a scalar row recovered by inverting a derivable `inv` value,
-/// so an explanation that uses one can say an inversion step was taken.
 const INVERSION_ROW: &str = "1/inv(..)";
 
-/// The explanation suffix for a derivation that used an inversion row.
 fn inversion_note(terms: &[String]) -> &'static str {
     if terms.iter().any(|t| t.contains(INVERSION_ROW)) {
         ", where `1/inv(..)` is an inversion step: the attacker derives the value of an inv(p) from its observations and inverts it to recover p"
@@ -77,13 +58,10 @@ fn inversion_note(terms: &[String]) -> &'static str {
     }
 }
 
-/// Whether an atom is an interned `inv(p)` result.
 pub(super) fn is_inv_atom<F: Field>(a: &Atom<F>) -> bool {
     matches!(&a.key, Some((true, tag, _)) if tag == "\0inv")
 }
 
-/// Form the products `b_i * b_j` of the scalar basis until they get too
-/// expensive. Returns true when the closure was cut short.
 pub(super) fn push_products<F: Field>(
     sc: &mut Vec<Row<F, F>>,
     singles: usize,
@@ -180,8 +158,6 @@ impl<'a, F: Field> Know<'a, F> {
         }
     }
 
-    /// Whether the attacker holds every part of a byte string: a literal, or
-    /// a range of an atom it knows or of which it holds a covering range.
     fn holds(&self, parts: &[Part]) -> bool {
         parts.iter().all(|p| match *p {
             Part::Atom { id, lo, hi } => self.known.contains(&id) || self.ranges.covers(id, lo, hi),
@@ -189,8 +165,6 @@ impl<'a, F: Field> Know<'a, F> {
         })
     }
 
-    /// Atoms every byte of which the attacker holds, now known whole.
-    /// Returns true when something was added.
     fn assemble(&mut self) -> bool {
         let whole: Vec<usize> = self.ranges.whole(self.atoms).collect();
         whole
@@ -205,8 +179,6 @@ impl<'a, F: Field> Know<'a, F> {
             let mut rest = Vec::new();
             for (a, e) in &m.0 {
                 if self.known.contains(a) {
-                    // Only a scalar can be folded into the coefficient; a known
-                    // atom of another type (a generator, say) stays a factor.
                     let Value::Scalar(v) = self.atoms[*a].val else {
                         rest.push((*a, *e));
                         continue;
@@ -279,9 +251,6 @@ impl<'a, F: Field> Know<'a, F> {
                 return Space::build_bounded(&[], self.pt_inputs.3, self.budget.clone()).0;
             }
             let (sc, singles, reduced_pts, track) = &self.pt_inputs;
-            // The first declared generator is the anchor row; every scalar row
-            // becomes `p * G0`. For a single-generator protocol this is the same
-            // span as before, shifted by the basepoint monomial.
             let gen0_poly = match self.gen0 {
                 Some(g) => Poly::atom(g),
                 None => Poly::constant(F::ONE),
@@ -451,11 +420,6 @@ impl<'a, F: Field> Know<'a, F> {
         }
     }
 
-    /// The destructor rules (`asym::opening`): from a known `E.enc(k, n, ad,
-    /// m)` whose key, nonce and associated data are derivable, the attacker
-    /// learns `m`; from a known `S.sign(sk, items..)`, the items; from a known
-    /// `Q.encaps(pk(sk), r)` whose `sk` is derivable, the key. Returns true
-    /// when something was added.
     fn open_known_constructors(&mut self) -> bool {
         let mut added = false;
         for (i, atom) in self.atoms.iter().enumerate() {
@@ -481,15 +445,13 @@ impl<'a, F: Field> Know<'a, F> {
                     (Sym::Scalar(p), Some(Value::Scalar(s)))
                         if !self.scalars.iter().any(|x| &x.1 == p) =>
                     {
-                        self.scalars.push((name.clone(), p.clone(), F::from_fq(s)))
+                        self.scalars.push((name.clone(), p.clone(), F::from_fq(s)));
                     }
                     (Sym::Point(p), Some(Value::Point(q)))
                         if !self.points.iter().any(|x| &x.1 == p) =>
                     {
-                        self.points.push((name.clone(), p.clone(), F::from_elem(q)))
+                        self.points.push((name.clone(), p.clone(), F::from_elem(q)));
                     }
-                    // A value with no concrete value (a symbolic-only run)
-                    // cannot become a row: the closure is incomplete.
                     (Sym::Scalar(_) | Sym::Point(_), None) => self.truncated = true,
                     _ => {}
                 }
@@ -498,13 +460,6 @@ impl<'a, F: Field> Know<'a, F> {
         added
     }
 
-    /// The inversion deduction: once the value of an `inv(p)` atom is derivable,
-    /// the attacker can invert it, so `p` itself becomes a known scalar row whose
-    /// concrete value is the inverse of the atom's concrete value. Returns true
-    /// when a row was added. `inv(0)` never produces an atom (the participant
-    /// aborts), and an atom with a zero or non-scalar value (a symbolic-only
-    /// placeholder) is skipped rather than inverted. Each row is charged to the
-    /// goal's work budget; a refused charge marks the closure truncated.
     fn invert_known_inv_atoms(&mut self) -> bool {
         let mut added = false;
         for (i, atom) in self.atoms.iter().enumerate() {
@@ -531,8 +486,6 @@ impl<'a, F: Field> Know<'a, F> {
             if self.scalars.iter().any(|x| &x.1 == arg) {
                 continue;
             }
-            // Name the row after an observation the inverted value came from, so
-            // the printed derivation points at something on the wire.
             let source = self
                 .scalars
                 .iter()
@@ -549,14 +502,6 @@ impl<'a, F: Field> Know<'a, F> {
         added
     }
 
-    /// The quotient deduction: the attacker can divide one observed scalar by
-    /// another with a nonzero value, but the span only forms sums and products.
-    /// When the divisor's polynomial divides the dividend's exactly (`x^3 / x^2`,
-    /// `a*(b + c) / (b + c)`), the quotient is a polynomial row with value
-    /// `va / vb`. At most `MAX_QUOTIENT_ROWS` rows are added; a new row past that
-    /// cap, a division cut short or a refused budget charge marks the closure
-    /// truncated. Adding rows only grows the attacker, and every derivation is
-    /// still confirmed on concrete values.
     fn divide_rows(&mut self) -> bool {
         let rows: Vec<Row<F, F>> = self
             .scalars
@@ -591,8 +536,6 @@ impl<'a, F: Field> Know<'a, F> {
                 {
                     continue;
                 }
-                // A new quotient past the cap is knowledge the attacker has and
-                // the closure would drop, so the closure is truncated.
                 if self.quotients >= MAX_QUOTIENT_ROWS {
                     self.truncated = true;
                     return added;
@@ -720,8 +663,6 @@ pub(super) struct KnowledgeSpec<'p> {
     pub(super) corrupt: &'p BTreeSet<String>,
     pub(super) leaks: &'p [(String, String)],
     pub(super) forward: bool,
-    /// Compromise placed in time (`timed.rs`): in the timed view from its
-    /// slot on, in the untimed one always.
     pub(super) timed: &'p [Grant],
 }
 
@@ -741,11 +682,6 @@ pub(super) fn build_knowledge_with_budget<'a, R: RngCore + CryptoRng, F: Field>(
     build_knowledge_until(run, spec, None, budget)
 }
 
-/// The attacker's knowledge, or with `before`, only what it holds before that
-/// global slot: earlier wires, role-level public and corrupted values, the
-/// long-term values of a timed grant that precedes the slot, and its own
-/// choices. Untimed leaks, forward compromise and session-level values are left
-/// out of the timed view, which under-approximates it.
 pub(super) fn build_knowledge_until<'a, R: RngCore + CryptoRng, F: Field>(
     run: &'a RunData<'_, R, F>,
     spec: &KnowledgeSpec<'_>,

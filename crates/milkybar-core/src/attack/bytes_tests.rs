@@ -1,6 +1,3 @@
-//! The `bytes/1` theory (`bytes.rs`): one test per equation, and partial,
-//! full and nested cover of an atom's bytes.
-
 use curve25519_dalek::scalar::Scalar;
 
 use super::algebra::{Atom, Dual, Poly, Sym};
@@ -9,7 +6,6 @@ use super::know::Know;
 use super::theory::{Answer, GroupTheory, Theory};
 use crate::term::Value;
 
-/// Byte atoms `x`, `y`, `z` of 32, 16 and 8 bytes, then `h = hash(x)`.
 fn atoms() -> Vec<Atom<Scalar>> {
     let byte = |label: &str, n: u8| Atom {
         label: label.into(),
@@ -41,7 +37,6 @@ fn whole(id: usize, atoms: &[Atom<Scalar>]) -> Vec<Part> {
     parts(&Sym::<Scalar>::Bytes(id), super::bytes::width(atoms, id)).unwrap()
 }
 
-/// The value of a normal form, as a `Dual` the attacker can hold.
 fn dual(atoms: &[Atom<Scalar>], p: Vec<Part>) -> Dual<Scalar> {
     Dual {
         val: Value::Bytes(value(atoms, &p).unwrap()),
@@ -78,7 +73,6 @@ fn adjacent_slices_of_one_atom_concatenate_to_one_slice() {
     let x = whole(X, &atoms);
     let (l, r) = (slice(&x, 3, 11).unwrap(), slice(&x, 11, 20).unwrap());
     assert_eq!(concat(l, r), vec![range(X, 3, 20)]);
-    // The two halves of an atom are the atom itself.
     let (l, r) = (slice(&x, 0, 16).unwrap(), slice(&x, 16, 32).unwrap());
     assert_eq!(sym::<Scalar>(&atoms, concat(l, r)), Sym::Bytes(X));
 }
@@ -144,7 +138,6 @@ fn ranges_merge_touching_and_overlapping_intervals() {
 fn partial_cover_reveals_only_the_covered_bytes() {
     let atoms = atoms();
     let mut know = Know::new(&atoms);
-    // The attacker observes the first half of `x`.
     know.add("m", &dual(&atoms, slice(&whole(X, &atoms), 0, 16).unwrap()));
     know.close();
     let x = whole(X, &atoms);
@@ -169,7 +162,6 @@ fn full_cover_from_parts_reveals_the_atom_and_what_it_opens() {
     let atoms = atoms();
     let mut know = Know::new(&atoms);
     let x = whole(X, &atoms);
-    // Two messages, each a part of `x` behind a literal or another atom.
     let first = concat(vec![Part::Lit(b"hd".to_vec())], slice(&x, 0, 20).unwrap());
     let second = concat(slice(&x, 12, 32).unwrap(), whole(Y, &atoms));
     know.add("m1", &dual(&atoms, first));
@@ -197,12 +189,10 @@ fn nested_slices_and_concatenations_are_deduced_part_by_part() {
     let atoms = atoms();
     let mut know = Know::new(&atoms);
     let (x, y) = (whole(X, &atoms), whole(Y, &atoms));
-    // Observed: `(x ++ y)[24..40]`, which is `x[24..32] ++ y[0..8]`.
     let seen = slice(&concat(x.clone(), y.clone()), 24, 40).unwrap();
     assert_eq!(seen, vec![range(X, 24, 32), range(Y, 0, 8)]);
     know.add("m", &dual(&atoms, seen));
     know.close();
-    // `(y[2..6] ++ 0x00 ++ x[26..30])` is built from held parts.
     let built = concat(
         concat(slice(&y, 2, 6).unwrap(), vec![Part::Lit(vec![0])]),
         slice(&x, 26, 30).unwrap(),
@@ -212,7 +202,6 @@ fn nested_slices_and_concatenations_are_deduced_part_by_part() {
         Answer::Yes(r) => assert!(r.confirmed, "{}", r.how),
         other => panic!("expected Yes, got {other:?}"),
     }
-    // One byte outside the cover is enough to refuse it.
     let past = dual(&atoms, slice(&concat(x, y), 23, 30).unwrap());
     assert!(matches!(
         GroupTheory.deduce(&mut know, &past),
@@ -234,9 +223,7 @@ fn a_known_atom_gives_every_slice_of_it() {
     know.close();
     let z = whole(Z, &atoms);
     assert!(know.derivable(&sym(&atoms, slice(&z, 3, 7).unwrap())));
-    // A literal alone is public.
     assert!(know.derivable(&Sym::<Scalar>::Cat(vec![Part::Lit(vec![1, 2])])));
-    // And a scalar row says nothing about bytes.
     know.add(
         "s",
         &Dual {

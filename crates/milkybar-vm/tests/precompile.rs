@@ -1,7 +1,3 @@
-//! `vm-isa-2` field precompiles through the VM: results, the status and
-//! zeroed output on invalid operands, the verifier's stack rules, gas, events
-//! and constant-time event streams.
-
 mod support;
 
 use milkybar_vm::asm::{FuncAsm, Program};
@@ -26,8 +22,6 @@ fn arity(op: u8) -> usize {
     inputs(op, FIELD_256).expect("assigned")
 }
 
-/// Stores the `n` input arguments at `32 i` and `0xFF..` at `dst = 32 n`, runs
-/// `XOP op 0`, and returns `result ++ status`.
 fn field_program(op: u8) -> VerifiedArtifact {
     let n = arity(op) as u64;
     let mut p = Program::new();
@@ -67,7 +61,6 @@ fn n(v: u64) -> U256 {
     U256::from_u64(v)
 }
 
-/// `2^255 - 19`.
 fn p25519() -> U256 {
     hex("7fffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffed")
 }
@@ -127,7 +120,6 @@ fn invalid_operands_give_status_zero_and_a_zeroed_result() {
     let p = p25519();
     for op in OPS {
         let k = arity(op) - 1;
-        // Invalid moduli: zero, one, even, and 2^256 - 2.
         for m in [
             U256::ZERO,
             U256::ONE,
@@ -139,7 +131,6 @@ fn invalid_operands_give_status_zero_and_a_zeroed_result() {
             args.push(m);
             assert_eq!(eval(op, &args), (U256::ZERO, false), "op {op} m {m:?}");
         }
-        // Each element (not `F_POW`'s exponent) at m and at 2^256 - 1.
         for bad in [p, U256::MAX] {
             for i in 0..if op == F_POW { 1 } else { k } {
                 let mut args = vec![U256::ONE; k];
@@ -149,11 +140,9 @@ fn invalid_operands_give_status_zero_and_a_zeroed_result() {
             }
         }
     }
-    // No inverse of zero or of a non-unit modulo a composite.
     for (a, m) in [(0, 13), (5, 15), (3, 15)] {
         assert_eq!(eval(F_INV, &[n(a), n(m)]), (U256::ZERO, false));
     }
-    // No root of a non-residue, nor with a residue (or zero) as `z`.
     for (a, z) in [(2, 2), (4, 3), (4, 1), (4, 0)] {
         assert_eq!(eval(F_SQRT, &[n(a), n(z), n(13)]), (U256::ZERO, false));
     }
@@ -191,7 +180,6 @@ fn the_verifier_applies_each_op_stack_effect() {
             matches!(err, RejectReason::StackUnderflow { needed, height, .. } if (needed, height) == (k + 1, k))
         );
     }
-    // A full call leaves exactly the status: one more pop underflows.
     let mut p = Program::new();
     let f = p.func(0, 0);
     (0..4).for_each(|_| {
@@ -260,7 +248,6 @@ fn gas_and_events_cover_the_op_and_its_operand_ranges() {
     };
     assert_eq!(next - gas_before, G_F_MUL);
 
-    // Memory is expanded and charged as for `MCOPY`, from the highest operand.
     let mut p = Program::new();
     let f = p.func(0, 0);
     f.push_u64(13).push_u64(0).op(MSTORE);
@@ -292,7 +279,6 @@ fn gas_and_events_cover_the_op_and_its_operand_ranges() {
 #[test]
 fn f_sqrt_charges_16_s_squared_for_the_public_two_adicity() {
     let art = field_program(F_SQRT);
-    // 2-adicity of m - 1: 2 for 13, 4 for 17, 0 extra for an invalid modulus.
     for (m, extra) in [(13, 16 * 4), (17, 16 * 16), (14, 0)] {
         let mut rec = TraceRecorder::new(usize::MAX);
         art.execute_observed(0, &[n(4), n(3), n(m)], &profile(), &mut rec)
@@ -333,7 +319,6 @@ fn an_operand_past_the_memory_limit_traps() {
     ));
 }
 
-/// SplitMix64.
 fn words(seed: u64) -> impl Iterator<Item = U256> {
     let mut s = seed;
     let mut next = move || {
@@ -355,7 +340,6 @@ fn secret_operands_do_not_change_gas_or_events() {
             let mut rng = words(op as u64 * 16 + mi as u64);
             let mut first = None;
             for i in 0..64 {
-                // Edge values first, then canonical and non-canonical randoms.
                 let mut args: Vec<U256> = (0..k)
                     .map(|j| match i {
                         0 => U256::ZERO,

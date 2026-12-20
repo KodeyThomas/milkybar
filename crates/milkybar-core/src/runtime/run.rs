@@ -1,6 +1,3 @@
-//! `run`: one randomized session with optional faults, the oracle `milkybar run` on the VM is
-//! checked against. Test-only, behind the `oracle` feature (`milkybar-oracle`).
-
 use super::*;
 use crate::group::Elem;
 
@@ -37,7 +34,6 @@ pub fn run<R: RngCore + CryptoRng>(
     let mut rt = Runtime::new(proto, rng)?;
     let mut report = RunReport::default();
     let setup = rt.init_roles(proto).map_err(unwrap_fatal)?;
-    // As a send: a `knows` import the encoding cannot carry is an error.
     let unencodable_import = setup
         .imports
         .iter()
@@ -54,10 +50,10 @@ pub fn run<R: RngCore + CryptoRng>(
                     for stmt in &rb.stmts {
                         match stmt {
                             LocalStmt::Binding(b) => {
-                                rt.bind(&rb.role.name, b).map_err(unwrap_fatal)?
+                                rt.bind(&rb.role.name, b).map_err(unwrap_fatal)?;
                             }
                             LocalStmt::Set(st) => {
-                                rt.set(&rb.role.name, st).map_err(unwrap_fatal)?
+                                rt.set(&rb.role.name, st).map_err(unwrap_fatal)?;
                             }
                             LocalStmt::Assert(a) => {
                                 let passed = rt
@@ -129,7 +125,6 @@ impl<R: RngCore + CryptoRng> Runtime<'_, R> {
             }
             let dropped = options.faults.contains(&Fault::Drop(var.name.clone()));
             let tampered = options.faults.contains(&Fault::Tamper(var.name.clone()));
-            // Every delivery goes through the codec; one it cannot carry is lost.
             let delivered = if dropped {
                 None
             } else if tampered {
@@ -260,22 +255,22 @@ mod tests {
 
     #[test]
     fn int_literals_are_scalars() {
-        let src = r#"protocol T { group G = Ristretto255; role A { let p = 2 * G; let q = G + G; } verify A { assert p == q; } }"#;
+        let src = r"protocol T { group G = Ristretto255; role A { let p = 2 * G; let q = G + G; } verify A { assert p == q; } }";
         assert!(exec(src, vec![]).unwrap().all_passed());
     }
 
     #[test]
     fn inverse_cancels() {
-        let src = r#"protocol T { role A { secret a = random(Scalar); let one = a * inv(a); } verify A { assert one == 1; } }"#;
+        let src = r"protocol T { role A { secret a = random(Scalar); let one = a * inv(a); } verify A { assert one == 1; } }";
         assert!(exec(src, vec![]).unwrap().all_passed());
     }
 
     #[test]
     fn knows_resolved_independent_of_role_order() {
-        let src = r#"protocol T { group G = Ristretto255;
+        let src = r"protocol T { group G = Ristretto255;
             role V { knows P.X; let Y = X; }
             role P { secret x = random(Scalar); public X = x * G; }
-            verify V { assert Y == X; } }"#;
+            verify V { assert Y == X; } }";
         assert!(exec(src, vec![]).unwrap().all_passed());
     }
 }

@@ -1,6 +1,3 @@
-//! The symmetric theories: `mac`, `kdf`, `aead` and `psk` (attack README,
-//! WS15 M15.8).
-
 use super::Verdict;
 use super::symmetric::{open, seal, static_gap};
 use super::tests::{is_holds, run_file, run_src, verdict};
@@ -54,8 +51,6 @@ fn the_ideal_aead_opens_only_its_own_ciphertexts() {
         Some(m.clone())
     );
     assert_eq!(open(p, "E", [&k, &n, &ad, &c], None), Some(m));
-    // Another key, nonce, associated data or scheme, a flipped bit, or a
-    // plaintext of another sort, is rejected.
     assert_eq!(open(p, "E", [&v(9), &n, &ad, &c], None), None);
     assert_eq!(open(p, "E", [&k, &v(9), &ad, &c], None), None);
     assert_eq!(open(p, "E", [&k, &n, &v(9), &c], None), None);
@@ -66,10 +61,9 @@ fn the_ideal_aead_opens_only_its_own_ciphertexts() {
     assert_eq!(open(p, "E", [&k, &n, &ad, &Value::Bytes(b)], None), None);
 }
 
-/// A protocol with every primitive declared, a psk `k` and a step `body`.
 fn with(body: &str) -> String {
     format!(
-        r#"protocol P {{
+        r"protocol P {{
             group G = Ristretto255;
             mac M = hmac_sha256; kdf K = hkdf_sha256; aead E = chacha20_poly1305;
             psk k: E.Key shared A, B;
@@ -77,7 +71,7 @@ fn with(body: &str) -> String {
             {body}
             threat {{ sessions A = 1, B = 1; network active; }}
             goal secrecy A.x;
-        }}"#
+        }}"
     )
 }
 
@@ -87,24 +81,20 @@ fn static_gaps_name_what_the_theory_does_not_model() {
     let fresh = r#"step s { A { secret x = random(Bytes); nonce n = random(E.Nonce); let c = E.enc(k, n, "a", x); } A -> B: n; A -> B: c; }"#;
     assert_eq!(gap(fresh), None);
     let cases = [
-        // One nonce, two encryptions.
         (
             r#"step s { A { secret x = random(Bytes); nonce n = random(E.Nonce); let c = E.enc(k, n, "a", x); let d = E.enc(k, n, "b", x); } A -> B: c; A -> B: d; }"#,
             "nonce",
         ),
-        // A delivered nonce.
         (
             r#"step s { B { nonce n = random(E.Nonce); } B -> A: n; } step t { A { secret x = random(Bytes); let c = E.enc(k, n, "a", x); } A -> B: c; }"#,
             "nonce",
         ),
-        // A 12-byte and a 32-byte output of one KDF.
         (
             r#"step s { A { let p = K.extract("s", k); let a: E.Key = K.expand(p, "i"); let b: E.Nonce = K.expand(p, "j"); secret x = random(Bytes); } }"#,
             "lengths",
         ),
-        // An HMAC key the attacker delivers, with `kdf` declared.
         (
-            r#"step s { B { let j = random(M.Key); } B -> A: j; } step t { A { secret x = random(Bytes); let t = M.mac(j, x); } }"#,
+            r"step s { B { let j = random(M.Key); } B -> A: j; } step t { A { secret x = random(Bytes); let t = M.mac(j, x); } }",
             "steer",
         ),
     ];
@@ -135,8 +125,6 @@ fn a_known_key_decrypts_bytes_and_group_elements() {
 
 #[test]
 fn a_forgeable_decryption_key_is_unknown() {
-    // B decrypts under a key on the wire, and a step asserts: the attacker
-    // could forge what B accepts, which the per-slot menu does not build.
     let src = with(
         r#"step s { A { let j = random(E.Key); nonce n = random(E.Nonce); let q = random(Bytes); let c = E.enc(j, n, "a", q); } A -> B: j; A -> B: n; A -> B: c; }
         step r { B { let p: Bytes = E.dec(j, n, "a", c); assert p == p; } }
@@ -152,8 +140,6 @@ fn a_forgeable_decryption_key_is_unknown() {
 
 #[test]
 fn psks_are_long_term_and_shared() {
-    // Two sessions of each role: `k` is one value, so a ciphertext from
-    // session 0 opens in session 1, and the secret stays secret.
     let src = r#"protocol P {
         group G = Ristretto255;
         aead E = chacha20_poly1305;
@@ -170,9 +156,6 @@ fn psks_are_long_term_and_shared() {
     assert!(is_holds(verdict(&r, "secrecy B.k")));
 }
 
-/// A stand-in for the real schemes (the CLI's are `lib/lang` on the interpreter): SHA-256 keyed
-/// by concatenation, and a keystream cipher with a 16-byte tag, so the engine runs on bytes it
-/// cannot see inside.
 #[derive(Debug)]
 struct Toy;
 
@@ -184,7 +167,7 @@ impl Toy {
         d.finalize().to_vec()
     }
     fn stream(key: &[u8], nonce: &[u8], m: &[u8]) -> Vec<u8> {
-        let pad = Toy::h(&[b"stream", key, nonce]);
+        let pad = Self::h(&[b"stream", key, nonce]);
         m.iter()
             .zip(pad.iter().cycle())
             .map(|(a, b)| a ^ b)
@@ -194,14 +177,14 @@ impl Toy {
 
 impl super::Schemes for Toy {
     fn hmac(&self, key: &[u8], msg: &[u8]) -> Option<Vec<u8>> {
-        Some(Toy::h(&[key, msg]))
+        Some(Self::h(&[key, msg]))
     }
     fn hkdf_expand(&self, prk: &[u8], info: &[u8], len: usize) -> Option<Vec<u8>> {
-        Some(Toy::h(&[prk, info])[..len].to_vec())
+        Some(Self::h(&[prk, info])[..len].to_vec())
     }
     fn seal(&self, key: &[u8], nonce: &[u8], ad: &[u8], m: &[u8]) -> Option<Vec<u8>> {
-        let c = Toy::stream(key, nonce, m);
-        let tag = Toy::h(&[b"tag", key, nonce, ad, &c]);
+        let c = Self::stream(key, nonce, m);
+        let tag = Self::h(&[b"tag", key, nonce, ad, &c]);
         Some([&c[..], &tag[..16]].concat())
     }
     fn open(&self, key: &[u8], nonce: &[u8], ad: &[u8], c: &[u8]) -> Option<Vec<u8>> {
@@ -209,35 +192,30 @@ impl super::Schemes for Toy {
             return Some(Vec::new());
         };
         let (body, tag) = c.split_at(at);
-        let ok = Toy::h(&[b"tag", key, nonce, ad, body])[..16] == *tag;
+        let ok = Self::h(&[b"tag", key, nonce, ad, body])[..16] == *tag;
         Some(if ok {
-            Toy::stream(key, nonce, body)
+            Self::stream(key, nonce, body)
         } else {
             Vec::new()
         })
     }
-    /// A deterministic toy signature: `pk = H(sk)`, `sig = H(pk, msg) || H(msg)`, which
-    /// anyone can forge but which is enough to check the engine passes the bytes through.
     fn asym(&self, scheme: &str, op: &str, args: &[&[u8]]) -> Option<Vec<u8>> {
-        let sig = |pk: &[u8], msg: &[u8]| [Toy::h(&[pk, msg]), Toy::h(&[msg])].concat();
+        let sig = |pk: &[u8], msg: &[u8]| [Self::h(&[pk, msg]), Self::h(&[msg])].concat();
         match (scheme, op, args) {
-            ("ed25519" | "bip340", "pk", [sk]) => Some(Toy::h(&[sk])),
-            ("ed25519" | "bip340", "sign", [sk, msg]) => Some(sig(&Toy::h(&[sk]), msg)),
+            ("ed25519" | "bip340", "pk", [sk]) => Some(Self::h(&[sk])),
+            ("ed25519" | "bip340", "sign", [sk, msg]) => Some(sig(&Self::h(&[sk]), msg)),
             ("ed25519" | "bip340", "verify", [pk, msg, t]) => {
                 Some(vec![u8::from(sig(pk, msg) == *t)])
             }
-            // A toy DHKEM: enc = H(r), key = H(pk, enc), decaps = H(H(sk), c).
-            ("dhkem_x25519_hkdf_sha256", "pk", [sk]) => Some(Toy::h(&[sk])),
-            ("dhkem_x25519_hkdf_sha256", "encaps", [_, r]) => Some(Toy::h(&[r])),
-            ("dhkem_x25519_hkdf_sha256", "key", [pk, r]) => Some(Toy::h(&[pk, &Toy::h(&[r])])),
-            ("dhkem_x25519_hkdf_sha256", "decaps", [sk, c]) => Some(Toy::h(&[&Toy::h(&[sk]), c])),
+            ("dhkem_x25519_hkdf_sha256", "pk", [sk]) => Some(Self::h(&[sk])),
+            ("dhkem_x25519_hkdf_sha256", "encaps", [_, r]) => Some(Self::h(&[r])),
+            ("dhkem_x25519_hkdf_sha256", "key", [pk, r]) => Some(Self::h(&[pk, &Self::h(&[r])])),
+            ("dhkem_x25519_hkdf_sha256", "decaps", [sk, c]) => Some(Self::h(&[&Self::h(&[sk]), c])),
             _ => None,
         }
     }
 }
 
-/// With schemes the engine reports ATTACK and asks for the VM replay (part a decision 6, the
-/// CLI enforces it); its HOLDS do not move.
 #[test]
 fn with_schemes_an_attack_stands_pending_its_replay() {
     use super::{AttackOptions, attack};
@@ -270,8 +248,6 @@ fn with_schemes_an_attack_stands_pending_its_replay() {
     ));
     let r = run("psk_channel");
     assert!(is_holds(verdict(&r, "secrecy Client.m")));
-    // Schemes the VM runs (M5): the forwarded signature's attack and the unauthenticated
-    // KEM's stand pending their replay; beside ECDSA, which the VM does not run, none can.
     for path in ["unbound_dh", "unbound_dh_bip340"] {
         let r = run(path);
         assert!(r.replay_required);
@@ -297,7 +273,6 @@ fn with_schemes_an_attack_stands_pending_its_replay() {
     ));
 }
 
-/// A no-group hash commitment attacks as its `group` twin does (WS20 part a, M2).
 #[test]
 fn a_groupless_protocol_has_its_twins_verdicts() {
     let kinds = |path: &str| {

@@ -1,7 +1,3 @@
-//! WS18 M8a: tags and lifting. Each section 4.3 rule lifts to its node and passes its concrete
-//! check, each branch rule gives its constraint or guard, and each case that gives `UNKNOWN`
-//! has a fixture.
-
 use milkybar_symvm::{Group, Input, Lift, Node, Reason, Tag, Unknown, Val, lift, lift_paths};
 use milkybar_vm::asm::Program;
 use milkybar_vm::opcode::{self, Isa};
@@ -37,13 +33,11 @@ fn secp() -> Group {
     Group::new(hex(SECP_N), desc, &[[hex(SECP_GX), hex(SECP_GY)]]).unwrap()
 }
 
-/// The Ed25519 base point's extended coordinates, and those of `2B`.
 fn base() -> Vec<U256> {
     let (x, y) = (hex(ED_BX), hex(ED_BY));
     vec![x, y, U256::ONE, x.mulmod(y, hex(ED_P))]
 }
 
-/// `2B`, from the precompile itself: only an input here.
 fn two_base() -> Vec<U256> {
     double(base())
 }
@@ -66,7 +60,7 @@ fn profile() -> Profile {
     }
 }
 
-const FIXTURES: &str = r#"
+const FIXTURES: &str = r"
 const P: u256 = 0x7FFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFEDu256;
 const L: u256 = 0x1000000000000000000000000000000014DEF9DEA2F79CD65812631A5CF5D3EDu256;
 const D: u256 = 0x52036CEE2B6FFE738CC740797779E89800700A4D4141D8AB75EB4DCA135978A3u256;
@@ -183,7 +177,7 @@ fn bytes_eq_reversed(a: [u8; 8], b: [u8; 4]) -> u256 {
     assert(b == w);
     return 7u256;
 }
-"#;
+";
 
 fn fixture(entry: &str) -> (VerifiedArtifact, usize) {
     let prims = std::fs::read_to_string(concat!(
@@ -214,7 +208,6 @@ fn scalar(n: u64) -> Input {
     Input::Scalar(U256::from_u64(n))
 }
 
-/// The node at `t`, which must tag a whole word or coordinate.
 fn node_of(l: &Lift, t: Tag) -> &Node {
     match t {
         Tag::Whole(n) | Tag::Coord(n, _) => &l.nodes[n as usize].0,
@@ -235,7 +228,6 @@ fn group_ops_lift_to_point_nodes() {
     let inputs: Vec<Input> = [scalar(5)].into_iter().chain(clear(&base())).collect();
     let l = run("smul", &g, &inputs).unwrap();
     assert_eq!(success(&l).len(), 32);
-    // The affine x of -(5B + 10B): the identity on the term, so the output names PointNeg.
     assert_eq!(l.output[0].word, l.output[31].word);
     let Node::PointNeg(s) = node_of(&l, l.output[0].word) else {
         panic!("{:?}", l.output[0]);
@@ -250,7 +242,6 @@ fn group_ops_lift_to_point_nodes() {
     let (k, p) = terms[0];
     assert_eq!(l.nodes[k as usize].0, Node::Input(0));
     assert_eq!(l.nodes[p as usize].0, Node::Generator(0));
-    // A point input in place of the generator, with a constant scalar.
     let mut inputs = vec![scalar(3)];
     inputs.push(Input::Point(two_base()));
     let l = run("smul", &g, &inputs).unwrap();
@@ -259,7 +250,6 @@ fn group_ops_lift_to_point_nodes() {
             .iter()
             .any(|(n, _)| matches!(n, Node::Msm(t) if t.len() == 1))
     );
-    // The status of every modelled op is clear, so `assert(r.ok)` adds nothing.
     assert!(l.constraints.is_empty() && l.guards.is_empty());
 }
 
@@ -294,7 +284,6 @@ fn weierstrass_eq_is_a_bool_node_and_its_branch_a_guard() {
     let [(eq, true)] = l.guards[..] else {
         panic!("{:?}", l.guards);
     };
-    // `EC_TO_AFFINE` is the identity on the term: the Eq compares the Msm node itself.
     let (Node::Eq(a, b), Val::Bool(true)) = &l.nodes[eq as usize] else {
         panic!("{:?}", l.nodes[eq as usize]);
     };
@@ -310,8 +299,6 @@ fn branch_rules() {
     assert!(matches!(l.constraints[..], [(n, true)] if eq(&l, n)) && l.guards.is_empty());
     let l = run("eq_guard", &g, &[scalar(4), scalar(5)]).unwrap();
     assert!(matches!(l.guards[..], [(n, false)] if eq(&l, n)) && l.constraints.is_empty());
-    // A scalar against a constant word is an Eq with the constant, and a scalar reduced
-    // by the group order is itself (`inv`'s zero check and `powmod`'s `a % m`).
     let l = run("inv_guard", &g, &[scalar(4)]).unwrap();
     let [(n, false)] = l.guards[..] else {
         panic!("{:?}", l.guards)
@@ -325,18 +312,14 @@ fn branch_rules() {
             .iter()
             .all(|b| matches!(b.word, Tag::Whole(m) | Tag::Byte(m, _) if m == x))
     );
-    // An assert that fails: the run rejects, and the constraint it broke is false here.
     let l = run("eq_assert", &g, &[scalar(4), scalar(5)]).unwrap();
     assert!(matches!(l.outcome, Outcome::Revert { .. }));
     assert!(matches!(l.constraints[..], [(n, true)] if eq(&l, n)));
     assert_eq!(l.nodes[l.constraints[0].0 as usize].1, Val::Bool(false));
-    // `[u8; 4] ==`: the AND chain over every byte part is one Eq node.
     let b = || Input::Bytes(vec![1, 2, 3, 4]);
     let l = run("bytes_eq", &g, &[b(), b()]).unwrap();
     assert!(matches!(l.constraints[..], [(n, true)] if eq(&l, n)));
     assert!(l.output.iter().all(|b| b.word == Tag::Clear));
-    // Against bytes `4..8` of a longer value, as a role compares a state field: an Eq of the
-    // shorter value and that window of the longer one, in source order.
     let long = || Input::Bytes(vec![9, 9, 9, 9, 1, 2, 3, 4]);
     let l = run("bytes_eq_window", &g, &[long(), b()]).unwrap();
     let [(n, true)] = l.constraints[..] else {
@@ -348,7 +331,6 @@ fn branch_rules() {
     assert!(matches!(l.nodes[x as usize].0, Node::Input(1)));
     assert!(matches!(l.nodes[y as usize].0, Node::Slice(_, 4, 4)));
     assert_eq!(l.nodes[n as usize].1, Val::Bool(true));
-    // Bytes compared at different offsets are no window: the branch is on an unmodelled value.
     assert_eq!(
         reason("bytes_eq_reversed", &g, &[long(), b()]),
         Reason::BranchOnUnmodelled
@@ -366,7 +348,7 @@ fn lift_paths_collects_both_branches_and_enforces_cap() {
         &artifact,
         e,
         &same,
-        &[diff.clone(), same2.clone()],
+        &[diff.clone(), same2],
         &g,
         &[],
         &profile(),
@@ -377,7 +359,6 @@ fn lift_paths_collects_both_branches_and_enforces_cap() {
     assert_eq!(leaves.len(), 2);
     assert!(matches!(leaves[0].guards[..], [(_, true)]));
     assert!(matches!(leaves[1].guards[..], [(_, false)]));
-    // A cap of 1 rejects the second distinct guard path with PathLimit.
     let err = lift_paths(&artifact, e, &same, &[diff], &g, &[], &profile(), 1)
         .expect("runs")
         .expect_err("PathLimit");
@@ -398,7 +379,6 @@ fn every_unknown_rule_has_a_fixture() {
     assert_eq!(reason("out_opaque", &g, &[s(3)]), Reason::OpaqueOutput);
     let split = [s(1), s(2), s(3), s(4)];
     assert_eq!(reason("split", &g, &split), Reason::SplitPoint);
-    // A constant point is a small combination of the generators (`2·G`), or `ConstantPoint`.
     let constant: Vec<Input> = [s(5)].into_iter().chain(clear(&two_base())).collect();
     assert!(run("smul", &g, &constant).is_ok());
     let eight = double(double(two_base()));
@@ -412,7 +392,6 @@ fn every_unknown_rule_has_a_fixture() {
     bad[3] = U256::ONE;
     let inputs: Vec<Input> = [s(5), Input::Point(bad)].into_iter().collect();
     assert_eq!(reason("smul", &g, &inputs), Reason::BadInput);
-    // A memory offset derived from an input: `MLOAD` at the argument.
     let mut prog = Program::with_isa(Isa::V2);
     prog.func(1, 0)
         .op(opcode::MLOAD)
@@ -426,7 +405,6 @@ fn every_unknown_rule_has_a_fixture() {
 #[test]
 fn unmodelled_ops_on_tags_are_opaque_and_clear_stays_clear() {
     let g = ed();
-    // `bits` on a constant: every word clear, so the branch is followed.
     let l = run("bits", &g, &[Input::Clear(U256::from_u64(3))]).unwrap();
     assert!(l.nodes.is_empty() && l.output.iter().all(|b| b.word == Tag::Clear));
 }

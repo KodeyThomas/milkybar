@@ -1,6 +1,3 @@
-//! Opcode vectors. Expected values come from an exact big-integer oracle, not
-//! from the crate's own arithmetic.
-
 mod support;
 
 use milkybar_vm::opcode::*;
@@ -25,7 +22,6 @@ fn op_artifact(op: u8) -> VerifiedArtifact {
     .unwrap()
 }
 
-/// `op(a, b, n)` with `a` on top and `n` deepest.
 fn eval(art: &VerifiedArtifact, a: U256, b: U256, n: U256) -> U256 {
     match support::execute(art, 0, &[n, b, a], &profile()).unwrap() {
         Outcome::Success { output, .. } if output.len() == 32 => U256::from_be_slice(&output),
@@ -42,7 +38,6 @@ fn returned_word(outcome: Outcome) -> U256 {
 
 #[test]
 fn binary_and_unary_vectors() {
-    // (name, op, a, b, expected) with `a` on top of the stack.
     let cases: &[(&str, u8, &str, &str, &str)] = &[
         ("add_wrap", ADD, MAX, "1", "0"),
         ("add_half", ADD, MSB, MSB, "0"),
@@ -211,7 +206,6 @@ fn binary_and_unary_vectors() {
 
 #[test]
 fn addmod_and_mulmod_use_exact_wide_intermediates() {
-    // (name, op, a, b, n, expected) with `n` deepest.
     let cases: &[(&str, u8, &str, &str, &str, &str)] = &[
         (
             "addmod_max",
@@ -248,8 +242,6 @@ fn addmod_and_mulmod_use_exact_wide_intermediates() {
     }
 }
 
-/// `a * b == (MULHI << 256) + MUL`, checked against the reference
-/// interpreter's byte-level schoolbook product.
 #[test]
 fn mulhi_and_mul_split_the_exact_product() {
     let values = [
@@ -310,8 +302,6 @@ fn push_immediates_are_big_endian() {
     assert_eq!(returned_word(got), U256::from_u64(0x0102));
 }
 
-/// `CSELECT` (`vm-isa-2`) on `c` = 0, 1, `2^255`, `2^256 - 1` and seeded random words, against
-/// a plain branching reference.
 #[test]
 fn cselect_vectors() {
     let profile = Profile {
@@ -321,7 +311,6 @@ fn cselect_vectors() {
     let mut p = milkybar_vm::asm::Program::new();
     return_top(p.func(3, 0).op(CSELECT));
     let art = p.build(&profile, Some(0)).unwrap();
-    // `c` on top, then `a`, then `b`.
     let select = |c: U256, a: U256, b: U256| match support::execute(&art, 0, &[b, a, c], &profile) {
         Ok(Outcome::Success { output, .. }) => U256::from_be_slice(&output),
         other => panic!("{other:?}"),

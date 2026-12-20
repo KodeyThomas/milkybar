@@ -1,11 +1,8 @@
-//! Deterministic SHA-256 counter-mode DRBG (`sha256-ctr-drbg-v1`) and canonical seed parsing.
-
 use rand_core::{CryptoRng, RngCore};
 use sha2::{Digest, Sha256};
 
 pub const SEED_ALGORITHM: &str = "sha256-ctr-drbg-v1";
 
-/// `sha256-ctr-drbg-v1`: block `i` is `SHA-256(master || i as u64 BE)`, consumed sequentially.
 pub struct Sha256CtrDrbg {
     master: [u8; 32],
     counter: u64,
@@ -75,7 +72,6 @@ impl RngCore for Sha256CtrDrbg {
 
 impl CryptoRng for Sha256CtrDrbg {}
 
-/// Parse a canonical 256-bit seed (`0x` plus 64 lowercase hex digits).
 pub fn parse_seed_arg(text: &str) -> Result<[u8; 32], &'static str> {
     parse_hex32(text).ok_or("seed must be 0x plus 64 lowercase hex digits")
 }

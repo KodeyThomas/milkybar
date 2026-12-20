@@ -1,23 +1,3 @@
-//! `milkybar lower ct`: does a compiled function's execution depend on its secret arguments?
-//!
-//! The secret arguments are the `--secret-arg` names or, when there are none, the entry's
-//! `secret` parameters (WS14 M6). Public arguments are fixed (from `--arg NAME=VALUE`, else
-//! sampled once); secret arguments take edge values first, then seeded random ones. Each run is
-//! reduced to three channels — the executed `(function, pc, opcode)` sequence plus every branch
-//! direction, the frame-memory access sequence, and total gas — and compared with the first run
-//! of its class (below). Each channel is
-//! fingerprinted with a rolling hash, checkpointed every [`BLOCK`] events, so a run keeps one
-//! word per block rather than its whole trace; a divergence is then located exactly by
-//! re-running both inputs and capturing only the first differing block.
-//!
-//! The secrecy guarantee covers runs that agree on their declassified values, so samples are
-//! sorted into classes: a sample whose control flow first parts from a class's first sample at a
-//! branch on `declassify(..)` or `!declassify(..)`, with no memory divergence before it, belongs
-//! to another class. Within a class, any divergence is a leak.
-//!
-//! Exit codes: 0 no leak observed (not a proof), 1 usage, read or compile error, 2 leak, 3
-//! unknown (a run trapped or ran out of gas).
-
 use std::hash::{DefaultHasher, Hash, Hasher};
 use std::process;
 
@@ -33,7 +13,6 @@ use crate::lower::{Parsed, function_at, hex_of, parse_arg};
 const BLOCK: u64 = 1024;
 const DEFAULT_SAMPLES: usize = 32;
 
-/// One observation on a channel.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 enum Obs {
     Op {
@@ -41,13 +20,10 @@ enum Obs {
         pc: u32,
         opcode: u8,
     },
-    /// A `JUMPI` direction, which a branch to its own fallthrough would otherwise hide.
     Branch {
         pc: u32,
         taken: bool,
     },
-    /// A precompile's digest of the operands its running time depends on: non-zero only for
-    /// the `*_VT` ops, so a secret reaching one diverges here.
     Precompile {
         pc: u32,
         digest: u64,
@@ -64,10 +40,10 @@ enum Obs {
 impl Obs {
     fn pc(self) -> u32 {
         match self {
-            Obs::Op { pc, .. }
-            | Obs::Branch { pc, .. }
-            | Obs::Precompile { pc, .. }
-            | Obs::Mem { pc, .. } => pc,
+            Self::Op { pc, .. }
+            | Self::Branch { pc, .. }
+            | Self::Precompile { pc, .. }
+            | Self::Mem { pc, .. } => pc,
         }
     }
 }
@@ -81,14 +57,12 @@ enum Channel {
 impl Channel {
     fn label(self) -> &'static str {
         match self {
-            Channel::Control => "control flow",
-            Channel::Memory => "memory address",
+            Self::Control => "control flow",
+            Self::Memory => "memory address",
         }
     }
 }
 
-/// A rolling fingerprint of one channel, optionally capturing one block of it. Each captured
-/// event keeps its clock: the number of control-flow events before it.
 #[derive(Default)]
 struct Stream {
     state: u64,
@@ -112,8 +86,7 @@ impl Stream {
         }
     }
 
-    /// The first block in which `self` and `other` differ, if they do.
-    fn first_difference(&self, other: &Stream) -> Option<u64> {
+    fn first_difference(&self, other: &Self) -> Option<u64> {
         if (self.state, self.count) == (other.state, other.count) {
             return None;
         }
@@ -122,7 +95,6 @@ impl Stream {
     }
 }
 
-/// The channel streams of one run, indexed by [`Channel`].
 #[derive(Default)]
 struct Probe {
     streams: [Stream; 2],
@@ -175,7 +147,6 @@ impl Observer for Probe {
     }
 }
 
-/// SplitMix64: a tiny deterministic generator for reproducible samples.
 struct Rng(u64);
 
 impl Rng {
@@ -199,7 +170,6 @@ impl Rng {
     }
 }
 
-/// Sample `index` of a parameter: edge values for small indices, random ones past them.
 fn sample(spec: &ArgSpec, index: usize, rng: &mut Rng) -> Value {
     let mut bytes = |len: u64| {
         let mut b = vec![0u8; len as usize];
@@ -220,7 +190,6 @@ fn sample(spec: &ArgSpec, index: usize, rng: &mut Rng) -> Value {
             let width = ty
                 .int_bits()
                 .expect("scalar entry arguments are integers or bool");
-            // 0, 1, all ones, then the top bit, the middle bit and 2.
             let value = match index {
                 0 => U256::ZERO,
                 1 => U256::ONE,
@@ -258,7 +227,6 @@ fn fail_usage(message: &str) -> ! {
     process::exit(1);
 }
 
-/// The first differing event of one channel between two runs.
 struct Divergence {
     channel: Channel,
     event: u64,
@@ -267,7 +235,6 @@ struct Divergence {
 }
 
 impl Divergence {
-    /// The control-flow events both runs had executed when this one occurred.
     fn clock(&self) -> u64 {
         [self.a, self.b]
             .into_iter()
@@ -278,19 +245,14 @@ impl Divergence {
     }
 }
 
-/// How a sample compares with the representative of a class.
 enum Verdict {
     Same,
-    /// The runs first part at a `declassify`d branch: different classes, not a leak.
     Declassified,
     Leak,
 }
 
-/// The result of [`Checker::run`].
 enum Run {
-    /// Sample `.1` leaks against sample `.0`.
     Leak(usize, usize),
-    /// No leak; the samples fell into this many declassification classes.
     Clean(usize),
 }
 
@@ -298,13 +260,10 @@ struct Checker<'a> {
     lowered: &'a Lowered,
     sources: &'a SourceMap,
     profile: &'a Profile,
-    /// `(statement, condition)` spans of every `if` or `assert` on `declassify(..)` or
-    /// `!declassify(..)`.
     declassified: Vec<(Span, Span)>,
 }
 
 impl Checker<'_> {
-    /// Runs one input, capturing `window`'s block; `Err` describes a run that cannot be compared.
     fn observe(
         &self,
         args: &[Word],
@@ -341,7 +300,6 @@ impl Checker<'_> {
         )
     }
 
-    /// Whether the `JUMPI` at `pc` branches on a `declassify`d condition.
     fn declassified_branch(&self, pc: u32) -> bool {
         let Some(at) = self.lowered.span_at(pc) else {
             return false;
@@ -350,7 +308,6 @@ impl Checker<'_> {
             .any(|&(stmt, cond)| at == stmt || cond.start <= at.start && at.end <= cond.end)
     }
 
-    /// Compares sample `b` with sample `a`, printing the first divergence if it is a leak.
     fn compare(
         &self,
         inputs: &[Vec<Word>],
@@ -377,8 +334,6 @@ impl Checker<'_> {
             }))
         };
         let (control, memory) = (diverge(Channel::Control)?, diverge(Channel::Memory)?);
-        // A declassified value may differ between samples, and the guarantee covers only runs
-        // that agree on it; but memory events before the branch are still shared history.
         let leak = match (control, memory) {
             (Some(c), m) if self.splits_at_declassified(&c) => match m {
                 Some(m) if m.clock() <= c.event => m,
@@ -403,7 +358,6 @@ impl Checker<'_> {
         Ok(Verdict::Leak)
     }
 
-    /// Whether both runs reach the same `declassify`d branch and take different directions.
     fn splits_at_declassified(&self, d: &Divergence) -> bool {
         match (d.a, d.b) {
             (Some((_, Obs::Branch { pc, .. })), Some((_, Obs::Branch { pc: other, .. }))) => {
@@ -413,8 +367,6 @@ impl Checker<'_> {
         }
     }
 
-    /// Sorts the samples into classes by their `declassify`d branches and compares each with
-    /// its class's first sample. `Err((i, why))`: sample `i` did not complete.
     fn run(&self, inputs: &[Vec<Word>]) -> Result<Run, (usize, String)> {
         let mut classes: Vec<(usize, Probe, u64)> = Vec::new();
         for i in 0..inputs.len() {
@@ -436,7 +388,6 @@ impl Checker<'_> {
     }
 }
 
-/// The `declassify`d branch conditions of `program`, as [`Checker::declassified`] keeps them.
 fn declassified_branches(program: &Program) -> Vec<(Span, Span)> {
     fn walk(stmts: &[Stmt], out: &mut Vec<(Span, Span)>) {
         for stmt in stmts {
@@ -479,7 +430,6 @@ fn declassified_branches(program: &Program) -> Vec<(Span, Span)> {
     out
 }
 
-/// The secret parameters of `entry`: the `--secret-arg` names, else its `secret` qualifiers.
 fn secret_params(parsed: &Parsed, program: &Program, entry: &str) -> Vec<String> {
     if !parsed.secret_args.is_empty() {
         return parsed.secret_args.clone();
@@ -497,7 +447,6 @@ fn secret_params(parsed: &Parsed, program: &Program, entry: &str) -> Vec<String>
     secret
 }
 
-/// Validates the secret names and `--arg NAME=VALUE` against the entry's parameters.
 fn public_args(
     parsed: &Parsed,
     secret: &[String],
@@ -542,7 +491,6 @@ pub(crate) fn lower_ct(
     let samples = parsed.samples.unwrap_or(DEFAULT_SAMPLES).max(2);
     let seed = parsed.seed.unwrap_or(0);
 
-    // Unset public arguments are drawn once, past the edge values; secrets vary per sample.
     let mut rng = Rng(seed);
     let fixed: Vec<Value> = (manifest.args.iter())
         .map(
@@ -627,7 +575,6 @@ pub(crate) fn lower_ct(
 mod tests {
     use super::*;
 
-    /// Identical steps, different branch direction: a `JUMPI` to its own fallthrough.
     #[test]
     fn branch_direction_alone_is_a_control_divergence() {
         let run = |taken| {
@@ -653,7 +600,6 @@ mod tests {
         );
     }
 
-    /// A secret scalar reaching `EC_SMUL_VT` is a control divergence; at `EC_SMUL` it is not.
     #[test]
     fn a_secret_scalar_is_flagged_at_ec_smul_vt_only() {
         use milkybar_vm::precompile::{EC_SMUL, EC_SMUL_VT, SW_256, digest};

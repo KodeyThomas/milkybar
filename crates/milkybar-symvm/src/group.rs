@@ -1,11 +1,3 @@
-//! The reference meanings of the concrete half (README, section 4.2 and decision 5): scalars mod
-//! the group order on `U256` arithmetic, points as `curve25519-dalek` Edwards points or `k256`
-//! projective points. None of it shares code with the precompiles it checks.
-//!
-//! Edwards points stay exact representatives, not Ristretto cosets: the precompiles act on
-//! representatives, so the check compares those. Their symbolic meaning is up to torsion, as
-//! Ristretto255's is.
-
 use curve25519_dalek::Scalar as EdScalar;
 use curve25519_dalek::edwards::{CompressedEdwardsY, EdwardsPoint};
 use k256::elliptic_curve::ops::Reduce;
@@ -29,7 +21,6 @@ fn sub(a: U256, b: U256, m: U256) -> U256 {
     a.addmod(m.wrapping_sub(b), m)
 }
 
-/// `x^e mod m`, square and multiply.
 fn pow(x: U256, e: U256, m: U256) -> U256 {
     (0..e.bit_len()).rev().fold(U256::ONE, |acc, i| {
         let acc = acc.mulmod(acc, m);
@@ -42,13 +33,10 @@ fn pow(x: U256, e: U256, m: U256) -> U256 {
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum Curve {
-    /// Ristretto255's Edwards curve, extended `[X, Y, Z, T]`.
     Edwards25519,
-    /// Projective `[X, Y, Z]`.
     Secp256k1,
 }
 
-/// A point's concrete value.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Point {
     Ed(EdwardsPoint),
@@ -56,47 +44,44 @@ pub enum Point {
 }
 
 impl std::ops::Add for Point {
-    type Output = Point;
+    type Output = Self;
 
-    fn add(self, other: Point) -> Point {
+    fn add(self, other: Self) -> Self {
         match (self, other) {
-            (Point::Ed(a), Point::Ed(b)) => Point::Ed(a + b),
-            (Point::Secp(a), Point::Secp(b)) => Point::Secp(a + b),
+            (Self::Ed(a), Self::Ed(b)) => Self::Ed(a + b),
+            (Self::Secp(a), Self::Secp(b)) => Self::Secp(a + b),
             _ => unreachable!("one group per lift"),
         }
     }
 }
 
 impl std::ops::Neg for Point {
-    type Output = Point;
+    type Output = Self;
 
-    fn neg(self) -> Point {
+    fn neg(self) -> Self {
         match self {
-            Point::Ed(a) => Point::Ed(-a),
-            Point::Secp(a) => Point::Secp(-a),
+            Self::Ed(a) => Self::Ed(-a),
+            Self::Secp(a) => Self::Secp(-a),
         }
     }
 }
 
 impl std::ops::Mul<U256> for Point {
-    type Output = Point;
+    type Output = Self;
 
-    /// `k · self` for the integer `k`, as the precompile multiplies: on Edwards that is not
-    /// `(k mod ℓ) · self` when `self` has a torsion part, so `k = qℓ + r` gives
-    /// `r · self + q · (ℓ · self)`.
-    fn mul(self, k: U256) -> Point {
+    fn mul(self, k: U256) -> Self {
         match self {
-            Point::Ed(p) => {
+            Self::Ed(p) => {
                 let (q, r) = k.div_rem(hex(ED_L));
                 let mut le = r.to_be_bytes();
                 le.reverse();
                 let lp = p * -EdScalar::ONE + p;
                 let tail = (0..q.0[0]).fold(EdwardsPoint::default(), |acc, _| acc + lp);
-                Point::Ed(p * EdScalar::from_bytes_mod_order(le) + tail)
+                Self::Ed(p * EdScalar::from_bytes_mod_order(le) + tail)
             }
-            Point::Secp(p) => {
+            Self::Secp(p) => {
                 let k = <k256::Scalar as Reduce<k256::U256>>::reduce_bytes(&k.to_be_bytes().into());
-                Point::Secp(p * k)
+                Self::Secp(p * k)
             }
         }
     }
@@ -108,7 +93,6 @@ const ED_L: &str = "1000000000000000000000000000000014def9dea2f79cd65812631a5cf5
 const SECP_P: &str = "fffffffffffffffffffffffffffffffffffffffffffffffffffffffefffffc2f";
 const SECP_N: &str = "fffffffffffffffffffffffffffffffebaaedce6af48a03bbfd25e8cd0364141";
 
-/// The manifest's group, when it is one this crate has reference meanings for.
 #[derive(Clone, Debug)]
 pub struct Group {
     curve: Curve,
@@ -118,10 +102,7 @@ pub struct Group {
 }
 
 impl Group {
-    /// The group of order `order` over `descriptor` (`[p, a, b|d]`), with each declared
-    /// generator's affine coordinates: `None` unless it is Ristretto255's Edwards curve or
-    /// secp256k1 and every generator is on it.
-    pub fn new(order: U256, descriptor: [U256; 3], generators: &[[U256; 2]]) -> Option<Group> {
+    pub fn new(order: U256, descriptor: [U256; 3], generators: &[[U256; 2]]) -> Option<Self> {
         let ed_p = hex(ED_P);
         let curve = match (order, descriptor) {
             (q, [p, a, d]) if q == hex(ED_L) && p == ed_p && a == sub(p, U256::ONE, p) => {
@@ -132,7 +113,7 @@ impl Group {
             }
             _ => return None,
         };
-        let mut g = Group {
+        let mut g = Self {
             curve,
             order,
             descriptor,
@@ -156,7 +137,6 @@ impl Group {
         &self.generators
     }
 
-    /// The `XOP` mode and descriptor of this group's curve ops.
     pub(crate) fn is_curve(&self, mode: u8, descriptor: &[U256]) -> bool {
         let shape = match self.curve {
             Curve::Edwards25519 => TE_256,
@@ -165,7 +145,6 @@ impl Group {
         mode == shape && descriptor == self.descriptor
     }
 
-    /// Coordinates per point.
     pub(crate) fn coords(&self) -> usize {
         match self.curve {
             Curve::Edwards25519 => 4,
@@ -177,11 +156,8 @@ impl Group {
         self.curve == Curve::Secp256k1
     }
 
-    /// `p` as `Σ cᵢ·Gᵢ` over the declared generators with each `cᵢ` in `-2..=2`, as `G - H`
-    /// is: the nonzero `(i, cᵢ)` of the first combination equal to `p` as a group element.
     pub(crate) fn combination(&self, p: Point) -> Option<Vec<(u32, U256)>> {
         let gens = self.generators();
-        // shortcut: up to 4 generators (5^4 combinations); more stay unresolved.
         if gens.len() > 4 {
             return None;
         }
@@ -189,7 +165,6 @@ impl Group {
             true => self.sub(U256::ZERO, U256::from_u64(c.unsigned_abs())),
             false => U256::from_u64(c as u64),
         };
-        // On Ristretto255, representatives of one element encode alike.
         let same = |q: Point| q == p || self.encode(q).is_some_and(|e| Some(e) == self.encode(p));
         (0..5u32.pow(gens.len() as u32)).find_map(|k| {
             let cs: Vec<i64> = (0..gens.len() as u32)
@@ -214,8 +189,6 @@ impl Group {
         }
     }
 
-    /// The point a precompile's canonical coordinates represent: `None` off the curve, or for
-    /// an Edwards point whose `T` is not `XY/Z`.
     pub(crate) fn point(&self, c: &[U256]) -> Option<Point> {
         let p = self.descriptor[0];
         if c.len() != self.coords() || c.iter().any(|&w| w >= p) {
@@ -234,7 +207,6 @@ impl Group {
                 let (x, y) = affine(c[2]);
                 let (xx, yy) = (m(x, x), m(y, y));
                 let d = self.descriptor[2];
-                // -x^2 + y^2 = 1 + d x^2 y^2
                 if sub(yy, xx, p) != U256::ONE.addmod(m(d, m(xx, yy)), p) {
                     return None;
                 }
@@ -260,9 +232,6 @@ impl Group {
         }
     }
 
-    /// The point the library's `Point` words represent: on Edwards25519 the same extended
-    /// `[X, Y, Z, T]` as [`Self::point`]; on secp256k1 affine `[x, y, inf]` with `INF` as
-    /// `(0, 0, 1)`.
     pub(crate) fn lib_point(&self, c: &[U256]) -> Option<Point> {
         match self.curve {
             Curve::Edwards25519 => self.point(c),
@@ -294,7 +263,6 @@ impl Group {
         a.mulmod(b, self.order)
     }
 
-    /// The pin table's name for this group.
     pub fn pin_group(&self) -> pin::Group {
         match self.curve {
             Curve::Edwards25519 => pin::Group::Ristretto255,
@@ -302,7 +270,6 @@ impl Group {
         }
     }
 
-    /// The byte order of the scalar encoding.
     pub(crate) fn endian(&self) -> Endian {
         match self.curve {
             Curve::Edwards25519 => Endian::Le,
@@ -310,7 +277,6 @@ impl Group {
         }
     }
 
-    /// The domain that prefixes every hash input (`mbg_domain`).
     pub(crate) fn domain(&self) -> Vec<u8> {
         match self.curve {
             Curve::Edwards25519 => b"milkybar-v1".to_vec(),
@@ -327,8 +293,6 @@ impl Group {
         }
     }
 
-    /// The wide reduction of 64 bytes to a scalar (`mbg_scalar_from_wide`): on Ristretto255
-    /// all 64 little-endian, on secp256k1 the first 48 big-endian.
     pub(crate) fn wide(&self, b: &[u8; 64]) -> U256 {
         let q = self.order;
         let r256 = U256::MAX.div_rem(q).1.addmod(U256::ONE, q);
@@ -346,8 +310,6 @@ impl Group {
         lo.div_rem(q).1.addmod(hi.div_rem(q).1.mulmod(r256, q), q)
     }
 
-    /// The wire encoding of a point: 32-byte RFC 9496 on Ristretto255, 33-byte compressed SEC1
-    /// on secp256k1 (`None` for the identity, which has no encoding).
     pub(crate) fn encode(&self, p: Point) -> Option<Vec<u8>> {
         match p {
             Point::Ed(p) => Some(crate::meaning::ristretto_encode(&p).to_vec()),
@@ -356,8 +318,6 @@ impl Group {
         }
     }
 
-    /// Whether `b` is a canonical wire encoding: on Ristretto255, `curve25519-dalek` decodes it;
-    /// on secp256k1, strictly 33-byte compressed SEC1 `02|03 || x` with `x < p` on the curve.
     pub(crate) fn decodes(&self, b: &[u8]) -> Option<bool> {
         match self.curve {
             Curve::Edwards25519 => Some(<[u8; 32]>::try_from(b).is_ok_and(|b| {
@@ -378,13 +338,11 @@ impl Group {
         }
     }
 
-    /// `a^e`; `a^(q-2)` is the inverse, and 0 for 0 as the precompile gives.
     pub(crate) fn pow(&self, a: U256, e: U256) -> U256 {
         pow(a, e, self.order)
     }
 }
 
-/// Ristretto255's group with the Ed25519 base point as its generator.
 #[cfg(test)]
 pub(crate) fn ristretto() -> Group {
     let p = hex(ED_P);
@@ -395,7 +353,6 @@ pub(crate) fn ristretto() -> Group {
     Group::new(hex(ED_L), [p, sub(p, U256::ONE, p), hex(ED_D)], &[base]).expect("ed25519")
 }
 
-/// Secp256k1 with its standard base point `G` as its generator.
 #[cfg(test)]
 pub(crate) fn secp() -> Group {
     let base = [
@@ -424,8 +381,6 @@ mod tests {
         let x = hex("216936d3cd6e53fec0a4e231fdd6dc5c692cc7609525a7b2c9562d608f25d51a");
         assert!(Group::new(q, [p, a, U256::ONE], &[[x, x]]).is_none());
         assert!(Group::new(q, [p, a, hex(ED_D)], &[[x, x]]).is_none());
-        // ℓ·B is the identity. A point of order 8 and ℓ ≡ 5 (mod 8): (ℓ + 3)·(B + t) = 3B,
-        // where (3 mod ℓ)·(B + t) keeps 3t.
         assert_eq!(Point::Ed(base) * q, g.identity());
         let t = curve25519_dalek::constants::EIGHT_TORSION[1];
         let k = q.wrapping_add(U256::from_u64(3));
@@ -448,7 +403,6 @@ mod tests {
 
         assert_eq!(g.lib_point(&[gx, gy, U256::ZERO]), Some(g0));
         assert_eq!(g.lib_point(&[U256::ZERO, U256::ZERO, U256::ONE]), Some(id));
-        // Precompile projective coords and malformed library coords are rejected.
         assert_eq!(g.lib_point(&[gx, gy, U256::ONE]), None);
         assert_eq!(g.lib_point(&[U256::ZERO, U256::ONE, U256::ZERO]), None);
         assert_eq!(g.lib_point(&[U256::ZERO, U256::ZERO, U256::ZERO]), None);
@@ -462,10 +416,9 @@ mod tests {
         assert_eq!(g.encode(id), None);
 
         assert_eq!(g.decodes(&enc), Some(true));
-        // Identity (0x00), empty, wrong prefix, uncompressed (65 bytes), x >= p, off-curve x.
         assert_eq!(g.decodes(&[0x00]), Some(false));
         assert_eq!(g.decodes(&[]), Some(false));
-        let mut bad_prefix = enc.clone();
+        let mut bad_prefix = enc;
         bad_prefix[0] = 0x04;
         assert_eq!(g.decodes(&bad_prefix), Some(false));
         let mut uncomp = vec![0x04];
@@ -477,7 +430,7 @@ mod tests {
         assert_eq!(g.decodes(&x_eq_p), Some(false));
         let mut off_curve = vec![0x02; 33];
         off_curve[1..].fill(0);
-        off_curve[32] = 5; // 5^3 + 7 = 132, not a square mod SECP_P
+        off_curve[32] = 5;
         assert_eq!(g.decodes(&off_curve), Some(false));
     }
 }

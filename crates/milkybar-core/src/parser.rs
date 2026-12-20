@@ -4,25 +4,21 @@ use crate::lexer::lex;
 use crate::span::{Diagnostic, Span};
 use crate::token::{Token, TokenKind};
 
-/// Convenience entrypoint: lex + parse + expand Milkybar source into a `Protocol` AST.
 pub fn parse_str(source: &str) -> Result<Protocol, Vec<Diagnostic>> {
     let raw = parse_str_raw(source)?;
     crate::expand::expand(raw)
 }
 
-/// Lex + parse Milkybar source without running macro expansion.
 fn parse_str_raw(source: &str) -> Result<Protocol, Vec<Diagnostic>> {
     let tokens = lex(source)?;
     parse_raw(&tokens).map_err(|diag| vec![diag])
 }
 
-/// Parse a token slice (ending with `TokenKind::Eof`) and expand `fn` macros into a `Protocol`.
 pub fn parse(tokens: &[Token]) -> Result<Protocol, Diagnostic> {
     let raw = parse_raw(tokens)?;
     crate::expand::expand(raw).map_err(|mut diags| diags.remove(0))
 }
 
-/// Parse a token slice (ending with `TokenKind::Eof`) without running macro expansion.
 fn parse_raw(tokens: &[Token]) -> Result<Protocol, Diagnostic> {
     let mut parser = Parser::new(tokens);
     let protocol = parser.parse_protocol()?;
@@ -30,14 +26,11 @@ fn parse_raw(tokens: &[Token]) -> Result<Protocol, Diagnostic> {
     Ok(protocol)
 }
 
-/// Deepest expression tree the parser builds, counting each link of an operator chain. Later
-/// passes recurse on expressions, so this bounds their stack use too.
 pub const MAX_DEPTH: usize = 256;
 
 struct Parser<'tok> {
     tokens: &'tok [Token],
     pos: usize,
-    /// Nesting of the expression being parsed; see [`MAX_DEPTH`].
     depth: usize,
 }
 
@@ -59,7 +52,6 @@ impl<'tok> Parser<'tok> {
         .with_help("split the expression into `let` bindings")
     }
 
-    /// Wrap `left op right`, failing if the chain grows past [`MAX_DEPTH`].
     fn binary(&self, op: BinaryOp, left: Expr, right: Expr) -> Result<Expr, Diagnostic> {
         let expr = Expr {
             span: left.span.merge(right.span),
@@ -74,10 +66,6 @@ impl<'tok> Parser<'tok> {
         }
         Ok(expr)
     }
-
-    // -------------------------------------------------------------------------
-    // Cursor helpers
-    // -------------------------------------------------------------------------
 
     fn peek(&self) -> &Token {
         self.tokens
@@ -146,10 +134,6 @@ impl<'tok> Parser<'tok> {
         }
     }
 
-    // -------------------------------------------------------------------------
-    // Top-level protocol items
-    // -------------------------------------------------------------------------
-
     fn parse_protocol(&mut self) -> Result<Protocol, Diagnostic> {
         let start = self.expect(&TokenKind::Protocol)?;
         let name = self.expect_ident()?;
@@ -170,7 +154,7 @@ impl<'tok> Parser<'tok> {
         while !self.check(&TokenKind::RBrace) && !self.check(&TokenKind::Eof) {
             match self.peek_kind() {
                 TokenKind::Group if matches!(self.peek_at(2).kind, TokenKind::Eq) => {
-                    groups.push(self.parse_group_decl()?)
+                    groups.push(self.parse_group_decl()?);
                 }
                 TokenKind::Group => {
                     let spec = self.parse_group_spec_decl()?;
@@ -187,7 +171,7 @@ impl<'tok> Parser<'tok> {
                     if matches!(w.as_str(), "mac" | "kdf" | "aead" | "sig" | "kem")
                         && matches!(self.peek_at(2).kind, TokenKind::Eq) =>
                 {
-                    prims.push(self.parse_prim_decl()?)
+                    prims.push(self.parse_prim_decl()?);
                 }
                 TokenKind::Ident(w) if w == "psk" => psks.push(self.parse_psk_decl()?),
                 TokenKind::Ident(w)
@@ -273,7 +257,6 @@ impl<'tok> Parser<'tok> {
         Ok((owner, var))
     }
 
-    /// An optional `after step <name>`.
     fn parse_after_step(&mut self) -> Result<Option<Ident>, Diagnostic> {
         if !self.check_word("after") {
             return Ok(None);
@@ -346,7 +329,7 @@ impl<'tok> Parser<'tok> {
                                 span: kw.span.merge(step.span),
                                 role,
                                 after_step: step.clone(),
-                            }))
+                            }));
                         }
                         None => corrupt.extend(roles),
                     }
@@ -514,7 +497,6 @@ impl<'tok> Parser<'tok> {
         })
     }
 
-    /// `group <Curve> encoding <id> hash <id>;`: the profile without a generator name.
     fn parse_group_spec_decl(&mut self) -> Result<GroupSpecDecl, Diagnostic> {
         let start = self.expect(&TokenKind::Group)?;
         let curve = self.expect_ident()?;
@@ -538,7 +520,6 @@ impl<'tok> Parser<'tok> {
         })
     }
 
-    /// `encoding <id> hash <id>`; both words are contextual keywords.
     fn parse_group_clauses(&mut self) -> Result<GroupClauses, Diagnostic> {
         self.expect_word("encoding")?;
         let encoding = self.expect_ident()?;
@@ -547,7 +528,6 @@ impl<'tok> Parser<'tok> {
         Ok(GroupClauses { encoding, hash })
     }
 
-    /// `mac|kdf|aead|sig|kem NAME = SCHEME;` (WS20 part a, §2).
     fn parse_prim_decl(&mut self) -> Result<PrimDecl, Diagnostic> {
         let kw = self.expect_ident()?;
         let kind = match kw.name.as_str() {
@@ -569,7 +549,6 @@ impl<'tok> Parser<'tok> {
         })
     }
 
-    /// `psk NAME: TYPE shared R1, R2..;` (WS20 part a, §2).
     fn parse_psk_decl(&mut self) -> Result<PskDecl, Diagnostic> {
         let start = self.expect_word("psk")?;
         let name = self.expect_ident()?;
@@ -589,8 +568,6 @@ impl<'tok> Parser<'tok> {
         })
     }
 
-    /// A type name, `Scalar` or a declaration's qualified `E.Key`, which is
-    /// kept as one identifier spelled with its dot.
     fn parse_type(&mut self) -> Result<Ident, Diagnostic> {
         let ty = self.expect_ident()?;
         if ty.name == "Bytes" && self.check(&TokenKind::Lt) {
@@ -607,7 +584,6 @@ impl<'tok> Parser<'tok> {
         })
     }
 
-    /// `<N>` after `Bytes`: the type named by [`bytes_type`], so `Bytes<32>` is `Bytes`.
     fn parse_width(&mut self, ty: Ident) -> Result<Ident, Diagnostic> {
         self.expect(&TokenKind::Lt)?;
         let tok = self.advance().clone();
@@ -743,7 +719,6 @@ impl<'tok> Parser<'tok> {
                 TokenKind::Secret | TokenKind::Public | TokenKind::Nonce | TokenKind::Let => {
                     items.push(RoleItem::Binding(self.parse_binding_stmt()?));
                 }
-                // `state` is contextual: a modifier only before a label.
                 TokenKind::Ident(w)
                     if w == "state"
                         && matches!(
@@ -886,7 +861,6 @@ impl<'tok> Parser<'tok> {
                 TokenKind::Assert => {
                     stmts.push(LocalStmt::Assert(self.parse_assert_stmt()?));
                 }
-                // `set` is contextual: `set NAME = EXPR;`.
                 TokenKind::Ident(w)
                     if w == "set"
                         && matches!(self.peek_at(1).kind, TokenKind::Ident(_))
@@ -977,10 +951,6 @@ impl<'tok> Parser<'tok> {
         })
     }
 
-    // -------------------------------------------------------------------------
-    // Expressions (precedence: equality < additive < multiplicative < unary < primary)
-    // -------------------------------------------------------------------------
-
     fn parse_expr(&mut self) -> Result<Expr, Diagnostic> {
         self.parse_equality()
     }
@@ -1054,7 +1024,6 @@ impl<'tok> Parser<'tok> {
         self.parse_postfix()
     }
 
-    /// A primary expression and its slices, `b[i..j]`.
     fn parse_postfix(&mut self) -> Result<Expr, Diagnostic> {
         let mut expr = self.parse_primary()?;
         while self.match_kind(&TokenKind::LBracket).is_some() {
@@ -1101,7 +1070,6 @@ impl<'tok> Parser<'tok> {
                     name: name.clone(),
                     span: tok.span,
                 };
-                // `Bytes<16>`, a type in expression position, as in `random(Bytes<16>)`.
                 if name == "Bytes" && self.check(&TokenKind::Lt) {
                     let ty = self.parse_width(ident)?;
                     return Ok(Expr {
@@ -1110,8 +1078,6 @@ impl<'tok> Parser<'tok> {
                     });
                 }
 
-                // `random(E.Key)` names a declaration's type, kept as one
-                // identifier as `random(Scalar)` keeps its type.
                 if name == "random"
                     && matches!(self.peek_kind(), TokenKind::LParen)
                     && matches!(self.peek_at(1).kind, TokenKind::Ident(_))
@@ -1133,9 +1099,6 @@ impl<'tok> Parser<'tok> {
                         span: tok.span.merge(end),
                     });
                 }
-                // `E.enc(..)`: an operation of a primitive declaration, whose
-                // callee is the qualified name.
-                // `S.verify(..)` spells its operation with the `verify` keyword.
                 let qualified_call = matches!(self.peek_kind(), TokenKind::Dot)
                     && matches!(
                         self.peek_at(1).kind,
@@ -1242,7 +1205,6 @@ impl<'tok> Parser<'tok> {
     }
 }
 
-/// Height of an expression tree; only called on trees already bounded by [`MAX_DEPTH`].
 fn height(expr: &Expr) -> usize {
     1 + match &expr.kind {
         ExprKind::Unary { expr, .. } | ExprKind::Slice { expr, .. } => height(expr),
@@ -1364,14 +1326,13 @@ mod tests {
 
     #[test]
     fn respects_operator_precedence() {
-        // `s * G == R + c * X` must parse as `(s * G) == (R + (c * X))`
-        let src = r#"
+        let src = r"
             protocol Prec {
                 verify {
                     assert s * G == R + c * X;
                 }
             }
-        "#;
+        ";
         let proto = parse_str(src).expect("precedence test should parse");
         let expr = &proto.verifies[0].asserts[0].expr;
         match &expr.kind {
@@ -1410,20 +1371,19 @@ mod tests {
 
     #[test]
     fn parses_unary_negation_and_parens() {
-        let src = r#"
+        let src = r"
             protocol Unary {
                 verify {
                     assert -(a + b) == -a - b;
                 }
             }
-        "#;
+        ";
         let proto = parse_str(src).expect("unary test should parse");
         assert_eq!(proto.verifies[0].asserts.len(), 1);
     }
 
     #[test]
     fn parses_all_negative_examples() {
-        // Negative security examples should still be syntactically valid!
         parse_str(include_str!("../../../examples/bad_secret_leak.mb"))
             .expect("bad_secret_leak.mb should parse");
         parse_str(include_str!("../../../examples/bad_nonce_reuse.mb"))
@@ -1462,13 +1422,13 @@ mod tests {
 
     #[test]
     fn reports_helpful_syntax_error() {
-        let src = r#"
+        let src = r"
             protocol Broken {
                 step s {
                     Alice == Bob;
                 }
             }
-        "#;
+        ";
         let errs = parse_str(src).unwrap_err();
         assert_eq!(errs.len(), 1);
         assert!(errs[0].message.contains("role block"));

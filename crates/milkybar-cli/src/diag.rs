@@ -1,12 +1,3 @@
-//! Diagnostics for a terminal, `--color` and `milkybar explain`.
-//!
-//! On a terminal a diagnostic is drawn by `annotate-snippets`, with its code
-//! and, by `--color` and `NO_COLOR`, in color. Anywhere else (a pipe, a file,
-//! a test) it is the plain text of [`Diagnostic::render`]: `error[CODE]: `,
-//! the message, and the source line with carets. Outside a UTF-8 locale the
-//! snippet's message and help are folded to ASCII ([`ascii`]); the source line
-//! is shown as is.
-
 use std::borrow::Cow;
 use std::process;
 use std::sync::OnceLock;
@@ -23,12 +14,11 @@ pub enum Color {
 }
 
 impl Color {
-    /// Parses `--color`'s value: `auto`, `always`, or `never`.
-    pub fn parse(raw: &str) -> Option<Color> {
+    pub fn parse(raw: &str) -> Option<Self> {
         match raw {
-            "auto" => Some(Color::Auto),
-            "always" => Some(Color::Always),
-            "never" => Some(Color::Never),
+            "auto" => Some(Self::Auto),
+            "always" => Some(Self::Always),
+            "never" => Some(Self::Never),
             _ => None,
         }
     }
@@ -36,13 +26,10 @@ impl Color {
 
 static COLOR: OnceLock<Color> = OnceLock::new();
 
-/// Records the `--color` setting parsed by `flags`.
 pub fn set_color(color: Color) {
     let _ = COLOR.set(color);
 }
 
-/// Whether to color terminal output: `--color always|never`, else unless
-/// `NO_COLOR` is set and non-empty.
 pub fn use_color() -> bool {
     match COLOR.get().copied().unwrap_or(Color::Auto) {
         Color::Always => true,
@@ -51,7 +38,6 @@ pub fn use_color() -> bool {
     }
 }
 
-/// `d` as text for stderr: a snippet on a terminal, else the plain rendering.
 pub fn render(d: &Diagnostic, path: &str, source: &str) -> String {
     if crate::tty::stderr_is_tty() {
         snippet(d, path, source, use_color(), crate::tty::unicode())
@@ -94,8 +80,6 @@ fn snippet(d: &Diagnostic, path: &str, source: &str, color: bool, unicode: bool)
     format!("{}\n", renderer.render(&[group]))
 }
 
-/// `s` in ASCII, for a terminal whose locale is not UTF-8: the punctuation the
-/// diagnostics use is spelled out (`—` as `--`, `≥` as `>=`), anything else is `?`.
 pub fn ascii(s: &str) -> Cow<'_, str> {
     if s.is_ascii() {
         return Cow::Borrowed(s);
@@ -129,7 +113,6 @@ fn floor_char_boundary(s: &str, i: usize) -> usize {
         .unwrap_or(0)
 }
 
-/// Strong-evidence check that a failed protocol parse is actually a Milkybar implementation file.
 pub fn looks_like_lang(source: &str) -> bool {
     let Ok(tokens) = milkybar_lang::lexer::lex(source) else {
         return false;
@@ -145,7 +128,6 @@ pub fn looks_like_lang(source: &str) -> bool {
         || !prog.tests.is_empty()
 }
 
-/// True when `diags` contains a lex or parse error (`L00xx`/`L01xx`) in the root file (base 0).
 pub fn is_lang_root_parse_failure(
     sources: &milkybar_lang::SourceMap,
     diags: &[milkybar_lang::Diagnostic],
@@ -156,12 +138,10 @@ pub fn is_lang_root_parse_failure(
     })
 }
 
-/// Strong-evidence check that a failed implementation parse is actually a Milkybar protocol file.
 pub fn looks_like_protocol(source: &str) -> bool {
     milkybar_core::parser::parse_str(source).is_ok()
 }
 
-/// Format the command target for a wrong-dialect recovery suggestion.
 pub fn suggested_target(path: &str, stdin_filename: Option<&str>) -> String {
     if path == "-" {
         match stdin_filename {
@@ -173,17 +153,14 @@ pub fn suggested_target(path: &str, stdin_filename: Option<&str>) -> String {
     }
 }
 
-/// Render the concise 2-line wrong-dialect message for TTY mode.
 pub fn wrong_dialect_tty(kind: &str, command: &str, target: &str) -> String {
     format!("This file looks like a Milkybar {kind}.\nTry: milkybar {command} {target}")
 }
 
-/// Render the wrong-dialect hint message body (used in piped `hint:` and JSONL `note`).
 pub fn wrong_dialect_hint(kind: &str, command: &str, target: &str) -> String {
     format!("this file looks like a Milkybar {kind}; try `milkybar {command} {target}`")
 }
 
-/// Structured fields for a schema-v1 JSONL `diagnostic` record.
 struct JsonDiag<'a> {
     path: &'a str,
     code: &'a str,
@@ -216,7 +193,6 @@ fn json_diagnostic(d: &JsonDiag<'_>) -> String {
     Json::Obj(map).to_string()
 }
 
-/// Format a protocol-tier diagnostic as a schema-v1 JSONL `diagnostic` object.
 pub fn json_core_diagnostic(d: &Diagnostic, path: &str, source: &str) -> String {
     let (line, column) = d.span.line_col(source);
     let start = d.span.start.min(source.len());
@@ -238,8 +214,6 @@ pub fn json_core_diagnostic(d: &Diagnostic, path: &str, source: &str) -> String 
     })
 }
 
-/// Format an implementation-tier diagnostic as a schema-v1 JSONL `diagnostic` object,
-/// resolving the module file and file-relative offsets via `sources`.
 pub fn json_lang_diagnostic(
     d: &milkybar_lang::Diagnostic,
     sources: &milkybar_lang::SourceMap,
@@ -265,7 +239,6 @@ pub fn json_lang_diagnostic(
     })
 }
 
-/// Format an informational note as a schema-v1 JSONL `note` object.
 pub fn json_note(message: &str) -> String {
     use crate::json::Json;
 
@@ -277,7 +250,6 @@ pub fn json_note(message: &str) -> String {
     .to_string()
 }
 
-/// Format the final summary as a schema-v1 JSONL `summary` object.
 pub fn json_summary(ok: bool, errors: usize, warnings: usize) -> String {
     use crate::json::Json;
 
@@ -291,7 +263,6 @@ pub fn json_summary(ok: bool, errors: usize, warnings: usize) -> String {
     .to_string()
 }
 
-/// `milkybar explain CODE`: print the registry entry, exit 1 if there is none.
 pub fn explain_main(code: &str) {
     if let Some(c) = codes::lookup(code) {
         println!("{}: {}\n\n{}", c.code, c.title, c.explanation);

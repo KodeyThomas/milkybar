@@ -1,5 +1,3 @@
-//! CLI checks for `milkybar lower compile/run/run-tests`.
-
 use std::path::PathBuf;
 use std::process::Output;
 
@@ -69,7 +67,6 @@ fn flat_keccak_example_runs_end_to_end() {
     ]);
     let out = text(&output);
     assert!(output.status.success(), "{out}");
-    // 0xF1258F7940E1DDE7
     assert!(out.contains("result: 17376452488221285863"), "{out}");
     assert!(out.contains("class: RETURN"), "{out}");
     assert_no_verdict_words(&output);
@@ -209,7 +206,6 @@ fn compile_writes_a_verified_deterministic_artifact() {
         .collect();
     assert!(out.contains(&format!("sha256={hash}")), "{out}");
 
-    // The artifact is the exact lowering of the same source through the library.
     let program = milkybar_lang::compile(source).expect("compiles");
     let lowered = milkybar_lower::lower_program(&program, "add", &Profile::default_profile())
         .expect("lowers");

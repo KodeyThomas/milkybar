@@ -1,6 +1,3 @@
-//! Producer for `mb-model-check-cert-v1` records: runs the AST attack engine with a deterministic RNG
-//! and writes the canonical certificate. `milkybar-cert` never depends on this crate.
-
 use std::collections::BTreeSet;
 use std::fmt;
 use std::fs;
@@ -26,7 +23,6 @@ pub use milkybar_core::drbg::{SEED_ALGORITHM, Sha256CtrDrbg};
 pub const MODEL_PATH: &str = "models/legacy-v1.json";
 pub const MANIFEST_PATH: &str = "models/legacy-v1/evidence.json";
 
-// `milkybar-cert` pins the limits of `mb-search-menu-v1`; the engine must not drift from them.
 const _: () = assert!(
     MAX_ATTACK_WORK as u128 == ATTACK_WORK_TOTAL_V1
         && MAX_SECRECY_EXTRA as u128 == SECRECY_EXTRA_CAP_V1
@@ -254,7 +250,6 @@ pub fn record(options: &RecordOptions) -> Result<RecordOutput, RecordError> {
             diags.len()
         ))
     })?;
-    // Certificates cover only the legacy profile, whose hash domain is frozen.
     milkybar_core::group::require_legacy(&ast, "record")
         .map_err(|d| err(d.render(&source_path.display().to_string(), &source)))?;
     let diagnostics = milkybar_core::analyzer::analyze(&ast);
@@ -601,7 +596,7 @@ pub fn record(options: &RecordOptions) -> Result<RecordOutput, RecordError> {
                     vobj([
                         ("format", vstr(MODEL_FORMAT)),
                         ("path", vstr(MODEL_PATH)),
-                        ("sha256", vstr(model_sha256.clone())),
+                        ("sha256", vstr(model_sha256)),
                     ]),
                 ),
                 ("id", vstr(LEGACY_V1_ID)),

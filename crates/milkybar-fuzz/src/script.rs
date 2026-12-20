@@ -1,14 +1,3 @@
-//! A case as a replayable script: the role, the seed and pool session that fix every draw, and
-//! each replaced delivery. `milkybar fuzz FILE --replay SCRIPT` runs it again.
-//!
-//! ```text
-//! milkybar-fuzz-script 1
-//! role Verifier
-//! seed 0x2a
-//! session 0
-//! deliver respond.s 0xeed3f55c1a631258d69cf7a2def9de1400000000000000000000000000000010  # order+1
-//! ```
-
 use crate::{Case, Field, Fuzzer};
 
 const MAGIC: &str = "milkybar-fuzz-script 1";
@@ -18,13 +7,12 @@ pub struct Script {
     pub role: String,
     pub seed: u64,
     pub session: usize,
-    /// `step.var`, the bytes delivered, and the mutation that made them.
     pub deliveries: Vec<(String, Vec<u8>, String)>,
 }
 
 impl Script {
-    pub fn new(f: &Fuzzer, case: &Case) -> Script {
-        Script {
+    pub fn new(f: &Fuzzer, case: &Case) -> Self {
+        Self {
             role: f.config.role.clone(),
             seed: f.config.seed,
             session: case.session,
@@ -36,7 +24,6 @@ impl Script {
         }
     }
 
-    /// The case on `f`'s protocol, which must be the script's role and seed.
     pub fn case(&self, f: &Fuzzer) -> Result<Case, String> {
         if (self.role.as_str(), self.seed) != (f.config.role.as_str(), f.config.seed) {
             return Err("the script was written for another role or seed".into());
@@ -63,7 +50,7 @@ impl Script {
         })
     }
 
-    pub fn parse(text: &str) -> Result<Script, String> {
+    pub fn parse(text: &str) -> Result<Self, String> {
         let mut lines = text
             .lines()
             .map(|l| l.split_once('#').map_or((l, ""), |(code, op)| (code, op)))
@@ -90,7 +77,7 @@ impl Script {
             let (label, hex) = d.split_once(' ').ok_or("deliver needs `step.var 0xHEX`")?;
             deliveries.push((label.to_string(), unhex(hex.trim())?, op.to_string()));
         }
-        Ok(Script {
+        Ok(Self {
             role,
             seed,
             session,

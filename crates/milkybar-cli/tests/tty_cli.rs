@@ -1,6 +1,3 @@
-//! Verdict badges and the progress line, drawn only on a terminal: forced here
-//! with `MILKYBAR_TEST_FORCE_TTY`. Piped output keeps the plain text.
-
 use std::process::{Command, Output};
 
 const EXAMPLE: &str = concat!(
@@ -78,7 +75,6 @@ fn terminal_verdicts_get_badges() {
 #[test]
 fn terminal_progress_is_on_stderr_and_cleared() {
     let stderr = |out: &Output| String::from_utf8_lossy(&out.stderr).into_owned();
-    // ASCII fallback under the C locale.
     let ascii = stderr(&attack(&[TTY, ("NO_COLOR", "1")], &[]));
     assert!(
         ascii.starts_with(&format!(
@@ -97,7 +93,6 @@ fn terminal_progress_is_on_stderr_and_cleared() {
         color.contains("\r\x1b[2K\x1b[36m|\x1b[0m searching"),
         "{color:?}"
     );
-    // A dumb terminal gets no progress line.
     let dumb = stderr(&attack(&[TTY, ("TERM", "dumb")], &[]));
     assert!(!dumb.contains('\r'), "{dumb:?}");
 }
@@ -126,7 +121,6 @@ fn text(bytes: &[u8]) -> String {
     String::from_utf8_lossy(bytes).into_owned()
 }
 
-/// The lines of the `ATTACK` goal's trace, from the chart's header or the first trace line on.
 fn trace_lines(out: &Output) -> Vec<String> {
     let stdout = text(&out.stdout);
     let lines: Vec<&str> = stdout.lines().collect();
@@ -136,7 +130,10 @@ fn trace_lines(out: &Output) -> Vec<String> {
             l.trim_end_matches("\x1b[0m").ends_with(" attacker") || l.contains("session 0 [")
         })
         .expect("a trace");
-    lines[start..].iter().map(|l| l.to_string()).collect()
+    lines[start..]
+        .iter()
+        .map(std::string::ToString::to_string)
+        .collect()
 }
 
 #[test]
@@ -173,7 +170,6 @@ fn terminal_attack_trace_is_a_chart() {
         "             |          |          |<---------|  s2'",
         "             |          |          !          |  Verifier accepts in session 0; no distinct User session ran with its values",
     ];
-    // ASCII under the C locale, without color.
     for (env, flags) in [
         (&[TTY, ("NO_COLOR", "1")][..], &[][..]),
         (&[TTY], &["--color", "never"]),
@@ -199,11 +195,9 @@ fn terminal_attack_trace_is_a_chart() {
         color[3],
         "             |          |          |          \x1b[31m*\x1b[0m  \x1b[31mR' = R +1 / +G\x1b[0m"
     );
-    // The exit code is the same on a terminal.
     assert_eq!(attack(&[TTY], &[]).status.code(), Some(2));
 }
 
-/// `name  [###...]  gas`: a bar row of the ASCII fallback.
 fn is_bar(line: &str, indent: &str, name: &str) -> bool {
     let Some(rest) = line.strip_prefix(indent).and_then(|l| l.strip_prefix(name)) else {
         return false;
@@ -249,7 +243,6 @@ fn terminal_replay_gets_gas_bars() {
             "{name}: {bars:#?}"
         );
     }
-    // The largest call fills its bar.
     assert!(
         bars.iter()
             .any(|l| l.contains(&format!("[{}]", "#".repeat(24))))
@@ -269,7 +262,6 @@ fn terminal_lower_gets_gas_bars() {
     assert_eq!(piped.status.code(), tty.status.code());
     let (piped, tty) = (text(&piped.stdout), text(&tty.stdout));
     assert!(!piped.contains("compiled gas:"), "{piped}");
-    // On a terminal, the piped text and then one bar per test.
     let (head, bars) = tty.split_once("compiled gas:\n").expect("bars");
     assert_eq!(head, piped);
     let bars: Vec<&str> = bars.lines().collect();
@@ -304,7 +296,6 @@ fn terminal_lower_gets_gas_bars() {
         "{bar:?}"
     );
     assert!(bar.ends_with("  <0.01% of the limit\n"), "{bar:?}");
-    // With color, the fill is cyan.
     let color = text(&milkybar(&run, &[TTY]).stdout);
     assert!(color.contains("gas [\x1b[36m#\x1b[0m......."), "{color:?}");
 }
@@ -336,11 +327,9 @@ fn terminal_vm_run_trace_gets_gas_bars() {
         "  ",
         "Prover_setup"
     ));
-    // UTF-8 bars, in eighths of a cell.
     let utf8 = text(&milkybar(&args, &[TTY, ("NO_COLOR", "1"), ("LC_ALL", "en_US.UTF-8")]).stderr);
     let line = utf8.lines().find(|l| l.contains("Prover_setup")).unwrap();
     assert!(line.contains(" ▕█") && line.contains("▏ "), "{line}");
-    // The total keeps its plain line.
     let total = |s: &str| s.lines().last().unwrap().to_string();
     assert_eq!(total(&tty), total(&piped));
 }

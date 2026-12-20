@@ -1,11 +1,3 @@
-//! The tag rules (README, sections 4.2, 4.3 and 4.5), as a [`Hook`] on the step loop: a shadow
-//! stack of one [`Tag`] per word and shadow memory of one [`ByteTag`] per byte, per frame. Each
-//! rule reads the concrete operands before the instruction runs; every node it makes is
-//! checked against the concrete result after. Anything unmodelled is `Opaque`, and an `Opaque`
-//! or symbolic word at a sink stops the lift with [`Unknown`]. A call of a pinned library
-//! function lifts to its meaning's node (section 4.4, `intrinsic.rs`); other calls are stepped
-//! through.
-
 mod intrinsic;
 
 use std::collections::HashMap;
@@ -23,44 +15,27 @@ use crate::step::{Frame, Hook};
 use crate::term::{ByteTag, Chain, Codec, LitChain, Node, NodeId, Tag, Val};
 use intrinsic::{Call, Rule};
 
-/// The largest `F_POW` exponent lifted as a power.
 const MAX_POW: u64 = 16;
 
-/// Why a lift is `UNKNOWN`.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum Reason {
-    /// An [`Input`](crate::Input) that is not what it claims.
     BadInput,
-    /// A `JUMPI` on an `Opaque` or non-Bool word.
     BranchOnUnmodelled,
-    /// A `JUMPI` on a Bool node, on a cycle of its function.
     LoopOnSymbolic,
-    /// A tagged memory offset, size, `XOP` operand offset or term count.
     SymbolicAddress,
     OpaqueCallArgument,
     OpaqueXopOperand,
-    /// A point operand whose slots are not all the coordinates of one node.
     SplitPoint,
-    /// A constant point operand that is neither a declared generator nor the identity: no
-    /// discrete log is known for it.
     ConstantPoint,
-    /// `Opaque` bytes in the output.
     OpaqueOutput,
-    /// A node's concrete value differs from the VM's result.
     Mismatch,
-    /// The shadow state lost step with the frames.
     Shadow,
-    /// The step loop and `VerifiedArtifact::execute` disagreed (section 4.9, rule 3).
     Drift,
-    /// A call of a function the manifest names as an intrinsic that [`pin::bind`] refuses.
     Unbound,
-    /// An intrinsic argument that is not a whole node of the declared kind.
     IntrinsicArgument,
-    /// More distinct guarded execution paths than `max_paths` allows.
     PathLimit,
 }
 
-/// A lift that stopped: where, and why.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Unknown {
     pub pc: u32,
@@ -75,21 +50,15 @@ struct Shadow {
     argdata: Vec<ByteTag>,
 }
 
-/// What an `XOP` with tagged operands writes, checked once it has run.
 enum Out {
-    /// Every output slot carries this tag.
     Tags(Tag),
     Scalar(NodeId),
     Point(NodeId),
 }
 
 enum Status {
-    /// A hash op pushes none.
     Absent,
-    /// `Clear`, and 1 when `one`.
-    Clear {
-        one: bool,
-    },
+    Clear { one: bool },
     Node(NodeId),
     Opaque,
 }
@@ -102,8 +71,8 @@ struct Xop {
 }
 
 impl Xop {
-    fn tags(tag: Tag, status: Status) -> Xop {
-        Xop {
+    fn tags(tag: Tag, status: Status) -> Self {
+        Self {
             dst: None,
             slots: 0,
             out: Out::Tags(tag),
@@ -111,34 +80,28 @@ impl Xop {
         }
     }
 
-    fn node(out: Out, status: Status) -> Xop {
-        Xop {
+    fn node(out: Out, status: Status) -> Self {
+        Self {
             out,
-            ..Xop::tags(Tag::Clear, status)
+            ..Self::tags(Tag::Clear, status)
         }
     }
 }
 
-/// The check `after` runs on what the instruction produced.
 enum Check {
     None,
-    /// The pushed word is this node's value.
     Word(NodeId),
     Xop(Xop),
-    /// A bound call returned: its results are its meaning's.
     Intrinsic(Call),
 }
 
-/// An `XOP` operand: its slots' tags and concrete words.
 type Operand = (Vec<Tag>, Vec<U256>);
 
 pub(crate) struct Lifter<'a> {
     artifact: &'a VerifiedArtifact,
     group: &'a Group,
-    /// The manifest's intrinsics by function, and each one's binding once called.
     intrinsics: HashMap<usize, (Meaning, Option<[u8; 32]>)>,
     bound: HashMap<usize, Result<Option<Rule>, pin::BindError>>,
-    /// The bound call whose body is running.
     inside: Option<Call>,
     code: &'a [u8],
     funcs: &'a [FuncMeta],
@@ -162,7 +125,7 @@ impl<'a> Lifter<'a> {
         group: &'a Group,
         intrinsics: &[Intrinsic],
         cap: u64,
-    ) -> Lifter<'a> {
+    ) -> Self {
         Lifter {
             artifact,
             group,
@@ -202,7 +165,6 @@ impl<'a> Lifter<'a> {
         &self.nodes[n as usize].1
     }
 
-    /// The tags of the entry's argument words, for input `i`.
     pub(crate) fn input(&mut self, i: u32, input: &crate::Input) -> Option<Vec<(U256, Tag)>> {
         use crate::Input;
         let node = |me: &mut Self, val| me.node(Node::Input(i), val);
@@ -256,7 +218,6 @@ impl<'a> Lifter<'a> {
         self.top().stack.push(tag);
     }
 
-    /// Pops `k` offsets or sizes: all `Clear`, else the lift stops.
     fn addresses(&mut self, pc: u32, k: usize) -> Option<()> {
         let clear = (0..k).fold(true, |ok, _| self.pop() == Tag::Clear && ok);
         if !clear {
@@ -265,7 +226,6 @@ impl<'a> Lifter<'a> {
         clear.then_some(())
     }
 
-    /// The tags of `len` bytes at `off` of the top frame: `Clear` past its end.
     fn bytes(&self, mem: &[ByteTag], off: u64, len: u64) -> Vec<ByteTag> {
         (off..off.saturating_add(len))
             .map(|i| *mem.get(i as usize).unwrap_or(&ByteTag::CLEAR))
@@ -284,7 +244,6 @@ impl<'a> Lifter<'a> {
         mem[off as usize..end as usize].copy_from_slice(tags);
     }
 
-    /// The tag of a word of `bytes`.
     fn word(&mut self, bytes: &[ByteTag], pc: u32) -> Tag {
         let w = bytes[0].word;
         if bytes.iter().all(|b| b.word == Tag::Clear) {
@@ -299,7 +258,6 @@ impl<'a> Lifter<'a> {
         }
     }
 
-    /// The bytes' tags of a word tagged `tag`.
     fn spread(&self, tag: Tag) -> [ByteTag; 32] {
         match tag {
             Tag::Clear => [ByteTag::CLEAR; 32],
@@ -323,15 +281,14 @@ impl<'a> Lifter<'a> {
         let Some(off) = words.last().and_then(U256::as_u64) else {
             return self.push(Tag::Opaque(pc));
         };
-        let tag = match op {
-            Op::MLoad => self.read_word(off, pc),
-            _ => {
-                let b = self.bytes(&self.shadow.last().expect("a frame").mem, off, 1)[0];
-                match b.word {
-                    Tag::Clear | Tag::Opaque(_) => b.word,
-                    t if t.small(&self.nodes) => [Tag::Clear, t][usize::from(b.byte == 31)],
-                    _ => Tag::Opaque(pc),
-                }
+        let tag = if op == Op::MLoad {
+            self.read_word(off, pc)
+        } else {
+            let b = self.bytes(&self.shadow.last().expect("a frame").mem, off, 1)[0];
+            match b.word {
+                Tag::Clear | Tag::Opaque(_) => b.word,
+                t if t.small(&self.nodes) => [Tag::Clear, t][usize::from(b.byte == 31)],
+                _ => Tag::Opaque(pc),
             }
         };
         self.push(tag);
@@ -345,26 +302,24 @@ impl<'a> Lifter<'a> {
         let Some(off) = words.last().and_then(U256::as_u64) else {
             return;
         };
-        match op {
-            Op::MStore => self.write(off, &self.spread(value)),
-            _ => {
-                let byte = match value {
-                    Tag::Clear => ByteTag::CLEAR,
-                    Tag::Mixed(id) => self.mixed[id as usize][31],
-                    t if t.small(&self.nodes) || matches!(t, Tag::Opaque(_)) => {
-                        ByteTag { word: t, byte: 31 }
-                    }
-                    _ => ByteTag {
-                        word: Tag::Opaque(pc),
-                        byte: 31,
-                    },
-                };
-                self.write(off, &[byte]);
-            }
+        if op == Op::MStore {
+            self.write(off, &self.spread(value))
+        } else {
+            let byte = match value {
+                Tag::Clear => ByteTag::CLEAR,
+                Tag::Mixed(id) => self.mixed[id as usize][31],
+                t if t.small(&self.nodes) || matches!(t, Tag::Opaque(_)) => {
+                    ByteTag { word: t, byte: 31 }
+                }
+                _ => ByteTag {
+                    word: Tag::Opaque(pc),
+                    byte: 31,
+                },
+            };
+            self.write(off, &[byte]);
         }
     }
 
-    /// `MCOPY`, `RETURNDATACOPY` and `ARGDATACOPY`: `dst`, `src`, `len` on the stack.
     fn copy(&mut self, op: Op, pc: u32, words: &[U256]) {
         if self.addresses(pc, 3).is_none() {
             return;
@@ -386,7 +341,6 @@ impl<'a> Lifter<'a> {
         self.write(dst, &tags);
     }
 
-    /// `RETURN` or `REVERT`: the tags of its output range.
     fn out(&mut self, pc: u32, words: &[U256]) -> Option<Vec<ByteTag>> {
         self.addresses(pc, 2)?;
         let at = |i: usize| words[words.len() - 1 - i].as_u64();
@@ -394,7 +348,6 @@ impl<'a> Lifter<'a> {
         (len <= self.cap).then(|| self.bytes(&self.shadow.last().expect("a frame").mem, off, len))
     }
 
-    /// A `MARGS` or `MRETS` buffer, its length on top of its offset: the tags of its bytes.
     fn buffer(&mut self, pc: u32, words: &[U256]) -> Option<Vec<ByteTag>> {
         self.addresses(pc, 2)?;
         let at = |i: usize| words[words.len() - 1 - i].as_u64();
@@ -402,8 +355,6 @@ impl<'a> Lifter<'a> {
         (len <= self.cap).then(|| self.bytes(&self.shadow.last().expect("a frame").mem, off, len))
     }
 
-    /// The binding of a call of function `f`: `None` when the manifest names no intrinsic
-    /// there, else [`pin::bind`]'s answer and the meaning's rule, if this crate has one.
     fn binding(&mut self, f: usize) -> Option<Result<Option<Rule>, pin::BindError>> {
         let &(meaning, hash) = self.intrinsics.get(&f)?;
         let group = self.group.pin_group();
@@ -420,7 +371,6 @@ impl<'a> Lifter<'a> {
             return;
         };
         let f = self.funcs[index];
-        // A `MARGS` buffer's offset and length are on top of the arguments.
         let argdata = match f.margs() {
             true => match self.buffer(pc, &top.stack) {
                 Some(tags) => tags,
@@ -483,8 +433,6 @@ impl<'a> Lifter<'a> {
         });
     }
 
-    /// `RET` from a callee: its `nrets` result words, and under `MRETS` the result buffer
-    /// whose length and offset are on top of them.
     fn ret(&mut self, pc: u32, frames: &[Frame]) {
         let top = frames.last().expect("a live frame");
         let f = self.funcs[top.func];
@@ -497,8 +445,6 @@ impl<'a> Lifter<'a> {
         self.leave(rets, returndata);
     }
 
-    /// Pops the callee's shadow frame and gives its caller `rets`. A `vm-isa-2` call pushes no
-    /// status word.
     fn leave(&mut self, rets: Vec<Tag>, returndata: Vec<ByteTag>) {
         self.shadow.pop();
         let caller = self.top();
@@ -524,8 +470,6 @@ impl<'a> Lifter<'a> {
         } else {
             (pc + 5, target)
         };
-        // An assert: the side that only rejects is the one the condition must avoid, whether
-        // or not this run took it.
         if self.cfg.rejects(top.func, other) {
             self.constraints.push((n, taken));
         } else if self.cfg.rejects(top.func, next) {
@@ -537,7 +481,6 @@ impl<'a> Lifter<'a> {
         }
     }
 
-    /// A scalar operand: a scalar node whose value the word is, or a canonical constant.
     fn scalar(&mut self, tag: Tag, word: U256) -> Result<Option<NodeId>, Reason> {
         match tag {
             Tag::Clear if word < self.group.order() => {
@@ -556,7 +499,6 @@ impl<'a> Lifter<'a> {
         self.val(n).word().expect("a scalar")
     }
 
-    /// The length of a bytes node, `0` for any other.
     fn bytes_len(&self, n: NodeId) -> u32 {
         match self.val(n) {
             Val::Bytes(v) => v.len() as u32,
@@ -564,7 +506,6 @@ impl<'a> Lifter<'a> {
         }
     }
 
-    /// Bytes `off..off + len` of bytes node `n`: `n` itself if that is all of it.
     fn window(&mut self, n: NodeId, off: u32, len: u32) -> NodeId {
         let Val::Bytes(all) = self.val(n) else {
             unreachable!("a chain compares bytes nodes")
@@ -576,14 +517,10 @@ impl<'a> Lifter<'a> {
         self.node(Node::Slice(n, off, len), Val::Bytes(bytes))
     }
 
-    /// The equality a constant chain stands for once something other than `AND` reads it:
-    /// the compared bytes of `a`, a contiguous window, against the constant bytes. An `AND` of
-    /// byte equalities is exactly that equality, however many bytes the source compared.
     fn close(&mut self, x: u32) -> Option<NodeId> {
         let c = self.lits[x as usize].clone();
         let (&first, _) = c.bytes.first_key_value()?;
         let len = c.bytes.len() as u32;
-        // A gap in the compared bytes is no window: left unmodelled.
         c.bytes
             .keys()
             .zip(first..)
@@ -618,7 +555,6 @@ impl<'a> Lifter<'a> {
         self.push(tag);
     }
 
-    /// The `EQ`, `AND`, `ISZERO`, `MOD`, `ADDMOD` and `MULMOD` rules; `None` for `Opaque`.
     fn rule(&mut self, op: Op, tags: &[Tag], args: &[U256]) -> Result<Option<Tag>, Reason> {
         let bool_node =
             |me: &Self, t: Tag| matches!(t, Tag::Whole(n) if matches!(me.val(n), Val::Bool(_)));
@@ -627,8 +563,6 @@ impl<'a> Lifter<'a> {
             me.check = Check::Word(n);
             Some(Tag::Whole(n))
         };
-        // `tags[0]` is the top of the stack: an `EQ`'s right operand, as the lowering evaluates
-        // the left one first. `Eq` nodes keep the source order.
         Ok(match (op, tags) {
             (Op::Eq, &[Tag::Whole(b), Tag::Whole(a)]) => {
                 let (va, vb) = (self.val(a).clone(), self.val(b).clone());
@@ -639,15 +573,12 @@ impl<'a> Lifter<'a> {
                     _ => None,
                 }
             }
-            // A scalar is already reduced: `a % q` is `a` (`powmod`'s `a % m` at the group order).
-            // `MOD` pops the dividend first.
             (Op::Mod, &[Tag::Whole(n), Tag::Clear])
                 if args[1] == self.group.order() && matches!(self.val(n), Val::Scalar(_)) =>
             {
                 self.check = Check::Word(n);
                 Some(Tag::Whole(n))
             }
-            // A scalar against a canonical constant word (`inv`'s `a == 0` check).
             (Op::Eq, &[Tag::Whole(n), Tag::Clear] | &[Tag::Clear, Tag::Whole(n)])
                 if matches!(self.val(n), Val::Scalar(_)) =>
             {
@@ -662,7 +593,6 @@ impl<'a> Lifter<'a> {
             }
             (Op::Eq, &[Tag::Byte(b, j), Tag::Byte(a, i)]) => {
                 let (la, lb) = (self.bytes_len(a), self.bytes_len(b));
-                // The shorter operand's byte, and where it sits in the longer one.
                 let (short, long, (ls, ll)) = match la >= lb {
                     true => (j, i, (lb, la)),
                     false => (i, j, (la, lb)),
@@ -675,10 +605,8 @@ impl<'a> Lifter<'a> {
                     Tag::Chain(self.chains.len() as u32 - 1)
                 })
             }
-            // A byte of a bytes node against a constant byte (`x[0..3] == b"ack"`).
             (Op::Eq, &[Tag::Byte(a, i), Tag::Clear] | &[Tag::Clear, Tag::Byte(a, i)]) => {
                 let left = tags[1] == Tag::Clear;
-                // `args[0]` is the top of the stack, `tags[0]`'s word.
                 let word = args[usize::from(left)];
                 (word < U256::from_u64(256) && i < self.bytes_len(a)).then(|| {
                     let bytes = [(i, word.0[0] as u8)].into();
@@ -723,7 +651,6 @@ impl<'a> Lifter<'a> {
                     .collect();
                 let (a, b, off) = (cx.a, cx.b, cx.off);
                 if covered.iter().all(|&c| c) {
-                    // The bytes of the longer operand that the shorter one was compared with.
                     let ls = covered.len() as u32;
                     let (a, b) = match self.bytes_len(a) >= self.bytes_len(b) {
                         true => (self.window(a, off, ls), b),
@@ -826,7 +753,6 @@ impl<'a> Lifter<'a> {
         }
     }
 
-    /// Section 4.3 for an `XOP` with tagged, non-`Opaque` operands.
     fn xop_rule(
         &mut self,
         xop: XopOp,
@@ -991,7 +917,6 @@ impl<'a> Lifter<'a> {
         }
     }
 
-    /// A constant point as an `Msm` of declared generators with small coefficients.
     fn combination(&mut self, p: Point) -> Option<NodeId> {
         let terms: Vec<(NodeId, NodeId)> = (self.group.combination(p)?.into_iter())
             .map(|(i, c)| {
@@ -1003,8 +928,6 @@ impl<'a> Lifter<'a> {
         Some(self.node(Node::Msm(terms), Val::Point(p)))
     }
 
-    /// A point operand: every slot a coordinate of one point node, or all `Clear` and a
-    /// declared generator, the identity or a small combination of the generators.
     fn point(&mut self, tags: &[Tag], words: &[U256]) -> Result<NodeId, Reason> {
         if tags.iter().all(|&t| t == Tag::Clear) {
             let p = self.group.point(words).ok_or(Reason::ConstantPoint)?;
@@ -1027,9 +950,6 @@ impl<'a> Lifter<'a> {
         }
     }
 
-    /// A point whose coordinates were each decoded from the next 32 bytes of one bytes node,
-    /// as a role reads a point from its state: that point, decoded from those bytes. On
-    /// secp256k1, the third slot is the 1-byte `inf` flag at offset `+64`.
     fn stored(&mut self, tags: &[Tag], words: &[U256]) -> Option<NodeId> {
         let mut at: Option<(Codec, NodeId, u32)> = None;
         let coord_count = if self.group.prime_order() && tags.len() == 3 {
@@ -1080,7 +1000,6 @@ impl<'a> Lifter<'a> {
         Some(self.node(Node::Decode(Codec::Coords(e), b), Val::Point(p)))
     }
 
-    /// Checks an `XOP`'s result against its plan and tags it.
     fn finish_xop(&mut self, plan: Xop, pc: u32, top: &Frame) {
         let word = |at: u64| {
             let mut b = [0; 32];
@@ -1135,7 +1054,6 @@ impl Hook for Lifter<'_> {
             return;
         }
         if let Some(call) = &self.inside {
-            // A body that ends the execution has no result for its meaning to describe.
             if matches!(op, Op::Return | Op::Stop | Op::Revert | Op::Trap) {
                 return self.fail(call.pc, Reason::IntrinsicArgument);
             }
@@ -1173,14 +1091,12 @@ impl Hook for Lifter<'_> {
             }
             Op::Return => {
                 let out = self.out(pc, words).unwrap_or_default();
-                // A partial chain has no node to name the byte by.
                 let partial = |t| matches!(t, Tag::Opaque(_) | Tag::Chain(_) | Tag::LitChain(_));
                 if (out.iter()).any(|b| partial(b.word)) {
                     self.fail(pc, Reason::OpaqueOutput);
                 }
                 self.output = out;
             }
-            // A `vm-isa-2` `REVERT` ends the execution from any frame.
             Op::Revert => {}
             Op::ArgDataSize => self.push(Tag::Clear),
             Op::CSelect => {
@@ -1268,8 +1184,6 @@ mod tests {
 
     use super::*;
 
-    /// No precompile disagrees with its reference on any input the fixtures reach, so the
-    /// mismatch rule is driven here: a result word that is not the node's value.
     #[test]
     fn a_result_that_differs_from_its_node_is_a_mismatch() {
         let p = Profile {

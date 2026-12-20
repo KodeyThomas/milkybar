@@ -1,7 +1,3 @@
-//! WS20 part a's primitives in generated code: the `psk` reaches every sharing role off the wire,
-//! an honest session accepts, a tampered ciphertext is a `decrypt` rejection, and the bytes the
-//! code computes are the ones the attack engine's concrete schemes compute from the same inputs.
-
 use milkybar_core::attack::Schemes;
 use milkybar_lang::InterpOptions;
 use milkybar_proto::drive::{self, Abort, Interp};
@@ -33,7 +29,6 @@ fn interp(g: &Generated) -> Interp {
     Interp::new(g, options).unwrap()
 }
 
-/// `role.var` in a session's final state.
 fn var<'s>(g: &Generated, s: &'s drive::Session, role: &str, var: &str) -> &'s [u8] {
     let r = g.roles.iter().position(|r| r.name == role).unwrap();
     let v = g.roles[r].state.iter().find(|v| v.name == var).unwrap();
@@ -48,7 +43,6 @@ fn psk_channel_runs_and_matches_the_engine_schemes() {
         g.imports
             .contains("import \"std/chacha20_poly1305.mb\" as aead_E;")
     );
-    // The psk is Client's draw, handed to Server as a `knows` import.
     let psk = g.messages.iter().find(|m| m.var == "k").unwrap();
     assert_eq!((psk.channel.clone(), psk.ty), (Channel::Known, Ty::BYTES));
     let wire = |v: &str| g.messages.iter().find(|m| m.var == v).unwrap().ty;
@@ -69,7 +63,6 @@ fn psk_channel_runs_and_matches_the_engine_schemes() {
     );
     assert_eq!(var(&g, &s, "Server", "k"), k);
     assert_eq!(var(&g, &s, "Server", "m"), m);
-    // The ad "hello" framed as a string item, the plaintext as a `Bytes` (sort 3).
     let ad = [&[5u8, 5, 0, 0, 0][..], b"hello"].concat();
     let plain = [&[3u8][..], m].concat();
     let c = LangSchemes::new().unwrap().seal(k, n, &ad, &plain).unwrap();
@@ -107,7 +100,6 @@ fn kdf_labels_derives_both_keys_and_verifies_the_mac() {
     let (ek, mk) = (var(&g, &s, "Client", "ek"), var(&g, &s, "Client", "mk"));
     assert_ne!(ek, mk);
     assert_eq!(var(&g, &s, "Server", "ek"), ek);
-    // prk = HKDF-Extract("salt", ikm framed as a `Bytes` item); mk = HKDF-Expand(prk, "mac").
     let schemes = LangSchemes::new().unwrap();
     let ikm = var(&g, &s, "Client", "ikm");
     let item = [&[3u8, 32, 0, 0, 0][..], ikm].concat();
@@ -116,8 +108,6 @@ fn kdf_labels_derives_both_keys_and_verifies_the_mac() {
     assert_eq!(schemes.hkdf_expand(&prk, &info, 32).unwrap(), mk);
 }
 
-/// A protocol with no group hashes in its own domain, in the generated code as in
-/// `term::hash`, and that domain is neither the legacy nor the secp256k1 one (WS20 part a, M2).
 #[test]
 fn a_groupless_hash_uses_the_no_group_domain() {
     use milkybar_core::group::Profile;
@@ -139,9 +129,6 @@ fn a_groupless_hash_uses_the_no_group_domain() {
     assert_ne!(digest(Profile::NONE), digest(Profile::SECP256K1));
 }
 
-/// A `sig` imports its `std/mbs_<scheme>.mb` adapter: Server's signature verifies at Client, and
-/// it is the scheme's signature over the framed items, as the engine computes it (WS20 part a,
-/// M5a).
 #[test]
 fn an_ed25519_signature_verifies_and_matches_the_engine_scheme() {
     let g = generate("signed_dh.mb");
@@ -163,7 +150,6 @@ fn an_ed25519_signature_verifies_and_matches_the_engine_scheme() {
     let ssk = var(&g, &s, "Server", "ssk");
     let vk = var(&g, &s, "Server", "vk");
     assert_eq!(schemes.asym("ed25519", "pk", &[ssk]).unwrap(), vk);
-    // `e` as sent: its 32-byte encoding (the state holds its coordinates).
     let sent = g.messages.iter().position(|m| m.var == "e").unwrap();
     let e = s.sent[sent].as_deref().unwrap();
     let msg = [&[5u8, 2, 0, 0, 0][..], b"dh", &[2u8, 32, 0, 0, 0], e].concat();
@@ -175,9 +161,6 @@ fn an_ed25519_signature_verifies_and_matches_the_engine_scheme() {
     );
 }
 
-/// The generator refuses an ECDSA signature (DER signatures have no fixed length). Mixed-curve
-/// `sig` + `group` combinations now compile cleanly because `mbs_ed25519.mb` and `mbs_bip340.mb`
-/// are modules with scoped `field Scalar` definitions.
 #[test]
 fn signatures_the_vm_cannot_run_are_refused() {
     let refuse = |src: &str, why: &str| {
@@ -250,9 +233,6 @@ fn signatures_the_vm_cannot_run_are_refused() {
         .unwrap_or_else(|e| panic!("ed25519 + bip340 lower: {e}"));
 }
 
-/// DHKEM imports `std/dhkem_x25519_hkdf_sha256.mb`: both sides of an honest session hold the
-/// key the engine's scheme computes, and a small-order ciphertext is the receiver's `decrypt`
-/// rejection, as RFC 9180 aborts (WS20 part a, M5b).
 #[test]
 fn a_dhkem_session_agrees_with_the_engine_scheme() {
     let g = generate("kem_static.mb");
@@ -281,7 +261,6 @@ fn a_dhkem_session_agrees_with_the_engine_scheme() {
     );
     assert!(kem("decaps", &[sk, &[0u8; 32]]).is_empty());
 
-    // The all-zero u, of small order, as `c`: Server's Diffie-Hellman output is zero.
     let cm = g.messages.iter().position(|m| m.var == "c").unwrap();
     let mut zero = |m: usize, b: &[u8]| {
         Some(if m == cm {
@@ -299,7 +278,6 @@ fn a_dhkem_session_agrees_with_the_engine_scheme() {
     assert_eq!(site.kind, AssertKind::Decrypt);
 }
 
-/// ML-KEM stays symbolic (decision 5): the generator refuses it.
 #[test]
 fn ml_kem_is_refused() {
     let path = format!(

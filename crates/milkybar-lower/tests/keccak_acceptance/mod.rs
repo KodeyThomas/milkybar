@@ -1,7 +1,3 @@
-//! Keccak-256 acceptance: `lib/lang/keccak.mb`, verbatim, run through the
-//! reference interpreter and the compiled VM arm over the pinned upstream KAT
-//! and the multi-block rows of the generated hash vectors.
-
 use std::collections::BTreeMap;
 use std::fmt::Write as _;
 use std::path::PathBuf;
@@ -18,12 +14,10 @@ pub const KAT_PATH: &str = "conformance/vectors/upstream/keccak/ShortMsgKAT_256.
 
 pub const GENERATED_HASHES_PATH: &str = "conformance/vectors/generated/hashes.vec";
 
-/// The KAT's largest message; multi-block cases are those above it.
 pub const SHORT_MSG_KAT_MAX_BYTES: usize = 255;
 
 pub const LIBRARY_PATH: &str = "lib/lang/keccak.mb";
 
-/// Declared interpreter profile; a test pins it to the interpreter defaults.
 pub const DECLARED_FUEL: u64 = 10_000_000;
 pub const DECLARED_MEM_BYTES: u64 = 64 * 1024 * 1024;
 pub const DECLARED_CALL_DEPTH: u32 = 256;
@@ -64,8 +58,6 @@ pub fn compile_library() -> Result<ir::Program, String> {
     })
 }
 
-/// One message/digest vector. The KAT's `Len` (bits) truncates `Msg`, which
-/// reads `00` for `Len = 0`.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct HashCase {
     pub message: Vec<u8>,
@@ -147,7 +139,6 @@ fn take_block(
     }
 }
 
-/// `keccak_256` rows of the generated hashes longer than the KAT's 255 bytes.
 pub fn load_multi_block_keccak() -> Result<Vec<HashCase>, String> {
     let text = read(GENERATED_HASHES_PATH)?;
     let mut cases = Vec::new();
@@ -198,7 +189,6 @@ fn parse_hex(s: &str) -> Result<Vec<u8>, String> {
         .collect()
 }
 
-/// Per-vector interpreter usage.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct CaseOutcome {
     pub index: usize,
@@ -231,8 +221,6 @@ impl AcceptanceRun {
     }
 }
 
-/// Runs each vector as a generated `test` block appended to the library, so
-/// usage is reported per case; a wrong digest arrives as a `Reject`.
 pub fn run_vectors_through_tests(
     cases: &[HashCase],
     opts: &InterpOptions,
@@ -323,7 +311,6 @@ fn digest_from_values(items: &[Value]) -> Result<[u8; 32], String> {
     Ok(digest)
 }
 
-/// Call the entry directly and decode its `[u8; 32]` result.
 pub fn run_interpreter(
     program: &ir::Program,
     message: &[u8],
@@ -339,12 +326,10 @@ pub fn run_interpreter(
     }
 }
 
-/// VM profile for the compiled arm. Gas is never compared with fuel.
 pub fn compiled_profile() -> Profile {
     Profile::default_profile()
 }
 
-/// One lowered artifact, keyed by its `bytes` message-word capacity.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct CompiledArtifact {
     pub message_words: u64,
@@ -417,9 +402,6 @@ impl CompiledRun {
     }
 }
 
-/// Lowers the entry per message-word capacity and runs every vector. A
-/// `REVERT` is a failure, never a pass; a trap or `OutOfGas` is `Unknown`,
-/// neither a pass nor a mismatch.
 pub fn run_compiled_vectors(
     program: &ir::Program,
     cases: &[HashCase],
@@ -436,7 +418,7 @@ pub fn run_compiled_vectors(
             |errors| {
                 let first = errors
                     .first()
-                    .map(|error| error.to_string())
+                    .map(std::string::ToString::to_string)
                     .unwrap_or_default();
                 format!(
                     "lowering {ENTRY} for {words} message words failed ({} error(s)); first: {first}",
@@ -520,7 +502,6 @@ pub fn run_compiled_vectors(
     Ok(run)
 }
 
-/// The first difference between two digests, or `None` when they agree.
 pub fn first_mismatch(expected: &[u8], got: &[u8]) -> Option<String> {
     if expected.len() != got.len() {
         return Some(format!(

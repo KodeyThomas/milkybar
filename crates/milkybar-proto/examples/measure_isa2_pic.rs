@@ -1,28 +1,3 @@
-//! The `vm-isa-2` rework baseline: `crates/milkybar-vm/README.md`, "vm-isa-2 rework and isa-1
-//! removal (design)", R9 and R13 M1. Run it through `scripts/measure-isa2-pic.sh`. It measures
-//! and changes nothing.
-//!
-//! At isa 2 it lowers every `lib/lang` test block (standalone libraries, `examples/lang` and the
-//! The `lib/lang` and `examples/lang` programs of `scripts/check-lower-libs.sh` and
-//! every protocol under `examples/` that generates (one honest session; `examples/lang`
-//! excluded). It writes to `OUT`:
-//!
-//! - `gas.tsv`: one row per test block and per protocol artifact (role or global `verify`): gas,
-//!   `K`, the dynamic count of `CALL`s and of `bytes` parameters and results passed by them, peak
-//!   memory of one frame and of all live frames, and the gas R9 projects after the rework;
-//! - `census.tsv`: per function (name, defining `lib/lang` file, source text), the distinct
-//!   compiled variants across all artifacts. A body is its code region plus `nargs`, `nrets` and
-//!   `declared_max_stack`. The columns remove the R1 sources cumulatively in milestone order:
-//!   `raw`; `a` (jump targets as instruction indices); `ab` (`CALL` targets as callee names);
-//!   `abe` (rejection tags as function-local ordinals); `after_k` (the most `abe` variants among
-//!   artifacts of one `K`: c and d); `after_kf` (`K` and the included `lib/lang` files held
-//!   fixed: f, the same text bound to another curve's constants, which is not drift). Each
-//!   column's drop from the previous one is the number of variants that source explains;
-//!   `unexplained` is what is left. `b_only` and `e_only` remove that source alone;
-//! - `summary.txt`: the headline numbers, also printed.
-//!
-//! Usage: measure_isa2_pic ROOT OUT [THREADS]
-
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::fmt::Write as _;
 use std::hash::{DefaultHasher, Hash, Hasher};
@@ -43,8 +18,6 @@ use milkybar_vm::opcode::{
 };
 use milkybar_vm::{Event, FuncMeta, Observer, Outcome, Profile, VerifiedArtifact};
 
-/// Census levels: the raw body, then with R1 sources a, b and e removed cumulatively (the order
-/// the milestones remove them), then b and e each removed alone.
 const LEVELS: usize = 6;
 const LEVEL_NAMES: [&str; LEVELS] = ["raw", "a", "ab", "abe", "b_only", "e_only"];
 const FLAGS: [(bool, bool, bool); LEVELS] = [
@@ -56,30 +29,21 @@ const FLAGS: [(bool, bool, bool); LEVELS] = [
     (false, false, true),
 ];
 
-/// One function body in one artifact: its name, the `lib/lang` file that defines it (`None` for
-/// generated or example code), a hash of its source text, and the hash of its normalised body at
-/// each level. `ed25519.mb` and `secp256k1.mb` define functions with the same name and text but
-/// different constants, so the file is part of a function's identity.
 struct Body {
     name: String,
     file: Option<String>,
     source: u64,
-    /// The `lib/lang` files the program includes: the same text binds different constants in
-    /// `Protocol` (`ed25519.mb`) and `Protocol-secp256k1` (`secp256k1.mb`), source f below.
     context: u64,
     levels: [u64; LEVELS],
 }
 
-/// One lowered artifact.
 struct Art {
     label: String,
     protocol: bool,
-    /// The entry `bytes` capacity: always 0 since M6 removed it, kept so the tables compare.
     k: u64,
     bodies: Vec<Body>,
 }
 
-/// One measured execution row (a test block, or the sum of a protocol artifact's entry calls).
 #[derive(Default)]
 struct Row {
     label: String,
@@ -95,9 +59,6 @@ struct Row {
 }
 
 impl Row {
-    /// R9's projected gas after the rework: every `CALL` drops its 11-gas success check; a
-    /// `bytes` argument goes from about `70 + 15K` to `60 + 9w` and a result from `20 + 12K` to
-    /// `45 + 9w`, taking `w = K` (the largest `w`, so the smallest saving).
     fn projected(&self) -> i128 {
         let (k, gas) = (self.k as i128, self.gas as i128);
         gas - 11 * self.calls as i128
@@ -136,9 +97,7 @@ impl Row {
     }
 }
 
-/// Counts `CALL`s and `bytes` traffic, and tracks each live frame's memory high-water mark.
 struct Probe<'a> {
-    /// Per VM function index: `bytes` parameters and `bytes` results (0 for entries).
     io: &'a [(u64, u64)],
     calls: u64,
     bytes_args: u64,
@@ -200,8 +159,6 @@ impl Observer for Probe<'_> {
     }
 }
 
-/// `bytes` parameters and results of each VM function; entries pass `bytes` through the entry
-/// ABI, not as `K + 1` words, so they count 0.
 fn bytes_io(
     program: &Program,
     functions: &[LoweredFunction],
@@ -223,13 +180,11 @@ fn hash(value: impl Hash) -> u64 {
     h.finish()
 }
 
-/// The `lib/lang` files: name, text and text without tests.
 struct Lib {
     files: Vec<(String, String, String)>,
 }
 
 impl Lib {
-    /// The files a program's source includes, whole or without tests.
     fn included(&self, source: &str) -> Vec<&(String, String, String)> {
         self.files
             .iter()
@@ -240,13 +195,8 @@ impl Lib {
     }
 }
 
-/// The `assert` rejection sequence after its tag `PUSH`: `PUSH0 MSTORE PUSH1 32 PUSH0 REVERT`.
 const TAG_TAIL: [&[u8]; 5] = [&[PUSH0], &[MSTORE], &[PUSH1, 32], &[PUSH0], &[REVERT]];
 
-/// The hash of a function body with sources a (absolute jump targets become instruction
-/// indices), b (`CALL` immediates become callee names) and e (rejection-tag constants become
-/// function-local ordinals) removed as `flags` says. The signature words (`nargs`, `nrets`,
-/// `declared_max_stack`) are part of the body, as they are of R7's function hash.
 fn normalise(
     meta: &FuncMeta,
     ins: &[(usize, &[u8])],
@@ -268,7 +218,7 @@ fn normalise(
             .map(|i| u32::from_be_bytes(i.try_into().unwrap()) as usize);
         match (op, target) {
             (JUMP | JUMPI, Some(t)) if a && index.contains_key(&t) => {
-                (0u8, op, index[&t]).hash(&mut h)
+                (0u8, op, index[&t]).hash(&mut h);
             }
             (CALL, Some(t)) if b && t < names.len() => (1u8, &names[t]).hash(&mut h),
             _ if e && tag => {
@@ -281,8 +231,6 @@ fn normalise(
     h.finish()
 }
 
-/// The census bodies of an artifact: every source function except entry wrappers and test
-/// drivers.
 fn bodies(
     artifact: &VerifiedArtifact,
     functions: &[LoweredFunction],
@@ -325,7 +273,6 @@ fn bodies(
                 .enumerate()
                 .map(|(i, &(pc, _))| (pc - isa.jump_base(meta.entry_pc) as usize, i))
                 .collect();
-            // A `CALL` immediate names an import slot.
             let callees: Vec<String> = match artifact.imports(f.vm_index) {
                 [] => names.clone(),
                 imports => imports.iter().map(|&g| names[g as usize].clone()).collect(),
@@ -352,7 +299,6 @@ fn research_profile() -> Profile {
     }
 }
 
-/// Lower and run every test block of one `lib/lang` program.
 fn measure_tests(label: &str, source: &str, lib: &Lib) -> (Vec<Row>, Vec<Art>) {
     let fail = |status: String| {
         let row = Row {
@@ -414,7 +360,6 @@ fn status(outcome: &Outcome) -> String {
     }
 }
 
-/// Runs entries on the VM as `milkybar_proto::artifact::Vm` does, observing each call.
 struct Exec<'a> {
     entries: HashMap<&'a str, (usize, &'a LoweredSet, &'a Manifest)>,
     io: Vec<Vec<(u64, u64)>>,
@@ -457,7 +402,6 @@ impl Executor for Exec<'_> {
     }
 }
 
-/// Lower one protocol and run one honest session; `None` if it does not parse or generate.
 fn measure_protocol(name: &str, text: &str, lib: &Lib) -> Option<(Vec<Row>, Vec<Art>)> {
     let proto = milkybar_core::parser::parse_str(text).ok()?;
     let g = milkybar_proto::generate(&proto).ok()?;
@@ -546,7 +490,6 @@ enum Job {
     Protocol(String, String),
 }
 
-/// The `lib/lang` and `examples/lang` programs of `check-lower-libs.sh`.
 fn test_jobs(root: &Path) -> Vec<Job> {
     let read = |p: &Path| std::fs::read_to_string(p).unwrap();
     let mut jobs = Vec::new();
@@ -565,19 +508,14 @@ fn test_jobs(root: &Path) -> Vec<Job> {
     jobs
 }
 
-/// A function's identity: name, defining `lib/lang` file (empty if none) and source-text hash.
 type Key = (String, String, u64);
 
-/// Per function key, the census row and whether every remaining variant is explained.
 struct Census {
     key: Key,
     lib: bool,
     artifacts: usize,
     counts: [usize; LEVELS],
-    /// Variants left once `K` is held fixed: the most `abe` variants among artifacts of one `K`.
     after_k: usize,
-    /// Variants left once `K` and the included files are held fixed. Source f, which is not
-    /// drift: the same text compiled against different constants.
     after_kf: usize,
     ks: BTreeSet<u64>,
 }
@@ -714,7 +652,6 @@ fn summary(root: &Path, rows: &[Row], arts: &[Art], protocols: (usize, usize)) -
     s
 }
 
-/// The census headline over one set of artifacts.
 fn census_summary(s: &mut String, scope: &str, census: &[Census]) {
     let libs: Vec<&Census> = census.iter().filter(|c| c.lib).collect();
     let names: BTreeSet<&str> = libs.iter().map(|c| c.key.0.as_str()).collect();

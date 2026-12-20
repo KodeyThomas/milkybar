@@ -1,6 +1,3 @@
-//! Differential checks for internal aggregate calls, bytes locals, aggregate
-//! constants, and the unchanged `lib/lang/keccak.mb` entry.
-
 mod common;
 
 use common::compile_ok;
@@ -67,7 +64,7 @@ fn check(lowered: &Lowered, program: &Program, entry: &str, args: &[Value]) -> V
 
 #[test]
 fn internal_array_arguments_and_returns_differential() {
-    let source = r#"
+    let source = r"
 fn inc_all(a: [u64; 4]) -> [u64; 4] {
     let mut out: [u64; 4] = [0u64; 4];
     for i in 0u64..4u64 {
@@ -89,7 +86,7 @@ fn entry(x: u64) -> u64 {
     let b = chain(a);
     return b[0] +% b[1] *% 3u64 +% b[2] *% 5u64 +% b[3] *% 7u64;
 }
-"#;
+";
     let program = compile_ok(source);
     let lowered = lower_ok(&program, "entry", &EntryShape::new());
     let inc = lowered.function("inc_all").expect("inc_all lowered");
@@ -104,7 +101,7 @@ fn entry(x: u64) -> u64 {
 
 #[test]
 fn bytes_locals_and_internal_bytes_calls_differential() {
-    let source = r#"
+    let source = r"
 fn inner(b: bytes, k: u64) -> u8 {
     if k < len(b) {
         return b[k];
@@ -132,14 +129,13 @@ fn via(msg: bytes, i: u64) -> u64 {
 fn passthrough(msg: bytes) -> bytes {
     return echo_internal(msg);
 }
-"#;
+";
     let program = compile_ok(source);
     for msg_len in [0usize, 1, 32, 33, 100] {
         let words = msg_len.div_ceil(32) as u64;
         let shape = EntryShape::new().with_bytes_arg("msg", words);
         let lowered = lower_ok(&program, "via", &shape);
         let inner = lowered.function("inner").expect("inner lowered");
-        // A `bytes` parameter moves through the call buffer (`MARGS`): one argument word.
         assert_eq!((inner.nargs, inner.nrets), (1, 1));
         let message: Vec<u8> = (0..msg_len).map(|i| (i * 7 + 11) as u8).collect();
         for i in [0u64, 1, 31, 32, 33, 99, 100, 200] {
@@ -184,7 +180,7 @@ fn passthrough(msg: bytes) -> bytes {
 
 #[test]
 fn aggregate_constants_differential() {
-    let source = r#"
+    let source = r"
 table T: [u64; 5] = [10u64, 20u64, 30u64, 40u64, 50u64];
 const B: [u32; 3] = [1u32, 2u32, 128u32];
 fn mix(i: u64) -> u64 {
@@ -195,7 +191,7 @@ fn mix(i: u64) -> u64 {
     t[slot] = before + 1000u64;
     return before + t[slot] + (b[i % 3u64] as u64) + T[0u64];
 }
-"#;
+";
     let program = compile_ok(source);
     let lowered = lower_ok(&program, "mix", &EntryShape::new());
     for i in 0u64..=20 {
@@ -222,8 +218,6 @@ fn entry() -> u8 { return bad([0u8; 65536]); }";
     )));
 }
 
-/// `vm-isa-2` (rework M4b, `milkybar-vm` README R5): `bytes` move through call buffers and a
-/// per-frame heap, so no body depends on a capacity `K`.
 mod isa2 {
     use super::*;
     use milkybar_vm::FuncMeta;
@@ -251,7 +245,6 @@ mod isa2 {
         decoded
     }
 
-    /// The hash of every function other than the entry and its wrapper, by name.
     fn hashes(lowered: &Lowered, skip: &str) -> Vec<(String, [u8; 32])> {
         lowered
             .functions
@@ -284,7 +277,6 @@ mod isa2 {
             assert_eq!((absorb.nargs, absorb.nrets), (1, 25));
             let meta = lowered.artifact.funcs()[absorb.vm_index];
             assert_eq!(meta.fflags, FuncMeta::MARGS);
-            // Every library body is the same in every artifact.
             let these = hashes(lowered, "keccak_256");
             assert_eq!(bodies.get_or_insert_with(|| these.clone()), &these);
             let message: Vec<u8> = (0..len).map(|i| (i * 29 + 5) as u8).collect();
@@ -415,8 +407,6 @@ fn build(n: u64) -> u64 {
             "build",
             &[Value::Int(LangU256::from_u64(4000))],
         );
-        // Capacity at least doubles on each move, so the heap stays within a small multiple of
-        // the value, not the quadratic sum of its lengths.
         assert!(peak(4000) < 4 * 4000 + peak(0) + 64, "peak {}", peak(4000));
     }
 }

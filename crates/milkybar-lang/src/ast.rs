@@ -1,37 +1,27 @@
-//! Untyped abstract syntax tree produced by the parser.
-//!
-//! A name in an expression or a type is an identifier or a path `a::b::c`, held as one string with
-//! its segments joined by `::`. An identifier never contains `:`, so the two cannot be confused.
-
 use crate::span::Span;
 use crate::types::{Bits, Label};
 use crate::u256::U256;
 
-/// A source-level (unresolved) type annotation.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Type {
     U(Bits),
     Bool,
     Bytes,
     Unit,
-    Array(Box<Type>, u64),
+    Array(Box<Self>, u64),
     Named(String),
-    /// `Checked<T>`, the built-in struct `{ ok: bool, v: T }`.
-    Checked(Box<Type>),
-    /// `secret T` or `public T`.
-    Qualified(Label, Box<Type>),
+    Checked(Box<Self>),
+    Qualified(Label, Box<Self>),
 }
 
 #[derive(Debug, Clone)]
 pub struct StructDef {
-    /// Marked `pub`: usable from other modules (`module`).
     pub public: bool,
     pub name: String,
     pub fields: Vec<(String, Type, Span)>,
     pub span: Span,
 }
 
-/// `field NAME = MODULUS;`, optionally with a Pocklington certificate: `... by { q^e: a, ... }`.
 #[derive(Debug, Clone)]
 pub struct FieldDecl {
     pub name: String,
@@ -41,19 +31,17 @@ pub struct FieldDecl {
     pub span: Span,
 }
 
-/// `q^e: a`, or `q^e: a by { ... }` with the certificate of `q`.
 #[derive(Debug, Clone)]
 pub struct CertFactor {
     pub prime: Expr,
     pub exp: u32,
     pub witness: Expr,
-    pub cert: Option<Vec<CertFactor>>,
+    pub cert: Option<Vec<Self>>,
     pub span: Span,
 }
 
 #[derive(Debug, Clone)]
 pub struct ConstDef {
-    /// Marked `pub`: usable from other modules (`module`).
     pub public: bool,
     pub name: String,
     pub ty: Type,
@@ -70,7 +58,6 @@ pub struct Param {
 
 #[derive(Debug, Clone)]
 pub struct FuncDef {
-    /// Marked `pub`: usable from other modules (`module`).
     pub public: bool,
     pub name: String,
     pub params: Vec<Param>,
@@ -86,7 +73,6 @@ pub struct TestDef {
     pub span: Span,
 }
 
-/// `import "PATH" as ALIAS;`
 #[derive(Debug, Clone)]
 pub struct Import {
     pub path: String,
@@ -131,12 +117,11 @@ pub enum Stmt {
         span: Span,
     },
     Expr(Expr),
-    /// A nested block used as the body of an `else` branch.
     Block(Block),
     If {
         cond: Expr,
         then: Block,
-        els: Option<Box<Stmt>>,
+        els: Option<Box<Self>>,
         span: Span,
     },
     For {
@@ -156,8 +141,6 @@ pub enum Stmt {
     },
 }
 
-/// A mutable location: a local, an array/bytes element, or a struct field
-/// (possibly nested).
 #[derive(Debug, Clone)]
 pub enum Place {
     Local {
@@ -165,12 +148,12 @@ pub enum Place {
         span: Span,
     },
     Index {
-        base: Box<Place>,
+        base: Box<Self>,
         index: Expr,
         span: Span,
     },
     Field {
-        base: Box<Place>,
+        base: Box<Self>,
         field: String,
         span: Span,
     },
@@ -178,9 +161,8 @@ pub enum Place {
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum UnOp {
-    Not,    // !
-    BitNot, // ~
-    /// `-a`, on field values only.
+    Not,
+    BitNot,
     Neg,
 }
 
@@ -189,7 +171,6 @@ pub enum BinOp {
     Add,
     Sub,
     Mul,
-    /// `+%`, `-%`, `*%`: wrap mod 2^N, where `+ - *` trap on overflow.
     WrapAdd,
     WrapSub,
     WrapMul,
@@ -211,42 +192,40 @@ pub enum BinOp {
 }
 
 impl BinOp {
-    /// Unmasked integer result of an arithmetic, bitwise or shift operator.
     pub(crate) fn wrapping(self, a: U256, b: U256) -> Option<U256> {
         Some(match self {
-            BinOp::Add | BinOp::WrapAdd => a.wrapping_add(b),
-            BinOp::Sub | BinOp::WrapSub => a.wrapping_sub(b),
-            BinOp::Mul | BinOp::WrapMul => a.wrapping_mul(b),
-            BinOp::Div => a.div_rem(b).0,
-            BinOp::Rem => a.div_rem(b).1,
-            BinOp::Shl => a.wrapping_shl(b.shift_amount()),
-            BinOp::Shr => a.wrapping_shr(b.shift_amount()),
-            BinOp::BitAnd => a.and_bits(b),
-            BinOp::BitOr => a.or_bits(b),
-            BinOp::BitXor => a.xor_bits(b),
+            Self::Add | Self::WrapAdd => a.wrapping_add(b),
+            Self::Sub | Self::WrapSub => a.wrapping_sub(b),
+            Self::Mul | Self::WrapMul => a.wrapping_mul(b),
+            Self::Div => a.div_rem(b).0,
+            Self::Rem => a.div_rem(b).1,
+            Self::Shl => a.wrapping_shl(b.shift_amount()),
+            Self::Shr => a.wrapping_shr(b.shift_amount()),
+            Self::BitAnd => a.and_bits(b),
+            Self::BitOr => a.or_bits(b),
+            Self::BitXor => a.xor_bits(b),
             _ => return None,
         })
     }
 
-    /// Whether checked `+ - *` on `bits`-bit operands overflows; false for any other operator.
     pub(crate) fn overflows(self, a: U256, b: U256, bits: u32) -> bool {
         match self {
-            BinOp::Sub => a < b,
-            BinOp::Add if bits == 256 => a.wrapping_add(b) < a,
-            BinOp::Mul if bits == 256 => !a.is_zero() && a.wrapping_mul(b).div_rem(a).0 != b,
-            BinOp::Add | BinOp::Mul => self.wrapping(a, b).is_some_and(|r| r > U256::mask(bits)),
+            Self::Sub => a < b,
+            Self::Add if bits == 256 => a.wrapping_add(b) < a,
+            Self::Mul if bits == 256 => !a.is_zero() && a.wrapping_mul(b).div_rem(a).0 != b,
+            Self::Add | Self::Mul => self.wrapping(a, b).is_some_and(|r| r > U256::mask(bits)),
             _ => false,
         }
     }
 
     pub(crate) fn compare<T: Ord>(self, a: &T, b: &T) -> Option<bool> {
         Some(match self {
-            BinOp::Eq => a == b,
-            BinOp::Ne => a != b,
-            BinOp::Lt => a < b,
-            BinOp::Le => a <= b,
-            BinOp::Gt => a > b,
-            BinOp::Ge => a >= b,
+            Self::Eq => a == b,
+            Self::Ne => a != b,
+            Self::Lt => a < b,
+            Self::Le => a <= b,
+            Self::Gt => a > b,
+            Self::Ge => a >= b,
             _ => return None,
         })
     }
@@ -256,7 +235,6 @@ impl BinOp {
 pub enum Expr {
     Int {
         value: U256,
-        /// `Some(width)` for a suffixed literal (`42u8`); `None` lets the checker unify.
         ty: Option<Type>,
         span: Span,
     },
@@ -277,62 +255,61 @@ pub enum Expr {
     },
     Unary {
         op: UnOp,
-        operand: Box<Expr>,
+        operand: Box<Self>,
         span: Span,
     },
     Binary {
         op: BinOp,
-        lhs: Box<Expr>,
-        rhs: Box<Expr>,
+        lhs: Box<Self>,
+        rhs: Box<Self>,
         span: Span,
     },
     Call {
         name: String,
-        args: Vec<Expr>,
+        args: Vec<Self>,
         span: Span,
     },
     Field {
-        base: Box<Expr>,
+        base: Box<Self>,
         field: String,
         span: Span,
     },
     Index {
-        base: Box<Expr>,
-        index: Box<Expr>,
+        base: Box<Self>,
+        index: Box<Self>,
         span: Span,
     },
     Len {
-        target: Box<Expr>,
+        target: Box<Self>,
         span: Span,
     },
     Cast {
-        value: Box<Expr>,
+        value: Box<Self>,
         ty: Type,
         span: Span,
     },
     StructLit {
         name: String,
-        fields: Vec<(String, Expr)>,
+        fields: Vec<(String, Self)>,
         span: Span,
     },
     ArrayLit {
-        elements: Vec<Expr>,
+        elements: Vec<Self>,
         span: Span,
     },
     ArrayRepeat {
-        element: Box<Expr>,
+        element: Box<Self>,
         count: u64,
         span: Span,
     },
     Slice {
-        target: Box<Expr>,
-        lo: Box<Expr>,
-        hi: Box<Expr>,
+        target: Box<Self>,
+        lo: Box<Self>,
+        hi: Box<Self>,
         span: Span,
     },
-    /// `declassify(value, "reason")`.
     Declassify {
-        value: Box<Expr>,
+        value: Box<Self>,
         reason: String,
         span: Span,
     },
@@ -341,23 +318,23 @@ pub enum Expr {
 impl Expr {
     pub fn span(&self) -> Span {
         match self {
-            Expr::Int { span, .. }
-            | Expr::Bool { span, .. }
-            | Expr::Bytes { span, .. }
-            | Expr::Unit { span }
-            | Expr::Local { span, .. }
-            | Expr::Unary { span, .. }
-            | Expr::Binary { span, .. }
-            | Expr::Call { span, .. }
-            | Expr::Field { span, .. }
-            | Expr::Index { span, .. }
-            | Expr::Len { span, .. }
-            | Expr::Cast { span, .. }
-            | Expr::StructLit { span, .. }
-            | Expr::ArrayLit { span, .. }
-            | Expr::ArrayRepeat { span, .. }
-            | Expr::Slice { span, .. }
-            | Expr::Declassify { span, .. } => *span,
+            Self::Int { span, .. }
+            | Self::Bool { span, .. }
+            | Self::Bytes { span, .. }
+            | Self::Unit { span }
+            | Self::Local { span, .. }
+            | Self::Unary { span, .. }
+            | Self::Binary { span, .. }
+            | Self::Call { span, .. }
+            | Self::Field { span, .. }
+            | Self::Index { span, .. }
+            | Self::Len { span, .. }
+            | Self::Cast { span, .. }
+            | Self::StructLit { span, .. }
+            | Self::ArrayLit { span, .. }
+            | Self::ArrayRepeat { span, .. }
+            | Self::Slice { span, .. }
+            | Self::Declassify { span, .. } => *span,
         }
     }
 }

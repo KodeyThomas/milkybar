@@ -1,5 +1,3 @@
-//! Resource profiles, hard ceilings and host admission.
-
 mod support;
 
 use milkybar_vm::asm::Program;
@@ -87,7 +85,6 @@ fn hard_ceilings_need_the_recorded_override() {
             .ends_with("hard_cap_override=true overridden_caps=[stack_words_per_frame]")
     );
 
-    // A program above the ceiling verifies only under the override.
     let p = push_n(HARD_MAX_STACK_WORDS_PER_FRAME + 1);
     let art = p.build(&over, Some(0)).expect("verifies above the ceiling");
     assert_eq!(
@@ -158,7 +155,7 @@ fn host_refuses_mismatched_profiles() {
 
     let prof = Profile::default_profile();
     let art = push_n(1).build(&prof, Some(0)).unwrap();
-    let mut other = prof.clone();
+    let mut other = prof;
     other.gas_schedule_id = 1;
     assert!(matches!(
         support::execute(&art, 0, &[], &other),
@@ -175,7 +172,6 @@ fn stack_depth_and_gas_boundaries() {
     assert!(push_n(1_024).build(&d, Some(0)).is_ok());
     assert!(push_n(1_025).build(&d, Some(0)).is_err());
 
-    // Unbounded recursion exhausts depth 1 and depth 2 alike.
     let recurse = single(0, |f| {
         f.call(0).op(STOP);
     });
@@ -189,7 +185,6 @@ fn stack_depth_and_gas_boundaries() {
         );
     }
 
-    // PUSH1 (3) + STOP (0).
     let art = push_n(1).build(&d, Some(0)).unwrap();
     for (gas, class) in [(3, OutcomeClass::Accept), (2, OutcomeClass::Unknown)] {
         let mut p = d.clone();

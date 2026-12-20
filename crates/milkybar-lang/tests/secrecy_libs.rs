@@ -1,8 +1,3 @@
-//! The secrecy checker over `lib/lang` (WS14 M2). The secret parameters of each bundle's
-//! entry points are annotated `secret`, as in the design's §4. Every sink they reach is then
-//! listed. The M4 cleanup fixed or declassified all of the prototype's 30 lines and the two
-//! precompile references, so the list must stay empty; `tests/audit/` pins the declassifications.
-
 use std::collections::BTreeSet;
 
 use milkybar_lang::ast::Type;

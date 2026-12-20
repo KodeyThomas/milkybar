@@ -1,5 +1,3 @@
-//! Compile and interpret the `examples/lang/` programs against independent vectors.
-
 use std::path::PathBuf;
 
 use milkybar_lang::{InterpOptions, Outcome, compile, run_tests};
@@ -13,7 +11,6 @@ fn load_example(name: &str) -> String {
     std::fs::read_to_string(&path).unwrap_or_else(|e| panic!("read {}: {e}", path.display()))
 }
 
-/// Compile a program and run its tests, returning (name, outcome) pairs.
 fn run_source(src: &str, opts: InterpOptions) -> Vec<(String, Outcome)> {
     let program = match compile(src) {
         Ok(p) => p,
@@ -53,7 +50,6 @@ fn modmul_vectors() {
 
 #[test]
 fn keccak_rejects_wrong_vector() {
-    // Anti-vacuity for the harness: a deliberately wrong lane must fail.
     let src = load_example("keccak_f.mb").replace("0xEAF1FF7B5CECA249u64", "0xEAF1FF7B5CECA248u64");
     let results = run_source(&src, InterpOptions::default());
     let rejected = results

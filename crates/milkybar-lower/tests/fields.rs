@@ -1,9 +1,3 @@
-//! Field types on `vm-isa-2` (WS16 M7): every operator and built-in agrees with the
-//! interpreter's native arithmetic on random operands and on the edge values 0, 1, `m - 1` and
-//! the inverse of 0, for the fields of `lib/lang`, the WS20 moduli and two tiny primes. The
-//! branch-free forms run in constant time, and the gas of each operation is set against the
-//! hand-written `prim_*` code it replaces.
-
 mod common;
 
 use common::compile_ok;
@@ -21,8 +15,6 @@ fn profile() -> Profile {
     Profile::researcher(1_000_000_000)
 }
 
-/// `(declaration, modulus)`: the `lib/lang` fields, ML-KEM's and ML-DSA's `q`, the BLS12-381
-/// scalar order (with its certificate) and two tiny primes, whose chunked reduction is longest.
 const FIELDS: [(&str, &str); 9] = [
     ("3", "3"),
     ("7", "7"),
@@ -52,7 +44,6 @@ const FIELDS: [(&str, &str); 9] = [
     ),
 ];
 
-/// One entry per operator and built-in. `K` is the field's encoding length.
 const ENTRIES: &str = "
 const C: F = -1;
 const D: F = C / 2 + 1;
@@ -107,7 +98,6 @@ struct Rng(u64);
 
 impl Rng {
     fn next(&mut self) -> u64 {
-        // splitmix64
         self.0 = self.0.wrapping_add(0x9E37_79B9_7F4A_7C15);
         let mut z = self.0;
         z = (z ^ (z >> 30)).wrapping_mul(0xBF58_476D_1CE4_E5B9);
@@ -139,7 +129,6 @@ fn byte_array(bytes: &[u8]) -> Value {
     )
 }
 
-/// The big-endian bytes of `x`'s low `n` bytes.
 fn be_bytes(x: U256, n: u64) -> Vec<u8> {
     (0..n)
         .rev()
@@ -154,8 +143,6 @@ fn source(decl: &str, k: u64) -> String {
     format!("field F = {decl};\n{entries}")
 }
 
-/// Runs `entry` on the interpreter and on the VM and requires the same value, or the same
-/// division-by-zero trap at the same span.
 fn agree(program: &Program, lowered: &Lowered, entry: &str, args: &[Value], profile: &Profile) {
     let want = call_function(program, entry, args.to_vec(), &InterpOptions::default());
     let words = lowered.manifest.encode_args(args).expect("args encode");
@@ -203,7 +190,6 @@ fn every_field_operation_agrees_with_the_interpreter() {
         let program = compile_ok(&src);
         let one = U256::from_u64(1);
         let m1 = m.wrapping_sub(one);
-        // 0, 1, m - 1 and their neighbours, then values at and above `m` for the conversions.
         let mut edges = vec![
             U256::ZERO,
             one,
@@ -215,7 +201,6 @@ fn every_field_operation_agrees_with_the_interpreter() {
         edges.extend([m, m.wrapping_add(one), U256::mask(256), U256::mask(255)]);
         let mut words = edges.clone();
         words.extend((0..12).map(|_| rng.word()));
-        // Random canonical values, so that the field ops see more than the edges.
         words.extend((0..8).map(|_| rng.word().div_rem(m).1));
         let lower = |entry: &str| {
             lower_program(&program, entry, &profile)
@@ -258,7 +243,6 @@ fn every_field_operation_agrees_with_the_interpreter() {
     }
 }
 
-/// `select` on integers lowers and agrees with the interpreter.
 #[test]
 fn select_on_integers_lowers() {
     let program = compile_ok(&source("3329", 2));
@@ -271,8 +255,6 @@ fn select_on_integers_lowers() {
     }
 }
 
-/// A field value crosses the entry ABI only as an integer: a field parameter would need a
-/// canonical check at the boundary, so field-typed parameters and results are rejected.
 #[test]
 fn field_entry_parameters_and_results_are_rejected() {
     let program = compile_ok(
@@ -289,9 +271,6 @@ fn field_entry_parameters_and_results_are_rejected() {
     }
 }
 
-/// The branch-free forms on a secret operand: whatever its value, 0 included, the trace (every
-/// pc, opcode, gas, branch and memory access) is the same. `/` and `inv` are the exception the
-/// checker's L0427 covers, and their trap on zero is visible here as a different outcome.
 #[test]
 fn branch_free_field_operations_run_in_constant_time() {
     let src = "
@@ -343,7 +322,6 @@ fn secret_ops(k: secret u256) -> secret u256 {
     .collect();
     assert!(runs.iter().all(|r| *r == runs[0]), "{runs:?}");
 
-    // `inv` and `/` branch on their operand being zero, which is why L0427 flags a secret one.
     let leak = |q: &str| {
         format!(
             "field Zq = 3329;\nfn f(k: {q}u256) -> {q}u256 {{ return to_u256(inv(Zq::reduce(k))); }}"
@@ -359,7 +337,6 @@ fn secret_ops(k: secret u256) -> secret u256 {
     }
 }
 
-/// Gas of one operation, as the difference of two entries that differ only in it.
 fn op_gas(program: &Program, op: &str, base: &str, args: &[Value]) -> u64 {
     let profile = profile();
     let gas = |entry: &str| {
@@ -373,9 +350,6 @@ fn op_gas(program: &Program, op: &str, base: &str, args: &[Value]) -> u64 {
     gas(op) - gas(base)
 }
 
-/// Each field operation costs no more than the `lib/lang/prims.mb` call it replaces, written by
-/// hand as `prim_f*(P, ..).v` (`XOP` at isa 2 too), and the conversions no more than the
-/// branch-free library code (`ct_reduce`, `borrow_mask`). `--nocapture` prints the table.
 #[test]
 fn field_operations_cost_no_more_than_the_hand_written_prims() {
     let lib = "

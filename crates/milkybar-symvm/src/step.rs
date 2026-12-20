@@ -1,11 +1,3 @@
-//! The per-opcode rules: one exhaustive `match` on [`Op`], [`XopOp`] and [`Isa`], with no
-//! wildcard arm, so a new opcode fails to compile here (README, section 4.9). Every table comes
-//! from `milkybar-vm`: lengths, static gas and stack effects from [`Isa::info`] and
-//! [`precompile::info`], memory and copy gas from [`gas`], operand layouts from
-//! [`precompile::operands`], and precompile results from [`precompile::run_op`] and
-//! [`precompile::run_hash`]. Limit checks, gas charges and observer events happen in the same
-//! order as `VerifiedArtifact::execute`, so the outcome and the event trace are equal.
-
 use milkybar_vm::gas::{self, memexp};
 use milkybar_vm::opcode::{Isa, Op};
 use milkybar_vm::precompile::{self, XopOp};
@@ -14,18 +6,16 @@ use milkybar_vm::{Event, FuncMeta, Observer, Outcome, Profile, RevertOrigin, Tra
 
 pub(crate) struct Frame {
     pub(crate) func: usize,
-    /// The next instruction: in a caller frame, the return address.
     pub(crate) pc: u32,
     pub(crate) stack: Vec<U256>,
     pub(crate) mem: Vec<u8>,
     pub(crate) returndata: Vec<u8>,
-    /// The argument buffer of a `MARGS` call.
     pub(crate) argdata: Vec<u8>,
 }
 
 impl Frame {
-    pub(crate) fn new(func: usize, pc: u32, stack: Vec<U256>) -> Frame {
-        Frame {
+    pub(crate) fn new(func: usize, pc: u32, stack: Vec<U256>) -> Self {
+        Self {
             func,
             pc,
             stack,
@@ -35,7 +25,6 @@ impl Frame {
         }
     }
 
-    /// Bytes this frame holds against the profile's memory bound.
     fn bytes(&self) -> u64 {
         FRAME_OVERHEAD_BYTES
             + 32 * self.stack.len() as u64
@@ -45,12 +34,8 @@ impl Frame {
     }
 }
 
-/// Why the loop stopped: a final outcome. Every rule returns `Err(outcome)` to stop.
 type Step = Result<(), Outcome>;
 
-/// Sees every instruction around its rule: `before` once its gas is charged and `pc` has moved
-/// past it, `after` unless it stopped the run. The tags of M8 (`lift.rs`) are one; `()` is the
-/// concrete loop, monomorphised away.
 pub(crate) trait Hook {
     fn before(&mut self, op: Op, pc: u32, frames: &[Frame]);
     fn after(&mut self, op: Op, pc: u32, frames: &[Frame]);
@@ -64,9 +49,7 @@ impl Hook for () {
 pub(crate) struct Machine<'a, O, H = ()> {
     pub(crate) code: &'a [u8],
     pub(crate) funcs: &'a [FuncMeta],
-    /// Exclusive end of each function's region.
     pub(crate) region_end: Vec<u32>,
-    /// Each function's import list.
     pub(crate) imports: Vec<&'a [u32]>,
     pub(crate) isa: Isa,
     pub(crate) profile: &'a Profile,
@@ -100,7 +83,6 @@ impl<O: Observer, H: Hook> Machine<'_, O, H> {
         }
     }
 
-    /// `Err(trap)` when `bad`.
     fn check(&self, bad: bool, kind: TrapKind, pc: u32) -> Step {
         if bad {
             Err(self.trap(kind, pc))
@@ -119,7 +101,6 @@ impl<O: Observer, H: Hook> Machine<'_, O, H> {
         Ok(())
     }
 
-    /// Gas beyond the static price, reported before it is charged.
     fn charge_dynamic(&mut self, pc: u32, amount: u64) -> Step {
         if amount > 0 {
             self.obs.event(Event::DynamicGas { pc, amount });
@@ -163,7 +144,6 @@ impl<O: Observer, H: Hook> Machine<'_, O, H> {
         self.frame().stack.push(word);
     }
 
-    /// Room for `count` more words in the frame and in live memory.
     fn ensure_push(&self, count: u64, pc: u32) -> Step {
         let p = self.profile;
         self.check(
@@ -178,7 +158,6 @@ impl<O: Observer, H: Hook> Machine<'_, O, H> {
         )
     }
 
-    /// `offset + len` exactly, within the profile's memory bound.
     fn end_offset(&self, offset: U256, len: u64, pc: u32) -> Result<u64, Outcome> {
         let cap = self.profile.memory_bytes;
         offset
@@ -189,14 +168,12 @@ impl<O: Observer, H: Hook> Machine<'_, O, H> {
             .ok_or_else(|| self.trap(TrapKind::MemoryLimit, pc))
     }
 
-    /// A size operand within the profile's memory bound.
     fn size(&self, v: U256, pc: u32) -> Result<u64, Outcome> {
         v.as_u64()
             .filter(|&n| n <= self.profile.memory_bytes)
             .ok_or_else(|| self.trap(TrapKind::MemoryLimit, pc))
     }
 
-    /// The top frame's memory size to cover `end` bytes, and its expansion gas; commits nothing.
     fn plan_mem(&self, end: u64, pc: u32) -> Result<(u64, u64), Outcome> {
         let old = self.frames[self.depth()].mem.len() as u64;
         let new = gas::words(end)
@@ -220,7 +197,6 @@ impl<O: Observer, H: Hook> Machine<'_, O, H> {
         }
     }
 
-    /// Plans, charges `extra` plus the expansion gas, and grows memory to cover `end`.
     fn expand(&mut self, end: u64, extra: u64, pc: u32) -> Step {
         let (size, mem_gas) = self.plan_mem(end, pc)?;
         self.charge_dynamic(pc, mem_gas + extra)?;
@@ -228,7 +204,6 @@ impl<O: Observer, H: Hook> Machine<'_, O, H> {
         Ok(())
     }
 
-    /// Bounds-checks and expands over `[offset, offset + len)`; returns the byte offset.
     fn touch(&mut self, offset: U256, len: u64, pc: u32) -> Result<usize, Outcome> {
         let end = self.end_offset(offset, len, pc)?;
         self.expand(end, 0, pc)?;
@@ -253,8 +228,6 @@ impl<O: Observer, H: Hook> Machine<'_, O, H> {
         )
     }
 
-    /// Jumps to the target of the `JUMP`/`JUMPI` at `pc`, whose immediate
-    /// counts from [`Isa::jump_base`].
     fn jump(&mut self, pc: u32) -> Step {
         let f = self.frames[self.depth()].func;
         let entry_pc = self.funcs[f].entry_pc;
@@ -273,7 +246,6 @@ impl<O: Observer, H: Hook> Machine<'_, O, H> {
         Ok(())
     }
 
-    /// Pops `a` (the top) then `b`, pushes `f(a, b)`.
     fn binary(&mut self, f: impl Fn(U256, U256) -> U256) -> Step {
         let a = self.pop();
         let b = self.pop();
@@ -281,7 +253,6 @@ impl<O: Observer, H: Hook> Machine<'_, O, H> {
         Ok(())
     }
 
-    /// Pops `a`, `b` and `n` (from the top), pushes `f(a, b, n)`.
     fn ternary(&mut self, f: impl Fn(U256, U256, U256) -> U256) -> Step {
         let (a, b, n) = (self.pop(), self.pop(), self.pop());
         self.push(f(a, b, n));
@@ -294,7 +265,6 @@ impl<O: Observer, H: Hook> Machine<'_, O, H> {
         Ok(())
     }
 
-    /// Pops an offset and reads `len` bytes there: the byte offset.
     fn load(&mut self, len: u64, pc: u32) -> Result<usize, Outcome> {
         let offset = self.pop();
         let off = self.touch(offset, len, pc)?;
@@ -302,7 +272,6 @@ impl<O: Observer, H: Hook> Machine<'_, O, H> {
         Ok(off)
     }
 
-    /// Pops an offset and a value and writes `len` bytes there: the byte offset and the value.
     fn store(&mut self, len: u64, pc: u32) -> Result<(usize, U256), Outcome> {
         let (offset, value) = (self.pop(), self.pop());
         let off = self.touch(offset, len, pc)?;
@@ -320,7 +289,6 @@ impl<O: Observer, H: Hook> Machine<'_, O, H> {
         Ok(())
     }
 
-    /// Pops `shift` (the top) then `value`; a shift of 256 or more gives `wide(value)`.
     fn shift(&mut self, f: impl Fn(U256, u32) -> U256, wide: impl Fn(U256) -> U256) -> Step {
         self.binary(|shift, value| match shift.as_u64() {
             Some(s) if s < 256 => f(value, s as u32),
@@ -336,7 +304,6 @@ impl<O: Observer, H: Hook> Machine<'_, O, H> {
         }
     }
 
-    /// Decodes, checks and charges the instruction at the top frame's `pc`, then applies it.
     fn step(&mut self) -> Step {
         let pc = self.frames[self.depth()].pc;
         let at = pc as usize;
@@ -364,7 +331,6 @@ impl<O: Observer, H: Hook> Machine<'_, O, H> {
             gas_before: self.gas_used(),
         });
         self.charge(info.gas)?;
-        // Fall through by default; jumps and frame changes overwrite it.
         self.frame().pc = pc + info.len as u32;
         self.hook.before(op, pc, &self.frames);
         self.apply(op, pc)?;
@@ -540,8 +506,6 @@ impl<O: Observer, H: Hook> Machine<'_, O, H> {
             true => self.out_range(self.peek(1), self.peek(0), pc)?,
             false => None,
         };
-        // Live memory must fit during the call and after a normal return. A buffer grows the
-        // caller's memory and is copied to the callee, and its two operands leave the stack.
         let cap = i128::from(p.memory_bytes);
         let own = self.frames[self.depth()].mem.len() as i128;
         let (grow, copied) = buffer
@@ -569,14 +533,11 @@ impl<O: Observer, H: Hook> Machine<'_, O, H> {
         Ok(())
     }
 
-    /// The `depth`-th word below the top.
     fn peek(&self, depth: usize) -> U256 {
         let s = &self.frames[self.depth()].stack;
         s[s.len() - 1 - depth]
     }
 
-    /// The caller's stack height and live memory once the top frame returns `nrets` words, with
-    /// `output` bytes of return data (an `MRETS` result buffer).
     fn check_return(&self, nrets: u64, output: u64, pc: u32) -> Step {
         let top = self.depth();
         let after = self.frames[top - 1].stack.len() as u64 + nrets;
@@ -595,7 +556,6 @@ impl<O: Observer, H: Hook> Machine<'_, O, H> {
         )
     }
 
-    /// Pops the top frame and pushes `rets` onto its caller.
     fn pop_frame(&mut self, rets: Vec<U256>, returndata: Vec<u8>) {
         self.frames.pop();
         self.obs.event(Event::Ret);
@@ -615,7 +575,6 @@ impl<O: Observer, H: Hook> Machine<'_, O, H> {
             return Err(self.success(Vec::new()));
         }
         let nrets = u64::from(callee.nrets);
-        // `check_return`'s stack check comes before the buffer's, its memory check after.
         let top = self.depth();
         let after = self.frames[top - 1].stack.len() as u64 + nrets;
         self.check(
@@ -628,7 +587,6 @@ impl<O: Observer, H: Hook> Machine<'_, O, H> {
             false => None,
         };
         if let Some(b) = &buffer {
-            // The callee's grown memory and the copy coexist until the frame goes.
             self.check_output(b.mem, b.len, pc)?;
         }
         self.check_return(nrets, buffer.as_ref().map_or(0, |b| b.len), pc)?;
@@ -642,8 +600,6 @@ impl<O: Observer, H: Hook> Machine<'_, O, H> {
         Ok(())
     }
 
-    /// `[offset, offset + size)` of the top frame for `RETURN`/`REVERT`: its byte range and the
-    /// memory size and expansion gas to cover it, or `None` for an empty range.
     fn out_range(&self, offset: U256, size: U256, pc: u32) -> Result<Option<Out>, Outcome> {
         if size.is_zero() {
             return Ok(None);
@@ -659,7 +615,6 @@ impl<O: Observer, H: Hook> Machine<'_, O, H> {
         }))
     }
 
-    /// Charges for, grows to and reads an output range.
     fn read_out(&mut self, out: &Out, pc: u32) -> Result<Vec<u8>, Outcome> {
         self.charge_dynamic(pc, out.gas + gas::copy_gas(out.len))?;
         self.grow(out.mem);
@@ -667,7 +622,6 @@ impl<O: Observer, H: Hook> Machine<'_, O, H> {
         Ok(self.frame().mem[out.off..out.off + out.len as usize].to_vec())
     }
 
-    /// Live memory once the top-level frame's memory is `mem` bytes and `output` is copied out.
     fn check_output(&self, mem: u64, output: u64, pc: u32) -> Step {
         let own = self.frames[self.depth()].mem.len() as u64;
         self.check(
@@ -687,7 +641,6 @@ impl<O: Observer, H: Hook> Machine<'_, O, H> {
         Err(self.success(output))
     }
 
-    /// A normal rejection: it ends the execution from any frame, naming its origin.
     fn revert(&mut self, pc: u32) -> Step {
         let (offset, size) = (self.pop(), self.pop());
         let out = self.out_range(offset, size, pc)?;
@@ -709,13 +662,11 @@ impl<O: Observer, H: Hook> Machine<'_, O, H> {
         })
     }
 
-    /// `RETURNDATACOPY`, or `ARGDATACOPY` when `args`.
     fn data_copy(&mut self, pc: u32, args: bool) -> Step {
         let (dest, src, len) = (self.pop(), self.pop(), self.pop());
         if len.is_zero() {
             return Ok(());
         }
-        // The exact `src + len` bound precedes the destination checks.
         let frame = &self.frames[self.depth()];
         let (available, oob) = match args {
             false => (frame.returndata.len(), TrapKind::ReturndataOutOfBounds),
@@ -738,10 +689,6 @@ impl<O: Observer, H: Hook> Machine<'_, O, H> {
         Ok(())
     }
 
-    /// `XOP op mode`: pops `dst` (for an op with an output) and the input offsets, expands
-    /// memory over every operand, reads the inputs, charges the dynamic gas, then writes the
-    /// result and pushes the status. A hash op updates its first input in place and pushes
-    /// nothing.
     fn precompile(&mut self, pc: u32) -> Step {
         let at = pc as usize;
         let (byte, mode) = (self.code[at + 1], self.code[at + 2]);
@@ -758,7 +705,6 @@ impl<O: Observer, H: Hook> Machine<'_, O, H> {
             }
             *o = self.pop();
         }
-        // An out-of-range term count reads no scalars or points: status 0.
         let slots = layout.slots(n);
         let operands: Vec<(U256, usize)> = (offsets.into_iter().zip(slots).take(k))
             .filter(|&(_, s)| s > 0)
@@ -832,11 +778,9 @@ impl<O: Observer, H: Hook> Machine<'_, O, H> {
     }
 }
 
-/// An output range of `RETURN` or `REVERT`.
 struct Out {
     off: usize,
     len: u64,
-    /// The frame's memory size once it covers the range, and the expansion gas.
     mem: u64,
     gas: u64,
 }

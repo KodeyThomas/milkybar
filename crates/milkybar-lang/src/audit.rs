@@ -1,20 +1,13 @@
-//! `milkybar lang audit` (WS14 M3; README, "Secrets (WS14 design)"): every `declassify` and every
-//! sink a secret reaches in a bundle of files, one finding per line in a byte-stable format. The
-//! golden lists of `lib/lang` (`tests/audit/`) are this output.
-
 use crate::ast::{self, Type};
 use crate::span::{Diagnostic, Severity, SourceMap, Span};
 use crate::{Label, ir, lexer, parser, secrecy, stdlib};
 
-/// Files compiled as one program, in order, as the `lib/lang` bundles are.
 pub struct Bundle {
     source: String,
     map: SourceMap,
 }
 
 impl Bundle {
-    /// Concatenate `(name, text)` files, each followed by a newline. A file that imports pastes
-    /// in as [`stdlib::unimported`]: its imports and their `ALIAS::` blanked, spans unmoved.
     pub fn new<'a>(files: impl IntoIterator<Item = (&'a str, &'a str)>) -> Self {
         let mut source = String::new();
         let mut map = SourceMap::default();
@@ -23,21 +16,17 @@ impl Bundle {
             source += &stdlib::unimported(text);
             source.push('\n');
         }
-        Bundle { source, map }
+        Self { source, map }
     }
 
-    /// `file:line:col` of the start of `span`.
     pub fn locate(&self, span: Span) -> String {
         self.map.locate(span)
     }
 
-    /// Render `d` against the file its span falls in.
     pub fn render(&self, d: &Diagnostic) -> String {
         self.map.render(d)
     }
 
-    /// Compile with each `(function, parameter)` of `secrets` marked `secret`, and list every
-    /// `declassify` and secrecy diagnostic. A compile error is returned rendered.
     pub fn audit(&self, secrets: &[(String, String)]) -> Result<String, String> {
         let rendered = |ds: Vec<Diagnostic>| ds.iter().map(|d| self.render(d)).collect::<String>();
         let tokens = lexer::lex(&self.source).map_err(rendered)?;
@@ -98,7 +87,6 @@ impl Bundle {
     }
 }
 
-/// The function or test whose body holds `span`.
 fn enclosing(prog: &ir::Program, span: Span) -> String {
     let holds = |s: Span| s.start <= span.start && span.end <= s.end;
     prog.funcs
@@ -114,7 +102,6 @@ fn enclosing(prog: &ir::Program, span: Span) -> String {
         .unwrap_or_else(|| "the bundle".to_string())
 }
 
-/// Mark parameter `param` of `func` `secret`, as if it were annotated.
 fn mark_secret(ast: &mut ast::Program, func: &str, param: &str) -> Result<(), String> {
     let f = ast
         .funcs

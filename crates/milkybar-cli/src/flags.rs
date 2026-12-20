@@ -1,10 +1,3 @@
-//! Single source of truth for CLI commands, flags, help text, and argument parsing.
-//!
-//! `main` calls [`parse_cli`] before any file is read. Global `--color` and `-h`/`--help` are
-//! recognized only at option boundaries, never when consumed as the value of a known option
-//! (for example `lower run f.mb --entry g --profile default --arg --help` or
-//! `run f.mb --tamper --color=never`).
-
 use std::fmt::Write as _;
 use std::process;
 
@@ -19,19 +12,19 @@ pub enum Group {
 }
 
 impl Group {
-    const ALL: [Group; 4] = [
-        Group::Protocols,
-        Group::Implementations,
-        Group::VmTools,
-        Group::Diagnostics,
+    const ALL: [Self; 4] = [
+        Self::Protocols,
+        Self::Implementations,
+        Self::VmTools,
+        Self::Diagnostics,
     ];
 
     fn heading(self) -> &'static str {
         match self {
-            Group::Protocols => "Protocols",
-            Group::Implementations => "Implementations",
-            Group::VmTools => "VM tools",
-            Group::Diagnostics => "Diagnostics",
+            Self::Protocols => "Protocols",
+            Self::Implementations => "Implementations",
+            Self::VmTools => "VM tools",
+            Self::Diagnostics => "Diagnostics",
         }
     }
 }
@@ -151,7 +144,6 @@ const LOWER_PROFILE_FLAGS: &[Flag] = &[
 ];
 
 const COMMANDS: &[Command] = &[
-    // Protocols
     Command {
         group: Group::Protocols,
         path: &["check"],
@@ -320,7 +312,6 @@ const COMMANDS: &[Command] = &[
         shared: &[],
         notes: "",
     },
-    // Implementations
     Command {
         group: Group::Implementations,
         path: &["lang", "check"],
@@ -405,7 +396,6 @@ const COMMANDS: &[Command] = &[
         shared: &[],
         notes: "Compile the files as one program and list every `declassify` and every sink a secret\nreaches, one per line. Exits 1 on an error.",
     },
-    // VM tools
     Command {
         group: Group::VmTools,
         path: &["lower", "compile"],
@@ -501,7 +491,6 @@ const COMMANDS: &[Command] = &[
         shared: LOWER_PROFILE_FLAGS,
         notes: "Run `test` blocks differentially between the interpreter and the VM.",
     },
-    // Diagnostics
     Command {
         group: Group::Diagnostics,
         path: &["explain"],
@@ -514,7 +503,6 @@ const COMMANDS: &[Command] = &[
     },
 ];
 
-/// Command prefixes that organize nested sub-actions.
 const GROUPS: &[&str] = &["lang", "lower"];
 
 fn find_command(path: &[&str]) -> Option<&'static Command> {
@@ -539,7 +527,6 @@ fn group_summary(group: &str) -> &'static str {
     }
 }
 
-/// Top-level grouped `--help` text rendered directly from [`COMMANDS`].
 pub fn root_help() -> String {
     let mut out = String::from(
         "Milkybar -- cryptographic protocol & implementation verifier\n\n\
@@ -568,7 +555,6 @@ pub fn root_help() -> String {
     out.trim_end().to_string()
 }
 
-/// Concise help for a command group (`lang` or `lower`).
 pub fn group_help(group: &str) -> Option<String> {
     if !is_group(group) {
         return None;
@@ -593,7 +579,6 @@ pub fn group_help(group: &str) -> Option<String> {
     Some(out)
 }
 
-/// Focused help for a single command or nested action.
 pub fn command_help(cmd: &Command) -> String {
     let mut out = cmd.synopsis();
     let _ = write!(out, "\n\n{}", cmd.summary);
@@ -617,8 +602,6 @@ pub fn command_help(cmd: &Command) -> String {
     out
 }
 
-/// Render the synopsis line(s) for a command, nested action (`"lower exec"`), group (`"lower"`),
-/// or the top-level usage string.
 pub fn synopsis(topic: &str) -> String {
     let parts: Vec<&str> = topic.split_whitespace().collect();
     if let Some(cmd) = find_command(&parts) {
@@ -630,7 +613,6 @@ pub fn synopsis(topic: &str) -> String {
     "Usage: milkybar [--color <auto|always|never>] <command> [args]".to_string()
 }
 
-/// Resolve help text for a topic path (e.g. `[]`, `["check"]`, `["lower"]`, `["lower", "exec"]`).
 fn help_for_topic(topic: &[&str]) -> Option<String> {
     match topic {
         [] => Some(root_help()),
@@ -639,7 +621,6 @@ fn help_for_topic(topic: &[&str]) -> Option<String> {
     }
 }
 
-/// Wagner-Fischer edit distance between two ASCII/UTF-8 strings.
 fn edit_distance(a: &str, b: &str) -> usize {
     let b_chars: Vec<char> = b.chars().collect();
     let mut prev: Vec<usize> = (0..=b_chars.len()).collect();
@@ -655,7 +636,6 @@ fn edit_distance(a: &str, b: &str) -> usize {
     prev[b_chars.len()]
 }
 
-/// Return the unique nearest candidate within edit distance <= 2, or `None` if tied or too far.
 fn unique_suggestion<S: AsRef<str>>(
     typed: &str,
     candidates: impl Iterator<Item = S>,
@@ -684,7 +664,7 @@ fn suggest_topic(typed: &str) -> Option<String> {
     let all = COMMANDS
         .iter()
         .map(Command::full_name)
-        .chain(GROUPS.iter().map(|g| g.to_string()));
+        .chain(GROUPS.iter().map(std::string::ToString::to_string));
     unique_suggestion(typed, all)
 }
 
@@ -700,7 +680,6 @@ fn with_suggestion(msg: String, suggestion: Option<String>) -> String {
     }
 }
 
-/// A parsed command line: the operands, and the flags in the order given.
 #[derive(Debug, PartialEq, Eq)]
 pub struct Args {
     pub operands: Vec<String>,
@@ -708,17 +687,14 @@ pub struct Args {
 }
 
 impl Args {
-    /// Every flag in command-line order, with its value (`None` for a switch).
     pub fn flags(&self) -> impl Iterator<Item = (&'static str, Option<&str>)> {
         self.flags.iter().map(|(f, v)| (*f, v.as_deref()))
     }
 
-    /// Whether the switch or option `flag` was given.
     pub fn has(&self, flag: &str) -> bool {
         self.flags.iter().any(|(f, _)| *f == flag)
     }
 
-    /// The value of the last `flag` given.
     pub fn value(&self, flag: &str) -> Option<&str> {
         self.flags()
             .filter(|(f, _)| *f == flag)
@@ -727,7 +703,6 @@ impl Args {
     }
 }
 
-/// Outcome of parsing the full CLI invocation (without side effects).
 #[derive(Debug, PartialEq, Eq)]
 enum Invocation {
     Run {
@@ -750,8 +725,6 @@ struct CliError {
     synopsis: Option<String>,
 }
 
-/// Parse a global `--color <when>` or `--color=<when>` at `args[*idx]` if present.
-/// Returns `Ok(None)` when the current token is not a `--color` flag.
 fn take_color_at(args: &[String], idx: &mut usize) -> Result<Option<Color>, String> {
     let cur = &args[*idx];
     let raw = if cur == "--color" {
@@ -772,7 +745,6 @@ fn take_color_at(args: &[String], idx: &mut usize) -> Result<Option<Color>, Stri
     }
 }
 
-/// Skip any `--color` flags starting at `*idx`, returning the last color value seen.
 fn take_leading_color(args: &[String], idx: &mut usize) -> Result<Option<Color>, String> {
     let mut color = None;
     while *idx < args.len() {
@@ -797,8 +769,6 @@ fn unknown_flag_message(cmd: &Command, flag: &str) -> String {
     format!("unknown flag '{flag}'")
 }
 
-/// Parse `tail` (arguments after the command path) against `cmd`, handling global `--color` and
-/// `-h`/`--help` strictly at option boundaries.
 fn parse_for_command(
     cmd: &'static Command,
     tail: &[String],
@@ -989,8 +959,6 @@ fn try_parse_invocation(argv: &[String]) -> Result<Invocation, CliError> {
     parse_for_command(cmd, &argv[idx..], color, None)
 }
 
-/// Parse the full process argv, handling `--color`, `--version`, `help`, and `-h`/`--help`.
-/// Returns `(command_name, parsed_args)` when a command should execute, or exits directly.
 pub fn parse_cli(argv: &[String]) -> (&'static str, Args) {
     match try_parse_invocation(argv) {
         Ok(Invocation::Run { cmd, args, color }) => {
@@ -1019,7 +987,6 @@ pub fn parse_cli(argv: &[String]) -> (&'static str, Args) {
     }
 }
 
-/// A usage error: print the message and the command's synopsis, then exit 1.
 pub fn usage(topic: &str, message: &str) -> ! {
     eprintln!("error: {message}\n{}", synopsis(topic));
     process::exit(1);
@@ -1031,7 +998,7 @@ mod tests {
 
     fn invoke(args: &[&str]) -> Result<Invocation, CliError> {
         let mut argv = vec!["milkybar".to_string()];
-        argv.extend(args.iter().map(|s| s.to_string()));
+        argv.extend(args.iter().map(std::string::ToString::to_string));
         try_parse_invocation(&argv)
     }
 

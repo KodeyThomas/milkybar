@@ -1,6 +1,3 @@
-//! The interpreter. A trap, limit exhaustion or out-of-gas aborts the whole
-//! invocation; only `REVERT` is a normal rejection.
-
 use std::fmt;
 
 use crate::gas::{self, memexp};
@@ -15,23 +12,10 @@ use crate::verifier::{FuncMeta, VerifiedArtifact};
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum HostError {
     EntryOutOfRange(usize),
-    WrongArgumentCount {
-        expected: usize,
-        got: usize,
-    },
-    /// `vm-isa-2`: the entry declares `MARGS` or `MRETS`, so it is no top-level entry.
-    EntryUsesBuffer {
-        entry: usize,
-        fflags: u8,
-    },
-    ProfileStackTooSmall {
-        profile: u64,
-        verified: u64,
-    },
-    GasScheduleMismatch {
-        artifact: u32,
-        profile: u32,
-    },
+    WrongArgumentCount { expected: usize, got: usize },
+    EntryUsesBuffer { entry: usize, fflags: u8 },
+    ProfileStackTooSmall { profile: u64, verified: u64 },
+    GasScheduleMismatch { artifact: u32, profile: u32 },
     InvalidProfile(ProfileError),
     Admission(AdmissionError),
 }
@@ -39,24 +23,24 @@ pub enum HostError {
 impl fmt::Display for HostError {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
-            HostError::EntryOutOfRange(i) => write!(f, "entry function {i} out of range"),
-            HostError::WrongArgumentCount { expected, got } => {
+            Self::EntryOutOfRange(i) => write!(f, "entry function {i} out of range"),
+            Self::WrongArgumentCount { expected, got } => {
                 write!(f, "entry function takes {expected} arguments, got {got}")
             }
-            HostError::EntryUsesBuffer { entry, fflags } => write!(
+            Self::EntryUsesBuffer { entry, fflags } => write!(
                 f,
                 "entry function {entry} has buffer flags {fflags:#04x}; an entry must have none"
             ),
-            HostError::ProfileStackTooSmall { profile, verified } => write!(
+            Self::ProfileStackTooSmall { profile, verified } => write!(
                 f,
                 "profile stack limit {profile} is below the verified requirement {verified}"
             ),
-            HostError::GasScheduleMismatch { artifact, profile } => write!(
+            Self::GasScheduleMismatch { artifact, profile } => write!(
                 f,
                 "artifact gas schedule {artifact} does not match profile schedule {profile}"
             ),
-            HostError::InvalidProfile(e) => write!(f, "invalid profile: {e}"),
-            HostError::Admission(e) => write!(f, "{e}"),
+            Self::InvalidProfile(e) => write!(f, "invalid profile: {e}"),
+            Self::Admission(e) => write!(f, "{e}"),
         }
     }
 }
@@ -69,13 +53,12 @@ struct Frame {
     stack: Vec<U256>,
     mem: Vec<u8>,
     returndata: Vec<u8>,
-    /// `vm-isa-2`: the argument buffer a `MARGS` call copied in.
     argdata: Vec<u8>,
 }
 
 impl Frame {
-    fn new(func: usize, pc: u32, stack: Vec<U256>, argdata: Vec<u8>) -> Frame {
-        Frame {
+    fn new(func: usize, pc: u32, stack: Vec<U256>, argdata: Vec<u8>) -> Self {
+        Self {
             func,
             pc,
             stack,
@@ -94,8 +77,6 @@ fn frame_total(f: &Frame) -> u64 {
         + f.argdata.len() as u64
 }
 
-/// A `CALL` or `RET` buffer: `[off, off + len)` of the current frame, which
-/// `mem_gas` grows to `mem` bytes.
 struct Buffer {
     off: usize,
     len: u64,
@@ -103,7 +84,6 @@ struct Buffer {
     mem_gas: u64,
 }
 
-/// Exact 256-bit addition: `None` on overflow, never wrapping.
 fn exact_add(a: U256, b: U256) -> Option<U256> {
     let sum = a.wrapping_add(b);
     if sum < a { None } else { Some(sum) }
@@ -113,13 +93,10 @@ struct Machine<'a, O: Observer> {
     code: &'a [u8],
     funcs: &'a [FuncMeta],
     region_end: &'a [u32],
-    /// Each function's import list.
     imports: &'a [Vec<u32>],
     isa: Isa,
     profile: &'a Profile,
     frames: Vec<Frame>,
-    /// `frame_total` of every frame below the top one, kept at `CALL` and
-    /// `RET`: only the top frame changes in between.
     below: u64,
     remaining: u64,
     obs: O,
@@ -164,7 +141,6 @@ impl<O: Observer> Machine<'_, O> {
         Ok(())
     }
 
-    /// Charges gas beyond an instruction's static cost, reporting it first.
     fn charge_dynamic(&mut self, pc: u32, amount: u64) -> Result<(), Outcome> {
         if amount > 0 {
             self.obs.event(Event::DynamicGas { pc, amount });
@@ -218,7 +194,6 @@ impl<O: Observer> Machine<'_, O> {
         self.frames[fi].stack.push(v);
     }
 
-    /// Per-frame stack limit and total live memory after `count` pushes.
     fn ensure_push(&self, count: u64, pc: u32) -> Result<(), Outcome> {
         let h = self.height() + count;
         if h > self.profile.stack_words_per_frame {
@@ -230,8 +205,6 @@ impl<O: Observer> Machine<'_, O> {
         Ok(())
     }
 
-    /// Exact `offset + len` with no 256-bit wrap, capped by the profile's
-    /// total memory bound.
     fn end_offset(&self, offset: U256, len: u64, pc: u32) -> Result<u64, Outcome> {
         let cap = U256::from_u64(self.profile.memory_bytes);
         if offset > cap {
@@ -251,8 +224,6 @@ impl<O: Observer> Machine<'_, O> {
         Ok(v.as_u64().unwrap())
     }
 
-    /// Plans growth of the current frame's linear memory to cover `end` bytes.
-    /// Returns the new logical size and the expansion gas; commits nothing.
     fn plan_mem(&self, fi: usize, end: u64, pc: u32) -> Result<(u64, u64), Outcome> {
         let old = self.frames[fi].mem.len() as u64;
         let new = match gas::words(end).checked_mul(32) {
@@ -275,8 +246,6 @@ impl<O: Observer> Machine<'_, O> {
         }
     }
 
-    /// Bounds-checks `[offset, offset+len)`, charges and commits any growth,
-    /// and returns the byte offset.
     fn touch(&mut self, offset: U256, len: u64, pc: u32) -> Result<usize, Outcome> {
         let end = self.end_offset(offset, len, pc)?;
         let fi = self.top();
@@ -314,7 +283,6 @@ impl<O: Observer> Machine<'_, O> {
         self.frames[fi].mem[off..off + 32].copy_from_slice(&bytes);
     }
 
-    /// Copies `[off, off+size)` out of the current frame's memory.
     fn read_mem(&self, fi: usize, off: usize, size: usize) -> Vec<u8> {
         self.frames[fi].mem[off..off + size].to_vec()
     }
@@ -351,7 +319,6 @@ impl<O: Observer> Machine<'_, O> {
             }
             _ => info,
         };
-        // Defensive: verified code never underflows.
         if let Some((needed, _)) = info.stack
             && self.height() < needed
         {
@@ -451,9 +418,6 @@ impl<O: Observer> Machine<'_, O> {
                     true => self.plan_buffer(pc)?,
                     false => None,
                 };
-                // Live memory must fit both during the call and after a normal
-                // return; a terminal callee never reaches RET's check. The
-                // buffer grows the caller's memory and is copied to the callee.
                 let cap = self.profile.memory_bytes as i128;
                 let caller_rd = self.frames[fi].returndata.len() as i128;
                 let (grow, copied) = buffer.as_ref().map_or((0, 0), |b| {
@@ -508,7 +472,6 @@ impl<O: Observer> Machine<'_, O> {
                     false => None,
                 };
                 let copied = buffer.as_ref().map_or(0, |b| b.len);
-                // The callee's grown memory and the copy coexist until the frame goes.
                 if let Some(b) = &buffer
                     && self.live_mem() - self.frames[fi].mem.len() as u64 + b.mem + b.len
                         > self.profile.memory_bytes
@@ -565,7 +528,6 @@ impl<O: Observer> Machine<'_, O> {
                 let offset = self.pop();
                 let size = self.pop();
                 let fi = self.top();
-                // Every limit check precedes dynamic gas.
                 let mut expansion = None;
                 let output_len = if size.is_zero() {
                     0
@@ -577,9 +539,7 @@ impl<O: Observer> Machine<'_, O> {
                     len
                 };
                 if self.live_mem() - self.frames[fi].mem.len() as u64
-                    + expansion
-                        .map(|(new, _)| new)
-                        .unwrap_or(self.frames[fi].mem.len() as u64)
+                    + expansion.map_or(self.frames[fi].mem.len() as u64, |(new, _)| new)
                     + output_len
                     > self.profile.memory_bytes
                 {
@@ -595,7 +555,6 @@ impl<O: Observer> Machine<'_, O> {
                         self.read_mem(fi, off, output_len as usize)
                     }
                 };
-                // Any `REVERT` ends the execution, naming the function and offset it came from.
                 let func = self.frames[fi].func;
                 return Err(Outcome::Revert {
                     output,
@@ -671,7 +630,7 @@ impl<O: Observer> Machine<'_, O> {
             }
             opcode::LT => self.bool_op(pc, |a, b| a < b),
             opcode::GT => self.bool_op(pc, |a, b| a > b),
-            opcode::SLT => self.bool_op(pc, |a, b| a.slt(b)),
+            opcode::SLT => self.bool_op(pc, super::u256::U256::slt),
             opcode::SGT => self.bool_op(pc, |a, b| b.slt(a)),
             opcode::EQ => self.bool_op(pc, |a, b| a == b),
             opcode::AND => self.word_op(pc, |a, b| a & b),
@@ -769,11 +728,6 @@ impl<O: Observer> Machine<'_, O> {
         Ok(())
     }
 
-    /// `XOP op mode`: pops `dst` (if the op has an output) and the input
-    /// offsets, expands memory over every operand's slots as `MCOPY` does,
-    /// then reads the inputs and writes the result and status. The op's
-    /// static `gas` is already charged; any dynamic part, from the public
-    /// descriptor, follows the reads.
     fn precompile(&mut self, pc: u32, gas: u64) -> Result<(), Outcome> {
         let (op, mode) = (self.code[pc as usize + 1], self.code[pc as usize + 2]);
         let layout = precompile::operands(op, mode).expect("verified precompile");
@@ -787,7 +741,6 @@ impl<O: Observer> Machine<'_, O> {
             }
             *o = self.pop();
         }
-        // An out-of-range term count reads no scalars or points: status 0.
         let slots = layout.slots(n);
         let operands = || offsets.iter().zip(slots).take(k).filter(|(_, s)| *s > 0);
         let mut end = 0;
@@ -852,9 +805,6 @@ impl<O: Observer> Machine<'_, O> {
         Ok(())
     }
 
-    /// `RETURNDATACOPY`, or `ARGDATACOPY` when `args`: pops `dest`, `src` and
-    /// `len` and copies `len` bytes of the return data or argument buffer from
-    /// `src` to memory at `dest`.
     fn data_copy(&mut self, pc: u32, args: bool) -> Result<(), Outcome> {
         let dest = self.pop();
         let src = self.pop();
@@ -863,7 +813,6 @@ impl<O: Observer> Machine<'_, O> {
             self.set_pc(pc + 1);
             return Ok(());
         }
-        // The exact `src + len` bound precedes destination checks.
         let fi = self.top();
         let (available, oob) = match args {
             false => (&self.frames[fi].returndata, TrapKind::ReturndataOutOfBounds),
@@ -892,9 +841,6 @@ impl<O: Observer> Machine<'_, O> {
         Ok(())
     }
 
-    /// Pops nothing: reads the `CALL`/`RET` buffer operands `len` (top) and
-    /// `offset`, checks them against the profile and plans the current frame's
-    /// growth over them. `None` for an empty buffer, whose offset is unused.
     fn plan_buffer(&self, pc: u32) -> Result<Option<Buffer>, Outcome> {
         let len = self.size_u64(self.peek(0), pc)?;
         if len == 0 {
@@ -910,7 +856,6 @@ impl<O: Observer> Machine<'_, O> {
         }))
     }
 
-    /// Charges for, grows to and copies out a planned buffer.
     fn read_buffer(&mut self, b: &Buffer, pc: u32) -> Result<Vec<u8>, Outcome> {
         self.charge_dynamic(pc, b.mem_gas + gas::copy_gas(b.len))?;
         let fi = self.top();
@@ -919,8 +864,6 @@ impl<O: Observer> Machine<'_, O> {
         Ok(self.read_mem(fi, b.off, b.len as usize))
     }
 
-    /// The target of the jump at `pc`, if it is a `JUMPDEST` in the current
-    /// function; the verifier already guarantees this.
     fn jump_target(&self, pc: u32) -> Option<u32> {
         let f = self.frames[self.top()].func;
         let entry_pc = self.funcs[f].entry_pc;
@@ -934,7 +877,6 @@ impl<O: Observer> Machine<'_, O> {
         self.word_op(pc, |a, b| U256::from_u64(f(a, b) as u64));
     }
 
-    /// Pops `a` (top) then `b`, pushes `f(a, b)`.
     fn word_op(&mut self, pc: u32, f: impl Fn(U256, U256) -> U256) {
         let a = self.pop();
         let b = self.pop();
@@ -950,10 +892,6 @@ impl<O: Observer> Machine<'_, O> {
 }
 
 impl VerifiedArtifact {
-    /// Executes `entry` with `args` under `profile`.
-    ///
-    /// The artifact must have been verified against a stack limit no larger
-    /// than the profile's; otherwise execution is refused.
     pub fn execute(
         &self,
         entry: usize,
@@ -963,8 +901,6 @@ impl VerifiedArtifact {
         self.execute_observed(entry, args, profile, &mut NoObserver)
     }
 
-    /// [`VerifiedArtifact::execute`], reporting every [`Event`] to `observer`.
-    /// The outcome, including `gas_used`, is identical to an unobserved run.
     pub fn execute_observed<O: Observer + ?Sized>(
         &self,
         entry: usize,
@@ -1024,7 +960,6 @@ impl VerifiedArtifact {
         Ok(m.run())
     }
 
-    /// Executes after the host admission check; a refusal never starts.
     pub fn execute_admitted(
         &self,
         entry: usize,
@@ -1066,7 +1001,6 @@ mod tests {
         }
     }
 
-    /// Verified code cannot reach these traps; the runtime still checks.
     #[test]
     fn defensive_stack_overflow() {
         let big = Profile::researcher(1_000_000);
@@ -1089,14 +1023,12 @@ mod tests {
     #[test]
     fn defensive_call_target_and_return() {
         let profile = Profile::default_profile();
-        // CALL through import slot 0 (a self-call) is valid; slot 1 is not.
         let mut p = Program::new();
         let f = p.func(0, 0);
         f.call(0);
         f.op(opcode::STOP);
         let art = p.build(&profile, Some(0)).unwrap();
 
-        // Overwrite the CALL's import slot with an out-of-range value.
         let mut code = art.code().to_vec();
         code[1..5].copy_from_slice(&1u32.to_be_bytes());
         let funcs = art.funcs().to_vec();
@@ -1107,7 +1039,6 @@ mod tests {
             other => panic!("{other}"),
         }
 
-        // RET with the wrong stack height.
         let mut p = Program::new();
         let f = p.func(0, 1);
         f.push_u64(1);
@@ -1134,7 +1065,6 @@ mod tests {
             fflags: 0,
         }];
         let region_end = [1u32];
-        // 0x5A (reserved GAS) must trap if it ever executes.
         let code = [0x5Au8];
         let mut m = machine(&code, &funcs, &region_end, &profile, 0);
         match m.run() {
@@ -1142,7 +1072,6 @@ mod tests {
             other => panic!("{other}"),
         }
 
-        // A jump to a non-JUMPDEST target.
         let mut code = vec![opcode::JUMP];
         code.extend_from_slice(&2u32.to_be_bytes());
         code.push(opcode::STOP);

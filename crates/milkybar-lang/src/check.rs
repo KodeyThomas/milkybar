@@ -1,6 +1,3 @@
-//! Name resolution, type checking, constant folding and lowering to IR. Recursion is rejected and
-//! non-`()` functions must return on all paths.
-
 use std::collections::{HashMap, HashSet};
 
 use crate::ast::{self, BinOp, UnOp};
@@ -12,11 +9,9 @@ use crate::span::{Diagnostic, Span};
 use crate::types::{Bits, Label, Type};
 use crate::u256::U256;
 
-/// Compile-time budget for folded constant storage (2 MiB); folding has no runtime memory cap.
 pub const MAX_CONST_WORDS: u64 = 1 << 16;
 
 pub fn check(ast: &ast::Program) -> Result<ir::Program, Vec<Diagnostic>> {
-    // Fields and constants in source order: a modulus sees only earlier constants.
     let mut consts = ast
         .consts
         .iter()
@@ -34,8 +29,6 @@ pub fn check(ast: &ast::Program) -> Result<ir::Program, Vec<Diagnostic>> {
     check_ordered(ast, &slots)
 }
 
-/// [`check`], with field `i` checked after the first `slots[i]` constants. `slots` is
-/// non-decreasing; the loader gives each field its place in its own module.
 pub(crate) fn check_ordered(
     ast: &ast::Program,
     slots: &[usize],
@@ -55,7 +48,6 @@ fn unresolved_import(i: &ast::Import) -> Diagnostic {
     .with_help("a program with imports is loaded by `compile_root`")
 }
 
-/// Storage footprint of a folded constant in 32-byte words.
 fn const_words(v: &ConstValue) -> u64 {
     match v {
         ConstValue::Int(..) | ConstValue::Field(..) | ConstValue::Bool(_) | ConstValue::Unit => 1,
@@ -65,7 +57,6 @@ fn const_words(v: &ConstValue) -> u64 {
     }
 }
 
-/// The integer type a folded constant denotes, if it is an integer.
 fn const_int_type(v: &ConstValue) -> Option<Type> {
     match v {
         ConstValue::Int(_, bits) => Some(Type::U(*bits)),
@@ -74,7 +65,6 @@ fn const_int_type(v: &ConstValue) -> Option<Type> {
     }
 }
 
-/// A binding visible to the checker: its resolved type and mutability.
 #[derive(Debug, Clone)]
 struct LocalInfo {
     ty: Type,
@@ -84,7 +74,6 @@ struct LocalInfo {
 #[derive(Debug, Clone, Default)]
 struct Scope {
     frames: Vec<HashMap<String, LocalInfo>>,
-    /// Names whose `let` failed with an error: a use of one reports nothing more.
     failed: HashSet<String>,
 }
 
@@ -117,8 +106,6 @@ impl Scope {
     }
 }
 
-/// Borrowed checker context for expression checking: the visible scope and the
-/// call-graph edges collected while walking the body.
 struct ExprFlow<'s> {
     scope: &'s Scope,
     edges: &'s mut Vec<String>,
@@ -131,12 +118,10 @@ struct Checker<'a> {
 
     structs: Vec<ir::StructDef>,
     struct_ids: HashMap<String, usize>,
-    /// The `Checked<T>` structs made so far, by `T`.
     checked: Vec<(Type, usize)>,
 
     fields: Vec<ir::FieldDef>,
     field_ids: HashMap<String, usize>,
-    /// Whether each field's declaration has been checked and is valid.
     field_ok: Vec<bool>,
 
     consts: Vec<ir::ConstDef>,
@@ -147,13 +132,10 @@ struct Checker<'a> {
     fn_spans: HashMap<String, Span>,
     fn_bodies: HashMap<String, (Vec<ast::Param>, ast::Type, &'a ast::Block)>,
 
-    /// Names claimed at top level (one namespace across structs/consts/fns).
     top_names: HashSet<String>,
 
-    /// call graph edges for the recursion check.
     call_edges: HashMap<String, Vec<String>>,
 
-    /// Remaining folded-constant budget in 32-byte words.
     const_budget_words: u64,
 }
 
@@ -204,8 +186,6 @@ impl<'a> Checker<'a> {
     }
 
     fn declare_items(&mut self) {
-        // Field names first: struct fields, constants and signatures may use them. The moduli
-        // are checked with the constants, in source order.
         for f in &self.ast.fields {
             if self.claim_top(&f.name, f.span) {
                 self.field_ids.insert(f.name.clone(), self.fields.len());
@@ -220,7 +200,6 @@ impl<'a> Checker<'a> {
                 self.field_ok.push(false);
             }
         }
-        // Register struct names first. Rejected duplicates get no IR slot, so map AST to IR explicitly.
         let mut struct_slot: Vec<Option<usize>> = Vec::with_capacity(self.ast.structs.len());
         for s in &self.ast.structs {
             if !self.claim_top(&s.name, s.span) {
@@ -259,7 +238,6 @@ impl<'a> Checker<'a> {
             self.structs[id].labels = labels;
         }
 
-        // Consts fold in declaration order, so a const sees only earlier consts.
         for c in &self.ast.consts {
             if !self.claim_top(&c.name, c.span) {
                 continue;
@@ -315,7 +293,6 @@ impl<'a> Checker<'a> {
     }
 
     fn check_struct_cycles(&mut self) {
-        // Reject by-value struct containment cycles (infinite size).
         let n = self.structs.len();
         let mut edges: Vec<Vec<usize>> = vec![Vec::new(); n];
         for (i, s) in self.structs.iter().enumerate() {
@@ -330,7 +307,7 @@ impl<'a> Checker<'a> {
                 }
             }
         }
-        let mut color = vec![0u8; n]; // 0 unvisited, 1 visiting, 2 done
+        let mut color = vec![0u8; n];
         let mut has_cycle = false;
         fn dfs(v: usize, edges: &[Vec<usize>], color: &mut [u8]) -> bool {
             color[v] = 1;
@@ -358,11 +335,7 @@ impl<'a> Checker<'a> {
                     "recursive struct type (a struct cannot contain itself by value): {}",
                     names.join(", ")
                 ),
-                self.ast
-                    .structs
-                    .first()
-                    .map(|s| s.span)
-                    .unwrap_or(Span::new(0, 0)),
+                self.ast.structs.first().map_or(Span::new(0, 0), |s| s.span),
             ));
         }
     }
@@ -402,9 +375,6 @@ impl<'a> Checker<'a> {
         }
     }
 
-    /// Resolve the type of a `let`, parameter, result or field, with its qualifier. A type carries
-    /// at most one: an array has one label for all its elements, so `[secret u8; 32]` is
-    /// `secret [u8; 32]`.
     fn resolve_declared(&mut self, t: &ast::Type, span: Span) -> Option<(Type, Option<Label>)> {
         let mut label = None;
         let bare = self.unqualified(t, span, &mut label);
@@ -438,7 +408,6 @@ impl<'a> Checker<'a> {
         );
     }
 
-    /// The built-in struct `Checked<T> { ok: bool, v: T }`, made once per `T`.
     fn checked_type(&mut self, inner: Type) -> Type {
         if let Some((_, id)) = self.checked.iter().find(|(t, _)| *t == inner) {
             return Type::Struct(*id);
@@ -477,7 +446,6 @@ impl<'a> Checker<'a> {
         ));
     }
 
-    /// L0423: a field mixed with an integer or another field; nothing converts implicitly.
     fn field_mismatch(&mut self, expected: &Type, actual: &Type, span: Span) {
         let (e, a) = (self.type_str(expected), self.type_str(actual));
         let help = match (expected, actual) {
@@ -499,7 +467,6 @@ impl<'a> Checker<'a> {
         );
     }
 
-    /// L0424: an operator or conversion that fields do not have.
     fn field_operator(&mut self, what: &str, span: Span) {
         self.errors.push(
             Diagnostic::error(codes::FIELD_OPERATOR, format!("{what} is not defined on field types"), span)
@@ -509,7 +476,6 @@ impl<'a> Checker<'a> {
         );
     }
 
-    /// L0425 unless `v` is below the modulus of field `id`. An invalid field reports nothing more.
     fn field_literal(&mut self, v: U256, id: usize, span: Span) -> Option<()> {
         if !self.field_ok[id] {
             return None;
@@ -536,7 +502,6 @@ impl<'a> Checker<'a> {
         None
     }
 
-    /// Check a `field` declaration (§4.1) and fill in its definition.
     fn declare_field(&mut self, id: usize, decl: &ast::FieldDecl) {
         let name = &decl.name;
         let errors = self.errors.len();
@@ -556,7 +521,6 @@ impl<'a> Checker<'a> {
             let msg = format!("the modulus of `{name}` must be odd and at least 3");
             return fail(self, msg, Some(format!("it is {}", m.to_hex())));
         }
-        // `Err(None)`: composite, or a certificate entry already reported.
         let proof = match &decl.cert {
             Some(cert) => self
                 .certificate(cert)
@@ -600,7 +564,6 @@ impl<'a> Checker<'a> {
         self.field_ok[id] = true;
     }
 
-    /// The value of a constant integer expression, at any width.
     fn const_u256(&mut self, e: &ast::Expr) -> Option<U256> {
         match self.eval_const(e, Some(&Type::U(Bits::B256)))? {
             ConstValue::Int(v, _) => Some(v),
@@ -608,7 +571,6 @@ impl<'a> Checker<'a> {
         }
     }
 
-    /// Fold a certificate's constants. A bad entry is reported, and `Err(None)` returned.
     fn certificate(
         &mut self,
         cert: &[ast::CertFactor],
@@ -640,7 +602,6 @@ impl<'a> Checker<'a> {
         Ok(out)
     }
 
-    /// The built-in a call names, if any.
     fn builtin(&self, name: &str) -> Option<Resolved> {
         if name == Builtin::Select.name() {
             return Some(Resolved::Select);
@@ -660,8 +621,6 @@ impl<'a> Checker<'a> {
         Some(Resolved::Associated(id, f))
     }
 
-    /// Two operands of one type. An unsuffixed literal takes the other operand's type, and with two
-    /// of them the pair takes the type `expected` gives literals.
     fn check_pair(
         &mut self,
         a: &ast::Expr,
@@ -738,7 +697,6 @@ impl<'a> Checker<'a> {
                     return None;
                 }
                 if ir::expr_type(&y) != ty {
-                    // `check_expr` has reported the mismatch against `x`'s type.
                     return None;
                 }
                 let ty = if f.saturating {
@@ -816,8 +774,6 @@ impl<'a> Checker<'a> {
         })
     }
 
-    /// Fold the constants in order, checking field `i` after the first `slots[i]` of them: a
-    /// modulus sees only earlier constants.
     fn eval_consts(&mut self, slots: &[usize]) {
         let mut fields = self.ast.fields.iter().zip(slots).peekable();
         for (k, c) in self.ast.consts.iter().enumerate() {
@@ -851,7 +807,6 @@ impl<'a> Checker<'a> {
         }
     }
 
-    /// Validate a folded constant against its declared type, including integer widths.
     fn validate_const(
         &mut self,
         v: ConstValue,
@@ -861,7 +816,6 @@ impl<'a> Checker<'a> {
     ) -> Option<ConstValue> {
         match (&v, ty) {
             (ConstValue::Int(x, bits), Type::U(b)) => {
-                // Constants do not widen implicitly.
                 if bits != b {
                     self.type_mismatch(ty, &Type::U(*bits), span);
                     return None;
@@ -899,7 +853,7 @@ impl<'a> Checker<'a> {
                     return None;
                 }
                 let mut out = Vec::with_capacity(items.len());
-                for item in items.iter() {
+                for item in items {
                     out.push(self.validate_const(item.clone(), elem, name, span)?);
                 }
                 Some(ConstValue::Array(out))
@@ -938,8 +892,6 @@ impl<'a> Checker<'a> {
         ));
     }
 
-    /// Fold a constant expression, width-typed exactly as the interpreter. `expected` is the type the
-    /// context demands, so unsuffixed literals and compound operands get the right width.
     fn eval_const(&mut self, e: &ast::Expr, expected: Option<&Type>) -> Option<ConstValue> {
         match e {
             ast::Expr::Int {
@@ -959,7 +911,7 @@ impl<'a> Checker<'a> {
                     Some(t) => self.resolve_type(t, *span)?,
                     None => expected
                         .cloned()
-                        .filter(|t| t.is_int())
+                        .filter(super::types::Type::is_int)
                         .unwrap_or(Type::U(Bits::B64)),
                 };
                 let Some(bits) = width.int_bits().and_then(Bits::from_width) else {
@@ -1013,7 +965,6 @@ impl<'a> Checker<'a> {
                     ));
                     return None;
                 };
-                // A reference is another copy, charged like a literal.
                 self.charge_const_size(const_words(&value), *span)?;
                 Some(value)
             }
@@ -1022,15 +973,12 @@ impl<'a> Checker<'a> {
                 self.eval_const_unary(*op, v, *span)
             }
             ast::Expr::Binary { op, lhs, rhs, span } => {
-                // Type operands as the runtime checker does so folding never disagrees on width.
                 let (l, r) = match op {
-                    // A shift amount is independent of the shifted value.
                     BinOp::Shl | BinOp::Shr => {
                         let l = self.eval_const(lhs, expected.filter(|t| is_numeric(t)))?;
                         let r = self.eval_const(rhs, None)?;
                         (l, r)
                     }
-                    // Comparisons learn the width from a typed side.
                     BinOp::Eq | BinOp::Ne | BinOp::Lt | BinOp::Le | BinOp::Gt | BinOp::Ge => {
                         if is_untyped_int_literal(lhs) {
                             let r = self.eval_const(rhs, None)?;
@@ -1126,7 +1074,7 @@ impl<'a> Checker<'a> {
                         ordered[idx] = Some(v);
                     }
                 }
-                if ordered.iter().any(|o| o.is_none()) {
+                if ordered.iter().any(std::option::Option::is_none) {
                     self.errors.push(Diagnostic::error(
                         codes::MISSING_FIELDS,
                         format!("struct literal `{name}` is missing fields"),
@@ -1146,7 +1094,6 @@ impl<'a> Checker<'a> {
                 self.charge_const_size(1, *span)?;
                 let mut items = Vec::with_capacity(elements.len());
                 for el in elements {
-                    // Charge per element so references to a large constant stop at the budget.
                     items.push(self.eval_const(el, elem_expected.as_ref())?);
                 }
                 Some(ConstValue::Array(items))
@@ -1161,7 +1108,6 @@ impl<'a> Checker<'a> {
                     _ => None,
                 };
                 let v = self.eval_const(element, elem_expected.as_ref())?;
-                // Checked: an overflowing footprint is rejected, never wrapped.
                 let words = const_words(&v)
                     .checked_mul(*count)
                     .and_then(|w| w.checked_add(1));
@@ -1173,7 +1119,6 @@ impl<'a> Checker<'a> {
                     return None;
                 };
                 self.charge_const_size(words, *span)?;
-                // The charge above bounds `count` well below `usize::MAX`.
                 Some(ConstValue::Array(vec![v; *count as usize]))
             }
             ast::Expr::Index { base, index, span } => {
@@ -1194,7 +1139,6 @@ impl<'a> Checker<'a> {
                     ));
                     return None;
                 };
-                // Projection from a bare constant reference charges only the retained element.
                 let mut projected = None;
                 let mut table_len = None;
                 if let ast::Expr::Local { name, .. } = base.as_ref()
@@ -1202,7 +1146,6 @@ impl<'a> Checker<'a> {
                     && let ConstValue::Array(items) = &def.value
                 {
                     table_len = Some(items.len() as u64);
-                    // Convert before indexing so a `u64` index is never truncated in bounds.
                     projected = usize::try_from(ix)
                         .ok()
                         .and_then(|index| items.get(index))
@@ -1229,23 +1172,19 @@ impl<'a> Checker<'a> {
                     ));
                     return None;
                 };
-                match usize::try_from(ix).ok().and_then(|index| items.get(index)) {
-                    Some(v) => {
-                        self.charge_const_size(const_words(v), *span)?;
-                        Some(v.clone())
-                    }
-                    None => {
-                        self.errors.push(Diagnostic::error(
-                            codes::NOT_CONSTANT,
-                            format!("constant index {ix} out of bounds (length {})", items.len()),
-                            *span,
-                        ));
-                        None
-                    }
+                if let Some(v) = usize::try_from(ix).ok().and_then(|index| items.get(index)) {
+                    self.charge_const_size(const_words(v), *span)?;
+                    Some(v.clone())
+                } else {
+                    self.errors.push(Diagnostic::error(
+                        codes::NOT_CONSTANT,
+                        format!("constant index {ix} out of bounds (length {})", items.len()),
+                        *span,
+                    ));
+                    None
                 }
             }
             ast::Expr::Len { target, span } => {
-                // `len` needs the shape, not a copy of the value.
                 if let Some(n) = self.const_ref_len(target) {
                     self.charge_const_size(1, *span)?;
                     return Some(ConstValue::Int(U256::from_u64(n), Bits::B64));
@@ -1330,7 +1269,6 @@ impl<'a> Checker<'a> {
         }
     }
 
-    /// The length of a bare constant reference, without copying it.
     fn const_ref_len(&self, e: &ast::Expr) -> Option<u64> {
         match e {
             ast::Expr::Local { name, .. } => {
@@ -1347,7 +1285,6 @@ impl<'a> Checker<'a> {
         }
     }
 
-    /// Charge folded constant storage against the compile-time budget.
     fn charge_const_size(&mut self, words: u64, span: Span) -> Option<()> {
         if words > self.const_budget_words {
             self.errors.push(Diagnostic::error(codes::NOT_CONSTANT,
@@ -1373,7 +1310,6 @@ impl<'a> Checker<'a> {
                 id,
             )),
             (UnOp::BitNot, ConstValue::Int(x, bits)) => {
-                // `~` masks to the operand width.
                 Some(ConstValue::Int(x.complement().truncate(bits.width()), bits))
             }
             _ => {
@@ -1395,7 +1331,6 @@ impl<'a> Checker<'a> {
         span: Span,
     ) -> Option<ConstValue> {
         use ConstValue::*;
-        // Every operator except a shift needs equal operand widths.
         if !matches!(op, BinOp::Shl | BinOp::Shr)
             && let (Int(_, lw), Int(_, rw)) = (&l, &r)
             && lw != rw
@@ -1452,7 +1387,6 @@ impl<'a> Checker<'a> {
             self.charge_const_size(1 + c.len().div_ceil(32) as u64, span)?;
             return Some(Bytes(c));
         }
-        // A constant expression rejects what would trap or be rejected at run time.
         let invalid = match (op, &l, &r) {
             (BinOp::Shl | BinOp::Shr, Int(_, w), Int(b, _)) if b.shift_amount() >= w.width() => {
                 Some(format!(
@@ -1490,7 +1424,6 @@ impl<'a> Checker<'a> {
             );
             return None;
         }
-        // Operations wrap at the left operand width, as in the interpreter.
         let folded = match (op, l, r) {
             (op, Int(a, w), Int(b, _)) => op
                 .wrapping(a, b)
@@ -1512,7 +1445,6 @@ impl<'a> Checker<'a> {
         folded
     }
 
-    /// Sets the bounds of `body` (WS16 §2.3) and warns on each wrapping operator they prove.
     fn annotate_bounds(&mut self, params: &[(String, Type)], body: &mut ir::Block) {
         for span in crate::bounds::annotate(&self.consts, params, body) {
             self.warnings.push(
@@ -1553,7 +1485,6 @@ impl<'a> Checker<'a> {
             let errors = self.errors.len();
             let mut body = self.check_block(&f.body, &ret, &mut scope, &mut edges);
             self.drop_repeated_unknown_names(errors);
-            // A statement with an error is dropped from `body`, so only judge an error-free body.
             if !ret.is_unit() && errors == self.errors.len() && !block_returns(&body) {
                 self.errors.push(Diagnostic::error(
                     codes::MISSING_RETURN,
@@ -1585,8 +1516,6 @@ impl<'a> Checker<'a> {
         out
     }
 
-    /// Keeps the first report of each unknown name since `errors[from]`: later
-    /// uses of the name in one body are the same mistake, not new ones.
     fn drop_repeated_unknown_names(&mut self, from: usize) {
         let mut seen = HashSet::new();
         let mut i = 0;
@@ -1651,22 +1580,20 @@ impl<'a> Checker<'a> {
                 value,
                 span,
             } => {
-                // A failed `let` silences later uses only once some error is
-                // reported, so the program is still rejected.
                 let (declared, label) = match ty {
-                    Some(t) => match self.resolve_declared(t, *span) {
-                        Some((t, label)) => (Some(t), label),
-                        None => {
+                    Some(t) => {
+                        if let Some((t, label)) = self.resolve_declared(t, *span) {
+                            (Some(t), label)
+                        } else {
                             if !self.errors.is_empty() {
                                 scope.failed.insert(name.clone());
                             }
                             return None;
                         }
-                    },
+                    }
                     None => (None, None),
                 };
                 let Some(value) = self.check_expr(value, declared.clone(), scope, edges) else {
-                    // Keep a typed name bound so later uses do not repeat the error.
                     match declared {
                         Some(ty) => {
                             let mutable = *mutable;
@@ -1705,7 +1632,7 @@ impl<'a> Checker<'a> {
             }
             ast::Stmt::Assign { place, value, span } => {
                 let (place, pty) = self.check_place(place, scope, edges)?;
-                let value = self.check_expr(value, Some(pty.clone()), scope, edges)?;
+                let value = self.check_expr(value, Some(pty), scope, edges)?;
                 Some(ir::Stmt::Assign {
                     place,
                     value,
@@ -1755,7 +1682,6 @@ impl<'a> Checker<'a> {
                 body,
                 span,
             } => {
-                // Learn the width from whichever bound is concrete.
                 let (start, end) = if is_untyped_int_literal(start) && !is_untyped_int_literal(end)
                 {
                     let end = self.check_expr(end, None, scope, edges)?;
@@ -1781,7 +1707,7 @@ impl<'a> Checker<'a> {
                         ));
                         return None;
                     }
-                    let end = self.check_expr(end, Some(st.clone()), scope, edges)?;
+                    let end = self.check_expr(end, Some(st), scope, edges)?;
                     (start, end)
                 };
                 let st = ir::expr_type(&start);
@@ -1805,21 +1731,20 @@ impl<'a> Checker<'a> {
                 })
             }
             ast::Stmt::Return { value, span } => {
-                let value = match value {
-                    Some(v) => Some(self.check_expr(v, Some(ret_ty.clone()), scope, edges)?),
-                    None => {
-                        if !ret_ty.is_unit() {
-                            self.errors.push(Diagnostic::error(
-                                codes::MISSING_RETURN,
-                                format!(
-                                    "`return;` in a function returning `{}`",
-                                    self.type_str(ret_ty)
-                                ),
-                                *span,
-                            ));
-                        }
-                        None
+                let value = if let Some(v) = value {
+                    Some(self.check_expr(v, Some(ret_ty.clone()), scope, edges)?)
+                } else {
+                    if !ret_ty.is_unit() {
+                        self.errors.push(Diagnostic::error(
+                            codes::MISSING_RETURN,
+                            format!(
+                                "`return;` in a function returning `{}`",
+                                self.type_str(ret_ty)
+                            ),
+                            *span,
+                        ));
                     }
+                    None
                 };
                 Some(ir::Stmt::Return { value, span: *span })
             }
@@ -1830,7 +1755,6 @@ impl<'a> Checker<'a> {
         }
     }
 
-    /// Check an assignment target, returning the resolved place and its type.
     fn check_place(
         &mut self,
         place: &ast::Place,
@@ -1956,8 +1880,7 @@ impl<'a> Checker<'a> {
                         .consts
                         .iter()
                         .find(|c| &c.name == name)
-                        .map(|c| c.ty.clone())
-                        .unwrap_or(Type::Unit);
+                        .map_or(Type::Unit, |c| c.ty.clone());
                     ir::Expr::Const {
                         name: name.clone(),
                         ty,
@@ -2025,7 +1948,6 @@ impl<'a> Checker<'a> {
                 reason,
                 span,
             } => {
-                // The inner expression checks against `expected`, so no second mismatch is reported.
                 return self.check_expr(value, expected, scope, edges).map(|value| {
                     ir::Expr::Declassify {
                         value: Box::new(value),
@@ -2182,7 +2104,6 @@ impl<'a> Checker<'a> {
                     self.field_operator("`as`", *span);
                     return None;
                 }
-                // WS14 decision 12: a `bool` casts to 0 or 1.
                 if !vty.is_int() && vty != Type::Bool {
                     self.errors.push(Diagnostic::error(
                         codes::TYPE_MISMATCH,
@@ -2254,7 +2175,6 @@ impl<'a> Checker<'a> {
                     ));
                     return None;
                 }
-                // Lower in source order; the slot only decides where the value lands.
                 let mut lowered = Vec::with_capacity(fields.len());
                 for (fname, fexpr) in fields {
                     let idx = sdef.field(fname)?;
@@ -2269,8 +2189,8 @@ impl<'a> Checker<'a> {
                     span: *span,
                 }
             }
-            ast::Expr::ArrayLit { elements, span } => match &expected {
-                Some(Type::Array(elem, n)) => {
+            ast::Expr::ArrayLit { elements, span } => {
+                if let Some(Type::Array(elem, n)) = &expected {
                     if elements.len() as u64 != *n {
                         self.errors.push(Diagnostic::error(
                             codes::TYPE_MISMATCH,
@@ -2292,13 +2212,12 @@ impl<'a> Checker<'a> {
                         len: *n,
                         span: *span,
                     }
-                }
-                _ => {
+                } else {
                     if elements.is_empty() {
                         self.errors.push(Diagnostic::error(codes::CANNOT_INFER,
-                                "cannot infer the element type of an empty array literal (add a type annotation)",
-                                *span,
-                            ));
+                            "cannot infer the element type of an empty array literal (add a type annotation)",
+                            *span,
+                        ));
                         return None;
                     }
                     let first = self.check_expr(&elements[0], None, scope, edges)?;
@@ -2315,27 +2234,24 @@ impl<'a> Checker<'a> {
                         span: *span,
                     }
                 }
-            },
+            }
             ast::Expr::ArrayRepeat {
                 element,
                 count,
                 span,
             } => {
-                let elem_ty = match &expected {
-                    Some(Type::Array(elem, n)) => {
-                        if *n != *count {
-                            self.errors.push(Diagnostic::error(
-                                codes::TYPE_MISMATCH,
-                                format!("array repeat has count {count}, expected {n}"),
-                                *span,
-                            ));
-                        }
-                        (**elem).clone()
+                let elem_ty = if let Some(Type::Array(elem, n)) = &expected {
+                    if *n != *count {
+                        self.errors.push(Diagnostic::error(
+                            codes::TYPE_MISMATCH,
+                            format!("array repeat has count {count}, expected {n}"),
+                            *span,
+                        ));
                     }
-                    _ => {
-                        let e = self.check_expr(element, None, scope, edges)?;
-                        ir::expr_type(&e)
-                    }
+                    (**elem).clone()
+                } else {
+                    let e = self.check_expr(element, None, scope, edges)?;
+                    ir::expr_type(&e)
                 };
                 let element = self.check_expr(element, Some(elem_ty.clone()), scope, edges)?;
                 ir::Expr::ArrayRepeat {
@@ -2439,7 +2355,6 @@ impl<'a> Checker<'a> {
         Some(ir::Expr::Int { value, ty, span })
     }
 
-    /// A constant index must lie inside a fixed-size array.
     fn check_const_index(&mut self, index: &ir::Expr, base: &Type) {
         if let Type::Array(_, n) = base
             && let Some(i) = ir::const_int(&self.consts, index)
@@ -2453,7 +2368,6 @@ impl<'a> Checker<'a> {
         }
     }
 
-    /// A constant shift amount must be below the shifted operand's width.
     fn check_const_shift(&mut self, amount: &ir::Expr, ty: &Type) {
         if let Some(width) = ty.int_bits()
             && let Some(k) = ir::const_int(&self.consts, amount)
@@ -2493,10 +2407,7 @@ impl<'a> Checker<'a> {
             | BinOp::BitAnd
             | BinOp::BitOr
             | BinOp::BitXor => {
-                // `+` doubles as bytes concatenation.
-                if op == BinOp::Add
-                    && let Some(Type::Bytes) = &expected
-                {
+                if op == BinOp::Add && matches!(&expected, Some(Type::Bytes)) {
                     let l = self.check_expr(lhs, Some(Type::Bytes), scope, edges)?;
                     let r = self.check_expr(rhs, Some(Type::Bytes), scope, edges)?;
                     return Some(ir::Expr::Binary {
@@ -2508,7 +2419,6 @@ impl<'a> Checker<'a> {
                         span,
                     });
                 }
-                // An untyped left literal takes the width of the right operand.
                 if is_untyped_int_literal(lhs) && !is_untyped_int_literal(rhs) {
                     let r = self.check_expr(rhs, None, scope, edges)?;
                     let rt = ir::expr_type(&r);
@@ -2750,7 +2660,6 @@ impl<'a> Checker<'a> {
     }
 
     fn check_recursion(&mut self) {
-        // Recursion is not in the subset: reject call-graph cycles.
         let names: Vec<String> = self.call_edges.keys().cloned().collect();
         let mut visiting = HashSet::new();
         let mut done = HashSet::new();
@@ -2793,9 +2702,6 @@ fn is_untyped_int_literal(e: &ast::Expr) -> bool {
     matches!(e, ast::Expr::Int { ty: None, .. })
 }
 
-/// The width an operand of unsuffixed literals takes from the context. Any other operand keeps its
-/// own type, so a width mismatch is reported once, where the operands meet, and not again at
-/// each leaf.
 fn literal_width(e: &ast::Expr, expected: &Option<Type>) -> Option<Type> {
     fn literals_only(e: &ast::Expr) -> bool {
         match e {
@@ -2810,12 +2716,10 @@ fn literal_width(e: &ast::Expr, expected: &Option<Type>) -> Option<Type> {
         .filter(|t| is_numeric(t) && literals_only(e))
 }
 
-/// Integers and fields: the types an unsuffixed literal can take.
 fn is_numeric(t: &Type) -> bool {
     t.is_int() || t.is_field()
 }
 
-/// The binary operators defined on fields.
 fn is_field_op(op: BinOp) -> bool {
     matches!(op, BinOp::Add | BinOp::Sub | BinOp::Mul | BinOp::Div)
 }
@@ -2828,15 +2732,13 @@ fn stmt_returns(s: &ir::Stmt) -> bool {
     match s {
         ir::Stmt::Return { .. } => true,
         ir::Stmt::If { then, els, .. } => {
-            block_returns(then) && els.as_deref().map(stmt_returns).unwrap_or(false)
+            block_returns(then) && els.as_deref().is_some_and(stmt_returns)
         }
         ir::Stmt::Block(b) => block_returns(b),
         _ => false,
     }
 }
 
-/// A call to a built-in: `select`, a free field built-in, or `F::name` (with the name when `F`
-/// has no such built-in).
 enum Resolved {
     Select,
     Int(IntFn),

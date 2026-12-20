@@ -1,12 +1,8 @@
-//! CLI checks for `milkybar lower ct`: secret-dependent branches and memory addresses are
-//! reported at their source line, constant-time code is not, and failed runs are UNKNOWN.
-
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
 const P256: &str = "0xFFFFFFFF00000001000000000000000000000000FFFFFFFFFFFFFFFFFFFFFFFF";
 
-/// Runs `milkybar lower ct` from the repository root; returns (exit code, stdout + stderr).
 fn ct(args: &[&str]) -> (i32, String) {
     let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
     let out = Command::new(env!("CARGO_BIN_EXE_milkybar"))
@@ -19,7 +15,6 @@ fn ct(args: &[&str]) -> (i32, String) {
     (out.status.code().expect("exit code"), text.into_owned())
 }
 
-/// Writes `source` to a fresh temporary `.mb` file.
 fn source(name: &str, source: &str) -> PathBuf {
     let path = std::env::temp_dir().join(format!("milkybar-ct-{}-{name}.mb", std::process::id()));
     std::fs::write(&path, source).expect("write source");
@@ -117,7 +112,6 @@ fn a_trapping_sample_is_unknown_not_clean() {
     assert!(out.contains("UNKNOWN: sample 0 did not complete"), "{out}");
 }
 
-/// Runs `lower ct` on `f` in `text` with the given flags, removing the source afterwards.
 fn ct_text(name: &str, text: &str, extra: &[&str]) -> (i32, String) {
     let path = source(name, text);
     let mut args = vec![
@@ -142,7 +136,6 @@ fn secret_arguments_come_from_the_qualifiers() {
     assert!(out.contains("public p = 0x7"), "{out}");
     assert!(out.contains("NO LEAK OBSERVED"), "{out}");
 
-    // An explicit `--secret-arg` replaces the qualifiers.
     let (code, out) = ct_text("qualified-override", text, &["--secret-arg", "p"]);
     assert_eq!(code, 0, "{out}");
     assert!(out.contains("secret: p;"), "{out}");
@@ -156,7 +149,6 @@ fn secret_arguments_come_from_the_qualifiers() {
     assert!(out.contains("`f` has no `secret` parameter"), "{out}");
 }
 
-/// Samples that differ in a `declassify`d branch condition are compared within their class.
 #[test]
 fn a_declassified_branch_splits_the_samples_into_classes() {
     let text = "fn f(s: secret u64) -> u64 {\n    if declassify(s == 0u64, \"zero is rejected\") {\n        return 0u64;\n    }\n    return s ^ 1u64;\n}\n";
@@ -166,7 +158,6 @@ fn a_declassified_branch_splits_the_samples_into_classes() {
     assert!(out.contains("NO LEAK OBSERVED over 8 samples"), "{out}");
 }
 
-/// A leak inside a class is still found, and so is one before the declassified branch.
 #[test]
 fn leaks_within_a_declassification_class_are_reported() {
     let after = "fn f(s: u64) -> u64 {\n    if declassify(s == 0u64, \"zero is rejected\") {\n        return 0u64;\n    }\n    if s == 2u64 {\n        return 1u64;\n    }\n    return 2u64;\n}\n";
@@ -239,7 +230,6 @@ fn usage_errors_exit_1() {
     ];
     for args in cases {
         let (code, out) = ct(args);
-        // A usage error says `error:` and prints no verdict; a leak exits 2.
         assert_eq!(code, 1, "{args:?}: {out}");
         assert!(
             out.contains("error: ") && !out.contains("LEAK"),

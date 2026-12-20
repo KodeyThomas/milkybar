@@ -1,22 +1,3 @@
-//! Secrecy over every delivery the attacker can choose.
-//!
-//! The per-slot menu tries each wire honest, replayed, chosen, offset or as a
-//! constant, one slot at a time, so a delivery chosen in relation to another
-//! (`u = 2*v + 3` cancelling `k * (u - 2*v - 3)`) is never tried. Here every
-//! delivered value is an unknown instead: a generic run (`MarkerPlan::generic`)
-//! evaluates every session with each delivery a marker that stands concretely
-//! for the honest value, so no role aborts, and symbolically for any value at
-//! all. Everything a role sends is then a polynomial in the honest draws, the
-//! hash and `inv` atoms and the markers.
-//!
-//! * [`DeliveryFacts::candidates`] are constant deliveries that zero, in one
-//!   observed value, the coefficient of every term hiding the target, found by
-//!   solving the linear system those coefficients form. The driver reports one
-//!   only once a concrete run with it derives the target.
-//! * [`DeliveryFacts::masked`] proves that no choice of deliveries reveals a
-//!   scalar target, for the shape where every scalar the attacker observes
-//!   carries a fresh draw of its own. The argument is at [`masked`].
-
 use std::collections::{BTreeMap, BTreeSet};
 
 use rand_core::{CryptoRng, RngCore};
@@ -33,29 +14,22 @@ use crate::ast::Protocol;
 use crate::group::Field;
 use crate::term::Value;
 
-/// Deliveries to try for one goal, as `(global slot, delivery)` lists.
 pub(super) type Candidate<F> = Vec<(usize, Deriv<F>)>;
 
-/// What the generic run says about one secrecy goal.
 pub(super) struct DeliveryFacts<F: Field> {
-    /// No choice of deliveries reveals the target (see [`masked`]).
     pub(super) masked: bool,
     pub(super) candidates: Vec<Candidate<F>>,
 }
 
 impl<F: Field> Default for DeliveryFacts<F> {
     fn default() -> Self {
-        DeliveryFacts {
+        Self {
             masked: false,
             candidates: Vec::new(),
         }
     }
 }
 
-/// Analyse `goals` (owner, variable) over the generic run. `prove` asks for the
-/// masking certificate, which the caller only requests when the attacker
-/// learns nothing beyond the wire and public values (no corrupt role, leak or
-/// forward compromise).
 pub(super) fn delivery_facts<R: RngCore + CryptoRng, F: Field, S: RunSource<F>>(
     proto: &Protocol,
     src: &S,
@@ -93,9 +67,6 @@ pub(super) fn delivery_facts<R: RngCore + CryptoRng, F: Field, S: RunSource<F>>(
         .collect()
 }
 
-/// The generic run is every run's superset of observations only when no role
-/// aborted in it and every wire carried a scalar, point or bytes value, each
-/// delivered as a marker.
 pub(super) fn completed<R: RngCore + CryptoRng, F: Field>(
     proto: &Protocol,
     run: &RunData<'_, R, F>,
@@ -118,9 +89,6 @@ fn atoms_of<F: Field>(p: &Poly<F>) -> BTreeSet<usize> {
         .collect()
 }
 
-/// Every distinct scalar the attacker observes in the generic run: the values
-/// sent on wires and the public bindings. Delivered values are markers, which
-/// the attacker chose.
 fn scalar_observations<R: RngCore + CryptoRng, F: Field>(run: &RunData<'_, R, F>) -> Vec<Poly<F>> {
     let longterm = run.longterm.iter().flat_map(|(role, env)| {
         env.iter()
@@ -152,30 +120,6 @@ fn scalar_observations<R: RngCore + CryptoRng, F: Field>(run: &RunData<'_, R, F>
     out
 }
 
-/// No choice of deliveries reveals a target whose every value is a
-/// non-constant polynomial over honest draws alone, when every scalar the
-/// attacker observes either holds no honest draw (outside hash arguments) or
-/// is `a*m + r` for a draw `m` of its own: `a` a nonzero constant, `m` absent
-/// from `r`, from every other observed scalar and from the target.
-///
-/// Why. Scalars are only learned from scalars: a point yields one only through
-/// a hash, which is an independent value in the random-oracle model, and never
-/// by a discrete logarithm. Let `L` be the field of every value except the
-/// masks, with hash atoms as independent indeterminates. A delivery is the
-/// attacker's function of what it saw before its slot, and an observed value
-/// only depends on deliveries made before it is sent, so substituting the
-/// deliveries leaves each masked observation `y_i = a_i*m_i + r_i` with `r_i`
-/// in `L(y_1, .., y_{i-1})`. That substitution is triangular and invertible:
-/// `m_i = (y_i - r_i) / a_i`, so `L(m) = L(y)` and the `y` are algebraically
-/// independent over `L`. Every other observation lies in the field `F` of
-/// constants, attacker and hash atoms and `inv` of such values, so all the
-/// attacker's scalar knowledge lies in `F(y)`, whose intersection with `L` is
-/// `F`. A target over honest draws without masks lies in `L` and not in `F`,
-/// so it is never derivable, whatever the attacker delivers and in whatever
-/// order. Aborts only remove observations, which keeps the shape, so the
-/// generic run, where no role aborts, covers every run. Two sessions draw
-/// distinct nonces; a nonce reused across them is one atom in two
-/// observations and fails the shape.
 fn masked<R: RngCore + CryptoRng, F: Field>(run: &RunData<'_, R, F>, values: &[Sym<F>]) -> bool {
     let atoms = &run.ctx.atoms;
     let honest = |a: usize| {
@@ -185,8 +129,6 @@ fn masked<R: RngCore + CryptoRng, F: Field>(run: &RunData<'_, R, F>, values: &[S
             && !run.ctx.markers.contains(&a)
             && matches!(at.val, Value::Scalar(_))
     };
-    // An `inv` is a field function of its argument, not an independent atom,
-    // so it may only stand over values free of honest draws.
     let allowed = |a: usize| {
         honest(a)
             || !is_inv_atom(&atoms[a])
@@ -224,12 +166,6 @@ fn masked<R: RngCore + CryptoRng, F: Field>(run: &RunData<'_, R, F>, values: &[S
     })
 }
 
-/// Constant deliveries that leave one observed value a function of the target
-/// and public values alone. For each value the attacker sees, collect the
-/// coefficient (a polynomial in the markers) of every term holding an atom
-/// that is neither in the target nor public; when each is affine in the
-/// markers, the deliveries zeroing them all solve a linear system. Free
-/// markers are tried at 0 and then at 1.
 fn candidates<R: RngCore + CryptoRng, F: Field>(
     run: &RunData<'_, R, F>,
     values: &[Sym<F>],
@@ -238,7 +174,6 @@ fn candidates<R: RngCore + CryptoRng, F: Field>(
     let ctx = &run.ctx;
     let generators: BTreeMap<usize, &String> =
         ctx.generators.iter().map(|(n, id)| (*id, n)).collect();
-    // Each marker's slot, wire variable and, for a point, generator.
     let mut parts: BTreeMap<usize, (usize, &str, Option<&String>)> = BTreeMap::new();
     for w in &run.wires {
         if let Sym::Scalar(p) | Sym::Point(p) = &w.delivered.sym {
@@ -270,7 +205,6 @@ fn candidates<R: RngCore + CryptoRng, F: Field>(
             let (Sym::Scalar(o) | Sym::Point(o)) = &w.sent.sym else {
                 continue;
             };
-            // `o = sum over non-marker monomials nu of coef_nu(markers) * nu`.
             let mut coefs: BTreeMap<Mono, Poly<F>> = BTreeMap::new();
             for (m, c) in &o.0 {
                 let (mk, rest): (Vec<_>, Vec<_>) =
@@ -316,15 +250,12 @@ fn candidates<R: RngCore + CryptoRng, F: Field>(
     out
 }
 
-/// Solve `eqs = 0` for `unknowns = shift + v`, taking every free `v` as 0.
 fn solve<F: Field>(
     eqs: &[Poly<F>],
     unknowns: &[usize],
     shift: F,
     budget: &WorkBudget,
 ) -> Option<Vec<(usize, F)>> {
-    // One column per equation: unknown `j` is the row `sum_i a_ij * e_i`, and
-    // the right-hand side is `-(b_i + shift * sum_j a_ij)`.
     let coef = |e: &Poly<F>, m: Mono| e.0.get(&m).copied().unwrap_or(F::ZERO);
     let rows: Vec<Poly<F>> = unknowns
         .iter()
@@ -358,7 +289,6 @@ fn solve<F: Field>(
     )
 }
 
-/// One delivery per slot: a scalar constant, or `c1*G1 + .. + cn*Gn`.
 fn deliveries<F: Field>(
     parts: &BTreeMap<usize, (usize, &str, Option<&String>)>,
     sol: &[(usize, F)],

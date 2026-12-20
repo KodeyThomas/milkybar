@@ -1,6 +1,3 @@
-//! The attack engine's replay of an attack trace on the compiled protocol (WS18 M10,
-//! `declared`): the VM source's re-check of an agreement attack under declared session counts.
-
 use std::collections::BTreeMap;
 
 use milkybar_core::attack::{AttackTrace, TraceReplay, VmReplay};
@@ -10,8 +7,6 @@ use milkybar_vm::Profile;
 
 use crate::{Host, ScriptedNetwork, TraceDraws};
 
-/// Replays a trace's draws and deliveries on the role artifacts, and reads each role's state
-/// at its manifest offsets, points in their wire encoding.
 pub struct StateReplay<'a> {
     g: &'a Generated,
     artifacts: &'a Artifacts,
@@ -23,7 +18,7 @@ impl<'a> StateReplay<'a> {
         g: &'a Generated,
         artifacts: &'a Artifacts,
         profile: Profile,
-    ) -> Result<StateReplay<'a>, String> {
+    ) -> Result<Self, String> {
         Ok(StateReplay {
             g,
             artifacts,
@@ -33,7 +28,6 @@ impl<'a> StateReplay<'a> {
 }
 
 impl TraceReplay for StateReplay<'_> {
-    /// A run that diverges from the trace's wires, or stops at a trap, replays nothing.
     fn replay(&self, trace: &AttackTrace) -> Result<VmReplay, String> {
         let mut host = Host::new(self.g, self.artifacts, self.profile.clone());
         host.sessions = trace.sessions;

@@ -1,5 +1,3 @@
-//! Gas exactness. Expected gas is computed by hand from the schedule.
-
 mod support;
 
 use milkybar_vm::asm::FuncAsm;
@@ -31,8 +29,6 @@ fn success_gas(body: impl FnOnce(&mut FuncAsm)) -> u64 {
     }
 }
 
-/// `return 1 + 2`: 3+3+3 (push, push, add) + 2+6 (push0, mstore) + 3+2
-/// (push 32, push 0) + 8 (return 32 bytes) = 30.
 fn add(f: &mut FuncAsm) {
     f.push_u64(1).push_u64(2).op(ADD);
     return_top(f);
@@ -56,7 +52,6 @@ fn per_instruction_gas_and_the_exact_boundary() {
 
 #[test]
 fn base_gas_is_charged_before_a_limit_trap() {
-    // PUSH2 (3) and MEXPAND's base (3); the expansion is refused.
     let trap = Outcome::Trap {
         kind: TrapKind::MemoryLimit,
         pc: 3,
@@ -65,7 +60,6 @@ fn base_gas_is_charged_before_a_limit_trap() {
     assert_eq!(exec(GAS, 128, mexpand(1024)), trap);
     assert_eq!(trap.class(), OutcomeClass::Unknown);
     assert!(trap.is_exhaustion());
-    // With only the push affordable, the outcome is OutOfGas, not a trap.
     let oog = exec(5, 128, mexpand(1024));
     assert_eq!(oog, Outcome::OutOfGas { gas_used: 5 });
     assert!(oog.is_exhaustion());
@@ -77,7 +71,6 @@ fn base_gas_is_charged_before_a_limit_trap() {
 
 #[test]
 fn out_of_gas_at_the_dynamic_gas_boundary() {
-    // PUSH1 3 + MEXPAND base 3 + C_mem(2) = 6.
     let exact = 12;
     assert!(matches!(
         exec(exact, MEM, mexpand(64)),
@@ -116,13 +109,9 @@ fn memory_expansion_is_incremental_and_quadratic() {
             f.op(STOP);
         }
     };
-    // PUSH0 2 + MLOAD (3 + C_mem(1) 3) + POP 2.
     assert_eq!(success_gas(mload_at(&[0])), 2 + 6 + 2);
-    // Unaligned: PUSH1 3 + MLOAD (3 + C_mem(2) 6) + POP 2.
     assert_eq!(success_gas(mload_at(&[1])), 3 + 9 + 2);
-    // A second access inside the expanded size charges no expansion.
     assert_eq!(success_gas(mload_at(&[0, 0])), (2 + 6 + 2) + (2 + 3 + 2));
-    // C_mem(512) = 3*512 + 512*512/512 = 2048.
     assert_eq!(success_gas(mexpand(32 * 512)), 3 + 3 + 2048);
 }
 
@@ -145,7 +134,6 @@ fn exp_gas_scales_with_exponent_bytes() {
 
 #[test]
 fn copy_gas_rounds_up_by_word() {
-    // (size, push cost, memexp, copy gas)
     for (size, push, memexp, copy) in [(0u64, 2, 0, 0), (1, 3, 3, 3), (32, 3, 3, 3), (33, 3, 6, 6)]
     {
         let got = success_gas(|f| {

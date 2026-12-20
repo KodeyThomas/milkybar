@@ -1,7 +1,3 @@
-//! `milkybar lower <compile|run|run-tests|exec|ct>`: lower to `vm-isa-2` and run on the
-//! reference VM.
-//! Requires an explicit `--profile`; reports execution outcomes only, never a protocol verdict.
-
 use std::fs;
 use std::process;
 
@@ -135,7 +131,6 @@ fn parse_args(args: &crate::flags::Args) -> Parsed {
 
 fn validate_action(parsed: &Parsed) {
     let action = parsed.action.as_str();
-    // Per-action flag exclusions are enforced by `flags` before any file is read.
     if matches!(action, "compile" | "run" | "ct") && parsed.entry.is_none() {
         fail_usage(action, &format!("`lower {action}` needs --entry NAME"));
     }
@@ -291,8 +286,6 @@ pub(crate) fn parse_arg(spec: &ArgSpec, raw: &str) -> Result<Value, String> {
     }
 }
 
-/// `line L, column C: <error>` (`in PATH` after the column outside the root), or just the error
-/// when it has no source span.
 fn located(error: &LowerError, sources: &SourceMap) -> String {
     match error.source_span() {
         Some(span) => {
@@ -361,8 +354,6 @@ pub(crate) fn function_at(lowered: &Lowered, pc: u32) -> Option<&str> {
     })
 }
 
-/// Print the secrecy diagnostics of `program` (WS14 M5) and return `Err(errors)` on an error,
-/// or on any diagnostic when `deny_warnings`.
 pub(crate) fn check_secrecy(
     sources: &milkybar_lang::SourceMap,
     program: &milkybar_lang::ir::Program,
@@ -386,8 +377,6 @@ pub(crate) fn check_secrecy(
     Ok(())
 }
 
-/// Print the secrecy diagnostics of `program` (WS14 M5) and exit 1 on an error, or on any
-/// diagnostic when `deny_warnings`.
 pub(crate) fn enforce_secrecy(
     sources: &milkybar_lang::SourceMap,
     program: &milkybar_lang::ir::Program,
@@ -524,7 +513,6 @@ fn lower_run(
     }
 }
 
-/// Parse and encode `--arg` values against an entry manifest; exits 1 on a mismatch.
 pub(crate) fn encode_cli_args(
     manifest: &Manifest,
     entry: &str,
@@ -563,12 +551,8 @@ pub(crate) fn encode_cli_args(
     }
 }
 
-/// Source-site lookups for outcome reports: from a fresh lowering (`run`) or from a
-/// sidecar manifest (`exec`).
 pub(crate) trait ReportSites {
-    /// Source line of an `assert` rejection tag.
     fn reject_line(&self, tag: &RejectTag) -> String;
-    /// Function name and source line of a trap pc.
     fn trap_site(&self, pc: u32) -> Option<(String, String)>;
 }
 
@@ -589,7 +573,6 @@ impl ReportSites for LoweredSites<'_> {
     }
 }
 
-/// Print an execution outcome in the `lower run` format; returns the process exit code.
 pub(crate) fn report_outcome(
     outcome: VmOutcome,
     manifest: &Manifest,
@@ -722,11 +705,16 @@ fn lower_run_tests(
         let interp_desc = run
             .interpreter
             .as_ref()
-            .map(|o| describe_interp(o, sources))
-            .unwrap_or_else(|| "no outcome".to_string());
+            .map_or_else(|| "no outcome".to_string(), |o| describe_interp(o, sources));
         let compiled_desc = describe_compiled(&run.compiled, sources);
-        let fuel = run.interpreter.as_ref().map(|o| o.fuel_used()).unwrap_or(0);
-        let mem = run.interpreter.as_ref().map(|o| o.mem_used()).unwrap_or(0);
+        let fuel = run
+            .interpreter
+            .as_ref()
+            .map_or(0, milkybar_lower::InterpTestOutcome::fuel_used);
+        let mem = run
+            .interpreter
+            .as_ref()
+            .map_or(0, milkybar_lower::InterpTestOutcome::mem_used);
         match &run.verdict {
             DifferentialVerdict::Agree if run.compiled.is_return() => {
                 println!(

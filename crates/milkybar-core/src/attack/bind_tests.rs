@@ -2,8 +2,6 @@ use super::bind::tag_binding;
 use super::goals::Agreement;
 use super::tests::{is_holds, run_file, run_src, verdict};
 
-/// MAC and commitment tags that bind the agreed values hold: a static DH key
-/// the attacker never derives, or a commitment pinned with `knows`.
 #[test]
 fn binding_tags_settle_agreement() {
     for path in [
@@ -31,9 +29,6 @@ const MAC: &str = r#"protocol T { group G = Ristretto255;
   threat { sessions A = 1, B = 1; network active; }
   goal agreement B accepts with A on { m, t }; }"#;
 
-/// Each guard of the rule: an agreed value the tag does not bind, several
-/// sessions (replay), a key the attacker derives, and a key computed from a
-/// delivered value. None of them may be HOLDS.
 #[test]
 fn tags_that_do_not_bind_are_not_holds() {
     assert!(is_holds(verdict(&run_src(MAC), "agreement")));
@@ -50,8 +45,6 @@ fn tags_that_do_not_bind_are_not_holds() {
     }
 }
 
-/// A `knows` import that a wire to the verifier can overwrite is not pinned,
-/// even when the oracle search is capped before it finds the forgery.
 #[test]
 fn overwritable_imports_are_not_pinned() {
     let path = format!(

@@ -1,17 +1,3 @@
-//! Which `prim_*` calls lower to a precompile (milkybar-lang README, WS17
-//! decision 14). Only the `lib/lang` contract definitions may: a call lowers
-//! to `XOP` on `vm-isa-2` only when the program's `prim_*`, with every
-//! function, struct and constant it reaches, is the one in the contract file,
-//! up to spans, struct numbering and secrecy qualifiers. Anything else, such as a user's own
-//! `prim_fadd`, is an ordinary function whose body runs.
-//!
-//! Where an item came from is not checked: a `prim_*` is matched by its item
-//! name, the last segment of its IR name, so an imported `std/prims.mb::prim_fadd`
-//! is `prim_fadd`, and module prefixes are dropped from the renderings. Matching
-//! what an item is is sound: the precompile replaces exactly the body it was
-//! checked against (`tests/prims.rs`). If several modules define a
-//! prim, every one must match.
-
 use std::collections::{HashMap, HashSet};
 use std::sync::OnceLock;
 
@@ -20,7 +6,6 @@ use milkybar_vm::Isa;
 
 use crate::PRIMS;
 
-/// The `lib/lang` files that define the `prim_*` contracts.
 const SOURCES: [&str; 4] = [
     include_str!("../../../lib/lang/prims.mb"),
     include_str!("../../../lib/lang/sha256.mb"),
@@ -30,13 +15,10 @@ const SOURCES: [&str; 4] = [
 
 const _: () = assert!(PRIMS.len() <= 32);
 
-/// The entries of [`PRIMS`] a program's calls lower to, one bit each.
 #[derive(Clone, Copy, Debug, Default)]
 pub(crate) struct Precompiles(u32);
 
 impl Precompiles {
-    /// The prims of `program` (already resolved for the ISA) that are the
-    /// contract definitions.
     pub(crate) fn of(program: &ir::Program) -> Self {
         let mut items = Items::new(program);
         let bits = PRIMS
@@ -57,7 +39,6 @@ impl Precompiles {
         Self(bits)
     }
 
-    /// The precompile `(op, mode)` a call to `name` lowers to, if any.
     pub(crate) fn op(self, name: &str) -> Option<(u8, u8)> {
         PRIMS
             .iter()
@@ -67,12 +48,10 @@ impl Precompiles {
     }
 }
 
-/// The item name of an IR name: its last `::` segment.
 fn item_name(name: &str) -> &str {
     name.rsplit("::").next().unwrap_or(name)
 }
 
-/// Per entry of [`PRIMS`], the closure of its contract definition.
 fn canonical() -> &'static [Option<String>] {
     static CANONICAL: OnceLock<Vec<Option<String>>> = OnceLock::new();
     CANONICAL.get_or_init(|| {
@@ -96,7 +75,6 @@ enum Item {
     Struct(String),
 }
 
-/// A program's items, each rendered once with the items it names.
 struct Items<'a> {
     program: &'a ir::Program,
     rendered: HashMap<Item, (String, Vec<Item>)>,
@@ -110,9 +88,6 @@ impl<'a> Items<'a> {
         }
     }
 
-    /// Function `root` and everything it reaches, rendered in a traversal
-    /// order fixed by the renderings themselves; `None` if `root` is not
-    /// defined.
     fn closure(&mut self, root: &str) -> Option<String> {
         self.program.function(root)?;
         let mut seen = HashSet::new();
@@ -130,10 +105,6 @@ impl<'a> Items<'a> {
         Some(out)
     }
 
-    /// `item`'s derived `Debug`, the IR's complete structure, with its secrecy
-    /// qualifiers erased, spans dropped and struct ids replaced by names. A
-    /// name the program does not define (a builtin such as `target_isa`)
-    /// renders as itself.
     fn render(&mut self, item: Item) -> &(String, Vec<Item>) {
         let program = self.program;
         self.rendered.entry(item).or_insert_with_key(|item| {
@@ -158,8 +129,6 @@ impl<'a> Items<'a> {
     }
 }
 
-/// `f` without its secrecy qualifiers, `declassify` wrappers and bit-length
-/// bounds: lowering ignores the first two, and the bounds derive from the rest.
 fn erase(f: &ir::FuncDef) -> ir::FuncDef {
     let mut f = f.clone();
     f.labels = ir::Labels::default();
@@ -267,8 +236,6 @@ fn erase_expr(e: &mut ir::Expr) {
     }
 }
 
-/// `text` with every `Span { .. }` replaced by `_` and every struct id by
-/// the struct's name, and the items it names in order of appearance.
 fn normalise(program: &ir::Program, text: &str) -> (String, Vec<Item>) {
     let mut out = String::with_capacity(text.len());
     let mut refs = Vec::new();

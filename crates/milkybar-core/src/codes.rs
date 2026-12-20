@@ -1,30 +1,16 @@
-//! The diagnostic code registry: one entry per code, read by `milkybar explain`.
-//!
-//! A code is a prefix letter and four digits. The prefix names the layer:
-//! `M` the protocol language (lexer, parser, analyzer, runtime), `L` the
-//! implementation language (`milkybar-lang`), `V` the VM. A code, once given
-//! out, keeps its meaning; retire it rather than reuse it.
-
-/// One registered code.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Code {
-    /// The code itself, such as `M0001`.
     pub code: &'static str,
-    /// A one-line summary.
     pub title: &'static str,
-    /// What triggers the diagnostic and how to fix it.
     pub explanation: &'static str,
 }
 
-/// The prefixes and the layer each one names.
 pub const PREFIXES: &[(char, &str)] = &[
     ('M', "protocol language"),
     ('L', "implementation language"),
     ('V', "VM"),
 ];
 
-/// Ranges set aside for a workstream, inclusive, with their owner. A code in
-/// a range may already be registered; `milkybar explain` looks it up first.
 pub const RESERVED: &[(&str, &str, &str)] = &[
     ("M0200", "M0299", "WS20"),
     ("L0400", "L0459", "WS14, WS16 and WS17"),
@@ -131,7 +117,6 @@ pub const UNENCODABLE: &str = "M0903";
 pub const NOT_COMPILABLE: &str = "M1001";
 pub const GENERATED_NAME_CLASH: &str = "M1002";
 pub const VM_STOPPED: &str = "V0001";
-// WS20 part a (`crates/milkybar-core/README.md`, "Primitives"), `M0200`-`M0219`.
 pub const DEFAULT_GROUP: &str = "M0200";
 pub const NO_GROUP_VALUE: &str = "M0201";
 pub const UNKNOWN_SCHEME: &str = "M0202";
@@ -151,7 +136,6 @@ pub const BAD_STATE: &str = "M0225";
 pub const BAD_SET: &str = "M0226";
 pub const COUNTER_OP: &str = "M0227";
 
-/// Every registered code, sorted.
 pub const REGISTRY: &[Code] = &[
     Code {
         code: LANG_UNTERMINATED,
@@ -797,12 +781,10 @@ orderings take only `Counter`s. An integer literal is a `Counter` where one is e
     },
 ];
 
-/// The entry for `code`, matched without regard to case.
 pub fn lookup(code: &str) -> Option<&'static Code> {
     REGISTRY.iter().find(|c| c.code.eq_ignore_ascii_case(code))
 }
 
-/// The reservation covering `code`, as `(first, last, owner)`.
 pub fn reservation(code: &str) -> Option<&'static (&'static str, &'static str, &'static str)> {
     let code = code.to_ascii_uppercase();
     RESERVED.iter().find(|(first, last, _)| {
@@ -810,7 +792,6 @@ pub fn reservation(code: &str) -> Option<&'static (&'static str, &'static str, &
     })
 }
 
-/// Whether `code` is a prefix letter from [`PREFIXES`] and four digits.
 pub fn is_well_formed(code: &str) -> bool {
     let mut chars = code.chars();
     chars

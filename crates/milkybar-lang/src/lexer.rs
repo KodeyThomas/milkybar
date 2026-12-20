@@ -1,5 +1,3 @@
-//! Tokenizer for the implementation-tier language.
-
 use crate::codes;
 use crate::span::{Diagnostic, Span};
 use crate::token::{Token, TokenKind};
@@ -146,8 +144,7 @@ impl<'src> Lexer<'src> {
                 let len = self.source[start..]
                     .chars()
                     .next()
-                    .map(|c| c.len_utf8())
-                    .unwrap_or(1);
+                    .map_or(1, char::len_utf8);
                 self.pos += len;
                 let ch = self.source[start..self.pos].chars().next().unwrap_or('?');
                 self.errors.push(Diagnostic::error(
@@ -209,11 +206,11 @@ impl<'src> Lexer<'src> {
         let mut radix = 10u32;
         if self.peek() == Some(b'0') {
             match self.peek_next() {
-                Some(b'x') | Some(b'X') => {
+                Some(b'x' | b'X') => {
                     radix = 16;
                     self.pos += 2;
                 }
-                Some(b'b') | Some(b'B') => {
+                Some(b'b' | b'B') => {
                     radix = 2;
                     self.pos += 2;
                 }
@@ -230,16 +227,15 @@ impl<'src> Lexer<'src> {
         }
         let raw = &self.source[digits_start..self.pos];
         let digits: String = raw.chars().filter(|&c| c != '_').collect();
-        let value = match U256::parse(&digits, radix) {
-            Some(v) => v,
-            None => {
-                self.errors.push(Diagnostic::error(
-                    codes::BAD_INT_LITERAL,
-                    "integer literal overflows u256",
-                    Span::new(start, self.pos),
-                ));
-                U256::ZERO
-            }
+        let value = if let Some(v) = U256::parse(&digits, radix) {
+            v
+        } else {
+            self.errors.push(Diagnostic::error(
+                codes::BAD_INT_LITERAL,
+                "integer literal overflows u256",
+                Span::new(start, self.pos),
+            ));
+            U256::ZERO
         };
 
         let mut suffix = None;
@@ -274,7 +270,6 @@ impl<'src> Lexer<'src> {
     }
 
     fn lex_bytes_literal(&mut self, start: usize) {
-        // consume the leading `b`.
         self.pos += 1;
         self.lex_quoted(start, true);
     }
@@ -284,7 +279,6 @@ impl<'src> Lexer<'src> {
     }
 
     fn lex_quoted(&mut self, start: usize, is_bytes: bool) {
-        // `self.pos` is at the opening `"`.
         let open = self.pos;
         self.pos += 1;
         let mut content: Vec<u8> = Vec::new();
@@ -321,19 +315,16 @@ impl<'src> Lexer<'src> {
                         b'x' => {
                             let hi = self.peek().and_then(|c| (c as char).to_digit(16));
                             let lo = self.peek_next().and_then(|c| (c as char).to_digit(16));
-                            match (hi, lo) {
-                                (Some(h), Some(l)) => {
-                                    self.pos += 2;
-                                    Some(((h << 4) | l) as u8)
-                                }
-                                _ => {
-                                    self.errors.push(Diagnostic::error(
-                                        codes::BAD_ESCAPE,
-                                        "invalid \\x escape (expected two hex digits)",
-                                        Span::new(esc_start, self.pos),
-                                    ));
-                                    None
-                                }
+                            if let (Some(h), Some(l)) = (hi, lo) {
+                                self.pos += 2;
+                                Some(((h << 4) | l) as u8)
+                            } else {
+                                self.errors.push(Diagnostic::error(
+                                    codes::BAD_ESCAPE,
+                                    "invalid \\x escape (expected two hex digits)",
+                                    Span::new(esc_start, self.pos),
+                                ));
+                                None
                             }
                         }
                         other => {
@@ -354,12 +345,10 @@ impl<'src> Lexer<'src> {
                     self.pos += 1;
                 }
                 _ => {
-                    // Advance a whole UTF-8 character so slices stay on char boundaries.
                     let len = self.source[self.pos..]
                         .chars()
                         .next()
-                        .map(|c| c.len_utf8())
-                        .unwrap_or(1);
+                        .map_or(1, char::len_utf8);
                     self.errors.push(Diagnostic::error(
                         codes::BAD_ESCAPE,
                         "non-ASCII character in string literal (use \\xNN escapes)",

@@ -1,6 +1,3 @@
-//! Each role lowered to one verified artifact for the profile's ISA holding all its entries, and
-//! the VM as an [`Executor`].
-
 use std::collections::HashMap;
 
 use milkybar_lang::value::Value;
@@ -11,35 +8,24 @@ use milkybar_vm::{Outcome, Profile};
 use crate::drive::{Executor, Stop};
 use crate::{Generated, Ty};
 
-/// The lowered artifacts of a generated protocol, in [`Generated`] order.
 pub struct Artifacts {
-    /// The program the artifacts were lowered from ([`Generated::program`]).
     pub source: String,
-    /// The root and imported `lib/lang` modules behind [`Artifacts::source`].
     pub sources: SourceMap,
-    /// Per role, one artifact whose `entries` follow [`crate::Role::entries`]; `None` for a role
-    /// without entries.
     pub roles: Vec<Option<LoweredSet>>,
     pub global_verify: Option<LoweredSet>,
-    /// Helper artifact holding `mbp_point_wire` and the profile it was lowered under; kept out of
-    /// [`Artifacts::all`] so role artifacts, manifests, and sidecars stay unchanged.
     point_wire: Option<(LoweredSet, Profile)>,
 }
 
 impl Artifacts {
-    /// Every artifact: the roles' in order, then the global `verify`.
     pub fn all(&self) -> impl Iterator<Item = &LoweredSet> {
         self.roles.iter().flatten().chain(&self.global_verify)
     }
 
-    /// The artifact holding entry `symbol`, and that entry's manifest.
     pub fn get(&self, symbol: &str) -> Option<(&LoweredSet, &Manifest)> {
         self.all()
             .find_map(|set| Some((set, set.entries.iter().find(|m| m.symbol == symbol)?)))
     }
 
-    /// Convert a point stored in role state into its wire encoding by executing `mbp_point_wire`
-    /// on the VM.
     pub fn point_wire(&self, raw: &[u8]) -> Result<Vec<u8>, String> {
         let (set, profile) = self
             .point_wire
@@ -65,8 +51,6 @@ impl Artifacts {
     }
 }
 
-/// A generated protocol's source and type-checked program, ready to inspect and lower without
-/// recompiling.
 pub struct Prepared<'a> {
     generated: &'a Generated,
     source: String,
@@ -74,19 +58,15 @@ pub struct Prepared<'a> {
     program: milkybar_lang::ir::Program,
 }
 
-impl<'a> Prepared<'a> {
-    /// The complete program source ([`Generated::program`]).
+impl Prepared<'_> {
     pub fn source(&self) -> &str {
         &self.source
     }
 
-    /// The type-checked program compiled from [`Prepared::source`].
     pub fn program(&self) -> &milkybar_lang::ir::Program {
         &self.program
     }
 
-    /// Lower each role's entries into one artifact (and the global `verify` into its own) under
-    /// `profile`.
     pub fn lower(self, profile: &Profile) -> Result<Artifacts, String> {
         let shape = EntryShape::new();
         let lower = |symbols: Vec<&str>| {
@@ -140,8 +120,6 @@ impl<'a> Prepared<'a> {
     }
 }
 
-/// Assemble and type-check `g`'s implementation-language program once so callers can inspect it
-/// and lower it without recompiling.
 pub fn prepare(g: &Generated) -> Result<Prepared<'_>, String> {
     let source = g.program();
     let loaded = milkybar_lang::compile_root(module::SOURCE, |p| match p {
@@ -159,23 +137,19 @@ pub fn prepare(g: &Generated) -> Result<Prepared<'_>, String> {
     })
 }
 
-/// Lower each role's entries into one artifact (and the global `verify` into its own) under
-/// `profile`.
 pub fn lower(g: &Generated, profile: &Profile) -> Result<Artifacts, String> {
     prepare(g)?.lower(profile)
 }
 
-/// The reference VM as an [`Executor`]; records the gas of every call.
 pub struct Vm<'a> {
     entries: HashMap<&'a str, (&'a LoweredSet, &'a Manifest)>,
     source: &'a str,
     profile: Profile,
-    /// `(symbol, gas)` of every call, in order.
     pub gas: Vec<(String, u64)>,
 }
 
 impl<'a> Vm<'a> {
-    pub fn new(artifacts: &'a Artifacts, profile: Profile) -> Vm<'a> {
+    pub fn new(artifacts: &'a Artifacts, profile: Profile) -> Self {
         let entries = artifacts
             .all()
             .flat_map(|set| {

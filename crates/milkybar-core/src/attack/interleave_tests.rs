@@ -11,8 +11,6 @@ use super::tests::{is_holds, run_src, verdict};
 
 const DUAL: &str = include_str!("../../../../examples/corpus/interleaving_dual_confirmation.mb");
 
-/// Bob's challenge answered by a tag over a static-static DH key: one chain
-/// per session (Bob sends, Alice answers).
 const RELAY: &str = r#"protocol Relay {
     group G = Ristretto255;
     role Alice { secret a = random(Scalar); public A = a * G; knows Bob.B; }
@@ -24,7 +22,6 @@ const RELAY: &str = r#"protocol Relay {
     goal agreement Bob accepts with Alice on { c, t };
 }"#;
 
-/// Alice sends a fresh value and its tag: two sends with no reply between.
 const TAGGED: &str = r#"protocol Tagged {
     group G = Ristretto255;
     role Alice { secret a = random(Scalar); public A = a * G; knows Bob.B; }
@@ -42,9 +39,6 @@ fn interleave(src: &str) -> String {
     src.replacen("threat {", "threat { interleave;", 1)
 }
 
-/// The corpus's splice of two Alice sessions into Bob's session 0 copies a
-/// value Alice's session 1 sends after Bob's session 0 has started, which no
-/// sequential run can deliver.
 #[test]
 fn interleaving_finds_the_dual_confirmation_splice() {
     let r = run_src(&interleave(DUAL));
@@ -57,8 +51,6 @@ fn interleaving_finds_the_dual_confirmation_splice() {
     )));
 }
 
-/// No agreement HOLDS survives interleaving: the derivation search behind it
-/// runs on the sequential schedule only.
 #[test]
 fn interleaving_never_keeps_an_agreement_holds() {
     let src = include_str!("../../../../examples/corpus/replay_fs_verifier_nonce_ok.mb");
@@ -69,7 +61,6 @@ fn interleaving_never_keeps_an_agreement_holds() {
     }
 }
 
-/// One session, or a passive network, leaves nothing to interleave.
 #[test]
 fn interleave_is_inert_without_a_second_active_session() {
     for src in [
@@ -97,7 +88,6 @@ fn backward_copies_schedule_sequentially() {
         schedule::interleaved(&proto, 3, |_| None),
         Some(seq.clone())
     );
-    // Session 2 copies session 0 at each of its two slots.
     let back = |k: usize| (k >= 4).then_some(k - 4);
     assert_eq!(schedule::interleaved(&proto, 3, back), Some(seq));
 }
@@ -105,7 +95,6 @@ fn backward_copies_schedule_sequentially() {
 #[test]
 fn a_forward_copy_waits_for_its_send() {
     let proto = crate::parser::parse_str(RELAY).unwrap();
-    // Session 0's challenge copies session 1's.
     let order = schedule::interleaved(&proto, 2, |k| (k == 0).then_some(2)).unwrap();
     let at = |e: Event| order.iter().position(|x| *x == e).unwrap();
     let send1 = order
@@ -115,7 +104,6 @@ fn a_forward_copy_waits_for_its_send() {
     assert!(send1 < at(Event::Deliver { slot: 0 }));
 }
 
-/// A delivery with nothing in flight is an error, never a panic.
 #[test]
 fn a_delivery_without_its_send_is_an_error() {
     let proto = crate::parser::parse_str(RELAY).unwrap();
@@ -126,8 +114,6 @@ fn a_delivery_without_its_send_is_an_error() {
     assert!(err.to_string().contains("nothing in flight"), "{err}");
 }
 
-/// What a run decides: who accepted in each session, and whether agreement
-/// is violated.
 type Outcome = (Vec<BTreeSet<String>>, bool);
 
 fn outcome(proto: &crate::ast::Protocol, config: &[Opt<Scalar>], events: &[Event]) -> Outcome {
@@ -143,7 +129,6 @@ fn outcome(proto: &crate::ast::Protocol, config: &[Opt<Scalar>], events: &[Event
     (run.accepted, violated)
 }
 
-/// Every merge of two lists of event groups that keeps each list's order.
 fn shuffles(a: &[Vec<Event>], b: &[Vec<Event>], cur: &mut Vec<Event>, out: &mut Vec<Vec<Event>>) {
     if a.is_empty() && b.is_empty() {
         out.push(cur.clone());
@@ -161,10 +146,6 @@ fn shuffles(a: &[Vec<Event>], b: &[Vec<Event>], cur: &mut Vec<Event>, out: &mut 
     }
 }
 
-/// The reduced schedule space against the unreduced one (README §7.1 risk 4):
-/// on two sessions, every interleaving of the sessions' events that realises a
-/// relay configuration decides it as the one schedule the reduction keeps.
-/// A role block runs with the event after it, as the reduction's local steps do.
 fn differential(src: &str, every_config_shuffles: bool) -> usize {
     let proto = crate::parser::parse_str(src).unwrap();
     let mut units: Vec<Vec<Event>> = Vec::new();
@@ -226,13 +207,9 @@ fn reduction_matches_every_interleaving_of_a_challenge_response() {
 
 #[test]
 fn reduction_matches_every_interleaving_of_two_sends() {
-    // Both of Bob's sessions accepting session 1's pair breaks injectivity.
     assert!(differential(TAGGED, false) > 0);
 }
 
-/// With A declared once, the first interleaved attack on q11 copies the
-/// out-of-count A session and `Declared` rejects it; the walk keeps going to
-/// the replay of A's one session into B's second.
 #[test]
 fn a_declared_count_rejection_keeps_searching() {
     let src = include_str!("../../../../examples/heldout/q11_no_nonce_auth.mb");

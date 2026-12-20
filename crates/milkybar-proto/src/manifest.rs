@@ -1,5 +1,3 @@
-//! The protocol manifest: everything a host needs to run the lowered roles without the source.
-
 use std::fmt::{self, Write};
 
 use milkybar_core::span::Span;
@@ -13,8 +11,6 @@ use crate::{AssertKind, Channel, DRAW_LEN, Entry, EntryKind, Generated, Ty};
 
 pub const FORMAT: &str = "milkybar-proto-manifest-5";
 
-/// Where `milkybar compile` writes a role's artifact (`None`: the global `verify`), relative to
-/// the output directory. Role names hold no `.`, so the two never collide.
 pub fn artifact_path(g: &Generated, role: Option<&str>) -> String {
     match role {
         Some(role) => format!("{role}.mbvm"),
@@ -27,56 +23,57 @@ enum J {
     Str(String),
     Bool(bool),
     Null,
-    Arr(Vec<J>),
-    Obj(Vec<(&'static str, J)>),
+    Arr(Vec<Self>),
+    Obj(Vec<(&'static str, Self)>),
 }
 
 impl From<usize> for J {
-    fn from(n: usize) -> J {
-        J::Num(n as u64)
+    fn from(n: usize) -> Self {
+        Self::Num(n as u64)
     }
 }
 
 impl From<u64> for J {
-    fn from(n: u64) -> J {
-        J::Num(n)
+    fn from(n: u64) -> Self {
+        Self::Num(n)
     }
 }
 
 impl From<&str> for J {
-    fn from(s: &str) -> J {
-        J::Str(s.to_string())
+    fn from(s: &str) -> Self {
+        Self::Str(s.to_string())
     }
 }
 
-impl<T: Into<J>> From<Option<T>> for J {
-    fn from(v: Option<T>) -> J {
-        v.map_or(J::Null, Into::into)
+impl<T: Into<Self>> From<Option<T>> for J {
+    fn from(v: Option<T>) -> Self {
+        v.map_or(Self::Null, Into::into)
     }
 }
 
 impl J {
     fn leaf(&self) -> bool {
         match self {
-            J::Arr(items) => items.iter().all(|i| matches!(i, J::Num(_) | J::Str(_))),
-            J::Obj(fields) => fields
+            Self::Arr(items) => items
                 .iter()
-                .all(|(_, v)| !matches!(v, J::Arr(_) | J::Obj(_))),
+                .all(|i| matches!(i, Self::Num(_) | Self::Str(_))),
+            Self::Obj(fields) => fields
+                .iter()
+                .all(|(_, v)| !matches!(v, Self::Arr(_) | Self::Obj(_))),
             _ => true,
         }
     }
 
-    /// Pretty JSON; an object or array of scalars stays on one line.
     fn write(&self, out: &mut String, indent: usize) -> fmt::Result {
         let (inline, nl) = (self.leaf(), |i: usize| format!("\n{}", "  ".repeat(i)));
         let (open, sep, close) = match (inline, self) {
-            (true, J::Arr(_)) => (String::new(), ", ".to_string(), String::new()),
+            (true, Self::Arr(_)) => (String::new(), ", ".to_string(), String::new()),
             (true, _) => (" ".into(), ", ".into(), " ".into()),
             (false, _) => (nl(indent + 1), format!(",{}", nl(indent + 1)), nl(indent)),
         };
         match self {
-            J::Num(n) => write!(out, "{n}"),
-            J::Str(s) => {
+            Self::Num(n) => write!(out, "{n}"),
+            Self::Str(s) => {
                 out.push('"');
                 for c in s.chars() {
                     match c {
@@ -87,10 +84,10 @@ impl J {
                 }
                 write!(out, "\"")
             }
-            J::Bool(b) => write!(out, "{b}"),
-            J::Null => write!(out, "null"),
-            J::Arr(items) if items.is_empty() => write!(out, "[]"),
-            J::Arr(items) => {
+            Self::Bool(b) => write!(out, "{b}"),
+            Self::Null => write!(out, "null"),
+            Self::Arr(items) if items.is_empty() => write!(out, "[]"),
+            Self::Arr(items) => {
                 write!(out, "[{open}")?;
                 for (i, item) in items.iter().enumerate() {
                     out.push_str(if i == 0 { "" } else { &sep });
@@ -98,7 +95,7 @@ impl J {
                 }
                 write!(out, "{close}]")
             }
-            J::Obj(fields) => {
+            Self::Obj(fields) => {
                 write!(out, "{{{open}")?;
                 for (i, (k, v)) in fields.iter().enumerate() {
                     write!(out, "{}\"{k}\": ", if i == 0 { "" } else { &sep })?;
@@ -114,8 +111,6 @@ fn hex(bytes: &[u8]) -> String {
     bytes.iter().map(|b| format!("{b:02x}")).collect()
 }
 
-/// The JSON manifest of a lowered protocol. `source` is the protocol text, for line numbers, and
-/// `path` its file name, the root (and so far only) entry of the `files` table.
 pub fn to_json(
     g: &Generated,
     a: &Artifacts,
@@ -136,7 +131,6 @@ pub fn to_json(
             ("len", g.backend.wire_len(m.ty).into()),
         ])
     };
-    // Each VM function's name and `function_hash`.
     let artifact = |role: Option<&str>, set: &LoweredSet| {
         let functions = set.functions.iter().map(|f| {
             let hash = set.artifact.function_hash(f.vm_index);
@@ -155,7 +149,6 @@ pub fn to_json(
             ("functions", J::Arr(functions.collect())),
         ]
     };
-    // The entry's VM function, its argument and result layout and the `assert`s in its body.
     let lowered = |symbol: &str| {
         let (_, m) = a.get(symbol).expect("every entry is lowered");
         let args = m.args.iter().map(|arg| {
@@ -227,7 +220,6 @@ pub fn to_json(
                 ("label", l.origin.name().into()),
                 ("secret", J::Bool(l.secret)),
             ];
-            // Only a `state` binding carries the flag, so a stateless manifest is unchanged.
             if v.persistent {
                 fields.push(("persistent", J::Bool(true)));
             }
@@ -290,7 +282,6 @@ pub fn to_json(
             fields.extend(lowered(&v.symbol));
             J::Obj(fields)
         });
-    // Lines of the compiled program (`Generated::program`), as the lowered pc map records them.
     let source_map = g.source_map.iter().map(|r| {
         J::Obj(vec![
             ("first", g.program_line(r.first).into()),
@@ -392,8 +383,6 @@ pub fn to_json(
         (
             "group",
             J::Obj(vec![
-                // A protocol with no group names `none` (WS20 part a); its code still carries
-                // the Ristretto255 bundle's constants, which it never calls.
                 (
                     "group",
                     (if group.grouped {
@@ -446,8 +435,6 @@ pub fn to_json(
         ("files", J::Arr(files.into())),
         ("source_map", J::Arr(source_map.collect())),
     ]);
-    // WS20 part a's declarations, after the draws; absent without any, so other manifests keep
-    // their bytes.
     if let J::Obj(fields) = &mut json
         && !(g.primitives.is_empty() && g.psks.is_empty())
     {

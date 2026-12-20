@@ -1,6 +1,3 @@
-//! CLI tests for `--json`, stdin (`-`), `--stdin-filename`, and wrong-dialect detection
-//! in `milkybar check` and `milkybar lang check`.
-
 mod common;
 #[path = "../src/json.rs"]
 #[allow(dead_code)]
@@ -76,14 +73,12 @@ fn stdin_and_stdin_filename_and_literal_dash_file() {
     .unwrap();
     fs::write(dir.join("-"), "fn from_disk() -> u64 { return 7u64; }\n").unwrap();
 
-    // Unnamed stdin for `check -`
     let proto_err = "protocol Draft {\n@\n}\n";
     let out = run_cmd(&dir, &["check", "-"], Some(proto_err), &[]);
     assert_eq!(out.status.code(), Some(1));
     let stderr = String::from_utf8_lossy(&out.stderr);
     assert!(stderr.contains("--> <stdin>:2:1"), "{stderr}");
 
-    // Named stdin for `check - --stdin-filename`
     let out = run_cmd(
         &dir,
         &["check", "-", "--stdin-filename", "virtual/draft.mb"],
@@ -94,8 +89,6 @@ fn stdin_and_stdin_filename_and_literal_dash_file() {
     let stderr = String::from_utf8_lossy(&out.stderr);
     assert!(stderr.contains("--> virtual/draft.mb:2:1"), "{stderr}");
 
-    // `lang check - --stdin-filename` resolves relative imports from logical path
-    // and overrides disk file content if that path exists.
     fs::write(dir.join("sub/main.mb"), "this is broken on disk @@@").unwrap();
     let lang_stdin = "import \"helper.mb\" as h;\nfn f(x: u64) -> u64 { return h::add_one(x); }\n";
     let out = run_cmd(
@@ -116,7 +109,6 @@ fn stdin_and_stdin_filename_and_literal_dash_file() {
         String::from_utf8_lossy(&out.stdout)
     );
 
-    // `lang check -` with `std/` import works without `--stdin-filename`.
     let std_stdin =
         "import \"std/sha256.mb\" as s;\nfn f() -> u32 { return s::sha256_rotr(1u32, 2u64); }\n";
     let out = run_cmd(&dir, &["lang", "check", "-"], Some(std_stdin), &[]);
@@ -125,7 +117,6 @@ fn stdin_and_stdin_filename_and_literal_dash_file() {
     assert!(stderr.contains("error[L0445]"), "{stderr}");
     assert!(stderr.contains("std/sha256.mb"), "{stderr}");
 
-    // `lang check - --stdin-filename std/main.mb` treats local `std/` as disk, not stdlib.
     fs::create_dir_all(dir.join("std")).unwrap();
     fs::write(
         dir.join("std/local.mb"),
@@ -146,7 +137,6 @@ fn stdin_and_stdin_filename_and_literal_dash_file() {
         String::from_utf8_lossy(&out.stderr)
     );
 
-    // Literal `./-` still reads from disk (NOT stdin).
     let out = run_cmd(&dir, &["lang", "check", "./-"], Some("@@@"), &[]);
     assert_eq!(
         out.status.code(),
@@ -155,7 +145,6 @@ fn stdin_and_stdin_filename_and_literal_dash_file() {
         String::from_utf8_lossy(&out.stderr)
     );
 
-    // `--stdin-filename` is rejected before any file/stdin I/O when operand != `-`.
     for cmd in [
         &["check", "does-not-exist.mb", "--stdin-filename", "x.mb"][..],
         &[
@@ -184,7 +173,6 @@ fn stdin_and_stdin_filename_and_literal_dash_file() {
 fn wrong_dialect_detection_both_directions_and_modes() {
     let root = repo_root();
 
-    // 1. `check` on an implementation file: piped, TTY, and JSON
     let piped = run_cmd(&root, &["check", "examples/lang/modmul256.mb"], None, &[]);
     assert_eq!(piped.status.code(), Some(1));
     let piped_err = String::from_utf8_lossy(&piped.stderr);
@@ -237,7 +225,6 @@ fn wrong_dialect_detection_both_directions_and_modes() {
     assert!(!bool_field(summary, "ok"));
     assert!(summary.get("errors").unwrap().num().unwrap() >= 1);
 
-    // 2. `lang check` on a protocol file: piped, TTY, and JSON
     let piped = run_cmd(&root, &["lang", "check", "examples/schnorr.mb"], None, &[]);
     assert_eq!(piped.status.code(), Some(1));
     let piped_err = String::from_utf8_lossy(&piped.stderr);
@@ -289,7 +276,6 @@ fn wrong_dialect_detection_both_directions_and_modes() {
     assert_eq!(kind(summary), "summary");
     assert!(!bool_field(summary, "ok"));
 
-    // 3. Stdin with `--stdin-filename` formats runnable recovery command
     let lang_src = fs::read_to_string(root.join("examples/lang/modmul256.mb")).unwrap();
     let stdin_tty = run_cmd(
         &root,
@@ -315,7 +301,6 @@ fn wrong_dialect_negative_cases_never_hint() {
     let dir = temp_path("wrong-dialect-neg", "ws");
     fs::create_dir_all(&dir).unwrap();
 
-    // Empty, comment-only, and doubly invalid inputs
     for (name, content) in [
         ("empty", ""),
         (
@@ -343,7 +328,6 @@ fn wrong_dialect_negative_cases_never_hint() {
         }
     }
 
-    // Valid files containing misleading keywords in comments/strings
     let valid_lang = "// protocol Fake { role A {} }\nfn f() -> u64 { return 1u64; }\n";
     let out = run_cmd(&dir, &["lang", "check", "-"], Some(valid_lang), &[]);
     assert_eq!(out.status.code(), Some(0));
@@ -354,7 +338,6 @@ fn wrong_dialect_negative_cases_never_hint() {
     assert_eq!(out.status.code(), Some(0));
     assert!(!String::from_utf8_lossy(&out.stderr).contains("looks like a Milkybar"));
 
-    // Semantic/type errors must NOT trigger wrong-dialect hint
     let semantic_lang = "fn f() -> u64 { return unknown_var; }\n";
     let out = run_cmd(&dir, &["lang", "check", "-"], Some(semantic_lang), &[]);
     assert_eq!(out.status.code(), Some(1));
@@ -366,7 +349,6 @@ fn wrong_dialect_negative_cases_never_hint() {
     assert_eq!(out.status.code(), Some(1));
     assert!(!String::from_utf8_lossy(&out.stderr).contains("looks like a Milkybar"));
 
-    // Imported module syntax error containing a valid protocol must NOT hint on root
     fs::write(
         dir.join("bad_mod.mb"),
         "protocol P {\n  group G = Ristretto255;\n  role A { secret x = random(Scalar); }\n}\n",
@@ -386,7 +368,6 @@ fn wrong_dialect_negative_cases_never_hint() {
     assert_eq!(out.status.code(), Some(1));
     assert!(!String::from_utf8_lossy(&out.stderr).contains("looks like a Milkybar"));
 
-    // Missing import error (`L0440` at root span 0..0) must NOT hint
     let missing_imp = "import \"nope.mb\" as n;\n";
     let out = run_cmd(&dir, &["lang", "check", "-"], Some(missing_imp), &[]);
     assert_eq!(out.status.code(), Some(1));
@@ -400,7 +381,6 @@ fn check_json_schema_exact_spans_unicode_notes_and_tty_equivalence() {
     let dir = temp_path("check-json", "ws");
     fs::create_dir_all(&dir).unwrap();
 
-    // 1. Exact syntax error: `protocol Draft {\n@\n}`
     let draft_path = dir.join("draft.mb");
     fs::write(&draft_path, "protocol Draft {\n@\n}").unwrap();
     let draft_str = draft_path.to_str().unwrap();
@@ -428,7 +408,6 @@ fn check_json_schema_exact_spans_unicode_notes_and_tty_equivalence() {
     assert_eq!(summary.get("errors").unwrap().num().unwrap(), 1);
     assert_eq!(summary.get("warnings").unwrap().num().unwrap(), 0);
 
-    // 2. Multi-byte Unicode byte offsets and 1-based byte columns
     let unicode_src = "protocol P {\n  // é\n  \"é\" @\n}\n";
     let expected_start = unicode_src.find('@').unwrap() as u64;
     let out = run_cmd(&dir, &["check", "-", "--json"], Some(unicode_src), &[]);
@@ -438,10 +417,8 @@ fn check_json_schema_exact_spans_unicode_notes_and_tty_equivalence() {
     assert_eq!(d.get("start").unwrap().num().unwrap(), expected_start);
     assert_eq!(d.get("end").unwrap().num().unwrap(), expected_start + 1);
     assert_eq!(d.get("line").unwrap().num().unwrap(), 3);
-    // "  \"é\" " is 2 + 1 + 2 + 1 + 1 = 7 bytes, so `@` is at 1-based byte column 8.
     assert_eq!(d.get("column").unwrap().num().unwrap(), 8);
 
-    // 3. Special/quoted path escaping in JSONL
     let weird_path = dir.join("weird \"quote\".mb");
     fs::write(&weird_path, "protocol Q {\n@\n}\n").unwrap();
     let weird_str = weird_path.to_str().unwrap();
@@ -450,7 +427,6 @@ fn check_json_schema_exact_spans_unicode_notes_and_tty_equivalence() {
     let recs = parse_jsonl(&out.stdout);
     assert_eq!(recs[0].get("path").unwrap().str().unwrap(), weird_str);
 
-    // 4. Clean success with alias note (non-counted!) and zero human stdout lines
     let ok_alias = "protocol OkProto {\n  group G = Ristretto255;\n  role A { secret x = random(Scalar); }\n}\n";
     let out = run_cmd(&dir, &["check", "-", "--json"], Some(ok_alias), &[]);
     assert_eq!(out.status.code(), Some(0));
@@ -473,7 +449,6 @@ fn check_json_schema_exact_spans_unicode_notes_and_tty_equivalence() {
     assert_eq!(summary.get("errors").unwrap().num().unwrap(), 0);
     assert_eq!(summary.get("warnings").unwrap().num().unwrap(), 0);
 
-    // 5. Default group warning emitted as non-counted note
     let ok_default = "protocol DefaultGroup {\n  role A { secret x = random(Scalar); }\n}\n";
     let out = run_cmd(&dir, &["check", "-", "--json"], Some(ok_default), &[]);
     assert_eq!(out.status.code(), Some(0));
@@ -502,7 +477,6 @@ fn lang_check_json_imports_and_secrecy() {
     let dir = temp_path("lang-check-json", "ws");
     fs::create_dir_all(dir.join("lib")).unwrap();
 
-    // 1. Clean imported program: zero human `ok:` line, summary ok: true
     let math_ok = "pub fn double(x: u64) -> u64 { return x + x; }\n";
     let main_src = "import \"lib/math.mb\" as m;\nfn f(x: u64) -> u64 { return m::double(x); }\n";
     fs::write(dir.join("lib/math.mb"), math_ok).unwrap();
@@ -518,7 +492,6 @@ fn lang_check_json_imports_and_secrecy() {
     assert_eq!(summary.get("errors").unwrap().num().unwrap(), 0);
     assert_eq!(summary.get("warnings").unwrap().num().unwrap(), 0);
 
-    // 2. Imported module error has module path and module-relative byte offsets
     let math_bad = "pub fn double(x: u64) -> u64 { return x + y; }\n";
     let y_offset = math_bad.find('y').unwrap() as u64;
     fs::write(dir.join("lib/math.mb"), math_bad).unwrap();
@@ -538,7 +511,6 @@ fn lang_check_json_imports_and_secrecy() {
     assert!(!bool_field(summary, "ok"));
     assert_eq!(summary.get("errors").unwrap().num().unwrap(), 1);
 
-    // 3. `lang check --secrecy --json` emits secrecy diagnostics and summary (never exits early)
     let leaky =
         "fn leak(s: secret u64) -> u64 {\n  if s == 0u64 { return 1u64; }\n  return 2u64;\n}\n";
     let piped = run_cmd(
@@ -568,7 +540,6 @@ fn lang_check_json_imports_and_secrecy() {
     assert!(!bool_field(summary, "ok"));
     assert!(summary.get("errors").unwrap().num().unwrap() >= 1);
 
-    // 4. `lang check --secrecy --json` clean file emits summary ok:true and no stderr count line
     let clean = "fn id(x: u64) -> u64 { return x; }\n";
     let out = run_cmd(
         &dir,

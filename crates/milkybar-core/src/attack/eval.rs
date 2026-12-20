@@ -8,34 +8,19 @@ use crate::ast::{BinaryOp, Expr, ExprKind, Ident};
 use crate::group::{Elem, Field, Fq, Profile};
 use crate::term::{Value, apply_binary, hash};
 
-/// Byte-string operations in a symbolic-only run, which needs atom widths it
-/// does not have; the marker run then treats the assert as not algebraic.
 const BYTES: &str = "byte-string operations are evaluated on concrete values only";
 
 pub(super) struct Ctx<'a, R: RngCore + CryptoRng, F: Field> {
     pub(super) rng: &'a mut R,
-    /// The protocol's group profile: its hash domain and generators.
     pub(super) profile: Profile,
     pub(super) atoms: Vec<Atom<F>>,
-    /// Declared generators, each a distinct symbolic atom holding its concrete
-    /// point. Aliasing them to one basepoint would silently turn `G - H` into the
-    /// identity and make distinct generators indistinguishable.
     pub(super) generators: BTreeMap<String, usize>,
-    /// The first declared generator: the canonical base for an attacker-chosen or
-    /// unconstrained point, exactly as concrete `z * G` uses the basepoint.
     pub(super) gen0: Option<usize>,
     pub(super) label: String,
     pub(super) program_oracle: bool,
-    /// Atoms standing for a delivered value the derivation search is solving
-    /// for. They mark the unknowns in the verifier's acceptance condition.
     pub(super) markers: BTreeSet<usize>,
-    /// Opaque atoms (hashes, inverses) whose inputs involve a marker. An
-    /// acceptance condition that mixes these with markers is not linear in the
-    /// attacker's choices, so the search refuses to treat it as solvable.
     pub(super) marker_deps: BTreeSet<usize>,
-    /// Every honest `random(...)` value, labelled as `label` was when drawn.
     pub(super) draws: Vec<(String, Value)>,
-    /// The symmetric primitives' declarations and what the run did with them.
     pub(super) sym: super::symmetric::State<F>,
 }
 
@@ -61,8 +46,6 @@ impl<R: RngCore + CryptoRng, F: Field> Ctx<'_, R, F> {
         }
     }
 
-    /// An opaque value the attacker delivers. It is not marked attacker-known:
-    /// the attacker learns it only from the wire it is delivered on.
     pub(super) fn opaque(&mut self, label: String, val: Value) -> Dual<F> {
         let id = self.new_atom(label, val.clone(), false);
         let sym = match val {
@@ -89,9 +72,6 @@ impl<R: RngCore + CryptoRng, F: Field> Ctx<'_, R, F> {
         })
     }
 
-    /// Turn a scalar polynomial into the point it denotes relative to the first
-    /// declared generator: `z * G0`. Attacker-chosen and unconstrained points are
-    /// `z * G` concretely, so their symbolic form is `z` times the basepoint.
     pub(super) fn point_of_scalar(&self, p: &Poly<F>) -> Poly<F> {
         match self.gen0 {
             Some(g) => p.mul(&Poly::atom(g)),
@@ -99,9 +79,6 @@ impl<R: RngCore + CryptoRng, F: Field> Ctx<'_, R, F> {
         }
     }
 
-    /// The generator a point value is expressed over: the only generator atom in
-    /// its monomials, or the basepoint when it mixes generators or is the identity.
-    /// Returns the atom id and its concrete point.
     pub(super) fn offset_generator(&self, p: &Poly<F>) -> (usize, Elem) {
         let mut seen: Option<usize> = None;
         let mut mixed = false;
@@ -246,24 +223,20 @@ impl<R: RngCore + CryptoRng, F: Field> Ctx<'_, R, F> {
         syms: Vec<Sym<F>>,
         val: Value,
     ) -> usize {
-        // An atom computed from a delivered value is a function of the unknown,
-        // not a constant: remember that wherever it is built, in `verify` or in
-        // a step.
         let dependent = syms.iter().any(|s| self.sym_has_marker(s));
         let key = (to_scalar, tag.to_string(), syms.clone());
-        let id = match self.atoms.iter().position(|a| a.key.as_ref() == Some(&key)) {
-            Some(i) => i,
-            None => {
-                self.atoms.push(Atom {
-                    label: format!("{tag}(..)"),
-                    val,
-                    deps: Some(syms),
-                    attacker: false,
-                    key: Some(key),
-                    plain: Vec::new(),
-                });
-                self.atoms.len() - 1
-            }
+        let id = if let Some(i) = self.atoms.iter().position(|a| a.key.as_ref() == Some(&key)) {
+            i
+        } else {
+            self.atoms.push(Atom {
+                label: format!("{tag}(..)"),
+                val,
+                deps: Some(syms),
+                attacker: false,
+                key: Some(key),
+                plain: Vec::new(),
+            });
+            self.atoms.len() - 1
         };
         if dependent {
             self.marker_deps.insert(id);
@@ -320,9 +293,6 @@ impl<R: RngCore + CryptoRng, F: Field> Ctx<'_, R, F> {
                             val,
                         })
                     }
-                    // A participant receiving zero cannot invert it: abort the
-                    // participant (Unbound) rather than aborting the whole
-                    // attack run with a fatal engine error.
                     Value::Scalar(_) => Err(Ev::Unbound),
                     _ => Err(Ev::fatal("inv of non-scalar")),
                 }
@@ -350,8 +320,6 @@ impl<R: RngCore + CryptoRng, F: Field> Ctx<'_, R, F> {
         }
     }
 
-    /// `hash(tag, payload..)`, or `hash_scalar` with `to_scalar`: an interned atom, or a fresh
-    /// programmed-oracle scalar while rewinding.
     pub(super) fn hash(
         &mut self,
         to_scalar: bool,
@@ -359,8 +327,6 @@ impl<R: RngCore + CryptoRng, F: Field> Ctx<'_, R, F> {
         payload: &[Dual<F>],
     ) -> Result<Dual<F>, Ev> {
         let vals: Vec<Value> = payload.iter().map(|d| d.val.clone()).collect();
-        // An input the group's encoding cannot represent (the
-        // secp256k1 identity) aborts the role, as in a replay.
         let val = hash(self.profile, to_scalar, tag, &vals).ok_or(Ev::Unbound)?;
         if to_scalar && self.program_oracle {
             return Ok(self.fresh_scalar(format!("programmed-oracle:{tag}"), true));
@@ -375,7 +341,6 @@ impl<R: RngCore + CryptoRng, F: Field> Ctx<'_, R, F> {
         Ok(Dual { sym, val })
     }
 
-    /// A delivered value the derivation search is free to choose.
     pub(super) fn marker(&mut self, point: bool, slot: usize) -> (Dual<F>, usize) {
         let s = F::random(self.rng);
         let id = self.new_atom(format!("derived#{slot}"), Value::Scalar(s.into()), false);
@@ -394,10 +359,6 @@ impl<R: RngCore + CryptoRng, F: Field> Ctx<'_, R, F> {
         (dual, id)
     }
 
-    /// A delivered value left fully unknown, standing concretely for the honest
-    /// value `sent` so every assert passes as in the honest run: a scalar or
-    /// bytes is one marker, a point `d1*G1 + .. + dn*Gn` has a marker per
-    /// generator. Returns the first marker.
     pub(super) fn generic_marker(&mut self, sent: &Dual<F>, slot: usize) -> (Dual<F>, usize) {
         let first = self.atoms.len();
         let marker = |ctx: &mut Self| {
@@ -448,8 +409,6 @@ impl<R: RngCore + CryptoRng, F: Field> Ctx<'_, R, F> {
         id
     }
 
-    /// Symbolic-only evaluation: the same algebra as `eval`, but it never needs
-    /// concrete values, so unknown delivered values can flow through it.
     pub(super) fn eval_sym(&mut self, env: &Env<F>, e: &Expr) -> Result<Sym<F>, Ev> {
         self.eval_sym_at(env, e).map_err(|err| err.at(e.span))
     }

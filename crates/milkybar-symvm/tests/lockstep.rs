@@ -1,18 +1,3 @@
-//! WS18 M7: the symvm step loop equals `VerifiedArtifact::execute` (outcome, output, trap, gas
-//! and the full event trace) on every artifact these suites build:
-//! - every `test` block of each `lib/lang` library, `examples/lang` program and bundle of
-//!   `lib/lang/*.mb` and `examples/lang/*.mb` (the programs `scripts/check-lower-libs.sh` runs), each also under
-//!   a gas limit of half its use (at most `OOG_GAS`), a 4 KiB memory bound and a call depth of
-//!   2, so the exhaustion traps are compared too;
-//! - every entry of a session of each protocol under `examples/` (outside `examples/lang`) that
-//!   generates, and of the secp256k1 twin of each Ristretto255 one, delivered honestly and with
-//!   the first bit of every message flipped (the rejection paths);
-//! - hand-assembled programs using the rework M4a buffers and `CSELECT` in shapes the lowering
-//!   does not emit, under every gas limit and small memory bound.
-//!
-//! The trace is compared as an event count and a fold of every event's fields. About 25 s in
-//! release on ten cores; CI runs it in sweep shard A.
-
 use std::collections::HashMap;
 use std::hash::{Hash, Hasher};
 use std::path::{Path, PathBuf};
@@ -25,8 +10,6 @@ use milkybar_lower::{LoweredSet, Manifest};
 use milkybar_proto::drive::{self, Executor, Stop};
 use milkybar_vm::{Event, HostError, Observer, Outcome, Profile, U256 as Word, VerifiedArtifact};
 
-/// The gas limit of the out-of-gas comparison, at most: it stops early, so a long test stays
-/// cheap.
 const OOG_GAS: u64 = 1_000_000;
 
 fn root() -> &'static Path {
@@ -37,8 +20,6 @@ fn profile() -> Profile {
     Profile::researcher(1_000_000_000_000)
 }
 
-/// Runs one call on both loops under `p`, asserts the outcome and trace are equal, and returns
-/// the outcome.
 fn compare(
     label: &str,
     artifact: &VerifiedArtifact,
@@ -54,9 +35,6 @@ fn compare(
     vm
 }
 
-/// The event count and a fold of every event's fields. A fast stand-in for `TraceDigest`
-/// (SHA-256 per event, several times the cost of the VM): spotting drift needs no collision
-/// resistance.
 #[derive(Debug, Default, PartialEq, Eq)]
 struct Trace {
     events: u64,
@@ -100,8 +78,6 @@ impl Hasher for Trace {
     }
 }
 
-/// [`compare`] under `p`, and under limits that make the run exhaust or trap: half its gas (at
-/// most `OOG_GAS`), a 4 KiB memory bound and a call depth of 2. Returns the calls compared.
 fn compare_limits(
     label: &str,
     artifact: &VerifiedArtifact,
@@ -130,8 +106,6 @@ fn compare_limits(
     1 + tight.len()
 }
 
-/// Concatenated program files, all but the last without their `test` blocks. A library that
-/// imports (WS17 M7) comes after its imports, with them and their aliases blanked.
 fn bundle(files: &[String]) -> String {
     use milkybar_lang::stdlib;
     let names: Vec<&str> = files
@@ -177,8 +151,6 @@ fn relative(paths: Vec<PathBuf>) -> Vec<String> {
     names
 }
 
-/// The programs `scripts/check-lower-libs.sh` runs: every `lib/lang/*.mb` library and every
-/// `examples/lang/*.mb` program.
 fn programs() -> Vec<(String, Vec<String>)> {
     let mut out = Vec::new();
     for dir in ["lib/lang", "examples/lang"] {
@@ -189,7 +161,6 @@ fn programs() -> Vec<(String, Vec<String>)> {
     out
 }
 
-/// Every test block of a program; returns how many calls it compared.
 fn test_blocks(label: &str, files: &[String]) -> usize {
     let program = milkybar_lang::compile(&bundle(files)).expect("compiles");
     let drivers = milkybar_lower::lower_test_drivers(&program, &profile());
@@ -201,8 +172,6 @@ fn test_blocks(label: &str, files: &[String]) -> usize {
     calls.sum()
 }
 
-/// Each protocol under `examples/`, and the secp256k1 twin of each Ristretto255 one:
-/// `(name, source)`.
 fn protocols() -> Vec<(String, String)> {
     let mut files = Vec::new();
     mb_files(&root().join("examples"), true, &mut files);
@@ -221,7 +190,6 @@ fn protocols() -> Vec<(String, String)> {
         .collect()
 }
 
-/// The VM as an executor, comparing both loops on every call it runs.
 struct Both<'a> {
     entries: HashMap<&'a str, (&'a LoweredSet, &'a Manifest)>,
     source: &'a str,
@@ -253,8 +221,6 @@ impl Executor for Both<'_> {
     }
 }
 
-/// An honest and a bit-flipped session of `source`; returns how many calls it compared, or 0
-/// when the protocol does not generate.
 fn sessions(name: &str, source: &str) -> usize {
     let Ok(proto) = milkybar_core::parser::parse_str(source) else {
         return 0;
@@ -327,7 +293,6 @@ fn every_artifact_runs_identically_on_both_loops() {
     assert!(generated > 0, "no protocol generated");
 }
 
-/// The host refusals match too.
 #[test]
 fn host_errors_match() {
     let program = milkybar_lang::compile("fn f(x: u256) -> u256 { return x; }").expect("compiles");
@@ -362,19 +327,12 @@ fn host_errors_match() {
     assert!(milkybar_symvm::lockstep(&l.artifact, l.entry, &args, &profile()).is_ok());
 }
 
-/// Rework M4a: `MARGS`/`MRETS` buffers, `ARGDATA*` and `CSELECT` on hand-assembled programs, under every gas limit up to the run's use (every
-/// out-of-gas point) and every memory bound up to 2 KiB (every `MemoryLimit` check).
 #[test]
 fn buffers_and_cselect_run_identically_on_both_loops() {
     use milkybar_vm::FuncMeta;
     use milkybar_vm::asm::Program;
     use milkybar_vm::opcode::*;
     let both = FuncMeta::MARGS | FuncMeta::MRETS;
-    // 0: copies its buffer to memory at `ARGDATASIZE` bytes past 0, returns `x + 1` and
-    // `mem[0, 2 * size)`. 1: the entry, `(x, offset, len)`, stores two words, calls 0, copies
-    // the result to 64 and returns it. 2: reads its buffer from `src = 1`. 3: returns a result
-    // buffer of the length it is given. 4: `CSELECT` of its three arguments. 5: `n -> 3(n)`,
-    // then 2 with an `n`-byte buffer.
     let mut p = Program::new();
     p.func(1, 1)
         .flags(both)
@@ -448,7 +406,6 @@ fn buffers_and_cselect_run_identically_on_both_loops() {
             compare(&label, &art, *entry, args, &p).expect("runs");
         }
     }
-    // A buffer function is refused as an entry by both.
     for entry in [0, 2, 3] {
         let args = vec![Word::ONE; art.funcs()[entry].nargs.into()];
         let vm = art.execute(entry, &args, &p2);
@@ -460,7 +417,6 @@ fn buffers_and_cselect_run_identically_on_both_loops() {
     }
 }
 
-/// Stores the top word at 0 and returns it.
 fn return_top(f: &mut milkybar_vm::asm::FuncAsm) {
     use milkybar_vm::opcode::{MSTORE, PUSH0, RETURN};
     f.op(PUSH0).op(MSTORE).push_u64(32).op(PUSH0).op(RETURN);

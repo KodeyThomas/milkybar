@@ -1,6 +1,3 @@
-//! Structure-aware mutators: candidate wire encodings for one field, by its protocol type and
-//! group, and the seed corpus adapted from the pinned RFC 9496 and Wycheproof vectors.
-
 use std::sync::OnceLock;
 
 use curve25519_dalek::ristretto::CompressedRistretto;
@@ -8,10 +5,8 @@ use milkybar_core::group::{Elem, Fq, GroupId};
 use milkybar_host::SplitMix64;
 use milkybar_proto::Ty;
 
-/// A named candidate encoding.
 pub type Candidate = (String, Vec<u8>);
 
-/// 32 bytes little-endian from big-endian hex.
 fn le(hex: &str) -> Vec<u8> {
     let mut b = bytes(hex);
     b.reverse();
@@ -25,7 +20,6 @@ fn bytes(hex: &str) -> Vec<u8> {
         .collect()
 }
 
-/// `a + b` over 32-byte little-endian integers, `None` past 2^256.
 fn add(a: &[u8], b: &[u8]) -> Option<Vec<u8>> {
     let mut carry = 0u16;
     let sum = a
@@ -40,7 +34,6 @@ fn add(a: &[u8], b: &[u8]) -> Option<Vec<u8>> {
     (carry == 0).then_some(sum)
 }
 
-/// `a - b` mod 2^256 over 32-byte little-endian integers.
 fn sub(a: &[u8], b: &[u8]) -> Vec<u8> {
     let mut borrow = 0i16;
     a.iter()
@@ -67,7 +60,6 @@ fn field() -> Vec<u8> {
     le("7fffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffed")
 }
 
-/// The deterministic candidates for a field of `group` whose honest encoding is `h`.
 pub fn fixed(group: GroupId, ty: Ty, h: &[u8]) -> Vec<Candidate> {
     if group == GroupId::Secp256k1
         && let Some(out) = secp256k1(ty, h)
@@ -149,11 +141,8 @@ pub fn fixed(group: GroupId, ty: Ty, h: &[u8]) -> Vec<Candidate> {
     }
 }
 
-/// The secp256k1 candidates for a big-endian scalar or a compressed point `h`; `None` for the
-/// other types, whose candidates do not depend on the group.
 fn secp256k1(ty: Ty, h: &[u8]) -> Option<Vec<Candidate>> {
     let named = |name: &str, b: Vec<u8>| (name.to_string(), b);
-    // Big-endian arithmetic through the little-endian helpers.
     let be = |f: &dyn Fn(Vec<u8>) -> Option<Vec<u8>>, b: &[u8]| {
         let mut r = f(b.iter().rev().copied().collect())?;
         r.reverse();
@@ -169,7 +158,7 @@ fn secp256k1(ty: Ty, h: &[u8]) -> Option<Vec<Candidate>> {
             high[0] |= 0x80;
             let mut out = vec![
                 named("0", vec![0; 32]),
-                named("1", one.clone()),
+                named("1", one),
                 named("order-1", rev(&sub(&rev(&n), &small(1)))),
                 named("order", n.clone()),
                 named("order+1", rev(&add(&rev(&n), &small(1)).expect("small"))),
@@ -214,7 +203,6 @@ fn secp256k1(ty: Ty, h: &[u8]) -> Option<Vec<Candidate>> {
     })
 }
 
-/// A random candidate: a fixed one, a bit flip, or a seed-corpus value of the field's type.
 pub fn random(group: GroupId, ty: Ty, h: &[u8], rng: &mut SplitMix64) -> Candidate {
     let mut pick = |n: usize| crate::pick(rng, n);
     match pick(4) {
@@ -241,7 +229,6 @@ pub fn random(group: GroupId, ty: Ty, h: &[u8], rng: &mut SplitMix64) -> Candida
     }
 }
 
-/// Canonical, non-negative field elements that are not valid encodings.
 fn off_curve() -> Vec<Vec<u8>> {
     (1..=255u8)
         .map(|n| small(2 * n))
@@ -255,14 +242,9 @@ fn off_curve() -> Vec<Vec<u8>> {
         .collect()
 }
 
-/// The pinned vectors the mutators draw on.
 pub struct Corpus {
-    /// RFC 9496 A.1: encodings of `k * B` for `k` in `0..16`.
     pub multiples: Vec<Vec<u8>>,
-    /// RFC 9496 A.2: invalid encodings.
     pub invalid: Vec<Vec<u8>>,
-    /// The distinct `S` halves of Wycheproof's invalid Ed25519 signatures: 32-byte little-endian
-    /// scalars, the wire encoding of a protocol `Scalar` (many are `>= order`).
     pub wycheproof: Vec<Vec<u8>>,
 }
 

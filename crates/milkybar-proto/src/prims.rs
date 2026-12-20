@@ -1,25 +1,9 @@
-//! WS20 part a's primitives in generated code (crates/milkybar-core/README.md, *Primitives*,
-//! §3.2, §3.4 and §5): each declaration imports its scheme's `lib/lang` module, operations call
-//! it on framed inputs, and each `psk` is drawn by its first sharing role's setup and handed to the
-//! others as a `knows` import is, off the wire. The byte layout here is the one the attack engine's
-//! concrete schemes compute (`milkybar_core::attack::Schemes`), so an attack trace replays:
-//!
-//! * `M.mac(k, x..)` is HMAC-SHA-256 under `k` of the items framed as `hash` frames its payload
-//!   (`tag || LE32(len) || bytes`, a string item with tag 5), and `K.extract(s, x..)` is the same
-//!   function under the salt `s`;
-//! * `K.expand(p, i)` is HKDF-Expand of the one framed item `i`, to the binding's length;
-//! * `E.enc(k, n, ad, m)` is ChaCha20-Poly1305 with the framed item `ad` as associated data and
-//!   `m`'s sort tag and wire bytes as plaintext; `E.dec` checks the length and the sort tag of
-//!   what it opens, and decodes it as the binding's annotation says.
-
 use milkybar_core::ast::{BindingKind, BindingStmt, Expr, ExprKind, Ident, PrimKind, PskDecl};
 use milkybar_core::span::Span;
 
 use super::{Gen, Helper, Op, Res, Scope, bytes_literal, field, reads, reject};
 use crate::{AssertKind, Channel, Draw, EntryKind, Message, Primitive, Psk, Ty};
 
-/// The `std/` module and import alias of a declaration. The alias carries the kind, so it never
-/// meets a name of the prelude, the adapter or the generated code.
 pub(crate) fn import(kind: PrimKind, name: &str, scheme: &str) -> (String, String) {
     let file = match kind {
         PrimKind::Sig => format!("std/mbs_{scheme}.mb"),
@@ -28,7 +12,6 @@ pub(crate) fn import(kind: PrimKind, name: &str, scheme: &str) -> (String, Strin
     (file, format!("{}_{name}", kind.keyword()))
 }
 
-/// The `import` lines of a protocol's declarations, then a blank line; empty without any.
 pub(crate) fn imports(g: &Gen) -> String {
     let lines: String = g
         .proto
@@ -45,7 +28,6 @@ pub(crate) fn imports(g: &Gen) -> String {
     }
 }
 
-/// The manifest's view of the declarations and `psk`s.
 pub(crate) fn declarations(g: &Gen) -> (Vec<Primitive>, Vec<Psk>) {
     let primitives = g
         .proto
@@ -77,7 +59,6 @@ pub(crate) fn declarations(g: &Gen) -> (Vec<Primitive>, Vec<Psk>) {
     (primitives, psks)
 }
 
-/// The sort tag a plaintext of type `ty` is framed with, as `hash` items are tagged.
 fn sort(ty: Ty) -> u8 {
     match ty {
         Ty::Scalar => 1,
@@ -89,8 +70,6 @@ fn sort(ty: Ty) -> u8 {
 }
 
 impl Gen<'_> {
-    /// The generated type of a declared type name (`E.Key`), `None` for a ciphertext, whose
-    /// length depends on its plaintext.
     fn declared(&self, ty: &str) -> Option<Ty> {
         match self.proto.prim_item(ty)? {
             (_, "Nonce") => Some(Ty::Bytes(12)),
@@ -99,7 +78,6 @@ impl Gen<'_> {
         }
     }
 
-    /// Whether a value of type `ty` may be bound under the annotation `ann`.
     pub(super) fn annotated(&self, ann: &str, ty: Ty) -> bool {
         match self.proto.prim_item(ann) {
             Some((_, "Ct")) => matches!(ty, Ty::Bytes(_)),
@@ -108,7 +86,6 @@ impl Gen<'_> {
         }
     }
 
-    /// `random(T)` of a declared type: a `Bytes<N>` draw.
     pub(super) fn random_declared(&self, ty: &str, span: Span) -> Res<Ty> {
         match self.declared(ty) {
             Some(t) => Ok(t),
@@ -119,7 +96,6 @@ impl Gen<'_> {
         }
     }
 
-    /// A fixed-length byte string as `bytes`.
     fn as_bytes(&mut self, code: &str, ty: Ty) -> String {
         match ty {
             Ty::BYTES => format!("wire::mb_bytes32({code})"),
@@ -128,12 +104,10 @@ impl Gen<'_> {
         }
     }
 
-    /// `n` bytes of `bytes` code as `[u8; n]`.
     fn array_of(&mut self, code: &str, n: usize) -> String {
         format!("{}({code})", self.helper(Helper::Arr(n)))
     }
 
-    /// One framed item and its length: `tag || LE32(len) || bytes`.
     fn item(&mut self, scope: &Scope, a: &Expr) -> Res<(String, usize)> {
         if let ExprKind::String(s) = &a.kind {
             return Ok((
@@ -165,7 +139,6 @@ impl Gen<'_> {
         })
     }
 
-    /// The framed items `args`, concatenated, and their length.
     fn items(&mut self, scope: &Scope, args: &[Expr]) -> Res<(String, usize)> {
         let mut parts = Vec::new();
         let mut len = 0;
@@ -181,7 +154,6 @@ impl Gen<'_> {
         Ok((code, len))
     }
 
-    /// An HMAC key or salt as `bytes`: a string's bytes, or a byte string.
     fn key(&mut self, scope: &Scope, a: &Expr) -> Res<String> {
         if let ExprKind::String(s) = &a.kind {
             return Ok(bytes_literal(s));
@@ -192,7 +164,6 @@ impl Gen<'_> {
         }
     }
 
-    /// An operand of exactly type `want`.
     fn operand(&mut self, scope: &Scope, a: &Expr, want: Ty, what: &str) -> Res<String> {
         match self.expr(scope, a)? {
             (c, t) if t == want => Ok(c),
@@ -200,7 +171,6 @@ impl Gen<'_> {
         }
     }
 
-    /// `m`'s sort tag and wire bytes, and its type.
     fn plaintext(&mut self, scope: &Scope, a: &Expr) -> Res<(String, Ty)> {
         let (c, ty) = self.expr(scope, a)?;
         let wire = match ty {
@@ -220,12 +190,10 @@ impl Gen<'_> {
         Ok((format!("wire::mb_le({}u64, 1u64) + {wire}", sort(ty)), ty))
     }
 
-    /// A ciphertext's length for a plaintext of type `ty`: the sort tag, the wire bytes, the tag.
     fn ct_len(&self, ty: Ty) -> usize {
         1 + self.backend.wire_len(ty) + 16
     }
 
-    /// `NAME.op(args)` other than `E.dec`, which [`Gen::bind_dec`] emits.
     pub(super) fn prim_call(
         &mut self,
         scope: &Scope,
@@ -324,9 +292,6 @@ impl Gen<'_> {
         }
     }
 
-    /// `let v: T = E.dec(k, n, ad, c);`: open, then require the plaintext's length and sort tag
-    /// and decode it as `T`; any failure is the role's `REVERT` (kind `decrypt`), as the runtime
-    /// aborts a role whose `E.dec` fails.
     pub(super) fn bind_dec(
         &mut self,
         r: usize,
@@ -411,8 +376,6 @@ impl Gen<'_> {
         self.bind_field(r, &b.name.name, ty, b.span)
     }
 
-    /// `let k = Q.key(pk, r);` or `Q.decaps(sk, c)`: the shared secret, and the role's `REVERT`
-    /// (kind `decrypt`) when the Diffie-Hellman output is all zero, as RFC 9180 aborts.
     pub(super) fn bind_kem(
         &mut self,
         r: usize,
@@ -454,9 +417,6 @@ impl Gen<'_> {
         self.bind_field(r, var, Ty::BYTES, b.span)
     }
 
-    /// Each `psk`: its first sharing role draws it in a setup entry of its own, and exports it to
-    /// the others as a `knows` import, which the network never sees. These entries run before
-    /// every other role-level item, as the runtime holds a `psk` before any role runs.
     pub(super) fn provision_psks(&mut self) -> Res<()> {
         let psks: Vec<&PskDecl> = self.proto.psks.iter().collect();
         let mut opened: Vec<Option<usize>> = vec![None; self.roles.len()];
@@ -468,12 +428,11 @@ impl Gen<'_> {
             let h = self.role_index(holder)?;
             let ty = self.random_declared(&p.ty.name, p.ty.span)?;
             let name = &p.name.name;
-            let e = match opened[h] {
-                Some(e) => e,
-                None => {
-                    let n = self.roles[h].entries.len();
-                    *opened[h].insert(self.open(h, EntryKind::Setup(n), (0, 0, 0, false)))
-                }
+            let e = if let Some(e) = opened[h] {
+                e
+            } else {
+                let n = self.roles[h].entries.len();
+                *opened[h].insert(self.open(h, EntryKind::Setup(n), (0, 0, 0, false)))
             };
             let code = self.draw((h, e), name, None, ty, false);
             let op = Op::Bind {
@@ -515,8 +474,6 @@ impl Gen<'_> {
         Ok(())
     }
 
-    /// Record a draw of `role.var` in entry `e` and return the code reading it; a `public` draw
-    /// (a `let` binding's) is declassified.
     pub(super) fn draw(
         &mut self,
         (role, e): (usize, usize),

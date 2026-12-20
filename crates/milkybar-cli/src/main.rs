@@ -24,8 +24,6 @@ mod tty;
 mod vm_run;
 
 fn main() {
-    // Every usage error, unknown command or flag, `--help`, `--version`, and `--color` is
-    // handled before any file is read.
     let argv: Vec<String> = env::args().collect();
     let (cmd, args) = flags::parse_cli(&argv);
     let path = &args.operands[0];
@@ -162,17 +160,13 @@ fn check_cmd(path: &str, args: &flags::Args) {
         }
         return;
     }
-    // Informational: never counted, never affects the exit status.
     for n in &alias_notes {
         let r = n.render(&display_path, &source);
         eprint!("note{}", r.strip_prefix("warning").unwrap_or(&r));
     }
-    // WS20 part a, phase W: the silent default group warns (never counted either).
     if let Some(w) = &default_group {
         eprint!("{}", w.render(&display_path, &source));
     }
-    // Informational, like the alias notes: the points every run uses, as the manifest's
-    // `group.generators` records them (none if the protocol does not generate).
     let points = || {
         let Ok(g) = milkybar_proto::generate(&ast) else {
             return;
@@ -231,7 +225,6 @@ fn parse_or_exit(path: &str, source: &str) -> milkybar_core::ast::Protocol {
     milkybar_core::parser::parse_str(source).unwrap_or_else(|d| exit_with(&d, path, source))
 }
 
-/// `--seed`'s value, else one from the OS; printed to stderr either way.
 pub(crate) fn resolve_seed(seed: Option<[u8; 32]>) -> [u8; 32] {
     let seed = seed.unwrap_or_else(|| {
         let mut seed = [0u8; 32];
@@ -265,9 +258,6 @@ fn attack_cmd(path: &str, args: &flags::Args) {
     });
     let source = &read_source(path);
     let ast = parse_or_exit(path, source);
-    // WS20 primitives are computed by their `lib/lang` modules, so their attacks can replay. If
-    // the modules do not compile, the engine falls back to ideal stand-ins, whose attacks are
-    // never reported as ATTACK.
     if !ast.prims.is_empty() || !ast.psks.is_empty() {
         match milkybar_proto::schemes::LangSchemes::new() {
             Ok(s) => options.schemes = Some(std::sync::Arc::new(s)),
@@ -280,7 +270,6 @@ fn attack_cmd(path: &str, args: &flags::Args) {
         .filter(|d| d.severity == milkybar_core::span::Severity::Error)
         .collect();
     let static_errors = errors.len();
-    // A discipline error still compiles for analysis; an ill-formed protocol never does.
     if let Some(vm) = vm.as_mut() {
         let ill_formed: Vec<_> = errors.iter().filter(|d| !d.discipline).cloned().collect();
         vm.ill_formed(&ill_formed);
@@ -291,7 +280,6 @@ fn attack_cmd(path: &str, args: &flags::Args) {
         .map_or_else(milkybar_vm::Profile::default_profile, |vm| {
             vm.profile().clone()
         });
-    // Both engines draw from the same seed.
     let seed = resolve_seed(seed);
     let rng = || Sha256CtrDrbg::new(seed);
     let searched = {
@@ -307,41 +295,33 @@ fn attack_cmd(path: &str, args: &flags::Args) {
     };
     let report = match searched {
         Ok(r) => r,
-        // The analyzer names the root cause of a protocol the engine cannot run.
         Err(_) if static_errors > 0 => exit_with(&errors, path, source),
         Err(d) => {
             eprint!("{}", diag::render(&d, path, source));
             process::exit(1);
         }
     };
-    // Under `both`, the VM engine runs with the same seed and each goal takes the more
-    // conservative verdict.
-    let (mut report, disagreements) = match engine {
-        engine::Engine::Both => {
-            let other = engine::vm_report(&ast, &vm_profile, &options, &mut rng());
-            match other {
-                Ok(other) if engine::same_goals(&report.results, &other.results) => {
-                    engine::merge(report, &other)
-                }
-                Ok(_) => {
-                    eprintln!("error: the engines report different goals");
-                    process::exit(1);
-                }
-                Err(d) => {
-                    eprint!("{}", diag::render(&d, path, source));
-                    process::exit(1);
-                }
+    let (mut report, disagreements) = if engine == engine::Engine::Both {
+        let other = engine::vm_report(&ast, &vm_profile, &options, &mut rng());
+        match other {
+            Ok(other) if engine::same_goals(&report.results, &other.results) => {
+                engine::merge(report, &other)
+            }
+            Ok(_) => {
+                eprintln!("error: the engines report different goals");
+                process::exit(1);
+            }
+            Err(d) => {
+                eprint!("{}", diag::render(&d, path, source));
+                process::exit(1);
             }
         }
-        _ => {
-            let none = report.results.iter().map(|_| None).collect();
-            (report, none)
-        }
+    } else {
+        let none = report.results.iter().map(|_| None).collect();
+        (report, none)
     };
     let conflicts = engine::conflicts(&disagreements);
 
-    // Each ATTACK replays once, before anything is printed: an attack through a WS20 primitive
-    // stands only if its replay confirms it (part a decision 6).
     let replays: Vec<Option<(confirm_vm::Replay, u16)>> = report
         .results
         .iter()
@@ -433,7 +413,7 @@ fn attack_cmd(path: &str, args: &flags::Args) {
                 }
                 Verdict::Unknown(m) => println!("{}\n      {m}{differ}", verdict("UNKNOWN")),
                 Verdict::Unsupported(m) => {
-                    println!("{}\n      {m}{differ}", verdict("UNSUPPORTED"))
+                    println!("{}\n      {m}{differ}", verdict("UNSUPPORTED"));
                 }
                 Verdict::Vacuous(m) => println!("{}\n      {m}{differ}", verdict("VACUOUS")),
             }
@@ -446,7 +426,6 @@ fn attack_cmd(path: &str, args: &flags::Args) {
     attack_exit(&report);
 }
 
-/// Exit with [`ENGINE_CONFLICT`] if the engines conflict on any goal.
 fn engine_exit(conflicts: usize) {
     if conflicts > 0 {
         eprintln!(
@@ -456,10 +435,8 @@ fn engine_exit(conflicts: usize) {
     }
 }
 
-/// `milkybar attack --engine both`: a goal one engine proves and the other attacks.
 const ENGINE_CONFLICT: i32 = 5;
 
-/// Exit 0 when every goal HOLDS or is VACUOUS, 2 on any ATTACK, else 3.
 fn attack_exit(report: &milkybar_core::attack::AttackReport) -> ! {
     use milkybar_core::attack::Verdict;
 
@@ -475,7 +452,6 @@ fn attack_exit(report: &milkybar_core::attack::AttackReport) -> ! {
     })
 }
 
-/// `milkybar lang <check|run|test|ir> <file.mb> ...` (per-action flags enforced by `flags`).
 fn lang_main(args: &flags::Args) {
     let action = args.operands[0].as_str();
     let topic = format!("lang {action}");
@@ -630,13 +606,12 @@ fn lang_test(
     let mut tests_passed = 0usize;
     let mut tests_failed = 0usize;
     for path in paths {
-        let (program, sources) = match root::try_compile(path) {
-            Ok(pair) => pair,
-            Err(_) => {
-                println!("FAIL {path}: compile failed");
-                files_failed += 1;
-                continue;
-            }
+        let (program, sources) = if let Ok(pair) = root::try_compile(path) {
+            pair
+        } else {
+            println!("FAIL {path}: compile failed");
+            files_failed += 1;
+            continue;
         };
         for w in &program.warnings {
             eprintln!("{}", sources.render(w));

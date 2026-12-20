@@ -1,14 +1,9 @@
-//! The model `milkybar attack` checks under: assumptions no `threat` setting
-//! changes yet, then the threat settings in effect, each undeclared one marked
-//! `(default)`.
-
 use milkybar_core::ast::Protocol;
 
 const MODEL: &str = "model: sessions run one after another, never interleaved; role-level values are long-term, drawn once and shared by every session; `knows` is an authenticated channel the attacker cannot tamper with";
 
 const INTERLEAVED: &str = "model: sessions interleave, so a delivery may copy what another session sent, earlier or later; role-level values are long-term, drawn once and shared by every session; `knows` is an authenticated channel the attacker cannot tamper with";
 
-/// The header lines; `sessions` is the count the engine ran.
 pub(crate) fn lines(proto: &Protocol, sessions: usize) -> [String; 2] {
     let t = proto.threat.as_ref();
     let list = |names: Vec<String>| -> String {

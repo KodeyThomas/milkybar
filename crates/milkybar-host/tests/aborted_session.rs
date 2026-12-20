@@ -1,6 +1,3 @@
-//! A role that stops in one session takes none of its later draws, as `runtime::replay`
-//! evaluates no binding of a stopped role: the next session still sees the runtime's values.
-
 use std::collections::BTreeMap;
 
 use milkybar_core::attack::{AttackClaim, AttackTrace};
@@ -29,7 +26,6 @@ const SRC: &str = "protocol T {
     }
 }";
 
-/// Delivers `s` in session 0 as the scalar 7; everything else as sent.
 struct Forge<'a>(&'a Generated);
 
 impl Network for Forge<'_> {
@@ -50,7 +46,6 @@ fn a_stopped_role_takes_no_later_draws() {
         rng.fill_bytes(&mut wide);
         Value::Scalar(Fq::from_wide(GroupId::Ristretto255, &wide))
     };
-    // Every draw but `B.n#0`: B stops at its assert in session 0, before drawing `n`.
     let labels = ["A.x", "A.k#0", "A.t#0", "A.k#1", "B.n#1", "A.t#1"];
     let draws: Vec<(String, Value)> = labels.iter().map(|l| (l.to_string(), scalar())).collect();
     let forged = Value::Scalar(Fq::from_u64(GroupId::Ristretto255, 7));
@@ -86,14 +81,13 @@ fn a_stopped_role_takes_no_later_draws() {
     let first = &run.sessions[0];
     assert!(matches!(first.aborted[role("B")], Some(Abort::Rejected(_))));
     assert!(matches!(first.aborted[role("A")], Some(Abort::Blocked(_))));
-    // Session 1 sends R, s, n, u: the last four messages the replay put on the wire.
     let mut wire: Vec<(usize, usize)> = (g.messages.iter().enumerate())
         .filter_map(|(i, m)| match m.channel {
             Channel::Wire { wire, .. } => Some((wire, i)),
             Channel::Known => None,
         })
         .collect();
-    wire.sort();
+    wire.sort_unstable();
     let theirs = &report.wire[report.wire.len() - wire.len()..];
     for ((_, i), w) in wire.iter().zip(theirs) {
         let ours = run.sessions[1].sent[*i].as_deref().unwrap();

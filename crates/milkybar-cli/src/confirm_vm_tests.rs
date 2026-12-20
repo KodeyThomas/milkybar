@@ -9,7 +9,6 @@ fn example(path: &str) -> (String, Protocol) {
     (source, proto)
 }
 
-/// The protocol's first `ATTACK` trace.
 fn first_attack(proto: &Protocol) -> AttackTrace {
     let report = attack(proto, &AttackOptions::default(), &mut SplitMix64(7)).unwrap();
     report
@@ -22,8 +21,6 @@ fn first_attack(proto: &Protocol) -> AttackTrace {
         .expect("an attack")
 }
 
-/// In this attack Alice rejects in step `respond`, and the attacker sends `tA` in her name. With
-/// that `assert` skipped in her generated code, the VM's Alice sends `tA` herself.
 #[test]
 fn a_role_that_skips_an_assert_is_not_reproduced() {
     let profile = Profile::default_profile();
@@ -59,7 +56,6 @@ fn a_role_that_skips_an_assert_is_not_reproduced() {
     );
 }
 
-/// The derived secret is checked against the owner's serialised state, not the trace.
 #[test]
 fn a_wrong_secret_is_not_reproduced() {
     let profile = Profile::default_profile();

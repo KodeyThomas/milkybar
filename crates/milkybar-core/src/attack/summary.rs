@@ -1,20 +1,3 @@
-//! Entry summaries: the public form of the run seam (WS18 M9b; the symbolic VM's README,
-//! sections 4.1 and 4.6).
-//!
-//! `milkybar-symvm` lifts each entry of a protocol's compiled artifact once and resolves its
-//! byte inputs against the manifest: a state field becomes the role's variable, an inbox slot
-//! the delivered variable, a draw the binding that draws it. What it hands over is a
-//! [`Summary`], and the engine evaluates it with the same `Dual` arithmetic, atoms and
-//! interning as the AST engine (`eval.rs`), so the two engines' `RunData` can be compared
-//! value for value. `RunData` itself stays private: a public builder would have to expose the
-//! evaluator's atoms, markers and rewinding, and a second implementation of them could drift.
-//!
-//! The statement skeleton (which names a role block binds, in which order, and where it
-//! asserts) still comes from the AST, as does everything else the engine reads from the
-//! protocol that WS18 M10 has not yet rebased (the tag rule of `bind.rs`, special soundness and
-//! the soundness gate read the summary and its [`Message`]s); every value bound and every assertion's outcome come from the summary. Anything the summary cannot answer faithfully is a gap, which ends the run and
-//! takes every `HOLDS` from the report ([`super::source::RunSource::gap`]).
-
 use std::collections::{BTreeMap, HashMap};
 
 use rand_core::{CryptoRng, RngCore};
@@ -27,25 +10,18 @@ use crate::group::{Field, Fq, GroupId};
 use crate::span::Span;
 use crate::term::{Value, apply_binary};
 
-/// An index into [`Entry::nodes`].
 pub type NodeId = u32;
 
-/// One term of an entry summary, over the entry's inputs.
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
 pub enum Node {
-    /// The role's variable as the entry received it in its state.
     Field(String),
-    /// The value delivered for this variable: one of the entry's inbox slots.
     Inbox(String),
-    /// The `random(Scalar)` (or, with `bytes`, `random(Bytes<n>)` of `n` bytes) that the
-    /// binding of `var` draws.
     Draw {
         var: String,
         bytes: Option<usize>,
     },
     Generator(String),
     Identity,
-    /// A scalar constant, as its canonical residue in little-endian order.
     Const([u8; 32]),
     Add(NodeId, NodeId),
     Sub(NodeId, NodeId),
@@ -56,68 +32,45 @@ pub enum Node {
     PointAdd(NodeId, NodeId),
     PointDbl(NodeId),
     PointNeg(NodeId),
-    /// `Σ kᵢ·Pᵢ` over (scalar, point) pairs.
     Msm(Vec<(NodeId, NodeId)>),
     Eq(NodeId, NodeId),
     Not(NodeId),
     NonZero(NodeId),
-    /// `hash` (or `hash_scalar`) of a tag and payload items, each with its item kind (1 a
-    /// scalar, 2 a point, 3 bytes).
     Hash {
         scalar: bool,
         tag: String,
         items: Vec<(u8, NodeId)>,
     },
-    /// A byte string constant (`b"..."`, or a hex literal).
     Lit(Vec<u8>),
-    /// Bytes `i..j` of a byte string (`x[i..j]`).
     Slice(NodeId, usize, usize),
-    /// Byte strings concatenated in order (`x ++ y`).
     Cat(Vec<NodeId>),
-    /// A check that holds by construction: a scalar read back from the role's state, or the
-    /// decoding of a delivered value, which the delivery already decoded.
     True,
 }
 
-/// The assertion a constraint implements.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Check {
-    /// A protocol `assert` (in a role block or a `verify` block) at this span.
     Protocol(Span),
-    /// The decoding of a delivered value.
     Decode,
-    /// That a hashed or sent point has an encoding.
     Encode,
 }
 
-/// Which part of a role an entry runs.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Part {
-    /// Role-level bindings and imports.
     Setup,
-    /// Statements of this step.
     Step(String),
-    /// The role's `verify` blocks.
     Verify,
 }
 
-/// Maximum number of guarded paths (leaves) allowed per entry summary (`milkybar-symvm` README
-/// §4.5). Exceeding this cap fails closed (`UNKNOWN`).
 pub const MAX_PATHS: usize = 16;
 
-/// One guarded execution path (leaf) of an entry summary.
 #[derive(Clone, Debug)]
 pub struct Leaf {
     pub nodes: Vec<Node>,
-    /// The state variables the path changes, each with its new value.
     pub writes: Vec<(String, NodeId)>,
-    /// In execution order: a Bool node, the value it must have, and the assertion it is.
     pub constraints: Vec<(NodeId, bool, Check)>,
-    /// Bool nodes and the direction this path holds along.
     pub guards: Vec<(NodeId, bool)>,
 }
 
-/// The summary of one entry: its guarded execution paths (leaves).
 #[derive(Clone, Debug)]
 pub struct Entry {
     pub symbol: String,
@@ -127,55 +80,43 @@ pub struct Entry {
 }
 
 impl Entry {
-    /// The sole leaf when the entry has exactly one path.
     pub fn single(&self) -> Option<&Leaf> {
         (self.paths.len() == 1).then(|| &self.paths[0])
     }
 }
 
-/// A message of the protocol, from the manifest: a send, or a role-level `knows` import.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Message {
     pub from: String,
     pub to: String,
     pub var: String,
-    /// A `knows` import rather than a send on the network.
     pub known: bool,
 }
 
-/// Where a role's state variable gets its value, from the manifest's labels.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Origin {
     Secret,
     Nonce,
     Public,
     Let,
-    /// Read from a wire message.
     Received,
-    /// Imported by a role-level `knows`.
     Knows,
 }
 
-/// Every entry of a protocol's artifact, or why the protocol has no faithful summary.
 #[derive(Clone, Debug, Default)]
 pub struct Summary {
     pub entries: Vec<Entry>,
-    /// Every message of the protocol, in the manifest's order.
     pub messages: Vec<Message>,
-    /// `(role, var, origin)` of every role's state variable, from the manifest's labels.
     pub origins: Vec<(String, String, Origin)>,
-    /// Set when some entry did not lift whole or failed validation: no run is built.
     pub gap: Option<String>,
 }
 
 impl Summary {
-    /// Whether any entry has other than a single lifted path.
     pub fn has_branches(&self) -> bool {
         self.entries.iter().any(|e| e.paths.len() != 1)
     }
 }
 
-/// The scalar a [`Node::Const`] holds, if it is canonical in `group`.
 pub(super) fn const_scalar(group: GroupId, le: &[u8; 32]) -> Option<Fq> {
     let mut b = *le;
     if group == GroupId::Secp256k1 {
@@ -184,28 +125,22 @@ pub(super) fn const_scalar(group: GroupId, le: &[u8; 32]) -> Option<Fq> {
     Fq::from_canonical(group, &b)
 }
 
-/// A binding: its role, its step (`None` at role level) and its variable.
 type Binding = (String, Option<String>, String);
 
-/// `(leaf, node)` pairs for a binding across an entry's leaves.
 type LeafNodes = Vec<(usize, NodeId)>;
 type LeafSlice<'a> = &'a [(usize, NodeId)];
 
-/// An entry binding's location: `(entry, leaves)`.
 type Writer = Result<(usize, LeafNodes), String>;
 
-/// The engine's index of a [`Summary`] against the protocol's statements, built once.
 pub(super) struct Prepared<'s> {
     pub(super) summary: &'s Summary,
     writes: HashMap<Binding, Writer>,
-    /// A protocol assertion's span: its entry and `(leaf, constraint)` per leaf.
     asserts: HashMap<Span, (usize, Vec<(usize, usize)>)>,
-    /// Why no run can be built, if no run can.
     pub(super) gap: Option<String>,
 }
 
 impl<'s> Prepared<'s> {
-    pub(super) fn new(proto: &Protocol, summary: &'s Summary) -> Prepared<'s> {
+    pub(super) fn new(proto: &Protocol, summary: &'s Summary) -> Self {
         let mut p = Prepared {
             summary,
             writes: HashMap::new(),
@@ -245,7 +180,6 @@ impl<'s> Prepared<'s> {
                     Part::Verify => continue,
                 };
                 for (var, n) in &leaf.writes {
-                    // A received value is bound by the delivery, not by a statement.
                     if !matches!(leaf.nodes[*n as usize], Node::Inbox(_)) {
                         let key: (&str, Option<&str>, &str) = (&entry.role, step, var);
                         by_part.entry(key).or_default().push((e, l, *n));
@@ -253,7 +187,6 @@ impl<'s> Prepared<'s> {
                 }
             }
         }
-        // Each statement's entry, and the entries no statement reaches.
         let mut reached = vec![false; summary.entries.len()];
         let mut bind = |role: &str, step: Option<&str>, var: &str, twice: bool| {
             let found = match by_part.get(&(role, step, var)).map(Vec::as_slice) {
@@ -308,7 +241,6 @@ impl<'s> Prepared<'s> {
         for &(e, _) in p.asserts.values() {
             reached[e] = true;
         }
-        // An entry no statement reaches only receives: its checks must hold by construction.
         for (entry, _) in summary.entries.iter().zip(&reached).filter(|(_, r)| !**r) {
             let all_trivial = entry.paths.iter().all(|leaf| {
                 let trivial = |n: NodeId| leaf.nodes[n as usize] == Node::True;
@@ -328,8 +260,6 @@ impl<'s> Prepared<'s> {
     }
 }
 
-/// An entry the run is inside, for one role instance: the role's variables as the entry
-/// received them, the selected leaf (once its guards decide), and each node's value so far.
 struct Open<F: Field> {
     entry: usize,
     leaf: Option<usize>,
@@ -340,18 +270,15 @@ struct Open<F: Field> {
     aborted: bool,
 }
 
-/// One run's evaluation of a [`Prepared`] summary.
 pub(super) struct VmRun<'p, F: Field> {
     prepared: &'p Prepared<'p>,
-    /// By `(session, role)`; `None` is role level.
     open: BTreeMap<(Option<usize>, String), Open<F>>,
-    /// The variable whose binding is being evaluated: only it may draw.
     drawing: Option<String>,
     pub(super) gap: Option<String>,
 }
 
 impl<'p, F: Field> VmRun<'p, F> {
-    pub(super) fn new(prepared: &'p Prepared<'p>) -> VmRun<'p, F> {
+    pub(super) fn new(prepared: &'p Prepared<'p>) -> Self {
         VmRun {
             prepared,
             open: BTreeMap::new(),
@@ -372,7 +299,6 @@ impl<'p, F: Field> VmRun<'p, F> {
         &summary.entries[e]
     }
 
-    /// Enters entry `e` for the role instance, first leaving the one it was inside.
     fn enter<R: RngCore + CryptoRng>(
         &mut self,
         ctx: &mut Ctx<'_, R, F>,
@@ -381,8 +307,6 @@ impl<'p, F: Field> VmRun<'p, F> {
         env: &Env<F>,
     ) -> Result<(), Ev> {
         if let Some(o) = self.open.get_mut(key).filter(|o| o.entry == e) {
-            // A value bound since the entry began (an import, a delivery) is one it reads as
-            // received; one it rebinds itself it reads as its own node, never as a field.
             for (k, d) in env {
                 o.start.entry(k.clone()).or_insert_with(|| d.clone());
             }
@@ -409,7 +333,6 @@ impl<'p, F: Field> VmRun<'p, F> {
         Ok(())
     }
 
-    /// Selects the unique leaf whose guards match the run's concrete values.
     fn select_leaf<R: RngCore + CryptoRng>(
         &mut self,
         ctx: &mut Ctx<'_, R, F>,
@@ -442,8 +365,6 @@ impl<'p, F: Field> VmRun<'p, F> {
         }
     }
 
-    /// Leaves the entry the role instance is inside: the guards it assumed must hold, and so
-    /// must every constraint no statement checked, unless the role already stopped.
     fn leave<R: RngCore + CryptoRng>(
         &mut self,
         ctx: &mut Ctx<'_, R, F>,
@@ -475,7 +396,6 @@ impl<'p, F: Field> VmRun<'p, F> {
         Ok(())
     }
 
-    /// Leaves every entry: the end of the run.
     pub(super) fn finish<R: RngCore + CryptoRng>(
         &mut self,
         ctx: &mut Ctx<'_, R, F>,
@@ -502,8 +422,6 @@ impl<'p, F: Field> VmRun<'p, F> {
         }
     }
 
-    /// The value the summary gives the binding of `var`; `random` says the statement is a
-    /// `random(..)` draw, which its node must then be.
     #[allow(clippy::too_many_arguments)]
     pub(super) fn binding<R: RngCore + CryptoRng>(
         &mut self,
@@ -537,8 +455,6 @@ impl<'p, F: Field> VmRun<'p, F> {
     }
 
     #[allow(clippy::too_many_arguments)]
-    /// A `random(..)` binding the rewinding replays from its first session: its node must be
-    /// that draw, which then stands for it in the rest of the entry.
     pub(super) fn replayed_draw<R: RngCore + CryptoRng>(
         &mut self,
         ctx: &mut Ctx<'_, R, F>,
@@ -580,8 +496,6 @@ impl<'p, F: Field> VmRun<'p, F> {
         Ok((e, leaves))
     }
 
-    /// The outcome of the protocol assertion at `span`, as a Bool: whether its constraint has
-    /// the value the entry needs.
     pub(super) fn assertion<R: RngCore + CryptoRng>(
         &mut self,
         ctx: &mut Ctx<'_, R, F>,
@@ -631,8 +545,6 @@ impl<'p, F: Field> VmRun<'p, F> {
         r
     }
 
-    /// The two sides of the `verify` assertion at `span` when it is an equality the entry needs
-    /// to hold, for the derivation search's acceptance condition.
     pub(super) fn sides<R: RngCore + CryptoRng>(
         &mut self,
         ctx: &mut Ctx<'_, R, F>,
@@ -659,9 +571,6 @@ impl<'p, F: Field> VmRun<'p, F> {
         sides
     }
 
-    /// The values both sides of the `verify` assertion at `span` already have, when it is an
-    /// equality the entry needs to hold: read back after the assertion is checked, so nothing
-    /// new is evaluated.
     pub(super) fn side_values(
         &self,
         session: usize,
@@ -782,8 +691,6 @@ impl<'p, F: Field> VmRun<'p, F> {
                 acc
             }
             &Node::Inv(a) => match self.node(ctx, open, leaf, a)? {
-                // The compiled entry traps on `inv(0)`: the participant aborts, as in the AST
-                // engine, and the rest of the run goes on without it.
                 Dual {
                     val: Value::Scalar(s),
                     ..
@@ -854,7 +761,6 @@ impl<'p, F: Field> VmRun<'p, F> {
                 ctx.hash(*scalar, tag, &payload)?
             }
             Node::True => bool_dual(true),
-            // Byte strings exactly as `eval.rs` evaluates literals, slices and `++`.
             Node::Lit(b) => Dual {
                 sym: Sym::Cat(vec![bytes::Part::Lit(b.clone())]),
                 val: Value::Bytes(b.clone()),
@@ -903,7 +809,6 @@ impl<'p, F: Field> VmRun<'p, F> {
         Ok(d)
     }
 
-    /// `a op b` exactly as `eval.rs` evaluates it.
     fn binary(&mut self, op: BinaryOp, a: Dual<F>, b: Dual<F>) -> Result<Dual<F>, Ev> {
         let sym = match (op, &a.sym, &b.sym) {
             (BinaryOp::Add, Sym::Scalar(x), Sym::Scalar(y)) => Sym::Scalar(x.add(y)),
