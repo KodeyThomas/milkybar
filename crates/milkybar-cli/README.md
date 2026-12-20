@@ -95,8 +95,8 @@ the AST runtime's on every honest run of `examples/`. With `--tamper` or
 `--drop` a role stops at its first failed check, so its later checks print
 `NOT RUN` where the runtime prints `FAIL`. A trap prints the protocol code it
 maps to through the manifest `source_map` and exits 1; running out of gas
-exits 3. The hidden `--engine runtime` runs the AST runtime instead, the
-oracle until WS18 M5 (`--engine vm` is the default).
+exits 3. The AST runtime is a test oracle only, in `milkybar-oracle`
+(`crates/milkybar-host/tests/differential.rs` diffs the two outputs).
 
 ## `milkybar attack` header
 

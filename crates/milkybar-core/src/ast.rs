@@ -210,6 +210,9 @@ pub struct ThreatDecl {
     pub network: Option<Ident>,
     pub passive: bool,
     pub corrupt: Vec<Ident>,
+    /// `corrupt R after step s;`: `R` is corrupted once step `s` has run
+    /// (attack README §5).
+    pub corrupt_after: Vec<TimedCorrupt>,
     pub leaks: Vec<LeakDecl>,
     /// `interleave;`: sessions may run concurrently (attack README §4).
     pub interleave: bool,
@@ -219,12 +222,36 @@ pub struct ThreatDecl {
     pub span: Span,
 }
 
+impl ThreatDecl {
+    /// Whether any role is corrupted, from the start or after a step.
+    pub fn corrupts(&self) -> bool {
+        !self.corrupt.is_empty() || !self.corrupt_after.is_empty()
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct TimedCorrupt {
+    pub role: Ident,
+    pub after_step: Ident,
+    pub span: Span,
+}
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct LeakDecl {
     pub owner: Ident,
     pub var: Ident,
     pub after_step: Option<Ident>,
     pub span: Span,
+}
+
+/// The compromise point of a timed secrecy goal.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct TimedGoal {
+    /// `healing`: the owner is corrupted at `step` and the target, bound after
+    /// it, must recover; otherwise `forward` with every role's long-term state
+    /// revealed once `step` has run.
+    pub healing: bool,
+    pub step: Ident,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -239,6 +266,8 @@ pub enum GoalKind {
         owner: Ident,
         var: Ident,
         forward: bool,
+        /// `forward after step s` or `healing after step s` (attack README §5.2).
+        timed: Option<TimedGoal>,
     },
     Agreement {
         verifier: Ident,

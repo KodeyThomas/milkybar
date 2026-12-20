@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
 # check/run every example protocol (including the examples/groups twins) and diff attack verdicts against
-# examples/goals/expected.txt and examples/concurrent/expected.txt (the latter also records RosLinear notes).
+# examples/goals/expected.txt, examples/concurrent/expected.txt (which also records RosLinear notes) and
+# examples/timed/expected.txt (timed corruption, attack README §5).
 # Every ATTACK must be confirmed by its VM replay.
 # Record intended verdict changes with UPDATE_GOLDEN=1.
 set -euo pipefail
@@ -24,7 +25,7 @@ is_bad() {
     esac
 }
 
-for file in examples/*.mb examples/goals/*.mb examples/groups/*.mb examples/concurrent/*.mb; do
+for file in examples/*.mb examples/goals/*.mb examples/groups/*.mb examples/concurrent/*.mb examples/timed/*.mb; do
     if is_bad "$file"; then
         if "$bin" check "$file" >/dev/null 2>&1; then
             echo "FAIL check accepted $file; a bad_* protocol must be rejected"
@@ -45,7 +46,7 @@ done
 verdicts=$(mktemp)
 trap 'rm -f "$verdicts"' EXIT
 
-for dir in examples/goals examples/concurrent; do
+for dir in examples/goals examples/concurrent examples/timed; do
     golden=$dir/expected.txt
     : >"$verdicts"
     for file in "$dir"/*.mb; do

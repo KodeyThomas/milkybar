@@ -105,6 +105,8 @@ impl FuncAsm {
         self.add(Item::Jump(opcode::JUMPI, label.to_string()))
     }
 
+    /// `CALL` the function with global index `func`. In a `vm-isa-2` program
+    /// the assembler writes the slot of `func` in this function's import list.
     pub fn call(&mut self, func: u32) -> &mut Self {
         self.add(Item::Call(func))
     }
@@ -166,10 +168,33 @@ impl Program {
         bases
     }
 
+    /// Each function's `vm-isa-2` import list: its callees' global indices in
+    /// first-use order, without duplicates, as the verifier requires. Empty in
+    /// `vm-isa-1`.
+    fn import_lists(&self) -> Vec<Vec<u32>> {
+        self.funcs
+            .iter()
+            .map(|f| {
+                let mut list: Vec<u32> = Vec::new();
+                if self.isa == Isa::V2 {
+                    for item in &f.items {
+                        if let Item::Call(g) = item
+                            && !list.contains(g)
+                        {
+                            list.push(*g);
+                        }
+                    }
+                }
+                list
+            })
+            .collect()
+    }
+
     /// Emits the container with the given per-function `declared_max_stack`.
     pub fn assemble_with_declared(&self, declared: &[u32]) -> Vec<u8> {
         assert_eq!(declared.len(), self.funcs.len());
         let bases = self.bases();
+        let imports = self.import_lists();
         let code_len: u32 = self.funcs.iter().map(|f| f.len).sum();
 
         let mut code = Vec::with_capacity(code_len as usize);
@@ -198,9 +223,13 @@ impl Program {
                         code.push(*op);
                         code.extend_from_slice(&target.to_be_bytes());
                     }
-                    Item::Call(idx) => {
+                    Item::Call(g) => {
+                        let imm = match self.isa {
+                            Isa::V1 => *g,
+                            Isa::V2 => imports[fi].iter().position(|c| c == g).unwrap() as u32,
+                        };
                         code.push(opcode::CALL);
-                        code.extend_from_slice(&idx.to_be_bytes());
+                        code.extend_from_slice(&imm.to_be_bytes());
                     }
                     Item::Trap(reason) => {
                         code.push(opcode::TRAP);
@@ -212,20 +241,26 @@ impl Program {
         }
         debug_assert_eq!(code.len(), code_len as usize);
 
-        let mut out = Vec::with_capacity(24 + 16 * self.funcs.len() + code.len());
+        let import_count: usize = imports.iter().map(Vec::len).sum();
+        let mut out =
+            Vec::with_capacity(24 + 16 * self.funcs.len() + 4 * import_count + code.len());
         out.extend_from_slice(&crate::verifier::MAGIC);
         out.extend_from_slice(&self.isa.version().to_be_bytes());
         out.extend_from_slice(&self.isa.header_flags().to_be_bytes());
         out.extend_from_slice(&self.isa.gas_schedule_id().to_be_bytes());
         out.extend_from_slice(&code_len.to_be_bytes());
         out.extend_from_slice(&(self.funcs.len() as u32).to_be_bytes());
-        out.extend_from_slice(&0u32.to_be_bytes());
+        out.extend_from_slice(&(import_count as u32).to_be_bytes());
         for (i, f) in self.funcs.iter().enumerate() {
             out.extend_from_slice(&bases[i].to_be_bytes());
             out.extend_from_slice(&f.nargs.to_be_bytes());
             out.extend_from_slice(&f.nrets.to_be_bytes());
             out.extend_from_slice(&declared[i].to_be_bytes());
-            out.extend_from_slice(&0u32.to_be_bytes());
+            out.extend_from_slice(&(imports[i].len() as u16).to_be_bytes());
+            out.extend_from_slice(&[0, 0]); // fflags, reserved
+        }
+        for g in imports.iter().flatten() {
+            out.extend_from_slice(&g.to_be_bytes());
         }
         out.extend_from_slice(&code);
         out

@@ -492,6 +492,21 @@ impl<'a> Ctx<'a> {
             );
         }
 
+        // Every `after step <name>` names a step (attack README §5.3).
+        let threat_steps = self.proto.threat.iter().flat_map(|t| {
+            let leaks = t.leaks.iter().filter_map(|l| l.after_step.as_ref());
+            leaks.chain(t.corrupt_after.iter().map(|c| &c.after_step))
+        });
+        let goal_steps = self.proto.goals.iter().filter_map(|g| match &g.kind {
+            GoalKind::Secrecy { timed, .. } => timed.as_ref().map(|t| &t.step),
+            _ => None,
+        });
+        for step in threat_steps.chain(goal_steps) {
+            if !self.proto.steps.iter().any(|s| s.name.name == step.name) {
+                self.error(format!("unknown step `{}`", step.name), step.span);
+            }
+        }
+
         // Roles
         let mut role_names = HashMap::new();
         for role in &self.proto.roles {

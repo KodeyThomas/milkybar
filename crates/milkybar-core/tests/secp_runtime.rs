@@ -9,8 +9,9 @@ use milkybar_core::analyzer::analyze;
 use milkybar_core::ast::Protocol;
 use milkybar_core::group::{Elem, GroupId};
 use milkybar_core::parser::parse_str;
-use milkybar_core::runtime::{Fault, OsRng, Replay, RunOptions, RunReport, Value, replay, run};
+use milkybar_core::runtime::{Fault, OsRng, Replay, RunOptions, RunReport, replay, run};
 use milkybar_core::span::{Diagnostic, Severity};
+use milkybar_core::term::Value;
 
 const SECP: &str = "group G = Secp256k1 encoding sec1_compressed hash sha256;";
 

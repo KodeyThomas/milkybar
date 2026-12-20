@@ -25,7 +25,7 @@ pub use check::check;
 pub use interpret::{
     CallFailure, InterpOptions, Outcome, TestOutcome, TrapKind, call_function, run_tests,
 };
-pub use module::{Loaded, compile_root};
+pub use module::{Loaded, compile_bundle, compile_root};
 pub use pretty::pretty_program;
 pub use span::{Diagnostic, Severity, SourceMap, Span};
 pub use types::{Bits, Label, Type};

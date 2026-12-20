@@ -1,14 +1,15 @@
-//! Position independence of `vm-isa-2` jumps: the same functions assembled in
+//! Position independence of `vm-isa-2`: the same functions assembled in
 //! shuffled layouts, with unrelated padding functions between them, encode
-//! their leaf bodies identically and run identically once every pc is mapped
-//! to `(function, offset)`. `CALL` immediates still name global indices until
-//! import tables land, so only bodies without calls are compared byte for byte.
+//! their bodies identically, have equal function hashes, and run identically
+//! once every pc and function index is mapped to `(function, offset)`. The
+//! set includes a self-recursive function, run to a few depths and past the
+//! profile's call depth.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 
 use milkybar_vm::asm::{FuncAsm, Program};
 use milkybar_vm::opcode::*;
-use milkybar_vm::{Event, Isa, Outcome, Profile, TraceRecorder, U256, VerifiedArtifact};
+use milkybar_vm::{Event, Isa, Outcome, Profile, TraceRecorder, TrapKind, U256, VerifiedArtifact};
 
 const DUP2: u8 = DUP1 + 1;
 /// Collatz steps allowed before `collatz_len` traps.
@@ -75,6 +76,24 @@ fn entry(ix: &Index) -> FuncAsm {
     f
 }
 
+/// `n -> n == 0 ? 0 : 1 + countdown(n - 1)`: a self-import.
+fn countdown(ix: &Index) -> FuncAsm {
+    let mut f = FuncAsm::new(1, 1);
+    f.op(DUP1).op(ISZERO).jumpi("base");
+    f.push_u64(1).op(SWAP1).op(SUB);
+    f.call(ix["countdown"]).op(POP).push_u64(1).op(ADD).op(RET);
+    f.label("base").op(RET);
+    f
+}
+
+/// Returns `countdown(n)`.
+fn recurse(ix: &Index) -> FuncAsm {
+    let mut f = FuncAsm::new(1, 0);
+    f.call(ix["countdown"]).op(POP).push_u64(0).op(MSTORE);
+    f.push_u64(32).push_u64(0).op(RETURN);
+    f
+}
+
 /// A never-called function of a size set by `k`, with its own jumps.
 fn padding(k: usize) -> FuncAsm {
     let mut f = FuncAsm::new(0, 0);
@@ -89,13 +108,14 @@ fn padding(k: usize) -> FuncAsm {
 /// Builds a function, given the global index of every function by name.
 type Build = fn(&Index) -> FuncAsm;
 
-const SUBJECTS: [(&str, Build); 4] = [
+const SUBJECTS: [(&str, Build); 6] = [
     ("sum_to", sum_to),
     ("collatz_step", collatz_step),
     ("collatz_len", collatz_len),
     ("entry", entry),
+    ("countdown", countdown),
+    ("recurse", recurse),
 ];
-const LEAVES: [&str; 2] = ["sum_to", "collatz_step"];
 
 /// One assembled layout: the function at each global index, by name.
 struct Layout {
@@ -146,6 +166,10 @@ impl Layout {
         &self.bytes[start..start + len]
     }
 
+    fn hash(&self, name: &str) -> [u8; 32] {
+        self.art.function_hash(self.index(name)).unwrap()
+    }
+
     /// The function containing `pc` and the offset from its `entry_pc`.
     fn locate(&self, pc: u32) -> (&'static str, u32) {
         let i = (0..self.names.len())
@@ -154,23 +178,22 @@ impl Layout {
         (self.names[i], pc - self.art.funcs()[i].entry_pc)
     }
 
-    /// Runs `entry(n)`; the outcome and trace with every pc and function index
-    /// replaced by a layout-free name and offset.
-    fn run(&self, n: u64, profile: &Profile) -> (Outcome, Vec<(&'static str, Event)>) {
+    /// Runs `entry(n)`; the outcome (a trap located by function name and
+    /// offset) and trace with every pc and function index replaced by a
+    /// layout-free name and offset.
+    fn run(&self, entry: &str, n: u64, profile: &Profile) -> (Outcome, Run) {
         let mut rec = TraceRecorder::new(1 << 20);
-        let entry = self.index("entry");
         let outcome = self
             .art
-            .execute_observed(entry, &[U256::from_u64(n)], profile, &mut rec)
+            .execute_observed(self.index(entry), &[U256::from_u64(n)], profile, &mut rec)
             .unwrap();
         assert!(!rec.truncated());
-        let outcome = match outcome {
+        let (outcome, trapped) = match outcome {
             Outcome::Trap { kind, pc, gas_used } => {
                 let (name, pc) = self.locate(pc);
-                assert_eq!(name, "collatz_len");
-                Outcome::Trap { kind, pc, gas_used }
+                (Outcome::Trap { kind, pc, gas_used }, name)
             }
-            other => other,
+            other => (other, ""),
         };
         let trace = rec
             .events
@@ -204,8 +227,15 @@ impl Layout {
                 other => ("", other),
             })
             .collect();
-        (outcome, trace)
+        (outcome, Run { trapped, trace })
     }
+}
+
+/// A run's layout-free trace, and the function a trap stopped in.
+#[derive(Debug, PartialEq)]
+struct Run {
+    trapped: &'static str,
+    trace: Vec<(&'static str, Event)>,
 }
 
 fn profile_v2() -> Profile {
@@ -234,22 +264,25 @@ fn shuffled_layouts_run_identically() {
         "layouts must move code"
     );
 
-    for leaf in LEAVES {
-        assert!(
-            layouts
-                .iter()
-                .all(|l| l.body(leaf) == layouts[0].body(leaf)),
-            "{leaf} encodes differently across layouts"
-        );
+    for (name, _) in SUBJECTS {
+        let (body, hash) = (layouts[0].body(name), layouts[0].hash(name));
+        for l in &layouts[1..] {
+            assert_eq!(l.body(name), body, "{name} encodes differently");
+            assert_eq!(l.hash(name), hash, "{name} hashes differently");
+        }
     }
+    // The hashes tell the subjects apart.
+    let hashes: HashSet<[u8; 32]> = SUBJECTS.iter().map(|(n, _)| layouts[0].hash(n)).collect();
+    assert_eq!(hashes.len(), SUBJECTS.len());
     let cases = [(0, &profile), (1, &profile), (6, &profile), (7, &profile)];
     let cases = cases.into_iter().chain([(27, &profile), (7, &out_of_gas)]);
     let mut kinds = Vec::new();
     for (n, profile) in cases {
-        let want = layouts[0].run(n, profile);
+        let want = layouts[0].run("entry", n, profile);
         for l in &layouts[1..] {
-            assert_eq!(l.run(n, profile), want, "n = {n}");
+            assert_eq!(l.run("entry", n, profile), want, "n = {n}");
         }
+        assert!(matches!(want.1.trapped, "" | "collatz_len"));
         kinds.push(match want.0 {
             Outcome::Success { .. } => "success",
             Outcome::Revert { .. } => "revert",
@@ -267,6 +300,78 @@ fn shuffled_layouts_run_identically() {
         "out of gas",
     ];
     assert_eq!(kinds, want);
+}
+
+#[test]
+fn self_recursion_runs_identically() {
+    let profile = profile_v2();
+    let layouts: Vec<Layout> = (0..12)
+        .map(|seed| layout(Isa::V2, seed, seed as usize % 6, &profile))
+        .collect();
+    let depth = profile.call_depth;
+    for n in [0, 1, 5, depth - 2, depth - 1, depth + 40] {
+        let want = layouts[0].run("recurse", n, &profile);
+        for l in &layouts[1..] {
+            assert_eq!(l.run("recurse", n, &profile), want, "n = {n}");
+        }
+        let calls = want
+            .1
+            .trace
+            .iter()
+            .filter(|(name, e)| *name == "countdown" && matches!(e, Event::Call { .. }))
+            .count() as u64;
+        // `recurse` and `n` nested `countdown` frames fit in `call_depth` frames.
+        if n < depth - 1 {
+            let mut word = [0u8; 32];
+            word[24..].copy_from_slice(&n.to_be_bytes());
+            assert!(
+                matches!(&want.0, Outcome::Success { output, .. } if *output == word),
+                "n = {n}: {}",
+                want.0
+            );
+            assert_eq!(calls, n + 1);
+        } else {
+            // The call that would open frame `call_depth + 1`, at the same
+            // place in every layout.
+            let Outcome::Trap { kind, pc, .. } = want.0 else {
+                panic!("n = {n}: {}", want.0)
+            };
+            assert_eq!((kind, want.1.trapped), (TrapKind::CallDepth, "countdown"));
+            assert_eq!(
+                pc,
+                layouts[0]
+                    .body("countdown")
+                    .iter()
+                    .position(|&b| b == CALL)
+                    .unwrap() as u32
+            );
+            assert_eq!(calls, depth - 1);
+        }
+    }
+}
+
+/// A caller's hash binds its callee's: two artifacts whose caller bodies are
+/// byte-identical, calling leaves that differ, give the callers different
+/// hashes.
+#[test]
+fn hash_binds_the_callee() {
+    let hashes = |leaf_value: u64| {
+        let mut p = Program::with_isa(Isa::V2);
+        p.func(0, 0).call(1).op(POP).op(POP).op(STOP);
+        p.func(0, 1).push_u64(leaf_value).op(RET);
+        let (bytes, art) = p.build_with_bytes(&profile_v2(), Some(0)).unwrap();
+        let code = bytes[bytes.len() - art.code().len()..].to_vec();
+        let caller = code[..art.region_end(0) as usize].to_vec();
+        (
+            caller,
+            art.function_hash(0).unwrap(),
+            art.function_hash(1).unwrap(),
+        )
+    };
+    let (a, b) = (hashes(1), hashes(2));
+    assert_eq!(a.0, b.0, "caller bodies are byte-identical");
+    assert_ne!(a.2, b.2);
+    assert_ne!(a.1, b.1);
 }
 
 #[test]

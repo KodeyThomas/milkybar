@@ -70,9 +70,10 @@ const HELP: &[(&str, &str)] = &[
     ),
     (
         "lang",
-        "milkybar lang <check|run|ir> <file.mb> [--secrecy] [--fuel N] [--mem N] [--depth N]
+        "milkybar lang <check|run|ir> <file.mb> [--bundle NAME] [--secrecy] [--fuel N] [--mem N] [--depth N]
        milkybar lang audit <file.mb>... [--secret FN.PARAM]...
   Type-check an implementation-language file, run its `test` blocks or print its IR.
+  --bundle NAME compiles the file after the files of that lib/lang/bundles.txt bundle.
   --secrecy (check only) reports every sink a secret reaches, as warnings.
   The limits apply to `run`.
   `audit` compiles the files as one program and lists every `declassify` and every sink a
@@ -276,19 +277,15 @@ fn seeded_rng(seed: Option<[u8; 32]>) -> Sha256CtrDrbg {
 
 fn run_cmd(path: &str, args: &flags::Args) {
     let usage = |m: &str| -> ! { flags::usage("run", m) };
-    let options = milkybar_core::runtime::RunOptions {
-        faults: vm_run::faults(args),
-    };
+    let faults = vm_run::faults(args);
     let (unchecked, trace) = (args.has("--unchecked"), args.has("--trace"));
     let seed = args.value("--seed").map(|v| {
         parse_seed_arg(v).unwrap_or_else(|_| usage("--seed needs 0x plus 64 lowercase hex digits"))
     });
-    // Hidden: the AST runtime, the oracle the VM run is checked against (WS18 M2).
-    let runtime = match args.value("--engine") {
-        None | Some("vm") => false,
-        Some("runtime") => true,
-        _ => usage("--engine needs `vm` or `runtime`"),
-    };
+    // Hidden: the AST runtime is a test oracle only (`milkybar-oracle`, WS18 M5).
+    if args.value("--engine").is_some_and(|e| e != "vm") {
+        usage("--engine needs `vm`");
+    }
     let source = &read_source(path);
     let ast = parse_or_exit(path, source);
 
@@ -307,73 +304,10 @@ fn run_cmd(path: &str, args: &flags::Args) {
         }
     }
 
-    if !runtime {
-        let profile = isa::apply(milkybar_vm::Profile::default_profile(), isa::DEFAULT);
-        let mut rng = seeded_rng(seed);
-        let faults = options.faults;
-        if let Err(u) = vm_run::session(path, source, &ast, profile, faults, &mut rng, trace) {
-            process::exit(if u.exhausted { 3 } else { 1 });
-        }
-        return;
-    }
-    let report = match milkybar_core::runtime::run(&ast, &options, &mut seeded_rng(seed)) {
-        Ok(r) => r,
-        Err(d) => {
-            eprint!("{}", diag::render(&d, path, source));
-            process::exit(1);
-        }
-    };
-
-    println!("protocol {}", ast.name.name);
-    for m in &report.wire {
-        let kind = if m.revealed { "reveal" } else { "send" };
-        match &m.delivered {
-            None => println!(
-                "  [{}] {} -> {} {kind} {}: DROPPED",
-                m.step, m.from, m.to, m.var
-            ),
-            Some(d) if *d != m.sent => println!(
-                "  [{}] {} -> {} {kind} {}: {}  (TAMPERED, sent {})",
-                m.step,
-                m.from,
-                m.to,
-                m.var,
-                d.display(),
-                m.sent.display()
-            ),
-            Some(d) => println!(
-                "  [{}] {} -> {} {kind} {}: {}",
-                m.step,
-                m.from,
-                m.to,
-                m.var,
-                d.display()
-            ),
-        }
-    }
-    if trace {
-        for (role, vars) in &report.roles {
-            println!("  role {role}:");
-            for (k, v) in vars {
-                println!("    {k} = {}", v.display());
-            }
-        }
-    }
-    let mut failed = 0;
-    for c in &report.checks {
-        let (line, _) = c.span.line_col(source);
-        println!(
-            "  {} line {line}: {}",
-            c.scope,
-            if c.passed { "PASS" } else { "FAIL" }
-        );
-        if !c.passed {
-            failed += 1;
-        }
-    }
-    if failed > 0 {
-        eprintln!("{failed} assertion(s) failed");
-        process::exit(1);
+    let profile = isa::apply(milkybar_vm::Profile::default_profile(), isa::DEFAULT);
+    let mut rng = seeded_rng(seed);
+    if let Err(u) = vm_run::session(path, source, &ast, profile, faults, &mut rng, trace) {
+        process::exit(if u.exhausted { 3 } else { 1 });
     }
 }
 
@@ -524,7 +458,7 @@ fn attack_exit(report: &milkybar_core::attack::AttackReport) -> ! {
     })
 }
 
-/// `milkybar lang <check|run|ir> <file.mb> [--secrecy] [--fuel N] [--mem N] [--depth N]`.
+/// `milkybar lang <check|run|ir> <file.mb> [--secrecy] [--bundle NAME] [--fuel N] [--mem N] [--depth N]`.
 fn lang_main(args: &flags::Args) {
     let usage = |m: &str| -> ! { flags::usage("lang", m) };
     let [action, path] = &args.operands[..] else {
@@ -540,7 +474,11 @@ fn lang_main(args: &flags::Args) {
     if secrecy && action != "check" {
         usage("`--secrecy` only applies to `milkybar lang check`");
     }
-    for (flag, value) in args.flags().filter(|(f, _)| *f != "--secrecy") {
+    let bundle = args.value("--bundle").map(str::to_string);
+    for (flag, value) in args
+        .flags()
+        .filter(|(f, _)| !matches!(*f, "--secrecy" | "--bundle"))
+    {
         if action != "run" {
             usage(&format!("`{flag}` only applies to `milkybar lang run`"));
         }
@@ -554,11 +492,17 @@ fn lang_main(args: &flags::Args) {
             _ => options.call_depth = value.min(u32::MAX as u64) as u32,
         }
     }
-    lang_cmd(action, path, &options, secrecy);
+    lang_cmd(action, path, bundle.as_deref(), &options, secrecy);
 }
 
-fn lang_cmd(action: &str, path: &str, options: &milkybar_lang::InterpOptions, secrecy: bool) {
-    let (program, sources) = root::compile(path);
+fn lang_cmd(
+    action: &str,
+    path: &str,
+    bundle: Option<&str>,
+    options: &milkybar_lang::InterpOptions,
+    secrecy: bool,
+) {
+    let (program, sources) = root::compile(path, bundle);
 
     match action {
         "check" => {

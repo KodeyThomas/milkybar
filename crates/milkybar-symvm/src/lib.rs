@@ -58,6 +58,7 @@ pub fn execute_observed<O: Observer + ?Sized>(
         code: artifact.code(),
         funcs,
         region_end: (0..funcs.len()).map(|i| artifact.region_end(i)).collect(),
+        imports: (0..funcs.len()).map(|i| artifact.imports(i)).collect(),
         isa: artifact.isa(),
         profile,
         frames: vec![Frame::new(entry, f.entry_pc, args.to_vec())],

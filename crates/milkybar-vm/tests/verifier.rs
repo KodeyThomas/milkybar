@@ -295,9 +295,14 @@ fn isa2_rejections() {
             with(ok.clone(), 6, &[0x80, 1]),
             RejectReason::BadFlags(0x8001),
         ),
+        // `import_count` and `imports` are fields now: each sizes the import
+        // section, so changing one alone breaks the length or the sum.
         (
             with(ok.clone(), 20, &1u32.to_be_bytes()),
-            RejectReason::NonZeroReservedHeader,
+            RejectReason::LengthMismatch {
+                expected: ok.len() + 4,
+                actual: ok.len(),
+            },
         ),
         (
             with(ok.clone(), reserved, &[1]),
@@ -305,7 +310,10 @@ fn isa2_rejections() {
         ),
         (
             with(ok.clone(), imports, &[0, 1]),
-            RejectReason::NonZeroReservedEntry(1),
+            RejectReason::ImportCountMismatch {
+                header: 0,
+                table: 1,
+            },
         ),
         (
             with(ok.clone(), fflags, &[1]),
@@ -342,10 +350,15 @@ fn isa2_rejections() {
         let got = verify(&bytes, &profile_v2(), None).unwrap_err();
         assert_eq!(got, expected);
     }
-    // Version 1 keeps all four entry bytes reserved and its flags zero.
-    let v1 = with(two_with_jump(6), 24 + 16 + 14, &[1]);
+    // Version 1 keeps all four entry bytes and `import_count` reserved.
+    for at in [24 + 16 + 12, 24 + 16 + 14] {
+        let v1 = with(two_with_jump(6), at, &[1]);
+        let got = verify(&v1, &Profile::default_profile(), None).unwrap_err();
+        assert_eq!(got, RejectReason::NonZeroReservedEntry(1));
+    }
+    let v1 = with(two_with_jump(6), 20, &1u32.to_be_bytes());
     let got = verify(&v1, &Profile::default_profile(), None).unwrap_err();
-    assert_eq!(got, RejectReason::NonZeroReservedEntry(1));
+    assert_eq!(got, RejectReason::NonZeroReservedHeader);
     assert_eq!(
         RejectReason::UnknownFuncFlags { func: 1, fflags: 2 }.to_string(),
         "function 1: unknown function flags 0x02"
@@ -354,4 +367,144 @@ fn isa2_rejections() {
         RejectReason::JumpOutOfFunction { pc: 1, offset: 7 }.to_string(),
         "pc 1: jump offset 7 is past the function"
     );
+}
+
+/// A `vm-isa-2` container: each function's code, with no arguments or
+/// results, and its import list, laid out in order.
+fn container_v2(funcs: &[(Vec<u8>, &[u32])]) -> Vec<u8> {
+    let code: Vec<u8> = funcs.iter().flat_map(|(c, _)| c.clone()).collect();
+    let count: usize = funcs.iter().map(|(_, list)| list.len()).sum();
+    let mut v = v2(header(code.len() as u32, funcs.len() as u32));
+    v[20..24].copy_from_slice(&(count as u32).to_be_bytes());
+    let mut entry_pc = 0;
+    for (c, list) in funcs {
+        let max_stack = u32::from(c[0] == CALL);
+        let mut entry = func_entry((entry_pc, 0, 0, max_stack));
+        entry[12..14].copy_from_slice(&(list.len() as u16).to_be_bytes());
+        v.extend(entry);
+        entry_pc += c.len() as u32;
+    }
+    v.extend(
+        funcs
+            .iter()
+            .flat_map(|(_, l)| l.iter().flat_map(|g| g.to_be_bytes())),
+    );
+    v.extend(code);
+    v
+}
+
+/// `CALL k; POP` for each import slot `k` in turn, then `STOP`.
+fn calls(slots: &[u32]) -> Vec<u8> {
+    let mut v: Vec<u8> = slots
+        .iter()
+        .flat_map(|&k| cat(&[&imm(CALL, k), &[POP]]))
+        .collect();
+    v.push(STOP);
+    v
+}
+
+#[test]
+fn isa2_import_tables() {
+    let profile = profile_v2();
+    // 0 calls 2 then 1, and 1 calls 2: accepted, each slot naming its entry.
+    let ok = container_v2(&[
+        (calls(&[0, 1]), &[2, 1]),
+        (calls(&[0]), &[2]),
+        (calls(&[]), &[]),
+    ]);
+    let art = verify(&ok, &profile, None).unwrap();
+    assert_eq!(art.imports(0), &[2, 1]);
+    assert_eq!(art.imports(1), &[2]);
+    assert!(art.imports(2).is_empty());
+    let leaf = (calls(&[]), &[][..]);
+    let cases: Vec<(Vec<u8>, RejectReason)> = vec![
+        (
+            container_v2(&[(calls(&[0]), &[5]), leaf.clone()]),
+            RejectReason::ImportOutOfRange {
+                func: 0,
+                slot: 0,
+                index: 5,
+            },
+        ),
+        (
+            container_v2(&[(calls(&[0, 1]), &[1, 1]), leaf.clone()]),
+            RejectReason::ImportNotCanonical { func: 0, slot: 1 },
+        ),
+        // Slot 1 is never called.
+        (
+            container_v2(&[(calls(&[0]), &[1, 2]), leaf.clone(), leaf.clone()]),
+            RejectReason::ImportNotCanonical { func: 0, slot: 1 },
+        ),
+        // Slot 1 is first called before slot 0.
+        (
+            container_v2(&[(calls(&[1, 0]), &[1, 2]), leaf.clone(), leaf.clone()]),
+            RejectReason::ImportNotCanonical { func: 0, slot: 1 },
+        ),
+        (
+            container_v2(&[(calls(&[0, 1]), &[1]), leaf.clone()]),
+            RejectReason::CallIndexOutOfRange { pc: 6, index: 1 },
+        ),
+        // 0 and 1 call each other.
+        (
+            container_v2(&[(calls(&[0]), &[1]), (calls(&[0]), &[0])]),
+            RejectReason::CallCycle { func: 0 },
+        ),
+        // 0 -> 1 -> 2 -> 1, where 1 also calls itself.
+        (
+            container_v2(&[
+                (calls(&[0]), &[1]),
+                (calls(&[0, 1]), &[1, 2]),
+                (calls(&[0]), &[1]),
+            ]),
+            RejectReason::CallCycle { func: 1 },
+        ),
+    ];
+    for (bytes, expected) in cases {
+        assert_eq!(verify(&bytes, &profile, None).unwrap_err(), expected);
+    }
+    for (reason, text) in [
+        (
+            RejectReason::ImportCountMismatch {
+                header: 1,
+                table: 2,
+            },
+            "header import count 1, but the function table lists 2",
+        ),
+        (
+            RejectReason::ImportOutOfRange {
+                func: 0,
+                slot: 0,
+                index: 5,
+            },
+            "function 0: import 0 names function 5, which does not exist",
+        ),
+        (
+            RejectReason::ImportNotCanonical { func: 0, slot: 1 },
+            "function 0: import 1 is a duplicate, unused or out of first-use order",
+        ),
+        (
+            RejectReason::CallCycle { func: 3 },
+            "function 3 is on a call cycle through two or more functions",
+        ),
+    ] {
+        assert_eq!(reason.to_string(), text);
+    }
+}
+
+#[test]
+fn isa2_self_import_is_accepted() {
+    // Function 1 imports itself; the call is never taken, so it verifies and runs.
+    let skipped = cat(&[
+        &[PUSH1, 1],
+        &imm(JUMPI, 13),
+        &imm(CALL, 0),
+        &[POP, JUMPDEST, STOP],
+    ]);
+    let mut bytes = container_v2(&[(calls(&[0]), &[1]), (skipped, &[1])]);
+    // Function 1's `declared_max_stack` is 1: the condition, then the call's status word.
+    bytes[24 + 16 + 8..24 + 16 + 12].copy_from_slice(&1u32.to_be_bytes());
+    let art = verify(&bytes, &profile_v2(), Some(0)).unwrap();
+    assert_eq!(art.imports(1), &[1]);
+    let out = art.execute(0, &[], &profile_v2()).unwrap();
+    assert!(matches!(out, milkybar_vm::Outcome::Success { .. }), "{out}");
 }

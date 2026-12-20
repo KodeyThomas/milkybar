@@ -39,7 +39,7 @@ impl Declared {
         counts.values().any(|n| *n != max).then_some(Declared {
             counts,
             max,
-            exposed: !t.corrupt.is_empty() || !t.leaks.is_empty(),
+            exposed: t.corrupts() || !t.leaks.is_empty(),
         })
     }
 

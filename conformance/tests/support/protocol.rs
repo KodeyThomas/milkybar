@@ -5,7 +5,8 @@
 use curve25519_dalek::ristretto::RistrettoPoint;
 use curve25519_dalek::scalar::Scalar;
 use milkybar_core::parser::parse_str;
-use milkybar_core::runtime::{RunOptions, Value, run};
+use milkybar_core::runtime::{RunOptions, run};
+use milkybar_core::term::Value;
 use rand_core::{CryptoRng, RngCore, impls};
 use sha2::{Digest, Sha256, Sha512};
 
