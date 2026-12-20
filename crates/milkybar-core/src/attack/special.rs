@@ -2,7 +2,8 @@
 //! (Schnorr, Chaum-Pedersen, Okamoto; interactive or Fiat-Shamir).
 //!
 //! The rule applies when every assert in the verifier's `verify` block reads
-//! `s1*B1 + .. + sn*Bn == R + c*Y` in some arrangement, where
+//! `s1*B1 + .. + sn*Bn == R + c*Y` in some arrangement (or `a*R` for a nonzero
+//! integer literal `a`, as from a response `s = a*k + c*x`), where
 //! - the `Bj` are distinct group generators, hashed to the curve, so no party
 //!   knows a discrete-log relation between them;
 //! - `R` and the `sj` reach the verifier only on wires from the prover;
@@ -11,7 +12,7 @@
 //! - every assert multiplies its statement by the same challenge `c`.
 //!
 //! Two accepting transcripts with the same commitments and challenges `c != c'`
-//! give `wj = (sj - sj') / (c - c')` with `w1*B1 + .. + wn*Bn = Y` for every
+//! (the scale `a` cancels with the shared `R`) give `wj = (sj - sj') / (c - c')` with `w1*B1 + .. + wn*Bn = Y` for every
 //! assert. With one generator `w1` is `a1`; with several, `(wj) != (aj)` would
 //! be a discrete-log relation between the generators. So `wj = aj`, and the
 //! witness is one of the `aj`.
@@ -102,9 +103,12 @@ fn terms<'e>(
     Some(())
 }
 
-/// `s1*B1 + .. + sn*Bn == R + c*Y`, read from one assert.
+/// `s1*B1 + .. + sn*Bn == R + c*Y` (or `a*R` for a nonzero integer literal
+/// `a`), read from one assert.
 struct Sigma<'e> {
     commitment: &'e str,
+    /// The literal `a` scaling the commitment, when there is one.
+    scale: Option<u64>,
     challenge: &'e Expr,
     statement: &'e str,
     /// (response, generator) pairs.
@@ -127,20 +131,27 @@ fn sigma<'e>(
     let mut all = Vec::new();
     terms(left, false, is_point, &mut all)?;
     terms(right, true, is_point, &mut all)?;
-    // `R` and `c*Y` share a sign, opposite to every response term.
-    let [r] = &all
-        .iter()
-        .filter(|t| t.factor.is_none())
-        .collect::<Vec<_>>()[..]
-    else {
-        return None;
+    // `R` and `c*Y` share a sign, opposite to every response term. The
+    // commitment may carry a nonzero integer literal `a`: two transcripts with
+    // the same `R` still subtract to `(c - c')*Y`. With two scaled terms, the
+    // commitment is the one scaled by a literal; both or neither is no shape.
+    let literal = |t: &Term| match t.factor.map(|f| &f.kind) {
+        Some(ExprKind::Int(a)) if *a != 0 => Some(*a),
+        _ => None,
     };
-    let [y] = &all
+    let bare: Vec<&Term> = all.iter().filter(|t| t.factor.is_none()).collect();
+    let scaled: Vec<&Term> = all
         .iter()
         .filter(|t| t.factor.is_some() && !is_gen(t.point))
-        .collect::<Vec<_>>()[..]
-    else {
-        return None;
+        .collect();
+    let (r, scale, y) = match (&bare[..], &scaled[..]) {
+        ([r], [y]) => (*r, None, *y),
+        ([], [p, q]) => match (literal(p), literal(q)) {
+            (Some(a), None) => (*p, Some(a), *q),
+            (None, Some(a)) => (*q, Some(a), *p),
+            _ => return None,
+        },
+        _ => return None,
     };
     let mut responses = Vec::new();
     for t in all.iter().filter(|t| t.factor.is_some() && is_gen(t.point)) {
@@ -156,6 +167,7 @@ fn sigma<'e>(
         && distinct(responses.iter().map(|p| p.1)).is_some();
     (y.neg == r.neg && !is_gen(r.point) && !responses.is_empty() && distinct).then(|| Sigma {
         commitment: r.point,
+        scale,
         challenge: y.factor.expect("filtered"),
         statement: y.point,
         responses,
@@ -360,8 +372,9 @@ pub(super) fn special_soundness<F: Field>(
                 .iter()
                 .map(|(r, b)| format!("{r}*{b}"))
                 .collect();
+            let scale = s.scale.map(|a| format!("{a}*")).unwrap_or_default();
             format!(
-                "{} == {} + c*{}",
+                "{} == {scale}{} + c*{}",
                 sum.join(" + "),
                 s.commitment,
                 s.statement
