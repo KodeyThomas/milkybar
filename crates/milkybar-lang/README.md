@@ -586,8 +586,8 @@ test.
 Status: M1 (the wrapping operators `+% -% *%`, with today's semantics of
 `+ - *` and the same bytecode), M2 (§2.3's bounds, `src/bounds.rs`, as an
 `ir::Bound` on every `Binary` and `Cast`), M3 (the `lib/lang` migration,
-§5.1) and M4 (checked by default, §5.3) are implemented; the others are
-design. The
+§5.1), M4 (checked by default, §5.3) and M5 (`checked_*` and `saturating_*`,
+§5.4) are implemented; the others are design. The
 owner approved all 14 decisions in §9 on 2026-12-19, with decision 8 changed to proven primality for
 every modulus (a built-in list of standard primes, or a certificate).
 
@@ -1008,7 +1008,7 @@ for byte the same at both ISAs, and `lib/lang/test-gas-isa1.txt` and
 rewrites them). Two items wait for later milestones: the six narrowing casts
 of `pf_mont` and `pf_n0` stay `as`, because `(a & MASK64) as u128` lowers to
 fewer instructions (M4 rewrites them with checked `as`), and `wnaf` uses
-`+%` with its `s < d` carry test until `checked_add` lands (M5). Wrapping operators
+`+%` with its `s < d` carry test until `checked_add` lands (M5, §5.4). Wrapping operators
 lower to today's bytecode, and the narrowing casts cost the same `AND`. The M4
 PR then changes only the compiler, and every test block passes with the gas
 of the "elided" column in §1.
@@ -1103,6 +1103,36 @@ Protocol-ristretto255 at isa 2 (+0.3%, 264 gas). It is lower than §1 because
 the success path has no `JUMPDEST`, proven narrowing casts are free, and M3
 made `modmul256_ct.mb`'s five sites wrapping. The bases moved since §1 (WS14
 M4 changed `prims.mb` and the curve code), so the table compares percentages.
+
+#### 5.4 `checked_*` and `saturating_*` (M5, as landed)
+
+The six built-ins take two operands of one `uN` type; an unsuffixed literal
+takes the other operand's type, as in `select`. Their names are reserved, like
+the field built-ins'. `checked_*` returns the built-in `Checked<uN>` (M6's
+`Checker::checked_type`, one struct per `T`), and `saturating_*` returns `uN`.
+Neither traps, and neither is a secrecy sink: the result, `ok` included, has
+the operands' label. Lowering computes `[v, ok]` without a branch, with the
+flag of the M4 check for the same operator and width (§1), then stores the two
+words into a `Checked` slot, or clamps: `v & (0 - ok)` for `saturating_sub`,
+and `(v | (ok - 1))` masked for `saturating_add` and `saturating_mul`. The
+bounds are not consulted. Gas for one call that keeps its result, against 117
+for `a +% b` on `u256` (isa 1, `lower run`):
+
+| | `checked_add` | `checked_sub` | `checked_mul` | `saturating_add` | `saturating_sub` | `saturating_mul` |
+|---|---:|---:|---:|---:|---:|---:|
+| `u256`, isa 1 | 183 | 186 | 222 | 144 | 143 | 183 |
+| `u256`, isa 2 | 183 | 186 | 266 | 144 | 143 | 227 |
+| `u64`, both | 192 | 195 | 194 | 159 | 152 | 161 |
+
+`checked_*` includes the struct's two stores and the `.ok` load. `wnaf` in
+`ed25519.mb` and `secp256k1.mb` now reads `let s = checked_add(d, full - z);`
+and sets the carry on `!s.ok`. It costs 15 gas more per call and 39 more per
+negative digit (68,102 to 68,156 for an all-ones scalar), so the five bundles
+that run a NAF at isa 1 change by at most +0.004% (Ed25519, +4,782 over all
+its tests), and the pins in `lib/lang/test-gas-isa1.txt` move only for the
+vartime tests. At isa 2 the NAF is inside `EC_SMUL_VT`/`EC_MSM_VT`, and
+`test-gas-isa2.txt` is unchanged; `gas emul` and `gas sha256-64-bytes` are
+unchanged at both ISAs.
 
 ### 6. Protocol tier, symvm and WS20
 

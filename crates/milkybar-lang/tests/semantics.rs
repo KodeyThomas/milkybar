@@ -1474,3 +1474,57 @@ fn call_depth_base_matches_the_spec_on_both_entry_points() {
         other => panic!("expected CallDepth from call_function, got {other:?}"),
     }
 }
+
+/// `checked_*` give `Checked<uN> { ok, v }` with the wrapped `v`, `saturating_*` clamp to `0` or
+/// `2^N - 1`, and neither traps (WS16 M5).
+#[test]
+fn checked_and_saturating_builtins() {
+    assert_tests_pass(
+        r#"
+const MAX: u256 = 0xffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff;
+fn add(a: u256, b: u256) -> Checked<u256> { return checked_add(a, b); }
+test "u256" {
+    let r = add(MAX, 2u256);
+    assert(!r.ok && r.v == 1u256);
+    let s: Checked<u256> = checked_add(1u256, 2);
+    assert(s.ok && s.v == 3u256);
+    assert(!checked_sub(1u256, 2u256).ok && checked_sub(1u256, 2u256).v == MAX);
+    assert(checked_sub(2u256, 2u256).ok);
+    assert(!checked_mul(MAX, 2u256).ok && checked_mul(MAX, 2u256).v == MAX - 1u256);
+    assert(checked_mul(1u256 << 128u64, 1u256 << 127u64).ok);
+    assert(!checked_mul(1u256 << 128u64, 1u256 << 128u64).ok);
+    assert(saturating_add(MAX, 1u256) == MAX && saturating_sub(1u256, MAX) == 0u256);
+    assert(saturating_mul(MAX, MAX) == MAX && saturating_mul(3u256, 5u256) == 15u256);
+}
+test "u8" {
+    let a: u8 = 200u8;
+    let c = checked_add(a, 100);
+    assert(!c.ok && c.v == 44u8);
+    assert(!checked_sub(3u8, 5u8).ok && checked_sub(3u8, 5u8).v == 254u8);
+    assert(!checked_mul(16u8, 16u8).ok && checked_mul(15u8, 17u8).ok);
+    assert(saturating_add(a, a) == 255u8 && saturating_sub(a, 201u8) == 0u8);
+    assert(saturating_mul(a, 2u8) == 255u8 && saturating_add(1u64, 2) == 3u64);
+}
+"#,
+    );
+    let errors = compile_errors(
+        "fn checked_add(a: u8) -> u8 { return a; }
+fn f(a: u8, b: u16, c: bool) -> u8 {
+    let x = checked_sub(a, b);
+    let y = saturating_mul(c, c);
+    let z = checked_mul(a);
+    let w: u8 = checked_add(a, a);
+    return saturating_sub(a, 300);
+}",
+    );
+    for message in [
+        "`checked_add` is a built-in and cannot be redefined",
+        "expected `u8`, found `u16`",
+        "`saturating_mul` takes unsigned integers, found `bool`",
+        "`checked_mul` expects 2 argument(s), found 1",
+        "expected `u8`, found `Checked<u8>`",
+        "does not fit `u8`",
+    ] {
+        assert!(errors.contains(message), "{message}:\n{errors}");
+    }
+}
