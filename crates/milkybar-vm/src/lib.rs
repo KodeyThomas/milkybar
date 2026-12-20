@@ -10,8 +10,8 @@ pub mod opcode;
 pub mod outcome;
 pub mod precompile;
 pub mod profile;
-mod sha256;
-pub mod u256;
+use milkybar_xop::sha256;
+pub use milkybar_xop::u256;
 pub mod verifier;
 pub mod vm;
 

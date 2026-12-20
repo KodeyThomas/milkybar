@@ -5,6 +5,7 @@ members = [
     "crates/milkybar-lang",
     "crates/milkybar-cli",
     "crates/milkybar-vm",
+    "crates/milkybar-xop",
     "crates/milkybar-lower",
     "crates/milkybar-proto",
     "crates/milkybar-host",

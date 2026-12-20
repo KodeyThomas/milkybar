@@ -11,7 +11,8 @@ dependencies.
 `vm-isa-2` is implemented through milestone M3b below: the verifier accepts
 `(isa_version, gas_schedule_id)` pairs `(1, 1)` and `(2, 2)` only; `XOP`
 (`0xC0`) stays `InvalidOpcode` in version 1; in version 2 it runs the 256-bit
-field ops `F_ADD` to `F_SQRT` (`src/precompile/`),
+field ops `F_ADD` to `F_SQRT` (`src/precompile.rs`, the math in
+`crates/milkybar-xop`),
 and any other `(op, mode)` is `InvalidPrecompile`. `mb-vm-gas-v2` equals
 `mb-vm-gas-v1` except `MULMOD` (52 gas instead of 8) and adds the precompile
 prices of section 6. `crates/milkybar-precompile-oracle` checks the ops
@@ -432,7 +433,7 @@ There are two levels.
    code path never depends on whether `m` is prime.
 
 The `vm-isa-1` word ops follow the host level too, with stated exceptions
-(WS14 decision 13, `src/u256.rs`). `ADDMOD`, `MULMOD`, `LT`, `GT`, `SLT`,
+(WS14 decision 13, `crates/milkybar-xop/src/u256.rs`). `ADDMOD`, `MULMOD`, `LT`, `GT`, `SLT`,
 `SGT`, `SHL`, `SHR`, `SAR`, `ROL` and `ROR` run in time independent of their
 operand values, bar two public-input checks: a shift amount of 256 or more,
 and an `ADDMOD`/`MULMOD` modulus of zero, so the modulus must be public (as
@@ -862,16 +863,19 @@ In addition to every `vm-isa-1` rule, for a version 2 artifact:
 
 ### 8. Implementation plan and backend
 
-The precompiles live in `crates/milkybar-vm/src/precompile/` (`field.rs`,
-`curve.rs`, `msm.rs`, `hash.rs`, `table.rs`), behind the opcode table. The
-backend is in-tree with zero dependencies (decision 1): const-generic limb
+The precompile math lives in `crates/milkybar-xop` (`field.rs`, `curve.rs`,
+`hash.rs`, with the `U256` word type and SHA-256), and
+`crates/milkybar-vm/src/precompile.rs` puts it behind the opcode table with
+its layouts and gas. The split (owner decision M6c, 2026-12-20) lets the
+`milkybar-lang` interpreter call the same code. The backend is in-tree with
+zero external dependencies (decision 1): const-generic limb
 arrays (`[u64; 4 | 6 | 8]`), CIOS Montgomery, constant-time safegcd inversion
 and fixed-window exponentiation, the pinned formulas, a 4-bit fixed-window
 ladder with a masked table scan, Straus with masked table scans for
 constant-time MSM and Pippenger for the variable-time one (bucket indices
 depend on the scalars), and the hash compressions. dalek and k256 are test
-oracles only, in `crates/milkybar-precompile-oracle`, so `milkybar-vm` keeps
-no dependencies.
+oracles only, in `crates/milkybar-precompile-oracle`, so `milkybar-vm`
+depends on nothing outside the workspace, and only on `milkybar-xop` in it.
 
 Two backends were rejected. `crypto-bigint` for the bignum layer would add
 `crypto-bigint` and `subtle` to `milkybar-vm`, against the no-dependency rule.

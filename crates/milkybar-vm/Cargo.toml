@@ -5,5 +5,8 @@ edition.workspace = true
 license.workspace = true
 description = "vm-isa-2 reference VM: 256-bit stack machine, gas-metered, resource-profile limited"
 
+[dependencies]
+milkybar-xop = { path = "../milkybar-xop" }
+
 [lints]
 workspace = true

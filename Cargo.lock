@@ -367,6 +367,13 @@ dependencies = [
 [[package]]
 name = "milkybar-vm"
 version = "0.1.0"
+dependencies = [
+ "milkybar-xop",
+]
+
+[[package]]
+name = "milkybar-xop"
+version = "0.1.0"
 
 [[package]]
 name = "proc-macro2"

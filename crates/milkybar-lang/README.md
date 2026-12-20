@@ -89,7 +89,7 @@ NO LEAK OBSERVED over 32 samples (control flow, memory addresses and gas agree; 
 The first is a sampling miss: a branch on a secret that no sample hits. The
 second is correct at the VM level, since `DIV` has static gas, but it misses a
 host-level leak. The VM implements `DIV` and `MOD` with Knuth's algorithm D
-(`crates/milkybar-vm/src/u256.rs`, `divrem`), which skips the dividend's
+(`crates/milkybar-xop/src/u256.rs`, `divrem`), which skips the dividend's
 leading zero limbs and returns early when the dividend is shorter than the
 divisor. Reading the rest of the interpreter turns up two more cases: `LT`/`GT`
 compare limbs with an early exit (`impl Ord for U256`), and `SHL`/`SHR` loop

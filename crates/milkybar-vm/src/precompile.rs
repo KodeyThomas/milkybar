@@ -9,10 +9,6 @@
 //! `KECCAK_F1600`) pop only their state's and block's offsets, update the
 //! state in place and push nothing: they have no failure.
 
-mod curve;
-mod field;
-mod hash;
-
 use crate::gas::{
     G_EC_ADD_SW, G_EC_ADD_TE, G_EC_DBL_SW, G_EC_DBL_TE, G_EC_EQ, G_EC_MSM_SW, G_EC_MSM_TE,
     G_EC_MSM_VT_SW, G_EC_MSM_VT_TE, G_EC_NEG, G_EC_ON_CURVE, G_EC_SMUL_SW, G_EC_SMUL_TE,
@@ -21,80 +17,12 @@ use crate::gas::{
 };
 use crate::opcode::Info;
 use crate::u256::U256;
-pub use curve::Shape;
-use field::Field;
-
-macro_rules! xops {
-    ($($variant:ident: $name:ident = $byte:literal;)*) => {
-        $(pub const $name: u8 = $byte;)*
-
-        /// Every precompile `op` byte, from the same table as the constants, so a `match` on it
-        /// needs no wildcard arm (`crates/milkybar-symvm`, section 4.9). Whether a `mode` pairs
-        /// with it is [`info`]. API only: the interpreter still dispatches on the byte.
-        #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
-        pub enum XopOp {
-            $($variant,)*
-        }
-
-        impl XopOp {
-            /// The precompile an `op` byte names, under any `mode`.
-            pub fn decode(op: u8) -> Option<XopOp> {
-                match op {
-                    $($byte => Some(XopOp::$variant),)*
-                    _ => None,
-                }
-            }
-
-            /// The `op` byte: `XopOp::decode(op.byte()) == Some(op)`.
-            pub fn byte(self) -> u8 {
-                match self {
-                    $(XopOp::$variant => $byte,)*
-                }
-            }
-        }
-    };
-}
-
-xops! {
-    FAdd:        F_ADD        = 0x01;
-    FSub:        F_SUB        = 0x02;
-    FNeg:        F_NEG        = 0x03;
-    FMul:        F_MUL        = 0x04;
-    FSqr:        F_SQR        = 0x05;
-    FInv:        F_INV        = 0x06;
-    FPow:        F_POW        = 0x07;
-    FSqrt:       F_SQRT       = 0x08;
-    EcAdd:       EC_ADD       = 0x10;
-    EcDbl:       EC_DBL       = 0x11;
-    EcNeg:       EC_NEG       = 0x12;
-    EcEq:        EC_EQ        = 0x13;
-    EcOnCurve:   EC_ON_CURVE  = 0x14;
-    EcToAffine:  EC_TO_AFFINE = 0x15;
-    EcSmul:      EC_SMUL      = 0x20;
-    EcSmulVt:    EC_SMUL_VT   = 0x21;
-    EcMsm:       EC_MSM       = 0x22;
-    EcMsmVt:     EC_MSM_VT    = 0x23;
-    Sha256Block: SHA256_BLOCK = 0x30;
-    Sha512Block: SHA512_BLOCK = 0x31;
-    KeccakF1600: KECCAK_F1600 = 0x32;
-}
-
-/// `mode` for a field op at 256 bits: width 0, shape 0.
-pub const FIELD_256: u8 = 0;
-/// `mode` for a short Weierstrass curve op at 256 bits: width 0, shape 1.
-pub const SW_256: u8 = 1 << 2;
-/// `mode` for a twisted Edwards curve op at 256 bits: width 0, shape 2.
-pub const TE_256: u8 = 2 << 2;
-
-/// The most operands (descriptor included) any op reads.
-pub const MAX_OPERANDS: usize = 3;
-/// The most input slots a fixed-size op reads: a Keccak state. `EC_MSM*`
-/// reads up to `5 * MAX_TERMS + 3`.
-pub const MAX_INPUT_SLOTS: usize = 25;
-/// The most terms an `EC_MSM*` takes; `n` outside `1..=MAX_TERMS` gives status 0.
-pub const MAX_TERMS: u64 = 256;
-/// The most output slots any op writes: an Edwards point.
-pub const MAX_OUTPUT_SLOTS: usize = 4;
+pub use milkybar_xop::{
+    EC_ADD, EC_DBL, EC_EQ, EC_MSM, EC_MSM_VT, EC_NEG, EC_ON_CURVE, EC_SMUL, EC_SMUL_VT,
+    EC_TO_AFFINE, F_ADD, F_INV, F_MUL, F_NEG, F_POW, F_SQR, F_SQRT, F_SUB, FIELD_256, KECCAK_F1600,
+    MAX_INPUT_SLOTS, MAX_OPERANDS, MAX_OUTPUT_SLOTS, MAX_TERMS, SHA256_BLOCK, SHA512_BLOCK, SW_256,
+    Shape, TE_256, XopOp, run, run_hash, run_op, terms,
+};
 
 /// Where an op's operands live: the slots of its output at `dst` (0 when it
 /// has none and pops no `dst`) and of each input, in pop order. With `terms`
@@ -151,13 +79,6 @@ const fn in_place(output: usize, inputs: &'static [usize]) -> Layout {
         in_place: true,
         ..layout(output, inputs)
     }
-}
-
-/// The term count of a multi-term op's popped `n`: 0 when out of range.
-pub fn terms(n: U256) -> usize {
-    n.as_u64()
-        .filter(|n| (1..=MAX_TERMS).contains(n))
-        .map_or(0, |n| n as usize)
 }
 
 /// Layout and static gas of an assigned pair. A group op's price includes the
@@ -278,63 +199,8 @@ pub fn dynamic_gas(op: u8, mode: u8, n: usize, words: &[U256]) -> u64 {
         (F_SQRT, _) => words
             .last()
             .copied()
-            .and_then(Field::new)
-            .map_or(0, |f| G_F_SQRT_STEP * u64::from(f.two_adicity()).pow(2)),
+            .and_then(milkybar_xop::two_adicity)
+            .map_or(0, |s| G_F_SQRT_STEP * u64::from(s).pow(2)),
         _ => 0,
     }
-}
-
-/// Runs a hash op on its input slots (the state, then any block) and returns
-/// the new state's slots.
-pub fn run_hash(op: u8, words: &[U256]) -> Vec<U256> {
-    hash::run(op, words)
-}
-
-/// Runs an assigned op on its input slots, in pop order (the descriptor
-/// last). Returns the output slots (unused ones zero) and the status; any
-/// invalid operand gives zeros and `false`.
-pub fn run_op(op: u8, mode: u8, words: &[U256]) -> ([U256; MAX_OUTPUT_SLOTS], bool) {
-    match mode {
-        SW_256 => curve::run(op, Shape::Weierstrass, words),
-        TE_256 => curve::run(op, Shape::Edwards, words),
-        _ => {
-            let (r, ok) = run(op, words);
-            ([r, U256::ZERO, U256::ZERO, U256::ZERO], ok)
-        }
-    }
-}
-
-/// Runs an assigned field op on its input words, the modulus last. Returns
-/// the result and the status; any invalid operand gives `(0, false)`.
-pub fn run(op: u8, words: &[U256]) -> (U256, bool) {
-    let (&m, xs) = words.split_last().expect("a descriptor");
-    let Some(f) = Field::new(m) else {
-        return (U256::ZERO, false);
-    };
-    // Every input is an element except `F_POW`'s exponent, which is any word.
-    let elements = if op == F_POW { &xs[..1] } else { xs };
-    let mut ok = elements
-        .iter()
-        .fold(u64::MAX, |ok, x| ok & f.canonical(x.0));
-    let (a, b) = (xs[0].0, xs.get(1).map_or([0; 4], |x| x.0));
-    let r = match op {
-        F_ADD => f.add(a, b),
-        F_SUB => f.sub(a, b),
-        F_NEG => f.neg(a),
-        F_MUL => f.mul(a, b),
-        F_SQR => f.mul(a, a),
-        F_INV => {
-            let (r, unit) = f.inv(a);
-            ok &= unit;
-            r
-        }
-        F_POW => f.pow(a, b),
-        F_SQRT => {
-            let (r, found) = f.sqrt(a, b);
-            ok &= found;
-            r
-        }
-        _ => unreachable!("unassigned precompile {op:#04x}"),
-    };
-    (U256(r.map(|l| l & ok)), ok & 1 == 1)
 }

@@ -1,0 +1,9 @@
+[package]
+name = "milkybar-xop"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+description = "vm-isa-2 precompile math (field, curve, MSM, hash compression) shared by milkybar-vm and milkybar-lang; no dependencies"
+
+[lints]
+workspace = true
