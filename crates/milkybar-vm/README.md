@@ -1602,3 +1602,393 @@ Decided by the owner on 2026-12-19, with the research report:
 19. **Public operands** (R6b) are part of the ISA. Gas stays per instruction
     as programs see it; block-level charging comes later, behind the ISA.
 20. **Exact stack heights** at every instruction stay a verifier rule.
+
+## Execution engine (design)
+
+Status: research and a recommended direction, for owner review. Nothing here
+changes the VM: this section, `scripts/measure-vm-engine.sh` and the
+prototype it runs (`crates/milkybar-proto/examples/measure_vm_engine/`) are
+the whole change. The question was how the VM should execute compiled code in
+the long run, now that every path is moving onto it and the `milkybar-lang`
+interpreter and the AST simulator are to be retired: keep the stack machine,
+give it registers, or rebuild it as a kernel that schedules roles.
+
+**Recommendation.** Keep `vm-isa-2` as the one verified, hashed and analysed
+form of a program. Put a register engine behind it: `verify` output is
+translated once into register code, and that code runs every unobserved
+execution with the identical `Outcome`. Keep today's loop as the reference
+that defines the semantics and serves observers. Do not build a kernel into
+the VM: the host stays the scheduler. Fix the compile path, which costs more
+than execution. Revisit the ISA itself (frame locals, then widths) only as
+`vm-isa-3`, on the measurements E8 names.
+
+### E1. Measurements
+
+`scripts/measure-vm-engine.sh 7` at `4934b1a`, on a 4-core cloud x86-64
+machine (Intel Xeon 2.3 GHz, Linux, shared, so absolute times are pessimistic
+and the short rows are noisy). Times are best of 7, or of 21 for the
+single-library rows, with the two engines interleaved.
+
+The workloads are one honest session of each of the 168 protocols under
+`examples/` that generate and lower, and `test` blocks of `lib/lang` and
+`examples/lang` chosen to cover byte-string glue, 32- and 64-bit arithmetic
+and 256-bit limb arithmetic.
+
+**Where the time goes today.** "Reference loop" is
+`VerifiedArtifact::execute`. The precompile share is the wall time between
+each `Event::Precompile` and the next step.
+
+| Workload | Stack instructions | Gas | Reference loop | ns per instruction | Precompile share of time | of gas |
+|---|---:|---:|---:|---:|---:|---:|
+| 168 protocols, one honest session each (1,027 entry calls) | 124,523,493 | 485,200,082 | 1,565 ms | 12.0 | 4.6% | 4.8% |
+| `examples/schnorr.mb` session (9 entry calls) | 938,614 | 3,610,612 | 11.5 ms | 11.7 | 4.5% | 4.2% |
+| ChaCha20-Poly1305, lengths test | 3,205,964 | 12,104,024 | 42.4 ms | 13.2 | 0% | 0% |
+| Keccak-f[1600] in bytecode (`examples/lang/keccak_f.mb`) | 591,331 | 2,116,475 | 6.7 ms | 11.4 | 0% | 0% |
+| secp256k1 `fmul_mont` against `fmul_ref` | 3,864,463 | 16,323,150 | 60.3 ms | 13.8 | 11.8% | 2.7% |
+| Ed25519 key, sign and verify | 311,838 | 1,545,297 | 7.5 ms | 20.3 | 16.0% | 20.6% |
+| HKDF-SHA-256 vectors | 1,204,401 | 4,479,232 | 16.7 ms | 13.8 | 0.3% | 0.2% |
+
+**What the instructions are** (share of executed instructions):
+
+| Workload | `PUSH`/`DUP`/`SWAP`/`POP` | Memory ops | Jumps and `JUMPDEST` | `CALL` | `XOP` | `PUSH` then `MLOAD` | `PUSH` then `MSTORE` |
+|---|---:|---:|---:|---:|---:|---:|---:|
+| Protocol sessions | 44.3% | 21.8% | 11.3% | 0.1% | 0.1% | 12.5% | 4.3% |
+| ChaCha20-Poly1305 | 46.8% | 22.7% | 8.8% | 0.5% | 0% | 10.1% | 5.6% |
+| Keccak-f[1600] | 47.9% | 13.5% | 13.0% | 0.2% | 0% | 8.9% | 2.1% |
+| secp256k1 `fmul` | 43.5% | 31.1% | 9.9% | 1.5% | 1.4% | 16.2% | 13.4% |
+| Ed25519 | 44.9% | 23.5% | 9.8% | 0.1% | 0.1% | 11.2% | 5.7% |
+
+**Compile against run**, for the same 168 protocols on one thread:
+
+| Stage | Time |
+|---|---:|
+| `milkybar_proto::generate` (it type-checks the generated program) | 12.8 s |
+| `artifact::prepare` (parse and type-check again, standard library included) | 3.5 s |
+| lowering (emit, assemble, verify) | 13.2 s |
+| of which `verify` | 0.44 s |
+| one honest session of each | 1.6 s |
+
+The 354 artifacts hold 13.6 MB of code in 12,858 functions, of which 1,418
+are distinct by `function_hash`.
+
+**One-off counts**, from an instrumented scratch copy of `vm.rs` that is not
+in the tree: over the protocol sessions, the operands and result fit in 64
+bits in 97.2% of the two-operand word operations, and 95.2% of the words
+`MLOAD` and `MSTORE` move fit in 64 bits.
+
+### E2. Findings
+
+1. **The loop is the cost, not the cryptography.** After the precompiles
+   landed, they are under 5% of a protocol session's time. The other 95% is
+   bytecode at 11 to 14 ns per instruction, several times what a word
+   interpreter needs for an `ADD` or a `PUSH`.
+2. **Two thirds of the instructions move data and compute nothing.** 44% are
+   `PUSH`/`DUP`/`SWAP`/`POP`. Another 17% are a constant address pushed for
+   an `MLOAD` or `MSTORE`: the lowering keeps every local in frame memory, so
+   the bytecode is already register code, with a memory slot as the register
+   and a 32-byte big-endian conversion on each access.
+3. **Part of the cost is the loop's bookkeeping.** `ensure_push` runs on
+   every `PUSH` and `DUP` and sums every frame's size (`live_mem`), and each
+   step runs `Isa::info`'s `match`. Keeping the total of the frames below the
+   top one and reading a 256-entry table gave 1.14x to 1.27x on these
+   workloads in the scratch copy, with every `milkybar-vm` and `milkybar-host`
+   test passing.
+4. **Calls and entries are not a cost.** `CALL` is 0.1% of instructions, and
+   a session is 1,027 host-to-VM calls for 124 M instructions. Nothing about
+   how the host invokes entries shows up in the time.
+5. **Compiling costs 18 times what running does.** The same program is
+   type-checked twice, and each role artifact lowers its own copy of every
+   library function it reaches: nine in ten lowered functions are a copy of
+   one that some other artifact also lowered.
+6. **Values are narrow.** The word is 256 bits, the data mostly is not.
+
+### E3. The register prototype
+
+`reg.rs` translates a verified artifact into register code and runs it. It is
+safe Rust with no dependencies, about 880 lines.
+
+- **Slots are registers.** The verifier gives every instruction one exact
+  stack height (R8 rule 5, which was kept for this), so stack slot `i` of a
+  frame is register `i`. During translation a `PUSH` is a constant operand,
+  `DUP` and `SWAP` rename operands, and `POP` drops one. No instruction is
+  emitted for any of them. At the end of a basic block every slot is written
+  back to its own register, so a block boundary has the same state as the
+  stack machine.
+- **Branches fuse.** `LT; JUMPI`, `LT; ISZERO; JUMPI` and `ISZERO; JUMPI`
+  become one compare-and-branch when nothing else reads the flag.
+- **Gas per block.** A block's static gas is charged on entry; dynamic gas
+  (memory expansion, copies, `EXP`, `EC_MSM*`, `F_SQRT`) is charged where it
+  arises. This is the block-level charging R6b allows behind the ISA.
+- **Frames share one register array.** A callee's window starts at its
+  arguments, so arguments and results are not copied.
+- **Rare instructions run as they are.** `XOP`, the copies, `ADDMOD`,
+  `MULMOD`, `CSELECT`, `RETURN` and `REVERT` read their operands from the
+  registers at their stack positions and call the same `U256` and
+  `precompile` functions as the reference loop.
+
+Result, with `assert_eq!` on the whole `Outcome` (output, `gas_used` and
+revert origin) against the reference loop for every call:
+
+| Workload | Reference loop | Register prototype | Speedup | ns per stack instruction |
+|---|---:|---:|---:|---:|
+| Protocol sessions (1,027 calls) | 1,565 ms | 498 ms | 3.14x | 3.4 |
+| Schnorr session | 11.5 ms | 3.6 ms | 3.22x | 3.3 |
+| ChaCha20-Poly1305 | 42.4 ms | 11.0 ms | 3.87x | 3.4 |
+| Keccak-f[1600] | 6.7 ms | 1.8 ms | 3.75x | 3.0 |
+| secp256k1 `fmul` | 60.3 ms | 19.1 ms | 3.16x | 3.1 |
+| Ed25519 | 7.5 ms | 2.6 ms | 2.89x | 4.5 |
+| HKDF-SHA-256 | 16.7 ms | 4.2 ms | 3.97x | 3.4 |
+
+The register code has 60% of the stack code's instructions, statically and as
+executed. Of the register instructions executed in the protocol sessions, 28%
+are still a load or store at a constant address (finding 2), 14% are moves
+and 12% are block entries.
+
+Three things the prototype shows beyond the speed:
+
+- **Translation must be lazy and cached.** Translating every function of the
+  354 artifacts took 630 ms, more than running them. Only the functions a
+  run reaches should be translated, and the result cached by
+  `function_hash`, which nine in ten functions share.
+- **64-bit shortcuts are not worth having.** `ADD`, `SUB`, `MUL` and `SHR`
+  with a 64-bit fast path gained at most 3%, and they branch on operand
+  values, which section 5's host-level rule forbids. They are off.
+- **It does not handle the edges.** It panics on a trap, on out-of-gas and at
+  the profile's memory and call-depth limits, and it emits no events. E5
+  says how the real engine handles each.
+
+### E4. Options
+
+| | Option | Verdict |
+|---|---|---|
+| A | Tune the stack loop (finding 3) | Do it first: a small, safe PR. It tops out near 1.2x, because the instruction count does not change. |
+| B | Register engine behind `vm-isa-2` (E3) | **The direction.** 3x to 4x measured, no change to bytes, hashes, gas, the verifier, `milkybar-symvm` or any manifest. |
+| C | A register ISA now (`vm-isa-3`) | No. It gains nothing B does not for stack shuffling, and it re-opens everything frozen on 2026-12-19: function hashes and symvm's pins, the lifter's opcode rules, lockstep, the assembler, the lowering and both fuzzers. What only an ISA change can give is in E8. |
+| D | A kernel inside the VM: roles as processes, a scheduler, send and receive as system calls | No. See below. |
+| E | One loop generic over a `Word` trait, concrete and symbolic (symvm §4.9 rule 5) | Not for speed, but B makes it possible. Once the register engine is the fast path, the reference loop no longer has to be fast, which was the objection to making it generic. Decide it with symvm, after B. |
+| F | Native code (a JIT or ahead-of-time compiler) | No. It needs `unsafe` and dependencies, both ruled out for this crate, and it makes the constant-time evidence of section 5 a property of generated machine code. |
+
+**Why not a kernel.** A role entry is a pure function
+`(state, inbox, rand) -> (state, outbox)`, and three things rest on that:
+
+- `milkybar-symvm` lifts each entry once into a summary and the search then
+  never re-runs the VM (its §4.1). An entry that blocks in a `receive` is a
+  continuation, not a function, and has no such summary.
+- The host caches entry outcomes by their arguments (`Host::memoized`), and
+  replay and claim checking read state at manifest offsets between entries.
+- The attacker is the scheduler. Which message is delivered, dropped,
+  replaced or interleaved is the search's choice, so scheduling has to stay
+  outside the program under analysis, where the engine controls it.
+
+A kernel would also add process tables and mailboxes to the VM's state, the
+trace and the function hash, against the rule this ISA has kept throughout:
+every op is a function of its operands (sections 4 and 6). And it would not
+make anything faster (finding 4).
+
+What the kernel idea is after can be had without it:
+
+- **Roles written as loops.** When protocols and implementation code become
+  one language, a role that loops over received messages is a compiler
+  concern: the compiler cuts the role at each receive into entries and
+  carries the live values in the state, as `milkybar-proto` does by
+  construction today.
+- **Many sessions at once.** Executions share nothing, so the host can run
+  sessions, fuzz cases and replays on threads over one `VerifiedArtifact`.
+- **Suspending a run.** If a use ever needs it, the register engine can stop
+  at a block boundary and continue later, because its state there is exactly
+  the reference loop's. That is an engine feature, not an ISA one.
+
+### E5. Architecture
+
+```text
+source ──> lowering ──> vm-isa-2 artifact ──> verify ──> VerifiedArtifact
+                        (the contract: hashed,            │
+                         pinned, lifted, fuzzed)          ├─ decoded form: per function, the
+                                                          │  instructions, heights, blocks, block gas
+                                                          │
+              ┌───────────────────────────────────────────┼──────────────────────────┐
+              ▼                                           ▼                          ▼
+      reference loop                              register engine              milkybar-symvm
+      defines the semantics;                      every unobserved run;        lifts the same
+      serves every Observer;                      same Outcome, checked        decoded form
+      takes over at the edges                     against the reference loop
+```
+
+1. **The ISA is the contract and does not move.** Everything that names a
+   program names `vm-isa-2` bytes: `function_hash`, the manifest's
+   `body_sha256`, symvm's pins, the certificates. Register code is derived,
+   never stored in an artifact, never hashed.
+2. **The reference loop is the semantics.** With the `milkybar-lang`
+   interpreter gone, `vm.rs` is the only executable definition of what a
+   program means. It stays small and plain, it alone emits `Event`s, and
+   `execute_observed` always runs it, so `lower ct`, `TraceDigest`, the
+   fuzzers' coverage and symvm's lockstep see exactly what they see today.
+3. **The register engine is the default for `execute`.** It lives in
+   `milkybar-vm` (safe Rust, no dependencies), translates a function the
+   first time it is called and caches the result by `function_hash`.
+4. **`verify` exports what it already computes.** The verifier works out
+   every instruction's height and the block structure and then discards
+   them. A public decoded form (instruction, immediate, height, block, block
+   gas) feeds the translator, and lets symvm drop its own decoder and
+   `cfg.rs` for the VM's, which removes one of the two copies §4.9 worries
+   about.
+5. **The host is the kernel.** Scheduling, the network, randomness and state
+   persistence stay in `milkybar-host`. Its job grows sideways: run
+   independent executions in parallel, and keep translated code across them.
+6. **Compilation is linked, not repeated.** See E7.
+
+### E6. Exactness
+
+The register engine is correct only if no caller can tell it from the
+reference loop. The rules:
+
+- **Same `Outcome`, always**: class, output, `gas_used`, revert origin, trap
+  kind and trap pc.
+- **Out of gas.** A block is entered on the fast path only if the remaining
+  gas covers its static gas. `Outcome::OutOfGas` carries no pc and reports
+  the whole limit, so a dynamic charge that fails mid-block needs no
+  position, only the right decision: the charge is compared against the
+  remaining gas plus the static gas of the block's instructions that have
+  not run yet.
+- **Memory and stack limits.** Each block records its highest stack. It is
+  entered on the fast path only if live memory plus that stack fits the
+  profile; every memory growth checks the limit with the instruction's own
+  height, which is static.
+- **Leaving for the reference loop.** When a block's entry check fails, the
+  engine hands the frames to the reference loop at that block boundary,
+  where slot `i` is register `i`, and the reference loop finishes the run.
+  Every out-of-gas or limit outcome near the boundary is then produced by
+  the code that defines it.
+- **Traps inside a block** (a memory limit at a growth, `ArgdataOutOfBounds`,
+  `TRAP`) report the reference pc, kept per register instruction, and
+  refund the static gas of the block's instructions after the trapping one.
+- **Constant time.** Translation depends only on code. The engine calls the
+  same `U256` and precompile functions, adds no branch on a value that the
+  reference loop does not have, and has no value-dependent fast path (E3).
+  `scripts/check-ct-asm.sh` extends to the engine's handlers.
+- **Gas schedule 2 is untouched.** Prices were set as `ceil(1.5 k t)` against
+  bytecode at `k` = 0.409 gas/ns (section 6). Faster bytecode raises `k`
+  for bytecode only; no precompile gets slower, so the longest a unit of gas
+  can take is unchanged, and so is the time a gas limit bounds. Decision 7
+  then reads as a rule about the reference loop. If the owner wants prices
+  to track the fast engine, that is schedule 3.
+
+The test is the one symvm already uses on its own step loop, lockstep:
+
+- every protocol under `examples/`, every `lib/lang` and `examples/lang`
+  test block and the lowering fuzz run on both engines and must give equal
+  `Outcome`s;
+- each is run again under gas limits swept across its own gas use, and
+  under memory limits swept across its own peak, so every block boundary is
+  an out-of-gas point and a hand-over point in some run;
+- the hand-over is forced at random blocks in a test build, which must not
+  change any `Outcome`.
+
+### E7. The compile path
+
+Execution at 3x leaves compilation at about 60 times a session (E1), so this
+matters more for wall time than anything in the engine. None of it touches
+the ISA.
+
+1. **Type-check once.** `generate` and `artifact::prepare` each compile the
+   generated program; carry the checked program from one to the other.
+2. **Lower a library function once.** A function's code depends only on
+   itself and its callees (the rework's R1 to R5 made it so, and
+   `body_hash.rs` holds it). Lower each function to a relocatable body once
+   per process, keyed by the function's identity in the checked program, and
+   assemble each artifact from cached bodies and its import lists. The
+   import table is already the relocation format.
+3. **Keep it across processes** under `target/`, keyed by `function_hash` and
+   the lowering's version, as symvm caches summaries.
+4. **Translate lazily** (E3), with the same key.
+
+### E8. What only a new ISA can give
+
+Two costs survive the register engine because the bytes hide what the
+lowering knew. Both belong to a later `vm-isa-3`, each on its own evidence.
+
+- **Frame locals.** A scalar local lives in frame memory, so reading it is
+  an address check and a 32-byte big-endian load, and 28% of the register
+  instructions executed are these (E3). The translator cannot turn a memory
+  slot into a register: memory is byte-addressed and an aggregate's address
+  is a value, so it cannot rule out another access to the same bytes. The
+  lowering can, for every scalar whose address is never taken. The smallest
+  change that carries this is word-sized frame locals read and written by
+  index (`LGET n`, `LSET n`, with a count per function in a new
+  function-table field), which is a stack-ISA addition, not a register ISA.
+  The verifier bounds the index, the translator maps a local straight to a
+  register, and symvm tracks a local as it tracks a stack word, which is
+  simpler than its per-byte memory tags. Gas would fall with it (a `PUSH`
+  and an `MLOAD` cost 6 today).
+- **Widths.** 97% of word operations fit in 64 bits (E1), and the language
+  knows each value's type. Typed narrow locals and operations would let the
+  engine use one limb instead of four. This is a larger change (the
+  verifier gains types) and should wait for the measurement below.
+
+**Gate for starting `vm-isa-3`:** the register engine is the default, and a
+profile of it shows constant-address memory traffic above 20% of its time on
+the protocol sessions. If it does not, the ISA stays.
+
+### E9. Milestones
+
+Each is one small PR with its own acceptance, gated on CI plus
+`check-heldout.sh` and `check-corpus.sh --soundness-only`.
+
+1. **X0, this design** and `scripts/measure-vm-engine.sh`.
+2. **X1, reference loop bookkeeping** (finding 3). Acceptance: every
+   `Outcome`, gas figure and `TraceDigest` unchanged; the script shows at
+   least 1.1x.
+3. **X2, decoded form.** `VerifiedArtifact` exposes per-function
+   instructions, heights, blocks and block gas. API only. Acceptance: a test
+   checks it against a second pass over the code; symvm's `cfg.rs` moves
+   onto it in a follow-up with lockstep at 0 drift.
+4. **X3, register engine, opt-in.** `execute_fast` beside `execute`, with
+   all of E6 and its three tests. Acceptance: equal `Outcome`s everywhere,
+   and at least 3x on the script's protocol row.
+5. **X4, the default.** `execute` uses the engine; `execute_observed` and a
+   `--reference` flag keep the reference loop. Lazy translation and the
+   cache by `function_hash`. Acceptance: verdicts, outputs and gas of
+   `check-examples.sh`, `check-lang-libs.sh` and `check-conformance.sh`
+   unchanged.
+6. **X5, compile path** (E7), in the order listed. Acceptance: identical
+   artifact bytes and `body_sha256` values; the script's compile total at
+   most a third of X0's.
+7. **X6, parallel host.** Sessions, fuzz cases and replays on threads.
+   Acceptance: identical reports for a given seed at any thread count.
+8. **X7, the `vm-isa-3` decision** (E8), on the gate's measurement.
+
+### E10. Risks
+
+- **Two engines.** A divergence is a wrong verdict. E6's sweeps make every
+  block boundary a tested edge, the reference loop stays one flag away, and
+  an `ATTACK` confirmation can run on both for one release.
+- **Translation cost.** Eager translation costs more than it saves on short
+  runs (E3). X4 measures cold and warm runs separately.
+- **Observed runs stay slow.** `lower ct`, tracing and symvm's lifts run the
+  reference loop. They are per-entry or per-sample costs today, not the
+  bulk; if that changes, the engine can emit events from the same
+  per-instruction table it keeps for traps.
+- **The 3x is a prototype's.** It skips E6's checks, which add a compare per
+  block and a table per function. The acceptance of X3 is where the number
+  is settled.
+- **`vm-isa-3` pressure.** Frame locals are attractive and cheap to describe.
+  They still re-pin every function and touch symvm, so they wait for the
+  gate.
+
+### E11. Owner decisions, each with a recommendation
+
+1. **Keep `vm-isa-2` and add a register engine behind it** rather than a
+   register ISA. Recommended: yes.
+2. **No kernel or scheduler in the VM;** the host schedules. Recommended:
+   yes.
+3. **The reference loop stays, as the definition and for observers.**
+   Recommended: yes. The alternative, events from the register engine, makes
+   the fast path the specification.
+4. **Schedule 2 stays as priced** when bytecode gets faster (E6).
+   Recommended: yes.
+5. **No value-dependent fast paths in the engine,** although the VM runs test
+   secrets only for now. Recommended: yes; they gain 3%.
+6. **Order:** X1 to X4, then the compile path. Recommended: if wall time of
+   the test and example sweeps is what hurts today, do X5 first; it is
+   independent of the engine and the larger saving.
+7. **`vm-isa-3` waits for the gate in E8.** Recommended: yes.
