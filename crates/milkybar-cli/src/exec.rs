@@ -19,8 +19,8 @@ use milkybar_vm::{Profile, VerifiedArtifact};
 use crate::json::Json;
 use crate::lower::{Parsed, ReportSites, encode_cli_args, hex_of, report_outcome};
 
-/// Version 2 adds each tag's scope (`vm-isa-2` tags are per-function ordinals), so a version 1
-/// sidecar, whose tags carry none, is refused.
+/// Version 2 adds each tag's scope (tags are per-function ordinals), so a version 1 sidecar,
+/// whose tags carry none, is refused, and so is a tag without one.
 const FORMAT: &str = "milkybar-lower-manifest-2";
 
 /// The sidecar of `artifact`, or of its entry `entry` when it holds several.
@@ -66,7 +66,7 @@ pub(crate) fn sidecar_json(
             tag.tag.into(),
             tag.function.as_str().into(),
             line(tag.span).into(),
-            tag.scope.map(|f| f as u64).into(),
+            (tag.scope as u64).into(),
         ])
     });
     let functions = functions.iter().map(|f| {
@@ -116,7 +116,7 @@ pub(crate) struct Sidecar {
     artifact_sha256: String,
     source_path: String,
     /// Each tag's word and scope, and its line.
-    tag_lines: Vec<((u64, Option<usize>), usize)>,
+    tag_lines: Vec<((u64, usize), usize)>,
     functions: Vec<(String, u64, u64)>,
     lines: Vec<(u64, usize)>,
 }
@@ -221,10 +221,7 @@ pub(crate) fn parse_sidecar(text: &str) -> Result<Sidecar, String> {
         .map_err(|_| "`artifact_sha256` must be 32 bytes")?;
     let mut tag_lines = Vec::new();
     for [tag, function, at, scope] in tuples::<4>(&json, "rejection_tags")? {
-        let scope = scope
-            .opt_num()?
-            .map(|f| usize::try_from(f).map_err(|_| "tag scope out of range"))
-            .transpose()?;
+        let scope = usize::try_from(scope.num()?).map_err(|_| "tag scope out of range")?;
         tag_lines.push(((tag.num()?, scope), line(at)?));
         manifest.rejection_tags.push(RejectTag {
             tag: tag.num()?,

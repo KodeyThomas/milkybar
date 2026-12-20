@@ -1,4 +1,4 @@
-//! `milkybar attack <file.mb> [--profile P] [--gas N] [--isa 1|2]`: replays each `ATTACK`'s trace
+//! `milkybar attack <file.mb> [--profile P] [--gas N]`: replays each `ATTACK`'s trace
 //! on the protocol's lowered roles through `milkybar-host`, then checks its claim against the
 //! roles' serialised states on the VM. On by default; `--no-confirm-vm` turns it off.
 
@@ -74,20 +74,19 @@ pub struct ConfirmVm {
 
 impl ConfirmVm {
     /// Reads `--no-confirm-vm`, `--confirm-vm` (the default, kept as a no-op), `--profile P`,
-    /// `--gas N` and `--isa 1|2` from the `attack` flags; `None` with `--no-confirm-vm`. Exits 1
-    /// on a usage error, as `milkybar attack` does.
+    /// and `--gas N` from the `attack` flags; `None` with `--no-confirm-vm`. Exits 1 on a usage
+    /// error, as `milkybar attack` does.
     pub fn from_flags(args: &crate::flags::Args) -> Option<ConfirmVm> {
         let usage = |m: &str| -> ! { crate::flags::usage("attack", m) };
-        let (name, isa) = (args.value("--profile"), args.value("--isa"));
+        let name = args.value("--profile");
         let gas = args.value("--gas").map(|raw| {
             raw.parse::<u64>().unwrap_or_else(|_| {
                 usage(&format!("--gas needs a non-negative integer, got `{raw}`"))
             })
         });
-        let isa = isa.map(|v| crate::isa::parse(Some(v)).unwrap_or_else(|e| usage(e)));
         if args.has("--no-confirm-vm") {
-            if args.has("--confirm-vm") || name.is_some() || gas.is_some() || isa.is_some() {
-                usage("--no-confirm-vm takes no --confirm-vm, --profile, --gas or --isa");
+            if args.has("--confirm-vm") || name.is_some() || gas.is_some() {
+                usage("--no-confirm-vm takes no --confirm-vm, --profile or --gas");
             }
             return None;
         }
@@ -98,7 +97,6 @@ impl ConfirmVm {
             ("default", Some(_)) => usage("`--profile default` takes no --gas"),
             (other, _) => usage(&format!("unknown profile '{other}'")),
         };
-        let profile = crate::isa::apply(profile, isa.unwrap_or(crate::isa::DEFAULT));
         if let Err(e) = profile.validate() {
             usage(&format!("invalid profile: {e}"));
         }
@@ -109,9 +107,9 @@ impl ConfirmVm {
         })
     }
 
-    /// The ISA version the profile lowers for.
+    /// The ISA version the replay lowers for.
     pub fn isa(&self) -> u16 {
-        milkybar_lower::target_isa(&self.profile).version()
+        milkybar_vm::verifier::ISA_VERSION
     }
 
     /// Skip every replay: an ill-formed protocol is never compiled (symvm README §3, C3).

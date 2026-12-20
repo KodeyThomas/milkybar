@@ -1,6 +1,8 @@
 #!/usr/bin/env bash
 # Measurements for the WS16 design (crates/milkybar-lang/README.md, "Arithmetic (WS16 design)").
-# Throwaway; not run in CI. Applies the embedded patch to a detached worktree of HEAD:
+# Throwaway; not run in CI. History: written against the tree of WS16, when vm-isa-1 existed;
+# its patch no longer applies and its isa 1 runs need the removed vm-isa-1 (vm-isa-2 rework M6).
+# Applies the embedded patch to a detached worktree of HEAD:
 #   - the interpreter records, per `+ - *` and narrowing `as` site, how often it ran and overflowed;
 #   - MB_CHECKS=1 makes the lowering emit the success path of an overflow check at every site
 #     except those listed in MB_WRAP_SITES (the trap jump falls through, so results are unchanged

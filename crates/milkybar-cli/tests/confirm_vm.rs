@@ -1,5 +1,5 @@
 //! `milkybar attack` replays every `ATTACK` on the VM by default: every one in `examples/goals`
-//! and `examples/heldout`, and in their secp256k1 twins, is confirmed at both ISAs, and the replay
+//! and `examples/heldout`, and in their secp256k1 twins, is confirmed on `vm-isa-2`, and the replay
 //! changes no verdict line. A protocol that does not compile keeps its verdict, and a replay that
 //! disagrees is never silent.
 
@@ -84,8 +84,8 @@ fn every_secp256k1_twin_attack_is_confirmed_on_the_vm() {
     assert_eq!(confirmed, 41);
 }
 
-/// Every `ATTACK` of `files` confirmed by default (`vm-isa-2`) and with `--isa 1`, and the verdict
-/// lines and exit code the same as with `--no-confirm-vm`; the number confirmed.
+/// Every `ATTACK` of `files` confirmed on `vm-isa-2`, and the verdict lines and exit code the
+/// same as with `--no-confirm-vm`; the number confirmed.
 fn confirm_all(files: &[PathBuf]) -> usize {
     std::thread::scope(|scope| {
         let handles: Vec<_> = files
@@ -94,14 +94,9 @@ fn confirm_all(files: &[PathBuf]) -> usize {
                 scope.spawn(move || {
                     let (plain, plain_code) = attack(path, &["--no-confirm-vm"]);
                     let name = path.display();
-                    let confirmed = ["1", "2"].map(|isa| {
-                        let flags: &[&str] = if isa == "1" { &["--isa", "1"] } else { &[] };
-                        let (vm, vm_code) = attack(path, flags);
-                        assert_eq!(vm_code, plain_code, "{name} --isa {isa}");
-                        confirmed_lines(&plain, &vm, isa, &name.to_string())
-                    });
-                    assert_eq!(confirmed[0], confirmed[1], "{name}");
-                    confirmed[0]
+                    let (vm, vm_code) = attack(path, &[]);
+                    assert_eq!(vm_code, plain_code, "{name}");
+                    confirmed_lines(&plain, &vm, &name.to_string())
                 })
             })
             .collect();
@@ -109,9 +104,9 @@ fn confirm_all(files: &[PathBuf]) -> usize {
     })
 }
 
-/// `vm` has the verdict lines of `plain` and a `vm: confirmed on vm-isa-{isa}` line for each
+/// `vm` has the verdict lines of `plain` and a `vm: confirmed on vm-isa-2` line for each
 /// `ATTACK`; how many.
-fn confirmed_lines(plain: &str, vm: &str, isa: &str, name: &str) -> usize {
+fn confirmed_lines(plain: &str, vm: &str, name: &str) -> usize {
     // Concrete values vary between runs: compare the verdict lines.
     let verdicts = |out: &str| -> Vec<String> {
         out.lines()
@@ -124,8 +119,8 @@ fn confirmed_lines(plain: &str, vm: &str, isa: &str, name: &str) -> usize {
         .iter()
         .filter(|l| l.ends_with("  ATTACK"))
         .count();
-    let prefix = format!("      vm: confirmed on vm-isa-{isa} (artifact sha256=");
-    let confirmed = vm.lines().filter(|l| l.starts_with(&prefix)).count();
+    let prefix = "      vm: confirmed on vm-isa-2 (artifact sha256=";
+    let confirmed = vm.lines().filter(|l| l.starts_with(prefix)).count();
     assert_eq!(confirmed, attacks, "{name}: {vm}");
     assert!(!plain.contains("      vm: "), "{name}");
     confirmed
@@ -139,7 +134,7 @@ fn replay_flags() {
         &["--no-confirm-vm", "--gas", "5"],
         &["--no-confirm-vm", "--confirm-vm"],
         &["--profile", "x"],
-        &["--no-confirm-vm", "--isa", "2"],
+        &["--isa", "2"],
     ] {
         assert_eq!(attack(&path, bad).1, Some(1), "{bad:?}");
     }

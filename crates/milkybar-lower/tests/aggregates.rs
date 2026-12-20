@@ -6,10 +6,9 @@
 use milkybar_lang::value::Value;
 use milkybar_lang::{InterpOptions, compile};
 use milkybar_lower::{
-    CompiledTestOutcome as Out, EntryShape, TRAP_ENTRY_BYTES_OVERFLOW, lower_program_with_shape,
-    run_tests_differential,
+    CompiledTestOutcome as Out, EntryShape, lower_program_with_shape, run_tests_differential,
 };
-use milkybar_vm::{Outcome, Profile, TrapKind};
+use milkybar_vm::{Outcome, Profile};
 
 const STRUCTS: &str = r#"
 struct Point { x: u256, y: u256 }
@@ -251,36 +250,25 @@ fn bytes_agree_with_the_interpreter() {
     );
 }
 
-/// A concatenation longer than the capacity `K` traps at the `+`; it is never truncated.
+/// A concatenation has no capacity: a heap temporary, it grows past the entry argument's
+/// one-word capacity until the profile's memory limit.
 #[test]
-fn concatenation_beyond_the_capacity_traps() {
+fn concatenation_grows_past_the_entry_capacity() {
     let source = "fn f(x: bytes) -> u64 { let y = x + x; return len(y); }";
     let program = compile(source).unwrap_or_else(|d| panic!("compile failed: {d:?}"));
-    let run = |capacity| {
-        let shape = EntryShape::new()
-            .with_bytes_arg("x", 1)
-            .with_bytes_capacity(capacity);
-        let lowered = lower_program_with_shape(&program, "f", &Profile::default_profile(), &shape)
-            .unwrap_or_else(|e| panic!("lowering failed: {e:?}"));
-        let args = lowered
-            .manifest
-            .encode_args(&[Value::Bytes(vec![7; 32])])
-            .expect("encode");
-        let outcome = lowered
-            .artifact
-            .execute(lowered.entry, &args, &Profile::default_profile());
-        (lowered, outcome.expect("host accepts"))
+    let shape = EntryShape::new().with_bytes_arg("x", 1);
+    let lowered = lower_program_with_shape(&program, "f", &Profile::default_profile(), &shape)
+        .unwrap_or_else(|e| panic!("lowering failed: {e:?}"));
+    let args = lowered
+        .manifest
+        .encode_args(&[Value::Bytes(vec![7; 32])])
+        .expect("encode");
+    let outcome = lowered
+        .artifact
+        .execute(lowered.entry, &args, &Profile::default_profile())
+        .expect("host accepts");
+    let Outcome::Success { output, .. } = outcome else {
+        panic!("expected a success, got {outcome:?}");
     };
-    let (lowered, outcome) = run(1);
-    let Outcome::Trap {
-        kind: TrapKind::User(TRAP_ENTRY_BYTES_OVERFLOW),
-        pc,
-        ..
-    } = outcome
-    else {
-        panic!("expected an overflow trap, got {outcome:?}");
-    };
-    let span = lowered.span_at(pc).expect("the trap is mapped");
-    assert_eq!(&source[span.start..span.end], "x + x");
-    assert!(matches!(run(2).1, Outcome::Success { .. }));
+    assert_eq!(output[31], 64);
 }

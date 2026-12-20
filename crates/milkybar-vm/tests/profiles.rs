@@ -37,7 +37,7 @@ fn named_profiles_and_records() {
     assert!(p.validate().is_ok());
     assert_eq!(
         p.record(),
-        "profile_version=1 name=default base_profile=null stack_words_per_frame=1024 call_depth=256 memory_bytes=67108864 gas_limit=10000000000 gas_schedule_id=1 hard_cap_override=false overridden_caps=[]"
+        "profile_version=1 name=default base_profile=null stack_words_per_frame=1024 call_depth=256 memory_bytes=67108864 gas_limit=10000000000 gas_schedule_id=2 hard_cap_override=false overridden_caps=[]"
     );
 
     let r = Profile::researcher(5_000_000_000);
@@ -55,7 +55,7 @@ fn named_profiles_and_records() {
     let c = Profile::custom(&p, Some(2_048), None, Some(1 << 20), Some(42), false).unwrap();
     assert_eq!(
         c.record(),
-        "profile_version=1 name=custom base_profile=default stack_words_per_frame=2048 call_depth=256 memory_bytes=1048576 gas_limit=42 gas_schedule_id=1 hard_cap_override=false overridden_caps=[]"
+        "profile_version=1 name=custom base_profile=default stack_words_per_frame=2048 call_depth=256 memory_bytes=1048576 gas_limit=42 gas_schedule_id=2 hard_cap_override=false overridden_caps=[]"
     );
 }
 
@@ -159,7 +159,7 @@ fn host_refuses_mismatched_profiles() {
     let prof = Profile::default_profile();
     let art = push_n(1).build(&prof, Some(0)).unwrap();
     let mut other = prof.clone();
-    other.gas_schedule_id = 2;
+    other.gas_schedule_id = 1;
     assert!(matches!(
         support::execute(&art, 0, &[], &other),
         Err(HostError::GasScheduleMismatch { .. })

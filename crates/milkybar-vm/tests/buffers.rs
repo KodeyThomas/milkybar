@@ -30,7 +30,7 @@ fn pattern() -> Vec<u8> {
 /// stores [`pattern`] at 0, calls 0 with `x = 41` and `mem[offset, offset + len)`, copies the
 /// result buffer to 100, stores the word result at 200 and returns `mem[100, 232)`.
 fn echo() -> VerifiedArtifact {
-    let mut p = Program::with_isa(Isa::V2);
+    let mut p = Program::new();
     p.func(1, 1)
         .flags(FuncMeta::MARGS | FuncMeta::MRETS)
         .op(ARGDATASIZE)
@@ -171,7 +171,7 @@ fn buffer_limits_trap_before_any_dynamic_gas() {
     );
     assert!(dynamic_at(&events, call).is_empty());
     // A result buffer longer than the memory bound.
-    let mut prog = Program::with_isa(Isa::V2);
+    let mut prog = Program::new();
     prog.func(0, 0)
         .flags(FuncMeta::MRETS)
         .op(PUSH0)
@@ -218,7 +218,7 @@ fn argdatacopy_past_the_buffer_traps() {
     let p = profile();
     // The callee copies `ARGDATASIZE` bytes from `src`.
     let program = |src: U256| {
-        let mut prog = Program::with_isa(Isa::V2);
+        let mut prog = Program::new();
         prog.func(0, 0)
             .flags(FuncMeta::MARGS)
             .op(ARGDATASIZE)
@@ -266,7 +266,7 @@ fn a_buffer_function_is_no_entry() {
 #[test]
 fn the_argument_buffer_counts_toward_live_memory() {
     // The entry writes 64 bytes, then passes `len` of them to a callee that only returns.
-    let mut prog = Program::with_isa(Isa::V2);
+    let mut prog = Program::new();
     prog.func(0, 0).flags(FuncMeta::MARGS).op(RET);
     prog.func(1, 0)
         .op(PUSH0)

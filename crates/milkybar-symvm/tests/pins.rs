@@ -30,15 +30,8 @@ fn walk(dir: &Path, out: &mut Vec<PathBuf>) {
     }
 }
 
-fn profile(isa: u32) -> Profile {
-    Profile {
-        gas_schedule_id: isa,
-        ..Profile::default_profile()
-    }
-}
-
-/// Every protocol that generates, with its group and artifacts lowered at `isa`.
-fn protocols(isa: u32) -> Vec<(String, Group, milkybar_proto::artifact::Artifacts)> {
+/// Every protocol that generates, with its group and artifacts.
+fn protocols() -> Vec<(String, Group, milkybar_proto::artifact::Artifacts)> {
     let mut files = Vec::new();
     walk(&root().join("examples"), &mut files);
     files.sort();
@@ -63,8 +56,11 @@ fn protocols(isa: u32) -> Vec<(String, Group, milkybar_proto::artifact::Artifact
                         group::Profile::SECP256K1 => Group::Secp256k1,
                         other => panic!("{name}: no pin group for {other}"),
                     };
-                    let artifacts = milkybar_proto::artifact::lower(&g, &profile(isa))
-                        .unwrap_or_else(|e| panic!("{name}: generates but does not lower: {e}"));
+                    let artifacts =
+                        milkybar_proto::artifact::lower(&g, &Profile::default_profile())
+                            .unwrap_or_else(|e| {
+                                panic!("{name}: generates but does not lower: {e}")
+                            });
                     Some((name.clone(), group, artifacts))
                 })
             })
@@ -95,7 +91,7 @@ fn find(set: &LoweredSet, source: &str, pin: &Pin, file_text: &str) -> Option<us
 
 /// Per row of [`PINS`], the function hashes seen and where the first was seen.
 fn observed() -> Vec<(BTreeSet<[u8; 32]>, Option<String>)> {
-    let protocols = protocols(2);
+    let protocols = protocols();
     assert!(protocols.len() >= 100, "only {} protocols", protocols.len());
     let files: BTreeMap<&str, String> = PINS
         .iter()
@@ -112,7 +108,7 @@ fn observed() -> Vec<(BTreeSet<[u8; 32]>, Option<String>)> {
                     continue;
                 }
                 if let Some(i) = find(set, &artifacts.source, pin, &files[pin.file]) {
-                    let hash = set.artifact.function_hash(i).expect("isa 2 hashes");
+                    let hash = set.artifact.function_hash(i);
                     hashes.insert(hash);
                     at.get_or_insert_with(|| name.clone());
                 }
@@ -196,11 +192,11 @@ fn rows_are_unique() {
     assert_eq!(functions.len(), PINS.len(), "a function is pinned twice");
 }
 
-/// The first protocol artifact over `pin`'s group, lowered at `isa`, that has `pin`'s function,
+/// The first protocol artifact over `pin`'s group that has `pin`'s function,
 /// with that function's index.
-fn artifact_with(pin: &Pin, isa: u32) -> (LoweredSet, usize) {
+fn artifact_with(pin: &Pin) -> (LoweredSet, usize) {
     let file = std::fs::read_to_string(root().join("lib/lang").join(pin.file)).unwrap();
-    protocols(isa)
+    protocols()
         .into_iter()
         .filter(|(_, group, _)| *group == pin.group)
         .find_map(|(_, _, mut a)| {
@@ -219,9 +215,10 @@ fn bind_fails_closed() {
         .iter()
         .find(|p| p.function == "mb_hash_scalar" && p.group == Group::Ristretto255)
         .unwrap();
-    let (set, i) = artifact_with(pin, 2);
+    let (set, i) = artifact_with(pin);
     let a = &set.artifact;
-    let hash = a.function_hash(i);
+    let vm = a.function_hash(i);
+    let hash = Some(vm);
     let (meaning, group) = (pin.meaning, pin.group);
     assert_eq!(bind(a, i, hash, meaning, group), Ok(pin));
 
@@ -253,7 +250,7 @@ fn bind_fails_closed() {
         bind(a, i, None, meaning, group),
         Err(BindError::NoManifestHash { function: i })
     );
-    let mut tampered = hash.unwrap();
+    let mut tampered = vm;
     tampered[0] ^= 1;
     assert_eq!(
         bind(a, i, Some(tampered), meaning, group),
@@ -262,16 +259,10 @@ fn bind_fails_closed() {
     // Another function, with the manifest naming it honestly: its body is not the pinned one.
     let j = (0..n).find(|&j| j != i).unwrap();
     assert_eq!(
-        bind(a, j, a.function_hash(j), meaning, group),
+        bind(a, j, Some(a.function_hash(j)), meaning, group),
         Err(BindError::PinMismatch {
             function: j,
             meaning
         })
-    );
-
-    let (set1, i1) = artifact_with(pin, 1);
-    assert_eq!(
-        bind(&set1.artifact, i1, hash, meaning, group),
-        Err(BindError::NoFunctionHash { function: i1 })
     );
 }

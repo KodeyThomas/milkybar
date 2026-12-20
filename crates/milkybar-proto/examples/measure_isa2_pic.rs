@@ -74,6 +74,7 @@ struct Body {
 struct Art {
     label: String,
     protocol: bool,
+    /// The entry `bytes` capacity: always 0 since M6 removed it, kept so the tables compare.
     k: u64,
     bodies: Vec<Body>,
 }
@@ -324,7 +325,7 @@ fn bodies(
                 .enumerate()
                 .map(|(i, &(pc, _))| (pc - isa.jump_base(meta.entry_pc) as usize, i))
                 .collect();
-            // A `CALL` immediate names a global index (isa 1) or an import slot (isa 2).
+            // A `CALL` immediate names an import slot.
             let callees: Vec<String> = match artifact.imports(f.vm_index) {
                 [] => names.clone(),
                 imports => imports.iter().map(|&g| names[g as usize].clone()).collect(),
@@ -380,7 +381,6 @@ fn measure_tests(label: &str, source: &str, lib: &Lib) -> (Vec<Row>, Vec<Art>) {
                 continue;
             }
         };
-        row.k = lowered.bytes_capacity;
         let io = bytes_io(&program, &lowered.functions, &[lowered.source_entry]);
         let mut probe = Probe::new(&io);
         row.status =
@@ -397,7 +397,7 @@ fn measure_tests(label: &str, source: &str, lib: &Lib) -> (Vec<Row>, Vec<Art>) {
         arts.push(Art {
             label: row.label.clone(),
             protocol: false,
-            k: lowered.bytes_capacity,
+            k: 0,
             bodies: bodies(&lowered.artifact, &lowered.functions, source, lib),
         });
         rows.push(row);
@@ -503,7 +503,7 @@ fn measure_protocol(name: &str, text: &str, lib: &Lib) -> Option<(Vec<Row>, Vec<
         exec.rows.push(Row {
             label: label.clone(),
             protocol: true,
-            k: set.bytes_capacity,
+            k: 0,
             ..Row::default()
         });
     }
@@ -523,7 +523,7 @@ fn measure_protocol(name: &str, text: &str, lib: &Lib) -> Option<(Vec<Row>, Vec<
         .map(|(label, set)| Art {
             label: label.clone(),
             protocol: true,
-            k: set.bytes_capacity,
+            k: 0,
             bodies: bodies(&set.artifact, &set.functions, &artifacts.source, lib),
         })
         .collect();
