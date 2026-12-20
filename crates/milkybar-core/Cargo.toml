@@ -11,5 +11,12 @@ sha2 = "0.10.9"
 rand_core = { version = "0.6.4", features = ["getrandom"] }
 k256 = { version = "0.13.4", default-features = false, features = ["arithmetic"] }
 
+[features]
+# The AST runtime's `run`, a test oracle only: enable it through `milkybar-oracle`.
+oracle = []
+
+[dev-dependencies]
+milkybar-core = { path = ".", features = ["oracle"] }
+
 [lints]
 workspace = true

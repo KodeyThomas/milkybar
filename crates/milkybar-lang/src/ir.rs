@@ -1,6 +1,6 @@
 //! Structured (non-SSA) typed IR; every node carries a resolved [`Type`] and a [`Span`].
 
-use crate::span::Span;
+use crate::span::{Diagnostic, Span};
 use crate::u256::U256;
 
 pub use crate::ast::{BinOp, UnOp};
@@ -13,6 +13,8 @@ pub struct Program {
     pub consts: Vec<ConstDef>,
     pub funcs: Vec<FuncDef>,
     pub tests: Vec<TestDef>,
+    /// The checker's warnings (L0428).
+    pub warnings: Vec<Diagnostic>,
 }
 
 impl Program {
@@ -284,7 +286,7 @@ pub enum Expr {
         reason: String,
         span: Span,
     },
-    /// A built-in of the field types (WS16 §4.2–4.3), or `select`.
+    /// A built-in of the field types (WS16 §4.2–4.3), an integer built-in (§2.1), or `select`.
     Builtin {
         builtin: Builtin,
         args: Vec<Expr>,
@@ -299,6 +301,50 @@ pub enum Builtin {
     /// `select(c, a, b)`: `a` if `c`, else `b`, for any one-word type; branch-free.
     Select,
     Field(usize, FieldFn),
+    Int(IntFn),
+}
+
+/// `checked_*` and `saturating_*` on `uN` operands of one type (WS16 §2.1), all branch-free.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct IntFn {
+    /// `BinOp::Add`, `BinOp::Sub` or `BinOp::Mul`.
+    pub op: BinOp,
+    /// `saturating_*`, which clamps to `0` or `2^N - 1`; else `checked_*`, a `Checked<uN>` whose
+    /// `v` is the wrapped result and `ok` false on overflow.
+    pub saturating: bool,
+}
+
+impl IntFn {
+    pub const ALL: [IntFn; 6] = [
+        IntFn::new(BinOp::Add, false),
+        IntFn::new(BinOp::Sub, false),
+        IntFn::new(BinOp::Mul, false),
+        IntFn::new(BinOp::Add, true),
+        IntFn::new(BinOp::Sub, true),
+        IntFn::new(BinOp::Mul, true),
+    ];
+
+    const fn new(op: BinOp, saturating: bool) -> Self {
+        IntFn { op, saturating }
+    }
+
+    pub fn name(self) -> &'static str {
+        match (self.saturating, self.op) {
+            (false, BinOp::Add) => "checked_add",
+            (false, BinOp::Sub) => "checked_sub",
+            (false, _) => "checked_mul",
+            (true, BinOp::Add) => "saturating_add",
+            (true, BinOp::Sub) => "saturating_sub",
+            (true, _) => "saturating_mul",
+        }
+    }
+
+    /// The wrapped result of `a op b` on `bits`-bit operands and whether it is exact.
+    pub(crate) fn eval(self, a: U256, b: U256, bits: u32) -> (U256, bool) {
+        let wrapped = self.op.wrapping(a, b).unwrap_or_default();
+        let v = wrapped.and_bits(U256::mask(bits));
+        (v, !self.op.overflows(a, b, bits))
+    }
 }
 
 /// The field built-ins: the free ones, resolved by argument type, then `F::name`.
@@ -370,6 +416,7 @@ impl Builtin {
         match self {
             Builtin::Select => "select",
             Builtin::Field(_, f) => f.name(),
+            Builtin::Int(f) => f.name(),
         }
     }
 }

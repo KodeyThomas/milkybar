@@ -6,7 +6,7 @@ use std::collections::{HashMap, HashSet};
 use crate::ast::{self, BinOp, UnOp};
 use crate::codes;
 use crate::field;
-use crate::ir::{self, Builtin, ConstValue, FieldFn};
+use crate::ir::{self, Builtin, ConstValue, FieldFn, IntFn};
 use crate::pretty::binop_str;
 use crate::span::{Diagnostic, Span};
 use crate::types::{Bits, Label, Type};
@@ -98,6 +98,7 @@ struct ExprFlow<'s> {
 struct Checker<'a> {
     ast: &'a ast::Program,
     errors: Vec<Diagnostic>,
+    warnings: Vec<Diagnostic>,
 
     structs: Vec<ir::StructDef>,
     struct_ids: HashMap<String, usize>,
@@ -132,6 +133,7 @@ impl<'a> Checker<'a> {
         Self {
             ast,
             errors: Vec::new(),
+            warnings: Vec::new(),
             structs: Vec::new(),
             struct_ids: HashMap::new(),
             checked: Vec::new(),
@@ -165,6 +167,7 @@ impl<'a> Checker<'a> {
                 consts: self.consts,
                 funcs,
                 tests,
+                warnings: self.warnings,
             })
         } else {
             Err(self.errors)
@@ -263,6 +266,7 @@ impl<'a> Checker<'a> {
     fn claim_top(&mut self, name: &str, span: Span) -> bool {
         if [crate::TARGET_ISA, crate::DECLASSIFY, Builtin::Select.name()].contains(&name)
             || FieldFn::FREE.iter().any(|f| f.name() == name)
+            || IntFn::ALL.iter().any(|f| f.name() == name)
         {
             self.errors.push(Diagnostic::error(
                 format!("`{name}` is a built-in and cannot be redefined"),
@@ -608,6 +612,9 @@ impl<'a> Checker<'a> {
         if let Some(f) = FieldFn::FREE.into_iter().find(|f| f.name() == name) {
             return Some(Resolved::Free(f));
         }
+        if let Some(f) = IntFn::ALL.into_iter().find(|f| f.name() == name) {
+            return Some(Resolved::Int(f));
+        }
         let (ty, member) = name.rsplit_once("::")?;
         let &id = self.field_ids.get(ty)?;
         let f = FieldFn::ASSOCIATED
@@ -615,6 +622,26 @@ impl<'a> Checker<'a> {
             .find(|f| f.name() == member)
             .ok_or_else(|| member.to_string());
         Some(Resolved::Associated(id, f))
+    }
+
+    /// Two operands of one type. An unsuffixed literal takes the other operand's type, and with two
+    /// of them the pair takes the type `expected` gives literals.
+    fn check_pair(
+        &mut self,
+        a: &ast::Expr,
+        b: &ast::Expr,
+        expected: &Option<Type>,
+        scope: &Scope,
+        edges: &mut Vec<String>,
+    ) -> Option<(ir::Expr, ir::Expr)> {
+        if is_untyped_int_literal(a) && !is_untyped_int_literal(b) {
+            let y = self.check_expr(b, None, scope, edges)?;
+            let x = self.check_expr(a, Some(ir::expr_type(&y)), scope, edges)?;
+            return Some((x, y));
+        }
+        let x = self.check_expr(a, literal_width(a, expected), scope, edges)?;
+        let y = self.check_expr(b, Some(ir::expr_type(&x)), scope, edges)?;
+        Some((x, y))
     }
 
     fn check_builtin(
@@ -641,21 +668,7 @@ impl<'a> Checker<'a> {
             Resolved::Select => {
                 arity(self, "select", 3)?;
                 let c = self.check_expr(&args[0], Some(Type::Bool), scope, edges)?;
-                let (x, y) =
-                    if is_untyped_int_literal(&args[1]) && !is_untyped_int_literal(&args[2]) {
-                        let y = self.check_expr(&args[2], None, scope, edges)?;
-                        let x = self.check_expr(&args[1], Some(ir::expr_type(&y)), scope, edges)?;
-                        (x, y)
-                    } else {
-                        let x = self.check_expr(
-                            &args[1],
-                            literal_width(&args[1], &expected),
-                            scope,
-                            edges,
-                        )?;
-                        let y = self.check_expr(&args[2], Some(ir::expr_type(&x)), scope, edges)?;
-                        (x, y)
-                    };
+                let (x, y) = self.check_pair(&args[1], &args[2], &expected, scope, edges)?;
                 let ty = ir::expr_type(&x);
                 if !matches!(ty, Type::U(_) | Type::Bool | Type::Field(_)) {
                     self.errors.push(Diagnostic::error(
@@ -668,6 +681,33 @@ impl<'a> Checker<'a> {
                     return None;
                 }
                 (Builtin::Select, vec![c, x, y], ty)
+            }
+            Resolved::Int(f) => {
+                arity(self, f.name(), 2)?;
+                let expected = expected.filter(|_| f.saturating);
+                let (x, y) = self.check_pair(&args[0], &args[1], &expected, scope, edges)?;
+                let ty = ir::expr_type(&x);
+                if !ty.is_int() {
+                    self.errors.push(Diagnostic::error(
+                        format!(
+                            "`{}` takes unsigned integers, found `{}`",
+                            f.name(),
+                            self.type_str(&ty)
+                        ),
+                        span,
+                    ));
+                    return None;
+                }
+                if ir::expr_type(&y) != ty {
+                    // `check_expr` has reported the mismatch against `x`'s type.
+                    return None;
+                }
+                let ty = if f.saturating {
+                    ty
+                } else {
+                    self.checked_type(ty)
+                };
+                (Builtin::Int(f), vec![x, y], ty)
             }
             Resolved::Free(f) => {
                 arity(self, f.name(), if f == FieldFn::Pow { 2 } else { 1 })?;
@@ -981,9 +1021,28 @@ impl<'a> Checker<'a> {
                 let v = self.eval_const(value, None)?;
                 let t = self.resolve_type(ty, *span)?;
                 match (v, t.int_bits().and_then(Bits::from_width)) {
-                    (ConstValue::Int(x, _), Some(bits)) => {
+                    (ConstValue::Int(x, from), Some(bits)) => {
+                        if x > U256::mask(bits.width()) {
+                            self.errors.push(
+                                Diagnostic::error(
+                                    format!(
+                                        "`{x} as {}` does not fit: a constant narrowing `as` must not truncate",
+                                        bits.name()
+                                    ),
+                                    *span,
+                                )
+                                .with_code(codes::CONST_CAST_OVERFLOW)
+                                .with_help(format!(
+                                    "to keep the low bits, mask first: `(x & {}{}) as {}`",
+                                    U256::mask(bits.width()).to_hex(),
+                                    from.name(),
+                                    bits.name()
+                                )),
+                            );
+                            return None;
+                        }
                         self.charge_const_size(1, *span)?;
-                        Some(ConstValue::Int(x.truncate(bits.width()), bits))
+                        Some(ConstValue::Int(x, bits))
                     }
                     _ => {
                         self.errors.push(Diagnostic::error(
@@ -1343,6 +1402,26 @@ impl<'a> Checker<'a> {
             self.errors.push(Diagnostic::error(message, span));
             return None;
         }
+        if let (Int(a, w), Int(b, _)) = (&l, &r)
+            && op.overflows(*a, *b, w.width())
+        {
+            self.errors.push(
+                Diagnostic::error(
+                    format!(
+                        "`{a} {} {b}` overflows `{}` in a constant expression",
+                        binop_str(op),
+                        w.name()
+                    ),
+                    span,
+                )
+                .with_code(codes::CONST_OVERFLOW)
+                .with_help(format!(
+                    "if wrapping is intended, write `{}%`",
+                    binop_str(op)
+                )),
+            );
+            return None;
+        }
         // Operations wrap at the left operand width, as in the interpreter.
         let folded = match (op, l, r) {
             (op, Int(a, w), Int(b, _)) => op
@@ -1362,6 +1441,17 @@ impl<'a> Checker<'a> {
             ));
         }
         folded
+    }
+
+    /// Sets the bounds of `body` (WS16 §2.3) and warns on each wrapping operator they prove.
+    fn annotate_bounds(&mut self, params: &[(String, Type)], body: &mut ir::Block) {
+        for span in crate::bounds::annotate(&self.consts, params, body) {
+            self.warnings.push(
+                Diagnostic::warning("this wrapping operator can never wrap", span)
+                    .with_code(codes::NEEDLESS_WRAP)
+                    .with_help("the bounds prove the result fits; use the checked operator"),
+            );
+        }
     }
 
     fn check_functions(&mut self) -> Vec<ir::FuncDef> {
@@ -1407,7 +1497,7 @@ impl<'a> Checker<'a> {
                 .zip(&param_types)
                 .map(|(p, t)| (p.name.clone(), t.clone()))
                 .collect();
-            crate::bounds::annotate(&self.consts, &params, &mut body);
+            self.annotate_bounds(&params, &mut body);
             out.push(ir::FuncDef {
                 labels: self.fn_labels.remove(&f.name).unwrap_or_default(),
                 name: f.name.clone(),
@@ -1427,7 +1517,7 @@ impl<'a> Checker<'a> {
             scope.push();
             let mut edges = Vec::new();
             let mut body = self.check_block(&t.body, &Type::Unit, &mut scope, &mut edges);
-            crate::bounds::annotate(&self.consts, &[], &mut body);
+            self.annotate_bounds(&[], &mut body);
             out.push(ir::TestDef {
                 name: t.name.clone(),
                 body,
@@ -2585,6 +2675,7 @@ fn stmt_returns(s: &ir::Stmt) -> bool {
 /// has no such built-in).
 enum Resolved {
     Select,
+    Int(IntFn),
     Free(FieldFn),
     Associated(usize, Result<FieldFn, String>),
 }

@@ -1,12 +1,13 @@
 //! Modules lower as their concatenation does (milkybar-lang README, "Modules (WS17 design)", §4
-//! and M3): each `lib/lang` bundle, rewritten into one module per file by [`split`], gives every
-//! test driver the same bytes and gas as the concatenated bundle, at both ISAs. Also: an
-//! imported function cannot be an entry (L0449).
+//! and M3): each `lib/lang` bundle, rewritten into one module per file by [`split`], and each
+//! bundle line loaded as a transitional bundle (§6, M5), gives every test driver the same bytes
+//! and gas as the concatenated bundle, at both ISAs. Also: an imported function cannot be an
+//! entry (L0449).
 
 use std::collections::HashMap;
 
 use milkybar_lang::token::TokenKind;
-use milkybar_lang::{compile, compile_root, lexer, parser, stdlib};
+use milkybar_lang::{compile, compile_bundle, compile_root, lexer, module, parser, stdlib};
 use milkybar_lower::{LowerErrorKind, lower_program, lower_test_drivers};
 use milkybar_vm::Profile;
 
@@ -152,10 +153,25 @@ fn every_bundle_lowers_as_its_concatenation() {
         });
         assert!(loaded.warnings.is_empty(), "{name}: {:?}", loaded.warnings);
         assert_eq!(split.funcs.len(), joined.funcs.len(), "{name}");
+        let std: Vec<String> = files.iter().map(|f| format!("std/{f}")).collect();
+        let (root, line) = std.split_last().unwrap();
+        let line: Vec<&str> = line.iter().map(String::as_str).collect();
+        let loaded = compile_bundle(&line, root, module::std_file);
+        let transitional = loaded.program.unwrap_or_else(|ds| {
+            let ds: Vec<_> = ds.iter().map(|d| loaded.sources.render(d)).collect();
+            panic!("bundle {name} as a transitional bundle:\n{}", ds.concat())
+        });
+        assert!(loaded.warnings.is_empty(), "{name}: {:?}", loaded.warnings);
+        assert_eq!(transitional.funcs.len(), joined.funcs.len(), "{name}");
         for isa in [1, 2] {
-            let (a, b) = (drivers(&joined, isa), drivers(&split, isa));
+            let a = drivers(&joined, isa);
             assert!(!a.is_empty(), "{name}: no tests");
-            assert_eq!(a, b, "bundle {name} at isa {isa}");
+            assert_eq!(a, drivers(&split, isa), "bundle {name} at isa {isa}");
+            assert_eq!(
+                a,
+                drivers(&transitional, isa),
+                "{name} transitional, isa {isa}"
+            );
         }
     }
 }

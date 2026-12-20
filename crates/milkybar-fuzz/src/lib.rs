@@ -10,7 +10,8 @@ use std::collections::{BTreeMap, BTreeSet, HashMap};
 
 use milkybar_core::ast::Protocol;
 use milkybar_core::group::{Elem, Fq, GroupId};
-use milkybar_core::runtime::{self, Replay, Value};
+use milkybar_core::runtime::{self, Replay};
+use milkybar_core::term::Value;
 use milkybar_host::{Delivery, Draws, HonestNetwork, Host, Network, Run, SplitMix64, wire_bytes};
 use milkybar_proto::artifact::Artifacts;
 use milkybar_proto::drive::Session;

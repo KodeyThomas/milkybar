@@ -48,11 +48,15 @@ unchanged and runs through the compiled acceptance arm.
   slices `b[lo..hi]`, and `==`/`!=`. Initialization, assignment and every
   operation copy into the destination's static slot, so `bytes` values have
   value semantics.
-- Integer `+ - * +% -% *% / % << >> & | ^ ~`, truncating casts, unsigned comparisons,
+- Integer `+ - * +% -% *% / % << >> & | ^ ~`, casts, unsigned comparisons,
   equality, and short-circuit `&&`/`||`. A `/` or `%` whose divisor is not a
   nonzero constant first checks it and, for zero, executes the sticky
   `TRAP TRAP_DIVISION_BY_ZERO` (reason `5`) at the operator, as the
   interpreter traps `DivisionByZero` (`lib/lang/README.md`, "Integer semantics").
+  A checked `+ - *` or narrowing `as` that the front end's bit-length bounds do
+  not prove jumps on overflow to an out-of-line sticky
+  `TRAP TRAP_ARITHMETIC_OVERFLOW` (reason `6`) recorded against the operator,
+  as the interpreter traps `ArithmeticOverflow`; a proven one has no check.
 - Scalar and aggregate `const`/`table` values (`[u64; 24]`, a struct
   generator point, `[[u8; 2]; 2]`, ...) folded by the front end. An aggregate
   constant seen as a value is materialized on read, so assigning it to a
@@ -433,9 +437,10 @@ takes the generic window, about 19M), and SHA-256 of a 64-byte message costs
 ## Library coverage
 
 `scripts/check-lower-libs.sh` lowers every standalone `lib/lang` library,
-every `examples/lang` program and every signature bundle listed in
-`lib/lang/README.md` (the files concatenated with all but the last stripped of
-tests), runs each `test` block on the interpreter and on the VM, and fails on
+every `examples/lang` program and every bundle of `lib/lang/bundles.txt`
+(its last file with `--bundle NAME`, which loads the line's files as modules
+and keeps only the last file's tests), runs each `test` block on the
+interpreter and on the VM, and fails on
 any disagreement or lowering error. CI runs it on every pull request and every
 push to `main`.
 

@@ -70,7 +70,7 @@ fn ct_reduce(a: u256, m: u256, k: u64) -> u256 {
     let mut r = a;
     for i in 0..k + 1u64 {
         let s = m << (k - i);
-        r = r - (s & ~borrow_mask(r, s));
+        r = r -% (s & ~borrow_mask(r, s));
     }
     return r;
 }
@@ -576,11 +576,11 @@ fn wnaf(k: u256, w: u64) -> [u64; 257] {
             let z = d & (full - 1u256);
             if z >= (full >> 1u64) {
                 // Digit z - 2^w: add 2^w - z, which may carry into bit 256.
-                let s = d +% (full - z);
-                if s < d {
+                let s = checked_add(d, full - z);
+                if !s.ok {
                     carry = 1u256;
                 }
-                d = s;
+                d = s.v;
                 out[i] = (z + 128u256 - full) as u64;
             } else {
                 d = d - z;
