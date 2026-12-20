@@ -3,11 +3,11 @@ use std::collections::{BTreeMap, BTreeSet};
 use rand_core::{CryptoRng, RngCore};
 
 use super::deriv::{DAtom, Deriv, DerivTerm, ItemPath, scalar_small_int};
-use super::facts::{Facts, node_refs, reachable, var_name};
+use super::facts::{Facts, first_writer, node_refs, reachable, var_name};
 use super::report::{attack_trace, trace_of};
 use super::sim::{Opt, RunData, derived_terms_allowed, identity_encodable, send_slots};
 use super::source::RunSource;
-use super::summary::{Check, Entry, Node, NodeId, Part, Summary, const_scalar};
+use super::summary::{Check, Entry, Node, NodeId, Origin, Part, Summary, const_scalar};
 use super::syntax::{
     expr_references, expr_refs, find_binding_value, ident_name, same_expr, verifier_trusts,
 };
@@ -836,7 +836,7 @@ pub(super) fn summary_analyze_soundness<F: Field>(
         .filter(|e| e.role == owner && e.part == Part::Setup)
         .flat_map(|e| e.writes.iter().map(move |w| (e, w)))
         .filter(|(e, (v, n))| {
-            summary.publics.iter().any(|p| p.0 == owner && p.1 == *v) && reads((e, *n), witness)
+            facts.origin(owner, v) == Some(Origin::Public) && reads((e, *n), witness)
         })
         .map(|(_, (v, _))| v.clone())
         .collect();
@@ -998,15 +998,6 @@ fn summary_nf(e: &Entry, n: NodeId) -> Option<BTreeMap<Vec<NodeId>, i128>> {
         }),
         _ => atom(),
     }
-}
-
-/// The node a role binds `var` to first: its first step write, else its setup write.
-fn first_writer<'s>(facts: &Facts<'s>, role: &str, var: &str) -> Option<At<'s>> {
-    let writers = facts.writers(role, var);
-    let step = writers
-        .iter()
-        .find(|(e, _)| matches!(e.part, Part::Step(_)));
-    step.or(writers.first()).copied()
 }
 
 /// Follows a field or delivery through the owner's bindings, as `let c = c0` aliases `c0`.

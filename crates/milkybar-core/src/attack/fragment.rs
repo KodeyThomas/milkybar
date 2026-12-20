@@ -1,6 +1,8 @@
 use std::collections::{BTreeMap, BTreeSet};
 
+use super::facts::reachable;
 use super::sim::derived_terms_allowed;
+use super::summary::{Check, Entry, Node, NodeId, Part, Summary};
 use crate::ast::{BinaryOp, BindingKind, Expr, ExprKind, LocalStmt, Protocol, RoleItem, StepItem};
 
 /// Whitelist pass for expression constructs, independent of degree.
@@ -162,21 +164,10 @@ fn check_expr(
     }
 }
 
-/// Default-deny syntactic whitelist for the derivation search.
-///
-/// The search is only allowed to run when the entire protocol lies in this
-/// fragment:
-///   * one declared group (multiple generators are refused: the symbolic model
-///     has a single basepoint and cannot distinguish them);
-///   * a single verifier role, no global `verify`, every verify assert an
-///     equality `l == r`;
-///   * every expression in roles, steps and verify is built from `+ - *`,
-///     constants, variables, `G` and `random(Scalar)`, with polynomial degree at
-///     most 2; no `hash`, `hash_scalar`, `inv`, `Str`, `Bool`, `Bytes`, or
-///     comparison anywhere;
-///   * no step-level assert, no step-level `public` binding;
-///   * no `passive`, `corrupt` or `leak` in the threat model.
-pub(super) fn in_fragment(proto: &Protocol, verifier: &str) -> Result<(), String> {
+/// The fragment's conditions on the protocol's structure: the threat model, the `verify`
+/// blocks, step-level asserts and `public` bindings, generator names and count. Both views
+/// of the protocol read them from the AST.
+fn fragment_structure(proto: &Protocol, verifier: &str) -> Result<(), String> {
     if let Some(t) = &proto.threat {
         if t.passive {
             return Err("the network is passive".into());
@@ -269,6 +260,30 @@ pub(super) fn in_fragment(proto: &Protocol, verifier: &str) -> Result<(), String
             proto.groups.len()
         ));
     }
+    Ok(())
+}
+
+/// Default-deny syntactic whitelist for the derivation search.
+///
+/// The search is only allowed to run when the entire protocol lies in this
+/// fragment:
+///   * one declared group (multiple generators are refused: the symbolic model
+///     has a single basepoint and cannot distinguish them);
+///   * a single verifier role, no global `verify`, every verify assert an
+///     equality `l == r`;
+///   * every expression in roles, steps and verify is built from `+ - *`,
+///     constants, variables, `G` and `random(Scalar)`, with polynomial degree at
+///     most 2; no `hash`, `hash_scalar`, `inv`, `Str`, `Bool`, `Bytes`, or
+///     comparison anywhere;
+///   * no step-level assert, no step-level `public` binding;
+///   * no `passive`, `corrupt` or `leak` in the threat model.
+pub(super) fn in_fragment(proto: &Protocol, verifier: &str) -> Result<(), String> {
+    fragment_structure(proto, verifier)?;
+    let gens: BTreeSet<String> = proto
+        .groups
+        .iter()
+        .map(|g| g.generator.name.clone())
+        .collect();
 
     // Constructs first, so the reason names the offending construct rather
     // than a knock-on degree effect.
@@ -379,4 +394,129 @@ pub(super) fn in_fragment(proto: &Protocol, verifier: &str) -> Result<(), String
         }
     }
     Ok(())
+}
+
+/// [`in_fragment`] over the entry summaries (WS18 M10): the structural conditions from the
+/// protocol, and the expression whitelist and degree bound over summary node kinds. Every
+/// value an entry writes and both sides of every `verify` constraint are built from fields,
+/// deliveries, scalar draws, generators and constants with `+ - *` and products by points,
+/// and hashes of such values (degree 1), of degree at most 2; an inverse, power, comparison,
+/// bytes draw or identity anywhere is outside it. A variable's degree is the largest of all writes of its name, as the AST's
+/// is the largest of all bindings, so evaluating within an entry hides no degree. A summary
+/// with a gap is outside the fragment.
+pub(super) fn summary_in_fragment(
+    proto: &Protocol,
+    summary: &Summary,
+    verifier: &str,
+) -> Result<(), String> {
+    if let Some(gap) = &summary.gap {
+        return Err(format!(
+            "the symbolic VM has no summary of the protocol: {gap}"
+        ));
+    }
+    fragment_structure(proto, verifier)?;
+    // The roots: every write, and both sides of every `verify` constraint.
+    let mut roots: Vec<(&Entry, NodeId)> = Vec::new();
+    for e in &summary.entries {
+        roots.extend(e.writes.iter().map(|w| (e, w.1)));
+        if e.part != Part::Verify {
+            continue;
+        }
+        for &(n, want, ref check) in &e.constraints {
+            if !matches!(check, Check::Protocol(_)) {
+                continue;
+            }
+            let Node::Eq(l, r) = e.nodes[n as usize] else {
+                return Err("a verify assert is not an equality".into());
+            };
+            if !want {
+                return Err("a verify assert is not an equality".into());
+            }
+            roots.extend([(e, l), (e, r)]);
+        }
+    }
+    for &(e, n) in &roots {
+        let mut nodes = BTreeSet::new();
+        reachable(e, n, &mut nodes);
+        for m in nodes {
+            node_construct(&e.nodes[m as usize])?;
+        }
+    }
+    // Degrees by name, to a fixpoint over every write.
+    let mut degs: BTreeMap<&str, u32> = BTreeMap::new();
+    for _ in 0..=roots.len() {
+        let mut changed = false;
+        for e in &summary.entries {
+            for (v, n) in &e.writes {
+                let d = node_degree(e, *n, &degs);
+                let entry = degs.entry(v.as_str()).or_insert(0);
+                if d > *entry {
+                    *entry = d;
+                    changed = true;
+                }
+            }
+        }
+        if !changed {
+            break;
+        }
+    }
+    for &(e, n) in &roots {
+        let mut nodes = BTreeSet::new();
+        reachable(e, n, &mut nodes);
+        if nodes.into_iter().any(|m| node_degree(e, m, &degs) > 2) {
+            return Err("a term has degree above 2".into());
+        }
+    }
+    Ok(())
+}
+
+/// Whether a node kind is inside the fragment's whitelist.
+fn node_construct(node: &Node) -> Result<(), String> {
+    match node {
+        Node::Field(_)
+        | Node::Inbox(_)
+        | Node::Draw { bytes: false, .. }
+        | Node::Generator(_)
+        | Node::Const(_)
+        | Node::Add(..)
+        | Node::Sub(..)
+        | Node::Neg(_)
+        | Node::Mul(..)
+        | Node::PointAdd(..)
+        | Node::PointNeg(_)
+        | Node::Msm(_)
+        | Node::Hash { .. } => Ok(()),
+        Node::Draw { bytes: true, .. } => Err("a Bytes value appears".into()),
+        Node::Inv(_) => Err("inv appears in a protocol expression".into()),
+        Node::Eq(..) | Node::Not(_) | Node::NonZero(_) | Node::True => {
+            Err("a comparison (Bool) appears".into())
+        }
+        Node::Pow(..) | Node::PointDbl(_) | Node::Identity => {
+            Err(format!("a node outside the fragment appears ({node:?})"))
+        }
+    }
+}
+
+/// The degree of node `n` of `e`, capped at 3: a variable's is the largest of its name's
+/// writes (1 for a name nothing writes), and a node an entry writes is at least its
+/// variable's.
+fn node_degree(e: &Entry, n: NodeId, degs: &BTreeMap<&str, u32>) -> u32 {
+    let named = |v: &str| degs.get(v).copied().unwrap_or(1).min(3);
+    let own = match &e.nodes[n as usize] {
+        Node::Field(v) | Node::Inbox(v) => named(v),
+        Node::Generator(_) | Node::Const(_) | Node::Identity | Node::True => 0,
+        Node::Draw { .. } | Node::Hash { .. } => 1,
+        &Node::Add(a, b) | &Node::Sub(a, b) | &Node::PointAdd(a, b) => {
+            node_degree(e, a, degs).max(node_degree(e, b, degs))
+        }
+        &Node::Neg(a) | &Node::PointNeg(a) | &Node::PointDbl(a) => node_degree(e, a, degs),
+        &Node::Mul(a, b) => (node_degree(e, a, degs) + node_degree(e, b, degs)).min(3),
+        Node::Msm(pairs) => (pairs.iter())
+            .map(|&(k, p)| (node_degree(e, k, degs) + node_degree(e, p, degs)).min(3))
+            .max()
+            .unwrap_or(0),
+        _ => 3,
+    };
+    let written = (e.writes.iter()).filter(|w| w.1 == n).map(|w| named(&w.0));
+    written.fold(own, u32::max)
 }

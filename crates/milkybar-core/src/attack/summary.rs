@@ -119,14 +119,27 @@ pub struct Message {
     pub known: bool,
 }
 
+/// Where a role's state variable gets its value, from the manifest's labels.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Origin {
+    Secret,
+    Nonce,
+    Public,
+    Let,
+    /// Read from a wire message.
+    Received,
+    /// Imported by a role-level `knows`.
+    Knows,
+}
+
 /// Every entry of a protocol's artifact, or why the protocol has no faithful summary.
 #[derive(Clone, Debug, Default)]
 pub struct Summary {
     pub entries: Vec<Entry>,
     /// Every message of the protocol, in the manifest's order.
     pub messages: Vec<Message>,
-    /// `(role, var)` of every `public` binding, from the manifest's labels.
-    pub publics: Vec<(String, String)>,
+    /// `(role, var, origin)` of every role's state variable, from the manifest's labels.
+    pub origins: Vec<(String, String, Origin)>,
     /// Set when some entry did not lift whole or failed validation: no run is built.
     pub gap: Option<String>,
 }

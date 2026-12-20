@@ -13,7 +13,7 @@
 use std::collections::HashMap;
 
 use milkybar_core::attack::summary::{
-    Check, Entry, Message, Node as Term, NodeId as TermId, Part, Summary,
+    Check, Entry, Message, Node as Term, NodeId as TermId, Origin as SOrigin, Part, Summary,
 };
 use milkybar_core::group::{Elem, Fq};
 use milkybar_proto::artifact::{self, Artifacts};
@@ -109,15 +109,24 @@ fn summarize_entries(
             known: m.channel == Channel::Known,
         })
         .collect();
-    let publics = (g.roles.iter())
+    let origins = (g.roles.iter())
         .flat_map(|r| r.state.iter().zip(&r.labels).map(move |(v, l)| (r, v, l)))
-        .filter(|(_, _, l)| l.origin == Origin::Public)
-        .map(|(r, v, _)| (r.name.clone(), v.name.clone()))
+        .map(|(r, v, l)| {
+            let origin = match l.origin {
+                Origin::Secret => SOrigin::Secret,
+                Origin::Nonce => SOrigin::Nonce,
+                Origin::Public => SOrigin::Public,
+                Origin::Let => SOrigin::Let,
+                Origin::Received => SOrigin::Received,
+                Origin::Knows => SOrigin::Knows,
+            };
+            (r.name.clone(), v.name.clone(), origin)
+        })
         .collect();
     Ok(Summary {
         entries,
         messages,
-        publics,
+        origins,
         gap: None,
     })
 }

@@ -70,6 +70,18 @@ impl RunSource<Scalar> for Probe<'_> {
     ) -> SoundnessShape<Scalar> {
         RunSource::<Scalar>::analyze_soundness(&self.ast, verifier, owner, witness)
     }
+
+    fn in_fragment(&self, verifier: &str) -> Result<(), String> {
+        RunSource::<Scalar>::in_fragment(&self.ast, verifier)
+    }
+
+    fn agreement_coverage_gap(&self, goal: &crate::ast::GoalKind) -> Option<String> {
+        RunSource::<Scalar>::agreement_coverage_gap(&self.ast, goal)
+    }
+
+    fn secrecy_coverage_gap(&self) -> Option<String> {
+        RunSource::<Scalar>::secrecy_coverage_gap(&self.ast)
+    }
 }
 
 fn schnorr() -> Protocol {

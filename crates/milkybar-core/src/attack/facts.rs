@@ -4,7 +4,7 @@
 
 use std::collections::BTreeSet;
 
-use super::summary::{Entry, Node, NodeId, Part, Summary};
+use super::summary::{Entry, Node, NodeId, Origin, Part, Summary};
 
 /// What the rebased rules read about a protocol: its entry summaries and messages.
 pub(super) struct Facts<'s>(pub(super) &'s Summary);
@@ -135,10 +135,36 @@ pub(super) fn var_name(e: &Entry, n: NodeId) -> Option<&str> {
 }
 
 impl<'s> Facts<'s> {
+    /// The label of `role`'s state variable `var`, if the manifest names it.
+    pub(super) fn origin(&self, role: &str, var: &str) -> Option<Origin> {
+        let origins = &self.0.origins;
+        (origins.iter())
+            .find(|(r, v, _)| r == role && v == var)
+            .map(|o| o.2)
+    }
+
+    /// Whether another role sends `var` on the network.
+    pub(super) fn wire_sent(&self, var: &str) -> bool {
+        (self.0.messages.iter()).any(|m| !m.known && m.var == var)
+    }
+
     /// The position of `e` among the summary's entries.
     pub(super) fn index(&self, e: &Entry) -> usize {
         (self.0.entries.iter())
             .position(|x| std::ptr::eq(x, e))
             .expect("an entry of this summary")
     }
+}
+
+/// The node a role binds `var` to first: its first step write, else its setup write.
+pub(super) fn first_writer<'s>(
+    facts: &Facts<'s>,
+    role: &str,
+    var: &str,
+) -> Option<(&'s Entry, NodeId)> {
+    let writers = facts.writers(role, var);
+    let step = writers
+        .iter()
+        .find(|(e, _)| matches!(e.part, Part::Step(_)));
+    step.or(writers.first()).copied()
 }
