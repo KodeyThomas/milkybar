@@ -12,12 +12,10 @@ pub mod manifest;
 pub mod schemes;
 
 use std::borrow::Cow;
-use std::sync::OnceLock;
 
 use milkybar_core::group::Profile;
 use milkybar_core::span::Span;
 use milkybar_lang::U256;
-use milkybar_lang::stdlib;
 
 pub use generate::generate;
 pub use labels::{Label, Origin};
@@ -27,14 +25,18 @@ pub use labels::{Label, Origin};
 /// `random(Bytes<n>)` takes the first `n`, at most 64.
 pub const DRAW_LEN: usize = 64;
 
-/// What the generated code needs from a group profile: its `lib/lang` bundle, whose adapter
-/// (`mb_ristretto255.mb` or `mb_secp256k1.mb`) defines the `mbg_*` names the code calls, and the
-/// point type's code and encodings.
+/// What the generated code needs from a group profile: the `lib/lang` modules it imports and the
+/// point type's code and encodings. The code imports the group adapter (`mb_ristretto255.mb` or
+/// `mb_secp256k1.mb`) as `g`, which defines the `mbg_*` and `mb_*` names it calls, the curve
+/// library under its usual alias, for the point type and the scalar arithmetic, and
+/// `mb_wire.mb` as `wire` where it frames bytes itself.
 #[derive(Debug, PartialEq, Eq)]
 pub struct Backend {
     pub profile: Profile,
-    /// The `lib/lang/bundles.txt` bundle the generated code is appended to.
-    pub bundle: &'static str,
+    /// The `std/` path of the group adapter.
+    pub(crate) adapter: &'static str,
+    /// The `std/` path of the curve library, and its alias.
+    library: (&'static str, &'static str),
     /// The adapter's point type, its standard generator and its identity, as code.
     point: &'static str,
     base: &'static str,
@@ -62,63 +64,68 @@ pub struct Backend {
 
 pub static RISTRETTO255: Backend = Backend {
     profile: Profile::LEGACY,
-    bundle: "Protocol",
-    point: "EPoint",
-    base: "B",
-    identity: "identity()",
+    adapter: "std/mb_ristretto255.mb",
+    library: ("std/ed25519.mb", "ed"),
+    point: "ed::EPoint",
+    base: "ed::B",
+    identity: "ed::identity()",
     coords: &["x", "y", "z", "t"],
     flag: None,
-    word: ("to_le32", "from_le32"),
+    word: ("ed::to_le32", "ed::from_le32"),
     point_len: 32,
     encodes_identity: true,
     scalar_encoding: "scalar-le32",
     point_encoding: "point-ristretto255",
     scalar_draw: "wide-reduce-le64",
     shape: "twisted-edwards",
-    curve: "[L, ED_DESC.p, ED_DESC.a, ED_DESC.b]",
-    affine: "[fe_mul(p.x, fe_inv(p.z)), fe_mul(p.y, fe_inv(p.z))]",
+    curve: "[ed::L, ed::ED_DESC.p, ed::ED_DESC.a, ed::ED_DESC.b]",
+    affine: "[ed::fe_mul(p.x, ed::fe_inv(p.z)), ed::fe_mul(p.y, ed::fe_inv(p.z))]",
     domain: None,
 };
 
 /// A protocol with no group (WS20 part a, phase W): it has no `Scalar` or `Point`, so it runs
-/// on the Ristretto255 bundle, whose group code it never calls, and hashes in its own domain,
+/// on the Ristretto255 adapter, whose group code it never calls, and hashes in its own domain,
 /// `milkybar-v2 || id("none") || id("none") || id(hash)`.
 pub static NOGROUP: Backend = Backend {
     profile: Profile::NONE,
-    bundle: "Protocol",
-    point: "EPoint",
-    base: "B",
-    identity: "identity()",
+    adapter: "std/mb_ristretto255.mb",
+    library: ("std/ed25519.mb", "ed"),
+    point: "ed::EPoint",
+    base: "ed::B",
+    identity: "ed::identity()",
     coords: &["x", "y", "z", "t"],
     flag: None,
-    word: ("to_le32", "from_le32"),
+    word: ("ed::to_le32", "ed::from_le32"),
     point_len: 32,
     encodes_identity: true,
     scalar_encoding: "scalar-le32",
     point_encoding: "point-ristretto255",
     scalar_draw: "wide-reduce-le64",
     shape: "twisted-edwards",
-    curve: "[L, ED_DESC.p, ED_DESC.a, ED_DESC.b]",
-    affine: "[fe_mul(p.x, fe_inv(p.z)), fe_mul(p.y, fe_inv(p.z))]",
-    domain: Some("b\"milkybar-v2\" + mb_id(b\"none\") + mb_id(b\"none\") + mb_id(b\"sha256\")"),
+    curve: "[ed::L, ed::ED_DESC.p, ed::ED_DESC.a, ed::ED_DESC.b]",
+    affine: "[ed::fe_mul(p.x, ed::fe_inv(p.z)), ed::fe_mul(p.y, ed::fe_inv(p.z))]",
+    domain: Some(
+        "b\"milkybar-v2\" + wire::mb_id(b\"none\") + wire::mb_id(b\"none\") + wire::mb_id(b\"sha256\")",
+    ),
 };
 
 pub static SECP256K1: Backend = Backend {
     profile: Profile::SECP256K1,
-    bundle: "Protocol-secp256k1-runtime",
-    point: "Point",
-    base: "G",
-    identity: "INF",
+    adapter: "std/mb_secp256k1.mb",
+    library: ("std/secp256k1.mb", "secp"),
+    point: "secp::Point",
+    base: "secp::G",
+    identity: "secp::INF",
     coords: &["x", "y"],
     flag: Some("inf"),
-    word: ("to_be32", "from_be32"),
+    word: ("secp::to_be32", "secp::from_be32"),
     point_len: 33,
     encodes_identity: false,
     scalar_encoding: "scalar-be32",
     point_encoding: "point-sec1-compressed",
     scalar_draw: "wide-reduce-be48",
     shape: "short-weierstrass",
-    curve: "[N, SECP_DESC.p, SECP_DESC.a, SECP_DESC.b]",
+    curve: "[secp::N, secp::SECP_DESC.p, secp::SECP_DESC.a, secp::SECP_DESC.b]",
     affine: "[p.x, p.y]",
     domain: None,
 };
@@ -131,21 +138,24 @@ impl Backend {
             .find(|b| b.profile == profile)
     }
 
-    /// The library bundle as one legacy text, without tests or imports ([`stdlib::legacy_text`]).
-    pub fn prelude(&'static self) -> &'static str {
-        static PRELUDES: [OnceLock<String>; 2] = [OnceLock::new(), OnceLock::new()];
-        let slot = usize::from(self.bundle != RISTRETTO255.bundle);
-        PRELUDES[slot].get_or_init(|| {
-            let files =
-                stdlib::bundle(self.bundle).expect("backend bundle in lib/lang/bundles.txt");
-            let mut out = String::new();
-            for name in files {
-                let text = stdlib::file(name).expect("bundle file in lib/lang");
-                out.push_str(&format!("// ---- lib/lang/{name} ----\n"));
-                out.push_str(&stdlib::legacy_text(text));
-            }
-            out
-        })
+    /// The `import` lines, and a blank line, of code that calls `mb_wire.mb` or not. The adapter comes
+    /// first, so the modules flatten in the same order either way: its own imports (the curve
+    /// library among them, and `mb_wire.mb`), then the adapter.
+    pub fn imports(&self, wire: bool) -> String {
+        let (path, alias) = self.library;
+        let mut out = format!(
+            "import \"{}\" as g;\nimport \"{path}\" as {alias};\n",
+            self.adapter
+        );
+        if wire {
+            out.push_str("import \"std/mb_wire.mb\" as wire;\n");
+        }
+        out + "\n"
+    }
+
+    /// `name` of the curve library, as code.
+    fn lib(&self, name: &str) -> String {
+        format!("{}::{name}", self.library.1)
     }
 
     /// The manifest's name for [`Backend::wire_len`]'s encoding.
@@ -196,11 +206,6 @@ impl Backend {
     }
 }
 
-/// The legacy profile's prelude, [`RISTRETTO255`]'s.
-pub fn prelude() -> &'static str {
-    RISTRETTO255.prelude()
-}
-
 /// A protocol value type and its encodings. `Bytes(n)` is `Bytes<n>`, `[u8; n]` in the code and
 /// `n` raw bytes on the wire; `Bytes` is `Bytes(32)`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -214,7 +219,7 @@ pub enum Ty {
 }
 
 impl Ty {
-    /// The bundle function that decodes a received value, if it has one (`Bytes` are taken
+    /// The adapter function that decodes a received value, if it has one (`Bytes` are taken
     /// raw and a `Bool` is checked inline).
     pub fn decode(self) -> Option<&'static str> {
         match self {
@@ -456,15 +461,14 @@ pub struct Generated {
     pub schedule: Vec<Call>,
     pub global_verify: Option<GlobalVerify>,
     pub asserts: Vec<AssertSite>,
-    /// One `import` line per primitive declaration (WS20 part a), which must precede every item
-    /// of the program, then a blank line; empty without declarations.
+    /// The `import` lines of the program: the backend's ([`Backend::imports`]), then one per
+    /// primitive declaration (WS20 part a), then a blank line.
     pub imports: String,
-    /// `lib/lang` files the program needs that are not yet importable (a `sig` scheme's
-    /// adapter and the curve library under it, until WS17 M7(b)/(c) migrate them), tests
-    /// stripped, after the prelude; empty without any.
+    /// `lib/lang` files the program needs that are not yet importable (a `sig` scheme's adapter
+    /// and the libraries under it), tests and imports stripped, after the imports; empty
+    /// without any.
     pub libraries: String,
-    /// The generated code alone; [`Generated::program`] prepends the imports and the library
-    /// prelude.
+    /// The generated code alone; [`Generated::program`] prepends the imports and the libraries.
     pub source: String,
     /// The protocol span of each generated line range, in line order without overlaps.
     pub source_map: Vec<SourceRange>,
@@ -488,22 +492,25 @@ impl Generated {
             .unwrap_or(1)
     }
 
-    /// The complete implementation-language program: self-contained but for the `std/` modules
-    /// its imports name.
+    /// The implementation-language program: a root module that imports the `lib/lang` modules
+    /// it uses, then any library not yet importable.
     pub fn program(&self) -> String {
-        let (imports, prelude) = (&self.imports, self.backend.prelude());
-        format!("{imports}{prelude}{}{}", self.libraries, self.source)
+        format!("{}{}{}", self.imports, self.libraries, self.source)
     }
 
     /// Lines of [`Generated::program`] before [`Generated::source`].
     pub fn preamble_lines(&self) -> usize {
-        let lines = |s: &str| s.lines().count();
-        lines(&self.imports) + lines(self.backend.prelude()) + lines(&self.libraries)
+        self.imports.lines().count() + self.libraries.lines().count()
+    }
+
+    /// The line of [`Generated::program`] for line `line` of [`Generated::source`].
+    pub fn program_line(&self, line: usize) -> usize {
+        self.preamble_lines() + line
     }
 
     /// Bytes of [`Generated::program`] before [`Generated::source`].
     pub fn preamble_len(&self) -> usize {
-        self.imports.len() + self.backend.prelude().len() + self.libraries.len()
+        self.imports.len() + self.libraries.len()
     }
 
     /// The protocol assertion behind a rejection at `line` of [`Generated::program`].
@@ -520,5 +527,14 @@ impl Generated {
             .get(at)
             .filter(|r| r.first <= line)
             .map(|r| r.span)
+    }
+}
+
+/// The 1-based line of `program` ([`Generated::program`]) where `span` starts, or 0 in a module
+/// it imports, whose offsets follow the root's (`milkybar_lang::SourceMap`).
+pub fn program_line(program: &str, span: milkybar_lang::Span) -> usize {
+    match span.start <= program.len() {
+        true => span.line_col(program).0,
+        false => 0,
     }
 }

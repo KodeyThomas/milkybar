@@ -9,6 +9,7 @@ use std::path::Path;
 use std::process;
 
 use milkybar_core::span::Severity;
+use milkybar_lang::module;
 use milkybar_lower::LoweredSet;
 use milkybar_vm::Profile;
 
@@ -89,7 +90,12 @@ pub fn compile_main(args: &crate::flags::Args) {
         process::exit(1);
     });
     let program = g.program();
-    let typed = milkybar_lang::compile(&program).unwrap_or_else(|diags| {
+    // A root that imports `lib/lang` modules; their spans have line 0 in the sidecars.
+    let loaded = milkybar_lang::compile_root(module::SOURCE, |p| match p {
+        module::SOURCE => Some(program.clone()),
+        _ => module::std_file(p),
+    });
+    let typed = loaded.program.unwrap_or_else(|diags| {
         // A generator bug, never a protocol property: refuse rather than write unchecked source.
         fail(
             &format!("generated source does not type-check: {}", diags[0].message),
@@ -132,8 +138,7 @@ pub fn compile_main(args: &crate::flags::Args) {
     let artifacts = milkybar_proto::artifact::lower(&g, &profile)
         .unwrap_or_else(|e| fail(&format!("lowering failed: {e}"), 1));
     let source_path = program_path.display().to_string();
-    let mut sources = milkybar_lang::SourceMap::default();
-    sources.add(&source_path, &program);
+    let sources = loaded.sources;
     // The artifact, then one `lower exec` sidecar per entry, so each entry also runs on its own.
     let emit = |role: Option<&str>, set: &LoweredSet| {
         let file = out.join(milkybar_proto::manifest::artifact_path(&g, role));

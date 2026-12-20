@@ -13,18 +13,30 @@ milkybar compile examples/schnorr.mb --emit-source-only --out DIR   # source onl
 
 `generate(&Protocol) -> Generated` returns the generated code, the per-role
 layouts, the messages, the draws and a call schedule. `Generated::program()` is
-the self-contained program: the `lib/lang` bundle of the protocol's group
-profile with its `test` blocks removed, followed by the generated code.
+the program: a root module (WS17, `crates/milkybar-lang/README.md`) whose
+`import` lines (`Generated::imports`) load the `lib/lang` modules of the
+protocol's group profile, followed by the generated code. It checks on its own,
+`milkybar lang check DIR/<Protocol>.mb`, since `std/` paths resolve to the
+embedded `lib/lang`.
 
 The group profile selects a `Backend` (`Generated::backend`), which supplies the
-bundle, the point type and the encoding lengths. The generated code calls
-only the adapter's `mbg_*`/`MBG_*` names, so it reads the same for every
-group (see `lib/lang/README.md`):
+imports, the point type and the encoding lengths. The generated code imports
+the group adapter as `g` and calls only its `g::mbg_*`, `g::mb_*` and
+`g::MBG_*` names, so it reads the same for every group (see
+`lib/lang/README.md`); the curve library, under its own alias, gives the point
+type and the scalar arithmetic, and `mb_wire.mb`, imported as `wire` only by
+code that frames bytes itself (a received scalar, a hashed `Bytes`), gives
+`wire::mb_bytes32` and `wire::mb_item_bytes`:
 
-| Profile | Bundle | Domain |
+| Profile | Imports | Domain |
 |---|---|---|
-| `Ristretto255` (legacy) | `ed25519.mb sha256.mb sha512.mb ristretto255.mb mb_ristretto255.mb mb_protocol.mb` | `milkybar-v1` |
-| `Secp256k1 encoding sec1_compressed hash sha256` | `secp256k1.mb sha256.mb mb_secp256k1.mb mb_protocol.mb` | `milkybar-v2` |
+| `Ristretto255` (legacy) | `std/mb_ristretto255.mb` as `g`, `std/ed25519.mb` as `ed` | `milkybar-v1` |
+| `Secp256k1 encoding sec1_compressed hash sha256` | `std/mb_secp256k1.mb` as `g`, `std/secp256k1.mb` as `secp` | `milkybar-v2` |
+
+Generated names (`<Role>_State`, the entries, the `mbp_*` helpers and
+`MBP_GEN_*`) are checked unique among themselves only: a library's names live in
+its module, so a role may reuse one. A pc or `REVERT` tag in an imported module
+has no line of `<Protocol>.mb` (line 0 in the sidecars; `milkybar_proto::program_line`).
 
 `tests/differential.rs` runs both: the legacy examples, and the secp256k1
 twin of each (`group::twin` names the secp256k1 profile in every Ristretto255 declaration) together
@@ -39,7 +51,7 @@ then lowers every role (see "Artifacts and manifest").
 | Protocol | Implementation | Wire (32 bytes unless noted) | State |
 |---|---|---|---|
 | `Scalar` | `u256`, always `< MBG_Q` | canonical; little-endian (Ristretto255) or big-endian (secp256k1) | as wire |
-| `Point` | `EPoint` / `Point` | Ristretto255 encoding / 33-byte `02\|03 \|\| x` | `x, y, z, t`, each 32 bytes LE (128 bytes) / `x, y` 32 bytes BE each, then `inf` as a byte (65 bytes) |
+| `Point` | `ed::EPoint` / `secp::Point` | Ristretto255 encoding / 33-byte `02\|03 \|\| x` | `x, y, z, t`, each 32 bytes LE (128 bytes) / `x, y` 32 bytes BE each, then `inf` as a byte (65 bytes) |
 | `Bytes<N>` (`Bytes` is `Bytes<32>`) | `[u8; N]` | `N` raw bytes | as wire |
 | `Bool` | `bool` | 1 byte, `0` or `1` | as wire |
 | `Counter` | `u64` | 8 bytes, big-endian | as wire |
@@ -47,10 +59,10 @@ then lowers every role (see "Artifacts and manifest").
 A primitive's declared types are byte strings too: a key, tag or PRK is `Bytes<32>`, an AEAD
 nonce `Bytes<12>` and a ciphertext `Bytes<1 + wire + 16>` for its plaintext's wire length.
 
-Arithmetic is `addmod`/`submod` mod `MBG_Q` and `smul(..).v`, `mbg_add`/`mbg_neg`/`mbg_mul`, point
+Arithmetic is the curve library's `addmod`/`submod` mod `g::MBG_Q` and `smul(..).v`, `mbg_add`/`mbg_neg`/`mbg_mul`, point
 equality `mbg_eq`, `hash`/`hash_scalar` through `mb_hash_bytes`/`mb_hash_scalar`
 with `mb_item_*`/`mbg_item_point` payloads, and `inv` through `mbp_inv_N`, one copy per call site. The first declared
-generator is the group's standard one (`B` or `G`); each further one is a point constant the
+generator is the group's standard one (`ed::B` or `secp::G`); each further one is a point constant the
 generator computes once with the reference interpreter from `mbg_generator`, the runtime's
 construction. Points stay in coordinates in state so loading a state
 never re-decodes; `mbp_point_wire` turns a state point into its wire
@@ -233,7 +245,7 @@ The generator fails closed. It rejects, with the span of the construct:
 
 - a group profile without a backend (both declarable profiles have one),
   duplicate roles or generators;
-- a `Bool` hash item (type tag 4: not in `mb_protocol.mb`), a string anywhere
+- a `Bool` hash item (type tag 4: not in `mb_wire.mb`), a string anywhere
   but as the literal tag of `hash`/`hash_scalar`;
 - `Role.var` outside a global `verify` block, an unbound name, a send of a
   value the sender does not hold, a send to oneself, an unknown role;
@@ -329,7 +341,7 @@ protocol manifest `DIR/<Protocol>.manifest.json`
   `encoding` and `hash` ids of the profile, the group `order`, the precompile
   `descriptor` (`shape` `twisted-edwards` or `short-weierstrass`, `params`
   `[p, a, b|d]`) and `generators` (`name`, `index`, `affine` `[x, y]` and wire
-  `encoding`), all evaluated from the artifact's own `lib/lang` bundle;
+  `encoding`), all evaluated from the artifact's own `lib/lang` modules;
   `bytes_capacity_words`;
 - `randomness`: `draw_len` (64) and how a draw becomes a value, `Scalar`
   `wide-reduce-le64` (the 64 bytes little-endian mod l) or `wide-reduce-be48`
@@ -355,7 +367,7 @@ protocol manifest `DIR/<Protocol>.manifest.json`
   origin; at `vm-isa-1` tags are unique within the artifact;
 - `messages` (`from`, `to`, `var`, `type`, `encoding`, `len`, `channel`
   `wire` or `knows`, `step`, `reveal`, `wire` index in the runtime's order,
-  `authenticated` (true for `knows`), `decode`, the bundle function that
+  `authenticated` (true for `knows`), `decode`, the adapter function that
   decodes it, or `null` for raw `Bytes` and inline-checked `Bool`),
   `draws`
   (`role`, `var`, `step`, `type`), `schedule` (entry symbols) and

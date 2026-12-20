@@ -141,7 +141,7 @@ fn intrinsics(set: &LoweredSet, group: &Group) -> Vec<Intrinsic> {
             let f = set
                 .functions
                 .iter()
-                .find(|f| !f.is_wrapper && f.name == p.function)?;
+                .find(|f| !f.is_wrapper && f.name == p.lowered_name())?;
             Some(Intrinsic {
                 function: f.vm_index,
                 meaning: p.meaning,

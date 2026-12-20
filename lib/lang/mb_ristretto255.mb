@@ -1,6 +1,13 @@
-// Ristretto255 group adapter for mb_protocol.mb, the legacy `milkybar-v1` profile
-// (`Ristretto255 encoding ristretto255 hash sha256`). Include after ed25519.mb, sha256.mb,
-// sha512.mb and ristretto255.mb. Points are `EPoint`; decoding returns `ERes`.
+// The protocol runtime over Ristretto255, the legacy `milkybar-v1` profile
+// (`Ristretto255 encoding ristretto255 hash sha256`; crates/milkybar-core/src/runtime.rs), on
+// ristretto255.mb and the framing of mb_wire.mb. Points are `ed::EPoint`; decoding returns
+// `ed::ERes`. Generated protocol code imports it as `g` (crates/milkybar-proto).
+
+import "ed25519.mb" as ed;
+import "sha256.mb" as sha256;
+import "sha512.mb" as sha512;
+import "ristretto255.mb" as rist;
+import "mb_wire.mb" as wire;
 
 // The group order q.
 pub const MBG_Q: u256 = 0x1000000000000000000000000000000014DEF9DEA2F79CD65812631A5CF5D3EDu256;
@@ -17,93 +24,155 @@ pub fn mbg_domain() -> bytes {
 
 // Scalars are 32 bytes little-endian.
 pub fn mbg_scalar_encode(k: u256) -> [u8; 32] {
-    return to_le32(k);
+    return ed::to_le32(k);
 }
 
 pub fn mbg_scalar_from32(b: [u8; 32]) -> u256 {
-    return from_le32(b);
+    return ed::from_le32(b);
 }
 
 // (lo + hi * 2^256) mod L: the runtime's wide reduction of 64 bytes to a scalar. The bytes
 // may be secret, so the reductions are `ct_reduce`, not `%`.
 fn mb_scalar_wide(lo: u256, hi: u256) -> u256 {
     if target_isa() == 2u16 {
-        return sreduce_wide(lo, hi);
+        return ed::sreduce_wide(lo, hi);
     }
-    return addmod(ct_reduce(lo, L, 3u64), smul(ct_reduce(hi, L, 3u64), MB_R256).v, L);
+    return ed::addmod(ed::ct_reduce(lo, ed::L, 3u64), ed::smul(ed::ct_reduce(hi, ed::L, 3u64), MB_R256).v, ed::L);
 }
 
 pub fn mbg_scalar_from_wide(b: [u8; 64]) -> u256 {
-    return mb_scalar_wide(rist_le_at(b, 0u64), rist_le_at(b, 32u64));
+    return mb_scalar_wide(rist::rist_le_at(b, 0u64), rist::rist_le_at(b, 32u64));
 }
 
-pub fn mbg_encode(p: EPoint) -> [u8; 32] {
-    return rist_encode(p);
+pub fn mbg_encode(p: ed::EPoint) -> [u8; 32] {
+    return rist::rist_encode(p);
 }
 
-pub fn mbg_decode(b: bytes) -> ERes {
-    return rist_decode(b);
+pub fn mbg_decode(b: bytes) -> ed::ERes {
+    return rist::rist_decode(b);
 }
 
 // Every point encodes.
-pub fn mbg_encodable(p: EPoint) -> bool {
+pub fn mbg_encodable(p: ed::EPoint) -> bool {
     return true;
 }
 
 // The bytes of a wire point, for `mbg_decode`.
 pub fn mbg_wire_bytes(b: [u8; 32]) -> bytes {
-    return mb_bytes32(b);
+    return wire::mb_bytes32(b);
 }
 
-pub fn mbg_point_bytes(p: EPoint) -> bytes {
-    return mb_bytes32(rist_encode(p));
+pub fn mbg_point_bytes(p: ed::EPoint) -> bytes {
+    return wire::mb_bytes32(rist::rist_encode(p));
 }
 
-pub fn mbg_item_point(p: EPoint) -> bytes {
-    return mb_item(2u8, mbg_point_bytes(p));
+pub fn mbg_item_point(p: ed::EPoint) -> bytes {
+    return wire::mb_item(2u8, mbg_point_bytes(p));
 }
 
-pub fn mbg_add(a: EPoint, b: EPoint) -> EPoint {
-    return eadd(a, b);
+pub fn mbg_add(a: ed::EPoint, b: ed::EPoint) -> ed::EPoint {
+    return ed::eadd(a, b);
 }
 
-pub fn mbg_neg(a: EPoint) -> EPoint {
-    return eneg(a);
+pub fn mbg_neg(a: ed::EPoint) -> ed::EPoint {
+    return ed::eneg(a);
 }
 
-pub fn mbg_mul(k: u256, p: EPoint) -> EPoint {
-    return emul(k, p);
+pub fn mbg_mul(k: u256, p: ed::EPoint) -> ed::EPoint {
+    return ed::emul(k, p);
 }
 
-pub fn mbg_eq(a: EPoint, b: EPoint) -> bool {
-    return rist_eq(a, b);
+pub fn mbg_eq(a: ed::EPoint, b: ed::EPoint) -> bool {
+    return rist::rist_eq(a, b);
 }
 
 // Generator `index` (declaration order) of `group <name> = <curve>`: the basepoint first, then
 // element derivation from SHA-512("milkybar/generator/v1" || index LE64 || curve || 0 || name).
-pub fn mbg_generator(index: u64, curve: bytes, name: bytes) -> EPoint {
+pub fn mbg_generator(index: u64, curve: bytes, name: bytes) -> ed::EPoint {
     if index == 0u64 {
-        return B;
+        return ed::B;
     }
-    return rist_from_uniform(sha512_msg(b"milkybar/generator/v1" + mb_le(index, 8u64) + curve + b"\x00" + name));
+    return rist::rist_from_uniform(sha512::sha512_msg(b"milkybar/generator/v1" + wire::mb_le(index, 8u64) + curve + b"\x00" + name));
+}
+
+// ---- the runtime's scalar items, hashes and draws (crates/milkybar-core/src/runtime.rs) ----
+
+pub fn mb_item_scalar(k: u256) -> bytes {
+    return wire::mb_item(1u8, wire::mb_bytes32(mbg_scalar_encode(k)));
+}
+
+fn mb_digest(counter: u8, tag: bytes, payload: bytes) -> [u8; 32] {
+    return sha256::sha256_msg(mbg_domain() + wire::mb_item(counter, tag) + payload);
+}
+
+// `hash(tag, ...)`.
+pub fn mb_hash_bytes(tag: bytes, payload: bytes) -> [u8; 32] {
+    return mb_digest(0u8, tag, payload);
+}
+
+// `hash_scalar(tag, ...)`: the first `MBG_WIDE_LEN` bytes of digests 1 and 2, reduced mod q.
+pub fn mb_hash_scalar(tag: bytes, payload: bytes) -> u256 {
+    let d1 = mb_digest(1u8, tag, payload);
+    let d2 = mb_digest(2u8, tag, payload);
+    let mut w: [u8; 64] = [0u8; 64];
+    for i in 0..32u64 {
+        w[i] = d1[i];
+        w[32u64 + i] = d2[i];
+    }
+    return mbg_scalar_from_wide(w);
+}
+
+// `random(Scalar)`: the first `MBG_WIDE_LEN` of 64 RNG bytes, reduced mod q.
+pub fn mb_scalar_from_wide(b: [u8; 64]) -> u256 {
+    return mbg_scalar_from_wide(b);
+}
+
+// A canonical 32-byte scalar (< q) in the group's scalar byte order.
+pub fn mb_scalar_decode(b: bytes) -> ed::FRes {
+    if len(b) != 32u64 {
+        return ed::fres_bad();
+    }
+    let mut a: [u8; 32] = [0u8; 32];
+    for i in 0..32u64 {
+        a[i] = b[i];
+    }
+    let v = mbg_scalar_from32(a);
+    if v >= MBG_Q {
+        return ed::fres_bad();
+    }
+    return ed::FRes { ok: true, v: v };
 }
 
 // ---- self-tests ----
 
 test "wide reduction" {
-    assert(mb_scalar_wide(L, 0u256) == 0u256);
+    assert(mb_scalar_wide(ed::L, 0u256) == 0u256);
     assert(mb_scalar_wide(0u256, 1u256) == MB_R256);
-    assert(mb_scalar_wide(0u256, L) == 0u256);
+    assert(mb_scalar_wide(0u256, ed::L) == 0u256);
     // (2^512 - 1) mod L
     assert(mb_scalar_wide(~0u256, ~0u256) == 0x0399411B7C309A3DCEEC73D217F5BE65D00E1BA768859347A40611E3449C0F00u256);
 }
 
 test "ristretto255 item layout" {
-    assert(MBG_Q == L);
+    assert(MBG_Q == ed::L);
     assert(mb_item_scalar(1u256)[0u64..6u64] == b"\x01\x20\x00\x00\x00\x01");
-    assert(len(mbg_item_point(B)) == 5u64 + MBG_POINT_LEN);
+    assert(len(mbg_item_point(ed::B)) == 5u64 + MBG_POINT_LEN);
 }
 
 test "generator 0 is the basepoint" {
-    assert(rist_eq(mbg_generator(0u64, b"Ristretto255", b"G"), B));
+    assert(rist::rist_eq(mbg_generator(0u64, b"Ristretto255", b"G"), ed::B));
+}
+
+test "item layout" {
+    let i = wire::mb_item_bytes(b"\xaa\xbb");
+    assert(i == b"\x03\x02\x00\x00\x00\xaa\xbb");
+    assert(len(mb_item_scalar(1u256)) == 37u64);
+    assert(wire::mb_id(b"ab") == b"\x02\x00\x00\x00ab");
+}
+
+test "scalar decode is canonical" {
+    assert(!mb_scalar_decode(b"").ok);
+    assert(!mb_scalar_decode(wire::mb_bytes32(mbg_scalar_encode(MBG_Q))).ok);
+    let m = mb_scalar_decode(wire::mb_bytes32(mbg_scalar_encode(MBG_Q - 1u256)));
+    assert(m.ok && m.v == MBG_Q - 1u256);
 }

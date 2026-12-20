@@ -67,8 +67,8 @@ fn edits(text: &str) -> Vec<(usize, Option<String>)> {
 }
 
 /// The bundle as modules, by path, with the root's path. Files that reference a later file's
-/// items (the protocol adapters' cycle, which only M7(d) breaks) are joined into one module, as
-/// their concatenation; every other file is its own. Module `i` imports each module `j < i` as
+/// items would be joined into one module, as their concatenation (the protocol adapters' cycle
+/// was one until M7(d)); every other file is its own. Module `i` imports each module `j < i` as
 /// `mj`, qualifies every reference to an item of module `j` as `mj::NAME`, and marks its own items
 /// `pub`.
 fn split(files: &[&str]) -> (HashMap<String, String>, String) {
@@ -145,9 +145,8 @@ fn every_bundle_lowers_as_its_concatenation() {
         let files = stdlib::import_closure(&files);
         let joined = compile(&concatenate(&files)).expect("the bundle compiles");
         let (modules, root) = split(&files);
-        // Only the protocol adapters' cycle keeps two files in one module.
-        let cycle = files.contains(&"mb_protocol.mb");
-        assert_eq!(modules.len() + usize::from(cycle), files.len(), "{name}");
+        // No file references a later one (M7(d) broke the protocol adapters' cycle).
+        assert_eq!(modules.len(), files.len(), "{name}");
         let loaded = compile_root(&root, |p| modules.get(p).cloned());
         let split = loaded.program.unwrap_or_else(|ds| {
             let ds: Vec<_> = ds.iter().map(|d| loaded.sources.render(d)).collect();

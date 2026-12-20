@@ -416,7 +416,7 @@ echo "lang-libs: secrecy bundles=$secrecy_bundles failed=$secrecy_failed"
 t1=$(now)
 wall=$(awk -v a="$t0" -v b="$t1" 'BEGIN { printf "%.1f", b - a }')
 manifest_sha=$(sha256 conformance/vectors/MANIFEST.sha256)
-library_sha=$(cat lib/lang/keccak.mb lib/lang/prims.mb lib/lang/secp256k1.mb lib/lang/ed25519.mb lib/lang/ristretto255.mb lib/lang/mb_protocol.mb lib/lang/mb_ristretto255.mb lib/lang/mb_secp256k1.mb | sha256)
+library_sha=$(cat lib/lang/keccak.mb lib/lang/prims.mb lib/lang/secp256k1.mb lib/lang/ed25519.mb lib/lang/ristretto255.mb lib/lang/mb_wire.mb lib/lang/mb_ristretto255.mb lib/lang/mb_secp256k1.mb | sha256)
 echo "lang-libs: suites=${#suites[@]} vectors=$total_vectors mismatches=$mismatches aborted=$aborted"
 # Signature and tier B curve suites never run here, so tier_b stays incomplete.
 echo "lang-libs: record coverage=partial tier_a=$tier_a_record tier_b=incomplete tier_a_status=$tier_a_status tier_a_declared=$tier_a_declared tier_a_executed=$tier_a_executed tier_a_skipped=$tier_a_skipped tier_a_aborted=$tier_a_aborted tier_a_mismatched=$tier_a_mismatched tier_a_obligations=$tier_a_ok/${#tier_a_suites[@]} tier_a_seed=$tier_a_seed suites=generated-vector-suites manifest_sha256=$manifest_sha library_hash=$library_sha vectors=$total_vectors mismatches=$mismatches aborted=$aborted public_hash_vectors=$public_status public_vectors=$public_executed public_skipped=$public_skipped public_mismatches=$public_mismatches public_aborted=$public_aborted"

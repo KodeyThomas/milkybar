@@ -1409,7 +1409,7 @@ Each decision has a recommendation.
 ## Modules (WS17 design)
 
 Status: M1 (the manifest), M2 (syntax), M3 (the loader), M4 (the CLI), M5
-(transitional bundles), M6 (dead-code guarantees), M7(a) (`pub` in `lib/lang`), M7(b) (the Curve25519 family imports) and M7(c) (the secp256k1 family imports) are implemented; the rest is design. The owner approved all 16 decisions in §10 on 2026-12-19,
+(transitional bundles), M6 (dead-code guarantees), M7(a) (`pub` in `lib/lang`), M7(b) (the Curve25519 family imports), M7(c) (the secp256k1 family imports) and M7(d) (the protocol adapters and the generator) are implemented; the rest is design. The owner approved all 16 decisions in §10 on 2026-12-19,
 with decision 14 changed: the restriction of precompile recognition to `std/`
 lands now, before M3.
 
@@ -1573,6 +1573,44 @@ suites as roots that import `std/secp256k1.mb` as `secp`;
 each signature library's self-tests with the library as the root. Suite,
 vector and assert counts are unchanged. The `--gas-report` SHA-256 root
 imports `std/sha256.mb` instead of following the `ECDSA` bundle.
+
+**As implemented (M7(d)).** `mb_protocol.mb` is gone, as §6 has it.
+`mb_wire.mb` holds its group-independent framing (`mb_le`, `mb_bytes32`,
+`mb_item`, `mb_id`, `mb_item_bytes`), with a self-test of its own, and
+imports nothing; its six group-dependent functions, and its two tests, moved
+into each adapter.
+`mb_ristretto255.mb` imports `ed25519.mb` as `ed`, `sha256.mb`, `sha512.mb`,
+`ristretto255.mb` as `rist` and `mb_wire.mb` as `wire`; `mb_secp256k1.mb`
+imports `secp256k1.mb` as `secp`, `sha256.mb` and `mb_wire.mb`; 122
+references are qualified, by M7(b)'s script with M7(d)'s file list and the
+split, recorded in the PR. The four Protocol lines become two one-file lines,
+`Protocol-ristretto255` and `Protocol-secp256k1`, so every manifest line is
+now one root. `milkybar-proto` no longer pastes a prelude:
+`Generated::program` is `Generated::imports`, then the generated code, a root
+that imports the adapter as `g`, the curve library as `ed` or `secp`, and
+`mb_wire.mb` as `wire` when the code frames bytes itself (a received scalar
+or a hashed `Bytes`), so no import is unused. The adapter comes first, so the
+flattened order is the same either way. `Backend`'s point, base, identity,
+word, curve and affine strings are paths (`ed::EPoint`, `secp::G`); the
+reference interpreter calls the adapter through small root wrappers; and
+`unique_names` checks the generated names only, so a role may reuse a library
+name. Lines of the program move by the import lines instead of the prelude
+(`Generated::program_line`, which `milkybar-fuzz` and the manifest's
+`source_map` use), and a span in an imported module has no line:
+`milkybar_proto::program_line` gives 0, the sidecars of `milkybar compile`
+give 0 (it now keeps the loader's `SourceMap`), and `milkybar-host` reports
+no line for a trap there. `stdlib::legacy_text` had no user left and is
+deleted. Moving functions between modules reorders the reachable functions,
+so 366 of the 442 artifacts that `milkybar compile` writes over `examples/`
+at isa 1 and 2 change bytes (the PR lists the hashes); sizes, every
+function's length, entries, rejection tags and the protocol manifests other
+than artifact hashes and program lines are unchanged, and so are the
+generated code (up to the qualifiers), the wire bytes and every entry's gas of
+an honest `vm-run` of each example at both ISAs. The conformance vectors are
+unchanged: `gen-lang-vectors.py` writes the `mb_protocol` suites as roots
+that import `std/mb_wire.mb` and the adapter as `g` (and `std/secp256k1.mb`
+for secp256k1 point decoding). `lang audit` lists `mb_wire.mb` in place of
+`mb_protocol.mb`, with the same declassifications.
 
 ### 1. Today, measured
 

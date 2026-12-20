@@ -114,7 +114,7 @@ impl Out {
         state: Option<bool>,
     ) {
         match ty {
-            Ty::Scalar => self.put(arr, off, format!("mbg_scalar_encode({value})"), 32),
+            Ty::Scalar => self.put(arr, off, format!("g::mbg_scalar_encode({value})"), 32),
             // shortcut: an `if let` guard needs Rust 1.95; MSRV is 1.88.
             Ty::Point if state.is_some() => {
                 let secret = state == Some(true);
@@ -130,7 +130,7 @@ impl Out {
                     self.line(format!("    if {flag} {{ {arr}[{at}u64] = 1u8; }}"));
                 }
             }
-            Ty::Point => self.put(arr, off, format!("mbg_encode({value})"), b.point_len),
+            Ty::Point => self.put(arr, off, format!("g::mbg_encode({value})"), b.point_len),
             Ty::Bytes(n) => self.put(arr, off, value.to_string(), n),
             Ty::Bool => self.line(format!("    {arr}[{off}u64] = {value} as u8;")),
             Ty::Counter => self.put(arr, off, format!("{}({value})", Helper::Be64.name()), 8),
@@ -191,7 +191,7 @@ impl Out {
                         self.line(format!("    {to};"));
                     }
                 }
-                Ty::Scalar => read(self, v.offset, set(f, format!("mbg_scalar_from32({w})"))),
+                Ty::Scalar => read(self, v.offset, set(f, format!("g::mbg_scalar_from32({w})"))),
                 Ty::BYTES => read(self, v.offset, set(f, w.clone())),
                 Ty::Bytes(n) => {
                     let r = self.get(arr, v.offset, n);
@@ -313,10 +313,23 @@ impl Gen<'_> {
         for a in &mut out.asserts {
             a.secret = a.kind == AssertKind::Protocol && labels.secret_check(a.span);
         }
-        let imports = crate::generate::prims::imports(&self);
         let libraries = crate::generate::prims::libraries(&self);
         let (primitives, psks) = crate::generate::prims::declarations(&self);
         self.unique_names(&out.text)?;
+        // Generated names never hold `::`, so only a call into `mb_wire.mb` does (or a hash tag
+        // that spells one, which costs an unused import's warning). The primitives' imports
+        // follow the backend's, before the blank line.
+        let backend = self.backend.imports(out.text.contains("wire::mb_"));
+        // A protocol with no group hashes in its own domain, with `sha256.mb` directly.
+        let sha256 = match out.text.contains("sha256::") {
+            true => "import \"std/sha256.mb\" as sha256;\n",
+            false => "",
+        };
+        let prims = crate::generate::prims::imports(&self);
+        let imports = match (sha256, prims.as_str()) {
+            ("", "") => backend,
+            _ => format!("{}\n{sha256}{}\n", backend.trim_end(), prims.trim_end()),
+        };
 
         let mut schedule: Vec<(_, Call)> = self
             .roles
@@ -352,16 +365,13 @@ impl Gen<'_> {
         })
     }
 
-    /// Every top-level name of the program is defined once: a generated name can meet another
-    /// role's (role `P_step_a` with setup entry 1 and role `P` with step `a_setup`), a helper's or a
-    /// library's.
+    /// Every top-level name of the generated code is defined once: a generated name can meet
+    /// another role's (role `P_step_a` with setup entry 1 and role `P` with step `a_setup`) or a
+    /// helper's. A library's names live in its module, so a role may reuse one.
     fn unique_names(&self, source: &str) -> Result<(), Diagnostic> {
         let mut count = HashMap::new();
         let libraries = crate::generate::prims::libraries(self);
-        let lines = (self.backend.prelude().lines())
-            .chain(libraries.lines())
-            .chain(source.lines());
-        for line in lines {
+        for line in libraries.lines().chain(source.lines()) {
             if let Some(rest) = ["fn ", "struct ", "const "]
                 .iter()
                 .find_map(|k| line.strip_prefix(k))
@@ -385,7 +395,7 @@ impl Gen<'_> {
             Some((ri, name)) => Err(Diagnostic::error(
                 milkybar_core::codes::GENERATED_NAME_CLASH,
                 format!(
-                    "role `{}` generates the name `{name}`, which another role or a library also defines; rename the role or the step",
+                    "role `{}` generates the name `{name}`, which another role or a helper also defines; rename the role or the step",
                     self.roles[ri].name
                 ),
                 self.role_span(ri),
@@ -602,7 +612,7 @@ impl Gen<'_> {
                     out.spanned(self.message_spans[*m], |out| {
                         if msg.ty == Ty::Point && !self.backend.encodes_identity {
                             let kind = AssertKind::Encode(Some(*m));
-                            let check = format!("mbg_encodable({value})");
+                            let check = format!("g::mbg_encodable({value})");
                             out.assert(&check, self.message_spans[*m], kind, false);
                         }
                         out.store(self.backend, out_arr, slot.offset, &value, msg.ty, None);
@@ -635,11 +645,11 @@ impl Gen<'_> {
         match msg.ty {
             Ty::Scalar | Ty::Point => {
                 let (bytes, part) = match msg.ty {
-                    Ty::Scalar => ("mb_bytes32", "v"),
-                    _ => ("mbg_wire_bytes", "p"),
+                    Ty::Scalar => ("wire::mb_bytes32", "v"),
+                    _ => ("g::mbg_wire_bytes", "p"),
                 };
                 let decode = msg.ty.decode().expect("scalars and points decode");
-                out.line(format!("    let {d} = {decode}({bytes}({raw}));"));
+                out.line(format!("    let {d} = g::{decode}({bytes}({raw}));"));
                 out.assert(&format!("{d}.ok"), span, kind, false);
                 out.line(format!("    {dst} = {d}.{part};"));
             }
@@ -660,6 +670,10 @@ fn emit_helpers(out: &mut Out, b: &Backend, invs: &[Span]) {
         "// `inv(0)` is a runtime error in the protocol tier, not a rejection: trap, never `REVERT`.",
     );
     out.line("// One copy per call site, so the trap maps to the site's protocol span.");
+    let pow = format!(
+        "    return {}(a, g::MBG_Q - 2u256, g::MBG_Q);",
+        b.lib("powmod")
+    );
     for (i, &span) in invs.iter().enumerate() {
         out.line(format!("fn mbp_inv_{i}(a: u256) -> u256 {{"));
         out.spanned(span, |out| {
@@ -669,7 +683,7 @@ fn emit_helpers(out: &mut Out, b: &Backend, invs: &[Span]) {
                 "        let past = 1u64;",
                 "        return guard[past] as u256;",
                 "    }",
-                "    return powmod(a, MBG_Q - 2u256, MBG_Q);",
+                &pow,
             ] {
                 out.line(l);
             }
@@ -710,7 +724,7 @@ fn emit_helpers(out: &mut Out, b: &Backend, invs: &[Span]) {
         format!("        c[j] = {}(w);", b.word.1),
         "    }".into(),
         format!(
-            "    return mbg_encode({} {{ {} }});",
+            "    return g::mbg_encode({} {{ {} }});",
             b.point,
             fields.join(", ")
         ),
@@ -769,7 +783,7 @@ fn emit_byte_helpers(out: &mut Out, helpers: &BTreeSet<Helper>) {
             Helper::Bytes(n) => vec![
                 format!("// A `Bytes<{n}>` hash item's bytes."),
                 format!("fn {name}(a: [u8; {n}]) -> bytes {{"),
-                "    let z = mb_bytes32([0u8; 32]);".into(),
+                "    let z = wire::mb_bytes32([0u8; 32]);".into(),
                 format!("    let mut w = z[0u64..{}u64];", n % 32),
                 format!("    for i in 0..{}u64 {{ w = w + z; }}", n / 32),
                 format!("    for i in 0..{n}u64 {{ w[i] = a[i]; }}"),

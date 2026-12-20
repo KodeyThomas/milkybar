@@ -58,6 +58,14 @@ pub struct Pin {
     pub body_sha256: [u8; 32],
 }
 
+impl Pin {
+    /// The function's name in a lowered artifact: generated code imports the `lib/lang` module
+    /// (WS17 M7(d)), so a copy pasted into the root, or another module's, never matches.
+    pub fn lowered_name(&self) -> String {
+        format!("std/{}::{}", self.file, self.function)
+    }
+}
+
 /// Why a call was not bound to its meaning; the lift is `UNKNOWN`.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum BindError {
@@ -179,14 +187,14 @@ pub const PINS: &[Pin] = &[
     row("codec.mbg_encode", R, "mb_ristretto255.mb", "mbg_encode", "5d317281ea5050690aa6f62a8b189bce5417e8f32590fbf27c30a3d230297d0f"),
     row("codec.mbg_decode", R, "mb_ristretto255.mb", "mbg_decode", "1be554b46ec0236a746618ea7c14fe7a8b25b4d28ac52810b0d7a28267cd0c77"),
     row("codec.mbg_wire_bytes", R, "mb_ristretto255.mb", "mbg_wire_bytes", "4d33160397bd4bea98eb4fd150d6f3299eb3b7e92644ae173ae03f6df64b297b"),
-    row("codec.mb_scalar_decode", R, "mb_protocol.mb", "mb_scalar_decode", "612c1b0c90a6cd3203bf666b26aed6a70148349bff6bba71e34120f881097fc9"),
-    row("hash.mb_hash_bytes", R, "mb_protocol.mb", "mb_hash_bytes", "7e5a4949162ea3177b45c3587979b12d138751fb84f7bff6c2c1b429df42b086"),
-    row("hash.mb_hash_scalar", R, "mb_protocol.mb", "mb_hash_scalar", "6a5cc184090f97426d135c2e7512d01516aa4c91b161c61ee952154b7c9391e7"),
-    row("hash.mb_item_scalar", R, "mb_protocol.mb", "mb_item_scalar", "3063932dbd6c9bd04f3173763ba5e8168d69835925b3ac3a397d936f62c2a2dc"),
-    row("hash.mb_item_bytes", R, "mb_protocol.mb", "mb_item_bytes", "39bc5be90076de1afea72b7f8b6fd826599706f7437a26618b10c9728dd3fd3b"),
+    row("codec.mb_scalar_decode", R, "mb_ristretto255.mb", "mb_scalar_decode", "612c1b0c90a6cd3203bf666b26aed6a70148349bff6bba71e34120f881097fc9"),
+    row("hash.mb_hash_bytes", R, "mb_ristretto255.mb", "mb_hash_bytes", "7e5a4949162ea3177b45c3587979b12d138751fb84f7bff6c2c1b429df42b086"),
+    row("hash.mb_hash_scalar", R, "mb_ristretto255.mb", "mb_hash_scalar", "6a5cc184090f97426d135c2e7512d01516aa4c91b161c61ee952154b7c9391e7"),
+    row("hash.mb_item_scalar", R, "mb_ristretto255.mb", "mb_item_scalar", "3063932dbd6c9bd04f3173763ba5e8168d69835925b3ac3a397d936f62c2a2dc"),
+    row("hash.mb_item_bytes", R, "mb_wire.mb", "mb_item_bytes", "39bc5be90076de1afea72b7f8b6fd826599706f7437a26618b10c9728dd3fd3b"),
     row("hash.mbg_item_point", R, "mb_ristretto255.mb", "mbg_item_point", "b7fbf02042f024c90b5635264898e3ee00036cf67b760e7e7c1c0df6b9ff8c23"),
-    row("hash.mb_bytes32", R, "mb_protocol.mb", "mb_bytes32", "5e98ddd7da8c91683d4356acb278c6020583842ae121f5d3b104bfe95f721829"),
-    row("draw.mb_scalar_from_wide", R, "mb_protocol.mb", "mb_scalar_from_wide", "5f65e0bfe9b65345349621df7a57f521bff4f96662bc94a0993347097cdf146e"),
+    row("hash.mb_bytes32", R, "mb_wire.mb", "mb_bytes32", "5e98ddd7da8c91683d4356acb278c6020583842ae121f5d3b104bfe95f721829"),
+    row("draw.mb_scalar_from_wide", R, "mb_ristretto255.mb", "mb_scalar_from_wide", "5f65e0bfe9b65345349621df7a57f521bff4f96662bc94a0993347097cdf146e"),
     row("group.mbg_eq", R, "mb_ristretto255.mb", "mbg_eq", "7a9bc40dcbbb938bb08eb3aa4d8d1387e85454f95a5a3c1140e66a2b99e014cf"),
     row("codec.to_be32", S, "secp256k1.mb", "to_be32", "fdc0b9439416af9cdc6938e54f11808af6990e18d7c0dd07de977be2aca70391"),
     row("codec.from_be32", S, "secp256k1.mb", "from_be32", "125d887d4846730092dedf2cda997b1a91a5a948b128878892ed0731baa5c670"),
@@ -196,12 +204,12 @@ pub const PINS: &[Pin] = &[
     row("codec.mbg_decode", S, "mb_secp256k1.mb", "mbg_decode", "9e0084e38bad293ef3b64159c11d127a9b33a8724832c7313e12227c61edc0f4"),
     row("codec.mbg_encodable", S, "mb_secp256k1.mb", "mbg_encodable", "b3029a412adf3dfeef2c2b85910a6140d9dcd14aae509796a9b0e68caad3e77d"),
     row("codec.mbg_wire_bytes", S, "mb_secp256k1.mb", "mbg_wire_bytes", "e7f521afec3dadc2a3b0e2a538fded97e9829751cb841cea5907613dd75128db"),
-    row("codec.mb_scalar_decode", S, "mb_protocol.mb", "mb_scalar_decode", "18d67b2a6af56471a431e1779a691c3b42cb16683b82e0822f6342dc3050b532"),
-    row("hash.mb_hash_bytes", S, "mb_protocol.mb", "mb_hash_bytes", "0a5dedf09279269bafca9aac5b35e2523e058ad94a1411ffa2f56bce87ba3c25"),
-    row("hash.mb_hash_scalar", S, "mb_protocol.mb", "mb_hash_scalar", "23ae1c4ec7a67f63bba058efce82755d9432a81289c69aca9bead4369f385f10"),
-    row("hash.mb_item_scalar", S, "mb_protocol.mb", "mb_item_scalar", "87208beef16796ffa73a0d48738bf4074772bc701a193fe206dde673b442a9af"),
-    row("hash.mb_item_bytes", S, "mb_protocol.mb", "mb_item_bytes", "39bc5be90076de1afea72b7f8b6fd826599706f7437a26618b10c9728dd3fd3b"),
+    row("codec.mb_scalar_decode", S, "mb_secp256k1.mb", "mb_scalar_decode", "18d67b2a6af56471a431e1779a691c3b42cb16683b82e0822f6342dc3050b532"),
+    row("hash.mb_hash_bytes", S, "mb_secp256k1.mb", "mb_hash_bytes", "0a5dedf09279269bafca9aac5b35e2523e058ad94a1411ffa2f56bce87ba3c25"),
+    row("hash.mb_hash_scalar", S, "mb_secp256k1.mb", "mb_hash_scalar", "23ae1c4ec7a67f63bba058efce82755d9432a81289c69aca9bead4369f385f10"),
+    row("hash.mb_item_scalar", S, "mb_secp256k1.mb", "mb_item_scalar", "87208beef16796ffa73a0d48738bf4074772bc701a193fe206dde673b442a9af"),
+    row("hash.mb_item_bytes", S, "mb_wire.mb", "mb_item_bytes", "39bc5be90076de1afea72b7f8b6fd826599706f7437a26618b10c9728dd3fd3b"),
     row("hash.mbg_item_point", S, "mb_secp256k1.mb", "mbg_item_point", "d889ee0fc51b51acd26b36abec1900ff2be23e509e47217def187718c568f6ee"),
-    row("hash.mb_bytes32", S, "mb_protocol.mb", "mb_bytes32", "5e98ddd7da8c91683d4356acb278c6020583842ae121f5d3b104bfe95f721829"),
-    row("draw.mb_scalar_from_wide", S, "mb_protocol.mb", "mb_scalar_from_wide", "40d8bcedcf285928bd33c0eee51c8d6ac90b66e6970241f28d5fa0700e6a3235"),
+    row("hash.mb_bytes32", S, "mb_wire.mb", "mb_bytes32", "5e98ddd7da8c91683d4356acb278c6020583842ae121f5d3b104bfe95f721829"),
+    row("draw.mb_scalar_from_wide", S, "mb_secp256k1.mb", "mb_scalar_from_wide", "40d8bcedcf285928bd33c0eee51c8d6ac90b66e6970241f28d5fa0700e6a3235"),
 ];

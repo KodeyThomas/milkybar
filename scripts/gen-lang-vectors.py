@@ -24,24 +24,11 @@ LIB_DIR = os.path.join(ROOT, "lib", "lang")
 
 
 
-def manifest_bundle(name):
-    """The files of the lib/lang/bundles.txt bundle `name`, in include order."""
-    with open(os.path.join(LIB_DIR, "bundles.txt"), "r", encoding="utf-8") as fh:
-        for line in fh:
-            head, _, files = line.partition(":")
-            if not line.startswith("#") and head == name:
-                return tuple(files.split())
-    raise KeyError("no bundle %s in lib/lang/bundles.txt" % name)
-
-
-# A curve library pasted into a suite of legacy files goes after prims.mb, whose field
-# precompiles it calls, tests stripped; the suites below list files without it, which
-# read_library adds.
-CURVE_LIBS = {"ed25519.mb": ("prims.mb",), "secp256k1.mb": ("prims.mb",)}
-# Libraries that import their dependencies (WS17 M7(b), M7(c)), with their aliases. A suite of
-# only these is a root that imports them and calls `ALIAS::name` (`qualify`); pasted into a suite
-# of legacy files, one loses its imports and qualifiers (`read_library`).
-IMPORTED = {"ed25519.mb": "ed", "ristretto255.mb": "rist", "secp256k1.mb": "secp"}
+# Libraries that import their dependencies (WS17 M7), with their aliases. A suite of only these
+# is a root that imports them and calls `ALIAS::name` (`qualify`); the others (keccak.mb) are
+# pasted in (`read_library`).
+IMPORTED = {"ed25519.mb": "ed", "ristretto255.mb": "rist", "secp256k1.mb": "secp",
+            "mb_wire.mb": "wire", "mb_ristretto255.mb": "g", "mb_secp256k1.mb": "g"}
 # SUITE name -> (vector file under generated/, library file(s), pinned data-line count, curve tag)
 RISTRETTO_LIBS = ("ed25519.mb", "ristretto255.mb")
 SUITES = {
@@ -51,8 +38,8 @@ SUITES = {
     "ed25519_arith": ("ed25519_arith.vec", "ed25519.mb", 109, "ed"),
     "ristretto255": ("ristretto255.vec", RISTRETTO_LIBS, 800, "rist"),
     "rfc9496": ("../upstream/rfc9496/ristretto255.json", RISTRETTO_LIBS, 77, "rist"),
-    "mb_protocol": ("mb_protocol.vec", manifest_bundle("Protocol")[1:], 1000, "mb"),
-    "mb_protocol_secp256k1": ("mb_protocol_secp256k1.vec", manifest_bundle("Protocol-secp256k1-runtime")[1:],
+    "mb_protocol": ("mb_protocol.vec", ("mb_wire.mb", "mb_ristretto255.mb"), 1000, "mb"),
+    "mb_protocol_secp256k1": ("mb_protocol_secp256k1.vec", ("secp256k1.mb", "mb_wire.mb", "mb_secp256k1.mb"),
                               1200, "mbsecp"),
 }
 
@@ -1003,26 +990,9 @@ TIER_A_SUITES = {
 
 
 def read_library(lib_file):
-    """A lib/lang file, after the rest of its bundle without tests for a curve library, and
-    without its imports and their qualifiers for an imported one."""
+    """A lib/lang file that imports nothing, pasted into its suite."""
     with open(os.path.join(LIB_DIR, lib_file), "r", encoding="utf-8") as fh:
-        src = fh.read()
-    aliases = re.findall(r'^import "[^"]*" as (\w+);\n', src, re.M)
-    if aliases:
-        src = re.sub(r'^(import [^\n]*\n)+\n', "", src, count=1, flags=re.M)
-        src = re.sub(r"\b(?:%s)::" % "|".join(aliases), "", src)
-    if lib_file not in CURVE_LIBS:
-        return src
-    prefix, skip = [], False
-    for dep in CURVE_LIBS[lib_file]:
-        with open(os.path.join(LIB_DIR, dep), "r", encoding="utf-8") as fh:
-            for line in fh:
-                skip = skip or line.startswith('test "')
-                if not skip:
-                    prefix.append(line)
-                elif line.rstrip("\n") == "}":
-                    skip = False
-    return "".join(prefix) + "\n" + src
+        return fh.read()
 
 
 def imports(lib_files):

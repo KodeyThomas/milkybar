@@ -29,6 +29,7 @@ lib/lang/keccak.mb: keccak_f zero state via load/store: 104088
 lib/lang/keccak.mb: keccak_f is the permutation: 4083
 lib/lang/keccak.mb: load_state/store_state round trip: 200343
 lib/lang/keccak.mb: sha3_256 135-byte message (suffix and 0x80 share a byte): 98307
+lib/lang/mb_wire.mb: wire layout: 45788
 lib/lang/prims.mb: invalid descriptors and non-canonical elements: 36631
 lib/lang/prims.mb: small moduli: 63906
 lib/lang/prims.mb: 2^255 - 19: 29736
@@ -154,14 +155,14 @@ bundle Ristretto255 (ristretto255.mb): ristretto constants: 1876
 bundle Ristretto255 (ristretto255.mb): generator and identity encodings round trip: 128270
 bundle Ristretto255 (ristretto255.mb): a coset is one element: adding 4-torsion changes nothing: 49275
 bundle Ristretto255 (ristretto255.mb): decode rejects bad lengths: 1755
-bundle Protocol (prims.mb ed25519.mb sha256.mb sha512.mb ristretto255.mb mb_ristretto255.mb mb_protocol.mb): item layout: 37206
-bundle Protocol (prims.mb ed25519.mb sha256.mb sha512.mb ristretto255.mb mb_ristretto255.mb mb_protocol.mb): scalar decode is canonical: 78573
-bundle Protocol-ristretto255 (prims.mb ed25519.mb sha256.mb sha512.mb ristretto255.mb mb_protocol.mb mb_ristretto255.mb): wide reduction: 2053
-bundle Protocol-ristretto255 (prims.mb ed25519.mb sha256.mb sha512.mb ristretto255.mb mb_protocol.mb mb_ristretto255.mb): ristretto255 item layout: 71214
-bundle Protocol-ristretto255 (prims.mb ed25519.mb sha256.mb sha512.mb ristretto255.mb mb_protocol.mb mb_ristretto255.mb): generator 0 is the basepoint: 2397
-bundle Protocol-secp256k1 (prims.mb secp256k1.mb sha256.mb mb_protocol.mb mb_secp256k1.mb): secp256k1 wide reduction: 28749
-bundle Protocol-secp256k1 (prims.mb secp256k1.mb sha256.mb mb_protocol.mb mb_secp256k1.mb): secp256k1 encodings: 139608
-bundle Protocol-secp256k1-runtime (prims.mb secp256k1.mb sha256.mb mb_secp256k1.mb mb_protocol.mb): item layout: 38518
-bundle Protocol-secp256k1-runtime (prims.mb secp256k1.mb sha256.mb mb_secp256k1.mb mb_protocol.mb): scalar decode is canonical: 80109
+bundle Protocol-ristretto255 (mb_ristretto255.mb): wide reduction: 2053
+bundle Protocol-ristretto255 (mb_ristretto255.mb): ristretto255 item layout: 71214
+bundle Protocol-ristretto255 (mb_ristretto255.mb): generator 0 is the basepoint: 2397
+bundle Protocol-ristretto255 (mb_ristretto255.mb): item layout: 37206
+bundle Protocol-ristretto255 (mb_ristretto255.mb): scalar decode is canonical: 78573
+bundle Protocol-secp256k1 (mb_secp256k1.mb): secp256k1 wide reduction: 28749
+bundle Protocol-secp256k1 (mb_secp256k1.mb): secp256k1 encodings: 139608
+bundle Protocol-secp256k1 (mb_secp256k1.mb): item layout: 38518
+bundle Protocol-secp256k1 (mb_secp256k1.mb): scalar decode is canonical: 80109
 bundle Sig-ed25519 (prims.mb ed25519.mb sha512.mb ed25519_sig.mb mbs_ed25519.mb): mbs_ed25519: RFC 8032 section 7.1 TEST 1: 1621405
 bundle Sig-bip340 (prims.mb secp256k1.mb sha256.mb bip340.mb mbs_bip340.mb): mbs_bip340: official vector 0: 1731214

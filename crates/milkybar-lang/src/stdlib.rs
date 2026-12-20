@@ -39,10 +39,6 @@ pub const FILES: &[(&str, &str)] = &[
     ),
     ("keccak.mb", include_str!("../../../lib/lang/keccak.mb")),
     (
-        "mb_protocol.mb",
-        include_str!("../../../lib/lang/mb_protocol.mb"),
-    ),
-    (
         "mb_ristretto255.mb",
         include_str!("../../../lib/lang/mb_ristretto255.mb"),
     ),
@@ -50,6 +46,7 @@ pub const FILES: &[(&str, &str)] = &[
         "mb_secp256k1.mb",
         include_str!("../../../lib/lang/mb_secp256k1.mb"),
     ),
+    ("mb_wire.mb", include_str!("../../../lib/lang/mb_wire.mb")),
     (
         "mbs_bip340.mb",
         include_str!("../../../lib/lang/mbs_bip340.mb"),
@@ -140,31 +137,6 @@ pub fn strip_tests(text: &str) -> String {
     out
 }
 
-/// `text` as a legacy file, for the concatenations that run until WS17 M7(d) (the protocol
-/// prelude): [`strip_tests`], then without its `import` lines, the blank line after them and
-/// each `ALIAS::` of an import. A library that M7 migrated gives back its text from before.
-pub fn legacy_text(text: &str) -> String {
-    let text = strip_tests(text);
-    let mut out = String::new();
-    let mut at = 0;
-    for q in qualifiers(&text) {
-        out.push_str(&text[at..q.start]);
-        at = q.end;
-    }
-    out.push_str(&text[at..]);
-    let mut kept = String::new();
-    let mut imports = false;
-    for line in out.lines() {
-        let import = line.starts_with("import ");
-        if !import && !(imports && line.is_empty()) {
-            kept.push_str(line);
-            kept.push('\n');
-        }
-        imports = import;
-    }
-    kept
-}
-
 /// `text` with its `import` lines and each `ALIAS::` of an import blanked out, byte for byte,
 /// so that it pastes into a concatenation (`milkybar lang audit`) with every span unmoved.
 pub fn unimported(text: &str) -> String {
@@ -240,14 +212,9 @@ mod tests {
     }
 
     #[test]
-    fn legacy_text_and_unimported_drop_imports_and_their_aliases() {
+    fn import_closure_and_unimported() {
         let text = "// m\n\nimport \"a.mb\" as a;\nimport \"b.mb\" as b;\n\n\
                     fn f() -> u8 { return a::g(b::h(c::k())); }\ntest \"t\" {\n}\n";
-        assert_eq!(
-            legacy_text(text),
-            "// m\n\nfn f() -> u8 { return g(h(c::k())); }\n"
-        );
-        assert_eq!(legacy_text("fn f() {}"), "fn f() {}\n");
         assert_eq!(
             import_closure(&["ristretto255.mb", "sha512.mb", "prims.mb"]),
             ["prims.mb", "ed25519.mb", "ristretto255.mb", "sha512.mb"]
@@ -269,6 +236,30 @@ mod tests {
         assert_eq!(
             import_closure(&["ecdh_secp256k1.mb"]),
             ["prims.mb", "secp256k1.mb", "ecdh_secp256k1.mb"]
+        );
+        // The adapters' closures are their old Protocol lines, with `mb_wire.mb` in place of
+        // `mb_protocol.mb` and before the adapter (WS17 M7(d)).
+        assert_eq!(
+            import_closure(&["mb_ristretto255.mb"]),
+            [
+                "prims.mb",
+                "ed25519.mb",
+                "sha256.mb",
+                "sha512.mb",
+                "ristretto255.mb",
+                "mb_wire.mb",
+                "mb_ristretto255.mb"
+            ]
+        );
+        assert_eq!(
+            import_closure(&["mb_secp256k1.mb"]),
+            [
+                "prims.mb",
+                "secp256k1.mb",
+                "sha256.mb",
+                "mb_wire.mb",
+                "mb_secp256k1.mb"
+            ]
         );
         assert_eq!(
             unimported(text),

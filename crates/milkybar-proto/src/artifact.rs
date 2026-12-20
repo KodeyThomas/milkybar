@@ -121,7 +121,7 @@ impl Executor for Vm<'_> {
             Outcome::Success { output, .. } => Ok(output),
             Outcome::Revert { output, origin, .. } => {
                 match manifest.rejection_tag_from_output(origin, &output) {
-                    Some(tag) => Err(Stop::Reject(tag.span.line_col(self.source).0)),
+                    Some(tag) => Err(Stop::Reject(crate::program_line(self.source, tag.span))),
                     None => Err(fault("REVERT without a rejection tag".into())),
                 }
             }
