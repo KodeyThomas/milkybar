@@ -159,6 +159,16 @@ interpreter as an `Executor`, `artifact::Vm` the VM.
 `milkybar run` accepts (no static error, every check passes): all 97 generate
 and type-check, none is rejected. `tests/rejections.rs` covers each rejection.
 
+`tests/body_hash.rs` is body stability (`milkybar-vm` README, R11 check 1).
+It lowers at `vm-isa-2` every `lib/lang` and `examples/lang` test block,
+every `lib/lang/bundles.txt` bundle and every protocol under `examples/`
+that generates, with the secp256k1 twin of each. Each library function must
+have one `function_hash` in every artifact that contains it. A function is
+keyed by its defining file and name. Functions of `mb_protocol.mb`, which
+read the group's constants and call its codecs, are also keyed by the group
+module the program includes. A failure names the function and two artifacts
+that disagree.
+
 `tests/differential.rs` is the correctness gate. For each of those 97
 examples it runs the dalek runtime under a deterministic RNG that records every
 `fill_bytes` call, maps the recorded draws onto `Generated::draws` (count and

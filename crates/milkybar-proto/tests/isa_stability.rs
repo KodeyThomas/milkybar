@@ -9,7 +9,6 @@
 
 mod common;
 
-use std::path::Path;
 use std::thread;
 
 use milkybar_lang::span::Span;
@@ -66,66 +65,9 @@ fn run(l: &Lowered, isa: u32) -> (Outcome, Seen) {
     (outcome, seen)
 }
 
-fn root() -> &'static Path {
-    Path::new(concat!(env!("CARGO_MANIFEST_DIR"), "/../.."))
-}
-
-/// Concatenated program files, all but the last without their `test` blocks.
-fn bundle(files: &[String]) -> String {
-    let last = files.len() - 1;
-    files
-        .iter()
-        .enumerate()
-        .map(|(i, file)| {
-            let text = std::fs::read_to_string(root().join(file)).unwrap();
-            if i < last {
-                milkybar_lang::stdlib::strip_tests(&text)
-            } else {
-                text.lines().map(|l| format!("{l}\n")).collect()
-            }
-        })
-        .collect()
-}
-
-/// The programs `scripts/check-lower-libs.sh` runs: each library that is not the tail of a
-/// bundle, each `examples/lang` program, and each bundle in `lib/lang/bundles.txt`.
-fn programs() -> Vec<(String, Vec<String>)> {
-    let bundles: Vec<(&str, Vec<String>)> = milkybar_lang::stdlib::bundles()
-        .map(|(name, files)| {
-            (
-                name,
-                files.iter().map(|f| format!("lib/lang/{f}")).collect(),
-            )
-        })
-        .collect();
-    let mut out = Vec::new();
-    for dir in ["lib/lang", "examples/lang"] {
-        let mut files: Vec<String> = std::fs::read_dir(root().join(dir))
-            .unwrap()
-            .map(|e| e.unwrap().file_name().into_string().unwrap())
-            .filter(|f| f.ends_with(".mb"))
-            .map(|f| format!("{dir}/{f}"))
-            .collect();
-        files.sort();
-        let tail = |f: &String| bundles.iter().any(|(_, b)| b.last() == Some(f));
-        out.extend(
-            files
-                .into_iter()
-                .filter(|f| !tail(f))
-                .map(|f| (f.clone(), vec![f])),
-        );
-    }
-    out.extend(
-        bundles
-            .into_iter()
-            .map(|(n, files)| (format!("bundle {n}"), files)),
-    );
-    out
-}
-
 /// Runs every test block of a program; returns how many ran.
 fn test_blocks(label: &str, files: &[String]) -> usize {
-    let program = milkybar_lang::compile(&bundle(files)).expect("compiles");
+    let program = milkybar_lang::compile(&common::bundle(files)).expect("compiles");
     let v1 = milkybar_lower::lower_test_drivers(&program, &profile(1));
     let v2 = milkybar_lower::lower_test_drivers(&program, &profile(2));
     assert_eq!(v1.len(), v2.len(), "{label}: test blocks");
@@ -176,7 +118,7 @@ fn session(name: &str, proto: &milkybar_core::ast::Protocol) -> usize {
 
 /// Checks every program and example `keep` selects; returns how many it checked.
 fn check(keep: fn(&str) -> bool) -> usize {
-    let programs = programs();
+    let programs = common::programs();
     let examples = common::runnable();
     let counts: Vec<usize> = thread::scope(|s| {
         let tests = programs

@@ -1,8 +1,10 @@
 //! The symbolic VM (WS18; see `README.md`). At M7 it is the concrete half only: a step loop of
 //! its own over a [`VerifiedArtifact`], whose outcome (output, status, trap and gas) and event
 //! trace equal [`VerifiedArtifact::execute`]'s. M8 adds tags to this loop; [`lockstep`] is the
-//! cross-check every lifted call runs (section 4.9, rule 3).
+//! cross-check every lifted call runs (section 4.9, rule 3). [`pin`] is the intrinsic binding
+//! check of section 4.4 against pinned function hashes.
 
+pub mod pin;
 mod step;
 
 use std::fmt;
