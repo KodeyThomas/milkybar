@@ -1,7 +1,7 @@
 //! WS18 M7: the symvm step loop equals `VerifiedArtifact::execute` (outcome, output, trap, gas
 //! and the full event trace) on every artifact these suites build:
 //! - every `test` block of each `lib/lang` library, `examples/lang` program and bundle of
-//!   `lib/lang/bundles.txt` (the programs `scripts/check-lower-libs.sh` runs), each also under
+//!   `lib/lang/*.mb` and `examples/lang/*.mb` (the programs `scripts/check-lower-libs.sh` runs), each also under
 //!   a gas limit of half its use (at most `OOG_GAS`), a 4 KiB memory bound and a call depth of
 //!   2, so the exhaustion traps are compared too;
 //! - every entry of a session of each protocol under `examples/` (outside `examples/lang`) that
@@ -177,28 +177,15 @@ fn relative(paths: Vec<PathBuf>) -> Vec<String> {
     names
 }
 
-/// The programs `scripts/check-lower-libs.sh` runs: each library that is not the tail of a
-/// bundle, each `examples/lang` program, and each bundle.
+/// The programs `scripts/check-lower-libs.sh` runs: every `lib/lang/*.mb` library and every
+/// `examples/lang/*.mb` program.
 fn programs() -> Vec<(String, Vec<String>)> {
-    let bundles: Vec<(String, Vec<String>)> = milkybar_lang::stdlib::bundles()
-        .map(|(name, files)| {
-            let files = files.iter().map(|f| format!("lib/lang/{f}")).collect();
-            (format!("bundle {name}"), files)
-        })
-        .collect();
-    let tail = |f: &String| bundles.iter().any(|(_, b)| b.last() == Some(f));
     let mut out = Vec::new();
     for dir in ["lib/lang", "examples/lang"] {
         let mut files = Vec::new();
         mb_files(&root().join(dir), false, &mut files);
-        out.extend(
-            relative(files)
-                .into_iter()
-                .filter(|f| !tail(f))
-                .map(|f| (f.clone(), vec![f])),
-        );
+        out.extend(relative(files).into_iter().map(|f| (f.clone(), vec![f])));
     }
-    out.extend(bundles);
     out
 }
 

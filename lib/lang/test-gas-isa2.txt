@@ -1,62 +1,62 @@
-lib/lang/chacha20_poly1305.mb: chacha20: block function (RFC 8439 2.3.2): 271964
+lib/lang/chacha20_poly1305.mb: chacha20: block function (RFC 8439 2.3.2): 271592
 lib/lang/chacha20_poly1305.mb: poly1305: RFC 8439 2.5.2: 19738
-lib/lang/chacha20_poly1305.mb: chacha20_poly1305: RFC 8439 2.8.2: 3207244
-lib/lang/chacha20_poly1305.mb: chacha20_poly1305: lengths across block boundaries: 12118904
-lib/lang/dhkem_x25519_hkdf_sha256.mb: dhkem_x25519_hkdf_sha256: RFC 9180 A.1.1 keys: 984563
-lib/lang/dhkem_x25519_hkdf_sha256.mb: dhkem_x25519_hkdf_sha256: RFC 9180 A.1.1 encapsulation: 1542758
-lib/lang/dhkem_x25519_hkdf_sha256.mb: dhkem_x25519_hkdf_sha256: RFC 9180 A.1.1 decapsulation: 1542758
-lib/lang/dhkem_x25519_hkdf_sha256.mb: dhkem_x25519_hkdf_sha256: a small-order ciphertext fails: 1526422
-lib/lang/hkdf_sha256.mb: hkdf_sha256: RFC 5869 #1: 758240
-lib/lang/hkdf_sha256.mb: hkdf_sha256: RFC 5869 #2: 1267478
-lib/lang/hkdf_sha256.mb: hkdf_sha256: RFC 5869 #3: 748736
-lib/lang/hkdf_sha256.mb: hkdf_sha256: RFC 5869 #4: 491558
-lib/lang/hkdf_sha256.mb: hkdf_sha256: RFC 5869 #5: 493998
-lib/lang/hkdf_sha256.mb: hkdf_sha256: RFC 5869 #6: 747638
-lib/lang/hmac_sha256.mb: hmac_sha256: RFC 4231 #1: 235457
-lib/lang/hmac_sha256.mb: hmac_sha256: RFC 4231 #2: 244877
-lib/lang/hmac_sha256.mb: hmac_sha256: RFC 4231 #3: 255296
-lib/lang/hmac_sha256.mb: hmac_sha256: RFC 4231 #4: 255296
-lib/lang/hmac_sha256.mb: hmac_sha256: RFC 4231 #5: 391170
-lib/lang/hmac_sha256.mb: hmac_sha256: RFC 4231 #6: 443945
-lib/lang/hmac_sha256.mb: hmac_sha256: RFC 4231 #7: 231671
-lib/lang/hmac_sha256.mb: hmac_sha256: RFC 4231 #8: 364691
-lib/lang/keccak.mb: sha3_256 empty (FIPS 202): 23175
-lib/lang/keccak.mb: sha3_256 abc (FIPS 202): 24202
-lib/lang/keccak.mb: keccak_256 empty: 23175
-lib/lang/keccak.mb: shake256 empty, 32 bytes (FIPS 202): 115776
-lib/lang/keccak.mb: sha3_256 448-bit message (FIPS 202): 41830
+lib/lang/chacha20_poly1305.mb: chacha20_poly1305: RFC 8439 2.8.2: 3203524
+lib/lang/chacha20_poly1305.mb: chacha20_poly1305: lengths across block boundaries: 12104024
+lib/lang/dhkem_x25519_hkdf_sha256.mb: dhkem_x25519_hkdf_sha256: RFC 9180 A.1.1 keys: 843395
+lib/lang/dhkem_x25519_hkdf_sha256.mb: dhkem_x25519_hkdf_sha256: RFC 9180 A.1.1 encapsulation: 1398134
+lib/lang/dhkem_x25519_hkdf_sha256.mb: dhkem_x25519_hkdf_sha256: RFC 9180 A.1.1 decapsulation: 1398134
+lib/lang/dhkem_x25519_hkdf_sha256.mb: dhkem_x25519_hkdf_sha256: a small-order ciphertext fails: 1381798
+lib/lang/hkdf_sha256.mb: hkdf_sha256: RFC 5869 #1: 753632
+lib/lang/hkdf_sha256.mb: hkdf_sha256: RFC 5869 #2: 1259030
+lib/lang/hkdf_sha256.mb: hkdf_sha256: RFC 5869 #3: 744128
+lib/lang/hkdf_sha256.mb: hkdf_sha256: RFC 5869 #4: 488486
+lib/lang/hkdf_sha256.mb: hkdf_sha256: RFC 5869 #5: 490926
+lib/lang/hkdf_sha256.mb: hkdf_sha256: RFC 5869 #6: 743030
+lib/lang/hmac_sha256.mb: hmac_sha256: RFC 4231 #1: 233921
+lib/lang/hmac_sha256.mb: hmac_sha256: RFC 4231 #2: 243341
+lib/lang/hmac_sha256.mb: hmac_sha256: RFC 4231 #3: 253760
+lib/lang/hmac_sha256.mb: hmac_sha256: RFC 4231 #4: 253760
+lib/lang/hmac_sha256.mb: hmac_sha256: RFC 4231 #5: 388482
+lib/lang/hmac_sha256.mb: hmac_sha256: RFC 4231 #6: 440489
+lib/lang/hmac_sha256.mb: hmac_sha256: RFC 4231 #7: 230135
+lib/lang/hmac_sha256.mb: hmac_sha256: RFC 4231 #8: 362003
+lib/lang/keccak.mb: sha3_256 empty (FIPS 202): 23169
+lib/lang/keccak.mb: sha3_256 abc (FIPS 202): 24178
+lib/lang/keccak.mb: keccak_256 empty: 23169
+lib/lang/keccak.mb: shake256 empty, 32 bytes (FIPS 202): 115770
+lib/lang/keccak.mb: sha3_256 448-bit message (FIPS 202): 41488
 lib/lang/keccak.mb: keccak_f zero state via load/store: 104088
 lib/lang/keccak.mb: keccak_f is the permutation: 4083
-lib/lang/keccak.mb: load_state/store_state round trip: 200343
-lib/lang/keccak.mb: sha3_256 135-byte message (suffix and 0x80 share a byte): 98307
-lib/lang/mb_wire.mb: wire layout: 45788
+lib/lang/keccak.mb: load_state/store_state round trip: 199095
+lib/lang/keccak.mb: sha3_256 135-byte message (suffix and 0x80 share a byte): 97491
+lib/lang/mb_wire.mb: wire layout: 45782
 lib/lang/prims.mb: invalid descriptors and non-canonical elements: 36631
 lib/lang/prims.mb: small moduli: 63906
 lib/lang/prims.mb: 2^255 - 19: 29736
 lib/lang/prims.mb: secp256k1 p and BLS12-381 r: 67872
-lib/lang/prims.mb: secp256k1: 2G, 3G, -G and the identity: 16064
-lib/lang/prims.mb: edwards25519: 2B, 3B, -B and the identity: 58034
-lib/lang/prims.mb: curve descriptors and coordinates: 9496
-lib/lang/prims.mb: secp256k1: 3G, 0G and an off-curve point by EC_SMUL: 169092
+lib/lang/prims.mb: secp256k1: 2G, 3G, -G and the identity: 15756
+lib/lang/prims.mb: edwards25519: 2B, 3B, -B and the identity: 57574
+lib/lang/prims.mb: curve descriptors and coordinates: 9246
+lib/lang/prims.mb: secp256k1: 3G, 0G and an off-curve point by EC_SMUL: 169055
 lib/lang/prims.mb: edwards25519: 3B and the order-2 point by EC_SMUL: 100297
-lib/lang/prims.mb: secp256k1: 2G + 1G, cancelling terms and an off-curve term by EC_MSM: 227017
-lib/lang/prims.mb: edwards25519: B + 2B and an order-2 term by EC_MSM: 79274
-lib/lang/sha256.mb: sha256: FIPS 180-4 examples: 238791
-lib/lang/sha256.mb: sha256: padding boundaries: 296773
-lib/lang/sha256.mb: sha256: streaming pieces match one-shot: 338612
-lib/lang/sha256.mb: sha256: HMAC-SHA-256 32-byte key: 484123
-lib/lang/sha512.mb: sha512: FIPS 180-4 examples: 449146
-lib/lang/sha512.mb: sha512: padding boundaries: 376513
-lib/lang/sha512.mb: sha512: streaming pieces match one-shot: 1012178
-lib/lang/x25519.mb: x25519: RFC 7748 section 5.2: 490750
-lib/lang/x25519.mb: x25519: RFC 7748 section 6.1, Alice's public key: 486181
-lib/lang/x25519.mb: x25519: RFC 7748 section 6.1, Bob's public key: 486181
-lib/lang/x25519.mb: x25519: RFC 7748 section 6.1, Alice's shared secret: 490750
-lib/lang/x25519.mb: x25519: RFC 7748 section 6.1, Bob's shared secret: 490750
-examples/lang/keccak_f.mb: keccak-f[1600] zero state: 1208802
-examples/lang/keccak_f.mb: keccak-f[1600] pattern state: 1211017
-examples/lang/keccak_flat.mb: keccak-f[1600] zero state: 1120555
-examples/lang/keccak_flat.mb: keccak-f[1600] pattern state: 1118689
+lib/lang/prims.mb: secp256k1: 2G + 1G, cancelling terms and an off-curve term by EC_MSM: 226867
+lib/lang/prims.mb: edwards25519: B + 2B and an order-2 term by EC_MSM: 79225
+lib/lang/sha256.mb: sha256: FIPS 180-4 examples: 237255
+lib/lang/sha256.mb: sha256: padding boundaries: 294853
+lib/lang/sha256.mb: sha256: streaming pieces match one-shot: 336692
+lib/lang/sha256.mb: sha256: HMAC-SHA-256 32-byte key: 481027
+lib/lang/sha512.mb: sha512: FIPS 180-4 examples: 446074
+lib/lang/sha512.mb: sha512: padding boundaries: 374209
+lib/lang/sha512.mb: sha512: streaming pieces match one-shot: 1005266
+lib/lang/x25519.mb: x25519: RFC 7748 section 5.2: 420166
+lib/lang/x25519.mb: x25519: RFC 7748 section 6.1, Alice's public key: 415597
+lib/lang/x25519.mb: x25519: RFC 7748 section 6.1, Bob's public key: 415597
+lib/lang/x25519.mb: x25519: RFC 7748 section 6.1, Alice's shared secret: 420166
+lib/lang/x25519.mb: x25519: RFC 7748 section 6.1, Bob's shared secret: 420166
+examples/lang/keccak_f.mb: keccak-f[1600] zero state: 1057130
+examples/lang/keccak_f.mb: keccak-f[1600] pattern state: 1059345
+examples/lang/keccak_flat.mb: keccak-f[1600] zero state: 963483
+examples/lang/keccak_flat.mb: keccak-f[1600] pattern state: 961617
 examples/lang/modmul256.mb: mulmod matches reference (p-1)^2 mod p = 1: 145501
 examples/lang/modmul256.mb: mulmod identity and small cases: 259080
 examples/lang/modmul256.mb: mulmod mixed 128-bit halves: 146782
@@ -71,19 +71,19 @@ bundle Curve25519 (ed25519.mb): moduli: P is prime: 63173
 bundle Curve25519 (ed25519.mb): reduction: ct_reduce and fm_in agree with % on unreduced operands: 29315
 bundle Curve25519 (ed25519.mb): moduli: L is prime: 63162
 bundle Curve25519 (ed25519.mb): moduli: P_Z and L_Z are non-residues; controls fail: 46121
-bundle Curve25519 (ed25519.mb): descriptor: ED_DESC is a valid curve through B: 76955
+bundle Curve25519 (ed25519.mb): descriptor: ED_DESC is a valid curve through B: 76918
 bundle Curve25519 (ed25519.mb): constants: d, 2d, sqrt(-1), base point: 9887
 bundle Curve25519 (ed25519.mb): field: small identities and boundaries: 7266
 bundle Curve25519 (ed25519.mb): field: square root: 36594
-bundle Curve25519 (ed25519.mb): scalar: boundaries: 15101
+bundle Curve25519 (ed25519.mb): scalar: boundaries: 14957
 bundle Curve25519 (ed25519.mb): le32 round trip: 14700
-bundle Curve25519 (ed25519.mb): 2B by eadd, edbl and emul: 50927
+bundle Curve25519 (ed25519.mb): 2B by eadd, edbl and emul: 50576
 bundle Curve25519 (ed25519.mb): L*B = identity: 35534
 bundle Curve25519 (ed25519.mb): 0*B = identity: 35533
-bundle Curve25519 (ed25519.mb): (L-1)*B = -B: 36017
-bundle Curve25519 (ed25519.mb): 1*B = B: 35377
-bundle Curve25519 (ed25519.mb): 3B agrees with an eadd/edbl chain: 37254
-bundle Curve25519 (ed25519.mb): 5B agrees with an eadd/edbl chain: 38027
+bundle Curve25519 (ed25519.mb): (L-1)*B = -B: 35968
+bundle Curve25519 (ed25519.mb): 1*B = B: 35328
+bundle Curve25519 (ed25519.mb): 3B agrees with an eadd/edbl chain: 37155
+bundle Curve25519 (ed25519.mb): 5B agrees with an eadd/edbl chain: 37928
 bundle Curve25519 (ed25519.mb): fixed-base table rows 0..8: 499690
 bundle Curve25519 (ed25519.mb): fixed-base table rows 8..16: 526827
 bundle Curve25519 (ed25519.mb): fixed-base table rows 16..24: 553963
@@ -95,10 +95,10 @@ bundle Curve25519 (ed25519.mb): fixed-base table rows 56..64: 689643
 bundle Curve25519 (ed25519.mb): emul_base agrees with the generic window on B: 69881
 bundle Curve25519 (ed25519.mb): emul_vartime: the wNAF carry past bit 255: 68603
 bundle Curve25519 (ed25519.mb): emul_vartime: L * P = identity, (L - 1) * P = -P: 69209
-bundle Curve25519 (ed25519.mb): odd-multiples table of B: 199049
+bundle Curve25519 (ed25519.mb): odd-multiples table of B: 198994
 bundle Curve25519 (ed25519.mb): emul_double_vartime: a * B + b * P, signs and carries: 73713
 bundle Curve25519 (ed25519.mb): emul_vartime agrees with emul: 67781
-bundle Curve25519 (ed25519.mb): encode/decode round trip of the base point: 130158
+bundle Curve25519 (ed25519.mb): encode/decode round trip of the base point: 130107
 bundle Curve25519 (ed25519.mb): decode rejects non-canonical and malformed input: 181315
 bundle Curve25519 (ed25519.mb): decode_strict accepts prime-order points and rejects the identity: 129610
 bundle Curve25519 (ed25519.mb): decode_strict rejects an order-2 point: 95039
@@ -109,15 +109,15 @@ bundle secp256k1 (secp256k1.mb): moduli: P is prime: 60443
 bundle secp256k1 (secp256k1.mb): reduction: ct_reduce and fm_in agree with % on unreduced operands: 21813
 bundle secp256k1 (secp256k1.mb): moduli: N is prime: 74007
 bundle secp256k1 (secp256k1.mb): moduli: P_Z and N_Z are non-residues; controls fail: 46121
-bundle secp256k1 (secp256k1.mb): descriptor: SECP_DESC is a valid curve through G: 61166
+bundle secp256k1 (secp256k1.mb): descriptor: SECP_DESC is a valid curve through G: 61130
 bundle secp256k1 (secp256k1.mb): constants: P, N and G are consistent: 2537
 bundle secp256k1 (secp256k1.mb): field: small identities and boundaries: 4106
 bundle secp256k1 (secp256k1.mb): field: inverse and square root: 13170
-bundle secp256k1 (secp256k1.mb): scalar: boundaries: 15190
+bundle secp256k1 (secp256k1.mb): scalar: boundaries: 15046
 bundle secp256k1 (secp256k1.mb): be32 round trip: 15468
-bundle secp256k1 (secp256k1.mb): 2G by padd and pmul: 80158
+bundle secp256k1 (secp256k1.mb): 2G by padd and pmul: 79685
 bundle secp256k1 (secp256k1.mb): 3G: 59110
-bundle secp256k1 (secp256k1.mb): 5G agrees with a padd chain: 72670
+bundle secp256k1 (secp256k1.mb): 5G agrees with a padd chain: 72453
 bundle secp256k1 (secp256k1.mb): fixed-base table rows 0..8: 299836
 bundle secp256k1 (secp256k1.mb): fixed-base table rows 8..16: 325885
 bundle secp256k1 (secp256k1.mb): fixed-base table rows 16..24: 351933
@@ -128,41 +128,41 @@ bundle secp256k1 (secp256k1.mb): fixed-base table rows 48..56: 456125
 bundle secp256k1 (secp256k1.mb): fixed-base table rows 56..64: 482173
 bundle secp256k1 (secp256k1.mb): the generic window: (N-1) * 2G = -2G: 60069
 bundle secp256k1 (secp256k1.mb): odd-multiples table of G: 109643
-bundle secp256k1 (secp256k1.mb): pmul_double_vartime: a * G + b * P, signs and carries: 129192
-bundle secp256k1 (secp256k1.mb): pmul_vartime: the wNAF carry past bit 255: 112852
+bundle secp256k1 (secp256k1.mb): pmul_double_vartime: a * G + b * P, signs and carries: 129096
+bundle secp256k1 (secp256k1.mb): pmul_vartime: the wNAF carry past bit 255: 112804
 bundle secp256k1 (secp256k1.mb): pmul_vartime: N * P = infinity: 53483
 bundle secp256k1 (secp256k1.mb): pmul_vartime: (N - 1) * P = -P: 54369
 bundle secp256k1 (secp256k1.mb): N*G = infinity: 59048
 bundle secp256k1 (secp256k1.mb): 0*G = infinity: 59047
-bundle secp256k1 (secp256k1.mb): (N-1)*G = -G: 59799
-bundle secp256k1 (secp256k1.mb): 1*G = G: 59338
-bundle secp256k1 (secp256k1.mb): encode/decode round trip: 168244
-bundle secp256k1 (secp256k1.mb): decode rejects non-canonical and malformed input: 38568
+bundle secp256k1 (secp256k1.mb): (N-1)*G = -G: 59763
+bundle secp256k1 (secp256k1.mb): 1*G = G: 59302
+bundle secp256k1 (secp256k1.mb): encode/decode round trip: 168187
+bundle secp256k1 (secp256k1.mb): decode rejects non-canonical and malformed input: 38818
 bundle secp256k1 (secp256k1.mb): fmul_mont agrees with fmul_ref on a spread of operands: 16323150
 bundle secp256k1 (secp256k1.mb): smul_mont agrees with smul_ref on a spread of operands: 13928084
-bundle ECDSA (ecdsa_secp256k1.mb): ecdsa: public key and deterministic low-S sign (sk=1): 2800924
-bundle ECDSA (ecdsa_secp256k1.mb): ecdsa: strict DER parser accepts minimal and rejects malformed: 13348
+bundle ECDSA (ecdsa_secp256k1.mb): ecdsa: public key and deterministic low-S sign (sk=1): 2786866
+bundle ECDSA (ecdsa_secp256k1.mb): ecdsa: strict DER parser accepts minimal and rejects malformed: 13276
 bundle ECDSA (ecdsa_secp256k1.mb): ecdsa: DER integers at the boundaries: 1172695
-bundle ECDSA (ecdsa_secp256k1.mb): ecdsa: verify accepts own signature and rejects tampering: 506251
-bundle ECDH (ecdh_secp256k1.mb): ecdh: uncompressed SPKI shared secret: 107393
-bundle ECDH (ecdh_secp256k1.mb): ecdh: compressed SPKI shared secret: 105374
-bundle ECDH (ecdh_secp256k1.mb): ecdh: strict SPKI and scalar rejections: 327559
-bundle BIP-340 (bip340.mb): bip340: official vector 0 key, sign and verify: 1318328
-bundle BIP-340 (bip340.mb): bip340: public key for sk=1 and rejects bad inputs: 832047
-bundle Ed25519 (ed25519_sig.mb): ed25519: RFC 8032 section 7.1 TEST 1 key, sign and verify: 1550042
+bundle ECDSA (ecdsa_secp256k1.mb): ecdsa: verify accepts own signature and rejects tampering: 505096
+bundle ECDH (ecdh_secp256k1.mb): ecdh: uncompressed SPKI shared secret: 107388
+bundle ECDH (ecdh_secp256k1.mb): ecdh: compressed SPKI shared secret: 105369
+bundle ECDH (ecdh_secp256k1.mb): ecdh: strict SPKI and scalar rejections: 327419
+bundle BIP-340 (bip340.mb): bip340: official vector 0 key, sign and verify: 1312545
+bundle BIP-340 (bip340.mb): bip340: public key for sk=1 and rejects bad inputs: 829076
+bundle Ed25519 (ed25519_sig.mb): ed25519: RFC 8032 section 7.1 TEST 1 key, sign and verify: 1545297
 bundle Ed25519 (ed25519_sig.mb): ed25519: strict policy rejects identity key and S >= L: 115796
 bundle Ristretto255 (ristretto255.mb): ristretto constants: 1876
-bundle Ristretto255 (ristretto255.mb): generator and identity encodings round trip: 128270
-bundle Ristretto255 (ristretto255.mb): a coset is one element: adding 4-torsion changes nothing: 49275
+bundle Ristretto255 (ristretto255.mb): generator and identity encodings round trip: 128169
+bundle Ristretto255 (ristretto255.mb): a coset is one element: adding 4-torsion changes nothing: 49126
 bundle Ristretto255 (ristretto255.mb): decode rejects bad lengths: 1755
 bundle Protocol-ristretto255 (mb_ristretto255.mb): wide reduction: 2053
-bundle Protocol-ristretto255 (mb_ristretto255.mb): ristretto255 item layout: 71214
+bundle Protocol-ristretto255 (mb_ristretto255.mb): ristretto255 item layout: 71202
 bundle Protocol-ristretto255 (mb_ristretto255.mb): generator 0 is the basepoint: 2397
-bundle Protocol-ristretto255 (mb_ristretto255.mb): item layout: 37206
+bundle Protocol-ristretto255 (mb_ristretto255.mb): item layout: 37194
 bundle Protocol-ristretto255 (mb_ristretto255.mb): scalar decode is canonical: 78573
 bundle Protocol-secp256k1 (mb_secp256k1.mb): secp256k1 wide reduction: 28749
-bundle Protocol-secp256k1 (mb_secp256k1.mb): secp256k1 encodings: 139608
-bundle Protocol-secp256k1 (mb_secp256k1.mb): item layout: 38518
+bundle Protocol-secp256k1 (mb_secp256k1.mb): secp256k1 encodings: 139569
+bundle Protocol-secp256k1 (mb_secp256k1.mb): item layout: 38506
 bundle Protocol-secp256k1 (mb_secp256k1.mb): scalar decode is canonical: 80109
-bundle Sig-ed25519 (mbs_ed25519.mb): mbs_ed25519: RFC 8032 section 7.1 TEST 1: 1621405
-bundle Sig-bip340 (mbs_bip340.mb): mbs_bip340: official vector 0: 1731214
+bundle Sig-ed25519 (mbs_ed25519.mb): mbs_ed25519: RFC 8032 section 7.1 TEST 1: 1616660
+bundle Sig-bip340 (mbs_bip340.mb): mbs_bip340: official vector 0: 1723920

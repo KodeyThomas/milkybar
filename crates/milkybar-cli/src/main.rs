@@ -484,11 +484,18 @@ fn lang_main(args: &flags::Args) {
     let secrecy = args.has("--secrecy");
     let json = args.has("--json");
     let stdin_filename = args.value("--stdin-filename");
-    let bundle = args.value("--bundle").map(str::to_string);
-    for (flag, value) in args
-        .flags()
-        .filter(|(f, _)| !matches!(*f, "--secrecy" | "--bundle" | "--json" | "--stdin-filename"))
-    {
+    let interpreter = args.has("--interpreter");
+    let profile_name = args.value("--profile");
+    let gas_raw = args.value("--gas");
+    for (flag, value) in args.flags().filter(|(f, _)| {
+        !matches!(
+            *f,
+            "--secrecy" | "--json" | "--stdin-filename" | "--interpreter" | "--profile" | "--gas"
+        )
+    }) {
+        if action == "test" && !interpreter {
+            usage(&format!("`{flag}` requires --interpreter"));
+        }
         let value = match value.and_then(|v| v.parse::<u64>().ok()) {
             Some(v) if v > 0 => v,
             _ => usage(&format!("`{flag}` needs a positive integer value")),
@@ -500,7 +507,12 @@ fn lang_main(args: &flags::Args) {
         }
     }
     if action == "test" {
-        return lang_test(&args.operands[1..], bundle.as_deref(), &options);
+        if interpreter && (profile_name.is_some() || gas_raw.is_some()) {
+            usage("`--profile` and `--gas` cannot be used with --interpreter");
+        }
+        let vm_profile =
+            (!interpreter).then(|| vm_run::named_profile("lang test", profile_name, gas_raw, None));
+        return lang_test(&args.operands[1..], vm_profile.as_ref(), &options);
     }
     let [_, path] = &args.operands[..] else {
         unreachable!("`lang` action takes one file operand")
@@ -509,9 +521,9 @@ fn lang_main(args: &flags::Args) {
         if stdin_filename.is_some() && path != "-" {
             flags::usage("lang check", "--stdin-filename can only be used with `-`");
         }
-        return lang_check(path, stdin_filename, bundle.as_deref(), secrecy, json);
+        return lang_check(path, stdin_filename, secrecy, json);
     }
-    lang_cmd(action, path, bundle.as_deref(), &options);
+    lang_cmd(action, path, &options);
 }
 
 fn run_program_tests(
@@ -556,16 +568,69 @@ fn run_program_tests(
     (passed, failed)
 }
 
-fn lang_test(paths: &[String], bundle: Option<&str>, options: &milkybar_lang::InterpOptions) {
-    if root::resolve_bundle(bundle).is_err() {
-        process::exit(2);
+fn run_program_tests_vm(
+    program: &milkybar_lang::ir::Program,
+    sources: &milkybar_lang::SourceMap,
+    profile: &milkybar_vm::Profile,
+) -> (usize, usize) {
+    let mut passed = 0usize;
+    let mut failed = 0usize;
+    for t in milkybar_lower::lower_test_drivers(program, profile) {
+        let lowered = match t.driver {
+            Ok(l) => l,
+            Err(errors) => {
+                failed += 1;
+                let msg = errors
+                    .first()
+                    .map_or_else(|| "unsupported".to_string(), |e| e.kind.to_string());
+                println!("FAIL {} (lowering failed: {msg})", t.name);
+                continue;
+            }
+        };
+        match lowered.artifact.execute(lowered.entry, &[], profile) {
+            Ok(milkybar_vm::Outcome::Success { gas_used, .. }) => {
+                passed += 1;
+                println!("ok: {} (gas {gas_used})", t.name);
+            }
+            Ok(milkybar_vm::Outcome::Revert { output, origin, .. }) => {
+                failed += 1;
+                let line = lowered
+                    .manifest
+                    .rejection_tag_from_output(origin, &output)
+                    .map_or("0".to_string(), |tag| root::site(sources, tag.span).line());
+                println!("FAIL {} (assert failed at line {line})", t.name);
+            }
+            Ok(milkybar_vm::Outcome::Trap { kind, pc, .. }) => {
+                failed += 1;
+                let line = lowered
+                    .span_at(pc)
+                    .map_or("0".to_string(), |span| root::site(sources, span).line());
+                println!("FAIL {} (sticky trap {kind} at line {line})", t.name);
+            }
+            Ok(milkybar_vm::Outcome::OutOfGas { gas_used, .. }) => {
+                failed += 1;
+                println!("FAIL {} (OutOfGas after gas {gas_used})", t.name);
+            }
+            Err(err) => {
+                failed += 1;
+                println!("FAIL {} (vm error: {err:?})", t.name);
+            }
+        }
     }
+    (passed, failed)
+}
+
+fn lang_test(
+    paths: &[String],
+    vm_profile: Option<&milkybar_vm::Profile>,
+    options: &milkybar_lang::InterpOptions,
+) {
     let mut files_ok = 0usize;
     let mut files_failed = 0usize;
     let mut tests_passed = 0usize;
     let mut tests_failed = 0usize;
     for path in paths {
-        let (program, sources) = match root::try_compile(path, bundle) {
+        let (program, sources) = match root::try_compile(path) {
             Ok(pair) => pair,
             Err(_) => {
                 println!("FAIL {path}: compile failed");
@@ -587,7 +652,10 @@ fn lang_test(paths: &[String], bundle: Option<&str>, options: &milkybar_lang::In
             continue;
         }
         println!("== {path} ==");
-        let (passed, failed) = run_program_tests(&program, &sources, options);
+        let (passed, failed) = match vm_profile {
+            Some(profile) => run_program_tests_vm(&program, &sources, profile),
+            None => run_program_tests(&program, &sources, options),
+        };
         tests_passed += passed;
         tests_failed += failed;
         if failed > 0 {
@@ -605,14 +673,8 @@ fn lang_test(paths: &[String], bundle: Option<&str>, options: &milkybar_lang::In
     }
 }
 
-fn lang_check(
-    path: &str,
-    stdin_filename: Option<&str>,
-    bundle: Option<&str>,
-    secrecy: bool,
-    json: bool,
-) {
-    let (_, source, loaded) = match root::load_source(path, stdin_filename, bundle) {
+fn lang_check(path: &str, stdin_filename: Option<&str>, secrecy: bool, json: bool) {
+    let (_, source, loaded) = match root::load_source(path, stdin_filename) {
         Ok(loaded) => loaded,
         Err(code) => process::exit(code),
     };
@@ -711,13 +773,8 @@ fn lang_check(
     }
 }
 
-fn lang_cmd(
-    action: &str,
-    path: &str,
-    bundle: Option<&str>,
-    options: &milkybar_lang::InterpOptions,
-) {
-    let (program, sources) = root::compile(path, bundle);
+fn lang_cmd(action: &str, path: &str, options: &milkybar_lang::InterpOptions) {
+    let (program, sources) = root::compile(path);
 
     match action {
         "ir" => print!("{}", milkybar_lang::pretty_program(&program)),

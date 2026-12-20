@@ -1,6 +1,6 @@
 //! Body stability, check 1 of `crates/milkybar-vm/README.md` R11: a `lib/lang` function
 //! compiles to one body in every artifact. It lowers at `vm-isa-2` every `lib/lang` and
-//! `examples/lang` test block, every bundle of `lib/lang/bundles.txt` (the signature bundles
+//! `examples/lang` test block, every `lib/lang/*.mb` library (the signature libraries
 //! among them) and every protocol under `examples/` that generates, with the secp256k1 twin of
 //! each. For each library function it requires one `function_hash` across all the artifacts that
 //! contain it, and names the function and two artifacts that disagree.
