@@ -238,9 +238,9 @@ fn divmix(a: u32, b: u32) -> u64 {
     }
 }
 
-/// `+% -% *%` wrap, and agree with the interpreter at both ISAs.
+/// `+% -% *%` wrap, and agree with the interpreter.
 #[test]
-fn wrapping_operators_differential_at_both_isas() {
+fn wrapping_operators_differential() {
     let source = r#"
 fn w8(a: u8, b: u8) -> u8 { return (a +% b) ^ (a -% b) ^ (a *% b) ^ (b -% a *% b); }
 fn w64(a: u64, b: u64) -> u64 { return (a +% b) ^ (a -% b) ^ (a *% b) ^ (b -% a *% b); }
@@ -249,33 +249,27 @@ fn w256(a: u256, b: u256) -> u256 { return (a +% b) ^ (a -% b) ^ (a *% b) ^ (b -
 "#;
     let program = compile_ok(source);
     let limbs = [0, 1, 2, 0xFF, 0x100, u64::MAX];
-    for isa in [1, 2] {
-        let profile = Profile {
-            gas_schedule_id: isa,
-            ..profile()
+    let profile = profile();
+    for (entry, bits) in [("w8", 8), ("w64", 64), ("w128", 128), ("w256", 256)] {
+        let lowered = match lower_program(&program, entry, &profile) {
+            Ok(lowered) => lowered,
+            Err(errors) => panic!("lowering failed: {errors:?}"),
         };
-        for (entry, bits) in [("w8", 8), ("w64", 64), ("w128", 128), ("w256", 256)] {
-            let lower = |program| match lower_program(program, entry, &profile) {
-                Ok(lowered) => lowered,
-                Err(errors) => panic!("lowering failed: {errors:?}"),
-            };
-            let lowered = lower(&program);
-            for a in limbs {
-                for b in limbs {
-                    let word = |x: u64| [x, x >> 3, x, x >> 7];
-                    let [a, b] = [word(a), word(b)].map(|w| {
-                        let v = LangU256 { limbs: w }.truncate(bits);
-                        (Value::Int(v), VmU256(v.limbs))
-                    });
-                    check_at(
-                        &lowered,
-                        &program,
-                        entry,
-                        &[a.0, b.0],
-                        &[a.1, b.1],
-                        &profile,
-                    );
-                }
+        for a in limbs {
+            for b in limbs {
+                let word = |x: u64| [x, x >> 3, x, x >> 7];
+                let [a, b] = [word(a), word(b)].map(|w| {
+                    let v = LangU256 { limbs: w }.truncate(bits);
+                    (Value::Int(v), VmU256(v.limbs))
+                });
+                check_at(
+                    &lowered,
+                    &program,
+                    entry,
+                    &[a.0, b.0],
+                    &[a.1, b.1],
+                    &profile,
+                );
             }
         }
     }
@@ -422,6 +416,53 @@ fn eq_gate(a: bool, b: bool) -> bool { return a == b; }
     }
 }
 
+/// WS14 decision 12: `bool as uN` is 0 or 1 and lowers to nothing, at both isas.
+#[test]
+fn bool_casts_differential_at_both_isas() {
+    let source = r#"
+const ONE: u8 = true as u8;
+fn same(x: bool) -> bool { return x; }
+fn to8(x: bool) -> u8 { return x as u8; }
+fn to256(x: bool) -> u256 { return x as u256; }
+fn mask(a: u8, b: u8) -> u256 { return 0u256 -% ((a < b) as u256); }
+fn mix(a: u8, b: u8) -> u8 {
+    let lt = (a < b) as u8;
+    let eq = (a == b) as u8;
+    let odd = (!(a > b) && (a & ONE) == ONE) as u8;
+    return lt + eq * 2u8 + odd * 4u8 + (false as u8) * 8u8;
+}
+"#;
+    let program = compile_ok(source);
+    for isa in [1, 2] {
+        let profile = Profile {
+            gas_schedule_id: isa,
+            ..profile()
+        };
+        let lower = |entry| match lower_program(&program, entry, &profile) {
+            Ok(lowered) => lowered,
+            Err(errors) => panic!("lowering failed: {errors:?}"),
+        };
+        let same = lower("same");
+        for entry in ["to8", "to256"] {
+            let lowered = lower(entry);
+            assert_eq!(lowered.bytes, same.bytes, "{entry} at isa {isa}");
+            for x in [false, true] {
+                let (args, vm) = ([Value::Bool(x)], [word(x.into())]);
+                check_at(&lowered, &program, entry, &args, &vm, &profile);
+            }
+        }
+        for entry in ["mask", "mix"] {
+            let lowered = lower(entry);
+            for a in [0u64, 1, 2, 3, 255] {
+                for b in [0u64, 1, 2, 3, 255] {
+                    let (args, vm) = ([narrow_arg(a, 8), narrow_arg(b, 8)], [word(a), word(b)]);
+                    check_at(&lowered, &program, entry, &args, &vm, &profile);
+                }
+            }
+        }
+    }
+}
+
 #[test]
 fn calls_and_argument_order_differential() {
     let source = r#"
@@ -460,10 +501,8 @@ fn first_rejects() -> u64 { return tag_a() + tag_b(); }
     check(&lowered, &program, "first_rejects", &[], &[]);
 }
 
-/// `vm-isa-1` numbers asserts across the artifact and re-raises a callee's
-/// rejection; `vm-isa-2` numbers them within each function, and the VM's
-/// revert origin names the function. Both resolve every rejection to its
-/// source site.
+/// Asserts are numbered within each function, and the VM's revert origin
+/// names the function, so every rejection resolves to its source site.
 #[test]
 fn assert_tags_and_propagation_differential() {
     let source = r#"
@@ -479,52 +518,44 @@ fn entry(a: u64) -> u64 {
 }
 "#;
     let program = compile_ok(source);
-    for isa in [1, 2] {
-        let profile = Profile {
-            gas_schedule_id: isa,
-            ..profile()
-        };
-        let lowered = match lower_program(&program, "entry", &profile) {
-            Ok(lowered) => lowered,
-            Err(errors) => panic!("lowering failed: {errors:?}"),
-        };
-        let index = |name| lowered.function(name).unwrap().vm_index;
-        let tags: Vec<_> = lowered
-            .rejection_tags
-            .iter()
-            .map(|t| (t.function.as_str(), t.tag, t.scope))
-            .collect();
-        let want = match isa {
-            1 => vec![("check", 1, None), ("check", 2, None), ("entry", 3, None)],
-            _ => vec![
-                ("check", 1, Some(index("check"))),
-                ("check", 2, Some(index("check"))),
-                ("entry", 1, Some(index("entry"))),
-            ],
-        };
-        assert_eq!(tags, want, "isa {isa}");
-        // `vm-isa-2` has no re-raise: no call site reads the return data.
-        let code = lowered.artifact.code();
-        let mut pc = 0;
-        let mut reads = 0;
-        while pc < code.len() {
-            reads += usize::from(code[pc] == opcode::RETURNDATASIZE);
-            pc += lowered.artifact.isa().info(code[pc]).map_or(3, |i| i.len);
-        }
-        assert_eq!(reads, if isa == 1 { 4 } else { 0 }, "isa {isa}");
+    let profile = profile();
+    let lowered = match lower_program(&program, "entry", &profile) {
+        Ok(lowered) => lowered,
+        Err(errors) => panic!("lowering failed: {errors:?}"),
+    };
+    let index = |name| lowered.function(name).unwrap().vm_index;
+    let tags: Vec<_> = lowered
+        .rejection_tags
+        .iter()
+        .map(|t| (t.function.as_str(), t.tag, t.scope))
+        .collect();
+    let want = vec![
+        ("check", 1, index("check")),
+        ("check", 2, index("check")),
+        ("entry", 1, index("entry")),
+    ];
+    assert_eq!(tags, want);
+    // There is no re-raise: no call site reads the return data.
+    let code = lowered.artifact.code();
+    let mut pc = 0;
+    let mut reads = 0;
+    while pc < code.len() {
+        reads += usize::from(code[pc] == opcode::RETURNDATASIZE);
+        pc += lowered.artifact.isa().info(code[pc]).map_or(3, |i| i.len);
+    }
+    assert_eq!(reads, 0);
 
-        let mut values: Vec<u64> = (0..=105).collect();
-        values.push(u64::MAX);
-        for value in values {
-            check_at(
-                &lowered,
-                &program,
-                "entry",
-                &[narrow_arg(value, 64)],
-                &[word(value)],
-                &profile,
-            );
-        }
+    let mut values: Vec<u64> = (0..=105).collect();
+    values.push(u64::MAX);
+    for value in values {
+        check_at(
+            &lowered,
+            &program,
+            "entry",
+            &[narrow_arg(value, 64)],
+            &[word(value)],
+            &profile,
+        );
     }
 }
 
@@ -787,9 +818,9 @@ fn wide_shift(a: u256) -> u256 {
 }
 
 /// Checked `+ - *` and narrowing `as` trap (`TRAP_ARITHMETIC_OVERFLOW`) at the same span as
-/// the interpreter's `ArithmeticOverflow`, at every width and both ISAs (WS16 M4).
+/// the interpreter's `ArithmeticOverflow`, at every width (WS16 M4).
 #[test]
-fn checked_arithmetic_traps_at_the_same_span_at_both_isas() {
+fn checked_arithmetic_traps_at_the_same_span() {
     let source = r#"
 fn c8(a: u8, b: u8) -> u8 { return ((a + b) ^ (a - b)) ^ ((a * b) ^ ((a as u256) as u8)); }
 fn c64(a: u64, b: u64) -> u64 { return ((a + b) ^ (a - b)) ^ (a * b); }
@@ -798,34 +829,29 @@ fn c256(a: u256, b: u256) -> u256 { return ((a + b) ^ (a - b)) ^ (a * b); }
 "#;
     let program = compile_ok(source);
     let limbs = [0, 1, 2, 0xFF, 0x100, u64::MAX];
-    for isa in [1, 2] {
-        let profile = Profile {
-            gas_schedule_id: isa,
-            ..profile()
-        };
-        for (entry, bits) in [("c8", 8), ("c64", 64), ("c128", 128), ("c256", 256)] {
-            let lowered = lower_program(&program, entry, &profile).expect("lowers");
-            let (mut ok, mut trapped) = (0, 0);
-            for a in limbs {
-                for b in limbs {
-                    let word = |x: u64| [x, x >> 3, x, x >> 7];
-                    let [a, b] = [word(a), word(b)].map(|w| {
-                        let v = LangU256 { limbs: w }.truncate(bits);
-                        (Value::Int(v), VmU256(v.limbs))
-                    });
-                    let args = [a.0, b.0];
-                    match call_function(&program, entry, args.to_vec(), &InterpOptions::default()) {
-                        Ok(_) => ok += 1,
-                        Err(_) => trapped += 1,
-                    }
-                    check_at(&lowered, &program, entry, &args, &[a.1, b.1], &profile);
+    let profile = profile();
+    for (entry, bits) in [("c8", 8), ("c64", 64), ("c128", 128), ("c256", 256)] {
+        let lowered = lower_program(&program, entry, &profile).expect("lowers");
+        let (mut ok, mut trapped) = (0, 0);
+        for a in limbs {
+            for b in limbs {
+                let word = |x: u64| [x, x >> 3, x, x >> 7];
+                let [a, b] = [word(a), word(b)].map(|w| {
+                    let v = LangU256 { limbs: w }.truncate(bits);
+                    (Value::Int(v), VmU256(v.limbs))
+                });
+                let args = [a.0, b.0];
+                match call_function(&program, entry, args.to_vec(), &InterpOptions::default()) {
+                    Ok(_) => ok += 1,
+                    Err(_) => trapped += 1,
                 }
+                check_at(&lowered, &program, entry, &args, &[a.1, b.1], &profile);
             }
-            assert!(
-                ok > 0 && trapped > 0,
-                "{entry}: {ok} ran, {trapped} trapped"
-            );
         }
+        assert!(
+            ok > 0 && trapped > 0,
+            "{entry}: {ok} ran, {trapped} trapped"
+        );
     }
 }
 
@@ -851,10 +877,10 @@ fn proven_operations_are_not_checked() {
     );
 }
 
-/// `checked_*` and `saturating_*` never trap, agree with the interpreter at every width and both
-/// ISAs, and the interpreter agrees with `u128` arithmetic below 64 bits (WS16 M5).
+/// `checked_*` and `saturating_*` never trap, agree with the interpreter at every width, and
+/// the interpreter agrees with `u128` arithmetic below 64 bits (WS16 M5).
 #[test]
-fn checked_and_saturating_builtins_differential_at_both_isas() {
+fn checked_and_saturating_builtins_differential() {
     let ops = ["add", "sub", "mul"];
     let widths = [8, 64, 128, 256];
     let mut source = String::new();
@@ -869,52 +895,47 @@ fn checked_and_saturating_builtins_differential_at_both_isas() {
     }
     let program = compile_ok(&source);
     let limbs = [0, 1, 2, 0xFF, 0x100, u64::MAX];
-    for isa in [1, 2] {
-        let profile = Profile {
-            gas_schedule_id: isa,
-            ..profile()
-        };
-        for w in widths {
-            for (i, op) in ops.into_iter().enumerate() {
-                for kind in ["v", "ok", "sat"] {
-                    let entry = format!("{kind}_{op}_{w}");
-                    let lowered = lower_program(&program, &entry, &profile).expect("lowers");
-                    for a in limbs {
-                        for b in limbs {
-                            let word = |x: u64| [x, x >> 3, x, x >> 7];
-                            let [a, b] = [word(a), word(b)].map(|w64| {
-                                let v = LangU256 { limbs: w64 }.truncate(w);
-                                (Value::Int(v), VmU256(v.limbs))
-                            });
-                            let args = [a.0.clone(), b.0.clone()];
-                            if w <= 64 && isa == 1 {
-                                let (Value::Int(x), Value::Int(y)) = (&a.0, &b.0) else {
-                                    unreachable!()
-                                };
-                                let (x, y) = (x.limbs[0] as u128, y.limbs[0] as u128);
-                                let exact = [x + y, x.wrapping_sub(y), x * y][i];
-                                let fits = exact < 1 << w;
-                                let wrapped = exact & ((1 << w) - 1);
-                                let clamped = match (fits, op) {
-                                    (true, _) => wrapped,
-                                    (false, "sub") => 0,
-                                    (false, _) => (1 << w) - 1,
-                                };
-                                let expected = match kind {
-                                    "v" => Value::Int(LangU256::from_u128(wrapped)),
-                                    "ok" => Value::Bool(fits),
-                                    _ => Value::Int(LangU256::from_u128(clamped)),
-                                };
-                                let got = call_function(
-                                    &program,
-                                    &entry,
-                                    args.to_vec(),
-                                    &InterpOptions::default(),
-                                );
-                                assert_eq!(got.ok(), Some(expected), "{entry}({x}, {y})");
-                            }
-                            check_at(&lowered, &program, &entry, &args, &[a.1, b.1], &profile);
+    let profile = profile();
+    for w in widths {
+        for (i, op) in ops.into_iter().enumerate() {
+            for kind in ["v", "ok", "sat"] {
+                let entry = format!("{kind}_{op}_{w}");
+                let lowered = lower_program(&program, &entry, &profile).expect("lowers");
+                for a in limbs {
+                    for b in limbs {
+                        let word = |x: u64| [x, x >> 3, x, x >> 7];
+                        let [a, b] = [word(a), word(b)].map(|w64| {
+                            let v = LangU256 { limbs: w64 }.truncate(w);
+                            (Value::Int(v), VmU256(v.limbs))
+                        });
+                        let args = [a.0.clone(), b.0.clone()];
+                        if w <= 64 {
+                            let (Value::Int(x), Value::Int(y)) = (&a.0, &b.0) else {
+                                unreachable!()
+                            };
+                            let (x, y) = (x.limbs[0] as u128, y.limbs[0] as u128);
+                            let exact = [x + y, x.wrapping_sub(y), x * y][i];
+                            let fits = exact < 1 << w;
+                            let wrapped = exact & ((1 << w) - 1);
+                            let clamped = match (fits, op) {
+                                (true, _) => wrapped,
+                                (false, "sub") => 0,
+                                (false, _) => (1 << w) - 1,
+                            };
+                            let expected = match kind {
+                                "v" => Value::Int(LangU256::from_u128(wrapped)),
+                                "ok" => Value::Bool(fits),
+                                _ => Value::Int(LangU256::from_u128(clamped)),
+                            };
+                            let got = call_function(
+                                &program,
+                                &entry,
+                                args.to_vec(),
+                                &InterpOptions::default(),
+                            );
+                            assert_eq!(got.ok(), Some(expected), "{entry}({x}, {y})");
                         }
+                        check_at(&lowered, &program, &entry, &args, &[a.1, b.1], &profile);
                     }
                 }
             }

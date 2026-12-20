@@ -1,6 +1,5 @@
 //! WS18 M7: the symvm step loop equals `VerifiedArtifact::execute` (outcome, output, trap, gas
-//! and the full event trace) on every artifact these suites build, at `vm-isa-1` and
-//! `vm-isa-2`:
+//! and the full event trace) on every artifact these suites build:
 //! - every `test` block of each `lib/lang` library, `examples/lang` program and bundle of
 //!   `lib/lang/bundles.txt` (the programs `scripts/check-lower-libs.sh` runs), each also under
 //!   a gas limit of half its use (at most `OOG_GAS`), a 4 KiB memory bound and a call depth of
@@ -8,8 +7,8 @@
 //! - every entry of a session of each protocol under `examples/` (outside `examples/lang`) that
 //!   generates, and of the secp256k1 twin of each Ristretto255 one, delivered honestly and with
 //!   the first bit of every message flipped (the rejection paths);
-//! - hand-assembled `vm-isa-2` programs using the rework M4a buffers and `CSELECT`, which the
-//!   lowering does not emit yet, under every gas limit and small memory bound.
+//! - hand-assembled programs using the rework M4a buffers and `CSELECT` in shapes the lowering
+//!   does not emit, under every gas limit and small memory bound.
 //!
 //! The trace is compared as an event count and a fold of every event's fields. About 25 s in
 //! release on ten cores; CI runs it in sweep shard A.
@@ -34,11 +33,8 @@ fn root() -> &'static Path {
     Path::new(concat!(env!("CARGO_MANIFEST_DIR"), "/../.."))
 }
 
-fn profile(isa: u32) -> Profile {
-    Profile {
-        gas_schedule_id: isa,
-        ..Profile::researcher(1_000_000_000_000)
-    }
+fn profile() -> Profile {
+    Profile::researcher(1_000_000_000_000)
 }
 
 /// Runs one call on both loops under `p`, asserts the outcome and trace are equal, and returns
@@ -206,14 +202,14 @@ fn programs() -> Vec<(String, Vec<String>)> {
     out
 }
 
-/// Every test block of a program at `isa`; returns how many calls it compared.
-fn test_blocks(label: &str, files: &[String], isa: u32) -> usize {
+/// Every test block of a program; returns how many calls it compared.
+fn test_blocks(label: &str, files: &[String]) -> usize {
     let program = milkybar_lang::compile(&bundle(files)).expect("compiles");
-    let drivers = milkybar_lower::lower_test_drivers(&program, &profile(isa));
+    let drivers = milkybar_lower::lower_test_drivers(&program, &profile());
     let calls = drivers.iter().map(|test| {
         let l = test.driver.as_ref().expect("lowers");
-        let label = format!("{label} isa {isa} {:?}", test.name);
-        compare_limits(&label, &l.artifact, l.entry, &[], &profile(isa))
+        let label = format!("{label} {:?}", test.name);
+        compare_limits(&label, &l.artifact, l.entry, &[], &profile())
     });
     calls.sum()
 }
@@ -270,16 +266,16 @@ impl Executor for Both<'_> {
     }
 }
 
-/// An honest and a bit-flipped session of `source` at `isa`; returns how many calls it
-/// compared, or 0 when the protocol does not generate.
-fn sessions(name: &str, source: &str, isa: u32) -> usize {
+/// An honest and a bit-flipped session of `source`; returns how many calls it compared, or 0
+/// when the protocol does not generate.
+fn sessions(name: &str, source: &str) -> usize {
     let Ok(proto) = milkybar_core::parser::parse_str(source) else {
         return 0;
     };
     let Ok(g) = milkybar_proto::generate(&proto) else {
         return 0;
     };
-    let artifacts = milkybar_proto::artifact::lower(&g, &profile(isa)).expect("lowers");
+    let artifacts = milkybar_proto::artifact::lower(&g, &profile()).expect("lowers");
     let mut exec = Both {
         entries: artifacts
             .all()
@@ -290,7 +286,7 @@ fn sessions(name: &str, source: &str, isa: u32) -> usize {
             })
             .collect(),
         source: &artifacts.source,
-        profile: profile(isa),
+        profile: profile(),
         runs: 0,
     };
     let mut state = name.bytes().fold(7u64, |h, b| h.rotate_left(5) ^ b as u64);
@@ -319,10 +315,10 @@ fn every_artifact_runs_identically_on_both_loops() {
     let (programs, protocols) = (programs(), protocols());
     let (tests, runs): (Vec<usize>, Vec<usize>) = thread::scope(|s| {
         let tests: Vec<_> = (programs.iter())
-            .flat_map(|(l, f)| [1, 2].map(|isa| s.spawn(move || test_blocks(l, f, isa))))
+            .map(|(l, f)| s.spawn(move || test_blocks(l, f)))
             .collect();
         let runs: Vec<_> = (protocols.iter())
-            .flat_map(|(n, src)| [1, 2].map(|isa| s.spawn(move || sessions(n, src, isa))))
+            .map(|(n, src)| s.spawn(move || sessions(n, src)))
             .collect();
         let join = |h: Vec<thread::ScopedJoinHandle<usize>>| {
             h.into_iter().map(|h| h.join().unwrap()).collect()
@@ -332,7 +328,7 @@ fn every_artifact_runs_identically_on_both_loops() {
     let generated = runs.iter().filter(|&&n| n > 0).count();
     eprintln!(
         "compared {} test-block calls of {} programs and {} entry calls of {generated} protocol \
-         artifacts, at isa 1 and 2",
+         artifacts",
         tests.iter().sum::<usize>(),
         programs.len(),
         runs.iter().sum::<usize>(),
@@ -348,19 +344,26 @@ fn every_artifact_runs_identically_on_both_loops() {
 #[test]
 fn host_errors_match() {
     let program = milkybar_lang::compile("fn f(x: u256) -> u256 { return x; }").expect("compiles");
-    let l = milkybar_lower::lower_program(&program, "f", &profile(1)).expect("lowers");
+    let l = milkybar_lower::lower_program(&program, "f", &profile()).expect("lowers");
     let args = vec![Word::ONE; l.artifact.funcs()[l.entry].nargs.into()];
     let extra = vec![Word::ONE; args.len() + 1];
     let cases: [(usize, &[Word], Profile); 4] = [
-        (l.artifact.funcs().len(), &args, profile(1)),
-        (l.entry, &extra, profile(1)),
-        (l.entry, &args, profile(2)),
+        (l.artifact.funcs().len(), &args, profile()),
+        (l.entry, &extra, profile()),
+        (
+            l.entry,
+            &args,
+            Profile {
+                gas_schedule_id: 1,
+                ..profile()
+            },
+        ),
         (
             l.entry,
             &args,
             Profile {
                 stack_words_per_frame: 1,
-                ..profile(1)
+                ..profile()
             },
         ),
     ];
@@ -369,24 +372,23 @@ fn host_errors_match() {
         assert!(vm.is_err());
         assert_eq!(vm, milkybar_symvm::execute(&l.artifact, *entry, args, p));
     }
-    assert!(milkybar_symvm::lockstep(&l.artifact, l.entry, &args, &profile(1)).is_ok());
+    assert!(milkybar_symvm::lockstep(&l.artifact, l.entry, &args, &profile()).is_ok());
 }
 
-/// Rework M4a: `MARGS`/`MRETS` buffers, `ARGDATA*` and `CSELECT`, which no lowered artifact
-/// uses yet, on hand-assembled programs, under every gas limit up to the run's use (every
+/// Rework M4a: `MARGS`/`MRETS` buffers, `ARGDATA*` and `CSELECT` on hand-assembled programs, under every gas limit up to the run's use (every
 /// out-of-gas point) and every memory bound up to 2 KiB (every `MemoryLimit` check).
 #[test]
 fn buffers_and_cselect_run_identically_on_both_loops() {
+    use milkybar_vm::FuncMeta;
     use milkybar_vm::asm::Program;
     use milkybar_vm::opcode::*;
-    use milkybar_vm::{FuncMeta, Isa};
     let both = FuncMeta::MARGS | FuncMeta::MRETS;
     // 0: copies its buffer to memory at `ARGDATASIZE` bytes past 0, returns `x + 1` and
     // `mem[0, 2 * size)`. 1: the entry, `(x, offset, len)`, stores two words, calls 0, copies
     // the result to 64 and returns it. 2: reads its buffer from `src = 1`. 3: returns a result
     // buffer of the length it is given. 4: `CSELECT` of its three arguments. 5: `n -> 3(n)`,
     // then 2 with an `n`-byte buffer.
-    let mut p = Program::with_isa(Isa::V2);
+    let mut p = Program::new();
     p.func(1, 1)
         .flags(both)
         .op(ARGDATASIZE)
@@ -426,7 +428,7 @@ fn buffers_and_cselect_run_identically_on_both_loops() {
     let entries = p.func(1, 0);
     entries.op(DUP1).call(3);
     entries.push_u64(0).op(SWAP1).call(2).op(STOP);
-    let p2 = profile(2);
+    let p2 = profile();
     let art = p.build(&p2, None).expect("verifies");
     let w = Word::from_u64;
     let cases: Vec<(usize, Vec<Word>)> = vec![

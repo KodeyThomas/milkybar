@@ -87,9 +87,9 @@ bundle secp256k1 (prims.mb secp256k1.mb): field: small identities and boundaries
 bundle secp256k1 (prims.mb secp256k1.mb): field: inverse and square root: 13170
 bundle secp256k1 (prims.mb secp256k1.mb): scalar: boundaries: 15190
 bundle secp256k1 (prims.mb secp256k1.mb): be32 round trip: 15468
-bundle secp256k1 (prims.mb secp256k1.mb): 2G by padd and pmul: 81364
-bundle secp256k1 (prims.mb secp256k1.mb): 3G: 59244
-bundle secp256k1 (prims.mb secp256k1.mb): 5G agrees with a padd chain: 73608
+bundle secp256k1 (prims.mb secp256k1.mb): 2G by padd and pmul: 80158
+bundle secp256k1 (prims.mb secp256k1.mb): 3G: 59110
+bundle secp256k1 (prims.mb secp256k1.mb): 5G agrees with a padd chain: 72670
 bundle secp256k1 (prims.mb secp256k1.mb): fixed-base table rows 0..8: 299836
 bundle secp256k1 (prims.mb secp256k1.mb): fixed-base table rows 8..16: 325885
 bundle secp256k1 (prims.mb secp256k1.mb): fixed-base table rows 16..24: 351933
@@ -98,21 +98,21 @@ bundle secp256k1 (prims.mb secp256k1.mb): fixed-base table rows 32..40: 404029
 bundle secp256k1 (prims.mb secp256k1.mb): fixed-base table rows 40..48: 430077
 bundle secp256k1 (prims.mb secp256k1.mb): fixed-base table rows 48..56: 456125
 bundle secp256k1 (prims.mb secp256k1.mb): fixed-base table rows 56..64: 482173
-bundle secp256k1 (prims.mb secp256k1.mb): the generic window: (N-1) * 2G = -2G: 60203
+bundle secp256k1 (prims.mb secp256k1.mb): the generic window: (N-1) * 2G = -2G: 60069
 bundle secp256k1 (prims.mb secp256k1.mb): odd-multiples table of G: 109643
-bundle secp256k1 (prims.mb secp256k1.mb): pmul_double_vartime: a * G + b * P, signs and carries: 129326
-bundle secp256k1 (prims.mb secp256k1.mb): pmul_vartime: the wNAF carry past bit 255: 112986
-bundle secp256k1 (prims.mb secp256k1.mb): pmul_vartime: N * P = infinity: 53617
-bundle secp256k1 (prims.mb secp256k1.mb): pmul_vartime: (N - 1) * P = -P: 54503
-bundle secp256k1 (prims.mb secp256k1.mb): N*G = infinity: 59182
-bundle secp256k1 (prims.mb secp256k1.mb): 0*G = infinity: 59181
-bundle secp256k1 (prims.mb secp256k1.mb): (N-1)*G = -G: 59933
-bundle secp256k1 (prims.mb secp256k1.mb): 1*G = G: 59472
-bundle secp256k1 (prims.mb secp256k1.mb): encode/decode round trip: 168378
+bundle secp256k1 (prims.mb secp256k1.mb): pmul_double_vartime: a * G + b * P, signs and carries: 129192
+bundle secp256k1 (prims.mb secp256k1.mb): pmul_vartime: the wNAF carry past bit 255: 112852
+bundle secp256k1 (prims.mb secp256k1.mb): pmul_vartime: N * P = infinity: 53483
+bundle secp256k1 (prims.mb secp256k1.mb): pmul_vartime: (N - 1) * P = -P: 54369
+bundle secp256k1 (prims.mb secp256k1.mb): N*G = infinity: 59048
+bundle secp256k1 (prims.mb secp256k1.mb): 0*G = infinity: 59047
+bundle secp256k1 (prims.mb secp256k1.mb): (N-1)*G = -G: 59799
+bundle secp256k1 (prims.mb secp256k1.mb): 1*G = G: 59338
+bundle secp256k1 (prims.mb secp256k1.mb): encode/decode round trip: 168244
 bundle secp256k1 (prims.mb secp256k1.mb): decode rejects non-canonical and malformed input: 38568
 bundle secp256k1 (prims.mb secp256k1.mb): fmul_mont agrees with fmul_ref on a spread of operands: 16323150
 bundle secp256k1 (prims.mb secp256k1.mb): smul_mont agrees with smul_ref on a spread of operands: 13928084
-bundle ECDSA (prims.mb secp256k1.mb sha256.mb ecdsa_secp256k1.mb): ecdsa: public key and deterministic low-S sign (sk=1): 2801326
+bundle ECDSA (prims.mb secp256k1.mb sha256.mb ecdsa_secp256k1.mb): ecdsa: public key and deterministic low-S sign (sk=1): 2800924
 bundle ECDSA (prims.mb secp256k1.mb sha256.mb ecdsa_secp256k1.mb): ecdsa: strict DER parser accepts minimal and rejects malformed: 13348
 bundle ECDSA (prims.mb secp256k1.mb sha256.mb ecdsa_secp256k1.mb): ecdsa: DER integers at the boundaries: 1172695
 bundle ECDSA (prims.mb secp256k1.mb sha256.mb ecdsa_secp256k1.mb): ecdsa: verify accepts own signature and rejects tampering: 506653
@@ -127,6 +127,18 @@ bundle Ristretto255 (ristretto255.mb): ristretto constants: 1876
 bundle Ristretto255 (ristretto255.mb): generator and identity encodings round trip: 128270
 bundle Ristretto255 (ristretto255.mb): a coset is one element: adding 4-torsion changes nothing: 49275
 bundle Ristretto255 (ristretto255.mb): decode rejects bad lengths: 1755
+bundle ECDSA (prims.mb secp256k1.mb sha256.mb ecdsa_secp256k1.mb): ecdsa: verify accepts own signature and rejects tampering: 506251
+bundle ECDH (prims.mb secp256k1.mb ecdh_secp256k1.mb): ecdh: uncompressed SPKI shared secret: 107393
+bundle ECDH (prims.mb secp256k1.mb ecdh_secp256k1.mb): ecdh: compressed SPKI shared secret: 105374
+bundle ECDH (prims.mb secp256k1.mb ecdh_secp256k1.mb): ecdh: strict SPKI and scalar rejections: 327559
+bundle BIP-340 (prims.mb secp256k1.mb sha256.mb bip340.mb): bip340: official vector 0 key, sign and verify: 1318328
+bundle BIP-340 (prims.mb secp256k1.mb sha256.mb bip340.mb): bip340: public key for sk=1 and rejects bad inputs: 832047
+bundle Ed25519 (prims.mb ed25519.mb sha512.mb ed25519_sig.mb): ed25519: RFC 8032 section 7.1 TEST 1 key, sign and verify: 1550042
+bundle Ed25519 (prims.mb ed25519.mb sha512.mb ed25519_sig.mb): ed25519: strict policy rejects identity key and S >= L: 115796
+bundle Ristretto255 (prims.mb ed25519.mb ristretto255.mb): ristretto constants: 1876
+bundle Ristretto255 (prims.mb ed25519.mb ristretto255.mb): generator and identity encodings round trip: 128270
+bundle Ristretto255 (prims.mb ed25519.mb ristretto255.mb): a coset is one element: adding 4-torsion changes nothing: 49275
+bundle Ristretto255 (prims.mb ed25519.mb ristretto255.mb): decode rejects bad lengths: 1755
 bundle Protocol (prims.mb ed25519.mb sha256.mb sha512.mb ristretto255.mb mb_ristretto255.mb mb_protocol.mb): item layout: 37206
 bundle Protocol (prims.mb ed25519.mb sha256.mb sha512.mb ristretto255.mb mb_ristretto255.mb mb_protocol.mb): scalar decode is canonical: 78573
 bundle Protocol-ristretto255 (prims.mb ed25519.mb sha256.mb sha512.mb ristretto255.mb mb_protocol.mb mb_ristretto255.mb): wide reduction: 2053

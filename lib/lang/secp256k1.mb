@@ -477,11 +477,11 @@ fn scalar_canonical(k: u256) -> bool {
 // ---- group: affine points --------------------------------------------------------
 
 // The identity is `INF`, (0, 0) with `inf` set, and (0, 0) is not on the curve, so a point these
-// functions take is the identity exactly when x | y == 0. `pneg`, `pdbl`, `padd`, `pto_prim`
-// and `point_eq` test that, not `inf`, and branch on neither: a mask is a word, and a `bool`
-// cannot become one without a branch until `bool as u256` (WS14 decision 12).
+// functions take is the identity exactly when `inf` is set, and exactly when x | y == 0.
+// `pneg`, `pdbl`, `padd`, `pto_prim` and `point_eq` branch on neither: `inf_mask` is all ones
+// for the identity, through `bool as u256` (WS14 decision 12).
 fn inf_mask(p: Point) -> u256 {
-    return ct_eq_mask(p.x | p.y, 0u256);
+    return 0u256 -% (p.inf as u256);
 }
 
 // The affine point (x, y), the identity when x = y = 0.

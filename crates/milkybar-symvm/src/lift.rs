@@ -29,8 +29,6 @@ const MAX_POW: u64 = 16;
 /// Why a lift is `UNKNOWN`.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum Reason {
-    /// A `vm-isa-1` artifact: its group ops are field code.
-    Isa1,
     /// An [`Input`](crate::Input) that is not what it claims.
     BadInput,
     /// A `JUMPI` on an `Opaque` or non-Bool word.
@@ -581,8 +579,10 @@ impl<'a> Lifter<'a> {
             me.check = Check::Word(n);
             Some(Tag::Whole(n))
         };
+        // `tags[0]` is the top of the stack: an `EQ`'s right operand, as the lowering evaluates
+        // the left one first. `Eq` nodes keep the source order.
         Ok(match (op, tags) {
-            (Op::Eq, &[Tag::Whole(a), Tag::Whole(b)]) => {
+            (Op::Eq, &[Tag::Whole(b), Tag::Whole(a)]) => {
                 let (va, vb) = (self.val(a).clone(), self.val(b).clone());
                 match (&va, &vb) {
                     (Val::Scalar(_), Val::Scalar(_)) | (Val::Bool(_), Val::Bool(_)) => {
@@ -591,7 +591,7 @@ impl<'a> Lifter<'a> {
                     _ => None,
                 }
             }
-            (Op::Eq, &[Tag::Byte(a, i), Tag::Byte(b, j)]) => {
+            (Op::Eq, &[Tag::Byte(b, j), Tag::Byte(a, i)]) => {
                 let len = |n| match self.val(n) {
                     Val::Bytes(v) => v.len(),
                     _ => 0,

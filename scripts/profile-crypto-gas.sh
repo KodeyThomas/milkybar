@@ -1,10 +1,11 @@
 #!/usr/bin/env bash
 # Measurement for the WS11 precompile design (crates/milkybar-vm/README.md): attribute the
-# vm-isa-1 gas of one honest Schnorr and Diffie-Hellman session per role, and of the lib/lang test
+# vm-isa-2 gas of one honest Schnorr and Diffie-Hellman session per role, and of the lib/lang test
 # suites, to lib/lang function classes through the VM observer, and project gas under the
 # precompile scenarios. Builds a throwaway crate against the workspace crates; not run in CI.
-# isa2 lowers for vm-isa-2, where the curve libraries' field arithmetic is the precompiles.
-# Usage: scripts/profile-crypto-gas.sh [proto] [suites] [isa2]
+# The design's numbers were measured at vm-isa-1, before the curve libraries' field arithmetic
+# moved to the precompiles.
+# Usage: scripts/profile-crypto-gas.sh [proto] [suites]
 set -euo pipefail
 
 root=$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)
@@ -29,7 +30,7 @@ milkybar-proto = { path = "$root/crates/milkybar-proto" }
 milkybar-vm = { path = "$root/crates/milkybar-vm" }
 EOF
 cat >"$work/src/main.rs" <<'EOF'
-//! Attribute vm-isa-1 gas to lib/lang function classes through the VM observer, and project it
+//! Attribute vm-isa-2 gas to lib/lang function classes through the VM observer, and project it
 //! under the WS11 precompile scenarios of crates/milkybar-vm/README.md.
 
 use std::collections::{BTreeMap, HashMap};
@@ -390,13 +391,9 @@ fn row(label: &str, cells: impl IntoIterator<Item = String>) {
 fn main() {
     let args: Vec<String> = std::env::args().skip(1).collect();
     let root = args[0].as_str();
-    let isa2 = args.iter().any(|a| a == "isa2");
-    let picks: Vec<&String> = args[1..].iter().filter(|a| *a != "isa2").collect();
+    let picks: Vec<&String> = args[1..].iter().collect();
     let want = |k: &str| picks.is_empty() || picks.iter().any(|a| *a == k);
-    let profile = Profile {
-        gas_schedule_id: if isa2 { 2 } else { 1 },
-        ..Profile::researcher(1_000_000_000_000)
-    };
+    let profile = Profile::researcher(1_000_000_000_000);
     let mut rows = Vec::new();
     if want("proto") {
         for file in ["examples/schnorr.mb", "examples/diffie_hellman.mb"] {

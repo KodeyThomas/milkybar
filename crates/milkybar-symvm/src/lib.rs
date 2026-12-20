@@ -10,11 +10,11 @@ mod lift;
 mod meaning;
 pub mod pin;
 mod step;
+pub mod summary;
 mod term;
 
 use std::fmt;
 
-use milkybar_vm::opcode::Isa;
 use milkybar_vm::{
     HostError, NoObserver, Observer, Outcome, Profile, TrapKind, U256, VerifiedArtifact,
 };
@@ -153,10 +153,6 @@ pub fn lift(
     profile: &Profile,
 ) -> Result<Result<Lift, Unknown>, HostError> {
     let unknown = |reason| Ok(Err(Unknown { pc: 0, reason }));
-    match artifact.isa() {
-        Isa::V1 => return unknown(Reason::Isa1),
-        Isa::V2 => {}
-    }
     let mut lifter = Lifter::new(artifact, group, intrinsics, profile.memory_bytes);
     let mut args = Vec::new();
     for (i, input) in (0..).zip(inputs) {

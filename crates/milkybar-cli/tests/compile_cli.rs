@@ -131,14 +131,11 @@ fn refuses_a_protocol_with_static_errors() {
 #[test]
 fn lowers_each_role_to_one_artifact_with_a_manifest() {
     let dir = temp_dir("lower");
-    // The golden manifest is the `vm-isa-1` one; `vm-isa-2` is the default.
     let out = run(&[
         "compile",
         "examples/schnorr.mb",
         "--profile",
         "default",
-        "--isa",
-        "1",
         "--out",
         dir.to_str().unwrap(),
     ]);
@@ -154,8 +151,8 @@ fn lowers_each_role_to_one_artifact_with_a_manifest() {
         "\"shape\": \"twisted-edwards\"",
         "\"encoding\": \"e2f2ae0a6abc4e71a884a961c500515f58e30b6aa582dd8db6a65945e08d2d76\"",
         "\"source_sha256\": \"2e09a6c5664e2da34f64d1c5656774e6fb3c10fdd17bbd57d078d901d6a1f1ba\"",
-        "\"isa\": \"vm-isa-1\"",
-        "\"gas_schedule\": \"mb-vm-gas-v1\"",
+        "\"isa\": \"vm-isa-2\"",
+        "\"gas_schedule\": \"mb-vm-gas-v2\"",
         "\"profile\": { \"name\": \"default\", \"gas_limit\": ",
         "\"randomness\": { \"draw_len\": 64, \"Scalar\": \"wide-reduce-le64\", \"Bytes\": \"first-32\" }",
         "\"var\": \"R\", \"type\": \"Point\", \"encoding\": \"point-ristretto255\", \"len\": 32",
@@ -164,9 +161,8 @@ fn lowers_each_role_to_one_artifact_with_a_manifest() {
         "\"authenticated\": true, \"decode\": \"mbg_decode\"",
         "{ \"path\": \"schnorr.mb\", \"start\": 0, \"end\": 713,",
         "\"artifact\": \"Verifier.mbvm\"",
-        "{ \"name\": \"borrow_mask\", \"index\": 0, \"body_sha256\": null }",
         "{ \"name\": \"state\", \"type\": \"[u8; 384]\", \"first_word\": 0, \"words\": 12 }",
-        "{ \"tag\": 4, \"kind\": \"assert\", \"line\": 37, \"message\": null, \"secret\": false }",
+        "{ \"tag\": 1, \"kind\": \"assert\", \"line\": 37, \"message\": null, \"secret\": false }",
         "\"source_map\": [",
         "\"schedule\": [\"Prover_setup\", \"Verifier_setup\", \"Prover_step_commit_0\"",
     ] {
@@ -179,7 +175,7 @@ fn lowers_each_role_to_one_artifact_with_a_manifest() {
         let args = [&["lower", "exec", prover.to_str().unwrap()][..], entry];
         run(&[
             &args.concat()[..],
-            &["--profile", "default", "--isa", "1", "--arg", &rand],
+            &["--profile", "default", "--arg", &rand],
         ]
         .concat())
     };
@@ -227,15 +223,13 @@ fn profile_flags_are_checked() {
 }
 
 #[test]
-fn isa_2_lowers_for_vm_isa_2_and_records_it() {
+fn compile_lowers_for_vm_isa_2_and_records_it() {
     let dir = temp_dir("isa2");
     let out = run(&[
         "compile",
         "examples/schnorr.mb",
         "--profile",
         "default",
-        "--isa",
-        "2",
         "--out",
         dir.to_str().unwrap(),
     ]);
@@ -247,22 +241,18 @@ fn isa_2_lowers_for_vm_isa_2_and_records_it() {
     assert_eq!(std::fs::read(&prover).unwrap()[4..6], [0, 2]);
     // Each function's `body_sha256` is the VM's function hash, and a library function's is the
     // same in both roles.
-    let profile = milkybar_vm::Profile {
-        gas_schedule_id: 2,
-        ..milkybar_vm::Profile::default_profile()
-    };
+    let profile = milkybar_vm::Profile::default_profile();
     let art = milkybar_vm::verify(&std::fs::read(&prover).unwrap(), &profile, None).unwrap();
     let hash: String = art
         .function_hash(0)
-        .unwrap()
         .iter()
         .map(|b| format!("{b:02x}"))
         .collect();
     let row = format!("{{ \"name\": \"borrow_mask\", \"index\": 0, \"body_sha256\": \"{hash}\" }}");
     assert_eq!(manifest.matches(&row).count(), 2, "{manifest}");
     let rand = format!("0x{}", "01".repeat(64));
-    let exec = |isa: &str| {
-        run(&[
+    let exec = |extra: &[&str]| {
+        let args = [
             "lower",
             "exec",
             prover.to_str().unwrap(),
@@ -270,25 +260,21 @@ fn isa_2_lowers_for_vm_isa_2_and_records_it() {
             "Prover_setup",
             "--profile",
             "default",
-            "--isa",
-            isa,
             "--arg",
             &rand,
-        ])
+        ];
+        run(&[&args[..], extra].concat())
     };
-    let v2 = exec("2");
+    let v2 = exec(&[]);
     assert!(v2.status.success(), "{}", text(&v2));
     assert!(text(&v2).contains("gas_schedule_id=2"), "{}", text(&v2));
-    assert!(!exec("1").status.success());
-    let source_only = run(&[
-        "compile",
-        "examples/schnorr.mb",
-        "--emit-source-only",
-        "--isa",
-        "2",
-        "--out",
-        dir.to_str().unwrap(),
-    ]);
-    assert!(!source_only.status.success());
+    // `--isa` is gone: an unknown flag.
+    let isa = exec(&["--isa", "2"]);
+    assert!(!isa.status.success());
+    assert!(
+        text(&isa).contains("unknown flag '--isa'"),
+        "{}",
+        text(&isa)
+    );
     std::fs::remove_dir_all(dir).unwrap();
 }

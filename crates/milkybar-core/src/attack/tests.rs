@@ -500,8 +500,7 @@ fn inv_free_and_passive_holds_are_unchanged() {
 
 /// The inversion deduction and the `inv` gate only act on `inv` atoms, so no
 /// secrecy verdict of an `inv`-free corpus protocol may move. Every such
-/// verdict must equal the hand-derived ground truth, except the recorded
-/// pre-existing UNKNOWN in `replay_fs_verifier_nonce_ok.mb` and a HOLDS the
+/// verdict must equal the hand-derived ground truth, except a HOLDS the
 /// secrecy search does not claim because a delivered value multiplies a
 /// hidden one outside the masked shape.
 #[test]
@@ -521,7 +520,6 @@ fn inv_free_corpus_secrecy_verdicts_are_unchanged() {
                 .push((f[2].to_string(), f[3].to_string()));
         }
     }
-    let known_open = [("replay_fs_verifier_nonce_ok.mb", "secrecy Prover.x")];
     let mut checked = 0;
     for (file, goals) in by_file {
         let src = std::fs::read_to_string(format!("{dir}/{file}")).unwrap();
@@ -546,11 +544,6 @@ fn inv_free_corpus_secrecy_verdicts_are_unchanged() {
                 Verdict::Unknown(_) => "UNKNOWN",
                 Verdict::Unsupported(_) => "UNSUPPORTED",
                 Verdict::Vacuous(_) => "VACUOUS",
-            };
-            let want = if known_open.contains(&(file.as_str(), goal.as_str())) {
-                "UNKNOWN"
-            } else {
-                want.as_str()
             };
             assert_eq!(got, want, "{file}: {goal}");
             checked += 1;

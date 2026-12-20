@@ -1,8 +1,8 @@
 //! The calibration harness of `crates/milkybar-vm/README.md`, section 6: it
-//! measures the `vm-isa-1` bytecode throughput `k` (gas per ns, the median over
-//! lowered `lib/lang` workloads) and the worst-case time `t` of every precompile
-//! on worst-case public parameters, derives each schedule 2 constant by the
-//! rule `ceil(1.5 k t)`, and fails if any price is below it.
+//! measures the `vm-isa-2` bytecode throughput `k` (gas per ns, the median over
+//! lowered workloads that call no precompile) and the worst-case time `t` of
+//! every precompile on worst-case public parameters, derives each schedule 2
+//! constant by the rule `ceil(1.5 k t)`, and fails if any price is below it.
 //!
 //! Run on an idle machine with `scripts/calibrate-precompiles.sh`; it waits
 //! for the one-minute load average to fall below `CALIBRATION_MAX_LOAD`
@@ -213,45 +213,30 @@ fn measure_op((op, mode, _, _): &Case, words: &[U256]) -> f64 {
     }
 }
 
-/// `k`: gas per ns of `vm-isa-1` bytecode on lowered `lib/lang` workloads. The files are pasted
-/// together, a library that imports (WS17 M7) with its imports blanked.
+/// `k`: gas per ns of `vm-isa-2` bytecode on lowered workloads that call no precompile (the
+/// `lib/lang` libraries call them at isa 2, so they would measure the prices being derived).
 fn throughput() -> Vec<(&'static str, f64)> {
-    let lib = |f: &str| {
-        let path = format!("{}/../../lib/lang/{f}", env!("CARGO_MANIFEST_DIR"));
-        milkybar_lang::stdlib::unimported(&std::fs::read_to_string(path).expect("library readable"))
+    let file = |f: &str| {
+        let path = format!("{}/../../{f}", env!("CARGO_MANIFEST_DIR"));
+        std::fs::read_to_string(path).expect("workload readable")
     };
-    let workloads: [(&str, &[&str], &str); 6] = [
-        ("emul", &["prims.mb", "ed25519.mb"], "emul(a, B).x"),
+    let workloads: [(&str, &[&str], &str); 2] = [
         (
-            "ed25519 fe_inv",
-            &["prims.mb", "ed25519.mb"],
-            "fe_inv(a % P)",
-        ),
-        ("pmul", &["prims.mb", "secp256k1.mb"], "pmul(a % N, G).x"),
-        (
-            "secp256k1 fe_mul",
-            &["prims.mb", "secp256k1.mb"],
-            "fe_mul(a % P, a % P)",
+            "keccak_f flat",
+            &["examples/lang/keccak_flat.mb"],
+            "keccak_f([a as u64; 25])[0] as u256",
         ),
         (
-            "sha256_msg",
-            &["sha256.mb"],
-            "sha256_msg(b\"0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef\")[0] as u256 + a",
-        ),
-        (
-            "keccak_256",
-            &["keccak.mb"],
-            "keccak_256(b\"0123456789abcdef\")[0] as u256 + a",
+            "modmul256 mulmod",
+            &["examples/lang/modmul256.mb"],
+            "mulmod(a, a + 1u256, P)",
         ),
     ];
-    let profile = Profile {
-        gas_schedule_id: 1,
-        ..Profile::researcher(1 << 40)
-    };
+    let profile = Profile::researcher(1 << 40);
     workloads
         .iter()
         .map(|(name, files, body)| {
-            let mut source: String = files.iter().map(|f| lib(f)).collect::<Vec<_>>().join("\n");
+            let mut source: String = files.iter().map(|f| file(f)).collect::<Vec<_>>().join("\n");
             source.push_str(&format!(
                 "\nfn k_entry(a: u256) -> u256 {{ return {body}; }}\n"
             ));

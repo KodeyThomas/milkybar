@@ -3,8 +3,8 @@ use std::collections::{BTreeMap, BTreeSet, HashMap};
 use rand_core::{CryptoRng, RngCore};
 
 use super::algebra::{
-    Env, Mono, Poly, Sym, atom_closure, marker_linear_poly, poly_has, poly_mul_bounded, strip_gen0,
-    subst_poly,
+    Env, Mono, Poly, Sym, atom_closure, marker_linear_poly, poly_has, poly_mul_bounded,
+    split_generators, strip_gen0, subst_poly,
 };
 use super::budget::{
     MAX_DERIV_BASIS, MAX_DERIV_ELIM_OPS, MAX_DERIV_REPLAYS, MAX_DERIV_ROWS, MAX_DERIV_VARS,
@@ -437,11 +437,6 @@ pub(super) fn derive_for_session<R: RngCore + CryptoRng, F: Field, S: RunSource<
     if budget.exhausted() {
         return DerivOutcome::BudgetCut("the goal's work budget was exhausted".into());
     }
-    if !derived_terms_allowed(proto) {
-        return DerivOutcome::Stopped(
-            "derived terms are disabled for protocols with multiple generators".into(),
-        );
-    }
     let plan = MarkerPlan {
         session: target,
         role: verifier.to_string(),
@@ -462,14 +457,53 @@ pub(super) fn derive_for_session<R: RngCore + CryptoRng, F: Field, S: RunSource<
     // the anchor generator. Every point polynomial here carries that generator
     // exactly once, so strip it and solve the scalar problem unchanged; a value
     // that mixes generators or is the identity is outside the search.
+    //
+    // With several generators the search runs only where the anchor is never
+    // needed: every delivery to the verifier is a scalar, so no point item
+    // enters a span, and no hash or `inv` is computed, since the closure that
+    // places computable hashes multiplies scalars into the first generator
+    // only. Each point assert then splits into one scalar assert per
+    // generator (`split_generators`).
     let mut stripped_asserts: Vec<Poly<F>> = Vec::with_capacity(trace.asserts.len());
-    for p in &trace.asserts {
-        match strip_gen0(p, probe_gen0) {
-            Some(q) => stripped_asserts.push(q),
-            None => {
-                return DerivOutcome::Stopped(
-                    "an assert compares values over different generators".into(),
-                );
+    if derived_terms_allowed(proto) {
+        for p in &trace.asserts {
+            match strip_gen0(p, probe_gen0) {
+                Some(q) => stripped_asserts.push(q),
+                None => {
+                    return DerivOutcome::Stopped(
+                        "an assert compares values over different generators".into(),
+                    );
+                }
+            }
+        }
+    } else {
+        let gens: Vec<usize> = probe.ctx.generators.values().copied().collect();
+        let why = if trace.slots.iter().any(|s| s.is_point) {
+            Some("a point is delivered to the verifier")
+        } else if probe.ctx.atoms.iter().any(|a| a.key.is_some()) {
+            Some("a hash or `inv` is computed")
+        } else if trace
+            .slots
+            .iter()
+            .any(|s| poly_has(&s.sent, &gens.iter().copied().collect()))
+        {
+            Some("a delivered scalar holds a generator")
+        } else {
+            None
+        };
+        if let Some(why) = why {
+            return DerivOutcome::Stopped(format!(
+                "{why}, and with several generators the search covers only scalar deliveries without hashes"
+            ));
+        }
+        for p in &trace.asserts {
+            match split_generators(p, &gens) {
+                Some(parts) => stripped_asserts.extend(parts),
+                None => {
+                    return DerivOutcome::Stopped(
+                        "an assert term holds two generators or a generator outside a point equation".into(),
+                    );
+                }
             }
         }
     }

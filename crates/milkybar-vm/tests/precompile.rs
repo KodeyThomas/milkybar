@@ -9,7 +9,7 @@ use milkybar_vm::gas::{G_F_ADD, G_F_MUL};
 use milkybar_vm::opcode::*;
 use milkybar_vm::precompile::*;
 use milkybar_vm::{
-    Event, Isa, Outcome, Profile, RejectReason, TraceDigest, TraceRecorder, TrapKind, U256,
+    Event, Outcome, Profile, RejectReason, TraceDigest, TraceRecorder, TrapKind, U256,
     VerifiedArtifact,
 };
 
@@ -30,7 +30,7 @@ fn arity(op: u8) -> usize {
 /// `XOP op 0`, and returns `result ++ status`.
 fn field_program(op: u8) -> VerifiedArtifact {
     let n = arity(op) as u64;
-    let mut p = Program::with_isa(Isa::V2);
+    let mut p = Program::new();
     let f: &mut FuncAsm = p.func(n as u16, 0);
     for i in (0..n).rev() {
         f.push_u64(32 * i).op(MSTORE);
@@ -161,7 +161,7 @@ fn invalid_operands_give_status_zero_and_a_zeroed_result() {
 
 #[test]
 fn outputs_may_alias_inputs() {
-    let mut p = Program::with_isa(Isa::V2);
+    let mut p = Program::new();
     let f = p.func(0, 0);
     f.push_u64(7).push_u64(0).op(MSTORE);
     f.push_u64(13).push_u64(32).op(MSTORE);
@@ -179,7 +179,7 @@ fn outputs_may_alias_inputs() {
 #[test]
 fn the_verifier_applies_each_op_stack_effect() {
     for op in [F_ADD, F_NEG] {
-        let mut p = Program::with_isa(Isa::V2);
+        let mut p = Program::new();
         let k = arity(op) as u64;
         let f = p.func(0, 0);
         (0..k).for_each(|_| {
@@ -192,7 +192,7 @@ fn the_verifier_applies_each_op_stack_effect() {
         );
     }
     // A full call leaves exactly the status: one more pop underflows.
-    let mut p = Program::with_isa(Isa::V2);
+    let mut p = Program::new();
     let f = p.func(0, 0);
     (0..4).for_each(|_| {
         f.push_u64(0);
@@ -261,7 +261,7 @@ fn gas_and_events_cover_the_op_and_its_operand_ranges() {
     assert_eq!(next - gas_before, G_F_MUL);
 
     // Memory is expanded and charged as for `MCOPY`, from the highest operand.
-    let mut p = Program::with_isa(Isa::V2);
+    let mut p = Program::new();
     let f = p.func(0, 0);
     f.push_u64(13).push_u64(0).op(MSTORE);
     f.push_u64(0)
@@ -315,7 +315,7 @@ fn f_sqrt_charges_16_s_squared_for_the_public_two_adicity() {
 
 #[test]
 fn an_operand_past_the_memory_limit_traps() {
-    let mut p = Program::with_isa(Isa::V2);
+    let mut p = Program::new();
     let f = p.func(0, 0);
     f.push_u64(0)
         .push_u64(0)

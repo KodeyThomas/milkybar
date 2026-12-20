@@ -1,7 +1,7 @@
 //! Modules lower as their concatenation does (milkybar-lang README, "Modules (WS17 design)", §4
 //! and M3): each `lib/lang` bundle, rewritten into one module per file by [`split`], and each
 //! bundle line loaded as a transitional bundle (§6, M5), gives every test driver the same bytes
-//! and gas as the concatenated bundle, at both ISAs. An unused import costs nothing (§5, M6).
+//! and gas as the concatenated bundle. An unused import costs nothing (§5, M6).
 //! A library that imports (M7) runs with its imports before it and its aliases blanked, as it
 //! did as a bundle. Also: an imported function cannot be an entry (L0449).
 
@@ -12,11 +12,8 @@ use milkybar_lang::{compile, compile_bundle, compile_root, lexer, module, parser
 use milkybar_lower::{LowerErrorKind, lower_program, lower_test_drivers};
 use milkybar_vm::Profile;
 
-fn profile(isa: u32) -> Profile {
-    Profile {
-        gas_schedule_id: isa,
-        ..Profile::researcher(1_000_000_000_000)
-    }
+fn profile() -> Profile {
+    Profile::researcher(1_000_000_000_000)
 }
 
 /// A `lib/lang` file as a legacy file: imports and their aliases blanked (WS17 M7).
@@ -125,9 +122,9 @@ fn split(files: &[&str]) -> (HashMap<String, String>, String) {
 /// A test driver: its name, bytes and gas.
 type Driver = (String, Vec<u8>, u64);
 
-/// Every test driver of `program` at `isa`.
-fn drivers(program: &milkybar_lang::ir::Program, isa: u32) -> Vec<Driver> {
-    let profile = profile(isa);
+/// Every test driver of `program`.
+fn drivers(program: &milkybar_lang::ir::Program) -> Vec<Driver> {
+    let profile = profile();
     lower_test_drivers(program, &profile)
         .into_iter()
         .map(|t| {
@@ -173,16 +170,10 @@ fn every_bundle_lowers_as_its_concatenation() {
         });
         assert!(loaded.warnings.is_empty(), "{name}: {:?}", loaded.warnings);
         assert_eq!(transitional.funcs.len(), joined.funcs.len(), "{name}");
-        for isa in [1, 2] {
-            let a = drivers(&joined, isa);
-            assert!(!a.is_empty(), "{name}: no tests");
-            assert_eq!(a, drivers(&split, isa), "bundle {name} at isa {isa}");
-            assert_eq!(
-                a,
-                drivers(&transitional, isa),
-                "{name} transitional, isa {isa}"
-            );
-        }
+        let a = drivers(&joined);
+        assert!(!a.is_empty(), "{name}: no tests");
+        assert_eq!(a, drivers(&split), "bundle {name}");
+        assert_eq!(a, drivers(&transitional), "{name} transitional");
     }
 }
 
@@ -221,22 +212,21 @@ fn with_imports(text: &str, extra: &[&str]) -> String {
     )
 }
 
-/// Every root function's artifact at `isa`, or its errors, and every test driver.
+/// Every root function's artifact, or its errors, and every test driver.
 fn artifacts(
     program: &milkybar_lang::ir::Program,
     root: &[String],
-    isa: u32,
 ) -> (Vec<Result<Vec<u8>, usize>>, Vec<Driver>) {
     let entries = root
         .iter()
         .map(|f| {
-            lower_program(program, f, &profile(isa))
+            lower_program(program, f, &profile())
                 .map(|l| l.bytes)
                 // Spans and struct indices move: compare how many errors, not their text.
                 .map_err(|e| e.len())
         })
         .collect();
-    (entries, drivers(program, isa))
+    (entries, drivers(program))
 }
 
 /// Import invariance (§5): every `examples/lang` program and every bundle as modules lower to the
@@ -284,13 +274,11 @@ fn an_unused_import_changes_no_byte() {
         let unused = warnings.iter().filter(|w| w.code == Some("L0450"));
         assert!(unused.count() >= extra.len(), "{name}: {warnings:?}");
         assert!(imported.funcs.len() > program.funcs.len(), "{name}");
-        for isa in [1, 2] {
-            let a = artifacts(&program, &fns, isa);
-            entries += a.0.iter().filter(|e| e.is_ok()).count();
-            assert_eq!(a, artifacts(&imported, &fns, isa), "{name} at isa {isa}");
-        }
+        let a = artifacts(&program, &fns);
+        entries += a.0.iter().filter(|e| e.is_ok()).count();
+        assert_eq!(a, artifacts(&imported, &fns), "{name}");
     }
-    assert!(entries > 100, "{entries} entries lower");
+    assert!(entries > 50, "{entries} entries lower");
 }
 
 #[test]
@@ -305,8 +293,8 @@ fn an_imported_function_is_not_an_entry() {
     let program = compile_root("m.mb", |p| files.get(p).map(|t| t.to_string()))
         .program
         .expect("checks");
-    assert!(lower_program(&program, "f", &profile(1)).is_ok());
-    let err = lower_program(&program, "a.mb::g", &profile(1)).unwrap_err();
+    assert!(lower_program(&program, "f", &profile()).is_ok());
+    let err = lower_program(&program, "a.mb::g", &profile()).unwrap_err();
     assert_eq!(err[0].kind, LowerErrorKind::ImportedEntry("a.mb::g".into()));
     assert!(err[0].kind.to_string().contains("L0449"));
 }

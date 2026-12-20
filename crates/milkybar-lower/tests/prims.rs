@@ -1,8 +1,7 @@
-//! `lib/lang/prims.mb` against the `vm-isa-2` precompiles, four ways: the interpreter running
-//! each reference body, the body lowered for `vm-isa-1`, the call lowered to `XOP` for
-//! `vm-isa-2`, and `precompile::run` itself. Every op, on prime, composite and invalid moduli,
-//! canonical and non-canonical elements, and residue and non-residue `z`, gives the same
-//! status and result all four ways.
+//! `lib/lang/prims.mb` against the `vm-isa-2` precompiles, three ways: the interpreter running
+//! each reference body, the call lowered to `XOP`, and `precompile::run` itself. Every op, on
+//! prime, composite and invalid moduli, canonical and non-canonical elements, and residue and
+//! non-residue `z`, gives the same status and result all three ways.
 
 use milkybar_lang::value::Value;
 use milkybar_lang::{InterpOptions, U256, call_function};
@@ -39,11 +38,8 @@ fn field_prims() -> impl Iterator<Item = (&'static str, u8)> {
         .map(|(name, op, _)| (name, op))
 }
 
-fn profile(isa: u32) -> Profile {
-    Profile {
-        gas_schedule_id: isa,
-        ..Profile::researcher(1_000_000_000_000)
-    }
+fn profile() -> Profile {
+    Profile::researcher(1_000_000_000_000)
 }
 
 struct Run {
@@ -54,17 +50,17 @@ struct Run {
 }
 
 impl Run {
-    fn new(program: &milkybar_lang::ir::Program, isa: u32) -> Run {
+    fn new(program: &milkybar_lang::ir::Program) -> Run {
         let names: Vec<String> = field_prims().map(|(name, _)| format!("e_{name}")).collect();
-        Run::entries(program, isa, &names)
+        Run::entries(program, &names)
     }
 
-    fn entries(program: &milkybar_lang::ir::Program, isa: u32, names: &[String]) -> Run {
+    fn entries(program: &milkybar_lang::ir::Program, names: &[String]) -> Run {
         let entries: Vec<_> = names
             .iter()
             .map(|n| (n.as_str(), Default::default()))
             .collect();
-        let profile = profile(isa);
+        let profile = profile();
         let set = lower_entries(program, &entries, &profile).expect("prims lower");
         let status0 = set
             .rejection_tags
@@ -156,9 +152,9 @@ fn non_residue(m: [u64; 4]) -> Option<[u64; 4]> {
 }
 
 #[test]
-fn prims_agree_with_the_precompiles_four_ways() {
+fn prims_agree_with_the_precompiles_three_ways() {
     let program = milkybar_lang::compile(&source()).expect("prims compile");
-    let (v1, v2) = (Run::new(&program, 1), Run::new(&program, 2));
+    let vm = Run::new(&program);
     let interp = InterpOptions {
         fuel: u64::MAX / 2,
         ..InterpOptions::default()
@@ -237,8 +233,7 @@ fn prims_agree_with_the_precompiles_four_ways() {
                 };
                 let what = format!("{name} {words:x?}");
                 assert_eq!(reference, expected, "interpreter, {what}");
-                assert_eq!(v1.call(k, &words), expected, "vm-isa-1, {what}");
-                assert_eq!(v2.call(k, &words), expected, "vm-isa-2, {what}");
+                assert_eq!(vm.call(k, &words), expected, "vm, {what}");
                 checked += 1;
             }
         }
@@ -246,10 +241,10 @@ fn prims_agree_with_the_precompiles_four_ways() {
     assert!(checked > 600, "{checked} cases");
 }
 
-/// A program's own `prim_*` is an ordinary function on both ISAs (WS17 decision 14): its body
-/// is lowered and runs, even where its signature is not the precompile's.
+/// A program's own `prim_*` is an ordinary function (WS17 decision 14): its body is lowered and
+/// runs, even where its signature is not the precompile's.
 #[test]
-fn a_programs_own_prim_runs_its_body_on_both_isas() {
+fn a_programs_own_prim_runs_its_body() {
     let curve = "struct C { p: u256, a: u256, b: u256 }
         struct Sw { x: u256, y: u256, z: u256 }
         struct Res { ok: bool, p: Sw }";
@@ -324,30 +319,19 @@ fn a_programs_own_prim_runs_its_body_on_both_isas() {
     let own = bad.map(|(name, source)| (name, source, 5));
     for (name, source, expected) in own.into_iter().chain(hash.map(|(n, s)| (n, s, 0))) {
         let program = milkybar_lang::compile(&format!("{curve}\n{source}")).expect("compiles");
-        for isa in [1, 2] {
-            let (functions, output) = run_entry(&program, isa, 5);
-            assert!(functions.iter().any(|f| f == name), "{name} on isa {isa}");
-            assert_eq!(
-                output,
-                Some(Word::from_u64(expected)),
-                "{name} on isa {isa}"
-            );
-        }
+        let (functions, output) = run_entry(&program, 5);
+        assert!(functions.iter().any(|f| f == name), "{name}");
+        assert_eq!(output, Some(Word::from_u64(expected)), "{name}");
     }
 }
 
 /// The lowered function names of `entry(a)` and its output, if it succeeds.
-fn run_entry(
-    program: &milkybar_lang::ir::Program,
-    isa: u32,
-    a: u64,
-) -> (Vec<String>, Option<Word>) {
-    let set =
-        lower_entries(program, &[("entry", Default::default())], &profile(isa)).expect("lowers");
+fn run_entry(program: &milkybar_lang::ir::Program, a: u64) -> (Vec<String>, Option<Word>) {
+    let set = lower_entries(program, &[("entry", Default::default())], &profile()).expect("lowers");
     let outcome = set.artifact.execute(
         set.entries[0].function_index,
         &[Word::from_u64(a)],
-        &profile(isa),
+        &profile(),
     );
     let output = match outcome {
         Ok(Outcome::Success { output, .. }) => {
@@ -377,49 +361,44 @@ fn only_the_contract_definition_is_a_precompile() {
     // 5 - 1 = 4 and 5 * 5 = 4 mod 7; the changed helper keeps its first `return`.
     for (source, ordinary) in [(lib, false), (changed, true)] {
         let program = milkybar_lang::compile(&format!("{source}\n{entry}")).expect("compiles");
-        for isa in [1, 2] {
-            let (functions, output) = run_entry(&program, isa, 5);
-            let lowered = |name: &str| functions.iter().any(|f| f == name);
-            assert_eq!(lowered("prim_fsub"), isa == 1 || ordinary, "isa {isa}");
-            assert_eq!(lowered("prim_fmul"), isa == 1, "isa {isa}");
-            assert_eq!(output, Some(Word::from_u64(8)), "isa {isa}");
-        }
+        let (functions, output) = run_entry(&program, 5);
+        let lowered = |name: &str| functions.iter().any(|f| f == name);
+        assert_eq!(lowered("prim_fsub"), ordinary);
+        assert!(!lowered("prim_fmul"));
+        assert_eq!(output, Some(Word::from_u64(8)));
     }
 }
 
 #[test]
-fn target_isa_is_the_profile_isa_in_both_runs() {
+fn target_isa_is_2_in_both_runs() {
     let source = "fn entry() -> u16 { return target_isa(); }
         test \"isa\" { assert(target_isa() == 1u16 || target_isa() == 2u16); }";
     let program = milkybar_lang::compile(source).expect("compiles");
-    for isa in [1, 2] {
-        let set = lower_entries(&program, &[("entry", Default::default())], &profile(isa))
-            .expect("lowers");
-        let outcome = set
-            .artifact
-            .execute(set.entries[0].function_index, &[], &profile(isa))
-            .expect("runs");
-        let Outcome::Success { output, .. } = outcome else {
-            panic!("{outcome:?}");
-        };
-        assert_eq!(
-            Word::from_be_bytes(&output.try_into().unwrap()),
-            Word::from_u64(isa.into())
-        );
-        let options = InterpOptions {
-            isa: isa as u16,
-            ..InterpOptions::default()
-        };
-        let value = call_function(&program, "entry", Vec::new(), &options).expect("runs");
-        assert!(matches!(value, Value::Int(v) if v.limbs == [isa.into(), 0, 0, 0]));
-    }
+    let set =
+        lower_entries(&program, &[("entry", Default::default())], &profile()).expect("lowers");
+    let outcome = set
+        .artifact
+        .execute(set.entries[0].function_index, &[], &profile())
+        .expect("runs");
+    let Outcome::Success { output, .. } = outcome else {
+        panic!("{outcome:?}");
+    };
+    assert_eq!(
+        Word::from_be_bytes(&output.try_into().unwrap()),
+        Word::from_u64(2)
+    );
+    let options = InterpOptions {
+        isa: 2,
+        ..InterpOptions::default()
+    };
+    let value = call_function(&program, "entry", Vec::new(), &options).expect("runs");
+    assert!(matches!(value, Value::Int(v) if v.limbs == [2, 0, 0, 0]));
     assert!(milkybar_lang::compile("fn target_isa() -> u16 { return 3u16; }").is_err());
 }
 
 #[test]
 fn an_isa_test_is_resolved_before_lowering() {
-    // `slow` is reachable only on isa 1, `prim_fmul` only on isa 2; on isa 1 the guarded
-    // program lowers to the same bytes as the unguarded one.
+    // `slow` is reachable only below isa 2, `prim_fmul` only on isa 2.
     let body = "fn slow(a: u256) -> u256 { return (a * a) % 7u256; }
         fn entry(a: u256) -> u256 {
             GUARD
@@ -432,10 +411,10 @@ fn an_isa_test_is_resolved_before_lowering() {
     ))
     .expect("prims.mb readable");
     let guard = "if !(2u16 != target_isa()) { return prim_fmul(7u256, a, a).v; }";
-    let lower = |guard: &str, isa| {
+    let lower = |guard: &str| {
         let program = milkybar_lang::compile(&format!("{lib}{}", body.replace("GUARD", guard)))
             .expect("compiles");
-        lower_entries(&program, &[("entry", Default::default())], &profile(isa)).expect("lowers")
+        lower_entries(&program, &[("entry", Default::default())], &profile()).expect("lowers")
     };
     let functions = |set: &LoweredSet| {
         set.functions
@@ -443,8 +422,7 @@ fn an_isa_test_is_resolved_before_lowering() {
             .map(|f| f.name.clone())
             .collect::<Vec<_>>()
     };
-    assert_eq!(lower(guard, 1).bytes, lower("", 1).bytes);
-    let isa2 = lower(guard, 2);
+    let isa2 = lower(guard);
     assert!(
         !functions(&isa2).contains(&"slow".to_owned()),
         "{:?}",
@@ -453,7 +431,7 @@ fn an_isa_test_is_resolved_before_lowering() {
     let outcome = isa2.artifact.execute(
         isa2.entries[0].function_index,
         &[Word::from_u64(5)],
-        &profile(2),
+        &profile(),
     );
     assert!(
         matches!(outcome, Ok(Outcome::Success { output, .. }) if output == Word::from_u64(4).to_be_bytes())
@@ -562,7 +540,7 @@ type SmulCase = (usize, [[u64; 4]; 3], Vec<Vec<[u64; 4]>>, Vec<[u64; 4]>);
 type TestCurve = (bool, [[u64; 4]; 3], Vec<([u64; 4], [u64; 4])>);
 
 #[test]
-fn curve_prims_agree_with_the_precompiles_four_ways() {
+fn curve_prims_agree_with_the_precompiles_three_ways() {
     let base = std::fs::read_to_string(concat!(
         env!("CARGO_MANIFEST_DIR"),
         "/../../lib/lang/prims.mb"
@@ -571,10 +549,7 @@ fn curve_prims_agree_with_the_precompiles_four_ways() {
     let (source, prims) = curve_source(&base);
     let program = milkybar_lang::compile(&source).expect("curve prims compile");
     let names: Vec<String> = prims.iter().map(|(name, ..)| format!("e_{name}")).collect();
-    let (v1, v2) = (
-        Run::entries(&program, 1, &names),
-        Run::entries(&program, 2, &names),
-    );
+    let vm = Run::entries(&program, &names);
     let interp = InterpOptions {
         fuel: u64::MAX / 2,
         ..InterpOptions::default()
@@ -698,16 +673,7 @@ fn curve_prims_agree_with_the_precompiles_four_ways() {
                             other => panic!("{what}: {other:?}"),
                         };
                         assert_eq!(reference, *want, "interpreter, word {i}, {what}");
-                        assert_eq!(
-                            v1.word(k, i as u64, &words),
-                            *want,
-                            "vm-isa-1, word {i}, {what}"
-                        );
-                        assert_eq!(
-                            v2.word(k, i as u64, &words),
-                            *want,
-                            "vm-isa-2, word {i}, {what}"
-                        );
+                        assert_eq!(vm.word(k, i as u64, &words), *want, "vm, word {i}, {what}");
                     }
                     checked += 1;
                 }
@@ -717,23 +683,23 @@ fn curve_prims_agree_with_the_precompiles_four_ways() {
     assert!(checked > 1000, "{checked} cases");
 }
 
-/// The scalar multiplication prims four ways, one call per runner and case: the interpreter
-/// calls the prim itself, and each VM runs an entry returning every output word and the
+/// The scalar multiplication prims three ways, one call per runner and case: the interpreter
+/// calls the prim itself, and the VM runs an entry returning every output word and the
 /// status as bytes. Cases: secp256k1 and edwards25519 with the identity, order-2, off-curve and
 /// non-canonical points and edge scalars, and small even-order and composite curves.
 #[test]
-fn scalar_multiplication_prims_agree_four_ways() {
-    multiplication_prims_agree_four_ways(1);
+fn scalar_multiplication_prims_agree_three_ways() {
+    multiplication_prims_agree_three_ways(1);
 }
 
 /// The two-term `EC_MSM*` prims the same way, each case's second term taken from the next
 /// point and scalar, so terms repeat, cancel and mix invalid points.
 #[test]
-fn msm_prims_agree_four_ways() {
-    multiplication_prims_agree_four_ways(2);
+fn msm_prims_agree_three_ways() {
+    multiplication_prims_agree_three_ways(2);
 }
 
-fn multiplication_prims_agree_four_ways(terms: usize) {
+fn multiplication_prims_agree_three_ways(terms: usize) {
     let mut source = std::fs::read_to_string(concat!(
         env!("CARGO_MANIFEST_DIR"),
         "/../../lib/lang/prims.mb"
@@ -802,7 +768,7 @@ fn multiplication_prims_agree_four_ways(terms: usize) {
     }
     let program = milkybar_lang::compile(&source).expect("multiplication prims compile");
     let names: Vec<String> = prims.iter().map(|(name, ..)| format!("e_{name}")).collect();
-    let runs = [1, 2].map(|isa| Run::entries(&program, isa, &names));
+    let vm = Run::entries(&program, &names);
     let interp = InterpOptions {
         fuel: u64::MAX / 2,
         ..InterpOptions::default()
@@ -903,7 +869,7 @@ fn multiplication_prims_agree_four_ways(terms: usize) {
     let threads = std::thread::available_parallelism().map_or(4, |n| n.get());
     std::thread::scope(|s| {
         for chunk in jobs.chunks(jobs.len().div_ceil(threads)) {
-            let (program, runs, interp) = (&program, &runs, &interp);
+            let (program, vm, interp) = (&program, &vm, &interp);
             s.spawn(move || {
                 for (kk, desc, job) in chunk {
                     let (kk, desc) = (*kk, *desc);
@@ -955,24 +921,16 @@ fn multiplication_prims_agree_four_ways(terms: usize) {
                     assert_eq!(reference, want, "interpreter, {what}");
                     let words: Vec<[u64; 4]> =
                         desc.into_iter().chain(scalars).chain(points).collect();
-                    for run in runs {
-                        let manifest = &run.set.entries[kk];
-                        let args: Vec<Value> = words.iter().map(|&w| int(w)).collect();
-                        let args = manifest.encode_args(&args).expect("scalar args");
-                        let out =
-                            run.set
-                                .artifact
-                                .execute(manifest.function_index, &args, &run.profile);
-                        match out {
-                            Ok(Outcome::Success { output, .. }) => {
-                                assert_eq!(
-                                    output, want,
-                                    "isa {}, {what}",
-                                    run.profile.gas_schedule_id
-                                )
-                            }
-                            other => panic!("{what}: {other:?}"),
-                        }
+                    let manifest = &vm.set.entries[kk];
+                    let args: Vec<Value> = words.iter().map(|&w| int(w)).collect();
+                    let args = manifest.encode_args(&args).expect("scalar args");
+                    let out = vm
+                        .set
+                        .artifact
+                        .execute(manifest.function_index, &args, &vm.profile);
+                    match out {
+                        Ok(Outcome::Success { output, .. }) => assert_eq!(output, want, "{what}"),
+                        other => panic!("{what}: {other:?}"),
                     }
                 }
             });
@@ -980,11 +938,11 @@ fn multiplication_prims_agree_four_ways(terms: usize) {
     });
 }
 
-/// The hash prims of `sha256.mb`, `sha512.mb` and `keccak.mb` four ways: the interpreter and
-/// `vm-isa-1` running each reference body, `vm-isa-2` running `XOP`, and `precompile::run_hash`,
-/// on zero, all-ones and random states and blocks.
+/// The hash prims of `sha256.mb`, `sha512.mb` and `keccak.mb` three ways: the interpreter running
+/// each reference body, the VM running `XOP`, and `precompile::run_hash`, on zero, all-ones and
+/// random states and blocks.
 #[test]
-fn hash_prims_agree_four_ways() {
+fn hash_prims_agree_three_ways() {
     let lib = |f: &str| {
         let path = format!("{}/../../lib/lang/{f}", env!("CARGO_MANIFEST_DIR"));
         std::fs::read_to_string(path).expect("library readable")
@@ -1016,10 +974,7 @@ fn hash_prims_agree_four_ways() {
     }
     let program = milkybar_lang::compile(&source).expect("hash libraries compile");
     let names: Vec<String> = prims.iter().map(|p| format!("e_{}", p.0)).collect();
-    let (v1, v2) = (
-        Run::entries(&program, 1, &names),
-        Run::entries(&program, 2, &names),
-    );
+    let vm = Run::entries(&program, &names);
     let interp = InterpOptions {
         fuel: u64::MAX / 2,
         ..InterpOptions::default()
@@ -1056,8 +1011,7 @@ fn hash_prims_agree_four_ways() {
                     other => panic!("{what}: {other:?}"),
                 };
                 assert_eq!(reference, want.0, "interpreter, {what}");
-                assert_eq!(v1.word(k, i as u64, &words), want.0, "vm-isa-1, {what}");
-                assert_eq!(v2.word(k, i as u64, &words), want.0, "vm-isa-2, {what}");
+                assert_eq!(vm.word(k, i as u64, &words), want.0, "vm, {what}");
             }
         }
     }

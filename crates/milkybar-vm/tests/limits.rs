@@ -136,7 +136,7 @@ fn memory_limit_traps() {
             }),
             0,
         ),
-        // A nested REVERT whose bytes exceed the caller's budget traps
+        // A callee's REVERT whose bytes exceed the memory budget traps
         // instead of rejecting.
         (
             128,

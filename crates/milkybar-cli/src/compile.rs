@@ -1,8 +1,8 @@
 //! `milkybar compile <file.mb> --profile P --out DIR`: generate the implementation-language program
 //! for every role of a protocol (`crates/milkybar-proto`), lower each role to one verified artifact
 //! holding its entries and write the protocol manifest. `--emit-source-only` stops after the
-//! type-checked source. `--isa 2` lowers for `vm-isa-2` on gas schedule 2, and the manifest
-//! records the ISA.
+//! type-checked source. Roles lower for `vm-isa-2` on gas schedule 2, and the manifest records
+//! the ISA.
 
 use std::fs;
 use std::path::Path;
@@ -14,7 +14,7 @@ use milkybar_vm::Profile;
 
 use crate::exec::{sidecar_json, sidecar_path};
 
-const USAGE: &str = "usage: milkybar compile <file.mb> (--profile <default|researcher> [--gas N] [--isa 1|2] | --emit-source-only) --out DIR";
+const USAGE: &str = "usage: milkybar compile <file.mb> (--profile <default|researcher> [--gas N] | --emit-source-only) --out DIR";
 
 fn fail(message: &str, code: i32) -> ! {
     eprintln!("error: {message}");
@@ -33,7 +33,7 @@ fn write(path: &Path, bytes: impl AsRef<[u8]>) {
     }
 }
 
-fn profile(name: Option<&str>, gas: Option<u64>, isa: Option<u16>) -> Profile {
+fn profile(name: Option<&str>, gas: Option<u64>) -> Profile {
     let profile = match (name, gas) {
         (Some("default"), None) => Profile::default_profile(),
         (Some("researcher"), Some(gas)) => Profile::researcher(gas),
@@ -42,7 +42,6 @@ fn profile(name: Option<&str>, gas: Option<u64>, isa: Option<u16>) -> Profile {
         (Some(other), _) => usage(&format!("unknown profile '{other}'")),
         (None, _) => usage("--profile is required unless --emit-source-only"),
     };
-    let profile = crate::isa::apply(profile, isa.unwrap_or(crate::isa::DEFAULT));
     profile
         .validate()
         .unwrap_or_else(|e| usage(&format!("invalid profile: {e}")));
@@ -56,16 +55,13 @@ pub fn compile_main(args: &crate::flags::Args) {
         raw.parse::<u64>()
             .unwrap_or_else(|_| usage(&format!("--gas needs a non-negative integer, got `{raw}`")))
     });
-    let isa = args
-        .value("--isa")
-        .map(|v| crate::isa::parse(Some(v)).unwrap_or_else(|e| usage(e)));
     let Some(out) = args.value("--out").map(Path::new) else {
         usage("missing --out DIR")
     };
     let profile = match (source_only, name) {
-        (true, None) if gas.is_none() && isa.is_none() => None,
-        (true, _) => usage("--emit-source-only takes no --profile, --gas or --isa"),
-        (false, name) => Some(profile(name, gas, isa)),
+        (true, None) if gas.is_none() => None,
+        (true, _) => usage("--emit-source-only takes no --profile or --gas"),
+        (false, name) => Some(profile(name, gas)),
     };
     let source = fs::read_to_string(path)
         .unwrap_or_else(|e| fail(&format!("failed to read {path}: {e}"), 1));

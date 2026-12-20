@@ -86,7 +86,7 @@ impl fmt::Display for LowerErrorKind {
             }
             LowerErrorKind::TooManyParameters(count) => write!(
                 f,
-                "function has {count} parameters; vm-isa-1 allows at most {}",
+                "function has {count} parameters; vm-isa-2 allows at most {}",
                 u16::MAX
             ),
             LowerErrorKind::MissingEntryCapacity(what) => write!(
@@ -98,12 +98,12 @@ impl fmt::Display for LowerErrorKind {
             }
             LowerErrorKind::EntryWordsTooLarge { what, words } => write!(
                 f,
-                "entry {what} needs {words} stack words; vm-isa-1 allows at most {}",
+                "entry {what} needs {words} stack words; vm-isa-2 allows at most {}",
                 u16::MAX
             ),
             LowerErrorKind::FunctionWordsTooLarge { what, words } => write!(
                 f,
-                "function {what} needs {words} stack words; vm-isa-1 allows at most {}",
+                "function {what} needs {words} stack words; vm-isa-2 allows at most {}",
                 u16::MAX
             ),
             LowerErrorKind::LayoutTooLarge { words } => write!(

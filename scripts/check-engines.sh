@@ -14,15 +14,28 @@
 #   DIFFER        any other change (VACUOUS, UNSUPPORTED);
 #   same          otherwise.
 # Single-session and passive-network protocols, where interleaving changes nothing, run the
-# reference only. Every ATTACK must be confirmed by its VM replay. Each goal is labelled with the
+# reference only for this column.
+#
+# The VM column (WS18 M11) runs when the binary has `attack --engine` (MILKYBAR_VM_ENGINE=0
+# turns it off): every protocol again with `--engine vm`, the attack engine over the symbolic
+# VM's entry summaries, at the same seed, against the AST reference:
+#   VM-CONFLICT   one engine ATTACK, the other HOLDS or VACUOUS: one of the two is false (a P0);
+#   VM-WEAKER     AST decided, VM UNKNOWN or UNSUPPORTED (a summary gap, or a rule the VM
+#                 source does not conclude);
+#   VM-STRONGER   AST undecided, VM decided;
+#   VM-DIFFER     any other change;
+#   same          otherwise.
+# A VM ATTACK must be confirmed by its VM replay as the reference's are. Every ATTACK must be confirmed by its VM replay. Each goal is labelled with the
 # theories its protocol uses and its written schedule; the summary has one row per theory and per
 # schedule, and a census of the reference verdicts by theory.
 #
-# Exits 1 on a CONFLICT, an ATTACK the VM does not reproduce (attack exit 4), an engine error, a
+# Exits 1 on a CONFLICT or VM-CONFLICT, an ATTACK the VM does not reproduce (attack exit 4), an engine error, a
 # goal only one engine reports or a flip that did not change the model line. Without
 # --soundness-only, an ATTACK without a VM confirmation fails too (printed as ADVISORY with it).
 # --time prints per-file wall clock by set (attack README §8.1) and every run over the §8.2
-# budgets: 30 s per file at the default threat settings, 20 s with `interleave`.
+# budgets: 30 s per file at the default threat settings, 20 s with `interleave`; with the VM
+# column, also the VM engine's total against the AST reference's, beside the symvm README §7
+# gate of 1.5x (reported, not enforced until the default flips).
 # The seed is fixed (MILKYBAR_SEED overrides it), so verdicts are reproducible; MILKYBAR_ENGINE_SETS
 # names a subset of the example sets.
 set -euo pipefail
@@ -54,6 +67,14 @@ trap 'rm -rf "$tmp"' EXIT
 : >"$tmp/rows"
 : >"$tmp/report"
 : >"$tmp/times"
+: >"$tmp/vmrows"
+: >"$tmp/vmtimes"
+times_file=$tmp/times
+
+vm_engine=0
+if [ "${MILKYBAR_VM_ENGINE:-1}" != 0 ] && "$bin" attack --help 2>&1 | grep -q -- '--engine'; then
+    vm_engine=1
+fi
 
 now() { perl -MTime::HiRes=time -e 'printf "%.3f\n", time'; }
 
@@ -69,16 +90,17 @@ theories() {
     ' "$1"
 }
 
-# Runs `attack` on $3 (reported as $2, in set $1), writing its output to $4 and "rc seconds" to $4.rc.
+# Runs `attack` on $3 (reported as $2, in set $1) with any further arguments, writing its output
+# to $4 and "rc seconds" to $4.rc, and its time to $times_file.
 run_attack() {
     local start rc
     start=$(now)
     set +e
-    "$bin" attack "$3" --seed "$seed" >"$4" 2>&1
+    "$bin" attack "$3" --seed "$seed" "${@:5}" >"$4" 2>&1
     rc=$?
     set -e
     echo "$rc $(perl -e "printf '%.3f', $(now) - $start")" >"$4.rc"
-    printf '%s|%s|%s|%s\n' "$1" "$(cut -d' ' -f2 "$4.rc")" "$(grep -q '^  model: sessions interleave' "$4" && echo int || echo seq)" "$2" >>"$tmp/times"
+    printf '%s|%s|%s|%s\n' "$1" "$(cut -d' ' -f2 "$4.rc")" "$(grep -q '^  model: sessions interleave' "$4" && echo int || echo seq)" "$2" >>"$times_file"
 }
 
 # "line N: goal|VERDICT" for every goal, and the ATTACK/confirmation counts.
@@ -118,6 +140,31 @@ for set in $sets; do
         sched=$(grep -q '^  model: sessions interleave' "$ref" && echo int || echo seq)
         sessions=$(sed -n -E 's/^  threat: sessions ([0-9]+).*/\1/p' "$ref")
         verdicts "$ref" >"$tmp/ref.v"
+        if [ "$vm_engine" -eq 1 ]; then
+            vm=$tmp/vm.out
+            times_file=$tmp/vmtimes
+            run_attack "$set" "$file (vm engine)" "$file" "$vm" --engine vm
+            times_file=$tmp/times
+            if engine_ok "$file (vm engine)" "$vm"; then
+                check_vm "$file (vm engine)" "$vm"
+                verdicts "$vm" | awk -F'|' -v f="$file" -v th="$th" -v set="$set" '
+                    NR == FNR { a[$1] = $2; next }
+                    {
+                        if (!($1 in a)) { printf "%s|%s|%s|%s|-|%s|missing\n", f, $1, th, set, $2; next }
+                        x = a[$1]; y = $2; delete a[$1]
+                        proved_x = x == "HOLDS" || x == "VACUOUS"; proved_y = y == "HOLDS" || y == "VACUOUS"
+                        open_x = x == "UNKNOWN" || x == "UNSUPPORTED"; open_y = y == "UNKNOWN" || y == "UNSUPPORTED"
+                        if (x == y) k = "same"
+                        else if ((x == "ATTACK" && proved_y) || (y == "ATTACK" && proved_x)) k = "VM-CONFLICT"
+                        else if (open_y && !open_x) k = "VM-WEAKER"
+                        else if (open_x && !open_y) k = "VM-STRONGER"
+                        else k = "VM-DIFFER"
+                        printf "%s|%s|%s|%s|%s|%s|%s\n", f, $1, th, set, x, y, k
+                    }
+                    END { for (g in a) printf "%s|%s|%s|%s|%s|-|missing\n", f, g, th, set, a[g] }
+                ' "$tmp/ref.v" - >>"$tmp/vmrows"
+            fi
+        fi
         if [ "${sessions:-1}" -le 1 ] || grep -qE '^  threat: .*network passive' "$ref"; then
             while IFS='|' read -r goal v; do
                 printf '%s|%s|%s|%s|%s|-|single\n' "$file" "$goal" "$th" "$sched" "$v"
@@ -204,6 +251,26 @@ END {
     }
 }' "$tmp/rows"
 
+echo
+if [ "$vm_engine" -eq 1 ]; then
+    awk -F'|' '$7 != "same" {
+        printf "%s %s \"%s\" [%s]: ast %s, vm %s\n", ($7 == "missing" ? "ERROR" : $7), $1, $2, $4, $5, $6
+    }' "$tmp/vmrows"
+    echo "differential, VM engine against the AST engine (goals per class):"
+    awk -F'|' '{ row["set " $4]; c["set " $4, $7]++; row["all"]; c["all", $7]++ }
+    END {
+        split("same VM-STRONGER VM-WEAKER VM-DIFFER VM-CONFLICT missing", k, " ")
+        printf "  %-18s", ""; for (j = 1; j <= 6; j++) printf " %12s", k[j]; print ""
+        for (r in row) {
+            line = sprintf("  %-18s", r)
+            for (j = 1; j <= 6; j++) line = line sprintf(" %12d", c[r, k[j]])
+            print line | "sort"
+        }
+    }' "$tmp/vmrows"
+else
+    echo "differential, VM engine against the AST engine: blocked ($bin has no \`attack --engine\`, or MILKYBAR_VM_ENGINE=0)"
+fi
+
 if [ "$time_mode" -eq 1 ]; then
     echo
     echo "wall clock per attack run, by set (seconds; attack README §8.1):"
@@ -219,12 +286,21 @@ if [ "$time_mode" -eq 1 ]; then
                 printf "  %-11s %-12s %6d %9.1f\n", "", "all", N, T
             }'
     done
+    if [ "$vm_engine" -eq 1 ]; then
+        ast_total=$(awk -F'|' '$4 !~ /schedule flipped/ { t += $2 } END { printf "%.1f", t }' "$tmp/times")
+        vm_total=$(awk -F'|' '{ t += $2 } END { printf "%.1f", t }' "$tmp/vmtimes")
+        awk -v a="$ast_total" -v v="$vm_total" 'BEGIN {
+            printf "  VM engine: %.1f s against the AST reference runs %.1f s: %.2fx (gate 1.5x at the default flip)\n", v, a, (a > 0 ? v / a : 0)
+        }'
+    fi
     awk -F'|' '($3 == "seq" && $2 > 30) || ($3 == "int" && $2 > 20) {
         printf "OVER-BUDGET %s (%s): %.1f s, over the §8.2 budget of %d s\n", $4, ($3 == "seq" ? "sequential" : "interleaved"), $2, ($3 == "seq" ? 30 : 20)
     }' "$tmp/times"
 fi
 
 conflicts=$(awk -F'|' '$7 == "CONFLICT" || $7 == "missing"' "$tmp/rows" | wc -l | tr -d ' ')
+vm_conflicts=$(awk -F'|' '$7 == "VM-CONFLICT" || $7 == "missing"' "$tmp/vmrows" | wc -l | tr -d ' ')
+conflicts=$((conflicts + vm_conflicts))
 hard=$(grep -cE '^(ERROR|VM-NOT-REPRODUCED) ' "$tmp/report" || true)
 unconfirmed=$(grep -c '^UNCONFIRMED ' "$tmp/report" || true)
 goals=$(wc -l <"$tmp/rows" | tr -d ' ')

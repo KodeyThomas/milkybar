@@ -81,7 +81,7 @@ impl<R: RngCore + CryptoRng, F: Field> Ctx<'_, R, F> {
         }
     }
 
-    fn generator(&self, name: &str) -> Option<Dual<F>> {
+    pub(super) fn generator(&self, name: &str) -> Option<Dual<F>> {
         let id = *self.generators.get(name)?;
         Some(Dual {
             sym: Sym::Point(Poly::atom(id)),
@@ -342,26 +342,37 @@ impl<R: RngCore + CryptoRng, F: Field> Ctx<'_, R, F> {
                 else {
                     return Err(Ev::fatal("hash expects a string tag"));
                 };
-                let to_scalar = name == "hash_scalar";
-                let vals: Vec<Value> = payload.iter().map(|d| d.val.clone()).collect();
-                // An input the group's encoding cannot represent (the
-                // secp256k1 identity) aborts the role, as in a replay.
-                let val = hash(self.profile, to_scalar, tag, &vals).ok_or(Ev::Unbound)?;
-                if to_scalar && self.program_oracle {
-                    return Ok(self.fresh_scalar(format!("programmed-oracle:{tag}"), true));
-                }
-                let syms: Vec<Sym<F>> = payload.iter().map(|d| d.sym.clone()).collect();
-                let id = self.intern(to_scalar, tag, syms, val.clone());
-                let sym = if to_scalar {
-                    Sym::Scalar(Poly::atom(id))
-                } else {
-                    Sym::Bytes(id)
-                };
-                Ok(Dual { sym, val })
+                let tag = tag.clone();
+                self.hash(name == "hash_scalar", &tag, payload)
             }
             name if name.contains('.') => self.call_prim(env, callee, args),
             other => Err(Ev::fatal(format!("unknown function `{other}`"))),
         }
+    }
+
+    /// `hash(tag, payload..)`, or `hash_scalar` with `to_scalar`: an interned atom, or a fresh
+    /// programmed-oracle scalar while rewinding.
+    pub(super) fn hash(
+        &mut self,
+        to_scalar: bool,
+        tag: &str,
+        payload: &[Dual<F>],
+    ) -> Result<Dual<F>, Ev> {
+        let vals: Vec<Value> = payload.iter().map(|d| d.val.clone()).collect();
+        // An input the group's encoding cannot represent (the
+        // secp256k1 identity) aborts the role, as in a replay.
+        let val = hash(self.profile, to_scalar, tag, &vals).ok_or(Ev::Unbound)?;
+        if to_scalar && self.program_oracle {
+            return Ok(self.fresh_scalar(format!("programmed-oracle:{tag}"), true));
+        }
+        let syms: Vec<Sym<F>> = payload.iter().map(|d| d.sym.clone()).collect();
+        let id = self.intern(to_scalar, tag, syms, val.clone());
+        let sym = if to_scalar {
+            Sym::Scalar(Poly::atom(id))
+        } else {
+            Sym::Bytes(id)
+        };
+        Ok(Dual { sym, val })
     }
 
     /// A delivered value the derivation search is free to choose.

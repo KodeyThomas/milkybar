@@ -103,8 +103,7 @@ impl Out {
 
     /// Store `value` of type `ty` at `arr[off..]`, in its wire encoding, or in its state encoding
     /// when `state` is `Some(secret)`. In state a point's flag is stored by a branch, on its
-    /// declassified value if `secret`; so is a `Bool`, which stays a secret branch (L0401) until
-    /// a `bool` can become a byte without one.
+    /// declassified value if `secret`. A `Bool` is the byte `value as u8`, with no branch.
     fn store(
         &mut self,
         b: &Backend,
@@ -133,7 +132,7 @@ impl Out {
             }
             Ty::Point => self.put(arr, off, format!("mbg_encode({value})"), b.point_len),
             Ty::Bytes(n) => self.put(arr, off, value.to_string(), n),
-            Ty::Bool => self.line(format!("    if {value} {{ {arr}[{off}u64] = 1u8; }}")),
+            Ty::Bool => self.line(format!("    {arr}[{off}u64] = {value} as u8;")),
         }
     }
 

@@ -50,10 +50,10 @@ fn a_role_that_skips_an_assert_is_not_reproduced() {
     lines[site.line - 1] = "    assert(true);";
     broken.source = lines.join("\n") + "\n";
     let broken = Lowered::from_generated(&source, broken, &profile).unwrap();
-    let replay = broken.replay(&profile, &trace).line(1);
+    let replay = broken.replay(&profile, &trace).line(2);
     assert!(
         replay.starts_with(
-            "NOT reproduced on vm-isa-1: role Alice, step respond, variable tA, session 0: expected nothing sent, got Bytes("
+            "NOT reproduced on vm-isa-2: role Alice, step respond, variable tA, session 0: expected nothing sent, got Bytes("
         ),
         "{replay}"
     );
@@ -77,9 +77,9 @@ fn a_wrong_secret_is_not_reproduced() {
         panic!("a scalar secret")
     };
     *s = *s + *s;
-    let replay = lowered.replay(&profile, &trace).line(1);
+    let replay = lowered.replay(&profile, &trace).line(2);
     assert!(
-        replay.starts_with("NOT reproduced on vm-isa-1: role Alice, ")
+        replay.starts_with("NOT reproduced on vm-isa-2: role Alice, ")
             && replay.contains("variable x: expected "),
         "{replay}"
     );

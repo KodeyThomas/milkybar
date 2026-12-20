@@ -35,12 +35,12 @@ impl Artifacts {
 }
 
 /// Lower each role's entries into one artifact (and the global `verify` into its own) under
-/// `profile`, with the program-wide `bytes` capacity the generated hashes need.
+/// `profile`.
 pub fn lower(g: &Generated, profile: &Profile) -> Result<Artifacts, String> {
     let source = g.program();
     let program = milkybar_lang::compile(&source)
         .map_err(|d| format!("generated source does not type-check: {}", d[0].message))?;
-    let shape = EntryShape::new().with_bytes_capacity(g.bytes_capacity);
+    let shape = EntryShape::new();
     let lower = |symbols: Vec<&str>| {
         let entries: Vec<_> = symbols.iter().map(|&s| (s, shape.clone())).collect();
         lower_entries(&program, &entries, profile).map_err(|errors| {
