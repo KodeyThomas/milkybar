@@ -170,3 +170,31 @@ fn observer_throughput_on_keccak_f() {
         ))
     });
 }
+
+/// `CSELECT` takes no decision: gas and the whole event trace are the same for `c = 0` and
+/// `c != 0`, and only the output differs.
+#[test]
+fn cselect_trace_does_not_depend_on_the_condition() {
+    let profile = Profile {
+        gas_schedule_id: 2,
+        ..profile()
+    };
+    let mut p = Program::with_isa(milkybar_vm::Isa::V2);
+    support::return_top(p.func(3, 0).op(CSELECT));
+    let art = p.build(&profile, Some(0)).expect("verifies");
+    let (a, b) = (U256::from_u64(0xA), U256::MAX);
+    let run = |c: U256| {
+        let mut recorder = TraceRecorder::new(usize::MAX);
+        let out = art
+            .execute_observed(0, &[b, a, c], &profile, &mut recorder)
+            .expect("executes");
+        (out, recorder.events)
+    };
+    let (zero, zero_trace) = run(U256::ZERO);
+    for c in [U256::ONE, U256::MAX, U256::ONE.shift_left(255)] {
+        let (other, trace) = run(c);
+        assert_eq!(trace, zero_trace, "c = {c:?}");
+        assert_eq!(other.gas_used(), zero.gas_used());
+        assert_ne!(other, zero);
+    }
+}

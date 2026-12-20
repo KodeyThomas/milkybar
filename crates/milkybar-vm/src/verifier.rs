@@ -17,6 +17,38 @@ pub struct FuncMeta {
     pub nargs: u16,
     pub nrets: u16,
     pub declared_max_stack: u32,
+    /// `vm-isa-2` function flags, [`FuncMeta::MARGS`] and [`FuncMeta::MRETS`];
+    /// zero in `vm-isa-1`.
+    pub fflags: u8,
+}
+
+impl FuncMeta {
+    /// `fflags` bit 0: a `CALL` also pops `len` and `offset` and copies that
+    /// range of the caller's memory into the callee's argument buffer.
+    pub const MARGS: u8 = 1;
+    /// `fflags` bit 1: `RET` also pops `len` and `offset` and copies that range
+    /// of the callee's memory into the caller's return data.
+    pub const MRETS: u8 = 2;
+
+    pub fn margs(&self) -> bool {
+        self.fflags & FuncMeta::MARGS != 0
+    }
+
+    pub fn mrets(&self) -> bool {
+        self.fflags & FuncMeta::MRETS != 0
+    }
+
+    /// The words a `CALL` of this function pops: `nargs`, plus the buffer's
+    /// `offset` and `len` under `MARGS`.
+    pub fn call_pops(&self) -> u64 {
+        u64::from(self.nargs) + 2 * u64::from(self.margs())
+    }
+
+    /// The exact stack height at this function's `RET`: `nrets`, plus the
+    /// buffer's `offset` and `len` under `MRETS`.
+    pub fn ret_height(&self) -> u64 {
+        u64::from(self.nrets) + 2 * u64::from(self.mrets())
+    }
 }
 
 /// A verified, immutable artifact. Only the verifier constructs one.
@@ -76,8 +108,8 @@ pub enum RejectReason {
     CallCycle {
         func: usize,
     },
-    /// A `vm-isa-2` function-table `fflags` byte with a bit this verifier
-    /// does not define.
+    /// A `vm-isa-2` function-table `fflags` byte with a bit other than
+    /// `MARGS` and `MRETS`.
     UnknownFuncFlags {
         func: usize,
         fflags: u8,
@@ -169,7 +201,7 @@ pub enum RejectReason {
         func: usize,
         pc: u32,
         height: u64,
-        nrets: u16,
+        expected: u64,
     },
     /// A `CALL` immediate past the function table (`vm-isa-1`) or the
     /// caller's import list (`vm-isa-2`).
@@ -194,6 +226,17 @@ pub enum RejectReason {
     TopLevelEntryReturnsValues {
         func: usize,
         nrets: u16,
+    },
+    /// `vm-isa-2`: `ARGDATASIZE` or `ARGDATACOPY` in a function without
+    /// `MARGS`.
+    ArgdataWithoutBuffer {
+        func: usize,
+        pc: u32,
+    },
+    /// `vm-isa-2`: the top-level entry declares `MARGS` or `MRETS`.
+    TopLevelEntryUsesBuffer {
+        func: usize,
+        fflags: u8,
     },
 }
 
@@ -318,10 +361,10 @@ impl std::fmt::Display for RejectReason {
                 func,
                 pc,
                 height,
-                nrets,
+                expected,
             } => write!(
                 f,
-                "function {func}, pc {pc}: returns with stack height {height}, not {nrets}"
+                "function {func}, pc {pc}: returns with stack height {height}, not {expected}"
             ),
             CallIndexOutOfRange { pc, index } => write!(
                 f,
@@ -353,6 +396,14 @@ impl std::fmt::Display for RejectReason {
             TopLevelEntryReturnsValues { func, nrets } => write!(
                 f,
                 "top-level entry {func} returns {nrets} values; it must return none"
+            ),
+            ArgdataWithoutBuffer { func, pc } => write!(
+                f,
+                "function {func}, pc {pc}: reads an argument buffer it does not take"
+            ),
+            TopLevelEntryUsesBuffer { func, fflags } => write!(
+                f,
+                "top-level entry {func} has buffer flags {fflags:#04x}; it must have none"
             ),
         }
     }
@@ -485,7 +536,7 @@ fn function_hashes(
         h.update(&Isa::V2.gas_schedule_id().to_be_bytes());
         h.update(&f.nargs.to_be_bytes());
         h.update(&f.nrets.to_be_bytes());
-        h.update(&[0]); // fflags: no bit is defined yet
+        h.update(&[f.fflags]);
         h.update(&f.declared_max_stack.to_be_bytes());
         h.update(&0u16.to_be_bytes()); // labels_len: reserved, no labels
         h.update(&(body.len() as u32).to_be_bytes());
@@ -563,14 +614,12 @@ pub fn verify(
         let nargs = be_u16(&e[4..6]);
         let nrets = be_u16(&e[6..8]);
         let declared_max_stack = be_u32(&e[8..12]);
-        // Reserved in `vm-isa-1`. In `vm-isa-2`: `imports`, `fflags` (no bits
-        // defined yet) and a reserved byte.
+        // Reserved in `vm-isa-1`. In `vm-isa-2`: `imports`, `fflags` and a
+        // reserved byte.
+        let fflags = e[14];
         match isa {
-            Isa::V2 if e[14] != 0 => {
-                return Err(RejectReason::UnknownFuncFlags {
-                    func: i,
-                    fflags: e[14],
-                });
+            Isa::V2 if fflags & !(FuncMeta::MARGS | FuncMeta::MRETS) != 0 => {
+                return Err(RejectReason::UnknownFuncFlags { func: i, fflags });
             }
             Isa::V2 if e[15] != 0 => return Err(RejectReason::NonZeroReservedEntry(i)),
             Isa::V1 if be_u32(&e[12..16]) != 0 => {
@@ -611,6 +660,7 @@ pub fn verify(
             nargs,
             nrets,
             declared_max_stack,
+            fflags,
         });
     }
 
@@ -662,6 +712,7 @@ pub fn verify(
 
     // Jump targets: same region, instruction boundary, JUMPDEST. `vm-isa-2`
     // calls: in the import list, which is in first-use order and fully used.
+    // `ARGDATA*` only where there is an argument buffer.
     for (i, f) in funcs.iter().enumerate() {
         let start = f.entry_pc as usize;
         let end = region_end[i] as usize;
@@ -669,6 +720,12 @@ pub fn verify(
         let mut next_slot = 0u32;
         while pc < end {
             let op = code[pc];
+            if matches!(op, opcode::ARGDATASIZE | opcode::ARGDATACOPY) && !f.margs() {
+                return Err(RejectReason::ArgdataWithoutBuffer {
+                    func: i,
+                    pc: pc as u32,
+                });
+            }
             if op == opcode::CALL && isa == Isa::V2 {
                 let slot = be_u32(&code[pc + 1..pc + 5]);
                 if slot as usize >= imports[i].len() {
@@ -770,15 +827,14 @@ pub fn verify(
                     });
                 }
                 let callee = &funcs[index];
-                let nargs = callee.nargs as u64;
-                let nrets = callee.nrets as u64;
-                if h < nargs {
+                let pops = callee.call_pops();
+                if h < pops {
                     return Err(RejectReason::CallHeightUnderflow {
                         func: fi,
                         pc: pc as u32,
                     });
                 }
-                let after = h - nargs + nrets + isa.call_status_words();
+                let after = h - pops + u64::from(callee.nrets) + isa.call_status_words();
                 if after > profile.stack_words_per_frame {
                     return Err(RejectReason::CallResultStackOverflow {
                         func: fi,
@@ -787,12 +843,12 @@ pub fn verify(
                 }
                 after
             } else if op == opcode::RET {
-                if h != f.nrets as u64 {
+                if h != f.ret_height() {
                     return Err(RejectReason::ReturnHeightMismatch {
                         func: fi,
                         pc: pc as u32,
                         height: h,
-                        nrets: f.nrets,
+                        expected: f.ret_height(),
                     });
                 }
                 0
@@ -867,6 +923,12 @@ pub fn verify(
             return Err(RejectReason::TopLevelEntryReturnsValues {
                 func: entry,
                 nrets: funcs[entry].nrets,
+            });
+        }
+        if funcs[entry].fflags != 0 {
+            return Err(RejectReason::TopLevelEntryUsesBuffer {
+                func: entry,
+                fflags: funcs[entry].fflags,
             });
         }
     }
@@ -987,7 +1049,7 @@ mod tests {
             &[0, 0, 0, 2],
             &f.nargs.to_be_bytes(),
             &f.nrets.to_be_bytes(),
-            &[0],
+            &[f.fflags],
             &f.declared_max_stack.to_be_bytes(),
             &[0, 0],
             &(body.len() as u32).to_be_bytes(),
@@ -1026,6 +1088,26 @@ mod tests {
         p.func(0, 0).op(STOP);
         let v1 = p.build(&Profile::default_profile(), Some(0)).unwrap();
         assert_eq!(v1.function_hash(0), None);
+    }
+
+    /// `fflags` is hashed: the same body with and without a buffer flag hashes differently.
+    #[test]
+    fn function_hash_binds_fflags() {
+        let hashes: Vec<[u8; 32]> = [0, FuncMeta::MARGS, FuncMeta::MRETS, 3]
+            .into_iter()
+            .map(|flags| {
+                let mut p = Program::with_isa(Isa::V2);
+                p.func(0, 0).flags(flags).op(STOP);
+                let art = p.build(&profile(), None).unwrap();
+                assert_eq!(art.funcs()[0].fflags, flags);
+                let h = art.function_hash(0).unwrap();
+                assert_eq!(h, digest(&preimage(&art, 0, &[])));
+                h
+            })
+            .collect();
+        for (i, h) in hashes.iter().enumerate() {
+            assert!(!hashes[i + 1..].contains(h), "flags {i}");
+        }
     }
 
     /// The tags are `SELF` and `0x01` only: the reserved recursive-group tag

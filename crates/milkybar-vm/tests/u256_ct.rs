@@ -2,7 +2,8 @@
 //! variable-time implementations they replaced (Knuth's algorithm D, a limb-by-limb early-exit
 //! `cmp`, and shifts over `4 - s / 64` limbs), kept here verbatim as the oracle; `DIV`, `SDIV`,
 //! `MOD` and `SMOD` still use that Knuth division (`divrem_public`) and are checked too. Edge
-//! words, every shift amount and seeded random words must give bit-identical results.
+//! words, every shift amount and seeded random words must give bit-identical results. The masked
+//! `CSELECT` (`U256::cselect`) is checked against a branching select the same way.
 
 use std::cmp::Ordering;
 
@@ -352,5 +353,18 @@ fn modular_ops_match() {
                 "mulmod {a:?} {b:?} {n:?}"
             );
         }
+    }
+}
+
+#[test]
+fn cselect_matches_the_branching_oracle() {
+    let w = words();
+    let mut rng = SplitMix(0xC5E1);
+    for c in &w {
+        let a = w[(rng.next() % w.len() as u64) as usize];
+        let b = w[(rng.next() % w.len() as u64) as usize];
+        let want = if *c != U256::ZERO { a.0 } else { b.0 };
+        assert_eq!(U256::cselect(*c, a, b).0, want, "cselect {c:?}");
+        assert_eq!(U256::cselect(*c, a, a), a);
     }
 }

@@ -309,3 +309,38 @@ fn push_immediates_are_big_endian() {
     });
     assert_eq!(returned_word(got), U256::from_u64(0x0102));
 }
+
+/// `CSELECT` (`vm-isa-2`) on `c` = 0, 1, `2^255`, `2^256 - 1` and seeded random words, against
+/// a plain branching reference.
+#[test]
+fn cselect_vectors() {
+    let profile = Profile {
+        gas_schedule_id: 2,
+        ..profile()
+    };
+    let mut p = milkybar_vm::asm::Program::with_isa(milkybar_vm::Isa::V2);
+    return_top(p.func(3, 0).op(CSELECT));
+    let art = p.build(&profile, Some(0)).unwrap();
+    // `c` on top, then `a`, then `b`.
+    let select = |c: U256, a: U256, b: U256| match support::execute(&art, 0, &[b, a, c], &profile) {
+        Ok(Outcome::Success { output, .. }) => U256::from_be_slice(&output),
+        other => panic!("{other:?}"),
+    };
+    let mut state = 0x5E1E_C7E5_u64;
+    let mut random = || {
+        U256(std::array::from_fn(|_| {
+            state = state
+                .wrapping_mul(6_364_136_223_846_793_005)
+                .wrapping_add(1_442_695_040_888_963_407);
+            state
+        }))
+    };
+    let mut conditions = vec![U256::ZERO, U256::ONE, hex_word(MSB), hex_word(MAX)];
+    conditions.extend((0..16).map(|_| random()));
+    for c in conditions {
+        let (a, b) = (random(), random());
+        let want = if c.is_zero() { b } else { a };
+        assert_eq!(select(c, a, b), want, "c = {c:?}");
+        assert_eq!(U256::cselect(c, a, b), want, "c = {c:?}");
+    }
+}

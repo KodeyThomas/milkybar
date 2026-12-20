@@ -41,6 +41,12 @@ pub fn execute_observed<O: Observer + ?Sized>(
             got: args.len(),
         });
     }
+    if f.fflags != 0 {
+        return Err(HostError::EntryUsesBuffer {
+            entry,
+            fflags: f.fflags,
+        });
+    }
     if profile.stack_words_per_frame < artifact.profile_stack_limit() {
         return Err(HostError::ProfileStackTooSmall {
             profile: profile.stack_words_per_frame,

@@ -1,5 +1,5 @@
 //! ISA versioning: `vm-isa-1` pairs with schedule 1 and `vm-isa-2` with schedule 2, which
-//! adds the `XOP` precompile prefix and reprices `MULMOD`.
+//! adds the `XOP` precompile prefix, `CSELECT` and `ARGDATA*`, and reprices `MULMOD`.
 
 mod support;
 
@@ -211,11 +211,39 @@ fn opcode_enums_cover_the_tables() {
     for byte in 0..=u8::MAX {
         let op = Op::decode(byte);
         assert_eq!(op.is_some(), Isa::V2.info(byte).is_some(), "{byte:#04x}");
-        assert_eq!(info(byte).is_some(), op.is_some_and(|op| op != Op::Xop));
+        let v2_only = [Op::Xop, Op::CSelect, Op::ArgDataSize, Op::ArgDataCopy];
+        assert_eq!(
+            info(byte).is_some(),
+            op.is_some_and(|op| !v2_only.contains(&op))
+        );
+        assert_eq!(Isa::V1.info(byte), info(byte));
         assert_eq!(op.map(Op::byte), op.map(|_| byte));
         let xop = XopOp::decode(byte);
         let assigned = (0..=u8::MAX).any(|mode| precompile::info(byte, mode).is_some());
         assert_eq!(xop.is_some(), assigned, "precompile {byte:#04x}");
         assert_eq!(xop.map(XopOp::byte), xop.map(|_| byte));
     }
+}
+
+/// Rework M4a's rows of schedule 2 (`README.md`, R6a and R5): `CSELECT` at `G_VERYLOW`,
+/// `ARGDATASIZE` at `G_BASE` and `ARGDATACOPY` at `G_VERYLOW` plus its copy and expansion.
+/// Version 1 has none of the three.
+#[test]
+fn isa2_buffer_and_select_opcodes() {
+    for (op, len, gas, stack) in [
+        (CSELECT, 1, 3, (3, 1)),
+        (ARGDATASIZE, 1, 2, (0, 1)),
+        (ARGDATACOPY, 1, 3, (3, 0)),
+    ] {
+        let want = Info {
+            len,
+            gas,
+            stack: Some(stack),
+        };
+        assert_eq!(Isa::V2.info(op), Some(want), "{op:#04x}");
+        assert_eq!(Isa::V1.info(op), None, "{op:#04x}");
+        let v1 = verify(&raw(&[op, STOP], 0), &profile(1), None).unwrap_err();
+        assert_eq!(v1, RejectReason::InvalidOpcode { pc: 0, op });
+    }
+    assert_eq!((CSELECT, ARGDATASIZE, ARGDATACOPY), (0x0C, 0x36, 0x37));
 }
