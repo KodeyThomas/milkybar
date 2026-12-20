@@ -252,3 +252,59 @@ fn point_targets_outside_the_closure_fragment_are_unknown() {
         std::fs::remove_file(path).expect("remove protocol");
     }
 }
+
+const SEED: &str = "0x1111111111111111111111111111111111111111111111111111111111111111";
+
+/// Each goal's line and verdict, from the text report.
+fn verdicts(o: &Output) -> Vec<String> {
+    let out = String::from_utf8_lossy(&o.stdout);
+    let kinds = ["HOLDS", "ATTACK", "UNKNOWN", "UNSUPPORTED", "VACUOUS"];
+    (out.lines())
+        .filter(|l| l.starts_with("  line ") && kinds.iter().any(|k| l.ends_with(k)))
+        .map(String::from)
+        .collect()
+}
+
+/// `--engine vm` and `--engine both` give the AST engine's verdicts on a protocol the
+/// symbolic VM summarizes whole, and name the engine in the header and in JSON.
+#[test]
+fn the_vm_engine_agrees_where_it_summarizes() {
+    let file = "examples/goals/schnorr.mb";
+    let ast = attack(&[file, "--seed", SEED]);
+    for engine in ["vm", "both"] {
+        let o = attack(&[file, "--seed", SEED, "--engine", engine]);
+        assert_eq!(code(&o), code(&ast), "{engine}");
+        assert_eq!(verdicts(&o), verdicts(&ast), "{engine}");
+        let out = String::from_utf8_lossy(&o.stdout);
+        assert!(out.contains(&format!("  engine: {engine}\n")), "{out}");
+        assert!(!out.contains("engines "), "{out}");
+        let json = attack(&[file, "--seed", SEED, "--engine", engine, "--json"]);
+        let json = String::from_utf8_lossy(&json.stdout);
+        assert!(
+            json.lines()
+                .all(|l| l.contains(&format!("\"engine\":\"{engine}\"")))
+        );
+    }
+    assert!(!String::from_utf8_lossy(&ast.stdout).contains("engine:"));
+    assert_eq!(code(&attack(&[file, "--engine", "nope"])), 1);
+}
+
+/// Where the summary has a gap the VM engine is `UNKNOWN`; under `both` the AST engine's
+/// confirmed `ATTACK` stands and the disagreement is printed, in text and in JSON.
+#[test]
+fn both_engines_keep_an_attack_and_print_the_disagreement() {
+    let file = "examples/heldout/r06_inv_tag.mb";
+    let vm = attack(&[file, "--seed", SEED, "--engine", "vm"]);
+    assert_eq!(code(&vm), 3);
+    assert!(verdicts(&vm).iter().all(|v| v.ends_with("UNKNOWN")));
+    let both = attack(&[file, "--seed", SEED, "--engine", "both"]);
+    assert_eq!(code(&both), 2);
+    assert_eq!(verdicts(&both), verdicts(&attack(&[file, "--seed", SEED])));
+    let out = String::from_utf8_lossy(&both.stdout);
+    assert!(out.contains("engines differ: ast ATTACK"), "{out}");
+    assert!(out.contains("vm: confirmed on vm-isa-2"), "{out}");
+    let json = attack(&[file, "--seed", SEED, "--engine", "both", "--json"]);
+    let json = String::from_utf8_lossy(&json.stdout);
+    assert!(json.contains(r#""engines":{"#), "{json}");
+    assert!(json.contains(r#""conflict":false"#), "{json}");
+}

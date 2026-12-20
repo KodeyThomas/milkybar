@@ -109,6 +109,11 @@ impl ConfirmVm {
         })
     }
 
+    /// The profile replays lower for.
+    pub fn profile(&self) -> &Profile {
+        &self.profile
+    }
+
     /// The ISA version the profile lowers for.
     pub fn isa(&self) -> u16 {
         milkybar_lower::target_isa(&self.profile).version()

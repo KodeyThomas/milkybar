@@ -52,7 +52,14 @@ fn spec_of(cmd: &str, args: &[String]) -> Option<Spec> {
         ),
         "attack" => spec(
             &["--json", "--confirm-vm", "--no-confirm-vm"],
-            &["--profile", "--gas", "--isa", "--budget", "--seed"],
+            &[
+                "--profile",
+                "--gas",
+                "--isa",
+                "--budget",
+                "--seed",
+                "--engine",
+            ],
             one,
         ),
         "lang" if args.first().is_some_and(|a| a == "audit") => {

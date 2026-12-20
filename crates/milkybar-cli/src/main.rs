@@ -12,6 +12,7 @@ mod compile;
 mod confirm_vm;
 mod ct;
 mod diag;
+mod engine;
 mod exec;
 mod flags;
 mod fuzz;
@@ -51,13 +52,16 @@ const HELP: &[(&str, &str)] = &[
     ),
     (
         "attack",
-        "milkybar attack <file.mb> [--budget N] [--seed HEX] [--json] [--no-confirm-vm | [--profile P] [--gas N] [--isa 1|2]]
+        "milkybar attack <file.mb> [--engine ast|vm|both] [--budget N] [--seed HEX] [--json] [--no-confirm-vm | [--profile P] [--gas N] [--isa 1|2]]
   Search for an attack on every goal. Exits 0 if every goal HOLDS or is VACUOUS, 1 on an
   error, 2 on any ATTACK, 3 otherwise (UNKNOWN, UNSUPPORTED or no goals), and 4 when
   the VM cannot reproduce an attack. Each ATTACK is replayed on the lowered roles; a protocol
   that does not compile keeps its verdict, marked unconfirmed.
   --budget N     attacker configurations to search (default 20000)
   --seed HEX     0x plus 64 hex digits; the seed used is printed to stderr
+  --engine E     ast (the default), vm (the attack engine over the symbolic VM's entry
+                 summaries, at vm-isa-2) or both (each goal's more conservative verdict; a
+                 goal one engine proves and the other attacks is UNKNOWN and exits 5)
   --json         one JSON object per goal (see crates/milkybar-cli/README.md)
   --no-confirm-vm
                  skip the VM replay (--confirm-vm, the default, is a no-op)
@@ -265,6 +269,11 @@ fn parse_or_exit(path: &str, source: &str) -> milkybar_core::ast::Protocol {
 /// The RNG for `run` and `attack`: seeded by `--seed`, else from the OS. The seed
 /// goes to stderr so any run can be reproduced.
 fn seeded_rng(seed: Option<[u8; 32]>) -> Sha256CtrDrbg {
+    Sha256CtrDrbg::new(resolve_seed(seed))
+}
+
+/// `--seed`'s value, else one from the OS; printed to stderr either way.
+fn resolve_seed(seed: Option<[u8; 32]>) -> [u8; 32] {
     let seed = seed.unwrap_or_else(|| {
         let mut seed = [0u8; 32];
         milkybar_core::runtime::OsRng.fill_bytes(&mut seed);
@@ -272,7 +281,7 @@ fn seeded_rng(seed: Option<[u8; 32]>) -> Sha256CtrDrbg {
     });
     let hex: String = seed.iter().map(|b| format!("{b:02x}")).collect();
     eprintln!("seed: 0x{hex}");
-    Sha256CtrDrbg::new(seed)
+    seed
 }
 
 fn run_cmd(path: &str, args: &flags::Args) {
@@ -328,6 +337,9 @@ fn attack_cmd(path: &str, args: &flags::Args) {
         parse_seed_arg(v).unwrap_or_else(|_| usage("--seed needs 0x plus 64 lowercase hex digits"))
     });
     let json = args.has("--json");
+    let engine = args.value("--engine").map_or(engine::Engine::Ast, |v| {
+        engine::Engine::parse(v).unwrap_or_else(|| usage("--engine needs ast, vm or both"))
+    });
     let source = &read_source(path);
     let ast = parse_or_exit(path, source);
 
@@ -342,14 +354,23 @@ fn attack_cmd(path: &str, args: &flags::Args) {
         vm.ill_formed(&ill_formed);
     }
 
-    let mut rng = seeded_rng(seed);
+    let vm_profile = vm.as_ref().map_or_else(
+        || isa::apply(milkybar_vm::Profile::default_profile(), isa::DEFAULT),
+        |vm| vm.profile().clone(),
+    );
+    // Both engines draw from the same seed.
+    let seed = resolve_seed(seed);
+    let rng = || Sha256CtrDrbg::new(seed);
     let searched = {
         let goals = ast.goals.len();
         let _progress = tty::Progress::start(format!(
             "searching {goals} goal(s), budget {}",
             options.budget
         ));
-        milkybar_core::attack::attack(&ast, &options, &mut rng)
+        match engine {
+            engine::Engine::Vm => engine::vm_report(&ast, &vm_profile, &options, &mut rng()),
+            _ => milkybar_core::attack::attack(&ast, &options, &mut rng()),
+        }
     };
     let report = match searched {
         Ok(r) => r,
@@ -360,6 +381,31 @@ fn attack_cmd(path: &str, args: &flags::Args) {
             process::exit(1);
         }
     };
+    // Under `both`, the VM engine runs with the same seed and each goal takes the more
+    // conservative verdict.
+    let (report, disagreements) = match engine {
+        engine::Engine::Both => {
+            let other = engine::vm_report(&ast, &vm_profile, &options, &mut rng());
+            match other {
+                Ok(other) if engine::same_goals(&report.results, &other.results) => {
+                    engine::merge(report, &other)
+                }
+                Ok(_) => {
+                    eprintln!("error: the engines report different goals");
+                    process::exit(1);
+                }
+                Err(d) => {
+                    eprint!("{}", diag::render(&d, path, source));
+                    process::exit(1);
+                }
+            }
+        }
+        _ => {
+            let none = report.results.iter().map(|_| None).collect();
+            (report, none)
+        }
+    };
+    let conflicts = engine::conflicts(&disagreements);
 
     let header = attack_header::lines(&ast, report.sessions);
     if json {
@@ -372,7 +418,7 @@ fn attack_cmd(path: &str, args: &flags::Args) {
         for n in &report.notes {
             eprintln!("note: {n}");
         }
-        for r in &report.results {
+        for (r, d) in report.results.iter().zip(&disagreements) {
             let replay = match (&r.verdict, vm.as_mut()) {
                 (Verdict::Attack { attack_trace, .. }, Some(vm)) => {
                     Some((vm.confirm(&ast, source, attack_trace), vm.isa()))
@@ -380,16 +426,21 @@ fn attack_cmd(path: &str, args: &flags::Args) {
                 _ => None,
             };
             let line = r.span.line_col(source).0;
-            println!("{}", attack_json::goal(line, r, replay.as_ref()));
+            let goal = attack_json::goal(line, r, replay.as_ref());
+            println!("{}", attack_json::with_engine(goal, engine, d.as_ref()));
         }
         if let Some(vm) = &vm {
             vm.exit_if_not_reproduced();
         }
+        engine_exit(conflicts);
         attack_exit(&report);
     }
     println!("protocol {}", ast.name.name);
     for h in &header {
         println!("  {h}");
+    }
+    if engine != engine::Engine::Ast {
+        println!("  engine: {}", engine.name());
     }
     if static_errors > 0 {
         println!(
@@ -399,18 +450,28 @@ fn attack_cmd(path: &str, args: &flags::Args) {
     for n in &report.notes {
         println!("  note: {n}");
     }
-    for r in &report.results {
+    for (r, d) in report.results.iter().zip(&disagreements) {
         let (line, _) = r.span.line_col(source);
         let verdict = |label| tty::verdict_line(line, &r.goal, label);
+        let differ = d.as_ref().map(|d| {
+            let (a, v) = (engine::kind(&d.ast), engine::kind(&d.vm));
+            let what = if d.conflict { "CONFLICT" } else { "differ" };
+            format!(
+                "\n      engines {what}: ast {a} ({}); vm {v} ({})",
+                engine::reason(&d.ast),
+                engine::reason(&d.vm)
+            )
+        });
+        let differ = differ.unwrap_or_default();
         match &r.verdict {
-            Verdict::Holds(m) => println!("{}\n      {m}", verdict("HOLDS")),
+            Verdict::Holds(m) => println!("{}\n      {m}{differ}", verdict("HOLDS")),
             Verdict::Attack {
                 summary,
                 trace,
                 derivation,
                 attack_trace,
             } => {
-                println!("{}\n      {summary}", verdict("ATTACK"));
+                println!("{}\n      {summary}{differ}", verdict("ATTACK"));
                 let tty = tty::stdout_is_tty();
                 if let Some(vm) = vm.as_mut() {
                     let replay = vm.confirm(&ast, source, attack_trace);
@@ -431,16 +492,32 @@ fn attack_cmd(path: &str, args: &flags::Args) {
                     println!("        {t}");
                 }
             }
-            Verdict::Unknown(m) => println!("{}\n      {m}", verdict("UNKNOWN")),
-            Verdict::Unsupported(m) => println!("{}\n      {m}", verdict("UNSUPPORTED")),
-            Verdict::Vacuous(m) => println!("{}\n      {m}", verdict("VACUOUS")),
+            Verdict::Unknown(m) => println!("{}\n      {m}{differ}", verdict("UNKNOWN")),
+            Verdict::Unsupported(m) => {
+                println!("{}\n      {m}{differ}", verdict("UNSUPPORTED"))
+            }
+            Verdict::Vacuous(m) => println!("{}\n      {m}{differ}", verdict("VACUOUS")),
         }
     }
     if let Some(vm) = &vm {
         vm.exit_if_not_reproduced();
     }
+    engine_exit(conflicts);
     attack_exit(&report);
 }
+
+/// Exit with [`ENGINE_CONFLICT`] if the engines conflict on any goal.
+fn engine_exit(conflicts: usize) {
+    if conflicts > 0 {
+        eprintln!(
+            "error: the AST and VM engines conflict on {conflicts} goal(s): one proves what the other attacks"
+        );
+        process::exit(ENGINE_CONFLICT);
+    }
+}
+
+/// `milkybar attack --engine both`: a goal one engine proves and the other attacks.
+const ENGINE_CONFLICT: i32 = 5;
 
 /// Exit 0 when every goal HOLDS or is VACUOUS, 2 on any ATTACK, else 3.
 fn attack_exit(report: &milkybar_core::attack::AttackReport) -> ! {
