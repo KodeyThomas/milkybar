@@ -1,6 +1,9 @@
 //! Both arms of the Keccak-256 acceptance gate, with negative controls.
 
-use milkybar_keccak_acceptance::{
+#[path = "keccak_acceptance/mod.rs"]
+mod keccak_acceptance;
+
+use keccak_acceptance::{
     AcceptanceRun, CompiledResult, CompiledRun, DECLARED_CALL_DEPTH, DECLARED_FUEL,
     DECLARED_MEM_BYTES, HashCase, KAT_PATH, compile_library, compiled_profile, declared_options,
     first_mismatch, hex, load_kat, load_multi_block_keccak, run_compiled_vectors, run_interpreter,

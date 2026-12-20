@@ -2,6 +2,8 @@
 //! row, with the randomness and the network supplied by the caller. See the crate README.
 
 mod network;
+#[cfg(feature = "oracle")]
+pub mod oracle;
 pub mod replay;
 pub mod report;
 

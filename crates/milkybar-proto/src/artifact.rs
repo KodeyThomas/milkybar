@@ -8,8 +8,8 @@ use milkybar_lang::{SourceMap, U256, module};
 use milkybar_lower::{EntryShape, LoweredSet, Manifest, lower_entries};
 use milkybar_vm::{Outcome, Profile};
 
-use crate::Generated;
 use crate::drive::{Executor, Stop};
+use crate::{Generated, Ty};
 
 /// The lowered artifacts of a generated protocol, in [`Generated`] order.
 pub struct Artifacts {
@@ -21,6 +21,9 @@ pub struct Artifacts {
     /// without entries.
     pub roles: Vec<Option<LoweredSet>>,
     pub global_verify: Option<LoweredSet>,
+    /// Helper artifact holding `mbp_point_wire` and the profile it was lowered under; kept out of
+    /// [`Artifacts::all`] so role artifacts, manifests, and sidecars stay unchanged.
+    point_wire: Option<(LoweredSet, Profile)>,
 }
 
 impl Artifacts {
@@ -33,6 +36,32 @@ impl Artifacts {
     pub fn get(&self, symbol: &str) -> Option<(&LoweredSet, &Manifest)> {
         self.all()
             .find_map(|set| Some((set, set.entries.iter().find(|m| m.symbol == symbol)?)))
+    }
+
+    /// Convert a point stored in role state into its wire encoding by executing `mbp_point_wire`
+    /// on the VM.
+    pub fn point_wire(&self, raw: &[u8]) -> Result<Vec<u8>, String> {
+        let (set, profile) = self
+            .point_wire
+            .as_ref()
+            .ok_or_else(|| "no mbp_point_wire artifact for this protocol".to_string())?;
+        let manifest = set
+            .entries
+            .iter()
+            .find(|m| m.symbol == "mbp_point_wire")
+            .ok_or_else(|| "mbp_point_wire entry missing from helper artifact".to_string())?;
+        let byte = |&b: &u8| Value::Int(U256::from_u64(u64::from(b)));
+        let words = manifest
+            .encode_args(&[Value::Array(raw.iter().map(byte).collect())])
+            .map_err(|e| format!("mbp_point_wire encode_args: {e:?}"))?;
+        let outcome = set
+            .artifact
+            .execute(manifest.function_index, &words, profile)
+            .map_err(|e| format!("mbp_point_wire execute: {e:?}"))?;
+        match outcome {
+            Outcome::Success { output, .. } => Ok(output),
+            other => Err(format!("mbp_point_wire: {other:?}")),
+        }
     }
 }
 
@@ -83,11 +112,30 @@ impl<'a> Prepared<'a> {
             .as_ref()
             .map(|v| lower(vec![&v.symbol]))
             .transpose()?;
+        let has_point = self
+            .generated
+            .roles
+            .iter()
+            .any(|r| r.state.iter().any(|v| v.ty == Ty::Point))
+            && self.program.function("mbp_point_wire").is_some();
+        let point_wire = has_point
+            .then(|| {
+                let pw_profile = Profile::default_profile();
+                lower_entries(&self.program, &[("mbp_point_wire", shape)], &pw_profile)
+                    .map(|set| (set, pw_profile))
+                    .map_err(|errors| {
+                        let e = &errors[0];
+                        let line = e.span.line_col(&self.source).0;
+                        format!("mbp_point_wire: {} (line {line})", e.kind)
+                    })
+            })
+            .transpose()?;
         Ok(Artifacts {
             source: self.source,
             sources: self.sources,
             roles,
             global_verify,
+            point_wire,
         })
     }
 }

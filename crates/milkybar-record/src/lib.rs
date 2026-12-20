@@ -7,7 +7,7 @@ use std::fs;
 use std::path::{Path, PathBuf};
 
 use milkybar_cert::digest::{
-    hex_digits, hex_of_digest, is_lower_hex_40, parse_hex32, sha256_bytes, source_bundle_digest,
+    hex_digits, hex_of_digest, is_lower_hex_40, sha256_bytes, source_bundle_digest,
 };
 use milkybar_cert::json::{Value, parse_strict_canonical, to_canonical_bytes};
 use milkybar_cert::model::{
@@ -21,10 +21,8 @@ use milkybar_core::ast::{GoalKind, MAX_SESSIONS, Protocol, StepItem};
 use milkybar_core::attack::{
     AttackOptions, AttackReport, MAX_ATTACK_WORK, MAX_SECRECY_EXTRA, Verdict,
 };
-use rand_core::{CryptoRng, RngCore};
-use sha2::{Digest, Sha256};
+pub use milkybar_core::drbg::{SEED_ALGORITHM, Sha256CtrDrbg};
 
-pub const SEED_ALGORITHM: &str = "sha256-ctr-drbg-v1";
 pub const MODEL_PATH: &str = "models/legacy-v1.json";
 pub const MANIFEST_PATH: &str = "models/legacy-v1/evidence.json";
 
@@ -57,76 +55,6 @@ impl std::error::Error for RecordError {}
 fn err(msg: impl Into<String>) -> RecordError {
     RecordError(msg.into())
 }
-
-/// `sha256-ctr-drbg-v1`: block `i` is `SHA-256(master || i as u64 BE)`, consumed sequentially.
-pub struct Sha256CtrDrbg {
-    master: [u8; 32],
-    counter: u64,
-    block: [u8; 32],
-    offset: usize,
-}
-
-impl Sha256CtrDrbg {
-    pub fn new(master: [u8; 32]) -> Self {
-        let mut drbg = Self {
-            master,
-            counter: 0,
-            block: [0u8; 32],
-            offset: 32,
-        };
-        drbg.refill();
-        drbg
-    }
-
-    fn refill(&mut self) {
-        let mut hasher = Sha256::new();
-        hasher.update(self.master);
-        hasher.update(self.counter.to_be_bytes());
-        let out = hasher.finalize();
-        self.block.copy_from_slice(&out);
-        self.counter = self.counter.wrapping_add(1);
-        self.offset = 0;
-    }
-
-    pub fn master(&self) -> [u8; 32] {
-        self.master
-    }
-}
-
-impl RngCore for Sha256CtrDrbg {
-    fn next_u32(&mut self) -> u32 {
-        let mut bytes = [0u8; 4];
-        self.fill_bytes(&mut bytes);
-        u32::from_be_bytes(bytes)
-    }
-
-    fn next_u64(&mut self) -> u64 {
-        let mut bytes = [0u8; 8];
-        self.fill_bytes(&mut bytes);
-        u64::from_be_bytes(bytes)
-    }
-
-    fn fill_bytes(&mut self, dest: &mut [u8]) {
-        let mut written = 0usize;
-        while written < dest.len() {
-            if self.offset == self.block.len() {
-                self.refill();
-            }
-            let take = (self.block.len() - self.offset).min(dest.len() - written);
-            dest[written..written + take]
-                .copy_from_slice(&self.block[self.offset..self.offset + take]);
-            self.offset += take;
-            written += take;
-        }
-    }
-
-    fn try_fill_bytes(&mut self, dest: &mut [u8]) -> Result<(), rand_core::Error> {
-        self.fill_bytes(dest);
-        Ok(())
-    }
-}
-
-impl CryptoRng for Sha256CtrDrbg {}
 
 #[derive(Debug, Clone)]
 pub struct RecordOptions {
@@ -756,5 +684,5 @@ pub fn record(options: &RecordOptions) -> Result<RecordOutput, RecordError> {
 }
 
 pub fn parse_seed_arg(text: &str) -> Result<[u8; 32], RecordError> {
-    parse_hex32(text).ok_or_else(|| err("seed must be 0x plus 64 lowercase hex digits"))
+    milkybar_core::drbg::parse_seed_arg(text).map_err(err)
 }

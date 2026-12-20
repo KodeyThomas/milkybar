@@ -13,8 +13,11 @@ milkybar-proto = { path = "../milkybar-proto" }
 milkybar-vm = { path = "../milkybar-vm" }
 rand_core = "0.6.4"
 
+[features]
+oracle = ["milkybar-core/oracle"]
+
 [dev-dependencies]
-milkybar-oracle = { path = "../milkybar-oracle" }
+milkybar-host = { path = ".", features = ["oracle"] }
 
 [lints]
 workspace = true

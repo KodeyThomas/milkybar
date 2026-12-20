@@ -64,7 +64,7 @@ fn group_matches_the_reference_meanings() {
         let word = |b: &[u8; 32]| format!("0x{}", hex(b).trim_start_matches('0'));
         assert_eq!(g.curve.order.to_hex(), word(&spec.order), "{name}");
         assert_eq!(g.curve.descriptor[0].to_hex(), word(&spec.field), "{name}");
-        let runtime: Vec<_> = milkybar_oracle::generator_points(&proto)
+        let runtime: Vec<_> = milkybar_host::oracle::generator_points(&proto)
             .unwrap()
             .into_iter()
             .map(|(n, p)| (n, p.display()))

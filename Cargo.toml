@@ -9,11 +9,9 @@ members = [
     "crates/milkybar-proto",
     "crates/milkybar-host",
     "crates/milkybar-fuzz",
-    "crates/milkybar-keccak-acceptance",
     "crates/milkybar-cert",
     "crates/milkybar-record",
     "crates/milkybar-precompile-oracle",
-    "crates/milkybar-oracle",
     "crates/milkybar-symvm",
 ]
 

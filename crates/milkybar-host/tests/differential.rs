@@ -11,9 +11,9 @@ use milkybar_core::ast::Protocol;
 use milkybar_core::group::{self, GroupId, twin};
 use milkybar_core::runtime::Fault;
 use milkybar_core::span::Severity;
+use milkybar_host::oracle::{RunOptions, runtime_output};
 use milkybar_host::report::{Output, host_output};
 use milkybar_host::{FaultNetwork, Host, RngDraws, SplitMix64};
-use milkybar_oracle::{RunOptions, runtime_output};
 use milkybar_proto::{Channel, artifact};
 use milkybar_vm::Profile;
 
@@ -44,7 +44,8 @@ fn runnable() -> Vec<(String, String, Protocol)> {
                 return None;
             }
             let report =
-                milkybar_oracle::run(&proto, &RunOptions::default(), &mut SplitMix64(1)).ok()?;
+                milkybar_host::oracle::run(&proto, &RunOptions::default(), &mut SplitMix64(1))
+                    .ok()?;
             let name = path.strip_prefix(&root).unwrap().display().to_string();
             report.all_passed().then_some((name, source, proto))
         })
@@ -76,7 +77,7 @@ fn outputs(
         faults: faults.to_vec(),
     };
     let trace = faults.is_empty();
-    let ours = milkybar_oracle::run(proto, &options, &mut SplitMix64(seed))
+    let ours = milkybar_host::oracle::run(proto, &options, &mut SplitMix64(seed))
         .map(|r| runtime_output(proto, source, &r, trace))
         .map_err(|d| d.message);
     let mut net = FaultNetwork {
@@ -247,7 +248,8 @@ fn secp256k1_twins_match_the_runtime() {
             let source = twin(&source, group::Profile::SECP256K1)?;
             let proto = milkybar_core::parser::parse_str(&source).ok()?;
             let report =
-                milkybar_oracle::run(&proto, &RunOptions::default(), &mut SplitMix64(1)).ok()?;
+                milkybar_host::oracle::run(&proto, &RunOptions::default(), &mut SplitMix64(1))
+                    .ok()?;
             report
                 .all_passed()
                 .then(|| (format!("{name}@secp256k1"), source, proto))
