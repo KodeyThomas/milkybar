@@ -12,11 +12,13 @@
 
 use std::collections::HashMap;
 
-use milkybar_core::attack::summary::{Check, Entry, Node as Term, NodeId as TermId, Part, Summary};
+use milkybar_core::attack::summary::{
+    Check, Entry, Message, Node as Term, NodeId as TermId, Part, Summary,
+};
 use milkybar_core::group::{Elem, Fq};
 use milkybar_proto::artifact::{self, Artifacts};
 use milkybar_proto::drive::{self, Executor, Stop};
-use milkybar_proto::{AssertKind, EntryKind, Generated, Role, Ty};
+use milkybar_proto::{AssertKind, Channel, EntryKind, Generated, Role, Ty};
 use milkybar_vm::{Outcome, Profile, U256};
 
 use crate::pin::PINS;
@@ -31,8 +33,8 @@ pub fn summarize(
     checks: usize,
 ) -> Summary {
     summarize_entries(g, artifacts, profile, checks).unwrap_or_else(|gap| Summary {
-        entries: Vec::new(),
         gap: Some(gap),
+        ..Summary::default()
     })
 }
 
@@ -99,7 +101,19 @@ fn summarize_entries(
             entries.push(Resolve::new(g, role, e, &honest).entry()?);
         }
     }
-    Ok(Summary { entries, gap: None })
+    let messages = (g.messages.iter())
+        .map(|m| Message {
+            from: m.from.clone(),
+            to: m.to.clone(),
+            var: m.var.clone(),
+            known: m.channel == Channel::Known,
+        })
+        .collect();
+    Ok(Summary {
+        entries,
+        messages,
+        gap: None,
+    })
 }
 
 /// The pinned rows of `group`, as the manifest names them (`tests/lift_corpus.rs`).
@@ -158,6 +172,7 @@ fn random_inputs(
                 }
                 Ty::Bytes(n) => inbox.extend(rng.bytes(n)),
                 Ty::Bool => inbox.push(rng.bytes(1)[0] & 1),
+                Ty::Counter => inbox.extend(rng.bytes(8)),
             }
         }
         out.push(Input::Bytes(inbox));

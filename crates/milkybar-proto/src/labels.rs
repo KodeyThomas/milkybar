@@ -70,7 +70,7 @@ fn bindings<'p>(proto: &'p Protocol, role: &'p str) -> impl Iterator<Item = &'p 
         .flatten()
         .filter_map(|s| match s {
             LocalStmt::Binding(b) => Some(b),
-            LocalStmt::Assert(_) => None,
+            LocalStmt::Assert(_) | LocalStmt::Set(_) => None,
         });
     own.chain(local)
 }
@@ -184,7 +184,7 @@ pub(crate) fn label(proto: &Protocol, roles: &[RoleGen], messages: &[Message]) -
         .flat_map(|b| {
             b.stmts.iter().filter_map(|s| match s {
                 LocalStmt::Assert(a) => Some((Some(b.role.name.as_str()), a)),
-                LocalStmt::Binding(_) => None,
+                LocalStmt::Binding(_) | LocalStmt::Set(_) => None,
             })
         });
     let verify_checks = proto.verifies.iter().flat_map(|v| {

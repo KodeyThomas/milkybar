@@ -135,6 +135,17 @@ pub fn fixed(group: GroupId, ty: Ty, h: &[u8]) -> Vec<Candidate> {
         Ty::Bool => [0u8, 1, 2, 0xff]
             .map(|b| (format!("byte {b:#04x}"), vec![b]))
             .to_vec(),
+        Ty::Counter => {
+            let c = u64::from_be_bytes(h.try_into().expect("a Counter is 8 bytes"));
+            let mut out = vec![named("0", vec![0; 8]), named("2^64-1", vec![0xff; 8])];
+            out.extend(
+                [c.checked_sub(1), c.checked_add(1)]
+                    .into_iter()
+                    .flatten()
+                    .map(|v| (format!("{v}"), v.to_be_bytes().to_vec())),
+            );
+            out
+        }
     }
 }
 

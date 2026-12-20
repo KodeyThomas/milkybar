@@ -727,6 +727,23 @@ impl<'tok> Parser<'tok> {
                 TokenKind::Secret | TokenKind::Public | TokenKind::Nonce | TokenKind::Let => {
                     items.push(RoleItem::Binding(self.parse_binding_stmt()?));
                 }
+                // `state` is contextual: a modifier only before a label.
+                TokenKind::Ident(w)
+                    if w == "state"
+                        && matches!(
+                            self.peek_at(1).kind,
+                            TokenKind::Secret
+                                | TokenKind::Public
+                                | TokenKind::Nonce
+                                | TokenKind::Let
+                        ) =>
+                {
+                    let start = self.advance().span;
+                    let mut b = self.parse_binding_stmt()?;
+                    b.state = true;
+                    b.span = start.merge(b.span);
+                    items.push(RoleItem::Binding(b));
+                }
                 other => {
                     return Err(Diagnostic::error(
                         codes::SYNTAX,
@@ -789,6 +806,7 @@ impl<'tok> Parser<'tok> {
 
         Ok(BindingStmt {
             kind,
+            state: false,
             name,
             ty,
             value,
@@ -852,6 +870,23 @@ impl<'tok> Parser<'tok> {
                 TokenKind::Assert => {
                     stmts.push(LocalStmt::Assert(self.parse_assert_stmt()?));
                 }
+                // `set` is contextual: `set NAME = EXPR;`.
+                TokenKind::Ident(w)
+                    if w == "set"
+                        && matches!(self.peek_at(1).kind, TokenKind::Ident(_))
+                        && self.peek_at(2).kind == TokenKind::Eq =>
+                {
+                    let start = self.advance().span;
+                    let name = self.expect_ident()?;
+                    self.expect(&TokenKind::Eq)?;
+                    let value = self.parse_expr()?;
+                    let end = self.expect(&TokenKind::Semi)?;
+                    stmts.push(LocalStmt::Set(SetStmt {
+                        name,
+                        value,
+                        span: start.merge(end),
+                    }));
+                }
                 other => {
                     return Err(Diagnostic::error(
                         codes::SYNTAX,
@@ -859,7 +894,7 @@ impl<'tok> Parser<'tok> {
                         self.peek().span,
                     )
                     .with_help(
-                        "expected a binding (`let`/`nonce`/`secret`/`public`) or `assert`",
+                        "expected a binding (`let`/`nonce`/`secret`/`public`), `set` or `assert`",
                     ));
                 }
             }
@@ -940,6 +975,10 @@ impl<'tok> Parser<'tok> {
             let op = match self.peek_kind() {
                 TokenKind::EqEq => BinaryOp::Eq,
                 TokenKind::BangEq => BinaryOp::Neq,
+                TokenKind::Lt => BinaryOp::Lt,
+                TokenKind::Le => BinaryOp::Le,
+                TokenKind::Gt => BinaryOp::Gt,
+                TokenKind::Ge => BinaryOp::Ge,
                 _ => break,
             };
             self.advance();

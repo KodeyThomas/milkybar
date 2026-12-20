@@ -285,6 +285,14 @@ impl<'src> Lexer<'src> {
                 b'.' => Some(TokenKind::Dot),
                 b'[' => Some(TokenKind::LBracket),
                 b']' => Some(TokenKind::RBracket),
+                b'<' | b'>' if self.peek() == Some(b'=') => {
+                    self.pos += 1;
+                    Some(if b == b'<' {
+                        TokenKind::Le
+                    } else {
+                        TokenKind::Ge
+                    })
+                }
                 b'<' => Some(TokenKind::Lt),
                 b'>' => Some(TokenKind::Gt),
                 b'+' if self.peek() == Some(b'+') => {

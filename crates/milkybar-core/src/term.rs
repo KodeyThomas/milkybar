@@ -16,6 +16,8 @@ pub enum Value {
     Point(Elem),
     Bytes(Vec<u8>),
     Bool(bool),
+    /// A `Counter`: 8 bytes big-endian on the wire and as a hash item.
+    Counter(u64),
     Str(String),
 }
 
@@ -26,6 +28,7 @@ impl Value {
             Value::Point(_) => "Point",
             Value::Bytes(_) => "Bytes",
             Value::Bool(_) => "Bool",
+            Value::Counter(_) => "Counter",
             Value::Str(_) => "String",
         }
     }
@@ -47,6 +50,7 @@ impl Value {
             },
             Value::Bytes(b) => format!("Bytes({})", hex(b)),
             Value::Bool(b) => b.to_string(),
+            Value::Counter(c) => format!("Counter({c})"),
             Value::Str(s) => format!("{s:?}"),
         }
     }
@@ -59,6 +63,7 @@ impl Value {
             Value::Point(p) => p.encode()?,
             Value::Bytes(b) => b.clone(),
             Value::Bool(b) => vec![*b as u8],
+            Value::Counter(c) => c.to_be_bytes().to_vec(),
             Value::Str(s) => s.as_bytes().to_vec(),
         })
     }
@@ -93,6 +98,7 @@ impl Value {
             Value::Bytes(_) => 3,
             Value::Bool(_) => 4,
             Value::Str(_) => 5,
+            Value::Counter(_) => 6,
         }
     }
 }
@@ -197,6 +203,20 @@ pub fn apply_binary(op: BinaryOp, l: Value, r: Value, span: Span) -> Result<Valu
         (BinaryOp::Sub, Point(a), Point(b)) => Point(a - b),
         (BinaryOp::Mul, Scalar(a), Point(b)) | (BinaryOp::Mul, Point(b), Scalar(a)) => Point(a * b),
         (BinaryOp::Concat, Bytes(a), Bytes(b)) => Bytes([a, b].concat()),
+        (BinaryOp::Add, Counter(a), Counter(b)) => match a.checked_add(b) {
+            Some(c) => Counter(c),
+            None => {
+                return Err(Diagnostic::error(
+                    crate::codes::COUNTER_OP,
+                    format!("`Counter` overflow: {a} + {b}"),
+                    span,
+                ));
+            }
+        },
+        (BinaryOp::Lt, Counter(a), Counter(b)) => Bool(a < b),
+        (BinaryOp::Le, Counter(a), Counter(b)) => Bool(a <= b),
+        (BinaryOp::Gt, Counter(a), Counter(b)) => Bool(a > b),
+        (BinaryOp::Ge, Counter(a), Counter(b)) => Bool(a >= b),
         (BinaryOp::Eq, a, b) if a.type_name() == b.type_name() => Bool(a == b),
         (BinaryOp::Neq, a, b) if a.type_name() == b.type_name() => Bool(a != b),
         (op, a, b) => {

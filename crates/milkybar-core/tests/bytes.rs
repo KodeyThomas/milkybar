@@ -80,7 +80,7 @@ fn parses_widths_slices_and_concat() {
     };
     let binding = |i: usize| match &rb.stmts[i] {
         LocalStmt::Binding(b) => b,
-        LocalStmt::Assert(_) => panic!("a binding"),
+        _ => panic!("a binding"),
     };
     assert_eq!(binding(0).ty.as_ref().unwrap().name, "Bytes<16>");
     assert!(matches!(&binding(0).value.kind, ExprKind::Call { args, .. }

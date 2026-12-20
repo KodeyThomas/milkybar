@@ -386,7 +386,7 @@ pub(super) fn static_gap(proto: &Protocol) -> Option<String> {
             if let StepItem::RoleBlock(rb) = it {
                 stepped.extend(rb.stmts.iter().filter_map(|s| match s {
                     LocalStmt::Assert(a) => Some(&a.expr),
-                    LocalStmt::Binding(_) => None,
+                    LocalStmt::Binding(_) | LocalStmt::Set(_) => None,
                 }));
             }
         }

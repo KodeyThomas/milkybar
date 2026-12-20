@@ -2,7 +2,7 @@ use std::collections::BTreeSet;
 
 use rand_core::{CryptoRng, RngCore};
 
-use super::bind::{TagBinding, tag_binding};
+use super::bind::TagBinding;
 use super::budget::{
     MAX_ATTACK_WORK, MAX_INTERLEAVED_SESSIONS, MAX_ORACLE_CONFIGS, MAX_SECRECY_EXTRA, WorkBudget,
     product_bounds,
@@ -271,7 +271,7 @@ pub(super) fn attack_in<R: RngCore + CryptoRng, F: Field, S: RunSource<F>>(
             role_exists(proto, r)?;
         }
     }
-    if let Some(why) = super::bytes::outside(proto) {
+    if let Some(why) = super::state::outside(proto).or_else(|| super::bytes::outside(proto)) {
         return Ok(AttackReport {
             results: proto
                 .goals
@@ -502,7 +502,7 @@ pub(super) fn attack_in<R: RngCore + CryptoRng, F: Field, S: RunSource<F>>(
                     vars: &names,
                     injective: *injective,
                 };
-                tag_binding(proto, &goal)
+                src.tag_binding(&goal)
             }
             _ => None,
         })

@@ -72,6 +72,7 @@ fn encode(v: &Value) -> Option<Vec<u8>> {
         Value::Point(p) => p.encode()?,
         Value::Bytes(b) => b.clone(),
         Value::Bool(b) => vec![*b as u8],
+        Value::Counter(c) => c.to_be_bytes().to_vec(),
         Value::Str(s) => panic!("string {s:?} on the wire"),
     })
 }
@@ -82,6 +83,7 @@ fn decode(group: GroupId, ty: Ty, b: &[u8]) -> Option<Value> {
         Ty::Point => Elem::decode(group, b).map(Value::Point),
         Ty::Bytes(_) => Some(Value::Bytes(b.to_vec())),
         Ty::Bool => (b[0] <= 1).then_some(Value::Bool(b[0] == 1)),
+        Ty::Counter => Some(Value::Counter(u64::from_be_bytes(b.try_into().ok()?))),
     }
 }
 
@@ -97,6 +99,7 @@ fn corrupt(group: GroupId, ty: Ty, b: &[u8]) -> Option<Vec<u8>> {
                 Value::Bytes(b)
             }
             Value::Bool(b) => Value::Bool(!b),
+            Value::Counter(c) => Value::Counter(c ^ 1),
             Value::Str(_) => unreachable!(),
         },
     )

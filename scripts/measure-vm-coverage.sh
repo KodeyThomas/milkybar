@@ -1,11 +1,11 @@
 #!/usr/bin/env bash
 # Measurement for the WS18 design (crates/milkybar-proto/README.md, "Design: everything through
 # the VM"). For every protocol under examples/ (examples/lang excluded) it records how far the
-# pipeline gets (parse, check, generate, type-check, lower; vm-isa-2 unless told otherwise), the wall time of each
+# pipeline gets (parse, check, generate, type-check, lower for vm-isa-2), the wall time of each
 # stage, one honest run on the VM against `milkybar run`, the AST attack engine's verdicts and
 # time, and the VM replay of every ATTACK trace. Builds a throwaway crate against the workspace
 # crates; not run in CI.
-# Usage: scripts/measure-vm-coverage.sh [threads [isa]]   (a TSV row per protocol on stdout)
+# Usage: scripts/measure-vm-coverage.sh [threads]   (a TSV row per protocol on stdout)
 set -euo pipefail
 
 root=$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)
@@ -59,7 +59,7 @@ fn ms(t: Instant) -> f64 {
 
 /// One TSV row: file, stage reached, cause, check/compile/vm/runtime/attack times (ms), gas,
 /// runtime result, VM result, verdict counts, replays.
-fn measure(root: &Path, path: &Path, isa: u32) -> String {
+fn measure(root: &Path, path: &Path) -> String {
     let name = path.strip_prefix(root).unwrap().display().to_string();
     let source = std::fs::read_to_string(path).unwrap();
     let row = |stage: &str, cause: &str, rest: &str| format!("{name}\t{stage}\t{cause}\t{rest}");
@@ -91,10 +91,7 @@ fn measure(root: &Path, path: &Path, isa: u32) -> String {
     if let Err(d) = milkybar_lang::compile(&g.program()) {
         return row("typecheck", &d[0].message, &format!("{check_ms:.1}"));
     }
-    let profile = Profile {
-        gas_schedule_id: isa,
-        ..Profile::default_profile()
-    };
+    let profile = Profile::default_profile();
     let artifacts = match milkybar_proto::artifact::lower(&g, &profile) {
         Ok(a) => a,
         Err(e) => return row("lower", &e, &format!("{check_ms:.1}")),
@@ -103,7 +100,7 @@ fn measure(root: &Path, path: &Path, isa: u32) -> String {
     let bytes: usize = artifacts.all().map(|s| s.bytes.len()).sum();
 
     let mut host = Host::new(&g, &artifacts, profile.clone());
-    host.sessions = milkybar_host::threat_sessions(&proto);
+    host.sessions = g.sessions();
     let t = Instant::now();
     let vm = host.run(&mut RngDraws(&mut SplitMix64(1)), &mut HonestNetwork);
     let vm_ms = ms(t);
@@ -177,7 +174,6 @@ fn measure(root: &Path, path: &Path, isa: u32) -> String {
 fn main() {
     let root = PathBuf::from(std::env::args().nth(1).unwrap());
     let threads: usize = std::env::args().nth(2).map_or(4, |n| n.parse().unwrap());
-    let isa: u32 = std::env::args().nth(3).map_or(2, |n| n.parse().unwrap());
     let mut files = Vec::new();
     walk(&root.join("examples"), &mut files);
     files.sort();
@@ -187,7 +183,7 @@ fn main() {
         for _ in 0..threads {
             s.spawn(|| {
                 while let Some(f) = files.get(next.fetch_add(1, Ordering::Relaxed)) {
-                    let r = measure(&root, f, isa);
+                    let r = measure(&root, f);
                     eprintln!("{r}");
                     rows.lock().unwrap().push(r);
                 }
@@ -198,7 +194,7 @@ fn main() {
     rows.sort();
     println!("file\tstage\tcause\tcheck_ms\tcompile_ms\tvm_ms\truntime_ms\tattack_ms\treplay_ms\tgas\tartifact_bytes\truntime\tvm\tverdicts\treplays");
     rows.iter().for_each(|r| println!("{r}"));
-    println!("# {} protocols, vm-isa-{isa}, {threads} threads, {:.1} s wall", files.len(), start.elapsed().as_secs_f64());
+    println!("# {} protocols, vm-isa-2, {threads} threads, {:.1} s wall", files.len(), start.elapsed().as_secs_f64());
 }
 EOF
 CARGO_TARGET_DIR="$root/target/measure-vm-coverage" \
