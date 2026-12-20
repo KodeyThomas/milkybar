@@ -440,7 +440,7 @@ their notes. Reading every goal's note on all 96 files gives the real breakdown:
 | Cross-wire delivery coverage gap (`coverage.rs`): "X multiplies a delivered value by one the attacker cannot compute, and deliveries related across wires are not searched" | 9 | `dh_mac_hash` ×4, `kex_static_auth_fix_ok` ×4, `key_confusion_unknown_key_share` ×1 |
 | Product-closure budget (the `MAX_PRODUCT_SINGLES` 14-row cap) | 1 | `replay_fs_verifier_nonce_ok` secrecy |
 | **A hash in a check (this section)** | **1** | `replay_fs_verifier_nonce_ok` agreement |
-| Multiple generators, single-basepoint model (`sim.rs:324 derived_terms_allowed`) | 1 | `pedersen_opening` |
+| Multiple generators: derived terms gated to one anchor generator (`sim.rs derived_terms_allowed`); each generator is its own atom | 1 | `pedersen_opening` |
 | "a verify assert is not an equality" | 1 | `multiple_generators_distinct` |
 | Soundness, WS8 priority 2 | 1 | `or_proof` |
 
@@ -1425,6 +1425,32 @@ blockers leave `examples/docs/dh_mac_hash.mb` (4 goals, WS8 P1) and
   follow-up PR that does (a) together with the generator cases. This is not
   an owner decision. It is engineering work that is not small enough to be
   "clearly sound" in a close-out PR.
+- *Done, narrowed (WS8 follow-up).* The audit of every `gen0` use found
+  these places that silently assume one anchor generator:
+  - `strip_gen0` returns a point over `H` alone unchanged, as if it were a
+    scalar;
+  - the point span in `know.rs ensure_points` multiplies scalar rows into
+    `G0` only, so a hash of `x*H` with `x` known looks underivable, and the
+    search's computable-hash items would then under-approximate the attacker;
+  - derived point terms (`DAtom::Gen`), `point_of_scalar`, `offset_generator`
+    and the menu's chosen points use `G0`.
+
+  So `in_fragment` no longer refuses several generators, but the derivation
+  search then runs only on the shape where none of those places matters:
+  every delivery to the verifier is a scalar, no point item enters a span,
+  and no hash, `inv` or primitive is computed. Each point assert splits into
+  one scalar assert per generator (`algebra.rs split_generators`). That split
+  is exact because hashed-to-curve generators (`term.rs generator`) have no
+  known discrete-log relation, the same assumption `special_soundness`
+  makes. Anything else stops the search, and the goal stays UNKNOWN as
+  before. The sim gate now refuses only derived *point* terms, so a scalar
+  forgery the search finds can be replayed and confirmed. Secrecy constant
+  deliveries and the soundness forger keep their gates.
+
+  Result: `pedersen_opening` agreement (corpus and `examples/docs`) goes from
+  UNKNOWN to HOLDS. The false-HOLDS generator gains a `two_generator_forge`
+  shape: forgeable two-generator equations, including one whose `H` terms
+  cancel and one against `Q = q*H`. These must never be HOLDS.
 
 **A verify assert that is not an equality (`multiple_generators_distinct`
 agreement, 1 goal).**

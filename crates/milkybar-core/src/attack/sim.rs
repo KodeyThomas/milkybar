@@ -332,8 +332,11 @@ pub(super) fn identity_encodable<F: Field>() -> bool {
     encodable::<F>(&Value::Point(F::identity().into()))
 }
 
-/// Derived attacker terms (symbolic derivations and constant deliveries) are
-/// only sound when the symbolic model can distinguish every declared generator.
+/// Whether one generator anchors every point. Each declared generator is its
+/// own atom with its own concrete point, but derived point terms, constant
+/// deliveries and the knowledge closure's scalar-times-point rows are built
+/// over the first generator only, so with several generators they stay off;
+/// the agreement search runs a narrower scalar-only shape (`search.rs`).
 pub(super) fn derived_terms_allowed(proto: &Protocol) -> bool {
     proto.groups.len() <= 1
 }
@@ -807,6 +810,7 @@ impl<'a, R: RngCore + CryptoRng, F: Field> Run<'a, '_, R, F> {
             _ => None,
         };
         if let Opt::Derived(d) = &opt
+            && d.point
             && !d.is_constant()
             && !derived_terms_allowed(proto)
         {
