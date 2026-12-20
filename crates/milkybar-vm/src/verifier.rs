@@ -6,8 +6,8 @@ use crate::precompile;
 use crate::profile::{MAX_ARTIFACT_BYTES, MAX_CODE_BYTES, MAX_FUNC_COUNT, Profile};
 
 pub const MAGIC: [u8; 4] = *b"MBVM";
-/// The version the assembler and lowering emit; the verifier also accepts 2.
-pub const ISA_VERSION: u16 = 1;
+/// The only version the verifier accepts, which the assembler and lowering emit.
+pub const ISA_VERSION: u16 = 2;
 pub const HEADER_BYTES: usize = 24;
 pub const FUNC_ENTRY_BYTES: usize = 16;
 
@@ -17,8 +17,7 @@ pub struct FuncMeta {
     pub nargs: u16,
     pub nrets: u16,
     pub declared_max_stack: u32,
-    /// `vm-isa-2` function flags, [`FuncMeta::MARGS`] and [`FuncMeta::MRETS`];
-    /// zero in `vm-isa-1`.
+    /// Function flags, [`FuncMeta::MARGS`] and [`FuncMeta::MRETS`].
     pub fflags: u8,
 }
 
@@ -58,10 +57,9 @@ pub struct VerifiedArtifact {
     funcs: Vec<FuncMeta>,
     /// Exclusive end of each function region.
     region_end: Vec<u32>,
-    /// Each function's import list, as global function indices: empty in
-    /// `vm-isa-1`, where a `CALL` immediate is the global index.
+    /// Each function's import list, as global function indices.
     imports: Vec<Vec<u32>>,
-    /// `vm-isa-2`: [`VerifiedArtifact::function_hash`] of each function.
+    /// [`VerifiedArtifact::function_hash`] of each function.
     hashes: Vec<[u8; 32]>,
     isa: Isa,
     profile_stack_limit: u64,
@@ -76,7 +74,6 @@ pub enum RejectReason {
     BadIsaVersion(u16),
     BadFlags(u16),
     UnknownGasSchedule(u32),
-    NonZeroReservedHeader,
     CodeLenOutOfRange(u32),
     FuncCountOutOfRange(u32),
     LengthMismatch {
@@ -203,8 +200,7 @@ pub enum RejectReason {
         height: u64,
         expected: u64,
     },
-    /// A `CALL` immediate past the function table (`vm-isa-1`) or the
-    /// caller's import list (`vm-isa-2`).
+    /// A `CALL` immediate past the caller's import list.
     CallIndexOutOfRange {
         pc: u32,
         index: u32,
@@ -250,7 +246,6 @@ impl std::fmt::Display for RejectReason {
             BadIsaVersion(v) => write!(f, "unsupported ISA version {v}"),
             BadFlags(v) => write!(f, "unknown header flags {v:#06x}"),
             UnknownGasSchedule(v) => write!(f, "unknown gas schedule {v}"),
-            NonZeroReservedHeader => write!(f, "reserved header bytes are not zero"),
             CodeLenOutOfRange(n) => write!(f, "code length {n} is out of range"),
             FuncCountOutOfRange(n) => write!(f, "function count {n} is out of range"),
             LengthMismatch { expected, actual } => {
@@ -590,11 +585,7 @@ pub fn verify(
     if func_count == 0 || func_count > MAX_FUNC_COUNT {
         return Err(RejectReason::FuncCountOutOfRange(func_count));
     }
-    // Reserved in `vm-isa-1`; `vm-isa-2`'s `import_count`.
     let import_count = be_u32(&bytes[20..24]);
-    if isa == Isa::V1 && import_count != 0 {
-        return Err(RejectReason::NonZeroReservedHeader);
-    }
     let imports_at = HEADER_BYTES + FUNC_ENTRY_BYTES * func_count as usize;
     let code_at = imports_at + 4 * import_count as usize;
     let expected = code_at + code_len as usize;
@@ -614,18 +605,13 @@ pub fn verify(
         let nargs = be_u16(&e[4..6]);
         let nrets = be_u16(&e[6..8]);
         let declared_max_stack = be_u32(&e[8..12]);
-        // Reserved in `vm-isa-1`. In `vm-isa-2`: `imports`, `fflags` and a
-        // reserved byte.
+        // `imports`, `fflags` and a reserved byte.
         let fflags = e[14];
-        match isa {
-            Isa::V2 if fflags & !(FuncMeta::MARGS | FuncMeta::MRETS) != 0 => {
-                return Err(RejectReason::UnknownFuncFlags { func: i, fflags });
-            }
-            Isa::V2 if e[15] != 0 => return Err(RejectReason::NonZeroReservedEntry(i)),
-            Isa::V1 if be_u32(&e[12..16]) != 0 => {
-                return Err(RejectReason::NonZeroReservedEntry(i));
-            }
-            _ => {}
+        if fflags & !(FuncMeta::MARGS | FuncMeta::MRETS) != 0 {
+            return Err(RejectReason::UnknownFuncFlags { func: i, fflags });
+        }
+        if e[15] != 0 {
+            return Err(RejectReason::NonZeroReservedEntry(i));
         }
         import_lens.push(be_u16(&e[12..14]));
         if entry_pc >= code_len {
@@ -726,7 +712,7 @@ pub fn verify(
                     pc: pc as u32,
                 });
             }
-            if op == opcode::CALL && isa == Isa::V2 {
+            if op == opcode::CALL {
                 let slot = be_u32(&code[pc + 1..pc + 5]);
                 if slot as usize >= imports[i].len() {
                     return Err(RejectReason::CallIndexOutOfRange {
@@ -741,7 +727,7 @@ pub fn verify(
             }
             if op == opcode::JUMP || op == opcode::JUMPI {
                 let imm = be_u32(&code[pc + 1..pc + 5]);
-                if isa == Isa::V2 && imm as usize >= end - start {
+                if imm as usize >= end - start {
                     return Err(RejectReason::JumpOutOfFunction {
                         pc: pc as u32,
                         offset: imm,
@@ -834,7 +820,7 @@ pub fn verify(
                         pc: pc as u32,
                     });
                 }
-                let after = h - pops + u64::from(callee.nrets) + isa.call_status_words();
+                let after = h - pops + u64::from(callee.nrets);
                 if after > profile.stack_words_per_frame {
                     return Err(RejectReason::CallResultStackOverflow {
                         func: fi,
@@ -933,10 +919,7 @@ pub fn verify(
         }
     }
 
-    let hashes = match isa {
-        Isa::V1 => Vec::new(),
-        Isa::V2 => function_hashes(code, &funcs, &region_end, &imports, &callees_first),
-    };
+    let hashes = function_hashes(code, &funcs, &region_end, &imports, &callees_first);
     Ok(VerifiedArtifact {
         code: code.to_vec(),
         funcs,
@@ -966,7 +949,7 @@ impl VerifiedArtifact {
         &self.region_end
     }
 
-    /// The global indices `func`'s `CALL k` names: empty in `vm-isa-1`.
+    /// The global indices `func`'s `CALL k` names.
     pub fn imports(&self, func: usize) -> &[u32] {
         &self.imports[func]
     }
@@ -975,13 +958,12 @@ impl VerifiedArtifact {
         &self.imports
     }
 
-    /// The function hash of R7 (`vm-isa-2` only; `None` in `vm-isa-1`):
-    /// SHA-256 over the function's signature, its code region and, for each
+    /// The function hash of R7: SHA-256 over the function's signature, its code region and, for each
     /// import slot, `SELF` or the callee's hash. It never depends on
     /// `entry_pc`, global indices or anything outside the function's region
     /// and its callees, so a body hashes the same in every artifact.
-    pub fn function_hash(&self, func: usize) -> Option<[u8; 32]> {
-        self.hashes.get(func).copied()
+    pub fn function_hash(&self, func: usize) -> [u8; 32] {
+        self.hashes[func]
     }
 
     pub fn isa(&self) -> Isa {
@@ -1033,7 +1015,7 @@ mod tests {
 
     /// Function 0 calls 1, which calls itself.
     fn two() -> VerifiedArtifact {
-        let mut p = Program::with_isa(Isa::V2);
+        let mut p = Program::new();
         p.func(0, 0).push_u64(3).call(1).op(POP).op(STOP);
         p.push_func(countdown(1));
         p.build(&profile(), Some(0)).unwrap()
@@ -1072,8 +1054,8 @@ mod tests {
         // The self-import is the `SELF` tag; the ordinary callee is `0x01 || H`.
         let h1 = digest(&preimage(&art, 1, &[TAG_SELF]));
         let h0 = digest(&preimage(&art, 0, &[&[TAG_CALLEE][..], &h1].concat()));
-        assert_eq!(art.function_hash(1), Some(h1));
-        assert_eq!(art.function_hash(0), Some(h0));
+        assert_eq!(art.function_hash(1), h1);
+        assert_eq!(art.function_hash(0), h0);
         // Pinned with an independent SHA-256 (Python's `hashlib`) over the same preimages.
         assert_eq!(
             hex(&h1),
@@ -1083,11 +1065,6 @@ mod tests {
             hex(&h0),
             "46639554043ebe0ee4f83cd375fcdaf1d506bc6c520535b6ac1e110afa473abb"
         );
-        // Version 1 has no function hash.
-        let mut p = Program::new();
-        p.func(0, 0).op(STOP);
-        let v1 = p.build(&Profile::default_profile(), Some(0)).unwrap();
-        assert_eq!(v1.function_hash(0), None);
     }
 
     /// `fflags` is hashed: the same body with and without a buffer flag hashes differently.
@@ -1096,11 +1073,11 @@ mod tests {
         let hashes: Vec<[u8; 32]> = [0, FuncMeta::MARGS, FuncMeta::MRETS, 3]
             .into_iter()
             .map(|flags| {
-                let mut p = Program::with_isa(Isa::V2);
+                let mut p = Program::new();
                 p.func(0, 0).flags(flags).op(STOP);
                 let art = p.build(&profile(), None).unwrap();
                 assert_eq!(art.funcs()[0].fflags, flags);
-                let h = art.function_hash(0).unwrap();
+                let h = art.function_hash(0);
                 assert_eq!(h, digest(&preimage(&art, 0, &[])));
                 h
             })
@@ -1117,7 +1094,7 @@ mod tests {
     fn reserved_group_tag_is_never_written() {
         assert_eq!((TAG_SELF, TAG_CALLEE), (0x00, 0x01));
         // 0 calls 1 and 2; 1 calls 2, then itself; 2 is a leaf.
-        let mut p = Program::with_isa(Isa::V2);
+        let mut p = Program::new();
         p.func(0, 0).push_u64(2).call(1).call(2).op(POP).op(STOP);
         let f1 = p.func(1, 1);
         f1.call(2).op(DUP1).op(ISZERO).jumpi("out");
@@ -1138,7 +1115,7 @@ mod tests {
                 })
                 .collect();
             want[i] = digest(&preimage(&art, i, &slots));
-            assert_eq!(art.function_hash(i), Some(want[i]), "function {i}");
+            assert_eq!(art.function_hash(i), want[i], "function {i}");
         }
     }
 }

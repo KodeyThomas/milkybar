@@ -128,6 +128,7 @@ fn cast_keeps_the_operand_bound() {
     assert_eq!(bound("", "(a & 0xFFFFu64) as u32"), b(16, true));
     assert_eq!(bound("", "a as u128"), b(64, true));
     assert_eq!(bound("", "C8 as u8"), b(8, true));
+    assert_eq!(bound("", "(a < b) as u8"), b(1, true));
 }
 
 #[test]

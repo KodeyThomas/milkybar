@@ -1,0 +1,241 @@
+//! WS18 M9b: the `RunData` isomorphism test (README, section 8). For every protocol under
+//! `examples/` (outside `examples/lang`) that generates at `vm-isa-2`, the attack engine builds
+//! the same runs from the AST and from the protocol's entry summaries, with the same
+//! randomness, and compares them field by field: the honest run, one run per delivery option
+//! of each slot, a rewinding run per role and a marker run. A protocol whose summary has a gap,
+//! or whose VM runs stop at one, builds no run on the VM side and is counted as a gap; no run
+//! that both engines build may differ.
+
+use std::collections::BTreeMap;
+use std::path::{Path, PathBuf};
+use std::thread;
+
+use milkybar_core::ast::Protocol;
+use milkybar_core::attack::summary::Summary;
+use milkybar_core::attack::{AttackOptions, AttackReport, Verdict, attack, attack_with_summary};
+use milkybar_symvm::summary::summarize;
+use milkybar_vm::Profile;
+use rand_core::OsRng;
+
+fn root() -> &'static Path {
+    Path::new(concat!(env!("CARGO_MANIFEST_DIR"), "/../.."))
+}
+
+fn profile() -> Profile {
+    Profile {
+        gas_schedule_id: 2,
+        ..Profile::researcher(1_000_000_000_000)
+    }
+}
+
+fn mb_files(dir: &Path, out: &mut Vec<PathBuf>) {
+    for entry in std::fs::read_dir(dir).unwrap() {
+        let path = entry.unwrap().path();
+        if path.is_dir() && !path.ends_with("lang") {
+            mb_files(&path, out);
+        } else if path.extension().is_some_and(|e| e == "mb") {
+            out.push(path);
+        }
+    }
+}
+
+/// One protocol's outcome.
+enum Outcome {
+    Agree(usize),
+    Gap(String),
+    Differ(Vec<String>),
+}
+
+/// The protocol at `path` and its summary; `None` when it does not generate.
+fn summarized(path: &Path) -> Option<(String, Protocol, Summary)> {
+    let source = std::fs::read_to_string(path).unwrap();
+    let proto = milkybar_core::parser::parse_str(&source).ok()?;
+    let g = milkybar_proto::generate(&proto).ok()?;
+    let artifacts = milkybar_proto::artifact::lower(&g, &profile()).expect("lowers");
+    let summary = summarize(&g, &artifacts, &profile(), 16);
+    let name = path.strip_prefix(root()).unwrap().display().to_string();
+    Some((name, proto, summary))
+}
+
+/// Every protocol under `examples/` that generates, summarized, in parallel through `f`.
+fn corpus<T: Send>(f: impl Fn(String, Protocol, Summary) -> T + Sync) -> Vec<T> {
+    let mut files = Vec::new();
+    mb_files(&root().join("examples"), &mut files);
+    files.sort();
+    let workers = thread::available_parallelism().map_or(4, |n| n.get());
+    let chunk = files.len().div_ceil(workers);
+    let f = &f;
+    thread::scope(|s| {
+        let handles: Vec<_> = (files.chunks(chunk))
+            .map(|c| {
+                s.spawn(move || {
+                    (c.iter().filter_map(|p| summarized(p)))
+                        .map(|(n, p, s)| f(n, p, s))
+                        .collect::<Vec<_>>()
+                })
+            })
+            .collect();
+        handles
+            .into_iter()
+            .flat_map(|h| h.join().unwrap())
+            .collect()
+    })
+}
+
+/// The comparison of one protocol's runs.
+fn compare(name: String, proto: Protocol, summary: Summary) -> (String, Outcome) {
+    let a = milkybar_core::attack::compare(&proto, &summary, 7).expect("compares");
+    let outcome = match (a.differ.is_empty(), a.gap) {
+        (false, _) => Outcome::Differ(a.differ),
+        (true, Some(gap)) => Outcome::Gap(gap),
+        (true, None) => Outcome::Agree(a.runs),
+    };
+    (name, outcome)
+}
+
+/// The reason a gap is counted under, without the entry or variable it names.
+fn reason(gap: &str) -> String {
+    let mut out = String::new();
+    let mut quoted = false;
+    for c in gap.chars() {
+        match c {
+            '`' if !quoted => (quoted, out) = (true, out + "`_"),
+            '`' => (quoted, out) = (false, out + "`"),
+            _ if quoted => {}
+            '(' => break,
+            c => out.push(c),
+        }
+    }
+    out.trim().to_string()
+}
+
+#[test]
+fn ast_and_vm_runs_agree_where_both_build() {
+    let results = corpus(compare);
+    let (mut agree, mut runs, mut gaps) = (Vec::new(), 0, BTreeMap::<String, usize>::new());
+    let mut differ = Vec::new();
+    for (name, o) in &results {
+        match o {
+            Outcome::Agree(n) => {
+                agree.push(name.as_str());
+                runs += n;
+            }
+            Outcome::Gap(g) => {
+                if std::env::var("RUNS_VERBOSE").is_ok() {
+                    eprintln!("  {name}: {g}");
+                }
+                *gaps.entry(reason(g)).or_default() += 1
+            }
+            Outcome::Differ(d) => differ.push(format!("{name}: {}", d[0])),
+        }
+    }
+    let gap: usize = gaps.values().sum();
+    eprintln!(
+        "{} protocols generate; built by both and agree: {} ({runs} runs); gap: {gap}; differ: {}",
+        results.len(),
+        agree.len(),
+        differ.len()
+    );
+    eprintln!("agree: {agree:?}");
+    for (r, n) in &gaps {
+        eprintln!("  gap {n:4}  {r}");
+    }
+    for d in &differ {
+        eprintln!("  DIFFER {d}");
+    }
+    assert!(differ.is_empty(), "{} protocols differ", differ.len());
+    assert!(!agree.is_empty());
+}
+
+fn kind(v: &Verdict) -> &'static str {
+    match v {
+        Verdict::Holds(_) => "HOLDS",
+        Verdict::Attack { .. } => "ATTACK",
+        Verdict::Unknown(_) => "UNKNOWN",
+        Verdict::Unsupported(_) => "UNSUPPORTED",
+        Verdict::Vacuous(_) => "VACUOUS",
+    }
+}
+
+fn kinds(r: &AttackReport) -> Vec<(String, &'static str)> {
+    (r.results.iter())
+        .map(|g| (g.goal.clone(), kind(&g.verdict)))
+        .collect()
+}
+
+/// The attack engine over the summaries' runs: a protocol whose summary has a gap gets no
+/// `HOLDS` or `VACUOUS`, and is not exhaustive; every `ATTACK` it reports, the AST engine
+/// reports too (and `milkybar attack` replays those on the VM). The test prints how many
+/// protocols get the AST engine's verdicts.
+#[test]
+fn the_vm_source_fails_closed() {
+    let results = corpus(|name, proto, summary| {
+        let options = AttackOptions::default();
+        let ast = attack(&proto, &options, &mut OsRng).ok()?;
+        let vm = attack_with_summary(&proto, &summary, &options, &mut OsRng).ok()?;
+        let (a, v) = (kinds(&ast), kinds(&vm));
+        let decided = |k: &str| matches!(k, "HOLDS" | "VACUOUS");
+        if summary.gap.is_some() && (vm.exhaustive || v.iter().any(|g| decided(g.1))) {
+            return Some(Err(format!("{name}: a gap, yet {v:?}")));
+        }
+        for (goal, k) in &v {
+            if *k == "ATTACK" && !a.contains(&(goal.clone(), "ATTACK")) {
+                return Some(Err(format!(
+                    "{name}: an ATTACK on {goal} the AST engine has not"
+                )));
+            }
+        }
+        Some(Ok((name, summary.gap.is_none(), a == v)))
+    });
+    let failures: Vec<&String> = results
+        .iter()
+        .flatten()
+        .filter_map(|r| r.as_ref().err())
+        .collect();
+    let ok: Vec<_> = results
+        .iter()
+        .flatten()
+        .filter_map(|r| r.as_ref().ok())
+        .collect();
+    let built = ok.iter().filter(|r| r.1).count();
+    let same = ok.iter().filter(|r| r.1 && r.2).count();
+    let other: Vec<&str> = (ok.iter().filter(|r| r.1 && !r.2))
+        .map(|r| r.0.as_str())
+        .collect();
+    eprintln!(
+        "{} protocols attacked; summaries without a gap: {built}, with the AST verdicts: {same}; \
+         other verdicts: {other:?}",
+        ok.len()
+    );
+    assert!(failures.is_empty(), "{failures:#?}");
+}
+
+/// A summary whose guard no longer matches its lift leaves every run off the lifted path: a
+/// gap, so no goal holds.
+#[test]
+fn a_summary_off_its_path_holds_nothing() {
+    let path = root().join("examples/corpus/schnorr_fiat_shamir.mb");
+    let (_, proto, mut summary) = summarized(&path).unwrap();
+    assert!(summary.gap.is_none(), "{:?}", summary.gap);
+    let options = AttackOptions::default();
+    let honest = attack_with_summary(&proto, &summary, &options, &mut OsRng).unwrap();
+    assert!(
+        honest
+            .results
+            .iter()
+            .any(|g| matches!(g.verdict, Verdict::Holds(_)))
+    );
+    let guard = (summary.entries.iter_mut())
+        .flat_map(|e| e.guards.iter_mut())
+        .next()
+        .expect("a guard");
+    guard.1 = !guard.1;
+    let report = attack_with_summary(&proto, &summary, &options, &mut OsRng).unwrap();
+    assert!(!report.exhaustive);
+    for g in &report.results {
+        assert!(
+            !matches!(g.verdict, Verdict::Holds(_) | Verdict::Vacuous(_)),
+            "{g:?}"
+        );
+    }
+}

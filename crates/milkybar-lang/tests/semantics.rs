@@ -293,6 +293,31 @@ fn narrowing_casts_trap_and_masks_truncate() {
     assert_eq!(call_checked(src, "wide", &[U256::MAX]), None);
 }
 
+/// WS14 decision 12: `bool as uN` is 0 or 1, in a constant too; nothing else casts but integers.
+#[test]
+fn bools_cast_to_zero_or_one() {
+    let src = r#"
+        const T: u8 = true as u8;
+        const F: u256 = false as u256;
+        fn lt(a: u8, b: u8) -> u8 { return (a < b) as u8; }
+        fn mask(a: u8, b: u8) -> u256 { return 0u256 -% ((a == b) as u256); }
+        fn consts() -> u256 { return (T as u256) * 2u256 + F; }
+    "#;
+    assert_eq!(call_int(src, "lt", &[u(1), u(2)]), u(1));
+    assert_eq!(call_int(src, "lt", &[u(2), u(2)]), u(0));
+    assert_eq!(call_int(src, "mask", &[u(7), u(7)]), U256::MAX);
+    assert_eq!(call_int(src, "mask", &[u(7), u(8)]), U256::ZERO);
+    assert_eq!(call_int(src, "consts", &[]), u(2));
+    for bad in [
+        "fn f(b: bytes) -> u8 { return b as u8; }",
+        "fn f(a: u8) -> bool { return a as bool; }",
+        "fn f(b: bool) -> bool { return b as bool; }",
+        "const C: bool = 1u8 as bool;",
+    ] {
+        compile_errors(bad);
+    }
+}
+
 #[test]
 fn comparisons_are_unsigned() {
     let src = r#"

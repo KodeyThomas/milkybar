@@ -1,20 +1,19 @@
-//! ISA versioning: `vm-isa-1` pairs with schedule 1 and `vm-isa-2` with schedule 2, which
-//! adds the `XOP` precompile prefix, `CSELECT` and `ARGDATA*`, and reprices `MULMOD`.
+//! ISA versioning: `vm-isa-2` pairs with schedule 2, the only pair the verifier accepts, with
+//! the `XOP` precompile prefix, `CSELECT`, `ARGDATA*` and `MULMOD` at 52. A `vm-isa-1`
+//! container is rejected.
 
 mod support;
 
-use milkybar_vm::gas::{G_MID, G_MULMOD_V2};
+use milkybar_vm::gas::{G_MID, G_MULMOD};
 use milkybar_vm::opcode::*;
 use milkybar_vm::precompile::{self, F_ADD, F_MUL, XopOp};
 use milkybar_vm::{HostError, Outcome, Profile, RejectReason, verify};
 use support::{execute, return_top, single};
 
-/// `bytes` re-declared as `(isa_version, gas_schedule_id)`, with the header
-/// flags version 2 requires. The code must not jump: version 2 jumps are
-/// entry-relative.
-fn declare(mut bytes: Vec<u8>, isa: u16, schedule: u32) -> Vec<u8> {
+/// `bytes` re-declared as `(isa_version, flags, gas_schedule_id)`.
+fn declare(mut bytes: Vec<u8>, isa: u16, flags: u16, schedule: u32) -> Vec<u8> {
     bytes[4..6].copy_from_slice(&isa.to_be_bytes());
-    bytes[6..8].copy_from_slice(&u16::from(isa == 2).to_be_bytes());
+    bytes[6..8].copy_from_slice(&flags.to_be_bytes());
     bytes[8..12].copy_from_slice(&schedule.to_be_bytes());
     bytes
 }
@@ -26,19 +25,19 @@ fn profile(schedule: u32) -> Profile {
     }
 }
 
-/// `return 7 * 9 mod 11` as v1 bytes.
-fn mulmod_program() -> Vec<u8> {
+/// `return 7 op 9 mod 11` for `op` one of `ADDMOD` and `MULMOD`.
+fn modular_program(op: u8) -> Vec<u8> {
     let p = single(0, |f| {
-        f.push_u64(11).push_u64(9).push_u64(7).op(MULMOD);
+        f.push_u64(11).push_u64(9).push_u64(7).op(op);
         return_top(f);
     });
-    p.build_with_bytes(&profile(1), Some(0)).unwrap().0
+    p.build_with_bytes(&profile(2), Some(0)).unwrap().0
 }
 
-/// One function whose code is `code`, as v1 bytes with a declared stack of `max_stack`.
+/// One function whose code is `code`, with a declared stack of `max_stack`.
 fn raw(code: &[u8], max_stack: u32) -> Vec<u8> {
     let mut v = b"MBVM".to_vec();
-    for word in [1u16.to_be_bytes().as_slice(), &[0, 0], &1u32.to_be_bytes()] {
+    for word in [2u16.to_be_bytes().as_slice(), &[0, 1], &2u32.to_be_bytes()] {
         v.extend_from_slice(word);
     }
     for n in [code.len() as u32, 1, 0, 0] {
@@ -52,68 +51,54 @@ fn raw(code: &[u8], max_stack: u32) -> Vec<u8> {
 }
 
 #[test]
-fn each_isa_requires_its_own_gas_schedule() {
-    let bytes = mulmod_program();
-    for (isa, schedule) in [(1, 1), (2, 2)] {
-        let art = verify(
-            &declare(bytes.clone(), isa, schedule),
-            &profile(schedule),
+fn only_isa_2_on_schedule_2_verifies() {
+    let bytes = modular_program(MULMOD);
+    let art = verify(&bytes, &profile(2), None).expect("isa 2 on schedule 2 verifies");
+    assert_eq!((art.isa_version(), art.gas_schedule_id()), (2, 2));
+    for (isa, flags, schedule, reason) in [
+        // A `vm-isa-1` container, as the assembler wrote them before the removal.
+        (1, 0, 1, RejectReason::BadIsaVersion(1)),
+        (1, 1, 2, RejectReason::BadIsaVersion(1)),
+        (2, 1, 1, RejectReason::UnknownGasSchedule(1)),
+        (2, 0, 2, RejectReason::BadFlags(0)),
+        (0, 1, 2, RejectReason::BadIsaVersion(0)),
+        (3, 1, 3, RejectReason::BadIsaVersion(3)),
+    ] {
+        let got = verify(
+            &declare(bytes.clone(), isa, flags, schedule),
+            &profile(2),
             None,
         );
-        let art = art.expect("a matching pair verifies");
-        assert_eq!((art.isa_version(), art.gas_schedule_id()), (isa, schedule));
-    }
-    for (isa, schedule, reason) in [
-        (1, 2, RejectReason::UnknownGasSchedule(2)),
-        (2, 1, RejectReason::UnknownGasSchedule(1)),
-        (0, 1, RejectReason::BadIsaVersion(0)),
-        (3, 3, RejectReason::BadIsaVersion(3)),
-    ] {
-        let got = verify(&declare(bytes.clone(), isa, schedule), &profile(1), None);
         assert_eq!(got.unwrap_err(), reason);
     }
     assert!(profile(2).validate().is_ok());
-    assert!(profile(3).validate().is_err());
+    for schedule in [0, 1, 3] {
+        assert!(profile(schedule).validate().is_err());
+    }
+    let art = verify(&bytes, &profile(2), None).unwrap();
+    assert!(matches!(
+        art.execute(0, &[], &profile(1)),
+        Err(HostError::GasScheduleMismatch { .. })
+    ));
 }
 
 #[test]
-fn schedule_2_reprices_only_mulmod_and_runs_under_its_own_profile() {
-    let bytes = mulmod_program();
-    let run = |isa: u16| {
-        let art = verify(
-            &declare(bytes.clone(), isa, isa.into()),
-            &profile(isa.into()),
-            None,
-        );
-        let art = art.unwrap();
-        let other = profile(3 - u32::from(isa));
-        assert!(matches!(
-            art.execute(0, &[], &other),
-            Err(HostError::GasScheduleMismatch { .. })
-        ));
-        execute(&art, 0, &[], &profile(isa.into())).unwrap()
+fn mulmod_costs_52() {
+    let run = |op| {
+        let art = verify(&modular_program(op), &profile(2), None).unwrap();
+        match execute(&art, 0, &[], &profile(2)).unwrap() {
+            Outcome::Success { output, gas_used } => (output[31], gas_used),
+            other => panic!("{other}"),
+        }
     };
-    let (
-        Outcome::Success {
-            output: a,
-            gas_used: v1,
-        },
-        Outcome::Success {
-            output: b,
-            gas_used: v2,
-        },
-    ) = (run(1), run(2))
-    else {
-        panic!("both runs succeed");
-    };
-    assert_eq!((a[31], &a), (63 % 11, &b));
-    assert_eq!(v2 - v1, G_MULMOD_V2 - G_MID);
+    let ((add, add_gas), (mul, mul_gas)) = (run(ADDMOD), run(MULMOD));
+    assert_eq!((add, mul), (16 % 11, 63 % 11));
+    assert_eq!(mul_gas - add_gas, G_MULMOD - G_MID);
+    assert_eq!(Isa::V2.info(MULMOD).unwrap().gas, 52);
 }
 
 #[test]
-fn xop_is_invalid_in_v1_and_checks_op_and_mode_in_v2() {
-    let v1 = verify(&raw(&[XOP, F_MUL, 0, STOP], 0), &profile(1), None).unwrap_err();
-    assert_eq!(v1, RejectReason::InvalidOpcode { pc: 0, op: XOP });
+fn xop_checks_op_and_mode() {
     // Unassigned ops; widths 384, 512 and reserved; curve shapes; reserved bits.
     for (op, mode) in [(0, 0), (0x09, 0), (0x7F, 0), (F_MUL, 1), (F_MUL, 2)]
         .into_iter()
@@ -126,17 +111,13 @@ fn xop_is_invalid_in_v1_and_checks_op_and_mode_in_v2() {
         ])
     {
         let code = [XOP, op, mode, STOP];
-        let v2 = verify(&declare(raw(&code, 0), 2, 2), &profile(2), None);
+        let v2 = verify(&raw(&code, 0), &profile(2), None);
         assert_eq!(
             v2.unwrap_err(),
             RejectReason::InvalidPrecompile { pc: 0, op, mode }
         );
     }
-    let short = verify(
-        &declare(raw(&[STOP, XOP, 0x04], 0), 2, 2),
-        &profile(2),
-        None,
-    );
+    let short = verify(&raw(&[STOP, XOP, 0x04], 0), &profile(2), None);
     assert_eq!(
         short.unwrap_err(),
         RejectReason::TruncatedInstruction { pc: 1 }
@@ -202,7 +183,7 @@ fn schedule_2_precompile_prices_are_frozen() {
         .shift_right(1)
         .wrapping_sub(milkybar_vm::U256::from_u64(18));
     assert_eq!(dynamic_gas(F_SQRT, FIELD_256, 1, &[p25519]), 64);
-    assert_eq!(G_MULMOD_V2, 52);
+    assert_eq!(G_MULMOD, 52);
 }
 
 /// `Op` and `XopOp` name exactly the assigned bytes, and round-trip.
@@ -211,12 +192,7 @@ fn opcode_enums_cover_the_tables() {
     for byte in 0..=u8::MAX {
         let op = Op::decode(byte);
         assert_eq!(op.is_some(), Isa::V2.info(byte).is_some(), "{byte:#04x}");
-        let v2_only = [Op::Xop, Op::CSelect, Op::ArgDataSize, Op::ArgDataCopy];
-        assert_eq!(
-            info(byte).is_some(),
-            op.is_some_and(|op| !v2_only.contains(&op))
-        );
-        assert_eq!(Isa::V1.info(byte), info(byte));
+        assert_eq!(info(byte).is_some(), op.is_some_and(|op| op != Op::Xop));
         assert_eq!(op.map(Op::byte), op.map(|_| byte));
         let xop = XopOp::decode(byte);
         let assigned = (0..=u8::MAX).any(|mode| precompile::info(byte, mode).is_some());
@@ -227,7 +203,6 @@ fn opcode_enums_cover_the_tables() {
 
 /// Rework M4a's rows of schedule 2 (`README.md`, R6a and R5): `CSELECT` at `G_VERYLOW`,
 /// `ARGDATASIZE` at `G_BASE` and `ARGDATACOPY` at `G_VERYLOW` plus its copy and expansion.
-/// Version 1 has none of the three.
 #[test]
 fn isa2_buffer_and_select_opcodes() {
     for (op, len, gas, stack) in [
@@ -241,9 +216,6 @@ fn isa2_buffer_and_select_opcodes() {
             stack: Some(stack),
         };
         assert_eq!(Isa::V2.info(op), Some(want), "{op:#04x}");
-        assert_eq!(Isa::V1.info(op), None, "{op:#04x}");
-        let v1 = verify(&raw(&[op, STOP], 0), &profile(1), None).unwrap_err();
-        assert_eq!(v1, RejectReason::InvalidOpcode { pc: 0, op });
     }
     assert_eq!((CSELECT, ARGDATASIZE, ARGDATACOPY), (0x0C, 0x36, 0x37));
 }

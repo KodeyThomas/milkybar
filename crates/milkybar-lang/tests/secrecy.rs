@@ -101,6 +101,21 @@ fn constant_time_operations_are_allowed() {
     assert_eq!(diagnostics(&src), []);
 }
 
+/// `bool as uN` (WS14 decision 12) keeps its operand's label and is not a sink, so a secret
+/// comparison becomes a mask without a branch; the mask is still secret.
+#[test]
+fn a_bool_cast_keeps_the_label() {
+    let select = "fn f(k: secret u256, p: u256) -> u256 {
+        let m = 0u256 -% ((k == p) as u256);
+        return (k & m) | (p & ~m);
+    }";
+    assert_eq!(diagnostics(select), []);
+    let leak = "fn f(k: secret u256) -> public u8 { return (k == 0u256) as u8; }";
+    assert_eq!(one(leak).0, "L0409");
+    let branch = "fn f(k: secret u256) -> u256 { if (k == 0u256) as u8 == 1u8 { return 1u256; } return 0u256; }";
+    assert_eq!(one(branch).0, "L0401");
+}
+
 #[test]
 fn unannotated_programs_have_no_secrets() {
     let src = "fn f(k: u256) -> u256 { if k == 1u256 { return k / 3u256; } return k; }";

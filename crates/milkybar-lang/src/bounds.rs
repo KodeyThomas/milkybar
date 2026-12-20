@@ -68,8 +68,12 @@ pub fn cast(x: u32, m: u32) -> Bound {
     }
 }
 
+/// The bit length of a value of type `ty`: a `bool` is 0 or 1.
 fn width(ty: &Type) -> u32 {
-    ty.int_bits().unwrap_or(256)
+    match ty {
+        Type::Bool => 1,
+        _ => ty.int_bits().unwrap_or(256),
+    }
 }
 
 struct Analysis<'a> {

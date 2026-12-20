@@ -87,9 +87,9 @@ bundle secp256k1 (prims.mb secp256k1.mb): field: small identities and boundaries
 bundle secp256k1 (prims.mb secp256k1.mb): field: inverse and square root: 2621322
 bundle secp256k1 (prims.mb secp256k1.mb): scalar: boundaries: 4273317
 bundle secp256k1 (prims.mb secp256k1.mb): be32 round trip: 15501
-bundle secp256k1 (prims.mb secp256k1.mb): 2G by padd and pmul: 10588040
+bundle secp256k1 (prims.mb secp256k1.mb): 2G by padd and pmul: 10586880
 bundle secp256k1 (prims.mb secp256k1.mb): 3G: 6947046
-bundle secp256k1 (prims.mb secp256k1.mb): 5G agrees with a padd chain: 9661580
+bundle secp256k1 (prims.mb secp256k1.mb): 5G agrees with a padd chain: 9660710
 bundle secp256k1 (prims.mb secp256k1.mb): fixed-base table rows 0..8: 15179666
 bundle secp256k1 (prims.mb secp256k1.mb): fixed-base table rows 8..16: 17133683
 bundle secp256k1 (prims.mb secp256k1.mb): fixed-base table rows 16..24: 19087699

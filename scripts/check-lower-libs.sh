@@ -7,9 +7,8 @@
 # A bundle runs as its last file with `--bundle NAME`: the loader takes each file as a module
 # (WS17 M5), and only the last keeps its tests.
 # --gas-report also prints VM gas for one Ed25519 scalar multiplication and one 64-byte SHA-256.
-# --isa 2 lowers for vm-isa-2, where lib/lang/prims.mb calls become precompiles.
-# Every test's compiled gas must match lib/lang/test-gas-isaN.txt; MILKYBAR_BLESS=1 rewrites it.
-# Usage: scripts/check-lower-libs.sh [--gas-report] [--isa 1|2] [milkybar-binary]
+# Every test's compiled gas must match lib/lang/test-gas-isa2.txt; MILKYBAR_BLESS=1 rewrites it.
+# Usage: scripts/check-lower-libs.sh [--gas-report] [milkybar-binary]
 set -euo pipefail
 export LC_ALL=C
 
@@ -17,11 +16,9 @@ root=$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)
 cd "$root"
 
 gas_report=0
-isa=1
 while [ $# -gt 0 ]; do
     case $1 in
         --gas-report) gas_report=1 ;;
-        --isa) isa=${2:?--isa needs 1 or 2}; shift ;;
         *) break ;;
     esac
     shift
@@ -43,7 +40,7 @@ fi
 work=$(mktemp -d)
 trap 'rm -rf "$work"' EXIT
 # Signature tests need far more than the default budgets; neither run is a performance claim.
-budget=(--profile researcher --gas 1000000000000 --isa "$isa" --fuel 20000000000 --interp-mem 2147483648)
+budget=(--profile researcher --gas 1000000000000 --fuel 20000000000 --interp-mem 2147483648)
 
 failures=0
 check() {
@@ -104,7 +101,7 @@ while IFS='|' read -r bundle flags wrapper; do
     # A one-line root after the bundle's files (`--bundle`, WS17 M5).
     printf '%s\n' "$wrapper" >"$work/$entry.mb"
     read -ra extra <<<"$flags"
-    if out=$("$bin" lower ct "$work/$entry.mb" --entry "$entry" --bundle "$bundle" "${budget[@]:0:6}" ${extra[@]+"${extra[@]}"} 2>&1); then
+    if out=$("$bin" lower ct "$work/$entry.mb" --entry "$entry" --bundle "$bundle" "${budget[@]:0:4}" ${extra[@]+"${extra[@]}"} 2>&1); then
         classes=$(sed -nE 's/^declassified branches split the samples into ([0-9]+) classes.*/; \1 declassification classes/p' <<<"$out")
         echo "ok ct ${entry#ct_}: $(tail -n 1 <<<"$out")$classes"
     else
@@ -123,12 +120,12 @@ if [ "$gas_report" = 1 ]; then
     message=0x$(printf '61%.0s' {1..64})
     for run in "emul $work/emul.mb emul_x $scalar --bundle Curve25519" "sha256-64-bytes $work/sha.mb digest $message --bytes-arg m=2 --bundle ECDSA"; do
         read -ra args <<<"$run"
-        gas=$("$bin" lower run "${args[1]}" --entry "${args[2]}" "${budget[@]:0:6}" --arg "${args[3]}" "${args[@]:4}" | awk '/^gas_used:/ { print $2 }')
+        gas=$("$bin" lower run "${args[1]}" --entry "${args[2]}" "${budget[@]:0:4}" --arg "${args[3]}" "${args[@]:4}" | awk '/^gas_used:/ { print $2 }')
         echo "gas ${args[0]}: ${gas:?no gas reported}"
     done
 fi
 
-golden=lib/lang/test-gas-isa$isa.txt
+golden=lib/lang/test-gas-isa2.txt
 if [ "${MILKYBAR_BLESS:-}" = 1 ]; then
     cp "$work/gas" "$golden"
 elif ! diff -u "$golden" "$work/gas"; then

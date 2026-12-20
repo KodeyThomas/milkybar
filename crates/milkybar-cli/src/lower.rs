@@ -1,5 +1,5 @@
-//! `milkybar lower <compile|run|run-tests|exec|ct>`: lower to `vm-isa-2` (`--isa 1` for
-//! `vm-isa-1`) and run on the reference VM.
+//! `milkybar lower <compile|run|run-tests|exec|ct>`: lower to `vm-isa-2` and run on the
+//! reference VM.
 //! Requires an explicit `--profile`; reports execution outcomes only, never a protocol verdict.
 
 use std::fs;
@@ -15,7 +15,7 @@ use milkybar_vm::outcome::TrapKind as VmTrapKind;
 use milkybar_vm::{Outcome as VmOutcome, Profile};
 
 pub fn usage() -> &'static str {
-    "Usage: milkybar lower compile <file.mb> --entry NAME --profile <default|researcher|custom> [profile flags] --out ARTIFACT [--bytes-arg NAME=K]... [--bytes-result K]\n       milkybar lower run <file.mb> --entry NAME --profile <default|researcher|custom> [profile flags] [--arg VALUE]... [--bytes-arg NAME=K]... [--bytes-result K]\n       milkybar lower exec <artifact.mbvm> [--entry NAME] --profile <default|researcher|custom> [profile flags] [--arg VALUE]...\n       milkybar lower ct <file.mb> --entry NAME --profile <default|researcher|custom> [profile flags] [--secret-arg NAME]... [--arg NAME=VALUE]... [--samples N] [--seed N] [--bytes-arg NAME=K]...\n       milkybar lower run-tests <file.mb> --profile <default|researcher|custom> [profile flags] [--fuel N] [--interp-mem N] [--interp-depth N]\n       --bundle NAME (not exec): compile <file.mb> after the files of that lib/lang/bundles.txt bundle\n       profile flags: --gas N (researcher, custom); --mem N, --stack N, --depth N, --allow-over-hard-cap (custom); --isa 1|2 (any profile: vm-isa-N and gas schedule N, default 2)"
+    "Usage: milkybar lower compile <file.mb> --entry NAME --profile <default|researcher|custom> [profile flags] --out ARTIFACT [--bytes-arg NAME=K]... [--bytes-result K]\n       milkybar lower run <file.mb> --entry NAME --profile <default|researcher|custom> [profile flags] [--arg VALUE]... [--bytes-arg NAME=K]... [--bytes-result K]\n       milkybar lower exec <artifact.mbvm> [--entry NAME] --profile <default|researcher|custom> [profile flags] [--arg VALUE]...\n       milkybar lower ct <file.mb> --entry NAME --profile <default|researcher|custom> [profile flags] [--secret-arg NAME]... [--arg NAME=VALUE]... [--samples N] [--seed N] [--bytes-arg NAME=K]...\n       milkybar lower run-tests <file.mb> --profile <default|researcher|custom> [profile flags] [--fuel N] [--interp-mem N] [--interp-depth N]\n       --bundle NAME (not exec): compile <file.mb> after the files of that lib/lang/bundles.txt bundle\n       profile flags: --gas N (researcher, custom); --mem N, --stack N, --depth N, --allow-over-hard-cap (custom)"
 }
 
 pub(crate) struct Parsed {
@@ -38,7 +38,6 @@ pub(crate) struct Parsed {
     pub(crate) secret_args: Vec<String>,
     pub(crate) samples: Option<usize>,
     pub(crate) seed: Option<u64>,
-    isa: u16,
     bundle: Option<String>,
 }
 
@@ -103,7 +102,6 @@ fn parse_args(args: &crate::flags::Args) -> Parsed {
         secret_args: Vec::new(),
         samples: None,
         seed: None,
-        isa: crate::isa::DEFAULT,
         bundle: None,
     };
     for (flag, value) in args.flags() {
@@ -147,9 +145,6 @@ fn parse_args(args: &crate::flags::Args) -> Parsed {
             "--secret-arg" => parsed.secret_args.push(value.to_string()),
             "--samples" => parsed.samples = Some(parse_positive_u64(flag, value) as usize),
             "--seed" => parsed.seed = Some(parse_u64(flag, value)),
-            "--isa" => {
-                parsed.isa = crate::isa::parse(Some(value)).unwrap_or_else(|e| fail_usage(e))
-            }
             "--bundle" => parsed.bundle = Some(value.to_string()),
             _ => unreachable!("flags::parse knows every `lower` flag"),
         }
@@ -242,12 +237,6 @@ fn validate_action(parsed: &Parsed) {
         }
         _ => unreachable!(),
     }
-}
-
-/// The profile the flags name, on the gas schedule of the `--isa` version
-/// (`vm-isa-1` pairs with schedule 1, `vm-isa-2` with schedule 2).
-fn build_profile(parsed: &Parsed) -> Profile {
-    crate::isa::apply(named_profile(parsed), parsed.isa)
 }
 
 fn named_profile(parsed: &Parsed) -> Profile {
@@ -487,7 +476,7 @@ pub(crate) fn enforce_secrecy(
 pub fn lower_main(args: &crate::flags::Args) {
     let parsed = parse_args(args);
     validate_action(&parsed);
-    let profile = build_profile(&parsed);
+    let profile = named_profile(&parsed);
     if parsed.action == "exec" {
         crate::exec::lower_exec(&parsed, &profile);
         return;
@@ -791,7 +780,7 @@ fn lower_run_tests(
         fuel: parsed.fuel.unwrap_or(defaults.fuel),
         mem_bytes: parsed.interp_mem.unwrap_or(defaults.mem_bytes),
         call_depth: parsed.interp_depth.unwrap_or(defaults.call_depth),
-        isa: parsed.isa,
+        isa: milkybar_vm::verifier::ISA_VERSION,
     };
     println!("profile: {}", profile.record());
     println!(

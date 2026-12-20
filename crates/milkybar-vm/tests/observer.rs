@@ -20,7 +20,6 @@ fn pow2_artifact() -> VerifiedArtifact {
     let entry = p.func(1, 0);
     entry
         .call(1)
-        .op(POP)
         .op(DUP1)
         .jumpi("nonzero")
         .op(STOP)
@@ -57,7 +56,7 @@ fn events_follow_control_flow_calls_memory_and_dynamic_gas() {
     assert!(others.contains(&Event::Call { target: 1 }), "{others:?}");
     assert!(others.contains(&Event::Ret), "{others:?}");
     assert!(
-        others.contains(&Event::Branch { pc: 7, taken: true }),
+        others.contains(&Event::Branch { pc: 6, taken: true }),
         "{others:?}"
     );
     let word = (0, 0, 32);
@@ -73,7 +72,7 @@ fn events_follow_control_flow_calls_memory_and_dynamic_gas() {
     };
     let not_taken = record(&art, &[U256::from_u64(256)]);
     assert!(not_taken.contains(&Event::Branch {
-        pc: 7,
+        pc: 6,
         taken: false
     }));
     // EXP charges per exponent byte: 1 byte for 1, 2 bytes for 256.
@@ -179,7 +178,7 @@ fn cselect_trace_does_not_depend_on_the_condition() {
         gas_schedule_id: 2,
         ..profile()
     };
-    let mut p = Program::with_isa(milkybar_vm::Isa::V2);
+    let mut p = Program::new();
     support::return_top(p.func(3, 0).op(CSELECT));
     let art = p.build(&profile, Some(0)).expect("verifies");
     let (a, b) = (U256::from_u64(0xA), U256::MAX);

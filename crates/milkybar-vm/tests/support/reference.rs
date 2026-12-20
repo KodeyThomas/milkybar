@@ -1,4 +1,5 @@
-//! Independent reference interpreter for `vm-isa-1`, sharing no code with the
+//! Independent reference interpreter for `vm-isa-2` without `XOP` and the call
+//! buffers, sharing no code with the
 //! crate: big-endian byte words, bitwise long division, literal opcode bytes.
 
 pub const W: usize = 32;
@@ -382,6 +383,8 @@ struct RefVm<'a> {
     code: &'a [u8],
     funcs: Vec<(u32, u16, u16)>,
     region_end: Vec<u32>,
+    /// Each function's import list: the global index each `CALL` slot names.
+    imports: Vec<Vec<u32>>,
     p: RefProfile,
     frames: Vec<RefFrame>,
     gas_left: u64,
@@ -392,8 +395,10 @@ pub fn run(artifact: &[u8], entry: usize, args: &[Word], profile: RefProfile) ->
         u32::from_be_bytes([artifact[16], artifact[17], artifact[18], artifact[19]]) as usize;
     let code_len = u32::from_be_bytes([artifact[12], artifact[13], artifact[14], artifact[15]]);
     let mut funcs = Vec::new();
+    let mut import_lens = Vec::new();
     for i in 0..func_count {
         let o = 24 + 16 * i;
+        import_lens.push(u16::from_be_bytes([artifact[o + 12], artifact[o + 13]]) as usize);
         funcs.push((
             u32::from_be_bytes([
                 artifact[o],
@@ -405,7 +410,16 @@ pub fn run(artifact: &[u8], entry: usize, args: &[Word], profile: RefProfile) ->
             u16::from_be_bytes([artifact[o + 6], artifact[o + 7]]),
         ));
     }
-    let code = &artifact[24 + 16 * func_count..];
+    let mut at = 24 + 16 * func_count;
+    let imports = import_lens
+        .iter()
+        .map(|&n| {
+            let list = (0..n).map(|k| read_u32(artifact, at + 4 * k)).collect();
+            at += 4 * n;
+            list
+        })
+        .collect();
+    let code = &artifact[at..];
     assert_eq!(code.len(), code_len as usize);
     let region_end = (0..funcs.len())
         .map(|i| {
@@ -422,6 +436,7 @@ pub fn run(artifact: &[u8], entry: usize, args: &[Word], profile: RefProfile) ->
         code,
         funcs,
         region_end,
+        imports,
         p: profile,
         frames: vec![RefFrame {
             func: entry,
@@ -534,7 +549,8 @@ impl<'a> RefVm<'a> {
             0xF1 => 5,
             0xF3 | 0xFD => 5,
             0x0A => 10,
-            0x08 | 0x09 => 8,
+            0x08 => 8,
+            0x09 => 52,
             0x02 | 0x04 | 0x05 | 0x06 | 0x07 | 0x0B => 5,
             _ => 3,
         };
@@ -576,7 +592,7 @@ impl<'a> RefVm<'a> {
                 self.set_pc(next);
             }
             0x56 => {
-                let t = read_u32(self.code, pc as usize + 1);
+                let t = self.jump_target(pc);
                 if !self.jump_ok(t) {
                     return Err(self.trap("InvalidJump", pc));
                 }
@@ -584,7 +600,7 @@ impl<'a> RefVm<'a> {
             }
             0x57 => {
                 let c = self.pop();
-                let t = read_u32(self.code, pc as usize + 1);
+                let t = self.jump_target(pc);
                 if is_zero(&c) {
                     self.set_pc(next);
                 } else {
@@ -595,10 +611,12 @@ impl<'a> RefVm<'a> {
                 }
             }
             0xF0 => {
-                let idx = read_u32(self.code, pc as usize + 1) as usize;
-                if idx >= self.funcs.len() {
-                    return Err(self.trap("InvalidCallTarget", pc));
-                }
+                let slot = read_u32(self.code, pc as usize + 1) as usize;
+                let caller = self.frames[self.fi()].func;
+                let idx = match self.imports[caller].get(slot) {
+                    Some(&g) if (g as usize) < self.funcs.len() => g as usize,
+                    _ => return Err(self.trap("InvalidCallTarget", pc)),
+                };
                 let (entry_pc, nargs, nrets) = self.funcs[idx];
                 if self.frames.len() as u64 + 1 > self.p.depth {
                     return Err(self.trap("CallDepth", pc));
@@ -607,7 +625,7 @@ impl<'a> RefVm<'a> {
                 if h < nargs as u64 {
                     return Err(self.trap("StackUnderflow", pc));
                 }
-                let h_after = h - nargs as u64 + nrets as u64 + 1;
+                let h_after = h - nargs as u64 + nrets as u64;
                 if h_after > self.p.stack {
                     return Err(self.trap("StackOverflow", pc));
                 }
@@ -644,25 +662,22 @@ impl<'a> RefVm<'a> {
                 let rets = self.frames[fi].stack.clone();
                 let total = frame_bytes(&self.frames[fi]);
                 let caller = fi - 1;
-                if self.frames[caller].stack.len() as u64 + nrets + 1 > self.p.stack {
+                if self.frames[caller].stack.len() as u64 + nrets > self.p.stack {
                     return Err(self.trap("StackOverflow", pc));
                 }
-                if self.live() - total + 32 * (nrets + 1) > self.p.mem {
+                if self.live() - total + 32 * nrets > self.p.mem {
                     return Err(self.trap("MemoryLimit", pc));
                 }
                 self.frames.pop();
                 for w in rets {
                     self.push(w);
                 }
-                self.push(one());
                 self.frames[caller].returndata.clear();
             }
             0xF3 | 0xFD => {
                 let offset = self.pop();
                 let size = self.pop();
                 let fi = self.fi();
-                let nested = fi > 0;
-                let nrets_decl = self.funcs[self.frames[fi].func].2 as u64;
                 let mut growth_plan: Option<u64> = None;
                 let len_out = if is_zero(&size) {
                     0
@@ -675,26 +690,11 @@ impl<'a> RefVm<'a> {
                     growth_plan = Some(words_of(end) * 32);
                     l
                 };
-                // Every limit check precedes dynamic gas.
-                if nested {
-                    let caller = fi - 1;
-                    if self.frames[caller].stack.len() as u64 + nrets_decl + 1 > self.p.stack {
-                        return Err(self.trap("StackOverflow", pc));
-                    }
-                    let total = frame_bytes(&self.frames[fi]);
-                    if self.live() as i64 - total as i64
-                        + len_out as i64
-                        + 32 * (nrets_decl as i64 + 1)
-                        > self.p.mem as i64
-                    {
-                        return Err(self.trap("MemoryLimit", pc));
-                    }
-                } else {
-                    let old = self.frames[fi].mem.len() as u64;
-                    let new = growth_plan.unwrap_or(old);
-                    if self.live() - old + new + len_out > self.p.mem {
-                        return Err(self.trap("MemoryLimit", pc));
-                    }
+                // Every limit check precedes dynamic gas. Both end the execution, from any frame.
+                let old = self.frames[fi].mem.len() as u64;
+                let new = growth_plan.unwrap_or(old);
+                if self.live() - old + new + len_out > self.p.mem {
+                    return Err(self.trap("MemoryLimit", pc));
                 }
                 let out = match growth_plan {
                     None => Vec::new(),
@@ -704,19 +704,10 @@ impl<'a> RefVm<'a> {
                         self.frames[fi].mem[o..o + len_out as usize].to_vec()
                     }
                 };
-                if op == 0xF3 {
-                    return Err(RefOutcome::Success(out, self.used()));
-                }
-                if !nested {
-                    return Err(RefOutcome::Revert(out, self.used()));
-                }
-                let caller = fi - 1;
-                self.frames.pop();
-                for _ in 0..nrets_decl {
-                    self.push(zero());
-                }
-                self.push(zero());
-                self.frames[caller].returndata = out;
+                return Err(match op {
+                    0xF3 => RefOutcome::Success(out, self.used()),
+                    _ => RefOutcome::Revert(out, self.used()),
+                });
             }
             0x3D => {
                 self.grow_check(1, pc)?;
@@ -932,6 +923,14 @@ impl<'a> RefVm<'a> {
         }
         self.set_pc(next);
         Ok(())
+    }
+
+    /// A jump immediate counts from the current function's `entry_pc`.
+    fn jump_target(&self, pc: u32) -> u32 {
+        let f = self.frames[self.fi()].func;
+        self.funcs[f]
+            .0
+            .saturating_add(read_u32(self.code, pc as usize + 1))
     }
 
     fn jump_ok(&self, target: u32) -> bool {

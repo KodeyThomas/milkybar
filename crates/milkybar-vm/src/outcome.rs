@@ -55,8 +55,7 @@ impl fmt::Display for TrapKind {
 }
 
 /// Where a `REVERT` executed: the function's global index and the `REVERT`'s pc relative to
-/// that function's `entry_pc`. In `vm-isa-1`, where a callee's `REVERT` returns to its caller,
-/// it is the top-level `REVERT` that ended the execution.
+/// that function's `entry_pc`. Any `REVERT` ends the execution.
 #[derive(Clone, Copy, PartialEq, Eq, Debug, Hash)]
 pub struct RevertOrigin {
     pub function: u32,

@@ -72,9 +72,11 @@ for dir in examples/goals examples/concurrent examples/timed examples/primitives
             failures=$((failures + 1))
         fi
         rows=$(printf '%s\n' "$report" | grep -E '^ +line [0-9]+: |^  note: RosLinear: ' | sed -E 's/^ +line [0-9]+: +//; s/^ +//')
-        # A concurrent shape is never HOLDS (attack README §4.5-4.7).
-        if [ "$dir" = examples/concurrent ] && printf '%s\n' "$rows" | grep -q '  HOLDS$'; then
-            echo "FAIL $file: a concurrent example reported HOLDS"
+        # A concurrent shape is HOLDS only where the guard lifts for it (attack README §4.5-4.7).
+        holds=$(printf '%s\n' "$report" | grep -cE '^ +line [0-9]+: .*  HOLDS$' || true)
+        lifted=$(printf '%s\n' "$report" | grep -A1 -E '^ +line [0-9]+: .*  HOLDS$' | grep -c 'the concurrency guard lifts for this shape' || true)
+        if [ "$dir" = examples/concurrent ] && [ "$holds" -ne "$lifted" ]; then
+            echo "FAIL $file: a concurrent example reported HOLDS without the guard lifting"
             failures=$((failures + 1))
         fi
         attacks=$(printf '%s\n' "$report" | grep -cE '^ +line [0-9]+: .*  ATTACK$' || true)

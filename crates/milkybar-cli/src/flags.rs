@@ -40,19 +40,12 @@ fn spec_of(cmd: &str, args: &[String]) -> Option<Spec> {
         ),
         "vm-run" => spec(
             &["--unchecked", "--trace"],
-            &[
-                "--profile",
-                "--gas",
-                "--isa",
-                "--tamper",
-                "--drop",
-                "--seed",
-            ],
+            &["--profile", "--gas", "--tamper", "--drop", "--seed"],
             one,
         ),
         "attack" => spec(
             &["--json", "--confirm-vm", "--no-confirm-vm"],
-            &["--profile", "--gas", "--isa", "--budget", "--seed"],
+            &["--profile", "--gas", "--budget", "--seed"],
             one,
         ),
         "lang" if args.first().is_some_and(|a| a == "audit") => {
@@ -65,7 +58,7 @@ fn spec_of(cmd: &str, args: &[String]) -> Option<Spec> {
         ),
         "compile" => spec(
             &["--emit-source-only"],
-            &["--profile", "--gas", "--isa", "--out"],
+            &["--profile", "--gas", "--out"],
             one,
         ),
         "fuzz" => spec(
@@ -73,7 +66,6 @@ fn spec_of(cmd: &str, args: &[String]) -> Option<Spec> {
             &[
                 "--profile",
                 "--gas",
-                "--isa",
                 "--role",
                 "--iterations",
                 "--seed",
@@ -87,7 +79,6 @@ fn spec_of(cmd: &str, args: &[String]) -> Option<Spec> {
                 "--entry",
                 "--profile",
                 "--gas",
-                "--isa",
                 "--mem",
                 "--stack",
                 "--depth",

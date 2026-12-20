@@ -1064,9 +1064,13 @@ impl<'a> Checker<'a> {
                         self.charge_const_size(1, *span)?;
                         Some(ConstValue::Int(x, bits))
                     }
+                    (ConstValue::Bool(b), Some(bits)) => {
+                        self.charge_const_size(1, *span)?;
+                        Some(ConstValue::Int(U256::from_u64(b.into()), bits))
+                    }
                     _ => {
                         self.errors.push(Diagnostic::error(
-                            "cast in a constant must be between integer types",
+                            "cast in a constant must be from an integer or a `bool` to an integer type",
                             *span,
                         ));
                         None
@@ -2066,9 +2070,10 @@ impl<'a> Checker<'a> {
                     self.field_operator("`as`", *span);
                     return None;
                 }
-                if !vty.is_int() {
+                // WS14 decision 12: a `bool` casts to 0 or 1.
+                if !vty.is_int() && vty != Type::Bool {
                     self.errors.push(Diagnostic::error(
-                        "`as` can only cast between unsigned integer types",
+                        "`as` can only cast an unsigned integer or a `bool`",
                         *span,
                     ));
                     return None;

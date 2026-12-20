@@ -440,7 +440,7 @@ their notes. Reading every goal's note on all 96 files gives the real breakdown:
 | Cross-wire delivery coverage gap (`coverage.rs`): "X multiplies a delivered value by one the attacker cannot compute, and deliveries related across wires are not searched" | 9 | `dh_mac_hash` ×4, `kex_static_auth_fix_ok` ×4, `key_confusion_unknown_key_share` ×1 |
 | Product-closure budget (the `MAX_PRODUCT_SINGLES` 14-row cap) | 1 | `replay_fs_verifier_nonce_ok` secrecy |
 | **A hash in a check (this section)** | **1** | `replay_fs_verifier_nonce_ok` agreement |
-| Multiple generators, single-basepoint model (`sim.rs:324 derived_terms_allowed`) | 1 | `pedersen_opening` |
+| Multiple generators: derived terms gated to one anchor generator (`sim.rs derived_terms_allowed`); each generator is its own atom | 1 | `pedersen_opening` |
 | "a verify assert is not an equality" | 1 | `multiple_generators_distinct` |
 | Soundness, WS8 priority 2 | 1 | `or_proof` |
 
@@ -783,6 +783,64 @@ multi-session confirmation protocols, can reach HOLDS once interleaving is
 exhaustive for them. Every change to a heldout verdict remains a STOP for owner
 review, as WS13.8 requires.
 
+**As landed (M15.12, first shape: aggregated nonces).** The driver lifts the
+guard when every shape `concurrency::shapes` finds is an aggregate (`R1 + R2`)
+and all of these hold: `interleave` with at most `MAX_INTERLEAVED_SESSIONS`
+sessions and an exhaustive menu (condition 1); no `mac`/`kdf`/`aead`/`psk`/
+`sig`/`kem` declaration, so only the group and free-hash theories take part,
+and no corruption or leak, timed or not (condition 2, kept coarse); and
+`concurrency::ros_risk` finds nothing (condition 3). That check stands in for
+the programmable-oracle run: ROS needs an input the attacker picks after
+seeing a session's nonce to reach the coefficient of the signer's secret, so
+for every response a role sends, each term carrying its secret or a draw may
+depend (through hashes and its own bindings) only on values received before
+the role first sent a value carrying one of those draws, or on a later value
+bound by an earlier step assert `hash(.., v, ..) == t` with `t` received
+before that reveal. A name the check cannot place is a risk. A lifted HOLDS
+says so in its reason; a guarded one is unchanged, and so are the `RosLinear`
+notes. Only soundness can reach HOLDS here: under `interleave` an agreement
+HOLDS is already `UNKNOWN` (§4.3), and `rom programmable` still never gives
+HOLDS.
+
+- `examples/concurrent/nonce_fold.mb` is the acceptance case: B signs with no
+  input, A folds B's checked nonce point into its own commitment, and A's
+  special-soundness HOLDS on B's key survives two interleaved sessions.
+- Two-round MuSig and blind Schnorr fail condition 3 (the signer's challenge
+  `c` arrives after its nonce), as designed, and keep their UNKNOWN.
+- Three-round MuSig with nonce commitments passes condition 3 (a unit test),
+  but stays guarded: its six wire slots per session give a sampled menu under
+  the default budget, so condition 1 fails.
+- `goals/half_aggregate.mb` passes condition 3 but is sequential, so it stays
+  guarded.
+- No verdict on `examples/heldout` or `examples/corpus` moves: the guard
+  fires on none of their goals.
+
+**As landed (M15.12, remaining shapes: summed responses and unblinding).** The
+same conditions now lift the guard for every shape `concurrency::shapes`
+finds, so the per-kind filter is gone. Nothing new was needed for condition 3:
+`ros_risk` already checks each signer's response, whatever role later sums or
+offsets it, and the role that does so holds no secret in that value, so it is
+not a signer. The acceptance cases:
+
+- `examples/concurrent/response_sum.mb`: S answers two challenges, each over
+  its key and its own nonce point, and V sums the responses. V's
+  special-soundness HOLDS on S's key survives two interleaved sessions.
+- `examples/concurrent/unblind_offset.mb`: U sends S a point of its draw
+  `alpha`, S signs with a challenge it picks itself, and U offsets the
+  response by `alpha`. U's HOLDS survives the same.
+- Blind Schnorr still fails condition 3 and keeps its UNKNOWN, as do both
+  examples with three sessions (sampled menu) or without `interleave`.
+- Condition 1 is the binding limit. Five menu options per slot at two
+  sessions make the menu exhaustive only up to three wire slots per session
+  under the default budget, so most realistic protocols with these shapes
+  (three-round MuSig, batch verification with both signatures checked) stay
+  guarded. Lifting that limit for proof-rule HOLDS, whose argument does not
+  rest on the menu, is an open owner question (#282).
+- The unblinding example's challenge leaves out `A`. With `A` hashed in, the
+  special-soundness rule declines before the guard applies (the rewound
+  session is not accepted), so that goal is UNKNOWN for a reason unrelated to
+  concurrency.
+
 ---
 
 ## 5. Time-based corruption (15.b)
@@ -977,7 +1035,20 @@ the output in the job summary.
   reference only. A flip that does not change the model line, a goal only one
   run reports, an engine error or an ATTACK the VM does not reproduce fails the
   job; an ATTACK with no VM confirmation fails it outside `--soundness-only`.
-  WS18 M11 adds the VM column to the same rows.
+  WS18 M11 adds the VM column to the same rows (below).
+- **The VM column (WS18 M11).** When the binary has `attack --engine` (WS18
+  M11's CLI engine column; `MILKYBAR_VM_ENGINE=0` turns it off), every
+  protocol also runs with `--engine vm`, the attack engine over the symbolic
+  VM's entry summaries, at the same seed. Each goal is classified against the
+  AST reference: `VM-CONFLICT` (one engine ATTACK, the other HOLDS or VACUOUS:
+  a P0 that fails the job, as does a goal only one engine reports),
+  `VM-WEAKER` (AST decided, VM undecided: a summary gap or a rule the VM
+  source does not conclude), `VM-STRONGER`, `VM-DIFFER` or `same`, with one
+  summary row per example set. A VM ATTACK must be confirmed by its replay
+  like the reference's. Under `--time` the VM engine's total is printed beside
+  the AST reference's, against WS18 §7's 1.5x gate, which is reported and not
+  enforced until the default flips (WS18 M12). Without `--engine` the column
+  prints as blocked.
 - **Rows for theories and schedules.** Every goal is labelled with its
   protocol's theories (`group`, plus `hash`, `mac`, `kdf`, `aead`, `psk`,
   `sig`, `kem` from its declarations) and its written schedule; the summary
@@ -1171,7 +1242,7 @@ AST engine and the VM engine stay in step.
 | M15.9 | **Signature and KEM theories** (20.a, WS20) and the probabilistic-equation rule (§6). | M10–M11 | `kem` arrives with its implicit-rejection equation or as `BestEffort`. Landed (§2.7): both KEM families with implicit rejection; `ecdsa_secp256k1` best-effort; ML-KEM decapsulation probabilistic; files without the new declarations report byte-identically. |
 | M15.10 | **XOR theory over GF(2)** (20.b) and the Tamarin advisory job (§7.3). | M11 | Decision 4 and decision 8. Half landed: the Tamarin job is in (§7.3 *As landed*), the XOR theory is **blocked**. WS20 20.b has no design and no owner sign-off — part b (#213) excludes XOR in as many words — so the protocol language has no way to write an XOR, and a theory nothing can reach would be untestable. The GF(2) plumbing stays with it: `Coeff` (M15.1) already admits a GF(2) coefficient, proved by the `F2` of `linalg_tests.rs`, and promoting that type plus the per-`(TheoryId, Sort)` space of §2.4 belongs in the PR that gives XOR a surface. No verdict moves. |
 | M15.11 | **Differential and gate** (§7.2): `scripts/check-engines.sh` rows for theories and schedules; `--time` mode; the gate run. | **M11–M12** | Shares WS18's harness; one gate, not two. Half landed (§7.2 *As landed*): the harness, its rows, `--time` and a CI job, with the schedule flip as the only candidate engine; the AST-against-VM column waits for the VM engine (WS18 M8–M11), and an XOR row for 20.b. No verdict moves. |
-| M15.12 | **WS13.8 guard lifted per shape** (§4.7), one PR per shape. | M12 | Any heldout verdict change is a STOP. |
+| M15.12 | **WS13.8 guard lifted per shape** (§4.7), one PR per shape. | M12 | Any heldout verdict change is a STOP. All three shapes landed (§4.7 *As landed*): aggregated nonces, summed responses and unblinding, each with no ROS precondition and under an exhaustive interleaved menu. No heldout or corpus verdict moves. |
 | later | Pairings (20.c), weak secrets (20.d), hash-to-curve (20.e), persistent state (20.f), n-party loops (20.g). | after M12 | Each is its own design; 20.c also waits on W1. |
 
 Nothing before M15.11 changes a default, so the AST engine remains the reference
@@ -1323,6 +1394,13 @@ blockers leave `examples/docs/dh_mac_hash.mb` (4 goals, WS8 P1) and
   two reasons: it is a separately planned milestone with the largest verdict
   change of the close-out, and `driver.rs` has one writer at a time (#282 is
   open on it).
+- *Done (WS8 P1 PR2).* `driver.rs` now computes `shielded[i]` from `certify`
+  for each secrecy goal the cross-wire gap would leave UNKNOWN (sequential
+  runs, no primitive, no timed grant) and accepts HOLDS when it is `Ok`. All 9
+  goals move from UNKNOWN to HOLDS, as does the same shape in
+  `examples/docs/dh_mac_hash.mb`; heldout is unchanged. Near misses that
+  `certify` refuses (S1, S2) stay UNKNOWN
+  (`shield_tests.rs refused_near_misses_stay_unknown`).
 
 **WS8 P2: `or_proof` soundness (1 goal; truth ATTACK).**
 - *Correction to the plan.* §2 of the close-out plan lists this goal under
@@ -1405,6 +1483,32 @@ blockers leave `examples/docs/dh_mac_hash.mb` (4 goals, WS8 P1) and
   follow-up PR that does (a) together with the generator cases. This is not
   an owner decision. It is engineering work that is not small enough to be
   "clearly sound" in a close-out PR.
+- *Done, narrowed (WS8 follow-up).* The audit of every `gen0` use found
+  these places that silently assume one anchor generator:
+  - `strip_gen0` returns a point over `H` alone unchanged, as if it were a
+    scalar;
+  - the point span in `know.rs ensure_points` multiplies scalar rows into
+    `G0` only, so a hash of `x*H` with `x` known looks underivable, and the
+    search's computable-hash items would then under-approximate the attacker;
+  - derived point terms (`DAtom::Gen`), `point_of_scalar`, `offset_generator`
+    and the menu's chosen points use `G0`.
+
+  So `in_fragment` no longer refuses several generators, but the derivation
+  search then runs only on the shape where none of those places matters:
+  every delivery to the verifier is a scalar, no point item enters a span,
+  and no hash, `inv` or primitive is computed. Each point assert splits into
+  one scalar assert per generator (`algebra.rs split_generators`). That split
+  is exact because hashed-to-curve generators (`term.rs generator`) have no
+  known discrete-log relation, the same assumption `special_soundness`
+  makes. Anything else stops the search, and the goal stays UNKNOWN as
+  before. The sim gate now refuses only derived *point* terms, so a scalar
+  forgery the search finds can be replayed and confirmed. Secrecy constant
+  deliveries and the soundness forger keep their gates.
+
+  Result: `pedersen_opening` agreement (corpus and `examples/docs`) goes from
+  UNKNOWN to HOLDS. The false-HOLDS generator gains a `two_generator_forge`
+  shape: forgeable two-generator equations, including one whose `H` terms
+  cancel and one against `Q = q*H`. These must never be HOLDS.
 
 **A verify assert that is not an equality (`multiple_generators_distinct`
 agreement, 1 goal).**
