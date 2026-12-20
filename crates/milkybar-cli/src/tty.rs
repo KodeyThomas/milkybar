@@ -3,7 +3,7 @@ use std::sync::mpsc::{self, RecvTimeoutError, Sender};
 use std::thread::{self, JoinHandle};
 use std::time::{Duration, Instant};
 
-use crate::style::{CYAN, DIM, Style};
+use crate::style::{ALERT, BOLD, CYAN, DIM, GREEN, RED, Style};
 
 const FORCE_TTY: &str = "MILKYBAR_TEST_FORCE_TTY";
 
@@ -27,6 +27,77 @@ pub fn unicode() -> bool {
             let v = v.to_ascii_lowercase();
             v.contains("utf-8") || v.contains("utf8")
         })
+}
+
+fn glyph(st: Style, unicode: &'static str, ascii: &'static str) -> &'static str {
+    if st.unicode { unicode } else { ascii }
+}
+
+fn detail(st: Style, detail: &str) -> String {
+    let grouped: String = detail
+        .split(' ')
+        .map(|w| {
+            let digits = w.trim_end_matches(',');
+            match digits.parse::<u64>() {
+                Ok(n) if digits.len() > 4 => {
+                    format!("{}{}", crate::style::group_digits(n), &w[digits.len()..])
+                }
+                _ => w.to_string(),
+            }
+        })
+        .collect::<Vec<_>>()
+        .join(" ");
+    st.paint(DIM, &grouped)
+}
+
+pub fn pass(name: &str, note: &str) {
+    if !stdout_is_tty() {
+        return println!("ok: {name} ({note})");
+    }
+    let st = Style::detect();
+    let mark = st.paint(GREEN, glyph(st, "✓", "ok"));
+    println!("  {mark} {name}  {}", detail(st, note));
+}
+
+pub fn fail(name: &str, note: &str) {
+    if !stdout_is_tty() {
+        return println!("FAIL {name} ({note})");
+    }
+    let st = Style::detect();
+    let mark = st.paint(ALERT, glyph(st, "✗", "FAIL"));
+    println!("  {mark} {name}  {}", st.paint(RED, note));
+}
+
+pub fn file_failed(path: &str, why: &str) {
+    if !stdout_is_tty() {
+        return println!("FAIL {path}: {why}");
+    }
+    let st = Style::detect();
+    let mark = st.paint(ALERT, glyph(st, "✗", "FAIL"));
+    println!(
+        "\n{}\n  {mark} {}",
+        st.paint(BOLD, path),
+        st.paint(RED, why)
+    );
+}
+
+pub fn file_header(path: &str) {
+    if stdout_is_tty() {
+        println!("\n{}", Style::detect().paint(BOLD, path));
+    } else {
+        println!("== {path} ==");
+    }
+}
+
+pub fn tally(parts: &[(usize, &str, &str)], elapsed: Duration) -> String {
+    let st = Style::detect();
+    let sep = format!(" {} ", st.paint(DIM, st.dot()));
+    let parts: Vec<String> = parts
+        .iter()
+        .map(|&(n, name, ink)| st.paint(if n > 0 { ink } else { DIM }, &format!("{n} {name}")))
+        .collect();
+    let time = st.paint(DIM, &format!("in {:.1}s", elapsed.as_secs_f64()));
+    format!("  {}  {time}", parts.join(&sep))
 }
 
 pub struct Progress(Option<(Sender<()>, JoinHandle<()>)>);

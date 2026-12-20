@@ -22,7 +22,7 @@ fn attack(env: &[(&str, &str)], extra: &[&str]) -> Output {
 fn verdict_lines(out: &Output) -> Vec<String> {
     String::from_utf8_lossy(&out.stdout)
         .lines()
-        .filter(|l| l.contains(" line "))
+        .filter(|l| l.contains(" line ") || l.contains("blind_schnorr.mb:"))
         .map(String::from)
         .collect()
 }
@@ -51,9 +51,15 @@ fn terminal_verdicts_get_badges() {
     assert_eq!(
         verdict_lines(&out),
         [
-            "  \x1b[1;30;42m HOLDS       \x1b[0m line 54: secrecy Signer.x",
-            "  \x1b[1;30;43m UNKNOWN     \x1b[0m line 55: soundness Verifier accepts => knows Signer.x",
-            "  \x1b[1;30;41m ATTACK      \x1b[0m line 56: agreement Verifier accepts with User on {R2, s2}",
+            format!(
+                "  \x1b[1;30;42m HOLDS       \x1b[0m secrecy Signer.x  \x1b[2m{EXAMPLE}:54\x1b[0m"
+            ),
+            format!(
+                "  \x1b[1;30;43m UNKNOWN     \x1b[0m soundness Verifier accepts => knows Signer.x  \x1b[2m{EXAMPLE}:55\x1b[0m"
+            ),
+            format!(
+                "  \x1b[1;30;41m ATTACK      \x1b[0m agreement Verifier accepts with User on {{R2, s2}}  \x1b[2m{EXAMPLE}:56\x1b[0m"
+            ),
         ]
     );
     for (env, flags) in [
@@ -63,9 +69,13 @@ fn terminal_verdicts_get_badges() {
         assert_eq!(
             verdict_lines(&attack(env, flags)),
             [
-                "  [HOLDS]       line 54: secrecy Signer.x",
-                "  [UNKNOWN]     line 55: soundness Verifier accepts => knows Signer.x",
-                "  [ATTACK]      line 56: agreement Verifier accepts with User on {R2, s2}",
+                format!("  [HOLDS]       secrecy Signer.x  {EXAMPLE}:54"),
+                format!(
+                    "  [UNKNOWN]     soundness Verifier accepts => knows Signer.x  {EXAMPLE}:55"
+                ),
+                format!(
+                    "  [ATTACK]      agreement Verifier accepts with User on {{R2, s2}}  {EXAMPLE}:56"
+                ),
             ],
             "{env:?} {flags:?}"
         );
@@ -315,8 +325,30 @@ fn terminal_vm_run_trace_gets_gas_bars() {
     ];
     let piped = milkybar(&args, &[]);
     let tty = milkybar(&args, &[TTY, ("NO_COLOR", "1"), ("TERM", "dumb")]);
-    assert_eq!(piped.stdout, tty.stdout);
     assert_eq!(piped.status.code(), tty.status.code());
+    let (plain, table) = (text(&piped.stdout), text(&tty.stdout));
+    assert!(
+        plain.contains("  [commit] Prover -> Verifier send R: Point("),
+        "{plain}"
+    );
+    assert!(
+        table.contains("  commit     Prover   -> Verifier  R  Point("),
+        "{table}"
+    );
+    assert!(table.contains("\n  role Prover\n    R  Point("), "{table}");
+    assert!(
+        table.contains("\n  ok verify Verifier line 37  PASS\n"),
+        "{table}"
+    );
+    let full = milkybar(
+        &[&args[..], &["--full-values"]].concat(),
+        &[TTY, ("NO_COLOR", "1"), ("TERM", "dumb")],
+    );
+    let hex = |s: &str| {
+        s.split(|c: char| !c.is_ascii_hexdigit())
+            .any(|w| w.len() == 64)
+    };
+    assert!(hex(&plain) && hex(&text(&full.stdout)) && !hex(&table));
     let (piped, tty) = (text(&piped.stderr), text(&tty.stderr));
     let setup = piped
         .lines()
@@ -344,31 +376,48 @@ fn terminal_attack_is_laid_out_in_blocks() {
         let row = format!("  {key:<10}");
         assert!(lines.iter().any(|l| l.starts_with(&row)), "{key}: {out}");
     }
+    let wide = |l: &&&str| l.chars().count() > 100;
+    let unwrapped = ["  session ", " accepts in ", "  rerun ", EXAMPLE];
     assert!(
-        lines.iter().all(|l| l.chars().count() <= 100
-            || l.contains("  session ")
-            || l.contains(" accepts in ")),
+        lines
+            .iter()
+            .filter(wide)
+            .all(|l| unwrapped.iter().any(|u| l.contains(u))),
         "{out}"
     );
     assert!(
         out.contains("      | no attack found within bounds\n      | - "),
         "{out}"
     );
+    assert!(out.contains("  sessions  1 (default: "), "{out}");
     assert!(!out.contains("  threat: "), "{out}");
-    let last = lines.last().unwrap();
+    let [tally, legend, rerun] = lines[lines.len() - 3..] else {
+        panic!("{out}")
+    };
     assert!(
-        last.starts_with("  1 holds - 1 attack - 1 unknown  in "),
-        "{last}"
+        tally.starts_with("  1 holds - 1 attack - 1 unknown  in "),
+        "{tally}"
+    );
+    assert_eq!(
+        legend,
+        "  legend    --> attacker action - * attacker computes - x dropped - ! wrongly accepted"
+    );
+    assert_eq!(
+        rerun,
+        format!("  rerun     milkybar attack {EXAMPLE} --seed {SEED} --no-confirm-vm")
     );
     let color = text(&attack(&[TTY], &[]).stdout);
     assert!(color.contains("\x1b[32m1 holds\x1b[0m"), "{color}");
     assert!(color.contains("\x1b[31m1 attack\x1b[0m"), "{color}");
+    assert!(color.contains("1 \x1b[2m(default: "), "{color}");
 }
 
 #[test]
 fn terminal_attack_shortens_values_unless_asked() {
     let hex = |s: &str| {
-        s.split(|c: char| !c.is_ascii_hexdigit())
+        s.lines()
+            .filter(|l| !l.starts_with("  rerun "))
+            .flat_map(|l| l.split(|c: char| !c.is_ascii_hexdigit()))
             .any(|w| w.len() == 64)
     };
     let short = text(&attack(&[TTY, ("NO_COLOR", "1")], &[]).stdout);
@@ -376,4 +425,74 @@ fn terminal_attack_shortens_values_unless_asked() {
     let piped = text(&attack(&[], &[]).stdout);
     assert!(!hex(&short), "{short}");
     assert!(hex(&full) && hex(&piped));
+}
+
+#[test]
+fn terminal_lang_test_reads_like_a_test_runner() {
+    let args = ["lang", "test", MODMUL];
+    let piped = text(&milkybar(&args, &[]).stdout);
+    assert!(
+        piped.starts_with(&format!("== {MODMUL} ==\nok: mulmod matches")),
+        "{piped}"
+    );
+    assert!(piped.ends_with("summary: 1/1 file(s) passed, 5 test(s) passed, 0 failed\n"));
+    let tty = text(&milkybar(&args, &[TTY, ("NO_COLOR", "1")]).stdout);
+    assert!(
+        tty.starts_with(&format!("\n{MODMUL}\n  ok mulmod matches")),
+        "{tty}"
+    );
+    assert!(
+        tty.contains("  5 passed - 0 failed - 1 file(s) ok - 0 file(s) failed  in "),
+        "{tty}"
+    );
+    let color = text(&milkybar(&args, &[TTY, ("LC_ALL", "en_US.UTF-8")]).stdout);
+    assert!(
+        color.contains("  \x1b[32m✓\x1b[0m mulmod is not constant  \x1b[2mgas "),
+        "{color}"
+    );
+    assert!(color.contains("\x1b[32m5 passed\x1b[0m"), "{color}");
+}
+
+#[test]
+fn terminal_help_is_colored_and_piped_help_is_not() {
+    let piped = text(&milkybar(&["--help"], &[]).stdout);
+    let plain = text(&milkybar(&["--help"], &[TTY, ("NO_COLOR", "1")]).stdout);
+    assert_eq!(piped, plain);
+    assert!(!piped.contains('\x1b'));
+    let color = text(&milkybar(&["--help"], &[TTY]).stdout);
+    assert!(color.contains("\x1b[1mProtocols:\x1b[0m"), "{color}");
+    assert!(
+        color.contains("  \x1b[36mattack\x1b[0m \x1b[2m<file.mb>\x1b[0m"),
+        "{color}"
+    );
+    let strip = |s: &str| {
+        let mut out = String::new();
+        let mut rest = s;
+        while let Some(i) = rest.find('\x1b') {
+            out += &rest[..i];
+            rest = &rest[i + rest[i..].find('m').unwrap() + 1..];
+        }
+        out + rest
+    };
+    assert_eq!(strip(&color), piped);
+}
+
+#[test]
+fn terminal_lang_errors_use_the_shared_renderer() {
+    let dir = std::env::temp_dir().join(format!("milkybar-tty-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let file = dir.join("bad.mb");
+    std::fs::write(&file, "fn f(a: u256) -> u256 {\n    return a + nope;\n}\n").unwrap();
+    let args = ["lang", "check", file.to_str().unwrap()];
+    let piped = text(&milkybar(&args, &[]).stderr);
+    let tty = text(&milkybar(&args, &[TTY, ("NO_COLOR", "1")]).stderr);
+    let color = text(&milkybar(&args, &[TTY]).stderr);
+    std::fs::remove_dir_all(&dir).unwrap();
+    assert!(
+        piped.starts_with("error[L0203]: unknown variable or constant `nope`\n  --> "),
+        "{piped}"
+    );
+    assert!(!piped.contains("explain"), "{piped}");
+    assert!(tty.contains("`milkybar explain L0203` says more"), "{tty}");
+    assert!(color.contains("\x1b["), "{color}");
 }

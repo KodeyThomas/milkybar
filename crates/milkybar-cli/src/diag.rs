@@ -46,6 +46,56 @@ pub fn render(d: &Diagnostic, path: &str, source: &str) -> String {
     }
 }
 
+pub fn render_lang(d: &milkybar_lang::Diagnostic, sources: &milkybar_lang::SourceMap) -> String {
+    if !crate::tty::stderr_is_tty() {
+        return sources.render(d);
+    }
+    let (base, path, source) = sources.file(d.span.start);
+    let at = |i: usize| floor_char_boundary(source, i.saturating_sub(base).min(source.len()));
+    let (start, end) = (at(d.span.start), at(d.span.end));
+    let level = match d.severity {
+        milkybar_lang::Severity::Error => Level::ERROR,
+        milkybar_lang::Severity::Warning => Level::WARNING,
+    };
+    let unicode = crate::tty::unicode();
+    let text = |s: &str| {
+        if unicode {
+            s.to_string()
+        } else {
+            ascii(s).into_owned()
+        }
+    };
+    let message = text(&d.message);
+    let notes: Vec<String> = d
+        .notes
+        .iter()
+        .map(|(note, at)| match at {
+            Some(at) => text(&format!("{note} ({})", sources.locate(*at))),
+            None => text(note),
+        })
+        .collect();
+    let help = d.help.as_deref().map(text);
+    let explain = format!("`milkybar explain {}` says more", d.code);
+    let mut group = level.primary_title(message.as_str()).id(d.code).element(
+        Snippet::source(source)
+            .path(path)
+            .annotation(AnnotationKind::Primary.span(start..end.max(start))),
+    );
+    for note in &notes {
+        group = group.element(Level::NOTE.message(note.as_str()));
+    }
+    if let Some(help) = &help {
+        group = group.element(Level::HELP.message(help.as_str()));
+    }
+    group = group.element(Level::NOTE.message(explain.as_str()));
+    let renderer = if use_color() {
+        Renderer::styled()
+    } else {
+        Renderer::plain()
+    };
+    format!("{}\n", renderer.render(&[group]))
+}
+
 fn snippet(d: &Diagnostic, path: &str, source: &str, color: bool, unicode: bool) -> String {
     let text = |s: &'_ str| {
         if unicode {
@@ -265,7 +315,20 @@ pub fn json_summary(ok: bool, errors: usize, warnings: usize) -> String {
 
 pub fn explain_main(code: &str) {
     if let Some(c) = codes::lookup(code) {
-        println!("{}: {}\n\n{}", c.code, c.title, c.explanation);
+        if !crate::tty::stdout_is_tty() {
+            return println!("{}: {}\n\n{}", c.code, c.title, c.explanation);
+        }
+        let st = crate::style::Style::detect();
+        println!(
+            "{}  {}\n",
+            st.paint(crate::style::CYAN, c.code),
+            st.paint(crate::style::BOLD, c.title)
+        );
+        for paragraph in c.explanation.split('\n') {
+            for line in crate::style::wrap(paragraph, crate::style::width() - 2) {
+                println!("  {line}");
+            }
+        }
     } else if let Some((first, last, owner)) = codes::reservation(code) {
         eprintln!(
             "error: {} is reserved for {owner} ({first}-{last}) and is not in the registry yet",

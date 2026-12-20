@@ -22,6 +22,17 @@ that compile to one deterministic, gas-metered stack VM.
 
 <p align="center"><sub>Real output of <code>milkybar attack examples/goals/schnorr.mb</code>: two goals hold, one is broken, and the forgery is replayed on the VM.</sub></p>
 
+<table>
+<tr>
+<td width="50%"><img src="docs/run.png" alt="milkybar run showing a tampered message and a failed verification"></td>
+<td width="50%"><img src="docs/lang-test.png" alt="milkybar lang test showing passing tests with gas costs"></td>
+</tr>
+<tr>
+<td align="center"><sub><code>milkybar run --tamper s</code></sub></td>
+<td align="center"><sub><code>milkybar lang test</code></sub></td>
+</tr>
+</table>
+
 ## Why Milkybar
 
 - **Attacks you can replay.** Every `ATTACK` comes with concrete values and is re-executed on the VM before it is reported.
@@ -96,7 +107,7 @@ Read every verdict together with its printed model, bounds, and reason.
 | Task | Command |
 |---|---|
 | Static protocol checks (or editor JSONL) | `milkybar check <file.mb\|-> [--stdin-filename PATH] [--json]` |
-| Execute one protocol session on the VM | `milkybar run <file.mb> [--profile P [--gas N]] [--tamper VAR] [--drop VAR] [--seed HEX] [--trace]` |
+| Execute one protocol session on the VM | `milkybar run <file.mb> [--profile P [--gas N]] [--tamper VAR] [--drop VAR] [--seed HEX] [--trace] [--full-values]` |
 | Search for protocol attacks | `milkybar attack <file.mb> [--engine ast\|vm\|both] [--budget N] [--seed HEX] [--json] [--no-confirm-vm] [--full-values]` |
 | Lower protocol roles to VM artifacts | `milkybar compile <file.mb> (--profile <default\|researcher> [--gas N] \| --emit-source-only) --out DIR` |
 | Fuzz a lowered protocol role | `milkybar fuzz <file.mb> --role R [--profile <default\|researcher>] [--iterations N] [--seed HEX]` |
@@ -105,6 +116,8 @@ Read every verdict together with its printed model, bounds, and reason.
 | Test implementation roots on the VM | `milkybar lang test <file.mb>... [--profile P [--gas N]] [--interpreter]` |
 | Audit secret flow and `declassify` sites | `milkybar lang audit <file.mb>... [--secret FN.PARAM]...` |
 | Compile, run, or time-check lowered functions | `milkybar lower <compile\|run\|exec\|ct\|run-tests> ...` |
+
+On a terminal, output is coloured and laid out for reading; piped output and `--json` stay plain and stable for scripts. `--color <auto|always|never>` and `NO_COLOR` control colour, and `--full-values` prints points and scalars in full.
 
 `milkybar <command> --help` lists every flag. Exit codes and the `--json` schema are in the [CLI reference](crates/milkybar-cli/README.md).
 

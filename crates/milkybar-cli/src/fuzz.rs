@@ -4,6 +4,7 @@ use std::process;
 use milkybar_fuzz::script::Script;
 use milkybar_fuzz::{Config, Fuzzer};
 
+use crate::style::{ALERT, BOLD, CYAN, DIM, GREEN, RED, Style};
 use crate::vm_run::{CheckPolicy, fail, load_protocol, named_profile};
 
 const ERROR: i32 = 1;
@@ -88,31 +89,75 @@ pub fn fuzz_main(args: &crate::flags::Args) {
         .iter()
         .map(|&m| format!("{} ({})", f.label(m), g.messages[m].ty.name()))
         .collect();
-    println!(
-        "fuzz {} role {role} seed {seed:#x}: {}",
-        g.protocol,
-        targets.join(", ")
-    );
-    let report = f.fuzz(iterations);
-    println!(
-        "  {} cases, {} accepted, {} finding(s)",
-        report.cases,
-        report.accepted,
-        report.findings.len()
-    );
+    if !crate::tty::stdout_is_tty() {
+        println!(
+            "fuzz {} role {role} seed {seed:#x}: {}",
+            g.protocol,
+            targets.join(", ")
+        );
+        let report = f.fuzz(iterations);
+        println!(
+            "  {} cases, {} accepted, {} finding(s)",
+            report.cases,
+            report.accepted,
+            report.findings.len()
+        );
+        for (i, finding) in report.findings.iter().enumerate() {
+            println!(
+                "finding {}: {}: {}",
+                i + 1,
+                finding.class.name(),
+                finding.summary
+            );
+            for case in &finding.cases {
+                for line in Script::new(&f, case).to_string().lines() {
+                    println!("    {line}");
+                }
+            }
+        }
+        if !report.findings.is_empty() {
+            process::exit(FINDINGS);
+        }
+        return;
+    }
+    let st = Style::detect();
+    let pair =
+        |key: &str, value: &str| println!("  {}{value}", st.paint(CYAN, &format!("{key:<10}")));
+    println!("{} {}", st.paint(DIM, "fuzz"), st.paint(BOLD, &g.protocol));
+    pair("role", &role);
+    pair("seed", &format!("{seed:#x}"));
+    pair("targets", &targets.join(", "));
+    let started = std::time::Instant::now();
+    let report = {
+        let _progress = crate::tty::Progress::start(format!("fuzzing {iterations} case(s)"));
+        f.fuzz(iterations)
+    };
     for (i, finding) in report.findings.iter().enumerate() {
         println!(
-            "finding {}: {}: {}",
-            i + 1,
-            finding.class.name(),
+            "\n  {} {}  {}",
+            st.paint(ALERT, &format!("finding {}", i + 1)),
+            st.paint(BOLD, finding.class.name()),
             finding.summary
         );
         for case in &finding.cases {
             for line in Script::new(&f, case).to_string().lines() {
-                println!("    {line}");
+                println!("      {}", st.paint(DIM, line));
             }
         }
     }
+    let parts = [
+        (report.cases, "cases", ""),
+        (report.accepted, "accepted", ""),
+        (report.findings.len(), "finding(s)", RED),
+    ];
+    let tally = crate::tty::tally(&parts, started.elapsed());
+    let mark = match (report.findings.is_empty(), st.unicode) {
+        (true, true) => st.paint(GREEN, "✓"),
+        (true, false) => st.paint(GREEN, "ok"),
+        (false, true) => st.paint(ALERT, "✗"),
+        (false, false) => st.paint(ALERT, "FAIL"),
+    };
+    println!("\n  {mark}{}", &tally[1..]);
     if !report.findings.is_empty() {
         process::exit(FINDINGS);
     }

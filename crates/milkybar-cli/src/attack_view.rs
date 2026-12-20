@@ -14,6 +14,8 @@ pub struct View<'a> {
     pub source: &'a str,
     pub full_values: bool,
     pub elapsed: Duration,
+    pub path: &'a str,
+    pub rerun: &'a str,
 }
 
 pub type Row<'a> = (
@@ -51,7 +53,8 @@ impl View<'_> {
             };
             tally[slot] += 1;
             let line = r.span.line_col(self.source).0;
-            println!("\n  {} line {line}: {}", st.badge(label), r.goal);
+            let at = st.paint(DIM, &format!("{}:{line}", self.path));
+            println!("\n  {} {}  {at}", st.badge(label), r.goal);
             let ink = Style::verdict_ink(label);
             match &r.verdict {
                 Verdict::Holds(m)
@@ -93,6 +96,26 @@ impl View<'_> {
             }
         }
         self.summary(st, tally);
+        if tally[1] > 0 {
+            let g = |unicode, ascii| if st.unicode { unicode } else { ascii };
+            let legend = format!(
+                "{} attacker action {dot} {} attacker computes {dot} {} dropped {dot} {} wrongly accepted",
+                st.paint(RED, g("──▶", "-->")),
+                st.paint(RED, g("◆", "*")),
+                st.paint(RED, g("✕", "x")),
+                st.paint(crate::style::ALERT, g("★", "!")),
+                dot = st.dot()
+            );
+            println!(
+                "  {}{legend}",
+                st.paint(DIM, &format!("{:<KEY$}", "legend"))
+            );
+        }
+        println!(
+            "  {}{}",
+            st.paint(DIM, &format!("{:<KEY$}", "rerun")),
+            st.paint(DIM, self.rerun)
+        );
     }
 
     fn text(&self, st: Style, text: &str) -> String {
@@ -105,9 +128,21 @@ impl View<'_> {
 
     fn pair(&self, st: Style, ink: &str, key: &str, value: &str) {
         let width = style::width().saturating_sub(2 + KEY).max(20);
+        let mut aside = false;
         for (i, line) in style::wrap(&self.text(st, value), width).iter().enumerate() {
             let key = if i == 0 { key } else { "" };
-            println!("  {}{line}", st.paint(ink, &format!("{key:<KEY$}")));
+            let split = match line.find("(default") {
+                _ if aside => 0,
+                Some(at) => at,
+                None => line.len(),
+            };
+            aside |= split < line.len();
+            println!(
+                "  {}{}{}",
+                st.paint(ink, &format!("{key:<KEY$}")),
+                &line[..split],
+                st.paint(DIM, &line[split..])
+            );
         }
     }
 

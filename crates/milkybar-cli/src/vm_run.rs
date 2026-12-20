@@ -127,7 +127,10 @@ fn run_loaded(
         profile,
         faults(args),
         rng,
-        args.has("--trace"),
+        Show {
+            trace: args.has("--trace"),
+            full_values: args.has("--full-values"),
+        },
     ) {
         process::exit(if u.exhausted { 3 } else { 1 });
     }
@@ -169,6 +172,12 @@ pub fn vm_run_main(args: &crate::flags::Args) {
     run_loaded(path, &source, &proto, args, profile, rng.as_mut());
 }
 
+#[derive(Clone, Copy)]
+pub(crate) struct Show {
+    pub trace: bool,
+    pub full_values: bool,
+}
+
 pub(crate) fn session(
     path: &str,
     source: &str,
@@ -176,8 +185,9 @@ pub(crate) fn session(
     profile: Profile,
     faults: Vec<Fault>,
     rng: &mut dyn RngCore,
-    trace: bool,
+    show: Show,
 ) -> Result<(), Unknown> {
+    let Show { trace, full_values } = show;
     let g = milkybar_proto::generate(proto).unwrap_or_else(|d| {
         eprint!("{}", crate::diag::render(&d, path, source));
         process::exit(1);
@@ -201,7 +211,11 @@ pub(crate) fn session(
     })?;
     let out = milkybar_host::report::host_output(&host, proto, source, &run, trace)
         .unwrap_or_else(|e| fail(&e, 1));
-    print!("{}", out.stdout);
+    if crate::tty::stdout_is_tty() {
+        print!("{}", crate::run_view::render(&out.stdout, full_values));
+    } else {
+        print!("{}", out.stdout);
+    }
     if trace {
         if crate::tty::stderr_is_tty() {
             let steps: Vec<_> = run

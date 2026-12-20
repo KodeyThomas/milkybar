@@ -21,6 +21,7 @@ mod json;
 mod lang_audit;
 mod lower;
 mod root;
+mod run_view;
 mod style;
 mod tty;
 mod vm_run;
@@ -366,6 +367,12 @@ fn attack_cmd(path: &str, args: &flags::Args) {
                 "the static analyzer reports {static_errors} error(s); run `milkybar check` for details"
             )
         });
+        let mut rerun: Vec<String> = env::args().skip(1).collect();
+        if args.value("--seed").is_none() {
+            let hex: String = seed.iter().map(|b| format!("{b:02x}")).collect();
+            rerun.push(format!("--seed 0x{hex}"));
+        }
+        let rerun = format!("milkybar {}", rerun.join(" "));
         let rows: Vec<attack_view::Row<'_>> = (report.results.iter().zip(&replays))
             .zip(&disagreements)
             .map(|((r, replay), d)| (r, replay.as_ref(), d.as_ref()))
@@ -377,6 +384,8 @@ fn attack_cmd(path: &str, args: &flags::Args) {
             source,
             full_values: args.has("--full-values"),
             elapsed: started.elapsed(),
+            path,
+            rerun: &rerun,
         }
         .print(&rows);
     } else {
@@ -533,23 +542,25 @@ fn run_program_tests(
                 mem_used,
             } => {
                 passed += 1;
-                println!("ok: {} (fuel {fuel_used}, allocated {mem_used} B)", t.name);
+                tty::pass(
+                    &t.name,
+                    &format!("fuel {fuel_used}, allocated {mem_used} B"),
+                );
             }
             milkybar_lang::Outcome::Reject { .. } => {
                 failed += 1;
-                println!("FAIL {} (assert failed at line {line})", t.name);
+                tty::fail(&t.name, &format!("assert failed at line {line}"));
             }
             milkybar_lang::Outcome::Trap { kind, .. } => {
                 failed += 1;
-                println!(
-                    "FAIL {} (sticky trap {} at line {line})",
-                    t.name,
-                    kind.name()
+                tty::fail(
+                    &t.name,
+                    &format!("sticky trap {} at line {line}", kind.name()),
                 );
             }
             milkybar_lang::Outcome::OutOfGas { fuel_used, .. } => {
                 failed += 1;
-                println!("FAIL {} (sticky OutOfGas after fuel {fuel_used})", t.name);
+                tty::fail(&t.name, &format!("sticky OutOfGas after fuel {fuel_used}"));
             }
         }
     }
@@ -571,14 +582,14 @@ fn run_program_tests_vm(
                 let msg = errors
                     .first()
                     .map_or_else(|| "unsupported".to_string(), |e| e.kind.to_string());
-                println!("FAIL {} (lowering failed: {msg})", t.name);
+                tty::fail(&t.name, &format!("lowering failed: {msg}"));
                 continue;
             }
         };
         match lowered.artifact.execute(lowered.entry, &[], profile) {
             Ok(milkybar_vm::Outcome::Success { gas_used, .. }) => {
                 passed += 1;
-                println!("ok: {} (gas {gas_used})", t.name);
+                tty::pass(&t.name, &format!("gas {gas_used}"));
             }
             Ok(milkybar_vm::Outcome::Revert { output, origin, .. }) => {
                 failed += 1;
@@ -586,22 +597,22 @@ fn run_program_tests_vm(
                     .manifest
                     .rejection_tag_from_output(origin, &output)
                     .map_or("0".to_string(), |tag| root::site(sources, tag.span).line());
-                println!("FAIL {} (assert failed at line {line})", t.name);
+                tty::fail(&t.name, &format!("assert failed at line {line}"));
             }
             Ok(milkybar_vm::Outcome::Trap { kind, pc, .. }) => {
                 failed += 1;
                 let line = lowered
                     .span_at(pc)
                     .map_or("0".to_string(), |span| root::site(sources, span).line());
-                println!("FAIL {} (sticky trap {kind} at line {line})", t.name);
+                tty::fail(&t.name, &format!("sticky trap {kind} at line {line}"));
             }
             Ok(milkybar_vm::Outcome::OutOfGas { gas_used, .. }) => {
                 failed += 1;
-                println!("FAIL {} (OutOfGas after gas {gas_used})", t.name);
+                tty::fail(&t.name, &format!("OutOfGas after gas {gas_used}"));
             }
             Err(err) => {
                 failed += 1;
-                println!("FAIL {} (vm error: {err:?})", t.name);
+                tty::fail(&t.name, &format!("vm error: {err:?}"));
             }
         }
     }
@@ -613,6 +624,7 @@ fn lang_test(
     vm_profile: Option<&milkybar_vm::Profile>,
     options: &milkybar_lang::InterpOptions,
 ) {
+    let started = std::time::Instant::now();
     let mut files_ok = 0usize;
     let mut files_failed = 0usize;
     let mut tests_passed = 0usize;
@@ -621,24 +633,24 @@ fn lang_test(
         let (program, sources) = if let Ok(pair) = root::try_compile(path) {
             pair
         } else {
-            println!("FAIL {path}: compile failed");
+            tty::file_failed(path, "compile failed");
             files_failed += 1;
             continue;
         };
         for w in &program.warnings {
-            eprintln!("{}", sources.render(w));
+            eprintln!("{}", diag::render_lang(w, &sources));
         }
         if lower::check_secrecy(&sources, &program, false).is_err() {
-            println!("FAIL {path}: secrecy check failed");
+            tty::file_failed(path, "secrecy check failed");
             files_failed += 1;
             continue;
         }
         if program.tests.is_empty() {
-            println!("FAIL {path}: no `test` blocks to run");
+            tty::file_failed(path, "no `test` blocks to run");
             files_failed += 1;
             continue;
         }
-        println!("== {path} ==");
+        tty::file_header(path);
         let (passed, failed) = match vm_profile {
             Some(profile) => run_program_tests_vm(&program, &sources, profile),
             None => run_program_tests(&program, &sources, options),
@@ -651,10 +663,20 @@ fn lang_test(
             files_ok += 1;
         }
     }
-    println!(
-        "summary: {files_ok}/{} file(s) passed, {tests_passed} test(s) passed, {tests_failed} failed",
-        paths.len()
-    );
+    if tty::stdout_is_tty() {
+        let parts = [
+            (tests_passed, "passed", style::GREEN),
+            (tests_failed, "failed", style::RED),
+            (files_ok, "file(s) ok", style::GREEN),
+            (files_failed, "file(s) failed", style::RED),
+        ];
+        println!("\n{}", tty::tally(&parts, started.elapsed()));
+    } else {
+        println!(
+            "summary: {files_ok}/{} file(s) passed, {tests_passed} test(s) passed, {tests_failed} failed",
+            paths.len()
+        );
+    }
     if files_failed > 0 {
         process::exit(1);
     }
@@ -701,10 +723,10 @@ fn lang_check(path: &str, stdin_filename: Option<&str>, secrecy: bool, json: boo
                 return;
             }
             for w in &loaded.warnings {
-                eprint!("{}", loaded.sources.render(w));
+                eprint!("{}", diag::render_lang(w, &loaded.sources));
             }
             for w in &program.warnings {
-                eprintln!("{}", loaded.sources.render(w));
+                eprintln!("{}", diag::render_lang(w, &loaded.sources));
             }
             lower::enforce_secrecy(&loaded.sources, &program, secrecy);
             if secrecy {
@@ -742,10 +764,10 @@ fn lang_check(path: &str, stdin_filename: Option<&str>, secrecy: bool, json: boo
                 eprintln!("{}", diag::wrong_dialect_tty("protocol", "check", &target));
             } else {
                 for w in &loaded.warnings {
-                    eprint!("{}", loaded.sources.render(w));
+                    eprint!("{}", diag::render_lang(w, &loaded.sources));
                 }
                 for d in &diags {
-                    eprint!("{}", loaded.sources.render(d));
+                    eprint!("{}", diag::render_lang(d, &loaded.sources));
                 }
                 eprintln!("\n{} error(s)", diags.len());
                 if wrong {
@@ -766,7 +788,15 @@ fn lang_cmd(action: &str, path: &str, options: &milkybar_lang::InterpOptions) {
     match action {
         "ir" => print!("{}", milkybar_lang::pretty_program(&program)),
         "run" => {
+            let started = std::time::Instant::now();
             let (passed, failures) = run_program_tests(&program, &sources, options);
+            if tty::stdout_is_tty() && passed + failures > 0 {
+                let parts = [
+                    (passed, "passed", style::GREEN),
+                    (failures, "failed", style::RED),
+                ];
+                println!("\n{}", tty::tally(&parts, started.elapsed()));
+            }
             if passed == 0 && failures == 0 {
                 println!("ok: no `test` blocks to run");
                 return;

@@ -365,7 +365,7 @@ pub(crate) fn check_secrecy(
         .filter(|d| d.severity == milkybar_lang::Severity::Error)
         .count();
     for d in &diags {
-        eprint!("{}", sources.render(d));
+        eprint!("{}", crate::diag::render_lang(d, sources));
     }
     if errors > 0 || deny_warnings && !diags.is_empty() {
         eprintln!(

@@ -171,6 +171,10 @@ const COMMANDS: &[Command] = &[
             rep_opt("--drop", "VAR", "drop every message carrying VAR"),
             switch("--unchecked", "run despite static errors"),
             switch("--trace", "print each role's bindings"),
+            switch(
+                "--full-values",
+                "print points, scalars and digests in full on a terminal",
+            ),
             opt(
                 "--seed",
                 "HEX",
@@ -292,6 +296,10 @@ const COMMANDS: &[Command] = &[
             ),
             switch("--unchecked", "run despite static errors"),
             switch("--trace", "print each role's bindings"),
+            switch(
+                "--full-values",
+                "print points, scalars and digests in full on a terminal",
+            ),
         ],
         shared: &[],
         notes: "`milkybar run` on the lowered roles, one session on the VM, printing the same lines.\nExits as `run` does.",
@@ -971,7 +979,7 @@ pub fn parse_cli(argv: &[String]) -> (&'static str, Args) {
         }
         Ok(Invocation::Help { text, color }) => {
             crate::diag::set_color(color.unwrap_or(Color::Auto));
-            println!("{text}");
+            println!("{}", paint_help(&text));
             process::exit(0);
         }
         Ok(Invocation::Version { color }) => {
@@ -994,6 +1002,50 @@ pub fn parse_cli(argv: &[String]) -> (&'static str, Args) {
 pub fn usage(topic: &str, message: &str) -> ! {
     eprintln!("error: {message}\n{}", synopsis(topic));
     process::exit(1);
+}
+
+fn paint_help(text: &str) -> String {
+    use crate::style::{BOLD, CYAN, DIM, Style};
+
+    let st = Style::detect();
+    if !crate::tty::stdout_is_tty() || !st.color {
+        return text.to_string();
+    }
+    let mut examples = false;
+    text.lines()
+        .map(|line| {
+            let body = line.trim_start();
+            let indent = &line[..line.len() - body.len()];
+            if indent.is_empty() {
+                examples = body == "Examples:";
+                return match body.split_once(": ") {
+                    Some(("Usage", rest)) => format!("{} {rest}", st.paint(BOLD, "Usage:")),
+                    _ if body.ends_with(':') => st.paint(BOLD, body),
+                    _ => line.to_string(),
+                };
+            }
+            if examples {
+                return format!("{indent}{}", st.paint(CYAN, body));
+            }
+            let gap = body.find("  ").or_else(|| body.find("> ").map(|i| i + 1));
+            match gap {
+                Some(gap) if indent.len() <= 4 => {
+                    let (name, about) = body.split_at(gap);
+                    let name: Vec<String> = name
+                        .split(' ')
+                        .map(|word| {
+                            let operand = word.starts_with('<')
+                                || word.chars().all(|c| c.is_ascii_uppercase() || c == '.');
+                            st.paint(if operand { DIM } else { CYAN }, word)
+                        })
+                        .collect();
+                    format!("{indent}{}{about}", name.join(" "))
+                }
+                _ => line.to_string(),
+            }
+        })
+        .collect::<Vec<_>>()
+        .join("\n")
 }
 
 #[cfg(test)]

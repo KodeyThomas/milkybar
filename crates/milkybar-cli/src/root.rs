@@ -46,13 +46,13 @@ pub(crate) fn load_source(
 pub(crate) fn try_compile(path: &str) -> Result<(ir::Program, SourceMap), i32> {
     let (_, _, loaded) = load_source(path, None)?;
     for w in &loaded.warnings {
-        eprint!("{}", loaded.sources.render(w));
+        eprint!("{}", crate::diag::render_lang(w, &loaded.sources));
     }
     match loaded.program {
         Ok(program) => Ok((program, loaded.sources)),
         Err(diags) => {
             for d in &diags {
-                eprint!("{}", loaded.sources.render(d));
+                eprint!("{}", crate::diag::render_lang(d, &loaded.sources));
             }
             eprintln!("\n{} error(s)", diags.len());
             Err(1)
