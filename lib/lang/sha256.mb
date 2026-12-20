@@ -1,6 +1,6 @@
 // Streaming SHA-256 and HMAC-SHA-256 with a fixed 32-byte key.
 
-struct Sha256State {
+pub struct Sha256State {
     h: [u32; 8],
     buf: [u8; 64],
     n: u64,
@@ -82,7 +82,7 @@ fn prim_sha256_block(h: [u32; 8], w: [u32; 16]) -> [u32; 8] {
     ];
 }
 
-fn sha256_init() -> Sha256State {
+pub fn sha256_init() -> Sha256State {
     return Sha256State { h: SHA256_IV, buf: [0u8; 64], n: 0u64, total: 0u64 };
 }
 
@@ -112,7 +112,7 @@ fn sha256_update_byte(s: Sha256State, b: u8) -> Sha256State {
     return st;
 }
 
-fn sha256_update_bytes(s: Sha256State, msg: bytes) -> Sha256State {
+pub fn sha256_update_bytes(s: Sha256State, msg: bytes) -> Sha256State {
     let mut st = s;
     let n = len(msg);
     for i in 0..n {
@@ -126,7 +126,7 @@ fn sha256_update_bytes(s: Sha256State, msg: bytes) -> Sha256State {
     return st;
 }
 
-fn sha256_update_arr32(s: Sha256State, a: [u8; 32]) -> Sha256State {
+pub fn sha256_update_arr32(s: Sha256State, a: [u8; 32]) -> Sha256State {
     let mut st = s;
     for i in 0..32u64 {
         st.buf[st.n] = a[i];
@@ -164,7 +164,7 @@ fn sha256_out(h: [u32; 8]) -> [u8; 32] {
 
 // Finish a streaming hash: pad the buffered remainder and append the 64-bit
 // big-endian bit length. n < 64 always holds when this is called.
-fn sha256_final(s: Sha256State) -> [u8; 32] {
+pub fn sha256_final(s: Sha256State) -> [u8; 32] {
     let mut tail: [u8; 128] = [0u8; 128];
     for i in 0..s.n {
         tail[i] = s.buf[i];
@@ -186,7 +186,7 @@ fn sha256_final(s: Sha256State) -> [u8; 32] {
     return sha256_out(h);
 }
 
-fn sha256_msg(msg: bytes) -> [u8; 32] {
+pub fn sha256_msg(msg: bytes) -> [u8; 32] {
     let mut s = sha256_init();
     s = sha256_update_bytes(s, msg);
     return sha256_final(s);
@@ -213,7 +213,7 @@ fn sha256_hmac_start(key: [u8; 32], pad: u8) -> Sha256State {
 }
 
 // HMAC-SHA-256(key, a)
-fn sha256_hmac32_1(key: [u8; 32], a: [u8; 32]) -> [u8; 32] {
+pub fn sha256_hmac32_1(key: [u8; 32], a: [u8; 32]) -> [u8; 32] {
     let mut s = sha256_hmac_start(key, 0x36u8);
     s = sha256_update_arr32(s, a);
     let inner = sha256_final(s);
@@ -223,7 +223,7 @@ fn sha256_hmac32_1(key: [u8; 32], a: [u8; 32]) -> [u8; 32] {
 }
 
 // HMAC-SHA-256(key, a || sep)
-fn sha256_hmac32_2(key: [u8; 32], a: [u8; 32], sep: u8) -> [u8; 32] {
+pub fn sha256_hmac32_2(key: [u8; 32], a: [u8; 32], sep: u8) -> [u8; 32] {
     let mut s = sha256_hmac_start(key, 0x36u8);
     s = sha256_update_arr32(s, a);
     s = sha256_update_byte(s, sep);
@@ -234,7 +234,7 @@ fn sha256_hmac32_2(key: [u8; 32], a: [u8; 32], sep: u8) -> [u8; 32] {
 }
 
 // HMAC-SHA-256(key, a || sep || b || c)
-fn sha256_hmac32_4(key: [u8; 32], a: [u8; 32], sep: u8, b: [u8; 32], c: [u8; 32]) -> [u8; 32] {
+pub fn sha256_hmac32_4(key: [u8; 32], a: [u8; 32], sep: u8, b: [u8; 32], c: [u8; 32]) -> [u8; 32] {
     let mut s = sha256_hmac_start(key, 0x36u8);
     s = sha256_update_arr32(s, a);
     s = sha256_update_byte(s, sep);

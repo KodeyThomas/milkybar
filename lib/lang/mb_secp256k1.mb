@@ -3,30 +3,30 @@
 // Points are `Point`; decoding returns `PRes`.
 
 // The group order q.
-const MBG_Q: u256 = 0xFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFEBAAEDCE6AF48A03BBFD25E8CD0364141u256;
+pub const MBG_Q: u256 = 0xFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFEBAAEDCE6AF48A03BBFD25E8CD0364141u256;
 // Bytes of a point's wire encoding, and of RNG output reduced to a scalar.
-const MBG_POINT_LEN: u64 = 33u64;
-const MBG_WIDE_LEN: u64 = 48u64;
+pub const MBG_POINT_LEN: u64 = 33u64;
+pub const MBG_WIDE_LEN: u64 = 48u64;
 
 // 2^256 mod N.
 const MBG_R256: u256 = 0x14551231950B75FC4402DA1732FC9BEBFu256;
 
 // "milkybar-v2" || id(group) || id(encoding) || id(hash).
-fn mbg_domain() -> bytes {
+pub fn mbg_domain() -> bytes {
     return b"milkybar-v2" + mb_id(b"Secp256k1") + mb_id(b"sec1_compressed") + mb_id(b"sha256");
 }
 
 // Scalars are 32 bytes big-endian.
-fn mbg_scalar_encode(k: u256) -> [u8; 32] {
+pub fn mbg_scalar_encode(k: u256) -> [u8; 32] {
     return to_be32(k);
 }
 
-fn mbg_scalar_from32(b: [u8; 32]) -> u256 {
+pub fn mbg_scalar_from32(b: [u8; 32]) -> u256 {
     return from_be32(b);
 }
 
 // The first 48 bytes, big-endian, mod N: hi * 2^256 + lo with hi the first 16 bytes.
-fn mbg_scalar_from_wide(b: [u8; 64]) -> u256 {
+pub fn mbg_scalar_from_wide(b: [u8; 64]) -> u256 {
     let mut hi: u256 = 0u256;
     for i in 0..16u64 {
         hi = (hi << 8u64) | (b[i] as u256);
@@ -42,7 +42,7 @@ fn mbg_scalar_from_wide(b: [u8; 64]) -> u256 {
 }
 
 // `02|03 || x`; the identity has no encoding, so encoding it traps (a sender REVERT).
-fn mbg_encode(p: Point) -> [u8; 33] {
+pub fn mbg_encode(p: Point) -> [u8; 33] {
     assert(!declassify(p.inf, "the identity is k = 0 mod N, which every protocol rejects"));
     let e = encode(p, true);
     let mut out: [u8; 33] = [0u8; 33];
@@ -54,7 +54,7 @@ fn mbg_encode(p: Point) -> [u8; 33] {
 
 // Exactly 33 bytes `02|03 || x` with x < p on the curve; the identity and the uncompressed form
 // are rejected.
-fn mbg_decode(b: bytes) -> PRes {
+pub fn mbg_decode(b: bytes) -> PRes {
     if len(b) != 33u64 {
         return pres_bad();
     }
@@ -62,12 +62,12 @@ fn mbg_decode(b: bytes) -> PRes {
 }
 
 // The identity has no encoding.
-fn mbg_encodable(p: Point) -> bool {
+pub fn mbg_encodable(p: Point) -> bool {
     return !p.inf;
 }
 
 // The bytes of a wire point, for `mbg_decode`.
-fn mbg_wire_bytes(b: [u8; 33]) -> bytes {
+pub fn mbg_wire_bytes(b: [u8; 33]) -> bytes {
     let mut out = mb_bytes32(to_be32(0u256)) + b"\x00";
     for i in 0..33u64 {
         out[i] = b[i];
@@ -75,34 +75,34 @@ fn mbg_wire_bytes(b: [u8; 33]) -> bytes {
     return out;
 }
 
-fn mbg_point_bytes(p: Point) -> bytes {
+pub fn mbg_point_bytes(p: Point) -> bytes {
     return mbg_wire_bytes(mbg_encode(p));
 }
 
-fn mbg_item_point(p: Point) -> bytes {
+pub fn mbg_item_point(p: Point) -> bytes {
     return mb_item(2u8, mbg_point_bytes(p));
 }
 
-fn mbg_add(a: Point, b: Point) -> Point {
+pub fn mbg_add(a: Point, b: Point) -> Point {
     return padd(a, b);
 }
 
-fn mbg_neg(a: Point) -> Point {
+pub fn mbg_neg(a: Point) -> Point {
     return pneg(a);
 }
 
-fn mbg_mul(k: u256, p: Point) -> Point {
+pub fn mbg_mul(k: u256, p: Point) -> Point {
     return pmul(k, p);
 }
 
-fn mbg_eq(a: Point, b: Point) -> bool {
+pub fn mbg_eq(a: Point, b: Point) -> bool {
     return point_eq(a, b);
 }
 
 // Generator `index` (declaration order) of `group <name> = Secp256k1 ...`: G first, then try and
 // increment, the first c for which 02 || SHA-256("milkybar/generator/v2" || id(curve) ||
 // index LE64 || id(name) || c LE32) decodes.
-fn mbg_generator(index: u64, curve: bytes, name: bytes) -> Point {
+pub fn mbg_generator(index: u64, curve: bytes, name: bytes) -> Point {
     if index == 0u64 {
         return G;
     }
