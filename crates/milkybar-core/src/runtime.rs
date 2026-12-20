@@ -480,7 +480,11 @@ impl<R: RngCore + CryptoRng> Runtime<'_, R> {
                     && a.checked_add(*b).is_none()
                 {
                     let msg = format!("`Counter` overflow: {a} + {b}");
-                    return Err(EvalError::Abort(Diagnostic::error(codes::COUNTER_OP, msg, e.span)));
+                    return Err(EvalError::Abort(Diagnostic::error(
+                        codes::COUNTER_OP,
+                        msg,
+                        e.span,
+                    )));
                 }
                 apply_binary(*op, l, r, e.span).map_err(EvalError::Fatal)
             }
