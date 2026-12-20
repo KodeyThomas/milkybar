@@ -10,6 +10,7 @@ mod lift;
 mod meaning;
 pub mod pin;
 mod step;
+pub mod summary;
 mod term;
 
 use std::fmt;

@@ -9,13 +9,14 @@ description = "Symbolic VM (WS18): its own step loop over verified artifacts, in
 [dependencies]
 curve25519-dalek = "4.1.3"
 k256 = { version = "0.13.4", default-features = false, features = ["arithmetic"] }
+milkybar-core = { path = "../milkybar-core" }
+milkybar-lower = { path = "../milkybar-lower" }
+milkybar-proto = { path = "../milkybar-proto" }
 milkybar-vm = { path = "../milkybar-vm" }
 
 [dev-dependencies]
-milkybar-core = { path = "../milkybar-core" }
 milkybar-lang = { path = "../milkybar-lang" }
-milkybar-lower = { path = "../milkybar-lower" }
-milkybar-proto = { path = "../milkybar-proto" }
+rand_core = { version = "0.6.4", features = ["getrandom"] }
 
 [lints]
 workspace = true
