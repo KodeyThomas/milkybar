@@ -391,8 +391,26 @@ pub fn to_json(
         (
             "group",
             J::Obj(vec![
-                ("group", group.group.spec().name.into()),
-                ("encoding", group.encoding.spec().name.into()),
+                // A protocol with no group names `none` (WS20 part a); its code still carries
+                // the Ristretto255 bundle's constants, which it never calls.
+                (
+                    "group",
+                    (if group.grouped {
+                        group.group.spec().name
+                    } else {
+                        "none"
+                    })
+                    .into(),
+                ),
+                (
+                    "encoding",
+                    (if group.grouped {
+                        group.encoding.spec().name
+                    } else {
+                        "none"
+                    })
+                    .into(),
+                ),
                 ("hash", group.hash.spec().name.into()),
                 ("order", word(&g.curve.order)),
                 (

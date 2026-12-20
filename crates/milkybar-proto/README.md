@@ -89,6 +89,13 @@ will join with the adapters). Calls frame their items as the engine and `term::h
   checks the tag, the length and the sort, then decodes `m`, each an `AssertKind::Decrypt`
   (or `Decode`) `assert`.
 
+A protocol with no group (WS20 part a, phase W: a WS20 declaration and no `group` line) uses
+the `NOGROUP` backend: the Ristretto255 bundle, whose group code it never calls (the analyzer
+leaves it no `Scalar` or `Point`), with `hash` computed as
+`sha256_msg(milkybar-v2 || id("none") || id("none") || id(hash) || item(0, tag) || payload)`.
+Its manifest names group and encoding `none`. `hash H = sha256;` adds nothing to the code:
+`H.hash(..)` is the built-in `hash(..)`.
+
 A `psk k: E.Key shared A, B;` is a 32-byte draw (label `A.k`) in the first sharing role's own
 setup entry, handed to the others as a `knows` import (`Channel::Known`, never on the
 network); with psks, they take setup pass 0. `Generated::primitives` and `Generated::psks`

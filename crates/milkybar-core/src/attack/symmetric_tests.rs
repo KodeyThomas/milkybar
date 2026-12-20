@@ -253,3 +253,24 @@ fn with_schemes_an_attack_stands_pending_its_replay() {
     let r = run("psk_channel");
     assert!(is_holds(verdict(&r, "secrecy Client.m")));
 }
+
+/// A no-group hash commitment attacks as its `group` twin does (WS20 part a, M2).
+#[test]
+fn a_groupless_protocol_has_its_twins_verdicts() {
+    let kinds = |path: &str| {
+        let r = run_file(path);
+        r.results
+            .iter()
+            .map(|g| (g.goal.clone(), std::mem::discriminant(&g.verdict)))
+            .collect::<Vec<_>>()
+    };
+    let (none, group) = (
+        kinds("primitives/hash_commit"),
+        kinds("primitives/hash_commit_group"),
+    );
+    assert_eq!(none, group);
+    assert!(is_holds(verdict(
+        &run_file("primitives/hash_commit"),
+        "secrecy Alice.choice"
+    )));
+}

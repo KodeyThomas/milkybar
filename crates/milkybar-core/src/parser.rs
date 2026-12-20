@@ -156,6 +156,7 @@ impl<'tok> Parser<'tok> {
         let mut group_spec = None;
         let mut prims = Vec::new();
         let mut psks = Vec::new();
+        let mut hashes = Vec::new();
         let mut fns = Vec::new();
         let mut roles = Vec::new();
         let mut steps = Vec::new();
@@ -185,6 +186,20 @@ impl<'tok> Parser<'tok> {
                     prims.push(self.parse_prim_decl()?)
                 }
                 TokenKind::Ident(w) if w == "psk" => psks.push(self.parse_psk_decl()?),
+                TokenKind::Ident(w)
+                    if w == "hash" && matches!(self.peek_at(2).kind, TokenKind::Eq) =>
+                {
+                    let kw = self.expect_ident()?;
+                    let name = self.expect_ident()?;
+                    self.expect(&TokenKind::Eq)?;
+                    let scheme = self.expect_ident()?;
+                    let end = self.expect(&TokenKind::Semi)?;
+                    hashes.push(HashDecl {
+                        name,
+                        scheme,
+                        span: kw.span.merge(end),
+                    });
+                }
                 TokenKind::Fn => fns.push(self.parse_fn_decl()?),
                 TokenKind::Role => roles.push(self.parse_role_decl()?),
                 TokenKind::Step => steps.push(self.parse_step_decl()?),
@@ -203,7 +218,7 @@ impl<'tok> Parser<'tok> {
                         self.peek().span,
                     )
                     .with_help(
-                        "expected `group`, `mac`, `kdf`, `aead`, `sig`, `kem`, `psk`, `fn`, `role`, `step`, `verify`, `threat`, or `goal`",
+                        "expected `group`, `hash`, `mac`, `kdf`, `aead`, `sig`, `kem`, `psk`, `fn`, `role`, `step`, `verify`, `threat`, or `goal`",
                     ));
                 }
             }
@@ -216,6 +231,7 @@ impl<'tok> Parser<'tok> {
             group_spec,
             prims,
             psks,
+            hashes,
             fns,
             roles,
             steps,

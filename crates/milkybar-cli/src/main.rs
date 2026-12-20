@@ -198,6 +198,10 @@ fn main() {
                 let r = n.render(path, &source);
                 eprint!("note: {}", r.strip_prefix("warning: ").unwrap_or(&r));
             }
+            // WS20 part a, phase W: the silent default group warns (never counted either).
+            if let Some(w) = milkybar_core::analyzer::default_group_warning(&ast) {
+                eprint!("{}", w.render(path, &source));
+            }
             let diags = milkybar_core::analyzer::analyze(&ast);
             // Informational, like the alias notes: the points every run uses, as the manifest's
             // `group.generators` records them (none if the protocol does not generate).

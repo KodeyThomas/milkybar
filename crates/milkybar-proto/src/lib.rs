@@ -14,7 +14,7 @@ pub mod schemes;
 use std::borrow::Cow;
 use std::sync::OnceLock;
 
-use milkybar_core::group::{Domain, Profile};
+use milkybar_core::group::Profile;
 use milkybar_core::span::Span;
 use milkybar_lang::U256;
 use milkybar_lang::stdlib;
@@ -56,6 +56,8 @@ pub struct Backend {
     curve: &'static str,
     /// Code for the affine `[x, y]` of point `p`.
     affine: &'static str,
+    /// Code for the `hash` domain, when it is not the adapter's `mbg_domain()`.
+    domain: Option<&'static str>,
 }
 
 pub static RISTRETTO255: Backend = Backend {
@@ -75,6 +77,30 @@ pub static RISTRETTO255: Backend = Backend {
     shape: "twisted-edwards",
     curve: "[L, ED_DESC.p, ED_DESC.a, ED_DESC.b]",
     affine: "[fe_mul(p.x, fe_inv(p.z)), fe_mul(p.y, fe_inv(p.z))]",
+    domain: None,
+};
+
+/// A protocol with no group (WS20 part a, phase W): it has no `Scalar` or `Point`, so it runs
+/// on the Ristretto255 bundle, whose group code it never calls, and hashes in its own domain,
+/// `milkybar-v2 || id("none") || id("none") || id(hash)`.
+pub static NOGROUP: Backend = Backend {
+    profile: Profile::NONE,
+    bundle: "Protocol",
+    point: "EPoint",
+    base: "B",
+    identity: "identity()",
+    coords: &["x", "y", "z", "t"],
+    flag: None,
+    word: ("to_le32", "from_le32"),
+    point_len: 32,
+    encodes_identity: true,
+    scalar_encoding: "scalar-le32",
+    point_encoding: "point-ristretto255",
+    scalar_draw: "wide-reduce-le64",
+    shape: "twisted-edwards",
+    curve: "[L, ED_DESC.p, ED_DESC.a, ED_DESC.b]",
+    affine: "[fe_mul(p.x, fe_inv(p.z)), fe_mul(p.y, fe_inv(p.z))]",
+    domain: Some("b\"milkybar-v2\" + mb_id(b\"none\") + mb_id(b\"none\") + mb_id(b\"sha256\")"),
 };
 
 pub static SECP256K1: Backend = Backend {
@@ -94,12 +120,13 @@ pub static SECP256K1: Backend = Backend {
     shape: "short-weierstrass",
     curve: "[N, SECP_DESC.p, SECP_DESC.a, SECP_DESC.b]",
     affine: "[p.x, p.y]",
+    domain: None,
 };
 
 impl Backend {
     /// The backend of a profile, if the generator supports it.
     pub fn of(profile: Profile) -> Option<&'static Backend> {
-        [&RISTRETTO255, &SECP256K1]
+        [&RISTRETTO255, &SECP256K1, &NOGROUP]
             .into_iter()
             .find(|b| b.profile == profile)
     }
@@ -107,7 +134,7 @@ impl Backend {
     /// The library bundle with its `test` blocks removed ([`stdlib::strip_tests`]).
     pub fn prelude(&'static self) -> &'static str {
         static PRELUDES: [OnceLock<String>; 2] = [OnceLock::new(), OnceLock::new()];
-        let slot = usize::from(!std::ptr::eq(self, &RISTRETTO255));
+        let slot = usize::from(self.bundle != RISTRETTO255.bundle);
         PRELUDES[slot].get_or_init(|| {
             let files =
                 stdlib::bundle(self.bundle).expect("backend bundle in lib/lang/bundles.txt");
@@ -152,16 +179,8 @@ impl Backend {
 
     /// Bytes of the `hash` domain prefix (`milkybar-v1`, or `milkybar-v2` and the three ids).
     fn domain_len(&self) -> usize {
-        let p = self.profile;
-        let ids = [
-            p.group.spec().name,
-            p.encoding.spec().name,
-            p.hash.spec().name,
-        ];
-        match p.domain() {
-            Domain::V1 => 11,
-            Domain::V2 => 11 + ids.iter().map(|id| 4 + id.len()).sum::<usize>(),
-        }
+        let ids = self.profile.domain_ids();
+        11 + ids.map_or(0, |ids| ids.iter().map(|id| 4 + id.len()).sum())
     }
 
     fn lang(&self, ty: Ty) -> Cow<'static, str> {

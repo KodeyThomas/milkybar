@@ -335,6 +335,21 @@ pub fn alias_notes(proto: &Protocol) -> Vec<Diagnostic> {
         .collect()
 }
 
+/// Warning M0200 for `check`: a protocol with no `group` line and no WS20 declaration still
+/// means Ristretto255 + SHA-256 (WS20 part a, phase W). Like [`alias_notes`], [`analyze`] does
+/// not return it, so `run` and `attack` output and every verdict stay unchanged.
+pub fn default_group_warning(proto: &Protocol) -> Option<Diagnostic> {
+    let silent = proto.groups.is_empty() && proto.group_spec.is_none() && !proto.has_ws20_decls();
+    silent.then(|| {
+        Diagnostic::warning(
+            "no `group` line: this protocol uses Ristretto255 + SHA-256 by default",
+            proto.name.span,
+        )
+        .with_code(crate::codes::DEFAULT_GROUP)
+        .with_help("write `group G = Ristretto255;`, an exact alias of the default, before it goes (WS20 part a, phase N)")
+    })
+}
+
 /// Public entry: analyze a parsed protocol. Returns all diagnostics (errors and
 /// warnings), sorted by span then severity.
 pub fn analyze(proto: &Protocol) -> Vec<Diagnostic> {
@@ -387,6 +402,7 @@ impl<'a> Ctx<'a> {
         self.diags.push(Diagnostic::error(message, span));
     }
 
+    /// An error with its code in [`crate::codes::REGISTRY`].
     fn coded(&mut self, code: &'static str, message: impl Into<String>, span: Span) {
         self.diags
             .push(Diagnostic::error(message, span).with_code(code));
@@ -401,6 +417,39 @@ impl<'a> Ctx<'a> {
 
     fn warning(&mut self, message: impl Into<String>, span: crate::span::Span) {
         self.diags.push(Diagnostic::warning(message, span));
+    }
+
+    fn coded_warning(
+        &mut self,
+        code: &'static str,
+        message: impl Into<String>,
+        span: crate::span::Span,
+    ) {
+        self.diags
+            .push(Diagnostic::warning(message, span).with_code(code));
+    }
+
+    /// Phase W (WS20 part a, §3.1): a protocol with a WS20 declaration and no `group` line has
+    /// no group, so no `Scalar` or `Point`. Reported once, at the first such value.
+    fn check_grouped(&mut self, flow: &Flow, span: crate::span::Span) {
+        if matches!(flow.ty, Ty::Scalar | Ty::Point)
+            && self.proto.groupless()
+            && !self
+                .diags
+                .iter()
+                .any(|d| d.code == Some(crate::codes::NO_GROUP_VALUE))
+        {
+            let d = Diagnostic::error(
+                format!(
+                    "this protocol has no group, so it has no `{}`",
+                    flow.ty.name()
+                ),
+                span,
+            )
+            .with_code(crate::codes::NO_GROUP_VALUE)
+            .with_help("a protocol with a WS20 declaration has a group only if it says so: add `group G = Ristretto255;`");
+            self.diags.push(d);
+        }
     }
 
     fn is_poison(&self, flow: &Flow) -> bool {
@@ -1519,6 +1568,12 @@ impl<'a> Ctx<'a> {
     }
 
     fn expr_flow(&mut self, expr: &Expr, role_idx: usize) -> Flow {
+        let flow = self.expr_flow_inner(expr, role_idx);
+        self.check_grouped(&flow, expr.span);
+        flow
+    }
+
+    fn expr_flow_inner(&mut self, expr: &Expr, role_idx: usize) -> Flow {
         match &expr.kind {
             ExprKind::Int(_) => Flow::public(Ty::Scalar),
             ExprKind::String(_) => {
@@ -2907,6 +2962,12 @@ impl<'a> Ctx<'a> {
     }
 
     fn expr_flow_global(&mut self, expr: &Expr) -> Flow {
+        let flow = self.expr_flow_global_inner(expr);
+        self.check_grouped(&flow, expr.span);
+        flow
+    }
+
+    fn expr_flow_global_inner(&mut self, expr: &Expr) -> Flow {
         match &expr.kind {
             ExprKind::Int(_) => Flow::public(Ty::Scalar),
             ExprKind::String(_) => {
