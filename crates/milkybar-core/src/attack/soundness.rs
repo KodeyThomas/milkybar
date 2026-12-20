@@ -74,6 +74,8 @@ pub(super) struct SoundnessShape<F: Field> {
     response: Option<String>,
     /// The commitment the owner sends before responding (`R` in `R = k*G`).
     commitment: Option<String>,
+    /// The nonce's integer coefficient `a` in the response `s = a*k + c*x`.
+    nonce_coef: u64,
     /// The `let` name holding the challenge, when it is bound by name.
     challenge: Option<String>,
     /// The challenge as a linear form over one Fiat-Shamir hash plus a constant.
@@ -113,8 +115,33 @@ fn mul_cofactor<'a>(e: &'a Expr, witness: &str) -> Option<&'a Expr> {
     None
 }
 
-/// Split a response expression into its nonce name and challenge coefficient.
-fn response_parts<'a>(e: &'a Expr, witness: &str) -> (Option<String>, Option<&'a Expr>) {
+/// A response's nonce: its name and integer coefficient.
+type Nonce = (String, u64);
+
+/// A nonce term of a response: `k`, or `a * k` (either order) with `a` a
+/// nonzero integer literal; the nonce's name and `a`.
+fn nonce_term(e: &Expr) -> Option<Nonce> {
+    match &e.kind {
+        ExprKind::Ident(n) => Some((n.clone(), 1)),
+        ExprKind::Binary {
+            op: BinaryOp::Mul,
+            left,
+            right,
+        } => match (&left.kind, &right.kind) {
+            (ExprKind::Int(a), ExprKind::Ident(n)) | (ExprKind::Ident(n), ExprKind::Int(a))
+                if *a != 0 =>
+            {
+                Some((n.clone(), *a))
+            }
+            _ => None,
+        },
+        _ => None,
+    }
+}
+
+/// Split a response expression `a*k + c*x` into its nonce term (name and `a`)
+/// and challenge coefficient.
+fn response_parts<'a>(e: &'a Expr, witness: &str) -> (Option<Nonce>, Option<&'a Expr>) {
     if let Some(c) = mul_cofactor(e, witness) {
         return (None, Some(c));
     }
@@ -125,10 +152,10 @@ fn response_parts<'a>(e: &'a Expr, witness: &str) -> (Option<String>, Option<&'a
     } = &e.kind
     {
         if let Some(c) = mul_cofactor(left, witness) {
-            return (ident_name(right), Some(c));
+            return (nonce_term(right), Some(c));
         }
         if let Some(c) = mul_cofactor(right, witness) {
-            return (ident_name(left), Some(c));
+            return (nonce_term(left), Some(c));
         }
     }
     (None, None)
@@ -640,6 +667,7 @@ pub(super) fn analyze_soundness<F: Field>(
         statement: None,
         response: None,
         commitment: None,
+        nonce_coef: 1,
         challenge: None,
         challenge_form: None,
     };
@@ -654,7 +682,7 @@ pub(super) fn analyze_soundness<F: Field>(
         .iter()
         .any(|s| verifier_trusts(proto, verifier, owner, s));
 
-    let mut response: Option<(String, Option<String>, Option<&Expr>)> = None;
+    let mut response: Option<(String, Option<Nonce>, Option<&Expr>)> = None;
     'steps: for st in &proto.steps {
         for it in &st.items {
             let StepItem::RoleBlock(rb) = it else {
@@ -678,8 +706,9 @@ pub(super) fn analyze_soundness<F: Field>(
         return shape;
     };
     shape.response = Some(response_var.clone());
-    if let Some(n) = &nonce {
+    if let Some((n, a)) = &nonce {
         shape.commitment = find_commitment(proto, owner, n);
+        shape.nonce_coef = *a;
     }
     let Some(challenge_expr) = challenge_expr else {
         return shape;
@@ -747,7 +776,11 @@ pub(super) fn two_session_facts<F: Field>(
                 let LocalStmt::Binding(b) = s else { continue };
                 if expr_references(&b.value, witness) {
                     let (nonce, challenge) = response_parts(&b.value, witness);
-                    response = Some((b.name.name.clone(), nonce, challenge.and_then(ident_name)));
+                    response = Some((
+                        b.name.name.clone(),
+                        nonce.map(|(n, _)| n),
+                        challenge.and_then(ident_name),
+                    ));
                     break 'steps;
                 }
             }
@@ -848,6 +881,10 @@ pub(super) fn forge_soundness<R: RngCore + CryptoRng, F: Field, S: RunSource<F>>
             let commitment = shape.commitment.as_ref()?;
             let response = shape.response.as_ref()?;
             let form = shape.challenge_form.as_ref()?;
+            // `s = a*k + c*x` checks as `s*G == a*R + c*X`, so `R' = -(c/a)*X`
+            // and `s' = 0`; the run below confirms the verifier accepts it.
+            let a = shape.nonce_coef;
+            let scale = F::from(a).invert();
             let statement_atom = DAtom::Item(ItemPath::Public {
                 role: owner.to_string(),
                 var: statement.clone(),
@@ -868,13 +905,13 @@ pub(super) fn forge_soundness<R: RngCore + CryptoRng, F: Field, S: RunSource<F>>
                         }),
                         Box::new(statement_atom.clone()),
                     ),
-                    coef: -form.hash_coef,
+                    coef: -form.hash_coef * scale,
                 });
             }
             if form.constant != F::ZERO || terms.is_empty() {
                 terms.push(DerivTerm {
                     atom: statement_atom,
-                    coef: -form.constant,
+                    coef: -form.constant * scale,
                 });
             }
             let mut shown = Vec::new();
@@ -893,7 +930,11 @@ pub(super) fn forge_soundness<R: RngCore + CryptoRng, F: Field, S: RunSource<F>>
             } else {
                 format!("-({})", shown.join(" + "))
             };
-            let text = format!("{commitment}' = {coefficient}*{statement}");
+            let text = if a == 1 {
+                format!("{commitment}' = {coefficient}*{statement}")
+            } else {
+                format!("{commitment}' = {coefficient}/{a}*{statement}")
+            };
             let deriv = Deriv {
                 point: true,
                 terms,
