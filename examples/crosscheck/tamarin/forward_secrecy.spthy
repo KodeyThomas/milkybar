@@ -1,0 +1,92 @@
+/*
+  Advisory Tamarin model of examples/timed/forward_secrecy.mb
+  (Milkybar attack README §5, §7.3; WS15 M15.10).
+
+  Modelling notes, so the comparison is read for what it is:
+    - Role-level values are drawn once and shared by every session, as the
+      Milkybar model says: the `Setup` rule runs at most once (restriction
+      `once`) and publishes SA = 'g'^~sa and SB = 'g'^~sb.
+    - `threat { network passive; }`: the exchanged points travel on the
+      authentic channel facts `ChanAB`/`ChanBA`, and `Out` publishes the same
+      values to the adversary, who may read but not inject. An `In(..)` here
+      would be an active network and a different protocol.
+    - `knows Bob.SB` is the persistent `!BobPk` fact: an authenticated input
+      the adversary cannot replace.
+    - Long-term key reveal is `Reveal_sa` / `Reveal_sb`, available at any time.
+      Milkybar's `forward after step exchange` reveals them once, after the
+      exchange; allowing the reveal at any point is a superset of those traces,
+      so a `verified` answer still covers Milkybar's, and a falsifying trace is
+      only reported here with the reveal's position in it.
+    - Hashes are the free function `h`, exactly the Milkybar model.
+*/
+theory MilkybarForwardSecrecy
+begin
+
+builtins: diffie-hellman, hashing
+
+restriction once:
+  "All #i #j. OnlyOnce() @ #i & OnlyOnce() @ #j ==> #i = #j"
+
+rule Setup:
+    [ Fr(~sa), Fr(~sb) ]
+  --[ OnlyOnce() ]->
+    [ !AliceLtk(~sa), !BobLtk(~sb)
+    , !AlicePk('g'^~sa), !BobPk('g'^~sb)
+    , Out('g'^~sa), Out('g'^~sb) ]
+
+rule Reveal_sa:
+    [ !AliceLtk(~sa) ]
+  --[ RevealAlice() ]->
+    [ Out(~sa) ]
+
+rule Reveal_sb:
+    [ !BobLtk(~sb) ]
+  --[ RevealBob() ]->
+    [ Out(~sb) ]
+
+// step exchange
+rule Alice_exchange:
+    [ Fr(~x) ]
+  --[ AliceExchange() ]->
+    [ AliceWait(~x), ChanAB('g'^~x), Out('g'^~x) ]
+
+rule Bob_exchange:
+    [ Fr(~y) ]
+  --[ BobExchange() ]->
+    [ BobWait(~y), ChanBA('g'^~y), Out('g'^~y) ]
+
+// step derive
+rule Alice_derive:
+    [ AliceWait(~x), ChanBA(Y), !AliceLtk(~sa), !BobPk(pkB) ]
+  --[ SecretEph(h(<'eph', Y^~x>))
+    , SecretStatic(h(<'static', pkB^~sa>)) ]->
+    [ ]
+
+rule Bob_derive:
+    [ BobWait(~y), ChanAB(X), !BobLtk(~sb), !AlicePk(pkA) ]
+  --[ BobDerive(h(<'eph', X^~y>), h(<'static', pkA^~sb>)) ]->
+    [ ]
+
+// goal secrecy Alice.k_eph
+lemma secrecy_k_eph:
+  "All k #i.
+     SecretEph(k) @ #i
+     & not (Ex #r. RevealAlice() @ #r)
+     & not (Ex #r. RevealBob() @ #r)
+   ==> not (Ex #j. K(k) @ #j)"
+
+// goal secrecy Alice.k_eph forward after step exchange
+lemma fs_k_eph:
+  "All k #i #j.
+     SecretEph(k) @ #i & K(k) @ #j
+   ==> (Ex #r. RevealAlice() @ #r & #r < #i)
+     | (Ex #r. RevealBob() @ #r & #r < #i)"
+
+// goal secrecy Alice.k_static forward after step exchange
+lemma fs_k_static:
+  "All k #i #j.
+     SecretStatic(k) @ #i & K(k) @ #j
+   ==> (Ex #r. RevealAlice() @ #r & #r < #i)
+     | (Ex #r. RevealBob() @ #r & #r < #i)"
+
+end

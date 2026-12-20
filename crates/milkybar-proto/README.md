@@ -40,7 +40,7 @@ then lowers every role (see "Artifacts and manifest").
 |---|---|---|---|
 | `Scalar` | `u256`, always `< MBG_Q` | canonical; little-endian (Ristretto255) or big-endian (secp256k1) | as wire |
 | `Point` | `EPoint` / `Point` | Ristretto255 encoding / 33-byte `02\|03 \|\| x` | `x, y, z, t`, each 32 bytes LE (128 bytes) / `x, y` 32 bytes BE each, then `inf` as a byte (65 bytes) |
-| `Bytes` | `[u8; 32]` | raw (every `Bytes` is a digest or a draw) | as wire |
+| `Bytes<N>` (`Bytes` is `Bytes<32>`) | `[u8; N]` | `N` raw bytes | as wire |
 | `Bool` | `bool` | 1 byte, `0` or `1` | as wire |
 
 Arithmetic is `addmod`/`submod` mod `MBG_Q` and `smul(..).v`, `mbg_add`/`mbg_neg`/`mbg_mul`, point
@@ -51,6 +51,17 @@ generator computes once with the reference interpreter from `mbg_generator`, the
 construction. Points stay in coordinates in state so loading a state
 never re-decodes; `mbp_point_wire` turns a state point into its wire
 encoding (all zero for the secp256k1 identity, which has none).
+
+Byte strings other than 32 bytes (WS20 part b) go through generated helpers,
+one per shape: `mbp_cat_A_B` for `++`, `mbp_slice_N_I_J` for a constant
+slice, `mbp_firstN` for `random(Bytes<N>)` and `mbp_bytesN`, which turns a
+`[u8; N]` into the `bytes` of its hash item (`mb_bytes32` for 32). Each copies
+bytes in a loop with constant bounds, so a slice of a secret has no secret
+index. A byte literal is an array literal. A `Bytes` protocol generates the
+same code as before. A helper takes its arrays as arguments, one stack word per
+byte, so under `--profile default` (1,024 words per frame) a byte-string
+operation on more than 1,024 bytes of operands fails to lower; `researcher`
+allows 65,536.
 
 The secp256k1 identity has no encoding. A role that would send it, or hash it,
 `REVERT`s on a generated `assert(mbg_encodable(..))`
@@ -132,8 +143,8 @@ before receivers, then verify entries.
 
 Each `random(...)` takes the next 64-byte slot of the entry's `rand`:
 `random(Scalar)` is `mb_scalar_from_wide` of the slot (dalek's
-`Scalar::random` reduces 64 bytes), `random(Bytes)` its first 32 bytes (the
-runtime fills 32). `Generated::draws` lists every draw in the runtime's
+`Scalar::random` reduces 64 bytes), `random(Bytes<N>)` its first `N` bytes,
+`N <= 64` (the runtime fills `N`). `Generated::draws` lists every draw in the runtime's
 evaluation order (role-level resolution, then steps, left to right within an
 expression) with its runtime label `Role.var`, so a recorded RNG stream maps to
 entries without changing the runtime.
@@ -252,7 +263,7 @@ protocol manifest `DIR/<Protocol>.manifest.json`
   `bytes_capacity_words`;
 - `randomness`: `draw_len` (64) and how a draw becomes a value, `Scalar`
   `wide-reduce-le64` (the 64 bytes little-endian mod l) or `wide-reduce-be48`
-  (the first 48 bytes big-endian mod n), and `Bytes` `first-32`; an entry's `rand` is its `draws` slots in order (see
+  (the first 48 bytes big-endian mod n), and `Bytes` `first-32` (a draw of type `Bytes<N>` is its first `N` bytes); an entry's `rand` is its `draws` slots in order (see
   Randomness);
 - `roles`: `name`, `state_len`, `state` (`var`, `type`, `offset`, `len`,
   `label` and `secret`; see Labels),
@@ -308,7 +319,8 @@ the manifest group against `milkybar-core`'s reference group and generators.
 A message is one value with no length or type tag; its `encoding` fixes the
 bytes: `scalar-le32` (canonical, 32 bytes little-endian), `scalar-be32` (the
 same, big-endian), `point-ristretto255` (the 32-byte Ristretto encoding),
-`point-sec1-compressed` (33 bytes, `02`/`03` || x), `bytes32` (32 raw bytes) or `bool-u8` (one
+`point-sec1-compressed` (33 bytes, `02`/`03` || x), `bytesN` (`N` raw bytes, `bytes32` for
+`Bytes`) or `bool-u8` (one
 byte, `0` or `1`). A wire block is its messages concatenated in the entry's
 `inbox`/`outbox` order.
 

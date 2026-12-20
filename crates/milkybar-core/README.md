@@ -23,20 +23,34 @@ The analyzer's errors come in two kinds (`Diagnostic::discipline`):
 `proto/tests/examples.rs` requires every example without an ill-formed error
 to generate source that type-checks.
 
-## `Bytes` is a 32-byte digest or draw
+## Byte strings: `Bytes<N>`
 
-`Bytes` has no width. Every `Bytes` value is either the 32-byte SHA-256 output
-of `hash(tag, ...)` or a 32-byte `random(Bytes)` draw. The language has no byte
-literals, concatenation, slicing or length. The runtime, the attack engine and
-the generated code (`[u8; 32]`, sent raw; see `crates/milkybar-proto`) all
-treat `Bytes` as 32 bytes.
+`Bytes<N>` is a string of `N` bytes, `1 <= N <= 65536`; `Bytes` is a
+permanent alias of `Bytes<32>`, so a protocol that wrote `Bytes` means what it
+meant (WS20 part b, M1; the design is below). Widths are distinct types, with
+no implicit padding or truncation.
 
-A protocol value of another width therefore cannot be written. Examples are a
-16-byte nonce, a 64-byte SHA-512 digest or a variable-length message. Modelled
-as `Bytes`, such a value silently becomes 32 bytes, which can change what the
-attacker learns from it or how it collides. `check` does not warn about this,
-because nothing in the source says another width was meant. A declared width
-(`Bytes<N>`) is not implemented.
+```text
+let n = random(Bytes<16>);          // the first 16 bytes of a draw; N <= 64
+let hdr = b"MB01" ++ n ++ 0x00ff;   // Bytes<4> ++ Bytes<16> ++ Bytes<2> : Bytes<22>
+let k = okm[0..32];                 // constant bounds, 0 <= i < j <= N
+```
+
+- `b"..."` (printable ASCII, `\\`, `\"`, `\n`, `\t`, `\xNN`) and `0x..`
+  (two hex digits per byte) are public `Bytes<N>` constants.
+- `++` joins two byte strings; the width is the sum, at most 65536.
+- `b[i..j]` takes integer-literal bounds; the label is `b`'s.
+- `==` and `!=` compare equal widths. `hash` takes any width as an item,
+  framed with its length, and returns `Bytes`.
+- Codes: M0220 (byte literal), M0221 (width), M0222 (width mismatch, `++`
+  overflow), M0223 (slice), M0224 (`random(Bytes<N>)` above 64 bytes: one
+  draw slot is 64 bytes).
+- Not yet: byte strings in `fn` bodies (a `fn` takes only `Bytes`),
+  `K.expand` into a width other than 32 (part a), `be_bytes` (with
+  `Counter`, M3).
+- `attack` reports UNKNOWN for every goal of a protocol with a width other
+  than 32, a byte literal, `++` or a slice, until the `bytes/1` theory (M2):
+  it never decides one.
 
 ## Primitives (WS20 design, part a)
 
@@ -433,7 +447,7 @@ Each decision has a recommendation.
 
 ## Byte strings and state (WS20 design, part b)
 
-Status: design signed off by the owner on 2026-12-19, all 10 decisions as recommended. Nothing below is implemented yet. It covers `Bytes<N>` and
+Status: design signed off by the owner on 2026-12-19, all 10 decisions as recommended. M1 (the `Bytes<N>` surface) is implemented, with `attack` UNKNOWN on it until M2; see "Byte strings: `Bytes<N>`" above. It covers `Bytes<N>` and
 WS20 20.f (counters, sequence numbers, timestamps and persistent per-role
 state, with a `state` qualifier). Hash-based signatures (part c) need both.
 It builds on part a's declarations (#212) and on WS15's timed corruption and
@@ -444,7 +458,7 @@ Every reference below is `origin/main` at `9c9434f1`.
 
 ### 1. Today, measured
 
-- **`Bytes` is 32 bytes** (see "`Bytes` is a 32-byte digest or draw"
+- **`Bytes` is 32 bytes** (before M1; see "Byte strings: `Bytes<N>`"
   above): a SHA-256 output or a `random(Bytes)` draw. There are no byte
   literals, no concatenation, no slicing and no length. 44 `hash(`/
   `random(Bytes)` uses in `examples/corpus` all fit that.

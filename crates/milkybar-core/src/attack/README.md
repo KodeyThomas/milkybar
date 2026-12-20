@@ -401,6 +401,9 @@ their notes. Reading every goal's note on all 96 files gives the real breakdown:
 | "a verify assert is not an equality" | 1 | `multiple_generators_distinct` |
 | Soundness, WS8 priority 2 | 1 | `or_proof` |
 
+Current status of every row, and the decision for each blocker, is in §11
+(close-out §1.7); the table above is the 2026-12-19 baseline.
+
 So the acceptance list for this section is **two goals**, not thirteen:
 
 ```text
@@ -935,6 +938,43 @@ ProVerif-ATTACK contradiction. WS15 extends it rather than adding anything new:
 - **Contradiction policy.** Unchanged: a Milkybar HOLDS against an external
   ATTACK is a P0; the reverse is a gap note.
 
+#### As landed (M15.10): the Tamarin job
+
+`.github/workflows/crosscheck-tamarin.yml` runs `scripts/crosscheck-tamarin.sh`
+nightly and on demand, advisory and non-required, with Tamarin 1.12.0 pinned by
+release URL and sha256 (Maude from the runner's package index). Rows come from
+`examples/crosscheck/manifest-tamarin.tsv`; the record is
+`examples/crosscheck/results-tamarin.md`.
+
+- **Scope**, as decision 8 set it: the timed-corruption examples
+  (`examples/timed/forward_secrecy.mb`, `healing.mb`, `corrupt_after.mb`), the
+  `forward` goal of `examples/corpus/dh_static_key.mb`, and the cross-session
+  splice of `examples/corpus/interleaving_dual_confirmation.mb` — 13 goals over
+  5 models. Everything skipped is listed with its reason in the record, the ROS
+  examples among them (§4.5 is outside Tamarin's model too).
+- **How the threat model is encoded.** Role values are drawn once by a `Setup`
+  rule under a `once` restriction, matching "long-term values drawn once and
+  shared by every session"; `knows` is a persistent fact the adversary cannot
+  replace; `network passive` is an authentic channel fact whose value is also
+  published through `Out`; a timed corruption reveals exactly the state
+  Milkybar reveals at that step, and the `forward` lemmas carry the `#r < #i`
+  ordering rather than assuming the reveal away.
+- **A third model class.** Besides ProVerif's `faithful`/`proxy`/`gap`, a row
+  can be `superset`: Tamarin's adversary is strictly stronger than the declared
+  threat model (unbounded sessions against `sessions Alice = 2`, a compromise
+  available at any point after the step Milkybar fixes). A Milkybar HOLDS
+  against a Tamarin ATTACK is a P0 on a `faithful` row and a printed warning on
+  a `superset` one — the stronger model's trace has to be read first. The
+  false-HOLDS check against ground truth is unconditional.
+- **A model Tamarin cannot analyse fails the job** (exit 2), as does a missing
+  lemma or goal name; a timeout or an incomplete analysis is an UNKNOWN row.
+- **Not done here.** The models have not been run: the environment where
+  M15.10 landed had no Tamarin and no Maude, and installing them was refused by
+  a permission check. Every Tamarin verdict in the record is a hand-derived
+  expectation, the Milkybar column is live, and the drift gate stays off until
+  a real run's table is recorded. The first nightly run is the first evidence
+  and may be red on a model that does not parse.
+
 ---
 
 ## 8. Performance
@@ -1020,7 +1060,7 @@ AST engine and the VM engine stay in step.
 | M15.7 | **Timed corruption and FS/PCS goals** (§5): `corrupt .. after step`, `leak .. after step` honoured, `forward after`, `healing after`. | M10 | Acceptance: a forward-secrecy example decided both ways; the knowledge-monotonicity property test. Landed (§5.4): `examples/timed/` decides forward secrecy both ways (`k_eph` HOLDS, `k_static` ATTACK), healing both ways, and a timed `corrupt`; files without the new syntax report byte-identically. |
 | M15.8 | **Symmetric theories** (20.a): `senc`, `aead`, `mac`, `kdf`, plus PSK bindings in `knows`. | M10 | Each with ProVerif cross-check rows. |
 | M15.9 | **Signature and KEM theories** (20.a, WS20) and the probabilistic-equation rule (§6). | M10–M11 | `kem` arrives with its implicit-rejection equation or as `BestEffort`. Landed (§2.7): both KEM families with implicit rejection; `ecdsa_secp256k1` best-effort; ML-KEM decapsulation probabilistic; files without the new declarations report byte-identically. |
-| M15.10 | **XOR theory over GF(2)** (20.b) and the Tamarin advisory job (§7.3). | M11 | Decision 4 and decision 8. |
+| M15.10 | **XOR theory over GF(2)** (20.b) and the Tamarin advisory job (§7.3). | M11 | Decision 4 and decision 8. Half landed: the Tamarin job is in (§7.3 *As landed*), the XOR theory is **blocked**. WS20 20.b has no design and no owner sign-off — part b (#213) excludes XOR in as many words — so the protocol language has no way to write an XOR, and a theory nothing can reach would be untestable. The GF(2) plumbing stays with it: `Coeff` (M15.1) already admits a GF(2) coefficient, proved by the `F2` of `linalg_tests.rs`, and promoting that type plus the per-`(TheoryId, Sort)` space of §2.4 belongs in the PR that gives XOR a surface. No verdict moves. |
 | M15.11 | **Differential and gate** (§7.2): `scripts/check-engines.sh` rows for theories and schedules; `--time` mode; the gate run. | **M11–M12** | Shares WS18's harness; one gate, not two. |
 | M15.12 | **WS13.8 guard lifted per shape** (§4.7), one PR per shape. | M12 | Any heldout verdict change is a STOP. |
 | later | Pairings (20.c), weak secrets (20.d), hash-to-curve (20.e), persistent state (20.f), n-party loops (20.g). | after M12 | Each is its own design; 20.c also waits on W1. |
@@ -1095,3 +1135,205 @@ ATTACK. Agents follow the recommendations unless told otherwise.
     30 s per-protocol ceiling, 20 s and 4,096 schedules with `interleave`.
     Recommended as stated, measured by `check-corpus.sh --time` in CI alongside
     WS18 decision 8's 1.5× gate.
+
+---
+
+## 11. Corpus blockers (close-out §1.7)
+
+Status on `origin/main` at ed61a7d5, built with the one-line build fix of #285:
+`scripts/check-corpus.sh --soundness-only` reports 0 false HOLDS, 0 false
+ATTACK, 0 not reproduced and **13 advisory mismatches**. Heldout is 34 of 34
+agree, 0 open. This section maps each advisory to its blocker and records the
+decision for each blocker. It supersedes the status column of §3's table; file
+and line references in this section are at ed61a7d5.
+
+### 11.1 What changed since the close-out plan's §2
+
+- **WS15 M15.3b (#211)** settled `replay_fs_verifier_nonce_ok` agreement and
+  heldout q10 with the free-hash rule (`hash.free/1`). Advisories went from 14
+  to 13, and heldout from 33 agree and 1 open to 34 agree.
+- **WS15 M15.4–M15.9** (#230, #236, #245, #249, #257, #262) are merged and
+  decide none of the remaining 13. M15.10–M15.12 (#265, #275, #282) are open;
+  they touch Tamarin, the engine harness and the concurrency guard, not these
+  goals.
+- **WS8 P1 PR2 is not merged and has no PR.** The certificate it wires in
+  (PR1, #191) is on main and is report-only.
+- **WS8 P2 and P3 landed as #98 (special soundness) and #100 and #107
+  (quotients).** P3 leaves no corpus or heldout goal blocked:
+  `ratio_composite_divisor` is ATTACK, as ground truth says, and the corpus's
+  other product goals (`product_row_single`, `product_rows_unknown_factor`,
+  `prod3_leak`) have ground truth UNKNOWN. P2 left
+  exactly one goal, `or_proof`, and its ground truth is **ATTACK**, not HOLDS
+  (§11.3).
+
+### 11.2 The 13 advisories
+
+| # | Goal (all in `examples/corpus/`) | Truth | Engine | Blocker |
+|---:|---|---|---|---|
+| 1–4 | `dh_mac_hash` secrecy `Alice.K_a`, `Bob.K_b`, `Alice.S_a`, `Bob.S_b` | HOLDS | UNKNOWN | WS8 P1: cross-wire delivery coverage |
+| 5–8 | `kex_static_auth_fix_ok` secrecy `Alice.K_a`, `Bob.K_b`, `Alice.S_a`, `Bob.S_b` | HOLDS | UNKNOWN | WS8 P1 |
+| 9 | `key_confusion_unknown_key_share` secrecy `Alice.K_a` | HOLDS | UNKNOWN | WS8 P1 |
+| 10 | `or_proof` soundness `Verifier accepts => knows Prover.x1` | ATTACK | UNKNOWN | WS8 P2 |
+| 11 | `replay_fs_verifier_nonce_ok` secrecy `Prover.x` | HOLDS | UNKNOWN | product-closure budget |
+| 12 | `pedersen_opening` agreement `Bob accepts with Alice on {C, x, r}` | HOLDS | UNKNOWN | multiple generators |
+| 13 | `multiple_generators_distinct` agreement `Bob accepts with Alice on {X}` | HOLDS | UNKNOWN | verify assert that is not an equality |
+
+No heldout goal is blocked by any of them. Outside the corpus, the same
+blockers leave `examples/docs/dh_mac_hash.mb` (4 goals, WS8 P1) and
+`examples/docs/pedersen_opening.mb` (1 goal, multiple generators) at UNKNOWN.
+
+### 11.3 Per blocker
+
+**WS8 P1: cross-wire delivery coverage (9 goals).**
+- *Root cause.* The menu changes one wire at a time, so
+  `coverage.rs:385 secrecy_coverage_gap` refuses a secrecy HOLDS whenever a
+  binding multiplies a delivered value by one the attacker cannot compute.
+  In all nine goals that product is `ea * EB` inside
+  `S_a = hash_scalar("session-key", ea * EB, K_a)` (for
+  `key_confusion_unknown_key_share`, `b * A` inside `K_b`), so it reaches the
+  attacker only through a hash. The gap is syntactic, so it fires even though
+  no choice of deliveries could help.
+- *The fix exists.* `shield.rs:136 certify` proves conditions S0–S4 over the
+  generic run, where every delivery is a marker, and
+  `shield_tests.rs:39 hashed_session_keys_are_certified` shows that all nine
+  goals certify. The negative tests in the same file refuse a key over a
+  delivered point (S4), a label shared with an oracle hash (S2), and an
+  adaptive delivery that cancels a mask (S1). Nothing outside the tests calls
+  `certify` yet.
+- *Options.*
+  - (a) PR2 as planned: in `driver.rs attack_in`, accept a secrecy HOLDS when
+    `certify` returns `Ok`, at the same point where `masked[i]` already
+    overrides `secrecy_coverage_gap` (`driver.rs:1324`). That is about 20
+    lines plus a test per corpus file. *Soundness risk:* low to medium. The
+    argument is written out in the module header, but this would be the first
+    HOLDS that rests on it.
+  - (b) Leave the 9 goals UNKNOWN.
+- *Recommendation:* **fix now, with (a), as its own PR (WS8 P1 PR2).** That PR
+  changes 9 corpus verdicts from UNKNOWN to HOLDS, must list each one with its
+  S0–S4 argument, and must show heldout unchanged. It is not bundled here for
+  two reasons: it is a separately planned milestone with the largest verdict
+  change of the close-out, and `driver.rs` has one writer at a time (#282 is
+  open on it).
+
+**WS8 P2: `or_proof` soundness (1 goal; truth ATTACK).**
+- *Correction to the plan.* §2 of the close-out plan lists this goal under
+  "soundness for or_proof" as if it should reach HOLDS. The ground truth file
+  says **ATTACK**. A prover who knows `x0` alone can simulate branch 1, so
+  "accepts ⇒ knows `x1`" is false. The comment at the top of `or_proof.mb`
+  still says "expected engine verdict ... HOLDS (limit)". That comment is
+  stale, and a HOLDS here would be a P0 false HOLDS.
+- *Root cause of the UNKNOWN.* `special.rs:220 special_soundness` correctly
+  declines: its rule needs every assert to multiply its statement by the same
+  challenge, and `or_proof` uses `c0` and `c - c0`. The rewind fallback then
+  stops at `soundness.rs:722 two_session_facts` ("the attacker-programmed
+  session is not accepted"). Reaching ATTACK needs a forger that knows `x0`,
+  but `x0` belongs to `Other`, who is not corrupted, and
+  `soundness.rs:804 forge_soundness` runs only when the soundness gate fails.
+  So the engine's attacker cannot realise the counterexample under the
+  declared threat model.
+- *Options.*
+  - (a) Keep UNKNOWN. This is correct and fail closed.
+  - (b) Let a soundness forger use secrets of roles that the threat model
+    corrupts (`corrupt Other`), and add an OR-simulation forger. That needs a
+    threat-model decision and a corpus variant with `corrupt Other`, and it
+    takes about a week.
+  - (c) Disjunctive soundness goals (`knows A.x or B.y`): a language change.
+- *Recommendation:* **defer, with UNKNOWN documented here.** Whether (b) or
+  (c) is wanted is an owner decision. The invariant to keep: no change to
+  `special_soundness` may make this goal HOLDS.
+
+**Product-closure budget (`replay_fs_verifier_nonce_ok` secrecy, 1 goal).**
+- *Root cause.* Two sessions observe more than 14 scalar rows, so
+  `know.rs:91 push_products` stops at `budget.rs:52 MAX_PRODUCT_SINGLES` and
+  the driver reports UNKNOWN (`driver.rs:1260`). Raising the cap alone would
+  not help: past the cap, `goals.rs:231 affine_gap` still refuses, because the
+  response `s = k + c*x` is degree 2 in values the attacker cannot compute.
+- *What settles it.* The masking proof, `delivery.rs:174 masked`. Every
+  observed scalar carries a fresh draw of its own (`k` in `s`, the
+  verifier's `n`), and its field argument covers every product and quotient
+  the attacker can form. So it does not need the closure at all. The driver
+  already uses it to override the cross-wire gap, but it checked the
+  closure's cut and affine gap first.
+- *Options.*
+  - (a) Consult `masked` before the cut and the affine gap, only for protocols
+    without a `mac`/`kdf`/`aead`/`sig`/`kem`/`psk` declaration. The proof's
+    field argument knows only group and hash terms, and a decryptable
+    ciphertext would be an observation it does not see. *Soundness risk:* low,
+    because the proof is unchanged and is only consulted in more places.
+  - (b) Raise `MAX_PRODUCT_SINGLES`: slower, and not sufficient, as above.
+- *Recommendation:* **fixed now with (a)**, in #292. Across every
+  file in `examples/` it changes exactly this goal, from UNKNOWN to HOLDS, and
+  no heldout goal. Tests: the corpus goal settles, a cut closure without the
+  masked shape stays UNKNOWN, and the same protocol with a primitive declared
+  stays UNKNOWN.
+
+**Multiple generators (`pedersen_opening` agreement, 1 goal).**
+- *Root cause.* `fragment.rs:169 in_fragment` refuses any protocol with more
+  than one `group` line, via `sim.rs:335 derived_terms_allowed`. The same
+  predicate turns off derived terms in `search.rs:440` and `sim.rs:791`. Its
+  message ("not distinguished by the single-basepoint symbolic model") is out
+  of date. Each declared generator is now its own atom with a distinct
+  concrete point (`sim.rs:405`, `runtime.rs:240`), a generic marker for a
+  point gets one coefficient per generator (`eval.rs:347 generic_marker`),
+  and `special_soundness` already treats generators as
+  discrete-log-independent. The comments in `pedersen_opening.mb` and
+  `examples/docs/pedersen_opening.mb` describe the old aliasing.
+- *What would settle it.* With `G` and `H` independent atoms, Bob's condition
+  `C == x'*G + r'*H` has only the honest solution, so the derivation search
+  would report HOLDS.
+- *Options.*
+  - (a) Lift the gate for the agreement derivation search only. Keep
+    constant deliveries and secrecy as they are. *Soundness risk:* medium.
+    Every point-to-scalar step has to be audited for a silent basepoint
+    fallback: `Ctx::point_of_scalar` and `offset_generator` use `gen0`, and
+    the menu's chosen points are `z*G0` only. #193's false HOLDS came from an
+    unaudited shape like these. This needs two-generator cases in the
+    false-HOLDS generator (#199) and the existing guard
+    `deriv_tests.rs` "pedersen_opening agreement must not become a false
+    ATTACK". About 2–3 days.
+  - (b) Keep UNKNOWN.
+- *Recommendation:* **defer, with UNKNOWN documented here**, to a WS8
+  follow-up PR that does (a) together with the generator cases. This is not
+  an owner decision. It is engineering work that is not small enough to be
+  "clearly sound" in a close-out PR.
+
+**A verify assert that is not an equality (`multiple_generators_distinct`
+agreement, 1 goal).**
+- *Root cause.* `fragment.rs:202`/`:345` refuse any `verify` assert that is
+  not `==`, and `search.rs:491` stops the best-effort search. The driver then
+  refuses a menu-only HOLDS for agreement (`driver.rs:1305`). This protocol
+  is also out of the fragment for two other reasons: a step-level assert and
+  two generators. However, **it sends no message at all**. `X` reaches Bob
+  through `knows`, an authenticated channel, so the attacker has no delivery
+  to choose. The menu's single configuration is therefore every attacker
+  strategy, exactly as on a passive network, which the driver already exempts.
+- *Options.*
+  - (a) Extend the passive exemption to protocols with no send slots
+    (`total_slots == 0`). *Soundness risk:* low. It is the existing passive
+    argument applied unchanged; the interleave downgrade still applies.
+  - (b) The general fix: drop `!=` asserts from the acceptance condition the
+    derivation search solves. That over-approximates acceptance, so a HOLDS
+    stays sound, and an ATTACK is still confirmed by a concrete run that
+    evaluates every assert. It decides no corpus goal today:
+    `key_confusion_unknown_key_share` agreement is already ATTACK. It would
+    turn the `a_non_equality_assert_is_out_of_fragment` test from UNKNOWN into
+    the ATTACK its truth names.
+- *Recommendation:* **fixed now with (a)**, in #292. Across
+  `examples/` it changes only this goal, from UNKNOWN to HOLDS. Do **(b)
+  later**, as a WS8 follow-up with its own tests. It is not urgent, since no
+  corpus or heldout goal waits on it.
+
+### 11.4 Summary
+
+| Blocker | Goals | Recommendation | Owner decision? |
+|---|---:|---|---|
+| WS8 P1: cross-wire coverage | 9 | Fix now: WS8 P1 PR2 wires `shield::certify` into `driver.rs`. 9 UNKNOWN → HOLDS | No; the lead schedules it after #282 |
+| WS8 P2: `or_proof` (truth ATTACK) | 1 | Defer; UNKNOWN is correct and must never become HOLDS | **Yes**: whether a soundness forger may use a corrupted role's secret, or whether disjunctive goals are wanted; also correct the stale comment in `or_proof.mb` |
+| WS8 P3: rational derivations | 0 | Done (#100, #107) | No |
+| Product-closure budget | 1 | Fixed in #292: masking consulted before the cut, without primitives | No |
+| Multiple generators | 1 | Defer to a WS8 follow-up: lift `derived_terms_allowed` for the agreement search, with two-generator false-HOLDS cases | No |
+| Verify assert that is not an equality | 1 | Fixed in #292 for the corpus goal (protocol without messages); the general `!=` over-approximation deferred | No |
+
+With #292, the corpus has 11 advisories. With WS8 P1 PR2 as well,
+2 remain: `or_proof` (an owner decision) and `pedersen_opening` (the WS8
+follow-up).

@@ -15,7 +15,8 @@ use super::freehash::{FreeHashCase, free_hash_cases};
 use super::goals::agreement_violated_target;
 use super::know::{KnowledgeSpec, build_knowledge_until, build_knowledge_with_budget, is_inv_atom};
 use super::linalg::Echelon;
-use super::sim::{MarkerPlan, Opt, SolveTrace, derived_terms_allowed, send_slots, simulate};
+use super::sim::{MarkerPlan, Opt, SolveTrace, derived_terms_allowed, send_slots};
+use super::source::RunSource;
 use super::theory::{GroupTheory, Theory};
 use crate::ast::{BindingKind, LocalStmt, Protocol, StepItem};
 use crate::group::Field;
@@ -420,8 +421,9 @@ fn build_basis<F: Field>(
 /// substituted in delivery order so that a message computed from an earlier
 /// delivered value stays a value of the perturbations, not of the unknowns.
 #[allow(clippy::too_many_arguments)]
-pub(super) fn derive_for_session<R: RngCore + CryptoRng, F: Field>(
+pub(super) fn derive_for_session<R: RngCore + CryptoRng, F: Field, S: RunSource<F>>(
     proto: &Protocol,
+    src: &S,
     rng: &mut R,
     sessions: usize,
     spec: &KnowledgeSpec<'_>,
@@ -448,7 +450,7 @@ pub(super) fn derive_for_session<R: RngCore + CryptoRng, F: Field>(
     let honest_config: Vec<Opt<F>> = (0..sessions * send_slots(proto).len())
         .map(|_| Opt::Honest)
         .collect();
-    let probe = match simulate(proto, rng, sessions, &honest_config, None, Some(&plan)) {
+    let probe = match src.run(rng, sessions, &honest_config, None, Some(&plan)) {
         Ok(r) => r,
         Err(_) => return DerivOutcome::Stopped("the session could not be replayed".into()),
     };
@@ -758,6 +760,7 @@ pub(super) fn derive_for_session<R: RngCore + CryptoRng, F: Field>(
     // confirmed attack in any one of them is an attack.
     let solve = Solve {
         proto,
+        src,
         sessions,
         verifier,
         peer,
@@ -794,8 +797,9 @@ pub(super) fn derive_for_session<R: RngCore + CryptoRng, F: Field>(
 
 /// What every resolution of the hashes of delivered values shares. It holds the
 /// probe run's parts rather than the run, which borrows the RNG the replays need.
-struct Solve<'s, F: Field> {
+struct Solve<'s, F: Field, S> {
     proto: &'s Protocol,
+    src: &'s S,
     sessions: usize,
     verifier: &'s str,
     peer: &'s str,
@@ -814,7 +818,7 @@ struct Solve<'s, F: Field> {
     honest_config: &'s [Opt<F>],
 }
 
-impl<F: Field> Solve<'_, F> {
+impl<F: Field, S: RunSource<F>> Solve<'_, F, S> {
     /// Solve one case of the acceptance condition and replay its candidates.
     fn case<R: RngCore + CryptoRng>(
         &self,
@@ -825,6 +829,7 @@ impl<F: Field> Solve<'_, F> {
     ) -> DerivOutcome<F> {
         let Solve {
             proto,
+            src,
             sessions,
             verifier,
             peer,
@@ -1404,7 +1409,7 @@ impl<F: Field> Solve<'_, F> {
             if changed.is_empty() {
                 continue;
             }
-            let run = match simulate(proto, rng, sessions, &config, None, None) {
+            let run = match src.run(rng, sessions, &config, None, None) {
                 Ok(r) => r,
                 Err(_) => {
                     concrete_failures += 1;

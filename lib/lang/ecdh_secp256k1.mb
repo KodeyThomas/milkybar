@@ -3,7 +3,7 @@
 // Constant-time in the scalar and the shared point; only the public key and the scalar's length
 // (both public) shape control flow.
 
-struct EcdhRes {
+pub struct EcdhRes {
     ok: bool,
     b: [u8; 32],
 }
@@ -136,7 +136,7 @@ fn ecdh_spki_point(der: bytes) -> PRes {
 }
 
 // Shared secret from a strict SPKI public key and a canonical 32-byte scalar.
-fn ecdh_shared(public_der: bytes, scalar: secret bytes) -> EcdhRes {
+pub fn ecdh_shared(public_der: bytes, scalar: secret bytes) -> EcdhRes {
     if len(scalar) != 32u64 {
         return ecdh_res_bad();
     }
@@ -152,7 +152,7 @@ fn ecdh_shared(public_der: bytes, scalar: secret bytes) -> EcdhRes {
     return EcdhRes { ok: ok != 0u256, b: to_be32(prod.x & ok) };
 }
 
-fn ecdh_eq(r: EcdhRes, want: bytes) -> bool {
+pub fn ecdh_eq(r: EcdhRes, want: bytes) -> bool {
     if r.ok == false || len(want) != 32u64 {
         return false;
     }

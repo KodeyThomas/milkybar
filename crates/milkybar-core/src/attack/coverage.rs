@@ -128,8 +128,8 @@ fn expr_attacker_computable(
         ExprKind::Qualified { role: r, var } => {
             name_attacker_computable(proto, &r.name, &var.name, wire_sent, visiting)
         }
-        ExprKind::Int(_) | ExprKind::Bool(_) | ExprKind::String(_) => true,
-        ExprKind::Unary { expr, .. } => {
+        ExprKind::Int(_) | ExprKind::Bool(_) | ExprKind::String(_) | ExprKind::Bytes(_) => true,
+        ExprKind::Unary { expr, .. } | ExprKind::Slice { expr, .. } => {
             expr_attacker_computable(proto, role, expr, wire_sent, visiting)
         }
         ExprKind::Binary { left, right, .. } => {

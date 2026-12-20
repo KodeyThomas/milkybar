@@ -1,6 +1,6 @@
 # Implementation-tier libraries
 
-Library code in the implementation subset. There are no imports: a program includes library files verbatim, one curve library at a time (`secp256k1.mb` and `ed25519.mb` share names), and `prims.mb` before it: the curve libraries call its field and curve precompiles.
+Library code in the implementation subset. There are no imports: a program includes library files verbatim, one curve library at a time (`secp256k1.mb` and `ed25519.mb` share names), and `prims.mb` before it: the curve libraries call its field and curve precompiles. Every item that another file, generated protocol code or a vector suite uses is `pub` (WS17 M7(a), `crates/milkybar-lang/README.md`); the rest is private to its file. `pub` changes nothing in a bundle, and it lets a root import the file once the file imports what it uses.
 
 The bundles, each `NAME: FILE...` in include order, are listed in [`bundles.txt`](bundles.txt), which `milkybar_lang::stdlib` embeds with every `.mb` file here (a test checks that its table lists exactly this directory). `milkybar-proto`'s backends name the bundle they prepend to generated code (`Protocol`, `Protocol-secp256k1-runtime`), and the scripts and tests that combine libraries read their file lists from it.
 

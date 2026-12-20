@@ -263,3 +263,210 @@ fn entry() -> u8 { return bad([0u8; 65536]); }";
         }
     )));
 }
+
+/// `vm-isa-2` (rework M4b, `milkybar-vm` README R5): `bytes` move through call buffers and a
+/// per-frame heap, so no body depends on a capacity `K`.
+mod isa2 {
+    use super::*;
+    use milkybar_vm::FuncMeta;
+
+    fn profile2() -> Profile {
+        Profile {
+            gas_schedule_id: 2,
+            ..profile()
+        }
+    }
+
+    fn lower2(program: &Program, entry: &str, shape: &EntryShape) -> Lowered {
+        lower_program_with_shape(program, entry, &profile2(), shape)
+            .unwrap_or_else(|errors| panic!("lowering failed: {errors:?}"))
+    }
+
+    fn run2(lowered: &Lowered, program: &Program, entry: &str, args: &[Value]) -> Value {
+        let manifest = &lowered.manifest;
+        let words = manifest.encode_args(args).expect("arguments encode");
+        let output = match lowered
+            .artifact
+            .execute(lowered.entry, &words, &profile2())
+            .expect("executes")
+        {
+            milkybar_vm::Outcome::Success { output, .. } => output,
+            other => panic!("compiled outcome for {entry}: {other:?}"),
+        };
+        let decoded = manifest.decode_result(&output).expect("result decodes");
+        let interpreted = call_function(program, entry, args.to_vec(), &InterpOptions::default())
+            .unwrap_or_else(|failure| panic!("interpreter failed for {entry}: {failure:?}"));
+        assert_eq!(decoded, interpreted, "{entry}({args:?})");
+        decoded
+    }
+
+    /// The hash of every function other than the entry and its wrapper, by name.
+    fn hashes(lowered: &Lowered, skip: &str) -> Vec<(String, [u8; 32])> {
+        lowered
+            .functions
+            .iter()
+            .filter(|f| !f.is_wrapper && f.name != skip)
+            .map(|f| {
+                let hash = lowered.artifact.function_hash(f.vm_index).expect("hash");
+                (f.name.clone(), hash)
+            })
+            .collect()
+    }
+
+    #[test]
+    fn keccak_256_matches_the_interpreter_at_lengths_0_to_272() {
+        let path = concat!(env!("CARGO_MANIFEST_DIR"), "/../../lib/lang/keccak.mb");
+        let source = std::fs::read_to_string(path).expect("keccak library readable");
+        let program = compile_ok(&source);
+        let mut artifacts: HashMap<u64, Lowered> = HashMap::new();
+        let mut bodies = None;
+        for len in 0usize..=272 {
+            let words = len.div_ceil(32) as u64;
+            let lowered = artifacts.entry(words).or_insert_with(|| {
+                lower2(
+                    &program,
+                    "keccak_256",
+                    &EntryShape::new().with_bytes_arg("msg", words),
+                )
+            });
+            assert_eq!(lowered.bytes_capacity, 0);
+            let absorb = lowered.function("absorb").expect("absorb lowered");
+            assert_eq!((absorb.nargs, absorb.nrets), (1, 25));
+            let meta = lowered.artifact.funcs()[absorb.vm_index];
+            assert_eq!(meta.fflags, FuncMeta::MARGS);
+            // Every library body is the same in every artifact.
+            let these = hashes(lowered, "keccak_256");
+            assert_eq!(bodies.get_or_insert_with(|| these.clone()), &these);
+            let message: Vec<u8> = (0..len).map(|i| (i * 29 + 5) as u8).collect();
+            let expected = digest_of_value(
+                call_function(
+                    &program,
+                    "keccak_256",
+                    vec![Value::Bytes(message.clone())],
+                    &InterpOptions::default(),
+                )
+                .expect("interpreter call"),
+            );
+            let got = run2(lowered, &program, "keccak_256", &[Value::Bytes(message)]);
+            assert_eq!(digest_of_value(got), expected, "len {len}");
+        }
+    }
+
+    #[test]
+    fn bytes_buffers_heap_and_reuse_differential() {
+        let source = r#"
+fn pick(a: bytes, b: bytes, c: bytes, i: u64) -> bytes {
+    if i % 3u64 == 0u64 {
+        return a;
+    }
+    if i % 3u64 == 1u64 {
+        return b + c;
+    }
+    return c[0u64..len(c)];
+}
+fn grow(seed: bytes, n: u64) -> bytes {
+    let mut m = b"";
+    for i in 0..n {
+        m = m + seed;
+        m = m + b"x";
+        if i % 4u64 == 3u64 {
+            m = m[1u64..len(m)];
+        }
+    }
+    return m;
+}
+fn rename(b: bytes, c: bytes) -> bytes {
+    let mut m = b;
+    m = m + m;
+    m[0u64] = 7u8;
+    m = m + c[0u64..1u64];
+    let mut k = c;
+    k = k + b;
+    return m + k;
+}
+fn loops(msg: bytes, n: u64) -> u64 {
+    let mut acc = 0u64;
+    for i in 0..n {
+        let t = msg + pick(msg, b"yz", msg, i);
+        let u = t;
+        acc = acc + len(u) + (u[0u64] as u64);
+    }
+    return acc;
+}
+fn entry(msg: bytes, n: u64) -> bytes {
+    let g = grow(msg, n);
+    let r = rename(g + b"q", msg);
+    let mut out = pick(r, msg, g, n);
+    out = out + grow(b"ab", loops(msg, n) % 7u64);
+    assert(len(out) == len(out[0u64..len(out)]));
+    return out;
+}
+"#;
+        let program = compile_ok(source);
+        for msg_len in [1usize, 2, 31, 33, 70] {
+            let shape = EntryShape::new()
+                .with_bytes_arg("msg", msg_len.div_ceil(32) as u64)
+                .with_bytes_result(64);
+            let lowered = lower2(&program, "entry", &shape);
+            let flags = |name| {
+                let f = lowered.function(name).expect("lowered");
+                lowered.artifact.funcs()[f.vm_index].fflags
+            };
+            assert_eq!(flags("pick"), FuncMeta::MARGS | FuncMeta::MRETS);
+            assert_eq!(flags("loops"), FuncMeta::MARGS);
+            assert_eq!(flags("entry"), 0);
+            let message: Vec<u8> = (0..msg_len).map(|i| (i * 13 + 1) as u8).collect();
+            for n in [0u64, 1, 2, 5, 9] {
+                let args = [
+                    Value::Bytes(message.clone()),
+                    Value::Int(LangU256::from_u64(n)),
+                ];
+                run2(&lowered, &program, "entry", &args);
+            }
+        }
+    }
+
+    #[test]
+    fn appending_in_a_loop_uses_linear_memory() {
+        let source = r#"
+fn build(n: u64) -> u64 {
+    let mut m = b"";
+    for i in 0..n {
+        m = m + b"a";
+    }
+    return len(m);
+}
+"#;
+        let program = compile_ok(source);
+        let lowered = lower2(&program, "build", &EntryShape::new());
+        let peak = |n: u64| {
+            let mut trace = milkybar_vm::TraceRecorder::new(usize::MAX);
+            let args = lowered
+                .manifest
+                .encode_args(&[Value::Int(LangU256::from_u64(n))])
+                .expect("encodes");
+            lowered
+                .artifact
+                .execute_observed(lowered.entry, &args, &profile2(), &mut trace)
+                .expect("executes");
+            trace
+                .events
+                .iter()
+                .filter_map(|e| match *e {
+                    milkybar_vm::Event::MemWrite { offset, len, .. } => Some(offset + len),
+                    _ => None,
+                })
+                .max()
+                .unwrap_or(0)
+        };
+        run2(
+            &lowered,
+            &program,
+            "build",
+            &[Value::Int(LangU256::from_u64(4000))],
+        );
+        // Capacity at least doubles on each move, so the heap stays within a small multiple of
+        // the value, not the quadratic sum of its lengths.
+        assert!(peak(4000) < 4 * 4000 + peak(0) + 64, "peak {}", peak(4000));
+    }
+}

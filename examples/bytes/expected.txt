@@ -1,0 +1,2 @@
+examples/bytes/split_key.mb
+secrecy Alice.k_enc  UNKNOWN

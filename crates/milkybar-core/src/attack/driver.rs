@@ -18,10 +18,9 @@ use super::oracle::Oracle;
 use super::report::{attack_trace, describe, trace_of};
 use super::schedule;
 use super::search::{DerivOutcome, DerivState, derive_for_session};
-use super::sim::{
-    Opt, derived_terms_allowed, interleaved_options, options_for, send_slots, simulate, simulate_on,
-};
+use super::sim::{Opt, derived_terms_allowed, interleaved_options, options_for, send_slots};
 use super::soundness::{SoundnessGate, analyze_soundness, forge_soundness, two_session_facts};
+use super::source::{Ast, RunSource};
 use super::special::special_soundness;
 use super::symmetric;
 use super::syntax::{role_exists, shadowed_generator_binding};
@@ -82,13 +81,17 @@ pub fn attack<R: RngCore + CryptoRng>(
     rng: &mut R,
 ) -> Result<AttackReport, Diagnostic> {
     match proto.group_profile()?.group {
-        GroupId::Ristretto255 => attack_in::<R, curve25519_dalek::Scalar>(proto, options, rng),
-        GroupId::Secp256k1 => attack_in::<R, k256::Scalar>(proto, options, rng),
+        GroupId::Ristretto255 => {
+            attack_in::<R, curve25519_dalek::Scalar, _>(proto, &Ast(proto), options, rng)
+        }
+        GroupId::Secp256k1 => attack_in::<R, k256::Scalar, _>(proto, &Ast(proto), options, rng),
     }
 }
 
-fn attack_in<R: RngCore + CryptoRng, F: Field>(
+/// The search over the runs `src` builds; everything else it reads from `proto`.
+pub(super) fn attack_in<R: RngCore + CryptoRng, F: Field, S: RunSource<F>>(
     proto: &Protocol,
+    src: &S,
     options: &AttackOptions,
     rng: &mut R,
 ) -> Result<AttackReport, Diagnostic> {
@@ -259,6 +262,23 @@ fn attack_in<R: RngCore + CryptoRng, F: Field>(
             role_exists(proto, r)?;
         }
     }
+    if let Some(why) = super::bytes::outside(proto) {
+        return Ok(AttackReport {
+            results: proto
+                .goals
+                .iter()
+                .map(|g| GoalResult {
+                    goal: describe(g),
+                    span: g.span,
+                    verdict: Verdict::Unknown(format!("not analysed: {why}")),
+                })
+                .collect(),
+            configs: 0,
+            exhaustive: false,
+            sessions: settings.sessions,
+            notes: Vec::new(),
+        });
+    }
     let prims = symmetric::uses_primitives(proto);
     let slots = send_slots(proto);
     let gen_name = proto
@@ -305,7 +325,7 @@ fn attack_in<R: RngCore + CryptoRng, F: Field>(
 
     // validate goal variables against an honest baseline run
     {
-        let base = match simulate::<_, F>(proto, rng, settings.sessions, &[], None, None) {
+        let base = match src.run(rng, settings.sessions, &[] as &[Opt<F>], None, None) {
             Ok(run) => run,
             Err(mut err) => {
                 if let Some(b) = shadowed_generator_binding(proto) {
@@ -527,9 +547,9 @@ fn attack_in<R: RngCore + CryptoRng, F: Field>(
                 schedule::interleaved(proto, settings.sessions, source).ok_or_else(|| {
                     Diagnostic::error("an interleaved configuration has no schedule", proto.span)
                 })?;
-            simulate_on(proto, rng, settings.sessions, &config, None, None, &events)
+            src.run_on(rng, settings.sessions, &config, None, None, &events)
         } else {
-            simulate(proto, rng, settings.sessions, &config, None, None)
+            src.run(rng, settings.sessions, &config, None, None)
         }
         .map_err(|err| err.diagnostic(proto.span))?;
         menu_explored += 1;
@@ -621,7 +641,7 @@ fn attack_in<R: RngCore + CryptoRng, F: Field>(
     if !settings.passive && derived_terms_allowed(proto) && pending_secrecy(&results) {
         let constants = secrecy_constants(proto);
         let honest_config = vec![Opt::<F>::Honest; total_slots];
-        if let Ok(honest) = simulate(proto, rng, settings.sessions, &honest_config, None, None) {
+        if let Ok(honest) = src.run(rng, settings.sessions, &honest_config, None, None) {
             let slot_info: Vec<(usize, String, bool)> = honest
                 .wires
                 .iter()
@@ -651,8 +671,7 @@ fn attack_in<R: RngCore + CryptoRng, F: Field>(
                     let d = constant_deriv(&var, is_point, *c, &gen_name);
                     let mut config = vec![Opt::<F>::Honest; total_slots];
                     config[k] = Opt::Derived(d.clone());
-                    let Ok(run) = simulate(proto, rng, settings.sessions, &config, None, None)
-                    else {
+                    let Ok(run) = src.run(rng, settings.sessions, &config, None, None) else {
                         continue;
                     };
                     secrecy_extra += 1;
@@ -753,7 +772,7 @@ fn attack_in<R: RngCore + CryptoRng, F: Field>(
             })
             .collect();
         let budgets: Vec<WorkBudget> = pending.iter().map(|p| goal_work[p.0].clone()).collect();
-        let facts = delivery_facts(proto, rng, settings.sessions, &goals, &budgets);
+        let facts = delivery_facts(proto, src, rng, settings.sessions, &goals, &budgets);
         for (&(i, owner, var, forward), f) in pending.iter().zip(facts) {
             // Masking is shown over sequential runs only.
             masked[i] = f.masked && !settings.interleave;
@@ -770,7 +789,7 @@ fn attack_in<R: RngCore + CryptoRng, F: Field>(
                 if !timing[i].honest_after(&config) {
                     continue;
                 }
-                let Ok(run) = simulate(proto, rng, settings.sessions, &config, None, None) else {
+                let Ok(run) = src.run(rng, settings.sessions, &config, None, None) else {
                     continue;
                 };
                 let spec = KnowledgeSpec {
@@ -844,6 +863,7 @@ fn attack_in<R: RngCore + CryptoRng, F: Field>(
         for target in 0..settings.sessions {
             match derive_for_session(
                 proto,
+                src,
                 rng,
                 settings.sessions,
                 &spec,
@@ -861,8 +881,7 @@ fn attack_in<R: RngCore + CryptoRng, F: Field>(
                             config[k] = opt;
                         }
                     }
-                    let Ok(run) = simulate(proto, rng, settings.sessions, &config, None, None)
-                    else {
+                    let Ok(run) = src.run(rng, settings.sessions, &config, None, None) else {
                         if matches!(state, DerivState::Tried { .. }) {
                             state = DerivState::Stopped(
                                 "a derived delivery could not be replayed on the final run".into(),
@@ -1013,6 +1032,7 @@ fn attack_in<R: RngCore + CryptoRng, F: Field>(
         let names: Vec<String> = vars.iter().map(|v| v.name.clone()).collect();
         let oracle = Oracle {
             proto,
+            src,
             sessions: settings.sessions,
             spec: &spec,
             goal: Agreement {
@@ -1053,7 +1073,15 @@ fn attack_in<R: RngCore + CryptoRng, F: Field>(
         // the extractor report HOLDS on a weak challenge.
         let shape = analyze_soundness::<F>(proto, &verifier.name, &owner.name, &var.name);
         if shape.gate != SoundnessGate::Pass {
-            match forge_soundness(proto, rng, &verifier.name, &owner.name, &var.name, &shape) {
+            match forge_soundness(
+                proto,
+                src,
+                rng,
+                &verifier.name,
+                &owner.name,
+                &var.name,
+                &shape,
+            ) {
                 Some(attack) => {
                     results[i] = Some(attack);
                 }
@@ -1066,7 +1094,8 @@ fn attack_in<R: RngCore + CryptoRng, F: Field>(
             }
             continue;
         }
-        let honest = simulate::<_, F>(proto, rng, settings.sessions, &[], None, None)
+        let honest = src
+            .run(rng, settings.sessions, &[] as &[Opt<F>], None, None)
             .map_err(|err| err.diagnostic(proto.span))?;
         if let Some(why) = special_soundness(proto, &honest, &verifier.name, &owner.name, &var.name)
         {
@@ -1082,7 +1111,8 @@ fn attack_in<R: RngCore + CryptoRng, F: Field>(
                 }
             })
             .collect();
-        let run = simulate(proto, rng, 2, &config, Some(&owner.name), None)
+        let run = src
+            .run(rng, 2, &config, Some(&owner.name), None)
             .map_err(|err| err.diagnostic(proto.span))?;
         if !run.accepted[0].contains(&verifier.name) {
             results[i] = Some(Verdict::Unknown(format!(
@@ -1467,13 +1497,22 @@ fn attack_in<R: RngCore + CryptoRng, F: Field>(
             symmetric::settle(proto, &g.kind, &mut r.verdict);
         }
     }
+    // A run the source could not build is no evidence: no goal holds on the rest.
+    let gap = src.gap();
+    if let Some(gap) = &gap {
+        for r in &mut results {
+            if let Verdict::Holds(m) | Verdict::Vacuous(m) = &r.verdict {
+                r.verdict = Verdict::Unknown(format!("{m}; but {gap}"));
+            }
+        }
+    }
     if proto.goals.is_empty() {
         notes.push("no goals declared; add `goal ...;` lines to check something".into());
     }
     Ok(AttackReport {
         results,
         configs: menu_explored,
-        exhaustive,
+        exhaustive: exhaustive && gap.is_none(),
         sessions: settings.sessions,
         notes,
     })

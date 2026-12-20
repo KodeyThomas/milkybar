@@ -2,6 +2,7 @@ use rand_core::OsRng;
 
 use super::budget::{MAX_ATTACK_WORK, WorkBudget};
 use super::shield::certify;
+use super::source::Ast;
 use super::tests::{is_attack, is_holds, run_src, verdict};
 use crate::group::GroupId;
 
@@ -10,12 +11,24 @@ fn shield(src: &str, owner: &str, var: &str, forward: bool) -> Result<&'static s
     let proto = crate::parser::parse_str(src).expect("parse");
     let budget = WorkBudget::new(MAX_ATTACK_WORK / 8);
     match proto.group_profile().expect("group").group {
-        GroupId::Ristretto255 => {
-            certify::<_, curve25519_dalek::Scalar>(&proto, &mut OsRng, owner, var, forward, budget)
-        }
-        GroupId::Secp256k1 => {
-            certify::<_, k256::Scalar>(&proto, &mut OsRng, owner, var, forward, budget)
-        }
+        GroupId::Ristretto255 => certify::<_, curve25519_dalek::Scalar, _>(
+            &proto,
+            &Ast(&proto),
+            &mut OsRng,
+            owner,
+            var,
+            forward,
+            budget,
+        ),
+        GroupId::Secp256k1 => certify::<_, k256::Scalar, _>(
+            &proto,
+            &Ast(&proto),
+            &mut OsRng,
+            owner,
+            var,
+            forward,
+            budget,
+        ),
     }
 }
 

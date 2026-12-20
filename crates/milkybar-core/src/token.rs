@@ -37,16 +37,20 @@ pub enum TokenKind {
     Ident(String),
     Int(u64),
     String(String),
+    /// A byte literal, `b"..."` or `0x..` (WS20 part b).
+    Bytes(Vec<u8>),
 
     // Punctuation
-    LBrace, // {
-    RBrace, // }
-    LParen, // (
-    RParen, // )
-    Semi,   // ;
-    Colon,  // :
-    Comma,  // ,
-    Dot,    // .
+    LBrace,   // {
+    RBrace,   // }
+    LParen,   // (
+    RParen,   // )
+    Semi,     // ;
+    Colon,    // :
+    Comma,    // ,
+    Dot,      // .
+    LBracket, // [
+    RBracket, // ]
 
     // Operators
     Arrow,    // ->
@@ -57,6 +61,9 @@ pub enum TokenKind {
     Plus,     // +
     Minus,    // -
     Star,     // *
+    PlusPlus, // ++
+    Lt,       // <
+    Gt,       // >
 
     Eof,
 }
@@ -68,6 +75,7 @@ impl fmt::Display for TokenKind {
             TokenKind::Ident(name) => return write!(f, "identifier `{name}`"),
             TokenKind::Int(n) => return write!(f, "integer `{n}`"),
             TokenKind::String(s) => return write!(f, "string {s:?}"),
+            TokenKind::Bytes(b) => return write!(f, "byte literal of {} bytes", b.len()),
             TokenKind::Eof => return f.write_str("end of file"),
             TokenKind::Protocol => "protocol",
             TokenKind::Group => "group",
@@ -92,6 +100,8 @@ impl fmt::Display for TokenKind {
             TokenKind::Colon => ":",
             TokenKind::Comma => ",",
             TokenKind::Dot => ".",
+            TokenKind::LBracket => "[",
+            TokenKind::RBracket => "]",
             TokenKind::Arrow => "->",
             TokenKind::FatArrow => "=>",
             TokenKind::Eq => "=",
@@ -100,6 +110,9 @@ impl fmt::Display for TokenKind {
             TokenKind::Plus => "+",
             TokenKind::Minus => "-",
             TokenKind::Star => "*",
+            TokenKind::PlusPlus => "++",
+            TokenKind::Lt => "<",
+            TokenKind::Gt => ">",
         };
         write!(f, "`{text}`")
     }

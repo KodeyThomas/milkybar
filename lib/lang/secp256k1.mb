@@ -4,25 +4,25 @@
 // `pmul` runs in constant time in its scalar.
 // Include `prims.mb` first: on `vm-isa-2` the field and scalar ops are its precompiles.
 
-struct FRes {
+pub struct FRes {
     ok: bool,
     v: u256,
 }
 
-struct Point {
+pub struct Point {
     x: u256,
     y: u256,
     inf: bool,
 }
 
-struct PRes {
+pub struct PRes {
     ok: bool,
     p: Point,
 }
 
 // `len` is 1 (infinity), 33 (compressed) or 65 (uncompressed); bytes past
 // `len` are zero.
-struct Enc {
+pub struct Enc {
     len: u64,
     b: [u8; 65],
 }
@@ -35,14 +35,14 @@ struct PPoint {
     z: u256,
 }
 
-const P: u256 = 0xFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFEFFFFFC2Fu256;
-const N: u256 = 0xFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFEBAAEDCE6AF48A03BBFD25E8CD0364141u256;
+pub const P: u256 = 0xFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFEFFFFFC2Fu256;
+pub const N: u256 = 0xFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFEBAAEDCE6AF48A03BBFD25E8CD0364141u256;
 const GX: u256 = 0x79BE667EF9DCBBAC55A06295CE870B07029BFCDB2DCE28D959F2815B16F81798u256;
 const GY: u256 = 0x483ADA7726A3C4655DA4FBFC0E1108A8FD17B448A68554199C47D08FFB10D4B8u256;
-const G: Point = Point { x: GX, y: GY, inf: false };
-const INF: Point = Point { x: 0u256, y: 0u256, inf: true };
+pub const G: Point = Point { x: GX, y: GY, inf: false };
+pub const INF: Point = Point { x: 0u256, y: 0u256, inf: true };
 // The curve as a precompile descriptor `[p, a, b]`.
-const SECP_DESC: PrimCurve = PrimCurve { p: P, a: 0u256, b: 7u256 };
+pub const SECP_DESC: PrimCurve = PrimCurve { p: P, a: 0u256, b: 7u256 };
 // Montgomery constants: n0 = -m^-1 mod 2^64, r2 = 2^512 mod m.
 const P_N0: u64 = 0xD838091DD2253531u64;
 const P_R2: u256 = 0x000000000000000000000000000000000000000000000001000007A2000E90A1u256;
@@ -64,25 +64,25 @@ field Scalar = 0xFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFEBAAEDCE6AF48A03BBFD25E8CD036414
 // data, so control flow, memory addresses and gas never depend on a secret.
 
 // All-ones if `a - b` borrows (a < b), else zero (Hacker's Delight 2-13).
-fn borrow_mask(a: u256, b: u256) -> u256 {
+pub fn borrow_mask(a: u256, b: u256) -> u256 {
     return 0u256 -% (((~a & b) | (~(a ^ b) & (a -% b))) >> 255u64);
 }
 
 // All-ones if a == b, else zero: a ^ b has its top bit or its negation's set unless zero.
-fn ct_eq_mask(a: u256, b: u256) -> u256 {
+pub fn ct_eq_mask(a: u256, b: u256) -> u256 {
     let x = a ^ b;
     return ((x | (0u256 -% x)) >> 255u64) -% 1u256;
 }
 
 // `a` where `mask` is all-ones, `b` where it is zero.
-fn ct_select(mask: u256, a: u256, b: u256) -> u256 {
+pub fn ct_select(mask: u256, a: u256, b: u256) -> u256 {
     return b ^ (mask & (a ^ b));
 }
 
 // a mod m for any u256 `a`, branch-free: masked subtractions of m * 2^k, ..., 2m, m, where
 // m * 2^(k + 1) >= 2^256 > a and m * 2^k does not overflow (k = 0 for P and N).
 // `%` would put a secret dividend in the host's running time.
-fn ct_reduce(a: u256, m: u256, k: u64) -> u256 {
+pub fn ct_reduce(a: u256, m: u256, k: u64) -> u256 {
     let mut r = a;
     for i in 0..k + 1u64 {
         let s = m << (k - i);
@@ -95,7 +95,7 @@ fn ct_reduce(a: u256, m: u256, k: u64) -> u256 {
 // the operands must then be reduced (a, b < m) and m odd, or the result is 0.
 
 // (a + b) mod m with no 257-bit intermediate: `a - (m - b)`, plus m if it borrows.
-fn addmod(a: u256, b: u256, m: u256) -> u256 {
+pub fn addmod(a: u256, b: u256, m: u256) -> u256 {
     if target_isa() == 2u16 {
         return prim_fadd(m, a, b).v;
     }
@@ -105,7 +105,7 @@ fn addmod(a: u256, b: u256, m: u256) -> u256 {
 
 // (a - b) mod m. If a < b the u256 subtraction wraps to 2^256 + a - b, and
 // adding m wraps back to the true value a - b + m < m.
-fn submod(a: u256, b: u256, m: u256) -> u256 {
+pub fn submod(a: u256, b: u256, m: u256) -> u256 {
     if target_isa() == 2u16 {
         return prim_fsub(m, a, b).v;
     }
@@ -177,7 +177,7 @@ fn mulmod_mont(a: u256, b: u256, m: u256, n0: u64, r2: u256) -> u256 {
 }
 
 // (a * b) mod m by Montgomery for m = P or N; any other modulus uses the reference path.
-fn mulmod(a: u256, b: u256, m: u256) -> u256 {
+pub fn mulmod(a: u256, b: u256, m: u256) -> u256 {
     if target_isa() == 2u16 {
         return prim_fmul(m, a, b).v;
     }
@@ -192,7 +192,7 @@ fn mulmod(a: u256, b: u256, m: u256) -> u256 {
 
 // a^e mod m, square-and-multiply from the low bit. For m = P or N it stays in the
 // Montgomery domain: one Montgomery multiplication per step, converting only at the ends.
-fn powmod(a: u256, e: u256, m: u256) -> u256 {
+pub fn powmod(a: u256, e: u256, m: u256) -> u256 {
     if target_isa() == 2u16 {
         return prim_fpow(m, a % m, e).v;
     }
@@ -318,7 +318,7 @@ fn fm_pow223(x: u256) -> Pow223 {
 
 // ---- field F_p: checked API ---------------------------------------------------
 
-fn fres_bad() -> FRes {
+pub fn fres_bad() -> FRes {
     return FRes { ok: false, v: 0u256 };
 }
 
@@ -333,14 +333,14 @@ fn fres_of(r: PrimRes) -> FRes {
     return FRes { ok: r.ok, v: r.v };
 }
 
-fn fadd(a: u256, b: u256) -> FRes {
+pub fn fadd(a: u256, b: u256) -> FRes {
     if a >= P || b >= P {
         return fres_bad();
     }
     return FRes { ok: true, v: addmod(a, b, P) };
 }
 
-fn fsub(a: u256, b: u256) -> FRes {
+pub fn fsub(a: u256, b: u256) -> FRes {
     if a >= P || b >= P {
         return fres_bad();
     }
@@ -365,14 +365,14 @@ fn fmul_mont(a: u256, b: u256) -> FRes {
 
 // The multiplication the rest of the library uses: Montgomery. The vectors
 // exercise this path; `fmul_ref` is checked against it in the self-tests.
-fn fmul(a: u256, b: u256) -> FRes {
+pub fn fmul(a: u256, b: u256) -> FRes {
     if target_isa() == 2u16 {
         return fres_of(prim_fmul(P, a, b));
     }
     return fmul_mont(a, b);
 }
 
-fn fneg(a: u256) -> FRes {
+pub fn fneg(a: u256) -> FRes {
     if a >= P {
         return fres_bad();
     }
@@ -383,7 +383,7 @@ fn fneg(a: u256) -> FRes {
 }
 
 // a^(p-2). Zero has no inverse: `ok = false`.
-fn finv(a: u256) -> FRes {
+pub fn finv(a: u256) -> FRes {
     if a >= P || a == 0u256 {
         return fres_bad();
     }
@@ -404,7 +404,7 @@ fn fsqrt(a: u256) -> FRes {
 
 // ---- scalar field F_n -----------------------------------------------------------
 
-fn sadd(a: u256, b: u256) -> FRes {
+pub fn sadd(a: u256, b: u256) -> FRes {
     if target_isa() == 2u16 {
         let x = Scalar::from_u256(a);
         let y = Scalar::from_u256(b);
@@ -414,7 +414,7 @@ fn sadd(a: u256, b: u256) -> FRes {
     return fres_mask(borrow_mask(a, N) & borrow_mask(b, N), addmod(a, b, N));
 }
 
-fn ssub(a: u256, b: u256) -> FRes {
+pub fn ssub(a: u256, b: u256) -> FRes {
     if a >= N || b >= N {
         return fres_bad();
     }
@@ -436,14 +436,14 @@ fn smul_mont(a: u256, b: u256) -> FRes {
 
 // The multiplication the rest of the library uses: Montgomery. The vectors
 // exercise this path; `smul_ref` is checked against it in the self-tests.
-fn smul(a: u256, b: u256) -> FRes {
+pub fn smul(a: u256, b: u256) -> FRes {
     if target_isa() == 2u16 {
         return fres_of(prim_fmul(N, a, b));
     }
     return smul_mont(a, b);
 }
 
-fn sneg(a: u256) -> FRes {
+pub fn sneg(a: u256) -> FRes {
     if a >= N {
         return fres_bad();
     }
@@ -455,7 +455,7 @@ fn sneg(a: u256) -> FRes {
 
 // a^(n-2), with the range check masked and the exponentiation called directly: through
 // `powmod`, the generic-modulus arm would put the secret `a` in a branch.
-fn sinv(a: u256) -> FRes {
+pub fn sinv(a: u256) -> FRes {
     if target_isa() == 2u16 {
         let r = try_inv(Scalar::from_u256(a).v);
         return FRes { ok: r.ok, v: to_u256(r.v) };
@@ -466,7 +466,7 @@ fn sinv(a: u256) -> FRes {
 
 // (hi * 2^256 + lo) mod N, on `vm-isa-2` only, for the protocol adapter: a module path cannot
 // name another module's field type yet (`alias::Scalar::reduce_wide`).
-fn sreduce_wide(lo: u256, hi: u256) -> u256 {
+pub fn sreduce_wide(lo: u256, hi: u256) -> u256 {
     return to_u256(Scalar::reduce_wide(lo, hi));
 }
 
@@ -501,7 +501,7 @@ fn on_curve(p: Point) -> bool {
 }
 
 // -a: y = 0 (the identity) stays 0.
-fn pneg(a: Point) -> Point {
+pub fn pneg(a: Point) -> Point {
     return Point { x: a.x, y: (P -% a.y) & ~ct_eq_mask(a.y, 0u256), inf: a.inf };
 }
 
@@ -520,7 +520,7 @@ fn pdbl(a: Point) -> Point {
 // `EC_ADD` and then `EC_TO_AFFINE`. Otherwise the chord's slope, or the tangent's when a = b,
 // through one inversion; the identity when b = -a (or a = b with y = 0); and the other operand
 // when either is the identity, each chosen by a mask.
-fn padd(a: Point, b: Point) -> Point {
+pub fn padd(a: Point, b: Point) -> Point {
     if target_isa() == 2u16 {
         let s = prim_sw_add(SECP_DESC, pto_prim(a), pto_prim(b)).p;
         return pfrom_prim(prim_sw_to_affine(SECP_DESC, s).p);
@@ -655,7 +655,7 @@ fn wnaf(k: u256, w: u64) -> [u64; 257] {
 // (about 28 mixed additions) and b in width-5 NAF over q, 3q, ..., 15q (about 43), and one
 // inversion at the end. Branches on a and b, so only for public scalars (verification). Same
 // point as `padd(pmul(a, G), pmul(b, q))`. On `vm-isa-2`, one two-term `EC_MSM_VT`.
-fn pmul_double_vartime(a: u256, b: u256, q: Point) -> Point {
+pub fn pmul_double_vartime(a: u256, b: u256, q: Point) -> Point {
     if target_isa() == 2u16 {
         let pg = PrimSw { x: GX, y: GY, z: 1u256 };
         return pfrom_prim(prim_sw_msm_vt2(SECP_DESC, [a, b], [pg, pto_prim(q)]).p);
@@ -770,7 +770,7 @@ fn pmul_base(k: secret u256) -> Point {
 // nibbles of k (4 doublings and one addition each), with the multiple chosen by a full masked
 // scan, so no branch or memory address depends on k. k = 0 (mod N) gives infinity. The
 // generator `G` itself takes `pmul_base`.
-fn pmul(k: secret u256, p: Point) -> Point {
+pub fn pmul(k: secret u256, p: Point) -> Point {
     if target_isa() == 2u16 {
         return pfrom_prim(prim_sw_smul(SECP_DESC, k, pto_prim(p)).p);
     }
@@ -802,7 +802,7 @@ fn pmul(k: secret u256, p: Point) -> Point {
 }
 
 // k * p for a canonical scalar (< N) and a decodable point encoding.
-fn pmul_checked(k: u256, b: bytes) -> PRes {
+pub fn pmul_checked(k: u256, b: bytes) -> PRes {
     if scalar_canonical(k) == false {
         return pres_bad();
     }
@@ -815,7 +815,7 @@ fn pmul_checked(k: u256, b: bytes) -> PRes {
 
 // ---- byte encodings --------------------------------------------------------------
 
-fn from_be32(b: [u8; 32]) -> u256 {
+pub fn from_be32(b: [u8; 32]) -> u256 {
     let mut v: u256 = 0u256;
     for i in 0..32u64 {
         v = (v << 8u64) | (b[i] as u256);
@@ -823,7 +823,7 @@ fn from_be32(b: [u8; 32]) -> u256 {
     return v;
 }
 
-fn to_be32(v: u256) -> [u8; 32] {
+pub fn to_be32(v: u256) -> [u8; 32] {
     let mut out: [u8; 32] = [0u8; 32];
     for i in 0..32u64 {
         out[i] = ((v >> (8u64 * (31u64 - i))) & 0xFFu256) as u8;
@@ -832,7 +832,7 @@ fn to_be32(v: u256) -> [u8; 32] {
 }
 
 // 32 big-endian bytes of `b` starting at `off` (traps if out of range).
-fn be_at(b: bytes, off: u64) -> u256 {
+pub fn be_at(b: bytes, off: u64) -> u256 {
     let mut v: u256 = 0u256;
     for i in 0..32u64 {
         v = (v << 8u64) | (b[off + i] as u256);
@@ -848,7 +848,7 @@ fn enc_put32(e: Enc, off: u64, v: u256) -> Enc {
     return r;
 }
 
-fn encode(p: Point, compressed: bool) -> Enc {
+pub fn encode(p: Point, compressed: bool) -> Enc {
     let mut e = Enc { len: 1u64, b: [0u8; 65] };
     // Branches on a secret point only when it is infinity, which every protocol rejects.
     if declassify(p.inf, "the identity is k = 0 mod N, which every protocol rejects") {
@@ -865,12 +865,12 @@ fn encode(p: Point, compressed: bool) -> Enc {
     return enc_put32(e, 33u64, p.y);
 }
 
-fn pres_bad() -> PRes {
+pub fn pres_bad() -> PRes {
     return PRes { ok: false, p: INF };
 }
 
 // Canonical SEC1 decode: `00`, `02|03 || x`, on-curve `04 || x || y`; everything else `ok = false`.
-fn decode(b: bytes) -> PRes {
+pub fn decode(b: bytes) -> PRes {
     let n = len(b);
     if n == 1u64 {
         if b[0] == 0u8 {
@@ -917,7 +917,7 @@ fn decode(b: bytes) -> PRes {
 
 // `e` has exactly the bytes of `want` (length and content; bytes past `len`
 // are not compared).
-fn enc_eq(e: Enc, want: bytes) -> bool {
+pub fn enc_eq(e: Enc, want: bytes) -> bool {
     if e.len != len(want) {
         return false;
     }
@@ -931,7 +931,7 @@ fn enc_eq(e: Enc, want: bytes) -> bool {
 }
 
 // Branch-free: the identity is (0, 0) and no other point is.
-fn point_eq(a: Point, b: Point) -> bool {
+pub fn point_eq(a: Point, b: Point) -> bool {
     return ((a.x ^ b.x) | (a.y ^ b.y)) == 0u256;
 }
 

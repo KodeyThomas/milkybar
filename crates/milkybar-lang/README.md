@@ -29,7 +29,11 @@ compile` fail on it, while L0412 stays a warning that only `lang check
 --secrecy` on every bundle of `lib/lang/bundles.txt`. The lowerings for
 analysis (`attack --confirm-vm`, `fuzz`, `vm-run`) do not run the check
 (decision 10); until the generator emits qualifiers (M8), a generated program
-has no secret beyond the library entry annotations, which are clean. M6 onwards are design. The owner approved all 13 numbered
+has no secret beyond the library entry annotations, which are clean. Since M6,
+`milkybar lower ct` takes its secret arguments from the entry's `secret`
+parameters when no `--secret-arg` is given, and `scripts/check-lower-libs.sh`
+runs it on every `secret`-annotated `lib/lang` function at the ISA it checks
+(CI runs both). M7 onwards are design. The owner approved all 13 numbered
 decisions in §9 on 2026-12-19.
 
 **`milkybar lang audit`** compiles its files as one program, in order, as a
@@ -508,10 +512,18 @@ is independent of the language track.
   a `lib/lang/README.md` note. Conformance unchanged.
 - **M5, enforce (done):** secrecy errors become hard errors in `lang check`,
   `lower` and `compile`; `scripts/check-lang-libs.sh` runs `--secrecy`.
-- **M6, cross-check:** `lower ct` takes its secret arguments from the
+- **M6, cross-check (done):** `lower ct` takes its secret arguments from the
   qualifiers when `--secret-arg` is absent. `scripts/check-lower-libs.sh` runs
   it on every annotated entry at both ISAs, and a leak in a well-typed entry
-  fails the script.
+  fails the script. Each annotated function runs through a wrapper in the script with the same
+  `secret` parameters; the script fails if an annotated function has none.
+  Since the guarantee covers only runs that agree on their declassified
+  values, `lower ct` compares samples within classes: two samples whose
+  traces first part at a branch on `declassify(..)` or `!declassify(..)` (an
+  invalid key's rejection, say) are in different classes, unless a memory
+  access already differed before that branch. A branch on a local that holds
+  a declassified value is not recognised and reports a leak, which errs on
+  the safe side. No `lib/lang` entry leaks at either ISA.
 - **M7, entry ABI (done):** a struct-of-byte-arrays result in
   `milkybar-lower`, flattened, with identical bytes and gas (`milkybar-lower`
   README, "Entry ABI and manifest"). Every existing entry lowers to the same
@@ -1384,7 +1396,7 @@ Each decision has a recommendation.
 ## Modules (WS17 design)
 
 Status: M1 (the manifest), M2 (syntax), M3 (the loader), M4 (the CLI), M5
-(transitional bundles) and M6 (dead-code guarantees) are implemented; the rest is design. The owner approved all 16 decisions in §10 on 2026-12-19,
+(transitional bundles), M6 (dead-code guarantees) and M7(a) (`pub` in `lib/lang`) are implemented; the rest is design. The owner approved all 16 decisions in §10 on 2026-12-19,
 with decision 14 changed: the restriction of precompile recognition to `std/`
 lands now, before M3.
 
@@ -1444,7 +1456,8 @@ self-checking `.mb` file, and the manifest's `source_map`, the sidecars and
 the host map pcs to lines of that file; a generated root that only compiles
 inside a bundle would break all three. They move in M7(d), when the
 generator emits imports. `gen-lang-vectors.py` and `check-lang-signatures.py`
-stay on concatenation until their roots can import `pub` items (M7(a), §6).
+stay on concatenation until their roots can import `pub` items (M7(b) and
+M7(c), §6).
 The measurement scripts (`measure-secret-taint.sh`, `measure-checked-arith.sh`)
 analyse concatenated text and are unchanged. `qualifiers.rs` rewrites the
 concatenated AST, which is its subject.
@@ -1459,9 +1472,9 @@ transitively, so a private item that only dead code uses warns too. Root
 modules and the files of a transitional bundle never warn: a bundle's private
 items are its line's, as in the concatenation. `target_isa` and `declassify`
 count as reached. Both warnings are computed only when resolution succeeds.
-Until M7(a) marks items `pub`, importing a `lib/lang` file directly warns for
-the helpers its own tests do not reach: two each in `sha256.mb`, `ed25519.mb`
-and `secp256k1.mb`. The import-invariance test
+Before M7(a) marked items `pub`, importing a `lib/lang` file directly warned
+for the helpers its own tests do not reach: two each in `sha256.mb`,
+`ed25519.mb` and `secp256k1.mb`. The import-invariance test
 (`milkybar-lower/tests/modules.rs`) lowers every root function of each
 `examples/lang` program and each bundle as modules, and every test driver,
 with and without an import of every standalone `lib/lang` file the case does
@@ -1478,6 +1491,24 @@ else). A `pub` signature that names a private field type, also inside
 order, after the constants of the modules flattened before it, not by global
 offset: an import is loaded at higher offsets than its importer but checked
 first. A single file keeps source order.
+
+**As implemented (M7(a)).** 214 of the 443 items in `lib/lang` are `pub`:
+every struct, constant, table and function whose name another file uses. The
+users are another `lib/lang` file that shares a manifest line with it, tests
+included, unless that file defines the name itself; the protocol generator's
+emitted code and its `Backend` strings; the suites of `gen-lang-vectors.py`
+and `check-lang-signatures.py`; and the `--gas-report` roots. The adapters'
+documented `MBG_POINT_LEN` and `MBG_WIDE_LEN` are `pub` too, and so is every
+struct that a `pub` signature names (L0446). The rest stay private: helpers,
+tables and self-test support used only inside their file. A script made the
+rewrite, recorded in the PR, and re-running it is a no-op. `pub` changes
+nothing in a transitional bundle or a single-file program, so every protocol
+artifact and manifest of `examples/` is byte-identical at both ISAs, and so is
+every bundle's gas. Importing `std/sha256.mb`, `std/ed25519.mb` or
+`std/secp256k1.mb` no longer warns L0451. The curve libraries are still legacy
+files that do not import `prims.mb`, so a root can import a hash library but
+not yet a curve library. That is why the vector and signature scripts wait
+for M7(b) and M7(c).
 
 ### 1. Today, measured
 

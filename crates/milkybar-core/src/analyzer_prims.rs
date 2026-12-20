@@ -269,10 +269,7 @@ impl Ctx<'_> {
                 let ty = self.ty_of_name(&ann.name);
                 let allowed = match op {
                     "dec" => !matches!(ty, Ty::Bool | Ty::Error),
-                    _ => {
-                        matches!(ty, Ty::Bytes)
-                            || matches!(ty, Ty::Prim(_, t) if DRAWN.contains(&t))
-                    }
+                    _ => ty == Ty::BYTES || matches!(ty, Ty::Prim(_, t) if DRAWN.contains(&t)),
                 };
                 if !allowed {
                     self.error(
@@ -328,7 +325,7 @@ impl Ctx<'_> {
             }
             let fits = match expected.get(i).copied().flatten() {
                 Some(t) => f.ty == t,
-                None => matches!(f.ty, Ty::Scalar | Ty::Point | Ty::Bytes | Ty::Prim(..)),
+                None => matches!(f.ty, Ty::Scalar | Ty::Point | Ty::Bytes(_) | Ty::Prim(..)),
             };
             if !fits {
                 let want = match expected.get(i).copied().flatten() {

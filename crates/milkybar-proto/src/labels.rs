@@ -83,12 +83,12 @@ fn reads(e: &Expr, role: Option<&str>, secret: &BTreeMap<String, BTreeSet<String
         ExprKind::Qualified { role: r, var } => {
             role.is_none_or(|own| own == r.name) && of(&r.name, &var.name)
         }
-        ExprKind::Unary { expr, .. } => reads(expr, role, secret),
+        ExprKind::Unary { expr, .. } | ExprKind::Slice { expr, .. } => reads(expr, role, secret),
         ExprKind::Binary { left, right, .. } => {
             reads(left, role, secret) || reads(right, role, secret)
         }
         ExprKind::Call { args, .. } => args.iter().any(|a| reads(a, role, secret)),
-        ExprKind::Int(_) | ExprKind::String(_) | ExprKind::Bool(_) => false,
+        ExprKind::Int(_) | ExprKind::String(_) | ExprKind::Bytes(_) | ExprKind::Bool(_) => false,
     }
 }
 
