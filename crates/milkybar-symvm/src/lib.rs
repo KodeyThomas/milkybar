@@ -2,10 +2,12 @@
 //! [`VerifiedArtifact`], whose outcome (output, status, trap and gas) and event trace equal
 //! [`VerifiedArtifact::execute`]'s; [`lockstep`] is the cross-check every lifted call runs
 //! (section 4.9, rule 3). [`lift`] runs it with tags (M8a, sections 4.2, 4.3 and 4.5).
+//! [`pin`] is the intrinsic binding check of section 4.4 against pinned function hashes.
 
 mod cfg;
 mod group;
 mod lift;
+pub mod pin;
 mod step;
 mod term;
 
