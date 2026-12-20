@@ -10,7 +10,7 @@ use milkybar_vm::gas::{self, memexp};
 use milkybar_vm::opcode::{Isa, Op};
 use milkybar_vm::precompile::{self, XopOp};
 use milkybar_vm::profile::FRAME_OVERHEAD_BYTES;
-use milkybar_vm::{Event, FuncMeta, Observer, Outcome, Profile, TrapKind, U256};
+use milkybar_vm::{Event, FuncMeta, Observer, Outcome, Profile, RevertOrigin, TrapKind, U256};
 
 pub(crate) struct Frame {
     func: usize,
@@ -501,7 +501,7 @@ impl<O: Observer> Machine<'_, O> {
         let p = self.profile;
         let (nargs, nrets) = (u64::from(callee.nargs), u64::from(callee.nrets));
         let h = self.height();
-        let after = (h + nrets + 1).saturating_sub(nargs);
+        let after = (h + nrets + self.isa.call_status_words()).saturating_sub(nargs);
         self.check(
             self.frames.len() as u64 + 1 > p.call_depth,
             TrapKind::CallDepth,
@@ -524,11 +524,12 @@ impl<O: Observer> Machine<'_, O> {
         Ok(())
     }
 
-    /// The caller's stack height and live memory once the top frame returns `nrets` words and a
-    /// status, with `output` bytes of return data.
+    /// The caller's stack height and live memory once the top frame returns `nrets` words and
+    /// the ISA's status words, with `output` bytes of return data.
     fn check_return(&self, nrets: u64, output: u64, pc: u32) -> Step {
         let top = self.depth();
-        let after = self.frames[top - 1].stack.len() as u64 + nrets + 1;
+        let nrets = nrets + self.isa.call_status_words();
+        let after = self.frames[top - 1].stack.len() as u64 + nrets;
         self.check(
             after > self.profile.stack_words_per_frame,
             TrapKind::StackOverflow,
@@ -536,7 +537,7 @@ impl<O: Observer> Machine<'_, O> {
         )?;
         let live = i128::from(self.live_mem()) - i128::from(self.frames[top].bytes())
             + i128::from(output)
-            + 32 * (i128::from(nrets) + 1);
+            + 32 * i128::from(nrets);
         self.check(
             live > i128::from(self.profile.memory_bytes),
             TrapKind::MemoryLimit,
@@ -544,13 +545,14 @@ impl<O: Observer> Machine<'_, O> {
         )
     }
 
-    /// Pops the top frame and pushes `rets` and `status` onto its caller.
+    /// Pops the top frame and pushes `rets` onto its caller, then `status` if the ISA has one.
     fn pop_frame(&mut self, rets: Vec<U256>, status: U256, returndata: Vec<u8>) {
         self.frames.pop();
         self.obs.event(Event::Ret);
+        let words = self.isa.call_status_words();
         let caller = self.frame();
         caller.stack.extend(rets);
-        caller.stack.push(status);
+        caller.stack.extend((words == 1).then_some(status));
         caller.returndata = returndata;
     }
 
@@ -615,10 +617,11 @@ impl<O: Observer> Machine<'_, O> {
         Err(self.success(output))
     }
 
-    /// A normal rejection at the top level; in a callee, zero results and status 0 for its caller.
+    /// A normal rejection: it ends the execution, except in a `vm-isa-1` callee, which returns
+    /// zero results and status 0 to its caller.
     fn revert(&mut self, pc: u32) -> Step {
         let (offset, size) = (self.pop(), self.pop());
-        let nested = self.depth() > 0;
+        let nested = self.depth() > 0 && self.isa == Isa::V1;
         let nrets = self.nrets();
         let out = self.out_range(offset, size, pc)?;
         let len = out.as_ref().map_or(0, |o| o.len);
@@ -634,9 +637,14 @@ impl<O: Observer> Machine<'_, O> {
             None => Vec::new(),
         };
         if !nested {
+            let func = self.frames[self.depth()].func;
             return Err(Outcome::Revert {
                 output,
                 gas_used: self.gas_used(),
+                origin: RevertOrigin {
+                    function: func as u32,
+                    offset: pc - self.funcs[func].entry_pc,
+                },
             });
         }
         self.pop_frame(vec![U256::ZERO; nrets as usize], U256::ZERO, output);

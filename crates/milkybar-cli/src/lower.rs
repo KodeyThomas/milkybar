@@ -696,11 +696,11 @@ pub(crate) fn report_outcome(
                 }
             }
         }
-        VmOutcome::Revert { output, .. } => {
+        VmOutcome::Revert { output, origin, .. } => {
             exit_code = 1;
             println!("outcome: REVERT");
             println!("class: REJECTION");
-            match manifest.rejection_tag_from_output(&output) {
+            match manifest.rejection_tag_from_output(origin, &output) {
                 Some(tag) => {
                     let line = sites.reject_line(tag);
                     println!(

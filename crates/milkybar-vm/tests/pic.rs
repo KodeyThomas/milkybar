@@ -3,24 +3,47 @@
 //! their bodies identically, have equal function hashes, and run identically
 //! once every pc and function index is mapped to `(function, offset)`. The
 //! set includes a self-recursive function, run to a few depths and past the
-//! profile's call depth.
+//! profile's call depth, and a callee's `REVERT`, which ends the execution
+//! with the same origin in every layout.
 
 use std::collections::{HashMap, HashSet};
 
 use milkybar_vm::asm::{FuncAsm, Program};
 use milkybar_vm::opcode::*;
-use milkybar_vm::{Event, Isa, Outcome, Profile, TraceRecorder, TrapKind, U256, VerifiedArtifact};
+use milkybar_vm::{
+    Event, Isa, Outcome, Profile, RevertOrigin, TraceRecorder, TrapKind, U256, VerifiedArtifact,
+};
 
 const DUP2: u8 = DUP1 + 1;
 /// Collatz steps allowed before `collatz_len` traps.
 const STEP_LIMIT: u64 = 100;
+/// The input `sum_to` rejects.
+const REJECTED: u64 = 13;
 
-type Index = HashMap<&'static str, u32>;
+/// The global index of every function by name, and the ISA it is assembled for.
+struct Index {
+    at: HashMap<&'static str, u32>,
+    isa: Isa,
+}
 
-/// `n -> 1 + 2 + ... + n`, by a counted loop.
+impl Index {
+    /// `CALL name`, then `POP` of the success word `vm-isa-1` pushes.
+    fn call<'f>(&self, f: &'f mut FuncAsm, name: &str) -> &'f mut FuncAsm {
+        f.call(self.at[name]);
+        if self.isa == Isa::V1 {
+            f.op(POP);
+        }
+        f
+    }
+}
+
+/// `n -> 1 + 2 + ... + n`, by a counted loop; reverts on [`REJECTED`].
 fn sum_to(_: &Index) -> FuncAsm {
     let mut f = FuncAsm::new(1, 1);
-    f.push_u64(0).label("loop"); // n acc
+    f.op(DUP1).push_u64(REJECTED).op(EQ).op(ISZERO).jumpi("ok");
+    f.push_u64(7).push_u64(0).op(MSTORE8);
+    f.push_u64(1).push_u64(0).op(REVERT);
+    f.label("ok").push_u64(0).label("loop"); // n acc
     f.op(DUP2).op(ISZERO).jumpi("done");
     f.op(DUP2)
         .op(ADD)
@@ -54,11 +77,7 @@ fn collatz_len(ix: &Index) -> FuncAsm {
         .op(LT)
         .op(ISZERO)
         .jumpi("over");
-    f.push_u64(1)
-        .op(ADD)
-        .op(SWAP1)
-        .call(ix["collatz_step"])
-        .op(POP);
+    ix.call(f.push_u64(1).op(ADD).op(SWAP1), "collatz_step");
     f.op(SWAP1).jump("loop");
     f.label("done").op(SWAP1).op(POP).op(RET);
     f.label("over").trap(7);
@@ -69,9 +88,9 @@ fn collatz_len(ix: &Index) -> FuncAsm {
 fn entry(ix: &Index) -> FuncAsm {
     let mut f = FuncAsm::new(1, 0);
     f.op(DUP1).jumpi("go").op(PUSH0).op(PUSH0).op(REVERT);
-    f.label("go").op(DUP1).call(ix["sum_to"]).op(POP);
+    ix.call(f.label("go").op(DUP1), "sum_to");
     f.push_u64(0).op(MSTORE);
-    f.call(ix["collatz_len"]).op(POP).push_u64(32).op(MSTORE);
+    ix.call(&mut f, "collatz_len").push_u64(32).op(MSTORE);
     f.push_u64(64).push_u64(0).op(RETURN);
     f
 }
@@ -81,7 +100,7 @@ fn countdown(ix: &Index) -> FuncAsm {
     let mut f = FuncAsm::new(1, 1);
     f.op(DUP1).op(ISZERO).jumpi("base");
     f.push_u64(1).op(SWAP1).op(SUB);
-    f.call(ix["countdown"]).op(POP).push_u64(1).op(ADD).op(RET);
+    ix.call(&mut f, "countdown").push_u64(1).op(ADD).op(RET);
     f.label("base").op(RET);
     f
 }
@@ -89,7 +108,7 @@ fn countdown(ix: &Index) -> FuncAsm {
 /// Returns `countdown(n)`.
 fn recurse(ix: &Index) -> FuncAsm {
     let mut f = FuncAsm::new(1, 0);
-    f.call(ix["countdown"]).op(POP).push_u64(0).op(MSTORE);
+    ix.call(&mut f, "countdown").push_u64(0).op(MSTORE);
     f.push_u64(32).push_u64(0).op(RETURN);
     f
 }
@@ -137,7 +156,8 @@ fn layout(isa: Isa, seed: u64, pads: usize, profile: &Profile) -> Layout {
             .wrapping_add(1_442_695_040_888_963_407);
         names.swap(i, (state >> 33) as usize % (i + 1));
     }
-    let ix: Index = (0u32..).zip(&names).map(|(i, n)| (*n, i)).collect();
+    let at = (0u32..).zip(&names).map(|(i, n)| (*n, i)).collect();
+    let ix = Index { at, isa };
     let mut p = Program::with_isa(isa);
     for (k, name) in names.iter().enumerate() {
         let func = match SUBJECTS.iter().find(|(n, _)| n == name) {
@@ -147,7 +167,7 @@ fn layout(isa: Isa, seed: u64, pads: usize, profile: &Profile) -> Layout {
         p.push_func(func);
     }
     let (bytes, art) = p
-        .build_with_bytes(profile, Some(ix["entry"] as usize))
+        .build_with_bytes(profile, Some(ix.at["entry"] as usize))
         .expect("verifies");
     Layout { names, art, bytes }
 }
@@ -178,9 +198,9 @@ impl Layout {
         (self.names[i], pc - self.art.funcs()[i].entry_pc)
     }
 
-    /// Runs `entry(n)`; the outcome (a trap located by function name and
-    /// offset) and trace with every pc and function index replaced by a
-    /// layout-free name and offset.
+    /// Runs `entry(n)`; the outcome (a trap or revert located by function
+    /// name and offset) and trace with every pc and function index replaced
+    /// by a layout-free name and offset.
     fn run(&self, entry: &str, n: u64, profile: &Profile) -> (Outcome, Run) {
         let mut rec = TraceRecorder::new(1 << 20);
         let outcome = self
@@ -188,10 +208,27 @@ impl Layout {
             .execute_observed(self.index(entry), &[U256::from_u64(n)], profile, &mut rec)
             .unwrap();
         assert!(!rec.truncated());
-        let (outcome, trapped) = match outcome {
+        let (outcome, stopped) = match outcome {
             Outcome::Trap { kind, pc, gas_used } => {
                 let (name, pc) = self.locate(pc);
                 (Outcome::Trap { kind, pc, gas_used }, name)
+            }
+            Outcome::Revert {
+                output,
+                gas_used,
+                origin,
+            } => {
+                let name = self.names[origin.function as usize];
+                let origin = RevertOrigin {
+                    function: 0,
+                    ..origin
+                };
+                let revert = Outcome::Revert {
+                    output,
+                    gas_used,
+                    origin,
+                };
+                (revert, name)
             }
             other => (other, ""),
         };
@@ -227,14 +264,14 @@ impl Layout {
                 other => ("", other),
             })
             .collect();
-        (outcome, Run { trapped, trace })
+        (outcome, Run { stopped, trace })
     }
 }
 
-/// A run's layout-free trace, and the function a trap stopped in.
+/// A run's layout-free trace, and the function a trap or revert stopped in.
 #[derive(Debug, PartialEq)]
 struct Run {
-    trapped: &'static str,
+    stopped: &'static str,
     trace: Vec<(&'static str, Event)>,
 }
 
@@ -275,31 +312,47 @@ fn shuffled_layouts_run_identically() {
     let hashes: HashSet<[u8; 32]> = SUBJECTS.iter().map(|(n, _)| layouts[0].hash(n)).collect();
     assert_eq!(hashes.len(), SUBJECTS.len());
     let cases = [(0, &profile), (1, &profile), (6, &profile), (7, &profile)];
-    let cases = cases.into_iter().chain([(27, &profile), (7, &out_of_gas)]);
+    let cases = cases
+        .into_iter()
+        .chain([(REJECTED, &profile), (27, &profile), (7, &out_of_gas)]);
     let mut kinds = Vec::new();
     for (n, profile) in cases {
         let want = layouts[0].run("entry", n, profile);
         for l in &layouts[1..] {
             assert_eq!(l.run("entry", n, profile), want, "n = {n}");
         }
-        assert!(matches!(want.1.trapped, "" | "collatz_len"));
         kinds.push(match want.0 {
-            Outcome::Success { .. } => "success",
-            Outcome::Revert { .. } => "revert",
-            Outcome::Trap { .. } => "trap",
-            Outcome::OutOfGas { .. } => "out of gas",
+            Outcome::Success { .. } => ("success", want.1.stopped),
+            Outcome::Revert { .. } => ("revert", want.1.stopped),
+            Outcome::Trap { .. } => ("trap", want.1.stopped),
+            Outcome::OutOfGas { .. } => ("out of gas", want.1.stopped),
         });
     }
-    // The cases cover a revert, successes, a trap and running out of gas.
+    // The cases cover a revert in the entry and in a callee, successes, a
+    // trap and running out of gas.
     let want = [
-        "revert",
-        "success",
-        "success",
-        "success",
-        "trap",
-        "out of gas",
+        ("revert", "entry"),
+        ("success", ""),
+        ("success", ""),
+        ("success", ""),
+        ("revert", "sum_to"),
+        ("trap", "collatz_len"),
+        ("out of gas", ""),
     ];
     assert_eq!(kinds, want);
+    // The callee's `REVERT` ends the execution at its own offset, with its
+    // output, and no `RET` follows the `CALL`.
+    let (outcome, run) = layouts[0].run("entry", REJECTED, &profile);
+    let at = layouts[0]
+        .body("sum_to")
+        .iter()
+        .position(|&b| b == REVERT)
+        .unwrap() as u32;
+    let Outcome::Revert { output, origin, .. } = outcome else {
+        panic!("{outcome}")
+    };
+    assert_eq!((output, origin.offset), (vec![7], at));
+    assert!(!run.trace.iter().any(|(_, e)| matches!(e, Event::Ret)));
 }
 
 #[test]
@@ -336,7 +389,7 @@ fn self_recursion_runs_identically() {
             let Outcome::Trap { kind, pc, .. } = want.0 else {
                 panic!("n = {n}: {}", want.0)
             };
-            assert_eq!((kind, want.1.trapped), (TrapKind::CallDepth, "countdown"));
+            assert_eq!((kind, want.1.stopped), (TrapKind::CallDepth, "countdown"));
             assert_eq!(
                 pc,
                 layouts[0]
@@ -357,7 +410,7 @@ fn self_recursion_runs_identically() {
 fn hash_binds_the_callee() {
     let hashes = |leaf_value: u64| {
         let mut p = Program::with_isa(Isa::V2);
-        p.func(0, 0).call(1).op(POP).op(POP).op(STOP);
+        p.func(0, 0).call(1).op(POP).op(STOP);
         p.func(0, 1).push_u64(leaf_value).op(RET);
         let (bytes, art) = p.build_with_bytes(&profile_v2(), Some(0)).unwrap();
         let code = bytes[bytes.len() - art.code().len()..].to_vec();

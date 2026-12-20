@@ -21,6 +21,7 @@ use milkybar_lang::ir;
 use milkybar_lang::types::{StructDef, Type};
 use milkybar_lang::u256::U256 as LangU256;
 use milkybar_lang::value::Value;
+use milkybar_vm::RevertOrigin;
 use milkybar_vm::u256::U256 as VmU256;
 
 use crate::error::{LowerError, LowerErrorKind};
@@ -171,19 +172,23 @@ pub struct Manifest {
 }
 
 impl Manifest {
-    /// Resolve a 32-byte rejection tag word to its source site.
-    pub fn rejection_tag(&self, word: VmU256) -> Option<&RejectTag> {
+    /// Resolve a 32-byte rejection tag word, reverted at `origin`, to its source site.
+    pub fn rejection_tag(&self, origin: RevertOrigin, word: VmU256) -> Option<&RejectTag> {
         let tag = word.as_u64()?;
-        self.rejection_tags.iter().find(|t| t.tag == tag)
+        self.rejection_tags.iter().find(|t| t.matches(origin, tag))
     }
 
-    /// Resolve `REVERT` output bytes to a rejection tag when the output is one
+    /// Resolve `REVERT` output bytes at `origin` to a rejection tag when the output is one
     /// 32-byte tag word.
-    pub fn rejection_tag_from_output(&self, output: &[u8]) -> Option<&RejectTag> {
+    pub fn rejection_tag_from_output(
+        &self,
+        origin: RevertOrigin,
+        output: &[u8],
+    ) -> Option<&RejectTag> {
         if output.len() != 32 {
             return None;
         }
-        self.rejection_tag(VmU256::from_be_slice(output))
+        self.rejection_tag(origin, VmU256::from_be_slice(output))
     }
 
     /// Encode typed source values into the entry's initial stack words.

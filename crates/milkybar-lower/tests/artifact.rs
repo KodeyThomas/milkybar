@@ -7,8 +7,8 @@ use milkybar_lang::Span;
 use milkybar_lang::ir::Program;
 use milkybar_lower::{Lowered, lower_program};
 use milkybar_vm::Outcome as VmOutcome;
-use milkybar_vm::Profile;
 use milkybar_vm::u256::U256 as VmU256;
+use milkybar_vm::{Profile, RevertOrigin};
 
 fn profile() -> Profile {
     Profile::researcher(1_000_000)
@@ -118,11 +118,20 @@ fn assert_tags_have_source_map_entries() {
             .iter()
             .any(|pos| pos.function == vm_index && pos.span == tag.span)
     );
+    // A `vm-isa-1` tag is unique in the artifact, whatever the origin.
+    let origin = |function| RevertOrigin {
+        function,
+        offset: 0,
+    };
     let word = VmU256::from_u64(tag.tag);
-    assert_eq!(lowered.rejection_tag(word), Some(tag));
+    assert_eq!(tag.scope, None);
+    assert_eq!(
+        lowered.rejection_tag(origin(lowered.entry as u32), word),
+        Some(tag)
+    );
     assert!(
         lowered
-            .rejection_tag(VmU256::from_u64(tag.tag + 1))
+            .rejection_tag(origin(vm_index as u32), VmU256::from_u64(tag.tag + 1))
             .is_none()
     );
 }
@@ -202,4 +211,27 @@ fn array_bounds_trap_resolves_to_the_index_span() {
         }
         other => panic!("expected a bounds trap, got {other:?}"),
     }
+}
+
+/// At `vm-isa-2` a function's `assert` tags are its own ordinals, so its body
+/// does not depend on the asserts lowered before it (R1 source e); at
+/// `vm-isa-1` one artifact-wide counter numbers them.
+#[test]
+fn isa2_assert_tags_do_not_depend_on_other_functions() {
+    let check = "fn check(a: u64) -> u64 { assert(a != 0u64); assert(a < 100u64); return a; }\n";
+    let alone = format!("{check}fn entry(a: u64) -> u64 {{ return check(a); }}\n");
+    let first = "fn first(a: u64) -> u64 { assert(a != 7u64); return a; }\n";
+    let after = format!("{first}{check}fn entry(a: u64) -> u64 {{ return check(first(a)); }}\n");
+    let body = |source: &str, gas_schedule_id| {
+        let profile = Profile {
+            gas_schedule_id,
+            ..profile()
+        };
+        let lowered = lower_program(&compile_ok(source), "entry", &profile).expect("lowers");
+        let i = lowered.function("check").unwrap().vm_index;
+        let start = lowered.artifact.funcs()[i].entry_pc as usize;
+        lowered.artifact.code()[start..lowered.artifact.region_end(i) as usize].to_vec()
+    };
+    assert_eq!(body(&alone, 2), body(&after, 2));
+    assert_ne!(body(&alone, 1), body(&after, 1));
 }

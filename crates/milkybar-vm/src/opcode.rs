@@ -204,6 +204,16 @@ impl Isa {
         }
     }
 
+    /// The success words a `CALL` leaves above the callee's results: 1 in `vm-isa-1`, where a
+    /// callee's `REVERT` returns to its caller with 0; none in `vm-isa-2`, where any `REVERT`
+    /// ends the execution.
+    pub fn call_status_words(self) -> u64 {
+        match self {
+            Isa::V1 => 1,
+            Isa::V2 => 0,
+        }
+    }
+
     /// [`info`] under this ISA and its schedule; `None` for an unassigned byte.
     pub fn info(self, op: u8) -> Option<Info> {
         match (self, op) {

@@ -191,6 +191,18 @@ as `body_sha256`. Encodings, gas and `Event` pcs (still absolute; `Call`
 carries the resolved global index) are unchanged (`tests/pic.rs`). Version 1
 is unchanged and has no function hash.
 
+**Rejections end the execution (rework M3).** A `REVERT` in any frame ends
+the execution with `Outcome::Revert { output, gas_used, origin }`, where
+`origin` (`RevertOrigin { function, offset }`) is the reverting function's
+global index and the `REVERT`'s pc relative to its `entry_pc`. No frame
+returns, so no `Event::Ret` follows, and the version 1 nested-revert stack and
+memory checks do not apply; the top-level `REVERT`'s memory check does.
+`CALL` pushes no success word: its stack effect is `nargs` in, `nrets` out,
+and `RET` pushes exactly `nrets` (`Isa::call_status_words`, which the
+verifier, `vm.rs` and symvm's `step.rs` share). Prices are unchanged. In
+version 1 a callee's `REVERT` still returns zero results and status 0, and
+`origin` names the top-level `REVERT`.
+
 ### 3. Operand model
 
 Operands live in frame memory; the stack carries byte offsets. Every op pops
@@ -774,6 +786,7 @@ In addition to every `vm-isa-1` rule, for a version 2 artifact:
   (`JumpOutOfFunction`), so `JumpCrossesFunction` is version 1 only.
 - `CALL k` indexes the caller's canonical import list; self-imports are
   allowed and longer cycles rejected (M2b, section 2).
+- `CALL` pushes the callee's `nrets` and no success word (M3, section 2).
 - `XOP` has length 3; `(op, mode)` must be in the table and its reserved
   `mode` bits zero, else `InvalidPrecompile`.
 - The table's `(needs, pushes)` feed the existing stack-height analysis; an

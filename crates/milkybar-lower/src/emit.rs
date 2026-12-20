@@ -695,12 +695,9 @@ fn lower_wrapper(
         span: entry.span,
         kind: LowerErrorKind::Internal("function table index exceeds u32"),
     })?;
+    emitter.isa = ctx.isa;
     emitter.record(entry.span);
-    emitter.call(call_index);
-    let ok = emitter.fresh();
-    emitter.jumpi(&ok);
-    emitter.revert_with_returndata();
-    emitter.label(&ok);
+    emitter.call_reraising(call_index);
     match result {
         EntryResultPlan::Unit => emitter.op(opcode::STOP),
         EntryResultPlan::Scalar { .. } => {
@@ -836,6 +833,8 @@ struct FuncEmitter<'a> {
     next_slot: u64,
     epilogue: String,
     returns: u32,
+    /// `assert`s lowered so far: the last `vm-isa-2` rejection tag.
+    asserts: u64,
     ret: RetConv,
     isa: Isa,
     prims: Precompiles,
@@ -889,6 +888,7 @@ impl<'a> FuncEmitter<'a> {
             next_slot: 0,
             epilogue: format!(".L{func_index}_ret"),
             returns: 0,
+            asserts: 0,
             ret: RetConv::Unit,
             isa: Isa::V1,
             prims: Precompiles::default(),
@@ -1210,14 +1210,27 @@ impl<'a> FuncEmitter<'a> {
                 self.eval_expr(cond)?;
                 let after = self.fresh();
                 self.jumpi(&after);
-                // The only normal-rejection path: REVERT with a unique tag,
-                // never TRAP. The tag is written to memory offset 0; REVERT
-                // terminates the frame before anything reads it.
-                let tag = self.state.next_tag;
-                self.state.next_tag += 1;
+                // The only normal-rejection path: REVERT with a tag, never
+                // TRAP. In `vm-isa-1` the tag is unique in the artifact; in
+                // `vm-isa-2` it is the assert's ordinal in this function, and
+                // the VM reports the function as the revert's origin. The tag
+                // is written to memory offset 0; REVERT terminates the frame
+                // before anything reads it.
+                let (tag, scope) = match self.isa {
+                    Isa::V1 => {
+                        let tag = self.state.next_tag;
+                        self.state.next_tag += 1;
+                        (tag, None)
+                    }
+                    Isa::V2 => {
+                        self.asserts += 1;
+                        (self.asserts, Some(self.func_index))
+                    }
+                };
                 self.state.tags.push(RejectTag {
                     tag,
                     function: self.func_name.clone(),
+                    scope,
                     span: *span,
                 });
                 self.push_u256(VmU256::from_u64(tag));
@@ -1785,11 +1798,7 @@ impl<'a> FuncEmitter<'a> {
             kind: LowerErrorKind::Internal("function table index exceeds u32"),
         })?;
         self.record(span);
-        self.call(index);
-        let ok = self.fresh();
-        self.jumpi(&ok);
-        self.revert_with_returndata();
-        self.label(&ok);
+        self.call_reraising(index);
         match &sig.ret {
             RetConv::Unit | RetConv::Scalar => Ok(()),
             RetConv::Flat { words } => {
@@ -2052,6 +2061,19 @@ impl<'a> FuncEmitter<'a> {
         self.load_slot(len_slot);
         self.store_slot(dst_base);
         Ok(())
+    }
+
+    /// `CALL index`. In `vm-isa-1` a callee's `REVERT` returns status 0, so
+    /// the caller re-raises its rejection bytes unchanged; in `vm-isa-2` the
+    /// `REVERT` already ended the execution and there is no status word.
+    fn call_reraising(&mut self, index: u32) {
+        self.call(index);
+        if self.isa == Isa::V1 {
+            let ok = self.fresh();
+            self.jumpi(&ok);
+            self.revert_with_returndata();
+            self.label(&ok);
+        }
     }
 
     fn revert_with_returndata(&mut self) {
