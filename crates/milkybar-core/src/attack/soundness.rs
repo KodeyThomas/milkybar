@@ -1082,6 +1082,9 @@ fn summary_payload<F: Field>(e: &Entry, items: &[(u8, NodeId)]) -> Payload<F> {
                 names(e, p, out);
             }),
             Node::Hash { items, .. } => items.iter().for_each(|&(_, x)| names(e, x, out)),
+            Node::Lit(_) => {}
+            &Node::Slice(a, ..) => names(e, a, out),
+            Node::Cat(xs) => xs.iter().for_each(|&x| names(e, x, out)),
         }
     }
     let mut refs = BTreeSet::new();
