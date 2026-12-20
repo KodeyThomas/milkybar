@@ -241,6 +241,7 @@ dependencies = [
  "milkybar-oracle",
  "milkybar-proto",
  "milkybar-record",
+ "milkybar-symvm",
  "milkybar-vm",
  "rand_core",
 ]

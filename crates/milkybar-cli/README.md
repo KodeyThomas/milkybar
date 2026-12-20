@@ -207,6 +207,36 @@ verdict and every `claim` kind but `no_extractor`, with the snapshots in
 snapshot's values (a `reason`'s bounds, a trace); rerun with `MILKYBAR_BLESS=1`
 to rewrite them, and check the diff.
 
+With `--engine vm` or `--engine both`, every object also has `engine` (`vm` or
+`both`). Under `both`, a goal on which the two engines' verdicts differ also
+has `engines`: `ast` and `vm`, each with that engine's `verdict` and `reason`,
+and `conflict` (`true` when one engine proves the goal and the other attacks
+it); `verdict` and `reason` are then the merged ones.
+
+## `milkybar attack --engine ast|vm|both`
+
+Chooses the attack engine (symvm README §7, WS18 M11). `ast`, the default, is
+the engine over the protocol's syntax. `vm` runs the same search over the
+symbolic VM's entry summaries: the protocol is generated and lowered for the
+replay profile (`--profile`, `--gas`, `--isa`; the default profile without
+`--no-confirm-vm`), every entry is lifted and validated on 16 random inputs,
+and an attack the declared session counts must re-check is replayed on the
+lowered roles. It runs at vm-isa-2 only; at another ISA, or for a protocol
+that does not compile or whose summary has a gap, every goal is `UNKNOWN`.
+`both` runs the two with the same seed and reports, goal by goal, the more
+conservative verdict:
+
+- the same verdict: that verdict;
+- `ATTACK` against `UNKNOWN` or `UNSUPPORTED`: the `ATTACK`, replayed on the VM
+  as every `ATTACK` is;
+- `ATTACK` against `HOLDS` or `VACUOUS`: a conflict, reported `UNKNOWN`, and
+  the command exits 5;
+- any other difference: `UNKNOWN`.
+
+A goal whose verdicts differ gets an `engines differ: ast ..; vm ..` line
+(`engines CONFLICT:` for a conflict) under its verdict. A non-default engine
+is named on an `engine:` header line.
+
 ## `milkybar attack` exit codes
 
 | Code | Meaning |
@@ -216,6 +246,7 @@ to rewrite them, and check the diff.
 | 2 | At least one goal is `ATTACK`. |
 | 3 | No goal is `ATTACK`, but at least one is `UNKNOWN` or `UNSUPPORTED`, or the protocol has no goals. |
 | 4 | The VM replay could not reproduce a reported attack on the lowered roles (not with `--no-confirm-vm`). |
+| 5 | Under `--engine both`, the engines conflict on a goal: one proves it and the other attacks it. Checked after 4. |
 
 Test-only hook: with the environment variable `MILKYBAR_TEST_FORCE_VM_MISMATCH`
 set, every VM replay reports "NOT reproduced", so tests can check that a

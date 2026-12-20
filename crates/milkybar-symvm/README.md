@@ -1,6 +1,6 @@
 # milkybar-symvm
 
-Status: **M10 done: rebased rules `bind`, `special`, `soundness`, `fragment`/`coverage`, `oracle` and `declared`** (plan workstream WS18). The owner signed
+Status: **M11 in progress: `milkybar attack --engine ast|vm|both`; M10 done (rebased rules `bind`, `special`, `soundness`, `fragment`/`coverage`, `oracle` and `declared`)** (plan workstream WS18). The owner signed
 off this design on 2026-12-19. The crate holds its own step loop
 (`src/step.rs`) whose outcome and event trace equal `VerifiedArtifact::execute`'s,
 `lockstep` (the cross-check of §4.9 rule 3), and `lift`: one tagged run of an
@@ -11,7 +11,7 @@ to its declared meaning's node (§4.4, `src/lift/intrinsic.rs`, `src/pin.rs`,
 once, validates it on random inputs and resolves it into the entry summaries the
 attack engine evaluates (§4.6, "As built (M9b)"). M10 rebases the syntactic
 HOLDS rules onto summaries one module per PR; `bind`'s tag rule, special
-soundness, the soundness gate, the fragment and coverage checks, the oracle's slots and the declared counts' re-check are done (§8). The engine differential and the default flip (M11, M12) are still design. §4.9 rule 5's line trigger fired at
+soundness, the soundness gate, the fragment and coverage checks, the oracle's slots and the declared counts' re-check are done (§8). The CLI has the engine column (M11); the differential script, its CI job and the default flip (M12) are still to come. §4.9 rule 5's line trigger fired at
 M8a; see there.
 
 Owner direction (2026-12-19): "I'd like the VM to do attacks as well. It should
@@ -415,7 +415,7 @@ These rules apply to `JUMPI`:
 - **Fail closed.** Any binding with no unique writing entry, a draw read outside its binding, a guard that takes the other direction, an unasked constraint that rejects, `inv(0)` (the protocol tier traps), a hash item of the wrong kind, or an ill-typed node is a gap: the run fails and `RunSource::gap` is set, so `driver.rs` reports no `HOLDS` or `VACUOUS`. When the gap stops a run the AST engine would stop on with an error (the honest run, a menu run), `attack_with_summary` reports every goal `UNKNOWN`. Receive-only entries no statement reaches must have only trivial checks.
 - **`Eq` operand order.** The `EQ` rule's operands were the stack's (top first); they are now the source's (left first), as the lowering evaluates the left operand first. The acceptance condition the derivation search solves is `l - r`, so the order shows in `RunData`.
 
-`attack` keeps the AST engine; `milkybar-core::attack::{attack_with_summary, compare}` exist for the differential (M11) and its tests, and are not wired into the CLI.
+`attack` keeps the AST engine by default; `milkybar attack --engine vm|both` (M11) runs `attack_with_summary`, and `compare` is for the differential's tests.
 
 ### 4.7 Crate boundaries
 
@@ -617,6 +617,7 @@ Each milestone is a small PR or PR series with its own tests. The concrete paths
   - **`declared`** (stacked on `oracle`). Under per-role session counts that differ, an agreement `ATTACK` found in the collapsed run is re-checked by replaying its draws and deliveries. `RunSource::replay` gives the replay (`declared::Replayed`: sessions, acceptance, and whether two roles hold the same value of a variable): the AST runtime's `replay` on the AST engine, unchanged, and on the VM source the caller's `TraceReplay`, which runs the trace on the compiled protocol and reads the roles' states at manifest offsets (`milkybar-host::replay::StateReplay`, values compared in their wire encoding). `attack_with_summary` takes the replayer as an `Option`; without one, an agreement attack that needs the re-check is `UNKNOWN`. A replay that diverges from the trace, traps or cannot decode a state point is an error, so the attack is `UNKNOWN`. The declared counts themselves are still read from the protocol, like the other driver settings. `summary_declared_counts` runs `tests.rs`'s three declared-count cases on summaries: q11's attack stands with the replay and is `UNKNOWN` without it, a peer running fewer sessions never holds agreement, and an attack that needs an out-of-count session is `UNKNOWN`. `milkybar-symvm` gains `milkybar-host` as a dev-dependency for this. Run counts unchanged; `attack_with_summary` with the replay keeps the AST verdicts on all 121.
   - **The lifter's byte windows** (§4.3, "Equality"). The 9 protocols the tag rule settles were all gaps at M9b: a `verify` body compares the `Bytes` field it copies out of the state (bytes `off..off + 32` of the state input) with a hash, and the chain rule required the same byte index in two equally long nodes. With windows, `tests/lift_corpus.rs` lifts **837 of 870** entry calls whole (805 at M8b), and `tests/runs.rs` gets **121 protocols built by both that agree on all 1,572 runs; 20 gaps; none differs** (104, 37 and 0 at M9b). All 121 get the AST engine's verdicts on every goal from `attack_with_summary`. Of the 30 held-out protocols, 24 agree (21 at M9b). The 20 gaps: 11 with an entry that does not lift whole, 6 constants a summary does not name, 2 asserts on constants and `bad_fn_inv_zero_param`'s trap.
 - **M11, `--engine both`:** the harness script and the CI job.
+  - **The CLI engine column, this PR.** `milkybar attack --engine ast|vm|both` (`crates/milkybar-cli/src/engine.rs`), `ast` by default. `vm` generates and lowers for the replay profile, summarizes every entry (16 validation runs) and runs `attack_with_summary` with `milkybar-host`'s `StateReplay` for the declared counts; at an ISA other than 2, or without a summary, every goal is `UNKNOWN`. `both` runs both with one seed and merges each goal conservatively: equal verdicts stand, an `ATTACK` against an undecided verdict stands (and is replayed on the VM), an `ATTACK` against `HOLDS` or `VACUOUS` is a conflict (`UNKNOWN`, exit 5), anything else is `UNKNOWN`; a disagreement is printed under the goal and carried in `--json` as `engines`. `milkybar-cli` gains `milkybar-symvm` as a dependency. The differential script and its CI job come next, on #275's `scripts/check-engines.sh`.
 - **M12, gate and default flip:** then the AST engine moves into `milkybar-oracle` after one release.
 
 ## 9. Risks and open owner decisions
