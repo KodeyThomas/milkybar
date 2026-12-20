@@ -7,7 +7,9 @@ use std::mem::discriminant;
 use curve25519_dalek::Scalar;
 use rand_core::{CryptoRng, OsRng, RngCore};
 
+use super::bind::TagBinding;
 use super::driver::attack_in;
+use super::goals::Agreement;
 use super::schedule::Event;
 use super::sim::{MarkerPlan, Opt, RunData, SimError};
 use super::source::{Ast, RunSource};
@@ -43,6 +45,10 @@ impl RunSource<Scalar> for Probe<'_> {
 
     fn gap(&self) -> Option<String> {
         self.gap.map(Into::into)
+    }
+
+    fn tag_binding(&self, goal: &Agreement<'_>) -> Option<TagBinding> {
+        RunSource::<Scalar>::tag_binding(&self.ast, goal)
     }
 }
 

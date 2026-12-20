@@ -148,10 +148,12 @@ impl ByteTag {
     };
 }
 
-/// An `EQ` of byte `i` of `a` and of `b` for each covered `i`, so far.
+/// The `EQ`s so far of the bytes of the shorter of `a` and `b` (`b` if equally long) with the
+/// bytes of the longer one from `off` on: byte `i` of the shorter one for each covered `i`.
 #[derive(Clone, Debug)]
 pub(crate) struct Chain {
     pub(crate) a: NodeId,
     pub(crate) b: NodeId,
+    pub(crate) off: u32,
     pub(crate) covered: Vec<bool>,
 }

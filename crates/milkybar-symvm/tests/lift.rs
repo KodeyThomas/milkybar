@@ -158,6 +158,20 @@ fn bytes_eq(a: [u8; 4], b: [u8; 4]) -> u256 {
     assert(a == b);
     return 7u256;
 }
+
+fn bytes_eq_window(a: [u8; 8], b: [u8; 4]) -> u256 {
+    let mut w: [u8; 4] = [0u8; 4];
+    for i in 0..4u64 { w[i] = a[4u64 + i]; }
+    assert(b == w);
+    return 7u256;
+}
+
+fn bytes_eq_reversed(a: [u8; 8], b: [u8; 4]) -> u256 {
+    let mut w: [u8; 4] = [0u8; 4];
+    for i in 0..4u64 { w[i] = a[7u64 - i]; }
+    assert(b == w);
+    return 7u256;
+}
 "#;
 
 fn fixture(entry: &str, isa: u32) -> (VerifiedArtifact, usize) {
@@ -299,6 +313,24 @@ fn branch_rules() {
     let l = run("bytes_eq", &g, &[b(), b()]).unwrap();
     assert!(matches!(l.constraints[..], [(n, true)] if eq(&l, n)));
     assert!(l.output.iter().all(|b| b.word == Tag::Clear));
+    // Against bytes `4..8` of a longer value, as a role compares a state field: an Eq of the
+    // shorter value and that window of the longer one, in source order.
+    let long = || Input::Bytes(vec![9, 9, 9, 9, 1, 2, 3, 4]);
+    let l = run("bytes_eq_window", &g, &[long(), b()]).unwrap();
+    let [(n, true)] = l.constraints[..] else {
+        panic!("{:?}", l.constraints)
+    };
+    let Node::Eq(x, y) = l.nodes[n as usize].0 else {
+        panic!("{:?}", l.nodes[n as usize])
+    };
+    assert!(matches!(l.nodes[x as usize].0, Node::Input(1)));
+    assert!(matches!(l.nodes[y as usize].0, Node::Slice(_, 4, 4)));
+    assert_eq!(l.nodes[n as usize].1, Val::Bool(true));
+    // Bytes compared at different offsets are no window: the branch is on an unmodelled value.
+    assert_eq!(
+        reason("bytes_eq_reversed", &g, &[long(), b()]),
+        Reason::BranchOnUnmodelled
+    );
 }
 
 #[test]

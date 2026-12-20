@@ -2,7 +2,7 @@ use std::collections::BTreeSet;
 
 use rand_core::{CryptoRng, RngCore};
 
-use super::bind::{TagBinding, tag_binding};
+use super::bind::TagBinding;
 use super::budget::{
     MAX_ATTACK_WORK, MAX_INTERLEAVED_SESSIONS, MAX_ORACLE_CONFIGS, MAX_SECRECY_EXTRA, WorkBudget,
     product_bounds,
@@ -490,7 +490,7 @@ pub(super) fn attack_in<R: RngCore + CryptoRng, F: Field, S: RunSource<F>>(
                     vars: &names,
                     injective: *injective,
                 };
-                tag_binding(proto, &goal)
+                src.tag_binding(&goal)
             }
             _ => None,
         })
