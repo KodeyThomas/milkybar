@@ -1,4 +1,4 @@
-mod intrinsic;
+pub(crate) mod intrinsic;
 
 use std::collections::HashMap;
 
@@ -390,11 +390,12 @@ impl<'a> Lifter<'a> {
         let rule = match self.binding(index) {
             None => None,
             Some(Err(_)) => return self.fail(pc, Reason::Unbound),
-            Some(Ok(_))
-                if args
-                    .iter()
-                    .chain(argdata.iter().map(|b| &b.word))
-                    .all(|t| *t == Tag::Clear) =>
+            Some(Ok(rule))
+                if !matches!(rule, Some(Rule::Item(_) | Rule::Hash { .. }))
+                    && args
+                        .iter()
+                        .chain(argdata.iter().map(|b| &b.word))
+                        .all(|t| *t == Tag::Clear) =>
             {
                 Some(None)
             }
