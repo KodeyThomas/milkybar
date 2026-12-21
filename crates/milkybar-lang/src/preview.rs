@@ -7,8 +7,6 @@ use crate::module::{canonical, relative};
 use crate::span::{Diagnostic, SourceMap, Span};
 use crate::{check as checker, codes, ir};
 
-pub(crate) use parse::{Action, Protocol};
-
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub struct FunctionId(pub usize);
 
@@ -36,11 +34,52 @@ pub struct CallEdge {
     pub span: Span,
 }
 
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Role {
+    pub name: String,
+    pub span: Span,
+}
+
+#[derive(Debug, Clone)]
+pub enum Action<S> {
+    Local {
+        role: usize,
+        stmt: S,
+    },
+    Send {
+        from: usize,
+        to: usize,
+        name: String,
+        span: Span,
+    },
+}
+
+#[derive(Debug, Clone)]
+pub struct Step<S> {
+    pub name: String,
+    pub actions: Vec<Action<S>>,
+}
+
+#[derive(Debug, Clone)]
+pub struct Verify<S> {
+    pub role: usize,
+    pub asserts: Vec<S>,
+}
+
+#[derive(Debug, Clone)]
+pub struct Protocol<S = ir::Stmt> {
+    pub name: String,
+    pub span: Span,
+    pub roles: Vec<Role>,
+    pub steps: Vec<Step<S>>,
+    pub verifies: Vec<Verify<S>>,
+}
+
 #[derive(Debug)]
 pub struct Checked {
     pub functions: Vec<Function>,
     pub calls: Vec<CallEdge>,
-    pub root_protocol: Option<String>,
+    pub protocol: Option<Protocol>,
     pub program: ir::Program,
 }
 
@@ -65,9 +104,9 @@ struct Loader<R> {
     ops: Vec<Vec<Op>>,
     calls: Vec<CallEdge>,
     program: Program,
-    protocols: Vec<Protocol>,
+    protocols: Vec<Protocol<Stmt>>,
     root_tests: usize,
-    root_protocol: Option<String>,
+    root_protocol: bool,
     done: HashMap<String, usize>,
     stack: Vec<String>,
     errors: Vec<Diagnostic>,
@@ -93,7 +132,7 @@ pub fn check(root: &str, source: impl FnMut(&str) -> Option<String>) -> Loaded {
         },
         protocols: Vec::new(),
         root_tests: 0,
-        root_protocol: None,
+        root_protocol: false,
         done: HashMap::new(),
         stack: Vec::new(),
         errors: Vec::new(),
@@ -188,14 +227,15 @@ impl<R: FnMut(&str) -> Option<String>> Loader<R> {
         }
         if let Some(mut protocol) = parsed.protocol {
             let caller = is_root.then(|| Caller::Protocol(protocol.name.clone()));
-            for action in &mut protocol.actions {
-                if let Action::Local { stmt, .. } = action {
-                    self.link(stmt, &functions, &aliases, caller.as_ref(), &mut Vec::new());
-                }
+            let steps = protocol.steps.iter_mut().flat_map(|s| &mut s.actions);
+            let local = steps.filter_map(|action| match action {
+                Action::Local { stmt, .. } => Some(stmt),
+                Action::Send { .. } => None,
+            });
+            for stmt in local.chain(protocol.verifies.iter_mut().flat_map(|v| &mut v.asserts)) {
+                self.link(stmt, &functions, &aliases, caller.as_ref(), &mut Vec::new());
             }
-            if is_root {
-                self.root_protocol = Some(protocol.name.clone());
-            }
+            self.root_protocol = is_root;
             self.protocols.push(protocol);
         }
 
@@ -308,10 +348,10 @@ impl<R: FnMut(&str) -> Option<String>> Loader<R> {
 
     fn finish(mut self) -> Loaded {
         let mut errors = self.errors;
-        let mut program = None;
+        let mut typed = None;
         if errors.is_empty() {
             match checker::check_mixed(&self.program, &self.protocols) {
-                Ok(checked) => program = Some(checked),
+                Ok(checked) => typed = Some(checked),
                 Err(found) => errors = found,
             }
         }
@@ -331,8 +371,8 @@ impl<R: FnMut(&str) -> Option<String>> Loader<R> {
             }
         }
         errors.splice(0..0, self.unsupported);
-        let checked = match program {
-            Some(mut program) if errors.is_empty() => {
+        let checked = match typed {
+            Some((mut program, mut protocols)) if errors.is_empty() => {
                 program.tests.drain(..program.tests.len() - self.root_tests);
                 let mut summaries = vec![None; self.functions.len()];
                 for function in &mut self.functions {
@@ -341,7 +381,7 @@ impl<R: FnMut(&str) -> Option<String>> Loader<R> {
                 Ok(Checked {
                     functions: self.functions,
                     calls: self.calls,
-                    root_protocol: self.root_protocol,
+                    protocol: protocols.pop().filter(|_| self.root_protocol),
                     program,
                 })
             }

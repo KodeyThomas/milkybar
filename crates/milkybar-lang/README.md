@@ -2257,7 +2257,7 @@ Each decision has a recommendation.
    added to `milkybar-lang` or `milkybar-vm`; if a Rust reference crate is
    wanted in `conformance/`, that is a separate owner call.
 
-## Preview checker (unified language P5 and P6)
+## Preview checker (unified language P5 to P7)
 
 `preview::check` loads a mixed module and its imports, parses the closed
 SPEC G1 grammar and type-checks it. It has no type checker of its own:
@@ -2276,6 +2276,8 @@ shadow one.
 Role scopes. Each role has one session scope shared by its step blocks and
 `verify` blocks. A send copies the sender's type into a new binding in the
 receiver's scope; a second binding under the same name is an error.
+`Checked::protocol` is the root's protocol with typed statements, in source
+order; `milkybar_proto::plan` turns it into entries.
 
 Effects. `Function::rejects` is the first assertion that evaluating the
 function can reach in source order, directly or through calls, whether or not

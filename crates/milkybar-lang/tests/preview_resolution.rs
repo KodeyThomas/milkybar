@@ -34,7 +34,7 @@ fn one_definition_has_test_and_protocol_edges() {
     assert_eq!(program.functions.len(), 1);
     assert_eq!(program.calls.len(), 2);
     assert_eq!(test_names(&program), ["enabled requests pass"]);
-    assert_eq!(program.root_protocol.as_deref(), Some("Approval"));
+    assert_eq!(program.protocol.expect("root protocol").name, "Approval");
     assert_eq!(program.calls[0].target, program.calls[1].target);
     assert!(
         program
