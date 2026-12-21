@@ -89,7 +89,7 @@ fn word_bytes(e: Endian, w: U256) -> [u8; 32] {
     b
 }
 
-fn bytes_word(e: Endian, b: &[u8]) -> U256 {
+pub(crate) fn bytes_word(e: Endian, b: &[u8]) -> U256 {
     let mut b = b.to_vec();
     if e == Endian::Le {
         b.reverse();
