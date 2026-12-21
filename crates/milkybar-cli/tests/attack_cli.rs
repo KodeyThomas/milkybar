@@ -190,7 +190,7 @@ fn every_subcommand_has_help() {
     let run_help = String::from_utf8(milkybar(&["run", "--help"]).stdout).unwrap();
     assert!(!run_help.contains("--engine"), "{run_help}");
     let all = String::from_utf8(milkybar(&["--help"]).stdout).unwrap();
-    assert!(all.contains("attack <file.mb>") && all.contains("lower ct <file.mb>"));
+    assert!(all.contains("scan <file.mb>") && all.contains("lower ct <file.mb>"));
     assert_eq!(code(&milkybar(&[])), 1);
 }
 
