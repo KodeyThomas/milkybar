@@ -1,5 +1,4 @@
 use crate::gas::*;
-use std::sync::LazyLock;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Info {
@@ -14,7 +13,7 @@ macro_rules! isa {
         $(pub const $name: u8 = $byte;)*
         $(pub const $name2: u8 = $byte2;)*
 
-        pub fn info(op: u8) -> Option<Info> {
+        pub const fn info(op: u8) -> Option<Info> {
             let (len, gas, stack) = match op {
                 $($byte => ($len, $gas, $stack),)*
                 $($byte2 => ($len2, $gas2, $stack2),)*
@@ -44,6 +43,19 @@ macro_rules! isa {
 
         impl Op {
             pub fn decode(byte: u8) -> Option<Op> {
+                static DECODED: [Option<Op>; 256] = {
+                    let mut table = [None; 256];
+                    let mut byte = 0;
+                    while byte < table.len() {
+                        table[byte] = Op::decode_byte(byte as u8);
+                        byte += 1;
+                    }
+                    table
+                };
+                DECODED[byte as usize]
+            }
+
+            const fn decode_byte(byte: u8) -> Option<Op> {
                 Some(match byte {
                     $($byte => Op::$variant,)*
                     $($byte2 => Op::$variant2,)*
@@ -179,14 +191,21 @@ impl Isa {
     }
 
     pub fn info(self, op: u8) -> Option<Info> {
-        static V2: LazyLock<[Option<Info>; 256]> =
-            LazyLock::new(|| std::array::from_fn(|op| Isa::V2.compute_info(op as u8)));
+        static V2: [Option<Info>; 256] = {
+            let mut table = [None; 256];
+            let mut op = 0;
+            while op < table.len() {
+                table[op] = Isa::V2.compute_info(op as u8);
+                op += 1;
+            }
+            table
+        };
         match self {
             Self::V2 => V2[op as usize],
         }
     }
 
-    fn compute_info(self, op: u8) -> Option<Info> {
+    const fn compute_info(self, op: u8) -> Option<Info> {
         match (self, op) {
             (Self::V2, XOP) => Some(Info {
                 len: 3,

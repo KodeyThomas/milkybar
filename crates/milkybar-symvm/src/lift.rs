@@ -270,7 +270,14 @@ impl<'a> Lifter<'a> {
     }
 
     fn read_word(&mut self, off: u64, pc: u32) -> Tag {
-        let bytes = self.bytes(&self.shadow.last().expect("a frame").mem, off, 32);
+        let mem = &self.shadow.last().expect("a frame").mem;
+        let start = usize::try_from(off).unwrap_or(usize::MAX).min(mem.len());
+        let held = &mem[start..mem.len().min(start.saturating_add(32))];
+        if held.iter().all(|b| b.word == Tag::Clear) {
+            return Tag::Clear;
+        }
+        let mut bytes = [ByteTag::CLEAR; 32];
+        bytes[..held.len()].copy_from_slice(held);
         self.word(&bytes, pc)
     }
 
@@ -284,7 +291,8 @@ impl<'a> Lifter<'a> {
         let tag = if op == Op::MLoad {
             self.read_word(off, pc)
         } else {
-            let b = self.bytes(&self.shadow.last().expect("a frame").mem, off, 1)[0];
+            let mem = &self.shadow.last().expect("a frame").mem;
+            let b = *mem.get(off as usize).unwrap_or(&ByteTag::CLEAR);
             match b.word {
                 Tag::Clear | Tag::Opaque(_) => b.word,
                 t if t.small(&self.nodes) => [Tag::Clear, t][usize::from(b.byte == 31)],
