@@ -1,6 +1,7 @@
 mod common;
 
 use std::collections::{BTreeMap, BTreeSet, HashSet};
+use std::sync::atomic::{AtomicUsize, Ordering};
 
 use milkybar_core::ast::Protocol;
 use milkybar_core::group::{Elem, Fq, GroupId};
@@ -104,7 +105,7 @@ struct Case<'a> {
     proto: &'a Protocol,
     g: &'a Generated,
     group: GroupId,
-    exec: Box<dyn Executor + 'a>,
+    vm: Option<Vm<'a>>,
     interp: Interp,
     seed: u64,
 }
@@ -144,7 +145,11 @@ impl Case<'_> {
     }
 
     fn session(&mut self, draws: &[[u8; 64]], network: &mut Network) -> Result<Session, String> {
-        drive::run(self.g, self.exec.as_mut(), draws, network)
+        let exec: &mut dyn Executor = match &mut self.vm {
+            Some(vm) => vm,
+            None => &mut self.interp,
+        };
+        drive::run(self.g, exec, draws, network)
     }
 
     fn honest(&mut self) -> Result<Vec<[u8; 64]>, String> {
@@ -353,10 +358,6 @@ fn check(name: &str, proto: &Protocol, vm: Option<&Profile>, n: &mut Flips) -> R
         ..InterpOptions::default()
     };
     let artifacts = vm.map(|p| artifact::lower(&g, p)).transpose()?;
-    let exec: Box<dyn Executor> = match (&artifacts, vm) {
-        (Some(a), Some(p)) => Box::new(Vm::new(a, p.clone())),
-        _ => Box::new(Interp::new(&g, options)?),
-    };
     let seed = name.bytes().fold(0xcbf2_9ce4_8422_2325u64, |h, b| {
         (h ^ b as u64).wrapping_mul(0x100_0000_01b3)
     });
@@ -364,7 +365,10 @@ fn check(name: &str, proto: &Protocol, vm: Option<&Profile>, n: &mut Flips) -> R
         proto,
         g: &g,
         group: g.backend.profile.group,
-        exec,
+        vm: artifacts
+            .as_ref()
+            .zip(vm)
+            .map(|(a, p)| Vm::new(a, p.clone())),
         interp: Interp::new(&g, options)?,
         seed,
     };
@@ -393,29 +397,32 @@ fn check(name: &str, proto: &Protocol, vm: Option<&Profile>, n: &mut Flips) -> R
 
 fn sweep(examples: Vec<(String, String, Protocol)>, vm: Option<&Profile>) {
     let threads = std::thread::available_parallelism().map_or(4, std::num::NonZero::get);
-    let results: Vec<(Vec<String>, Flips)> = std::thread::scope(|scope| {
-        let handles: Vec<_> = (0..threads)
-            .map(|t| {
-                let examples = &examples;
-                scope.spawn(move || {
+    let next = AtomicUsize::new(0);
+    let results: Vec<_> = std::thread::scope(|scope| {
+        let handles: Vec<_> = (0..threads.min(examples.len()))
+            .map(|_| {
+                scope.spawn(|| {
                     let mut flips = Flips::default();
-                    let failures = examples
-                        .iter()
-                        .skip(t)
-                        .step_by(threads)
-                        .filter_map(|(name, _, proto)| {
-                            check(name, proto, vm, &mut flips)
-                                .err()
-                                .map(|e| format!("{name}: {e}"))
-                        })
-                        .collect();
+                    let mut failures = Vec::new();
+                    while let Some((name, _, proto)) =
+                        examples.get(next.fetch_add(1, Ordering::Relaxed))
+                    {
+                        if let Err(error) = check(name, proto, vm, &mut flips) {
+                            failures.push(format!("{name}: {error}"));
+                        }
+                    }
                     (failures, flips)
                 })
             })
             .collect();
         handles.into_iter().map(|h| h.join().unwrap()).collect()
     });
-    let failures: Vec<&String> = results.iter().flat_map(|(f, _)| f).collect();
+    let mut failures: Vec<_> = results
+        .iter()
+        .flat_map(|(f, _)| f)
+        .map(String::as_str)
+        .collect();
+    failures.sort_unstable();
     let sum = |f: fn(&Flips) -> usize| results.iter().map(|(_, n)| f(n)).sum::<usize>();
     println!(
         "{} examples; flipped wire bits: {} rejected as malformed, {} replayed (equal acceptance), {} replayed with a blocked role (subset)",
@@ -429,11 +436,7 @@ fn sweep(examples: Vec<(String, String, Protocol)>, vm: Option<&Profile>) {
         "{} of {} examples differ:\n{}",
         failures.len(),
         examples.len(),
-        failures
-            .iter()
-            .map(|s| s.as_str())
-            .collect::<Vec<_>>()
-            .join("\n")
+        failures.join("\n")
     );
 }
 
