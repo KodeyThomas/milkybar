@@ -19,7 +19,7 @@ cargo build --release --locked -p milkybar-cli && scripts/check-ct-asm.sh target
 
 | Bad habit | Do instead |
 |---|---|
-| Comments that restate the code, narrate its history, or explain a design at length. About 8,500 comment lines were removed from 125,000 lines of Rust. | No comments. Name things well. Put a design that needs explaining in the crate `README.md`. |
+| Comments that restate the code, narrate its history, or explain a design at length. | No comments. Name things well. Put a design that needs explaining in the crate `README.md`. |
 | Workstream, milestone, and issue tags in comments (`WS18 M12`, `R6a`, `#185`). | Put them in the commit message. |
 | Dated measurements in comments and CI config (`CI timings, 2026-12-19`). | Leave them out; they go stale. |
 | Doc comments on private items and on self-evident public ones. | Document a public item only when the signature does not say it. |
@@ -28,20 +28,20 @@ Comments inside embedded `.mb` sources in tests are test data. Leave them alone.
 
 ## Rust
 
-| Bad habit (occurrences found) | Do instead |
+| Bad habit | Do instead |
 |---|---|
-| Repeating the type name inside its own `impl` (1,298) | `Self` |
-| `r#"..."#` on strings with no `"` inside (207) | `r"..."` |
-| `match` on a `bool` (61) | `if`/`else` |
-| `out.push_str(&format!(..))` (50) | `write!(out, ..)` |
-| `match` with one real arm and a fallback (42); `let x = match .. { Some(x) => x, None => return }` (23) | `if let`, `let ... else` |
-| `.map(\|x\| x.foo())` (39) | `.map(T::foo)` |
-| `.unwrap_or(f())`, `.ok_or(format!(..))` (29); `.map(f).unwrap_or(d)` (23) | `unwrap_or_else`, `ok_or_else`, `map_or` |
-| `.clone()` on a value that is never used again (20) | Move it |
-| `.iter().for_each(\|x\| ..)` with a block body (20) | `for x in ..` |
-| `for x in v.iter()` (14) | `for x in &v` |
-| `.collect::<Vec<_>>()` only to iterate or count (12) | Keep the iterator |
-| `for i in 0..n` used only to index (11) | `iter()`, `zip`, `enumerate`, except in `milkybar-vm/src/u256.rs` (see Structure) |
+| Repeating the type name inside its own `impl` | `Self` |
+| `r#"..."#` on strings with no `"` inside | `r"..."` |
+| `match` on a `bool` | `if`/`else` |
+| `out.push_str(&format!(..))` | `write!(out, ..)` |
+| `match` with one real arm and a fallback; `let x = match .. { Some(x) => x, None => return }` | `if let`, `let ... else` |
+| `.map(\|x\| x.foo())` | `.map(T::foo)` |
+| `.unwrap_or(f())`, `.ok_or(format!(..))`; `.map(f).unwrap_or(d)` | `unwrap_or_else`, `ok_or_else`, `map_or` |
+| `.clone()` on a value that is never used again | Move it |
+| `.iter().for_each(\|x\| ..)` with a block body | `for x in ..` |
+| `for x in v.iter()` | `for x in &v` |
+| `.collect::<Vec<_>>()` only to iterate or count | Keep the iterator |
+| `for i in 0..n` used only to index | `iter()`, `zip`, `enumerate`, except in `milkybar-vm/src/u256.rs` (see Structure) |
 | `format!("{}", x)` | `format!("{x}")` |
 
 The first four rows and `let ... else` are not all auto-fixable, and some instances remain. Do not add more; fix the ones you touch.
