@@ -12,7 +12,7 @@ use milkybar_lower::{
 use milkybar_proto::artifact::{self, Vm};
 use milkybar_proto::drive::{self, Abort, Executor, Interp, Session, Stop};
 use milkybar_proto::plan::{Direct, Program, Site, compile};
-use milkybar_proto::{AssertKind, AssertSite, Generated, generate};
+use milkybar_proto::{AssertKind, AssertSite, Generated, generate, manifest};
 use milkybar_vm::Profile;
 
 type Script<'a> = &'a [(usize, Option<&'a [u8]>)];
@@ -260,6 +260,19 @@ fn direct_entries_are_the_generated_ones() {
 
         let old = artifact::lower(&g, &profile).unwrap();
         let new = direct.lower(&profile).unwrap();
+        let manifests = [
+            manifest::to_json(&g, &old, &profile, "approval.mb", &source),
+            manifest::direct_to_json(&direct, &new, &profile).unwrap(),
+        ]
+        .map(|json| json.split_once("\"source_map\"").unwrap().0.to_string());
+        let groupless = "\"group\": \"none\",\n    \"encoding\": \"none\"";
+        let legacy = "\"group\": \"Ristretto255\",\n    \"encoding\": \"ristretto255\"";
+        assert!(manifests[1].contains(groupless));
+        assert_eq!(
+            manifests[0],
+            manifests[1].replace(groupless, legacy),
+            "{source}"
+        );
         for (old, new) in old.roles.iter().zip(&new.roles) {
             let (old, new) = (old.as_ref().unwrap(), new.as_ref().unwrap());
             assert_same_artifact(&source, &g, old, new);

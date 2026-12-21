@@ -2,12 +2,14 @@ use std::fmt::{self, Write};
 
 use milkybar_core::span::Span;
 use milkybar_lang::U256;
+use milkybar_lang::module::relative;
 use milkybar_lower::LoweredSet;
 use milkybar_vm::Profile;
 use sha2::{Digest, Sha256};
 
 use crate::artifact::Artifacts;
-use crate::{AssertKind, Channel, DRAW_LEN, Entry, EntryKind, Generated, Ty};
+use crate::plan::Direct;
+use crate::{AssertKind, Channel, DRAW_LEN, Entry, EntryKind, Generated, NOGROUP, Ty};
 
 pub const FORMAT: &str = "milkybar-proto-manifest-5";
 
@@ -111,6 +113,16 @@ fn hex(bytes: &[u8]) -> String {
     bytes.iter().map(|b| format!("{b:02x}")).collect()
 }
 
+pub fn sha256_hex(bytes: &[u8]) -> String {
+    hex(&Sha256::digest(bytes))
+}
+
+struct Rejection {
+    span: Span,
+    kind: AssertKind,
+    secret: bool,
+}
+
 pub fn to_json(
     g: &Generated,
     a: &Artifacts,
@@ -118,6 +130,64 @@ pub fn to_json(
     path: &str,
     source: &str,
 ) -> String {
+    let rejection = |span: milkybar_lang::Span| {
+        let site = g.assert_at(span.line_col(&a.source).0)?;
+        Some(Rejection {
+            span: site.span,
+            kind: site.kind,
+            secret: site.secret,
+        })
+    };
+    render(g, a, profile, &[(0, path, source)], &rejection)
+}
+
+pub fn direct_to_json(direct: &Direct, a: &Artifacts, profile: &Profile) -> Result<String, String> {
+    let g = Generated {
+        protocol: direct.protocol.clone(),
+        roles: direct.roles.clone(),
+        messages: direct.messages.clone(),
+        draws: Vec::new(),
+        schedule: direct.schedule.clone(),
+        global_verify: None,
+        asserts: Vec::new(),
+        imports: String::new(),
+        libraries: String::new(),
+        source: String::new(),
+        source_map: Vec::new(),
+        bytes_capacity: 1,
+        backend: &NOGROUP,
+        curve: crate::generate::curve(&NOGROUP, &[], &[]).map_err(|d| d.message)?,
+        threat: None,
+        goals: Vec::new(),
+        primitives: Vec::new(),
+        psks: Vec::new(),
+    };
+    let rejection = |span| {
+        let site = direct.site(span);
+        Some(Rejection {
+            span: Span::new(site.span.start, site.span.end),
+            kind: site.kind,
+            secret: false,
+        })
+    };
+    let root = direct.sources().paths().next().unwrap_or_default();
+    let files: Vec<_> = (direct.sources().files())
+        .map(|(start, path, text)| (start, relative(root, path), text))
+        .collect();
+    let files: Vec<_> = (files.iter())
+        .map(|(start, path, text)| (*start, path.as_str(), *text))
+        .collect();
+    Ok(render(&g, a, profile, &files, &rejection))
+}
+
+fn render(
+    g: &Generated,
+    a: &Artifacts,
+    profile: &Profile,
+    files: &[(usize, &str, &str)],
+    rejection: &dyn Fn(milkybar_lang::Span) -> Option<Rejection>,
+) -> String {
+    let source = files.first().map_or("", |(_, _, text)| *text);
     let line = |span: Span| span.line_col(source).0;
     let group = g.backend.profile;
     let ty = |t: Ty| J::from(t.name().as_ref());
@@ -164,7 +234,7 @@ pub fn to_json(
             .iter()
             .filter(|t| t.function == symbol)
             .filter_map(|t| {
-                let site = g.assert_at(t.span.line_col(&a.source).0)?;
+                let site = rejection(t.span)?;
                 let (kind, message) = match site.kind {
                     AssertKind::Protocol => ("assert", None),
                     AssertKind::Decode(m) => ("decode", Some(m)),
@@ -349,16 +419,18 @@ pub fn to_json(
             ("encoding", J::Str(hex(&p.encoding))),
         ])
     });
-    let files = [J::Obj(vec![
-        ("path", path.into()),
-        ("start", 0usize.into()),
-        ("end", source.len().into()),
-        ("sha256", J::Str(hex(&Sha256::digest(source)))),
-    ])];
+    let files = files.iter().map(|&(start, path, text)| {
+        J::Obj(vec![
+            ("path", path.into()),
+            ("start", start.into()),
+            ("end", (start + text.len()).into()),
+            ("sha256", J::Str(sha256_hex(text.as_bytes()))),
+        ])
+    });
     let mut json = J::Obj(vec![
         ("format", FORMAT.into()),
         ("protocol", g.protocol.as_str().into()),
-        ("source_sha256", J::Str(hex(&Sha256::digest(source)))),
+        ("source_sha256", J::Str(sha256_hex(source.as_bytes()))),
         (
             "isa",
             J::Str(format!("vm-isa-{}", milkybar_vm::verifier::ISA_VERSION)),
@@ -432,7 +504,7 @@ pub fn to_json(
         ("global_verify", global.into()),
         ("goals", J::Arr(goals.collect())),
         ("threat", threat.into()),
-        ("files", J::Arr(files.into())),
+        ("files", J::Arr(files.collect())),
         ("source_map", J::Arr(source_map.collect())),
     ]);
     if let J::Obj(fields) = &mut json

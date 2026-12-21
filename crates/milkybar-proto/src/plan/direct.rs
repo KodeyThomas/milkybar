@@ -18,6 +18,7 @@ const BACKEND: &Backend = &NOGROUP;
 
 #[derive(Debug)]
 pub struct Direct<'p> {
+    pub protocol: String,
     pub roles: Vec<Role>,
     pub messages: Vec<Message>,
     pub schedule: Vec<Call>,
@@ -44,6 +45,10 @@ impl<'p> Direct<'p> {
             .map_err(|error| vec![error])?
             .check(checked)?;
         Ok(Self {
+            protocol: checked
+                .protocol
+                .as_ref()
+                .map_or_else(String::new, |p| p.name.clone()),
             roles: layout.roles,
             messages: layout.messages,
             schedule: layout.schedule,
@@ -55,6 +60,20 @@ impl<'p> Direct<'p> {
 
     pub fn program(&self) -> &ir::Program {
         &self.program
+    }
+
+    pub fn sources(&self) -> &SourceMap {
+        self.sources
+    }
+
+    pub fn session(&self) -> Schedule<'_> {
+        Schedule {
+            roles: &self.roles,
+            messages: &self.messages,
+            calls: &self.schedule,
+            global_verify: None,
+            backend: BACKEND,
+        }
     }
 
     pub fn lower(&self, profile: &Profile) -> Result<Artifacts, Vec<LowerError>> {
@@ -76,18 +95,15 @@ impl<'p> Direct<'p> {
         mut exec: impl FnMut(&str, &[&[u8]]) -> Result<Vec<u8>, Stop<Span>>,
         network: &mut Network,
     ) -> Result<Session<Site>, String> {
-        let schedule = Schedule {
-            roles: &self.roles,
-            messages: &self.messages,
-            calls: &self.schedule,
-            global_verify: None,
-            backend: BACKEND,
-        };
         let mut call = |symbol: &str, args: &[&[u8]]| {
             exec(symbol, args).map_err(|stop| stop.map(|span| self.site(span)))
         };
         let malformed = |message| Stop::Reject(self.site(self.receives[message]));
-        schedule.run(&mut call, &malformed, &[], network)
+        self.session().run(&mut call, &malformed, &[], network)
+    }
+
+    pub fn message_span(&self, message: usize) -> Span {
+        self.receives[message]
     }
 
     pub fn site(&self, span: Span) -> Site {
