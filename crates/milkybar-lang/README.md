@@ -27,7 +27,7 @@ check`, every `milkybar lower` action that reads source and `milkybar
 compile` fail on it, while L0412 stays a warning that only `lang check
 --secrecy` turns into a failure. `scripts/check-lang-libs.sh` runs `lang check
 --secrecy` on every bundle of `lib/lang/bundles.txt`. The lowerings for
-analysis (`attack --confirm-vm`, `fuzz`, `vm-run`) do not run the check
+analysis (`scan --confirm-vm`, `fuzz`, `vm-run`) do not run the check
 (decision 10); until the generator emits qualifiers (M8), a generated program
 has no secret beyond the library entry annotations, which are clean. Since M6,
 `milkybar lower ct` takes its secret arguments from the entry's `secret`
