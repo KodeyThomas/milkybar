@@ -251,6 +251,7 @@ dependencies = [
  "curve25519-dalek",
  "k256",
  "milkybar-core",
+ "milkybar-source",
  "rand_core",
  "sha2",
 ]
@@ -283,6 +284,9 @@ dependencies = [
 [[package]]
 name = "milkybar-lang"
 version = "0.1.0"
+dependencies = [
+ "milkybar-source",
+]
 
 [[package]]
 name = "milkybar-lower"
@@ -329,6 +333,10 @@ dependencies = [
  "rand_core",
  "sha2",
 ]
+
+[[package]]
+name = "milkybar-source"
+version = "0.1.0"
 
 [[package]]
 name = "milkybar-symvm"

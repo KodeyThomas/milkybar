@@ -1,0 +1,18 @@
+# milkybar-source
+
+Dependency-free source registry and diagnostic model shared by the two
+frontends (`milkybar-core` and `milkybar-lang`). No language semantics, VM
+dependencies, or command-line rendering.
+
+A `Registry` gives each file a logical path, a `SourceId`, immutable text and
+a line-start index. `FileSpan`s are half-open UTF-8 byte offsets relative to
+one file; byte ranges are authoritative and display columns (byte or char)
+are computed only during rendering. `FileSpan::merge` rejects spans from
+different files, and `Registry::validate` rejects inverted or out-of-range
+spans.
+
+`Diagnostic` carries severity, original code, stage, primary span, related
+spans, help and a discipline classification. `diagnostic_json_v2` emits the
+versioned JSON schema for mixed-file diagnostics: `v` is 2, `column` is a
+1-based character column, `start`/`end` are byte offsets within the named
+file, and `related` entries carry their own file and position.

@@ -17,18 +17,7 @@ impl Span {
     }
 
     pub fn line_col(self, source: &str) -> (usize, usize) {
-        let mut clamped = self.start.min(source.len());
-        while clamped > 0 && !source.is_char_boundary(clamped) {
-            clamped -= 1;
-        }
-        let prefix = &source[..clamped];
-        let line = prefix.bytes().filter(|&b| b == b'\n').count() + 1;
-        let line_prefix = match prefix.rfind('\n') {
-            Some(pos) => &prefix[pos + 1..],
-            None => prefix,
-        };
-        let col = line_prefix.chars().count() + 1;
-        (line, col)
+        milkybar_source::line_col(source, self.start, milkybar_source::Column::Char)
     }
 }
 
@@ -81,6 +70,36 @@ impl Diagnostic {
         self
     }
 
+    pub fn into_shared(
+        &self,
+        sources: &SourceMap,
+        stage: milkybar_source::Stage,
+    ) -> Option<milkybar_source::Diagnostic> {
+        let severity = match self.severity {
+            Severity::Error => milkybar_source::Severity::Error,
+            Severity::Warning => milkybar_source::Severity::Warning,
+        };
+        let mut shared = milkybar_source::Diagnostic {
+            severity,
+            code: self.code,
+            stage,
+            message: self.message.clone(),
+            span: sources.to_file_span(self.span)?,
+            related: Vec::new(),
+            help: self.help.clone(),
+            discipline: false,
+        };
+        for (note, at) in &self.notes {
+            if let Some(span) = at.and_then(|s| sources.to_file_span(s)) {
+                shared.related.push(milkybar_source::Related {
+                    message: note.clone(),
+                    span,
+                });
+            }
+        }
+        Some(shared)
+    }
+
     pub fn render(&self, filename: &str, source: &str) -> String {
         let (line, col) = self.span.line_col(source);
         let severity = match self.severity {
@@ -120,25 +139,57 @@ impl Diagnostic {
 
 #[derive(Debug, Clone, Default)]
 pub struct SourceMap {
-    files: Vec<(usize, String, String)>,
+    registry: milkybar_source::Registry,
+    bases: Vec<usize>,
 }
 
 impl SourceMap {
     pub fn add(&mut self, path: impl Into<String>, text: impl Into<String>) -> usize {
-        let start = self.files.last().map_or(0, |(s, _, t)| s + t.len() + 1);
-        self.files.push((start, path.into(), text.into()));
+        let start = match self.bases.len() {
+            0 => 0,
+            n => {
+                let prev = milkybar_source::SourceId((n - 1) as u32);
+                self.bases[n - 1] + self.registry.get(prev).map_or(0, str::len) + 1
+            }
+        };
+        self.registry.add(path, text);
+        self.bases.push(start);
         start
     }
 
     pub fn paths(&self) -> impl Iterator<Item = &str> {
-        self.files.iter().map(|(_, p, _)| p.as_str())
+        (0..self.bases.len())
+            .filter_map(|i| self.registry.path(milkybar_source::SourceId(i as u32)))
+    }
+
+    pub fn registry(&self) -> &milkybar_source::Registry {
+        &self.registry
+    }
+
+    pub fn file_id(&self, offset: usize) -> Option<milkybar_source::SourceId> {
+        let i = self.bases.partition_point(|&s| s <= offset).max(1) - 1;
+        self.bases
+            .get(i)
+            .map(|_| milkybar_source::SourceId(i as u32))
+    }
+
+    pub fn to_file_span(&self, span: Span) -> Option<milkybar_source::FileSpan> {
+        let id = self.file_id(span.start)?;
+        let base = *self.bases.get(id.0 as usize)?;
+        let local = milkybar_source::FileSpan::new(id, span.start - base, span.end - base);
+        self.registry.validate(local).ok()?;
+        Some(local)
     }
 
     pub fn file(&self, offset: usize) -> (usize, &str, &str) {
-        let i = self.files.partition_point(|(s, ..)| *s <= offset).max(1) - 1;
-        self.files
-            .get(i)
-            .map_or((0, "", ""), |(s, p, t)| (*s, p.as_str(), t.as_str()))
+        match self.file_id(offset) {
+            Some(id) => (
+                self.bases[id.0 as usize],
+                self.registry.path(id).unwrap_or(""),
+                self.registry.get(id).unwrap_or(""),
+            ),
+            None => (0, "", ""),
+        }
     }
 
     pub fn locate(&self, span: Span) -> String {
