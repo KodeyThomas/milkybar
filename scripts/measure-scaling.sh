@@ -7,7 +7,7 @@
 # median peak RSS, phase medians from MILKYBAR_TIMING, and deterministic output
 # sizes. Wall time is for investigation; output counts and bytes are the
 # deterministic gate. --check compiles 5 and 10 steps twice and requires
-# byte-identical outputs with exactly 2N entry sidecars.
+# byte-identical outputs with exactly 2N entry sidecars and two line tables.
 #
 # Usage: scripts/measure-scaling.sh [--steps "5 10 20 40"] [--runs 5]
 #        [--warmup 1] [--bin PATH] [--out FILE] | --check
@@ -205,10 +205,13 @@ if check:
         fixture(n, f"{tmp}/scaling{n}.mb")
         seen = None
         for _ in range(runs):
-            rc, _elapsed, _stdout, _stderr, _rss = compile_once(n, f"{tmp}/check{n}", env)
+            rc, _elapsed, _stdout, stderr, _rss = compile_once(n, f"{tmp}/check{n}", env)
             if rc != 0:
                 failures.append(f"{n} steps: compile exited {rc}")
                 break
+            tables = [line for line in stderr.splitlines() if line.startswith("count line-tables ")]
+            if tables != ["count line-tables 2"]:
+                failures.append(f"{n} steps: line table count {tables}, want 2")
             files = snapshot(f"{tmp}/check{n}")
             if seen is None:
                 seen = files

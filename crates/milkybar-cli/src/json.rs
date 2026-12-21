@@ -1,5 +1,6 @@
 use std::collections::BTreeMap;
 use std::fmt;
+use std::rc::Rc;
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) enum Json {
@@ -9,11 +10,16 @@ pub(crate) enum Json {
     Str(String),
     Arr(Vec<Self>),
     Obj(BTreeMap<String, Self>),
+    Rendered(Rc<str>),
 }
 
 impl Json {
     pub(crate) fn obj<const N: usize>(pairs: [(&str, Self); N]) -> Self {
         Self::Obj(pairs.into_iter().map(|(k, v)| (k.to_string(), v)).collect())
+    }
+
+    pub(crate) fn rendered(&self) -> Self {
+        Self::Rendered(self.to_string().into())
     }
 
     pub(crate) fn get(&self, key: &str) -> Result<&Self, String> {
@@ -127,6 +133,7 @@ impl fmt::Display for Json {
                 }
                 f.write_str("}")
             }
+            Self::Rendered(text) => f.write_str(text),
         }
     }
 }
@@ -279,6 +286,21 @@ impl Parser<'_> {
 #[cfg(test)]
 mod tests {
     use super::Json;
+
+    #[test]
+    fn rendered_values_print_like_the_values_they_replace() {
+        for value in [
+            Json::Null,
+            Json::Arr(Vec::new()),
+            Json::from("quote \" slash \\ control \u{1}"),
+            Json::Arr(vec![Json::from_iter([1, 2]), Json::from_iter([3, 4])]),
+        ] {
+            let object = |v: Json| Json::obj([("a", 1.into()), ("k", v), ("z", Json::Null)]);
+            let printed = object(value.rendered()).to_string();
+            assert_eq!(printed, object(value.clone()).to_string());
+            assert_eq!(Json::parse(&printed), Ok(object(value)));
+        }
+    }
 
     #[test]
     fn round_trips_and_rejects_junk() {

@@ -1,5 +1,6 @@
 use std::fs;
 use std::process;
+use std::sync::atomic::{AtomicUsize, Ordering};
 
 use milkybar_lang::{Bits, SourceMap, Span, Type};
 use milkybar_lower::{
@@ -26,6 +27,7 @@ pub(crate) struct LineTable {
 
 impl LineTable {
     pub(crate) fn for_artifact(sources: &SourceMap, source_map: &[SourcePos]) -> Self {
+        LINE_TABLES_BUILT.fetch_add(1, Ordering::Relaxed);
         let files = index_files(sources);
         let mut rows: Vec<(u32, usize, u64)> = source_map
             .iter()
@@ -76,13 +78,51 @@ fn line_in(files: &[(usize, Vec<usize>)], span: Span) -> u64 {
     starts.partition_point(|&at| at <= span.start - start) as u64
 }
 
-pub(crate) fn sidecar_json(
-    artifact: &VerifiedArtifact,
-    functions: &[LoweredFunction],
-    line_table: &LineTable,
-    m: &Manifest,
-    source_path: &str,
-) -> String {
+static LINE_TABLES_BUILT: AtomicUsize = AtomicUsize::new(0);
+
+pub(crate) fn line_tables_built() -> usize {
+    LINE_TABLES_BUILT.load(Ordering::Relaxed)
+}
+
+pub(crate) struct ArtifactSidecar {
+    line_table: LineTable,
+    artifact_sha256: Json,
+    functions: Json,
+    lines: Json,
+}
+
+impl ArtifactSidecar {
+    pub(crate) fn new(
+        sources: &SourceMap,
+        artifact: &VerifiedArtifact,
+        functions: &[LoweredFunction],
+        source_map: &[SourcePos],
+    ) -> Self {
+        let line_table = LineTable::for_artifact(sources, source_map);
+        let functions = functions.iter().map(|f| {
+            let start = artifact.funcs()[f.vm_index].entry_pc;
+            let end = artifact.region_end(f.vm_index);
+            Json::Arr(vec![
+                f.name.as_str().into(),
+                u64::from(start).into(),
+                u64::from(end).into(),
+            ])
+        });
+        let lines: Json = line_table
+            .lines
+            .iter()
+            .map(|&(pc, line)| Json::from_iter([u64::from(pc), line]))
+            .collect();
+        Self {
+            artifact_sha256: hex_of(&artifact.artifact_hash())[2..].into(),
+            functions: functions.collect::<Json>().rendered(),
+            lines: lines.rendered(),
+            line_table,
+        }
+    }
+}
+
+pub(crate) fn sidecar_json(shared: &ArtifactSidecar, m: &Manifest, source_path: &str) -> String {
     let params = m.args.iter().map(|arg| {
         let words = match arg.layout {
             ArgLayout::Bytes { message_words } => Some(message_words),
@@ -102,25 +142,13 @@ pub(crate) fn sidecar_json(
         Json::Arr(vec![
             tag.tag.into(),
             tag.function.as_str().into(),
-            line_table.line(tag.span).into(),
+            shared.line_table.line(tag.span).into(),
             (tag.scope as u64).into(),
-        ])
-    });
-    let functions = functions.iter().map(|f| {
-        let start = artifact.funcs()[f.vm_index].entry_pc;
-        let end = artifact.region_end(f.vm_index);
-        Json::Arr(vec![
-            f.name.as_str().into(),
-            u64::from(start).into(),
-            u64::from(end).into(),
         ])
     });
     let json = Json::obj([
         ("format", FORMAT.into()),
-        (
-            "artifact_sha256",
-            hex_of(&artifact.artifact_hash())[2..].into(),
-        ),
+        ("artifact_sha256", shared.artifact_sha256.clone()),
         ("source_path", source_path.into()),
         ("symbol", m.symbol.as_str().into()),
         ("entry", (m.function_index as u64).into()),
@@ -129,15 +157,8 @@ pub(crate) fn sidecar_json(
         ("ret", m.result.wire_type().to_string().into()),
         ("result_words", result_words.into()),
         ("rejection_tags", tags.collect()),
-        ("functions", functions.collect()),
-        (
-            "lines",
-            line_table
-                .lines
-                .iter()
-                .map(|&(pc, line)| Json::from_iter([u64::from(pc), line]))
-                .collect(),
-        ),
+        ("functions", shared.functions.clone()),
+        ("lines", shared.lines.clone()),
     ]);
     format!("{json}\n")
 }
