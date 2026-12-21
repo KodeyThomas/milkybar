@@ -286,5 +286,9 @@ pub fn compile_main(args: &crate::flags::Args) {
     phase("emit", started);
     if timing_enabled() {
         eprintln!("count line-tables {}", line_tables_built());
+        eprintln!(
+            "count reachability-traversals {}",
+            milkybar_lower::reachability_traversals()
+        );
     }
 }

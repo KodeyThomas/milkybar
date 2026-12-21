@@ -99,4 +99,18 @@ fn entries_reached_from_another_entry_or_listed_twice_are_rejected() {
         kinds(&[("add", plain()), ("add", plain())]),
         [LowerErrorKind::DuplicateEntry("add".into())]
     );
+    assert_eq!(
+        kinds(&[
+            ("add", plain()),
+            ("missing", plain()),
+            ("twice", plain()),
+            ("add", plain()),
+        ]),
+        [
+            LowerErrorKind::UnknownEntry("missing".into()),
+            LowerErrorKind::DuplicateEntry("add".into()),
+            LowerErrorKind::EntryCalled("add".into()),
+            LowerErrorKind::EntryCalled("add".into()),
+        ]
+    );
 }
