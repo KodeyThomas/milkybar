@@ -184,6 +184,10 @@ pub fn lower_program_with_shape(
     lower_entries(program, &[(entry, shape.clone())], profile).map(Lowered::from)
 }
 
+pub fn reachability_traversals() -> usize {
+    validate::TRAVERSALS.load(std::sync::atomic::Ordering::Relaxed)
+}
+
 pub fn lower_entries(
     program: &ir::Program,
     entries: &[(&str, EntryShape)],
@@ -203,32 +207,34 @@ fn lower_resolved(
         span: Span::new(0, 0),
         kind,
     };
-    let mut reachable = std::collections::BTreeSet::new();
+    let mut graphs = Vec::with_capacity(entries.len());
     let mut errors = Vec::new();
     for (k, &(entry, ref shape)) in entries.iter().enumerate() {
+        let mut found = Vec::new();
+        let graph = validate::reachable_functions(program, entry, shape, prims);
+        graphs.push(graph.unwrap_or_else(|e| {
+            found = e;
+            Vec::new()
+        }));
         if entries[..k].iter().any(|(e, _)| *e == entry) {
-            errors.push(at_start(LowerErrorKind::DuplicateEntry(entry.to_string())));
-            continue;
+            found = vec![at_start(LowerErrorKind::DuplicateEntry(entry.to_string()))];
         }
-        match validate::reachable_functions(program, entry, shape, prims) {
-            Ok(graph) => reachable.extend(graph),
-            Err(mut e) => errors.append(&mut e),
-        }
+        errors.append(&mut found);
     }
     for &(entry, _) in entries {
-        for &(other, ref shape) in entries {
-            let calls = other != entry
-                && validate::reachable_functions(program, other, shape, prims)
-                    .is_ok_and(|graph| graph.iter().any(|&i| program.funcs[i].name == entry));
-            if calls {
-                errors.push(at_start(LowerErrorKind::EntryCalled(entry.to_string())));
-                break;
-            }
+        let index = program.funcs.iter().rposition(|f| f.name == entry);
+        let called = index.is_some_and(|index| {
+            (entries.iter().zip(&graphs))
+                .any(|((other, _), graph)| *other != entry && graph.binary_search(&index).is_ok())
+        });
+        if called {
+            errors.push(at_start(LowerErrorKind::EntryCalled(entry.to_string())));
         }
     }
     if !errors.is_empty() {
         return Err(errors);
     }
+    let reachable: std::collections::BTreeSet<usize> = graphs.into_iter().flatten().collect();
     let reachable: Vec<usize> = reachable.into_iter().collect();
     let shapes: Vec<(&str, &EntryShape)> = entries.iter().map(|(e, s)| (*e, s)).collect();
     emit::lower(program, &shapes, profile, &reachable, prims)

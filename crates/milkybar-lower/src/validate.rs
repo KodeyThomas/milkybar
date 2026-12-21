@@ -1,4 +1,5 @@
 use std::collections::{HashMap, HashSet};
+use std::sync::atomic::{AtomicUsize, Ordering};
 
 use milkybar_lang::TARGET_ISA;
 use milkybar_lang::ir::{self, BinOp, Expr, Place, Stmt};
@@ -66,12 +67,15 @@ impl Scopes {
     }
 }
 
+pub(crate) static TRAVERSALS: AtomicUsize = AtomicUsize::new(0);
+
 pub(crate) fn reachable_functions(
     program: &ir::Program,
     entry: &str,
     shape: &EntryShape,
     prims: Precompiles,
 ) -> Result<Vec<usize>, Vec<LowerError>> {
+    TRAVERSALS.fetch_add(1, Ordering::Relaxed);
     let cx = &Cx { program };
     if milkybar_lang::module::check_entry(entry).is_err() {
         return Err(vec![LowerError {
