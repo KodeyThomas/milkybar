@@ -4,7 +4,7 @@ use std::fmt::Write;
 use milkybar_core::codes;
 use milkybar_lang::U256;
 use milkybar_lang::value::Value;
-use milkybar_lower::{Manifest, RejectTag};
+use milkybar_lower::{Manifest, RejectTag, source_trap};
 use milkybar_proto::drive::{Abort, Schedule, Session, Stop};
 use milkybar_proto::{Channel, EntryKind};
 use milkybar_vm::outcome::TrapKind;
@@ -50,6 +50,11 @@ pub fn describe_stop(what: &str, outcome: &Outcome, profile: &Profile) -> (Statu
                 profile.stack_words_per_frame,
                 "words per frame",
             ),
+            TrapKind::User(reason) => {
+                let cause = source_trap(*reason);
+                let cause = cause.map_or_else(|| kind.to_string(), |c| c.name().to_string());
+                (Status::Failed, format!("{what} trapped: {cause}"))
+            }
             _ => (Status::Failed, format!("{what} trapped: {kind}")),
         },
         other => (Status::Failed, format!("{what} stopped: {other}")),

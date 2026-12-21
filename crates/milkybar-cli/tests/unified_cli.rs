@@ -322,8 +322,8 @@ fn c08_a_false_rule_fails_the_test_and_the_verification_separately() {
 
 #[test]
 fn an_unsupported_type_is_reported_with_the_errors_it_causes() {
-    let ws = Workspace::new("u8");
-    ws.change("approval.mb", "enabled: bool", "enabled: u8");
+    let ws = Workspace::new("bytes");
+    ws.change("approval.mb", "enabled: bool", "enabled: bytes");
     let stream = ws.stream("check approval.mb --unified");
     let codes: Vec<_> = stream.sites().iter().map(|s| (s.0, s.1, s.2)).collect();
     assert_eq!(codes[0], ("type", "L0460", 1));
@@ -396,6 +396,74 @@ fn exhausted_limits_are_not_failures_of_the_program() {
     }
     let larger = "--unified --all --profile researcher --gas 1000";
     assert!(ws.stream(&format!("check wide.mb {larger}")).ok);
+}
+
+const TRANSFER: &str = "protocol Transfer
+  [quote] Bank -> Payer send rate: 0102
+  [pay] Payer -> Bank send total: 00000000000fa708
+  verify Payer: PASS
+  verify Bank: PASS
+";
+
+#[test]
+fn integers_pass_through_all_four_commands() {
+    let ws = Workspace::new("integers");
+    ws.write("transfer.mb", &example("transfer.mb"));
+    let checked = ws.passes("check transfer.mb --unified --all");
+    assert!(checked.ends_with("lower: passed\nverify: passed\n"));
+    let tested = ws.passes("test transfer.mb --unified");
+    assert!(tested.ends_with("1 test(s) passed, 0 failed\n"), "{tested}");
+    assert_eq!(ws.passes("run transfer.mb --unified"), TRANSFER);
+    ws.passes("build transfer.mb --unified --out o");
+    assert_eq!(ws.passes("run o/Transfer --unified"), TRANSFER);
+
+    ws.copy_selected("o/Transfer", "copy");
+    let manifest = fs::read_to_string(ws.0.join("copy/build.json")).unwrap();
+    let nested = fs::read_to_string(ws.0.join("copy/Transfer.manifest.json")).unwrap();
+    for (from, to, status) in [
+        ("\"type\": \"u64\"", "\"type\": \"u32\"", "failed"),
+        ("\"type\": \"u64\"", "\"type\": \"u512\"", "unsupported"),
+        ("\"inbox_len\": 8", "\"inbox_len\": 1", "failed"),
+    ] {
+        let changed = nested.replace(from, to);
+        assert_ne!(changed, nested, "{from}");
+        ws.write("copy/Transfer.manifest.json", &changed);
+        let digest = |text: &str| sha256_hex(text.as_bytes());
+        ws.write(
+            "copy/build.json",
+            &manifest.replace(&digest(&nested), &digest(&changed)),
+        );
+        let stream = ws.stream("run copy --unified");
+        assert_eq!(statuses(&stream), [status, "skipped"], "{to}: {stream:?}");
+    }
+}
+
+#[test]
+fn an_overflow_is_reported_with_its_cause_and_site() {
+    let ws = Workspace::new("overflow");
+    let source = example("transfer.mb");
+    ws.write("role.mb", &source.replace("2_000_000", "1_000_000"));
+    let stream = ws.stream("run role.mb --unified");
+    assert_eq!(stream.sites(), [("execute", "V0001", 22, 24)]);
+    assert_eq!(stream.status("execute"), "failed");
+    assert_eq!(
+        stream.diagnostics[0].message,
+        "`Bank_step_pay_0` trapped: ArithmeticOverflow"
+    );
+
+    let max = u64::MAX;
+    ws.write(
+        "test.mb",
+        &source.replace("(1, 258) == 1;", &format!("({max}, 2) == 1;")),
+    );
+    for engine in ["", " --interpreter"] {
+        let stream = ws.stream(&format!("test test.mb --unified{engine}"));
+        assert_eq!(stream.sites(), [("test", "V0001", 2, 21)]);
+        assert_eq!(
+            stream.diagnostics[0].message,
+            "the test trapped: ArithmeticOverflow"
+        );
+    }
 }
 
 #[test]
