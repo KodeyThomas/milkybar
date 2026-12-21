@@ -1,4 +1,5 @@
 use std::fs;
+use std::io::Write;
 use std::path::{Path, PathBuf};
 use std::process;
 use std::time::Instant;
@@ -96,12 +97,17 @@ fn publish(out: &Path, plan: &[Planned]) {
     }
     let stage = stage.unwrap();
     let write = |dest: &Path, bytes: &[u8]| -> std::io::Result<()> {
-        fs::write(stage.join(dest.file_name().unwrap()), bytes)
+        fs::File::create_new(stage.join(dest.file_name().unwrap()))?.write_all(bytes)
     };
     let mut result = Ok(());
     for item in plan {
         if let Err(e) = write(&item.dest, &item.bytes) {
-            result = Err(e);
+            let dest = item.dest.display();
+            result = Err(if e.kind() == std::io::ErrorKind::AlreadyExists {
+                format!("{dest} names two outputs on this file system")
+            } else {
+                format!("{dest}: {e}")
+            });
             break;
         }
     }
@@ -109,7 +115,7 @@ fn publish(out: &Path, plan: &[Planned]) {
         for item in plan {
             let staged = stage.join(item.dest.file_name().unwrap());
             if let Err(e) = fs::rename(&staged, &item.dest) {
-                result = Err(e);
+                result = Err(format!("{}: {e}", item.dest.display()));
                 break;
             }
         }
