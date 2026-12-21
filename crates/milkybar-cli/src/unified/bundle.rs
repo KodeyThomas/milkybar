@@ -14,7 +14,7 @@ use milkybar_vm::{Profile, VerifiedArtifact};
 use super::report::Status;
 use super::session::Runnable;
 use crate::compile::{same_file, staging_directory};
-use crate::exec::{Sidecar, parse_sidecar, sidecar_path};
+use crate::exec::{Sidecar, parse_inline_sidecar, sidecar_path};
 use crate::json::Json;
 
 const FORMAT: &str = "milkybar-build-1";
@@ -549,7 +549,7 @@ impl Bundle {
         sidecar_file: &str,
         symbol: &str,
     ) -> Result<(), String> {
-        let sidecar = parse_sidecar(files.text(sidecar_file, ENTRY_MANIFEST)?)
+        let sidecar = parse_inline_sidecar(files.text(sidecar_file, ENTRY_MANIFEST)?)
             .map_err(|e| format!("`{sidecar_file}`: {e}"))?;
         if sidecar.manifest.symbol != symbol {
             return Err(format!("`{sidecar_file}` is not for the entry `{symbol}`"));
@@ -738,7 +738,7 @@ mod tests {
         let (_, root, text) = sources.files().next().unwrap();
         let program = milkybar_lang::compile(text).unwrap();
         let lowered = milkybar_lower::lower_program(&program, "f", profile).unwrap();
-        let shared = ArtifactSidecar::new(
+        let shared = ArtifactSidecar::inline(
             sources,
             &lowered.artifact,
             &lowered.functions,

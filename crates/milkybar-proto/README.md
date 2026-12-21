@@ -409,7 +409,10 @@ writes `DIR/<Protocol>.mb`, one `DIR/<Role>.mbvm` per role,
 `DIR/<Protocol>.verify_global.mbvm` when there is a global block (role names
 hold no `.`, so the paths never collide), one `milkybar lower exec` sidecar
 per entry, `<artifact>.<entry>.manifest.json` (so each entry also runs on its
-own: `milkybar lower exec DIR/Prover.mbvm --entry Prover_setup ...`), and the
+own: `milkybar lower exec DIR/Prover.mbvm --entry Prover_setup ...`), one source
+map per artifact, `<artifact>.map.json`, that its sidecars share (see
+[sidecar formats](../milkybar-lower/README.md#sidecar-formats);
+`--legacy-sidecars` writes self-contained sidecars instead), and the
 protocol manifest `DIR/<Protocol>.manifest.json`
 (`milkybar-proto-manifest-5`):
 

@@ -335,7 +335,8 @@ selected build of another root or entry.
 checks the format, language, ISA and gas schedule versions, the profile, every
 digest, that no path is a symlink or leaves the directory, that both manifests agree
 and that each artifact passes the VM verifier. An unknown version is `unsupported`,
-never read as an older format. The nested manifests are the legacy ones, so
+never read as an older format. The nested manifests are the legacy ones
+(`milkybar-lower-manifest-2` for an entry, with its own line table), so
 `milkybar lower exec` runs a single entry of a build. They record only root line
 numbers: a failure in a build has no source span, and one in an imported function
 names the function without a line.

@@ -6,7 +6,7 @@ use std::time::Instant;
 
 use milkybar_lower::LoweredSet;
 
-use crate::exec::{ArtifactSidecar, line_tables_built, sidecar_json, sidecar_path};
+use crate::exec::{ArtifactSidecar, line_tables_built, map_path, sidecar_json, sidecar_path};
 use crate::vm_run::{CheckPolicy, fail, load_protocol, named_profile};
 
 fn usage(message: &str) -> ! {
@@ -126,32 +126,46 @@ fn publish(out: &Path, plan: &[Planned]) {
     }
 }
 
-fn emit_plan(
-    out: &Path,
-    g: &milkybar_proto::Generated,
-    set: &LoweredSet,
-    sources: &milkybar_lang::SourceMap,
-    role: Option<&str>,
-    source_path: &str,
-    plan: &mut Vec<Planned>,
-) -> String {
-    let rel = milkybar_proto::manifest::artifact_path(g, role);
-    let dest = out.join(&rel);
-    plan.push(Planned {
-        dest: dest.clone(),
-        bytes: set.bytes.clone(),
-    });
-    let file = dest.display().to_string();
-    let shared = ArtifactSidecar::new(sources, &set.artifact, &set.functions, &set.source_map);
-    for m in &set.entries {
-        let sidecar = sidecar_path(&file, Some(&m.symbol));
-        let json = sidecar_json(&shared, m, source_path);
+struct Emitter<'a> {
+    out: &'a Path,
+    generated: &'a milkybar_proto::Generated,
+    sources: &'a milkybar_lang::SourceMap,
+    source_path: &'a str,
+    legacy_sidecars: bool,
+}
+
+impl Emitter<'_> {
+    fn plan(&self, set: &LoweredSet, role: Option<&str>, plan: &mut Vec<Planned>) -> String {
+        let rel = milkybar_proto::manifest::artifact_path(self.generated, role);
+        let dest = self.out.join(&rel);
         plan.push(Planned {
-            dest: Path::new(&sidecar).to_path_buf(),
-            bytes: json.into_bytes(),
+            dest: dest.clone(),
+            bytes: set.bytes.clone(),
         });
+        let file = dest.display().to_string();
+        let shared = if self.legacy_sidecars {
+            ArtifactSidecar::inline(self.sources, &set.artifact, &set.functions, &set.source_map)
+        } else {
+            let (shared, map) = ArtifactSidecar::with_shared_map(
+                self.sources,
+                &set.artifact,
+                &set.functions,
+                &set.source_map,
+            );
+            plan.push(Planned {
+                dest: map_path(&file).into(),
+                bytes: map.into_bytes(),
+            });
+            shared
+        };
+        for m in &set.entries {
+            plan.push(Planned {
+                dest: sidecar_path(&file, Some(&m.symbol)).into(),
+                bytes: sidecar_json(&shared, m, self.source_path).into_bytes(),
+            });
+        }
+        format!("{} bytes in {file}", set.bytes.len())
     }
-    format!("{} bytes in {file}", set.bytes.len())
 }
 
 pub fn compile_main(args: &crate::flags::Args) {
@@ -164,6 +178,10 @@ pub fn compile_main(args: &crate::flags::Args) {
     let Some(out) = args.value("--out").map(Path::new) else {
         usage("missing --out DIR")
     };
+    let legacy_sidecars = args.has("--legacy-sidecars");
+    if source_only && legacy_sidecars {
+        usage("--emit-source-only takes no --legacy-sidecars");
+    }
     let profile = match (source_only, name, gas) {
         (true, None, None) => None,
         (true, _, _) => usage("--emit-source-only takes no --profile or --gas"),
@@ -231,6 +249,13 @@ pub fn compile_main(args: &crate::flags::Args) {
         bytes: generated_source,
         dest: program_path.clone(),
     }];
+    let emitter = Emitter {
+        out,
+        generated: &g,
+        sources: &artifacts.sources,
+        source_path: &source_path,
+        legacy_sidecars,
+    };
     let mut summaries: Vec<String> = Vec::new();
     for (role, set) in g.roles.iter().zip(&artifacts.roles) {
         let largest = role
@@ -240,15 +265,7 @@ pub fn compile_main(args: &crate::flags::Args) {
             .max()
             .unwrap_or(0);
         let artifact = set.as_ref().map_or("no artifact".into(), |set| {
-            let written = emit_plan(
-                out,
-                &g,
-                set,
-                &artifacts.sources,
-                Some(&role.name),
-                &source_path,
-                &mut plan,
-            );
+            let written = emitter.plan(set, Some(&role.name), &mut plan);
             format!("{} entries, {written}", set.entries.len())
         });
         summaries.push(format!(
@@ -257,15 +274,7 @@ pub fn compile_main(args: &crate::flags::Args) {
         ));
     }
     if let Some(set) = &artifacts.global_verify {
-        let written = emit_plan(
-            out,
-            &g,
-            set,
-            &artifacts.sources,
-            None,
-            &source_path,
-            &mut plan,
-        );
+        let written = emitter.plan(set, None, &mut plan);
         summaries.push(format!("  verify_global: {written}"));
     }
     let manifest_path = out.join(format!("{}.manifest.json", g.protocol));

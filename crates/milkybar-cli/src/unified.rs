@@ -620,8 +620,12 @@ impl Compiler<'_> {
         for (role, set) in direct.roles.iter().zip(&artifacts.roles) {
             let Some(set) = set else { continue };
             let path = format!("{}.mbvm", role.name);
-            let shared =
-                ArtifactSidecar::new(self.sources, &set.artifact, &set.functions, &set.source_map);
+            let shared = ArtifactSidecar::inline(
+                self.sources,
+                &set.artifact,
+                &set.functions,
+                &set.source_map,
+            );
             for m in &set.entries {
                 files.push(Payload {
                     path: sidecar_path(&path, Some(&m.symbol)),
@@ -664,7 +668,7 @@ impl Compiler<'_> {
         let lowered = lowered.expect("a function that passes `lower` has an artifact");
         let path = format!("{name}.mbvm");
         let manifest = sidecar_path(&path, None);
-        let shared = ArtifactSidecar::new(
+        let shared = ArtifactSidecar::inline(
             self.sources,
             &lowered.artifact,
             &lowered.functions,

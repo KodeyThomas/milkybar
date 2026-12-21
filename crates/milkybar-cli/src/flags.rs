@@ -310,6 +310,10 @@ const COMMANDS: &[Command] = &[
                 "--emit-source-only",
                 "stop after generating type-checked source",
             ),
+            switch(
+                "--legacy-sidecars",
+                "write self-contained milkybar-lower-manifest-2 sidecars, without shared source maps",
+            ),
             opt("--out", "DIR", "output directory"),
         ],
         shared: &[],
