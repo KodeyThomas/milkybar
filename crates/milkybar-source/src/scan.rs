@@ -586,20 +586,29 @@ pub fn parse_expression(source: &str) -> Result<Expr, ScanDiagnostic> {
         Ok(tokens) => tokens,
         Err(errors) => return Err(errors.into_iter().next().expect("scan returned no errors")),
     };
-    let mut parser = Parser {
-        tokens: &tokens,
-        pos: 0,
-        depth: 0,
-    };
-    let expr = parser.parse_expr()?;
-    if !matches!(parser.peek().kind, TokenKind::Eof) {
+    let (expr, pos) = parse_expression_at(&tokens, 0)?;
+    let next = &tokens[pos];
+    if !matches!(next.kind, TokenKind::Eof) {
         return Err(ScanDiagnostic::error(
             "SYNTAX",
-            format!("unexpected trailing {}", describe(parser.peek())),
-            parser.peek().span,
+            format!("unexpected trailing {}", describe(next)),
+            next.span,
         ));
     }
     Ok(expr)
+}
+
+pub fn parse_expression_at(
+    tokens: &[Token<'_>],
+    pos: usize,
+) -> Result<(Expr, usize), ScanDiagnostic> {
+    let mut parser = Parser {
+        tokens,
+        pos,
+        depth: 0,
+    };
+    let expr = parser.parse_expr()?;
+    Ok((expr, parser.pos))
 }
 
 fn describe(token: &Token<'_>) -> String {
