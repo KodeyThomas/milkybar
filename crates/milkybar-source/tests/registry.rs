@@ -109,30 +109,70 @@ fn v2_json_reports_char_columns_and_related_sites_in_other_files() {
     let imported = registry.add("lib.mb", "pub fn helper() -> u64 { return é; }");
     let d = Diagnostic::error(
         "L9999",
-        Stage::Check,
+        Stage::Resolve,
         "unknown name `nope`",
         FileSpan::new(root, 9, 13),
     )
     .with_related("defined here", FileSpan::new(imported, 7, 13))
     .with_help("check the spelling");
-    let json = milkybar_source::diagnostic_json_v2(&registry, &d);
-    assert!(json.contains(r#""v":2"#), "{json}");
-    assert!(json.contains(r#""kind":"diagnostic""#), "{json}");
-    assert!(json.contains(r#""path":"root.mb""#), "{json}");
-    assert!(json.contains(r#""column":10"#), "{json}");
-    assert!(json.contains(r#""related":[{"column":8,"end":13,"line":1,"message":"defined here","path":"lib.mb","start":7}]"#), "{json}");
-    assert!(json.contains(r#""discipline":false"#), "{json}");
-    assert!(json.contains(r#""stage":"check""#), "{json}");
+    assert_eq!(
+        milkybar_source::diagnostic_json_v2(&registry, &d),
+        concat!(
+            r#"{"code":"L9999","discipline":false,"help":"check the spelling","kind":"diagnostic","#,
+            r#""message":"unknown name `nope`","#,
+            r#""related":[{"column":8,"end":13,"line":1,"message":"defined here","path":"lib.mb","start":7}],"#,
+            r#""severity":"error","#,
+            r#""site":{"column":10,"end":13,"line":1,"path":"root.mb","start":9},"#,
+            r#""stage":"resolve","v":2}"#
+        )
+    );
     assert!(d.validate(&registry).is_ok());
     assert!(d.is_ill_formed());
     let disciplined = Diagnostic::error(
         "M0000",
-        Stage::Check,
+        Stage::Secrecy,
         "secret sent",
         FileSpan::new(root, 0, 0),
     )
     .with_discipline(true);
     assert!(!disciplined.is_ill_formed());
     assert_eq!(Severity::Warning.as_str(), "warning");
-    assert_eq!(Stage::from_name("parse"), Stage::Parse);
+}
+
+#[test]
+fn v2_json_keeps_required_keys_without_a_site_or_related_sites() {
+    let unplaced = Diagnostic::error(
+        "L0440",
+        Stage::Resolve,
+        "import not found",
+        FileSpan::new(milkybar_source::SourceId(0), 0, 0),
+    );
+    assert_eq!(
+        milkybar_source::diagnostic_json_v2(&Registry::new(), &unplaced),
+        concat!(
+            r#"{"code":"L0440","discipline":false,"kind":"diagnostic","message":"import not found","#,
+            r#""related":[],"severity":"error","site":null,"stage":"resolve","v":2}"#
+        )
+    );
+}
+
+#[test]
+fn stage_names_are_those_of_the_unified_record_schema() {
+    let schema = include_str!("../../../docs/single-language/schemas/unified-jsonl-v2.schema.json");
+    let names = [
+        Stage::Parse,
+        Stage::Resolve,
+        Stage::Type,
+        Stage::Effects,
+        Stage::Secrecy,
+        Stage::Lower,
+        Stage::Verify,
+        Stage::Publish,
+        Stage::Execute,
+        Stage::Test,
+        Stage::Property,
+    ]
+    .map(|stage| format!("\"{}\"", stage.as_str()));
+    let expected = format!("\"stage\": {{ \"enum\": [{}] }}", names.join(", "));
+    assert!(schema.contains(&expected), "{expected}");
 }

@@ -12,7 +12,7 @@ fn shared_diagnostic_keeps_import_site_and_separates_columns() {
         "helper defined here",
         Some(Span::new(lib_base + 7, lib_base + 13)),
     );
-    let shared = d.into_shared(&sources, Stage::Check).expect("converts");
+    let shared = d.into_shared(&sources, Stage::Resolve).expect("converts");
     assert_eq!(shared.span.file, milkybar_source::SourceId(0));
     assert_eq!(shared.span.start, 13);
     assert_eq!(shared.related.len(), 1);
@@ -34,7 +34,7 @@ fn shared_conversion_rejects_spans_crossing_files() {
     sources.add("root.mb", "abc");
     sources.add("lib.mb", "def");
     let d = Diagnostic::error("L9999", "crossing", Span::new(2, 5));
-    assert!(d.into_shared(&sources, Stage::Check).is_none());
+    assert!(d.into_shared(&sources, Stage::Resolve).is_none());
 }
 
 #[test]

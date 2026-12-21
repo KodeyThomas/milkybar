@@ -13,9 +13,10 @@ spans.
 
 `Diagnostic` carries severity, original code, stage, primary span, related
 spans, help and a discipline classification. `diagnostic_json_v2` emits the
-versioned JSON schema for mixed-file diagnostics: `v` is 2, `column` is a
-1-based character column, `start`/`end` are byte offsets within the named
-file, and `related` entries carry their own file and position.
+`diagnostic` record of the unified JSONL v2 schema (SPEC O4), and `Stage` is
+that schema's list of stages. `column` is a 1-based character column,
+`start`/`end` are byte offsets within the named file, and `related` entries
+carry their own file and position.
 
 `scan` is the shared, dialect-neutral scanner and expression parser used by
 the P4 comparison path and the Preview checker. It preserves literal spelling

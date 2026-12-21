@@ -236,12 +236,14 @@ non-empty input, stderr replaces the cascade with a two-line recovery message on
 a terminal, appends a trailing `hint:` when piped, or emits a `note` record in
 `--json` mode (always exiting `1`). Semantic errors never trigger this hint.
 
-Shared diagnostics (`milkybar-source`, used for mixed files) use schema v2:
-`v`, `kind`, `path`, `code`, `severity`, `stage`, `discipline`, `start`, `end`,
-`line`, `column`, `message`, optional `help`, and optional `related`. Here
+Shared diagnostics (`milkybar-source`, used for mixed files) are `diagnostic`
+records of the [unified JSONL v2 schema](../../docs/single-language/schemas/unified-jsonl-v2.schema.json):
+`v`, `kind`, `code`, `severity`, `stage`, `message`, `site` and `related`, plus
+`discipline` and an optional `help`. `site` is null or has `path`, `start`,
+`end`, `line` and `column`. Here
 `start`/`end` are 0-based half-open UTF-8 byte offsets within the named file
-and `column` is a 1-based character column; each `related` entry has its own
-`path`, byte range, `line`, character `column` and `message`, so a site in an
+and `column` is a 1-based character column; each `related` entry is a site
+with a `message`, and the list is empty if there are none, so a site in an
 imported file is reported under that file, never mapped to the root. The v1
 `--json` output above is unchanged, including its per-dialect column
 conventions.

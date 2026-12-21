@@ -204,31 +204,33 @@ impl Severity {
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Stage {
-    Lex,
     Parse,
-    Check,
+    Resolve,
+    Type,
+    Effects,
+    Secrecy,
     Lower,
-    Other,
+    Verify,
+    Publish,
+    Execute,
+    Test,
+    Property,
 }
 
 impl Stage {
     pub fn as_str(self) -> &'static str {
         match self {
-            Self::Lex => "lex",
             Self::Parse => "parse",
-            Self::Check => "check",
+            Self::Resolve => "resolve",
+            Self::Type => "type",
+            Self::Effects => "effects",
+            Self::Secrecy => "secrecy",
             Self::Lower => "lower",
-            Self::Other => "other",
-        }
-    }
-
-    pub fn from_name(name: &str) -> Self {
-        match name {
-            "lex" => Self::Lex,
-            "parse" => Self::Parse,
-            "check" => Self::Check,
-            "lower" => Self::Lower,
-            _ => Self::Other,
+            Self::Verify => "verify",
+            Self::Publish => "publish",
+            Self::Execute => "execute",
+            Self::Test => "test",
+            Self::Property => "property",
         }
     }
 }
@@ -341,7 +343,7 @@ fn json_string(text: &str) -> String {
     out
 }
 
-fn position_json(registry: &Registry, span: FileSpan) -> Option<BTreeMap<&'static str, String>> {
+fn site_json(registry: &Registry, span: FileSpan) -> Option<BTreeMap<&'static str, String>> {
     let path = registry.path(span.file)?;
     let (line, column) = registry.char_line_col(span)?;
     let mut map = BTreeMap::new();
@@ -380,20 +382,18 @@ pub fn diagnostic_json_v2(registry: &Registry, d: &Diagnostic) -> String {
     if let Some(help) = &d.help {
         map.insert("help", json_string(help));
     }
-    if let Some(position) = position_json(registry, d.span) {
-        for (key, value) in position {
-            map.insert(key, value);
-        }
-    }
-    if !d.related.is_empty() {
-        let mut entries = Vec::new();
-        for related in &d.related {
-            if let Some(mut position) = position_json(registry, related.span) {
-                position.insert("message", json_string(&related.message));
-                entries.push(object_json(&position));
-            }
-        }
-        map.insert("related", format!("[{}]", entries.join(",")));
-    }
+    let site = site_json(registry, d.span);
+    map.insert(
+        "site",
+        site.map_or_else(|| "null".to_string(), |site| object_json(&site)),
+    );
+    let related: Vec<_> = (d.related.iter())
+        .filter_map(|related| {
+            let mut site = site_json(registry, related.span)?;
+            site.insert("message", json_string(&related.message));
+            Some(object_json(&site))
+        })
+        .collect();
+    map.insert("related", format!("[{}]", related.join(",")));
     object_json(&map)
 }
