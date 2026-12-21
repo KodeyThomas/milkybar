@@ -25,12 +25,18 @@ fn run_cmd(dir: &Path, args: &[&str], stdin: Option<&str>, env: &[(&str, &str)])
     cmd.stdout(Stdio::piped()).stderr(Stdio::piped());
     let mut child = cmd.spawn().expect("spawn milkybar");
     if let Some(input) = stdin {
-        child
+        let written = child
             .stdin
             .as_mut()
             .expect("stdin pipe")
-            .write_all(input.as_bytes())
-            .expect("write stdin");
+            .write_all(input.as_bytes());
+        if let Err(err) = written {
+            assert_ne!(
+                err.kind(),
+                std::io::ErrorKind::BrokenPipe,
+                "write stdin: {err}"
+            );
+        }
     }
     child.wait_with_output().expect("wait milkybar")
 }
