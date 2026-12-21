@@ -1,6 +1,7 @@
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::process;
+use std::time::Instant;
 
 use milkybar_lower::LoweredSet;
 
@@ -60,6 +61,12 @@ fn check_plan(input: &Path, plan: &[Planned]) {
             ),
             Err(_) => {}
         }
+    }
+}
+
+fn phase(label: &str, started: Instant) {
+    if std::env::var_os("MILKYBAR_TIMING").is_some_and(|v| v != "0") {
+        eprintln!("timing {label} {} ms", started.elapsed().as_millis());
     }
 }
 
@@ -163,12 +170,16 @@ pub fn compile_main(args: &crate::flags::Args) {
             Some("--profile is required unless --emit-source-only"),
         )),
     };
+    let started = Instant::now();
     let (source, proto) = load_protocol(path, CheckPolicy::Refuse("compile"));
     let g = milkybar_proto::generate(&proto).unwrap_or_else(|d| {
         eprint!("{}", crate::diag::render(&d, path, &source));
         process::exit(1);
     });
+    phase("generate", started);
+    let started = Instant::now();
     let prepared = milkybar_proto::artifact::prepare(&g).unwrap_or_else(|e| fail(&e, 1));
+    phase("prepare", started);
     for d in milkybar_lang::secrecy::check(prepared.program())
         .iter()
         .filter(|d| d.severity == milkybar_lang::Severity::Error)
@@ -205,9 +216,12 @@ pub fn compile_main(args: &crate::flags::Args) {
         return;
     };
     let generated_source = prepared.source().as_bytes().to_vec();
+    let started = Instant::now();
     let artifacts = prepared
         .lower(&profile)
         .unwrap_or_else(|e| fail(&format!("lowering failed: {e}"), 1));
+    phase("lower", started);
+    let started = Instant::now();
     let source_path = program_path.display().to_string();
     let mut plan = vec![Planned {
         bytes: generated_source,
@@ -271,4 +285,5 @@ pub fn compile_main(args: &crate::flags::Args) {
         println!("{line}");
     }
     println!("  manifest {}", manifest_path.display());
+    phase("emit", started);
 }
