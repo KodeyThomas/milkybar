@@ -19,18 +19,70 @@ pub(crate) fn sidecar_path(artifact: &str, entry: Option<&str>) -> String {
     }
 }
 
+pub(crate) struct LineTable {
+    files: Vec<(usize, Vec<usize>)>,
+    lines: Vec<(u32, u64)>,
+}
+
+impl LineTable {
+    pub(crate) fn for_artifact(sources: &SourceMap, source_map: &[SourcePos]) -> Self {
+        let files = index_files(sources);
+        let mut rows: Vec<(u32, usize, u64)> = source_map
+            .iter()
+            .map(|p| (p.pc, p.span.start, line_in(&files, p.span)))
+            .collect();
+        rows.sort_unstable();
+        let lines = rows.into_iter().map(|(pc, _, line)| (pc, line)).collect();
+        Self { files, lines }
+    }
+
+    pub(crate) fn line(&self, span: Span) -> u64 {
+        line_in(&self.files, span)
+    }
+}
+
+fn index_files(sources: &SourceMap) -> Vec<(usize, Vec<usize>)> {
+    let mut files = Vec::new();
+    let mut start = 0;
+    loop {
+        let (file_start, _, text) = sources.file(start);
+        if file_start != start {
+            break;
+        }
+        let mut starts = vec![0];
+        starts.extend(
+            text.bytes()
+                .enumerate()
+                .filter(|&(_, b)| b == b'\n')
+                .map(|(i, _)| i + 1),
+        );
+        files.push((start, starts));
+        let next = start + text.len() + 1;
+        if sources.file(next).0 != next {
+            break;
+        }
+        start = next;
+    }
+    files
+}
+
+fn line_in(files: &[(usize, Vec<usize>)], span: Span) -> u64 {
+    let Some((start, starts)) = files.iter().rev().find(|(start, _)| *start <= span.start) else {
+        return 1;
+    };
+    if *start != 0 {
+        return 0;
+    }
+    starts.partition_point(|&at| at <= span.start - start) as u64
+}
+
 pub(crate) fn sidecar_json(
     artifact: &VerifiedArtifact,
     functions: &[LoweredFunction],
-    source_map: &[SourcePos],
+    line_table: &LineTable,
     m: &Manifest,
-    sources: &SourceMap,
     source_path: &str,
 ) -> String {
-    let line = |span: Span| {
-        let site = crate::root::site(sources, span);
-        site.module.map_or(site.line as u64, |_| 0)
-    };
     let params = m.args.iter().map(|arg| {
         let words = match arg.layout {
             ArgLayout::Bytes { message_words } => Some(message_words),
@@ -50,7 +102,7 @@ pub(crate) fn sidecar_json(
         Json::Arr(vec![
             tag.tag.into(),
             tag.function.as_str().into(),
-            line(tag.span).into(),
+            line_table.line(tag.span).into(),
             (tag.scope as u64).into(),
         ])
     });
@@ -63,11 +115,6 @@ pub(crate) fn sidecar_json(
             u64::from(end).into(),
         ])
     });
-    let mut lines: Vec<_> = source_map
-        .iter()
-        .map(|p| (p.pc, p.span.start, line(p.span)))
-        .collect();
-    lines.sort_unstable();
     let json = Json::obj([
         ("format", FORMAT.into()),
         (
@@ -85,9 +132,10 @@ pub(crate) fn sidecar_json(
         ("functions", functions.collect()),
         (
             "lines",
-            lines
+            line_table
+                .lines
                 .iter()
-                .map(|&(pc, _, line)| Json::from_iter([u64::from(pc), line]))
+                .map(|&(pc, line)| Json::from_iter([u64::from(pc), line]))
                 .collect(),
         ),
     ]);
@@ -299,7 +347,46 @@ pub(crate) fn lower_exec(parsed: &Parsed, profile: &Profile) {
 
 #[cfg(test)]
 mod tests {
-    use super::parse_type;
+    use milkybar_lower::SourcePos;
+
+    use super::{LineTable, parse_type};
+    use milkybar_lang::{SourceMap, Span};
+
+    #[test]
+    fn line_table_matches_site_resolution() {
+        let mut sources = SourceMap::default();
+        sources.add("main.mb", "one\ntwo\nthree");
+        let module_start = sources.add("lib.mb", "a\nb\n");
+        let table = LineTable::for_artifact(&sources, &[]);
+        let expected = |at: usize| {
+            let site = crate::root::site(&sources, Span::new(at, at));
+            site.module.map_or(site.line as u64, |_| 0)
+        };
+        for at in 0..=module_start + 4 {
+            assert_eq!(table.line(Span::new(at, at)), expected(at), "offset {at}");
+        }
+        assert_eq!(table.line(Span::new(0, 0)), 1);
+        assert_eq!(table.line(Span::new(3, 3)), 1);
+        assert_eq!(table.line(Span::new(4, 4)), 2);
+        assert_eq!(table.line(Span::new(13, 13)), 3);
+        assert_eq!(table.line(Span::new(module_start, module_start)), 0);
+    }
+
+    #[test]
+    fn line_table_sorts_duplicate_pcs_by_span_start() {
+        let mut sources = SourceMap::default();
+        sources.add("main.mb", "one\ntwo\nthree");
+        let entry = |pc, start| SourcePos {
+            function: 0,
+            pc,
+            span: Span::new(start, start),
+        };
+        let table = LineTable::for_artifact(
+            &sources,
+            &[entry(5, 4), entry(5, 0), entry(3, 8), entry(5, 8)],
+        );
+        assert_eq!(table.lines, vec![(3, 3), (5, 1), (5, 2), (5, 3)]);
+    }
 
     #[test]
     fn entry_types_round_trip() {
