@@ -1,0 +1,18 @@
+import "rules.mb" as rules;
+
+protocol Approval {
+    role Client {}
+    role Server {}
+
+    step submit {
+        Client { let enabled = true; }
+        Client -> Server: enabled;
+        Server { let ok = rules::accepted(enabled); }
+    }
+
+    verify Server { assert ok; }
+}
+
+test "enabled requests pass" {
+    assert(rules::accepted(true));
+}

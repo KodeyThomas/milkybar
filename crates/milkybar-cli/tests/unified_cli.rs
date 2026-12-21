@@ -1,0 +1,889 @@
+mod common;
+#[path = "../src/json.rs"]
+#[allow(dead_code)]
+mod json;
+#[path = "common/stream.rs"]
+mod stream;
+
+use std::collections::BTreeMap;
+use std::fs;
+use std::io::Write;
+use std::path::{Path, PathBuf};
+use std::process::{Command, Output, Stdio};
+
+use common::{repo_root, run_in, temp_path, text};
+use milkybar_proto::manifest::sha256_hex;
+use stream::{Stream, assert_build_manifest};
+
+const TRANSCRIPT: &str =
+    "protocol Approval\n  [submit] Client -> Server send enabled: 01\n  verify Server: PASS\n";
+const PASSING_TEST: &str = "ok: enabled requests pass (gas 135)\n";
+const ANALYSIS: [&str; 5] = ["parse", "resolve", "type", "effects", "secrecy"];
+
+struct Workspace(PathBuf);
+
+impl Drop for Workspace {
+    fn drop(&mut self) {
+        let _ = fs::remove_dir_all(&self.0);
+    }
+}
+
+fn example(name: &str) -> String {
+    fs::read_to_string(repo_root().join("examples/unified").join(name)).unwrap()
+}
+
+impl Workspace {
+    fn new(name: &str) -> Self {
+        let workspace = Self(temp_path("unified", name));
+        fs::create_dir_all(&workspace.0).unwrap();
+        for file in ["approval.mb", "approval_imported.mb", "rules.mb"] {
+            workspace.write(file, &example(file));
+        }
+        workspace
+    }
+
+    fn write(&self, path: &str, text: &str) {
+        fs::write(self.0.join(path), text).unwrap();
+    }
+
+    fn change(&self, path: &str, from: &str, to: &str) {
+        let before = fs::read_to_string(self.0.join(path)).unwrap();
+        assert!(before.contains(from), "{path} has no {from:?}");
+        self.write(path, &before.replace(from, to));
+    }
+
+    fn run(&self, command: &str) -> Output {
+        run_in(&self.0, &command.split(' ').collect::<Vec<_>>())
+    }
+
+    fn passes(&self, command: &str) -> String {
+        let out = self.run(command);
+        assert_eq!(out.status.code(), Some(0), "{command}: {}", text(&out));
+        String::from_utf8(out.stdout).unwrap()
+    }
+
+    fn fails(&self, command: &str, code: i32) -> String {
+        let out = self.run(command);
+        assert_eq!(out.status.code(), Some(code), "{command}: {}", text(&out));
+        String::from_utf8(out.stderr).unwrap()
+    }
+
+    fn stream(&self, command: &str) -> Stream {
+        let out = self.run(&format!("{command} --json"));
+        let stdout = String::from_utf8(out.stdout.clone()).unwrap();
+        let stream = stream::read(&stdout).unwrap_or_else(|e| panic!("{command}: {e}\n{stdout}"));
+        assert_eq!(out.status.success(), stream.ok, "{command}: {}", text(&out));
+        stream
+    }
+
+    fn files(&self, dir: &str) -> BTreeMap<PathBuf, Vec<u8>> {
+        let mut found = BTreeMap::new();
+        let mut pending = vec![self.0.join(dir)];
+        while let Some(dir) = pending.pop() {
+            for entry in fs::read_dir(dir).unwrap() {
+                let path = entry.unwrap().path();
+                if path.is_dir() {
+                    pending.push(path);
+                } else {
+                    let bytes = fs::read(&path).unwrap();
+                    found.insert(path, bytes);
+                }
+            }
+        }
+        found
+    }
+
+    fn selected(&self, home: &str) -> PathBuf {
+        let id = fs::read_to_string(self.0.join(home).join("current")).unwrap();
+        self.0.join(home).join("builds").join(id.trim_end())
+    }
+
+    fn copy_selected(&self, home: &str, to: &str) -> PathBuf {
+        let copy = self.0.join(to);
+        fs::create_dir_all(&copy).unwrap();
+        for entry in fs::read_dir(self.selected(home)).unwrap() {
+            let path = entry.unwrap().path();
+            fs::copy(&path, copy.join(path.file_name().unwrap())).unwrap();
+        }
+        copy
+    }
+}
+
+fn statuses(stream: &Stream) -> Vec<&str> {
+    stream.stages.iter().map(|(_, s)| s.as_str()).collect()
+}
+
+fn names(stream: &Stream) -> Vec<&str> {
+    stream
+        .stages
+        .iter()
+        .map(|(name, _)| name.as_str())
+        .collect()
+}
+
+#[test]
+fn c01_c02_all_four_commands_accept_both_versions_of_approval() {
+    let ws = Workspace::new("approval");
+    for (root, out) in [("approval.mb", "one"), ("approval_imported.mb", "two")] {
+        let before = ws.files("").len();
+        let checked = ws.passes(&format!("check {root} --unified --all --profile default"));
+        let expected: String = (ANALYSIS.iter().chain(&["lower", "verify"]))
+            .map(|stage| format!("{stage}: passed\n"))
+            .collect();
+        assert_eq!(checked, expected);
+        let tested = ws.passes(&format!("test {root} --unified"));
+        let summary = "summary: 1 test(s) passed, 0 failed\n";
+        assert_eq!(tested, format!("{PASSING_TEST}{summary}"));
+        assert_eq!(ws.passes(&format!("run {root} --unified")), TRANSCRIPT);
+        assert_eq!(ws.files("").len(), before, "only `build` writes files");
+
+        let built = ws.passes(&format!("build {root} --unified --out {out}"));
+        let home = format!("{out}/Approval");
+        let selected = ws.selected(&home);
+        let shown = selected.strip_prefix(&ws.0).unwrap().display();
+        assert_eq!(built, format!("built Approval: {shown}\n"));
+        assert_eq!(ws.passes(&format!("run {home} --unified")), TRANSCRIPT);
+        assert_eq!(ws.passes(&format!("run {shown} --unified")), TRANSCRIPT);
+        assert_eq!(fs::read_to_string(ws.0.join(root)).unwrap(), example(root));
+    }
+    let library = ws.passes("test rules.mb --unified");
+    assert!(library.starts_with("ok: library self check ("), "{library}");
+}
+
+#[test]
+fn every_command_emits_a_valid_stream() {
+    let ws = Workspace::new("streams");
+    for root in ["approval.mb", "approval_imported.mb"] {
+        for (command, after) in [
+            ("check ROOT --unified", &[][..]),
+            ("check ROOT --unified --all", &["lower", "verify"]),
+            ("test ROOT --unified", &["lower", "verify", "test"]),
+            ("test ROOT --unified --interpreter", &["test"]),
+            (
+                "build ROOT --unified --out ROOT.out",
+                &["lower", "verify", "publish"],
+            ),
+            ("run ROOT --unified", &["lower", "verify", "execute"]),
+        ] {
+            let command = command.replace("ROOT", root);
+            let stream = ws.stream(&command);
+            assert!(stream.ok && stream.diagnostics.is_empty(), "{command}");
+            assert!(command.starts_with(&stream.command));
+            assert_eq!(stream.root, root);
+            assert_eq!(names(&stream), [&ANALYSIS, after].concat(), "{command}");
+        }
+        let stream = ws.stream(&format!("run {root}.out/Approval --unified"));
+        assert_eq!(names(&stream), ["verify", "execute"]);
+    }
+    let out = ws.run("run approval.mb --unified --json");
+    assert_eq!(String::from_utf8(out.stderr).unwrap(), TRANSCRIPT);
+}
+
+#[test]
+fn c57_c58_a_reader_rejects_truncated_and_unknown_records() {
+    let ws = Workspace::new("reader");
+    let valid = ws.passes("check approval.mb --unified --json");
+    assert!(stream::read(&valid).is_ok());
+    let without_last = valid.trim_end().rsplit_once('\n').unwrap().0;
+    assert!(stream::read(without_last).is_err());
+    let extended = valid.replace("\"ok\":true", "\"ok\":true,\"note\":\"later\"");
+    assert_ne!(extended, valid);
+    assert!(stream::read(&extended).is_ok());
+    for (from, to) in [
+        ("\"passed\"", "\"finished\""),
+        ("\"v\":2", "\"v\":3"),
+        ("\"v\":2", "\"v\":2,\"v\":2"),
+        ("\"kind\":\"stage\"", "\"kind\":\"step\""),
+        ("\"errors\":0", "\"errors\":1"),
+        ("\"ok\":true", "\"ok\":false"),
+        ("\"stage\":\"type\"", "\"stage\":\"parse\""),
+    ] {
+        let changed = valid.replacen(from, to, 1);
+        assert_ne!(changed, valid, "{from}");
+        assert!(stream::read(&changed).is_err(), "{from} -> {to}");
+    }
+}
+
+#[test]
+fn c03_a_private_function_is_rejected_at_both_callers() {
+    let ws = Workspace::new("private");
+    ws.change("rules.mb", "pub fn", "fn");
+    let stream = ws.stream("run approval_imported.mb --unified");
+    assert_eq!(
+        stream.sites(),
+        [("resolve", "L0445", 17, 11), ("resolve", "L0445", 10, 27)]
+    );
+    for d in &stream.diagnostics {
+        assert_eq!(d.site.as_ref().unwrap().path, "approval_imported.mb");
+        assert_eq!(d.related.len(), 1);
+        assert_eq!(d.related[0].path, "rules.mb");
+        assert_eq!((d.related[0].line, d.related[0].column), (1, 4));
+    }
+    let mut expected = vec!["passed", "failed"];
+    expected.resize(8, "skipped");
+    assert_eq!(statuses(&stream), expected);
+    let human = ws.fails("run approval_imported.mb --unified", 1);
+    assert!(human.contains("--> approval_imported.mb:10:27"), "{human}");
+}
+
+#[test]
+fn c04_c05_c06_name_and_syntax_cases_keep_their_sites() {
+    let ws = Workspace::new("sites");
+    ws.change("approval.mb", "        Client -> Server: enabled;\n", "");
+    let stream = ws.stream("check approval.mb --unified");
+    assert_eq!(stream.sites(), [("resolve", "L0203", 11, 36)]);
+
+    ws.write(
+        "approval.mb",
+        &example("approval.mb").replace("assert ok;", "assert(ok);"),
+    );
+    assert_eq!(ws.passes("run approval.mb --unified"), TRANSCRIPT);
+
+    let line = "test \"é\" { assert missing; }";
+    let source = example("approval.mb") + line + "\n";
+    ws.write("approval.mb", &source);
+    let stream = ws.stream("check approval.mb --unified");
+    let site = stream.diagnostics[0].site.clone().unwrap();
+    assert_eq!((site.column, site.end - site.start), (19, 7));
+    assert_eq!(site.start - source.find(line).unwrap(), 19);
+
+    ws.write("approval.mb", "fn broken(");
+    let stream = ws.stream("check approval.mb --unified --all");
+    assert_eq!(stream.status("parse"), "failed");
+    assert!(statuses(&stream)[1..].iter().all(|s| *s == "skipped"));
+}
+
+#[test]
+fn c07_a_skipped_call_does_not_reject() {
+    let ws = Workspace::new("skip");
+    ws.write(
+        "skip.mb",
+        "fn helper() -> bool { assert false; return true; }
+test \"skips\" { assert true || helper(); }
+test \"reaches\" { assert false || helper(); }
+test \"last\" { assert true; }
+",
+    );
+    for engine in ["", " --interpreter"] {
+        let command = format!("test skip.mb --unified{engine}");
+        let stream = ws.stream(&command);
+        assert_eq!(stream.sites(), [("test", "V0002", 1, 23)]);
+        let out = ws.run(&command);
+        let lines = String::from_utf8(out.stdout).unwrap();
+        let heads: Vec<_> = (lines.lines())
+            .map(|l| l.split(" (").next().unwrap())
+            .collect();
+        assert_eq!(
+            heads,
+            [
+                "ok: skips",
+                "FAIL reaches",
+                "ok: last",
+                "summary: 2 test(s) passed, 1 failed"
+            ]
+        );
+    }
+}
+
+#[test]
+fn c08_a_false_rule_fails_the_test_and_the_verification_separately() {
+    let ws = Workspace::new("false");
+    ws.change("approval.mb", "return enabled;", "return false;");
+    ws.change("rules.mb", "return enabled;", "return false;");
+    for (root, test, verify) in [
+        ("approval.mb", (19, 5), (15, 21)),
+        ("approval_imported.mb", (17, 5), (13, 21)),
+    ] {
+        assert!(ws.stream(&format!("check {root} --unified --all")).ok);
+        for engine in ["", " --interpreter"] {
+            let stream = ws.stream(&format!("test {root} --unified{engine}"));
+            assert_eq!(stream.sites(), [("test", "V0002", test.0, test.1)]);
+            assert_eq!(stream.status("test"), "failed");
+        }
+        let stream = ws.stream(&format!("run {root} --unified"));
+        assert_eq!(stream.sites(), [("execute", "V0002", verify.0, verify.1)]);
+        assert_eq!(stream.status("verify"), "passed");
+        assert_eq!(stream.status("execute"), "failed");
+        let out = ws.run(&format!("run {root} --unified"));
+        let shown = String::from_utf8(out.stdout).unwrap();
+        assert_eq!(shown, TRANSCRIPT.replace("PASS", "FAIL"));
+
+        ws.passes(&format!("build {root} --unified --out {root}.out"));
+        let stream = ws.stream(&format!("run {root}.out/Approval --unified"));
+        assert_eq!(stream.status("execute"), "failed");
+        let [d] = &stream.diagnostics[..] else {
+            panic!("{stream:?}")
+        };
+        assert_eq!((d.code.as_str(), &d.site), ("V0002", &None));
+        let line = format!("(`{root}` line {})", verify.0);
+        assert!(d.message.ends_with(&line), "{}", d.message);
+    }
+}
+
+#[test]
+fn an_unsupported_type_is_reported_with_the_errors_it_causes() {
+    let ws = Workspace::new("u8");
+    ws.change("approval.mb", "enabled: bool", "enabled: u8");
+    let stream = ws.stream("check approval.mb --unified");
+    let codes: Vec<_> = stream.sites().iter().map(|s| (s.0, s.1, s.2)).collect();
+    assert_eq!(codes[0], ("type", "L0460", 1));
+    for caller in [12, 19] {
+        assert!(codes.contains(&("type", "L0204", caller)), "{codes:?}");
+    }
+    assert_eq!(statuses(&stream)[..3], ["passed", "passed", "failed"]);
+
+    ws.write("loop.mb", "test \"t\" { if true { assert true; } }\n");
+    let stream = ws.stream("test loop.mb --unified");
+    assert_eq!(stream.status("parse"), "unsupported");
+    assert_eq!(stream.status("test"), "skipped");
+}
+
+#[test]
+fn a_blocked_role_does_not_verify() {
+    let ws = Workspace::new("blocked");
+    ws.write(
+        "blocked.mb",
+        "protocol P { role A {} role B {} step s {
+  A { let x = false; }
+  A -> B: x;
+  A { assert x; }
+} verify B { assert !x; } }
+",
+    );
+    let out = ws.run("run blocked.mb --unified");
+    assert_eq!(out.status.code(), Some(1));
+    assert_eq!(
+        String::from_utf8(out.stdout).unwrap(),
+        "protocol P\n  [s] A -> B send x: NOT SENT\n  verify B: NOT RUN\n"
+    );
+    let stream = ws.stream("run blocked.mb --unified");
+    assert_eq!(
+        stream.sites(),
+        [("execute", "V0002", 4, 7), ("execute", "V0003", 3, 11)]
+    );
+}
+
+#[test]
+fn exhausted_limits_are_not_failures_of_the_program() {
+    let ws = Workspace::new("limits");
+    let tight = "--unified --profile researcher --gas 10";
+    let stream = ws.stream(&format!("run approval.mb {tight}"));
+    assert_eq!(stream.status("execute"), "limited");
+    assert_eq!(stream.sites(), [("execute", "V0001", 10, 18)]);
+    assert!(
+        stream.diagnostics[0].message.contains("at most 10 gas"),
+        "{stream:?}"
+    );
+    ws.fails(&format!("run approval.mb {tight}"), 3);
+    assert!(ws.stream(&format!("check approval.mb --all {tight}")).ok);
+    let stream = ws.stream(&format!("test approval.mb {tight}"));
+    assert_eq!(stream.status("test"), "limited");
+    ws.fails(&format!("test approval.mb {tight}"), 1);
+
+    let params: Vec<_> = (0..1100).map(|i| format!("x{i}: bool")).collect();
+    let wide = format!(
+        "pub fn wide({}) -> bool {{ return x0; }}\n",
+        params.join(", ")
+    );
+    ws.write("wide.mb", &wide);
+    assert!(ws.stream("check wide.mb --unified").ok);
+    let stream = ws.stream("check wide.mb --unified --all");
+    assert_eq!(stream.status("verify"), "limited");
+    assert_eq!(stream.sites(), [("verify", "V0004", 1, 8)]);
+    let message = &stream.diagnostics[0].message;
+    for needle in ["1100 arguments", "`default`", "1024 stack words"] {
+        assert!(message.contains(needle), "{message}");
+    }
+    let larger = "--unified --all --profile researcher --gas 1000";
+    assert!(ws.stream(&format!("check wide.mb {larger}")).ok);
+}
+
+#[test]
+fn a_full_check_reports_what_a_plain_check_does_not() {
+    let ws = Workspace::new("clash");
+    let source = example("approval.mb") + "fn Server_verify() -> bool { return true; }\n";
+    ws.write("approval.mb", &source);
+    for command in ["check approval.mb", "test approval.mb"] {
+        let stream = ws.stream(&format!("{command} --unified"));
+        assert!(stream.ok, "{command}: {stream:?}");
+        let [warning] = &stream.diagnostics[..] else {
+            panic!("{command}: {stream:?}")
+        };
+        assert_eq!(warning.stage, "secrecy");
+        assert!(warning.message.contains("role entries is unchecked"));
+    }
+    for command in ["check approval.mb --all", "run approval.mb"] {
+        let stream = ws.stream(&format!("{command} --unified"));
+        assert_eq!(stream.status("secrecy"), "passed");
+        assert_eq!(stream.status("lower"), "unsupported");
+        assert!(stream.diagnostics[0].message.contains("`Server_verify`"));
+    }
+    let out = ws.run("audit approval.mb --unified");
+    assert_eq!(out.status.code(), Some(1));
+    assert!(out.stdout.is_empty(), "{}", text(&out));
+}
+
+#[test]
+fn a_command_without_a_target_selects_nothing() {
+    let ws = Workspace::new("select");
+    ws.write(
+        "lib.mb",
+        "import \"rules.mb\" as rules;
+fn hidden() -> bool { return true; }
+pub fn shown(x: bool) -> bool { return rules::accepted(x) && hidden(); }
+",
+    );
+    let stream = ws.stream("test lib.mb --unified");
+    let [.., lower, verify, test] = statuses(&stream)[..] else {
+        panic!("{stream:?}")
+    };
+    assert_eq!((lower, verify, test), ("skipped", "skipped", "failed"));
+    assert_eq!(stream.diagnostics[0].code, "L0461");
+    for (command, code, message) in [
+        ("run lib.mb", "L0461", "no protocol to run"),
+        ("build lib.mb --out o", "L0461", "with --entry: `shown`"),
+        (
+            "build lib.mb --out o --entry hidden",
+            "L0445",
+            "`hidden` is private",
+        ),
+        (
+            "build lib.mb --out o --entry accepted",
+            "L0461",
+            "no protocol or function `accepted`",
+        ),
+    ] {
+        let stream = ws.stream(&format!("{command} --unified"));
+        assert_eq!(stream.status("resolve"), "failed", "{command}");
+        let d = &stream.diagnostics[0];
+        assert_eq!(d.code, code, "{command}");
+        assert!(d.message.contains(message), "{command}: {}", d.message);
+    }
+    assert!(!ws.0.join("o").exists());
+
+    ws.passes("build lib.mb --unified --out o --entry shown");
+    let build = ws.selected("o/shown");
+    let manifest = fs::read_to_string(build.join("build.json")).unwrap();
+    let manifest = assert_build_manifest(&manifest);
+    assert_eq!(manifest.get("kind").unwrap().str(), Ok("function"));
+    let artifact = build.join("shown.mbvm").display().to_string();
+    let run = ws.passes(&format!(
+        "lower exec {artifact} --profile default --arg true"
+    ));
+    assert!(run.contains("result: true"), "{run}");
+    let stream = ws.stream("run o/shown --unified");
+    assert_eq!(stream.status("verify"), "unsupported");
+
+    ws.passes("build approval.mb --unified --out o --entry Approval");
+    assert_eq!(ws.passes("run o/Approval --unified"), TRANSCRIPT);
+}
+
+#[test]
+fn a_build_records_its_inputs_and_repeats_exactly() {
+    let ws = Workspace::new("manifest");
+    ws.passes("build approval_imported.mb --unified --out o");
+    let first = ws.files("o");
+    let build = ws.selected("o/Approval");
+    let text = fs::read_to_string(build.join("build.json")).unwrap();
+    let manifest = assert_build_manifest(&text);
+    let digests = |key: &str| -> Vec<(String, String)> {
+        (manifest.get(key).unwrap().arr().unwrap().iter())
+            .map(|f| {
+                let field = |k| f.get(k).unwrap().str().unwrap().to_string();
+                (field("path"), field("sha256"))
+            })
+            .collect()
+    };
+    let expected = |dir: &Path, names: &[&str]| -> Vec<(String, String)> {
+        (names.iter())
+            .map(|n| (n.to_string(), sha256_hex(&fs::read(dir.join(n)).unwrap())))
+            .collect()
+    };
+    assert_eq!(
+        digests("sources"),
+        expected(&ws.0, &["approval_imported.mb", "rules.mb"])
+    );
+    assert_eq!(
+        digests("files"),
+        expected(
+            &build,
+            &[
+                "Approval.manifest.json",
+                "Client.mbvm",
+                "Client.mbvm.Client_step_submit_0.manifest.json",
+                "Server.mbvm",
+                "Server.mbvm.Server_step_submit_0.manifest.json",
+                "Server.mbvm.Server_verify.manifest.json",
+            ]
+        )
+    );
+    ws.passes("build approval_imported.mb --unified --out o");
+    assert_eq!(ws.files("o"), first);
+
+    let elsewhere = Workspace::new("manifest-elsewhere");
+    let root = elsewhere.0.join("approval_imported.mb");
+    ws.passes(&format!("build {} --unified --out p", root.display()));
+    assert_eq!(
+        ws.selected("p/Approval").file_name(),
+        build.file_name(),
+        "a build does not depend on the checkout"
+    );
+
+    ws.change("rules.mb", "return enabled;", "return enabled == true;");
+    ws.passes("build approval_imported.mb --unified --out o");
+    assert_ne!(ws.selected("o/Approval"), build);
+    let after = ws.files("o");
+    for (path, bytes) in &first {
+        if !path.ends_with("current") {
+            assert_eq!(after.get(path), Some(bytes), "{}", path.display());
+        }
+    }
+}
+
+#[test]
+fn a_failed_build_leaves_the_previous_build_usable() {
+    let ws = Workspace::new("failed");
+    ws.passes("build approval_imported.mb --unified --out o");
+    let before = ws.files("o");
+    for (from, to, stage) in [
+        ("return enabled;", "return missing;", "resolve"),
+        ("-> bool", "-> u8", "type"),
+        ("return enabled;", "return enabled", "parse"),
+    ] {
+        ws.write("rules.mb", &example("rules.mb").replacen(from, to, 1));
+        let stream = ws.stream("build approval_imported.mb --unified --out o");
+        assert_ne!(stream.status(stage), "passed", "{stream:?}");
+        assert_eq!(stream.status("publish"), "skipped");
+        assert_eq!(ws.files("o"), before);
+        assert_eq!(ws.passes("run o/Approval --unified"), TRANSCRIPT);
+    }
+}
+
+#[test]
+fn a_conflicting_destination_changes_no_file() {
+    let ws = Workspace::new("conflict");
+    fs::create_dir(ws.0.join("in")).unwrap();
+    ws.write("in/Approval", &example("approval.mb"));
+    ws.write("other.mb", &example("approval.mb"));
+    fs::create_dir_all(ws.0.join("unowned/Approval")).unwrap();
+    ws.write("unowned/Approval/current", "notes\n");
+    ws.passes("build approval.mb --unified --out o");
+    let before = ws.files("");
+    for (command, needles) in [
+        (
+            "build in/Approval --unified --out in",
+            &["same file as the input in/Approval"][..],
+        ),
+        (
+            "build approval.mb --unified --out in",
+            &["in/Approval", "not a directory"],
+        ),
+        (
+            "build other.mb --unified --out o",
+            &[
+                "refusing to replace the selected build o/Approval",
+                "other.mb",
+            ],
+        ),
+        (
+            "build approval.mb --unified --out unowned",
+            &["unowned/Approval/current does not select a build"],
+        ),
+    ] {
+        let out = ws.run(command);
+        assert_eq!(out.status.code(), Some(1), "{command}");
+        assert!(out.stdout.is_empty(), "{command}: {}", text(&out));
+        let err = String::from_utf8(out.stderr).unwrap();
+        assert!(err.starts_with("error[V0005]: "), "{command}: {err}");
+        for needle in needles {
+            assert!(err.contains(needle), "{command}: {err}");
+        }
+        assert_eq!(ws.files(""), before, "{command}");
+    }
+}
+
+#[cfg(unix)]
+#[test]
+fn an_input_linked_into_the_destination_is_refused() {
+    let ws = Workspace::new("links");
+    fs::create_dir_all(ws.0.join("o/Approval")).unwrap();
+    fs::hard_link(ws.0.join("rules.mb"), ws.0.join("o/Approval/current")).unwrap();
+    let err = ws.fails("build approval_imported.mb --unified --out o", 1);
+    assert!(err.contains("same file as the input rules.mb"), "{err}");
+    fs::remove_file(ws.0.join("o/Approval/current")).unwrap();
+    std::os::unix::fs::symlink(ws.0.join("rules.mb"), ws.0.join("o/Approval/builds")).unwrap();
+    let err = ws.fails("build approval_imported.mb --unified --out o", 1);
+    assert!(err.contains("same file as the input rules.mb"), "{err}");
+    assert_eq!(
+        fs::read_to_string(ws.0.join("rules.mb")).unwrap(),
+        example("rules.mb")
+    );
+}
+
+#[test]
+fn c61_a_changed_payload_is_rejected_before_execution() {
+    let ws = Workspace::new("tamper");
+    ws.passes("build approval.mb --unified --out o");
+    let build = ws.selected("o/Approval");
+    let pointer = fs::read(ws.0.join("o/Approval/current")).unwrap();
+    let paths: Vec<_> = ws.files("o").into_keys().collect();
+    for path in paths.iter().filter(|p| p.starts_with(&build)) {
+        let original = fs::read(path).unwrap();
+        let mut changed = original.clone();
+        *changed.last_mut().unwrap() ^= 1;
+        fs::write(path, &changed).unwrap();
+        let out = ws.run("run o/Approval --unified --json");
+        let stream = stream::read(&String::from_utf8(out.stdout).unwrap()).unwrap();
+        assert_eq!(statuses(&stream), ["failed", "skipped"], "{path:?}");
+        assert_eq!(stream.diagnostics[0].code, "V0004");
+        assert!(out.stderr.is_empty(), "nothing ran");
+        let err = ws.fails("build approval.mb --unified --out o", 1);
+        assert!(err.contains("V0005"), "{err}");
+        assert_eq!(fs::read(path).unwrap(), changed);
+        assert_eq!(fs::read(ws.0.join("o/Approval/current")).unwrap(), pointer);
+        fs::write(path, original).unwrap();
+    }
+    assert_eq!(ws.passes("run o/Approval --unified"), TRANSCRIPT);
+    fs::remove_dir_all(&build).unwrap();
+    ws.fails("run o/Approval --unified", 1);
+    ws.passes("build approval.mb --unified --out o");
+    assert_eq!(ws.passes("run o/Approval --unified"), TRANSCRIPT);
+}
+
+#[test]
+fn c62_an_unknown_or_inconsistent_build_never_runs() {
+    let ws = Workspace::new("versions");
+    ws.passes("build approval.mb --unified --out o");
+    ws.copy_selected("o/Approval", "copy");
+    assert_eq!(ws.passes("run copy --unified"), TRANSCRIPT);
+    let manifest = fs::read_to_string(ws.0.join("copy/build.json")).unwrap();
+    let nested = fs::read_to_string(ws.0.join("copy/Approval.manifest.json")).unwrap();
+    for (from, to, status) in [
+        ("milkybar-build-1", "milkybar-build-2", "unsupported"),
+        ("unified-0.3", "unified-0.4", "unsupported"),
+        ("vm-isa-2", "vm-isa-3", "unsupported"),
+        ("mb-vm-gas-v2", "mb-vm-gas-v3", "unsupported"),
+        ("\"name\":\"default\"", "\"name\":\"custom\"", "unsupported"),
+        ("\"call_depth\":256", "\"call_depth\":255", "failed"),
+        ("\"entry\":\"Approval\"", "\"entry\":\"Other\"", "failed"),
+        (
+            "\"path\":\"Client.mbvm\"",
+            "\"path\":\"../Client.mbvm\"",
+            "failed",
+        ),
+        ("\"kind\":\"protocol\"", "\"kind\":\"function\"", "failed"),
+        (
+            "\"contracts\":false",
+            "\"contracts\":false,\"x\":1",
+            "failed",
+        ),
+        (
+            "{\"compiler\"",
+            "{\"kind\":\"protocol\",\"compiler\"",
+            "failed",
+        ),
+    ] {
+        let changed = manifest.replacen(from, to, 1);
+        assert_ne!(changed, manifest, "{from}");
+        ws.write("copy/build.json", &changed);
+        let out = ws.run("run copy --unified --json");
+        let stream = stream::read(&String::from_utf8(out.stdout).unwrap()).unwrap();
+        assert_eq!(statuses(&stream), [status, "skipped"], "{to}: {stream:?}");
+        assert!(out.stderr.is_empty(), "{to}: nothing ran");
+    }
+    for (from, to, status) in [
+        ("proto-manifest-5", "proto-manifest-6", "unsupported"),
+        ("\"threat\": null", "\"threat\": {}", "unsupported"),
+        (
+            "\"type\": \"Bool\", \"encoding\"",
+            "\"type\": \"Scalar\", \"encoding\"",
+            "unsupported",
+        ),
+        (
+            "\"protocol\": \"Approval\"",
+            "\"protocol\": \"Other\"",
+            "failed",
+        ),
+        ("\"gas_limit\": 1", "\"gas_limit\": 2", "failed"),
+        ("\"message\": 0", "\"message\": 1", "failed"),
+        ("\"inbox_len\": 1", "\"inbox_len\": 2", "failed"),
+        (
+            "\"Server_verify\"]",
+            "\"Server_verify\", \"Server_verify\"]",
+            "failed",
+        ),
+    ] {
+        let changed = nested.replacen(from, to, 1);
+        assert_ne!(changed, nested, "{from}");
+        ws.write("copy/Approval.manifest.json", &changed);
+        let digest = |text: &str| sha256_hex(text.as_bytes());
+        ws.write(
+            "copy/build.json",
+            &manifest.replace(&digest(&nested), &digest(&changed)),
+        );
+        let stream = ws.stream("run copy --unified");
+        assert_eq!(statuses(&stream), [status, "skipped"], "{to}: {stream:?}");
+    }
+}
+
+#[cfg(unix)]
+#[test]
+fn a_build_does_not_follow_symlinks() {
+    let ws = Workspace::new("symlink");
+    ws.passes("build approval.mb --unified --out o");
+    let copy = ws.copy_selected("o/Approval", "copy");
+    let artifact = copy.join("Client.mbvm");
+    fs::rename(&artifact, ws.0.join("Client.mbvm")).unwrap();
+    std::os::unix::fs::symlink(ws.0.join("Client.mbvm"), artifact).unwrap();
+    let err = ws.fails("run copy --unified", 1);
+    assert!(
+        err.contains("`Client.mbvm` goes through a symlink"),
+        "{err}"
+    );
+}
+
+#[test]
+fn c60_legacy_artifacts_keep_their_reader() {
+    let ws = Workspace::new("legacy");
+    ws.write("inc.mb", "fn inc(x: u64) -> u64 { return x + 1u64; }\n");
+    ws.passes("lower compile inc.mb --entry inc --out inc.mbvm --profile default");
+    let before = ws.files("");
+    let run = ws.passes("lower exec inc.mbvm --profile default --arg 4");
+    assert!(run.contains("result: 5"), "{run}");
+    assert_eq!(ws.files(""), before);
+
+    ws.write(
+        "legacy.mb",
+        "protocol L { role A {} role B {} step s { A { let x = true; } A -> B: x; } verify B { assert x; } }",
+    );
+    ws.passes("compile legacy.mb --profile default --out legacy");
+    let before = ws.files("");
+    let err = ws.fails("run legacy --unified", 1);
+    assert!(err.contains("legacy holds no build"), "{err}");
+    assert_eq!(ws.files(""), before);
+}
+
+#[test]
+fn stdin_keeps_its_name_and_resolves_imports() {
+    let ws = Workspace::new("stdin");
+    for (command, expected) in [
+        ("check - --unified --json", "\"ok\":true"),
+        ("run - --unified", TRANSCRIPT),
+        ("test - --unified", PASSING_TEST),
+    ] {
+        let mut child = Command::new(env!("CARGO_BIN_EXE_milkybar"))
+            .current_dir(std::env::temp_dir())
+            .args(command.split(' '))
+            .arg("--stdin-filename")
+            .arg(ws.0.join("approval_imported.mb"))
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .spawn()
+            .unwrap();
+        let mut stdin = child.stdin.take().unwrap();
+        let root = example("approval_imported.mb");
+        stdin.write_all(root.as_bytes()).unwrap();
+        drop(stdin);
+        let out = child.wait_with_output().unwrap();
+        let shown = String::from_utf8(out.stdout).unwrap();
+        assert!(out.status.success() && shown.contains(expected), "{shown}");
+    }
+}
+
+#[test]
+fn an_unreadable_root_ends_a_complete_stream() {
+    let ws = Workspace::new("missing");
+    let stream = ws.stream("run absent.mb --unified");
+    assert_eq!(stream.status("parse"), "failed");
+    assert_eq!(stream.diagnostics[0].code, "L0463");
+    assert_eq!(stream.diagnostics[0].site, None);
+}
+
+#[test]
+fn inspection_shows_the_plan_and_the_releases() {
+    let ws = Workspace::new("inspect");
+    let ir = ws.passes("inspect approval_imported.mb --unified --ir");
+    for line in [
+        "function 0 pub rules.mb::accepted(enabled: bool) -> bool at rules.mb:1:8",
+        "  called by test \"enabled requests pass\" at approval_imported.mb:17:11",
+        "  called by protocol \"Approval\" at approval_imported.mb:10:27",
+        "transition 2 Server_verify after 1 at approval_imported.mb:13:21",
+    ] {
+        assert!(ir.lines().any(|l| l == line), "{line}\n{ir}");
+    }
+    let audit = ws.passes("audit approval_imported.mb --unified");
+    assert!(audit.starts_with("audit: approval_imported.mb rules.mb\n"));
+    assert!(audit.ends_with(", 0 secrecy error(s), 0 warning(s)\n"));
+    ws.change("rules.mb", "pub fn", "fn");
+    for command in ["inspect", "audit"] {
+        let ir = if command == "inspect" { " --ir" } else { "" };
+        let command = format!("{command} approval_imported.mb --unified{ir}");
+        assert!(ws.fails(&command, 1).contains("error[L0445]"));
+    }
+}
+
+#[test]
+fn usage_errors_precede_any_file_access_and_stream() {
+    let ws = Workspace::new("usage");
+    for (command, message) in [
+        ("test absent.mb", "`test` is a preview command"),
+        ("build absent.mb --out o", "`build` is a preview command"),
+        ("audit absent.mb", "`audit` is a preview command"),
+        ("inspect absent.mb --ir", "`inspect` is a preview command"),
+        ("check absent.mb --all", "`--all` needs --unified"),
+        ("run absent.mb --json", "`--json` needs --unified"),
+        (
+            "run absent.mb --unified --json --tamper x",
+            "`--tamper` is not available with --unified",
+        ),
+        (
+            "check absent.mb --unified --json --profile default",
+            "`--profile` and `--gas` need --all",
+        ),
+        (
+            "check absent.mb --unified --json --all --profile fast",
+            "unknown profile 'fast'",
+        ),
+        (
+            "test absent.mb --unified --json --interpreter --gas 5",
+            "`--profile` and `--gas` cannot be used with --interpreter",
+        ),
+        ("build absent.mb --unified --json", "missing --out DIR"),
+        ("inspect absent.mb --unified", "missing --ir"),
+        (
+            "check absent.mb --unified --json --stdin-filename x.mb",
+            "--stdin-filename can only be used with `-`",
+        ),
+    ] {
+        let out = ws.run(command);
+        assert_eq!(out.status.code(), Some(1), "{command}");
+        assert!(out.stdout.is_empty(), "{command}: {}", text(&out));
+        let err = String::from_utf8(out.stderr).unwrap();
+        let expected = format!("error: {message}");
+        assert!(err.starts_with(&expected), "{command}: {err}");
+    }
+}
+
+#[test]
+fn help_says_which_checks_each_command_makes() {
+    let ws = Workspace::new("help");
+    for (command, needles) in [
+        ("check", &["--all then lowers", "no protocol verdict"][..]),
+        (
+            "run",
+            &["`test` blocks do not run", "not a protocol verdict"],
+        ),
+        ("test", &["lower and verify", "the protocol do not run"]),
+        (
+            "build",
+            &["lower and verify", "Neither tests nor the protocol run"],
+        ),
+        ("audit", &["Make every check of `check --unified`"]),
+        ("inspect", &["Make every check of `check --unified`"]),
+    ] {
+        let help = ws.passes(&format!("help {command}")).replace('\n', " ");
+        for needle in ["--unified"].iter().chain(needles) {
+            assert!(help.contains(needle), "{command}: {needle}\n{help}");
+        }
+    }
+}

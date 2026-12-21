@@ -1580,6 +1580,33 @@ static PROTOCOL_EXPECTED: &[ProtocolExpect] = &[
             header: "protocol Healing",
         },
     },
+    ProtocolExpect {
+        path: "examples/unified/approval.mb",
+        check: CheckExpect::Rejected {
+            errors: &[("M0101", 1, 1)],
+            warnings: &[],
+        },
+        compile: CompileExpect::Rejected(("M0101", 1, 1)),
+        run: RunExpect::Rejected(("M0101", 1, 1)),
+    },
+    ProtocolExpect {
+        path: "examples/unified/approval_imported.mb",
+        check: CheckExpect::Rejected {
+            errors: &[("M0101", 1, 1)],
+            warnings: &[],
+        },
+        compile: CompileExpect::Rejected(("M0101", 1, 1)),
+        run: RunExpect::Rejected(("M0101", 1, 1)),
+    },
+    ProtocolExpect {
+        path: "examples/unified/rules.mb",
+        check: CheckExpect::Rejected {
+            errors: &[("M0101", 1, 1)],
+            warnings: &[],
+        },
+        compile: CompileExpect::Rejected(("M0101", 1, 1)),
+        run: RunExpect::Rejected(("M0101", 1, 1)),
+    },
 ];
 
 static LANG_EXPECTED: &[LangExpect] = &[

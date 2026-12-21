@@ -363,7 +363,7 @@ fn words<const N: usize>(v: Option<Value>) -> Option<[U256; N]> {
     ints.try_into().ok()
 }
 
-fn curve(b: &'static Backend, groups: &[GroupDecl], points: &[Value]) -> Res<Curve> {
+pub(crate) fn curve(b: &'static Backend, groups: &[GroupDecl], points: &[Value]) -> Res<Curve> {
     let span = groups.first().map_or(Span::new(0, 0), |g| g.span);
     let [order, p, a, d] = words(call(b, "mbp_curve", vec![])).ok_or_else(|| {
         Diagnostic::error(

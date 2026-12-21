@@ -36,31 +36,37 @@ pub fn compile(
     source: impl FnMut(&str) -> Option<String>,
 ) -> Result<Program, Rejected> {
     let loaded = preview::check(root, source);
-    let sources = loaded.sources;
-    let planned = loaded.checked.and_then(|checked| {
-        let plan = checked.protocol.as_ref().map(Plan::new).transpose();
-        plan.and_then(|plan| {
-            if let Some(plan) = &plan {
-                plan.validate(root, &checked)?;
-            }
-            Ok((checked, plan))
-        })
-        .map_err(|error| vec![error])
-    });
-    match planned {
-        Ok((checked, plan)) => Ok(Program {
-            sources,
-            checked,
-            plan,
-        }),
+    match loaded.checked {
+        Ok(checked) => Program::new(root, loaded.sources, checked),
         Err(diagnostics) => Err(Rejected {
-            sources,
+            sources: loaded.sources,
             diagnostics,
         }),
     }
 }
 
 impl Program {
+    pub fn new(root: &str, sources: SourceMap, checked: Checked) -> Result<Self, Rejected> {
+        let plan = checked.protocol.as_ref().map(Plan::new).transpose();
+        let plan = plan.and_then(|plan| {
+            if let Some(plan) = &plan {
+                plan.validate(root, &checked)?;
+            }
+            Ok(plan)
+        });
+        match plan {
+            Ok(plan) => Ok(Self {
+                sources,
+                checked,
+                plan,
+            }),
+            Err(error) => Err(Rejected {
+                sources,
+                diagnostics: vec![error],
+            }),
+        }
+    }
+
     pub fn sources(&self) -> &SourceMap {
         &self.sources
     }

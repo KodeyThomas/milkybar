@@ -24,6 +24,7 @@ mod root;
 mod run_view;
 mod style;
 mod tty;
+mod unified;
 mod vm_run;
 
 fn main() {
@@ -31,6 +32,9 @@ fn main() {
     let (cmd, args) = flags::parse_cli(&argv);
     let path = &args.operands[0];
 
+    if unified::requested(cmd, &args) {
+        unified::main(cmd, &args);
+    }
     if cmd == "vm-run" {
         return vm_run::vm_run_main(&args);
     }

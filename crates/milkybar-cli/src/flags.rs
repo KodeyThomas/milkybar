@@ -7,14 +7,16 @@ use crate::diag::Color;
 pub enum Group {
     Protocols,
     Implementations,
+    Unified,
     VmTools,
     Diagnostics,
 }
 
 impl Group {
-    const ALL: [Self; 4] = [
+    const ALL: [Self; 5] = [
         Self::Protocols,
         Self::Implementations,
+        Self::Unified,
         Self::VmTools,
         Self::Diagnostics,
     ];
@@ -23,6 +25,7 @@ impl Group {
         match self {
             Self::Protocols => "Protocols",
             Self::Implementations => "Implementations",
+            Self::Unified => "Unified language (preview)",
             Self::VmTools => "VM tools",
             Self::Diagnostics => "Diagnostics",
         }
@@ -131,6 +134,28 @@ const STDIN_FILENAME_FLAG: Flag = opt(
     "logical file path when reading from `-` (stdin)",
 );
 
+const UNIFIED_FLAG: Flag = switch(
+    "--unified",
+    "read the file as the unified language preview (required)",
+);
+
+const UNIFIED_JSON_FLAG: Flag = switch(
+    "--json",
+    "emit unified JSON Lines v2 on stdout and progress on stderr",
+);
+
+const UNIFIED_PROFILE_FLAG: Flag = opt(
+    "--profile",
+    "P",
+    "VM profile: default (default) or researcher",
+);
+
+const UNIFIED_GAS_FLAG: Flag = opt(
+    "--gas",
+    "N",
+    "gas limit (required with --profile researcher)",
+);
+
 const LOWER_PROFILE_FLAGS: &[Flag] = &[
     opt("--profile", "P", "required: default, researcher, or custom"),
     opt("--gas", "N", "gas limit (researcher, custom)"),
@@ -150,9 +175,30 @@ const COMMANDS: &[Command] = &[
         summary: "Run the static analyzer",
         operands_syntax: "<file.mb>",
         operands: (1, 1),
-        flags: &[JSON_FLAG, STDIN_FILENAME_FLAG],
+        flags: &[
+            JSON_FLAG,
+            STDIN_FILENAME_FLAG,
+            switch(
+                "--unified",
+                "check a unified language root (preview); --json then emits JSON Lines v2",
+            ),
+            switch(
+                "--all",
+                "also lower and verify every VM entry (with --unified)",
+            ),
+            opt(
+                "--profile",
+                "P",
+                "VM profile for --all: default (default) or researcher",
+            ),
+            opt(
+                "--gas",
+                "N",
+                "gas limit (required with --profile researcher)",
+            ),
+        ],
         shared: &[],
-        notes: "Exits 1 on any error.",
+        notes: "Exits 1 on any error.\n\nWith --unified: parse, resolve, type-check, check effects and check secrecy, including the\nsecrecy of the code generated for each role. --all then lowers every role entry, `pub fn`\nand `test` under the profile and verifies the artifacts, so a file that passes a plain\ncheck can still fail there. Nothing is executed or written, and no protocol verdict is\ngiven.",
     },
     Command {
         group: Group::Protocols,
@@ -181,9 +227,22 @@ const COMMANDS: &[Command] = &[
                 "0x plus 64 lowercase hex digits; printed to stderr",
             ),
             hidden_opt("--engine", "E", "execution engine (only `vm` is accepted)"),
+            switch(
+                "--unified",
+                "run a unified language root or build directory (preview)",
+            ),
+            switch(
+                "--json",
+                "emit unified JSON Lines v2 on stdout (with --unified)",
+            ),
+            opt(
+                "--stdin-filename",
+                "PATH",
+                "logical file path when reading from `-` (with --unified)",
+            ),
         ],
         shared: &[],
-        notes: "Run the protocol's lowered roles on the VM, one session on concrete values, and check\nevery assert. Exits 1 if one fails or a role traps, 3 if the VM runs out of gas.",
+        notes: "Run the protocol's lowered roles on the VM, one session on concrete values, and check\nevery assert. Exits 1 if one fails or a role traps, 3 if the VM runs out of gas.\n\nWith --unified: make every check of `check --unified`, lower and verify the root's\nprotocol, then run one session with ordinary delivery. `test` blocks do not run. Given a\ndirectory written by `build --unified`, validate the selected build and run it without its\nsources. A successful run is not a protocol verdict.",
     },
     Command {
         group: Group::Protocols,
@@ -415,6 +474,72 @@ const COMMANDS: &[Command] = &[
         flags: &[rep_opt("--secret", "FN.PARAM", "mark a parameter `secret`")],
         shared: &[],
         notes: "Compile the files as one program and list every `declassify` and every sink a secret\nreaches, one per line. Exits 1 on an error.",
+    },
+    Command {
+        group: Group::Unified,
+        path: &["test"],
+        summary: "Run the root's `test` blocks",
+        operands_syntax: "<file.mb>",
+        operands: (1, 1),
+        flags: &[
+            UNIFIED_FLAG,
+            UNIFIED_JSON_FLAG,
+            STDIN_FILENAME_FLAG,
+            UNIFIED_PROFILE_FLAG,
+            UNIFIED_GAS_FLAG,
+            switch(
+                "--interpreter",
+                "run on the reference interpreter instead of the VM",
+            ),
+        ],
+        shared: &[],
+        notes: "Make every check of `check --unified`, lower and verify the root's tests, then run them in\nsource order. Tests of imported modules and the protocol do not run. Exits 1 if a check or\na test fails, or if the root has no tests.",
+    },
+    Command {
+        group: Group::Unified,
+        path: &["build"],
+        summary: "Build the protocol or a `pub fn` into an output directory",
+        operands_syntax: "<file.mb>",
+        operands: (1, 1),
+        flags: &[
+            UNIFIED_FLAG,
+            opt("--out", "DIR", "output directory (required)"),
+            opt(
+                "--entry",
+                "NAME",
+                "root protocol or `pub fn` to build (default: the protocol)",
+            ),
+            UNIFIED_JSON_FLAG,
+            STDIN_FILENAME_FLAG,
+            UNIFIED_PROFILE_FLAG,
+            UNIFIED_GAS_FLAG,
+        ],
+        shared: &[],
+        notes: "Make every check of `check --unified`, lower and verify the selected entry, then write an\nimmutable build to DIR/NAME/builds/ and select it in DIR/NAME/current. A failure leaves the\nselected build unchanged. Neither tests nor the protocol run.",
+    },
+    Command {
+        group: Group::Unified,
+        path: &["audit"],
+        summary: "List secret flows and explicit releases",
+        operands_syntax: "<file.mb>",
+        operands: (1, 1),
+        flags: &[UNIFIED_FLAG, STDIN_FILENAME_FLAG],
+        shared: &[],
+        notes: "Make every check of `check --unified`, then list each release of role state and each sink a\nsecret reaches in the functions and role entries.",
+    },
+    Command {
+        group: Group::Unified,
+        path: &["inspect"],
+        summary: "Print the typed definitions and the protocol plan",
+        operands_syntax: "<file.mb>",
+        operands: (1, 1),
+        flags: &[
+            UNIFIED_FLAG,
+            switch("--ir", "print the typed program and plan (required)"),
+            STDIN_FILENAME_FLAG,
+        ],
+        shared: &[],
+        notes: "Make every check of `check --unified`, then print the result.",
     },
     Command {
         group: Group::VmTools,

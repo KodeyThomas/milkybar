@@ -215,8 +215,9 @@ before receivers, then verify entries.
 
 `plan::compile(root, source)` checks a mixed module with `milkybar_lang::preview`
 and returns a `plan::Program`: the typed functions and tests, and a `Plan` when
-the root has a protocol. A program with any diagnostic has no plan. No CLI
-command uses it yet.
+the root has a protocol. A program with any diagnostic has no plan. The
+`--unified` commands of `milkybar-cli` use it, through `Program::new`, which plans a
+module that is already checked.
 
 A plan's `Sequence` holds bindings, messages, computations and transitions,
 each named by its index:
@@ -278,6 +279,11 @@ attribution of a protocol both paths accept are equal. `tests/direct.rs` compare
 them on both executors, over honest, changed, invalid and dropped deliveries.
 Preview spans are narrower: an `assert` without its `;`, and a sent name instead
 of the whole send. Remove the unread buffers only with the generator's.
+
+`manifest::direct_to_json` writes the same `milkybar-proto-manifest-5` as
+`milkybar compile` for a direct program. `source_map` is empty, because there is no
+generated source to map, the group is `none`, and `files` lists the root and its
+imports. `tests/direct.rs` compares every other field with the generated manifest.
 
 Two cases differ from the generator. A role that acts but binds nothing runs
 with no state. An entry or struct name that a function or another role already
@@ -454,8 +460,8 @@ protocol manifest `DIR/<Protocol>.manifest.json`
   `network`, `passive`, `corrupt`, `leaks` with `owner`, `var`,
   `after_step`);
 - `files`: each source file's `path` (its file name), its range `start`..`end`
-  in WS17's global offset space and its `sha256`; today only the root file,
-  at 0;
+  in WS17's global offset space and its `sha256`: the root file at 0, then the
+  imports of a mixed module in load order;
 - `source_map`: `Generated::source_map` as lines `first`..=`last` of
   `<Protocol>.mb` and the protocol span (`start`, `end` byte offsets, and
   `line`). Ranges are in line order and never overlap; the

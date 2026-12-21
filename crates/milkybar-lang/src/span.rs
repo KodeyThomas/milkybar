@@ -162,6 +162,10 @@ impl SourceMap {
             .filter_map(|i| self.registry.path(milkybar_source::SourceId(i as u32)))
     }
 
+    pub fn files(&self) -> impl Iterator<Item = (usize, &str, &str)> {
+        self.bases.iter().map(|&base| self.file(base))
+    }
+
     pub fn registry(&self) -> &milkybar_source::Registry {
         &self.registry
     }

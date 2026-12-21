@@ -1,0 +1,193 @@
+use std::collections::HashMap;
+use std::fmt::Write;
+
+use milkybar_core::codes;
+use milkybar_lang::U256;
+use milkybar_lang::value::Value;
+use milkybar_lower::{Manifest, RejectTag};
+use milkybar_proto::drive::{Abort, Schedule, Session, Stop};
+use milkybar_proto::{Channel, EntryKind};
+use milkybar_vm::outcome::TrapKind;
+use milkybar_vm::{Outcome, Profile, VerifiedArtifact};
+
+use super::report::Status;
+
+pub struct Runnable<'a> {
+    pub protocol: &'a str,
+    pub schedule: Schedule<'a>,
+    pub entries: HashMap<&'a str, (&'a VerifiedArtifact, &'a Manifest)>,
+}
+
+#[derive(Clone, Debug)]
+pub enum Cause {
+    Rejected { symbol: String, tag: RejectTag },
+    Blocked { role: String, message: usize },
+    Stopped { symbol: String, outcome: Outcome },
+    Fault(String),
+}
+
+pub struct Run {
+    pub transcript: String,
+    pub troubles: Vec<Cause>,
+}
+
+pub fn describe_stop(what: &str, outcome: &Outcome, profile: &Profile) -> (Status, String) {
+    let name = profile.name.as_str();
+    let limit = |reached: &str, limit: u64, unit: &str| {
+        let message =
+            format!("{what} {reached}: the `{name}` profile allows at most {limit} {unit}");
+        (Status::Limited, message)
+    };
+    match outcome {
+        Outcome::OutOfGas { .. } => limit("ran out of gas", profile.gas_limit, "gas"),
+        Outcome::Trap { kind, .. } => match kind {
+            TrapKind::CallDepth => {
+                limit("nested its calls too deeply", profile.call_depth, "frames")
+            }
+            TrapKind::MemoryLimit => limit("ran out of memory", profile.memory_bytes, "bytes"),
+            TrapKind::StackOverflow => limit(
+                "overflowed its stack",
+                profile.stack_words_per_frame,
+                "words per frame",
+            ),
+            _ => (Status::Failed, format!("{what} trapped: {kind}")),
+        },
+        other => (Status::Failed, format!("{what} stopped: {other}")),
+    }
+}
+
+impl Cause {
+    pub fn describe(
+        &self,
+        schedule: &Schedule,
+        profile: &Profile,
+    ) -> (Status, &'static str, String) {
+        match self {
+            Self::Rejected { symbol, tag } => {
+                let message = if tag.function == *symbol {
+                    format!("`{symbol}` rejected: the assertion is false")
+                } else {
+                    format!(
+                        "`{symbol}` rejected: the assertion in `{}` is false",
+                        tag.function
+                    )
+                };
+                (Status::Failed, codes::ENTRY_REJECTED, message)
+            }
+            Self::Blocked { role, message } => {
+                let var = &schedule.messages[*message].var;
+                let message = format!("role `{role}` is blocked: `{var}` was never delivered");
+                (Status::Failed, codes::ROLE_BLOCKED, message)
+            }
+            Self::Stopped { symbol, outcome } => {
+                let (status, message) = describe_stop(&format!("`{symbol}`"), outcome, profile);
+                (status, codes::VM_STOPPED, message)
+            }
+            Self::Fault(message) => (Status::Failed, codes::VM_STOPPED, message.clone()),
+        }
+    }
+}
+
+impl Runnable<'_> {
+    pub fn run(&self, profile: &Profile) -> Run {
+        let mut stopped = None;
+        let mut call = |symbol: &str, args: &[&[u8]]| {
+            self.call(symbol, args, profile)
+                .map_err(|cause| match cause {
+                    Cause::Rejected { symbol, tag } => Stop::Reject((symbol, tag)),
+                    cause => {
+                        stopped = Some(cause);
+                        Stop::Fault(String::new())
+                    }
+                })
+        };
+        let malformed = |message| Stop::Fault(format!("message {message} has the wrong length"));
+        let deliver = &mut |_, sent: &[u8]| Some(sent.to_vec());
+        let ran = (self.schedule).run(&mut call, &malformed, &[], deliver);
+        match ran {
+            Ok(session) => Run {
+                transcript: self.transcript(&session),
+                troubles: self.troubles(session),
+            },
+            Err(reason) => Run {
+                transcript: format!("protocol {}\n", self.protocol),
+                troubles: vec![stopped.unwrap_or(Cause::Fault(reason))],
+            },
+        }
+    }
+
+    fn call(&self, symbol: &str, args: &[&[u8]], profile: &Profile) -> Result<Vec<u8>, Cause> {
+        let fault = |reason: String| Cause::Fault(format!("`{symbol}`: {reason}"));
+        let (artifact, manifest) =
+            (self.entries.get(symbol)).ok_or_else(|| fault("no artifact".into()))?;
+        let byte = |&b: &u8| Value::Int(U256::from_u64(u64::from(b)));
+        let values: Vec<_> = (args.iter())
+            .map(|arg| Value::Array(arg.iter().map(byte).collect()))
+            .collect();
+        let words = (manifest.encode_args(&values)).map_err(|e| fault(e.to_string()))?;
+        let outcome = artifact
+            .execute(manifest.function_index, &words, profile)
+            .map_err(|e| fault(e.to_string()))?;
+        match outcome {
+            Outcome::Success { output, .. } => Ok(output),
+            Outcome::Revert { output, origin, .. } => {
+                let tag = manifest
+                    .rejection_tag_from_output(origin, &output)
+                    .ok_or_else(|| fault("reverted without a rejection tag".into()))?;
+                Err(Cause::Rejected {
+                    symbol: symbol.to_string(),
+                    tag: tag.clone(),
+                })
+            }
+            outcome => Err(Cause::Stopped {
+                symbol: symbol.to_string(),
+                outcome,
+            }),
+        }
+    }
+
+    fn transcript(&self, session: &Session<(String, RejectTag)>) -> String {
+        let mut out = format!("protocol {}\n", self.protocol);
+        for (message, sent) in self.schedule.messages.iter().zip(&session.sent) {
+            let step = match &message.channel {
+                Channel::Wire { step, .. } => step.as_str(),
+                Channel::Known => "knows",
+            };
+            let bytes = sent.as_ref().map_or_else(
+                || "NOT SENT".to_string(),
+                |sent| sent.iter().map(|b| format!("{b:02x}")).collect(),
+            );
+            let _ = writeln!(
+                out,
+                "  [{step}] {} -> {} send {}: {bytes}",
+                message.from, message.to, message.var
+            );
+        }
+        for (id, role) in self.schedule.roles.iter().enumerate() {
+            let Some(verify) = role.entries.iter().find(|e| e.kind == EntryKind::Verify) else {
+                continue;
+            };
+            let outcome = match &session.aborted[id] {
+                _ if session.accepted[id] => "PASS",
+                Some(Abort::Rejected((symbol, _))) if *symbol == verify.symbol => "FAIL",
+                _ => "NOT RUN",
+            };
+            let _ = writeln!(out, "  verify {}: {outcome}", role.name);
+        }
+        out
+    }
+
+    fn troubles(&self, session: Session<(String, RejectTag)>) -> Vec<Cause> {
+        (self.schedule.roles.iter().zip(session.aborted))
+            .filter_map(|(role, abort)| {
+                Some(match abort? {
+                    Abort::Rejected((symbol, tag)) => Cause::Rejected { symbol, tag },
+                    Abort::Blocked(message) => Cause::Blocked {
+                        role: role.name.clone(),
+                        message,
+                    },
+                })
+            })
+            .collect()
+    }
+}

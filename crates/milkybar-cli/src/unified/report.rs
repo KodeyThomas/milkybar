@@ -1,0 +1,238 @@
+use std::fmt::Display;
+
+use milkybar_lang::{Diagnostic, Severity, SourceMap, Span};
+use milkybar_source::{FileSpan, SourceId, Stage, diagnostic_json_v2};
+
+use crate::json::Json;
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Status {
+    Failed,
+    Unsupported,
+    Limited,
+}
+
+impl Status {
+    fn as_str(self) -> &'static str {
+        match self {
+            Self::Failed => "failed",
+            Self::Unsupported => "unsupported",
+            Self::Limited => "limited",
+        }
+    }
+}
+
+#[derive(Debug)]
+pub struct Finding {
+    pub status: Status,
+    pub diagnostic: Diagnostic,
+    placed: bool,
+}
+
+impl Finding {
+    pub fn at(status: Status, diagnostic: Diagnostic) -> Self {
+        Self {
+            status,
+            diagnostic,
+            placed: true,
+        }
+    }
+
+    pub fn unplaced(status: Status, code: &'static str, message: impl Into<String>) -> Self {
+        Self {
+            status,
+            diagnostic: Diagnostic::error(code, message, Span::new(0, 0)),
+            placed: false,
+        }
+    }
+
+    pub fn placed_if(
+        status: Status,
+        code: &'static str,
+        message: impl Into<String>,
+        span: Option<Span>,
+    ) -> Self {
+        match span {
+            Some(span) => Self::at(status, Diagnostic::error(code, message, span)),
+            None => Self::unplaced(status, code, message),
+        }
+    }
+
+    fn is_error(&self) -> bool {
+        self.diagnostic.severity == Severity::Error
+    }
+
+    fn json(&self, stage: Stage, sources: &SourceMap) -> String {
+        let shared = (self.placed)
+            .then(|| self.diagnostic.into_shared(sources, stage))
+            .flatten()
+            .unwrap_or_else(|| {
+                let nowhere = FileSpan::new(SourceId(u32::MAX), 0, 0);
+                milkybar_source::Diagnostic::error(
+                    self.diagnostic.code,
+                    stage,
+                    self.diagnostic.message.as_str(),
+                    nowhere,
+                )
+            });
+        diagnostic_json_v2(sources.registry(), &shared)
+    }
+
+    fn print(&self, sources: &SourceMap) {
+        if self.placed {
+            eprint!("{}", crate::diag::render_lang(&self.diagnostic, sources));
+        } else {
+            let Diagnostic { code, message, .. } = &self.diagnostic;
+            eprintln!("error[{code}]: {message}");
+        }
+    }
+}
+
+pub struct Report {
+    json: bool,
+    lists_passes: bool,
+    stages: std::vec::IntoIter<Stage>,
+    stopped: Option<(Stage, Status)>,
+    errors: u64,
+    warnings: u64,
+}
+
+impl Report {
+    pub fn begin(command: &str, root: &str, stages: Vec<Stage>, json: bool) -> Self {
+        if json {
+            let names = stages.iter().map(|stage| stage.as_str());
+            println!(
+                "{}",
+                Json::obj([
+                    ("v", 2.into()),
+                    ("kind", "begin".into()),
+                    ("command", command.into()),
+                    ("root", root.into()),
+                    ("stages", names.collect()),
+                ])
+            );
+        }
+        Self {
+            json,
+            lists_passes: command == "check",
+            stages: stages.into_iter(),
+            stopped: None,
+            errors: 0,
+            warnings: 0,
+        }
+    }
+
+    pub fn settle(&mut self, stage: Stage, findings: &[Finding], sources: &SourceMap) -> bool {
+        for finding in findings {
+            if finding.is_error() {
+                self.errors += 1;
+            } else {
+                self.warnings += 1;
+            }
+            if self.json {
+                println!("{}", finding.json(stage, sources));
+            } else {
+                finding.print(sources);
+            }
+        }
+        let mut errors = findings.iter().filter(|f| f.is_error());
+        let Some(first) = errors.next() else {
+            let blocked = self.stopped.map(|(stage, _)| skipped_after(stage));
+            self.close(
+                stage,
+                if blocked.is_some() {
+                    "skipped"
+                } else {
+                    "passed"
+                },
+                blocked,
+            );
+            return self.stopped.is_none();
+        };
+        let status = if errors.all(|f| f.status == first.status) {
+            first.status
+        } else {
+            Status::Failed
+        };
+        self.stopped.get_or_insert((stage, status));
+        let reason = first.diagnostic.message.clone();
+        self.close(stage, status.as_str(), Some(reason));
+        false
+    }
+
+    pub fn skip(&mut self, stage: Stage, reason: &str) {
+        self.stopped.get_or_insert((stage, Status::Failed));
+        self.close(stage, "skipped", Some(reason.to_string()));
+    }
+
+    fn close(&mut self, stage: Stage, status: &str, reason: Option<String>) {
+        assert_eq!(self.stages.next(), Some(stage), "stages close in order");
+        if self.json {
+            let reason = reason.map_or(Json::Null, Json::Str);
+            println!(
+                "{}",
+                Json::obj([
+                    ("v", 2.into()),
+                    ("kind", "stage".into()),
+                    ("stage", stage.as_str().into()),
+                    ("status", status.into()),
+                    ("reason", reason),
+                ])
+            );
+        } else if self.lists_passes {
+            match reason {
+                Some(reason) => println!("{}: {status} ({reason})", stage.as_str()),
+                None => println!("{}: {status}", stage.as_str()),
+            }
+        } else if status != "passed" && status != "skipped" {
+            eprintln!("{} {status}", stage.as_str());
+        }
+    }
+
+    pub fn progress(&self, text: impl Display) {
+        if self.json {
+            eprintln!("{text}");
+        } else {
+            println!("{text}");
+        }
+    }
+
+    pub fn test(&self, name: &str, passed: bool, note: &str) {
+        match (self.json, passed) {
+            (false, true) => crate::tty::pass(name, note),
+            (false, false) => crate::tty::fail(name, note),
+            (true, true) => eprintln!("ok: {name} ({note})"),
+            (true, false) => eprintln!("FAIL {name} ({note})"),
+        }
+    }
+
+    pub fn finish(mut self) -> i32 {
+        if let Some((stopped, _)) = self.stopped {
+            while let Some(&stage) = self.stages.as_slice().first() {
+                self.close(stage, "skipped", Some(skipped_after(stopped)));
+            }
+        }
+        assert_eq!(self.stages.next(), None, "every stage has a result");
+        if self.json {
+            println!(
+                "{}",
+                Json::obj([
+                    ("v", 2.into()),
+                    ("kind", "summary".into()),
+                    ("ok", Json::Bool(self.stopped.is_none())),
+                    ("errors", self.errors.into()),
+                    ("warnings", self.warnings.into()),
+                ])
+            );
+        }
+        match self.stopped {
+            None => 0,
+            Some((Stage::Execute, Status::Limited)) => 3,
+            Some(_) => 1,
+        }
+    }
+}
+
+fn skipped_after(stage: Stage) -> String {
+    format!("`{}` did not pass", stage.as_str())
+}

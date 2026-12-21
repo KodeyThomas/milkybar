@@ -273,3 +273,70 @@ on `vm-isa-2` (or on the reference interpreter with `--interpreter`).
 It continues across independent roots after a failure, prints per-file results
 and an aggregate summary, and exits `1` if any root fails to load/check, has no
 tests, or fails a test. `lang run` remains permissive on empty files.
+
+## Unified language preview (`--unified`)
+
+`check`, `run`, `test`, `build`, `audit` and `inspect` read a root of the
+[unified language](../../docs/single-language/SPEC.md) when given `--unified`. The
+flag selects the frontend once; a rejected root is never retried as a legacy file.
+`check` and `run` without it are unchanged, and the other four need it.
+`examples/unified` holds a one-file and a two-file root.
+
+```sh
+milkybar check examples/unified/approval.mb --unified --all --profile default
+milkybar test  examples/unified/approval.mb --unified
+milkybar build examples/unified/approval.mb --unified --out DIR
+milkybar run   examples/unified/approval.mb --unified
+milkybar run   DIR/Approval --unified                 # the build, without its sources
+```
+
+| Command | Stages | Selects |
+|---|---|---|
+| `check` | `parse` `resolve` `type` `effects` `secrecy` | the whole root |
+| `check --all` | the same, `lower` `verify` | the protocol, every `pub fn` and every `test` of the root |
+| `test` | the same, `lower` `verify` `test` (`--interpreter`: only `test`) | the root's tests, in source order |
+| `build --out DIR [--entry NAME]` | the same, `lower` `verify` `publish` | the protocol, or the root's `pub fn NAME` |
+| `run FILE` | the same, `lower` `verify` `execute` | the protocol, one session with ordinary delivery |
+| `run BUILD` | `verify` `execute` | the protocol of a build directory |
+| `audit` | those of `check`, `lower` | prints the releases and secret flows of the functions and role entries |
+| `inspect --ir` | those of `check` | prints the typed program and plan |
+
+`secrecy` covers the code generated for role entries. If that code cannot be
+generated, a plain `check` and `test` warn that it is unchecked, and the commands that
+need it stop at `lower`. A stage is `passed`, `failed`,
+`unsupported` (valid, but not available here), `limited` (over a profile limit) or
+`skipped` after an earlier stage stopped. The exit code is 0 only when every stage
+passed, 3 when `run` exhausts a limit while executing, and 1 otherwise. No stage
+gives a protocol verdict.
+
+With `--json`, `check`, `run`, `test` and `build` write JSON Lines v2 to stdout
+([rules O4 to O6](../../docs/single-language/SPEC.md#unified-diagnostic-stream)) and
+progress to stderr. A usage error writes no stream. All six take `-` with
+`--stdin-filename`; imports resolve relative to that name.
+
+### Builds
+
+```text
+DIR/Approval/current                 the selected build's name
+DIR/Approval/builds/<sha256>/        one immutable build, named by its build.json
+    build.json                       milkybar-build-1
+    Approval.manifest.json           milkybar-proto-manifest-5
+    Client.mbvm                      one artifact per acting role
+    Client.mbvm.<entry>.manifest.json
+```
+
+A build is staged in `DIR/Approval`, loaded and verified there, renamed into
+`builds` and then selected by renaming a new `current` over the old one. Any failure
+leaves `current` alone. The name is a digest, so an unchanged program gives the same
+build. `build` refuses to write over an input, a file it does not own, or the
+selected build of another root or entry.
+
+`run` accepts `DIR/Approval` or one build directory. Before executing anything it
+checks the format, language, ISA and gas schedule versions, the profile, every
+digest, that no path is a symlink or leaves the directory, that both manifests agree
+and that each artifact passes the VM verifier. An unknown version is `unsupported`,
+never read as an older format. The nested manifests are the legacy ones
+(`milkybar-lower-manifest-2` for an entry, with its own line table), so
+`milkybar lower exec` runs a single entry of a build. They record only root line
+numbers: a failure in a build has no source span, and one in an imported function
+names the function without a line.

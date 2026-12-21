@@ -2264,6 +2264,9 @@ SPEC G1 grammar and type-checks it. It has no type checker of its own:
 functions, tests and role statements become `ast` nodes and go through
 `check.rs`, so the Preview and legacy paths share scoping, typing, arity and
 recursion rules. `Loaded::checked` is `Err` if any diagnostic was produced.
+`Loaded::stage` names the unified stage of a diagnostic: `parse` for anything in a
+file that did not parse, otherwise `resolve` for names and imports and `type` for
+the rest. No Preview program can fail `effects`.
 
 Names. Calls are resolved to a `FunctionId` before checking, which also
 indexes `program.funcs`. Imported functions are named `path.mb::name` in the
