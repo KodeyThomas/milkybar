@@ -236,6 +236,16 @@ non-empty input, stderr replaces the cascade with a two-line recovery message on
 a terminal, appends a trailing `hint:` when piped, or emits a `note` record in
 `--json` mode (always exiting `1`). Semantic errors never trigger this hint.
 
+Shared diagnostics (`milkybar-source`, used for mixed files) use schema v2:
+`v`, `kind`, `path`, `code`, `severity`, `stage`, `discipline`, `start`, `end`,
+`line`, `column`, `message`, optional `help`, and optional `related`. Here
+`start`/`end` are 0-based half-open UTF-8 byte offsets within the named file
+and `column` is a 1-based character column; each `related` entry has its own
+`path`, byte range, `line`, character `column` and `message`, so a site in an
+imported file is reported under that file, never mapped to the root. The v1
+`--json` output above is unchanged, including its per-dialect column
+conventions.
+
 `milkybar check` prints the analyzer's errors and warnings to stderr and exits 1
 on any error.
 It also prints informational `note:`s, such as the one saying a legacy

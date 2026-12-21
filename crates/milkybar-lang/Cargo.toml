@@ -7,6 +7,7 @@ license.workspace = true
 description = "VM-independent front end of the Milkybar implementation tier: lexer, parser, type checker, typed IR, pretty-printer, and reference interpreter."
 
 [dependencies]
+milkybar-source = { path = "../milkybar-source" }
 
 [lints]
 workspace = true

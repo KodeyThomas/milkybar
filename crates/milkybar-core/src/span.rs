@@ -17,14 +17,11 @@ impl Span {
     }
 
     pub fn line_col(self, source: &str) -> (usize, usize) {
-        let clamped = self.start.min(source.len());
-        let prefix = &source[..clamped];
-        let line = prefix.bytes().filter(|&b| b == b'\n').count() + 1;
-        let col = match prefix.rfind('\n') {
-            Some(pos) => clamped - pos,
-            None => clamped + 1,
-        };
-        (line, col)
+        milkybar_source::line_col(source, self.start, milkybar_source::Column::Byte)
+    }
+
+    pub fn file_span(self, file: milkybar_source::SourceId) -> milkybar_source::FileSpan {
+        milkybar_source::FileSpan::new(file, self.start, self.end)
     }
 }
 
@@ -74,6 +71,30 @@ impl Diagnostic {
 
     pub fn is_ill_formed(&self) -> bool {
         self.severity == Severity::Error && !self.discipline
+    }
+
+    pub fn into_shared(
+        &self,
+        registry: &milkybar_source::Registry,
+        file: milkybar_source::SourceId,
+        stage: milkybar_source::Stage,
+    ) -> Option<milkybar_source::Diagnostic> {
+        let span = self.span.file_span(file);
+        registry.validate(span).ok()?;
+        let severity = match self.severity {
+            Severity::Error => milkybar_source::Severity::Error,
+            Severity::Warning => milkybar_source::Severity::Warning,
+        };
+        Some(milkybar_source::Diagnostic {
+            severity,
+            code: self.code,
+            stage,
+            message: self.message.clone(),
+            span,
+            related: Vec::new(),
+            help: self.help.clone(),
+            discipline: self.discipline,
+        })
     }
 
     pub fn render(&self, filename: &str, source: &str) -> String {
