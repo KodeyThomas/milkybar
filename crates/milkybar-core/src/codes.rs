@@ -70,6 +70,9 @@ pub const UNUSED_IMPORT: &str = "L0450";
 pub const UNUSED_ITEM: &str = "L0451";
 pub const DUPLICATE_MODULE: &str = "L0452";
 pub const LANG_UNSUPPORTED: &str = "L0460";
+pub const NO_SELECTION: &str = "L0461";
+pub const NOT_LOWERED: &str = "L0462";
+pub const UNREADABLE_ROOT: &str = "L0463";
 pub const INT_OVERFLOW: &str = "M0001";
 pub const UNTERMINATED_STRING: &str = "M0002";
 pub const UNKNOWN_ESCAPE: &str = "M0003";
@@ -118,6 +121,10 @@ pub const UNENCODABLE: &str = "M0903";
 pub const NOT_COMPILABLE: &str = "M1001";
 pub const GENERATED_NAME_CLASH: &str = "M1002";
 pub const VM_STOPPED: &str = "V0001";
+pub const ENTRY_REJECTED: &str = "V0002";
+pub const ROLE_BLOCKED: &str = "V0003";
+pub const INVALID_ARTIFACT: &str = "V0004";
+pub const NOT_PUBLISHED: &str = "V0005";
 pub const DEFAULT_GROUP: &str = "M0200";
 pub const NO_GROUP_VALUE: &str = "M0201";
 pub const UNKNOWN_SCHEME: &str = "M0202";
@@ -407,6 +414,21 @@ pub const REGISTRY: &[Code] = &[
         code: LANG_UNSUPPORTED,
         title: "not in the Preview subset",
         explanation: "The construct belongs to the unified language but the Preview checker does not support it yet. Preview values are `bool`, expressions are `true`, `false`, names, `!`, `==`, `!=`, `&&`, `||` and calls, and statements are `let` and `assert`.",
+    },
+    Code {
+        code: NO_SELECTION,
+        title: "nothing to run, build or test",
+        explanation: "A `--unified` command needs an item the root module does not have: `run` a protocol, `build` a protocol or the `pub fn` named by `--entry`, `test` a `test` block. Imported items are never selected implicitly.",
+    },
+    Code {
+        code: NOT_LOWERED,
+        title: "entry cannot be lowered",
+        explanation: "The program is well typed, but an entry has no VM code: the lowering does not support a construct, or the entry needs more words than the ISA allows. The message says which.",
+    },
+    Code {
+        code: UNREADABLE_ROOT,
+        title: "root file cannot be read",
+        explanation: "The file named on the command line does not exist, is not readable or is not UTF-8. Fix the path or the file.",
     },
     Code {
         code: INT_OVERFLOW,
@@ -784,6 +806,26 @@ orderings take only `Counter`s. An integer literal is a `Counter` where one is e
         code: VM_STOPPED,
         title: "session stopped on the VM",
         explanation: "A role's program trapped or ran out of gas on the VM. The span is the protocol line the trap maps to through the manifest's `source_map`; the message says what happened.",
+    },
+    Code {
+        code: ENTRY_REJECTED,
+        title: "assertion failed",
+        explanation: "An `assert` was false while a role entry or a `test` ran. The site is that `assert`, which may be in a called function. A rejected entry discards its writes and sends, and its role stops.",
+    },
+    Code {
+        code: ROLE_BLOCKED,
+        title: "role blocked",
+        explanation: "A role needs a message that was never delivered, usually because its sender stopped first, so its later entries and `verify` blocks did not run.",
+    },
+    Code {
+        code: INVALID_ARTIFACT,
+        title: "artifact or build rejected",
+        explanation: "The VM verifier rejected an artifact under the selected profile, or a build directory failed validation: a missing or changed file, manifests that disagree, or an unsupported format version. Nothing was executed.",
+    },
+    Code {
+        code: NOT_PUBLISHED,
+        title: "build not published",
+        explanation: "The build could not be written, or publishing it would overwrite an input or an unrelated build. The previously selected build is unchanged.",
     },
 ];
 

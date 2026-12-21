@@ -1,0 +1,793 @@
+mod bundle;
+mod report;
+mod session;
+
+use std::path::Path;
+use std::process;
+
+use milkybar_core::codes;
+use milkybar_lang::preview::{self, Checked};
+use milkybar_lang::{Diagnostic, InterpOptions, Severity, SourceMap, Span, audit, secrecy};
+use milkybar_lower::{
+    LowerError, LowerErrorKind, Lowered, LoweredSet, LoweredTestDriver, lower_program,
+    lower_test_drivers,
+};
+use milkybar_proto::artifact::Artifacts;
+use milkybar_proto::manifest::direct_to_json;
+use milkybar_proto::plan::{Direct, Program};
+use milkybar_source::Stage;
+use milkybar_vm::verifier::RejectReason;
+use milkybar_vm::{Outcome, Profile, VerifiedArtifact};
+
+use crate::exec::{ArtifactSidecar, sidecar_json, sidecar_path};
+use crate::flags::{Args, usage};
+use crate::lower::ReportSites;
+use crate::vm_run::named_profile;
+use bundle::{BYTECODE, Draft, ENTRY_MANIFEST, Kind, PROTOCOL_MANIFEST, Payload};
+use report::{Finding, Report, Status};
+use session::{Cause, Runnable, describe_stop};
+
+const ANALYSIS: [Stage; 5] = [
+    Stage::Parse,
+    Stage::Resolve,
+    Stage::Type,
+    Stage::Effects,
+    Stage::Secrecy,
+];
+
+enum Action<'a> {
+    Check(Option<Profile>),
+    Test(Option<Profile>),
+    Build {
+        entry: Option<&'a str>,
+        out: &'a Path,
+        profile: Profile,
+    },
+    Run(Profile),
+    Audit,
+    Inspect,
+}
+
+impl Action<'_> {
+    fn stages(&self) -> Vec<Stage> {
+        let after: &[Stage] = match self {
+            Self::Check(None) | Self::Inspect => &[],
+            Self::Audit => &[Stage::Lower],
+            Self::Check(Some(_)) => &[Stage::Lower, Stage::Verify],
+            Self::Test(None) => &[Stage::Test],
+            Self::Test(Some(_)) => &[Stage::Lower, Stage::Verify, Stage::Test],
+            Self::Build { .. } => &[Stage::Lower, Stage::Verify, Stage::Publish],
+            Self::Run(_) => &[Stage::Lower, Stage::Verify, Stage::Execute],
+        };
+        [&ANALYSIS, after].concat()
+    }
+}
+
+pub fn requested(cmd: &str, args: &Args) -> bool {
+    let unified = args.has("--unified");
+    let (misplaced, why): (&[&str], _) = match (cmd, unified) {
+        ("check", false) => (&["--all", "--profile", "--gas"], "needs --unified"),
+        ("run", false) => (&["--json", "--stdin-filename"], "needs --unified"),
+        ("run", true) => (
+            &[
+                "--tamper",
+                "--drop",
+                "--unchecked",
+                "--trace",
+                "--full-values",
+                "--seed",
+                "--engine",
+            ],
+            "is not available with --unified",
+        ),
+        ("test" | "build" | "audit" | "inspect", false) => {
+            usage(
+                cmd,
+                &format!("`{cmd}` is a preview command and needs --unified"),
+            );
+        }
+        _ => (&[], ""),
+    };
+    if let Some((flag, _)) = args.flags().find(|(flag, _)| misplaced.contains(flag)) {
+        usage(cmd, &format!("`{flag}` {why}"));
+    }
+    unified
+}
+
+pub fn main(cmd: &str, args: &Args) -> ! {
+    let path = args.operands[0].as_str();
+    let stdin_filename = args.value("--stdin-filename");
+    if stdin_filename.is_some() && path != "-" {
+        usage(cmd, "--stdin-filename can only be used with `-`");
+    }
+    let (name, gas) = (args.value("--profile"), args.value("--gas"));
+    let profile = || named_profile(cmd, name, gas, None);
+    let refuse_profile = |why: &str| {
+        if name.is_some() || gas.is_some() {
+            usage(cmd, &format!("`--profile` and `--gas` {why}"));
+        }
+    };
+    let action = match cmd {
+        "check" if args.has("--all") => Action::Check(Some(profile())),
+        "check" => {
+            refuse_profile("need --all");
+            Action::Check(None)
+        }
+        "test" if args.has("--interpreter") => {
+            refuse_profile("cannot be used with --interpreter");
+            Action::Test(None)
+        }
+        "test" => Action::Test(Some(profile())),
+        "build" => Action::Build {
+            entry: args.value("--entry"),
+            out: args
+                .value("--out")
+                .map_or_else(|| usage(cmd, "missing --out DIR"), Path::new),
+            profile: profile(),
+        },
+        "run" => Action::Run(profile()),
+        "audit" => Action::Audit,
+        "inspect" if args.has("--ir") => Action::Inspect,
+        "inspect" => usage(cmd, "missing --ir"),
+        _ => unreachable!("`requested` knows every unified command"),
+    };
+    let json = args.has("--json");
+    if matches!(action, Action::Run(_)) && Path::new(path).is_dir() {
+        refuse_profile("cannot change a finished build, which records its own profile");
+        process::exit(run_build(Path::new(path), json));
+    }
+    let input = crate::root::read_input(path, stdin_filename);
+    let display = stdin_filename.unwrap_or(if path == "-" {
+        crate::root::STDIN_DISPLAY
+    } else {
+        path
+    });
+    let root = crate::root::logical_root(display.to_string());
+    let mut report = Report::begin(cmd, &root, action.stages(), json);
+    match input {
+        Ok((_, text)) => execute(&mut report, &action, &root, &text),
+        Err(message) => {
+            let unread = Finding::unplaced(Status::Failed, codes::UNREADABLE_ROOT, message);
+            report.settle(Stage::Parse, &[unread], &SourceMap::default());
+        }
+    }
+    process::exit(report.finish())
+}
+
+fn source_finding(d: Diagnostic) -> Finding {
+    let status = if d.code == codes::LANG_UNSUPPORTED {
+        Status::Unsupported
+    } else {
+        Status::Failed
+    };
+    Finding::at(status, d)
+}
+
+type Findings = Vec<(Stage, Finding)>;
+
+fn load(root: &str, text: &str) -> Result<(Program, Findings), (SourceMap, Findings)> {
+    let loaded = preview::check(root, |path| crate::root::module_text(root, text, path));
+    let stage = |d: &Diagnostic| loaded.stage(d);
+    let stages: Vec<_> = match &loaded.checked {
+        Ok(checked) => checked.program.warnings.iter().map(stage).collect(),
+        Err(errors) => errors.iter().map(stage).collect(),
+    };
+    let staged = |ds: Vec<Diagnostic>| stages.into_iter().zip(ds.into_iter().map(source_finding));
+    match loaded.checked {
+        Ok(checked) => {
+            let mut findings: Findings = staged(checked.program.warnings.clone()).collect();
+            let leaks = secrecy::check(&checked.program).into_iter();
+            findings.extend(leaks.map(|d| (Stage::Secrecy, source_finding(d))));
+            match Program::new(root, loaded.sources, checked) {
+                Ok(program) => Ok((program, findings)),
+                Err(rejected) => {
+                    let errors = rejected.diagnostics.into_iter();
+                    findings.extend(errors.map(|d| (Stage::Type, source_finding(d))));
+                    Err((rejected.sources, findings))
+                }
+            }
+        }
+        Err(errors) => Err((loaded.sources, staged(errors).collect())),
+    }
+}
+
+fn settle_analysis(report: &mut Report, findings: Findings, sources: &SourceMap) -> bool {
+    let mut stages: [Vec<Finding>; ANALYSIS.len()] = Default::default();
+    for (stage, finding) in findings {
+        let at = ANALYSIS.iter().position(|s| *s == stage);
+        stages[at.expect("an analysis stage")].push(finding);
+    }
+    let mut passed = true;
+    for (stage, findings) in ANALYSIS.into_iter().zip(&stages) {
+        passed &= report.settle(stage, findings, sources);
+    }
+    passed
+}
+
+enum Target<'a> {
+    Protocol,
+    Function(&'a str),
+}
+
+fn exported(checked: &Checked) -> impl Iterator<Item = &str> {
+    let root = checked
+        .functions
+        .iter()
+        .filter(|f| !is_imported(checked, f));
+    root.filter(|f| f.public).map(|f| f.name.as_str())
+}
+
+fn is_imported(checked: &Checked, f: &preview::Function) -> bool {
+    checked.program.funcs[f.id.0].name != f.name
+}
+
+fn select<'a>(action: &Action<'a>, checked: &Checked) -> Result<Target<'a>, Finding> {
+    let entry = match action {
+        Action::Build { entry, .. } => *entry,
+        Action::Run(_) => None,
+        _ => return Ok(Target::Protocol),
+    };
+    let protocol = checked.protocol.as_ref().map(|p| p.name.as_str());
+    let nothing = |message| Finding::unplaced(Status::Failed, codes::NO_SELECTION, message);
+    match (entry, protocol) {
+        (None, Some(_)) => Ok(Target::Protocol),
+        (None, None) if matches!(action, Action::Run(_)) => {
+            Err(nothing("the root module has no protocol to run".into()))
+        }
+        (None, None) => {
+            let names: Vec<_> = exported(checked).map(|f| format!("`{f}`")).collect();
+            let names = if names.is_empty() {
+                "it exports no function either".to_string()
+            } else {
+                format!("select a function with --entry: {}", names.join(", "))
+            };
+            Err(nothing(format!("the root module has no protocol; {names}")))
+        }
+        (Some(name), Some(protocol)) if name == protocol => Ok(Target::Protocol),
+        (Some(name), _) => {
+            let mut functions = checked.functions.iter();
+            match functions.find(|f| f.name == name && !is_imported(checked, f)) {
+                Some(f) if f.public => Ok(Target::Function(name)),
+                Some(f) => Err(source_finding(
+                    Diagnostic::error(
+                        codes::PRIVATE_ITEM,
+                        format!("`{name}` is private, so it cannot be built"),
+                        f.span,
+                    )
+                    .with_help("mark it `pub`"),
+                )),
+                None => Err(nothing(format!(
+                    "the root module has no protocol or function `{name}`"
+                ))),
+            }
+        }
+    }
+}
+
+fn execute(report: &mut Report, action: &Action, root: &str, text: &str) {
+    let (program, mut findings) = match load(root, text) {
+        Ok(loaded) => loaded,
+        Err((sources, findings)) => {
+            settle_analysis(report, findings, &sources);
+            return;
+        }
+    };
+    let (sources, checked) = (program.sources(), program.checked());
+    let (direct, refused) = match program.direct() {
+        Ok(direct) => (direct, Vec::new()),
+        Err(errors) => (None, errors),
+    };
+    let (leaks, unlowered): (Vec<_>, Vec<_>) =
+        (refused.into_iter()).partition(|d| milkybar_lang::codes::is_secrecy(d.code));
+    findings.extend(leaks.into_iter().map(|mut d| {
+        d.message += " (in the code generated for a role entry)";
+        (Stage::Secrecy, source_finding(d))
+    }));
+    let target = select(action, checked).unwrap_or_else(|refusal| {
+        findings.push((Stage::Resolve, refusal));
+        Target::Protocol
+    });
+    let needs_entries = match action {
+        Action::Check(profile) => profile.is_some(),
+        Action::Build { .. } => matches!(target, Target::Protocol),
+        Action::Run(_) | Action::Audit => true,
+        Action::Test(_) | Action::Inspect => false,
+    };
+    let mut unlowered: Vec<_> = unlowered.into_iter().map(source_finding).collect();
+    if !needs_entries {
+        findings.extend(unlowered.drain(..).map(|mut finding| {
+            finding.diagnostic.severity = Severity::Warning;
+            let message = &mut finding.diagnostic.message;
+            message.insert_str(0, "the secrecy of the role entries is unchecked: ");
+            (Stage::Secrecy, finding)
+        }));
+    }
+    if !settle_analysis(report, findings, sources) {
+        return;
+    }
+    let compiler = Compiler {
+        checked,
+        sources,
+        direct: direct.as_ref(),
+    };
+    match action {
+        Action::Check(None) => {}
+        Action::Check(Some(profile)) => compiler.check(report, unlowered, profile),
+        Action::Test(profile) => compiler.test(report, profile.as_ref()),
+        Action::Build { out, profile, .. } => match target {
+            Target::Protocol => compiler.build_protocol(report, unlowered, profile, out),
+            Target::Function(name) => compiler.build_function(report, name, profile, out),
+        },
+        Action::Run(profile) => compiler.run(report, unlowered, profile),
+        Action::Audit => {
+            if !report.settle(Stage::Lower, &unlowered, sources) {
+                return;
+            }
+            let entries = direct.as_ref().map_or(&checked.program, Direct::program);
+            print!("{}", audit::report(sources, entries, &[]));
+        }
+        Action::Inspect => print!("{program}"),
+    }
+}
+
+struct Lowering<'a> {
+    profile: &'a Profile,
+    lower: Vec<Finding>,
+    verify: Vec<Finding>,
+}
+
+impl<'a> Lowering<'a> {
+    fn new(profile: &'a Profile, lower: Vec<Finding>) -> Self {
+        Self {
+            profile,
+            lower,
+            verify: Vec::new(),
+        }
+    }
+
+    fn accept<T>(&mut self, lowered: Result<T, Vec<LowerError>>, at: Span) -> Option<T> {
+        match lowered {
+            Ok(lowered) => Some(lowered),
+            Err(errors) => {
+                for error in &errors {
+                    self.reject(error, error.source_span().unwrap_or(at));
+                }
+                None
+            }
+        }
+    }
+
+    fn reject(&mut self, error: &LowerError, at: Span) {
+        use LowerErrorKind as Kind;
+        let status = match &error.kind {
+            Kind::Verification(reason) => {
+                let finding = self.unverified(reason, Some(at));
+                self.verify.push(finding);
+                return;
+            }
+            Kind::TooManyParameters(_)
+            | Kind::EntryWordsTooLarge { .. }
+            | Kind::FunctionWordsTooLarge { .. }
+            | Kind::LayoutTooLarge { .. } => Status::Limited,
+            Kind::UnsupportedType { .. }
+            | Kind::UnsupportedExpression(_)
+            | Kind::UnsupportedPlace(_)
+            | Kind::PrimSignature(_) => Status::Unsupported,
+            _ => Status::Failed,
+        };
+        let error = Diagnostic::error(codes::NOT_LOWERED, error.kind.to_string(), at);
+        self.lower.push(Finding::at(status, error));
+    }
+
+    fn unverified(&self, reason: &RejectReason, span: Option<Span>) -> Finding {
+        let over_limit = matches!(
+            reason,
+            RejectReason::StackOverflow { .. }
+                | RejectReason::CallResultStackOverflow { .. }
+                | RejectReason::DeclaredMaxStackTooLarge { .. }
+                | RejectReason::NargsTooLarge { .. }
+                | RejectReason::NretsTooLarge { .. }
+        );
+        let (status, message) = if over_limit {
+            let message = format!(
+                "{reason}; the `{}` profile allows {} stack words per frame",
+                self.profile.name.as_str(),
+                self.profile.stack_words_per_frame
+            );
+            (Status::Limited, message)
+        } else {
+            (Status::Failed, reason.to_string())
+        };
+        Finding::placed_if(status, codes::INVALID_ARTIFACT, message, span)
+    }
+
+    fn verify(&mut self, bytes: &[u8], artifact: &VerifiedArtifact, entry: usize) {
+        match milkybar_vm::verify(bytes, self.profile, Some(entry)) {
+            Ok(verified) if verified.artifact_hash() == artifact.artifact_hash() => {}
+            Ok(_) => self.verify.push(Finding::unplaced(
+                Status::Failed,
+                codes::INVALID_ARTIFACT,
+                "the re-verified artifact differs from the lowered one",
+            )),
+            Err(reason) => {
+                let finding = self.unverified(&reason, None);
+                self.verify.push(finding);
+            }
+        }
+    }
+
+    fn verify_set(&mut self, set: &LoweredSet) {
+        for entry in &set.entries {
+            self.verify(&set.bytes, &set.artifact, entry.function_index);
+        }
+    }
+
+    fn verify_one(&mut self, lowered: &Lowered) {
+        self.verify(&lowered.bytes, &lowered.artifact, lowered.entry);
+    }
+
+    fn settle(self, report: &mut Report, sources: &SourceMap) -> bool {
+        let lowered = report.settle(Stage::Lower, &self.lower, sources);
+        report.settle(Stage::Verify, &self.verify, sources) && lowered
+    }
+}
+
+struct Compiler<'a> {
+    checked: &'a Checked,
+    sources: &'a SourceMap,
+    direct: Option<&'a Direct<'a>>,
+}
+
+impl Compiler<'_> {
+    fn protocol(&self, lowering: &mut Lowering) -> Option<Artifacts> {
+        let protocol = self.checked.protocol.as_ref()?;
+        let artifacts = lowering.accept(self.direct?.lower(lowering.profile), protocol.span)?;
+        for set in artifacts.all() {
+            lowering.verify_set(set);
+        }
+        Some(artifacts)
+    }
+
+    fn function(&self, lowering: &mut Lowering, name: &str) -> Option<Lowered> {
+        let program = &self.checked.program;
+        let span = program.function(name)?.span;
+        let lowered = lower_program(program, name, lowering.profile);
+        let lowered = lowering.accept(lowered, span)?;
+        lowering.verify_one(&lowered);
+        Some(lowered)
+    }
+
+    fn tests(&self, lowering: &mut Lowering) -> Vec<(LoweredTestDriver, Lowered)> {
+        let mut lowered = Vec::new();
+        for mut test in lower_test_drivers(&self.checked.program, lowering.profile) {
+            let driver = std::mem::replace(&mut test.driver, Err(Vec::new()));
+            if let Some(driver) = lowering.accept(driver, test.span) {
+                lowering.verify_one(&driver);
+                lowered.push((test, driver));
+            }
+        }
+        lowered
+    }
+
+    fn check(&self, report: &mut Report, unlowered: Vec<Finding>, profile: &Profile) {
+        let mut lowering = Lowering::new(profile, unlowered);
+        self.protocol(&mut lowering);
+        for name in exported(self.checked) {
+            self.function(&mut lowering, name);
+        }
+        self.tests(&mut lowering);
+        lowering.settle(report, self.sources);
+    }
+
+    fn test(&self, report: &mut Report, profile: Option<&Profile>) {
+        if self.checked.program.tests.is_empty() {
+            if profile.is_some() {
+                report.skip(Stage::Lower, "the root module has no tests");
+                report.skip(Stage::Verify, "the root module has no tests");
+            }
+            let nothing = Finding::unplaced(
+                Status::Failed,
+                codes::NO_SELECTION,
+                "the root module has no `test` blocks to run",
+            );
+            report.settle(Stage::Test, &[nothing], self.sources);
+            return;
+        }
+        let results = match profile {
+            None => self.interpret_tests(),
+            Some(profile) => {
+                let mut lowering = Lowering::new(profile, Vec::new());
+                let tests = self.tests(&mut lowering);
+                if !lowering.settle(report, self.sources) {
+                    return;
+                }
+                (tests.iter())
+                    .map(|(test, driver)| {
+                        let outcome = execute_test(test, driver, profile);
+                        (test.name.clone(), outcome)
+                    })
+                    .collect()
+            }
+        };
+        let total = results.len();
+        let mut failures = Vec::new();
+        for (name, outcome) in results {
+            match outcome {
+                Ok(note) => report.test(&name, true, &note),
+                Err(finding) => {
+                    report.test(&name, false, &finding.diagnostic.message);
+                    failures.push(finding);
+                }
+            }
+        }
+        report.settle(Stage::Test, &failures, self.sources);
+        let failed = failures.len();
+        report.progress(format!(
+            "summary: {} test(s) passed, {failed} failed",
+            total - failed
+        ));
+    }
+
+    fn interpret_tests(&self) -> Vec<(String, Result<String, Finding>)> {
+        use milkybar_lang::Outcome;
+
+        let program = &self.checked.program;
+        let results = milkybar_lang::run_tests(program, &InterpOptions::default());
+        (program.tests.iter().zip(results))
+            .map(|(test, result)| {
+                let outcome = match result.outcome {
+                    Outcome::Ok { fuel_used, .. } => Ok(format!("fuel {fuel_used}")),
+                    Outcome::Reject { span, .. } => Err(false_assertion(span)),
+                    Outcome::Trap { kind, span, .. } => Err(Finding::at(
+                        Status::Failed,
+                        Diagnostic::error(
+                            codes::VM_STOPPED,
+                            format!("the test trapped: {}", kind.name()),
+                            span,
+                        ),
+                    )),
+                    Outcome::OutOfGas { fuel_used, .. } => Err(Finding::at(
+                        Status::Limited,
+                        Diagnostic::error(
+                            codes::VM_STOPPED,
+                            format!("the test ran out of fuel after {fuel_used}"),
+                            test.span,
+                        ),
+                    )),
+                };
+                (result.name, outcome)
+            })
+            .collect()
+    }
+
+    fn run(&self, report: &mut Report, unlowered: Vec<Finding>, profile: &Profile) {
+        let mut lowering = Lowering::new(profile, unlowered);
+        let artifacts = self.protocol(&mut lowering);
+        if !lowering.settle(report, self.sources) {
+            return;
+        }
+        let (Some(direct), Some(artifacts)) = (self.direct, artifacts) else {
+            unreachable!("a selected protocol that passes `lower` has artifacts")
+        };
+        let entries = artifacts
+            .all()
+            .flat_map(|set| (set.entries.iter()).map(|m| (m.symbol.as_str(), (&set.artifact, m))));
+        let runnable = Runnable {
+            protocol: &direct.protocol,
+            schedule: direct.session(),
+            entries: entries.collect(),
+        };
+        let run = runnable.run(profile);
+        report.progress(run.transcript.trim_end());
+        let place = |cause: &Cause| match cause {
+            Cause::Rejected { tag, .. } => Some(tag.span),
+            Cause::Blocked { message, .. } => Some(direct.message_span(*message)),
+            Cause::Stopped { symbol, outcome } => {
+                let (set, _) = artifacts.get(symbol)?;
+                let trapped = match outcome {
+                    Outcome::Trap { pc, .. } => set.span_at(*pc),
+                    _ => None,
+                };
+                trapped.or_else(|| direct.program().function(symbol).map(|f| f.span))
+            }
+            Cause::Fault(_) => None,
+        };
+        let findings: Vec<_> = (run.troubles.iter())
+            .map(|cause| {
+                let (status, code, message) = cause.describe(&runnable.schedule, profile);
+                Finding::placed_if(status, code, message, place(cause))
+            })
+            .collect();
+        report.settle(Stage::Execute, &findings, self.sources);
+    }
+
+    fn build_protocol(
+        &self,
+        report: &mut Report,
+        unlowered: Vec<Finding>,
+        profile: &Profile,
+        out: &Path,
+    ) {
+        let mut lowering = Lowering::new(profile, unlowered);
+        let artifacts = self.protocol(&mut lowering);
+        if !lowering.settle(report, self.sources) {
+            return;
+        }
+        let (Some(direct), Some(artifacts)) = (self.direct, artifacts) else {
+            unreachable!("a selected protocol that passes `lower` has artifacts")
+        };
+        let mut files = Vec::new();
+        for (role, set) in direct.roles.iter().zip(&artifacts.roles) {
+            let Some(set) = set else { continue };
+            let path = format!("{}.mbvm", role.name);
+            let shared =
+                ArtifactSidecar::new(self.sources, &set.artifact, &set.functions, &set.source_map);
+            for m in &set.entries {
+                files.push(Payload {
+                    path: sidecar_path(&path, Some(&m.symbol)),
+                    kind: ENTRY_MANIFEST,
+                    bytes: sidecar_json(&shared, m, &self.root_name()).into_bytes(),
+                });
+            }
+            files.push(Payload {
+                path,
+                kind: BYTECODE,
+                bytes: set.bytes.clone(),
+            });
+        }
+        let manifest = format!("{}.manifest.json", direct.protocol);
+        let published = direct_to_json(direct, &artifacts, profile).and_then(|json| {
+            files.push(Payload {
+                path: manifest.clone(),
+                kind: PROTOCOL_MANIFEST,
+                bytes: json.into_bytes(),
+            });
+            let draft = Draft {
+                entry: &direct.protocol,
+                kind: Kind::Protocol,
+                profile,
+                sources: self.sources,
+                files,
+                manifest,
+            };
+            publish(report, &draft, out)
+        });
+        self.settle_publication(report, published);
+    }
+
+    fn build_function(&self, report: &mut Report, name: &str, profile: &Profile, out: &Path) {
+        let mut lowering = Lowering::new(profile, Vec::new());
+        let lowered = self.function(&mut lowering, name);
+        if !lowering.settle(report, self.sources) {
+            return;
+        }
+        let lowered = lowered.expect("a function that passes `lower` has an artifact");
+        let path = format!("{name}.mbvm");
+        let manifest = sidecar_path(&path, None);
+        let shared = ArtifactSidecar::new(
+            self.sources,
+            &lowered.artifact,
+            &lowered.functions,
+            &lowered.source_map,
+        );
+        let sidecar = sidecar_json(&shared, &lowered.manifest, &self.root_name());
+        let draft = Draft {
+            entry: name,
+            kind: Kind::Function,
+            profile,
+            sources: self.sources,
+            files: vec![
+                Payload {
+                    path,
+                    kind: BYTECODE,
+                    bytes: lowered.bytes,
+                },
+                Payload {
+                    path: manifest.clone(),
+                    kind: ENTRY_MANIFEST,
+                    bytes: sidecar.into_bytes(),
+                },
+            ],
+            manifest,
+        };
+        let published = publish(report, &draft, out);
+        self.settle_publication(report, published);
+    }
+
+    fn root_name(&self) -> String {
+        let root = self.sources.paths().next().unwrap_or_default();
+        milkybar_lang::module::relative(root, root)
+    }
+
+    fn settle_publication(&self, report: &mut Report, published: Result<(), String>) {
+        let findings: Vec<_> = (published.err().into_iter())
+            .map(|e| Finding::unplaced(Status::Failed, codes::NOT_PUBLISHED, e))
+            .collect();
+        report.settle(Stage::Publish, &findings, self.sources);
+    }
+}
+
+fn publish(report: &Report, draft: &Draft, out: &Path) -> Result<(), String> {
+    let build = draft.publish(out)?;
+    report.progress(format!("built {}: {}", draft.entry, build.display()));
+    Ok(())
+}
+
+fn false_assertion(span: Span) -> Finding {
+    Finding::at(
+        Status::Failed,
+        Diagnostic::error(codes::ENTRY_REJECTED, "the assertion is false", span),
+    )
+}
+
+fn execute_test(
+    test: &LoweredTestDriver,
+    lowered: &Lowered,
+    profile: &Profile,
+) -> Result<String, Finding> {
+    let fault = |message: String| Finding::unplaced(Status::Failed, codes::VM_STOPPED, message);
+    let outcome = (lowered.artifact)
+        .execute(lowered.entry, &[], profile)
+        .map_err(|e| fault(e.to_string()))?;
+    let trapped = match &outcome {
+        Outcome::Success { gas_used, .. } => return Ok(format!("gas {gas_used}")),
+        Outcome::Revert { output, origin, .. } => {
+            let tag = lowered.manifest.rejection_tag_from_output(*origin, output);
+            return Err(tag.map_or_else(
+                || fault("the test reverted without a rejection tag".into()),
+                |tag| false_assertion(tag.span),
+            ));
+        }
+        Outcome::Trap { pc, .. } => lowered.span_at(*pc),
+        Outcome::OutOfGas { .. } => None,
+    };
+    let (status, message) = describe_stop("the test", &outcome, profile);
+    let span = trapped.unwrap_or(test.span);
+    Err(Finding::at(
+        status,
+        Diagnostic::error(codes::VM_STOPPED, message, span),
+    ))
+}
+
+fn run_build(dir: &Path, json: bool) -> i32 {
+    let stages = vec![Stage::Verify, Stage::Execute];
+    let mut report = Report::begin("run", &dir.to_string_lossy(), stages, json);
+    let nowhere = SourceMap::default();
+    let opened = bundle::open(dir).and_then(|bundle| match bundle.kind {
+        Kind::Protocol => Ok(bundle),
+        Kind::Function => Err(bundle::unsupported(format!(
+            "`{}` is a function build and has no session to run",
+            bundle.entry
+        ))),
+    });
+    let bundle = match opened {
+        Ok(bundle) => bundle,
+        Err(e) => {
+            let invalid = Finding::unplaced(e.status, codes::INVALID_ARTIFACT, e.message);
+            report.settle(Stage::Verify, &[invalid], &nowhere);
+            return report.finish();
+        }
+    };
+    report.settle(Stage::Verify, &[], &nowhere);
+    let runnable = bundle.runnable();
+    let run = runnable.run(&bundle.profile);
+    report.progress(run.transcript.trim_end());
+    let findings: Vec<_> = (run.troubles.iter())
+        .map(|cause| {
+            let (status, code, message) = cause.describe(&runnable.schedule, &bundle.profile);
+            let line = match cause {
+                Cause::Rejected { symbol, tag } => bundle
+                    .sidecar(symbol)
+                    .map(|sidecar| sidecar.reject_line(tag)),
+                _ => None,
+            };
+            let message = match line.filter(|line| line != "0") {
+                Some(line) => format!("{message} (`{}` line {line})", bundle.root),
+                None => message,
+            };
+            Finding::unplaced(status, code, message)
+        })
+        .collect();
+    report.settle(Stage::Execute, &findings, &nowhere);
+    report.finish()
+}

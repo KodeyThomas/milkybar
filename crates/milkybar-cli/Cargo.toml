@@ -17,6 +17,7 @@ milkybar-host = { path = "../milkybar-host" }
 milkybar-lang = { path = "../milkybar-lang" }
 milkybar-lower = { path = "../milkybar-lower" }
 milkybar-proto = { path = "../milkybar-proto" }
+milkybar-source = { path = "../milkybar-source" }
 milkybar-symvm = { path = "../milkybar-symvm" }
 milkybar-vm = { path = "../milkybar-vm" }
 rand_core = "0.6.4"

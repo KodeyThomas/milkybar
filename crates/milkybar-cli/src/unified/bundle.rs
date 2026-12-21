@@ -1,0 +1,814 @@
+use std::collections::{BTreeMap, HashMap};
+use std::fs;
+use std::io::Write;
+use std::path::{Path, PathBuf};
+
+use milkybar_lang::SourceMap;
+use milkybar_lang::module::relative;
+use milkybar_proto::drive::Schedule;
+use milkybar_proto::manifest::sha256_hex;
+use milkybar_proto::{Call, Channel, Entry, EntryKind, Message, NOGROUP, Role, Slot, Ty};
+use milkybar_vm::profile::ProfileName;
+use milkybar_vm::{Profile, VerifiedArtifact};
+
+use super::report::Status;
+use super::session::Runnable;
+use crate::compile::{same_file, staging_directory};
+use crate::exec::{Sidecar, parse_sidecar, sidecar_path};
+use crate::json::Json;
+
+const FORMAT: &str = "milkybar-build-1";
+const LANGUAGE: &str = "unified-0.3";
+const ISA: &str = "vm-isa-2";
+const GAS_SCHEDULE: &str = "mb-vm-gas-v2";
+const MANIFEST: &str = "build.json";
+const SELECTED: &str = "current";
+const BUILDS: &str = "builds";
+const FILE_KINDS: [&str; 5] = [
+    BYTECODE,
+    PROTOCOL_MANIFEST,
+    ENTRY_MANIFEST,
+    "source_map",
+    "generated_source",
+];
+pub const BYTECODE: &str = "bytecode";
+pub const PROTOCOL_MANIFEST: &str = "protocol_manifest";
+pub const ENTRY_MANIFEST: &str = "entry_manifest";
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Kind {
+    Protocol,
+    Function,
+}
+
+impl Kind {
+    fn as_str(self) -> &'static str {
+        match self {
+            Self::Protocol => "protocol",
+            Self::Function => "function",
+        }
+    }
+
+    fn manifest_kind(self) -> &'static str {
+        match self {
+            Self::Protocol => PROTOCOL_MANIFEST,
+            Self::Function => ENTRY_MANIFEST,
+        }
+    }
+}
+
+pub struct Payload {
+    pub path: String,
+    pub kind: &'static str,
+    pub bytes: Vec<u8>,
+}
+
+pub struct Draft<'a> {
+    pub entry: &'a str,
+    pub kind: Kind,
+    pub profile: &'a Profile,
+    pub sources: &'a SourceMap,
+    pub files: Vec<Payload>,
+    pub manifest: String,
+}
+
+fn profile_json(profile: &Profile) -> Json {
+    let (max_integer_bits, max_role_instances) = match profile.name {
+        ProfileName::Default => (4_096, 1_024),
+        ProfileName::Researcher | ProfileName::Custom => (65_536, 65_536),
+    };
+    Json::obj([
+        ("name", profile.name.as_str().into()),
+        ("gas_limit", profile.gas_limit.to_string().into()),
+        (
+            "stack_words_per_frame",
+            profile.stack_words_per_frame.into(),
+        ),
+        ("call_depth", profile.call_depth.into()),
+        ("memory_bytes", profile.memory_bytes.to_string().into()),
+        ("max_integer_bits", max_integer_bits.into()),
+        ("max_role_instances", max_role_instances.into()),
+    ])
+}
+
+impl Draft<'_> {
+    fn root(&self) -> &str {
+        self.sources.paths().next().unwrap_or_default()
+    }
+
+    fn json(&self) -> Json {
+        let root = self.root();
+        let sources: BTreeMap<_, _> = (self.sources.files())
+            .map(|(_, path, text)| (relative(root, path), sha256_hex(text.as_bytes())))
+            .collect();
+        let files: BTreeMap<_, _> = (self.files.iter())
+            .map(|f| (f.path.as_str(), (sha256_hex(&f.bytes), f.kind)))
+            .collect();
+        let sources = (sources.into_iter())
+            .map(|(path, sha256)| Json::obj([("path", path.into()), ("sha256", sha256.into())]));
+        let files = files.into_iter().map(|(path, (sha256, kind))| {
+            Json::obj([
+                ("path", path.into()),
+                ("sha256", sha256.into()),
+                ("kind", kind.into()),
+            ])
+        });
+        Json::obj([
+            ("format", FORMAT.into()),
+            ("language", LANGUAGE.into()),
+            (
+                "compiler",
+                concat!("milkybar ", env!("CARGO_PKG_VERSION")).into(),
+            ),
+            ("root", relative(root, root).into()),
+            ("entry", self.entry.into()),
+            ("kind", self.kind.as_str().into()),
+            ("isa", ISA.into()),
+            ("gas_schedule", GAS_SCHEDULE.into()),
+            ("profile", profile_json(self.profile)),
+            ("contracts", Json::Bool(false)),
+            ("sources", Json::Arr(sources.collect())),
+            ("files", Json::Arr(files.collect())),
+            ("manifest", self.manifest.as_str().into()),
+        ])
+    }
+
+    fn check_destination(&self, home: &Path, dest: &Path) -> Result<(), String> {
+        let written = [
+            home.to_path_buf(),
+            home.join(BUILDS),
+            home.join(SELECTED),
+            dest.to_path_buf(),
+        ];
+        for input in self.sources.paths().map(Path::new) {
+            if let Some(path) = written.iter().find(|path| same_file(input, path)) {
+                return Err(format!(
+                    "refusing to write {}: it is the same file as the input {}",
+                    path.display(),
+                    input.display()
+                ));
+            }
+        }
+        for path in &written[..2] {
+            if fs::symlink_metadata(path).is_ok() && !path.is_dir() {
+                return Err(format!(
+                    "refusing to replace {}: it is not a directory",
+                    path.display()
+                ));
+            }
+        }
+        let Some(selected) = selected(home)?.filter(|build| build.exists()) else {
+            return Ok(());
+        };
+        let path = selected.join(MANIFEST);
+        let owner = fs::read_to_string(&path)
+            .map_err(|e| e.to_string())
+            .and_then(|text| Json::parse(&text));
+        let ours = self.json();
+        let same = |key| owner.as_ref().is_ok_and(|o| o.get(key) == ours.get(key));
+        if ["format", "root", "entry", "kind"].into_iter().all(same) {
+            Ok(())
+        } else {
+            Err(format!(
+                "refusing to replace the selected build {}: it was not built from `{}` in {}; choose another --out",
+                selected.display(),
+                self.entry,
+                self.root()
+            ))
+        }
+    }
+
+    pub fn publish(&self, out: &Path) -> Result<PathBuf, String> {
+        let home = out.join(self.entry);
+        let manifest = format!("{}\n", self.json());
+        let id = sha256_hex(manifest.as_bytes());
+        let builds = home.join(BUILDS);
+        let dest = builds.join(&id);
+        self.check_destination(&home, &dest)?;
+        fs::create_dir_all(&builds)
+            .map_err(|e| format!("failed to create {}: {e}", builds.display()))?;
+        let stage = staging_directory(&home, "build")?;
+        let published = self.publish_from(&stage, &home, &dest, &id, &manifest);
+        let _ = fs::remove_dir_all(&stage);
+        published.map(|()| dest)
+    }
+
+    fn publish_from(
+        &self,
+        stage: &Path,
+        home: &Path,
+        dest: &Path,
+        id: &str,
+        manifest: &str,
+    ) -> Result<(), String> {
+        let bundle = stage.join("bundle");
+        fs::create_dir(&bundle).map_err(|e| format!("{}: {e}", bundle.display()))?;
+        let payloads = self.files.iter().map(|f| (f.path.as_str(), &f.bytes[..]));
+        for (path, bytes) in payloads.chain([(MANIFEST, manifest.as_bytes())]) {
+            write_new(&bundle.join(path), bytes)?;
+        }
+        load(&bundle).map_err(|e| format!("the staged build is invalid: {}", e.message))?;
+        if let Err(e) = fs::rename(&bundle, dest) {
+            if !dest.is_dir() {
+                return Err(format!("{}: {e}", dest.display()));
+            }
+            load_selected(dest, id).map_err(|e| {
+                format!(
+                    "the existing build {} is damaged ({}); remove it and build again",
+                    dest.display(),
+                    e.message
+                )
+            })?;
+        }
+        let pointer = stage.join(SELECTED);
+        write_new(&pointer, format!("{id}\n").as_bytes())?;
+        let selected = home.join(SELECTED);
+        fs::rename(&pointer, &selected).map_err(|e| format!("{}: {e}", selected.display()))
+    }
+}
+
+fn write_new(path: &Path, bytes: &[u8]) -> Result<(), String> {
+    fs::File::create_new(path)
+        .and_then(|mut file| file.write_all(bytes))
+        .map_err(|e| format!("{}: {e}", path.display()))
+}
+
+fn selected(home: &Path) -> Result<Option<PathBuf>, String> {
+    let pointer = home.join(SELECTED);
+    match fs::symlink_metadata(&pointer) {
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(None),
+        Err(e) => return Err(format!("{}: {e}", pointer.display())),
+        Ok(_) => {}
+    }
+    let id = fs::read_to_string(&pointer).map_err(|e| format!("{}: {e}", pointer.display()))?;
+    match id.strip_suffix('\n').filter(|id| is_digest(id)) {
+        Some(id) => Ok(Some(home.join(BUILDS).join(id))),
+        None => Err(format!("{} does not select a build", pointer.display())),
+    }
+}
+
+fn is_digest(text: &str) -> bool {
+    text.len() == 64 && text.bytes().all(|b| matches!(b, b'0'..=b'9' | b'a'..=b'f'))
+}
+
+#[derive(Debug)]
+pub struct Invalid {
+    pub status: Status,
+    pub message: String,
+}
+
+impl From<String> for Invalid {
+    fn from(message: String) -> Self {
+        Self {
+            status: Status::Failed,
+            message,
+        }
+    }
+}
+
+impl From<&str> for Invalid {
+    fn from(message: &str) -> Self {
+        message.to_string().into()
+    }
+}
+
+pub fn unsupported(message: String) -> Invalid {
+    Invalid {
+        status: Status::Unsupported,
+        message,
+    }
+}
+
+pub struct Bundle {
+    pub entry: String,
+    pub kind: Kind,
+    pub root: String,
+    pub profile: Profile,
+    roles: Vec<Role>,
+    messages: Vec<Message>,
+    calls: Vec<Call>,
+    parts: HashMap<String, (VerifiedArtifact, Sidecar)>,
+}
+
+impl Bundle {
+    pub fn runnable(&self) -> Runnable<'_> {
+        Runnable {
+            protocol: &self.entry,
+            schedule: Schedule {
+                roles: &self.roles,
+                messages: &self.messages,
+                calls: &self.calls,
+                global_verify: None,
+                backend: &NOGROUP,
+            },
+            entries: (self.parts.iter())
+                .map(|(symbol, (artifact, sidecar))| {
+                    (symbol.as_str(), (artifact, &sidecar.manifest))
+                })
+                .collect(),
+        }
+    }
+
+    pub fn sidecar(&self, symbol: &str) -> Option<&Sidecar> {
+        self.parts.get(symbol).map(|(_, sidecar)| sidecar)
+    }
+}
+
+pub fn open(dir: &Path) -> Result<Bundle, Invalid> {
+    if fs::symlink_metadata(dir.join(MANIFEST)).is_ok() {
+        return load(dir);
+    }
+    let build = selected(dir)?.ok_or_else(|| {
+        format!(
+            "{} holds no build: it has neither `{MANIFEST}` nor `{SELECTED}`",
+            dir.display()
+        )
+    })?;
+    let id = build.file_name().unwrap_or_default().to_string_lossy();
+    load_selected(&build, &id)
+}
+
+fn load_selected(dir: &Path, id: &str) -> Result<Bundle, Invalid> {
+    let manifest = read_file(dir, MANIFEST)?;
+    if sha256_hex(&manifest) != id {
+        return Err(format!("`{MANIFEST}` does not match the build's name").into());
+    }
+    load_manifest(dir, &manifest)
+}
+
+fn load(dir: &Path) -> Result<Bundle, Invalid> {
+    load_manifest(dir, &read_file(dir, MANIFEST)?)
+}
+
+fn read_file(dir: &Path, path: &str) -> Result<Vec<u8>, String> {
+    let mut at = dir.to_path_buf();
+    for part in path.split('/') {
+        at.push(part);
+        let metadata =
+            fs::symlink_metadata(&at).map_err(|e| format!("cannot read `{path}`: {e}"))?;
+        if metadata.is_symlink() {
+            return Err(format!("`{path}` goes through a symlink"));
+        }
+    }
+    fs::read(&at).map_err(|e| format!("cannot read `{path}`: {e}"))
+}
+
+fn closed(json: &Json, what: &str, keys: &[&str]) -> Result<(), String> {
+    let Json::Obj(fields) = json else {
+        return Err(format!("{what} is not an object"));
+    };
+    match fields.keys().find(|key| !keys.contains(&key.as_str())) {
+        Some(key) => Err(format!("{what} has an unknown field `{key}`")),
+        None => Ok(()),
+    }
+}
+
+fn flag(json: &Json, key: &str) -> Result<bool, String> {
+    match json.get(key)? {
+        Json::Bool(value) => Ok(*value),
+        _ => Err(format!("`{key}` is not a boolean")),
+    }
+}
+
+fn index(json: &Json, key: &str) -> Result<usize, String> {
+    usize::try_from(json.get(key)?.num()?).map_err(|_| format!("`{key}` is out of range"))
+}
+
+fn text<'a>(json: &'a Json, key: &str) -> Result<&'a str, String> {
+    let value = json.get(key)?.str()?;
+    if value.is_empty() {
+        return Err(format!("`{key}` is empty"));
+    }
+    Ok(value)
+}
+
+fn inventory<'a>(
+    json: &'a Json,
+    key: &str,
+    fields: &[&str],
+) -> Result<BTreeMap<&'a str, &'a Json>, String> {
+    let mut paths = BTreeMap::new();
+    let mut last = None;
+    for item in json.get(key)?.arr()? {
+        closed(item, &format!("an item of `{key}`"), fields)?;
+        let path = text(item, "path")?;
+        if last.is_some_and(|last| last >= path) {
+            return Err(format!("`{key}` is not sorted by distinct paths"));
+        }
+        if !is_digest(item.get("sha256")?.str()?) {
+            return Err(format!("the digest of `{path}` is malformed"));
+        }
+        last = Some(path);
+        paths.insert(path, item);
+    }
+    if paths.is_empty() {
+        return Err(format!("`{key}` is empty"));
+    }
+    Ok(paths)
+}
+
+fn stays_inside(path: &str) -> bool {
+    !path.contains(['\\', ':'])
+        && (path.split('/')).all(|part| !matches!(part, "" | "." | ".."))
+        && path != MANIFEST
+}
+
+fn recorded_profile(json: &Json) -> Result<Profile, Invalid> {
+    let gas = json.get("gas_limit")?.str()?;
+    let profile = match json.get("name")?.str()? {
+        "default" => Profile::default_profile(),
+        "researcher" => Profile::researcher(
+            gas.parse()
+                .map_err(|_| format!("bad gas limit `{gas}` in the profile"))?,
+        ),
+        name => return Err(unsupported(format!("unsupported profile `{name}`"))),
+    };
+    profile.validate().map_err(|e| e.to_string())?;
+    if *json != profile_json(&profile) {
+        return Err("the recorded profile does not match its name".into());
+    }
+    Ok(profile)
+}
+
+fn load_manifest(dir: &Path, manifest: &[u8]) -> Result<Bundle, Invalid> {
+    let manifest =
+        std::str::from_utf8(manifest).map_err(|_| format!("`{MANIFEST}` is not UTF-8"))?;
+    let json = Json::parse(manifest).map_err(|e| format!("`{MANIFEST}` is malformed: {e}"))?;
+    for (key, supported) in [
+        ("format", FORMAT),
+        ("language", LANGUAGE),
+        ("isa", ISA),
+        ("gas_schedule", GAS_SCHEDULE),
+    ] {
+        let found = json.get(key)?.str()?;
+        if found != supported {
+            return Err(unsupported(format!(
+                "unsupported build {key} `{found}` (expected `{supported}`)"
+            )));
+        }
+    }
+    closed(
+        &json,
+        "the build manifest",
+        &[
+            "format",
+            "language",
+            "compiler",
+            "root",
+            "entry",
+            "kind",
+            "isa",
+            "gas_schedule",
+            "profile",
+            "contracts",
+            "sources",
+            "files",
+            "manifest",
+        ],
+    )?;
+    text(&json, "compiler")?;
+    if flag(&json, "contracts")? {
+        return Err(unsupported("contract mode is not supported".into()));
+    }
+    let kind = match json.get("kind")?.str()? {
+        "protocol" => Kind::Protocol,
+        "function" => Kind::Function,
+        other => return Err(format!("unknown build kind `{other}`").into()),
+    };
+    let profile = recorded_profile(json.get("profile")?)?;
+    let sources = inventory(&json, "sources", &["path", "sha256"])?;
+    let root = text(&json, "root")?;
+    if !sources.contains_key(root) {
+        return Err(format!("the root `{root}` is not in `sources`").into());
+    }
+    let mut files = HashMap::new();
+    for (path, item) in inventory(&json, "files", &["path", "sha256", "kind"])? {
+        if !stays_inside(path) {
+            return Err(format!("`{path}` is not a normalized path in the build").into());
+        }
+        let kind = item.get("kind")?.str()?;
+        if !FILE_KINDS.contains(&kind) {
+            return Err(format!("`{path}` has the unknown kind `{kind}`").into());
+        }
+        let bytes = read_file(dir, path)?;
+        if sha256_hex(&bytes) != item.get("sha256")?.str()? {
+            return Err(format!("`{path}` does not match its recorded digest").into());
+        }
+        files.insert(path, (kind, bytes));
+    }
+    let mut bundle = Bundle {
+        entry: text(&json, "entry")?.to_string(),
+        kind,
+        root: root.to_string(),
+        profile,
+        roles: Vec::new(),
+        messages: Vec::new(),
+        calls: Vec::new(),
+        parts: HashMap::new(),
+    };
+    let path = text(&json, "manifest")?;
+    let files = Files(files);
+    let nested = files.text(path, kind.manifest_kind())?;
+    match kind {
+        Kind::Function => {
+            let artifact = (path.strip_suffix(".manifest.json"))
+                .ok_or_else(|| format!("`{path}` names no artifact"))?;
+            let entry = bundle.entry.clone();
+            bundle.add_entry(&files, artifact, path, &entry)?;
+        }
+        Kind::Protocol => {
+            let nested = Json::parse(nested).map_err(|e| format!("`{path}` is malformed: {e}"))?;
+            bundle.check_protocol(&nested, &json)?;
+            bundle.add_protocol(&nested, &files)?;
+        }
+    }
+    Ok(bundle)
+}
+
+struct Files<'a>(HashMap<&'a str, (&'a str, Vec<u8>)>);
+
+impl Files<'_> {
+    fn bytes(&self, path: &str, kind: &str) -> Result<&[u8], String> {
+        match self.0.get(path) {
+            Some((found, bytes)) if *found == kind => Ok(bytes),
+            Some((found, _)) => Err(format!("`{path}` is a `{found}`, not a `{kind}`")),
+            None => Err(format!("`{path}` is not in `files`")),
+        }
+    }
+
+    fn text(&self, path: &str, kind: &str) -> Result<&str, String> {
+        std::str::from_utf8(self.bytes(path, kind)?).map_err(|_| format!("`{path}` is not UTF-8"))
+    }
+}
+
+impl Bundle {
+    fn add_entry(
+        &mut self,
+        files: &Files,
+        artifact: &str,
+        sidecar_file: &str,
+        symbol: &str,
+    ) -> Result<(), String> {
+        let sidecar = parse_sidecar(files.text(sidecar_file, ENTRY_MANIFEST)?)
+            .map_err(|e| format!("`{sidecar_file}`: {e}"))?;
+        if sidecar.manifest.symbol != symbol {
+            return Err(format!("`{sidecar_file}` is not for the entry `{symbol}`"));
+        }
+        if sidecar.source_path != self.root {
+            return Err(format!("`{sidecar_file}` names another root"));
+        }
+        let verified = sidecar
+            .verify(files.bytes(artifact, BYTECODE)?, &self.profile)
+            .map_err(|e| format!("`{artifact}`: {e}"))?;
+        if (self.parts)
+            .insert(symbol.to_string(), (verified, sidecar))
+            .is_some()
+        {
+            return Err(format!("the entry `{symbol}` is listed twice"));
+        }
+        Ok(())
+    }
+
+    fn check_protocol(&self, nested: &Json, outer: &Json) -> Result<(), Invalid> {
+        let format = nested.get("format")?.str()?;
+        if format != milkybar_proto::manifest::FORMAT {
+            return Err(unsupported(format!(
+                "unsupported protocol manifest format `{format}`"
+            )));
+        }
+        for key in ["isa", "gas_schedule"] {
+            if nested.get(key)? != outer.get(key)? {
+                return Err(format!("the manifests disagree on `{key}`").into());
+            }
+        }
+        if nested.get("protocol")?.str()? != self.entry {
+            return Err("the manifests name different protocols".into());
+        }
+        let p = nested.get("profile")?;
+        let limits = [
+            ("gas_limit", self.profile.gas_limit),
+            ("stack_words_per_frame", self.profile.stack_words_per_frame),
+            ("call_depth", self.profile.call_depth),
+            ("memory_bytes", self.profile.memory_bytes),
+        ];
+        let mut agrees = p.get("name")?.str()? == self.profile.name.as_str();
+        for (key, value) in limits {
+            agrees &= p.get(key)?.num()? == value;
+        }
+        if !agrees {
+            return Err("the manifests disagree on the profile".into());
+        }
+        let digests = |json: &Json, key| -> Result<BTreeMap<String, String>, String> {
+            (json.get(key)?.arr()?.iter())
+                .map(|f| Ok((text(f, "path")?.to_string(), text(f, "sha256")?.to_string())))
+                .collect()
+        };
+        if digests(nested, "files")? != digests(outer, "sources")? {
+            return Err("the manifests disagree on the sources".into());
+        }
+        let needs = |key| -> Result<bool, String> {
+            Ok(match nested.get(key)? {
+                Json::Null => false,
+                Json::Arr(items) => !items.is_empty(),
+                _ => true,
+            })
+        };
+        for key in ["draws", "global_verify", "goals", "threat"] {
+            if needs(key)? {
+                return Err(unsupported(format!(
+                    "`{key}` is not supported in a unified build"
+                )));
+            }
+        }
+        Ok(())
+    }
+
+    fn add_protocol(&mut self, nested: &Json, files: &Files) -> Result<(), Invalid> {
+        for (wire, m) in nested.get("messages")?.arr()?.iter().enumerate() {
+            let (ty, channel) = (m.get("type")?.str()?, m.get("channel")?.str()?);
+            if ty != Ty::Bool.name() || channel != "wire" {
+                return Err(unsupported(format!(
+                    "a `{channel}` message of type `{ty}` is not supported in a unified build"
+                )));
+            }
+            self.messages.push(Message {
+                from: text(m, "from")?.to_string(),
+                to: text(m, "to")?.to_string(),
+                var: text(m, "var")?.to_string(),
+                ty: Ty::Bool,
+                channel: Channel::Wire {
+                    step: text(m, "step")?.to_string(),
+                    reveal: flag(m, "reveal")?,
+                    wire,
+                },
+            });
+        }
+        for r in nested.get("roles")?.arr()? {
+            let name = text(r, "name")?;
+            let mut role = Role {
+                name: name.to_string(),
+                state: Vec::new(),
+                state_len: index(r, "state_len")?,
+                labels: Vec::new(),
+                entries: Vec::new(),
+            };
+            for e in r.get("entries")?.arr()? {
+                let artifact = text(r, "artifact")?;
+                let symbol = text(e, "symbol")?;
+                self.add_entry(
+                    files,
+                    artifact,
+                    &sidecar_path(artifact, Some(symbol)),
+                    symbol,
+                )?;
+                role.entries.push(self.entry(e, name)?);
+            }
+            self.roles.push(role);
+        }
+        for symbol in nested.get("schedule")?.arr()? {
+            let symbol = symbol.str()?;
+            let call = (self.roles.iter().enumerate()).find_map(|(role, r)| {
+                let entry = r.entries.iter().position(|e| e.symbol == symbol)?;
+                Some(Call { role, entry })
+            });
+            self.calls
+                .push(call.ok_or_else(|| format!("the schedule names no entry `{symbol}`"))?);
+        }
+        let mut scheduled: Vec<_> = self.calls.iter().map(|c| (c.role, c.entry)).collect();
+        scheduled.sort_unstable();
+        scheduled.dedup();
+        if scheduled.len() != self.calls.len() || self.calls.len() != self.parts.len() {
+            return Err("the schedule does not run every entry once".into());
+        }
+        Ok(())
+    }
+
+    fn entry(&self, e: &Json, role: &str) -> Result<Entry, String> {
+        let symbol = text(e, "symbol")?;
+        let slots = |key: &str, len: &str, owner: fn(&Message) -> &str| {
+            let slots = (e.get(key)?.arr()?.iter().enumerate())
+                .map(|(at, slot)| {
+                    let (message, offset) = (index(slot, "message")?, index(slot, "offset")?);
+                    let owned = (self.messages.get(message)).is_some_and(|m| owner(m) == role);
+                    if owned && offset == at {
+                        Ok(Slot { message, offset })
+                    } else {
+                        Err(format!("`{symbol}` has a bad `{key}`"))
+                    }
+                })
+                .collect::<Result<Vec<_>, String>>()?;
+            if index(e, len)? == slots.len() {
+                Ok(slots)
+            } else {
+                Err(format!("`{symbol}` has a bad `{len}`"))
+            }
+        };
+        let inbox = slots("inbox", "inbox_len", |m| &m.to)?;
+        let outbox = slots("outbox", "outbox_len", |m| &m.from)?;
+        let kind = match e.get("kind")?.str()? {
+            "step" => EntryKind::Step {
+                step: text(e, "step")?.to_string(),
+                index: index(e, "index")?,
+            },
+            "verify" => EntryKind::Verify,
+            other => return Err(format!("`{symbol}` has the unsupported kind `{other}`")),
+        };
+        if index(e, "function_index")? != self.parts[symbol].1.manifest.function_index {
+            return Err(format!("the manifests of `{symbol}` disagree"));
+        }
+        Ok(Entry {
+            symbol: symbol.to_string(),
+            kind,
+            takes_state: flag(e, "takes_state")?,
+            inbox_len: inbox.len(),
+            inbox,
+            outbox_len: outbox.len(),
+            outbox,
+            draws: Vec::new(),
+        })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::exec::{ArtifactSidecar, sidecar_json};
+
+    fn draft<'a>(sources: &'a SourceMap, profile: &'a Profile) -> Draft<'a> {
+        let (_, root, text) = sources.files().next().unwrap();
+        let program = milkybar_lang::compile(text).unwrap();
+        let lowered = milkybar_lower::lower_program(&program, "f", profile).unwrap();
+        let shared = ArtifactSidecar::new(
+            sources,
+            &lowered.artifact,
+            &lowered.functions,
+            &lowered.source_map,
+        );
+        let sidecar = sidecar_json(&shared, &lowered.manifest, root);
+        let payload = |path: &str, kind, bytes| Payload {
+            path: path.into(),
+            kind,
+            bytes,
+        };
+        Draft {
+            entry: "f",
+            kind: Kind::Function,
+            profile,
+            sources,
+            files: vec![
+                payload("f.mbvm", BYTECODE, lowered.bytes),
+                payload("f.mbvm.manifest.json", ENTRY_MANIFEST, sidecar.into_bytes()),
+            ],
+            manifest: "f.mbvm.manifest.json".into(),
+        }
+    }
+
+    fn root(body: &str) -> SourceMap {
+        let mut sources = SourceMap::default();
+        let text = format!("fn f(x: bool) -> bool {{ return {body}; }}");
+        sources.add("root.mb", text);
+        sources
+    }
+
+    #[test]
+    fn a_failure_after_the_first_artifact_keeps_the_selected_build() {
+        let out = std::env::temp_dir().join(format!("milkybar-publish-{}", std::process::id()));
+        let profile = Profile::default_profile();
+        let (first, second) = (root("x"), root("!x"));
+        let published = draft(&first, &profile).publish(&out).unwrap();
+        let home = out.join("f");
+        let listing = || {
+            let mut names: Vec<_> = [home.clone(), home.join(BUILDS)]
+                .iter()
+                .flat_map(|dir| fs::read_dir(dir).unwrap())
+                .map(|entry| entry.unwrap().path())
+                .collect();
+            names.sort();
+            names
+        };
+        let before = listing();
+
+        let sabotage: [fn(&mut Draft); 3] = [
+            |draft| draft.files[1].path = draft.files[0].path.clone(),
+            |draft| draft.files[1].path = "missing/directory".into(),
+            |draft| draft.files[0].bytes[0] ^= 1,
+        ];
+        for break_draft in sabotage {
+            let mut broken = draft(&second, &profile);
+            break_draft(&mut broken);
+            assert!(broken.publish(&out).is_err());
+            assert_eq!(listing(), before);
+            assert_eq!(selected(&home), Ok(Some(published.clone())));
+            assert!(open(&home).is_ok());
+        }
+
+        let abandoned = staging_directory(&home, "build").unwrap();
+        fs::write(abandoned.join(SELECTED), "partial").unwrap();
+        assert!(open(&home).is_ok());
+        let replaced = draft(&second, &profile).publish(&out).unwrap();
+        assert_ne!(replaced, published);
+        assert_eq!(selected(&home), Ok(Some(replaced)));
+        assert!(abandoned.exists() && load(&published).is_ok());
+        fs::remove_dir_all(out).unwrap();
+    }
+}

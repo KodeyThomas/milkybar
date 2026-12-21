@@ -239,6 +239,7 @@ dependencies = [
  "milkybar-lang",
  "milkybar-lower",
  "milkybar-proto",
+ "milkybar-source",
  "milkybar-symvm",
  "milkybar-vm",
  "rand_core",
