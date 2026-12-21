@@ -5,7 +5,7 @@ use crate::codes;
 use crate::field;
 use crate::ir::{self, Builtin, ConstValue, FieldFn, IntFn};
 use crate::pretty::binop_str;
-use crate::preview::{Action, Protocol};
+use crate::preview::{Action, Protocol, Step, Verify};
 use crate::span::{Diagnostic, Span};
 use crate::types::{Bits, Label, Type};
 use crate::u256::U256;
@@ -32,8 +32,8 @@ pub fn check(ast: &ast::Program) -> Result<ir::Program, Vec<Diagnostic>> {
 
 pub(crate) fn check_mixed(
     ast: &ast::Program,
-    protocols: &[Protocol],
-) -> Result<ir::Program, Vec<Diagnostic>> {
+    protocols: &[Protocol<ast::Stmt>],
+) -> Result<(ir::Program, Vec<Protocol>), Vec<Diagnostic>> {
     Checker::new(ast).run(&[], protocols)
 }
 
@@ -44,7 +44,8 @@ pub(crate) fn check_ordered(
     if !ast.imports.is_empty() {
         return Err(ast.imports.iter().map(unresolved_import).collect());
     }
-    Checker::new(ast).run(slots, &[])
+    let (program, _) = Checker::new(ast).run(slots, &[])?;
+    Ok(program)
 }
 
 fn unresolved_import(i: &ast::Import) -> Diagnostic {
@@ -174,27 +175,26 @@ impl<'a> Checker<'a> {
     fn run(
         mut self,
         slots: &[usize],
-        protocols: &[Protocol],
-    ) -> Result<ir::Program, Vec<Diagnostic>> {
+        protocols: &[Protocol<ast::Stmt>],
+    ) -> Result<(ir::Program, Vec<Protocol>), Vec<Diagnostic>> {
         self.declare_items();
         self.check_struct_cycles();
         self.eval_consts(slots);
         let funcs = self.check_functions();
         self.check_recursion();
         let tests = self.check_tests();
-        for protocol in protocols {
-            self.check_protocol(protocol);
-        }
+        let protocols = protocols.iter().map(|p| self.check_protocol(p)).collect();
 
         if self.errors.is_empty() {
-            Ok(ir::Program {
+            let program = ir::Program {
                 fields: self.fields,
                 structs: self.structs,
                 consts: self.consts,
                 funcs,
                 tests,
                 warnings: self.warnings,
-            })
+            };
+            Ok((program, protocols))
         } else {
             Err(self.errors)
         }
@@ -1559,8 +1559,8 @@ impl<'a> Checker<'a> {
         out
     }
 
-    fn check_protocol(&mut self, protocol: &Protocol) {
-        let mut scopes: Vec<Scope> = (0..protocol.roles)
+    fn check_protocol(&mut self, protocol: &Protocol<ast::Stmt>) -> Protocol {
+        let mut scopes: Vec<Scope> = (protocol.roles.iter())
             .map(|_| {
                 let mut scope = Scope::default();
                 scope.push();
@@ -1568,36 +1568,74 @@ impl<'a> Checker<'a> {
             })
             .collect();
         let mut edges = Vec::new();
-        for action in &protocol.actions {
-            match action {
-                Action::Local { role, stmt } => {
-                    self.check_stmt(stmt, &Type::Unit, &mut scopes[*role], &mut edges);
-                }
-                Action::Send {
-                    from,
-                    to,
-                    name,
-                    span,
-                } => {
-                    let Some(ty) = scopes[*from].lookup(name).map(|info| info.ty.clone()) else {
-                        if !scopes[*from].failed.contains(name) {
-                            self.errors.push(Diagnostic::error(
-                                codes::UNKNOWN_NAME,
-                                format!("unknown variable `{name}`"),
-                                *span,
-                            ));
-                        }
-                        scopes[*to].failed.insert(name.clone());
-                        continue;
-                    };
-                    if !scopes[*to].declare(name, LocalInfo { ty, mutable: false }) {
+        let steps = (protocol.steps.iter())
+            .map(|step| Step {
+                name: step.name.clone(),
+                actions: (step.actions.iter())
+                    .filter_map(|action| self.check_action(action, &mut scopes, &mut edges))
+                    .collect(),
+            })
+            .collect();
+        let verifies = (protocol.verifies.iter())
+            .map(|verify| Verify {
+                role: verify.role,
+                asserts: (verify.asserts.iter())
+                    .filter_map(|stmt| {
+                        self.check_stmt(stmt, &Type::Unit, &mut scopes[verify.role], &mut edges)
+                    })
+                    .collect(),
+            })
+            .collect();
+        Protocol {
+            name: protocol.name.clone(),
+            span: protocol.span,
+            roles: protocol.roles.clone(),
+            steps,
+            verifies,
+        }
+    }
+
+    fn check_action(
+        &mut self,
+        action: &Action<ast::Stmt>,
+        scopes: &mut [Scope],
+        edges: &mut Vec<String>,
+    ) -> Option<Action<ir::Stmt>> {
+        match action {
+            Action::Local { role, stmt } => {
+                let stmt = self.check_stmt(stmt, &Type::Unit, &mut scopes[*role], edges)?;
+                Some(Action::Local { role: *role, stmt })
+            }
+            Action::Send {
+                from,
+                to,
+                name,
+                span,
+            } => {
+                let Some(ty) = scopes[*from].lookup(name).map(|info| info.ty.clone()) else {
+                    if !scopes[*from].failed.contains(name) {
                         self.errors.push(Diagnostic::error(
-                            codes::DUPLICATE,
-                            format!("`{name}` is already defined in this scope"),
+                            codes::UNKNOWN_NAME,
+                            format!("unknown variable `{name}`"),
                             *span,
                         ));
                     }
+                    scopes[*to].failed.insert(name.clone());
+                    return None;
+                };
+                if !scopes[*to].declare(name, LocalInfo { ty, mutable: false }) {
+                    self.errors.push(Diagnostic::error(
+                        codes::DUPLICATE,
+                        format!("`{name}` is already defined in this scope"),
+                        *span,
+                    ));
                 }
+                Some(Action::Send {
+                    from: *from,
+                    to: *to,
+                    name: name.clone(),
+                    span: *span,
+                })
             }
         }
     }

@@ -88,6 +88,16 @@ pub fn pretty_program(p: &ir::Program) -> String {
     out
 }
 
+pub fn pretty_expr(p: &ir::Program, e: &ir::Expr) -> String {
+    Writer {
+        out: &mut String::new(),
+        indent: 0,
+        structs: &p.structs,
+        fields: &p.fields,
+    }
+    .expr(e)
+}
+
 fn const_str(v: &ConstValue, ty: &Type, structs: &[ir::StructDef]) -> String {
     match (v, ty) {
         (ConstValue::Int(x, _) | ConstValue::Field(x, _), _) => x.to_hex(),

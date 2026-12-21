@@ -5,6 +5,7 @@ pub mod gaps;
 mod generate;
 mod labels;
 pub mod manifest;
+pub mod plan;
 pub mod schemes;
 
 use std::borrow::Cow;
@@ -215,6 +216,17 @@ pub enum EntryKind {
     Setup(usize),
     Step { step: String, index: usize },
     Verify,
+}
+
+impl EntryKind {
+    pub fn symbol(&self, role: &str) -> String {
+        match self {
+            Self::Setup(0) => format!("{role}_setup"),
+            Self::Setup(n) => format!("{role}_setup_{n}"),
+            Self::Step { step, index } => format!("{role}_step_{step}_{index}"),
+            Self::Verify => format!("{role}_verify"),
+        }
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]

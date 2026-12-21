@@ -122,6 +122,27 @@ pub fn canonical(importer: &str, path: &str) -> Result<String, &'static str> {
     })
 }
 
+pub fn relative(root: &str, path: &str) -> String {
+    if path.starts_with("std/") {
+        return path.to_string();
+    }
+    let dir = root.rsplit_once('/').map_or("", |(dir, _)| dir);
+    let dir = normalise(dir).unwrap_or_default();
+    let mut from = dir.split('/').filter(|s| !s.is_empty()).peekable();
+    let path = normalise(path).unwrap_or_default();
+    let mut to = path.split('/').peekable();
+    while from.peek().is_some_and(|s| to.peek() == Some(s)) {
+        from.next();
+        to.next();
+    }
+    let joined = from.map(|_| "..").chain(to).collect::<Vec<_>>().join("/");
+    if joined.starts_with("std/") {
+        format!("./{joined}")
+    } else {
+        joined
+    }
+}
+
 fn normalise(path: &str) -> Option<String> {
     let mut out: Vec<&str> = Vec::new();
     for seg in path.split('/') {

@@ -4,6 +4,7 @@ use milkybar_source::scan::{self, ExprKind, ScanDiagnostic, Token, TokenKind};
 
 use crate::ast::{BinOp, Block, Expr, FuncDef, Import, Param, Stmt, TestDef, Type, UnOp};
 use crate::codes;
+use crate::preview::{Action, Protocol, Role, Step, Verify};
 use crate::span::{Diagnostic, Span};
 use crate::types::Bits;
 
@@ -11,30 +12,11 @@ const RESERVED: &[&str] = &[
     "import", "as", "pub", "fn", "bool", "return", "test", "let", "assert", "true", "false",
 ];
 
-pub(crate) struct Protocol {
-    pub name: String,
-    pub roles: usize,
-    pub actions: Vec<Action>,
-}
-
-pub(crate) enum Action {
-    Local {
-        role: usize,
-        stmt: Stmt,
-    },
-    Send {
-        from: usize,
-        to: usize,
-        name: String,
-        span: Span,
-    },
-}
-
 pub(super) struct Module {
     pub imports: Vec<Import>,
     pub funcs: Vec<FuncDef>,
     pub tests: Vec<TestDef>,
-    pub protocol: Option<Protocol>,
+    pub protocol: Option<Protocol<Stmt>>,
     pub unsupported: Vec<Diagnostic>,
 }
 
@@ -433,17 +415,17 @@ impl Parser<'_> {
             ));
         }
         self.expect(&TokenKind::LBrace, "`{`")?;
-        let mut roles = Vec::new();
+        let mut roles: Vec<Role> = Vec::new();
         while self.word("role") {
-            let (role, at) = self.name("a role name")?;
-            if roles.contains(&role) {
+            let (name, span) = self.name("a role name")?;
+            if roles.iter().any(|r| r.name == name) {
                 return Err(Diagnostic::error(
                     codes::DUPLICATE,
-                    format!("duplicate role `{role}`"),
-                    at,
+                    format!("duplicate role `{name}`"),
+                    span,
                 ));
             }
-            roles.push(role);
+            roles.push(Role { name, span });
             self.expect(&TokenKind::LBrace, "`{`")?;
             if !self.eat(&TokenKind::RBrace) {
                 return Err(unsupported("a role declaration body", self.span()));
@@ -452,59 +434,68 @@ impl Parser<'_> {
         if roles.is_empty() {
             return Err(self.syntax("`role`"));
         }
-        let mut actions = Vec::new();
-        let mut steps = HashSet::new();
+        let mut steps: Vec<Step<Stmt>> = Vec::new();
         while self.word("step") {
-            let (step, at) = self.name("a step name")?;
-            if !steps.insert(step.clone()) {
+            let (name, at) = self.name("a step name")?;
+            if steps.iter().any(|s| s.name == name) {
                 return Err(Diagnostic::error(
                     codes::DUPLICATE,
-                    format!("duplicate step `{step}`"),
+                    format!("duplicate step `{name}`"),
                     at,
                 ));
             }
             self.expect(&TokenKind::LBrace, "`{`")?;
+            let mut actions = Vec::new();
             loop {
                 self.action(&roles, &mut actions)?;
                 if self.eat(&TokenKind::RBrace) {
                     break;
                 }
             }
+            steps.push(Step { name, actions });
         }
         if steps.is_empty() {
             return Err(self.syntax("`step`"));
         }
+        let mut verifies = Vec::new();
         while self.word("verify") {
             let role = self.role(&roles)?;
             self.expect(&TokenKind::LBrace, "`{`")?;
+            let mut asserts = Vec::new();
             loop {
                 if !self.at_word("assert") {
                     return Err(self.syntax("`assert`"));
                 }
-                let stmt = self.statement()?;
-                actions.push(Action::Local { role, stmt });
+                asserts.push(self.statement()?);
                 if self.eat(&TokenKind::RBrace) {
                     break;
                 }
             }
+            verifies.push(Verify { role, asserts });
         }
         self.expect(&TokenKind::RBrace, "`}` after the protocol")?;
         self.module.protocol = Some(Protocol {
             name,
-            roles: roles.len(),
-            actions,
+            span: at,
+            roles,
+            steps,
+            verifies,
         });
         Ok(())
     }
 
-    fn role(&mut self, roles: &[String]) -> Result<usize, Diagnostic> {
+    fn role(&mut self, roles: &[Role]) -> Result<usize, Diagnostic> {
         let (name, at) = self.name("a role name")?;
-        roles.iter().position(|r| *r == name).ok_or_else(|| {
+        roles.iter().position(|r| r.name == name).ok_or_else(|| {
             Diagnostic::error(codes::UNKNOWN_NAME, format!("unknown role `{name}`"), at)
         })
     }
 
-    fn action(&mut self, roles: &[String], actions: &mut Vec<Action>) -> Result<(), Diagnostic> {
+    fn action(
+        &mut self,
+        roles: &[Role],
+        actions: &mut Vec<Action<Stmt>>,
+    ) -> Result<(), Diagnostic> {
         let role = self.role(roles)?;
         if self.eat(&TokenKind::Arrow) {
             let to = self.role(roles)?;

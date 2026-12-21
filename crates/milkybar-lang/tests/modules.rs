@@ -1,4 +1,4 @@
-use milkybar_lang::module::{canonical, check_entry};
+use milkybar_lang::module::{canonical, check_entry, relative};
 use milkybar_lang::{Loaded, compile, compile_bundle, compile_root, pretty_program};
 
 fn load(files: &[(&str, &str)]) -> Loaded {
@@ -270,6 +270,18 @@ fn canonical_paths() {
     assert_eq!(ok("src/m.mb", "../a/./b.mb"), "a/b.mb");
     assert_eq!(ok("m.mb", "../a.mb"), "../a.mb");
     assert_eq!(ok("/r/m.mb", "a.mb"), "/r/a.mb");
+}
+
+#[test]
+fn relative_paths_do_not_depend_on_the_checkout() {
+    for root in ["m.mb", "./m.mb", "src/m.mb", "/r/src/m.mb", "x/../src/m.mb"] {
+        let at = |path| relative(root, &canonical(root, path).unwrap());
+        assert_eq!(at("a.mb"), "a.mb", "{root}");
+        assert_eq!(at("lib/a.mb"), "lib/a.mb", "{root}");
+        assert_eq!(at("../lib/a.mb"), "../lib/a.mb", "{root}");
+        assert_eq!(at("./std/a.mb"), "./std/a.mb", "{root}");
+        assert_eq!(at("std/sha256.mb"), "std/sha256.mb", "{root}");
+    }
 }
 
 #[test]

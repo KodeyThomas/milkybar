@@ -1,0 +1,151 @@
+use std::fmt::{self, Write};
+
+use milkybar_lang::ir::{Block, Stmt};
+use milkybar_lang::module::relative;
+use milkybar_lang::preview::{Caller, Protocol};
+use milkybar_lang::{Span, pretty_expr};
+
+use super::{Action, Lifetime, Plan, Program};
+use crate::NOGROUP;
+
+impl fmt::Display for Program {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        for (id, function) in self.checked.functions.iter().enumerate() {
+            let typed = &self.checked.program.funcs[id];
+            let params: Vec<_> = (typed.params.iter())
+                .map(|(name, ty)| format!("{name}: {ty}"))
+                .collect();
+            writeln!(
+                f,
+                "function {id} {}{}({}) -> {} at {}",
+                if function.public { "pub " } else { "" },
+                typed.name,
+                params.join(", "),
+                typed.ret,
+                self.locate(function.span)
+            )?;
+            self.block(f, &typed.body)?;
+            for call in self.checked.calls.iter().filter(|c| c.target.0 == id) {
+                let (kind, name) = match &call.caller {
+                    Caller::Function(name) => ("function", name),
+                    Caller::Test(name) => ("test", name),
+                    Caller::Protocol(name) => ("protocol", name),
+                };
+                writeln!(
+                    f,
+                    "  called by {kind} {name:?} at {}",
+                    self.locate(call.span)
+                )?;
+            }
+            if let Some(site) = function.rejects {
+                writeln!(f, "  may reject at {}", self.locate(site))?;
+            }
+        }
+        for test in &self.checked.program.tests {
+            writeln!(f, "test {:?} at {}", test.name, self.locate(test.span))?;
+            self.block(f, &test.body)?;
+        }
+        match self.checked.protocol.as_ref().zip(self.plan.as_ref()) {
+            Some((protocol, plan)) => self.protocol(f, protocol, plan),
+            None => Ok(()),
+        }
+    }
+}
+
+impl Program {
+    fn locate(&self, span: Span) -> String {
+        let (start, path, text) = self.sources.file(span.start);
+        let root = self.sources.paths().next().unwrap_or_default();
+        let (line, column) = Span::new(span.start - start, span.end - start).line_col(text);
+        format!("{}:{line}:{column}", relative(root, path))
+    }
+
+    fn block(&self, f: &mut fmt::Formatter<'_>, block: &Block) -> fmt::Result {
+        block.stmts.iter().try_for_each(|s| self.statement(f, s))
+    }
+
+    fn statement(&self, f: &mut fmt::Formatter<'_>, stmt: &Stmt) -> fmt::Result {
+        let expr = |e| pretty_expr(&self.checked.program, e);
+        let text = match stmt {
+            Stmt::Let {
+                name, ty, value, ..
+            } => format!("let {name}: {ty} = {}", expr(value)),
+            Stmt::Assert { cond, .. } => format!("assert {}", expr(cond)),
+            Stmt::Return {
+                value: Some(value), ..
+            } => format!("return {}", expr(value)),
+            other => format!("unsupported {other:?}"),
+        };
+        writeln!(f, "  {text} at {}", self.locate(stmt.span()))
+    }
+
+    fn protocol(
+        &self,
+        f: &mut fmt::Formatter<'_>,
+        protocol: &Protocol,
+        plan: &Plan,
+    ) -> fmt::Result {
+        let s = &plan.sequence;
+        let at = self.locate(protocol.span);
+        writeln!(f, "protocol {} at {at}", protocol.name)?;
+        for (id, role) in protocol.roles.iter().enumerate() {
+            writeln!(f, "role {id} {} at {}", role.name, self.locate(role.span))?;
+        }
+        for (id, (binding, ty)) in s.bindings.iter().zip(&plan.types).enumerate() {
+            let lifetime = match binding.lifetime {
+                Lifetime::Setup => "setup",
+                Lifetime::Session => "session",
+                Lifetime::Persistent => "persistent",
+            };
+            writeln!(
+                f,
+                "binding {id} {}.{}: {}, {lifetime}, at {}",
+                s.roles[binding.role],
+                binding.name,
+                ty.name(),
+                self.locate(binding.span)
+            )?;
+        }
+        for (id, message) in s.messages.iter().enumerate() {
+            let ty = plan.types[message.source];
+            writeln!(
+                f,
+                "message {id} binding {} -> binding {}: {}, {} byte, step {}, at {}",
+                message.source,
+                message.target,
+                NOGROUP.encoding(ty),
+                NOGROUP.wire_len(ty),
+                message.step.as_deref().unwrap_or_default(),
+                self.locate(message.span)
+            )?;
+        }
+        for (id, t) in s.transitions.iter().enumerate() {
+            write!(f, "transition {id} {}", s.symbol(t))?;
+            if let Some(after) = t.after {
+                write!(f, " after {after}")?;
+            }
+            writeln!(f, " at {}", self.locate(t.span))?;
+            ids(f, "receives", &t.receives)?;
+            ids(f, "reads", &t.reads)?;
+            ids(f, "writes", &t.writes)?;
+            for action in &t.body {
+                match *action {
+                    Action::Compute(id) => self.statement(f, &s.computations[id])?,
+                    Action::Send(id) => writeln!(f, "  send {id}")?,
+                }
+            }
+        }
+        Ok(())
+    }
+}
+
+fn ids(f: &mut fmt::Formatter<'_>, what: &str, ids: &[usize]) -> fmt::Result {
+    if ids.is_empty() {
+        return Ok(());
+    }
+    write!(f, "  {what}")?;
+    for id in ids {
+        write!(f, " {id}")?;
+    }
+    f.write_char('\n')
+}
