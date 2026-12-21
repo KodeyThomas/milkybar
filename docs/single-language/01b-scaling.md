@@ -17,6 +17,20 @@ Generate a protocol with `hash H = sha256;`, two empty roles A and B, and N step
 
 The first three values are medians of seven runs on macOS arm64. The last is one completed run after a 30-second measurement timeout. Both roles had 40 copies of their own 17,918-row line table. Use deterministic work counts as CI gates and retain wall time for investigation.
 
+## Reproduce
+
+`scripts/measure-scaling.sh` generates the fixtures above and compiles each
+with the release binary and the default profile, one warm-up run excluded and
+the median of at least five measured runs reported by default, with phase
+medians from `MILKYBAR_TIMING`, peak RSS and output sizes. Build first with
+`cargo build --release --locked -p milkybar-cli`, then run the script with no
+arguments for 5, 10, 20 and 40 steps. Use `--steps`, `--runs` and `--warmup`
+for focused comparisons; the 40-step fixture is the slow case, so a single run
+is enough to confirm a change before re-measuring the median. The deterministic
+gate is `--check`: 5 and 10 steps compiled twice, requiring byte-identical
+outputs and exactly 2N entry sidecars. Wall time is investigation data; output
+counts and bytes gate regressions.
+
 ## Separate pull requests
 
 1. Index line starts once per file. In [sidecar generation](../../crates/milkybar-cli/src/exec.rs), resolve and sort the shared line table once per artifact. Preserve existing serialized bytes initially.
