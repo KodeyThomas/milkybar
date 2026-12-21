@@ -16,12 +16,14 @@
 | Signed integers | Specify literal ranges, comparison, sign extension, division rounding, shifts and overflow. | Boundary tests for minimum, maximum, zero and narrowing. |
 | Bounded fractions | Use the [M6 canonical rational contract](SPEC.md#rings-and-fractions) for signed components. | Show sign normalization, unique zero, denominator errors and exact results with wide temporaries. |
 | Fixed wide values | Implement [T6–T8](SPEC.md#wide-integers) with `UInt<B>` and `Int<B>` and profile-checked widths. | Run C43–C46 and report allocation, gas and serialized size for 512 and 1,024 bits. |
+| Wide field moduli | Extend named fields under [M22](SPEC.md#wide-moduli). Storage is a multiple of 256 bits and the wire size follows the modulus. Primality evidence is required at every width. | Existing fields keep their bytes and gas. A 381-bit modulus has a 48-byte encoding. |
+| Residue and runtime moduli | [M22](SPEC.md#wide-moduli) puts the modulus in the type. [M23](SPEC.md#runtime-moduli) keeps it in the value and rejects mixing. | Run C74 and C75. Show that products need no wider declared type. |
 
 Use the existing [bounds analysis](../../crates/milkybar-lang/src/bounds.rs) for widths it understands. Fall back to checked operations for any case outside those rules. Audit existing numeric helpers before adding arithmetic. Follow the [repository arithmetic and assembly rules](../../AGENTS.md).
 
 ## Decisions to keep separate
 
-Source-level width, arithmetic overflow policy and wire encoding are independent. Never silently truncate to the VM word size. A target can reject a legal source type with an explicit capacity diagnostic. Reject a public entry without a stable ABI before writing artifacts.
+Source-level width, arithmetic overflow policy and wire encoding are independent. In particular a field modulus sets the [encoded size](SPEC.md#canonical-encodings), while its storage width is a layout choice. Never silently truncate to the VM word size. A target can reject a legal source type with an explicit capacity diagnostic. Reject a public entry without a stable ABI before writing artifacts.
 
 ## Acceptance
 
