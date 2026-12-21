@@ -20,6 +20,18 @@ pub fn lex(source: &str) -> Result<Vec<Token>, Vec<Diagnostic>> {
     Lexer::new(source).tokenize()
 }
 
+pub(crate) fn integer(literal: &str) -> Result<(U256, Option<Bits>), Vec<Diagnostic>> {
+    let mut lexer = Lexer::new(literal);
+    lexer.lex_number(0);
+    match lexer.tokens.pop() {
+        Some(Token {
+            kind: TokenKind::Int { value, suffix },
+            ..
+        }) if lexer.errors.is_empty() => Ok((value, suffix)),
+        _ => Err(lexer.errors),
+    }
+}
+
 struct Lexer<'src> {
     source: &'src str,
     bytes: &'src [u8],

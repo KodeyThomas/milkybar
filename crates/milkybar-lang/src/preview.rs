@@ -318,7 +318,9 @@ impl<R: FnMut(&str) -> Option<String>> Loader<R> {
         ops: &mut Vec<Op>,
     ) {
         match expr {
-            Expr::Unary { operand, .. } => self.link_expr(operand, local, aliases, caller, ops),
+            Expr::Unary { operand: e, .. } | Expr::Cast { value: e, .. } => {
+                self.link_expr(e, local, aliases, caller, ops);
+            }
             Expr::Binary { lhs, rhs, .. } => {
                 self.link_expr(lhs, local, aliases, caller, ops);
                 self.link_expr(rhs, local, aliases, caller, ops);
