@@ -11,13 +11,23 @@ use milkybar_vm::{Profile, VerifiedArtifact};
 use crate::json::Json;
 use crate::lower::{Parsed, ReportSites, encode_cli_args, hex_of, report_outcome};
 
-const FORMAT: &str = "milkybar-lower-manifest-2";
+const INLINE_FORMAT: &str = "milkybar-lower-manifest-2";
+const SHARED_FORMAT: &str = "milkybar-lower-manifest-3";
+const MAP_FORMAT: &str = "milkybar-lower-map-1";
 
 pub(crate) fn sidecar_path(artifact: &str, entry: Option<&str>) -> String {
     match entry {
         Some(entry) => format!("{artifact}.{entry}.manifest.json"),
         None => format!("{artifact}.manifest.json"),
     }
+}
+
+pub(crate) fn map_path(artifact: &str) -> String {
+    format!("{artifact}.map.json")
+}
+
+fn sha256_hex(digest: &[u8; 32]) -> String {
+    hex_of(digest).split_off(2)
 }
 
 fn sorted_lines(sources: &SourceMap, source_map: &[SourcePos]) -> Vec<(u32, u64)> {
@@ -43,21 +53,10 @@ pub(crate) fn line_tables_built() -> usize {
     LINE_TABLES_BUILT.load(Ordering::Relaxed)
 }
 
-pub(crate) struct ArtifactSidecar<'a> {
-    sources: &'a SourceMap,
-    artifact_sha256: Json,
-    functions: Json,
-    lines: Json,
-}
-
-impl<'a> ArtifactSidecar<'a> {
-    pub(crate) fn new(
-        sources: &'a SourceMap,
-        artifact: &VerifiedArtifact,
-        functions: &[LoweredFunction],
-        source_map: &[SourcePos],
-    ) -> Self {
-        let functions = functions.iter().map(|f| {
+fn function_table(artifact: &VerifiedArtifact, functions: &[LoweredFunction]) -> Json {
+    functions
+        .iter()
+        .map(|f| {
             let start = artifact.funcs()[f.vm_index].entry_pc;
             let end = artifact.region_end(f.vm_index);
             Json::Arr(vec![
@@ -65,17 +64,67 @@ impl<'a> ArtifactSidecar<'a> {
                 u64::from(start).into(),
                 u64::from(end).into(),
             ])
-        });
-        let lines: Json = sorted_lines(sources, source_map)
-            .into_iter()
-            .map(|(pc, line)| Json::from_iter([u64::from(pc), line]))
-            .collect();
+        })
+        .collect()
+}
+
+fn line_table(sources: &SourceMap, source_map: &[SourcePos]) -> Json {
+    sorted_lines(sources, source_map)
+        .into_iter()
+        .map(|(pc, line)| Json::from_iter([u64::from(pc), line]))
+        .collect()
+}
+
+pub(crate) struct ArtifactSidecar<'a> {
+    sources: &'a SourceMap,
+    fields: Vec<(&'static str, Json)>,
+}
+
+impl<'a> ArtifactSidecar<'a> {
+    pub(crate) fn inline(
+        sources: &'a SourceMap,
+        artifact: &VerifiedArtifact,
+        functions: &[LoweredFunction],
+        source_map: &[SourcePos],
+    ) -> Self {
         Self {
-            artifact_sha256: hex_of(&artifact.artifact_hash())[2..].into(),
-            functions: functions.collect::<Json>().rendered(),
-            lines: lines.rendered(),
             sources,
+            fields: vec![
+                ("format", INLINE_FORMAT.into()),
+                (
+                    "artifact_sha256",
+                    sha256_hex(&artifact.artifact_hash()).into(),
+                ),
+                ("functions", function_table(artifact, functions).rendered()),
+                ("lines", line_table(sources, source_map).rendered()),
+            ],
         }
+    }
+
+    pub(crate) fn with_shared_map(
+        sources: &'a SourceMap,
+        artifact: &VerifiedArtifact,
+        functions: &[LoweredFunction],
+        source_map: &[SourcePos],
+    ) -> (Self, String) {
+        let artifact_sha256: Json = sha256_hex(&artifact.artifact_hash()).into();
+        let map = Json::obj([
+            ("format", MAP_FORMAT.into()),
+            ("artifact_sha256", artifact_sha256.clone()),
+            ("functions", function_table(artifact, functions)),
+            ("lines", line_table(sources, source_map)),
+        ]);
+        let map = format!("{map}\n");
+        let map_sha256 = sha256_hex(&milkybar_vm::sha256(map.as_bytes()));
+        let sidecar = Self {
+            sources,
+            fields: vec![
+                ("format", SHARED_FORMAT.into()),
+                ("artifact_sha256", artifact_sha256),
+                ("map_sha256", map_sha256.into()),
+            ],
+        };
+        (sidecar, map)
     }
 }
 
@@ -107,9 +156,7 @@ pub(crate) fn sidecar_json(
             (tag.scope as u64).into(),
         ])
     });
-    let json = Json::obj([
-        ("format", FORMAT.into()),
-        ("artifact_sha256", shared.artifact_sha256.clone()),
+    let json = Json::obj(shared.fields.iter().cloned().chain([
         ("source_path", source_path.into()),
         ("symbol", m.symbol.as_str().into()),
         ("entry", (m.function_index as u64).into()),
@@ -118,9 +165,7 @@ pub(crate) fn sidecar_json(
         ("ret", m.result.wire_type().to_string().into()),
         ("result_words", result_words.into()),
         ("rejection_tags", tags.collect()),
-        ("functions", shared.functions.clone()),
-        ("lines", shared.lines.clone()),
-    ]);
+    ]));
     format!("{json}\n")
 }
 
@@ -189,11 +234,59 @@ fn tuples<'a, const N: usize>(json: &'a Json, key: &str) -> Result<Vec<&'a [Json
         .collect()
 }
 
-pub(crate) fn parse_sidecar(text: &str) -> Result<Sidecar, String> {
-    let json = Json::parse(text)?;
-    if json.get("format")?.str()? != FORMAT {
-        return Err(format!("unsupported manifest format (expected {FORMAT})"));
+fn shared_map_sha256(manifest: &Json) -> Result<Option<&str>, String> {
+    match manifest.get("format")?.str()? {
+        INLINE_FORMAT => Ok(None),
+        SHARED_FORMAT => manifest.get("map_sha256")?.str().map(Some),
+        _ => Err(format!(
+            "unsupported manifest format (expected {INLINE_FORMAT} or {SHARED_FORMAT})"
+        )),
     }
+}
+
+fn parse_map(bytes: &[u8], map_sha256: &str, manifest: &Json) -> Result<Json, String> {
+    let actual = sha256_hex(&milkybar_vm::sha256(bytes));
+    if actual != map_sha256 {
+        return Err(format!(
+            "sha256={actual} does not match manifest map_sha256={map_sha256}"
+        ));
+    }
+    let text = std::str::from_utf8(bytes).map_err(|_| "invalid UTF-8")?;
+    let map = Json::parse(text)?;
+    if map.get("format")?.str()? != MAP_FORMAT {
+        return Err(format!(
+            "unsupported source map format (expected {MAP_FORMAT})"
+        ));
+    }
+    if map.get("artifact_sha256")? != manifest.get("artifact_sha256")? {
+        return Err("artifact_sha256 does not match the manifest".into());
+    }
+    Ok(map)
+}
+
+fn load_sidecar(artifact: &str, manifest_path: &str) -> Result<Sidecar, String> {
+    let text = fs::read_to_string(manifest_path).map_err(|err| {
+        format!(
+            "failed to read manifest {manifest_path}: {err} (re-run `lower compile` to write it; an artifact with several entries needs --entry NAME)"
+        )
+    })?;
+    let malformed = |err| format!("malformed manifest {manifest_path}: {err}");
+    let manifest = Json::parse(&text).map_err(malformed)?;
+    let Some(map_sha256) = shared_map_sha256(&manifest).map_err(malformed)? else {
+        return parse_sidecar(&manifest, &manifest).map_err(malformed);
+    };
+    let path = map_path(artifact);
+    let bytes = fs::read(&path).map_err(|err| {
+        format!(
+            "failed to read source map {path}: {err} (`compile` writes it next to the artifact)"
+        )
+    })?;
+    let map = parse_map(&bytes, map_sha256, &manifest)
+        .map_err(|err| format!("invalid source map {path}: {err}"))?;
+    parse_sidecar(&manifest, &map).map_err(malformed)
+}
+
+fn parse_sidecar(json: &Json, tables: &Json) -> Result<Sidecar, String> {
     let artifact_sha256 = json.get("artifact_sha256")?.str()?.to_string();
     let hash: Vec<u8> = (0..artifact_sha256.len())
         .step_by(2)
@@ -206,7 +299,7 @@ pub(crate) fn parse_sidecar(text: &str) -> Result<Sidecar, String> {
         .ok_or("`artifact_sha256` must be hex")?;
     let mut shape = EntryShape::new();
     let mut params = Vec::new();
-    for [name, ty, words] in tuples::<3>(&json, "params")? {
+    for [name, ty, words] in tuples::<3>(json, "params")? {
         let name = name.str()?;
         if let Some(words) = words.opt_num()? {
             shape = shape.with_bytes_arg(name, words);
@@ -231,7 +324,7 @@ pub(crate) fn parse_sidecar(text: &str) -> Result<Sidecar, String> {
         .try_into()
         .map_err(|_| "`artifact_sha256` must be 32 bytes")?;
     let mut tag_lines = Vec::new();
-    for [tag, function, at, scope] in tuples::<4>(&json, "rejection_tags")? {
+    for [tag, function, at, scope] in tuples::<4>(json, "rejection_tags")? {
         let scope = usize::try_from(scope.num()?).map_err(|_| "tag scope out of range")?;
         tag_lines.push(((tag.num()?, scope), line(at)?));
         manifest.rejection_tags.push(RejectTag {
@@ -241,11 +334,11 @@ pub(crate) fn parse_sidecar(text: &str) -> Result<Sidecar, String> {
             span: Span::new(0, 0),
         });
     }
-    let functions = tuples::<3>(&json, "functions")?
+    let functions = tuples::<3>(tables, "functions")?
         .into_iter()
         .map(|[name, start, end]| Ok((name.str()?.to_string(), start.num()?, end.num()?)))
         .collect::<Result<_, String>>()?;
-    let lines = tuples::<2>(&json, "lines")?
+    let lines = tuples::<2>(tables, "lines")?
         .into_iter()
         .map(|[pc, at]| Ok((pc.num()?, line(at)?)))
         .collect::<Result<_, String>>()?;
@@ -269,13 +362,7 @@ pub(crate) fn lower_exec(parsed: &Parsed, profile: &Profile) {
     let manifest_path = sidecar_path(path, parsed.entry.as_deref());
     let bytes =
         fs::read(path).unwrap_or_else(|err| fail(format!("failed to read artifact {path}: {err}")));
-    let text = fs::read_to_string(&manifest_path).unwrap_or_else(|err| {
-        fail(format!(
-            "failed to read manifest {manifest_path}: {err} (re-run `lower compile` to write it; an artifact with several entries needs --entry NAME)"
-        ))
-    });
-    let sidecar = parse_sidecar(&text)
-        .unwrap_or_else(|err| fail(format!("malformed manifest {manifest_path}: {err}")));
+    let sidecar = load_sidecar(path, &manifest_path).unwrap_or_else(|err| fail(err));
     let manifest = &sidecar.manifest;
     if let Some(name) = parsed
         .entry
@@ -331,8 +418,105 @@ pub(crate) fn lower_exec(parsed: &Parsed, profile: &Profile) {
 mod tests {
     use milkybar_lower::SourcePos;
 
-    use super::{parse_type, root_line, sorted_lines};
+    use super::{
+        ArtifactSidecar, INLINE_FORMAT, MAP_FORMAT, SHARED_FORMAT, parse_map, parse_sidecar,
+        parse_type, root_line, sha256_hex, shared_map_sha256, sidecar_json, sorted_lines,
+    };
+    use crate::json::Json;
+    use crate::lower::ReportSites;
     use milkybar_lang::{SourceMap, Span};
+
+    #[test]
+    fn shared_maps_resolve_every_pc_like_inline_tables() {
+        let source = "protocol P { role A {} role B {} \
+                      step s { A { let x = true; } A -> B: x; } \
+                      verify B { assert x; } }";
+        let proto = milkybar_core::parser::parse_str(source).expect("parse");
+        let generated = milkybar_proto::generate(&proto).expect("generate");
+        let lowered = milkybar_proto::artifact::prepare(&generated)
+            .expect("prepare")
+            .lower(&milkybar_vm::Profile::default_profile())
+            .expect("lower");
+        for set in lowered.roles.iter().flatten() {
+            let sources = &lowered.sources;
+            let inline =
+                ArtifactSidecar::inline(sources, &set.artifact, &set.functions, &set.source_map);
+            let (shared, map) = ArtifactSidecar::with_shared_map(
+                sources,
+                &set.artifact,
+                &set.functions,
+                &set.source_map,
+            );
+            let end = set
+                .functions
+                .iter()
+                .map(|f| set.artifact.region_end(f.vm_index))
+                .max()
+                .expect("functions");
+            for entry in &set.entries {
+                let inline = Json::parse(&sidecar_json(&inline, entry, "P.mb")).expect("inline");
+                assert_eq!(shared_map_sha256(&inline), Ok(None));
+                let inline = parse_sidecar(&inline, &inline).expect("inline sidecar");
+
+                let manifest = Json::parse(&sidecar_json(&shared, entry, "P.mb")).expect("shared");
+                let digest = shared_map_sha256(&manifest)
+                    .expect("format")
+                    .expect("shared map");
+                let map = parse_map(map.as_bytes(), digest, &manifest).expect("map");
+                let shared = parse_sidecar(&manifest, &map).expect("shared sidecar");
+
+                assert!((0..end).any(|pc| inline.trap_site(pc).is_some()));
+                for pc in 0..=end {
+                    assert_eq!(inline.trap_site(pc), shared.trap_site(pc), "pc {pc}");
+                }
+                assert_eq!(inline.tag_lines, shared.tag_lines);
+            }
+        }
+    }
+
+    #[test]
+    fn source_maps_must_match_digest_format_and_artifact() {
+        let manifest = Json::obj([("artifact_sha256", "aa".into())]);
+        let map = |format: &str, artifact: &str| {
+            Json::obj([
+                ("format", format.into()),
+                ("artifact_sha256", artifact.into()),
+            ])
+            .to_string()
+        };
+        let parse = |text: &str| {
+            let digest = sha256_hex(&milkybar_vm::sha256(text.as_bytes()));
+            parse_map(text.as_bytes(), &digest, &manifest)
+        };
+        let good = map(MAP_FORMAT, "aa");
+        assert!(parse(&good).is_ok());
+        for (text, expected) in [
+            (map("milkybar-lower-map-2", "aa"), "unsupported source map"),
+            (map(SHARED_FORMAT, "aa"), "unsupported source map"),
+            (map(MAP_FORMAT, "bb"), "does not match the manifest"),
+            ("{".to_string(), "expected a string"),
+        ] {
+            let error = parse(&text).expect_err(&text);
+            assert!(error.contains(expected), "{text}: {error}");
+        }
+        let stale = parse_map(good.as_bytes(), "00", &manifest).expect_err("digest");
+        assert!(stale.contains("manifest map_sha256=00"), "{stale}");
+    }
+
+    #[test]
+    fn manifest_formats_are_closed() {
+        let format = |name: &str| Json::obj([("format", name.into())]);
+        assert_eq!(shared_map_sha256(&format(INLINE_FORMAT)), Ok(None));
+        for (name, expected) in [
+            (SHARED_FORMAT, "missing field `map_sha256`"),
+            ("milkybar-lower-manifest-1", "unsupported manifest format"),
+            ("milkybar-lower-manifest-4", "unsupported manifest format"),
+        ] {
+            let manifest = format(name);
+            let error = shared_map_sha256(&manifest).expect_err(name);
+            assert!(error.contains(expected), "{name}: {error}");
+        }
+    }
 
     #[test]
     fn root_lines_match_site_resolution() {

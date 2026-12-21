@@ -17,6 +17,7 @@ pub use profile::{
     AdmissionError, Cap, GAS_ABS_MAX, HARD_MAX_CALL_DEPTH, HARD_MAX_MEMORY_BYTES,
     HARD_MAX_STACK_WORDS_PER_FRAME, Profile, ProfileError, ProfileName,
 };
+pub use sha256::digest as sha256;
 pub use u256::U256;
 pub use verifier::{FuncMeta, RejectReason, VerifiedArtifact, verify};
 pub use vm::HostError;

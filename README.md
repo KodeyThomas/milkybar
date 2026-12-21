@@ -109,7 +109,7 @@ Read every verdict together with its printed model, bounds, and reason.
 | Static protocol checks (or editor JSONL) | `milkybar check <file.mb\|-> [--stdin-filename PATH] [--json]` |
 | Execute one protocol session on the VM | `milkybar run <file.mb> [--profile P [--gas N]] [--tamper VAR] [--drop VAR] [--seed HEX] [--trace] [--full-values]` |
 | Search for protocol attacks | `milkybar attack <file.mb> [--engine ast\|vm\|both] [--budget N] [--seed HEX] [--json] [--no-confirm-vm] [--full-values] [--gas-detail]` |
-| Lower protocol roles to VM artifacts | `milkybar compile <file.mb> (--profile <default\|researcher> [--gas N] \| --emit-source-only) --out DIR` |
+| Lower protocol roles to VM artifacts | `milkybar compile <file.mb> (--profile <default\|researcher> [--gas N] [--legacy-sidecars] \| --emit-source-only) --out DIR` |
 | Fuzz a lowered protocol role | `milkybar fuzz <file.mb> --role R [--profile <default\|researcher>] [--iterations N] [--seed HEX]` |
 | Explain a diagnostic code | `milkybar explain <CODE>` |
 | Check, run, or inspect implementation code | `milkybar lang <check\|run\|ir> <file.mb> [--bundle NAME] [--secrecy]` |

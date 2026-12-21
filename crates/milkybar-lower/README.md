@@ -561,6 +561,23 @@ is more than one) unless a memory access differed before that branch.
 `modmul256.mb`: the branchy version leaks at its `if bit == 1u256` line, and the
 masked one shows no leak.
 
+### Sidecar formats
+
+|Format|Written by|Function regions and pc-to-line table|
+|---|---|---|
+|`milkybar-lower-manifest-2`|`lower compile`, `compile --legacy-sidecars`|In the sidecar|
+|`milkybar-lower-manifest-3`|`compile`|In `<artifact>.map.json`, one per artifact|
+
+The tables describe the whole artifact, so with one sidecar per entry a copy in
+each makes their total size grow with entries times code. A
+`milkybar-lower-manifest-3` sidecar holds `map_sha256` instead, the SHA-256 of
+the exact bytes of the map (`format` `milkybar-lower-map-1`, `artifact_sha256`,
+`functions` and `lines`). The map's path follows from the artifact's, so the
+artifact, its map and its sidecars move together. `lower exec` reads both
+formats and never rewrites them. Before executing, it refuses a map that is
+missing, whose bytes do not match `map_sha256`, whose format is unknown or that
+names another artifact.
+
 ## Missing interfaces
 
 - `ir::FuncDef` keeps the function span but not parameter spans, so an
