@@ -294,9 +294,14 @@ version = "0.1.0"
 dependencies = [
  "curve25519-dalek",
  "k256",
+ "milkybar-source",
  "rand_core",
  "sha2",
 ]
+
+[[package]]
+name = "milkybar-source"
+version = "0.1.0"
 
 [[package]]
 name = "once_cell"
