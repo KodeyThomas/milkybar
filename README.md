@@ -167,6 +167,8 @@ The full model is in the [attack engine reference](crates/milkybar-core/src/atta
 
 ## Development
 
+The [draft language specification](docs/single-language/SPEC.md) defines the proposed unified language and its conformance cases. The [migration plan](docs/single-language/README.md) covers implementation order and release criteria.
+
 ```sh
 cargo fmt --all -- --check
 cargo clippy --workspace --all-targets --locked -- -D warnings
