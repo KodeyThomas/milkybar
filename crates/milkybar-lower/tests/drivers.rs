@@ -217,6 +217,59 @@ fn each_driver_contains_only_its_own_reachable_functions() {
 }
 
 #[test]
+fn drivers_keep_source_order_and_stay_isolated() {
+    let source = r#"
+        struct Msg { body: bytes }
+        fn one() -> u64 { return 1u64; }
+        test "passes" { assert(one() == 1u64); }
+        test "unsupported" { let m = Msg { body: b"a" }; assert(len(m.body) == 1u64); }
+        test "rejects" { assert(one() == 2u64); }
+        test "dead isa branch" {
+            if target_isa() == 1u16 {
+                let m = Msg { body: b"a" };
+                assert(len(m.body) == 0u64);
+            }
+            assert(one() == 1u64);
+        }
+    "#;
+    let program = compile_ok(source);
+    let drivers = lower_test_drivers(&program, &profile());
+    let order: Vec<(usize, &str)> = drivers.iter().map(|d| (d.index, d.name.as_str())).collect();
+    assert_eq!(
+        order,
+        [
+            (0, "passes"),
+            (1, "unsupported"),
+            (2, "rejects"),
+            (3, "dead isa branch")
+        ]
+    );
+    assert!(drivers[1].driver.is_err());
+    for (index, returns) in [(0, true), (2, false), (3, true)] {
+        let lowered = drivers[index].driver.as_ref().expect("lowers");
+        let own: Vec<&str> = lowered
+            .functions
+            .iter()
+            .filter(|f| f.name.starts_with(TEST_DRIVER_PREFIX))
+            .map(|f| f.name.as_str())
+            .collect();
+        assert_eq!(own, [format!("{TEST_DRIVER_PREFIX}{index}>")]);
+        let outcome = lowered
+            .artifact
+            .execute(lowered.entry, &[], &profile())
+            .expect("driver executes");
+        assert_eq!(
+            matches!(outcome, milkybar_vm::Outcome::Success { .. }),
+            returns,
+            "{outcome:?}"
+        );
+    }
+    assert!(
+        lower_test_drivers(&compile_ok("fn f() -> u64 { return 1u64; }"), &profile()).is_empty()
+    );
+}
+
+#[test]
 fn flat_keccak_example_test_drivers_agree() {
     let path =
         std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../examples/lang/keccak_flat.mb");

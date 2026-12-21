@@ -6,11 +6,11 @@ use milkybar_lang::{
     InterpOptions, Outcome as InterpRawOutcome, TrapKind as InterpTrapKind, run_tests,
 };
 use milkybar_vm::outcome::TrapKind as VmTrapKind;
-use milkybar_vm::{Outcome as VmOutcome, Profile};
+use milkybar_vm::{Isa, Outcome as VmOutcome, Profile};
 
 use crate::{
     EntryShape, LowerError, Lowered, RejectTag, TRAP_ARITHMETIC_OVERFLOW, TRAP_DIVISION_BY_ZERO,
-    TRAP_INDEX_OUT_OF_BOUNDS, TRAP_SLICE_OUT_OF_BOUNDS, lower_program_with_shape,
+    TRAP_INDEX_OUT_OF_BOUNDS, TRAP_SLICE_OUT_OF_BOUNDS, fold, lower_resolved,
 };
 
 pub const TEST_DRIVER_PREFIX: &str = "<test driver ";
@@ -39,25 +39,26 @@ fn driver_name(program: &ir::Program, index: usize) -> String {
 }
 
 pub fn lower_test_drivers(program: &ir::Program, profile: &Profile) -> Vec<LoweredTestDriver> {
-    program
-        .tests
-        .iter()
+    let mut shared = fold::resolve(program, Isa::V2).unwrap_or_else(|| program.clone());
+    std::mem::take(&mut shared.tests)
+        .into_iter()
         .enumerate()
         .map(|(index, test)| {
             let name = driver_name(program, index);
-            let mut augmented = program.clone();
-            augmented.funcs.push(ir::FuncDef {
+            shared.funcs.push(ir::FuncDef {
                 name: name.clone(),
                 params: Vec::new(),
                 ret: Type::Unit,
                 labels: ir::Labels::default(),
-                body: test.body.clone(),
+                body: test.body,
                 span: test.span,
             });
-            let driver = lower_program_with_shape(&augmented, &name, profile, &EntryShape::new());
+            let driver =
+                lower_resolved(&shared, &[(&name, EntryShape::new())], profile).map(Lowered::from);
+            shared.funcs.pop();
             LoweredTestDriver {
                 index,
-                name: test.name.clone(),
+                name: test.name,
                 span: test.span,
                 driver,
             }
