@@ -47,6 +47,7 @@ pub const IMPORTED_ENTRY: &str = "L0449";
 pub const UNUSED_IMPORT: &str = "L0450";
 pub const UNUSED_ITEM: &str = "L0451";
 pub const DUPLICATE_MODULE: &str = "L0452";
+pub const UNSUPPORTED: &str = "L0460";
 
 pub const CONST_OVERFLOW: &str = "L0420";
 pub const CONST_CAST_OVERFLOW: &str = "L0421";
@@ -103,6 +104,7 @@ pub const ALL: &[&str] = &[
     UNUSED_IMPORT,
     UNUSED_ITEM,
     DUPLICATE_MODULE,
+    UNSUPPORTED,
     CONST_OVERFLOW,
     CONST_CAST_OVERFLOW,
     SECRET_CHECKED,

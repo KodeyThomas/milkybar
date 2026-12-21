@@ -1,10 +1,13 @@
-use std::collections::{HashMap, HashSet};
+mod parse;
 
-use milkybar_source::scan::{Token, TokenKind, scan};
+use std::collections::HashMap;
 
-use crate::codes;
+use crate::ast::{Expr, Program, Stmt};
 use crate::module::canonical;
 use crate::span::{Diagnostic, SourceMap, Span};
+use crate::{check as checker, codes, ir};
+
+pub(crate) use parse::{Action, Protocol};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub struct FunctionId(pub usize);
@@ -16,6 +19,7 @@ pub struct Function {
     pub name: String,
     pub public: bool,
     pub span: Span,
+    pub rejects: Option<Span>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -33,120 +37,68 @@ pub struct CallEdge {
 }
 
 #[derive(Debug)]
-pub struct Resolved {
-    pub sources: SourceMap,
+pub struct Checked {
     pub functions: Vec<Function>,
     pub calls: Vec<CallEdge>,
-    pub root_tests: Vec<String>,
     pub root_protocol: Option<String>,
+    pub program: ir::Program,
 }
 
-struct Import {
-    path: String,
-    alias: String,
-    span: Span,
+#[derive(Debug)]
+pub struct Loaded {
+    pub sources: SourceMap,
+    pub checked: Result<Checked, Vec<Diagnostic>>,
 }
 
-struct RawCall {
-    caller: Caller,
-    name: String,
-    span: Span,
-}
-
-struct Parsed {
-    imports: Vec<Import>,
-    functions: Vec<(String, bool, Span)>,
-    calls: Vec<RawCall>,
-    tests: Vec<String>,
-    protocol: Option<String>,
-}
-
-struct Module {
-    aliases: HashMap<String, usize>,
-    functions: HashMap<String, FunctionId>,
-    calls: Vec<RawCall>,
-    tests: Vec<String>,
-    protocol: Option<String>,
+#[derive(Clone, Copy)]
+enum Op {
+    Assert(Span),
+    Call(FunctionId),
 }
 
 struct Loader<R> {
     resolve: R,
     sources: SourceMap,
-    modules: Vec<Module>,
+    modules: Vec<HashMap<String, FunctionId>>,
     functions: Vec<Function>,
+    ops: Vec<Vec<Op>>,
+    calls: Vec<CallEdge>,
+    program: Program,
+    protocols: Vec<Protocol>,
+    root_tests: usize,
+    root_protocol: Option<String>,
     done: HashMap<String, usize>,
     stack: Vec<String>,
     errors: Vec<Diagnostic>,
+    unsupported: Vec<Diagnostic>,
 }
 
-pub fn resolve(
-    root: &str,
-    source: impl FnMut(&str) -> Option<String>,
-) -> Result<Resolved, Vec<Diagnostic>> {
+pub fn check(root: &str, source: impl FnMut(&str) -> Option<String>) -> Loaded {
     let mut loader = Loader {
         resolve: source,
         sources: SourceMap::default(),
         modules: Vec::new(),
         functions: Vec::new(),
+        ops: Vec::new(),
+        calls: Vec::new(),
+        program: Program {
+            fields: Vec::new(),
+            imports: Vec::new(),
+            structs: Vec::new(),
+            consts: Vec::new(),
+            funcs: Vec::new(),
+            tests: Vec::new(),
+        },
+        protocols: Vec::new(),
+        root_tests: 0,
+        root_protocol: None,
         done: HashMap::new(),
         stack: Vec::new(),
         errors: Vec::new(),
+        unsupported: Vec::new(),
     };
-    let root_id = loader.load(root.to_string(), Span::new(0, 0));
-    let mut calls = Vec::new();
-    for (module_id, module) in loader.modules.iter().enumerate() {
-        for call in &module.calls {
-            if module_id != root_id.unwrap_or(usize::MAX)
-                && matches!(call.caller, Caller::Test(_) | Caller::Protocol(_))
-            {
-                continue;
-            }
-            let target = if let Some((alias, name)) = call.name.split_once("::") {
-                module
-                    .aliases
-                    .get(alias)
-                    .and_then(|id| loader.modules[*id].functions.get(name).copied())
-                    .and_then(|id| {
-                        if loader.functions[id.0].public {
-                            Some(id)
-                        } else {
-                            loader.errors.push(Diagnostic::error(
-                                codes::PRIVATE_ITEM,
-                                format!("`{name}` is private"),
-                                call.span,
-                            ));
-                            None
-                        }
-                    })
-            } else {
-                module.functions.get(&call.name).copied()
-            };
-            if let Some(target) = target {
-                calls.push(CallEdge {
-                    caller: call.caller.clone(),
-                    target,
-                    span: call.span,
-                });
-            } else if !loader.errors.iter().any(|e| e.span == call.span) {
-                loader.errors.push(Diagnostic::error(
-                    codes::UNKNOWN_NAME,
-                    format!("unresolved function `{}`", call.name),
-                    call.span,
-                ));
-            }
-        }
-    }
-    if !loader.errors.is_empty() {
-        return Err(loader.errors);
-    }
-    let root = &loader.modules[root_id.expect("root was loaded")];
-    Ok(Resolved {
-        sources: loader.sources,
-        functions: loader.functions,
-        calls,
-        root_tests: root.tests.clone(),
-        root_protocol: root.protocol.clone(),
-    })
+    loader.load(root.to_string(), Span::new(0, 0));
+    loader.finish()
 }
 
 impl<R: FnMut(&str) -> Option<String>> Loader<R> {
@@ -171,20 +123,21 @@ impl<R: FnMut(&str) -> Option<String>> Loader<R> {
             return None;
         };
         let base = self.sources.add(&path, &text);
-        let parsed = match parse(&text, base) {
+        let parsed = match parse::parse(&text, base) {
             Ok(parsed) => parsed,
             Err(errors) => {
                 self.errors.extend(errors);
                 return None;
             }
         };
+        self.unsupported.extend(parsed.unsupported);
         self.stack.push(path.clone());
         let mut aliases = HashMap::new();
-        for import in &parsed.imports {
+        for import in parsed.imports {
             match canonical(&path, &import.path) {
                 Ok(target) => {
                     if let Some(id) = self.load(target, import.span) {
-                        aliases.insert(import.alias.clone(), id);
+                        aliases.insert(import.alias, id);
                     }
                 }
                 Err(reason) => {
@@ -194,277 +147,219 @@ impl<R: FnMut(&str) -> Option<String>> Loader<R> {
             }
         }
         self.stack.pop();
+        let is_root = self.stack.is_empty();
+
+        let first = self.functions.len();
         let mut functions = HashMap::new();
-        for (name, public, span) in parsed.functions {
+        for f in &parsed.funcs {
             let id = FunctionId(self.functions.len());
-            functions.insert(name.clone(), id);
+            functions.insert(f.name.clone(), id);
             self.functions.push(Function {
                 id,
                 module: path.clone(),
-                name,
-                public,
-                span,
+                name: f.name.clone(),
+                public: f.public,
+                span: f.span,
+                rejects: None,
             });
         }
+
+        for (mut f, id) in parsed.funcs.into_iter().zip(first..) {
+            let caller = Caller::Function(f.name.clone());
+            let mut ops = Vec::new();
+            for stmt in &mut f.body.stmts {
+                self.link(stmt, &functions, &aliases, Some(&caller), &mut ops);
+            }
+            self.ops.push(ops);
+            f.name = ir_name(&self.functions[id], is_root);
+            self.program.funcs.push(f);
+        }
+        if is_root {
+            self.root_tests = parsed.tests.len();
+        }
+        for mut test in parsed.tests {
+            let caller = is_root.then(|| Caller::Test(test.name.clone()));
+            for stmt in &mut test.body.stmts {
+                self.link(stmt, &functions, &aliases, caller.as_ref(), &mut Vec::new());
+            }
+            self.program.tests.push(test);
+        }
+        if let Some(mut protocol) = parsed.protocol {
+            let caller = is_root.then(|| Caller::Protocol(protocol.name.clone()));
+            for action in &mut protocol.actions {
+                if let Action::Local { stmt, .. } = action {
+                    self.link(stmt, &functions, &aliases, caller.as_ref(), &mut Vec::new());
+                }
+            }
+            if is_root {
+                self.root_protocol = Some(protocol.name.clone());
+            }
+            self.protocols.push(protocol);
+        }
+
         let id = self.modules.len();
-        self.modules.push(Module {
-            aliases,
-            functions,
-            calls: parsed.calls,
-            tests: parsed.tests,
-            protocol: parsed.protocol,
-        });
+        self.modules.push(functions);
         self.done.insert(path, id);
         Some(id)
     }
-}
 
-fn parse(source: &str, base: usize) -> Result<Parsed, Vec<Diagnostic>> {
-    let tokens = scan(source).map_err(|errors| {
-        errors
-            .into_iter()
-            .map(|e| {
-                Diagnostic::error(
-                    e.code,
-                    e.message,
-                    Span::new(e.span.start + base, e.span.end + base),
-                )
-            })
-            .collect::<Vec<_>>()
-    })?;
-    let mut parsed = Parsed {
-        imports: Vec::new(),
-        functions: Vec::new(),
-        calls: Vec::new(),
-        tests: Vec::new(),
-        protocol: None,
-    };
-    let mut names = HashSet::new();
-    let mut pos = 0;
-    let mut errors = Vec::new();
-    while !matches!(tokens[pos].kind, TokenKind::Eof) {
-        let public = ident(&tokens[pos], "pub");
-        if public {
-            pos += 1;
-        }
-        let start = pos;
-        if ident(&tokens[pos], "import")
-            && !public
-            && let (
-                Some(Token {
-                    kind: TokenKind::Str(path),
-                    ..
-                }),
-                Some(alias_token),
-            ) = (tokens.get(pos + 1), tokens.get(pos + 3))
-            && tokens.get(pos + 2).is_some_and(|t| ident(t, "as"))
-            && let TokenKind::Ident(alias) = &alias_token.kind
-            && tokens
-                .get(pos + 4)
-                .is_some_and(|t| matches!(t.kind, TokenKind::Semicolon))
-        {
-            if !names.insert(alias.clone()) {
-                errors.push(Diagnostic::error(
-                    codes::IMPORT_ALIAS,
-                    format!("`{alias}` is already defined"),
-                    span(alias_token, base),
-                ));
+    fn link(
+        &mut self,
+        stmt: &mut Stmt,
+        local: &HashMap<String, FunctionId>,
+        aliases: &HashMap<String, usize>,
+        caller: Option<&Caller>,
+        ops: &mut Vec<Op>,
+    ) {
+        match stmt {
+            Stmt::Let { value, .. }
+            | Stmt::Return {
+                value: Some(value), ..
+            } => self.link_expr(value, local, aliases, caller, ops),
+            Stmt::Assert { cond, span } => {
+                self.link_expr(cond, local, aliases, caller, ops);
+                ops.push(Op::Assert(*span));
             }
-            parsed.imports.push(Import {
-                path: path.clone(),
-                alias: alias.clone(),
-                span: span(&tokens[pos], base),
-            });
-            pos += 5;
-            continue;
-        }
-        if ident(&tokens[pos], "fn")
-            && let Some(Token {
-                kind: TokenKind::Ident(name),
-                ..
-            }) = tokens.get(pos + 1)
-        {
-            if !names.insert(name.clone()) {
-                errors.push(Diagnostic::error(
-                    codes::DUPLICATE,
-                    format!("duplicate item `{name}`"),
-                    span(&tokens[pos + 1], base),
-                ));
-            }
-            if let Some((open, close)) = body(&tokens, pos + 2) {
-                parsed
-                    .functions
-                    .push((name.clone(), public, span(&tokens[pos + 1], base)));
-                calls(
-                    &tokens,
-                    open + 1,
-                    close,
-                    base,
-                    Caller::Function(name.clone()),
-                    &mut parsed.calls,
-                );
-                pos = close + 1;
-                continue;
-            }
-        } else if ident(&tokens[pos], "test")
-            && !public
-            && let Some(Token {
-                kind: TokenKind::Str(name),
-                ..
-            }) = tokens.get(pos + 1)
-            && tokens
-                .get(pos + 2)
-                .is_some_and(|t| matches!(t.kind, TokenKind::LBrace))
-            && let Some(close) = close_brace(&tokens, pos + 2)
-        {
-            parsed.tests.push(name.clone());
-            calls(
-                &tokens,
-                pos + 3,
-                close,
-                base,
-                Caller::Test(name.clone()),
-                &mut parsed.calls,
-            );
-            pos = close + 1;
-            continue;
-        } else if ident(&tokens[pos], "protocol")
-            && !public
-            && let Some(Token {
-                kind: TokenKind::Ident(name),
-                ..
-            }) = tokens.get(pos + 1)
-            && tokens
-                .get(pos + 2)
-                .is_some_and(|t| matches!(t.kind, TokenKind::LBrace))
-            && let Some(close) = close_brace(&tokens, pos + 2)
-        {
-            if parsed.protocol.replace(name.clone()).is_some() {
-                errors.push(Diagnostic::error(
-                    codes::DUPLICATE,
-                    "only one protocol is allowed per module",
-                    span(&tokens[pos + 1], base),
-                ));
-            }
-            if !names.insert(name.clone()) {
-                errors.push(Diagnostic::error(
-                    codes::DUPLICATE,
-                    format!("duplicate item `{name}`"),
-                    span(&tokens[pos + 1], base),
-                ));
-            }
-            calls(
-                &tokens,
-                pos + 3,
-                close,
-                base,
-                Caller::Protocol(name.clone()),
-                &mut parsed.calls,
-            );
-            pos = close + 1;
-            continue;
-        }
-        errors.push(Diagnostic::error(
-            codes::SYNTAX,
-            "expected a mixed module item",
-            span(&tokens[start], base),
-        ));
-        break;
-    }
-    if errors.is_empty() {
-        Ok(parsed)
-    } else {
-        Err(errors)
-    }
-}
-
-fn ident(token: &Token<'_>, expected: &str) -> bool {
-    matches!(&token.kind, TokenKind::Ident(value) if value == expected)
-}
-
-fn span(token: &Token<'_>, base: usize) -> Span {
-    Span::new(token.span.start + base, token.span.end + base)
-}
-
-fn body(tokens: &[Token<'_>], start: usize) -> Option<(usize, usize)> {
-    let mut parens: usize = 0;
-    for (pos, token) in tokens.iter().enumerate().skip(start) {
-        match token.kind {
-            TokenKind::LParen => parens += 1,
-            TokenKind::RParen => parens = parens.checked_sub(1)?,
-            TokenKind::LBrace if parens == 0 => {
-                return close_brace(tokens, pos).map(|end| (pos, end));
-            }
-            TokenKind::Eof => break,
             _ => {}
         }
     }
-    None
-}
 
-fn close_brace(tokens: &[Token<'_>], open: usize) -> Option<usize> {
-    let mut depth = 0;
-    for (pos, token) in tokens.iter().enumerate().skip(open) {
-        match token.kind {
-            TokenKind::LBrace => depth += 1,
-            TokenKind::RBrace => {
-                depth -= 1;
-                if depth == 0 {
-                    return Some(pos);
+    fn link_expr(
+        &mut self,
+        expr: &mut Expr,
+        local: &HashMap<String, FunctionId>,
+        aliases: &HashMap<String, usize>,
+        caller: Option<&Caller>,
+        ops: &mut Vec<Op>,
+    ) {
+        match expr {
+            Expr::Unary { operand, .. } => self.link_expr(operand, local, aliases, caller, ops),
+            Expr::Binary { lhs, rhs, .. } => {
+                self.link_expr(lhs, local, aliases, caller, ops);
+                self.link_expr(rhs, local, aliases, caller, ops);
+            }
+            Expr::Call { name, args, span } => {
+                for arg in args {
+                    self.link_expr(arg, local, aliases, caller, ops);
                 }
+                let Some(target) = self.target(name, local, aliases, *span) else {
+                    return;
+                };
+                ops.push(Op::Call(target));
+                if let Some(caller) = caller {
+                    self.calls.push(CallEdge {
+                        caller: caller.clone(),
+                        target,
+                        span: *span,
+                    });
+                }
+                let is_root = !name.contains("::") && self.stack.is_empty();
+                *name = ir_name(&self.functions[target.0], is_root);
             }
-            TokenKind::Eof => break,
             _ => {}
         }
     }
-    None
+
+    fn target(
+        &mut self,
+        name: &str,
+        local: &HashMap<String, FunctionId>,
+        aliases: &HashMap<String, usize>,
+        at: Span,
+    ) -> Option<FunctionId> {
+        let found = match name.split_once("::") {
+            Some((alias, member)) => aliases
+                .get(alias)
+                .and_then(|&module| self.modules[module].get(member).copied()),
+            None => local.get(name).copied(),
+        };
+        let Some(id) = found else {
+            self.errors.push(Diagnostic::error(
+                codes::UNKNOWN_NAME,
+                format!("unresolved function `{name}`"),
+                at,
+            ));
+            return None;
+        };
+        let function = &self.functions[id.0];
+        if name.contains("::") && !function.public {
+            self.errors.push(
+                Diagnostic::error(
+                    codes::PRIVATE_ITEM,
+                    format!("`{}` is private", function.name),
+                    at,
+                )
+                .with_note("defined here", Some(function.span)),
+            );
+            return None;
+        }
+        Some(id)
+    }
+
+    fn finish(mut self) -> Loaded {
+        let mut errors = self.errors;
+        let mut program = None;
+        if errors.is_empty() {
+            match checker::check_mixed(&self.program, &self.protocols) {
+                Ok(checked) => program = Some(checked),
+                Err(found) => errors = found,
+            }
+        }
+        for error in &mut errors {
+            if matches!(error.code, codes::TYPE_MISMATCH | codes::ARITY)
+                && let Some(call) = self
+                    .calls
+                    .iter()
+                    .filter(|c| c.span.start <= error.span.start && error.span.end <= c.span.end)
+                    .min_by_key(|c| c.span.end - c.span.start)
+            {
+                let function = &self.functions[call.target.0];
+                error.notes.push((
+                    format!("`{}` is defined here", function.name),
+                    Some(function.span),
+                ));
+            }
+        }
+        errors.splice(0..0, self.unsupported);
+        let checked = match program {
+            Some(mut program) if errors.is_empty() => {
+                program.tests.drain(..program.tests.len() - self.root_tests);
+                let mut summaries = vec![None; self.functions.len()];
+                for function in &mut self.functions {
+                    function.rejects = rejects(function.id, &self.ops, &mut summaries);
+                }
+                Ok(Checked {
+                    functions: self.functions,
+                    calls: self.calls,
+                    root_protocol: self.root_protocol,
+                    program,
+                })
+            }
+            _ => Err(errors),
+        };
+        Loaded {
+            sources: self.sources,
+            checked,
+        }
+    }
 }
 
-fn calls(
-    tokens: &[Token<'_>],
-    start: usize,
-    end: usize,
-    base: usize,
-    caller: Caller,
-    out: &mut Vec<RawCall>,
-) {
-    let mut pos = start;
-    while pos < end {
-        let TokenKind::Ident(name) = &tokens[pos].kind else {
-            pos += 1;
-            continue;
-        };
-        if name == "assert" {
-            pos += 1;
-            continue;
-        }
-        let (target, next) = if tokens
-            .get(pos + 1)
-            .is_some_and(|t| matches!(t.kind, TokenKind::ColonColon))
-        {
-            if let Some(Token {
-                kind: TokenKind::Ident(member),
-                ..
-            }) = tokens.get(pos + 2)
-            {
-                (format!("{name}::{member}"), pos + 3)
-            } else {
-                pos += 1;
-                continue;
-            }
-        } else {
-            (name.clone(), pos + 1)
-        };
-        if tokens
-            .get(next)
-            .is_some_and(|t| matches!(t.kind, TokenKind::LParen))
-        {
-            out.push(RawCall {
-                caller: caller.clone(),
-                name: target,
-                span: span(&tokens[pos], base),
-            });
-        }
-        pos = next;
+fn ir_name(function: &Function, is_root: bool) -> String {
+    if is_root {
+        function.name.clone()
+    } else {
+        format!("{}::{}", function.module, function.name)
     }
+}
+
+fn rejects(id: FunctionId, ops: &[Vec<Op>], known: &mut [Option<Option<Span>>]) -> Option<Span> {
+    if let Some(summary) = known[id.0] {
+        return summary;
+    }
+    let summary = ops[id.0].iter().find_map(|op| match *op {
+        Op::Assert(span) => Some(span),
+        Op::Call(target) => rejects(target, ops, known),
+    });
+    known[id.0] = Some(summary);
+    summary
 }
