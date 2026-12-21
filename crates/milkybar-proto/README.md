@@ -308,9 +308,10 @@ its inbox and the 64-byte slots of its draws, records what each role sends,
 and asks `network` what to deliver (`None` drops the message). A `REVERT`
 aborts that role for the rest of the session (`Abort::Rejected` with the
 protocol span), as `runtime::replay` aborts a role; a role whose entry needs an
-undelivered message stops with `Abort::Blocked`. A trap or exhaustion is an
-error for the whole run, never a rejection. `drive::Interp` is the reference
-interpreter as an `Executor`, `artifact::Vm` the VM.
+undelivered message stops with `Abort::Blocked`. A trap, exhaustion or a delivery
+of the wrong length is an error for the whole run, never a rejection.
+`drive::Interp` is the reference interpreter as an `Executor`, `artifact::Vm` the
+VM.
 
 ## Coverage
 

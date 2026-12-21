@@ -153,7 +153,8 @@ pub fn run(
             Stop::Fault(reason) => Stop::Fault(reason),
         })
     };
-    schedule.run(&mut call, draws, network)
+    let malformed = |message| Stop::Fault(format!("message {message} has the wrong length"));
+    schedule.run(&mut call, &malformed, draws, network)
 }
 
 pub(crate) type Invoke<'a, S> = dyn FnMut(&str, &[&[u8]]) -> Result<Vec<u8>, Stop<S>> + 'a;
@@ -170,6 +171,7 @@ impl Schedule<'_> {
     pub(crate) fn run<S>(
         &self,
         exec: &mut Invoke<S>,
+        malformed: &dyn Fn(usize) -> Stop<S>,
         draws: &[[u8; 64]],
         network: &mut Network,
     ) -> Result<Session<S>, String> {
@@ -190,10 +192,12 @@ impl Schedule<'_> {
                 continue;
             }
             let mut inbox = Vec::with_capacity(e.inbox_len);
+            let mut wrong_length = None;
             let mut missing = None;
             for slot in &e.inbox {
                 match &s.delivered[slot.message] {
-                    Some(bytes) => inbox.extend(bytes),
+                    Some(bytes) if bytes.len() == wire_len(slot.message) => inbox.extend(bytes),
+                    Some(_) => wrong_length = wrong_length.or(Some(slot.message)),
                     None => missing = missing.or(Some(slot.message)),
                 }
             }
@@ -213,7 +217,11 @@ impl Schedule<'_> {
             if !rand.is_empty() {
                 args.push(&rand);
             }
-            match exec(&e.symbol, &args) {
+            let result = match wrong_length {
+                Some(message) => Err(malformed(message)),
+                None => exec(&e.symbol, &args),
+            };
+            match result {
                 Ok(_) if e.kind == EntryKind::Verify => s.accepted[call.role] = true,
                 Ok(out) => {
                     if out.len() != role.state_len + e.outbox_len {
