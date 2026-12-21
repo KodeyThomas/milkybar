@@ -3,7 +3,7 @@ mod parse;
 use std::collections::HashMap;
 
 use crate::ast::{Expr, Program, Stmt};
-use crate::module::canonical;
+use crate::module::{canonical, relative};
 use crate::span::{Diagnostic, SourceMap, Span};
 use crate::{check as checker, codes, ir};
 
@@ -57,6 +57,7 @@ enum Op {
 }
 
 struct Loader<R> {
+    root: String,
     resolve: R,
     sources: SourceMap,
     modules: Vec<HashMap<String, FunctionId>>,
@@ -75,6 +76,7 @@ struct Loader<R> {
 
 pub fn check(root: &str, source: impl FnMut(&str) -> Option<String>) -> Loaded {
     let mut loader = Loader {
+        root: root.to_string(),
         resolve: source,
         sources: SourceMap::default(),
         modules: Vec::new(),
@@ -171,7 +173,7 @@ impl<R: FnMut(&str) -> Option<String>> Loader<R> {
                 self.link(stmt, &functions, &aliases, Some(&caller), &mut ops);
             }
             self.ops.push(ops);
-            f.name = ir_name(&self.functions[id], is_root);
+            f.name = self.ir_name(id);
             self.program.funcs.push(f);
         }
         if is_root {
@@ -253,8 +255,7 @@ impl<R: FnMut(&str) -> Option<String>> Loader<R> {
                         span: *span,
                     });
                 }
-                let is_root = !name.contains("::") && self.stack.is_empty();
-                *name = ir_name(&self.functions[target.0], is_root);
+                *name = self.ir_name(target.0);
             }
             _ => {}
         }
@@ -294,6 +295,15 @@ impl<R: FnMut(&str) -> Option<String>> Loader<R> {
             return None;
         }
         Some(id)
+    }
+
+    fn ir_name(&self, id: usize) -> String {
+        let Function { module, name, .. } = &self.functions[id];
+        if *module == self.root {
+            name.clone()
+        } else {
+            format!("{}::{name}", relative(&self.root, module))
+        }
     }
 
     fn finish(mut self) -> Loaded {
@@ -341,14 +351,6 @@ impl<R: FnMut(&str) -> Option<String>> Loader<R> {
             sources: self.sources,
             checked,
         }
-    }
-}
-
-fn ir_name(function: &Function, is_root: bool) -> String {
-    if is_root {
-        function.name.clone()
-    } else {
-        format!("{}::{}", function.module, function.name)
     }
 }
 

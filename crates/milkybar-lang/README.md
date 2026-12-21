@@ -2267,7 +2267,9 @@ recursion rules. `Loaded::checked` is `Err` if any diagnostic was produced.
 
 Names. Calls are resolved to a `FunctionId` before checking, which also
 indexes `program.funcs`. Imported functions are named `path.mb::name` in the
-IR. Every module's tests are checked, but `program.tests` keeps the root's.
+IR, with the path relative to the root's directory (`module::relative`), so the
+IR is the same in every checkout. Every module's tests are checked, but
+`program.tests` keeps the root's.
 Parameters form the scope outside the function body, so a body `let` may
 shadow one.
 
