@@ -1,10 +1,22 @@
+use std::cell::Cell;
+
 use crate::codes;
 use crate::span::{Diagnostic, Span};
 use crate::token::{Token, TokenKind};
 use crate::types::Bits;
 use crate::u256::U256;
 
+thread_local! {
+    static LEXED: Cell<usize> = const { Cell::new(0) };
+}
+
+/// The number of texts this thread has lexed, to show that a path generates none.
+pub fn lexed() -> usize {
+    LEXED.get()
+}
+
 pub fn lex(source: &str) -> Result<Vec<Token>, Vec<Diagnostic>> {
+    LEXED.set(LEXED.get() + 1);
     Lexer::new(source).tokenize()
 }
 

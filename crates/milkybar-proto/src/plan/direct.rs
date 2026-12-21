@@ -1,0 +1,659 @@
+use std::collections::HashSet;
+
+use milkybar_lang::ast::{BinOp, Block, Expr, FuncDef, Param, Place, Stmt, StructDef, Type};
+use milkybar_lang::preview::Checked;
+use milkybar_lang::{Bits, Diagnostic, Label, Severity, SourceMap, Span, U256, codes, ir, secrecy};
+use milkybar_lower::{EntryShape, LowerError, LoweredSet, lower_entries};
+use milkybar_vm::Profile;
+
+use super::{Action, Plan, Transition, invalid};
+use crate::artifact::Artifacts;
+use crate::drive::{Network, Schedule, Session, Stop};
+use crate::generate::field;
+use crate::{
+    AssertKind, Backend, Call, Channel, Entry, EntryKind, Message, NOGROUP, Origin, Role, Slot, Var,
+};
+
+const BACKEND: &Backend = &NOGROUP;
+
+#[derive(Debug)]
+pub struct Direct<'p> {
+    pub roles: Vec<Role>,
+    pub messages: Vec<Message>,
+    pub schedule: Vec<Call>,
+    program: ir::Program,
+    receives: Vec<Span>,
+    sources: &'p SourceMap,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Site {
+    pub span: Span,
+    pub kind: AssertKind,
+}
+
+impl<'p> Direct<'p> {
+    pub(super) fn new(
+        plan: &Plan,
+        checked: &Checked,
+        sources: &'p SourceMap,
+    ) -> Result<Self, Vec<Diagnostic>> {
+        let layout = Layout::new(plan);
+        let program = layout
+            .items(plan)
+            .map_err(|error| vec![error])?
+            .check(checked)?;
+        Ok(Self {
+            roles: layout.roles,
+            messages: layout.messages,
+            schedule: layout.schedule,
+            program,
+            receives: plan.sequence.messages.iter().map(|m| m.span).collect(),
+            sources,
+        })
+    }
+
+    pub fn program(&self) -> &ir::Program {
+        &self.program
+    }
+
+    pub fn lower(&self, profile: &Profile) -> Result<Artifacts, Vec<LowerError>> {
+        let lower = |role: &Role| {
+            let entries: Vec<_> = (role.entries.iter())
+                .map(|e| (e.symbol.as_str(), EntryShape::new()))
+                .collect();
+            (!entries.is_empty())
+                .then(|| lower_entries(&self.program, &entries, profile))
+                .transpose()
+        };
+        let roles: Vec<Option<LoweredSet>> =
+            self.roles.iter().map(lower).collect::<Result<_, _>>()?;
+        Ok(Artifacts::direct(self.sources.clone(), roles))
+    }
+
+    pub fn run(
+        &self,
+        mut exec: impl FnMut(&str, &[&[u8]]) -> Result<Vec<u8>, Stop<Span>>,
+        network: &mut Network,
+    ) -> Result<Session<Site>, String> {
+        let schedule = Schedule {
+            roles: &self.roles,
+            messages: &self.messages,
+            calls: &self.schedule,
+            global_verify: None,
+            backend: BACKEND,
+        };
+        let mut call = |symbol: &str, args: &[&[u8]]| {
+            exec(symbol, args).map_err(|stop| stop.map(|span| self.site(span)))
+        };
+        let malformed = |message| Stop::Reject(self.site(self.receives[message]));
+        schedule.run(&mut call, &malformed, &[], network)
+    }
+
+    pub fn site(&self, span: Span) -> Site {
+        let message = self.receives.iter().position(|&at| at == span);
+        Site {
+            span,
+            kind: message.map_or(AssertKind::Protocol, AssertKind::Decode),
+        }
+    }
+}
+
+struct Layout {
+    roles: Vec<Role>,
+    messages: Vec<Message>,
+    schedule: Vec<Call>,
+}
+
+impl Layout {
+    fn new(plan: &Plan) -> Self {
+        let s = &plan.sequence;
+        let mut roles: Vec<Role> = (s.roles.iter())
+            .map(|name| Role {
+                name: name.clone(),
+                state: Vec::new(),
+                state_len: 0,
+                labels: Vec::new(),
+                entries: Vec::new(),
+            })
+            .collect();
+        for (id, (binding, &ty)) in s.bindings.iter().zip(&plan.types).enumerate() {
+            let role = &mut roles[binding.role];
+            role.state.push(Var {
+                name: binding.name.clone(),
+                ty,
+                offset: role.state_len,
+                persistent: false,
+            });
+            role.state_len += BACKEND.state_len(ty);
+            let received = s.messages.iter().any(|m| m.target == id);
+            role.labels.push(crate::Label {
+                origin: if received {
+                    Origin::Received
+                } else {
+                    Origin::Let
+                },
+                secret: false,
+            });
+        }
+        let messages = (s.messages.iter().enumerate())
+            .map(|(wire, m)| {
+                let source = &s.bindings[m.source];
+                Message {
+                    from: s.roles[source.role].clone(),
+                    to: s.roles[s.bindings[m.target].role].clone(),
+                    var: source.name.clone(),
+                    ty: plan.types[m.source],
+                    channel: Channel::Wire {
+                        step: m.step.clone().unwrap_or_default(),
+                        reveal: m.reveal,
+                        wire,
+                    },
+                }
+            })
+            .collect();
+        let slots = |ids: &mut dyn Iterator<Item = usize>| {
+            let mut len = 0;
+            let slots = ids
+                .map(|message| {
+                    let offset = len;
+                    len += BACKEND.wire_len(plan.types[s.messages[message].source]);
+                    Slot { message, offset }
+                })
+                .collect();
+            (slots, len)
+        };
+        let mut schedule = Vec::with_capacity(s.transitions.len());
+        for t in &s.transitions {
+            let (inbox, inbox_len) = slots(&mut t.receives.iter().copied());
+            let (outbox, outbox_len) =
+                slots(&mut t.body.iter().filter_map(|action| match action {
+                    Action::Send(id) => Some(*id),
+                    Action::Compute(_) => None,
+                }));
+            let role = &mut roles[t.role];
+            schedule.push(Call {
+                role: t.role,
+                entry: role.entries.len(),
+            });
+            role.entries.push(Entry {
+                symbol: s.symbol(t),
+                kind: t.kind.clone(),
+                takes_state: t.after.is_some() && role.state_len > 0,
+                inbox,
+                inbox_len,
+                outbox,
+                outbox_len,
+                draws: Vec::new(),
+            });
+        }
+        Self {
+            roles,
+            messages,
+            schedule,
+        }
+    }
+
+    fn items(&self, plan: &Plan) -> Result<Items, Diagnostic> {
+        let mut items = Items::default();
+        for (id, role) in self.roles.iter().enumerate() {
+            let transitions = || plan.sequence.transitions.iter().filter(|t| t.role == id);
+            let Some(first) = transitions().next() else {
+                continue;
+            };
+            if role.state_len > 0 {
+                items.structs.push(StructDef {
+                    public: false,
+                    name: state_name(role),
+                    fields: (role.state.iter())
+                        .map(|v| (field(&v.name), Type::Bool, first.span))
+                        .collect(),
+                    span: first.span,
+                });
+            }
+            for (transition, entry) in transitions().zip(&role.entries) {
+                EntryItem {
+                    plan,
+                    role,
+                    transition,
+                    entry,
+                }
+                .build(&mut items)?;
+            }
+        }
+        Ok(items)
+    }
+}
+
+#[derive(Default)]
+struct Items {
+    structs: Vec<StructDef>,
+    funcs: Vec<FuncDef>,
+}
+
+impl Items {
+    fn check(self, checked: &Checked) -> Result<ir::Program, Vec<Diagnostic>> {
+        let mut names: HashSet<&str> = (checked.program.funcs.iter())
+            .map(|f| f.name.as_str())
+            .collect();
+        let items = (self.structs.iter().map(|s| (&s.name, s.span)))
+            .chain(self.funcs.iter().map(|f| (&f.name, f.span)));
+        for (name, span) in items {
+            if !names.insert(name) {
+                return Err(vec![Diagnostic::error(
+                    codes::UNSUPPORTED,
+                    format!(
+                        "no direct lowering: the name `{name}` is needed for a role's entry but is \
+                         already defined; rename the role, the step or the function"
+                    ),
+                    span,
+                )]);
+            }
+        }
+        let program = checked.with_items(self.structs, self.funcs)?;
+        let mut leaks = secrecy::check(&program);
+        leaks.retain(|d| d.severity == Severity::Error);
+        if leaks.is_empty() {
+            Ok(program)
+        } else {
+            Err(leaks)
+        }
+    }
+}
+
+fn state_name(role: &Role) -> String {
+    format!("{}_State", role.name)
+}
+
+struct EntryItem<'a> {
+    plan: &'a Plan,
+    role: &'a Role,
+    transition: &'a Transition,
+    entry: &'a Entry,
+}
+
+impl EntryItem<'_> {
+    fn build(&self, items: &mut Items) -> Result<(), Diagnostic> {
+        let entry = self.entry;
+        let at = At(self.transition.span);
+        let len = self.role.state_len;
+        let returns = entry.kind != EntryKind::Verify && len > 0;
+        let secret = |len| labeled(Label::Secret, len);
+        let mut params = Vec::new();
+        if entry.takes_state {
+            params.push(at.param("state", secret(len)));
+        }
+        if entry.inbox_len > 0 {
+            params.push(at.param("msgs", bytes(entry.inbox_len)));
+        }
+        let mut stmts = self.load(at);
+        let out_name = format!("{}_Out", entry.symbol);
+        let (ret, state): (_, &[&str]) = if !returns {
+            (Type::Unit, &[])
+        } else if entry.outbox_len == 0 {
+            stmts.push(at.declare("out", at.zeros(len)));
+            (secret(len), &["out"])
+        } else {
+            let outbox = labeled(Label::Public, entry.outbox_len);
+            items.structs.push(StructDef {
+                public: false,
+                name: out_name.clone(),
+                fields: vec![
+                    ("state".into(), secret(len), at.0),
+                    ("outbox".into(), outbox, at.0),
+                ],
+                span: at.0,
+            });
+            let value = Expr::StructLit {
+                name: out_name.clone(),
+                fields: vec![
+                    ("state".into(), at.zeros(len)),
+                    ("outbox".into(), at.zeros(entry.outbox_len)),
+                ],
+                span: at.0,
+            };
+            stmts.push(at.declare("out", value));
+            (Type::Named(out_name), &["out", "state"])
+        };
+        self.receive(&mut stmts);
+        self.body(&mut stmts)?;
+        if returns {
+            stmts.extend(
+                (self.role.state.iter())
+                    .map(|v| at.set(at.byte_place(state, v.offset), at.byte(at.var(&v.name)))),
+            );
+            stmts.push(Stmt::Return {
+                value: Some(at.path(&["out"])),
+                span: at.0,
+            });
+        }
+        items.funcs.push(FuncDef {
+            public: false,
+            name: entry.symbol.clone(),
+            params,
+            ret,
+            body: Block { stmts, span: at.0 },
+            span: at.0,
+        });
+        Ok(())
+    }
+
+    fn load(&self, at: At) -> Vec<Stmt> {
+        if self.role.state_len == 0 {
+            return Vec::new();
+        }
+        let zero = |v: &Var| {
+            let value = Expr::Bool {
+                value: false,
+                span: at.0,
+            };
+            (field(&v.name), value)
+        };
+        let empty = Expr::StructLit {
+            name: state_name(self.role),
+            fields: self.role.state.iter().map(zero).collect(),
+            span: at.0,
+        };
+        let mut stmts = vec![at.declare("st", empty)];
+        if self.entry.takes_state {
+            stmts.push(at.declare("st_w", at.zeros(32)));
+            for (v, label) in self.role.state.iter().zip(&self.role.labels) {
+                let value = Expr::Declassify {
+                    value: Box::new(at.is_one("state", v.offset)),
+                    reason: format!("label:{}", label.origin.name()),
+                    span: at.0,
+                };
+                stmts.push(at.set(at.var_place(&v.name), value));
+            }
+        }
+        stmts
+    }
+
+    fn receive(&self, stmts: &mut Vec<Stmt>) {
+        let s = &self.plan.sequence;
+        for slot in &self.entry.inbox {
+            let message = &s.messages[slot.message];
+            let at = At(message.span);
+            let raw = format!("r{}", slot.message);
+            let offset = at.int(slot.offset, Bits::B64);
+            stmts.push(at.declare(&raw, at.zeros(1)));
+            stmts.push(Stmt::For {
+                var: "i".into(),
+                start: at.int(0, Bits::B64),
+                end: at.int(1, Bits::B64),
+                body: Block {
+                    stmts: vec![at.set(
+                        at.element(&[&raw], at.path(&["i"])),
+                        at.index("msgs", at.binary(BinOp::Add, offset, at.path(&["i"]))),
+                    )],
+                    span: at.0,
+                },
+                span: at.0,
+            });
+            let byte = at.index("msgs", at.int(slot.offset, Bits::B64));
+            stmts.push(Stmt::Assert {
+                cond: at.binary(BinOp::Le, byte, at.int(1, Bits::B8)),
+                span: at.0,
+            });
+            stmts.push(at.set(
+                at.var_place(&s.bindings[message.target].name),
+                at.is_one("msgs", slot.offset),
+            ));
+        }
+    }
+
+    fn body(&self, stmts: &mut Vec<Stmt>) -> Result<(), Diagnostic> {
+        let s = &self.plan.sequence;
+        let mut outbox = self.entry.outbox.iter();
+        for action in &self.transition.body {
+            stmts.push(match action {
+                Action::Compute(id) => match &s.computations[*id] {
+                    ir::Stmt::Let {
+                        name, value, span, ..
+                    } => At(*span).set(At(*span).var_place(name), on_state(value)?),
+                    ir::Stmt::Assert { cond, span } => Stmt::Assert {
+                        cond: on_state(cond)?,
+                        span: *span,
+                    },
+                    other => return invalid("this statement has no lowering", other.span()),
+                },
+                Action::Send(id) => {
+                    let message = &s.messages[*id];
+                    let Some(slot) = outbox.next() else {
+                        return invalid("a send has no slot", message.span);
+                    };
+                    let at = At(message.span);
+                    let value = at.byte(at.var(&s.bindings[message.source].name));
+                    at.set(at.byte_place(&["out", "outbox"], slot.offset), value)
+                }
+            });
+        }
+        Ok(())
+    }
+}
+
+fn on_state(e: &ir::Expr) -> Result<Expr, Diagnostic> {
+    Ok(match e {
+        ir::Expr::Bool { value, span } => Expr::Bool {
+            value: *value,
+            span: *span,
+        },
+        ir::Expr::Local { name, span, .. } => At(*span).var(name),
+        ir::Expr::Unary {
+            op, operand, span, ..
+        } => Expr::Unary {
+            op: *op,
+            operand: Box::new(on_state(operand)?),
+            span: *span,
+        },
+        ir::Expr::Binary {
+            op, lhs, rhs, span, ..
+        } => At(*span).binary(*op, on_state(lhs)?, on_state(rhs)?),
+        ir::Expr::Call {
+            name, args, span, ..
+        } => Expr::Call {
+            name: name.clone(),
+            args: args.iter().map(on_state).collect::<Result<_, _>>()?,
+            span: *span,
+        },
+        other => return invalid("this expression has no lowering", other.span()),
+    })
+}
+
+fn bytes(len: usize) -> Type {
+    Type::Array(Box::new(Type::U(Bits::B8)), len as u64)
+}
+
+fn labeled(label: Label, len: usize) -> Type {
+    Type::Qualified(label, Box::new(bytes(len)))
+}
+
+#[derive(Clone, Copy)]
+struct At(Span);
+
+impl At {
+    fn param(self, name: &str, ty: Type) -> Param {
+        Param {
+            name: name.into(),
+            ty,
+            span: self.0,
+        }
+    }
+
+    fn int(self, value: usize, bits: Bits) -> Expr {
+        Expr::Int {
+            value: U256::from_u64(value as u64),
+            ty: Some(Type::U(bits)),
+            span: self.0,
+        }
+    }
+
+    fn zeros(self, len: usize) -> Expr {
+        Expr::ArrayRepeat {
+            element: Box::new(self.int(0, Bits::B8)),
+            count: len as u64,
+            span: self.0,
+        }
+    }
+
+    fn path(self, names: &[&str]) -> Expr {
+        let local = Expr::Local {
+            name: names[0].into(),
+            span: self.0,
+        };
+        names[1..].iter().fold(local, |base, &field| Expr::Field {
+            base: Box::new(base),
+            field: field.into(),
+            span: self.0,
+        })
+    }
+
+    fn var(self, name: &str) -> Expr {
+        self.path(&["st", &field(name)])
+    }
+
+    fn index(self, array: &str, index: Expr) -> Expr {
+        Expr::Index {
+            base: Box::new(self.path(&[array])),
+            index: Box::new(index),
+            span: self.0,
+        }
+    }
+
+    fn binary(self, op: BinOp, lhs: Expr, rhs: Expr) -> Expr {
+        Expr::Binary {
+            op,
+            lhs: Box::new(lhs),
+            rhs: Box::new(rhs),
+            span: self.0,
+        }
+    }
+
+    fn is_one(self, array: &str, offset: usize) -> Expr {
+        let byte = self.index(array, self.int(offset, Bits::B64));
+        self.binary(BinOp::Eq, byte, self.int(1, Bits::B8))
+    }
+
+    fn byte(self, value: Expr) -> Expr {
+        Expr::Cast {
+            value: Box::new(value),
+            ty: Type::U(Bits::B8),
+            span: self.0,
+        }
+    }
+
+    fn place(self, names: &[&str]) -> Place {
+        let local = Place::Local {
+            name: names[0].into(),
+            span: self.0,
+        };
+        names[1..].iter().fold(local, |base, &field| Place::Field {
+            base: Box::new(base),
+            field: field.into(),
+            span: self.0,
+        })
+    }
+
+    fn var_place(self, name: &str) -> Place {
+        self.place(&["st", &field(name)])
+    }
+
+    fn element(self, names: &[&str], index: Expr) -> Place {
+        Place::Index {
+            base: Box::new(self.place(names)),
+            index,
+            span: self.0,
+        }
+    }
+
+    fn byte_place(self, names: &[&str], offset: usize) -> Place {
+        self.element(names, self.int(offset, Bits::B64))
+    }
+
+    fn declare(self, name: &str, value: Expr) -> Stmt {
+        Stmt::Let {
+            name: name.into(),
+            mutable: true,
+            ty: None,
+            value,
+            span: self.0,
+        }
+    }
+
+    fn set(self, place: Place, value: Expr) -> Stmt {
+        Stmt::Assign {
+            place,
+            value,
+            span: self.0,
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::plan::compile;
+
+    const PING: &str = "protocol Ping { role A {} role B {} step s {
+        A { let x = true; } A -> B: x; B { let y = !x; } B -> A: y; A { let z = x != y; }
+        A -> B: z; } verify B { assert z; } }";
+
+    fn entry<'i>(items: &'i mut Items, symbol: &str) -> &'i mut Vec<Stmt> {
+        let entry = items.funcs.iter_mut().find(|f| f.name == symbol);
+        &mut entry.unwrap().body.stmts
+    }
+
+    #[test]
+    fn malformed_entries_fail_the_checker() {
+        let program = compile("ping.mb", |_| Some(PING.into())).unwrap();
+        let plan = program.plan().unwrap();
+        let items = || Layout::new(plan).items(plan).unwrap();
+        assert!(items().check(program.checked()).is_ok());
+
+        const AT: At = At(Span { start: 0, end: 0 });
+        type Break = fn(&mut Items);
+        let cases: [(&str, Break); 7] = [
+            (codes::OUT_OF_RANGE, |items| {
+                let value = AT.byte(AT.var("x"));
+                entry(items, "A_step_s_0")
+                    .insert(2, AT.set(AT.byte_place(&["out", "outbox"], 1), value));
+            }),
+            (codes::TYPE_MISMATCH, |items| {
+                let value = AT.int(1, Bits::B8);
+                entry(items, "B_step_s_0").insert(1, AT.set(AT.var_place("y"), value));
+            }),
+            (codes::UNKNOWN_NAME, |items| {
+                entry(items, "A_step_s_0").remove(0);
+            }),
+            (codes::MISSING_RETURN, |items| {
+                entry(items, "B_step_s_0").pop();
+            }),
+            (codes::RECURSION, |items| {
+                let call = Expr::Call {
+                    name: "A_step_s_0".into(),
+                    args: Vec::new(),
+                    span: AT.0,
+                };
+                entry(items, "A_step_s_0").insert(0, AT.declare("again", call));
+            }),
+            (codes::SECRET_ASSERT, |items| {
+                entry(items, "B_verify").push(Stmt::Assert {
+                    cond: AT.is_one("state", 0),
+                    span: AT.0,
+                });
+            }),
+            (codes::SECRET_TO_PUBLIC, |items| {
+                let raw = AT.index("state", AT.int(0, Bits::B64));
+                let at = entry(items, "A_step_s_1").len() - 1;
+                entry(items, "A_step_s_1")
+                    .insert(at, AT.set(AT.byte_place(&["out", "outbox"], 0), raw));
+            }),
+        ];
+        for (code, corrupt) in cases {
+            let mut broken = items();
+            corrupt(&mut broken);
+            let errors = broken.check(program.checked()).expect_err(code);
+            assert!(errors.iter().any(|e| e.code == code), "{code}: {errors:?}");
+        }
+    }
+}

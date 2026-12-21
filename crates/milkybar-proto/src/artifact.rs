@@ -1,7 +1,7 @@
 use std::collections::HashMap;
 
 use milkybar_lang::value::Value;
-use milkybar_lang::{SourceMap, U256, module};
+use milkybar_lang::{SourceMap, Span, U256, module};
 use milkybar_lower::{EntryShape, LoweredSet, Manifest, lower_entries};
 use milkybar_vm::{Outcome, Profile};
 
@@ -17,6 +17,16 @@ pub struct Artifacts {
 }
 
 impl Artifacts {
+    pub(crate) fn direct(sources: SourceMap, roles: Vec<Option<LoweredSet>>) -> Self {
+        Self {
+            source: String::new(),
+            sources,
+            roles,
+            global_verify: None,
+            point_wire: None,
+        }
+    }
+
     pub fn all(&self) -> impl Iterator<Item = &LoweredSet> {
         self.roles.iter().flatten().chain(&self.global_verify)
     }
@@ -169,6 +179,13 @@ impl<'a> Vm<'a> {
 
 impl Executor for Vm<'_> {
     fn call(&mut self, symbol: &str, args: &[&[u8]]) -> Result<Vec<u8>, Stop> {
+        self.execute(symbol, args)
+            .map_err(|stop| stop.map(|span| crate::program_line(self.source, span)))
+    }
+}
+
+impl Vm<'_> {
+    pub fn execute(&mut self, symbol: &str, args: &[&[u8]]) -> Result<Vec<u8>, Stop<Span>> {
         let fault = |m: String| Stop::Fault(format!("{symbol}: {m}"));
         let (set, manifest) = *self
             .entries
@@ -191,7 +208,7 @@ impl Executor for Vm<'_> {
             Outcome::Success { output, .. } => Ok(output),
             Outcome::Revert { output, origin, .. } => {
                 match manifest.rejection_tag_from_output(origin, &output) {
-                    Some(tag) => Err(Stop::Reject(crate::program_line(self.source, tag.span))),
+                    Some(tag) => Err(Stop::Reject(tag.span)),
                     None => Err(fault("REVERT without a rejection tag".into())),
                 }
             }

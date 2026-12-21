@@ -216,7 +216,7 @@ before receivers, then verify entries.
 `plan::compile(root, source)` checks a mixed module with `milkybar_lang::preview`
 and returns a `plan::Program`: the typed functions and tests, and a `Plan` when
 the root has a protocol. A program with any diagnostic has no plan. No CLI
-command uses it yet, and nothing here executes a plan: lowering is P8.
+command uses it yet.
 
 A plan's `Sequence` holds bindings, messages, computations and transitions,
 each named by its index:
@@ -251,6 +251,37 @@ computations are source spans, not typed statements, and it keeps the goals and
 the threat block by reference. A protocol that declares a primitive, a `psk` or
 a `hash` is refused as not compilable. No command routes a legacy file through
 it.
+
+## Direct lowering (unified language P8)
+
+`Program::direct()` turns a plan into `plan::Direct`: the same `Role`, `Entry`,
+`Message` and `Call` layouts as `Generated`, and an executable program with one
+function per transition. It writes no source text. Each entry is built as
+`milkybar_lang::ast` nodes, with the spans of the statements it came from, next to
+the module's own functions, and the whole goes through `check.rs`
+(`preview::Checked::with_items`). Typing, constant bounds, labels, recursion and
+overflow proofs therefore have one owner, and a malformed entry is a diagnostic,
+never a program. The secrecy check then runs as it does for `milkybar compile`.
+
+- `Direct::lower(profile)` gives the `Artifacts` that `artifact::Vm` runs, one
+  per acting role. `Artifacts::source` is empty: spans index `Artifacts::sources`,
+  the user's files.
+- `Direct::run(exec, network)` drives one session through the scheduler that
+  `drive::run` uses. `exec` is `drive::interpret` or `Vm::execute`. A rejection is
+  a `Site`: the failed `assert`, in the function that holds it, or the sent name
+  with `AssertKind::Decode(message)` for a byte other than `00` or `01` or a
+  delivery of any other length.
+
+An entry repeats the generated one statement for statement, including the
+buffers it never reads (`st_w`, `rN`), so that the bytecode, gas and pc
+attribution of a protocol both paths accept are equal. `tests/direct.rs` compares
+them on both executors, over honest, changed, invalid and dropped deliveries.
+Preview spans are narrower: an `assert` without its `;`, and a sent name instead
+of the whole send. Remove the unread buffers only with the generator's.
+
+Two cases differ from the generator. A role that acts but binds nothing runs
+with no state. An entry or struct name that a function or another role already
+uses is `L0460`, since the program is valid and only its lowering is unavailable.
 
 ## Randomness
 
@@ -308,9 +339,10 @@ its inbox and the 64-byte slots of its draws, records what each role sends,
 and asks `network` what to deliver (`None` drops the message). A `REVERT`
 aborts that role for the rest of the session (`Abort::Rejected` with the
 protocol span), as `runtime::replay` aborts a role; a role whose entry needs an
-undelivered message stops with `Abort::Blocked`. A trap or exhaustion is an
-error for the whole run, never a rejection. `drive::Interp` is the reference
-interpreter as an `Executor`, `artifact::Vm` the VM.
+undelivered message stops with `Abort::Blocked`. A trap, exhaustion or a delivery
+of the wrong length is an error for the whole run, never a rejection.
+`drive::Interp` is the reference interpreter as an `Executor`, `artifact::Vm` the
+VM.
 
 ## Coverage
 

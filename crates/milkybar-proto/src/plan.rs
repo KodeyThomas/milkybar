@@ -1,3 +1,4 @@
+mod direct;
 mod dump;
 pub mod legacy;
 mod sequence;
@@ -7,6 +8,7 @@ use milkybar_lang::preview::{self, Checked, Protocol};
 use milkybar_lang::{Diagnostic, SourceMap, Span, Type, codes};
 
 use crate::{EntryKind, Ty};
+pub use direct::{Direct, Site};
 pub use sequence::{Action, Binding, Lifetime, Message, Sequence, Transition};
 use sequence::{Builder, Phase};
 
@@ -69,6 +71,12 @@ impl Program {
 
     pub fn plan(&self) -> Option<&Plan> {
         self.plan.as_ref()
+    }
+
+    pub fn direct(&self) -> Result<Option<Direct<'_>>, Vec<Diagnostic>> {
+        (self.plan.as_ref())
+            .map(|plan| Direct::new(plan, &self.checked, &self.sources))
+            .transpose()
     }
 }
 

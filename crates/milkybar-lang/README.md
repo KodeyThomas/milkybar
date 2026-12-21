@@ -2277,7 +2277,8 @@ Role scopes. Each role has one session scope shared by its step blocks and
 `verify` blocks. A send copies the sender's type into a new binding in the
 receiver's scope; a second binding under the same name is an error.
 `Checked::protocol` is the root's protocol with typed statements, in source
-order; `milkybar_proto::plan` turns it into entries.
+order; `milkybar_proto::plan` turns it into entries. `Checked::with_items` checks
+those entries, given as `ast` nodes, together with the module's functions.
 
 Effects. `Function::rejects` is the first assertion that evaluating the
 function can reach in source order, directly or through calls, whether or not
