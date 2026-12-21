@@ -760,7 +760,7 @@ orderings take only `Counter`s. An integer literal is a `Counter` where one is e
     Code {
         code: SESSION_COUNTS,
         title: "per-role session counts differ",
-        explanation: "(warning) The `threat` block gives roles different session counts. `attack` runs every role for the largest count, then settles verdicts against the declared counts.",
+        explanation: "(warning) The `threat` block gives roles different session counts. `scan` runs every role for the largest count, then settles verdicts against the declared counts.",
     },
     Code {
         code: GOAL_UNCHECKABLE,

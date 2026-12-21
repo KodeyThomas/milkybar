@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# The engine differential (attack README §7.2 and M15.11; symvm README §7). Runs `milkybar attack`
+# The engine differential (attack README §7.2 and M15.11; symvm README §7). Runs `milkybar scan`
 # twice on every protocol of examples/{goals,heldout,corpus,docs,timed,primitives,concurrent}:
 # a reference engine and a candidate, then classifies each goal.
 #
@@ -16,7 +16,7 @@
 # Single-session and passive-network protocols, where interleaving changes nothing, run the
 # reference only for this column.
 #
-# The VM column (WS18 M11) runs when the binary has `attack --engine` (MILKYBAR_VM_ENGINE=0
+# The VM column (WS18 M11) runs when the binary has `scan --engine` (MILKYBAR_VM_ENGINE=0
 # turns it off): every protocol again with `--engine vm`, the attack engine over the symbolic
 # VM's entry summaries, at the same seed, against the AST reference:
 #   VM-CONFLICT   one engine ATTACK, the other HOLDS or VACUOUS: one of the two is false (a P0);
@@ -29,7 +29,7 @@
 # theories its protocol uses and its written schedule; the summary has one row per theory and per
 # schedule, and a census of the reference verdicts by theory.
 #
-# Exits 1 on a CONFLICT or VM-CONFLICT, an ATTACK the VM does not reproduce (attack exit 4), an engine error, a
+# Exits 1 on a CONFLICT or VM-CONFLICT, an ATTACK the VM does not reproduce (scan exit 4), an engine error, a
 # goal only one engine reports or a flip that did not change the model line. Without
 # --soundness-only, an ATTACK without a VM confirmation fails too (printed as ADVISORY with it).
 # --time prints per-file wall clock by set (attack README §8.1) and every run over the §8.2
@@ -68,7 +68,7 @@ work=$(mktemp -d)
 trap 'rm -rf "$work"' EXIT
 
 vm_engine=0
-if [ "${MILKYBAR_VM_ENGINE:-1}" != 0 ] && "$bin" attack --help 2>&1 | grep -q -- '--engine'; then
+if [ "${MILKYBAR_VM_ENGINE:-1}" != 0 ] && "$bin" scan --help 2>&1 | grep -q -- '--engine'; then
     vm_engine=1
 fi
 
@@ -86,13 +86,13 @@ theories() {
     ' "$1"
 }
 
-# Runs `attack` on $3 (reported as $2, in set $1) with any further arguments, writing its output
+# Runs `scan` on $3 (reported as $2, in set $1) with any further arguments, writing its output
 # to $4 and "rc seconds" to $4.rc, and its time to $times_file.
 run_attack() {
     local start rc
     start=$(now)
     set +e
-    "$bin" attack "$3" --seed "$seed" "${@:5}" >"$4" 2>&1
+    "$bin" scan "$3" --seed "$seed" "${@:5}" >"$4" 2>&1
     rc=$?
     set -e
     echo "$rc $(perl -e "printf '%.3f', $(now) - $start")" >"$4.rc"
@@ -117,7 +117,7 @@ engine_ok() {
     case $rc in
     0 | 2 | 3) return 0 ;;
     4) echo "VM-NOT-REPRODUCED $1: an ATTACK does not reproduce on the VM" >>"$tmp/report" ;;
-    *) echo "ERROR $1: attack exited $rc" >>"$tmp/report" ;;
+    *) echo "ERROR $1: scan exited $rc" >>"$tmp/report" ;;
     esac
     return 1
 }
@@ -133,7 +133,7 @@ check_file() {
     th=$(theories "$file")
     run_attack "$set" "$file" "$file" "$ref"
     if [ "$(cut -d' ' -f1 "$ref.rc")" -eq 1 ] && ! grep -qE '^ +line [0-9]+: ' "$ref"; then
-        echo "SKIP $file: attack exits 1 ($(grep -m1 'error' "$ref" || echo 'no goals'))" >>"$tmp/skips"
+        echo "SKIP $file: scan exits 1 ($(grep -m1 'error' "$ref" || echo 'no goals'))" >>"$tmp/skips"
         return
     fi
     engine_ok "$file" "$ref" || return 0
@@ -282,12 +282,12 @@ if [ "$vm_engine" -eq 1 ]; then
         }
     }' "$tmp/vmrows"
 else
-    echo "differential, VM engine against the AST engine: blocked ($bin has no \`attack --engine\`, or MILKYBAR_VM_ENGINE=0)"
+    echo "differential, VM engine against the AST engine: blocked ($bin has no \`scan --engine\`, or MILKYBAR_VM_ENGINE=0)"
 fi
 
 if [ "$time_mode" -eq 1 ]; then
     echo
-    echo "wall clock per attack run, by set (seconds; attack README §8.1):"
+    echo "wall clock per scan run, by set (seconds; attack README §8.1):"
     for sched in seq int; do
         awk -F'|' -v s="$sched" '$3 == s { print $1, $2 }' "$tmp/times" | sort -k1,1 -k2,2n | awk -v s="$sched" '
             { n[$1]++; v[$1, n[$1]] = $2; tot[$1] += $2; all[++N] = $2; T += $2 }

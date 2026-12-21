@@ -76,13 +76,13 @@ impl ConfirmVm {
         if args.has("--no-confirm-vm") {
             if args.has("--confirm-vm") || name.is_some() || gas.is_some() {
                 crate::flags::usage(
-                    "attack",
+                    &args.invoked_as,
                     "--no-confirm-vm takes no --confirm-vm, --profile or --gas",
                 );
             }
             return None;
         }
-        let profile = crate::vm_run::named_profile("attack", name, gas, None);
+        let profile = crate::vm_run::named_profile(&args.invoked_as, name, gas, None);
         Some(Self {
             profile,
             lowered: None,

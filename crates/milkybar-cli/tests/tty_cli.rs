@@ -462,7 +462,7 @@ fn terminal_help_is_colored_and_piped_help_is_not() {
     let color = text(&milkybar(&["--help"], &[TTY]).stdout);
     assert!(color.contains("\x1b[1mProtocols:\x1b[0m"), "{color}");
     assert!(
-        color.contains("  \x1b[36mattack\x1b[0m \x1b[2m<file.mb>\x1b[0m"),
+        color.contains("  \x1b[36mscan\x1b[0m \x1b[2m<file.mb>\x1b[0m"),
         "{color}"
     );
     let strip = |s: &str| {

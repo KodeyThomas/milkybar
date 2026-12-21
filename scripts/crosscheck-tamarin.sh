@@ -106,11 +106,11 @@ while IFS= read -r src; do
     [ -n "$src" ] || continue
     out="$tmp/mb/$(safe_name "$src").out"
     set +e
-    "$mb_bin" attack "$src" > "$out" 2>&1
+    "$mb_bin" scan "$src" > "$out" 2>&1
     rc=$?
     set -e
     if [ "$rc" -eq 1 ] || [ "$rc" -gt 3 ]; then
-        echo "error: milkybar attack exited $rc on $src" >&2
+        echo "error: milkybar scan exited $rc on $src" >&2
         head -5 "$out" >&2 || true
         exit 2
     fi
