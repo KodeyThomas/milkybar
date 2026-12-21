@@ -748,14 +748,14 @@ impl<'t> Parser<'t> {
             self.pos += 1;
             let rhs = self.parse_binary(level + 1)?;
             let span = lhs.span.merge(rhs.span);
-            lhs = Expr {
+            lhs = self.fits(Expr {
                 kind: ExprKind::Binary {
                     op,
                     left: Box::new(lhs),
                     right: Box::new(rhs),
                 },
                 span,
-            };
+            })?;
         }
         Ok(lhs)
     }
@@ -766,13 +766,13 @@ impl<'t> Parser<'t> {
             self.pos += 1;
             let ty = self.parse_type_text()?;
             let span = value.span.merge(self.prev_span());
-            value = Expr {
+            value = self.fits(Expr {
                 kind: ExprKind::Cast {
                     value: Box::new(value),
                     ty,
                 },
                 span,
-            };
+            })?;
         }
         Ok(value)
     }
@@ -825,15 +825,20 @@ impl<'t> Parser<'t> {
 
     fn parse_unary(&mut self) -> Result<Expr, ScanDiagnostic> {
         if self.depth >= MAX_DEPTH {
-            return Err(self.error(
-                "TOO_DEEP",
-                format!("nesting exceeds the limit of {MAX_DEPTH} levels"),
-            ));
+            return Err(too_deep(self.peek().span));
         }
         self.depth += 1;
         let result = self.parse_unary_inner();
         self.depth -= 1;
         result
+    }
+
+    fn fits(&self, expr: Expr) -> Result<Expr, ScanDiagnostic> {
+        if self.depth + height(&expr) <= MAX_DEPTH {
+            Ok(expr)
+        } else {
+            Err(too_deep(expr.span))
+        }
     }
 
     fn parse_unary_inner(&mut self) -> Result<Expr, ScanDiagnostic> {
@@ -941,6 +946,7 @@ impl<'t> Parser<'t> {
                 }
                 _ => break,
             }
+            expr = self.fits(expr)?;
         }
         Ok(expr)
     }
@@ -1126,6 +1132,45 @@ impl<'t> Parser<'t> {
     }
 }
 
+fn too_deep(span: Span) -> ScanDiagnostic {
+    ScanDiagnostic::error(
+        "TOO_DEEP",
+        format!("nesting exceeds the limit of {MAX_DEPTH} levels"),
+        span,
+    )
+}
+
+fn height(expr: &Expr) -> usize {
+    1 + match &expr.kind {
+        ExprKind::Unary { operand: e, .. }
+        | ExprKind::Cast { value: e, .. }
+        | ExprKind::Field { base: e, .. }
+        | ExprKind::ArrayRepeat { element: e, .. } => height(e),
+        ExprKind::Binary { left, right, .. }
+        | ExprKind::Index {
+            base: left,
+            index: right,
+        } => height(left).max(height(right)),
+        ExprKind::Slice { base, lo, hi } => {
+            let bound = |e: &Option<Box<Expr>>| e.as_deref().map_or(0, height);
+            height(base).max(bound(lo)).max(bound(hi))
+        }
+        ExprKind::Call { args, .. } | ExprKind::ArrayLit { elements: args } => {
+            args.iter().map(height).max().unwrap_or(0)
+        }
+        ExprKind::StructLit { fields, .. } => {
+            fields.iter().map(|(_, e)| height(e)).max().unwrap_or(0)
+        }
+        ExprKind::Int { .. }
+        | ExprKind::Hex { .. }
+        | ExprKind::Bytes(_)
+        | ExprKind::Str(_)
+        | ExprKind::Bool(_)
+        | ExprKind::Unit
+        | ExprKind::Name(_) => 0,
+    }
+}
+
 fn binop(kind: &TokenKind) -> Option<(usize, BinOp)> {
     Some(match kind {
         TokenKind::OrOr => (0, BinOp::Or),
@@ -1306,6 +1351,21 @@ mod tests {
         let deep = format!("{}1", "(".repeat(MAX_DEPTH + 9));
         let diag = parse_expression(&deep).unwrap_err();
         assert_eq!(diag.code, "TOO_DEEP");
+    }
+
+    #[test]
+    fn chains_count_towards_the_nesting_limit() {
+        let chain = |links: usize| format!("a{}", " && a".repeat(links));
+        assert!(parse_expression(&chain(MAX_DEPTH - 1)).is_ok());
+        for src in [
+            chain(MAX_DEPTH),
+            chain(100_000),
+            format!("a{}", "[0]".repeat(MAX_DEPTH)),
+            format!("a{}", ".b".repeat(MAX_DEPTH)),
+            format!("a{}", " as u8".repeat(MAX_DEPTH)),
+        ] {
+            assert_eq!(parse_expression(&src).unwrap_err().code, "TOO_DEEP");
+        }
     }
 
     #[test]

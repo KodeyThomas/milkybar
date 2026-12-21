@@ -111,6 +111,25 @@ fn diamond_loads_a_function_once() {
 }
 
 #[test]
+fn a_broken_shared_module_is_reported_once_without_unresolved_calls() {
+    let importer = "import \"shared.mb\" as shared; pub fn f() -> bool { return shared::f(); }";
+    let loaded = check("main.mb", |path| {
+        let text = match path {
+            "main.mb" => {
+                "import \"a.mb\" as a; import \"b.mb\" as b; test \"x\" { assert a::f(); }"
+            }
+            "a.mb" | "b.mb" => importer,
+            "shared.mb" => "pub fn f() -> bool { return }",
+            _ => return None,
+        };
+        Some(text.to_string())
+    });
+    let errors = loaded.checked.unwrap_err();
+    assert_eq!(errors.len(), 1, "{errors:?}");
+    assert_eq!(loaded.sources.locate(errors[0].span), "shared.mb:1:29");
+}
+
+#[test]
 fn malformed_and_duplicate_items_are_rejected() {
     let malformed = "fn f() -> bool { return true; protocol P { role A {} }";
     let errors = check("main.mb", |path| {

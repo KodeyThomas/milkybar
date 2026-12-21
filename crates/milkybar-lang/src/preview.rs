@@ -107,7 +107,7 @@ struct Loader<R> {
     protocols: Vec<Protocol<Stmt>>,
     root_tests: usize,
     root_protocol: bool,
-    done: HashMap<String, usize>,
+    done: HashMap<String, Option<usize>>,
     stack: Vec<String>,
     errors: Vec<Diagnostic>,
     unsupported: Vec<Diagnostic>,
@@ -144,8 +144,8 @@ pub fn check(root: &str, source: impl FnMut(&str) -> Option<String>) -> Loaded {
 
 impl<R: FnMut(&str) -> Option<String>> Loader<R> {
     fn load(&mut self, path: String, at: Span) -> Option<usize> {
-        if let Some(&id) = self.done.get(&path) {
-            return Some(id);
+        if let Some(&loaded) = self.done.get(&path) {
+            return loaded;
         }
         if self.stack.contains(&path) {
             self.errors.push(Diagnostic::error(
@@ -168,6 +168,7 @@ impl<R: FnMut(&str) -> Option<String>> Loader<R> {
             Ok(parsed) => parsed,
             Err(errors) => {
                 self.errors.extend(errors);
+                self.done.insert(path, None);
                 return None;
             }
         };
@@ -175,17 +176,15 @@ impl<R: FnMut(&str) -> Option<String>> Loader<R> {
         self.stack.push(path.clone());
         let mut aliases = HashMap::new();
         for import in parsed.imports {
-            match canonical(&path, &import.path) {
-                Ok(target) => {
-                    if let Some(id) = self.load(target, import.span) {
-                        aliases.insert(import.alias, id);
-                    }
-                }
+            let module = match canonical(&path, &import.path) {
+                Ok(target) => self.load(target, import.span),
                 Err(reason) => {
                     self.errors
-                        .push(Diagnostic::error(codes::IMPORT_PATH, reason, import.span))
+                        .push(Diagnostic::error(codes::IMPORT_PATH, reason, import.span));
+                    None
                 }
-            }
+            };
+            aliases.insert(import.alias, module);
         }
         self.stack.pop();
         let is_root = self.stack.is_empty();
@@ -241,7 +240,7 @@ impl<R: FnMut(&str) -> Option<String>> Loader<R> {
 
         let id = self.modules.len();
         self.modules.push(functions);
-        self.done.insert(path, id);
+        self.done.insert(path, Some(id));
         Some(id)
     }
 
@@ -249,7 +248,7 @@ impl<R: FnMut(&str) -> Option<String>> Loader<R> {
         &mut self,
         stmt: &mut Stmt,
         local: &HashMap<String, FunctionId>,
-        aliases: &HashMap<String, usize>,
+        aliases: &HashMap<String, Option<usize>>,
         caller: Option<&Caller>,
         ops: &mut Vec<Op>,
     ) {
@@ -270,7 +269,7 @@ impl<R: FnMut(&str) -> Option<String>> Loader<R> {
         &mut self,
         expr: &mut Expr,
         local: &HashMap<String, FunctionId>,
-        aliases: &HashMap<String, usize>,
+        aliases: &HashMap<String, Option<usize>>,
         caller: Option<&Caller>,
         ops: &mut Vec<Op>,
     ) {
@@ -305,13 +304,14 @@ impl<R: FnMut(&str) -> Option<String>> Loader<R> {
         &mut self,
         name: &str,
         local: &HashMap<String, FunctionId>,
-        aliases: &HashMap<String, usize>,
+        aliases: &HashMap<String, Option<usize>>,
         at: Span,
     ) -> Option<FunctionId> {
         let found = match name.split_once("::") {
-            Some((alias, member)) => aliases
-                .get(alias)
-                .and_then(|&module| self.modules[module].get(member).copied()),
+            Some((alias, member)) => match aliases.get(alias) {
+                Some(&module) => self.modules[module?].get(member).copied(),
+                None => None,
+            },
             None => local.get(name).copied(),
         };
         let Some(id) = found else {

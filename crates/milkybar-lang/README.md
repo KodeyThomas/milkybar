@@ -2284,6 +2284,11 @@ function can reach in source order, directly or through calls, whether or not
 a branch of `&&` or `||` would skip it. Preview has no state, time, draw or
 trapping operation, so no call is forbidden.
 
+The shared scanner accepts legacy spellings that G1, L1 and L3 do not: block
+comments, a trailing comma in a call, and string escapes other than `\"` and
+`\\`. The Preview parser rejects them. A module that fails to parse is reported
+once, and calls through an import that failed add no further diagnostics.
+
 Integer types report `L0460` and are still checked, so callers of a `u8`
 parameter also see their mismatches. Other constructs outside the subset stop
 at the first one. The legacy `Bool` spelling is an unknown type here.

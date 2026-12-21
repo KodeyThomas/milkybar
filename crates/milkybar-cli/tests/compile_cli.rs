@@ -395,6 +395,42 @@ fn refuses_to_overwrite_its_own_source() {
 }
 
 #[test]
+fn roles_differing_in_case_publish_both_artifacts_or_nothing() {
+    let dir = temp_dir("case_collision");
+    std::fs::create_dir_all(&dir).unwrap();
+    let input = dir.join("case.mb");
+    let source = "protocol P { role Peer {} role peer {} \
+                  step s { Peer { let x = true; } Peer -> peer: x; } \
+                  verify peer { assert x; } }";
+    std::fs::write(&input, source).unwrap();
+    let case_insensitive = dir.join("CASE.MB").exists();
+    let built = dir.join("out");
+    let out = run(&[
+        "compile",
+        input.to_str().unwrap(),
+        "--profile",
+        "default",
+        "--out",
+        built.to_str().unwrap(),
+    ]);
+    let names: Vec<_> = std::fs::read_dir(&built)
+        .unwrap()
+        .map(|e| e.unwrap().file_name().into_string().unwrap())
+        .collect();
+    if case_insensitive {
+        assert_eq!(out.status.code(), Some(1), "{}", text(&out));
+        assert!(text(&out).contains("names two outputs"), "{}", text(&out));
+        assert!(names.is_empty(), "{names:?}");
+    } else {
+        assert!(out.status.success(), "{}", text(&out));
+        for artifact in ["Peer.mbvm", "peer.mbvm"] {
+            assert!(names.iter().any(|n| n == artifact), "{names:?}");
+        }
+    }
+    std::fs::remove_dir_all(dir).unwrap();
+}
+
+#[test]
 fn refuses_to_overwrite_an_existing_output_file() {
     let dir = temp_dir("existing_output");
     std::fs::create_dir_all(&dir).unwrap();

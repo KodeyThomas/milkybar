@@ -20,62 +20,21 @@ pub(crate) fn sidecar_path(artifact: &str, entry: Option<&str>) -> String {
     }
 }
 
-pub(crate) struct LineTable {
-    files: Vec<(usize, Vec<usize>)>,
-    lines: Vec<(u32, u64)>,
+fn sorted_lines(sources: &SourceMap, source_map: &[SourcePos]) -> Vec<(u32, u64)> {
+    LINE_TABLES_BUILT.fetch_add(1, Ordering::Relaxed);
+    let mut rows: Vec<(u32, usize, u64)> = source_map
+        .iter()
+        .map(|p| (p.pc, p.span.start, root_line(sources, p.span)))
+        .collect();
+    rows.sort_unstable();
+    rows.into_iter().map(|(pc, _, line)| (pc, line)).collect()
 }
 
-impl LineTable {
-    pub(crate) fn for_artifact(sources: &SourceMap, source_map: &[SourcePos]) -> Self {
-        LINE_TABLES_BUILT.fetch_add(1, Ordering::Relaxed);
-        let files = index_files(sources);
-        let mut rows: Vec<(u32, usize, u64)> = source_map
-            .iter()
-            .map(|p| (p.pc, p.span.start, line_in(&files, p.span)))
-            .collect();
-        rows.sort_unstable();
-        let lines = rows.into_iter().map(|(pc, _, line)| (pc, line)).collect();
-        Self { files, lines }
+fn root_line(sources: &SourceMap, span: Span) -> u64 {
+    match sources.root_line(span.start) {
+        Some(line) => line as u64,
+        None => 0,
     }
-
-    pub(crate) fn line(&self, span: Span) -> u64 {
-        line_in(&self.files, span)
-    }
-}
-
-fn index_files(sources: &SourceMap) -> Vec<(usize, Vec<usize>)> {
-    let mut files = Vec::new();
-    let mut start = 0;
-    loop {
-        let (file_start, _, text) = sources.file(start);
-        if file_start != start {
-            break;
-        }
-        let mut starts = vec![0];
-        starts.extend(
-            text.bytes()
-                .enumerate()
-                .filter(|&(_, b)| b == b'\n')
-                .map(|(i, _)| i + 1),
-        );
-        files.push((start, starts));
-        let next = start + text.len() + 1;
-        if sources.file(next).0 != next {
-            break;
-        }
-        start = next;
-    }
-    files
-}
-
-fn line_in(files: &[(usize, Vec<usize>)], span: Span) -> u64 {
-    let Some((start, starts)) = files.iter().rev().find(|(start, _)| *start <= span.start) else {
-        return 1;
-    };
-    if *start != 0 {
-        return 0;
-    }
-    starts.partition_point(|&at| at <= span.start - start) as u64
 }
 
 static LINE_TABLES_BUILT: AtomicUsize = AtomicUsize::new(0);
@@ -84,21 +43,20 @@ pub(crate) fn line_tables_built() -> usize {
     LINE_TABLES_BUILT.load(Ordering::Relaxed)
 }
 
-pub(crate) struct ArtifactSidecar {
-    line_table: LineTable,
+pub(crate) struct ArtifactSidecar<'a> {
+    sources: &'a SourceMap,
     artifact_sha256: Json,
     functions: Json,
     lines: Json,
 }
 
-impl ArtifactSidecar {
+impl<'a> ArtifactSidecar<'a> {
     pub(crate) fn new(
-        sources: &SourceMap,
+        sources: &'a SourceMap,
         artifact: &VerifiedArtifact,
         functions: &[LoweredFunction],
         source_map: &[SourcePos],
     ) -> Self {
-        let line_table = LineTable::for_artifact(sources, source_map);
         let functions = functions.iter().map(|f| {
             let start = artifact.funcs()[f.vm_index].entry_pc;
             let end = artifact.region_end(f.vm_index);
@@ -108,21 +66,24 @@ impl ArtifactSidecar {
                 u64::from(end).into(),
             ])
         });
-        let lines: Json = line_table
-            .lines
-            .iter()
-            .map(|&(pc, line)| Json::from_iter([u64::from(pc), line]))
+        let lines: Json = sorted_lines(sources, source_map)
+            .into_iter()
+            .map(|(pc, line)| Json::from_iter([u64::from(pc), line]))
             .collect();
         Self {
             artifact_sha256: hex_of(&artifact.artifact_hash())[2..].into(),
             functions: functions.collect::<Json>().rendered(),
             lines: lines.rendered(),
-            line_table,
+            sources,
         }
     }
 }
 
-pub(crate) fn sidecar_json(shared: &ArtifactSidecar, m: &Manifest, source_path: &str) -> String {
+pub(crate) fn sidecar_json(
+    shared: &ArtifactSidecar<'_>,
+    m: &Manifest,
+    source_path: &str,
+) -> String {
     let params = m.args.iter().map(|arg| {
         let words = match arg.layout {
             ArgLayout::Bytes { message_words } => Some(message_words),
@@ -142,7 +103,7 @@ pub(crate) fn sidecar_json(shared: &ArtifactSidecar, m: &Manifest, source_path: 
         Json::Arr(vec![
             tag.tag.into(),
             tag.function.as_str().into(),
-            shared.line_table.line(tag.span).into(),
+            root_line(shared.sources, tag.span).into(),
             (tag.scope as u64).into(),
         ])
     });
@@ -370,27 +331,23 @@ pub(crate) fn lower_exec(parsed: &Parsed, profile: &Profile) {
 mod tests {
     use milkybar_lower::SourcePos;
 
-    use super::{LineTable, parse_type};
+    use super::{parse_type, root_line, sorted_lines};
     use milkybar_lang::{SourceMap, Span};
 
     #[test]
-    fn line_table_matches_site_resolution() {
+    fn root_lines_match_site_resolution() {
         let mut sources = SourceMap::default();
         sources.add("main.mb", "one\ntwo\nthree");
         let module_start = sources.add("lib.mb", "a\nb\n");
-        let table = LineTable::for_artifact(&sources, &[]);
+        let line = |at: usize| root_line(&sources, Span::new(at, at));
         let expected = |at: usize| {
             let site = crate::root::site(&sources, Span::new(at, at));
             site.module.map_or(site.line as u64, |_| 0)
         };
         for at in 0..=module_start + 4 {
-            assert_eq!(table.line(Span::new(at, at)), expected(at), "offset {at}");
+            assert_eq!(line(at), expected(at), "offset {at}");
         }
-        assert_eq!(table.line(Span::new(0, 0)), 1);
-        assert_eq!(table.line(Span::new(3, 3)), 1);
-        assert_eq!(table.line(Span::new(4, 4)), 2);
-        assert_eq!(table.line(Span::new(13, 13)), 3);
-        assert_eq!(table.line(Span::new(module_start, module_start)), 0);
+        assert_eq!([0, 3, 4, 13, module_start].map(line), [1, 1, 2, 3, 0]);
     }
 
     #[test]
@@ -402,11 +359,11 @@ mod tests {
             pc,
             span: Span::new(start, start),
         };
-        let table = LineTable::for_artifact(
+        let lines = sorted_lines(
             &sources,
             &[entry(5, 4), entry(5, 0), entry(3, 8), entry(5, 8)],
         );
-        assert_eq!(table.lines, vec![(3, 3), (5, 1), (5, 2), (5, 3)]);
+        assert_eq!(lines, [(3, 3), (5, 1), (5, 2), (5, 3)]);
     }
 
     #[test]

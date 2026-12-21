@@ -293,6 +293,45 @@ fn malformed_modules_are_rejected() {
 }
 
 #[test]
+fn legacy_spellings_outside_the_preview_grammar_are_rejected() {
+    let cases = [
+        (
+            "fn f(x: bool) -> bool { return x; } test \"t\" { assert f(true,); }",
+            codes::SYNTAX,
+            ");",
+        ),
+        (
+            "// a /* b\ntest \"t\" { assert /* c */ true; }",
+            codes::UNSUPPORTED,
+            "/* c",
+        ),
+        (
+            "test \"\\\\n\\n\" { assert true; }",
+            codes::BAD_ESCAPE,
+            "\\n\" {",
+        ),
+        ("import \"a\\t.mb\" as a;", codes::BAD_ESCAPE, "\\t"),
+    ];
+    for (source, code, site) in cases {
+        let errors = errors(source);
+        assert_eq!(errors.len(), 1, "{source}: {errors:?}");
+        assert_eq!(errors[0].code, code, "{source}");
+        assert_eq!(Some(errors[0].span.start), source.rfind(site), "{source}");
+    }
+    let accepted = "// a /* b\ntest \"/* \\\"\\\\\" { let mut = true; assert mut; }";
+    assert_eq!(outcomes(single(accepted)), [("/* \"\\".to_string(), true)]);
+}
+
+#[test]
+fn a_long_operator_chain_is_a_diagnostic() {
+    let source = format!(
+        "test \"t\" {{ assert true{}; }}",
+        " && true".repeat(100_000)
+    );
+    assert_eq!(codes_of(&source), [codes::TOO_DEEP]);
+}
+
+#[test]
 fn imported_modules_are_checked_without_running_their_tests() {
     let rules = "pub fn f() -> bool { return true; }\ntest \"bad\" { assert missing; }";
     let loaded = load(&[

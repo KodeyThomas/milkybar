@@ -13,14 +13,17 @@ spans.
 
 `Diagnostic` carries severity, original code, stage, primary span, related
 spans, help and a discipline classification. `diagnostic_json_v2` emits the
-versioned JSON schema for mixed-file diagnostics: `v` is 2, `column` is a
-1-based character column, `start`/`end` are byte offsets within the named
-file, and `related` entries carry their own file and position.
+`diagnostic` record of the unified JSONL v2 schema (SPEC O4), and `Stage` is
+that schema's list of stages. `column` is a 1-based character column,
+`start`/`end` are byte offsets within the named file, and `related` entries
+carry their own file and position.
 
 `scan` is the shared, dialect-neutral scanner and expression parser used by
 the P4 comparison path and the Preview checker. It preserves literal spelling
 in `Token::text` and keeps `0x` literals as `Hex` without deciding whether
 they are integers or bytes, so each legacy frontend keeps its own meaning.
 Plain strings may hold any UTF-8; byte strings are ASCII. Precedence follows
-SPEC X2. Neither legacy parser uses it; comparison tests in `milkybar-lang`
-check its normalized trees against both.
+SPEC X2. A chain of operators, casts or postfix forms counts towards
+`MAX_DEPTH` like nesting does, because it builds a tree of the same height.
+Neither legacy parser uses it; comparison tests in `milkybar-lang` check its
+normalized trees against both.

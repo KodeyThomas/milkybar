@@ -173,6 +173,13 @@ impl SourceMap {
             .map(|_| milkybar_source::SourceId(i as u32))
     }
 
+    pub fn root_line(&self, offset: usize) -> Option<usize> {
+        let root = milkybar_source::SourceId(0);
+        (self.file_id(offset)? == root)
+            .then(|| self.registry.line(root, offset))
+            .flatten()
+    }
+
     pub fn to_file_span(&self, span: Span) -> Option<milkybar_source::FileSpan> {
         let id = self.file_id(span.start)?;
         let base = *self.bases.get(id.0 as usize)?;
