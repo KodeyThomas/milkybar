@@ -2,7 +2,7 @@ mod parse;
 
 use std::collections::HashMap;
 
-use crate::ast::{Expr, Program, Stmt};
+use crate::ast::{Expr, FuncDef, Program, Stmt, StructDef};
 use crate::module::{canonical, relative};
 use crate::span::{Diagnostic, SourceMap, Span};
 use crate::{check as checker, codes, ir};
@@ -81,6 +81,25 @@ pub struct Checked {
     pub calls: Vec<CallEdge>,
     pub protocol: Option<Protocol>,
     pub program: ir::Program,
+    declared: Vec<FuncDef>,
+}
+
+impl Checked {
+    /// Type-checks `structs` and `funcs` as if the module declared them after its own functions.
+    pub fn with_items(
+        &self,
+        structs: Vec<StructDef>,
+        funcs: Vec<FuncDef>,
+    ) -> Result<ir::Program, Vec<Diagnostic>> {
+        checker::check(&Program {
+            fields: Vec::new(),
+            imports: Vec::new(),
+            structs,
+            consts: Vec::new(),
+            funcs: self.declared.iter().cloned().chain(funcs).collect(),
+            tests: Vec::new(),
+        })
+    }
 }
 
 #[derive(Debug)]
@@ -383,6 +402,7 @@ impl<R: FnMut(&str) -> Option<String>> Loader<R> {
                     calls: self.calls,
                     protocol: protocols.pop().filter(|_| self.root_protocol),
                     program,
+                    declared: self.program.funcs,
                 })
             }
             _ => Err(errors),
