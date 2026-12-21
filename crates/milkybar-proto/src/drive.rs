@@ -157,18 +157,18 @@ pub fn run(
     schedule.run(&mut call, &malformed, draws, network)
 }
 
-pub(crate) type Invoke<'a, S> = dyn FnMut(&str, &[&[u8]]) -> Result<Vec<u8>, Stop<S>> + 'a;
+pub type Invoke<'a, S> = dyn FnMut(&str, &[&[u8]]) -> Result<Vec<u8>, Stop<S>> + 'a;
 
-pub(crate) struct Schedule<'a> {
-    pub(crate) roles: &'a [Role],
-    pub(crate) messages: &'a [Message],
-    pub(crate) calls: &'a [Call],
-    pub(crate) global_verify: Option<&'a GlobalVerify>,
-    pub(crate) backend: &'static Backend,
+pub struct Schedule<'a> {
+    pub roles: &'a [Role],
+    pub messages: &'a [Message],
+    pub calls: &'a [Call],
+    pub global_verify: Option<&'a GlobalVerify>,
+    pub backend: &'static Backend,
 }
 
 impl Schedule<'_> {
-    pub(crate) fn run<S>(
+    pub fn run<S>(
         &self,
         exec: &mut Invoke<S>,
         malformed: &dyn Fn(usize) -> Stop<S>,

@@ -23,6 +23,24 @@ pub(crate) fn read_input(
     }
 }
 
+pub(crate) fn logical_root(display: String) -> String {
+    if display.starts_with("std/") {
+        format!("./{display}")
+    } else {
+        display
+    }
+}
+
+pub(crate) fn module_text(root: &str, text: &str, path: &str) -> Option<String> {
+    if path == root {
+        Some(text.to_string())
+    } else if path.starts_with("std/") {
+        module::std_file(path)
+    } else {
+        fs::read_to_string(path).ok()
+    }
+}
+
 pub(crate) fn load_source(
     path: &str,
     stdin_filename: Option<&str>,
@@ -31,15 +49,8 @@ pub(crate) fn load_source(
         eprintln!("error: {msg}");
         1
     })?;
-    let root = match display.starts_with("std/") {
-        true => format!("./{display}"),
-        false => display,
-    };
-    let loaded = milkybar_lang::compile_root(&root, |p| match p {
-        _ if p == root => Some(text.clone()),
-        _ if p.starts_with("std/") => module::std_file(p),
-        _ => fs::read_to_string(p).ok(),
-    });
+    let root = logical_root(display);
+    let loaded = milkybar_lang::compile_root(&root, |p| module_text(&root, &text, p));
     Ok((root, text, loaded))
 }
 

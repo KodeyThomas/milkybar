@@ -125,12 +125,40 @@ pub(crate) fn sidecar_json(
 }
 
 pub(crate) struct Sidecar {
-    manifest: Manifest,
+    pub(crate) manifest: Manifest,
     artifact_sha256: String,
-    source_path: String,
+    pub(crate) source_path: String,
     tag_lines: Vec<((u64, usize), usize)>,
     functions: Vec<(String, u64, u64)>,
     lines: Vec<(u64, usize)>,
+}
+
+impl Sidecar {
+    pub(crate) fn verify(
+        &self,
+        bytes: &[u8],
+        profile: &Profile,
+    ) -> Result<VerifiedArtifact, String> {
+        let manifest = &self.manifest;
+        let entry = manifest.function_index;
+        let artifact = milkybar_vm::verify(bytes, profile, Some(entry))
+            .map_err(|e| format!("the declared profile cannot verify the artifact: {e}"))?;
+        if artifact.artifact_hash() != manifest.artifact_hash {
+            return Err(format!(
+                "artifact sha256={} does not match manifest artifact_sha256={}",
+                &hex_of(&artifact.artifact_hash())[2..],
+                self.artifact_sha256
+            ));
+        }
+        if artifact.funcs()[entry].nargs != manifest.nargs {
+            return Err(format!(
+                "manifest entry takes {} word(s), the artifact entry {}",
+                manifest.nargs,
+                artifact.funcs()[entry].nargs
+            ));
+        }
+        Ok(artifact)
+    }
 }
 
 impl ReportSites for Sidecar {
@@ -288,24 +316,9 @@ pub(crate) fn lower_exec(parsed: &Parsed, profile: &Profile) {
         ));
     }
     let entry = manifest.function_index;
-    let artifact = milkybar_vm::verify(&bytes, profile, Some(entry)).unwrap_or_else(|reason| {
-        eprintln!("error: the declared profile cannot verify the artifact: {reason}");
-        process::exit(1);
-    });
-    if artifact.artifact_hash() != manifest.artifact_hash {
-        fail(format!(
-            "artifact sha256={} does not match manifest artifact_sha256={}",
-            &hex_of(&artifact.artifact_hash())[2..],
-            sidecar.artifact_sha256
-        ));
-    }
-    if artifact.funcs()[entry].nargs != manifest.nargs {
-        fail(format!(
-            "manifest entry takes {} word(s), the artifact entry {}",
-            manifest.nargs,
-            artifact.funcs()[entry].nargs
-        ));
-    }
+    let artifact = sidecar
+        .verify(&bytes, profile)
+        .unwrap_or_else(|reason| fail(reason));
     let args = encode_cli_args(manifest, &manifest.symbol, &parsed.values);
     println!("profile: {}", profile.record());
     println!(

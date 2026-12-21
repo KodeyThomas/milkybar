@@ -19,7 +19,7 @@ struct Planned {
 }
 
 #[cfg(unix)]
-fn same_file(a: &Path, b: &Path) -> bool {
+pub(crate) fn same_file(a: &Path, b: &Path) -> bool {
     use std::os::unix::fs::MetadataExt;
     let (a, b) = (fs::metadata(a), fs::metadata(b));
     a.and_then(|x| b.map(|y| x.dev() == y.dev() && x.ino() == y.ino()))
@@ -27,7 +27,7 @@ fn same_file(a: &Path, b: &Path) -> bool {
 }
 
 #[cfg(not(unix))]
-fn same_file(a: &Path, b: &Path) -> bool {
+pub(crate) fn same_file(a: &Path, b: &Path) -> bool {
     fs::canonicalize(a).ok() == fs::canonicalize(b).ok()
 }
 
@@ -75,27 +75,27 @@ fn phase(label: &str, started: Instant) {
     }
 }
 
-fn publish(out: &Path, plan: &[Planned]) {
-    if let Err(e) = fs::create_dir_all(out) {
-        fail(&format!("failed to create {}: {e}", out.display()), 1);
-    }
-    let mut stage: Option<PathBuf> = None;
+pub(crate) fn staging_directory(parent: &Path, purpose: &str) -> Result<PathBuf, String> {
+    fs::create_dir_all(parent)
+        .map_err(|e| format!("failed to create {}: {e}", parent.display()))?;
     let mut attempt = 0;
-    while stage.is_none() {
-        let candidate = out.join(format!(".milkybar-compile-{}-{attempt}", process::id()));
+    loop {
+        let candidate = parent.join(format!(".milkybar-{purpose}-{}-{attempt}", process::id()));
         match fs::create_dir(&candidate) {
-            Ok(()) => stage = Some(candidate),
+            Ok(()) => return Ok(candidate),
             Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => attempt += 1,
-            Err(e) => fail(
-                &format!(
+            Err(e) => {
+                return Err(format!(
                     "failed to create staging directory {}: {e}",
                     candidate.display()
-                ),
-                1,
-            ),
+                ));
+            }
         }
     }
-    let stage = stage.unwrap();
+}
+
+fn publish(out: &Path, plan: &[Planned]) {
+    let stage = staging_directory(out, "compile").unwrap_or_else(|e| fail(&e, 1));
     let write = |dest: &Path, bytes: &[u8]| -> std::io::Result<()> {
         fs::File::create_new(stage.join(dest.file_name().unwrap()))?.write_all(bytes)
     };

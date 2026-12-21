@@ -1,3 +1,5 @@
+use std::fmt::Write;
+
 use crate::ast::{self, Type};
 use crate::span::{Diagnostic, Severity, SourceMap, Span};
 use crate::{Label, ir, lexer, parser, secrecy, stdlib};
@@ -35,56 +37,59 @@ impl Bundle {
             mark_secret(&mut ast, func, param)?;
         }
         let prog = crate::check(&ast).map_err(rendered)?;
-        Ok(self.report(&prog, secrets))
+        Ok(report(&self.map, &prog, secrets))
     }
+}
 
-    fn report(&self, prog: &ir::Program, secrets: &[(String, String)]) -> String {
-        let audit = secrecy::audit(prog);
-        let mut out = String::from("audit:");
-        for name in self.map.paths() {
-            out += &format!(" {name}");
-        }
-        for (func, param) in secrets {
-            out += &format!(" --secret {func}.{param}");
-        }
-        out.push('\n');
-        for d in &audit.declassified {
-            out += &format!(
-                "declassify {} in {}: {:?}\n",
-                self.locate(d.span),
-                enclosing(prog, d.span),
-                d.reason
-            );
-        }
-        let mut errors = 0;
-        for d in &audit.diagnostics {
-            let severity = match d.severity {
-                Severity::Error => {
-                    errors += 1;
-                    "error"
-                }
-                Severity::Warning => "warning",
-            };
-            out += &format!(
-                "{severity}[{}] {} in {}: {}\n",
-                d.code,
-                self.locate(d.span),
-                enclosing(prog, d.span),
-                d.message
-            );
-            for (note, at) in &d.notes {
-                if let Some(at) = at {
-                    out += &format!("  flow: {note} ({})\n", self.locate(*at));
-                }
+pub fn report(map: &SourceMap, prog: &ir::Program, secrets: &[(String, String)]) -> String {
+    let audit = secrecy::audit(prog);
+    let mut out = String::from("audit:");
+    for name in map.paths() {
+        let _ = write!(out, " {name}");
+    }
+    for (func, param) in secrets {
+        let _ = write!(out, " --secret {func}.{param}");
+    }
+    out.push('\n');
+    for d in &audit.declassified {
+        let _ = writeln!(
+            out,
+            "declassify {} in {}: {:?}",
+            map.locate(d.span),
+            enclosing(prog, d.span),
+            d.reason
+        );
+    }
+    let mut errors = 0;
+    for d in &audit.diagnostics {
+        let severity = match d.severity {
+            Severity::Error => {
+                errors += 1;
+                "error"
+            }
+            Severity::Warning => "warning",
+        };
+        let _ = writeln!(
+            out,
+            "{severity}[{}] {} in {}: {}",
+            d.code,
+            map.locate(d.span),
+            enclosing(prog, d.span),
+            d.message
+        );
+        for (note, at) in &d.notes {
+            if let Some(at) = at {
+                let _ = writeln!(out, "  flow: {note} ({})", map.locate(*at));
             }
         }
-        out += &format!(
-            "{} declassification(s), {errors} secrecy error(s), {} warning(s)\n",
-            audit.declassified.len(),
-            audit.diagnostics.len() - errors
-        );
-        out
     }
+    let _ = writeln!(
+        out,
+        "{} declassification(s), {errors} secrecy error(s), {} warning(s)",
+        audit.declassified.len(),
+        audit.diagnostics.len() - errors
+    );
+    out
 }
 
 fn enclosing(prog: &ir::Program, span: Span) -> String {

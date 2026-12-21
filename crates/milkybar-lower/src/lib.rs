@@ -115,6 +115,12 @@ pub struct LoweredSet {
     pub entries: Vec<Manifest>,
 }
 
+impl LoweredSet {
+    pub fn span_at(&self, pc: u32) -> Option<Span> {
+        span_at(&self.artifact, &self.functions, &self.source_map, pc)
+    }
+}
+
 impl From<LoweredSet> for Lowered {
     fn from(mut set: LoweredSet) -> Self {
         let manifest = set.entries.swap_remove(0);
@@ -154,17 +160,25 @@ impl Lowered {
     }
 
     pub fn span_at(&self, pc: u32) -> Option<Span> {
-        let function = self.functions.iter().find_map(|func| {
-            let meta = &self.artifact.funcs()[func.vm_index];
-            (pc >= meta.entry_pc && pc < self.artifact.region_end(func.vm_index))
-                .then_some(func.vm_index)
-        })?;
-        self.source_map
-            .iter()
-            .filter(|pos| pos.function == function && pos.pc <= pc)
-            .max_by_key(|pos| (pos.pc, pos.span.start))
-            .map(|pos| pos.span)
+        span_at(&self.artifact, &self.functions, &self.source_map, pc)
     }
+}
+
+fn span_at(
+    artifact: &VerifiedArtifact,
+    functions: &[LoweredFunction],
+    source_map: &[SourcePos],
+    pc: u32,
+) -> Option<Span> {
+    let function = functions.iter().find_map(|func| {
+        let meta = &artifact.funcs()[func.vm_index];
+        (pc >= meta.entry_pc && pc < artifact.region_end(func.vm_index)).then_some(func.vm_index)
+    })?;
+    source_map
+        .iter()
+        .filter(|pos| pos.function == function && pos.pc <= pc)
+        .max_by_key(|pos| (pos.pc, pos.span.start))
+        .map(|pos| pos.span)
 }
 
 pub fn lower_program(
