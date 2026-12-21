@@ -14,8 +14,8 @@
 |---|---|---|
 | Separate type and layout | Width belongs to the source type. Word count, alignment and encoding belong to the target. | Existing unsigned examples retain bytes, gas and outcomes. |
 | Signed integers | Specify literal ranges, comparison, sign extension, division rounding, shifts and overflow. | Boundary tests for minimum, maximum, zero and narrowing. |
-| Fixed wide values | Prototype a bounded 512-bit unsigned value with deterministic layout and checked conversions. | Round-trip tests across locals, parameters, returns and serialization. |
-| Larger mathematical values | Evaluate bounded integer and rational library types against actual user programs. | Report allocation, gas and maximum serialized size before adoption. |
+| Bounded fractions | Use the [M6 canonical rational contract](SPEC.md#rings-and-fractions) for signed components. | Show sign normalization, unique zero, denominator errors and exact results with wide temporaries. |
+| Fixed wide values | Implement [T6–T8](SPEC.md#wide-integers) with `UInt<B>` and `Int<B>` and profile-checked widths. | Run C43–C46 and report allocation, gas and serialized size for 512 and 1,024 bits. |
 
 Use the existing [bounds analysis](../../crates/milkybar-lang/src/bounds.rs) for widths it understands. Fall back to checked operations for any case outside those rules. Audit existing numeric helpers before adding arithmetic. Follow the [repository arithmetic and assembly rules](../../AGENTS.md).
 
@@ -25,4 +25,4 @@ Source-level width, arithmetic overflow policy and wire encoding are independent
 
 ## Acceptance
 
-The first change is a behaviour-preserving refactor. Each new numeric family gets its own specification, interpreter tests and VM comparison. Require the original source span, requested capacity and profile limit in a size error. Defer unbounded runtime allocation until there is a deterministic resource policy.
+The first change is a behaviour-preserving refactor. Each new numeric family gets its own interpreter tests and VM comparison. Require the original source span, requested capacity and profile limit in a size error. Unbounded runtime integers and a separately budgeted precision library are excluded.

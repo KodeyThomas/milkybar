@@ -167,7 +167,7 @@ The full model is in the [attack engine reference](crates/milkybar-core/src/atta
 
 ## Development
 
-The [single-language migration plan](docs/single-language/README.md) describes the proposed compiler changes, implementation order and release criteria.
+The [draft language specification](docs/single-language/SPEC.md) defines the proposed unified language and its conformance cases. The [migration plan](docs/single-language/README.md) covers implementation order and release criteria.
 
 ```sh
 cargo fmt --all -- --check

@@ -16,7 +16,8 @@ Represent each transition with an owner, source span, activation condition, requ
 2. Execute that plan on the existing host. Stage changes until an entry completes. A rejection drops its pending changes and outgoing messages. Compare successful, rejected, blocked and exhausted runs separately.
 3. Add local conditionals and bounded iteration with the existing language rules. Enforce initialization on all paths. Keep sends inside loops out of this change.
 4. Add explicit receive and logical-timeout handlers. For the first version, replay a supplied finite event list ordered by logical time and input position. Record the selected transition and the reason for termination. No wall-clock input.
-5. Add reusable role definitions and bounded role instances. Check endpoint types, storage ownership and capacity when composing them. Give each instance its own state.
+5. Implement [H5–H7](SPEC.md#role-families-and-composition). Bind role templates to named peers, expand bounded families and validate every route. Check isolation and invalid endpoints with Pool.
+6. Keep replay as the default and add [opt-in FIFO](SPEC.md#delivery-policies). Test tie order, event limits and queued replies under C47–C52. Never switch schedules based on the inputs.
 
 ## First event fixture
 

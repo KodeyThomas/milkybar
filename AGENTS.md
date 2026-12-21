@@ -2,6 +2,10 @@
 
 Rules for anyone, human or agent, changing this repository. Each rule exists because the habit it bans was found here and removed.
 
+## Unified language work
+
+For changes to the proposed unified language, consult the [draft specification](docs/single-language/SPEC.md) for semantics and conformance cases and the [migration plan](docs/single-language/09-migration.md) for scope. Preserve current behaviour on legacy paths. Cite the relevant rule and case IDs in the change description.
+
 ## Before you push
 
 ```sh

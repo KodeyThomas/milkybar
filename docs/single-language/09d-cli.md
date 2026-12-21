@@ -23,7 +23,7 @@ During preview, expose the new behaviour behind an explicit `--unified` option. 
 
 1. Extend [flags.rs](../../crates/milkybar-cli/src/flags.rs) and [dispatch](../../crates/milkybar-cli/src/main.rs) with a shared compilation request. Validate operands before file I/O. Select results by item identity, never by retrying parsers.
 2. Implement check, test, build and run for the first fixture. Require an explicit selection when there is no unique entry. Reject a test invocation with no root tests. Preserve stdin filenames and module resolution.
-3. Give `--all` a structured report with stage, status, diagnostic code and location. Distinguish failed, unsupported and skipped stages. A missing or rejected required stage returns nonzero. Version new JSON records separately from existing v1 output.
+3. Emit [JSONL v2](SPEC.md#unified-diagnostic-stream) on unified paths. Check every record against the [record schema](schemas/unified-jsonl-v2.schema.json) and enforce the stream invariants separately. Keep legacy output unchanged. Follow [O7–O9](SPEC.md#persistent-artifact-compatibility) and the [build schema](schemas/build-v1.schema.json) for publication and loading.
 4. Add help, usage errors, audit and inspection. Verify old command aliases with the [existing CLI suite](../../crates/milkybar-cli/tests). Keep existing verdict and exit-code semantics.
 
 ## Acceptance

@@ -1,0 +1,170 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "Milkybar unified JSONL v2 record",
+  "oneOf": [
+    {
+      "type": "object",
+      "required": ["v", "kind", "command", "root", "stages"],
+      "properties": {
+        "v": { "const": 2 },
+        "kind": { "const": "begin" },
+        "command": { "enum": ["check", "build", "run", "test"] },
+        "root": {
+          "type": "string",
+          "minLength": 1
+        },
+        "stages": {
+          "type": "array",
+          "minItems": 1,
+          "items": { "$ref": "#/$defs/stage" },
+          "uniqueItems": true
+        }
+      },
+      "additionalProperties": true
+    },
+    {
+      "type": "object",
+      "required": ["v", "kind", "stage", "severity", "code", "message", "site", "related"],
+      "properties": {
+        "v": { "const": 2 },
+        "kind": { "const": "diagnostic" },
+        "stage": { "$ref": "#/$defs/stage" },
+        "severity": { "enum": ["error", "warning", "note"] },
+        "code": {
+          "type": "string",
+          "minLength": 1
+        },
+        "message": {
+          "type": "string",
+          "minLength": 1
+        },
+        "site": {
+          "oneOf": [
+            { "$ref": "#/$defs/site" },
+            { "type": "null" }
+          ]
+        },
+        "related": {
+          "type": "array",
+          "minItems": 0,
+          "items": { "$ref": "#/$defs/site" }
+        }
+      },
+      "additionalProperties": true
+    },
+    {
+      "type": "object",
+      "required": ["v", "kind", "stage", "status", "reason"],
+      "if": { "properties": { "status": { "const": "passed" } } },
+      "then": { "properties": { "reason": { "type": "null" } } },
+      "else": { "properties": { "reason": { "type": "string", "minLength": 1 } } },
+      "properties": {
+        "v": { "const": 2 },
+        "kind": { "const": "stage" },
+        "stage": { "$ref": "#/$defs/stage" },
+        "status": { "enum": ["passed", "failed", "unsupported", "limited", "incomplete", "skipped"] },
+        "reason": { "type": ["string", "null"] }
+      },
+      "additionalProperties": true
+    },
+    {
+      "type": "object",
+      "required": ["v", "kind", "name", "outcome", "mode", "attempted", "excluded", "completed", "contracts", "reason"],
+      "if": { "properties": { "mode": { "const": "sample" } } },
+      "then": {
+        "required": ["sampling"],
+        "properties": { "outcome": { "enum": ["unchecked", "sampled", "failed", "incomplete"] } }
+      },
+      "else": {
+        "not": { "required": ["sampling"] },
+        "properties": { "outcome": { "enum": ["unchecked", "empty_domain", "exhaustive", "failed", "incomplete"] } }
+      },
+      "properties": {
+        "v": { "const": 2 },
+        "kind": { "const": "property" },
+        "name": {
+          "type": "string",
+          "minLength": 1
+        },
+        "outcome": { "enum": ["unchecked", "empty_domain", "sampled", "exhaustive", "failed", "incomplete"] },
+        "mode": { "enum": ["enumerate", "sample"] },
+        "attempted": { "$ref": "#/$defs/count" },
+        "excluded": { "$ref": "#/$defs/count" },
+        "completed": { "$ref": "#/$defs/count" },
+        "contracts": { "type": "boolean" },
+        "reason": { "type": ["string", "null"] },
+        "failure_attempt": { "type": "string", "pattern": "^[1-9][0-9]*$" },
+        "sampling": { "$ref": "#/$defs/sampling" }
+      },
+      "additionalProperties": true
+    },
+    {
+      "type": "object",
+      "required": ["v", "kind", "ok", "errors", "warnings"],
+      "properties": {
+        "v": { "const": 2 },
+        "kind": { "const": "summary" },
+        "ok": { "type": "boolean" },
+        "errors": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "warnings": {
+          "type": "integer",
+          "minimum": 0
+        }
+      },
+      "additionalProperties": true
+    }
+  ],
+  "$defs": {
+    "stage": { "enum": ["parse", "resolve", "type", "effects", "secrecy", "lower", "verify", "publish", "execute", "test", "property"] },
+    "count": {
+      "type": "string",
+      "pattern": "^(0|[1-9][0-9]*)$"
+    },
+    "site": {
+      "type": "object",
+      "required": ["path", "start", "end", "line", "column"],
+      "properties": {
+        "path": {
+          "type": "string",
+          "minLength": 1
+        },
+        "start": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "end": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "line": {
+          "type": "integer",
+          "minimum": 1
+        },
+        "column": {
+          "type": "integer",
+          "minimum": 1
+        }
+      },
+      "additionalProperties": true
+    },
+    "sampling": {
+      "type": "object",
+      "required": ["id", "seed", "requested"],
+      "properties": {
+        "id": { "const": "uniform-v1" },
+        "seed": {
+          "type": "string",
+          "pattern": "^0x[0-9a-f]{64}$"
+        },
+        "requested": {
+          "type": "string",
+          "pattern": "^[1-9][0-9]*$"
+        }
+      },
+      "additionalProperties": true
+    }
+  }
+}

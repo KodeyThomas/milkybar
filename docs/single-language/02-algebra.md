@@ -1,6 +1,6 @@
 # 02 · Write mathematical functions once
 
-[Plan](README.md) / [Numeric representation](02a-numbers.md) / [Properties](02b-properties.md)
+[Plan](README.md) / [Algebra rules M1–M11](SPEC.md#algebra) / [Numeric representation](02a-numbers.md) / [Properties](02b-properties.md)
 
 **Owner** — type checker and library. **Depends on** — [shared types](07-types.md) and the [mixed-file example](04-modules.md). This work can ship after the first language preview.
 
@@ -31,6 +31,8 @@ fn sum<T: Additive, const N: usize>(xs: [T; N]) -> T {
 2. Implement generic identity and array functions. Resolve types and sizes at call sites. Cache each concrete instance by definition identity, types, constant values and target. Emit instances in stable order.
 3. Add explicit interface implementations. Require the interface or the implementing type to be declared locally. Reject overlapping implementations and ambiguous calls. Start with static dispatch and no implicit numeric conversions.
 4. Write `sum` in the [standard library](08-library.md). Exercise it with two distinct small named fields and lengths 0, 1 and 4. Report both the definition and the call site on a failed bound.
+5. Implement [residues and exact fractions](SPEC.md#rings-and-fractions) independently. Test domain mismatch, canonical form and range errors before adding aggregate types.
+6. Add [dimension-checked vectors and matrices](SPEC.md#vectors-and-matrices), then [bounded polynomials](SPEC.md#polynomials). Use [C27–C36](SPEC.md#mathematical-domains) as the cross-backend acceptance cases.
 
 ## Acceptance
 

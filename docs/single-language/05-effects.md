@@ -1,6 +1,6 @@
 # 05 · Make permissions visible at the call site
 
-[Plan](README.md) / [Protocol execution](06-transitions.md)
+[Plan](README.md) / [Effect rules E1–E8](SPEC.md#effects) / [Protocol execution](06-transitions.md)
 
 **Owner** — type checker. **Depends on** — [resolved declarations](04-modules.md) from P5. Produce summaries in P6 for the [typed program](09b-program.md) in P7.
 
@@ -22,10 +22,10 @@ Permit a role to call an ordinary function only when its behaviour is understood
 1. Add a summary to each resolved function. Record effects with their source sites, then propagate through direct calls in dependency order. Keep existing recursion rejection. Unknown imported effects are an error in a restricted context.
 2. Check summaries where a function is used. A disallowed call points to the call site and the first operation requiring permission, including across an import.
 3. Preserve separate [secrecy checks](../../crates/milkybar-lang/src/secrecy.rs). Pure computation can still depend on a secret. Public visibility of a function never makes its result public.
-4. After the pure subset ships, consider explicit helper permissions for state reads and writes. A helper must take an explicit role-owned capability. Keep transport and scheduling under the host.
+4. After the pure subset ships, add private role helpers with `effects(state)` and `effects(time)`. Bind the current instance when entering the helper. Keep transport, draws and scheduling explicit in protocol code. The [Tickets example](SPEC.md#stateful-helpers) defines the rollback boundary.
 
 ## Tests
 
 In the first release, call a pure validator from a test and a role. A helper referencing an unbound role field must fail resolution. A pure helper with a failing assertion must preserve the assertion's location. Check that a secret-dependent public return is still rejected by [qualifier tests](../../crates/milkybar-lang/tests/qualifiers.rs).
 
-For the later capability extension, test indirect calls through a second module, attempted writes through read-only access and cross-role access. Do not expose an effect annotation until these negative cases fail reliably.
+For the Target extension run [C19–C26](SPEC.md#permissions-and-messages). Also reject a module helper trying to capture the caller's state and a helper naming another role's field. Preserve the distinction between an inferred read set and the declared state permission.
