@@ -293,6 +293,22 @@ impl Group {
         }
     }
 
+    pub(crate) fn framed_tag(&self, head: &[u8]) -> Option<Vec<u8>> {
+        let id = |s: &[u8]| [&(s.len() as u32).to_le_bytes()[..], s].concat();
+        let groupless = [
+            &b"milkybar-v2"[..],
+            &id(b"none"),
+            &id(b"none"),
+            &id(b"sha256"),
+        ]
+        .concat();
+        [self.domain(), groupless].iter().find_map(|domain| {
+            let (counter, rest) = head.strip_prefix(&domain[..])?.split_first()?;
+            let (len, tag) = rest.split_first_chunk::<4>()?;
+            (*counter == 0 && u32::from_le_bytes(*len) as usize == tag.len()).then(|| tag.to_vec())
+        })
+    }
+
     pub(crate) fn wide(&self, b: &[u8; 64]) -> U256 {
         let q = self.order;
         let r256 = U256::MAX.div_rem(q).1.addmod(U256::ONE, q);

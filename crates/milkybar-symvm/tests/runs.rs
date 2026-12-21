@@ -825,3 +825,33 @@ fn summary_scalar_constants() {
     seven[0] = 7;
     assert!(matches!(&leaf.nodes[k.1 as usize], Node::Const(le) if *le == seven));
 }
+
+#[test]
+fn summary_groupless_hash() {
+    let src = r#"protocol T { hash H = sha256;
+      role A { secret m = random(Bytes); nonce r = random(Bytes); } role B {}
+      step commit { A { let c = H.hash("commit", m, r); } A -> B: c; }
+      step open { reveal A -> B: r; }
+      threat { sessions A = 1, B = 1; network active; }
+      goal secrecy A.m; goal secrecy A.r; }"#;
+    let (proto, summary) = summarized_src(src);
+    let commit = (summary.entries.iter())
+        .find(|e| e.symbol == "A_step_commit_0")
+        .expect("the commit entry");
+    let leaf = commit.single().expect("one path");
+    let c = leaf
+        .writes
+        .iter()
+        .find(|w| w.0 == "c")
+        .expect("a write of c");
+    let Node::Hash { scalar, tag, items } = &leaf.nodes[c.1 as usize] else {
+        panic!("c is no hash: {:?}", leaf.nodes[c.1 as usize]);
+    };
+    assert_eq!((*scalar, tag.as_str(), items.len()), (false, "commit", 2));
+    let options = AttackOptions::default();
+    let ast = attack(&proto, &options, &mut OsRng).unwrap();
+    let vm = vm_attack(&proto, &summary, &options).unwrap();
+    let got: Vec<&str> = vm.results.iter().map(|g| kind(&g.verdict)).collect();
+    assert_eq!(got, ["HOLDS", "ATTACK"]);
+    assert_eq!(kinds(&vm), kinds(&ast));
+}

@@ -391,7 +391,7 @@ impl<'a> Lifter<'a> {
             None => None,
             Some(Err(_)) => return self.fail(pc, Reason::Unbound),
             Some(Ok(rule))
-                if !matches!(rule, Some(Rule::Item(_) | Rule::Hash { .. }))
+                if !matches!(rule, Some(Rule::Item(_) | Rule::Hash { .. } | Rule::Digest))
                     && args
                         .iter()
                         .chain(argdata.iter().map(|b| &b.word))

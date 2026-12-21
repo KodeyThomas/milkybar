@@ -43,9 +43,8 @@ fn protocols() -> Vec<(String, Group, milkybar_proto::artifact::Artifacts)> {
                     let proto = milkybar_core::parser::parse_str(text).ok()?;
                     let g = milkybar_proto::generate(&proto).ok()?;
                     let group = match g.backend.profile {
-                        group::Profile::LEGACY => Group::Ristretto255,
+                        group::Profile::LEGACY | group::Profile::NONE => Group::Ristretto255,
                         group::Profile::SECP256K1 => Group::Secp256k1,
-                        group::Profile::NONE => return None,
                         other => panic!("{name}: no pin group for {other}"),
                     };
                     let artifacts =

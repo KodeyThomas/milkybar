@@ -152,6 +152,7 @@ pub const PINS: &[Pin] = &[
     row("hash.mb_item_bytes", R, "mb_wire.mb", "mb_item_bytes", "d039de1b9a91f2361ccea25d911d62d333e556c0d12e9d51b9467d9047723cf2"),
     row("hash.mbg_item_point", R, "mb_ristretto255.mb", "mbg_item_point", "2f094a1227ddb91d9885240b7690c8b2db65999ac085090abe217feb916a7956"),
     row("hash.mb_bytes32", R, "mb_wire.mb", "mb_bytes32", "5e98ddd7da8c91683d4356acb278c6020583842ae121f5d3b104bfe95f721829"),
+    row("hash.sha256_msg", R, "sha256.mb", "sha256_msg", "5429bb5eea7c6793bd8147224e0a9f72a9532479c2d5c6881109932ee291bec1"),
     row("draw.mb_scalar_from_wide", R, "mb_ristretto255.mb", "mb_scalar_from_wide", "d094a2f64821f088c3dfb96b1807c7eae4719159ad15c0e53d33f7c3bf94a4be"),
     row("group.mbg_eq", R, "mb_ristretto255.mb", "mbg_eq", "7a9bc40dcbbb938bb08eb3aa4d8d1387e85454f95a5a3c1140e66a2b99e014cf"),
     row("codec.to_be32", S, "secp256k1.mb", "to_be32", "fdc0b9439416af9cdc6938e54f11808af6990e18d7c0dd07de977be2aca70391"),
