@@ -111,7 +111,9 @@ impl Out {
                         true => format!("declassify({value}.{f}, \"{IDENTITY}\")"),
                         false => format!("{value}.{f}"),
                     };
-                    self.line(format!("    if {flag} {{ {arr}[{at}u64] = 1u8; }}"));
+                    self.line(format!(
+                        "    if {flag} {{ {arr}[{at}u64] = 1u8; }} else {{ {arr}[{at}u64] = 0u8; }}"
+                    ));
                 }
             }
             Ty::Point => self.put(arr, off, format!("g::mbg_encode({value})"), b.point_len),
@@ -127,7 +129,7 @@ impl Out {
         dst: &str,
         role: &str,
         state: &[Var],
-        arr: Option<&str>,
+        from: Option<(&str, &BTreeSet<&str>)>,
         public: &[Option<String>],
     ) {
         let zero = |ty| match ty {
@@ -145,16 +147,20 @@ impl Out {
             "    let mut {dst} = {role}_State {{ {} }};",
             fields.join(", ")
         ));
-        let Some(arr) = arr else { return };
+        let Some((arr, loaded)) = from else { return };
+        let fields =
+            || (state.iter().zip(public)).filter(|(v, _)| loaded.contains(v.name.as_str()));
         let w = format!("{dst}_w");
-        self.line(format!("    let mut {w}: [u8; 32] = [0u8; 32];"));
+        if fields().any(|(v, _)| matches!(v.ty, Ty::Scalar | Ty::Point | Ty::BYTES)) {
+            self.line(format!("    let mut {w}: [u8; 32] = [0u8; 32];"));
+        }
         let read = |out: &mut Self, off: usize, to: String| {
             out.line(format!(
                 "    for i in 0..32u64 {{ {w}[i] = {arr}[{off}u64 + i]; }}"
             ));
             out.line(format!("    {to};"));
         };
-        for (v, public) in state.iter().zip(public) {
+        for (v, public) in fields() {
             let f = format!("{dst}.{}", field(&v.name));
             let set = |lhs: String, value: String| match public {
                 Some(reason) => format!("{lhs} = declassify({value}, \"{reason}\")"),
@@ -256,13 +262,16 @@ impl Gen<'_> {
             for &r in &self.referenced {
                 let (n, state) = (&roles[r].name, &roles[r].state);
                 let arr = format!("state_{n}");
+                let loaded = (asserts.iter().flat_map(|(.., reads)| reads))
+                    .filter_map(|read| read.strip_prefix(n.as_str())?.strip_prefix('.'))
+                    .collect();
                 let public = self.public_at_load(r, labels, usize::MAX);
                 out.load(
                     self.backend,
                     &format!("st_{n}"),
                     n,
                     state,
-                    Some(&arr),
+                    Some((&arr, &loaded)),
                     &public,
                 );
             }
@@ -401,6 +410,23 @@ impl Gen<'_> {
             .collect()
     }
 
+    fn loads_and_stores<'a>(&'a self, ops: &'a [Op]) -> (BTreeSet<&'a str>, BTreeSet<&'a str>) {
+        let (mut loads, mut stores) = (BTreeSet::new(), BTreeSet::new());
+        for op in ops {
+            let (reads, write) = match op {
+                Op::Bind { var, reads, .. } | Op::Set { var, reads, .. } => {
+                    (reads.as_slice(), Some(var))
+                }
+                Op::Assert { reads, .. } => (reads.as_slice(), None),
+                Op::Recv(m) => ([].as_slice(), Some(&self.messages[*m].var)),
+                Op::Send(m) => (std::slice::from_ref(&self.messages[*m].var), None),
+            };
+            loads.extend((reads.iter().map(String::as_str)).filter(|v| !stores.contains(v)));
+            stores.extend(write.map(String::as_str));
+        }
+        (loads, stores)
+    }
+
     fn emit_role(&self, out: &mut Out, ri: usize, state: &[Var], len: usize, labels: &Labelling) {
         let r = &self.roles[ri];
         let n = &r.name;
@@ -458,19 +484,25 @@ impl Gen<'_> {
             }
         };
         out.line(format!("fn {sym}({}) -> {ret} {{", params.join(", ")));
+        let (loads, stores) = self.loads_and_stores(ops);
         out.load(
             self.backend,
             "st",
             role,
             state,
-            e.takes_state.then_some("state"),
+            e.takes_state.then_some(("state", &loads)),
             public,
         );
+        let initial = if e.takes_state {
+            "state".to_string()
+        } else {
+            format!("[0u8; {len}]")
+        };
         match (verify, olen) {
             (true, _) => {}
-            (false, 0) => out.line(format!("    let mut out: [u8; {len}] = [0u8; {len}];")),
+            (false, 0) => out.line(format!("    let mut out: [u8; {len}] = {initial};")),
             (false, _) => out.line(format!(
-                "    let mut out: {sym}_Out = {sym}_Out {{ state: [0u8; {len}], outbox: [0u8; {olen}] }};"
+                "    let mut out: {sym}_Out = {sym}_Out {{ state: {initial}, outbox: [0u8; {olen}] }};"
             )),
         }
         for k in 0..e.draws.len() {
@@ -580,7 +612,8 @@ impl Gen<'_> {
             }
         }
         if !verify {
-            for v in state {
+            let stored = |v: &&Var| !e.takes_state || stores.contains(v.name.as_str());
+            for v in state.iter().filter(stored) {
                 let value = format!("st.{}", field(&v.name));
                 let secret = live.contains(v.name.as_str());
                 out.store(self.backend, st_arr, v.offset, &value, v.ty, Some(secret));
