@@ -1,4 +1,13 @@
-use milkybar_lang::preview::{Caller, resolve};
+use milkybar_lang::preview::{Caller, Checked, check};
+
+fn test_names(program: &Checked) -> Vec<&str> {
+    program
+        .program
+        .tests
+        .iter()
+        .map(|t| t.name.as_str())
+        .collect()
+}
 
 const ROOT: &str = r#"
 fn accepted(enabled: bool) -> bool { return enabled; }
@@ -17,13 +26,14 @@ test "enabled requests pass" { assert(accepted(true)); }
 
 #[test]
 fn one_definition_has_test_and_protocol_edges() {
-    let program = resolve("main.mb", |path| {
+    let program = check("main.mb", |path| {
         (path == "main.mb").then(|| ROOT.to_string())
     })
+    .checked
     .expect("mixed module resolves");
     assert_eq!(program.functions.len(), 1);
     assert_eq!(program.calls.len(), 2);
-    assert_eq!(program.root_tests, ["enabled requests pass"]);
+    assert_eq!(test_names(&program), ["enabled requests pass"]);
     assert_eq!(program.root_protocol.as_deref(), Some("Approval"));
     assert_eq!(program.calls[0].target, program.calls[1].target);
     assert!(
@@ -55,12 +65,16 @@ fn imported_definition_is_shared_and_private_use_fails() {
         "rules.mb" => Some(rules.to_string()),
         _ => None,
     };
-    let program = resolve("main.mb", |path| load(path, rules)).expect("public call resolves");
+    let program = check("main.mb", |path| load(path, rules))
+        .checked
+        .expect("public call resolves");
     assert_eq!(program.functions.len(), 1);
     assert_eq!(program.calls.len(), 2);
-    assert_eq!(program.root_tests, ["enabled requests pass"]);
+    assert_eq!(test_names(&program), ["enabled requests pass"]);
     assert_eq!(program.calls[0].target, program.calls[1].target);
-    let errors = resolve("main.mb", |path| load(path, &rules[4..])).unwrap_err();
+    let errors = check("main.mb", |path| load(path, &rules[4..]))
+        .checked
+        .unwrap_err();
     assert_eq!(errors.len(), 2);
     assert!(errors.iter().all(|e| e.message.contains("private")));
     assert_ne!(errors[0].span, errors[1].span);
@@ -71,7 +85,7 @@ fn diamond_loads_a_function_once() {
     let files = [
         (
             "main.mb",
-            "import \"a.mb\" as a; import \"b.mb\" as b; protocol P { role A {} } test \"x\" { assert(true); }",
+            "import \"a.mb\" as a; import \"b.mb\" as b; protocol P { role A {} step s { A { let x = true; } } } test \"x\" { assert(true); }",
         ),
         (
             "a.mb",
@@ -83,12 +97,13 @@ fn diamond_loads_a_function_once() {
         ),
         ("shared.mb", "pub fn f() -> bool { return true; }"),
     ];
-    let program = resolve("main.mb", |path| {
+    let program = check("main.mb", |path| {
         files
             .iter()
             .find(|(p, _)| *p == path)
             .map(|(_, s)| s.to_string())
     })
+    .checked
     .expect("diamond resolves");
     assert_eq!(program.functions.len(), 3);
     assert_eq!(program.calls.len(), 2);
@@ -98,16 +113,18 @@ fn diamond_loads_a_function_once() {
 #[test]
 fn malformed_and_duplicate_items_are_rejected() {
     let malformed = "fn f() -> bool { return true; protocol P { role A {} }";
-    let errors = resolve("main.mb", |path| {
+    let errors = check("main.mb", |path| {
         (path == "main.mb").then(|| malformed.to_string())
     })
+    .checked
     .unwrap_err();
     assert_eq!(errors[0].code, "L0101");
 
     let duplicate = "fn f() -> bool { return true; } fn f() -> bool { return false; }";
-    let errors = resolve("main.mb", |path| {
+    let errors = check("main.mb", |path| {
         (path == "main.mb").then(|| duplicate.to_string())
     })
+    .checked
     .unwrap_err();
     assert_eq!(errors[0].code, "L0201");
 }

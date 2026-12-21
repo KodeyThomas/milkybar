@@ -2256,3 +2256,30 @@ Each decision has a recommendation.
    the RFC 8391 reference code once, by a recorded script. No dependency is
    added to `milkybar-lang` or `milkybar-vm`; if a Rust reference crate is
    wanted in `conformance/`, that is a separate owner call.
+
+## Preview checker (unified language P5 and P6)
+
+`preview::check` loads a mixed module and its imports, parses the closed
+SPEC G1 grammar and type-checks it. It has no type checker of its own:
+functions, tests and role statements become `ast` nodes and go through
+`check.rs`, so the Preview and legacy paths share scoping, typing, arity and
+recursion rules. `Loaded::checked` is `Err` if any diagnostic was produced.
+
+Names. Calls are resolved to a `FunctionId` before checking, which also
+indexes `program.funcs`. Imported functions are named `path.mb::name` in the
+IR. Every module's tests are checked, but `program.tests` keeps the root's.
+Parameters form the scope outside the function body, so a body `let` may
+shadow one.
+
+Role scopes. Each role has one session scope shared by its step blocks and
+`verify` blocks. A send copies the sender's type into a new binding in the
+receiver's scope; a second binding under the same name is an error.
+
+Effects. `Function::rejects` is the first assertion that evaluating the
+function can reach in source order, directly or through calls, whether or not
+a branch of `&&` or `||` would skip it. Preview has no state, time, draw or
+trapping operation, so no call is forbidden.
+
+Integer types report `L0460` and are still checked, so callers of a `u8`
+parameter also see their mismatches. Other constructs outside the subset stop
+at the first one. The legacy `Bool` spelling is an unknown type here.

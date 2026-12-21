@@ -69,6 +69,7 @@ pub const IMPORTED_ENTRY: &str = "L0449";
 pub const UNUSED_IMPORT: &str = "L0450";
 pub const UNUSED_ITEM: &str = "L0451";
 pub const DUPLICATE_MODULE: &str = "L0452";
+pub const LANG_UNSUPPORTED: &str = "L0460";
 pub const INT_OVERFLOW: &str = "M0001";
 pub const UNTERMINATED_STRING: &str = "M0002";
 pub const UNKNOWN_ESCAPE: &str = "M0003";
@@ -401,6 +402,11 @@ pub const REGISTRY: &[Code] = &[
         code: DUPLICATE_MODULE,
         title: "one file loaded as two modules",
         explanation: "(warning) The same file text is loaded as two modules through different paths, so its items are duplicated. Import it through one path.",
+    },
+    Code {
+        code: LANG_UNSUPPORTED,
+        title: "not in the Preview subset",
+        explanation: "The construct belongs to the unified language but the Preview checker does not support it yet. Preview values are `bool`, expressions are `true`, `false`, names, `!`, `==`, `!=`, `&&`, `||` and calls, and statements are `let` and `assert`.",
     },
     Code {
         code: INT_OVERFLOW,

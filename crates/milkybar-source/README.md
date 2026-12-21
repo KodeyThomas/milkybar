@@ -18,8 +18,9 @@ versioned JSON schema for mixed-file diagnostics: `v` is 2, `column` is a
 file, and `related` entries carry their own file and position.
 
 `scan` is the shared, dialect-neutral scanner and expression parser used by
-the P4 comparison path. It preserves literal spelling in `Token::text` and
-keeps `0x` literals as `Hex` without deciding whether they are integers or
-bytes, so each legacy frontend keeps its own meaning. Precedence follows
-SPEC X2. It is not yet wired into either production parser; comparison
-tests in `milkybar-lang` check its normalized trees against both.
+the P4 comparison path and the Preview checker. It preserves literal spelling
+in `Token::text` and keeps `0x` literals as `Hex` without deciding whether
+they are integers or bytes, so each legacy frontend keeps its own meaning.
+Plain strings may hold any UTF-8; byte strings are ASCII. Precedence follows
+SPEC X2. Neither legacy parser uses it; comparison tests in `milkybar-lang`
+check its normalized trees against both.

@@ -1,0 +1,308 @@
+use milkybar_lang::preview::{Loaded, check};
+use milkybar_lang::{Diagnostic, InterpOptions, Outcome, codes, run_tests};
+
+const APPROVAL: &str = r#"fn accepted(enabled: bool) -> bool {
+    return enabled;
+}
+
+protocol Approval {
+    role Client {}
+    role Server {}
+
+    step submit {
+        Client { let enabled = true; }
+        Client -> Server: enabled;
+        Server { let ok = accepted(enabled); }
+    }
+
+    verify Server { assert ok; }
+}
+
+test "enabled requests pass" {
+    assert(accepted(true));
+}
+"#;
+
+const RULES: &str = r#"pub fn accepted(enabled: bool) -> bool {
+    return enabled;
+}
+
+test "library self check" {
+    assert(accepted(true));
+}
+"#;
+
+fn load(files: &[(&str, &str)]) -> Loaded {
+    check("main.mb", |path| {
+        files
+            .iter()
+            .find(|(p, _)| *p == path)
+            .map(|(_, s)| s.to_string())
+    })
+}
+
+fn single(source: &str) -> Loaded {
+    load(&[("main.mb", source)])
+}
+
+fn errors(source: &str) -> Vec<Diagnostic> {
+    single(source).checked.expect_err("rejected")
+}
+
+fn codes_of(source: &str) -> Vec<&'static str> {
+    errors(source).iter().map(|d| d.code).collect()
+}
+
+fn with(from: &str, to: &str) -> String {
+    assert!(APPROVAL.contains(from), "{from}");
+    APPROVAL.replace(from, to)
+}
+
+fn imported() -> String {
+    let body = "fn accepted(enabled: bool) -> bool {\n    return enabled;\n}\n";
+    with(body, "import \"rules.mb\" as rules;\n").replace("accepted(", "rules::accepted(")
+}
+
+fn outcomes(loaded: Loaded) -> Vec<(String, bool)> {
+    let checked = loaded.checked.expect("checks");
+    run_tests(&checked.program, &InterpOptions::default())
+        .into_iter()
+        .map(|t| (t.name, matches!(t.outcome, Outcome::Ok { .. })))
+        .collect()
+}
+
+#[test]
+fn c01_c02_approval_checks_and_runs_one_root_test() {
+    let expected = [("enabled requests pass".to_string(), true)];
+    assert_eq!(outcomes(single(APPROVAL)), expected);
+    let root = imported();
+    let files = [("main.mb", root.as_str()), ("rules.mb", RULES)];
+    assert_eq!(outcomes(load(&files)), expected);
+    let checked = load(&files).checked.expect("checks");
+    assert_eq!(checked.functions.len(), 1);
+    assert_eq!(checked.calls[0].target, checked.calls[1].target);
+}
+
+#[test]
+fn c03_private_import_rejects_both_callers_at_both_sites() {
+    let root = imported();
+    let loaded = load(&[("main.mb", &root), ("rules.mb", &RULES[4..])]);
+    let errors = loaded.checked.expect_err("private");
+    assert_eq!(errors.len(), 2);
+    for error in &errors {
+        assert_eq!(error.code, codes::PRIVATE_ITEM);
+        let definition = error.notes[0].1.expect("definition site");
+        assert_eq!(loaded.sources.file(definition.start).1, "rules.mb");
+        assert_eq!(loaded.sources.file(error.span.start).1, "main.mb");
+    }
+}
+
+#[test]
+fn c04_deleting_the_send_leaves_the_server_binding_unbound() {
+    let source = with("        Client -> Server: enabled;\n", "");
+    let errors = errors(&source);
+    assert_eq!(errors.len(), 1, "{errors:?}");
+    assert_eq!(errors[0].code, codes::UNKNOWN_NAME);
+    assert_eq!(
+        errors[0].span.start,
+        source.find("enabled); }").expect("server call")
+    );
+}
+
+#[test]
+fn c05_parenthesised_assert_has_the_same_operand() {
+    let helper = |assert: &str| {
+        let source = format!("fn f(ok: bool) -> bool {{ {assert} return ok; }}");
+        let checked = single(&source).checked.expect("checks");
+        checked.functions[0].rejects.expect("may reject")
+    };
+    assert_eq!(helper("assert ok;").start, helper("assert(ok);").start);
+    assert!(single(&with("assert ok;", "assert(ok);")).checked.is_ok());
+}
+
+#[test]
+fn c06_unbound_name_is_located_after_a_multibyte_test_name() {
+    let source = format!("{APPROVAL}test \"é\" {{ assert missing; }}\n");
+    let loaded = single(&source);
+    let errors = loaded.checked.expect_err("unbound");
+    assert_eq!(errors.len(), 1, "{errors:?}");
+    let span = loaded
+        .sources
+        .to_file_span(errors[0].span)
+        .expect("located");
+    let registry = loaded.sources.registry();
+    let (line, column) = registry.char_line_col(span).expect("chars");
+    assert_eq!(column, 19);
+    assert_eq!(registry.byte_line_col(span), Some((line, 20)));
+}
+
+#[test]
+fn c07_skipped_rejecting_helper_is_checked_and_not_called() {
+    let source = "fn helper() -> bool { assert false; return true; }\n\
+                  fn wrapper() -> bool { return true || helper(); }\n\
+                  fn pure() -> bool { return true; }\n\
+                  test \"skips\" { assert(wrapper()); }\n\
+                  test \"calls\" { assert(false || helper()); }";
+    let checked = single(source).checked.expect("checks");
+    let site = checked.functions[0].rejects.expect("helper may reject");
+    assert_eq!(site.start, source.find("assert false").expect("assert"));
+    assert_eq!(checked.functions[1].rejects, Some(site));
+    assert_eq!(checked.functions[2].rejects, None);
+    assert_eq!(
+        outcomes(single(source)),
+        [("skips".to_string(), true), ("calls".to_string(), false)]
+    );
+    assert_eq!(
+        codes_of("fn f() -> bool { return true || missing(); }"),
+        [codes::UNKNOWN_NAME]
+    );
+}
+
+#[test]
+fn a_rejection_summary_keeps_its_imported_assertion_site() {
+    let rules = "pub fn check(x: bool) -> bool { assert x; return x; }";
+    let root = "import \"rules.mb\" as rules;\n\
+                fn outer(x: bool) -> bool { return rules::check(x); }";
+    let loaded = load(&[("main.mb", root), ("rules.mb", rules)]);
+    let checked = loaded.checked.expect("checks");
+    let site = checked.functions[1].rejects.expect("transitive");
+    assert_eq!(loaded.sources.file(site.start).1, "rules.mb");
+}
+
+#[test]
+fn a_non_preview_parameter_type_fails_both_callers() {
+    let source = with("enabled: bool", "enabled: u8");
+    let errors = errors(&source);
+    assert_eq!(errors[0].code, codes::UNSUPPORTED);
+    let arguments: Vec<_> = errors
+        .iter()
+        .filter(|e| e.code == codes::TYPE_MISMATCH && !e.notes.is_empty())
+        .map(|e| e.span.start)
+        .collect();
+    assert_eq!(
+        arguments,
+        [
+            source.find("true));").expect("test argument"),
+            source.find("enabled); }").expect("role argument"),
+        ]
+    );
+}
+
+#[test]
+fn roles_and_functions_cannot_capture_other_scopes() {
+    let cases = [
+        with(
+            "accepted(enabled); }",
+            "accepted(enabled); }\n        Client { assert ok; }",
+        ),
+        with(
+            "verify Server { assert ok; }",
+            "verify Client { assert ok; }",
+        ),
+        with("return enabled;", "return ok;"),
+        with("assert(accepted(true));", "assert(enabled);"),
+        with("let enabled = true;", "let enabled = enabled;"),
+    ];
+    for source in cases {
+        assert_eq!(codes_of(&source), [codes::UNKNOWN_NAME], "{source}");
+    }
+}
+
+#[test]
+fn a_session_scope_rejects_a_second_binding() {
+    let cases = [
+        with(
+            "Server { let ok = accepted(enabled); }",
+            "Server { let ok = accepted(enabled); let enabled = false; }",
+        ),
+        with(
+            "Client -> Server: enabled;",
+            "Client -> Server: enabled;\n        Client -> Server: enabled;",
+        ),
+        with(
+            "    verify Server",
+            "    step again { Client { let enabled = false; } }\n\n    verify Server",
+        ),
+        with("enabled: bool)", "enabled: bool, enabled: bool)")
+            .replace("accepted(true)", "accepted(true, true)")
+            .replace("accepted(enabled)", "accepted(enabled, enabled)"),
+        "fn f() -> bool { let a = true; let a = true; return a; }".to_string(),
+    ];
+    for source in cases {
+        assert_eq!(codes_of(&source), [codes::DUPLICATE], "{source}");
+    }
+    let shadowed = "fn f(a: bool) -> bool { let a = !a; return a; }";
+    assert!(single(shadowed).checked.is_ok());
+}
+
+#[test]
+fn call_arity_recursion_and_annotations_are_checked() {
+    let arity = errors(&with("accepted(true)", "accepted(true, false)"));
+    assert_eq!(arity.len(), 1);
+    assert_eq!(arity[0].code, codes::ARITY);
+    assert_eq!(arity[0].notes.len(), 1);
+    assert_eq!(
+        codes_of("fn f() -> bool { return f(); }"),
+        [codes::RECURSION]
+    );
+    let cycle = errors("fn f() -> bool { return g(); } fn g() -> bool { return f(); }");
+    assert_eq!(cycle.len(), 1);
+    assert_eq!(cycle[0].code, codes::RECURSION);
+    assert_eq!(cycle[0].span.start, "fn ".len());
+    assert_eq!(
+        codes_of("fn f(x: Bool) -> bool { return true; }"),
+        [codes::UNKNOWN_NAME]
+    );
+    assert!(
+        single("fn f(x: bool) -> bool { let y: bool = x == true && x != false; return y; }")
+            .checked
+            .is_ok()
+    );
+}
+
+#[test]
+fn constructs_outside_the_preview_are_unsupported_not_accepted() {
+    for source in [
+        "fn f() -> bool { return 1; }",
+        "fn f() -> bool { return true < false; }",
+        "fn f() -> bool { let mut a = true; return a; }",
+        "const A: bool = true;",
+        "protocol P { role A { state x = 1; } step s { A { let x = true; } } }",
+    ] {
+        assert_eq!(codes_of(source), [codes::UNSUPPORTED], "{source}");
+    }
+}
+
+#[test]
+fn malformed_modules_are_rejected() {
+    for source in [
+        "protocol P { role A {} }",
+        "protocol P { step s { A { let x = true; } } }",
+        "test \"empty\" { let x = true; }",
+        "fn f() -> bool { assert true; }",
+        "fn f() -> bool { return true; } import \"a.mb\" as a;",
+        "fn let() -> bool { return true; }",
+    ] {
+        assert_eq!(codes_of(source), [codes::SYNTAX], "{source}");
+    }
+    assert_eq!(
+        codes_of("protocol P { role A {} step s { B { let x = true; } } }"),
+        [codes::UNKNOWN_NAME]
+    );
+    assert_eq!(codes_of("test \"x { assert true; }"), [codes::UNTERMINATED]);
+}
+
+#[test]
+fn imported_modules_are_checked_without_running_their_tests() {
+    let rules = "pub fn f() -> bool { return true; }\ntest \"bad\" { assert missing; }";
+    let loaded = load(&[
+        (
+            "main.mb",
+            "import \"rules.mb\" as rules; test \"root\" { assert(rules::f()); }",
+        ),
+        ("rules.mb", rules),
+    ]);
+    let errors = loaded.checked.expect_err("imported test is checked");
+    assert_eq!(errors.len(), 1);
+    assert_eq!(loaded.sources.file(errors[0].span.start).1, "rules.mb");
+}
