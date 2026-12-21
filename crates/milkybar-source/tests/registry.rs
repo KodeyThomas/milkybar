@@ -176,3 +176,16 @@ fn stage_names_are_those_of_the_unified_record_schema() {
     let expected = format!("\"stage\": {{ \"enum\": [{}] }}", names.join(", "));
     assert!(schema.contains(&expected), "{expected}");
 }
+
+#[test]
+fn indexed_lines_match_the_scanned_position() {
+    let mut registry = Registry::new();
+    for text in ["", "one\r\ntwo\n\nthré", "\n"] {
+        let id = registry.add("a.mb", text);
+        for at in 0..=text.len() {
+            let (line, _) = line_col(text, at, Column::Byte);
+            assert_eq!(registry.line(id, at), Some(line), "{text:?} at {at}");
+        }
+    }
+    assert_eq!(registry.line(milkybar_source::SourceId(9), 0), None);
+}

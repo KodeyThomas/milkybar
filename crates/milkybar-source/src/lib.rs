@@ -148,6 +148,11 @@ impl Registry {
             .map(|f| f.line_starts.as_slice())
     }
 
+    pub fn line(&self, id: SourceId, offset: usize) -> Option<usize> {
+        let starts = self.line_starts(id)?;
+        Some(starts.partition_point(|&start| start <= offset))
+    }
+
     pub fn line_text(&self, id: SourceId, line: usize) -> Option<&str> {
         let file = self.files.get(id.0 as usize)?;
         let start = *file.line_starts.get(line.checked_sub(1)?)?;
