@@ -216,6 +216,17 @@ fn c07_skipped_rejecting_helper_is_checked_and_not_called() {
 }
 
 #[test]
+fn c07_a_skipped_helper_is_type_checked() {
+    let source = "fn helper() -> bool { assert false; return helped(true); }\n\
+                  fn helped() -> bool { return true; }\n\
+                  test \"skips\" { assert true || helper(); }";
+    let errors = errors(source);
+    assert_eq!(errors.len(), 1, "{errors:?}");
+    assert_eq!(errors[0].code, codes::ARITY);
+    assert_eq!(errors[0].span.start, source.find("helped(true)").unwrap());
+}
+
+#[test]
 fn a_rejection_summary_keeps_its_imported_assertion_site() {
     let rules = "pub fn check(x: bool) -> bool { assert x; return x; }";
     let root = "import \"rules.mb\" as rules;\n\
