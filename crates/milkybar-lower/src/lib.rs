@@ -190,7 +190,14 @@ pub fn lower_entries(
     profile: &Profile,
 ) -> Result<LoweredSet, Vec<LowerError>> {
     let folded = fold::resolve(program, Isa::V2);
-    let program = folded.as_ref().unwrap_or(program);
+    lower_resolved(folded.as_ref().unwrap_or(program), entries, profile)
+}
+
+fn lower_resolved(
+    program: &ir::Program,
+    entries: &[(&str, EntryShape)],
+    profile: &Profile,
+) -> Result<LoweredSet, Vec<LowerError>> {
     let prims = contract::Precompiles::of(program);
     let at_start = |kind| LowerError {
         span: Span::new(0, 0),
