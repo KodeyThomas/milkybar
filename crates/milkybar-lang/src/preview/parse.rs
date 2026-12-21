@@ -31,6 +31,10 @@ pub(super) fn parse(source: &str, base: usize) -> Result<Module, Vec<Diagnostic>
             })
             .collect::<Vec<_>>()
     })?;
+    if let Some(at) = block_comment(source, &tokens) {
+        let at = span(shift(scan::Span::new(at, at + 2)));
+        return Err(vec![unsupported("a block comment", at)]);
+    }
     for token in &mut tokens {
         token.span = shift(token.span);
     }
@@ -55,6 +59,22 @@ pub(super) fn parse(source: &str, base: usize) -> Result<Module, Vec<Diagnostic>
     } else {
         Err(parser.errors)
     }
+}
+
+fn block_comment(source: &str, tokens: &[Token<'_>]) -> Option<usize> {
+    let mut end = 0;
+    for token in tokens {
+        let mut at = end;
+        for line in source[end..token.span.start].split_inclusive('\n') {
+            let text = line.trim_ascii_start();
+            if text.starts_with("/*") {
+                return Some(at + line.len() - text.len());
+            }
+            at += line.len();
+        }
+        end = token.span.end;
+    }
+    None
 }
 
 fn diagnostic(e: ScanDiagnostic) -> Diagnostic {
@@ -218,9 +238,43 @@ impl Parser<'_> {
     }
 
     fn expr(&mut self) -> Result<Expr, Diagnostic> {
-        let (expr, next) = scan::parse_expression_at(&self.tokens, self.pos).map_err(diagnostic)?;
+        let start = self.pos;
+        let (expr, next) = scan::parse_expression_at(&self.tokens, start).map_err(diagnostic)?;
         self.pos = next;
+        let trailing = (self.tokens[start..next].windows(2))
+            .find(|pair| pair[0].kind == TokenKind::Comma && pair[1].kind == TokenKind::RParen);
+        if let Some(pair) = trailing {
+            return Err(Diagnostic::error(
+                codes::SYNTAX,
+                "expected an argument",
+                span(pair[1].span),
+            ));
+        }
         expression(expr)
+    }
+
+    fn string(&mut self, what: &str) -> Result<String, Diagnostic> {
+        let token = &self.tokens[self.pos.min(self.tokens.len() - 1)];
+        let TokenKind::Str(value) = &token.kind else {
+            return Err(self.syntax(what));
+        };
+        let mut chars = token.text.char_indices();
+        while let Some((at, c)) = chars.next() {
+            if c == '\\'
+                && let Some((_, escaped)) = chars.next()
+                && !matches!(escaped, '"' | '\\')
+            {
+                let start = token.span.start + at;
+                return Err(Diagnostic::error(
+                    codes::BAD_ESCAPE,
+                    format!("invalid escape `\\{escaped}`"),
+                    Span::new(start, start + 1 + escaped.len_utf8()),
+                ));
+            }
+        }
+        let value = value.clone();
+        self.pos += 1;
+        Ok(value)
     }
 
     fn module(&mut self) -> Result<(), Diagnostic> {
@@ -273,11 +327,7 @@ impl Parser<'_> {
     fn import(&mut self) -> Result<(), Diagnostic> {
         let at = self.span();
         self.pos += 1;
-        let TokenKind::Str(path) = self.kind() else {
-            return Err(self.syntax("an import path"));
-        };
-        let path = path.clone();
-        self.pos += 1;
+        let path = self.string("an import path")?;
         if !self.word("as") {
             return Err(self.syntax("`as`"));
         }
@@ -301,7 +351,8 @@ impl Parser<'_> {
     fn statement(&mut self) -> Result<Stmt, Diagnostic> {
         let at = self.span();
         if self.word("let") {
-            if self.at_word("mut") {
+            if self.at_word("mut") && matches!(self.tokens[self.pos + 1].kind, TokenKind::Ident(_))
+            {
                 return Err(unsupported("a mutable binding", self.span()));
             }
             let (name, _) = self.name("a binding name")?;
@@ -381,11 +432,7 @@ impl Parser<'_> {
     }
 
     fn test(&mut self, at: Span) -> Result<(), Diagnostic> {
-        let TokenKind::Str(name) = self.kind() else {
-            return Err(self.syntax("a test name"));
-        };
-        let name = name.clone();
-        self.pos += 1;
+        let name = self.string("a test name")?;
         let open = self.span();
         self.expect(&TokenKind::LBrace, "`{`")?;
         let mut stmts = Vec::new();
