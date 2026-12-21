@@ -37,7 +37,8 @@
 # column, also the VM engine's total against the AST reference's, beside the symvm README §7
 # gate of 1.5x (reported, not enforced until the default flips).
 # The seed is fixed (MILKYBAR_SEED overrides it), so verdicts are reproducible; MILKYBAR_ENGINE_SETS
-# names a subset of the example sets.
+# names a subset of the example sets. Files run in parallel, MILKYBAR_ENGINE_JOBS at a time (one per
+# CPU by default); set it to 1 for wall clocks without contention.
 set -euo pipefail
 export LC_ALL=C
 
@@ -62,14 +63,9 @@ if [ ! -x "$bin" ]; then
     exit 2
 fi
 
-tmp=$(mktemp -d)
-trap 'rm -rf "$tmp"' EXIT
-: >"$tmp/rows"
-: >"$tmp/report"
-: >"$tmp/times"
-: >"$tmp/vmrows"
-: >"$tmp/vmtimes"
-times_file=$tmp/times
+jobs=${MILKYBAR_ENGINE_JOBS:-$(getconf _NPROCESSORS_ONLN)}
+work=$(mktemp -d)
+trap 'rm -rf "$work"' EXIT
 
 vm_engine=0
 if [ "${MILKYBAR_VM_ENGINE:-1}" != 0 ] && "$bin" attack --help 2>&1 | grep -q -- '--engine'; then
@@ -126,94 +122,112 @@ engine_ok() {
     return 1
 }
 
+# Classifies file $3 of set $2, writing its rows, times and reports to the directory $1.
+check_file() {
+    set -euo pipefail
+    local tmp=$1 set=$2 file=$3
+    local times_file=$tmp/times ref=$tmp/ref.out vm=$tmp/vm.out cand=$tmp/cand.out
+    local th sched sessions cand_src want goal v
+    mkdir "$tmp"
+    : >"$tmp/report"
+    th=$(theories "$file")
+    run_attack "$set" "$file" "$file" "$ref"
+    if [ "$(cut -d' ' -f1 "$ref.rc")" -eq 1 ] && ! grep -qE '^ +line [0-9]+: ' "$ref"; then
+        echo "SKIP $file: attack exits 1 ($(grep -m1 'error' "$ref" || echo 'no goals'))" >>"$tmp/skips"
+        return
+    fi
+    engine_ok "$file" "$ref" || return 0
+    check_vm "$file" "$ref"
+    sched=$(grep -q '^  model: sessions interleave' "$ref" && echo int || echo seq)
+    sessions=$(sed -n -E 's/^  threat: sessions ([0-9]+).*/\1/p' "$ref")
+    verdicts "$ref" >"$tmp/ref.v"
+    if [ "$vm_engine" -eq 1 ]; then
+        times_file=$tmp/vmtimes
+        run_attack "$set" "$file (vm engine)" "$file" "$vm" --engine vm
+        times_file=$tmp/times
+        if engine_ok "$file (vm engine)" "$vm"; then
+            check_vm "$file (vm engine)" "$vm"
+            verdicts "$vm" | awk -F'|' -v f="$file" -v th="$th" -v set="$set" '
+                NR == FNR { a[$1] = $2; next }
+                {
+                    if (!($1 in a)) { printf "%s|%s|%s|%s|-|%s|missing\n", f, $1, th, set, $2; next }
+                    x = a[$1]; y = $2; delete a[$1]
+                    proved_x = x == "HOLDS" || x == "VACUOUS"; proved_y = y == "HOLDS" || y == "VACUOUS"
+                    open_x = x == "UNKNOWN" || x == "UNSUPPORTED"; open_y = y == "UNKNOWN" || y == "UNSUPPORTED"
+                    if (x == y) k = "same"
+                    else if ((x == "ATTACK" && proved_y) || (y == "ATTACK" && proved_x)) k = "VM-CONFLICT"
+                    else if (open_y && !open_x) k = "VM-WEAKER"
+                    else if (open_x && !open_y) k = "VM-STRONGER"
+                    else k = "VM-DIFFER"
+                    printf "%s|%s|%s|%s|%s|%s|%s\n", f, $1, th, set, x, y, k
+                }
+                END { for (g in a) printf "%s|%s|%s|%s|%s|-|missing\n", f, g, th, set, a[g] }
+            ' "$tmp/ref.v" - >>"$tmp/vmrows"
+        fi
+    fi
+    if [ "${sessions:-1}" -le 1 ] || grep -qE '^  threat: .*network passive' "$ref"; then
+        while IFS='|' read -r goal v; do
+            printf '%s|%s|%s|%s|%s|-|single\n' "$file" "$goal" "$th" "$sched" "$v"
+        done <"$tmp/ref.v" >>"$tmp/rows"
+        return
+    fi
+
+    # The candidate: the same protocol with the schedule flipped, on the same lines.
+    cand_src=$tmp/$(basename "$file")
+    if [ "$sched" = int ]; then
+        perl -pe 's/\binterleave\s*;\s*// unless m{^\s*//}' "$file" >"$cand_src"
+        want='never interleaved'
+    else
+        perl -pe '$d ||= s/^([^\/]*?)\bthreat\s*\{/${1}threat { interleave;/' "$file" >"$cand_src"
+        want='sessions interleave'
+    fi
+    run_attack "$set" "$file (schedule flipped)" "$cand_src" "$cand"
+    engine_ok "$file (schedule flipped)" "$cand" || return 0
+    if ! grep -q "^  model: .*$want" "$cand"; then
+        echo "ERROR $file: flipping the schedule did not change the model line" >>"$tmp/report"
+        return
+    fi
+    check_vm "$file (schedule flipped)" "$cand"
+    verdicts "$cand" >"$tmp/cand.v"
+    awk -F'|' -v f="$file" -v th="$th" -v s="$sched" '
+        NR == FNR { c[$1] = $2; next }
+        {
+            if (!($1 in c)) { printf "%s|%s|%s|%s|%s|-|missing\n", f, $1, th, s, $2; next }
+            seq = s == "seq" ? $2 : c[$1]; int_ = s == "seq" ? c[$1] : $2
+            if (seq == int_) k = "same"
+            else if (seq == "ATTACK" && int_ == "HOLDS") k = "CONFLICT"
+            else if (int_ == "ATTACK") k = "INT-ATTACK"
+            else if (int_ == "UNKNOWN" && (seq == "HOLDS" || seq == "ATTACK")) k = "INT-WEAKER"
+            else if (seq == "UNKNOWN" && int_ == "HOLDS") k = "INT-STRONGER"
+            else k = "DIFFER"
+            printf "%s|%s|%s|%s|%s|%s|%s\n", f, $1, th, s, $2, c[$1], k
+            delete c[$1]
+        }
+        END { for (g in c) printf "%s|%s|%s|%s|-|%s|missing\n", f, g, th, s, c[g] }
+    ' "$tmp/cand.v" "$tmp/ref.v" >>"$tmp/rows"
+}
+
+export bin seed vm_engine
+export -f now theories run_attack verdicts check_vm engine_ok check_file
+n=0
 for set in $sets; do
     for file in examples/"$set"/*.mb; do
-        th=$(theories "$file")
-        ref=$tmp/ref.out
-        run_attack "$set" "$file" "$file" "$ref"
-        if [ "$(cut -d' ' -f1 "$ref.rc")" -eq 1 ] && ! grep -qE '^ +line [0-9]+: ' "$ref"; then
-            echo "SKIP $file: attack exits 1 ($(grep -m1 'error' "$ref" || echo 'no goals'))" >>"$tmp/skips"
-            continue
-        fi
-        engine_ok "$file" "$ref" || continue
-        check_vm "$file" "$ref"
-        sched=$(grep -q '^  model: sessions interleave' "$ref" && echo int || echo seq)
-        sessions=$(sed -n -E 's/^  threat: sessions ([0-9]+).*/\1/p' "$ref")
-        verdicts "$ref" >"$tmp/ref.v"
-        if [ "$vm_engine" -eq 1 ]; then
-            vm=$tmp/vm.out
-            times_file=$tmp/vmtimes
-            run_attack "$set" "$file (vm engine)" "$file" "$vm" --engine vm
-            times_file=$tmp/times
-            if engine_ok "$file (vm engine)" "$vm"; then
-                check_vm "$file (vm engine)" "$vm"
-                verdicts "$vm" | awk -F'|' -v f="$file" -v th="$th" -v set="$set" '
-                    NR == FNR { a[$1] = $2; next }
-                    {
-                        if (!($1 in a)) { printf "%s|%s|%s|%s|-|%s|missing\n", f, $1, th, set, $2; next }
-                        x = a[$1]; y = $2; delete a[$1]
-                        proved_x = x == "HOLDS" || x == "VACUOUS"; proved_y = y == "HOLDS" || y == "VACUOUS"
-                        open_x = x == "UNKNOWN" || x == "UNSUPPORTED"; open_y = y == "UNKNOWN" || y == "UNSUPPORTED"
-                        if (x == y) k = "same"
-                        else if ((x == "ATTACK" && proved_y) || (y == "ATTACK" && proved_x)) k = "VM-CONFLICT"
-                        else if (open_y && !open_x) k = "VM-WEAKER"
-                        else if (open_x && !open_y) k = "VM-STRONGER"
-                        else k = "VM-DIFFER"
-                        printf "%s|%s|%s|%s|%s|%s|%s\n", f, $1, th, set, x, y, k
-                    }
-                    END { for (g in a) printf "%s|%s|%s|%s|%s|-|missing\n", f, g, th, set, a[g] }
-                ' "$tmp/ref.v" - >>"$tmp/vmrows"
-            fi
-        fi
-        if [ "${sessions:-1}" -le 1 ] || grep -qE '^  threat: .*network passive' "$ref"; then
-            while IFS='|' read -r goal v; do
-                printf '%s|%s|%s|%s|%s|-|single\n' "$file" "$goal" "$th" "$sched" "$v"
-            done <"$tmp/ref.v" >>"$tmp/rows"
-            continue
-        fi
-
-        # The candidate: the same protocol with the schedule flipped, on the same lines.
-        cand_src=$tmp/$(basename "$file")
-        if [ "$sched" = int ]; then
-            perl -pe 's/\binterleave\s*;\s*// unless m{^\s*//}' "$file" >"$cand_src"
-            want='never interleaved'
-        else
-            perl -pe '$d ||= s/^([^\/]*?)\bthreat\s*\{/${1}threat { interleave;/' "$file" >"$cand_src"
-            want='sessions interleave'
-        fi
-        cand=$tmp/cand.out
-        run_attack "$set" "$file (schedule flipped)" "$cand_src" "$cand"
-        engine_ok "$file (schedule flipped)" "$cand" || continue
-        if ! grep -q "^  model: .*$want" "$cand"; then
-            echo "ERROR $file: flipping the schedule did not change the model line" >>"$tmp/report"
-            continue
-        fi
-        check_vm "$file (schedule flipped)" "$cand"
-        verdicts "$cand" >"$tmp/cand.v"
-        awk -F'|' -v f="$file" -v th="$th" -v s="$sched" '
-            NR == FNR { c[$1] = $2; next }
-            {
-                if (!($1 in c)) { printf "%s|%s|%s|%s|%s|-|missing\n", f, $1, th, s, $2; next }
-                seq = s == "seq" ? $2 : c[$1]; int_ = s == "seq" ? c[$1] : $2
-                if (seq == int_) k = "same"
-                else if (seq == "ATTACK" && int_ == "HOLDS") k = "CONFLICT"
-                else if (int_ == "ATTACK") k = "INT-ATTACK"
-                else if (int_ == "UNKNOWN" && (seq == "HOLDS" || seq == "ATTACK")) k = "INT-WEAKER"
-                else if (seq == "UNKNOWN" && int_ == "HOLDS") k = "INT-STRONGER"
-                else k = "DIFFER"
-                printf "%s|%s|%s|%s|%s|%s|%s\n", f, $1, th, s, $2, c[$1], k
-                delete c[$1]
-            }
-            END { for (g in c) printf "%s|%s|%s|%s|-|%s|missing\n", f, g, th, s, c[g] }
-        ' "$tmp/cand.v" "$tmp/ref.v" >>"$tmp/rows"
+        n=$((n + 1))
+        printf '%s\0%s\0%s\0' "$work/$(printf '%04d' "$n")" "$set" "$file"
     done
+done | xargs -0 -n 3 -P "$jobs" "$BASH" -c 'check_file "$@"' check_file
+
+tmp=$work/all
+mkdir "$tmp"
+for part in rows report times vmrows vmtimes skips; do
+    find "$work" -mindepth 2 -name "$part" ! -path "$tmp/*" | sort | xargs cat >"$tmp/$part"
 done
 
 # The goal rows that are not `same` or single-engine, then the reasons any file was skipped.
 awk -F'|' '$7 != "same" && $7 != "single" {
     printf "%s %s \"%s\" [%s, %s]: reference %s, schedule flipped %s\n", ($7 == "missing" ? "ERROR" : $7), $1, $2, $3, $4, $5, $6
 }' "$tmp/rows"
-[ -f "$tmp/skips" ] && cat "$tmp/skips"
+cat "$tmp/skips"
 if [ "$soundness_only" -eq 1 ]; then
     sed 's/^UNCONFIRMED /ADVISORY UNCONFIRMED /' "$tmp/report"
 else

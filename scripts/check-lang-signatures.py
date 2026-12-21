@@ -16,6 +16,7 @@ import os
 import re
 import subprocess
 import sys
+from concurrent.futures import ThreadPoolExecutor
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 LIB = os.path.join(ROOT, "lib", "lang")
@@ -656,8 +657,7 @@ def test_name(line):
     return line.split(" (", 1)[0][5:] if line.startswith("FAIL ") else line.split(" (", 1)[0][4:]
 
 
-def run_program(binary, name, path, expected_count, policy, fuel, mem, source="library-self-tests", notes=""):
-    result = execute_program(binary, path, fuel, mem)
+def report_program(result, name, expected_count, policy, source="library-self-tests", notes=""):
     passed = len(result["ok_lines"])
     mismatched = len(result["mismatch_lines"])
     aborted = len(result["abort_lines"])
@@ -723,13 +723,13 @@ def print_skipped(name, declared, policy, source, reason):
     }
 
 
-def run_negative_control(binary, pins, fuel, mem):
-    target_index = 1
+def negative_control_program(pins):
+    lib_text, blocks, _ = suite_ed25519_rfc8032(pins, tamper_index=1)
+    return write_program("negative_ed25519_rfc8032.mb", lib_text, blocks), len(blocks) - 1
+
+
+def report_negative_control(result, expected_ok):
     target_name = "rfc8032_2"
-    lib_text, blocks, policy = suite_ed25519_rfc8032(pins, tamper_index=target_index)
-    path = write_program("negative_ed25519_rfc8032.mb", lib_text, blocks)
-    result = execute_program(binary, path, fuel, mem)
-    expected_ok = len(blocks) - 1
     passed = len(result["ok_lines"])
     mismatched = len(result["mismatch_lines"])
     aborted = len(result["abort_lines"])
@@ -783,23 +783,25 @@ def main():
 
     tier_b_results = {}
     all_ok = True
-    ran = 0
+    pool = ThreadPoolExecutor(max_workers=os.cpu_count())
+    planned = []
 
-    def record_tier_b(name, result):
-        tier_b_results[name] = result
+    def execute(path):
+        return pool.submit(execute_program, binary, path, fuel, mem)
 
-    def skip_tier_b(name, reason):
-        meta = TIER_B_META[name]
-        record_tier_b(name, print_skipped(name, meta["declared"], meta["policy"], meta["source"], reason))
+    def plan(name, lib_text, blocks, policy, source):
+        path = write_program(name + ".mb", lib_text, blocks)
+        planned.append((name, execute(path), len(blocks), policy, source))
+
+    def plan_skip(name):
+        planned.append((name, None, None, None, None))
 
     # Self-tests.
     for name, path, _ in self_programs():
         if requested is not None and name not in requested:
             continue
-        ran += 1
         expected = len([l for l in read_text(path).splitlines() if l.startswith('test "')])
-        res = run_program(binary, name, path, expected, "library-self-tests", fuel, mem, source="library-self-tests")
-        all_ok = (res["status"] == "ok") and all_ok
+        planned.append((name, execute(path), expected, "library-self-tests", "library-self-tests"))
 
     # Plan for the tier B public suites plus the focused subsets.
     if requested is not None:
@@ -833,68 +835,35 @@ def main():
 
     # Tier B public signature suites in declared order.
     if run_rfc:
-        ran += 1
-        lib_text, blocks, policy = suite_ed25519_rfc8032(pins)
-        path = write_program("ed25519_rfc8032.mb", lib_text, blocks)
-        res = run_program(binary, "ed25519_rfc8032", path, len(blocks), policy, fuel, mem, source=RFC8032_SOURCE)
-        record_tier_b("ed25519_rfc8032", res)
-        all_ok = (res["status"] == "ok") and all_ok
+        plan("ed25519_rfc8032", *suite_ed25519_rfc8032(pins), RFC8032_SOURCE)
     else:
-        skip_tier_b("ed25519_rfc8032", "not-requested")
+        plan_skip("ed25519_rfc8032")
 
     if run_ed_full:
-        ran += 1
-        lib_text, blocks, policy = suite_ed25519_wycheproof(pins, full=True)
-        path = write_program("ed25519_wycheproof.mb", lib_text, blocks)
-        res = run_program(binary, "ed25519_wycheproof", path, len(blocks), policy, fuel, mem, source=ED_WYCHEPROOF_SOURCE)
-        record_tier_b("ed25519_wycheproof", res)
-        all_ok = (res["status"] == "ok") and all_ok
+        plan("ed25519_wycheproof", *suite_ed25519_wycheproof(pins, full=True), ED_WYCHEPROOF_SOURCE)
     else:
-        skip_tier_b("ed25519_wycheproof", "not-requested")
+        plan_skip("ed25519_wycheproof")
 
     if run_ecdsa_full:
-        ran += 1
-        lib_text, blocks, policy = suite_ecdsa_wycheproof(pins, full=True)
-        path = write_program("ecdsa_wycheproof.mb", lib_text, blocks)
-        res = run_program(binary, "ecdsa_wycheproof", path, len(blocks), policy, fuel, mem, source=ECDSA_WYCHEPROOF_SOURCE)
-        record_tier_b("ecdsa_wycheproof", res)
-        all_ok = (res["status"] == "ok") and all_ok
+        plan("ecdsa_wycheproof", *suite_ecdsa_wycheproof(pins, full=True), ECDSA_WYCHEPROOF_SOURCE)
     else:
-        skip_tier_b("ecdsa_wycheproof", "not-requested")
+        plan_skip("ecdsa_wycheproof")
 
     if run_bip340:
-        ran += 1
-        lib_text, blocks, policy = suite_bip340(pins)
-        path = write_program("bip340_official.mb", lib_text, blocks)
-        res = run_program(binary, "bip340_official", path, len(blocks), policy, fuel, mem, source=BIP340_SOURCE)
-        record_tier_b("bip340_official", res)
-        all_ok = (res["status"] == "ok") and all_ok
+        plan("bip340_official", *suite_bip340(pins), BIP340_SOURCE)
     else:
-        skip_tier_b("bip340_official", "not-requested")
+        plan_skip("bip340_official")
 
     if run_ecdh:
-        ran += 1
-        lib_text, blocks, policy = suite_ecdh_secp256k1(pins)
-        path = write_program("ecdh_secp256k1.mb", lib_text, blocks)
-        res = run_program(binary, "ecdh_secp256k1", path, len(blocks), policy, fuel, mem, source=ECDH_WYCHEPROOF_SOURCE)
-        record_tier_b("ecdh_secp256k1", res)
-        all_ok = (res["status"] == "ok") and all_ok
+        plan("ecdh_secp256k1", *suite_ecdh_secp256k1(pins), ECDH_WYCHEPROOF_SOURCE)
     else:
-        skip_tier_b("ecdh_secp256k1", "not-requested")
+        plan_skip("ecdh_secp256k1")
 
     # Focused subset suites (default bounded run).
     if run_ed_subset:
-        ran += 1
-        lib_text, blocks, policy = suite_ed25519_wycheproof(pins, full=False)
-        path = write_program("ed25519_wycheproof_subset.mb", lib_text, blocks)
-        res = run_program(binary, "ed25519_wycheproof_subset", path, len(blocks), policy, fuel, mem, source=ED_WYCHEPROOF_SOURCE)
-        all_ok = (res["status"] == "ok") and all_ok
+        plan("ed25519_wycheproof_subset", *suite_ed25519_wycheproof(pins, full=False), ED_WYCHEPROOF_SOURCE)
     if run_ecdsa_subset:
-        ran += 1
-        lib_text, blocks, policy = suite_ecdsa_wycheproof(pins, full=False)
-        path = write_program("ecdsa_wycheproof_subset.mb", lib_text, blocks)
-        res = run_program(binary, "ecdsa_wycheproof_subset", path, len(blocks), policy, fuel, mem, source=ECDSA_WYCHEPROOF_SOURCE)
-        all_ok = (res["status"] == "ok") and all_ok
+        plan("ecdsa_wycheproof_subset", *suite_ecdsa_wycheproof(pins, full=False), ECDSA_WYCHEPROOF_SOURCE)
 
     generated = suite_generated(pins)
     for name, lib_text, blocks, policy, source in generated:
@@ -903,17 +872,28 @@ def main():
                 continue
         elif not run_gen:
             continue
-        ran += 1
-        path = write_program(name + ".mb", lib_text, blocks)
-        res = run_program(binary, name, path, len(blocks), policy, fuel, mem, source=source)
-        all_ok = (res["status"] == "ok") and all_ok
+        plan(name, lib_text, blocks, policy, source)
 
+    ran = sum(future is not None for _, future, *_ in planned)
     if ran == 0:
         raise SystemExit("error: no suite matched --suite")
+    if args.negative:
+        negative_path, negative_ok = negative_control_program(pins)
+        negative = execute(negative_path)
+
+    for name, future, expected, policy, source in planned:
+        if future is None:
+            meta = TIER_B_META[name]
+            res = print_skipped(name, meta["declared"], meta["policy"], meta["source"], "not-requested")
+        else:
+            res = report_program(future.result(), name, expected, policy, source)
+            all_ok = (res["status"] == "ok") and all_ok
+        if name in TIER_B_META:
+            tier_b_results[name] = res
 
     negative_status = "not-run"
     if args.negative:
-        negative_status = run_negative_control(binary, pins, fuel, mem)
+        negative_status = report_negative_control(negative.result(), negative_ok)
         if negative_status != "detected":
             all_ok = False
 
