@@ -30,7 +30,7 @@ fn errors(src: &str) -> Vec<Diagnostic> {
     compile(src).expect_err(src)
 }
 
-fn only_error<'s>(src: &'s str) -> (&'static str, String, &'s str) {
+fn only_error(src: &str) -> (&'static str, String, &str) {
     let errors = errors(src);
     let [error] = &errors[..] else {
         panic!("expected one error for {src}: {errors:?}")
