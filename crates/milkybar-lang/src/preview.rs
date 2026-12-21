@@ -1,6 +1,8 @@
 mod parse;
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
+
+use milkybar_source::{SourceId, Stage};
 
 use crate::ast::{Expr, FuncDef, Program, Stmt, StructDef};
 use crate::module::{canonical, relative};
@@ -106,6 +108,26 @@ impl Checked {
 pub struct Loaded {
     pub sources: SourceMap,
     pub checked: Result<Checked, Vec<Diagnostic>>,
+    unparsed: HashSet<SourceId>,
+}
+
+impl Loaded {
+    pub fn stage(&self, diagnostic: &Diagnostic) -> Stage {
+        let file = self.sources.file_id(diagnostic.span.start);
+        if file.is_some_and(|file| self.unparsed.contains(&file)) {
+            return Stage::Parse;
+        }
+        match diagnostic.code {
+            codes::DUPLICATE
+            | codes::UNKNOWN_NAME
+            | codes::RECURSION
+            | codes::IMPORT_NOT_FOUND
+            | codes::IMPORT_CYCLE
+            | codes::IMPORT_PATH
+            | codes::PRIVATE_ITEM => Stage::Resolve,
+            _ => Stage::Type,
+        }
+    }
 }
 
 #[derive(Clone, Copy)]
@@ -128,6 +150,7 @@ struct Loader<R> {
     root_protocol: bool,
     done: HashMap<String, Option<usize>>,
     stack: Vec<String>,
+    unparsed: HashSet<SourceId>,
     errors: Vec<Diagnostic>,
     unsupported: Vec<Diagnostic>,
 }
@@ -154,6 +177,7 @@ pub fn check(root: &str, source: impl FnMut(&str) -> Option<String>) -> Loaded {
         root_protocol: false,
         done: HashMap::new(),
         stack: Vec::new(),
+        unparsed: HashSet::new(),
         errors: Vec::new(),
         unsupported: Vec::new(),
     };
@@ -187,6 +211,7 @@ impl<R: FnMut(&str) -> Option<String>> Loader<R> {
             Ok(parsed) => parsed,
             Err(errors) => {
                 self.errors.extend(errors);
+                self.unparsed.extend(self.sources.file_id(base));
                 self.done.insert(path, None);
                 return None;
             }
@@ -410,6 +435,7 @@ impl<R: FnMut(&str) -> Option<String>> Loader<R> {
         Loaded {
             sources: self.sources,
             checked,
+            unparsed: self.unparsed,
         }
     }
 }

@@ -54,6 +54,11 @@ pub const CONST_CAST_OVERFLOW: &str = "L0421";
 pub const SECRET_CHECKED: &str = "L0422";
 pub const NEEDLESS_WRAP: &str = "L0428";
 
+pub fn is_secrecy(code: &str) -> bool {
+    (SECRET_BRANCH..=DECLASSIFY_PUBLIC).contains(&code)
+        || matches!(code, SECRET_CHECKED | SECRET_FIELD_ZERO)
+}
+
 pub const ALL: &[&str] = &[
     UNTERMINATED,
     UNEXPECTED_CHAR,

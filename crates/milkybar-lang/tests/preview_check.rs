@@ -53,6 +53,63 @@ fn codes_of(source: &str) -> Vec<&'static str> {
     errors(source).iter().map(|d| d.code).collect()
 }
 
+#[test]
+fn each_diagnostic_belongs_to_the_stage_that_found_it() {
+    use milkybar_source::Stage;
+
+    let stages = |files: &[(&str, &str)]| -> Vec<(&str, Stage)> {
+        let loaded = load(files);
+        let errors = loaded.checked.as_ref().expect_err("rejected");
+        errors.iter().map(|d| (d.code, loaded.stage(d))).collect()
+    };
+    let import = "import \"lib.mb\" as lib;\nfn f() -> bool { return lib::g(); }\n";
+    for (root, library, expected) in [
+        (
+            "test \"t\" { assert x; }",
+            "",
+            vec![(codes::UNKNOWN_NAME, Stage::Resolve)],
+        ),
+        (
+            "fn f() -> bool { return f(); }",
+            "",
+            vec![(codes::RECURSION, Stage::Resolve)],
+        ),
+        (
+            "fn f(x: u8) -> bool { return true; }",
+            "",
+            vec![(codes::UNSUPPORTED, Stage::Type)],
+        ),
+        (
+            "test \"t\" { if true { } }",
+            "",
+            vec![(codes::UNSUPPORTED, Stage::Parse)],
+        ),
+        (
+            import,
+            "fn g() -> bool { return true; }",
+            vec![(codes::PRIVATE_ITEM, Stage::Resolve)],
+        ),
+        (
+            import,
+            "pub fn g() -> bool { return true }",
+            vec![(codes::SYNTAX, Stage::Parse)],
+        ),
+        (
+            import,
+            "import \"none.mb\" as n; pub fn g() -> bool { return true; }",
+            vec![(codes::IMPORT_NOT_FOUND, Stage::Resolve)],
+        ),
+        (
+            "fn f() -> bool { return true; } test \"t\" { assert f(true); }",
+            "",
+            vec![(codes::ARITY, Stage::Type)],
+        ),
+    ] {
+        let found = stages(&[("main.mb", root), ("lib.mb", library)]);
+        assert_eq!(found, expected, "{root}\n{library}");
+    }
+}
+
 fn with(from: &str, to: &str) -> String {
     assert!(APPROVAL.contains(from), "{from}");
     APPROVAL.replace(from, to)
