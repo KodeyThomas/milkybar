@@ -514,12 +514,7 @@ impl Gen<'_> {
 
     fn open(&mut self, role: usize, kind: EntryKind, key: (usize, usize, usize, bool)) -> usize {
         let r = &mut self.roles[role];
-        let symbol = match &kind {
-            EntryKind::Setup(0) => format!("{}_setup", r.name),
-            EntryKind::Setup(n) => format!("{}_setup_{n}", r.name),
-            EntryKind::Step { step, index } => format!("{}_step_{step}_{index}", r.name),
-            EntryKind::Verify => format!("{}_verify", r.name),
-        };
+        let symbol = kind.symbol(&r.name);
         let takes_state = !r.entries.is_empty();
         r.entries.push(Build {
             entry: Entry {
