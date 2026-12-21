@@ -408,7 +408,7 @@ impl<'src> Scanner<'src> {
                         content.push(v);
                     }
                 }
-                c if c < 0x80 => {
+                c if c.is_ascii() || !is_bytes => {
                     content.push(c);
                     self.pos += 1;
                 }
