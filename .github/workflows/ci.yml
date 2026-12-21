@@ -18,11 +18,6 @@ concurrency:
 env:
   CARGO_TERM_COLOR: always
   RUST_BACKTRACE: 1
-  # The slow whole-corpus sweeps, split so each runner gets about the same CPU time (CI timings,
-  # 2026-12-19): A ~1,290 CPU-s, B ~1,240 CPU-s; everything else runs in `test`. A also runs
-  # milkybar-symvm's lockstep sweep (~240 CPU-s on an Apple M5 Pro).
-  SWEEPS_A: binary_id(milkybar-proto::differential) | binary_id(milkybar-symvm::lockstep)
-  SWEEPS_B: binary_id(milkybar-core::attack_replay) | binary_id(milkybar-host::differential) | binary_id(milkybar-fuzz::secp256k1) | binary_id(milkybar-lower::prims)
 
 jobs:
   fmt:
@@ -69,8 +64,8 @@ jobs:
       - run: cargo build --release --locked -p milkybar-cli
       - run: scripts/check-ct-asm.sh target/release/milkybar
 
-  test:
-    name: build, test, examples
+  workspace:
+    name: workspace tests
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v5
@@ -78,9 +73,9 @@ jobs:
       - uses: Swatinem/rust-cache@v2
       - uses: taiki-e/install-action@nextest
       - run: cargo build --workspace --all-targets --release --locked
-      # nextest runs tests from every binary in parallel. The whole-corpus sweeps (~2,900 CPU-s on
-      # a 4-core runner) run in the `sweeps` job below, on their own runners.
-      - run: cargo nextest run --workspace --release --locked --no-fail-fast -E "not ($SWEEPS_A | $SWEEPS_B)"
+      - run: |
+          filter=$(python3 scripts/ci_sweeps.py --workspace)
+          cargo nextest run --workspace --release --locked --no-fail-fast -E "$filter"
       - run: cargo test --workspace --release --locked --doc
       - name: Checker dependency guard
         run: |
@@ -91,6 +86,15 @@ jobs:
       - name: Offline model-check certificate
         run: cargo run --release --locked -p milkybar-cert -- check certs/paired_echo.cert.json --root certs/paired_echo.inputs --expect-digest "$(cat certs/paired_echo.cert.json.sha256)"
       - run: shellcheck scripts/*.sh
+
+  examples:
+    name: examples and corpus
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v5
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+      - run: cargo build --release --locked -p milkybar-cli
       - run: scripts/check-examples.sh
       - run: scripts/check-heldout.sh
       # Blocking only on a false HOLDS or false ATTACK; other mismatches print as ADVISORY.
@@ -99,19 +103,66 @@ jobs:
       # Every library, example and signature bundle lowered and run against the interpreter.
       - run: scripts/check-lower-libs.sh --gas-report target/release/milkybar
 
+  test:
+    name: build, test, examples
+    needs: [workspace, examples, sweeps]
+    if: ${{ !cancelled() }}
+    runs-on: ubuntu-latest
+    steps:
+      - run: |
+          test "${{ needs.workspace.result }}" = success
+          test "${{ needs.examples.result }}" = success
+          test "${{ needs.sweeps.result }}" = success
+
+  sweep-plan:
+    runs-on: ubuntu-latest
+    outputs:
+      matrix: ${{ steps.plan.outputs.matrix }}
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/cache/restore@v4
+        with:
+          path: ${{ runner.temp }}/sweeps/A.xml
+          key: sweep-times-v1-A-${{ github.run_id }}
+          restore-keys: sweep-times-v1-A-
+      - uses: actions/cache/restore@v4
+        with:
+          path: ${{ runner.temp }}/sweeps/B.xml
+          key: sweep-times-v1-B-${{ github.run_id }}
+          restore-keys: sweep-times-v1-B-
+      - run: python3 -B scripts/test_ci_sweeps.py
+      - id: plan
+        run: |
+          matrix=$(python3 scripts/ci_sweeps.py --reports "$RUNNER_TEMP/sweeps")
+          echo "matrix=$matrix" >> "$GITHUB_OUTPUT"
+
   sweeps:
     name: test sweeps (${{ matrix.shard }})
+    needs: sweep-plan
     runs-on: ubuntu-latest
     strategy:
       fail-fast: false
-      matrix:
-        shard: [A, B]
+      matrix: ${{ fromJSON(needs.sweep-plan.outputs.matrix) }}
     steps:
       - uses: actions/checkout@v5
       - uses: dtolnay/rust-toolchain@stable
       - uses: Swatinem/rust-cache@v2
       - uses: taiki-e/install-action@nextest
-      - run: cargo nextest run --workspace --release --locked --no-fail-fast -E "${{ matrix.shard == 'A' && env.SWEEPS_A || env.SWEEPS_B }}"
+      - env:
+          TARGETS: ${{ matrix.targets }}
+          FILTER: ${{ matrix.filter }}
+        run: |
+          read -ra targets <<< "$TARGETS"
+          cargo nextest run --profile sweeps --release --locked --no-fail-fast "${targets[@]}" -E "$FILTER"
+      - if: github.event_name == 'push'
+        run: |
+          mkdir -p "$RUNNER_TEMP/sweeps"
+          cp target/nextest/sweeps/junit.xml "$RUNNER_TEMP/sweeps/${{ matrix.shard }}.xml"
+      - uses: actions/cache/save@v4
+        if: github.event_name == 'push'
+        with:
+          path: ${{ runner.temp }}/sweeps/${{ matrix.shard }}.xml
+          key: sweep-times-v1-${{ matrix.shard }}-${{ github.run_id }}
 
   engines:
     name: engine differential and wall clock

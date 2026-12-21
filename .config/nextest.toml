@@ -1,0 +1,13 @@
+[[profile.sweeps.overrides]]
+filter = '''
+    binary_id(milkybar-proto::differential)
+    | binary_id(milkybar-symvm::lockstep)
+    | binary_id(milkybar-host::differential)
+    | binary_id(milkybar-fuzz::secp256k1)
+    | (binary_id(milkybar-lower::prims)
+       & (test(=msm_prims_agree_three_ways) | test(=scalar_multiplication_prims_agree_three_ways)))
+'''
+threads-required = "num-cpus"
+
+[profile.sweeps.junit]
+path = "junit.xml"
