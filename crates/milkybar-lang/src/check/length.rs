@@ -1,0 +1,421 @@
+use std::collections::HashMap;
+
+use super::{Checker, MAX_CONST_WORDS, Scope};
+use crate::ast::{CertFactor, Expr, FuncDef, Length, Type, UnOp};
+use crate::codes;
+use crate::ir::{self, ConstValue};
+use crate::span::{Diagnostic, Span};
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub(super) enum Item {
+    Struct(usize),
+    Const(usize),
+    Field(usize),
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Mark {
+    Active,
+    Done,
+}
+
+#[derive(Default)]
+struct Order {
+    marks: HashMap<Item, Mark>,
+    items: Vec<Item>,
+}
+
+enum Reference<'a> {
+    Value(&'a str, Span),
+    Type(&'a str),
+}
+
+type Visit<'v, 'a> = &'v mut dyn FnMut(Reference<'a>);
+
+fn visit_length<'a>(length: &'a Length, visit: Visit<'_, 'a>) {
+    if let Length::Expr(e) = length {
+        visit_expr(e, visit);
+    }
+}
+
+fn visit_type<'a>(ty: &'a Type, visit: Visit<'_, 'a>) {
+    match ty {
+        Type::Array(elem, n) => {
+            visit_type(elem, visit);
+            visit_length(n, visit);
+        }
+        Type::Checked(inner) | Type::Qualified(_, inner) => visit_type(inner, visit),
+        Type::Named(name) => visit(Reference::Type(name)),
+        Type::U(_) | Type::Bool | Type::Bytes | Type::Unit => {}
+    }
+}
+
+fn visit_expr<'a>(e: &'a Expr, visit: Visit<'_, 'a>) {
+    match e {
+        Expr::Local { name, span } => visit(Reference::Value(name, *span)),
+        Expr::Int { .. } | Expr::Bool { .. } | Expr::Bytes { .. } | Expr::Unit { .. } => {}
+        Expr::Unary { operand: a, .. }
+        | Expr::Field { base: a, .. }
+        | Expr::Len { target: a, .. }
+        | Expr::Declassify { value: a, .. } => visit_expr(a, visit),
+        Expr::Binary { lhs: a, rhs: b, .. }
+        | Expr::Index {
+            base: a, index: b, ..
+        } => {
+            visit_expr(a, visit);
+            visit_expr(b, visit);
+        }
+        Expr::Slice { target, lo, hi, .. } => {
+            for part in [target, lo, hi] {
+                visit_expr(part, visit);
+            }
+        }
+        Expr::Cast { value, ty, .. } => {
+            visit_expr(value, visit);
+            visit_type(ty, visit);
+        }
+        Expr::ArrayRepeat { element, count, .. } => {
+            visit_expr(element, visit);
+            visit_length(count, visit);
+        }
+        Expr::Call { args: parts, .. }
+        | Expr::ArrayLit {
+            elements: parts, ..
+        } => {
+            for part in parts {
+                visit_expr(part, visit);
+            }
+        }
+        Expr::StructLit { name, fields, .. } => {
+            visit(Reference::Type(name));
+            for (_, value) in fields {
+                visit_expr(value, visit);
+            }
+        }
+    }
+}
+
+fn visit_certificate<'a>(cert: &'a [CertFactor], visit: Visit<'_, 'a>) {
+    for factor in cert {
+        visit_expr(&factor.prime, visit);
+        visit_expr(&factor.witness, visit);
+        if let Some(cert) = &factor.cert {
+            visit_certificate(cert, visit);
+        }
+    }
+}
+
+type Names<'a> = Vec<(&'a str, Span)>;
+
+fn push_value<'a>(names: &mut Names<'a>, reference: Reference<'a>) {
+    if let Reference::Value(name, span) = reference {
+        names.push((name, span));
+    }
+}
+
+pub(super) fn names_in(length: &Length) -> Names<'_> {
+    let mut names = Names::new();
+    visit_length(length, &mut |r| push_value(&mut names, r));
+    names
+}
+
+pub(super) fn names_in_type(ty: &Type) -> Names<'_> {
+    let mut names = Names::new();
+    visit_type(ty, &mut |r| push_value(&mut names, r));
+    names
+}
+
+fn signature(f: &FuncDef) -> impl Iterator<Item = &Type> {
+    f.params.iter().map(|p| &p.ty).chain([&f.ret])
+}
+
+fn describe(value: &ConstValue) -> &'static str {
+    match value {
+        ConstValue::Int(..) => "an integer",
+        ConstValue::Bool(_) => "a `bool`",
+        ConstValue::Bytes(_) => "`bytes`",
+        ConstValue::Unit => "`()`",
+        ConstValue::Array(_) => "an array",
+        ConstValue::Struct(_) => "a struct",
+        ConstValue::Field(..) => "a field value",
+    }
+}
+
+impl Checker<'_> {
+    pub(super) fn constant(&self, name: &str) -> Option<&ir::ConstDef> {
+        if self
+            .const_ids
+            .get(name)
+            .is_some_and(|&k| k >= self.visible_consts)
+        {
+            return None;
+        }
+        self.consts.iter().find(|c| c.name == name)
+    }
+
+    pub(super) fn settle_lengths(&mut self) {
+        let ast = self.ast;
+        let fields = (self.struct_decls.iter())
+            .flat_map(|s| &s.fields)
+            .map(|(_, ty, _)| ty);
+        let lengths: Names = fields
+            .chain(ast.funcs.iter().flat_map(signature))
+            .flat_map(names_in_type)
+            .collect();
+        let mut order = Order::default();
+        for (name, span) in lengths {
+            if let Some(&k) = self.const_ids.get(name)
+                && let Some(cycle) = self.arrange(Item::Const(k), &mut order)
+            {
+                self.bad_length = true;
+                self.cyclic_length(name, &cycle, span);
+                return;
+            }
+        }
+        for item in order.items {
+            self.settle(item);
+        }
+    }
+
+    pub(super) fn settle(&mut self, item: Item) {
+        if !self.settled.insert(item) {
+            return;
+        }
+        let ast = self.ast;
+        match item {
+            Item::Struct(id) => self.resolve_struct(id),
+            Item::Const(k) => {
+                self.visible_consts = k;
+                self.eval_const_decl(&ast.consts[k]);
+            }
+            Item::Field(f) => {
+                self.visible_consts = self.field_slots[f];
+                self.check_field_decl(&ast.fields[f]);
+            }
+        }
+        self.visible_consts = usize::MAX;
+    }
+
+    fn arrange(&self, start: Item, order: &mut Order) -> Option<Vec<Item>> {
+        if order.marks.contains_key(&start) {
+            return None;
+        }
+        order.marks.insert(start, Mark::Active);
+        let mut stack = vec![(start, self.dependencies(start).into_iter())];
+        while let Some((item, pending)) = stack.last_mut() {
+            let Some(next) = pending.next() else {
+                order.marks.insert(*item, Mark::Done);
+                order.items.push(*item);
+                stack.pop();
+                continue;
+            };
+            match order.marks.get(&next) {
+                None => {
+                    order.marks.insert(next, Mark::Active);
+                    stack.push((next, self.dependencies(next).into_iter()));
+                }
+                Some(Mark::Active) => {
+                    let cycle: Vec<Item> = (stack.iter().map(|(item, _)| *item))
+                        .skip_while(|item| *item != next)
+                        .collect();
+                    if cycle.iter().any(|item| matches!(item, Item::Const(_))) {
+                        return Some(cycle);
+                    }
+                }
+                Some(Mark::Done) => {}
+            }
+        }
+        None
+    }
+
+    fn dependencies(&self, item: Item) -> Vec<Item> {
+        let mut out = Vec::new();
+        let mut visit = |reference: Reference<'_>| match reference {
+            Reference::Value(name, _) => {
+                out.extend(self.const_ids.get(name).map(|&k| Item::Const(k)));
+            }
+            Reference::Type(name) => {
+                if let Some(&id) = self.struct_ids.get(name) {
+                    out.push(Item::Struct(id));
+                } else if let Item::Const(k) = item
+                    && let Some(f) = self.ast.fields.iter().position(|f| f.name == name)
+                    && self.field_slots[f] <= k
+                {
+                    out.push(Item::Field(f));
+                }
+            }
+        };
+        match item {
+            Item::Struct(id) => {
+                for (_, ty, _) in &self.struct_decls[id].fields {
+                    visit_type(ty, &mut visit);
+                }
+            }
+            Item::Const(k) => {
+                let c = &self.ast.consts[k];
+                visit_type(&c.ty, &mut visit);
+                visit_expr(&c.value, &mut visit);
+            }
+            Item::Field(f) => {
+                let f = &self.ast.fields[f];
+                visit_expr(&f.modulus, &mut visit);
+                if let Some(cert) = &f.cert {
+                    visit_certificate(cert, &mut visit);
+                }
+            }
+        }
+        out
+    }
+
+    fn cyclic_length(&mut self, name: &str, cycle: &[Item], span: Span) {
+        let declared = |item: Item| match item {
+            Item::Struct(id) => (
+                self.struct_decls[id].name.as_str(),
+                self.struct_decls[id].span,
+            ),
+            Item::Const(k) => (self.ast.consts[k].name.as_str(), self.ast.consts[k].span),
+            Item::Field(f) => (self.ast.fields[f].name.as_str(), self.ast.fields[f].span),
+        };
+        let (first, at) = declared(cycle[0]);
+        let mut chain: String = cycle
+            .iter()
+            .flat_map(|item| [declared(*item).0, " -> "])
+            .collect();
+        chain.push_str(first);
+        self.errors.push(
+            Diagnostic::error(
+                codes::RECURSION,
+                format!("array length `{name}` has a cyclic definition"),
+                span,
+            )
+            .with_note(chain, Some(at))
+            .with_help("define one of them without the others"),
+        );
+    }
+
+    fn not_a_constant(&mut self, name: &str, kind: &str, span: Span) {
+        self.errors.push(
+            Diagnostic::error(
+                codes::NOT_CONSTANT,
+                format!("`{name}` is {kind}, not a constant"),
+                span,
+            )
+            .with_help("an array length is fixed at compile time: use an integer or a `const`"),
+        );
+    }
+
+    pub(super) fn parameter_length(&mut self, f: &FuncDef) -> bool {
+        for (name, span) in signature(f).flat_map(names_in_type) {
+            let item = name.rsplit("::").next().unwrap_or(name);
+            if !self.const_ids.contains_key(name) && f.params.iter().any(|p| p.name == item) {
+                self.not_a_constant(name, "a parameter", span);
+                self.bad_length = true;
+                return true;
+            }
+        }
+        false
+    }
+
+    pub(super) fn constant_lengths(&mut self, names: Names<'_>, scope: &Scope) -> Option<()> {
+        for (name, span) in names {
+            if let Some(frame) = scope.frames.iter().rposition(|f| f.contains_key(name)) {
+                let kind = if frame == 0 {
+                    "a parameter"
+                } else {
+                    "a local variable"
+                };
+                self.not_a_constant(name, kind, span);
+                return None;
+            }
+            if scope.failed.contains(name) {
+                return None;
+            }
+        }
+        Some(())
+    }
+
+    pub(super) fn length(&mut self, length: &Length) -> Option<u64> {
+        let e = match length {
+            Length::Literal(n) => return Some(*n),
+            Length::Expr(e) => e,
+        };
+        let n = self.eval_length(e, names_in(length));
+        if n.is_none() {
+            self.bad_length = true;
+            if self.errors.is_empty() {
+                self.errors.push(Diagnostic::error(
+                    codes::NOT_CONSTANT,
+                    "array length is not a constant expression",
+                    e.span(),
+                ));
+            }
+        }
+        n
+    }
+
+    fn eval_length(&mut self, e: &Expr, names: Names<'_>) -> Option<u64> {
+        for (name, span) in names {
+            self.length_name(name, span)?;
+        }
+        if matches!(e, Expr::Unary { op: UnOp::Neg, .. }) {
+            self.errors.push(Diagnostic::error(
+                codes::OUT_OF_RANGE,
+                "array length cannot be negative",
+                e.span(),
+            ));
+            return None;
+        }
+        let budget = std::mem::replace(&mut self.const_budget_words, MAX_CONST_WORDS);
+        let value = self.eval_const(e, None);
+        self.const_budget_words = budget;
+        let value = value?;
+        let ConstValue::Int(n, _) = value else {
+            self.errors.push(Diagnostic::error(
+                codes::TYPE_MISMATCH,
+                format!(
+                    "array length must be an integer, found {}",
+                    describe(&value)
+                ),
+                e.span(),
+            ));
+            return None;
+        };
+        if !n.fits_u64() {
+            self.errors.push(Diagnostic::error(
+                codes::OUT_OF_RANGE,
+                format!("array length {n} does not fit `u64`"),
+                e.span(),
+            ));
+        }
+        n.to_u64()
+    }
+
+    fn length_name(&mut self, name: &str, span: Span) -> Option<()> {
+        if self.constant(name).is_some() {
+            return Some(());
+        }
+        if let Some(&k) = self.const_ids.get(name) {
+            if let Some(cycle) = self.arrange(Item::Const(k), &mut Order::default()) {
+                self.cyclic_length(name, &cycle, span);
+                return None;
+            }
+            return (k >= self.visible_consts).then_some(());
+        }
+        let kind = if self.ast.funcs.iter().any(|f| f.name == name) {
+            "a function"
+        } else if self.struct_ids.contains_key(name) {
+            "a struct"
+        } else if self.field_ids.contains_key(name) {
+            "a field type"
+        } else {
+            self.errors.push(Diagnostic::error(
+                codes::UNKNOWN_NAME,
+                format!("unknown constant `{name}` in an array length"),
+                span,
+            ));
+            return None;
+        };
+        self.not_a_constant(name, kind, span);
+        None
+    }
+}

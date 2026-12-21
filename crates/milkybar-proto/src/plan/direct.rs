@@ -489,7 +489,7 @@ fn on_state(e: &ir::Expr) -> Result<Expr, Diagnostic> {
 }
 
 fn bytes(len: usize) -> Type {
-    Type::Array(Box::new(Type::U(Bits::B8)), len as u64)
+    Type::Array(Box::new(Type::U(Bits::B8)), (len as u64).into())
 }
 
 fn labeled(label: Label, len: usize) -> Type {
@@ -519,7 +519,7 @@ impl At {
     fn zeros(self, len: usize) -> Expr {
         Expr::ArrayRepeat {
             element: Box::new(self.int(0, Bits::B8)),
-            count: len as u64,
+            count: (len as u64).into(),
             span: self.0,
         }
     }

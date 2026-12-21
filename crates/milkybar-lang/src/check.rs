@@ -1,3 +1,5 @@
+mod length;
+
 use std::collections::{HashMap, HashSet};
 
 use crate::ast::{self, BinOp, UnOp};
@@ -9,6 +11,8 @@ use crate::preview::{Action, Protocol, Step, Verify};
 use crate::span::{Diagnostic, Span};
 use crate::types::{Bits, Label, Type};
 use crate::u256::U256;
+
+use length::Item;
 
 pub const MAX_CONST_WORDS: u64 = 1 << 16;
 
@@ -34,7 +38,7 @@ pub(crate) fn check_mixed(
     ast: &ast::Program,
     protocols: &[Protocol<ast::Stmt>],
 ) -> Result<(ir::Program, Vec<Protocol>), Vec<Diagnostic>> {
-    Checker::new(ast).run(&[], protocols)
+    Checker::new(ast, &[]).run(protocols)
 }
 
 pub(crate) fn check_ordered(
@@ -44,7 +48,7 @@ pub(crate) fn check_ordered(
     if !ast.imports.is_empty() {
         return Err(ast.imports.iter().map(unresolved_import).collect());
     }
-    let (program, _) = Checker::new(ast).run(slots, &[])?;
+    let (program, _) = Checker::new(ast, slots).run(&[])?;
     Ok(program)
 }
 
@@ -122,11 +126,13 @@ struct ExprFlow<'s> {
 
 struct Checker<'a> {
     ast: &'a ast::Program,
+    field_slots: &'a [usize],
     errors: Vec<Diagnostic>,
     warnings: Vec<Diagnostic>,
 
     structs: Vec<ir::StructDef>,
     struct_ids: HashMap<String, usize>,
+    struct_decls: Vec<&'a ast::StructDef>,
     checked: Vec<(Type, usize)>,
 
     fields: Vec<ir::FieldDef>,
@@ -135,6 +141,10 @@ struct Checker<'a> {
 
     consts: Vec<ir::ConstDef>,
     const_ids: HashMap<String, usize>,
+    visible_consts: usize,
+
+    settled: HashSet<Item>,
+    bad_length: bool,
 
     fn_sigs: HashMap<String, (Vec<Type>, Type)>,
     fn_labels: HashMap<String, ir::Labels>,
@@ -149,19 +159,24 @@ struct Checker<'a> {
 }
 
 impl<'a> Checker<'a> {
-    fn new(ast: &'a ast::Program) -> Self {
+    fn new(ast: &'a ast::Program, field_slots: &'a [usize]) -> Self {
         Self {
             ast,
+            field_slots,
             errors: Vec::new(),
             warnings: Vec::new(),
             structs: Vec::new(),
             struct_ids: HashMap::new(),
+            struct_decls: Vec::new(),
             checked: Vec::new(),
             fields: Vec::new(),
             field_ids: HashMap::new(),
             field_ok: Vec::new(),
             consts: Vec::new(),
             const_ids: HashMap::new(),
+            visible_consts: usize::MAX,
+            settled: HashSet::new(),
+            bad_length: false,
             fn_sigs: HashMap::new(),
             fn_labels: HashMap::new(),
             fn_spans: HashMap::new(),
@@ -174,12 +189,17 @@ impl<'a> Checker<'a> {
 
     fn run(
         mut self,
-        slots: &[usize],
         protocols: &[Protocol<ast::Stmt>],
     ) -> Result<(ir::Program, Vec<Protocol>), Vec<Diagnostic>> {
         self.declare_items();
+        if self.bad_length {
+            return Err(self.errors);
+        }
         self.check_struct_cycles();
-        self.eval_consts(slots);
+        self.eval_consts();
+        if self.bad_length {
+            return Err(self.errors);
+        }
         let funcs = self.check_functions();
         self.check_recursion();
         let tests = self.check_tests();
@@ -215,10 +235,8 @@ impl<'a> Checker<'a> {
                 self.field_ok.push(false);
             }
         }
-        let mut struct_slot: Vec<Option<usize>> = Vec::with_capacity(self.ast.structs.len());
         for s in &self.ast.structs {
             if !self.claim_top(&s.name, s.span) {
-                struct_slot.push(None);
                 continue;
             }
             let id = self.structs.len();
@@ -228,41 +246,27 @@ impl<'a> Checker<'a> {
                 fields: Vec::new(),
                 labels: Vec::new(),
             });
-            struct_slot.push(Some(id));
+            self.struct_decls.push(s);
         }
-        for (s, slot) in self.ast.structs.iter().zip(&struct_slot) {
-            let Some(id) = *slot else { continue };
-            let mut fields = Vec::new();
-            let mut labels = Vec::new();
-            let mut seen: HashSet<&str> = HashSet::new();
-            for (fname, fty, fspan) in &s.fields {
-                if !seen.insert(fname.as_str()) {
-                    self.errors.push(Diagnostic::error(
-                        codes::DUPLICATE,
-                        format!("duplicate field `{fname}` in struct `{}`", s.name),
-                        *fspan,
-                    ));
-                    continue;
-                }
-                if let Some((t, label)) = self.resolve_declared(fty, *fspan) {
-                    fields.push((fname.clone(), t));
-                    labels.push(label);
-                }
-            }
-            self.structs[id].fields = fields;
-            self.structs[id].labels = labels;
+        for (k, c) in self.ast.consts.iter().enumerate() {
+            self.const_ids.entry(c.name.clone()).or_insert(k);
+        }
+        self.settle_lengths();
+        if self.bad_length {
+            return;
+        }
+        for id in 0..self.struct_decls.len() {
+            self.settle(Item::Struct(id));
         }
 
-        for c in &self.ast.consts {
-            if !self.claim_top(&c.name, c.span) {
-                continue;
+        for (k, c) in self.ast.consts.iter().enumerate() {
+            if !self.claim_top(&c.name, c.span) && self.const_ids.get(&c.name) == Some(&k) {
+                self.const_ids.remove(&c.name);
             }
-            let id = self.consts.len();
-            self.const_ids.insert(c.name.clone(), id);
         }
 
         for f in &self.ast.funcs {
-            if !self.claim_top(&f.name, f.span) {
+            if !self.claim_top(&f.name, f.span) || self.parameter_length(f) {
                 continue;
             }
             let mut params = Vec::new();
@@ -284,6 +288,29 @@ impl<'a> Checker<'a> {
             self.fn_bodies
                 .insert(f.name.clone(), (f.params.clone(), f.ret.clone(), &f.body));
         }
+    }
+
+    fn resolve_struct(&mut self, id: usize) {
+        let s = self.struct_decls[id];
+        let mut fields = Vec::new();
+        let mut labels = Vec::new();
+        let mut seen: HashSet<&str> = HashSet::new();
+        for (fname, fty, fspan) in &s.fields {
+            if !seen.insert(fname.as_str()) {
+                self.errors.push(Diagnostic::error(
+                    codes::DUPLICATE,
+                    format!("duplicate field `{fname}` in struct `{}`", s.name),
+                    *fspan,
+                ));
+                continue;
+            }
+            if let Some((t, label)) = self.resolve_declared(fty, *fspan) {
+                fields.push((fname.clone(), t));
+                labels.push(label);
+            }
+        }
+        self.structs[id].fields = fields;
+        self.structs[id].labels = labels;
     }
 
     fn claim_top(&mut self, name: &str, span: Span) -> bool {
@@ -363,7 +390,7 @@ impl<'a> Checker<'a> {
             ast::Type::Unit => Some(Type::Unit),
             ast::Type::Array(elem, n) => {
                 let e = self.resolve_type(elem, span)?;
-                Some(Type::Array(Box::new(e), *n))
+                Some(Type::Array(Box::new(e), self.length(n)?))
             }
             ast::Type::Checked(inner) => {
                 let inner = self.resolve_type(inner, span)?;
@@ -410,7 +437,7 @@ impl<'a> Checker<'a> {
                 self.unqualified(inner, span, label)
             }
             ast::Type::Array(elem, n) => {
-                ast::Type::Array(Box::new(self.unqualified(elem, span, label)), *n)
+                ast::Type::Array(Box::new(self.unqualified(elem, span, label)), n.clone())
             }
             other => other.clone(),
         }
@@ -789,28 +816,32 @@ impl<'a> Checker<'a> {
         })
     }
 
-    fn eval_consts(&mut self, slots: &[usize]) {
-        let mut fields = self.ast.fields.iter().zip(slots).peekable();
-        for (k, c) in self.ast.consts.iter().enumerate() {
-            while let Some((f, _)) = fields.next_if(|&(_, &s)| s <= k) {
-                self.check_field_decl(f);
+    fn eval_consts(&mut self) {
+        let mut fields = self.field_slots.iter().enumerate().peekable();
+        for k in 0..self.ast.consts.len() {
+            while let Some((f, _)) = fields.next_if(|&(_, &slot)| slot <= k) {
+                self.settle(Item::Field(f));
             }
-            let Some(ty) = self.resolve_type(&c.ty, c.span) else {
-                continue;
-            };
-            if let Some(v) = self.eval_const(&c.value, Some(&ty))
-                && let Some(v) = self.validate_const(v, &ty, &c.name, c.span)
-            {
-                self.consts.push(ir::ConstDef {
-                    name: c.name.clone(),
-                    ty,
-                    value: v,
-                    span: c.span,
-                });
-            }
+            self.settle(Item::Const(k));
         }
         for (f, _) in fields {
-            self.check_field_decl(f);
+            self.settle(Item::Field(f));
+        }
+        let ids = &self.const_ids;
+        self.consts.sort_by_key(|c| ids.get(&c.name).copied());
+    }
+
+    fn eval_const_decl(&mut self, c: &ast::ConstDef) {
+        if let Some(ty) = self.resolve_type(&c.ty, c.span)
+            && let Some(v) = self.eval_const(&c.value, Some(&ty))
+            && let Some(v) = self.validate_const(v, &ty, &c.name, c.span)
+        {
+            self.consts.push(ir::ConstDef {
+                name: c.name.clone(),
+                ty,
+                value: v,
+                span: c.span,
+            });
         }
     }
 
@@ -966,12 +997,7 @@ impl<'a> Checker<'a> {
                 Some(ConstValue::Unit)
             }
             ast::Expr::Local { name, span } => {
-                let Some(value) = self
-                    .consts
-                    .iter()
-                    .find(|c| &c.name == name)
-                    .map(|c| c.value.clone())
-                else {
+                let Some(value) = self.constant(name).map(|c| c.value.clone()) else {
                     self.errors.push(Diagnostic::error(codes::NOT_CONSTANT,
                         format!(
                             "`{name}` is not a constant in scope here (constants may only reference constants declared earlier)"
@@ -1122,9 +1148,10 @@ impl<'a> Checker<'a> {
                     Some(Type::Array(elem, _)) => Some((**elem).clone()),
                     _ => None,
                 };
+                let count = self.length(count)?;
                 let v = self.eval_const(element, elem_expected.as_ref())?;
                 let words = const_words(&v)
-                    .checked_mul(*count)
+                    .checked_mul(count)
                     .and_then(|w| w.checked_add(1));
                 let Some(words) = words else {
                     self.errors.push(Diagnostic::error(codes::NOT_CONSTANT,
@@ -1134,7 +1161,7 @@ impl<'a> Checker<'a> {
                     return None;
                 };
                 self.charge_const_size(words, *span)?;
-                Some(ConstValue::Array(vec![v; *count as usize]))
+                Some(ConstValue::Array(vec![v; count as usize]))
             }
             ast::Expr::Index { base, index, span } => {
                 let i = self.eval_const(index, None)?;
@@ -1157,7 +1184,7 @@ impl<'a> Checker<'a> {
                 let mut projected = None;
                 let mut table_len = None;
                 if let ast::Expr::Local { name, .. } = base.as_ref()
-                    && let Some(def) = self.consts.iter().find(|c| &c.name == name)
+                    && let Some(def) = self.constant(name)
                     && let ConstValue::Array(items) = &def.value
                 {
                     table_len = Some(items.len() as u64);
@@ -1287,14 +1314,11 @@ impl<'a> Checker<'a> {
     fn const_ref_len(&self, e: &ast::Expr) -> Option<u64> {
         match e {
             ast::Expr::Local { name, .. } => {
-                self.consts
-                    .iter()
-                    .find(|c| &c.name == name)
-                    .and_then(|c| match (&c.value, &c.ty) {
-                        (ConstValue::Array(items), _) => Some(items.len() as u64),
-                        (ConstValue::Bytes(b), _) => Some(b.len() as u64),
-                        _ => None,
-                    })
+                self.constant(name).and_then(|c| match (&c.value, &c.ty) {
+                    (ConstValue::Array(items), _) => Some(items.len() as u64),
+                    (ConstValue::Bytes(b), _) => Some(b.len() as u64),
+                    _ => None,
+                })
             }
             _ => None,
         }
@@ -1678,7 +1702,10 @@ impl<'a> Checker<'a> {
             } => {
                 let (declared, label) = match ty {
                     Some(t) => {
-                        if let Some((t, label)) = self.resolve_declared(t, *span) {
+                        if let Some((t, label)) = self
+                            .constant_lengths(length::names_in_type(t), scope)
+                            .and_then(|()| self.resolve_declared(t, *span))
+                        {
                             (Some(t), label)
                         } else {
                             if !self.errors.is_empty() {
@@ -2208,6 +2235,7 @@ impl<'a> Checker<'a> {
                     ));
                     return None;
                 }
+                self.constant_lengths(length::names_in_type(ty), scope)?;
                 let t = self.resolve_type(ty, *span)?;
                 if !t.is_int() {
                     self.errors.push(Diagnostic::error(
@@ -2336,8 +2364,10 @@ impl<'a> Checker<'a> {
                 count,
                 span,
             } => {
+                self.constant_lengths(length::names_in(count), scope)?;
+                let count = self.length(count)?;
                 let elem_ty = if let Some(Type::Array(elem, n)) = &expected {
-                    if *n != *count {
+                    if *n != count {
                         self.errors.push(Diagnostic::error(
                             codes::TYPE_MISMATCH,
                             format!("array repeat has count {count}, expected {n}"),
@@ -2352,7 +2382,7 @@ impl<'a> Checker<'a> {
                 let element = self.check_expr(element, Some(elem_ty.clone()), scope, edges)?;
                 ir::Expr::ArrayRepeat {
                     element: Box::new(element),
-                    count: *count,
+                    count,
                     elem_ty,
                     span: *span,
                 }

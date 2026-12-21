@@ -1,6 +1,6 @@
 use std::collections::{HashMap, HashSet};
 
-use crate::ast::{Block, Expr, Place, Program, Stmt, Type};
+use crate::ast::{Block, Expr, Length, Place, Program, Stmt, Type};
 use crate::span::{Diagnostic, SourceMap, Span};
 use crate::{codes, ir, lexer, parser, stdlib};
 
@@ -433,6 +433,7 @@ fn flatten(modules: &[Module]) -> Result<(Program, Vec<usize>, Vec<Diagnostic>),
             let mut f = f.clone();
             let name = f.name.clone();
             f.name = r.ir_name(m, &f.name);
+            r.locals.clear();
             for p in &mut f.params {
                 r.ty(&mut p.ty, p.span);
             }
@@ -684,8 +685,18 @@ impl Resolver<'_> {
     fn ty(&mut self, ty: &mut Type, span: Span) {
         match ty {
             Type::Named(name) => *name = self.resolve(name, span),
-            Type::Array(t, _) | Type::Checked(t) | Type::Qualified(_, t) => self.ty(t, span),
+            Type::Array(t, n) => {
+                self.ty(t, span);
+                self.length(n);
+            }
+            Type::Checked(t) | Type::Qualified(_, t) => self.ty(t, span),
             Type::U(_) | Type::Bool | Type::Bytes | Type::Unit => {}
+        }
+    }
+
+    fn length(&mut self, n: &mut Length) {
+        if let Length::Expr(e) = n {
+            self.expr(e);
         }
     }
 
@@ -782,8 +793,11 @@ impl Resolver<'_> {
             Expr::Unary { operand: a, .. }
             | Expr::Field { base: a, .. }
             | Expr::Len { target: a, .. }
-            | Expr::ArrayRepeat { element: a, .. }
             | Expr::Declassify { value: a, .. } => self.expr(a),
+            Expr::ArrayRepeat { element, count, .. } => {
+                self.expr(element);
+                self.length(count);
+            }
             Expr::Binary { lhs: a, rhs: b, .. }
             | Expr::Index {
                 base: a, index: b, ..
