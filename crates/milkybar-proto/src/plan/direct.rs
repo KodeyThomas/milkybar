@@ -469,6 +469,21 @@ impl EntryItem<'_> {
 
 fn on_state(e: &ir::Expr) -> Result<Expr, Diagnostic> {
     Ok(match e {
+        ir::Expr::Int {
+            value,
+            ty: ir::Type::U(bits),
+            span,
+        } => Expr::Int {
+            value: *value,
+            ty: Some(Type::U(*bits)),
+            span: *span,
+        },
+        ir::Expr::Cast {
+            value,
+            ty: ir::Type::U(bits),
+            span,
+            ..
+        } => At(*span).cast(on_state(value)?, *bits),
         ir::Expr::Bool { value, span } => Expr::Bool {
             value: *value,
             span: *span,

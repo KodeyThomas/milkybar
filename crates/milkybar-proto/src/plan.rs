@@ -5,7 +5,7 @@ mod sequence;
 
 use milkybar_lang::ir::{self, BinOp, Expr, Stmt, UnOp, expr_type};
 use milkybar_lang::preview::{self, Checked, Protocol};
-use milkybar_lang::{Diagnostic, SourceMap, Span, Type, codes};
+use milkybar_lang::{Diagnostic, SourceMap, Span, Type, U256, codes};
 
 use crate::{EntryKind, Ty};
 pub use direct::{Direct, Repr, Site};
@@ -107,18 +107,9 @@ fn walk(
     visit: &mut impl FnMut(&Expr) -> Result<(), Diagnostic>,
 ) -> Result<(), Diagnostic> {
     match e {
-        Expr::Bool { .. } | Expr::Local { .. } => {}
-        Expr::Unary {
-            op: UnOp::Not,
-            operand,
-            ..
-        } => walk(operand, visit)?,
-        Expr::Binary {
-            op: BinOp::And | BinOp::Or | BinOp::Eq | BinOp::Ne,
-            lhs,
-            rhs,
-            ..
-        } => {
+        Expr::Bool { .. } | Expr::Int { .. } | Expr::Local { .. } => {}
+        Expr::Unary { operand: e, .. } | Expr::Cast { value: e, .. } => walk(e, visit)?,
+        Expr::Binary { lhs, rhs, .. } => {
             walk(lhs, visit)?;
             walk(rhs, visit)?;
         }
@@ -387,8 +378,10 @@ impl Check<'_> {
         reads: &mut Vec<usize>,
         writes: &[usize],
     ) -> Result<(), Diagnostic> {
-        let boolean = |e: &Expr| expr_type(e) == Type::Bool;
         let typed = match e {
+            Expr::Int { value, ty, .. } => {
+                (ty.int_bits()).is_some_and(|bits| *value <= U256::mask(bits))
+            }
             Expr::Local { name, ty, span } => {
                 let Some(binding) = self.plan.sequence.binding(t.role, name) else {
                     return invalid(format!("`{name}` is not bound by this role"), *span);
@@ -396,8 +389,34 @@ impl Check<'_> {
                 self.read(t, binding, *span, reads, writes)?;
                 repr(ty, *span)? == self.plan.reprs[binding]
             }
-            Expr::Unary { operand, ty, .. } => boolean(operand) && *ty == Type::Bool,
-            Expr::Binary { lhs, rhs, ty, .. } => boolean(lhs) && boolean(rhs) && *ty == Type::Bool,
+            Expr::Unary {
+                op, operand, ty, ..
+            } => {
+                expr_type(operand) == *ty
+                    && match op {
+                        UnOp::Not => *ty == Type::Bool,
+                        UnOp::BitNot => ty.is_int(),
+                        UnOp::Neg => false,
+                    }
+            }
+            Expr::Binary {
+                op, lhs, rhs, ty, ..
+            } => {
+                let (l, r) = (expr_type(lhs), expr_type(rhs));
+                match op {
+                    BinOp::And | BinOp::Or => [&l, &r, ty] == [&Type::Bool; 3],
+                    BinOp::Eq | BinOp::Ne => l == r && *ty == Type::Bool,
+                    BinOp::Lt | BinOp::Le | BinOp::Gt | BinOp::Ge => {
+                        l == r && l.is_int() && *ty == Type::Bool
+                    }
+                    BinOp::Shl | BinOp::Shr => l.is_int() && r.is_int() && *ty == l,
+                    _ => l == r && l.is_int() && *ty == l,
+                }
+            }
+            Expr::Cast { value, ty, .. } => {
+                let from = expr_type(value);
+                (from.is_int() || from == Type::Bool) && ty.is_int()
+            }
             Expr::Call {
                 name,
                 args,

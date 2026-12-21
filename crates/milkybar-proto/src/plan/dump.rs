@@ -107,13 +107,14 @@ impl Program {
             )?;
         }
         for (id, message) in s.messages.iter().enumerate() {
+            let len = NOGROUP.wire_len(plan.types[message.source]);
             writeln!(
                 f,
-                "message {id} binding {} -> binding {}: {}, {} byte, step {}, at {}",
+                "message {id} binding {} -> binding {}: {}, {len} byte{}, step {}, at {}",
                 message.source,
                 message.target,
                 plan.reprs[message.source].encoding(),
-                NOGROUP.wire_len(plan.types[message.source]),
+                if len == 1 { "" } else { "s" },
                 message.step.as_deref().unwrap_or_default(),
                 self.locate(message.span)
             )?;
