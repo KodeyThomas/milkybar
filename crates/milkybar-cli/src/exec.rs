@@ -1,5 +1,6 @@
 use std::fs;
 use std::process;
+use std::sync::atomic::{AtomicUsize, Ordering};
 
 use milkybar_lang::{Bits, SourceMap, Span, Type};
 use milkybar_lower::{
@@ -26,6 +27,7 @@ pub(crate) struct LineTable {
 
 impl LineTable {
     pub(crate) fn for_artifact(sources: &SourceMap, source_map: &[SourcePos]) -> Self {
+        LINE_TABLES_BUILT.fetch_add(1, Ordering::Relaxed);
         let files = index_files(sources);
         let mut rows: Vec<(u32, usize, u64)> = source_map
             .iter()
@@ -74,6 +76,12 @@ fn line_in(files: &[(usize, Vec<usize>)], span: Span) -> u64 {
         return 0;
     }
     starts.partition_point(|&at| at <= span.start - start) as u64
+}
+
+static LINE_TABLES_BUILT: AtomicUsize = AtomicUsize::new(0);
+
+pub(crate) fn line_tables_built() -> usize {
+    LINE_TABLES_BUILT.load(Ordering::Relaxed)
 }
 
 pub(crate) struct ArtifactSidecar {
