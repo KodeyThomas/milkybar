@@ -1,16 +1,4 @@
-//! 256-bit unsigned word with the exact arithmetic `vm-isa-2` needs.
-//! Limbs are little-endian `u64`s. No dependencies.
-//!
-//! `ADDMOD`, `MULMOD`, `CSELECT`, comparisons and shifts run in time independent of their operand values:
-//! no data-dependent branch, early exit or table index, only fixed loops and masks. Their
-//! division is Knuth's algorithm D in a fixed shape: the divisor is normalised by a branch-free
-//! count of leading zeros, every quotient digit is estimated by a reciprocal (Möller and
-//! Granlund) and corrected by mask, for a dividend of 5 or 8 limbs fixed by the caller. A shift
-//! amount selects its limb offset by mask. The remaining branches test whether a divisor or
-//! modulus is zero (the VM's defined result for it), so a modulus must be public.
-//! Variable-time, for public operands only: `DIV`, `SDIV`, `MOD` and `SMOD` (see
-//! `divrem_public`), `bit_len` and `pow2_512_mod` (public moduli) and `wrapping_pow` (the `EXP`
-//! exponent, whose byte length is already priced in gas).
+#![allow(clippy::needless_range_loop)]
 
 use std::cmp::Ordering;
 use std::hint::black_box;
@@ -19,23 +7,22 @@ use std::hint::black_box;
 pub struct U256(pub [u64; 4]);
 
 impl U256 {
-    pub const ZERO: U256 = U256([0; 4]);
-    pub const ONE: U256 = U256([1, 0, 0, 0]);
-    pub const MAX: U256 = U256([u64::MAX; 4]);
+    pub const ZERO: Self = Self([0; 4]);
+    pub const ONE: Self = Self([1, 0, 0, 0]);
+    pub const MAX: Self = Self([u64::MAX; 4]);
 
-    pub const fn from_u64(v: u64) -> U256 {
-        U256([v, 0, 0, 0])
+    pub const fn from_u64(v: u64) -> Self {
+        Self([v, 0, 0, 0])
     }
 
-    pub fn from_u128(v: u128) -> U256 {
-        U256([v as u64, (v >> 64) as u64, 0, 0])
+    pub fn from_u128(v: u128) -> Self {
+        Self([v as u64, (v >> 64) as u64, 0, 0])
     }
 
     pub fn is_zero(&self) -> bool {
         (self.0[0] | self.0[1] | self.0[2] | self.0[3]) == 0
     }
 
-    /// Some(v) when the word fits in a u64.
     pub fn as_u64(&self) -> Option<u64> {
         if self.0[1] | self.0[2] | self.0[3] == 0 {
             Some(self.0[0])
@@ -44,20 +31,20 @@ impl U256 {
         }
     }
 
-    pub fn from_be_slice(b: &[u8]) -> U256 {
+    pub fn from_be_slice(b: &[u8]) -> Self {
         debug_assert!(b.len() <= 32);
         let mut buf = [0u8; 32];
         buf[32 - b.len()..].copy_from_slice(b);
-        U256::from_be_bytes(&buf)
+        Self::from_be_bytes(&buf)
     }
 
-    pub fn from_be_bytes(b: &[u8; 32]) -> U256 {
+    pub fn from_be_bytes(b: &[u8; 32]) -> Self {
         let mut l = [0u64; 4];
         for (i, limb) in l.iter_mut().enumerate() {
             let o = 24 - 8 * i;
             *limb = u64::from_be_bytes(b[o..o + 8].try_into().unwrap());
         }
-        U256(l)
+        Self(l)
     }
 
     pub fn to_be_bytes(&self) -> [u8; 32] {
@@ -82,7 +69,7 @@ impl U256 {
         self.0[3] >> 63 == 1
     }
 
-    pub fn wrapping_add(self, o: U256) -> U256 {
+    pub fn wrapping_add(self, o: Self) -> Self {
         let mut r = [0u64; 4];
         let mut c = 0u64;
         for i in 0..4 {
@@ -91,10 +78,10 @@ impl U256 {
             r[i] = s2;
             c = (c1 | c2) as u64;
         }
-        U256(r)
+        Self(r)
     }
 
-    pub fn wrapping_sub(self, o: U256) -> U256 {
+    pub fn wrapping_sub(self, o: Self) -> Self {
         let mut r = [0u64; 4];
         let mut b = 0u64;
         for i in 0..4 {
@@ -103,46 +90,43 @@ impl U256 {
             r[i] = s2;
             b = (b1 | b2) as u64;
         }
-        U256(r)
+        Self(r)
     }
 
-    pub fn wrapping_neg(self) -> U256 {
-        U256::ZERO.wrapping_sub(self)
+    pub fn wrapping_neg(self) -> Self {
+        Self::ZERO.wrapping_sub(self)
     }
 
-    /// Exact 512-bit product as (low, high).
-    pub fn mul_wide(self, o: U256) -> (U256, U256) {
+    pub fn mul_wide(self, o: Self) -> (Self, Self) {
         let w = mul_limbs(&self.0, &o.0);
         (
-            U256([w[0], w[1], w[2], w[3]]),
-            U256([w[4], w[5], w[6], w[7]]),
+            Self([w[0], w[1], w[2], w[3]]),
+            Self([w[4], w[5], w[6], w[7]]),
         )
     }
 
-    pub fn wrapping_mul(self, o: U256) -> U256 {
+    pub fn wrapping_mul(self, o: Self) -> Self {
         self.mul_wide(o).0
     }
 
-    pub fn mul_hi(self, o: U256) -> U256 {
+    pub fn mul_hi(self, o: Self) -> Self {
         self.mul_wide(o).1
     }
 
-    /// Unsigned (quotient, remainder); divisor must be non-zero.
-    pub fn div_rem(self, d: U256) -> (U256, U256) {
+    pub fn div_rem(self, d: Self) -> (Self, Self) {
         debug_assert!(!d.is_zero());
         let mut u = [0u64; 8];
         u[..4].copy_from_slice(&self.0);
-        // Variable-time: DIV/MOD operands are public (see `divrem_public`).
         let (q, r) = divrem_public(&u, &d.0);
         (
-            U256([q[0], q[1], q[2], q[3]]),
-            U256([r[0], r[1], r[2], r[3]]),
+            Self([q[0], q[1], q[2], q[3]]),
+            Self([r[0], r[1], r[2], r[3]]),
         )
     }
 
-    pub fn addmod(self, o: U256, n: U256) -> U256 {
+    pub fn addmod(self, o: Self, n: Self) -> Self {
         if n.is_zero() {
-            return U256::ZERO;
+            return Self::ZERO;
         }
         let mut s = [0u64; 8];
         let mut c = 0u64;
@@ -154,29 +138,26 @@ impl U256 {
         }
         s[4] = c;
         let (_, r) = divrem::<5>(&s, &n.0);
-        U256([r[0], r[1], r[2], r[3]])
+        Self([r[0], r[1], r[2], r[3]])
     }
 
-    pub fn mulmod(self, o: U256, n: U256) -> U256 {
+    pub fn mulmod(self, o: Self, n: Self) -> Self {
         if n.is_zero() {
-            return U256::ZERO;
+            return Self::ZERO;
         }
         let w = mul_limbs(&self.0, &o.0);
         let (_, r) = divrem::<8>(&w, &n.0);
-        U256([r[0], r[1], r[2], r[3]])
+        Self([r[0], r[1], r[2], r[3]])
     }
 
-    /// `self^exp mod 2^256`, `0^0 = 1`.
-    /// `2^512 mod m` for a public `m > 1`; variable time in `m`.
-    pub(crate) fn pow2_512_mod(m: U256) -> U256 {
-        // Variable-time is fine: every caller passes a precompile's public modulus.
+    pub(crate) fn pow2_512_mod(m: Self) -> Self {
         let (_, r) = divrem_public(&[u64::MAX; 8], &m.0);
-        let r = U256([r[0], r[1], r[2], r[3]]).wrapping_add(U256::ONE);
-        if r == m { U256::ZERO } else { r }
+        let r = Self([r[0], r[1], r[2], r[3]]).wrapping_add(Self::ONE);
+        if r == m { Self::ZERO } else { r }
     }
 
-    pub fn wrapping_pow(self, exp: U256) -> U256 {
-        let mut result = U256::ONE;
+    pub fn wrapping_pow(self, exp: Self) -> Self {
+        let mut result = Self::ONE;
         let mut base = self;
         let bits = exp.bit_len();
         for i in 0..bits {
@@ -188,9 +169,7 @@ impl U256 {
         result
     }
 
-    /// `self << s` for `s < 256`: every limb offset is computed and the one for `s / 64` kept
-    /// by mask.
-    pub fn shift_left(self, s: u32) -> U256 {
+    pub fn shift_left(self, s: u32) -> Self {
         debug_assert!(s < 256);
         let (keep, bit) = (offset_masks(s / 64), s % 64);
         let mut r = [0u64; 4];
@@ -204,11 +183,10 @@ impl U256 {
                 r[i] |= keep & ((self.0[i - k] << bit) | carry);
             }
         }
-        U256(r)
+        Self(r)
     }
 
-    /// `self >> s` for `s < 256`, as [`U256::shift_left`].
-    pub fn shift_right(self, s: u32) -> U256 {
+    pub fn shift_right(self, s: u32) -> Self {
         debug_assert!(s < 256);
         let (keep, bit) = (offset_masks(s / 64), s % 64);
         let mut r = [0u64; 4];
@@ -222,48 +200,44 @@ impl U256 {
                 r[i] |= keep & ((self.0[i + k] >> bit) | carry);
             }
         }
-        U256(r)
+        Self(r)
     }
 
-    /// Arithmetic shift: a negative word is complemented, shifted and complemented back.
-    pub fn sar(self, s: u32) -> U256 {
+    pub fn sar(self, s: u32) -> Self {
         debug_assert!(s < 256);
-        let sign = U256([0u64.wrapping_sub(self.0[3] >> 63); 4]);
+        let sign = Self([0u64.wrapping_sub(self.0[3] >> 63); 4]);
         (self ^ sign).shift_right(s) ^ sign
     }
 
-    pub fn rotl(self, s: u32) -> U256 {
+    pub fn rotl(self, s: u32) -> Self {
         let r = s % 256;
         self.shift_left(r) | self.shift_right((256 - r) % 256)
     }
 
-    pub fn rotr(self, s: u32) -> U256 {
+    pub fn rotr(self, s: u32) -> Self {
         let r = s % 256;
         self.shift_right(r) | self.shift_left((256 - r) % 256)
     }
 
-    /// Signed `<`: flipping both sign bits maps two's complement order onto unsigned order.
-    pub fn slt(self, o: U256) -> bool {
-        let flip = U256([0, 0, 0, 1 << 63]);
+    pub fn slt(self, o: Self) -> bool {
+        let flip = Self([0, 0, 0, 1 << 63]);
         (self ^ flip) < (o ^ flip)
     }
 
-    /// Signed division truncating toward zero; `-2^255 / -1 = -2^255`.
-    pub fn sdiv(self, o: U256) -> U256 {
+    pub fn sdiv(self, o: Self) -> Self {
         if o.is_zero() {
-            return U256::ZERO;
+            return Self::ZERO;
         }
         let (na, nb) = (self.is_neg(), o.is_neg());
         let a = if na { self.wrapping_neg() } else { self };
         let b = if nb { o.wrapping_neg() } else { o };
         let (q, _) = a.div_rem(b);
-        if na != nb { q.wrapping_neg() } else { q }
+        if na == nb { q } else { q.wrapping_neg() }
     }
 
-    /// Signed remainder with the sign of the dividend.
-    pub fn smod(self, o: U256) -> U256 {
+    pub fn smod(self, o: Self) -> Self {
         if o.is_zero() {
-            return U256::ZERO;
+            return Self::ZERO;
         }
         let na = self.is_neg();
         let a = if na { self.wrapping_neg() } else { self };
@@ -272,43 +246,32 @@ impl U256 {
         if na { r.wrapping_neg() } else { r }
     }
 
-    /// `CSELECT`: `a` if `c != 0`, else `b`, by masks only (`README.md`, R6a). The mask passes
-    /// through `black_box`, so LLVM cannot turn the select back into a branch or a `cmov`, and
-    /// the function stays out of line so `scripts/check-ct-asm.sh` sees the copy that runs.
     #[inline(never)]
-    pub fn cselect(c: U256, a: U256, b: U256) -> U256 {
+    pub fn cselect(c: Self, a: Self, b: Self) -> Self {
         let nz = c.0[0] | c.0[1] | c.0[2] | c.0[3];
         let bit = (nz | nz.wrapping_neg()) >> 63;
         let m = black_box(0u64.wrapping_sub(bit));
-        U256(std::array::from_fn(|i| b.0[i] ^ (m & (a.0[i] ^ b.0[i]))))
+        Self(std::array::from_fn(|i| b.0[i] ^ (m & (a.0[i] ^ b.0[i]))))
     }
 }
 
-/// All ones when `a == b`, without a branch.
 fn eq_mask(a: u64, b: u64) -> u64 {
     let x = a ^ b;
     ((x | x.wrapping_neg()) >> 63).wrapping_sub(1)
 }
 
-/// One mask per limb offset `0..4`, all ones at `limb`. `black_box` keeps the optimiser from
-/// seeing that exactly one is set and turning the masked selection back into a load indexed by
-/// `limb` (measured: without it a shift by 0 and a random shift differ by about 0.15 ns).
 fn offset_masks(limb: u32) -> [u64; 4] {
     black_box([0, 1, 2, 3].map(|k| eq_mask(k, u64::from(limb))))
 }
 
-/// The bits of `lower` that `<< bit` moves into the next limb: `lower >> (64 - bit)`, and 0 for
-/// `bit = 0`, in two shifts so neither reaches 64.
 fn carry_in(lower: u64, bit: u32) -> u64 {
     (lower >> 1) >> (63 - bit)
 }
 
-/// The bits of `upper` that `>> bit` moves into the limb below.
 fn carry_out(upper: u64, bit: u32) -> u64 {
     (upper << 1) << (63 - bit)
 }
 
-/// 1 when `a < b`: the borrow out of `a - b`.
 fn borrow(a: &U256, b: &U256) -> u64 {
     let mut borrow = 0u64;
     for i in 0..4 {
@@ -320,30 +283,29 @@ fn borrow(a: &U256, b: &U256) -> u64 {
 }
 
 impl PartialOrd for U256 {
-    fn partial_cmp(&self, o: &U256) -> Option<Ordering> {
+    fn partial_cmp(&self, o: &Self) -> Option<Ordering> {
         Some(self.cmp(o))
     }
 
-    fn lt(&self, o: &U256) -> bool {
+    fn lt(&self, o: &Self) -> bool {
         borrow(self, o) == 1
     }
 
-    fn le(&self, o: &U256) -> bool {
+    fn le(&self, o: &Self) -> bool {
         borrow(o, self) == 0
     }
 
-    fn gt(&self, o: &U256) -> bool {
+    fn gt(&self, o: &Self) -> bool {
         borrow(o, self) == 1
     }
 
-    fn ge(&self, o: &U256) -> bool {
+    fn ge(&self, o: &Self) -> bool {
         borrow(self, o) == 0
     }
 }
 
 impl Ord for U256 {
-    /// Both borrows are always computed; only the resulting `Ordering` is matched on.
-    fn cmp(&self, o: &U256) -> Ordering {
+    fn cmp(&self, o: &Self) -> Ordering {
         (borrow(o, self) as i64 - borrow(self, o) as i64).cmp(&0)
     }
 }
@@ -363,9 +325,9 @@ bitop!(BitOr, bitor, |);
 bitop!(BitXor, bitxor, ^);
 
 impl std::ops::Not for U256 {
-    type Output = U256;
-    fn not(self) -> U256 {
-        U256([!self.0[0], !self.0[1], !self.0[2], !self.0[3]])
+    type Output = Self;
+    fn not(self) -> Self {
+        Self([!self.0[0], !self.0[1], !self.0[2], !self.0[3]])
     }
 }
 
@@ -383,24 +345,18 @@ fn mul_limbs(a: &[u64; 4], b: &[u64; 4]) -> [u64; 8] {
     r
 }
 
-/// `a + b + carry` and the carry out, for a `carry` of 0 or 1.
 fn add_carry(a: u64, b: u64, carry: u64) -> (u64, u64) {
     let (t, c1) = a.overflowing_add(b);
     let (t, c2) = t.overflowing_add(carry);
     (t, u64::from(c1 | c2))
 }
 
-/// All ones when `a < b`.
 fn lt_mask(a: u64, b: u64) -> u64 {
     0u64.wrapping_sub((u128::from(a).wrapping_sub(u128::from(b)) >> 127) as u64)
 }
 
-/// The reciprocal `floor((2^128 - 1) / d) - 2^64` of a normalised `d` (top bit set), by
-/// Möller and Granlund's algorithm 3. Its 11-bit starting value comes from an 11-step restoring
-/// division instead of a table, so no lookup is indexed by `d`.
 fn reciprocal(d: u64) -> u64 {
     let (d0, d9, d40, d63) = (d & 1, d >> 55, (d >> 24) + 1, (d >> 1) + (d & 1));
-    // v0 = floor((2^19 - 3 * 2^8) / d9); with 256 <= d9 < 512 the quotient has 11 bits.
     let n = (1u64 << 19) - 3 * (1 << 8);
     let (mut rem, mut v0) = (n >> 11, 0u64);
     for i in (0..11).rev() {
@@ -417,26 +373,17 @@ fn reciprocal(d: u64) -> u64 {
     v3.wrapping_sub(((p >> 64) as u64).wrapping_add(d))
 }
 
-/// `floor((u1 * 2^64 + u0) / d)` for a normalised `d` with reciprocal `v` and `u1 < d`
-/// (Möller and Granlund's algorithm 4), both corrections applied by mask.
 fn div_2by1(u1: u64, u0: u64, d: u64, v: u64) -> u64 {
     let q =
         (u128::from(v) * u128::from(u1)).wrapping_add((u128::from(u1 + 1) << 64) | u128::from(u0));
     let (mut q1, q0) = ((q >> 64) as u64, q as u64);
     let mut r = u0.wrapping_sub(q1.wrapping_mul(d));
-    // `black_box` hides that `m` is all ones or zero: otherwise LLVM turns `d & m` back into
-    // `cmp; jb` on x86-64 (scripts/check-ct-asm.sh).
     let m = black_box(lt_mask(q0, r));
     q1 = q1.wrapping_add(m);
     r = r.wrapping_add(d & m);
     q1.wrapping_sub(!lt_mask(r, d))
 }
 
-/// Knuth's algorithm D for a `limbs`-limb dividend `u` (4, 5 or 8, the rest zero) and a non-zero
-/// `v`, in a fixed shape: `v` is shifted left by its leading zeros (counted without a branch),
-/// every one of the `limbs` quotient digits is estimated from the top two limbs of the partial
-/// remainder (at most 2 too large, since the divisor is normalised), and the two possible
-/// add-backs always run under a mask. Returns (quotient, remainder), padded to 8 limbs.
 fn divrem<const LIMBS: usize>(u: &[u64; 8], v: &[u64; 4]) -> ([u64; 8], [u64; 8]) {
     assert!(v[0] | v[1] | v[2] | v[3] != 0, "division by zero");
     let (mut shift, mut zero_above) = (0u64, u64::MAX);
@@ -446,7 +393,6 @@ fn divrem<const LIMBS: usize>(u: &[u64; 8], v: &[u64; 4]) -> ([u64; 8], [u64; 8]
     }
     let shift = shift as u32;
     let vn = U256(*v).shift_left(shift).0;
-    // un = u << shift, over LIMBS + 4 LIMBS.
     let (keep, bit) = (offset_masks(shift / 64), shift % 64);
     let mut un = [0u64; 12];
     for (k, &keep) in keep.iter().enumerate() {
@@ -471,8 +417,6 @@ fn divrem<const LIMBS: usize>(u: &[u64; 8], v: &[u64; 4]) -> ([u64; 8], [u64; 8]
     let (d, rec) = (vn[3], reciprocal(vn[3]));
     let mut q = [0u64; 8];
     for j in (0..LIMBS).rev() {
-        // The window un[j..j + 5] is below vn * 2^64, so un[j + 4] <= d; when equal the digit
-        // estimate is 2^64 - 1.
         let top = eq_mask(un[j + 4], d);
         let mut qhat = div_2by1(un[j + 4] & !top, un[j + 3], d, rec) | top;
         let (mut borrow, mut carry) = (0u64, 0u64);
@@ -484,8 +428,6 @@ fn divrem<const LIMBS: usize>(u: &[u64; 8], v: &[u64; 4]) -> ([u64; 8], [u64; 8]
             let (t, b2) = t.overflowing_sub(borrow);
             (un[j + i], borrow) = (t, u64::from(b1 | b2));
         }
-        // qhat is at most 2 too large: add vn and 2 vn to the window side by side and keep the
-        // one that is non-negative and smallest.
         let (mut r1, mut r2, mut c1, mut c2) = ([0u64; 5], [0u64; 5], 0u64, 0u64);
         for i in 0..5 {
             (r1[i], c1) = add_carry(un[j + i], v1[i], c1);
@@ -505,16 +447,6 @@ fn divrem<const LIMBS: usize>(u: &[u64; 8], v: &[u64; 4]) -> ([u64; 8], [u64; 8]
     (q, rem)
 }
 
-/// Knuth's algorithm D with early exits, for public operands only: its time depends on the
-/// operands' lengths and on every quotient digit. `DIV`, `SDIV`, `MOD` and `SMOD` use it, and the
-/// README marks them variable-time on the host: WS14 decision 3 makes both operands of `/` and
-/// `%` secret sinks in milkybar-lang (L0404, a hard error since WS14 M5). `pow2_512_mod` uses
-/// it because precompile moduli are public. Secret operands reach `ADDMOD` and `MULMOD`, which
-/// use the constant-time [`divrem`].
-///
-/// Knuth algorithm D. `u` is up to 8 limbs, `v` is 1..=4 limbs with a
-/// non-zero top significant limb somewhere. Returns (quotient, remainder),
-/// both padded to 8 limbs.
 fn divrem_public(u: &[u64; 8], v: &[u64; 4]) -> ([u64; 8], [u64; 8]) {
     let mut n = 4;
     while n > 0 && v[n - 1] == 0 {
@@ -608,7 +540,6 @@ fn divrem_public(u: &[u64; 8], v: &[u64; 4]) -> ([u64; 8], [u64; 8]) {
 mod tests {
     use super::{div_2by1, divrem, divrem_public, reciprocal};
 
-    /// Normalised divisors: the extremes, every top-9-bit bucket, and pseudo-random words.
     fn divisors() -> Vec<u64> {
         let mut d = vec![1 << 63, u64::MAX, (1 << 63) + 1, u64::MAX - 1];
         d.extend((256..512u64).flat_map(|t| [t << 55, (t << 55) | ((1 << 55) - 1)]));
@@ -650,8 +581,6 @@ mod tests {
         }
     }
 
-    /// The constant-time and the public division agree on quotient and remainder, for 5- and
-    /// 8-limb dividends and divisors of every length, including all-ones and single-bit limbs.
     #[test]
     fn constant_time_division_matches_public() {
         let mut x = 0x9E37_79B9_7F4A_7C15u64;

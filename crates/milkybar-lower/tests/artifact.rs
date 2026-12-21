@@ -1,5 +1,3 @@
-//! Artifact shape, determinism and source-map checks.
-
 mod common;
 
 use common::compile_ok;
@@ -21,7 +19,7 @@ fn lower_ok(program: &Program, entry: &str) -> Lowered {
     }
 }
 
-const SOURCE: &str = r#"
+const SOURCE: &str = r"
 fn step(a: u64) -> u64 {
     assert(a != 0u64);
     return a + 1u64;
@@ -29,7 +27,7 @@ fn step(a: u64) -> u64 {
 fn entry(a: u64) -> u64 {
     return step(step(a));
 }
-"#;
+";
 
 #[test]
 fn lowering_is_deterministic() {
@@ -118,7 +116,6 @@ fn assert_tags_have_source_map_entries() {
             .iter()
             .any(|pos| pos.function == vm_index && pos.span == tag.span)
     );
-    // A tag is its function's `assert` ordinal: it matches only a revert from that function.
     let origin = |function| RevertOrigin {
         function,
         offset: 0,
@@ -168,7 +165,7 @@ fn functions_cover_the_vm_table_in_order() {
     }
 }
 
-const ARRAY_SOURCE: &str = r#"
+const ARRAY_SOURCE: &str = r"
 fn lane(seed: u64) -> u64 {
     let mut lanes = [0u64; 4];
     for i in 0u64..4u64 {
@@ -177,7 +174,7 @@ fn lane(seed: u64) -> u64 {
     let copy = lanes;
     return copy[3];
 }
-"#;
+";
 
 #[test]
 fn array_lowering_is_deterministic() {
@@ -218,8 +215,6 @@ fn array_bounds_trap_resolves_to_the_index_span() {
     }
 }
 
-/// A function's `assert` tags are its own ordinals, so its body does not
-/// depend on the asserts lowered before it (R1 source e).
 #[test]
 fn assert_tags_do_not_depend_on_other_functions() {
     let check = "fn check(a: u64) -> u64 { assert(a != 0u64); assert(a < 100u64); return a; }\n";

@@ -1,8 +1,3 @@
-//! `vm-isa-2` curve precompiles: the pinned formulas against an affine group
-//! law built from the field ops, the group ops' validation and status rules on
-//! both shapes, and through the VM the operand layout, gas, events, aliasing and
-//! constant-time event streams.
-
 mod support;
 
 use milkybar_vm::asm::Program;
@@ -30,7 +25,6 @@ fn n(v: u64) -> U256 {
     U256::from_u64(v)
 }
 
-/// SplitMix64.
 struct Rng(u64);
 
 impl Rng {
@@ -44,11 +38,9 @@ impl Rng {
     }
 }
 
-/// Arithmetic modulo `p` through the field precompiles.
 #[derive(Clone, Copy)]
 struct Fp {
     p: U256,
-    /// A non-residue, for `F_SQRT`.
     z: U256,
 }
 
@@ -99,7 +91,6 @@ struct Curve {
     b: U256,
 }
 
-/// An affine point; `None` is the Weierstrass point at infinity.
 type Aff = Option<(U256, U256)>;
 
 impl Curve {
@@ -113,7 +104,6 @@ impl Curve {
         [self.f.p, self.a, self.b]
     }
 
-    /// `op` on points given as coordinate lists, through `run_op`.
     fn run(&self, op: u8, points: &[&[U256]]) -> (Vec<U256>, bool) {
         let words: Vec<U256> = points
             .iter()
@@ -133,8 +123,6 @@ impl Curve {
         }
     }
 
-    /// A random point: a random `x` (Weierstrass) or `y` (Edwards) until the
-    /// curve equation has a root.
     fn point(&self, rng: &mut Rng) -> Aff {
         let f = self.f;
         loop {
@@ -145,7 +133,6 @@ impl Curve {
                     f.sqrt(rhs).map(|y| (t, y))
                 }
                 Shape::Edwards => {
-                    // x^2 = (1 - y^2) / (a - d y^2).
                     let yy = f.mul(t, t);
                     let den = f.sub(self.a, f.mul(self.b, yy));
                     if den.is_zero() {
@@ -166,7 +153,6 @@ impl Curve {
         }
     }
 
-    /// Projective coordinates of `p` scaled by a random non-zero `l`.
     fn proj(&self, p: Aff, rng: &mut Rng) -> Vec<U256> {
         let f = self.f;
         let l = f.nonzero(rng);
@@ -180,7 +166,6 @@ impl Curve {
         }
     }
 
-    /// The normalised coordinates `EC_TO_AFFINE` must return for `p`.
     fn normal(&self, p: Aff) -> Vec<U256> {
         match (self.shape, p) {
             (Shape::Weierstrass, None) => vec![U256::ZERO, U256::ONE, U256::ZERO],
@@ -198,8 +183,6 @@ impl Curve {
         })
     }
 
-    /// The affine group law: the chord-and-tangent rule, or the Edwards
-    /// unified addition.
     fn add(&self, p: Aff, q: Aff) -> Aff {
         let f = self.f;
         match self.shape {
@@ -328,7 +311,6 @@ fn the_pinned_formulas_follow_the_group_law() {
             let (neg, ok) = c.run(EC_NEG, &[&pp]);
             assert!(ok);
             assert_eq!(c.affine(&neg), c.normal(c.neg(p)), "{name}: -P");
-            // Equality is up to the projective scale; on the curve by construction.
             for (a, b, want) in [(p, p, true), (p, q, p == q)] {
                 let (ap, bp) = (c.proj(a, &mut rng), c.proj(b, &mut rng));
                 assert_eq!(c.run(EC_EQ, &[&ap, &bp]).1, want, "{name}: EC_EQ");
@@ -336,7 +318,6 @@ fn the_pinned_formulas_follow_the_group_law() {
             assert!(c.run(EC_ON_CURVE, &[&pp]).1, "{name}: on the curve");
             assert!(c.run(EC_ON_CURVE, &[&sum]).1, "{name}: P + Q on the curve");
         }
-        // The identity: doubling and negating it, and its normal form.
         let id = c.proj(c.identity(), &mut rng);
         assert_eq!(c.affine(&c.run(EC_DBL, &[&id]).0), c.normal(c.identity()));
         assert_eq!(c.affine(&id), c.normal(c.identity()), "{name}");
@@ -373,7 +354,7 @@ fn off_curve_and_malformed_points_fail_the_group_ops() {
         }
         for (what, bad) in cases {
             if what == "non-canonical" && bad[0] < f.p {
-                continue; // the sum wrapped: not a non-canonical encoding
+                continue;
             }
             assert!(!c.run(EC_ON_CURVE, &[&bad]).1, "{name}: {what}");
             assert!(!c.run(EC_EQ, &[&bad, &bad]).1, "{name}: {what}");
@@ -381,8 +362,6 @@ fn off_curve_and_malformed_points_fail_the_group_ops() {
             let (out, ok) = c.run(EC_TO_AFFINE, &[&bad]);
             assert!(!ok && out.iter().all(U256::is_zero), "{name}: {what}");
         }
-        // Formula ops check only canonical inputs: a non-canonical coordinate fails,
-        // an off-curve one computes.
         let mut nc = p.clone();
         nc[1] = f.p;
         for op in [EC_ADD, EC_DBL, EC_NEG] {
@@ -411,8 +390,6 @@ fn group_ops_validate_the_descriptor_and_formula_ops_do_not() {
     let (_, secp) = all[0];
     let (_, ed) = all[3];
     let f = ed.f;
-    // A point on y^2 = x^3 (singular: a = b = 0) and points on Edwards curves
-    // whose a is a non-square, d a square, a = d, or a or d is zero.
     let singular = Curve {
         a: U256::ZERO,
         b: U256::ZERO,
@@ -427,7 +404,6 @@ fn group_ops_validate_the_descriptor_and_formula_ops_do_not() {
         ("d = 0", f.neg(U256::ONE), U256::ZERO),
     ] {
         let c = Curve { a, b: d, ..ed };
-        // (0, 1) is on every Edwards curve.
         bad.push((what, c, vec![U256::ZERO, U256::ONE, U256::ONE, U256::ZERO]));
     }
     let a0 = Curve {
@@ -448,7 +424,6 @@ fn group_ops_validate_the_descriptor_and_formula_ops_do_not() {
             "{what}: formula ops run"
         );
     }
-    // A valid descriptor with the same points: the group ops accept them.
     assert!(secp.run(EC_ON_CURVE, &[&[n(0), n(1), n(0)]]).1);
     assert!(
         ed.run(
@@ -500,7 +475,7 @@ fn invalid_moduli_and_non_canonical_constants_give_status_zero() {
                 Curve { b: U256::MAX, ..c },
             ];
             if c.a.is_zero() {
-                bad.pop(); // keep b canonical only where it is the varied constant
+                bad.pop();
                 bad.push(Curve { b: c.f.p, ..c });
             }
             for bc in bad {
@@ -511,14 +486,10 @@ fn invalid_moduli_and_non_canonical_constants_give_status_zero() {
     }
 }
 
-/// A program that stores `args` at offset 0 onwards (operand by operand, in
-/// pop order), runs `XOP op mode` with `dst` after them, and returns the
-/// output slots then the status.
 fn program(op: u8, mode: u8, alias: bool) -> milkybar_vm::VerifiedArtifact {
     msm_program(op, mode, alias, 1, 1)
 }
 
-/// `program` for `stored` terms of an `EC_MSM*`, pushing `count` as its `n`.
 fn msm_program(
     op: u8,
     mode: u8,
@@ -583,7 +554,6 @@ fn through_the_vm_the_layout_gas_and_events_match() {
                 let words: Vec<U256> = output.chunks(32).map(U256::from_be_slice).collect();
                 assert_eq!(words[..layout.output], want[..], "{name}: op {op:#x}");
                 assert_eq!(words[layout.output], n(ok.into()));
-                // The op's events: Precompile, a MemRead per operand, a MemWrite for dst.
                 let at = rec
                     .events
                     .iter()
@@ -596,7 +566,6 @@ fn through_the_vm_the_layout_gas_and_events_match() {
                 let Event::Step { gas_before, .. } = rec.events[step] else {
                     unreachable!()
                 };
-                // Memory expansion for `dst`, charged between the step and the op.
                 let expansion: u64 = rec.events[step..at]
                     .iter()
                     .map(|e| match *e {
@@ -669,7 +638,6 @@ fn prices_include_the_shape_validation() {
     assert_eq!(price(EC_SMUL, SW_256), 57_800);
     assert_eq!(price(EC_SMUL_VT, TE_256), 31_300);
     assert_eq!(price(EC_SMUL_VT, SW_256), 52_100);
-    // An MSM's static price is one term's; each further term is dynamic.
     assert_eq!(price(EC_MSM, TE_256), price(EC_SMUL, TE_256));
     assert_eq!(price(EC_MSM, SW_256), price(EC_SMUL, SW_256));
     assert_eq!(price(EC_MSM_VT, TE_256), price(EC_SMUL_VT, TE_256));
@@ -712,7 +680,6 @@ fn the_verifier_knows_each_curve_op_and_mode() {
                 matches!(err, RejectReason::StackUnderflow { needed, height, .. } if (needed, height) == (k, k - 1))
             );
         }
-        // Field mode, the reserved shape, a wider width.
         for mode in [FIELD_256, 3 << 2, SW_256 | 1] {
             assert!(
                 precompile::info(op, mode).is_none(),
@@ -734,7 +701,6 @@ fn secret_coordinates_do_not_change_gas_or_events() {
             let art = program(op, c.mode(), false);
             let mut first = None;
             for i in 0..24 {
-                // Valid points, the identity, off-curve and non-canonical coordinates.
                 let pt = |rng: &mut Rng| match i % 4 {
                     0 => c.proj(c.point(rng), rng),
                     1 => c.proj(c.identity(), rng),
@@ -763,15 +729,12 @@ fn secret_coordinates_do_not_change_gas_or_events() {
     }
 }
 
-/// The pinned formulas written out over the field precompiles, an arithmetic
-/// path independent of the curve ops' Montgomery handling.
 fn pinned(c: &Curve, op: u8, p: &[U256], q: &[U256]) -> Vec<U256> {
     let f = c.f;
     let (m, s, d) = (|x, y| f.mul(x, y), |x, y| f.add(x, y), |x, y| f.sub(x, y));
     let a = c.a;
     match (c.shape, op) {
         (Shape::Weierstrass, EC_ADD) => {
-            // Renes-Costello-Batina 2016, algorithm 1.
             let (x1, y1, z1, x2, y2, z2) = (p[0], p[1], p[2], q[0], q[1], q[2]);
             let b3 = s(s(c.b, c.b), c.b);
             let (t0, t1, t2) = (m(x1, x2), m(y1, y2), m(z1, z2));
@@ -790,7 +753,6 @@ fn pinned(c: &Curve, op: u8, p: &[U256], q: &[U256]) -> Vec<U256> {
             ]
         }
         (Shape::Weierstrass, _) => {
-            // Algorithm 3.
             let (x, y, z) = (p[0], p[1], p[2]);
             let b3 = s(s(c.b, c.b), c.b);
             let (t0, t1, t2) = (m(x, x), m(y, y), m(z, z));
@@ -808,7 +770,6 @@ fn pinned(c: &Curve, op: u8, p: &[U256], q: &[U256]) -> Vec<U256> {
             vec![d(x3, m(t2, t3)), s(y3, t0), s(s(z3, z3), s(z3, z3))]
         }
         (Shape::Edwards, EC_ADD) => {
-            // add-2008-hwcd.
             let (aa, bb) = (m(p[0], q[0]), m(p[1], q[1]));
             let (cc, dd) = (m(m(p[3], c.b), q[3]), m(p[2], q[2]));
             let e = d(d(m(s(p[0], p[1]), s(q[0], q[1])), aa), bb);
@@ -816,7 +777,6 @@ fn pinned(c: &Curve, op: u8, p: &[U256], q: &[U256]) -> Vec<U256> {
             vec![m(e, ff), m(g, h), m(ff, g), m(e, h)]
         }
         (Shape::Edwards, _) => {
-            // dbl-2008-hwcd.
             let (aa, bb) = (m(p[0], p[0]), m(p[1], p[1]));
             let cc = s(m(p[2], p[2]), m(p[2], p[2]));
             let dd = m(a, aa);
@@ -834,7 +794,6 @@ fn formula_ops_return_the_exact_projective_coordinates() {
     for (name, c) in curves(&mut rng) {
         for i in 0..32 {
             let p = c.proj(c.point(&mut rng), &mut rng);
-            // On and off the curve: the formulas are pinned for any canonical input.
             let q: Vec<U256> = if i % 2 == 0 {
                 c.proj(c.point(&mut rng), &mut rng)
             } else {
@@ -854,7 +813,6 @@ fn formula_ops_return_the_exact_projective_coordinates() {
     }
 }
 
-/// `k P` by double-and-add on the affine law, over all 256 bits of `k`.
 fn mul_ref(c: &Curve, k: U256, p: Aff) -> Aff {
     (0..256).rev().fold(c.identity(), |acc, i| {
         let acc = c.add(acc, acc);
@@ -866,7 +824,6 @@ fn mul_ref(c: &Curve, k: U256, p: Aff) -> Aff {
     })
 }
 
-/// The group order `n` of the named curves with a known one.
 fn order(name: &str) -> Option<U256> {
     match name {
         "secp256k1" => Some(hex(
@@ -875,7 +832,6 @@ fn order(name: &str) -> Option<U256> {
         "P-256" => Some(hex(
             "ffffffff00000000ffffffffffffffffbce6faada7179e84f3b9cac2fc632551",
         )),
-        // Ed25519's prime subgroup order; the curve's is 8 times it.
         "Ed25519" => Some(hex(
             "1000000000000000000000000000000014def9dea2f79cd65812631a5cf5d3ed",
         )),
@@ -883,9 +839,6 @@ fn order(name: &str) -> Option<U256> {
     }
 }
 
-/// Scalars every multiplication test runs: the small ones, multiples of the
-/// Edwards cofactor 8, `n - 1`, `n`, `n + 1` where `n` is known, all ones, and
-/// random 256-bit values (not reduced).
 fn scalars(name: &str, rng: &mut Rng) -> Vec<U256> {
     let mut ks = vec![
         U256::ZERO,
@@ -918,7 +871,6 @@ fn scalars(name: &str, rng: &mut Rng) -> Vec<U256> {
     ks
 }
 
-/// `EC_SMUL` and `EC_SMUL_VT` of `k` and `p` (coordinates), checked to agree.
 fn smul(c: &Curve, k: U256, p: &[U256]) -> (Vec<U256>, bool) {
     let ct = c.run(EC_SMUL, &[&[k], p]);
     assert_eq!(
@@ -945,7 +897,6 @@ fn scalar_multiplication_follows_the_group_law() {
         let id = c.proj(c.identity(), &mut rng);
         assert_eq!(smul(&c, rng.word(), &id), (c.normal(c.identity()), true));
         if let Some(order) = order(name) {
-            // n P is the identity for P in the prime-order subgroup: P = 8 Q on Ed25519.
             let q = if c.shape == Shape::Edwards {
                 mul_ref(&c, n(8), p)
             } else {
@@ -957,9 +908,6 @@ fn scalar_multiplication_follows_the_group_law() {
     }
 }
 
-/// Small curves with every point: Weierstrass curves with a point of order 2,
-/// where the pinned addition fails when `P - Q` has order 2, and an Edwards
-/// curve, against the affine law for every point and many scalars.
 #[test]
 fn scalar_multiplication_on_small_curves_with_two_torsion() {
     let mut rng = Rng(8);
@@ -1050,7 +998,6 @@ fn scalar_multiplication_validates_its_inputs() {
                 b: U256::ZERO,
                 ..c
             },
-            // d = a is never a valid Edwards descriptor.
             Shape::Edwards => Curve { b: c.a, ..c },
         };
         fails(&invalid, &p);
@@ -1110,7 +1057,6 @@ fn scalar_multiplication_through_the_vm_and_its_digest() {
                 digests.push((op, digest));
             }
         }
-        // Zero for the constant-time op; the scalar's for the variable-time one.
         assert!(digests[..2].iter().all(|&(_, d)| d == 0), "{name}");
         assert!(digests[2].1 != 0 && digests[2].1 != digests[3].1, "{name}");
     }
@@ -1121,7 +1067,6 @@ fn secret_scalars_and_points_do_not_change_ec_smul_gas_or_events() {
     let mut rng = Rng(11);
     for (name, c) in curves(&mut rng) {
         let art = program(EC_SMUL, c.mode(), false);
-        // A point of order 2 on Ed25519, (0, -1).
         let small = vec![U256::ZERO, c.f.neg(U256::ONE), U256::ONE, U256::ZERO];
         let mut first = None;
         for (i, k) in scalars(name, &mut rng).into_iter().enumerate() {
@@ -1152,7 +1097,6 @@ fn secret_scalars_and_points_do_not_change_ec_smul_gas_or_events() {
     }
 }
 
-/// `EC_MSM` and `EC_MSM_VT` of `terms` (scalar, coordinates), checked to agree.
 fn msm(c: &Curve, terms: &[(U256, Vec<U256>)]) -> (Vec<U256>, bool) {
     let ks: Vec<U256> = terms.iter().map(|t| t.0).collect();
     let ps: Vec<U256> = terms.iter().flat_map(|t| t.1.iter().copied()).collect();
@@ -1165,7 +1109,6 @@ fn msm(c: &Curve, terms: &[(U256, Vec<U256>)]) -> (Vec<U256>, bool) {
     ct
 }
 
-/// `sum k_i P_i` on the affine law.
 fn msm_ref(c: &Curve, terms: &[(U256, Aff)]) -> Aff {
     terms
         .iter()
@@ -1182,7 +1125,6 @@ fn multi_scalar_multiplication_follows_the_group_law() {
         let mut cases: Vec<Vec<(U256, Aff)>> = vec![
             vec![(k, p)],
             vec![(k, p), (rng.word(), q)],
-            // Duplicate points, the identity, zero scalars, cancelling terms.
             vec![(k, p), (rng.word(), p), (k, p)],
             vec![(k, c.identity()), (U256::ZERO, q), (rng.word(), p)],
             vec![(U256::ZERO, p), (U256::ZERO, q)],
@@ -1215,8 +1157,6 @@ fn multi_scalar_multiplication_follows_the_group_law() {
     }
 }
 
-/// Every pair of points on small curves with a point of order 2, so that sums
-/// inside the MSM hit the Weierstrass fallback.
 #[test]
 fn multi_scalar_multiplication_on_small_curves_with_two_torsion() {
     let mut rng = Rng(13);
@@ -1283,13 +1223,10 @@ fn multi_scalar_multiplication_validates_every_term() {
             Shape::Edwards => Curve { b: c.a, ..c },
         };
         assert_eq!(msm(&invalid, &good), (zeros.clone(), false), "{name}");
-        // No terms at all (`run_op` sees only the descriptor).
         assert_eq!(msm(&c, &[]), (zeros, false), "{name}");
     }
 }
 
-/// Runs `art` on `args`, returning the output words, the status word, the
-/// recorded events and the gas used.
 fn execute(art: &milkybar_vm::VerifiedArtifact, args: &[U256]) -> (Vec<U256>, Vec<Event>, u64) {
     let mut rec = TraceRecorder::new(usize::MAX);
     let out = art.execute_observed(0, args, &profile(), &mut rec).unwrap();
@@ -1332,7 +1269,6 @@ fn multi_scalar_multiplication_through_the_vm() {
                     .unwrap();
                 let digest = precompile::digest(op, count, &args);
                 if op == EC_MSM_VT {
-                    // Over every scalar: changing the last one changes it.
                     let mut other = args.clone();
                     other[count - 1] = other[count - 1].wrapping_add(U256::ONE);
                     assert_ne!(digest, precompile::digest(op, count, &other));
@@ -1361,8 +1297,6 @@ fn multi_scalar_multiplication_through_the_vm() {
                 };
                 assert_eq!(charged, extra, "{name}: {count} terms");
             }
-            // A term count of 0 or above 256 reads neither array: status 0,
-            // one term's price, no scalar or point reads.
             for count in [0, 257, u64::MAX] {
                 let (ks, ps) = (vec![rng.word()], c.proj(c.point(&mut rng), &mut rng));
                 let args: Vec<U256> = ks.iter().chain(&ps).copied().chain(c.desc()).collect();
@@ -1399,7 +1333,6 @@ fn secret_scalars_and_points_do_not_change_ec_msm_gas_or_events() {
                     .collect::<Vec<_>>(),
             };
             let p = c.point(&mut rng);
-            // Three terms: edge scalars, duplicates, cancelling pairs, invalid points.
             let terms = [
                 (ks[i], pt(i, &mut rng)),
                 (ks[(i + 1) % ks.len()], c.proj(p, &mut rng)),

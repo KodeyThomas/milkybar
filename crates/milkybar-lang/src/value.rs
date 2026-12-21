@@ -1,38 +1,32 @@
-//! Runtime values for the reference interpreter.
-
 use crate::ir::ConstValue;
 use crate::types::{StructDef, Type};
 use crate::u256::U256;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Value {
-    /// An integer already masked to its declared width, or a canonical field value.
     Int(U256),
     Bool(bool),
     Bytes(Vec<u8>),
     Unit,
-    Array(Vec<Value>),
-    Struct(Vec<Value>),
+    Array(Vec<Self>),
+    Struct(Vec<Self>),
 }
 
 impl Value {
-    /// Footprint in 32-byte words: one slot plus the aggregate payload, so `[b""; N]` costs `N + 1`.
     pub fn words(&self) -> u64 {
         match self {
-            Value::Int(_) | Value::Bool(_) | Value::Unit => 1,
-            Value::Bytes(b) => 1 + b.len().div_ceil(32) as u64,
-            Value::Array(items) => 1 + items.iter().map(Value::words).sum::<u64>(),
-            Value::Struct(fields) => 1 + fields.iter().map(Value::words).sum::<u64>(),
+            Self::Int(_) | Self::Bool(_) | Self::Unit => 1,
+            Self::Bytes(b) => 1 + b.len().div_ceil(32) as u64,
+            Self::Array(items) => 1 + items.iter().map(Self::words).sum::<u64>(),
+            Self::Struct(fields) => 1 + fields.iter().map(Self::words).sum::<u64>(),
         }
     }
 
-    /// Whether copying this value allocates aggregate storage.
     pub fn is_aggregate(&self) -> bool {
-        matches!(self, Value::Bytes(_) | Value::Array(_) | Value::Struct(_))
+        matches!(self, Self::Bytes(_) | Self::Array(_) | Self::Struct(_))
     }
 }
 
-/// Convert a compile-time constant to a runtime value, masking integers to their width.
 pub fn const_to_value(cv: &ConstValue, ty: &Type, structs: &[StructDef]) -> Value {
     match (cv, ty) {
         (ConstValue::Int(x, _), Type::U(b)) => Value::Int(x.truncate(b.width())),
@@ -53,7 +47,6 @@ pub fn const_to_value(cv: &ConstValue, ty: &Type, structs: &[StructDef]) -> Valu
                 .map(|(i, (_, t))| const_to_value(i, t, structs))
                 .collect(),
         ),
-        // Unreachable for well-typed programs (the checker validates shapes).
         _ => Value::Unit,
     }
 }

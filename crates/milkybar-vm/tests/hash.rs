@@ -1,7 +1,3 @@
-//! The `vm-isa-2` hash compression ops through the VM: in-place results, the
-//! verifier's stack rules, gas, events and constant-time event streams. The
-//! oracle crate checks the compressions themselves against the FIPS vectors.
-
 mod support;
 
 use milkybar_vm::asm::Program;
@@ -25,8 +21,6 @@ fn profile() -> Profile {
     }
 }
 
-/// Stores the state and block arguments from 0, runs `XOP op 0` on them and
-/// returns the state.
 fn program(op: u8) -> VerifiedArtifact {
     let layout = operands(op, 0).expect("assigned");
     let k: usize = layout.inputs.iter().sum();
@@ -35,7 +29,6 @@ fn program(op: u8) -> VerifiedArtifact {
     for i in (0..k as u64).rev() {
         f.push_u64(32 * i).op(MSTORE);
     }
-    // The block (if any) follows the state; the state is popped first.
     if let [state, _] = layout.inputs {
         f.push_u64(32 * *state as u64);
     }
@@ -44,7 +37,6 @@ fn program(op: u8) -> VerifiedArtifact {
     p.build(&profile(), Some(0)).expect("verifies")
 }
 
-/// SplitMix64.
 fn words(seed: u64) -> impl Iterator<Item = U256> {
     let mut s = seed;
     let mut next = move || {
@@ -74,7 +66,6 @@ fn the_ops_update_the_state_in_place_and_push_nothing() {
             let got: Vec<U256> = output.chunks(32).map(U256::from_be_slice).collect();
             let want = run_hash(op, &args);
             assert_eq!(got, want, "op {op:#x} seed {seed}");
-            // Only the low 32 or 64 bits of each slot are read and written.
             let bits = if op == SHA256_BLOCK { 32 } else { 64 };
             assert!(got.iter().all(|w| w.shift_right(bits) == U256::ZERO));
             let low: Vec<U256> = args
@@ -109,7 +100,6 @@ fn the_verifier_applies_each_op_stack_effect() {
             matches!(err, RejectReason::StackUnderflow { needed, height, .. } if (needed, height) == (k, k - 1)),
             "op {op:#x}: {err:?}"
         );
-        // Nothing is pushed: a pop after the op underflows.
         let err = build(k, 1).unwrap_err();
         assert!(
             matches!(err, RejectReason::StackUnderflow { height: 0, .. }),
@@ -134,7 +124,6 @@ fn gas_and_events_cover_the_op_and_its_operand_ranges() {
         let Event::Step { pc, gas_before, .. } = rec.events[at] else {
             unreachable!()
         };
-        // Memory expansion, if any, is charged first.
         let at = at + usize::from(matches!(rec.events[at + 1], Event::DynamicGas { .. }));
         let mut want = vec![Event::Precompile {
             pc,

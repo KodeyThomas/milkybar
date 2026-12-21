@@ -58,7 +58,6 @@ pub(super) fn protocol_literals(proto: &Protocol) -> BTreeSet<u64> {
     out
 }
 
-/// Every variable name that is sent on a wire, plainly or with `reveal`.
 pub(super) fn wire_sent_names(proto: &Protocol) -> BTreeSet<&str> {
     let mut out = BTreeSet::new();
     for step in &proto.steps {
@@ -73,7 +72,6 @@ pub(super) fn wire_sent_names(proto: &Protocol) -> BTreeSet<&str> {
     out
 }
 
-/// The role that declares `name` as a role-level `public` binding, if any.
 pub(super) fn public_decl<'a>(
     proto: &'a Protocol,
     name: &str,
@@ -262,8 +260,6 @@ pub(super) fn verifier_trusts(
     false
 }
 
-/// Structural equality of two expressions, ignoring source spans: expansion
-/// copies a macro argument and gives each copy its own span.
 pub(super) fn same_expr(a: &Expr, b: &Expr) -> bool {
     match (&a.kind, &b.kind) {
         (ExprKind::Ident(x), ExprKind::Ident(y)) => x == y,

@@ -1,15 +1,7 @@
-//! Lowering-time resolution of `if target_isa() == K` (or `!=`, either side,
-//! under `!`): the taken branch replaces the `if`, the other is dropped, and
-//! once a taken branch always returns, the statements after it are dropped
-//! too. Validation and emission then never see the dead code, so a function
-//! that dispatches on the ISA lowers to exactly the bytecode of its live arm.
-//! Any other condition is left alone.
-
 use milkybar_lang::TARGET_ISA;
 use milkybar_lang::ir::{self, BinOp, Expr, Stmt, UnOp};
 use milkybar_vm::Isa;
 
-/// `program` with every ISA test resolved for `isa`, or `None` if it has none.
 pub(crate) fn resolve(program: &ir::Program, isa: Isa) -> Option<ir::Program> {
     let isa = u64::from(isa.version());
     let bodies = program.funcs.iter().map(|f| &f.body);
@@ -58,7 +50,6 @@ fn block(b: &mut ir::Block, isa: u64) {
             continue;
         };
         stmt(&mut live, isa);
-        // Only a resolved branch cuts what follows; other code is left as written.
         let stop = folded && diverges(&live);
         stmts.push(live);
         if stop {
@@ -88,7 +79,6 @@ fn empty(span: milkybar_lang::Span) -> ir::Block {
     }
 }
 
-/// Whether control never falls out of `s`, as emission's flow analysis sees it.
 fn diverges(s: &Stmt) -> bool {
     match s {
         Stmt::Return { .. } => true,
@@ -100,7 +90,6 @@ fn diverges(s: &Stmt) -> bool {
     }
 }
 
-/// The value of an ISA test: `target_isa()` compared with an integer literal.
 fn test(e: &Expr, isa: u64) -> Option<bool> {
     let is_isa = |e: &Expr| matches!(e, Expr::Call { name, args, .. } if name == TARGET_ISA && args.is_empty());
     let literal = |e: &Expr| match e {

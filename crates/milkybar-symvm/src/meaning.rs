@@ -1,7 +1,3 @@
-//! Reference meanings of the intrinsics (README, section 4.4) that `group.rs` does not give:
-//! SHA-256 and Ristretto255's encoding. None of it shares code with the library bodies or the
-//! precompiles they are checked against.
-
 use curve25519_dalek::edwards::EdwardsPoint;
 use milkybar_vm::U256;
 
@@ -18,7 +14,6 @@ const K: [u32; 64] = [
     0x748f82ee, 0x78a5636f, 0x84c87814, 0x8cc70208, 0x90befffa, 0xa4506ceb, 0xbef9a3f7, 0xc67178f2,
 ];
 
-/// FIPS 180-4 SHA-256.
 pub(crate) fn sha256(data: &[u8]) -> [u8; 32] {
     let mut h: [u32; 8] = [
         0x6a09e667, 0xbb67ae85, 0x3c6ef372, 0xa54ff53a, 0x510e527f, 0x9b05688c, 0x1f83d9ab,
@@ -64,7 +59,6 @@ pub(crate) fn sha256(data: &[u8]) -> [u8; 32] {
     out
 }
 
-/// Arithmetic mod `p = 2^255 - 19`.
 struct Fe;
 
 impl Fe {
@@ -75,26 +69,26 @@ impl Fe {
     }
 
     fn mul(a: U256, b: U256) -> U256 {
-        a.mulmod(b, Fe::p())
+        a.mulmod(b, Self::p())
     }
 
     fn add(a: U256, b: U256) -> U256 {
-        a.addmod(b, Fe::p())
+        a.addmod(b, Self::p())
     }
 
     fn neg(a: U256) -> U256 {
-        Fe::p().wrapping_sub(a).div_rem(Fe::p()).1
+        Self::p().wrapping_sub(a).div_rem(Self::p()).1
     }
 
     fn sub(a: U256, b: U256) -> U256 {
-        Fe::add(a, Fe::neg(b))
+        Self::add(a, Self::neg(b))
     }
 
     fn pow(x: U256, e: U256) -> U256 {
         (0..e.bit_len()).rev().fold(U256::ONE, |acc, i| {
-            let acc = Fe::mul(acc, acc);
+            let acc = Self::mul(acc, acc);
             match e.shift_right(i).0[0] & 1 {
-                1 => Fe::mul(acc, x),
+                1 => Self::mul(acc, x),
                 _ => acc,
             }
         })
@@ -105,40 +99,35 @@ impl Fe {
     }
 
     fn abs(a: U256) -> U256 {
-        match Fe::is_negative(a) {
-            true => Fe::neg(a),
+        match Self::is_negative(a) {
+            true => Self::neg(a),
             false => a,
         }
     }
 
-    /// `sqrt(-1)`, `2^((p - 1) / 4)`.
     fn sqrt_m1() -> U256 {
-        Fe::pow(U256::from_u64(2), Fe::p().shift_right(2))
+        Self::pow(U256::from_u64(2), Self::p().shift_right(2))
     }
 
-    /// RFC 9496 section 4.2 `SQRT_RATIO_M1`: whether `u / v` is square, and the non-negative
-    /// root of `u / v` or of `sqrt(-1) · u / v`.
     fn sqrt_ratio(u: U256, v: U256) -> (bool, U256) {
-        let v3 = Fe::mul(Fe::mul(v, v), v);
-        let v7 = Fe::mul(Fe::mul(v3, v3), v);
-        let e = Fe::p().wrapping_sub(U256::from_u64(5)).shift_right(3);
-        let r = Fe::mul(Fe::mul(u, v3), Fe::pow(Fe::mul(u, v7), e));
-        let check = Fe::mul(v, Fe::mul(r, r));
-        let (correct, flipped) = (check == u, check == Fe::neg(u));
-        let flipped_i = check == Fe::neg(Fe::mul(u, Fe::sqrt_m1()));
+        let v3 = Self::mul(Self::mul(v, v), v);
+        let v7 = Self::mul(Self::mul(v3, v3), v);
+        let e = Self::p().wrapping_sub(U256::from_u64(5)).shift_right(3);
+        let r = Self::mul(Self::mul(u, v3), Self::pow(Self::mul(u, v7), e));
+        let check = Self::mul(v, Self::mul(r, r));
+        let (correct, flipped) = (check == u, check == Self::neg(u));
+        let flipped_i = check == Self::neg(Self::mul(u, Self::sqrt_m1()));
         let r = match flipped || flipped_i {
-            true => Fe::mul(r, Fe::sqrt_m1()),
+            true => Self::mul(r, Self::sqrt_m1()),
             false => r,
         };
-        (correct || flipped, Fe::abs(r))
+        (correct || flipped, Self::abs(r))
     }
 }
 
-/// `1 / sqrt(a - d)` for Ristretto255's `a = -1`, non-negative.
 const INVSQRT_A_MINUS_D: &str = "786c8905cfaffca216c27b91fe01d8409d2f16175a4172be99c8fdaa805d40ea";
 const D: &str = "52036cee2b6ffe738cc740797779e89800700a4d4141d8ab75eb4dca135978a3";
 
-/// The affine coordinates of an Edwards point.
 fn affine(p: &EdwardsPoint) -> (U256, U256) {
     let mut b = p.compress().0;
     let negative = b[31] >> 7 == 1;
@@ -153,7 +142,6 @@ fn affine(p: &EdwardsPoint) -> (U256, U256) {
     (if negative { Fe::neg(x) } else { x }, y)
 }
 
-/// RFC 9496 section 4.3.2: the Ristretto255 encoding of the element `p` stands for.
 pub(crate) fn ristretto_encode(p: &EdwardsPoint) -> [u8; 32] {
     let (x0, y0) = affine(p);
     let t0 = Fe::mul(x0, y0);
@@ -198,7 +186,6 @@ mod tests {
             hexs(sha256(b"")),
             "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
         );
-        // 56 bytes: the length no longer fits the first block.
         let m = b"abcdbcdecdefdefgefghfghighijhijkijkljklmklmnlmnomnopnopq";
         assert_eq!(
             hexs(sha256(m)),
@@ -215,7 +202,6 @@ mod tests {
         assert_eq!(Fe::mul(Fe::mul(r, r), a_minus_d), U256::ONE);
     }
 
-    /// The encoding agrees with dalek's on multiples of the base point, also off by 4-torsion.
     #[test]
     fn ristretto_encoding_is_dalek_s() {
         for k in [0u64, 1, 2, 3, 7, 1 << 40, u64::MAX] {

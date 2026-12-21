@@ -1,18 +1,3 @@
-//! The seam between the attacker search and the runs it searches over (WS18 M9a; the
-//! symbolic VM's README, section 4.6).
-//!
-//! The solver consumes [`RunData`] and never asks how it was built. [`RunSource`] is the one
-//! way the engine builds it: [`Ast`] evaluates the protocol's expressions (`sim.rs`), and the
-//! [`Vm`] evaluates the entry summaries the symbolic VM lifts from the compiled artifact
-//! ([`Summary`], WS18 M9b). WS18 M10 rebases the syntactic HOLDS rules one module at a time:
-//! a source also answers the rules rebased so far ([`RunSource::tag_binding`],
-//! [`RunSource::special_soundness`], [`RunSource::analyze_soundness`], the fragment and
-//! coverage checks and the oracle's slots), and
-//! [`compare_rules`] sets both engines' answers side by side. Everything else the engine reads
-//! from the protocol stays on the AST until later M10 PRs. `attack` uses the AST engine;
-//! [`attack_with_summary`], [`compare`] and [`compare_rules`] are for the engines'
-//! differential (WS18 M11) and its tests.
-
 use std::cell::RefCell;
 
 use rand_core::{CryptoRng, RngCore};
@@ -43,10 +28,7 @@ use crate::ast::{GoalKind, Protocol};
 use crate::group::{Field, GroupId};
 use crate::span::Diagnostic;
 
-/// Builds one run of `sessions` sessions under the attacker's delivery `config`, with the
-/// owner of `rewind` rewound and the marker run of `markers`, if any.
 pub(super) trait RunSource<F: Field> {
-    /// The run over an explicit schedule of `sessions` sessions' events.
     fn run_on<'a, R: RngCore + CryptoRng>(
         &self,
         rng: &'a mut R,
@@ -57,47 +39,26 @@ pub(super) trait RunSource<F: Field> {
         events: &[Event],
     ) -> Result<RunData<'a, R, F>, SimError>;
 
-    /// The sequential schedule: sessions one after another, each message delivered as soon
-    /// as it is sent.
     fn sequential(&self, sessions: usize) -> Vec<Event>;
 
-    /// Why some run this source was asked for could not be built faithfully, if any: the
-    /// driver then reports no goal as holding. The engine skips a configuration whose run
-    /// fails, which is sound only when the failure is the protocol's (an evaluation error);
-    /// a source that cannot tell (the symbolic VM's `UNKNOWN` lift) records it here instead.
     fn gap(&self) -> Option<String> {
         None
     }
 
-    /// A hash tag that settles the agreement `goal`, read from this source's view of the
-    /// protocol (`bind.rs`).
     fn tag_binding(&self, goal: &goals::Agreement<'_>) -> Option<TagBinding>;
 
-    /// Why the derivation search does not apply to `verifier`'s goals, if it does not
-    /// (`fragment.rs`).
     fn in_fragment(&self, verifier: &str) -> Result<(), String>;
 
-    /// What the delivery menu misses for an agreement goal, if anything (`coverage.rs`).
     fn agreement_coverage_gap(&self, goal: &GoalKind) -> Option<String>;
 
-    /// What the secrecy search misses, if anything (`coverage.rs`).
     fn secrecy_coverage_gap(&self) -> Option<String>;
 
-    /// The send slots of a session and what the verifier compares each delivered value
-    /// with, for the oracle search.
     fn oracle_slots(&self, verifier: &str) -> Vec<Slot<'_>>;
 
-    /// A replay of `trace`'s draws and deliveries, for the declared counts' agreement
-    /// re-check.
     fn replay(&self, trace: &AttackTrace) -> Result<Box<dyn Replayed + '_>, String>;
 
-    /// The proof structure of the soundness goal `verifier accepts => knows owner.witness`
-    /// and its gate, read from this source's view of the protocol (`soundness.rs`).
     fn analyze_soundness(&self, verifier: &str, owner: &str, witness: &str) -> SoundnessShape<F>;
 
-    /// Why the verifier's acceptance implies knowledge of `owner.witness` by special
-    /// soundness, read from this source's view of the protocol (`special.rs`); `run` is an
-    /// honest run.
     fn special_soundness<R: RngCore + CryptoRng>(
         &self,
         run: &RunData<'_, R, F>,
@@ -106,7 +67,6 @@ pub(super) trait RunSource<F: Field> {
         witness: &str,
     ) -> Option<String>;
 
-    /// [`RunSource::run_on`] over the sequential schedule.
     fn run<'a, R: RngCore + CryptoRng>(
         &self,
         rng: &'a mut R,
@@ -120,7 +80,6 @@ pub(super) trait RunSource<F: Field> {
     }
 }
 
-/// The AST engine: runs evaluate the protocol's expressions.
 #[derive(Clone, Copy)]
 pub(super) struct Ast<'p>(pub(super) &'p Protocol);
 
@@ -180,8 +139,6 @@ impl<F: Field> RunSource<F> for Ast<'_> {
     }
 }
 
-/// The symbolic VM's runs: every binding and assertion evaluated from the entry summaries.
-/// Anything a summary cannot answer is a [`RunSource::gap`].
 pub(super) struct Vm<'p> {
     proto: &'p Protocol,
     replayer: Option<&'p dyn TraceReplay>,
@@ -190,7 +147,7 @@ pub(super) struct Vm<'p> {
 }
 
 impl<'p> Vm<'p> {
-    pub(super) fn new(proto: &'p Protocol, summary: &'p Summary) -> Vm<'p> {
+    pub(super) fn new(proto: &'p Protocol, summary: &'p Summary) -> Self {
         Vm {
             proto,
             replayer: None,
@@ -289,19 +246,12 @@ impl<F: Field> RunSource<F> for Vm<'_> {
         summary_slots(self.proto, self.prepared.summary, verifier)
     }
 
-    /// The compiled protocol's replay, when the caller gave one; without it no re-check
-    /// passes.
     fn replay(&self, trace: &AttackTrace) -> Result<Box<dyn Replayed + '_>, String> {
         let replayer = (self.replayer).ok_or("a run the VM source cannot replay")?;
         Ok(Box::new(replayer.replay(trace)?))
     }
 }
 
-/// [`attack`](super::attack) over the runs of `summary` instead of the AST engine's. A run
-/// the summary cannot build where the AST engine would stop with an error (the honest run, a
-/// menu run) leaves every goal `UNKNOWN`. `replayer` replays an attack on the compiled
-/// protocol for the declared counts' agreement re-check; without one, an agreement attack
-/// that needs the re-check is `UNKNOWN`.
 pub fn attack_with_summary<R: RngCore + CryptoRng>(
     proto: &Protocol,
     summary: &Summary,
@@ -333,14 +283,12 @@ pub fn attack_with_summary<R: RngCore + CryptoRng>(
             exhaustive: false,
             sessions: sessions(proto),
             notes: Vec::new(),
-            // Every verdict is UNKNOWN: there is no ATTACK to replay.
             replay_required: false,
         }),
         (report, _) => report,
     }
 }
 
-/// Sessions per run: the largest per-role count of the `threat` block, 1 without one.
 fn sessions(proto: &Protocol) -> usize {
     (proto.threat.iter())
         .flat_map(|t| t.sessions.iter().map(|(_, n)| *n as usize))
@@ -348,8 +296,6 @@ fn sessions(proto: &Protocol) -> usize {
         .unwrap_or(1)
 }
 
-/// What one syntactic HOLDS rule concludes for one goal on each engine's view of the
-/// protocol: the reason it gives, or `None` where it does not apply.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct RuleOutcome {
     pub rule: &'static str,
@@ -358,9 +304,6 @@ pub struct RuleOutcome {
     pub vm: Option<String>,
 }
 
-/// The syntactic HOLDS rules rebased onto summaries (WS18 M10), on both engines' views of
-/// the protocol, for every goal they apply to. During the migration a rule may conclude on
-/// the VM only where it concludes on the AST (the symbolic VM's README, section 6.10).
 pub fn compare_rules(proto: &Protocol, summary: &Summary) -> Vec<RuleOutcome> {
     match proto.group_profile().map(|p| p.group) {
         Ok(GroupId::Ristretto255) => rules_in::<curve25519_dalek::Scalar>(proto, summary),
@@ -370,8 +313,6 @@ pub fn compare_rules(proto: &Protocol, summary: &Summary) -> Vec<RuleOutcome> {
 }
 
 fn rules_in<F: Field>(proto: &Protocol, summary: &Summary) -> Vec<RuleOutcome> {
-    // The honest run special soundness checks its reading against; the AST engine's for
-    // both, as the runs agree wherever the summary has no gap.
     let mut rng = Drbg::new(7, 0);
     let honest = RunSource::<F>::run(&Ast(proto), &mut rng, sessions(proto), &[], None, None);
     let outcome = |rule, g, ast, vm| RuleOutcome {
@@ -461,22 +402,14 @@ fn rules_in<F: Field>(proto: &Protocol, summary: &Summary) -> Vec<RuleOutcome> {
         .collect()
 }
 
-/// How the two engines' runs of one protocol compare.
 #[derive(Clone, Debug, Default)]
 pub struct Agreement {
-    /// Runs compared: the honest one, one per delivery option of each slot, a rewinding run
-    /// per role and a marker run.
     pub runs: usize,
-    /// Runs whose `RunData` are equal, or that both engines refuse.
     pub agree: usize,
-    /// Why the VM source could not build some run, if it could not.
     pub gap: Option<String>,
-    /// Runs on which the engines differ, described.
     pub differ: Vec<String>,
 }
 
-/// Builds the same runs from the AST and from `summary`, with the same randomness, and
-/// compares their `RunData` field by field (WS18 M9b's isomorphism test).
 pub fn compare(proto: &Protocol, summary: &Summary, seed: u64) -> Result<Agreement, Diagnostic> {
     match proto.group_profile()?.group {
         GroupId::Ristretto255 => Ok(compare_in::<curve25519_dalek::Scalar>(proto, summary, seed)),
@@ -552,7 +485,6 @@ fn compare_in<F: Field>(proto: &Protocol, summary: &Summary, seed: u64) -> Agree
     out
 }
 
-/// One run both engines build.
 struct Plan<F: Field> {
     sessions: usize,
     config: Vec<Opt<F>>,
@@ -560,7 +492,6 @@ struct Plan<F: Field> {
     markers: Option<MarkerPlan>,
 }
 
-/// The first field on which two runs differ.
 fn diff<R: RngCore + CryptoRng, F: Field>(a: &RunData<R, F>, b: &RunData<R, F>) -> Option<String> {
     let (x, y) = (&a.ctx, &b.ctx);
     if x.atoms.len() != y.atoms.len() {
@@ -653,7 +584,6 @@ fn diff<R: RngCore + CryptoRng, F: Field>(a: &RunData<R, F>, b: &RunData<R, F>) 
     Some(format!("{first} differ {detail}"))
 }
 
-/// SHA-256 in counter mode: the same stream for both engines' runs.
 struct Drbg {
     key: [u8; 32],
     counter: u64,
@@ -661,13 +591,13 @@ struct Drbg {
 }
 
 impl Drbg {
-    fn new(seed: u64, run: usize) -> Drbg {
+    fn new(seed: u64, run: usize) -> Self {
         let key = Sha256::new()
             .chain_update(seed.to_le_bytes())
             .chain_update((run as u64).to_le_bytes())
             .finalize()
             .into();
-        Drbg {
+        Self {
             key,
             counter: 0,
             buf: Vec::new(),

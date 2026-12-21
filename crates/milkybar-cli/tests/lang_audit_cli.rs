@@ -1,6 +1,3 @@
-//! `milkybar lang audit` prints the golden lists of `milkybar-lang/tests/audit` byte for byte
-//! (WS14 M3), and rejects a bad `--secret`.
-
 use std::path::Path;
 use std::process::{Command, Output};
 

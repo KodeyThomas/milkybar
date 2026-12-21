@@ -1,9 +1,3 @@
-//! WS18 M8b: the intrinsic binding (README, section 4.4). On an honest session of
-//! `examples/corpus/schnorr_fiat_shamir.mb`, every entry lifts whole through the pinned library
-//! functions, to the declared meanings' nodes; a body that is not the pinned one, or a row
-//! named with another meaning, is `UNKNOWN`; and without the binding the codec bodies stop
-//! the lift, as at M8a.
-
 use std::collections::HashMap;
 use std::path::Path;
 
@@ -25,7 +19,6 @@ fn word(x: milkybar_lang::U256) -> U256 {
     U256(x.limbs)
 }
 
-/// Each entry call of an honest session: its symbol and byte arguments.
 struct Record<'a> {
     entries: HashMap<&'a str, (&'a LoweredSet, &'a Manifest)>,
     calls: Vec<(String, Vec<Vec<u8>>)>,
@@ -52,7 +45,6 @@ impl Executor for Record<'_> {
     }
 }
 
-/// The manifest's intrinsics: each pinned row's function, by name, with its `body_sha256`.
 fn intrinsics(set: &LoweredSet, group: &Group) -> Vec<Intrinsic> {
     PINS.iter()
         .filter(|p| p.group == group.pin_group())
@@ -67,7 +59,6 @@ fn intrinsics(set: &LoweredSet, group: &Group) -> Vec<Intrinsic> {
         .collect()
 }
 
-/// Lifts every entry call of an honest session, with the intrinsics `bind` gives each artifact.
 fn lifts(
     bind: impl Fn(&LoweredSet, &Group) -> Vec<Intrinsic>,
 ) -> Vec<(String, Result<Lift, Unknown>)> {
@@ -126,8 +117,6 @@ fn every_entry_lifts_whole_through_the_pinned_meanings() {
     for (symbol, l) in &lifts {
         assert!(l.is_ok(), "{symbol}: {l:?}");
     }
-    // The prover draws its nonce, hashes `X` and `R` as point items to the challenge and
-    // stores scalars and coordinates in their codecs.
     let prove = lifted(&lifts, "Prover_step_prove_0");
     let nodes: Vec<&Node> = prove.nodes.iter().map(|(n, _)| n).collect();
     assert!(nodes.iter().any(|n| matches!(n, Node::Wide(_))));
@@ -152,8 +141,6 @@ fn every_entry_lifts_whole_through_the_pinned_meanings() {
     }
     assert!(nodes.iter().any(|n| matches!(n, Node::Encode(..))));
 
-    // The verifier decodes `s` (canonical, a constraint) and reads `X` and `R` from its state;
-    // the final check is a group equality, also a constraint.
     let verify = lifted(&lifts, "Verifier_verify");
     let node = |n: u32| &verify.nodes[n as usize].0;
     assert!(
@@ -175,7 +162,6 @@ fn every_entry_lifts_whole_through_the_pinned_meanings() {
     );
 }
 
-/// The call of a bound row is `UNKNOWN` at its `CALL`, whatever `bind` says against it.
 fn unbound(lifts: &[(String, Result<Lift, Unknown>)]) {
     let prove = lifts
         .iter()

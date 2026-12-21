@@ -1,6 +1,3 @@
-//! The group profile a protocol declares: one group, one wire encoding and one
-//! hash function, shared by every `group` declaration (plan WS9 design 3).
-
 use super::{EncodingId, GroupId, HashId, refusal};
 use crate::ast::{GroupClauses, Ident, Protocol};
 use crate::codes;
@@ -12,39 +9,29 @@ pub struct Profile {
     pub group: GroupId,
     pub encoding: EncodingId,
     pub hash: HashId,
-    /// `false` for a protocol with no group (WS20 part a, phase W): it has no `Scalar` or
-    /// `Point`, so `group` and `encoding` only name the engine instance it runs on, and it hashes
-    /// in its own domain.
     pub grouped: bool,
 }
 
-/// The hash domain a profile uses (decision D7).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Domain {
-    /// `milkybar-v1`, frozen: the bytes every existing protocol hashes today.
     V1,
-    /// `milkybar-v2`, which also binds the group, encoding and hash ids.
     V2,
 }
 
 impl Profile {
-    /// What `group G = Ristretto255;`, and a protocol with no `group` line, mean:
-    /// a permanent, exact alias of `Ristretto255 encoding ristretto255 hash sha256`.
-    pub const LEGACY: Profile = Profile {
+    pub const LEGACY: Self = Self {
         group: GroupId::Ristretto255,
         encoding: EncodingId::Ristretto255,
         hash: HashId::Sha256,
         grouped: true,
     };
 
-    /// No group, hash SHA-256: a protocol with a WS20 declaration and no `group` line.
-    pub const NONE: Profile = Profile {
+    pub const NONE: Self = Self {
         grouped: false,
-        ..Profile::LEGACY
+        ..Self::LEGACY
     };
 
-    /// `Secp256k1 encoding sec1_compressed hash sha256`.
-    pub const SECP256K1: Profile = Profile {
+    pub const SECP256K1: Self = Self {
         group: GroupId::Secp256k1,
         encoding: EncodingId::Sec1Compressed,
         hash: HashId::Sha256,
@@ -59,8 +46,6 @@ impl Profile {
         }
     }
 
-    /// The ids `milkybar-v2` binds after its name: group, encoding and hash, each `none` but the
-    /// hash for a protocol with no group (WS20 part a, §3.1). `None` in the `milkybar-v1` domain.
     pub fn domain_ids(self) -> Option<[&'static str; 3]> {
         let hash = self.hash.spec().name;
         match (self.domain(), self.grouped) {
@@ -82,8 +67,6 @@ impl fmt::Display for Profile {
 }
 
 impl Protocol {
-    /// The profile every `group` declaration agrees on; [`Profile::LEGACY`] when
-    /// the protocol has none. Errors carry the span of the offending name.
     pub fn group_profile(&self) -> Result<Profile, Diagnostic> {
         let decls = self
             .groups
@@ -119,18 +102,12 @@ impl Protocol {
         }
     }
 
-    /// The span of the first `group` declaration, if there is one.
     pub fn group_span(&self) -> Option<Span> {
         let spec = self.group_spec.as_ref().map(|g| g.span);
         self.groups.first().map(|g| g.span).or(spec)
     }
 }
 
-/// The same protocol over another group profile, as source: each legacy profile declaration,
-/// `= Ristretto255;` or the explicit `Ristretto255 encoding ristretto255 hash sha256;` (with or
-/// without a generator), names `profile` instead, and a protocol without a `group` line gets the
-/// generator-less `group <profile>;`. The rewrite is textual, so the rest of the source keeps
-/// its bytes. `None` if the source has no `protocol ... {`.
 pub fn twin(source: &str, profile: Profile) -> Option<String> {
     let start = source.find("protocol")?;
     let open = start + source[start..].find('{')? + 1;
@@ -145,7 +122,6 @@ pub fn twin(source: &str, profile: Profile) -> Option<String> {
     })
 }
 
-/// Refuses every profile but [`Profile::LEGACY`] in a layer that supports only it.
 pub fn require_legacy(proto: &Protocol, layer: &str) -> Result<(), Diagnostic> {
     let profile = proto.group_profile()?;
     if profile == Profile::LEGACY {

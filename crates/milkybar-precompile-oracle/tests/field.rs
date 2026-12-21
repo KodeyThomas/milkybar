@@ -1,6 +1,3 @@
-//! The 256-bit field precompiles against `crypto-bigint`, over pinned and
-//! seeded random moduli and operands, canonical and not.
-
 use crypto_bigint::{NonZero, U256 as Big};
 use milkybar_vm::U256;
 use milkybar_vm::precompile::{
@@ -19,7 +16,6 @@ fn mul_mod(a: Big, b: Big, m: Big) -> Big {
     r.resize::<4>()
 }
 
-/// Square and multiply from the top bit of the exponent.
 fn pow_mod(a: Big, e: Big, m: Big) -> Big {
     (0..256).rev().fold(Big::ONE, |x, i| {
         let x = mul_mod(x, x, m);
@@ -31,13 +27,11 @@ fn pow_mod(a: Big, e: Big, m: Big) -> Big {
     })
 }
 
-/// `x^((m-1)/2) mod m`: `m - 1` for a non-residue modulo a prime `m`.
 fn euler(x: U256, m: U256) -> U256 {
     let e = big(m).wrapping_sub(&Big::ONE).shr_vartime(1);
     U256(pow_mod(big(x), e, big(m)).to_words())
 }
 
-/// The oracle for every op but `F_SQRT`: `None` when the status must be 0.
 fn oracle(op: u8, args: &[U256]) -> Option<U256> {
     let (&m, xs) = args.split_last().unwrap();
     let elements = if op == F_POW { &xs[..1] } else { xs };
@@ -75,7 +69,6 @@ fn hex(s: &str) -> U256 {
     U256::from_be_slice(&b)
 }
 
-/// Moduli `lib/lang` uses, extremes, small and composite ones, and invalid ones.
 fn pinned_moduli() -> Vec<U256> {
     let mut ms: Vec<U256> = [
         "7fffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffed",
@@ -93,7 +86,6 @@ fn pinned_moduli() -> Vec<U256> {
     ms
 }
 
-/// SplitMix64.
 struct Rng(u64);
 
 impl Rng {
@@ -104,13 +96,11 @@ impl Rng {
         z ^ (z >> 31)
     }
 
-    /// A word of `bits` random bits.
     fn word(&mut self, bits: u32) -> U256 {
         let w = U256([self.next(), self.next(), self.next(), self.next()]);
         w.shift_right(256 - bits)
     }
 
-    /// Mostly canonical modulo `m`, sometimes not.
     fn element(&mut self, m: U256) -> U256 {
         match self.next() % 16 {
             0 => U256::ZERO,
@@ -168,8 +158,6 @@ fn random_moduli_and_operands_match_the_oracle() {
     }
 }
 
-/// Primes with 2-adicities 1 to 32: the `lib/lang` moduli, small ones,
-/// Goldilocks, and the BN254 and BLS12-381 scalar fields.
 fn primes() -> Vec<U256> {
     let mut ps: Vec<U256> = [
         "7fffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffed",
@@ -186,8 +174,6 @@ fn primes() -> Vec<U256> {
     ps
 }
 
-/// Status 1 exactly for a residue `a` and a non-residue `z` modulo a prime,
-/// with the even root.
 #[test]
 fn square_roots_modulo_primes_are_exact() {
     let mut rng = Rng(0x5097);
@@ -217,13 +203,11 @@ fn square_roots_modulo_primes_are_exact() {
             } else {
                 assert_eq!(r, U256::ZERO);
             }
-            // A residue `z` (here 4) never passes.
             assert_eq!(run(F_SQRT, &[a, U256::from_u64(4), p]), (U256::ZERO, false));
         }
     }
 }
 
-/// Status 1 means a non-residue `z` by Euler's criterion and an even root.
 fn check_sound(a: U256, z: U256, m: U256) {
     let (r, ok) = run(F_SQRT, &[a, z, m]);
     if ok {
@@ -235,9 +219,6 @@ fn check_sound(a: U256, z: U256, m: U256) {
     }
 }
 
-/// On a composite modulus there is no guarantee to find a root, but a root
-/// returned is one: exhaustively over small composites (Carmichael numbers
-/// included), then over random odd moduli.
 #[test]
 fn square_roots_modulo_any_odd_modulus_are_sound() {
     for m in [9, 15, 21, 25, 45, 91, 105, 561].map(U256::from_u64) {

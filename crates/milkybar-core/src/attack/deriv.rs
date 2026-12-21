@@ -10,70 +10,49 @@ use crate::ast::Protocol;
 use crate::group::{Field, Fq};
 use crate::term::{Value, hash};
 
-/// Where a term of a derivation comes from: a value that exists in any run of
-/// the same protocol at the same point.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(super) enum ItemPath {
-    /// The value `session`'s wire at global slot `slot` sent on the wire.
     Wire { slot: usize },
-    /// A role-level `public` binding.
     Public { role: String, var: String },
-    /// A `hash_scalar` the attacker computes from values it already holds;
-    /// `atom` indexes the probe run's atom table. Replay cannot rebuild it, so
-    /// a candidate that uses one is never confirmed: it fails closed to
-    /// `UNKNOWN`, and the hash-recomputation oracle gets its turn.
     Hash { atom: usize },
 }
 
 #[derive(Clone, Debug)]
 pub(super) enum DAtom<F: Field> {
-    /// The constants 1 and G.
     One,
     Gen,
-    /// A declared generator by name, for a constant point over several.
     Generator(String),
-    /// The value of the message being rewritten, before the attacker touched it.
     Base,
     Item(ItemPath),
-    /// Product of two seen values (scalar × scalar, or scalar × point).
-    Mul(Box<DAtom<F>>, Box<DAtom<F>>),
-    /// A literal scalar (used by the soundness forger for hash payloads).
+    Mul(Box<Self>, Box<Self>),
     Const(F),
-    /// `hash_scalar(tag, args...)` recomputed concretely when the delivery is
-    /// resolved. Only the soundness forger builds this, so it never enters the
-    /// agreement derivation search.
-    HashScalar {
-        tag: String,
-        args: Vec<DAtom<F>>,
-    },
-    /// A concrete value delivered whole, as the only term of a derivation. The
-    /// oracle search justifies it from the attacker's knowledge separately.
+    HashScalar { tag: String, args: Vec<Self> },
     Forced(Value),
 }
 
 impl<F: Field> DAtom<F> {
     fn name(&self, names: &[(ItemPath, String)], base: &str, gen_name: &str) -> String {
         match self {
-            DAtom::One => "1".into(),
-            DAtom::Gen => gen_name.to_string(),
-            DAtom::Generator(g) => g.clone(),
-            DAtom::Base => base.to_string(),
-            DAtom::Item(p) => lookup_name(names, p),
-            DAtom::Mul(a, b) => {
+            Self::One => "1".into(),
+            Self::Gen => gen_name.to_string(),
+            Self::Generator(g) => g.clone(),
+            Self::Base => base.to_string(),
+            Self::Item(p) => lookup_name(names, p),
+            Self::Mul(a, b) => {
                 let inner = format!(
                     "{}*{}",
                     a.name(names, base, gen_name),
                     b.name(names, base, gen_name)
                 );
-                if matches!(**a, DAtom::Mul(..)) || matches!(**b, DAtom::Mul(..)) {
+                if matches!(**a, Self::Mul(..)) || matches!(**b, Self::Mul(..)) {
                     format!("({inner})")
                 } else {
                     inner
                 }
             }
-            DAtom::Const(s) => scalar_literal(s),
-            DAtom::HashScalar { tag, .. } => format!("hash_scalar({tag}, ..)"),
-            DAtom::Forced(v) => v.display(),
+            Self::Const(s) => scalar_literal(s),
+            Self::HashScalar { tag, .. } => format!("hash_scalar({tag}, ..)"),
+            Self::Forced(v) => v.display(),
         }
     }
 }
@@ -82,8 +61,7 @@ fn lookup_name(names: &[(ItemPath, String)], path: &ItemPath) -> String {
     names
         .iter()
         .find(|(p, _)| p == path)
-        .map(|(_, n)| n.clone())
-        .unwrap_or_else(|| "?".into())
+        .map_or_else(|| "?".into(), |(_, n)| n.clone())
 }
 
 #[derive(Clone, Debug)]
@@ -96,7 +74,6 @@ pub(super) struct DerivTerm<F: Field> {
 pub(super) struct Deriv<F: Field> {
     pub(super) point: bool,
     pub(super) terms: Vec<DerivTerm<F>>,
-    /// The derivation rendered as `R' = R + 1*G`.
     pub(super) text: String,
 }
 
@@ -105,7 +82,6 @@ impl<F: Field> Deriv<F> {
         self.text.clone()
     }
 
-    /// A constant delivery, built from literals and generators alone.
     pub(super) fn is_constant(&self) -> bool {
         self.terms.iter().all(|t| {
             matches!(
@@ -128,9 +104,6 @@ fn positive_small_int<F: Field>(s: &F) -> Option<u128> {
     Some(mag)
 }
 
-/// The scalar as a signed integer when it is exactly one that fits in i128.
-/// Field elements are residues; anything larger falls back to an exact decimal
-/// rendering rather than being approximated.
 pub(super) fn scalar_small_int<F: Field>(s: &F) -> Option<i128> {
     if *s == F::ZERO {
         return Some(0);
@@ -149,9 +122,6 @@ pub(super) fn scalar_small_int<F: Field>(s: &F) -> Option<i128> {
     None
 }
 
-/// Write a coefficient as an exact rational `p/q` when it is one with a
-/// denominator up to 1024; otherwise the caller renders the exact decimal
-/// field element. Never lossy.
 pub(super) fn ratio_coef<F: Field>(c: &F) -> Option<(i128, i128)> {
     if *c == F::ZERO {
         return Some((0, 1));
@@ -166,9 +136,6 @@ pub(super) fn ratio_coef<F: Field>(c: &F) -> Option<(i128, i128)> {
     None
 }
 
-/// Canonical decimal integer of a scalar (its residue in 0..p), exact for any
-/// size. Used when no small rational representation exists, so a receipt never
-/// loses a coefficient.
 fn scalar_decimal<F: Field>(c: &F) -> String {
     let mut bytes = c.to_le_bytes();
     let mut digits: Vec<u8> = Vec::new();
@@ -191,7 +158,6 @@ fn scalar_decimal<F: Field>(c: &F) -> String {
     String::from_utf8(digits).unwrap_or_else(|_| "0".into())
 }
 
-/// Exact scalar literal, used when no small rational representation exists.
 fn scalar_literal<F: Field>(c: &F) -> String {
     match ratio_coef(c) {
         Some((p, 1)) => p.to_string(),
@@ -200,9 +166,6 @@ fn scalar_literal<F: Field>(c: &F) -> String {
     }
 }
 
-/// `R' = R + 1*G`, `s' = s + 1`, ... — the attacker's receipt. Every
-/// coefficient is exact: small rationals print as `p/q`, everything else as
-/// the exact decimal field element.
 pub(super) fn render_deriv<F: Field>(
     var: &str,
     terms: &[DerivTerm<F>],
@@ -212,31 +175,28 @@ pub(super) fn render_deriv<F: Field>(
     let mut out = String::new();
     for (i, t) in terms.iter().enumerate() {
         let base = t.atom.name(names, var, gen_name);
-        let (sign, body) = match ratio_coef(&t.coef) {
-            Some((p, q)) => {
-                let a = p.unsigned_abs();
-                let body = if p == 0 {
-                    "0".to_string()
-                } else {
-                    match &t.atom {
-                        DAtom::One if q == 1 => a.to_string(),
-                        DAtom::One => format!("{a}/{q}"),
-                        _ if a == 1 && q == 1 => base.clone(),
-                        _ if a == 1 => format!("{base}/{q}"),
-                        _ if q == 1 => format!("{a}*{base}"),
-                        _ => format!("{a}*{base}/{q}"),
-                    }
-                };
-                (if p < 0 { "-" } else { "+" }, body)
-            }
-            None => {
-                let lit = scalar_literal(&t.coef);
-                let body = match &t.atom {
-                    DAtom::One => lit,
-                    _ => format!("{lit}*{base}"),
-                };
-                ("+", body)
-            }
+        let (sign, body) = if let Some((p, q)) = ratio_coef(&t.coef) {
+            let a = p.unsigned_abs();
+            let body = if p == 0 {
+                "0".to_string()
+            } else {
+                match &t.atom {
+                    DAtom::One if q == 1 => a.to_string(),
+                    DAtom::One => format!("{a}/{q}"),
+                    _ if a == 1 && q == 1 => base.clone(),
+                    _ if a == 1 => format!("{base}/{q}"),
+                    _ if q == 1 => format!("{a}*{base}"),
+                    _ => format!("{a}*{base}/{q}"),
+                }
+            };
+            (if p < 0 { "-" } else { "+" }, body)
+        } else {
+            let lit = scalar_literal(&t.coef);
+            let body = match &t.atom {
+                DAtom::One => lit,
+                _ => format!("{lit}*{base}"),
+            };
+            ("+", body)
         };
         if i == 0 {
             if sign == "-" {
@@ -369,9 +329,6 @@ fn atom_dual<R: RngCore + CryptoRng, F: Field>(
     }
 }
 
-/// Rebuild a derived delivery from the values a run has produced so far. A
-/// failure here is a bug in the search, never a quiet fallback: the caller turns
-/// it into an error.
 pub(super) fn resolve_deriv<R: RngCore + CryptoRng, F: Field>(
     d: &Deriv<F>,
     base: &Dual<F>,
@@ -387,7 +344,6 @@ pub(super) fn resolve_deriv<R: RngCore + CryptoRng, F: Field>(
                 ..
             },
         ] => return Some(ctx.opaque(format!("forced#{cur_slot}"), v.clone())),
-        // A whole copy needs no scaling, so it can carry Bytes as well.
         [DerivTerm { atom, coef }] if *coef == F::ONE => {
             atom_dual(atom, base, cur_slot, wires, longterm, ctx)?
         }
@@ -413,8 +369,6 @@ pub(super) fn resolve_deriv<R: RngCore + CryptoRng, F: Field>(
     typed.then_some(acc)
 }
 
-/// Constants tried as attacker deliveries for secrecy: small integers, a few
-/// reciprocals, and integer literals the protocol mentions (up to a fixed cap).
 pub(super) fn secrecy_constants<F: Field>(proto: &Protocol) -> Vec<F> {
     let mut out: Vec<F> = Vec::new();
     let mut push = |s: F| {

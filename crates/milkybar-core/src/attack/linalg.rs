@@ -15,7 +15,7 @@ pub(super) struct Echelon<F: Coeff> {
 impl<F: Coeff> Echelon<F> {
     #[cfg(test)]
     pub(super) fn new(nb: usize, track: bool) -> Self {
-        Echelon {
+        Self {
             rows: Vec::new(),
             nb,
             track,
@@ -25,7 +25,7 @@ impl<F: Coeff> Echelon<F> {
     }
 
     pub(super) fn new_with_budget(nb: usize, track: bool, budget: WorkBudget) -> Self {
-        Echelon {
+        Self {
             rows: Vec::new(),
             nb,
             track,
@@ -82,17 +82,15 @@ impl<F: Coeff> Echelon<F> {
                     return None;
                 }
                 let inv = v[p].invert();
-                for x in v.iter_mut() {
+                for x in &mut v {
                     *x *= inv;
                 }
-                for x in combo.iter_mut() {
+                for x in &mut combo {
                     *x *= inv;
                 }
                 self.rows.push((p, v, combo));
                 None
             }
-            // The vector is a linear combination of the earlier ones: its
-            // tracked coefficients are a null-space certificate.
             None if self.track => Some(combo),
             None => None,
         }
@@ -130,7 +128,7 @@ pub(super) struct Space<F: Coeff> {
 impl<F: Coeff> Space<F> {
     #[cfg(test)]
     pub(super) fn build(polys: &[Poly<F>], track: bool) -> Self {
-        Space::build_bounded(polys, track, WorkBudget::unlimited()).0
+        Self::build_bounded(polys, track, WorkBudget::unlimited()).0
     }
 
     pub(super) fn build_bounded(
@@ -140,7 +138,7 @@ impl<F: Coeff> Space<F> {
     ) -> (Self, bool) {
         let empty = |truncated| {
             (
-                Space {
+                Self {
                     echelon: Echelon::new_with_budget(polys.len(), track, budget.clone()),
                     monos: HashMap::new(),
                 },
@@ -149,7 +147,7 @@ impl<F: Coeff> Space<F> {
         };
         if polys.is_empty() {
             return (
-                Space {
+                Self {
                     echelon: Echelon::new_with_budget(0, track, budget),
                     monos: HashMap::new(),
                 },
@@ -193,7 +191,7 @@ impl<F: Coeff> Space<F> {
             echelon.insert(v, i);
         }
         let truncated = truncated_rows || echelon.truncated || keep < rows;
-        (Space { echelon, monos }, truncated)
+        (Self { echelon, monos }, truncated)
     }
 
     pub(super) fn query(&self, p: &Poly<F>) -> Option<Vec<F>> {

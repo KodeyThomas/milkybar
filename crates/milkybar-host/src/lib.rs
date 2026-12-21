@@ -1,6 +1,3 @@
-//! The session host: runs every role of a lowered protocol on the VM, one or more sessions in a
-//! row, with the randomness and the network supplied by the caller. See the crate README.
-
 mod network;
 #[cfg(feature = "oracle")]
 pub mod oracle;
@@ -23,15 +20,12 @@ pub use network::{
     RngDraws, ScriptedNetwork, SplitMix64, TraceDraws, wire_bytes,
 };
 
-/// One VM call: an entry of a role (`role` is `None` for the global `verify`) in a session
-/// (`None` for the role-level setup, which runs once).
 #[derive(Debug, Clone)]
 pub struct Step {
     pub session: Option<usize>,
     pub role: Option<usize>,
     pub symbol: String,
     pub outcome: Outcome,
-    /// The failing `assert` of a `REVERT`.
     pub rejected: Option<AssertSite>,
 }
 
@@ -41,8 +35,6 @@ impl Step {
     }
 }
 
-/// A completed run: every call in order, the state after the role-level setup, and each
-/// session's result.
 #[derive(Debug, Clone, Default)]
 pub struct Run {
     pub steps: Vec<Step>,
@@ -55,7 +47,6 @@ impl Run {
         self.steps.iter().map(Step::gas).sum()
     }
 
-    /// The call of `symbol` in `session`, if it ran (setup entries have no session).
     pub fn step(&self, session: Option<usize>, symbol: &str) -> Option<&Step> {
         self.steps
             .iter()
@@ -63,17 +54,13 @@ impl Run {
     }
 }
 
-/// A trap, exhaustion or harness error: the run proves nothing.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Unknown {
-    /// The role, or `verify` for the global block.
     pub role: String,
     pub symbol: String,
     pub session: Option<usize>,
-    /// 1-based line of [`Generated::program`] (the `<Protocol>.mb` `milkybar compile` writes).
     pub line: Option<usize>,
     pub reason: String,
-    /// Out of gas or a profile-limit trap.
     pub exhausted: bool,
 }
 
@@ -90,29 +77,21 @@ impl std::fmt::Display for Unknown {
     }
 }
 
-/// Entry outcomes by symbol and arguments.
 type Memo = Mutex<HashMap<(String, Vec<u8>), Outcome>>;
 
-/// Runs a protocol's lowered roles. The role-level setup entries run once; each session then
-/// runs every step and `verify` entry from the post-setup states, as `runtime::replay` and the
-/// attack engine do.
 pub struct Host<'a> {
     pub g: &'a Generated,
     pub artifacts: &'a Artifacts,
     pub profile: Profile,
-    /// Sessions per run; [`Generated::sessions`] gives the protocol's own.
     pub sessions: usize,
     entries: HashMap<&'a str, (&'a LoweredSet, &'a Manifest)>,
-    /// The entry holding each generated `assert`, by [`AssertSite::line`].
     assert_entry: HashMap<usize, &'a str>,
-    /// Per entry, the [`Generated::source`] line that first reads each of its draws.
     draw_lines: HashMap<&'a str, Vec<Option<usize>>>,
-    /// With [`Host::memoized`]: each entry's outcome by its arguments.
     memo: Option<Memo>,
 }
 
 impl<'a> Host<'a> {
-    pub fn new(g: &'a Generated, artifacts: &'a Artifacts, profile: Profile) -> Host<'a> {
+    pub fn new(g: &'a Generated, artifacts: &'a Artifacts, profile: Profile) -> Self {
         let entries = artifacts
             .all()
             .flat_map(|set| {
@@ -141,20 +120,15 @@ impl<'a> Host<'a> {
         }
     }
 
-    /// Cache every entry's outcome by its arguments, so runs that share a prefix (as a fuzzer's
-    /// do) execute it once. Entries are pure functions of their arguments.
-    pub fn memoized(mut self) -> Host<'a> {
+    pub fn memoized(mut self) -> Self {
         self.memo = Some(Mutex::default());
         self
     }
 
-    /// The entry whose body holds the generated `assert` at `site`.
     pub fn entry_of(&self, site: &AssertSite) -> Option<&'a str> {
         self.assert_entry.get(&site.line).copied()
     }
 
-    /// Run the setup once and then [`Host::sessions`] sessions. Any trap or exhaustion aborts the
-    /// whole run as [`Unknown`].
     pub fn run(&self, draws: &mut dyn Draws, net: &mut dyn Network) -> Result<Run, Unknown> {
         let (g, n) = (self.g, self.g.roles.len());
         let mut run = Run::default();
@@ -179,8 +153,6 @@ impl<'a> Host<'a> {
             self.call(None, call, &mut rand, &mut setup, net, &mut run)?;
         }
         run.setup = setup.clone();
-        // Each role's `state` fields persist from session to session: an entry loads them from
-        // the role's store and one that completes stores them back (WS20 part b).
         let persistent: Vec<Vec<(usize, usize)>> = (g.roles.iter())
             .map(|r| {
                 (r.state.iter().filter(|v| v.persistent))
@@ -215,7 +187,6 @@ impl<'a> Host<'a> {
         Ok(run)
     }
 
-    /// One role entry: its state, delivered inbox and draws in, its state and outbox out.
     fn call(
         &self,
         session: Option<usize>,
@@ -252,8 +223,6 @@ impl<'a> Host<'a> {
         ];
         let args: Vec<&[u8]> = args.iter().filter(|a| a.0).map(|a| a.1).collect();
         let step = self.execute(session, Some(call.role), &e.symbol, &args)?;
-        // A draw the source lacks is fine only if the entry stopped at an `assert` before reading
-        // it, as `runtime::replay` stops a role before its later bindings.
         if let Some((k, reason)) = missing {
             let read = self.draw_lines.get(e.symbol.as_str()).and_then(|l| l[k]);
             let stopped_before = |site: &AssertSite| read.is_some_and(|line| site.line < line);
@@ -278,16 +247,12 @@ impl<'a> Host<'a> {
                     let bytes = &output[at..at + len];
                     s.sent[slot.message] = Some(bytes.to_vec());
                     s.delivered[slot.message] = match (&m.channel, session) {
-                        // A delivery of another length than the slot's is
-                        // dropped, so its receiver stops, as `Value::transmit`
-                        // has it.
                         (Channel::Wire { .. }, Some(session)) => {
                             match net.deliver(session, slot.message, bytes) {
                                 Delivery::Deliver(b) => Some(b).filter(|b| b.len() == len),
                                 Delivery::Drop => None,
                             }
                         }
-                        // A `knows` import is not on the wire: the network never sees it.
                         _ => Some(bytes.to_vec()),
                     };
                 }
@@ -299,7 +264,6 @@ impl<'a> Host<'a> {
         Ok(())
     }
 
-    /// A stopped role sends nothing, but the network may deliver in its name.
     fn inject(&self, session: Option<usize>, call: &Call, s: &mut Session, net: &mut dyn Network) {
         let Some(session) = session else { return };
         for slot in &self.g.roles[call.role].entries[call.entry].outbox {
@@ -312,7 +276,6 @@ impl<'a> Host<'a> {
         }
     }
 
-    /// The global `verify` block over the final states of the roles it reads, if none aborted.
     fn global(&self, session: usize, s: &mut Session, run: &mut Run) -> Result<(), Unknown> {
         let Some(gv) = &self.g.global_verify else {
             return Ok(());
@@ -336,8 +299,6 @@ impl<'a> Host<'a> {
         Ok(())
     }
 
-    /// Execute an entry: a success or a `REVERT` with a known `assert`, anything else is
-    /// [`Unknown`].
     fn execute(
         &self,
         session: Option<usize>,
@@ -371,18 +332,17 @@ impl<'a> Host<'a> {
         let cached = memo
             .as_ref()
             .and_then(|(m, key)| m.lock().ok()?.get(key).cloned());
-        step.outcome = match cached {
-            Some(outcome) => outcome,
-            None => {
-                let outcome = set
-                    .artifact
-                    .execute(manifest.function_index, &words, &self.profile)
-                    .map_err(|e| self.unknown(&step, format!("{e:?}")))?;
-                if let Some((m, key)) = memo {
-                    m.lock().map(|mut m| m.insert(key, outcome.clone())).ok();
-                }
-                outcome
+        step.outcome = if let Some(outcome) = cached {
+            outcome
+        } else {
+            let outcome = set
+                .artifact
+                .execute(manifest.function_index, &words, &self.profile)
+                .map_err(|e| self.unknown(&step, format!("{e:?}")))?;
+            if let Some((m, key)) = memo {
+                m.lock().map(|mut m| m.insert(key, outcome.clone())).ok();
             }
+            outcome
         };
         let source = &self.artifacts.source;
         match &step.outcome {
@@ -428,9 +388,6 @@ impl<'a> Host<'a> {
     }
 }
 
-/// The draws of a run. An eager source ([`Draws::whole_session`]) gives every draw of a session
-/// at its start, in [`Generated::draws`] order; otherwise each draw is taken when its entry runs,
-/// so a binding a stopped role never reaches takes nothing.
 struct Rand<'a> {
     g: &'a Generated,
     draws: &'a mut dyn Draws,
@@ -443,7 +400,6 @@ impl Rand<'_> {
         self.draws.draw(session, i, &self.g.draws[i])
     }
 
-    /// Start the setup (`None`) or a session: an eager source gives all its draws now.
     fn begin(&mut self, session: Option<usize>) -> Result<(), Unknown> {
         if !self.eager {
             return Ok(());
@@ -464,8 +420,6 @@ impl Rand<'_> {
         Ok(())
     }
 
-    /// The `rand` argument of an entry that is about to run and, from a lazy source, its first
-    /// missing draw (position in the entry, reason), which reads as zeros.
     fn take(
         &mut self,
         session: Option<usize>,
@@ -484,8 +438,6 @@ impl Rand<'_> {
     }
 }
 
-/// Per entry, the line of [`Generated::source`] that first reads each draw: the generated code
-/// copies draw `k` into `rnd_k` at the top of the entry and reads it where the binding is.
 fn draw_lines(g: &Generated) -> HashMap<&str, Vec<Option<usize>>> {
     let lines: Vec<&str> = g.source.lines().collect();
     let reads = |line: &str, name: &str| {
@@ -516,8 +468,6 @@ fn draw_lines(g: &Generated) -> HashMap<&str, Vec<Option<usize>>> {
         .collect()
 }
 
-/// The source span recorded at a trap `pc`, or the nearest one before it in the same function
-/// (as `milkybar_lower::Lowered::span_at`).
 fn span_at(set: &LoweredSet, pc: u32) -> Option<milkybar_lang::Span> {
     let function = set.functions.iter().find_map(|f| {
         let start = set.artifact.funcs()[f.vm_index].entry_pc;

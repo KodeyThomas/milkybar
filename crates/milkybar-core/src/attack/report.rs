@@ -7,13 +7,10 @@ use crate::group::Field;
 use crate::term::Value;
 
 impl Verdict {
-    /// Appends the bounds a HOLDS or UNKNOWN was reached under, so a verdict
-    /// that changes when the goal set does shows why. A confirmed ATTACK and
-    /// the other verdicts do not depend on any bound.
     pub(super) fn within(self, bounds: &str) -> Self {
         match self {
-            Verdict::Holds(m) => Verdict::Holds(format!("{m}; bounds: {bounds}")),
-            Verdict::Unknown(m) => Verdict::Unknown(format!("{m}; bounds: {bounds}")),
+            Self::Holds(m) => Self::Holds(format!("{m}; bounds: {bounds}")),
+            Self::Unknown(m) => Self::Unknown(format!("{m}; bounds: {bounds}")),
             v => v,
         }
     }
@@ -95,7 +92,6 @@ pub(super) fn trace_of<R: RngCore + CryptoRng, F: Field>(run: &RunData<'_, R, F>
         .collect()
 }
 
-/// The structured, replayable form of a confirming run.
 pub(super) fn attack_trace<R: RngCore + CryptoRng, F: Field>(
     run: &RunData<'_, R, F>,
     claim: AttackClaim,

@@ -1,5 +1,3 @@
-//! Lexer token definitions for the implementation-tier language.
-
 use crate::span::Span;
 use crate::types::Bits;
 use crate::u256::U256;
@@ -7,14 +5,8 @@ use crate::u256::U256;
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum TokenKind {
     Ident(String),
-    /// Unsigned integer literal; the type suffix is carried in `suffix`.
-    Int {
-        value: U256,
-        suffix: Option<Bits>,
-    },
-    /// Byte-string literal body (raw bytes, escapes decoded).
+    Int { value: U256, suffix: Option<Bits> },
     Bytes(Vec<u8>),
-    /// A `test "name"` label.
     Str(String),
 
     Struct,
@@ -34,21 +26,21 @@ pub enum TokenKind {
     True,
     False,
 
-    LBrace,   // {
-    RBrace,   // }
-    LParen,   // (
-    RParen,   // )
-    LBracket, // [
-    RBracket, // ]
+    LBrace,
+    RBrace,
+    LParen,
+    RParen,
+    LBracket,
+    RBracket,
     Comma,
     Colon,
-    ColonColon, // ::
+    ColonColon,
     Semicolon,
     Dot,
-    Range,  // ..
-    Assign, // =
-    Eq,     // ==
-    Ne,     // !=
+    Range,
+    Assign,
+    Eq,
+    Ne,
     Lt,
     Le,
     Gt,
@@ -56,21 +48,21 @@ pub enum TokenKind {
     Plus,
     Minus,
     Star,
-    PlusPercent,  // +%
-    MinusPercent, // -%
-    StarPercent,  // *%
+    PlusPercent,
+    MinusPercent,
+    StarPercent,
     Slash,
     Percent,
-    Shl,    // <<
-    Shr,    // >>
-    And,    // &
-    Or,     // |
-    Xor,    // ^
-    Not,    // ~
-    Bang,   // !
-    AndAnd, // &&
-    OrOr,   // ||
-    Arrow,  // ->
+    Shl,
+    Shr,
+    And,
+    Or,
+    Xor,
+    Not,
+    Bang,
+    AndAnd,
+    OrOr,
+    Arrow,
 
     Eof,
 }

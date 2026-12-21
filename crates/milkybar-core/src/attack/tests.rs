@@ -14,7 +14,6 @@ fn run_example(name: &str) -> AttackReport {
     run_file(&format!("goals/{name}"))
 }
 
-/// Attack `examples/<path>.mb`.
 pub(super) fn run_file(path: &str) -> AttackReport {
     let path = format!("{}/../../examples/{path}.mb", env!("CARGO_MANIFEST_DIR"));
     run_src(&std::fs::read_to_string(path).unwrap())
@@ -41,14 +40,10 @@ pub(super) fn is_holds(v: &Verdict) -> bool {
     matches!(v, Verdict::Holds(_))
 }
 
-/// A secrecy goal the search does not cover: a delivered value multiplies a
-/// hidden one, and deliveries related across wires are not searched.
 pub(super) fn is_secrecy_gap(v: &Verdict) -> bool {
     matches!(v, Verdict::Unknown(m) if m.contains("multiplies a delivered value"))
 }
 
-/// Secrecy holds over every delivery, since `s = k + c*x` is masked by the
-/// fresh `k`; soundness holds by special soundness.
 #[test]
 fn schnorr_secrecy_and_soundness_hold() {
     let r = run_example("schnorr");
@@ -183,13 +178,9 @@ fn schnorr_agreement_attack_names_a_derivation() {
     );
 }
 
-/// The verifier checks `s * G == R + 5 * X` while the prover answers with
-/// `s = k + 3 * x`, so no menu option (honest, replay, fresh, offset,
-/// identity) makes it accept. The only way in is a commitment of the
-/// attacker's own making: `R' = R - 2 * X`.
 #[test]
 fn a_commitment_outside_the_menu_is_derived() {
-    let src = r#"protocol Forge {
+    let src = r"protocol Forge {
         group G = Ristretto255;
         role Prover { secret x = random(Scalar); public X = x * G; }
         role Verifier { knows Prover.X; }
@@ -203,7 +194,7 @@ fn a_commitment_outside_the_menu_is_derived() {
         }
         verify Verifier { assert s * G == R + 5 * X; }
         goal agreement Verifier accepts with Prover on { R, s };
-    }"#;
+    }";
     let proto = crate::parser::parse_str(src).expect("parse");
     let r = attack(&proto, &AttackOptions::default(), &mut OsRng).expect("attack");
     let Verdict::Attack {
@@ -214,7 +205,7 @@ fn a_commitment_outside_the_menu_is_derived() {
     };
     let joined = derivation.join(", ");
     assert!(
-        joined.contains("X"),
+        joined.contains('X'),
         "the forgery must use the public key: {joined}"
     );
     assert!(
@@ -227,11 +218,9 @@ fn a_commitment_outside_the_menu_is_derived() {
     );
 }
 
-/// Several asserts at once: the derivation has to satisfy them jointly, not
-/// one at a time.
 #[test]
 fn derivations_satisfy_several_asserts_together() {
-    let src = r#"protocol TwoRounds {
+    let src = r"protocol TwoRounds {
         group G = Ristretto255;
         role Prover { secret x = random(Scalar); public X = x * G; }
         role Verifier { knows Prover.X; }
@@ -250,7 +239,7 @@ fn derivations_satisfy_several_asserts_together() {
             assert s2 * G == R + c2 * X;
         }
         goal agreement Verifier accepts with Prover on { R, s1, s2 };
-    }"#;
+    }";
     let proto = crate::parser::parse_str(src).expect("parse");
     let r = attack(&proto, &AttackOptions::default(), &mut OsRng).expect("attack");
     let Verdict::Attack { derivation, .. } = verdict(&r, "agreement") else {
@@ -263,8 +252,6 @@ fn derivations_satisfy_several_asserts_together() {
     assert!(is_attack(verdict(&r, "agreement")));
 }
 
-/// A hash of a delivered value is a free function: the search splits it by
-/// collision and decides Fiat-Shamir without inventing an attack.
 #[test]
 fn nonlinear_acceptance_gets_no_invented_derivation() {
     let src = r#"protocol FSHash {
@@ -289,10 +276,6 @@ fn nonlinear_acceptance_gets_no_invented_derivation() {
         !r.has_attack(),
         "a hashed transcript must not yield a forged acceptance"
     );
-    // Since M15.3b the verifier's hash of the delivered `R` is split by
-    // collision (`hash.free/1`): it equals the prover's hash, which pins `R`
-    // and then `s`, or it is a fresh oracle answer the attacker cannot scale
-    // by `x`. Every case is solved, so Fiat-Shamir Schnorr holds.
     match verdict(&r, "agreement") {
         Verdict::Holds(msg) => assert!(msg.contains("plus a best-effort"), "{msg}"),
         other => panic!("Fiat-Shamir Schnorr is decided: {other:?}"),
@@ -304,7 +287,6 @@ fn nonlinear_acceptance_gets_no_invented_derivation() {
     );
 }
 
-/// A product closure that was cut short must never leave a goal at HOLDS.
 #[test]
 fn a_cut_product_closure_downgrades_holds_to_unknown() {
     let mut src = String::from(
@@ -360,7 +342,6 @@ fn the_product_closure_reports_when_it_is_cut() {
     );
 }
 
-/// `s = inv(x)` on the wire: the attacker inverts it. Formerly a false HOLDS.
 #[test]
 fn an_observed_inverse_is_inverted() {
     let r = run_src(
@@ -381,7 +362,6 @@ fn an_observed_inverse_is_inverted() {
     );
 }
 
-/// `s = inv(x) + c` with `c` on the wire: `inv(x) = s - c`, then invert.
 #[test]
 fn an_inverse_behind_a_public_offset_is_inverted() {
     let r = run_src(
@@ -392,7 +372,6 @@ fn an_inverse_behind_a_public_offset_is_inverted() {
     assert!(is_attack(verdict(&r, "secrecy A.x")), "{:?}", r.results);
 }
 
-/// `s = inv(x + k)` with `k` on the wire: `x = inv(s) - k`.
 #[test]
 fn an_inverse_of_a_sum_is_inverted() {
     let r = run_src(
@@ -403,8 +382,6 @@ fn an_inverse_of_a_sum_is_inverted() {
     assert!(is_attack(verdict(&r, "secrecy A.x")), "{:?}", r.results);
 }
 
-/// `inv(x) + r` next to `x + r` gives a quadratic in `x` the span cannot
-/// see. The closure is not complete there, so the goal is UNKNOWN.
 #[test]
 fn an_underived_inverse_in_an_observed_row_is_not_holds() {
     let r = run_src(
@@ -416,7 +393,6 @@ fn an_underived_inverse_in_an_observed_row_is_not_holds() {
         Verdict::Unknown(why) => assert!(why.contains("inv(..)"), "{why}"),
         other => panic!("expected UNKNOWN: {other:?}"),
     }
-    // `inv(x) * (x * G)` is `G`: the target itself hides the identity.
     let r = run_src(
         "protocol P { group G = Ristretto255; role A { secret x = random(Scalar); } role B { }
           step one { A { let T = inv(x) * (x * G); } }
@@ -429,8 +405,6 @@ fn an_underived_inverse_in_an_observed_row_is_not_holds() {
     );
 }
 
-/// The verifier checks `t == inv(m)` on wire values; any `m'` with `inv(m')`
-/// forges it. The menu cannot compute `inv(m')`, so the goal is not HOLDS.
 #[test]
 fn an_inverse_tag_agreement_is_not_holds() {
     let r = run_src(
@@ -446,9 +420,6 @@ fn an_inverse_tag_agreement_is_not_holds() {
     }
 }
 
-/// Unauthenticated DH then a keyed hash tag: the attacker delivers
-/// `Ap' = z*G` and computes the tag under `z*Bp`. Both the step-assert
-/// variant and the plain one must not be HOLDS.
 #[test]
 fn a_hash_tag_under_an_unauthenticated_dh_key_is_not_holds() {
     for src in [
@@ -470,9 +441,6 @@ fn a_hash_tag_under_an_unauthenticated_dh_key_is_not_holds() {
     }
 }
 
-/// Protocols with no `inv` and no hash keep their HOLDS: the secrecy gate
-/// never fires without an `inv` atom, and a passive network's menu is the
-/// whole attacker even outside the derivation search's fragment.
 #[test]
 fn inv_free_and_passive_holds_are_unchanged() {
     let r = run_src(
@@ -493,11 +461,6 @@ fn inv_free_and_passive_holds_are_unchanged() {
     assert!(is_holds(verdict(&run_example("schnorr"), "secrecy")));
 }
 
-/// The inversion deduction and the `inv` gate only act on `inv` atoms, so no
-/// secrecy verdict of an `inv`-free corpus protocol may move. Every such
-/// verdict must equal the hand-derived ground truth, except a HOLDS the
-/// secrecy search does not claim because a delivered value multiplies a
-/// hidden one outside the masked shape.
 #[test]
 fn inv_free_corpus_secrecy_verdicts_are_unchanged() {
     let dir = format!("{}/../../examples/corpus", env!("CARGO_MANIFEST_DIR"));
@@ -549,12 +512,12 @@ fn inv_free_corpus_secrecy_verdicts_are_unchanged() {
 
 #[test]
 fn goals_syntax_roundtrips_through_parser() {
-    let src = r#"protocol T { role A { secret x = random(Scalar); } role B {}
+    let src = r"protocol T { role A { secret x = random(Scalar); } role B {}
         threat { sessions A = 2, B = 3; network passive; corrupt B; leak A.x after step s; }
         goal secrecy A.x forward;
         goal zero_knowledge A.x;
         goal never { true };
-    }"#;
+    }";
     let p = crate::parser::parse_str(src).unwrap();
     let t = p.threat.unwrap();
     assert_eq!(t.sessions.len(), 2);
@@ -563,13 +526,10 @@ fn goals_syntax_roundtrips_through_parser() {
     assert_eq!(p.goals.len(), 3);
 }
 
-/// A derivation search that stopped early (here on a product of two
-/// delivered values) is no evidence of agreement: delivering `a + 1` and
-/// `P + b*G` is accepted, so the verdict must not be HOLDS.
 #[test]
 fn stopped_derivation_search_is_not_holds() {
     let r = run_src(
-        r#"protocol MulForge { group G = Ristretto255;
+        r"protocol MulForge { group G = Ristretto255;
           role Prover { secret x = random(Scalar); public X = x * G; }
           role Verifier { knows Prover.X; }
           step send {
@@ -578,16 +538,14 @@ fn stopped_derivation_search_is_not_holds() {
           }
           verify Verifier { assert a * b * G == P + G; }
           threat { sessions Prover = 1, Verifier = 1; network active; }
-          goal agreement Verifier accepts with Prover on { a, b, P }; }"#,
+          goal agreement Verifier accepts with Prover on { a, b, P }; }",
     );
     assert!(!is_holds(verdict(&r, "agreement")), "{:?}", r.results);
 }
-/// Hidden values are resolved per role: an unrelated `Client.k` on a wire must
-/// not make `Server.k` look known and hide the gap.
 #[test]
 fn same_named_values_of_other_roles_do_not_hide_the_secrecy_gap() {
     let r = run_src(
-        r#"protocol SecCompNames { group G = Ristretto255;
+        r"protocol SecCompNames { group G = Ristretto255;
           role Server { secret x = random(Scalar); public X = x * G; secret k = random(Scalar); }
           role Client { knows Server.X; }
           role Obs { }
@@ -597,30 +555,26 @@ fn same_named_values_of_other_roles_do_not_hide_the_secrecy_gap() {
           }
           step answer { Server { let r = k * (u - 2 * v - 3) + x; } reveal Server -> Client: r; }
           threat { sessions Server = 1, Client = 1, Obs = 1; network active; }
-          goal secrecy Server.x; }"#,
+          goal secrecy Server.x; }",
     );
     assert!(!is_holds(verdict(&r, "secrecy")), "{:?}", r.results);
 }
 
-/// A step-local `k` the server sends in a later step must not make its
-/// role-level secret `k`, used earlier, look known and hide the gap.
 #[test]
 fn a_sent_step_local_value_does_not_hide_a_same_named_secret() {
     let r = run_src(
-        r#"protocol SecCompShadow { group G = Ristretto255;
+        r"protocol SecCompShadow { group G = Ristretto255;
           role Server { secret x = random(Scalar); public X = x * G; secret k = random(Scalar); }
           role Client { knows Server.X; }
           step ask { Client { let u = random(Scalar); let v = random(Scalar); } Client -> Server: u; Client -> Server: v; }
           step answer { Server { let r = k * (u - 2 * v - 3) + x; } reveal Server -> Client: r; }
           step bye { Server { let k = random(Scalar); } Server -> Client: k; }
           threat { sessions Server = 1, Client = 1; network active; }
-          goal secrecy Server.x; }"#,
+          goal secrecy Server.x; }",
     );
     assert!(!is_holds(verdict(&r, "secrecy")), "{:?}", r.results);
 }
 
-/// Over secp256k1 a `knows` import of the identity, which has no encoding, aborts its owner and
-/// the importer in every simulated session, as in a replay and in the generated code.
 #[test]
 fn knows_of_the_identity_aborts_owner_and_importer_in_the_simulation() {
     let src = "protocol T { group G = Secp256k1 encoding sec1_compressed hash sha256; \
@@ -637,9 +591,6 @@ fn knows_of_the_identity_aborts_owner_and_importer_in_the_simulation() {
     assert!(run.accepted.iter().all(|a| *a == ["C".to_string()].into()));
 }
 
-/// `sessions A = 1, B = 2` with a value A sends every session unchanged: under
-/// the declared counts B's second acceptance has no distinct A session, but the
-/// collapsed run gives A a second, matching session, so it must not be HOLDS.
 #[test]
 fn a_peer_running_fewer_sessions_never_holds_agreement() {
     for network in ["active", "passive"] {
@@ -656,15 +607,12 @@ fn a_peer_running_fewer_sessions_never_holds_agreement() {
     }
 }
 
-/// The replay attack reuses only A's session-0 messages, so it holds with one A session.
 #[test]
 fn an_attack_within_the_declared_counts_stands() {
     let r = run_file("heldout/q11_no_nonce_auth");
     assert!(is_attack(verdict(&r, "agreement")), "{:?}", r.results);
 }
 
-/// With a role-level nonce, two A sessions reveal `x`; one cannot. The
-/// collapsed run finds the two-session attack, which the declared counts rule out.
 #[test]
 fn an_attack_needing_an_out_of_count_session_is_unknown() {
     let src = "protocol Reuse { group G = Ristretto255;

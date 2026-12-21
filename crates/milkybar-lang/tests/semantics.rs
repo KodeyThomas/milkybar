@@ -1,5 +1,3 @@
-//! Typing rules, semantics and outcomes through the public API.
-
 use milkybar_lang::value::Value;
 use milkybar_lang::{CallFailure, InterpOptions, Outcome, U256, call_function, compile, run_tests};
 
@@ -25,7 +23,6 @@ fn assert_tests_pass(src: &str) {
     }
 }
 
-/// Returns the rendered diagnostics of a program that must be rejected.
 fn compile_errors(src: &str) -> String {
     match compile(src) {
         Ok(_) => panic!("expected a compile error for:\n{src}"),
@@ -56,7 +53,6 @@ fn u(v: u64) -> U256 {
     U256::from_u64(v)
 }
 
-/// The result of `fname(args)`, or `None` if it trapped with `ArithmeticOverflow`.
 fn call_checked(src: &str, fname: &str, args: &[U256]) -> Option<U256> {
     let program = compile(src).unwrap();
     let args: Vec<Value> = args.iter().map(|v| Value::Int(*v)).collect();
@@ -72,14 +68,14 @@ fn call_checked(src: &str, fname: &str, args: &[U256]) -> Option<U256> {
 
 #[test]
 fn checked_arithmetic_traps_on_overflow_per_width() {
-    let src = r#"
+    let src = r"
         fn add8(a: u8, b: u8) -> u8 { return a + b; }
         fn sub8(a: u8, b: u8) -> u8 { return a - b; }
         fn mul8(a: u8, b: u8) -> u8 { return a * b; }
         fn add256(a: u256, b: u256) -> u256 { return a + b; }
         fn sub256(a: u256, b: u256) -> u256 { return a - b; }
         fn mul256(a: u256, b: u256) -> u256 { return a * b; }
-    "#;
+    ";
     let c = |f, a, b| call_checked(src, f, &[a, b]);
     assert_eq!(c("add8", u(100), u(155)), Some(u(255)));
     assert_eq!(c("add8", u(200), u(100)), None);
@@ -121,7 +117,6 @@ fn wrapping_operators_match_plain_arithmetic() {
     assert_eq!(call_int(src, "lit", &[u(2)]), u(0xFFFF));
     assert_eq!(call_int(src, "k", &[]), u(44));
     assert_tests_pass(src);
-    // Every operand pair agrees with `+ - *` wherever those do not trap.
     let plain = src.replace("+%", "+").replace("-%", "-").replace("*%", "*");
     let plain = plain.replace("const K: u8 = 200u8 + 100u8;", "const K: u8 = 44u8;");
     let vals = [0u64, 1, 2, 7, 127, 128, 200, 255, 256, 65_535, u64::MAX];
@@ -139,7 +134,7 @@ fn wrapping_operators_match_plain_arithmetic() {
 
 #[test]
 fn wrapping_operators_share_precedence_with_plain_arithmetic() {
-    let src = r#"
+    let src = r"
         fn f(a: u8, b: u8, c: u8) -> u8 {
             let p = a +% b *% c;
             let q = a *% b + c;
@@ -149,7 +144,7 @@ fn wrapping_operators_share_precedence_with_plain_arithmetic() {
             let v = a << 1u8 +% b;
             return p ^ q ^ r ^ s ^ t ^ v;
         }
-    "#;
+    ";
     let printed = milkybar_lang::pretty_program(&compile(src).unwrap());
     for expected in [
         "(a +% (b *% c))",
@@ -172,16 +167,15 @@ fn wrapping_operators_reject_bytes_and_bools() {
     ] {
         assert!(!compile_errors(src).is_empty(), "{src}");
     }
-    // `+ %b` is still `+` followed by a `%` that cannot start an expression.
     assert!(!compile_errors("fn f(a: u8, b: u8) -> u8 { return a + %b; }").is_empty());
 }
 
 #[test]
 fn division_and_remainder_by_zero_trap() {
-    let src = r#"
+    let src = r"
         fn d(a: u64, b: u64) -> u64 { return a / b; }
         fn r(a: u64, b: u64) -> u64 { return a % b; }
-    "#;
+    ";
     assert_eq!(call_int(src, "d", &[u(7), u(2)]), u(3));
     assert_eq!(call_int(src, "r", &[u(7), u(2)]), u(1));
     let program = compile(src).unwrap();
@@ -189,7 +183,7 @@ fn division_and_remainder_by_zero_trap() {
         let args = vec![Value::Int(u(7)), Value::Int(u(0))];
         match call_function(&program, f, args, &InterpOptions::default()) {
             Err(CallFailure::Exit(Outcome::Trap { kind, .. })) => {
-                assert_eq!(kind.name(), "DivisionByZero")
+                assert_eq!(kind.name(), "DivisionByZero");
             }
             other => panic!("expected a division trap from `{f}`, got {other:?}"),
         }
@@ -224,19 +218,17 @@ fn constant_out_of_bounds_indices_and_shifts_are_rejected() {
         let err = compile_errors(src);
         assert!(err.contains(message), "{err}");
     }
-    // Indices into `bytes` and shift amounts that are not constants are checked at run time.
     compile("fn f(b: bytes, k: u64) -> u8 { return b[9] << k; }").unwrap();
 }
 
 #[test]
 fn shifts_are_width_bounded_not_host_bounded() {
-    // Shift amount == width and beyond yields zero; no host 64-bit masking.
-    let src = r#"
+    let src = r"
         fn shl64(a: u64, n: u64) -> u64 { return a << n; }
         fn shr64(a: u64, n: u64) -> u64 { return a >> n; }
         fn shl8(a: u8, n: u64) -> u8 { return a << n; }
         fn shr256(a: u256, n: u64) -> u256 { return a >> n; }
-    "#;
+    ";
     assert_eq!(
         call_int(src, "shl64", &[u(1), u(63)]),
         u(0x8000_0000_0000_0000)
@@ -255,7 +247,6 @@ fn shifts_are_width_bounded_not_host_bounded() {
         U256::ONE
     );
     assert_eq!(call_int(src, "shr256", &[U256::MAX, u(256)]), U256::ZERO);
-    // Huge amounts must not be truncated through a 32-bit host cast.
     assert_eq!(call_int(src, "shl64", &[u(1), u(1 << 32)]), u(0));
     assert_eq!(call_int(src, "shl64", &[u(1), u(1 << 40)]), u(0));
     assert_eq!(call_int(src, "shl64", &[u(1), u(1 << 63)]), u(0));
@@ -264,12 +255,12 @@ fn shifts_are_width_bounded_not_host_bounded() {
 
 #[test]
 fn bitwise_ops_mask_to_width() {
-    let src = r#"
+    let src = r"
         fn not8(a: u8) -> u8 { return ~a; }
         fn and8(a: u8, b: u8) -> u8 { return a & b; }
         fn or8(a: u8, b: u8) -> u8 { return a | b; }
         fn xor8(a: u8, b: u8) -> u8 { return a ^ b; }
-    "#;
+    ";
     assert_eq!(call_int(src, "not8", &[u(0)]), u(0xFF));
     assert_eq!(call_int(src, "not8", &[u(0xFF)]), u(0));
     assert_eq!(call_int(src, "and8", &[u(0xF0), u(0x3C)]), u(0x30));
@@ -279,12 +270,12 @@ fn bitwise_ops_mask_to_width() {
 
 #[test]
 fn narrowing_casts_trap_and_masks_truncate() {
-    let src = r#"
+    let src = r"
         fn to8(a: u64) -> u8 { return a as u8; }
         fn low8(a: u64) -> u8 { return (a & 0xFFu64) as u8; }
         fn to256(a: u8) -> u256 { return a as u256; }
         fn wide(a: u256) -> u64 { return a as u64; }
-    "#;
+    ";
     assert_eq!(call_checked(src, "to8", &[u(0xFF)]), Some(u(0xFF)));
     assert_eq!(call_checked(src, "to8", &[u(0x1234)]), None);
     assert_eq!(call_int(src, "low8", &[u(0x1234)]), u(0x34));
@@ -293,16 +284,15 @@ fn narrowing_casts_trap_and_masks_truncate() {
     assert_eq!(call_checked(src, "wide", &[U256::MAX]), None);
 }
 
-/// WS14 decision 12: `bool as uN` is 0 or 1, in a constant too; nothing else casts but integers.
 #[test]
 fn bools_cast_to_zero_or_one() {
-    let src = r#"
+    let src = r"
         const T: u8 = true as u8;
         const F: u256 = false as u256;
         fn lt(a: u8, b: u8) -> u8 { return (a < b) as u8; }
         fn mask(a: u8, b: u8) -> u256 { return 0u256 -% ((a == b) as u256); }
         fn consts() -> u256 { return (T as u256) * 2u256 + F; }
-    "#;
+    ";
     assert_eq!(call_int(src, "lt", &[u(1), u(2)]), u(1));
     assert_eq!(call_int(src, "lt", &[u(2), u(2)]), u(0));
     assert_eq!(call_int(src, "mask", &[u(7), u(7)]), U256::MAX);
@@ -320,10 +310,10 @@ fn bools_cast_to_zero_or_one() {
 
 #[test]
 fn comparisons_are_unsigned() {
-    let src = r#"
+    let src = r"
         fn lt(a: u8, b: u8) -> bool { return a < b; }
         fn ge(a: u8, b: u8) -> bool { return a >= b; }
-    "#;
+    ";
     assert_tests_pass(
         r#"
         fn lt(a: u8, b: u8) -> bool { return a < b; }
@@ -542,7 +532,6 @@ fn constant_width_is_checked() {
 
 #[test]
 fn constant_arithmetic_matches_runtime_wrapping() {
-    // `u64::MAX *% 4` folds at 64 bits, as at runtime.
     assert_tests_pass(
         r#"
         const WRAPPED: u64 = 0xFFFFFFFFFFFFFFFFu64 *% 4u64;
@@ -722,7 +711,6 @@ fn out_of_gas_is_sticky_and_reports_full_fuel() {
 
 #[test]
 fn traps_are_not_convertible_into_assert_failures() {
-    // A trap inside `assert` aborts the invocation; it never becomes a rejection.
     let results = run_ok(
         r#"
         fn at(a: [u8; 2], i: u64) -> u8 { return a[i]; }
@@ -813,13 +801,11 @@ fn pretty_ir_is_stable_and_contains_spans() {
     assert!(printed.contains("let mut y: u8"), "{printed}");
     assert!(printed.contains("for i: u64 in 0x0..K"), "{printed}");
     assert!(printed.contains("/* @"), "spans must be printed: {printed}");
-    // Deterministic: printing twice yields the same text.
     assert_eq!(printed, milkybar_lang::pretty_program(&program));
 }
 
 #[test]
 fn pretty_ir_roundtrips_through_semantics() {
-    // Recompiling the source gives the same results.
     let src = r#"
         fn f(a: u8) -> u8 { return a * 3u8 + 1u8; }
         test "a" { assert(f(2u8) == 7u8); }
@@ -830,7 +816,6 @@ fn pretty_ir_roundtrips_through_semantics() {
 
 #[test]
 fn non_ascii_input_yields_diagnostics_not_panics() {
-    // Emoji in a byte string, in a comment, and as an identifier.
     let cases = [
         "fn f() -> bytes { return b\"\u{1F600}\"; }",
         "// \u{00E9}\u{00E8} comment\nfn f() -> u8 { return 1u8; }",
@@ -853,7 +838,6 @@ fn non_ascii_input_yields_diagnostics_not_panics() {
             Err(diags) => {
                 assert!(!diags.is_empty());
                 for d in &diags {
-                    // Rendering must not panic on any span the checker produced.
                     let _ = d.render("<src>", src);
                 }
             }
@@ -919,11 +903,9 @@ fn slice_with_reversed_bounds_traps() {
 
 #[test]
 fn duplicate_struct_is_a_diagnostic_not_a_panic() {
-    // A rejected duplicate must not shift the AST -> IR struct mapping.
     let err =
         compile_errors("struct S { a: u8 }\nstruct S { b: u8 }\nfn f() -> u8 { return 1u8; }");
     assert!(err.contains("duplicate definition of `S`"), "{err}");
-    // The surviving definition still resolves normally on its own.
     assert_tests_pass(
         r#"
         struct S { a: u8 }
@@ -938,14 +920,12 @@ fn duplicate_const_and_fn_are_diagnostics_not_panics() {
     assert!(err.contains("duplicate definition of `K`"), "{err}");
     let err = compile_errors("fn f() -> u8 { return 1u8; }\nfn f() -> u8 { return 2u8; }");
     assert!(err.contains("duplicate definition of `f`"), "{err}");
-    // A duplicate struct field is also a diagnostic, not an index panic.
     let err = compile_errors("struct P { a: u8, a: u8 }\nfn f() -> u8 { return 1u8; }");
     assert!(err.contains("duplicate field `a`"), "{err}");
 }
 
 #[test]
 fn empty_bytes_repeat_is_charged_per_element() {
-    // `[b""; N]` must charge per element.
     let src = r#"
         fn build(n: u64) -> [bytes; 4096] {
             let a: [bytes; 4096] = [b""; 4096];
@@ -992,7 +972,6 @@ fn aggregate_local_reads_are_charged() {
         Outcome::Trap { kind, .. } => assert_eq!(kind.name(), "MemoryLimit"),
         other => panic!("expected a MemoryLimit trap, got {other:?}"),
     }
-    // With the default budget the same program completes.
     let ok = run_tests(&program, &InterpOptions::default());
     assert!(
         matches!(ok[0].outcome, Outcome::Ok { .. }),
@@ -1003,7 +982,6 @@ fn aggregate_local_reads_are_charged() {
 
 #[test]
 fn construction_charges_the_container_slot() {
-    // Constructors charge one slot plus payload: 160 B = 1 slot + 4 elements.
     let mem = |src: &str| -> u64 {
         let program = compile(src).unwrap();
         match &run_tests(&program, &InterpOptions::default())[0].outcome {
@@ -1012,15 +990,11 @@ fn construction_charges_the_container_slot() {
         }
     };
     assert_eq!(mem(r#"test "m" { let a: [u64; 4] = [0u64; 4]; }"#), 160);
-    // 3232 B = 101 words for 100 elements.
     assert_eq!(
         mem(r#"test "m" { let a: [u64; 100] = [0u64; 100]; }"#),
         3232
     );
-    // 192 B = 6 words: the empty byte string still costs its slot (32 B) and
-    // the array charges one slot plus four elements (160 B).
     assert_eq!(mem(r#"test "m" { let a: [bytes; 4] = [b""; 4]; }"#), 192);
-    // A struct charges its slot plus its fields: 96 B = 3 words.
     assert_eq!(
         mem(r#"
             struct P { a: u64, b: u64 }
@@ -1032,7 +1006,6 @@ fn construction_charges_the_container_slot() {
 
 #[test]
 fn aggregate_reads_are_charged_exactly_once_per_copy() {
-    // Each aggregate read is one copy charged once: one extra iteration costs 2 * 257 * 32 B.
     let mem = |iterations: u64| -> u64 {
         let src = format!(
             r#"
@@ -1063,7 +1036,6 @@ fn aggregate_reads_are_charged_exactly_once_per_copy() {
 
 #[test]
 fn const_shift_amounts_are_mathematical_not_host_truncated() {
-    // `1u8 << 2^32` is past the width, not truncated to a shift by 0.
     for amount in ["4294967296u64", "4294967297u64", "8u64"] {
         for op in ["<<", ">>"] {
             let err = compile_errors(&format!("const A: u8 = 1u8 {op} {amount};"));
@@ -1163,15 +1135,12 @@ fn const_operand_width_is_learned_from_the_right_operand() {
 
 #[test]
 fn constant_references_are_charged_against_the_budget() {
-    // Every materialised copy counts against the folding budget.
     let alias = "const A: [u8; 40000] = [0u8; 40000];\nconst B: [u8; 40000] = A;\nfn f() -> u8 { return 1u8; }";
     let err = compile_errors(alias);
     assert!(err.contains("too large to fold"), "{err}");
-    // The same holds for an array literal made of references.
     let literal = "const H: [u8; 30000] = [0u8; 30000];\nconst P: [[u8; 30000]; 3] = [H, H, H];\nfn f() -> u8 { return 1u8; }";
     let err = compile_errors(literal);
     assert!(err.contains("too large to fold"), "{err}");
-    // A small alias is still fine.
     assert_tests_pass(
         r#"
         const T: [u8; 4] = [1u8, 2u8, 3u8, 4u8];
@@ -1196,7 +1165,6 @@ fn constant_len_of_a_non_aggregate_is_rejected() {
 
 #[test]
 fn struct_literal_fields_evaluate_in_source_order() {
-    // Fields evaluate in source order: `b` is written first, so its trap fires.
     let results = run_ok(
         r#"
         struct P { a: u8, b: u8 }
@@ -1228,7 +1196,6 @@ fn struct_literal_fields_evaluate_in_source_order() {
 
 #[test]
 fn const_arithmetic_wraps_exactly_as_runtime_does() {
-    // Constant arithmetic wraps at the operand width at every step.
     assert_tests_pass(
         r#"
         const SUM: u8 = 255u8 +% 1u8;
@@ -1263,7 +1230,6 @@ fn const_arithmetic_wraps_exactly_as_runtime_does() {
 fn huge_constant_is_rejected_without_allocating() {
     let err = compile_errors("const A: [u8; 2000000000] = [0u8; 2000000000];");
     assert!(err.contains("too large to fold"), "{err}");
-    // `[0u8; N]` costs N + 2 words; the boundary is exact.
     let budget = milkybar_lang::check::MAX_CONST_WORDS;
     let over = format!(
         "const A: [u8; {}] = [0u8; {}];\nfn f() -> u8 {{ return 1u8; }}",
@@ -1331,7 +1297,6 @@ fn slice_bounds_are_compared_before_any_host_narrowing() {
 
 #[test]
 fn unrepresentable_memory_footprint_traps_instead_of_overflowing() {
-    // 6e17 words overflows the byte count; it must trap, not wrap.
     let src = r#"
         fn f() -> [u8; 600000000000000000] {
             return [0u8; 600000000000000000];
@@ -1353,7 +1318,6 @@ fn unrepresentable_memory_footprint_traps_instead_of_overflowing() {
 
 #[test]
 fn repeat_reserves_fallibly_under_a_permissive_profile() {
-    // 5e17 elements fit the accounting but not a host vector; nothing is allocated.
     let src = r#"
         fn f() -> [u8; 500000000000000000] {
             return [0u8; 500000000000000000];
@@ -1423,7 +1387,6 @@ fn call_function_reports_api_errors_distinctly() {
         }) => {}
         other => panic!("expected ArityMismatch, got {other:?}"),
     }
-    // A real execution failure still arrives as an outcome, not an API error.
     let program = compile(
         r#"
         fn g(a: [u8; 2], i: u64) -> u8 { return a[i]; }
@@ -1441,7 +1404,7 @@ fn call_function_reports_api_errors_distinctly() {
         &InterpOptions::default(),
     ) {
         Err(CallFailure::Exit(Outcome::Trap { kind, .. })) => {
-            assert_eq!(kind.name(), "IndexOutOfBounds")
+            assert_eq!(kind.name(), "IndexOutOfBounds");
         }
         other => panic!("expected a sticky trap outcome, got {other:?}"),
     }
@@ -1449,7 +1412,6 @@ fn call_function_reports_api_errors_distinctly() {
 
 #[test]
 fn call_depth_base_matches_the_spec_on_both_entry_points() {
-    // The entry frame is depth 1 for both entry points, so a limit of 5 allows four nested calls.
     fn chain(calls: u64) -> String {
         let mut src = String::new();
         for i in 0..calls {
@@ -1466,7 +1428,6 @@ fn call_depth_base_matches_the_spec_on_both_entry_points() {
         ..InterpOptions::default()
     };
 
-    // A test body is the entry frame: four nested calls below it reach depth 5.
     let mut fits = chain(3);
     fits.push_str("test \"t\" { assert(f0(9u64) == 9u64); }\n");
     let program = compile(&fits).unwrap();
@@ -1475,7 +1436,6 @@ fn call_depth_base_matches_the_spec_on_both_entry_points() {
         "four nested calls must fit a depth-5 profile"
     );
 
-    // A fifth nested call exceeds it.
     let mut over = chain(4);
     over.push_str("test \"t\" { assert(f0(9u64) == 9u64); }\n");
     let program = compile(&over).unwrap();
@@ -1484,8 +1444,6 @@ fn call_depth_base_matches_the_spec_on_both_entry_points() {
         other => panic!("expected CallDepth from a test, got {other:?}"),
     }
 
-    // `call_function("f0")` makes the *callee's* body the entry frame, so the
-    // same rule allows f0 plus four nested calls and traps on the fifth.
     let fits = compile(&chain(4)).unwrap();
     match call_function(&fits, "f0", vec![Value::Int(u(9))], &opts) {
         Ok(Value::Int(v)) => assert_eq!(v, u(9)),
@@ -1494,14 +1452,12 @@ fn call_depth_base_matches_the_spec_on_both_entry_points() {
     let over = compile(&chain(5)).unwrap();
     match call_function(&over, "f0", vec![Value::Int(u(9))], &opts) {
         Err(CallFailure::Exit(Outcome::Trap { kind, .. })) => {
-            assert_eq!(kind.name(), "CallDepth")
+            assert_eq!(kind.name(), "CallDepth");
         }
         other => panic!("expected CallDepth from call_function, got {other:?}"),
     }
 }
 
-/// `checked_*` give `Checked<uN> { ok, v }` with the wrapped `v`, `saturating_*` clamp to `0` or
-/// `2^N - 1`, and neither traps (WS16 M5).
 #[test]
 fn checked_and_saturating_builtins() {
     assert_tests_pass(

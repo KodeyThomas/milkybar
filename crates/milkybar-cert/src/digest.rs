@@ -1,5 +1,3 @@
-//! SHA-256 helpers and the domain-separated source bundle digest.
-
 use sha2::{Digest, Sha256};
 
 pub const MAX_FILE_BYTES: usize = 1024 * 1024;
@@ -24,7 +22,6 @@ pub fn hex_digits(bytes: &[u8]) -> String {
     out
 }
 
-/// Canonical 256-bit hex encoding: `0x` plus 64 lowercase hex digits.
 pub fn sha256_hex(bytes: &[u8]) -> String {
     let mut out = String::with_capacity(66);
     out.push_str("0x");
@@ -39,7 +36,6 @@ pub fn hex_of_digest(digest: &[u8; 32]) -> String {
     out
 }
 
-/// Parse a 256-bit canonical hex string (`0x` + 64 lowercase hex digits).
 pub fn parse_hex32(s: &str) -> Option<[u8; 32]> {
     let bytes = s.as_bytes();
     if bytes.len() != 66 || bytes[0] != b'0' || bytes[1] != b'x' {
@@ -66,8 +62,6 @@ fn hex_nibble(b: u8) -> Option<u8> {
     }
 }
 
-/// `SHA-256("mb-source-bundle-v1\0" || for each source sorted by path:
-/// u32_be(path.len()) || path || raw_file_sha256)`.
 pub fn source_bundle_digest(sources: &[(String, [u8; 32])]) -> [u8; 32] {
     let mut sorted: Vec<&(String, [u8; 32])> = sources.iter().collect();
     sorted.sort_by(|a, b| a.0.as_bytes().cmp(b.0.as_bytes()));

@@ -1,7 +1,3 @@
-//! The one labelling function (WS18 design §5): which role state is secret and which protocol
-//! checks read a secret. The manifest `labels`, the fuzzer's timing oracle and WS14's generated
-//! qualifiers all read it, so they cannot drift.
-
 use std::collections::{BTreeMap, BTreeSet};
 
 use milkybar_core::ast::{
@@ -12,43 +8,35 @@ use milkybar_core::span::Span;
 use crate::generate::RoleGen;
 use crate::{Channel, Message};
 
-/// Where a state variable's value comes from.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Origin {
     Secret,
     Nonce,
     Public,
     Let,
-    /// Read from a wire message.
     Received,
-    /// Imported by a role-level `knows`.
     Knows,
 }
 
 impl Origin {
     pub fn name(self) -> &'static str {
         match self {
-            Origin::Secret => "secret",
-            Origin::Nonce => "nonce",
-            Origin::Public => "public",
-            Origin::Let => "let",
-            Origin::Received => "received",
-            Origin::Knows => "knows",
+            Self::Secret => "secret",
+            Self::Nonce => "nonce",
+            Self::Public => "public",
+            Self::Let => "let",
+            Self::Received => "received",
+            Self::Knows => "knows",
         }
     }
 }
 
-/// A state variable's label. A variable with no binding, import or receive (a macro temporary
-/// the generator introduced) is `Public`, which over-approximates the attacker.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Label {
     pub origin: Origin,
-    /// A `secret` or `nonce` binding, or a `let` computed from one, that the role never sends:
-    /// every send declassifies.
     pub secret: bool,
 }
 
-/// Each binding of `role` in evaluation order: role-level items, then its step blocks.
 fn bindings<'p>(proto: &'p Protocol, role: &'p str) -> impl Iterator<Item = &'p BindingStmt> {
     let own = proto
         .roles
@@ -75,7 +63,6 @@ fn bindings<'p>(proto: &'p Protocol, role: &'p str) -> impl Iterator<Item = &'p 
     own.chain(local)
 }
 
-/// Whether `e`, evaluated by `role` (`None`: the global `verify`), reads a name in `secret`.
 fn reads(e: &Expr, role: Option<&str>, secret: &BTreeMap<String, BTreeSet<String>>) -> bool {
     let of = |r: &str, n: &str| secret.get(r).is_some_and(|s| s.contains(n));
     match &e.kind {
@@ -92,26 +79,18 @@ fn reads(e: &Expr, role: Option<&str>, secret: &BTreeMap<String, BTreeSet<String
     }
 }
 
-/// The labelling of a planned protocol, computed before emission so that the generated code
-/// carries it as qualifiers (WS14 M8) and [`crate::Role::labels`] repeats it.
 pub(crate) struct Labelling {
-    /// Per role, the label of each state field, in field order.
     pub(crate) roles: Vec<Vec<Label>>,
-    /// Per role, the fields computed from a `secret` or `nonce` binding, sent or not. A sent one
-    /// stays secret in the generated code until the entry that sends it.
     pub(crate) tainted: Vec<BTreeSet<String>>,
-    /// The protocol `assert`s (step and `verify`) that read a secret of their role.
     pub(crate) checks: Vec<Span>,
 }
 
 impl Labelling {
-    /// Whether the protocol `assert` at `span` reads a secret.
     pub(crate) fn secret_check(&self, span: Span) -> bool {
         self.checks.contains(&span)
     }
 }
 
-/// Label the state of every role of `roles` (name and fields), which exchange `messages`.
 pub(crate) fn label(proto: &Protocol, roles: &[RoleGen], messages: &[Message]) -> Labelling {
     let mut secret: BTreeMap<String, BTreeSet<String>> = BTreeMap::new();
     let mut tainted = Vec::new();

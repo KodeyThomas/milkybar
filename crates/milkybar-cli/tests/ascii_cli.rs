@@ -1,12 +1,7 @@
-//! The ASCII fallback: on a terminal outside a UTF-8 locale every byte the CLI draws is ASCII,
-//! while piped output keeps its text, byte for byte. The terminal is forced with
-//! `MILKYBAR_TEST_FORCE_TTY`.
-
 use std::process::{Command, Output};
 
 const SEED: &str = "0x1111111111111111111111111111111111111111111111111111111111111111";
 
-/// A diagnostic whose message has an em dash.
 const DASHED: &str = "examples/bad_fn_nonce_hash_revealed.mb";
 
 fn milkybar(args: &[&str], tty: bool, locale: &str) -> Output {

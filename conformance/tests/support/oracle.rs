@@ -1,8 +1,3 @@
-//! Independent reference oracle built only from audited crates used as
-//! dev-dependencies: `sha3`/`keccak` for Keccak, `k256` for secp256k1,
-//! `ed25519-dalek`/`curve25519-dalek` for Ed25519, and `crypto-bigint` for the
-//! Ed25519 base field.
-
 use crypto_bigint::{
     Encoding, U256, impl_modulus,
     modular::constant_mod::{Residue, ResidueParams},
@@ -173,7 +168,6 @@ fn ed25519_verify_strict(pk: &[u8], msg: &[u8], sig: &[u8]) -> bool {
     verifying.verify_strict(msg, &signature).is_ok()
 }
 
-/// The concrete reference oracle.
 #[derive(Clone, Copy, Debug, Default)]
 pub struct ReferenceOracle;
 
@@ -333,12 +327,12 @@ impl ConformanceOracle for ReferenceOracle {
             Curve::Secp256k1 => {
                 let pa = canonical_secp_point(a)?;
                 let pb = canonical_secp_point(b)?;
-                let pa_proj = pa
-                    .map(|k| ProjectivePoint::from(*k.as_affine()))
-                    .unwrap_or(ProjectivePoint::IDENTITY);
-                let pb_proj = pb
-                    .map(|k| ProjectivePoint::from(*k.as_affine()))
-                    .unwrap_or(ProjectivePoint::IDENTITY);
+                let pa_proj = pa.map_or(ProjectivePoint::IDENTITY, |k| {
+                    ProjectivePoint::from(*k.as_affine())
+                });
+                let pb_proj = pb.map_or(ProjectivePoint::IDENTITY, |k| {
+                    ProjectivePoint::from(*k.as_affine())
+                });
                 Ok(secp_projective_to_canonical(&(pa_proj + pb_proj)))
             }
             Curve::Ed25519 => {
@@ -359,9 +353,9 @@ impl ConformanceOracle for ReferenceOracle {
             Curve::Secp256k1 => {
                 let k = secp_parse_scalar(scalar)?;
                 let p = canonical_secp_point(point)?;
-                let p = p
-                    .map(|k| ProjectivePoint::from(*k.as_affine()))
-                    .unwrap_or(ProjectivePoint::IDENTITY);
+                let p = p.map_or(ProjectivePoint::IDENTITY, |k| {
+                    ProjectivePoint::from(*k.as_affine())
+                });
                 Ok(secp_projective_to_canonical(&(p * k)))
             }
             Curve::Ed25519 => {
@@ -478,7 +472,6 @@ impl ConformanceOracle for ReferenceOracle {
                 let Ok(signature) = EcdsaSignature::from_der(sig) else {
                     return false;
                 };
-                // Both low-S and high-S are valid; k256 enforces low-S, so normalise first.
                 let signature = signature.normalize_s().unwrap_or(signature);
                 use k256::ecdsa::signature::Verifier as _;
                 key.verify(msg, &signature).is_ok()

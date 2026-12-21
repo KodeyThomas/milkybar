@@ -1,6 +1,3 @@
-//! Differential tests: the VM and the independent reference interpreter must
-//! agree on outcome, output, gas and trap pc.
-
 mod support;
 
 use milkybar_vm::asm::Program;
@@ -12,8 +9,8 @@ use support::{return_top, run_both, single};
 struct Rng(u64);
 
 impl Rng {
-    fn new(seed: u64) -> Rng {
-        Rng(seed.wrapping_mul(0x9E37_79B9_7F4A_7C15) | 1)
+    fn new(seed: u64) -> Self {
+        Self(seed.wrapping_mul(0x9E37_79B9_7F4A_7C15) | 1)
     }
 
     fn next(&mut self) -> u64 {
@@ -43,7 +40,6 @@ impl Rng {
     }
 }
 
-/// Random straight-line program over two arguments, returning 32 bytes.
 fn random_program(rng: &mut Rng, steps: usize) -> Program {
     let mut p = Program::new();
     let f = p.func(2, 0);
@@ -95,7 +91,6 @@ fn random_program(rng: &mut Rng, steps: usize) -> Program {
                 }
             }
             7 => {
-                // Memory op with a small offset.
                 if height >= 1 {
                     f.push_u64(rng.below(96));
                     height += 1;
@@ -125,7 +120,6 @@ fn random_program(rng: &mut Rng, steps: usize) -> Program {
                 }
             }
             8 => {
-                // MCOPY with small ranges, sometimes zero length.
                 if height >= 3 {
                     let len = if rng.below(4) == 0 { 0 } else { rng.below(40) };
                     f.push_u64(len);
@@ -165,7 +159,6 @@ fn random_program(rng: &mut Rng, steps: usize) -> Program {
             }
             _ => {
                 if height >= 1 && rng.below(60) == 0 {
-                    // A large offset exercises the memory cap.
                     f.push_u256(U256::MAX);
                     height += 1;
                     f.op(opcode::MEXPAND);
@@ -210,7 +203,6 @@ fn randomized_programs_agree_with_the_reference_interpreter() {
             _ => failures += 1,
         }
     }
-    // The corpus must exercise both outcomes.
     assert!(successes >= 15, "only {successes} successes");
     assert!(failures >= 1, "no failure outcomes exercised");
 }
@@ -242,7 +234,6 @@ fn reference_interpreter_matches_hand_written_edges() {
     }
 }
 
-/// One snippet per opcode, so a schedule divergence isolates to one row.
 #[test]
 fn per_opcode_gas_matches_the_reference_interpreter() {
     let z = U256::ZERO;

@@ -1,8 +1,3 @@
-//! Qualifiers and `declassify` change no bytecode (WS14 M1). Every `lib/lang`
-//! library and bundle lowers to the same artifact bytes after
-//! every declared type is qualified and every `let`, `return`, `if` and
-//! `assert` operand is wrapped in `declassify`.
-
 use std::mem;
 
 use milkybar_lang::ast::{Block, Expr, Program, Stmt, Type};
@@ -30,7 +25,6 @@ const LIB_ROOTS: &[(&str, &str)] = &[
     ("Sig-bip340", "mbs_bip340.mb"),
 ];
 
-/// Every library, and each root library concatenated with its import closure.
 fn sources() -> Vec<(String, String)> {
     let mut paths: Vec<_> = std::fs::read_dir(format!("{ROOT}/lib/lang"))
         .expect("lib/lang")
@@ -45,7 +39,6 @@ fn sources() -> Vec<(String, String)> {
         .collect();
     paths.sort();
     let mut out: Vec<_> = paths.into_iter().map(|p| (p.clone(), read(&p))).collect();
-    // A library that imports (WS17 M7) pastes in after its imports, with them blanked.
     for (name, root_file) in LIB_ROOTS {
         let files = stdlib::import_closure(&[*root_file]);
         let (last, parts) = files.split_last().expect("closure files");
@@ -60,7 +53,6 @@ fn sources() -> Vec<(String, String)> {
 }
 
 fn qualify(label: Label, ty: &mut Type) {
-    // Entry parameters already carry `secret` (WS14 M4); qualifying twice is L0411.
     if *ty != Type::Unit && !matches!(ty, Type::Qualified(..)) {
         *ty = Type::Qualified(label, Box::new(mem::replace(ty, Type::Unit)));
     }
@@ -128,7 +120,7 @@ fn qualifiers_and_declassify_leave_library_bytecode_unchanged() {
         let tokens = lexer::lex(&source).expect("lex");
         let plain = parser::parse(&tokens).expect("parse");
         let Ok(plain_ir) = check(&plain) else {
-            continue; // a library that compiles only inside its bundles
+            continue;
         };
         let mut annotated = plain.clone();
         annotate(&mut annotated);
@@ -150,6 +142,5 @@ fn qualifiers_and_declassify_leave_library_bytecode_unchanged() {
         assert_eq!(bytes(&annotated_ir), expected, "{label}");
         drivers += expected.iter().filter(|(_, d)| d.is_ok()).count();
     }
-    // 124 at isa 2 (the floor was 200 over both ISAs, 248 then).
     assert!(drivers >= 120, "only {drivers} drivers lowered");
 }

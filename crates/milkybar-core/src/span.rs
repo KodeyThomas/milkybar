@@ -1,4 +1,3 @@
-/// Byte-offset span `[start, end)` into the original source string.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub struct Span {
     pub start: usize,
@@ -10,14 +9,13 @@ impl Span {
         Self { start, end }
     }
 
-    pub fn merge(self, other: Span) -> Span {
-        Span {
+    pub fn merge(self, other: Self) -> Self {
+        Self {
             start: self.start.min(other.start),
             end: self.end.max(other.end),
         }
     }
 
-    /// Convert byte offset to 1-indexed `(line, col)` in `source`.
     pub fn line_col(self, source: &str) -> (usize, usize) {
         let clamped = self.start.min(source.len());
         let prefix = &source[..clamped];
@@ -42,11 +40,7 @@ pub struct Diagnostic {
     pub message: String,
     pub span: Span,
     pub help: Option<String>,
-    /// Its code in [`crate::codes::REGISTRY`].
     pub code: &'static str,
-    /// A discipline error: the protocol is well formed, but the analyzer refuses an unsafe flow
-    /// (labels, nonce use). `compile` and `run` refuse it like any error; `attack` still compiles
-    /// it for analysis. Any other error makes the protocol ill-formed, and nothing compiles.
     pub discipline: bool,
 }
 
@@ -78,12 +72,10 @@ impl Diagnostic {
         self
     }
 
-    /// An error that makes the protocol ill-formed: not a warning, not a discipline error.
     pub fn is_ill_formed(&self) -> bool {
         self.severity == Severity::Error && !self.discipline
     }
 
-    /// Render a clean single-line source snippet with carets pointing at `self.span`.
     pub fn render(&self, filename: &str, source: &str) -> String {
         let (line, col) = self.span.line_col(source);
         let label = match self.severity {
@@ -107,8 +99,6 @@ impl Diagnostic {
     }
 }
 
-/// Keeps the first report of each unknown name: later uses of the name are
-/// the same mistake, not new ones.
 pub(crate) fn drop_repeated_unknown_names(diags: &mut Vec<Diagnostic>) {
     let mut seen = std::collections::HashSet::new();
     diags.retain(|d| d.code != crate::codes::UNKNOWN_NAME || seen.insert(d.message.clone()));

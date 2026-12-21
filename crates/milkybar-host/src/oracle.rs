@@ -1,6 +1,3 @@
-//! The AST runtime as a test oracle (WS18 M5), behind `feature = "oracle"`. Every product path
-//! runs on the VM; tests check it against `run` here. Only `dev-dependencies` may enable `oracle`.
-
 use std::fmt::Write;
 
 use crate::report::{Output, check_line, wire_line};
@@ -10,7 +7,6 @@ use milkybar_core::term::{Value, generator};
 
 pub use milkybar_core::runtime::{CheckResult, RunOptions, RunReport, run};
 
-/// Each declared generator's name and point, as every run uses it.
 pub fn generator_points(proto: &Protocol) -> Result<Vec<(String, Value)>, Diagnostic> {
     let profile = proto.group_profile()?;
     Ok(proto
@@ -24,7 +20,6 @@ pub fn generator_points(proto: &Protocol) -> Result<Vec<(String, Value)>, Diagno
         .collect())
 }
 
-/// `milkybar run`'s output for a runtime report, as `host_output` prints a host run.
 pub fn runtime_output(proto: &Protocol, source: &str, r: &RunReport, trace: bool) -> Output {
     let mut out = format!("protocol {}\n", proto.name.name);
     for m in &r.wire {

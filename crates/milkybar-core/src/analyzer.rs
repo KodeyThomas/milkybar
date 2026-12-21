@@ -1,18 +1,3 @@
-//! Phase 1 — static analyzer: Role & Knowledge Check, Strict Algebraic Type Check,
-//! and Security Flow & Affine [Nonce Hygiene Check.
-//!
-//! Design: per-role knowledge isolation, poison sentinels (`Ty::Error`, `BaseLabel::Error`),
-//! affine `i64` nonce coefficient tracking with `residue_nonce_deps`, strict
-//! `public` RHS check, hash-masking with direct-nonce-arg + `committed_secrets`,
-//! and the nonce lifecycle `Unused → HashBlinded | LinearlyConsumed → Revealed`.
-//!
-//! The analysis runs sequentially over the ordered items so that every value is
-//! analyzed at the point it is created/used (receiver bindings are registered at
-//! the send, nonce states transition at sends, `revealed_secrets` tracks reveal
-//! history for the unrevealed-secret warning). Diagnostics from all three
-//! logical passes (structural / type / security) are collected and reported
-//! together, with cascade suppression on poisoned expressions.
-
 use crate::ast::{self, BinaryOp, BindingKind, Expr, ExprKind, GoalKind, Ident, Protocol, UnaryOp};
 use crate::codes;
 use crate::span::{Diagnostic, Severity, Span, drop_repeated_unknown_names};
@@ -22,7 +7,6 @@ use std::collections::{BTreeMap, BTreeSet, HashMap};
 #[path = "analyzer_prims.rs"]
 mod prims;
 
-/// Identifiers that may NOT be bound, declared, or shadowed by user code.
 pub const RESERVED_NAMES: [&str; 13] = [
     "Scalar",
     "Point",
@@ -41,12 +25,6 @@ pub const RESERVED_NAMES: [&str; 13] = [
 
 pub type NonceId = usize;
 
-// ---------------------------------------------------------------------------
-// Static types & flows
-// ---------------------------------------------------------------------------
-
-/// A string is never a value: `compile` (milkybar-proto) has no encoding for one, so `check` and
-/// `run` refuse it too rather than accept protocols `compile` rejects.
 const STRING_ONLY_AS_TAG: &str =
     "a string literal is only allowed as the tag (first argument) of `hash`/`hash_scalar`";
 
@@ -54,49 +32,42 @@ const STRING_ONLY_AS_TAG: &str =
 pub enum Ty {
     Scalar,
     Point,
-    /// `Bytes<N>`; `Bytes` is `Bytes<32>` (WS20 part b).
     Bytes(u32),
     Bool,
-    /// An integer below 2^64 with `+ 1` and the orderings (WS20 part b, §3).
     Counter,
-    /// A type of a primitive declaration (`E.Key`): the declaration's index in
-    /// `Protocol::prims` and the type's name. Each is distinct from every other
-    /// type, another declaration's included (WS20 part a, §2).
     Prim(usize, &'static str),
     Error,
 }
 
 impl Ty {
-    /// `Bytes`, the 32-byte digest and draw.
-    pub const BYTES: Ty = Ty::Bytes(32);
+    pub const BYTES: Self = Self::Bytes(32);
 
     pub fn name(&self) -> Cow<'static, str> {
         match self {
-            Ty::Scalar => "Scalar".into(),
-            Ty::Point => "Point".into(),
-            Ty::Bytes(n) => ast::bytes_type(u64::from(*n)).into(),
-            Ty::Bool => "Bool".into(),
-            Ty::Counter => "Counter".into(),
-            Ty::Prim(_, ty) => (*ty).into(),
-            Ty::Error => "Error".into(),
+            Self::Scalar => "Scalar".into(),
+            Self::Point => "Point".into(),
+            Self::Bytes(n) => ast::bytes_type(u64::from(*n)).into(),
+            Self::Bool => "Bool".into(),
+            Self::Counter => "Counter".into(),
+            Self::Prim(_, ty) => (*ty).into(),
+            Self::Error => "Error".into(),
         }
     }
 
-    /// A built-in type; `Bytes<N>` only with `1 <= N <= 65536`.
-    fn from_name(name: &str) -> Option<Ty> {
+    fn from_name(name: &str) -> Option<Self> {
         match name {
-            "Scalar" => Some(Ty::Scalar),
-            "Point" => Some(Ty::Point),
-            "Bool" => Some(Ty::Bool),
-            "Counter" => Some(Ty::Counter),
+            "Scalar" => Some(Self::Scalar),
+            "Point" => Some(Self::Point),
+            "Bool" => Some(Self::Bool),
+            "Counter" => Some(Self::Counter),
             _ => ast::bytes_width(name)
                 .filter(|n| (1..=ast::MAX_BYTES).contains(n))
-                .map(|n| Ty::Bytes(n as u32)),
+                .map(|n| Self::Bytes(n as u32)),
         }
     }
 
     pub fn is_bytes(&self) -> bool {
-        matches!(self, Ty::Bytes(_))
+        matches!(self, Self::Bytes(_))
     }
 }
 
@@ -116,37 +87,23 @@ fn join_base(a: BaseLabel, b: BaseLabel) -> BaseLabel {
     }
 }
 
-/// Expression/binding analysis record. See Section 3.1 of the design doc.
 #[derive(Debug, Clone)]
 pub struct Flow {
     pub ty: Ty,
     pub base: BaseLabel,
-    /// Top-level additive coefficient per nonce (zero-net / overflowed keys are in
-    /// `residue_nonce_deps` instead).
     pub affine: BTreeMap<NonceId, i64>,
-    /// Every nonce in a NON-affine position (inside secret bindings, multiplication,
-    /// `inv`, `hash`, `==`, `!=`, dropped/overflowed affine terms).
     pub residue_nonce_deps: BTreeSet<NonceId>,
-    /// NonceIds direct-blinded by a `hash`/`hash_scalar` call (non-empty only for
-    /// direct hash-masked flows).
     pub hash_blinding: BTreeSet<NonceId>,
-    /// True iff this expression contains a genuine `Secret` term.
     pub has_secret_term: bool,
-    /// True iff this expression contains an unblinded deterministic hash of Secret
-    /// args (consulted at send/reveal time, never at binding time).
     pub has_unblinded_secret_hash: bool,
-    /// `Some(group_id)` iff this Point value IS the declared group generator symbol.
     pub generator: Option<usize>,
-    /// Only for hash-masked flows: the binding ids of the secret bindings that were
-    /// hashed with the blinded nonce(s).
     pub hash_committed_secrets: Vec<usize>,
-    /// True if this value came from a direct `random(Scalar)`/`random(Bytes)` call.
     pub derived_from_random: bool,
 }
 
 impl Flow {
-    pub fn poison() -> Flow {
-        Flow {
+    pub fn poison() -> Self {
+        Self {
             ty: Ty::Error,
             base: BaseLabel::Error,
             affine: BTreeMap::new(),
@@ -160,8 +117,8 @@ impl Flow {
         }
     }
 
-    pub fn public(ty: Ty) -> Flow {
-        Flow {
+    pub fn public(ty: Ty) -> Self {
+        Self {
             ty,
             base: BaseLabel::Public,
             affine: BTreeMap::new(),
@@ -193,8 +150,6 @@ impl Flow {
             && !self.has_unblinded_secret_hash
     }
 
-    /// Affine-Masked: exactly one nonce at top-level coefficient ±1, nonce not in
-    /// residue, no hash-masking, has a genuine secret term (Section 3.1).
     pub fn is_affine_masked(&self) -> Option<NonceId> {
         if self.ty == Ty::Error || self.base == BaseLabel::Error {
             return None;
@@ -218,7 +173,6 @@ impl Flow {
         Some(*id)
     }
 
-    /// Hash-Masked: at least one nonce is direct-blinded, no affine, genuine secret.
     pub fn is_hash_masked(&self) -> Option<BTreeSet<NonceId>> {
         if self.ty == Ty::Error || self.base == BaseLabel::Error {
             return None;
@@ -236,10 +190,6 @@ impl Flow {
     }
 }
 
-// ---------------------------------------------------------------------------
-// Nonce lifecycle
-// ---------------------------------------------------------------------------
-
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum NonceState {
     Unused,
@@ -252,10 +202,6 @@ pub enum NonceState {
     },
     Revealed,
 }
-
-// ---------------------------------------------------------------------------
-// Binding registry
-// ---------------------------------------------------------------------------
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum SyntheticTag {
@@ -275,23 +221,18 @@ pub enum SyntheticTag {
 pub struct Binding {
     pub id: usize,
     pub name: String,
-    pub role: usize, // owning role; usize::MAX for global group generators
+    pub role: usize,
     pub kind: BindingKind,
     pub synthetic: SyntheticTag,
     pub flow: Option<Flow>,
     pub derived_from_random: bool,
     pub span: crate::span::Span,
-    /// Source statement — stored for lazy flow computation (None for synthetic).
     pub source: Option<ast::BindingStmt>,
 }
 
-// ---------------------------------------------------------------------------
-// Roles & groups
-// ---------------------------------------------------------------------------
-
 struct Role {
     name: String,
-    scope: HashMap<String, usize>, // persistent scope: owned + received + knows imports
+    scope: HashMap<String, usize>,
 }
 
 struct Group {
@@ -301,7 +242,7 @@ struct Group {
 struct Ctx<'a> {
     proto: &'a Protocol,
     dlog_warnings_disabled: bool,
-    in_progress: BTreeSet<usize>, // lazy-flow cycle detection (NEW-7)
+    in_progress: BTreeSet<usize>,
     diags: Vec<Diagnostic>,
     bindings: Vec<Binding>,
     nonces: Vec<NonceState>,
@@ -309,21 +250,14 @@ struct Ctx<'a> {
     group_generator_by_name: HashMap<String, usize>,
     roles: Vec<Role>,
     roles_by_name: HashMap<String, usize>,
-    sent: BTreeSet<(usize, usize)>, // (binding_id, receiver_role) — idempotent re-sends
-    send_reveals: HashMap<(usize, usize), bool>, // (binding_id, receiver_role) -> reveal mode
+    sent: BTreeSet<(usize, usize)>,
+    send_reveals: HashMap<(usize, usize), bool>,
     revealed_secrets: BTreeSet<usize>,
     pending_hash_blinded_warnings: Vec<(Span, String, Vec<usize>)>,
-    /// The annotation of the binding whose right-hand side is being analysed,
-    /// which `E.dec` and `K.expand` take their result type from.
     annotation: Option<Ident>,
-    /// The type of every wire slot of a session so far, in send order.
     wire: Vec<Option<Ty>>,
 }
 
-/// Informational notes for `check`: each legacy `group G = Ristretto255;` is an
-/// exact, permanent alias of the full declaration. They never affect the exit
-/// status, and [`analyze`] does not return them, so `run` and `attack` output
-/// stays unchanged.
 pub fn alias_notes(proto: &Protocol) -> Vec<Diagnostic> {
     proto
         .groups
@@ -342,9 +276,6 @@ pub fn alias_notes(proto: &Protocol) -> Vec<Diagnostic> {
         .collect()
 }
 
-/// Warning M0200 for `check`: a protocol with no `group` line and no WS20 declaration still
-/// means Ristretto255 + SHA-256 (WS20 part a, phase W). Like [`alias_notes`], [`analyze`] does
-/// not return it, so `run` and `attack` output and every verdict stay unchanged.
 pub fn default_group_warning(proto: &Protocol) -> Option<Diagnostic> {
     let silent = proto.groups.is_empty() && proto.group_spec.is_none() && !proto.has_ws20_decls();
     silent.then(|| {
@@ -357,8 +288,6 @@ pub fn default_group_warning(proto: &Protocol) -> Option<Diagnostic> {
     })
 }
 
-/// Public entry: analyze a parsed protocol. Returns all diagnostics (errors and
-/// warnings), sorted by span then severity.
 pub fn analyze(proto: &Protocol) -> Vec<Diagnostic> {
     let mut ctx = Ctx::new(proto);
     ctx.validate_global();
@@ -369,10 +298,6 @@ pub fn analyze(proto: &Protocol) -> Vec<Diagnostic> {
     ctx.finish()
 }
 
-/// The type of every wire slot of one session of a protocol the checker
-/// accepts, in send order (the run slot `session * len + i` is slot `i`): the
-/// sender's binding type. A delivery is decoded at this type, so a byte
-/// string of another width aborts its receiver (`Value::transmit`).
 pub fn wire_types(proto: &Protocol) -> Vec<Option<Ty>> {
     let mut ctx = Ctx::new(proto);
     ctx.validate_global();
@@ -382,7 +307,7 @@ pub fn wire_types(proto: &Protocol) -> Vec<Option<Ty>> {
 }
 
 impl<'a> Ctx<'a> {
-    fn new(proto: &'a Protocol) -> Ctx<'a> {
+    fn new(proto: &'a Protocol) -> Self {
         Ctx {
             proto,
             dlog_warnings_disabled: false,
@@ -403,13 +328,10 @@ impl<'a> Ctx<'a> {
         }
     }
 
-    // Diagnostics helpers --------------------------------------------------
-
     fn error(&mut self, code: &'static str, message: impl Into<String>, span: crate::span::Span) {
         self.diags.push(Diagnostic::error(code, message, span));
     }
 
-    /// An error in a well-formed protocol: see [`Diagnostic::discipline`].
     fn discipline(
         &mut self,
         code: &'static str,
@@ -425,8 +347,6 @@ impl<'a> Ctx<'a> {
         self.diags.push(Diagnostic::warning(code, message, span));
     }
 
-    /// Phase W (WS20 part a, §3.1): a protocol with a WS20 declaration and no `group` line has
-    /// no group, so no `Scalar` or `Point`. Reported once, at the first such value.
     fn check_grouped(&mut self, flow: &Flow, span: crate::span::Span) {
         if matches!(flow.ty, Ty::Scalar | Ty::Point)
             && self.proto.groupless()
@@ -452,9 +372,6 @@ impl<'a> Ctx<'a> {
         flow.ty == Ty::Error || flow.base == BaseLabel::Error
     }
 
-    /// True for a hoisted `let $fn_N = ...` binding emitted by macro expansion.
-    /// Source code cannot spell names beginning with `$`, so this cannot collide
-    /// with a user binding.
     fn is_expansion_binding(&self, binding_id: usize) -> bool {
         let binding = &self.bindings[binding_id];
         binding.kind == BindingKind::Let
@@ -463,9 +380,6 @@ impl<'a> Ctx<'a> {
             && binding.source.is_some()
     }
 
-    /// Follow bare-identifier aliases introduced by expansion (`let $fn_N = <ident>`)
-    /// back to the first non-synthetic binding, or the first binding whose RHS is
-    /// not a bare identifier. User-written aliases are deliberately not followed.
     fn expansion_alias_root(&self, binding_id: usize) -> usize {
         let mut current = binding_id;
         let mut seen = BTreeSet::new();
@@ -491,10 +405,6 @@ impl<'a> Ctx<'a> {
         current
     }
 
-    /// Literal-zero check for `inv` that additionally looks through expansion
-    /// bindings, so `my_inv(0)` (hoisted to `$fn_0 = 0; inv($fn_0)`) behaves like
-    /// hand-expanded `inv(0)`. User-written aliases stay conservative, matching
-    /// the analyzer's existing literal-only `inv(0)` rule.
     fn is_zero_literal_through_expansion(&self, expr: &Expr, role_idx: usize) -> bool {
         let mut seen = BTreeSet::new();
         self.is_zero_literal_through_expansion_inner(expr, role_idx, &mut seen)
@@ -533,10 +443,7 @@ impl<'a> Ctx<'a> {
         self.nonces.len() - 1
     }
 
-    // Validation / phase 1 --------------------------------------------------
-
     fn validate_global(&mut self) {
-        // Groups: one profile from the catalog, shared by every declaration.
         if let Err(d) = self.proto.group_profile() {
             self.diags.push(d);
         }
@@ -569,7 +476,6 @@ impl<'a> Ctx<'a> {
             });
         }
 
-        // `attack` collapses differing counts to the largest (attack/declared.rs).
         if let Some(t) = &self.proto.threat
             && let Some(max) = t.sessions.iter().map(|(_, n)| *n).max()
             && t.sessions.iter().any(|(_, n)| *n != max)
@@ -583,7 +489,6 @@ impl<'a> Ctx<'a> {
             );
         }
 
-        // Every `after step <name>` names a step (attack README §5.3).
         let threat_steps = self.proto.threat.iter().flat_map(|t| {
             let leaks = t.leaks.iter().filter_map(|l| l.after_step.as_ref());
             leaks.chain(t.corrupt_after.iter().map(|c| &c.after_step))
@@ -602,7 +507,6 @@ impl<'a> Ctx<'a> {
             }
         }
 
-        // Roles
         let mut role_names = HashMap::new();
         for role in &self.proto.roles {
             let name = &role.name.name;
@@ -640,7 +544,6 @@ impl<'a> Ctx<'a> {
 
         self.validate_prims();
 
-        // Steps: structural uniqueness only
         let mut step_names = HashMap::new();
         for step in &self.proto.steps {
             let name = &step.name.name;
@@ -679,11 +582,6 @@ impl<'a> Ctx<'a> {
         }
     }
 
-    /// What the generator needs of each role's entry functions, checked here so that every
-    /// protocol without an ill-formed error compiles: an acting role holds state, and no two
-    /// roles generate the same name (`A_step_x` in step `y` and `A` in step `x_step_y` both make
-    /// `A_step_x_step_y_0`). The names are a superset of the generator's: each role-level item
-    /// may open a setup entry, and each step item one entry per role.
     fn check_role_entries(&mut self) {
         use ast::{LocalStmt, StepItem};
         let p = self.proto;
@@ -744,8 +642,6 @@ impl<'a> Ctx<'a> {
         }
     }
 
-    /// Checks the binding NAME only (reserved/generator-shadow/per-role uniqueness).
-    /// Returns true if the name is admissible.
     fn check_binding_name(&mut self, role_idx: usize, stmt: &ast::BindingStmt, site: &str) -> bool {
         let name = stmt.name.name.as_str();
         if RESERVED_NAMES.contains(&name) {
@@ -778,8 +674,6 @@ impl<'a> Ctx<'a> {
         true
     }
 
-    /// Validate a knows stmt: Owner declared, Var declared by Owner (public kind),
-    /// no self-knows, no collisions. Registers a synthetic knows-import binding.
     fn check_knows(&mut self, role_idx: usize, knows: &ast::KnowsStmt) {
         let parent_name = self.roles[role_idx].name.clone();
         let owner_name = knows.owner.name.as_str();
@@ -796,16 +690,15 @@ impl<'a> Ctx<'a> {
             return;
         }
 
-        let owner_id = match self.roles_by_name.get(owner_name) {
-            Some(&id) => id,
-            None => {
-                self.error(
-                    codes::UNKNOWN_NAME,
-                    format!("unknown role `{owner_name}` in knows"),
-                    knows.owner.span,
-                );
-                return;
-            }
+        let owner_id = if let Some(&id) = self.roles_by_name.get(owner_name) {
+            id
+        } else {
+            self.error(
+                codes::UNKNOWN_NAME,
+                format!("unknown role `{owner_name}` in knows"),
+                knows.owner.span,
+            );
+            return;
         };
 
         let var_name = knows.var.name.clone();
@@ -818,25 +711,23 @@ impl<'a> Ctx<'a> {
             return;
         }
 
-        let owner_binding_id = match self.roles[owner_id].scope.get(&var_name) {
-            Some(&id) => id,
-            None => {
-                self.error(codes::UNKNOWN_NAME,
-                    format!(
-                        "unknown binding `{var_name}` in role `{owner_name}` (knows target must be a binding declared by {owner_name})"
-                    ),
-                    knows.var.span,
-                );
-                return;
-            }
+        let owner_binding_id = if let Some(&id) = self.roles[owner_id].scope.get(&var_name) {
+            id
+        } else {
+            self.error(codes::UNKNOWN_NAME,
+                format!(
+                    "unknown binding `{var_name}` in role `{owner_name}` (knows target must be a binding declared by {owner_name})"
+                ),
+                knows.var.span,
+            );
+            return;
         };
 
         let src = &self.bindings[owner_binding_id];
         if src.synthetic != SyntheticTag::Normal {
             self.error(codes::BAD_KNOWS,
                 format!(
-                    "`knows {}.{var_name}` — `{var_name}` is a knows-imported binding (transitive knows are not allowed)",
-                    owner_name
+                    "`knows {owner_name}.{var_name}` — `{var_name}` is a knows-imported binding (transitive knows are not allowed)"
                 ),
                 knows.var.span,
             );
@@ -855,8 +746,7 @@ impl<'a> Ctx<'a> {
         if src.kind != BindingKind::Public {
             self.error(codes::BAD_KNOWS,
                 format!(
-                    "`knows {}.{var_name}` — `{var_name}` is not a public binding of `{owner_name}`",
-                    owner_name
+                    "`knows {owner_name}.{var_name}` — `{var_name}` is not a public binding of `{owner_name}`"
                 ),
                 knows.var.span,
             );
@@ -881,26 +771,24 @@ impl<'a> Ctx<'a> {
             return;
         }
 
-        // Register a synthetic knows-import binding
         let id = self.bindings.len();
         self.bindings.push(Binding {
             id,
             name: var_name.clone(),
             role: role_idx,
-            kind: BindingKind::Public, // knows imports are public values (per syntactic check)
+            kind: BindingKind::Public,
             synthetic: SyntheticTag::Knows {
                 owner_role: owner_id,
                 owner_binding: owner_binding_id,
             },
-            flow: None, // derived lazily on first reference
+            flow: None,
             derived_from_random: false,
             span: knows.var.span,
             source: None,
         });
-        self.roles[role_idx].scope.insert(var_name.clone(), id);
+        self.roles[role_idx].scope.insert(var_name, id);
     }
 
-    /// Allocate the global generator binding (Public Point, synthetic).
     fn alloc_global_generator(&mut self, name: &str, group_id: usize, g: &ast::GroupDecl) -> usize {
         let id = self.bindings.len();
         let flow = Flow {
@@ -929,12 +817,7 @@ impl<'a> Ctx<'a> {
         id
     }
 
-    // Binding flow computation (pass 2) -------------------------------------
-
     fn process_roles_and_steps(&mut self) {
-        // Phase 1a: register role-level bindings (skeletons, lazy flows) — iterate
-        // REGISTERED roles only (no duplicate/rejected role items leak into the first
-        // role's scope)
         self.register_psks();
         let registered: Vec<usize> = (0..self.roles.len()).collect();
         for role_idx in registered {
@@ -959,7 +842,6 @@ impl<'a> Ctx<'a> {
             }
         }
 
-        // Phase 1b: resolve knows (skeletons + role-level bindings registered now)
         let knows_list: Vec<(usize, ast::KnowsStmt)> = self
             .roles
             .iter()
@@ -981,13 +863,8 @@ impl<'a> Ctx<'a> {
             self.check_knows(role_idx, &knows);
         }
 
-        // Phase 1b ordering: role-level bindings may only reference same-role
-        // bindings / knows imports declared earlier (matches runtime resolution).
         self.check_role_level_ordering();
 
-        // Phase 1c: force all role-level + knows bindings to completion BEFORE
-        // steps execute — role-level bindings must only see role-level + knows
-        // bindings (NEVER step-local or received bindings).
         let ids: Vec<usize> = self
             .bindings
             .iter()
@@ -998,13 +875,10 @@ impl<'a> Ctx<'a> {
             self.ensure_flow(id);
         }
 
-        // Process steps in declared order (flows computed lazily as needed)
         for step in &self.proto.steps {
             self.process_step(step);
         }
 
-        // Final sweep: compute any remaining uncomputed flows (step-local bindings that
-        // were never referenced — strict checks like public-RHS must still fire)
         let ids: Vec<usize> = self
             .bindings
             .iter()
@@ -1016,11 +890,6 @@ impl<'a> Ctx<'a> {
         }
     }
 
-    /// Role-level bindings may only reference same-role role-level bindings or
-    /// `knows` imports declared earlier in that role's item list. This matches the
-    /// runtime's per-role declaration order: lazy skeleton registration in Phase
-    /// 1a would otherwise accept same-role forward references that `milkybar run`
-    /// rejects with "circular or unresolved role-level dependency".
     fn check_role_level_ordering(&mut self) {
         let mut errors: Vec<(String, Span)> = Vec::new();
         for role_idx in 0..self.roles.len() {
@@ -1101,16 +970,15 @@ impl<'a> Ctx<'a> {
     }
 
     fn process_role_block(&mut self, rb: &ast::RoleBlock) {
-        let role_idx = match self.roles_by_name.get(rb.role.name.as_str()) {
-            Some(&id) => id,
-            None => {
-                self.error(
-                    codes::UNKNOWN_NAME,
-                    format!("unknown role `{}` in role block", rb.role.name),
-                    rb.role.span,
-                );
-                return;
-            }
+        let role_idx = if let Some(&id) = self.roles_by_name.get(rb.role.name.as_str()) {
+            id
+        } else {
+            self.error(
+                codes::UNKNOWN_NAME,
+                format!("unknown role `{}` in role block", rb.role.name),
+                rb.role.span,
+            );
+            return;
         };
         let stmts = &rb.stmts;
         let mut idx = 0;
@@ -1131,9 +999,6 @@ impl<'a> Ctx<'a> {
                                 _ => break,
                             }
                         }
-                        // Hoisted bindings for a `LocalStmt::Assert` are part of the
-                        // assertion expression; evaluate them with DLog warnings suppressed
-                        // just like the inline hand-expanded expression.
                         if matches!(stmts.get(end), Some(ast::LocalStmt::Assert(_))) {
                             let previous = self.dlog_warnings_disabled;
                             self.dlog_warnings_disabled = true;
@@ -1162,8 +1027,6 @@ impl<'a> Ctx<'a> {
         }
     }
 
-    /// `set NAME = EXPR;` in a block of `role_idx`: a `state` binding of that role, set once
-    /// per block, with a value of its type and a label it allows.
     fn check_set<'s>(&mut self, role_idx: usize, st: &'s ast::SetStmt, set: &mut Vec<&'s str>) {
         let name = st.name.name.as_str();
         let target = self.roles[role_idx].scope.get(name).copied().filter(|&id| {
@@ -1206,8 +1069,6 @@ impl<'a> Ctx<'a> {
         }
     }
 
-    /// Creates the skeleton binding (name check + scope registration) without
-    /// computing the flow. Flow is computed lazily on first reference via `ensure_flow`.
     fn register_binding_skeleton(
         &mut self,
         role_idx: usize,
@@ -1235,13 +1096,10 @@ impl<'a> Ctx<'a> {
         Some(id)
     }
 
-    /// Ensures the binding's flow is computed (lazily) and returns it. On failure,
-    /// sets Flow::poison so downstream uses propagate silently (IMP-7).
     fn ensure_flow(&mut self, binding_id: usize) -> Flow {
         if let Some(flow) = self.bindings[binding_id].flow.clone() {
             return flow;
         }
-        // NEW-7 cycle detection
         if !self.in_progress.insert(binding_id) {
             self.error(
                 codes::CYCLE,
@@ -1258,7 +1116,7 @@ impl<'a> Ctx<'a> {
         if let Some(stmt) = source {
             self.compute_binding_flow(binding_id, role, &stmt);
         } else if let Some(synthetic_flow) = self.compute_synthetic_flow(binding_id) {
-            self.bindings[binding_id].flow = Some(synthetic_flow.clone());
+            self.bindings[binding_id].flow = Some(synthetic_flow);
         } else {
             self.bindings[binding_id].flow = Some(Flow::poison());
         }
@@ -1269,29 +1127,21 @@ impl<'a> Ctx<'a> {
             .unwrap_or_else(Flow::poison)
     }
 
-    /// Computes the flow of a synthetic binding (knows/received).
     fn compute_synthetic_flow(&mut self, binding_id: usize) -> Option<Flow> {
         let synthetic = self.bindings[binding_id].synthetic.clone();
         match synthetic {
-            SyntheticTag::Knows { owner_binding, .. } => {
-                // Owner flow must exist — compute it if not already (lazy)
-                Some(self.ensure_flow(owner_binding))
-            }
+            SyntheticTag::Knows { owner_binding, .. } => Some(self.ensure_flow(owner_binding)),
             SyntheticTag::Received { source_binding, .. } => {
                 let src_ty = self.bindings[source_binding]
                     .flow
                     .as_ref()
-                    .map(|f| f.ty)
-                    .unwrap_or(Ty::Error);
+                    .map_or(Ty::Error, |f| f.ty);
                 Some(Flow::public(src_ty))
             }
             _ => None,
         }
     }
 
-    /// Full binding for step-level statements — evaluates the RHS BEFORE inserting the
-    /// binding into scope (so self-references report the unknown identifier, NEW-7), then
-    /// inserts the (possibly poisoned) binding for later references (IMP-7).
     fn register_binding(
         &mut self,
         role_idx: usize,
@@ -1320,28 +1170,22 @@ impl<'a> Ctx<'a> {
         Some(id)
     }
 
-    /// Computes and stores the binding's flow (general case).
-    /// Full binding — skeleton + flow computation, but the caller (step loop) uses this
-    /// to also register the binding for later references. Returns the binding id.
     fn compute_binding_flow(
         &mut self,
         binding_id: usize,
         role_idx: usize,
         stmt: &ast::BindingStmt,
     ) {
-        // ---- nonce: must be a direct random(...) call ----
         if stmt.kind == BindingKind::Nonce {
             self.compute_nonce_flow(binding_id, stmt);
             return;
         }
 
-        // ---- bare random(...) in RHS: special-cased per binding kind ----
         if self.is_bare_random_call(&stmt.value) {
             self.compute_random_binding_flow(binding_id, stmt);
             return;
         }
 
-        // ---- reject any other random(...) occurrence in the RHS ----
         if self.contains_random(&stmt.value) {
             self.discipline(
                 codes::RANDOM_PLACEMENT,
@@ -1352,9 +1196,6 @@ impl<'a> Ctx<'a> {
             return;
         }
 
-        // ---- general case ----
-        // `E.dec` and `K.expand` take their type from the annotation of the binding they are
-        // the whole right-hand side of.
         self.annotation = stmt.ty.clone().filter(|_| {
             matches!(&stmt.value.kind, ExprKind::Call { callee, .. } if callee.name.contains('.'))
         });
@@ -1365,60 +1206,51 @@ impl<'a> Ctx<'a> {
             return;
         }
 
-        // Binding-kind overrides
         match stmt.kind {
             BindingKind::Secret => {
-                // absorption: base Secret, affine killed, nonces retained in residue
                 let all_deps = flow.all_nonce_deps();
                 flow.base = BaseLabel::Secret;
                 flow.affine = BTreeMap::new();
                 flow.hash_blinding = BTreeSet::new();
                 flow.residue_nonce_deps = all_deps;
                 flow.has_secret_term = true;
-                flow.generator = None; // NEW-3: never launder generator through Secret
+                flow.generator = None;
             }
             BindingKind::Public => {
-                // strict public check (Pass 3 — errors must not modify the stored flow)
                 if !flow.is_public() {
                     self.discipline(codes::SECRET_SENT,
                         "`public` RHS must be strictly public (literals, `x * G`, hashes of public data); nonce/secret-containing values require `let` + a send-site check, or `reveal`",
                         stmt.value.span,
                     );
                     self.bindings[binding_id].flow = Some(Flow::poison());
-                    return; // strict failure — poison flow, binding still registered
+                    return;
                 }
                 flow.base = BaseLabel::Public;
                 flow.derived_from_random = false;
             }
-            BindingKind::Let => {
-                // inherit everything
-            }
+            BindingKind::Let => {}
             BindingKind::Nonce => unreachable!(),
         }
 
-        // Type annotation check
         self.check_type_annotation(&mut flow, stmt);
 
         self.bindings[binding_id].derived_from_random = flow.derived_from_random;
         self.bindings[binding_id].flow = Some(flow);
     }
 
-    /// Computes the flow of a `nonce` binding — RHS must be a direct random call.
     fn compute_nonce_flow(&mut self, binding_id: usize, stmt: &ast::BindingStmt) {
-        let ty = match self.validate_direct_random(&stmt.value) {
-            Some(t) => t,
-            None => {
-                self.discipline(
-                    codes::RANDOM_PLACEMENT,
-                    "nonce must be initialized directly from `random(Scalar)` or `random(Bytes)`",
-                    stmt.span,
-                );
-                self.bindings[binding_id].flow = Some(Flow::poison());
-                return;
-            }
+        let ty = if let Some(t) = self.validate_direct_random(&stmt.value) {
+            t
+        } else {
+            self.discipline(
+                codes::RANDOM_PLACEMENT,
+                "nonce must be initialized directly from `random(Scalar)` or `random(Bytes)`",
+                stmt.span,
+            );
+            self.bindings[binding_id].flow = Some(Flow::poison());
+            return;
         };
 
-        // An AEAD nonce is public: only its uniqueness matters (WS20 part a §3.3).
         if let Ty::Prim(..) = ty {
             let mut flow = Flow {
                 derived_from_random: true,
@@ -1448,14 +1280,12 @@ impl<'a> Ctx<'a> {
         self.bindings[binding_id].flow = Some(flow);
     }
 
-    /// Computes the flow of a bare-random-RHS binding (secret/public/let).
     fn compute_random_binding_flow(&mut self, binding_id: usize, stmt: &ast::BindingStmt) {
-        let ty = match self.validate_direct_random(&stmt.value) {
-            Some(t) => t,
-            None => {
-                self.bindings[binding_id].flow = Some(Flow::poison());
-                return;
-            }
+        let ty = if let Some(t) = self.validate_direct_random(&stmt.value) {
+            t
+        } else {
+            self.bindings[binding_id].flow = Some(Flow::poison());
+            return;
         };
 
         let mut flow = match stmt.kind {
@@ -1480,10 +1310,9 @@ impl<'a> Ctx<'a> {
     }
 
     fn validate_direct_random(&mut self, value: &Expr) -> Option<Ty> {
-        // Must be Call("random", [Ident("Scalar"|"Bytes")])
         if let ExprKind::Call { callee, args } = &value.kind {
             if callee.name != "random" {
-                return None; // not random — caller handles
+                return None;
             }
             if args.len() != 1 {
                 self.error(
@@ -1534,7 +1363,6 @@ impl<'a> Ctx<'a> {
         }
     }
 
-    /// The type a `Bytes<N>` name denotes, or M0221 when `N` is out of range.
     fn bytes_ty(&mut self, name: &str, span: Span) -> Option<Ty> {
         let ty = Ty::from_name(name);
         if ty.is_none() {
@@ -1594,9 +1422,6 @@ impl<'a> Ctx<'a> {
         }
     }
 
-    /// The owning role and its declared session count, when the nonce is bound at
-    /// role level (drawn once, shared by every session) and that role runs more
-    /// than one session.
     fn nonce_shared_by_sessions(&self, nonce_id: NonceId) -> Option<(String, u32)> {
         let binding = self.bindings.iter().find(|b| {
             b.kind == BindingKind::Nonce
@@ -1621,7 +1446,6 @@ impl<'a> Ctx<'a> {
         (role_level && *sessions > 1).then(|| (role.clone(), *sessions))
     }
 
-    /// Name of the binding that owns a nonce (for diagnostics).
     fn nonce_binding_name(&self, nonce_id: NonceId) -> String {
         for b in &self.bindings {
             if b.kind == BindingKind::Nonce
@@ -1640,8 +1464,6 @@ impl<'a> Ctx<'a> {
         }
         format!("nonce#{nonce_id}")
     }
-
-    // Expressions -----------------------------------------------------------
 
     fn contains_random(&self, expr: &Expr) -> bool {
         match &expr.kind {
@@ -1701,26 +1523,23 @@ impl<'a> Ctx<'a> {
             }
             ExprKind::Bool(_) => Flow::public(Ty::Bool),
             ExprKind::Ident(name) => {
-                // global generator?
                 if let Some(&gen_binding) = self.group_generator_by_name.get(name) {
                     let binding = &self.bindings[gen_binding];
                     let flow = binding
                         .flow
                         .clone()
                         .unwrap_or_else(|| Flow::public(Ty::Point));
-                    // recompute the generator symbol (the clone already carries it)
                     return flow;
                 }
-                match self.roles[role_idx].scope.get(name) {
-                    Some(&binding_id) => self.ensure_flow(binding_id),
-                    None => {
-                        self.error(
-                            codes::UNKNOWN_NAME,
-                            format!("unknown identifier `{name}`"),
-                            expr.span,
-                        );
-                        Flow::poison()
-                    }
+                if let Some(&binding_id) = self.roles[role_idx].scope.get(name) {
+                    self.ensure_flow(binding_id)
+                } else {
+                    self.error(
+                        codes::UNKNOWN_NAME,
+                        format!("unknown identifier `{name}`"),
+                        expr.span,
+                    );
+                    Flow::poison()
                 }
             }
             ExprKind::Qualified { .. } => {
@@ -1756,19 +1575,17 @@ impl<'a> Ctx<'a> {
                             residue_nonce_deps: {
                                 let mut r = inner.residue_nonce_deps.clone();
                                 r.extend(inner.affine.keys().copied().filter(|id| {
-                                    // any affine key that overflowed the negation goes to residue
                                     inner
                                         .affine
                                         .get(id)
-                                        .map(|c| c.checked_neg().is_none())
-                                        .unwrap_or(false)
+                                        .is_some_and(|c| c.checked_neg().is_none())
                                 }));
                                 r
                             },
                             hash_blinding: BTreeSet::new(),
                             has_secret_term: inner.has_secret_term,
                             has_unblinded_secret_hash: inner.has_unblinded_secret_hash,
-                            generator: None, // NEW-3: never launder generator through negation
+                            generator: None,
                             hash_committed_secrets: Vec::new(),
                             derived_from_random: inner.derived_from_random,
                         }
@@ -1784,7 +1601,6 @@ impl<'a> Ctx<'a> {
         }
     }
 
-    /// A byte literal: a public constant of its length.
     fn flow_literal(&mut self, b: &[u8], span: Span) -> Flow {
         match self.bytes_ty(&ast::bytes_type(b.len() as u64), span) {
             Some(ty) => Flow::public(ty),
@@ -1792,8 +1608,6 @@ impl<'a> Ctx<'a> {
         }
     }
 
-    /// `b[start..end]`: the label of `b`, with every nonce it holds in a
-    /// non-affine position.
     fn flow_slice(&mut self, inner: Flow, start: u64, end: u64, span: Span) -> Flow {
         if self.is_poison(&inner) {
             return Flow::poison();
@@ -1834,11 +1648,9 @@ impl<'a> Ctx<'a> {
     }
 
     fn flow_binary(&mut self, op: BinaryOp, lf: &Flow, rf: &Flow, expr: &Expr) -> Flow {
-        // Poison propagation check — earlier operand errors already emitted
         if self.is_poison(lf) || self.is_poison(rf) {
             return Flow::poison();
         }
-        // An integer literal next to a `Counter` is a `Counter`.
         let ExprKind::Binary { left, right, .. } = &expr.kind else {
             unreachable!("flow_binary is called on a binary expression")
         };
@@ -1871,7 +1683,6 @@ impl<'a> Ctx<'a> {
             return Flow::poison();
         }
 
-        // Type rules
         let ty = match op {
             BinaryOp::Add if increment => Ty::Counter,
             BinaryOp::Lt | BinaryOp::Le | BinaryOp::Gt | BinaryOp::Ge => Ty::Bool,
@@ -1982,12 +1793,10 @@ impl<'a> Ctx<'a> {
             }
         };
 
-        // Poison propagation check — earlier operand errors already emitted
         if self.is_poison(lf) || self.is_poison(rf) {
             return Flow::poison();
         }
 
-        // Generator carve-out (Scalar Op Point / Point Op Scalar)
         if op == BinaryOp::Mul {
             let (scalar_side, point_side) = if lf.ty == Ty::Point {
                 (rf, lf)
@@ -1995,10 +1804,6 @@ impl<'a> Ctx<'a> {
                 (lf, rf)
             };
             if point_side.generator.is_some() {
-                // Public Point — DLog carve-out. Clears nonce_deps, does not spend nonces.
-                //
-                // Low-entropy DLog advisory warning (A-2) — warn when the scalar is a
-                // genuine Secret that was not derived from random(Scalar).
                 if scalar_side.base == BaseLabel::Secret
                     && !scalar_side.derived_from_random
                     && !self.dlog_warnings_disabled
@@ -2025,19 +1830,17 @@ impl<'a> Ctx<'a> {
 
         let base = join_base(lf.base, rf.base);
 
-        // Affine/residual bookkeeping
         let mut affine = BTreeMap::new();
         let mut residue = lf.residue_nonce_deps.clone();
         residue.extend(rf.residue_nonce_deps.iter().copied());
 
         match op {
             BinaryOp::Add | BinaryOp::Sub => {
-                // Scalar-only affine combination
                 let neg_right = op == BinaryOp::Sub;
                 let mut rhs_affine = rf.affine.clone();
                 if neg_right {
                     let mut negated = BTreeMap::new();
-                    for (id, c) in rf.affine.iter() {
+                    for (id, c) in &rf.affine {
                         match c.checked_neg() {
                             Some(nc) => {
                                 negated.insert(*id, nc);
@@ -2064,11 +1867,8 @@ impl<'a> Ctx<'a> {
                         }
                     }
                 }
-                // Hash-blinding is killed (every operator), keys already in residue
             }
             BinaryOp::Mul | BinaryOp::Concat => {
-                // Scalar×Scalar: affine killed. Every nonce (affine/residue/hash) in
-                // either operand lands in the result's residue. `++` is the same.
                 affine = BTreeMap::new();
                 residue.extend(lf.affine.keys().copied());
                 residue.extend(rf.affine.keys().copied());
@@ -2103,12 +1903,6 @@ impl<'a> Ctx<'a> {
         }
     }
 
-    /// Recursively collect the binding ids referenced anywhere in `expr` whose
-    /// stored flow has genuine secret content. Identity aliases (`let y = x`)
-    /// are normalized to the binding they alias, so hashing an alias tracks the
-    /// underlying secret; derived bindings (`let z = x + y`) remain their own
-    /// committed binding. Expansion bindings (`$fn_N`) are transparent: record the
-    /// underlying user secret bindings instead of the unnameable hygienic binding.
     fn collect_secret_binding_ids(&self, expr: &Expr, role_idx: usize, out: &mut Vec<usize>) {
         let mut seen_expansion = BTreeSet::new();
         self.collect_secret_binding_ids_inner(expr, role_idx, out, &mut seen_expansion);
@@ -2128,8 +1922,7 @@ impl<'a> Ctx<'a> {
                     let has_secret = self.bindings[root]
                         .flow
                         .as_ref()
-                        .map(|f| f.has_secret_term)
-                        .unwrap_or(false);
+                        .is_some_and(|f| f.has_secret_term);
                     if has_secret {
                         if self.is_expansion_binding(root) {
                             if seen_expansion.insert(root)
@@ -2160,10 +1953,6 @@ impl<'a> Ctx<'a> {
                 left,
                 right,
             } => {
-                // DLog carve-out (`x * G` / `G * x`): the result is Public — secrets
-                // nested inside it are NOT committed by this hash (NEW-2). Detect the
-                // carve-out via the operand's evaluated flow.generator rather than its
-                // identifier name so generator aliases are handled too.
                 let left_is_gen = self.expr_has_generator_flow(left, role_idx);
                 let right_is_gen = self.expr_has_generator_flow(right, role_idx);
                 if !left_is_gen && !right_is_gen {
@@ -2183,13 +1972,6 @@ impl<'a> Ctx<'a> {
         }
     }
 
-    /// Follow identity aliases (`let y = x`, where the entire RHS is another
-    /// binding name) to the binding whose value they alias. Revealing an alias
-    /// reveals the aliased value; revealing an arbitrary derived expression such
-    /// as `z = x + y` does not reveal its inputs. Expansion-generated `$fn_*`
-    /// bindings are transparent, but a user-written derived binding such as
-    /// `let y = tweak(x)` stays the alias root (`y`) rather than leaking out to
-    /// `$fn_*`; only an inline expansion temporary may be returned and unwrapped.
     fn identity_alias_root(&self, binding_id: usize) -> usize {
         let mut current = binding_id;
         let mut last_non_expansion = None;
@@ -2219,10 +2001,6 @@ impl<'a> Ctx<'a> {
         last_non_expansion.unwrap_or(current)
     }
 
-    /// `Flow::generator` is only ever carried by an identifier resolving to the
-    /// generator symbol (and `let`/`public` aliases of it); operators and calls
-    /// clear the flag, so checking the resolved identifier's flow mirrors
-    /// `flow.generator.is_some()` for an operand expression.
     fn expr_has_generator_flow(&self, expr: &Expr, role_idx: usize) -> bool {
         let ExprKind::Ident(name) = &expr.kind else {
             return false;
@@ -2231,15 +2009,13 @@ impl<'a> Ctx<'a> {
             return self.bindings[gen_binding]
                 .flow
                 .as_ref()
-                .map(|f| f.generator.is_some())
-                .unwrap_or(false);
+                .is_some_and(|f| f.generator.is_some());
         }
         match self.roles[role_idx].scope.get(name) {
             Some(&binding_id) => self.bindings[binding_id]
                 .flow
                 .as_ref()
-                .map(|f| f.generator.is_some())
-                .unwrap_or(false),
+                .is_some_and(|f| f.generator.is_some()),
             None => false,
         }
     }
@@ -2249,8 +2025,6 @@ impl<'a> Ctx<'a> {
         self.revealed_secrets.insert(binding_id);
         self.revealed_secrets.insert(root);
     }
-
-    // Builtin calls ---------------------------------------------------------
 
     fn flow_call(
         &mut self,
@@ -2287,7 +2061,6 @@ impl<'a> Ctx<'a> {
         }
     }
 
-    /// `be_bytes(c)`: a `Counter`'s 8 big-endian bytes, with its label.
     fn flow_be_bytes(&mut self, arg: Option<Flow>, expr: &Expr) -> Flow {
         match arg {
             Some(f) if self.is_poison(&f) => Flow::poison(),
@@ -2313,8 +2086,6 @@ impl<'a> Ctx<'a> {
             );
             return Flow::poison();
         }
-        // static inv(0) check — unroll arbitrary unary Neg layers (and look through
-        // expansion bindings so `my_inv(0)` matches hand-expanded `inv(0)`)
         if self.is_zero_literal_through_expansion(&args[0], role_idx) {
             self.discipline(
                 codes::INV_ZERO,
@@ -2388,17 +2159,15 @@ impl<'a> Ctx<'a> {
             return Flow::poison();
         }
 
-        // tag must be a string literal
-        let tag = match &args[0].kind {
-            ExprKind::String(s) => s.clone(),
-            _ => {
-                self.error(
-                    codes::HASH_ARGS,
-                    format!("`{}` tag must be a string literal (non-empty)", callee.name),
-                    args[0].span,
-                );
-                return Flow::poison();
-            }
+        let tag = if let ExprKind::String(s) = &args[0].kind {
+            s.clone()
+        } else {
+            self.error(
+                codes::HASH_ARGS,
+                format!("`{}` tag must be a string literal (non-empty)", callee.name),
+                args[0].span,
+            );
+            return Flow::poison();
         };
         if tag.is_empty() {
             self.error(
@@ -2409,7 +2178,6 @@ impl<'a> Ctx<'a> {
             return Flow::poison();
         }
 
-        // payload args must each be Scalar | Point | Bytes
         let mut arg_flows = Vec::new();
         for arg in &args[1..] {
             let f = self.expr_flow(arg, role_idx);
@@ -2434,14 +2202,11 @@ impl<'a> Ctx<'a> {
             arg_flows.push(f);
         }
 
-        // Direct-nonce rule: an arg is a direct nonce binding (Ident of a
-        // BindingKind::Nonce binding) whose nonce is Unused.
         let mut blinded_nonces: BTreeSet<NonceId> = BTreeSet::new();
         let mut committed_secrets: Vec<usize> = Vec::new();
         let mut any_direct_nonce_arg = false;
 
         for (arg, f) in args[1..].iter().zip(arg_flows.iter()) {
-            // direct nonce binding?
             if let ExprKind::Ident(var_name) = &arg.kind
                 && let Some(&binding_id) = self.roles[role_idx].scope.get(var_name)
             {
@@ -2453,16 +2218,13 @@ impl<'a> Ctx<'a> {
                         .as_ref()
                         .and_then(|fl| fl.affine.keys().next().copied())
                 {
-                    // Include ALL direct nonce args — Branch 3 validates state at send
                     blinded_nonces.insert(nonce_id);
                     any_direct_nonce_arg = true;
                 }
-                // Committed secrets: collected recursively below
             }
             let _ = f;
         }
 
-        // Collect secret binding ids recursively from payload args (NEW-2)
         for arg in &args[1..] {
             let mut collected = Vec::new();
             self.collect_secret_binding_ids(arg, role_idx, &mut collected);
@@ -2475,10 +2237,8 @@ impl<'a> Ctx<'a> {
 
         let has_secret_payload = arg_flows.iter().any(|f| f.has_secret_term);
 
-        let residue: BTreeSet<NonceId> =
-            arg_flows.iter().flat_map(|f| f.all_nonce_deps()).collect();
+        let residue: BTreeSet<NonceId> = arg_flows.iter().flat_map(Flow::all_nonce_deps).collect();
 
-        // Hash-Masked: direct nonce + Secret payload
         if any_direct_nonce_arg && has_secret_payload {
             return Flow {
                 ty,
@@ -2494,7 +2254,6 @@ impl<'a> Ctx<'a> {
             };
         }
 
-        // Unblinded: base = Secret if any payload arg is Secret-base or has nonce_deps
         let any_secret_arg = arg_flows.iter().any(|f| f.has_secret_term);
         let has_non_public = arg_flows.iter().any(|f| {
             f.base != BaseLabel::Public || !f.all_nonce_deps().is_empty() || f.has_secret_term
@@ -2517,38 +2276,32 @@ impl<'a> Ctx<'a> {
         }
     }
 
-    // Sends -----------------------------------------------------------------
-
     fn process_send(&mut self, s: &ast::SendStmt) {
-        // Role checks
-        let sender_idx = match self.roles_by_name.get(s.from.name.as_str()) {
-            Some(&id) => id,
-            None => {
-                self.error(
-                    codes::UNKNOWN_NAME,
-                    format!("unknown role `{}` in send", s.from.name),
-                    s.from.span,
-                );
-                return;
-            }
+        let sender_idx = if let Some(&id) = self.roles_by_name.get(s.from.name.as_str()) {
+            id
+        } else {
+            self.error(
+                codes::UNKNOWN_NAME,
+                format!("unknown role `{}` in send", s.from.name),
+                s.from.span,
+            );
+            return;
         };
-        let receiver_idx = match self.roles_by_name.get(s.to.name.as_str()) {
-            Some(&id) => id,
-            None => {
-                self.error(
-                    codes::UNKNOWN_NAME,
-                    format!("unknown role `{}` in send", s.to.name),
-                    s.to.span,
-                );
-                return;
-            }
+        let receiver_idx = if let Some(&id) = self.roles_by_name.get(s.to.name.as_str()) {
+            id
+        } else {
+            self.error(
+                codes::UNKNOWN_NAME,
+                format!("unknown role `{}` in send", s.to.name),
+                s.to.span,
+            );
+            return;
         };
         if sender_idx == receiver_idx {
             self.error(codes::BAD_SEND, "self-send `A -> A` is not allowed", s.span);
             return;
         }
 
-        // Distinct vars
         let mut seen = BTreeSet::new();
         for v in &s.vars {
             if !seen.insert(v.name.clone()) {
@@ -2568,8 +2321,6 @@ impl<'a> Ctx<'a> {
             let ty = sender_binding_id.map(|id| self.ensure_flow(id).ty);
             self.wire.push(ty);
             if !receiver_had_binding && !self.roles[receiver_idx].scope.contains_key(&v.name) {
-                // The send failed before registering the receiver binding; register a
-                // poison entry so downstream uses do not cascade `unknown identifier`.
                 self.poison_receiver_binding(
                     sender_idx,
                     receiver_idx,
@@ -2627,7 +2378,6 @@ impl<'a> Ctx<'a> {
     ) {
         let name = v.name.clone();
 
-        // Generator → error
         if self.group_generator_by_name.contains_key(&name) {
             self.error(
                 codes::BAD_SEND,
@@ -2637,38 +2387,30 @@ impl<'a> Ctx<'a> {
             return;
         }
 
-        // Resolve sender binding
-        let binding_id = match self.roles[sender_idx].scope.get(&name).copied() {
-            Some(id) => id,
-            None => {
-                self.error(
-                    codes::UNKNOWN_NAME,
-                    format!(
-                        "unknown identifier `{name}` in role `{}`",
-                        self.roles[sender_idx].name
-                    ),
-                    v.span,
-                );
-                return;
-            }
+        let binding_id = if let Some(id) = self.roles[sender_idx].scope.get(&name).copied() {
+            id
+        } else {
+            self.error(
+                codes::UNKNOWN_NAME,
+                format!(
+                    "unknown identifier `{name}` in role `{}`",
+                    self.roles[sender_idx].name
+                ),
+                v.span,
+            );
+            return;
         };
 
         let is_reveal = s.is_reveal;
 
-        // Idempotent re-send
         if self.sent.contains(&(binding_id, receiver_idx)) {
             let prior_reveal = self.send_reveals.get(&(binding_id, receiver_idx)).copied();
             let flow = self.bindings[binding_id].flow.clone();
-            // Only enforce reveal-mode match when the binding requires reveal
-            // (unmasked Secret/Nonce); masked and Public flows may flip mode.
-            let requires_reveal = flow
-                .as_ref()
-                .map(|f| {
-                    (f.base == BaseLabel::Secret || f.base == BaseLabel::Nonce)
-                        && f.is_affine_masked().is_none()
-                        && f.is_hash_masked().is_none()
-                })
-                .unwrap_or(false);
+            let requires_reveal = flow.as_ref().is_some_and(|f| {
+                (f.base == BaseLabel::Secret || f.base == BaseLabel::Nonce)
+                    && f.is_affine_masked().is_none()
+                    && f.is_hash_masked().is_none()
+            });
             if requires_reveal && prior_reveal.is_some() && prior_reveal != Some(is_reveal) {
                 self.discipline(
                     codes::BAD_SEND,
@@ -2685,7 +2427,7 @@ impl<'a> Ctx<'a> {
                 );
             }
             if !requires_reveal && is_reveal {
-                let msg = if flow.as_ref().map(|f| f.is_public()).unwrap_or(false) {
+                let msg = if flow.as_ref().is_some_and(Flow::is_public) {
                     "redundant `reveal` of a public value (nothing to reveal)"
                 } else {
                     "redundant `reveal` of a masked value"
@@ -2697,7 +2439,6 @@ impl<'a> Ctx<'a> {
         self.send_reveals
             .insert((binding_id, receiver_idx), is_reveal);
 
-        // Receiver collision check (not idempotent)
         let existing = self.roles[receiver_idx].scope.get(&name).copied();
         let idempotent = match existing {
             Some(existing_id) => match self.bindings[existing_id].synthetic {
@@ -2720,10 +2461,8 @@ impl<'a> Ctx<'a> {
             return;
         }
 
-        // Resolve binding flow — lazily
         let flow = self.ensure_flow(binding_id);
 
-        // Branch 1: Public
         if flow.is_public() {
             if is_reveal {
                 self.warning(
@@ -2732,9 +2471,7 @@ impl<'a> Ctx<'a> {
                     v.span,
                 );
             }
-        }
-        // Branch 2: Affine-Masked
-        else if let Some(nonce_id) = flow.is_affine_masked() {
+        } else if let Some(nonce_id) = flow.is_affine_masked() {
             if is_reveal {
                 self.warning(
                     codes::REDUNDANT_REVEAL,
@@ -2787,9 +2524,7 @@ impl<'a> Ctx<'a> {
                     return;
                 }
             }
-        }
-        // Branch 3: Hash-Masked
-        else if let Some(hash_ids) = flow.is_hash_masked() {
+        } else if let Some(hash_ids) = flow.is_hash_masked() {
             if is_reveal {
                 self.warning(
                     codes::REDUNDANT_REVEAL,
@@ -2797,9 +2532,8 @@ impl<'a> Ctx<'a> {
                     v.span,
                 );
             }
-            // Validate all blinding nonces BEFORE mutating any state (ADV-3)
             let mut precheck_failed = false;
-            for nonce_id in hash_ids.iter() {
+            for nonce_id in &hash_ids {
                 match self.nonces[*nonce_id].clone() {
                     NonceState::Unused => {}
                     NonceState::HashBlinded {
@@ -2844,16 +2578,14 @@ impl<'a> Ctx<'a> {
             if precheck_failed {
                 return;
             }
-            for nonce_id in hash_ids.iter() {
+            for nonce_id in &hash_ids {
                 let committed_secrets = flow.hash_committed_secrets.clone();
                 self.nonces[*nonce_id] = NonceState::HashBlinded {
                     commitment_binding: binding_id,
                     committed_secrets,
                 };
             }
-        }
-        // Branch 4: Nonce
-        else if flow.base == BaseLabel::Nonce {
+        } else if flow.base == BaseLabel::Nonce {
             if !is_reveal {
                 self.discipline(
                     codes::SECRET_SENT,
@@ -2862,7 +2594,6 @@ impl<'a> Ctx<'a> {
                 );
                 return;
             }
-            // Direct nonce send — consume state per the reveal rule
             let Some(&nonce_id) = flow.affine.keys().next() else {
                 self.error(
                     codes::UNCLASSIFIED_NONCE,
@@ -2880,8 +2611,6 @@ impl<'a> Ctx<'a> {
                     commitment_binding,
                     committed_secrets,
                 } => {
-                    // Residual-nonce check: inspect the commitment binding's flow for
-                    // Unused/LinearlyConsumed nonces OTHER than this one (New-1)
                     let commitment_flow = self.bindings[commitment_binding]
                         .flow
                         .clone()
@@ -2914,13 +2643,12 @@ impl<'a> Ctx<'a> {
                             _ => {}
                         }
                     }
-                    // Defer the unrevealed-secret warning to finish()
                     self.pending_hash_blinded_warnings.push((
                         v.span,
                         format!(
                             "nonce `{name}` is blinded alongside secrets that are never revealed in this protocol — revealing it weakens the commitment (A-2/B-11)"
                         ),
-                        committed_secrets.clone(),
+                        committed_secrets,
                     ));
                     self.nonces[nonce_id] = NonceState::Revealed;
                     self.mark_revealed(binding_id);
@@ -2935,13 +2663,10 @@ impl<'a> Ctx<'a> {
                     return;
                 }
                 NonceState::Revealed => {
-                    // idempotent reveal
                     self.mark_revealed(binding_id);
                 }
             }
-        }
-        // Branch 5: Secret
-        else if flow.base == BaseLabel::Secret {
+        } else if flow.base == BaseLabel::Secret {
             if flow.has_unblinded_secret_hash {
                 self.warning(codes::UNBLINDED_HASH,
                     "sending a deterministic hash of a secret without nonce blinding — dictionary/brute-force risk (A-2)",
@@ -2957,12 +2682,9 @@ impl<'a> Ctx<'a> {
                 return;
             }
 
-            // Reveal forbidden if Unused/LinearlyConsumed nonce deps present; HashBlinded
-            // nonces transition to Revealed after a residual-nonce check (NEW-6c).
-            // Atomic pre-check: validate ALL nonces BEFORE mutating any state (NEW-9).
             let all = flow.all_nonce_deps();
             let mut to_reveal: Vec<(NonceId, String, Vec<usize>)> = Vec::new();
-            for nonce_id in all.iter() {
+            for nonce_id in &all {
                 match self.nonces[*nonce_id].clone() {
                     NonceState::Unused => {
                         let nonce_name = self.nonce_binding_name(*nonce_id);
@@ -2989,7 +2711,6 @@ impl<'a> Ctx<'a> {
                         committed_secrets,
                     } => {
                         let nonce_name = self.nonce_binding_name(*nonce_id);
-                        // Residual-nonce check on the commitment
                         let commitment_flow = self.bindings[commitment_binding]
                             .flow
                             .clone()
@@ -3024,10 +2745,9 @@ impl<'a> Ctx<'a> {
                         }
                         to_reveal.push((*nonce_id, nonce_name, committed_secrets));
                     }
-                    NonceState::Revealed => {} // idempotent
+                    NonceState::Revealed => {}
                 }
             }
-            // Commit: transition + defer warnings only after ALL validations passed
             for (nonce_id, nonce_name, committed_secrets) in to_reveal {
                 self.pending_hash_blinded_warnings.push((
                     v.span,
@@ -3041,9 +2761,7 @@ impl<'a> Ctx<'a> {
 
             self.mark_revealed(binding_id);
         } else if flow.base == BaseLabel::Error {
-            // Poison — already reported
         } else {
-            // Unclassified — enforce the same nonce-dep check as Branch 5 before revealing
             if !is_reveal {
                 self.discipline(
                     codes::SECRET_SENT,
@@ -3053,7 +2771,7 @@ impl<'a> Ctx<'a> {
                 return;
             }
             let all = flow.all_nonce_deps();
-            for nonce_id in all.iter() {
+            for nonce_id in &all {
                 match self.nonces[*nonce_id] {
                     NonceState::Unused | NonceState::LinearlyConsumed { .. } => {
                         let nonce_name = self.nonce_binding_name(*nonce_id);
@@ -3071,7 +2789,6 @@ impl<'a> Ctx<'a> {
             self.mark_revealed(binding_id);
         }
 
-        // Register the receiver binding — only on success
         let final_flow = self.bindings[binding_id]
             .flow
             .clone()
@@ -3112,8 +2829,6 @@ impl<'a> Ctx<'a> {
             .insert(var_name.to_string(), id);
     }
 
-    // Asserts ---------------------------------------------------------------
-
     fn check_local_assert(&mut self, role_idx: usize, assert_stmt: &ast::AssertStmt) {
         if self.contains_random(&assert_stmt.expr) {
             self.error(
@@ -3130,8 +2845,6 @@ impl<'a> Ctx<'a> {
             );
             return;
         }
-        // Assertions never transmit — suppress the low-entropy DLog advisory inside
-        // asserts (NEW-6 / attempt-3 polish)
         let prev_dlog_warnings_disabled = self.dlog_warnings_disabled;
         self.dlog_warnings_disabled = true;
         let mut flow = self.expr_flow(&assert_stmt.expr, role_idx);
@@ -3218,16 +2931,15 @@ impl<'a> Ctx<'a> {
                 Flow::poison()
             }
             ExprKind::Qualified { role, var } => {
-                let role_idx = match self.roles_by_name.get(role.name.as_str()) {
-                    Some(&id) => id,
-                    None => {
-                        self.error(
-                            codes::UNKNOWN_NAME,
-                            format!("unknown role `{}` in qualified reference", role.name),
-                            role.span,
-                        );
-                        return Flow::poison();
-                    }
+                let role_idx = if let Some(&id) = self.roles_by_name.get(role.name.as_str()) {
+                    id
+                } else {
+                    self.error(
+                        codes::UNKNOWN_NAME,
+                        format!("unknown role `{}` in qualified reference", role.name),
+                        role.span,
+                    );
+                    return Flow::poison();
                 };
                 if let Some(&binding_id) = self.roles[role_idx].scope.get(&var.name) {
                     self.ensure_flow(binding_id)
@@ -3272,15 +2984,14 @@ impl<'a> Ctx<'a> {
                                     inner
                                         .affine
                                         .get(id)
-                                        .map(|c| c.checked_neg().is_none())
-                                        .unwrap_or(false)
+                                        .is_some_and(|c| c.checked_neg().is_none())
                                 }));
                                 r
                             },
                             hash_blinding: BTreeSet::new(),
                             has_secret_term: inner.has_secret_term,
                             has_unblinded_secret_hash: inner.has_unblinded_secret_hash,
-                            generator: None, // NEW-3: never launder generator through negation
+                            generator: None,
                             hash_committed_secrets: Vec::new(),
                             derived_from_random: inner.derived_from_random,
                         }
@@ -3333,7 +3044,6 @@ impl<'a> Ctx<'a> {
             );
             return Flow::poison();
         }
-        // static inv(0) check — unroll arbitrary unary Neg layers
         let mut rest = &args[0].kind;
         loop {
             match rest {
@@ -3410,16 +3120,15 @@ impl<'a> Ctx<'a> {
             );
             return Flow::poison();
         }
-        let tag = match &args[0].kind {
-            ExprKind::String(s) => s.clone(),
-            _ => {
-                self.error(
-                    codes::HASH_ARGS,
-                    format!("`{}` tag must be a string literal (non-empty)", callee.name),
-                    args[0].span,
-                );
-                return Flow::poison();
-            }
+        let tag = if let ExprKind::String(s) = &args[0].kind {
+            s.clone()
+        } else {
+            self.error(
+                codes::HASH_ARGS,
+                format!("`{}` tag must be a string literal (non-empty)", callee.name),
+                args[0].span,
+            );
+            return Flow::poison();
         };
         if tag.is_empty() {
             self.error(
@@ -3454,9 +3163,7 @@ impl<'a> Ctx<'a> {
             arg_flows.push(f);
         }
 
-        // Global verify has no role scope — no direct nonce bindings.
-        let residue: BTreeSet<NonceId> =
-            arg_flows.iter().flat_map(|f| f.all_nonce_deps()).collect();
+        let residue: BTreeSet<NonceId> = arg_flows.iter().flat_map(Flow::all_nonce_deps).collect();
 
         let any_secret_arg = arg_flows.iter().any(|f| f.has_secret_term);
         let has_non_public = arg_flows.iter().any(|f| {
@@ -3481,17 +3188,16 @@ impl<'a> Ctx<'a> {
         }
     }
 
-    // Verify blocks ----------------------------------------------------------
-
     fn process_verifies(&mut self) {
         let prev_dlog_warnings_disabled = self.dlog_warnings_disabled;
         self.dlog_warnings_disabled = true;
         let verifies = self.proto.verifies.clone();
         for verify in &verifies {
             let role_idx: Option<usize> = match &verify.role {
-                Some(r) => match self.roles_by_name.get(r.name.as_str()) {
-                    Some(&id) => Some(id),
-                    None => {
+                Some(r) => {
+                    if let Some(&id) = self.roles_by_name.get(r.name.as_str()) {
+                        Some(id)
+                    } else {
                         self.error(
                             codes::UNKNOWN_NAME,
                             format!("unknown role `{}` in verify", r.name),
@@ -3499,7 +3205,7 @@ impl<'a> Ctx<'a> {
                         );
                         None
                     }
-                },
+                }
                 None => None,
             };
 
@@ -3514,16 +3220,12 @@ impl<'a> Ctx<'a> {
                         self.check_global_assert(a);
                     }
                 }
-                _ => {} // role unknown — error already emitted
+                _ => {}
             }
         }
         self.dlog_warnings_disabled = prev_dlog_warnings_disabled;
     }
 
-    // Goals ------------------------------------------------------------------
-
-    /// Resolve every role and variable a goal names, as `attack` does, so `check` rejects the
-    /// same mistakes; warn on a secrecy goal for a value declared `public`.
     fn process_goals(&mut self) {
         let proto = self.proto;
         for goal in &proto.goals {
@@ -3578,8 +3280,6 @@ impl<'a> Ctx<'a> {
         }
     }
 
-    /// Resolve the names in a `never` predicate: `Role.x` as in other goals, a bare name only
-    /// as a group generator, and a callee only as a builtin.
     fn goal_expr(&mut self, expr: &Expr) {
         match &expr.kind {
             ExprKind::Qualified { role, var } => _ = self.goal_var(role, var),
@@ -3645,12 +3345,8 @@ impl<'a> Ctx<'a> {
         found
     }
 
-    // Diagnostics finish -----------------------------------------------------
-
     fn finish(mut self) -> Vec<Diagnostic> {
-        // Flush deferred hash-blinding warnings — only emit for secrets never revealed in the protocol
         for (span, msg, committed_secrets) in self.pending_hash_blinded_warnings.drain(..) {
-            // Warn if ANY committed secret was never revealed in this protocol (NEW-2)
             let any_unrevealed = committed_secrets
                 .iter()
                 .any(|id| !self.revealed_secrets.contains(id));
@@ -3687,7 +3383,6 @@ impl<'a> Ctx<'a> {
     }
 }
 
-/// Whether `e` is an integer literal, which is a `Counter` where one is expected.
 fn is_int(e: &Expr) -> bool {
     matches!(e.kind, ExprKind::Int(_))
 }
@@ -3701,7 +3396,7 @@ fn collect_expr_idents(expr: &Expr, out: &mut Vec<(String, Span)>) {
         | ExprKind::Bytes(_)
         | ExprKind::Bool(_) => {}
         ExprKind::Unary { expr, .. } | ExprKind::Slice { expr, .. } => {
-            collect_expr_idents(expr, out)
+            collect_expr_idents(expr, out);
         }
         ExprKind::Binary { left, right, .. } => {
             collect_expr_idents(left, out);
@@ -3715,7 +3410,6 @@ fn collect_expr_idents(expr: &Expr, out: &mut Vec<(String, Span)>) {
     }
 }
 
-/// Negate each coefficient in `affine`, dropping keys whose checked_neg fails.
 fn negate_affine(
     affine: &BTreeMap<NonceId, i64>,
     _residue: &BTreeSet<NonceId>,
@@ -3730,10 +3424,6 @@ fn negate_affine(
     }
     out
 }
-
-// ---------------------------------------------------------------------------
-// Test suite
-// ---------------------------------------------------------------------------
 
 #[cfg(test)]
 mod tests {
@@ -3773,7 +3463,6 @@ mod tests {
         );
     }
 
-    /// Label and nonce errors are discipline errors; scoping and type errors are ill-formed.
     #[test]
     fn errors_split_into_ill_formed_and_discipline() {
         let split = |file| {
@@ -3801,7 +3490,7 @@ mod tests {
         let diags = analyze(&parse_str(&src).unwrap());
         diags
             .into_iter()
-            .filter(|d| d.is_ill_formed())
+            .filter(super::super::span::Diagnostic::is_ill_formed)
             .map(|d| d.message)
             .collect()
     }
@@ -3904,7 +3593,6 @@ mod tests {
             "corpus/nonce_reuse_cross_session_role.mb",
             "all 2 sessions of `Prover` reuse it",
         );
-        // One session, or a nonce drawn inside the step, is a single use.
         let schnorr = |sessions: &str, role_nonce: &str, step_nonce: &str| {
             format!(
                 "protocol T {{ group G = Ristretto255; role P {{ secret x = random(Scalar); public X = x * G; {role_nonce} }} role V {{ knows P.X; }} step a {{ P {{ {step_nonce} let R = k * G; }} P -> V: R; }} step b {{ V {{ let c = random(Scalar); }} V -> P: c; }} step r {{ P {{ let s = k + c * x; }} P -> V: s; }} verify V {{ assert s * G == R + c * X; }} threat {{ sessions P = {sessions}, V = {sessions}; }} goal secrecy P.x; }}"
@@ -4034,7 +3722,6 @@ mod tests {
 
     #[test]
     fn public_rejects_affine_masked_rhs() {
-        // `public m = k + x` — strict-public check must error
         let src = "protocol T {\n  group G = Ristretto255;\n  role Alice {\n    secret x = random(Scalar);\n    public X = x * G;\n  }\n  role Bob {}\n}\n";
         let ast = parse_str(src).unwrap();
         let diags = analyze(&ast);
@@ -4085,7 +3772,6 @@ mod tests {
             .into_iter()
             .filter(|d| d.severity == Severity::Error)
             .collect();
-        // X is Public — sending it is fine; the qualified ref must be allowed in global verify
         assert!(
             errors.is_empty(),
             "global verify with qualified refs should pass: {errors:?}"
@@ -4105,7 +3791,6 @@ mod tests {
 
     #[test]
     fn known_benign_multi_party_protocols() {
-        // Receive side + idempotent re-send should not error
         let src = "protocol T {\n  group G = Ristretto255;\n  role Alice {\n    secret x = random(Scalar);\n    public X = x * G;\n  }\n  role Bob {}\n  role Charlie {}\n  step run {\n    Alice -> Bob: X;\n    Alice -> Charlie: X;\n  }\n}\n";
         let ast = parse_str(src).unwrap();
         let diags = analyze(&ast);
@@ -4160,7 +3845,7 @@ mod tests {
     fn imp2_inv_of_nonce_does_not_panic() {
         let src = "protocol T {\n  group G = Ristretto255;\n  role Alice {\n    nonce k = random(Scalar);\n    let ik = inv(k);\n  }\n  role Bob {}\n}\n";
         let ast = parse_str(src).unwrap();
-        let _ = analyze(&ast); // must not panic
+        let _ = analyze(&ast);
     }
 
     #[test]
@@ -4168,7 +3853,6 @@ mod tests {
         let src = "protocol T {\n  group G = Ristretto255;\n  role Alice {\n    nonce k = random(Scalar);\n    let ik = inv(k);\n  }\n  role Bob {}\n  step boom {\n    reveal Alice -> Bob: ik;\n  }\n}\n";
         let ast = parse_str(src).unwrap();
         let diags = analyze(&ast);
-        // base Secret (upgraded from Nonce) — reveal of nonce-containing secret → error
         assert!(
             diags.iter().any(|d| d.message.contains("contains nonce")),
             "reveal of inv(k) must error: {diags:?}"
@@ -4238,7 +3922,6 @@ mod tests {
         let src = "protocol T {\n  group G = Ristretto255;\n  role Alice {\n    secret x = random(Scalar);\n  }\n  role Bob {}\n  step boom {\n    Alice {\n      let y = nope * G;\n    }\n    Alice -> Bob: y;\n  }\n}\n";
         let ast = parse_str(src).unwrap();
         let diags = analyze(&ast);
-        // The poison binding y should be registered — no cascade "unknown identifier `y`"
         assert!(
             !diags
                 .iter()
@@ -4249,7 +3932,6 @@ mod tests {
 
     #[test]
     fn new1_hash_with_linearly_consumed_direct_nonce_errors() {
-        // hash("t", k1, dummy, blind) with k1 already LinearlyConsumed — Branch 3 must error
         let src = "protocol T {\n  group G = Ristretto255;\n  role Alice {\n    secret x = random(Scalar);\n    secret dummy = random(Scalar);\n  }\n  role Bob {}\n  step s1 {\n    Alice {\n      nonce k1 = random(Scalar);\n      nonce blind = random(Scalar);\n      let sig = k1 + x;\n    }\n    Alice -> Bob: sig;\n  }\n  step s2 {\n    Alice {\n      let c = hash(\"t\", k1, dummy, blind);\n    }\n    Alice -> Bob: c;\n    reveal Alice -> Bob: dummy, blind;\n  }\n}\n";
         let ast = parse_str(src).unwrap();
         let diags = analyze(&ast);
@@ -4263,7 +3945,6 @@ mod tests {
 
     #[test]
     fn new1_hash_with_residual_nonce_reveal_errors() {
-        // hash("t", k1 + 0, dummy, blind) — k1 linear-consumed before/after blind reveal
         let src = "protocol T {\n  group G = Ristretto255;\n  role Alice {\n    secret x = random(Scalar);\n    secret dummy = random(Scalar);\n  }\n  role Bob {}\n  step attack {\n    Alice {\n      nonce k1 = random(Scalar);\n      nonce blind = random(Scalar);\n      let sig = k1 + x;\n      let c = hash(\"t\", k1 + 0, dummy, blind);\n    }\n    Alice -> Bob: c;\n    Alice -> Bob: sig;\n    reveal Alice -> Bob: dummy, blind;\n  }\n}\n";
         let ast = parse_str(src).unwrap();
         let diags = analyze(&ast);
@@ -4277,7 +3958,6 @@ mod tests {
 
     #[test]
     fn new2_recursive_committed_secrets_warnings() {
-        // compound secret x + 1 hashed — committed_secrets must contain x
         let src = "protocol T {\n  group G = Ristretto255;\n  role Alice {\n    secret x = random(Scalar);\n    nonce blind = random(Scalar);\n  }\n  role Bob {}\n  step commit {\n    Alice {\n      let c = hash(\"commit-v1\", x + 1, blind);\n    }\n    Alice -> Bob: c;\n  }\n  step open {\n    reveal Alice -> Bob: x, blind;\n  }\n}\n";
         let ast = parse_str(src).unwrap();
         let diags = analyze(&ast);
@@ -4323,7 +4003,7 @@ mod tests {
 
     #[test]
     fn advisory1_masked_resend_with_flipped_reveal_mode_is_allowed_and_warns() {
-        let affine_a = r#"protocol T {
+        let affine_a = r"protocol T {
   group G = Ristretto255;
   role Alice {
     secret x = random(Scalar);
@@ -4335,8 +4015,8 @@ mod tests {
     Alice -> Bob: m;
     reveal Alice -> Bob: m;
   }
-}"#;
-        let affine_b = r#"protocol T {
+}";
+        let affine_b = r"protocol T {
   group G = Ristretto255;
   role Alice {
     secret x = random(Scalar);
@@ -4348,7 +4028,7 @@ mod tests {
     reveal Alice -> Bob: m;
     Alice -> Bob: m;
   }
-}"#;
+}";
         let hash_a = r#"protocol T {
   group G = Ristretto255;
   role Alice {
@@ -4402,7 +4082,7 @@ mod tests {
 
     #[test]
     fn advisory1_public_resend_with_reveal_warns_redundant() {
-        let src = r#"protocol T {
+        let src = r"protocol T {
   group G = Ristretto255;
   role Alice {
     secret x = random(Scalar);
@@ -4413,7 +4093,7 @@ mod tests {
     Alice -> Bob: X;
     reveal Alice -> Bob: X;
   }
-}"#;
+}";
         let diags = analyze(&parse_str(src).unwrap());
         let errors: Vec<_> = diags
             .iter()
@@ -4434,7 +4114,7 @@ mod tests {
 
     #[test]
     fn advisory2_local_verify_preserves_dlog_warning_suppression() {
-        let src = r#"protocol T {
+        let src = r"protocol T {
   group G = Ristretto255;
   role Alice {
     secret x = random(Scalar);
@@ -4449,7 +4129,7 @@ mod tests {
   verify {
     assert (Alice.x + 1) * G == Alice.X + G;
   }
-}"#;
+}";
         let diags = analyze(&parse_str(src).unwrap());
         let errors: Vec<_> = diags
             .iter()
@@ -4471,14 +4151,14 @@ mod tests {
 
     #[test]
     fn advisory3_same_role_forward_references_are_rejected() {
-        let src = r#"protocol T {
+        let src = r"protocol T {
   group G = Ristretto255;
   role Alice {
     public X = x * G;
     secret x = random(Scalar);
   }
   role Bob {}
-}"#;
+}";
         let diags = analyze(&parse_str(src).unwrap());
         let errors: Vec<_> = diags
             .iter()
@@ -4492,7 +4172,7 @@ mod tests {
             "advisory 3: forward role-level binding reference must error clearly: {errors:?}"
         );
 
-        let knows_src = r#"protocol T {
+        let knows_src = r"protocol T {
   group G = Ristretto255;
   role Alice {
     secret a = random(Scalar);
@@ -4504,7 +4184,7 @@ mod tests {
     secret b = random(Scalar);
   }
   role Charlie {}
-}"#;
+}";
         let knows_diags = analyze(&parse_str(knows_src).unwrap());
         let knows_errors: Vec<_> = knows_diags
             .iter()
@@ -4655,13 +4335,13 @@ mod tests {
             ("zero args public", "public p = random();"),
         ] {
             let src = format!(
-                r#"protocol T {{
+                r"protocol T {{
   group G = Ristretto255;
   role Alice {{
     {decl}
   }}
   role Bob {{}}
-}}"#
+}}"
             );
             let diags = analyze(&parse_str(&src).unwrap());
             let errors: Vec<_> = diags
@@ -4685,7 +4365,7 @@ mod tests {
 
     #[test]
     fn advisory5_failed_send_poisons_receiver_so_verify_has_no_unknown_cascade() {
-        let nonce_reuse = r#"protocol T {
+        let nonce_reuse = r"protocol T {
   group G = Ristretto255;
   role Alice {
     secret x = random(Scalar);
@@ -4702,8 +4382,8 @@ mod tests {
   verify Bob {
     assert m2 == m2;
   }
-}"#;
-        let secret_reveal = r#"protocol T {
+}";
+        let secret_reveal = r"protocol T {
   group G = Ristretto255;
   role Alice {
     secret x = random(Scalar);
@@ -4715,7 +4395,7 @@ mod tests {
   verify Bob {
     assert x == x;
   }
-}"#;
+}";
         for (label, src, needle, missing) in [
             (
                 "nonce reuse",
@@ -4761,7 +4441,7 @@ mod tests {
 
     #[test]
     fn advisory1_secret_resend_still_requires_matching_reveal_mode_and_nonce_stays_consumed() {
-        let secret_src = r#"protocol T {
+        let secret_src = r"protocol T {
   group G = Ristretto255;
   role Alice {
     secret x = random(Scalar);
@@ -4771,7 +4451,7 @@ mod tests {
     reveal Alice -> Bob: x;
     Alice -> Bob: x;
   }
-}"#;
+}";
         let diags = analyze(&parse_str(secret_src).unwrap());
         assert!(
             diags.iter().any(|d| {
@@ -4780,7 +4460,7 @@ mod tests {
             "advisory 1 guard: unmasked Secret re-sends must still require a matching reveal mode: {diags:?}"
         );
 
-        let masked_src = r#"protocol T {
+        let masked_src = r"protocol T {
   group G = Ristretto255;
   role Alice {
     secret x = random(Scalar);
@@ -4798,7 +4478,7 @@ mod tests {
     }
     Alice -> Bob: m2;
   }
-}"#;
+}";
         let diags = analyze(&parse_str(masked_src).unwrap());
         assert!(
             diags.iter().any(|d| {
@@ -4904,8 +4584,6 @@ mod tests {
         );
         for path in files {
             let source = std::fs::read_to_string(&path).unwrap();
-            // Stage S1 `fn` examples may be rejected during parsing/macro expansion
-            // rather than by the analyzer; either stage is a rejection.
             let diags = match parse_str(&source) {
                 Ok(ast) => analyze(&ast),
                 Err(errs) => errs,

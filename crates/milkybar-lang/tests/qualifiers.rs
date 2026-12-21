@@ -1,6 +1,3 @@
-//! `secret`/`public` qualifiers and `declassify` (WS14 M1): accepted in every
-//! declared position, kept in the typed IR and its printout, and not enforced.
-
 use milkybar_lang::{InterpOptions, Label, Outcome, compile, pretty_program, run_tests};
 
 fn errors(src: &str) -> String {
@@ -79,7 +76,6 @@ fn qualifiers_change_no_outcome_or_fuel() {
 
 #[test]
 fn secrecy_is_not_enforced_yet() {
-    // A branch on a secret is L0401 from M2 on; M1 only parses.
     compile("fn h(key: secret u256) -> u256 { if key == 1u256 { return 1u256; } return 0u256; }")
         .expect("M1 accepts a branch on a secret");
 }

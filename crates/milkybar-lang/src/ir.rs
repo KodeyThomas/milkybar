@@ -1,5 +1,3 @@
-//! Structured (non-SSA) typed IR; every node carries a resolved [`Type`] and a [`Span`].
-
 use crate::span::{Diagnostic, Span};
 use crate::u256::U256;
 
@@ -13,7 +11,6 @@ pub struct Program {
     pub consts: Vec<ConstDef>,
     pub funcs: Vec<FuncDef>,
     pub tests: Vec<TestDef>,
-    /// The checker's warnings (L0428).
     pub warnings: Vec<Diagnostic>,
 }
 
@@ -35,20 +32,17 @@ pub struct ConstDef {
     pub span: Span,
 }
 
-/// A folded constant; integers keep their width so folding matches the interpreter.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum ConstValue {
     Int(U256, crate::types::Bits),
     Bool(bool),
     Bytes(Vec<u8>),
     Unit,
-    Array(Vec<ConstValue>),
-    Struct(Vec<ConstValue>),
-    /// A canonical value of field `Program::fields[id]`.
+    Array(Vec<Self>),
+    Struct(Vec<Self>),
     Field(U256, usize),
 }
 
-/// The value of `e` when it is an integer literal or a reference to an integer constant.
 pub fn const_int(consts: &[ConstDef], e: &Expr) -> Option<U256> {
     match e {
         Expr::Int { value, .. } => Some(*value),
@@ -60,18 +54,14 @@ pub fn const_int(consts: &[ConstDef], e: &Expr) -> Option<U256> {
     }
 }
 
-/// The WS16 §2.3 bit-length bound of an integer `Binary` or `Cast`, set by [`crate::bounds`].
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Bound {
-    /// An upper bound on the bit length of the result, at most the type width.
     pub bits: u32,
-    /// The exact result provably fits the type, so an overflow check here can never fire.
     pub fits: bool,
 }
 
 impl Bound {
-    /// No information: the bound of a non-integer operation, and the checker's placeholder.
-    pub const UNKNOWN: Bound = Bound {
+    pub const UNKNOWN: Self = Self {
         bits: 256,
         fits: false,
     };
@@ -87,10 +77,8 @@ pub struct FuncDef {
     pub span: Span,
 }
 
-/// The qualifiers of a function signature; the default is unannotated.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct Labels {
-    /// Parallel to `FuncDef::params`; may be shorter when unannotated.
     pub params: Vec<Option<Label>>,
     pub ret: Option<Label>,
 }
@@ -123,14 +111,12 @@ pub enum Stmt {
         value: Expr,
         span: Span,
     },
-    /// A call whose result is discarded (the only legal expression statement).
     Call(Expr),
-    /// A nested block (used as an `else` body).
     Block(Block),
     If {
         cond: Expr,
         then: Block,
-        els: Option<Box<Stmt>>,
+        els: Option<Box<Self>>,
         span: Span,
     },
     For {
@@ -154,30 +140,29 @@ pub enum Stmt {
 impl Stmt {
     pub fn span(&self) -> Span {
         match self {
-            Stmt::Let { span, .. }
-            | Stmt::Assign { span, .. }
-            | Stmt::If { span, .. }
-            | Stmt::For { span, .. }
-            | Stmt::Return { span, .. }
-            | Stmt::Assert { span, .. } => *span,
-            Stmt::Call(e) => e.span(),
-            Stmt::Block(b) => b.span,
+            Self::Let { span, .. }
+            | Self::Assign { span, .. }
+            | Self::If { span, .. }
+            | Self::For { span, .. }
+            | Self::Return { span, .. }
+            | Self::Assert { span, .. } => *span,
+            Self::Call(e) => e.span(),
+            Self::Block(b) => b.span,
         }
     }
 }
 
-/// A resolved mutable location.
 #[derive(Debug, Clone)]
 pub enum Place {
     Local {
         name: String,
     },
     Index {
-        base: Box<Place>,
+        base: Box<Self>,
         index: Expr,
     },
     Field {
-        base: Box<Place>,
+        base: Box<Self>,
         field: usize,
         field_name: String,
     },
@@ -213,43 +198,43 @@ pub enum Expr {
     },
     Unary {
         op: UnOp,
-        operand: Box<Expr>,
+        operand: Box<Self>,
         ty: Type,
         span: Span,
     },
     Binary {
         op: BinOp,
-        lhs: Box<Expr>,
-        rhs: Box<Expr>,
+        lhs: Box<Self>,
+        rhs: Box<Self>,
         ty: Type,
         bound: Bound,
         span: Span,
     },
     Call {
         name: String,
-        args: Vec<Expr>,
+        args: Vec<Self>,
         ret: Type,
         span: Span,
     },
     Field {
-        base: Box<Expr>,
+        base: Box<Self>,
         field: usize,
         field_name: String,
         ty: Type,
         span: Span,
     },
     Index {
-        base: Box<Expr>,
-        index: Box<Expr>,
+        base: Box<Self>,
+        index: Box<Self>,
         ty: Type,
         span: Span,
     },
     Len {
-        target: Box<Expr>,
+        target: Box<Self>,
         span: Span,
     },
     Cast {
-        value: Box<Expr>,
+        value: Box<Self>,
         ty: Type,
         bound: Bound,
         span: Span,
@@ -257,75 +242,65 @@ pub enum Expr {
     StructLit {
         name: String,
         id: usize,
-        /// Field expressions in source order (evaluation order), each with its declaration slot.
-        fields: Vec<(usize, String, Expr)>,
+        fields: Vec<(usize, String, Self)>,
         span: Span,
     },
     ArrayLit {
-        elements: Vec<Expr>,
+        elements: Vec<Self>,
         elem_ty: Type,
         len: u64,
         span: Span,
     },
-    /// `[e; N]`: evaluates `e` once and copies the value `N` times.
     ArrayRepeat {
-        element: Box<Expr>,
+        element: Box<Self>,
         count: u64,
         elem_ty: Type,
         span: Span,
     },
     Slice {
-        target: Box<Expr>,
-        lo: Box<Expr>,
-        hi: Box<Expr>,
+        target: Box<Self>,
+        lo: Box<Self>,
+        hi: Box<Self>,
         span: Span,
     },
-    /// `declassify(value, "reason")`: the identity at run time.
     Declassify {
-        value: Box<Expr>,
+        value: Box<Self>,
         reason: String,
         span: Span,
     },
-    /// A built-in of the field types (WS16 §4.2–4.3), an integer built-in (§2.1), or `select`.
     Builtin {
         builtin: Builtin,
-        args: Vec<Expr>,
+        args: Vec<Self>,
         ty: Type,
         span: Span,
     },
 }
 
-/// The built-in functions. A field built-in names its field, `Program::fields[id]`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Builtin {
-    /// `select(c, a, b)`: `a` if `c`, else `b`, for any one-word type; branch-free.
     Select,
     Field(usize, FieldFn),
     Int(IntFn),
 }
 
-/// `checked_*` and `saturating_*` on `uN` operands of one type (WS16 §2.1), all branch-free.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct IntFn {
-    /// `BinOp::Add`, `BinOp::Sub` or `BinOp::Mul`.
     pub op: BinOp,
-    /// `saturating_*`, which clamps to `0` or `2^N - 1`; else `checked_*`, a `Checked<uN>` whose
-    /// `v` is the wrapped result and `ok` false on overflow.
     pub saturating: bool,
 }
 
 impl IntFn {
-    pub const ALL: [IntFn; 6] = [
-        IntFn::new(BinOp::Add, false),
-        IntFn::new(BinOp::Sub, false),
-        IntFn::new(BinOp::Mul, false),
-        IntFn::new(BinOp::Add, true),
-        IntFn::new(BinOp::Sub, true),
-        IntFn::new(BinOp::Mul, true),
+    pub const ALL: [Self; 6] = [
+        Self::new(BinOp::Add, false),
+        Self::new(BinOp::Sub, false),
+        Self::new(BinOp::Mul, false),
+        Self::new(BinOp::Add, true),
+        Self::new(BinOp::Sub, true),
+        Self::new(BinOp::Mul, true),
     ];
 
     const fn new(op: BinOp, saturating: bool) -> Self {
-        IntFn { op, saturating }
+        Self { op, saturating }
     }
 
     pub fn name(self) -> &'static str {
@@ -339,7 +314,6 @@ impl IntFn {
         }
     }
 
-    /// The wrapped result of `a op b` on `bits`-bit operands and whether it is exact.
     pub(crate) fn eval(self, a: U256, b: U256, bits: u32) -> (U256, bool) {
         let wrapped = self.op.wrapping(a, b).unwrap_or_default();
         let v = wrapped.and_bits(U256::mask(bits));
@@ -347,7 +321,6 @@ impl IntFn {
     }
 }
 
-/// The field built-ins: the free ones, resolved by argument type, then `F::name`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum FieldFn {
     Inv,
@@ -367,64 +340,61 @@ pub enum FieldFn {
 }
 
 impl FieldFn {
-    pub const FREE: [FieldFn; 7] = [
-        FieldFn::Inv,
-        FieldFn::TryInv,
-        FieldFn::Sqrt,
-        FieldFn::Pow,
-        FieldFn::ToU256,
-        FieldFn::ToLeBytes,
-        FieldFn::ToBeBytes,
+    pub const FREE: [Self; 7] = [
+        Self::Inv,
+        Self::TryInv,
+        Self::Sqrt,
+        Self::Pow,
+        Self::ToU256,
+        Self::ToLeBytes,
+        Self::ToBeBytes,
     ];
-    pub const ASSOCIATED: [FieldFn; 7] = [
-        FieldFn::FromU256,
-        FieldFn::Reduce,
-        FieldFn::ReduceWide,
-        FieldFn::FromLeBytes,
-        FieldFn::FromBeBytes,
-        FieldFn::ReduceLeBytes,
-        FieldFn::ReduceBeBytes,
+    pub const ASSOCIATED: [Self; 7] = [
+        Self::FromU256,
+        Self::Reduce,
+        Self::ReduceWide,
+        Self::FromLeBytes,
+        Self::FromBeBytes,
+        Self::ReduceLeBytes,
+        Self::ReduceBeBytes,
     ];
 
     pub fn name(self) -> &'static str {
         match self {
-            FieldFn::Inv => "inv",
-            FieldFn::TryInv => "try_inv",
-            FieldFn::Sqrt => "sqrt",
-            FieldFn::Pow => "pow",
-            FieldFn::ToU256 => "to_u256",
-            FieldFn::ToLeBytes => "to_le_bytes",
-            FieldFn::ToBeBytes => "to_be_bytes",
-            FieldFn::FromU256 => "from_u256",
-            FieldFn::Reduce => "reduce",
-            FieldFn::ReduceWide => "reduce_wide",
-            FieldFn::FromLeBytes => "from_le_bytes",
-            FieldFn::FromBeBytes => "from_be_bytes",
-            FieldFn::ReduceLeBytes => "reduce_le_bytes",
-            FieldFn::ReduceBeBytes => "reduce_be_bytes",
+            Self::Inv => "inv",
+            Self::TryInv => "try_inv",
+            Self::Sqrt => "sqrt",
+            Self::Pow => "pow",
+            Self::ToU256 => "to_u256",
+            Self::ToLeBytes => "to_le_bytes",
+            Self::ToBeBytes => "to_be_bytes",
+            Self::FromU256 => "from_u256",
+            Self::Reduce => "reduce",
+            Self::ReduceWide => "reduce_wide",
+            Self::FromLeBytes => "from_le_bytes",
+            Self::FromBeBytes => "from_be_bytes",
+            Self::ReduceLeBytes => "reduce_le_bytes",
+            Self::ReduceBeBytes => "reduce_be_bytes",
         }
     }
 
-    /// Whether the built-in is written `F::name(..)`.
     pub fn is_associated(self) -> bool {
         Self::ASSOCIATED.contains(&self)
     }
 }
 
 impl Builtin {
-    /// Whether `name` is a reserved built-in function: no program defines it, and a module
-    /// path never qualifies it.
     pub fn reserved(name: &str) -> bool {
-        [crate::TARGET_ISA, crate::DECLASSIFY, Builtin::Select.name()].contains(&name)
+        [crate::TARGET_ISA, crate::DECLASSIFY, Self::Select.name()].contains(&name)
             || FieldFn::FREE.iter().any(|f| f.name() == name)
             || IntFn::ALL.iter().any(|f| f.name() == name)
     }
 
     pub fn name(self) -> &'static str {
         match self {
-            Builtin::Select => "select",
-            Builtin::Field(_, f) => f.name(),
-            Builtin::Int(f) => f.name(),
+            Self::Select => "select",
+            Self::Field(_, f) => f.name(),
+            Self::Int(f) => f.name(),
         }
     }
 }
@@ -432,30 +402,29 @@ impl Builtin {
 impl Expr {
     pub fn span(&self) -> Span {
         match self {
-            Expr::Int { span, .. }
-            | Expr::Bool { span, .. }
-            | Expr::Bytes { span, .. }
-            | Expr::Unit { span }
-            | Expr::Local { span, .. }
-            | Expr::Const { span, .. }
-            | Expr::Unary { span, .. }
-            | Expr::Binary { span, .. }
-            | Expr::Call { span, .. }
-            | Expr::Field { span, .. }
-            | Expr::Index { span, .. }
-            | Expr::Len { span, .. }
-            | Expr::Cast { span, .. }
-            | Expr::StructLit { span, .. }
-            | Expr::ArrayLit { span, .. }
-            | Expr::ArrayRepeat { span, .. }
-            | Expr::Slice { span, .. }
-            | Expr::Declassify { span, .. }
-            | Expr::Builtin { span, .. } => *span,
+            Self::Int { span, .. }
+            | Self::Bool { span, .. }
+            | Self::Bytes { span, .. }
+            | Self::Unit { span }
+            | Self::Local { span, .. }
+            | Self::Const { span, .. }
+            | Self::Unary { span, .. }
+            | Self::Binary { span, .. }
+            | Self::Call { span, .. }
+            | Self::Field { span, .. }
+            | Self::Index { span, .. }
+            | Self::Len { span, .. }
+            | Self::Cast { span, .. }
+            | Self::StructLit { span, .. }
+            | Self::ArrayLit { span, .. }
+            | Self::ArrayRepeat { span, .. }
+            | Self::Slice { span, .. }
+            | Self::Declassify { span, .. }
+            | Self::Builtin { span, .. } => *span,
         }
     }
 }
 
-/// The resolved type of an IR expression (owned clone, all nodes annotated).
 pub fn expr_type(e: &Expr) -> Type {
     use crate::types::Bits;
     match e {

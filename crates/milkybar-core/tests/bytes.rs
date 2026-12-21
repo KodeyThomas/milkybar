@@ -1,7 +1,3 @@
-//! `Bytes<N>` (WS20 part b, M1 and M2): literals, `++`, constant slices and widths in the
-//! lexer, parser, analyzer and runtime; slot widths on delivery; and the attack engine's
-//! `bytes/1` theory, with the cases it leaves UNKNOWN.
-
 use milkybar_core::analyzer::{Ty, analyze, wire_types};
 use milkybar_core::ast::{BinaryOp, ExprKind, LocalStmt, StepItem};
 use milkybar_core::attack::{AttackOptions, Verdict, attack};
@@ -12,7 +8,6 @@ use milkybar_core::span::{Diagnostic, Severity};
 use milkybar_core::term::Value;
 use milkybar_core::token::TokenKind;
 
-/// A one-role protocol whose step block is `body`.
 fn proto(body: &str) -> String {
     format!(
         "protocol P {{ group G = Ristretto255; role A {{ secret s = random(Bytes); }} role B {{}} \
@@ -85,9 +80,7 @@ fn parses_widths_slices_and_concat() {
     assert_eq!(binding(0).ty.as_ref().unwrap().name, "Bytes<16>");
     assert!(matches!(&binding(0).value.kind, ExprKind::Call { args, .. }
         if matches!(&args[0].kind, ExprKind::Ident(t) if t == "Bytes<16>")));
-    // `Bytes<32>` is `Bytes`, its permanent alias.
     assert_eq!(binding(1).ty.as_ref().unwrap().name, "Bytes");
-    // `++` is left-associative at the additive level; a slice binds tighter.
     let ExprKind::Binary {
         op: BinaryOp::Concat,
         left,
@@ -129,7 +122,6 @@ fn widths_are_distinct_types() {
             _ => assert_eq!(got, [code], "{body}"),
         }
     }
-    // 65536 bytes is the widest string: eleven doublings of 32.
     let doublings: String = (1..=11)
         .map(|i| format!("let w{i} = w{} ++ w{};", i - 1, i - 1))
         .collect();
@@ -187,8 +179,6 @@ fn verdicts(src: &str) -> Vec<Verdict> {
 
 #[test]
 fn attack_decides_secrecy_over_byte_ranges() {
-    // Half of a 16-byte secret is revealed: the other half and the whole stay
-    // secret, the revealed half does not.
     let src = "protocol P { role A { secret s = random(Bytes<16>); } role B {} \
                step go { A { secret lo = s[0..8]; secret hi = s[8..16]; let h = hash(\"h\", s); } \
                reveal A -> B: lo, h; } goal secrecy A.s; goal secrecy A.hi; goal secrecy A.lo; }";
@@ -208,13 +198,9 @@ fn byte_strings_and_primitives_are_not_analysed_together() {
 
 #[test]
 fn a_receiver_that_builds_byte_strings_keeps_secrecy_unknown() {
-    // B slices what it receives; a delivery built from known parts could
-    // line bytes up differently, and the menu does not build one.
     let sliced = "protocol P { role A { secret s = random(Bytes); } role B {} \
                   step go { A { let n = random(Bytes<16>); let m = n ++ n; } A -> B: m; \
                   B { let k = hash(\"k\", m[0..16]); } } goal secrecy A.s; }";
-    // B reveals its secret on a literal command the honest A never sends:
-    // the menu never delivers the literal, so a miss is no evidence.
     let literal = "protocol P { role A {} role B { secret s = random(Bytes); } \
                    step go { A { let cmd = b\"keep\"; } A -> B: cmd; \
                    B { assert cmd == b\"leak\"; } reveal B -> A: s; } goal secrecy B.s; }";

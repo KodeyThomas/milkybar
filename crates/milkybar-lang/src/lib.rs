@@ -1,6 +1,3 @@
-//! Implementation-tier front end: `compile` (lex, parse, check) to typed IR, `pretty`, and the
-//! reference interpreter.
-
 pub mod ast;
 pub mod audit;
 pub mod bounds;
@@ -31,17 +28,10 @@ pub use span::{Diagnostic, Severity, SourceMap, Span};
 pub use types::{Bits, Label, Type};
 pub use u256::U256;
 
-/// The built-in `target_isa() -> u16`: the `vm-isa` version the program is
-/// compiled for. The interpreter reads it from [`InterpOptions::isa`] and the
-/// lowering folds it to a constant; a program cannot define the name.
 pub const TARGET_ISA: &str = "target_isa";
 
-/// The built-in `declassify(e, "reason")`: the value of `e`, made public. It
-/// is the identity at run time; a program cannot define the name.
 pub const DECLASSIFY: &str = "declassify";
 
-/// Lex, parse, and type-check a source string into a typed IR program. Its `std/` imports
-/// resolve to the embedded `lib/lang`; any other import is L0440.
 pub fn compile(source: &str) -> Result<ir::Program, Vec<Diagnostic>> {
     compile_root(module::SOURCE, |path| match path {
         module::SOURCE => Some(source.to_string()),

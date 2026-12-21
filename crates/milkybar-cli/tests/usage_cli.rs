@@ -1,11 +1,7 @@
-//! One flag parser for every command (WS19 M3): an unknown command or flag, a flag without its
-//! value and a missing or extra operand exit 1 before any file is read.
-
 mod common;
 
 use common::milkybar;
 
-/// Exit 1 with stderr starting `error: {message}`, and nothing on stdout.
 fn assert_usage_error(args: &[&str], message: &str) {
     let out = milkybar(args);
     let err = String::from_utf8_lossy(&out.stderr);
@@ -18,7 +14,6 @@ fn assert_usage_error(args: &[&str], message: &str) {
     assert!(out.stdout.is_empty(), "{args:?}");
 }
 
-/// Each command with a file that does not exist, so reading it would fail.
 const COMMANDS: [&[&str]; 14] = [
     &["lex", "missing.mb"],
     &["parse", "missing.mb"],
@@ -40,7 +35,6 @@ const COMMANDS: [&[&str]; 14] = [
 fn an_unknown_flag_is_refused_before_any_file_is_read() {
     for args in COMMANDS {
         assert_usage_error(&[args, &["--bogus"]].concat(), "unknown flag '--bogus'");
-        // `lang audit` and `lang test` take any number of files.
         if !matches!(args[1], "audit" | "test") {
             let extra = [args, &["extra"]].concat();
             assert_usage_error(&extra, "unexpected argument 'extra'");
@@ -121,7 +115,6 @@ fn version_and_grouped_help() {
     ] {
         assert!(usage.contains(needle), "missing {needle}:\n{usage}");
     }
-    // Hidden flag is not advertised in main help.
     assert!(!usage.contains("--engine"), "{usage}");
     assert_eq!(milkybar(&[]).status.code(), Some(1));
 }

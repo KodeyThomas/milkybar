@@ -1,7 +1,3 @@
-//! `milkybar attack --engine ast|vm|both` (symvm README §7, WS18 M11): the AST engine, the
-//! attack engine over the symbolic VM's entry summaries, or both side by side with the more
-//! conservative verdict per goal.
-
 use milkybar_core::ast::Protocol;
 use milkybar_core::attack::summary::Summary;
 use milkybar_core::attack::{
@@ -12,7 +8,6 @@ use milkybar_symvm::summary::summarize;
 use milkybar_vm::Profile;
 use rand_core::{CryptoRng, RngCore};
 
-/// Random inputs each lifted entry is validated on (symvm README §4.1).
 const VALIDATION_RUNS: usize = 16;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -23,28 +18,24 @@ pub enum Engine {
 }
 
 impl Engine {
-    pub fn parse(s: &str) -> Option<Engine> {
+    pub fn parse(s: &str) -> Option<Self> {
         match s {
-            "ast" => Some(Engine::Ast),
-            "vm" => Some(Engine::Vm),
-            "both" => Some(Engine::Both),
+            "ast" => Some(Self::Ast),
+            "vm" => Some(Self::Vm),
+            "both" => Some(Self::Both),
             _ => None,
         }
     }
 
     pub fn name(self) -> &'static str {
         match self {
-            Engine::Ast => "ast",
-            Engine::Vm => "vm",
-            Engine::Both => "both",
+            Self::Ast => "ast",
+            Self::Vm => "vm",
+            Self::Both => "both",
         }
     }
 }
 
-/// The VM engine's report: the protocol generated and lowered for `profile`, its entries
-/// summarized, and attacks replayed on the lowered roles for the declared counts' re-check.
-/// Anything short of a summary (another ISA, a protocol that does not compile) is a summary
-/// gap, so every goal is `UNKNOWN`.
 pub fn vm_report<R: RngCore + CryptoRng>(
     proto: &Protocol,
     profile: &Profile,
@@ -96,27 +87,16 @@ pub fn reason(v: &Verdict) -> &str {
     }
 }
 
-/// One goal's verdicts on both engines, where they differ.
 pub struct Disagreement {
     pub ast: Verdict,
     pub vm: Verdict,
-    /// One engine found an attack where the other proved the goal: one of them is wrong.
     pub conflict: bool,
 }
 
-/// Both engines' reports merged goal by goal into the more conservative verdict:
-///
-/// - the same kind of verdict: the AST engine's;
-/// - an `ATTACK` against `HOLDS` or `VACUOUS`: a conflict, reported `UNKNOWN`;
-/// - an `ATTACK` against an undecided verdict: the `ATTACK`, which the VM replay confirms;
-/// - otherwise (a proof against an undecided verdict, or two different proofs): `UNKNOWN`.
-///
-/// Each goal's disagreement, if any, comes back beside the merged report.
 pub fn merge(ast: AttackReport, vm: &AttackReport) -> (AttackReport, Vec<Option<Disagreement>>) {
     let mut merged = ast;
     let mut disagreements = Vec::new();
     merged.exhaustive &= vm.exhaustive;
-    // An attack through a WS20 primitive stands only on a replay, whichever engine found it.
     merged.replay_required |= vm.replay_required;
     let new: Vec<String> = (vm.notes.iter())
         .filter(|n| !merged.notes.contains(n))
@@ -153,7 +133,6 @@ pub fn merge(ast: AttackReport, vm: &AttackReport) -> (AttackReport, Vec<Option<
     (merged, disagreements)
 }
 
-/// How many goals the engines conflict on.
 pub fn conflicts(disagreements: &[Option<Disagreement>]) -> usize {
     disagreements
         .iter()
@@ -162,7 +141,6 @@ pub fn conflicts(disagreements: &[Option<Disagreement>]) -> usize {
         .count()
 }
 
-/// Both reports list the same goals in the same order.
 pub fn same_goals(a: &[GoalResult], b: &[GoalResult]) -> bool {
     a.len() == b.len()
         && a.iter()
@@ -211,8 +189,6 @@ mod tests {
         }
     }
 
-    /// The merge keeps agreement, an attack against an undecided verdict, and reports a proof
-    /// against an attack as a conflict and any other difference as `UNKNOWN`.
     #[test]
     fn the_merge_is_conservative() {
         let holds = || Verdict::Holds("proved".into());

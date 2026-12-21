@@ -1,7 +1,3 @@
-//! ISA versioning: `vm-isa-2` pairs with schedule 2, the only pair the verifier accepts, with
-//! the `XOP` precompile prefix, `CSELECT`, `ARGDATA*` and `MULMOD` at 52. A `vm-isa-1`
-//! container is rejected.
-
 mod support;
 
 use milkybar_vm::gas::{G_MID, G_MULMOD};
@@ -10,7 +6,6 @@ use milkybar_vm::precompile::{self, F_ADD, F_MUL, XopOp};
 use milkybar_vm::{HostError, Outcome, Profile, RejectReason, verify};
 use support::{execute, return_top, single};
 
-/// `bytes` re-declared as `(isa_version, flags, gas_schedule_id)`.
 fn declare(mut bytes: Vec<u8>, isa: u16, flags: u16, schedule: u32) -> Vec<u8> {
     bytes[4..6].copy_from_slice(&isa.to_be_bytes());
     bytes[6..8].copy_from_slice(&flags.to_be_bytes());
@@ -25,7 +20,6 @@ fn profile(schedule: u32) -> Profile {
     }
 }
 
-/// `return 7 op 9 mod 11` for `op` one of `ADDMOD` and `MULMOD`.
 fn modular_program(op: u8) -> Vec<u8> {
     let p = single(0, |f| {
         f.push_u64(11).push_u64(9).push_u64(7).op(op);
@@ -34,7 +28,6 @@ fn modular_program(op: u8) -> Vec<u8> {
     p.build_with_bytes(&profile(2), Some(0)).unwrap().0
 }
 
-/// One function whose code is `code`, with a declared stack of `max_stack`.
 fn raw(code: &[u8], max_stack: u32) -> Vec<u8> {
     let mut v = b"MBVM".to_vec();
     for word in [2u16.to_be_bytes().as_slice(), &[0, 1], &2u32.to_be_bytes()] {
@@ -56,7 +49,6 @@ fn only_isa_2_on_schedule_2_verifies() {
     let art = verify(&bytes, &profile(2), None).expect("isa 2 on schedule 2 verifies");
     assert_eq!((art.isa_version(), art.gas_schedule_id()), (2, 2));
     for (isa, flags, schedule, reason) in [
-        // A `vm-isa-1` container, as the assembler wrote them before the removal.
         (1, 0, 1, RejectReason::BadIsaVersion(1)),
         (1, 1, 2, RejectReason::BadIsaVersion(1)),
         (2, 1, 1, RejectReason::UnknownGasSchedule(1)),
@@ -99,7 +91,6 @@ fn mulmod_costs_52() {
 
 #[test]
 fn xop_checks_op_and_mode() {
-    // Unassigned ops; widths 384, 512 and reserved; curve shapes; reserved bits.
     for (op, mode) in [(0, 0), (0x09, 0), (0x7F, 0), (F_MUL, 1), (F_MUL, 2)]
         .into_iter()
         .chain([
@@ -124,8 +115,6 @@ fn xop_checks_op_and_mode() {
     );
 }
 
-/// `mb-vm-gas-v2` is frozen (`README.md`, section 6): every precompile price as calibrated at
-/// M8. Changing one needs schedule 3, not an edit here.
 #[test]
 fn schedule_2_precompile_prices_are_frozen() {
     use milkybar_vm::precompile::*;
@@ -178,7 +167,6 @@ fn schedule_2_precompile_prices_are_frozen() {
             "op {op:#04x} mode {mode}"
         );
     }
-    // `F_SQRT` adds 16 s^2: s = 2 for 2^255 - 19.
     let p25519 = milkybar_vm::U256::MAX
         .shift_right(1)
         .wrapping_sub(milkybar_vm::U256::from_u64(18));
@@ -186,7 +174,6 @@ fn schedule_2_precompile_prices_are_frozen() {
     assert_eq!(G_MULMOD, 52);
 }
 
-/// `Op` and `XopOp` name exactly the assigned bytes, and round-trip.
 #[test]
 fn opcode_enums_cover_the_tables() {
     for byte in 0..=u8::MAX {
@@ -201,8 +188,6 @@ fn opcode_enums_cover_the_tables() {
     }
 }
 
-/// Rework M4a's rows of schedule 2 (`README.md`, R6a and R5): `CSELECT` at `G_VERYLOW`,
-/// `ARGDATASIZE` at `G_BASE` and `ARGDATACOPY` at `G_VERYLOW` plus its copy and expansion.
 #[test]
 fn isa2_buffer_and_select_opcodes() {
     for (op, len, gas, stack) in [

@@ -1,5 +1,3 @@
-//! CLI checks for `milkybar fuzz`.
-
 use std::process::Output;
 
 mod common;

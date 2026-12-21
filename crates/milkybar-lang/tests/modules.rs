@@ -1,11 +1,6 @@
-//! Modules (WS17 M2 syntax, M3 loader and resolution, M5 transitional bundles, M6 dead-code
-//! warnings): one fixture per code, the diamond, IR names and order, spans in the global offset space, and names in
-//! diagnostics as the module wrote them.
-
 use milkybar_lang::module::{canonical, check_entry};
 use milkybar_lang::{Loaded, compile, compile_bundle, compile_root, pretty_program};
 
-/// Load `files[0]` as the root, resolving every path among `files`.
 fn load(files: &[(&str, &str)]) -> Loaded {
     compile_root(files[0].0, |p| {
         files
@@ -15,7 +10,6 @@ fn load(files: &[(&str, &str)]) -> Loaded {
     })
 }
 
-/// The rendered errors of `files`, which must fail.
 fn errors(files: &[(&str, &str)]) -> String {
     let loaded = load(files);
     match &loaded.program {
@@ -32,7 +26,6 @@ fn expect(code: &str, files: &[(&str, &str)], message: &str) {
 
 #[test]
 fn pub_changes_nothing_in_a_root() {
-    // `pub ` and four spaces are the same width, so the spans agree too.
     let items = [
         "struct P { x: u8 }",
         "const K: u8 = 1;",
@@ -126,20 +119,17 @@ fn spans_are_global_and_render_per_file() {
 
 #[test]
 fn diagnostics_name_items_as_the_module_wrote_them() {
-    // An unknown name in an imported module is shown as written, not as its IR name.
     let root = "import \"lib/math.mb\" as m;\nfn f() -> u8 { return m::g(); }";
     let math = "pub fn g() -> u8 { return y; }";
     let err = errors(&[("m.mb", root), ("lib/math.mb", math)]);
     assert!(err.contains("unknown variable or constant `y`"), "{err}");
     assert!(!err.contains("lib/math.mb::"), "{err}");
-    // An imported item is shown through the alias that names it.
     let root = "import \"a.mb\" as a;\nfn f() -> u8 { let p = a::make(1u8); return p.y; }";
     let err = errors(&[("m.mb", root), ("a.mb", A)]);
     assert!(err.contains("`a::P`"), "{err}");
     assert!(!err.contains("a.mb::"), "{err}");
 }
 
-/// Load `root` after the transitional bundle `line`, resolving every path among `files`.
 fn bundle(line: &[&str], root: &str, files: &[(&str, &str)]) -> Loaded {
     compile_bundle(line, root, |p| {
         files
@@ -151,7 +141,6 @@ fn bundle(line: &[&str], root: &str, files: &[(&str, &str)]) -> Loaded {
 
 #[test]
 fn a_legacy_line_means_its_concatenation() {
-    // `b.mb` calls `c.mb`, after it in the line, as the protocol adapters called `mb_protocol.mb` until M7(d).
     let files = [
         (
             "root.mb",
@@ -217,7 +206,6 @@ fn l0448_a_legacy_name_from_two_files() {
         err.contains("`g` is defined in `a.mb` and in `b.mb`"),
         "{err}"
     );
-    // Its own item shadows the line's, and a name nobody uses is no error.
     let files = [
         ("root.mb", "fn g() -> u8 { return 3u8; }"),
         files[1],
@@ -233,12 +221,10 @@ fn l0440_import_not_found() {
         &[("m.mb", "import \"missing.mb\" as x;")],
         "import not found: \"missing.mb\"",
     );
-    // `compile` resolves `std/` only.
     let err = compile("import \"a.mb\" as a;\nfn f() -> u8 { return 1; }").unwrap_err();
     assert_eq!(err[0].code, "L0440");
     let err = compile("import \"std/nope.mb\" as a;").unwrap_err();
     assert_eq!(err[0].code, "L0440");
-    // A `std/` file loads; its items are private until they are marked `pub` (M7).
     let err = compile("import \"std/prims.mb\" as p;\nfn f() -> u256 { return p::PK256; }");
     assert_eq!(err.unwrap_err()[0].code, "L0445");
 }
@@ -346,7 +332,6 @@ fn l0446_private_type_in_a_pub_signature() {
         &[("m.mb", root), ("a.mb", a)],
         "private type `S` in a `pub` signature",
     );
-    // A root is imported by nothing, so `pub` changes nothing there.
     assert!(load(&[("a.mb", a)]).program.is_ok());
 }
 
@@ -389,7 +374,6 @@ fn l0452_one_file_through_two_paths() {
 
 #[test]
 fn field_types_are_per_module() {
-    // Both modules declare `F`; each `F::from_u256` names its own module's field.
     let loaded = load(&[
         (
             "main.mb",
@@ -413,7 +397,6 @@ fn field_types_are_per_module() {
     }
 }
 
-/// The code and message of each warning of `files`, which must check.
 fn warnings(files: &[(&str, &str)]) -> Vec<String> {
     let loaded = load(files);
     assert!(loaded.program.is_ok(), "{:?}", loaded.program);
@@ -436,7 +419,6 @@ fn l0450_unused_import() {
         ("a.mb", "pub const K: u8 = 1;"),
         ("b.mb", "pub const K: u8 = 2;"),
         ("c.mb", "pub struct P { x: u8 }"),
-        // An imported module's tests use its imports.
         (
             "d.mb",
             "import \"a.mb\" as a;\npub fn g() -> u8 { return 1; }\n\
@@ -466,7 +448,6 @@ fn l0451_private_item_never_used() {
              test \"t\" { assert(tested() == 3u8); }",
         ),
     ];
-    // Root items never warn; a private item that only dead code reaches does.
     assert_eq!(
         warnings(&files),
         [
@@ -501,7 +482,6 @@ fn l0451_not_in_a_transitional_bundle() {
     assert!(loaded.warnings.is_empty(), "{:?}", loaded.warnings);
 }
 
-/// Load `files`, which must check, and run the root's tests, which must pass.
 fn passes(files: &[(&str, &str)]) {
     let loaded = load(files);
     let program = loaded.program.unwrap_or_else(|ds| {
@@ -518,7 +498,6 @@ fn passes(files: &[(&str, &str)]) {
 
 #[test]
 fn a_path_names_another_modules_field_type() {
-    // `alias::F` is a type and `alias::F::member` a built-in of it, when `F` is `pub`.
     let f = "pub field F = 13;\nfield G = 7;\npub const K: u8 = 1;";
     passes(&[
         (
@@ -557,19 +536,15 @@ fn a_path_names_another_modules_field_type() {
 
 #[test]
 fn a_modulus_sees_imported_constants_in_module_order() {
-    // `m.mb` is loaded at higher offsets than `main.mb` and lower ones than `c.mb`, but checked
-    // after `c.mb` and before `main.mb`: `F`'s modulus needs `c::Q`.
     let m = "import \"c.mb\" as c;\nconst R: u256 = 20u256;\nfield F = c::Q;\n\
              pub fn seven() -> u64 { assert(F::reduce(R) == F::from_u256(7u256).v); return 7; }";
     let c = ("c.mb", "pub const Q: u256 = 13u256;");
     let main = "import \"m.mb\" as m;\ntest \"t\" { assert(m::seven() == 7u64); }";
     passes(&[("main.mb", main), ("m.mb", m), c]);
-    // And `main.mb`'s `X` needs `m::F`.
     let m = m.replace("field", "pub field");
     let main = "import \"m.mb\" as m;\nconst X: m::F = 9;\n\
                 test \"t\" { assert(m::seven() == 7u64); assert(to_u256(X) == 9u256); }";
     passes(&[("main.mb", main), ("m.mb", &m), c]);
-    // A single file keeps source order: a modulus sees only earlier constants.
     let err = compile("field F = Q;\nconst Q: u256 = 13u256;").unwrap_err();
     assert_eq!(err[0].code, "L0426", "{err:?}");
     assert!(compile("const Q: u256 = 13u256;\nfield F = Q;\nconst X: F = 9;").is_ok());
@@ -577,7 +552,6 @@ fn a_modulus_sees_imported_constants_in_module_order() {
 
 #[test]
 fn builtins_keep_their_names_in_an_imported_module() {
-    // `select` and the free field built-ins are not items of the module that calls them.
     let loaded = load(&[
         (
             "main.mb",

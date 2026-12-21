@@ -1,5 +1,3 @@
-//! Diagnostics name tokens as written and report a root cause once.
-
 fn errors(src: &str) -> Vec<String> {
     let diags = milkybar_lang::compile(src).expect_err("rejected");
     diags.into_iter().map(|d| d.message).collect()
@@ -35,7 +33,6 @@ fn an_earlier_error_is_not_repeated() {
         errors("fn g() -> u8 { let x: u8 = nope; return x; }"),
         ["unknown variable or constant `nope`"]
     );
-    // Without earlier errors a missing return is still reported.
     assert_eq!(
         errors("fn g(a: u8) -> u8 { if a == 1u8 { return a; } }"),
         ["function `g` must return a value of type `u8` on all paths"]

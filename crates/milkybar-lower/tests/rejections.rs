@@ -1,5 +1,3 @@
-//! Explicit rejection tests for constructs outside the scalar slice.
-
 mod common;
 
 use common::compile_ok;
@@ -126,7 +124,6 @@ fn missing_entry_is_rejected() {
         &errors[0].kind,
         LowerErrorKind::UnknownEntry(name) if name == "nope"
     ));
-    // A whole-program error has no source location to print.
     assert_eq!(errors[0].source_span(), None);
     assert_eq!(errors[0].to_string(), "entry function `nope` not found");
 }

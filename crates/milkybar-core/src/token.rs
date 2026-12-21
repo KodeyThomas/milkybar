@@ -16,7 +16,6 @@ impl Token {
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum TokenKind {
-    // Keywords
     Protocol,
     Group,
     Fn,
@@ -33,90 +32,85 @@ pub enum TokenKind {
     True,
     False,
 
-    // Identifiers & Literals
     Ident(String),
     Int(u64),
     String(String),
-    /// A byte literal, `b"..."` or `0x..` (WS20 part b).
     Bytes(Vec<u8>),
 
-    // Punctuation
-    LBrace,   // {
-    RBrace,   // }
-    LParen,   // (
-    RParen,   // )
-    Semi,     // ;
-    Colon,    // :
-    Comma,    // ,
-    Dot,      // .
-    LBracket, // [
-    RBracket, // ]
+    LBrace,
+    RBrace,
+    LParen,
+    RParen,
+    Semi,
+    Colon,
+    Comma,
+    Dot,
+    LBracket,
+    RBracket,
 
-    // Operators
-    Arrow,    // ->
-    FatArrow, // =>
-    Eq,       // =
-    EqEq,     // ==
-    BangEq,   // !=
-    Plus,     // +
-    Minus,    // -
-    Star,     // *
-    PlusPlus, // ++
-    Lt,       // <
-    Gt,       // >
-    Le,       // <=
-    Ge,       // >=
+    Arrow,
+    FatArrow,
+    Eq,
+    EqEq,
+    BangEq,
+    Plus,
+    Minus,
+    Star,
+    PlusPlus,
+    Lt,
+    Gt,
+    Le,
+    Ge,
 
     Eof,
 }
 
-/// How diagnostics name a token: the source text in backticks, or a description.
 impl fmt::Display for TokenKind {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         let text = match self {
-            TokenKind::Ident(name) => return write!(f, "identifier `{name}`"),
-            TokenKind::Int(n) => return write!(f, "integer `{n}`"),
-            TokenKind::String(s) => return write!(f, "string {s:?}"),
-            TokenKind::Bytes(b) => return write!(f, "byte literal of {} bytes", b.len()),
-            TokenKind::Eof => return f.write_str("end of file"),
-            TokenKind::Protocol => "protocol",
-            TokenKind::Group => "group",
-            TokenKind::Fn => "fn",
-            TokenKind::Role => "role",
-            TokenKind::Step => "step",
-            TokenKind::Verify => "verify",
-            TokenKind::Secret => "secret",
-            TokenKind::Public => "public",
-            TokenKind::Nonce => "nonce",
-            TokenKind::Let => "let",
-            TokenKind::Knows => "knows",
-            TokenKind::Reveal => "reveal",
-            TokenKind::Assert => "assert",
-            TokenKind::True => "true",
-            TokenKind::False => "false",
-            TokenKind::LBrace => "{",
-            TokenKind::RBrace => "}",
-            TokenKind::LParen => "(",
-            TokenKind::RParen => ")",
-            TokenKind::Semi => ";",
-            TokenKind::Colon => ":",
-            TokenKind::Comma => ",",
-            TokenKind::Dot => ".",
-            TokenKind::LBracket => "[",
-            TokenKind::RBracket => "]",
-            TokenKind::Arrow => "->",
-            TokenKind::FatArrow => "=>",
-            TokenKind::Eq => "=",
-            TokenKind::EqEq => "==",
-            TokenKind::BangEq => "!=",
-            TokenKind::Plus => "+",
-            TokenKind::Minus => "-",
-            TokenKind::Star => "*",
-            TokenKind::PlusPlus => "++",
-            TokenKind::Lt => "<",
-            TokenKind::Gt => ">",
-            TokenKind::Le => "<=",
-            TokenKind::Ge => ">=",
+            Self::Ident(name) => return write!(f, "identifier `{name}`"),
+            Self::Int(n) => return write!(f, "integer `{n}`"),
+            Self::String(s) => return write!(f, "string {s:?}"),
+            Self::Bytes(b) => return write!(f, "byte literal of {} bytes", b.len()),
+            Self::Eof => return f.write_str("end of file"),
+            Self::Protocol => "protocol",
+            Self::Group => "group",
+            Self::Fn => "fn",
+            Self::Role => "role",
+            Self::Step => "step",
+            Self::Verify => "verify",
+            Self::Secret => "secret",
+            Self::Public => "public",
+            Self::Nonce => "nonce",
+            Self::Let => "let",
+            Self::Knows => "knows",
+            Self::Reveal => "reveal",
+            Self::Assert => "assert",
+            Self::True => "true",
+            Self::False => "false",
+            Self::LBrace => "{",
+            Self::RBrace => "}",
+            Self::LParen => "(",
+            Self::RParen => ")",
+            Self::Semi => ";",
+            Self::Colon => ":",
+            Self::Comma => ",",
+            Self::Dot => ".",
+            Self::LBracket => "[",
+            Self::RBracket => "]",
+            Self::Arrow => "->",
+            Self::FatArrow => "=>",
+            Self::Eq => "=",
+            Self::EqEq => "==",
+            Self::BangEq => "!=",
+            Self::Plus => "+",
+            Self::Minus => "-",
+            Self::Star => "*",
+            Self::PlusPlus => "++",
+            Self::Lt => "<",
+            Self::Gt => ">",
+            Self::Le => "<=",
+            Self::Ge => ">=",
         };
         write!(f, "`{text}`")
     }

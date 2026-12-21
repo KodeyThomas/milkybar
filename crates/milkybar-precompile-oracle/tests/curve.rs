@@ -1,9 +1,3 @@
-//! The 256-bit curve precompiles against curve25519-dalek (Ed25519, as a
-//! twisted Edwards curve with `a = -1`) and k256 (secp256k1, short Weierstrass
-//! with `a = 0`): sums, doublings, negations, equality and normalisation of
-//! seeded random multiples of the generators, the identity, and Ed25519's
-//! small-order and mixed-order points, compared at the affine and encoding level.
-
 use curve25519_dalek::constants::{ED25519_BASEPOINT_POINT, EIGHT_TORSION};
 use curve25519_dalek::edwards::{CompressedEdwardsY, EdwardsPoint};
 use curve25519_dalek::scalar::Scalar as EdScalar;
@@ -24,7 +18,6 @@ fn hex(s: &str) -> U256 {
     U256::from_be_slice(&b)
 }
 
-/// SplitMix64.
 struct Rng(u64);
 
 impl Rng {
@@ -40,7 +33,6 @@ impl Rng {
     }
 }
 
-/// Runs `op` on the points' coordinates and the descriptor; checks the status.
 fn op(mode: u8, op: u8, points: &[&[U256]], desc: [U256; 3]) -> (Vec<U256>, bool) {
     let words: Vec<U256> = points
         .iter()
@@ -52,8 +44,6 @@ fn op(mode: u8, op: u8, points: &[&[U256]], desc: [U256; 3]) -> (Vec<U256>, bool
     (out[..n].to_vec(), ok)
 }
 
-// ---- Ed25519 -------------------------------------------------------------------
-
 fn p25519() -> U256 {
     hex("7fffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffed")
 }
@@ -64,8 +54,6 @@ fn ed_desc() -> [U256; 3] {
     [p, p.wrapping_sub(U256::ONE), d]
 }
 
-/// Extended coordinates of a dalek point, from its encoding: `y`, then
-/// `x^2 = (y^2 - 1) / (d y^2 + 1)` through the field precompiles.
 fn ed_coords(pt: &EdwardsPoint) -> Vec<U256> {
     let mut b = pt.compress().to_bytes();
     let sign = b[31] >> 7;
@@ -91,7 +79,6 @@ fn ed_coords(pt: &EdwardsPoint) -> Vec<U256> {
     vec![x, y, U256::ONE, mul(x, y)]
 }
 
-/// The RFC 8032 encoding of normalised coordinates.
 fn ed_encode(c: &[U256]) -> [u8; 32] {
     assert_eq!(c[2], U256::ONE);
     let mut b = c[1].to_be_bytes();
@@ -117,7 +104,6 @@ fn edwards_ops_agree_with_dalek() {
     let mut points: Vec<EdwardsPoint> = (0..32)
         .map(|_| ED25519_BASEPOINT_POINT * ed_scalar(&mut rng))
         .collect();
-    // The identity, the small-order points and mixed-order points.
     points.extend(EIGHT_TORSION);
     points.extend(
         EIGHT_TORSION
@@ -155,20 +141,16 @@ fn edwards_ops_agree_with_dalek() {
         );
         assert_eq!(run(EC_EQ, &[&pc, &qc]).1, p == q, "EC_EQ, {i}");
     }
-    // An encoding dalek rejects (y = 2 has no x) and a point off the curve.
     assert!(CompressedEdwardsY([2; 32]).decompress().is_none());
     let two = U256::from_u64(2);
     assert!(!run(EC_ON_CURVE, &[&[U256::ONE, two, U256::ONE, two]]).1);
 }
-
-// ---- secp256k1 -----------------------------------------------------------------
 
 fn secp_desc() -> [U256; 3] {
     let p = hex("fffffffffffffffffffffffffffffffffffffffffffffffffffffffefffffc2f");
     [p, U256::ZERO, U256::from_u64(7)]
 }
 
-/// Projective coordinates of a k256 point: `(x, y, 1)`, or `(0, 1, 0)`.
 fn secp_coords(pt: &ProjectivePoint) -> Vec<U256> {
     let e = pt.to_affine().to_encoded_point(false);
     match (e.x(), e.y()) {
@@ -217,7 +199,6 @@ fn weierstrass_ops_agree_with_k256() {
         }
         assert_eq!(run(EC_EQ, &[&pc, &qc]).1, p == q, "EC_EQ, {i}");
     }
-    // A k256-rejected encoding is off the curve for EC_ON_CURVE too.
     let mut b = [0u8; 65];
     b[0] = 4;
     b[64] = 1;
@@ -227,10 +208,6 @@ fn weierstrass_ops_agree_with_k256() {
     assert!(!run(EC_ON_CURVE, &[&off]).1);
 }
 
-// ---- edge cases at random projective scales -----------------------------------
-
-/// `coords` times a random non-zero `l`: the same projective point with raw
-/// coordinates far from normalised, which is what the precompiles compute on.
 fn scaled(coords: &[U256], p: U256, rng: &mut Rng) -> Vec<U256> {
     let l = loop {
         let l = U256::from_be_slice(&rng.bytes()).div_rem(p).1;
@@ -241,9 +218,6 @@ fn scaled(coords: &[U256], p: U256, rng: &mut Rng) -> Vec<U256> {
     coords.iter().map(|&c| run(F_MUL, &[l, c, p]).0).collect()
 }
 
-/// The identity on either side and on both, doubling through `EC_ADD` and
-/// `EC_DBL`, `P + (-P)`, and on Edwards the points of order 2, 4 and 8 and a
-/// mixed-order point, every input at its own random scale.
 #[test]
 fn edge_cases_agree_at_random_projective_scales() {
     let mut rng = Rng(13);
@@ -324,11 +298,6 @@ fn edge_cases_agree_at_random_projective_scales() {
     }
 }
 
-// ---- scalar multiplication -------------------------------------------------------
-
-/// Scalars for both curves: small ones, cofactor multiples, `n - 1`, `n`,
-/// `n + 1` and `8 n` for the curve's prime order `n`, all ones and random
-/// 256-bit values, mostly not reduced.
 fn smul_scalars(n: U256, rng: &mut Rng) -> Vec<U256> {
     let one = U256::ONE;
     let mut ks: Vec<U256> = [0, 1, 2, 3, 4, 8, 16, 24, 255].map(U256::from_u64).to_vec();
@@ -345,7 +314,6 @@ fn smul_scalars(n: U256, rng: &mut Rng) -> Vec<U256> {
     ks
 }
 
-/// `k P` by double-and-add over all 256 bits, in the oracle's own arithmetic.
 fn double_and_add<P: Copy + std::ops::Add<Output = P>>(k: U256, p: P, zero: P) -> P {
     (0..256).rev().fold(zero, |acc, i| {
         let acc = acc + acc;
@@ -424,7 +392,6 @@ fn scalar_multiplication_agrees_with_dalek_and_k256() {
     }
 }
 
-/// `EC_MSM` and `EC_MSM_VT` of `terms` (scalar, coordinates), checked to agree.
 fn msm(mode: u8, terms: &[(U256, Vec<U256>)], desc: [U256; 3]) -> (Vec<U256>, bool) {
     use milkybar_vm::precompile::{EC_MSM, EC_MSM_VT};
     let words: Vec<U256> = terms
@@ -440,9 +407,6 @@ fn msm(mode: u8, terms: &[(U256, Vec<U256>)], desc: [U256; 3]) -> (Vec<U256>, bo
     (ct[..n].to_vec(), ok)
 }
 
-/// Random terms against dalek's and k256's own multi-scalar arithmetic, then
-/// the edge cases: zero and one term, duplicate points, the identity, zero
-/// and non-reduced scalars, and cancelling terms.
 #[test]
 fn multi_scalar_multiplication_agrees_with_dalek_and_k256() {
     use curve25519_dalek::traits::{MultiscalarMul, VartimeMultiscalarMul};
@@ -462,7 +426,6 @@ fn multi_scalar_multiplication_agrees_with_dalek_and_k256() {
         ed_encode(&out)
     };
     for n in [1, 2, 3, 8, 33] {
-        // Mixed-order points: prime-order multiples plus a torsion component.
         let terms: Vec<(EdScalar, EdwardsPoint)> = (0..n)
             .map(|i| {
                 let p = ED25519_BASEPOINT_POINT * ed_scalar(&mut rng) + EIGHT_TORSION[i % 8];

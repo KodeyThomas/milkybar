@@ -1,12 +1,3 @@
-//! WS18 M9b: the `RunData` isomorphism test (README, section 8). For every protocol under
-//! `examples/` (outside `examples/lang`) that generates at `vm-isa-2`, the attack engine builds
-//! the same runs from the AST and from the protocol's entry summaries, with the same
-//! randomness, and compares them field by field: the honest run, one run per delivery option
-//! of each slot, a rewinding run per role and a marker run. A protocol whose summary has a gap,
-//! or whose VM runs stop at one, builds no run on the VM side and is counted as a gap; no run
-//! that both engines build may differ. WS18 M10 adds the differential of the syntactic HOLDS
-//! rules rebased onto summaries (README, section 6.10).
-
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 use std::thread;
@@ -44,14 +35,12 @@ fn mb_files(dir: &Path, out: &mut Vec<PathBuf>) {
     }
 }
 
-/// One protocol's outcome.
 enum Outcome {
     Agree(usize),
     Gap(String),
     Differ(Vec<String>),
 }
 
-/// The protocol at `path` and its summary; `None` when it does not generate.
 fn summarized(path: &Path) -> Option<(String, Protocol, Summary)> {
     let source = std::fs::read_to_string(path).unwrap();
     let proto = milkybar_core::parser::parse_str(&source).ok()?;
@@ -62,8 +51,6 @@ fn summarized(path: &Path) -> Option<(String, Protocol, Summary)> {
     Some((name, proto, summary))
 }
 
-/// The attack engine over `summary`'s runs, with the compiled protocol replaying attacks for
-/// the declared counts' re-check.
 fn vm_attack(
     proto: &Protocol,
     summary: &Summary,
@@ -75,12 +62,11 @@ fn vm_attack(
     attack_with_summary(proto, summary, Some(&replay), options, &mut OsRng)
 }
 
-/// Every protocol under `examples/` that generates, summarized, in parallel through `f`.
 fn corpus<T: Send>(f: impl Fn(String, Protocol, Summary) -> T + Sync) -> Vec<T> {
     let mut files = Vec::new();
     mb_files(&root().join("examples"), &mut files);
     files.sort();
-    let workers = thread::available_parallelism().map_or(4, |n| n.get());
+    let workers = thread::available_parallelism().map_or(4, std::num::NonZero::get);
     let chunk = files.len().div_ceil(workers);
     let f = &f;
     thread::scope(|s| {
@@ -100,7 +86,6 @@ fn corpus<T: Send>(f: impl Fn(String, Protocol, Summary) -> T + Sync) -> Vec<T> 
     })
 }
 
-/// The comparison of one protocol's runs.
 fn compare(name: String, proto: Protocol, summary: Summary) -> (String, Outcome) {
     let a = milkybar_core::attack::compare(&proto, &summary, 7).expect("compares");
     let outcome = match (a.differ.is_empty(), a.gap) {
@@ -111,7 +96,6 @@ fn compare(name: String, proto: Protocol, summary: Summary) -> (String, Outcome)
     (name, outcome)
 }
 
-/// The reason a gap is counted under, without the entry or variable it names.
 fn reason(gap: &str) -> String {
     let mut out = String::new();
     let mut quoted = false;
@@ -142,7 +126,7 @@ fn ast_and_vm_runs_agree_where_both_build() {
                 if std::env::var("RUNS_VERBOSE").is_ok() {
                     eprintln!("  {name}: {g}");
                 }
-                *gaps.entry(reason(g)).or_default() += 1
+                *gaps.entry(reason(g)).or_default() += 1;
             }
             Outcome::Differ(d) => differ.push(format!("{name}: {}", d[0])),
         }
@@ -181,10 +165,6 @@ fn kinds(r: &AttackReport) -> Vec<(String, &'static str)> {
         .collect()
 }
 
-/// The attack engine over the summaries' runs: a protocol whose summary has a gap gets no
-/// `HOLDS` or `VACUOUS`, and is not exhaustive; every `ATTACK` it reports, the AST engine
-/// reports too (and `milkybar attack` replays those on the VM). The test prints how many
-/// protocols get the AST engine's verdicts.
 #[test]
 fn the_vm_source_fails_closed() {
     let results = corpus(|name, proto, summary| {
@@ -228,8 +208,6 @@ fn the_vm_source_fails_closed() {
     assert!(failures.is_empty(), "{failures:#?}");
 }
 
-/// A summary whose guard no longer matches its lift leaves every run off the lifted path: a
-/// gap, so no goal holds.
 #[test]
 fn a_summary_off_its_path_holds_nothing() {
     let path = root().join("examples/corpus/schnorr_fiat_shamir.mb");
@@ -258,8 +236,6 @@ fn a_summary_off_its_path_holds_nothing() {
     }
 }
 
-/// A branching summary (`paths.len() > 1`) fails closed for syntactic `HOLDS` rules:
-/// no goal may report `HOLDS` or `VACUOUS`. Overlapping guards also set a run gap.
 #[test]
 fn a_branching_summary_fails_closed() {
     let path = root().join("examples/corpus/schnorr_fiat_shamir.mb");
@@ -281,7 +257,6 @@ fn a_branching_summary_fails_closed() {
             "{g:?}"
         );
     }
-    // Overlapping guards fail closed with a run gap too.
     let entry = summary
         .entries
         .iter_mut()
@@ -298,10 +273,6 @@ fn a_branching_summary_fails_closed() {
     }
 }
 
-/// WS18 M10: the syntactic HOLDS rules rebased onto summaries conclude on the VM only where
-/// they conclude on the AST (README, section 6.10). The test prints, per rule, how many goals
-/// both views settle (and whether for the same reason), how many neither does, and how many
-/// only the AST settles.
 #[test]
 fn rebased_rules_conclude_only_where_the_ast_does() {
     let results = corpus(|name, proto, summary| {
@@ -333,9 +304,6 @@ fn rebased_rules_conclude_only_where_the_ast_does() {
             }
         }
     }
-    // The soundness gate itself agrees wherever the summary has no gap: the names it read may
-    // differ only where one value has two names (`let c = c0`). The summary may refuse where the
-    // AST passes (two responses, as in `concurrent/response_sum.mb`): stricter, never looser.
     let no_summary = Some(
         "the symbolic VM has no summary, or one that does not single out the proof's response"
             .to_string(),
@@ -352,7 +320,6 @@ fn rebased_rules_conclude_only_where_the_ast_does() {
             }
         }
     }
-    // The oracle search reads the same expected value for the same wires.
     for (name, _, rules) in results.iter().filter(|r| !r.1) {
         for r in rules.iter().filter(|r| r.rule == "oracle_slots") {
             assert_eq!(r.ast, r.vm, "{name}: {}", r.goal);
@@ -365,7 +332,6 @@ fn rebased_rules_conclude_only_where_the_ast_does() {
     assert!(counts.contains_key(&("tag_binding", "both")));
 }
 
-/// A MAC tag that binds `m` and itself, keyed by a static DH value (`bind_tests.rs`'s `MAC`).
 const MAC: &str = r#"protocol T { group G = Ristretto255;
   role A { secret a = random(Scalar); public PA = a * G; knows B.PB; }
   role B { secret b = random(Scalar); public PB = b * G; knows A.PA; }
@@ -401,9 +367,6 @@ fn agreement(proto: &Protocol, summary: &Summary) -> Verdict {
         .verdict
 }
 
-/// Each premise of the tag rule on summaries: the MAC holds, and an agreed value the tag
-/// does not bind, several sessions, a key the attacker derives, or a key computed from a
-/// delivered value each leave it not `HOLDS`; the first and last already fail the rule.
 #[test]
 fn summary_tags_that_do_not_bind_are_not_holds() {
     let (proto, summary) = summarized_src(MAC);
@@ -427,8 +390,6 @@ fn summary_tags_that_do_not_bind_are_not_holds() {
     }
 }
 
-/// A `knows` import that a wire to the verifier can overwrite is not pinned on summaries
-/// either.
 #[test]
 fn summary_overwritable_imports_are_not_pinned() {
     let path = root().join("examples/corpus/commit_reveal_trusted_ok.mb");
@@ -442,7 +403,6 @@ fn summary_overwritable_imports_are_not_pinned() {
     assert!(r.vm.is_none() && r.ast.is_none(), "{r:?}");
 }
 
-/// The summary of `src`, or why it has none: it does not generate, or the summary has a gap.
 fn try_summarized(src: &str) -> Result<(Protocol, Summary), String> {
     let proto = milkybar_core::parser::parse_str(src).map_err(|e| format!("{e:?}"))?;
     let g = milkybar_proto::generate(&proto).map_err(|e| format!("{e:?}"))?;
@@ -458,8 +418,6 @@ fn mutate(base: &str, edits: &[(&str, &str)]) -> String {
     })
 }
 
-/// Special soundness on summaries holds for `base`, and for no mutant: each either fails
-/// the rule on its summary, or has no summary, and never gets `HOLDS` from the VM source.
 fn special_mutants_are_not_holds(base: &str, mutants: &[&[(&str, &str)]]) {
     let soundness = |p: &Protocol, s: &Summary| {
         let r = vm_attack(p, s, &AttackOptions::default()).unwrap();
@@ -493,8 +451,7 @@ fn special_mutants_are_not_holds(base: &str, mutants: &[&[(&str, &str)]]) {
     }
 }
 
-/// `special_tests.rs`'s interactive Schnorr and its mutants.
-const INTERACTIVE: &str = r#"protocol T { group G = Ristretto255; group H = Ristretto255;
+const INTERACTIVE: &str = r"protocol T { group G = Ristretto255; group H = Ristretto255;
   role P { secret x = random(Scalar); secret y = random(Scalar); public X = x * G; public Z = y * H; }
   role V { knows P.X; knows P.Z; }
   step commit { P { nonce k = random(Scalar); let R = k * G; } P -> V: R; }
@@ -502,7 +459,7 @@ const INTERACTIVE: &str = r#"protocol T { group G = Ristretto255; group H = Rist
   step respond { P { let s = k + c * x; } P -> V: s; }
   verify V { assert s * G == R + c * X; }
   threat { sessions P = 1, V = 1; network active; }
-  goal soundness V accepts => knows P.x; }"#;
+  goal soundness V accepts => knows P.x; }";
 
 const CHALLENGE: &str = "step challenge { V { let c = random(Scalar); } V -> P: c; }";
 
@@ -569,7 +526,6 @@ fn summary_special_soundness_okamoto_mutants() {
     );
 }
 
-/// `special_tests.rs`'s Fiat-Shamir Schnorr and its mutants.
 const FIAT_SHAMIR: &str = r#"protocol T { group G = Ristretto255;
   role P { secret x = random(Scalar); public X = x * G; }
   role V { knows P.X; }
@@ -618,7 +574,6 @@ fn summary_special_soundness_fiat_shamir_mutants() {
             ],
         ],
     );
-    // The verifier's own step-level hash of every commitment is a challenge too.
     let own = mutate(
         FIAT_SHAMIR,
         &[
@@ -634,10 +589,6 @@ fn summary_special_soundness_fiat_shamir_mutants() {
     assert!(rule.vm.is_some() && rule.vm == rule.ast, "{rule:?}");
 }
 
-/// The soundness gate on summaries classifies Fiat-Shamir challenges as the AST's does: one
-/// that binds the commitment and the trusted statement passes, one without the commitment
-/// does not bind it, and one without the statement the verifier does not hold does not bind
-/// the statement. The VM source forges the same `ATTACK`s.
 #[test]
 fn summary_soundness_gate_classifies_challenges() {
     let unbound = mutate(FIAT_SHAMIR, &[(r#""t", X, R)"#, r#""t", X)"#)]);
@@ -678,8 +629,6 @@ fn summary_soundness_gate_classifies_challenges() {
     }
 }
 
-/// The outcome of `rule` on `src`'s summary, which must match the AST's: `Some` where the
-/// rule settles, `None` where it reports a gap or the summary has one.
 fn rule_on(src: &str, rule: &str) -> Option<String> {
     let (proto, summary) = try_summarized(src).unwrap();
     let r = (compare_rules(&proto, &summary).into_iter())
@@ -689,10 +638,6 @@ fn rule_on(src: &str, rule: &str) -> Option<String> {
     r.vm
 }
 
-/// The fragment and coverage checks on summaries: the MAC is in the fragment and covered,
-/// and an inverse (outside the fragment, and an agreed value the attacker computes from the
-/// wire), a wire hash the attacker computes, or a secret multiplied by a delivered value leaves
-/// each check unsettled on both engines.
 #[test]
 fn summary_fragment_and_coverage_gaps() {
     let secret = MAC.replace("goal agreement", "goal secrecy B.b; goal agreement");
@@ -734,9 +679,6 @@ fn summary_fragment_and_coverage_gaps() {
     }
 }
 
-/// The oracle search on summaries: held-out r07 and r08 are forged by recomputing the tag the
-/// verifier's summary compares the wire with (`oracle_tests.rs`'s `recomputed_tags_forge_
-/// agreement`), and the two engines read the same expected wires.
 #[test]
 fn summary_oracle_forges_recomputed_tags() {
     for path in ["r07_two_step_relay", "r08_dh_mac_bound_tag"] {
@@ -763,10 +705,6 @@ fn verdict_of<'r>(r: &'r AttackReport, goal: &str) -> &'r Verdict {
     &g.expect("the goal").verdict
 }
 
-/// The declared counts on summaries (`tests.rs`'s cases): q11's replay attack reuses only A's
-/// first session, so it stands once the compiled protocol replays it, and is `UNKNOWN`
-/// without a replay; a peer running fewer sessions never holds agreement; and an attack that
-/// needs an out-of-count session is `UNKNOWN`.
 #[test]
 fn summary_declared_counts() {
     let path = root().join("examples/heldout/q11_no_nonce_auth.mb");
@@ -780,11 +718,11 @@ fn summary_declared_counts() {
     let v = verdict_of(&unreplayed, "agreement");
     assert!(matches!(v, Verdict::Unknown(_)), "{v:?}");
 
-    let det = r#"protocol Det { group G = Ristretto255;
+    let det = r"protocol Det { group G = Ristretto255;
       role A { secret k = random(Scalar); public K = k * G; } role B { knows A.K; }
       step s1 { A { let m = K; } A -> B: m; } verify B { assert m == K; }
       threat { sessions A = 1, B = 2; network active; }
-      goal agreement B accepts with A on { m }; }"#;
+      goal agreement B accepts with A on { m }; }";
     let (proto, summary) = summarized_src(det);
     let v = verdict_of(&vm_attack(&proto, &summary, &options).unwrap(), "agreement").clone();
     assert!(!matches!(v, Verdict::Holds(_)), "{v:?}");

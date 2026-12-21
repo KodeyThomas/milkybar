@@ -1,10 +1,3 @@
-//! Emit the fixed-seed generated differential vector files into
-//! `conformance/vectors/generated/`.
-//!
-//! Run from the repository root:
-//!   cargo run --release --locked --manifest-path conformance/Cargo.toml \
-//!     --example emit_generated_vectors
-
 #[path = "../tests/support/mod.rs"]
 mod support;
 

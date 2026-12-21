@@ -1,6 +1,3 @@
-//! The AST runtime: evaluates a protocol on concrete values. `replay` is the forced, multi-session
-//! run the attack engine checks its traces with; `run` (feature `oracle`) is test-only.
-
 use std::collections::{BTreeMap, BTreeSet, HashMap, VecDeque};
 
 pub use rand_core::OsRng;
@@ -19,9 +16,7 @@ pub use run::{CheckResult, RunOptions, RunReport, run};
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Fault {
-    /// Corrupt the delivered copy of every message carrying this variable.
     Tamper(String),
-    /// Drop every message carrying this variable.
     Drop(String),
 }
 
@@ -38,9 +33,6 @@ pub struct WireMessage {
 
 enum EvalError {
     Unbound(String, Span),
-    /// A value the group's encoding cannot represent was hashed, or a `Counter`
-    /// overflowed: an error in `run`, and an abort of the role in a replay,
-    /// where the attacker may have caused it.
     Abort(Diagnostic),
     Fatal(Diagnostic),
 }
@@ -62,11 +54,8 @@ struct Runtime<'a, R: RngCore + CryptoRng> {
     profile: Profile,
     generators: HashMap<String, Value>,
     envs: BTreeMap<String, Env>,
-    /// Replay only: the value of every `random(...)` draw, by label.
     forced: Option<HashMap<String, VecDeque<Value>>>,
-    /// Replay only: the session being run (`None` for role-level bindings).
     session: Option<usize>,
-    /// Label of the binding being evaluated: `Role.var`, or `Role.var#s`.
     label: String,
 }
 
@@ -81,29 +70,17 @@ fn unwrap_fatal(e: EvalError) -> Diagnostic {
     }
 }
 
-/// A forced, multi-session run of a protocol, as the attack engine simulates
-/// it: role-level bindings once, then `sessions` sessions in order, each on a
-/// copy of the role-level state. A failed step `assert` or an unavailable
-/// value aborts that role for the rest of its session.
 #[derive(Debug, Clone, Default)]
 pub struct Replay {
     pub sessions: usize,
-    /// The value of each `random(...)` draw, labelled `Role.var` at role level
-    /// and `Role.var#s` in session `s`, consumed in order. A draw without a
-    /// value is an error, never a fresh random value.
     pub draws: Vec<(String, Value)>,
-    /// Deliveries that replace the honest one, by run slot
-    /// (`session * sends_per_session + position`); `None` drops the message,
-    /// and a value the group's encoding cannot represent aborts the receiver.
     pub deliveries: BTreeMap<usize, Option<Value>>,
 }
 
 #[derive(Debug, Clone, Default)]
 pub struct ReplayReport {
     pub longterm: BTreeMap<String, BTreeMap<String, Value>>,
-    /// Each session's final role state.
     pub sessions: Vec<BTreeMap<String, BTreeMap<String, Value>>>,
-    /// Roles whose `verify` block accepts, per session.
     pub accepted: Vec<BTreeSet<String>>,
     pub wire: Vec<WireMessage>,
 }
@@ -127,8 +104,6 @@ pub fn replay(proto: &Protocol, plan: &Replay) -> Result<ReplayReport, Diagnosti
             .collect()
     };
     let longterm = rt.envs.clone();
-    // Each role's `state` bindings: their values persist from session to
-    // session, stored at the end of each entry that completes (WS20 part b).
     let persistent = state_names(proto);
     let mut store = longterm.clone();
     let mut report = ReplayReport {
@@ -142,8 +117,6 @@ pub fn replay(proto: &Protocol, plan: &Replay) -> Result<ReplayReport, Diagnosti
             StepItem::RoleBlock(_) => 0,
         })
         .sum();
-    // Each slot's width: a delivered byte string of another length aborts
-    // its receiver, as the generated code's fixed-size inbox does.
     let widths: Vec<Option<usize>> = crate::analyzer::wire_types(proto)
         .into_iter()
         .map(|t| match t {
@@ -161,8 +134,6 @@ pub fn replay(proto: &Protocol, plan: &Replay) -> Result<ReplayReport, Diagnosti
         rt.session = Some(s);
         let mut aborted = longterm_aborted.clone();
         let mut slot = s * sends_per_session;
-        // An entry of the generated code ends at the end of its step, or where its
-        // role receives again; one that completed stores the role's state.
         let mut commit = |rt: &Runtime<_>, aborted: &BTreeSet<String>, only: Option<&str>| {
             for (role, name) in &persistent {
                 if !aborted.contains(role)
@@ -203,8 +174,6 @@ pub fn replay(proto: &Protocol, plan: &Replay) -> Result<ReplayReport, Diagnosti
                             let sent = (!aborted.contains(&sd.from.name))
                                 .then(|| rt.envs.get(&sd.from.name)?.get(&var.name).cloned())
                                 .flatten();
-                            // A value the codec cannot encode aborts its sender, and
-                            // every delivery goes through the codec.
                             let sent = match sent {
                                 Some(v) if v.transmit(None).is_none() => {
                                     aborted.insert(sd.from.name.clone());
@@ -218,8 +187,6 @@ pub fn replay(proto: &Protocol, plan: &Replay) -> Result<ReplayReport, Diagnosti
                             };
                             let width = widths.get(k % sends_per_session).copied().flatten();
                             let delivered = attempted.as_ref().and_then(|v| v.transmit(width));
-                            // Bytes that do not decode abort the receiver, as
-                            // does a byte string of another width.
                             if attempted.is_some() && delivered.is_none() {
                                 aborted.insert(sd.to.name.clone());
                             }
@@ -247,7 +214,6 @@ pub fn replay(proto: &Protocol, plan: &Replay) -> Result<ReplayReport, Diagnosti
             }
             commit(&rt, &aborted, None);
         }
-        // A role accepts only if every assert of every one of its `verify` blocks holds.
         let mut verifying = BTreeSet::new();
         let mut failed = aborted.clone();
         for v in &proto.verifies {
@@ -275,7 +241,7 @@ pub fn replay(proto: &Protocol, plan: &Replay) -> Result<ReplayReport, Diagnosti
 }
 
 impl<'a, R: RngCore + CryptoRng> Runtime<'a, R> {
-    fn new(proto: &Protocol, rng: &'a mut R) -> Result<Runtime<'a, R>, Diagnostic> {
+    fn new(proto: &Protocol, rng: &'a mut R) -> Result<Self, Diagnostic> {
         let profile = proto.group_profile()?;
         let generators = (proto.groups.iter().enumerate())
             .map(|(index, g)| {
@@ -296,7 +262,6 @@ impl<'a, R: RngCore + CryptoRng> Runtime<'a, R> {
         })
     }
 
-    /// The next recorded draw for the current binding, when replaying.
     fn forced_draw(&mut self, kind: &str, span: Span) -> Option<EvalResult<Value>> {
         let label = &self.label;
         let value = self
@@ -329,7 +294,6 @@ impl<R: RngCore + CryptoRng> Runtime<'_, R> {
             let mut next = Vec::new();
             let mut blocked: Vec<String> = Vec::new();
             for (role, item) in pending {
-                // preserve per-role declaration order: once an item blocks, later ones in that role wait
                 if blocked.iter().any(|b| b == role) {
                     next.push((role, item));
                     continue;
@@ -406,7 +370,6 @@ impl<R: RngCore + CryptoRng> Runtime<'_, R> {
         Ok(())
     }
 
-    /// `set NAME = EXPR;`: the checker has made `NAME` a `state` binding of `role`.
     fn set(&mut self, role: &str, st: &SetStmt) -> EvalResult<()> {
         let old = self.lookup(Some(role), &st.name.name);
         let v = match (&st.value.kind, old) {
@@ -470,7 +433,6 @@ impl<R: RngCore + CryptoRng> Runtime<'_, R> {
             ExprKind::Binary { op, left, right } => {
                 let l = self.eval(role, left)?;
                 let r = self.eval(role, right)?;
-                // An integer literal next to a `Counter` is a `Counter`.
                 let (l, r) = match (&left.kind, l, &right.kind, r) {
                     (_, l @ Value::Counter(_), ExprKind::Int(n), _) => (l, Value::Counter(*n)),
                     (ExprKind::Int(n), _, _, r @ Value::Counter(_)) => (Value::Counter(*n), r),
@@ -551,16 +513,15 @@ impl<R: RngCore + CryptoRng> Runtime<'_, R> {
                 let Some((Value::Str(tag), payload)) = vals.split_first() else {
                     return fatal(format!("{} expects a string tag first", callee.name), span);
                 };
-                match hash(self.profile, callee.name == "hash_scalar", tag, payload) {
-                    Some(h) => Ok(h),
-                    None => {
-                        let msg = unencodable(self.profile, "a hash input");
-                        Err(EvalError::Abort(Diagnostic::error(
-                            codes::UNENCODABLE,
-                            msg,
-                            span,
-                        )))
-                    }
+                if let Some(h) = hash(self.profile, callee.name == "hash_scalar", tag, payload) {
+                    Ok(h)
+                } else {
+                    let msg = unencodable(self.profile, "a hash input");
+                    Err(EvalError::Abort(Diagnostic::error(
+                        codes::UNENCODABLE,
+                        msg,
+                        span,
+                    )))
                 }
             }
             other => fatal(format!("unknown function `{other}`"), span),
@@ -568,20 +529,13 @@ impl<R: RngCore + CryptoRng> Runtime<'_, R> {
     }
 }
 
-/// Whether `owner.var` (bound) survives the group's wire codec.
 fn encodable_in(envs: &BTreeMap<String, Env>, owner: &str, var: &str) -> bool {
     envs[owner][var].transmit(None).is_some()
 }
 
-/// Role-level resolution as generated code runs it (`milkybar-proto`): a role's items of one
-/// pass of the fixed point form one setup entry, which exports at its end every value another
-/// role imports from it. An export the group cannot encode reverts that entry, so its role is
-/// aborted; so is a role that imports from an entry that reverted (or never ran).
 #[derive(Debug, Default)]
 pub(crate) struct Setup {
-    /// The pass that bound each `(role, var)`.
     bound: HashMap<(String, String), usize>,
-    /// `(importer, owner, var, pass, span)` of each `knows`.
     pub(crate) imports: Vec<(String, String, String, usize, Span)>,
 }
 
@@ -598,9 +552,7 @@ impl Setup {
         self.bound.insert((role.into(), name.clone()), pass);
     }
 
-    /// The roles aborted at role level, given which imported values have an encoding.
     pub(crate) fn aborted(&self, encodable: impl Fn(&str, &str) -> bool) -> BTreeSet<String> {
-        // Each failing role's first failing pass; lowering one reports a change.
         fn fails(fail: &mut BTreeMap<String, usize>, role: &str, pass: usize) -> bool {
             if fail.get(role).is_some_and(|&at| at <= pass) {
                 return false;
@@ -627,14 +579,11 @@ impl Setup {
     }
 }
 
-/// Why `what`, a value with no encoding (the secp256k1 identity), cannot be
-/// sent or hashed.
 fn unencodable(profile: Profile, what: &str) -> String {
     let encoding = profile.encoding.spec().name;
     format!("{what} is the identity point, which `{encoding}` cannot encode")
 }
 
-/// Each role's `state` bindings, as `(role, name)`.
 fn state_names(proto: &Protocol) -> Vec<(String, String)> {
     (proto.roles.iter())
         .flat_map(|r| r.items.iter().map(move |i| (&r.name.name, i)))

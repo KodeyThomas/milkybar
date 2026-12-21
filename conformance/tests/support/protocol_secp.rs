@@ -1,8 +1,3 @@
-//! The protocol runtime over `Secp256k1 encoding sec1_compressed hash sha256`
-//! (`milkybar-core/src/runtime.rs`, the `milkybar-v2` domain): `generated/mb_protocol_secp256k1.vec`
-//! is emitted by running small protocols and the runtime's codec, and checked against an
-//! independent restatement over `crypto-bigint` arithmetic and `sha2`.
-
 use crypto_bigint::modular::runtime_mod::{DynResidue, DynResidueParams};
 use crypto_bigint::{Encoding, NonZero, U256, U512};
 use milkybar_core::group::{Elem, Fq, GroupId};
@@ -25,7 +20,6 @@ const P: U256 =
 const N: U256 =
     U256::from_be_hex("fffffffffffffffffffffffffffffffebaaedce6af48a03bbfd25e8cd0364141");
 
-/// `LE32(len(s)) || s`.
 fn with_len(h: &mut Sha256, s: &[u8]) {
     h.update((s.len() as u32).to_le_bytes());
     h.update(s);
@@ -57,7 +51,6 @@ fn digest(counter: u8, tag: &str, payload: &str) -> Option<[u8; 32]> {
     Some(h.finalize().into())
 }
 
-/// A big-endian integer of at most 64 bytes, mod n, as 32 big-endian bytes.
 fn reduce(be: &[u8]) -> String {
     let mut wide = [0u8; 64];
     wide[64 - be.len()..].copy_from_slice(be);
@@ -66,9 +59,6 @@ fn reduce(be: &[u8]) -> String {
     hex::encode(low.to_be_bytes())
 }
 
-/// `sec1_compressed` decoding, restated: 33 bytes, prefix `02`/`03`, x < p, and
-/// y = (x³ + 7)^((p+1)/4) with y² = x³ + 7, its parity chosen by the prefix.
-/// Returns the uncompressed `04 || x || y`.
 fn decode_point(b: &[u8]) -> Option<Vec<u8>> {
     if b.len() != 33 || !matches!(b[0], 2 | 3) {
         return None;
@@ -93,8 +83,6 @@ fn decode_point(b: &[u8]) -> Option<Vec<u8>> {
     Some([&[4u8][..], &x.to_be_bytes(), &y.retrieve().to_be_bytes()].concat())
 }
 
-/// The expected last column of an `mb_protocol_secp256k1.vec` line, or `None`
-/// if the line is malformed.
 pub fn expected(op: &str, args: &[&str]) -> Option<String> {
     let err = || "ERR".to_string();
     Some(match (op, args) {
@@ -144,7 +132,6 @@ pub fn expected(op: &str, args: &[&str]) -> Option<String> {
     })
 }
 
-/// The runtime's `sec1_compressed` decoding, as `04 || x || y`.
 fn runtime_point(b: &[u8]) -> String {
     match Elem::decode(GroupId::Secp256k1, b) {
         Some(Elem::Secp256k1(p)) => {
@@ -156,8 +143,6 @@ fn runtime_point(b: &[u8]) -> String {
     }
 }
 
-/// `runtime_lines` for secp256k1, then 200 scalar and 200 point decodes by the
-/// runtime's codec, edge cases first.
 pub fn generate() -> String {
     let g = GroupId::Secp256k1;
     let mut rng = SplitMix64::new(SEED);
@@ -190,7 +175,6 @@ pub fn generate() -> String {
         vec![],
     ];
     points.extend([0u8, 1, 4, 5, 0xff].map(|prefix| [&[prefix][..], &base[1..]].concat()));
-    // Then valid encodings and random x, about half of which decode.
     while points.len() < 200 {
         let mut b = bytes(&mut rng, 33);
         if points.len().is_multiple_of(2) {

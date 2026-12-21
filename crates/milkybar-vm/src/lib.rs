@@ -1,8 +1,3 @@
-//! `vm-isa-2`: a deterministic, gas-metered 256-bit stack VM with the `XOP`
-//! precompile prefix (field, curve, MSM and hash ops at 256 bits; see
-//! `README.md`), `CSELECT` and call buffers (`ARGDATA*`). Any trap or limit exhaustion
-//! maps to `UNKNOWN`; only `REVERT` is a normal rejection.
-
 pub mod asm;
 pub mod gas;
 pub mod observe;

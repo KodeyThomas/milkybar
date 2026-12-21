@@ -1,11 +1,5 @@
-//! Gas schedule `mb-vm-gas-v2` (`gas_schedule_id = 2`, for `vm-isa-2`): the
-//! base tiers, [`G_MULMOD`], the precompiles (`G_F_*`, `G_EC_*`), and
-//! `CSELECT`, `ARGDATA*` and the call-buffer copies at the existing tiers
-//! (`README.md`, R9). Changing any value requires a new schedule id.
-
 use crate::u256::U256;
 
-/// The schedule of `vm-isa-2`, which the assembler and lowering emit.
 pub const GAS_SCHEDULE_ID: u32 = 2;
 
 pub const G_ZERO: u64 = 0;
@@ -23,76 +17,45 @@ pub const G_COPY_WORD: u64 = 3;
 pub const G_CALL: u64 = 40;
 pub const G_RETURN_BASE: u64 = 5;
 
-/// `MULMOD`: `ceil(1.5 * 0.32 gas/ns * 108 ns)`, its measured time at the
-/// bytecode throughput (`crates/milkybar-vm/README.md`, sections 1 and 6).
 pub const G_MULMOD: u64 = 52;
 
-// The `vm-isa-2` precompile prices, calibrated at M8 (`README.md`, section 6;
-// `scripts/calibrate-precompiles.sh`): each is `ceil(1.5 k t)` for the
-// worst-case time `t` measured on an idle reference machine and the
-// bytecode throughput `k` = 0.409 gas/ns measured with it (at `vm-isa-1`),
-// rounded up to a multiple of 8 below 1,000 and of 100 above. `SHA512_BLOCK`
-// and `KECCAK_F1600` are raised further, to cover the x86 CI runners, where
-// bytecode is relatively faster than these ops. A group op
-// adds the descriptor validation `V` of its shape; `EC_MSM*` adds a
-// per-term price for each term after the first, and `F_SQRT`
-// `G_F_SQRT_STEP * s^2` for the public 2-adicity `s` of `m - 1`. Schedule 2
-// is frozen: changing any value needs schedule 3.
-
-/// `F_ADD`, `F_SUB`, `F_NEG`.
 pub const G_F_ADD: u64 = 8;
-/// `F_MUL`, `F_SQR`.
 pub const G_F_MUL: u64 = 56;
-/// `F_INV`, `F_POW` (all-ones exponent).
 pub const G_F_EXP: u64 = 3_300;
-/// `F_SQRT`, plus `G_F_SQRT_STEP * s^2`.
 pub const G_F_SQRT: u64 = 6_600;
 pub const G_F_SQRT_STEP: u64 = 16;
-/// `EC_ADD` / `EC_DBL`, Weierstrass then Edwards; formula semantics, no
-/// validation.
 pub const G_EC_ADD_SW: u64 = 256;
 pub const G_EC_DBL_SW: u64 = 240;
 pub const G_EC_ADD_TE: u64 = 184;
 pub const G_EC_DBL_TE: u64 = 168;
-/// `EC_NEG`, both shapes.
 pub const G_EC_NEG: u64 = 8;
-/// The group ops' own work before `V`: `EC_EQ`, `EC_ON_CURVE`, `EC_TO_AFFINE`.
 pub const G_EC_EQ: u64 = 216;
 pub const G_EC_ON_CURVE: u64 = 88;
 pub const G_EC_TO_AFFINE: u64 = 2_200;
-/// `EC_SMUL` / `EC_SMUL_VT` before `V`, also the first term of `EC_MSM` /
-/// `EC_MSM_VT`.
 pub const G_EC_SMUL_SW: u64 = 57_700;
 pub const G_EC_SMUL_TE: u64 = 26_800;
 pub const G_EC_SMUL_VT_SW: u64 = 52_000;
 pub const G_EC_SMUL_VT_TE: u64 = 24_700;
-/// Each `EC_MSM` / `EC_MSM_VT` term after the first.
 pub const G_EC_MSM_SW: u64 = 20_700;
 pub const G_EC_MSM_TE: u64 = 7_200;
 pub const G_EC_MSM_VT_SW: u64 = 15_500;
 pub const G_EC_MSM_VT_TE: u64 = 5_400;
-/// The hash compressions, per block or permutation.
 pub const G_SHA256_BLOCK: u64 = 96;
 pub const G_SHA512_BLOCK: u64 = 216;
 pub const G_KECCAK_F1600: u64 = 112;
-/// `V`: the Weierstrass discriminant check, and the Edwards checks with two
-/// Euler-criterion exponentiations.
 pub const G_EC_V_SW: u64 = 100;
 pub const G_EC_V_TE: u64 = 6_600;
 
-/// `C_mem(w) = 3*w + floor(w*w/512)`.
 pub fn c_mem(words: u64) -> u64 {
     let w = words as u128;
     let total = G_MEM_WORD as u128 * w + (w * w) / G_MEM_QUAD_DIV as u128;
     u64::try_from(total).unwrap_or(u64::MAX)
 }
 
-/// `words(bytes) = ceil(bytes/32)` with `words(0) = 0`.
 pub fn words(bytes: u64) -> u64 {
     bytes.div_ceil(32)
 }
 
-/// Incremental expansion cost from `old_bytes` to `new_bytes` (word-granular).
 pub fn memexp(old_bytes: u64, new_bytes: u64) -> u64 {
     let old = words(old_bytes);
     let new = words(new_bytes);
@@ -102,12 +65,10 @@ pub fn memexp(old_bytes: u64, new_bytes: u64) -> u64 {
     c_mem(new) - c_mem(old)
 }
 
-/// `G_copy_word * ceil(len/32)`.
 pub fn copy_gas(len: u64) -> u64 {
     G_COPY_WORD.saturating_mul(words(len))
 }
 
-/// `ceil(bit_length(exp)/8)`, zero for `exp = 0`.
 pub fn exp_byte_len(exp: U256) -> u64 {
     let bits = exp.bit_len() as u64;
     bits.div_ceil(8)

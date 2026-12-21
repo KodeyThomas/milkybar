@@ -1,11 +1,7 @@
-//! Every protocol under `examples/` that `milkybar run` accepts generates source that type-checks.
-//! A protocol the generator rejects must be listed in `REJECTED` with its reason.
-
 mod common;
 
 use milkybar_lang::module;
 
-/// `(example, line, reason)`; empty while every runnable example is in the supported slice.
 const REJECTED: &[(&str, usize, &str)] = &[];
 
 #[test]
@@ -37,9 +33,6 @@ fn runnable_examples_generate_checked_source() {
     assert_eq!(rejected, expected);
 }
 
-/// Every example without an ill-formed error generates source that type-checks, under its own
-/// group profile: a discipline error (labels, nonce use) still compiles for `attack` (symvm
-/// README §3, C3).
 #[test]
 fn every_checked_example_generates() {
     let examples = common::checked();
@@ -57,7 +50,6 @@ fn every_checked_example_generates() {
     );
     for (name, _, proto) in &examples {
         let g = milkybar_proto::generate(proto).unwrap_or_else(|d| panic!("{name}: {}", d.message));
-        // A root that imports the `lib/lang` modules it uses, each of them used (no L0450).
         let program = g.program();
         let loaded = milkybar_lang::compile_root(module::SOURCE, |p| match p {
             module::SOURCE => Some(program.clone()),
@@ -70,7 +62,6 @@ fn every_checked_example_generates() {
     }
 }
 
-/// The source map is ordered without overlaps and covers every `assert` with its own span.
 #[test]
 fn source_map_covers_every_assert() {
     for (name, _, proto) in &common::runnable() {
@@ -190,6 +181,5 @@ fn schnorr_layout() {
         wire,
         [("X", true), ("R", false), ("c", false), ("s", false)]
     );
-    // The verify assert, and a decode check for each received scalar or point (X, R, c, s).
     assert_eq!(g.asserts.len(), 5);
 }

@@ -1,44 +1,3 @@
-//! The signature and KEM theories (WS15 M15.9, the theory half of WS20 20.a)
-//! over the declarations `sig S = ed25519;` and `kem Q = ml_kem_768;`, and the
-//! probabilistic-equation rule (attack README §6).
-//!
-//! **Terms.** Every operation is an interned atom of its declaration, as in
-//! `symmetric.rs`. `S.pk(sk)` and `Q.pk(sk)` are one-way free functions.
-//! `S.sign(sk, items..)` is a constructor: the attacker computes it from `sk`
-//! and the items, and learns the items from it (`msg(sign(sk, m)) = m`, the
-//! attacker-favourable choice of WS15 §2.2's optional rule). `S.verify(pk(sk),
-//! items.., sign(sk, items..)) = true` and nothing else verifies.
-//! `Q.encaps(pk, r)` and `Q.key(pk, r)` are free functions of the public key
-//! and the coins, and `Q.decaps(sk, c)` rewrites by
-//! `decaps(sk, encaps(pk(sk), r)) = key(pk(sk), r)` (the key binds the public
-//! key, part a §3.3 item 1), or by implicit rejection to the free function
-//! `rej(sk, c)`. The attacker decapsulates a known `encaps(pk(sk), r)` once it
-//! derives `sk`.
-//!
-//! **The attacker's own keys and ciphertexts.** The per-slot menu's chosen
-//! value for a wire carrying a public key is `pk(sk')` for a fresh `sk'` the
-//! attacker holds, and for a wire carrying a KEM ciphertext an encapsulation
-//! under the attacker's coins to whichever key decapsulates it, so the
-//! substitution of a key or a ciphertext is explored rather than assumed away.
-//!
-//! **Completeness.** Outside this fragment a secrecy goal stays UNKNOWN:
-//!
-//! * every `Q.encaps` takes coins drawn by `random(Q.Coins)` in its own block,
-//!   used by no other encapsulation (`symmetric::static_gap`);
-//! * when a step (not a `verify` block) checks `S.verify`, the declaration has
-//!   one `S.sign` call site and signs no delivered value: the menu replays a
-//!   signature with its own session's items only, so a second signing site or
-//!   a signing oracle could feed a verify the search never tries;
-//! * a step verifies under an honest `S.pk(sk)` whose `sk` the attacker does
-//!   not derive (`symmetric::run_gap`): the menu builds no signature;
-//! * a decapsulated value is a ciphertext of its declaration or the attacker's.
-//!
-//! **Strength and probability.** `ed25519` (canonical `s`) and `bip340` are
-//! strongly unforgeable; `ecdsa_secp256k1` accepts `(r, n - s)`, so its theory
-//! is best-effort and no goal of a protocol declaring it reaches HOLDS (WS15
-//! decision 6). ML-KEM's decapsulation equation is probabilistic: a goal whose
-//! value depends on an ML-KEM decapsulation is UNKNOWN (§6, decision 10).
-
 use std::collections::BTreeSet;
 
 use rand_core::{CryptoRng, RngCore};
@@ -51,16 +10,12 @@ use crate::ast::{Expr, GoalKind, LocalStmt, PrimDecl, PrimKind, Protocol, StepIt
 use crate::group::Field;
 use crate::term::Value;
 
-/// How `explain` names a value read out of a signature, by the theory's `msg` rule.
 pub(super) const SIGNED_MESSAGE: &str = "read from the signed message of";
 
-/// The interned atom tag of operation `op` of declaration `decl`. It starts
-/// with a byte no source string contains, as `symmetric.rs`'s tags do.
 fn tag(decl: &str, op: &str) -> String {
     format!("\0{decl}.{op}")
 }
 
-/// The declaration, operation and arguments of an interned atom.
 fn op_of<F: Field>(a: &Atom<F>) -> Option<(&str, &str, &[Sym<F>])> {
     let (false, t, deps) = a.key.as_ref()? else {
         return None;
@@ -69,7 +24,6 @@ fn op_of<F: Field>(a: &Atom<F>) -> Option<(&str, &str, &[Sym<F>])> {
     Some((d, op, deps))
 }
 
-/// Whether the protocol declares a signature or a KEM.
 pub(super) fn declared(proto: &Protocol) -> bool {
     proto
         .prims
@@ -77,7 +31,6 @@ pub(super) fn declared(proto: &Protocol) -> bool {
         .any(|d| matches!(d.kind, PrimKind::Sig | PrimKind::Kem))
 }
 
-/// The secret key `sk` of a public key `pk` that is the atom `decl.pk(sk)`.
 pub(super) fn secret_of<'a, F: Field>(
     atoms: &'a [Atom<F>],
     decl: &str,
@@ -90,19 +43,13 @@ pub(super) fn secret_of<'a, F: Field>(
     }
 }
 
-/// A destructor rule applicable to a known constructor atom: what it needs
-/// derivable, what it yields (with concrete values where it has them), and
-/// how `explain` names it.
 pub(super) struct Opening<F: Field> {
     pub(super) needs: Vec<Sym<F>>,
     pub(super) yields: Vec<(Sym<F>, Option<Value>)>,
-    /// The prefix of a knowledge row's name.
     pub(super) row: &'static str,
     pub(super) how: (&'static str, &'static str),
 }
 
-/// The destructor rule of `a`: AEAD decryption, a signature's message, or
-/// decapsulation under a derivable secret key.
 pub(super) fn opening<F: Field>(atoms: &[Atom<F>], a: &Atom<F>) -> Option<Opening<F>> {
     if let Some([k, n, ad, m]) = enc_args(&a.key) {
         return Some(Opening {
@@ -141,8 +88,6 @@ pub(super) fn opening<F: Field>(atoms: &[Atom<F>], a: &Atom<F>) -> Option<Openin
     }
 }
 
-/// The menu's chosen value for a wire whose honest value is a public key or a
-/// KEM ciphertext: the attacker's own key pair, or its own encapsulation.
 pub(super) fn chosen<R: RngCore + CryptoRng, F: Field>(
     ctx: &mut Ctx<'_, R, F>,
     honest: &Dual<F>,
@@ -167,8 +112,6 @@ pub(super) fn chosen<R: RngCore + CryptoRng, F: Field>(
             Some(ctx.intern_op(&d, "pk", vec![sk.sym], val))
         }
         "encaps" => {
-            // With the concrete KEM the ciphertext is the encapsulation under the attacker's
-            // coins `b` (DHKEM's is X25519(b, 9), whatever the key), which `key` maps back to.
             let c = match real(
                 ctx,
                 &d,
@@ -195,15 +138,6 @@ pub(super) fn chosen<R: RngCore + CryptoRng, F: Field>(
     }
 }
 
-/// `decl.op` through the concrete scheme, when the caller passed the schemes
-/// and the VM runs every declared one (`ASYM_SCHEMES`): `pk(sk)`, `sign(sk, items..)` and
-/// `verify(pk, items.., sig)` with the items framed as `hash` frames them, and
-/// a KEM's `encaps(pk, r)`, `key(pk, r)` and `decaps(sk, c)`, so the values
-/// are the bytes the generated code computes. `None` without them. A value of
-/// another length than the scheme's arrives on no wire slot, and a `key` or
-/// `decaps` the scheme refuses (an all-zero DHKEM secret) aborts the role as
-/// the generated code does: the run stops there. `key` on an attacker's own
-/// ciphertext takes the coins it was made with.
 fn real<R: RngCore + CryptoRng, F: Field>(
     ctx: &Ctx<'_, R, F>,
     decl: &str,
@@ -212,8 +146,6 @@ fn real<R: RngCore + CryptoRng, F: Field>(
 ) -> Option<Result<Value, Ev>> {
     let schemes = ctx.sym.schemes.as_ref()?;
     let scheme = ctx.sym.scheme_of.get(decl)?;
-    // Only when every declared scheme runs on the VM: otherwise no attack can replay, and the
-    // ideal stand-ins are as good and far cheaper.
     let asym = |n: &String| matches!(ctx.sym.prims.get(n), Some(PrimKind::Sig | PrimKind::Kem));
     if !(ctx.sym.scheme_of.iter())
         .filter(|(n, _)| asym(n))
@@ -258,8 +190,6 @@ fn real<R: RngCore + CryptoRng, F: Field>(
     }))
 }
 
-/// The ideal stand-in of `decl.op` over concrete values: a keyed random
-/// oracle over the protocol's hash, never the scheme's bytes (part a §3.4).
 fn ideal<R: RngCore + CryptoRng, F: Field>(
     ctx: &Ctx<'_, R, F>,
     decl: &str,
@@ -281,9 +211,6 @@ impl<R: RngCore + CryptoRng, F: Field> Ctx<'_, R, F> {
         }
     }
 
-    /// Which rule `decaps(sk, c)` takes: `Some(r)` for the correctness
-    /// equation (the coins, or the attacker's ciphertext itself), `None` for
-    /// implicit rejection.
     fn decaps_rule(&mut self, decl: &str, pk: &Sym<F>, c: &Sym<F>) -> Result<Option<Sym<F>>, Ev> {
         let Sym::Bytes(id) = c else {
             return Err(Ev::Unbound);
@@ -309,8 +236,6 @@ impl<R: RngCore + CryptoRng, F: Field> Ctx<'_, R, F> {
         })
     }
 
-    /// `NAME.op(args)` for a `sig` or `kem` declaration, on concrete and
-    /// symbolic values together.
     pub(super) fn call_asym(
         &mut self,
         env: &Env<F>,
@@ -416,7 +341,6 @@ impl<R: RngCore + CryptoRng, F: Field> Ctx<'_, R, F> {
                 };
                 let pk = self.intern_op(decl, "pk", vec![syms[0].clone()], pk_val.clone());
                 let rule = self.decaps_rule(decl, &pk.sym, &syms[1])?;
-                // The concrete scheme answers for itself; the theory's rule names the term.
                 if let Some(val) = real(self, decl, "decaps", &vals) {
                     let val = val?;
                     return Ok(match rule {
@@ -424,7 +348,6 @@ impl<R: RngCore + CryptoRng, F: Field> Ctx<'_, R, F> {
                         None => self.intern_op(decl, "rej", syms, val),
                     });
                 }
-                // The stand-in's own answer, from its tables.
                 let wild = matches!(&syms[1], Sym::Bytes(id) if self.sym.wild.contains(id));
                 let coins = match wild {
                     true => Some(c.clone()),
@@ -452,7 +375,6 @@ impl<R: RngCore + CryptoRng, F: Field> Ctx<'_, R, F> {
         }
     }
 
-    /// The symbolic-only twin of [`Ctx::call_asym`], for marker runs.
     pub(super) fn call_asym_sym(
         &mut self,
         env: &Env<F>,
@@ -491,9 +413,7 @@ impl<R: RngCore + CryptoRng, F: Field> Ctx<'_, R, F> {
     }
 }
 
-/// The signature fragment's text-level conditions (see the module docs).
 pub(super) fn static_gap(proto: &Protocol) -> Option<String> {
-    // Expressions a step evaluates: role-level and step bindings, step asserts.
     let mut stepped: Vec<&Expr> = bindings_with_owner(proto)
         .into_iter()
         .map(|(_, b)| &b.value)
@@ -545,7 +465,6 @@ pub(super) fn static_gap(proto: &Protocol) -> Option<String> {
     None
 }
 
-/// `S` (ecdsa_secp256k1)'s reason to refuse every HOLDS (WS15 decision 6).
 pub(super) fn best_effort(proto: &Protocol) -> Option<String> {
     proto
         .prims
@@ -559,13 +478,10 @@ pub(super) fn best_effort(proto: &Protocol) -> Option<String> {
         })
 }
 
-/// A KEM whose decapsulation equation is probabilistic: ML-KEM's decryption
-/// fails with small probability (attack README §6).
 fn is_probabilistic(d: &PrimDecl) -> bool {
     d.kind == PrimKind::Kem && d.scheme.name.starts_with("ml_kem")
 }
 
-/// The probabilistic declaration `e` decapsulates with, if any.
 fn decapsulates<'p>(proto: &'p Protocol, e: &Expr) -> Option<&'p PrimDecl> {
     calls(e).iter().find_map(|(c, _)| {
         let (d, op) = proto.prim_item(&c.name)?;
@@ -573,10 +489,6 @@ fn decapsulates<'p>(proto: &'p Protocol, e: &Expr) -> Option<&'p PrimDecl> {
     })
 }
 
-/// Why `kind`'s verdict would depend on a decapsulation failure: a secrecy
-/// target computed, through its role's bindings and the wires that feed them,
-/// from an ML-KEM decapsulation; for any other goal, an ML-KEM decapsulation
-/// anywhere (it may decide acceptance).
 pub(super) fn probabilistic(proto: &Protocol, kind: &GoalKind) -> Option<String> {
     let bindings = bindings_with_owner(proto);
     let hit = match kind {
@@ -620,7 +532,6 @@ pub(super) fn probabilistic(proto: &Protocol, kind: &GoalKind) -> Option<String>
     ))
 }
 
-/// The HOLDS note naming the signature and KEM theories a protocol declares.
 pub(super) fn holds_note(proto: &Protocol) -> String {
     let has = |k: PrimKind| proto.prims.iter().any(|d| d.kind == k);
     let mut parts = Vec::new();

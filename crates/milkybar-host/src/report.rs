@@ -1,7 +1,3 @@
-//! The text of `milkybar run` for a host run: the wire values, optionally every role's final
-//! values, and one PASS/FAIL line per check. `milkybar-oracle` prints the AST runtime's report
-//! with the same line formats, so the two can be diffed.
-
 use std::fmt::Write;
 
 use milkybar_core::ast::{LocalStmt, Protocol, StepItem};
@@ -11,16 +7,13 @@ use milkybar_proto::{AssertKind, Channel, Ty};
 
 use crate::{Host, Run};
 
-/// What `milkybar run` prints on stdout, and whether every check passed.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Output {
     pub stdout: String,
     pub failed: usize,
-    /// Every check passed and no role stopped.
     pub ok: bool,
 }
 
-/// One printed check, in the runtime's order: every step `assert`, then every `verify` block.
 struct Check {
     scope: String,
     span: Span,
@@ -60,7 +53,6 @@ fn hex(bytes: &[u8]) -> String {
     bytes.iter().map(|b| format!("{b:02x}")).collect()
 }
 
-/// A wire encoding as the runtime displays its value.
 fn display(ty: Ty, b: &[u8]) -> String {
     match ty {
         Ty::Scalar => format!("Scalar({})", hex(b)),
@@ -75,7 +67,6 @@ fn display(ty: Ty, b: &[u8]) -> String {
     }
 }
 
-/// One wire message: `DROPPED`, `TAMPERED` or its delivered value.
 pub fn wire_line(out: &mut String, head: &str, delivered: Option<&str>, sent: &str) {
     let _ = match delivered {
         None => writeln!(out, "{head}: DROPPED"),
@@ -84,16 +75,11 @@ pub fn wire_line(out: &mut String, head: &str, delivered: Option<&str>, sent: &s
     };
 }
 
-/// One check's status, under its scope and source line.
 pub fn check_line(out: &mut String, source: &str, scope: &str, span: Span, status: &str) {
     let line = span.line_col(source).0;
     let _ = writeln!(out, "  {scope} line {line}: {status}");
 }
 
-/// `milkybar run`'s output for the first session of a host run. A role that stopped before a check
-/// leaves it `NOT RUN`, and its unsent messages `NOT SENT`: a `REVERT` ends the role, where the
-/// runtime evaluates every check. A role blocked on a dropped message is an error, as in the
-/// runtime when the receiver reads a dropped value.
 pub fn host_output(
     host: &Host,
     proto: &Protocol,
@@ -159,7 +145,6 @@ pub fn host_output(
     let mut used = vec![false; g.asserts.len()];
     let mut failed = 0;
     for c in checks(proto) {
-        // The first unused generated assert of this check (a macro may repeat a span).
         let i = (0..g.asserts.len())
             .find(|&i| {
                 !used[i] && g.asserts[i].kind == AssertKind::Protocol && g.asserts[i].span == c.span

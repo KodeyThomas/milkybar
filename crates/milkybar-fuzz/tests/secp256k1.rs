@@ -1,8 +1,3 @@
-//! The fuzzer over secp256k1: for the twin of every runnable example (`group::twin`: each
-//! Ristretto255 declaration names `Secp256k1 encoding sec1_compressed hash sha256` instead), every role that receives a wire
-//! message gets its honest sessions, which accept and send the runtime's bytes; and the honest
-//! Schnorr and Fiat-Shamir twins give no finding.
-
 use std::path::{Path, PathBuf};
 
 use milkybar_core::group::{self, twin};
@@ -24,7 +19,6 @@ fn walk(dir: &Path, out: &mut Vec<PathBuf>) {
     }
 }
 
-/// `(name, twin source)` of every legacy example whose twin `milkybar run` accepts.
 fn twins() -> Vec<(String, String)> {
     let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
     let mut files = Vec::new();
@@ -55,7 +49,7 @@ fn twins() -> Vec<(String, String)> {
 fn every_receiving_role_of_every_twin_gets_its_honest_sessions() {
     let twins = twins();
     let profile = Profile::default_profile();
-    let threads = std::thread::available_parallelism().map_or(4, |n| n.get());
+    let threads = std::thread::available_parallelism().map_or(4, std::num::NonZero::get);
     let results: Vec<(usize, Vec<String>)> = std::thread::scope(|scope| {
         let handles: Vec<_> = (0..threads)
             .map(|t| {

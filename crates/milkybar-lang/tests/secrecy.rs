@@ -1,9 +1,5 @@
-//! The secrecy checker (WS14 M2): one fixture per sink of the design's §3, and the inference,
-//! annotation and reporting rules around them.
-
 use milkybar_lang::{Severity, compile, secrecy};
 
-/// `(code, message)` of every secrecy diagnostic for `src`: errors, bar the L0412 warning.
 fn diagnostics(src: &str) -> Vec<(&'static str, String)> {
     let program = compile(src).unwrap_or_else(|d| panic!("{src}: {d:?}"));
     secrecy::check(&program)
@@ -101,8 +97,6 @@ fn constant_time_operations_are_allowed() {
     assert_eq!(diagnostics(&src), []);
 }
 
-/// `bool as uN` (WS14 decision 12) keeps its operand's label and is not a sink, so a secret
-/// comparison becomes a mask without a branch; the mask is still secret.
 #[test]
 fn a_bool_cast_keeps_the_label() {
     let select = "fn f(k: secret u256, p: u256) -> u256 {
@@ -129,7 +123,6 @@ fn a_secret_argument_reaching_a_callee_sink_is_l0402_with_the_chain() {
         fn top(k: secret u256) -> u256 { return mid(k, 1u256) +% mid(1u256, k); }";
     let program = compile(src).unwrap();
     let diags = secrecy::check(&program);
-    // One report for the one sink, although two calls reach it.
     assert_eq!(diags.len(), 1, "{diags:?}");
     let d = &diags[0];
     assert_eq!(d.code, "L0402");
@@ -178,22 +171,18 @@ fn declassify_ends_the_taint_and_warns_when_redundant() {
 fn qualified_results_fields_and_parameters() {
     let structs = "struct Out { state: secret u256, outbox: public u256 }";
     let cases: &[(&str, Option<&str>)] = &[
-        // A `public` result must not return a secret.
         (
             "fn f(k: secret u256) -> public u256 { return k; }",
             Some("L0409"),
         ),
-        // A `secret` result is secret at the caller, whatever went in.
         (
             "fn s() -> secret u256 { return 1u256; } fn f() -> u256 { if s() == 1u256 { return 1u256; } return 0u256; }",
             Some("L0401"),
         ),
-        // A `secret` field is secret when read; the public field next to it is not.
         (
             "fn f(o: Out) -> u256 { if o.outbox == 0u256 { return 1u256; } if o.state == 0u256 { return 2u256; } return 0u256; }",
             Some("L0401"),
         ),
-        // Writing a secret to a `public` field, by literal or by assignment.
         (
             "fn f(k: secret u256) -> Out { return Out { state: k, outbox: k }; }",
             Some("L0409"),
@@ -206,17 +195,14 @@ fn qualified_results_fields_and_parameters() {
             "fn f(k: secret u256, o: Out) -> Out { let mut p = o; p.state = k; return p; }",
             None,
         ),
-        // Assigning a secret to a `public` local, even one never read again.
         (
             "fn f(k: secret u256) -> u256 { let mut x: public u256 = 0u256; x = k; return 0u256; }",
             Some("L0409"),
         ),
-        // A `public` parameter is a sink for its callers.
         (
             "fn g(x: public u256) -> u256 { return x; } fn f(k: secret u256) -> u256 { return g(k); }",
             Some("L0402"),
         ),
-        // Struct fields are tracked separately.
         (
             "struct P { a: u256, b: u256 } fn f(k: secret u256) -> u256 { let p = P { a: k, b: 1u256 }; if p.b == 1u256 { return p.a; } return 0u256; }",
             None,
@@ -231,7 +217,6 @@ fn qualified_results_fields_and_parameters() {
 
 #[test]
 fn one_report_per_statement() {
-    // A branch, a short circuit and two ordering comparisons on one line: one report.
     let src = "fn f(a: secret u256, b: secret u256) -> u256 {
         if a >= 7u256 || b >= 7u256 { return 1u256; }
         return 0u256;
@@ -243,7 +228,6 @@ fn one_report_per_statement() {
 
 #[test]
 fn precompile_references_meet_their_contract() {
-    // The `prim_*_smul` references scan all 256 bits of the scalar (decision 7).
     let root = concat!(env!("CARGO_MANIFEST_DIR"), "/../../lib/lang");
     let source = std::fs::read_to_string(format!("{root}/prims.mb")).unwrap();
     assert_eq!(diagnostics(&source), []);
@@ -251,7 +235,6 @@ fn precompile_references_meet_their_contract() {
 
 #[test]
 fn unproven_checks_on_secrets_are_l0422() {
-    // WS16 §3 (decision 6): an overflow check the bounds do not prove branches on its operands.
     for body in [
         "return k + p;",
         "return p - k;",
@@ -262,7 +245,6 @@ fn unproven_checks_on_secrets_are_l0422() {
         let (code, _) = one(&src);
         assert_eq!(code, "L0422", "{body}");
     }
-    // Proven, wrapping, widening and public checks are not sinks.
     for body in [
         "return (k & 255u64) + 1u64;",
         "return k +% p;",
@@ -280,8 +262,6 @@ fn unproven_checks_on_secrets_are_l0422() {
     }
 }
 
-/// `checked_*` and `saturating_*` are branch-free, so a secret operand is no sink, and the
-/// result, `ok` included, is secret (WS16 M5).
 #[test]
 fn checked_and_saturating_builtins_are_not_sinks() {
     let src = "fn f(k: secret u64, p: u64) -> secret u64 {

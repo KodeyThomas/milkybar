@@ -1,5 +1,3 @@
-//! Offline certificate checking pipeline.
-
 use std::fs;
 use std::path::{Path, PathBuf};
 
@@ -49,7 +47,6 @@ pub struct Accepted {
     pub digest: String,
 }
 
-/// Check one certificate file against files under `root`.
 pub fn check_certificate(
     cert_path: &Path,
     root: &Path,
@@ -507,7 +504,12 @@ fn verify_scope(cert: &Certificate) -> Result<(), Error> {
             "network must be `passive` or `active`",
         ));
     }
-    if scope.threat.corrupt.iter().any(|s| s.is_empty()) {
+    if scope
+        .threat
+        .corrupt
+        .iter()
+        .any(std::string::String::is_empty)
+    {
         return Err(Error::new(
             ErrorCode::FieldType,
             "/check/scope/threat/corrupt",
@@ -903,8 +905,6 @@ pub struct EvidenceBundle {
     pub totals: Counts,
 }
 
-/// Validate an evidence manifest, every listed evidence record, and exact
-/// coverage of the manifest's directory. Shared by the checker and recorder.
 pub fn validate_evidence_bundle(
     root: &Path,
     manifest_rel: &str,
@@ -958,14 +958,11 @@ pub fn validate_evidence_bundle(
             }
         }
     }
-    let manifest_dir = manifest_rel
-        .rsplit_once('/')
-        .map(|(dir, _)| dir)
-        .unwrap_or("");
+    let manifest_dir = manifest_rel.rsplit_once('/').map_or("", |(dir, _)| dir);
     let actual = list_files_under(root, manifest_dir)?;
     let actual_set: std::collections::BTreeSet<&str> = actual
         .iter()
-        .map(|p| p.as_str())
+        .map(std::string::String::as_str)
         .filter(|p| *p != manifest_rel)
         .collect();
     let listed_set: std::collections::BTreeSet<&str> = entry_paths.iter().copied().collect();

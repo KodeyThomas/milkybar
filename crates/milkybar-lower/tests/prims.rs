@@ -1,8 +1,3 @@
-//! `lib/lang/prims.mb` against the `vm-isa-2` precompiles, three ways: the interpreter running
-//! each reference body, the call lowered to `XOP`, and `precompile::run` itself. Every op, on
-//! prime, composite and invalid moduli, canonical and non-canonical elements, and residue and
-//! non-residue `z`, gives the same status and result all three ways.
-
 use milkybar_lang::value::Value;
 use milkybar_lang::{InterpOptions, U256, call_function};
 use milkybar_lower::{LoweredSet, PRIMS, RejectTag, lower_entries};
@@ -12,8 +7,6 @@ use milkybar_vm::precompile::{
 };
 use milkybar_vm::{Outcome, Profile, U256 as Word};
 
-/// Each prim behind an entry that returns `v` when `ok`, and otherwise rejects at the second
-/// `assert` (the first would mean a status-0 result that is not zero).
 fn source() -> String {
     let path = concat!(env!("CARGO_MANIFEST_DIR"), "/../../lib/lang/prims.mb");
     let mut source = std::fs::read_to_string(path).expect("prims.mb readable");
@@ -45,17 +38,16 @@ fn profile() -> Profile {
 struct Run {
     set: LoweredSet,
     profile: Profile,
-    /// The `assert` that `pf_out` fails for status 0.
     status0: Option<RejectTag>,
 }
 
 impl Run {
-    fn new(program: &milkybar_lang::ir::Program) -> Run {
+    fn new(program: &milkybar_lang::ir::Program) -> Self {
         let names: Vec<String> = field_prims().map(|(name, _)| format!("e_{name}")).collect();
-        Run::entries(program, &names)
+        Self::entries(program, &names)
     }
 
-    fn entries(program: &milkybar_lang::ir::Program, names: &[String]) -> Run {
+    fn entries(program: &milkybar_lang::ir::Program, names: &[String]) -> Self {
         let entries: Vec<_> = names
             .iter()
             .map(|n| (n.as_str(), Default::default()))
@@ -68,14 +60,13 @@ impl Run {
             .filter(|t| t.function == "pf_out")
             .max_by_key(|t| t.span.start)
             .cloned();
-        Run {
+        Self {
             set,
             profile,
             status0,
         }
     }
 
-    /// `Some(v)` for status 1, `None` for status 0.
     fn call(&self, k: usize, words: &[[u64; 4]]) -> Option<[u64; 4]> {
         let manifest = &self.set.entries[k];
         let args: Vec<Value> = words
@@ -104,7 +95,6 @@ impl Run {
     }
 }
 
-/// xorshift64*: reproducible operands without a dependency.
 struct Rng(u64);
 
 impl Rng {
@@ -119,7 +109,6 @@ impl Rng {
         std::array::from_fn(|_| self.next())
     }
 
-    /// Uniform enough below `m`, by reduction.
     fn below(&mut self, m: [u64; 4]) -> [u64; 4] {
         Word(self.word()).div_rem(Word(m)).1.0
     }
@@ -142,7 +131,6 @@ fn run_op(op: u8, words: &[[u64; 4]]) -> Option<[u64; 4]> {
     })
 }
 
-/// The least `z` that passes Euler's criterion, if one is small.
 fn non_residue(m: [u64; 4]) -> Option<[u64; 4]> {
     let half = Word(m).wrapping_sub(Word::from_u64(1)).shift_right(1).0;
     let minus_one = Word(m).wrapping_sub(Word::from_u64(1)).0;
@@ -168,10 +156,8 @@ fn prims_agree_with_the_precompiles_three_ways() {
         hex("FFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFEFFFFFC2F"),
         hex("FFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFEBAAEDCE6AF48A03BBFD25E8CD0364141"),
         hex("73EDA753299D7D483339D80809A1D80553BDA402FFFE5BFEFFFFFFFF00000001"),
-        // Composites: 3 * 17 * ... with m - 1 = 2^96 * odd, and the largest odd word.
         hex("C0FFEE1234567890ABCDEF1234567891000000000000000000000001"),
         [u64::MAX; 4],
-        // Invalid descriptors.
         small(0),
         small(1),
         small(2),
@@ -241,8 +227,6 @@ fn prims_agree_with_the_precompiles_three_ways() {
     assert!(checked > 600, "{checked} cases");
 }
 
-/// A program's own `prim_*` is an ordinary function (WS17 decision 14): its body is lowered and
-/// runs, even where its signature is not the precompile's.
 #[test]
 fn a_programs_own_prim_runs_its_body() {
     let curve = "struct C { p: u256, a: u256, b: u256 }
@@ -255,7 +239,6 @@ fn a_programs_own_prim_runs_its_body() {
             fn prim_fadd(m: u256, a: u256) -> FRes { return FRes { ok: true, v: a }; }
             fn entry(a: u256) -> u256 { return prim_fadd(7u256, a).v; }",
         ),
-        // An Edwards op on a three-coordinate point.
         (
             "prim_te_neg",
             "fn prim_te_neg(c: C, p: Sw) -> Res { return Res { ok: true, p: p }; }
@@ -263,7 +246,6 @@ fn a_programs_own_prim_runs_its_body() {
                 return prim_te_neg(C { p: 7u256, a: 1u256, b: 3u256 }, Sw { x: a, y: a, z: a }).p.x;
             }",
         ),
-        // `EC_EQ` answers with its status, a `bool`.
         (
             "prim_sw_eq",
             "fn prim_sw_eq(c: C, p: Sw, q: Sw) -> Res { return Res { ok: true, p: p }; }
@@ -272,7 +254,6 @@ fn a_programs_own_prim_runs_its_body() {
                 return prim_sw_eq(C { p: 7u256, a: 1u256, b: 3u256 }, p, p).p.x;
             }",
         ),
-        // `EC_MSM`'s scalars and points must be arrays of one length.
         (
             "prim_sw_msm2",
             "fn prim_sw_msm2(c: C, ks: [u256; 2], ps: [Sw; 3]) -> Res { return Res { ok: true, p: ps[0] }; }
@@ -288,7 +269,6 @@ fn a_programs_own_prim_runs_its_body() {
                 return prim_sw_msm_vt2(C { p: 7u256, a: 1u256, b: 3u256 }, a, Sw { x: a, y: a, z: a }).p.x;
             }",
         ),
-        // Arrays where a single operand is expected.
         (
             "prim_sw_smul",
             "fn prim_sw_smul(c: C, ks: [u256; 1], ps: [Sw; 1]) -> Res { return Res { ok: true, p: ps[0] }; }
@@ -299,7 +279,6 @@ fn a_programs_own_prim_runs_its_body() {
         ),
     ];
     let hash = [
-        // `SHA256_BLOCK` works on 32-bit words.
         (
             "prim_sha256_block",
             "fn prim_sha256_block(h: [u64; 8], w: [u64; 16]) -> [u64; 8] { return h; }
@@ -325,7 +304,6 @@ fn a_programs_own_prim_runs_its_body() {
     }
 }
 
-/// The lowered function names of `entry(a)` and its output, if it succeeds.
 fn run_entry(program: &milkybar_lang::ir::Program, a: u64) -> (Vec<String>, Option<Word>) {
     let set = lower_entries(program, &[("entry", Default::default())], &profile()).expect("lowers");
     let outcome = set.artifact.execute(
@@ -342,8 +320,6 @@ fn run_entry(program: &milkybar_lang::ir::Program, a: u64) -> (Vec<String>, Opti
     (set.functions.into_iter().map(|f| f.name).collect(), output)
 }
 
-/// Only the `prims.mb` definition, with everything it reaches, lowers to `XOP`: a changed
-/// helper of `prim_fsub` makes it an ordinary function, and `prim_fmul` stays a precompile.
 #[test]
 fn only_the_contract_definition_is_a_precompile() {
     let lib = std::fs::read_to_string(concat!(
@@ -358,7 +334,6 @@ fn only_the_contract_definition_is_a_precompile() {
     let entry = "fn entry(a: u256) -> u256 {
         return prim_fsub(7u256, a, 1u256).v + prim_fmul(7u256, a, a).v;
     }";
-    // 5 - 1 = 4 and 5 * 5 = 4 mod 7; the changed helper keeps its first `return`.
     for (source, ordinary) in [(lib, false), (changed, true)] {
         let program = milkybar_lang::compile(&format!("{source}\n{entry}")).expect("compiles");
         let (functions, output) = run_entry(&program, 5);
@@ -398,7 +373,6 @@ fn target_isa_is_2_in_both_runs() {
 
 #[test]
 fn an_isa_test_is_resolved_before_lowering() {
-    // `slow` is reachable only below isa 2, `prim_fmul` only on isa 2.
     let body = "fn slow(a: u256) -> u256 { return (a * a) % 7u256; }
         fn entry(a: u256) -> u256 {
             GUARD
@@ -438,10 +412,7 @@ fn an_isa_test_is_resolved_before_lowering() {
     );
 }
 
-/// Each curve prim behind `e_<name>(i, descriptor and coordinates...)`, which returns output
-/// coordinate `i`, or the status as 0 or 1 for `i` = the number of output coordinates.
 fn curve_source(base: &str) -> (String, Vec<(&'static str, u8, u8)>) {
-    // The scalar multiplications have their own test: their references are slow.
     let prims: Vec<_> = PRIMS
         .into_iter()
         .filter(|p| p.2 != FIELD_256 && !matches!(p.1, EC_SMUL | EC_SMUL_VT | EC_MSM | EC_MSM_VT))
@@ -516,8 +487,6 @@ fn mul(a: [u64; 4], b: [u64; 4], m: [u64; 4]) -> [u64; 4] {
     run_op(precompile::F_MUL, &[a, b, m]).expect("canonical")
 }
 
-/// Affine points of a small curve, by search: `(x, y)` with `y^2 = x^3 + ax + b`, or
-/// `ax^2 + y^2 = 1 + dx^2y^2`.
 fn small_points(sw: bool, p: u64, a: u64, b: u64) -> Vec<(u64, u64)> {
     let on = |x: u64, y: u64| {
         if sw {
@@ -532,11 +501,8 @@ fn small_points(sw: bool, p: u64, a: u64, b: u64) -> Vec<(u64, u64)> {
         .collect()
 }
 
-/// The shape's index into the scalar-multiplication prims, the descriptor, points as words, and
-/// scalars.
 type SmulCase = (usize, [[u64; 4]; 3], Vec<Vec<[u64; 4]>>, Vec<[u64; 4]>);
 
-/// Weierstrass or not, the descriptor, and affine points on the curve.
 type TestCurve = (bool, [[u64; 4]; 3], Vec<([u64; 4], [u64; 4])>);
 
 #[test]
@@ -566,8 +532,6 @@ fn curve_prims_agree_with_the_precompiles_three_ways() {
         hex("216936D3CD6E53FEC0A4E231FDD6DC5C692CC7609525A7B2C9562D608F25D51A"),
         hex("6666666666666666666666666666666666666666666666666666666666666658"),
     ];
-    // Small curves reach the identity, 2-torsion and doubling cases; d = 4 is a square, so
-    // the group ops refuse that descriptor; modulus 15 is composite.
     let mut curves: Vec<TestCurve> = vec![
         (true, [pk, small(0), small(7)], vec![(g[0], g[1])]),
         (false, [p25519, minus(p25519, 1), ed_d], vec![(b[0], b[1])]),
@@ -578,8 +542,6 @@ fn curve_prims_agree_with_the_precompiles_three_ways() {
         ),
         (true, [pk, minus(pk, 3), small(0)], vec![]),
     ];
-    // y^2 = x^3 - 3x + 2 = (x - 1)^2 (x + 2) is singular with b != 0; d = 14 passes
-    // Euler's criterion mod 15, so the group ops accept that composite descriptor.
     let small_curves = [
         (true, 13, 2, 3),
         (true, 13, 0, 0),
@@ -600,19 +562,15 @@ fn curve_prims_agree_with_the_precompiles_three_ways() {
     for (sw, desc, affine) in curves {
         let m = desc[0];
         let n = if sw { 3 } else { 4 };
-        // Projective forms at random scales (3 for the second), the identity, an off-curve point, a
-        // non-canonical coordinate and an all-zero point.
         let mut points: Vec<Vec<[u64; 4]>> = affine
             .iter()
             .take(6)
             .enumerate()
             .map(|(i, &(x, y))| {
-                // Scale 3 is not a unit mod 15.
                 let z = Word(rng.below(minus(m, 1)))
                     .wrapping_add(Word::from_u64(1))
                     .0;
                 let z = if i == 1 { small(3) } else { z };
-                // T = xyz keeps XY = ZT without an inverse.
                 let mut p = vec![mul(x, z, m), mul(y, z, m), z];
                 if !sw {
                     p.push(mul(mul(x, y, m), z, m));
@@ -647,7 +605,6 @@ fn curve_prims_agree_with_the_precompiles_three_ways() {
                     .collect(),
             };
             for (j, operands) in pairs.iter().enumerate() {
-                // Other descriptors on a few cases only: the invalid ones fail early.
                 for d in descriptors.iter().take(if j < 2 { 3 } else { 1 }) {
                     let coords: Vec<[u64; 4]> =
                         operands.iter().flat_map(|p| p.iter().copied()).collect();
@@ -683,17 +640,11 @@ fn curve_prims_agree_with_the_precompiles_three_ways() {
     assert!(checked > 1000, "{checked} cases");
 }
 
-/// The scalar multiplication prims three ways, one call per runner and case: the interpreter
-/// calls the prim itself, and the VM runs an entry returning every output word and the
-/// status as bytes. Cases: secp256k1 and edwards25519 with the identity, order-2, off-curve and
-/// non-canonical points and edge scalars, and small even-order and composite curves.
 #[test]
 fn scalar_multiplication_prims_agree_three_ways() {
     multiplication_prims_agree_three_ways(1);
 }
 
-/// The two-term `EC_MSM*` prims the same way, each case's second term taken from the next
-/// point and scalar, so terms repeat, cancel and mix invalid points.
 #[test]
 fn msm_prims_agree_three_ways() {
     multiplication_prims_agree_three_ways(2);
@@ -818,15 +769,12 @@ fn multiplication_prims_agree_three_ways(terms: usize) {
             vec![small(0), small(3), eight_l, max],
         ),
     ];
-    // Small curves: Weierstrass with a point of order 2 (mod 13, and composite mod 15), and
-    // Edwards mod 13 and composite mod 15, each point at scale 3 (a non-unit mod 15).
     for (k, p, a, d) in [(0, 13, 2, 3), (0, 15, 2, 3), (2, 13, 1, 2), (2, 15, 1, 14)] {
         let pts = small_points(k == 0, p, a, d);
         let (m, three) = (small(p), small(3));
         let points = pts
             .iter()
             .enumerate()
-            // Every point of order 2 (y = 0, or x = 0 for Edwards), where algorithm 1 fails.
             .filter(|&(i, &(x, y))| i % 6 == 0 || if k == 0 { y == 0 } else { x == 0 })
             .map(|(_, &(x, y))| {
                 let (x, y) = (small(x), small(y));
@@ -844,7 +792,6 @@ fn multiplication_prims_agree_three_ways(terms: usize) {
             vec![small(2), small(7), max],
         ));
     }
-    // The `_VT` references are the constant-time ones: one scalar shows each lowers to its op.
     let mut jobs = vec![];
     for (k, desc, points, scalars) in cases {
         for (i, point) in points.iter().enumerate() {
@@ -865,8 +812,7 @@ fn multiplication_prims_agree_three_ways(terms: usize) {
         }
     }
     assert!(jobs.len() > 50, "{} cases", jobs.len());
-    // Each case runs the 256-step reference twice: spread them over threads.
-    let threads = std::thread::available_parallelism().map_or(4, |n| n.get());
+    let threads = std::thread::available_parallelism().map_or(4, std::num::NonZero::get);
     std::thread::scope(|s| {
         for chunk in jobs.chunks(jobs.len().div_ceil(threads)) {
             let (program, vm, interp) = (&program, &vm, &interp);
@@ -885,7 +831,7 @@ fn multiplication_prims_agree_three_ways(terms: usize) {
                     let (out, ok) = precompile::run_op(op, mode, &pop);
                     let mut want: Vec<u8> = out[..job[0].1.len()]
                         .iter()
-                        .flat_map(|w| w.to_be_bytes())
+                        .flat_map(milkybar_vm::U256::to_be_bytes)
                         .collect();
                     want.extend(Word::from_u64(ok.into()).to_be_bytes());
                     let int = |w: [u64; 4]| Value::Int(U256 { limbs: w });
@@ -938,9 +884,6 @@ fn multiplication_prims_agree_three_ways(terms: usize) {
     });
 }
 
-/// The hash prims of `sha256.mb`, `sha512.mb` and `keccak.mb` three ways: the interpreter running
-/// each reference body, the VM running `XOP`, and `precompile::run_hash`, on zero, all-ones and
-/// random states and blocks.
 #[test]
 fn hash_prims_agree_three_ways() {
     let lib = |f: &str| {

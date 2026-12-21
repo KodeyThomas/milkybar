@@ -1,5 +1,3 @@
-//! Both arms of the Keccak-256 acceptance gate, with negative controls.
-
 #[path = "keccak_acceptance/mod.rs"]
 mod keccak_acceptance;
 
@@ -155,8 +153,6 @@ fn repeated_calls_agree_and_match_the_kat() {
     }
 }
 
-/// KAT cases at lengths 0, 1, 135, 136 and 255, and a copy with one digest
-/// bit flipped at the returned index.
 fn tampered_subset() -> (Vec<HashCase>, Vec<HashCase>, usize) {
     let cases = load_kat().expect("pinned KAT parses");
     let subset: Vec<HashCase> = [0usize, 1, 135, 136, 255]
@@ -403,12 +399,12 @@ fn compile_entry_source(source: &str) -> milkybar_lang::ir::Program {
 
 #[test]
 fn compiled_reject_is_reported_as_a_failure_not_a_pass() {
-    let source = r#"
+    let source = r"
 fn keccak_256(msg: bytes) -> [u8; 32] {
     assert(1u8 == 0u8);
     return [0u8; 32];
 }
-"#;
+";
     let program = compile_entry_source(source);
     let cases = vec![HashCase {
         message: Vec::new(),
@@ -431,14 +427,14 @@ fn keccak_256(msg: bytes) -> [u8; 32] {
 
 #[test]
 fn compiled_trap_is_reported_as_unknown_not_a_pass_or_mismatch() {
-    let source = r#"
+    let source = r"
 fn keccak_256(msg: bytes) -> [u8; 32] {
     let a = [7u8; 1];
     let i = len(msg) + 1u64;
     let x = a[i];
     return [x; 32];
 }
-"#;
+";
     let program = compile_entry_source(source);
     let cases = vec![HashCase {
         message: Vec::new(),

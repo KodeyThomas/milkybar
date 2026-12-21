@@ -1,10 +1,7 @@
-//! A trap or exhaustion in any role aborts the run as UNKNOWN, naming the role, entry and line.
-
 use milkybar_host::{HonestNetwork, Host, RngDraws, SplitMix64};
 use milkybar_proto::artifact;
 use milkybar_vm::Profile;
 
-/// The UNKNOWN of a run, and the protocol span its line maps to.
 fn unknown(src: &str, profile: Profile) -> (milkybar_host::Unknown, Option<&str>) {
     let proto = milkybar_core::parser::parse_str(src).unwrap();
     let g = milkybar_proto::generate(&proto).unwrap();

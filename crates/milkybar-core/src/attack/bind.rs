@@ -1,15 +1,3 @@
-//! Agreement settled by a hash tag. When the verifier checks a value `t`
-//! against `H(L, a..)`, `L` labels only the peer's binding `t = H(L, b..)`, and
-//! the attacker can neither change `t` (it is pinned with `knows`) nor compute
-//! `H(L, a..)` (an argument is a network-independent key it never derives),
-//! then acceptance means `a.. = b..` for some peer run in the random-oracle
-//! model. Every agreed variable sitting at the same argument position on both
-//! sides, or being `t` itself, then matches the peer's.
-//!
-//! [`tag_binding`] reads these premises from the protocol's syntax (the AST engine);
-//! [`summary_tag_binding`] reads the same premises from the entry summaries' dataflow and
-//! the manifest's messages (the symbolic VM, WS18 M10; its README, sections 2 and 6.10).
-
 use std::collections::BTreeSet;
 
 use super::coverage::hash_call_parts;
@@ -22,17 +10,13 @@ use super::syntax::{
 };
 use crate::ast::{BinaryOp, Expr, ExprKind, LocalStmt, Protocol, RoleItem, StepItem};
 
-/// Why a tag settles an agreement goal.
 pub(super) struct TagBinding {
-    /// Candidate keys among the verifier's hash arguments; at least one must
-    /// stay underivable in every run. Empty when the tag is pinned with `knows`.
     pub(super) keys: Vec<String>,
     pinned: bool,
     reason: String,
 }
 
 impl TagBinding {
-    /// Whether the binding still stands: pinned, or with a key never derived.
     pub(super) fn holds(&self) -> bool {
         self.pinned || !self.keys.is_empty()
     }
@@ -48,7 +32,6 @@ impl TagBinding {
     }
 }
 
-/// Every hash label in `e`, nested ones included.
 fn hash_labels<'e>(e: &'e Expr, out: &mut Vec<&'e str>) {
     if let Some((label, _)) = hash_call_parts(e) {
         out.push(label);
@@ -64,8 +47,6 @@ fn hash_labels<'e>(e: &'e Expr, out: &mut Vec<&'e str>) {
     }
 }
 
-/// How many times `role` gets a value named `name`: bindings, `knows` and
-/// deliveries.
 pub(super) fn definitions(proto: &Protocol, role: &str, name: &str) -> usize {
     let role_level = proto
         .roles
@@ -96,7 +77,6 @@ pub(super) fn definitions(proto: &Protocol, role: &str, name: &str) -> usize {
     role_level + in_steps
 }
 
-/// Whether `role`'s single value of `name` never depends on a delivered value.
 fn network_independent(
     proto: &Protocol,
     role: &str,
@@ -110,7 +90,6 @@ fn network_independent(
         return true;
     }
     match definitions(proto, role, name) {
-        // Not a value of the role, such as the type in `random(Scalar)`.
         0 => true,
         1 => role_binding(proto, role, name).is_none_or(|b| {
             let mut refs = BTreeSet::new();
@@ -122,8 +101,6 @@ fn network_independent(
     }
 }
 
-/// The variable an argument injectively encodes: `v`, `v * g` or `g * v` for a
-/// generator `g`.
 fn encoded_var<'e>(proto: &Protocol, e: &'e Expr) -> Option<&'e str> {
     let ident = |e: &'e Expr| match &e.kind {
         ExprKind::Ident(n) => Some(n.as_str()),
@@ -146,8 +123,6 @@ fn encoded_var<'e>(proto: &Protocol, e: &'e Expr) -> Option<&'e str> {
     }
 }
 
-/// A hash tag in the verifier's `verify` block that settles the goal, if any.
-/// The caller still owes the evidence that `key` is never derived.
 pub(super) fn tag_binding(proto: &Protocol, goal: &Agreement<'_>) -> Option<TagBinding> {
     let (verifier, peer) = (goal.verifier, goal.peer);
     if verifier == peer || shadowed_generator_binding(proto).is_some() {
@@ -177,7 +152,6 @@ pub(super) fn tag_binding(proto: &Protocol, goal: &Agreement<'_>) -> Option<TagB
             return None;
         };
         let (label, args) = hash_call_parts(hash)?;
-        // `label` hashes nothing but the peer's single binding of `tag`.
         let peer_value = &role_binding(proto, peer, tag)?.value;
         let (peer_label, peer_args) = hash_call_parts(peer_value)?;
         let same_call = matches!(&peer_value.kind, ExprKind::Call { callee: c, .. } if c.name == callee.name)
@@ -192,8 +166,6 @@ pub(super) fn tag_binding(proto: &Protocol, goal: &Agreement<'_>) -> Option<TagB
                     same_expr(a, b) && encoded_var(proto, a) == Some(v.as_str()) && once(v)
                 })
         });
-        // A `knows` import is pinned only if no wire to the verifier can
-        // overwrite it under the same name.
         let pinned = verifier_trusts(proto, verifier, peer, tag) && !wire_delivered_to(proto, verifier, tag);
         let from_peer_only = wire_delivered_to(proto, verifier, tag)
             && proto.steps.iter().flat_map(|st| &st.items).all(|it| match it {
@@ -202,8 +174,6 @@ pub(super) fn tag_binding(proto: &Protocol, goal: &Agreement<'_>) -> Option<TagB
                 }
                 _ => true,
             });
-        // A key is a value of the verifier's own that never goes on a wire and
-        // never depends on one.
         let sent = wire_sent_names(proto);
         let keys: Vec<String> = args
             .iter()
@@ -230,7 +200,6 @@ pub(super) fn tag_binding(proto: &Protocol, goal: &Agreement<'_>) -> Option<TagB
     })
 }
 
-/// How node `n` of `e` injectively encodes `var`: as itself (`None`), or times a generator.
 fn encoding<'e>(e: &'e Entry, n: NodeId, var: &str) -> Option<Option<&'e str>> {
     let l = e.single()?;
     let v = value(e, var)?;
@@ -247,16 +216,12 @@ fn encoding<'e>(e: &'e Entry, n: NodeId, var: &str) -> Option<Option<&'e str>> {
     }
 }
 
-/// [`tag_binding`] over the entry summaries: the verifier's `verify` constraint compares the
-/// field `tag` with a hash node, the peer's one write of `tag` is a hash node with the same
-/// tag and as many items, and every agreed value is an item of both, encoded the same way.
 pub(super) fn summary_tag_binding(summary: &Summary, goal: &Agreement<'_>) -> Option<TagBinding> {
     let (verifier, peer) = (goal.verifier, goal.peer);
     if verifier == peer || summary.gap.is_some() || summary.has_branches() {
         return None;
     }
     let facts = Facts(summary);
-    // The tag of every hash a binding computes, once per entry and node.
     let mut labels = Vec::new();
     for e in summary.entries.iter().filter(|e| e.part != Part::Verify) {
         let l = e.single()?;

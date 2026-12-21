@@ -1,8 +1,5 @@
-//! Resource profiles and hard ceilings.
-
 use std::fmt;
 
-/// Absolute gas representability ceiling; never overridable.
 pub const GAS_ABS_MAX: u64 = (1u64 << 63) - 1;
 pub const HARD_MAX_STACK_WORDS_PER_FRAME: u64 = 1 << 20;
 pub const HARD_MAX_CALL_DEPTH: u64 = 1 << 16;
@@ -20,10 +17,8 @@ pub const MAX_CODE_BYTES: u32 = 16 * 1024 * 1024;
 pub const MAX_FUNC_COUNT: u32 = 65_536;
 pub const MAX_ARTIFACT_BYTES: u32 = 32 * 1024 * 1024;
 
-/// Per-frame hidden-metadata charge against live memory.
 pub const FRAME_OVERHEAD_BYTES: u64 = 64;
 
-/// Host overhead assumed by the admission check.
 pub const HOST_OVERHEAD_BYTES: u64 = 256 * (1 << 20);
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -36,9 +31,9 @@ pub enum ProfileName {
 impl ProfileName {
     pub fn as_str(self) -> &'static str {
         match self {
-            ProfileName::Default => "default",
-            ProfileName::Researcher => "researcher",
-            ProfileName::Custom => "custom",
+            Self::Default => "default",
+            Self::Researcher => "researcher",
+            Self::Custom => "custom",
         }
     }
 }
@@ -53,9 +48,9 @@ pub enum Cap {
 impl Cap {
     pub fn as_str(self) -> &'static str {
         match self {
-            Cap::StackWordsPerFrame => "stack_words_per_frame",
-            Cap::CallDepth => "call_depth",
-            Cap::MemoryBytes => "memory_bytes",
+            Self::StackWordsPerFrame => "stack_words_per_frame",
+            Self::CallDepth => "call_depth",
+            Self::MemoryBytes => "memory_bytes",
         }
     }
 }
@@ -84,12 +79,12 @@ pub enum ProfileError {
 impl fmt::Display for ProfileError {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
-            ProfileError::ZeroLimit(field) => write!(f, "profile field {field} must be positive"),
-            ProfileError::HardCapExceeded(cap) => {
+            Self::ZeroLimit(field) => write!(f, "profile field {field} must be positive"),
+            Self::HardCapExceeded(cap) => {
                 write!(f, "profile exceeds hard ceiling {}", cap.as_str())
             }
-            ProfileError::GasAboveAbsMax(g) => write!(f, "gas_limit {g} exceeds 2^63-1"),
-            ProfileError::WrongSchedule(id) => write!(f, "unknown gas_schedule_id {id}"),
+            Self::GasAboveAbsMax(g) => write!(f, "gas_limit {g} exceeds 2^63-1"),
+            Self::WrongSchedule(id) => write!(f, "unknown gas_schedule_id {id}"),
         }
     }
 }
@@ -105,14 +100,14 @@ pub enum AdmissionError {
 impl fmt::Display for AdmissionError {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
-            AdmissionError::MemoryUnavailable {
+            Self::MemoryUnavailable {
                 required,
                 available,
             } => write!(
                 f,
                 "admission refused: MemoryUnavailable (needs {required} bytes, {available} available)"
             ),
-            AdmissionError::Invalid(e) => write!(f, "admission refused: {e}"),
+            Self::Invalid(e) => write!(f, "admission refused: {e}"),
         }
     }
 }
@@ -120,8 +115,8 @@ impl fmt::Display for AdmissionError {
 impl std::error::Error for AdmissionError {}
 
 impl Profile {
-    pub fn default_profile() -> Profile {
-        Profile {
+    pub fn default_profile() -> Self {
+        Self {
             name: ProfileName::Default,
             base_profile: None,
             stack_words_per_frame: DEFAULT_STACK_WORDS_PER_FRAME,
@@ -134,8 +129,8 @@ impl Profile {
         }
     }
 
-    pub fn researcher(gas_limit: u64) -> Profile {
-        Profile {
+    pub fn researcher(gas_limit: u64) -> Self {
+        Self {
             name: ProfileName::Researcher,
             base_profile: None,
             stack_words_per_frame: RESEARCHER_STACK_WORDS_PER_FRAME,
@@ -148,18 +143,15 @@ impl Profile {
         }
     }
 
-    /// A `custom` profile with `base`'s limits overridden field by field.
-    /// Exceeding a hard ceiling requires `allow_over_hard_cap`, which records
-    /// the override on the effective profile.
     pub fn custom(
-        base: &Profile,
+        base: &Self,
         stack_words_per_frame: Option<u64>,
         call_depth: Option<u64>,
         memory_bytes: Option<u64>,
         gas_limit: Option<u64>,
         allow_over_hard_cap: bool,
-    ) -> Result<Profile, ProfileError> {
-        let mut p = Profile {
+    ) -> Result<Self, ProfileError> {
+        let mut p = Self {
             name: ProfileName::Custom,
             base_profile: Some(base.name),
             ..base.clone()
@@ -232,7 +224,6 @@ impl Profile {
         Ok(())
     }
 
-    /// Profile memory plus artifact and host overhead must fit `available_bytes`.
     pub fn admit(&self, available_bytes: u64) -> Result<(), AdmissionError> {
         self.validate().map_err(AdmissionError::Invalid)?;
         let required = self
@@ -248,7 +239,6 @@ impl Profile {
         Ok(())
     }
 
-    /// Canonical one-line profile record for reports.
     pub fn record(&self) -> String {
         let base = match self.base_profile {
             Some(b) => b.as_str(),
@@ -272,6 +262,6 @@ impl Profile {
 
 impl Default for Profile {
     fn default() -> Self {
-        Profile::default_profile()
+        Self::default_profile()
     }
 }

@@ -1,8 +1,3 @@
-//! `milkybar vm-run <file.mb> --profile P [--gas N] [--tamper VAR]... [--drop VAR]...
-//! [--seed HEX] [--unchecked] [--trace]`: `milkybar run` on the lowered roles, one session on the VM
-//! through `milkybar-host`, printing the same lines so the two can be diffed. `milkybar run` runs
-//! [`session`] under the default profile unless `--profile` is given.
-
 use std::fs;
 use std::process;
 
@@ -19,7 +14,6 @@ pub(crate) fn fail(message: &str, code: i32) -> ! {
     process::exit(code);
 }
 
-/// Build and validate a named VM profile (`default` or `researcher`) from `--profile`/`--gas`.
 pub(crate) fn named_profile(
     cmd: &str,
     name: Option<&str>,
@@ -49,19 +43,13 @@ pub(crate) fn named_profile(
     profile
 }
 
-/// How [`load_protocol`] handles static analysis diagnostics.
 #[derive(Clone, Copy)]
 pub(crate) enum CheckPolicy {
-    /// Run analysis, print all diagnostics, and refuse with an action line if any error exists.
     Refuse(&'static str),
-    /// Run analysis and exit 1 printing only error diagnostics if any error exists.
     ErrorsOnly,
-    /// Skip static analysis (`--unchecked`).
     Skip,
 }
 
-/// Read, parse, and optionally analyze `path`. Exits 1 on any read, parse, or policy-rejected
-/// static error.
 pub(crate) fn load_protocol(path: &str, check: CheckPolicy) -> (String, Protocol) {
     let source = fs::read_to_string(path)
         .unwrap_or_else(|e| fail(&format!("failed to read {path}: {e}"), 1));
@@ -106,7 +94,6 @@ pub(crate) fn load_protocol(path: &str, check: CheckPolicy) -> (String, Protocol
     (source, proto)
 }
 
-/// The `--tamper VAR` and `--drop VAR` faults of `run` and `vm-run`, in command-line order.
 pub(crate) fn faults(args: &crate::flags::Args) -> Vec<Fault> {
     args.flags()
         .filter_map(|(flag, var)| match flag {
@@ -133,7 +120,6 @@ fn run_loaded(
     profile: Profile,
     rng: &mut dyn RngCore,
 ) {
-    // As `run`: a trap exits 1, running out of gas 3.
     if let Err(u) = session(
         path,
         source,
@@ -141,21 +127,20 @@ fn run_loaded(
         profile,
         faults(args),
         rng,
-        args.has("--trace"),
+        Show {
+            trace: args.has("--trace"),
+            full_values: args.has("--full-values"),
+        },
     ) {
         process::exit(if u.exhausted { 3 } else { 1 });
     }
 }
 
-/// `milkybar run <file.mb> [--profile P] [--gas N] [--tamper VAR]... [--drop VAR]...
-/// [--seed HEX] [--unchecked] [--trace]`: runs one session on the VM (defaulting to `default`)
-/// and prints the seed to stderr so any run can be reproduced.
 pub(crate) fn run_main(path: &str, args: &crate::flags::Args) {
     let usage = |m: &str| -> ! { crate::flags::usage("run", m) };
     let seed = args.value("--seed").map(|v| {
         parse_seed_arg(v).unwrap_or_else(|_| usage("--seed needs 0x plus 64 lowercase hex digits"))
     });
-    // Hidden: the AST runtime is a test oracle only (`milkybar-oracle`, WS18 M5).
     if args.value("--engine").is_some_and(|e| e != "vm") {
         usage("--engine needs `vm`");
     }
@@ -173,7 +158,6 @@ pub fn vm_run_main(args: &crate::flags::Args) {
         args.value("--gas"),
         Some("--profile is required"),
     );
-    // The DRBG `run` and `attack` use, so `run --seed` with the same seed draws the same values.
     let seed = args.value("--seed").map(|raw| {
         Sha256CtrDrbg::new(
             parse_seed_arg(raw)
@@ -188,9 +172,12 @@ pub fn vm_run_main(args: &crate::flags::Args) {
     run_loaded(path, &source, &proto, args, profile, rng.as_mut());
 }
 
-/// Lower `proto` and run one session on the VM, printing `milkybar run`'s report. A trap or
-/// exhaustion is printed, at the protocol code its line maps to, and returned; any other failure
-/// exits.
+#[derive(Clone, Copy)]
+pub(crate) struct Show {
+    pub trace: bool,
+    pub full_values: bool,
+}
+
 pub(crate) fn session(
     path: &str,
     source: &str,
@@ -198,8 +185,9 @@ pub(crate) fn session(
     profile: Profile,
     faults: Vec<Fault>,
     rng: &mut dyn RngCore,
-    trace: bool,
+    show: Show,
 ) -> Result<(), Unknown> {
+    let Show { trace, full_values } = show;
     let g = milkybar_proto::generate(proto).unwrap_or_else(|d| {
         eprint!("{}", crate::diag::render(&d, path, source));
         process::exit(1);
@@ -223,7 +211,11 @@ pub(crate) fn session(
     })?;
     let out = milkybar_host::report::host_output(&host, proto, source, &run, trace)
         .unwrap_or_else(|e| fail(&e, 1));
-    print!("{}", out.stdout);
+    if crate::tty::stdout_is_tty() {
+        print!("{}", crate::run_view::render(&out.stdout, full_values));
+    } else {
+        print!("{}", out.stdout);
+    }
     if trace {
         if crate::tty::stderr_is_tty() {
             let steps: Vec<_> = run

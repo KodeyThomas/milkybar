@@ -1,6 +1,3 @@
-//! Untrusted assembler: emits candidate bytecode that only the verifier can
-//! admit.
-
 use std::collections::HashMap;
 
 use crate::opcode::{self, Isa, PUSH0, PUSH1};
@@ -22,12 +19,12 @@ enum Item {
 impl Item {
     fn len(&self) -> u32 {
         match self {
-            Item::Label(_) => 0,
-            Item::Op(_) => 1,
-            Item::Push(b) => 1 + b.len() as u32,
-            Item::Jump(..) | Item::Call(_) => 5,
-            Item::Trap(_) => 2,
-            Item::Xop(..) => 3,
+            Self::Label(_) => 0,
+            Self::Op(_) => 1,
+            Self::Push(b) => 1 + b.len() as u32,
+            Self::Jump(..) | Self::Call(_) => 5,
+            Self::Trap(_) => 2,
+            Self::Xop(..) => 3,
         }
     }
 }
@@ -36,22 +33,20 @@ impl Item {
 pub struct FuncAsm {
     pub nargs: u16,
     pub nrets: u16,
-    /// `vm-isa-2` function flags (`FuncMeta::MARGS`, `FuncMeta::MRETS`).
     pub fflags: u8,
     items: Vec<Item>,
     len: u32,
 }
 
 impl FuncAsm {
-    pub fn new(nargs: u16, nrets: u16) -> FuncAsm {
-        FuncAsm {
+    pub fn new(nargs: u16, nrets: u16) -> Self {
+        Self {
             nargs,
             nrets,
-            ..FuncAsm::default()
+            ..Self::default()
         }
     }
 
-    /// Encoded length so far: the pc offset of the next instruction.
     pub fn len(&self) -> u32 {
         self.len
     }
@@ -60,7 +55,6 @@ impl FuncAsm {
         self.len == 0
     }
 
-    /// Sets the function's `fflags`.
     pub fn flags(&mut self, fflags: u8) -> &mut Self {
         self.fflags = fflags;
         self
@@ -76,7 +70,6 @@ impl FuncAsm {
         self.add(Item::Op(op))
     }
 
-    /// `PUSHn` with `bytes.len()` immediate bytes (1..=32).
     pub fn push_bytes(&mut self, bytes: &[u8]) -> &mut Self {
         assert!(
             !bytes.is_empty() && bytes.len() <= 32,
@@ -85,7 +78,6 @@ impl FuncAsm {
         self.add(Item::Push(bytes.to_vec()))
     }
 
-    /// Shortest `PUSH` for `v`, `PUSH0` for zero.
     pub fn push_u256(&mut self, v: U256) -> &mut Self {
         if v.is_zero() {
             return self.op(PUSH0);
@@ -99,7 +91,6 @@ impl FuncAsm {
         self.push_u256(U256::from_u64(v))
     }
 
-    /// Emits a `JUMPDEST` and records `name` at its offset.
     pub fn label(&mut self, name: &str) -> &mut Self {
         self.add(Item::Label(name.to_string()));
         self.op(opcode::JUMPDEST)
@@ -113,8 +104,6 @@ impl FuncAsm {
         self.add(Item::Jump(opcode::JUMPI, label.to_string()))
     }
 
-    /// `CALL` the function with global index `func`. In a `vm-isa-2` program
-    /// the assembler writes the slot of `func` in this function's import list.
     pub fn call(&mut self, func: u32) -> &mut Self {
         self.add(Item::Call(func))
     }
@@ -123,14 +112,11 @@ impl FuncAsm {
         self.add(Item::Trap(reason))
     }
 
-    /// `XOP op mode`, valid only in a `vm-isa-2` program.
     pub fn xop(&mut self, op: u8, mode: u8) -> &mut Self {
         self.add(Item::Xop(op, mode))
     }
 }
 
-/// A multi-function program. Functions are laid out in declaration order, so
-/// `entry_pc` is strictly increasing and function 0 starts at 0.
 #[derive(Clone)]
 pub struct Program {
     funcs: Vec<FuncAsm>,
@@ -138,20 +124,18 @@ pub struct Program {
 }
 
 impl Default for Program {
-    fn default() -> Program {
-        Program::new()
+    fn default() -> Self {
+        Self::new()
     }
 }
 
 impl Program {
-    /// A `vm-isa-2` program.
-    pub fn new() -> Program {
-        Program::with_isa(Isa::V2)
+    pub fn new() -> Self {
+        Self::with_isa(Isa::V2)
     }
 
-    /// A program declaring `isa` and its gas schedule.
-    pub fn with_isa(isa: Isa) -> Program {
-        Program {
+    pub fn with_isa(isa: Isa) -> Self {
+        Self {
             funcs: Vec::new(),
             isa,
         }
@@ -176,8 +160,6 @@ impl Program {
         bases
     }
 
-    /// Each function's import list: its callees' global indices in first-use
-    /// order, without duplicates, as the verifier requires.
     fn import_lists(&self) -> Vec<Vec<u32>> {
         self.funcs
             .iter()
@@ -195,7 +177,6 @@ impl Program {
             .collect()
     }
 
-    /// Emits the container with the given per-function `declared_max_stack`.
     pub fn assemble_with_declared(&self, declared: &[u32]) -> Vec<u8> {
         assert_eq!(declared.len(), self.funcs.len());
         let bases = self.bases();
@@ -204,7 +185,6 @@ impl Program {
 
         let mut code = Vec::with_capacity(code_len as usize);
         for (fi, f) in self.funcs.iter().enumerate() {
-            // Labels hold the value a jump immediate encodes.
             let mut labels: HashMap<&str, u32> = HashMap::new();
             let mut off = bases[fi] - self.isa.jump_base(bases[fi]);
             for item in &f.items {
@@ -259,7 +239,7 @@ impl Program {
             out.extend_from_slice(&f.nrets.to_be_bytes());
             out.extend_from_slice(&declared[i].to_be_bytes());
             out.extend_from_slice(&(imports[i].len() as u16).to_be_bytes());
-            out.extend_from_slice(&[f.fflags, 0]); // fflags, reserved
+            out.extend_from_slice(&[f.fflags, 0]);
         }
         for g in imports.iter().flatten() {
             out.extend_from_slice(&g.to_be_bytes());
@@ -268,8 +248,6 @@ impl Program {
         out
     }
 
-    /// Assembles and verifies, patching `declared_max_stack` from the
-    /// verifier's computed heights.
     pub fn build(
         &self,
         profile: &Profile,
@@ -278,7 +256,6 @@ impl Program {
         self.build_with_bytes(profile, top_entry).map(|(_, a)| a)
     }
 
-    /// [`Program::build`], also returning the exact verified bytes.
     pub fn build_with_bytes(
         &self,
         profile: &Profile,
@@ -290,7 +267,7 @@ impl Program {
             match verify(&bytes, profile, top_entry) {
                 Ok(a) => return Ok((bytes, a)),
                 Err(RejectReason::DeclaredMaxStackMismatch { func, computed, .. }) => {
-                    declared[func] = computed as u32
+                    declared[func] = computed as u32;
                 }
                 Err(e) => return Err(e),
             }

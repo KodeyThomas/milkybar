@@ -1,5 +1,3 @@
-//! Typed rejection errors for the offline model-check certificate checker.
-
 use std::fmt;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -40,37 +38,37 @@ pub enum ErrorCode {
 impl ErrorCode {
     pub const fn as_str(self) -> &'static str {
         match self {
-            ErrorCode::Io => "E_IO",
-            ErrorCode::Size => "E_SIZE",
-            ErrorCode::Utf8 => "E_UTF8",
-            ErrorCode::Json => "E_JSON",
-            ErrorCode::JsonOrder => "E_JSON_ORDER",
-            ErrorCode::JsonDup => "E_JSON_DUP",
-            ErrorCode::JsonWs => "E_JSON_WS",
-            ErrorCode::FieldUnknown => "E_FIELD_UNKNOWN",
-            ErrorCode::FieldType => "E_FIELD_TYPE",
-            ErrorCode::IntFormat => "E_INT_FORMAT",
-            ErrorCode::HexFormat => "E_HEX_FORMAT",
-            ErrorCode::CertVersion => "E_CERT_VERSION",
-            ErrorCode::Version => "E_VERSION",
-            ErrorCode::Path => "E_PATH",
-            ErrorCode::SourceHash => "E_SOURCE_HASH",
-            ErrorCode::Span => "E_SPAN",
-            ErrorCode::GoalText => "E_GOAL_TEXT",
-            ErrorCode::GoalShape => "E_GOAL_SHAPE",
-            ErrorCode::ModelId => "E_MODEL_ID",
-            ErrorCode::ModelHash => "E_MODEL_HASH",
-            ErrorCode::ModelAssurance => "E_MODEL_ASSURANCE",
-            ErrorCode::SearchArity => "E_SEARCH_ARITY",
-            ErrorCode::SearchRadix => "E_SEARCH_RADIX",
-            ErrorCode::SearchProduct => "E_SEARCH_PRODUCT",
-            ErrorCode::ResultScope => "E_RESULT_SCOPE",
-            ErrorCode::EvidenceHash => "E_EVIDENCE_HASH",
-            ErrorCode::EvidenceResult => "E_EVIDENCE_RESULT",
-            ErrorCode::Engine => "E_ENGINE",
-            ErrorCode::Seed => "E_SEED",
-            ErrorCode::SelfRef => "E_SELF",
-            ErrorCode::Limitations => "E_LIMITATIONS",
+            Self::Io => "E_IO",
+            Self::Size => "E_SIZE",
+            Self::Utf8 => "E_UTF8",
+            Self::Json => "E_JSON",
+            Self::JsonOrder => "E_JSON_ORDER",
+            Self::JsonDup => "E_JSON_DUP",
+            Self::JsonWs => "E_JSON_WS",
+            Self::FieldUnknown => "E_FIELD_UNKNOWN",
+            Self::FieldType => "E_FIELD_TYPE",
+            Self::IntFormat => "E_INT_FORMAT",
+            Self::HexFormat => "E_HEX_FORMAT",
+            Self::CertVersion => "E_CERT_VERSION",
+            Self::Version => "E_VERSION",
+            Self::Path => "E_PATH",
+            Self::SourceHash => "E_SOURCE_HASH",
+            Self::Span => "E_SPAN",
+            Self::GoalText => "E_GOAL_TEXT",
+            Self::GoalShape => "E_GOAL_SHAPE",
+            Self::ModelId => "E_MODEL_ID",
+            Self::ModelHash => "E_MODEL_HASH",
+            Self::ModelAssurance => "E_MODEL_ASSURANCE",
+            Self::SearchArity => "E_SEARCH_ARITY",
+            Self::SearchRadix => "E_SEARCH_RADIX",
+            Self::SearchProduct => "E_SEARCH_PRODUCT",
+            Self::ResultScope => "E_RESULT_SCOPE",
+            Self::EvidenceHash => "E_EVIDENCE_HASH",
+            Self::EvidenceResult => "E_EVIDENCE_RESULT",
+            Self::Engine => "E_ENGINE",
+            Self::Seed => "E_SEED",
+            Self::SelfRef => "E_SELF",
+            Self::Limitations => "E_LIMITATIONS",
         }
     }
 }
@@ -106,7 +104,6 @@ impl fmt::Display for Error {
 
 impl std::error::Error for Error {}
 
-/// Escape one reference token for a JSON pointer (RFC 6901).
 pub fn pointer_join(pointer: &str, token: &str) -> String {
     let mut out = String::with_capacity(pointer.len() + token.len() + 1);
     out.push_str(pointer);

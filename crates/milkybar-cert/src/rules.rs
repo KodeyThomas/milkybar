@@ -1,13 +1,9 @@
-//! Shared validation rules used by both the checker and the recorder.
-
-/// Verdict words the checker never prints; identifiers and paths containing one are rejected.
 pub const VERDICT_TOKENS: [&str; 5] = ["HOLDS", "ATTACK", "UNKNOWN", "UNSUPPORTED", "VACUOUS"];
 
 pub fn contains_verdict_token(s: &str) -> bool {
     VERDICT_TOKENS.iter().any(|token| s.contains(token))
 }
 
-/// A normalized printable relative POSIX path with no verdict token.
 pub fn is_valid_relative_path(path: &str) -> bool {
     if path.is_empty()
         || path.starts_with('/')
@@ -40,7 +36,6 @@ pub fn is_valid_ident(ident: &str) -> bool {
     bytes.all(|b| b.is_ascii_alphanumeric() || b == b'_')
 }
 
-/// Strict `goal secrecy <Role>.<ident>;` with no comments, inner whitespace or verdict token.
 pub fn parse_secrecy_goal_text(text: &str) -> Option<(String, String)> {
     const PREFIX: &str = "goal secrecy ";
     let inner = text.strip_prefix(PREFIX)?.strip_suffix(';')?;

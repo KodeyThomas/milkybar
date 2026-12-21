@@ -1,5 +1,3 @@
-//! Manifest 5's labels and group against the analyzer's view and the reference meanings.
-
 mod common;
 
 use milkybar_core::span::Severity;
@@ -9,8 +7,6 @@ fn hex(bytes: &[u8]) -> String {
     bytes.iter().map(|b| format!("{b:02x}")).collect()
 }
 
-/// A secret the analyzer lets a role send is revealed; every send declassifies; only a
-/// `secret`, `nonce` or `let` is ever the role's secret.
 #[test]
 fn labels_agree_with_the_analyzer() {
     let (mut checked, mut secret) = (0, 0);
@@ -54,8 +50,6 @@ fn labels_agree_with_the_analyzer() {
     );
 }
 
-/// The manifest's group comes from the artifact's own library; it equals the reference group and
-/// the runtime's generators.
 #[test]
 fn group_matches_the_reference_meanings() {
     for (name, _, proto) in common::runnable().into_iter().chain(common::secp256k1()) {

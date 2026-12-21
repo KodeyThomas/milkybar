@@ -1,6 +1,3 @@
-//! Live-memory and precedence boundaries around `CALL`, `RETURNDATACOPY` and
-//! a callee's `REVERT`, each cross-checked against the reference interpreter.
-
 mod support;
 
 use milkybar_vm::asm::{FuncAsm, Program};
@@ -17,8 +14,6 @@ fn profile(stack: u64, memory: u64, depth: u64) -> Profile {
     p
 }
 
-/// Function 0 (`nargs = 1`, `nrets = 50`) runs `callee`; function 1 pushes
-/// 900 words and calls it.
 fn deep_call(callee: impl FnOnce(&mut FuncAsm)) -> Program {
     let mut p = Program::new();
     callee(p.func(1, 50));
@@ -32,12 +27,10 @@ fn deep_call(callee: impl FnOnce(&mut FuncAsm)) -> Program {
 
 #[test]
 fn call_checks_post_return_live_memory_not_only_the_current_state() {
-    // During the call 28,928 bytes fit; after return 30,464 would not.
     let p = deep_call(|f| {
         f.op(STOP);
     });
     let got = run_both(&p, 1, &[], &profile(1_000, 29_000, 10));
-    // 900 PUSH1 plus the CALL base; the CALL sits at pc 1 + 900 * 2.
     assert_eq!(
         got,
         Outcome::Trap {
@@ -66,7 +59,6 @@ fn call_succeeds_when_the_post_return_state_fits() {
 
 #[test]
 fn returndatacopy_reports_source_bounds_before_destination_memory() {
-    // No returndata, `len = 1000`, 256-byte memory.
     let mut p = Program::new();
     p.func(0, 0)
         .push_u64(1_000)
@@ -87,8 +79,6 @@ fn returndatacopy_reports_source_bounds_before_destination_memory() {
     );
 }
 
-/// Function 0 (`nargs = 1`) reverts with 64 zero bytes; function 1 pushes 900
-/// words and calls it.
 fn revert_64() -> Program {
     let mut p = Program::new();
     p.func(1, 0).push_u64(64).op(PUSH0).op(REVERT);
@@ -102,15 +92,12 @@ fn revert_64() -> Program {
 
 #[test]
 fn callee_revert_traps_before_dynamic_gas() {
-    // The CALL fits at 29,055 bytes, but the `REVERT`'s expansion and output need 29,056.
     let got = run_both(&revert_64(), 1, &[], &profile(1_000, 29_055, 10));
-    // 900 PUSH1 and the CALL base; the callee's PUSH1, PUSH0 and `REVERT` base; no expansion
-    // or copy gas.
     assert_eq!(
         got,
         Outcome::Trap {
             kind: TrapKind::MemoryLimit,
-            pc: 3, // the callee's `REVERT`
+            pc: 3,
             gas_used: 900 * 3 + 40 + 3 + 2 + 5
         }
     );

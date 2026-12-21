@@ -1,5 +1,3 @@
-//! Hand-assembled workloads: Keccak-f[1600] and a 256-bit modmul chain.
-
 use milkybar_vm::asm::{FuncAsm, Program};
 use milkybar_vm::opcode::{
     ADD, AND, DUP1, ISZERO, LT, MLOAD, MSTORE, MUL, MULMOD, NOT, OR, POP, RET, RETURN, SHL, SHR,
@@ -34,7 +32,6 @@ const KECCAK_RC: [u64; 24] = [
     0x8000000080008008,
 ];
 
-/// Rho offsets, indexed `[x][y]`.
 const KECCAK_RHO: [[u32; 5]; 5] = [
     [0, 36, 3, 41, 18],
     [1, 44, 10, 45, 2],
@@ -43,7 +40,6 @@ const KECCAK_RHO: [[u32; 5]; 5] = [
     [27, 20, 39, 8, 14],
 ];
 
-// Frame memory layout: one big-endian word per 64-bit lane.
 const A: u64 = 0;
 const C: u64 = 800;
 const B: u64 = 960;
@@ -60,7 +56,6 @@ fn lane(x: usize, y: usize) -> u64 {
     x as u64 + 5 * y as u64
 }
 
-/// Rotates the 64-bit lane on top of the stack left by `r` (masked, not `ROL`).
 fn rotl64(f: &mut FuncAsm, r: u32) {
     if r == 0 {
         return;
@@ -87,7 +82,6 @@ fn mstore(f: &mut FuncAsm, offset: u64) {
 }
 
 fn emit_round(f: &mut FuncAsm) {
-    // theta: C[x] = A[x][0] ^ A[x][1] ^ ... ^ A[x][4]
     for x in 0..5 {
         mload(f, off(A, lane(x, 0)));
         for y in 1..5 {
@@ -97,7 +91,6 @@ fn emit_round(f: &mut FuncAsm) {
         mstore(f, off(C, x as u64));
     }
 
-    // theta: D[x] = C[x-1] ^ ROTL(C[x+1], 1); A[x][y] ^= D[x]
     for x in 0..5 {
         mload(f, off(C, ((x + 4) % 5) as u64));
         mload(f, off(C, ((x + 1) % 5) as u64));
@@ -112,7 +105,6 @@ fn emit_round(f: &mut FuncAsm) {
         f.op(POP);
     }
 
-    // rho + pi: B[y][2x+3y] = ROTL(A[x][y], rho[x][y])
     for (x, column) in KECCAK_RHO.iter().enumerate() {
         for (y, rho) in column.iter().enumerate() {
             let dst = (y as u64) + 5 * (((2 * x + 3 * y) % 5) as u64);
@@ -122,7 +114,6 @@ fn emit_round(f: &mut FuncAsm) {
         }
     }
 
-    // chi: A[x][y] = B[x][y] ^ (~B[x+1][y] & B[x+2][y])
     for x in 0..5 {
         for y in 0..5 {
             mload(f, off(B, lane(x, y)));
@@ -135,7 +126,6 @@ fn emit_round(f: &mut FuncAsm) {
         }
     }
 
-    // iota: A[0][0] ^= RC[round]
     f.push_u64(RC_TABLE);
     f.push_u64(32);
     mload(f, ROUND_CNT);
@@ -147,14 +137,11 @@ fn emit_round(f: &mut FuncAsm) {
     mstore(f, off(A, 0));
 }
 
-/// `permute(state[25], n) -> state[25]`: Keccak-f[1600] applied `n` times.
 fn keccak_permute(f: &mut FuncAsm) {
-    // Store the iteration count, then the 25 input lanes (top of stack first).
     mstore(f, OUTER_CNT);
     for i in (0..STATE_WORDS).rev() {
         mstore(f, off(A, i));
     }
-    // Round-constant table and round counter.
     for (i, rc) in KECCAK_RC.iter().enumerate() {
         f.push_u256(U256::from_u64(*rc));
         mstore(f, off(RC_TABLE, i as u64));
@@ -167,22 +154,18 @@ fn keccak_permute(f: &mut FuncAsm) {
     mstore(f, ROUND_CNT);
     f.label("round");
     emit_round(f);
-    // round += 1
     mload(f, ROUND_CNT);
     f.push_u64(1);
     f.op(ADD);
     mstore(f, ROUND_CNT);
-    // if round < 24 goto round
     f.push_u64(24);
     mload(f, ROUND_CNT);
     f.op(LT);
     f.jumpi("round");
-    // outer -= 1
     f.push_u64(1);
     mload(f, OUTER_CNT);
     f.op(SUB);
     mstore(f, OUTER_CNT);
-    // if outer != 0 goto outer
     mload(f, OUTER_CNT);
     f.jumpi("outer");
 
@@ -192,7 +175,6 @@ fn keccak_permute(f: &mut FuncAsm) {
     f.op(RET);
 }
 
-/// Entry: permutes and returns the state as 25 big-endian words.
 fn keccak_main(f: &mut FuncAsm) {
     f.call(0);
     for i in (0..STATE_WORDS).rev() {
@@ -203,7 +185,6 @@ fn keccak_main(f: &mut FuncAsm) {
     f.op(RETURN);
 }
 
-/// Returns the program and its entry index.
 pub fn keccak_f_program() -> (Program, usize) {
     let mut p = Program::new();
     let f0 = p.func(26, 25);
@@ -219,11 +200,10 @@ pub fn secp256k1_prime() -> U256 {
         .wrapping_add(U256::from_u64(0x1000_0000 - 0x3D1))
 }
 
-/// `modmul_chain(a, b, n)`: `r = a`, then `r = r * b mod p` `n` times.
 fn modmul_chain_body(f: &mut FuncAsm) {
-    mstore(f, 0); // n
-    mstore(f, 32); // b
-    mstore(f, 64); // a
+    mstore(f, 0);
+    mstore(f, 32);
+    mstore(f, 64);
     f.label("loop");
     mload(f, 0);
     f.op(ISZERO);

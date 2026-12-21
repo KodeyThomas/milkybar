@@ -1,5 +1,3 @@
-//! Deterministic pretty-printer for the typed IR; every statement carries a `/* @line:col */` span.
-
 use std::fmt::Write;
 
 use crate::ir::{self, BinOp, ConstValue, UnOp};
@@ -27,7 +25,6 @@ pub fn pretty_program(p: &ir::Program) -> String {
         w.out.push('\n');
     }
 
-    // The built-in `Checked<T>` structs are not printed.
     for s in p.structs.iter().filter(|s| !s.name.starts_with("Checked<")) {
         let fields: Vec<String> = s
             .fields
@@ -85,7 +82,6 @@ pub fn pretty_program(p: &ir::Program) -> String {
         w.out.push_str("}\n\n");
     }
 
-    // Trim the trailing blank line.
     while out.ends_with("\n\n") {
         out.pop();
     }
@@ -138,7 +134,7 @@ struct Writer<'a> {
     fields: &'a [ir::FieldDef],
 }
 
-impl<'a> Writer<'a> {
+impl Writer<'_> {
     fn pad(&mut self) {
         for _ in 0..self.indent {
             self.out.push_str("    ");

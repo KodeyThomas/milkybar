@@ -1,14 +1,3 @@
-//! Prime-field arithmetic on canonical words, and the checks of a `field` declaration (README,
-//! "Checked arithmetic and field types (WS16 design)", §4.1).
-//!
-//! The arithmetic is the interpreter's native oracle: it is written here on `U256`, independently of
-//! any library code and of the VM's `F_*` precompiles. Every operand is canonical (`< m`) and `m`
-//! is an odd prime, `3 <= m < 2^256`.
-//!
-//! A modulus is proven prime, never only tested: below 2^64 by deterministic Miller-Rabin, above it
-//! by membership in [`STANDARD_PRIMES`] or by a Pocklington certificate, whose factors above 2^64
-//! carry their own certificates (a Pratt tree).
-
 use crate::u256::U256;
 
 fn add_carry(a: U256, b: U256) -> (U256, bool) {
@@ -23,7 +12,6 @@ fn add_carry(a: U256, b: U256) -> (U256, bool) {
     (U256 { limbs }, carry)
 }
 
-/// The 512-bit product `a * b` as `(lo, hi)`.
 fn mul_wide(a: U256, b: U256) -> (U256, U256) {
     let mut t = [0u64; 8];
     for i in 0..4 {
@@ -50,7 +38,6 @@ fn trailing_zeros(x: U256) -> u32 {
     (0..256).find(|&i| bit(x, i)).unwrap_or(256)
 }
 
-/// `(hi * 2^256 + lo) mod m`.
 pub fn reduce_wide(lo: U256, hi: U256, m: U256) -> U256 {
     if hi.is_zero() {
         return lo.div_rem(m).1;
@@ -58,7 +45,6 @@ pub fn reduce_wide(lo: U256, hi: U256, m: U256) -> U256 {
     let mut r = U256::ZERO;
     for word in [hi, lo] {
         for i in (0..256).rev() {
-            // `r < m`, so `2r + bit < 2m`: one conditional subtraction, counting the carry.
             let (mut d, carry) = add_carry(r, r);
             d.limbs[0] |= u64::from(bit(word, i));
             r = if carry || d >= m {
@@ -94,7 +80,6 @@ pub fn mul(a: U256, b: U256, m: U256) -> U256 {
     reduce_wide(lo, hi, m)
 }
 
-/// `a^e mod m`, with `0^0 = 1`.
 pub fn pow(a: U256, e: U256, m: U256) -> U256 {
     (0..e.bit_len()).rev().fold(U256::ONE, |r, i| {
         let r = mul(r, r, m);
@@ -102,13 +87,10 @@ pub fn pow(a: U256, e: U256, m: U256) -> U256 {
     })
 }
 
-/// `a^-1 mod m` for prime `m`, or `None` for `a = 0`.
 pub fn inv(a: U256, m: U256) -> Option<U256> {
     (!a.is_zero()).then(|| pow(a, m.wrapping_sub(U256::from_u64(2)), m))
 }
 
-/// The even square root of `a` (`F_SQRT`'s choice), or `None` for a non-square. `z` is a
-/// quadratic non-residue mod `m`. Tonelli-Shanks.
 pub fn sqrt(a: U256, m: U256, z: U256) -> Option<U256> {
     if a.is_zero() {
         return Some(U256::ZERO);
@@ -159,7 +141,6 @@ fn pow_u64(a: u64, mut e: u64, n: u64) -> u64 {
     r
 }
 
-/// A Miller-Rabin witness among `bases` that the odd `n >= 3` is composite.
 fn mr_witness_u64(n: u64, bases: &[u64]) -> Option<u64> {
     let s = (n - 1).trailing_zeros();
     let d = (n - 1) >> s;
@@ -181,16 +162,12 @@ fn mr_witness_u64(n: u64, bases: &[u64]) -> Option<u64> {
     })
 }
 
-/// Sinclair's seven bases: Miller-Rabin with them is deterministic for every `n < 2^64`.
 const SINCLAIR: [u64; 7] = [2, 325, 9375, 28178, 450775, 9780504, 1795265022];
 
-/// Whether `n < 2^64` is prime, proven by deterministic Miller-Rabin.
 pub fn is_prime_u64(n: u64) -> bool {
     n == 2 || (n >= 3 && n % 2 == 1 && mr_witness_u64(n, &SINCLAIR).is_none())
 }
 
-/// A Miller-Rabin witness that the odd `n >= 3` is composite, from the first twelve primes.
-/// Used for diagnostics only: finding none proves nothing above 2^64.
 pub fn composite_witness(n: U256) -> Option<U256> {
     const BASES: [u64; 12] = [2, 3, 5, 7, 11, 13, 17, 19, 23, 29, 31, 37];
     if n.fits_u64() {
@@ -214,8 +191,6 @@ pub fn composite_witness(n: U256) -> Option<U256> {
     })
 }
 
-/// Standard primes above 2^64 accepted without a certificate, each with the published proof of
-/// its primality. The tests re-check every entry with Miller-Rabin.
 pub const STANDARD_PRIMES: &[(&str, &str)] = &[
     (
         "Curve25519 field prime 2^255 - 19 (SafeCurves, primality proof of p)",
@@ -243,7 +218,6 @@ pub const STANDARD_PRIMES: &[(&str, &str)] = &[
     ),
 ];
 
-/// The [`STANDARD_PRIMES`] entry for `n`, if any.
 pub fn standard_prime(n: U256) -> Option<&'static str> {
     STANDARD_PRIMES
         .iter()
@@ -251,20 +225,14 @@ pub fn standard_prime(n: U256) -> Option<&'static str> {
         .map(|(name, _)| *name)
 }
 
-/// One factor of a Pocklington certificate: a prime `q` dividing `m - 1` exactly `e` times in
-/// `F`, its witness `a`, and, for `q` above 2^64 and not standard, the certificate of `q`.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Factor {
     pub q: U256,
     pub e: u32,
     pub a: U256,
-    pub cert: Option<Vec<Factor>>,
+    pub cert: Option<Vec<Self>>,
 }
 
-/// Check a Pocklington certificate for `n`: `F = prod q^e` divides `n - 1`, `F^2 > n`, every `q`
-/// is proven prime, and each witness has `a^(n-1) = 1` and `gcd(a^((n-1)/q) - 1, n) = 1`. Then
-/// every prime factor `p` of `n` has `F | p - 1`, so `p > sqrt(n)`, and `n` is prime. The error
-/// names the failing check.
 pub fn check_certificate(n: U256, factors: &[Factor]) -> Result<(), String> {
     let nx = n.to_hex();
     if n < U256::from_u64(3) || !bit(n, 0) {
@@ -338,7 +306,6 @@ fn prove_factor(factor: &Factor) -> Result<(), String> {
     }
 }
 
-/// The least quadratic non-residue below 2^16, by Euler's criterion.
 pub fn least_non_residue(m: U256) -> Option<U256> {
     let m1 = m.wrapping_sub(U256::ONE);
     let half = m1.wrapping_shr(1);
@@ -348,23 +315,19 @@ pub fn least_non_residue(m: U256) -> Option<U256> {
         .find(|&z| pow(z, half, m) == m1)
 }
 
-/// `-m^-1 mod 2^64`, the Montgomery reduction constant, for odd `m`.
 pub fn mont_n0(m: U256) -> u64 {
     let m0 = m.limbs[0];
-    // Newton's iteration doubles the correct low bits: 1, 2, 4, ..., 64.
     let inv = (0..6).fold(1u64, |x, _| {
         x.wrapping_mul(2u64.wrapping_sub(m0.wrapping_mul(x)))
     });
     inv.wrapping_neg()
 }
 
-/// `2^256 mod m` and `2^512 mod m`, the Montgomery `R` and `R^2`.
 pub fn mont_r(m: U256) -> (U256, U256) {
     let r = reduce_wide(U256::ZERO, U256::ONE, m);
     (r, mul(r, r, m))
 }
 
-/// Bytes in the canonical encoding of a value mod `m`: `ceil(bits(m) / 8)`.
 pub fn byte_len(m: U256) -> u64 {
     u64::from(m.bit_len().div_ceil(8))
 }
@@ -392,7 +355,6 @@ mod tests {
         for (n, &prime) in sieve.iter().enumerate() {
             assert_eq!(is_prime_u64(n as u64), prime, "{n}");
         }
-        // Strong pseudoprimes to several small bases, and the largest prime below 2^64.
         for n in [
             3_215_031_751,
             2_152_302_898_747,
@@ -433,7 +395,6 @@ mod tests {
                 assert_eq!(mul(root, root, mu), square);
                 assert!(!bit(root, 0));
             }
-            // Exactly the non-zero squares have roots.
             if m < 10_000 {
                 let squares: std::collections::HashSet<u64> = (1..m).map(|x| x * x % m).collect();
                 for a in 1..m {
@@ -447,7 +408,6 @@ mod tests {
     #[test]
     fn wide_arithmetic_on_curve_primes() {
         let p = h("7fffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffed");
-        // sqrt(-1) mod 2^255 - 19 is 2^((p - 1) / 4), and its even representative is returned.
         let i = pow(
             U256::from_u64(2),
             p.wrapping_sub(U256::ONE).wrapping_shr(2),
@@ -457,7 +417,6 @@ mod tests {
         assert_eq!(mul(i, i, p), minus_one);
         let root = sqrt(minus_one, p, least_non_residue(p).unwrap()).unwrap();
         assert_eq!(root, if bit(i, 0) { neg(i, p) } else { i });
-        // (p - 1)^2 = 1, 2^256 mod p = 38, and the inverse of 2 is (p + 1) / 2.
         assert_eq!(mul(minus_one, minus_one, p), U256::ONE);
         assert_eq!(mont_r(p).0, U256::from_u64(38));
         assert_eq!(mont_r(p).1, U256::from_u64(38 * 38));
@@ -466,7 +425,6 @@ mod tests {
             p.wrapping_add(U256::ONE).wrapping_shr(1)
         );
         assert_eq!(reduce_wide(U256::MAX, U256::MAX, p), {
-            // 2^512 - 1 = R^2 - 1.
             sub(mont_r(p).1, U256::ONE, p)
         });
         let k = h("fffffffffffffffffffffffffffffffffffffffffffffffffffffffefffffc2f");
@@ -503,7 +461,6 @@ mod tests {
             a: U256::from_u64(a),
             cert: None,
         };
-        // 3329 - 1 = 2^8 * 13, F = 256 > sqrt(3329).
         let n = U256::from_u64(3329);
         assert_eq!(check_certificate(n, &[f(2, 8, 3)]), Ok(()));
         let err = |c: &[Factor]| check_certificate(n, c).unwrap_err();
@@ -513,7 +470,6 @@ mod tests {
         assert!(err(&[f(2, 8, 1)]).contains("gcd"));
         assert!(err(&[f(2, 8, 3), f(2, 1, 3)]).contains("twice"));
         assert!(err(&[]).contains("no factors"));
-        // A composite with a plausible certificate shape: 3329 * 3 - 1 = 2^?..
         let c = U256::from_u64(561);
         assert!(check_certificate(c, &[f(2, 4, 2), f(5, 1, 2)]).is_err());
     }

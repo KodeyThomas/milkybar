@@ -1,15 +1,3 @@
-//! `simulate_vm`'s summaries (README, sections 4.1 and 4.6, M9b): every entry of a protocol's
-//! artifact lifted once on an honest session, validated on random inputs, and resolved
-//! against the manifest into the [`Summary`] the attack engine evaluates.
-//!
-//! An entry's inputs are bytes; the summary names what they hold. A state field is the role's
-//! variable as an earlier entry left it ([`Node::Field`]): this is how tags thread between
-//! entries, by the manifest's state layout rather than by carrying nodes across calls. An
-//! inbox slot is the delivered variable ([`Node::Inbox`]), and a draw is the `random(..)` of the
-//! binding that consumes it ([`Node::Draw`]). Anything else the engine cannot evaluate as the
-//! AST engine does, and any entry that does not lift whole or whose summary changes on a
-//! random input, leaves the summary with a gap, and the engine then builds no run.
-
 use std::collections::HashMap;
 
 use milkybar_core::attack::summary::{
@@ -24,8 +12,6 @@ use milkybar_vm::{Outcome, Profile, U256};
 use crate::pin::PINS;
 use crate::{Codec, Group, Input, Intrinsic, Lift, MAX_PATHS, Node, NodeId, Tag, lift_paths};
 
-/// The summary of every entry of `g`, lifted from `artifacts` at `profile` and each checked on
-/// `checks` random inputs (README, section 4.1, asks for 16).
 pub fn summarize(
     g: &Generated,
     artifacts: &Artifacts,
@@ -51,7 +37,6 @@ fn summarize_entries(
     let descriptor = c.descriptor.map(|x| U256(x.limbs));
     let group = Group::new(U256(c.order.limbs), descriptor, &generators)
         .ok_or("the group has no reference meanings")?;
-    // The honest session's calls, with their byte arguments.
     let mut rec = Record {
         vm: artifact::Vm::new(artifacts, profile.clone()),
         calls: Vec::new(),
@@ -130,7 +115,6 @@ fn summarize_entries(
     })
 }
 
-/// The pinned rows of `group`, as the manifest names them (`tests/lift_corpus.rs`).
 fn intrinsics(set: &milkybar_lower::LoweredSet, group: &Group) -> Vec<Intrinsic> {
     PINS.iter()
         .filter(|p| p.group == group.pin_group())
@@ -145,7 +129,6 @@ fn intrinsics(set: &milkybar_lower::LoweredSet, group: &Group) -> Vec<Intrinsic>
         .collect()
 }
 
-/// Runs entries on the VM, recording each call's arguments.
 struct Record<'a> {
     vm: artifact::Vm<'a>,
     calls: Vec<(String, Vec<Vec<u8>>)>,
@@ -159,7 +142,6 @@ impl Executor for Record<'_> {
     }
 }
 
-/// The honest state, with fresh valid values in every inbox slot and fresh draws.
 fn random_inputs(
     g: &Generated,
     e: &milkybar_proto::Entry,
@@ -197,7 +179,6 @@ fn random_inputs(
     Ok(out)
 }
 
-/// What an entry input holds.
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Arg {
     State,
@@ -205,7 +186,6 @@ enum Arg {
     Rand,
 }
 
-/// One entry's lift resolved against the manifest.
 struct Resolve<'a> {
     g: &'a Generated,
     group: &'a Group,
@@ -225,7 +205,7 @@ impl<'a> Resolve<'a> {
         role: &'a Role,
         entry: &'a milkybar_proto::Entry,
         lift: &'a Lift,
-    ) -> Resolve<'a> {
+    ) -> Self {
         let args = [
             (entry.takes_state, Arg::State),
             (entry.inbox_len > 0, Arg::Inbox),
@@ -248,7 +228,6 @@ impl<'a> Resolve<'a> {
         let e: &'a milkybar_proto::Entry = self.entry;
         let symbol = &e.symbol;
         let fail = |what: &str| format!("`{symbol}`: {what}");
-        // The state variables it changes; a `verify` entry returns nothing.
         let mut writes = Vec::new();
         let state = match e.kind {
             EntryKind::Verify => &[][..],
@@ -260,7 +239,6 @@ impl<'a> Resolve<'a> {
             let tags = &self.lift.output[v.offset..v.offset + len];
             let field = self.intern(Term::Field(v.name.clone()));
             let t = if tags.iter().all(|t| t.word == Tag::Clear) {
-                // A constant, or the zero state's default before the first write.
                 let bytes = &self.bytes()[v.offset..v.offset + len];
                 if !e.takes_state && bytes == self.default(v.ty) {
                     continue;
@@ -274,7 +252,6 @@ impl<'a> Resolve<'a> {
                 writes.push((v.name.clone(), t));
             }
         }
-        // What it sends is the encoding of the variable it names.
         for slot in &self.entry.outbox {
             let m = &self.g.messages[slot.message];
             let at = self.role.state_len + slot.offset;
@@ -285,9 +262,6 @@ impl<'a> Resolve<'a> {
                 return Err(fail(&format!("sends something other than `{}`", m.var)));
             }
         }
-        // Its constraints, one per generated `assert` of the entry, in order. With none, every
-        // assert was on constants and folded away: the random-input check showed the entry takes
-        // the honest path whatever it is sent, so each holds by construction.
         let sites = self.sites();
         let folded = self.lift.constraints.is_empty();
         if !folded && sites.len() != self.lift.constraints.len() {
@@ -303,15 +277,13 @@ impl<'a> Resolve<'a> {
                 AssertKind::Protocol => Check::Protocol(site.span),
                 AssertKind::Decode(_) => Check::Decode,
                 AssertKind::Encode(_) => Check::Encode,
-                // A decryption check has no summary term until the AEAD rows (WS20 part a M6).
                 AssertKind::Decrypt => return Err(fail("a decryption check")),
             };
-            let (term, want) = match folded {
-                true => (self.intern(Term::True), true),
-                false => {
-                    let (n, want) = self.lift.constraints[k];
-                    (self.term(n).map_err(|w| fail(&w))?, want)
-                }
+            let (term, want) = if folded {
+                (self.intern(Term::True), true)
+            } else {
+                let (n, want) = self.lift.constraints[k];
+                (self.term(n).map_err(|w| fail(&w))?, want)
             };
             constraints.push((term, want, check));
         }
@@ -327,7 +299,6 @@ impl<'a> Resolve<'a> {
         })
     }
 
-    /// The generated `assert`s inside this entry's function, in line order.
     fn sites(&self) -> Vec<&'a milkybar_proto::AssertSite> {
         let head = format!("fn {}(", self.entry.symbol);
         let lines: Vec<&str> = self.g.source.lines().collect();
@@ -354,8 +325,6 @@ impl<'a> Resolve<'a> {
         id
     }
 
-    /// The node whose consecutive bytes, from the one returned, a field's bytes are, as a word
-    /// holds one byte.
     fn bytes_of(&self, tags: &[crate::ByteTag]) -> Option<(NodeId, u32)> {
         let Tag::Byte(n, at) = tags.first()?.word else {
             return None;
@@ -366,7 +335,6 @@ impl<'a> Resolve<'a> {
         whole.then_some((n, at))
     }
 
-    /// The bytes node a field's bytes are, whole.
     fn whole(&self, tags: &[crate::ByteTag]) -> Option<NodeId> {
         self.bytes_of(tags).filter(|b| b.1 == 0).map(|b| b.0)
     }
@@ -375,14 +343,11 @@ impl<'a> Resolve<'a> {
         &self.lift.nodes[n as usize].0
     }
 
-    /// Where `tags` start in the entry's output.
     fn at(&self, tags: &[crate::ByteTag]) -> usize {
         let at = tags.as_ptr() as usize - self.lift.output.as_ptr() as usize;
         at / std::mem::size_of::<crate::ByteTag>()
     }
 
-    /// A byte string from its tags, as runs joined by `++`: bytes of one node (an input, sliced
-    /// where it is part of one, or a node the summary evaluates) and constant runs as literals.
     fn bytes_parts(&mut self, tags: &[crate::ByteTag]) -> Result<TermId, String> {
         let (start, mut parts, mut i) = (self.at(tags), Vec::new(), 0);
         while i < tags.len() {
@@ -410,7 +375,6 @@ impl<'a> Resolve<'a> {
         })
     }
 
-    /// Bytes `at..at + len` of bytes node `n`.
     fn bytes_of_node(&mut self, n: NodeId, at: usize, len: usize) -> Result<TermId, String> {
         if let Some((arg, off, _)) = self.bytes_ref(n) {
             return (self.input_part(arg, off + at, len))
@@ -425,8 +389,6 @@ impl<'a> Resolve<'a> {
         })
     }
 
-    /// The bytes-typed input (a field, slot or draw) holding input bytes `off..off + len` of
-    /// `arg`, sliced where they are part of it.
     fn input_part(&mut self, arg: Arg, off: usize, len: usize) -> Option<TermId> {
         let within = |at: usize, size: usize| at <= off && off + len <= at + size;
         let (term, at, size) = match arg {
@@ -472,7 +434,6 @@ impl<'a> Resolve<'a> {
         })
     }
 
-    /// The value a state field of type `ty` at `offset` holds after the entry.
     fn stored(&mut self, ty: Ty, offset: usize, tags: &[crate::ByteTag]) -> Result<TermId, String> {
         match ty {
             Ty::Scalar => match self.whole(tags).map(|e| self.node(e)) {
@@ -531,7 +492,6 @@ impl<'a> Resolve<'a> {
                 if (0..).zip(&coords).all(|(k, &(m, c))| m == p && c == k) {
                     return self.term(p);
                 }
-                // Unchanged: each coordinate read back from the same field.
                 let read = |(k, &(m, _)): (usize, &(NodeId, u8))| match self.node(m) {
                     Node::Decode(Codec::Word(_), s) => {
                         self.bytes_ref(*s) == Some((Arg::State, offset + 32 * k, 32))
@@ -541,7 +501,6 @@ impl<'a> Resolve<'a> {
                 if coords.iter().enumerate().all(read) {
                     return Ok(self.field(offset, 128).expect("the field itself"));
                 }
-                // Copied: each coordinate read from the same other field.
                 let from = |(k, &(m, _)): (usize, &(NodeId, u8))| match self.node(m) {
                     Node::Decode(Codec::Word(_), s) => match self.bytes_ref(*s) {
                         Some((Arg::State, off, 32)) => off.checked_sub(32 * k),
@@ -561,7 +520,6 @@ impl<'a> Resolve<'a> {
         }
     }
 
-    /// The value an outbox slot of type `ty` at byte offset `at` carries.
     fn sent(&mut self, ty: Ty, at: usize, tags: &[crate::ByteTag]) -> Result<TermId, String> {
         if matches!(ty, Ty::Bytes(_)) {
             return self.bytes_parts(tags);
@@ -594,7 +552,6 @@ impl<'a> Resolve<'a> {
         }
     }
 
-    /// The bytes the entry returned.
     fn bytes(&self) -> &'a [u8] {
         match &self.lift.outcome {
             Outcome::Success { output, .. } => output,
@@ -602,22 +559,16 @@ impl<'a> Resolve<'a> {
         }
     }
 
-    /// A field's bytes in the zero state the first entry starts from.
     fn default(&self, ty: Ty) -> Vec<u8> {
         let mut b = vec![0u8; self.g.backend.state_len(ty)];
         match b.len() {
-            // Ristretto255's `identity()`: (0, 1, 1, 0).
             128 if ty == Ty::Point => (b[32], b[64]) = (1, 1),
-            // secp256k1's `INF`: affine (0, 0) and the flag byte set.
             n @ 65 if ty == Ty::Point => b[n - 1] = 1,
             _ => {}
         }
         b
     }
 
-    /// The constant a point field holding `bytes` stands for: the identity or a declared
-    /// generator. A constant scalar has no term: it may be a literal, or a hash or inverse of
-    /// constants, which the AST engine keeps as an atom.
     fn constant(&mut self, ty: Ty, bytes: &[u8]) -> Option<TermId> {
         let term = match ty {
             Ty::Bytes(_) => Term::Lit(bytes.to_vec()),
@@ -663,8 +614,6 @@ impl<'a> Resolve<'a> {
         Some(self.intern(term))
     }
 
-    /// A constant point field (four little-endian coordinate words) as an `Msm` of declared
-    /// generators with small coefficients, as `G - H` is.
     fn combination(&mut self, bytes: &[u8]) -> Option<TermId> {
         let words: Vec<U256> = (bytes.chunks(32))
             .map(|w| {
@@ -685,7 +634,6 @@ impl<'a> Resolve<'a> {
         Some(self.intern(Term::Msm(terms)))
     }
 
-    /// Which input, and which bytes of it, a bytes node is.
     fn bytes_ref(&self, n: NodeId) -> Option<(Arg, usize, usize)> {
         match *self.node(n) {
             Node::Input(i) => {
@@ -705,15 +653,12 @@ impl<'a> Resolve<'a> {
         }
     }
 
-    /// The state field at these bytes, if one is.
     fn field(&mut self, offset: usize, len: usize) -> Option<TermId> {
         let v = (self.role.state.iter())
             .find(|v| v.offset == offset && self.g.backend.state_len(v.ty) == len)?;
         Some(self.intern(Term::Field(v.name.clone())))
     }
 
-    /// The input bytes `n` stands for, as a value of type `ty`: a state field, an inbox slot or
-    /// (for scalars and bytes) a draw.
     fn input(&mut self, n: NodeId, ty: Ty, draw_len: usize) -> Option<TermId> {
         let (arg, off, len) = self.bytes_ref(n)?;
         self.input_at(arg, off, len, ty, draw_len)
@@ -754,7 +699,6 @@ impl<'a> Resolve<'a> {
         Some(self.intern(term))
     }
 
-    /// The summary term of node `n`.
     fn term(&mut self, n: NodeId) -> Result<TermId, String> {
         if let Some(&t) = self.memo.get(&n) {
             return Ok(t);
@@ -854,8 +798,6 @@ impl<'a> Resolve<'a> {
         Ok(t)
     }
 
-    /// `state[v.offset + 64] == 1` for a 65-byte secp256k1 point state field `v` is
-    /// `v == Identity`.
     fn point_inf_eq(&mut self, slice: NodeId, lit: NodeId) -> Option<TermId> {
         let Node::Bytes(b) = self.node(lit) else {
             return None;
@@ -890,7 +832,6 @@ impl<'a> Resolve<'a> {
     }
 }
 
-/// SplitMix64: the validation's inputs, the same on every run.
 struct SplitMix(u64);
 
 impl SplitMix {

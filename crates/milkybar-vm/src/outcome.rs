@@ -1,6 +1,3 @@
-//! Execution outcomes. Every trap and exhaustion maps to `UNKNOWN`; `Revert` is
-//! the only normal rejection.
-
 use std::fmt;
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -14,33 +11,31 @@ pub enum TrapKind {
     InvalidCallTarget,
     InvalidReturn,
     ReturndataOutOfBounds,
-    /// `vm-isa-2`: an `ARGDATACOPY` past the end of the argument buffer.
     ArgdataOutOfBounds,
     User(u8),
 }
 
 impl TrapKind {
-    /// Profile-limit exhaustion.
     pub fn is_exhaustion(self) -> bool {
         matches!(
             self,
-            TrapKind::StackOverflow | TrapKind::CallDepth | TrapKind::MemoryLimit
+            Self::StackOverflow | Self::CallDepth | Self::MemoryLimit
         )
     }
 
     pub fn as_str(self) -> &'static str {
         match self {
-            TrapKind::StackUnderflow => "StackUnderflow",
-            TrapKind::StackOverflow => "StackOverflow",
-            TrapKind::CallDepth => "CallDepth",
-            TrapKind::MemoryLimit => "MemoryLimit",
-            TrapKind::InvalidJump => "InvalidJump",
-            TrapKind::InvalidOpcode => "InvalidOpcode",
-            TrapKind::InvalidCallTarget => "InvalidCallTarget",
-            TrapKind::InvalidReturn => "InvalidReturn",
-            TrapKind::ReturndataOutOfBounds => "ReturndataOutOfBounds",
-            TrapKind::ArgdataOutOfBounds => "ArgdataOutOfBounds",
-            TrapKind::User(_) => "User",
+            Self::StackUnderflow => "StackUnderflow",
+            Self::StackOverflow => "StackOverflow",
+            Self::CallDepth => "CallDepth",
+            Self::MemoryLimit => "MemoryLimit",
+            Self::InvalidJump => "InvalidJump",
+            Self::InvalidOpcode => "InvalidOpcode",
+            Self::InvalidCallTarget => "InvalidCallTarget",
+            Self::InvalidReturn => "InvalidReturn",
+            Self::ReturndataOutOfBounds => "ReturndataOutOfBounds",
+            Self::ArgdataOutOfBounds => "ArgdataOutOfBounds",
+            Self::User(_) => "User",
         }
     }
 }
@@ -48,14 +43,12 @@ impl TrapKind {
 impl fmt::Display for TrapKind {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
-            TrapKind::User(r) => write!(f, "User({r})"),
+            Self::User(r) => write!(f, "User({r})"),
             other => f.write_str(other.as_str()),
         }
     }
 }
 
-/// Where a `REVERT` executed: the function's global index and the `REVERT`'s pc relative to
-/// that function's `entry_pc`. Any `REVERT` ends the execution.
 #[derive(Clone, Copy, PartialEq, Eq, Debug, Hash)]
 pub struct RevertOrigin {
     pub function: u32,
@@ -93,26 +86,25 @@ pub enum OutcomeClass {
 impl Outcome {
     pub fn class(&self) -> OutcomeClass {
         match self {
-            Outcome::Success { .. } => OutcomeClass::Accept,
-            Outcome::Revert { .. } => OutcomeClass::NormalRejection,
-            Outcome::Trap { .. } | Outcome::OutOfGas { .. } => OutcomeClass::Unknown,
+            Self::Success { .. } => OutcomeClass::Accept,
+            Self::Revert { .. } => OutcomeClass::NormalRejection,
+            Self::Trap { .. } | Self::OutOfGas { .. } => OutcomeClass::Unknown,
         }
     }
 
     pub fn gas_used(&self) -> u64 {
         match self {
-            Outcome::Success { gas_used, .. }
-            | Outcome::Revert { gas_used, .. }
-            | Outcome::Trap { gas_used, .. }
-            | Outcome::OutOfGas { gas_used } => *gas_used,
+            Self::Success { gas_used, .. }
+            | Self::Revert { gas_used, .. }
+            | Self::Trap { gas_used, .. }
+            | Self::OutOfGas { gas_used } => *gas_used,
         }
     }
 
-    /// Out of gas or a profile-limit trap.
     pub fn is_exhaustion(&self) -> bool {
         match self {
-            Outcome::OutOfGas { .. } => true,
-            Outcome::Trap { kind, .. } => kind.is_exhaustion(),
+            Self::OutOfGas { .. } => true,
+            Self::Trap { kind, .. } => kind.is_exhaustion(),
             _ => false,
         }
     }
@@ -121,14 +113,14 @@ impl Outcome {
 impl fmt::Display for Outcome {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
-            Outcome::Success { output, gas_used } => {
+            Self::Success { output, gas_used } => {
                 write!(
                     f,
                     "Success {{ output: {} bytes, gas_used: {gas_used} }}",
                     output.len()
                 )
             }
-            Outcome::Revert {
+            Self::Revert {
                 output,
                 gas_used,
                 origin,
@@ -141,10 +133,10 @@ impl fmt::Display for Outcome {
                     origin.offset
                 )
             }
-            Outcome::Trap { kind, pc, gas_used } => {
+            Self::Trap { kind, pc, gas_used } => {
                 write!(f, "Trap {{ kind: {kind}, pc: {pc}, gas_used: {gas_used} }}")
             }
-            Outcome::OutOfGas { gas_used } => write!(f, "OutOfGas {{ gas_used: {gas_used} }}"),
+            Self::OutOfGas { gas_used } => write!(f, "OutOfGas {{ gas_used: {gas_used} }}"),
         }
     }
 }

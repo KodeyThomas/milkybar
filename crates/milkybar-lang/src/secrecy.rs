@@ -1,13 +1,3 @@
-//! Secrecy checking over the typed IR (WS14 M2, enforced since M5; README, "Secrets (WS14 design)").
-//!
-//! Each function gets a secrecy-polymorphic summary: for every parameter leaf, the sinks (§3) it
-//! reaches, directly or through callees, and the result leaves it flows into. Values carry one
-//! bit per parameter leaf plus a `SECRET` bit for a definite secret: a `secret` annotation, a
-//! `secret` field or a callee result that is secret on its own. A sink reached by `SECRET` is
-//! reported once per statement, as an error, at the sink or, when the sink is in a callee, at the
-//! call (L0402). A `declassify` of a public value is only a warning (L0412). Struct fields are
-//! tracked separately; an array has one label for all elements.
-
 use std::collections::{BTreeMap, HashMap, HashSet};
 
 use crate::codes;
@@ -18,7 +8,6 @@ use crate::span::{Diagnostic, Span};
 
 type Mask = u128;
 const SECRET: Mask = 1;
-/// Parameter leaves use bits 1..=127; further leaves share bit 127, which only over-reports.
 const BITS: usize = 128;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
@@ -44,90 +33,90 @@ enum Kind {
 impl Kind {
     fn code(self) -> &'static str {
         match self {
-            Kind::Branch | Kind::Loop | Kind::ShortCircuit => codes::SECRET_BRANCH,
-            Kind::Index | Kind::Slice => codes::SECRET_INDEX,
-            Kind::Dividend | Kind::Divisor => codes::SECRET_DIVISION,
-            Kind::FieldZero => codes::SECRET_FIELD_ZERO,
-            Kind::Shift | Kind::Order => codes::SECRET_SHIFT_OR_ORDER,
-            Kind::BytesEq => codes::SECRET_BYTES_EQ,
-            Kind::PrimOperand | Kind::PrimVt => codes::SECRET_PRECOMPILE,
-            Kind::Assert => codes::SECRET_ASSERT,
-            Kind::Checked => codes::SECRET_CHECKED,
-            Kind::Public => codes::SECRET_TO_PUBLIC,
+            Self::Branch | Self::Loop | Self::ShortCircuit => codes::SECRET_BRANCH,
+            Self::Index | Self::Slice => codes::SECRET_INDEX,
+            Self::Dividend | Self::Divisor => codes::SECRET_DIVISION,
+            Self::FieldZero => codes::SECRET_FIELD_ZERO,
+            Self::Shift | Self::Order => codes::SECRET_SHIFT_OR_ORDER,
+            Self::BytesEq => codes::SECRET_BYTES_EQ,
+            Self::PrimOperand | Self::PrimVt => codes::SECRET_PRECOMPILE,
+            Self::Assert => codes::SECRET_ASSERT,
+            Self::Checked => codes::SECRET_CHECKED,
+            Self::Public => codes::SECRET_TO_PUBLIC,
         }
     }
 
     fn noun(self) -> &'static str {
         match self {
-            Kind::Branch => "`if` condition",
-            Kind::Loop => "loop bound",
-            Kind::ShortCircuit => "left operand of `&&`/`||`",
-            Kind::Assert => "`assert` condition",
-            Kind::Index => "array or `bytes` index",
-            Kind::Slice => "slice bound",
-            Kind::Dividend => "dividend of `/` or `%`",
-            Kind::Divisor => "divisor of `/` or `%`",
-            Kind::FieldZero => "divisor of a field `/`, or argument of `inv`",
-            Kind::Shift => "shift amount",
-            Kind::Order => "operand of `<`, `<=`, `>` or `>=`",
-            Kind::BytesEq => "operand of `==` on `bytes`",
-            Kind::PrimOperand => "modulus or descriptor of a precompile",
-            Kind::PrimVt => "scalar of a variable-time precompile",
-            Kind::Checked => "operand of an overflow check the bounds do not prove",
-            Kind::Public => "`public` value",
+            Self::Branch => "`if` condition",
+            Self::Loop => "loop bound",
+            Self::ShortCircuit => "left operand of `&&`/`||`",
+            Self::Assert => "`assert` condition",
+            Self::Index => "array or `bytes` index",
+            Self::Slice => "slice bound",
+            Self::Dividend => "dividend of `/` or `%`",
+            Self::Divisor => "divisor of `/` or `%`",
+            Self::FieldZero => "divisor of a field `/`, or argument of `inv`",
+            Self::Shift => "shift amount",
+            Self::Order => "operand of `<`, `<=`, `>` or `>=`",
+            Self::BytesEq => "operand of `==` on `bytes`",
+            Self::PrimOperand => "modulus or descriptor of a precompile",
+            Self::PrimVt => "scalar of a variable-time precompile",
+            Self::Checked => "operand of an overflow check the bounds do not prove",
+            Self::Public => "`public` value",
         }
     }
 
     fn why(self) -> &'static str {
         match self {
-            Kind::Branch | Kind::Loop | Kind::ShortCircuit => {
+            Self::Branch | Self::Loop | Self::ShortCircuit => {
                 "the branch makes control flow and gas depend on the secret"
             }
-            Kind::Assert => "whether the assert fails is visible",
-            Kind::Index | Kind::Slice => {
+            Self::Assert => "whether the assert fails is visible",
+            Self::Index | Self::Slice => {
                 "the bounds check and the memory address depend on the secret"
             }
-            Kind::Dividend => "the host's DIV and MOD take time that depends on the dividend",
-            Kind::Divisor => "the zero-divisor check is a branch on the secret",
-            Kind::FieldZero => "the trap on zero is a branch on the secret",
-            Kind::Shift | Kind::Order => {
+            Self::Dividend => "the host's DIV and MOD take time that depends on the dividend",
+            Self::Divisor => "the zero-divisor check is a branch on the secret",
+            Self::FieldZero => "the trap on zero is a branch on the secret",
+            Self::Shift | Self::Order => {
                 "the host's shifts and comparisons take time that depends on the operands"
             }
-            Kind::BytesEq => "the comparison stops at the first differing byte",
-            Kind::PrimOperand => "the precompile's gas depends on its modulus or descriptor",
-            Kind::PrimVt => "the precompile is variable-time by contract",
-            Kind::Checked => {
+            Self::BytesEq => "the comparison stops at the first differing byte",
+            Self::PrimOperand => "the precompile's gas depends on its modulus or descriptor",
+            Self::PrimVt => "the precompile is variable-time by contract",
+            Self::Checked => {
                 "the overflow check is a branch on the secret, and a trap is a secret-dependent exit"
             }
-            Kind::Public => "a `public` result, field, binding or parameter must not hold a secret",
+            Self::Public => "a `public` result, field, binding or parameter must not hold a secret",
         }
     }
 
     fn help(self) -> &'static str {
         match self {
-            Kind::Branch | Kind::Loop | Kind::ShortCircuit | Kind::Assert => {
+            Self::Branch | Self::Loop | Self::ShortCircuit | Self::Assert => {
                 "select with masks, or `declassify(cond, \"reason\")` if this bit may be public"
             }
-            Kind::Index | Kind::Slice => {
+            Self::Index | Self::Slice => {
                 "index with a public value, or select every element under masks"
             }
-            Kind::Dividend | Kind::Divisor => "reduce with masked conditional subtractions instead",
-            Kind::FieldZero => {
+            Self::Dividend | Self::Divisor => "reduce with masked conditional subtractions instead",
+            Self::FieldZero => {
                 "use `try_inv`, and `declassify` its `ok` flag if zero has negligible probability"
             }
-            Kind::Shift => "shift by a public amount",
-            Kind::Order => {
+            Self::Shift => "shift by a public amount",
+            Self::Order => {
                 "compute a branch-free borrow mask in your code or curve library, and choose with `select(...)` or a bitmask"
             }
-            Kind::BytesEq => {
+            Self::BytesEq => {
                 "XOR-accumulate each byte pair in a loop and compare the accumulated byte with zero"
             }
-            Kind::PrimOperand => "pass a public modulus or descriptor",
-            Kind::PrimVt => "use the constant-time precompile",
-            Kind::Checked => {
+            Self::PrimOperand => "pass a public modulus or descriptor",
+            Self::PrimVt => "use the constant-time precompile",
+            Self::Checked => {
                 "use `+% -% *%`, a field type, `checked_*`, or a mask that makes the bound provable"
             }
-            Kind::Public => "`declassify(value, \"reason\")` if the value may be public",
+            Self::Public => "`declassify(value, \"reason\")` if the value may be public",
         }
     }
 }
@@ -138,7 +127,6 @@ fn pos(span: Span) -> Pos {
     (span.start, span.end)
 }
 
-/// A sink: its statement (one report each), kind, expression and enclosing function.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
 struct Site {
     stmt: Pos,
@@ -147,58 +135,56 @@ struct Site {
     func: usize,
 }
 
-/// A label per leaf: one mask, or one per struct field.
 #[derive(Clone, Debug, PartialEq)]
 enum Tree {
     Leaf(Mask),
-    Fields(Vec<Tree>),
+    Fields(Vec<Self>),
 }
 
 impl Tree {
     fn flat(&self) -> Mask {
         match self {
-            Tree::Leaf(m) => *m,
-            Tree::Fields(v) => v.iter().fold(0, |a, t| a | t.flat()),
+            Self::Leaf(m) => *m,
+            Self::Fields(v) => v.iter().fold(0, |a, t| a | t.flat()),
         }
     }
 
-    fn join(&self, other: &Tree) -> Tree {
+    fn join(&self, other: &Self) -> Self {
         match (self, other) {
-            (Tree::Leaf(a), Tree::Leaf(b)) => Tree::Leaf(a | b),
-            (Tree::Fields(a), Tree::Fields(b)) if a.len() == b.len() => {
-                Tree::Fields(a.iter().zip(b).map(|(x, y)| x.join(y)).collect())
+            (Self::Leaf(a), Self::Leaf(b)) => Self::Leaf(a | b),
+            (Self::Fields(a), Self::Fields(b)) if a.len() == b.len() => {
+                Self::Fields(a.iter().zip(b).map(|(x, y)| x.join(y)).collect())
             }
-            (Tree::Leaf(m), Tree::Fields(v)) | (Tree::Fields(v), Tree::Leaf(m)) => {
-                Tree::Fields(v.iter().map(|t| t.join(&Tree::Leaf(*m))).collect())
+            (Self::Leaf(m), Self::Fields(v)) | (Self::Fields(v), Self::Leaf(m)) => {
+                Self::Fields(v.iter().map(|t| t.join(&Self::Leaf(*m))).collect())
             }
-            _ => Tree::Leaf(self.flat() | other.flat()),
+            _ => Self::Leaf(self.flat() | other.flat()),
         }
     }
 
-    fn field(&self, i: usize) -> Tree {
+    fn field(&self, i: usize) -> Self {
         match self {
-            Tree::Fields(v) => v.get(i).cloned().unwrap_or(Tree::Leaf(self.flat())),
+            Self::Fields(v) => v.get(i).cloned().unwrap_or(Self::Leaf(self.flat())),
             leaf => leaf.clone(),
         }
     }
 
-    fn map(&self, f: &impl Fn(Mask) -> Mask) -> Tree {
+    fn map(&self, f: &impl Fn(Mask) -> Mask) -> Self {
         match self {
-            Tree::Leaf(m) => Tree::Leaf(f(*m)),
-            Tree::Fields(v) => Tree::Fields(v.iter().map(|t| t.map(f)).collect()),
+            Self::Leaf(m) => Self::Leaf(f(*m)),
+            Self::Fields(v) => Self::Fields(v.iter().map(|t| t.map(f)).collect()),
         }
     }
 
-    /// Join `v` into the leaf at `path`.
-    fn update(&self, path: &[usize], v: &Tree) -> Tree {
+    fn update(&self, path: &[usize], v: &Self) -> Self {
         match (path.split_first(), self) {
             (None, _) => self.join(v),
-            (Some((&i, rest)), Tree::Fields(fs)) if i < fs.len() => {
+            (Some((&i, rest)), Self::Fields(fs)) if i < fs.len() => {
                 let mut fs = fs.clone();
                 fs[i] = fs[i].update(rest, v);
-                Tree::Fields(fs)
+                Self::Fields(fs)
             }
-            _ => Tree::Leaf(self.flat() | v.flat()),
+            _ => Self::Leaf(self.flat() | v.flat()),
         }
     }
 }
@@ -207,7 +193,6 @@ fn bits(m: Mask) -> impl Iterator<Item = usize> {
     (1..BITS).filter(move |b| m >> b & 1 == 1)
 }
 
-/// Spread `t` over the fields of `ty`, adding `SECRET` to `secret` fields.
 fn shape(prog: &Program, ty: &Type, t: Tree) -> Tree {
     match (ty, t) {
         (Type::Struct(id), t) => {
@@ -241,7 +226,6 @@ fn has_bytes(prog: &Program, ty: &Type) -> bool {
     }
 }
 
-/// The operands a precompile's contract requires public, or `None` if `name` is no precompile.
 fn prim_public(name: &str) -> Option<&'static [usize]> {
     if !name.starts_with("prim_") {
         None
@@ -254,7 +238,6 @@ fn prim_public(name: &str) -> Option<&'static [usize]> {
     }
 }
 
-/// A parameter leaf: its bit, parameter, field path and display name.
 #[derive(Clone, PartialEq)]
 struct Leaf {
     bit: usize,
@@ -266,12 +249,10 @@ struct Leaf {
 #[derive(Clone, PartialEq)]
 struct Summary {
     leaves: Vec<Leaf>,
-    /// Per bit, every sink it reaches, with the call path to it (`callee(leaf)` hops).
     sinks: Vec<BTreeMap<Site, Vec<String>>>,
     ret: Tree,
 }
 
-/// Lay out the leaves of a parameter of type `ty`.
 fn leaves_of(prog: &Program, ty: &Type, leaf: Leaf, out: &mut Vec<Leaf>) -> Tree {
     match ty {
         Type::Struct(id) => Tree::Fields(
@@ -299,7 +280,6 @@ fn leaves_of(prog: &Program, ty: &Type, leaf: Leaf, out: &mut Vec<Leaf>) -> Tree
 struct Report {
     site: Site,
     display: Span,
-    /// Empty for a sink in this function; else the calls from `display` to the sink.
     path: Vec<String>,
 }
 
@@ -308,12 +288,9 @@ struct Cx<'a> {
     sums: &'a [Summary],
     index: &'a HashMap<&'a str, usize>,
     func: usize,
-    /// `SECRET` plus the bits of this function's `secret` parameters: reported here, while
-    /// callers see those parameters as ordinary polymorphic leaves.
     hot: Mask,
     env: HashMap<String, Tree>,
     types: HashMap<String, Type>,
-    /// Locals declared `public`: every write to them is a sink.
     public: HashSet<String>,
     sum: Summary,
     stmt: Pos,
@@ -412,7 +389,6 @@ impl Cx<'_> {
             } => {
                 let v = self.expr(value).flat();
                 let from = expr_type(value).int_bits().unwrap_or(256);
-                // A narrowing cast that the bounds do not prove checks, and may trap on, its value.
                 if ty.int_bits().is_some_and(|to| to < from) && !bound.fits {
                     self.sink(v, Kind::Checked, *span);
                 }
@@ -432,9 +408,8 @@ impl Cx<'_> {
                 }
                 let r = self.expr(rhs).flat();
                 match op {
-                    // Field arithmetic is constant-time; only `/` tests its divisor for zero.
                     BinOp::Div if expr_type(lhs).is_field() => {
-                        self.sink(r, Kind::FieldZero, rhs.span())
+                        self.sink(r, Kind::FieldZero, rhs.span());
                     }
                     BinOp::Div | BinOp::Rem => {
                         self.sink(l, Kind::Dividend, lhs.span());
@@ -442,14 +417,13 @@ impl Cx<'_> {
                     }
                     BinOp::Shl | BinOp::Shr => self.sink(r, Kind::Shift, rhs.span()),
                     BinOp::Lt | BinOp::Le | BinOp::Gt | BinOp::Ge => {
-                        self.sink(l | r, Kind::Order, *span)
+                        self.sink(l | r, Kind::Order, *span);
                     }
                     BinOp::Eq | BinOp::Ne if has_bytes(self.prog, &expr_type(lhs)) => {
-                        self.sink(l | r, Kind::BytesEq, *span)
+                        self.sink(l | r, Kind::BytesEq, *span);
                     }
-                    // The lowering's checked `+ - *` (WS16 §3): a sink unless the bounds prove it.
                     BinOp::Add | BinOp::Sub | BinOp::Mul if ty.is_int() && !bound.fits => {
-                        self.sink(l | r, Kind::Checked, *span)
+                        self.sink(l | r, Kind::Checked, *span);
                     }
                     _ => {}
                 }
@@ -533,8 +507,6 @@ impl Cx<'_> {
         }
     }
 
-    /// The local a place writes, the field path within it, and whether the path crosses a
-    /// `public` local or field.
     fn place(&mut self, p: &Place) -> (String, Vec<usize>, Type, bool) {
         match p {
             Place::Local { name } => {
@@ -669,16 +641,14 @@ struct Analysis<'a> {
     index: HashMap<&'a str, usize>,
 }
 
-impl<'a> Analysis<'a> {
-    /// Analyse function `func` (or test `func - funcs.len()`) to a fixpoint over its locals.
+impl Analysis<'_> {
     fn run(&self, func: usize) -> Cx<'_> {
         let prog = self.prog;
-        let (params, body, labels, ret, span) = match prog.funcs.get(func) {
-            Some(f) => (&f.params[..], &f.body, &f.labels, f.ret.clone(), f.span),
-            None => {
-                let t = &prog.tests[func - prog.funcs.len()];
-                (&[][..], &t.body, &UNLABELED, Type::Unit, t.span)
-            }
+        let (params, body, labels, ret, span) = if let Some(f) = prog.funcs.get(func) {
+            (&f.params[..], &f.body, &f.labels, f.ret.clone(), f.span)
+        } else {
+            let t = &prog.tests[func - prog.funcs.len()];
+            (&[][..], &t.body, &UNLABELED, Type::Unit, t.span)
         };
         let mut leaves = Vec::new();
         let mut env = HashMap::new();
@@ -740,28 +710,22 @@ impl<'a> Analysis<'a> {
     }
 }
 
-/// A `declassify(value, "reason")` site.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Declassified {
     pub span: Span,
     pub reason: String,
 }
 
-/// What `milkybar lang audit` lists: every secrecy diagnostic and every `declassify`, each in
-/// source order.
 #[derive(Clone, Debug)]
 pub struct Audit {
     pub diagnostics: Vec<Diagnostic>,
     pub declassified: Vec<Declassified>,
 }
 
-/// Report every sink a secret reaches as an error, and every `declassify` of a public value as a
-/// warning, in source order.
 pub fn check(prog: &Program) -> Vec<Diagnostic> {
     audit(prog).diagnostics
 }
 
-/// The secrecy diagnostics of [`check`], plus every `declassify` in the program.
 pub fn audit(prog: &Program) -> Audit {
     let index: HashMap<&str, usize> = prog
         .funcs
@@ -780,7 +744,6 @@ pub fn audit(prog: &Program) -> Audit {
         ret: Tree::Leaf(0),
     };
     a.sums = vec![empty; prog.funcs.len()];
-    // Summaries only grow, and recursion is rejected, so this terminates.
     loop {
         let next: Vec<Summary> = (0..prog.funcs.len()).map(|f| a.run(f).sum).collect();
         if next == a.sums {
@@ -794,7 +757,6 @@ pub fn audit(prog: &Program) -> Audit {
     for func in 0..prog.funcs.len() + prog.tests.len() {
         let cx = a.run(func);
         let mut found = cx.reports;
-        // A precompile's reference body must accept every operand its contract lets be secret.
         if let Some(public) = prog.funcs.get(func).and_then(|f| prim_public(&f.name)) {
             let sum = &a.sums[func];
             for leaf in sum.leaves.iter().filter(|l| !public.contains(&l.param)) {

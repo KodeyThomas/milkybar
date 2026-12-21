@@ -1,17 +1,10 @@
-//! Terminal graphics: verdict badges and gas bars on stdout, a progress line
-//! on stderr (the attack chart is in [`crate::chart`]).
-//!
-//! Both are drawn only when their stream is a terminal; anywhere else (a pipe,
-//! a file, CI) the output is the plain text, byte for byte. Color follows
-//! `--color` and `NO_COLOR` (see [`crate::diag`]); glyphs fall back to ASCII
-//! when the locale is not UTF-8.
-
 use std::io::{IsTerminal, Write};
 use std::sync::mpsc::{self, RecvTimeoutError, Sender};
 use std::thread::{self, JoinHandle};
 use std::time::{Duration, Instant};
 
-/// Test-only hook: when set, stdout and stderr count as terminals.
+use crate::style::{ALERT, BOLD, CYAN, DIM, GREEN, RED, Style};
+
 const FORCE_TTY: &str = "MILKYBAR_TEST_FORCE_TTY";
 
 fn forced() -> bool {
@@ -26,8 +19,6 @@ pub fn stderr_is_tty() -> bool {
     forced() || std::io::stderr().is_terminal()
 }
 
-/// Whether the terminal takes UTF-8: the first set of `LC_ALL`, `LC_CTYPE`
-/// and `LANG` names it. Unset everywhere means the C locale, so ASCII.
 pub fn unicode() -> bool {
     ["LC_ALL", "LC_CTYPE", "LANG"]
         .iter()
@@ -38,38 +29,83 @@ pub fn unicode() -> bool {
         })
 }
 
-fn render_badge(label: &str, color: bool) -> String {
-    if !color {
-        return format!("{:<13}", format!("[{label}]"));
-    }
-    // Bold black on a background; the label, not the color, carries the meaning.
-    let bg = match label {
-        "HOLDS" => "42",
-        "ATTACK" => "41",
-        "UNKNOWN" => "43",
-        _ => "47",
-    };
-    format!("\x1b[1;30;{bg}m {label:<11} \x1b[0m")
+fn glyph(st: Style, unicode: &'static str, ascii: &'static str) -> &'static str {
+    if st.unicode { unicode } else { ascii }
 }
 
-/// The verdict line: `line N: GOAL  LABEL` when piped, the badge first on a terminal.
-pub fn verdict_line(line: usize, goal: &str, label: &str) -> String {
+fn detail(st: Style, detail: &str) -> String {
+    let grouped: String = detail
+        .split(' ')
+        .map(|w| {
+            let digits = w.trim_end_matches(',');
+            match digits.parse::<u64>() {
+                Ok(n) if digits.len() > 4 => {
+                    format!("{}{}", crate::style::group_digits(n), &w[digits.len()..])
+                }
+                _ => w.to_string(),
+            }
+        })
+        .collect::<Vec<_>>()
+        .join(" ");
+    st.paint(DIM, &grouped)
+}
+
+pub fn pass(name: &str, note: &str) {
+    if !stdout_is_tty() {
+        return println!("ok: {name} ({note})");
+    }
+    let st = Style::detect();
+    let mark = st.paint(GREEN, glyph(st, "✓", "ok"));
+    println!("  {mark} {name}  {}", detail(st, note));
+}
+
+pub fn fail(name: &str, note: &str) {
+    if !stdout_is_tty() {
+        return println!("FAIL {name} ({note})");
+    }
+    let st = Style::detect();
+    let mark = st.paint(ALERT, glyph(st, "✗", "FAIL"));
+    println!("  {mark} {name}  {}", st.paint(RED, note));
+}
+
+pub fn file_failed(path: &str, why: &str) {
+    if !stdout_is_tty() {
+        return println!("FAIL {path}: {why}");
+    }
+    let st = Style::detect();
+    let mark = st.paint(ALERT, glyph(st, "✗", "FAIL"));
+    println!(
+        "\n{}\n  {mark} {}",
+        st.paint(BOLD, path),
+        st.paint(RED, why)
+    );
+}
+
+pub fn file_header(path: &str) {
     if stdout_is_tty() {
-        let badge = render_badge(label, crate::diag::use_color());
-        format!("  {badge} line {line}: {goal}")
+        println!("\n{}", Style::detect().paint(BOLD, path));
     } else {
-        format!("  line {line}: {goal}  {label}")
+        println!("== {path} ==");
     }
 }
 
-/// A live status line on stderr, redrawn at most ten times a second and
-/// cleared when dropped. Inert unless stderr is a terminal (and not `TERM=dumb`).
+pub fn tally(parts: &[(usize, &str, &str)], elapsed: Duration) -> String {
+    let st = Style::detect();
+    let sep = format!(" {} ", st.paint(DIM, st.dot()));
+    let parts: Vec<String> = parts
+        .iter()
+        .map(|&(n, name, ink)| st.paint(if n > 0 { ink } else { DIM }, &format!("{n} {name}")))
+        .collect();
+    let time = st.paint(DIM, &format!("in {:.1}s", elapsed.as_secs_f64()));
+    format!("  {}  {time}", parts.join(&sep))
+}
+
 pub struct Progress(Option<(Sender<()>, JoinHandle<()>)>);
 
 impl Progress {
-    pub fn start(message: impl Into<String>) -> Progress {
+    pub fn start(message: impl Into<String>) -> Self {
         if !stderr_is_tty() || std::env::var("TERM").is_ok_and(|t| t == "dumb") {
-            return Progress(None);
+            return Self(None);
         }
         let message = message.into();
         let (unicode, color) = (unicode(), crate::diag::use_color());
@@ -89,7 +125,7 @@ impl Progress {
             let _ = write!(stderr, "\r\x1b[2K");
             let _ = stderr.flush();
         });
-        Progress(Some((stop, draw)))
+        Self(Some((stop, draw)))
     }
 }
 
@@ -111,15 +147,14 @@ fn frame(tick: usize, elapsed: Duration, message: &str, unicode: bool, color: bo
         ASCII[tick % ASCII.len()]
     };
     let secs = elapsed.as_secs_f64();
-    if color {
-        format!("\x1b[36m{spin}\x1b[0m {message}  \x1b[2m{secs:.1}s\x1b[0m")
-    } else {
-        format!("{spin} {message}  {secs:.1}s")
-    }
+    let style = Style { color, unicode };
+    format!(
+        "{} {message}  {}",
+        style.paint(CYAN, &spin.to_string()),
+        style.paint(DIM, &format!("{secs:.1}s"))
+    )
 }
 
-/// One gas bar per row, `name  ▕███▍    ▏ gas`, each scaled to the largest
-/// gas, or with `limit` to the limit, followed by the percentage of it.
 pub fn gas_bars(rows: &[(&str, u64)], limit: Option<u64>) -> Vec<String> {
     let (unicode, color) = (unicode(), crate::diag::use_color());
     let scale = limit.unwrap_or_else(|| rows.iter().map(|r| r.1).max().unwrap_or(0));
@@ -144,12 +179,9 @@ pub fn gas_bars(rows: &[(&str, u64)], limit: Option<u64>) -> Vec<String> {
         .collect()
 }
 
-/// A bar 24 cells wide, filled in `gas / scale`: in eighths of a cell between
-/// `▕` and `▏`, or in whole `#` cells between `[` and `]` without UTF-8.
 fn render_bar(gas: u64, scale: u64, unicode: bool, color: bool) -> String {
     const WIDTH: u64 = 24;
     let steps = if unicode { 8 } else { 1 };
-    // Rounded up, so any gas at all shows.
     let filled = match scale {
         0 => 0,
         s => (u128::from(gas.min(s)) * u128::from(WIDTH * steps)).div_ceil(u128::from(s)) as u64,
@@ -162,43 +194,13 @@ fn render_bar(gas: u64, scale: u64, unicode: bool, color: bool) -> String {
     let empty = WIDTH as usize - full as usize - usize::from(part > 0);
     let rest = (if unicode { " " } else { "." }).repeat(empty);
     let (open, close) = if unicode { ('▕', '▏') } else { ('[', ']') };
-    if color {
-        format!("{open}\x1b[36m{fill}\x1b[0m{rest}{close}")
-    } else {
-        format!("{open}{fill}{rest}{close}")
-    }
+    let fill = Style { color, unicode }.paint(CYAN, &fill);
+    format!("{open}{fill}{rest}{close}")
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    #[test]
-    fn badges_snapshot() {
-        let all = ["HOLDS", "ATTACK", "UNKNOWN", "UNSUPPORTED", "VACUOUS"];
-        let plain: Vec<String> = all.iter().map(|l| render_badge(l, false)).collect();
-        assert_eq!(
-            plain,
-            [
-                "[HOLDS]      ",
-                "[ATTACK]     ",
-                "[UNKNOWN]    ",
-                "[UNSUPPORTED]",
-                "[VACUOUS]    "
-            ]
-        );
-        let colored: Vec<String> = all.iter().map(|l| render_badge(l, true)).collect();
-        assert_eq!(
-            colored,
-            [
-                "\x1b[1;30;42m HOLDS       \x1b[0m",
-                "\x1b[1;30;41m ATTACK      \x1b[0m",
-                "\x1b[1;30;43m UNKNOWN     \x1b[0m",
-                "\x1b[1;30;47m UNSUPPORTED \x1b[0m",
-                "\x1b[1;30;47m VACUOUS     \x1b[0m"
-            ]
-        );
-    }
 
     #[test]
     fn bars_snapshot() {
@@ -215,12 +217,10 @@ mod tests {
             render_bar(0, 0, true, false),
             format!("▕{}▏", " ".repeat(24))
         );
-        // A sliver of gas still shows; ASCII rounds up to a whole cell.
         assert_eq!(
             render_bar(1, 1000, false, false),
             format!("[#{}]", ".".repeat(23))
         );
-        // ASCII fallback, and color.
         assert_eq!(
             render_bar(1, 2, false, false),
             format!("[{}{}]", "#".repeat(12), ".".repeat(12))
@@ -236,7 +236,6 @@ mod tests {
         let t = Duration::from_millis(1300);
         assert_eq!(frame(0, t, "searching", true, false), "⠋ searching  1.3s");
         assert_eq!(frame(11, t, "searching", true, false), "⠙ searching  1.3s");
-        // ASCII fallback.
         assert_eq!(frame(0, t, "searching", false, false), "| searching  1.3s");
         assert_eq!(frame(3, t, "searching", false, false), "\\ searching  1.3s");
         assert_eq!(

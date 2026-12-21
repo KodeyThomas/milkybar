@@ -1,17 +1,9 @@
-//! The `lib/lang` scalar multiplications (`emul`, `pmul`, by the generator's table and by the
-//! generic window), Ristretto255 encoding and ECDH run in constant time on the VM: for scalars
-//! such as 1, order - 1 and a random one, the whole observed trace (every executed pc and
-//! opcode with its gas, every branch direction and memory access) digests to the same value,
-//! so gas is equal too. The field arithmetic is the `vm-isa-2` precompiles.
-
 use milkybar_lang::module;
 use milkybar_lang::u256::U256;
 use milkybar_lang::value::Value;
 use milkybar_lower::lower_program;
 use milkybar_vm::{Outcome, Profile, TraceDigest};
 
-/// Lowers `entry_src`, whose `secret_mul(k: u256)` multiplies a fixed point by `k`, and asserts
-/// identical traces for every scalar.
 fn assert_constant_time(lib: &str, entry_src: &str, scalars: &[&str]) {
     let program = milkybar_lang::compile_root("entry.mb", |p| match p {
         "entry.mb" => Some(entry_src.to_string()),
@@ -63,7 +55,6 @@ fn ed25519_emul_trace_is_independent_of_the_scalar() {
 
 #[test]
 fn ed25519_emul_generic_window_trace_is_independent_of_the_scalar() {
-    // B scaled to Z = 2: other coordinates than `B`, so `emul` takes the generic window.
     assert_constant_time(
         "ed25519.mb",
         "import \"std/ed25519.mb\" as ed;
@@ -86,7 +77,6 @@ fn ed25519_emul_generic_window_trace_is_independent_of_the_scalar() {
 
 #[test]
 fn secp256k1_pmul_generic_window_trace_is_independent_of_the_scalar() {
-    // A point other than G, so `pmul` takes the generic window, not `pmul_base`.
     assert_constant_time(
         "secp256k1.mb",
         "import \"std/secp256k1.mb\" as secp;
@@ -130,8 +120,6 @@ fn ristretto255_encode_of_a_secret_multiple_is_constant_time() {
 
 #[test]
 fn secp256k1_ecdh_is_constant_time_in_the_scalar() {
-    // The ECDH Wycheproof entry with a fixed public key; scalar 0 is rejected without a
-    // different trace.
     assert_constant_time(
         "ecdh_secp256k1.mb",
         r#"import "std/ecdh_secp256k1.mb" as ecdh;

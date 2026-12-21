@@ -1,6 +1,3 @@
-//! Strict canonical JSON (sorted keys, no whitespace, minimal escapes). Number tokens parse only so
-//! typed decoding can reject them with `E_FIELD_TYPE`.
-
 use std::collections::BTreeMap;
 
 use crate::digest::MAX_FILE_BYTES;
@@ -16,61 +13,60 @@ pub enum Value {
     Bool(bool),
     Number(String),
     String(String),
-    Array(Vec<Value>),
-    Object(BTreeMap<String, Value>),
+    Array(Vec<Self>),
+    Object(BTreeMap<String, Self>),
 }
 
 impl Value {
-    pub fn object(pairs: impl IntoIterator<Item = (&'static str, Value)>) -> Value {
+    pub fn object(pairs: impl IntoIterator<Item = (&'static str, Self)>) -> Self {
         let mut map = BTreeMap::new();
         for (k, v) in pairs {
             map.insert(k.to_string(), v);
         }
-        Value::Object(map)
+        Self::Object(map)
     }
 
-    pub fn array(items: impl IntoIterator<Item = Value>) -> Value {
-        Value::Array(items.into_iter().collect())
+    pub fn array(items: impl IntoIterator<Item = Self>) -> Self {
+        Self::Array(items.into_iter().collect())
     }
 
-    pub fn string(s: impl Into<String>) -> Value {
-        Value::String(s.into())
+    pub fn string(s: impl Into<String>) -> Self {
+        Self::String(s.into())
     }
 
-    pub fn bool(b: bool) -> Value {
-        Value::Bool(b)
+    pub fn bool(b: bool) -> Self {
+        Self::Bool(b)
     }
 
-    pub fn as_object(&self) -> Option<&BTreeMap<String, Value>> {
+    pub fn as_object(&self) -> Option<&BTreeMap<String, Self>> {
         match self {
-            Value::Object(map) => Some(map),
+            Self::Object(map) => Some(map),
             _ => None,
         }
     }
 
-    pub fn as_array(&self) -> Option<&[Value]> {
+    pub fn as_array(&self) -> Option<&[Self]> {
         match self {
-            Value::Array(items) => Some(items),
+            Self::Array(items) => Some(items),
             _ => None,
         }
     }
 
     pub fn as_str(&self) -> Option<&str> {
         match self {
-            Value::String(s) => Some(s),
+            Self::String(s) => Some(s),
             _ => None,
         }
     }
 
     pub fn as_bool(&self) -> Option<bool> {
         match self {
-            Value::Bool(b) => Some(*b),
+            Self::Bool(b) => Some(*b),
             _ => None,
         }
     }
 }
 
-/// Canonical serialization of a `Value`.
 pub fn to_canonical_bytes(value: &Value) -> Vec<u8> {
     let mut out = String::new();
     write_value(value, &mut out);
@@ -134,7 +130,6 @@ pub fn write_string(s: &str, out: &mut String) {
     out.push('"');
 }
 
-/// Parse canonical JSON bytes with the v1 file/depth/array/string limits.
 pub fn parse_canonical_bytes(input: &[u8]) -> Result<Value, Error> {
     if input.len() > MAX_FILE_BYTES {
         return Err(Error::new(
@@ -183,7 +178,7 @@ fn is_ws(b: u8) -> bool {
     matches!(b, b' ' | b'\t' | b'\n' | b'\r')
 }
 
-impl<'a> Parser<'a> {
+impl Parser<'_> {
     fn peek_byte(&self) -> Option<u8> {
         self.input.as_bytes().get(self.pos).copied()
     }
@@ -473,8 +468,6 @@ fn hex_val(b: u8) -> u8 {
     }
 }
 
-/// Verify that `bytes` are valid canonical JSON and equal to the canonical
-/// serialization of the parsed value. Returns the parsed value.
 pub fn parse_strict_canonical(bytes: &[u8]) -> Result<Value, Error> {
     let value = parse_canonical_bytes(bytes)?;
     let canonical = to_canonical_bytes(&value);

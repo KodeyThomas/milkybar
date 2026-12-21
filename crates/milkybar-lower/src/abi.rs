@@ -1,19 +1,3 @@
-//! Typed entry ABI: shapes, the entry manifest, and argument/result codecs.
-//!
-//! The VM initial stack carries words only. An entry parameter is encoded as
-//! a sequence of big-endian 32-byte words in the order a caller pushes them
-//! (`arg_0` deepest): scalars take one word, fixed byte arrays take packed
-//! 32-byte words in memory order, and `bytes` takes `ceil(len / 32)` packed
-//! message words followed by one length word. A `bytes` parameter's word
-//! count depends on the input length, while a VM function's declared `nargs`
-//! is static, so lowering is specialized to the message-word count declared
-//! in [`EntryShape`]; [`Manifest::encode_args`] rejects an input whose word
-//! count does not match that declaration.
-//!
-//! A result may also be a struct whose fields are all fixed byte arrays (WS14
-//! M7). It is flattened in field order, so its bytes, words and gas are those of
-//! a `[u8; N]` result of the summed length, and only the decoded value differs.
-
 use std::collections::BTreeMap;
 use std::fmt;
 
@@ -31,14 +15,6 @@ pub(crate) fn ceil_words(len: u64) -> u64 {
     len.div_ceil(32)
 }
 
-/// Declared word capacities for `bytes` entry parameters and results.
-///
-/// A `bytes` parameter lowered with `message_words = k` can serve every input
-/// with `ceil(len / 32) == k`; its entry function consumes `k + 1` stack
-/// words (message words followed by the length word). A `bytes` result with
-/// `capacity_words = r` can return values up to `32 * r` bytes; the source
-/// function returns `r` packed words plus a length word, and the wrapper
-/// emits `RETURN(offset, length)`.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct EntryShape {
     bytes_arg_words: BTreeMap<String, u64>,
@@ -46,16 +22,16 @@ pub struct EntryShape {
 }
 
 impl EntryShape {
-    pub fn new() -> EntryShape {
-        EntryShape::default()
+    pub fn new() -> Self {
+        Self::default()
     }
 
-    pub fn with_bytes_arg(mut self, name: &str, message_words: u64) -> EntryShape {
+    pub fn with_bytes_arg(mut self, name: &str, message_words: u64) -> Self {
         self.bytes_arg_words.insert(name.to_string(), message_words);
         self
     }
 
-    pub fn with_bytes_result(mut self, capacity_words: u64) -> EntryShape {
+    pub fn with_bytes_result(mut self, capacity_words: u64) -> Self {
         self.bytes_result_words = Some(capacity_words);
         self
     }
@@ -69,20 +45,13 @@ impl EntryShape {
     }
 }
 
-/// How one entry parameter is encoded in the initial stack words.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum ArgLayout {
-    /// One word; the typed value must fit its width (or be `bool`).
     Scalar { ty: Type },
-    /// `packed_words = ceil(len / 32)` packed words in memory order, zero
-    /// padded in the final word's low bytes.
     FixedBytes { len: u64, packed_words: u64 },
-    /// `message_words` packed message words followed by one length word on
-    /// top. The manifest's `nargs` is the sum over all parameters.
     Bytes { message_words: u64 },
 }
 
-/// How the wrapper returns the entry result over `RETURN`.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum ResultLayout {
     Unit,
@@ -93,8 +62,6 @@ pub enum ResultLayout {
         len: u64,
         packed_words: u64,
     },
-    /// A struct of fixed byte arrays, returned as the `len` bytes of its fields
-    /// in order, exactly as a `[u8; len]` result.
     ByteStruct {
         name: String,
         fields: Vec<(String, u64)>,
@@ -111,9 +78,7 @@ pub struct ArgSpec {
     pub name: String,
     pub ty: Type,
     pub layout: ArgLayout,
-    /// Index of this parameter's first stack word.
     pub first_word: u16,
-    /// Total stack words consumed by this parameter.
     pub words: u16,
 }
 
@@ -121,14 +86,10 @@ pub struct ArgSpec {
 pub struct ResultSpec {
     pub ty: Type,
     pub layout: ResultLayout,
-    /// Words the source entry returns to the wrapper over `RET` (the wrapper
-    /// itself declares `nrets == 0` and returns output bytes via `RETURN`).
     pub stack_words: u16,
 }
 
 impl ResultSpec {
-    /// The result type as it crosses the ABI: `[u8; len]` for a struct of byte
-    /// arrays, whose struct id means nothing outside its program; `ty` otherwise.
     pub fn wire_type(&self) -> Type {
         match self.layout {
             ResultLayout::ByteStruct { len, .. } => {
@@ -139,18 +100,12 @@ impl ResultSpec {
     }
 }
 
-/// Entry selection, argument/result layout and rejection-tag reporting for
-/// one lowered artifact.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Manifest {
     pub symbol: String,
-    /// VM function index of the synthetic top-level entry wrapper.
     pub function_index: usize,
-    /// VM function index of the lowered source entry.
     pub source_function: usize,
     pub nargs: u16,
-    /// Always 0: the VM requires a manifest-selected top-level entry to
-    /// return no stack words; results leave through `RETURN`.
     pub nrets: u16,
     pub args: Vec<ArgSpec>,
     pub result: ResultSpec,
@@ -159,14 +114,11 @@ pub struct Manifest {
 }
 
 impl Manifest {
-    /// Resolve a 32-byte rejection tag word, reverted at `origin`, to its source site.
     pub fn rejection_tag(&self, origin: RevertOrigin, word: VmU256) -> Option<&RejectTag> {
         let tag = word.as_u64()?;
         self.rejection_tags.iter().find(|t| t.matches(origin, tag))
     }
 
-    /// Resolve `REVERT` output bytes at `origin` to a rejection tag when the output is one
-    /// 32-byte tag word.
     pub fn rejection_tag_from_output(
         &self,
         origin: RevertOrigin,
@@ -178,7 +130,6 @@ impl Manifest {
         self.rejection_tag(origin, VmU256::from_be_slice(output))
     }
 
-    /// Encode typed source values into the entry's initial stack words.
     pub fn encode_args(&self, args: &[Value]) -> Result<Vec<VmU256>, EncodeError> {
         if args.len() != self.args.len() {
             return Err(EncodeError::Arity {
@@ -229,7 +180,6 @@ impl Manifest {
         Ok(words)
     }
 
-    /// Decode `RETURN` output bytes into a typed source value.
     pub fn decode_result(&self, output: &[u8]) -> Result<Value, DecodeError> {
         match &self.result.layout {
             ResultLayout::Unit => {
@@ -452,10 +402,10 @@ pub enum EncodeError {
 impl fmt::Display for EncodeError {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
-            EncodeError::Arity { expected, found } => {
+            Self::Arity { expected, found } => {
                 write!(f, "expected {expected} arguments, found {found}")
             }
-            EncodeError::ArgumentType {
+            Self::ArgumentType {
                 index,
                 name,
                 expected,
@@ -464,7 +414,7 @@ impl fmt::Display for EncodeError {
                 f,
                 "argument {index} (`{name}`): expected `{expected}`, found {found}"
             ),
-            EncodeError::ArrayLength {
+            Self::ArrayLength {
                 index,
                 name,
                 expected,
@@ -473,10 +423,10 @@ impl fmt::Display for EncodeError {
                 f,
                 "argument {index} (`{name}`): expected {expected} elements, found {found}"
             ),
-            EncodeError::OutOfRange { index, name, ty } => {
+            Self::OutOfRange { index, name, ty } => {
                 write!(f, "argument {index} (`{name}`): value does not fit `{ty}`")
             }
-            EncodeError::BytesWordCount {
+            Self::BytesWordCount {
                 index,
                 name,
                 expected_words,
@@ -485,7 +435,7 @@ impl fmt::Display for EncodeError {
                 f,
                 "argument {index} (`{name}`): entry is lowered for {expected_words} message words, input needs {got_words}"
             ),
-            EncodeError::WordCount { expected, got } => {
+            Self::WordCount { expected, got } => {
                 write!(f, "encoded {got} words; manifest declares {expected}")
             }
         }
@@ -504,13 +454,13 @@ pub enum DecodeError {
 impl fmt::Display for DecodeError {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
-            DecodeError::OutputLength { expected, found } => {
+            Self::OutputLength { expected, found } => {
                 write!(f, "expected {expected} output bytes, found {found}")
             }
-            DecodeError::OutputTooLong { max_bytes, found } => {
+            Self::OutputTooLong { max_bytes, found } => {
                 write!(f, "output is {found} bytes; entry capacity is {max_bytes}")
             }
-            DecodeError::OutOfRange { ty } => {
+            Self::OutOfRange { ty } => {
                 write!(f, "result word does not inhabit `{ty}`")
             }
         }
@@ -518,8 +468,6 @@ impl fmt::Display for DecodeError {
 }
 
 impl std::error::Error for DecodeError {}
-
-// ---- lowering plans -------------------------------------------------------
 
 #[derive(Clone, Debug)]
 pub(crate) struct EntryPlan {
@@ -564,35 +512,36 @@ pub(crate) enum EntryResultPlan {
 impl EntryResultPlan {
     pub fn stack_words(&self) -> u64 {
         match self {
-            EntryResultPlan::Unit => 0,
-            EntryResultPlan::Scalar { .. } => 1,
-            EntryResultPlan::FixedBytes { packed_words, .. }
-            | EntryResultPlan::ByteStruct { packed_words, .. } => *packed_words,
-            EntryResultPlan::Bytes { capacity_words, .. } => capacity_words.saturating_add(1),
+            Self::Unit => 0,
+            Self::Scalar { .. } => 1,
+            Self::FixedBytes { packed_words, .. } | Self::ByteStruct { packed_words, .. } => {
+                *packed_words
+            }
+            Self::Bytes { capacity_words, .. } => capacity_words.saturating_add(1),
         }
     }
 
     pub fn ret_type(&self) -> Type {
         match self {
-            EntryResultPlan::Unit => Type::Unit,
-            EntryResultPlan::Scalar { ty }
-            | EntryResultPlan::FixedBytes { ty, .. }
-            | EntryResultPlan::ByteStruct { ty, .. }
-            | EntryResultPlan::Bytes { ty, .. } => ty.clone(),
+            Self::Unit => Type::Unit,
+            Self::Scalar { ty }
+            | Self::FixedBytes { ty, .. }
+            | Self::ByteStruct { ty, .. }
+            | Self::Bytes { ty, .. } => ty.clone(),
         }
     }
 
     pub fn layout(&self) -> ResultLayout {
         match self {
-            EntryResultPlan::Unit => ResultLayout::Unit,
-            EntryResultPlan::Scalar { ty } => ResultLayout::Scalar { ty: ty.clone() },
-            EntryResultPlan::FixedBytes {
+            Self::Unit => ResultLayout::Unit,
+            Self::Scalar { ty } => ResultLayout::Scalar { ty: ty.clone() },
+            Self::FixedBytes {
                 len, packed_words, ..
             } => ResultLayout::FixedBytes {
                 len: *len,
                 packed_words: *packed_words,
             },
-            EntryResultPlan::ByteStruct {
+            Self::ByteStruct {
                 name,
                 fields,
                 len,
@@ -604,7 +553,7 @@ impl EntryResultPlan {
                 len: *len,
                 packed_words: *packed_words,
             },
-            EntryResultPlan::Bytes { capacity_words, .. } => ResultLayout::Bytes {
+            Self::Bytes { capacity_words, .. } => ResultLayout::Bytes {
                 capacity_words: *capacity_words,
             },
         }
@@ -649,16 +598,10 @@ impl EntryPlan {
     }
 }
 
-/// The scalars the entry ABI carries: integers and `bool`. A field-typed entry
-/// parameter would need a canonical check at the boundary (WS16 §4.4), so it is
-/// rejected, like a field result; an entry converts with `F::from_u256` and
-/// `to_u256` instead.
 fn is_entry_scalar(ty: &Type) -> bool {
     matches!(ty, Type::U(_) | Type::Bool)
 }
 
-/// The name and `(field, length)` list of a struct whose every field is a
-/// fixed byte array, the one struct an entry may return.
 fn byte_struct(ty: &Type, structs: &[StructDef]) -> Option<(String, Vec<(String, u64)>)> {
     let Type::Struct(id) = ty else {
         return None;
@@ -672,9 +615,6 @@ fn byte_struct(ty: &Type, structs: &[StructDef]) -> Option<(String, Vec<(String,
     Some((def.name.clone(), fields))
 }
 
-/// Check the selected entry's signature and shape, returning its lowering
-/// plan. Signature errors are reported at the function span because the IR
-/// does not keep per-parameter spans.
 pub(crate) fn entry_plan(
     func: &ir::FuncDef,
     structs: &[StructDef],
@@ -713,8 +653,8 @@ pub(crate) fn entry_plan(
     let mut nargs_ok = true;
     for (name, ty) in &func.params {
         let layout = match ty {
-            Type::Bytes => match shape.bytes_arg_words.get(name) {
-                Some(&message_words) => {
+            Type::Bytes => {
+                if let Some(&message_words) = shape.bytes_arg_words.get(name) {
                     let words = message_words.saturating_add(1);
                     if words > u64::from(u16::MAX) {
                         errors.push(LowerError {
@@ -728,8 +668,7 @@ pub(crate) fn entry_plan(
                         continue;
                     }
                     ArgLayout::Bytes { message_words }
-                }
-                None => {
+                } else {
                     errors.push(LowerError {
                         span: func.span,
                         kind: LowerErrorKind::MissingEntryCapacity(format!("parameter `{name}`")),
@@ -737,7 +676,7 @@ pub(crate) fn entry_plan(
                     nargs_ok = false;
                     continue;
                 }
-            },
+            }
             _ if fixed_byte_array_len(ty).is_some() => {
                 let len = fixed_byte_array_len(ty).expect("checked above");
                 let packed_words = ceil_words(len);
@@ -846,8 +785,8 @@ pub(crate) fn entry_plan(
                 })
             }
         }
-        Type::Bytes => match shape.bytes_result_words {
-            Some(capacity_words) => {
+        Type::Bytes => {
+            if let Some(capacity_words) = shape.bytes_result_words {
                 let stack_words = capacity_words.saturating_add(1);
                 if stack_words > u64::from(u16::MAX) {
                     errors.push(LowerError {
@@ -864,15 +803,14 @@ pub(crate) fn entry_plan(
                         capacity_words,
                     })
                 }
-            }
-            None => {
+            } else {
                 errors.push(LowerError {
                     span: func.span,
                     kind: LowerErrorKind::MissingEntryCapacity("result".to_string()),
                 });
                 None
             }
-        },
+        }
         _ => {
             errors.push(LowerError {
                 span: func.span,

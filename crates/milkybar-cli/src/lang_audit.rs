@@ -1,6 +1,3 @@
-//! `milkybar lang audit <file.mb>... [--secret FN.PARAM]...` (WS14 M3): list every `declassify`
-//! and every sink a secret reaches, in the format of `milkybar_lang::audit`.
-
 use std::process;
 
 use milkybar_lang::audit::Bundle;

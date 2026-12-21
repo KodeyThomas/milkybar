@@ -1,6 +1,3 @@
-//! Minimal JSON for CLI output and sidecar files: null, booleans, unsigned integers, strings,
-//! arrays and objects.
-
 use std::collections::BTreeMap;
 use std::fmt;
 
@@ -10,52 +7,51 @@ pub(crate) enum Json {
     Bool(bool),
     Num(u64),
     Str(String),
-    Arr(Vec<Json>),
-    Obj(BTreeMap<String, Json>),
+    Arr(Vec<Self>),
+    Obj(BTreeMap<String, Self>),
 }
 
 impl Json {
-    pub(crate) fn obj<const N: usize>(pairs: [(&str, Json); N]) -> Json {
-        Json::Obj(pairs.into_iter().map(|(k, v)| (k.to_string(), v)).collect())
+    pub(crate) fn obj<const N: usize>(pairs: [(&str, Self); N]) -> Self {
+        Self::Obj(pairs.into_iter().map(|(k, v)| (k.to_string(), v)).collect())
     }
 
-    pub(crate) fn get(&self, key: &str) -> Result<&Json, String> {
+    pub(crate) fn get(&self, key: &str) -> Result<&Self, String> {
         match self {
-            Json::Obj(map) => map.get(key).ok_or_else(|| format!("missing field `{key}`")),
+            Self::Obj(map) => map.get(key).ok_or_else(|| format!("missing field `{key}`")),
             _ => Err(format!("expected an object with field `{key}`")),
         }
     }
 
     pub(crate) fn num(&self) -> Result<u64, String> {
         match self {
-            Json::Num(n) => Ok(*n),
+            Self::Num(n) => Ok(*n),
             _ => Err(format!("expected a number, got {self}")),
         }
     }
 
     pub(crate) fn str(&self) -> Result<&str, String> {
         match self {
-            Json::Str(s) => Ok(s),
+            Self::Str(s) => Ok(s),
             _ => Err(format!("expected a string, got {self}")),
         }
     }
 
-    pub(crate) fn arr(&self) -> Result<&[Json], String> {
+    pub(crate) fn arr(&self) -> Result<&[Self], String> {
         match self {
-            Json::Arr(items) => Ok(items),
+            Self::Arr(items) => Ok(items),
             _ => Err(format!("expected an array, got {self}")),
         }
     }
 
-    /// `None` for `null`, else the number.
     pub(crate) fn opt_num(&self) -> Result<Option<u64>, String> {
         match self {
-            Json::Null => Ok(None),
+            Self::Null => Ok(None),
             other => other.num().map(Some),
         }
     }
 
-    pub(crate) fn parse(text: &str) -> Result<Json, String> {
+    pub(crate) fn parse(text: &str) -> Result<Self, String> {
         let mut parser = Parser {
             bytes: text.as_bytes(),
             pos: 0,
@@ -70,42 +66,42 @@ impl Json {
 }
 
 impl From<u64> for Json {
-    fn from(n: u64) -> Json {
-        Json::Num(n)
+    fn from(n: u64) -> Self {
+        Self::Num(n)
     }
 }
 
 impl From<&str> for Json {
-    fn from(s: &str) -> Json {
-        Json::Str(s.to_string())
+    fn from(s: &str) -> Self {
+        Self::Str(s.to_string())
     }
 }
 
 impl From<String> for Json {
-    fn from(s: String) -> Json {
-        Json::Str(s)
+    fn from(s: String) -> Self {
+        Self::Str(s)
     }
 }
 
 impl From<Option<u64>> for Json {
-    fn from(n: Option<u64>) -> Json {
-        n.map_or(Json::Null, Json::Num)
+    fn from(n: Option<u64>) -> Self {
+        n.map_or(Self::Null, Json::Num)
     }
 }
 
-impl<T: Into<Json>> FromIterator<T> for Json {
-    fn from_iter<I: IntoIterator<Item = T>>(iter: I) -> Json {
-        Json::Arr(iter.into_iter().map(Into::into).collect())
+impl<T: Into<Self>> FromIterator<T> for Json {
+    fn from_iter<I: IntoIterator<Item = T>>(iter: I) -> Self {
+        Self::Arr(iter.into_iter().map(Into::into).collect())
     }
 }
 
 impl fmt::Display for Json {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
-            Json::Null => f.write_str("null"),
-            Json::Bool(b) => write!(f, "{b}"),
-            Json::Num(n) => write!(f, "{n}"),
-            Json::Str(s) => {
+            Self::Null => f.write_str("null"),
+            Self::Bool(b) => write!(f, "{b}"),
+            Self::Num(n) => write!(f, "{n}"),
+            Self::Str(s) => {
                 f.write_str("\"")?;
                 for c in s.chars() {
                     match c {
@@ -116,18 +112,18 @@ impl fmt::Display for Json {
                 }
                 f.write_str("\"")
             }
-            Json::Arr(items) => {
+            Self::Arr(items) => {
                 f.write_str("[")?;
                 for (i, item) in items.iter().enumerate() {
                     write!(f, "{}{item}", if i > 0 { "," } else { "" })?;
                 }
                 f.write_str("]")
             }
-            Json::Obj(map) => {
+            Self::Obj(map) => {
                 f.write_str("{")?;
                 for (i, (k, v)) in map.iter().enumerate() {
                     let sep = if i > 0 { "," } else { "" };
-                    write!(f, "{sep}{}:{v}", Json::Str(k.clone()))?;
+                    write!(f, "{sep}{}:{v}", Self::Str(k.clone()))?;
                 }
                 f.write_str("}")
             }
@@ -183,7 +179,7 @@ impl Parser<'_> {
                 }
                 Ok(Json::Obj(map))
             }
-            Some(b'[') => Ok(Json::Arr(self.seq(b']', depth, |p, d| p.value(d))?)),
+            Some(b'[') => Ok(Json::Arr(self.seq(b']', depth, Parser::value)?)),
             Some(b'"') => self.string().map(Json::Str),
             Some(b'n') if self.bytes[self.pos..].starts_with(b"null") => {
                 self.pos += 4;
@@ -212,7 +208,6 @@ impl Parser<'_> {
         }
     }
 
-    /// Comma-separated items between the opening byte at `pos` and `close`.
     fn seq<T>(
         &mut self,
         close: u8,

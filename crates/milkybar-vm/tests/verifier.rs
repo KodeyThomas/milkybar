@@ -1,5 +1,3 @@
-//! Malformed artifacts are rejected before execution with the named reason.
-
 use milkybar_vm::opcode::*;
 use milkybar_vm::profile::{MAX_ARTIFACT_BYTES, MAX_CODE_BYTES, Profile};
 use milkybar_vm::verifier::MAGIC;
@@ -7,16 +5,15 @@ use milkybar_vm::{RejectReason, verify};
 
 fn header(code_len: u32, func_count: u32) -> Vec<u8> {
     let mut v = MAGIC.to_vec();
-    v.extend_from_slice(&2u16.to_be_bytes()); // isa_version
-    v.extend_from_slice(&1u16.to_be_bytes()); // flags: the position-independent format
-    v.extend_from_slice(&2u32.to_be_bytes()); // gas_schedule_id
+    v.extend_from_slice(&2u16.to_be_bytes());
+    v.extend_from_slice(&1u16.to_be_bytes());
+    v.extend_from_slice(&2u32.to_be_bytes());
     v.extend_from_slice(&code_len.to_be_bytes());
     v.extend_from_slice(&func_count.to_be_bytes());
-    v.extend_from_slice(&0u32.to_be_bytes()); // import_count
+    v.extend_from_slice(&0u32.to_be_bytes());
     v
 }
 
-/// `(entry_pc, nargs, nrets, declared_max_stack)`
 type Func = (u32, u16, u16, u32);
 
 fn func_entry((entry_pc, nargs, nrets, max_stack): Func) -> Vec<u8> {
@@ -28,7 +25,6 @@ fn func_entry((entry_pc, nargs, nrets, max_stack): Func) -> Vec<u8> {
     v
 }
 
-/// An artifact whose header matches `funcs` and `code`.
 fn container(funcs: &[Func], code: &[u8]) -> Vec<u8> {
     let mut v = header(code.len() as u32, funcs.len() as u32);
     for f in funcs {
@@ -38,7 +34,6 @@ fn container(funcs: &[Func], code: &[u8]) -> Vec<u8> {
     v
 }
 
-/// Single-function artifact.
 fn artifact(code: &[u8], max_stack: u32) -> Vec<u8> {
     container(&[(0, 0, 0, max_stack)], code)
 }
@@ -58,7 +53,6 @@ fn cat(parts: &[&[u8]]) -> Vec<u8> {
     parts.concat()
 }
 
-/// The `Debug` text of `reason`, or just its variant name.
 fn matches_reason(reason: &RejectReason, expected: &str) -> bool {
     let debug = format!("{reason:?}");
     let name = debug.split([' ', '(', '{']).next().unwrap();
@@ -69,7 +63,6 @@ fn matches_reason(reason: &RejectReason, expected: &str) -> bool {
 fn accepts_valid_artifacts_including_reassigned_slots() {
     let profile = Profile::default_profile();
     assert!(verify(&artifact(&[STOP], 0), &profile, None).is_ok());
-    // 0x54, 0x55, 0x3D and 0x3E are assigned.
     let code = [
         PUSH0,
         MLOAD8,
@@ -185,7 +178,6 @@ fn rejections() {
             "CodeLenOutOfRange(16777217)",
         ),
     ];
-    // Unassigned and EVM-removed opcodes, including reserved `GAS` (0x5A).
     for op in [
         0x0Fu8, 0x1A, 0x20, 0x30, 0x3F, 0x4F, 0x58, 0x59, 0x5A, 0x5C, 0x5D, 0xA0, 0xA4, 0xF2, 0xF4,
         0xFA, 0xFC, 0xFF,
@@ -201,7 +193,6 @@ fn rejections() {
         );
     }
 
-    // Three words plus the callee's result exceed a three-word limit.
     let mut call = container(
         &[(0, 0, 1, 1), (2, 0, 0, 3)],
         &cat(&[&[PUSH0, RET, PUSH0, PUSH0, PUSH0], &imm(CALL, 0), &[STOP]]),
@@ -211,7 +202,6 @@ fn rejections() {
     let call = cat(&[&call[..24 + 32], &0u32.to_be_bytes(), &call[24 + 32..]]);
     let err = reject(&call, None, 3);
     assert!(matches_reason(&err, "CallResultStackOverflow"), "{err:?}");
-    // A top-level entry must exist and return nothing.
     let err = reject(&returns_one, Some(0), 1024);
     assert!(
         matches_reason(&err, "TopLevelEntryReturnsValues"),
@@ -254,7 +244,6 @@ fn reasons_display_in_words() {
     );
 }
 
-/// Function 1 at pc 1 jumps over itself to `JUMPDEST` at offset 5 (pc 6).
 fn two_with_jump(offset: u32) -> Vec<u8> {
     container(
         &[(0, 0, 0, 0), (1, 0, 0, 0)],
@@ -266,7 +255,6 @@ fn two_with_jump(offset: u32) -> Vec<u8> {
 fn isa2_jumps_are_entry_relative() {
     let art = verify(&two_with_jump(5), &profile(), None).expect("valid");
     assert_eq!((art.isa_version(), art.gas_schedule_id()), (2, 2));
-    // The absolute target 6 is relative offset 6, past function 1's `JUMPDEST`.
     let v2_abs = verify(&two_with_jump(6), &profile(), None).unwrap_err();
     assert_eq!(
         v2_abs,
@@ -277,7 +265,6 @@ fn isa2_jumps_are_entry_relative() {
 #[test]
 fn isa2_rejections() {
     let ok = two_with_jump(5);
-    // Byte offsets of function 1's table entry fields.
     let (imports, fflags, reserved) = (24 + 16 + 12, 24 + 16 + 14, 24 + 16 + 15);
     let cases: Vec<(Vec<u8>, RejectReason)> = vec![
         (with(ok.clone(), 6, &[0, 0]), RejectReason::BadFlags(0)),
@@ -286,8 +273,6 @@ fn isa2_rejections() {
             with(ok.clone(), 6, &[0x80, 1]),
             RejectReason::BadFlags(0x8001),
         ),
-        // `import_count` and `imports` are fields now: each sizes the import
-        // section, so changing one alone breaks the length or the sum.
         (
             with(ok.clone(), 20, &1u32.to_be_bytes()),
             RejectReason::LengthMismatch {
@@ -311,7 +296,7 @@ fn isa2_rejections() {
             RejectReason::UnknownFuncFlags { func: 1, fflags: 4 },
         ),
         (
-            with(ok.clone(), fflags, &[0x80]),
+            with(ok, fflags, &[0x80]),
             RejectReason::UnknownFuncFlags {
                 func: 1,
                 fflags: 0x80,
@@ -351,8 +336,6 @@ fn isa2_rejections() {
     );
 }
 
-/// A `vm-isa-2` container: each function's code, with no arguments or
-/// results, and its import list, laid out in order.
 fn container_v2(funcs: &[(Vec<u8>, &[u32])]) -> Vec<u8> {
     let code: Vec<u8> = funcs.iter().flat_map(|(c, _)| c.clone()).collect();
     let count: usize = funcs.iter().map(|(_, list)| list.len()).sum();
@@ -374,8 +357,6 @@ fn container_v2(funcs: &[(Vec<u8>, &[u32])]) -> Vec<u8> {
     v
 }
 
-/// `CALL k` for each import slot `k` in turn, then `STOP`. A `vm-isa-2`
-/// `CALL` of a function with no results pushes nothing.
 fn calls(slots: &[u32]) -> Vec<u8> {
     let mut v: Vec<u8> = slots.iter().flat_map(|&k| imm(CALL, k)).collect();
     v.push(STOP);
@@ -385,7 +366,6 @@ fn calls(slots: &[u32]) -> Vec<u8> {
 #[test]
 fn isa2_import_tables() {
     let profile = profile();
-    // 0 calls 2 then 1, and 1 calls 2: accepted, each slot naming its entry.
     let ok = container_v2(&[
         (calls(&[0, 1]), &[2, 1]),
         (calls(&[0]), &[2]),
@@ -409,12 +389,10 @@ fn isa2_import_tables() {
             container_v2(&[(calls(&[0, 1]), &[1, 1]), leaf.clone()]),
             RejectReason::ImportNotCanonical { func: 0, slot: 1 },
         ),
-        // Slot 1 is never called.
         (
             container_v2(&[(calls(&[0]), &[1, 2]), leaf.clone(), leaf.clone()]),
             RejectReason::ImportNotCanonical { func: 0, slot: 1 },
         ),
-        // Slot 1 is first called before slot 0.
         (
             container_v2(&[(calls(&[1, 0]), &[1, 2]), leaf.clone(), leaf.clone()]),
             RejectReason::ImportNotCanonical { func: 0, slot: 1 },
@@ -423,12 +401,10 @@ fn isa2_import_tables() {
             container_v2(&[(calls(&[0, 1]), &[1]), leaf.clone()]),
             RejectReason::CallIndexOutOfRange { pc: 5, index: 1 },
         ),
-        // 0 and 1 call each other.
         (
             container_v2(&[(calls(&[0]), &[1]), (calls(&[0]), &[0])]),
             RejectReason::CallCycle { func: 0 },
         ),
-        // 0 -> 1 -> 2 -> 1, where 1 also calls itself.
         (
             container_v2(&[
                 (calls(&[0]), &[1]),
@@ -472,7 +448,6 @@ fn isa2_import_tables() {
 
 #[test]
 fn isa2_self_import_is_accepted() {
-    // Function 1 imports itself; the call is never taken, so it verifies and runs.
     let skipped = cat(&[
         &[PUSH1, 1],
         &imm(JUMPI, 12),
@@ -480,7 +455,6 @@ fn isa2_self_import_is_accepted() {
         &[JUMPDEST, STOP],
     ]);
     let mut bytes = container_v2(&[(calls(&[0]), &[1]), (skipped, &[1])]);
-    // Function 1's `declared_max_stack` is 1: the condition.
     bytes[24 + 16 + 8..24 + 16 + 12].copy_from_slice(&1u32.to_be_bytes());
     let art = verify(&bytes, &profile(), Some(0)).unwrap();
     assert_eq!(art.imports(1), &[1]);
@@ -488,14 +462,11 @@ fn isa2_self_import_is_accepted() {
     assert!(matches!(out, milkybar_vm::Outcome::Success { .. }), "{out}");
 }
 
-/// Rework M4a: `MARGS` and `MRETS` change the `CALL` and `RET` stack effects, `ARGDATA*` need an
-/// argument buffer, and the top-level entry takes none.
 #[test]
 fn isa2_buffer_flags() {
     use milkybar_vm::FuncMeta;
     use milkybar_vm::asm::Program;
     let both = FuncMeta::MARGS | FuncMeta::MRETS;
-    // Function 0 takes one word and a buffer, and returns one word and a buffer.
     let program = |caller_pushes: u64, ret_height: u64| {
         let mut p = Program::new();
         let f = p.func(1, 1).flags(both);
@@ -510,7 +481,6 @@ fn isa2_buffer_flags() {
         entry.call(0).op(POP).op(STOP);
         p
     };
-    // A call pops `nargs + 2` and pushes `nrets`; `RET` needs `nrets + 2`.
     let art = program(3, 3).build(&profile(), Some(1)).unwrap();
     assert_eq!(art.funcs()[0].fflags, both);
     assert_eq!(
@@ -535,14 +505,12 @@ fn isa2_buffer_flags() {
     for (p, want) in cases {
         assert_eq!(p.build(&profile(), Some(1)).unwrap_err(), want);
     }
-    // `ARGDATA*` without `MARGS`, also under `MRETS` alone.
     for (op, flags) in [(ARGDATASIZE, 0), (ARGDATACOPY, FuncMeta::MRETS)] {
         let mut p = Program::new();
         p.func(3, 0).flags(flags).op(op).op(STOP);
         let got = p.build(&profile(), None).unwrap_err();
         assert_eq!(got, RejectReason::ArgdataWithoutBuffer { func: 0, pc: 0 });
     }
-    // A buffer function verifies on its own but is no top-level entry.
     for flags in [FuncMeta::MARGS, FuncMeta::MRETS] {
         let mut p = Program::new();
         p.func(0, 0).flags(flags).op(STOP);

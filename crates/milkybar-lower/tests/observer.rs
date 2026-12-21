@@ -1,7 +1,3 @@
-//! Observing a lowered program never changes its outcome: every `test` driver
-//! of the example and library sources that lowers today runs identically with
-//! and without the VM's stock observers.
-
 use milkybar_lower::lower_test_drivers;
 use milkybar_vm::{Profile, TraceDigest, TraceRecorder};
 
@@ -20,7 +16,7 @@ fn observed_test_drivers_match_unobserved() {
         for path in paths {
             let source = std::fs::read_to_string(&path).expect("source");
             let Ok(program) = milkybar_lang::compile(&source) else {
-                continue; // library bundles compile only with their dependencies
+                continue;
             };
             for driver in lower_test_drivers(&program, &profile) {
                 let Ok(lowered) = driver.driver else { continue };

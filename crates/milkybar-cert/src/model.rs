@@ -1,5 +1,3 @@
-//! Pinned built-in model catalog for v1 (`legacy-v1`, `vetted-builtin`).
-
 use crate::digest::{hex_of_digest, sha256_bytes};
 use crate::json::{Value, to_canonical_bytes};
 use crate::schema::{GroupParameters, HashParameters, ModelDeclaration, ModelParameters};

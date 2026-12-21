@@ -1,11 +1,3 @@
-//! Position independence of `vm-isa-2`: the same functions assembled in
-//! shuffled layouts, with unrelated padding functions between them, encode
-//! their bodies identically, have equal function hashes, and run identically
-//! once every pc and function index is mapped to `(function, offset)`. The
-//! set includes a self-recursive function, run to a few depths and past the
-//! profile's call depth, and a callee's `REVERT`, which ends the execution
-//! with the same origin in every layout.
-
 use std::collections::{HashMap, HashSet};
 
 use milkybar_vm::asm::{FuncAsm, Program};
@@ -15,30 +7,25 @@ use milkybar_vm::{
 };
 
 const DUP2: u8 = DUP1 + 1;
-/// Collatz steps allowed before `collatz_len` traps.
 const STEP_LIMIT: u64 = 100;
-/// The input `sum_to` rejects.
 const REJECTED: u64 = 13;
 
-/// The global index of every function by name.
 struct Index {
     at: HashMap<&'static str, u32>,
 }
 
 impl Index {
-    /// `CALL name`.
     fn call<'f>(&self, f: &'f mut FuncAsm, name: &str) -> &'f mut FuncAsm {
         f.call(self.at[name])
     }
 }
 
-/// `n -> 1 + 2 + ... + n`, by a counted loop; reverts on [`REJECTED`].
 fn sum_to(_: &Index) -> FuncAsm {
     let mut f = FuncAsm::new(1, 1);
     f.op(DUP1).push_u64(REJECTED).op(EQ).op(ISZERO).jumpi("ok");
     f.push_u64(7).push_u64(0).op(MSTORE8);
     f.push_u64(1).push_u64(0).op(REVERT);
-    f.label("ok").push_u64(0).label("loop"); // n acc
+    f.label("ok").push_u64(0).label("loop");
     f.op(DUP2).op(ISZERO).jumpi("done");
     f.op(DUP2)
         .op(ADD)
@@ -52,7 +39,6 @@ fn sum_to(_: &Index) -> FuncAsm {
     f
 }
 
-/// One Collatz step: `x / 2` or `3x + 1`.
 fn collatz_step(_: &Index) -> FuncAsm {
     let mut f = FuncAsm::new(1, 1);
     f.op(DUP1).push_u64(1).op(AND).jumpi("odd");
@@ -62,10 +48,9 @@ fn collatz_step(_: &Index) -> FuncAsm {
     f
 }
 
-/// Steps from `x` to 1; traps with reason 7 past [`STEP_LIMIT`].
 fn collatz_len(ix: &Index) -> FuncAsm {
     let mut f = FuncAsm::new(1, 1);
-    f.push_u64(0).label("loop"); // x c
+    f.push_u64(0).label("loop");
     f.op(DUP2).push_u64(1).op(EQ).jumpi("done");
     f.push_u64(STEP_LIMIT)
         .op(DUP2)
@@ -79,7 +64,6 @@ fn collatz_len(ix: &Index) -> FuncAsm {
     f
 }
 
-/// Reverts on 0; otherwise returns `sum_to(n)` and `collatz_len(n)`.
 fn entry(ix: &Index) -> FuncAsm {
     let mut f = FuncAsm::new(1, 0);
     f.op(DUP1).jumpi("go").op(PUSH0).op(PUSH0).op(REVERT);
@@ -90,7 +74,6 @@ fn entry(ix: &Index) -> FuncAsm {
     f
 }
 
-/// `n -> n == 0 ? 0 : 1 + countdown(n - 1)`: a self-import.
 fn countdown(ix: &Index) -> FuncAsm {
     let mut f = FuncAsm::new(1, 1);
     f.op(DUP1).op(ISZERO).jumpi("base");
@@ -100,7 +83,6 @@ fn countdown(ix: &Index) -> FuncAsm {
     f
 }
 
-/// Returns `countdown(n)`.
 fn recurse(ix: &Index) -> FuncAsm {
     let mut f = FuncAsm::new(1, 0);
     ix.call(&mut f, "countdown").push_u64(0).op(MSTORE);
@@ -108,7 +90,6 @@ fn recurse(ix: &Index) -> FuncAsm {
     f
 }
 
-/// A never-called function of a size set by `k`, with its own jumps.
 fn padding(k: usize) -> FuncAsm {
     let mut f = FuncAsm::new(0, 0);
     f.jump("body").label("body");
@@ -119,7 +100,6 @@ fn padding(k: usize) -> FuncAsm {
     f
 }
 
-/// Builds a function, given the global index of every function by name.
 type Build = fn(&Index) -> FuncAsm;
 
 const SUBJECTS: [(&str, Build); 6] = [
@@ -131,19 +111,16 @@ const SUBJECTS: [(&str, Build); 6] = [
     ("recurse", recurse),
 ];
 
-/// One assembled layout: the function at each global index, by name.
 struct Layout {
     names: Vec<&'static str>,
     art: VerifiedArtifact,
     bytes: Vec<u8>,
 }
 
-/// The subjects and `pads` padding functions in an order drawn from `seed`.
 fn layout(seed: u64, pads: usize, profile: &Profile) -> Layout {
     let pad_names = ["pad0", "pad1", "pad2", "pad3", "pad4"];
     let mut names: Vec<&'static str> = SUBJECTS.iter().map(|(n, _)| *n).collect();
     names.extend(&pad_names[..pads]);
-    // Fisher-Yates with a fixed LCG, so every layout is reproducible.
     let mut state = seed;
     for i in (1..names.len()).rev() {
         state = state
@@ -172,7 +149,6 @@ impl Layout {
         self.names.iter().position(|n| *n == name).unwrap()
     }
 
-    /// The code bytes of function `name`.
     fn body(&self, name: &str) -> &[u8] {
         let i = self.index(name);
         let start = self.art.funcs()[i].entry_pc as usize;
@@ -185,7 +161,6 @@ impl Layout {
         self.art.function_hash(self.index(name))
     }
 
-    /// The function containing `pc` and the offset from its `entry_pc`.
     fn locate(&self, pc: u32) -> (&'static str, u32) {
         let i = (0..self.names.len())
             .find(|&i| pc < self.art.region_end(i))
@@ -193,9 +168,6 @@ impl Layout {
         (self.names[i], pc - self.art.funcs()[i].entry_pc)
     }
 
-    /// Runs `entry(n)`; the outcome (a trap or revert located by function
-    /// name and offset) and trace with every pc and function index replaced
-    /// by a layout-free name and offset.
     fn run(&self, entry: &str, n: u64, profile: &Profile) -> (Outcome, Run) {
         let mut rec = TraceRecorder::new(1 << 20);
         let outcome = self
@@ -263,7 +235,6 @@ impl Layout {
     }
 }
 
-/// A run's layout-free trace, and the function a trap or revert stopped in.
 #[derive(Debug, PartialEq)]
 struct Run {
     stopped: &'static str,
@@ -303,7 +274,6 @@ fn shuffled_layouts_run_identically() {
             assert_eq!(l.hash(name), hash, "{name} hashes differently");
         }
     }
-    // The hashes tell the subjects apart.
     let hashes: HashSet<[u8; 32]> = SUBJECTS.iter().map(|(n, _)| layouts[0].hash(n)).collect();
     assert_eq!(hashes.len(), SUBJECTS.len());
     let cases = [(0, &profile), (1, &profile), (6, &profile), (7, &profile)];
@@ -323,8 +293,6 @@ fn shuffled_layouts_run_identically() {
             Outcome::OutOfGas { .. } => ("out of gas", want.1.stopped),
         });
     }
-    // The cases cover a revert in the entry and in a callee, successes, a
-    // trap and running out of gas.
     let want = [
         ("revert", "entry"),
         ("success", ""),
@@ -335,8 +303,6 @@ fn shuffled_layouts_run_identically() {
         ("out of gas", ""),
     ];
     assert_eq!(kinds, want);
-    // The callee's `REVERT` ends the execution at its own offset, with its
-    // output, and no `RET` follows the `CALL`.
     let (outcome, run) = layouts[0].run("entry", REJECTED, &profile);
     let at = layouts[0]
         .body("sum_to")
@@ -368,7 +334,6 @@ fn self_recursion_runs_identically() {
             .iter()
             .filter(|(name, e)| *name == "countdown" && matches!(e, Event::Call { .. }))
             .count() as u64;
-        // `recurse` and `n` nested `countdown` frames fit in `call_depth` frames.
         if n < depth - 1 {
             let mut word = [0u8; 32];
             word[24..].copy_from_slice(&n.to_be_bytes());
@@ -379,8 +344,6 @@ fn self_recursion_runs_identically() {
             );
             assert_eq!(calls, n + 1);
         } else {
-            // The call that would open frame `call_depth + 1`, at the same
-            // place in every layout.
             let Outcome::Trap { kind, pc, .. } = want.0 else {
                 panic!("n = {n}: {}", want.0)
             };
@@ -398,9 +361,6 @@ fn self_recursion_runs_identically() {
     }
 }
 
-/// A caller's hash binds its callee's: two artifacts whose caller bodies are
-/// byte-identical, calling leaves that differ, give the callers different
-/// hashes.
 #[test]
 fn hash_binds_the_callee() {
     let hashes = |leaf_value: u64| {

@@ -1,6 +1,3 @@
-//! Adapters for the committed public vector suites and the declared
-//! Wycheproof/Ed25519 verification policies.
-
 use std::fs;
 use std::path::Path;
 
@@ -323,8 +320,6 @@ fn check_ecdsa_wycheproof(oracle: &ReferenceOracle, vectors_dir: &Path) -> Suite
                 "invalid" => false,
                 "acceptable" => {
                     acceptable += 1;
-                    // Policy: strict DER + valid ECDSA (high-S accepted).
-                    // No acceptable cases exist in this pinned Wycheproof file.
                     false
                 }
                 other => panic!("unknown Wycheproof result {other}"),
@@ -381,8 +376,6 @@ fn parse_der_tlv<'a>(data: &'a [u8], pos: &mut usize, tag: u8) -> Result<&'a [u8
     Ok(value)
 }
 
-/// Strict DER SubjectPublicKeyInfo parser for secp256k1:
-/// SEQUENCE { SEQUENCE { id-ecPublicKey, secp256k1 }, BIT STRING (0 unused) }.
 fn parse_secp256k1_spki(der: &[u8]) -> Option<Vec<u8>> {
     let mut pos = 0usize;
     let outer = parse_der_tlv(der, &mut pos, 0x30).ok()?;
@@ -442,10 +435,6 @@ fn check_ecdh_wycheproof(oracle: &ReferenceOracle, vectors_dir: &Path) -> SuiteR
                 .iter()
                 .map(|v| v.as_str().expect("flag"))
                 .collect();
-            // Explicit Wycheproof acceptable policy for this suite:
-            // accept only a canonical compressed SEC1 point in a strict
-            // secp256k1 SPKI; malformed ASN.1 and non-secp256k1/unnamed-curve
-            // parameter sets are declared rejections.
             let expect_accept = match result {
                 "valid" => true,
                 "invalid" => false,
@@ -532,7 +521,6 @@ fn check_ed25519_wycheproof(oracle: &ReferenceOracle, vectors_dir: &Path) -> Sui
                 .iter()
                 .map(|v| v.as_str().expect("flag"))
                 .collect();
-            // Strict policy: valid vectors pass; invalid and small/mixed-torsion acceptable keys are rejected.
             let expected = match result {
                 "valid" => true,
                 "invalid" => false,

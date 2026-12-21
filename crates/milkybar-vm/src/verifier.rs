@@ -1,12 +1,8 @@
-//! Container decoding and static verification: the only way to obtain an
-//! executable artifact.
-
 use crate::opcode::{self, Isa, is_terminal};
 use crate::precompile;
 use crate::profile::{MAX_ARTIFACT_BYTES, MAX_CODE_BYTES, MAX_FUNC_COUNT, Profile};
 
 pub const MAGIC: [u8; 4] = *b"MBVM";
-/// The only version the verifier accepts, which the assembler and lowering emit.
 pub const ISA_VERSION: u16 = 2;
 pub const HEADER_BYTES: usize = 24;
 pub const FUNC_ENTRY_BYTES: usize = 16;
@@ -17,49 +13,36 @@ pub struct FuncMeta {
     pub nargs: u16,
     pub nrets: u16,
     pub declared_max_stack: u32,
-    /// Function flags, [`FuncMeta::MARGS`] and [`FuncMeta::MRETS`].
     pub fflags: u8,
 }
 
 impl FuncMeta {
-    /// `fflags` bit 0: a `CALL` also pops `len` and `offset` and copies that
-    /// range of the caller's memory into the callee's argument buffer.
     pub const MARGS: u8 = 1;
-    /// `fflags` bit 1: `RET` also pops `len` and `offset` and copies that range
-    /// of the callee's memory into the caller's return data.
     pub const MRETS: u8 = 2;
 
     pub fn margs(&self) -> bool {
-        self.fflags & FuncMeta::MARGS != 0
+        self.fflags & Self::MARGS != 0
     }
 
     pub fn mrets(&self) -> bool {
-        self.fflags & FuncMeta::MRETS != 0
+        self.fflags & Self::MRETS != 0
     }
 
-    /// The words a `CALL` of this function pops: `nargs`, plus the buffer's
-    /// `offset` and `len` under `MARGS`.
     pub fn call_pops(&self) -> u64 {
         u64::from(self.nargs) + 2 * u64::from(self.margs())
     }
 
-    /// The exact stack height at this function's `RET`: `nrets`, plus the
-    /// buffer's `offset` and `len` under `MRETS`.
     pub fn ret_height(&self) -> u64 {
         u64::from(self.nrets) + 2 * u64::from(self.mrets())
     }
 }
 
-/// A verified, immutable artifact. Only the verifier constructs one.
 #[derive(Clone, Debug)]
 pub struct VerifiedArtifact {
     code: Vec<u8>,
     funcs: Vec<FuncMeta>,
-    /// Exclusive end of each function region.
     region_end: Vec<u32>,
-    /// Each function's import list, as global function indices.
     imports: Vec<Vec<u32>>,
-    /// [`VerifiedArtifact::function_hash`] of each function.
     hashes: Vec<[u8; 32]>,
     isa: Isa,
     profile_stack_limit: u64,
@@ -81,32 +64,22 @@ pub enum RejectReason {
         actual: usize,
     },
     NonZeroReservedEntry(usize),
-    /// `vm-isa-2`: the header's `import_count` is not the sum of the table's
-    /// `imports`.
     ImportCountMismatch {
         header: u32,
         table: u64,
     },
-    /// `vm-isa-2`: an import entry names no function.
     ImportOutOfRange {
         func: usize,
         slot: u32,
         index: u32,
     },
-    /// `vm-isa-2`: an import list that is not the canonical one: `slot`
-    /// repeats an earlier entry, is never called, or is first called before
-    /// a lower slot.
     ImportNotCanonical {
         func: usize,
         slot: u32,
     },
-    /// `vm-isa-2`: the import graph has a cycle through two or more
-    /// functions, one of which is `func`. A self-import is allowed.
     CallCycle {
         func: usize,
     },
-    /// A `vm-isa-2` function-table `fflags` byte with a bit other than
-    /// `MARGS` and `MRETS`.
     UnknownFuncFlags {
         func: usize,
         fflags: u8,
@@ -142,7 +115,6 @@ pub enum RejectReason {
         pc: u32,
         op: u8,
     },
-    /// A `vm-isa-2` `XOP` whose `(op, mode)` names no precompile.
     InvalidPrecompile {
         pc: u32,
         op: u8,
@@ -160,7 +132,6 @@ pub enum RejectReason {
         pc: u32,
         target: u32,
     },
-    /// A `vm-isa-2` jump whose entry-relative offset is past its function.
     JumpOutOfFunction {
         pc: u32,
         offset: u32,
@@ -200,7 +171,6 @@ pub enum RejectReason {
         height: u64,
         expected: u64,
     },
-    /// A `CALL` immediate past the caller's import list.
     CallIndexOutOfRange {
         pc: u32,
         index: u32,
@@ -223,13 +193,10 @@ pub enum RejectReason {
         func: usize,
         nrets: u16,
     },
-    /// `vm-isa-2`: `ARGDATASIZE` or `ARGDATACOPY` in a function without
-    /// `MARGS`.
     ArgdataWithoutBuffer {
         func: usize,
         pc: u32,
     },
-    /// `vm-isa-2`: the top-level entry declares `MARGS` or `MRETS`.
     TopLevelEntryUsesBuffer {
         func: usize,
         fflags: u8,
@@ -414,12 +381,10 @@ fn be_u32(b: &[u8]) -> u32 {
     u32::from_be_bytes([b[0], b[1], b[2], b[3]])
 }
 
-/// The pc a `JUMP`/`JUMPI` at `pc` names, counting its immediate from `base`.
 fn jump_target(code: &[u8], pc: usize, base: u32) -> usize {
     base as usize + be_u32(&code[pc + 1..pc + 5]) as usize
 }
 
-/// Splits the import section into one list per function, in table order.
 fn read_imports(
     section: &[u8],
     lens: &[u16],
@@ -432,7 +397,6 @@ fn read_imports(
             table,
         });
     }
-    // `seen[g]` is the last function that imported `g`, to find duplicates.
     let mut seen = vec![usize::MAX; lens.len()];
     let mut words = section
         .as_chunks::<4>()
@@ -461,8 +425,6 @@ fn read_imports(
         .collect()
 }
 
-/// Every function, each after all of its callees: the order the hashes are
-/// computed in. Self-imports are ignored; any other cycle is `CallCycle`.
 fn callees_first(imports: &[Vec<u32>]) -> Result<Vec<usize>, RejectReason> {
     #[derive(Clone, Copy, PartialEq)]
     enum Mark {
@@ -472,7 +434,6 @@ fn callees_first(imports: &[Vec<u32>]) -> Result<Vec<usize>, RejectReason> {
     }
     let mut mark = vec![Mark::New; imports.len()];
     let mut order = Vec::with_capacity(imports.len());
-    // Iterative depth-first search: (function, next import slot to visit).
     let mut path: Vec<(usize, usize)> = Vec::new();
     for root in 0..imports.len() {
         if mark[root] != Mark::New {
@@ -504,16 +465,10 @@ fn callees_first(imports: &[Vec<u32>]) -> Result<Vec<usize>, RejectReason> {
     Ok(order)
 }
 
-/// Domain separator of the R7 function hash.
 const FN_HASH_DOMAIN: &[u8] = b"milkybar.vm.fn/1\0";
-/// R7 import-slot tags. `0x02`, a member of a recursive group, is reserved:
-/// the verifier rejects every cycle that would need it, so nothing writes it.
 const TAG_SELF: u8 = 0x00;
 const TAG_CALLEE: u8 = 0x01;
 
-/// R7's hash of every function, computed callees first. Only the function's
-/// signature, its code region and its callees' hashes go in, so a body hashes
-/// the same wherever it sits.
 fn function_hashes(
     code: &[u8],
     funcs: &[FuncMeta],
@@ -533,7 +488,7 @@ fn function_hashes(
         h.update(&f.nrets.to_be_bytes());
         h.update(&[f.fflags]);
         h.update(&f.declared_max_stack.to_be_bytes());
-        h.update(&0u16.to_be_bytes()); // labels_len: reserved, no labels
+        h.update(&0u16.to_be_bytes());
         h.update(&(body.len() as u32).to_be_bytes());
         h.update(body);
         h.update(&(imports[i].len() as u16).to_be_bytes());
@@ -551,8 +506,6 @@ fn function_hashes(
     hashes
 }
 
-/// Verifies `bytes` against `profile`. `top_entry`, when given, is the
-/// manifest-selected top-level function and must declare `nrets == 0`.
 pub fn verify(
     bytes: &[u8],
     profile: &Profile,
@@ -605,7 +558,6 @@ pub fn verify(
         let nargs = be_u16(&e[4..6]);
         let nrets = be_u16(&e[6..8]);
         let declared_max_stack = be_u32(&e[8..12]);
-        // `imports`, `fflags` and a reserved byte.
         let fflags = e[14];
         if fflags & !(FuncMeta::MARGS | FuncMeta::MRETS) != 0 {
             return Err(RejectReason::UnknownFuncFlags { func: i, fflags });
@@ -654,7 +606,6 @@ pub fn verify(
     let code = &bytes[code_at..];
     let code_len = code_len as usize;
 
-    // Linear decode: instruction boundaries, immediates, opcode validity.
     let mut len_at = vec![0u8; code_len];
     let mut pc = 0usize;
     while pc < code_len {
@@ -696,9 +647,6 @@ pub fn verify(
         }
     }
 
-    // Jump targets: same region, instruction boundary, JUMPDEST. `vm-isa-2`
-    // calls: in the import list, which is in first-use order and fully used.
-    // `ARGDATA*` only where there is an argument buffer.
     for (i, f) in funcs.iter().enumerate() {
         let start = f.entry_pc as usize;
         let end = region_end[i] as usize;
@@ -756,7 +704,6 @@ pub fn verify(
             }
             pc += len_at[pc] as usize;
         }
-        // No fallthrough out of a region.
         let mut last = start;
         while last + (len_at[last] as usize) < end {
             last += len_at[last] as usize;
@@ -777,7 +724,6 @@ pub fn verify(
     }
     let callees_first = callees_first(&imports)?;
 
-    // Static stack-height dataflow per function.
     for (fi, f) in funcs.iter().enumerate() {
         let start = f.entry_pc as usize;
         let end = region_end[fi] as usize;
@@ -881,7 +827,6 @@ pub fn verify(
                 _ => push(next)?,
             }
         }
-        // Every instruction in the region must be reachable.
         let mut pc = start;
         while pc < end {
             if height[pc - start].is_none() {
@@ -949,7 +894,6 @@ impl VerifiedArtifact {
         &self.region_end
     }
 
-    /// The global indices `func`'s `CALL k` names.
     pub fn imports(&self, func: usize) -> &[u32] {
         &self.imports[func]
     }
@@ -958,10 +902,6 @@ impl VerifiedArtifact {
         &self.imports
     }
 
-    /// The function hash of R7: SHA-256 over the function's signature, its code region and, for each
-    /// import slot, `SELF` or the callee's hash. It never depends on
-    /// `entry_pc`, global indices or anything outside the function's region
-    /// and its callees, so a body hashes the same in every artifact.
     pub fn function_hash(&self, func: usize) -> [u8; 32] {
         self.hashes[func]
     }
@@ -978,8 +918,6 @@ impl VerifiedArtifact {
         self.isa.gas_schedule_id()
     }
 
-    /// Stack limit the artifact was verified against; executing under a
-    /// smaller stack limit requires re-verification.
     pub fn profile_stack_limit(&self) -> u64 {
         self.profile_stack_limit
     }
@@ -1003,7 +941,6 @@ mod tests {
         }
     }
 
-    /// `n -> n == 0 ? 0 : 1 + f(n - 1)`, calling itself through import slot 0.
     fn countdown(me: u32) -> FuncAsm {
         let mut f = FuncAsm::new(1, 1);
         f.op(DUP1).op(ISZERO).jumpi("base");
@@ -1013,7 +950,6 @@ mod tests {
         f
     }
 
-    /// Function 0 calls 1, which calls itself.
     fn two() -> VerifiedArtifact {
         let mut p = Program::new();
         p.func(0, 0).push_u64(3).call(1).op(POP).op(STOP);
@@ -1021,7 +957,6 @@ mod tests {
         p.build(&profile(), Some(0)).unwrap()
     }
 
-    /// R7's preimage, written out field by field from the artifact.
     fn preimage(art: &VerifiedArtifact, i: usize, slots: &[u8]) -> Vec<u8> {
         let f = art.funcs()[i];
         let body = &art.code()[f.entry_pc as usize..art.region_end(i) as usize];
@@ -1051,12 +986,10 @@ mod tests {
         let art = two();
         assert_eq!(art.imports(0), &[1]);
         assert_eq!(art.imports(1), &[1]);
-        // The self-import is the `SELF` tag; the ordinary callee is `0x01 || H`.
         let h1 = digest(&preimage(&art, 1, &[TAG_SELF]));
         let h0 = digest(&preimage(&art, 0, &[&[TAG_CALLEE][..], &h1].concat()));
         assert_eq!(art.function_hash(1), h1);
         assert_eq!(art.function_hash(0), h0);
-        // Pinned with an independent SHA-256 (Python's `hashlib`) over the same preimages.
         assert_eq!(
             hex(&h1),
             "0f46604695210dfcaf09fde2e64dc04de26885d7caf1537260dc8f147cde4af0"
@@ -1067,7 +1000,6 @@ mod tests {
         );
     }
 
-    /// `fflags` is hashed: the same body with and without a buffer flag hashes differently.
     #[test]
     fn function_hash_binds_fflags() {
         let hashes: Vec<[u8; 32]> = [0, FuncMeta::MARGS, FuncMeta::MRETS, 3]
@@ -1087,13 +1019,9 @@ mod tests {
         }
     }
 
-    /// The tags are `SELF` and `0x01` only: the reserved recursive-group tag
-    /// `0x02` has no producer, because every cycle that would need one is
-    /// rejected before the hashes are computed.
     #[test]
     fn reserved_group_tag_is_never_written() {
         assert_eq!((TAG_SELF, TAG_CALLEE), (0x00, 0x01));
-        // 0 calls 1 and 2; 1 calls 2, then itself; 2 is a leaf.
         let mut p = Program::new();
         p.func(0, 0).push_u64(2).call(1).call(2).op(POP).op(STOP);
         let f1 = p.func(1, 1);
@@ -1103,7 +1031,6 @@ mod tests {
         p.func(1, 1).op(RET);
         let art = p.build(&profile(), Some(0)).unwrap();
         assert_eq!(art.imports(1), &[2, 1]);
-        // Recompute each hash with the two produced tags only.
         let mut want = [[0u8; 32]; 3];
         for i in [2, 1, 0] {
             let slots: Vec<u8> = art

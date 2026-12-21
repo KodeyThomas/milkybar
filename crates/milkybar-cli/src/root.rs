@@ -1,18 +1,10 @@
-//! Compile a `.mb` root file with its imports (WS17 M4), and locate spans in the files it loaded.
-//! `std/` paths resolve to the embedded `lib/lang`, any other import to a file on disk relative
-//! to its importer. Only the root's `test` blocks are kept, and diagnostics name the module file
-//! they fall in. A single-file program's output is unchanged: the root starts at offset 0.
-
 use std::io::{self, Read as _};
 use std::{fs, process};
 
 use milkybar_lang::{Loaded, SourceMap, Span, ir, module};
 
-/// Display path for unnamed stdin (`-`).
 pub(crate) const STDIN_DISPLAY: &str = "<stdin>";
 
-/// Read source text from disk, or from stdin when `path == "-"`.
-/// Returns `(display_path, text)`. A literal `"./-"` still reads from disk.
 pub(crate) fn read_input(
     path: &str,
     stdin_filename: Option<&str>,
@@ -31,8 +23,6 @@ pub(crate) fn read_input(
     }
 }
 
-/// Load and compile a `.mb` root file (or buffered stdin text when `path == "-"`), without
-/// printing any diagnostics. Returns `(root_path, source_text, loaded)`.
 pub(crate) fn load_source(
     path: &str,
     stdin_filename: Option<&str>,
@@ -41,7 +31,6 @@ pub(crate) fn load_source(
         eprintln!("error: {msg}");
         1
     })?;
-    // A root under a local `std/` directory is a disk file, not the standard library.
     let root = match display.starts_with("std/") {
         true => format!("./{display}"),
         false => display,
@@ -54,18 +43,16 @@ pub(crate) fn load_source(
     Ok((root, text, loaded))
 }
 
-/// Fallibly compile a `.mb` root file with its imports. Diagnostics are emitted to stderr;
-/// returns `Err(1)` for a read or compile failure.
 pub(crate) fn try_compile(path: &str) -> Result<(ir::Program, SourceMap), i32> {
     let (_, _, loaded) = load_source(path, None)?;
     for w in &loaded.warnings {
-        eprint!("{}", loaded.sources.render(w));
+        eprint!("{}", crate::diag::render_lang(w, &loaded.sources));
     }
     match loaded.program {
         Ok(program) => Ok((program, loaded.sources)),
         Err(diags) => {
             for d in &diags {
-                eprint!("{}", loaded.sources.render(d));
+                eprint!("{}", crate::diag::render_lang(d, &loaded.sources));
             }
             eprintln!("\n{} error(s)", diags.len());
             Err(1)
@@ -73,13 +60,10 @@ pub(crate) fn try_compile(path: &str) -> Result<(ir::Program, SourceMap), i32> {
     }
 }
 
-/// The root's program and the files it was loaded from.
 pub(crate) fn compile(path: &str) -> (ir::Program, SourceMap) {
     try_compile(path).unwrap_or_else(|code| process::exit(code))
 }
 
-/// Where a span starts: its 1-indexed line and column, its file's text, and the file's path
-/// unless it is the root.
 pub(crate) struct Site<'a> {
     pub line: usize,
     pub col: usize,
@@ -88,7 +72,6 @@ pub(crate) struct Site<'a> {
 }
 
 impl Site<'_> {
-    /// `L`, or `L in PATH` outside the root.
     pub fn line(&self) -> String {
         match self.module {
             None => self.line.to_string(),
@@ -96,7 +79,6 @@ impl Site<'_> {
         }
     }
 
-    /// The line's text, trimmed.
     pub fn source_line(&self) -> &str {
         self.text.lines().nth(self.line - 1).unwrap_or("").trim()
     }

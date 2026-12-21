@@ -1,6 +1,3 @@
-//! CLI checks for `milkybar lower exec`: a compiled artifact plus its sidecar manifest
-//! reproduces `lower run` exactly, and every inconsistency fails closed.
-
 use std::path::{Path, PathBuf};
 use std::process::Output;
 
@@ -15,7 +12,6 @@ fn temp_path(name: &str) -> PathBuf {
     common::temp_path("lower-exec", name)
 }
 
-/// The outcome block of a `run`/`exec` report: everything from `outcome:` on.
 fn outcome_block(output: &Output) -> String {
     let stdout = String::from_utf8_lossy(&output.stdout);
     let start = stdout.find("outcome:").expect("outcome line");
@@ -103,9 +99,6 @@ fn exec_reproduces_run_result_and_gas_for_mulmod() {
     ]);
     let all = text(&out);
     assert!(out.status.success(), "{all}");
-    // 1025 zero-divisor checks of 14 gas each: `% m` in `mulmod` and twice per `addmod` call;
-    // and two overflow checks (WS16) per `addmod` call: `m - y`, then `x - gap` or `x + y`.
-    // No success check after the 512 `addmod` calls and the wrapper's call (rework M3): -11 * 513.
     assert!(all.contains("gas_used: 187079"), "{all}");
     assert!(all.contains("source: examples/lang/modmul256.mb"), "{all}");
     assert!(!all.contains("HOLDS") && !all.contains("ATTACK"), "{all}");
@@ -166,15 +159,12 @@ fn exec_fails_closed_on_missing_or_mismatched_manifest() {
         run(&args)
     };
 
-    // Wrong argument count is a usage error.
     let out = exec(&["--arg", "1"]);
     assert_eq!(out.status.code(), Some(1), "{}", text(&out));
 
-    // Shape flags belong to the manifest.
     let out = exec(&["--bytes-result", "1"]);
     assert_eq!(out.status.code(), Some(1), "{}", text(&out));
 
-    // `--entry NAME` reads `<artifact>.NAME.manifest.json`, which must describe NAME.
     let other = format!("{}.other.manifest.json", artifact.display());
     std::fs::copy(&manifest, &other).expect("copy manifest");
     let out = exec(&["--entry", "other", "--arg", "1", "--arg", "2", "--arg", "3"]);
@@ -186,7 +176,6 @@ fn exec_fails_closed_on_missing_or_mismatched_manifest() {
     );
     std::fs::remove_file(other).expect("remove manifest");
 
-    // A manifest for a different artifact is refused.
     let original = std::fs::read_to_string(&manifest).expect("manifest");
     let hash_at = original.find("\"artifact_sha256\":\"").expect("hash field") + 19;
     let mut tampered = original.clone();
@@ -206,7 +195,6 @@ fn exec_fails_closed_on_missing_or_mismatched_manifest() {
     );
     assert!(!text(&out).contains("outcome:"), "{}", text(&out));
 
-    // A version 1 manifest, whose tags carry no scope, is refused.
     let v1 = original.replace("milkybar-lower-manifest-2", "milkybar-lower-manifest-1");
     std::fs::write(&manifest, v1).expect("write manifest");
     let out = exec(&["--arg", "1", "--arg", "2", "--arg", "3"]);
@@ -217,13 +205,11 @@ fn exec_fails_closed_on_missing_or_mismatched_manifest() {
         text(&out)
     );
 
-    // A malformed manifest is refused.
     std::fs::write(&manifest, "{\"format\":").expect("write manifest");
     let out = exec(&["--arg", "1", "--arg", "2", "--arg", "3"]);
     assert_eq!(out.status.code(), Some(1), "{}", text(&out));
     assert!(text(&out).contains("malformed manifest"), "{}", text(&out));
 
-    // A missing manifest is refused.
     std::fs::remove_file(&manifest).expect("remove manifest");
     let out = exec(&["--arg", "1", "--arg", "2", "--arg", "3"]);
     assert_eq!(out.status.code(), Some(1), "{}", text(&out));
@@ -265,7 +251,6 @@ fn exec_returns_a_struct_of_byte_arrays_as_its_flattened_bytes() {
         ran_text.contains("result: RoleOut { state: 0x0901, outbox: 0x020309 }"),
         "{ran_text}"
     );
-    // The sidecar records the wire type, so `exec` prints the same bytes, unsplit, at the same gas.
     let sidecar =
         std::fs::read_to_string(format!("{}.manifest.json", artifact.display())).expect("sidecar");
     assert!(sidecar.contains(r#""ret":"[u8; 5]""#), "{sidecar}");

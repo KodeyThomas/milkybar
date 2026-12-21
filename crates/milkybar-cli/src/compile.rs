@@ -1,9 +1,3 @@
-//! `milkybar compile <file.mb> --profile P --out DIR`: generate the implementation-language program
-//! for every role of a protocol (`crates/milkybar-proto`), lower each role to one verified artifact
-//! holding its entries and write the protocol manifest. `--emit-source-only` stops after the
-//! type-checked source. Roles lower for `vm-isa-2` on gas schedule 2, and the manifest records
-//! the ISA.
-
 use std::fs;
 use std::path::Path;
 use std::process;
@@ -44,16 +38,12 @@ pub fn compile_main(args: &crate::flags::Args) {
             Some("--profile is required unless --emit-source-only"),
         )),
     };
-    // As `milkybar run`: a protocol with static errors is never compiled.
     let (source, proto) = load_protocol(path, CheckPolicy::Refuse("compile"));
     let g = milkybar_proto::generate(&proto).unwrap_or_else(|d| {
         eprint!("{}", crate::diag::render(&d, path, &source));
         process::exit(1);
     });
-    // A generator bug, never a protocol property: refuse rather than write unchecked source.
     let prepared = milkybar_proto::artifact::prepare(&g).unwrap_or_else(|e| fail(&e, 1));
-    // WS14 M5: a secret reaching a sink in the generated program or its libraries is refused,
-    // except at a known library gap (WS14 M8, `milkybar_proto::gaps`), which is a warning.
     for d in milkybar_lang::secrecy::check(prepared.program())
         .iter()
         .filter(|d| d.severity == milkybar_lang::Severity::Error)
@@ -89,9 +79,7 @@ pub fn compile_main(args: &crate::flags::Args) {
         .lower(&profile)
         .unwrap_or_else(|e| fail(&format!("lowering failed: {e}"), 1));
     let source_path = program_path.display().to_string();
-    // A root that imports `lib/lang` modules; their spans have line 0 in the sidecars.
     let sources = &artifacts.sources;
-    // The artifact, then one `lower exec` sidecar per entry, so each entry also runs on its own.
     let emit = |role: Option<&str>, set: &LoweredSet| {
         let file = out.join(milkybar_proto::manifest::artifact_path(&g, role));
         write(&file, &set.bytes);

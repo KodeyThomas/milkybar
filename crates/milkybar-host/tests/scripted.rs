@@ -1,14 +1,9 @@
-//! Every `ATTACK` in `examples/goals/`, and in their secp256k1 twins, replays on the VM through
-//! `ScriptedNetwork` and `TraceDraws`: each session's wire bytes are the trace's, and every
-//! scripted delivery is used. `milkybar attack`'s VM replay checks the claims.
-
 use milkybar_core::attack::{AttackOptions, Verdict, attack};
 use milkybar_core::group::{self, twin};
 use milkybar_host::{Host, RecordingNetwork, ScriptedNetwork, SplitMix64, TraceDraws};
 use milkybar_proto::artifact;
 use milkybar_vm::Profile;
 
-/// The attacks replayed over every goal example, each source first passed through `map`.
 fn replay_goals(map: fn(&str) -> String) -> usize {
     let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../examples/goals");
     let mut files: Vec<_> = std::fs::read_dir(&root)
@@ -39,7 +34,6 @@ fn secp256k1_goal_attacks_replay_on_the_vm() {
     assert!(replayed >= 8, "only {replayed} attacks replayed");
 }
 
-/// Replay every attack on one protocol; the number replayed.
 fn replay(path: &std::path::Path, map: fn(&str) -> String) -> usize {
     let profile = Profile::default_profile();
     let name = path.file_name().unwrap().to_string_lossy().into_owned();
@@ -59,7 +53,7 @@ fn replay(path: &std::path::Path, map: fn(&str) -> String) -> usize {
     }
     let g = milkybar_proto::generate(&proto).unwrap();
     let artifacts = artifact::lower(&g, &profile).unwrap();
-    let mut host = Host::new(&g, &artifacts, profile.clone());
+    let mut host = Host::new(&g, &artifacts, profile);
     for (goal, trace) in &traces {
         host.sessions = trace.sessions;
         let mut net = RecordingNetwork::new(ScriptedNetwork::new(&g, trace).unwrap());

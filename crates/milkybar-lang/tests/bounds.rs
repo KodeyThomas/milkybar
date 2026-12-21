@@ -1,7 +1,3 @@
-//! WS16 §2.3 bit-length bounds: one test per rule, and a soundness property test on random
-//! programs (the interpreter never produces a value above an operation's bound, nor overflows
-//! an operation the bounds prove).
-
 use milkybar_lang::ir::{Bound, Expr, Program, Stmt};
 use milkybar_lang::{InterpOptions, Outcome, compile, run_tests};
 
@@ -23,7 +19,6 @@ fn find<'a>(stmts: &'a [Stmt], name: &str) -> Option<&'a Expr> {
     })
 }
 
-/// The bound of the operation bound to `let name` in any function or test.
 fn bound_in(program: &Program, name: &str) -> Bound {
     let value = program
         .funcs
@@ -38,7 +33,6 @@ fn bound_in(program: &Program, name: &str) -> Bound {
     }
 }
 
-/// The bound of `let t = <expr>;` in `fn f(a: u64, b: u64, s: bytes)`, after `prelude`.
 fn bound(prelude: &str, expr: &str) -> Bound {
     let src = format!(
         "const C8: u64 = 200u64;\nconst K: u64 = 8u64;\n\
@@ -188,8 +182,6 @@ fn test_bodies_are_annotated() {
     assert_eq!(bound_in(&p, "t"), b(4, true));
 }
 
-// --- Soundness on random programs ---
-
 struct Rng(u64);
 
 impl Rng {
@@ -211,17 +203,11 @@ impl Rng {
 
 const WIDTHS: [u32; 6] = [8, 16, 32, 64, 128, 256];
 
-/// How to check that an operation did not overflow, given its result.
 enum Fits {
-    /// `t >= lhs`.
     Add(String),
-    /// `lhs == 0 || t / lhs == rhs`.
     Mul(String, String),
-    /// `(t >> k) == lhs`.
     Shl(String, u32),
-    /// `(t as uN) == x`.
     Cast(String, u32),
-    /// Cannot overflow, or is never proven.
     Always,
 }
 
@@ -229,7 +215,6 @@ struct Temp {
     name: String,
     width: u32,
     fits: Fits,
-    /// The `let` line, and the same line with wrapping semantics (`+%`, a masked `as`).
     line: String,
     wrapped: String,
 }
@@ -238,14 +223,12 @@ struct Gen {
     rng: Rng,
     src: String,
     temps: Vec<Temp>,
-    /// Integer locals in scope: (name, width).
     scope: Vec<(String, u32)>,
     mutables: Vec<(String, u32)>,
     loops: u32,
 }
 
 impl Gen {
-    /// A literal whose bit length is spread evenly over `0..=w`.
     fn literal(&mut self, w: u32) -> String {
         let len = self.rng.below(u64::from(w) + 1) as u32;
         let all_ones = self.rng.below(2) == 0;
@@ -313,7 +296,6 @@ impl Gen {
                 (format!("{a} >> {k}u64"), Fits::Always)
             }
             13 => {
-                // A local: a constant amount must be below the width.
                 let k = self.rng.pick(&self.scope).0.clone();
                 let op = if self.rng.below(2) == 0 { "<<" } else { ">>" };
                 (format!("{a} {op} {k}"), Fits::Always)
@@ -336,7 +318,6 @@ impl Gen {
         let line = format!("let {name}: u{w} = {expr};");
         let wrapped = format!("let {name}: u{w} = {wrapped};");
         self.line(&line);
-        // Replaced by the checks once the bounds are known.
         self.line(&format!("//@{name}"));
         self.scope.push((name.clone(), w));
         self.temps.push(Temp {
@@ -384,8 +365,8 @@ impl Gen {
         }
     }
 
-    fn program(seed: u64) -> (String, Gen) {
-        let mut g = Gen {
+    fn program(seed: u64) -> (String, Self) {
+        let mut g = Self {
             rng: Rng(seed),
             src: String::new(),
             temps: Vec::new(),
@@ -417,7 +398,6 @@ impl Gen {
     }
 }
 
-/// The assertions that check `t` against its bound.
 fn checks(t: &Temp, bound: Bound) -> String {
     let (n, w) = (&t.name, t.width);
     let mut out = String::new();
@@ -436,9 +416,6 @@ fn checks(t: &Temp, bound: Bound) -> String {
     out
 }
 
-/// Checked arithmetic traps where the bounds do not prove an operation, so the property runs on
-/// the same program with wrapping semantics: the bounds hold for every value it computes, and an
-/// operation they prove never wraps (so its elided check could never have fired).
 #[test]
 fn bounds_are_sound_on_random_programs() {
     let (mut tight, mut proven) = (0, 0);
@@ -466,7 +443,6 @@ fn bounds_are_sound_on_random_programs() {
             );
         }
     }
-    // The property is only as strong as the bounds it checks.
     assert!(
         tight > 1000 && proven > 500,
         "tight {tight}, proven {proven}"

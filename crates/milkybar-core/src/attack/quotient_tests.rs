@@ -17,12 +17,9 @@ fn poly(terms: &[(&[(usize, u32)], u64)]) -> Poly<Scalar> {
     p
 }
 
-/// Exact division recovers the quotient whenever there is one, in any atom
-/// order, and refuses a divisor that leaves a remainder.
 #[test]
 fn exact_division() {
     let div = |a: &Poly<Scalar>, b: &Poly<Scalar>| a.exact_div(b, MAX_QUOTIENT_STEPS).unwrap();
-    // (x0 + 2*x1*x2 + 3) * (x2^2 + x0*x1) for both atom orders of the factors.
     let f = poly(&[(&[(0, 1)], 1), (&[(1, 1), (2, 1)], 2), (&[], 3)]);
     let g = poly(&[(&[(2, 2)], 1), (&[(0, 1), (1, 1)], 1)]);
     assert_eq!(div(&f.mul(&g), &g), Some(f.clone()));
@@ -31,12 +28,9 @@ fn exact_division() {
     assert_eq!(div(&x.mul(&x).mul(&x), &x.mul(&x)), Some(x.clone()));
     assert_eq!(div(&f.mul(&g).add(&x), &g), None);
     assert_eq!(div(&x, &Poly::atom(1)), None);
-    // (x + 1)^2 / (x + 1) takes exactly two reductions; two steps suffice.
     let x1 = x.add(&Poly::constant(Scalar::ONE));
     assert_eq!(x1.mul(&x1).exact_div(&x1, 2), Ok(Some(x1.clone())));
     assert_eq!(x1.mul(&x1).exact_div(&x1, 1), Err(StepsCut));
-    // x^2 + 1 = x * x + 1: one step leaves 1, which x cannot divide, so the
-    // division is settled as inexact even with no steps left.
     let sq1 = x.mul(&x).add(&Poly::constant(Scalar::ONE));
     assert_eq!(sq1.exact_div(&x, 1), Ok(None));
 }
@@ -52,8 +46,6 @@ fn secrecy(rows: &str, target: &str) -> Verdict {
     verdict(&run_src(&src), "secrecy").clone()
 }
 
-/// Revealing `x*x` and `x*x*x` gives `x = r2 / r1`; a quotient of a row by a
-/// product row gives the cofactor.
 #[test]
 fn quotients_of_observed_rows_are_derived() {
     for (rows, target) in [
@@ -69,8 +61,6 @@ fn quotients_of_observed_rows_are_derived() {
     }
 }
 
-/// No quotient exists: the goal stays undecided rather than becoming HOLDS or
-/// an unconfirmed ATTACK.
 #[test]
 fn rows_without_a_quotient_are_not_decided() {
     for rows in [

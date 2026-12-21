@@ -55,7 +55,7 @@ fn field_type_and_value_constraints() {
             c,
             &["check", "scope", "threat", "sessions"],
             Value::string("9"),
-        )
+        );
     });
     expect_code(&cert, ErrorCode::FieldType);
     let cert = mutated(|c| {
@@ -63,7 +63,7 @@ fn field_type_and_value_constraints() {
             c,
             &["check", "scope", "threat", "network"],
             Value::string("mixed"),
-        )
+        );
     });
     expect_code(&cert, ErrorCode::FieldType);
     let cert = mutated(|c| {
@@ -71,7 +71,7 @@ fn field_type_and_value_constraints() {
             c,
             &["check", "scope", "threat", "corrupt"],
             Value::array([Value::string("B"), Value::string("A")]),
-        )
+        );
     });
     expect_code(&cert, ErrorCode::FieldType);
     let cert = mutated(|c| {
@@ -79,7 +79,7 @@ fn field_type_and_value_constraints() {
             c,
             &["check", "scope", "threat", "leaks"],
             Value::array([Value::string("NoDot")]),
-        )
+        );
     });
     expect_code(&cert, ErrorCode::FieldType);
     let cert = mutated(|c| set(c, &["inputs", "model_declarations"], Value::array([])));
@@ -99,7 +99,7 @@ fn integer_and_hex_formats() {
             c,
             &["engine", "binary_sha256"],
             OTHER_HASH.trim_start_matches("0x"),
-        )
+        );
     });
     expect_code(&cert, ErrorCode::HexFormat);
 }
@@ -111,7 +111,7 @@ fn unknown_versions_are_rejected() {
             c,
             &["check", "goal", "declaration", "syntax"],
             "milkybar-goal-v2",
-        )
+        );
     });
     expect_code(&cert, ErrorCode::Version);
     let cert = mutated(|c| set_str(c, &["check", "scope", "fragment"], "other-fragment-v1"));
@@ -121,7 +121,7 @@ fn unknown_versions_are_rejected() {
             c,
             &["check", "scope", "search", "policy"],
             "mb-search-menu-v2",
-        )
+        );
     });
     expect_code(&cert, ErrorCode::Version);
     let cert = mutated(|c| set_str(c, &["model", "declaration", "format"], "mb-model-decl-v2"));
@@ -131,7 +131,7 @@ fn unknown_versions_are_rejected() {
             c,
             &["inputs", "evidence_manifest", "format"],
             "mb-evidence-manifest-v2",
-        )
+        );
     });
     expect_code(&cert, ErrorCode::Version);
 }
@@ -149,7 +149,7 @@ fn goal_span_text_and_shape_checks() {
             c,
             &["check", "goal", "declaration", "text_sha256"],
             OTHER_HASH,
-        )
+        );
     });
     expect_code(&cert, ErrorCode::GoalText);
     let cert = mutated(|c| set_str(c, &["check", "goal", "goal_index"], "1"));
@@ -306,7 +306,7 @@ fn search_scope_arithmetic() {
             c,
             &["check", "scope", "search", "option_radices"],
             Value::array([Value::string("2"), Value::string("1")]),
-        )
+        );
     });
     expect_code(&cert, ErrorCode::SearchRadix);
     let cert = mutated(|c| set_str(c, &["check", "scope", "threat", "network"], "active"));

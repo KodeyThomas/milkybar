@@ -1,10 +1,5 @@
-//! Persistent state (WS20 part b, §3): `state` bindings, `set`, `Counter`, the
-//! orderings and `be_bytes`. The engine has no theory for them yet (M4), so a
-//! protocol that uses any is left UNKNOWN.
-
 use crate::ast::*;
 
-/// Why the protocol is outside the engine's state model, if it is.
 pub(super) fn outside(proto: &Protocol) -> Option<&'static str> {
     let bindings = (proto.roles.iter().flat_map(|r| &r.items))
         .filter_map(|i| match i {

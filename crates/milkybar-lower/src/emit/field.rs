@@ -1,9 +1,3 @@
-//! Field types on `vm-isa-2` (WS16 M7, `crates/milkybar-lang/README.md` §4). A field value is
-//! one canonical word, so the arithmetic is inline `XOP` on the `F_*` precompiles, whose
-//! status is always 1 for canonical operands and a declared modulus. Only `/` and `inv` read
-//! it: their trap on zero is the one branch, on a divisor L0427 keeps public. The conversions
-//! and `select` are branch-free bytecode.
-
 use milkybar_lang::ir::{self, Builtin, Expr, FieldFn};
 use milkybar_lang::span::Span;
 use milkybar_vm::opcode;
@@ -15,7 +9,6 @@ use crate::error::{LowerError, LowerErrorKind};
 use crate::{TRAP_DIVISION_BY_ZERO, is_scalar};
 
 impl FuncEmitter<'_> {
-    /// The modulus of field `id` as a VM word.
     fn modulus(&self, id: usize, span: Span) -> Result<VmU256, LowerError> {
         self.program()
             .fields
@@ -27,8 +20,6 @@ impl FuncEmitter<'_> {
             })
     }
 
-    /// `a + b`, `a - b`, `a * b` (`F_SQR` when both are the same local) and `a / b` in field
-    /// `id`, leaving the result.
     pub(super) fn field_binary(
         &mut self,
         id: usize,
@@ -63,13 +54,11 @@ impl FuncEmitter<'_> {
         self.field_value(xop, id, &[a, b], span)
     }
 
-    /// `-a` in field `id`.
     pub(super) fn field_neg(&mut self, id: usize, a: &Expr, span: Span) -> Result<(), LowerError> {
         let a = self.word_operand(a, span)?;
         self.field_value(F_NEG, id, &[a], span)
     }
 
-    /// A built-in: `select`, or a field built-in of §4.2–4.3.
     pub(super) fn lower_builtin(
         &mut self,
         builtin: Builtin,
@@ -86,7 +75,6 @@ impl FuncEmitter<'_> {
             })
         };
         let m = self.modulus(id, span)?;
-        // `K = ceil(bits(m) / 8)` bytes, as `field::byte_len`.
         let k = u64::from(m.bit_len().div_ceil(8));
         match f {
             FieldFn::Inv => {
@@ -162,19 +150,15 @@ impl FuncEmitter<'_> {
         Ok(())
     }
 
-    /// `select(c, a, b)` via `CSELECT`: one word, no branch.
     fn lower_select(&mut self, args: &[Expr]) -> Result<(), LowerError> {
         for a in args {
             self.eval_expr(a)?;
         }
-        // [c, a, b] -> [b, a, c] -> [r] (`CSELECT` pops c, a, b).
         self.op(SWAP2);
         self.op(opcode::CSELECT);
         Ok(())
     }
 
-    /// The byte address of a one-word operand: a scalar local's own slot, else a fresh slot
-    /// holding the value. `XOP` reads its operands in place.
     fn word_operand(&mut self, e: &Expr, span: Span) -> Result<u64, LowerError> {
         if let Expr::Local { name, .. } = e
             && let Some(binding) = self.lookup(name)
@@ -195,7 +179,6 @@ impl FuncEmitter<'_> {
         Ok(self.byte_offset(slot))
     }
 
-    /// Byte address of the prologue-initialized slot holding field `id`'s modulus.
     fn field_modulus_addr(&mut self, id: usize, span: Span) -> Result<u64, LowerError> {
         if let Some(&slot) = self.field_moduli.get(&id) {
             return Ok(self.byte_offset(slot));
@@ -206,8 +189,6 @@ impl FuncEmitter<'_> {
         Ok(self.byte_offset(slot))
     }
 
-    /// `XOP op` in field `id` on the operands at byte addresses `inputs`, into a fresh
-    /// `{ ok, v }` pair whose word index it returns; the status is left on the stack.
     fn field_xop(
         &mut self,
         op: u8,
@@ -221,7 +202,6 @@ impl FuncEmitter<'_> {
         Ok(base)
     }
 
-    /// `XOP op` writing `dst` from `inputs` and the modulus at `desc`, all byte addresses.
     fn xop_at(&mut self, op: u8, dst: u64, inputs: &[u64], desc: u64, span: Span) {
         self.push_u64(desc);
         for &a in inputs.iter().rev() {
@@ -232,7 +212,6 @@ impl FuncEmitter<'_> {
         self.emit(Item::Xop(op, FIELD_256));
     }
 
-    /// An op whose status is always 1: drop it and leave the value.
     fn field_value(
         &mut self,
         op: u8,
@@ -246,7 +225,6 @@ impl FuncEmitter<'_> {
         Ok(())
     }
 
-    /// An op whose status is the `ok` of a `Checked`: leave the pair's address.
     fn field_checked(
         &mut self,
         op: u8,
@@ -260,9 +238,6 @@ impl FuncEmitter<'_> {
         Ok(())
     }
 
-    /// `a^-1` for the operand at byte address `a`, trapping `TRAP_DIVISION_BY_ZERO` on zero,
-    /// the only value `F_INV` gives status 0 for in a prime field. Returns the inverse's byte
-    /// address.
     fn field_inv(&mut self, id: usize, a: u64, span: Span) -> Result<u64, LowerError> {
         let base = self.field_xop(F_INV, id, &[a], span)?;
         let ok = self.fresh();
@@ -273,13 +248,10 @@ impl FuncEmitter<'_> {
         Ok(self.byte_offset(base + 1))
     }
 
-    /// `Checked { ok: x < m, v: x if ok else 0 }` for the word `x` on top of the stack, leaving
-    /// the pair's address. `ok` is the borrow out of `x - m`, computed without a comparison.
     fn canonical(&mut self, m: VmU256, span: Span) -> Result<(), LowerError> {
         let base = self.alloc_words(2, span)?;
         let x = base + 1;
         self.store_slot(x);
-        // ((~x & m) | (~(x ^ m) & (x - m))) >> 255
         self.load_slot(x);
         self.op(opcode::NOT);
         self.push_u256(m);
@@ -306,9 +278,6 @@ impl FuncEmitter<'_> {
         Ok(())
     }
 
-    /// The array of `u8` that `e` evaluates to, as words of `order`'s bytes: `order[j]` lists
-    /// the element indices of word `j` (least significant word first), most significant byte
-    /// first. Returns the words' slots.
     fn assemble(
         &mut self,
         e: &Expr,
@@ -340,11 +309,6 @@ impl FuncEmitter<'_> {
         Ok((words..words + order.len() as u64).collect())
     }
 
-    /// `(sum of words[j] * 2^(256 j)) mod m`, leaving the result. No precompile reduces a
-    /// non-canonical operand, so this is Horner's rule over chunks of `w = bits(m) - 1` bits:
-    /// each chunk is below `2^w < m`, so canonical, and `acc = acc * 2^w + chunk` is one
-    /// `F_MUL` and one `F_ADD` on canonical operands. The chunks are fixed by `m`, so the
-    /// code is branch-free and its trace does not depend on the value.
     fn reduce(&mut self, id: usize, words: &[u64], span: Span) -> Result<(), LowerError> {
         let m = self.modulus(id, span)?;
         let w = u64::from(m.bit_len()) - 1;
@@ -373,7 +337,6 @@ impl FuncEmitter<'_> {
         Ok(())
     }
 
-    /// Pushes bits `s..s + w` of the little-endian word sequence in `words`' slots.
     fn chunk(&mut self, words: &[u64], s: u64, w: u64, total: u64) {
         let (q, r) = ((s / 256) as usize, s % 256);
         self.load_slot(words[q]);
@@ -396,8 +359,6 @@ impl FuncEmitter<'_> {
     }
 }
 
-/// For an `n`-byte array in little-endian (`le`) or big-endian order, the element indices of
-/// each 32-byte word, least significant word first and most significant byte first.
 fn byte_order(n: u64, le: bool) -> Vec<Vec<u64>> {
     (0..n.div_ceil(32))
         .map(|j| {

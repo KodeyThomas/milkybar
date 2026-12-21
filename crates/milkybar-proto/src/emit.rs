@@ -1,7 +1,3 @@
-//! Source text for a planned protocol: per role a state struct and its entries; shared helpers
-//! last. No internal call carries a whole state or message block: an internal signature costs one
-//! stack word per byte of a `[u8; N]`, so entries read and write those buffers inline.
-
 use std::collections::{BTreeSet, HashMap};
 
 use milkybar_core::ast::BindingKind;
@@ -11,18 +7,15 @@ use crate::generate::{Gen, GlobalAssert, Helper, Op, field};
 use crate::labels::{Label, Labelling, Origin};
 use crate::*;
 
-/// The `declassify` reasons of the generated code (WS14 §5), as `milkybar lang audit` lists them.
 const CHECKED: &str = "the outcome of a protocol check is public";
 const IDENTITY: &str = "the identity is k = 0 mod N, which every protocol rejects";
 
-/// Source text with line tracking, so each `assert` and statement maps back to its protocol span.
 #[derive(Default)]
 struct Out {
     text: String,
     lines: usize,
     asserts: Vec<AssertSite>,
     tmp: usize,
-    /// The protocol span of the lines being written.
     span: Option<Span>,
     source_map: Vec<SourceRange>,
 }
@@ -43,14 +36,12 @@ impl Out {
         }
     }
 
-    /// Write the lines of `f` as coming from the protocol at `span`.
     fn spanned(&mut self, span: Span, f: impl FnOnce(&mut Self)) {
         let outer = self.span.replace(span);
         f(self);
         self.span = outer;
     }
 
-    /// A generated `assert`; one that reads a secret declassifies its outcome (WS14 §5).
     fn assert(&mut self, cond: &str, span: Span, kind: AssertKind, secret: bool) {
         let line = match (kind, secret) {
             (AssertKind::Protocol, true) => {
@@ -75,7 +66,6 @@ impl Out {
         format!("{prefix}{}", self.tmp)
     }
 
-    /// `let mut {dst}` holding `arr[off..off + width]`.
     fn copy(&mut self, dst: &str, width: usize, arr: &str, off: usize) {
         self.line(format!(
             "    let mut {dst}: [u8; {width}] = [0u8; {width}];"
@@ -85,14 +75,12 @@ impl Out {
         ));
     }
 
-    /// A fresh local holding `arr[off..off + width]`.
     fn get(&mut self, arr: &str, off: usize, width: usize) -> String {
         let r = self.fresh("r");
         self.copy(&r, width, arr, off);
         r
     }
 
-    /// Copy the `width` bytes of `value` into `arr[off..off + width]`.
     fn put(&mut self, arr: &str, off: usize, value: String, width: usize) {
         let w = self.fresh("w");
         self.line(format!("    let {w} = {value};"));
@@ -101,9 +89,6 @@ impl Out {
         ));
     }
 
-    /// Store `value` of type `ty` at `arr[off..]`, in its wire encoding, or in its state encoding
-    /// when `state` is `Some(secret)`. In state a point's flag is stored by a branch, on its
-    /// declassified value if `secret`. A `Bool` is the byte `value as u8`, with no branch.
     fn store(
         &mut self,
         b: &Backend,
@@ -115,7 +100,6 @@ impl Out {
     ) {
         match ty {
             Ty::Scalar => self.put(arr, off, format!("g::mbg_scalar_encode({value})"), 32),
-            // shortcut: an `if let` guard needs Rust 1.95; MSRV is 1.88.
             Ty::Point if state.is_some() => {
                 let secret = state == Some(true);
                 for (i, c) in b.coords.iter().enumerate() {
@@ -137,9 +121,6 @@ impl Out {
         }
     }
 
-    /// `let mut {dst}` holding the role state serialised in `arr` (all zero when `arr` is
-    /// `None`). State is trusted, so nothing is checked. The buffer is secret; a field with a
-    /// reason in `public` is declassified as it is read.
     fn load(
         &mut self,
         b: &Backend,
@@ -167,7 +148,7 @@ impl Out {
         let Some(arr) = arr else { return };
         let w = format!("{dst}_w");
         self.line(format!("    let mut {w}: [u8; 32] = [0u8; 32];"));
-        let read = |out: &mut Out, off: usize, to: String| {
+        let read = |out: &mut Self, off: usize, to: String| {
             out.line(format!(
                 "    for i in 0..32u64 {{ {w}[i] = {arr}[{off}u64 + i]; }}"
             ));
@@ -275,7 +256,6 @@ impl Gen<'_> {
             for &r in &self.referenced {
                 let (n, state) = (&roles[r].name, &roles[r].state);
                 let arr = format!("state_{n}");
-                // Every send has happened, so only a secret label stays secret.
                 let public = self.public_at_load(r, labels, usize::MAX);
                 out.load(
                     self.backend,
@@ -315,11 +295,7 @@ impl Gen<'_> {
         }
         let (primitives, psks) = crate::generate::prims::declarations(&self);
         self.unique_names(&out.text)?;
-        // Generated names never hold `::`, so only a call into `mb_wire.mb` does (or a hash tag
-        // that spells one, which costs an unused import's warning). The primitives' imports
-        // follow the backend's, before the blank line.
         let backend = self.backend.imports(out.text.contains("wire::mb_"));
-        // A protocol with no group hashes in its own domain, with `sha256.mb` directly.
         let sha256 = match out.text.contains("sha256::") {
             true => "import \"std/sha256.mb\" as sha256;\n",
             false => "",
@@ -364,9 +340,6 @@ impl Gen<'_> {
         })
     }
 
-    /// Every top-level name of the generated code is defined once: a generated name can meet
-    /// another role's (role `P_step_a` with setup entry 1 and role `P` with step `a_setup`) or a
-    /// helper's. A library's names live in its module, so a role may reuse one.
     fn unique_names(&self, source: &str) -> Result<(), Diagnostic> {
         let mut count = HashMap::new();
         for line in source.lines() {
@@ -402,9 +375,6 @@ impl Gen<'_> {
         }
     }
 
-    /// The `declassify` reason of each state field of role `ri` as its entry `entry` loads it, or
-    /// `None` for one that stays secret: a secret label, or a secret the role sends in `entry` or
-    /// later, which its send declassifies.
     fn public_at_load(&self, ri: usize, labels: &Labelling, entry: usize) -> Vec<Option<String>> {
         let r = &self.roles[ri];
         let first_send = |var: &str| {
@@ -450,8 +420,6 @@ impl Gen<'_> {
         }
     }
 
-    /// One entry. `state` and `rand` are secret and `msgs` public; the result is the secret
-    /// state followed by the public outbox, as `<symbol>_Out` when there is an outbox (WS14 M7).
     #[allow(clippy::too_many_arguments)]
     fn emit_entry(
         &self,
@@ -508,9 +476,6 @@ impl Gen<'_> {
         for k in 0..e.draws.len() {
             out.copy(&format!("rnd_{k}"), DRAW_LEN, "rand", DRAW_LEN * k);
         }
-        // The fields that hold a secret at this point of the entry, as the secrecy checker sees
-        // them: a field with a secret label, one loaded without a `declassify`, then each binding
-        // that reads one of them or is a `secret` or `nonce`.
         let fields = &self.roles[ri].fields;
         let mut live: BTreeSet<&str> = fields
             .iter()
@@ -547,8 +512,6 @@ impl Gen<'_> {
                     }
                     out.spanned(*span, |out| out.line(format!("    {code}")));
                 }
-                // The checker has made a `state public` value public; it is declassified only
-                // where the secrecy checker would see a secret in it.
                 Op::Set {
                     var,
                     value,
@@ -589,8 +552,6 @@ impl Gen<'_> {
                 Op::Send(m) => {
                     let slot = outbox.next().expect("one slot per send");
                     let msg = &self.messages[*m];
-                    // A `secret` or `nonce` leaves only by `reveal`, so sending one otherwise stays
-                    // an error (L0409), as the analyzer's "secret sent without reveal" is.
                     let origin = fields
                         .iter()
                         .zip(labels)
@@ -629,7 +590,6 @@ impl Gen<'_> {
         out.line("}");
     }
 
-    /// Decode one incoming wire value; a malformed encoding is a rejection, never a trap.
     fn emit_recv(&self, out: &mut Out, slot: &Slot) {
         let msg = &self.messages[slot.message];
         let (span, kind) = (
@@ -743,8 +703,6 @@ fn emit_helpers(out: &mut Out, b: &Backend, invs: &[Span]) {
     }
 }
 
-/// The byte-string helpers the code calls (WS20 part b), each copying bytes in a loop with
-/// constant bounds.
 fn emit_byte_helpers(out: &mut Out, helpers: &BTreeSet<Helper>) {
     for &h in helpers {
         let name = h.name();

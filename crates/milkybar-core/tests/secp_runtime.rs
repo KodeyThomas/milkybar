@@ -1,7 +1,3 @@
-//! The runtime over secp256k1 (plan WS9.5a): the `examples/groups` twins pass
-//! `check` and `run`, tampering fails them, and the `sec1_compressed` codec
-//! refuses the identity, which it cannot encode.
-
 use std::fs;
 use std::path::Path;
 
@@ -77,9 +73,6 @@ fn tampering_fails_the_twins() {
     );
 }
 
-/// The identity has no `sec1_compressed` encoding (decision D10): sending or
-/// hashing it is an error in `run`. In a replay it aborts the sender, the
-/// receiver of a forced identity, or the role that hashes it.
 #[test]
 fn the_identity_cannot_be_sent_or_hashed() {
     let send = format!(
@@ -99,7 +92,6 @@ fn the_identity_cannot_be_sent_or_hashed() {
     let r = replay(&proto, &plan).unwrap();
     assert!(r.wire.is_empty(), "the sender aborts before the send");
 
-    // A forced delivery of the identity does not decode: the receiver aborts.
     let ok = format!(
         "protocol T {{ {SECP} role A {{ let Z = G; }} role B {{}} step s {{ A -> B: Z; }} \
          verify B {{ assert Z == G; }} }}"
@@ -123,8 +115,6 @@ fn the_identity_cannot_be_sent_or_hashed() {
     );
 }
 
-/// A second generator is derived under `milkybar/generator/v2`: a valid point,
-/// distinct from `G`, the same in every run.
 #[test]
 fn derived_generators() {
     let src = format!(

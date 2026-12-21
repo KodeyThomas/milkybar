@@ -1,7 +1,3 @@
-//! Persistent state (WS20 part b, M3): a `state` binding outlives its session in the runtime and
-//! on the VM alike. Replaying session 0's signed counter to the server's session 1 is rejected
-//! with the check `seq > last` and accepted without it, by both.
-
 use std::collections::BTreeMap;
 
 use milkybar_core::attack::{AttackClaim, AttackTrace};
@@ -38,7 +34,6 @@ fn server(block: &str) -> String {
     )
 }
 
-/// Delivers in session 1 what session 0 sent, when `replaying`.
 struct Replayer<'a> {
     g: &'a Generated,
     replaying: bool,
@@ -58,7 +53,6 @@ impl Network for Replayer<'_> {
     }
 }
 
-/// The runtime's replay and the VM's run of `n` sessions of `src`, session 1 replayed or not.
 fn both(src: &str, n: usize, replaying: bool) -> (ReplayReport, Run, Generated) {
     let proto = milkybar_core::parser::parse_str(src).unwrap();
     let mut rng = SplitMix64(7);
@@ -111,7 +105,6 @@ fn both(src: &str, n: usize, replaying: bool) -> (ReplayReport, Run, Generated) 
     (report, run, g)
 }
 
-/// Whether the server accepts in each session, by the runtime and by the VM, which agree.
 fn accepts(src: &str, replaying: bool) -> [bool; 2] {
     let (report, run, g) = both(src, 2, replaying);
     let server = g.roles.iter().position(|r| r.name == "Server").unwrap();
@@ -147,7 +140,6 @@ fn a_replayed_counter_is_accepted_without_the_check() {
 
 #[test]
 fn an_aborted_entry_stores_nothing() {
-    // Session 1 sets `last` to 2 and then fails its assert, so session 2 still loads 1.
     let src = server("let before = last; set last = seq; assert seq != 2;");
     let (report, run, g) = both(&src, 3, false);
     let server = g.roles.iter().position(|r| r.name == "Server").unwrap();

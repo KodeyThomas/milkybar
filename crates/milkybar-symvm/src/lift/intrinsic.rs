@@ -1,122 +1,86 @@
-//! The intrinsic binding (README, section 4.4). A `CALL` of a function the manifest names as
-//! an intrinsic is bound with [`pin::bind`]; any [`BindError`](pin::BindError) is `UNKNOWN`.
-//! A bound body then runs concretely, untagged, and its results are tagged with the meaning's
-//! node over the argument nodes, once that meaning, evaluated on the concrete arguments, equals
-//! what the body returned. Arguments that are not whole nodes of the declared kinds are
-//! `UNKNOWN`, and so is a body that ends the execution (`RETURN`, `STOP`, `REVERT`, `TRAP`).
-//! Arguments that are all `Clear` give `Clear` results: the body is a pinned function of them
-//! alone. A pinned row this crate has no meaning for is stepped through.
-
 use milkybar_vm::U256;
 
 use super::{Lifter, Reason};
 use crate::pin::{self, Meaning};
 use crate::term::{ByteTag, Codec, Endian, Node, NodeId, Tag, Val};
 
-/// A library function the manifest names as the body of a declared meaning.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Intrinsic {
-    /// The function's index in the artifact.
     pub function: usize,
     pub meaning: Meaning,
-    /// The manifest's `body_sha256` for the function.
     pub body_sha256: Option<[u8; 32]>,
 }
 
-/// What a bound body lifts to.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum Rule {
-    /// A word to its 32 bytes, one word a byte.
     ToBytes(Codec),
-    /// 32 bytes, one word a byte, to the word.
     FromBytes(Codec),
-    /// A point to its wire bytes, one word a byte.
     EncodePoint,
-    /// `bytes` to `{ ok, point }`.
     DecodePoint,
-    /// `bytes` to `{ ok, scalar }`.
     DecodeScalar,
-    /// `[u8; N]` to `bytes` of the same bytes (`mb_bytes32`, `mbg_wire_bytes`).
     Copy,
-    /// A hash payload item of this kind, as `bytes`.
     Item(u8),
-    /// `(tag, payload)` to the digest, one word a byte, or to the scalar.
     Hash { scalar: bool },
-    /// 64 bytes, one word a byte, to a scalar.
     Wide,
-    /// Two points to their group equality.
     PointEq,
-    /// Whether a point has a wire encoding (`!p.inf` on secp256k1).
     EncodablePoint,
-    /// Two points to their sum (secp256k1 library wrapper).
     PointAdd,
-    /// One point to its negation (secp256k1 library wrapper).
     PointNeg,
-    /// `(scalar, point)` to their scalar product (secp256k1 library wrapper).
     PointMul,
 }
 
 impl Rule {
-    /// The rule of `meaning` over `group`; `None` for a row without one.
-    pub(crate) fn of(meaning: Meaning, group: pin::Group) -> Option<Rule> {
+    pub(crate) fn of(meaning: Meaning, group: pin::Group) -> Option<Self> {
         use pin::Group::{Ristretto255 as R, Secp256k1 as S};
         if meaning.version != 1 {
             return None;
         }
         Some(match (meaning.id, group) {
-            ("codec.to_le32", R) => Rule::ToBytes(Codec::Word(Endian::Le)),
-            ("codec.to_be32", S) => Rule::ToBytes(Codec::Word(Endian::Be)),
-            ("codec.from_le32", R) => Rule::FromBytes(Codec::Word(Endian::Le)),
-            ("codec.from_be32", S) => Rule::FromBytes(Codec::Word(Endian::Be)),
-            ("codec.mbg_scalar_encode", _) => Rule::ToBytes(Codec::Scalar),
-            ("codec.mbg_scalar_from32", _) => Rule::FromBytes(Codec::Scalar),
-            ("codec.mbg_encode", _) => Rule::EncodePoint,
-            ("codec.mbg_decode", _) => Rule::DecodePoint,
-            ("codec.mbg_encodable", S) => Rule::EncodablePoint,
-            ("codec.mb_scalar_decode", _) => Rule::DecodeScalar,
-            ("codec.mbg_wire_bytes" | "hash.mb_bytes32", _) => Rule::Copy,
-            ("hash.mb_item_scalar", _) => Rule::Item(1),
-            ("hash.mbg_item_point", _) => Rule::Item(2),
-            ("hash.mb_item_bytes", _) => Rule::Item(3),
-            ("hash.mb_hash_bytes", _) => Rule::Hash { scalar: false },
-            ("hash.mb_hash_scalar", _) => Rule::Hash { scalar: true },
-            ("draw.mb_scalar_from_wide", _) => Rule::Wide,
-            ("group.mbg_eq", _) => Rule::PointEq,
-            ("group.mbg_add", S) => Rule::PointAdd,
-            ("group.mbg_neg", S) => Rule::PointNeg,
-            ("group.mbg_mul", S) => Rule::PointMul,
+            ("codec.to_le32", R) => Self::ToBytes(Codec::Word(Endian::Le)),
+            ("codec.to_be32", S) => Self::ToBytes(Codec::Word(Endian::Be)),
+            ("codec.from_le32", R) => Self::FromBytes(Codec::Word(Endian::Le)),
+            ("codec.from_be32", S) => Self::FromBytes(Codec::Word(Endian::Be)),
+            ("codec.mbg_scalar_encode", _) => Self::ToBytes(Codec::Scalar),
+            ("codec.mbg_scalar_from32", _) => Self::FromBytes(Codec::Scalar),
+            ("codec.mbg_encode", _) => Self::EncodePoint,
+            ("codec.mbg_decode", _) => Self::DecodePoint,
+            ("codec.mbg_encodable", S) => Self::EncodablePoint,
+            ("codec.mb_scalar_decode", _) => Self::DecodeScalar,
+            ("codec.mbg_wire_bytes" | "hash.mb_bytes32", _) => Self::Copy,
+            ("hash.mb_item_scalar", _) => Self::Item(1),
+            ("hash.mbg_item_point", _) => Self::Item(2),
+            ("hash.mb_item_bytes", _) => Self::Item(3),
+            ("hash.mb_hash_bytes", _) => Self::Hash { scalar: false },
+            ("hash.mb_hash_scalar", _) => Self::Hash { scalar: true },
+            ("draw.mb_scalar_from_wide", _) => Self::Wide,
+            ("group.mbg_eq", _) => Self::PointEq,
+            ("group.mbg_add", S) => Self::PointAdd,
+            ("group.mbg_neg", S) => Self::PointNeg,
+            ("group.mbg_mul", S) => Self::PointMul,
             _ => return None,
         })
     }
 }
 
-/// A bound call whose body is running: its arguments, read at the `CALL`.
 pub(crate) struct Call {
-    /// The frame count while the body's own frame is on top.
     pub(crate) depth: usize,
     pub(crate) pc: u32,
-    /// `None` when every argument is `Clear`.
     pub(crate) rule: Option<Rule>,
     pub(crate) tags: Vec<Tag>,
     pub(crate) words: Vec<U256>,
-    /// The `MARGS` buffer.
     pub(crate) data_tags: Vec<ByteTag>,
     pub(crate) data: Vec<u8>,
     pub(crate) nrets: usize,
 }
 
-/// A byte's source: byte `i` of a bytes node, or `None` for a `Clear` byte.
 type Source = Option<(NodeId, u32)>;
 
-/// A `bytes` argument: its bytes' sources and its concrete bytes.
 type Block<'c> = (Vec<Source>, &'c [u8]);
 
-/// The 32-byte big-endian length word of a `bytes` block.
 fn len_word(n: usize) -> [u8; 32] {
     U256::from_u64(n as u64).to_be_bytes()
 }
 
-/// A word codec's bytes of `w`.
 fn word_bytes(e: Endian, w: U256) -> [u8; 32] {
     let mut b = w.to_be_bytes();
     if e == Endian::Le {
@@ -148,7 +112,6 @@ impl Lifter<'_> {
         }
     }
 
-    /// The sources of bytes held one a word.
     fn word_sources(tags: &[Tag]) -> Result<Vec<Source>, Reason> {
         tags.iter()
             .map(|t| match t {
@@ -159,7 +122,6 @@ impl Lifter<'_> {
             .collect()
     }
 
-    /// The sources of packed bytes, as memory holds them.
     fn mem_sources(tags: &[ByteTag]) -> Result<Vec<Source>, Reason> {
         tags.iter()
             .map(|b| match (b.word, b.byte) {
@@ -170,9 +132,6 @@ impl Lifter<'_> {
             .collect()
     }
 
-    /// A byte string as parts: each maximal run of consecutive bytes of one node is that node
-    /// or a slice of it, and each run of `Clear` bytes a constant. Each part's value must be
-    /// the concrete bytes.
     fn parts(&mut self, src: &[Source], data: &[u8]) -> Result<Vec<NodeId>, Reason> {
         let mut parts = Vec::new();
         let mut at = 0;
@@ -210,7 +169,6 @@ impl Lifter<'_> {
         Ok(parts)
     }
 
-    /// A byte string that is one node (or one constant).
     fn whole(&mut self, src: &[Source], data: &[u8]) -> Result<NodeId, Reason> {
         match self.parts(src, data)?[..] {
             [] => Ok(self.node(Node::Bytes(Vec::new()), Val::Bytes(Vec::new()))),
@@ -219,7 +177,6 @@ impl Lifter<'_> {
         }
     }
 
-    /// The `n` `bytes` blocks of a `MARGS` buffer: each a `Clear` length word, then its data.
     fn blocks(call: &Call, n: usize) -> Result<Vec<Block<'_>>, Reason> {
         let mut out = Vec::with_capacity(n);
         let mut at = 0usize;
@@ -251,7 +208,6 @@ impl Lifter<'_> {
         }
     }
 
-    /// The concrete bytes of words that each hold one.
     fn word_data(words: &[U256]) -> Result<Vec<u8>, Reason> {
         words
             .iter()
@@ -263,12 +219,10 @@ impl Lifter<'_> {
             .collect()
     }
 
-    /// A scalar argument word: a scalar node or a canonical constant.
     fn scalar_arg(&mut self, tag: Tag, word: U256) -> Result<NodeId, Reason> {
         self.scalar(tag, word)?.ok_or(Reason::IntrinsicArgument)
     }
 
-    /// A node of one slot (scalar, word or Bool) or coordinate `k` of a point.
     fn word_part(&self, tag: Tag) -> Result<(NodeId, u8), Reason> {
         match tag {
             Tag::Whole(n) => Ok((n, 0)),
@@ -277,8 +231,6 @@ impl Lifter<'_> {
         }
     }
 
-    /// A library point operand (`mbg_encode`, `mbg_item_point`, `mbg_eq`): on Ristretto255 the
-    /// same extended coordinates as [`Self::point`]; on secp256k1 affine `(x, y, inf)`.
     fn lib_point(&mut self, tags: &[Tag], words: &[U256]) -> Result<NodeId, Reason> {
         if tags.iter().all(|&t| t == Tag::Clear) {
             let p = self.group.lib_point(words).ok_or(Reason::ConstantPoint)?;
@@ -304,7 +256,6 @@ impl Lifter<'_> {
         }
     }
 
-    /// Whether `t` is the Bool node `n == Identity` (secp256k1's `p.inf` slot).
     fn is_point_inf(&self, t: Tag, p: NodeId) -> bool {
         let Tag::Whole(b) = t else { return false };
         match self.nodes[b as usize].0 {
@@ -316,12 +267,10 @@ impl Lifter<'_> {
         }
     }
 
-    /// Tags of bytes returned one a word.
     fn byte_words(n: NodeId, len: usize) -> Vec<Tag> {
         (0..len as u32).map(|i| Tag::Byte(n, i)).collect()
     }
 
-    /// Tags of a returned `bytes` block: a `Clear` length word, then the data.
     fn block(n: NodeId, len: usize) -> Vec<ByteTag> {
         let data = (0..len as u32).map(|i| ByteTag {
             word: Tag::Byte(n, i),
@@ -330,7 +279,6 @@ impl Lifter<'_> {
         [ByteTag::CLEAR; 32].into_iter().chain(data).collect()
     }
 
-    /// A bytes node made by a meaning, checked against what the body returned.
     fn made_bytes(&mut self, node: Node, bytes: Vec<u8>, got: &[u8]) -> Result<NodeId, Reason> {
         match bytes == got {
             true => Ok(self.node(node, Val::Bytes(bytes))),
@@ -338,8 +286,6 @@ impl Lifter<'_> {
         }
     }
 
-    /// The tags of a bound call's results (its `nrets` words and its returned `bytes`), from
-    /// its meaning on the arguments, checked against what the body returned.
     pub(crate) fn intrinsic(
         &mut self,
         call: &Call,
@@ -373,14 +319,12 @@ impl Lifter<'_> {
                     return Err(Reason::Mismatch);
                 }
                 let tag = match self.nodes[b as usize].0 {
-                    // `from(to(x)) = x` whatever `x` is.
                     Node::Encode(c2, n, k) if self.endian(c2) == e && c2 != Codec::Point => {
                         match self.val(n) {
                             Val::Point(_) => Tag::Coord(n, k),
                             _ => Tag::Whole(n),
                         }
                     }
-                    // A scalar decoding holds on the path where the bytes are canonical.
                     _ if c == Codec::Scalar && v < g.order() => {
                         let ok = self.node(Node::Valid(Codec::Scalar, b), Val::Bool(true));
                         self.guards.push((ok, true));
@@ -543,13 +487,12 @@ impl Lifter<'_> {
                 let c = g.coords();
                 let a = self.lib_point(&call.tags[..c], &call.words[..c])?;
                 let b = self.lib_point(&call.tags[c..], &call.words[c..])?;
-                let eq = match g.prime_order() {
-                    true => self.point_val(a) == self.point_val(b),
-                    false => {
-                        let enc = |me: &Self, n| g.encode(me.point_val(n));
-                        enc(self, a).ok_or(Reason::IntrinsicArgument)?
-                            == enc(self, b).ok_or(Reason::IntrinsicArgument)?
-                    }
+                let eq = if g.prime_order() {
+                    self.point_val(a) == self.point_val(b)
+                } else {
+                    let enc = |me: &Self, n| g.encode(me.point_val(n));
+                    enc(self, a).ok_or(Reason::IntrinsicArgument)?
+                        == enc(self, b).ok_or(Reason::IntrinsicArgument)?
                 };
                 if rets != [U256::from_u64(eq.into())] {
                     return Err(Reason::Mismatch);
@@ -604,8 +547,6 @@ impl Lifter<'_> {
         })
     }
 
-    /// The tags of a secp256k1 library point `[x, y, inf]`: coordinates 0 and 1, and `p == id`
-    /// for the `inf` Bool slot so `if p.inf` branches remain modelled.
     fn lib_point_tags(&mut self, n: NodeId, p: crate::group::Point) -> Vec<Tag> {
         let g = self.group;
         let id = self.node(Node::Identity, Val::Point(g.identity()));
@@ -651,8 +592,6 @@ mod tests {
             .collect()
     }
 
-    /// The body's result must be the meaning's on the concrete arguments, and decoding an
-    /// encoding gives back the encoded node.
     #[test]
     fn a_result_that_is_not_the_meaning_s_is_a_mismatch() {
         let (a, g) = (artifact(), crate::group::ristretto());
@@ -675,7 +614,6 @@ mod tests {
         assert_eq!(l.intrinsic(&back, &[U256::ONE], &[]), Err(Reason::Mismatch));
     }
 
-    /// A hash tag is a constant; a scalar codec needs a scalar node.
     #[test]
     fn an_argument_of_another_kind_is_unknown() {
         let (a, g) = (artifact(), crate::group::ristretto());
@@ -756,8 +694,6 @@ mod tests {
             Tag::Coord(neg_gn, 2),
         ];
 
-        // mbg_encode: 33 bytes for G, mismatch for 32 bytes, IntrinsicArgument for INF,
-        // SplitPoint if projective coords `[gx, gy, 1]` are passed.
         let enc_rets: Vec<U256> = gen_sec1.iter().map(|&b| U256::from_u64(b.into())).collect();
         let enc = call(Rule::EncodePoint, g_tags.clone(), gen_words.to_vec());
         let (tags, _) = l.intrinsic(&enc, &enc_rets, &[]).expect("mbg_encode G");
@@ -777,8 +713,6 @@ mod tests {
             Err(Reason::SplitPoint)
         );
 
-        // mbg_decode: valid 33-byte SEC1 yields `{ ok, x, y, 0 }`; identity `[0x00]` yields
-        // `{ false, Opaque, Opaque, Opaque }`.
         let bin = l.node(Node::Input(2), Val::Bytes(gen_sec1.clone()));
         let (data, data_tags) = byte_block(&gen_sec1, bin);
         let mut dec = call(Rule::DecodePoint, Vec::new(), Vec::new());
@@ -819,7 +753,6 @@ mod tests {
         assert!(matches!(btags[0], Tag::Whole(_)));
         assert!(btags[1..].iter().all(|t| matches!(t, Tag::Opaque(_))));
 
-        // mbg_item_point: `[2] || u32_le(33) || sec1(G)` (38 bytes), IntrinsicArgument for INF.
         let mut item = vec![2u8];
         item.extend_from_slice(&33u32.to_le_bytes());
         item.extend_from_slice(&gen_sec1);
@@ -835,7 +768,6 @@ mod tests {
             Err(Reason::IntrinsicArgument)
         );
 
-        // mbg_eq: G == G, G != -G, G != INF, INF == INF, and mismatch on wrong result bit.
         let eq_call = |t1: &[Tag], w1: &[U256], t2: &[Tag], w2: &[U256]| {
             call(Rule::PointEq, [t1, t2].concat(), [w1, w2].concat())
         };

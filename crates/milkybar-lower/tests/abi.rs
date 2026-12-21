@@ -1,9 +1,3 @@
-//! Differential checks for the entry aggregate ABI and manifest.
-//!
-//! The reference interpreter is the oracle for typed values, normal
-//! rejections and sticky bounds traps. Compiled gas and memory are not
-//! compared.
-
 mod common;
 
 use common::compile_ok;
@@ -124,7 +118,7 @@ fn check(lowered: &Lowered, program: &Program, entry: &str, args: &[Value]) {
 
 #[test]
 fn bytes_parameter_and_fixed_byte_result_differential() {
-    let source = r#"
+    let source = r"
 fn digest32(msg: bytes) -> [u8; 32] {
     let mut out: [u8; 32] = [0u8; 32];
     let n = len(msg);
@@ -137,7 +131,7 @@ fn digest32(msg: bytes) -> [u8; 32] {
     }
     return out;
 }
-"#;
+";
     let program = compile_ok(source);
     for len in [0usize, 1, 31, 32, 33, 64, 100, 255] {
         let message: Vec<u8> = (0..len).map(|i| (i * 7 + 3) as u8).collect();
@@ -188,7 +182,7 @@ fn digest32(msg: bytes) -> [u8; 32] {
 
 #[test]
 fn bytes_and_fixed_array_arguments_mix_in_parameter_order() {
-    let source = r#"
+    let source = r"
 fn probe(i: u64, msg: bytes, tail: [u8; 5]) -> u16 {
     let mut acc: u16 = 0u16;
     if i < len(msg) {
@@ -205,7 +199,7 @@ fn flipped(i: u64, msg: bytes) -> u64 {
     }
     return len(msg);
 }
-"#;
+";
     let program = compile_ok(source);
     let tail = [1u8, 0x80, 0xfe, 3, 0x7f];
     for msg in [&b""[..], &b"a"[..], &b"0123456789abcdef"[..]] {
@@ -266,7 +260,7 @@ fn flipped(i: u64, msg: bytes) -> u64 {
 
 #[test]
 fn fixed_byte_arrays_as_parameters_and_results_differential() {
-    let source = r#"
+    let source = r"
 fn mix(a: [u8; 8], b: [u8; 33]) -> u32 {
     let mut acc: u32 = 0u32;
     for i in 0u64..8u64 {
@@ -295,7 +289,7 @@ fn empty_result(a: [u8; 0]) -> [u8; 0] {
     let out: [u8; 0] = [0u8; 0];
     return out;
 }
-"#;
+";
     let program = compile_ok(source);
     let shape = EntryShape::new();
     let lowered = lower_ok(&program, "mix", &shape);
@@ -373,7 +367,7 @@ fn empty_result(a: [u8; 0]) -> [u8; 0] {
 
 #[test]
 fn struct_of_byte_arrays_result_is_flattened_differential() {
-    let source = r#"
+    let source = r"
 struct RoleOut {
     state: secret [u8; 40],
     outbox: [u8; 3],
@@ -397,7 +391,7 @@ fn flat(state: [u8; 40], x: u8) -> [u8; 43] {
 fn mixed() -> Mixed {
     return Mixed { ok: true, b: [1u8, 2u8] };
 }
-"#;
+";
     let program = compile_ok(source);
     let step = lower_ok(&program, "step", &EntryShape::new());
     let flat = lower_ok(&program, "flat", &EntryShape::new());
@@ -421,7 +415,6 @@ fn mixed() -> Mixed {
             .collect();
         let args = [byte_array(&state), Value::Int(LangU256::from_u64(9))];
         check(&step, &program, "step", &args);
-        // The struct crosses the ABI as the bytes of the equivalent `[u8; 43]`.
         let words = step.manifest.encode_args(&args).expect("encode");
         let output =
             |lowered: &Lowered| match lowered.artifact.execute(lowered.entry, &words, &profile()) {
@@ -438,7 +431,6 @@ fn mixed() -> Mixed {
         })
     );
 
-    // A struct with any field other than a fixed byte array stays unsupported.
     let errors = lower_program(&program, "mixed", &profile()).expect_err("mixed result");
     assert!(errors.iter().any(|error| matches!(
         &error.kind,
@@ -537,10 +529,10 @@ fn bytes_result_over_capacity_traps_and_does_not_truncate() {
 
 #[test]
 fn bytes_index_bounds_traps_map_to_source_site() {
-    let source = r#"
+    let source = r"
 fn at(msg: bytes, i: u64) -> u8 { return msg[i]; }
 fn at_prefixed(i: u64, msg: bytes) -> u8 { return msg[i]; }
-"#;
+";
     let program = compile_ok(source);
     let shape = EntryShape::new().with_bytes_arg("msg", 1);
     let msg = Value::Bytes(b"hello".to_vec());
@@ -613,13 +605,13 @@ fn lit_mix(i: u64) -> u64 {
 
 #[test]
 fn manifest_reports_entry_layout_and_rejection_tags() {
-    let source = r#"
+    let source = r"
 fn check(msg: bytes, i: u64) -> u8 {
     assert(len(msg) != 3u64);
     assert(i != 7u64);
     return msg[i];
 }
-"#;
+";
     let program = compile_ok(source);
     let shape = EntryShape::new().with_bytes_arg("msg", 1);
     let lowered = lower_ok(&program, "check", &shape);
@@ -644,7 +636,6 @@ fn check(msg: bytes, i: u64) -> u8 {
         }
     );
 
-    // Determinism of the whole manifest.
     let again = lower_ok(&program, "check", &shape);
     assert_eq!(lowered.manifest, again.manifest);
     assert_eq!(lowered.bytes, again.bytes);
@@ -711,7 +702,7 @@ fn check(msg: bytes, i: u64) -> u8 {
 
 #[test]
 fn manifest_encode_and_decode_reject_untyped_or_misshapen_values() {
-    let source = r#"
+    let source = r"
 fn gate(a: u8, b: bytes, c: [u8; 4]) -> [u8; 3] {
     let mut out: [u8; 3] = [0u8; 3];
     out[0] = a;
@@ -719,7 +710,7 @@ fn gate(a: u8, b: bytes, c: [u8; 4]) -> [u8; 3] {
     out[2] = c[0];
     return out;
 }
-"#;
+";
     let program = compile_ok(source);
     let shape = EntryShape::new().with_bytes_arg("b", 1);
     let lowered = lower_ok(&program, "gate", &shape);
@@ -833,7 +824,7 @@ fn gate(a: u8, b: bytes, c: [u8; 4]) -> [u8; 3] {
 
 #[test]
 fn lowering_rejects_missing_shape_and_internal_aggregates_with_spans() {
-    let source = r#"
+    let source = r"
 struct B { n: u64, data: bytes }
 fn callee(a: B) -> B {
     return a;
@@ -843,7 +834,7 @@ fn entry(msg: bytes) -> u64 {
     let b = callee(a);
     return len(msg) + 0u64;
 }
-"#;
+";
     let program = compile_ok(source);
     let errors = match lower_program(&program, "entry", &profile()) {
         Ok(lowered) => panic!("expected a rejection, got {lowered:?}"),
@@ -905,8 +896,6 @@ fn entry(msg: bytes) -> u64 {
         LowerErrorKind::InvalidEntryShape(message) if message.contains("bytes_result_words")
     )));
 
-    // A shape with only the missing key resolves the entry signature and then
-    // rejects the internal aggregate parameter and result with callee spans.
     let shape = EntryShape::new().with_bytes_arg("msg", 1);
     let errors = match lower_program_with_shape(&program, "entry", &profile(), &shape) {
         Ok(_) => panic!("expected internal aggregate rejections"),

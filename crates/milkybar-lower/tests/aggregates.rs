@@ -1,8 +1,3 @@
-//! Differential checks for structs, nested aggregates and `bytes`: every `test` block
-//! runs on the interpreter (the semantic oracle) and as a lowered driver on the
-//! VM, and the outcome classes, rejection sites and trap sites must agree. Gas
-//! and memory are not compared.
-
 use milkybar_lang::value::Value;
 use milkybar_lang::{InterpOptions, compile};
 use milkybar_lower::{
@@ -203,7 +198,6 @@ test "an indexed write past the end traps" {
 }
 "#;
 
-/// Runs every `test` block of `source` both ways and returns the compiled outcomes.
 fn differential(source: &str) -> Vec<Out> {
     let program = compile(source).unwrap_or_else(|d| panic!("compile failed: {d:?}"));
     let report = run_tests_differential(
@@ -250,8 +244,6 @@ fn bytes_agree_with_the_interpreter() {
     );
 }
 
-/// A concatenation has no capacity: a heap temporary, it grows past the entry argument's
-/// one-word capacity until the profile's memory limit.
 #[test]
 fn concatenation_grows_past_the_entry_capacity() {
     let source = "fn f(x: bytes) -> u64 { let y = x + x; return len(y); }";

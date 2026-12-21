@@ -1,7 +1,3 @@
-//! The protocol runtime's hash, generators and scalar mapping (`milkybar-core/src/runtime.rs`):
-//! `generated/mb_protocol.vec` is emitted by running small protocols through `milkybar_core`
-//! under a scripted RNG, and checked against an independent restatement of the construction.
-
 use curve25519_dalek::ristretto::RistrettoPoint;
 use curve25519_dalek::scalar::Scalar;
 use milkybar_core::parser::parse_str;
@@ -15,7 +11,6 @@ use super::hex;
 
 pub const SEED: u64 = 0x4d42_5f50_524f_5431;
 
-/// An RNG that replays a fixed byte tape, so every runtime draw is chosen by the generator.
 struct Tape(std::vec::IntoIter<u8>);
 
 impl RngCore for Tape {
@@ -36,7 +31,6 @@ impl RngCore for Tape {
 
 impl CryptoRng for Tape {}
 
-/// Run `src` with RNG output `tape` and return role `A`'s bindings `names`.
 pub(super) fn run_role(src: &str, tape: Vec<u8>, names: &[String]) -> Vec<Value> {
     let proto = parse_str(src).unwrap_or_else(|e| panic!("{src}: {e:?}"));
     let report = run(&proto, &RunOptions::default(), &mut Tape(tape.into_iter()))
@@ -44,7 +38,6 @@ pub(super) fn run_role(src: &str, tape: Vec<u8>, names: &[String]) -> Vec<Value>
     names.iter().map(|n| report.roles["A"][n].clone()).collect()
 }
 
-/// `s:`/`p:`/`b:` payload item token of a runtime value.
 pub(super) fn item(v: &Value) -> String {
     match v {
         Value::Scalar(s) => format!("s:{}", hex::encode(s.to_bytes())),
@@ -89,8 +82,6 @@ fn wide(lo: &[u8], hi: &[u8]) -> String {
     hex::encode(Scalar::from_bytes_mod_order_wide(&w).as_bytes())
 }
 
-/// The expected last column of an `mb_protocol.vec` line, restated from the runtime's
-/// documented construction, or `None` if the line is malformed.
 pub fn expected(op: &str, args: &[&str]) -> Option<String> {
     Some(match (op, args) {
         ("hash", [tag, payload]) => hex::encode(digest(0, tag, payload)?),
@@ -124,7 +115,6 @@ pub(super) fn bytes(rng: &mut SplitMix64, n: usize) -> Vec<u8> {
     b
 }
 
-/// A random tag of printable ASCII without `"` or `\`, 0 to 40 bytes.
 fn tag(rng: &mut SplitMix64) -> String {
     let n = (rng.next_u64() % 41) as usize;
     let alphabet: Vec<u8> = (b' '..=b'~').filter(|c| !b"\"\\".contains(c)).collect();
@@ -134,13 +124,9 @@ fn tag(rng: &mut SplitMix64) -> String {
         .collect()
 }
 
-/// The group profile a vector file runs the runtime under.
 pub(super) struct Spec {
-    /// The catalog group name.
     pub group: &'static str,
-    /// What follows `group G` in a declaration.
     pub decl: &'static str,
-    /// Bytes `random(Scalar)` reads and reduces.
     pub wide: usize,
 }
 
@@ -150,8 +136,6 @@ pub(super) const RISTRETTO255: Spec = Spec {
     wide: 64,
 };
 
-/// Lines from the runtime: `hash`/`hash_scalar` over 0 to 4 scalar, point and bytes items
-/// (200 each), generators 1 to 4 of 50 four-group protocols and 200 `random(Scalar)` draws.
 pub(super) fn runtime_lines(rng: &mut SplitMix64, spec: &Spec) -> Vec<String> {
     let decl = spec.decl;
     let mut lines = Vec::new();
@@ -224,11 +208,9 @@ pub(super) fn runtime_lines(rng: &mut SplitMix64, spec: &Spec) -> Vec<String> {
     lines
 }
 
-/// `runtime_lines` for Ristretto255, then 200 scalar decodes.
 pub fn generate() -> String {
     let mut rng = SplitMix64::new(SEED);
     let mut lines = runtime_lines(&mut rng, &RISTRETTO255);
-    // L - 1, L, L + 1 (little-endian), all-ones and zero, then random values half below 2^252.
     let l = "d3f55c1a631258d69cf7a2def9de1400000000000000000000000000000010";
     let mut edges = vec!["ec", "ed", "ee"]
         .into_iter()

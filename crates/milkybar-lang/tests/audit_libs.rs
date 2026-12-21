@@ -1,9 +1,3 @@
-//! The golden audit lists of `lib/lang` (WS14 M3): `milkybar lang audit` on each bundle, with
-//! its entry parameters marked `secret`, must match `tests/audit/<bundle>.txt` byte for byte, so
-//! a new `declassify` or a changed secret flow shows up in review as a diff. After an intended
-//! change, regenerate every list with
-//! `MILKYBAR_BLESS=1 cargo test -p milkybar-lang --test audit_libs`.
-
 mod libs;
 
 use libs::{BUNDLES, ROOT};

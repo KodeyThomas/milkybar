@@ -1,7 +1,3 @@
-//! Independent reference interpreter for `vm-isa-2` without `XOP` and the call
-//! buffers, sharing no code with the
-//! crate: big-endian byte words, bitwise long division, literal opcode bytes.
-
 pub const W: usize = 32;
 
 pub type Word = [u8; W];
@@ -60,7 +56,6 @@ pub fn neg(a: &Word) -> Word {
     sub(&zero(), a).0
 }
 
-/// Schoolbook 32x32-byte product, byte accumulator.
 pub fn mul(a: &Word, b: &Word) -> [u8; 2 * W] {
     let mut acc = [0u32; 2 * W];
     for i in (0..W).rev() {
@@ -94,7 +89,6 @@ fn bit_at(v: &[u8], bit: usize) -> u8 {
     (v[bit / 8] >> (7 - bit % 8)) & 1
 }
 
-/// Bitwise long division of big-endian byte strings; `v` must be non-zero.
 pub fn divmod(u: &[u8], v: &[u8]) -> (Vec<u8>, Vec<u8>) {
     let n = u.len();
     let mut vv = vec![0u8; n];
@@ -176,8 +170,6 @@ pub fn pow_mod_2_256(base: &Word, exp: &Word) -> Word {
     let mut b = *base;
     let bits = (exp_bytes(exp) * 8) as usize;
     let skip = 256 - bits;
-    // Square-and-multiply from the most significant exponent bit: at bit
-    // position `i` the running power is base^(2^(255-i)).
     for i in (skip..256).rev() {
         if bit_at(exp, i) == 1 {
             result = wrapping_mul(&result, &b);
@@ -187,7 +179,6 @@ pub fn pow_mod_2_256(base: &Word, exp: &Word) -> Word {
     result
 }
 
-/// Big-endian left shift: `out[i]` gathers bytes `a[i+k]` and `a[i+k+1]`.
 pub fn shl(a: &Word, s: usize) -> Word {
     let k = s / 8;
     let b = s % 8;
@@ -205,8 +196,6 @@ pub fn shl(a: &Word, s: usize) -> Word {
     out
 }
 
-/// Big-endian logical right shift: `out[i]` gathers bytes `a[i-k]` and
-/// `a[i-k-1]`.
 pub fn shr(a: &Word, s: usize) -> Word {
     let k = s / 8;
     let b = s % 8;
@@ -248,7 +237,7 @@ pub fn sdiv(a: &Word, b: &Word) -> Word {
     let ua = if na { neg(a) } else { *a };
     let ub = if nb { neg(b) } else { *b };
     let (q, _) = div_rem(&ua, &ub);
-    if na != nb { neg(&q) } else { q }
+    if na == nb { q } else { neg(&q) }
 }
 
 pub fn smod(a: &Word, b: &Word) -> Word {
@@ -318,7 +307,6 @@ fn frame_bytes(f: &RefFrame) -> u64 {
     FRAME_OVERHEAD + 32 * f.stack.len() as u64 + f.mem.len() as u64 + f.returndata.len() as u64
 }
 
-/// Low 64 bits of a word.
 fn low(w: &Word) -> u64 {
     u64::from_be_bytes(w[24..].try_into().unwrap())
 }
@@ -383,7 +371,6 @@ struct RefVm<'a> {
     code: &'a [u8],
     funcs: Vec<(u32, u16, u16)>,
     region_end: Vec<u32>,
-    /// Each function's import list: the global index each `CALL` slot names.
     imports: Vec<Vec<u32>>,
     p: RefProfile,
     frames: Vec<RefFrame>,
@@ -450,7 +437,7 @@ pub fn run(artifact: &[u8], entry: usize, args: &[Word], profile: RefProfile) ->
     vm.run()
 }
 
-impl<'a> RefVm<'a> {
+impl RefVm<'_> {
     fn used(&self) -> u64 {
         self.p.gas - self.gas_left
     }
@@ -480,12 +467,10 @@ impl<'a> RefVm<'a> {
         self.frames.iter().map(frame_bytes).sum()
     }
 
-    /// True when `w` exceeds the memory cap.
     fn over_mem(&self, w: &Word) -> bool {
         w.as_slice() > from_u64(self.p.mem).as_slice()
     }
 
-    /// Charges `extra` plus expansion to `new` bytes, then grows frame `fi`.
     fn grow(&mut self, fi: usize, new: u64, extra: u64) -> Result<(), RefOutcome> {
         let old = self.frames[fi].mem.len() as u64;
         self.charge(extra + memexp(old, new))?;
@@ -690,7 +675,6 @@ impl<'a> RefVm<'a> {
                     growth_plan = Some(words_of(end) * 32);
                     l
                 };
-                // Every limit check precedes dynamic gas. Both end the execution, from any frame.
                 let old = self.frames[fi].mem.len() as u64;
                 let new = growth_plan.unwrap_or(old);
                 if self.live() - old + new + len_out > self.p.mem {
@@ -725,7 +709,6 @@ impl<'a> RefVm<'a> {
                 }
                 let fi = self.fi();
                 let rd = self.frames[fi].returndata.len() as u64;
-                // Exact 256-bit src+len bound before any destination check.
                 let (s_end_word, overflow) = add(&src, &len);
                 if overflow || s_end_word > from_u64(rd) {
                     return Err(self.trap("ReturndataOutOfBounds", pc));
@@ -925,7 +908,6 @@ impl<'a> RefVm<'a> {
         Ok(())
     }
 
-    /// A jump immediate counts from the current function's `entry_pc`.
     fn jump_target(&self, pc: u32) -> u32 {
         let f = self.frames[self.fi()].func;
         self.funcs[f]

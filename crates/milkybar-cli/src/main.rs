@@ -7,6 +7,7 @@ use rand_core::RngCore;
 
 mod attack_header;
 mod attack_json;
+mod attack_view;
 mod chart;
 mod compile;
 mod confirm_vm;
@@ -20,12 +21,12 @@ mod json;
 mod lang_audit;
 mod lower;
 mod root;
+mod run_view;
+mod style;
 mod tty;
 mod vm_run;
 
 fn main() {
-    // Every usage error, unknown command or flag, `--help`, `--version`, and `--color` is
-    // handled before any file is read.
     let argv: Vec<String> = env::args().collect();
     let (cmd, args) = flags::parse_cli(&argv);
     let path = &args.operands[0];
@@ -162,17 +163,13 @@ fn check_cmd(path: &str, args: &flags::Args) {
         }
         return;
     }
-    // Informational: never counted, never affects the exit status.
     for n in &alias_notes {
         let r = n.render(&display_path, &source);
         eprint!("note{}", r.strip_prefix("warning").unwrap_or(&r));
     }
-    // WS20 part a, phase W: the silent default group warns (never counted either).
     if let Some(w) = &default_group {
         eprint!("{}", w.render(&display_path, &source));
     }
-    // Informational, like the alias notes: the points every run uses, as the manifest's
-    // `group.generators` records them (none if the protocol does not generate).
     let points = || {
         let Ok(g) = milkybar_proto::generate(&ast) else {
             return;
@@ -231,7 +228,6 @@ fn parse_or_exit(path: &str, source: &str) -> milkybar_core::ast::Protocol {
     milkybar_core::parser::parse_str(source).unwrap_or_else(|d| exit_with(&d, path, source))
 }
 
-/// `--seed`'s value, else one from the OS; printed to stderr either way.
 pub(crate) fn resolve_seed(seed: Option<[u8; 32]>) -> [u8; 32] {
     let seed = seed.unwrap_or_else(|| {
         let mut seed = [0u8; 32];
@@ -247,6 +243,7 @@ fn attack_cmd(path: &str, args: &flags::Args) {
     use milkybar_core::attack::{AttackOptions, Verdict};
 
     let usage = |m: &str| -> ! { flags::usage("attack", m) };
+    let started = std::time::Instant::now();
     let mut options = AttackOptions::default();
     let mut vm = confirm_vm::ConfirmVm::from_flags(args);
     if let Some(v) = args.value("--budget") {
@@ -265,9 +262,6 @@ fn attack_cmd(path: &str, args: &flags::Args) {
     });
     let source = &read_source(path);
     let ast = parse_or_exit(path, source);
-    // WS20 primitives are computed by their `lib/lang` modules, so their attacks can replay. If
-    // the modules do not compile, the engine falls back to ideal stand-ins, whose attacks are
-    // never reported as ATTACK.
     if !ast.prims.is_empty() || !ast.psks.is_empty() {
         match milkybar_proto::schemes::LangSchemes::new() {
             Ok(s) => options.schemes = Some(std::sync::Arc::new(s)),
@@ -280,7 +274,6 @@ fn attack_cmd(path: &str, args: &flags::Args) {
         .filter(|d| d.severity == milkybar_core::span::Severity::Error)
         .collect();
     let static_errors = errors.len();
-    // A discipline error still compiles for analysis; an ill-formed protocol never does.
     if let Some(vm) = vm.as_mut() {
         let ill_formed: Vec<_> = errors.iter().filter(|d| !d.discipline).cloned().collect();
         vm.ill_formed(&ill_formed);
@@ -291,7 +284,6 @@ fn attack_cmd(path: &str, args: &flags::Args) {
         .map_or_else(milkybar_vm::Profile::default_profile, |vm| {
             vm.profile().clone()
         });
-    // Both engines draw from the same seed.
     let seed = resolve_seed(seed);
     let rng = || Sha256CtrDrbg::new(seed);
     let searched = {
@@ -307,41 +299,33 @@ fn attack_cmd(path: &str, args: &flags::Args) {
     };
     let report = match searched {
         Ok(r) => r,
-        // The analyzer names the root cause of a protocol the engine cannot run.
         Err(_) if static_errors > 0 => exit_with(&errors, path, source),
         Err(d) => {
             eprint!("{}", diag::render(&d, path, source));
             process::exit(1);
         }
     };
-    // Under `both`, the VM engine runs with the same seed and each goal takes the more
-    // conservative verdict.
-    let (mut report, disagreements) = match engine {
-        engine::Engine::Both => {
-            let other = engine::vm_report(&ast, &vm_profile, &options, &mut rng());
-            match other {
-                Ok(other) if engine::same_goals(&report.results, &other.results) => {
-                    engine::merge(report, &other)
-                }
-                Ok(_) => {
-                    eprintln!("error: the engines report different goals");
-                    process::exit(1);
-                }
-                Err(d) => {
-                    eprint!("{}", diag::render(&d, path, source));
-                    process::exit(1);
-                }
+    let (mut report, disagreements) = if engine == engine::Engine::Both {
+        let other = engine::vm_report(&ast, &vm_profile, &options, &mut rng());
+        match other {
+            Ok(other) if engine::same_goals(&report.results, &other.results) => {
+                engine::merge(report, &other)
+            }
+            Ok(_) => {
+                eprintln!("error: the engines report different goals");
+                process::exit(1);
+            }
+            Err(d) => {
+                eprint!("{}", diag::render(&d, path, source));
+                process::exit(1);
             }
         }
-        _ => {
-            let none = report.results.iter().map(|_| None).collect();
-            (report, none)
-        }
+    } else {
+        let none = report.results.iter().map(|_| None).collect();
+        (report, none)
     };
     let conflicts = engine::conflicts(&disagreements);
 
-    // Each ATTACK replays once, before anything is printed: an attack through a WS20 primitive
-    // stands only if its replay confirms it (part a decision 6).
     let replays: Vec<Option<(confirm_vm::Replay, u16)>> = report
         .results
         .iter()
@@ -373,6 +357,38 @@ fn attack_cmd(path: &str, args: &flags::Args) {
             let goal = attack_json::goal(line, r, replay.as_ref());
             println!("{}", attack_json::with_engine(goal, engine, d.as_ref()));
         }
+    } else if tty::stdout_is_tty() {
+        let mut fields = attack_header::fields(&ast, report.sessions);
+        if engine != engine::Engine::Ast {
+            fields.push(("engine", engine.name().to_string()));
+        }
+        let analyzer = (static_errors > 0).then(|| {
+            format!(
+                "the static analyzer reports {static_errors} error(s); run `milkybar check` for details"
+            )
+        });
+        let mut rerun: Vec<String> = env::args().skip(1).collect();
+        if args.value("--seed").is_none() {
+            let hex: String = seed.iter().map(|b| format!("{b:02x}")).collect();
+            rerun.push(format!("--seed 0x{hex}"));
+        }
+        let rerun = format!("milkybar {}", rerun.join(" "));
+        let rows: Vec<attack_view::Row<'_>> = (report.results.iter().zip(&replays))
+            .zip(&disagreements)
+            .map(|((r, replay), d)| (r, replay.as_ref(), d.as_ref()))
+            .collect();
+        attack_view::View {
+            name: &ast.name.name,
+            fields,
+            notes: analyzer.into_iter().chain(report.notes.clone()).collect(),
+            source,
+            full_values: args.has("--full-values"),
+            elapsed: started.elapsed(),
+            path,
+            rerun: &rerun,
+            gas_detail: args.has("--gas-detail"),
+        }
+        .print(&rows);
     } else {
         println!("protocol {}", ast.name.name);
         for h in &header {
@@ -391,7 +407,6 @@ fn attack_cmd(path: &str, args: &flags::Args) {
         }
         for ((r, replay), d) in (report.results.iter().zip(&replays)).zip(&disagreements) {
             let (line, _) = r.span.line_col(source);
-            let verdict = |label| tty::verdict_line(line, &r.goal, label);
             let differ = d.as_ref().map(|d| {
                 let (a, v) = (engine::kind(&d.ast), engine::kind(&d.vm));
                 let what = if d.conflict { "CONFLICT" } else { "differ" };
@@ -402,40 +417,27 @@ fn attack_cmd(path: &str, args: &flags::Args) {
                 )
             });
             let differ = differ.unwrap_or_default();
-            match &r.verdict {
-                Verdict::Holds(m) => println!("{}\n      {m}{differ}", verdict("HOLDS")),
-                Verdict::Attack {
-                    summary,
-                    trace,
-                    derivation,
-                    attack_trace,
-                } => {
-                    println!("{}\n      {summary}{differ}", verdict("ATTACK"));
-                    let tty = tty::stdout_is_tty();
-                    if let Some((replay, isa)) = replay {
-                        println!("      vm: {}", replay.line(*isa));
-                        if let (true, confirm_vm::Replay::Confirmed { steps, .. }) = (tty, replay) {
-                            let steps: Vec<_> =
-                                steps.iter().map(|(s, g)| (s.as_str(), *g)).collect();
-                            for bar in tty::gas_bars(&steps, None) {
-                                println!("        {bar}");
-                            }
-                        }
-                    }
-                    for d in derivation {
-                        println!("        attacker derivation: {d}");
-                    }
-                    let chart = || chart::draw(attack_trace, tty::unicode(), diag::use_color());
-                    let lines = if tty { chart() } else { trace.clone() };
-                    for t in lines {
-                        println!("        {t}");
-                    }
+            let (label, reason) = match &r.verdict {
+                Verdict::Holds(m) => ("HOLDS", m),
+                Verdict::Attack { summary, .. } => ("ATTACK", summary),
+                Verdict::Unknown(m) => ("UNKNOWN", m),
+                Verdict::Unsupported(m) => ("UNSUPPORTED", m),
+                Verdict::Vacuous(m) => ("VACUOUS", m),
+            };
+            println!("  line {line}: {}  {label}\n      {reason}{differ}", r.goal);
+            if let Verdict::Attack {
+                trace, derivation, ..
+            } = &r.verdict
+            {
+                if let Some((replay, isa)) = replay {
+                    println!("      vm: {}", replay.line(*isa));
                 }
-                Verdict::Unknown(m) => println!("{}\n      {m}{differ}", verdict("UNKNOWN")),
-                Verdict::Unsupported(m) => {
-                    println!("{}\n      {m}{differ}", verdict("UNSUPPORTED"))
+                for d in derivation {
+                    println!("        attacker derivation: {d}");
                 }
-                Verdict::Vacuous(m) => println!("{}\n      {m}{differ}", verdict("VACUOUS")),
+                for t in trace {
+                    println!("        {t}");
+                }
             }
         }
     }
@@ -446,7 +448,6 @@ fn attack_cmd(path: &str, args: &flags::Args) {
     attack_exit(&report);
 }
 
-/// Exit with [`ENGINE_CONFLICT`] if the engines conflict on any goal.
 fn engine_exit(conflicts: usize) {
     if conflicts > 0 {
         eprintln!(
@@ -456,10 +457,8 @@ fn engine_exit(conflicts: usize) {
     }
 }
 
-/// `milkybar attack --engine both`: a goal one engine proves and the other attacks.
 const ENGINE_CONFLICT: i32 = 5;
 
-/// Exit 0 when every goal HOLDS or is VACUOUS, 2 on any ATTACK, else 3.
 fn attack_exit(report: &milkybar_core::attack::AttackReport) -> ! {
     use milkybar_core::attack::Verdict;
 
@@ -475,7 +474,6 @@ fn attack_exit(report: &milkybar_core::attack::AttackReport) -> ! {
     })
 }
 
-/// `milkybar lang <check|run|test|ir> <file.mb> ...` (per-action flags enforced by `flags`).
 fn lang_main(args: &flags::Args) {
     let action = args.operands[0].as_str();
     let topic = format!("lang {action}");
@@ -545,23 +543,25 @@ fn run_program_tests(
                 mem_used,
             } => {
                 passed += 1;
-                println!("ok: {} (fuel {fuel_used}, allocated {mem_used} B)", t.name);
+                tty::pass(
+                    &t.name,
+                    &format!("fuel {fuel_used}, allocated {mem_used} B"),
+                );
             }
             milkybar_lang::Outcome::Reject { .. } => {
                 failed += 1;
-                println!("FAIL {} (assert failed at line {line})", t.name);
+                tty::fail(&t.name, &format!("assert failed at line {line}"));
             }
             milkybar_lang::Outcome::Trap { kind, .. } => {
                 failed += 1;
-                println!(
-                    "FAIL {} (sticky trap {} at line {line})",
-                    t.name,
-                    kind.name()
+                tty::fail(
+                    &t.name,
+                    &format!("sticky trap {} at line {line}", kind.name()),
                 );
             }
             milkybar_lang::Outcome::OutOfGas { fuel_used, .. } => {
                 failed += 1;
-                println!("FAIL {} (sticky OutOfGas after fuel {fuel_used})", t.name);
+                tty::fail(&t.name, &format!("sticky OutOfGas after fuel {fuel_used}"));
             }
         }
     }
@@ -583,14 +583,14 @@ fn run_program_tests_vm(
                 let msg = errors
                     .first()
                     .map_or_else(|| "unsupported".to_string(), |e| e.kind.to_string());
-                println!("FAIL {} (lowering failed: {msg})", t.name);
+                tty::fail(&t.name, &format!("lowering failed: {msg}"));
                 continue;
             }
         };
         match lowered.artifact.execute(lowered.entry, &[], profile) {
             Ok(milkybar_vm::Outcome::Success { gas_used, .. }) => {
                 passed += 1;
-                println!("ok: {} (gas {gas_used})", t.name);
+                tty::pass(&t.name, &format!("gas {gas_used}"));
             }
             Ok(milkybar_vm::Outcome::Revert { output, origin, .. }) => {
                 failed += 1;
@@ -598,22 +598,22 @@ fn run_program_tests_vm(
                     .manifest
                     .rejection_tag_from_output(origin, &output)
                     .map_or("0".to_string(), |tag| root::site(sources, tag.span).line());
-                println!("FAIL {} (assert failed at line {line})", t.name);
+                tty::fail(&t.name, &format!("assert failed at line {line}"));
             }
             Ok(milkybar_vm::Outcome::Trap { kind, pc, .. }) => {
                 failed += 1;
                 let line = lowered
                     .span_at(pc)
                     .map_or("0".to_string(), |span| root::site(sources, span).line());
-                println!("FAIL {} (sticky trap {kind} at line {line})", t.name);
+                tty::fail(&t.name, &format!("sticky trap {kind} at line {line}"));
             }
             Ok(milkybar_vm::Outcome::OutOfGas { gas_used, .. }) => {
                 failed += 1;
-                println!("FAIL {} (OutOfGas after gas {gas_used})", t.name);
+                tty::fail(&t.name, &format!("OutOfGas after gas {gas_used}"));
             }
             Err(err) => {
                 failed += 1;
-                println!("FAIL {} (vm error: {err:?})", t.name);
+                tty::fail(&t.name, &format!("vm error: {err:?}"));
             }
         }
     }
@@ -625,33 +625,33 @@ fn lang_test(
     vm_profile: Option<&milkybar_vm::Profile>,
     options: &milkybar_lang::InterpOptions,
 ) {
+    let started = std::time::Instant::now();
     let mut files_ok = 0usize;
     let mut files_failed = 0usize;
     let mut tests_passed = 0usize;
     let mut tests_failed = 0usize;
     for path in paths {
-        let (program, sources) = match root::try_compile(path) {
-            Ok(pair) => pair,
-            Err(_) => {
-                println!("FAIL {path}: compile failed");
-                files_failed += 1;
-                continue;
-            }
+        let (program, sources) = if let Ok(pair) = root::try_compile(path) {
+            pair
+        } else {
+            tty::file_failed(path, "compile failed");
+            files_failed += 1;
+            continue;
         };
         for w in &program.warnings {
-            eprintln!("{}", sources.render(w));
+            eprintln!("{}", diag::render_lang(w, &sources));
         }
         if lower::check_secrecy(&sources, &program, false).is_err() {
-            println!("FAIL {path}: secrecy check failed");
+            tty::file_failed(path, "secrecy check failed");
             files_failed += 1;
             continue;
         }
         if program.tests.is_empty() {
-            println!("FAIL {path}: no `test` blocks to run");
+            tty::file_failed(path, "no `test` blocks to run");
             files_failed += 1;
             continue;
         }
-        println!("== {path} ==");
+        tty::file_header(path);
         let (passed, failed) = match vm_profile {
             Some(profile) => run_program_tests_vm(&program, &sources, profile),
             None => run_program_tests(&program, &sources, options),
@@ -664,10 +664,20 @@ fn lang_test(
             files_ok += 1;
         }
     }
-    println!(
-        "summary: {files_ok}/{} file(s) passed, {tests_passed} test(s) passed, {tests_failed} failed",
-        paths.len()
-    );
+    if tty::stdout_is_tty() {
+        let parts = [
+            (tests_passed, "passed", style::GREEN),
+            (tests_failed, "failed", style::RED),
+            (files_ok, "file(s) ok", style::GREEN),
+            (files_failed, "file(s) failed", style::RED),
+        ];
+        println!("\n{}", tty::tally(&parts, started.elapsed()));
+    } else {
+        println!(
+            "summary: {files_ok}/{} file(s) passed, {tests_passed} test(s) passed, {tests_failed} failed",
+            paths.len()
+        );
+    }
     if files_failed > 0 {
         process::exit(1);
     }
@@ -714,10 +724,10 @@ fn lang_check(path: &str, stdin_filename: Option<&str>, secrecy: bool, json: boo
                 return;
             }
             for w in &loaded.warnings {
-                eprint!("{}", loaded.sources.render(w));
+                eprint!("{}", diag::render_lang(w, &loaded.sources));
             }
             for w in &program.warnings {
-                eprintln!("{}", loaded.sources.render(w));
+                eprintln!("{}", diag::render_lang(w, &loaded.sources));
             }
             lower::enforce_secrecy(&loaded.sources, &program, secrecy);
             if secrecy {
@@ -755,10 +765,10 @@ fn lang_check(path: &str, stdin_filename: Option<&str>, secrecy: bool, json: boo
                 eprintln!("{}", diag::wrong_dialect_tty("protocol", "check", &target));
             } else {
                 for w in &loaded.warnings {
-                    eprint!("{}", loaded.sources.render(w));
+                    eprint!("{}", diag::render_lang(w, &loaded.sources));
                 }
                 for d in &diags {
-                    eprint!("{}", loaded.sources.render(d));
+                    eprint!("{}", diag::render_lang(d, &loaded.sources));
                 }
                 eprintln!("\n{} error(s)", diags.len());
                 if wrong {
@@ -779,7 +789,15 @@ fn lang_cmd(action: &str, path: &str, options: &milkybar_lang::InterpOptions) {
     match action {
         "ir" => print!("{}", milkybar_lang::pretty_program(&program)),
         "run" => {
+            let started = std::time::Instant::now();
             let (passed, failures) = run_program_tests(&program, &sources, options);
+            if tty::stdout_is_tty() && passed + failures > 0 {
+                let parts = [
+                    (passed, "passed", style::GREEN),
+                    (failures, "failed", style::RED),
+                ];
+                println!("\n{}", tty::tally(&parts, started.elapsed()));
+            }
             if passed == 0 && failures == 0 {
                 println!("ok: no `test` blocks to run");
                 return;

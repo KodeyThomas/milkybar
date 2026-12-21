@@ -1,5 +1,3 @@
-//! Execution observers: event semantics, determinism, and the cost of observing.
-
 mod support;
 
 use std::time::Instant;
@@ -13,8 +11,6 @@ fn profile() -> Profile {
     Profile::researcher(1_000_000_000_000)
 }
 
-/// Entry 0 calls 1 to compute `2^x`, then stores and returns it if non-zero
-/// (`x = 256` wraps to zero and stops instead).
 fn pow2_artifact() -> VerifiedArtifact {
     let mut p = Program::new();
     let entry = p.func(1, 0);
@@ -62,7 +58,6 @@ fn events_follow_control_flow_calls_memory_and_dynamic_gas() {
     let word = (0, 0, 32);
     assert!(others.iter().any(|e| matches!(*e, Event::MemWrite { frame_depth, offset, len } if (frame_depth, offset, len) == word)));
     assert!(others.iter().any(|e| matches!(*e, Event::MemRead { frame_depth, offset, len } if (frame_depth, offset, len) == word)));
-    // The callee touches no memory, so its only dynamic gas is EXP's.
     let callee = art.funcs()[1].entry_pc..art.region_end(1);
     let exp_gas = |events: &[Event]| {
         events.iter().find_map(|e| match *e {
@@ -75,11 +70,9 @@ fn events_follow_control_flow_calls_memory_and_dynamic_gas() {
         pc: 6,
         taken: false
     }));
-    // EXP charges per exponent byte: 1 byte for 1, 2 bytes for 256.
     let one_byte = exp_gas(&taken).expect("EXP dynamic gas");
     let two_bytes = exp_gas(&not_taken).expect("EXP dynamic gas");
     assert_eq!(two_bytes, 2 * one_byte);
-    // Every step names a real opcode at a pc inside its function.
     assert!(taken.iter().all(|e| match *e {
         Event::Step { func, pc, .. } =>
             (art.funcs()[func].entry_pc..art.region_end(func)).contains(&pc),
@@ -110,7 +103,6 @@ fn traces_are_deterministic_and_input_sensitive() {
     };
     let first = run(&args);
     assert_eq!(first, run(&args));
-    // Keccak-f has no data-dependent control flow or addressing.
     args[0] = U256::from_u64(0xdead_beef);
     assert_eq!(first.1, run(&args).1);
 }
@@ -127,7 +119,6 @@ fn recorder_cap_counts_past_the_limit() {
     assert!(capped.truncated());
 }
 
-/// Not timing-asserted: prints throughput so a regression is visible in the log.
 #[test]
 fn observer_throughput_on_keccak_f() {
     #[derive(Default)]
@@ -155,10 +146,10 @@ fn observer_throughput_on_keccak_f() {
         );
     };
     rate("unobserved", &mut || {
-        drop(art.execute(entry, &args, &profile()))
+        drop(art.execute(entry, &args, &profile()));
     });
     rate("TraceDigest", &mut || {
-        drop(art.execute_observed(entry, &args, &profile(), &mut TraceDigest::new()))
+        drop(art.execute_observed(entry, &args, &profile(), &mut TraceDigest::new()));
     });
     rate("TraceRecorder", &mut || {
         drop(art.execute_observed(
@@ -166,12 +157,10 @@ fn observer_throughput_on_keccak_f() {
             &args,
             &profile(),
             &mut TraceRecorder::new(usize::MAX),
-        ))
+        ));
     });
 }
 
-/// `CSELECT` takes no decision: gas and the whole event trace are the same for `c = 0` and
-/// `c != 0`, and only the output differs.
 #[test]
 fn cselect_trace_does_not_depend_on_the_condition() {
     let profile = Profile {

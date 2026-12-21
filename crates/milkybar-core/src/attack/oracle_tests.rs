@@ -1,8 +1,6 @@
 use super::Verdict;
 use super::tests::{is_attack, run_file, run_src, verdict};
 
-/// Held-out r06 (an inverse of the attacker's own `m'`), r07 and r08 (a MAC
-/// keyed by DH with an attacker-chosen point) are forged by recomputing the tag.
 #[test]
 fn recomputed_tags_forge_agreement() {
     for path in [
@@ -23,7 +21,6 @@ fn recomputed_tags_forge_agreement() {
     }
 }
 
-/// A tag keyed by a static DH secret is never recomputed or reflected.
 #[test]
 fn keyed_tags_are_not_forged() {
     for path in ["corpus/dh_mac_hash", "corpus/kex_static_auth_fix_ok"] {
@@ -32,8 +29,6 @@ fn keyed_tags_are_not_forged() {
     }
 }
 
-/// The verifier draws `y` after it receives `t`, so no attacker can send
-/// `hash_scalar("late", y)` in time; the value is on the wire only later.
 #[test]
 fn oracle_values_must_be_derivable_before_their_slot() {
     let r = run_src(
@@ -47,8 +42,6 @@ fn oracle_values_must_be_derivable_before_their_slot() {
     assert!(!is_attack(verdict(&r, "agreement")));
 }
 
-/// Five earlier same-typed wires give the tag's oracle delivery a high
-/// mixed-radix index; it must still fall inside the configuration cap.
 #[test]
 fn oracle_tags_after_many_wires_are_tried() {
     let r = run_src(

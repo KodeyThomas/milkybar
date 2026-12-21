@@ -1,9 +1,3 @@
-//! Every `ATTACK` the engine reports replays on the concrete runtime: feeding a
-//! trace's draws and delivered values to `runtime::replay` reproduces its wire
-//! values and its claim. The same holds for the secp256k1 twin of every goal,
-//! held-out and corpus protocol, which also gets the Ristretto255 verdicts
-//! (plan WS9.5b).
-
 use std::collections::BTreeMap;
 use std::sync::Mutex;
 
@@ -16,9 +10,6 @@ use milkybar_core::parser::parse_str;
 use milkybar_core::runtime::{OsRng, Replay, ReplayReport, replay};
 use milkybar_core::term::Value;
 
-/// `(protocol, goal, why)`: the goals whose secp256k1 twin gets `UNKNOWN`
-/// where Ristretto255 gets `ATTACK`, because the attack needs the identity
-/// point, which `sec1_compressed` cannot encode.
 const UNKNOWN_ON_SECP: &[(&str, &str, &str)] = &[
     (
         "corpus/nonce_fixed_zero.mb",
@@ -50,7 +41,6 @@ fn replay_trace(proto: &Protocol, trace: &AttackTrace) -> ReplayReport {
     replay(proto, &plan).expect("replays")
 }
 
-/// Why the replay fails to show the claim, if it does.
 fn check(trace: &AttackTrace, run: &ReplayReport) -> Result<(), String> {
     let sent: Vec<&Value> = trace.wires.iter().map(|w| &w.sent).collect();
     let replayed: Vec<&Value> = run.wire.iter().map(|w| &w.sent).collect();
@@ -118,7 +108,6 @@ fn check(trace: &AttackTrace, run: &ReplayReport) -> Result<(), String> {
     }
 }
 
-/// `(examples/<dir>/<file>, source)` for every goal, held-out and corpus protocol.
 fn protocols() -> Vec<(String, String)> {
     let root = concat!(env!("CARGO_MANIFEST_DIR"), "/../../examples");
     let mut out = Vec::new();
@@ -138,12 +127,11 @@ fn protocols() -> Vec<(String, String)> {
     out
 }
 
-/// `f` on every protocol, on every core, in order.
 fn each<T: Send>(f: impl Fn(&str, &str) -> T + Sync) -> Vec<T> {
     let all = protocols();
     let next = Mutex::new(0..all.len());
     let out = Mutex::new(Vec::new());
-    let threads = std::thread::available_parallelism().map_or(4, |n| n.get());
+    let threads = std::thread::available_parallelism().map_or(4, std::num::NonZero::get);
     std::thread::scope(|scope| {
         for _ in 0..threads {
             scope.spawn(|| {
@@ -159,7 +147,6 @@ fn each<T: Send>(f: impl Fn(&str, &str) -> T + Sync) -> Vec<T> {
     out.into_iter().map(|(_, r)| r).collect()
 }
 
-/// Replays every `ATTACK` in `report`: `(replayed, no-extractor, failures)`.
 fn replay_all(name: &str, proto: &Protocol, report: &AttackReport) -> (usize, usize, Vec<String>) {
     let (mut replayed, mut extractor, mut failures) = (0, 0, Vec::new());
     for result in &report.results {

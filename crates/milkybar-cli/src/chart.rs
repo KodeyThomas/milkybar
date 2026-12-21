@@ -1,10 +1,7 @@
-//! An `ATTACK` trace as a message sequence chart, for a terminal: one lane per
-//! role and one for the attacker, an arrow per delivery and a marker per
-//! attacker computation, with each row's label on the right.
-
 use milkybar_core::attack::{AttackClaim, AttackTrace, WireAction};
 
-/// What a cell is drawn in: plain, the attacker's red, or the claim's bold red.
+use crate::style::{ALERT, BOLD, RED, RESET, Style};
+
 #[derive(Clone, Copy, PartialEq)]
 enum Ink {
     Plain,
@@ -15,14 +12,13 @@ enum Ink {
 impl Ink {
     fn sgr(self) -> &'static str {
         match self {
-            Ink::Plain => "",
-            Ink::Attacker => "\x1b[31m",
-            Ink::Claim => "\x1b[1;31m",
+            Self::Plain => "",
+            Self::Attacker => RED,
+            Self::Claim => ALERT,
         }
     }
 }
 
-/// The chart's glyphs: box drawing on a UTF-8 terminal, else ASCII.
 struct Glyphs {
     lane: char,
     line: char,
@@ -65,6 +61,13 @@ struct Chart {
 }
 
 impl Chart {
+    fn style(&self) -> Style {
+        Style {
+            color: self.color,
+            unicode: false,
+        }
+    }
+
     fn lane(&self, name: &str) -> usize {
         self.names.iter().position(|n| n == name).unwrap_or(0)
     }
@@ -81,26 +84,24 @@ impl Chart {
         cells
     }
 
-    /// The row's cells, then its label in `label_ink`.
     fn push(&mut self, cells: Vec<(char, Ink)>, label: &str, label_ink: Ink) {
         let mut row = String::new();
         let mut ink = Ink::Plain;
         for (c, i) in cells {
             if self.color && i != ink {
-                row += if ink == Ink::Plain { "" } else { "\x1b[0m" };
-                row += i.sgr();
+                row += if ink == Ink::Plain { "" } else { RESET };
+                if i != Ink::Plain {
+                    row += &Style::open(i.sgr());
+                }
                 ink = i;
             }
             row.push(c);
         }
         if self.color && ink != Ink::Plain {
-            row += "\x1b[0m";
+            row += RESET;
         }
         row += "  ";
-        match (self.color, label_ink) {
-            (true, Ink::Plain) | (false, _) => row += label,
-            (true, ink) => row += &format!("{}{label}\x1b[0m", ink.sgr()),
-        }
+        row += &self.style().paint(label_ink.sgr(), label);
         self.rows.push(row.trim_end().to_string());
     }
 
@@ -131,7 +132,6 @@ impl Chart {
     }
 }
 
-/// The chart's rows, without indentation; `unicode` picks the glyphs.
 pub fn draw(trace: &AttackTrace, unicode: bool, color: bool) -> Vec<String> {
     let mut names: Vec<String> = Vec::new();
     let claim_roles = match &trace.claim {
@@ -148,7 +148,6 @@ pub fn draw(trace: &AttackTrace, unicode: bool, color: bool) -> Vec<String> {
             names.push(role.clone());
         }
     }
-    // Role names are identifiers, so a parenthesised name cannot collide.
     let attacker = if names.iter().any(|n| n == "attacker") {
         "(attacker)"
     } else {
@@ -171,10 +170,7 @@ pub fn draw(trace: &AttackTrace, unicode: bool, color: bool) -> Vec<String> {
         header += &" ".repeat(start.saturating_sub(header.chars().count()));
         header += name;
     }
-    chart.rows.push(match color {
-        true => format!("\x1b[1m{header}\x1b[0m"),
-        false => header,
-    });
+    chart.rows.push(chart.style().paint(BOLD, &header));
 
     let mut at = None;
     for w in &trace.wires {
@@ -366,7 +362,6 @@ mod tests {
         );
     }
 
-    /// The claim's lanes are drawn even when no wire names them.
     #[test]
     fn claim_roles_get_lanes() {
         let mut t = trace();

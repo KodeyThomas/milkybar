@@ -1,8 +1,3 @@
-//! Differential checks against the reference interpreter.
-//!
-//! The interpreter is the semantic oracle for concrete values and normal
-//! rejections; compiled gas and memory are deliberately not compared.
-
 mod common;
 
 use common::compile_ok;
@@ -138,7 +133,7 @@ fn check_at(
 
 #[test]
 fn mix_u64_differential() {
-    let source = r#"
+    let source = r"
 fn mix(a: u64, b: u64) -> u64 {
     let c = a * 3u64 + b;
     if c > 100u64 {
@@ -147,7 +142,7 @@ fn mix(a: u64, b: u64) -> u64 {
         return c + 7u64;
     }
 }
-"#;
+";
     let program = compile_ok(source);
     let lowered = lower_ok(&program, "mix");
     let values = [
@@ -190,7 +185,7 @@ fn mix(a: u64, b: u64) -> u64 {
 
 #[test]
 fn narrow_u8_differential() {
-    let source = r#"
+    let source = r"
 fn narrow(a: u8, b: u8) -> u8 {
     let s = a + b;
     let p = a * b;
@@ -202,7 +197,7 @@ fn narrow(a: u8, b: u8) -> u8 {
     let sat = (a << w) + (a >> w);
     return (r % 251u8) + (a >> 2u8) + sat;
 }
-"#;
+";
     let program = compile_ok(source);
     let lowered = lower_ok(&program, "narrow");
     let values = [
@@ -219,13 +214,13 @@ fn narrow(a: u8, b: u8) -> u8 {
 
 #[test]
 fn divmix_u32_differential() {
-    let source = r#"
+    let source = r"
 fn divmix(a: u32, b: u32) -> u64 {
     let q = (a / b) as u64;
     let r = (a % b) as u64;
     return (q << 32u64) + r;
 }
-"#;
+";
     let program = compile_ok(source);
     let lowered = lower_ok(&program, "divmix");
     let values: [u64; 10] = [0, 1, 2, 3, 10, 255, 256, 65_535, 65_536, u32::MAX as u64];
@@ -238,15 +233,14 @@ fn divmix(a: u32, b: u32) -> u64 {
     }
 }
 
-/// `+% -% *%` wrap, and agree with the interpreter.
 #[test]
 fn wrapping_operators_differential() {
-    let source = r#"
+    let source = r"
 fn w8(a: u8, b: u8) -> u8 { return (a +% b) ^ (a -% b) ^ (a *% b) ^ (b -% a *% b); }
 fn w64(a: u64, b: u64) -> u64 { return (a +% b) ^ (a -% b) ^ (a *% b) ^ (b -% a *% b); }
 fn w128(a: u128, b: u128) -> u128 { return (a +% b) ^ (a -% b) ^ (a *% b) ^ (b -% a *% b); }
 fn w256(a: u256, b: u256) -> u256 { return (a +% b) ^ (a -% b) ^ (a *% b) ^ (b -% a *% b); }
-"#;
+";
     let program = compile_ok(source);
     let limbs = [0, 1, 2, 0xFF, 0x100, u64::MAX];
     let profile = profile();
@@ -277,13 +271,13 @@ fn w256(a: u256, b: u256) -> u256 { return (a +% b) ^ (a -% b) ^ (a *% b) ^ (b -
 
 #[test]
 fn cast_and_u128_differential() {
-    let source = r#"
+    let source = r"
 fn cast64(a: u64) -> u8 { return a as u8; }
 fn cast128(a: u128) -> u64 { return (a as u64) ^ 0xFFFFu64; }
 fn u128_ops(a: u128, b: u128) -> u128 {
     return (a * b) + (a << 64u128) + (b >> 65u128);
 }
-"#;
+";
     let program = compile_ok(source);
     let lowered = lower_ok(&program, "cast64");
     for value in [0u64, 1, 2, 255, 256, 65_535, 65_536, u64::MAX] {
@@ -322,7 +316,7 @@ fn u128_ops(a: u128, b: u128) -> u128 {
 
 #[test]
 fn comparison_and_mutable_local_differential() {
-    let source = r#"
+    let source = r"
 fn cmp(a: u8, b: u8) -> u8 {
     let mut out: u8 = 0u8;
     if a < b { out = out + 1u8; }
@@ -333,7 +327,7 @@ fn cmp(a: u8, b: u8) -> u8 {
     if a != b { out = out + 32u8; }
     return out;
 }
-"#;
+";
     let program = compile_ok(source);
     let lowered = lower_ok(&program, "cmp");
     let values = [0, 1, 2, 3, 7, 8, 63, 64, 127, 128, 200, 254, 255];
@@ -348,7 +342,7 @@ fn cmp(a: u8, b: u8) -> u8 {
 
 #[test]
 fn bool_short_circuit_and_not_differential() {
-    let source = r#"
+    let source = r"
 fn always_false() -> bool { return false; }
 fn always_true() -> bool { return true; }
 fn boom() -> bool { assert(false); return true; }
@@ -358,7 +352,7 @@ fn or_short(a: bool) -> bool { return a || boom(); }
 fn or_false(a: bool) -> bool { return a || always_false(); }
 fn not_gate(a: bool) -> bool { return !a; }
 fn eq_gate(a: bool, b: bool) -> bool { return a == b; }
-"#;
+";
     let program = compile_ok(source);
     for (entry, value) in [("and_gate", false), ("and_gate", true)] {
         let lowered = lower_ok(&program, entry);
@@ -416,10 +410,9 @@ fn eq_gate(a: bool, b: bool) -> bool { return a == b; }
     }
 }
 
-/// WS14 decision 12: `bool as uN` is 0 or 1 and lowers to nothing, at both isas.
 #[test]
 fn bool_casts_differential() {
-    let source = r#"
+    let source = r"
 const ONE: u8 = true as u8;
 fn same(x: bool) -> bool { return x; }
 fn to8(x: bool) -> u8 { return x as u8; }
@@ -431,7 +424,7 @@ fn mix(a: u8, b: u8) -> u8 {
     let odd = (!(a > b) && (a & ONE) == ONE) as u8;
     return lt + eq * 2u8 + odd * 4u8 + (false as u8) * 8u8;
 }
-"#;
+";
     let program = compile_ok(source);
     {
         let (isa, profile) = (2, profile());
@@ -462,14 +455,14 @@ fn mix(a: u8, b: u8) -> u8 {
 
 #[test]
 fn calls_and_argument_order_differential() {
-    let source = r#"
+    let source = r"
 fn sub(a: u64, b: u64) -> u64 { return a - b; }
 fn swapsub(a: u64, b: u64) -> u64 { return sub(b, a); }
 fn chain(a: u64) -> u64 { return sub(sub(a, 1u64), 2u64); }
 fn tag_a() -> u64 { assert(false); return 1u64; }
 fn tag_b() -> u64 { assert(false); return 2u64; }
 fn first_rejects() -> u64 { return tag_a() + tag_b(); }
-"#;
+";
     let program = compile_ok(source);
     let values = [0, 1, 2, 7, 64, 255, 256, u64::MAX];
     let lowered = lower_ok(&program, "swapsub");
@@ -498,11 +491,9 @@ fn first_rejects() -> u64 { return tag_a() + tag_b(); }
     check(&lowered, &program, "first_rejects", &[], &[]);
 }
 
-/// Asserts are numbered within each function, and the VM's revert origin
-/// names the function, so every rejection resolves to its source site.
 #[test]
 fn assert_tags_and_propagation_differential() {
-    let source = r#"
+    let source = r"
 fn check(a: u64) -> u64 {
     assert(a != 0u64);
     assert(a < 100u64);
@@ -513,7 +504,7 @@ fn entry(a: u64) -> u64 {
     assert(b != 50u64);
     return b;
 }
-"#;
+";
     let program = compile_ok(source);
     let profile = profile();
     let lowered = match lower_program(&program, "entry", &profile) {
@@ -532,7 +523,6 @@ fn entry(a: u64) -> u64 {
         ("entry", 1, index("entry")),
     ];
     assert_eq!(tags, want);
-    // There is no re-raise: no call site reads the return data.
     let code = lowered.artifact.code();
     let mut pc = 0;
     let mut reads = 0;
@@ -558,7 +548,7 @@ fn entry(a: u64) -> u64 {
 
 #[test]
 fn bounded_loop_differential() {
-    let source = r#"
+    let source = r"
 fn sum(n: u8) -> u32 {
     let mut acc: u32 = 0u32;
     for i in 0u8..n {
@@ -583,7 +573,7 @@ fn nested(n: u8) -> u8 {
     }
     return out;
 }
-"#;
+";
     let program = compile_ok(source);
     let lowered = lower_ok(&program, "sum");
     for n in 0..=255u64 {
@@ -614,7 +604,7 @@ fn nested(n: u8) -> u8 {
 
 #[test]
 fn control_flow_shapes_differential() {
-    let source = r#"
+    let source = r"
 fn shadow(a: u64) -> u64 {
     let x = a + 1u64;
     let mut out: u64 = 0u64;
@@ -643,7 +633,7 @@ fn guarded(a: u64) -> u64 {
     if a > 0u64 { assert(a < 10u64); }
     return a;
 }
-"#;
+";
     let program = compile_ok(source);
     let lowered = lower_ok(&program, "shadow");
     for value in [0u64, 1, 2, 5, 100, u64::MAX] {
@@ -709,11 +699,11 @@ fn guarded(a: u64) -> u64 {
 
 #[test]
 fn unit_call_positions_are_preserved() {
-    let source = r#"
+    let source = r"
 fn g() -> () { return; }
 fn as_statement() -> u64 { g(); return 1u64; }
 fn as_return() -> () { return g(); }
-"#;
+";
     let program = compile_ok(source);
     let lowered = lower_ok(&program, "as_statement");
     check(&lowered, &program, "as_statement", &[], &[]);
@@ -723,11 +713,11 @@ fn as_return() -> () { return g(); }
 
 #[test]
 fn unit_entry_differential() {
-    let source = r#"
+    let source = r"
 fn run(a: u64) -> () {
     assert(a > 0u64);
 }
-"#;
+";
     let program = compile_ok(source);
     let lowered = lower_ok(&program, "run");
     for value in [0u64, 1, 2, 100] {
@@ -743,14 +733,14 @@ fn run(a: u64) -> () {
 
 #[test]
 fn scalar_constants_differential() {
-    let source = r#"
+    let source = r"
 const K: u64 = 0xFFFFFFFFFFFFFFFFu64;
 const B: bool = true;
 const K8: u8 = 200u8 +% 100u8;
 fn konst(a: u64) -> u64 { return a & K; }
 fn konst_bool() -> bool { return B; }
 fn konst8() -> u8 { return K8; }
-"#;
+";
     let program = compile_ok(source);
     let lowered = lower_ok(&program, "konst");
     for value in [0u64, 1, 255, u64::MAX] {
@@ -770,7 +760,7 @@ fn konst8() -> u8 { return K8; }
 
 #[test]
 fn u256_differential() {
-    let source = r#"
+    let source = r"
 const M: u256 = 0x0123456789ABCDEFu256;
 fn wide(a: u256, b: u256) -> u256 {
     return (((a * b) + (a / (b | 1u256))) ^ ~a) + M;
@@ -779,7 +769,7 @@ fn wide_shift(a: u256) -> u256 {
     let w = 256u256;
     return (a << w) + (a >> w);
 }
-"#;
+";
     let program = compile_ok(source);
     let lowered = lower_ok(&program, "wide");
     let values: [[u64; 4]; 7] = [
@@ -814,16 +804,14 @@ fn wide_shift(a: u256) -> u256 {
     }
 }
 
-/// Checked `+ - *` and narrowing `as` trap (`TRAP_ARITHMETIC_OVERFLOW`) at the same span as
-/// the interpreter's `ArithmeticOverflow`, at every width (WS16 M4).
 #[test]
 fn checked_arithmetic_traps_at_the_same_span() {
-    let source = r#"
+    let source = r"
 fn c8(a: u8, b: u8) -> u8 { return ((a + b) ^ (a - b)) ^ ((a * b) ^ ((a as u256) as u8)); }
 fn c64(a: u64, b: u64) -> u64 { return ((a + b) ^ (a - b)) ^ (a * b); }
 fn c128(a: u128, b: u128) -> u64 { return (((a + b) ^ (a - b)) ^ (a * b)) as u64; }
 fn c256(a: u256, b: u256) -> u256 { return ((a + b) ^ (a - b)) ^ (a * b); }
-"#;
+";
     let program = compile_ok(source);
     let limbs = [0, 1, 2, 0xFF, 0x100, u64::MAX];
     let profile = profile();
@@ -852,8 +840,6 @@ fn c256(a: u256, b: u256) -> u256 { return ((a + b) ^ (a - b)) ^ (a * b); }
     }
 }
 
-/// An operation the bounds prove emits no check: it lowers to the bytes of its wrapping form,
-/// and a proven narrowing `as` costs nothing at all.
 #[test]
 fn proven_operations_are_not_checked() {
     let lower = |source: &str| {
@@ -874,8 +860,6 @@ fn proven_operations_are_not_checked() {
     );
 }
 
-/// `checked_*` and `saturating_*` never trap, agree with the interpreter at every width, and
-/// the interpreter agrees with `u128` arithmetic below 64 bits (WS16 M5).
 #[test]
 fn checked_and_saturating_builtins_differential() {
     let ops = ["add", "sub", "mul"];

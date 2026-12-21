@@ -1,5 +1,3 @@
-//! Tiny dependency-free hex helpers for vector parsing and formatting.
-
 pub fn encode(bytes: impl AsRef<[u8]>) -> String {
     let bytes = bytes.as_ref();
     const HEX: &[u8; 16] = b"0123456789abcdef";

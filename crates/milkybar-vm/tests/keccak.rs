@@ -1,5 +1,3 @@
-//! Keccak-f[1600] as plain bytecode against the conformance vectors.
-
 mod support;
 
 use milkybar_vm::Outcome;
@@ -36,8 +34,6 @@ fn hex_of(b: &[u8]) -> String {
     b.iter().map(|x| format!("{x:02x}")).collect()
 }
 
-/// The vectors store each 64-bit lane little-endian; the VM program keeps one
-/// lane per 32-byte big-endian word.
 fn lanes_from_le(bytes: &[u8]) -> Vec<U256> {
     (0..25)
         .map(|i| {
@@ -101,7 +97,6 @@ fn keccak_f_is_deterministic_and_repeatable() {
     let b = support::execute(&artifact, entry, &args, &profile).unwrap();
     assert_eq!(a, b);
 
-    // Three permutations must differ from one.
     let mut one = args.clone();
     one[25] = U256::from_u64(1);
     let single = support::execute(&artifact, entry, &one, &profile).unwrap();

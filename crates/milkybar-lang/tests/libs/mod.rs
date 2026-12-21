@@ -1,13 +1,7 @@
-//! The `lib/lang` bundles and their secret entry parameters (design §4), shared by the secrecy
-//! tests (WS14 M2, M3).
-
 pub const ROOT: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/../..");
 
-/// Entry points with their secret parameters.
 pub type Seeds = &'static [(&'static str, &'static [&'static str])];
 
-/// (bundle files, seeds): the bundles of `scripts/measure-secret-taint.sh`, then the libraries
-/// with no secret entry, so that every `declassify` in `lib/lang` is audited.
 pub const BUNDLES: &[(&[&str], Seeds)] = &[
     (
         &["prims", "ed25519"],
@@ -60,16 +54,12 @@ pub const BUNDLES: &[(&[&str], Seeds)] = &[
     (&["keccak"], &[]),
     (&["sha256"], &[]),
     (&["sha512"], &[]),
-    // `hmac_sha256.mb` and `hkdf_sha256.mb` import `sha256.mb`, which this concatenating audit
-    // cannot load; their secret flows are checked where generated code imports them.
     (
         &["chacha20_poly1305"],
         &[("enc", &["key", "m"]), ("dec", &["key"])],
     ),
 ];
 
-/// Generated protocol code also adds, negates and compares secret points and multiplies secret
-/// scalars (WS14 M8 follow-up (b)).
 const PROTOCOL: Seeds = &[
     ("mbg_mul", &["k"]),
     ("mbg_add", &["a", "b"]),

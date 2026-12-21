@@ -1,9 +1,3 @@
-//! Stage S1 — Hygienic, call-by-value `fn` macro validation and AST-to-AST expansion.
-//!
-//! Runs directly after parsing (`parser::parse` / `parser::parse_str`) and before
-//! `analyzer`, `runtime`, and `attack`. After `expand` succeeds, `proto.fns` is empty
-//! and no `ExprKind::Call` in the AST refers to a `fn`.
-
 use std::collections::{HashMap, HashSet};
 
 use crate::analyzer::RESERVED_NAMES;
@@ -11,10 +5,8 @@ use crate::ast::*;
 use crate::codes;
 use crate::span::{Diagnostic, Span, drop_repeated_unknown_names};
 
-/// Maximum call nesting depth during expansion.
 pub const MAX_EXPAND_DEPTH: usize = 32;
 
-/// Maximum cumulative AST nodes and hoisted bindings emitted across an entire protocol.
 pub const MAX_EXPAND_NODES: usize = 8192;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -28,20 +20,20 @@ enum FnTy {
 impl FnTy {
     fn from_name(name: &str) -> Option<Self> {
         match name {
-            "Scalar" => Some(FnTy::Scalar),
-            "Point" => Some(FnTy::Point),
-            "Bytes" => Some(FnTy::Bytes),
-            "Bool" => Some(FnTy::Bool),
+            "Scalar" => Some(Self::Scalar),
+            "Point" => Some(Self::Point),
+            "Bytes" => Some(Self::Bytes),
+            "Bool" => Some(Self::Bool),
             _ => None,
         }
     }
 
     fn as_str(self) -> &'static str {
         match self {
-            FnTy::Scalar => "Scalar",
-            FnTy::Point => "Point",
-            FnTy::Bytes => "Bytes",
-            FnTy::Bool => "Bool",
+            Self::Scalar => "Scalar",
+            Self::Point => "Point",
+            Self::Bytes => "Bytes",
+            Self::Bool => "Bool",
         }
     }
 }
@@ -51,8 +43,6 @@ struct FnSig {
     ret: FnTy,
 }
 
-/// `H.hash(..)` for a `hash H = ..;` declaration is the protocol's one hash (WS20 part a, §3.1),
-/// so it becomes the built-in `hash(..)`, with its span, before any other pass sees it.
 fn rewrite_hash_calls(proto: &mut Protocol) {
     fn walk(e: &mut Expr, names: &[String]) {
         match &mut e.kind {
@@ -110,7 +100,6 @@ fn rewrite_hash_calls(proto: &mut Protocol) {
     }
 }
 
-/// Validate all `fn` declarations and expand every `fn` call in `proto`.
 pub fn expand(mut proto: Protocol) -> Result<Protocol, Vec<Diagnostic>> {
     rewrite_hash_calls(&mut proto);
     if proto.fns.is_empty() {
@@ -119,7 +108,6 @@ pub fn expand(mut proto: Protocol) -> Result<Protocol, Vec<Diagnostic>> {
 
     let mut diags = Vec::new();
 
-    // 1. Collect protocol-level namespaces.
     let generators: HashSet<String> = proto
         .groups
         .iter()
@@ -129,7 +117,6 @@ pub fn expand(mut proto: Protocol) -> Result<Protocol, Vec<Diagnostic>> {
     let role_names: HashSet<String> = proto.roles.iter().map(|r| r.name.name.clone()).collect();
     let step_names: HashSet<String> = proto.steps.iter().map(|s| s.name.name.clone()).collect();
 
-    // 2. Validate fn headers and build fn_map / fn_sigs.
     let mut fn_map: HashMap<String, usize> = HashMap::new();
     let mut fn_sigs: Vec<Option<FnSig>> = Vec::with_capacity(proto.fns.len());
 
@@ -176,19 +163,18 @@ pub fn expand(mut proto: Protocol) -> Result<Protocol, Vec<Diagnostic>> {
             fn_map.insert(name.to_string(), idx);
         }
 
-        let ret_ty = match FnTy::from_name(&f.ret_ty.name) {
-            Some(t) => Some(t),
-            None => {
-                diags.push(Diagnostic::error(codes::UNKNOWN_TYPE,
-                    format!(
-                        "invalid `fn` return type `{}` (expected `Scalar`, `Point`, `Bytes`, or `Bool`)",
-                        f.ret_ty.name
-                    ),
-                    f.ret_ty.span,
-                ));
-                header_ok = false;
-                None
-            }
+        let ret_ty = if let Some(t) = FnTy::from_name(&f.ret_ty.name) {
+            Some(t)
+        } else {
+            diags.push(Diagnostic::error(codes::UNKNOWN_TYPE,
+                format!(
+                    "invalid `fn` return type `{}` (expected `Scalar`, `Point`, `Bytes`, or `Bool`)",
+                    f.ret_ty.name
+                ),
+                f.ret_ty.span,
+            ));
+            header_ok = false;
+            None
         };
 
         let mut seen_params = HashSet::new();
@@ -218,18 +204,17 @@ pub fn expand(mut proto: Protocol) -> Result<Protocol, Vec<Diagnostic>> {
                 header_ok = false;
             }
 
-            match FnTy::from_name(&p.ty.name) {
-                Some(t) => param_tys.push(t),
-                None => {
-                    diags.push(Diagnostic::error(codes::UNKNOWN_TYPE,
-                        format!(
-                            "invalid parameter type `{}` (expected `Scalar`, `Point`, `Bytes`, or `Bool`)",
-                            p.ty.name
-                        ),
-                        p.ty.span,
-                    ));
-                    header_ok = false;
-                }
+            if let Some(t) = FnTy::from_name(&p.ty.name) {
+                param_tys.push(t)
+            } else {
+                diags.push(Diagnostic::error(codes::UNKNOWN_TYPE,
+                    format!(
+                        "invalid parameter type `{}` (expected `Scalar`, `Point`, `Bytes`, or `Bool`)",
+                        p.ty.name
+                    ),
+                    p.ty.span,
+                ));
+                header_ok = false;
             }
         }
 
@@ -243,7 +228,6 @@ pub fn expand(mut proto: Protocol) -> Result<Protocol, Vec<Diagnostic>> {
         }
     }
 
-    // Check that no parameter, fn local, or protocol binding/knows shadows a declared fn name.
     for f in &proto.fns {
         let mut local_names: HashSet<String> = HashSet::new();
         for p in &f.params {
@@ -298,13 +282,11 @@ pub fn expand(mut proto: Protocol) -> Result<Protocol, Vec<Diagnostic>> {
         return Err(diags);
     }
 
-    // 3. Check call graph is acyclic (no direct or mutual recursion).
     check_acyclic(&proto.fns, &fn_map, &mut diags);
     if !diags.is_empty() {
         return Err(diags);
     }
 
-    // 4. Static scope & type check of every fn body (even uncalled ones).
     let sigs: Vec<FnSig> = fn_sigs.into_iter().map(|s| s.unwrap()).collect();
     for (idx, f) in proto.fns.iter().enumerate() {
         check_fn_body(f, &sigs[idx], &generators, &fn_map, &sigs, &mut diags);
@@ -314,7 +296,6 @@ pub fn expand(mut proto: Protocol) -> Result<Protocol, Vec<Diagnostic>> {
         return Err(diags);
     }
 
-    // 5. Expand all call sites in the protocol and remove proto.fns.
     let fns = std::mem::take(&mut proto.fns);
     let mut expander = Expander {
         fns,
@@ -397,7 +378,7 @@ fn collect_fn_callees(expr: &Expr, fn_map: &HashMap<String, usize>, out: &mut Ve
             }
         }
         ExprKind::Unary { expr, .. } | ExprKind::Slice { expr, .. } => {
-            collect_fn_callees(expr, fn_map, out)
+            collect_fn_callees(expr, fn_map, out);
         }
         ExprKind::Binary { left, right, .. } => {
             collect_fn_callees(left, fn_map, out);
@@ -423,7 +404,6 @@ fn check_acyclic(fns: &[FnDecl], fn_map: &HashMap<String, usize>, diags: &mut Ve
         adj.push(callees);
     }
 
-    // 0 = unvisited, 1 = on stack, 2 = done
     let mut state = vec![0u8; fns.len()];
     let mut stack: Vec<usize> = Vec::new();
 
@@ -482,38 +462,34 @@ fn check_fn_body(
     for l in &f.lets {
         let inferred = check_fn_expr(&l.value, &local_tys, generators, fn_map, sigs, diags);
         let bound_ty = if let Some(ann) = &l.ty {
-            match FnTy::from_name(&ann.name) {
-                Some(ann_ty) => {
-                    if let Some(inf) = inferred
-                        && inf != ann_ty
-                    {
-                        diags.push(Diagnostic::error(
-                            codes::TYPE_MISMATCH,
-                            format!(
-                                "type annotation `{}` conflicts with inferred type `{}`",
-                                ann_ty.as_str(),
-                                inf.as_str()
-                            ),
-                            ann.span,
-                        ));
-                    }
-                    Some(ann_ty)
-                }
-                None => {
-                    diags.push(Diagnostic::error(codes::UNKNOWN_TYPE,
+            if let Some(ann_ty) = FnTy::from_name(&ann.name) {
+                if let Some(inf) = inferred
+                    && inf != ann_ty
+                {
+                    diags.push(Diagnostic::error(
+                        codes::TYPE_MISMATCH,
                         format!(
-                            "unknown type annotation `{}` (expected `Scalar`, `Point`, `Bytes`, or `Bool`)",
-                            ann.name
+                            "type annotation `{}` conflicts with inferred type `{}`",
+                            ann_ty.as_str(),
+                            inf.as_str()
                         ),
                         ann.span,
                     ));
-                    inferred
                 }
+                Some(ann_ty)
+            } else {
+                diags.push(Diagnostic::error(codes::UNKNOWN_TYPE,
+                    format!(
+                        "unknown type annotation `{}` (expected `Scalar`, `Point`, `Bytes`, or `Bool`)",
+                        ann.name
+                    ),
+                    ann.span,
+                ));
+                inferred
             }
         } else {
             inferred
         };
-        // Insert even if `None` (poison) so downstream uses do not emit spurious free-ident errors.
         local_tys.insert(l.name.name.clone(), bound_ty);
     }
 
@@ -865,7 +841,6 @@ impl Expander {
     }
 
     fn expand_protocol(&mut self, proto: &mut Protocol) {
-        // Roles
         for role in &mut proto.roles {
             let old_items = std::mem::take(&mut role.items);
             let mut new_items = Vec::with_capacity(old_items.len());
@@ -889,7 +864,6 @@ impl Expander {
             role.items = new_items;
         }
 
-        // Steps
         for step in &mut proto.steps {
             for item in &mut step.items {
                 if let StepItem::RoleBlock(rb) = item {
@@ -940,14 +914,12 @@ impl Expander {
             }
         }
 
-        // Verify blocks — fn calls rejected cleanly in S1.
         for v in &proto.verifies {
             for a in &v.asserts {
                 self.reject_fn_calls_in(&a.expr, "verify");
             }
         }
 
-        // GoalKind::Never — fn calls rejected cleanly in S1.
         for g in &proto.goals {
             if let GoalKind::Never { expr } = &g.kind {
                 self.reject_fn_calls_in(expr, "goal never");
@@ -980,7 +952,7 @@ impl Expander {
                 }
             }
             ExprKind::Unary { expr, .. } | ExprKind::Slice { expr, .. } => {
-                self.reject_fn_calls_in(expr, site)
+                self.reject_fn_calls_in(expr, site);
             }
             ExprKind::Binary { left, right, .. } => {
                 self.reject_fn_calls_in(left, site);
@@ -1120,7 +1092,6 @@ impl Expander {
             }
             ExprKind::Call { callee, args } => {
                 let Some(&fn_idx) = self.fn_map.get(&callee.name) else {
-                    // Builtin call: expand arguments left-to-right, keep builtin call.
                     let mut exp_args = Vec::with_capacity(args.len());
                     for a in args {
                         exp_args.push(self.expand_expr(a, env, hoisted, depth, in_assert)?);
@@ -1171,16 +1142,13 @@ impl Expander {
                     }
                 }
 
-                // 1. Expand caller arguments left-to-right (call-by-value).
                 let mut exp_args = Vec::with_capacity(args.len());
                 for a in args {
                     exp_args.push(self.expand_expr(a, env, hoisted, depth + 1, in_assert)?);
                 }
 
-                // Clone the declaration so we can mutate `self` while expanding its body.
                 let decl = self.fns[fn_idx].clone();
 
-                // 2. Bind each argument once to a fresh hygienic `let` with parameter type annotation.
                 let mut body_env: HashMap<String, String> = HashMap::new();
                 for (param, arg_expr) in decl.params.iter().zip(exp_args) {
                     self.bump_nodes(1, call_span)?;
@@ -1203,7 +1171,6 @@ impl Expander {
                     body_env.insert(param.name.name.clone(), fresh);
                 }
 
-                // 3. Expand local `let` bindings inside the fn body in order.
                 for let_stmt in &decl.lets {
                     let val_exp = self.expand_expr(
                         &let_stmt.value,
@@ -1228,7 +1195,6 @@ impl Expander {
                     body_env.insert(let_stmt.name.name.clone(), fresh);
                 }
 
-                // 4. Expand the result expression and bind it with the declared return type.
                 let res_exp =
                     self.expand_expr(&decl.body, Some(&body_env), hoisted, depth + 1, in_assert)?;
                 self.bump_nodes(1, call_span)?;
@@ -1321,7 +1287,7 @@ mod tests {
 
     #[test]
     fn expands_basic_fn_with_lets_nested_calls_and_clears_fns() {
-        let src = r#"
+        let src = r"
             protocol Basic {
                 fn two_g() -> Point { G + G }
                 fn pubkey(x: Scalar) -> Point { x * G }
@@ -1340,7 +1306,7 @@ mod tests {
                     assert P == (x + 2) * G;
                 }
             }
-        "#;
+        ";
         let proto = parse_str(src).expect("should parse and expand");
         assert!(
             proto.fns.is_empty(),
@@ -1359,13 +1325,13 @@ mod tests {
 
     #[test]
     fn parser_parse_entrypoint_also_expands() {
-        let src = r#"
+        let src = r"
             protocol ViaParse {
                 group G = Ristretto255;
                 fn id(x: Scalar) -> Scalar { x }
                 role A { public y = id(7); }
             }
-        "#;
+        ";
         let tokens = lexer::lex(src).expect("lex");
         let proto = parse(&tokens).expect("parse");
         assert!(proto.fns.is_empty());
@@ -1401,7 +1367,6 @@ mod tests {
             }
         "#;
         let proto = parse_str(src).expect("parse and expand");
-        // Argument `hash_scalar` must occur EXACTLY ONCE in the expanded AST.
         assert_eq!(count_callee_in_proto(&proto, "hash_scalar"), 1);
         assert_eq!(count_callee_in_proto(&proto, "zero"), 0);
 
@@ -1414,7 +1379,6 @@ mod tests {
         let run_rep = runtime::run(&proto, &RunOptions::default(), &mut OsRng).expect("run");
         assert!(run_rep.all_passed());
 
-        // Attack engine must find ATTACK (no extractor), NEVER a false HOLDS.
         let atk = attack::attack(&proto, &AttackOptions::default(), &mut OsRng).expect("attack");
         assert_eq!(atk.results.len(), 1);
         assert!(
@@ -1426,7 +1390,7 @@ mod tests {
 
     #[test]
     fn hygiene_prevents_caller_collision_and_capture() {
-        let src = r#"
+        let src = r"
             protocol Hygiene {
                 group G = Ristretto255;
                 fn compute(x: Scalar) -> Scalar {
@@ -1444,19 +1408,18 @@ mod tests {
                     assert r == 26;
                 }
             }
-        "#;
+        ";
         let proto = parse_str(src).expect("expand");
         assert!(analyzer::analyze(&proto).is_empty());
         let rep = runtime::run(&proto, &RunOptions::default(), &mut OsRng).expect("run");
         assert!(rep.all_passed());
 
-        // Capture attempt must fail at declaration.
-        let bad_capture = r#"
+        let bad_capture = r"
             protocol BadCapture {
                 fn steal(y: Scalar) -> Scalar { x + y }
                 role A { secret x = random(Scalar); let r = steal(1); }
             }
-        "#;
+        ";
         let errs = parse_str(bad_capture).unwrap_err();
         assert!(
             errs.iter()
@@ -1479,7 +1442,7 @@ mod tests {
 
     #[test]
     fn unused_parameter_is_still_evaluated_and_type_checked() {
-        let src = r#"
+        let src = r"
             protocol UnusedParam {
                 group G = Ristretto255;
                 fn keep_first(a: Scalar, b: Point) -> Scalar { a }
@@ -1487,7 +1450,7 @@ mod tests {
                     let y = keep_first(1, 2);
                 }
             }
-        "#;
+        ";
         let proto = parse_str(src).expect("expands");
         let diags = analyzer::analyze(&proto);
         assert!(
@@ -1496,7 +1459,6 @@ mod tests {
                 .any(|d| d.severity == Severity::Error && d.message.contains("Point")),
             "expected type mismatch for unused param `b: Point`, got {diags:?}"
         );
-        // Even `--unchecked` runtime must reject the ill-typed unused argument.
         let run_err = runtime::run(&proto, &RunOptions::default(), &mut OsRng).unwrap_err();
         assert!(
             run_err.message.contains("Point"),
@@ -1506,12 +1468,12 @@ mod tests {
 
     #[test]
     fn rejects_recursion_direct_and_mutual() {
-        let direct = r#"
+        let direct = r"
             protocol DirectRec {
                 fn f(x: Scalar) -> Scalar { f(x) }
                 role A { public a = f(1); }
             }
-        "#;
+        ";
         let errs = parse_str(direct).unwrap_err();
         assert!(
             errs.iter()
@@ -1519,13 +1481,13 @@ mod tests {
             "expected direct cycle error, got {errs:?}"
         );
 
-        let mutual = r#"
+        let mutual = r"
             protocol MutualRec {
                 fn a(x: Scalar) -> Scalar { b(x) }
                 fn b(x: Scalar) -> Scalar { a(x) }
                 role A { public v = a(1); }
             }
-        "#;
+        ";
         let errs = parse_str(mutual).unwrap_err();
         assert!(
             errs.iter().any(|d| d.message.contains("cycle")),
@@ -1589,25 +1551,25 @@ mod tests {
 
     #[test]
     fn rejects_random_in_fn_arg_and_hash_scalar_in_assert_fn_arg() {
-        let rand_in_arg = r#"
+        let rand_in_arg = r"
             protocol P {
                 fn id(x: Scalar) -> Scalar { x }
                 role A { secret x = id(random(Scalar)); }
             }
-        "#;
+        ";
         let errs = parse_str(rand_in_arg).unwrap_err();
         assert!(
             errs.iter().any(|d| d.message.contains("random")),
             "expected random-in-arg error, got {errs:?}"
         );
 
-        let rand_in_assert_arg = r#"
+        let rand_in_assert_arg = r"
             protocol P {
                 fn eq(a: Scalar, b: Scalar) -> Bool { a == b }
                 role A {}
                 step s { A { assert eq(random(Scalar), 0); } }
             }
-        "#;
+        ";
         let errs = parse_str(rand_in_assert_arg).unwrap_err();
         assert!(errs.iter().any(|d| d.message.contains("random")));
 
@@ -1627,26 +1589,26 @@ mod tests {
 
     #[test]
     fn rejects_fn_in_verify_and_goal_never() {
-        let in_verify = r#"
+        let in_verify = r"
             protocol P {
                 fn eq(a: Scalar, b: Scalar) -> Bool { a == b }
                 role A { public x = 1; }
                 verify A { assert eq(x, 1); }
             }
-        "#;
+        ";
         let errs = parse_str(in_verify).unwrap_err();
         assert!(
             errs.iter().any(|d| d.message.contains("`verify`")),
             "expected verify rejection, got {errs:?}"
         );
 
-        let in_never = r#"
+        let in_never = r"
             protocol P {
                 fn eq(a: Scalar, b: Scalar) -> Bool { a == b }
                 role A { public x = 1; }
                 goal never { eq(A.x, 1) };
             }
-        "#;
+        ";
         let errs = parse_str(in_never).unwrap_err();
         assert!(
             errs.iter().any(|d| d.message.contains("`goal never`")),
@@ -1663,7 +1625,6 @@ mod tests {
 
     #[test]
     fn enforces_node_and_depth_expansion_bounds() {
-        // Doubling DAG: 20 levels would produce > 2^20 nodes without incremental cap.
         let mut src = String::from("protocol Blowup {\n    fn f0(x: Scalar) -> Scalar { x + x }\n");
         for i in 1..=20 {
             src.push_str(&format!(
@@ -1680,7 +1641,6 @@ mod tests {
             errs[0]
         );
 
-        // Linear chain exceeding MAX_EXPAND_DEPTH (32).
         let mut deep = String::from("protocol Deep {\n    fn d0(x: Scalar) -> Scalar { x }\n");
         for i in 1..=35 {
             deep.push_str(&format!(
@@ -1698,26 +1658,26 @@ mod tests {
 
     #[test]
     fn rejects_fn_shadowing_and_name_collisions() {
-        let shadow_binding = r#"
+        let shadow_binding = r"
             protocol P {
                 fn f(x: Scalar) -> Scalar { x }
                 role A { public f = 1; }
             }
-        "#;
+        ";
         let errs = parse_str(shadow_binding).unwrap_err();
         assert!(errs.iter().any(|d| d.message.contains("shadows `fn f`")));
 
-        let collide_gen = r#"
+        let collide_gen = r"
             protocol P {
                 group G = Ristretto255;
                 fn G(x: Scalar) -> Scalar { x }
                 role A {}
             }
-        "#;
+        ";
         let errs = parse_str(collide_gen).unwrap_err();
         assert!(errs.iter().any(|d| d.message.contains("group generator")));
 
-        let shadow_local = r#"
+        let shadow_local = r"
             protocol P {
                 fn f(x: Scalar) -> Scalar {
                     let x = 1;
@@ -1725,15 +1685,14 @@ mod tests {
                 }
                 role A {}
             }
-        "#;
+        ";
         let errs = parse_str(shadow_local).unwrap_err();
         assert!(errs.iter().any(|d| d.message.contains("shadows")));
     }
 
     #[test]
     fn labels_no_secret_laundering_and_nonce_hygiene_preserved() {
-        // Secret cannot be laundered to public through a fn.
-        let launder = r#"
+        let launder = r"
             protocol Launder {
                 fn id(x: Scalar) -> Scalar { x }
                 role A {
@@ -1741,7 +1700,7 @@ mod tests {
                     public p = id(s);
                 }
             }
-        "#;
+        ";
         let proto = parse_str(launder).expect("expands");
         let diags = analyzer::analyze(&proto);
         assert!(
@@ -1751,8 +1710,7 @@ mod tests {
             "expected strict public error, got {diags:?}"
         );
 
-        // Doubling a nonce inside a fn (`n + n + s`) breaks affine masking and errors at send.
-        let double_nonce = r#"
+        let double_nonce = r"
             protocol DoubleNonce {
                 fn bad_mask(n: Scalar, s: Scalar) -> Scalar { n + n + s }
                 role A { secret x = random(Scalar); }
@@ -1765,7 +1723,7 @@ mod tests {
                     A -> B: y;
                 }
             }
-        "#;
+        ";
         let proto = parse_str(double_nonce).expect("expands");
         let diags = analyzer::analyze(&proto);
         assert!(
@@ -1773,8 +1731,6 @@ mod tests {
             "expected send error on doubled nonce, got {diags:?}"
         );
 
-        // Passing a nonce through a fn into `hash` keeps direct-nonce blinding:
-        // with a fresh nonce (and a secret payload) it is a valid masked commitment.
         let hash_through_fn = r#"
             protocol HashThroughFn {
                 fn commit_hidden(m: Scalar, r: Scalar) -> Bytes { hash("c", m, r) }
@@ -1793,8 +1749,7 @@ mod tests {
             "nonce-through-fn hash should match hand-expanded hash blinding, got {diags:?}"
         );
 
-        // Low-entropy secret through pubkey(x) still emits A-2 DLog warning.
-        let low_entropy = r#"
+        let low_entropy = r"
             protocol LowEnt {
                 group G = Ristretto255;
                 fn pubkey(s: Scalar) -> Point { s * G }
@@ -1803,7 +1758,7 @@ mod tests {
                     public X = pubkey(x);
                 }
             }
-        "#;
+        ";
         let proto = parse_str(low_entropy).expect("expands");
         let diags = analyzer::analyze(&proto);
         assert!(
@@ -1816,7 +1771,7 @@ mod tests {
 
     #[test]
     fn schnorr_with_fn_holds_in_attack_engine() {
-        let src = r#"
+        let src = r"
             protocol SchnorrFnGoals {
                 group G = Ristretto255;
                 fn pubkey(s: Scalar) -> Point { s * G }
@@ -1850,14 +1805,12 @@ mod tests {
                 goal secrecy Prover.x;
                 goal soundness Verifier accepts => knows Prover.x;
             }
-        "#;
+        ";
         let proto = parse_str(src).expect("expand");
         assert!(analyzer::analyze(&proto).is_empty());
         let rep = attack::attack(&proto, &AttackOptions::default(), &mut OsRng).expect("attack");
         assert_eq!(rep.results.len(), 2);
         assert!(matches!(rep.results[0].verdict, Verdict::Holds(_)));
-        // Soundness fails closed: the rewound second session is not accepted, so the
-        // goal is UNKNOWN rather than an unjustified HOLDS.
         assert!(matches!(rep.results[1].verdict, Verdict::Unknown(_)));
     }
 
@@ -2096,7 +2049,6 @@ mod tests {
                 .any(|(sev, msg)| *sev == 1 && msg.contains("never revealed"))
         );
 
-        // A fn body local `let rr = r` must not launder the nonce either.
         let local_alias = r#"
             protocol NonceViaFnLocalAlias {
                 group G = Ristretto255;
@@ -2127,42 +2079,41 @@ mod tests {
 
     #[test]
     fn inv_zero_through_fn_param_rejected_like_hand_expansion() {
-        let zero_macro = r#"
+        let zero_macro = r"
             protocol InvZeroViaFn {
                 fn my_inv(x: Scalar) -> Scalar { inv(x) }
                 role Alice { let y = my_inv(0); }
             }
-        "#;
-        let zero_hand = r#"
+        ";
+        let zero_hand = r"
             protocol InvZeroViaFn {
                 role Alice { let y = inv(0); }
             }
-        "#;
+        ";
         let diags = assert_macro_matches_hand(zero_macro, zero_hand);
         assert_eq!(diags.len(), 1, "expected one inv(0) error: {diags:?}");
         assert!(diags[0].1.contains("inv(0) is not allowed"));
 
-        let neg_macro = r#"
+        let neg_macro = r"
             protocol InvNegZeroViaFn {
                 fn my_inv(x: Scalar) -> Scalar { inv(-x) }
                 role Alice { let y = my_inv(0); }
             }
-        "#;
-        let neg_hand = r#"
+        ";
+        let neg_hand = r"
             protocol InvNegZeroViaFn {
                 role Alice { let y = inv(-0); }
             }
-        "#;
+        ";
         let diags = assert_macro_matches_hand(neg_macro, neg_hand);
         assert_eq!(diags.len(), 1, "expected one inv(0) error: {diags:?}");
         assert!(diags[0].1.contains("inv(0) is not allowed"));
 
-        // User-written `let z = 0; inv(z)` stays conservative (not literal-zero rejected).
-        let user_alias = r#"
+        let user_alias = r"
             protocol InvUserAlias {
                 role Alice { let z = 0; let y = inv(z); }
             }
-        "#;
+        ";
         let diags = diag_multiset(user_alias);
         assert!(
             diags.iter().all(|(_, msg)| !msg.contains("inv(0)")),
@@ -2172,7 +2123,7 @@ mod tests {
 
     #[test]
     fn fn_calls_inside_assert_match_hand_expansion_diagnostics() {
-        let macro_src = r#"
+        let macro_src = r"
             protocol AssertDlogFn {
                 group G = Ristretto255;
                 fn pubkey(s: Scalar) -> Point { s * G }
@@ -2185,8 +2136,8 @@ mod tests {
                     }
                 }
             }
-        "#;
-        let hand_src = r#"
+        ";
+        let hand_src = r"
             protocol AssertDlogFn {
                 group G = Ristretto255;
                 role Alice { secret x = 42; let P = 42 * G; }
@@ -2197,7 +2148,7 @@ mod tests {
                     }
                 }
             }
-        "#;
+        ";
         let diags = assert_macro_matches_hand(macro_src, hand_src);
         assert!(
             diags.is_empty(),
@@ -2585,7 +2536,6 @@ mod tests {
         let run_rep = runtime::run(&proto, &RunOptions::default(), &mut OsRng).expect("run");
         assert!(run_rep.all_passed());
 
-        // These must fail during parse/expand:
         for (name, src) in [
             (
                 "bad_fn_recursion.mb",
@@ -2614,8 +2564,6 @@ mod tests {
             );
         }
 
-        // These positive regression examples must expand, analyze with the expected
-        // diagnostics, and run:
         for (name, src, expected_warnings) in [
             (
                 "fn_macro_assert_dlog.mb",
@@ -2678,7 +2626,6 @@ mod tests {
             assert!(run_rep.all_passed(), "{name} runtime assertions failed");
         }
 
-        // These expand cleanly and MUST be rejected by analyzer::analyze:
         for (name, src) in [
             (
                 "bad_fn_type_mismatch.mb",

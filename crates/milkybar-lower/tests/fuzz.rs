@@ -1,9 +1,3 @@
-//! Seeded differential fuzzing over structs, nested arrays and `bytes`: random,
-//! small, well-typed programs run on the interpreter and as lowered drivers on
-//! the VM, and every test block's outcome class, rejection site and trap site
-//! must agree. Indices and slice bounds are sometimes out of range, so trap
-//! sites are compared too. `bytes` move through call buffers and a heap.
-
 use milkybar_lang::{InterpOptions, compile};
 use milkybar_lower::{CompiledTestOutcome as Out, run_tests_differential};
 use milkybar_vm::Profile;
@@ -17,7 +11,6 @@ fn grow(b: bytes, x: u8) -> bytes { let mut c = b + b"gr"; c[0] = x; return c; }
 fn row(w: W, i: u64) -> [u8; 2] { return w.g[i]; }
 "#;
 
-/// SplitMix64.
 struct Rng(u64);
 
 impl Rng {
@@ -43,9 +36,6 @@ struct Gen {
 }
 
 impl Gen {
-    /// An index below `bound`, out of range one time in sixty, and sometimes
-    /// computed so the bounds check is dynamic. A constant index out of range
-    /// is a compile error, so the out-of-range one is computed.
     fn index(&mut self, bound: u64) -> String {
         match self.rng.below(60) {
             0 => format!("(len(b) * 0u64 + {bound}u64)"),
@@ -55,7 +45,6 @@ impl Gen {
         }
     }
 
-    /// A byte index, out of range only when `b` has run short.
     fn byte_index(&mut self) -> String {
         match self.rng.below(8) {
             0 => "(len(b) - 1u64)".into(),
@@ -195,8 +184,6 @@ impl Gen {
     }
 }
 
-/// 256 seeded programs of four test blocks each; the seed and source are printed on any failure
-/// so it can be reproduced alone.
 #[test]
 fn random_programs_agree_with_the_interpreter() {
     let profile = Profile::default_profile();
@@ -224,7 +211,6 @@ fn random_programs_agree_with_the_interpreter() {
             }
         }
     }
-    // Every class must be exercised, or the generator has lost its reach.
     assert!(
         classes.iter().all(|&c| c >= 8),
         "return/reject/trap counts {classes:?}"

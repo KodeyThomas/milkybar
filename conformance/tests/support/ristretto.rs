@@ -1,6 +1,3 @@
-//! Ristretto255 (RFC 9496) through `curve25519-dalek`, the group the protocol runtime uses:
-//! the pinned appendix A vectors and the fixed-seed `generated/ristretto255.vec`.
-
 use std::path::Path;
 
 use curve25519_dalek::constants::RISTRETTO_BASEPOINT_POINT;
@@ -24,7 +21,6 @@ fn encode(p: RistrettoPoint) -> String {
     hex::encode(p.compress().as_bytes())
 }
 
-/// The expected last column of a `ristretto255.vec` line, or `None` if the line is malformed.
 pub fn expected(op: &str, args: &[&str]) -> Option<String> {
     Some(match (op, args) {
         ("decode", [a]) => decode(a).map_or_else(|| "ERR".to_string(), encode),
@@ -46,8 +42,6 @@ fn random_point(rng: &mut SplitMix64) -> RistrettoPoint {
     RistrettoPoint::from_uniform_bytes(&wide)
 }
 
-/// 200 lines per operation: decode (valid, negative, non-canonical and unconstrained encodings),
-/// add (including doubling and cancellation), mul (including edge scalars) and from_uniform.
 pub fn generate() -> String {
     let mut rng = SplitMix64::new(SEED);
     let mut ops: Vec<(&str, Vec<String>)> = Vec::new();
@@ -109,7 +103,6 @@ pub fn generate() -> String {
     lines.join("\n") + "\n"
 }
 
-/// A JSON array of strings.
 fn strs(v: &Value) -> Vec<String> {
     let items = v.as_array().expect("JSON array");
     items
@@ -118,8 +111,6 @@ fn strs(v: &Value) -> Vec<String> {
         .collect()
 }
 
-/// RFC 9496 appendix A.1 to A.3. A.4 (SQRT_RATIO_M1) has no public dalek counterpart and is
-/// exercised only by the library suite.
 pub fn check_rfc9496(vectors_dir: &Path) -> SuiteReport {
     let relative = "upstream/rfc9496/ristretto255.json";
     let mut report = SuiteReport::new("rfc9496-ristretto255").declare(

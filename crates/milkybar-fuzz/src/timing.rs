@@ -1,5 +1,3 @@
-//! The timing oracle: the gas of a `verify` rejection, by which secret-dependent check failed.
-
 use std::collections::{BTreeMap, BTreeSet};
 
 use milkybar_host::Host;
@@ -7,8 +5,6 @@ use milkybar_proto::Generated;
 
 use crate::{Case, Class, Finding, Fuzzer, Trial};
 
-/// Lines of [`Generated::program`] holding an `assert` of the `verify` entry that reads a secret
-/// of its role ([`milkybar_proto::AssertSite::secret`]).
 pub(crate) fn secret_lines(g: &Generated, host: &Host, verify: Option<&str>) -> BTreeSet<usize> {
     g.asserts
         .iter()
@@ -17,9 +13,6 @@ pub(crate) fn secret_lines(g: &Generated, host: &Host, verify: Option<&str>) -> 
         .collect()
 }
 
-/// Within one pool session (so with the role's secrets fixed): a secret-dependent check whose
-/// rejections cost different gas, and secret-dependent checks that cost different gas from each
-/// other when they fail.
 pub(crate) fn findings(f: &Fuzzer, cases: &[Case], trials: &[Trial]) -> Vec<Finding> {
     let mut by: BTreeMap<(usize, usize), Vec<(u64, usize)>> = BTreeMap::new();
     for (i, (c, t)) in cases.iter().zip(trials).enumerate() {

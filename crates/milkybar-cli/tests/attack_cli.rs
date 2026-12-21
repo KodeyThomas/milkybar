@@ -1,5 +1,3 @@
-//! CLI checks for `milkybar attack` and `milkybar run`.
-
 use std::path::{Path, PathBuf};
 use std::process::{Command, Output};
 
@@ -19,7 +17,6 @@ fn attack(args: &[&str]) -> Output {
     milkybar(&[&["attack"], args].concat())
 }
 
-/// `examples/goals/schnorr_fiat_shamir.mb` with its goals replaced by `goals`.
 fn schnorr_with_goals(name: &str, goals: &str) -> PathBuf {
     let source = std::fs::read_to_string(root().join("examples/goals/schnorr_fiat_shamir.mb"))
         .expect("read example");
@@ -67,7 +64,6 @@ fn usage_and_parse_errors_exit_1() {
 #[test]
 fn a_seed_reproduces_the_output() {
     let seed = "0x000102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f";
-    // A small budget keeps the attack cheap and makes it sample configurations at random.
     for args in [
         [
             "attack",
@@ -114,7 +110,6 @@ fn an_unseeded_run_prints_a_seed_that_reproduces_it() {
     );
 }
 
-/// `--json` reports the same goals and verdicts as the text report, one object per line.
 #[test]
 fn json_matches_the_text_report() {
     let seed = "0x000102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f";
@@ -227,10 +222,6 @@ fn the_header_marks_undeclared_threat_settings_default() {
     assert!(stderr.contains("\nnote: model: ") && stderr.contains("\nnote: threat: sessions 2,"));
 }
 
-/// `A*B*C*P` from public products `A`, `B`, `C` and public point `P` is public, but the point
-/// closure multiplies a point by one scalar row at a time, so it cannot derive it. That was a
-/// false HOLDS; the fragment check now reports the gap. The siblings are `A*B*P`, a hash over
-/// it, and an unknown scalar on a second generator.
 #[test]
 fn point_targets_outside_the_closure_fragment_are_unknown() {
     let cases = [
@@ -279,7 +270,6 @@ fn point_targets_outside_the_closure_fragment_are_unknown() {
 
 const SEED: &str = "0x1111111111111111111111111111111111111111111111111111111111111111";
 
-/// Each goal's line and verdict, from the text report.
 fn verdicts(o: &Output) -> Vec<String> {
     let out = String::from_utf8_lossy(&o.stdout);
     let kinds = ["HOLDS", "ATTACK", "UNKNOWN", "UNSUPPORTED", "VACUOUS"];
@@ -289,8 +279,6 @@ fn verdicts(o: &Output) -> Vec<String> {
         .collect()
 }
 
-/// `--engine vm` and `--engine both` give the AST engine's verdicts on a protocol the
-/// symbolic VM summarizes whole, and name the engine in the header and in JSON.
 #[test]
 fn the_vm_engine_agrees_where_it_summarizes() {
     let file = "examples/goals/schnorr.mb";
@@ -313,11 +301,8 @@ fn the_vm_engine_agrees_where_it_summarizes() {
     assert_eq!(code(&attack(&[file, "--engine", "nope"])), 1);
 }
 
-/// Where the summary has a gap the VM engine is `UNKNOWN`; under `both` the AST engine's
-/// confirmed `ATTACK` stands and the disagreement is printed, in text and in JSON.
 #[test]
 fn both_engines_keep_an_attack_and_print_the_disagreement() {
-    // A constant state scalar (`k = 0`) is a summary gap.
     let file = "examples/corpus/nonce_fixed_zero.mb";
     let vm = attack(&[file, "--seed", SEED, "--engine", "vm"]);
     assert_eq!(code(&vm), 3);

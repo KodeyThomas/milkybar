@@ -1,13 +1,9 @@
-//! CLI checks for roots that import modules (WS17 M4): `lang` and `lower` load the imports from
-//! disk and `std/`, run only the root's tests, and name the module file in what they report.
-
 use std::fs;
 use std::path::PathBuf;
 use std::process::{Command, Output};
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::time::{SystemTime, UNIX_EPOCH};
 
-/// A fresh directory holding `files`.
 fn tree(files: &[(&str, &str)]) -> PathBuf {
     let nanos = SystemTime::now()
         .duration_since(UNIX_EPOCH)
@@ -27,7 +23,6 @@ fn tree(files: &[(&str, &str)]) -> PathBuf {
     dir
 }
 
-/// Run `milkybar` in `dir`; its exit code and its stdout and stderr together.
 fn run(dir: &PathBuf, args: &[&str]) -> (i32, String) {
     let output: Output = Command::new(env!("CARGO_BIN_EXE_milkybar"))
         .current_dir(dir)
@@ -104,7 +99,6 @@ fn lower_compile_marks_imported_lines_unknown_in_the_sidecar() {
     assert_eq!(code, 0, "{out}");
     let sidecar = fs::read_to_string(dir.join("a.mbvm.manifest.json")).expect("sidecar");
     assert!(sidecar.contains("\"source_path\":\"main.mb\""), "{sidecar}");
-    // Tag 1 of VM function 0: a `vm-isa-2` tag is an ordinal within its function.
     assert!(
         sidecar.contains("[1,\"lib/math.mb::half\",0,0]"),
         "{sidecar}"
@@ -154,7 +148,6 @@ fn diagnostics_name_the_module_file() {
     assert!(out.contains("error[L0440]"), "{out}");
     assert!(out.contains("--> main.mb:1:"), "{out}");
 
-    // `std/` resolves to the embedded lib/lang, whose items stay private until WS17 M7(a).
     let dir = tree(&[(
         "main.mb",
         "import \"std/sha256.mb\" as s;\nfn f() -> u32 { return s::sha256_rotr(1u32, 2u64); }\n",

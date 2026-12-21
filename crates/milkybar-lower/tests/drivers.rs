@@ -1,5 +1,3 @@
-//! Test-block drivers and the interpreter differential.
-
 mod common;
 
 use common::compile_ok;
@@ -156,8 +154,6 @@ fn exhaustion_agrees_only_when_both_sides_exhaust() {
     assert!(matches!(run.verdict, DifferentialVerdict::Agree));
     assert_eq!(report.passed_count(), 0);
 
-    // One side exhausting while the other finishes is a real disagreement, so
-    // the differential cannot pass vacuously on a tiny budget.
     let report = run_tests_differential(&program, &profile(), &tight_interp);
     let run = &report.tests[0];
     assert!(matches!(run.compiled, CompiledTestOutcome::Return));
