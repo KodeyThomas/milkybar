@@ -315,7 +315,14 @@ fn comparison_and_equality_levels_diverge_in_core() {
 #[test]
 fn lang_only_operators_agree_with_shared_and_core_rejects_them() {
     for src in [
-        "a && b", "a | b", "a << 2", "1 +% 2", "x as u64", "a % b", "a[0]",
+        "a && b",
+        "a | b",
+        "a << 2",
+        "1 +% 2",
+        "x as u64",
+        "x as u64 < b",
+        "a % b",
+        "a[0]",
     ] {
         assert_eq!(
             lang_show(&lang_expr(src).unwrap_or_else(|e| panic!("{src}: {e:?}"))),

@@ -801,24 +801,17 @@ impl<'t> Parser<'t> {
             return Ok(format!("[{elem}; {count}]"));
         }
         let base = self.expect_ident("a type name")?;
-        if self.eat(&TokenKind::Lt) {
-            let width = match &self.peek().kind {
+        if let [lt, width, gt, ..] = &self.tokens[self.pos.min(self.tokens.len())..]
+            && let (
+                TokenKind::Lt,
                 TokenKind::Int {
                     digits, radix: 10, ..
-                } => {
-                    let digits = digits.clone();
-                    self.pos += 1;
-                    digits
-                }
-                _ => {
-                    return Err(self.error(
-                        "SYNTAX",
-                        format!("expected an integer width, found {}", describe(self.peek())),
-                    ));
-                }
-            };
-            self.expect(&TokenKind::Gt, "`>` after type width")?;
-            return Ok(format!("{base}<{width}>"));
+                },
+                TokenKind::Gt,
+            ) = (&lt.kind, &width.kind, &gt.kind)
+        {
+            self.pos += 3;
+            return Ok(format!("{base}<{digits}>"));
         }
         Ok(base)
     }
@@ -1320,6 +1313,8 @@ mod tests {
         assert_eq!(parse("x as u64 + 1"), "(+ cast:u64(name:x) int:10:1)");
         assert_eq!(parse("x as Bytes<32>"), "cast:Bytes<32>(name:x)");
         assert_eq!(parse("x as [u8; 4]"), "cast:[u8; 4](name:x)");
+        assert_eq!(parse("x as u8 < 5"), "(< cast:u8(name:x) int:10:5)");
+        assert_eq!(parse("x as u8 < y"), "(< cast:u8(name:x) name:y)");
         assert_eq!(
             parse("a.b[0..2]"),
             "slice:field:name:a.b[int:10:0..int:10:2]"
