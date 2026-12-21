@@ -104,7 +104,7 @@ struct Case<'a> {
     proto: &'a Protocol,
     g: &'a Generated,
     group: GroupId,
-    exec: Box<dyn Executor + 'a>,
+    vm: Option<Vm<'a>>,
     interp: Interp,
     seed: u64,
 }
@@ -144,7 +144,11 @@ impl Case<'_> {
     }
 
     fn session(&mut self, draws: &[[u8; 64]], network: &mut Network) -> Result<Session, String> {
-        drive::run(self.g, self.exec.as_mut(), draws, network)
+        let exec: &mut dyn Executor = match &mut self.vm {
+            Some(vm) => vm,
+            None => &mut self.interp,
+        };
+        drive::run(self.g, exec, draws, network)
     }
 
     fn honest(&mut self) -> Result<Vec<[u8; 64]>, String> {
@@ -353,10 +357,6 @@ fn check(name: &str, proto: &Protocol, vm: Option<&Profile>, n: &mut Flips) -> R
         ..InterpOptions::default()
     };
     let artifacts = vm.map(|p| artifact::lower(&g, p)).transpose()?;
-    let exec: Box<dyn Executor> = match (&artifacts, vm) {
-        (Some(a), Some(p)) => Box::new(Vm::new(a, p.clone())),
-        _ => Box::new(Interp::new(&g, options)?),
-    };
     let seed = name.bytes().fold(0xcbf2_9ce4_8422_2325u64, |h, b| {
         (h ^ b as u64).wrapping_mul(0x100_0000_01b3)
     });
@@ -364,7 +364,10 @@ fn check(name: &str, proto: &Protocol, vm: Option<&Profile>, n: &mut Flips) -> R
         proto,
         g: &g,
         group: g.backend.profile.group,
-        exec,
+        vm: artifacts
+            .as_ref()
+            .zip(vm)
+            .map(|(a, p)| Vm::new(a, p.clone())),
         interp: Interp::new(&g, options)?,
         seed,
     };
