@@ -3,7 +3,7 @@ use std::path::{Path, PathBuf};
 use std::thread;
 
 use milkybar_core::ast::Protocol;
-use milkybar_core::attack::summary::Summary;
+use milkybar_core::attack::summary::{Node, Summary};
 use milkybar_core::attack::{
     AttackOptions, AttackReport, RuleOutcome, Verdict, attack, attack_with_summary, compare_rules,
 };
@@ -745,4 +745,83 @@ fn summary_declared_counts() {
             assert!(why.contains("beyond a declared count"), "{why}");
         }
     }
+}
+
+const FIXED_NONCE: &str = "protocol T { group G = Ristretto255;
+  role P { secret x = random(Scalar); public X = x * G; } role V { knows P.X; }
+  step commit { P { let k = 0; let R = k * G; } P -> V: R; }
+  step challenge { V { let c = random(Scalar); } V -> P: c; }
+  step respond { P { let s = k + c * x; } P -> V: s; }
+  verify V { assert s * G == R + c * X; }
+  threat { sessions P = 1, V = 1; network active; }
+  goal secrecy P.x; }";
+
+const OFFSET_RESPONSE: &str = "protocol T { group G = Ristretto255;
+  role P { secret x = random(Scalar); public X = x * G; } role V { knows P.X; }
+  step challenge { V { let c = random(Scalar); } V -> P: c; }
+  step respond { P { let k = 7; let s = k + c * x; } P -> V: s; }
+  verify V { assert s == s; }
+  threat { sessions P = 1, V = 1; network active; }
+  goal secrecy P.x; }";
+
+const CONSTANT_CHALLENGE: &str = r#"protocol T { group G = Ristretto255;
+  role P { secret x = random(Scalar); public X = x * G; } role V { knows P.X; }
+  step prove { P { nonce k = random(Scalar); let R = k * G; let c = hash_scalar("const", 1);
+    let s = k + c * x; } P -> V: R; P -> V: s; }
+  verify V { assert s * G == R + hash_scalar("const", 1) * X; }
+  goal secrecy P.x; goal soundness V accepts => knows P.x; }"#;
+
+#[test]
+fn summary_scalar_constants() {
+    let cases = [
+        (FIXED_NONCE.to_string(), vec!["ATTACK"]),
+        (OFFSET_RESPONSE.to_string(), vec!["ATTACK"]),
+        (
+            OFFSET_RESPONSE.replace("k = 7", "k = inv(2)"),
+            vec!["ATTACK"],
+        ),
+        (CONSTANT_CHALLENGE.to_string(), vec!["HOLDS", "ATTACK"]),
+    ];
+    for (src, want) in cases {
+        let (proto, summary) = summarized_src(&src);
+        let options = AttackOptions::default();
+        let ast = attack(&proto, &options, &mut OsRng).unwrap();
+        let vm = vm_attack(&proto, &summary, &options).unwrap();
+        let got: Vec<&str> = vm.results.iter().map(|g| kind(&g.verdict)).collect();
+        assert_eq!(got, want, "{src}");
+        assert_eq!(kinds(&vm), kinds(&ast), "{src}");
+    }
+
+    let (_, summary) = summarized_src(CONSTANT_CHALLENGE);
+    let prove = (summary.entries.iter())
+        .find(|e| e.symbol == "P_step_prove_0")
+        .expect("the prove entry");
+    let leaf = prove.single().expect("one path");
+    let c = leaf
+        .writes
+        .iter()
+        .find(|w| w.0 == "c")
+        .expect("a write of c");
+    assert!(matches!(
+        &leaf.nodes[c.1 as usize],
+        Node::Hash { scalar: true, .. }
+    ));
+
+    let secp = OFFSET_RESPONSE.replace(
+        "group G = Ristretto255;",
+        "group G = Secp256k1 encoding sec1_compressed hash sha256;",
+    );
+    let (_, summary) = summarized_src(&secp);
+    let respond = (summary.entries.iter())
+        .find(|e| e.symbol == "P_step_respond_0")
+        .expect("the respond entry");
+    let leaf = respond.single().expect("one path");
+    let k = leaf
+        .writes
+        .iter()
+        .find(|w| w.0 == "k")
+        .expect("a write of k");
+    let mut seven = [0u8; 32];
+    seven[0] = 7;
+    assert!(matches!(&leaf.nodes[k.1 as usize], Node::Const(le) if *le == seven));
 }

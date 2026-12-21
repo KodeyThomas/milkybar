@@ -9,6 +9,7 @@ use milkybar_proto::drive::{self, Executor, Stop};
 use milkybar_proto::{AssertKind, Channel, EntryKind, Generated, Origin, Role, Ty};
 use milkybar_vm::{Outcome, Profile, U256};
 
+use crate::lift::intrinsic::bytes_word;
 use crate::pin::PINS;
 use crate::{Codec, Group, Input, Intrinsic, Lift, MAX_PATHS, Node, NodeId, Tag, lift_paths};
 
@@ -572,6 +573,15 @@ impl<'a> Resolve<'a> {
     fn constant(&mut self, ty: Ty, bytes: &[u8]) -> Option<TermId> {
         let term = match ty {
             Ty::Bytes(_) => Term::Lit(bytes.to_vec()),
+            Ty::Scalar => {
+                let word = bytes_word(self.group.endian(), bytes);
+                if word >= self.group.order() {
+                    return None;
+                }
+                let mut le = word.to_be_bytes();
+                le.reverse();
+                Term::Const(le)
+            }
             Ty::Point if bytes.len() == 65 => {
                 let be = |x: [u64; 4]| {
                     x.iter()

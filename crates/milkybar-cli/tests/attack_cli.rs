@@ -303,7 +303,7 @@ fn the_vm_engine_agrees_where_it_summarizes() {
 
 #[test]
 fn both_engines_keep_an_attack_and_print_the_disagreement() {
-    let file = "examples/corpus/nonce_fixed_zero.mb";
+    let file = "examples/primitives/psk_corrupt.mb";
     let vm = attack(&[file, "--seed", SEED, "--engine", "vm"]);
     assert_eq!(code(&vm), 3);
     assert!(verdicts(&vm).iter().all(|v| v.ends_with("UNKNOWN")));
