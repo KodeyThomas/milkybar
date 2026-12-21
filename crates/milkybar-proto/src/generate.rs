@@ -14,7 +14,7 @@ pub(crate) mod prims;
 
 type Res<T> = Result<T, Diagnostic>;
 
-fn reject<T>(msg: impl Into<String>, span: Span) -> Res<T> {
+pub(crate) fn reject<T>(msg: impl Into<String>, span: Span) -> Res<T> {
     Err(Diagnostic::error(
         milkybar_core::codes::NOT_COMPILABLE,
         msg,

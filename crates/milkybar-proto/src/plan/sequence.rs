@@ -1,0 +1,250 @@
+use milkybar_lang::Span;
+
+use crate::EntryKind;
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Lifetime {
+    Setup,
+    Session,
+    Persistent,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Binding {
+    pub role: usize,
+    pub name: String,
+    pub lifetime: Lifetime,
+    pub span: Span,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Message {
+    pub source: usize,
+    pub target: usize,
+    pub step: Option<String>,
+    pub reveal: bool,
+    pub span: Span,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Action {
+    Compute(usize),
+    Send(usize),
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Transition {
+    pub role: usize,
+    pub kind: EntryKind,
+    pub span: Span,
+    pub after: Option<usize>,
+    pub receives: Vec<usize>,
+    pub draws: Vec<usize>,
+    pub body: Vec<Action>,
+    pub reads: Vec<usize>,
+    pub writes: Vec<usize>,
+}
+
+#[derive(Debug, Clone)]
+pub struct Sequence<C> {
+    pub roles: Vec<String>,
+    pub bindings: Vec<Binding>,
+    pub messages: Vec<Message>,
+    pub draws: Vec<usize>,
+    pub computations: Vec<C>,
+    pub transitions: Vec<Transition>,
+}
+
+impl<C> Sequence<C> {
+    pub fn binding(&self, role: usize, name: &str) -> Option<usize> {
+        self.bindings
+            .iter()
+            .position(|b| b.role == role && b.name == name)
+    }
+
+    pub fn symbol(&self, transition: &Transition) -> String {
+        transition.kind.symbol(&self.roles[transition.role])
+    }
+}
+
+#[derive(Clone, Copy)]
+pub(super) enum Phase<'a> {
+    Setup,
+    Step(&'a str),
+    Verify,
+}
+
+pub(super) struct Builder<'a, C> {
+    pub(super) sequence: Sequence<C>,
+    order: Vec<usize>,
+    clock: usize,
+    phase: Phase<'a>,
+    current: Vec<Option<usize>>,
+}
+
+impl<'a, C> Builder<'a, C> {
+    pub(super) fn new(roles: Vec<String>) -> Self {
+        Self {
+            order: Vec::new(),
+            clock: 0,
+            phase: Phase::Setup,
+            current: vec![None; roles.len()],
+            sequence: Sequence {
+                roles,
+                bindings: Vec::new(),
+                messages: Vec::new(),
+                draws: Vec::new(),
+                computations: Vec::new(),
+                transitions: Vec::new(),
+            },
+        }
+    }
+
+    pub(super) fn begin(&mut self, phase: Phase<'a>) {
+        self.phase = phase;
+        self.current.fill(None);
+    }
+
+    pub(super) fn entry(&mut self, role: usize, span: Span) -> usize {
+        if let Some(entry) = self.current[role] {
+            return entry;
+        }
+        let kinds = (self.sequence.transitions.iter())
+            .filter(|t| t.role == role)
+            .map(|t| &t.kind);
+        let kind = match self.phase {
+            Phase::Setup => EntryKind::Setup(kinds.count()),
+            Phase::Step(name) => EntryKind::Step {
+                step: name.to_string(),
+                index: kinds
+                    .filter(|k| matches!(k, EntryKind::Step { step, .. } if step == name))
+                    .count(),
+            },
+            Phase::Verify => EntryKind::Verify,
+        };
+        self.sequence.transitions.push(Transition {
+            role,
+            kind,
+            span,
+            after: None,
+            receives: Vec::new(),
+            draws: Vec::new(),
+            body: Vec::new(),
+            reads: Vec::new(),
+            writes: Vec::new(),
+        });
+        self.order.push(self.clock);
+        self.clock += 1;
+        *self.current[role].insert(self.order.len() - 1)
+    }
+
+    pub(super) fn read(&mut self, entry: usize, binding: usize) {
+        let t = &mut self.sequence.transitions[entry];
+        if !t.writes.contains(&binding) && !t.reads.contains(&binding) {
+            t.reads.push(binding);
+        }
+    }
+
+    pub(super) fn write(&mut self, entry: usize, binding: usize) {
+        let writes = &mut self.sequence.transitions[entry].writes;
+        if !writes.contains(&binding) {
+            writes.push(binding);
+        }
+    }
+
+    pub(super) fn bind(
+        &mut self,
+        entry: usize,
+        name: &str,
+        lifetime: Lifetime,
+        span: Span,
+    ) -> usize {
+        let role = self.sequence.transitions[entry].role;
+        let binding = self.sequence.binding(role, name).unwrap_or_else(|| {
+            self.sequence.bindings.push(Binding {
+                role,
+                name: name.to_string(),
+                lifetime,
+                span,
+            });
+            self.sequence.bindings.len() - 1
+        });
+        self.write(entry, binding);
+        binding
+    }
+
+    pub(super) fn draw(&mut self, entry: usize, binding: usize) {
+        self.sequence.transitions[entry]
+            .draws
+            .push(self.sequence.draws.len());
+        self.sequence.draws.push(binding);
+    }
+
+    pub(super) fn compute(&mut self, entry: usize, computation: C) {
+        self.sequence.transitions[entry]
+            .body
+            .push(Action::Compute(self.sequence.computations.len()));
+        self.sequence.computations.push(computation);
+    }
+
+    pub(super) fn send(&mut self, source: usize, to: usize, reveal: bool, span: Span) {
+        let Binding { role, name, .. } = self.sequence.bindings[source].clone();
+        let sender = self.entry(role, span);
+        self.read(sender, source);
+        let receiver = self.receive_entry(to, span);
+        let target = self.bind(receiver, &name, Lifetime::Session, span);
+        let step = match self.phase {
+            Phase::Step(name) => Some(name.to_string()),
+            Phase::Setup | Phase::Verify => None,
+        };
+        let message = Message {
+            source,
+            target,
+            step,
+            reveal,
+            span,
+        };
+        self.deliver(message, sender, receiver);
+    }
+
+    pub(super) fn deliver(&mut self, message: Message, sender: usize, receiver: usize) {
+        let id = self.sequence.messages.len();
+        self.sequence.messages.push(message);
+        self.sequence.transitions[sender]
+            .body
+            .push(Action::Send(id));
+        self.sequence.transitions[receiver].receives.push(id);
+    }
+
+    fn receive_entry(&mut self, role: usize, span: Span) -> usize {
+        if let Some(open) = self.current[role]
+            && !self.sequence.transitions[open].body.is_empty()
+        {
+            self.current[role] = None;
+        }
+        let entry = self.entry(role, span);
+        self.order[entry] = self.clock;
+        self.clock += 1;
+        entry
+    }
+
+    pub(super) fn finish(self) -> Sequence<C> {
+        let Self {
+            mut sequence,
+            order,
+            ..
+        } = self;
+        let mut ordered: Vec<_> = order.into_iter().zip(sequence.transitions).collect();
+        ordered.sort_unstable_by_key(|(order, _)| *order);
+        let mut last = vec![None; sequence.roles.len()];
+        sequence.transitions = ordered
+            .into_iter()
+            .enumerate()
+            .map(|(id, (_, mut transition))| {
+                transition.after = last[transition.role].replace(id);
+                transition
+            })
+            .collect();
+        sequence
+    }
+}

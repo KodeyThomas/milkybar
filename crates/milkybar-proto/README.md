@@ -211,6 +211,47 @@ message before it is read: setup entries in resolution order, then each step's
 entries by the position of their last receive (or their first item), senders
 before receivers, then verify entries.
 
+## Protocol plans (unified language P7)
+
+`plan::compile(root, source)` checks a mixed module with `milkybar_lang::preview`
+and returns a `plan::Program`: the typed functions and tests, and a `Plan` when
+the root has a protocol. A program with any diagnostic has no plan. No CLI
+command uses it yet, and nothing here executes a plan: lowering is P8.
+
+A plan's `Sequence` holds bindings, messages, computations and transitions,
+each named by its index:
+
+- a binding has one owning role and a lifetime (`Setup`, `Session` or
+  `Persistent`); a message joins the sender's binding to the receiver's;
+- a transition is one entry of one role. It is enabled when the transition named
+  by `after`, the role's previous one, has completed and every message in
+  `receives` was delivered. `body` holds computations and sends in source order,
+  so a send takes the value at that point. `reads` and `writes` are the only
+  bindings it may load and commit, and all writes become visible together when
+  it completes;
+- transitions are in execution order, so the only successor of a transition is
+  the next one.
+
+Entry boundaries are those of "Entries" above: in a step, a receive after a
+computation or a send starts another entry. A Preview role has an empty
+body, so its protocol has no setup entries and no draws.
+
+`Plan::validate` checks a plan against its program without trusting the builder:
+indices, owners, initialisation order, one send and one delivery per message,
+declared reads and writes, types, message layouts, and the visibility and
+signature of each called function. `compile` never returns a plan that fails it.
+
+`Program`'s `Display` form is the stable dump. Paths in it are relative to the
+root's directory, so two checkouts give the same text.
+
+`plan::legacy::translate` builds the same `Sequence` from a legacy protocol,
+without the generator, so that `tests/plan.rs` can compare the two over
+`examples/`: entries, schedule, messages, draws and state fields. Its
+computations are source spans, not typed statements, and it keeps the goals and
+the threat block by reference. A protocol that declares a primitive, a `psk` or
+a `hash` is refused as not compilable. No command routes a legacy file through
+it.
+
 ## Randomness
 
 Each `random(...)` takes the next 64-byte slot of the entry's `rand`:

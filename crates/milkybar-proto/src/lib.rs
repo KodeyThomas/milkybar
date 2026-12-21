@@ -5,6 +5,7 @@ pub mod gaps;
 mod generate;
 mod labels;
 pub mod manifest;
+pub mod plan;
 pub mod schemes;
 
 use std::borrow::Cow;
