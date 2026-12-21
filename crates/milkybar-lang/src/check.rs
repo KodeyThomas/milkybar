@@ -2660,7 +2660,8 @@ impl<'a> Checker<'a> {
     }
 
     fn check_recursion(&mut self) {
-        let names: Vec<String> = self.call_edges.keys().cloned().collect();
+        let mut names: Vec<String> = self.call_edges.keys().cloned().collect();
+        names.sort_unstable();
         let mut visiting = HashSet::new();
         let mut done = HashSet::new();
         for name in names {
