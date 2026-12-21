@@ -227,6 +227,10 @@ fn profile_flags_are_checked() {
             ][..],
             "takes no --profile",
         ),
+        (
+            &["--emit-source-only", "--legacy-sidecars", "--out", "unused"][..],
+            "--emit-source-only takes no --legacy-sidecars",
+        ),
     ] {
         let out = run(&[&["compile", "does-not-exist.mb"][..], args].concat());
         assert_eq!(out.status.code(), Some(1), "{args:?}: {}", text(&out));
@@ -294,6 +298,148 @@ fn single_prep_matches_prepare_and_lower_artifacts() {
         std::fs::read_to_string(dir.join("Schnorr.manifest.json")).unwrap(),
         expected_manifest
     );
+    std::fs::remove_dir_all(dir).unwrap();
+}
+
+fn compile_schnorr(dir: &std::path::Path, extra: &[&str]) {
+    let args = [
+        "compile",
+        "examples/schnorr.mb",
+        "--profile",
+        "default",
+        "--out",
+        dir.to_str().unwrap(),
+    ];
+    let out = run(&[&args[..], extra].concat());
+    assert!(out.status.success(), "{}", text(&out));
+}
+
+fn exec_entry(dir: &std::path::Path, role: &str, entry: &str, arg: &str) -> std::process::Output {
+    common::run_in(
+        dir,
+        &[
+            "lower",
+            "exec",
+            &format!("{role}.mbvm"),
+            "--entry",
+            entry,
+            "--profile",
+            "default",
+            "--arg",
+            arg,
+        ],
+    )
+}
+
+fn file_names(dir: &std::path::Path) -> std::collections::BTreeSet<String> {
+    std::fs::read_dir(dir)
+        .unwrap()
+        .map(|e| e.unwrap().file_name().into_string().unwrap())
+        .collect()
+}
+
+#[test]
+fn shared_maps_replace_the_tables_of_legacy_sidecars() {
+    let root = temp_dir("shared_maps");
+    let (shared, legacy) = (root.join("shared"), root.join("legacy"));
+    compile_schnorr(&shared, &[]);
+    compile_schnorr(&legacy, &["--legacy-sidecars"]);
+
+    let maps = ["Prover.mbvm.map.json", "Verifier.mbvm.map.json"];
+    let mut expected = file_names(&legacy);
+    assert!(expected.iter().all(|name| !name.ends_with(".map.json")));
+    expected.extend(maps.map(String::from));
+    assert_eq!(file_names(&shared), expected);
+    for name in file_names(&legacy) {
+        let read = |dir: &std::path::Path| std::fs::read_to_string(dir.join(&name)).unwrap();
+        if name.ends_with(".manifest.json") && name.contains(".mbvm.") {
+            let (new, old) = (read(&shared), read(&legacy));
+            assert!(new.contains("\"format\":\"milkybar-lower-manifest-3\""));
+            assert!(new.contains("\"map_sha256\":\""));
+            assert!(!new.contains("\"lines\":") && !new.contains("\"functions\":"));
+            assert!(old.contains("\"format\":\"milkybar-lower-manifest-2\""));
+            assert!(old.contains("\"lines\":[[") && old.contains("\"functions\":[["));
+        } else {
+            assert_eq!(
+                std::fs::read(shared.join(&name)).unwrap(),
+                std::fs::read(legacy.join(&name)).unwrap(),
+                "{name}"
+            );
+        }
+    }
+
+    let rand = format!("0x{}", "01".repeat(64));
+    let (zero, one) = ("00".repeat(32), format!("{}01", "00".repeat(31)));
+    let identity = [&zero[..], &one, &one, &zero].concat();
+    let bad_response = format!("0x{identity}{identity}{zero}{one}");
+    for (role, entry, arg, outcome) in [
+        ("Prover", "Prover_setup", &rand, "outcome: RETURN"),
+        (
+            "Verifier",
+            "Verifier_verify",
+            &bad_response,
+            "rejection: assert in Verifier_verify",
+        ),
+    ] {
+        let new = exec_entry(&shared, role, entry, arg);
+        let old = exec_entry(&legacy, role, entry, arg);
+        assert!(text(&new).contains(outcome), "{}", text(&new));
+        let without_source = |out| {
+            text(out)
+                .lines()
+                .filter(|line| !line.starts_with("source: "))
+                .map(String::from)
+                .collect::<Vec<_>>()
+        };
+        assert_eq!(new.status.code(), old.status.code());
+        assert_eq!(without_source(&new), without_source(&old));
+    }
+    std::fs::remove_dir_all(root).unwrap();
+}
+
+#[test]
+fn exec_rejects_a_missing_or_mismatched_source_map() {
+    let dir = temp_dir("map_mismatch");
+    compile_schnorr(&dir, &[]);
+    let map = dir.join("Prover.mbvm.map.json");
+    let original = std::fs::read(&map).unwrap();
+    let rand = format!("0x{}", "01".repeat(64));
+    let exec = || exec_entry(&dir, "Prover", "Prover_setup", &rand);
+    assert!(exec().status.success());
+
+    let trailing_space = [&original[..], b" "].concat();
+    let truncated = original[..original.len() / 2].to_vec();
+    let other_role = std::fs::read(dir.join("Verifier.mbvm.map.json")).unwrap();
+    for (case, bytes, message) in [
+        ("missing", None, "failed to read source map"),
+        (
+            "trailing space",
+            Some(trailing_space),
+            "does not match manifest map_sha256",
+        ),
+        (
+            "truncated",
+            Some(truncated),
+            "does not match manifest map_sha256",
+        ),
+        (
+            "other role",
+            Some(other_role),
+            "does not match manifest map_sha256",
+        ),
+    ] {
+        match bytes {
+            Some(bytes) => std::fs::write(&map, bytes).unwrap(),
+            None => std::fs::remove_file(&map).unwrap(),
+        }
+        let out = exec();
+        assert_eq!(out.status.code(), Some(1), "{case}: {}", text(&out));
+        assert!(text(&out).contains(message), "{case}: {}", text(&out));
+        assert!(!text(&out).contains("outcome:"), "{case}: {}", text(&out));
+    }
+
+    std::fs::write(&map, &original).unwrap();
+    assert!(exec().status.success());
     std::fs::remove_dir_all(dir).unwrap();
 }
 

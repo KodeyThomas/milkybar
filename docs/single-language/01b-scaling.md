@@ -28,8 +28,8 @@ arguments for 5, 10, 20 and 40 steps. Use `--steps`, `--runs` and `--warmup`
 for focused comparisons; the 40-step fixture is the slow case, so a single run
 is enough to confirm a change before re-measuring the median. The deterministic
 gate is `--check`: 5 and 10 steps compiled twice, requiring byte-identical
-outputs, exactly 2N entry sidecars, two shared line tables, one per role
-artifact, and 2N reachability traversals, one per entry. Wall time is
+outputs, exactly 2N entry sidecars, two source maps, one per role artifact, each
+built from one line table, and 2N reachability traversals, one per entry. Wall time is
 investigation data; output counts and bytes gate regressions.
 
 ## Separate pull requests

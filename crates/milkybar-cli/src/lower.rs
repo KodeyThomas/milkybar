@@ -458,7 +458,7 @@ fn lower_compile(
         process::exit(1);
     }
     let manifest_path = crate::exec::sidecar_path(out, None);
-    let shared = crate::exec::ArtifactSidecar::new(
+    let shared = crate::exec::ArtifactSidecar::inline(
         sources,
         &lowered.artifact,
         &lowered.functions,

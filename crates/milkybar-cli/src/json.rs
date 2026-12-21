@@ -14,7 +14,7 @@ pub(crate) enum Json {
 }
 
 impl Json {
-    pub(crate) fn obj<const N: usize>(pairs: [(&str, Self); N]) -> Self {
+    pub(crate) fn obj<'a>(pairs: impl IntoIterator<Item = (&'a str, Self)>) -> Self {
         Self::Obj(pairs.into_iter().map(|(k, v)| (k.to_string(), v)).collect())
     }
 
