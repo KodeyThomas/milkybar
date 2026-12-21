@@ -5,7 +5,7 @@ use std::time::Instant;
 
 use milkybar_lower::LoweredSet;
 
-use crate::exec::{sidecar_json, sidecar_path};
+use crate::exec::{ArtifactSidecar, sidecar_json, sidecar_path};
 use crate::vm_run::{CheckPolicy, fail, load_protocol, named_profile};
 
 fn usage(message: &str) -> ! {
@@ -132,10 +132,10 @@ fn emit_plan(
         bytes: set.bytes.clone(),
     });
     let file = dest.display().to_string();
-    let line_table = crate::exec::LineTable::for_artifact(sources, &set.source_map);
+    let shared = ArtifactSidecar::new(sources, &set.artifact, &set.functions, &set.source_map);
     for m in &set.entries {
         let sidecar = sidecar_path(&file, Some(&m.symbol));
-        let json = sidecar_json(&set.artifact, &set.functions, &line_table, m, source_path);
+        let json = sidecar_json(&shared, m, source_path);
         plan.push(Planned {
             dest: Path::new(&sidecar).to_path_buf(),
             bytes: json.into_bytes(),

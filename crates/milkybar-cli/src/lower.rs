@@ -458,14 +458,13 @@ fn lower_compile(
         process::exit(1);
     }
     let manifest_path = crate::exec::sidecar_path(out, None);
-    let line_table = crate::exec::LineTable::for_artifact(sources, &lowered.source_map);
-    let manifest = crate::exec::sidecar_json(
+    let shared = crate::exec::ArtifactSidecar::new(
+        sources,
         &lowered.artifact,
         &lowered.functions,
-        &line_table,
-        &lowered.manifest,
-        &parsed.path,
+        &lowered.source_map,
     );
+    let manifest = crate::exec::sidecar_json(&shared, &lowered.manifest, &parsed.path);
     if let Err(err) = fs::write(&manifest_path, manifest) {
         eprintln!("error: failed to write manifest {manifest_path}: {err}");
         process::exit(1);
