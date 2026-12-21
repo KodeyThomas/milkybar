@@ -31,7 +31,7 @@ fn run_cmd(dir: &Path, args: &[&str], stdin: Option<&str>, env: &[(&str, &str)])
             .expect("stdin pipe")
             .write_all(input.as_bytes());
         if let Err(err) = written {
-            assert_ne!(
+            assert_eq!(
                 err.kind(),
                 std::io::ErrorKind::BrokenPipe,
                 "write stdin: {err}"
