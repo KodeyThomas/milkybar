@@ -47,6 +47,9 @@ impl fmt::Display for HostError {
 
 impl std::error::Error for HostError {}
 
+const MAX_SPARE_MEM: usize = 1 << 16;
+
+#[derive(Default)]
 struct Frame {
     func: usize,
     pc: u32,
@@ -66,6 +69,15 @@ impl Frame {
             returndata: Vec::new(),
             argdata,
         }
+    }
+
+    fn reset(&mut self) {
+        self.stack.clear();
+        if self.mem.capacity() > MAX_SPARE_MEM {
+            self.mem = Vec::new();
+        }
+        self.mem.clear();
+        self.returndata.clear();
     }
 }
 
@@ -96,7 +108,9 @@ struct Machine<'a, O: Observer> {
     imports: &'a [Vec<u32>],
     isa: Isa,
     profile: &'a Profile,
-    frames: Vec<Frame>,
+    cur: Frame,
+    callers: Vec<Frame>,
+    spare: Vec<Frame>,
     below: u64,
     remaining: u64,
     obs: O,
@@ -110,8 +124,11 @@ macro_rules! trap_at {
 
 impl<O: Observer> Machine<'_, O> {
     fn live_mem(&self) -> u64 {
-        let live = self.below + frame_total(&self.frames[self.top()]);
-        debug_assert_eq!(live, self.frames.iter().map(frame_total).sum::<u64>());
+        let live = self.below + frame_total(&self.cur);
+        debug_assert_eq!(
+            self.below,
+            self.callers.iter().map(frame_total).sum::<u64>()
+        );
         live
     }
 
@@ -149,7 +166,7 @@ impl<O: Observer> Machine<'_, O> {
     }
 
     fn mem_read(&mut self, offset: usize, len: u64) {
-        let (frame_depth, offset) = (self.top(), offset as u64);
+        let (frame_depth, offset) = (self.callers.len(), offset as u64);
         self.obs.event(Event::MemRead {
             frame_depth,
             offset,
@@ -158,7 +175,7 @@ impl<O: Observer> Machine<'_, O> {
     }
 
     fn mem_write(&mut self, offset: usize, len: u64) {
-        let (frame_depth, offset) = (self.top(), offset as u64);
+        let (frame_depth, offset) = (self.callers.len(), offset as u64);
         self.obs.event(Event::MemWrite {
             frame_depth,
             offset,
@@ -166,32 +183,25 @@ impl<O: Observer> Machine<'_, O> {
         });
     }
 
-    fn top(&self) -> usize {
-        self.frames.len() - 1
-    }
-
     fn set_pc(&mut self, pc: u32) {
-        let fi = self.frames.len() - 1;
-        self.frames[fi].pc = pc;
+        self.cur.pc = pc;
     }
 
     fn height(&self) -> u64 {
-        self.frames[self.top()].stack.len() as u64
+        self.cur.stack.len() as u64
     }
 
     fn peek(&self, depth: usize) -> U256 {
-        let s = &self.frames[self.top()].stack;
+        let s = &self.cur.stack;
         s[s.len() - 1 - depth]
     }
 
     fn pop(&mut self) -> U256 {
-        let fi = self.frames.len() - 1;
-        self.frames[fi].stack.pop().unwrap()
+        self.cur.stack.pop().unwrap()
     }
 
     fn push(&mut self, v: U256) {
-        let fi = self.frames.len() - 1;
-        self.frames[fi].stack.push(v);
+        self.cur.stack.push(v);
     }
 
     fn ensure_push(&self, count: u64, pc: u32) -> Result<(), Outcome> {
@@ -224,8 +234,8 @@ impl<O: Observer> Machine<'_, O> {
         Ok(v.as_u64().unwrap())
     }
 
-    fn plan_mem(&self, fi: usize, end: u64, pc: u32) -> Result<(u64, u64), Outcome> {
-        let old = self.frames[fi].mem.len() as u64;
+    fn plan_mem(&self, end: u64, pc: u32) -> Result<(u64, u64), Outcome> {
+        let old = self.cur.mem.len() as u64;
         let new = match gas::words(end).checked_mul(32) {
             Some(v) => v,
             None => trap_at!(self, TrapKind::MemoryLimit, pc),
@@ -240,18 +250,23 @@ impl<O: Observer> Machine<'_, O> {
         Ok((new, memexp(old, new)))
     }
 
-    fn commit_mem(&mut self, fi: usize, new_size: u64) {
-        if new_size as usize > self.frames[fi].mem.len() {
-            self.frames[fi].mem.resize(new_size as usize, 0);
+    fn commit_mem(&mut self, new_size: u64) {
+        if new_size as usize > self.cur.mem.len() {
+            self.cur.mem.resize(new_size as usize, 0);
         }
     }
 
     fn touch(&mut self, offset: U256, len: u64, pc: u32) -> Result<usize, Outcome> {
+        if let Some(off) = offset.as_u64()
+            && let Some(end) = off.checked_add(len)
+            && end <= self.cur.mem.len() as u64
+        {
+            return Ok(off as usize);
+        }
         let end = self.end_offset(offset, len, pc)?;
-        let fi = self.top();
-        let (new_size, mem_gas) = self.plan_mem(fi, end, pc)?;
+        let (new_size, mem_gas) = self.plan_mem(end, pc)?;
         self.charge_dynamic(pc, mem_gas)?;
-        self.commit_mem(fi, new_size);
+        self.commit_mem(new_size);
         Ok(offset.as_u64().unwrap() as usize)
     }
 
@@ -267,11 +282,16 @@ impl<O: Observer> Machine<'_, O> {
 
     fn push_imm(&mut self, pc: u32, n: usize) {
         let o = pc as usize + 1;
-        self.push(U256::from_be_slice(&self.code[o..o + n]));
+        let imm = &self.code[o..o + n];
+        self.push(if n <= 8 {
+            U256::from_u64(imm.iter().fold(0, |v, &b| v << 8 | u64::from(b)))
+        } else {
+            U256::from_be_slice(imm)
+        });
     }
 
     fn read_word(&self, off: usize) -> U256 {
-        let mem = &self.frames[self.top()].mem;
+        let mem = &self.cur.mem;
         let mut b = [0u8; 32];
         b.copy_from_slice(&mem[off..off + 32]);
         U256::from_be_bytes(&b)
@@ -279,12 +299,11 @@ impl<O: Observer> Machine<'_, O> {
 
     fn write_word(&mut self, off: usize, v: U256) {
         let bytes = v.to_be_bytes();
-        let fi = self.frames.len() - 1;
-        self.frames[fi].mem[off..off + 32].copy_from_slice(&bytes);
+        self.cur.mem[off..off + 32].copy_from_slice(&bytes);
     }
 
-    fn read_mem(&self, fi: usize, off: usize, size: usize) -> Vec<u8> {
-        self.frames[fi].mem[off..off + size].to_vec()
+    fn read_mem(&self, off: usize, size: usize) -> Vec<u8> {
+        self.cur.mem[off..off + size].to_vec()
     }
 
     fn run(&mut self) -> Outcome {
@@ -296,8 +315,9 @@ impl<O: Observer> Machine<'_, O> {
         }
     }
 
+    #[inline(always)]
     fn step(&mut self) -> Result<(), Outcome> {
-        let pc = self.frames[self.top()].pc;
+        let pc = self.cur.pc;
         let op = match self.code.get(pc as usize) {
             Some(op) => *op,
             None => trap_at!(self, TrapKind::InvalidOpcode, pc),
@@ -325,7 +345,7 @@ impl<O: Observer> Machine<'_, O> {
             trap_at!(self, TrapKind::StackUnderflow, pc);
         }
         self.obs.event(Event::Step {
-            func: self.frames[self.top()].func,
+            func: self.cur.func,
             pc,
             opcode: op,
             gas_before: self.gas_used(),
@@ -365,11 +385,10 @@ impl<O: Observer> Machine<'_, O> {
             }
             opcode::SWAP1..=opcode::SWAP16 => {
                 let n = (op - opcode::SWAP1) as usize + 1;
-                let fi = self.top();
-                let s = &mut self.frames[fi].stack;
+                let s = &mut self.cur.stack;
                 let l = s.len();
                 s.swap(l - 1, l - 1 - n);
-                self.frames[fi].pc = pc + 1;
+                self.cur.pc = pc + 1;
             }
             opcode::JUMP => {
                 let Some(target) = self.jump_target(pc) else {
@@ -393,7 +412,7 @@ impl<O: Observer> Machine<'_, O> {
                 }
             }
             opcode::CALL => {
-                let caller = self.frames[self.top()].func;
+                let caller = self.cur.func;
                 let imports = self.imports.get(caller).map_or(&[][..], Vec::as_slice);
                 let index = match self.isa.call_target(imports, self.imm_u32(pc)) {
                     Some(index) if (index as usize) < self.funcs.len() => index as usize,
@@ -402,7 +421,7 @@ impl<O: Observer> Machine<'_, O> {
                 let callee = self.funcs[index];
                 let pops = callee.call_pops();
                 let nrets = callee.nrets as u64;
-                if (self.frames.len() as u64) + 1 > self.profile.call_depth {
+                if (self.callers.len() as u64) + 2 > self.profile.call_depth {
                     trap_at!(self, TrapKind::CallDepth, pc);
                 }
                 let h = self.height();
@@ -413,15 +432,14 @@ impl<O: Observer> Machine<'_, O> {
                 if h_after > self.profile.stack_words_per_frame {
                     trap_at!(self, TrapKind::StackOverflow, pc);
                 }
-                let fi = self.top();
                 let buffer = match callee.margs() {
                     true => self.plan_buffer(pc)?,
                     false => None,
                 };
                 let cap = self.profile.memory_bytes as i128;
-                let caller_rd = self.frames[fi].returndata.len() as i128;
+                let caller_rd = self.cur.returndata.len() as i128;
                 let (grow, copied) = buffer.as_ref().map_or((0, 0), |b| {
-                    let old = self.frames[fi].mem.len() as i128;
+                    let old = self.cur.mem.len() as i128;
                     (b.mem as i128 - old, b.len as i128)
                 });
                 let live_now = self.live_mem() as i128 - caller_rd + grow;
@@ -438,32 +456,33 @@ impl<O: Observer> Machine<'_, O> {
                     Some(b) => self.read_buffer(&b, pc)?,
                     None => Vec::new(),
                 };
-                let fi = self.top();
-                let split = self.frames[fi].stack.len() - pops as usize;
-                let mut args = self.frames[fi].stack.split_off(split);
-                args.truncate(callee.nargs as usize);
-                self.frames[fi].returndata.clear();
-                self.frames[fi].pc = pc + 5;
-                self.below += frame_total(&self.frames[fi]);
-                self.frames
-                    .push(Frame::new(index, callee.entry_pc, args, argdata));
+                let split = self.cur.stack.len() - pops as usize;
+                let mut next = self.spare.pop().unwrap_or_default();
+                next.func = index;
+                next.pc = callee.entry_pc;
+                next.argdata = argdata;
+                next.stack
+                    .extend_from_slice(&self.cur.stack[split..split + callee.nargs as usize]);
+                self.cur.stack.truncate(split);
+                self.cur.returndata.clear();
+                self.cur.pc = pc + 5;
+                self.below += frame_total(&self.cur);
+                self.callers.push(std::mem::replace(&mut self.cur, next));
                 self.obs.event(Event::Call { target: index });
             }
             opcode::RET => {
-                let fi = self.top();
-                let callee = self.funcs[self.frames[fi].func];
+                let callee = self.funcs[self.cur.func];
                 if self.height() != callee.ret_height() {
                     trap_at!(self, TrapKind::InvalidReturn, pc);
                 }
-                if fi == 0 {
+                let Some(caller) = self.callers.last() else {
                     return Err(Outcome::Success {
                         output: Vec::new(),
                         gas_used: self.gas_used(),
                     });
-                }
+                };
                 let nrets = callee.nrets as u64;
-                let caller = fi - 1;
-                let h_after = self.frames[caller].stack.len() as u64 + nrets;
+                let h_after = caller.stack.len() as u64 + nrets;
                 if h_after > self.profile.stack_words_per_frame {
                     trap_at!(self, TrapKind::StackOverflow, pc);
                 }
@@ -473,12 +492,12 @@ impl<O: Observer> Machine<'_, O> {
                 };
                 let copied = buffer.as_ref().map_or(0, |b| b.len);
                 if let Some(b) = &buffer
-                    && self.live_mem() - self.frames[fi].mem.len() as u64 + b.mem + b.len
+                    && self.live_mem() - self.cur.mem.len() as u64 + b.mem + b.len
                         > self.profile.memory_bytes
                 {
                     trap_at!(self, TrapKind::MemoryLimit, pc);
                 }
-                let callee_total = frame_total(&self.frames[fi]);
+                let callee_total = frame_total(&self.cur);
                 let live_after = self.live_mem() - callee_total + 32 * nrets + copied;
                 if live_after > self.profile.memory_bytes {
                     trap_at!(self, TrapKind::MemoryLimit, pc);
@@ -487,14 +506,16 @@ impl<O: Observer> Machine<'_, O> {
                     Some(b) => self.read_buffer(&b, pc)?,
                     None => Vec::new(),
                 };
-                let mut rets = self.frames.pop().expect("a callee frame").stack;
-                self.below -= frame_total(&self.frames[caller]);
-                rets.truncate(nrets as usize);
+                let mut caller = self.callers.pop().expect("a caller frame");
+                self.below -= frame_total(&caller);
+                caller
+                    .stack
+                    .extend_from_slice(&self.cur.stack[..nrets as usize]);
+                caller.returndata = returndata;
+                let mut done = std::mem::replace(&mut self.cur, caller);
+                done.reset();
+                self.spare.push(done);
                 self.obs.event(Event::Ret);
-                for w in rets {
-                    self.push(w);
-                }
-                self.frames[caller].returndata = returndata;
             }
             opcode::RETURN => {
                 let offset = self.pop();
@@ -507,18 +528,17 @@ impl<O: Observer> Machine<'_, O> {
                 }
                 let len = self.size_u64(size, pc)?;
                 let end = self.end_offset(offset, len, pc)?;
-                let fi = self.top();
-                let (new_size, mem_gas) = self.plan_mem(fi, end, pc)?;
-                if self.live_mem() - self.frames[fi].mem.len() as u64 + new_size + len
+                let (new_size, mem_gas) = self.plan_mem(end, pc)?;
+                if self.live_mem() - self.cur.mem.len() as u64 + new_size + len
                     > self.profile.memory_bytes
                 {
                     trap_at!(self, TrapKind::MemoryLimit, pc);
                 }
                 self.charge_dynamic(pc, mem_gas + gas::copy_gas(len))?;
-                self.commit_mem(fi, new_size);
+                self.commit_mem(new_size);
                 let off = offset.as_u64().unwrap() as usize;
                 self.mem_read(off, len);
-                let output = self.read_mem(fi, off, len as usize);
+                let output = self.read_mem(off, len as usize);
                 return Err(Outcome::Success {
                     output,
                     gas_used: self.gas_used(),
@@ -527,19 +547,18 @@ impl<O: Observer> Machine<'_, O> {
             opcode::REVERT => {
                 let offset = self.pop();
                 let size = self.pop();
-                let fi = self.top();
                 let mut expansion = None;
                 let output_len = if size.is_zero() {
                     0
                 } else {
                     let len = self.size_u64(size, pc)?;
                     let end = self.end_offset(offset, len, pc)?;
-                    let plan = self.plan_mem(fi, end, pc)?;
+                    let plan = self.plan_mem(end, pc)?;
                     expansion = Some(plan);
                     len
                 };
-                if self.live_mem() - self.frames[fi].mem.len() as u64
-                    + expansion.map_or(self.frames[fi].mem.len() as u64, |(new, _)| new)
+                if self.live_mem() - self.cur.mem.len() as u64
+                    + expansion.map_or(self.cur.mem.len() as u64, |(new, _)| new)
                     + output_len
                     > self.profile.memory_bytes
                 {
@@ -549,13 +568,13 @@ impl<O: Observer> Machine<'_, O> {
                     None => Vec::new(),
                     Some((new_size, mem_gas)) => {
                         self.charge_dynamic(pc, mem_gas + gas::copy_gas(output_len))?;
-                        self.commit_mem(fi, new_size);
+                        self.commit_mem(new_size);
                         let off = offset.as_u64().unwrap() as usize;
                         self.mem_read(off, output_len);
-                        self.read_mem(fi, off, output_len as usize)
+                        self.read_mem(off, output_len as usize)
                     }
                 };
-                let func = self.frames[fi].func;
+                let func = self.cur.func;
                 return Err(Outcome::Revert {
                     output,
                     gas_used: self.gas_used(),
@@ -567,14 +586,14 @@ impl<O: Observer> Machine<'_, O> {
             }
             opcode::RETURNDATASIZE => {
                 self.ensure_push(1, pc)?;
-                let n = self.frames[self.top()].returndata.len() as u64;
+                let n = self.cur.returndata.len() as u64;
                 self.push(U256::from_u64(n));
                 self.set_pc(pc + 1);
             }
             opcode::RETURNDATACOPY => self.data_copy(pc, false)?,
             opcode::ARGDATASIZE => {
                 self.ensure_push(1, pc)?;
-                let n = self.frames[self.top()].argdata.len() as u64;
+                let n = self.cur.argdata.len() as u64;
                 self.push(U256::from_u64(n));
                 self.set_pc(pc + 1);
             }
@@ -674,15 +693,14 @@ impl<O: Observer> Machine<'_, O> {
                 let value = self.pop();
                 let off = self.touch(offset, 1, pc)?;
                 self.mem_write(off, 1);
-                let fi = self.top();
-                self.frames[fi].mem[off] = (value.0[0] & 0xFF) as u8;
+                self.cur.mem[off] = (value.0[0] & 0xFF) as u8;
                 self.set_pc(pc + 1);
             }
             opcode::MLOAD8 => {
                 let offset = self.pop();
                 let off = self.touch(offset, 1, pc)?;
                 self.mem_read(off, 1);
-                let b = self.frames[self.top()].mem[off];
+                let b = self.cur.mem[off];
                 self.push(U256::from_u64(b as u64));
                 self.set_pc(pc + 1);
             }
@@ -692,10 +710,9 @@ impl<O: Observer> Machine<'_, O> {
                     self.set_pc(pc + 1);
                 } else {
                     let len = self.size_u64(size, pc)?;
-                    let fi = self.top();
-                    let (new_size, mem_gas) = self.plan_mem(fi, len, pc)?;
+                    let (new_size, mem_gas) = self.plan_mem(len, pc)?;
                     self.charge_dynamic(pc, mem_gas)?;
-                    self.commit_mem(fi, new_size);
+                    self.commit_mem(new_size);
                     self.set_pc(pc + 1);
                 }
             }
@@ -709,16 +726,15 @@ impl<O: Observer> Machine<'_, O> {
                     let len64 = self.size_u64(len, pc)?;
                     let src_end = self.end_offset(src, len64, pc)?;
                     let dst_end = self.end_offset(dst, len64, pc)?;
-                    let fi = self.top();
-                    let (new_size, mem_gas) = self.plan_mem(fi, src_end.max(dst_end), pc)?;
+                    let (new_size, mem_gas) = self.plan_mem(src_end.max(dst_end), pc)?;
                     self.charge_dynamic(pc, gas::copy_gas(len64) + mem_gas)?;
-                    self.commit_mem(fi, new_size);
+                    self.commit_mem(new_size);
                     let s = src.as_u64().unwrap() as usize;
                     let d = dst.as_u64().unwrap() as usize;
                     self.mem_read(s, len64);
                     self.mem_write(d, len64);
                     let n = len64 as usize;
-                    self.frames[fi].mem.copy_within(s..s + n, d);
+                    self.cur.mem.copy_within(s..s + n, d);
                     self.set_pc(pc + 1);
                 }
             }
@@ -750,10 +766,9 @@ impl<O: Observer> Machine<'_, O> {
         for (&offset, slots) in operands() {
             end = end.max(self.end_offset(offset, 32 * slots as u64, pc)?);
         }
-        let fi = self.top();
-        let (new_size, mem_gas) = self.plan_mem(fi, end, pc)?;
+        let (new_size, mem_gas) = self.plan_mem(end, pc)?;
         self.charge_dynamic(pc, mem_gas)?;
-        self.commit_mem(fi, new_size);
+        self.commit_mem(new_size);
         let total = slots.iter().sum();
         let mut fixed = [U256::ZERO; precompile::MAX_INPUT_SLOTS];
         let mut large = Vec::new();
@@ -813,10 +828,9 @@ impl<O: Observer> Machine<'_, O> {
             self.set_pc(pc + 1);
             return Ok(());
         }
-        let fi = self.top();
         let (available, oob) = match args {
-            false => (&self.frames[fi].returndata, TrapKind::ReturndataOutOfBounds),
-            true => (&self.frames[fi].argdata, TrapKind::ArgdataOutOfBounds),
+            false => (&self.cur.returndata, TrapKind::ReturndataOutOfBounds),
+            true => (&self.cur.argdata, TrapKind::ArgdataOutOfBounds),
         };
         let src_end_word = match exact_add(src, len) {
             Some(end) if end <= U256::from_u64(available.len() as u64) => end,
@@ -826,12 +840,12 @@ impl<O: Observer> Machine<'_, O> {
         let src_end = src_end_word.as_u64().unwrap() as usize;
         let len64 = self.size_u64(len, pc)?;
         let end = self.end_offset(dest, len64, pc)?;
-        let (new_size, mem_gas) = self.plan_mem(fi, end, pc)?;
+        let (new_size, mem_gas) = self.plan_mem(end, pc)?;
         self.charge_dynamic(pc, gas::copy_gas(len64) + mem_gas)?;
-        self.commit_mem(fi, new_size);
+        self.commit_mem(new_size);
         let d = dest.as_u64().unwrap() as usize;
         self.mem_write(d, len64);
-        let frame = &mut self.frames[fi];
+        let frame = &mut self.cur;
         let data = match args {
             false => &frame.returndata,
             true => &frame.argdata,
@@ -847,7 +861,7 @@ impl<O: Observer> Machine<'_, O> {
             return Ok(None);
         }
         let end = self.end_offset(self.peek(1), len, pc)?;
-        let (mem, mem_gas) = self.plan_mem(self.top(), end, pc)?;
+        let (mem, mem_gas) = self.plan_mem(end, pc)?;
         Ok(Some(Buffer {
             off: (end - len) as usize,
             len,
@@ -858,14 +872,13 @@ impl<O: Observer> Machine<'_, O> {
 
     fn read_buffer(&mut self, b: &Buffer, pc: u32) -> Result<Vec<u8>, Outcome> {
         self.charge_dynamic(pc, b.mem_gas + gas::copy_gas(b.len))?;
-        let fi = self.top();
-        self.commit_mem(fi, b.mem);
+        self.commit_mem(b.mem);
         self.mem_read(b.off, b.len);
-        Ok(self.read_mem(fi, b.off, b.len as usize))
+        Ok(self.read_mem(b.off, b.len as usize))
     }
 
     fn jump_target(&self, pc: u32) -> Option<u32> {
-        let f = self.frames[self.top()].func;
+        let f = self.cur.func;
         let entry_pc = self.funcs[f].entry_pc;
         let target = self.isa.jump_base(entry_pc).checked_add(self.imm_u32(pc))?;
         ((entry_pc..self.region_end[f]).contains(&target)
@@ -879,14 +892,14 @@ impl<O: Observer> Machine<'_, O> {
 
     fn word_op(&mut self, pc: u32, f: impl Fn(U256, U256) -> U256) {
         let a = self.pop();
-        let b = self.pop();
-        self.push(f(a, b));
+        let top = self.cur.stack.last_mut().unwrap();
+        *top = f(a, *top);
         self.set_pc(pc + 1);
     }
 
     fn unary_op(&mut self, pc: u32, f: impl Fn(U256) -> U256) {
-        let a = self.pop();
-        self.push(f(a));
+        let top = self.cur.stack.last_mut().unwrap();
+        *top = f(*top);
         self.set_pc(pc + 1);
     }
 }
@@ -945,7 +958,9 @@ impl VerifiedArtifact {
             imports: self.import_lists(),
             isa: self.isa(),
             profile,
-            frames: vec![Frame::new(entry, f.entry_pc, args.to_vec(), Vec::new())],
+            cur: Frame::new(entry, f.entry_pc, args.to_vec(), Vec::new()),
+            callers: Vec::new(),
+            spare: Vec::new(),
             below: 0,
             remaining: profile.gas_limit,
             obs: observer,
@@ -994,7 +1009,9 @@ mod tests {
             imports: &[],
             isa: Isa::V2,
             profile,
-            frames: vec![Frame::new(0, pc, Vec::new(), Vec::new())],
+            cur: Frame::new(0, pc, Vec::new(), Vec::new()),
+            callers: Vec::new(),
+            spare: Vec::new(),
             below: 0,
             remaining: profile.gas_limit,
             obs: NoObserver,
@@ -1046,8 +1063,8 @@ mod tests {
         let art = p.build(&profile, None).unwrap();
         let funcs = art.funcs().to_vec();
         let mut m = machine(art.code(), &funcs, art.region_ends(), &profile, 0);
-        m.frames[0].stack.clear();
-        m.frames[0].pc = 2;
+        m.cur.stack.clear();
+        m.cur.pc = 2;
         match m.run() {
             Outcome::Trap { kind, .. } => assert_eq!(kind, TrapKind::InvalidReturn),
             other => panic!("{other}"),

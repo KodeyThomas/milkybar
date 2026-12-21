@@ -1,6 +1,12 @@
+use std::cell::Cell;
+
 use crate::u256::U256;
 
 pub(super) type Limbs = [u64; 4];
+
+thread_local! {
+    static LAST_MODULUS: Cell<(Limbs, u64, Limbs)> = const { Cell::new(([0; 4], 0, [0; 4])) };
+}
 
 pub(super) fn mask(bit: u64) -> u64 {
     bit.wrapping_neg()
@@ -147,16 +153,19 @@ pub(super) struct Mont<'a> {
 
 impl<'a> Mont<'a> {
     pub(super) fn new(f: &'a Field) -> Self {
-        let m0 = f.m[0];
-        let inv = (0..5).fold(m0, |x, _| {
-            x.wrapping_mul(2u64.wrapping_sub(m0.wrapping_mul(x)))
-        });
-        let r2 = U256::pow2_512_mod(U256(f.m)).0;
-        Mont {
-            f,
-            inv: inv.wrapping_neg(),
-            r2,
+        let (m, inv, r2) = LAST_MODULUS.get();
+        if m == f.m {
+            return Mont { f, inv, r2 };
         }
+        let m0 = f.m[0];
+        let inv = (0..5)
+            .fold(m0, |x, _| {
+                x.wrapping_mul(2u64.wrapping_sub(m0.wrapping_mul(x)))
+            })
+            .wrapping_neg();
+        let r2 = U256::pow2_512_mod(U256(f.m)).0;
+        LAST_MODULUS.set((f.m, inv, r2));
+        Mont { f, inv, r2 }
     }
 
     pub(super) fn r2(&self) -> Limbs {

@@ -1113,8 +1113,8 @@ fn explain_coefficients_reproduce_the_concrete_point() {
         .expect("3X is in the point span");
     let vals = know.pt_vals.get().expect("point values");
     let mut sum = RistrettoPoint::identity();
-    for (c, v) in coef.iter().zip(vals) {
-        sum += *c * *v;
+    for (c, (base, scalar)) in coef.iter().zip(vals) {
+        sum += (*c * *scalar) * *base;
     }
     assert_eq!(
         sum,

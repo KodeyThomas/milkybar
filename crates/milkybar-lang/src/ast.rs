@@ -212,8 +212,8 @@ impl BinOp {
         match self {
             Self::Sub => a < b,
             Self::Add if bits == 256 => a.wrapping_add(b) < a,
-            Self::Mul if bits == 256 => !a.is_zero() && a.wrapping_mul(b).div_rem(a).0 != b,
-            Self::Add | Self::Mul => self.wrapping(a, b).is_some_and(|r| r > U256::mask(bits)),
+            Self::Mul if bits == 256 => !a.mul_wide(b).1.is_zero(),
+            Self::Add | Self::Mul => self.wrapping(a, b).is_some_and(|r| r.bit_len() > bits),
             _ => false,
         }
     }
