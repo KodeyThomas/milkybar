@@ -8,6 +8,42 @@ use milkybar_core::runtime::OsRng;
 use milkybar_core::span::Severity;
 use milkybar_host::oracle::RunOptions;
 
+pub const APPROVAL: &str = r#"fn accepted(enabled: bool) -> bool {
+    return enabled;
+}
+
+protocol Approval {
+    role Client {}
+    role Server {}
+
+    step submit {
+        Client { let enabled = true; }
+        Client -> Server: enabled;
+        Server { let ok = accepted(enabled); }
+    }
+
+    verify Server { assert ok; }
+}
+
+test "enabled requests pass" {
+    assert(accepted(true));
+}
+"#;
+
+pub const RULES: &str = r#"pub fn accepted(enabled: bool) -> bool {
+    return enabled;
+}
+
+test "library self check" {
+    assert(accepted(true));
+}
+"#;
+
+pub fn imported() -> String {
+    let (_, rest) = APPROVAL.split_once("}\n").unwrap();
+    format!("import \"rules.mb\" as rules;\n{rest}").replace("accepted(", "rules::accepted(")
+}
+
 fn walk(dir: &Path, out: &mut Vec<PathBuf>) {
     for entry in std::fs::read_dir(dir).unwrap() {
         let path = entry.unwrap().path();

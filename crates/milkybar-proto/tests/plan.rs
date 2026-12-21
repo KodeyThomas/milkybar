@@ -1,42 +1,12 @@
 mod common;
 
+use common::{APPROVAL, RULES, imported};
 use milkybar_core::parser::parse_str;
 use milkybar_lang::codes;
 use milkybar_lang::ir::Stmt;
 use milkybar_proto::plan::legacy::{Legacy, translate};
 use milkybar_proto::plan::{Action, Lifetime, Plan, Program, Rejected, Sequence, compile};
 use milkybar_proto::{AssertKind, Channel, EntryKind, Generated, generate};
-
-const APPROVAL: &str = r#"fn accepted(enabled: bool) -> bool {
-    return enabled;
-}
-
-protocol Approval {
-    role Client {}
-    role Server {}
-
-    step submit {
-        Client { let enabled = true; }
-        Client -> Server: enabled;
-        Server { let ok = accepted(enabled); }
-    }
-
-    verify Server { assert ok; }
-}
-
-test "enabled requests pass" {
-    assert(accepted(true));
-}
-"#;
-
-const RULES: &str = r#"pub fn accepted(enabled: bool) -> bool {
-    return enabled;
-}
-
-test "library self check" {
-    assert(accepted(true));
-}
-"#;
 
 const DUMP: &str = r#"function 0 accepted(enabled: bool) -> bool at approval.mb:1:4
   return enabled at approval.mb:2:5
@@ -74,11 +44,6 @@ fn load(dir: &str, files: &[(&str, &str)]) -> Result<Program, Rejected> {
 
 fn single(source: &str) -> Program {
     load("", &[("approval.mb", source)]).unwrap_or_else(|r| panic!("{:?}", r.diagnostics))
-}
-
-fn imported() -> String {
-    let (_, rest) = APPROVAL.split_once("}\n").unwrap();
-    format!("import \"rules.mb\" as rules;\n{rest}").replace("accepted(", "rules::accepted(")
 }
 
 type Entry = (String, EntryKind, bool, Vec<usize>, Vec<usize>, Vec<usize>);

@@ -17,6 +17,16 @@ pub struct Artifacts {
 }
 
 impl Artifacts {
+    pub(crate) fn direct(sources: SourceMap, roles: Vec<Option<LoweredSet>>) -> Self {
+        Self {
+            source: String::new(),
+            sources,
+            roles,
+            global_verify: None,
+            point_wire: None,
+        }
+    }
+
     pub fn all(&self) -> impl Iterator<Item = &LoweredSet> {
         self.roles.iter().flatten().chain(&self.global_verify)
     }
