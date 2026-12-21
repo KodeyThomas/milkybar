@@ -91,7 +91,7 @@ impl Program {
         for (id, role) in protocol.roles.iter().enumerate() {
             writeln!(f, "role {id} {} at {}", role.name, self.locate(role.span))?;
         }
-        for (id, (binding, ty)) in s.bindings.iter().zip(&plan.types).enumerate() {
+        for (id, (binding, repr)) in s.bindings.iter().zip(&plan.reprs).enumerate() {
             let lifetime = match binding.lifetime {
                 Lifetime::Setup => "setup",
                 Lifetime::Session => "session",
@@ -102,19 +102,18 @@ impl Program {
                 "binding {id} {}.{}: {}, {lifetime}, at {}",
                 s.roles[binding.role],
                 binding.name,
-                ty.name(),
+                repr.name(),
                 self.locate(binding.span)
             )?;
         }
         for (id, message) in s.messages.iter().enumerate() {
-            let ty = plan.types[message.source];
             writeln!(
                 f,
                 "message {id} binding {} -> binding {}: {}, {} byte, step {}, at {}",
                 message.source,
                 message.target,
-                NOGROUP.encoding(ty),
-                NOGROUP.wire_len(ty),
+                plan.reprs[message.source].encoding(),
+                NOGROUP.wire_len(plan.types[message.source]),
                 message.step.as_deref().unwrap_or_default(),
                 self.locate(message.span)
             )?;
