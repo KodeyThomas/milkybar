@@ -85,6 +85,9 @@ impl U256 {
     }
 
     pub fn truncate(self, bits: u32) -> Self {
+        if self.bit_len() <= bits {
+            return self;
+        }
         self.and_bits(Self::mask(bits))
     }
 
@@ -104,25 +107,29 @@ impl U256 {
         self.wrapping_add(o.complement()).wrapping_add(Self::ONE)
     }
 
-    pub fn wrapping_mul(self, o: Self) -> Self {
-        let mut result = [0u64; 8];
+    pub(crate) fn mul_wide(self, o: Self) -> (Self, Self) {
+        let mut t = [0u64; 8];
         for i in 0..4 {
-            let mut carry: u128 = 0;
+            let mut carry = 0u128;
             for j in 0..4 {
-                let t = self.limbs[i] as u128 * o.limbs[j] as u128 + result[i + j] as u128 + carry;
-                result[i + j] = t as u64;
-                carry = t >> 64;
+                let cur = u128::from(t[i + j])
+                    + u128::from(self.limbs[i]) * u128::from(o.limbs[j])
+                    + carry;
+                t[i + j] = cur as u64;
+                carry = cur >> 64;
             }
-            let mut k = i + 4;
-            while carry > 0 && k < 8 {
-                let t = result[k] as u128 + carry;
-                result[k] = t as u64;
-                carry = t >> 64;
-                k += 1;
-            }
+            t[i + 4] = carry as u64;
         }
-        Self {
-            limbs: [result[0], result[1], result[2], result[3]],
+        let word = |k: usize| Self {
+            limbs: [t[k], t[k + 1], t[k + 2], t[k + 3]],
+        };
+        (word(0), word(4))
+    }
+
+    pub fn wrapping_mul(self, o: Self) -> Self {
+        match (self.to_u64(), o.to_u64()) {
+            (Some(a), Some(b)) => Self::from_u128(u128::from(a) * u128::from(b)),
+            _ => self.mul_wide(o).0,
         }
     }
 
@@ -219,22 +226,69 @@ impl U256 {
     }
 
     pub fn div_rem(self, d: Self) -> (Self, Self) {
-        if d.is_zero() {
-            return (Self::ZERO, Self::ZERO);
+        match (self.to_u64(), d.to_u64()) {
+            (_, Some(0)) => (Self::ZERO, Self::ZERO),
+            (Some(a), Some(b)) => (Self::from_u64(a / b), Self::from_u64(a % b)),
+            _ => Self::div_rem_wide(self, Self::ZERO, d),
         }
-        let mut q = Self::ZERO;
-        let mut r = Self::ZERO;
-        for i in (0..256).rev() {
-            r = r.wrapping_shl(1);
-            if (self.wrapping_shr(i).limbs[0] & 1) == 1 {
-                r = r.or_bits(Self::ONE);
-            }
-            if r >= d {
-                r = r.wrapping_sub(d);
-                q = q.or_bits(Self::ONE.wrapping_shl(i));
-            }
+    }
+
+    pub(crate) fn div_rem_wide(lo: Self, hi: Self, d: Self) -> (Self, Self) {
+        let n = d.bit_len().div_ceil(64) as usize;
+        let shift = d.limbs[n - 1].leading_zeros();
+        let v = d.wrapping_shl(shift).limbs;
+        let mut u = [0u64; 9];
+        for (i, limb) in lo.limbs.into_iter().chain(hi.limbs).enumerate() {
+            let wide = u128::from(limb) << shift;
+            u[i] |= wide as u64;
+            u[i + 1] = (wide >> 64) as u64;
         }
-        (q, r)
+        let len = u
+            .iter()
+            .rposition(|&l| l != 0)
+            .map_or(n, |top| (top + 1).clamp(n, 8));
+        let mut q = [0u64; 9];
+        for j in (0..=len - n).rev() {
+            let (top, lead) = (
+                u128::from(u[j + n]) << 64 | u128::from(u[j + n - 1]),
+                u128::from(v[n - 1]),
+            );
+            let mut digit = top / lead;
+            let mut rest = top - digit * lead;
+            while digit >> 64 != 0
+                || n > 1 && digit * u128::from(v[n - 2]) > (rest << 64 | u128::from(u[j + n - 2]))
+            {
+                digit -= 1;
+                rest += lead;
+                if rest >> 64 != 0 {
+                    break;
+                }
+            }
+            let mut borrow = 0u128;
+            for i in 0..n {
+                let p = digit * u128::from(v[i]) + borrow;
+                let (diff, under) = u[i + j].overflowing_sub(p as u64);
+                u[i + j] = diff;
+                borrow = (p >> 64) + u128::from(under);
+            }
+            let (diff, negative) = u[j + n].overflowing_sub(borrow as u64);
+            u[j + n] = diff;
+            if negative {
+                digit -= 1;
+                let mut carry = 0u128;
+                for i in 0..n {
+                    let s = u128::from(u[i + j]) + u128::from(v[i]) + carry;
+                    u[i + j] = s as u64;
+                    carry = s >> 64;
+                }
+                u[j + n] = u[j + n].wrapping_add(carry as u64);
+            }
+            q[j] = digit as u64;
+        }
+        let low = |x: &[u64; 9]| Self {
+            limbs: [x[0], x[1], x[2], x[3]],
+        };
+        (low(&q), low(&u).wrapping_shr(shift))
     }
 
     pub fn parse(s: &str, radix: u32) -> Option<Self> {
@@ -247,7 +301,8 @@ impl U256 {
             if acc
                 > Self::MAX
                     .wrapping_sub(Self::from_u64(d))
-                    .div_small(radix as u64)
+                    .div_rem(Self::from_u64(radix as u64))
+                    .0
             {
                 return None;
             }
@@ -255,20 +310,6 @@ impl U256 {
             acc = acc.wrapping_add(Self::from_u64(d));
         }
         Some(acc)
-    }
-
-    fn div_small(self, d: u64) -> Self {
-        if d == 0 {
-            return Self::ZERO;
-        }
-        let mut out = [0u64; 4];
-        let mut rem: u128 = 0;
-        for i in (0..4).rev() {
-            let cur = (rem << 64) | self.limbs[i] as u128;
-            out[i] = (cur / d as u128) as u64;
-            rem = cur % d as u128;
-        }
-        Self { limbs: out }
     }
 
     pub fn to_hex(self) -> String {
@@ -404,6 +445,74 @@ mod tests {
         let (q, r) = a.div_rem(b);
         assert_eq!(q.wrapping_mul(b).wrapping_add(r), a);
         assert!(r < b);
+    }
+
+    fn div_rem_bitwise(lo: U256, hi: U256, d: U256) -> (U256, U256) {
+        let (mut q, mut r) = (U256::ZERO, U256::ZERO);
+        for i in (0..512).rev() {
+            let word = if i < 256 { lo } else { hi };
+            let over = r.limbs[3] >> 63 == 1;
+            r = r
+                .wrapping_shl(1)
+                .or_bits(word.wrapping_shr(i % 256).and_bits(U256::ONE));
+            q = q.wrapping_shl(1);
+            if over || r >= d {
+                r = r.wrapping_sub(d);
+                q = q.or_bits(U256::ONE);
+            }
+        }
+        (q, r)
+    }
+
+    #[test]
+    fn div_rem_wide_matches_bitwise_division() {
+        const LIMBS: [u64; 6] = [0, 1, 2, 1 << 63, u64::MAX - 1, u64::MAX];
+        let mut state = 0x9e37_79b9_7f4a_7c15u64;
+        let mut limb = || {
+            state ^= state << 13;
+            state ^= state >> 7;
+            state ^= state << 17;
+            match state % 4 {
+                0 => state.rotate_left(23),
+                _ => LIMBS[(state >> 32) as usize % LIMBS.len()],
+            }
+        };
+        let mut checked = 0;
+        for _ in 0..20_000 {
+            let [lo, hi, d] = std::array::from_fn(|_| U256 {
+                limbs: std::array::from_fn(|_| limb()),
+            });
+            for size in [64, 128, 192, 256] {
+                let d = d.truncate(size);
+                if d.is_zero() {
+                    continue;
+                }
+                assert_eq!(
+                    U256::div_rem_wide(lo, hi, d),
+                    div_rem_bitwise(lo, hi, d),
+                    "{hi:?}:{lo:?} / {d:?}"
+                );
+                assert_eq!(lo.div_rem(d), div_rem_bitwise(lo, U256::ZERO, d));
+                checked += 1;
+            }
+        }
+        assert!(checked > 50_000, "{checked}");
+        let (lo, hi) = (
+            U256 {
+                limbs: [0, 0, 0, 1 << 63],
+            },
+            U256 {
+                limbs: [u64::MAX >> 1, 0, 0, 0],
+            },
+        );
+        let d = U256 {
+            limbs: [1, 0, 0, 1 << 63],
+        };
+        assert_eq!(
+            U256::div_rem_wide(lo, hi, d),
+            div_rem_bitwise(lo, hi, d),
+            "add-back"
+        );
     }
 
     #[test]
