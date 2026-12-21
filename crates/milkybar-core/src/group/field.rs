@@ -204,7 +204,21 @@ binop!(Sub, sub, Fq, Fq => Fq);
 binop!(Mul, mul, Fq, Fq => Fq);
 binop!(Add, add, Elem, Elem => Elem);
 binop!(Sub, sub, Elem, Elem => Elem);
-binop!(Mul, mul, Elem, Fq => Elem);
+
+impl Mul<Fq> for Elem {
+    type Output = Self;
+
+    fn mul(self, rhs: Fq) -> Self {
+        match (self, rhs) {
+            (Self::Ristretto255(p), Fq::Ristretto255(k)) if p == RISTRETTO_BASEPOINT_POINT => {
+                Self::Ristretto255(RistrettoPoint::mul_base(&k))
+            }
+            (Self::Ristretto255(p), Fq::Ristretto255(k)) => Self::Ristretto255(p * k),
+            (Self::Secp256k1(p), Fq::Secp256k1(k)) => Self::Secp256k1(p * k),
+            _ => mixed(),
+        }
+    }
+}
 
 impl Mul<Elem> for Fq {
     type Output = Elem;
@@ -258,6 +272,10 @@ pub trait Coeff:
     const ONE: Self;
 
     fn invert(&self) -> Self;
+
+    fn is_zero_vartime(&self) -> bool {
+        *self == Self::ZERO
+    }
 }
 
 pub trait Field: Coeff + Into<Fq> {
@@ -284,7 +302,7 @@ pub trait Field: Coeff + Into<Fq> {
 }
 
 macro_rules! field {
-    ($variant:ident, $scalar:ty, $point:ty, $invert:expr, $generator:expr, $identity:expr) => {
+    ($variant:ident, $scalar:ty, $point:ty, $invert:expr, $is_zero:expr, $generator:expr, $identity:expr) => {
         impl From<$scalar> for Fq {
             #[inline]
             fn from(x: $scalar) -> Fq {
@@ -306,6 +324,11 @@ macro_rules! field {
             #[inline]
             fn invert(&self) -> Self {
                 $invert(self)
+            }
+
+            #[inline]
+            fn is_zero_vartime(&self) -> bool {
+                $is_zero(self)
             }
         }
 
@@ -348,6 +371,7 @@ field!(
     RScalar,
     RistrettoPoint,
     RScalar::invert,
+    |a: &RScalar| *a.as_bytes() == [0; 32],
     RISTRETTO_BASEPOINT_POINT,
     RistrettoPoint::identity()
 );
@@ -356,6 +380,7 @@ field!(
     KScalar,
     ProjectivePoint,
     |a: &KScalar| a.invert().unwrap_or(KScalar::ZERO),
+    |a: &KScalar| bool::from(a.is_zero()),
     ProjectivePoint::GENERATOR,
     ProjectivePoint::IDENTITY
 );

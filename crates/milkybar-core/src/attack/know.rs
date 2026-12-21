@@ -32,7 +32,7 @@ pub(super) struct Know<'a, F: Field> {
     pub(super) known: BTreeSet<usize>,
     pub(super) sc_space: Option<Space<F>>,
     pub(super) pt_space: std::cell::OnceCell<Space<F>>,
-    pub(super) pt_vals: std::cell::OnceCell<Vec<F::Point>>,
+    pub(super) pt_vals: std::cell::OnceCell<Vec<(F::Point, F)>>,
     pt_names: std::cell::OnceCell<Vec<String>>,
     pt_inputs: PtInputs<F>,
     pub(super) gen0: Option<usize>,
@@ -255,8 +255,8 @@ impl<'a, F: Field> Know<'a, F> {
                 Some(g) => Poly::atom(g),
                 None => Poly::constant(F::ONE),
             };
-            let mut pt: Vec<Row<F, F::Point>> =
-                vec![("G".into(), gen0_poly.clone(), F::generator())];
+            let mut pt: Vec<Row<F, (F::Point, F)>> =
+                vec![("G".into(), gen0_poly.clone(), (F::generator(), F::ONE))];
             for g in &self.generators {
                 if Some(*g) == self.gen0 {
                     continue;
@@ -269,7 +269,7 @@ impl<'a, F: Field> Know<'a, F> {
                 } else {
                     String::new()
                 };
-                pt.push((name, Poly::atom(*g), F::from_elem(q)));
+                pt.push((name, Poly::atom(*g), (F::from_elem(q), F::ONE)));
             }
             let mut point_terms = pt.len();
             let mut term_budget = MAX_PRODUCT_TERMS;
@@ -291,7 +291,7 @@ impl<'a, F: Field> Know<'a, F> {
                         String::new()
                     },
                     p.mul(&gen0_poly),
-                    F::generator() * *v,
+                    (F::generator(), *v),
                 ));
             }
             if !cut {
@@ -305,7 +305,7 @@ impl<'a, F: Field> Know<'a, F> {
                         break;
                     }
                     point_terms = point_terms.saturating_add(t);
-                    pt.push((pn.clone(), pp.clone(), *pv));
+                    pt.push((pn.clone(), pp.clone(), (*pv, F::ONE)));
                     for (sn, sp, sv) in sc.iter().take(*singles).skip(1) {
                         let cost = sp.0.len().max(1).saturating_mul(pp.0.len().max(1));
                         if cost > term_budget
@@ -324,18 +324,21 @@ impl<'a, F: Field> Know<'a, F> {
                         };
                         let poly = sp.mul(pp);
                         point_terms = point_terms.saturating_add(poly.0.len().max(1));
-                        pt.push((n, poly, *pv * *sv));
+                        pt.push((n, poly, (*pv, *sv)));
                     }
                 }
             }
             if cut {
                 self.pt_truncated.set(true);
             }
-            let pt_vals: Vec<F::Point> = pt.iter().map(|x| x.2).collect();
-            let pt_names: Vec<String> = pt.iter().map(|x| x.0.clone()).collect();
-            let _ = self.pt_vals.set(pt_vals);
-            let _ = self.pt_names.set(pt_names);
-            let polys: Vec<Poly<F>> = pt.into_iter().map(|(_, p, _)| p).collect();
+            let (mut names, mut polys, mut vals) = (Vec::new(), Vec::new(), Vec::new());
+            for (name, poly, val) in pt {
+                names.push(name);
+                polys.push(poly);
+                vals.push(val);
+            }
+            let _ = self.pt_vals.set(vals);
+            let _ = self.pt_names.set(names);
             let (space, space_cut) = Space::build_bounded(&polys, *track, self.budget.clone());
             if space_cut {
                 self.pt_truncated.set(true);
@@ -595,7 +598,8 @@ impl<'a, F: Field> Know<'a, F> {
                 let mut terms = Vec::new();
                 for (i, c) in coef.iter().enumerate() {
                     if *c != F::ZERO {
-                        sum += pvals[i] * *c;
+                        let (base, scalar) = pvals[i];
+                        sum += base * (scalar * *c);
                         terms.push(pnames[i].clone());
                     }
                 }

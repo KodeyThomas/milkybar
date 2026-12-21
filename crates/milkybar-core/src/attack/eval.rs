@@ -348,7 +348,7 @@ impl<R: RngCore + CryptoRng, F: Field> Ctx<'_, R, F> {
         let dual = if point {
             Dual {
                 sym: Sym::Point(self.point_of_scalar(&Poly::atom(id))),
-                val: Value::Point((F::generator() * s).into()),
+                val: Value::Point(F::generator().into() * s.into()),
             }
         } else {
             Dual {
