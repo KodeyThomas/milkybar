@@ -1,6 +1,6 @@
 use std::cell::RefCell;
 
-use rand_core::{CryptoRng, RngCore};
+use rand_core::{CryptoRng, CryptoRngCore, RngCore};
 use sha2::{Digest, Sha256};
 
 use super::bind::{TagBinding, summary_tag_binding, tag_binding};
@@ -259,15 +259,26 @@ pub fn attack_with_summary<R: RngCore + CryptoRng>(
     options: &AttackOptions,
     rng: &mut R,
 ) -> Result<AttackReport, Diagnostic> {
+    attack_with_summary_erased(proto, summary, replayer, options, rng)
+}
+
+fn attack_with_summary_erased(
+    proto: &Protocol,
+    summary: &Summary,
+    replayer: Option<&dyn TraceReplay>,
+    options: &AttackOptions,
+    mut rng: &mut dyn CryptoRngCore,
+) -> Result<AttackReport, Diagnostic> {
+    let rng = &mut rng;
     let vm = Vm {
         replayer,
         ..Vm::new(proto, summary)
     };
     let report = match proto.group_profile()?.group {
         GroupId::Ristretto255 => {
-            attack_in::<R, curve25519_dalek::Scalar, _>(proto, &vm, options, rng)
+            attack_in::<_, curve25519_dalek::Scalar, _>(proto, &vm, options, rng)
         }
-        GroupId::Secp256k1 => attack_in::<R, k256::Scalar, _>(proto, &vm, options, rng),
+        GroupId::Secp256k1 => attack_in::<_, k256::Scalar, _>(proto, &vm, options, rng),
     };
     let gap = vm.gap.borrow().clone();
     match (report, gap) {

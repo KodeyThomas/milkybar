@@ -1,6 +1,6 @@
 use std::collections::BTreeSet;
 
-use rand_core::{CryptoRng, RngCore};
+use rand_core::{CryptoRng, CryptoRngCore, RngCore};
 
 use super::bind::TagBinding;
 use super::budget::{
@@ -72,12 +72,20 @@ pub fn attack<R: RngCore + CryptoRng>(
     options: &AttackOptions,
     rng: &mut R,
 ) -> Result<AttackReport, Diagnostic> {
-    let group = proto.group_profile()?.group;
+    attack_erased(proto, options, rng)
+}
+
+fn attack_erased(
+    proto: &Protocol,
+    options: &AttackOptions,
+    mut rng: &mut dyn CryptoRngCore,
+) -> Result<AttackReport, Diagnostic> {
+    let (group, rng) = (proto.group_profile()?.group, &mut rng);
     symmetric::with_schemes(options.schemes.clone(), || match group {
         GroupId::Ristretto255 => {
-            attack_in::<R, curve25519_dalek::Scalar, _>(proto, &Ast(proto), options, rng)
+            attack_in::<_, curve25519_dalek::Scalar, _>(proto, &Ast(proto), options, rng)
         }
-        GroupId::Secp256k1 => attack_in::<R, k256::Scalar, _>(proto, &Ast(proto), options, rng),
+        GroupId::Secp256k1 => attack_in::<_, k256::Scalar, _>(proto, &Ast(proto), options, rng),
     })
 }
 
