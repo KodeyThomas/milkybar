@@ -10,6 +10,7 @@ pub mod lexer;
 pub mod module;
 pub mod parser;
 pub mod pretty;
+pub mod preview;
 pub mod secrecy;
 pub mod span;
 pub mod stdlib;
