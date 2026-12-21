@@ -12,24 +12,6 @@ fn add_carry(a: U256, b: U256) -> (U256, bool) {
     (U256 { limbs }, carry)
 }
 
-fn mul_wide(a: U256, b: U256) -> (U256, U256) {
-    let mut t = [0u64; 8];
-    for i in 0..4 {
-        let mut carry = 0u128;
-        for j in 0..4 {
-            let cur =
-                u128::from(t[i + j]) + u128::from(a.limbs[i]) * u128::from(b.limbs[j]) + carry;
-            t[i + j] = cur as u64;
-            carry = cur >> 64;
-        }
-        t[i + 4] = carry as u64;
-    }
-    let word = |k: usize| U256 {
-        limbs: [t[k], t[k + 1], t[k + 2], t[k + 3]],
-    };
-    (word(0), word(4))
-}
-
 fn bit(x: U256, i: u32) -> bool {
     x.limbs[(i / 64) as usize] >> (i % 64) & 1 == 1
 }
@@ -42,19 +24,7 @@ pub fn reduce_wide(lo: U256, hi: U256, m: U256) -> U256 {
     if hi.is_zero() {
         return lo.div_rem(m).1;
     }
-    let mut r = U256::ZERO;
-    for word in [hi, lo] {
-        for i in (0..256).rev() {
-            let (mut d, carry) = add_carry(r, r);
-            d.limbs[0] |= u64::from(bit(word, i));
-            r = if carry || d >= m {
-                d.wrapping_sub(m)
-            } else {
-                d
-            };
-        }
-    }
-    r
+    U256::div_rem_wide(lo, hi, m).1
 }
 
 pub fn add(a: U256, b: U256, m: U256) -> U256 {
@@ -76,7 +46,7 @@ pub fn neg(a: U256, m: U256) -> U256 {
 }
 
 pub fn mul(a: U256, b: U256, m: U256) -> U256 {
-    let (lo, hi) = mul_wide(a, b);
+    let (lo, hi) = a.mul_wide(b);
     reduce_wide(lo, hi, m)
 }
 
@@ -253,7 +223,7 @@ pub fn check_certificate(n: U256, factors: &[Factor]) -> Result<(), String> {
         }
         prove_factor(factor)?;
         for _ in 0..factor.e {
-            let (lo, hi) = mul_wide(f, factor.q);
+            let (lo, hi) = f.mul_wide(factor.q);
             if !hi.is_zero() || lo > n1 {
                 return Err(format!("the factors' product does not divide {nx} - 1"));
             }
@@ -266,7 +236,7 @@ pub fn check_certificate(n: U256, factors: &[Factor]) -> Result<(), String> {
             f.to_hex()
         ));
     }
-    let (lo, hi) = mul_wide(f, f);
+    let (lo, hi) = f.mul_wide(f);
     if hi.is_zero() && lo <= n {
         return Err(format!(
             "the factors' product {} is not above the square root of {nx}",

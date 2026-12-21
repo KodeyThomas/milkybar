@@ -4,8 +4,16 @@ use super::algebra::{Mono, Poly};
 use super::budget::{MAX_KNOW_CELLS, WorkBudget};
 use crate::group::Coeff;
 
+type Sparse<F> = Vec<(usize, F)>;
+
+fn sparse<F: Coeff>(v: &[F]) -> Sparse<F> {
+    (v.iter().copied().enumerate())
+        .filter(|(_, x)| !x.is_zero_vartime())
+        .collect()
+}
+
 pub(super) struct Echelon<F: Coeff> {
-    pub(super) rows: Vec<(usize, Vec<F>, Vec<F>)>,
+    pub(super) rows: Vec<(usize, Sparse<F>, Sparse<F>)>,
     nb: usize,
     track: bool,
     budget: WorkBudget,
@@ -56,17 +64,17 @@ impl<F: Coeff> Echelon<F> {
         let mut budget_ok = true;
         for (pivot, rv, rc) in &self.rows {
             let f = v[*pivot];
-            if f != F::ZERO {
+            if !f.is_zero_vartime() {
                 let cost = v.len().saturating_add(combo.len());
                 if !self.budget.charge(cost) {
                     budget_ok = false;
                     break;
                 }
-                for i in 0..v.len() {
-                    v[i] -= f * rv[i];
+                for (i, x) in rv {
+                    v[*i] -= f * *x;
                 }
-                for i in 0..combo.len() {
-                    combo[i] -= f * rc[i];
+                for (i, x) in rc {
+                    combo[*i] -= f * *x;
                 }
             }
         }
@@ -74,21 +82,20 @@ impl<F: Coeff> Echelon<F> {
             self.truncated = true;
             return None;
         }
-        match v.iter().position(|x| *x != F::ZERO) {
+        match v.iter().position(|x| !x.is_zero_vartime()) {
             Some(p) => {
                 let norm_cost = v.len().saturating_add(combo.len()).saturating_add(1);
                 if !self.budget.charge(norm_cost) {
                     self.truncated = true;
                     return None;
                 }
-                let inv = v[p].invert();
-                for x in &mut v {
-                    *x *= inv;
+                if v[p] != F::ONE {
+                    let inv = v[p].invert();
+                    for x in v.iter_mut().chain(&mut combo) {
+                        *x *= inv;
+                    }
                 }
-                for x in &mut combo {
-                    *x *= inv;
-                }
-                self.rows.push((p, v, combo));
+                self.rows.push((p, sparse(&v), sparse(&combo)));
                 None
             }
             None if self.track => Some(combo),
@@ -104,19 +111,19 @@ impl<F: Coeff> Echelon<F> {
         let mut coef = vec![F::ZERO; coef_len];
         for (pivot, rv, rc) in &self.rows {
             let f = t[*pivot];
-            if f != F::ZERO {
+            if !f.is_zero_vartime() {
                 if !self.budget.charge(t.len().saturating_add(coef.len())) {
                     return None;
                 }
-                for i in 0..t.len() {
-                    t[i] -= f * rv[i];
+                for (i, x) in rv {
+                    t[*i] -= f * *x;
                 }
-                for i in 0..coef.len() {
-                    coef[i] += f * rc[i];
+                for (i, x) in rc {
+                    coef[*i] += f * *x;
                 }
             }
         }
-        t.iter().all(|x| *x == F::ZERO).then_some(coef)
+        t.iter().all(F::is_zero_vartime).then_some(coef)
     }
 }
 

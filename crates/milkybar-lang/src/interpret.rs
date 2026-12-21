@@ -157,48 +157,89 @@ const FUEL_CALL: u64 = 10;
 const FUEL_SLICE: u64 = 3;
 const FUEL_ALLOC_PER_WORD: u64 = 3;
 
-#[derive(Debug, Clone)]
-struct Local {
+#[derive(Debug)]
+struct Local<'p> {
+    name: &'p str,
     value: Value,
     mutable: bool,
 }
 
 #[derive(Debug, Default)]
-struct Env {
-    scopes: Vec<HashMap<String, Local>>,
+struct Env<'p> {
+    locals: Vec<Local<'p>>,
+    scopes: Vec<usize>,
 }
 
-impl Env {
+impl<'p> Env<'p> {
     fn push(&mut self) {
-        self.scopes.push(HashMap::new());
+        self.scopes.push(self.locals.len());
     }
 
     fn pop(&mut self) {
-        self.scopes.pop();
-    }
-
-    fn declare(&mut self, name: &str, value: Value, mutable: bool) {
-        if let Some(top) = self.scopes.last_mut() {
-            top.insert(name.to_string(), Local { value, mutable });
+        if let Some(start) = self.scopes.pop() {
+            self.locals.truncate(start);
         }
     }
 
-    fn lookup(&self, name: &str) -> Option<&Local> {
-        self.scopes.iter().rev().find_map(|s| s.get(name))
+    fn declare(&mut self, name: &'p str, value: Value, mutable: bool) {
+        self.locals.push(Local {
+            name,
+            value,
+            mutable,
+        });
     }
 
-    fn assign(&mut self, name: &str, value: Value) -> Result<(), ()> {
-        for scope in self.scopes.iter_mut().rev() {
-            if let Some(local) = scope.get_mut(name) {
-                if !local.mutable {
-                    return Err(());
-                }
-                local.value = value;
-                return Ok(());
-            }
-        }
-        Err(())
+    fn slot(&self, name: &str) -> Option<usize> {
+        self.locals
+            .iter()
+            .rposition(|l| l.name.len() == name.len() && l.name.bytes().eq(name.bytes()))
     }
+}
+
+enum Root {
+    Local(usize),
+    Const(usize),
+}
+
+struct Path {
+    root: Root,
+    steps: Vec<usize>,
+    last: Option<usize>,
+}
+
+impl Path {
+    fn new(root: Root) -> Self {
+        Self {
+            root,
+            steps: Vec::new(),
+            last: None,
+        }
+    }
+
+    fn step(mut self, i: usize) -> Self {
+        self.steps.extend(self.last.replace(i));
+        self
+    }
+}
+
+enum Read {
+    Path(Path),
+    Byte(u8),
+}
+
+fn is_path(mut e: &ir::Expr) -> bool {
+    loop {
+        match e {
+            ir::Expr::Local { .. } | ir::Expr::Const { .. } => return true,
+            ir::Expr::Index { base, .. } | ir::Expr::Field { base, .. } => e = base,
+            ir::Expr::Declassify { value, .. } => e = value,
+            _ => return false,
+        }
+    }
+}
+
+fn copied_words(v: &Value) -> Option<u64> {
+    v.is_aggregate().then(|| v.words())
 }
 
 #[derive(Debug)]
@@ -215,8 +256,10 @@ enum Flow {
 
 struct Machine<'p> {
     program: &'p ir::Program,
-    env: Env,
-    consts: HashMap<String, Value>,
+    env: Env<'p>,
+    funcs: HashMap<&'p str, &'p ir::FuncDef>,
+    const_slots: HashMap<&'p str, usize>,
+    consts: Vec<Value>,
     limit_fuel: u64,
     used_fuel: u64,
     limit_mem: u64,
@@ -228,20 +271,20 @@ struct Machine<'p> {
 
 impl<'p> Machine<'p> {
     fn new(program: &'p ir::Program, opts: &InterpOptions) -> Self {
-        let consts = program
-            .consts
-            .iter()
-            .map(|c| {
-                (
-                    c.name.clone(),
-                    const_to_value(&c.value, &c.ty, &program.structs),
-                )
-            })
-            .collect();
+        let mut funcs = HashMap::with_capacity(program.funcs.len());
+        for f in &program.funcs {
+            funcs.entry(f.name.as_str()).or_insert(f);
+        }
         Self {
             program,
             env: Env::default(),
-            consts,
+            funcs,
+            const_slots: (program.consts.iter().enumerate())
+                .map(|(i, c)| (c.name.as_str(), i))
+                .collect(),
+            consts: (program.consts.iter())
+                .map(|c| const_to_value(&c.value, &c.ty, &program.structs))
+                .collect(),
             limit_fuel: opts.fuel,
             used_fuel: 0,
             limit_mem: opts.mem_bytes,
@@ -252,7 +295,7 @@ impl<'p> Machine<'p> {
         }
     }
 
-    fn run_test(&mut self, t: &ir::TestDef) -> Outcome {
+    fn run_test(&mut self, t: &'p ir::TestDef) -> Outcome {
         self.env.push();
         let result = self.exec_block(&t.body);
         self.env.pop();
@@ -292,27 +335,96 @@ impl<'p> Machine<'p> {
         Ok(())
     }
 
-    fn charge_copy(&mut self, v: &Value, span: Span) -> Result<(), Control> {
-        if v.is_aggregate() {
-            self.alloc(v.words(), span)?;
-        }
-        Ok(())
+    fn charge_copy(&mut self, words: Option<u64>, span: Span) -> Result<(), Control> {
+        words.map_or(Ok(()), |words| self.alloc(words, span))
     }
 
-    fn read_local(&mut self, name: &str, span: Span) -> Result<Value, Control> {
-        let Some(words) = self.env.lookup(name).map(|l| {
-            if l.value.is_aggregate() {
-                l.value.words()
-            } else {
-                0
+    fn local_slot(&mut self, name: &str, span: Span) -> Result<usize, Control> {
+        let slot = self
+            .env
+            .slot(name)
+            .ok_or(Control::Trap(TrapKind::IndexOutOfBounds, span))?;
+        self.charge_copy(copied_words(&self.env.locals[slot].value), span)?;
+        Ok(slot)
+    }
+
+    fn local_path(&mut self, name: &str, span: Span) -> Result<Path, Control> {
+        Ok(Path::new(Root::Local(self.local_slot(name, span)?)))
+    }
+
+    fn at(&self, path: &Path) -> &Value {
+        fn item(v: &Value, i: usize) -> &Value {
+            match v {
+                Value::Array(items) | Value::Struct(items) => &items[i],
+                _ => unreachable!("each step was checked when it was added"),
             }
-        }) else {
+        }
+        let root = match path.root {
+            Root::Local(slot) => &self.env.locals[slot].value,
+            Root::Const(slot) => &self.consts[slot],
+        };
+        let base = path.steps.iter().fold(root, |v, &i| item(v, i));
+        path.last.map_or(base, |i| item(base, i))
+    }
+
+    fn index_path(&mut self, base: Path, ix: Value, span: Span) -> Result<Read, Control> {
+        let trap = || Control::Trap(TrapKind::IndexOutOfBounds, span);
+        let Value::Int(ix) = ix else {
+            return Err(trap());
+        };
+        let (i, words) = match self.at(&base) {
+            Value::Array(items) => {
+                let i = self.index_of(ix, items.len(), span)?;
+                (i, copied_words(&items[i]))
+            }
+            Value::Bytes(b) => return Ok(Read::Byte(b[self.index_of(ix, b.len(), span)?])),
+            _ => return Err(trap()),
+        };
+        self.charge_copy(words, span)?;
+        Ok(Read::Path(base.step(i)))
+    }
+
+    fn field_path(&mut self, base: Path, field: usize, span: Span) -> Result<Path, Control> {
+        let Value::Struct(fields) = self.at(&base) else {
             return Err(Control::Trap(TrapKind::IndexOutOfBounds, span));
         };
-        if words > 0 {
-            self.alloc(words, span)?;
+        self.charge_copy(copied_words(&fields[field]), span)?;
+        Ok(base.step(field))
+    }
+
+    fn eval_path(&mut self, e: &'p ir::Expr) -> Result<Path, Control> {
+        match self.eval_read(e)? {
+            Read::Path(path) => Ok(path),
+            Read::Byte(_) => Err(Control::Trap(TrapKind::IndexOutOfBounds, e.span())),
         }
-        Ok(self.env.lookup(name).expect("checked above").value.clone())
+    }
+
+    fn eval_read(&mut self, mut e: &'p ir::Expr) -> Result<Read, Control> {
+        while let ir::Expr::Declassify { value, .. } = e {
+            e = value;
+        }
+        self.charge(FUEL_NODE)?;
+        Ok(Read::Path(match e {
+            ir::Expr::Local { name, span, .. } => self.local_path(name, *span)?,
+            ir::Expr::Const { name, span, .. } => {
+                let slot = *self
+                    .const_slots
+                    .get(name.as_str())
+                    .ok_or(Control::Trap(TrapKind::IndexOutOfBounds, *span))?;
+                self.alloc(self.consts[slot].words(), *span)?;
+                Path::new(Root::Const(slot))
+            }
+            ir::Expr::Index { base, index, .. } => {
+                let base = self.eval_path(base)?;
+                let ix = self.eval_expr(index)?;
+                return self.index_path(base, ix, e.span());
+            }
+            ir::Expr::Field { base, field, .. } => {
+                let base = self.eval_path(base)?;
+                self.field_path(base, *field, e.span())?
+            }
+            _ => unreachable!("callers check `is_path`"),
+        }))
     }
 
     fn alloc(&mut self, words: u64, span: Span) -> Result<(), Control> {
@@ -344,7 +456,7 @@ impl<'p> Machine<'p> {
         Ok(index)
     }
 
-    fn exec_block(&mut self, b: &ir::Block) -> Result<Flow, Control> {
+    fn exec_block(&mut self, b: &'p ir::Block) -> Result<Flow, Control> {
         self.env.push();
         let mut flow = Flow::Next;
         for stmt in &b.stmts {
@@ -357,7 +469,7 @@ impl<'p> Machine<'p> {
         Ok(flow)
     }
 
-    fn exec_stmt(&mut self, s: &ir::Stmt) -> Result<Flow, Control> {
+    fn exec_stmt(&mut self, s: &'p ir::Stmt) -> Result<Flow, Control> {
         self.charge(FUEL_NODE)?;
         match s {
             ir::Stmt::Let {
@@ -443,62 +555,52 @@ impl<'p> Machine<'p> {
         }
     }
 
-    fn read_place(&mut self, p: &ir::Place) -> Result<Value, Control> {
+    fn place_path(&mut self, p: &'p ir::Place) -> Result<Path, Control> {
+        let here = Span::new(0, 0);
         match p {
-            ir::Place::Local { name } => {
-                let here = Span::new(0, 0);
-                self.read_local(name, here)
-            }
+            ir::Place::Local { name } => self.local_path(name, here),
             ir::Place::Index { base, index } => {
                 let ix = self.eval_expr(index)?;
-                let Value::Int(ix) = ix else {
-                    return Err(Control::Trap(TrapKind::IndexOutOfBounds, index.span()));
-                };
-                let base_v = self.read_place(base)?;
-                match base_v {
-                    Value::Array(items) => {
-                        let i = self.index_of(ix, items.len(), index.span())?;
-                        let v = items.into_iter().nth(i).expect("index checked");
-                        self.charge_copy(&v, index.span())?;
-                        Ok(v)
-                    }
-                    Value::Bytes(b) => {
-                        let i = self.index_of(ix, b.len(), index.span())?;
-                        Ok(Value::Int(U256::from_u64(b[i] as u64)))
-                    }
-                    _ => Err(Control::Trap(TrapKind::IndexOutOfBounds, index.span())),
+                let base = self.place_path(base)?;
+                match self.index_path(base, ix, index.span())? {
+                    Read::Path(path) => Ok(path),
+                    Read::Byte(_) => Err(Control::Trap(TrapKind::IndexOutOfBounds, index.span())),
                 }
             }
             ir::Place::Field { base, field, .. } => {
-                let base_v = self.read_place(base)?;
-                match base_v {
-                    Value::Struct(fields) => {
-                        let v = fields
-                            .into_iter()
-                            .nth(*field)
-                            .expect("field index resolved by the checker");
-                        let here = Span::new(0, 0);
-                        self.charge_copy(&v, here)?;
-                        Ok(v)
-                    }
-                    _ => Err(Control::Trap(TrapKind::IndexOutOfBounds, Span::new(0, 0))),
-                }
+                let base = self.place_path(base)?;
+                self.field_path(base, *field, here)
             }
         }
     }
 
-    fn assign_place(&mut self, p: &ir::Place, v: Value) -> Result<(), Control> {
+    fn take_place(&mut self, p: &'p ir::Place) -> Result<Value, Control> {
+        let path = self.place_path(p)?;
+        Ok(match (p, &path.root) {
+            (ir::Place::Local { .. }, &Root::Local(slot)) => {
+                std::mem::replace(&mut self.env.locals[slot].value, Value::Unit)
+            }
+            _ => self.at(&path).clone(),
+        })
+    }
+
+    fn assign_place(&mut self, p: &'p ir::Place, v: Value) -> Result<(), Control> {
         match p {
-            ir::Place::Local { name } => self
-                .env
-                .assign(name, v)
-                .map_err(|()| Control::Trap(TrapKind::IndexOutOfBounds, Span::new(0, 0))),
+            ir::Place::Local { name } => {
+                match (self.env.slot(name)).map(|slot| &mut self.env.locals[slot]) {
+                    Some(local) if local.mutable => {
+                        local.value = v;
+                        Ok(())
+                    }
+                    _ => Err(Control::Trap(TrapKind::IndexOutOfBounds, Span::new(0, 0))),
+                }
+            }
             ir::Place::Index { base, index } => {
                 let ix = self.eval_expr(index)?;
                 let Value::Int(ix) = ix else {
                     return Err(Control::Trap(TrapKind::IndexOutOfBounds, index.span()));
                 };
-                let mut base_v = self.read_place(base)?;
+                let mut base_v = self.take_place(base)?;
                 match &mut base_v {
                     Value::Array(items) => {
                         let i = self.index_of(ix, items.len(), index.span())?;
@@ -516,7 +618,7 @@ impl<'p> Machine<'p> {
                 self.assign_place(base, base_v)
             }
             ir::Place::Field { base, field, .. } => {
-                let mut base_v = self.read_place(base)?;
+                let mut base_v = self.take_place(base)?;
                 match &mut base_v {
                     Value::Struct(fields) => fields[*field] = v,
                     _ => return Err(Control::Trap(TrapKind::IndexOutOfBounds, Span::new(0, 0))),
@@ -526,9 +628,20 @@ impl<'p> Machine<'p> {
         }
     }
 
-    fn eval_expr(&mut self, mut e: &ir::Expr) -> Result<Value, Control> {
+    fn eval_expr(&mut self, mut e: &'p ir::Expr) -> Result<Value, Control> {
         while let ir::Expr::Declassify { value, .. } = e {
             e = value;
+        }
+        if let ir::Expr::Local { name, span, .. } = e {
+            self.charge(FUEL_NODE)?;
+            let slot = self.local_slot(name, *span)?;
+            return Ok(self.env.locals[slot].value.clone());
+        }
+        if is_path(e) {
+            return Ok(match self.eval_read(e)? {
+                Read::Path(path) => self.at(&path).clone(),
+                Read::Byte(b) => Value::Int(U256::from_u64(b.into())),
+            });
         }
         self.charge(FUEL_NODE)?;
         match e {
@@ -543,15 +656,8 @@ impl<'p> Machine<'p> {
                 Ok(Value::Bytes(value.clone()))
             }
             ir::Expr::Unit { .. } => Ok(Value::Unit),
-            ir::Expr::Local { name, span, .. } => self.read_local(name, *span),
-            ir::Expr::Const { name, span, .. } => {
-                let v = self
-                    .consts
-                    .get(name)
-                    .cloned()
-                    .ok_or(Control::Trap(TrapKind::IndexOutOfBounds, *span))?;
-                self.alloc(v.words(), *span)?;
-                Ok(v)
+            ir::Expr::Local { .. } | ir::Expr::Const { .. } => {
+                unreachable!("read as a path above")
             }
             ir::Expr::Unary {
                 op, operand, ty, ..
@@ -626,7 +732,7 @@ impl<'p> Machine<'p> {
                             .into_iter()
                             .nth(*field)
                             .expect("field index resolved by the checker");
-                        self.charge_copy(&v, e.span())?;
+                        self.charge_copy(copied_words(&v), e.span())?;
                         Ok(v)
                     }
                     _ => Err(Control::Trap(TrapKind::IndexOutOfBounds, e.span())),
@@ -642,7 +748,7 @@ impl<'p> Machine<'p> {
                     Value::Array(items) => {
                         let i = self.index_of(ix, items.len(), e.span())?;
                         let v = items.into_iter().nth(i).expect("index checked");
-                        self.charge_copy(&v, e.span())?;
+                        self.charge_copy(copied_words(&v), e.span())?;
                         Ok(v)
                     }
                     Value::Bytes(b) => {
@@ -653,12 +759,18 @@ impl<'p> Machine<'p> {
                 }
             }
             ir::Expr::Len { target, .. } => {
-                let t = self.eval_expr(target)?;
-                let n = match t {
-                    Value::Array(items) => items.len(),
-                    Value::Bytes(b) => b.len(),
-                    _ => return Err(Control::Trap(TrapKind::IndexOutOfBounds, e.span())),
+                let len = |t: &Value| match t {
+                    Value::Array(items) => Some(items.len()),
+                    Value::Bytes(b) => Some(b.len()),
+                    _ => None,
                 };
+                let n = if is_path(target) {
+                    let path = self.eval_path(target)?;
+                    len(self.at(&path))
+                } else {
+                    len(&self.eval_expr(target)?)
+                }
+                .ok_or(Control::Trap(TrapKind::IndexOutOfBounds, e.span()))?;
                 Ok(Value::Int(U256::from_u64(n as u64)))
             }
             ir::Expr::Cast { value, ty, .. } => {
@@ -925,7 +1037,7 @@ impl<'p> Machine<'p> {
     fn eval_call(
         &mut self,
         name: &str,
-        args: &[ir::Expr],
+        args: &'p [ir::Expr],
         ret: &Type,
         span: Span,
     ) -> Result<Value, Control> {
@@ -936,7 +1048,7 @@ impl<'p> Machine<'p> {
         if self.call_depth >= self.max_call_depth {
             return Err(Control::Trap(TrapKind::CallDepth, span));
         }
-        let Some(f) = self.program.function(name).cloned() else {
+        let Some(&f) = self.funcs.get(name) else {
             return Err(Control::Trap(TrapKind::CallDepth, span));
         };
         let mut values = Vec::with_capacity(args.len());
