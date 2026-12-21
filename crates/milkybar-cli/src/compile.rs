@@ -1,5 +1,5 @@
 use std::fs;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::process;
 
 use milkybar_lower::LoweredSet;
@@ -11,11 +11,136 @@ fn usage(message: &str) -> ! {
     crate::flags::usage("compile", message)
 }
 
-fn write(path: &Path, bytes: impl AsRef<[u8]>) {
-    let dir = path.parent().expect("output paths have a directory");
-    if let Err(e) = fs::create_dir_all(dir).and_then(|()| fs::write(path, bytes)) {
-        fail(&format!("failed to write {}: {e}", path.display()), 1);
+struct Planned {
+    dest: PathBuf,
+    bytes: Vec<u8>,
+}
+
+#[cfg(unix)]
+fn same_file(a: &Path, b: &Path) -> bool {
+    use std::os::unix::fs::MetadataExt;
+    let (a, b) = (fs::metadata(a), fs::metadata(b));
+    a.and_then(|x| b.map(|y| x.dev() == y.dev() && x.ino() == y.ino()))
+        .unwrap_or(false)
+}
+
+#[cfg(not(unix))]
+fn same_file(a: &Path, b: &Path) -> bool {
+    fs::canonicalize(a).ok() == fs::canonicalize(b).ok()
+}
+
+fn check_plan(input: &Path, plan: &[Planned]) {
+    for item in plan {
+        let dest = &item.dest;
+        if same_file(input, dest) {
+            fail(
+                &format!(
+                    "refusing to write {dest}: it is the same file as the input {input}",
+                    dest = dest.display(),
+                    input = input.display()
+                ),
+                1,
+            );
+        }
+        match fs::symlink_metadata(dest) {
+            Ok(md) if md.is_dir() => fail(
+                &format!(
+                    "refusing to write {dest}: it is a directory",
+                    dest = dest.display()
+                ),
+                1,
+            ),
+            Ok(_) => fail(
+                &format!(
+                    "refusing to overwrite existing file {dest} (input: {input})",
+                    dest = dest.display(),
+                    input = input.display()
+                ),
+                1,
+            ),
+            Err(_) => {}
+        }
     }
+}
+
+fn publish(out: &Path, plan: &[Planned]) {
+    if let Err(e) = fs::create_dir_all(out) {
+        fail(&format!("failed to create {}: {e}", out.display()), 1);
+    }
+    let mut stage: Option<PathBuf> = None;
+    let mut attempt = 0;
+    while stage.is_none() {
+        let candidate = out.join(format!(".milkybar-compile-{}-{attempt}", process::id()));
+        match fs::create_dir(&candidate) {
+            Ok(()) => stage = Some(candidate),
+            Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => attempt += 1,
+            Err(e) => fail(
+                &format!(
+                    "failed to create staging directory {}: {e}",
+                    candidate.display()
+                ),
+                1,
+            ),
+        }
+    }
+    let stage = stage.unwrap();
+    let write = |dest: &Path, bytes: &[u8]| -> std::io::Result<()> {
+        fs::write(stage.join(dest.file_name().unwrap()), bytes)
+    };
+    let mut result = Ok(());
+    for item in plan {
+        if let Err(e) = write(&item.dest, &item.bytes) {
+            result = Err(e);
+            break;
+        }
+    }
+    if result.is_ok() {
+        for item in plan {
+            let staged = stage.join(item.dest.file_name().unwrap());
+            if let Err(e) = fs::rename(&staged, &item.dest) {
+                result = Err(e);
+                break;
+            }
+        }
+    }
+    let _ = fs::remove_dir_all(&stage);
+    if let Err(e) = result {
+        fail(&format!("failed to write output: {e}"), 1);
+    }
+}
+
+fn emit_plan(
+    out: &Path,
+    g: &milkybar_proto::Generated,
+    set: &LoweredSet,
+    sources: &milkybar_lang::SourceMap,
+    role: Option<&str>,
+    source_path: &str,
+    plan: &mut Vec<Planned>,
+) -> String {
+    let rel = milkybar_proto::manifest::artifact_path(g, role);
+    let dest = out.join(&rel);
+    plan.push(Planned {
+        dest: dest.clone(),
+        bytes: set.bytes.clone(),
+    });
+    let file = dest.display().to_string();
+    for m in &set.entries {
+        let sidecar = sidecar_path(&file, Some(&m.symbol));
+        let json = sidecar_json(
+            &set.artifact,
+            &set.functions,
+            &set.source_map,
+            m,
+            sources,
+            source_path,
+        );
+        plan.push(Planned {
+            dest: Path::new(&sidecar).to_path_buf(),
+            bytes: json.into_bytes(),
+        });
+    }
+    format!("{} bytes in {file}", set.bytes.len())
 }
 
 pub fn compile_main(args: &crate::flags::Args) {
@@ -57,10 +182,14 @@ pub fn compile_main(args: &crate::flags::Args) {
         eprintln!("warning: known library secrecy gap: {}", d.message);
     }
     let program_path = out.join(format!("{}.mb", g.protocol));
-    write(&program_path, prepared.source());
-    println!("protocol {}: wrote {}", g.protocol, program_path.display());
-
     let Some(profile) = profile else {
+        let plan = vec![Planned {
+            bytes: prepared.source().as_bytes().to_vec(),
+            dest: program_path.clone(),
+        }];
+        check_plan(Path::new(path), &plan);
+        publish(out, &plan);
+        println!("protocol {}: wrote {}", g.protocol, program_path.display());
         for role in &g.roles {
             let entries: Vec<&str> = role.entries.iter().map(|e| e.symbol.as_str()).collect();
             println!(
@@ -75,29 +204,16 @@ pub fn compile_main(args: &crate::flags::Args) {
         }
         return;
     };
+    let generated_source = prepared.source().as_bytes().to_vec();
     let artifacts = prepared
         .lower(&profile)
         .unwrap_or_else(|e| fail(&format!("lowering failed: {e}"), 1));
     let source_path = program_path.display().to_string();
-    let sources = &artifacts.sources;
-    let emit = |role: Option<&str>, set: &LoweredSet| {
-        let file = out.join(milkybar_proto::manifest::artifact_path(&g, role));
-        write(&file, &set.bytes);
-        let file = file.display().to_string();
-        for m in &set.entries {
-            let sidecar = sidecar_path(&file, Some(&m.symbol));
-            let json = sidecar_json(
-                &set.artifact,
-                &set.functions,
-                &set.source_map,
-                m,
-                sources,
-                &source_path,
-            );
-            write(Path::new(&sidecar), json);
-        }
-        format!("{} bytes in {file}", set.bytes.len())
-    };
+    let mut plan = vec![Planned {
+        bytes: generated_source,
+        dest: program_path.clone(),
+    }];
+    let mut summaries: Vec<String> = Vec::new();
     for (role, set) in g.roles.iter().zip(&artifacts.roles) {
         let largest = role
             .entries
@@ -106,21 +222,37 @@ pub fn compile_main(args: &crate::flags::Args) {
             .max()
             .unwrap_or(0);
         let artifact = set.as_ref().map_or("no artifact".into(), |set| {
-            let written = emit(Some(&role.name), set);
+            let written = emit_plan(
+                out,
+                &g,
+                set,
+                &artifacts.sources,
+                Some(&role.name),
+                &source_path,
+                &mut plan,
+            );
             format!("{} entries, {written}", set.entries.len())
         });
-        println!(
+        summaries.push(format!(
             "  role {}: state {} bytes, largest message block {largest} bytes, {artifact}",
             role.name, role.state_len,
-        );
+        ));
     }
     if let Some(set) = &artifacts.global_verify {
-        println!("  verify_global: {}", emit(None, set));
+        let written = emit_plan(
+            out,
+            &g,
+            set,
+            &artifacts.sources,
+            None,
+            &source_path,
+            &mut plan,
+        );
+        summaries.push(format!("  verify_global: {written}"));
     }
-    let manifest = out.join(format!("{}.manifest.json", g.protocol));
-    write(
-        &manifest,
-        milkybar_proto::manifest::to_json(
+    let manifest_path = out.join(format!("{}.manifest.json", g.protocol));
+    plan.push(Planned {
+        bytes: milkybar_proto::manifest::to_json(
             &g,
             &artifacts,
             &profile,
@@ -128,7 +260,15 @@ pub fn compile_main(args: &crate::flags::Args) {
                 .file_name()
                 .map_or(path.into(), |f| f.to_string_lossy()),
             &source,
-        ),
-    );
-    println!("  manifest {}", manifest.display());
+        )
+        .into_bytes(),
+        dest: manifest_path.clone(),
+    });
+    check_plan(Path::new(path), &plan);
+    publish(out, &plan);
+    println!("protocol {}: wrote {}", g.protocol, program_path.display());
+    for line in summaries {
+        println!("{line}");
+    }
+    println!("  manifest {}", manifest_path.display());
 }

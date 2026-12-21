@@ -352,3 +352,194 @@ fn compile_lowers_for_vm_isa_2_and_records_it() {
     );
     std::fs::remove_dir_all(dir).unwrap();
 }
+
+fn schnorr_source() -> String {
+    std::fs::read_to_string(
+        std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../examples/schnorr.mb"),
+    )
+    .unwrap()
+}
+
+#[test]
+fn refuses_to_overwrite_its_own_source() {
+    let dir = temp_dir("self_collision");
+    std::fs::create_dir_all(&dir).unwrap();
+    let input = dir.join("Schnorr.mb");
+    std::fs::write(&input, schnorr_source()).unwrap();
+    let before = std::fs::read(&input).unwrap();
+    let out = run(&[
+        "compile",
+        input.to_str().unwrap(),
+        "--emit-source-only",
+        "--out",
+        dir.to_str().unwrap(),
+    ]);
+    assert_eq!(out.status.code(), Some(1), "{}", text(&out));
+    assert!(
+        text(&out).contains("same file as the input"),
+        "{}",
+        text(&out)
+    );
+    assert!(
+        text(&out).contains(input.to_str().unwrap()),
+        "{}",
+        text(&out)
+    );
+    assert_eq!(std::fs::read(&input).unwrap(), before);
+    let names: Vec<_> = std::fs::read_dir(&dir)
+        .unwrap()
+        .map(|e| e.unwrap().file_name())
+        .collect();
+    assert_eq!(names, vec![std::ffi::OsString::from("Schnorr.mb")]);
+    std::fs::remove_dir_all(dir).unwrap();
+}
+
+#[test]
+fn refuses_to_overwrite_an_existing_output_file() {
+    let dir = temp_dir("existing_output");
+    std::fs::create_dir_all(&dir).unwrap();
+    let sentinel = dir.join("Schnorr.mb");
+    std::fs::write(&sentinel, b"previous build\n").unwrap();
+    let out = run(&[
+        "compile",
+        "examples/schnorr.mb",
+        "--emit-source-only",
+        "--out",
+        dir.to_str().unwrap(),
+    ]);
+    assert_eq!(out.status.code(), Some(1), "{}", text(&out));
+    assert!(
+        text(&out).contains(&format!(
+            "refusing to overwrite existing file {}",
+            sentinel.display()
+        )),
+        "{}",
+        text(&out)
+    );
+    assert_eq!(std::fs::read(&sentinel).unwrap(), b"previous build\n");
+    let mut names: Vec<_> = std::fs::read_dir(&dir)
+        .unwrap()
+        .map(|e| e.unwrap().file_name().into_string().unwrap())
+        .collect();
+    names.sort();
+    assert_eq!(names, ["Schnorr.mb"]);
+    std::fs::remove_dir_all(dir).unwrap();
+}
+
+#[cfg(unix)]
+#[test]
+fn refuses_a_destination_symlinked_to_the_input() {
+    let dir = temp_dir("symlink_collision");
+    let src_dir = dir.join("src");
+    let out_dir = dir.join("out");
+    std::fs::create_dir_all(&src_dir).unwrap();
+    std::fs::create_dir_all(&out_dir).unwrap();
+    let input = src_dir.join("input.mb");
+    std::fs::write(&input, schnorr_source()).unwrap();
+    std::os::unix::fs::symlink(&input, out_dir.join("Schnorr.mb")).unwrap();
+    let out = run(&[
+        "compile",
+        input.to_str().unwrap(),
+        "--emit-source-only",
+        "--out",
+        out_dir.to_str().unwrap(),
+    ]);
+    assert_eq!(out.status.code(), Some(1), "{}", text(&out));
+    assert!(
+        text(&out).contains("same file as the input"),
+        "{}",
+        text(&out)
+    );
+    assert_eq!(
+        std::fs::read(&input).unwrap(),
+        schnorr_source().into_bytes()
+    );
+    std::fs::remove_dir_all(dir).unwrap();
+}
+
+#[test]
+fn a_failed_compile_leaves_the_previous_build_untouched() {
+    let dir = temp_dir("previous_build");
+    let out = run(&[
+        "compile",
+        "examples/schnorr.mb",
+        "--profile",
+        "default",
+        "--out",
+        dir.to_str().unwrap(),
+    ]);
+    assert!(out.status.success(), "{}", text(&out));
+    let snapshot: Vec<(String, Vec<u8>)> = std::fs::read_dir(&dir)
+        .unwrap()
+        .map(|e| {
+            let e = e.unwrap();
+            (
+                e.file_name().into_string().unwrap(),
+                std::fs::read(e.path()).unwrap(),
+            )
+        })
+        .collect();
+    assert!(
+        snapshot.len() > 2,
+        "expected a full build, got {snapshot:?}"
+    );
+    let bad = dir.join("bad.mb");
+    std::fs::write(
+        &bad,
+        "protocol T {\n  role A {\n    let a = 1;\n    let s = \"x\";\n  }\n}\n",
+    )
+    .unwrap();
+    let out = run(&[
+        "compile",
+        bad.to_str().unwrap(),
+        "--emit-source-only",
+        "--out",
+        dir.to_str().unwrap(),
+    ]);
+    assert_eq!(out.status.code(), Some(1), "{}", text(&out));
+    for (name, bytes) in &snapshot {
+        assert_eq!(
+            &std::fs::read(dir.join(name)).unwrap(),
+            bytes,
+            "{name} changed"
+        );
+    }
+    assert!(!dir.join("T.mb").exists());
+    std::fs::remove_dir_all(dir).unwrap();
+}
+
+#[test]
+fn builds_with_shared_role_names_coexist_in_separate_directories() {
+    let schnorr = temp_dir("shared_roles_schnorr");
+    let macro_dir = temp_dir("shared_roles_macro");
+    for (out_dir, source) in [
+        (&schnorr, "examples/schnorr.mb"),
+        (&macro_dir, "examples/fn_macro.mb"),
+    ] {
+        let out = run(&[
+            "compile",
+            source,
+            "--profile",
+            "default",
+            "--out",
+            out_dir.to_str().unwrap(),
+        ]);
+        assert!(out.status.success(), "{source}: {}", text(&out));
+        assert!(out_dir.join("Prover.mbvm").exists(), "{source}");
+        assert!(out_dir.join("Verifier.mbvm").exists(), "{source}");
+    }
+    let manifest = std::fs::read_to_string(schnorr.join("Schnorr.manifest.json")).unwrap();
+    assert!(manifest.contains("\"protocol\": \"Schnorr\""), "{manifest}");
+    let macro_manifest = std::fs::read_to_string(macro_dir.join("SchnorrFnMacro.manifest.json"))
+        .unwrap_or_else(|e| panic!("missing SchnorrFnMacro manifest: {e}"));
+    assert!(
+        macro_manifest.contains("\"protocol\": \"SchnorrFnMacro\""),
+        "{macro_manifest}"
+    );
+    assert_ne!(
+        std::fs::read(schnorr.join("Prover.mbvm")).unwrap(),
+        std::fs::read(macro_dir.join("Prover.mbvm")).unwrap()
+    );
+    std::fs::remove_dir_all(schnorr).unwrap();
+    std::fs::remove_dir_all(macro_dir).unwrap();
+}
