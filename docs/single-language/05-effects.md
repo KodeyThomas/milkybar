@@ -1,0 +1,31 @@
+# 05 · Make permissions visible at the call site
+
+[Plan](README.md) / [Protocol execution](06-transitions.md)
+
+**Owner** — type checker. **Depends on** — [resolved declarations](04-modules.md) from P5. Produce summaries in P6 for the [typed program](09b-program.md) in P7.
+
+## First release
+
+Permit a role to call an ordinary function only when its behaviour is understood. Begin with pure local computation, including local mutation, and separately record whether it may reject or trap. An ordinary function cannot gain access to a role's state by virtue of its caller.
+
+| Operation | Pure function | Role entry | Property |
+|---|---|---|---|
+| Read parameters, compute, update locals | Yes | Yes | Yes |
+| Assert a condition | Record possible failure | Reject according to entry rules | Report the failed condition |
+| Draw randomness | No | Explicit draw | No |
+| Read or write role state | No | Own declared fields | No |
+| Send or receive | No | Explicit protocol operation | No |
+| Observe logical time | No | Later event model only | No |
+
+## Implementation
+
+1. Add a summary to each resolved function. Record effects with their source sites, then propagate through direct calls in dependency order. Keep existing recursion rejection. Unknown imported effects are an error in a restricted context.
+2. Check summaries where a function is used. A disallowed call points to the call site and the first operation requiring permission, including across an import.
+3. Preserve separate [secrecy checks](../../crates/milkybar-lang/src/secrecy.rs). Pure computation can still depend on a secret. Public visibility of a function never makes its result public.
+4. After the pure subset ships, consider explicit helper permissions for state reads and writes. A helper must take an explicit role-owned capability. Keep transport and scheduling under the host.
+
+## Tests
+
+In the first release, call a pure validator from a test and a role. A helper referencing an unbound role field must fail resolution. A pure helper with a failing assertion must preserve the assertion's location. Check that a secret-dependent public return is still rejected by [qualifier tests](../../crates/milkybar-lang/tests/qualifiers.rs).
+
+For the later capability extension, test indirect calls through a second module, attempted writes through read-only access and cross-role access. Do not expose an effect annotation until these negative cases fail reliably.

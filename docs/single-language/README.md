@@ -1,0 +1,39 @@
+# One language for Milkybar
+
+**Proposed execution plan · baseline `1b6a3ca3`**
+
+A Milkybar author should be able to define a function once, call it from a role, test it independently and use it in a property. All four uses should agree on the function's types, arithmetic, visibility and source location.
+
+Start with [the baseline](01-baseline.md) and [the first pull requests](09-migration.md). The first deliverable for users is [a working mixed file](04-modules.md) with an ordinary function, a two-role protocol and a test. The code samples describe proposed syntax unless explicitly identified as current.
+
+## Decisions in this proposal
+
+- Build on `milkybar-lang`. Keep `milkybar-core` responsible for existing protocol semantics during migration. Give each semantic rule one owner.
+- Keep one source language and two complementary representations. Typed expressions describe local computation. A protocol plan describes which role runs each computation, when it runs and what it can observe.
+- Keep existing `.mb` files and commands working. Preserve independent checks and the VM. Introduce changes to observable semantics separately from refactors.
+- Ship a small complete example before introducing general-purpose algebra, event handlers or new numeric widths.
+
+## Design documents
+
+| Point | Deliverable | First observable result |
+|---|---|---|
+| [01 · Current capabilities](01-baseline.md) | Reproducible compatibility inventory | Every example has an explicit outcome at each relevant stage |
+| [02 · Algebra](02-algebra.md) | Generic functions over named mathematical types | One implementation works with two distinct types |
+| [03 · One grammar](03-grammar.md) | Shared expressions and top-level declarations | Mixed files parse without a dialect flag |
+| [04 · Authoring and imports](04-modules.md) | A working end-to-end example | A role and a test call the same definition |
+| [05 · Effects](05-effects.md) | Checked permissions for computations | A helper cannot hide a state write |
+| [06 · Protocol execution](06-transitions.md) | Typed transitions with explicit scheduling | Sequential steps retain their existing behaviour |
+| [07 · Types](07-types.md) | Shared value identity, qualifiers and storage rules | Two unrelated identifiers cannot be interchanged |
+| [08 · Standard library](08-library.md) | Reusable modules written in Milkybar | A new collection operation needs no compiler change |
+| [09 · Migration](09-migration.md) | Ordered pull requests, owners and rollback points | Each change can land independently |
+| [10 · Release criteria](10-release.md) | Compatibility and adoption checks | A fresh checkout demonstrates the complete workflow |
+
+## Implementation documents
+
+| Area | Detailed plan |
+|---|---|
+| Existing compiler risks | [Safe outputs](01a-outputs.md) · [Compilation scaling](01b-scaling.md) |
+| Mathematics | [Numeric representation](02a-numbers.md) · [Functional properties](02b-properties.md) |
+| Compiler migration | [Source locations and diagnostics](09a-diagnostics.md) · [Typed program](09b-program.md) · [Direct lowering](09c-lowering.md) · [CLI](09d-cli.md) |
+
+The numbers correspond to the design topics. Use the [dependency order](09-migration.md) to schedule implementation. No proposed feature is considered shipped by the presence of these documents.
