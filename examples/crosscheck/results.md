@@ -84,7 +84,7 @@ and `pedersen_opening` agreement. The full
     scripts/crosscheck.sh
   ```
 
-  It runs `milkybar attack` live when the binary exists (otherwise uses the
+  It runs `milkybar scan` live when the binary exists (otherwise uses the
   manifest snapshot in local mode), runs ProVerif on every `.pv`, prints the
   per-goal table and P0 list, and exits 1 if P0 or faithful/proxy disagreement
   is found. With `CROSSCHECK_CI=1` it is strict: a missing Milkybar binary or

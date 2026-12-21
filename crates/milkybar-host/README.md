@@ -113,7 +113,7 @@ milkybar vm-run FILE --profile researcher --gas N [--drop VAR]... [--trace] [--u
 `milkybar vm-run` runs one session through `FaultNetwork` and prints
 `host_output` on stdout; `--trace` also lists each entry's gas on stderr.
 Roles lower for `vm-isa-2` on gas schedule 2, as in `milkybar compile`,
-`lower`, `fuzz` and `attack` (its VM replay).
+`lower`, `fuzz` and `scan` (its VM replay).
 `--seed 0x<64 hex digits>` draws from the same DRBG as `milkybar run --seed`,
 so the two print byte-for-byte the same output for one seed; it takes no
 other seed. Without `--seed` it draws from the OS RNG.
@@ -147,7 +147,7 @@ out-of-gas.
 ## Confirming attacks on the VM
 
 ```sh
-milkybar attack FILE [--profile default | --profile researcher --gas N]
+milkybar scan FILE [--profile default | --profile researcher --gas N]
 ```
 
 replays, by default at `vm-isa-2`, each `ATTACK`'s trace (its draws, deliveries and injections, with
@@ -170,7 +170,7 @@ A `vm:` line under the verdict's summary says one of
 - `NOT reproduced on vm-isa-N: ...`: the first divergence (role, step, variable,
   session, expected and got, and why a stopped sender stopped) or the failed
   claim. The model and the implementation disagree; the command also says so
-  on stderr and exits 4, ahead of `milkybar attack`'s other codes;
+  on stderr and exits 4, ahead of `milkybar scan`'s other codes;
 - `replay UNKNOWN: ...`: a trap, out-of-gas, or a no-extractor claim, whose
   programmed hash oracle the VM does not run;
 - `replay skipped, the protocol does not compile (...)`: generation or lowering

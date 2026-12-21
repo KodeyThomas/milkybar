@@ -1,6 +1,6 @@
 # milkybar-symvm
 
-Status: **M11 in progress: `milkybar attack --engine ast|vm|both`; M10 done (rebased rules `bind`, `special`, `soundness`, `fragment`/`coverage`, `oracle` and `declared`)** (plan workstream WS18). The owner signed
+Status: **M11 in progress: `milkybar scan --engine ast|vm|both`; M10 done (rebased rules `bind`, `special`, `soundness`, `fragment`/`coverage`, `oracle` and `declared`)** (plan workstream WS18). The owner signed
 off this design on 2026-12-19. The crate holds its own step loop
 (`src/step.rs`) whose outcome and event trace equal `VerifiedArtifact::execute`'s,
 `lockstep` (the cross-check of §4.9 rule 3), and `lift`: one tagged run of an
@@ -416,7 +416,7 @@ These rules apply to `JUMPI`:
 - **Fail closed.** Any binding with no unique writing entry, a draw read outside its binding, a guard that takes the other direction, an unasked constraint that rejects, `inv(0)` (the protocol tier traps), a hash item of the wrong kind, or an ill-typed node is a gap: the run fails and `RunSource::gap` is set, so `driver.rs` reports no `HOLDS` or `VACUOUS`. When the gap stops a run the AST engine would stop on with an error (the honest run, a menu run), `attack_with_summary` reports every goal `UNKNOWN`. Receive-only entries no statement reaches must have only trivial checks.
 - **`Eq` operand order.** The `EQ` rule's operands were the stack's (top first); they are now the source's (left first), as the lowering evaluates the left operand first. The acceptance condition the derivation search solves is `l - r`, so the order shows in `RunData`.
 
-`attack` keeps the AST engine by default; `milkybar attack --engine vm|both` (M11) runs `attack_with_summary`, and `compare` is for the differential's tests.
+`scan` keeps the AST engine by default; `milkybar scan --engine vm|both` (M11) runs `attack_with_summary`, and `compare` is for the differential's tests.
 
 ### 4.7 Crate boundaries
 
