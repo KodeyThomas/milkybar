@@ -19,7 +19,7 @@ pub fn parse(tokens: &[Token]) -> Result<Protocol, Diagnostic> {
     crate::expand::expand(raw).map_err(|mut diags| diags.remove(0))
 }
 
-fn parse_raw(tokens: &[Token]) -> Result<Protocol, Diagnostic> {
+pub fn parse_raw(tokens: &[Token]) -> Result<Protocol, Diagnostic> {
     let mut parser = Parser::new(tokens);
     let protocol = parser.parse_protocol()?;
     parser.expect(&TokenKind::Eof)?;

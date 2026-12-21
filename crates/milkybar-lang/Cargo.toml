@@ -9,5 +9,8 @@ description = "VM-independent front end of the Milkybar implementation tier: lex
 [dependencies]
 milkybar-source = { path = "../milkybar-source" }
 
+[dev-dependencies]
+milkybar-core = { path = "../milkybar-core" }
+
 [lints]
 workspace = true
