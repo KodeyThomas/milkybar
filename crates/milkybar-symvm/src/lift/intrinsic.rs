@@ -21,6 +21,7 @@ pub(crate) enum Rule {
     Copy,
     Item(u8),
     Hash { scalar: bool },
+    Digest,
     Wide,
     PointEq,
     EncodablePoint,
@@ -52,6 +53,7 @@ impl Rule {
             ("hash.mb_item_bytes", _) => Self::Item(3),
             ("hash.mb_hash_bytes", _) => Self::Hash { scalar: false },
             ("hash.mb_hash_scalar", _) => Self::Hash { scalar: true },
+            ("hash.sha256_msg", _) => Self::Digest,
             ("draw.mb_scalar_from_wide", _) => Self::Wide,
             ("group.mbg_eq", _) => Self::PointEq,
             ("group.mbg_add", S) => Self::PointAdd,
@@ -469,6 +471,29 @@ impl Lifter<'_> {
                     let d = digest(0).to_vec();
                     let n = self.made_bytes(Node::Hash(t, parts), d, &as_bytes(rets)?)?;
                     (Self::byte_words(n, 32), Vec::new())
+                }
+            }
+            Rule::Digest => {
+                let [(src, data)] = &Self::blocks(call, 1)?[..] else {
+                    unreachable!("one block")
+                };
+                let digest = crate::meaning::sha256(data).to_vec();
+                let parts = self.parts(src, data)?;
+                let tag = match parts.first().map(|&p| &self.nodes[p as usize].0) {
+                    Some(Node::Bytes(head)) => g.framed_tag(head),
+                    _ => None,
+                };
+                match tag {
+                    Some(tag) => {
+                        let t = self.node(Node::Bytes(tag.clone()), Val::Bytes(tag));
+                        let node = Node::Hash(t, parts[1..].to_vec());
+                        let n = self.made_bytes(node, digest, &as_bytes(rets)?)?;
+                        (Self::byte_words(n, 32), Vec::new())
+                    }
+                    None if src.iter().all(Option::is_none) => {
+                        (vec![Tag::Clear; call.nrets], Vec::new())
+                    }
+                    None => return Err(Reason::IntrinsicArgument),
                 }
             }
             Rule::Wide => {
