@@ -4,7 +4,7 @@ use milkybar_core::attack::{AttackClaim, AttackTrace};
 use milkybar_core::group::{Fq, GroupId};
 use milkybar_core::runtime::{Replay, ReplayReport, replay};
 use milkybar_core::term::Value;
-use milkybar_host::{Delivery, Host, Network, Run, SplitMix64, TraceDraws};
+use milkybar_host::{Delivery, Host, Network, RngDraws, Run, SplitMix64, TraceDraws};
 use milkybar_proto::{Generated, artifact};
 use milkybar_vm::Profile;
 use rand_core::RngCore;
@@ -230,4 +230,75 @@ fn a_secret_ratchet_moves_on_the_vm_as_in_the_runtime() {
         ours[0] != ours[1] && ours[1] != ours[2],
         "each session uses the next key"
     );
+}
+
+fn honest(src: &str, sessions: usize) -> (Run, Generated) {
+    let proto = milkybar_core::parser::parse_str(src).unwrap();
+    let g = milkybar_proto::generate(&proto).unwrap();
+    let profile = Profile::default_profile();
+    let artifacts = artifact::lower(&g, &profile).unwrap();
+    let mut host = Host::new(&g, &artifacts, profile);
+    host.sessions = sessions;
+    let run = host
+        .run(
+            &mut RngDraws(&mut SplitMix64(7)),
+            &mut milkybar_host::HonestNetwork,
+        )
+        .unwrap_or_else(|u| panic!("{u}"));
+    (run, g)
+}
+
+#[test]
+fn an_overwritten_point_replaces_its_identity_flag() {
+    let src = "protocol Toggle {
+    group G = Secp256k1 encoding sec1_compressed hash sha256;
+    role A { state public P: Point = G; state public Q: Point = G - G; }
+    role B { public ready = true; }
+    step swap { A { let old = P; set P = Q; set Q = old; } }
+    verify A { assert P != Q; }
+}";
+    let (run, g) = honest(src, 3);
+    let fields = &g.roles[0].state;
+    let field = |state: &[u8], name: &str| {
+        let v = fields.iter().find(|v| v.name == name).unwrap();
+        state[v.offset..v.offset + 65].to_vec()
+    };
+    let setup = run.setup.states[0].as_deref().unwrap();
+    let (point, identity) = (field(setup, "P"), field(setup, "Q"));
+    assert_eq!((point[64], identity[64]), (0, 1));
+    for (s, session) in run.sessions.iter().enumerate() {
+        let state = session.states[0].as_deref().unwrap();
+        let expected = if s % 2 == 0 {
+            [&identity, &point]
+        } else {
+            [&point, &identity]
+        };
+        assert_eq!([&field(state, "P"), &field(state, "Q")], expected, "{s}");
+        assert!(session.accepted[0], "{s}");
+    }
+}
+
+#[test]
+fn carried_state_costs_an_entry_only_a_copy() {
+    let step = |extra: usize| {
+        let carried: String = (0..extra)
+            .map(|i| format!("public E{i} = {} * G;", i + 2))
+            .collect();
+        let src = format!(
+            "protocol Carry {{ group G = Ristretto255;
+             role A {{ public X = G; {carried} }} role B {{ public ready = true; }}
+             step s {{ A {{ let y = true; }} A -> B: y; }} verify B {{ assert y; }} }}"
+        );
+        let (run, g) = honest(&src, 1);
+        let gas = run.step(Some(0), "A_step_s_0").unwrap().gas();
+        let state = run.sessions[0].states[0].as_deref().unwrap();
+        let setup = run.setup.states[0].as_deref().unwrap();
+        let y = g.roles[0].state.iter().find(|v| v.name == "y").unwrap();
+        assert_eq!(state[..y.offset], setup[..y.offset]);
+        assert_eq!(state[y.offset], 1);
+        (gas, g.roles[0].state_len as u64)
+    };
+    let ((small, short), (large, long)) = (step(0), step(4));
+    let per_byte = (large - small) / (long - short);
+    assert!(per_byte < 400, "{per_byte} gas per carried byte");
 }

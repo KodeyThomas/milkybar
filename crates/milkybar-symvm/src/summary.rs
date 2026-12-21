@@ -336,6 +336,14 @@ impl<'a> Resolve<'a> {
         whole.then_some((n, at))
     }
 
+    fn carried(&self, offset: usize, tags: &[crate::ByteTag]) -> bool {
+        let source = (self.bytes_of(tags)).and_then(|(n, at)| {
+            self.bytes_ref(n)
+                .map(|(arg, off, _)| (arg, off + at as usize))
+        });
+        source == Some((Arg::State, offset))
+    }
+
     fn whole(&self, tags: &[crate::ByteTag]) -> Option<NodeId> {
         self.bytes_of(tags).filter(|b| b.1 == 0).map(|b| b.0)
     }
@@ -437,6 +445,9 @@ impl<'a> Resolve<'a> {
 
     fn stored(&mut self, ty: Ty, offset: usize, tags: &[crate::ByteTag]) -> Result<TermId, String> {
         match ty {
+            Ty::Scalar | Ty::Point if self.carried(offset, tags) => {
+                Ok(self.field(offset, tags.len()).expect("the field itself"))
+            }
             Ty::Scalar => match self.whole(tags).map(|e| self.node(e)) {
                 Some(&Node::Encode(Codec::Scalar, n, 0)) => self.term(n),
                 _ => Err("a scalar field that is no scalar encoding".into()),

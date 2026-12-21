@@ -278,6 +278,13 @@ impl EntryItem<'_> {
         let at = At(self.transition.span);
         let len = self.role.state_len;
         let returns = entry.kind != EntryKind::Verify && len > 0;
+        let initial = || {
+            if entry.takes_state {
+                at.path(&["state"])
+            } else {
+                at.zeros(len)
+            }
+        };
         let secret = |len| labeled(Label::Secret, len);
         let mut params = Vec::new();
         if entry.takes_state {
@@ -291,7 +298,7 @@ impl EntryItem<'_> {
         let (ret, state): (_, &[&str]) = if !returns {
             (Type::Unit, &[])
         } else if entry.outbox_len == 0 {
-            stmts.push(at.declare("out", at.zeros(len)));
+            stmts.push(at.declare("out", initial()));
             (secret(len), &["out"])
         } else {
             let outbox = labeled(Label::Public, entry.outbox_len);
@@ -307,7 +314,7 @@ impl EntryItem<'_> {
             let value = Expr::StructLit {
                 name: out_name.clone(),
                 fields: vec![
-                    ("state".into(), at.zeros(len)),
+                    ("state".into(), initial()),
                     ("outbox".into(), at.zeros(entry.outbox_len)),
                 ],
                 span: at.0,
@@ -319,8 +326,8 @@ impl EntryItem<'_> {
         self.body(&mut stmts)?;
         if returns {
             stmts.extend(
-                (self.role.state.iter())
-                    .map(|v| at.set(at.byte_place(state, v.offset), at.byte(at.var(&v.name)))),
+                (self.fields(&self.transition.writes, !entry.takes_state))
+                    .map(|(v, _)| at.set(at.byte_place(state, v.offset), at.byte(at.var(&v.name)))),
             );
             stmts.push(Stmt::Return {
                 value: Some(at.path(&["out"])),
@@ -336,6 +343,12 @@ impl EntryItem<'_> {
             span: at.0,
         });
         Ok(())
+    }
+
+    fn fields(&self, touched: &[usize], all: bool) -> impl Iterator<Item = (&Var, &crate::Label)> {
+        let bindings = &self.plan.sequence.bindings;
+        (self.role.state.iter().zip(&self.role.labels))
+            .filter(move |(v, _)| all || touched.iter().any(|&id| bindings[id].name == v.name))
     }
 
     fn load(&self, at: At) -> Vec<Stmt> {
@@ -356,8 +369,7 @@ impl EntryItem<'_> {
         };
         let mut stmts = vec![at.declare("st", empty)];
         if self.entry.takes_state {
-            stmts.push(at.declare("st_w", at.zeros(32)));
-            for (v, label) in self.role.state.iter().zip(&self.role.labels) {
+            for (v, label) in self.fields(&self.transition.reads, false) {
                 let value = Expr::Declassify {
                     value: Box::new(at.is_one("state", v.offset)),
                     reason: format!("label:{}", label.origin.name()),

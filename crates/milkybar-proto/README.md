@@ -176,6 +176,18 @@ parameter is present only when non-empty, the first setup entry starts from
 the zero state, and verify entries return `()`. `Entry` records the inbox and
 outbox slots (message index and byte offset) and `Role` the state offsets.
 
+**State access.** An entry decodes only the fields it reads before writing them
+and encodes only the fields it writes. Every other field keeps its bytes: an
+entry that takes a state starts its result as a copy of it. The first setup entry
+takes none, so it encodes every field, which gives a point not yet bound its
+identity rather than zeros. An overwritten secp256k1 point stores its `inf` byte
+both ways, since the copied byte may be 1. `verify_global` decodes only the
+fields its assertions name. A carried field therefore costs a copy, and generated
+code grows with the fields an entry uses. The bytes are the same as decoding and
+encoding every field, because each state comes from an earlier entry of the same
+role and is canonical. The symbolic VM reads a scalar, point or byte string whose
+output is its own input bytes as unchanged.
+
 **Qualifiers** (WS14 M8, `milkybar-lang` README, "Secrets (WS14 design)" §5).
 The qualifiers come from the labels below, so the two cannot drift
 (`tests/secrecy.rs` checks that each state field is `secret` exactly when its
@@ -273,7 +285,7 @@ never a program. The secrecy check then runs as it does for `milkybar compile`.
   delivery of any other length.
 
 An entry repeats the generated one statement for statement, including the
-buffers it never reads (`st_w`, `rN`), so that the bytecode, gas and pc
+buffers it never reads (`rN`), so that the bytecode, gas and pc
 attribution of a protocol both paths accept are equal. `tests/direct.rs` compares
 them on both executors, over honest, changed, invalid and dropped deliveries.
 Preview spans are narrower: an `assert` without its `;`, and a sent name instead
