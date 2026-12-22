@@ -508,6 +508,25 @@ fn function_hashes(
     hashes
 }
 
+fn check_top_entry(funcs: &[FuncMeta], entry: usize) -> Result<(), RejectReason> {
+    let func = funcs
+        .get(entry)
+        .ok_or(RejectReason::TopLevelEntryOutOfRange(entry))?;
+    if func.nrets != 0 {
+        return Err(RejectReason::TopLevelEntryReturnsValues {
+            func: entry,
+            nrets: func.nrets,
+        });
+    }
+    if func.fflags != 0 {
+        return Err(RejectReason::TopLevelEntryUsesBuffer {
+            func: entry,
+            fflags: func.fflags,
+        });
+    }
+    Ok(())
+}
+
 static PASSES: AtomicUsize = AtomicUsize::new(0);
 
 /// How often this process has read a whole artifact to check it.
@@ -857,21 +876,7 @@ pub fn verify(
     }
 
     if let Some(entry) = top_entry {
-        if entry >= funcs.len() {
-            return Err(RejectReason::TopLevelEntryOutOfRange(entry));
-        }
-        if funcs[entry].nrets != 0 {
-            return Err(RejectReason::TopLevelEntryReturnsValues {
-                func: entry,
-                nrets: funcs[entry].nrets,
-            });
-        }
-        if funcs[entry].fflags != 0 {
-            return Err(RejectReason::TopLevelEntryUsesBuffer {
-                func: entry,
-                fflags: funcs[entry].fflags,
-            });
-        }
+        check_top_entry(&funcs, entry)?;
     }
 
     let hashes = function_hashes(code, &funcs, &region_end, &imports, &callees_first);
@@ -888,6 +893,11 @@ pub fn verify(
 }
 
 impl VerifiedArtifact {
+    /// What `verify` checks of its `top_entry`, without reading the bytes again.
+    pub fn check_top_entry(&self, entry: usize) -> Result<(), RejectReason> {
+        check_top_entry(&self.funcs, entry)
+    }
+
     pub fn code(&self) -> &[u8] {
         &self.code
     }

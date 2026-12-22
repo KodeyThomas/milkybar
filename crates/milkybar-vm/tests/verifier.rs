@@ -550,3 +550,30 @@ fn isa2_buffer_flags() {
         assert_eq!(reason.to_string(), text);
     }
 }
+
+#[test]
+fn an_entry_of_a_verified_artifact_is_rejected_as_if_verified_alone() {
+    use milkybar_vm::FuncMeta;
+    use milkybar_vm::asm::Program;
+    let mut p = Program::new();
+    p.func(0, 0).op(STOP);
+    p.func(0, 1).op(PUSH0).op(RET);
+    p.func(0, 0).flags(FuncMeta::MARGS).op(STOP);
+    p.func(2, 0).op(STOP);
+    let (bytes, artifact) = p.build_with_bytes(&profile(), None).unwrap();
+    let expected = [
+        Ok(()),
+        Err(RejectReason::TopLevelEntryReturnsValues { func: 1, nrets: 1 }),
+        Err(RejectReason::TopLevelEntryUsesBuffer {
+            func: 2,
+            fflags: FuncMeta::MARGS,
+        }),
+        Ok(()),
+        Err(RejectReason::TopLevelEntryOutOfRange(4)),
+    ];
+    for (entry, expected) in expected.into_iter().enumerate() {
+        let alone = verify(&bytes, &profile(), Some(entry)).map(|_| ());
+        assert_eq!(alone, expected, "entry {entry} alone");
+        assert_eq!(artifact.check_top_entry(entry), expected, "entry {entry}");
+    }
+}

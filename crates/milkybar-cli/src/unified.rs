@@ -617,29 +617,36 @@ impl<'a> Lowering<'a> {
         Finding::placed_if(status, codes::INVALID_ARTIFACT, message, span)
     }
 
-    fn verify(&mut self, bytes: &[u8], artifact: &VerifiedArtifact, entry: usize) {
-        match milkybar_vm::verify(bytes, self.profile, Some(entry)) {
-            Ok(verified) if verified.artifact_hash() == artifact.artifact_hash() => {}
-            Ok(_) => self.verify.push(Finding::unplaced(
-                Status::Failed,
-                codes::INVALID_ARTIFACT,
-                "the re-verified artifact differs from the lowered one",
-            )),
-            Err(reason) => {
-                let finding = self.unverified(&reason, None);
-                self.verify.push(finding);
-            }
+    fn verify(
+        &mut self,
+        bytes: &[u8],
+        artifact: &VerifiedArtifact,
+        entries: impl IntoIterator<Item = usize>,
+    ) {
+        let verified = milkybar_vm::verify(bytes, self.profile, None);
+        for entry in entries {
+            let checked = (verified.as_ref().map_err(Clone::clone))
+                .and_then(|verified| verified.check_top_entry(entry).map(|()| verified));
+            let finding = match checked {
+                Ok(verified) if verified.artifact_hash() == artifact.artifact_hash() => continue,
+                Ok(_) => Finding::unplaced(
+                    Status::Failed,
+                    codes::INVALID_ARTIFACT,
+                    "the re-verified artifact differs from the lowered one",
+                ),
+                Err(reason) => self.unverified(&reason, None),
+            };
+            self.verify.push(finding);
         }
     }
 
     fn verify_set(&mut self, set: &LoweredSet) {
-        for entry in &set.entries {
-            self.verify(&set.bytes, &set.artifact, entry.function_index);
-        }
+        let entries = set.entries.iter().map(|entry| entry.function_index);
+        self.verify(&set.bytes, &set.artifact, entries);
     }
 
     fn verify_one(&mut self, lowered: &Lowered) {
-        self.verify(&lowered.bytes, &lowered.artifact, lowered.entry);
+        self.verify(&lowered.bytes, &lowered.artifact, [lowered.entry]);
     }
 
     fn settle(self, report: &mut Report, sources: &SourceMap) -> bool {
@@ -1186,4 +1193,57 @@ fn run_build(dir: &Path, json: bool, seed: Option<[u8; 32]>) -> i32 {
         .collect();
     report.settle(Stage::Execute, &findings, &nowhere);
     report.finish()
+}
+
+#[cfg(test)]
+mod tests {
+    use milkybar_lower::{EntryShape, Manifest};
+
+    use super::*;
+
+    const ENTRIES: &str = "fn flip(x: bool) -> bool { return !x; }
+fn width(data: bytes) -> u64 { return len(data); }
+fn first(x: bool) -> bool { return flip(x); }
+fn second(x: bool) -> bool { return width(b\"ab\") == 2u64 && flip(x); }";
+
+    #[test]
+    fn every_entry_of_a_set_is_verified_as_it_would_be_alone() {
+        let program = milkybar_lang::compile(ENTRIES).unwrap();
+        let profile = Profile::default_profile();
+        let entries = ["first", "second"].map(|name| (name, EntryShape::new()));
+        let mut set = Lowerer::new(&program).entries(&entries, &profile).unwrap();
+        let messages = |set: &LoweredSet| -> Vec<String> {
+            let mut lowering = Lowering::new(&program, &profile, Vec::new());
+            lowering.verify_set(set);
+            (lowering.verify.iter())
+                .map(|finding| finding.diagnostic.message.clone())
+                .collect()
+        };
+        assert_eq!(messages(&set), Vec::<String>::new());
+
+        let index = |name: &str| (set.functions.iter()).position(|f| f.name == name).unwrap();
+        let functions = [
+            index("flip"),
+            index("width"),
+            set.functions.len(),
+            set.entries[0].function_index,
+        ];
+        let template = set.entries[0].clone();
+        set.entries = (functions.iter())
+            .map(|&function_index| Manifest {
+                function_index,
+                ..template.clone()
+            })
+            .collect();
+        let alone: Vec<String> = (functions.iter())
+            .filter_map(|&entry| milkybar_vm::verify(&set.bytes, &profile, Some(entry)).err())
+            .map(|reason| reason.to_string())
+            .collect();
+        assert_eq!(alone.len(), 3, "{alone:?}");
+        assert_eq!(messages(&set), alone);
+
+        set.bytes[0] ^= 1;
+        let damaged = RejectReason::BadMagic.to_string();
+        assert_eq!(messages(&set), vec![damaged; functions.len()]);
+    }
 }

@@ -2550,7 +2550,7 @@ fn timing_reports_phases_and_work_counts_only_when_requested() {
         "count line-tables 2",
         "count reachability-traversals 3",
         "count primitive-scans 1",
-        "count artifact-passes 15",
+        "count artifact-passes 13",
     ];
     assert_eq!(
         reported(build, "1"),
