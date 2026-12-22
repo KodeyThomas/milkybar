@@ -763,7 +763,7 @@ constAtom = integer | path | ( "bit_len" | "word_bits" ), "(", constSum, ")"
 path      = id, { "::", id } ;
 ```
 
-M13 defines `bounds`. A path in a constant expression names a constant parameter, an associated constant or a module constant of `usize` or unsigned integer type. The kind of the parameter decides whether a bare path is a type or a constant. Inside a type argument list, split `>>` and `>=` where a list closes. `bit_len(n)` is the number of bits needed to write n, with `bit_len(0) = 0`. `word_bits(n)` abbreviates `256 * ((bit_len(n - 1) + 255) / 256)`, the storage width for values below n.
+M13 defines `bounds`. The role templates of H5 take the same `where` clause. The filter of a property in F4 also starts with `where`, but it is an ordinary expression over the inputs. A path in a constant expression names a constant parameter, an associated constant or a module constant of `usize` or unsigned integer type. The kind of the parameter decides whether a bare path is a type or a constant. Inside a type argument list, split `>>` and `>=` where a list closes. `bit_len(n)` is the number of bits needed to write n, with `bit_len(0) = 0`. `word_bits(n)` abbreviates `256 * ((bit_len(n - 1) + 255) / 256)`, the storage width for values below n.
 
 **Evaluate** over the exact integers. An intermediate result may be negative or larger than its kind allows. Only the final value is checked against the kind of the parameter or array length it supplies. The operands of `/`, `%` and `bit_len` must be nonnegative and a divisor must be nonzero.
 
@@ -1528,14 +1528,14 @@ Use steps for a known sequence of exchanges. Use events when the next operation 
 
 ```ebnf
 template = [ "pub" ], "role", id, [ sizes ], "(", [ formals ], ")",
-           [ "where", expr ], roleBody ;
+           [ where ], roleBody ;
 sizes    = "<", sizeParam, { ",", sizeParam }, ">" ;
 sizeParam = "const", id, ":", "usize" ;
 formals  = formal, { ",", formal } ;
 formal   = "peer", id, [ "[", size, "]" ] | "index", id ;
 instance = "role", id, [ "[", size, "]" ], "=", id, [ "::", id ],
-           [ "<", sizeArg, { ",", sizeArg }, ">" ], "(", [ bindings ], ")", ";" ;
-sizeArg  = integer | id | "(", expr, ")" ;
+           [ "<", constSum, { ",", constSum }, ">" ], "(", [ bindings ], ")", ";" ;
+size     = constSum ;
 bindings = id, "=", endpoint, { ",", id, "=", endpoint } ;
 endpoint = id, [ "[", index, "]" ] ;
 source   = "from", id, [ "[", index, "]" | "[", "*", "]", [ "as", id ] ] ;
@@ -1545,7 +1545,7 @@ setupImport = "knows", id, [ "[", ( index | "*" ), "]" ], ".", id,
               "as", id, ":", type, ";" ;
 ```
 
-`roleBody` is the event role body from H1, `size` is a positive constant `usize` expression, and `index` is a constant in range. Here `expr` and `type` are the Target forms. A `sizeArg` is a constant `usize` expression and may be zero unless it is used as a size. A `where` expression ends at the opening body brace, as in G4. `source` belongs to a receive handler, `send` and `update` to a handler body, and `setupImport` to a role body.
+`where` and `constSum` are those of M12. `roleBody` is the event role body from H1, `size` is positive, and `index` is a constant in range. Here `expr` and `type` are the Target forms. An argument of an instance is a `usize` and may be zero unless it is used as a size. A `constSum` contains no `>`, so the first one closes the arguments. `source` belongs to a receive handler, `send` and `update` to a handler body, and `setupImport` to a role body.
 
 The `[*]` spelling names every member of a family. It is legal only in a handler's `from` clause (H10), a send destination (H12) and a setup import (H11). An unindexed role is a singleton. `Worker[1]` in a declaration creates a one-element family addressed as `Worker[0]`. Reject an unindexed family as a send destination. An unindexed family may bind only a formal peer family, such as `peer group[N]`, of the same size. Reject a singleton or a single member bound to a peer family.
 
@@ -1728,24 +1728,25 @@ protocol Notice {
 
 ### Family sizes and thresholds
 
-**H13. Target.** A template is general in its `const` size parameters. It states their constraints in one `where` clause, a pure boolean constant expression over those parameters and module constants. `where` is part of composition. Evaluate it for every instance declaration in every build and execution mode, unlike a runtime contract under F2. A protocol fixes each size with a constant expression in the source. No invocation option changes it. In a `where` clause or a type, sizes are exact integers under M12. Elsewhere in a role or verification body a size constant is a `u64` value, as M10 does for loop bounds.
+**H13. Target.** A template is general in its `const` size parameters. It states their constraints in one `where` clause of M12 predicates over those parameters and module constants. All of them must hold. `where` is part of composition. Evaluate it for every instance declaration in every build and execution mode, unlike a runtime contract under F2. A protocol fixes each size with a constant expression in the source. No invocation option changes it. In a `where` clause or a type, sizes are exact integers under M12. Elsewhere in a role or verification body a size constant is a `u64` value, as M10 does for loop bounds.
 
 Check a composition in this order. Any failure is a source or profile error that allocates no state, consumes no draw and dispatches nothing.
 
 1. Evaluate size arguments and family sizes. Overflow or a zero family size is an error.
-2. Evaluate each `where` clause. A false or failed evaluation is an error at the instance declaration, related to the clause.
+2. Evaluate the predicates of each `where` clause in order. A false or failed evaluation is an error at the instance declaration, related to the predicate.
 3. Compare each peer family's declared size with the bound family.
 4. Check the total instance count and the limits of H18 against the profile.
 5. Resolve routes under H7.
 
-For `Collector<const N: usize, const T: usize>` below, `where 1 <= T && T <= N && N <= 16` covers the threshold and also keeps every evaluation point nonzero in the 17-element field. A member at point 17 would hold the secret itself.
+For `Collector<const N: usize, const T: usize>` below, `where 1 <= T, T <= N, N <= 16` covers the threshold and also keeps every evaluation point nonzero in the 17-element field. A member at point 17 would hold the secret itself.
 
 | Instance declaration, with five holders | Result |
 |---|---|
 | `Collector<5, 3>(holders = Holder)` | Accepted |
+| `Collector<2 * THRESHOLD - 1, THRESHOLD>(holders = Holder)` with `THRESHOLD` 3 | Accepted, the same sizes |
 | `Collector<5, 5>(holders = Holder)` | Accepted, every share is needed |
-| `Collector<5, 0>(holders = Holder)` | `where` is false |
-| `Collector<5, 6>(holders = Holder)` | `where` is false |
+| `Collector<5, 0>(holders = Holder)` | `1 <= T` is false |
+| `Collector<5, 6>(holders = Holder)` | `T <= N` is false |
 | `Collector<4, 3>(holders = Holder)` | Peer family size 4, bound family size 5 |
 
 ### One slot per sender
@@ -1930,7 +1931,7 @@ pub role ShareHolder(index me, peer combiner) {
 }
 
 pub role Collector<const N: usize, const T: usize>(peer holders[N])
-    where 1 <= T && T <= N && N <= 16
+    where 1 <= T, T <= N, N <= 16
 {
     state public shares: [Option<F>; N] = [Option::None; N];
     state public opened: Option<F> = Option::None;
@@ -2036,7 +2037,7 @@ fn opening(value: u8, blind: [u8; 32]) -> Opening {
 }
 
 pub role Member<const N: usize>(index me, peer group[N])
-    where 2 <= N && N <= 256
+    where 2 <= N, N <= 256
 {
     state secret mine: u8 = 0u8;
     state secret mask: [u8; 32] = [0u8; 32];
@@ -2432,7 +2433,7 @@ Use each case as a separate test. Unless stated otherwise each mutation starts f
 | C62 | Preview · O9 | Supply an unknown bundle version containing a familiar inner manifest | Unsupported bundle, no fallback |
 | C80 | Target · H10, H11 | In Reconstruct, forge `Holder[4]` with share 0 after genuine shares 14 from 0 and 11 from 2. Repeat with the H11 changes, genuine signatures and 64 zero signature bytes on the forgery. | First binds index 4 and opens 4. Second rejects the forgery at the signature check with slot 4 empty. |
 | C81 | Target · H7, H12 | Send one timeout to `Node[1]` in Notice in both policies. Add `assert false;` after the send. Separately deliver from `Node[1]` to itself. | Outputs to 0, 2, 3 in order. One dispatch in replay, four in FIFO. No output after the failed assertion. The self delivery is unmatched. |
-| C82 | Target · H5, H13 | Instantiate `Collector` for five holders with thresholds 0, 1, 5 and 6, then with N = 4 | 1 and 5 accepted. 0 and 6 fail `where`, 4 fails the peer family size, all before allocation or draws. |
+| C82 | Target · H5, H13 | Instantiate `Collector` for five holders with thresholds 0, 1, 5 and 6, then with N = 4 | 1 and 5 accepted. 0 fails `1 <= T`, 6 fails `T <= N` and 4 fails the peer family size, all before allocation or draws. |
 | C83 | Target · H14 | Deliver 7 then 8 from member 1 to an empty three-slot array, with asserting and tolerating handlers | Asserting handler rejects the second. Tolerating handler commits it. Slots are None, 7, None in both. |
 | C84 | Target · E6, E7, H15 | Run Sampler with the all-zero seed on true, true, false, then on false, true, true | Five slots consumed, `kept` 2, `last` 21. Then one slot consumed, `kept` 0, run stopped. |
 | C100 | Target · M22, H15 | In an event protocol make one draw per fresh run with the all-zero seed, from the 17-element field, from `Q` and `L` of M25 and from a field modulo 2⁵²¹ − 1 | 12, 1,262 and 1,117, one slot each. The last value ends in hexadecimal `9e1a72004db61f12` and takes two slots. |
