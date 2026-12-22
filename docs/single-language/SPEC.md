@@ -12,6 +12,7 @@ This is the reference for implementing the unified language. It defines what a p
 | P9–P10, user-visible results | [Outcomes](#outcomes), [conformance](#conformance) | Both versions of Approval |
 | Later language features | [Algebra](#algebra), [events](#events), [properties](#properties) | C10–C18 and [the complete target example](#quota) |
 | Role helpers and communication | [Effect vocabulary](#effect-vocabulary), [stateful helpers](#stateful-helpers), [messages](#message-and-storage-lifetimes) | C19–C26 |
+| Module labels | [Secrecy labels](#secrecy-labels) | C90–C94 |
 | Mathematical libraries | [Supported domains](#supported-mathematical-domains), [rings and fractions](#rings-and-fractions), [linear algebra](#vectors-and-matrices), [polynomials](#polynomials) | C27–C36 |
 | Property coverage and composition | [Claims](#choose-the-scope-of-a-claim), [dispatch](#one-event-at-a-time), [diagnostics](#required-diagnostics) | C37–C42 |
 | Widths, role families, sampling and formats | [Draft 0.3 decisions](#draft-03-decisions) | C43–C62 |
@@ -433,6 +434,92 @@ From a fresh setup the first two sessions issue 1 and 2. The third stages 3 and 
 **E7. Target.** A handler's `now()` returns the supplied logical time as a `u64`. Reading it twice during one dispatch yields the same value. A helper reading both a field and the timestamp declares `effects(state, time)`. A role draw consumes exactly one value at the executed draw site. This holds in a role declaration, a step and a handler. Skipped draws consume nothing. A rejected entry never rewinds a consumed draw or delivered event. Replay uses the original ordered input stream. H15 fixes that stream and its order for event protocols. Preserve the established draw order of legacy protocols.
 
 **E8. Target.** If a permission check fails, report the caller, its allowed set, the missing permission and the declaration or operation requiring it. For a pure wrapper calling `increment`, point first to the call, relate the declaration and identify the owning role. Never infer permission by editing the caller's signature automatically.
+
+### Secrecy labels
+
+E3 requires labels. The rules here define them for functions, tests and module data. E3 also decides the labels of role bindings and which sends need a release. E12 connects the two.
+
+**E9. Target.** `secret T` and `public T` label every component of a value. A label is written before the type in one of the positions below, or before the element type of an array there. It says who may learn the value. It is no part of type identity under T2 and never changes a value, an encoding, a trap or an amount of gas.
+
+| Position | `secret T` | `public T` | No label |
+|---|---|---|---|
+| `let` | Secret from there on, whatever the initializer is | The initializer and every later assignment must be public | The label of what it holds |
+| Parameter | Check the body for a secret argument | Every argument must be public | Check the body for the argument of each call |
+| Result | Secret for every caller | Every returned value must be public | The label of the returned values |
+| Structure field | Every read is secret, even of a public value | Every value stored in it must be public | The label of what it holds |
+
+Reject a label in any other position. This covers constants and tables, cast targets, type arguments such as `Checked<secret u64>`, type aliases and variant payloads. Reject a second label on one type, as in `secret [public u8; 2]`, and a label on `()`. `secret` and `public` are contextual words and remain usable as names.
+
+Literals, constants, tables, `target_isa()` and every length are public. In particular `len(b)` is public for a `secret bytes`.
+
+A parameter of an executed entry or a test input without a label is public. An entry result without a label may still be secret. Record that label with the entry, and reject the entry if the artifact format has no place for it. Returning the value is no release.
+
+**E10. Target.** An operation on a secret operand has a secret result, except as stated in E9 and E11. A call follows the called body, so its result is secret only if a secret argument reaches it or a declared label says so. Track each field of a structure separately. An array, a `bytes` value and a variant value, including which variant it is, each have one label for the whole. Storing one secret element therefore makes every element secret.
+
+A local variable has one label in the whole function. It is secret if any assignment to it stores a secret, before or after the use and in any iteration of a loop. Overwriting it with a public value does not make it public. A `public` annotation holds until the end of the variable's scope, also after an inner block declares another variable with the same name.
+
+A secret must not influence control flow, an address, a trap or running time. Reject it at each of these sinks.
+
+| Sink | Code | Write instead |
+|---|---|---|
+| Condition of `if`, subject of `match`, left operand of `&&` and `\|\|`, bound of a `for` | L0401 | `select`, or a mask from `b as u256` |
+| Condition of `assert` | L0408 | Release the condition under E11 |
+| Index of a read or an assignment, bound of a slice | L0403 | Read every element under a mask |
+| Either operand of integer `/` and `%` | L0404 | A field type |
+| Divisor of a field `/`, operand of `inv` | L0427 | `try_inv` |
+| Amount of `<<` and `>>`, either operand of `<`, `<=`, `>`, `>=` | L0405 | A public amount, a borrow mask |
+| Either operand of `==` and `!=` on `bytes`, or on a type that contains `bytes` | L0406 | Compare every byte, as below |
+| Operand of checked `+`, `-`, `*` or a narrowing `as`, unless the [bit-length bounds](../../crates/milkybar-lang/README.md#23-bit-length-bounds-normative) prove that the result fits | L0422 | `+%`, `checked_add`, a field type |
+| Modulus or curve descriptor of a `prim_*` function of the standard library, scalar of a variable-time one | L0407 | The constant-time function |
+| A `public` position of E9 | L0409 | Release the value under E11 |
+
+There is no separate rule for implicit flows. A branch, a loop bound, an early `return` behind a condition and a trap would each need a secret at one of these sinks. Under a released condition the branch is public, and so is what it assigns from public data.
+
+The other operations accept secrets. These are bit operations, wrapping arithmetic, the shifted value, `==` on types without `bytes`, field `+`, `-`, `*`, a widening `as`, and the right operand of `&&` and `||`.
+
+If a secret argument reaches a sink inside a called function, report L0402 at the call and relate the sink with the calls between them. Apply the contract of a `prim_*` function whether it is called in its own module or through an import, because a target may replace its body by a variable-time instruction. Check every function, test and property, whether or not anything calls it. Several errors at one sink may be reported as one.
+
+These errors stop execution and publication. A program that passes has the same control flow, addresses and gas in any two runs that agree on public inputs and released values. [`lower ct`](../../crates/milkybar-cli/README.md) samples this property. Its clean result is no proof and does not replace the check.
+
+```milkybar
+fn same(a: secret [u8; 32], b: [u8; 32]) -> public bool {
+    let mut diff = 0u8;
+    for i in 0u64..32u64 {
+        diff = diff | (a[i] ^ b[i]);
+    }
+    return declassify(diff == 0u8, "the receiver reports the comparison");
+}
+```
+
+| Change to the program | Result |
+|---|---|
+| None | Accepted, one release |
+| Return `diff == 0u8` | L0409 at the returned value |
+| Loop body `if a[i] != b[i] { return false; }` | L0401 at the condition |
+| `b[a[0u64]]` instead of `b[i]` | L0403 at the index |
+| `declassify(diff < 1u8, "...")` | L0405 at the comparison inside the release |
+| Pass `a[0u64]` to a helper that branches on its parameter | L0402 at the call, related to the helper's `if` |
+
+**E11. Target.** `declassify(e, "reason")` evaluates e once and yields the same value and type. It does nothing at run time. The result is public, except that a structure field declared `secret` stays secret. Release that field itself. The reason is a string literal that is not empty.
+
+- It releases this result only. A variable in e keeps its label.
+- It does not permit a sink inside e.
+- It is invalid in a constant and as a statement of its own.
+- It warns with L0412 if e depends on no secret and on no parameter.
+
+`audit` lists every site in the program with its file, position, function and reason. This includes sites in imported modules and in functions that are never called. It also lists each secret that reaches a sink. A new release therefore shows up as a changed list.
+
+### Labels across boundaries
+
+**E12. Target.** Labels follow data across modules, messages and role state.
+
+- **Modules.** Check a call to an imported function against its body, exactly as for a local one. `pub` changes no label. A release inside a library function is effective for its caller and appears in the audit of the importing root.
+- **Protocols with steps.** E3 gives each binding and expression its label. Use that label for the sinks of E10, with a nonce counted as secret. A `declassify` in a called module function satisfies those sinks. Only E3 decides whether the value may be sent, and there a `declassify` does not count. An assertion written in a role or a verification block reports a public outcome. An assertion inside a called function remains a sink.
+- **Event protocols.** A sent value is a sink. Release it with `declassify`. This also holds for the condition of an assertion.
+- **Received values.** A received value is public, whatever label it had at the sender. The receiver may bind it again as `secret`.
+- **Role state.** `state public` is a `public` position for its initializer and for every `set`. A `state secret` field is secret in every entry and session, even after a public value is stored in it.
+
+A secret argument of a role is therefore checked twice, for the paths inside the function and for the message that leaves the role. Neither check replaces the other.
 
 ## Protocols
 
@@ -2615,6 +2702,16 @@ Use each case as a separate test. Unless stated otherwise each mutation starts f
 | C41 | Target · T4 | Remove the Declined match arm | Non-exhaustive match naming the missing variant |
 | C42 | Target · O3 | Pass a two-coordinate argument to the three-column example across a module boundary | Primary argument site, related matrix declaration, both dimensions |
 
+### Module labels
+
+| ID | Scope and rule | Input or change | Expected observation |
+|---|---|---|---|
+| C90 | Target · E9 | Label a `let`, a parameter, a result, a field and an array element. Then label a constant, a cast target, `Checked<secret u64>` and `()`, and write `secret [public u8; 2]`. Name a parameter `secret`. | The first five are accepted. Each of the next five is rejected with L0411. The name is accepted. |
+| C91 | Target · E10 | Put a secret operand at every sink of E10, once directly and once through an imported function. Run `same` and each change to it. | The listed code directly, L0402 at the call through the function. `same` gives one release and no error. |
+| C92 | Target · E10 | Store a secret in one field of a structure and in one array element, then branch on the other field and the other element. Branch in a loop on a variable that the same loop later sets to a secret. Assign a secret to a `public` variable after an inner block declares the same name. | The field is accepted. The element and the loop variable are L0401. The assignment is L0409. |
+| C93 | Target · E11 | Release a structure with a `secret` field and branch on the field. Release the field instead. Omit the reason, use `""`, release a constant expression and release inside a constant. | L0401, then accepted. L0410 twice, a warning L0412, then rejected. |
+| C94 | Target · E10, E12 | Import `std/prims.mb` and pass a secret scalar to `prim_sw_smul_vt`, then to `prim_sw_smul`. Separately import a function that releases its argument and audit the root. | L0407 at the first call. The second is accepted. The audit lists the release in the imported file. |
+
 ### Draft 0.3 acceptance cases
 
 | ID | Scope and rule | Input or change | Expected observation |
@@ -2663,6 +2760,7 @@ Use each case as a separate test. Unless stated otherwise each mutation starts f
 
 | Area | Decision | Rules | Cases |
 |---|---|---|---|
+| Module labels | Labels outside type identity, sinks checked through every call, releases listed by `audit` | [E9–E12](#secrecy-labels) | C90–C94 |
 | Numeric precision | Fixed compile-time widths with profile limits and one execution budget | [T6–T8](#wide-integers) | C43–C46 |
 | Role composition | Static families, named peers, replay by default and opt-in FIFO | [H5–H9](#role-families-and-composition) | C47–C52 |
 | Sampling | Explicit uniform sampling with replacement, versioned replay and counted exclusions | [F6–F8](#reproducible-sampling) | C53–C56 |
