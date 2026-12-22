@@ -363,6 +363,18 @@ a seed from the OS, printed to stderr as `seed: 0x...`. A protocol without draws
 seed only if `--seed` gives one. The transcript lists the sends of the steps, not the
 imports.
 
+Steps are optional, and `verify Role {}` accepts whenever the role reaches it. A `verify`
+block without a role checks the final values of several roles, secrets included, after every
+role verification:
+
+```text
+verify { assert Alice.left == Bob.right; }
+```
+
+All such blocks are one check. The transcript ends with `verify: PASS` or `verify: FAIL`, and
+the check stops at its first false assertion. If a role it reads was rejected or blocked, it
+does not run, and the transcript has `verify line N: NOT RUN` for each of its assertions.
+
 The secrecy of messages is not checked yet, so these are refused at the send with `L0460`:
 
 - a value that depends on a draw or a secret, however it was computed;
@@ -408,6 +420,7 @@ DIR/Approval/builds/<sha256>/        one immutable build, named by its build.jso
     Approval.manifest.json           milkybar-proto-manifest-5
     Client.mbvm                      one artifact per acting role
     Client.mbvm.<entry>.manifest.json
+    Approval.verify_global.mbvm      with its sidecar, for `verify { .. }` without a role
 ```
 
 A build is staged in `DIR/Approval`, loaded and verified there, renamed into

@@ -245,6 +245,13 @@ each named by its index:
 - transitions are in execution order, so the only successor of a transition is
   the next one.
 
+`Plan::global` is the check of the protocol as a whole: the assertions of all `verify`
+blocks without a role, in source order, and the bindings they read, named `Role.name`. No
+role performs it (R7), so it is no transition. An empty block of this kind adds nothing to
+the plan and stays in `Checked::protocol`, where the input of `scan` will need it. An empty
+`verify Role {}` is a transition that does nothing, since the role then accepts when it
+reaches it (R9).
+
 Entry boundaries are those of "Entries" above: in a step, a receive after a
 computation, a draw or a send starts another entry. The items of role bodies become
 setup entries, one for each pass of `Protocol::setup` in which the role acts, and draws
@@ -292,6 +299,8 @@ the threat block by reference. A protocol that declares a primitive, a `psk` or
 a `hash` is refused as not compilable. No command routes a legacy file through
 it.
 
+`Plan::global` corresponds to `Legacy::global`, which holds the spans of the assertions.
+
 A computation is a whole statement of a role block, with the statements inside it.
 `plan/walk.rs` visits it with the names it declares itself, which are no bindings. An
 assignment to a binding both reads and writes it: a branch not taken, or an assignment to
@@ -310,7 +319,9 @@ never a program. The secrecy check then runs as it does for `milkybar compile`.
 
 - `Direct::lower(profile)` gives the `Artifacts` that `artifact::Vm` runs, one
   per acting role. `Artifacts::source` is empty: spans index `Artifacts::sources`,
-  the user's files.
+  the user's files. The whole check is `verify_global`, in an artifact of its own, with one
+  state parameter `state_ROLE` for each role it reads. It loads only the bindings it reads,
+  runs after every other entry and is left out if one of those roles has stopped.
 - `Direct::run_with(exec, draws, network)` also takes the source of the draws. It is asked
   for a draw when an entry that takes it or a later one starts, so the order is that of the
   source, and never for a draw of a role that has stopped. An entry takes all its draws when it starts
@@ -358,8 +369,8 @@ uses is `L0460`, since the program is valid and only its lowering is unavailable
 
 The variables of a generated entry are named `entry::NAME` and the nested locals of a role
 statement `local::NAME`. No source can spell either, so none of them captures another or a
-constant. The parameters `state`, `msgs` and `rand` appear in the manifest and keep their
-names; a root constant with one of these names is `L0460`.
+constant. The parameters `state`, `msgs`, `rand` and `state_ROLE` appear in the manifest and
+keep their names; a root constant with one of these names is `L0460`.
 
 ## Randomness
 

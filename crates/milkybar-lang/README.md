@@ -2394,7 +2394,12 @@ Role scopes. Each role has one session scope shared by its step blocks and
 receiver's scope; a second binding under the same name is an error.
 `Checked::protocol` is the root's protocol with typed statements, in source
 order; `milkybar_proto::plan` turns it into entries. Only a `let` directly in a role
-block joins the session scope, and only its role can assign to it. `Checked::with_items` checks
+block joins the session scope, and only its role can assign to it. Steps are optional and a
+`verify` block may be empty (R9). `verify { .. }` without a role is checked after all others
+in a scope of its own, which holds every session binding of every role as `Role.name` (R8).
+The linker turns the member access into that one name, which no source can spell, so nothing
+after it needs a second kind of variable. In a role, a local or a constant with the name of
+a role is an ordinary value; otherwise `Role.name` there is `L0464`. `Checked::with_items` checks
 those entries, given as `ast` nodes, together with the module's functions.
 
 Role bodies. `Protocol::setup` holds the items of all role bodies in the order they run.

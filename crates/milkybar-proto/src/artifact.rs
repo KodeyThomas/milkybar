@@ -17,12 +17,16 @@ pub struct Artifacts {
 }
 
 impl Artifacts {
-    pub(crate) fn direct(sources: SourceMap, roles: Vec<Option<LoweredSet>>) -> Self {
+    pub(crate) fn direct(
+        sources: SourceMap,
+        roles: Vec<Option<LoweredSet>>,
+        global_verify: Option<LoweredSet>,
+    ) -> Self {
         Self {
             source: String::new(),
             sources,
             roles,
-            global_verify: None,
+            global_verify,
             point_wire: None,
         }
     }

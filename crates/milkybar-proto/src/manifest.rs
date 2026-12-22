@@ -148,7 +148,7 @@ pub fn direct_to_json(direct: &Direct, a: &Artifacts, profile: &Profile) -> Resu
         messages: direct.messages.clone(),
         draws: direct.draws.clone(),
         schedule: direct.schedule.clone(),
-        global_verify: None,
+        global_verify: direct.global_verify.clone(),
         asserts: Vec::new(),
         imports: String::new(),
         libraries: String::new(),
