@@ -548,7 +548,7 @@ fn f6_an_enum_without_payloads_is_enumerated_and_sampled_in_order() {
     let [p, q] = &checked.properties[..] else {
         panic!("{:?}", checked.properties);
     };
-    let domain = Domain::new(&p.params, structs).unwrap();
+    let domain = Domain::new(&checked.program, &p.params).unwrap();
     let mut seen = Vec::new();
     let run = domain.enumerate(10, |input| {
         seen.push(describe(&p.params, &[], structs, input));
@@ -577,7 +577,7 @@ fn f6_an_enum_without_payloads_is_enumerated_and_sampled_in_order() {
         drawn,
         ["s = Suit::Clubs, b = false", "s = Suit::Hearts, b = true"]
     );
-    assert!(Domain::new(&q.params, structs).is_err());
+    assert!(Domain::new(&checked.program, &q.params).is_err());
     assert!(Sampler::new(&checked.program, &q.params).is_err());
     let held = Value::Struct(vec![Value::Int(U256::ONE), Value::Bool(true)]);
     assert_eq!(

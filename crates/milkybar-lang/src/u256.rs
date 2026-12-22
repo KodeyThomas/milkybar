@@ -49,6 +49,13 @@ impl U256 {
         self.fits_u64().then(|| self.limbs[0])
     }
 
+    pub fn to_u128(self) -> Option<u128> {
+        let [low, high, 0, 0] = self.limbs else {
+            return None;
+        };
+        Some(u128::from(high) << 64 | u128::from(low))
+    }
+
     pub fn bit_len(self) -> u32 {
         for i in (0..4).rev() {
             if self.limbs[i] != 0 {
