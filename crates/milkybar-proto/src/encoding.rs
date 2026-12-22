@@ -5,7 +5,7 @@ use std::ops::RangeInclusive;
 use milkybar_core::group::{Elem, Fq, GroupId};
 use milkybar_lang::integer::Integer;
 use milkybar_lang::ir::ByteOrder;
-use milkybar_lang::preview::Curve;
+use milkybar_lang::preview::{Curve, Element};
 use milkybar_lang::{Bits, IntType, WideInt};
 
 use crate::{Backend, Ty};
@@ -27,9 +27,7 @@ pub enum Encoding {
         modulus: Integer,
         order: ByteOrder,
     },
-    Residue {
-        modulus: Integer,
-    },
+    Element(Element),
     Scalar(Curve),
     Point(Curve),
     /// A `Bytes<N>`, which is its N bytes.
@@ -50,7 +48,7 @@ pub enum Defect {
     Length { expected: usize, found: usize },
     Bool(u8),
     Field { modulus: Integer },
-    Residue { modulus: Integer },
+    Element(Element),
     Scalar,
     Point,
     Variant { index: u32, variants: usize },
@@ -90,7 +88,7 @@ impl fmt::Display for Encoding {
                 };
                 write!(f, "field-{}-{order}", modulus.to_hex())
             }
-            Self::Residue { modulus } => write!(f, "residue-{}-be", modulus.to_hex()),
+            Self::Element(element) => write!(f, "{element}-be"),
             Self::Scalar(curve) | Self::Point(curve) => {
                 f.write_str(&Backend::of_curve(Some(*curve)).encoding(self.storage()))
             }
@@ -139,7 +137,13 @@ impl fmt::Display for Defect {
             Self::Field { modulus } => {
                 write!(f, "a field value is below {}", modulus.to_hex())
             }
-            Self::Residue { modulus } => write!(f, "a residue is below {}", modulus.to_hex()),
+            Self::Element(element) => {
+                write!(
+                    f,
+                    "a value of {element} is at most {}",
+                    element.largest_value().to_hex()
+                )
+            }
             Self::Scalar => f.write_str("a `Scalar` is below the order of its group"),
             Self::Point => f.write_str("these bytes are the encoding of no `Point`"),
             Self::Variant { index, variants } => {
@@ -173,7 +177,7 @@ impl Encoding {
             Self::Point(_) => Some("Point".into()),
             Self::Bytes(len) => Some(Ty::Bytes(*len).name()),
             Self::Field { .. }
-            | Self::Residue { .. }
+            | Self::Element(_)
             | Self::Array(..)
             | Self::Struct(_)
             | Self::Enum(_)
@@ -201,7 +205,7 @@ impl Encoding {
             Self::Int(int) => int.width() as usize / 8,
             Self::Wide(int) => int.bits as usize / 8,
             Self::Field { modulus, .. } => modulus.bit_len().div_ceil(8) as usize,
-            Self::Residue { modulus } => residue_len(modulus),
+            Self::Element(element) => element.encoded_len(),
             Self::Scalar(curve) | Self::Point(curve) => {
                 Backend::of_curve(Some(*curve)).wire_len(self.storage())
             }
@@ -239,7 +243,7 @@ impl Encoding {
             | Self::Int(_)
             | Self::Wide(_)
             | Self::Field { .. }
-            | Self::Residue { .. }
+            | Self::Element(_)
             | Self::Scalar(_)
             | Self::Point(_)
             | Self::Bytes(_) => false,
@@ -260,7 +264,7 @@ impl Encoding {
             | Self::Int(_)
             | Self::Wide(_)
             | Self::Field { .. }
-            | Self::Residue { .. }
+            | Self::Element(_)
             | Self::Scalar(_)
             | Self::Point(_)
             | Self::Bytes(_) => (self.len(), self.len()),
@@ -398,14 +402,12 @@ impl Encoding {
                 wire[start] ^= 1;
             }
             Self::Field { modulus, order } => {
-                wire.extend(plus_one(sent.split_off(..self.len())?, modulus, *order));
+                let largest = modulus - &1.into();
+                wire.extend(plus_one(sent.split_off(..self.len())?, &largest, *order));
             }
-            Self::Residue { modulus } => {
-                wire.extend(plus_one(
-                    sent.split_off(..self.len())?,
-                    modulus,
-                    ByteOrder::Big,
-                ));
+            Self::Element(element) => {
+                let sent = sent.split_off(..self.len())?;
+                wire.extend(plus_one(sent, &element.largest_value(), ByteOrder::Big));
             }
             Self::Scalar(curve) => {
                 let group = group_id(*curve);
@@ -495,7 +497,7 @@ impl Encoding {
             | Self::Int(_)
             | Self::Wide(_)
             | Self::Field { .. }
-            | Self::Residue { .. }
+            | Self::Element(_)
             | Self::Scalar(_)
             | Self::Bytes(_) => vec![0; self.len()],
         }
@@ -540,13 +542,12 @@ impl Encoding {
                     Err(Defect::Field { modulus })
                 }
             }
-            Self::Residue { modulus } => {
-                let bytes = delivery.take(self.len())?;
-                if Integer::from_be_bytes(bytes) < *modulus {
+            Self::Element(element) => {
+                let bytes = delivery.take(element.encoded_len())?;
+                if Integer::from_be_bytes(bytes) <= element.largest_value() {
                     Ok(())
                 } else {
-                    let modulus = modulus.clone();
-                    Err(Defect::Residue { modulus })
+                    Err(Defect::Element(element.clone()))
                 }
             }
             Self::Scalar(curve) => {
@@ -593,19 +594,19 @@ impl Encoding {
     }
 }
 
-pub(crate) fn residue_len(modulus: &Integer) -> usize {
-    (modulus - &1.into()).bit_len().div_ceil(8) as usize
-}
-
-/// The value after this one below `modulus`, which 0 follows.
-fn plus_one(value: &[u8], modulus: &Integer, order: ByteOrder) -> Vec<u8> {
+/// The value after this one, or 0 after the largest.
+fn plus_one(value: &[u8], largest: &Integer, order: ByteOrder) -> Vec<u8> {
     let mut bytes = value.to_vec();
     if order == ByteOrder::Little {
         bytes.reverse();
     }
-    let next = &Integer::from_be_bytes(&bytes) + &1.into();
-    let next = if next < *modulus { next } else { Integer::ZERO };
-    bytes = next.to_be_bytes(value.len());
+    let value = Integer::from_be_bytes(&bytes);
+    let next = if value < *largest {
+        &value + &1.into()
+    } else {
+        Integer::ZERO
+    };
+    bytes = next.to_be_bytes(bytes.len());
     if order == ByteOrder::Little {
         bytes.reverse();
     }
@@ -732,10 +733,8 @@ fn basic(word: &str, curve: Option<Curve>) -> Option<Encoding> {
             .filter(|len| (1..=MAX_BYTES).contains(len))?;
         return Some(Encoding::Bytes(len));
     }
-    let modulus = |digits| Integer::parse(digits, 16).filter(|modulus| modulus.bit_len() > 1);
-    if let Some(residue) = word.strip_prefix("residue-0x") {
-        let modulus = modulus(residue.strip_suffix("-be")?)?;
-        return Some(Encoding::Residue { modulus });
+    if let Some(element) = word.strip_suffix("-be").and_then(Element::parse) {
+        return Some(Encoding::Element(element));
     }
     let Some(field) = word.strip_prefix("field-0x") else {
         let int = word.strip_suffix("-be").unwrap_or(word);
@@ -747,7 +746,7 @@ fn basic(word: &str, curve: Option<Curve>) -> Option<Encoding> {
         "le" => ByteOrder::Little,
         _ => return None,
     };
-    let modulus = modulus(digits)?;
+    let modulus = Integer::parse(digits, 16).filter(|modulus| modulus.bit_len() > 1)?;
     Some(Encoding::Field { modulus, order })
 }
 
@@ -787,6 +786,8 @@ mod tests {
             "field-0xd01-le",
             "field-0x11-be",
             "residue-0x2-be",
+            "binary-0x2-be",
+            "[binary-0x11b-be; 2]",
             "[residue-0x10000000000000000000000000000000000000000000000000000000000000001-be; 2]",
             "scalar-le32",
             "point-ristretto255",
@@ -824,6 +825,8 @@ mod tests {
             ("field-0x11-be", &[16], &[0]),
             ("field-0xd01-le", &[0xff, 1], &[0, 2]),
             ("residue-0xc-be", &[11], &[0]),
+            ("binary-0x11b-be", &[254], &[255]),
+            ("binary-0x11b-be", &[255], &[0]),
             ("[u8; 3]", &[1, 2, 3], &[0, 2, 3]),
             ("{none: {}, on: bool-u8, id: u8}", &[0, 9], &[1, 9]),
             ("enum(A: u8, B)", &[0, 0, 0, 0, 5], &[0, 0, 0, 0, 4]),
@@ -934,6 +937,11 @@ mod tests {
             "residue-0x1-be",
             "residue-0x0-be",
             "residue-12-be",
+            "binary-0x11b",
+            "binary-0x11b-le",
+            "binary-0x11B-be",
+            "binary-0x1-be",
+            "binary-283-be",
             "[u8]",
             "[u8; ]",
             "[u8;2]",
