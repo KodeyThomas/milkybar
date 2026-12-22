@@ -219,6 +219,9 @@ exits 3, because nothing was verified.
 A leak has its own code, as `VIOLATED` does, so a script can tell a leak from a
 file that does not compile.
 
+With `--unified`, `lower ct` samples a function of a unified root, `pub` or not, after
+every check of `check --unified`. Its options, output and exit codes are the same.
+
 ## `milkybar check` and `milkybar lang check`
 
 Both accept `-` to read from standard input (use `./-` for a literal file named

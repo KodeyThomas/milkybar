@@ -710,6 +710,10 @@ const COMMANDS: &[Command] = &[
             rep_opt("--arg", "NAME=VALUE", "pin a public parameter value"),
             opt("--samples", "N", "number of samples"),
             opt("--seed", "N", "PRNG seed"),
+            switch(
+                "--unified",
+                "read the file as the unified language (preview)",
+            ),
             rep_opt(
                 "--bytes-arg",
                 "NAME=K",

@@ -398,6 +398,34 @@ pub fn plain_check(root: &str, loaded: Loaded) -> (Result<Program, SourceMap>, F
     }
 }
 
+/// The program of a root whose functions a tool runs one at a time, after every check that a
+/// `check` without `--all` makes.
+pub fn functions(path: &str, max_integer_bits: u64) -> Program {
+    let (display, text) = crate::root::read_input(path, None).unwrap_or_else(|message| {
+        eprintln!("error: {message}");
+        process::exit(1)
+    });
+    let root = crate::root::logical_root(display);
+    let loaded = preview::check_within(&root, max_integer_bits, |path| {
+        crate::root::module_text(&root, &text, path)
+    });
+    let (program, findings) = plain_check(&root, loaded);
+    let sources = program
+        .as_ref()
+        .map_or_else(|sources| sources, Program::sources);
+    for (_, finding) in &findings {
+        finding.print(sources);
+    }
+    let errors = findings.iter().filter(|(_, f)| f.is_error()).count();
+    match program {
+        Ok(program) if errors == 0 => program,
+        _ => {
+            eprintln!("\n{errors} error(s)");
+            process::exit(1)
+        }
+    }
+}
+
 fn check(report: &mut Report, root: &str, loaded: Loaded) {
     let started = Instant::now();
     match plain_check(root, loaded) {

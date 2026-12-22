@@ -63,7 +63,7 @@ impl Finding {
         }
     }
 
-    fn is_error(&self) -> bool {
+    pub fn is_error(&self) -> bool {
         self.diagnostic.severity == Severity::Error
     }
 
@@ -87,7 +87,7 @@ impl Finding {
         diagnostic_json_v2(sources.registry(), &self.shared(stage, sources))
     }
 
-    fn print(&self, sources: &SourceMap) {
+    pub fn print(&self, sources: &SourceMap) {
         if self.placed {
             eprint!("{}", crate::diag::render_lang(&self.diagnostic, sources));
         } else {
