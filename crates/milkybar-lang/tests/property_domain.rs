@@ -1,6 +1,6 @@
-use milkybar_lang::property::{Case, Coverage, Domain, End, describe};
+use milkybar_lang::property::{Case, Coverage, Domain, End, Sampler, describe};
 use milkybar_lang::value::Value;
-use milkybar_lang::{Bits, Type, U256};
+use milkybar_lang::{Bits, Type, U256, compile};
 
 fn params(types: &[Type]) -> Vec<(String, Type)> {
     let names = ["a", "b", "c"];
@@ -14,7 +14,7 @@ fn order(types: &[Type], max_cases: u64) -> (Vec<String>, End<()>) {
     let domain = Domain::new(&params).unwrap();
     let mut seen = Vec::new();
     let run = domain.enumerate(max_cases, |input| {
-        seen.push(describe(&params, input));
+        seen.push(describe(&params, &[], input));
         Ok(Case::Completed)
     });
     assert_eq!(
@@ -127,5 +127,61 @@ fn a_type_without_an_enumeration_is_refused() {
     for ty in [Type::Bytes, Type::Array(Box::new(Type::Bool), 2)] {
         let params = params(&[Type::Bool, ty]);
         assert_eq!(Domain::new(&params).unwrap_err(), &params[1]);
+    }
+}
+
+const STREAM: [u8; 8] = [0x2c, 0x34, 0xce, 0x1d, 0xf2, 0x3b, 0x83, 0x8c];
+
+const ITEMS: &str = "field F = 17u256;
+field Wide = 0x7FFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFEDu256;
+struct Row { a: u8, f: F }
+fn p(row: Row, wide: Wide, big: u256, none: [u16; 0], many: [u8; 65537], most: [u8; 65536]) -> bool { return true; }
+";
+
+fn sampled(param: usize, requested: u64, bytes: &[u8]) -> (Vec<String>, usize) {
+    let program = compile(ITEMS).unwrap();
+    let params = &program.funcs[0].params[param..=param];
+    let mut read = 0;
+    let mut seen = Vec::new();
+    let run = Sampler::new(&program, params).unwrap().sample(
+        requested,
+        |out| {
+            out.copy_from_slice(&bytes[read..read + out.len()]);
+            read += out.len();
+        },
+        |input| {
+            seen.push(describe(params, &program.structs, input));
+            Ok::<_, ()>(Case::Completed)
+        },
+    );
+    assert_eq!((run.attempted, run.end), (requested, End::Sampled));
+    (seen, read)
+}
+
+#[test]
+fn a_sample_discards_bytes_beyond_its_domain_and_keeps_its_slot() {
+    let rows = ["row = Row { a: 44, f: 14 }", "row = Row { a: 29, f: 3 }"];
+    let (seen, read) = sampled(0, 2, &STREAM);
+    assert_eq!((seen.as_slice(), read), (&rows.map(String::from)[..], 7));
+    assert_eq!(sampled(3, 3, &[]), (vec!["none = []".to_string(); 3], 0));
+
+    let mut wide = [0xff; 64];
+    wide[32..].fill(0);
+    wide[63] = 7;
+    assert_eq!(sampled(1, 1, &wide), (vec!["wide = 7".to_string()], 64));
+    let all = U256::MAX.to_string();
+    assert_eq!(sampled(2, 1, &wide), (vec![format!("big = {all}")], 32));
+}
+
+#[test]
+fn a_type_without_a_uniform_choice_is_refused() {
+    let program = compile(ITEMS).unwrap();
+    let declared = &program.funcs[0].params;
+    assert_eq!(Sampler::new(&program, declared).unwrap_err(), &declared[4]);
+    assert!(Sampler::new(&program, &declared[5..]).is_ok());
+    let huge = Type::Array(Box::new(Type::bytes(u64::MAX)), u64::MAX);
+    for ty in [Type::Bytes, Type::Unit, huge] {
+        let params = params(&[Type::Bool, ty]);
+        assert_eq!(Sampler::new(&program, &params).unwrap_err(), &params[1]);
     }
 }
