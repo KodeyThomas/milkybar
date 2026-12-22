@@ -820,6 +820,34 @@ fn an_unfinished_domain_is_never_exhaustive_or_sampled() {
 }
 
 #[test]
+fn an_input_without_an_enumeration_stays_unchecked() {
+    let ws = Workspace::new("aggregate");
+    let pair = "struct Pair { a: u8, b: bool }\n";
+    let test = "test \"t\" { assert true; }\n";
+    for input in ["Pair", "[bool; 2]", "[u8; 1]"] {
+        ws.write(
+            "p.mb",
+            &format!("{pair}property p(n: u8, x: {input}) {{ assert n == n; }}\n{test}"),
+        );
+        let (stream, property) = ws.property("");
+        assert_eq!(stream.status("test"), "passed", "{input}");
+        assert_eq!(stream.status("property"), "unsupported", "{input}");
+        assert_eq!(counts(&property), ("unchecked", 0, 0, None));
+        let reason = format!("the input `x: {input}` cannot be enumerated");
+        assert_eq!(property.reason, Some(reason));
+        assert_eq!(stream.sites(), [("property", "L0460", 2, 10)]);
+    }
+    ws.write(
+        "p.mb",
+        &format!(
+            "{pair}property p(a: u8, b: bool) {{ let x = Pair {{ a: a, b: b }}; let y = [x.a; 2]; assert y[1] == a; }}\n"
+        ),
+    );
+    let (_, property) = ws.property("");
+    assert_eq!(counts(&property), ("exhaustive", 512, 512, None));
+}
+
+#[test]
 fn a_failed_test_does_not_hide_the_properties() {
     let ws = Workspace::new("both");
     let source = example("small_cap.mb");

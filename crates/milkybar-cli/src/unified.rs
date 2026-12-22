@@ -9,6 +9,7 @@ use std::process;
 
 use milkybar_core::codes;
 use milkybar_lang::preview::{self, Checked, Loaded};
+use milkybar_lang::property::Domain;
 use milkybar_lang::value::Value;
 use milkybar_lang::{
     Diagnostic, InterpOptions, Severity, SourceMap, Span, audit, ir, pretty_type, secrecy,
@@ -515,12 +516,6 @@ impl Compiler<'_> {
         Some(lowered)
     }
 
-    fn properties(&self, lowering: &mut Lowering, program: &ir::Program) -> Vec<Lowered> {
-        (self.checked.properties.iter())
-            .filter_map(|property| self.function(lowering, program, &property.name))
-            .collect()
-    }
-
     fn tests(&self, lowering: &mut Lowering) -> Vec<(LoweredTestDriver, Lowered)> {
         let mut lowered = Vec::new();
         for mut test in lower_test_drivers(&self.checked.program, lowering.profile) {
@@ -540,7 +535,10 @@ impl Compiler<'_> {
             self.function(&mut lowering, &self.checked.program, name);
         }
         self.tests(&mut lowering);
-        self.properties(&mut lowering, &self.checked.with_properties());
+        let program = self.checked.with_properties();
+        for property in &self.checked.properties {
+            self.function(&mut lowering, &program, &property.name);
+        }
         lowering.settle(report, self.sources);
     }
 
@@ -566,7 +564,12 @@ impl Compiler<'_> {
             Some(profile) => {
                 let mut lowering = Lowering::new(&self.checked.program, profile, Vec::new());
                 let tests = self.tests(&mut lowering);
-                let lowered = self.properties(&mut lowering, &program);
+                let lowered = (properties.iter())
+                    .map(|property| {
+                        Domain::new(&property.params).ok()?;
+                        self.function(&mut lowering, &program, &property.name)
+                    })
+                    .collect();
                 if !lowering.settle(report, self.sources) {
                     leave_unchecked(report, self.checked);
                     return;
@@ -603,7 +606,7 @@ impl Compiler<'_> {
             let findings: Vec<_> = (properties.iter().enumerate())
                 .filter_map(|(index, property)| {
                     let mut run = |input: &[Value]| engine.run(index, property, input);
-                    evaluate(report, property, max_cases, &mut run).err()
+                    evaluate(report, &program, property, max_cases, &mut run).err()
                 })
                 .collect();
             report.settle(Stage::Property, &findings, self.sources);

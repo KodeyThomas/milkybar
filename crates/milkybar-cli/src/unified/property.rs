@@ -1,7 +1,7 @@
 use milkybar_core::codes;
 use milkybar_lang::property::{Domain, End, Enumeration};
 use milkybar_lang::value::Value;
-use milkybar_lang::{CallFailure, Diagnostic, InterpOptions, call_function, ir};
+use milkybar_lang::{CallFailure, Diagnostic, InterpOptions, call_function, ir, pretty_type};
 use milkybar_lower::Lowered;
 use milkybar_vm::Profile;
 
@@ -10,7 +10,7 @@ use super::{execute, interpreted, source_finding};
 
 pub enum Engine<'a> {
     Interpreter(&'a ir::Program),
-    Vm(Vec<Lowered>, &'a Profile),
+    Vm(Vec<Option<Lowered>>, &'a Profile),
 }
 
 impl Engine<'_> {
@@ -30,7 +30,9 @@ impl Engine<'_> {
                 }
             }
             Self::Vm(lowered, profile) => {
-                execute("it", property.span, &lowered[index], input, profile)
+                let lowered = lowered[index].as_ref();
+                let lowered = lowered.expect("a property with a domain is lowered");
+                execute("it", property.span, lowered, input, profile)
             }
         };
         result.map(drop)
@@ -39,6 +41,7 @@ impl Engine<'_> {
 
 pub fn evaluate(
     report: &Report,
+    program: &ir::Program,
     property: &ir::FuncDef,
     max_cases: u64,
     run: &mut dyn FnMut(&[Value]) -> Result<(), Finding>,
@@ -53,14 +56,15 @@ pub fn evaluate(
     let domain = match Domain::new(&property.params) {
         Ok(domain) => domain,
         Err((name, ty)) => {
-            let reason = format!("inputs like `{name}: {ty}` cannot be enumerated");
+            let ty = pretty_type(program, ty);
+            let reason = format!("the input `{name}: {ty}` cannot be enumerated");
             result.outcome = "unchecked";
             result.reason = Some(&reason);
             report.property(&result);
-            return Err(source_finding(Diagnostic::error(
-                codes::LANG_UNSUPPORTED,
-                format!("property `{}` is unchecked: {reason}", property.name),
-                property.span,
+            let message = format!("property `{}` is unchecked: {reason}", property.name);
+            let error = Diagnostic::error(codes::LANG_UNSUPPORTED, message, property.span);
+            return Err(source_finding(error.with_help(
+                "take `bool` and integer inputs and build the value from them",
             )));
         }
     };
