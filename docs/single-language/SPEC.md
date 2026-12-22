@@ -12,11 +12,15 @@ This is the reference for implementing the unified language. It defines what a p
 | P9–P10, user-visible results | [Outcomes](#outcomes), [conformance](#conformance) | Both versions of Approval |
 | Later language features | [Algebra](#algebra), [events](#events), [properties](#properties) | C10–C18 and [the complete target example](#quota) |
 | Role helpers and communication | [Effect vocabulary](#effect-vocabulary), [stateful helpers](#stateful-helpers), [messages](#message-and-storage-lifetimes) | C19–C26 |
+| Labels, built-ins and buffers | [Secrecy labels](#secrecy-labels), [built-in functions](#built-in-functions), [byte buffers](#byte-buffers) | C90–C99 |
 | Mathematical libraries | [Supported domains](#supported-mathematical-domains), [rings and fractions](#rings-and-fractions), [linear algebra](#vectors-and-matrices), [polynomials](#polynomials) | C27–C36 |
 | Property coverage and composition | [Claims](#choose-the-scope-of-a-claim), [dispatch](#one-event-at-a-time), [diagnostics](#required-diagnostics) | C37–C42 |
 | Widths, role families, sampling and formats | [Draft 0.3 decisions](#draft-03-decisions) | C43–C62 |
 | Generics, operators, groups and encodings | [Constant parameters](#constant-parameters) to [canonical encodings](#canonical-encodings) | C63–C79 and [the three complete programs](#three-complete-programs) |
-| Participant indices and many-party protocols | [Identity](#which-participant-is-this) to [bounds](#bounds) | C80–C89 and both worked programs |
+| Secrecy codes | [Sequential labels](#labels-in-sequential-protocols), [codes](#codes-for-the-label-checks) | C101–C110 |
+| Hashes, declared primitives and counters | [Primitives](#primitives) | C130–C145 |
+| Protocols without steps, global and empty verification | [Verification across roles](#verification-across-roles) | C111–C114 |
+| Participant indices and many-party protocols | [Identity](#which-participant-is-this) to [bounds](#bounds) | C80–C89, C100 and both worked programs |
 
 ## Status
 
@@ -319,6 +323,16 @@ as
 
 **X3. Target.** Unsuffixed decimal integers take the expected numeric type or default to `u64`. Reject out-of-range literals. Integer operands have the same type except for shifts. Checked arithmetic and narrowing casts reject overflow in constant evaluation and trap on overflow at runtime. The operators `+%`, `-%` and `*%` wrap to the operand width. Integer division truncates toward zero. Remainder has the sign of the dividend when nonzero. A zero divisor traps. Signed minimum divided by −1 overflows. Keep the [existing unsigned shift and indexing rules](../../lib/lang/README.md). Fixed byte concatenation `++` adds lengths with a checked size bound.
 
+For a signed type `iN` the following also holds.
+
+- A `-` directly before an integer literal belongs to the literal. `-128i8` is in range and `128i8` is not.
+- Any other unary `-` is checked and overflows for the minimum.
+- `+%`, `-%` and `*%` give the two's-complement value of width N.
+- The remainder of the minimum and −1 is zero. Only the division overflows.
+- Comparison orders the mathematical values.
+- There are no shifts, no `&`, `|` and `^`, and no `~`. A shift amount, an index and an array length stay unsigned.
+- A `for` loop may have signed bounds.
+
 **X4. Target.** `let mut` permits reassignment of an initialized local of the same type. A block introduces lexical scope. An `if` evaluates only the selected branch. A loop `for i in lo..hi` evaluates each bound once, visits increasing values starting at lo and excludes hi. An empty or reversed range runs zero iterations. The index is immutable. Only values definitely initialized on every path may be read. A return exits its own function.
 
 ### Evaluation examples
@@ -343,8 +357,150 @@ fn quotient_or_zero(n: u64, d: u64) -> u64 {
 | `x + 1u8` with runtime `x = 255u8` | Overflow trap |
 | `x +% 1u8` with the same input | Zero |
 | `1u8 + 1u64` | Static type error before arithmetic |
+| `-7i8 / 2` and `-7i8 % 2` | −3 and −1 |
+| `-128i8 -% 1` | 127 |
+| `-x` with runtime `x = -128i8` | Overflow trap |
+| `x as u8` with runtime `x = -1i8` | Overflow trap |
+| `-1i8 >> 1u8` | Static type error |
 
 **X6. Target.** Test loops at both bounds. For `for i in 2..5` the body observes 2, 3 and 4. Changing either original bound inside the body cannot change those iterations. Changing `i` is invalid. An empty range never executes an assertion inside the loop.
+
+### Built-in functions
+
+**X7. Target.** The functions below belong to the language and are available in every module without an import. They are pure. All arguments are evaluated once, in source order. None of them draws, reads state or communicates.
+
+| Call | Result | Trap |
+|---|---|---|
+| `select(c, a, b)` with `c: bool` and both a and b of one unsigned integer type, `bool` or a named field | a if c holds, otherwise b | None of its own. Both a and b are evaluated, so a trap in either one always happens. |
+| `checked_add(a, b)`, `checked_sub`, `checked_mul` on one type `uN` | `Checked<uN>`. `ok` says whether the exact result fits and `v` is the result modulo 2ᴺ. | None |
+| `saturating_add(a, b)`, `saturating_sub`, `saturating_mul` on one type `uN` | `uN`. The exact result, or the nearest bound 0 or 2ᴺ − 1 if it does not fit. | None |
+| `len(x)` for `bytes` or `[T; N]` | The number of elements as a `u64`. The argument is evaluated. | None of its own |
+| `target_isa()` | The instruction set of the selected target as a `u16`, which is 2 for `vm-isa-2` | None |
+| `declassify(e, "reason")` | e, under E11 | None of its own |
+
+`Checked<T>` is a built-in structure with the fields `ok: bool` and `v: T`. Its name can be written as a type. A program cannot construct one with a literal.
+
+An unsuffixed literal takes the type of the other value operand. If both are unsuffixed, `select` and `saturating_*` use the expected type. `checked_*` then uses `u64`.
+
+Signed integers, structures, arrays and `bytes` are type errors except where the table names them. A constant initializer may call `len` and no other function here. A call to a built-in is not a statement of its own.
+
+Every function in the table runs in constant time and is no sink of E10. The result is secret if any argument is. This includes `ok`, so branching on it needs a release. The exceptions are `declassify` under E11, `len` and `target_isa()`, whose results are public. The interpreter returns the same `target_isa()` as the target it is compared with, as V3 requires.
+
+```milkybar
+test "built-in results" {
+    let sum = checked_add(255u8, 1);
+    assert(!sum.ok && sum.v == 0);
+    assert(checked_sub(0u16, 1).v == 65535);
+    assert(saturating_add(250u8, 10) == 255);
+    assert(saturating_sub(3u8, 10) == 0);
+    assert(select(false, 7u8, 9) == 9);
+    assert(len([1u8, 2, 3]) == 3);
+}
+```
+
+**X8. Target.** A built-in is never shadowed and never ignored. The names in X7 and the free functions in X9 are items of every module. Under N2 reject a function, constant, table, type, trait or import alias with such a name. This includes the type name `Checked`. Under N5 reject a role helper with such a name. The same holds in an imported module, exported or not. Report L0202 at the declaration, even if nothing calls it.
+
+An unqualified call to such a name therefore always means the built-in. `alias::len(b)` never resolves.
+
+Local variables, parameters, structure fields and associated functions may use the names. A call never refers to a local variable, so `select(true, 1u64, select)` calls the built-in with a local as its last argument. The associated functions in X9 are found through their field type and reserve nothing. A module may declare its own `reduce`.
+
+Adding a built-in reserves a name that programs may already use. It needs a new rule, never a silent change.
+
+**X9. Target.** A named field F with modulus m has these built-ins. Let K be the encoded `SIZE` of M25.
+
+| Call | Result | Trap |
+|---|---|---|
+| `inv(x)` | The inverse of x | x = 0, as a division by zero |
+| `try_inv(x)` | `Checked<F>`, with `ok` false and `v` 0 for x = 0 | None |
+| `sqrt(x)` | `Checked<F>`. The root whose canonical value is even, or `ok` false and `v` 0 if x is not a square. | None |
+| `pow(x, e)` with `e: u256` | x to the power e, and 1 for e = 0 | None |
+| `to_u256(x)` | The canonical value as a `u256` | None |
+| `to_le_bytes(x)`, `to_be_bytes(x)` | The canonical value as `[u8; K]` in the named byte order | None |
+| `F::from_u256(n)` | `Checked<F>`, with `ok` false and `v` 0 unless n < m | None |
+| `F::from_le_bytes(b)`, `F::from_be_bytes(b)` with `b: [u8; K]` | The same for the integer in b | None |
+| `F::reduce(n)` with `n: u256` | n modulo m | None |
+| `F::reduce_wide(lo, hi)` on two `u256` values | hi · 2²⁵⁶ + lo modulo m | None |
+| `F::reduce_le_bytes(b)`, `F::reduce_be_bytes(b)` with `b: [u8; 2 * K]` | The integer in b modulo m | None |
+
+The operand of a free function must be a field value. For an imported field write `alias::F::reduce(n)`. Reject another member name. M22 extends the widths of the exponent and of `reduce`. The other functions that name `u256` need a modulus of at most 256 bits. A constant initializer cannot call any of these functions.
+
+All of them run in constant time and are no sinks, except that the operand of `inv` must be public. For a secret use `try_inv`. Each result is secret if an argument is. Releasing the `ok` of a `try_inv` says that the value was not zero, so the reason should state why that is harmless.
+
+### Byte buffers
+
+**X10. Target.** Three types hold bytes. They never convert implicitly. Comparing or joining two different ones is a type error, even with the same content.
+
+| | `bytes` | `[u8; N]` | `Bytes<N>` |
+|---|---|---|---|
+| Purpose | Data of any length inside a computation | A fixed array under T2 | A protocol value of fixed width |
+| Length | Known at run time, may be 0 | Part of the type, may be 0 | Part of the type, 1 through 65,536 |
+| Message, draw or persistent field | No | Yes | Yes |
+| Join | `a + b` | No | `a ++ b` under X3 |
+| Slice | Run-time bounds, a `bytes` | No | Constant bounds and not empty, a `Bytes<hi - lo>` |
+| Index and `len` | Yes | Yes | No |
+| `==` | Stops at the first difference, a sink of E10 | Constant time | Equal widths only, constant time |
+
+L4 gives the type of a byte literal. The other operand of `==` or `+` and a `bytes` parameter count as an expected type. Every operand of `+` that is a literal is a `bytes`. A `let` without a type gives `Bytes<N>`, so write `let pad: bytes = b"\x80";` for a buffer. `b""` needs the expected type.
+
+A structure or an array may contain `bytes`. A target that cannot represent this must report it as unsupported at the type, never change the meaning. A `bytes` in a message or a persistent field is an unbounded layout under R6 and is rejected.
+
+**X11. Target.** These are the operations on a `bytes` value b of length n.
+
+| Expression | Result | Trap |
+|---|---|---|
+| `len(b)` | n as a `u64` | None |
+| `b[i]` | The `u8` at zero-based index i | Index out of bounds if i ≥ n |
+| `b[lo..hi]` | A new buffer with the bytes from lo up to but not including hi | Slice out of bounds unless lo ≤ hi ≤ n |
+| `a + b` | A new buffer of length `len(a) + n` | None of its own |
+| `a == b`, `a != b` | Whether length and content agree | None |
+| `b[i] = v;` for a `let mut` b and `v: u8` | Replaces one byte, the length stays n | Index out of bounds if i ≥ n |
+
+An index and each slice bound may have any unsigned type of its own. A value above 64 bits is out of bounds and is never truncated. Both bounds of a slice are written. `b[n..n]` is empty and valid. The length is not part of the type, so even a constant bound that is too large traps when it executes.
+
+An assignment evaluates v, then i, then checks the index. A slice evaluates b, lo and hi, then checks the bounds. Buffers have no order, no `as`, no arithmetic other than joining, and no assignment to a slice or past the end. Extend a buffer by joining. A buffer that outgrows the memory of the profile ends with resource exhaustion under V2, never with a shortened value.
+
+A constant may be a `bytes` literal, join, slice or `len`. A constant cannot index a buffer.
+
+**X12. Target.** Buffers are values under T1. Binding, passing, returning, slicing and joining copy the content. A slice never aliases its source, so a later assignment to either one does not change the other. An implementation may share storage only if no program can observe it.
+
+Convert explicitly and check the length first. Between `bytes` and `[u8; N]`, copy the bytes in a loop, as `fixed` does below. Between `Bytes<N>` and `[u8; N]`, use the `Codec` functions of M25. No conversion pads or truncates.
+
+```milkybar
+fn frame(tag: u8, body: bytes) -> bytes {
+    let head: bytes = b"\x00";
+    let mut out = head + body;
+    out[0] = tag;
+    return out;
+}
+
+fn fixed(b: bytes) -> [u8; 4] {
+    assert(len(b) == 4u64);
+    let mut out = [0u8; 4];
+    for i in 0u64..4u64 {
+        out[i] = b[i];
+    }
+    return out;
+}
+
+test "frames" {
+    let body: bytes = b"AB";
+    let framed = frame(7u8, body);
+    assert(framed == b"\x07AB");
+    assert(framed[1..3] == body);
+    assert(len(framed) == 3);
+    assert(fixed(b"wxyz") == [119u8, 120, 121, 122]);
+}
+```
+
+| Change | Observation |
+|---|---|
+| `fixed(b"xyz")` | The assertion fails |
+| `framed[1..4]` | Slice out of bounds |
+| `framed[2..1]` | Slice out of bounds |
+| `framed[3]` | Index out of bounds |
+| Return b from `fixed` | Type error, expected `[u8; 4]` and found `bytes` |
+
+The label of a buffer covers its content under E10. Its length is public, so a program must not choose a length from a secret. The sinks for branches and slice bounds enforce this.
 
 ## Effects
 
@@ -360,7 +516,159 @@ fn quotient_or_zero(n: u64, d: u64) -> u64 {
 | Communicate | No | Declared send, receive or handler only | No |
 | Observe time | No | Supplied logical event only | No |
 
-**E3. Target.** `pub` exports a name. `public` and `secret` classify data. Exporting a function leaves all input and output labels intact. Preserve secret dependencies through calls, returns, structures, storage and assignments. Apply the existing [secret-flow checks](../../crates/milkybar-lang/src/secrecy.rs) before executable publication. A public sink requires public data or an explicit permitted release with its source site. A role's permission to send cannot authorize an implicit release.
+**E3. Target.** `pub` exports a name. `public` and `secret` classify data. Exporting a function leaves all input and output labels intact. Preserve secret dependencies through calls, returns, structures, storage and assignments. Apply the existing [secret-flow checks](../../crates/milkybar-lang/src/secrecy.rs) before executable publication. A public sink requires public data or an explicit permitted release with its source site. A role's permission to send cannot authorize an implicit release. In an event protocol every draw is secret under H15 and every release is an explicit `declassify` with a reason. In a sequential protocol the labels and checks below decide which sends need a release.
+
+### Labels in sequential protocols
+
+This section is part of E3 and applies to protocols with steps. A nonce is a random value that hides one other value. Every binding has a label.
+
+| Binding | Label |
+|---|---|
+| `secret x = e;` | Secret, whatever e is |
+| `nonce k = random(T);` | Nonce. Any other initializer is an error. If T is the nonce type of a declared AEAD, the binding is public. |
+| `public X = e;` | Public. Reject an e that is not public. |
+| `let v = e;` | The label of e |
+| `let c = random(T);` or `public c = random(T);` | Public |
+| `psk` | Secret in every role that shares it |
+| Received value | Public |
+| `knows` import | Public. Only a `public` binding that is not persistent can be imported. |
+| Persistent field | Its declared label, also after `set`. Reject a value that is not public for a `state public` field. Nonces in a stored value are not tracked further. |
+
+An expression is public if every operand is public. Otherwise it is secret. This includes comparisons, slices and hashes. There are two exceptions.
+
+| Expression | Label |
+|---|---|
+| `k * G`, where G is a declared generator or `T::generator()` for a group type T | Public for every scalar k. A product with any other group element is no exception. |
+| Operation of a declared primitive | `pk`, `encaps` and `verify` are public. `mac` and `enc` are public if their key is not. `sign` is public if every signed item is. All others follow the general rule. |
+
+Check a call as if the body of the function stood in its place. If the body is more than one expression, the result is public only if every argument is.
+
+**Sends.** The value of `A -> B: v;` decides whether it needs a release.
+
+| Value v | Release |
+|---|---|
+| Public | Not needed |
+| **Masked.** A sum or difference of scalars or elements of one named field. Exactly one nonce is a whole term with factor 1 or −1. It occurs in no other term, and some term contains a secret. | Not needed. The nonce is used. |
+| **Committed.** The result of `hash` or `hash_scalar`. At least one argument is the name of a `nonce` binding and at least one contains a secret. | Not needed. Every nonce passed by name is used. |
+| Anything else that is not public | Required |
+
+The release is `reveal A -> B: v;`, a send that is otherwise subject to R5. It is the only release in a sequential protocol. A `declassify` inside a called function does not replace it. A `let` copy of a masked or committed value stays masked or committed. A `secret` copy does not. An aggregate with a component that is not public always needs a release.
+
+Reject the following in every sequential protocol.
+
+- A value that needs a release is sent without `reveal`.
+- One nonce masks two bindings, blinds two commitments or does both. Sending one binding to several roles is a single use.
+- A nonce hides a value after it was revealed.
+- A nonce declared at role level masks a value while the threat model gives that role more than one session.
+- `reveal` names a nonce that masked a value, or another value that contains a nonce which is unused or masked a value.
+- `reveal` opens a commitment that also contains another nonce which is unused or masked a value.
+- A value that needs a release is sent twice to the same role, once with and once without `reveal`.
+- `random` occurs anywhere but as the complete initializer of a binding.
+
+Warn about the following.
+
+- A secret scalar multiplies a generator outside an assertion, and it is not a draw, or the negation or inverse of one.
+- A hash of a secret is sent without a nonce, even with `reveal`.
+- The nonce of a commitment is revealed, but a secret in that commitment never is.
+- One AEAD nonce encrypts twice in a role block or among the bindings of a role declaration.
+- `reveal` names a value that needs no release.
+
+Whether an assertion passes is public, even if it reads a secret. The secret-flow checks of E3 still apply to every other computation, such as a branch or an index that depends on a secret. For them a nonce is a secret. The errors above stop `check`, `build` and `run`. `scan` still analyses the protocol so that it can show the attack. Passing these checks is no secrecy verdict under O2.
+
+The changes below apply to the Schnorr program in [M26](#three-complete-programs).
+
+| Change | Observation |
+|---|---|
+| None | Accepted. `X` and `R` are products with the generator, `c` is a `let` draw and `k` masks `s`. |
+| Also send `x` in `respond` | Rejected. `x` needs a release. |
+| Replace `k` by `2 * k` in the response | Rejected. The factor is not 1, so `s` needs a release. With `reveal` it is still rejected, because `k` is unused. |
+| Send a second response `k + d * x` for a second challenge `d` | Rejected. `k` masks two bindings. |
+| Add `reveal Prover -> Verifier: k;` after `s` | Rejected. `k` masked `s`. |
+
+**Why the two forms differ.** The steps of a sequential protocol run once per session in a fixed order. Every use of a nonce is therefore visible in the source, and the checker can count them. A handler can run any number of times and in any order. The source does not bound the uses of a value it draws or stores, so an event protocol must state each release and its reason.
+
+### Codes for the label checks
+
+**K1. Target.** Report the checks above in the `secrecy` stage with the codes below. E3 defines the terms. In them, a value contains a secret if it depends on a `secret` binding or a `psk` other than through a product with a generator or a primitive that E3 makes public. A nonce alone is not a secret, so `k + 2 * j` with two nonces is not masked. A nonce passed by name is the binding itself. A `let` copy of it, or `k + 0`, is not.
+
+| Code | Reported when | Site |
+|---|---|---|
+| M0501, error | A value that needs a release is sent without `reveal` | Sent name |
+| | The initializer of a `public` binding is not public | Initializer |
+| M0502, error | A masked or committed value is sent, with or without `reveal`, and a nonce that hides it was revealed, masked another binding or blinds another commitment that was sent. In a commitment these are the nonces passed by name. | Sent name |
+| | The first masked value of a nonce is sent, the nonce is declared at role level, and the threat model gives that role more than one session | Sent name |
+| M0502, warning | One name is the nonce argument of two `enc` calls in one role block, or in one role declaration. Report it once for that name and block. | That argument in the second call |
+| M0503, error | `reveal` names a nonce that masked a value | Sent name |
+| | `reveal` names another value that needs a release and contains a nonce that is unused or masked a value | Sent name |
+| | `reveal` opens a commitment that was sent and that contains another nonce which is unused or masked a value. It opens one by naming its nonce or a value that contains its nonce. | Sent name |
+| M0504, error | The initializer of a `nonce` is not exactly one draw | Whole `nonce` binding |
+| | `random` is part of a larger initializer | Whole initializer |
+| | `random` occurs in an assertion | Asserted expression |
+| | `random` occurs in the value of `set` or in an argument of a call to a declared function | The draw |
+| M0505, error | `reveal` names a nonce that the checker cannot trace to its draw. No known program causes this. Keep the check, so that such a value is refused. | Sent name |
+| M0506, warning | A secret scalar multiplies a generator, and it is not a draw, or a copy, negation or inverse of one. Any other expression that contains a nonce counts too, such as `(k + 1) * G`. The product need not be sent. | The product, inside a called function if it is there |
+| M0507, warning | A value is sent that needs a release and contains a hash with a secret among its arguments, unless that hash is itself committed. The result of a primitive operation does not contain the hashes it was computed from. Report it with and without `reveal`, so it can accompany M0501. | Sent name |
+| M0508, warning | `reveal` opens a commitment that was sent, and a secret of that commitment is never the subject of a `reveal` | Name that opens it |
+| M0509, warning | `reveal` names a public, masked or committed value | Sent name |
+
+**What suppresses a warning.** M0506 is not reported inside an assertion, a verification block or a function called from an assertion. For M0508 a secret of a commitment is a binding named in its arguments that contains a secret, unless it only occurs in a product with a generator. A `let` copy and its source are the same secret. A derived binding such as `let y = x + 1` is a secret of its own, so revealing `x` does not count for `y`. The `reveal` may come before or after and may go to any role. Nothing else suppresses a code. In particular, a warning does not depend on whether the program has goals.
+
+**Order and repetition.** Follow the steps in source order and judge each sent name once per send. Report at most one error for it, the first that applies. For M0503 that is the first failing nonce in declaration order. A send with an error uses and reveals no nonce. It still binds the name in the receiver, and uses of that binding cause no further errors. A `reveal` with M0509 uses the nonce like the same send without `reveal`. Report the same message at the same site once, for example when a function with an M0506 is called twice.
+
+If an earlier stage fails, O5 skips `secrecy`. A program with a type error therefore shows only that error, where the legacy `check` may add an M05xx code.
+
+These programs differ only in one line of Alice's role block or in the sends. Alice declares `secret x` and `nonce k`, both drawn as `Scalar`. Bob receives.
+
+| Role block and sends | Result |
+|---|---|
+| `let s = k + x;` then `Alice -> Bob: s;` | No diagnostic |
+| The same with `reveal Alice -> Bob: s;` | M0509 at `s` |
+| `let s = k + x; let t = s;` then both sent | M0502 at `t` |
+| `let h = hash("t", x, k);` sent, then `reveal` of `k` only | M0508 at `k` |
+| `let h = hash("t", x, k + 0);` sent | M0501 and M0507 at `h` |
+| `let h = hash("t", x, k);`, then `reveal` of `k`, then `h` sent | M0502 at `h` |
+| `let p = x * k;` then `reveal Alice -> Bob: p;` | M0503 at `p` |
+
+### Values outside the engine input
+
+**K2. Target.** The [engine input](01c-legacy-retirement.md#scan) that these checks run on today has scalars, points, fixed bytes, counters, declared primitive values, comparisons and boolean literals. The unified language adds integers, arrays, structures, enums, buffers, the operators `!`, `&&` and `||`, `let mut`, `if`, `match`, loops, and functions whose bodies use any of these. Such a computation is never left out of the check and never assumed to be public. Its result depends on every operand, argument, index and bound. It also depends on the condition of each enclosing `if`, `match` or loop, on both branches of a conditional, and on every value assigned to a mutable variable it reads.
+
+- If everything it depends on is public, the result is public. A value drawn by `let` or `public` is public here too, whatever its type.
+- Otherwise it needs a release. It contains every secret and every nonce it depends on. M0501, M0503, M0506, M0507 and M0508 apply to it accordingly.
+- It is never masked or committed, even if it is computed from such a value. Integers have no masked form, since their addition can trap. Elements of a named field follow E3.
+- The label belongs to the whole value. An element or a field read from an aggregate that is not public is not public.
+
+A `nonce` declared inside a branch or a loop is unsupported, because its uses cannot be counted from the source. If a checker cannot determine what a value depends on, report the construct as unsupported at its site and do not pass the `secrecy` stage. While a construct has no engine input, `scan` reports every goal of the protocol as `UNSUPPORTED` and names the construct.
+
+```milkybar
+protocol Screen {
+    group G = Ristretto255;
+
+    role Client {
+        secret x = random(Scalar);
+        nonce k = random(Scalar);
+        public limit = random(Scalar);
+    }
+    role Server {}
+
+    step report {
+        Client { let other = !(x == limit); }
+        reveal Client -> Server: other;
+    }
+
+    verify Server { assert other; }
+}
+```
+
+| Change | Observation |
+|---|---|
+| None | Accepted. `other` depends on `x`, and `reveal` releases it. |
+| Remove `reveal` | M0501 at `other` |
+| Compare `k` instead of `x` | M0503 at `other`, since `k` is unused |
+| Compare `limit` with itself | M0509 at `other`, since it is public |
+| Add `let flags = [true, other];` and send `flags` without `reveal` | M0501 at `flags` |
+| Add `let first = flags[0];` as well and send `first` without `reveal` | M0501 at `first`, although this element is a constant |
+| Add `goal secrecy Client.x;` and scan | `UNSUPPORTED`, naming `!` |
 
 ### Effect vocabulary
 
@@ -432,6 +740,92 @@ From a fresh setup the first two sessions issue 1 and 2. The third stages 3 and 
 
 **E8. Target.** If a permission check fails, report the caller, its allowed set, the missing permission and the declaration or operation requiring it. For a pure wrapper calling `increment`, point first to the call, relate the declaration and identify the owning role. Never infer permission by editing the caller's signature automatically.
 
+### Secrecy labels
+
+E3 requires labels. The rules here define them for functions, tests and module data. E3 also decides the labels of role bindings and which sends need a release. E12 connects the two.
+
+**E9. Target.** `secret T` and `public T` label every component of a value. A label is written before the type in one of the positions below, or before the element type of an array there. It says who may learn the value. It is no part of type identity under T2 and never changes a value, an encoding, a trap or an amount of gas.
+
+| Position | `secret T` | `public T` | No label |
+|---|---|---|---|
+| `let` | Secret from there on, whatever the initializer is | The initializer and every later assignment must be public | The label of what it holds |
+| Parameter | Check the body for a secret argument | Every argument must be public | Check the body for the argument of each call |
+| Result | Secret for every caller | Every returned value must be public | The label of the returned values |
+| Structure field | Every read is secret, even of a public value | Every value stored in it must be public | The label of what it holds |
+
+Reject a label in any other position. This covers constants and tables, cast targets, type arguments such as `Checked<secret u64>`, type aliases and variant payloads. Reject a second label on one type, as in `secret [public u8; 2]`, and a label on `()`. `secret` and `public` are contextual words and remain usable as names.
+
+Literals, constants, tables, `target_isa()` and every length are public. In particular `len(b)` is public for a `secret bytes`.
+
+A parameter of an executed entry or a test input without a label is public. An entry result without a label may still be secret. Record that label with the entry, and reject the entry if the artifact format has no place for it. Returning the value is no release.
+
+**E10. Target.** An operation on a secret operand has a secret result, except as stated in E9 and E11. A call follows the called body, so its result is secret only if a secret argument reaches it or a declared label says so. Track each field of a structure separately. An array, a `bytes` value and a variant value, including which variant it is, each have one label for the whole. Storing one secret element therefore makes every element secret.
+
+A local variable has one label in the whole function. It is secret if any assignment to it stores a secret, before or after the use and in any iteration of a loop. Overwriting it with a public value does not make it public. A `public` annotation holds until the end of the variable's scope, also after an inner block declares another variable with the same name.
+
+A secret must not influence control flow, an address, a trap or running time. Reject it at each of these sinks.
+
+| Sink | Code | Write instead |
+|---|---|---|
+| Condition of `if`, subject of `match`, left operand of `&&` and `\|\|`, bound of a `for` | L0401 | `select`, or a mask from `b as u256` |
+| Condition of `assert` | L0408 | Release the condition under E11 |
+| Index of a read or an assignment, bound of a slice | L0403 | Read every element under a mask |
+| Either operand of integer `/` and `%` | L0404 | A field type |
+| Divisor of a field `/`, operand of `inv` | L0427 | `try_inv` |
+| Amount of `<<` and `>>`, either operand of `<`, `<=`, `>`, `>=` | L0405 | A public amount, a borrow mask |
+| Either operand of `==` and `!=` on `bytes`, or on a type that contains `bytes` | L0406 | Compare every byte, as below |
+| Operand of checked `+`, `-`, `*`, of a signed unary `-` or of an `as` that can fail, unless the [bit-length bounds](../../crates/milkybar-lang/README.md#23-bit-length-bounds-normative) prove that the result fits | L0422 | `+%`, `checked_add`, a field type |
+| Modulus or curve descriptor of a `prim_*` function of the standard library, scalar of a variable-time one | L0407 | The constant-time function |
+| A `public` position of E9 | L0409 | Release the value under E11 |
+
+There is no separate rule for implicit flows. A branch, a loop bound, an early `return` behind a condition and a trap would each need a secret at one of these sinks. Under a released condition the branch is public, and so is what it assigns from public data.
+
+The other operations accept secrets. These are bit operations, wrapping arithmetic, the shifted value, `==` on types without `bytes`, field `+`, `-`, `*`, a widening `as`, and the right operand of `&&` and `||`.
+
+If a secret argument reaches a sink inside a called function, report L0402 at the call and relate the sink with the calls between them. Apply the contract of a `prim_*` function whether it is called in its own module or through an import, because a target may replace its body by a variable-time instruction. Check every function, test and property, whether or not anything calls it. Several errors at one sink may be reported as one.
+
+These errors stop execution and publication. A program that passes has the same control flow, addresses and gas in any two runs that agree on public inputs and released values. [`lower ct`](../../crates/milkybar-cli/README.md) samples this property. Its clean result is no proof and does not replace the check.
+
+```milkybar
+fn same(a: secret [u8; 32], b: [u8; 32]) -> public bool {
+    let mut diff = 0u8;
+    for i in 0u64..32u64 {
+        diff = diff | (a[i] ^ b[i]);
+    }
+    return declassify(diff == 0u8, "the receiver reports the comparison");
+}
+```
+
+| Change to the program | Result |
+|---|---|
+| None | Accepted, one release |
+| Return `diff == 0u8` | L0409 at the returned value |
+| Loop body `if a[i] != b[i] { return false; }` | L0401 at the condition |
+| `b[a[0u64]]` instead of `b[i]` | L0403 at the index |
+| `declassify(diff < 1u8, "...")` | L0405 at the comparison inside the release |
+| Pass `a[0u64]` to a helper that branches on its parameter | L0402 at the call, related to the helper's `if` |
+
+**E11. Target.** `declassify(e, "reason")` evaluates e once and yields the same value and type. It does nothing at run time. The result is public, except that a structure field declared `secret` stays secret. Release that field itself. The reason is a string literal that is not empty.
+
+- It releases this result only. A variable in e keeps its label.
+- It does not permit a sink inside e.
+- It is invalid in a constant and as a statement of its own.
+- It warns with L0412 if e depends on no secret and on no parameter.
+
+`audit` lists every site in the program with its file, position, function and reason. This includes sites in imported modules and in functions that are never called. It also lists each secret that reaches a sink. A new release therefore shows up as a changed list.
+
+### Labels across boundaries
+
+**E12. Target.** Labels follow data across modules, messages and role state.
+
+- **Modules.** Check a call to an imported function against its body, exactly as for a local one. `pub` changes no label. A release inside a library function is effective for its caller and appears in the audit of the importing root.
+- **Protocols with steps.** E3 gives each binding and expression its label. Use that label for the sinks of E10, with a nonce counted as secret. A `declassify` in a called module function satisfies those sinks. Only E3 decides whether the value may be sent, and there a `declassify` does not count. An assertion written in a role or a verification block reports a public outcome. An assertion inside a called function remains a sink.
+- **Event protocols.** A sent value is a sink. Release it with `declassify`. This also holds for the condition of an assertion.
+- **Received values.** A received value is public, whatever label it had at the sender. The receiver may bind it again as `secret`.
+- **Role state.** `state public` is a `public` position for its initializer and for every `set`. A `state secret` field is secret in every entry and session, even after a public value is stored in it.
+
+A secret argument of a role is therefore checked twice, for the paths inside the function and for the message that leaves the role. Neither check replaces the other.
+
 ## Protocols
 
 **R1.** A protocol owns named roles, steps and verification blocks. Role names are unique within the protocol. Step names are unique within the protocol. Every sender, receiver and verifier names a declared role. A role's top-level step bindings remain available to that role through subsequent steps and verification in the same session. Names local to nested blocks do not escape. A second binding with the same name in one role's session scope is invalid.
@@ -454,7 +848,7 @@ From a fresh setup the first two sessions issue 1 and 2. The third stages 3 and 
 | Persistent field | Owning role instance | A successful update commits or setup restarts |
 | Outgoing message | Receiver after delivery | Captured by value at its send site |
 
-**R5. Target.** In new sequential code, send a previously bound name with `A -> B: value;`. There is one sender, one destination and one declared value type. A receiver cannot overwrite an existing binding with a second delivery under the same name. Use separate bindings for separate steps. A send inside a local conditional or loop is invalid in a sequential step. Use an event handler for conditional communication.
+**R5. Target.** In new sequential code, send a previously bound name with `A -> B: value;`, or with `reveal A -> B: value;` if it needs a release under E3. There is one sender, one destination and one declared value type. A receiver cannot overwrite an existing binding with a second delivery under the same name. Use separate bindings for separate steps. A send inside a local conditional or loop is invalid in a sequential step. Use an event handler for conditional communication.
 
 **R6. Target.** The default wire representation of new message values is independent of VM storage. Use the following encodings in declaration order. A decoder must consume the entire payload before exposing any value. Declared legacy codecs take precedence for legacy types.
 
@@ -473,6 +867,71 @@ struct Receipt { number: u16, paid: bool }
 ```
 
 A receipt with number 258 and `paid = true` encodes as `01 02 01`. Both `01 02 02` and `01 02 01 00` reject. Reject unbounded layouts, recursive layouts and capacities above the count representation at compilation. A mathematical type without a specified codec must be converted explicitly to a supported message type.
+
+### Verification across roles
+
+**R7. Target.** `verify { ... }` without a role name checks a sequential protocol as a whole. It runs after every role verification, wherever it is written among the verification blocks. Several such blocks form one check, in source order. It reads the final values of the roles it names and changes nothing. No role performs it, so it is not part of any role's acceptance and no goal can use it as an acceptance condition. A goal about B accepting still needs a `verify B` block (M0802).
+
+| Situation | Result of the global check |
+|---|---|
+| Every assertion is true | Passes |
+| An assertion is false | Fails at that assertion. Later global assertions do not run. The run fails, but all committed state stays. |
+| A role named in any global block was rejected or blocked, including by its own `verify` | Does not run. Report each of its assertions as not run. |
+| Only a role that no global block names was rejected | Runs. The run still fails for that role. |
+
+Pass the block to `scan` as written. The engine does not evaluate it, but its presence limits which goals it can decide.
+
+**R8. Target.** Inside a global `verify`, `Role.name` reads the binding `name` of that role. The name may be declared in the role, bound at the top level of a step, received or imported with `knows`. It does not reach names local to nested blocks. Resolve the part before the first dot as a role. Further member accesses apply to the value. A bare name there can only refer to a module declaration or a generator. Reading a secret needs no release under E3. `Role.name` is invalid in a step, a role declaration or a `verify Role` block, even for the role itself. `knows`, threat declarations and goals keep their own uses of this form.
+
+```milkybar
+protocol DiffieHellman {
+    group G = Ristretto255;
+
+    role Alice { secret a = random(Scalar); }
+    role Bob { secret b = random(Scalar); }
+
+    step exchange {
+        Alice { let A = a * G; }
+        Bob { let B = b * G; }
+        Alice -> Bob: A;
+        Bob -> Alice: B;
+    }
+
+    step derive {
+        Alice { let left = a * B; }
+        Bob { let right = b * A; }
+    }
+
+    verify { assert Alice.left == Bob.right; }
+}
+```
+
+The check passes under ordinary delivery, although `left` and `right` are secret and never sent. `assert left == right;` in the same block is an unknown name.
+
+### Protocols without steps or assertions
+
+**R9. Target.** Steps are optional, and a verification block may be empty. These productions replace the ones in G1. The added `atom` is legal only where R8 allows it.
+
+```ebnf
+protocol = "protocol", id, "{", role, { role }, { step }, { verify }, "}" ;
+verify   = "verify", [ id ], "{", { check }, "}" ;
+atom     = "true" | "false" | id | id, ".", id | "(", expr, ")" | call ;
+```
+
+A protocol with neither steps nor handlers is sequential. It runs its setup and then its verification, sends nothing, and is checked and scanned like any other. An empty step or an empty role block stays a syntax error.
+
+An empty `verify Role {}` means that the role accepts whenever it reaches verification. This differs from having no block, which gives the role no acceptance condition. An empty global block checks nothing.
+
+An empty or tautological block is legal, and it must stay visible. Never add, remove, merge or simplify an assertion before `scan`. The engine decides what a block constrains, and its verdict stays the same.
+
+| Verification of the accepting role | Verdict today |
+|---|---|
+| `verify Bob {}`, agreement on a value Alice sends | `ATTACK` |
+| `assert true;`, `assert R + G == R + G;` or `assert R + s * G == s * G + R;`, soundness of a Schnorr proof | `ATTACK` |
+| The correct Schnorr equation followed by `assert R == R;` | `UNKNOWN`, although the equation alone gives `HOLDS` |
+| Any block, if the threat model corrupts a role the agreement names | `VACUOUS` |
+
+`VACUOUS` describes the threat model. Do not report it because a block is empty.
 
 ## Execution
 
@@ -694,7 +1153,7 @@ constAtom = integer | path | ( "bit_len" | "word_bits" ), "(", constSum, ")"
 path      = id, { "::", id } ;
 ```
 
-M13 defines `bounds`. A path in a constant expression names a constant parameter, an associated constant or a module constant of `usize` or unsigned integer type. The kind of the parameter decides whether a bare path is a type or a constant. Inside a type argument list, split `>>` and `>=` where a list closes. `bit_len(n)` is the number of bits needed to write n, with `bit_len(0) = 0`. `word_bits(n)` abbreviates `256 * ((bit_len(n - 1) + 255) / 256)`, the storage width for values below n.
+M13 defines `bounds`. The role templates of H5 take the same `where` clause. The filter of a property in F4 also starts with `where`, but it is an ordinary expression over the inputs. A path in a constant expression names a constant parameter, an associated constant or a module constant of `usize` or unsigned integer type. The kind of the parameter decides whether a bare path is a type or a constant. Inside a type argument list, split `>>` and `>=` where a list closes. `bit_len(n)` is the number of bits needed to write n, with `bit_len(0) = 0`. `word_bits(n)` abbreviates `256 * ((bit_len(n - 1) + 255) / 256)`, the storage width for values below n.
 
 **Evaluate** over the exact integers. An intermediate result may be negative or larger than its kind allows. Only the final value is checked against the kind of the parameter or array length it supplies. The operands of `/`, `%` and `bit_len` must be nonnegative and a divisor must be nonzero.
 
@@ -856,7 +1315,7 @@ No other operator applies to these types. There is no conversion, promotion or s
 
 Choose the interface from the types written in the definition. Do not choose again for a concrete instance. If both operands have type T, `*` is `mul` even where T is its own scalar type. An operation whose result type differs from its operands stays a named function, as with `Matrix::mul` and `Polynomial::mul`. The library implements `Ring` for `Residue`, and `Additive`, `AdditiveGroup` and `Module` for `Vector`, `Matrix` and `Polynomial` as far as their element type allows. `Rational` stays with the fallible named functions of M6.
 
-Interface functions are pure under M7, so an operator is legal wherever a pure call is. It may still trap or fail an assertion. Report the operator as the primary site and relate the implementation. Secrecy labels pass through as for any call.
+Interface functions are pure under M7, so an operator is legal wherever a pure call is. It may still trap or fail an assertion. Report the operator as the primary site and relate the implementation. Secrecy labels pass through as for any call, except where E3 makes a product with a generator public.
 
 ```milkybar
 import "std/algebra.mb" as algebra;
@@ -999,7 +1458,7 @@ For scalars a and b, `E::pair(a * p, b * q)` should equal `(a * b) * E::pair(p, 
 | `group G = Ristretto255;` | The same with `encoding ristretto255 hash sha256` |
 | A later `group` line with another name | A further generator, derived from its line index and name exactly as today. Its curve, encoding and hash must match. |
 | `group C encoding E hash H;` | The two types, with no generator name |
-| `hash H` | The function behind `hash` and `hash_scalar`. It is a property of the protocol and no part of the group type. |
+| `hash H` | The function behind `hash` and `hash_scalar` (Y1–Y4). It is a property of the protocol and no part of the group type. |
 | No `group` line | The existing legacy rules |
 
 | Pair | Library module | `Scalar` on the wire | `Point` on the wire |
@@ -1108,7 +1567,7 @@ The language supplies `Codec` for every other type whose encoding has one fixed 
 
 Step 3 means an accepted payload is always the encoding of the value it produced, even if a user `decode` is too permissive. A rejection reports the endpoint, the type and the first bad component under O3 and rejects the entry under R2 or H4. Codec functions are pure. A trap inside one is a trap of the entry.
 
-Two fields with the same modulus have the same bytes but remain incompatible endpoint types, as distinct wrappers do in R6. Encoding keeps secrecy labels, so a send still needs the permission of E3. This rule fixes neither the storage layout nor the legacy encodings of `Scalar`, `Point` and other legacy types.
+Two fields with the same modulus have the same bytes but remain incompatible endpoint types, as distinct wrappers do in R6. Encoding keeps secrecy labels. A send therefore follows E3, with an explicit release in an event protocol and the label checks in a sequential one. This rule fixes neither the storage layout nor the legacy encodings of `Scalar`, `Point` and other legacy types.
 
 With `field F = 17u256;`, `field Q = 3329u256;`, `field L = 3329u256 encoding little_endian;` and `struct Reply { s: Q, ok: bool }`:
 
@@ -1219,7 +1678,7 @@ test "fixed transcript" {
 }
 ```
 
-The key is 13, the nonce 8 and the response 3 + 5 · 7 = 5 modulo 11. Both sides of the check are 9. A session with these draws sends `08`, `05` and `05`. The byte `05` is not a valid R because 5 lies outside the subgroup.
+The key is 13, the nonce 8 and the response 3 + 5 · 7 = 5 modulo 11. Both sides of the check are 9. No send in the program needs a release under [E3](#labels-in-sequential-protocols). A session with these draws sends `08`, `05` and `05`. The byte `05` is not a valid R because 5 lies outside the subgroup.
 
 **Ring-LWE encryption.** The ring is the polynomials over the integers modulo 97, modulo x⁴ + 1. A one bit becomes the coefficient 48.
 
@@ -1412,6 +1871,198 @@ property bilinear(a: Zr, b: Zr) {
 
 The points are hash = (14, 36), key = (23, 8) and signature = (4, 38). The final exponent is (43² − 1)/11 = 168. It removes the vertical lines, which take values in GF(43), so `line` returns one for them. Both sides of the equation are 26 + 23i. The property completes all 121 cases.
 
+## Primitives
+
+These rules fix the bytes behind `hash`, the declared primitives and `be_bytes`. They hold in sequential and event protocols. In this section LE32(x) is x as four little-endian bytes, `||` joins byte strings and w is the wire length of a value.
+
+### Hashes
+
+**Y1. Target.** A protocol has one hash suite. It fixes the function and a domain prefix that starts every digest input. The function is SHA-256 (FIPS 180-4), the only scheme of this draft. The declaration `hash H = sha256;` names it. Omitting that line changes no digest except as the table shows. Reject a second `hash` line, an unknown scheme such as `sha3_256`, and a scheme that differs from the `hash` clause of the `group` line.
+
+| Protocol | Domain prefix |
+|---|---|
+| `group` line for `Ristretto255`, `ristretto255` | The 11 ASCII bytes `milkybar-v1` |
+| `group` line for `Secp256k1`, `sec1_compressed` | `milkybar-v2` \|\| id(`Secp256k1`) \|\| id(`sec1_compressed`) \|\| id(`sha256`) |
+| No `group` line, at least one `hash`, `mac`, `kdf`, `aead`, `sig`, `kem` or `psk` declaration | `milkybar-v2` \|\| id(`none`) \|\| id(`none`) \|\| id(`sha256`) |
+| None of these declarations | As for `Ristretto255`, by the legacy default in M21 |
+
+Here id(s) = LE32(length of s) || s in ASCII. The prefix does not contain the protocol, role or declaration name. Adding the first declaration to a protocol of the last row changes its digests. Write the `group` line to prevent that.
+
+**Y2. Target.** `hash(tag, x1, ..., xn)` returns `Bytes<32>`, and `hash_scalar(tag, x1, ..., xn)` returns `Scalar`. The tag is a nonempty string literal, and n is at least 1. `H.hash(...)` is the same call as `hash(...)` when `H` is the declared hash. There is no `H.hash_scalar`. A result is secret when any operand is secret. The names `hash`, `hash_scalar` and `be_bytes` are reserved in a protocol. A module that declares a protocol cannot define functions with these names.
+
+| Operand type | Type tag | Encoded bytes |
+|---|---|---|
+| `Scalar` | 1 | Its wire form in M21 |
+| `Point` | 2 | Its wire form in M21 |
+| `Bytes<N>` of any supported N, including a byte literal, a slice and a `++` result | 3 | The N bytes |
+| A type of a declared primitive (Y5) | 3 | Its bytes |
+| `Counter` | 6 | Eight bytes, big-endian |
+
+Every other type is a type error at the operand. This covers `bool`, integers, `[u8; N]`, `bytes`, structures, group types from outside the `group` line, and strings after the tag. Nothing is converted implicitly. In a protocol with a group, an unsuffixed decimal literal has expected type `Scalar` here. Without a group it is an error, as is `hash_scalar`. The Secp256k1 identity has no encoding, so evaluating it as an operand rejects the entry at that operand.
+
+Both calls are legal in a role body and in a verification block. A module function called from a role may call `hash`, which uses the suite of the calling protocol. A test, property or contract has no suite. Reject one that reaches such a function, at the call. `hash_scalar` in a function body is an error.
+
+**Y3. Target.** The digest input is
+
+```text
+prefix || counter || LE32(length of tag) || tag || item(x1) || ... || item(xn)
+item(x) = type tag || LE32(length of encoded bytes) || encoded bytes
+```
+
+The counter and the type tag are one byte each. `hash` uses counter 0 and returns the 32-byte SHA-256 digest. The tag contributes its UTF-8 bytes after escapes are resolved. Items keep their argument order. The length prefixes make `hash(t, a, b)` differ from `hash(t, a ++ b)`. A declared value and a `Bytes<N>` with equal bytes give equal digests, so separate them with the tag.
+
+For `hash("vector-v1", b"abc", b"\x01\x02")` under a Ristretto255 `group` line the input is these 40 bytes.
+
+```text
+6d696c6b796261722d7631 00 09000000 766563746f722d7631
+03 03000000 616263  03 02000000 0102
+```
+
+| Call with tag `"vector-v1"` | Suite | Result |
+|---|---|---|
+| `hash` of `b"abc"`, `b"\x01\x02"` | Ristretto255 | `c05dc9b09165352e578d3a78f5962768320570dc9cd580e61739d51db2903313` |
+| The same | Secp256k1 | `923bed9bc98f2c9b669818d3a56ce77528ca44b380117dd3cf74b82cfc331fc1` |
+| The same | `hash H = sha256;`, no group | `277712cfbdba79f37a4964b0fff4e0d82dbcc46dd2c9b8765a79071c8b07c8e3` |
+| `hash` of `b"abc" ++ b"\x01\x02"` | Ristretto255 | `3274a14e3f8265355290b054c79ff96fd37a4058c3a92cadda2799b10ea6e688` |
+| `hash` of the scalar 1 and the generator | Ristretto255 | `890fb3814d346826ae4b66840c42d474d89a3f42b599a4e0a71963ce1e381771` |
+
+**Y4. Target.** `hash_scalar` computes two digests of the Y3 input, with counters 1 and 2, and joins them in that order. For Ristretto255 all 64 bytes are read as a little-endian integer. For Secp256k1 the first 48 bytes are read as a big-endian integer. The result is that integer modulo the group order. It can be zero, although no input is known that gives zero. For the scalar 1 and the generator with tag `"vector-v1"` the wire bytes are as follows.
+
+| Suite | `hash_scalar("vector-v1", 1, G)` |
+|---|---|
+| Ristretto255 | `c3cd7ee9ead1d0b0e1a3add649ff2eed91f80be57edf471b74710d534a0a5403` |
+| Secp256k1 | `39657f2bd5b2cf8f3369288f2ed07e58aca3fd7811bcd9e6efee69dc0f5b8cb8` |
+
+### Declared primitives
+
+**Y5. Target.** `KIND NAME = SCHEME;` in a protocol declares a primitive. Its operations are `NAME.op(...)` and its types are `NAME.Type`. A name must differ from every role, generator, helper and other declaration, and from the built-in names. An unknown scheme is an error at the scheme.
+
+| Kind | Schemes | Types with their widths in bytes | Operations |
+|---|---|---|---|
+| `mac` | `hmac_sha256` | `Key` 32, `Tag` 32 | `mac` |
+| `kdf` | `hkdf_sha256` | `Prk` 32 | `extract`, `expand` |
+| `aead` | `chacha20_poly1305` | `Key` 32, `Nonce` 12, `Ct` w + 17 | `enc`, `dec` |
+| `sig` | `ed25519`, `bip340`, `ecdsa_secp256k1` (Y11) | `Sk` 32, `Pk` 32, `Sig` 64 | `pk`, `sign`, `verify` |
+| `kem` | `dhkem_x25519_hkdf_sha256`, and `ml_kem_512`, `ml_kem_768`, `ml_kem_1024` (Y11) | `Sk`, `Pk`, `Coins`, `Ct`, `Key`, 32 each | `pk`, `encaps`, `key`, `decaps` |
+
+Every declared type is distinct from `Bytes<N>` and from the types of every other declaration, even one with the same scheme (T2). There is no conversion in either direction. Such a value supports `==` and `!=` against its own type, delivery, storage, and use as an operand below. It cannot be sliced or joined. In particular `Bytes<12>` is not a nonce. `random(T)` accepts `Key`, `Nonce`, `Prk`, `Sk` and `Coins` and takes the same bytes as `random(Bytes<w>)`. The other types cannot be drawn. The wire form is the raw bytes. A delivery of another length rejects under R2.
+
+An **item** is an operand that is authenticated or signed. It is encoded as item(x) in Y3, with no prefix, tag or counter before it. An item is a `Scalar`, a `Point`, a `Bytes<N>` or a declared value. Convert a `Counter` with `be_bytes`. A string literal is an item only where a rule below says so. It then has type tag 5 and its UTF-8 bytes, so `"a"` and `b"a"` differ. An unsuffixed decimal literal and a value without an encoding behave as in Y2. Every other operand type is a type error.
+
+| Result | Secret when |
+|---|---|
+| `mac`, `enc` | The key is public and any other operand is secret |
+| `pk`, `encaps`, `verify` | Never |
+| `sign` | Any item is secret |
+| `extract`, `expand`, `dec`, `key`, `decaps` | Any operand is secret |
+
+These operations are legal in a role body and in a role verification block. A module function cannot call them. In a verification block over all roles they are unsupported.
+
+**Y6. Target.** `psk NAME: TYPE shared R1, R2;` gives two or more distinct roles one secret value. `TYPE` is the `Key` type of a declared `mac`, `aead` or `kem`. Every listed role must exist and must not bind `NAME` itself. Setup draws the value once, before all role draws and in the declaration order of the `psk` lines. It keeps that value in all sessions. The binding is secret in each sharing role and invisible to the others. The declaration sends nothing, and a delivery cannot overwrite the value.
+
+**Y7. Target.** HMAC-SHA256 follows RFC 2104 and HKDF follows RFC 5869. A MAC is checked by computing it again and comparing with `==`.
+
+| Operation | Result |
+|---|---|
+| `M.mac(k, x1, ..., xn)`, n ≥ 1 | `M.Tag`, HMAC(k, item(x1) \|\| ... \|\| item(xn)). `k` is an `M.Key`. String literals are not items here. |
+| `K.extract(salt, x1, ..., xn)`, n ≥ 1 | `K.Prk`, HMAC(salt, item(x1) \|\| ... \|\| item(xn)). The salt is a string literal, a `Bytes<N>` or a declared value and is used raw, without framing. String literals are not items here. |
+| `K.expand(prk, info)` | HKDF-Expand(prk, item(info), L). `info` is one item or a string literal. |
+
+`expand` is the complete initializer of a binding with a type annotation, and the annotation fixes L. It is a declared `Key`, `Nonce`, `Prk`, `Sk` or `Coins`, with L its width, or `Bytes<N>` with L = N and 1 ≤ N ≤ 8160. An implementation limited to `Bytes<32>` reports another N as unsupported at the annotation. Every other annotation is an error. L is not part of the HKDF input, so the same `prk` and `info` give a nonce that is a prefix of the key. Use a different `info` for each output.
+
+```milkybar
+protocol Channel {
+    mac M = hmac_sha256;
+    kdf K = hkdf_sha256;
+    aead E = chacha20_poly1305;
+
+    role A {}
+    role B {}
+
+    step derive {
+        A {
+            let prk = K.extract("salt", b"input key");
+            let key: E.Key = K.expand(prk, "enc");
+            let nonce_value: E.Nonce = K.expand(prk, "nonce");
+            let mac_key: M.Key = K.expand(prk, "mac");
+            let ct = E.enc(key, nonce_value, "data", b"0123456789abcdef0123456789abcdef");
+            let tag = M.mac(mac_key, nonce_value, ct);
+            let plain: Bytes<32> = E.dec(key, nonce_value, "data", ct);
+        }
+    }
+}
+```
+
+| Binding | Bytes |
+|---|---|
+| `prk` | `69dab5b25d988b2769f9c3e6b64f6576137c74da491d3d8ae524f071fb266edf` |
+| `key` | `1168a57f49e04ba7d9ff6eff379a470a493d77273e54b48c00ec7b84022b7139` |
+| `nonce_value` | `91d9184e67b6fbb0d67fff04` |
+| `mac_key` | `c688ea79c83c1d81bae24b195c3d40233fb912e9b2349dfcac422c72050019a7` |
+| `ct` | `6982ff60a5fe667e36dfbd06c57ca72b0877dca15193f63849cdcb37a6352c70f8d5fcc368bb495e743a46dbb415b264ca` |
+| `tag` | `ae0f48437697bf4556b41bda357c824db18ebea94964f3c2e6cb6562fa9d6504` |
+
+**Y8. Target.** `E.enc(k, n, ad, m)` returns an `E.Ct` under ChaCha20-Poly1305 (RFC 8439). The associated data is item(ad), where `ad` is one item or a string literal. The plaintext is one sort byte followed by the wire form of `m`. The sort byte is 1 for `Scalar`, 2 for `Point`, and 3 for `Bytes<N>` or a declared value. The 16-byte tag follows the ciphertext, which gives w + 17 bytes. `m` is an item and not a string literal.
+
+`E.dec(k, n, ad, c)` is the complete initializer of a binding annotated with a type that `m` may have. An annotation whose width the ciphertext cannot hold is an error before execution. An implementation limited to `Bytes<32>` reports another `Bytes<N>` as unsupported at the annotation. The annotations `bool`, `Counter` and `E.Ct` are errors. An `E.Ct` carries its length, as `Bytes<N>` does, and comparing two of different lengths is an error.
+
+Decryption fails if the tag is wrong, if the sort byte does not match the annotation, or if the bytes are no canonical encoding of the annotated type. **A failed decryption rejects the entry at the `dec` site**, exactly as a failed assertion under V1. The role takes no further part in the session. Nothing is bound, and there is no error value to test. The cause of the failure is not visible to the program. Two declared types share sort byte 3, so decrypting a `Bytes<32>` as an `M.Key` succeeds. Put the purpose in `ad`.
+
+The program supplies the nonce and the compiler never invents, stores or increments one. A nonce comes from `random(E.Nonce)`, `expand`, `dec` or a delivery. Using one nonce binding for two `enc` calls in a block gives the warning M0502. A secrecy goal cannot be `HOLDS` unless each nonce is a fresh draw of its own block used once. Report `UNKNOWN` for it.
+
+**Y9. Target.** `S.pk(sk)` returns the `S.Pk` of an `S.Sk`. `S.sign(sk, x1, ..., xn)` returns an `S.Sig`, and `S.verify(pk, x1, ..., xn, sig)` returns `bool`, both with n ≥ 1. The message is item(x1) || ... || item(xn), and string literals are items. Write the same literal forms on both sides, since `"dh"` and `b"dh"` are different messages.
+
+| Scheme | Definition |
+|---|---|
+| `ed25519` | RFC 8032 Ed25519 with the 32-byte seed as `Sk`. Verification also rejects noncanonical encodings and a key or R that is the identity or outside the prime-order subgroup. |
+| `bip340` | BIP 340 with 32 zero bytes of auxiliary randomness and the x-only `Pk`. An `Sk` that is zero or not below the group order has the all-zero `Pk`, for which nothing verifies. |
+
+Both signatures are deterministic and consume no draw. `verify` returns false for a bad signature or key and never rejects by itself. Write `assert S.verify(...)` to reject the entry. The scheme is independent of the `group` line. With `prk` from Y7, let `sk` be `K.expand(prk, "sig")`. Signing the items `"dh"`, `b"abc"` gives these results.
+
+| Scheme | `Pk` | `Sig` |
+|---|---|---|
+| `ed25519` | `a496af007e2882774eafe407e5e662e85724e63e621dd0fc5526dc158cda931e` | `9871c53fcf42d37f926b50f2d1bc8d42e62b889f34159574eae827a63ee346bce92fdfdc94f7d797b49ce52b418ddd7133d2b8edab413ffea2cba70e8b42450b` |
+| `bip340` | `d18a60bca94237f2760ca4cae7836629e45468d21ebe0e2ac2e641779a397fe4` | `ca1bca61c2822ec998d84ede0ce9c7ffc947341fe222d1964ef26ad65c67af3094528c4a3bcc079f9324438e55b6b087dfe20742d4a000143707a33c4b2aef66` |
+
+**Y10. Target.** A `kem` splits encapsulation in two pure operations over explicit coins. `Q.pk(sk)` returns `Q.Pk`. `Q.encaps(pk, r)` returns the ciphertext `Q.Ct`, and `Q.key(pk, r)` returns the matching `Q.Key`. `Q.decaps(sk, c)` returns the `Q.Key` of the receiver. All operands have the declared types, so no item framing applies. `key` and `decaps` are each the complete initializer of a binding.
+
+`dhkem_x25519_hkdf_sha256` is DHKEM(X25519, HKDF-SHA256) of RFC 9180, KEM identifier `0x0020`. The coins are the ephemeral secret key, used directly without DeriveKeyPair. `encaps` depends only on the coins. If the X25519 output is all zero, `key` and `decaps` reject the entry as a failed decryption does. A changed ciphertext otherwise yields another key and no failure, so confirm the key with a `mac` or an `aead`.
+
+With `prk` from Y7, `sk` from the info `"kem"` and `r` from the info `"coins"`, the ciphertext is `dd4a5157d571aa71c239145eb063329a7f22a2d1c9eb91e60bb3127fbf9b4541` and both keys are `460712b327cc85d663f5a097a8c80d54d0474a7e381760c51741ccb027cf970c`.
+
+**Y11. Target.** `ecdsa_secp256k1`, `ml_kem_512`, `ml_kem_768` and `ml_kem_1024` are valid schemes without an executable implementation. A program that declares one is a valid program with an unavailable backend (O1). It never fails as a source error, and it is never run with a substitute.
+
+| Command | Result |
+|---|---|
+| `check` | Every check applies as for the other schemes and can pass |
+| `check --all`, `build`, `run` and VM tests of the protocol | Diagnostic M1001 at the scheme in the declaration, even if no operation uses it. Stage `lower` is `unsupported`, later stages are `skipped`, `ok` is false. Nothing is published or executed. |
+| `scan` | The symbolic theory applies. An attack that cannot be replayed on the VM is `UNKNOWN`. No goal that depends on ECDSA is `HOLDS`, because its signatures can be altered. No goal that depends on an ML-KEM decapsulation failure is `HOLDS`. |
+
+The widths in Y5 do not apply to these schemes.
+
+### Counters
+
+**Y12. Target.** `Counter` holds an integer from 0 through 2⁶⁴ − 1 and needs no `group` line. It is distinct from `u64` (T3). An unsuffixed decimal literal takes this type beside a `Counter`, in a binding annotated `Counter` and in a `set` of a `Counter` field. The operations are `c + 1`, with the literal 1 on the right, and `==`, `!=`, `<`, `<=`, `>` and `>=` between two counters. Every other arithmetic is a type error, and a `Counter` cannot be drawn. At the maximum, `c + 1` rejects the entry as a failed assertion does. This differs from the trap of `u64` under X3. In a verification block over all roles `c + 1` is unsupported.
+
+`be_bytes(c)` takes one `Counter` and returns its eight big-endian bytes as `Bytes<8>`, with the secrecy label of `c`. It accepts no integer, literal or `Bytes<N>`. It is legal in a role body and in every verification block, and a module function cannot call it. The wire form of a `Counter` is the same eight bytes. The type tags still differ, so `hash(t, c)` and `hash(t, be_bytes(c))` are different digests. For c = 258 under Ristretto255 with tag `"vector-v1"` they begin `f34ed09e` and `f25868c2`.
+
+A persistent field of any type here follows R4, E5 and E6. A rejected entry commits nothing (V1). This includes an entry rejected by a failed decryption, an all-zero X25519 output, an operand without an encoding or a counter at its maximum. Fields staged earlier in that entry keep their committed values and its sends are not delivered. Draws stay consumed under E7.
+
+```milkybar
+role Receiver {
+    state public seen: Counter = 0;
+}
+
+step open {
+    Receiver {
+        set seen = seen + 1;
+        let text: Bytes<32> = E.dec(key, n, "msg", ct);
+    }
+}
+```
+
+A forged `ct` rejects the entry, and `seen` keeps its old value although `set` comes first.
+
 ## Events
 
 **H1. Target.** An event protocol declares handlers inside roles. A sequential protocol declares steps. Mixing the two scheduling forms within one protocol is invalid in this draft. Either form may declare verification blocks. H16 defines when an event protocol runs them. Handler inputs are typed and scoped to the handler. The following illustrates a role fragment within a protocol with a declared Coordinator.
@@ -1459,14 +2110,14 @@ Use steps for a known sequence of exchanges. Use events when the next operation 
 
 ```ebnf
 template = [ "pub" ], "role", id, [ sizes ], "(", [ formals ], ")",
-           [ "where", expr ], roleBody ;
+           [ where ], roleBody ;
 sizes    = "<", sizeParam, { ",", sizeParam }, ">" ;
 sizeParam = "const", id, ":", "usize" ;
 formals  = formal, { ",", formal } ;
 formal   = "peer", id, [ "[", size, "]" ] | "index", id ;
 instance = "role", id, [ "[", size, "]" ], "=", id, [ "::", id ],
-           [ "<", sizeArg, { ",", sizeArg }, ">" ], "(", [ bindings ], ")", ";" ;
-sizeArg  = integer | id | "(", expr, ")" ;
+           [ "<", constSum, { ",", constSum }, ">" ], "(", [ bindings ], ")", ";" ;
+size     = constSum ;
 bindings = id, "=", endpoint, { ",", id, "=", endpoint } ;
 endpoint = id, [ "[", index, "]" ] ;
 source   = "from", id, [ "[", index, "]" | "[", "*", "]", [ "as", id ] ] ;
@@ -1476,7 +2127,7 @@ setupImport = "knows", id, [ "[", ( index | "*" ), "]" ], ".", id,
               "as", id, ":", type, ";" ;
 ```
 
-`roleBody` is the event role body from H1, `size` is a positive constant `usize` expression, and `index` is a constant in range. Here `expr` and `type` are the Target forms. A `sizeArg` is a constant `usize` expression and may be zero unless it is used as a size. A `where` expression ends at the opening body brace, as in G4. `source` belongs to a receive handler, `send` and `update` to a handler body, and `setupImport` to a role body.
+`where` and `constSum` are those of M12. `roleBody` is the event role body from H1, `size` is positive, and `index` is a constant in range. Here `expr` and `type` are the Target forms. An argument of an instance is a `usize` and may be zero unless it is used as a size. A `constSum` contains no `>`, so the first one closes the arguments. `source` belongs to a receive handler, `send` and `update` to a handler body, and `setupImport` to a role body.
 
 The `[*]` spelling names every member of a family. It is legal only in a handler's `from` clause (H10), a send destination (H12) and a setup import (H11). An unindexed role is a singleton. `Worker[1]` in a declaration creates a one-element family addressed as `Worker[0]`. Reject an unindexed family as a send destination. An unindexed family may bind only a formal peer family, such as `peer group[N]`, of the same size. Reject a singleton or a single member bound to a peer family.
 
@@ -1659,24 +2310,25 @@ protocol Notice {
 
 ### Family sizes and thresholds
 
-**H13. Target.** A template is general in its `const` size parameters. It states their constraints in one `where` clause, a pure boolean constant expression over those parameters and module constants. `where` is part of composition. Evaluate it for every instance declaration in every build and execution mode, unlike a runtime contract under F2. A protocol fixes each size with a constant expression in the source. No invocation option changes it. In a `where` clause or a type, sizes are exact integers under M12. Elsewhere in a role or verification body a size constant is a `u64` value, as M10 does for loop bounds.
+**H13. Target.** A template is general in its `const` size parameters. It states their constraints in one `where` clause of M12 predicates over those parameters and module constants. All of them must hold. `where` is part of composition. Evaluate it for every instance declaration in every build and execution mode, unlike a runtime contract under F2. A protocol fixes each size with a constant expression in the source. No invocation option changes it. In a `where` clause or a type, sizes are exact integers under M12. Elsewhere in a role or verification body a size constant is a `u64` value, as M10 does for loop bounds.
 
 Check a composition in this order. Any failure is a source or profile error that allocates no state, consumes no draw and dispatches nothing.
 
 1. Evaluate size arguments and family sizes. Overflow or a zero family size is an error.
-2. Evaluate each `where` clause. A false or failed evaluation is an error at the instance declaration, related to the clause.
+2. Evaluate the predicates of each `where` clause in order. A false or failed evaluation is an error at the instance declaration, related to the predicate.
 3. Compare each peer family's declared size with the bound family.
 4. Check the total instance count and the limits of H18 against the profile.
 5. Resolve routes under H7.
 
-For `Collector<const N: usize, const T: usize>` below, `where 1 <= T && T <= N && N <= 16` covers the threshold and also keeps every evaluation point nonzero in the 17-element field. A member at point 17 would hold the secret itself.
+For `Collector<const N: usize, const T: usize>` below, `where 1 <= T, T <= N, N <= 16` covers the threshold and also keeps every evaluation point nonzero in the 17-element field. A member at point 17 would hold the secret itself.
 
 | Instance declaration, with five holders | Result |
 |---|---|
 | `Collector<5, 3>(holders = Holder)` | Accepted |
+| `Collector<2 * THRESHOLD - 1, THRESHOLD>(holders = Holder)` with `THRESHOLD` 3 | Accepted, the same sizes |
 | `Collector<5, 5>(holders = Holder)` | Accepted, every share is needed |
-| `Collector<5, 0>(holders = Holder)` | `where` is false |
-| `Collector<5, 6>(holders = Holder)` | `where` is false |
+| `Collector<5, 0>(holders = Holder)` | `1 <= T` is false |
+| `Collector<5, 6>(holders = Holder)` | `T <= N` is false |
 | `Collector<4, 3>(holders = Holder)` | Peer family size 4, bound family size 5 |
 
 ### One slot per sender
@@ -1789,6 +2441,8 @@ For example, `role Worker[2] = CounterWorker(desk = Desk);` in a protocol that a
 
 Under the defaults a run therefore records at most 10,000 × 4,096 = 40,960,000 messages. The commit-then-reveal program below dispatches 2n² − n events for n parties. Seventy parties need 9,730 dispatches and complete under the default limit. Seventy-one need 10,011 and are incomplete.
 
+Record both effective limits in the nested event format of O9. The profile in `build.json` is closed and does not list them.
+
 ### Worked program: threshold reconstruction
 
 This complete root reconstructs a secret from any T of N Shamir shares. The dealt polynomial is x² + 3x + 10 over the 17-element field, so the secret at zero is 10. It is written in the source to make the trace reproducible. A real dealer draws its coefficients. Member i holds the value at i + 1. Shares are public here because reconstruction opens them.
@@ -1859,7 +2513,7 @@ pub role ShareHolder(index me, peer combiner) {
 }
 
 pub role Collector<const N: usize, const T: usize>(peer holders[N])
-    where 1 <= T && T <= N && N <= 16
+    where 1 <= T, T <= N, N <= 16
 {
     state public shares: [Option<F>; N] = [Option::None; N];
     state public opened: Option<F> = Option::None;
@@ -1965,7 +2619,7 @@ fn opening(value: u8, blind: [u8; 32]) -> Opening {
 }
 
 pub role Member<const N: usize>(index me, peer group[N])
-    where 2 <= N && N <= 256
+    where 2 <= N, N <= 256
 {
     state secret mine: u8 = 0u8;
     state secret mask: [u8; 32] = [0u8; 32];
@@ -2252,7 +2906,7 @@ Example **single property record** for four attempts in the `small_cap` example.
 
 **O8.** Sort inventories by logical UTF-8 path. Hash exact file bytes with SHA-256 and encode as 64 lowercase hex digits. `sources` includes the root, imports and embedded modules used. Source digests record provenance. Executing a complete bundle does not require the source tree. `files` covers all published payloads except `build.json`. Output paths are normalized relative paths within the bundle with no symlinks, absolute paths or parent traversal. `manifest` names exactly one inventoried protocol or entry manifest matching `kind`. Every referenced binary and sidecar must be present and verified. Reject conflicting inner and outer metadata. Validate artifacts using the existing VM verifier before execution.
 
-**O9.** Retain current nested manifest formats only where they can represent all required semantics. No information may be discarded to squeeze an event plan into a sequential format. For an unrepresentable feature, report unsupported artifact export until a separately versioned nested format is implemented. Shared source-map sidecars likewise require a new nested format. Schema changes to the closed build envelope require a new manifest version. Publication follows the [safe output plan](01a-outputs.md). A rejected build cannot change the active build.
+**O9.** Retain current nested manifest formats only where they can represent all required semantics. No information may be discarded to squeeze an event plan into a sequential format. For an unrepresentable feature, report unsupported artifact export until a separately versioned nested format is implemented. The Events stage (B7) adds the nested format for event protocols. It records the entry limits of H18. Shared source-map sidecars likewise require a new nested format. Schema changes to the closed build envelope require a new manifest version. Publication follows the [safe output plan](01a-outputs.md). A rejected build cannot change the active build.
 
 ## Conformance
 
@@ -2323,6 +2977,29 @@ Use each case as a separate test. Unless stated otherwise each mutation starts f
 | C77 | Target · M25 | Encode every value in the M25 table and deliver every rejected payload | Exact bytes. Each rejected payload rejects before the receiving computation. |
 | C78 | Target · M25 | Deliver `05`, `17` and `1f` as R in the Schnorr program. Then make `Element::decode` call `member(P::reduce(wire[0]))` and deliver `1f` again. Separately send the identity of `curve::Point`. | All three reject. `1f` still rejects, since 31 reduces to 8 and re-encodes as `08`. The send rejects its entry. |
 | C79 | Target · M18, M25, M26 | Run the ring-LWE test and send the ciphertext | Bits recovered, eight bytes `40 46 49 31 10 30 07 59` |
+| C146 | Target · X3, X5, M3 | For each width of `iN` evaluate the minimum and maximum, then as constants and at run time minimum − 1, maximum + 1, −(minimum), minimum / −1, minimum % −1, minimum −% 1 and −1 as `uN`. Separately shift an `i8` and apply `~` to it. | The two literals are accepted and their neighbours are not. Overflow for the first four and for the cast, zero for the remainder, the maximum for `-%`. Then two type errors. |
+| C147 | Target · R6, H15 | For each width of `iN` send −2, the minimum and the maximum, alone and inside a structure and an array. Then deliver the minimum, −1, 0 and the maximum, and a payload one byte short and one byte long. Separately draw `random(iN)`. | Two's complement of N/8 bytes, big-endian. Each payload of the right length yields its value, the others reject. The draw is the value of its first N/8 bytes. |
+
+### Primitives
+
+| ID | Scope and rule | Input or change | Expected observation |
+|---|---|---|---|
+| C130 | Target · Y1, Y3 | Run `hash("vector-v1", b"abc", b"\x01\x02")` under the first three suites of Y1. Add `hash H = sha256;` beside each `group` line and call `H.hash`. | The three digests in Y3. The added line changes nothing. |
+| C131 | Target · Y1, Y2 | Separately call `hash` with an empty tag, without an operand, with `true`, with a second string, and with a `[u8; 2]`. Declare `hash H = sha3_256;`, then two `hash` lines. | Seven errors, each at the argument, call or declaration at fault |
+| C132 | Target · Y2, Y3 | Join the two operands of C130 with `++`. Separately hash an `M.Key` and a `Bytes<32>` with the same bytes. | `3274a14e…a6e688` under Ristretto255. Then equal digests. |
+| C133 | Target · Y4 | Run `hash_scalar("vector-v1", 1, G)` under both groups | The two scalars in Y4 |
+| C134 | Target · Y2 | Call `hash_scalar` without a `group` line, call `H.hash_scalar`, call `hash_scalar` in a function, and reach `hash` from a root test through a function | Four errors, no digest |
+| C135 | Target · Y5 | Declare two `mac` lines `M` and `N`. Pass an `M.Key` to `N.mac`, bind an `M.Key` as `Bytes<32>`, slice it, use `b"0123456789ab"` as an `E.Nonce`, and draw an `M.Tag`. | Five type errors at the use |
+| C136 | Target · Y6 | Encrypt from client to server under a `psk` of type `E.Key`. Then list one role, an unknown role, the type `K.Prk`, and a role that already binds the name. | The server decrypts and the key is on no channel. Then four errors at the declaration or binding. |
+| C137 | Target · Y7, Y8 | Run Channel | The six values in Y7 and `plain` equal to the message |
+| C138 | Target · Y7 | Expand into `Scalar`, into `M.Tag`, without an annotation, and into `Bytes<16>`. Pass a `Scalar` as the salt. | Three errors. Then the first 16 bytes of the `Bytes<32>` output, or unsupported at the annotation. Then an error at the salt. |
+| C139 | Target · Y8 | Encrypt twice with one nonce binding in a block and scan a secrecy goal for the plaintext | Warning M0502 at the second nonce, `UNKNOWN` |
+| C140 | Target · Y8, V1 | In Channel change the `ad` of `dec`. In the exchange of C136 flip one bit of the delivered ciphertext. Separately encrypt the scalar 1 and decrypt it as `Bytes<32>` in a protocol with a group | The role rejects at `dec` each time. The result is not bound, nothing later in that role runs and the run fails. |
+| C141 | Target · Y9 | Sign and verify the Y9 message under both schemes, then verify with `b"dh"` in place of `"dh"`, without `assert` | The four values in Y9 and true. Then false with no rejection. |
+| C142 | Target · Y10 | Run the Y10 exchange, then deliver 32 zero bytes as the ciphertext | The values in Y10 and equal keys. Then `decaps` rejects the entry. |
+| C143 | Target · Y11, O1, O2 | `check`, `run` and `scan` a protocol with `ml_kem_768`, then one with `ecdsa_secp256k1`, then one that declares ECDSA without using it | `check` passes. `run` reports M1001 at the scheme, `lower` unsupported, later stages skipped and a nonzero exit. No ECDSA goal is `HOLDS`. |
+| C144 | Target · Y12 | With `n` = 258, evaluate `be_bytes(n)`, `hash("vector-v1", n)` and `hash("vector-v1", be_bytes(n))`. Separately write `n + 2`, `1 + n`, `be_bytes(5)` and a `u64` bound to `n`. Declare a `Counter` in a protocol without a group. | `0000000000000102`, then the two digests in Y12. Four type errors. The declaration is valid. |
+| C145 | Target · Y12, V1 | Deliver a forged `ct` to Receiver at `seen` = 0, then a genuine one in the next session. Separately evaluate `c + 1` at 2⁶⁴ − 1. | `seen` stays 0, then becomes 1. The last entry rejects with no commit and no wraparound. |
 
 ### Coverage and diagnostics
 
@@ -2334,6 +3011,21 @@ Use each case as a separate test. Unless stated otherwise each mutation starts f
 | C40 | Target · H4 | Replay the four Worker events in order | Outputs 1, 1, 2, then rejection with count 2 |
 | C41 | Target · T4 | Remove the Declined match arm | Non-exhaustive match naming the missing variant |
 | C42 | Target · O3 | Pass a two-coordinate argument to the three-column example across a module boundary | Primary argument site, related matrix declaration, both dimensions |
+
+### Labels, built-ins and buffers
+
+| ID | Scope and rule | Input or change | Expected observation |
+|---|---|---|---|
+| C90 | Target · E9 | Label a `let`, a parameter, a result, a field and an array element. Then label a constant, a cast target, `Checked<secret u64>` and `()`, and write `secret [public u8; 2]`. Name a parameter `secret`. | The first five are accepted. Each of the next five is rejected with L0411. The name is accepted. |
+| C91 | Target · E10 | Put a secret operand at every sink of E10, once directly and once through an imported function. Run `same` and each change to it. | The listed code directly, L0402 at the call through the function. `same` gives one release and no error. |
+| C92 | Target · E10 | Store a secret in one field of a structure and in one array element, then branch on the other field and the other element. Branch in a loop on a variable that the same loop later sets to a secret. Assign a secret to a `public` variable after an inner block declares the same name. | The field is accepted. The element and the loop variable are L0401. The assignment is L0409. |
+| C93 | Target · E11 | Release a structure with a `secret` field and branch on the field. Release the field instead. Omit the reason, use `""`, release a constant expression and release inside a constant. | L0401, then accepted. L0410 twice, a warning L0412, then rejected. |
+| C94 | Target · E10, E12 | Import `std/prims.mb` and pass a secret scalar to `prim_sw_smul_vt`, then to `prim_sw_smul`. Separately import a function that releases its argument and audit the root. | L0407 at the first call. The second is accepted. The audit lists the release in the imported file. |
+| C95 | Target · X7 | Run the built-in results test in the interpreter and the VM. Evaluate `select(true, 1u64, 1u64 / z)` with z = 0. Branch on the `ok` of a `checked_add` with a secret operand. | The test passes in both. Division by zero. L0401. |
+| C96 | Target · X8, N2, N5 | Declare a function `len`, then `select`, in the root, in an imported module and as a role helper, without calling it. Name an alias `len` and a structure `Checked`. Name a local `select` and call `select(true, 1u64, select)`. | Every declaration is rejected with L0202 at its own site. The local is accepted and the call returns 1. |
+| C97 | Target · X9 | In the 17-element field evaluate `sqrt(2)`, `sqrt(3)`, `try_inv(0)`, `inv(0)` and `F::from_u256(17u256)`. For modulus 3329 evaluate `to_be_bytes(258)` and `to_le_bytes(258)`. Call `inv` on a secret. | 6 with `ok` true, then `ok` false and 0 twice, then a trap, then `ok` false and 0. `[1, 2]` and `[2, 1]`. L0427. |
+| C98 | Target · X11, X12 | Run the frames test and each change to it. Index with the `u256` value 2⁶⁴. Copy a buffer, take a slice of it and change the copy. | The listed observations in the interpreter and the VM. Index out of bounds. The original and the slice keep their bytes. |
+| C99 | Target · L4, X10 | Use `b"abc"` where `bytes`, `[u8; 3]`, `Bytes<3>` and `[u8; 2]` are expected. Slice a `[u8; 3]`, join a `bytes` with a `[u8; 3]` and put a `bytes` in a message. | The first three are accepted. All others are type errors before execution. |
 
 ### Draft 0.3 acceptance cases
 
@@ -2361,24 +3053,52 @@ Use each case as a separate test. Unless stated otherwise each mutation starts f
 | C62 | Preview · O9 | Supply an unknown bundle version containing a familiar inner manifest | Unsupported bundle, no fallback |
 | C80 | Target · H10, H11 | In Reconstruct, forge `Holder[4]` with share 0 after genuine shares 14 from 0 and 11 from 2. Repeat with the H11 changes, genuine signatures and 64 zero signature bytes on the forgery. | First binds index 4 and opens 4. Second rejects the forgery at the signature check with slot 4 empty. |
 | C81 | Target · H7, H12 | Send one timeout to `Node[1]` in Notice in both policies. Add `assert false;` after the send. Separately deliver from `Node[1]` to itself. | Outputs to 0, 2, 3 in order. One dispatch in replay, four in FIFO. No output after the failed assertion. The self delivery is unmatched. |
-| C82 | Target · H5, H13 | Instantiate `Collector` for five holders with thresholds 0, 1, 5 and 6, then with N = 4 | 1 and 5 accepted. 0 and 6 fail `where`, 4 fails the peer family size, all before allocation or draws. |
+| C82 | Target · H5, H13 | Instantiate `Collector` for five holders with thresholds 0, 1, 5 and 6, then with N = 4 | 1 and 5 accepted. 0 fails `1 <= T`, 6 fails `T <= N` and 4 fails the peer family size, all before allocation or draws. |
 | C83 | Target · H14 | Deliver 7 then 8 from member 1 to an empty three-slot array, with asserting and tolerating handlers | Asserting handler rejects the second. Tolerating handler commits it. Slots are None, 7, None in both. |
 | C84 | Target · E6, E7, H15 | Run Sampler with the all-zero seed on true, true, false, then on false, true, true | Five slots consumed, `kept` 2, `last` 21. Then one slot consumed, `kept` 0, run stopped. |
+| C100 | Target · M22, H15 | In an event protocol make one draw per fresh run with the all-zero seed, from the 17-element field, from `Q` and `L` of M25 and from a field modulo 2⁵²¹ − 1 | 12, 1,262 and 1,117, one slot each. The last value ends in hexadecimal `9e1a72004db61f12` and takes two slots. |
 | C85 | Target · H16 | Run CommitReveal in FIFO with limits 15 and 14, then supply the replay in which the adversary opens 9 and 5 | Accepting. Incomplete with nobody accepting. Complete with only `Party[1]` accepting. |
 | C86 | Target · H17 | Add a step to Pool | Reject the Worker instance declaration and relate the step |
 | C87 | Target · H18 | Compose CommitReveal under custom profiles with `max_entry_sends` 3 and 4. Run 70 and 71 parties in FIFO at the default event limit. | 3 is rejected with required capacity 4, and 4 is accepted. Complete in 9,730 dispatches, then incomplete at 10,000. |
 | C88 | Target · H10, H14, H16 | Run Reconstruct in FIFO with timeouts to holders 0, 2 and 4. Separately replay shares from 0, 2, 2 and 4. | Six dispatches, `opened` 10, accepting. The duplicate stops the replay at dispatch 3 with two shares and `opened` None. |
 | C89 | Target · H12, H14–H16 | Run CommitReveal in FIFO with the all-zero seed. Separately replay an opening before the last commitment, then one with value 10 against a commitment to 9. | Values 44, 147, 183 after 15 dispatches. Both replays stop at the opening, at dispatches 3 and 4, and never record the opened value. |
 
+### Protocol secrecy
+
+Each code in C101–C107 is expected at the site given in K1 and with no other diagnostic, unless stated otherwise.
+
+| ID | Scope and rule | Input or change | Expected observation |
+|---|---|---|---|
+| C101 | Target · E3, K1 | Send without `reveal` a secret, the product of a secret and a received point, `k + x - (k + 0)`, `2 * k + x`, and `k + 2 * j` for nonces k and j. Separately write `public y = x;`. | M0501 each time, at the sent name and at `x` |
+| C102 | Target · E3, K1 | After sending `k + x`, send in separate programs a `let` copy of it, `k + 2 * x` and `hash("t", x, k)`. Separately send two commitments blinded by `k`, and a commitment after `reveal` of `k`. | M0502 at the later name each time |
+| C103 | Target · E3, K1 | Declare `k` in the role and send `k + x` under `sessions` 2, then 1. Repeat with `k` declared in the step. | M0502 at the sent name for the first program only |
+| C104 | Target · E3, K1 | `reveal` k after sending `k + x`. In separate programs `reveal` the values `x * k`, `k == x` and `hash("t", k)`. Then send `hash("t", x, k, j + 0)` and `reveal` k. | M0503 each time, at the name after `reveal` |
+| C105 | Target · E3, K1 | `nonce k = 5;`, `let r = random(Scalar) + 1;`, `assert random(Scalar) == a;`, and a draw as an argument of a function | M0504 at the binding, the initializer, the asserted expression and the draw |
+| C106 | Target · E3, K1 | With `secret x = 5;` compute `x * G` in a role block and do not send it. Repeat with `x` drawn, with `-x` for a drawn x, with `x + 1` for a drawn x, and with `x = 5` inside an assertion. | M0506 at the product for the first and the fourth |
+| C107 | Target · E3, K1 | `reveal` a hash of `x` alone. Send a commitment to x and y, then `reveal` its nonce and `x`. `reveal` a masked value. Encrypt twice with one AEAD nonce in a block, then in two blocks. | Warnings M0507 at the hash, M0508 at the nonce, M0509 at the value, M0502 at the second use, then none |
+| C108 | Target · K1 | Send `s = k + x` and `t = k + 2 * x` to Bob, then `t` to Carol, then let Bob compute with `t` and send the result. Separately call `fn pk(s: Scalar) -> Point { return s * G; }` for two secrets that are not drawn. | M0502 at each send of `t` and nothing for Bob. One M0506, in `pk`. |
+| C109 | Target · E3, K2 | Screen and its seven changes | As listed in K2 |
+| C110 | Target · K2 | Send `n = pick(x == limit)` without `reveal`, for a secret x and `fn pick(flag: bool) -> u64 { let mut n = 0u64; if declassify(flag, "test") { n = 1u64; } return n; }`. Repeat with `limit == limit`. Separately declare a `nonce` in a branch of a role block. | M0501 at `n`. Then no M05xx code. Then unsupported at the `nonce`. |
+
+### Protocol shapes
+
+| ID | Scope and rule | Input or change | Expected observation |
+|---|---|---|---|
+| C111 | Target · R7 | Run DiffieHellman, then with `!=` in the global block, then with a failing assertion in Bob's `derive` block. Separately let a role fail that the block does not name. | Passes. Fails at the global assertion. Global assertion not run. Global assertion passes and the run fails. |
+| C112 | Target · R7, R8 | In DiffieHellman use a bare `left` in the global block, `Alice.missing`, `Alice.a` in Bob's `derive` block, and `Alice.left` in `verify Alice`. Separately add `goal agreement Alice accepts with Bob on { B };`. | Unknown name twice, `Role.name` not allowed twice, then no acceptance condition for Alice (M0802) |
+| C113 | Target · R9 | Convert `generator_basis_sum_leak`, `corrupt_goal` and `unsupported_goals`, which have no steps. Check, run and scan them. | Accepted. The runs succeed without a message. `ATTACK`, `VACUOUS`, and two times `UNSUPPORTED`. |
+| C114 | Target · R9 | Convert `vacuous_empty_verify`, `vacuous_verify_tautology`, `vacuous_verify_commuted_tautology`, `vacuous_verify` and `vacuous_corrupt_goal`. Then remove the empty block from the first. | Four times `ATTACK`, then `VACUOUS` for both goals. Without the block, M0802. |
+
 ## Draft 0.3 decisions
 
 | Area | Decision | Rules | Cases |
 |---|---|---|---|
+| Module labels, built-ins and buffers | Labels outside type identity, sinks checked through every call, releases listed by `audit`, reserved built-in names, buffers as values without implicit conversion | [E9–E12](#secrecy-labels), [X7–X9](#built-in-functions) and [X10–X12](#byte-buffers) | C90–C99 |
 | Numeric precision | Fixed compile-time widths with profile limits and one execution budget | [T6–T8](#wide-integers) | C43–C46 |
 | Role composition | Static families, named peers, replay by default and opt-in FIFO | [H5–H9](#role-families-and-composition) | C47–C52 |
 | Sampling | Explicit uniform sampling with replacement, versioned replay and counted exclusions | [F6–F8](#reproducible-sampling) | C53–C56 |
 | Interchange | JSONL v2 for unified commands, build manifest v1 for new bundles, legacy readers retained | [O4–O6](#unified-diagnostic-stream) and [O7–O9](#persistent-artifact-compatibility) | C57–C62 |
 | Algebra | Constant parameters compared by normal form, traits with static dispatch, operators through interfaces, one canonical encoding per type | [M12–M26](#constant-parameters) | C63–C79 |
-| Many-party protocols | Own and sender indices, sends to a family, sizes fixed in the source, ordered draw slots and acceptance by `verify` | [H10–H18](#which-participant-is-this) | C80–C89 |
+| Many-party protocols | Own and sender indices, sends to a family, sizes fixed in the source, ordered draw slots and acceptance by `verify` | [H10–H18](#which-participant-is-this) | C80–C89, C100 |
 
 These decisions define the proposed language and formats. The [implementation plan](README.md) tracks delivery separately.

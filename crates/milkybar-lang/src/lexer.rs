@@ -1,9 +1,9 @@
 use std::cell::Cell;
 
 use crate::codes;
+use crate::int::IntType;
 use crate::span::{Diagnostic, Span};
 use crate::token::{Token, TokenKind};
-use crate::types::Bits;
 use crate::u256::U256;
 
 thread_local! {
@@ -20,7 +20,7 @@ pub fn lex(source: &str) -> Result<Vec<Token>, Vec<Diagnostic>> {
     Lexer::new(source).tokenize()
 }
 
-pub(crate) fn integer(literal: &str) -> Result<(U256, Option<Bits>), Vec<Diagnostic>> {
+pub(crate) fn integer(literal: &str) -> Result<(U256, Option<IntType>), Vec<Diagnostic>> {
     let mut lexer = Lexer::new(literal);
     lexer.lex_number(0);
     match lexer.tokens.pop() {
@@ -275,7 +275,7 @@ impl<'src> Lexer<'src> {
                 }
             }
             let text = &self.source[s_start..self.pos];
-            match Bits::from_name(text) {
+            match IntType::from_name(text) {
                 Some(s) => suffix = Some(s),
                 None => {
                     self.errors.push(Diagnostic::error(
@@ -452,7 +452,7 @@ mod tests {
         assert_eq!(ints[2].0, U256::from_u64(31));
         assert_eq!(ints[3].0, U256::from_u64(5));
         assert_eq!(ints[4].0, U256::from_u64(1000));
-        assert_eq!(ints[5].1, Some(Bits::B8));
+        assert_eq!(ints[5].1, IntType::from_name("u8"));
         assert_eq!(ints[5].0, U256::from_u64(7));
     }
 

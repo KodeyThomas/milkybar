@@ -1,13 +1,16 @@
 mod length;
+mod setup;
 
+use std::cmp::Ordering;
 use std::collections::{HashMap, HashSet};
 
 use crate::ast::{self, BinOp, UnOp};
 use crate::codes;
 use crate::field;
+use crate::int::IntType;
 use crate::ir::{self, Builtin, ConstValue, FieldFn, IntFn};
 use crate::pretty::binop_str;
-use crate::preview::{Action, Protocol, Step, Verify};
+use crate::preview::{Action, Local, Protocol, RoleBlock, Send, Step, Verify};
 use crate::span::{Diagnostic, Span};
 use crate::types::{Bits, Label, Type};
 use crate::u256::U256;
@@ -16,6 +19,8 @@ use crate::value::bytes_words;
 use length::Item;
 
 pub const MAX_CONST_WORDS: u64 = 1 << 16;
+
+const SHIFT_AMOUNT: &str = "shift amount must be an unsigned integer";
 
 pub fn check(ast: &ast::Program) -> Result<ir::Program, Vec<Diagnostic>> {
     let mut consts = ast
@@ -37,9 +42,9 @@ pub fn check(ast: &ast::Program) -> Result<ir::Program, Vec<Diagnostic>> {
 
 pub(crate) fn check_mixed(
     ast: &ast::Program,
-    protocols: &[Protocol<ast::Stmt>],
+    protocols: &[Protocol<ast::Stmt, ast::Type>],
 ) -> Result<(ir::Program, Vec<Protocol>), Vec<Diagnostic>> {
-    Checker::new(ast, &[]).run(protocols)
+    Checker::new(ast, None).run(protocols)
 }
 
 pub(crate) fn check_ordered(
@@ -49,7 +54,7 @@ pub(crate) fn check_ordered(
     if !ast.imports.is_empty() {
         return Err(ast.imports.iter().map(unresolved_import).collect());
     }
-    let (program, _) = Checker::new(ast, slots).run(&[])?;
+    let (program, _) = Checker::new(ast, Some(slots)).run(&[])?;
     Ok(program)
 }
 
@@ -73,7 +78,7 @@ fn const_words(v: &ConstValue) -> u64 {
 
 fn const_int_type(v: &ConstValue) -> Option<Type> {
     match v {
-        ConstValue::Int(_, bits) => Some(Type::U(*bits)),
+        ConstValue::Int(_, int) => Some((*int).into()),
         ConstValue::Field(_, id) => Some(Type::Field(*id)),
         _ => None,
     }
@@ -127,7 +132,7 @@ struct ExprFlow<'s> {
 
 struct Checker<'a> {
     ast: &'a ast::Program,
-    field_slots: &'a [usize],
+    field_slots: Option<&'a [usize]>,
     errors: Vec<Diagnostic>,
     warnings: Vec<Diagnostic>,
 
@@ -145,7 +150,7 @@ struct Checker<'a> {
     visible_consts: usize,
 
     settled: HashSet<Item>,
-    bad_length: bool,
+    unsettled: bool,
 
     fn_sigs: HashMap<String, (Vec<Type>, Type)>,
     fn_labels: HashMap<String, ir::Labels>,
@@ -160,7 +165,7 @@ struct Checker<'a> {
 }
 
 impl<'a> Checker<'a> {
-    fn new(ast: &'a ast::Program, field_slots: &'a [usize]) -> Self {
+    fn new(ast: &'a ast::Program, field_slots: Option<&'a [usize]>) -> Self {
         Self {
             ast,
             field_slots,
@@ -177,7 +182,7 @@ impl<'a> Checker<'a> {
             const_ids: HashMap::new(),
             visible_consts: usize::MAX,
             settled: HashSet::new(),
-            bad_length: false,
+            unsettled: false,
             fn_sigs: HashMap::new(),
             fn_labels: HashMap::new(),
             fn_spans: HashMap::new(),
@@ -190,15 +195,20 @@ impl<'a> Checker<'a> {
 
     fn run(
         mut self,
-        protocols: &[Protocol<ast::Stmt>],
+        protocols: &[Protocol<ast::Stmt, ast::Type>],
     ) -> Result<(ir::Program, Vec<Protocol>), Vec<Diagnostic>> {
         self.declare_items();
-        if self.bad_length {
+        if self.unsettled {
             return Err(self.errors);
         }
         self.check_struct_cycles();
-        self.eval_consts();
-        if self.bad_length {
+        match self.field_slots {
+            Some(slots) => self.eval_consts(slots),
+            None => self.eval_consts_by_need(),
+        }
+        let ids = &self.const_ids;
+        self.consts.sort_by_key(|c| ids.get(&c.name).copied());
+        if self.unsettled {
             return Err(self.errors);
         }
         let funcs = self.check_functions();
@@ -207,6 +217,10 @@ impl<'a> Checker<'a> {
         let protocols = protocols.iter().map(|p| self.check_protocol(p)).collect();
 
         if self.errors.is_empty() {
+            assert!(
+                self.field_ok.iter().all(|ok| *ok),
+                "a field without a modulus is an error"
+            );
             let program = ir::Program {
                 fields: self.fields,
                 structs: self.structs,
@@ -232,6 +246,7 @@ impl<'a> Checker<'a> {
                     n0: 0,
                     r: U256::ZERO,
                     r2: U256::ZERO,
+                    encoding: f.encoding,
                 });
                 self.field_ok.push(false);
             }
@@ -253,7 +268,7 @@ impl<'a> Checker<'a> {
             self.const_ids.entry(c.name.clone()).or_insert(k);
         }
         self.settle_lengths();
-        if self.bad_length {
+        if self.unsettled {
             return;
         }
         for id in 0..self.struct_decls.len() {
@@ -383,9 +398,14 @@ impl<'a> Checker<'a> {
         }
     }
 
+    fn is_type(&self, name: &str) -> bool {
+        self.struct_ids.contains_key(name) || self.field_ids.contains_key(name)
+    }
+
     fn resolve_type(&mut self, t: &ast::Type, span: Span) -> Option<Type> {
         match t {
             ast::Type::U(b) => Some(Type::U(*b)),
+            ast::Type::I(b) => Some(Type::I(*b)),
             ast::Type::Bool => Some(Type::Bool),
             ast::Type::Bytes => Some(Type::Bytes),
             ast::Type::Unit => Some(Type::Unit),
@@ -403,11 +423,16 @@ impl<'a> Checker<'a> {
                     Some(Type::Field(self.field_ids[name]))
                 }
                 None => {
-                    self.errors.push(Diagnostic::error(
+                    let error = Diagnostic::error(
                         codes::UNKNOWN_NAME,
                         format!("unknown type `{name}`"),
                         span,
-                    ));
+                    );
+                    self.errors.push(if name.rsplit("::").next() == Some(crate::USIZE) {
+                        error.with_help("`usize` is only the type of a `const`; a size has type `u64` in an expression")
+                    } else {
+                        error
+                    });
                     None
                 }
             },
@@ -519,6 +544,68 @@ impl<'a> Checker<'a> {
         );
     }
 
+    fn signed_operator(&mut self, operator: &str, ty: &Type, span: Span) {
+        self.errors.push(
+            Diagnostic::error(
+                codes::TYPE_MISMATCH,
+                format!("`{operator}` is not defined on the signed type `{ty}`"),
+                span,
+            )
+            .with_help(
+                "signed integers have `+ - * / %`, `+% -% *%`, unary `-` and comparisons; shifts and bit operators take unsigned integers",
+            ),
+        );
+    }
+
+    fn check_operand(&mut self, op: BinOp, ty: &Type, span: Span) -> Option<()> {
+        if ty.is_field() && !is_field_op(op) {
+            self.field_operator(&format!("`{}`", binop_str(op)), span);
+            return None;
+        }
+        if ty.int().is_some_and(|int| !int.has_operator(op)) {
+            self.signed_operator(binop_str(op), ty, span);
+            return None;
+        }
+        if !is_numeric(ty) {
+            self.errors.push(Diagnostic::error(
+                codes::TYPE_MISMATCH,
+                "arithmetic and bitwise operators require integer operands",
+                span,
+            ));
+            return None;
+        }
+        Some(())
+    }
+
+    fn int_literal(
+        &mut self,
+        int: IntType,
+        negative: bool,
+        magnitude: U256,
+        span: Span,
+    ) -> Option<U256> {
+        let word = int.literal(negative, magnitude);
+        if word.is_none() {
+            let shown = if negative {
+                format!("-{magnitude}")
+            } else {
+                magnitude.to_hex()
+            };
+            self.errors.push(
+                Diagnostic::error(
+                    codes::OUT_OF_RANGE,
+                    format!("integer literal {shown} does not fit `{int}`"),
+                    span,
+                )
+                .with_help(format!(
+                    "use a wider type or an explicit width suffix such as `{}`",
+                    if int.signed { "i256" } else { "u256" }
+                )),
+            );
+        }
+        word
+    }
+
     fn field_literal(&mut self, v: U256, id: usize, span: Span) -> Option<()> {
         if !self.field_ok[id] {
             return None;
@@ -603,13 +690,14 @@ impl<'a> Checker<'a> {
             n0: field::mont_n0(m),
             r,
             r2,
+            encoding: decl.encoding,
         };
         self.field_ok[id] = true;
     }
 
     fn const_u256(&mut self, e: &ast::Expr) -> Option<U256> {
         match self.eval_const(e, Some(&Type::U(Bits::B256)))? {
-            ConstValue::Int(v, _) => Some(v),
+            ConstValue::Int(v, int) if !int.signed => Some(v),
             _ => None,
         }
     }
@@ -649,6 +737,9 @@ impl<'a> Checker<'a> {
         if name == Builtin::Select.name() {
             return Some(Resolved::Select);
         }
+        if name == crate::REINTERPRET {
+            return Some(Resolved::Reinterpret);
+        }
         if let Some(f) = FieldFn::FREE.into_iter().find(|f| f.name() == name) {
             return Some(Resolved::Free(f));
         }
@@ -682,6 +773,15 @@ impl<'a> Checker<'a> {
         Some((x, y))
     }
 
+    fn field_result(&mut self, id: usize, f: FieldFn) -> Type {
+        let output = f.output(id, field::byte_len(self.fields[id].modulus));
+        if f.is_fallible() {
+            self.checked_type(output)
+        } else {
+            output
+        }
+    }
+
     fn check_builtin(
         &mut self,
         b: Resolved,
@@ -713,7 +813,7 @@ impl<'a> Checker<'a> {
                     self.errors.push(Diagnostic::error(
                         codes::TYPE_MISMATCH,
                         format!(
-                            "`select` chooses between one-word values (integers, `bool` or fields), found `{}`",
+                            "`select` chooses between unsigned integers, `bool` values or field values, found `{}`",
                             self.type_str(&ty)
                         ),
                         span,
@@ -722,12 +822,26 @@ impl<'a> Checker<'a> {
                 }
                 (Builtin::Select, vec![c, x, y], ty)
             }
+            Resolved::Reinterpret => {
+                arity(self, crate::REINTERPRET, 1)?;
+                let x = self.check_expr(&args[0], None, scope, edges)?;
+                let Some(int) = ir::expr_type(&x).int() else {
+                    let found = self.type_str(&ir::expr_type(&x));
+                    self.errors.push(Diagnostic::error(
+                        codes::TYPE_MISMATCH,
+                        format!("`{}` takes an integer, found `{found}`", crate::REINTERPRET),
+                        x.span(),
+                    ));
+                    return None;
+                };
+                (Builtin::Reinterpret, vec![x], int.reinterpreted().into())
+            }
             Resolved::Int(f) => {
                 arity(self, f.name(), 2)?;
                 let expected = expected.filter(|_| f.saturating);
                 let (x, y) = self.check_pair(&args[0], &args[1], &expected, scope, edges)?;
                 let ty = ir::expr_type(&x);
-                if !ty.is_int() {
+                if !ty.is_unsigned() {
                     self.errors.push(Diagnostic::error(
                         codes::TYPE_MISMATCH,
                         format!(
@@ -763,18 +877,9 @@ impl<'a> Checker<'a> {
                 };
                 let mut checked = vec![x];
                 if f == FieldFn::Pow {
-                    checked.push(self.check_expr(&args[1], Some(u256.clone()), scope, edges)?);
+                    checked.push(self.check_expr(&args[1], Some(u256), scope, edges)?);
                 }
-                let bytes = Type::Array(
-                    Box::new(Type::U(Bits::B8)),
-                    field::byte_len(self.fields[id].modulus),
-                );
-                let ty = match f {
-                    FieldFn::TryInv | FieldFn::Sqrt => self.checked_type(Type::Field(id)),
-                    FieldFn::ToU256 => u256,
-                    FieldFn::ToLeBytes | FieldFn::ToBeBytes => bytes,
-                    _ => Type::Field(id),
-                };
+                let ty = self.field_result(id, f);
                 (Builtin::Field(id, f), checked, ty)
             }
             Resolved::Associated(id, Err(member)) => {
@@ -786,26 +891,14 @@ impl<'a> Checker<'a> {
                 return None;
             }
             Resolved::Associated(id, Ok(f)) => {
-                let k = field::byte_len(self.fields[id].modulus);
-                let bytes = |n| Type::Array(Box::new(Type::U(Bits::B8)), n);
-                let params = match f {
-                    FieldFn::ReduceWide => vec![u256.clone(), u256],
-                    FieldFn::FromLeBytes | FieldFn::FromBeBytes => vec![bytes(k)],
-                    FieldFn::ReduceLeBytes | FieldFn::ReduceBeBytes => vec![bytes(2 * k)],
-                    _ => vec![u256],
-                };
+                let params = f.params(id, field::byte_len(self.fields[id].modulus));
                 let name = format!("{}::{}", self.fields[id].name, f.name());
                 arity(self, &name, params.len())?;
                 let mut checked = Vec::with_capacity(args.len());
                 for (a, p) in args.iter().zip(params) {
                     checked.push(self.check_expr(a, Some(p), scope, edges)?);
                 }
-                let ty = match f {
-                    FieldFn::FromU256 | FieldFn::FromLeBytes | FieldFn::FromBeBytes => {
-                        self.checked_type(Type::Field(id))
-                    }
-                    _ => Type::Field(id),
-                };
+                let ty = self.field_result(id, f);
                 (Builtin::Field(id, f), checked, ty)
             }
         };
@@ -817,8 +910,8 @@ impl<'a> Checker<'a> {
         })
     }
 
-    fn eval_consts(&mut self) {
-        let mut fields = self.field_slots.iter().enumerate().peekable();
+    fn eval_consts(&mut self, slots: &[usize]) {
+        let mut fields = slots.iter().enumerate().peekable();
         for k in 0..self.ast.consts.len() {
             while let Some((f, _)) = fields.next_if(|&(_, &slot)| slot <= k) {
                 self.settle(Item::Field(f));
@@ -828,12 +921,19 @@ impl<'a> Checker<'a> {
         for (f, _) in fields {
             self.settle(Item::Field(f));
         }
-        let ids = &self.const_ids;
-        self.consts.sort_by_key(|c| ids.get(&c.name).copied());
     }
 
     fn eval_const_decl(&mut self, c: &ast::ConstDef) {
-        if let Some(ty) = self.resolve_type(&c.ty, c.span)
+        if c.ty.is_named(crate::USIZE) && !self.is_type(crate::USIZE) {
+            if let Some(n) = self.exact_size(&c.value, "`usize` constant") {
+                self.consts.push(ir::ConstDef {
+                    name: c.name.clone(),
+                    ty: Type::U(Bits::B64),
+                    value: size_value(n),
+                    span: c.span,
+                });
+            }
+        } else if let Some(ty) = self.resolve_type(&c.ty, c.span)
             && let Some(v) = self.eval_const(&c.value, Some(&ty))
             && let Some(v) = self.validate_const(v, &ty, &c.name, c.span)
         {
@@ -862,12 +962,12 @@ impl<'a> Checker<'a> {
         span: Span,
     ) -> Option<ConstValue> {
         match (&v, ty) {
-            (ConstValue::Int(x, bits), Type::U(b)) => {
-                if bits != b {
-                    self.type_mismatch(ty, &Type::U(*bits), span);
+            (ConstValue::Int(x, int), Type::U(_) | Type::I(_)) => {
+                if Type::from(*int) != *ty {
+                    self.type_mismatch(ty, &(*int).into(), span);
                     return None;
                 }
-                if !b.contains(*x) {
+                if !int.contains(*x) {
                     self.errors.push(Diagnostic::error(
                         codes::OUT_OF_RANGE,
                         format!(
@@ -886,8 +986,8 @@ impl<'a> Checker<'a> {
                 self.type_mismatch(ty, &Type::Field(*a), span);
                 None
             }
-            (ConstValue::Int(_, bits), Type::Field(_)) => {
-                self.type_mismatch(ty, &Type::U(*bits), span);
+            (ConstValue::Int(_, int), Type::Field(_)) => {
+                self.type_mismatch(ty, &(*int).into(), span);
                 None
             }
             (ConstValue::Bool(_), Type::Bool)
@@ -939,6 +1039,11 @@ impl<'a> Checker<'a> {
     }
 
     fn eval_const(&mut self, e: &ast::Expr, expected: Option<&Type>) -> Option<ConstValue> {
+        if let Some((magnitude, int)) = negated_literal(e, expected) {
+            let word = self.int_literal(int, true, magnitude, e.span())?;
+            self.charge_const_size(1, e.span())?;
+            return Some(ConstValue::Int(word, int));
+        }
         match e {
             ast::Expr::Int {
                 value,
@@ -953,35 +1058,10 @@ impl<'a> Checker<'a> {
                 Some(ConstValue::Field(*value, id))
             }
             ast::Expr::Int { value, ty, span } => {
-                let width = match ty {
-                    Some(t) => self.resolve_type(t, *span)?,
-                    None => expected
-                        .cloned()
-                        .filter(super::types::Type::is_int)
-                        .unwrap_or(Type::U(Bits::B64)),
-                };
-                let Type::U(bits) = width else {
-                    self.errors.push(Diagnostic::error(
-                        codes::TYPE_MISMATCH,
-                        "integer literal used where an integer type is required",
-                        *span,
-                    ));
-                    return None;
-                };
-                if !bits.contains(*value) {
-                    self.errors.push(Diagnostic::error(
-                        codes::OUT_OF_RANGE,
-                        format!(
-                            "integer literal {} does not fit `{}`",
-                            value.to_hex(),
-                            self.type_str(&width)
-                        ),
-                        *span,
-                    ));
-                    return None;
-                }
+                let int = literal_type(*ty, expected);
+                let word = self.int_literal(int, false, *value, *span)?;
                 self.charge_const_size(1, *span)?;
-                Some(ConstValue::Int(*value, bits))
+                Some(ConstValue::Int(word, int))
             }
             ast::Expr::Bool { value, span } => {
                 self.charge_const_size(1, *span)?;
@@ -997,6 +1077,9 @@ impl<'a> Checker<'a> {
             }
             ast::Expr::Local { name, span } => {
                 let Some(value) = self.constant(name).map(|c| c.value.clone()) else {
+                    if self.field_slots.is_none() && self.const_ids.contains_key(name) {
+                        return None;
+                    }
                     self.errors.push(Diagnostic::error(codes::NOT_CONSTANT,
                         format!(
                             "`{name}` is not a constant in scope here (constants may only reference constants declared earlier)"
@@ -1052,30 +1135,36 @@ impl<'a> Checker<'a> {
             ast::Expr::Cast { value, ty, span } => {
                 let v = self.eval_const(value, None)?;
                 let t = self.resolve_type(ty, *span)?;
-                match (v, t) {
-                    (ConstValue::Int(x, from), Type::U(bits)) => {
-                        if !bits.contains(x) {
-                            self.errors.push(
-                                Diagnostic::error(codes::CONST_CAST_OVERFLOW, format!(
-                                        "`{x} as {}` does not fit: a constant narrowing `as` must not truncate",
-                                        bits.name()
-                                    ),
-                                    *span,)
-                                .with_help(format!(
-                                    "to keep the low bits, mask first: `(x & {}{}) as {}`",
-                                    U256::mask(bits.width()).to_hex(),
-                                    from.name(),
-                                    bits.name()
-                                )),
+                match (v, t.int()) {
+                    (ConstValue::Int(x, from), Some(to)) => {
+                        let Some(x) = from.cast(x, to) else {
+                            let help = if from.signed || to.signed {
+                                format!(
+                                    "`{to}` is from {} to {}",
+                                    to.value(to.min()),
+                                    to.value(to.max())
+                                )
+                            } else {
+                                format!(
+                                    "to keep the low bits, mask first: `(x & {}{from}) as {to}`",
+                                    to.max().to_hex()
+                                )
+                            };
+                            let message = format!(
+                                "`{} as {to}` does not fit: a constant narrowing `as` must not truncate",
+                                from.value(x)
                             );
+                            let error =
+                                Diagnostic::error(codes::CONST_CAST_OVERFLOW, message, *span);
+                            self.errors.push(error.with_help(help));
                             return None;
-                        }
+                        };
                         self.charge_const_size(1, *span)?;
-                        Some(ConstValue::Int(x, bits))
+                        Some(ConstValue::Int(x, to))
                     }
-                    (ConstValue::Bool(b), Type::U(bits)) => {
+                    (ConstValue::Bool(b), Some(to)) => {
                         self.charge_const_size(1, *span)?;
-                        Some(ConstValue::Int(U256::from_u64(b.into()), bits))
+                        Some(ConstValue::Int(U256::from_u64(b.into()), to))
                     }
                     _ => {
                         self.errors.push(Diagnostic::error(
@@ -1164,10 +1253,10 @@ impl<'a> Checker<'a> {
             }
             ast::Expr::Index { base, index, span } => {
                 let i = self.eval_const(index, None)?;
-                let ConstValue::Int(ix, _) = &i else {
+                let Some(ix) = unsigned_value(&i) else {
                     self.errors.push(Diagnostic::error(
                         codes::NOT_CONSTANT,
-                        "constant index requires an integer index into a constant array",
+                        "constant index requires an unsigned integer index into a constant array",
                         *span,
                     ));
                     return None;
@@ -1228,17 +1317,12 @@ impl<'a> Checker<'a> {
             ast::Expr::Len { target, span } => {
                 if let Some(n) = self.const_ref_len(target) {
                     self.charge_const_size(1, *span)?;
-                    return Some(ConstValue::Int(U256::from_u64(n), Bits::B64));
+                    return Some(size_value(n));
                 }
                 let t = self.eval_const(target, None)?;
                 match t {
-                    ConstValue::Array(items) => Some(ConstValue::Int(
-                        U256::from_u64(items.len() as u64),
-                        Bits::B64,
-                    )),
-                    ConstValue::Bytes(b) => {
-                        Some(ConstValue::Int(U256::from_u64(b.len() as u64), Bits::B64))
-                    }
+                    ConstValue::Array(items) => Some(size_value(items.len() as u64)),
+                    ConstValue::Bytes(b) => Some(size_value(b.len() as u64)),
                     _ => {
                         self.errors.push(Diagnostic::error(
                             codes::NOT_CONSTANT,
@@ -1258,12 +1342,12 @@ impl<'a> Checker<'a> {
                 let t = self.eval_const(target, None)?;
                 let l = self.eval_const(lo, None)?;
                 let h = self.eval_const(hi, None)?;
-                let (ConstValue::Int(l, _), ConstValue::Int(h, _), ConstValue::Bytes(b)) =
-                    (&l, &h, &t)
+                let (Some(l), Some(h), ConstValue::Bytes(b)) =
+                    (unsigned_value(&l), unsigned_value(&h), &t)
                 else {
                     self.errors.push(Diagnostic::error(
                         codes::NOT_CONSTANT,
-                        "constant slice requires integer bounds into constant bytes",
+                        "constant slice requires unsigned integer bounds into constant bytes",
                         *span,
                     ));
                     return None;
@@ -1347,8 +1431,15 @@ impl<'a> Checker<'a> {
                 field::neg(x, self.fields[id].modulus),
                 id,
             )),
-            (UnOp::BitNot, ConstValue::Int(x, bits)) => {
-                Some(ConstValue::Int(x.complement().truncate(bits.width()), bits))
+            (UnOp::BitNot, ConstValue::Int(x, int)) if !int.signed => {
+                Some(ConstValue::Int(int.wrap(x.complement()), int))
+            }
+            (UnOp::BitNot, ConstValue::Int(_, int)) => {
+                self.signed_operator("~", &int.into(), span);
+                None
+            }
+            (UnOp::Neg, ConstValue::Int(x, int)) if int.signed => {
+                self.const_arithmetic(BinOp::Sub, U256::ZERO, x, int, span)
             }
             _ => {
                 self.errors.push(Diagnostic::error(
@@ -1359,6 +1450,33 @@ impl<'a> Checker<'a> {
                 None
             }
         }
+    }
+
+    fn const_arithmetic(
+        &mut self,
+        op: BinOp,
+        a: U256,
+        b: U256,
+        int: IntType,
+        span: Span,
+    ) -> Option<ConstValue> {
+        let (word, overflows) = int.overflowing(op, a, b)?;
+        if !overflows {
+            return Some(ConstValue::Int(word, int));
+        }
+        let symbol = binop_str(op);
+        let message = format!(
+            "`{} {symbol} {}` overflows `{int}` in a constant expression",
+            int.value(a),
+            int.value(b)
+        );
+        let error = Diagnostic::error(codes::CONST_OVERFLOW, message, span);
+        self.errors.push(if op == BinOp::Div {
+            error
+        } else {
+            error.with_help(format!("if wrapping is intended, write `{symbol}%`"))
+        });
+        None
     }
 
     fn eval_const_binary(
@@ -1373,15 +1491,7 @@ impl<'a> Checker<'a> {
             && let (Int(_, lw), Int(_, rw)) = (&l, &r)
             && lw != rw
         {
-            self.errors.push(Diagnostic::error(
-                codes::TYPE_MISMATCH,
-                format!(
-                    "type mismatch: expected `{}`, found `{}`",
-                    lw.name(),
-                    rw.name()
-                ),
-                span,
-            ));
+            self.type_mismatch(&(*lw).into(), &(*rw).into(), span);
             return None;
         }
         match (&l, &r) {
@@ -1390,7 +1500,7 @@ impl<'a> Checker<'a> {
                 return None;
             }
             (Field(_, a), Int(_, w)) | (Int(_, w), Field(_, a)) => {
-                self.type_mismatch(&Type::Field(*a), &Type::U(*w), span);
+                self.type_mismatch(&Type::Field(*a), &(*w).into(), span);
                 return None;
             }
             (Field(a, id), Field(b, _)) => {
@@ -1425,7 +1535,16 @@ impl<'a> Checker<'a> {
             self.charge_const_size(bytes_words(c.len()), span)?;
             return Some(Bytes(c));
         }
+        if let Int(_, int) = &l
+            && !int.has_operator(op)
+        {
+            self.signed_operator(binop_str(op), &(*int).into(), span);
+            return None;
+        }
         let invalid = match (op, &l, &r) {
+            (BinOp::Shl | BinOp::Shr, Int(..), Int(_, amount)) if amount.signed => {
+                Some(SHIFT_AMOUNT.to_string())
+            }
             (BinOp::Shl | BinOp::Shr, Int(_, w), Int(b, _)) if b.shift_amount() >= w.width() => {
                 Some(format!(
                     "shift amount {b} is not below the width of `{}`",
@@ -1442,31 +1561,15 @@ impl<'a> Checker<'a> {
                 .push(Diagnostic::error(codes::NOT_CONSTANT, message, span));
             return None;
         }
-        if let (Int(a, w), Int(b, _)) = (&l, &r)
-            && op.overflows(*a, *b, w.width())
+        if let (Int(a, int), Int(b, _)) = (&l, &r)
+            && !matches!(op, BinOp::And | BinOp::Or)
         {
-            self.errors.push(
-                Diagnostic::error(
-                    codes::CONST_OVERFLOW,
-                    format!(
-                        "`{a} {} {b}` overflows `{}` in a constant expression",
-                        binop_str(op),
-                        w.name()
-                    ),
-                    span,
-                )
-                .with_help(format!(
-                    "if wrapping is intended, write `{}%`",
-                    binop_str(op)
-                )),
-            );
-            return None;
+            return match op.compare(&int.compare(*a, *b), &Ordering::Equal) {
+                Some(holds) => Some(Bool(holds)),
+                None => self.const_arithmetic(op, *a, *b, *int, span),
+            };
         }
         let folded = match (op, l, r) {
-            (op, Int(a, w), Int(b, _)) => op
-                .wrapping(a, b)
-                .map(|x| Int(x.truncate(w.width()), w))
-                .or_else(|| op.compare(&a, &b).map(Bool)),
             (BinOp::And, Bool(a), Bool(b)) => Some(Bool(a && b)),
             (BinOp::Or, Bool(a), Bool(b)) => Some(Bool(a || b)),
             (BinOp::Eq | BinOp::Ne, Bool(a), Bool(b)) => op.compare(&a, &b).map(Bool),
@@ -1582,7 +1685,7 @@ impl<'a> Checker<'a> {
         out
     }
 
-    fn check_protocol(&mut self, protocol: &Protocol<ast::Stmt>) -> Protocol {
+    fn check_protocol(&mut self, protocol: &Protocol<ast::Stmt, ast::Type>) -> Protocol {
         let mut scopes: Vec<Scope> = (protocol.roles.iter())
             .map(|_| {
                 let mut scope = Scope::default();
@@ -1591,9 +1694,12 @@ impl<'a> Checker<'a> {
             })
             .collect();
         let mut edges = Vec::new();
+        let setup = self.check_setup(protocol, &mut scopes, &mut edges);
         let steps = (protocol.steps.iter())
             .map(|step| Step {
                 name: step.name.clone(),
+                span: step.span,
+                extent: step.extent,
                 actions: (step.actions.iter())
                     .filter_map(|action| self.check_action(action, &mut scopes, &mut edges))
                     .collect(),
@@ -1602,9 +1708,10 @@ impl<'a> Checker<'a> {
         let verifies = (protocol.verifies.iter())
             .map(|verify| Verify {
                 role: verify.role,
+                extent: verify.extent,
                 asserts: (verify.asserts.iter())
                     .filter_map(|stmt| {
-                        self.check_stmt(stmt, &Type::Unit, &mut scopes[verify.role], &mut edges)
+                        self.check_stmt(stmt, &Type::Unit, &mut scopes[verify.role.id], &mut edges)
                     })
                     .collect(),
             })
@@ -1613,52 +1720,65 @@ impl<'a> Checker<'a> {
             name: protocol.name.clone(),
             span: protocol.span,
             roles: protocol.roles.clone(),
+            setup,
             steps,
             verifies,
+            extent: protocol.extent,
         }
     }
 
     fn check_action(
         &mut self,
-        action: &Action<ast::Stmt>,
+        action: &Action<ast::Stmt, ast::Type>,
         scopes: &mut [Scope],
         edges: &mut Vec<String>,
-    ) -> Option<Action<ir::Stmt>> {
+    ) -> Option<Action> {
         match action {
-            Action::Local { role, stmt } => {
-                let stmt = self.check_stmt(stmt, &Type::Unit, &mut scopes[*role], edges)?;
-                Some(Action::Local { role: *role, stmt })
+            Action::Block(block) => {
+                let scope = &mut scopes[block.role.id];
+                let body = (block.body.iter())
+                    .filter_map(|local| match local {
+                        Local::Declare(declaration) => self
+                            .check_declaration(declaration, scope, edges)
+                            .map(Local::Declare),
+                        Local::Compute(stmt) => self
+                            .check_stmt(stmt, &Type::Unit, scope, edges)
+                            .map(Local::Compute),
+                    })
+                    .collect();
+                Some(Action::Block(RoleBlock {
+                    role: block.role,
+                    body,
+                    extent: block.extent,
+                }))
             }
-            Action::Send {
-                from,
-                to,
-                name,
-                span,
-            } => {
-                let Some(ty) = scopes[*from].lookup(name).map(|info| info.ty.clone()) else {
-                    if !scopes[*from].failed.contains(name) {
+            Action::Send(send) => {
+                let Send {
+                    from,
+                    to,
+                    name,
+                    span,
+                    ..
+                } = send;
+                let Some(ty) = scopes[from.id].lookup(name).map(|info| info.ty.clone()) else {
+                    if !scopes[from.id].failed.contains(name) {
                         self.errors.push(Diagnostic::error(
                             codes::UNKNOWN_NAME,
                             format!("unknown variable `{name}`"),
                             *span,
                         ));
                     }
-                    scopes[*to].failed.insert(name.clone());
+                    scopes[to.id].failed.insert(name.clone());
                     return None;
                 };
-                if !scopes[*to].declare(name, LocalInfo { ty, mutable: false }) {
+                if !scopes[to.id].declare(name, LocalInfo { ty, mutable: false }) {
                     self.errors.push(Diagnostic::error(
                         codes::DUPLICATE,
                         format!("`{name}` is already defined in this scope"),
                         *span,
                     ));
                 }
-                Some(Action::Send {
-                    from: *from,
-                    to: *to,
-                    name: name.clone(),
-                    span: *span,
-                })
+                Some(Action::Send(send.clone()))
             }
         }
     }
@@ -1811,7 +1931,7 @@ impl<'a> Checker<'a> {
                     if !et.is_int() {
                         self.errors.push(Diagnostic::error(
                             codes::TYPE_MISMATCH,
-                            "loop bounds must be unsigned integers",
+                            "loop bounds must be integers",
                             end.span(),
                         ));
                         return None;
@@ -1824,7 +1944,7 @@ impl<'a> Checker<'a> {
                     if !st.is_int() {
                         self.errors.push(Diagnostic::error(
                             codes::TYPE_MISMATCH,
-                            "loop bounds must be unsigned integers",
+                            "loop bounds must be integers",
                             start.span(),
                         ));
                         return None;
@@ -1922,7 +2042,7 @@ impl<'a> Checker<'a> {
                     }
                 };
                 let index = self.check_expr(index, None, scope, edges)?;
-                if !ir::expr_type(&index).is_int() {
+                if !ir::expr_type(&index).is_unsigned() {
                     self.errors.push(Diagnostic::error(
                         codes::TYPE_MISMATCH,
                         "index must be an unsigned integer",
@@ -1977,9 +2097,18 @@ impl<'a> Checker<'a> {
         scope: &Scope,
         edges: &mut Vec<String>,
     ) -> Option<ir::Expr> {
+        let negated = negated_literal(e, expected.as_ref());
         let node = match e {
+            ast::Expr::Unary { span, .. } if negated.is_some() => {
+                let (magnitude, int) = negated?;
+                ir::Expr::Int {
+                    value: self.int_literal(int, true, magnitude, *span)?,
+                    ty: int.into(),
+                    span: *span,
+                }
+            }
             ast::Expr::Int { value, ty, span } => {
-                self.check_int(*value, ty.as_ref(), expected.clone(), *span)?
+                self.check_int(*value, *ty, expected.clone(), *span)?
             }
             ast::Expr::Bool { value, span } => ir::Expr::Bool {
                 value: *value,
@@ -2033,7 +2162,11 @@ impl<'a> Checker<'a> {
                         Type::Bool
                     }
                     (UnOp::BitNot, Type::U(_)) => oty.clone(),
-                    (UnOp::Neg, Type::Field(_)) => oty.clone(),
+                    (UnOp::Neg, Type::Field(_) | Type::I(_)) => oty.clone(),
+                    (UnOp::BitNot, Type::I(_)) => {
+                        self.signed_operator("~", &oty, *span);
+                        return None;
+                    }
                     (UnOp::BitNot, Type::Field(_)) => {
                         self.field_operator("`~`", *span);
                         return None;
@@ -2042,10 +2175,10 @@ impl<'a> Checker<'a> {
                         self.errors.push(
                             Diagnostic::error(
                                 codes::TYPE_MISMATCH,
-                                "unary `-` requires a field operand",
+                                "unary `-` requires a signed integer or a field operand",
                                 *span,
                             )
-                            .with_help("for wrapping integer negation write `0 -% x`"),
+                            .with_help("for a negative literal write a suffix such as `-1i64`; for wrapping integer negation write `0 -% x`"),
                         );
                         return None;
                     }
@@ -2168,7 +2301,7 @@ impl<'a> Checker<'a> {
                 let base = self.check_expr(base, None, scope, edges)?;
                 let bty = ir::expr_type(&base);
                 let index = self.check_expr(index, None, scope, edges)?;
-                if !ir::expr_type(&index).is_int() {
+                if !ir::expr_type(&index).is_unsigned() {
                     self.errors.push(Diagnostic::error(
                         codes::TYPE_MISMATCH,
                         "index must be an unsigned integer",
@@ -2229,7 +2362,7 @@ impl<'a> Checker<'a> {
                 if !vty.is_int() && vty != Type::Bool {
                     self.errors.push(Diagnostic::error(
                         codes::TYPE_MISMATCH,
-                        "`as` can only cast an unsigned integer or a `bool`",
+                        "`as` can only cast an integer or a `bool`",
                         *span,
                     ));
                     return None;
@@ -2239,7 +2372,7 @@ impl<'a> Checker<'a> {
                 if !t.is_int() {
                     self.errors.push(Diagnostic::error(
                         codes::TYPE_MISMATCH,
-                        "cast target must be an unsigned integer type",
+                        "cast target must be an integer type",
                         *span,
                     ));
                     return None;
@@ -2404,7 +2537,7 @@ impl<'a> Checker<'a> {
                 let lo = self.check_expr(lo, None, scope, edges)?;
                 let hi = self.check_expr(hi, None, scope, edges)?;
                 for b in [&lo, &hi] {
-                    if !ir::expr_type(b).is_int() {
+                    if !ir::expr_type(b).is_unsigned() {
                         self.errors.push(Diagnostic::error(
                             codes::TYPE_MISMATCH,
                             "slice bounds must be unsigned integers",
@@ -2433,11 +2566,11 @@ impl<'a> Checker<'a> {
     fn check_int(
         &mut self,
         value: U256,
-        suffix_ty: Option<&ast::Type>,
+        suffix: Option<IntType>,
         expected: Option<Type>,
         span: Span,
     ) -> Option<ir::Expr> {
-        if let (None, Some(Type::Field(id))) = (suffix_ty, &expected) {
+        if let (None, Some(Type::Field(id))) = (suffix, &expected) {
             self.field_literal(value, *id, span)?;
             return Some(ir::Expr::Int {
                 value,
@@ -2445,38 +2578,12 @@ impl<'a> Checker<'a> {
                 span,
             });
         }
-        let ty = if let Some(s) = suffix_ty {
-            self.resolve_type(s, span)?
-        } else {
-            match &expected {
-                Some(t) if t.is_int() => t.clone(),
-                _ => Type::U(Bits::B64),
-            }
-        };
-        let Type::U(bits) = ty else {
-            self.errors.push(Diagnostic::error(
-                codes::TYPE_MISMATCH,
-                "integer literal used where an integer type is required",
-                span,
-            ));
-            return None;
-        };
-        if !bits.contains(value) {
-            self.errors.push(
-                Diagnostic::error(
-                    codes::OUT_OF_RANGE,
-                    format!(
-                        "integer literal {} does not fit `{}`",
-                        value.to_hex(),
-                        self.type_str(&ty)
-                    ),
-                    span,
-                )
-                .with_help("use a wider type or an explicit width suffix such as `u256`"),
-            );
-            return None;
-        }
-        Some(ir::Expr::Int { value, ty, span })
+        let int = literal_type(suffix, expected.as_ref());
+        Some(ir::Expr::Int {
+            value: self.int_literal(int, false, value, span)?,
+            ty: int.into(),
+            span,
+        })
     }
 
     fn check_const_index(&mut self, index: &ir::Expr, base: &Type) {
@@ -2493,9 +2600,9 @@ impl<'a> Checker<'a> {
     }
 
     fn check_const_shift(&mut self, amount: &ir::Expr, ty: &Type) {
-        if let Some(width) = ty.int_bits()
+        if let Some(int) = ty.int()
             && let Some(k) = ir::const_int(&self.consts, amount)
-            && k.shift_amount() >= width
+            && k.shift_amount() >= int.width()
         {
             self.errors.push(Diagnostic::error(
                 codes::OUT_OF_RANGE,
@@ -2557,18 +2664,7 @@ impl<'a> Checker<'a> {
                             span,
                         });
                     }
-                    if rt.is_field() && !is_field_op(op) {
-                        self.field_operator(&format!("`{}`", binop_str(op)), span);
-                        return None;
-                    }
-                    if !is_numeric(&rt) {
-                        self.errors.push(Diagnostic::error(
-                            codes::TYPE_MISMATCH,
-                            "arithmetic and bitwise operators require unsigned integer operands",
-                            span,
-                        ));
-                        return None;
-                    }
+                    self.check_operand(op, &rt, span)?;
                     let l = self.check_expr(lhs, Some(rt.clone()), scope, edges)?;
                     return Some(ir::Expr::Binary {
                         op,
@@ -2592,18 +2688,7 @@ impl<'a> Checker<'a> {
                         span,
                     });
                 }
-                if lt.is_field() && !is_field_op(op) {
-                    self.field_operator(&format!("`{}`", binop_str(op)), span);
-                    return None;
-                }
-                if !is_numeric(&lt) {
-                    self.errors.push(Diagnostic::error(
-                        codes::TYPE_MISMATCH,
-                        "arithmetic and bitwise operators require unsigned integer operands",
-                        span,
-                    ));
-                    return None;
-                }
+                self.check_operand(op, &lt, span)?;
                 let r =
                     self.check_expr(rhs, literal_width(rhs, &Some(lt.clone())), scope, edges)?;
                 let rt = ir::expr_type(&r);
@@ -2647,6 +2732,10 @@ impl<'a> Checker<'a> {
                     self.field_operator(&format!("`{}`", binop_str(op)), span);
                     return None;
                 }
+                if lt.is_signed() {
+                    self.signed_operator(binop_str(op), &lt, span);
+                    return None;
+                }
                 if !lt.is_int() {
                     self.errors.push(Diagnostic::error(
                         codes::TYPE_MISMATCH,
@@ -2656,12 +2745,9 @@ impl<'a> Checker<'a> {
                     return None;
                 }
                 let r = self.check_expr(rhs, None, scope, edges)?;
-                if !ir::expr_type(&r).is_int() {
-                    self.errors.push(Diagnostic::error(
-                        codes::TYPE_MISMATCH,
-                        "shift amount must be an integer",
-                        span,
-                    ));
+                if !ir::expr_type(&r).is_unsigned() {
+                    self.errors
+                        .push(Diagnostic::error(codes::TYPE_MISMATCH, SHIFT_AMOUNT, span));
                     return None;
                 }
                 self.check_const_shift(&r, &lt);
@@ -2824,7 +2910,45 @@ impl<'a> Checker<'a> {
 }
 
 fn is_untyped_int_literal(e: &ast::Expr) -> bool {
-    matches!(e, ast::Expr::Int { ty: None, .. })
+    match e {
+        ast::Expr::Unary {
+            op: UnOp::Neg,
+            operand,
+            ..
+        } => matches!(**operand, ast::Expr::Int { ty: None, .. }),
+        _ => matches!(e, ast::Expr::Int { ty: None, .. }),
+    }
+}
+
+fn literal_type(suffix: Option<IntType>, expected: Option<&Type>) -> IntType {
+    (suffix.or_else(|| expected?.int())).unwrap_or(IntType::unsigned(Bits::B64))
+}
+
+fn negated_literal(e: &ast::Expr, expected: Option<&Type>) -> Option<(U256, IntType)> {
+    let ast::Expr::Unary {
+        op: UnOp::Neg,
+        operand,
+        ..
+    } = e
+    else {
+        return None;
+    };
+    let ast::Expr::Int { value, ty, .. } = &**operand else {
+        return None;
+    };
+    let int = literal_type(*ty, expected);
+    int.signed.then_some((*value, int))
+}
+
+fn unsigned_value(v: &ConstValue) -> Option<U256> {
+    match v {
+        ConstValue::Int(x, int) if !int.signed => Some(*x),
+        _ => None,
+    }
+}
+
+fn size_value(n: u64) -> ConstValue {
+    ConstValue::Int(U256::from_u64(n), IntType::unsigned(Bits::B64))
 }
 
 fn literal_width(e: &ast::Expr, expected: &Option<Type>) -> Option<Type> {
@@ -2866,6 +2990,7 @@ fn stmt_returns(s: &ir::Stmt) -> bool {
 
 enum Resolved {
     Select,
+    Reinterpret,
     Int(IntFn),
     Free(FieldFn),
     Associated(usize, Result<FieldFn, String>),

@@ -187,9 +187,10 @@ fn sample(spec: &ArgSpec, index: usize, rng: &mut Rng) -> Value {
             Value::Bool(index == 1 || (index > 1 && rng.next() & 1 == 1))
         }
         ArgLayout::Scalar { ty } => {
-            let width = ty
-                .int_bits()
+            let int = ty
+                .int()
                 .expect("scalar entry arguments are integers or bool");
+            let width = int.width();
             let value = match index {
                 0 => U256::ZERO,
                 1 => U256::ONE,
@@ -197,7 +198,7 @@ fn sample(spec: &ArgSpec, index: usize, rng: &mut Rng) -> Value {
                 i => ([width - 1, width / 2, 1].get(i - 3))
                     .map_or_else(|| rng.word(), |&shift| U256::ONE.wrapping_shl(shift)),
             };
-            Value::Int(value.truncate(width))
+            Value::Int(int.wrap(value))
         }
         ArgLayout::FixedBytes { len, .. } => Value::Array(
             bytes(*len)
@@ -206,6 +207,13 @@ fn sample(spec: &ArgSpec, index: usize, rng: &mut Rng) -> Value {
                 .collect(),
         ),
         ArgLayout::Bytes { message_words } => Value::Bytes(bytes(message_words * WORD_BYTES)),
+    }
+}
+
+fn show_arg(spec: &ArgSpec, value: &Value) -> String {
+    match (spec.ty.int(), value) {
+        (Some(int), Value::Int(v)) if int.is_negative(*v) => int.value(*v).to_string(),
+        _ => show(value),
     }
 }
 
@@ -533,7 +541,7 @@ pub(crate) fn lower_ct(
     );
     let named = |i: usize| manifest.args.iter().zip(&inputs[i]);
     for (spec, value) in named(0).filter(|(spec, _)| !secret(spec)) {
-        println!("public {} = {}", spec.name, show(value));
+        println!("public {} = {}", spec.name, show_arg(spec, value));
     }
     let checker = Checker {
         lowered,
@@ -558,8 +566,8 @@ pub(crate) fn lower_ct(
                 println!(
                     "  secret {} = {} (sample {r}) vs {} (sample {i})",
                     spec.name,
-                    show(a),
-                    show(b)
+                    show_arg(spec, a),
+                    show_arg(spec, b)
                 );
             }
             process::exit(2);

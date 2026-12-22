@@ -1,0 +1,37 @@
+fn seal(ticket: u64, pad: u64) -> u64 {
+    return ticket ^ pad;
+}
+
+protocol Raffle {
+    role Host {
+        public limit: u64 = 100;
+        public round = random(u64);
+        secret winner = random([u8; 4]);
+    }
+    role Player {
+        knows Host.limit;
+        knows Host.round;
+        nonce pad = random(u64);
+        let ticket: u64 = 42;
+        let sealed = seal(ticket, pad);
+    }
+
+    step enter {
+        Player { let fits = ticket < limit; }
+        Player -> Host: fits;
+        Host {
+            let extra = random(bool);
+            let first = winner[0];
+        }
+    }
+
+    verify Player { assert seal(sealed, pad) == ticket; }
+    verify Host {
+        assert fits;
+        assert first == winner[0];
+    }
+}
+
+test "a sealed ticket opens with its pad" {
+    assert seal(seal(42, 7), 7) == 42;
+}

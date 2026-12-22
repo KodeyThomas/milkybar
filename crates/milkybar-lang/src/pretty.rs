@@ -2,6 +2,7 @@ use std::fmt::Write;
 
 use crate::ir::{self, BinOp, ConstValue, UnOp};
 use crate::types::{Label, Type};
+use crate::u256::U256;
 
 pub fn pretty_program(p: &ir::Program) -> String {
     let mut out = String::new();
@@ -13,9 +14,13 @@ pub fn pretty_program(p: &ir::Program) -> String {
     };
 
     for f in &p.fields {
+        let encoding = match f.encoding {
+            ir::ByteOrder::Big => "",
+            ir::ByteOrder::Little => " encoding little_endian",
+        };
         let _ = writeln!(
             w.out,
-            "field {} = {}; // z = {}",
+            "field {} = {}{encoding}; // z = {}",
             f.name,
             f.modulus.to_hex(),
             f.z
@@ -25,7 +30,7 @@ pub fn pretty_program(p: &ir::Program) -> String {
         w.out.push('\n');
     }
 
-    for s in p.structs.iter().filter(|s| !s.name.starts_with("Checked<")) {
+    for s in p.structs.iter().filter(|s| !s.is_checked()) {
         let fields: Vec<String> = s
             .fields
             .iter()
@@ -39,13 +44,7 @@ pub fn pretty_program(p: &ir::Program) -> String {
     }
 
     for c in &p.consts {
-        let _ = writeln!(
-            w.out,
-            "const {}: {} = {};",
-            c.name,
-            w.ty(&c.ty),
-            const_str(&c.value, &c.ty, &p.structs)
-        );
+        let _ = writeln!(w.out, "{};", pretty_const(p, c));
     }
     if !p.consts.is_empty() {
         w.out.push('\n');
@@ -88,6 +87,11 @@ pub fn pretty_program(p: &ir::Program) -> String {
     out
 }
 
+pub fn pretty_const(p: &ir::Program, c: &ir::ConstDef) -> String {
+    let value = const_str(&c.value, &c.ty, &p.structs);
+    format!("const {}: {} = {value}", c.name, pretty_type(p, &c.ty))
+}
+
 pub fn pretty_expr(p: &ir::Program, e: &ir::Expr) -> String {
     Writer {
         out: &mut String::new(),
@@ -96,6 +100,16 @@ pub fn pretty_expr(p: &ir::Program, e: &ir::Expr) -> String {
         fields: &p.fields,
     }
     .expr(e)
+}
+
+pub fn pretty_place(p: &ir::Program, place: &ir::Place) -> String {
+    Writer {
+        out: &mut String::new(),
+        indent: 0,
+        structs: &p.structs,
+        fields: &p.fields,
+    }
+    .place(place)
 }
 
 pub fn pretty_type(p: &ir::Program, t: &Type) -> String {
@@ -107,9 +121,17 @@ pub fn pretty_type(p: &ir::Program, t: &Type) -> String {
     }
 }
 
+fn int_str(x: U256, ty: &Type) -> String {
+    if ty.int().is_some_and(|int| int.is_negative(x)) {
+        format!("-{}", x.wrapping_neg().to_hex())
+    } else {
+        x.to_hex()
+    }
+}
+
 fn const_str(v: &ConstValue, ty: &Type, structs: &[ir::StructDef]) -> String {
     match (v, ty) {
-        (ConstValue::Int(x, _) | ConstValue::Field(x, _), _) => x.to_hex(),
+        (ConstValue::Int(x, _) | ConstValue::Field(x, _), _) => int_str(*x, ty),
         (ConstValue::Bool(b), _) => b.to_string(),
         (ConstValue::Bytes(b), _) => bytes_str(b),
         (ConstValue::Unit, _) => "()".to_string(),
@@ -334,7 +356,7 @@ impl Writer<'_> {
 
     fn expr(&self, e: &ir::Expr) -> String {
         match e {
-            ir::Expr::Int { value, .. } => value.to_hex(),
+            ir::Expr::Int { value, ty, .. } => int_str(*value, ty),
             ir::Expr::Bool { value, .. } => value.to_string(),
             ir::Expr::Bytes { value, .. } => bytes_str(value),
             ir::Expr::Unit { .. } => "()".to_string(),

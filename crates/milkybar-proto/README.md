@@ -246,13 +246,40 @@ each named by its index:
   the next one.
 
 Entry boundaries are those of "Entries" above: in a step, a receive after a
-computation or a send starts another entry. A Preview role has an empty
-body, so its protocol has no setup entries and no draws.
+computation, a draw or a send starts another entry. The items of role bodies become
+setup entries, one for each pass of `Protocol::setup` in which the role acts, and draws
+are numbered in the order those items and then the steps run them.
+
+`plan::Flow` holds the label of each binding, computed by following every variable a
+computation reads. It refuses a `public` binding of a secret (`L0409`), and, until the
+secrecy of messages is checked, a step send of anything that depends on a draw or a secret
+(`L0460`). It also refuses a send that a draw or a secret can prevent. An entry publishes its
+sends only when it succeeds (V1), a trap ends the run for every role (V4), and a role that
+stops blocks the roles that wait for it. So one mark serves the whole run: it is set by an
+assertion, a branch, a loop bound or a possible trap that depends on a draw or a secret, and
+it refuses every send of that entry and of all later ones, of any role. State fields that
+hold a secret are `secret` in the generated entries, so the secrecy check of the lowered
+code is a second, separate barrier.
+
+A label of a function or a structure makes a role value secret as well (E12), wherever the
+expression stands. `secrecy::Unreleased` answers for each expression, as if no function
+released anything: whether its value is secret, and whether a secret reaches a branch, a
+trap or another sink of E10 in it or in a function it calls. The second also makes the
+value secret and sets that mark.
+
+An assignment never lowers what a variable depends on. It adds the value, each index used
+and every enclosing condition and loop bound, and a statement with a loop is followed until
+nothing changes. A branch sets the mark by its condition alone, the left operand of `&&` or
+`||` included, because the two sides can differ in gas. A value can depend on a draw and on a
+secret at once. A binding that receives a secret in any entry is secret from its first one, since a
+label holds for the whole session. An assertion over a secret is declassified at that
+assertion, never at the statement around it.
 
 `Plan::validate` checks a plan against its program without trusting the builder:
 indices, owners, initialisation order, one send and one delivery per message,
-declared reads and writes, types, message layouts, and the visibility and
-signature of each called function. `compile` never returns a plan that fails it.
+declared reads and writes, types, assignments to mutable bindings only, message
+layouts, and the visibility and signature of each called function. `compile` never
+returns a plan that fails it.
 
 `Program`'s `Display` form is the stable dump. Paths in it are relative to the
 root's directory, so two checkouts give the same text.
@@ -264,6 +291,11 @@ computations are source spans, not typed statements, and it keeps the goals and
 the threat block by reference. A protocol that declares a primitive, a `psk` or
 a `hash` is refused as not compilable. No command routes a legacy file through
 it.
+
+A computation is a whole statement of a role block, with the statements inside it.
+`plan/walk.rs` visits it with the names it declares itself, which are no bindings. An
+assignment to a binding both reads and writes it: a branch not taken, or an assignment to
+one element, must keep what an earlier entry stored.
 
 ## Direct lowering (unified language P8)
 
@@ -279,18 +311,30 @@ never a program. The secrecy check then runs as it does for `milkybar compile`.
 - `Direct::lower(profile)` gives the `Artifacts` that `artifact::Vm` runs, one
   per acting role. `Artifacts::source` is empty: spans index `Artifacts::sources`,
   the user's files.
+- `Direct::run_with(exec, draws, network)` also takes the source of the draws. It is asked
+  for a draw when an entry that takes it or a later one starts, so the order is that of the
+  source, and never for a draw of a role that has stopped. An entry takes all its draws when it starts
+  and a rejection returns none of them (SPEC E7). E7 also skips a draw that follows the
+  failed assertion in the same entry; that draw is consumed here.
 - `Direct::run(exec, network)` drives one session through the scheduler that
   `drive::run` uses. `exec` is `drive::interpret` or `Vm::execute`. A rejection is
   a `Site`: the failed `assert`, in the function that holds it, or the sent name
-  with `AssertKind::Decode(message)` for an invalid `bool` byte or a delivery of
-  any other length.
+  with `AssertKind::Decode(message)` for an invalid `bool` byte, a field value that
+  is not canonical or a delivery of any other length.
 
 `plan::Repr` is how a role value is stored and sent. It keeps the source type's
 name for manifests and dumps, and owns the entry code that reads and writes it.
 State and messages use the same bytes, those of SPEC R6: `bool` is `00` or `01`,
-`uN` is `N / 8` bytes, big-endian, an array is its elements and a struct is its
-fields in declaration order, without padding. Every `bool` inside a delivery is
-checked. A value has at most 4,096 parts, counting each array element type once, and
+`uN` is `N / 8` bytes, big-endian, `iN` is its two's complement in as many, an array is
+its elements and a struct is its fields in declaration order, without padding. A value of a named field takes the bytes
+of SPEC M25: its canonical integer in `field::byte_len` bytes, in the byte order of the
+declaration. Every `bool` and field value inside a delivery is checked before the
+receiver computes; the canonical check is the checker's own `F::from_be_bytes` or
+`F::from_le_bytes`. An `iN` is read and written as the `uN` with the same bits. The entry code converts
+with `$reinterpret`, a built-in whose name no source can spell: `as` would trap on a
+negative value, and a secret in a role's state may reach no trap. A role cannot bind a
+`Checked<T>`, which has no message layout, but
+its expressions can read `.ok` and `.v` of one, and call every built-in. A value has at most 4,096 parts, counting each array element type once, and
 takes at most `u32::MAX` bytes; the VM's own limits are lower and are reported when
 lowering. `Ty` only gives the storage of such a value (`Bytes(n)` for anything but
 `bool`), because the layouts are shared with the generator, which has none of these
@@ -311,6 +355,11 @@ imports. `tests/direct.rs` compares every other field with the generated manifes
 Two cases differ from the generator. A role that acts but binds nothing runs
 with no state. An entry or struct name that a function or another role already
 uses is `L0460`, since the program is valid and only its lowering is unavailable.
+
+The variables of a generated entry are named `entry::NAME` and the nested locals of a role
+statement `local::NAME`. No source can spell either, so none of them captures another or a
+constant. The parameters `state`, `msgs` and `rand` appear in the manifest and keep their
+names; a root constant with one of these names is `L0460`.
 
 ## Randomness
 

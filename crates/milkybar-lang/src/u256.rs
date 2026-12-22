@@ -1,6 +1,8 @@
 use std::cmp::Ordering;
 use std::fmt;
 
+use crate::limbs;
+
 #[derive(Clone, Copy, PartialEq, Eq, Hash, Default)]
 pub struct U256 {
     pub limbs: [u64; 4],
@@ -29,6 +31,10 @@ impl U256 {
 
     pub fn is_zero(self) -> bool {
         self.limbs == [0; 4]
+    }
+
+    pub fn top_bit(self) -> bool {
+        self.limbs[3] >> 63 == 1
     }
 
     pub fn fits_u64(self) -> bool {
@@ -92,14 +98,8 @@ impl U256 {
     }
 
     pub fn wrapping_add(self, o: Self) -> Self {
-        let mut out = [0u64; 4];
-        let mut carry = 0u64;
-        for ((out, a), b) in out.iter_mut().zip(self.limbs).zip(o.limbs) {
-            let (s, c1) = a.overflowing_add(b);
-            let (s, c2) = s.overflowing_add(carry);
-            *out = s;
-            carry = u64::from(c1 | c2);
-        }
+        let mut out = self.limbs;
+        limbs::add(&mut out, &o.limbs);
         Self { limbs: out }
     }
 
@@ -107,19 +107,13 @@ impl U256 {
         self.wrapping_add(o.complement()).wrapping_add(Self::ONE)
     }
 
+    pub fn wrapping_neg(self) -> Self {
+        Self::ZERO.wrapping_sub(self)
+    }
+
     pub(crate) fn mul_wide(self, o: Self) -> (Self, Self) {
         let mut t = [0u64; 8];
-        for i in 0..4 {
-            let mut carry = 0u128;
-            for j in 0..4 {
-                let cur = u128::from(t[i + j])
-                    + u128::from(self.limbs[i]) * u128::from(o.limbs[j])
-                    + carry;
-                t[i + j] = cur as u64;
-                carry = cur >> 64;
-            }
-            t[i + 4] = carry as u64;
-        }
+        limbs::mul(&self.limbs, &o.limbs, &mut t);
         let word = |k: usize| Self {
             limbs: [t[k], t[k + 1], t[k + 2], t[k + 3]],
         };
@@ -237,54 +231,17 @@ impl U256 {
         let n = d.bit_len().div_ceil(64) as usize;
         let shift = d.limbs[n - 1].leading_zeros();
         let v = d.wrapping_shl(shift).limbs;
+        let mut wide = [0u64; 8];
+        wide[..4].copy_from_slice(&lo.limbs);
+        wide[4..].copy_from_slice(&hi.limbs);
         let mut u = [0u64; 9];
-        for (i, limb) in lo.limbs.into_iter().chain(hi.limbs).enumerate() {
-            let wide = u128::from(limb) << shift;
-            u[i] |= wide as u64;
-            u[i + 1] = (wide >> 64) as u64;
-        }
+        limbs::shl(&wide, shift, &mut u);
         let len = u
             .iter()
             .rposition(|&l| l != 0)
             .map_or(n, |top| (top + 1).clamp(n, 8));
         let mut q = [0u64; 9];
-        for j in (0..=len - n).rev() {
-            let (top, lead) = (
-                u128::from(u[j + n]) << 64 | u128::from(u[j + n - 1]),
-                u128::from(v[n - 1]),
-            );
-            let mut digit = top / lead;
-            let mut rest = top - digit * lead;
-            while digit >> 64 != 0
-                || n > 1 && digit * u128::from(v[n - 2]) > (rest << 64 | u128::from(u[j + n - 2]))
-            {
-                digit -= 1;
-                rest += lead;
-                if rest >> 64 != 0 {
-                    break;
-                }
-            }
-            let mut borrow = 0u128;
-            for i in 0..n {
-                let p = digit * u128::from(v[i]) + borrow;
-                let (diff, under) = u[i + j].overflowing_sub(p as u64);
-                u[i + j] = diff;
-                borrow = (p >> 64) + u128::from(under);
-            }
-            let (diff, negative) = u[j + n].overflowing_sub(borrow as u64);
-            u[j + n] = diff;
-            if negative {
-                digit -= 1;
-                let mut carry = 0u128;
-                for i in 0..n {
-                    let s = u128::from(u[i + j]) + u128::from(v[i]) + carry;
-                    u[i + j] = s as u64;
-                    carry = s >> 64;
-                }
-                u[j + n] = u[j + n].wrapping_add(carry as u64);
-            }
-            q[j] = digit as u64;
-        }
+        limbs::div_rem(&mut u[..=len], &v[..n], &mut q);
         let low = |x: &[u64; 9]| Self {
             limbs: [x[0], x[1], x[2], x[3]],
         };

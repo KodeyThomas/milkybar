@@ -35,6 +35,7 @@ pub const LANG_RECURSION: &str = "L0210";
 pub const LANG_IMMUTABLE: &str = "L0211";
 pub const LANG_NO_EFFECT: &str = "L0212";
 pub const LANG_CANNOT_INFER: &str = "L0213";
+pub const LANG_LIMIT: &str = "L0214";
 pub const SECRET_BRANCH: &str = "L0401";
 pub const SECRET_IN_CALLEE: &str = "L0402";
 pub const SECRET_INDEX: &str = "L0403";
@@ -126,6 +127,8 @@ pub const ENTRY_REJECTED: &str = "V0002";
 pub const ROLE_BLOCKED: &str = "V0003";
 pub const INVALID_ARTIFACT: &str = "V0004";
 pub const NOT_PUBLISHED: &str = "V0005";
+pub const PROPERTY_INCOMPLETE: &str = "V0006";
+pub const PROPERTY_EMPTY: &str = "V0007";
 pub const DEFAULT_GROUP: &str = "M0200";
 pub const NO_GROUP_VALUE: &str = "M0201";
 pub const UNKNOWN_SCHEME: &str = "M0202";
@@ -240,6 +243,11 @@ pub const REGISTRY: &[Code] = &[
         code: LANG_CANNOT_INFER,
         title: "cannot infer the element type",
         explanation: "An empty array literal gives no element type. Add a type annotation.",
+    },
+    Code {
+        code: LANG_LIMIT,
+        title: "compile-time limit exceeded",
+        explanation: "A constant expression expands to more terms than the checker compares. The message gives the limit. Name a part of the expression with a `const`, or split the definition.",
     },
     Code {
         code: SECRET_BRANCH,
@@ -816,7 +824,7 @@ orderings take only `Counter`s. An integer literal is a `Counter` where one is e
     Code {
         code: ENTRY_REJECTED,
         title: "assertion failed",
-        explanation: "An `assert` was false while a role entry or a `test` ran. The site is that `assert`, which may be in a called function. A rejected entry discards its writes and sends, and its role stops.",
+        explanation: "An `assert` was false while a role entry, a `test` or a `property` ran. The site is that `assert`, which may be in a called function. A rejected entry discards its writes and sends, and its role stops.",
     },
     Code {
         code: ROLE_BLOCKED,
@@ -832,6 +840,16 @@ orderings take only `Counter`s. An integer literal is a `Counter` where one is e
         code: NOT_PUBLISHED,
         title: "build not published",
         explanation: "The build could not be written, or publishing it would overwrite an input or an unrelated build. The previously selected build is unchanged.",
+    },
+    Code {
+        code: PROPERTY_INCOMPLETE,
+        title: "property not checked for every input",
+        explanation: "No case that ran failed, but the case limit ended the run before the last input. An input that the `where` filter excludes counts towards the limit. Raise it with `--max-cases`, or give the property narrower input types. Inputs are never sampled instead.",
+    },
+    Code {
+        code: PROPERTY_EMPTY,
+        title: "property without an admissible input",
+        explanation: "The `where` filter of a property was false for every input, so the body never ran. That is no evidence for the property. Widen the filter or the input types.",
     },
 ];
 

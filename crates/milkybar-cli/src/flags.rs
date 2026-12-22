@@ -198,7 +198,7 @@ const COMMANDS: &[Command] = &[
             ),
         ],
         shared: &[],
-        notes: "Exits 1 on any error.\n\nWith --unified: parse, resolve, type-check, check effects and check secrecy, including the\nsecrecy of the code generated for each role. --all then lowers every role entry, `pub fn`\nand `test` under the profile and verifies the artifacts, so a file that passes a plain\ncheck can still fail there. Nothing is executed or written, and no protocol verdict is\ngiven.",
+        notes: "Exits 1 on any error.\n\nWith --unified: parse, resolve, type-check, check effects and check secrecy, including the\nsecrecy of the code generated for each role. --all then lowers every role entry, `pub fn`,\n`test` and `property` under the profile and verifies the artifacts, so a file that passes\na plain check can still fail there. Nothing is executed or written, and no protocol verdict\nis given.",
     },
     Command {
         group: Group::Protocols,
@@ -242,7 +242,7 @@ const COMMANDS: &[Command] = &[
             ),
         ],
         shared: &[],
-        notes: "Run the protocol's lowered roles on the VM, one session on concrete values, and check\nevery assert. Exits 1 if one fails or a role traps, 3 if the VM runs out of gas.\n\nWith --unified: make every check of `check --unified`, lower and verify the root's\nprotocol, then run one session with ordinary delivery. `test` blocks do not run. Given a\ndirectory written by `build --unified`, validate the selected build and run it without its\nsources. A successful run is not a protocol verdict.",
+        notes: "Run the protocol's lowered roles on the VM, one session on concrete values, and check\nevery assert. Exits 1 if one fails or a role traps, 3 if the VM runs out of gas.\n\nWith --unified: make every check of `check --unified`, lower and verify the root's\nprotocol, then run one session with ordinary delivery. `test` blocks do not run. Given a\ndirectory written by `build --unified`, validate the selected build and run it without its\nsources. --seed fixes the values the roles draw. Without it, a seed is taken and printed to\nstderr only if they draw.\nA successful run is not a protocol verdict.",
     },
     Command {
         group: Group::Protocols,
@@ -478,7 +478,7 @@ const COMMANDS: &[Command] = &[
     Command {
         group: Group::Unified,
         path: &["test"],
-        summary: "Run the root's `test` blocks",
+        summary: "Run the root's `test` blocks and properties",
         operands_syntax: "<file.mb>",
         operands: (1, 1),
         flags: &[
@@ -491,9 +491,14 @@ const COMMANDS: &[Command] = &[
                 "--interpreter",
                 "run on the reference interpreter instead of the VM",
             ),
+            opt(
+                "--max-cases",
+                "N",
+                "cases to run per property before it is incomplete (default 65536)",
+            ),
         ],
         shared: &[],
-        notes: "Make every check of `check --unified`, lower and verify the root's tests, then run them in\nsource order. Tests of imported modules and the protocol do not run. Exits 1 if a check or\na test fails, or if the root has no tests or properties. A root `property` cannot be\nevaluated yet: it is reported as unchecked, which also exits 1.",
+        notes: "Make every check of `check --unified`, lower and verify the root's tests and properties,\nthen run them in source order, tests first. A property runs on every input in order until\none fails or --max-cases have run; it passes only if every input completes, and is never\nsampled. Tests and properties of imported modules and the protocol do not run. Exits 1 if a\ncheck or a test fails, if a property fails or is incomplete, or if the root has neither.",
     },
     Command {
         group: Group::Unified,

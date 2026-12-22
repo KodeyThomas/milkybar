@@ -10,14 +10,16 @@ pub enum Status {
     Failed,
     Unsupported,
     Limited,
+    Incomplete,
 }
 
 impl Status {
-    fn as_str(self) -> &'static str {
+    pub fn as_str(self) -> &'static str {
         match self {
             Self::Failed => "failed",
             Self::Unsupported => "unsupported",
             Self::Limited => "limited",
+            Self::Incomplete => "incomplete",
         }
     }
 }
@@ -88,6 +90,15 @@ impl Finding {
     }
 }
 
+pub struct PropertyResult<'a> {
+    pub name: &'a str,
+    pub outcome: &'static str,
+    pub attempted: u64,
+    pub excluded: u64,
+    pub completed: u64,
+    pub reason: Option<&'a str>,
+}
+
 pub struct Report {
     json: bool,
     lists_passes: bool,
@@ -137,17 +148,12 @@ impl Report {
         }
         let mut errors = findings.iter().filter(|f| f.is_error());
         let Some(first) = errors.next() else {
-            let blocked = self.stopped.map(|(stage, _)| skipped_after(stage));
-            self.close(
-                stage,
-                if blocked.is_some() {
-                    "skipped"
-                } else {
-                    "passed"
-                },
-                blocked,
-            );
-            return self.stopped.is_none();
+            let independent = |stopped| (stopped, stage) == (Stage::Test, Stage::Property);
+            let blocker = self.stopped.map(|(stopped, _)| stopped);
+            let blocked = blocker.filter(|s| !independent(*s)).map(skipped_after);
+            let passed = blocked.is_none();
+            self.close(stage, if passed { "passed" } else { "skipped" }, blocked);
+            return passed;
         };
         let status = if errors.all(|f| f.status == first.status) {
             first.status
@@ -206,25 +212,44 @@ impl Report {
         }
     }
 
-    pub fn unchecked(&self, property: &str, reason: &str) {
+    pub fn property(&self, result: &PropertyResult) {
+        let &PropertyResult {
+            name,
+            outcome,
+            attempted,
+            excluded,
+            completed,
+            reason,
+        } = result;
         if self.json {
-            println!(
-                "{}",
-                Json::obj([
-                    ("v", 2.into()),
-                    ("kind", "property".into()),
-                    ("name", property.into()),
-                    ("mode", "enumerate".into()),
-                    ("outcome", "unchecked".into()),
-                    ("attempted", "0".into()),
-                    ("excluded", "0".into()),
-                    ("completed", "0".into()),
-                    ("contracts", Json::Bool(false)),
-                    ("reason", reason.into()),
-                ])
-            );
+            let failure = (outcome == "failed").then(|| attempted.to_string().into());
+            let fields = [
+                ("v", 2.into()),
+                ("kind", "property".into()),
+                ("name", name.into()),
+                ("mode", "enumerate".into()),
+                ("outcome", outcome.into()),
+                ("attempted", attempted.to_string().into()),
+                ("excluded", excluded.to_string().into()),
+                ("completed", completed.to_string().into()),
+                ("contracts", Json::Bool(false)),
+                ("reason", reason.map_or(Json::Null, Json::from)),
+            ];
+            let failure = failure.map(|attempt| ("failure_attempt", attempt));
+            println!("{}", Json::obj(fields.into_iter().chain(failure)));
         }
-        self.progress(format!("unchecked: property {property} ({reason})"));
+        let note = reason.unwrap_or_default();
+        match outcome {
+            "exhaustive" if excluded == 0 => {
+                self.test(name, true, &format!("all {completed} case(s)"));
+            }
+            "exhaustive" => {
+                let note = format!("all {completed} admissible case(s), {excluded} excluded");
+                self.test(name, true, &note);
+            }
+            "failed" => self.test(name, false, note),
+            _ => self.progress(format!("{outcome}: property {name} ({note})")),
+        }
     }
 
     pub fn finish(mut self) -> i32 {

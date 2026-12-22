@@ -1,10 +1,12 @@
+use crate::int::IntType;
 use crate::span::Span;
-use crate::types::{Bits, Label};
+use crate::types::{Bits, ByteOrder, Label};
 use crate::u256::U256;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Type {
     U(Bits),
+    I(Bits),
     Bool,
     Bytes,
     Unit,
@@ -12,6 +14,22 @@ pub enum Type {
     Named(String),
     Checked(Box<Self>),
     Qualified(Label, Box<Self>),
+}
+
+impl From<IntType> for Type {
+    fn from(int: IntType) -> Self {
+        if int.signed {
+            Self::I(int.bits)
+        } else {
+            Self::U(int.bits)
+        }
+    }
+}
+
+impl Type {
+    pub(crate) fn is_named(&self, name: &str) -> bool {
+        matches!(self, Self::Named(n) if n == name)
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -40,6 +58,7 @@ pub struct FieldDecl {
     pub public: bool,
     pub modulus: Expr,
     pub cert: Option<Vec<CertFactor>>,
+    pub encoding: ByteOrder,
     pub span: Span,
 }
 
@@ -247,7 +266,7 @@ impl BinOp {
 pub enum Expr {
     Int {
         value: U256,
-        ty: Option<Type>,
+        ty: Option<IntType>,
         span: Span,
     },
     Bool {

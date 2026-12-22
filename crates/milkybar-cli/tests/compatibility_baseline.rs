@@ -1608,7 +1608,34 @@ static PROTOCOL_EXPECTED: &[ProtocolExpect] = &[
         run: RunExpect::Rejected(("M0004", 9, 31)),
     },
     ProtocolExpect {
+        path: "examples/unified/raffle.mb",
+        check: CheckExpect::Rejected {
+            errors: &[("M0004", 2, 19)],
+            warnings: &[],
+        },
+        compile: CompileExpect::Rejected(("M0004", 2, 19)),
+        run: RunExpect::Rejected(("M0004", 2, 19)),
+    },
+    ProtocolExpect {
         path: "examples/unified/rules.mb",
+        check: CheckExpect::Rejected {
+            errors: &[("M0101", 1, 1)],
+            warnings: &[],
+        },
+        compile: CompileExpect::Rejected(("M0101", 1, 1)),
+        run: RunExpect::Rejected(("M0101", 1, 1)),
+    },
+    ProtocolExpect {
+        path: "examples/unified/shares.mb",
+        check: CheckExpect::Rejected {
+            errors: &[("M0004", 10, 36)],
+            warnings: &[],
+        },
+        compile: CompileExpect::Rejected(("M0004", 10, 36)),
+        run: RunExpect::Rejected(("M0004", 10, 36)),
+    },
+    ProtocolExpect {
+        path: "examples/unified/small_cap.mb",
         check: CheckExpect::Rejected {
             errors: &[("M0101", 1, 1)],
             warnings: &[],

@@ -3,14 +3,19 @@ pub mod audit;
 pub mod bounds;
 pub mod check;
 pub mod codes;
+pub mod constant;
 pub mod field;
+pub mod int;
+pub mod integer;
 pub mod interpret;
 pub mod ir;
 pub mod lexer;
+mod limbs;
 pub mod module;
 pub mod parser;
 pub mod pretty;
 pub mod preview;
+pub mod property;
 pub mod secrecy;
 pub mod span;
 pub mod stdlib;
@@ -20,11 +25,12 @@ pub mod u256;
 pub mod value;
 
 pub use check::check;
+pub use int::IntType;
 pub use interpret::{
     CallFailure, InterpOptions, Outcome, TestOutcome, TrapKind, call_function, run_tests,
 };
 pub use module::{Loaded, compile_bundle, compile_root};
-pub use pretty::{pretty_expr, pretty_program, pretty_type};
+pub use pretty::{pretty_const, pretty_expr, pretty_place, pretty_program, pretty_type};
 pub use span::{Diagnostic, Severity, SourceMap, Span};
 pub use types::{Bits, Label, Type};
 pub use u256::U256;
@@ -32,6 +38,14 @@ pub use u256::U256;
 pub const TARGET_ISA: &str = "target_isa";
 
 pub const DECLASSIFY: &str = "declassify";
+
+pub const REINTERPRET: &str = "$reinterpret";
+
+pub const LEN: &str = "len";
+
+pub const CHECKED: &str = "Checked";
+
+pub(crate) const USIZE: &str = "usize";
 
 pub fn compile(source: &str) -> Result<ir::Program, Vec<Diagnostic>> {
     compile_root(module::SOURCE, |path| match path {

@@ -78,6 +78,32 @@ function bodies when it is in a declaration:
 | L0210 | depends on itself, directly or through other constants and structs; the note gives the chain |
 | L0420, L0421 | overflows in `+ - *` or in a narrowing `as` |
 
+A constant of a signed type is no length, even if it is positive (M12).
+
+A constant may have the type `usize`, and `bit_len(n)` and `word_bits(n)` give
+the bits needed to write n and the storage width for values below n:
+
+```text
+const ORDER: u256 = 0xFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFEBAAEDCE6AF48A03BBFD25E8CD0364141;
+const BYTES: usize = word_bits(ORDER) / 8;
+fn encode(x: u256) -> [u8; BYTES] { .. }
+```
+
+- The value of a `usize` constant, and a length that uses either function, is
+  computed over the exact integers with `+ - * / %`. A step may be negative or
+  larger than `u64`; only the result must fit. The constants in it may have
+  different widths.
+- The operands of `/`, `%`, `bit_len` and `word_bits(n)`'s `n - 1` must not be
+  negative, and a divisor must not be zero.
+- In any other expression a `usize` constant is a `u64`.
+
+`constant.rs` holds the evaluator. It rewrites an expression as a polynomial
+with integer coefficients in which a parameter, `/`, `%` and `bit_len` are
+indivisible symbols, so two expressions with the same normal form are equal for
+every value of their parameters. An expression without parameters becomes a
+number. `integer.rs` holds the exact integers and shares its limb loops
+(`limbs.rs`) with `U256`.
+
 The check settles constants on demand only for lengths written as expressions.
 It orders the constants and structs such a length needs with an iterative
 walk, which also finds the cycles, and evaluates everything else in source
@@ -930,12 +956,15 @@ operation cannot overflow:
 | `x as uM` | `bits(x)` |
 | `declassify(x, ..)` | `bits(x)` (M4: it is the identity, so qualifiers leave the bytecode unchanged) |
 | any `bool` expression | 1 |
+| `iN` expression that may be negative | 256 |
 | local | the join over every `let`, every assignment and, for a loop variable, the end bound; iterated to a fixpoint per function |
 | anything else (`-`, `~`, calls, fields, indices) | the type width |
 
 Every result is capped at the type width. `a + b` needs no check when
 `max(bits) < N`, `a * b` when `bits(a) + bits(b) <= N`, and `x as uM` when
-`bits(x) <= M`. `-` is never elided by bit lengths. The analysis is
+`bits(x) <= M`. `-` is never elided by bit lengths. For signed types only a cast
+is elided: `x as iM` when `bits(x) < M`, and `iN as iM` when `N <= M`. A bound of
+256 on an `iN` means the sign is unknown, so `iN as u256` keeps its check. The analysis is
 flow-insensitive per function. It is about 150 lines in the prototype, and it
 is sound because every rule is an upper bound. The rules are normative (decision
 5) because WS14 depends on them (§3): an operation the bounds prove is
@@ -2342,14 +2371,39 @@ IR, with the path relative to the root's directory (`module::relative`), so the
 IR is the same in every checkout. Every module's tests are checked, but
 `program.tests` keeps the root's.
 Parameters form the scope outside the function body, so a body `let` may
-shadow one.
+shadow one. The linker follows every block, branch and loop with the names bound so
+far, because an IR name is all the checker sees: a local shadows a constant of its module
+(N3), and an unbound name of an imported module gets that module's prefix, so it cannot
+reach a constant of the root.
+
+Constants. `const` and `table` are visible throughout their module (N2) and, with `pub`,
+as `alias::NAME`. The checker therefore evaluates the constants of a mixed module in
+dependency order, where a legacy module may only use earlier ones, and a cycle is
+`L0210`.
+
+Statements. Functions, tests, properties and role blocks share `preview/parse/stmt.rs`:
+`let mut`, assignment to a variable, element or field, `if`, `for`, blocks and calls.
+`return` belongs to functions, where it may end any path; a function without a result
+returns `()`. Tests, properties and role blocks refuse it, since it would skip the
+assertions after it. `if`, `for`, `match`, `while` and `set` are not reserved words
+(L1), so `set = 1;` is an assignment. A name before `{` in a condition or a loop bound is
+a value; parenthesize a struct literal there.
 
 Role scopes. Each role has one session scope shared by its step blocks and
 `verify` blocks. A send copies the sender's type into a new binding in the
 receiver's scope; a second binding under the same name is an error.
 `Checked::protocol` is the root's protocol with typed statements, in source
-order; `milkybar_proto::plan` turns it into entries. `Checked::with_items` checks
+order; `milkybar_proto::plan` turns it into entries. Only a `let` directly in a role
+block joins the session scope, and only its role can assign to it. `Checked::with_items` checks
 those entries, given as `ast` nodes, together with the module's functions.
+
+Role bodies. `Protocol::setup` holds the items of all role bodies in the order they run.
+They are taken in declaration order. A `knows` whose owner has not yet bound the name
+holds back the rest of its role until the next pass, as in the legacy language. A
+pass without progress is a circular setup. `secret`, `public`, `nonce` and `knows` are
+words only before a name in a role; elsewhere they are ordinary names. `random(T)` is
+parsed as a draw where it is the complete initializer of a binding and is `L0464`
+anywhere else, unless the module declares a function `random`.
 
 Effects. `Function::rejects` is the first assertion that evaluating the
 function can reach in source order, directly or through calls, whether or not
@@ -2361,28 +2415,66 @@ Properties. `property name(x: T, ..) { .. }` takes the parameters of a function 
 body of a test, with at least one `assert`, and is checked as a function that returns
 `()`. It shares the module's item names, but nothing can call it. The root's properties
 are in `Checked::properties`, apart from `program.funcs`, so no other consumer meets
-them; `Checked::with_properties` adds them back as functions for the secrecy check and
-for evaluation. Those of imported modules are checked and dropped, as tests are.
+them; `Checked::with_properties` adds them back as functions for evaluation.
+`Checked::audited` also adds the tests and properties of imported modules, which nothing
+runs, for the secrecy check and the audit (E10, E11).
+
+A `where` filter (F4) becomes part of that function, which then returns `bool`:
+`if filter { body; return true; } return false;`. So `false` means excluded, the filter
+is evaluated once before the body in the same call, a trap or false assertion in it stops
+the case like one in the body, and a secret that decides it is `L0401`. `inspect --ir`
+prints that form.
+
+`property::Domain` orders the inputs of a property (F3) and `Domain::enumerate` runs a
+callback on them, so the interpreter and the VM share the order, the counts and the case
+limit. It steps through the tuples in place rather than indexing them, since a domain can
+have more inputs than fit an integer. `End::Exhaustive` is reached only by completing the
+last tuple; it is not derived from a count. `Domain::new` refuses an input type without an
+enumeration.
 
 A property body is scanned for effects (E4) before it is parsed, because `set x = 1;`
 and `A -> B: x;` are not statements of a pure body and `random(u8)` is not an ordinary
 call. Each one is `L0464` at its own token, in stage `effects`. `random` and `now` are
-ordinary names if the module declares a function with that name. The clauses `where`,
-`requires`, `ensures` and `effects` are `L0460`.
+ordinary names if the module declares a function with that name. The filter is scanned
+with the body. The clauses `requires`, `ensures` and `effects` are `L0460`.
 
 The shared scanner accepts legacy spellings that G1, L1 and L3 do not: block
 comments, a trailing comma in a call, and string escapes other than `\"` and
 `\\`. The Preview parser rejects them. A module that fails to parse is reported
 once, and calls through an import that failed add no further diagnostics.
 
-Types and literals. `bool`, the integers `u8` to `u256`, arrays `[T; N]` and
-`struct` items are supported, with every operator, cast and bound that `check.rs`
-gives them. `N` is a literal, because a module cannot declare constants yet. A
+Types and literals. `bool`, the integers `u8` to `u256` and `i8` to `i256`, arrays `[T; N]`, `struct` and
+`field` items are supported, with every operator, cast and bound that `check.rs`
+gives them. `N` is a constant expression. A
 struct belongs to its module like a function does: `alias::Name` needs `pub`, and an
 imported module may not expose a private struct in a `pub` item. Expressions come from
 the shared parser; types are read by `parser.rs` and number spellings by
 `lexer.rs`, so neither has a second grammar. A hexadecimal literal needs a type
 suffix (L3): `0x41` alone could also mean a byte.
+
+Fields. `field F = M;` takes the forms of [§4.1](#41-declaration), certificates included,
+and then an optional `encoding big_endian` or `encoding little_endian` (M22), which only
+sets the byte order of a value in a message. A field is a type of its module, like a
+struct, so two fields with one modulus stay distinct, also across modules. The operators
+and functions of §4.2 and §4.3 apply. `F::reduce` is resolved through the field, as is
+`alias::F::reduce`. `F::new` and `F::value` of M22 are `L0460`.
+
+Built-ins. The free functions of a field, `select`, `len`, `target_isa`, `declassify` and the
+`checked_*` and `saturating_*` functions are items of every module (X8), as is the type
+`Checked<T>`. A call by such a name is always the built-in. `preview/parse/builtin.rs`
+refuses (L0202) a function, constant, table, type, property, import alias or role helper
+with one of these names, in imported modules too, where the legacy language keeps an
+imported `len` or `inv`. Locals, parameters and structure fields may have the names.
+`random` and `reduce` are ordinary names. `len` is the only built-in allowed in a constant.
+
+Labels. `secret T`, `public T` and `declassify(e, "reason")` become the same `ast` nodes
+as in [the legacy language](#secrets-ws14-design), so `check.rs` places the labels and
+`secrecy.rs` follows them, over imports as inside one module. In a protocol a label in a type
+and a `declassify` are `L0460`: role bindings have their own `secret` and `public`
+declarations, and a role releases a value by calling a function. `secrecy::Unreleased`
+tells the protocol planner which expressions of a role hold a secret that a called function
+or a structure declares, and which ones a secret can steer. It ignores every `declassify`,
+because a release inside a function does not permit a send (E12).
 
 Any other type reports `L0460` at its own site and is still checked, so callers
 of a `bytes` parameter also see their mismatches. Other constructs outside the

@@ -1,3 +1,4 @@
+use std::cell::RefCell;
 use std::collections::btree_map::Entry;
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -15,11 +16,17 @@ struct Entropy {
     sources: BTreeMap<String, u64>,
     unknown: bool,
     cap: Option<u64>,
+    window: Option<(u64, u64)>,
 }
 
 impl Entropy {
     fn add(&mut self, other: Self) {
-        let bound = self.max_bits().saturating_add(other.max_bits());
+        let fresh = other
+            .sources
+            .iter()
+            .map(|(name, bits)| bits.saturating_sub(self.sources.get(name).copied().unwrap_or(0)))
+            .fold(0_u64, u64::saturating_add);
+        let bound = self.max_bits().saturating_add(other.max_bits().min(fresh));
         self.unknown |= other.unknown;
         for (name, bits) in other.sources {
             self.sources
@@ -28,6 +35,7 @@ impl Entropy {
                 .or_insert(bits);
         }
         self.cap = Some(bound);
+        self.window = None;
     }
 
     fn cap(&mut self, bits: u64) {
@@ -74,16 +82,17 @@ struct Analyzer<'a> {
     proto: &'a Protocol,
     bindings: BTreeMap<String, &'a Expr>,
     knows: BTreeMap<String, String>,
-    received: BTreeSet<String>,
+    received: BTreeMap<String, Vec<String>>,
     public: BTreeSet<String>,
-    exposed: BTreeMap<String, u64>,
+    exposed: BTreeMap<String, Vec<(u64, u64)>>,
+    resolved: RefCell<BTreeMap<String, Entropy>>,
 }
 
 impl<'a> Analyzer<'a> {
     fn new(proto: &'a Protocol) -> Self {
         let mut bindings = BTreeMap::new();
         let mut knows = BTreeMap::new();
-        let mut received = BTreeSet::new();
+        let mut received: BTreeMap<String, Vec<String>> = BTreeMap::new();
         let mut public = BTreeSet::new();
         let mut ranges: BTreeMap<String, Vec<(u64, u64)>> = BTreeMap::new();
         for role in &proto.roles {
@@ -109,7 +118,12 @@ impl<'a> Analyzer<'a> {
             for item in &step.items {
                 if let StepItem::Send(send) = item {
                     for var in &send.vars {
-                        received.insert(format!("{}.{}", send.to.name, var.name));
+                        let from = format!("{}.{}", send.from.name, var.name);
+                        received
+                            .entry(format!("{}.{}", send.to.name, var.name))
+                            .or_default()
+                            .push(from.clone());
+                        public.insert(from);
                     }
                 }
                 if let StepItem::RoleBlock(block) = item {
@@ -155,30 +169,21 @@ impl<'a> Analyzer<'a> {
                 }
             }
         }
-        let exposed = ranges
-            .into_iter()
-            .map(|(name, mut ranges)| {
-                ranges.sort_unstable();
-                let mut end = 0;
-                let mut bytes = 0_u64;
-                for (start, stop) in ranges {
-                    bytes = bytes.saturating_add(stop.saturating_sub(start.max(end)));
-                    end = end.max(stop);
-                }
-                (name, bytes.saturating_mul(8))
-            })
-            .collect();
         Self {
             proto,
             bindings,
             knows,
             received,
             public,
-            exposed,
+            exposed: ranges,
+            resolved: RefCell::default(),
         }
     }
 
     fn name(&self, key: &str, seen: &mut BTreeSet<String>) -> Entropy {
+        if let Some(known) = self.resolved.borrow().get(key) {
+            return known.clone();
+        }
         if !seen.insert(key.to_string()) {
             return Entropy {
                 unknown: true,
@@ -190,8 +195,12 @@ impl<'a> Analyzer<'a> {
             self.expr(expr, role, &BTreeMap::new(), seen, key)
         } else if let Some(target) = self.knows.get(key) {
             self.name(target, seen)
-        } else if self.received.contains(key) {
-            Entropy::default()
+        } else if let Some(senders) = self.received.get(key) {
+            senders
+                .iter()
+                .map(|from| self.public_entropy(from, seen))
+                .find(|entropy| entropy.reason().is_some())
+                .unwrap_or_default()
         } else if let Some((role, name)) = key.split_once('.')
             && self
                 .proto
@@ -201,8 +210,7 @@ impl<'a> Analyzer<'a> {
         {
             Entropy {
                 sources: BTreeMap::from([(name.to_string(), 256)]),
-                unknown: false,
-                cap: None,
+                ..Entropy::default()
             }
         } else {
             Entropy {
@@ -211,6 +219,9 @@ impl<'a> Analyzer<'a> {
             }
         };
         seen.remove(key);
+        self.resolved
+            .borrow_mut()
+            .insert(key.to_string(), result.clone());
         result
     }
 
@@ -229,8 +240,7 @@ impl<'a> Analyzer<'a> {
                 } else if self.proto.psks.iter().any(|p| p.name.name == *name) {
                     Entropy {
                         sources: BTreeMap::from([(name.clone(), 256)]),
-                        unknown: false,
-                        cap: None,
+                        ..Entropy::default()
                     }
                 } else if self.public.contains(&format!("{role}.{name}"))
                     || self
@@ -261,6 +271,9 @@ impl<'a> Analyzer<'a> {
             }
             ExprKind::Slice { expr, start, end } => {
                 let mut out = self.expr(expr, role, locals, seen, label);
+                out.window = out
+                    .window
+                    .map(|(lo, hi)| (lo.saturating_add(*start), lo.saturating_add(*end).min(hi)));
                 out.cap(end.saturating_sub(*start).saturating_mul(8));
                 out
             }
@@ -268,11 +281,11 @@ impl<'a> Analyzer<'a> {
             ExprKind::Binary { op, left, right } => {
                 let mut out = self.expr(left, role, locals, seen, label);
                 let other = self.expr(right, role, locals, seen, label);
-                if *op == BinaryOp::Mul {
-                    if self.is_public(left, role) && out.reason().is_some() {
+                if matches!(op, BinaryOp::Add | BinaryOp::Sub | BinaryOp::Mul) {
+                    if out.reason().is_some() {
                         return out;
                     }
-                    if self.is_public(right, role) && other.reason().is_some() {
+                    if other.reason().is_some() {
                         return other;
                     }
                 }
@@ -300,12 +313,23 @@ impl<'a> Analyzer<'a> {
                         sources: BTreeMap::from([(label.to_string(), bits)]),
                         unknown: false,
                         cap: None,
+                        window: Some((0, bits / 8)),
                     },
                     None => Entropy {
                         unknown: true,
                         ..Entropy::default()
                     },
                 }
+            }
+            ExprKind::Call { callee, args }
+                if args.len() == 4
+                    && callee.name.strip_suffix(".dec").is_some_and(|prim| {
+                        self.proto
+                            .prim(prim)
+                            .is_some_and(|p| p.kind == PrimKind::Aead)
+                    }) =>
+            {
+                self.plaintext(&args[3], role, seen)
             }
             ExprKind::Call { callee, args } => {
                 let values: Vec<_> = args
@@ -347,6 +371,40 @@ impl<'a> Analyzer<'a> {
         }
     }
 
+    fn plaintext(&self, ct: &Expr, role: &str, seen: &mut BTreeSet<String>) -> Entropy {
+        let key = match &ct.kind {
+            ExprKind::Ident(name) => format!("{role}.{name}"),
+            ExprKind::Qualified { role, var } => format!("{}.{}", role.name, var.name),
+            _ => String::new(),
+        };
+        let origins = if self.bindings.contains_key(&key) {
+            vec![key]
+        } else {
+            self.received.get(&key).cloned().unwrap_or_default()
+        };
+        origins
+            .into_iter()
+            .map(|origin| {
+                let (from, _) = origin.split_once('.').unwrap_or(("", &origin));
+                match self.bindings.get(&origin).map(|e| &e.kind) {
+                    Some(ExprKind::Call { callee, args })
+                        if args.len() == 4 && callee.name.ends_with(".enc") =>
+                    {
+                        self.expr(&args[3], from, &BTreeMap::new(), seen, &origin)
+                    }
+                    _ => Entropy {
+                        unknown: true,
+                        ..Entropy::default()
+                    },
+                }
+            })
+            .min_by_key(|entropy| entropy.bits().map_or(0, |bits| bits.saturating_add(1)))
+            .unwrap_or(Entropy {
+                unknown: true,
+                ..Entropy::default()
+            })
+    }
+
     fn public_entropy(&self, key: &str, seen: &mut BTreeSet<String>) -> Entropy {
         let entropy = self.name(key, seen);
         if entropy.reason().is_some() {
@@ -354,19 +412,6 @@ impl<'a> Analyzer<'a> {
         } else {
             Entropy::default()
         }
-    }
-
-    fn is_public(&self, expr: &Expr, role: &str) -> bool {
-        let key = match &expr.kind {
-            ExprKind::Ident(name) => format!("{role}.{name}"),
-            ExprKind::Qualified { role, var } => format!("{}.{}", role.name, var.name),
-            _ => return false,
-        };
-        self.public.contains(&key)
-            || self
-                .knows
-                .get(&key)
-                .is_some_and(|target| self.public.contains(target))
     }
 
     fn goal(&self, goal: &GoalKind) -> Option<String> {
@@ -413,11 +458,13 @@ impl<'a> Analyzer<'a> {
     }
 
     fn adjust(&self, mut entropy: Entropy) -> Entropy {
+        let window = entropy
+            .window
+            .filter(|_| entropy.sources.len() == 1)
+            .unwrap_or((0, u64::MAX));
         for (name, bits) in &mut entropy.sources {
-            let exposed = self.exposed.get(name).copied().unwrap_or(0);
-            if *bits > exposed {
-                *bits = bits.saturating_sub(exposed);
-            }
+            let ranges = self.exposed.get(name).map_or(&[][..], Vec::as_slice);
+            *bits = bits.saturating_sub(revealed_bits(ranges, window));
         }
         entropy
     }
@@ -474,6 +521,20 @@ impl<'a> Analyzer<'a> {
             _ => None,
         }
     }
+}
+
+fn revealed_bits(ranges: &[(u64, u64)], (lo, hi): (u64, u64)) -> u64 {
+    let mut ranges = ranges.to_vec();
+    ranges.sort_unstable();
+    let (mut end, mut bytes) = (lo, 0_u64);
+    for (start, stop) in ranges {
+        let (from, to) = (start.max(end), stop.min(hi));
+        if from < to {
+            bytes = bytes.saturating_add(to - from);
+            end = to;
+        }
+    }
+    bytes.saturating_mul(8)
 }
 
 fn width(ty: &str) -> Option<u64> {

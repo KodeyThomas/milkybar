@@ -3,8 +3,11 @@ use std::collections::HashMap;
 use super::{Checker, MAX_CONST_WORDS, Scope};
 use crate::ast::{CertFactor, Expr, FuncDef, Length, Type, UnOp};
 use crate::codes;
+use crate::constant::{self, Fault, NormalForm};
+use crate::integer::Integer;
 use crate::ir::{self, ConstValue};
 use crate::span::{Diagnostic, Span};
+use crate::u256::U256;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub(super) enum Item {
@@ -46,7 +49,7 @@ fn visit_type<'a>(ty: &'a Type, visit: Visit<'_, 'a>) {
         }
         Type::Checked(inner) | Type::Qualified(_, inner) => visit_type(inner, visit),
         Type::Named(name) => visit(Reference::Type(name)),
-        Type::U(_) | Type::Bool | Type::Bytes | Type::Unit => {}
+        Type::U(_) | Type::I(_) | Type::Bool | Type::Bytes | Type::Unit => {}
     }
 }
 
@@ -167,7 +170,7 @@ impl Checker<'_> {
             if let Some(&k) = self.const_ids.get(name)
                 && let Some(cycle) = self.arrange(Item::Const(k), &mut order)
             {
-                self.bad_length = true;
+                self.unsettled = true;
                 self.cyclic_length(name, &cycle, span);
                 return;
             }
@@ -185,15 +188,47 @@ impl Checker<'_> {
         match item {
             Item::Struct(id) => self.resolve_struct(id),
             Item::Const(k) => {
-                self.visible_consts = k;
+                if self.field_slots.is_some() {
+                    self.visible_consts = k;
+                }
                 self.eval_const_decl(&ast.consts[k]);
             }
             Item::Field(f) => {
-                self.visible_consts = self.field_slots[f];
+                if let Some(slots) = self.field_slots {
+                    self.visible_consts = slots[f];
+                }
                 self.check_field_decl(&ast.fields[f]);
             }
         }
         self.visible_consts = usize::MAX;
+    }
+
+    pub(super) fn eval_consts_by_need(&mut self) {
+        let mut order = Order::default();
+        let consts = (0..self.ast.consts.len()).map(Item::Const);
+        for item in consts.chain((0..self.ast.fields.len()).map(Item::Field)) {
+            if let Some(cycle) = self.arrange(item, &mut order) {
+                let (name, at) = self.declared(cycle[0]);
+                let message = format!("`{name}` has a cyclic definition");
+                self.cyclic(message, &cycle, at);
+                self.unsettled = true;
+                return;
+            }
+        }
+        for item in order.items {
+            self.settle(item);
+        }
+        let ast = self.ast;
+        if let Some(c) = ast.consts.iter().find(|c| self.constant(&c.name).is_none()) {
+            self.unsettled = true;
+            if self.errors.is_empty() {
+                self.errors.push(Diagnostic::error(
+                    codes::NOT_CONSTANT,
+                    format!("`{}` has no constant value", c.name),
+                    c.span,
+                ));
+            }
+        }
     }
 
     fn arrange(&self, start: Item, order: &mut Order) -> Option<Vec<Item>> {
@@ -237,9 +272,12 @@ impl Checker<'_> {
             Reference::Type(name) => {
                 if let Some(&id) = self.struct_ids.get(name) {
                     out.push(Item::Struct(id));
-                } else if let Item::Const(k) = item
-                    && let Some(f) = self.ast.fields.iter().position(|f| f.name == name)
-                    && self.field_slots[f] <= k
+                } else if let Some(f) = self.ast.fields.iter().position(|f| f.name == name)
+                    && match (self.field_slots, item) {
+                        (None, _) => true,
+                        (Some(slots), Item::Const(k)) => slots[f] <= k,
+                        (Some(_), _) => false,
+                    }
                 {
                     out.push(Item::Field(f));
                 }
@@ -267,29 +305,29 @@ impl Checker<'_> {
         out
     }
 
+    fn declared(&self, item: Item) -> (&str, Span) {
+        match item {
+            Item::Struct(id) => (&self.struct_decls[id].name, self.struct_decls[id].span),
+            Item::Const(k) => (&self.ast.consts[k].name, self.ast.consts[k].span),
+            Item::Field(f) => (&self.ast.fields[f].name, self.ast.fields[f].span),
+        }
+    }
+
     fn cyclic_length(&mut self, name: &str, cycle: &[Item], span: Span) {
-        let declared = |item: Item| match item {
-            Item::Struct(id) => (
-                self.struct_decls[id].name.as_str(),
-                self.struct_decls[id].span,
-            ),
-            Item::Const(k) => (self.ast.consts[k].name.as_str(), self.ast.consts[k].span),
-            Item::Field(f) => (self.ast.fields[f].name.as_str(), self.ast.fields[f].span),
-        };
-        let (first, at) = declared(cycle[0]);
-        let mut chain: String = cycle
-            .iter()
-            .flat_map(|item| [declared(*item).0, " -> "])
+        let message = format!("array length `{name}` has a cyclic definition");
+        self.cyclic(message, cycle, span);
+    }
+
+    fn cyclic(&mut self, message: String, cycle: &[Item], span: Span) {
+        let (first, at) = self.declared(cycle[0]);
+        let mut chain: String = (cycle.iter())
+            .flat_map(|item| [self.declared(*item).0, " -> "])
             .collect();
         chain.push_str(first);
         self.errors.push(
-            Diagnostic::error(
-                codes::RECURSION,
-                format!("array length `{name}` has a cyclic definition"),
-                span,
-            )
-            .with_note(chain, Some(at))
-            .with_help("define one of them without the others"),
+            Diagnostic::error(codes::RECURSION, message, span)
+                .with_note(chain, Some(at))
+                .with_help("define one of them without the others"),
         );
     }
 
@@ -309,7 +347,7 @@ impl Checker<'_> {
             let item = name.rsplit("::").next().unwrap_or(name);
             if !self.const_ids.contains_key(name) && f.params.iter().any(|p| p.name == item) {
                 self.not_a_constant(name, "a parameter", span);
-                self.bad_length = true;
+                self.unsettled = true;
                 return true;
             }
         }
@@ -341,7 +379,7 @@ impl Checker<'_> {
         };
         let n = self.eval_length(e, names_in(length));
         if n.is_none() {
-            self.bad_length = true;
+            self.unsettled = true;
             if self.errors.is_empty() {
                 self.errors.push(Diagnostic::error(
                     codes::NOT_CONSTANT,
@@ -357,6 +395,10 @@ impl Checker<'_> {
         for (name, span) in names {
             self.length_name(name, span)?;
         }
+        const WHAT: &str = "array length";
+        if matches!(e, Expr::Int { ty: None, .. }) || constant::uses_size_function(e) {
+            return self.exact_size(e, WHAT);
+        }
         if matches!(e, Expr::Unary { op: UnOp::Neg, .. }) {
             self.errors.push(Diagnostic::error(
                 codes::OUT_OF_RANGE,
@@ -365,29 +407,55 @@ impl Checker<'_> {
             ));
             return None;
         }
+        let n = self.integer(e, WHAT)?;
+        self.size(&n.into(), WHAT, e.span())
+    }
+
+    fn integer(&mut self, e: &Expr, what: &str) -> Option<U256> {
         let budget = std::mem::replace(&mut self.const_budget_words, MAX_CONST_WORDS);
         let value = self.eval_const(e, None);
         self.const_budget_words = budget;
         let value = value?;
-        let ConstValue::Int(n, _) = value else {
-            self.errors.push(Diagnostic::error(
-                codes::TYPE_MISMATCH,
-                format!(
-                    "array length must be an integer, found {}",
-                    describe(&value)
-                ),
-                e.span(),
-            ));
-            return None;
+        let message = match value {
+            ConstValue::Int(n, int) if !int.signed => return Some(n),
+            ConstValue::Int(_, int) => {
+                format!("{what} must be an unsigned integer, found an `{int}`")
+            }
+            _ => format!("{what} must be an integer, found {}", describe(&value)),
         };
-        if !n.fits_u64() {
-            self.errors.push(Diagnostic::error(
-                codes::OUT_OF_RANGE,
-                format!("array length {n} does not fit `u64`"),
-                e.span(),
-            ));
+        (self.errors).push(Diagnostic::error(codes::TYPE_MISMATCH, message, e.span()));
+        None
+    }
+
+    pub(super) fn exact_size(&mut self, e: &Expr, what: &str) -> Option<u64> {
+        let form = constant::normalize(e, &mut |leaf| match leaf {
+            Expr::Int {
+                value, ty: None, ..
+            } => Ok((*value).into()),
+            _ => self.integer(leaf, what).map(NormalForm::from).ok_or(None),
+        });
+        match form {
+            Ok(form) => self.size(&form.number()?, what, e.span()),
+            Err(fault) => {
+                self.errors.extend(fault.as_ref().map(Fault::diagnostic));
+                None
+            }
         }
-        n.to_u64()
+    }
+
+    fn size(&mut self, n: &Integer, what: &str, span: Span) -> Option<u64> {
+        let size = n.to_u64();
+        if size.is_none() {
+            self.errors.push(
+                Diagnostic::error(
+                    codes::OUT_OF_RANGE,
+                    format!("{what} {n} does not fit `u64`"),
+                    span,
+                )
+                .with_help(format!("a `usize` is from 0 to {}", u64::MAX)),
+            );
+        }
+        size
     }
 
     fn length_name(&mut self, name: &str, span: Span) -> Option<()> {

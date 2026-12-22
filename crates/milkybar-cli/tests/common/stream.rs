@@ -114,11 +114,15 @@ pub struct Site {
     pub column: u64,
 }
 
-#[derive(Debug)]
+#[derive(Debug, PartialEq, Eq)]
 pub struct Property {
+    pub name: String,
     pub outcome: String,
     pub attempted: u64,
+    pub excluded: u64,
     pub completed: u64,
+    pub failure_attempt: Option<u64>,
+    pub reason: Option<String>,
 }
 
 #[derive(Debug)]
@@ -164,14 +168,18 @@ fn property(record: &Json) -> Result<Property, String> {
     let (attempted, excluded, completed) =
         (count("attempted")?, count("excluded")?, count("completed")?);
     let property = Property {
+        name: text("name")?,
         outcome: text("outcome")?,
         attempted,
+        excluded,
         completed,
+        failure_attempt: count("failure_attempt").ok(),
+        reason: text("reason").ok(),
     };
     if excluded + completed > attempted {
         return Err(format!("inconsistent counts: {property:?}"));
     }
-    if property.outcome == "failed" && record.get("failure_attempt").is_err() {
+    if property.outcome == "failed" && property.failure_attempt.is_none() {
         return Err(format!("no failing attempt: {property:?}"));
     }
     Ok(property)

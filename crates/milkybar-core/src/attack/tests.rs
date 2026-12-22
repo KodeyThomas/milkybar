@@ -511,6 +511,27 @@ fn inv_free_corpus_secrecy_verdicts_are_unchanged() {
 }
 
 #[test]
+fn a_leak_of_a_value_the_role_never_holds_is_an_error() {
+    let source = |leak: &str| {
+        format!(
+            "protocol T {{ group G = Ristretto255; role A {{ secret x = random(Scalar); public X = x * G; }} role B {{}}
+                step s {{ A -> B: X; }}
+                threat {{ {leak} }}
+                goal secrecy A.x; }}"
+        )
+    };
+    for leak in ["leak A.y;", "leak B.x after step s;"] {
+        let proto = crate::parser::parse_str(&source(leak)).unwrap();
+        let error = attack(&proto, &AttackOptions::default(), &mut OsRng).expect_err(leak);
+        assert!(error.message.contains("never holds a value"), "{error:?}");
+    }
+    assert!(is_attack(verdict(
+        &run_src(&source("leak A.x;")),
+        "secrecy"
+    )));
+}
+
+#[test]
 fn goals_syntax_roundtrips_through_parser() {
     let src = r"protocol T { role A { secret x = random(Scalar); } role B {}
         threat { sessions A = 2, B = 3; network passive; corrupt B; leak A.x after step s; }

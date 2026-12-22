@@ -282,7 +282,9 @@ tests, or fails a test. `lang run` remains permissive on empty files.
 flag selects the frontend once; a rejected root is never retried as a legacy file.
 `check` and `run` without it are unchanged, and the other four need it.
 `examples/unified` holds a one-file and a two-file root, `transfer.mb`, which sends
-integers, and `checkout.mb`, which sends structures and arrays.
+integers, `checkout.mb`, which sends structures and arrays, `shares.mb`, which computes
+in a prime field, `small_cap.mb`, which states a property, and `raffle.mb`, whose roles
+draw random values and import each other's public ones.
 
 ```sh
 milkybar check examples/unified/approval.mb --unified --all --profile default
@@ -300,38 +302,97 @@ property small_cap(x: u8) {
 }
 ```
 
-Every command type-checks them, but none evaluates them yet. `check`, `build` and `run`
-print `unchecked: property small_cap`. `test` also ends its `property` stage as
-`unsupported` and exits 1, so an unevaluated property never reads as a pass. Properties of
-an imported module are type-checked and otherwise ignored.
+Every command type-checks them, and only `test` evaluates them. `check`, `build` and `run`
+print `unchecked: property small_cap`. Properties of an imported module are type-checked
+and never run.
+
+A `where` filter restricts the inputs. It is a pure `bool` expression over them, evaluated
+before the body, and a false one excludes the input:
+
+```text
+property bounded_square(x: u8) where x <= 15u8 {
+    let y = x * x;
+    assert y <= 225u8;
+}
+```
+
+`test` runs a property on its inputs one at a time, each in a fresh machine: integers
+upwards from the least value, `false` before `true`, and the last input fastest. A property takes any
+number of `bool` and integer inputs; any other input type is `unsupported`. Every root
+property runs, even after a failed test.
+
+| Outcome | When | Property reads |
+|---|---|---|
+| `exhaustive` | every input completed or was excluded, and at least one completed | `ok: small_cap (all 256 case(s))` or `ok: bounded_square (all 16 admissible case(s), 240 excluded)` |
+| `empty_domain` | the filter excluded every input | the number of excluded inputs |
+| `failed` | an assertion was false or an operation trapped, in the filter or the body | the input, the counts and the site; later inputs do not run |
+| `incomplete` | the case limit, or a gas, memory, stack or call-depth limit, ended the run | the counts, such as 255 of 256 |
+
+Only `exhaustive` passes. `--max-cases N` sets the case limit of each property, 65536 by
+default, which covers a `u16` or two `u8` inputs. Excluded inputs count towards it. A
+larger domain runs up to the limit and is `incomplete`, even if every input so far was
+excluded; inputs are never sampled. The JSON `property` record gives the counts of
+attempted, excluded and completed cases, the reason, and `failure_attempt`, the position
+of the failing input counted from 1. The VM and `--interpreter` report the same outcome.
 
 Functions, role computations and messages take `bool`, the integers `u8`, `u16`,
-`u32`, `u64`, `u128` and `u256`, arrays `[T; N]` and `struct` items. An integer is sent
-as exactly its width, big-endian, an array as its elements, and a struct as its fields
-in declaration order. An overflow, a zero divisor, an index out of bounds or a narrowing
-`as` that does not fit traps, and stops a `run` or fails a `test` at the operation. Any
-other type is `unsupported` and named at its site. The parameters and result of a
-`pub fn` that is built or checked with `--all` must also have an entry layout, which a
-struct parameter and an array of anything but `u8` do not.
+`u32`, `u64`, `u128` and `u256`, their signed counterparts `i8` to `i256`, arrays
+`[T; N]`, `struct` items and the types of `field` items. An integer is sent as exactly its
+width, big-endian and in two's complement if it is signed, an array as its elements, and a struct as its fields in declaration order. A value of `field F = M;` is
+sent as the shortest whole number of bytes that holds `M - 1`, big-endian unless the item
+ends in `encoding little_endian`. The build manifest records it as `field-0xM-be` or
+`field-0xM-le`. A delivery that holds a value of `M` or more, at any depth, is rejected
+and never reduced. Functions, tests and the steps of a role can use `const` and `table`
+items, `let mut`, assignment, `if`, `for` and blocks. `return` is only for functions, and
+a `role` body cannot hold a `let mut`. An overflow, a zero divisor, an index out of bounds
+or a narrowing `as` that does not fit traps, and stops a `run` or fails a `test` at the
+operation. `Checked<T>`, the type of a `checked_add`, is for functions and tests; a role
+reads its `.ok` and `.v`. `secret T`, `public T` and `declassify(e, "reason")` belong to
+functions, tests, properties and structures, not to roles. `secrecy` checks them in every
+module, and `build --entry` refuses a function whose result may be secret, because the
+manifest cannot say so. Any other type is `unsupported` and named at its site. The
+parameters and result of a `pub fn` that is built or checked with `--all` must also have
+an entry layout, which a field, a struct parameter and an array of anything but `u8` do
+not.
+
+The body of a role holds `let`, `secret`, `public` and `nonce` bindings and
+`knows Role.name;` imports, which run once before the steps. `random(T)` is the complete
+initializer of such a binding, there or in a role's part of a step, and draws a `bool`, an
+integer or 1 to 64 bytes. `run` seeds the draws as the legacy `run` does: `--seed HEX`, or
+a seed from the OS, printed to stderr as `seed: 0x...`. A protocol without draws prints a
+seed only if `--seed` gives one. The transcript lists the sends of the steps, not the
+imports.
+
+The secrecy of messages is not checked yet, so these are refused at the send with `L0460`:
+
+- a value that depends on a draw or a secret, however it was computed;
+- any value, of any role, that is sent in or after an entry in which a draw or a secret can
+  stop a role or the run: through an assertion, a branch, a loop bound or an operation that
+  can trap.
+
+If a role has stopped, the draws of its later entries are skipped and consume nothing. The
+legacy `run` takes every draw before the session starts, so the two can
+differ after a rejection.
 
 | Command | Stages | Selects |
 |---|---|---|
 | `check` | `parse` `resolve` `type` `effects` `secrecy` | the whole root |
-| `check --all` | the same, `lower` `verify` | the protocol, every `pub fn` and every `test` of the root |
+| `check --all` | the same, `lower` `verify` | the protocol and every `pub fn`, `test` and `property` of the root |
 | `test` | the same, `lower` `verify` `test` (`--interpreter`: only `test`), then `property` if the root declares one | the root's tests, in source order, and its properties |
 | `build --out DIR [--entry NAME]` | the same, `lower` `verify` `publish` | the protocol, or the root's `pub fn NAME` |
 | `run FILE` | the same, `lower` `verify` `execute` | the protocol, one session with ordinary delivery |
 | `run BUILD` | `verify` `execute` | the protocol of a build directory |
-| `audit` | those of `check`, `lower` | prints the releases and secret flows of the functions and role entries |
+| `audit` | those of `check`, `lower` | prints the releases and secret flows of every module's functions, tests and properties and of the role entries, also after an error in `secrecy` |
 | `inspect --ir` | those of `check` | prints the typed program and plan |
 
 `secrecy` covers the code generated for role entries. If that code cannot be
 generated, a plain `check` and `test` warn that it is unchecked, and the commands that
 need it stop at `lower`. A stage is `passed`, `failed`,
-`unsupported` (valid, but not available here), `limited` (over a profile limit) or
-`skipped` after an earlier stage stopped. The exit code is 0 only when every stage
-passed, 3 when `run` exhausts a limit while executing, and 1 otherwise. No stage
-gives a protocol verdict.
+`unsupported` (valid, but not available here), `limited` (over a profile limit),
+`incomplete` (a property without a failure whose inputs did not all run, or whose filter
+admits none) or `skipped` after an earlier stage stopped. The exit code is 0 only when
+every stage passed, 3 when `run` exhausts a limit while executing, and 1 otherwise. No
+stage gives a protocol verdict.
 
 With `--json`, `check`, `run`, `test` and `build` write JSON Lines v2 to stdout
 ([rules O4 to O6](../../docs/single-language/SPEC.md#unified-diagnostic-stream)) and

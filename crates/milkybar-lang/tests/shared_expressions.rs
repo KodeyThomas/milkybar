@@ -43,10 +43,7 @@ fn shared_expr(
 fn lang_show(expr: &Expr) -> String {
     match expr {
         Expr::Int { value, ty, .. } => {
-            let suffix = match ty {
-                Some(Type::U(bits)) => format!(":{}", bits.name()),
-                _ => String::new(),
-            };
+            let suffix = ty.map_or_else(String::new, |int| format!(":{int}"));
             format!("int:10:{value}{suffix}")
         }
         Expr::Bool { value, .. } => format!("bool:{value}"),
@@ -240,7 +237,7 @@ fn scan_show(expr: &milkybar_source::scan::Expr) -> String {
             format!("array:[{}]", elements.join(", "))
         }
         ScanExprKind::ArrayRepeat { element, count } => {
-            format!("repeat:[{}; {count}]", scan_show(element))
+            format!("repeat:[{}; {}]", scan_show(element), scan_show(count))
         }
         ScanExprKind::StructLit { name, fields } => {
             let fields: Vec<_> = fields
