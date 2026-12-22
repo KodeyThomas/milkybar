@@ -662,7 +662,8 @@ impl EntryItem<'_> {
                     let value = at.var(&s.bindings[message.source].name);
                     let repr = &self.plan.reprs[message.source];
                     let offset = Offset::from(slot.offset);
-                    let secret = self.plan.flow.labels[message.source].secret;
+                    let secret = self.plan.flow.labels[message.source].secret
+                        || repr.declares_secret(self.program);
                     let to = Target::Wire {
                         path: &["out", "outbox"],
                         reason: secret.then_some(match message.step {
@@ -1070,6 +1071,15 @@ mod tests {
         labelled: &Plan,
         lowered: &Plan,
     ) -> Result<ir::Program, Vec<&'static str>> {
+        checked_with(program, &program.checked().program, labelled, lowered)
+    }
+
+    fn checked_with(
+        program: &crate::plan::Program,
+        typed: &ir::Program,
+        labelled: &Plan,
+        lowered: &Plan,
+    ) -> Result<ir::Program, Vec<&'static str>> {
         let backend = if program
             .checked()
             .protocol
@@ -1083,7 +1093,7 @@ mod tests {
             &RISTRETTO255
         };
         Layout::new(labelled, backend)
-            .items(lowered, &program.checked().program)
+            .items(lowered, typed)
             .unwrap()
             .check(program.checked())
             .map_err(|errors| errors.iter().map(|e| e.code).collect())
@@ -1139,7 +1149,11 @@ mod tests {
 
             let labelled = plan.clone();
             plan.flow.labels[0].secret = false;
-            let codes = checked(&program, &labelled, &plan).expect_err(value);
+            let mut typed = program.checked().program.clone();
+            for def in &mut typed.structs {
+                def.labels.fill(None);
+            }
+            let codes = checked_with(&program, &typed, &labelled, &plan).expect_err(value);
             assert!(
                 codes.contains(&codes::SECRET_TO_PUBLIC),
                 "{value}: {codes:?}"
@@ -1158,6 +1172,41 @@ mod tests {
         assert_eq!(secret, [true, true, false, false, false]);
         let lowered = checked(&program, plan, plan).unwrap();
         assert_eq!(reasons(&lowered), HashSet::from(["knows export".into()]));
+    }
+
+    #[test]
+    fn a_received_value_with_a_declared_secret_is_sent_on() {
+        let key = "Key { bytes: [1; 2], tag: -1, id: 3 }";
+        let cases = [
+            (key.to_string(), true),
+            (format!("Pair {{ left: {key}, right: true }}"), true),
+            (format!("[Pair {{ left: {key}, right: true }}; 2]"), true),
+            (format!("Sealed({key})"), true),
+            ("Plain { id: 3, on: true }".into(), false),
+            ("[Id(7); 2]".into(), false),
+        ];
+        for (value, declared) in cases {
+            let source = format!(
+                "{TYPES} type Sealed = distinct Key; struct Plain {{ id: u8, on: bool }}
+                    protocol P {{ role A {{ secret v = {value}; }} role B {{}} role C {{}}
+                    step s {{ A -> B: v; B {{ let w = v; }} B -> C: v; B -> A: w; }} }}"
+            );
+            let program = load(&source);
+            let mut plan = program.plan().unwrap().clone();
+            plan.sequence.messages[0].reveal = true;
+            for message in &plan.sequence.messages[1..] {
+                assert!(!plan.flow.labels[message.source].secret, "{value}");
+            }
+            let sent = checked(&program, &plan, &plan);
+            let sent = sent.unwrap_or_else(|codes| panic!("{value}: {codes:?}"));
+            let expected: &[_] = if declared {
+                &["reveal", "protocol send"]
+            } else {
+                &["reveal"]
+            };
+            let expected = expected.iter().map(ToString::to_string).collect();
+            assert_eq!(reasons(&sent), expected, "{value}");
+        }
     }
 
     #[test]

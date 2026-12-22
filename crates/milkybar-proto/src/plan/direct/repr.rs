@@ -4,7 +4,7 @@ use milkybar_lang::ast::{BinOp, Expr, Place, Stmt};
 use milkybar_lang::field::byte_len;
 use milkybar_lang::ir::{ByteOrder, FieldFn};
 use milkybar_lang::preview::group;
-use milkybar_lang::{Bits, IntType, REINTERPRET, U256, ast, ir};
+use milkybar_lang::{Bits, IntType, Label, REINTERPRET, U256, ast, ir};
 
 use super::At;
 use crate::{DRAW_LEN, RISTRETTO255, Ty};
@@ -257,6 +257,18 @@ impl Repr {
                 ..
             } => fields[0].1.underlying(),
             _ => self,
+        }
+    }
+
+    pub(super) fn declares_secret(&self, program: &ir::Program) -> bool {
+        match self {
+            Self::Array(elem, _) => elem.declares_secret(program),
+            Self::Struct { name, fields, .. } => {
+                (program.structs.iter())
+                    .any(|def| def.name == *name && def.labels.contains(&Some(Label::Secret)))
+                    || (fields.iter()).any(|(_, field)| field.declares_secret(program))
+            }
+            _ => false,
         }
     }
 
