@@ -1,13 +1,16 @@
+mod wide;
+
 use std::cmp::Ordering;
 use std::collections::HashMap;
 
 use crate::field;
 use crate::int::IntType;
-use crate::ir::{self, BinOp, Blame, Builtin, FieldFn, IntFn, UnOp};
+use crate::ir::{self, BinOp, Blame, Builtin, FieldFn, IntFn, Modulus, UnOp};
 use crate::span::Span;
-use crate::types::Type;
+use crate::types::{Type, WordModulus};
 use crate::u256::U256;
 use crate::value::{Value, bytes_words, const_to_value};
+use wide::clamped;
 
 #[derive(Debug, Clone, Copy)]
 pub struct InterpOptions {
@@ -393,9 +396,7 @@ impl<'p> Machine<'p> {
 
     fn index_path(&mut self, base: Path, ix: Value, span: Span) -> Result<Read, Control> {
         let trap = || Control::Trap(TrapKind::IndexOutOfBounds, span);
-        let Value::Int(ix) = ix else {
-            return Err(trap());
-        };
+        let ix = clamped(&ix).ok_or_else(trap)?;
         let (i, words) = match self.at(&base) {
             Value::Array(items) => {
                 let i = self.index_of(ix, items.len(), span)?;
@@ -543,9 +544,12 @@ impl<'p> Machine<'p> {
             } => {
                 let start_v = self.eval_expr(start)?;
                 let end_v = self.eval_expr(end)?;
-                let (Value::Int(mut i), Value::Int(end), Some(int)) = (start_v, end_v, ty.int())
-                else {
-                    return Err(Control::Trap(TrapKind::IndexOutOfBounds, *span));
+                let (mut i, end, int) = match (start_v, end_v, ty.int()) {
+                    (Value::Int(start), Value::Int(end), Some(int)) => (start, end, int),
+                    (Value::Wide(start), Value::Wide(end), _) => {
+                        return self.wide_for(var, (start, end), body, *span);
+                    }
+                    _ => return Err(Control::Trap(TrapKind::IndexOutOfBounds, *span)),
                 };
                 while int.compare(i, end).is_lt() {
                     self.charge(FUEL_NODE)?;
@@ -619,10 +623,8 @@ impl<'p> Machine<'p> {
                 }
             }
             ir::Place::Index { base, index } => {
-                let ix = self.eval_expr(index)?;
-                let Value::Int(ix) = ix else {
-                    return Err(Control::Trap(TrapKind::IndexOutOfBounds, index.span()));
-                };
+                let ix = clamped(&self.eval_expr(index)?)
+                    .ok_or(Control::Trap(TrapKind::IndexOutOfBounds, index.span()))?;
                 let mut base_v = self.take_place(base)?;
                 match &mut base_v {
                     Value::Array(items) => {
@@ -683,6 +685,7 @@ impl<'p> Machine<'p> {
                 ..
             } => self.eval_match(subject, arms, *span),
             ir::Expr::Int { value, .. } => Ok(Value::Int(*value)),
+            ir::Expr::Wide { value, ty, span } => self.wide_literal(value, ty, *span),
             ir::Expr::Bool { value, .. } => Ok(Value::Bool(*value)),
             ir::Expr::Bytes { value, span, .. } => {
                 self.alloc(bytes_words(value.len()), *span)?;
@@ -734,6 +737,9 @@ impl<'p> Machine<'p> {
                 }
                 let (a, b) = match (l, r) {
                     (Value::Int(a), Value::Int(b)) => (a, b),
+                    (l, r) if matches!(l, Value::Wide(_)) || matches!(r, Value::Wide(_)) => {
+                        return self.wide_binary(*op, l, &r, ty, e);
+                    }
                     (l, r) => return self.eval_binary(*op, l, r, ty, e.span()),
                 };
                 if let Some(int) = ty.int() {
@@ -784,10 +790,8 @@ impl<'p> Machine<'p> {
             }
             ir::Expr::Index { base, index, .. } => {
                 let b = self.eval_expr(base)?;
-                let ix = self.eval_expr(index)?;
-                let Value::Int(ix) = ix else {
-                    return Err(Control::Trap(TrapKind::IndexOutOfBounds, e.span()));
-                };
+                let ix = clamped(&self.eval_expr(index)?)
+                    .ok_or(Control::Trap(TrapKind::IndexOutOfBounds, e.span()))?;
                 match b {
                     Value::Array(items) => {
                         let i = self.index_of(ix, items.len(), e.span())?;
@@ -824,12 +828,13 @@ impl<'p> Machine<'p> {
                 Ok(Value::Int(U256::from_u64(n as u64)))
             }
             ir::Expr::Cast { value, ty, .. } => {
-                match (self.eval_expr(value)?, ir::expr_type(value).int(), ty.int()) {
+                let from = ir::expr_type(value);
+                match (self.eval_expr(value)?, from.int(), ty.int()) {
                     (Value::Int(x), Some(from), Some(to)) => (from.cast(x, to))
                         .map(Value::Int)
                         .ok_or(Control::Trap(TrapKind::ArithmeticOverflow, e.span())),
-                    (Value::Bool(b), _, _) => Ok(Value::Int(U256::from_u64(b.into()))),
-                    _ => Err(Control::Trap(TrapKind::IndexOutOfBounds, e.span())),
+                    (Value::Bool(b), _, Some(_)) => Ok(Value::Int(U256::from_u64(b.into()))),
+                    (x, _, _) => self.wide_cast(x, &from, ty, e.span()),
                 }
             }
             ir::Expr::StructLit { fields, span, .. } => {
@@ -891,7 +896,7 @@ impl<'p> Machine<'p> {
                 };
                 let l = self.eval_expr(lo)?;
                 let h = self.eval_expr(hi)?;
-                let (Value::Int(l), Value::Int(h)) = (l, h) else {
+                let Some((l, h)) = clamped(&l).zip(clamped(&h)) else {
                     return Err(Control::Trap(TrapKind::SliceOutOfBounds, *span));
                 };
                 if !l.fits_u64() || !h.fits_u64() {
@@ -950,8 +955,12 @@ impl<'p> Machine<'p> {
     ) -> Result<Value, Control> {
         match (op, v, ty) {
             (UnOp::Not, Value::Bool(b), _) => Ok(Value::Bool(!b)),
+            (op, Value::Wide(x), ty) => self.wide_unary(op, x, ty, e.span()),
             (UnOp::Neg, Value::Int(x), Type::Field(id)) => {
-                Ok(Value::Int(field::neg(x, self.program.fields[*id].modulus)))
+                let Modulus::Word(WordModulus { m, .. }) = self.program.fields[*id].modulus else {
+                    return Err(Control::Trap(TrapKind::IndexOutOfBounds, e.span()));
+                };
+                Ok(Value::Int(field::neg(x, m)))
             }
             (UnOp::Neg, Value::Int(x), Type::I(bits)) => {
                 checked(IntType::signed(*bits), BinOp::Sub, U256::ZERO, x, e)
@@ -971,13 +980,14 @@ impl<'p> Machine<'p> {
         ty: &Type,
         span: Span,
     ) -> Result<Value, Control> {
-        if let (Type::Field(id), Value::Int(a), Value::Int(b)) = (ty, &l, &r) {
-            let m = self.program.fields[*id].modulus;
+        if let (Type::Field(id), Value::Int(a), Value::Int(b)) = (ty, &l, &r)
+            && let Modulus::Word(WordModulus { m, .. }) = self.program.fields[*id].modulus
+        {
             let v = match op {
                 BinOp::Add => field::add(*a, *b, m),
                 BinOp::Sub => field::sub(*a, *b, m),
                 BinOp::Mul => field::mul(*a, *b, m),
-                BinOp::Div => field::mul(*a, field::inv(*b, m).unwrap_or_default(), m),
+                BinOp::Div => field::mul(*a, field::inv(b, &m).unwrap_or_default(), m),
                 _ => return Err(Control::Trap(TrapKind::IndexOutOfBounds, Span::new(0, 0))),
             };
             return Ok(Value::Int(v));
@@ -1042,21 +1052,23 @@ impl<'p> Machine<'p> {
             Builtin::Reinterpret => {
                 return match (args.as_slice(), ty.int()) {
                     ([Value::Int(x)], Some(int)) => Ok(Value::Int(int.wrap(*x))),
+                    ([x], _) => self.wide_reinterpret(x, ty, span),
                     _ => Err(bad()),
                 };
             }
             Builtin::Int(f) => {
-                let [Value::Int(a), Value::Int(b)] =
-                    <[Value; 2]>::try_from(args).map_err(|_| bad())?
-                else {
-                    return Err(bad());
+                return match args.as_slice() {
+                    [Value::Int(a), Value::Int(b)] => self.eval_int_builtin(f, *a, *b, ty, span),
+                    [Value::Wide(a), Value::Wide(b)] => self.wide_int_builtin(f, a, b, span),
+                    _ => Err(bad()),
                 };
-                return self.eval_int_builtin(f, a, b, ty, span);
             }
         };
         let def = &self.program.fields[id];
-        let (m, z) = (def.modulus, def.z);
-        let k = field::byte_len(m) as usize;
+        let Modulus::Word(WordModulus { m, z, .. }) = def.modulus else {
+            return self.wide_field_builtin(f, &args, def, span);
+        };
+        let k = def.byte_len() as usize;
         let int = |v: &Value| match v {
             Value::Int(x) => Some(*x),
             _ => None,
@@ -1086,17 +1098,21 @@ impl<'p> Machine<'p> {
         let canonical = |x: U256| (x < m).then_some(x);
         let x = args.first().and_then(int);
         let v = match (f, x) {
-            (FieldFn::Inv, Some(a)) => match field::inv(a, m) {
+            (FieldFn::Inv, Some(a)) => match field::inv(&a, &m) {
                 Some(i) => Value::Int(i),
                 None => return Err(Control::Trap(TrapKind::DivisionByZero, span)),
             },
-            (FieldFn::TryInv, Some(a)) => checked(field::inv(a, m)),
-            (FieldFn::Sqrt, Some(a)) => checked(field::sqrt(a, m, z)),
-            (FieldFn::Pow, Some(a)) => {
-                let e = args.get(1).and_then(int).ok_or_else(bad)?;
-                Value::Int(field::pow(a, e, m))
-            }
-            (FieldFn::ToU256, Some(a)) => Value::Int(a),
+            (FieldFn::TryInv, Some(a)) => checked(field::inv(&a, &m)),
+            (FieldFn::Sqrt, Some(a)) => checked(field::sqrt(&a, &m, &z)),
+            (FieldFn::Pow, Some(a)) => match args.get(1) {
+                Some(Value::Int(e)) => Value::Int(field::pow(&a, e, &m)),
+                Some(Value::Wide(e)) => {
+                    self.charge(e.value.bit_len())?;
+                    Value::Int(field::pow(&a, &e.value, &m))
+                }
+                _ => return Err(bad()),
+            },
+            (FieldFn::ToU256 | FieldFn::Value, Some(a)) => Value::Int(a),
             (FieldFn::ToLeBytes | FieldFn::ToBeBytes, Some(a)) => {
                 let mut bytes: Vec<Value> = (0..k)
                     .map(|i| Value::Int(a.wrapping_shr(8 * i as u32).truncate(8)))
@@ -1108,6 +1124,14 @@ impl<'p> Machine<'p> {
             }
             (FieldFn::FromU256, Some(a)) => checked(canonical(a)),
             (FieldFn::Reduce, Some(a)) => Value::Int(field::reduce_wide(a, U256::ZERO, m)),
+            (FieldFn::Reduce, None) => {
+                let Some(Value::Wide(x)) = args.first() else {
+                    return Err(bad());
+                };
+                self.charge(x.words)?;
+                let rest = field::reduce(&x.value, &m.into());
+                Value::Int(rest.to_u256().ok_or_else(bad)?)
+            }
             (FieldFn::ReduceWide, Some(lo)) => {
                 let hi = args.get(1).and_then(int).ok_or_else(bad)?;
                 Value::Int(field::reduce_wide(lo, hi, m))

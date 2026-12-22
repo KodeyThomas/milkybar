@@ -1,10 +1,13 @@
 use crate::ir::ConstValue;
 use crate::types::{StructDef, Type};
 use crate::u256::U256;
+use crate::wide::Wide;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Value {
     Int(U256),
+    /// An integer or a field value of more than 256 bits.
+    Wide(Wide),
     Bool(bool),
     Bytes(Vec<u8>),
     Unit,
@@ -20,6 +23,7 @@ impl Value {
     pub fn words(&self) -> u64 {
         match self {
             Self::Int(_) | Self::Bool(_) | Self::Unit => 1,
+            Self::Wide(wide) => wide.words,
             Self::Bytes(b) => bytes_words(b.len()),
             Self::Array(items) => 1 + items.iter().map(Self::words).sum::<u64>(),
             Self::Struct(fields) => 1 + fields.iter().map(Self::words).sum::<u64>(),
@@ -27,7 +31,10 @@ impl Value {
     }
 
     pub fn is_aggregate(&self) -> bool {
-        matches!(self, Self::Bytes(_) | Self::Array(_) | Self::Struct(_))
+        matches!(
+            self,
+            Self::Wide(_) | Self::Bytes(_) | Self::Array(_) | Self::Struct(_)
+        )
     }
 }
 
@@ -35,6 +42,9 @@ pub fn const_to_value(cv: &ConstValue, ty: &Type, structs: &[StructDef]) -> Valu
     match (cv, ty) {
         (ConstValue::Int(x, _), Type::U(_) | Type::I(_)) => Value::Int(*x),
         (ConstValue::Field(x, _), Type::Field(_)) => Value::Int(*x),
+        (ConstValue::Wide(x, _), Type::Wide(_)) | (ConstValue::WideField(x, _), Type::Field(_)) => {
+            Value::Wide(x.clone())
+        }
         (ConstValue::Bool(b), Type::Bool) => Value::Bool(*b),
         (ConstValue::Bytes(b), Type::Bytes) => Value::Bytes(b.clone()),
         (ConstValue::Unit, Type::Unit) => Value::Unit,

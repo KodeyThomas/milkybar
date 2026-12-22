@@ -1,13 +1,15 @@
 use std::sync::Arc;
 
 use crate::int::IntType;
+use crate::integer::Integer;
 use crate::secrecy::Audit;
 use crate::span::{Diagnostic, Span};
 use crate::types::Bits;
 use crate::u256::U256;
+use crate::wide::{Wide, WideInt};
 
 pub use crate::ast::{BinOp, UnOp};
-pub use crate::types::{ByteOrder, FieldDef, Label, StructDef, Type, Variant};
+pub use crate::types::{ByteOrder, FieldDef, Label, Modulus, StructDef, Type, Variant};
 
 #[derive(Debug, Clone)]
 pub struct Program<N = u64> {
@@ -48,6 +50,8 @@ pub enum ConstValue {
     Array(Vec<Self>),
     Struct(usize, Vec<Self>),
     Field(U256, usize),
+    Wide(Wide, WideInt),
+    WideField(Wide, usize),
 }
 
 pub fn const_int<N>(consts: &[ConstDef<N>], e: &Expr<N>) -> Option<U256> {
@@ -238,6 +242,12 @@ pub enum Expr<N = u64> {
         ty: Type<N>,
         span: Span,
     },
+    /// A literal of a type whose values take more than one word.
+    Wide {
+        value: Integer,
+        ty: Type<N>,
+        span: Span,
+    },
     Bool {
         value: bool,
         span: Span,
@@ -418,6 +428,7 @@ pub enum FieldFn {
     FromBeBytes,
     ReduceLeBytes,
     ReduceBeBytes,
+    Value,
 }
 
 impl FieldFn {
@@ -430,7 +441,7 @@ impl FieldFn {
         Self::ToLeBytes,
         Self::ToBeBytes,
     ];
-    pub const ASSOCIATED: [Self; 7] = [
+    pub const ASSOCIATED: [Self; 8] = [
         Self::FromU256,
         Self::Reduce,
         Self::ReduceWide,
@@ -438,6 +449,7 @@ impl FieldFn {
         Self::FromBeBytes,
         Self::ReduceLeBytes,
         Self::ReduceBeBytes,
+        Self::Value,
     ];
 
     pub fn name(self) -> &'static str {
@@ -456,6 +468,7 @@ impl FieldFn {
             Self::FromBeBytes => "from_be_bytes",
             Self::ReduceLeBytes => "reduce_le_bytes",
             Self::ReduceBeBytes => "reduce_be_bytes",
+            Self::Value => "value",
         }
     }
 
@@ -463,9 +476,11 @@ impl FieldFn {
         Self::ASSOCIATED.contains(&self)
     }
 
-    /// The parameter types for the field `id`, whose values encode as `len` bytes.
-    pub fn params<N: From<u64> + Clone>(self, id: usize, len: u64) -> Vec<Type<N>> {
+    /// The parameter types for `field`, the field `id`. Where [`Self::takes_any_width`] holds, the
+    /// last one stands for every unsigned type.
+    pub fn params<N: From<u64> + Clone>(self, id: usize, field: &FieldDef) -> Vec<Type<N>> {
         let u256 = Type::U(Bits::B256);
+        let len = field.byte_len();
         match self {
             Self::Pow => vec![Type::Field(id), u256],
             Self::FromU256 | Self::Reduce => vec![u256],
@@ -476,11 +491,20 @@ impl FieldFn {
         }
     }
 
+    pub fn takes_any_width(self) -> bool {
+        matches!(self, Self::Pow | Self::Reduce)
+    }
+
+    /// Whether the function names `u256`, so that it needs a modulus of at most 256 bits.
+    pub fn needs_word(self) -> bool {
+        matches!(self, Self::ToU256 | Self::FromU256 | Self::ReduceWide)
+    }
+
     /// The result type, inside `Checked` if the function is fallible.
-    pub fn output<N: From<u64>>(self, id: usize, len: u64) -> Type<N> {
+    pub fn output<N: From<u64>>(self, id: usize, field: &FieldDef) -> Type<N> {
         match self {
-            Self::ToU256 => Type::U(Bits::B256),
-            Self::ToLeBytes | Self::ToBeBytes => Type::bytes(len),
+            Self::ToU256 | Self::Value => field.value_type(),
+            Self::ToLeBytes | Self::ToBeBytes => Type::bytes(field.byte_len()),
             _ => Type::Field(id),
         }
     }
@@ -508,7 +532,14 @@ impl<N> FuncDef<N> {
 
 impl Builtin {
     pub fn reserved(name: &str) -> bool {
-        [crate::TARGET_ISA, crate::DECLASSIFY, Self::Select.name()].contains(&name)
+        [
+            crate::TARGET_ISA,
+            crate::DECLASSIFY,
+            crate::UINT,
+            crate::INT,
+            Self::Select.name(),
+        ]
+        .contains(&name)
             || FieldFn::FREE.iter().any(|f| f.name() == name)
             || IntFn::ALL.iter().any(|f| f.name() == name)
     }
@@ -532,6 +563,7 @@ impl<N> Expr<N> {
     pub fn span(&self) -> Span {
         match self {
             Self::Int { span, .. }
+            | Self::Wide { span, .. }
             | Self::Bool { span, .. }
             | Self::Bytes { span, .. }
             | Self::Unit { span }
@@ -559,6 +591,7 @@ pub fn expr_type<N: Clone>(e: &Expr<N>) -> Type<N> {
     use crate::types::Bits;
     match e {
         Expr::Int { ty, .. }
+        | Expr::Wide { ty, .. }
         | Expr::Local { ty, .. }
         | Expr::Const { ty, .. }
         | Expr::Unary { ty, .. }

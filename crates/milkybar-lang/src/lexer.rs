@@ -2,9 +2,10 @@ use std::cell::Cell;
 
 use crate::codes;
 use crate::int::IntType;
+use crate::integer::Integer;
 use crate::span::{Diagnostic, Span};
 use crate::token::{Token, TokenKind};
-use crate::u256::U256;
+use crate::wide::MAX_INTEGER_BITS;
 
 thread_local! {
     static LEXED: Cell<usize> = const { Cell::new(0) };
@@ -20,7 +21,7 @@ pub fn lex(source: &str) -> Result<Vec<Token>, Vec<Diagnostic>> {
     Lexer::new(source).tokenize()
 }
 
-pub(crate) fn integer(literal: &str) -> Result<(U256, Option<IntType>), Vec<Diagnostic>> {
+pub(crate) fn integer(literal: &str) -> Result<(Integer, Option<IntType>), Vec<Diagnostic>> {
     let mut lexer = Lexer::new(literal);
     lexer.lex_number(0);
     match lexer.tokens.pop() {
@@ -251,16 +252,19 @@ impl<'src> Lexer<'src> {
         }
         let raw = &self.source[digits_start..self.pos];
         let digits: String = raw.chars().filter(|&c| c != '_').collect();
-        let value = if let Some(v) = U256::parse(&digits, radix) {
-            v
-        } else {
+        let value = Integer::parse(&digits, radix).unwrap_or_else(|| {
+            let message = if digits.chars().all(|c| c.is_digit(radix)) && !digits.is_empty() {
+                format!("integer literal needs more than {MAX_INTEGER_BITS} bits")
+            } else {
+                format!("invalid digits in an integer literal of base {radix}")
+            };
             self.errors.push(Diagnostic::error(
                 codes::BAD_INT_LITERAL,
-                "integer literal overflows u256",
+                message,
                 Span::new(start, self.pos),
             ));
-            U256::ZERO
-        };
+            Integer::ZERO
+        });
 
         let mut suffix = None;
         if let Some(b) = self.peek()
@@ -448,12 +452,12 @@ mod tests {
             })
             .collect();
         assert_eq!(ints.len(), 7);
-        assert_eq!(ints[1].0, U256::from_u64(42));
-        assert_eq!(ints[2].0, U256::from_u64(31));
-        assert_eq!(ints[3].0, U256::from_u64(5));
-        assert_eq!(ints[4].0, U256::from_u64(1000));
+        assert_eq!(ints[1].0, 42.into());
+        assert_eq!(ints[2].0, 31.into());
+        assert_eq!(ints[3].0, 5.into());
+        assert_eq!(ints[4].0, 1000.into());
         assert_eq!(ints[5].1, IntType::from_name("u8"));
-        assert_eq!(ints[5].0, U256::from_u64(7));
+        assert_eq!(ints[5].0, 7.into());
     }
 
     #[test]
@@ -492,7 +496,13 @@ mod tests {
 
     #[test]
     fn overflow_literal_is_error() {
-        let src = "0x10000000000000000000000000000000000000000000000000000000000000000";
-        assert!(lex(src).is_err());
+        let widest = format!("0x{}", "f".repeat(16_384));
+        assert!(lex(&widest).is_ok());
+        let errors = lex(&format!("{widest}0")).unwrap_err();
+        assert_eq!(
+            errors[0].message,
+            "integer literal needs more than 65536 bits"
+        );
+        assert!(lex("0x").is_err() && lex("12ab").is_err());
     }
 }

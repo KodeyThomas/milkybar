@@ -6,6 +6,7 @@ pub mod legacy;
 mod sequence;
 mod walk;
 
+use milkybar_lang::integer::Integer;
 use milkybar_lang::ir::{self, BinOp, Expr, Place, Stmt, UnOp, expr_type};
 use milkybar_lang::preview::{self, BindingKind, Checked, Declaration, Protocol, SetupItem, group};
 use milkybar_lang::{Bits, Diagnostic, SourceMap, Span, Type, codes, pretty_type};
@@ -670,8 +671,15 @@ impl Check<'_> {
         let program = &self.checked.program;
         let typed = match e {
             Expr::Int { value, ty, .. } => match ty {
-                Type::Field(id) => (program.fields.get(*id)).is_some_and(|f| *value < f.modulus),
+                Type::Field(id) => (program.fields.get(*id))
+                    .is_some_and(|f| !f.is_wide() && Integer::from(*value) < f.modulus()),
                 _ => ty.int().is_some_and(|int| int.contains(*value)),
+            },
+            Expr::Wide { value, ty, .. } => match ty {
+                Type::Field(id) => (program.fields.get(*id))
+                    .is_some_and(|f| f.is_wide() && !value.is_negative() && *value < f.modulus()),
+                Type::Wide(int) => int.contains(value),
+                _ => false,
             },
             Expr::Const { name, ty, .. } => {
                 (program.consts.iter()).any(|c| c.name == *name && c.ty == *ty)

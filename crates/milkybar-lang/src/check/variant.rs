@@ -1,14 +1,17 @@
 use std::sync::Arc;
 
-use super::{Checker, LocalInfo, Scope};
+use super::wide::wide_value;
+use super::{Checker, LocalInfo, Scope, known_width};
 use crate::ast;
 use crate::codes;
 use crate::constant::Size;
 use crate::int::IntType;
+use crate::integer::Integer;
 use crate::ir::{self, ConstValue};
 use crate::span::{Diagnostic, Span};
 use crate::types::{Bits, Type, Variant};
 use crate::u256::U256;
+use crate::wide::Wide;
 
 /// The function that makes a `Vec` without elements.
 pub(crate) const EMPTY: &str = "empty";
@@ -222,8 +225,18 @@ impl<'a, N: Size> Checker<'a, N> {
 
     fn zero(&self, ty: &Type<N>, span: Span, parts: &mut usize) -> Option<ir::Expr<N>> {
         *parts = parts.checked_sub(1)?;
+        let is_wide = match ty {
+            Type::Wide(_) => true,
+            Type::Field(id) => self.fields[*id].is_wide(),
+            _ => false,
+        };
         Some(match ty {
-            Type::U(_) | Type::I(_) | Type::Field(_) => ir::Expr::Int {
+            _ if is_wide => ir::Expr::Wide {
+                value: Integer::ZERO,
+                ty: ty.clone(),
+                span,
+            },
+            Type::U(_) | Type::I(_) | Type::Wide(_) | Type::Field(_) => ir::Expr::Int {
                 value: U256::ZERO,
                 ty: ty.clone(),
                 span,
@@ -318,6 +331,8 @@ impl<'a, N: Size> Checker<'a, N> {
                 .try_fold(1u64, |sum, (_, ty)| {
                     Some(sum.saturating_add(self.zero_words(ty, parts)?))
                 })?,
+            Type::Wide(int) => known_width(int).map_or(0, |int| int.words()),
+            Type::Field(id) => self.fields[*id].words(),
             _ => 1,
         })
     }
@@ -326,7 +341,14 @@ impl<'a, N: Size> Checker<'a, N> {
         Some(match ty {
             Type::U(bits) => ConstValue::Int(U256::ZERO, IntType::unsigned(*bits)),
             Type::I(bits) => ConstValue::Int(U256::ZERO, IntType::signed(*bits)),
-            Type::Field(id) => ConstValue::Field(U256::ZERO, *id),
+            Type::Wide(int) => wide_value(Integer::ZERO, known_width(int)?),
+            Type::Field(id) => match self.fields[*id].words() {
+                1 => ConstValue::Field(U256::ZERO, *id),
+                words => {
+                    let value = Integer::ZERO;
+                    ConstValue::WideField(Wide { value, words }, *id)
+                }
+            },
             Type::Bool => ConstValue::Bool(false),
             Type::Bytes => ConstValue::Bytes(Vec::new()),
             Type::Unit | Type::Param(_) => ConstValue::Unit,

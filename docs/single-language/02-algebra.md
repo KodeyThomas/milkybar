@@ -47,7 +47,7 @@ The maintainer has approved constant generics, generic functions and traits. Tra
 | M2, M3 and M7 amendments, M13, M14, M17 | Associated items, coherence, opaque types, equality | Traits (A6) | Generic functions, structured messages (B2), variants (B3), wide integers (A3) | C65, C66, C69 |
 | M11 amendment, M16 | Operators | Operators (A11) | Traits | C68, C69 |
 | M5 amendment, M22 for residues, M23 | Wide and runtime moduli | Residues (A7) | Wide integers (A3), operators | C63, C74, C75 |
-| M22 for named fields | Field moduli above 256 bits, byte order clause, draws | Wide integers (A3) | Numeric layout | C74, C77 |
+| M22 for named fields | Field moduli above 256 bits, byte order clause, draws. `F::new` returns an `Option` and lands with variants (B3). | Wide integers (A3) | Numeric layout | C74, C77, C148, C149 |
 | M25, `Rational` row | Fraction encoding | Rational numbers (A8) | Signed integers (A2), M25 codecs | C77 |
 | M16, M25 rows for vectors and matrices | Element-wise operators and encoding | Vectors and matrices (A9) | Operators, M25 codecs | C77 |
 | M12 product type, M25 row for polynomials | Product capacity and encoding | Polynomials (A10) | Operators, M25 codecs | C64, C77 |

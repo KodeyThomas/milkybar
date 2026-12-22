@@ -1,10 +1,11 @@
+use std::borrow::Cow;
 use std::fmt;
 use std::ops::RangeInclusive;
 
 use milkybar_core::group::{Elem, Fq, GroupId};
-use milkybar_lang::field::byte_len;
+use milkybar_lang::integer::Integer;
 use milkybar_lang::ir::ByteOrder;
-use milkybar_lang::{Bits, IntType, U256};
+use milkybar_lang::{Bits, IntType, WideInt};
 
 use crate::{RISTRETTO255, Ty};
 
@@ -19,8 +20,9 @@ const COUNT_LEN: usize = 4;
 pub enum Encoding {
     Bool,
     Int(IntType),
+    Wide(WideInt),
     Field {
-        modulus: U256,
+        modulus: Integer,
         order: ByteOrder,
     },
     Scalar,
@@ -40,7 +42,7 @@ pub enum Encoding {
 pub enum Defect {
     Length { expected: usize, found: usize },
     Bool(u8),
-    Field { modulus: U256 },
+    Field { modulus: Integer },
     Scalar,
     Point,
     Variant { index: u32, variants: usize },
@@ -71,6 +73,7 @@ impl fmt::Display for Encoding {
             Self::Bool => f.write_str("bool-u8"),
             Self::Int(int) if int.bits == Bits::B8 => f.write_str(int.name()),
             Self::Int(int) => write!(f, "{}-be", int.name()),
+            Self::Wide(int) => write!(f, "{int}-be"),
             Self::Field { modulus, order } => {
                 let order = match order {
                     ByteOrder::Big => "be",
@@ -148,12 +151,13 @@ impl fmt::Display for Step<'_> {
 
 impl Encoding {
     /// The name in a manifest of the only type with this encoding, if there is just one.
-    pub fn type_name(&self) -> Option<&'static str> {
+    pub fn type_name(&self) -> Option<Cow<'static, str>> {
         match self {
-            Self::Bool => Some("Bool"),
-            Self::Int(int) => Some(int.name()),
-            Self::Scalar => Some("Scalar"),
-            Self::Point => Some("Point"),
+            Self::Bool => Some("Bool".into()),
+            Self::Int(int) => Some(int.name().into()),
+            Self::Wide(int) => Some(int.to_string().into()),
+            Self::Scalar => Some("Scalar".into()),
+            Self::Point => Some("Point".into()),
             Self::Field { .. }
             | Self::Array(..)
             | Self::Struct(_)
@@ -178,7 +182,8 @@ impl Encoding {
         let len = match self {
             Self::Bool => 1,
             Self::Int(int) => int.width() as usize / 8,
-            Self::Field { modulus, .. } => byte_len(*modulus) as usize,
+            Self::Wide(int) => int.bits as usize / 8,
+            Self::Field { modulus, .. } => modulus.bit_len().div_ceil(8) as usize,
             Self::Scalar => RISTRETTO255.wire_len(Ty::Scalar),
             Self::Point => RISTRETTO255.wire_len(Ty::Point),
             Self::Array(elem, len) => elem.checked_len()?.checked_mul(*len)?,
@@ -194,7 +199,7 @@ impl Encoding {
         (len <= MAX_LEN).then_some(len)
     }
 
-    fn len(&self) -> usize {
+    pub(crate) fn len(&self) -> usize {
         self.checked_len().expect("bounded when built")
     }
 
@@ -210,7 +215,12 @@ impl Encoding {
     /// Whether the wire can have fewer bytes than a buffer.
     pub fn varies(&self) -> bool {
         match self {
-            Self::Bool | Self::Int(_) | Self::Field { .. } | Self::Scalar | Self::Point => false,
+            Self::Bool
+            | Self::Int(_)
+            | Self::Wide(_)
+            | Self::Field { .. }
+            | Self::Scalar
+            | Self::Point => false,
             Self::Array(elem, _) => elem.varies(),
             Self::Struct(fields) => fields.iter().any(|(_, field)| field.varies()),
             Self::Enum(_) | Self::Vector(..) => true,
@@ -224,9 +234,12 @@ impl Encoding {
             (low + len.start(), high + len.end())
         };
         let (low, high) = match self {
-            Self::Bool | Self::Int(_) | Self::Field { .. } | Self::Scalar | Self::Point => {
-                (self.len(), self.len())
-            }
+            Self::Bool
+            | Self::Int(_)
+            | Self::Wide(_)
+            | Self::Field { .. }
+            | Self::Scalar
+            | Self::Point => (self.len(), self.len()),
             Self::Array(elem, len) => {
                 let elem = elem.wire_len();
                 (elem.start() * len, elem.end() * len)
@@ -357,20 +370,17 @@ impl Encoding {
                 0 | 1 => Ok(()),
                 byte => Err(Defect::Bool(byte)),
             },
-            Self::Int(_) => delivery.take(self.len()).map(drop),
+            Self::Int(_) | Self::Wide(_) => delivery.take(self.len()).map(drop),
             Self::Field { modulus, order } => {
-                let bytes = delivery.take(self.len())?;
-                let push = |value: U256, &byte: &u8| {
-                    (value.wrapping_shl(8)).or_bits(U256::from_u64(u64::from(byte)))
-                };
-                let value = match order {
-                    ByteOrder::Big => bytes.iter().fold(U256::ZERO, push),
-                    ByteOrder::Little => bytes.iter().rev().fold(U256::ZERO, push),
-                };
-                if value < *modulus {
+                let mut bytes = delivery.take(self.len())?.to_vec();
+                if *order == ByteOrder::Little {
+                    bytes.reverse();
+                }
+                if Integer::from_be_bytes(&bytes) < *modulus {
                     Ok(())
                 } else {
-                    Err(Defect::Field { modulus: *modulus })
+                    let modulus = modulus.clone();
+                    Err(Defect::Field { modulus })
                 }
             }
             Self::Scalar => {
@@ -510,7 +520,13 @@ impl<'t> Text<'t> {
             })?;
             return (!variants.is_empty()).then_some(Encoding::Enum(variants));
         }
-        basic(self.word()?)
+        let word = self.word()?;
+        if self.eat("<").is_some() {
+            let int = WideInt::from_name(&format!("{word}<{}>", self.word()?))?;
+            self.eat(">-be")?;
+            return Some(Encoding::Wide(int));
+        }
+        basic(word)
     }
 }
 
@@ -529,7 +545,7 @@ fn basic(word: &str) -> Option<Encoding> {
         "le" => ByteOrder::Little,
         _ => return None,
     };
-    let modulus = U256::parse(modulus, 16).filter(|modulus| modulus.bit_len() > 1)?;
+    let modulus = Integer::parse(modulus, 16).filter(|modulus| modulus.bit_len() > 1)?;
     Some(Encoding::Field { modulus, order })
 }
 
@@ -562,6 +578,10 @@ mod tests {
             "i8",
             "u16-be",
             "i256-be",
+            "UInt<512>-be",
+            "Int<65536>-be",
+            "field-0x10000000000000000000000000000000000000000000000000000000000000001-be",
+            "enum(None, Some: {all: [UInt<512>-be; 2], x: Int<768>-be})",
             "field-0xd01-le",
             "field-0x11-be",
             "scalar-le32",
@@ -604,6 +624,14 @@ mod tests {
             "u16",
             "u16-le",
             "u512-be",
+            "UInt<512>",
+            "UInt<512>-le",
+            "UInt<256>-be",
+            "UInt<513>-be",
+            "UInt<0512>-be",
+            "UInt<65792>-be",
+            "UInt<512",
+            "u8<512>-be",
             "field-0x11",
             "field-0x11-xx",
             "field-0x011-be",

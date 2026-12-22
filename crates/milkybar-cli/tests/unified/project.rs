@@ -165,6 +165,31 @@ fn each_command_on_a_target_is_the_explicit_command() {
 }
 
 #[test]
+fn the_profile_of_a_target_sets_its_integer_limit() {
+    let narrow = target("narrow", "src/small_cap.mb");
+    let ws = workspace("wide-target", &[CAP, &narrow]);
+    ws.write(
+        "src/small_cap.mb",
+        "struct Pair<A, B> { a: A, b: B }
+         pub fn cap(x: u8) -> bool {
+             let p = Pair { a: x, b: x as UInt<4352> };
+             return p.b * p.b >= p.b && p.a == x;
+         }
+         test \"cap\" { assert cap(200u8); }\n",
+    );
+    for command in ["check --all", "test", "build"] {
+        let command = format!("{command} --project milkybar.json --unified");
+        ws.passes(&command.replacen("milkybar.json", "milkybar.json cap", 1));
+        let refused = ws.fails(
+            &command.replacen("milkybar.json", "milkybar.json narrow", 1),
+            1,
+        );
+        let limit = "error[L0214]: `UInt<4352>` needs 4352 bits, over the limit of 4096 bits";
+        assert!(refused.contains(limit), "{command}: {refused}");
+    }
+}
+
+#[test]
 fn the_operands_select_targets_in_the_order_of_the_file() {
     let ws = workspace("select", &[APPROVAL, CAP]);
     let all = ws.passes("test --project milkybar.json --unified");

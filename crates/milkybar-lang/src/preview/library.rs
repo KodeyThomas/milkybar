@@ -7,7 +7,6 @@ use crate::span::Span;
 use crate::types::{Bits, Variant};
 use crate::u256::U256;
 
-/// No source has the library, so its declarations are at an empty span.
 const HERE: Span = Span { start: 0, end: 0 };
 
 /// A type that every module can name without an import.
@@ -20,7 +19,6 @@ pub(super) struct Item {
 
 #[derive(Clone, Copy)]
 enum Body {
-    /// The variants, each with the type parameter that is its payload.
     Enum(&'static [(&'static str, Option<&'static str>)]),
     Vector,
 }
@@ -121,7 +119,6 @@ fn alternatives(declared: &[(&str, Option<&str>)]) -> (Vec<(String, Type, Span)>
     (fields, variants)
 }
 
-/// A function that every module can call without an import.
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub(super) enum Function {
     Push,
@@ -142,7 +139,6 @@ impl Function {
         [T, N].into_iter().map(|(_, kind)| kind)
     }
 
-    /// The indices in `ITEMS` of the types that the declaration names.
     pub fn uses(self) -> &'static [usize] {
         match self {
             Self::Push => &[RESULT, CAPACITY_ERROR, VEC],
@@ -150,7 +146,6 @@ impl Function {
         }
     }
 
-    /// The declaration under `name`, where `item` gives the name of each of `ITEMS`.
     pub fn declaration<'a>(self, name: String, item: impl Fn(usize) -> &'a str) -> FuncDef {
         let vector = Type::Instance(
             item(VEC).to_string(),
@@ -180,7 +175,7 @@ impl Function {
                     span: HERE,
                 };
                 let one = Expr::Int {
-                    value: U256::ONE,
+                    value: U256::ONE.into(),
                     ty: Some(IntType::unsigned(Bits::B32)),
                     span: HERE,
                 };

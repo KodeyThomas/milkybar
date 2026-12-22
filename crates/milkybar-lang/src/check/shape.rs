@@ -169,8 +169,8 @@ impl<N: Size> Checker<'_, N> {
                 }
             }
             Resolved::Reinterpret => {
-                let int = self.known_type(args.first()?, scope)?.int()?;
-                int.reinterpreted().into()
+                let from = self.known_type(args.first()?, scope)?;
+                self.reinterpreted(&from, None)?
             }
             Resolved::Free(f) => match self.known_type(args.first()?, scope)? {
                 Type::Field(id) => self.field_result(id, f),

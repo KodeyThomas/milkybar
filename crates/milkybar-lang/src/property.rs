@@ -2,10 +2,11 @@ use std::fmt::Write;
 
 use crate::int::IntType;
 use crate::integer::Integer;
-use crate::ir;
+use crate::ir::{self, Modulus};
 use crate::types::{Label, StructDef, Type};
 use crate::u256::U256;
 use crate::value::Value;
+use crate::wide::Wide;
 
 /// The input tuples of a property, ordered with the last input varying fastest.
 #[derive(Debug)]
@@ -77,6 +78,10 @@ impl<'p> Domain<'p> {
     ) -> Result<Self, &'p (String, Type)> {
         let first = |param: &'p (String, Type)| match param.1 {
             Type::Bool => Ok(Value::Bool(false)),
+            Type::Wide(int) => Ok(Value::Wide(Wide {
+                value: int.min(),
+                words: int.words(),
+            })),
             _ if alternatives(&param.1, structs).is_some() => Ok(alternative(U256::ZERO)),
             _ => (param.1.int()).map_or(Err(param), |int| Ok(Value::Int(int.min()))),
         };
@@ -90,9 +95,10 @@ impl<'p> Domain<'p> {
     /// The number of input tuples, if it is below 2^128.
     pub fn size(&self) -> Option<u128> {
         self.params.iter().try_fold(1u128, |size, (_, ty)| {
-            size.checked_mul(match alternatives(ty, self.structs) {
-                Some(count) => count as u128,
-                None => 1u128.checked_shl(ty.int().map_or(1, IntType::width))?,
+            size.checked_mul(match (alternatives(ty, self.structs), ty) {
+                (Some(count), _) => count as u128,
+                (None, Type::Wide(_)) => return None,
+                (None, _) => 1u128.checked_shl(ty.int().map_or(1, IntType::width))?,
             })
         })
     }
@@ -181,6 +187,7 @@ fn show(out: &mut String, label: Option<Label>, ty: &Type, structs: &[StructDef]
                 .map_or_else(|| Integer::from(*x), |int| int.value(*x));
             write!(out, "{number}")
         }
+        (Value::Wide(x), _) => write!(out, "{}", x.value),
         (Value::Bool(b), _) => write!(out, "{b}"),
         (Value::Array(items), Type::Array(elem, _)) => {
             out.push('[');
@@ -237,7 +244,7 @@ impl<'p> Sampler<'p> {
         program: &'p ir::Program,
         params: &'p [(String, Type)],
     ) -> Result<Self, &'p (String, Type)> {
-        let refused = (params.iter()).find(|(_, ty)| sampled_words(ty, &program.structs).is_none());
+        let refused = (params.iter()).find(|(_, ty)| sampled_words(ty, program).is_none());
         refused.map_or(Ok(Self { program, params }), Err)
     }
 
@@ -283,9 +290,24 @@ impl<'p> Sampler<'p> {
                 Value::Int(int.wrap(int.min().wrapping_add(index)))
             }
             Type::Bool => Value::Bool(!draw_index(U256::ONE, fill).is_zero()),
+            &Type::Wide(int) => {
+                let index = draw_wide(&(&int.max() - &int.min()), fill);
+                Value::Wide(Wide {
+                    value: &int.min() + &index,
+                    words: int.words(),
+                })
+            }
             Type::Field(id) => {
-                let last = self.program.fields[*id].modulus.wrapping_sub(U256::ONE);
-                Value::Int(draw_index(last, fill))
+                let field = &self.program.fields[*id];
+                match &field.modulus {
+                    Modulus::Word(word) => {
+                        Value::Int(draw_index(word.m.wrapping_sub(U256::ONE), fill))
+                    }
+                    Modulus::Wide { m, .. } => Value::Wide(Wide {
+                        value: draw_wide(&(m - &Integer::from(1)), fill),
+                        words: field.words(),
+                    }),
+                }
             }
             Type::Array(elem, len) => {
                 Value::Array((0..*len).map(|_| self.draw(elem, fill)).collect())
@@ -305,18 +327,20 @@ impl<'p> Sampler<'p> {
     }
 }
 
-fn sampled_words(ty: &Type, structs: &[StructDef]) -> Option<u64> {
+fn sampled_words(ty: &Type, program: &ir::Program) -> Option<u64> {
     let words = match ty {
-        Type::U(_) | Type::I(_) | Type::Bool | Type::Field(_) => 1,
-        Type::Array(elem, len) => (sampled_words(elem, structs)?.checked_mul(*len)?).max(1),
-        Type::Struct(_) if alternatives(ty, structs).is_some() => 2,
+        Type::U(_) | Type::I(_) | Type::Bool => 1,
+        Type::Wide(int) => int.words(),
+        Type::Field(id) => program.fields[*id].words(),
+        Type::Array(elem, len) => (sampled_words(elem, program)?.checked_mul(*len)?).max(1),
+        Type::Struct(_) if alternatives(ty, &program.structs).is_some() => 2,
         Type::Struct(id)
-            if !structs[*id].is_checked()
-                && !structs[*id].distinct
-                && !structs[*id].has_one_label() =>
+            if !program.structs[*id].is_checked()
+                && !program.structs[*id].distinct
+                && !program.structs[*id].has_one_label() =>
         {
-            (structs[*id].fields.iter()).try_fold(1, |sum, (_, ty)| {
-                let sum = sum + sampled_words(ty, structs)?;
+            (program.structs[*id].fields.iter()).try_fold(1, |sum, (_, ty)| {
+                let sum = sum + sampled_words(ty, program)?;
                 (sum <= MAX_INPUT_WORDS).then_some(sum)
             })?
         }
@@ -341,7 +365,29 @@ fn draw_index(last: U256, fill: &mut impl FnMut(&mut [u8])) -> U256 {
     }
 }
 
+fn draw_wide(last: &Integer, fill: &mut impl FnMut(&mut [u8])) -> Integer {
+    let bits = last.bit_len();
+    let mut bytes = vec![0; bits.div_ceil(8) as usize];
+    let spare = bytes.len() as u32 * 8 - bits as u32;
+    loop {
+        fill(&mut bytes);
+        if let Some(first) = bytes.first_mut() {
+            *first &= 0xff >> spare;
+        }
+        let index = Integer::from_be_bytes(&bytes);
+        if index <= *last {
+            return index;
+        }
+    }
+}
+
 fn advance(value: &mut Value, ty: &Type, structs: &[StructDef]) -> bool {
+    if let (Value::Wide(x), &Type::Wide(int)) = (&mut *value, ty) {
+        let next = &x.value + &Integer::from(1);
+        let is_last = !int.contains(&next);
+        x.value = if is_last { int.min() } else { next };
+        return !is_last;
+    }
     match (value, ty.int()) {
         (Value::Struct(fields), _) => {
             let (Some(Value::Int(tag)), Some(count)) =
