@@ -16,9 +16,19 @@ The compiler owns type identity, resource accounting, effects and layout validat
 2. Introduce a checked-in standard library manifest with logical paths and source locations. Generate the embedded list deterministically from that manifest at build time. Reject duplicate, escaping and nonexistent paths. Track all changed inputs in Cargo and preserve offline builds.
 3. Package the counting example through the manifest. Test a local file with a conflicting name and retain explicit `std/` resolution. Preserve root-only test selection and existing legacy bundles.
 4. Once generics ship, generalize the collection length. Add vector, matrix and encoding modules only against concrete examples with specified dimensions, resource bounds and malformed-input behaviour.
+5. Add the mathematics library modules below. Use the [three complete programs](SPEC.md#three-complete-programs) as their importing programs.
+
+| Module | Contents | Rules | Stage |
+|---|---|---|---|
+| `std/algebra.mb` | Interfaces, `Codec`, `multiply`, `power` | [M13](SPEC.md#traits-and-associated-items), [M19](SPEC.md#groups-and-curves), [M25](SPEC.md#canonical-encodings) | Traits (A6), extended by groups and pairings (A13) and structured messages (B2) |
+| `std/quotient.mb` | `Modulus`, `Quotient<P>` | [M18](SPEC.md#quotient-rings-and-extension-fields) | Quotient rings and binary fields (A12) |
+| `std/curve.mb` | `Curve`, `Coordinates<T>`, `Point<C>` | [M19](SPEC.md#groups-and-curves) | Groups and pairings (A13) |
+| `std/groups/ristretto255.mb`, `std/groups/secp256k1.mb` | The catalog types behind the legacy `group` clause | [M21](SPEC.md#legacy-group-declarations) | Groups and pairings (A13) |
+
+The group modules wrap the existing [Ristretto255](../../lib/lang/ristretto255.mb) and [secp256k1](../../lib/lang/secp256k1.mb) code. Existing paths keep their exports. A curve or pairing with real parameters is an ordinary module that implements these interfaces.
 
 ## Extension contract
 
-A library contribution includes an exported signature, documentation, positive and negative tests, expected resource limits and a small importing program. Treat execution, ABI availability and support for a given analysis as separate capabilities. Library code cannot assign itself trusted proof status.
+A library type whose fields can hold invalid values is [opaque](SPEC.md#opaque-types-and-equality), checks its invariant in every constructor and supplies its own equality and encoding. The compiler implements only the built-in cases of the interfaces. Properties state the laws. A library contribution includes an exported signature, documentation, positive and negative tests, expected resource limits and a small importing program. Treat execution, ABI availability and support for a given analysis as separate capabilities. Library code cannot assign itself trusted proof status.
 
 **Done when** adding a second ordinary operation requires only Milkybar source, a manifest entry if it is a new module, documentation and tests. Existing imports still resolve to the same library bodies. Run [module tests](../../crates/milkybar-lower/tests/modules.rs) and [body-hash comparisons](../../crates/milkybar-proto/tests/body_hash.rs).
