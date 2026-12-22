@@ -952,7 +952,7 @@ pub trait Pairing {
 
 These belong to `std/algebra.mb`. The module also exports `multiply<T: Additive, const B: usize>(k: UInt<B>, x: T) -> T` and `power<T: Semiring, const B: usize>(x: T, k: UInt<B>) -> T`. They give the k-fold sum and product by B steps from the most significant bit. Each step doubles or squares the accumulator, combines it with x, then keeps the combination if the bit is one. They start at `zero` and `one`. The sequence of calls does not depend on k.
 
-Declare a group type `opaque` and check membership in every constructor. The language does not establish that the operations form a group, that its order is the scalar modulus or that the generator generates it. These are laws to test under M7. Implementing `Group` never extends the symbolic theory of `attack`. For a group outside the catalog in M21, report `UNSUPPORTED` under O2.
+Declare a group type `opaque` and check membership in every constructor. The language does not establish that the operations form a group, that its order is the scalar modulus or that the generator generates it. These are laws to test under M7. Implementing `Group` never extends the symbolic theory of `scan`. For a group outside the catalog in M21, report `UNSUPPORTED` under O2.
 
 The module `std/curve.mb` supplies short Weierstrass curves y² = x³ + ax + b over a field of characteristic other than 2 or 3.
 
