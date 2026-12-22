@@ -281,6 +281,7 @@ pub enum Expr {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Builtin {
     Select,
+    Reinterpret,
     Field(usize, FieldFn),
     Int(IntFn),
 }
@@ -430,6 +431,7 @@ impl Builtin {
     pub fn name(self) -> &'static str {
         match self {
             Self::Select => "select",
+            Self::Reinterpret => crate::REINTERPRET,
             Self::Field(_, f) => f.name(),
             Self::Int(f) => f.name(),
         }

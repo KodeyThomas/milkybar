@@ -77,7 +77,7 @@ impl FuncEmitter<'_> {
         }
     }
 
-    fn sign_extend(&mut self, bits: Bits) {
+    pub(super) fn sign_extend(&mut self, bits: Bits) {
         if bits.width() < WORD_BITS {
             self.mask_int(bits);
             self.push_sign_bit(bits);

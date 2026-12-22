@@ -2978,6 +2978,7 @@ Use each case as a separate test. Unless stated otherwise each mutation starts f
 | C78 | Target · M25 | Deliver `05`, `17` and `1f` as R in the Schnorr program. Then make `Element::decode` call `member(P::reduce(wire[0]))` and deliver `1f` again. Separately send the identity of `curve::Point`. | All three reject. `1f` still rejects, since 31 reduces to 8 and re-encodes as `08`. The send rejects its entry. |
 | C79 | Target · M18, M25, M26 | Run the ring-LWE test and send the ciphertext | Bits recovered, eight bytes `40 46 49 31 10 30 07 59` |
 | C146 | Target · X3, X5, M3 | For each width of `iN` evaluate the minimum and maximum, then as constants and at run time minimum − 1, maximum + 1, −(minimum), minimum / −1, minimum % −1, minimum −% 1 and −1 as `uN`. Separately shift an `i8` and apply `~` to it. | The two literals are accepted and their neighbours are not. Overflow for the first four and for the cast, zero for the remainder, the maximum for `-%`. Then two type errors. |
+| C147 | Target · R6, H15 | For each width of `iN` send −2, the minimum and the maximum, alone and inside a structure and an array. Then deliver the minimum, −1, 0 and the maximum, and a payload one byte short and one byte long. Separately draw `random(iN)`. | Two's complement of N/8 bytes, big-endian. Each payload of the right length yields its value, the others reject. The draw is the value of its first N/8 bytes. |
 
 ### Primitives
 

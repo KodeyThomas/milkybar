@@ -24,6 +24,13 @@ impl IntType {
         Self { signed: true, bits }
     }
 
+    pub const fn reinterpreted(self) -> Self {
+        Self {
+            signed: !self.signed,
+            bits: self.bits,
+        }
+    }
+
     pub fn from_name(name: &str) -> Option<Self> {
         let types = Bits::ALL.map(|bits| [Self::unsigned(bits), Self::signed(bits)]);
         types.into_iter().flatten().find(|int| int.name() == name)

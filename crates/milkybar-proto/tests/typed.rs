@@ -1,5 +1,7 @@
 use milkybar_lang::value::Value;
-use milkybar_lang::{Bits, CallFailure, InterpOptions, Outcome, Span, TrapKind, U256, codes};
+use milkybar_lang::{
+    Bits, CallFailure, IntType, InterpOptions, Outcome, Span, TrapKind, U256, codes,
+};
 use milkybar_lower::{DifferentialVerdict, InterpTestOutcome, run_tests_differential, source_trap};
 use milkybar_proto::AssertKind;
 use milkybar_proto::artifact::{Artifacts, Vm};
@@ -1241,5 +1243,173 @@ fn malformed_statement_plans_fail_validation() {
         let error = check(&broken).expect_err(reason);
         assert_eq!(error.code, codes::UNSUPPORTED);
         assert!(error.message.contains(reason), "{reason}: {error:?}");
+    }
+}
+
+fn signed(bits: Bits) -> IntType {
+    IntType::signed(bits)
+}
+
+#[test]
+fn c147_a_signed_integer_is_its_twos_complement_in_messages_and_state() {
+    for bits in WIDTHS {
+        let int = signed(bits);
+        let (min, max) = (int.value(int.min()), int.value(int.max()));
+        let source = format!(
+            "struct Pair {{ low: {int}, on: bool, all: [{int}; 2] }}
+             fn flip(x: {int}) -> {int} {{ return -1 - x; }}
+             protocol P {{ role A {{}} role B {{}}
+               step s {{ A {{ let x = -2{int}; let p = Pair {{ low: {min}, on: true, all: [{max}, -1] }}; }}
+                 A -> B: x; A -> B: p; B {{ let y = flip(p.low); let z = x * 3; }} B -> A: y; }}
+               step t {{ A {{ let w = y + x; }} }}
+               verify A {{ assert w == {max} - 2 && x < 0; }}
+               verify B {{ assert z == -6 && p.all[1u8] == -1 && p.all[0u8] == y; }} }}"
+        );
+        let run = on_both(&program(&source), &[]);
+        assert_eq!(run.session().accepted, [true, true], "{source}");
+        let minus_two = U256::MAX.wrapping_sub(U256::ONE);
+        assert_eq!(run.sent(0), big_endian(minus_two, bits), "{int}");
+        let pair = [
+            big_endian(int.min(), bits),
+            vec![1],
+            big_endian(int.max(), bits),
+            vec![0xff; bits.width() as usize / 8],
+        ];
+        assert_eq!(run.sent(1), pair.concat(), "{int}");
+        assert_eq!(run.sent(2), big_endian(int.max(), bits), "{int}");
+    }
+}
+
+#[test]
+fn c147_every_payload_of_the_right_length_is_a_signed_value() {
+    for bits in WIDTHS {
+        let int = signed(bits);
+        let len = bits.width() as usize / 8;
+        let source = format!(
+            "protocol P {{ role A {{}} role B {{}}
+               step s {{ A {{ let x = 1{int}; }} A -> B: x; B {{ let below = x < 0; let next = x +% 1; }} }}
+               verify B {{ assert below; }} }}"
+        );
+        let program = program(&source);
+        for word in [int.min(), U256::MAX, U256::ZERO, int.max()] {
+            let payload = big_endian(word, bits);
+            let run = on_both(&program, &[(0, &payload)]);
+            let session = run.session();
+            assert_eq!(session.accepted[1], int.is_negative(word), "{int} {word:?}");
+            let next = big_endian(word.wrapping_add(U256::ONE), bits);
+            let state = session.states[1].as_ref().unwrap();
+            let expected = [payload, vec![int.is_negative(word).into()], next].concat();
+            assert_eq!(*state, expected, "{int} {word:?}");
+        }
+        for wrong in [0, len - 1, len + 1] {
+            let run = on_both(&program, &[(0, &vec![0xff; wrong])]);
+            let site = blocked_or_rejected(&run, 1);
+            assert_eq!(site.kind, AssertKind::Decode(0), "{int} with {wrong} bytes");
+        }
+    }
+}
+
+#[test]
+fn a_failed_signed_operation_traps_at_its_own_site() {
+    for bits in WIDTHS {
+        let int = signed(bits);
+        let min: &[u8] = &big_endian(int.min(), bits);
+        let max: &[u8] = &big_endian(int.max(), bits);
+        let zero: &[u8] = &vec![0; min.len()];
+        for (operation, delivered, kind) in [
+            ("x + 1", max, TrapKind::ArithmeticOverflow),
+            ("x - 1", min, TrapKind::ArithmeticOverflow),
+            ("x * -1", min, TrapKind::ArithmeticOverflow),
+            ("x / -1", min, TrapKind::ArithmeticOverflow),
+            ("-x", min, TrapKind::ArithmeticOverflow),
+            ("x as u256", min, TrapKind::ArithmeticOverflow),
+            ("7 / x", zero, TrapKind::DivisionByZero),
+            ("7 % x", zero, TrapKind::DivisionByZero),
+        ] {
+            let source = format!(
+                "protocol P {{ role A {{}} role B {{}}
+                   step s {{ A {{ let x = 1{int}; }} A -> B: x; B {{ let y = {operation}; }} }} }}"
+            );
+            let run = on_both(&program(&source), &[(0, delivered)]);
+            let End::Trapped { kind: k, span, .. } = &run.end else {
+                panic!("{source}: {run:?}");
+            };
+            assert_eq!((*k, text(&source, *span)), (kind, operation), "{source}");
+        }
+    }
+}
+
+#[test]
+fn a_signed_and_an_unsigned_endpoint_stay_apart() {
+    let refused = |body: &str| {
+        let source = format!(
+            "fn half(x: u8) -> u8 {{ return x / 2; }}
+             protocol P {{ role A {{}} role B {{}}
+               step s {{ A {{ let x = -1i8; }} A -> B: x; B {{ {body} }} }} }}"
+        );
+        let rejected = load(&source).unwrap_err();
+        rejected
+            .diagnostics
+            .iter()
+            .map(|d| d.code)
+            .collect::<Vec<_>>()
+    };
+    for body in [
+        "let y = half(x);",
+        "let y = x == 255u8;",
+        "let y: u8 = x;",
+        "let y = x >> 1u8;",
+        "let y = $reinterpret(x);",
+    ] {
+        assert_eq!(refused(body).len(), 1, "{body}");
+    }
+}
+
+#[test]
+fn malformed_signed_plans_fail_validation() {
+    use milkybar_lang::Type;
+    use milkybar_lang::ir::{BinOp, Expr, Stmt};
+    use milkybar_proto::plan::Repr;
+
+    let program = program(
+        "protocol P { role A {} role B {} step s { A { let x = -1i8; let y = x - 2; } A -> B: y; } }",
+    );
+    let plan = program.plan().unwrap();
+    let check = |plan: &Plan| plan.validate("typed.mb", program.checked());
+    assert!(check(plan).is_ok());
+    fn value(plan: &mut Plan, id: usize) -> &mut Expr {
+        match &mut plan.sequence.computations[id] {
+            Stmt::Let { value, .. } => value,
+            other => panic!("{other:?}"),
+        }
+    }
+    type Break = fn(&mut Plan);
+    let cases: [(&str, Break); 4] = [
+        ("changes type in transit", |p| {
+            p.reprs[2] = Repr::Uint(Bits::B8)
+        }),
+        ("not well typed", |p| {
+            if let Expr::Int { value, .. } = value(p, 0) {
+                *value = U256::from_u64(0xff);
+            }
+        }),
+        ("not well typed", |p| {
+            if let Expr::Binary { op, .. } = value(p, 1) {
+                *op = BinOp::BitAnd;
+            }
+        }),
+        ("not well typed", |p| {
+            if let Expr::Binary { rhs, .. } = value(p, 1)
+                && let Expr::Int { ty, .. } = &mut **rhs
+            {
+                *ty = Type::U(Bits::B8);
+            }
+        }),
+    ];
+    for (message, break_it) in cases {
+        let mut broken = plan.clone();
+        break_it(&mut broken);
+        let error = check(&broken).unwrap_err();
+        assert!(error.message.contains(message), "{}", error.message);
     }
 }

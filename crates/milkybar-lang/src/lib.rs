@@ -39,6 +39,8 @@ pub const TARGET_ISA: &str = "target_isa";
 
 pub const DECLASSIFY: &str = "declassify";
 
+pub const REINTERPRET: &str = "$reinterpret";
+
 pub const LEN: &str = "len";
 
 pub const CHECKED: &str = "Checked";

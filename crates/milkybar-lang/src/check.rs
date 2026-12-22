@@ -737,6 +737,9 @@ impl<'a> Checker<'a> {
         if name == Builtin::Select.name() {
             return Some(Resolved::Select);
         }
+        if name == crate::REINTERPRET {
+            return Some(Resolved::Reinterpret);
+        }
         if let Some(f) = FieldFn::FREE.into_iter().find(|f| f.name() == name) {
             return Some(Resolved::Free(f));
         }
@@ -818,6 +821,20 @@ impl<'a> Checker<'a> {
                     return None;
                 }
                 (Builtin::Select, vec![c, x, y], ty)
+            }
+            Resolved::Reinterpret => {
+                arity(self, crate::REINTERPRET, 1)?;
+                let x = self.check_expr(&args[0], None, scope, edges)?;
+                let Some(int) = ir::expr_type(&x).int() else {
+                    let found = self.type_str(&ir::expr_type(&x));
+                    self.errors.push(Diagnostic::error(
+                        codes::TYPE_MISMATCH,
+                        format!("`{}` takes an integer, found `{found}`", crate::REINTERPRET),
+                        x.span(),
+                    ));
+                    return None;
+                };
+                (Builtin::Reinterpret, vec![x], int.reinterpreted().into())
             }
             Resolved::Int(f) => {
                 arity(self, f.name(), 2)?;
@@ -2973,6 +2990,7 @@ fn stmt_returns(s: &ir::Stmt) -> bool {
 
 enum Resolved {
     Select,
+    Reinterpret,
     Int(IntFn),
     Free(FieldFn),
     Associated(usize, Result<FieldFn, String>),

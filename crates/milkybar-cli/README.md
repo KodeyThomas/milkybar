@@ -324,9 +324,9 @@ attempted and completed cases, the reason, and `failure_attempt`, the position o
 failing input counted from 1. The VM and `--interpreter` report the same outcome.
 
 Functions, role computations and messages take `bool`, the integers `u8`, `u16`,
-`u32`, `u64`, `u128` and `u256`, arrays `[T; N]`, `struct` items and the types of
-`field` items. An integer is sent as exactly its width, big-endian, an array as its
-elements, and a struct as its fields in declaration order. A value of `field F = M;` is
+`u32`, `u64`, `u128` and `u256`, their signed counterparts `i8` to `i256`, arrays
+`[T; N]`, `struct` items and the types of `field` items. An integer is sent as exactly its
+width, big-endian and in two's complement if it is signed, an array as its elements, and a struct as its fields in declaration order. A value of `field F = M;` is
 sent as the shortest whole number of bytes that holds `M - 1`, big-endian unless the item
 ends in `encoding little_endian`. The build manifest records it as `field-0xM-be` or
 `field-0xM-le`. A delivery that holds a value of `M` or more, at any depth, is rejected

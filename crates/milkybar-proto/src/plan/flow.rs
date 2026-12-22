@@ -527,7 +527,7 @@ fn can_trap(e: &Expr) -> bool {
             ..
         } => *function == FieldFn::Inv,
         Expr::Builtin {
-            builtin: Builtin::Select | Builtin::Int(_),
+            builtin: Builtin::Select | Builtin::Reinterpret | Builtin::Int(_),
             ..
         } => false,
         Expr::Call { .. } | Expr::Cast { .. } => true,

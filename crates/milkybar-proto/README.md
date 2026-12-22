@@ -325,12 +325,15 @@ never a program. The secrecy check then runs as it does for `milkybar compile`.
 `plan::Repr` is how a role value is stored and sent. It keeps the source type's
 name for manifests and dumps, and owns the entry code that reads and writes it.
 State and messages use the same bytes, those of SPEC R6: `bool` is `00` or `01`,
-`uN` is `N / 8` bytes, big-endian, an array is its elements and a struct is its
-fields in declaration order, without padding. A value of a named field takes the bytes
+`uN` is `N / 8` bytes, big-endian, `iN` is its two's complement in as many, an array is
+its elements and a struct is its fields in declaration order, without padding. A value of a named field takes the bytes
 of SPEC M25: its canonical integer in `field::byte_len` bytes, in the byte order of the
 declaration. Every `bool` and field value inside a delivery is checked before the
 receiver computes; the canonical check is the checker's own `F::from_be_bytes` or
-`F::from_le_bytes`. A role cannot bind a `Checked<T>`, which has no message layout, but
+`F::from_le_bytes`. An `iN` is read and written as the `uN` with the same bits. The entry code converts
+with `$reinterpret`, a built-in whose name no source can spell: `as` would trap on a
+negative value, and a secret in a role's state may reach no trap. A role cannot bind a
+`Checked<T>`, which has no message layout, but
 its expressions can read `.ok` and `.v` of one, and call every built-in. A value has at most 4,096 parts, counting each array element type once, and
 takes at most `u32::MAX` bytes; the VM's own limits are lower and are reported when
 lowering. `Ty` only gives the storage of such a value (`Bytes(n)` for anything but

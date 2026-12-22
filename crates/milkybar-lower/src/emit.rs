@@ -1152,7 +1152,9 @@ impl<'a> FuncEmitter<'a> {
             self.load_slot(counter);
             self.push_u64(1);
             self.op(opcode::ADD);
-            self.mask(ty);
+            if ty.is_unsigned() {
+                self.mask(ty);
+            }
             self.store_slot(counter);
             self.jump(&head);
         }
@@ -1173,6 +1175,18 @@ impl<'a> FuncEmitter<'a> {
                     self.eval_expr(arg)?;
                 }
                 self.int_builtin(*f, ty, *span)
+            }
+            Expr::Builtin {
+                builtin: ir::Builtin::Reinterpret,
+                args,
+                ty,
+                ..
+            } => {
+                for arg in args {
+                    self.eval_expr(arg)?;
+                }
+                self.mask(ty);
+                Ok(())
             }
             Expr::Builtin {
                 builtin,
@@ -2009,8 +2023,10 @@ impl<'a> FuncEmitter<'a> {
     }
 
     fn mask(&mut self, ty: &Type) {
-        if let Type::U(bits) = ty {
-            self.mask_int(*bits);
+        match ty {
+            Type::U(bits) => self.mask_int(*bits),
+            Type::I(bits) => self.sign_extend(*bits),
+            _ => {}
         }
     }
 

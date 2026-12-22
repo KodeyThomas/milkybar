@@ -962,6 +962,12 @@ impl<'p> Machine<'p> {
                 };
                 return Ok(if c { a } else { b });
             }
+            Builtin::Reinterpret => {
+                return match (args.as_slice(), ty.int()) {
+                    ([Value::Int(x)], Some(int)) => Ok(Value::Int(int.wrap(*x))),
+                    _ => Err(bad()),
+                };
+            }
             Builtin::Int(f) => {
                 let [Value::Int(a), Value::Int(b)] =
                     <[Value; 2]>::try_from(args).map_err(|_| bad())?
