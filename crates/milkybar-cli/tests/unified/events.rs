@@ -206,6 +206,27 @@ fn a_handler_reports_a_full_counter_and_an_identity_that_it_hashes() {
 }
 
 #[test]
+fn a_scan_gives_no_verdict_on_a_protocol_with_handlers() {
+    let ws = workspace("events-scan");
+    let (public, secret) = (example("jobs.mb"), "state secret completed");
+    assert!(public.contains("state public completed"));
+    ws.write("leak.mb", &public.replace("state public completed", secret));
+    for (root, codes) in [
+        ("jobs.mb", &["L0460"][..]),
+        ("leak.mb", &["L0460", "L0409"]),
+    ] {
+        let printed = ws.fails(&format!("scan {root} --unified"), 1);
+        for code in codes {
+            assert!(printed.contains(code), "{printed}");
+        }
+        assert!(printed.contains("a protocol with handlers"), "{printed}");
+        assert!(!printed.contains("no protocol to scan"), "{printed}");
+    }
+    let errors = ws.fails("check leak.mb --unified", 1);
+    assert!(errors.contains("L0409"), "{errors}");
+}
+
+#[test]
 fn an_event_list_is_validated_before_the_root_is_read() {
     let ws = workspace("events-invalid");
     let event =

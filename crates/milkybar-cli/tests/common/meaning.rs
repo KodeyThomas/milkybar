@@ -1,6 +1,8 @@
 use std::cell::OnceCell;
 use std::collections::HashMap;
 use std::fmt::{self, Debug, Display};
+use std::num::NonZero;
+use std::thread;
 
 use milkybar_convert::{expression, print};
 use milkybar_core::ast::{Protocol, StepItem};
@@ -458,6 +460,23 @@ fn same_engine_input(protocol: &Protocol, program: &Program) -> Result<(), Strin
     };
     let (before, after) = (lines(protocol)?, lines(&plan.engine_input)?);
     same_lines("the engine input", &before, &after)
+}
+
+/// What `judge` finds in each of `roots`, which are shared out over all cores.
+pub fn judge_all<T: Sync, F: Send>(roots: &[T], judge: impl Fn(&T) -> F + Sync) -> Vec<F> {
+    let workers = thread::available_parallelism().map_or(1, NonZero::get);
+    let share = |worker| {
+        let roots = roots.iter().skip(worker).step_by(workers);
+        roots.map(&judge).collect::<Vec<_>>()
+    };
+    thread::scope(|scope| {
+        let running: Vec<_> = (0..workers)
+            .map(|worker| scope.spawn(move || share(worker)))
+            .collect();
+        (running.into_iter())
+            .flat_map(|worker| worker.join().expect("a judge does not panic"))
+            .collect()
+    })
 }
 
 /// A legacy protocol, analysed and run once for all texts that are compared with it.

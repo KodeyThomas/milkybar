@@ -42,6 +42,7 @@ impl<N: Size> Checker<'_, N> {
         let now = LocalInfo {
             ty: Type::U(Bits::B64),
             mutable: false,
+            span: handler.span,
         };
         scope.declare(NOW, now);
         let trigger = match &handler.trigger {

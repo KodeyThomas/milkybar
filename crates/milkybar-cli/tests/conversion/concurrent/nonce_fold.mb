@@ -1,0 +1,51 @@
+// The aggregate shape with no ROS precondition. B signs on its own (a Schnorr
+// signature on its key, taking no input), and A, having checked it, folds B's
+// nonce point into its own commitment, so `R` sums the nonces of A and B: the
+// shape the concurrency guard refuses (attack README §4.7). B runs two
+// interleaved sessions, but no signer's challenge depends on a value the
+// attacker picks after seeing that signer's nonce, which a ROS-style forgery
+// needs (§4.5), and the interleaved menu here is exhaustive, so the guard
+// lifts and A's acceptance keeps its special-soundness HOLDS.
+protocol NonceFold {
+    group G = Ristretto255 encoding ristretto255 hash sha256;
+
+    threat { sessions B = 2; interleave; }
+
+    role B {
+        secret xb = random(Scalar);
+        public XB = xb * G;
+    }
+
+    role A {
+        secret xa = random(Scalar);
+        public XA = xa * G;
+        knows B.XB;
+    }
+
+    role Log {
+    }
+
+    step sign_b {
+        B {
+            nonce kb = random(Scalar);
+            let RB = kb * G;
+            let sb = kb + hash_scalar("sig-b", XB, RB) * xb;
+        }
+        B -> A: RB, sb;
+    }
+
+    step fold {
+        A {
+            nonce ka = random(Scalar);
+            let R = ka * G + RB;
+            let sa = ka + hash_scalar("fold", XA, R) * xa;
+        }
+        A -> Log: sa;
+    }
+
+    verify A {
+        assert sb * G == RB + hash_scalar("sig-b", XB, RB) * XB;
+    }
+
+    goal soundness A accepts => knows B.xb;
+}

@@ -21,7 +21,7 @@ protocol TrapNoncePointReuse {
             let R1 = k * G;
             let R2 = k * G;
         }
-        Alice -> Bob: R1, R2;
+        Alice -> Bob: R1; Alice -> Bob: R2;
     }
 
     goal secrecy Alice.k;

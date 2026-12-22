@@ -1,0 +1,57 @@
+// Blind Schnorr: the user blinds the commitment and challenge, then unblinds the response.
+protocol BlindSchnorr {
+    group G = Ristretto255 encoding ristretto255 hash sha256;
+
+    role Signer {
+        secret x = random(Scalar);
+        public X = x * G;
+    }
+
+    role User {
+        knows Signer.X;
+    }
+
+    role Verifier {
+        knows Signer.X;
+    }
+
+    step commit {
+        Signer {
+            nonce k = random(Scalar);
+            let R = k * G;
+        }
+        Signer -> User: R;
+    }
+
+    step blind {
+        User {
+            let alpha = random(Scalar);
+            let beta = random(Scalar);
+            let R2 = R + alpha * G + beta * X;
+            let c = hash_scalar("blind", X, R2) + beta;
+        }
+        User -> Signer: c;
+    }
+
+    step respond {
+        Signer {
+            let s = k + c * x;
+        }
+        Signer -> User: s;
+    }
+
+    step unblind {
+        User {
+            let s2 = s + alpha;
+        }
+        User -> Verifier: R2, s2;
+    }
+
+    verify Verifier {
+        assert s2 * G == R2 + hash_scalar("blind", X, R2) * X;
+    }
+
+    goal secrecy Signer.x;
+    goal soundness Verifier accepts => knows Signer.x;
+    goal agreement Verifier accepts with User on { R2, s2 };
+}

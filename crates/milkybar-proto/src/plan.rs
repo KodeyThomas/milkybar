@@ -21,6 +21,7 @@ use milkybar_lang::{Bits, Diagnostic, SourceMap, Span, Type, codes, pretty_type}
 use crate::encoding::MAX_LEN;
 use crate::{DRAW_LEN, EntryKind, Origin, Ty, slots_len};
 pub use direct::{Direct, Events, Malformed, Oversized, Repr, Site};
+pub use engine::as_written;
 pub use flow::Flow;
 pub use sequence::{Action, Binding, Drawn, Global, Lifetime, Message, Sequence, Transition};
 use sequence::{Builder, Phase};
@@ -35,7 +36,20 @@ pub struct Plan {
     pub flow: Flow,
     /// What the analyzer of the protocol language reads, with every called function inlined.
     pub engine_input: ast::Protocol,
+    /// Each construct whose meaning `engine_input` does not hold exactly, by source position. The
+    /// attack engine decides nothing about a protocol that has one.
+    pub unrepresented: Vec<Unrepresented>,
+    /// The secrecy errors, which only [`Program::with_leaks`] keeps.
+    pub leaks: Vec<Diagnostic>,
     pub warnings: Vec<Diagnostic>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Unrepresented {
+    /// A noun phrase in the terms of the source, such as "`!`" or "a loop".
+    pub construct: String,
+    /// May lie in an imported module, for the body of a function that the protocol calls.
+    pub span: Span,
 }
 
 #[derive(Debug)]
@@ -67,25 +81,43 @@ pub fn compile(
 
 impl Program {
     pub fn new(root: &str, sources: SourceMap, checked: Checked) -> Result<Self, Rejected> {
-        let sequential = checked.protocol.as_ref().filter(|p| p.handlers.is_empty());
-        let plan = sequential
-            .map(|protocol| Plan::new(protocol, &checked.program))
-            .transpose();
-        let plan = plan.and_then(|plan| {
-            if let Some(plan) = &plan {
-                (plan.validate(root, &checked)).map_err(|error| vec![error])?;
-            }
-            Ok(plan)
-        });
-        let plan = plan.and_then(|plan| {
-            let events = checked.protocol.as_ref().filter(|p| !p.handlers.is_empty());
-            if let Some(events) = events {
-                updates::check_handlers(&checked.program, events)
-                    .and_then(|()| Events::validate(events, &checked.program))
-                    .map_err(|error| vec![error])?;
-            }
-            Ok(plan)
-        });
+        let plan = Self::planned(root, &checked, false);
+        Self::with_plan(sources, checked, plan)
+    }
+
+    /// Like [`Self::new`], but accepts a program whose only errors are [`Plan::leaks`].
+    pub fn with_leaks(root: &str, sources: SourceMap, checked: Checked) -> Result<Self, Rejected> {
+        let plan = Self::planned(root, &checked, true);
+        Self::with_plan(sources, checked, plan)
+    }
+
+    fn planned(
+        root: &str,
+        checked: &Checked,
+        may_leak: bool,
+    ) -> Result<Option<Plan>, Vec<Diagnostic>> {
+        let Some(protocol) = &checked.protocol else {
+            return Ok(None);
+        };
+        if !protocol.handlers.is_empty() {
+            updates::check_handlers(&checked.program, protocol)
+                .and_then(|()| Events::validate(protocol, &checked.program))
+                .map_err(|error| vec![error])?;
+            return Ok(None);
+        }
+        let plan = Plan::new(protocol, &checked.program)?;
+        if !may_leak && !plan.leaks.is_empty() {
+            return Err(engine::in_order(plan.leaks, plan.warnings));
+        }
+        plan.validate(root, checked).map_err(|error| vec![error])?;
+        Ok(Some(plan))
+    }
+
+    fn with_plan(
+        sources: SourceMap,
+        checked: Checked,
+        plan: Result<Option<Plan>, Vec<Diagnostic>>,
+    ) -> Result<Self, Rejected> {
         match plan {
             Ok(plan) => Ok(Self {
                 sources,
@@ -121,6 +153,16 @@ impl Program {
 
     /// The entries of a protocol without handlers.
     pub fn direct(&self) -> Result<Option<Direct<'_>>, Vec<Diagnostic>> {
+        let direct = self.role_code()?;
+        let leaks = direct.as_ref().map_or_else(Vec::new, Direct::leaks);
+        if leaks.is_empty() {
+            Ok(direct)
+        } else {
+            Err(leaks)
+        }
+    }
+
+    fn role_code(&self) -> Result<Option<Direct<'_>>, Vec<Diagnostic>> {
         (self.plan.as_ref())
             .map(|plan| Direct::new(plan, &self.checked, &self.sources))
             .transpose()
@@ -135,9 +177,13 @@ fn invalid<T>(reason: impl std::fmt::Display, span: Span) -> Result<T, Diagnosti
     ))
 }
 
+fn source_type(program: &ir::Program, ty: &Type) -> String {
+    group::without_module(&pretty_type(program, ty))
+}
+
 fn repr(program: &ir::Program, ty: &Type, span: Span) -> Result<Repr, Diagnostic> {
     Repr::of(ty, program).or_else(|reason| {
-        let ty = group::without_module(&pretty_type(program, ty));
+        let ty = source_type(program, ty);
         invalid(format!("type `{ty}` {reason}"), span)
     })
 }
@@ -192,8 +238,12 @@ impl Plan {
             &origins,
         )
         .map_err(|error| vec![error])?;
-        let engine::Checked { input, warnings } =
-            engine::check(protocol, program, &declared, &flow.assignments)?;
+        let engine::Checked {
+            input,
+            unrepresented,
+            leaks,
+            warnings,
+        } = engine::check(protocol, program, &declared, &flow.assignments)?;
         Ok(Self {
             types: reprs.iter().map(Repr::storage).collect(),
             sequence,
@@ -201,6 +251,8 @@ impl Plan {
             reprs,
             flow,
             engine_input: input,
+            unrepresented,
+            leaks,
             warnings,
         })
     }

@@ -27,7 +27,7 @@ protocol RatioCompositeDivisor {
     role Bob {}
 
     step send {
-        reveal Alice -> Bob: r1, r2;
+        reveal Alice -> Bob: r1; reveal Alice -> Bob: r2;
     }
 
     goal secrecy Alice.a;

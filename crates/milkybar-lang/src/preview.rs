@@ -32,7 +32,9 @@ use crate::wide::DEFAULT_INTEGER_BITS;
 use crate::{RESULT, USIZE, check as checker, codes, constant, draws, events, ir};
 
 pub use element::Element;
-pub use goal::{Claim, Goal, HeldValue, Leak, MAX_SESSIONS, Name, Network, Threat};
+pub use goal::{
+    Claim, Compromise, Corrupt, Goal, HeldValue, Leak, MAX_SESSIONS, Name, Network, Threat,
+};
 pub use group::{Curve, GroupLine};
 pub(crate) use hash::linked as linked_hash;
 pub use hash::{HashLine, Suite, encodes_operand, expand as expand_hashes, hashing_functions};
@@ -184,6 +186,10 @@ impl Checked {
 pub struct Loaded {
     pub sources: SourceMap,
     pub checked: Result<Checked, Vec<Diagnostic>>,
+    /// The program, if `checked` only fails because `random` is part of a larger expression. Each
+    /// such draw is a `let` of its own that [`is_misplaced_draw`] recognises by its name. In a step
+    /// it stands before the item that contains it, and elsewhere before every other item.
+    pub with_misplaced_draws: Option<Checked>,
     /// How many tests the root declares, or none if it does not parse.
     pub root_tests: usize,
     /// How many properties the root declares, or none if it does not parse.
@@ -202,12 +208,15 @@ impl Loaded {
     /// The functions and the calls to them, or none if a module did not parse or an import, an
     /// item or a call did not resolve. A type error does not hide them.
     pub fn resolved(&self) -> Option<(&[Function], &[CallEdge])> {
-        match &self.checked {
-            Ok(checked) => Some((&checked.functions, &checked.calls)),
-            Err(_) => {
-                (self.resolved.as_ref()).map(|(functions, calls)| (&functions[..], &calls[..]))
-            }
+        if let Some(checked) = self
+            .checked
+            .as_ref()
+            .ok()
+            .or(self.with_misplaced_draws.as_ref())
+        {
+            return Some((&checked.functions, &checked.calls));
         }
+        (self.resolved.as_ref()).map(|(functions, calls)| (&functions[..], &calls[..]))
     }
 
     pub fn stage(&self, diagnostic: &Diagnostic) -> Stage {
@@ -346,6 +355,12 @@ struct Item {
     span: Span,
 }
 
+const MISPLACED_DRAW: &str = "random@";
+
+pub fn is_misplaced_draw(name: &str) -> bool {
+    name.starts_with(MISPLACED_DRAW)
+}
+
 struct MisplacedDraw {
     name: String,
     ty: Type,
@@ -391,7 +406,7 @@ struct Loader<R> {
     errors: Vec<Diagnostic>,
     unsupported: Vec<Diagnostic>,
     draws: Vec<MisplacedDraw>,
-    hoisted: Vec<(usize, SetupItem<Stmt, Type>)>,
+    hoisted: Vec<(usize, Declaration<Stmt, Type>)>,
     misplaced: Vec<Diagnostic>,
     hashes: bool,
 }
@@ -754,13 +769,14 @@ impl<R: FnMut(&str) -> Option<String>> Loader<R> {
                     }
                 }
             }
+            let mut hoisted = std::mem::take(&mut self.hoisted);
             for action in protocol.steps.iter_mut().flat_map(|s| &mut s.actions) {
                 match action {
                     Action::Block(block) => {
                         let role = block.role.id;
                         std::mem::swap(&mut scope.locals, &mut bindings[role]);
-                        for local in &mut block.body {
-                            match local {
+                        for mut local in std::mem::take(&mut block.body) {
+                            match &mut local {
                                 Local::Declare(declaration) => {
                                     self.link_declaration(
                                         declaration,
@@ -773,6 +789,9 @@ impl<R: FnMut(&str) -> Option<String>> Loader<R> {
                                     self.link_computation(stmt, role, scope, caller.as_ref());
                                 }
                             }
+                            let draws = self.hoisted.drain(..);
+                            (block.body).extend(draws.map(|(_, draw)| Local::Declare(draw)));
+                            block.body.push(local);
                         }
                         std::mem::swap(&mut scope.locals, &mut bindings[role]);
                     }
@@ -825,7 +844,12 @@ impl<R: FnMut(&str) -> Option<String>> Loader<R> {
                     self.link_computation(stmt, 0, scope, caller.as_ref());
                 }
             }
-            protocol.setup.insert(0, std::mem::take(&mut self.hoisted));
+            hoisted.append(&mut self.hoisted);
+            let hoisted = hoisted.into_iter();
+            (protocol.setup).insert(
+                0,
+                (hoisted.map(|(role, draw)| (role, SetupItem::Declare(draw)))).collect(),
+            );
             self.root_protocol = is_root;
             self.protocols.push(protocol);
         }
@@ -1052,7 +1076,7 @@ impl<R: FnMut(&str) -> Option<String>> Loader<R> {
                 ty_span: draw.ty_span,
                 span: draw.span,
             };
-            (self.hoisted).push((role, SetupItem::Declare(declaration)));
+            self.hoisted.push((role, declaration));
         }
     }
 
@@ -1249,6 +1273,9 @@ impl<R: FnMut(&str) -> Option<String>> Loader<R> {
                     *expr = Expr::Local { name, span: *span };
                 } else {
                     self.link_expr(base, scope, caller, ops);
+                    if scope.path == library::LINEAR && field == library::UNUSED {
+                        *field = crate::ITEMS.to_string();
+                    }
                 }
             }
             Expr::Declassify { value, .. } => self.link_expr(value, scope, caller, ops),
@@ -1449,7 +1476,7 @@ impl<R: FnMut(&str) -> Option<String>> Loader<R> {
                 ] = &mut args[..]
                     && matches!(**value, Expr::Unit { .. })
                 {
-                    let name = format!("random@{}", span.start);
+                    let name = format!("{MISPLACED_DRAW}{}", span.start);
                     let used = if scope.global {
                         format!("{}.{name}", scope.roles[0])
                     } else {
@@ -1958,10 +1985,8 @@ impl<R: FnMut(&str) -> Option<String>> Loader<R> {
             }
         }
         errors.splice(0..0, std::mem::take(&mut self.unsupported));
-        if errors.is_empty() {
-            errors = std::mem::take(&mut self.misplaced);
-        }
-        let checked = match typed {
+        let misplaced = std::mem::take(&mut self.misplaced);
+        let mut checked = match typed {
             Some(checker::Mixed {
                 mut program,
                 mut protocols,
@@ -2015,9 +2040,14 @@ impl<R: FnMut(&str) -> Option<String>> Loader<R> {
                 Err(errors)
             }
         };
+        let mut with_misplaced_draws = None;
+        if !misplaced.is_empty() && checked.is_ok() {
+            with_misplaced_draws = std::mem::replace(&mut checked, Err(misplaced)).ok();
+        }
         Loaded {
             sources: self.sources,
             checked,
+            with_misplaced_draws,
             root_tests: self.root_tests,
             root_properties: self.root_properties,
             modules: self.parsed,

@@ -245,7 +245,12 @@ impl<N: Size> Checker<'_, N> {
         ty: ir::Type<N>,
         span: Span,
     ) {
-        if !scope.declare(name, LocalInfo { ty, mutable: false }) {
+        let info = LocalInfo {
+            ty,
+            mutable: false,
+            span,
+        };
+        if !scope.declare(name, info) {
             self.errors.push(Diagnostic::error(
                 codes::DUPLICATE,
                 format!("`{name}` is already defined in this scope"),

@@ -16,7 +16,8 @@ use super::repr::{Offset, Repr, Source, Target};
 use super::stmt::{Destination, Lowering, Outbox, USED};
 use super::{
     At, Contract, Executable, FuncDef, GIVEN, GIVEN_LEN, Generics, Items, SUPPLIED, StructDef,
-    TAKEN, bytes, field, held_state, invalid, labeled, load, nested, state_name, take, unset,
+    TAKEN, bytes, field, held_state, invalid, labeled, leaks, load, nested, state_name, take,
+    unset,
 };
 use crate::artifact::Artifacts;
 use crate::encoding::MAX_LEN;
@@ -62,18 +63,26 @@ impl<'p> Events<'p> {
                 entries,
                 ..
             } = builder;
-            let program = match items.check(checked) {
-                Ok(Executable { program, .. }) => program,
+            let program = items.check(checked).and_then(|Executable { program, .. }| {
+                let leaks = leaks(&program);
+                if leaks.is_empty() {
+                    Ok(program)
+                } else {
+                    Err(leaks)
+                }
+            });
+            let program = match program {
+                Ok(program) => program,
                 Err(errors) => {
                     let inferred = roles.iter_mut().flat_map(RoleLayout::inferred);
                     let mut changed = false;
                     for (label, at) in inferred {
-                        let leaks = |d: &Diagnostic| {
+                        let escapes = |d: &Diagnostic| {
                             d.code == codes::SECRET_TO_PUBLIC
                                 && at.start <= d.span.start
                                 && d.span.end <= at.end
                         };
-                        if !label.secret && errors.iter().any(leaks) {
+                        if !label.secret && errors.iter().any(escapes) {
                             label.secret = true;
                             changed = true;
                         }

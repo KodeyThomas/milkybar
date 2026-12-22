@@ -21,7 +21,7 @@ protocol NonceFixedZero {
 
     step commit {
         Prover {
-            let k = 0;
+            let k: Scalar = 0;
             let R = k * G;
         }
         Prover -> Verifier: R;

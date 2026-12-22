@@ -1,0 +1,37 @@
+// Ground truth (derived by hand):
+//   The challenge `hash_scalar("snbr", R) + r` binds the commitment but not the
+//   statement, and the verifier does not hold a trusted copy of `X`. The challenge is
+//   built from a value the attacker chooses (`R`) plus a prover random that travels on
+//   the wire (`r`), so the attacker recomputes it and picks the statement to match.
+//   Expected verdict — soundness Verifier accepts => knows Prover.x: VIOLATED. The
+//     forger substitutes its own statement and its own wires and the verifier accepts
+//     with no witness.
+//   Expected engine: check accepts; soundness VIOLATED. The hash branch of the gate must
+//     apply the same statement test as the linear branch.
+protocol WeakFsStatementNotBoundRandom {
+    group G = Ristretto255;
+
+    role Prover {
+        secret x = random(Scalar);
+        public X = x * G;
+    }
+
+    role Verifier {}
+
+    step prove {
+        Prover {
+            nonce k = random(Scalar);
+            let R = k * G;
+            let r = random(Scalar);
+            let c = hash_scalar("snbr", R) + r;
+            let s = k + c * x;
+        }
+        Prover -> Verifier: X, R, s, r;
+    }
+
+    verify Verifier {
+        assert s * G == R + (hash_scalar("snbr", R) + r) * X;
+    }
+
+    goal soundness Verifier accepts => knows Prover.x;
+}

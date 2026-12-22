@@ -32,6 +32,14 @@ impl Artifacts {
         }
     }
 
+    /// These artifacts with the function that encodes a point held in a state.
+    pub(crate) fn with_point_wire(self, encoder: LoweredSet, profile: Profile) -> Self {
+        Self {
+            point_wire: Some((encoder, profile)),
+            ..self
+        }
+    }
+
     pub fn all(&self) -> impl Iterator<Item = &LoweredSet> {
         self.roles.iter().flatten().chain(&self.global_verify)
     }
@@ -45,23 +53,20 @@ impl Artifacts {
         let (set, profile) = self
             .point_wire
             .as_ref()
-            .ok_or_else(|| "no mbp_point_wire artifact for this protocol".to_string())?;
-        let manifest = set
-            .entries
-            .iter()
-            .find(|m| m.symbol == "mbp_point_wire")
-            .ok_or_else(|| "mbp_point_wire entry missing from helper artifact".to_string())?;
+            .ok_or("no function encodes a point of this protocol")?;
+        let manifest = &set.entries[0];
+        let symbol = &manifest.symbol;
         let byte = |&b: &u8| Value::Int(U256::from_u64(u64::from(b)));
         let words = manifest
             .encode_args(&[Value::Array(raw.iter().map(byte).collect())])
-            .map_err(|e| format!("mbp_point_wire encode_args: {e:?}"))?;
+            .map_err(|e| format!("{symbol} encode_args: {e:?}"))?;
         let outcome = set
             .artifact
             .execute(manifest.function_index, &words, profile)
-            .map_err(|e| format!("mbp_point_wire execute: {e:?}"))?;
+            .map_err(|e| format!("{symbol} execute: {e:?}"))?;
         match outcome {
             Outcome::Success { output, .. } => Ok(output),
-            other => Err(format!("mbp_point_wire: {other:?}")),
+            other => Err(format!("{symbol}: {other:?}")),
         }
     }
 }

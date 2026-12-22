@@ -1388,7 +1388,7 @@ impl Parser<'_> {
                 extent: start.merge(self.previous()),
             });
         }
-        let (threat, goals) = self.threat_and_goals(&steps)?;
+        let (threat, goals) = self.threat_and_goals()?;
         self.expect(&TokenKind::RBrace, "`}` after the protocol")?;
         self.module.counters |= (self.tokens[first..self.pos].iter())
             .any(|token| [counter::NAME, counter::BYTES].contains(&token.text));

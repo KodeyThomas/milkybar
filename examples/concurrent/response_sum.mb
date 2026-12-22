@@ -9,8 +9,6 @@
 protocol ResponseSum {
     group G = Ristretto255 encoding ristretto255 hash sha256;
 
-    threat { sessions S = 2; interleave; }
-
     role S {
         secret x = random(Scalar);
         public X = x * G;
@@ -28,7 +26,7 @@ protocol ResponseSum {
             let s1 = k1 + hash_scalar("sum-1", X, R1) * x;
             let s2 = k2 + hash_scalar("sum-2", X, k2 * G) * x;
         }
-        S -> V: R1, s1, s2;
+        S -> V: R1; S -> V: s1; S -> V: s2;
         V {
             let s = s1 + s2;
         }
@@ -38,5 +36,6 @@ protocol ResponseSum {
         assert s1 * G == R1 + hash_scalar("sum-1", X, R1) * X;
     }
 
+    threat { sessions S = 2; interleave; }
     goal soundness V accepts => knows S.x;
 }

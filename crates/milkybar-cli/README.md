@@ -643,7 +643,7 @@ of a secret that is not a draw. An `assert` may read a secret, since its outcome
 the protocol of the root file. Check a file that it imports on its own to judge a protocol there.
 
 After the verification blocks a protocol can state a threat model and goals
-([rules J1 to J7](../../docs/single-language/SPEC.md#threats-and-goals)):
+([rules J1 to J10](../../docs/single-language/SPEC.md#threats-and-goals)):
 
 ```text
 threat { sessions Prover = 2, Verifier = 2; network active; }
@@ -653,11 +653,25 @@ goal agreement Verifier accepts with Prover on { X, R, c, s };
 ```
 
 `check` reports an unknown name, a goal that cannot be checked (`M0802`), different session counts
-(`M0801`) and secrecy of a `public` value (`M0803`). It decides no goal, and `scan` does not read
-unified roots yet. Goals change no run. The session counts do count for a `nonce` that a role
+(`M0801`) and secrecy of a `public` value (`M0803`). It decides no goal; [`scan --unified`](#scan-a-unified-root)
+does. Goals change no run. The session counts do count for a `nonce` that a role
 declares outside a step (`M0502`). `build` records the block and the goals. It refuses `interleave`,
-`rom programmable` and `never`, which its manifest cannot hold. A compromise `after step` and the
-goals `forward` and `healing` are not available.
+`rom programmable` and `never`, which its manifest cannot hold.
+
+A compromise can also start at a step:
+
+```text
+threat { network passive; corrupt Bob after step exchange; leak Alice.x after step exchange; }
+
+goal secrecy Alice.k forward;
+goal secrecy Alice.k forward after step exchange;
+goal secrecy Alice.new healing after step exchange;
+```
+
+`forward` asks whether the value survives a later leak of everything declared in the roles, and
+`healing` whether a role recovers after its corruption. `check` reports an unknown step (`M0304`)
+and a `healing` goal for a value that the role already holds when the step ends (`M0802`). `build`
+records `forward` and a timed `leak`. It refuses a timed `corrupt` and a goal that names a step.
 
 `run --tamper VAR` changes each message that a step sends as `VAR`, and `--drop VAR` withholds
 it. Both can be repeated, and work on a build as well:
@@ -751,7 +765,7 @@ role Worker {
 - `verify Role { .. }` reads the committed state of the role after the last event.
 
 Role families, imports, helpers in a role and `nonce` are not available with handlers yet.
-`threat` and `goal` are checked but no command decides them.
+`threat` and `goal` are checked but no command decides them, and `scan` refuses the protocol (`L0460`).
 
 `run` needs the events, in the shape of
 [a closed schema](../../docs/single-language/schemas/events-v1.schema.json):
@@ -791,6 +805,27 @@ committed. With `--seed` a run repeats byte for byte. Slot k of its draws is byt
 64k + 63 of the stream, and a rejected entry gives none back. `--tamper`, `--drop` and `--trace` act on
 the steps of a protocol, so `--events` refuses them. To test a changed or lost message, change the
 event list.
+
+### Scan a unified root
+
+`scan FILE --unified` decides the goals of the root protocol. The options, the text, the `--json`
+lines and the [exit codes](#milkybar-scan-exit-codes) are those of a legacy root. It takes no
+`--project`.
+
+The errors `M0501` to `M0505`, and other secret flows in the generated code, do not stop a scan: the
+header counts them, and the attack that they permit is found and replayed. After any other error
+of `check`, `scan` prints the diagnostics, gives no verdict and exits 1.
+
+The engines read scalars, points, `Bytes<N>`, `Counter`, `bool`, the operations on them, their hashes
+and persistent fields of these types. If the protocol uses anything else, such as an integer, `!`,
+`if` or a mutable variable, every goal is `UNSUPPORTED`
+and the reason names the first such construct
+([K2](../../docs/single-language/SPEC.md#codes-for-the-label-checks)):
+
+```text
+  line 19: secrecy Client.x  UNSUPPORTED
+      no analysis exists for `!` at line 11
+```
 
 ### Integers above 256 bits
 
