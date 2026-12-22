@@ -4,12 +4,14 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::fs;
 use std::path::Path;
 
-use common::repo_root;
+use common::{repo_root, run_at_repo_root};
 use milkybar_proto::plan::compile;
 
 const PAGE: &str = "10a-conformance.md";
 
-const REFUSED: [(&str, &str, &str, &str); 17] = [
+const SCAN: &str = "Scan of a unified root";
+
+const REFUSED: [(&str, &str, &str, &str); 16] = [
     (
         "Traits and operators",
         "",
@@ -53,12 +55,6 @@ const REFUSED: [(&str, &str, &str, &str); 17] = [
         "Role families",
         "protocol P { role A {} ",
         "role Worker[2] = Counting(desk = A);",
-        " }",
-    ),
-    (
-        "Goals",
-        "protocol P { role A {} role B {} step s { A { let x = true; } A -> B: x; } ",
-        "goal secrecy A.x;",
         " }",
     ),
     (
@@ -243,8 +239,15 @@ fn every_listed_test_exists_and_every_named_test_is_listed() {
 fn what_a_case_waits_for_is_still_refused() {
     let page = page(PAGE);
     let waiting: BTreeSet<_> = table(&page, "Waiting").map(|row| row[0]).collect();
-    let known: BTreeSet<_> = REFUSED.iter().map(|(name, ..)| *name).collect();
+    let refused = REFUSED.iter().map(|(name, ..)| *name);
+    let known: BTreeSet<_> = refused.chain([SCAN]).collect();
     assert_eq!(waiting, known);
+    let scan = run_at_repo_root(&["scan", "examples/unified/approval.mb", "--unified"]);
+    let errors = String::from_utf8_lossy(&scan.stderr);
+    assert!(
+        !scan.status.success() && errors.contains("unknown flag '--unified'"),
+        "{SCAN} is accepted; cover its cases as {PAGE} describes: {errors}"
+    );
     for (name, before, construct, after) in REFUSED {
         let source = format!("{before}{construct}{after}");
         let result = compile("main.mb", |path| {

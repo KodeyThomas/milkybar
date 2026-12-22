@@ -314,3 +314,23 @@ fn a_probe_is_a_legacy_protocol_that_needs_its_family() {
         assert!(needs.contains(&family), "{family:?}: {needs:?}");
     }
 }
+
+#[test]
+fn a_changed_threat_or_goal_is_another_engine_input() {
+    let path = "examples/goals/schnorr.mb";
+    let legacy = std::fs::read_to_string(repo_root().join(path)).expect("example");
+    let text = milkybar_convert::convert(&legacy).expect("a converted example");
+    for (from, to) in [
+        ("network active;", "network passive;"),
+        ("network active;", "network active; interleave;"),
+        ("goal secrecy Prover.x;", "goal secrecy Prover.k;"),
+        ("goal secrecy Prover.x;", ""),
+        (" };\n}", " } non_injective;\n}"),
+    ] {
+        assert_eq!(text.matches(from).count(), 1, "{from}: {text}");
+        let changed = text.replace(from, to);
+        let settled = settle(path, &changed).expect("every family of this root has landed");
+        let failure = compare(path, &legacy, &changed, &settled).expect_err(to);
+        assert!(failure.starts_with(&format!("{path}: scan: ")), "{failure}");
+    }
+}

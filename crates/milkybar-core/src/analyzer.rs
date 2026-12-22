@@ -3347,6 +3347,9 @@ impl<'a> Ctx<'a> {
                 self.goal_expr(left);
                 self.goal_expr(right);
             }
+            ExprKind::Call { callee, args } if callee.name == ast::OPAQUE => {
+                args.iter().skip(1).for_each(|arg| self.goal_expr(arg));
+            }
             ExprKind::Call { callee, args } => {
                 if !matches!(
                     callee.name.as_str(),

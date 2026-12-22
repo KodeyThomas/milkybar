@@ -4,6 +4,7 @@ use std::io::Write;
 use std::path::{Path, PathBuf};
 
 use milkybar_lang::module::relative;
+use milkybar_lang::preview::MAX_SESSIONS;
 use milkybar_lang::{SourceMap, Type};
 use milkybar_lower::{ArgLayout, Manifest, ResultLayout};
 use milkybar_proto::drive::Schedule;
@@ -403,6 +404,42 @@ fn text<'a>(json: &'a Json, key: &str) -> Result<&'a str, String> {
     Ok(value)
 }
 
+fn is_known_threat(threat: &Json) -> Result<bool, String> {
+    for role in threat.get("corrupt")?.arr()? {
+        role.str()?;
+    }
+    for session in threat.get("sessions")?.arr()? {
+        text(session, "role")?;
+        if !(1..=u64::from(MAX_SESSIONS)).contains(&session.get("sessions")?.num()?) {
+            return Ok(false);
+        }
+    }
+    for leak in threat.get("leaks")?.arr()? {
+        text(leak, "owner")?;
+        text(leak, "var")?;
+        if *leak.get("after_step")? != Json::Null {
+            return Ok(false);
+        }
+    }
+    let passive = flag(threat, "passive")?;
+    Ok(match threat.get("network")? {
+        Json::Null => !passive,
+        network => network.str()? == if passive { "passive" } else { "active" },
+    })
+}
+
+fn is_known_goal(goal: &Json) -> Result<bool, String> {
+    let count = |key| Ok::<_, String>(goal.get(key)?.arr()?.len());
+    let (roles, vars) = (count("roles")?, count("vars")?);
+    let is_complete = match goal.get("kind")?.str()? {
+        "secrecy" | "zero_knowledge" => (roles, vars) == (1, 1),
+        "soundness" => (roles, vars) == (2, 1),
+        "agreement" => roles == 2 && vars > 0,
+        _ => false,
+    };
+    Ok(is_complete && !flag(goal, "forward")?)
+}
+
 fn inventory<'a>(
     json: &'a Json,
     key: &str,
@@ -649,18 +686,17 @@ impl Bundle {
         if digests(nested, "files")? != digests(outer, "sources")? {
             return Err("the manifests disagree on the sources".into());
         }
-        let needs = |key| -> Result<bool, String> {
-            Ok(match nested.get(key)? {
-                Json::Null => false,
-                Json::Arr(items) => !items.is_empty(),
-                _ => true,
-            })
-        };
-        for key in ["goals", "threat"] {
-            if needs(key)? {
-                return Err(unsupported(format!(
-                    "`{key}` is not supported in a unified build"
-                )));
+        let threat = nested.get("threat")?;
+        if *threat != Json::Null && !is_known_threat(threat).unwrap_or(false) {
+            return Err(unsupported(
+                "this `threat` is not supported in a unified build".into(),
+            ));
+        }
+        for goal in nested.get("goals")?.arr()? {
+            if !is_known_goal(goal).unwrap_or(false) {
+                return Err(unsupported(
+                    "one of the `goals` is not supported in a unified build".into(),
+                ));
             }
         }
         Ok(())
