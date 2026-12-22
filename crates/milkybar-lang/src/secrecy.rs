@@ -143,12 +143,14 @@ struct Site {
 enum Tree {
     Leaf(Mask),
     Fields(Vec<Self>),
+    /// Values of different structures under one name.
+    Mixed(Mask),
 }
 
 impl Tree {
     fn flat(&self) -> Mask {
         match self {
-            Self::Leaf(m) => *m,
+            Self::Leaf(m) | Self::Mixed(m) => *m,
             Self::Fields(v) => v.iter().fold(0, |a, t| a | t.flat()),
         }
     }
@@ -159,10 +161,12 @@ impl Tree {
             (Self::Fields(a), Self::Fields(b)) if a.len() == b.len() => {
                 Self::Fields(a.iter().zip(b).map(|(x, y)| x.join(y)).collect())
             }
-            (Self::Leaf(m), Self::Fields(v)) | (Self::Fields(v), Self::Leaf(m)) => {
+            (Self::Leaf(m), Self::Fields(v)) | (Self::Fields(v), Self::Leaf(m))
+                if *m == 0 || !v.is_empty() =>
+            {
                 Self::Fields(v.iter().map(|t| t.join(&Self::Leaf(*m))).collect())
             }
-            _ => Self::Leaf(self.flat() | other.flat()),
+            _ => Self::Mixed(self.flat() | other.flat()),
         }
     }
 
@@ -174,13 +178,18 @@ impl Tree {
     }
 
     fn map(&self, f: &impl Fn(Mask) -> Mask) -> Self {
-        self.expand(&|m| Self::Leaf(f(m)))
+        match self {
+            Self::Leaf(m) => Self::Leaf(f(*m)),
+            Self::Fields(v) => Self::Fields(v.iter().map(|t| t.map(f)).collect()),
+            Self::Mixed(m) => Self::Mixed(f(*m)),
+        }
     }
 
     fn expand(&self, f: &impl Fn(Mask) -> Self) -> Self {
         match self {
             Self::Leaf(m) => f(*m),
             Self::Fields(v) => Self::Fields(v.iter().map(|t| t.expand(f)).collect()),
+            Self::Mixed(m) => Self::Mixed(f(*m).flat()),
         }
     }
 
@@ -192,7 +201,7 @@ impl Tree {
                 fs[i] = fs[i].update(rest, v);
                 Self::Fields(fs)
             }
-            _ => Self::Leaf(self.flat() | v.flat()),
+            _ => self.join(&Self::Leaf(v.flat())),
         }
     }
 }
