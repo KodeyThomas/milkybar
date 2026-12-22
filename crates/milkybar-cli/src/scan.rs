@@ -60,6 +60,10 @@ pub struct Subject<'a> {
     /// The errors of the static checks, none of which stops a scan.
     pub errors: Vec<Diagnostic>,
     pub check: &'a str,
+    /// Why the engine cannot read this protocol.
+    pub unsupported: Option<String>,
+    /// Gives the names of `protocol` in a text the spelling of `source`.
+    pub as_written: fn(&mut String),
     pub compile: &'a dyn Fn(&milkybar_vm::Profile) -> Result<Compiled, NotCompiled>,
 }
 
@@ -76,6 +80,8 @@ pub fn main(path: &str, args: &Args) -> ! {
         protocol: &protocol,
         errors,
         check: "milkybar check",
+        unsupported: None,
+        as_written: |_| {},
         compile: &|profile| confirm_vm::generated(&protocol, profile),
     };
     request.fulfil(&subject)
@@ -105,11 +111,18 @@ impl Request<'_> {
             vm.ill_formed(&ill_formed);
         }
         let seed = crate::resolve_seed(self.seed);
-        let (mut report, disagreements) = self.search(subject, &options, seed);
+        let (mut report, mut disagreements) = if let Some(why) = &subject.unsupported {
+            let verdict = Verdict::Unsupported(why.clone());
+            let report = AttackReport::unsearched(protocol, &verdict);
+            let none = report.results.iter().map(|_| None).collect();
+            (report, none)
+        } else {
+            self.search(subject, &options, seed)
+        };
         let conflicts = engine::conflicts(&disagreements);
 
         let vm = &mut self.vm;
-        let replays: Vec<_> = (report.results.iter())
+        let mut replays: Vec<_> = (report.results.iter())
             .map(|r| match (&r.verdict, vm.as_mut()) {
                 (Verdict::Violated { attack_trace, .. }, Some(vm)) => {
                     let replay = vm.confirm(subject.compile, subject.source, attack_trace);
@@ -122,6 +135,19 @@ impl Request<'_> {
             for (r, replay) in report.results.iter_mut().zip(&replays) {
                 confirm_vm::require_replay(&mut r.verdict, replay.as_ref());
             }
+        }
+        let as_written = subject.as_written;
+        report.notes.iter_mut().for_each(as_written);
+        for result in &mut report.results {
+            as_written(&mut result.goal);
+            result.verdict.rename(as_written);
+        }
+        for (replay, _) in replays.iter_mut().flatten() {
+            replay.rename(as_written);
+        }
+        for differ in disagreements.iter_mut().flatten() {
+            differ.ast.rename(as_written);
+            differ.vm.rename(as_written);
         }
         let rows: Vec<_> = (report.results.iter().zip(&replays))
             .zip(&disagreements)
@@ -199,6 +225,9 @@ impl Request<'_> {
 
     fn print_view(&self, subject: &Subject, report: &AttackReport, rows: &[Row], seed: [u8; 32]) {
         let mut fields = attack_header::fields(subject.protocol, report.sessions);
+        for (_, field) in &mut fields {
+            (subject.as_written)(field);
+        }
         if self.engine != Engine::Ast {
             fields.push(("engine", self.engine.name().to_string()));
         }
@@ -237,8 +266,14 @@ fn static_errors(subject: &Subject) -> Option<String> {
     })
 }
 
+fn header(subject: &Subject, report: &AttackReport) -> [String; 2] {
+    let mut lines = attack_header::lines(subject.protocol, report.sessions);
+    lines.iter_mut().for_each(subject.as_written);
+    lines
+}
+
 fn print_json(subject: &Subject, report: &AttackReport, rows: &[Row], engine: Engine) {
-    for h in attack_header::lines(subject.protocol, report.sessions) {
+    for h in header(subject, report) {
         eprintln!("note: {h}");
     }
     if !subject.errors.is_empty() {
@@ -257,7 +292,7 @@ fn print_json(subject: &Subject, report: &AttackReport, rows: &[Row], engine: En
 
 fn print_text(subject: &Subject, report: &AttackReport, rows: &[Row], engine: Engine) {
     println!("protocol {}", subject.protocol.name.name);
-    for h in attack_header::lines(subject.protocol, report.sessions) {
+    for h in header(subject, report) {
         println!("  {h}");
     }
     if engine != Engine::Ast {

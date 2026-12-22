@@ -37,6 +37,12 @@ impl Replay {
         }
     }
 
+    pub fn rename(&mut self, rename: impl Fn(&mut String)) {
+        if let Self::NotReproduced(why) | Self::Unknown(why) | Self::Skipped(why) = self {
+            rename(why);
+        }
+    }
+
     pub fn status(&self) -> &'static str {
         match self {
             Self::Confirmed { .. } => "confirmed",

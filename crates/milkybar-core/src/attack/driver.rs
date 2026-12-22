@@ -274,22 +274,8 @@ pub(super) fn attack_in<R: RngCore + CryptoRng, F: Field, S: RunSource<F>>(
         }
     }
     if let Some(why) = super::state::outside(proto).or_else(|| super::bytes::outside(proto)) {
-        return Ok(AttackReport {
-            results: proto
-                .goals
-                .iter()
-                .map(|g| GoalResult {
-                    goal: describe(g),
-                    span: g.span,
-                    verdict: Verdict::Unknown(format!("not analysed: {why}")),
-                })
-                .collect(),
-            configs: 0,
-            exhaustive: false,
-            sessions: settings.sessions,
-            notes: Vec::new(),
-            replay_required: false,
-        });
+        let verdict = Verdict::Unknown(format!("not analysed: {why}"));
+        return Ok(AttackReport::unsearched(proto, &verdict));
     }
     let prims = symmetric::uses_primitives(proto);
     let slots = send_slots(proto);

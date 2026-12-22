@@ -4,14 +4,12 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::fs;
 use std::path::Path;
 
-use common::{repo_root, run_at_repo_root};
+use common::repo_root;
 use milkybar_lang::preview::Checked;
 use milkybar_lang::property::Domain;
 use milkybar_proto::plan::compile;
 
 const PAGE: &str = "10a-conformance.md";
-
-const SCAN: &str = "Scan of a unified root";
 
 const REFUSED: [(&str, &str, &str, &str); 15] = [
     (
@@ -248,15 +246,8 @@ fn unenumerated(checked: &Checked) -> Option<usize> {
 fn what_a_case_waits_for_is_still_refused() {
     let page = page(PAGE);
     let waiting: BTreeSet<_> = table(&page, "Waiting").map(|row| row[0]).collect();
-    let refused = REFUSED.iter().map(|(name, ..)| *name);
-    let known: BTreeSet<_> = refused.chain([SCAN]).collect();
-    assert_eq!(waiting, known);
-    let scan = run_at_repo_root(&["scan", "examples/unified/approval.mb", "--unified"]);
-    let errors = String::from_utf8_lossy(&scan.stderr);
-    assert!(
-        !scan.status.success() && errors.contains("unknown flag '--unified'"),
-        "{SCAN} is accepted; cover its cases as {PAGE} describes: {errors}"
-    );
+    let refused: BTreeSet<_> = REFUSED.iter().map(|(name, ..)| *name).collect();
+    assert_eq!(waiting, refused);
     for (name, before, construct, after) in REFUSED {
         let source = format!("{before}{construct}{after}");
         let result = compile("main.mb", |path| {
