@@ -139,7 +139,7 @@ fn const_str(v: &ConstValue, ty: &Type, structs: &[ir::StructDef]) -> String {
             let items: Vec<String> = items.iter().map(|i| const_str(i, elem, structs)).collect();
             format!("[{}]", items.join(", "))
         }
-        (ConstValue::Struct(items), Type::Struct(id)) => {
+        (ConstValue::Struct(_, items), Type::Struct(id)) => {
             let fields: Vec<String> = items
                 .iter()
                 .zip(&structs[*id].fields)

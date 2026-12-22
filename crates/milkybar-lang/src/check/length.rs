@@ -178,7 +178,7 @@ fn describe(value: &ConstValue) -> &'static str {
         ConstValue::Bytes(_) => "`bytes`",
         ConstValue::Unit => "`()`",
         ConstValue::Array(_) => "an array",
-        ConstValue::Struct(_) => "a struct",
+        ConstValue::Struct(..) => "a struct",
         ConstValue::Field(..) => "a field value",
     }
 }

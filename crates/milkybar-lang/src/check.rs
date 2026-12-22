@@ -112,7 +112,7 @@ fn const_words(v: &ConstValue) -> u64 {
         ConstValue::Int(..) | ConstValue::Field(..) | ConstValue::Bool(_) | ConstValue::Unit => 1,
         ConstValue::Bytes(b) => bytes_words(b.len()),
         ConstValue::Array(items) => 1 + items.iter().map(const_words).sum::<u64>(),
-        ConstValue::Struct(items) => 1 + items.iter().map(const_words).sum::<u64>(),
+        ConstValue::Struct(_, items) => 1 + items.iter().map(const_words).sum::<u64>(),
     }
 }
 
@@ -1132,9 +1132,9 @@ impl<'a, N: Size> Checker<'a, N> {
                 }
                 Some(ConstValue::Array(out))
             }
-            (ConstValue::Struct(items), Type::Struct(id)) => {
-                if items.len() != self.structs[*id].fields.len() {
-                    self.const_mismatch(name, ty, span);
+            (ConstValue::Struct(actual, items), Type::Struct(id)) => {
+                if actual != id {
+                    self.type_mismatch(ty, &Type::Struct(*actual), span);
                     return None;
                 }
                 let field_types: Vec<Type<N>> = self.structs[*id]
@@ -1146,7 +1146,7 @@ impl<'a, N: Size> Checker<'a, N> {
                 for (item, fty) in items.iter().zip(&field_types) {
                     out.push(self.validate_const(item.clone(), fty, name, span)?);
                 }
-                Some(ConstValue::Struct(out))
+                Some(ConstValue::Struct(*id, out))
             }
             _ => {
                 self.const_mismatch(name, ty, span);
@@ -1376,7 +1376,7 @@ impl<'a, N: Size> Checker<'a, N> {
                 }
                 let items: Vec<ConstValue> = ordered.into_iter().map(|o| o.unwrap()).collect();
                 self.charge_const_size(1, *span)?;
-                Some(ConstValue::Struct(items))
+                Some(ConstValue::Struct(id, items))
             }
             ast::Expr::ArrayLit { elements, span } => {
                 let elem_expected = match expected {
