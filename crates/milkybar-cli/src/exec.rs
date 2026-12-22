@@ -370,6 +370,7 @@ fn parse_sidecar(json: &Json, tables: &Json) -> Result<Sidecar, String> {
             function: function.str()?.to_string(),
             scope,
             span: Span::new(0, 0),
+            blame: None,
         });
     }
     let functions = tuples::<3>(tables, "functions")?

@@ -293,7 +293,7 @@ pub const REGISTRY: &[Code] = &[
     Code {
         code: SECRET_ASSERT,
         title: "`assert` on a secret",
-        explanation: "Whether an `assert` traps reveals its condition, so the condition must be public.",
+        explanation: "Whether an `assert` traps reveals its condition, so the condition must be public. The same holds for a `requires` or `ensures` clause, whether or not contracts are evaluated.",
     },
     Code {
         code: SECRET_TO_PUBLIC,
@@ -830,7 +830,7 @@ orderings take only `Counter`s. An integer literal is a `Counter` where one is e
     Code {
         code: ENTRY_REJECTED,
         title: "assertion failed",
-        explanation: "An `assert` was false while a role entry, a `test` or a `property` ran. The site is that `assert`, which may be in a called function. A rejected entry discards its writes and sends, and its role stops.",
+        explanation: "An `assert` was false while a role entry, a `test` or a `property` ran. The site is that `assert`, which may be in a called function. With `--contracts`, the site can also be a false `requires` or `ensures` clause; the related site is then the call or the return that broke it. A rejected entry discards its writes and sends, and its role stops.",
     },
     Code {
         code: ROLE_BLOCKED,

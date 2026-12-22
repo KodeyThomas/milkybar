@@ -311,6 +311,8 @@ never a program. The secrecy check then runs as it does for `milkybar compile`.
 - `Direct::lower(profile)` gives the `Artifacts` that `artifact::Vm` runs, one
   per acting role. `Artifacts::source` is empty: spans index `Artifacts::sources`,
   the user's files.
+- `Direct::with_contracts()` gives the same protocol with the contracts of the functions its
+  entries call turned into assertions, by `milkybar_lang::contract::enforce`.
 - `Direct::run_with(exec, draws, network)` also takes the source of the draws. It is asked
   for a draw when an entry that takes it or a later one starts, so the order is that of the
   source, and never for a draw of a role that has stopped. An entry takes all its draws when it starts

@@ -359,6 +359,33 @@ if the filter excludes all of them, the property is `incomplete` with the reason
 cannot be sampled and is `unsupported`. The JSON record has mode `sample` and a `sampling`
 object with the sampler, the seed and `N`. `--max-cases` cannot be combined with `--samples`.
 
+A function can state what it needs and what it returns. Every `requires` clause goes before
+every `ensures` clause, and only the latter can name `result`:
+
+```text
+fn square(x: u64) -> u64
+    requires x <= 100u64
+    ensures result <= 10000u64
+{
+    return x * x;
+}
+```
+
+Every command type-checks these contracts and checks their secrecy, but nothing evaluates
+them by default: `check`, `test`, `build` and `run` print `unchecked: contract of square`.
+With `--contracts`, `test`, `run` and `build` evaluate them in every function that is
+called, imported ones included. Preconditions run in order before the body, postconditions
+in order at each return. A false one is a failure like a false assertion, never an excluded
+input, and rejects a role entry. The site is the clause, and the related site is the call
+that broke a precondition or the return that broke a postcondition. Evaluating a contract
+costs gas and call depth.
+
+The JSON `property` record and `build.json` give the mode as `contracts`. A build evaluates
+its contracts whenever it runs, so `run DIR` does not take the flag. Its manifests have no
+place for the kind of a clause, so a false one is reported there as an assertion, with the
+line of the clause. `check --all --contracts` lowers and verifies the program that way
+without running it.
+
 Functions, role computations and messages take `bool`, the integers `u8`, `u16`,
 `u32`, `u64`, `u128` and `u256`, their signed counterparts `i8` to `i256`, arrays
 `[T; N]`, `struct` items and the types of `field` items. An integer is sent as exactly its

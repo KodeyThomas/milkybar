@@ -302,35 +302,44 @@ fn now(set: u8) -> u8 { let send = set; return send; }";
 }
 
 #[test]
-fn clauses_of_later_stages_are_unsupported() {
-    for (source, clause) in [
+fn a_property_has_no_contract_and_no_effects() {
+    let contract = |clause| format!("only a function has a `{clause}` clause");
+    let effects = "the `effects` clause is not supported in the Preview subset".to_string();
+    for (source, clause, code, message) in [
         (
             "property p(x: u8) requires true { assert true; }",
             "requires",
+            codes::SYNTAX,
+            contract("requires"),
         ),
         (
             "property p(x: u8) where x < 9 requires true { assert true; }",
             "requires",
+            codes::SYNTAX,
+            contract("requires"),
         ),
-        ("property p(x: u8) ensures true { assert true; }", "ensures"),
+        (
+            "property p(x: u8) ensures true { assert true; }",
+            "ensures",
+            codes::SYNTAX,
+            contract("ensures"),
+        ),
         (
             "property p(x: u8) effects(state) { assert true; }",
             "effects",
+            codes::UNSUPPORTED,
+            effects.clone(),
         ),
-        ("fn f(x: u8) -> u8 requires x < 9 { return x; }", "requires"),
         (
-            "fn f(x: u8) -> u8 ensures result < 9 { return x; }",
-            "ensures",
+            "fn f(x: u8) -> u8 effects(state) requires x < 9 { return x; }",
+            "effects",
+            codes::UNSUPPORTED,
+            effects,
         ),
     ] {
-        let expected = [(
-            codes::UNSUPPORTED,
-            Stage::Parse,
-            source.find(clause).unwrap(),
-        )];
+        let expected = [(code, Stage::Parse, source.find(clause).unwrap())];
         assert_eq!(rejected(source), expected, "{source}");
         let errors = (load(&[("main.mb", source)]).checked).unwrap_err();
-        let expected = format!("the `{clause}` clause is not supported in the Preview subset");
-        assert_eq!(errors[0].message, expected);
+        assert_eq!(errors[0].message, message);
     }
 }

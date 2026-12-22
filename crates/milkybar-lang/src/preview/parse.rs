@@ -10,8 +10,8 @@ use std::ops::Range;
 use milkybar_source::scan::{self, ExprKind, ScanDiagnostic, Token, TokenKind};
 
 use crate::ast::{
-    BinOp, Block, ConstDef, ConstKind, ConstParam, Expr, FieldDecl, FuncDef, Generics, Import,
-    Length, Param, Predicate, Stmt, StructDef, TestDef, Type, UnOp,
+    BinOp, Block, Clause, ConstDef, ConstKind, ConstParam, Contract, Expr, FieldDecl, FuncDef,
+    Generics, Import, Length, Param, Predicate, Stmt, StructDef, TestDef, Type, UnOp,
 };
 use crate::int::IntType;
 use crate::preview::{Action, Protocol, Role, RoleBlock, RoleRef, Send, Step, Verify};
@@ -791,9 +791,10 @@ impl Parser<'_> {
         } else {
             Type::Unit
         };
-        self.refuse_clause(&["effects"])?;
+        self.refuse_effects()?;
         let predicates = self.predicates()?;
-        self.refuse_clause(&["effects", "requires", "ensures"])?;
+        let contract = self.contract()?;
+        self.refuse_effects()?;
         self.returns = true;
         let body = self.block()?;
         self.returns = false;
@@ -806,10 +807,36 @@ impl Parser<'_> {
             },
             params,
             ret,
+            contract,
             body,
             span: at,
         });
         Ok(())
+    }
+
+    fn contract(&mut self) -> Result<Contract, Diagnostic> {
+        let contract = Contract {
+            requires: self.clauses("requires")?,
+            ensures: self.clauses("ensures")?,
+        };
+        if self.at_word("requires") {
+            let message = "a `requires` clause goes before every `ensures` clause";
+            return Err(Diagnostic::error(codes::SYNTAX, message, self.span()));
+        }
+        Ok(contract)
+    }
+
+    fn clauses(&mut self, word: &str) -> Result<Vec<Clause>, Diagnostic> {
+        let mut clauses = Vec::new();
+        loop {
+            let at = self.span();
+            if !self.word(word) {
+                return Ok(clauses);
+            }
+            let cond = self.expr_before(false)?;
+            let span = at.merge(cond.span());
+            clauses.push(Clause { cond, span });
+        }
     }
 
     fn checks(&mut self, item: &str) -> Result<Block, Diagnostic> {
@@ -835,11 +862,20 @@ impl Parser<'_> {
         Ok(())
     }
 
-    fn refuse_clause(&self, clauses: &[&str]) -> Result<(), Diagnostic> {
-        match clauses.iter().find(|word| self.at_word(word)) {
-            Some(word) => Err(unsupported(&format!("the `{word}` clause"), self.span())),
-            None => Ok(()),
+    fn refuse_effects(&self) -> Result<(), Diagnostic> {
+        if self.at_word("effects") {
+            return Err(unsupported("the `effects` clause", self.span()));
         }
+        Ok(())
+    }
+
+    fn refuse_contract(&self) -> Result<(), Diagnostic> {
+        let Some(word) = (["requires", "ensures"].iter()).find(|word| self.at_word(word)) else {
+            return Ok(());
+        };
+        let message = format!("only a function has a `{word}` clause");
+        let error = Diagnostic::error(codes::SYNTAX, message, self.span());
+        Err(error.with_help("restrict the inputs of a property with `where`"))
     }
 
     fn property(&mut self) -> Result<(), Diagnostic> {
@@ -855,7 +891,8 @@ impl Parser<'_> {
         let effects = self.forbidden_effects(self.pos..end, &params);
         let (ret, body) = if effects.is_empty() {
             let filter = filtered.then(|| self.expr_before(false)).transpose()?;
-            self.refuse_clause(&["requires", "ensures", "effects"])?;
+            self.refuse_contract()?;
+            self.refuse_effects()?;
             let body = self.checks("property")?;
             match filter {
                 Some(filter) => (Type::Bool, admitted(filter, body)),
@@ -873,6 +910,7 @@ impl Parser<'_> {
             generics: Generics::default(),
             params,
             ret,
+            contract: Contract::default(),
             body,
             span,
         });

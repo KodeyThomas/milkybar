@@ -4,6 +4,7 @@ pub mod bounds;
 pub mod check;
 pub mod codes;
 pub mod constant;
+pub mod contract;
 pub mod field;
 pub mod int;
 pub mod integer;
@@ -46,6 +47,8 @@ pub const LEN: &str = "len";
 pub const CHECKED: &str = "Checked";
 
 pub(crate) const USIZE: &str = "usize";
+
+pub(crate) const RESULT: &str = "result";
 
 pub fn compile(source: &str) -> Result<ir::Program, Vec<Diagnostic>> {
     compile_root(module::SOURCE, |path| match path {

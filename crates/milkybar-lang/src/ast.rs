@@ -140,6 +140,19 @@ pub struct Param {
     pub span: Span,
 }
 
+/// The clauses between the signature of a function and its body.
+#[derive(Debug, Clone, Default)]
+pub struct Contract {
+    pub requires: Vec<Clause>,
+    pub ensures: Vec<Clause>,
+}
+
+#[derive(Debug, Clone)]
+pub struct Clause {
+    pub cond: Expr,
+    pub span: Span,
+}
+
 #[derive(Debug, Clone)]
 pub struct FuncDef {
     pub public: bool,
@@ -147,6 +160,7 @@ pub struct FuncDef {
     pub generics: Generics,
     pub params: Vec<Param>,
     pub ret: Type,
+    pub contract: Contract,
     pub body: Block,
     pub span: Span,
 }

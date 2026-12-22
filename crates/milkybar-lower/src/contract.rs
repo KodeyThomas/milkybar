@@ -132,6 +132,7 @@ impl<'a> Items<'a> {
 fn erase(f: &ir::FuncDef) -> ir::FuncDef {
     let mut f = f.clone();
     f.labels = ir::Labels::default();
+    f.contract = ir::Contract::default();
     erase_block(&mut f.body);
     f
 }

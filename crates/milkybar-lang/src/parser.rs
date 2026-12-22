@@ -380,6 +380,7 @@ impl<'t> Parser<'t> {
             },
             params,
             ret,
+            contract: Contract::default(),
             body,
             span: self.span_from(start),
         })

@@ -1153,6 +1153,7 @@ fn only_test_evaluates_a_property() {
         let stdout = String::from_utf8(out.stdout).unwrap();
         let unchecked = "unchecked: property small_cap";
         assert!(stdout.lines().any(|l| l == unchecked), "{stdout}");
+        assert!(!stdout.contains("unchecked: contract"), "{stdout}");
         assert_eq!(
             ws.stream(&format!("{command} --unified"))
                 .status("property"),
@@ -1245,6 +1246,226 @@ fn c16_a_false_assertion_reports_its_input_and_site() {
     assert_eq!((declared.line, declared.column), (6, 10));
     let err = ws.fails("test p.mb --unified", 1);
     assert!(err.contains("for x = 11, the assertion is false"), "{err}");
+}
+
+const CONTRACT_CAP: &str = "fn cap(x: u8) -> u8
+    ensures result <= 10u8
+{
+    if x > 10u8 {
+        return 10u8;
+    }
+    return x;
+}
+
+property small_cap(x: u8) {
+    assert cap(x) <= 10u8;
+}
+";
+
+#[test]
+fn c16_a_false_postcondition_reports_its_input_and_return() {
+    let ws = Workspace::new("c16_contract");
+    ws.write("p.mb", CONTRACT_CAP);
+    let (stream, property) = ws.property(" --contracts");
+    assert!(stream.ok && property.contracts, "{stream:?}");
+    assert_eq!(counts(&property), ("exhaustive", 256, 256, None));
+
+    ws.change("p.mb", "x > 10u8", "x > 11u8");
+    for (options, clause, sites) in [
+        ("", "assertion", &[(11, 5), (10, 10)][..]),
+        (" --contracts", "postcondition", &[(2, 5), (7, 5), (10, 10)]),
+    ] {
+        let (_, property) = ws.property(options);
+        assert_eq!(property.contracts, !options.is_empty());
+        assert_eq!(counts(&property), ("failed", 12, 11, Some(12)));
+        let reason = format!("for x = 11, the {clause} is false; 11 of 256 case(s) completed");
+        assert_eq!(property.reason, Some(reason));
+        for engine in ["", " --interpreter"] {
+            let stream = ws.stream(&format!("test p.mb --unified{options}{engine}"));
+            let [diagnostic] = &stream.diagnostics[..] else {
+                panic!("{stream:?}")
+            };
+            assert_eq!(diagnostic.code, "V0002");
+            let found: Vec<_> = (diagnostic.site.iter().chain(&diagnostic.related))
+                .map(|site| (site.line, site.column))
+                .collect();
+            assert_eq!(found, sites, "{options}{engine}");
+        }
+    }
+
+    ws.change("p.mb", "x > 11u8", "x > 10u8");
+    ws.change("p.mb", "result <= 10u8", "x != 206");
+    let (_, property) = ws.property(&format!(" --contracts{}", samples(4)));
+    assert!(property.contracts);
+    assert_eq!(counts(&property), ("failed", 3, 2, Some(3)));
+    let (_, property) = ws.property(&samples(4));
+    assert_eq!(counts(&property), ("sampled", 4, 4, None));
+}
+
+#[test]
+fn a_false_precondition_is_a_failure_and_never_an_excluded_input() {
+    let ws = Workspace::new("precondition");
+    ws.write(
+        "lib.mb",
+        "pub fn next(x: u8) -> u8\n    requires x < 200\n{\n    return x + 1;\n}\n",
+    );
+    for (root, attempt, excluded) in [
+        (
+            "property p(x: u8) where x > 2 { assert lib::next(x) > x; }\n",
+            201,
+            3,
+        ),
+        (
+            "property p(x: u8) where lib::next(x) > 3 { assert x > 2; }\n",
+            201,
+            3,
+        ),
+    ] {
+        ws.write("p.mb", &format!("import \"lib.mb\" as lib;\n{root}"));
+        let (stream, property) = ws.property(" --contracts");
+        let completed = attempt - 1 - excluded;
+        assert_eq!(
+            counts(&property),
+            ("failed", attempt, completed, Some(attempt))
+        );
+        assert_eq!(property.excluded, excluded);
+        let reason = property.reason.unwrap();
+        let expected = "for x = 200, the precondition is false; ";
+        assert!(reason.starts_with(expected), "{reason}");
+        let diagnostic = &stream.diagnostics[0];
+        let site = diagnostic.site.as_ref().unwrap();
+        assert_eq!((site.path.as_str(), site.line), ("lib.mb", 2));
+        let call = &diagnostic.related[0];
+        assert_eq!((call.path.as_str(), call.line), ("p.mb", 2));
+
+        let (_, property) = ws.property("");
+        let reason = property.reason.unwrap();
+        assert!(reason.starts_with("for x = 255, it trapped"), "{reason}");
+    }
+
+    let root = "property p(xs: [u8; 2]) { assert lib::next(xs[0]) > xs[0]; }\n";
+    ws.write("p.mb", &format!("import \"lib.mb\" as lib;\n{root}"));
+    let (_, property) = ws.property(&format!(" --contracts{}", samples(4)));
+    assert_eq!(counts(&property), ("failed", 2, 1, Some(2)));
+    let reason = property.reason.unwrap();
+    let expected = "for xs = [206, 29], the precondition is false; ";
+    assert!(reason.starts_with(expected), "{reason}");
+}
+
+#[test]
+fn a_changed_rule_breaks_its_contract_before_its_property() {
+    let ws = Workspace::new("quota");
+    let quota = "fn available(used: u8) -> bool
+    ensures result == (used < 2u8)
+{
+    return used < 2u8;
+}
+test \"last available slot\" { assert(available(1u8)); assert(!available(2u8)); }
+property limit(used: u8) { assert available(used) == (used < 2u8); }
+";
+    ws.write("p.mb", quota);
+    for options in ["", " --contracts"] {
+        let (stream, property) = ws.property(options);
+        assert!(stream.ok, "{stream:?}");
+        assert_eq!(counts(&property), ("exhaustive", 256, 256, None));
+    }
+    ws.change("p.mb", "return used < 2u8;", "return true;");
+    for (options, line) in [("", 7), (" --contracts", 2)] {
+        let (stream, property) = ws.property(options);
+        assert_eq!(counts(&property), ("failed", 3, 2, Some(3)));
+        assert_eq!(stream.status("test"), "failed");
+        let lines: Vec<_> = stream.sites().iter().map(|site| site.2).collect();
+        assert_eq!(lines, [if line == 2 { 2 } else { 6 }, line]);
+    }
+}
+
+const CONTRACT_PROTOCOL: &str = "pub fn half(x: u8) -> u8
+    requires x != 7
+    ensures result < 5
+{
+    return x / 2;
+}
+protocol P {
+    role A {}
+    role B {}
+    step s { A { let x = half(8); } A -> B: x; }
+    verify B { assert x == 4; }
+}
+";
+
+#[test]
+fn a_false_contract_rejects_an_entry_of_a_run_and_of_its_build() {
+    let ws = Workspace::new("contract_run");
+    ws.write("p.mb", CONTRACT_PROTOCOL);
+    let sent = "protocol P\n  [s] A -> B send x: 04\n  verify B: PASS\n";
+    assert_eq!(ws.passes("run p.mb --unified --contracts"), sent);
+    let unchecked = format!("unchecked: contract of half\n{sent}");
+    assert_eq!(ws.passes("run p.mb --unified"), unchecked);
+    ws.passes("check p.mb --unified --contracts --all --profile default");
+
+    ws.passes("build p.mb --unified --contracts --out o");
+    let checking = ws.selected("o/P");
+    assert_eq!(ws.passes("run o/P --unified"), sent);
+    let mode = |build: &Path| {
+        let manifest = fs::read_to_string(build.join("build.json")).unwrap();
+        let manifest = assert_build_manifest(&manifest);
+        manifest.get("contracts").unwrap() == &json::Json::Bool(true)
+    };
+    assert!(mode(&checking));
+    ws.passes("build p.mb --unified --out o");
+    assert_ne!(ws.selected("o/P"), checking);
+    assert!(!mode(&ws.selected("o/P")));
+
+    for (argument, assertion, clause, site) in [
+        ("half(7)", "x == 3", "precondition", (2, 10, 26)),
+        ("half(10)", "x == 5", "postcondition", (3, 5, 5)),
+    ] {
+        let changed = CONTRACT_PROTOCOL.replace("half(8)", argument);
+        ws.write("p.mb", &changed.replace("x == 4", assertion));
+        ws.passes("run p.mb --unified");
+        let stream = ws.stream("run p.mb --unified --contracts");
+        assert_eq!(stream.status("execute"), "failed");
+        let rejected = &stream.diagnostics[0];
+        let message = format!("`A_step_s_0` rejected: the {clause} of `half` is false");
+        assert_eq!(
+            (rejected.code.as_str(), &rejected.message),
+            ("V0002", &message)
+        );
+        let (line, related_line, related_column) = site;
+        assert_eq!(rejected.site.as_ref().unwrap().line, line);
+        let related = &rejected.related[0];
+        assert_eq!(
+            (related.line, related.column),
+            (related_line, related_column)
+        );
+
+        ws.passes("build p.mb --unified --out o");
+        ws.passes("run o/P --unified");
+        ws.passes("build p.mb --unified --contracts --out o");
+        let err = ws.fails("run o/P --unified", 1);
+        assert!(err.contains(&format!("(`p.mb` line {line})")), "{err}");
+    }
+}
+
+#[test]
+fn a_built_function_checks_the_call_of_its_host() {
+    let ws = Workspace::new("contract_entry");
+    ws.write("p.mb", CONTRACT_PROTOCOL);
+    for (mode, status) in [("", 0), (" --contracts", 2)] {
+        ws.passes(&format!("build p.mb --unified --out o --entry half{mode}"));
+        let artifact = ws.selected("o/half").join("half.mbvm");
+        let exec = |x: u8| {
+            let artifact = artifact.display();
+            ws.run(&format!(
+                "lower exec {artifact} --profile default --arg {x}"
+            ))
+        };
+        assert!(text(&exec(8)).contains("result: 4"));
+        for x in [7, 10] {
+            let out = exec(x);
+            assert_eq!(out.status.success(), status == 0, "{x}: {}", text(&out));
+        }
+    }
 }
 
 const BOUNDED_SQUARE: &str = "property bounded_square(x: u8) where x <= 15u8 {
@@ -2130,6 +2351,19 @@ fn usage_errors_precede_any_file_access_and_stream() {
         ("inspect absent.mb --ir", "`inspect` is a preview command"),
         ("check absent.mb --all", "`--all` needs --unified"),
         ("run absent.mb --json", "`--json` needs --unified"),
+        ("run absent.mb --contracts", "`--contracts` needs --unified"),
+        (
+            "check absent.mb --contracts",
+            "`--contracts` needs --unified",
+        ),
+        (
+            "check absent.mb --unified --json --contracts",
+            "`--contracts` needs --all",
+        ),
+        (
+            "run . --unified --json --contracts",
+            "`--contracts` cannot change a finished build",
+        ),
         (
             "run absent.mb --unified --json --tamper x",
             "`--tamper` is not available with --unified",
@@ -2171,7 +2405,14 @@ fn help_says_which_checks_each_command_makes() {
             "run",
             &["`test` blocks do not run", "not a protocol verdict"],
         ),
-        ("test", &["lower and verify", "the protocol do not run"]),
+        (
+            "test",
+            &[
+                "lower and verify",
+                "the protocol do not run",
+                "without it, contracts are only type-checked",
+            ],
+        ),
         (
             "build",
             &["lower and verify", "Neither tests nor the protocol run"],
