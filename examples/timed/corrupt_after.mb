@@ -2,13 +2,13 @@
 //   An ephemeral Diffie-Hellman exchange on a passive network; Bob is corrupted
 //   once step `exchange` has run, revealing his state then: the long-term sb
 //   and the session values y, Y and X.
-//   secrecy Alice.k: ATTACK. k = H("k", x*Y) = H("k", y*X), and y is revealed.
+//   secrecy Alice.k: VIOLATED. k = H("k", x*Y) = H("k", y*X), and y is revealed.
 //   secrecy Alice.sa: HOLDS. Alice is never corrupted and sa never leaves her.
 //   secrecy Bob.z: HOLDS. z is drawn in step `later`, after the corruption,
 //     and never sent; an untimed `corrupt Bob` would make this goal vacuous.
 //   agreement Alice accepts with Bob on {Y}: VACUOUS. Bob is corrupted before
 //     any `verify` block runs.
-// Expected milkybar: ATTACK, HOLDS, HOLDS, VACUOUS.
+// Expected milkybar: VIOLATED, HOLDS, HOLDS, VACUOUS.
 protocol CorruptAfter {
     group G = Ristretto255;
 

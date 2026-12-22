@@ -1,4 +1,4 @@
-// Ground truth: secrecy A.m ATTACK.
+// Ground truth: secrecy A.m VIOLATED.
 // Attack: Bp is unauthenticated; the attacker delivers Bp' = z*G, so a*Bp' + Bp' = z*Ap + z*G and
 // m = c - hash_scalar("pad", z*Ap + z*G).
 protocol P { group G = Ristretto255; role A { secret a = random(Scalar); secret m = random(Scalar); } role B { secret b = random(Scalar); }

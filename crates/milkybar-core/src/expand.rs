@@ -1382,8 +1382,8 @@ mod tests {
         let atk = attack::attack(&proto, &AttackOptions::default(), &mut OsRng).expect("attack");
         assert_eq!(atk.results.len(), 1);
         assert!(
-            matches!(atk.results[0].verdict, Verdict::Attack { .. }),
-            "expected soundness ATTACK, got {:?}",
+            matches!(atk.results[0].verdict, Verdict::Violated { .. }),
+            "expected soundness VIOLATED, got {:?}",
             atk.results[0].verdict
         );
     }

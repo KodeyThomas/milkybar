@@ -4,10 +4,10 @@
 //     a single equation cannot do.
 //   soundness Verifier accepts => knows Prover.x: HOLDS. Rewinding with the same nonce k
 //     and two distinct challenges gives s1 - s2 = (c1 - c2)*x, which extracts x.
-//   agreement Verifier accepts with Prover on {X, R, c, s}: ATTACK. The transcript is
+//   agreement Verifier accepts with Prover on {X, R, c, s}: VIOLATED. The transcript is
 //     malleable: tampering R -> R + G and s -> s + 1 still satisfies s*G = R + c*X, so the
 //     verifier accepts values no prover session ran with.
-// Expected milkybar: check accepts; secrecy HOLDS, soundness HOLDS, agreement ATTACK.
+// Expected milkybar: check accepts; secrecy HOLDS, soundness HOLDS, agreement VIOLATED.
 protocol SchnorrInteractive {
     group G = Ristretto255;
 

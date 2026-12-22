@@ -42,7 +42,7 @@ fn interleave(src: &str) -> String {
 #[test]
 fn interleaving_finds_the_dual_confirmation_splice() {
     let r = run_src(&interleave(DUAL));
-    let Verdict::Attack { attack_trace, .. } = verdict(&r, "agreement") else {
+    let Verdict::Violated { attack_trace, .. } = verdict(&r, "agreement") else {
         panic!("{:?}", verdict(&r, "agreement"))
     };
     assert!(attack_trace.wires.iter().any(|w| matches!(
@@ -215,6 +215,6 @@ fn a_declared_count_rejection_keeps_searching() {
     let src = include_str!("../../../../examples/heldout/q11_no_nonce_auth.mb");
     assert!(matches!(
         verdict(&run_src(&interleave(src)), "agreement"),
-        Verdict::Attack { .. }
+        Verdict::Violated { .. }
     ));
 }

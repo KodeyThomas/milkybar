@@ -16,7 +16,7 @@ Readers for old artifacts stay until the maintainer decides otherwise ([O7](SPEC
 
 ## What is missing
 
-A family is one or two reviewable changes. They are listed in the recommended order. **Spec first** means that no numbered rule covers the family, or an essential part of it, so a specification change has to land before the code.
+A family is one or two reviewable changes. They are listed in the recommended order. Numbered rules cover every family.
 
 ### Modules
 
@@ -37,8 +37,8 @@ The implementation checker, interpreter and lowering already handle everything h
 | Setup | Role bodies: `secret`, `public`, `nonce`, `let`, `random(T)` and `knows` | Types | Available in unified files for `bool`, integers and `[u8; N]`. Draw order. Until Secrecy lands, sending any value that depends on a draw or a secret is refused. | R3, R4, E7 |
 | Group | The `group` line, `Scalar`, `Point`, their operators and `inv`, for Ristretto255 | Setup and all module families, since the arithmetic is in `std/` | Invalid encodings and `inv(0)` must still reject | M16, M19, M21, M25 |
 | Secrecy | `reveal`, and the errors and warnings M0501–M0509 for leaked secrets, reused nonces and unsafe masks | Setup, Group | The highest in this list: a missed flow is a lost check. Build the [engine input](#scan) here and run the existing analyzer on it. Do not write a second set of rules. Keep the `$fn_` names of inlined bindings, since the analyzer uses them to see that a nonce was passed to `hash` by name. | [E3](SPEC.md#labels-in-sequential-protocols), K1, K2 |
-| Goals | `threat` and `goal`: parse, resolve, type-check | Secrecy | A declaration that is parsed and then ignored | **Spec first.** G3 and S2 mention them. No rule gives their syntax or meaning. |
-| Scan | [`milkybar scan` on a unified root](#scan) | Goals | Input that differs silently from what the engine gets today | O2 |
+| Goals | `threat` and `goal`: parse, resolve, type-check | Secrecy | A declaration that is parsed and then ignored | [J1–J7](SPEC.md#threats-and-goals), C115–C124 |
+| Scan | [`milkybar scan` on a unified root](#scan) | Goals | Input that differs silently from what the engine gets today | O2, J2, J7 |
 | Bytes | `Bytes<N>`, `++`, slices of fixed width | Buffers, Setup | Wrong width accepted at a delivery | T2, L3, L4, X2, X3, R6, M25 |
 | Hash | `hash`, `hash_scalar`, the `hash` line | Bytes, Group | A changed tag or framing changes every digest | Y1–Y4, M21 |
 | Shapes | `verify { ... }` over all roles, `Role.name` inside it, a protocol with no steps, an empty `verify` | Setup | Losing the vacuous-verdict examples by padding them | R3, R7–R9 |
@@ -47,7 +47,7 @@ The implementation checker, interpreter and lowering already handle everything h
 | Symmetric | `mac`, `kdf`, `aead`, `psk` | Bytes, Hash | A failed decryption must abort the role | Y5–Y8, V1 |
 | Asymmetric | `sig`, then `kem` | Bytes, Hash | ML-KEM and ECDSA must stay unavailable on the VM, not fail | Y5, Y9–Y11, O1 |
 | State | `state`, `set`, `Counter`, `be_bytes` | Hash | A rejected entry must not commit | R4, E5, E6, T3, V1, Y12 |
-| Timed | `after step`, `forward`, `healing` | Goals, Scan | Corruption at the wrong step | **Spec first**, together with Goals |
+| Timed | `after step`, `forward`, `healing` | Goals, Scan | Corruption at the wrong step | [J8–J10](SPEC.md#compromise-after-a-step), C125–C129 |
 | Tools | `run` with `--trace`, `--tamper` and `--drop`, gas reports for tests, `fuzz` and `lower ct` on unified roots | Scan | Scripts silently test less | O1. No example waits for it, but the [deletions](#what-can-be-deleted) do. |
 
 Groups do not have to wait for the generic `Group` trait. M21 fixes what the `group` line means, and its types can implement the trait once traits exist.
@@ -57,7 +57,18 @@ Groups do not have to wait for the generic `Group` trait. M21 fixes what the `gr
 - **Modules first.** Every group, hash and primitive operation is written in `lib/lang`. A unified program can only import those files once they parse as unified modules.
 - **Group before Bytes and Hash.** Almost every root declares a group. With Group, Secrecy, Goals and Scan in place, the first batch of examples converts together with its verdicts.
 - **Scan before Hash.** Later families then convert their examples in the same change and compare verdicts at once. Converting without `scan` would leave the verdicts untested.
-- **Specification changes in parallel.** Secrecy and Goals block the most roots, so write those rules while the module families are in progress.
+
+### Goals and Timed
+
+Three rules are stricter than the legacy frontend. No tracked root depends on the difference.
+
+| Decision | Legacy behaviour | Rules and cases | Family |
+|---|---|---|---|
+| `check` reports a goal without an acceptance condition and a `healing` value that is already bound | Only `scan` reports M0802 | J3, C118, C127 | Goals, Timed |
+| Reject a repeated setting, a goal of a role with itself, and an agreement on two types | Accepted | J1, J3, C116, C118 | Goals |
+| A role without a session count has the largest one, also for M0502 | `scan` does this, `check` assumes one session | J2, C123 | Goals |
+
+The threat block must reach the secrecy stage, because M0502 depends on it. `milkybar-proto-manifest-5` has no field for `interleave`, `rom`, a timed corruption, the step of a timed goal or the expression of `never`. A unified build that contains one stays unsupported until a nested format can record it. `run` and `scan` do not need the manifest for this.
 
 ## Figures
 
@@ -132,7 +143,7 @@ MILKYBAR_BLESS=1 cargo test --release --locked -p milkybar-cli --test legacy_fam
 `scan` takes a `milkybar_core::ast::Protocol` with every helper already inlined. This is frontend work only. The engine and its verdicts do not change.
 
 1. **Build the same input.** Translate the checked program into that `Protocol`: declarations, role items, steps, sends, verification, `threat` and `goals`. Inline module functions as [expand.rs](../../crates/milkybar-core/src/expand.rs) does, with the same limits. Keep source positions, including those in imported files. If a construct has no counterpart, such as a loop or an integer, report every goal as `UNSUPPORTED` and name the construct. Never leave it out.
-2. **Replay on the compiled program.** The replay of an `ATTACK`, and `--engine vm`, read the generator's `Generated` record. Provide the same entries, messages, assertion sites and positions from [direct lowering](09c-lowering.md).
+2. **Replay on the compiled program.** The replay of a `VIOLATED`, and `--engine vm`, read the generator's `Generated` record. Provide the same entries, messages, assertion sites and positions from [direct lowering](09c-lowering.md).
 
 While the old parser exists, the first part has an exact test. A converted root must produce the same `Protocol` as the old one, apart from positions.
 
@@ -160,7 +171,7 @@ The first change that converts a root in place adds the full check, as a test in
 2. **Check.** Both are accepted, or both are rejected with the same code at the corresponding statement. Where the two frontends use different codes for one error, list the pair with a reason.
 3. **Secrecy.** The same M05xx errors and warnings, for the same names.
 4. **Run.** With one seed, the same outcome, the same failing assertion, and the same step, sender, receiver, name and value for each delivery.
-5. **Scan.** The same engine input, goals, verdicts and replay status. A `HOLDS` or `ATTACK` that becomes `UNKNOWN` fails as well.
+5. **Scan.** The same engine input, goals, verdicts and replay status. A `HOLDS` or `VIOLATED` that becomes `UNKNOWN` fails as well.
 6. Change a sent value, a goal and a `reveal` in a copy, and show that each one fails with the root and the stage.
 
 Rows in `compatibility_baseline.rs` may change position, but not code or outcome. The files `expected*.txt` do not change. `examples/checks/paired_echo.mb` is pinned by a [certificate](../../certs/README.md), so convert it on its own and record the certificate again.

@@ -1,5 +1,5 @@
 // Two halves of one secret, each revealed as if it were harmless (WS20 part b,
-// M2): the `bytes/1` theory assembles the draw from its byte ranges, ATTACK.
+// M2): the `bytes/1` theory assembles the draw from its byte ranges, VIOLATED.
 protocol Halves {
     role Alice {
         secret s: Bytes<32> = random(Bytes<32>);

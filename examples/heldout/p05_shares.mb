@@ -1,4 +1,4 @@
-// Ground truth: secrecy D.x ATTACK.
+// Ground truth: secrecy D.x VIOLATED.
 // Attack: both additive shares a and b = x - a are on the wire, so x = a + b.
 protocol P { group G = Ristretto255;
   role D { secret x = random(Scalar); }

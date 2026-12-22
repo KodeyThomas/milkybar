@@ -7,9 +7,9 @@
 //     (Ed25519 is strongly unforgeable and ssk never leaves Server), whose esk
 //     the attacker never holds; a replayed epk is another honest one.
 //   secrecy Server.ssk: HOLDS, ssk is on no wire.
-//   secrecy Server.k: ATTACK (in the ideal model): c is not authenticated, so
+//   secrecy Server.k: VIOLATED (in the ideal model): c is not authenticated, so
 //     the attacker delivers its own encaps(epk, r') and knows the key.
-// Expected milkybar: HOLDS, HOLDS, ATTACK (Ed25519 and DHKEM run on the VM since
+// Expected milkybar: HOLDS, HOLDS, VIOLATED (Ed25519 and DHKEM run on the VM since
 // WS20 part a M5, and the attack replays there).
 protocol SignedKem {
     group G = Ristretto255;

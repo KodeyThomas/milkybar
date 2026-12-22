@@ -729,7 +729,7 @@ pub(super) fn settle(proto: &Protocol, kind: &GoalKind, v: &mut Verdict, real: b
     let replayable = ideal_only.is_empty();
     *v = match (&*v, kind) {
         (
-            Verdict::Attack {
+            Verdict::Violated {
                 summary,
                 derivation,
                 ..
@@ -743,8 +743,8 @@ pub(super) fn settle(proto: &Protocol, kind: &GoalKind, v: &mut Verdict, real: b
                 "an attack reads a value out of a signature, which the signature theory allows but {schemes} does not reveal: {summary}"
             ))
         }
-        (Verdict::Attack { .. }, _) if real && replayable => return,
-        (Verdict::Attack { summary, .. }, _) => {
+        (Verdict::Violated { .. }, _) if real && replayable => return,
+        (Verdict::Violated { summary, .. }, _) => {
             let replay = match replayable {
                 false => format!(
                     "an attack holds in the ideal model of {model}, but it cannot replay on the VM, which has no implementation of {} yet (WS20 {ws}): {summary}",

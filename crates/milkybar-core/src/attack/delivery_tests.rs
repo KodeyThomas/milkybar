@@ -7,14 +7,14 @@ use super::tests::{is_attack, is_holds, run_file, run_src, verdict};
 fn confirmed(src: &str, delivered: &[&str]) {
     let r = run_src(src);
     let v = verdict(&r, "secrecy");
-    let Verdict::Attack {
+    let Verdict::Violated {
         summary,
         derivation,
         attack_trace,
         ..
     } = v
     else {
-        panic!("expected ATTACK, got {v:?}")
+        panic!("expected VIOLATED, got {v:?}")
     };
     assert!(
         summary.contains("confirmed against concrete values"),

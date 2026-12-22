@@ -55,7 +55,7 @@ fn quotients_of_observed_rows_are_derived() {
     ] {
         let v = secrecy(rows, target);
         assert!(
-            matches!(&v, Verdict::Attack { summary, .. } if summary.contains("(r2)/(r1)")),
+            matches!(&v, Verdict::Violated { summary, .. } if summary.contains("(r2)/(r1)")),
             "{rows}: {v:?}"
         );
     }

@@ -129,7 +129,7 @@ fn json_matches_the_text_report() {
                 assert!(l.starts_with('{') && l.ends_with('}'));
                 assert_eq!(
                     l.contains("\"attack_trace\""),
-                    field(l, "verdict") == "ATTACK"
+                    field(l, "verdict") == "VIOLATED"
                 );
                 format!("{}  {}", field(l, "goal"), field(l, "verdict"))
             })
@@ -272,7 +272,7 @@ const SEED: &str = "0x1111111111111111111111111111111111111111111111111111111111
 
 fn verdicts(o: &Output) -> Vec<String> {
     let out = String::from_utf8_lossy(&o.stdout);
-    let kinds = ["HOLDS", "ATTACK", "UNKNOWN", "UNSUPPORTED", "VACUOUS"];
+    let kinds = ["HOLDS", "VIOLATED", "UNKNOWN", "UNSUPPORTED", "VACUOUS"];
     (out.lines())
         .filter(|l| l.starts_with("  line ") && kinds.iter().any(|k| l.ends_with(k)))
         .map(String::from)
@@ -311,7 +311,7 @@ fn both_engines_keep_an_attack_and_print_the_disagreement() {
     assert_eq!(code(&both), 2);
     assert_eq!(verdicts(&both), verdicts(&attack(&[file, "--seed", SEED])));
     let out = String::from_utf8_lossy(&both.stdout);
-    assert!(out.contains("engines differ: ast ATTACK"), "{out}");
+    assert!(out.contains("engines differ: ast VIOLATED"), "{out}");
     assert!(out.contains("vm: confirmed on vm-isa-2"), "{out}");
     let json = attack(&[file, "--seed", SEED, "--engine", "both", "--json"]);
     let json = String::from_utf8_lossy(&json.stdout);

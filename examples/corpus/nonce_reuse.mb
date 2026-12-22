@@ -3,9 +3,9 @@
 //   s1 = k + c1*x, s2 = k + c2*x.
 //   check: REJECT. Static nonce hygiene forbids one nonce being linearly consumed by two
 //     different sent bindings (key-recovery risk).
-//   secrecy Prover.x: ATTACK. Subtracting the two observed responses cancels k:
+//   secrecy Prover.x: VIOLATED. Subtracting the two observed responses cancels k:
 //     s1 - s2 = (c1 - c2)*x, so x = (s1 - s2)/(c1 - c2) using observed c1, c2.
-// Expected milkybar: check rejects; attack secrecy ATTACK (confirmed against concrete values).
+// Expected milkybar: check rejects; attack secrecy VIOLATED (confirmed against concrete values).
 protocol NonceReuse {
     group G = Ristretto255;
 

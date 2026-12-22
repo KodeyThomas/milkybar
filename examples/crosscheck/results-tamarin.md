@@ -42,14 +42,14 @@ verdicts on every run.
 
 | Condition | Result |
 |---|---|
-| Milkybar HOLDS, ground truth ATTACK | FAIL (P0 false-HOLDS), with whether Tamarin confirms it |
-| Milkybar HOLDS, Tamarin ATTACK, `faithful` model | FAIL (P0 contradiction) |
-| Milkybar HOLDS, Tamarin ATTACK, `superset` model | warning printed, not a failure: Tamarin's adversary is stronger than the protocol's declared threat model, so the trace has to be read first |
+| Milkybar HOLDS, ground truth VIOLATED | FAIL (P0 false-HOLDS), with whether Tamarin confirms it |
+| Milkybar HOLDS, Tamarin VIOLATED, `faithful` model | FAIL (P0 contradiction) |
+| Milkybar HOLDS, Tamarin VIOLATED, `superset` model | warning printed, not a failure: Tamarin's adversary is stronger than the protocol's declared threat model, so the trace has to be read first |
 | Tamarin cannot analyse a model, or a lemma/goal name is missing | FAIL (exit 2) |
 | Tamarin times out (`TAMARIN_TIMEOUT`, 900 s a model) or reports an incomplete analysis | UNKNOWN row, not a failure |
 
-A Milkybar ATTACK against a Tamarin HOLDS is a gap note, as with ProVerif: the
-Milkybar ATTACK is replayed on the VM, and the weaker external model is the
+A Milkybar VIOLATED against a Tamarin HOLDS is a gap note, as with ProVerif: the
+Milkybar VIOLATED is replayed on the VM, and the weaker external model is the
 suspect.
 
 ## The models
@@ -77,22 +77,22 @@ expectations.
 |---|---|---|---|---|---|
 | `examples/timed/forward_secrecy.mb` | secrecy Alice.k_eph | HOLDS | HOLDS | HOLDS | faithful |
 | `examples/timed/forward_secrecy.mb` | secrecy Alice.k_eph forward after step exchange | HOLDS | HOLDS | HOLDS | faithful |
-| `examples/timed/forward_secrecy.mb` | secrecy Alice.k_static forward after step exchange | ATTACK | ATTACK | ATTACK | faithful |
+| `examples/timed/forward_secrecy.mb` | secrecy Alice.k_static forward after step exchange | VIOLATED | VIOLATED | VIOLATED | faithful |
 | `examples/timed/healing.mb` | secrecy Alice.k_new healing after step old | HOLDS | HOLDS | HOLDS | superset |
-| `examples/timed/healing.mb` | secrecy Alice.k_stale healing after step old | ATTACK | ATTACK | ATTACK | superset |
-| `examples/timed/corrupt_after.mb` | secrecy Alice.k | ATTACK | ATTACK | ATTACK | faithful |
+| `examples/timed/healing.mb` | secrecy Alice.k_stale healing after step old | VIOLATED | VIOLATED | VIOLATED | superset |
+| `examples/timed/corrupt_after.mb` | secrecy Alice.k | VIOLATED | VIOLATED | VIOLATED | faithful |
 | `examples/timed/corrupt_after.mb` | secrecy Alice.sa | HOLDS | HOLDS | HOLDS | faithful |
 | `examples/timed/corrupt_after.mb` | secrecy Bob.z | HOLDS | HOLDS | HOLDS | faithful |
 | `examples/corpus/dh_static_key.mb` | secrecy Alice.a | HOLDS | HOLDS | HOLDS | faithful |
 | `examples/corpus/dh_static_key.mb` | secrecy Bob.b | HOLDS | HOLDS | HOLDS | faithful |
 | `examples/corpus/dh_static_key.mb` | secrecy Alice.shared_a | HOLDS | HOLDS | HOLDS | faithful |
-| `examples/corpus/dh_static_key.mb` | secrecy Alice.shared_a forward | ATTACK | ATTACK | ATTACK | faithful |
-| `examples/corpus/interleaving_dual_confirmation.mb` | agreement Bob accepts with Alice on {c, n1, t1, n2, t2} | ATTACK | ATTACK | ATTACK | superset |
+| `examples/corpus/dh_static_key.mb` | secrecy Alice.shared_a forward | VIOLATED | VIOLATED | VIOLATED | faithful |
+| `examples/corpus/interleaving_dual_confirmation.mb` | agreement Bob accepts with Alice on {c, n1, t1, n2, t2} | VIOLATED | VIOLATED | VIOLATED | superset |
 
 `superset` marks a model whose adversary is stronger than the Milkybar threat
 model: unbounded sessions where the protocol declares two
 (`interleaving_dual_confirmation`), or a compromise available at any point after
-the step that Milkybar fixes (`healing`). A Tamarin ATTACK there is not
+the step that Milkybar fixes (`healing`). A Tamarin VIOLATED there is not
 automatically a Milkybar bug.
 
 ## Skipped, with reasons
@@ -101,5 +101,5 @@ automatically a Milkybar bug.
 |---|---|
 | `examples/concurrent/blind_schnorr.mb`, `examples/concurrent/musig_2of2.mb` | ROS-style forgery is outside the symbolic model of both tools (attack README §4.5); Tamarin would report the goal verified, which is a weak-model answer, not an oracle. Milkybar reports UNKNOWN with a `RosLinear` note. |
 | `examples/timed/corrupt_after.mb` — `agreement Alice accepts with Bob on {Y}` | VACUOUS in Milkybar: Bob is corrupt before any verify block runs, so there is no agreement claim for Tamarin to check. |
-| `examples/primitives/*` (M15.8, M15.9 declarations) | Tamarin would need an encoding per declaration, and those protocols' ATTACKs are already UNKNOWN pending VM replay. ProVerif rows are the open item there (§2.6, §2.7). |
+| `examples/primitives/*` (M15.8, M15.9 declarations) | Tamarin would need an encoding per declaration, and those protocols' VIOLATED verdicts are already UNKNOWN pending VM replay. ProVerif rows are the open item there (§2.6, §2.7). |
 | Every other corpus and heldout file | Out of the §7.3 scope for this job: interleaving and forward secrecy only. ProVerif covers the algebraic corpus in `manifest.tsv`. |

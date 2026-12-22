@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Compare `milkybar scan` on examples/heldout with expected-ground-truth.txt.
-# False HOLDS/ATTACK, missing or unlisted goals, crashes and an ATTACK its VM replay does not
+# False HOLDS/VIOLATED, missing or unlisted goals, crashes and a VIOLATED its VM replay does not
 # confirm fail; UNKNOWN is reported as open.
 set -euo pipefail
 export LC_ALL=C
@@ -31,7 +31,7 @@ awk -F'|' '
         for (i = 1; i <= n; i++) {
             gsub(/^[[:space:]]+|[[:space:]]+$/, "", f[i])
         }
-        if (n != 4 || f[2] != "attack" || (f[4] != "HOLDS" && f[4] != "ATTACK")) {
+        if (n != 4 || f[2] != "attack" || (f[4] != "HOLDS" && f[4] != "VIOLATED")) {
             print "bad expectation line: " $0 > "/dev/stderr"
             exit 2
         }
@@ -64,13 +64,13 @@ while IFS= read -r file; do
         failures=$((failures + 1))
         continue
     fi
-    attacks=$(grep -cE '^ +line [0-9]+: .*  ATTACK$' "$tmp/attack.out" || true)
+    attacks=$(grep -cE '^ +line [0-9]+: .*  VIOLATED$' "$tmp/attack.out" || true)
     confirmed=$(grep -c '^      vm: confirmed on ' "$tmp/attack.out" || true)
     if [ "$attacks" -ne "$confirmed" ]; then
-        echo "FAIL $file: $confirmed of $attacks ATTACK(s) confirmed on the VM" >>"$tmp/report"
+        echo "FAIL $file: $confirmed of $attacks VIOLATED goal(s) confirmed on the VM" >>"$tmp/report"
         failures=$((failures + 1))
     fi
-    sed -n -E 's/^ +line [0-9]+: (.*)  (HOLDS|ATTACK|UNKNOWN|UNSUPPORTED|VACUOUS)$/\1|\2/p' \
+    sed -n -E 's/^ +line [0-9]+: (.*)  (HOLDS|VIOLATED|UNKNOWN|UNSUPPORTED|VACUOUS)$/\1|\2/p' \
         "$tmp/attack.out" | while IFS='|' read -r goal verdict; do
         goal=${goal%"${goal##*[![:space:]]}"}
         printf '%s|%s|%s\n' "$file" "$goal" "$verdict"
@@ -87,11 +87,11 @@ while IFS='|' read -r file goal want; do
         failures=$((failures + 1))
     elif [ "$got" = "$want" ]; then
         agree=$((agree + 1))
-    elif [ "$want" = "ATTACK" ] && [ "$got" = "HOLDS" ]; then
-        echo "FALSE-HOLDS $file \"$goal\": ground truth ATTACK, engine HOLDS" >>"$tmp/report"
+    elif [ "$want" = "VIOLATED" ] && [ "$got" = "HOLDS" ]; then
+        echo "FALSE-HOLDS $file \"$goal\": ground truth VIOLATED, engine HOLDS" >>"$tmp/report"
         failures=$((failures + 1))
-    elif [ "$want" = "HOLDS" ] && [ "$got" = "ATTACK" ]; then
-        echo "FALSE-ATTACK $file \"$goal\": ground truth HOLDS, engine ATTACK" >>"$tmp/report"
+    elif [ "$want" = "HOLDS" ] && [ "$got" = "VIOLATED" ]; then
+        echo "FALSE-VIOLATED $file \"$goal\": ground truth HOLDS, engine VIOLATED" >>"$tmp/report"
         failures=$((failures + 1))
     elif [ "$got" = "UNKNOWN" ]; then
         echo "OPEN $file \"$goal\": ground truth $want, engine UNKNOWN" >>"$tmp/report"

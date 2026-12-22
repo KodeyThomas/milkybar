@@ -238,7 +238,7 @@ fn the_forger_divides_by_the_nonce_coefficient() {
     let r = run_src(src);
     let v = verdict(&r, "soundness");
     assert!(
-        matches!(v, super::Verdict::Attack { derivation, .. } if derivation.iter().any(|d| d == "R' = -2/3*X")),
+        matches!(v, super::Verdict::Violated { derivation, .. } if derivation.iter().any(|d| d == "R' = -2/3*X")),
         "{v:?}"
     );
 }

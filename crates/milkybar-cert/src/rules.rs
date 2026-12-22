@@ -1,7 +1,11 @@
-pub const VERDICT_TOKENS: [&str; 5] = ["HOLDS", "ATTACK", "UNKNOWN", "UNSUPPORTED", "VACUOUS"];
+pub const VERDICT_TOKENS: [&str; 5] = ["HOLDS", "VIOLATED", "UNKNOWN", "UNSUPPORTED", "VACUOUS"];
+pub const RETIRED_VERDICT_TOKENS: [&str; 1] = ["ATTACK"];
 
 pub fn contains_verdict_token(s: &str) -> bool {
-    VERDICT_TOKENS.iter().any(|token| s.contains(token))
+    VERDICT_TOKENS
+        .iter()
+        .chain(&RETIRED_VERDICT_TOKENS)
+        .any(|token| s.contains(token))
 }
 
 pub fn is_valid_relative_path(path: &str) -> bool {

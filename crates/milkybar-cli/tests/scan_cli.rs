@@ -8,7 +8,7 @@ const SEED: &str = "0x1111111111111111111111111111111111111111111111111111111111
 fn scan_reports_every_verdict_in_text_and_json() {
     for (file, verdict, exit) in [
         ("examples/goals/schnorr_fiat_shamir.mb", "HOLDS", 0),
-        ("examples/goals/bad_nonce_reuse.mb", "ATTACK", 2),
+        ("examples/goals/bad_nonce_reuse.mb", "VIOLATED", 2),
         ("examples/goals/half_aggregate.mb", "UNKNOWN", 3),
         (
             "examples/corpus/or_proof_hvzk_inexpressible.mb",

@@ -150,7 +150,7 @@ fn each<T: Send>(f: impl Fn(&str, &str) -> T + Sync) -> Vec<T> {
 fn replay_all(name: &str, proto: &Protocol, report: &AttackReport) -> (usize, usize, Vec<String>) {
     let (mut replayed, mut extractor, mut failures) = (0, 0, Vec::new());
     for result in &report.results {
-        let Verdict::Attack { attack_trace, .. } = &result.verdict else {
+        let Verdict::Violated { attack_trace, .. } = &result.verdict else {
             continue;
         };
         if matches!(attack_trace.claim, AttackClaim::NoExtractor { .. }) {
@@ -186,7 +186,7 @@ fn every_reported_attack_replays_on_the_runtime() {
 fn kind(v: &Verdict) -> &'static str {
     match v {
         Verdict::Holds(_) => "HOLDS",
-        Verdict::Attack { .. } => "ATTACK",
+        Verdict::Violated { .. } => "VIOLATED",
         Verdict::Unknown(_) => "UNKNOWN",
         Verdict::Unsupported(_) => "UNSUPPORTED",
         Verdict::Vacuous(_) => "VACUOUS",
@@ -208,7 +208,7 @@ fn secp256k1_twins_get_the_same_verdicts_and_their_attacks_replay() {
                 .iter()
                 .any(|(f, g, _)| *f == name && *g == b.goal);
             let ok = if expected {
-                (want, got) == ("ATTACK", "UNKNOWN")
+                (want, got) == ("VIOLATED", "UNKNOWN")
             } else {
                 want == got
             };
@@ -241,7 +241,7 @@ fn a_corrupted_trace_does_not_replay() {
         .results
         .into_iter()
         .find_map(|r| match r.verdict {
-            Verdict::Attack { attack_trace, .. } => Some(*attack_trace),
+            Verdict::Violated { attack_trace, .. } => Some(*attack_trace),
             _ => None,
         })
         .expect("an attack");

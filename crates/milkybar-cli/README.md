@@ -39,8 +39,8 @@ file, CI), the output is the plain format whatever `--color` says:
 
 ### Terminal output
 
-On a terminal, `scan` renders verdict badges, a stderr progress spinner, an
-`ATTACK` message sequence chart, and per-call gas bars; color is controlled by
+On a terminal, `scan` renders verdict badges, a stderr progress spinner, a
+message sequence chart for each `VIOLATED` goal, and per-call gas bars; color is controlled by
 `--color auto|always|never` and `NO_COLOR`. On a non-UTF-8 locale, terminal
 output and diagnostic messages fold to ASCII (`tests/ascii_cli.rs`). Piped
 stdout and stderr always emit plain, byte-stable text. Use `scan --json`
@@ -90,7 +90,7 @@ not declare `(default)`. Without a `threat` block the search runs one session,
 and the line says that a `HOLDS` from the search covers only that session. Per-role session counts collapse to the largest one,
 which every role then runs; when the declared counts differ, the line says so,
 and `check` warns. The verdicts are then settled against the declared counts:
-an ATTACK that needs a role session beyond its count, or a value derived from
+a VIOLATED that needs a role session beyond its count, or a value derived from
 one, becomes UNKNOWN, and an agreement whose peer runs fewer sessions than the
 largest count is never HOLDS. Secrecy and soundness HOLDS stand, since removing
 sessions only takes knowledge from the attacker.
@@ -112,12 +112,12 @@ form, such as `Scalar(<hex>)`. A goal object has:
 |---|---|---|
 | `goal` | string | the goal as written |
 | `line` | number | its line in the file |
-| `verdict` | string | `HOLDS`, `ATTACK`, `UNKNOWN`, `UNSUPPORTED` or `VACUOUS` |
+| `verdict` | string | `HOLDS`, `VIOLATED`, `UNKNOWN`, `UNSUPPORTED` or `VACUOUS` |
 | `reason` | string | the text printed under the verdict |
 | `assumption` | string | `HOLDS` only: independent random draws of at least 128 bits are uniform and unguessable |
-| `derivation` | array of strings | `ATTACK` only: how the attacker derives the claim |
-| `attack_trace` | object | `ATTACK` only, below |
-| `vm_replay` | object | `ATTACK` only, below |
+| `derivation` | array of strings | `VIOLATED` only: how the attacker derives the claim |
+| `attack_trace` | object | `VIOLATED` only, below |
+| `vm_replay` | object | `VIOLATED` only, below |
 
 `attack_trace` has `sessions` (number), `draws` (array of `{name, value}`),
 `wires` (array) and `claim`. A wire has `session` and `slot` (numbers), `step`,
@@ -175,9 +175,9 @@ that does not compile or whose summary has a gap, every goal is `UNKNOWN`.
 conservative verdict:
 
 - the same verdict: that verdict;
-- `ATTACK` against `UNKNOWN` or `UNSUPPORTED`: the `ATTACK`, replayed on the VM
-  as every `ATTACK` is;
-- `ATTACK` against `HOLDS` or `VACUOUS`: a conflict, reported `UNKNOWN`, and
+- `VIOLATED` against `UNKNOWN` or `UNSUPPORTED`: the `VIOLATED`, replayed on the VM
+  as every `VIOLATED` is;
+- `VIOLATED` against `HOLDS` or `VACUOUS`: a conflict, reported `UNKNOWN`, and
   the command exits 5;
 - any other difference: `UNKNOWN`.
 
@@ -191,17 +191,17 @@ is named on an `engine:` header line.
 |---|---|
 | 0 | Every goal is `HOLDS` or `VACUOUS`. |
 | 1 | Usage, read, parse or model error; no verdicts were reached. |
-| 2 | At least one goal is `ATTACK`. |
-| 3 | No goal is `ATTACK`, but at least one is `UNKNOWN` or `UNSUPPORTED`, or the protocol has no goals. |
+| 2 | At least one goal is `VIOLATED`. |
+| 3 | No goal is `VIOLATED`, but at least one is `UNKNOWN` or `UNSUPPORTED`, or the protocol has no goals. |
 | 4 | The VM replay could not reproduce a reported attack on the lowered roles (not with `--no-confirm-vm`). |
 | 5 | Under `--engine both`, the engines conflict on a goal: one proves it and the other attacks it. Checked after 4. |
 
 Test-only hook: with the environment variable `MILKYBAR_TEST_FORCE_VM_MISMATCH`
 set, every VM replay reports "NOT reproduced", so tests can check that a
-disagreement is never silent (exit 4, an error on stderr, the `ATTACK` kept). It
+disagreement is never silent (exit 4, an error on stderr, the `VIOLATED` kept). It
 can only force a failure, never a confirmation; do not set it outside tests.
 
-`ATTACK` takes precedence over `UNKNOWN`, so a CI gate can treat 2 as "broken"
+`VIOLATED` takes precedence over `UNKNOWN`, so a CI gate can treat 2 as "broken"
 and 3 as "not decided". `VACUOUS` exits 0: the protocol's own threat model
 corrupts a role the goal depends on, so the goal claims nothing and there is
 nothing left to decide; the verdict is still printed. A protocol with no goals
@@ -216,7 +216,7 @@ exits 3, because nothing was verified.
 | 2 | `LEAK`: a sample's control flow, memory addresses or gas differ from the first. |
 | 3 | `UNKNOWN`: a sample trapped or ran out of gas. |
 
-A leak has its own code, as an `ATTACK` does, so a script can tell a leak from a
+A leak has its own code, as `VIOLATED` does, so a script can tell a leak from a
 file that does not compile.
 
 ## `milkybar check` and `milkybar lang check`

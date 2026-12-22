@@ -148,7 +148,7 @@ fn goal(line: &str, replay: &str) {
     let base = ["goal", "line", "verdict", "reason"];
     let verdict = text(v.get("verdict").unwrap());
     let m = match verdict {
-        "ATTACK" => exact(
+        "VIOLATED" => exact(
             &v,
             &[&base[..], &["derivation", "attack_trace", "vm_replay"]].concat(),
         ),
@@ -162,7 +162,7 @@ fn goal(line: &str, replay: &str) {
     if verdict == "HOLDS" {
         assert!(text(&m["assumption"]).contains("128 bits"));
     }
-    if verdict == "ATTACK" {
+    if verdict == "VIOLATED" {
         arr(&m["derivation"]).iter().for_each(|d| _ = text(d));
         trace(&m["attack_trace"]);
         vm_replay(&m["vm_replay"], replay);

@@ -24,8 +24,8 @@ env:
 
 # Advisory differential check against the interleaving and forward-secrecy sets,
 # which ProVerif cannot express. Not a required status check. It still fails
-# loudly on a faithful-model Milkybar-HOLDS vs Tamarin-ATTACK contradiction, on
-# a Milkybar HOLDS against a ground-truth ATTACK, or on a model Tamarin cannot
+# loudly on a faithful-model Milkybar-HOLDS vs Tamarin-VIOLATED contradiction, on
+# a Milkybar HOLDS against a ground-truth VIOLATED, or on a model Tamarin cannot
 # analyse at all. A Tamarin timeout is an UNKNOWN row, not a failure.
 jobs:
   crosscheck-tamarin:

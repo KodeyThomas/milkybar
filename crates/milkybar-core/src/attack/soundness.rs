@@ -1275,7 +1275,7 @@ pub(super) fn forge_soundness<R: RngCore + CryptoRng, F: Field, S: RunSource<F>>
     if !run.accepted[0].contains(verifier) {
         return None;
     }
-    Some(Verdict::Attack {
+    Some(Verdict::Violated {
         summary,
         trace: trace_of(&run),
         derivation,

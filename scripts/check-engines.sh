@@ -7,8 +7,8 @@
 # AST engine with the schedule flipped: `interleave;` added to a sequential multi-session threat
 # block, or removed from an interleaved one. The interleaved attacker includes the sequential one
 # (every sequential run is one interleaving), so on one goal:
-#   CONFLICT      sequential ATTACK but interleaved HOLDS: one of the two is false (a P0);
-#   INT-ATTACK    an ATTACK only the interleaved schedule finds;
+#   CONFLICT      sequential VIOLATED but interleaved HOLDS: one of the two is false (a P0);
+#   INT-VIOLATED  a VIOLATED only the interleaved schedule finds;
 #   INT-WEAKER    sequential decided, interleaved UNKNOWN (an interleaved agreement HOLDS is UNKNOWN);
 #   INT-STRONGER  sequential undecided, interleaved decided;
 #   DIFFER        any other change (VACUOUS, UNSUPPORTED);
@@ -19,19 +19,19 @@
 # The VM column (WS18 M11) runs when the binary has `scan --engine` (MILKYBAR_VM_ENGINE=0
 # turns it off): every protocol again with `--engine vm`, the attack engine over the symbolic
 # VM's entry summaries, at the same seed, against the AST reference:
-#   VM-CONFLICT   one engine ATTACK, the other HOLDS or VACUOUS: one of the two is false (a P0);
+#   VM-CONFLICT   one engine VIOLATED, the other HOLDS or VACUOUS: one of the two is false (a P0);
 #   VM-WEAKER     AST decided, VM UNKNOWN or UNSUPPORTED (a summary gap, or a rule the VM
 #                 source does not conclude);
 #   VM-STRONGER   AST undecided, VM decided;
 #   VM-DIFFER     any other change;
 #   same          otherwise.
-# A VM ATTACK must be confirmed by its VM replay as the reference's are. Every ATTACK must be confirmed by its VM replay. Each goal is labelled with the
+# A VM VIOLATED must be confirmed by its VM replay as the reference's are. Every VIOLATED must be confirmed by its VM replay. Each goal is labelled with the
 # theories its protocol uses and its written schedule; the summary has one row per theory and per
 # schedule, and a census of the reference verdicts by theory.
 #
-# Exits 1 on a CONFLICT or VM-CONFLICT, an ATTACK the VM does not reproduce (scan exit 4), an engine error, a
+# Exits 1 on a CONFLICT or VM-CONFLICT, a VIOLATED the VM does not reproduce (scan exit 4), an engine error, a
 # goal only one engine reports or a flip that did not change the model line. Without
-# --soundness-only, an ATTACK without a VM confirmation fails too (printed as ADVISORY with it).
+# --soundness-only, a VIOLATED without a VM confirmation fails too (printed as ADVISORY with it).
 # --time prints per-file wall clock by set (attack README §8.1) and every run over the §8.2
 # budgets: 30 s per file at the default threat settings, 20 s with `interleave`; with the VM
 # column, also the VM engine's total against the AST reference's, beside the symvm README §7
@@ -99,16 +99,16 @@ run_attack() {
     printf '%s|%s|%s|%s\n' "$1" "$(cut -d' ' -f2 "$4.rc")" "$(grep -q '^  model: sessions interleave' "$4" && echo int || echo seq)" "$2" >>"$times_file"
 }
 
-# "line N: goal|VERDICT" for every goal, and the ATTACK/confirmation counts.
+# "line N: goal|VERDICT" for every goal, and the VIOLATED/confirmation counts.
 verdicts() {
-    sed -n -E 's/^ +(line [0-9]+: .*)  (HOLDS|ATTACK|UNKNOWN|UNSUPPORTED|VACUOUS)$/\1|\2/p' "$1"
+    sed -n -E 's/^ +(line [0-9]+: .*)  (HOLDS|VIOLATED|UNKNOWN|UNSUPPORTED|VACUOUS)$/\1|\2/p' "$1"
 }
 check_vm() {
     local attacks confirmed
-    attacks=$(grep -cE '^ +line [0-9]+: .*  ATTACK$' "$2" || true)
+    attacks=$(grep -cE '^ +line [0-9]+: .*  VIOLATED$' "$2" || true)
     confirmed=$(grep -c '^      vm: confirmed on ' "$2" || true)
     if [ "$attacks" -ne "$confirmed" ]; then
-        echo "UNCONFIRMED $1: $confirmed of $attacks ATTACK(s) confirmed on the VM" >>"$tmp/report"
+        echo "UNCONFIRMED $1: $confirmed of $attacks VIOLATED goal(s) confirmed on the VM" >>"$tmp/report"
     fi
 }
 engine_ok() {
@@ -116,7 +116,7 @@ engine_ok() {
     rc=$(cut -d' ' -f1 "$2.rc")
     case $rc in
     0 | 2 | 3) return 0 ;;
-    4) echo "VM-NOT-REPRODUCED $1: an ATTACK does not reproduce on the VM" >>"$tmp/report" ;;
+    4) echo "VM-NOT-REPRODUCED $1: a VIOLATED does not reproduce on the VM" >>"$tmp/report" ;;
     *) echo "ERROR $1: scan exited $rc" >>"$tmp/report" ;;
     esac
     return 1
@@ -155,7 +155,7 @@ check_file() {
                     proved_x = x == "HOLDS" || x == "VACUOUS"; proved_y = y == "HOLDS" || y == "VACUOUS"
                     open_x = x == "UNKNOWN" || x == "UNSUPPORTED"; open_y = y == "UNKNOWN" || y == "UNSUPPORTED"
                     if (x == y) k = "same"
-                    else if ((x == "ATTACK" && proved_y) || (y == "ATTACK" && proved_x)) k = "VM-CONFLICT"
+                    else if ((x == "VIOLATED" && proved_y) || (y == "VIOLATED" && proved_x)) k = "VM-CONFLICT"
                     else if (open_y && !open_x) k = "VM-WEAKER"
                     else if (open_x && !open_y) k = "VM-STRONGER"
                     else k = "VM-DIFFER"
@@ -195,9 +195,9 @@ check_file() {
             if (!($1 in c)) { printf "%s|%s|%s|%s|%s|-|missing\n", f, $1, th, s, $2; next }
             seq = s == "seq" ? $2 : c[$1]; int_ = s == "seq" ? c[$1] : $2
             if (seq == int_) k = "same"
-            else if (seq == "ATTACK" && int_ == "HOLDS") k = "CONFLICT"
-            else if (int_ == "ATTACK") k = "INT-ATTACK"
-            else if (int_ == "UNKNOWN" && (seq == "HOLDS" || seq == "ATTACK")) k = "INT-WEAKER"
+            else if (seq == "VIOLATED" && int_ == "HOLDS") k = "CONFLICT"
+            else if (int_ == "VIOLATED") k = "INT-VIOLATED"
+            else if (int_ == "UNKNOWN" && (seq == "HOLDS" || seq == "VIOLATED")) k = "INT-WEAKER"
             else if (seq == "UNKNOWN" && int_ == "HOLDS") k = "INT-STRONGER"
             else k = "DIFFER"
             printf "%s|%s|%s|%s|%s|%s|%s\n", f, $1, th, s, $2, c[$1], k
@@ -242,7 +242,7 @@ awk -F'|' '$7 != "single" {
     row["schedule " $4]; c["schedule " $4, $7]++
 }
 END {
-    split("same INT-ATTACK INT-WEAKER INT-STRONGER DIFFER CONFLICT missing", k, " ")
+    split("same INT-VIOLATED INT-WEAKER INT-STRONGER DIFFER CONFLICT missing", k, " ")
     printf "  %-18s", ""; for (j = 1; j <= 7; j++) printf " %12s", k[j]; print ""
     for (r in row) {
         line = sprintf("  %-18s", r)
@@ -256,7 +256,7 @@ awk -F'|' '{
     for (i = 1; i <= n; i++) { row[t[i]]; c[t[i], $5]++ }
 }
 END {
-    split("HOLDS ATTACK UNKNOWN UNSUPPORTED VACUOUS", k, " ")
+    split("HOLDS VIOLATED UNKNOWN UNSUPPORTED VACUOUS", k, " ")
     printf "  %-18s", ""; for (j = 1; j <= 5; j++) printf " %12s", k[j]; print ""
     for (r in row) {
         line = sprintf("  %-18s", r)
@@ -318,7 +318,7 @@ conflicts=$((conflicts + vm_conflicts))
 hard=$(grep -cE '^(ERROR|VM-NOT-REPRODUCED) ' "$tmp/report" || true)
 unconfirmed=$(grep -c '^UNCONFIRMED ' "$tmp/report" || true)
 goals=$(wc -l <"$tmp/rows" | tr -d ' ')
-echo "engines: $goals goal(s); conflicts: $conflicts, engine errors: $hard, unconfirmed ATTACK files: $unconfirmed"
+echo "engines: $goals goal(s); conflicts: $conflicts, engine errors: $hard, unconfirmed VIOLATED files: $unconfirmed"
 if [ "$soundness_only" -eq 1 ]; then
     [ $((conflicts + hard)) -eq 0 ]
 else
