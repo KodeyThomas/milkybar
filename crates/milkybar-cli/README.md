@@ -293,6 +293,9 @@ in a prime field, `small_cap.mb`, which states a property, `raffle.mb`, whose ro
 draw random values and import each other's public ones, `quorum.mb`, whose role and
 test call a function of the standard library, `quota.mb`, whose role keeps a count for
 later sessions, and `jobs.mb`, whose roles have [handlers](#handlers-and-events).
+Three roots import the mathematics library, with parameters far too small to be secure:
+`schnorr.mb` over a declared group, `ring_lwe.mb` over a quotient ring and `pairing.mb`
+over a declared curve.
 
 ```sh
 milkybar check examples/unified/approval.mb --unified --all --profile default

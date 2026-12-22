@@ -1617,6 +1617,21 @@ static PROTOCOL_EXPECTED: &[ProtocolExpect] = &[
         run: RunExpect::Rejected(("M0101", 1, 1)),
     },
     ProtocolExpect {
+        path: "examples/unified/pairing.mb",
+        check: CheckExpect::Rejected {
+            errors: &[
+                ("M0004", 65, 29),
+                ("M0004", 68, 37),
+                ("M0004", 74, 27),
+                ("M0004", 74, 28),
+                ("M0004", 109, 12),
+            ],
+            warnings: &[],
+        },
+        compile: CompileExpect::Rejected(("M0004", 65, 29)),
+        run: RunExpect::Rejected(("M0004", 65, 29)),
+    },
+    ProtocolExpect {
         path: "examples/unified/quorum.mb",
         check: CheckExpect::Rejected {
             errors: &[("M0004", 24, 12)],
@@ -1644,6 +1659,15 @@ static PROTOCOL_EXPECTED: &[ProtocolExpect] = &[
         run: RunExpect::Rejected(("M0004", 2, 19)),
     },
     ProtocolExpect {
+        path: "examples/unified/ring_lwe.mb",
+        check: CheckExpect::Rejected {
+            errors: &[("M0004", 39, 26), ("M0004", 39, 27)],
+            warnings: &[],
+        },
+        compile: CompileExpect::Rejected(("M0004", 39, 26)),
+        run: RunExpect::Rejected(("M0004", 39, 26)),
+    },
+    ProtocolExpect {
         path: "examples/unified/rules.mb",
         check: CheckExpect::Rejected {
             errors: &[("M0101", 1, 1)],
@@ -1651,6 +1675,15 @@ static PROTOCOL_EXPECTED: &[ProtocolExpect] = &[
         },
         compile: CompileExpect::Rejected(("M0101", 1, 1)),
         run: RunExpect::Rejected(("M0101", 1, 1)),
+    },
+    ProtocolExpect {
+        path: "examples/unified/schnorr.mb",
+        check: CheckExpect::Rejected {
+            errors: &[("M0004", 83, 12)],
+            warnings: &[],
+        },
+        compile: CompileExpect::Rejected(("M0004", 83, 12)),
+        run: RunExpect::Rejected(("M0004", 83, 12)),
     },
     ProtocolExpect {
         path: "examples/unified/shares.mb",

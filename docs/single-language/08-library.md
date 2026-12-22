@@ -16,7 +16,7 @@ The compiler owns type identity, resource accounting, effects and layout validat
 2. Introduce a checked-in standard library manifest with logical paths and source locations. Generate the embedded list deterministically from that manifest at build time. Reject duplicate, escaping and nonexistent paths. Track all changed inputs in Cargo and preserve offline builds.
 3. Package the counting example through the manifest. Test a local file with a conflicting name and retain explicit `std/` resolution. Preserve root-only test selection and existing legacy bundles.
 4. Once generics ship, generalize the collection length. Add vector, matrix and encoding modules only against concrete examples with specified dimensions, resource bounds and malformed-input behaviour.
-5. Add the mathematics library modules below. Use the [three complete programs](SPEC.md#three-complete-programs) as their importing programs.
+5. Add the mathematics library modules below. Use the [three complete programs](SPEC.md#three-complete-programs) as their importing programs. They are roots of the project in `examples/unified`, and a test compares them with the specification.
 
 | Module | Contents | Rules | Stage |
 |---|---|---|---|

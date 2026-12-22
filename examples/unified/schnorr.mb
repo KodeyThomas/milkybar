@@ -1,0 +1,86 @@
+import "std/algebra.mb" as algebra;
+
+field P = 23u256;
+field Zq = 11u256;
+
+opaque struct Element { value: P }
+
+fn member(value: P) -> Option<Element> {
+    if pow(value, 11u256) == 1 {
+        return Option::Some(Element { value: value });
+    }
+    return Option::None;
+}
+
+impl algebra::Equal for Element {
+    fn equal(a: Self, b: Self) -> bool { return a.value == b.value; }
+}
+impl algebra::Additive for Element {
+    fn zero() -> Self { return Element { value: 1 }; }
+    fn add(a: Self, b: Self) -> Self { return Element { value: a.value * b.value }; }
+}
+impl algebra::AdditiveGroup for Element {
+    fn neg(a: Self) -> Self { return Element { value: pow(a.value, 10u256) }; }
+}
+impl algebra::Module for Element {
+    type Scalar = Zq;
+    fn scale(k: Self::Scalar, x: Self) -> Self {
+        return Element { value: pow(x.value, Zq::value(k)) };
+    }
+}
+impl algebra::Group for Element {
+    fn generator() -> Self { return Element { value: 2 }; }
+}
+impl algebra::Codec for Element {
+    const SIZE: usize = P::SIZE;
+    fn encode(value: Self) -> Option<[u8; Self::SIZE]> { return P::encode(value.value); }
+    fn decode(wire: [u8; Self::SIZE]) -> Option<Self> {
+        return match P::decode(wire) {
+            Option::Some(value) => member(value),
+            Option::None => Option::None,
+        };
+    }
+}
+
+fn accepts<T: algebra::Group>(key: T, nonce: T, c: T::Scalar, s: T::Scalar) -> bool {
+    return s * T::generator() == nonce + c * key;
+}
+
+protocol Schnorr {
+    role Prover {
+        secret x = random(Zq);
+        public X = x * Element::generator();
+    }
+    role Verifier { knows Prover.X; }
+
+    step commit {
+        Prover {
+            nonce k = random(Zq);
+            let R = k * Element::generator();
+        }
+        Prover -> Verifier: R;
+    }
+    step challenge {
+        Verifier { let c = random(Zq); }
+        Verifier -> Prover: c;
+    }
+    step respond {
+        Prover { let s = k + c * x; }
+        Prover -> Verifier: s;
+    }
+
+    verify Verifier { assert accepts(X, R, c, s); }
+}
+
+test "fixed transcript" {
+    let g = Element::generator();
+    let x: Zq = 7;
+    let k: Zq = 3;
+    let c: Zq = 5;
+    let key = x * g;
+    let nonce = k * g;
+    assert(accepts(key, nonce, c, k + c * x));
+    assert(!accepts(key, nonce, c, k));
+    assert(Element::encode(nonce) == Option::Some([8u8]));
+    assert(Element::decode([5u8]) == Option::None);
+}

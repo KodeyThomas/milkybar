@@ -62,6 +62,8 @@ The `Residue` row landed with residues (A7) and the `Binary` row with binary fie
 
 `std/rational.mb` states that I is a bounded signed integer with a trait of its own, `SignedInteger`, as [M6](SPEC.md#rings-and-fractions) describes. The `Rational` row of M25 is still open.
 
+The mathematics library (D2) added `sum` and the [three complete programs](SPEC.md#three-complete-programs) as roots in `examples/unified`.
+
 ## Acceptance
 
 - The same source function serves both fields. Combining values from different fields fails before lowering, even when their moduli match.
