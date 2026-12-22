@@ -334,7 +334,11 @@ atom table; only `aead` has a destructor, and it is a new rule in `know.rs`.
   where this landed), `senc` (part a has no unauthenticated cipher), agreement
   with MACs, the `hash`/`sig`/`kem` declarations (M15.9). Since the schemes run
   on the interpreter, a primitives attack takes seconds rather than
-  milliseconds; `LangSchemes` caches calls by their inputs.
+  milliseconds; `LangSchemes` caches calls by their inputs. So that the cache
+  hits, the menu walk of a protocol with primitives replays one random tape in
+  every configuration. Each configuration alone sees the same distribution of
+  draws as with fresh ones, so the union bound over configurations on a
+  coincidence between concrete values is unchanged.
 
 ### 2.7 As landed (M15.9): `sig`, `kem` and the probabilistic rule
 

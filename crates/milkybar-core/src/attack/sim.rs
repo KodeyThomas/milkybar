@@ -848,15 +848,15 @@ impl<'a, R: RngCore + CryptoRng, F: Field> Run<'a, '_, '_, '_, R, F> {
                 (template, true)
             }
         };
-        let width = match sent.val.width() {
-            Some(n) if !aborted_delivery => Some(n),
-            _ => self.wire_width(k),
-        };
-        let sent = match (width, &sent.val) {
-            (Some(n), Value::Bytes(b)) if aborted_delivery && b.len() != n => {
-                self.ctx
-                    .fresh_bytes(format!("attacker.aborted.{var}"), true, vec![0; n])
-            }
+        let sent_width = sent.val.width().filter(|_| !aborted_delivery);
+        let sent = match &sent.val {
+            Value::Bytes(b) if aborted_delivery => match self.wire_width(k) {
+                Some(n) if b.len() != n => {
+                    self.ctx
+                        .fresh_bytes(format!("attacker.aborted.{var}"), true, vec![0; n])
+                }
+                _ => sent,
+            },
             _ => sent,
         };
         let generic = self.markers.is_some_and(|m| m.generic);
@@ -897,10 +897,11 @@ impl<'a, R: RngCore + CryptoRng, F: Field> Run<'a, '_, '_, '_, R, F> {
                 other => apply_opt(&mut self.ctx, other, &sent, s, step, var),
             }
         };
+        let wrong_width = delivered.val.width().is_some_and(|m| {
+            let width = sent_width.or_else(|| self.wire_width(k));
+            width.is_some_and(|n| n != m)
+        });
         let sess = &mut self.sessions[s];
-        let wrong_width = width
-            .zip(delivered.val.width())
-            .is_some_and(|(n, m)| n != m);
         if !encodable::<F>(&delivered.val) || wrong_width {
             sess.aborted.insert(to.to_string());
         } else if !sess.aborted.contains(to) {
