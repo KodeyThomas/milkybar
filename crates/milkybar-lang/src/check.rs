@@ -3,6 +3,7 @@ mod coherence;
 mod generic;
 mod goal;
 mod group;
+mod hash;
 mod length;
 mod operator;
 mod setup;
@@ -25,7 +26,8 @@ use crate::integer::Integer;
 use crate::ir::{self, Builtin, ConstValue, FieldFn, IntFn, Modulus};
 use crate::pretty::binop_str;
 use crate::preview::{
-    Action, Claim, Local, Protocol, Role, RoleBlock, Send, SetupItem, Step, Verify,
+    Action, Claim, Curve, Local, Protocol, Role, RoleBlock, Send, SetupItem, Step, Verify,
+    linked_hash,
 };
 use crate::secrecy::Audit;
 use crate::span::{Diagnostic, Severity, Span};
@@ -1168,6 +1170,9 @@ impl<'a, N: Size> Checker<'a, N> {
         if name == crate::JOIN {
             return Some(Resolved::Join);
         }
+        if let Some(curve) = linked_hash(name) {
+            return Some(Resolved::Hash(curve));
+        }
         if let Some(f) = FieldFn::FREE.into_iter().find(|f| f.name() == name) {
             return Some(Resolved::Free(f));
         }
@@ -1326,6 +1331,10 @@ impl<'a, N: Size> Checker<'a, N> {
             Resolved::Join => {
                 let (joined, ty) = self.check_join(args, span, ExprFlow { scope, edges })?;
                 (Builtin::Join, joined, ty)
+            }
+            Resolved::Hash(curve) => {
+                let hashed = self.check_hash(args, ExprFlow { scope, edges })?;
+                (Builtin::Hash, hashed, self.digest_type(curve, span)?)
             }
             Resolved::Int(f) => {
                 arity(self, f.name(), 2)?;
@@ -1908,6 +1917,7 @@ impl<'a, N: Size> Checker<'a, N> {
                 name, args, span, ..
             } if name == crate::JOIN => self.eval_const_join(args, *span),
             ast::Expr::Call { name, span, .. } => {
+                let name = linked_hash(name).map_or(&**name, |_| "hash");
                 self.errors.push(Diagnostic::error(
                     codes::NOT_CONSTANT,
                     format!("function call `{name}()` is not allowed in a constant"),
@@ -2351,6 +2361,7 @@ impl<'a, N: Size> Checker<'a, N> {
             name: protocol.name.clone(),
             span: protocol.span,
             groups: protocol.groups.clone(),
+            hashes: protocol.hashes.clone(),
             roles: protocol.roles.clone(),
             setup,
             steps,
@@ -3809,6 +3820,7 @@ enum Resolved {
     Select,
     Reinterpret,
     Join,
+    Hash(Option<Curve>),
     Int(IntFn),
     Free(FieldFn),
     Associated(usize, Result<FieldFn, String>),

@@ -2,16 +2,21 @@ use milkybar_source::scan::TokenKind;
 
 use super::Parser;
 use crate::codes;
-use crate::preview::GroupLine;
+use crate::preview::{GroupLine, HashLine};
 use crate::span::Diagnostic;
 
 impl Parser<'_> {
-    pub(super) fn group_lines(&mut self) -> Result<Vec<GroupLine>, Diagnostic> {
-        let mut lines = Vec::new();
-        while self.word("group") {
-            lines.push(self.group_line()?);
+    pub(super) fn algorithms(&mut self) -> Result<(Vec<GroupLine>, Vec<HashLine>), Diagnostic> {
+        let (mut groups, mut hashes) = (Vec::new(), Vec::new());
+        loop {
+            if self.word("group") {
+                groups.push(self.group_line()?);
+            } else if self.word("hash") {
+                hashes.push(self.hash_line()?);
+            } else {
+                return Ok((groups, hashes));
+            }
         }
-        Ok(lines)
     }
 
     fn group_line(&mut self) -> Result<GroupLine, Diagnostic> {

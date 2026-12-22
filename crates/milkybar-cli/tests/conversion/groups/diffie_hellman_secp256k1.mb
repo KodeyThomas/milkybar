@@ -1,0 +1,37 @@
+// Ephemeral Diffie-Hellman Key Exchange over secp256k1: the twin of `examples/diffie_hellman.mb`
+protocol DiffieHellman {
+    group G = Secp256k1 encoding sec1_compressed hash sha256;
+
+    role Alice {
+        secret a = random(Scalar);
+    }
+
+    role Bob {
+        secret b = random(Scalar);
+    }
+
+    step exchange {
+        Alice {
+            let A = a * G;
+        }
+        Bob {
+            let B = b * G;
+        }
+        Alice -> Bob: A;
+        Bob -> Alice: B;
+    }
+
+    step derive {
+        Alice {
+            let shared_a = hash("dh-session-v1", a * B);
+        }
+        Bob {
+            let shared_b = hash("dh-session-v1", b * A);
+        }
+    }
+
+    // Global protocol invariant (checked by the simulator across roles)
+    verify {
+        assert Alice.shared_a == Bob.shared_b;
+    }
+}

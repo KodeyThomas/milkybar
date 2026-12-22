@@ -106,6 +106,36 @@ fn a_changed_example_fails_at_the_stage_that_changed() {
         ),
         ("schnorr.mb", "run", "let R = k * G", "let R = k * G + G"),
         (
+            "bad_unblinded_hash.mb",
+            "check",
+            "Alice -> Bob: commitment",
+            "reveal Alice -> Bob: commitment",
+        ),
+        (
+            "commit_reveal.mb",
+            "secrecy",
+            "Alice -> Bob: commitment",
+            "reveal Alice -> Bob: commitment",
+        ),
+        (
+            "commit_reveal.mb",
+            "run",
+            "let commitment = hash(\"commit-v1\"",
+            "let commitment = hash(\"commit-v2\"",
+        ),
+        (
+            "diffie_hellman.mb",
+            "scan",
+            "let shared_a = hash(\"dh-session-v1\", a * B)",
+            "let shared_a = hash(\"dh-session-v1\", B * a)",
+        ),
+        (
+            "groups/diffie_hellman_secp256k1.mb",
+            "run",
+            "hash(\"dh-session-v1\", b * A)",
+            "hash(\"dh-session-v1\", b * A, G)",
+        ),
+        (
             "schnorr.mb",
             "run",
             "assert s * G == R",
