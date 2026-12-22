@@ -1,7 +1,7 @@
 use std::fmt::Write;
 
 use milkybar_core::codes;
-use milkybar_lang::property::{Case, Domain, End, Enumeration};
+use milkybar_lang::property::{Case, Coverage, Domain, End, describe};
 use milkybar_lang::value::Value;
 use milkybar_lang::{CallFailure, Diagnostic, InterpOptions, call_function, ir, pretty_type};
 use milkybar_lower::Lowered;
@@ -72,7 +72,7 @@ pub fn evaluate(
             )));
         }
     };
-    let Enumeration {
+    let Coverage {
         attempted,
         excluded,
         completed,
@@ -114,7 +114,7 @@ pub fn evaluate(
             let reason = if input.is_empty() {
                 message.clone()
             } else {
-                format!("for {}, {message}", domain.describe(&input))
+                format!("for {}, {message}", describe(&property.params, &input))
             };
             (reason, error)
         }

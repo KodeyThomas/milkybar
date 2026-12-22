@@ -1,4 +1,4 @@
-use milkybar_lang::property::{Case, Domain, End, Enumeration};
+use milkybar_lang::property::{Case, Coverage, Domain, End, describe};
 use milkybar_lang::value::Value;
 use milkybar_lang::{Bits, Type, U256};
 
@@ -14,7 +14,7 @@ fn order(types: &[Type], max_cases: u64) -> (Vec<String>, End<()>) {
     let domain = Domain::new(&params).unwrap();
     let mut seen = Vec::new();
     let run = domain.enumerate(max_cases, |input| {
-        seen.push(domain.describe(input));
+        seen.push(describe(&params, input));
         Ok(Case::Completed)
     });
     assert_eq!(
@@ -65,7 +65,7 @@ fn only_the_last_completed_input_makes_a_run_exhaustive() {
             Ok(Case::Completed)
         }
     });
-    let expected = Enumeration {
+    let expected = Coverage {
         attempted: 256,
         excluded: 0,
         completed: 255,

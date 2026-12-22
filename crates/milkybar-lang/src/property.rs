@@ -28,7 +28,7 @@ impl Case {
 }
 
 #[derive(Debug, PartialEq, Eq)]
-pub struct Enumeration<E> {
+pub struct Coverage<E> {
     pub attempted: u64,
     pub excluded: u64,
     pub completed: u64,
@@ -73,7 +73,7 @@ impl<'p> Domain<'p> {
         &self,
         max_cases: u64,
         mut run: impl FnMut(&[Value]) -> Result<Case, E>,
-    ) -> Enumeration<E> {
+    ) -> Coverage<E> {
         let mut input = self.first.clone();
         let (mut attempted, mut excluded, mut completed) = (0, 0, 0);
         let end = loop {
@@ -94,7 +94,7 @@ impl<'p> Domain<'p> {
                 };
             }
         };
-        Enumeration {
+        Coverage {
             attempted,
             excluded,
             completed,
@@ -105,17 +105,18 @@ impl<'p> Domain<'p> {
     fn advance(&self, input: &mut [Value]) -> bool {
         (input.iter_mut().zip(self.params).rev()).any(|(value, (_, ty))| advance(value, ty))
     }
+}
 
-    pub fn describe(&self, input: &[Value]) -> String {
-        let values: Vec<_> = (self.params.iter().zip(input))
-            .map(|((name, ty), value)| match (value, ty.int()) {
-                (Value::Int(x), Some(int)) => format!("{name} = {}", int.value(*x)),
-                (Value::Bool(b), _) => format!("{name} = {b}"),
-                (other, _) => format!("{name} = {other:?}"),
-            })
-            .collect();
-        values.join(", ")
-    }
+/// Names each input with its value, as in `x = 11, b = true`.
+pub fn describe(params: &[(String, Type)], input: &[Value]) -> String {
+    let values: Vec<_> = (params.iter().zip(input))
+        .map(|((name, ty), value)| match (value, ty.int()) {
+            (Value::Int(x), Some(int)) => format!("{name} = {}", int.value(*x)),
+            (Value::Bool(b), _) => format!("{name} = {b}"),
+            (other, _) => format!("{name} = {other:?}"),
+        })
+        .collect();
+    values.join(", ")
 }
 
 fn advance(value: &mut Value, ty: &Type) -> bool {
