@@ -289,7 +289,7 @@ impl<R: FnMut(&str) -> Option<String>> Loader<R> {
             s.name = self.ir_name(&path, &s.name);
             self.program.structs.push(s);
         }
-        for mut f in parsed.funcs.into_iter() {
+        for mut f in parsed.funcs {
             let caller = Caller::Function(f.name.clone());
             let exported = f.public && !is_root;
             for p in &mut f.params {
