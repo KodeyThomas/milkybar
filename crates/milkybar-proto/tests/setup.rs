@@ -110,16 +110,10 @@ fn run(source: &str) -> (Session<Site>, Vec<(usize, Vec<u8>)>) {
 }
 
 fn unified(legacy: &str) -> String {
-    let mut out = legacy.replace(": Bool", ": bool");
-    while let Some(start) = out.find("Bytes<") {
-        let end = start + out[start..].find('>').unwrap();
-        let ty = format!("[u8; {}]", &out[start + "Bytes<".len()..end]);
-        out.replace_range(start..=end, &ty);
-    }
-    out
+    legacy.replace(": Bool", ": bool")
 }
 
-const EQUIVALENT: [&str; 6] = [
+const EQUIVALENT: [&str; 7] = [
     "protocol P {
         role A { secret k = random(Bytes<32>); let same = k == k; public p = random(Bytes<16>); }
         role B { knows A.p; nonce n = random(Bytes<64>); let q = p; }
@@ -172,6 +166,13 @@ const EQUIVALENT: [&str; 6] = [
         verify A { assert k == other; }
         verify B { assert mine == other; }
     }",
+    r#"protocol P {
+        role A { secret k: Bytes<32> = random(Bytes<32>); let n = random(Bytes<16>); let same = k[0..16] ++ k[16..32] == k; }
+        role B { public tag = b"ab" ++ b"c"; }
+        step s { A { let hdr = b"MB01" ++ n ++ b"\x00\xff"; } A -> B: hdr; B { let back: Bytes<16> = hdr[4..20]; } B -> A: back; }
+        verify A { assert back == n; assert same; }
+        verify B { assert hdr[0..4] == b"MB01"; assert hdr[20..22] == b"\x00\xff"; assert tag[1..3] == b"bc"; }
+    }"#,
 ];
 
 #[test]

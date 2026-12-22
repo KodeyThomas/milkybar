@@ -55,6 +55,15 @@ pub(super) struct Instance<'a, N> {
     caller: Option<usize>,
 }
 
+impl<N> Binding<'_, N> {
+    pub(super) fn form(&self) -> Option<NormalForm> {
+        match &self.value {
+            Argument::Const(form) => Some(form.clone()),
+            Argument::Type(_) => None,
+        }
+    }
+}
+
 pub(super) struct StructInstance<N> {
     decl: usize,
     args: Vec<Argument<N>>,
@@ -144,10 +153,7 @@ impl<'a, N: Size> Checker<'a, N> {
     }
 
     pub(super) fn binding_form(&self, name: &str) -> Option<NormalForm> {
-        match &self.binding(name)?.value {
-            Argument::Const(form) => Some(form.clone()),
-            Argument::Type(_) => None,
-        }
+        self.binding(name)?.form()
     }
 
     fn const_kind(&self, name: &str) -> Option<ConstKind> {
@@ -419,7 +425,7 @@ impl<'a, N: Size> Checker<'a, N> {
         }
     }
 
-    fn explicit(
+    pub(super) fn explicit(
         &mut self,
         name: &str,
         params: &[GenericParam],
@@ -532,6 +538,13 @@ impl<'a, N: Size> Checker<'a, N> {
                     fix_const(generics, e, &n.form(), found);
                 }
                 self.match_type(generics, elem, actual, found);
+            }
+            (ast::Type::Instance(name, args), Type::Struct(id)) if name == crate::STD_BYTES => {
+                if let ([TypeArg::Const(e)], Some(width)) =
+                    (&args[..], self.structs[*id].fixed_bytes())
+                {
+                    fix_const(generics, e, &width.form(), found);
+                }
             }
             (ast::Type::Instance(name, args), Type::Struct(id)) => {
                 if let Some(instance) = self.struct_instances.get(id)
@@ -1054,7 +1067,9 @@ impl<'a, N: Size> Checker<'a, N> {
                 _ => None,
             };
         }
-        let (item, args) = self.known_instance(name)?;
+        let Some((item, args)) = self.known_instance(name) else {
+            return self.named_bytes(name, span);
+        };
         let &decl = self.generic_structs.get(item)?;
         let bound = self.bind(&self.ast.structs[decl].generics, args)?;
         self.struct_instance(decl, bound, span)

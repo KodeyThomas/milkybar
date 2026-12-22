@@ -301,6 +301,7 @@ impl algebra::Equal for Turn {
     fn equal(a: Self, b: Self) -> bool { return 8 / a.v == 8 / b.v; }
 }
 struct Held<T> { t: T, n: u8 }
+struct Named { t: Turn, b: Bytes<2> }
 enum Move { Stay, Go(Turn), Both(Turn, bool) }
 type Wrapped = distinct Turn;
 fn t(v: u8) -> Turn { return Turn { v: v }; }
@@ -320,6 +321,12 @@ test \"structure\" {
     assert(held(t(5), t(6)) && !held(t(5), t(1)) && held(3u8, 3) && !held(3u8, 4));
     assert(Wrapped(t(5)) == Wrapped(t(6)) && Wrapped(t(5)) != Wrapped(t(1)));
 }
+test \"bytes\" {
+    let x: Bytes<2> = b\"ab\";
+    assert(Named { t: t(5), b: b\"ab\" } == Named { t: t(6), b: b\"a\" ++ b\"b\" });
+    assert(Named { t: t(5), b: b\"ab\" } != Named { t: t(6), b: b\"ac\" });
+    assert(same(x, b\"ab\") && !same(x, b\"ac\"));
+}
 test \"enum\" {
     assert(Move::Stay == Move::Stay && Move::Stay != Move::Go(t(5)) && Move::Go(t(5)) == Move::Go(t(6)));
     assert(Move::Both(t(5), true) == Move::Both(t(6), true));
@@ -333,7 +340,7 @@ test \"vector\" {
     a = more(a, t(5));
     assert(a != b && a == more(b, t(6)) && a != more(b, t(1)));
 }";
-    assert_eq!(ends(source), [None; 4]);
+    assert_eq!(ends(source), [None; 5]);
 }
 
 #[test]

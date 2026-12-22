@@ -349,7 +349,7 @@ impl<'a, N: Size> Checker<'a, N> {
                     Argument::Type(ty) => self.has_plain_arguments(ty, used),
                     Argument::Const(form) => is_plain(form, used),
                 }),
-                None => true,
+                None => (self.width_of(ty)).is_none_or(|width| is_plain(&width.form(), used)),
             },
             _ => true,
         }
@@ -412,6 +412,9 @@ impl<'a, N: Size> Checker<'a, N> {
             Some(name) => Term::Variable(side, name.to_string()),
             None => Term::Node(form.to_string(), Vec::new()),
         };
+        if let Some(width) = self.width_of(ty) {
+            return Term::Node(crate::STD_BYTES.into(), vec![constant(&width.form())]);
+        }
         match ty {
             Type::Param(name) => Term::Variable(side, name.clone()),
             Type::Array(elem, n) => Term::Node(

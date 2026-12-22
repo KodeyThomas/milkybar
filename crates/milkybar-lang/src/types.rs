@@ -189,6 +189,14 @@ impl<N> Type<N> {
         !self.holds(structs, &|ty| matches!(ty, Self::Param(_)))
     }
 
+    /// The number of bytes in a value, if this is a `Bytes<N>`.
+    pub fn fixed_bytes<'a>(&self, structs: &'a [StructDef<N>]) -> Option<&'a N> {
+        match self {
+            Self::Struct(id) => structs[*id].fixed_bytes(),
+            _ => None,
+        }
+    }
+
     pub(crate) fn holds(&self, structs: &[StructDef<N>], wanted: &dyn Fn(&Self) -> bool) -> bool {
         fn reaches<N>(
             ty: &Type<N>,
@@ -263,6 +271,14 @@ impl<N> StructDef<N> {
             [(length, _), (_, Type::Array(elem, capacity))] if length == crate::LENGTH => {
                 Some((elem, capacity))
             }
+            _ => None,
+        }
+    }
+
+    /// The number of bytes in a value, if this is a `Bytes<N>`. Its one field is an array of them.
+    pub fn fixed_bytes(&self) -> Option<&N> {
+        match self.fields.as_slice() {
+            [(content, Type::Array(_, width))] if content == crate::CONTENT => Some(width),
             _ => None,
         }
     }

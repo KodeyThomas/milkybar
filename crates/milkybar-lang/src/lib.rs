@@ -50,6 +50,17 @@ pub const LEN: &str = "len";
 
 pub const CHECKED: &str = "Checked";
 
+/// The operator that joins two `Bytes<N>`, which the checker reads as a call of this name.
+pub const JOIN: &str = "++";
+
+/// The field of a `Bytes<N>` that holds its bytes, which no source can name.
+pub const CONTENT: &str = "<bytes>";
+
+/// `Bytes` in a linked program, also where a module declares another type of that name.
+pub const STD_BYTES: &str = "std::Bytes";
+
+pub(crate) const BYTES: &str = "Bytes";
+
 pub(crate) const USIZE: &str = "usize";
 
 pub(crate) const UINT: &str = "UInt";

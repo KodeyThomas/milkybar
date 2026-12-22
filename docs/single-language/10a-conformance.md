@@ -115,7 +115,7 @@ Assert what the case expects, on the interpreter and the VM if the program runs.
 | C96 | builtins `c96_every_declaration_with_a_built_in_name_is_rejected_at_the_name`, builtins `x8_a_call_always_means_the_built_in`, typed `c95_c96_built_in_results_agree_on_the_interpreter_and_the_vm` | |
 | C97 | typed `c97_field_functions_agree_on_the_interpreter_and_the_vm`, labels `c91_every_sink_is_reported_directly_and_through_an_imported_function` (the secret operand) | |
 | C98 | buffers `c98_the_frames_test_and_each_change_to_it`, buffers `x12_a_copy_and_a_slice_never_alias_their_source`, typed `c98_buffers_agree_on_the_interpreter_and_the_vm` | |
-| C99 | buffers `c99_a_literal_takes_its_type_from_the_context_only`, buffers `r6_a_role_neither_sends_nor_draws_a_buffer` | The literal as a `Bytes<3>` |
+| C99 | buffers `c99_a_literal_takes_its_type_from_the_context_only`, buffers `r6_a_role_neither_sends_nor_draws_a_buffer` | |
 | C101 | releases `c101_a_value_that_needs_a_release_is_not_sent_without_one`, cli `c101_a_product_with_a_received_point_needs_a_release` | |
 | C102 | releases `c102_a_nonce_masks_one_binding` | The commitments, which need `hash` |
 | C104 | releases `c104_a_reveal_never_opens_a_mask` | `hash("t", k)` and the commitment with two nonces |
@@ -172,7 +172,6 @@ A case is listed once, at the first thing it needs. The stages are those of the 
 | Role families | B8, B9 | C47–C52, C80–C83, C85–C89 |
 | Goals | R1 Goals, Scan | C103, C109, C112–C124 |
 | Timed goals | R1 Timed | C125–C129 |
-| Bytes | R1 | C99 |
 | Helpers | R1 | C108 |
 | Hash | R1 | C102, C104, C107, C130–C134 |
 | Symmetric | R1 | C135–C140 |

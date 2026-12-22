@@ -1212,6 +1212,40 @@ impl<'a> FuncEmitter<'a> {
                 Ok(())
             }
             Expr::Builtin {
+                builtin: ir::Builtin::Join,
+                args,
+                ty,
+                span,
+            } => {
+                let base = self.alloc_words(self.stride(ty), *span)?;
+                let mut end = base;
+                for arg in args {
+                    self.eval_expr(arg)?;
+                    let words = self.stride(&ir::expr_type(arg));
+                    self.copy_words(end, words);
+                    end += words;
+                }
+                self.push_u64(self.byte_offset(base));
+                Ok(())
+            }
+            Expr::Builtin {
+                builtin: ir::Builtin::Slice,
+                args,
+                span,
+                ..
+            } => {
+                let [target, Expr::Int { value: start, .. }, _] = &args[..] else {
+                    return Err(unsupported(*span, "slice of fixed bytes"));
+                };
+                self.eval_expr(target)?;
+                let start = start.as_u64();
+                if start > 0 {
+                    self.push_u64(self.byte_offset(start));
+                    self.op(opcode::ADD);
+                }
+                Ok(())
+            }
+            Expr::Builtin {
                 builtin,
                 args,
                 span,

@@ -197,7 +197,7 @@ pub(super) fn names_in(length: &Length) -> Names<'_> {
     names
 }
 
-fn names_in_expr(e: &Expr) -> Names<'_> {
+pub(super) fn names_in_expr(e: &Expr) -> Names<'_> {
     let mut names = Names::new();
     visit_expr(e, &mut |r| push_value(&mut names, r));
     names

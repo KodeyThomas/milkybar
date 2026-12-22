@@ -245,6 +245,9 @@ fn an_operator_on_a_declared_type_converts_nothing() {
             "{refused}: {errors:?}"
         );
     }
+    let bytes = "import \"std/algebra.mb\" as algebra;
+fn f(a: Bytes<2>) -> Bytes<2> { return a + a; }";
+    rejects(bytes, codes::TYPE_MISMATCH, "a + a", "integer operands");
     let plain = "struct Plain { v: u8 }
 fn f(a: Plain) -> Plain { return a + a; }";
     rejects(plain, codes::TYPE_MISMATCH, "a + a", "integer operands");

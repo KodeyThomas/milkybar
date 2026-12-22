@@ -269,6 +269,16 @@ fn elements(fields: &[Value]) -> Option<&[Value]> {
     items.get(..usize::try_from(length.to_u64()?).ok()?)
 }
 
+fn content(fixed_bytes: Value) -> Option<Vec<Value>> {
+    let Value::Struct(mut fields) = fixed_bytes else {
+        return None;
+    };
+    match fields.pop() {
+        Some(Value::Array(items)) => Some(items),
+        _ => None,
+    }
+}
+
 fn copied_words(v: &Value) -> Option<u64> {
     v.is_aggregate().then(|| v.words())
 }
@@ -1041,6 +1051,12 @@ impl<'p> Machine<'p> {
         })
     }
 
+    fn fixed_bytes(&mut self, content: Vec<Value>, span: Span) -> Result<Value, Control> {
+        let value = Value::Struct(vec![Value::Array(content)]);
+        self.alloc(value.words(), span)?;
+        Ok(value)
+    }
+
     fn eval_builtin(
         &mut self,
         builtin: Builtin,
@@ -1071,6 +1087,25 @@ impl<'p> Machine<'p> {
                     [Value::Wide(a), Value::Wide(b)] => self.wide_int_builtin(f, a, b, span),
                     _ => Err(bad()),
                 };
+            }
+            Builtin::Join => {
+                let mut args = args.into_iter().map(content);
+                let (Some(Some(mut joined)), Some(Some(more))) = (args.next(), args.next()) else {
+                    return Err(bad());
+                };
+                joined.extend(more);
+                return self.fixed_bytes(joined, span);
+            }
+            Builtin::Slice => {
+                let [target, Value::Int(lo), Value::Int(hi)] =
+                    <[Value; 3]>::try_from(args).map_err(|_| bad())?
+                else {
+                    return Err(bad());
+                };
+                let mut taken = content(target).ok_or_else(bad)?;
+                taken.truncate(hi.as_u64() as usize);
+                taken.drain(..lo.as_u64() as usize);
+                return self.fixed_bytes(taken, span);
             }
         };
         let def = &self.program.fields[id];
