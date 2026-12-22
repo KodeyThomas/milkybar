@@ -1,7 +1,9 @@
 mod common;
 
 use std::collections::BTreeMap;
+use std::num::NonZero;
 use std::process::Output;
+use std::thread;
 
 use common::{protocol_files, repo_root, run_at_repo_root, text};
 
@@ -35,9 +37,9 @@ fn bare(value: &str) -> String {
     })
 }
 
-/// The deliveries, the bindings and the result of each `verify` block. A legacy transcript has a
+/// The deliveries and bindings, and the result of each `verify` block. A legacy transcript has a
 /// line for each assertion, and its `reveal` is a `send` in a unified one.
-fn comparable(stdout: &str) -> (Vec<String>, BTreeMap<String, String>) {
+fn parts(stdout: &str) -> (Vec<String>, BTreeMap<String, String>) {
     let mut lines = Vec::new();
     let mut verified: BTreeMap<String, String> = BTreeMap::new();
     for line in stdout.lines() {
@@ -63,6 +65,32 @@ fn comparable(stdout: &str) -> (Vec<String>, BTreeMap<String, String>) {
     (lines, verified)
 }
 
+/// A block without an assertion has a result in a unified transcript only.
+fn same_session(what: &str, old: &str, new: &str) {
+    let ((lines, verified), (new_lines, mut new_verified)) = (parts(old), parts(new));
+    assert_eq!(lines, new_lines, "{what}");
+    new_verified.retain(|block, result| verified.contains_key(block) || result == "FAIL");
+    assert_eq!(verified, new_verified, "{what}");
+}
+
+/// Checks each root that has an old text, and gives the sum of what the checks count.
+fn over_roots(check: impl Fn(&str) -> usize + Sync) -> usize {
+    let roots = protocol_files(&repo_root().join(OLD_TEXTS));
+    let workers = thread::available_parallelism().map_or(1, NonZero::get);
+    let share = |worker| {
+        let roots = roots.iter().skip(worker).step_by(workers);
+        roots.map(|root| check(root)).sum::<usize>()
+    };
+    thread::scope(|scope| {
+        let running: Vec<_> = (0..workers)
+            .map(|worker| scope.spawn(move || share(worker)))
+            .collect();
+        (running.into_iter())
+            .map(|worker| worker.join().expect("every root passes"))
+            .sum()
+    })
+}
+
 fn sent_names(transcript: &str) -> Vec<String> {
     let mut names: Vec<String> = (transcript.lines())
         .filter(|line| line.starts_with("  ["))
@@ -76,57 +104,50 @@ fn sent_names(transcript: &str) -> Vec<String> {
     names
 }
 
-#[test]
-fn a_converted_root_traces_and_takes_faults_as_its_old_text() {
-    let mut faults = 0;
-    for name in protocol_files(&repo_root().join(OLD_TEXTS)) {
-        let (old, new) = (&format!("{OLD_TEXTS}/{name}"), &format!("examples/{name}"));
-        let (code, transcript, _) = run(&["run", old, "--seed", SEED, "--trace"]);
-        let (new_code, new_transcript, gas) =
-            run(&["run", new, "--unified", "--seed", SEED, "--trace"]);
-        assert_eq!(code, new_code, "{name}: {gas}");
-        if transcript.is_empty() {
-            assert_eq!(new_transcript, "", "{name}");
-            continue;
-        }
-        assert_eq!(
-            comparable(&transcript),
-            comparable(&new_transcript),
-            "{name}"
-        );
-        assert!(gas.lines().any(|l| l.ends_with(" total")), "{name}: {gas}");
+/// The number of faults with which both runs were compared.
+fn same_runs(name: &str) -> usize {
+    let (old, new) = (&format!("{OLD_TEXTS}/{name}"), &format!("examples/{name}"));
+    let both = |options: &[&str]| {
+        (
+            run(&[&["run", old, "--seed", SEED], options].concat()),
+            run(&[&["run", new, "--unified", "--seed", SEED], options].concat()),
+        )
+    };
+    let ((code, transcript, _), (new_code, new_transcript, gas)) = both(&["--trace"]);
+    assert_eq!(code, new_code, "{name}: {gas}");
+    if transcript.is_empty() {
+        assert_eq!(new_transcript, "", "{name}");
+        return 0;
+    }
+    same_session(name, &transcript, &new_transcript);
+    assert!(gas.lines().any(|l| l.ends_with(" total")), "{name}: {gas}");
 
-        for var in sent_names(&transcript) {
-            let what = format!("{name} --tamper {var}");
-            let tamper = ["--seed", SEED, "--trace", "--tamper", &var];
-            let (code, transcript, _) = run(&[&["run", old], &tamper[..]].concat());
-            let (new_code, new_transcript, _) =
-                run(&[&["run", new, "--unified"], &tamper[..]].concat());
-            assert_eq!(code, new_code, "{what}");
-            assert!(new_transcript.contains("(TAMPERED, sent "), "{what}");
-            assert_eq!(
-                comparable(&transcript),
-                comparable(&new_transcript),
-                "{what}"
-            );
+    let names = sent_names(&transcript);
+    for var in &names {
+        let what = format!("{name} --tamper {var}");
+        let ((code, old, _), (new_code, new, errors)) = both(&["--trace", "--tamper", var]);
+        assert_eq!(code, new_code, "{what}: {errors}");
+        assert!(new.contains("(TAMPERED, sent "), "{what}: {errors}");
+        same_session(&what, &old, &new);
 
-            let what = format!("{name} --drop {var}");
-            let drop = ["--seed", SEED, "--drop", &var];
-            let (code, _, stopped) = run(&[&["run", old], &drop[..]].concat());
-            let (new_code, transcript, blocked) =
-                run(&[&["run", new, "--unified"], &drop[..]].concat());
-            assert_eq!(code, new_code, "{what}: {stopped}{blocked}");
-            let dropped = format!(" send {var}: DROPPED");
-            assert!(transcript.lines().any(|l| l.ends_with(&dropped)), "{what}");
-            let waits = format!("error: `{var}` was dropped: ");
-            if let Some(role) = stopped.lines().find_map(|l| l.strip_prefix(&waits)) {
-                let role = role.strip_suffix(" cannot continue").unwrap();
-                let blocks = format!("role `{role}` is blocked: `{var}` was never delivered");
-                assert!(blocked.contains(&blocks), "{what}: {blocked}");
-            }
-            faults += 2;
+        let what = format!("{name} --drop {var}");
+        let ((code, _, stopped), (new_code, new, blocked)) = both(&["--drop", var]);
+        assert_eq!(code, new_code, "{what}: {stopped}{blocked}");
+        let dropped = format!(" send {var}: DROPPED");
+        assert!(new.lines().any(|l| l.ends_with(&dropped)), "{what}: {new}");
+        let waits = format!("error: `{var}` was dropped: ");
+        if let Some(role) = stopped.lines().find_map(|l| l.strip_prefix(&waits)) {
+            let role = role.strip_suffix(" cannot continue").unwrap();
+            let blocks = format!("role `{role}` is blocked: `{var}` was never delivered");
+            assert!(blocked.contains(&blocks), "{what}: {blocked}");
         }
     }
+    2 * names.len()
+}
+
+#[test]
+fn a_converted_root_traces_and_takes_faults_as_its_old_text() {
+    let faults = over_roots(same_runs);
     assert!(faults >= 12, "only {faults} faults");
 }
 
