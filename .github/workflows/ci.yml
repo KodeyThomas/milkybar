@@ -73,8 +73,8 @@ jobs:
       - uses: Swatinem/rust-cache@v2
       - uses: taiki-e/install-action@nextest
       - run: cargo build --workspace --all-targets --release --locked
-      # Deterministic scaling gate (docs/single-language/01b-scaling.md, PERF1):
-      # 5 and 10 steps compiled twice, byte-identical outputs, 2N sidecars.
+      # Blocking on any change of a work count or output size that scripts/scaling-baseline.txt
+      # does not record (docs/single-language/01b-scaling.md).
       - run: scripts/measure-scaling.sh --check
       - run: |
           filter=$(python3 scripts/ci_sweeps.py --workspace)

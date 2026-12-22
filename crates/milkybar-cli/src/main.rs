@@ -23,6 +23,7 @@ mod lower;
 mod root;
 mod run_view;
 mod style;
+mod timing;
 mod tty;
 mod unified;
 mod vm_run;
@@ -579,7 +580,11 @@ fn run_program_tests_vm(
 ) -> (usize, usize) {
     let mut passed = 0usize;
     let mut failed = 0usize;
-    for t in milkybar_lower::lower_test_drivers(program, profile) {
+    let started = std::time::Instant::now();
+    let drivers = milkybar_lower::lower_test_drivers(program, profile);
+    timing::phase("lower", started);
+    let started = std::time::Instant::now();
+    for t in drivers {
         let lowered = match t.driver {
             Ok(l) => l,
             Err(errors) => {
@@ -621,6 +626,7 @@ fn run_program_tests_vm(
             }
         }
     }
+    timing::phase("execute", started);
     (passed, failed)
 }
 
@@ -635,6 +641,7 @@ fn lang_test(
     let mut tests_passed = 0usize;
     let mut tests_failed = 0usize;
     for path in paths {
+        let checking = std::time::Instant::now();
         let (program, sources) = if let Ok(pair) = root::try_compile(path) {
             pair
         } else {
@@ -655,6 +662,7 @@ fn lang_test(
             files_failed += 1;
             continue;
         }
+        timing::phase("check", checking);
         tty::file_header(path);
         let (passed, failed) = match vm_profile {
             Some(profile) => run_program_tests_vm(&program, &sources, profile),
@@ -668,6 +676,7 @@ fn lang_test(
             files_ok += 1;
         }
     }
+    timing::work_counts();
     if tty::stdout_is_tty() {
         let parts = [
             (tests_passed, "passed", style::GREEN),
