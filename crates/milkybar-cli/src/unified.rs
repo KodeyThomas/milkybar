@@ -348,7 +348,7 @@ fn select<'a>(action: &Action<'a>, checked: &Checked) -> Result<Target<'a>, Find
             let mut functions = checked.functions.iter();
             match functions.find(|f| f.name == name && !is_imported(f)) {
                 Some(f) if f.generic => Err(nothing(format!(
-                    "`{name}` has constant parameters; select a function that fixes them"
+                    "`{name}` is generic; select a function that fixes its parameters"
                 ))),
                 Some(f) if f.public => Ok(Target::Function(name)),
                 Some(f) => Err(source_finding(

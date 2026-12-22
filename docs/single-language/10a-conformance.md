@@ -78,7 +78,7 @@ Assert what the case expects, on the interpreter and the VM if the program runs.
 | C61 | cli `c61_a_changed_payload_is_rejected_before_execution` | |
 | C62 | cli `c62_an_unknown_or_inconsistent_build_never_runs` | |
 | C63 | statements `c63_an_array_length_outside_usize_is_rejected`, generics `c63_a_nat_is_exact_and_takes_the_type_of_its_context` | The reduction into a residue |
-| C64 | generics `c64_sizes_are_compared_at_the_definition` | The type parameter of `Polynomial<T, N>` |
+| C64 | generics `c64_sizes_are_compared_at_the_definition`, generics `c64_sizes_beside_a_type_parameter_are_compared_at_the_definition` | |
 | C77 | typed `c77_a_field_value_has_one_encoding` | The rows for residues, fractions and binary fields |
 | C90 | labels `c90_a_label_in_every_position_reaches_the_program`, labels `both_frontends_report_the_same_misplaced_labels_and_reasons` | |
 | C91 | labels `c91_every_sink_is_reported_directly_and_through_an_imported_function`, labels `c91_c94_labels_cross_an_import`, labels `e10_the_comparison_and_each_change_to_it` | The subject of a `match` |
@@ -114,7 +114,7 @@ A case is listed once, at the first thing it needs. The stages are those of the 
 
 | Waits for | Stage | Cases |
 |---|---|---|
-| Traits and operators | A5, A6, A11 | C13, C32, C39, C64–C69 |
+| Traits and operators | A6, A11 | C13, C32, C39, C65–C69 |
 | Wide integers | A3 | C43–C46 |
 | Residues | A7 | C28, C29, C63, C74, C75, C77 |
 | Rational numbers | A8 | C30, C31 |

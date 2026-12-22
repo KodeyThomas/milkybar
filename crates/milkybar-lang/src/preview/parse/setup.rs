@@ -217,7 +217,7 @@ impl Parser<'_> {
         self.pos = end;
         Ok(Expr::Call {
             name: "random".to_string(),
-            const_args: Vec::new(),
+            type_args: Vec::new(),
             args: vec![Expr::Cast {
                 value: Box::new(Expr::Unit { span }),
                 ty,

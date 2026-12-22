@@ -425,6 +425,35 @@ fn k2_a_value_depends_on_all_its_operands() {
 }
 
 #[test]
+fn k2_an_instance_of_a_generic_function_is_judged_as_its_body() {
+    let program = |value: &str, send: &str| {
+        format!(
+            "struct Two<T> {{ a: T, b: T }}
+            fn left<T>(p: Two<T>) -> T {{ return p.a; }}
+            fn same<T>(x: T) -> T {{ return x; }}
+            fn pad<T, const N: nat>(x: T) -> [T; N] {{ return [x; N]; }}
+            protocol P {{ role A {{ secret k = random(u8); nonce n = random(u8);
+                let c = random(u8); }} role B {{}}
+                step s {{ A {{ let r = {value}; }} {send} }} }}"
+        )
+    };
+    for (value, revealed) in [
+        ("same(k)", None),
+        ("same(n)", None),
+        ("left(Two { a: 1u8, b: k })", None),
+        ("pad::<u8, 3>(k)", None),
+        ("pad::<u8, 3>(n)", Some(("M0503", "r"))),
+    ] {
+        only_unified(&program(value, "A -> B: r;"), false, &[("M0501", "r")]);
+        let source = program(value, "reveal A -> B: r;");
+        only_unified(&source, revealed.is_none(), revealed.as_slice());
+    }
+    for value in ["same(c)", "pad::<u8, 3>(c)"] {
+        only_unified(&program(value, "A -> B: r;"), true, &[]);
+    }
+}
+
+#[test]
 fn k2_a_variable_depends_on_everything_it_is_ever_assigned() {
     for (body, sent) in [
         ("v = k;", "v"),

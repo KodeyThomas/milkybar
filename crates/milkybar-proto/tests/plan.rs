@@ -345,7 +345,7 @@ fn malformed_plans_fail_validation() {
         Stmt::Let {
             value: milkybar_lang::ir::Expr::Call { name, .. },
             ..
-        } => *name = to.to_string(),
+        } => *name = to.into(),
         _ => panic!("a call"),
     };
     type Break = fn(&mut Plan);

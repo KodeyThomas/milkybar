@@ -425,6 +425,7 @@ impl Items {
             .chain(checked.program.fields.iter().map(|f| &f.name))
             .chain(consts.iter().map(|c| &c.name))
             .map(String::as_str)
+            .chain(checked.generic_items())
             .collect();
         let items = (self.structs.iter().map(|s| (&s.name, s.span)))
             .chain(self.funcs.iter().map(|f| (&f.name, f.span)));
@@ -689,8 +690,8 @@ fn on_state(e: &ir::Expr, lowering: &Lowering, locals: &[&str]) -> Result<Expr, 
             name, args, span, ..
         } if released && group::generator_scalar(e).is_some() => {
             let product = Expr::Call {
-                name: name.clone(),
-                const_args: Vec::new(),
+                name: name.to_string(),
+                type_args: Vec::new(),
                 args: args.iter().map(on_state).collect::<Result<_, _>>()?,
                 span: *span,
             };
@@ -729,7 +730,7 @@ fn on_state(e: &ir::Expr, lowering: &Lowering, locals: &[&str]) -> Result<Expr, 
             } else {
                 function.name().into()
             },
-            const_args: Vec::new(),
+            type_args: Vec::new(),
             args: args.iter().map(on_state).collect::<Result<_, _>>()?,
             span: *span,
         },
@@ -740,7 +741,7 @@ fn on_state(e: &ir::Expr, lowering: &Lowering, locals: &[&str]) -> Result<Expr, 
             ..
         } => Expr::Call {
             name: builtin.name().into(),
-            const_args: Vec::new(),
+            type_args: Vec::new(),
             args: args.iter().map(on_state).collect::<Result<_, _>>()?,
             span: *span,
         },
@@ -786,8 +787,8 @@ fn on_state(e: &ir::Expr, lowering: &Lowering, locals: &[&str]) -> Result<Expr, 
         ir::Expr::Call {
             name, args, span, ..
         } => Expr::Call {
-            name: name.clone(),
-            const_args: Vec::new(),
+            name: name.to_string(),
+            type_args: Vec::new(),
             args: (args.iter()).map(on_state).collect::<Result<_, _>>()?,
             span: *span,
         },
@@ -975,7 +976,7 @@ impl At {
     fn call(self, name: String, arg: Expr) -> Expr {
         Expr::Call {
             name,
-            const_args: Vec::new(),
+            type_args: Vec::new(),
             args: vec![arg],
             span: self.0,
         }
@@ -1305,7 +1306,7 @@ mod tests {
             (codes::RECURSION, |items| {
                 let call = Expr::Call {
                     name: "A_step_s_0".into(),
-                    const_args: Vec::new(),
+                    type_args: Vec::new(),
                     args: Vec::new(),
                     span: AT.0,
                 };

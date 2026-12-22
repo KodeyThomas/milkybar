@@ -30,6 +30,10 @@ impl<N: Size> Checker<'_, N> {
         });
     }
 
+    pub(super) fn point_type(&self) -> Option<Type<N>> {
+        self.group.map(Group::point)
+    }
+
     pub(super) fn is_scalar(&self, ty: &Type<N>) -> bool {
         self.group.is_some_and(|group| *ty == group.scalar())
     }
@@ -41,7 +45,7 @@ impl<N: Size> Checker<'_, N> {
     pub(super) fn is_equatable(&self, ty: &Type<N>) -> bool {
         match ty {
             Type::Array(elem, _) => self.is_equatable(elem),
-            _ => ty.is_equatable() && !self.is_point(ty),
+            _ => ty.is_equatable(&self.structs) && !self.is_point(ty),
         }
     }
     pub(super) fn denotes_point(&self, e: &Expr, scope: &Scope<N>) -> bool {
@@ -158,7 +162,7 @@ impl<N: Size> Checker<'_, N> {
         let name = item(name);
         let ret = self.fn_sigs.get(&name)?.ret.clone();
         Some(ir::Expr::Call {
-            name,
+            name: name.into(),
             args,
             ret,
             span,

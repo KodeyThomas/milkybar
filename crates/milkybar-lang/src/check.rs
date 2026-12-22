@@ -2,9 +2,11 @@ mod generic;
 mod group;
 mod length;
 mod setup;
+mod shape;
 
 use std::cmp::Ordering;
 use std::collections::{BTreeMap, HashMap, HashSet};
+use std::sync::Arc;
 
 use crate::ast::{self, BinOp, UnOp};
 use crate::codes;
@@ -14,13 +16,14 @@ use crate::int::IntType;
 use crate::ir::{self, Builtin, ConstValue, FieldFn, IntFn};
 use crate::pretty::binop_str;
 use crate::preview::{Action, Local, Protocol, Role, RoleBlock, Send, SetupItem, Step, Verify};
+use crate::secrecy::Audit;
 use crate::span::{Diagnostic, Severity, Span};
 use crate::types::{Bits, Label, Type};
 use crate::u256::U256;
 use crate::value::bytes_words;
 
-pub(crate) use generic::NamedInstance;
-use generic::{Binding, Instance};
+use generic::{Argument, Binding, Instance, StructInstance};
+pub(crate) use generic::{NamedInstance, no_arguments};
 use length::Item;
 
 pub const MAX_CONST_WORDS: u64 = 1 << 16;
@@ -28,21 +31,11 @@ pub const MAX_CONST_WORDS: u64 = 1 << 16;
 const SHIFT_AMOUNT: &str = "shift amount must be an unsigned integer";
 
 pub fn check(ast: &ast::Program) -> Result<ir::Program, Vec<Diagnostic>> {
-    let mut consts = ast
-        .consts
-        .iter()
-        .map(|c| c.span.start)
-        .enumerate()
-        .peekable();
-    let slots: Vec<usize> = ast
-        .fields
-        .iter()
-        .map(|f| {
-            while consts.next_if(|&(_, c)| c < f.span.start).is_some() {}
-            consts.peek().map_or(ast.consts.len(), |&(k, _)| k)
-        })
-        .collect();
-    check_ordered(ast, &slots)
+    if !ast.imports.is_empty() {
+        return Err(ast.imports.iter().map(unresolved_import).collect());
+    }
+    let (ast, slots) = crate::module::link(ast.clone())?;
+    check_ordered(&ast, &slots)
 }
 
 pub(crate) fn check_mixed(
@@ -74,18 +67,20 @@ fn check_program(
     let definitions = Checker::<NormalForm>::new(ast, field_slots)
         .run(protocols)?
         .program;
-    let is_in_definition = |d: &Diagnostic| {
-        let generic = ast.funcs.iter().filter(|f| !f.generics.is_empty());
-        let mut bodies = generic.map(|f| f.body.span);
-        bodies.any(|body| body.start <= d.span.start && d.span.end <= body.end)
-    };
-    let mut leaks = crate::secrecy::check(&definitions);
-    leaks.retain(|d| d.severity == Severity::Error && is_in_definition(d));
-    if !leaks.is_empty() {
-        return Err(leaks);
+    let generic: HashSet<&str> = (ast.funcs.iter().filter(|f| !f.generics.is_empty()))
+        .map(|f| f.name.as_str())
+        .collect();
+    let mut audit = crate::secrecy::audit_only(&definitions, |f| {
+        f.is_some_and(|f| generic.contains(f.name.as_str()))
+    });
+    let is_leak = |d: &Diagnostic| d.severity == Severity::Error;
+    if audit.diagnostics.iter().any(is_leak) {
+        audit.diagnostics.retain(is_leak);
+        return Err(audit.diagnostics);
     }
     let mut checked = Checker::<u64>::new(ast, field_slots).run(protocols)?;
     checked.program.warnings = definitions.warnings;
+    checked.program.generic = audit;
     Ok(checked)
 }
 
@@ -93,9 +88,6 @@ pub(crate) fn check_ordered(
     ast: &ast::Program,
     slots: &[usize],
 ) -> Result<ir::Program, Vec<Diagnostic>> {
-    if !ast.imports.is_empty() {
-        return Err(ast.imports.iter().map(unresolved_import).collect());
-    }
     check_program(ast, Some(slots), &[]).map(|checked| checked.program)
 }
 
@@ -243,7 +235,7 @@ impl<N> Scope<N> {
 
 struct ExprFlow<'s, N> {
     scope: &'s Scope<N>,
-    edges: &'s mut Vec<String>,
+    edges: &'s mut Vec<Arc<str>>,
 }
 
 struct Checker<'a, N> {
@@ -262,10 +254,13 @@ struct Checker<'a, N> {
 
     generic_structs: HashMap<&'a str, usize>,
     generic_fns: HashMap<&'a str, &'a ast::FuncDef>,
-    bound: Vec<Binding>,
-    instance_ids: BTreeMap<(usize, Vec<NormalForm>), usize>,
-    instance_args: HashMap<usize, (usize, Vec<NormalForm>)>,
-    instances: Vec<Instance<'a>>,
+    bound: Vec<Binding<N>>,
+    instance_ids: BTreeMap<(usize, Vec<Argument<N>>), usize>,
+    struct_instances: HashMap<usize, StructInstance<N>>,
+    function_ids: BTreeMap<(&'a str, Vec<Argument<N>>), Arc<str>>,
+    instance_names: HashSet<String>,
+    counted_from: usize,
+    instances: Vec<Instance<'a, N>>,
     instance: Option<usize>,
     nesting: usize,
     known_instances: &'a [NamedInstance],
@@ -287,7 +282,7 @@ struct Checker<'a, N> {
 
     top_names: HashSet<String>,
 
-    call_edges: HashMap<String, Vec<String>>,
+    call_edges: HashMap<String, Vec<Arc<str>>>,
 
     const_budget_words: u64,
 
@@ -311,7 +306,10 @@ impl<'a, N: Size> Checker<'a, N> {
             generic_fns: HashMap::new(),
             bound: Vec::new(),
             instance_ids: BTreeMap::new(),
-            instance_args: HashMap::new(),
+            struct_instances: HashMap::new(),
+            function_ids: BTreeMap::new(),
+            instance_names: HashSet::new(),
+            counted_from: 0,
             instances: Vec::new(),
             instance: None,
             nesting: 0,
@@ -373,6 +371,7 @@ impl<'a, N: Size> Checker<'a, N> {
                 funcs,
                 tests,
                 warnings: self.warnings,
+                generic: Audit::default(),
             };
             Ok(Mixed {
                 program,
@@ -595,6 +594,11 @@ impl<'a, N: Size> Checker<'a, N> {
     }
 
     fn resolve_type(&mut self, t: &ast::Type, span: Span) -> Option<Type<N>> {
+        if let ast::Type::Named(name) | ast::Type::Instance(name, _) = t
+            && self.is_type_param(name)
+        {
+            return self.param_type(t, span);
+        }
         if let ast::Type::Named(name) = t
             && let Some(ty) = self.alias(name)
         {
@@ -607,7 +611,7 @@ impl<'a, N: Size> Checker<'a, N> {
             ast::Type::Bytes => Some(Type::Bytes),
             ast::Type::Unit => Some(Type::Unit),
             ast::Type::Array(elem, n) => {
-                let e = self.resolve_type(elem, span)?;
+                let e = self.resolve_element(elem, span)?;
                 Some(Type::Array(Box::new(e), self.length(n)?))
             }
             ast::Type::Checked(inner) => {
@@ -981,7 +985,7 @@ impl<'a, N: Size> Checker<'a, N> {
         b: &ast::Expr,
         expected: &Option<Type<N>>,
         scope: &Scope<N>,
-        edges: &mut Vec<String>,
+        edges: &mut Vec<Arc<str>>,
     ) -> Option<(ir::Expr<N>, ir::Expr<N>)> {
         if self.is_unsuffixed(a, scope) && !self.is_unsuffixed(b, scope) {
             let y = self.check_expr(b, None, scope, edges)?;
@@ -1364,7 +1368,12 @@ impl<'a, N: Size> Checker<'a, N> {
                         (l, r)
                     }
                     BinOp::Eq | BinOp::Ne | BinOp::Lt | BinOp::Le | BinOp::Gt | BinOp::Ge => {
-                        if self.follows_other_operand(lhs, rhs) {
+                        let scope = Scope::new();
+                        if self.follows_other_operand(lhs, rhs)
+                            || matches!(op, BinOp::Eq | BinOp::Ne)
+                                && !self.has_own_type(lhs, &scope)
+                                && self.has_own_type(rhs, &scope)
+                        {
                             let r = self.eval_const(rhs, None)?;
                             let l = self.eval_const(lhs, const_operand_type(&r).as_ref())?;
                             (l, r)
@@ -1873,7 +1882,7 @@ impl<'a, N: Size> Checker<'a, N> {
         let mut out = Vec::new();
         for f in &self.ast.funcs {
             if let Some(signature) = self.fn_sigs.get(&f.name).cloned() {
-                self.bound = generic::symbolic(&f.generics);
+                self.enter(&f.generics);
                 out.push(self.check_function(f, f.name.clone(), signature));
             }
         }
@@ -1930,6 +1939,7 @@ impl<'a, N: Size> Checker<'a, N> {
         self.annotate_bounds(&params, &mut body);
         ir::FuncDef {
             labels: self.fn_labels.remove(&name).unwrap_or_default(),
+            args_at: (name.len() > f.name.len()).then_some(f.name.len()),
             name,
             params,
             ret,
@@ -1944,7 +1954,7 @@ impl<'a, N: Size> Checker<'a, N> {
         contract: &ast::Contract,
         ret: &Type<N>,
         scope: &mut Scope<N>,
-        edges: &mut Vec<String>,
+        edges: &mut Vec<Arc<str>>,
     ) -> ir::Contract<N> {
         let requires = self.check_clauses(&contract.requires, scope, edges);
         scope.push();
@@ -1962,7 +1972,7 @@ impl<'a, N: Size> Checker<'a, N> {
         &mut self,
         clauses: &[ast::Clause],
         scope: &Scope<N>,
-        edges: &mut Vec<String>,
+        edges: &mut Vec<Arc<str>>,
     ) -> Vec<ir::Clause<N>> {
         (clauses.iter())
             .filter_map(|clause| {
@@ -2051,7 +2061,7 @@ impl<'a, N: Size> Checker<'a, N> {
         &mut self,
         action: &Action<ast::Stmt, ast::Type>,
         scopes: &mut [Scope<N>],
-        edges: &mut Vec<String>,
+        edges: &mut Vec<Arc<str>>,
     ) -> Option<Action<ir::Stmt<N>, Type<N>>> {
         match action {
             Action::Block(block) => {
@@ -2111,7 +2121,7 @@ impl<'a, N: Size> Checker<'a, N> {
         block: &ast::Block,
         ret_ty: &Type<N>,
         scope: &mut Scope<N>,
-        edges: &mut Vec<String>,
+        edges: &mut Vec<Arc<str>>,
     ) -> ir::Block<N> {
         scope.push();
         let mut stmts = Vec::new();
@@ -2132,7 +2142,7 @@ impl<'a, N: Size> Checker<'a, N> {
         stmt: &ast::Stmt,
         ret_ty: &Type<N>,
         scope: &mut Scope<N>,
-        edges: &mut Vec<String>,
+        edges: &mut Vec<Arc<str>>,
     ) -> Option<ir::Stmt<N>> {
         match stmt {
             ast::Stmt::Let {
@@ -2331,7 +2341,7 @@ impl<'a, N: Size> Checker<'a, N> {
         &mut self,
         place: &ast::Place,
         scope: &Scope<N>,
-        edges: &mut Vec<String>,
+        edges: &mut Vec<Arc<str>>,
     ) -> Option<(ir::Place<N>, Type<N>)> {
         match place {
             ast::Place::Local { name, span } => {
@@ -2425,7 +2435,7 @@ impl<'a, N: Size> Checker<'a, N> {
         e: &ast::Expr,
         expected: Option<Type<N>>,
         scope: &Scope<N>,
-        edges: &mut Vec<String>,
+        edges: &mut Vec<Arc<str>>,
     ) -> Option<ir::Expr<N>> {
         let negated = negated_literal(e, expected.as_ref());
         let node = match e {
@@ -2455,8 +2465,8 @@ impl<'a, N: Size> Checker<'a, N> {
                         ty: info.ty.clone(),
                         span: *span,
                     }
-                } else if let Some(binding) = self.binding(name).cloned() {
-                    self.parameter(&binding, expected.as_ref(), *span)?
+                } else if self.binding(name).is_some() {
+                    self.parameter(name, expected.as_ref(), *span)?
                 } else if self.const_ids.contains_key(name) {
                     let ty = self
                         .consts
@@ -2549,17 +2559,18 @@ impl<'a, N: Size> Checker<'a, N> {
                 let flow = ExprFlow { scope, edges };
                 self.check_binary(*op, lhs, rhs, *span, expected.clone(), flow)?
             }
+            ast::Expr::Call { name, span, .. } if self.is_type_param(name) => {
+                self.refuse_type_param(name, "a function", *span);
+                return None;
+            }
             ast::Expr::Call {
                 name,
-                const_args,
+                type_args,
                 span,
                 ..
-            } if !const_args.is_empty() && !self.generic_fns.contains_key(name.as_str()) => {
-                self.errors.push(Diagnostic::error(
-                    codes::ARITY,
-                    format!("`{name}` takes no constant arguments"),
-                    *span,
-                ));
+            } if !type_args.is_empty() && !self.generic_fns.contains_key(name.as_str()) => {
+                let error = no_arguments(&format!("`{name}`"), type_args, *span);
+                self.errors.push(error);
                 return None;
             }
             ast::Expr::Call {
@@ -2574,7 +2585,7 @@ impl<'a, N: Size> Checker<'a, N> {
                     return None;
                 }
                 ir::Expr::Call {
-                    name: name.clone(),
+                    name: name.as_str().into(),
                     args: Vec::new(),
                     ret: Type::U(Bits::B16),
                     span: *span,
@@ -2589,13 +2600,13 @@ impl<'a, N: Size> Checker<'a, N> {
             }
             ast::Expr::Call {
                 name,
-                const_args,
+                type_args,
                 args,
                 span,
             } => {
                 let (name, Signature { params, ret }) =
                     if let Some(&f) = self.generic_fns.get(name.as_str()) {
-                        self.call_generic(f, const_args, args, expected.as_ref(), scope, *span)?
+                        self.call_generic(f, type_args, args, expected.as_ref(), scope, *span)?
                     } else {
                         let Some(signature) = self.named_function(name, *span) else {
                             self.errors.push(Diagnostic::error(
@@ -2606,7 +2617,7 @@ impl<'a, N: Size> Checker<'a, N> {
                             return None;
                         };
                         self.check_arity(name, signature.params.len(), args.len(), *span)?;
-                        (name.clone(), signature)
+                        (name.as_str().into(), signature)
                     };
                 let mut checked = Vec::with_capacity(args.len());
                 for (a, p) in args.iter().zip(params) {
@@ -2706,7 +2717,8 @@ impl<'a, N: Size> Checker<'a, N> {
                 let value = self.check_expr(value, None, scope, edges)?;
                 let vty = ir::expr_type(&value);
                 if vty.is_field()
-                    || matches!(ty, ast::Type::Named(n) if self.field_ids.contains_key(n))
+                    || matches!(ty, ast::Type::Named(n)
+                        if self.field_ids.contains_key(n) && !self.is_type_param(n))
                 {
                     self.field_operator("`as`", *span);
                     return None;
@@ -2735,6 +2747,10 @@ impl<'a, N: Size> Checker<'a, N> {
                     bound: ir::Bound::UNKNOWN,
                     span: *span,
                 }
+            }
+            ast::Expr::StructLit { name, span, .. } if self.is_type_param(name) => {
+                self.refuse_type_param(name, "a structure", *span);
+                return None;
             }
             ast::Expr::StructLit { name, fields, span } => {
                 let id = if let Some(&decl) = self.generic_structs.get(name.as_str()) {
@@ -2954,6 +2970,11 @@ impl<'a, N: Size> Checker<'a, N> {
         match e {
             ast::Expr::Int { ty, .. } => ty.is_none(),
             ast::Expr::Unary { operand, .. } => self.has_no_suffix(operand, scope),
+            ast::Expr::Binary {
+                op: BinOp::Shl | BinOp::Shr,
+                lhs,
+                ..
+            } => self.has_no_suffix(lhs, scope),
             ast::Expr::Binary { lhs, rhs, .. } => {
                 self.has_no_suffix(lhs, scope) && self.has_no_suffix(rhs, scope)
             }
@@ -3271,7 +3292,10 @@ impl<'a, N: Size> Checker<'a, N> {
                 })
             }
             BinOp::Eq | BinOp::Ne => {
-                if self.is_nat(lhs, scope) || self.follows_other_operand(lhs, rhs) {
+                if self.is_nat(lhs, scope)
+                    || self.follows_other_operand(lhs, rhs)
+                    || !self.has_own_type(lhs, scope) && self.has_own_type(rhs, scope)
+                {
                     let r = self.check_expr(rhs, None, scope, edges)?;
                     let rt = ir::expr_type(&r);
                     if !self.is_equatable(&rt) {

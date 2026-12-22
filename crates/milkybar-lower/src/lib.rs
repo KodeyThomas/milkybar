@@ -277,6 +277,7 @@ pub fn entry_manifest(
     let span = Span::new(0, 0);
     let signature = ir::FuncDef {
         name: symbol.to_string(),
+        args_at: None,
         params: params.to_vec(),
         ret: ret.clone(),
         labels: ir::Labels::default(),

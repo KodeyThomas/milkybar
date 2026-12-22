@@ -368,3 +368,33 @@ fn a_released_structure_keeps_its_secret_fields() {
         assert_eq!(diagnostics(&released(value)), []);
     }
 }
+
+#[test]
+fn a_name_reused_for_another_structure_keeps_the_secret() {
+    let program = |inner: &str, rest: &str| {
+        format!(
+            "struct Empty {{}}
+            struct One {{ a: u8 }}
+            struct Two {{ a: u8, b: u8 }}
+            struct Three {{ a: u8, b: u8, c: u8 }}
+            fn f(s: secret u64, t: [u64; 4]) -> public u64 {{
+                let x = s;
+                {inner}
+                {rest}
+            }}"
+        )
+    };
+    let empty = "{ let x = Empty {}; }";
+    let sizes = "{ let x = One { a: 1u8 }; } { let x = Two { a: 1u8, b: 2u8 }; }
+        { let x = Three { a: 1u8, b: 2u8, c: 3u8 }; }";
+    for inner in ["", empty, sizes, &format!("{sizes} {empty}")] {
+        for (rest, code) in [
+            ("return x;", "L0409"),
+            ("return t[x & 3u64];", "L0403"),
+            ("if x == 1u64 { return 1u64; } return 0u64;", "L0401"),
+        ] {
+            assert_eq!(one(&program(inner, rest)).0, code, "{inner}");
+        }
+        assert_eq!(diagnostics(&program(inner, "return t[0u64];")), []);
+    }
+}

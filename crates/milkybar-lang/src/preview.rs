@@ -5,15 +5,16 @@ mod setup;
 
 use std::borrow::Cow;
 use std::collections::{HashMap, HashSet};
+use std::rc::Rc;
 
 use milkybar_source::{SourceId, Stage};
 
 use crate::ast::{
     AliasDef, Block, CertFactor, Clause, ConstDef, Expr, FieldDecl, FuncDef, Generics, Length,
-    Place, Program, Stmt, StructDef, Type,
+    ParamKind, Place, Program, Stmt, StructDef, Type, TypeArg, starts_with_param,
 };
 use crate::ir::Builtin;
-use crate::module::{canonical, named, relative};
+use crate::module::{canonical, names_in, relative};
 use crate::span::{Diagnostic, SourceMap, Span};
 use crate::{RESULT, USIZE, check as checker, codes, constant, ir};
 
@@ -34,10 +35,10 @@ pub struct Function {
     pub id: FunctionId,
     pub module: String,
     pub name: String,
-    /// The name in the typed program, which an instance extends with its constant arguments.
+    /// The name in the typed program, which an instance extends with its arguments.
     pub ir_name: String,
     pub public: bool,
-    /// Whether it has constant parameters, so that only its instances can run.
+    /// Whether it has type or constant parameters, so that only its instances can run.
     pub generic: bool,
     pub span: Span,
     pub rejects: Option<Span>,
@@ -81,6 +82,16 @@ impl Checked {
         let name = function.declared_name();
         self.functions.iter().find(|f| f.ir_name == name)
     }
+
+    /// The names of the generic items, which the typed program has only as instances.
+    pub fn generic_items(&self) -> impl Iterator<Item = &str> {
+        let structs = self.structs.iter().map(|s| (&s.name, &s.generics));
+        let funcs = self.funcs.iter().map(|f| (&f.name, &f.generics));
+        (structs.chain(funcs))
+            .filter(|(_, generics)| !generics.is_empty())
+            .map(|(name, _)| name.as_str())
+    }
+
     /// The program with each root property as a further function of its inputs.
     pub fn with_properties(&self) -> Cow<'_, ir::Program> {
         let mut program = Cow::Borrowed(&self.program);
@@ -181,6 +192,7 @@ struct Scope<'a> {
     aliases: &'a HashMap<String, Option<usize>>,
     group: Option<Group>,
     locals: Vec<String>,
+    type_params: Vec<String>,
     /// Why the clause being linked cannot name `result`, if it cannot.
     no_result: Option<&'static str>,
     roles: Vec<String>,
@@ -188,6 +200,11 @@ struct Scope<'a> {
 }
 
 impl Scope<'_> {
+    fn leave(&mut self) {
+        self.locals.clear();
+        self.type_params.clear();
+    }
+
     fn role_value(&self, base: &Expr, value: &str) -> Option<String> {
         let Expr::Local { name, .. } = base else {
             return None;
@@ -250,6 +267,8 @@ struct Loader<R> {
     types: Vec<Item>,
     consts: Vec<Item>,
     functions: Vec<Function>,
+    generics: HashMap<String, Rc<[ParamKind]>>,
+    mentions: HashMap<usize, Vec<usize>>,
     ops: Vec<Vec<Op>>,
     calls: Vec<CallEdge>,
     program: Program,
@@ -277,6 +296,8 @@ pub fn check(root: &str, source: impl FnMut(&str) -> Option<String>) -> Loaded {
         types: Vec::new(),
         consts: Vec::new(),
         functions: Vec::new(),
+        generics: HashMap::new(),
+        mentions: HashMap::new(),
         ops: Vec::new(),
         calls: Vec::new(),
         program: Program {
@@ -426,6 +447,12 @@ impl<R: FnMut(&str) -> Option<String>> Loader<R> {
                 rejects: None,
             });
         }
+        let structs = parsed.structs.iter().map(|s| (&s.name, &s.generics));
+        let funcs = parsed.funcs.iter().map(|f| (&f.name, &f.generics));
+        for (name, generics) in structs.chain(funcs).filter(|(_, g)| !g.is_empty()) {
+            let kinds = generics.params.iter().map(|p| p.kind).collect();
+            self.generics.insert(self.ir_name(&path, name), kinds);
+        }
 
         let scope = &mut Scope {
             path: &path,
@@ -433,13 +460,24 @@ impl<R: FnMut(&str) -> Option<String>> Loader<R> {
             aliases: &aliases,
             group: None,
             locals: Vec::new(),
+            type_params: Vec::new(),
             no_result: None,
             roles: Vec::new(),
             global: false,
         };
         for alias in &parsed.aliases {
-            self.types[names.types[&alias.name]].kind =
-                ItemKind::Alias(self.alias_target(&alias.ty, scope));
+            let id = names.types[&alias.name];
+            self.types[id].kind = ItemKind::Alias(self.alias_target(&alias.ty, scope));
+            let mut mentioned = Vec::new();
+            names_in(&alias.ty, &|_, _| true, &mut mentioned);
+            let mentioned = mentioned.into_iter().filter_map(|name| {
+                match self.lookup(name, scope, |n| &n.types) {
+                    Lookup::Found(id) => Some(id),
+                    Lookup::FailedImport | Lookup::Unknown => None,
+                }
+            });
+            let mentioned = mentioned.collect();
+            self.mentions.insert(id, mentioned);
         }
         for mut alias in parsed.aliases {
             let exported = alias.public && !is_root;
@@ -458,7 +496,7 @@ impl<R: FnMut(&str) -> Option<String>> Loader<R> {
             for (_, ty, at) in &mut s.fields {
                 self.link_type(ty, *at, scope, s.public && !is_root);
             }
-            scope.locals.clear();
+            scope.leave();
             s.name = self.ir_name(&path, &s.name);
             self.program.structs.push(s);
         }
@@ -484,7 +522,7 @@ impl<R: FnMut(&str) -> Option<String>> Loader<R> {
             (scope.locals).extend(f.params.iter().map(|p| p.name.clone()));
             self.link_contract(&mut f, scope, &caller);
             self.link_block(&mut f.body, scope, Some(&caller), &mut ops);
-            scope.locals.clear();
+            scope.leave();
             self.ops.push(ops);
             f.name = self.ir_name(&path, &f.name);
             self.program.funcs.push(f);
@@ -653,7 +691,8 @@ impl<R: FnMut(&str) -> Option<String>> Loader<R> {
     }
 
     fn link_generics(&mut self, generics: &mut Generics, scope: &mut Scope) {
-        scope.locals = generics.params.iter().map(|p| p.name.clone()).collect();
+        scope.locals = generics.names(false);
+        scope.type_params = generics.names(true);
         for predicate in &mut generics.predicates {
             self.link_constant(&mut predicate.lhs, scope);
             self.link_constant(&mut predicate.rhs, scope);
@@ -956,19 +995,16 @@ impl<R: FnMut(&str) -> Option<String>> Loader<R> {
             }
             Expr::Call {
                 name,
-                const_args,
+                type_args,
                 args,
                 span,
             } if self.is_distinct(name, scope) => {
                 for arg in &mut *args {
                     self.link_expr(arg, scope, caller, ops);
                 }
-                if !const_args.is_empty() {
-                    self.errors.push(Diagnostic::error(
-                        codes::ARITY,
-                        format!("type `{name}` takes no constant arguments"),
-                        *span,
-                    ));
+                if !type_args.is_empty() {
+                    let item = format!("type `{name}`");
+                    (self.errors).push(checker::no_arguments(&item, type_args, *span));
                 }
                 if args.len() != 1 {
                     self.errors.push(Diagnostic::error(
@@ -988,10 +1024,10 @@ impl<R: FnMut(&str) -> Option<String>> Loader<R> {
             }
             Expr::Call {
                 name,
-                const_args,
+                type_args,
                 args,
                 span,
-            } if name == crate::LEN && const_args.is_empty() && args.len() == 1 => {
+            } if name == crate::LEN && type_args.is_empty() && args.len() == 1 => {
                 let mut target = args.remove(0);
                 self.link_expr(&mut target, scope, caller, ops);
                 *expr = Expr::Len {
@@ -1001,14 +1037,16 @@ impl<R: FnMut(&str) -> Option<String>> Loader<R> {
             }
             Expr::Call {
                 name,
-                const_args,
+                type_args,
                 args,
                 span,
             } => {
-                for arg in &mut *const_args {
-                    self.link_constant(arg, scope);
-                }
-                if name == crate::LEN && const_args.is_empty() {
+                let item = match self.lookup(name, scope, |n| &n.functions) {
+                    Lookup::Found(id) => self.functions[id.0].ir_name.clone(),
+                    _ => name.clone(),
+                };
+                self.link_type_args(&item, type_args, scope, false);
+                if name == crate::LEN && type_args.is_empty() {
                     self.errors.push(Diagnostic::error(
                         codes::ARITY,
                         format!("`{name}` expects 1 argument(s), found {}", args.len()),
@@ -1019,7 +1057,10 @@ impl<R: FnMut(&str) -> Option<String>> Loader<R> {
                 for arg in &mut *args {
                     self.link_expr(arg, scope, caller, ops);
                 }
-                if Builtin::is_item(name) || self.link_field_function(name, scope, *span) {
+                if Builtin::is_item(name)
+                    || starts_with_param(&scope.type_params, name)
+                    || self.link_field_function(name, scope, *span)
+                {
                     return;
                 }
                 if let [
@@ -1086,14 +1127,39 @@ impl<R: FnMut(&str) -> Option<String>> Loader<R> {
             }
             Expr::Call {
                 name,
-                const_args,
+                type_args,
                 args,
                 ..
-            } if constant::is_size_function(name, const_args, args) => {
+            } if constant::is_size_function(name, type_args, args) => {
                 self.link_constant(&mut args[0], scope);
             }
             _ => self.link_expr(e, scope, None, &mut Vec::new()),
         }
+    }
+
+    fn link_type_args(&mut self, item: &str, args: &mut [TypeArg], scope: &Scope, exported: bool) {
+        let kinds = self.generics.get(item).cloned();
+        for (i, arg) in args.iter_mut().enumerate() {
+            let is_type = match kinds.as_ref().and_then(|kinds| kinds.get(i)) {
+                Some(kind) => *kind == ParamKind::Type,
+                None => arg.name().is_some_and(|name| self.names_type(name, scope)),
+            };
+            if is_type {
+                arg.make_type();
+            }
+            match arg {
+                TypeArg::Type(ty, at) => self.link_type(ty, *at, scope, exported),
+                TypeArg::Const(e) => self.link_constant(e, scope),
+            }
+        }
+    }
+
+    fn names_type(&self, name: &str, scope: &Scope) -> bool {
+        scope.type_params.iter().any(|t| t == name)
+            || !scope.locals.iter().any(|l| l == name)
+                && !scope.names.consts.contains_key(name)
+                && (Type::scalar(name).is_some()
+                    || matches!(self.lookup(name, scope, |n| &n.types), Lookup::Found(_)))
     }
 
     fn link_value(&mut self, name: &mut String, at: Span, scope: &Scope) {
@@ -1103,7 +1169,7 @@ impl<R: FnMut(&str) -> Option<String>> Loader<R> {
             (self.errors).push(Diagnostic::error(codes::UNKNOWN_NAME, reason, at));
             return;
         }
-        if scope.locals.contains(name) {
+        if scope.locals.contains(name) || starts_with_param(&scope.type_params, name) {
             return;
         }
         if let Some(generator) = scope.generator(name) {
@@ -1199,7 +1265,22 @@ impl<R: FnMut(&str) -> Option<String>> Loader<R> {
         Some(&self.types[target.id])
     }
 
+    /// The first private declaration that the type `id` is made of, after expanding aliases.
+    fn exposed(&self, id: usize, seen: &mut Vec<usize>) -> Option<usize> {
+        if seen.contains(&id) {
+            return None;
+        }
+        seen.push(id);
+        match self.mentions.get(&id) {
+            Some(mentioned) => mentioned.iter().find_map(|&id| self.exposed(id, seen)),
+            None => (!self.types[id].public).then_some(id),
+        }
+    }
+
     fn is_distinct(&self, name: &str, scope: &Scope) -> bool {
+        if starts_with_param(&scope.type_params, name) {
+            return false;
+        }
         let Lookup::Found(id) = self.lookup(name, scope, |n| &n.types) else {
             return false;
         };
@@ -1262,6 +1343,9 @@ impl<R: FnMut(&str) -> Option<String>> Loader<R> {
     }
 
     fn link_name(&mut self, name: &mut String, at: Span, scope: &Scope) {
+        if starts_with_param(&scope.type_params, name) {
+            return;
+        }
         if LEGACY_TYPES.contains(&name.as_str())
             && !scope.names.types.contains_key(name)
             && !scope.names_group_type(name)
@@ -1289,10 +1373,10 @@ impl<R: FnMut(&str) -> Option<String>> Loader<R> {
 
     fn link_type(&mut self, ty: &mut Type, at: Span, scope: &Scope, exported: bool) {
         if exported
-            && let Some(name) = named(ty)
+            && let Type::Named(name) | Type::Instance(name, _) = ty
+            && !scope.type_params.contains(name)
             && let Some(&id) = scope.names.types.get(name)
-            && let Some(Target { id, .. }) = self.expanded(id)
-            && !self.types[id].public
+            && let Some(id) = self.exposed(id, &mut Vec::new())
         {
             let name = &self.types[id].name;
             let error = Diagnostic::error(
@@ -1306,16 +1390,14 @@ impl<R: FnMut(&str) -> Option<String>> Loader<R> {
             Type::Named(name) => self.link_name(name, at, scope),
             Type::Instance(name, args) => {
                 self.link_name(name, at, scope);
-                for arg in args {
-                    self.link_constant(arg, scope);
-                }
+                self.link_type_args(name, args, scope, exported);
             }
             Type::Array(elem, length) => {
-                self.link_type(elem, at, scope, false);
+                self.link_type(elem, at, scope, exported);
                 self.link_length(length, scope);
             }
             Type::Checked(inner) | Type::Qualified(_, inner) => {
-                self.link_type(inner, at, scope, false);
+                self.link_type(inner, at, scope, exported);
             }
             Type::U(_) | Type::I(_) | Type::Bool | Type::Bytes | Type::Unit => {}
         }

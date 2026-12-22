@@ -1,3 +1,5 @@
+use std::sync::LazyLock;
+
 use curve25519_dalek::edwards::EdwardsPoint;
 use milkybar_vm::U256;
 
@@ -106,7 +108,9 @@ impl Fe {
     }
 
     fn sqrt_m1() -> U256 {
-        Self::pow(U256::from_u64(2), Self::p().shift_right(2))
+        static SQRT_M1: LazyLock<U256> =
+            LazyLock::new(|| Fe::pow(U256::from_u64(2), Fe::p().shift_right(2)));
+        *SQRT_M1
     }
 
     fn sqrt_ratio(u: U256, v: U256) -> (bool, U256) {
