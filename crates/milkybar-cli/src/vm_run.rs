@@ -172,6 +172,21 @@ pub fn vm_run_main(args: &crate::flags::Args) {
     run_loaded(path, &source, &proto, args, profile, rng.as_mut());
 }
 
+/// Prints the gas of each entry of a session, and their sum, to stderr.
+pub(crate) fn print_gas(steps: &[(&str, u64)]) {
+    if crate::tty::stderr_is_tty() {
+        for bar in crate::tty::gas_bars(steps, None) {
+            eprintln!("  {bar}");
+        }
+    } else {
+        for (symbol, gas) in steps {
+            eprintln!("  gas {gas:>12} {symbol}");
+        }
+    }
+    let total: u64 = steps.iter().map(|(_, gas)| gas).sum();
+    eprintln!("  gas {total:>12} total");
+}
+
 #[derive(Clone, Copy)]
 pub(crate) struct Show {
     pub trace: bool,
@@ -217,21 +232,12 @@ pub(crate) fn session(
         print!("{}", out.stdout);
     }
     if trace {
-        if crate::tty::stderr_is_tty() {
-            let steps: Vec<_> = run
-                .steps
-                .iter()
-                .map(|s| (s.symbol.as_str(), s.gas()))
-                .collect();
-            for bar in crate::tty::gas_bars(&steps, None) {
-                eprintln!("  {bar}");
-            }
-        } else {
-            for step in &run.steps {
-                eprintln!("  gas {:>12} {}", step.gas(), step.symbol);
-            }
-        }
-        eprintln!("  gas {:>12} total", run.gas());
+        let steps: Vec<_> = run
+            .steps
+            .iter()
+            .map(|s| (s.symbol.as_str(), s.gas()))
+            .collect();
+        print_gas(&steps);
     }
     if out.failed > 0 {
         eprintln!("{} assertion(s) failed", out.failed);
