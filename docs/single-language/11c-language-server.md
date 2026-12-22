@@ -2,7 +2,7 @@
 
 [Plan](README.md) / [Tools](11-tools.md)
 
-**Stage** — D8. **Owner** — frontend and CLI. **Depends on** — [source locations](09a-diagnostics.md) (P3) and [name resolution](04-modules.md) (P5). Formatting needs [D7](11b-formatter.md), and projects need [D6](11a-project.md). **Status** — approved, not implemented.
+**Stage** — D8. **Owner** — frontend and CLI. **Depends on** — [source locations](09a-diagnostics.md) (P3) and [name resolution](04-modules.md) (P5). Formatting needs [D7](11b-formatter.md), and projects need [D6](11a-project.md). **Status** — [implemented](../../crates/milkybar-cli/README.md#language-server), except formatting, which waits for D7.
 
 ## Approach
 
