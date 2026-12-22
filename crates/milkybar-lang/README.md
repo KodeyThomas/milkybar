@@ -2497,6 +2497,21 @@ words only before a name in a role; elsewhere they are ordinary names. `random(T
 parsed as a draw where it is the complete initializer of a binding and is `L0464`
 anywhere else, unless the module declares a function `random`.
 
+Groups. A `group` line (M21) loads `std/groups/ristretto255.mb` (`preview/group.rs`), and only
+in that protocol do `Scalar` and `Point` name its two types. `Scalar` is a `field`, so its
+operators and literals are those of any field. `check/group.rs` turns each operator on a
+`Point` into a call of that module, so the typed program and everything after it has no new
+expression. Operands are recognised as points by their names before they are checked, because
+the literal in `2 * X` needs its type first. Two points are never compared as structures: many
+coordinates stand for one point. The fields of a `Point` are private (`L0445`) although the
+module declares a plain `struct`, since there are no opaque types yet (M17). For the same
+reason only the library may import `std/groups/`. The first generator is a constant of the
+module. Each further one is a constant `generator::NAME` that the interpreter computes from
+its position among the lines with a name, as in the legacy language. Secp256k1 is `L0460`.
+
+Warnings in the embedded library are dropped unless the root belongs to it, because a user can
+neither see nor change that text.
+
 Effects. `Function::rejects` is the first assertion that evaluating the
 function can reach in source order, directly or through calls, whether or not
 a branch of `&&` or `||` would skip it. Contract clauses do not count, since most runs do

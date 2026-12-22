@@ -443,6 +443,24 @@ a seed from the OS, printed to stderr as `seed: 0x...`. A protocol without draws
 seed only if `--seed` gives one. The transcript lists the sends of the steps, not the
 imports.
 
+A protocol that starts with `group G = Ristretto255;` has the types `Scalar` and `Point` and the
+generator `G`:
+
+```text
+group G = Ristretto255;
+role Alice { secret a = random(Scalar); }
+step s { Alice { let A = a * G; } Alice -> Bob: A; }
+```
+
+The other forms are those of the legacy language: `group G = Ristretto255 encoding ristretto255
+hash sha256;`, the same without `G =` for the types alone, and further lines for further
+generators. A mistake in a line is `M0702` or `M0704`. Points have `+`, `-`, `==`, `!=` and the
+product with a scalar, scalars are a field, and an integer literal beside either is a scalar.
+Bind a literal alone as `let c: Scalar = 5;`. `random(Scalar)` takes 64 bytes. A scalar is sent
+as 32 bytes, little-endian, and a point as its 32-byte encoding. A delivery that is not a
+canonical encoding is rejected. `inv(0)` is an error (`M0405`), and `inv` of a value that is zero at run time traps.
+`Secp256k1`, and `Scalar` or `Point` outside a protocol or in an array, are `L0460`.
+
 Steps are optional, and `verify Role {}` accepts whenever the role reaches it. A `verify`
 block without a role checks the final values of several roles, secrets included, after every
 role verification:
@@ -457,7 +475,9 @@ does not run, and the transcript has `verify line N: NOT RUN` for each of its as
 
 The secrecy of messages is not checked yet, so these are refused at the send with `L0460`:
 
-- a value that depends on a draw or a secret, however it was computed;
+- a value that depends on a draw or a secret, however it was computed, except the product of a
+  generator with a public scalar, a draw, or the negation or inverse of a draw. The product with
+  any other secret is refused where it is written;
 - any value, of any role, that is sent in or after an entry in which a draw or a secret can
   stop a role or the run: through an assertion, a branch, a loop bound or an operation that
   can trap.

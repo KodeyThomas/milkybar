@@ -52,6 +52,10 @@ pub const DUPLICATE_MODULE: &str = "L0452";
 pub const UNSUPPORTED: &str = "L0460";
 pub const EFFECT: &str = "L0464";
 
+pub const INV_ZERO: &str = "M0405";
+pub const GROUP_CONFLICT: &str = "M0702";
+pub const GROUP_DECL: &str = "M0704";
+
 pub const CONST_OVERFLOW: &str = "L0420";
 pub const CONST_CAST_OVERFLOW: &str = "L0421";
 pub const SECRET_CHECKED: &str = "L0422";
@@ -120,4 +124,7 @@ pub const ALL: &[&str] = &[
     CONST_CAST_OVERFLOW,
     SECRET_CHECKED,
     NEEDLESS_WRAP,
+    INV_ZERO,
+    GROUP_CONFLICT,
+    GROUP_DECL,
 ];

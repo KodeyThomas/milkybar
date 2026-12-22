@@ -1,5 +1,6 @@
 mod builtin;
 mod field;
+mod group;
 mod label;
 mod setup;
 mod stmt;
@@ -1081,6 +1082,7 @@ impl Parser<'_> {
         }
         self.expect(&TokenKind::LBrace, "`{`")?;
         self.in_protocol = true;
+        let groups = self.group_lines()?;
         let mut roles: Vec<Role> = Vec::new();
         let mut items = Vec::new();
         while self.word("role") {
@@ -1159,6 +1161,7 @@ impl Parser<'_> {
         self.module.protocol = Some(Protocol {
             name,
             span: at,
+            groups,
             roles,
             setup: vec![setup],
             steps,

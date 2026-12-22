@@ -1,4 +1,4 @@
-use super::{Declaration, SetupItem};
+use super::{Declaration, GroupLine, SetupItem};
 use crate::ir;
 use crate::span::Span;
 
@@ -66,6 +66,7 @@ pub struct Verify<S> {
 pub struct Protocol<S = ir::Stmt, T = ir::Type> {
     pub name: String,
     pub span: Span,
+    pub groups: Vec<GroupLine>,
     pub roles: Vec<Role>,
     /// The role items in the order they run, with a new pass where a role waited for another.
     pub setup: Vec<Vec<(usize, SetupItem<S, T>)>>,

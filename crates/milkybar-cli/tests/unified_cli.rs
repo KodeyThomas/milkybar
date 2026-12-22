@@ -443,6 +443,126 @@ fn c111_a_global_check_passes_fails_or_does_not_run() {
     }
 }
 
+const DIFFIE_HELLMAN: &str = "protocol DiffieHellman {
+    group G = Ristretto255;
+
+    role Alice { secret a = random(Scalar); }
+    role Bob { secret b = random(Scalar); }
+
+    step exchange {
+        Alice { let A = a * G; }
+        Bob { let B = b * G; }
+        Alice -> Bob: A;
+        Bob -> Alice: B;
+    }
+
+    step derive {
+        Alice { let left = a * B; }
+        Bob { let right = b * A; }
+    }
+
+    verify { assert Alice.left == Bob.right; }
+}
+";
+
+#[test]
+fn c111_diffie_hellman_passes_fails_and_does_not_run() {
+    let ws = Workspace::new("diffie-hellman");
+    let seed = format!("--seed 0x{}", "5a".repeat(32));
+    ws.write("dh.mb", DIFFIE_HELLMAN);
+    let checked = ws.passes("check dh.mb --unified --all");
+    assert!(checked.ends_with("lower: passed\nverify: passed\n"));
+    let legacy = ws.passes(&format!("run dh.mb {seed}"));
+    let legacy = legacy.replace("Point(", "").replace(')', "");
+    let (messages, verdict) = legacy.split_once("  verify").unwrap();
+    assert_eq!(verdict, " line 19: PASS\n");
+    assert_eq!(messages.matches(" send ").count(), 2, "{messages}");
+
+    let right = "let right = b * A;";
+    let bob = "role Bob {";
+    for (changes, expected, site) in [
+        (vec![], "  verify: PASS\n", None),
+        (
+            vec![("left == Bob", "left != Bob")],
+            "  verify: FAIL\n",
+            Some(("verify_global", 19, 14)),
+        ),
+        (
+            vec![(right, "let right = b * A; assert right == A;")],
+            "  verify line 19: NOT RUN\n",
+            Some(("Bob_step_derive_0", 16, 34)),
+        ),
+        (
+            vec![
+                (bob, "role Carol { let C = 2 * G; } role Bob {"),
+                (
+                    "    verify {",
+                    "    verify Carol { assert C == G; }\n    verify {",
+                ),
+            ],
+            "  verify Carol: FAIL\n  verify: PASS\n",
+            Some(("Carol_verify", 19, 20)),
+        ),
+    ] {
+        let mut source = DIFFIE_HELLMAN.to_string();
+        for (from, to) in &changes {
+            assert!(source.contains(from), "{from}");
+            source = source.replace(from, to);
+        }
+        ws.write("dh.mb", &source);
+        let _ = fs::remove_dir_all(ws.0.join("o"));
+        ws.passes("build dh.mb --unified --out o");
+        for root in ["dh.mb", "o/DiffieHellman"] {
+            let out = ws.run(&format!("run {root} --unified {seed}"));
+            let status = i32::from(site.is_some());
+            assert_eq!(out.status.code(), Some(status), "{root}: {}", text(&out));
+            let transcript = String::from_utf8(out.stdout).unwrap();
+            assert_eq!(transcript, format!("{messages}{expected}"), "{root}");
+            let errors = String::from_utf8(out.stderr).unwrap();
+            assert_eq!(errors.matches("rejected").count(), status as usize);
+            if let Some((symbol, line, column)) = site {
+                assert!(errors.contains(&format!("`{symbol}` rejected")), "{errors}");
+                let at = match root {
+                    "dh.mb" => format!("--> dh.mb:{line}:{column}\n"),
+                    _ => format!("(`dh.mb` line {line})\n"),
+                };
+                assert!(errors.contains(&at), "{root}: {errors}");
+            }
+        }
+    }
+}
+
+#[test]
+fn the_inverse_of_a_received_zero_traps_at_the_call() {
+    let ws = Workspace::new("inverse");
+    let source = "protocol Inverse {
+    group G = Ristretto255;
+    role Alice { public z: Scalar = 0; }
+    role Bob {}
+    step s {
+        Alice -> Bob: z;
+        Bob { let one = z + 1; let y = one * inv(z); }
+    }
+}
+";
+    for (value, status) in [("5", 0), ("0", 1)] {
+        ws.write(
+            "inverse.mb",
+            &source.replace("= 0;", &format!("= {value};")),
+        );
+        let _ = fs::remove_dir_all(ws.0.join("o"));
+        ws.passes("build inverse.mb --unified --out o");
+        let at = "\n  --> inverse.mb:7:46\n";
+        for (root, at) in [("inverse.mb", at), ("o/Inverse", "")] {
+            let out = ws.run(&format!("run {root} --unified"));
+            assert_eq!(out.status.code(), Some(status), "{}", text(&out));
+            let errors = String::from_utf8(out.stderr).unwrap();
+            let trap = format!("`Bob_step_s_0` trapped: DivisionByZero{at}");
+            assert_eq!(errors.contains(&trap), status == 1, "{root}: {errors}");
+        }
+    }
+}
+
 #[test]
 fn c113_a_protocol_without_steps_runs_its_setup_and_its_checks() {
     let ws = Workspace::new("stepless");
