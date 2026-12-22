@@ -2,13 +2,15 @@ use std::collections::HashMap;
 use std::fmt::Write;
 
 use milkybar_core::codes;
+use milkybar_core::drbg::Sha256CtrDrbg;
 use milkybar_lang::U256;
 use milkybar_lang::value::Value;
 use milkybar_lower::{Manifest, RejectTag, source_trap};
 use milkybar_proto::drive::{Abort, Schedule, Session, Stop};
-use milkybar_proto::{Channel, EntryKind};
+use milkybar_proto::{Channel, DRAW_LEN, EntryKind};
 use milkybar_vm::outcome::TrapKind;
 use milkybar_vm::{Outcome, Profile, VerifiedArtifact};
+use rand_core::RngCore;
 
 use super::report::Status;
 
@@ -16,6 +18,7 @@ pub struct Runnable<'a> {
     pub protocol: &'a str,
     pub schedule: Schedule<'a>,
     pub entries: HashMap<&'a str, (&'a VerifiedArtifact, &'a Manifest)>,
+    pub draw_lens: Vec<usize>,
 }
 
 #[derive(Clone, Debug)]
@@ -94,7 +97,16 @@ impl Cause {
 }
 
 impl Runnable<'_> {
-    pub fn run(&self, profile: &Profile) -> Run {
+    pub fn run(&self, profile: &Profile, seed: Option<[u8; 32]>) -> Run {
+        let mut stream = (seed.is_some() || !self.draw_lens.is_empty())
+            .then(|| Sha256CtrDrbg::new(crate::resolve_seed(seed)));
+        let mut draws = |draw: usize| {
+            let missing = || format!("draw {draw} is not declared");
+            let len = *self.draw_lens.get(draw).ok_or_else(missing)?;
+            let mut slot = [0; DRAW_LEN];
+            (stream.as_mut().ok_or_else(missing)?).fill_bytes(&mut slot[..len]);
+            Ok(slot)
+        };
         let mut stopped = None;
         let mut call = |symbol: &str, args: &[&[u8]]| {
             self.call(symbol, args, profile)
@@ -108,8 +120,7 @@ impl Runnable<'_> {
         };
         let malformed = |message| Stop::Fault(format!("message {message} has the wrong length"));
         let deliver = &mut |_, sent: &[u8]| Some(sent.to_vec());
-        let no_source = &mut |draw| Err(format!("draw {draw} has no random source"));
-        let ran = (self.schedule).run(&mut call, &malformed, no_source, deliver);
+        let ran = (self.schedule).run(&mut call, &malformed, &mut draws, deliver);
         match ran {
             Ok(session) => Run {
                 transcript: self.transcript(&session),
@@ -155,9 +166,8 @@ impl Runnable<'_> {
     fn transcript(&self, session: &Session<(String, RejectTag)>) -> String {
         let mut out = format!("protocol {}\n", self.protocol);
         for (message, sent) in self.schedule.messages.iter().zip(&session.sent) {
-            let step = match &message.channel {
-                Channel::Wire { step, .. } => step.as_str(),
-                Channel::Known => "knows",
+            let Channel::Wire { step, .. } = &message.channel else {
+                continue;
             };
             let bytes = sent.as_ref().map_or_else(
                 || "NOT SENT".to_string(),
