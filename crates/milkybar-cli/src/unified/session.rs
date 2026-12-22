@@ -7,6 +7,7 @@ use milkybar_core::runtime::Fault;
 use milkybar_host::report::wire_line;
 use milkybar_lang::contract::source_name;
 use milkybar_lang::ir::Blame;
+use milkybar_lang::preview::{counter::is_increment, encodes_operand};
 use milkybar_lang::value::Value;
 use milkybar_lang::{Span, U256};
 use milkybar_lower::{Manifest, RejectTag, source_trap};
@@ -164,16 +165,29 @@ impl Cause {
             Self::Rejected { call, tag } => {
                 let symbol = &call.symbol;
                 let unencodable = runnable.unencodable.get(&(symbol.as_str(), tag.tag));
-                if let Some(&message) = unencodable.filter(|_| tag.function == *symbol) {
-                    let var = &schedule.messages[message].var;
-                    let reason = if schedule.messages[message].ty == Ty::Point {
-                        let encoding = schedule.backend.profile.encoding.spec().name;
-                        format!("is the identity point, which `{encoding}` cannot encode")
-                    } else {
-                        "holds an opaque value that its module does not encode".into()
-                    };
-                    let message = format!("`{symbol}` rejected: `{var}` {reason}");
+                let unencodable = unencodable.filter(|_| tag.function == *symbol);
+                let sent = unencodable.map(|&id| &schedule.messages[id]);
+                if let Some(message) = sent.filter(|message| message.ty != Ty::Point) {
+                    let message = format!(
+                        "`{symbol}` rejected: `{}` holds an opaque value that its module does not \
+                         encode",
+                        message.var
+                    );
                     return (Status::Failed, codes::UNENCODABLE, message);
+                }
+                let sent = sent.map(|message| format!("`{}`", message.var));
+                let hashed = || encodes_operand(&tag.function).then(|| "a hash input".into());
+                if let Some(what) = sent.or_else(hashed) {
+                    let encoding = schedule.backend.profile.encoding.spec().name;
+                    let message = format!(
+                        "`{symbol}` rejected: {what} is the identity point, which `{encoding}` \
+                         cannot encode"
+                    );
+                    return (Status::Failed, codes::UNENCODABLE, message);
+                }
+                if is_increment(&tag.function) {
+                    let message = format!("`{symbol}` rejected: a `Counter` is at its maximum");
+                    return (Status::Failed, codes::ENTRY_REJECTED, message);
                 }
                 let function = source_name(&tag.function);
                 let what = match tag.blame.map(Blame::clause) {

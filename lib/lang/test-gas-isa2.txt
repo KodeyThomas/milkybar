@@ -3,10 +3,13 @@ lib/lang/chacha20_poly1305.mb: poly1305: RFC 8439 2.5.2: 19738
 lib/lang/chacha20_poly1305.mb: chacha20_poly1305: RFC 8439 2.8.2: 3203524
 lib/lang/chacha20_poly1305.mb: chacha20_poly1305: lengths across block boundaries: 12104024
 lib/lang/collections/count.mb: count_true: none to all of four flags: 2257
+lib/lang/counter.mb: a counter is eight big-endian bytes: 16750
+lib/lang/counter.mb: a counter reaches its maximum: 282
 lib/lang/dhkem_x25519_hkdf_sha256.mb: dhkem_x25519_hkdf_sha256: RFC 9180 A.1.1 keys: 843395
 lib/lang/dhkem_x25519_hkdf_sha256.mb: dhkem_x25519_hkdf_sha256: RFC 9180 A.1.1 encapsulation: 1398134
 lib/lang/dhkem_x25519_hkdf_sha256.mb: dhkem_x25519_hkdf_sha256: RFC 9180 A.1.1 decapsulation: 1398134
 lib/lang/dhkem_x25519_hkdf_sha256.mb: dhkem_x25519_hkdf_sha256: a small-order ciphertext fails: 1381798
+lib/lang/groups/none.mb: each domain gives the digest of the specification: 237353
 lib/lang/hkdf_sha256.mb: hkdf_sha256: RFC 5869 #1: 753632
 lib/lang/hkdf_sha256.mb: hkdf_sha256: RFC 5869 #2: 1259030
 lib/lang/hkdf_sha256.mb: hkdf_sha256: RFC 5869 #3: 744128

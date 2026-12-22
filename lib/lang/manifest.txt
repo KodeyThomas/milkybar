@@ -6,12 +6,14 @@ std/binary.mb                     unified/binary.mb
 std/bip340.mb                     bip340.mb
 std/chacha20_poly1305.mb          chacha20_poly1305.mb
 std/collections/count.mb          collections/count.mb
+std/counter.mb                    counter.mb
 std/curve.mb                      unified/curve.mb
 std/dhkem_x25519_hkdf_sha256.mb   dhkem_x25519_hkdf_sha256.mb
 std/ecdh_secp256k1.mb             ecdh_secp256k1.mb
 std/ecdsa_secp256k1.mb            ecdsa_secp256k1.mb
 std/ed25519.mb                    ed25519.mb
 std/ed25519_sig.mb                ed25519_sig.mb
+std/groups/none.mb                groups/none.mb
 std/groups/ristretto255.mb        unified/groups/ristretto255.mb
 std/groups/secp256k1.mb           unified/groups/secp256k1.mb
 std/hkdf_sha256.mb                hkdf_sha256.mb
@@ -25,6 +27,7 @@ std/mbs_ed25519.mb                mbs_ed25519.mb
 std/polynomial.mb                 unified/polynomial.mb
 std/prims.mb                      prims.mb
 std/quotient.mb                   unified/quotient.mb
+std/rational.mb                   unified/rational.mb
 std/residue.mb                    unified/residue.mb
 std/ristretto255.mb               ristretto255.mb
 std/secp256k1.mb                  secp256k1.mb

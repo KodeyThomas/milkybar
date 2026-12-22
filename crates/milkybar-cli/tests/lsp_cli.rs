@@ -266,6 +266,7 @@ fn d8_1_every_tracked_root_shows_what_check_reports() {
     let directories = [
         "lib/lang",
         "lib/lang/collections",
+        "lib/lang/groups",
         "lib/lang/unified/groups",
     ];
     let library = directories.map(|directory| fs::read_dir(root.join(directory)).unwrap());

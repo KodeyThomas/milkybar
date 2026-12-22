@@ -52,6 +52,7 @@ impl Lowering<'_> {
                 }
             }
             ir::Stmt::Assign { place, value, span } => Stmt::Assign {
+                set: false,
                 place: assigned(place, self, locals, *span)?,
                 value: on_state(value, self, locals)?,
                 span: *span,

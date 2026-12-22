@@ -3,6 +3,7 @@
 
 import "../algebra.mb" as algebra;
 import "../mb_secp256k1.mb" as g;
+import "../mb_wire.mb" as wire;
 import "../prims.mb" as prims;
 import "../secp256k1.mb" as secp;
 
@@ -140,6 +141,24 @@ impl algebra::Codec for Point {
     }
 }
 
+// The framed operands of `hash` and `hash_scalar`, which `payload` joins in order.
+fn scalar_item(k: Scalar) -> bytes {
+    return g::mb_item_scalar(to_u256(k));
+}
+
+// Rejects the identity.
+fn point_item(p: Point) -> bytes {
+    return g::mbg_item_point(p.at);
+}
+
+fn digest(tag: bytes, payload: bytes) -> [u8; 32] {
+    return g::mb_hash_bytes(tag, payload);
+}
+
+fn digest_scalar(tag: bytes, payload: bytes) -> Scalar {
+    return Scalar::reduce(g::mb_hash_scalar(tag, payload));
+}
+
 // ---- self-tests ----
 
 test "the group laws hold on small multiples" {
@@ -205,4 +224,11 @@ test "the operators of a point are those of its group" {
     let mut one = [0u8; 32];
     one[31] = 1u8;
     assert(Scalar::encode(1) == Option::Some(one));
+}
+
+test "a digest frames its operands under the domain of the group" {
+    let payload = scalar_item(1) + point_item(GENERATOR);
+    let words = wire::mb_item_bytes(b"abc") + wire::mb_item_bytes(b"\x01\x02");
+    assert(wire::mb_bytes32(digest(b"vector-v1", words)) == b"\x92\x3b\xed\x9b\xc9\x8f\x2c\x9b\x66\x98\x18\xd3\xa5\x6c\xe7\x75\x28\xca\x44\xb3\x80\x11\x7d\xd3\xcf\x74\xb8\x2c\xfc\x33\x1f\xc1");
+    assert(wire::mb_bytes32(g::mbg_scalar_encode(to_u256(digest_scalar(b"vector-v1", payload)))) == b"\x39\x65\x7f\x2b\xd5\xb2\xcf\x8f\x33\x69\x28\x8f\x2e\xd0\x7e\x58\xac\xa3\xfd\x78\x11\xbc\xd9\xe6\xef\xee\x69\xdc\x0f\x5b\x8c\xb8");
 }

@@ -108,7 +108,7 @@ fn every_form_of_the_group_line_is_accepted() {
         ),
         (
             "group group = Ristretto255;".into(),
-            "role Alice { let hash: Scalar = 2; let encoding = hash * group; }",
+            "role Alice { let curve: Scalar = 2; let encoding = curve * group; }",
         ),
     ] {
         assert_eq!(found(&protocol(&lines, body)), [], "{lines}");
