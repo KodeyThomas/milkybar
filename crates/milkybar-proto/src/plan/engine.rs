@@ -16,7 +16,7 @@ use milkybar_lang::secrecy::Unreleased;
 use milkybar_lang::{Diagnostic, Severity, Span, Type, codes};
 
 use super::flow::{Assignments, Root};
-use super::{invalid, operands};
+use super::{invalid, operands, returned};
 
 const SCALAR: &str = "Scalar";
 const POINT: &str = "Point";
@@ -900,18 +900,8 @@ impl<'a> Translator<'a> {
 
     fn inlined(&self, name: &str, scope: Scope) -> Option<&'a Expr> {
         let fits = scope.depth < MAX_EXPAND_DEPTH && self.nodes < MAX_EXPAND_NODES;
-        let function = self
-            .program
-            .function(name)
-            .filter(|_| self.inlines && fits)?;
-        match &function.body.stmts[..] {
-            [
-                Stmt::Return {
-                    value: Some(body), ..
-                },
-            ] => Some(body),
-            _ => None,
-        }
+        let function = self.program.function(name);
+        function.filter(|_| self.inlines && fits).and_then(returned)
     }
 
     fn inline(

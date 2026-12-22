@@ -483,6 +483,8 @@ fn k2_a_variable_depends_on_everything_it_is_ever_assigned() {
         only_unified(&source, false, &[("M0503", sent)]);
     }
     for body in [
+        "v = v ^ first(1, k);",
+        "v = v ^ twice(c, n); for i in 0..2 { v = first(v, k); }",
         "w = k; v = 7;",
         "p.b = k; { let k = 3u8; v = k; }",
         "if on { w = k; } v = c;",

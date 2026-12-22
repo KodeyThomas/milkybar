@@ -248,6 +248,10 @@ fn c105_a_misplaced_draw_is_reported_at_the_site_k1_names() {
     ] {
         let assertion = format!("assert {cond};");
         misplaced(&group("", &assertion, ""), &[at]);
+        for (open, close) in [("if on {", "}"), ("for i in 0..2 { { let z = i;", "} }")] {
+            let nested = format!("{open} {assertion} {close}");
+            misplaced(&group("", &nested, ""), &[at]);
+        }
         misplaced(
             &group("", "", &format!("verify A {{ {assertion} }}")),
             &[at],
@@ -446,7 +450,6 @@ fn a_draw_inside_a_statement_is_refused() {
         "for i in 0..random(u8) { }",
         "if random(u8) == 1 { }",
         "{ let x = random(u8) + 1; }",
-        "if true { assert random(u8) == 1; }",
         "random(u8);",
     ] {
         let source = format!("protocol P {{ role A {{}} step s {{ A {{ {body} }} }} }}");

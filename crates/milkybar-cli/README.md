@@ -488,7 +488,8 @@ nonce, a `reveal` that opens a hidden value and a misplaced draw are the errors 
 `M0504`. A product with a secret scalar that is not a draw (`M0506`) and a needless `reveal`
 (`M0509`) are warnings and stop nothing. `milkybar explain CODE` describes each one. In a role,
 a branch, an index or a trap that depends on a secret is an error too, such as `L0427` for `inv`
-of a secret that is not a draw. An `assert` may read a secret, since its outcome is public.
+of a secret that is not a draw. An `assert` may read a secret, since its outcome is public. This covers
+the protocol of the root file. Check a file that it imports on its own to judge a protocol there.
 
 If a role has stopped, the draws of its later entries are skipped and consume nothing. The
 legacy `run` takes every draw before the session starts, so the two can

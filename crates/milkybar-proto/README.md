@@ -280,7 +280,8 @@ and every enclosing condition and loop bound, and a statement with a loop is fol
 nothing changes. A binding that receives a secret in any entry is secret from its first one, since a
 label holds for the whole session. An assertion over a secret is declassified at that
 assertion, never at the statement around it. A secret that is sent is declassified as it is
-encoded, with the reason `reveal`, `protocol send` or `knows export`, as in generated source.
+encoded, with the reason `reveal` or `protocol send`, as in generated source. A call of a function
+whose body is one `return` depends only on the arguments that the body reads, as in the engine input.
 
 ### Secrecy of messages
 

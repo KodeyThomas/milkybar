@@ -196,6 +196,14 @@ fn operands(
     Ok(())
 }
 
+/// The value of a function that does nothing but return it.
+fn returned(function: &ir::FuncDef) -> Option<&Expr> {
+    match &function.body.stmts[..] {
+        [Stmt::Return { value, .. }] => value.as_ref(),
+        _ => None,
+    }
+}
+
 fn operands_mut(e: &mut Expr) -> Vec<&mut Expr> {
     match e {
         Expr::Unary { operand: e, .. }

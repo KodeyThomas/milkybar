@@ -667,10 +667,10 @@ impl EntryItem<'_> {
                         || repr.declares_secret(self.program);
                     let to = Target::Wire {
                         path: &["out", "outbox"],
-                        reason: secret.then_some(match message.step {
-                            None => "knows export",
-                            Some(_) if message.reveal => "reveal",
-                            Some(_) => "protocol send",
+                        reason: secret.then_some(if message.reveal {
+                            "reveal"
+                        } else {
+                            "protocol send"
                         }),
                     };
                     repr.encode(at, value, to, &offset, stmts);
@@ -1103,7 +1103,7 @@ mod tests {
     fn reasons(program: &ir::Program) -> HashSet<String> {
         (secrecy::audit(program).declassified.into_iter())
             .map(|site| site.reason)
-            .filter(|reason| ["knows export", "reveal", "protocol send"].contains(&&**reason))
+            .filter(|reason| ["reveal", "protocol send"].contains(&&**reason))
             .collect()
     }
 
@@ -1173,7 +1173,7 @@ mod tests {
     }
 
     #[test]
-    fn an_import_of_a_secret_is_released_and_a_public_send_is_not() {
+    fn an_import_and_a_public_send_need_no_release() {
         let program = load(
             "fn one(x: u8) -> u8 { return 1; } protocol P {
                 role A { secret x = 7u8; public y = one(x); } role B { knows A.y; }
@@ -1181,9 +1181,9 @@ mod tests {
         );
         let plan = program.plan().unwrap();
         let secret: Vec<_> = plan.flow.labels.iter().map(|label| label.secret).collect();
-        assert_eq!(secret, [true, true, false, false, false]);
+        assert_eq!(secret, [true, false, false, false, false]);
         let lowered = checked(&program, plan, plan).unwrap();
-        assert_eq!(reasons(&lowered), HashSet::from(["knows export".into()]));
+        assert!(reasons(&lowered).is_empty());
     }
 
     #[test]

@@ -7,7 +7,7 @@ use milkybar_lang::preview::group;
 use milkybar_lang::secrecy::{Reached, Unreleased};
 use milkybar_lang::{Diagnostic, Span, Type};
 
-use super::{Action, Global, Sequence, invalid, operands_mut, walk};
+use super::{Action, Global, Sequence, invalid, operands, operands_mut, returned};
 use crate::{Label, Origin};
 
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
@@ -102,7 +102,55 @@ fn raise(secret: &mut Roots, by: Roots) -> bool {
     secret.len() > before
 }
 
+/// Which arguments the value of a call depends on, for each function that only returns a value.
+struct Used<'a>(HashMap<&'a str, Vec<bool>>);
+
+impl<'a> Used<'a> {
+    fn new(program: &'a ir::Program) -> Result<Self, Diagnostic> {
+        let functions = (program.funcs.iter()).filter_map(|f| Some((f, returned(f)?)));
+        let functions: Vec<_> = functions.collect();
+        let mut used = Self(HashMap::new());
+        loop {
+            let mut next = HashMap::with_capacity(functions.len());
+            for &(function, value) in &functions {
+                let mut read = vec![false; function.params.len()];
+                used.reads(value, &mut |name, _| {
+                    let param = function.params.iter().position(|(param, _)| param == name);
+                    if let Some(param) = param {
+                        read[param] = true;
+                    }
+                    Ok(())
+                })?;
+                next.insert(function.name.as_str(), read);
+            }
+            if next == used.0 {
+                return Ok(used);
+            }
+            used.0 = next;
+        }
+    }
+
+    fn reads(
+        &self,
+        e: &Expr,
+        visit: &mut impl FnMut(&str, Span) -> Result<(), Diagnostic>,
+    ) -> Result<(), Diagnostic> {
+        match e {
+            Expr::Local { name, span, .. } => visit(name, *span),
+            Expr::Unit { .. } => Ok(()),
+            Expr::Declassify { value, .. } => self.reads(value, visit),
+            Expr::Call { name, args, .. } if self.0.contains_key(&**name) => {
+                (args.iter().zip(&self.0[&**name]))
+                    .filter(|(_, read)| **read)
+                    .try_for_each(|(arg, _)| self.reads(arg, visit))
+            }
+            _ => operands(e, &mut |operand| self.reads(operand, visit)),
+        }
+    }
+}
+
 struct Tracker<'a> {
+    used: Used<'a>,
     sequence: &'a Sequence<Stmt>,
     global: Option<&'a Global<Stmt>>,
     declared: &'a Unreleased<'a>,
@@ -128,6 +176,7 @@ pub(super) fn track(
     let scalar = group::item("Scalar");
     let scalar = program.fields.iter().position(|f| f.name == scalar);
     let mut tracker = Tracker {
+        used: Used::new(program)?,
         sequence,
         global,
         declared,
@@ -218,14 +267,12 @@ impl Tracker<'_> {
         locals: &Locals<'_>,
     ) -> Result<Roots, Diagnostic> {
         let mut secret = Roots::new();
-        walk(value, &mut |e| {
-            if let Expr::Local { name, span, .. } = e {
-                let roots = match self.variable(reader, name, locals, *span)? {
-                    Variable::Local(id) => &locals.secret[id],
-                    Variable::Binding(id) => &self.secret[id],
-                };
-                secret.extend(roots.iter().cloned());
-            }
+        self.used.reads(value, &mut |name, span| {
+            let roots = match self.variable(reader, name, locals, span)? {
+                Variable::Local(id) => &locals.secret[id],
+                Variable::Binding(id) => &self.secret[id],
+            };
+            secret.extend(roots.iter().cloned());
             Ok(())
         })?;
         let Reached { value, control } = self.declared.reach(value, []);

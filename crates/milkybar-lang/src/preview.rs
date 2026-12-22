@@ -256,7 +256,8 @@ struct MisplacedDraw {
     ty: Type,
     ty_span: Span,
     span: Span,
-    argument: bool,
+    /// Where K1 reports it, if that is not the initializer around it.
+    site: Option<Span>,
 }
 
 struct Loader<R> {
@@ -791,19 +792,13 @@ impl<R: FnMut(&str) -> Option<String>> Loader<R> {
         scope: &mut Scope,
         caller: Option<&Caller>,
     ) {
-        let site = if let Stmt::Assert { cond, .. } = stmt {
-            Some(cond.span())
-        } else {
-            None
-        };
         self.link(stmt, scope, caller, &mut Vec::new());
-        self.refuse_draws(role, site);
+        self.refuse_draws(role, None);
     }
 
     fn refuse_draws(&mut self, role: usize, site: Option<Span>) {
         for draw in self.draws.drain(..) {
-            let site = if draw.argument { Some(draw.span) } else { site };
-            let Some(at) = site else {
+            let Some(at) = draw.site.or(site) else {
                 self.errors.push(cannot_draw(draw.span));
                 continue;
             };
@@ -908,7 +903,11 @@ impl<R: FnMut(&str) -> Option<String>> Loader<R> {
                 }
             }
             Stmt::Assert { cond, span } => {
+                let first = self.draws.len();
                 self.link_expr(cond, scope, caller, ops);
+                for draw in &mut self.draws[first..] {
+                    draw.site.get_or_insert(cond.span());
+                }
                 ops.push(Op::Assert(*span));
             }
         }
@@ -1083,7 +1082,7 @@ impl<R: FnMut(&str) -> Option<String>> Loader<R> {
                         ty: std::mem::replace(ty, Type::Unit),
                         ty_span: *ty_span,
                         span: *span,
-                        argument: false,
+                        site: None,
                     });
                     *expr = Expr::Local {
                         name: used,
@@ -1095,7 +1094,7 @@ impl<R: FnMut(&str) -> Option<String>> Loader<R> {
                     return;
                 };
                 for draw in &mut self.draws[first..] {
-                    draw.argument = true;
+                    draw.site = Some(draw.span);
                 }
                 ops.push(Op::Call(target));
                 if let Some(caller) = caller {
