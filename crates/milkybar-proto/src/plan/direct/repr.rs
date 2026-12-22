@@ -141,10 +141,12 @@ impl Repr {
 
     /// The storage of a message that a manifest describes.
     pub fn recorded(name: &str, encoding: &str, len: usize) -> Option<Ty> {
+        let is_named = encoding.starts_with(['[', '{']);
         match (name, Bits::from_name(name)) {
+            _ if is_named => Some(Ty::Bytes(len)),
             ("Bool", _) => Some(Self::Bool.storage()),
             (_, Some(bits)) => Some(Self::Uint(bits).storage()),
-            _ => encoding.starts_with(['[', '{']).then_some(Ty::Bytes(len)),
+            _ => None,
         }
     }
 
