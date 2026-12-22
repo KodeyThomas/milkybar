@@ -7,7 +7,7 @@ use crate::types::Bits;
 use crate::u256::U256;
 
 pub use crate::ast::{BinOp, UnOp};
-pub use crate::types::{ByteOrder, FieldDef, Label, StructDef, Type};
+pub use crate::types::{ByteOrder, FieldDef, Label, StructDef, Type, Variant};
 
 #[derive(Debug, Clone)]
 pub struct Program<N = u64> {
@@ -337,6 +337,23 @@ pub enum Expr<N = u64> {
         ty: Type<N>,
         span: Span,
     },
+    /// Evaluates the subject once, then the arm of its variant. Every variant has one arm.
+    Match {
+        subject: Box<Self>,
+        arms: Vec<Arm<N>>,
+        ty: Type<N>,
+        span: Span,
+    },
+}
+
+#[derive(Debug, Clone)]
+pub struct Arm<N = u64> {
+    pub variant: usize,
+    /// The immutable locals of the arm, one for each payload field of the variant, in order.
+    pub bindings: Vec<(String, Type<N>)>,
+    pub value: Expr<N>,
+    /// The pattern.
+    pub span: Span,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -532,7 +549,8 @@ impl<N> Expr<N> {
             | Self::ArrayRepeat { span, .. }
             | Self::Slice { span, .. }
             | Self::Declassify { span, .. }
-            | Self::Builtin { span, .. } => *span,
+            | Self::Builtin { span, .. }
+            | Self::Match { span, .. } => *span,
         }
     }
 }
@@ -548,7 +566,8 @@ pub fn expr_type<N: Clone>(e: &Expr<N>) -> Type<N> {
         | Expr::Field { ty, .. }
         | Expr::Index { ty, .. }
         | Expr::Cast { ty, .. }
-        | Expr::Builtin { ty, .. } => ty.clone(),
+        | Expr::Builtin { ty, .. }
+        | Expr::Match { ty, .. } => ty.clone(),
         Expr::Call { ret, .. } => ret.clone(),
         Expr::Bool { .. } => Type::Bool,
         Expr::Bytes { .. } => Type::Bytes,

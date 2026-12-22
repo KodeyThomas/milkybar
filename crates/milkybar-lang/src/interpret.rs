@@ -652,6 +652,12 @@ impl<'p> Machine<'p> {
         self.charge(FUEL_NODE)?;
         match e {
             ir::Expr::Declassify { value, .. } => self.eval_expr(value),
+            ir::Expr::Match {
+                subject,
+                arms,
+                span,
+                ..
+            } => self.eval_match(subject, arms, *span),
             ir::Expr::Int { value, .. } => Ok(Value::Int(*value)),
             ir::Expr::Bool { value, .. } => Ok(Value::Bool(*value)),
             ir::Expr::Bytes { value, span, .. } => {
@@ -871,6 +877,38 @@ impl<'p> Machine<'p> {
                 Ok(Value::Bytes(out))
             }
         }
+    }
+
+    fn eval_match(
+        &mut self,
+        subject: &'p ir::Expr,
+        arms: &'p [ir::Arm],
+        span: Span,
+    ) -> Result<Value, Control> {
+        let bad = || Control::Trap(TrapKind::IndexOutOfBounds, span);
+        let (Type::Struct(id), Value::Struct(mut fields)) =
+            (ir::expr_type(subject), self.eval_expr(subject)?)
+        else {
+            return Err(bad());
+        };
+        let Some(Value::Int(tag)) = fields.first() else {
+            return Err(bad());
+        };
+        let tag = tag.to_u64();
+        let arm = (arms.iter())
+            .find(|arm| tag == Some(arm.variant as u64))
+            .ok_or_else(bad)?;
+        let payload = self.program.structs[id].variants[arm.variant]
+            .fields
+            .clone();
+        self.env.push();
+        for ((name, _), value) in arm.bindings.iter().zip(fields.drain(payload)) {
+            self.charge_copy(copied_words(&value), arm.span)?;
+            self.env.declare(name, value, false);
+        }
+        let value = self.eval_expr(&arm.value)?;
+        self.env.pop();
+        Ok(value)
     }
 
     fn eval_unary(

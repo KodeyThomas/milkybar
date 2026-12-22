@@ -287,7 +287,9 @@ result `conceal` makes secret again.
 An assignment never lowers what a variable depends on. It adds the value, each index used
 and every enclosing condition and loop bound, and a statement with a loop is followed until
 nothing changes. A branch sets the mark by its condition alone, the left operand of `&&` or
-`||` included, because the two sides can differ in gas. A value can depend on a draw and on a
+`||` and the subject of a `match` included, because the sides or the arms can differ in gas.
+What the arms of a `match` bind depends on whatever its subject reads, and its result on the
+subject and on every arm. A value can depend on a draw and on a
 secret at once. A binding that receives a secret in any entry is secret from its first one, since a
 label holds for the whole session. An assertion over a secret is declassified at that
 assertion, never at the statement around it.
@@ -332,6 +334,11 @@ never a program. The secrecy check then runs as it does for `milkybar compile`.
   the user's files. The whole check is `verify_global`, in an artifact of its own, with one
   state parameter `state_ROLE` for each role it reads. It loads only the bindings it reads,
   runs after every other entry and is left out if one of those roles has stopped.
+- `Direct::oversized(error)` turns an error of `lower` about the stack words of an entry into
+  the entry, the words it needs and its largest binding or message. A buffer takes one word
+  for 32 bytes: the state, the inbox and the draws are arguments, and the new state with the
+  outbox is the result. Any other error, such as a called function with too many words, gives
+  `None`.
 - `Direct::with_contracts()` gives the same protocol with the contracts of the functions its
   entries call turned into assertions, by `milkybar_lang::contract::enforce`.
 - `Direct::run_with(exec, draws, network)` also takes the source of the draws. It is asked
@@ -344,6 +351,13 @@ never a program. The secrecy check then runs as it does for `milkybar compile`.
   a `Site`: the failed `assert`, in the function that holds it, or the sent name
   with `AssertKind::Decode(message)` for an invalid `bool` byte, a field value that
   is not canonical or a delivery of any other length.
+- `Direct::malformed(message, delivered)` says why such a delivery was rejected: the sender, the
+  receiver, the binding, its type, and the first malformed component as a path
+  (`g.cells[1][0].on`) with its `encoding::Defect`. It is computed on the host from the
+  delivered bytes, so an entry carries no code for it. The length comes first, then the
+  components in the order of their bytes. It is `None` exactly for the payloads that both
+  executors accept. The canonical checks of a `Scalar` and a `Point` are those of
+  `milkybar_core::group`.
 
 `plan::Repr` is how a role value is stored and sent. It keeps the source type's
 name for manifests and dumps, and owns the entry code that reads and writes it.
@@ -355,7 +369,8 @@ declaration. Every `bool` and field value inside a delivery is checked before th
 receiver computes; the canonical check is the checker's own `F::from_be_bytes` or
 `F::from_le_bytes`. A `Scalar` and a `Point` of a `group` line have the wire and state bytes of
 "Values" above and a 64-byte draw. The functions `encode`, `decode`, `store` and `load` of
-`std/groups/ristretto255.mb` convert a point. An array of them has no layout. Secret and public
+`std/groups/ristretto255.mb` convert a point. An array of them has no layout. A structure
+can hold a `Scalar` but no `Point`, whose bytes in a state are not those of a message. Secret and public
 bytes are converted in variables of two names, `kept` and `raw`, since the secrecy check gives
 all variables of a function with one name one label. An `iN` is read and written as the `uN` with the same bits. The entry code converts
 with `$reinterpret`, a built-in whose name no source can spell: `as` would trap on a
@@ -364,11 +379,25 @@ negative value, and a secret in a role's state may reach no trap. A role cannot 
 its expressions can read `.ok` and `.v` of one, and call every built-in. A `bytes` has no
 layout either: an expression or a local of a nested block can hold one, a binding cannot. An
 index into a buffer and a slice count as possible traps in `Flow`, even with constant bounds,
-because the length is known only at run time. A value has at most 4,096 parts, counting each array element type once, and
+because the length is known only at run time. A value has at most 4,096 parts, counting each array element type once, nests at most 128 levels and
 takes at most `u32::MAX` bytes; the VM's own limits are lower and are reported when
 lowering. `Ty` only gives the storage of such a value (`Bytes(n)` for anything but
 `bool`), because the layouts are shared with the generator, which has none of these
 types.
+
+A value of an `enum` has two forms. In a state and in the buffers of an entry it is laid out as
+the structure that `ir::StructDef` describes: the four-byte big-endian index of its variant,
+then the payload of every variant in declaration order, with zeros for all but its own. That
+form has one length, so an entry copies a value without branching on its variant, which may be
+secret (SPEC E10). On the wire only the payload of its own variant follows the index (SPEC R6),
+so the message varies in length. `Schedule::run` converts between the two on the host,
+at any depth, from the message's `encoding::Encoding`: `network`, `Session::sent` and
+`Session::delivered` have the bytes on the wire, the arguments and results of an entry the other
+form. A delivery with an unknown index, a truncated payload or trailing bytes is rejected
+before the entry starts, as one of the wrong length is. The entry checks every other
+component, and the index again. It does not check that the other payloads are zero: the host
+writes those zeros, and another caller of an entry must do the same, since `==` compares them.
+A message without an `enum` is passed on as it is.
 
 A boolean entry repeats the generated one statement for statement, including the
 buffers it never reads (`rN`), so that the bytecode, gas and pc
@@ -386,8 +415,8 @@ Two cases differ from the generator. A role that acts but binds nothing runs
 with no state. An entry or struct name that a function or another role already
 uses is `L0460`, since the program is valid and only its lowering is unavailable.
 
-The variables of a generated entry are named `entry::NAME` and the nested locals of a role
-statement `local::NAME`. No source can spell either, so none of them captures another or a
+The variables of a generated entry are named `entry::NAME`, and the nested locals of a role
+statement and the bindings of a `match` `local::NAME`. No source can spell either, so none of them captures another or a
 constant. The parameters `state`, `msgs`, `rand` and `state_ROLE` appear in the manifest and
 keep their names; a root constant with one of these names is `L0460`.
 
@@ -590,7 +619,12 @@ bytes: `scalar-le32` (canonical, 32 bytes little-endian), `scalar-be32` (the
 same, big-endian), `point-ristretto255` (the 32-byte Ristretto encoding),
 `point-sec1-compressed` (33 bytes, `02`/`03` || x), `bytesN` (`N` raw bytes, `bytes32` for
 `Bytes`) or `bool-u8` (one
-byte, `0` or `1`). A wire block is its messages concatenated in the entry's
+byte, `0` or `1`). In a direct program it is the text of an `encoding::Encoding`, which also reads
+it back when a saved build runs and refuses any other text: `bool-u8`, `u8`, `i8`, `uN-be`,
+`iN-be`, `field-0xM-be` or `field-0xM-le`, `[E; n]`, `{name: E, ..}` and, for an `enum`,
+`enum(Accepted: u64-be, Pair: (u8, bool-u8), Declined)`, each nested freely. The `len` of a
+message is its length in the entry's buffers, which is also the length on the wire
+unless its encoding has an `enum(..)`. A wire block is its messages concatenated in the entry's
 `inbox`/`outbox` order.
 
 The 97 examples lower to 199 artifacts (8.5 MB) instead of the 584 (11.0 MB)

@@ -231,6 +231,10 @@ fn erase_expr(e: &mut ir::Expr) {
             args.iter_mut().for_each(erase_expr);
         }
         Expr::StructLit { fields, .. } => fields.iter_mut().for_each(|(.., e)| erase_expr(e)),
+        Expr::Match { subject, arms, .. } => {
+            erase_expr(subject);
+            arms.iter_mut().for_each(|arm| erase_expr(&mut arm.value));
+        }
         Expr::Slice { target, lo, hi, .. } => {
             [target, lo, hi].into_iter().for_each(|e| erase_expr(e));
         }

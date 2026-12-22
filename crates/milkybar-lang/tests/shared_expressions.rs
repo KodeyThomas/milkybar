@@ -115,6 +115,8 @@ fn lang_show(expr: &Expr) -> String {
             )
         }
         Expr::Declassify { .. } => "declassify".to_string(),
+        Expr::Variant { .. } => "variant".to_string(),
+        Expr::Match { .. } => "match".to_string(),
     }
 }
 
@@ -266,6 +268,7 @@ fn scan_show(expr: &milkybar_source::scan::Expr) -> String {
                 .collect();
             format!("struct:{name}{{{}}}", fields.join(", "))
         }
+        ScanExprKind::Match { .. } => "match".to_string(),
     }
 }
 

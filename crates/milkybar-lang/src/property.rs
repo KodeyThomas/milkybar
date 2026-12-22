@@ -11,7 +11,21 @@ use crate::value::Value;
 #[derive(Debug)]
 pub struct Domain<'p> {
     params: &'p [(String, Type)],
+    structs: &'p [StructDef],
     first: Vec<Value>,
+}
+
+/// The number of values of an enum whose variants have no payload.
+fn alternatives(ty: &Type, structs: &[StructDef]) -> Option<usize> {
+    let Type::Struct(id) = ty else {
+        return None;
+    };
+    let def = &structs[*id];
+    (def.is_enum() && def.fields.len() == 1).then_some(def.variants.len())
+}
+
+fn alternative(index: U256) -> Value {
+    Value::Struct(vec![Value::Int(index)])
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -57,13 +71,18 @@ pub enum End<E> {
 
 impl<'p> Domain<'p> {
     /// Fails with the first parameter whose type has no enumeration.
-    pub fn new(params: &'p [(String, Type)]) -> Result<Self, &'p (String, Type)> {
+    pub fn new(
+        params: &'p [(String, Type)],
+        structs: &'p [StructDef],
+    ) -> Result<Self, &'p (String, Type)> {
         let first = |param: &'p (String, Type)| match param.1 {
             Type::Bool => Ok(Value::Bool(false)),
+            _ if alternatives(&param.1, structs).is_some() => Ok(alternative(U256::ZERO)),
             _ => (param.1.int()).map_or(Err(param), |int| Ok(Value::Int(int.min()))),
         };
         Ok(Self {
             params,
+            structs,
             first: params.iter().map(first).collect::<Result<_, _>>()?,
         })
     }
@@ -71,16 +90,23 @@ impl<'p> Domain<'p> {
     /// The number of input tuples, if it is below 2^128.
     pub fn size(&self) -> Option<u128> {
         self.params.iter().try_fold(1u128, |size, (_, ty)| {
-            let width = ty.int().map_or(1, IntType::width);
-            size.checked_mul(1u128.checked_shl(width)?)
+            size.checked_mul(match alternatives(ty, self.structs) {
+                Some(count) => count as u128,
+                None => 1u128.checked_shl(ty.int().map_or(1, IntType::width))?,
+            })
         })
     }
 
     /// The first and the last value of each input, in declaration order.
     pub fn bounds(&self) -> impl Iterator<Item = [String; 2]> {
-        self.params.iter().map(|(_, ty)| match ty.int() {
-            Some(int) => [int.min(), int.max()].map(|end| int.value(end).to_string()),
-            None => [false, true].map(|end| end.to_string()),
+        self.params.iter().map(|(_, ty)| match (ty, ty.int()) {
+            (_, Some(int)) => [int.min(), int.max()].map(|end| int.value(end).to_string()),
+            (Type::Struct(id), _) => {
+                let def = &self.structs[*id];
+                [0, def.variants.len() - 1]
+                    .map(|end| format!("{}::{}", def.name, def.variants[end].name))
+            }
+            _ => [false, true].map(|end| end.to_string()),
         })
     }
 
@@ -119,7 +145,8 @@ impl<'p> Domain<'p> {
     }
 
     fn advance(&self, input: &mut [Value]) -> bool {
-        (input.iter_mut().zip(self.params).rev()).any(|(value, (_, ty))| advance(value, ty))
+        (input.iter_mut().zip(self.params).rev())
+            .any(|(value, (_, ty))| advance(value, ty, self.structs))
     }
 }
 
@@ -162,6 +189,21 @@ fn show(out: &mut String, label: Option<Label>, ty: &Type, structs: &[StructDef]
                 show(out, None, elem, structs, item);
             }
             write!(out, "]")
+        }
+        (Value::Struct(values), Type::Struct(id)) if structs[*id].is_enum() => {
+            let def = &structs[*id];
+            let Some(Value::Int(tag)) = values.first() else {
+                return;
+            };
+            let Some(variant) = def.variants.get(tag.as_u64() as usize) else {
+                return;
+            };
+            let _ = write!(out, "{}::{}", def.name, variant.name);
+            for (at, field) in variant.fields.clone().enumerate() {
+                out.push_str(if at > 0 { ", " } else { "(" });
+                show(out, None, &def.fields[field].1, structs, &values[field]);
+            }
+            write!(out, "{}", if variant.fields.is_empty() { "" } else { ")" })
         }
         (Value::Struct(values), Type::Struct(id)) => {
             let def = &structs[*id];
@@ -249,7 +291,11 @@ impl<'p> Sampler<'p> {
                 Value::Array((0..*len).map(|_| self.draw(elem, fill)).collect())
             }
             Type::Struct(id) => {
-                let fields = &self.program.structs[*id].fields;
+                let structs = &self.program.structs;
+                if let Some(count) = alternatives(ty, structs) {
+                    return alternative(draw_index(U256::from_u64(count as u64 - 1), fill));
+                }
+                let fields = &structs[*id].fields;
                 Value::Struct(fields.iter().map(|(_, ty)| self.draw(ty, fill)).collect())
             }
             Type::Bytes | Type::Unit | Type::Param(_) => {
@@ -263,7 +309,10 @@ fn sampled_words(ty: &Type, structs: &[StructDef]) -> Option<u64> {
     let words = match ty {
         Type::U(_) | Type::I(_) | Type::Bool | Type::Field(_) => 1,
         Type::Array(elem, len) => (sampled_words(elem, structs)?.checked_mul(*len)?).max(1),
-        Type::Struct(id) if !structs[*id].is_checked() && !structs[*id].distinct => {
+        Type::Struct(_) if alternatives(ty, structs).is_some() => 2,
+        Type::Struct(id)
+            if !structs[*id].is_checked() && !structs[*id].distinct && !structs[*id].is_enum() =>
+        {
             (structs[*id].fields.iter()).try_fold(1, |sum, (_, ty)| {
                 let sum = sum + sampled_words(ty, structs)?;
                 (sum <= MAX_INPUT_WORDS).then_some(sum)
@@ -290,8 +339,19 @@ fn draw_index(last: U256, fill: &mut impl FnMut(&mut [u8])) -> U256 {
     }
 }
 
-fn advance(value: &mut Value, ty: &Type) -> bool {
+fn advance(value: &mut Value, ty: &Type, structs: &[StructDef]) -> bool {
     match (value, ty.int()) {
+        (Value::Struct(fields), _) => {
+            let (Some(Value::Int(tag)), Some(count)) =
+                (fields.first_mut(), alternatives(ty, structs))
+            else {
+                return false;
+            };
+            let next = tag.wrapping_add(U256::ONE);
+            let ends = next == U256::from_u64(count as u64);
+            *tag = if ends { U256::ZERO } else { next };
+            !ends
+        }
         (Value::Bool(b), _) => {
             *b = !*b;
             *b

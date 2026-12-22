@@ -567,6 +567,54 @@ fn c111_diffie_hellman_passes_fails_and_does_not_run() {
 }
 
 #[test]
+fn a_build_reads_a_group_value_only_with_its_own_encoding() {
+    let ws = Workspace::new("group-encoding");
+    let source = "struct Pair<T> { a: T, b: T }
+protocol P { group G = Ristretto255; role A {} role B {}
+ step s { A { let x: Scalar = 5; let X = 3 * G; let p = Pair { a: x, b: 7 }; }
+  A -> B: x; A -> B: X; A -> B: p; B { let sum = p.a + p.b; } }
+ verify B { assert X == 3 * G && sum == x + 7; }
+}
+";
+    ws.write("main.mb", source);
+    ws.passes("build main.mb --unified --out o");
+    let honest = ws.passes("run main.mb --unified");
+    ws.copy_selected("o/P", "copy");
+    assert_eq!(ws.passes("run copy --unified"), honest);
+    let manifest = fs::read_to_string(ws.0.join("copy/build.json")).unwrap();
+    let nested = fs::read_to_string(ws.0.join("copy/P.manifest.json")).unwrap();
+    let scalar = "\"type\": \"Scalar\", \"encoding\": \"scalar-le32\"";
+    for (from, to, status) in [
+        ("\"scalar-le32\"", "\"point-ristretto255\"", "unsupported"),
+        ("\"scalar-le32\"", "\"scalar-be32\"", "unsupported"),
+        ("\"point-ristretto255\"", "\"scalar-le32\"", "unsupported"),
+        (
+            scalar,
+            "\"type\": \"Scalar\", \"encoding\": \"bool-u8\"",
+            "unsupported",
+        ),
+        ("{a: scalar-le32,", "{a: scalar,", "unsupported"),
+        ("{a: scalar-le32,", "{a: u8,", "failed"),
+        (
+            "\"point-ristretto255\", \"len\": 32",
+            "\"point-ristretto255\", \"len\": 128",
+            "failed",
+        ),
+    ] {
+        let changed = nested.replacen(from, to, 1);
+        assert_ne!(changed, nested, "{from}");
+        let digest = |text: &str| sha256_hex(text.as_bytes());
+        ws.write("copy/P.manifest.json", &changed);
+        ws.write(
+            "copy/build.json",
+            &manifest.replace(&digest(&nested), &digest(&changed)),
+        );
+        let stream = ws.stream("run copy --unified");
+        assert_eq!(statuses(&stream), [status, "skipped"], "{to}: {stream:?}");
+    }
+}
+
+#[test]
 fn the_inverse_of_a_received_zero_traps_at_the_call() {
     let ws = Workspace::new("inverse");
     let source = "protocol Inverse {
@@ -684,6 +732,107 @@ fn exhausted_limits_are_not_failures_of_the_program() {
     assert!(ws.stream(&format!("check wide.mb {larger}")).ok);
 }
 
+#[test]
+fn o3_an_oversized_entry_is_reported_at_its_largest_value() {
+    let ws = Workspace::new("oversized");
+    let sent = |len: usize| {
+        format!(
+            "protocol P {{\n role A {{}} role B {{}}\n step s {{\n  A {{ let on = true;\n    \
+             let big = [0u8; {len}]; }}\n  A -> B: big;\n  B {{ let r = big[0u64] == 0u8; }}\n }}\n \
+             verify B {{ assert r; }}\n}}\n"
+        )
+    };
+    let received = "protocol P {
+ role A { let x = [0u8; 10000]; } role C { let y = [0u8; 8000]; }
+ role B { let own = [0u8; 5000]; }
+ step s {
+  C -> B: y;
+  A -> B: x;
+  B { let r = x[0u64] == own[0u64]; }
+ }
+}
+";
+    let grouped = |len: usize, setup: &str, step: &str| {
+        format!(
+            "protocol P {{ group G = Ristretto255;\n role A {{\n  let big = [0u8; {len}]; {setup}\n \
+             }}\n step s {{ A {{ {step} }} }}\n}}\n"
+        )
+    };
+    let cases = [
+        (
+            grouped(32768, "let P = G;", "let on = true;"),
+            "verify",
+            "V0004",
+            (3, 3),
+            "`A_setup` needs 1029 stack words",
+            "`big` of type `[u8; 32768]` takes 1024",
+        ),
+        (
+            grouped(32704, "", "let x = random(Scalar);"),
+            "verify",
+            "V0004",
+            (3, 3),
+            "`A_step_s_0` needs 1025 stack words",
+            "`big` of type `[u8; 32704]` takes 1022",
+        ),
+        (
+            sent(60000),
+            "verify",
+            "V0004",
+            (5, 5),
+            "`A_step_s_0` needs 3751 stack words",
+            "`big` of type `[u8; 60000]` takes 1875",
+        ),
+        (
+            sent(16383),
+            "verify",
+            "V0004",
+            (5, 5),
+            "`A_step_s_0` needs 1025 stack words",
+            "`big` of type `[u8; 16383]` takes 512",
+        ),
+        (
+            sent(3_000_000),
+            "lower",
+            "L0462",
+            (5, 5),
+            "`A_step_s_0` needs 187501 stack words",
+            "`big` of type `[u8; 3000000]` takes 93750",
+        ),
+        (
+            received.into(),
+            "verify",
+            "V0004",
+            (6, 11),
+            "`B_step_s_0` needs 1282 stack words",
+            "`x` of type `[u8; 10000]` takes 313",
+        ),
+    ];
+    for (source, stage, code, (line, column), needed, largest) in cases {
+        ws.write("big.mb", &source);
+        assert!(ws.stream("check big.mb --unified").ok);
+        for command in [
+            "check big.mb --unified --all",
+            "build big.mb --unified --out o",
+        ] {
+            let stream = ws.stream(command);
+            assert_eq!(stream.status(stage), "limited", "{command}");
+            assert_eq!(stream.sites(), [(stage, code, line, column)], "{command}");
+            let message = &stream.diagnostics[0].message;
+            for needle in [
+                needed,
+                "the `default` profile allows 1024 per frame",
+                largest,
+            ] {
+                assert!(message.contains(needle), "{message}");
+            }
+        }
+        assert!(!ws.0.join("o").exists());
+    }
+    ws.write("big.mb", &sent(16000));
+    ws.passes("build big.mb --unified --out o");
+}
+
 const TRANSFER: &str = "protocol Transfer
   [quote] Bank -> Payer send rate: 0102
   [pay] Payer -> Bank send total: 00000000000fa708
@@ -721,6 +870,72 @@ fn integers_pass_through_all_four_commands() {
         );
         let stream = ws.stream("run copy --unified");
         assert_eq!(statuses(&stream), [status, "skipped"], "{to}: {stream:?}");
+    }
+}
+
+#[test]
+fn r6_a_build_packs_the_messages_that_its_manifest_gives_variants() {
+    let ws = Workspace::new("variants");
+    ws.write(
+        "main.mb",
+        "struct Choice { index: u32, some: u16, other: u8 }
+protocol P {
+ role A {} role B {}
+ step s {
+  A { let one = Choice { index: 1, some: 0, other: 7 };
+      let all = [one, Choice { index: 2, some: 0, other: 0 }, Choice { index: 0, some: 258, other: 0 }]; }
+  A -> B: one; A -> B: all;
+ }
+ verify B { assert one == all[0] && all[1].index == 2 && all[2].some == 258; }
+}
+",
+    );
+    ws.passes("build main.mb --unified --out o");
+    ws.copy_selected("o/P", "copy");
+    let manifest = fs::read_to_string(ws.0.join("copy/build.json")).unwrap();
+    let nested = fs::read_to_string(ws.0.join("copy/P.manifest.json")).unwrap();
+    let fixed = "{index: u32-be, some: u16-be, other: u8}";
+    let run = |encoding: &str| {
+        let changed = nested.replace(fixed, encoding);
+        let digest = |text: &str| sha256_hex(text.as_bytes());
+        ws.write("copy/P.manifest.json", &changed);
+        ws.write(
+            "copy/build.json",
+            &manifest.replace(&digest(&nested), &digest(&changed)),
+        );
+        ws.run("run copy --unified")
+    };
+    for (encoding, one, all) in [
+        (
+            fixed,
+            "00000001000007",
+            "000000010000070000000200000000000000010200",
+        ),
+        (
+            "enum(Some: u16-be, Other: u8, None)",
+            "0000000107",
+            "000000010700000002000000000102",
+        ),
+    ] {
+        let out = run(encoding);
+        let expected = format!(
+            "protocol P\n  [s] A -> B send one: {one}\n  [s] A -> B send all: {all}\n  verify B: PASS\n"
+        );
+        assert_eq!(
+            String::from_utf8(out.stdout).unwrap(),
+            expected,
+            "{encoding}"
+        );
+    }
+    for (encoding, status) in [
+        ("enum(Some: u16-be, Other: u8, None", "unsupported"),
+        ("enum(Some: u16-be; Other: u8, None)", "unsupported"),
+        ("enum(Some: Other)", "unsupported"),
+        ("enum(Some: u16-be, Other: u16-be, None)", "failed"),
+    ] {
+        run(encoding);
+        let stream = ws.stream("run copy --unified");
+        assert_eq!(statuses(&stream), [status, "skipped"], "{encoding}");
     }
 }
 
@@ -1271,6 +1486,41 @@ fn a_local_file_never_replaces_a_packaged_module() {
     );
     let stream = ws.stream("test missing.mb --unified");
     assert_eq!(stream.sites(), [("resolve", "L0440", 1, 1)]);
+}
+
+#[test]
+fn f6_every_variant_is_enumerated_on_both_engines() {
+    let ws = Workspace::new("enum-property");
+    ws.write(
+        "p.mb",
+        "enum K { X, Y, Z }
+property total(k: K, on: bool) {
+    let n = match k { K::X => 1u8, K::Y => 2, K::Z => 3 };
+    assert n > 0 && (on || k == k);
+}
+property small(k: K) { assert match k { K::X => true, K::Y => true, K::Z => false }; }
+property byte(x: u8) { assert x == x; }
+test \"other\" { assert K::X != K::Y; }
+",
+    );
+    ws.passes("check p.mb --unified --all");
+    for engine in ["", " --interpreter"] {
+        let out = ws.run(&format!("test p.mb --unified{engine}"));
+        assert_eq!(out.status.code(), Some(1), "{engine}");
+        let stdout = String::from_utf8(out.stdout).unwrap();
+        for line in [
+            "ok: total (all 6 case(s) of `k: K, on: bool`)\n",
+            "ok: byte (all 256 case(s) of `x: u8`)\n",
+            "summary: 1 test(s) passed, 0 failed; 2 of 3 property(s) exhaustive\n",
+        ] {
+            assert!(stdout.contains(line), "{engine}: {line}: {stdout}");
+        }
+        let stream = ws.stream(&format!("test p.mb --unified{engine}"));
+        let [failed] = &stream.diagnostics[..] else {
+            panic!("{engine}: {stream:?}");
+        };
+        assert!(failed.message.contains("K::Z"), "{}", failed.message);
+    }
 }
 
 #[test]
@@ -2756,6 +3006,11 @@ fn c62_an_unknown_or_inconsistent_build_never_runs() {
         (
             "\"type\": \"Bool\", \"encoding\"",
             "\"type\": \"Scalar\", \"encoding\"",
+            "unsupported",
+        ),
+        (
+            "\"encoding\": \"bool-u8\"",
+            "\"encoding\": \"{on: bool-u8\"",
             "unsupported",
         ),
         (

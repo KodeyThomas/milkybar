@@ -382,6 +382,19 @@ fn check_expr(
 ) {
     match expr {
         Expr::Declassify { value, .. } => check_expr(cx, value, mode, position, calls, errors),
+        Expr::Match { subject, arms, .. } => {
+            check_expr(
+                cx,
+                subject,
+                ValueMode::Aggregate,
+                ExprPosition::Operand,
+                calls,
+                errors,
+            );
+            for arm in arms {
+                check_expr(cx, &arm.value, mode, position, calls, errors);
+            }
+        }
         Expr::Builtin { args, ty, span, .. } => {
             if mode_of(cx, ty).filter(|m| *m != ValueMode::Bytes) != Some(mode) {
                 errors.push(LowerError {

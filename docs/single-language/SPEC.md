@@ -14,7 +14,7 @@ This is the reference for implementing the unified language. It defines what a p
 | Role helpers and communication | [Effect vocabulary](#effect-vocabulary), [stateful helpers](#stateful-helpers), [messages](#message-and-storage-lifetimes) | C19–C26 |
 | Labels, built-ins and buffers | [Secrecy labels](#secrecy-labels), [built-in functions](#built-in-functions), [byte buffers](#byte-buffers) | C90–C99 |
 | Mathematical libraries | [Supported domains](#supported-mathematical-domains), [rings and fractions](#rings-and-fractions), [linear algebra](#vectors-and-matrices), [polynomials](#polynomials) | C27–C36 |
-| Property coverage and composition | [Claims](#choose-the-scope-of-a-claim), [dispatch](#one-event-at-a-time), [diagnostics](#required-diagnostics) | C37–C42 |
+| Property coverage and composition | [Claims](#choose-the-scope-of-a-claim), [dispatch](#one-event-at-a-time), [diagnostics](#required-diagnostics) | C37–C42, C160 |
 | Widths, role families, sampling and formats | [Draft 0.3 decisions](#draft-03-decisions) | C43–C62 |
 | Generics, operators, groups and encodings | [Constant parameters](#constant-parameters) to [canonical encodings](#canonical-encodings) | C63–C79 and [the three complete programs](#three-complete-programs) |
 | Secrecy codes | [Sequential labels](#labels-in-sequential-protocols), [codes](#codes-for-the-label-checks) | C101–C110 |
@@ -243,7 +243,7 @@ type CustomerId = distinct u64;
 | `[T; N]` | Exactly N values of T, including zero elements when N is zero. The array length is part of the type. |
 | `Bytes<N>`, `bytes` | Fixed protocol bytes and a variable buffer respectively. Legacy `Bytes` means `Bytes<32>`. Check lengths before conversion. Arrays and buffers never convert implicitly. |
 | `struct`, `enum` | Named products and tagged alternatives. Construct every required field exactly once. A match must cover every variant and all arms must agree on result type. |
-| `Option<T>`, `Result<T, E>` | Library variants with explicit presence and success cases. A returned error value does not automatically reject the caller. |
+| `Option<T>`, `Result<T, E>` | Library variants with explicit presence and success cases, declared in the order `None`, `Some(T)` and `Ok(T)`, `Err(E)`. Their indices in R6 are therefore 0 and 1. A returned error value does not automatically reject the caller. |
 | `()` | Unit, the sole result of a function that returns no value. |
 
 **T3. Target.** The compiler must distinguish a valid mathematical value from one that fits the selected executable profile. A target may reject an unsupported width, storage layout or capacity. It must identify the requested type and relevant limit. No silent narrowing, padding or capacity increase. Existing `Counter` retains its checked increment and protocol-specific operations. Its storage width grants no implicit conversion to `u64`.
@@ -3284,6 +3284,7 @@ Use each case as a separate test. Unless stated otherwise each mutation starts f
 | C40 | Target · H4 | Replay the four Worker events in order | Outputs 1, 1, 2, then rejection with count 2 |
 | C41 | Target · T4 | Remove the Declined match arm | Non-exhaustive match naming the missing variant |
 | C42 | Target · O3 | Pass a two-coordinate argument to the three-column example across a module boundary | Primary argument site, related matrix declaration, both dimensions |
+| C160 | Target · T2, R6 | Send `None` and `Some(7)` as `Option<u8>`, then `Ok(7)` and `Err(258)` as `Result<u8, u16>`. Deliver the index 2 for each type. | `00 00 00 00`, `00 00 00 01 07`, `00 00 00 00 07` and `00 00 00 01 01 02`. Index 2 rejects. |
 
 ### Source text cases
 
