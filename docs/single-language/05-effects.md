@@ -21,7 +21,7 @@ Permit a role to call an ordinary function only when its behaviour is understood
 
 1. Add a summary to each resolved function. Record effects with their source sites, then propagate through direct calls in dependency order. Keep existing recursion rejection. Unknown imported effects are an error in a restricted context.
 2. Check summaries where a function is used. A disallowed call points to the call site and the first operation requiring permission, including across an import.
-3. Preserve separate [secrecy checks](../../crates/milkybar-lang/src/secrecy.rs). Pure computation can still depend on a secret. Public visibility of a function never makes its result public.
+3. Preserve separate [secrecy checks](../../crates/milkybar-lang/src/secrecy.rs). Pure computation can still depend on a secret. Public visibility of a function never makes its result public. Keep the existing [analyzer](../../crates/milkybar-core/src/analyzer.rs) for the [label checks of sequential protocols](SPEC.md#labels-in-sequential-protocols), as the [Secrecy family](01c-legacy-retirement.md#protocols) plans.
 4. After the pure subset ships, add private role helpers with `effects(state)` and `effects(time)`. Bind the current instance when entering the helper. Keep transport, draws and scheduling explicit in protocol code. The [Tickets example](SPEC.md#stateful-helpers) defines the rollback boundary.
 
 ## Draws in handlers
@@ -44,4 +44,4 @@ In the first release, call a pure validator from a test and a role. A helper ref
 
 For the Target extension run [C19–C26](SPEC.md#permissions-and-messages). Also reject a module helper trying to capture the caller's state and a helper naming another role's field. Preserve the distinction between an inferred read set and the declared state permission.
 
-For handler draws run [C84](SPEC.md#draft-03-acceptance-cases) in the interpreter and the VM. Compare the consumed count of the rejected entry as well as the final state. Add a draw in a loop with a runtime bound and expect a static rejection.
+For handler draws run [C84 and C100](SPEC.md#draft-03-acceptance-cases) in the interpreter and the VM. Compare the consumed count of the rejected entry as well as the final state. Add a draw in a loop with a runtime bound and expect a static rejection.
