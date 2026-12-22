@@ -2,7 +2,7 @@
 
 [Plan](README.md) / [Commands](09d-cli.md) / [Outcomes](SPEC.md#outcomes)
 
-**Owner** — CLI and frontend. **Depends on** — the [preview commands](09d-cli.md) (P9, P10). **Status** — proposed. A maintainer approves each public interface before its stage starts.
+**Owner** — CLI and frontend. **Depends on** — the [preview commands](09d-cli.md) (P9, P10). **Status** — approved, not implemented.
 
 Every unified command takes one file. An author with several roots repeats their options by hand, keeps the layout by eye and leaves the editor to see an error. These four designs cover that gap.
 
@@ -25,9 +25,9 @@ D6, D7 and D9 can proceed in any order. In the decision tables of the four desig
 | No tool needs a new dependency. | — |
 | The legacy syntax gets none of them. During the preview each needs `--unified`. | [G2](SPEC.md#grammar) |
 
-## Approve before implementation
+## Approved choices
 
-| Stage | Question | Recommendation | Alternative |
+| Stage | Question | Decision | Rejected alternative |
 |---|---|---|---|
 | D6 | Does a command look for a project file by itself? | No, only `--project` selects one | Search the parent directories. A command then depends on files that it does not name. |
 | D6 | Which syntax does the file use? | JSON, like the build manifest | TOML allows comments, but needs a parser or a dependency |
@@ -40,7 +40,7 @@ D6, D7 and D9 can proceed in any order. In the decision tables of the four desig
 
 These designs add no rule to the specification. The project file is an interchange format like the build manifest, so the change that implements D6 adds its rules to [Outcomes](SPEC.md#outcomes). A stage that adds rules gives its cases the next free C numbers and lists them with their tests on the [conformance page](10a-conformance.md). Until then, names such as D6-1 are local to these documents.
 
-## One question for the specification
+## A gap in the specification
 
 [L1](SPEC.md#source) ends a comment at "the next line ending", and [L2](SPEC.md#source) says only that CRLF is one line break. The scanner ends a comment at LF. A carriage return alone therefore does not end one, but the Language Server Protocol and some editors count it as a line break:
 
@@ -48,4 +48,4 @@ These designs add no rule to the specification. The project file is an interchan
 // note␍fn g() -> bool { return x; }␊
 ```
 
-Such an editor shows a function `g` on a line of its own. The compiler reads one comment, and the file passes `check`. Rejecting a carriage return without a line feed closes this gap. That is a change to the language, so it needs its own rule, case and change.
+Such an editor shows a function `g` on a line of its own. The compiler reads one comment, and the file passes `check`. The approved answer is to reject a carriage return without a line feed. That is a change to the language, so it lands on its own, with a rule and a case, and not as part of a tool.

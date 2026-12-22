@@ -2,7 +2,7 @@
 
 [Plan](README.md) / [Tools](11-tools.md) / [Compilation scaling](01b-scaling.md)
 
-**Stage** — D9. **Owner** — compiler and CLI. **Depends on** — the work counts of the [scaling gate](01b-scaling.md#reproduce) for unified commands (R4). **Status** — proposed.
+**Stage** — D9. **Owner** — compiler and CLI. **Depends on** — the work counts of the [scaling gate](01b-scaling.md#reproduce) for unified commands (R4). **Status** — approved, not implemented.
 
 ## Decision
 
