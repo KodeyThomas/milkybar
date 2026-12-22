@@ -161,6 +161,7 @@ The full model is in the [attack engine reference](crates/milkybar-core/src/atta
 
 | Area | Reference |
 |---|---|
+| Tutorials for the unified language preview | [docs/tutorials](docs/tutorials/README.md) |
 | CLI, diagnostics, JSON schema, exit codes | [milkybar-cli](crates/milkybar-cli/README.md) |
 | Protocol language and semantics | [milkybar-core](crates/milkybar-core/README.md) |
 | Attack engine and threat model | [attack](crates/milkybar-core/src/attack/README.md) |

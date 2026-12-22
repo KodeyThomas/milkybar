@@ -12,7 +12,7 @@ use crate::field;
 use crate::int::IntType;
 use crate::ir::{self, Builtin, ConstValue, FieldFn, IntFn};
 use crate::pretty::binop_str;
-use crate::preview::{Action, Local, Protocol, RoleBlock, Send, SetupItem, Step, Verify};
+use crate::preview::{Action, Local, Protocol, Role, RoleBlock, Send, SetupItem, Step, Verify};
 use crate::span::{Diagnostic, Severity, Span};
 use crate::types::{Bits, Label, Type};
 use crate::u256::U256;
@@ -150,6 +150,7 @@ struct LocalInfo<N> {
 struct Scope<N> {
     frames: Vec<HashMap<String, LocalInfo<N>>>,
     failed: HashSet<String>,
+    global: bool,
 }
 
 impl<N> Scope<N> {
@@ -157,6 +158,57 @@ impl<N> Scope<N> {
         Self {
             frames: vec![HashMap::new()],
             failed: HashSet::new(),
+            global: false,
+        }
+    }
+
+    fn of_all_roles(roles: &[Role], scopes: &[Self]) -> Self
+    where
+        N: Clone,
+    {
+        let mut all = Self {
+            global: true,
+            ..Self::new()
+        };
+        for (role, scope) in roles.iter().zip(scopes) {
+            let qualified = |name: &String| format!("{}.{name}", role.name);
+            for (name, info) in scope.frames.iter().flatten() {
+                all.declare(&qualified(name), info.clone());
+            }
+            all.failed.extend(scope.failed.iter().map(qualified));
+        }
+        all
+    }
+
+    fn unbound(&self, name: &str, span: Span) -> Diagnostic {
+        let imported = name.contains("::");
+        if let Some((role, value)) = name.split_once('.').filter(|_| !imported) {
+            return if self.global {
+                Diagnostic::error(
+                    codes::UNKNOWN_NAME,
+                    format!("role `{role}` has no value `{value}`"),
+                    span,
+                )
+            } else {
+                Diagnostic::error(
+                    codes::EFFECT,
+                    format!("`{name}` cannot read the value of a role here"),
+                    span,
+                )
+                .with_help("only a `verify { .. }` block without a role reads `Role.name`")
+            };
+        }
+        let error = Diagnostic::error(
+            codes::UNKNOWN_NAME,
+            format!("unknown variable or constant `{name}`"),
+            span,
+        );
+        if self.global {
+            error.with_help(
+                "a `verify` block without a role reads the value of a role as `Role.name`",
+            )
+        } else {
+            error
         }
     }
 
@@ -1867,15 +1919,24 @@ impl<'a, N: Size> Checker<'a, N> {
                     .collect(),
             })
             .collect();
+        let mut all_roles = if protocol.verifies.iter().any(|v| v.role.is_none()) {
+            Scope::of_all_roles(&protocol.roles, &scopes)
+        } else {
+            Scope::new()
+        };
         let verifies = (protocol.verifies.iter())
-            .map(|verify| Verify {
-                role: verify.role,
-                extent: verify.extent,
-                asserts: (verify.asserts.iter())
-                    .filter_map(|stmt| {
-                        self.check_stmt(stmt, &Type::Unit, &mut scopes[verify.role.id], &mut edges)
-                    })
-                    .collect(),
+            .map(|verify| {
+                let scope = match verify.role {
+                    Some(role) => &mut scopes[role.id],
+                    None => &mut all_roles,
+                };
+                Verify {
+                    role: verify.role,
+                    extent: verify.extent,
+                    asserts: (verify.asserts.iter())
+                        .filter_map(|stmt| self.check_stmt(stmt, &Type::Unit, scope, &mut edges))
+                        .collect(),
+                }
             })
             .collect();
         Protocol {
@@ -2305,11 +2366,7 @@ impl<'a, N: Size> Checker<'a, N> {
                     }
                 } else {
                     if !scope.failed.contains(name) {
-                        self.errors.push(Diagnostic::error(
-                            codes::UNKNOWN_NAME,
-                            format!("unknown variable or constant `{name}`"),
-                            *span,
-                        ));
+                        self.errors.push(scope.unbound(name, *span));
                     }
                     return None;
                 }

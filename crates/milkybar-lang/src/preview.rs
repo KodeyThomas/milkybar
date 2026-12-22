@@ -168,6 +168,18 @@ struct Scope<'a> {
     names: &'a Names,
     aliases: &'a HashMap<String, Option<usize>>,
     locals: Vec<String>,
+    roles: Vec<String>,
+    global: bool,
+}
+
+impl Scope<'_> {
+    fn role_value(&self, base: &Expr, value: &str) -> Option<String> {
+        let Expr::Local { name, .. } = base else {
+            return None;
+        };
+        let hidden = || self.locals.contains(name) || self.names.consts.contains_key(name);
+        (self.roles.contains(name) && (self.global || !hidden())).then(|| format!("{name}.{value}"))
+    }
 }
 
 enum Lookup<T> {
@@ -335,6 +347,8 @@ impl<R: FnMut(&str) -> Option<String>> Loader<R> {
             names: &names,
             aliases: &aliases,
             locals: Vec::new(),
+            roles: Vec::new(),
+            global: false,
         };
         for mut field in parsed.fields {
             self.link_expr(&mut field.modulus, scope, None, &mut Vec::new());
@@ -399,6 +413,7 @@ impl<R: FnMut(&str) -> Option<String>> Loader<R> {
         }
         if let Some(mut protocol) = parsed.protocol {
             let caller = is_root.then(|| Caller::Protocol(protocol.name.clone()));
+            scope.roles = protocol.roles.iter().map(|r| r.name.clone()).collect();
             let mut bindings = vec![Vec::new(); protocol.roles.len()];
             for (role, item) in protocol.setup.iter_mut().flatten() {
                 match item {
@@ -430,7 +445,12 @@ impl<R: FnMut(&str) -> Option<String>> Loader<R> {
                 }
             }
             for verify in &mut protocol.verifies {
-                scope.locals.clone_from(&bindings[verify.role.id]);
+                scope.global = verify.role.is_none();
+                if let Some(role) = verify.role {
+                    scope.locals.clone_from(&bindings[role.id]);
+                } else {
+                    scope.locals.clear();
+                }
                 for stmt in &mut verify.asserts {
                     self.link(stmt, scope, caller.as_ref(), &mut Vec::new());
                 }
@@ -603,9 +623,16 @@ impl<R: FnMut(&str) -> Option<String>> Loader<R> {
             }
             Expr::Int { .. } | Expr::Bool { .. } | Expr::Bytes { .. } | Expr::Unit { .. } => {}
             Expr::Local { name, span } => self.link_value(name, *span, scope),
-            Expr::Unary { operand: e, .. }
-            | Expr::Field { base: e, .. }
-            | Expr::Declassify { value: e, .. } => self.link_expr(e, scope, caller, ops),
+            Expr::Field { base, field, span } => {
+                if let Some(name) = scope.role_value(base, field) {
+                    *expr = Expr::Local { name, span: *span };
+                } else {
+                    self.link_expr(base, scope, caller, ops);
+                }
+            }
+            Expr::Unary { operand: e, .. } | Expr::Declassify { value: e, .. } => {
+                self.link_expr(e, scope, caller, ops);
+            }
             Expr::ArrayRepeat { element, count, .. } => {
                 self.link_expr(element, scope, caller, ops);
                 self.link_length(count, scope);

@@ -127,7 +127,7 @@ struct Emitter<'a> {
 
 impl Emitter<'_> {
     fn plan(&self, set: &LoweredSet, role: Option<&str>, plan: &mut Vec<Planned>) -> String {
-        let rel = milkybar_proto::manifest::artifact_path(self.generated, role);
+        let rel = milkybar_proto::manifest::artifact_path(&self.generated.protocol, role);
         let dest = self.out.join(&rel);
         plan.push(Planned {
             dest: dest.clone(),

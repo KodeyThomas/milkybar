@@ -53,9 +53,10 @@ pub struct Step<S = ir::Stmt, T = ir::Type> {
     pub extent: Span,
 }
 
+/// Without a role, the assertions are over the final values of every role.
 #[derive(Debug, Clone)]
 pub struct Verify<S> {
-    pub role: RoleRef,
+    pub role: Option<RoleRef>,
     pub asserts: Vec<S>,
     pub extent: Span,
 }

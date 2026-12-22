@@ -76,10 +76,10 @@ const REFUSED: [(&str, &str, &str, &str); 22] = [
         " } }",
     ),
     (
-        "Shapes",
-        "protocol P { role A {} role B {} step s { A { let x = true; } A -> B: x; } ",
-        "verify { assert A.x; }",
-        " }",
+        "Group",
+        "protocol P { ",
+        "group G = Ristretto255;",
+        " role A {} }",
     ),
     (
         "Goals",
