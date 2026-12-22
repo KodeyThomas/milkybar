@@ -27,7 +27,7 @@ The implementation checker, interpreter and lowering already handle everything h
 | Types | Integers, arrays, structures and fields. This is P11. | — | See P11 | T1–T4, X1–X6, R6 |
 | Statements | `const`, `table`, `let mut`, assignment, `if`, `for`, functions without a result | Types | Early `return` and scoping differ from the current single-`return` body | G3, X4–X6, E1 |
 | Buffers | `bytes`, `b"..."`, slices, `len`, joining | Statements | Confusing `bytes` with `[u8; N]` | T2, L3, L4, X2. The buffer operations have no rule. |
-| Labels | `secret` and `public` types, `declassify` | Statements | A dropped label hides a leak | **Spec first.** E3 covers labels. `declassify` appears only in examples. |
+| Labels | `secret` and `public` types, `declassify` | Statements | A dropped label hides a leak | E3, E9–E12 |
 | Builtins | The compiler's own functions, such as `checked_add` and `select` | Types | A user function shadowing one | **Spec first.** Only `pow` is mentioned (M22). |
 
 ### Protocols
