@@ -570,6 +570,81 @@ fn c111_diffie_hellman_passes_fails_and_does_not_run() {
 }
 
 #[test]
+fn byte_strings_pass_through_all_four_commands() {
+    let ws = Workspace::new("bytes");
+    let source = r#"const MAGIC: Bytes<4> = b"MB01";
+fn header(n: Bytes<2>) -> Bytes<6> { return MAGIC ++ n; }
+protocol Frames {
+  role A { public id = random(Bytes<32>); let n = b"\x02\x03"; }
+  role B { knows A.id; }
+  step s { A { let hdr = header(n); } A -> B: hdr; B { let back = hdr[4..6]; } B -> A: back; }
+  verify A { assert back == n; }
+  verify B { assert hdr[0..4] == MAGIC; }
+  verify { assert A.id == B.id; }
+}
+test "header" { assert header(b"ab")[2..6] == b"01ab"; }
+"#;
+    let transcript = "protocol Frames
+  [s] A -> B send hdr: 4d4230310203
+  [s] B -> A send back: 0203
+  verify A: PASS
+  verify B: PASS
+  verify: PASS
+";
+    ws.write("frames.mb", source);
+    let checked = ws.passes("check frames.mb --unified --all");
+    assert!(checked.ends_with("lower: passed\nverify: passed\n"));
+    let tested = ws.passes("test frames.mb --unified");
+    assert!(tested.ends_with("1 test(s) passed, 0 failed\n"), "{tested}");
+    ws.passes("build frames.mb --unified --out o");
+    for root in ["frames.mb", "o/Frames"] {
+        let out = ws.run(&format!("run {root} --unified"));
+        assert_eq!(String::from_utf8(out.stdout).unwrap(), transcript, "{root}");
+    }
+
+    ws.copy_selected("o/Frames", "copy");
+    let manifest = fs::read_to_string(ws.0.join("copy/build.json")).unwrap();
+    let nested = fs::read_to_string(ws.0.join("copy/Frames.manifest.json")).unwrap();
+    for (from, to, status) in [
+        ("\"bytes6\"", "\"bytes06\"", "unsupported"),
+        ("\"bytes6\"", "\"bytes5\"", "unsupported"),
+        ("\"bytes6\", \"len\": 6", "\"bytes6\", \"len\": 5", "failed"),
+    ] {
+        let changed = nested.replacen(from, to, 1);
+        assert_ne!(changed, nested, "{from}");
+        let digest = |text: &str| sha256_hex(text.as_bytes());
+        ws.write("copy/Frames.manifest.json", &changed);
+        ws.write(
+            "copy/build.json",
+            &manifest.replace(&digest(&nested), &digest(&changed)),
+        );
+        let stream = ws.stream("run copy --unified");
+        assert_eq!(statuses(&stream), [status, "skipped"], "{to}: {stream:?}");
+    }
+}
+
+#[test]
+fn a_sampled_input_of_fixed_width_is_shown_as_a_literal() {
+    let ws = Workspace::new("sampled-bytes");
+    ws.write(
+        "p.mb",
+        "property swap(x: Bytes<1>, y: Bytes<2>) { let j = x ++ y; assert j[1..3] == y; }
+property never(x: Bytes<2>) { assert x[0..1] ++ x == b\"abc\"; }
+",
+    );
+    let seed = format!("--samples 4 --seed 0x{}", "00".repeat(32));
+    let outputs = ["", " --interpreter"].map(|engine| {
+        let out = ws.run(&format!("test p.mb --unified {seed}{engine}"));
+        assert_eq!(out.status.code(), Some(1), "{}", text(&out));
+        String::from_utf8(out.stdout).unwrap()
+    });
+    for output in outputs {
+        assert!(output.contains("ok: swap (4 sample(s) passed)"), "{output}");
+        assert!(output.contains("FAIL never (for x = b\",4\","), "{output}");
+    }
+}
+
+#[test]
 fn a_build_reads_a_group_value_only_with_its_own_encoding() {
     let ws = Workspace::new("group-encoding");
     let source = "struct Pair<T> { a: T, b: T }

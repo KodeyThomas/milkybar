@@ -19,11 +19,8 @@ use milkybar_lang::{Diagnostic, Severity, Span, Type, codes};
 use super::flow::{Assignments, Root};
 use super::walk::{operands, operands_mut};
 use super::{invalid, returned};
-use crate::DRAW_LEN;
+use crate::{DRAW_LEN, Ty};
 
-const SCALAR: &str = "Scalar";
-const POINT: &str = "Point";
-const BOOL: &str = "Bool";
 const DECLARED: &str = "$declared";
 
 pub(super) struct Checked {
@@ -92,15 +89,19 @@ fn call(callee: &str, args: Vec<ast::Expr>, span: Span) -> ast::Expr {
     node(ExprKind::Call { callee, args }, span)
 }
 
+fn type_name(ty: Ty, span: Span) -> ast::Expr {
+    node(ExprKind::Ident(ty.name().into_owned()), span)
+}
+
 /// A value and its type in the engine, if both languages have that type.
 struct Term {
     expr: ast::Expr,
-    ty: Option<&'static str>,
+    ty: Option<Ty>,
 }
 
 impl Term {
-    fn opaque(ty: Option<&'static str>, operands: Vec<ast::Expr>, span: Span) -> Self {
-        let mut args = vec![node(ExprKind::Ident(ty.unwrap_or(BOOL).into()), span)];
+    fn opaque(ty: Option<Ty>, operands: Vec<ast::Expr>, span: Span) -> Self {
+        let mut args = vec![type_name(ty.unwrap_or(Ty::Bool), span)];
         args.extend(operands);
         Self {
             expr: call(ast::OPAQUE, args, span),
@@ -109,11 +110,11 @@ impl Term {
     }
 
     fn known(self) -> ast::Expr {
-        if self.ty == Some(BOOL) {
+        if self.ty == Some(Ty::Bool) {
             return self.expr;
         }
         let at = Span::new(self.expr.span.start, self.expr.span.end);
-        Self::opaque(Some(BOOL), vec![self.expr], at).expr
+        Self::opaque(Some(Ty::Bool), vec![self.expr], at).expr
     }
 }
 
@@ -121,18 +122,18 @@ impl Term {
 enum Held {
     Fixed {
         name: String,
-        ty: Option<&'static str>,
+        ty: Option<Ty>,
     },
     Assigned(usize),
     /// What an arm of a `match` binds, with the evaluation of the subject.
     Payload {
         subject: Option<String>,
-        ty: Option<&'static str>,
+        ty: Option<Ty>,
     },
 }
 
 struct Variable {
-    ty: Option<&'static str>,
+    ty: Option<Ty>,
     last: String,
     stored: usize,
     declaration: Span,
@@ -282,12 +283,20 @@ impl<'a> Translator<'a> {
         ident(&self.role_names[role.id], role.span)
     }
 
-    fn engine_type(&self, ty: &Type) -> Option<&'static str> {
-        let member = |name: &str, wanted| (group::member(name) == Some(wanted)).then_some(wanted);
+    fn engine_type(&self, ty: &Type) -> Option<Ty> {
+        let member = |name: &str, wanted| group::member(name) == Some(wanted);
         match ty {
-            Type::Bool => Some(BOOL),
-            Type::Field(id) => member(&self.program.fields[*id].name, SCALAR),
-            Type::Struct(id) => member(&self.program.structs[*id].name, POINT),
+            Type::Bool => Some(Ty::Bool),
+            Type::Field(id) => {
+                member(&self.program.fields[*id].name, "Scalar").then_some(Ty::Scalar)
+            }
+            Type::Struct(id) => {
+                let def = &self.program.structs[*id];
+                match def.fixed_bytes() {
+                    Some(width) => Some(Ty::Bytes(*width as usize)),
+                    None => member(&def.name, "Point").then_some(Ty::Point),
+                }
+            }
             _ => None,
         }
     }
@@ -363,17 +372,17 @@ impl<'a> Translator<'a> {
                 ty_span,
                 span,
             } => {
-                let engine = self.engine_type(ty).filter(|ty| *ty == SCALAR);
+                let engine =
+                    (self.engine_type(ty)).filter(|ty| matches!(ty, Ty::Scalar | Ty::Bytes(_)));
                 let drawn = match engine {
-                    Some(scalar) => scalar.into(),
+                    Some(drawn) => drawn,
                     None => match draw_len(ty, &self.program.structs, &self.program.fields) {
-                        Some(len) => ast::bytes_type(len.min(DRAW_LEN) as u64),
+                        Some(len) => Ty::Bytes(len.min(DRAW_LEN)),
                         None => return invalid("this type cannot be drawn", *ty_span),
                     },
                 };
-                let drawn = node(ExprKind::Ident(drawn), *ty_span);
                 let value = Term {
-                    expr: call("random", vec![drawn], *ty_span),
+                    expr: call("random", vec![type_name(drawn, *ty_span)], *ty_span),
                     ty: engine,
                 };
                 let annotation = annotation.as_ref().map(|(_, at)| *at);
@@ -396,7 +405,7 @@ impl<'a> Translator<'a> {
             name: ident(engine_name(name), name_span),
             ty: annotation
                 .zip(value.ty)
-                .map(|(span, name)| ident(name, span)),
+                .map(|(span, ty)| ident(ty.name(), span)),
             value: value.expr,
             span: at(span),
         }))
@@ -629,7 +638,7 @@ impl<'a> Translator<'a> {
             kind: ast::BindingKind::Let,
             state: false,
             name: ident(name, span),
-            ty: value.ty.filter(|_| annotated).map(|ty| ident(ty, span)),
+            ty: (value.ty.filter(|_| annotated)).map(|ty| ident(ty.name(), span)),
             value: value.expr,
             span: at(span),
         });
@@ -763,12 +772,59 @@ impl<'a> Translator<'a> {
         if scope.depth > 0 {
             self.nodes += 1;
         }
+        let structs = &self.program.structs;
         match e {
             Expr::Local { name, .. } => return self.read(name, scope, span),
             Expr::Const { name, .. } if group::is_generator(name) => {
-                return engine(ExprKind::Ident(self.generator(name, span)?), POINT);
+                return engine(ExprKind::Ident(self.generator(name, span)?), Ty::Point);
             }
-            Expr::Bool { value, .. } => return engine(ExprKind::Bool(*value), BOOL),
+            Expr::Const { name, ty, .. } if ty.fixed_bytes(structs).is_some() => {
+                let constant = self.program.const_by_name(name);
+                if let Some(value) = constant.and_then(|c| c.value.fixed_bytes(structs)) {
+                    let ty = Ty::Bytes(value.len());
+                    return engine(ExprKind::Bytes(value), ty);
+                }
+            }
+            Expr::StructLit { .. } => {
+                if let Some(value) = e.fixed_bytes(structs) {
+                    let ty = Ty::Bytes(value.len());
+                    return engine(ExprKind::Bytes(value), ty);
+                }
+            }
+            Expr::Builtin {
+                builtin: Builtin::Join,
+                args,
+                ty,
+                ..
+            } => {
+                if let ([left, right], Some(ty)) = (&args[..], self.engine_type(ty)) {
+                    return engine(self.binary(BinaryOp::Concat, left, right, scope)?, ty);
+                }
+            }
+            Expr::Builtin {
+                builtin: Builtin::Slice,
+                args,
+                ty,
+                ..
+            } => {
+                if let (
+                    [
+                        target,
+                        Expr::Int { value: start, .. },
+                        Expr::Int { value: end, .. },
+                    ],
+                    Some(ty),
+                ) = (&args[..], self.engine_type(ty))
+                {
+                    let slice = ExprKind::Slice {
+                        expr: Box::new(self.expr(target, scope)?.expr),
+                        start: start.as_u64(),
+                        end: end.as_u64(),
+                    };
+                    return engine(slice, ty);
+                }
+            }
+            Expr::Bool { value, .. } => return engine(ExprKind::Bool(*value), Ty::Bool),
             Expr::Declassify { value, .. } => return self.expr(value, scope),
             Expr::Match {
                 subject, arms, ty, ..
@@ -778,7 +834,7 @@ impl<'a> Translator<'a> {
             }
             Expr::Int { value, ty, .. } if self.engine_type(ty).is_some() => {
                 if let Some(value) = value.to_u64() {
-                    return engine(ExprKind::Int(value), SCALAR);
+                    return engine(ExprKind::Int(value), Ty::Scalar);
                 }
             }
             Expr::Unary {
@@ -787,7 +843,7 @@ impl<'a> Translator<'a> {
                 ty,
                 ..
             } if self.engine_type(ty).is_some() => {
-                return engine(self.negation(operand, scope)?, SCALAR);
+                return engine(self.negation(operand, scope)?, Ty::Scalar);
             }
             Expr::Unary {
                 op: UnOp::Not,
@@ -803,17 +859,17 @@ impl<'a> Translator<'a> {
                     && let (Some("equal"), [l, r]) = (group::member(name), &args[..])
                     && *inner == span
                 {
-                    return engine(self.binary(BinaryOp::Neq, l, r, scope)?, BOOL);
+                    return engine(self.binary(BinaryOp::Neq, l, r, scope)?, Ty::Bool);
                 }
             }
             Expr::Binary { op, lhs, rhs, .. } => {
                 let ty = self.engine_type(&expr_type(lhs));
                 let op = match (op, ty) {
-                    (BinOp::Add, Some(_)) => Some((BinaryOp::Add, SCALAR)),
-                    (BinOp::Sub, Some(_)) => Some((BinaryOp::Sub, SCALAR)),
-                    (BinOp::Mul, Some(_)) => Some((BinaryOp::Mul, SCALAR)),
-                    (BinOp::Eq, Some(_)) => Some((BinaryOp::Eq, BOOL)),
-                    (BinOp::Ne, Some(_)) => Some((BinaryOp::Neq, BOOL)),
+                    (BinOp::Add, Some(_)) => Some((BinaryOp::Add, Ty::Scalar)),
+                    (BinOp::Sub, Some(_)) => Some((BinaryOp::Sub, Ty::Scalar)),
+                    (BinOp::Mul, Some(_)) => Some((BinaryOp::Mul, Ty::Scalar)),
+                    (BinOp::Eq, Some(_)) => Some((BinaryOp::Eq, Ty::Bool)),
+                    (BinOp::Ne, Some(_)) => Some((BinaryOp::Neq, Ty::Bool)),
                     _ => None,
                 };
                 if let Some((op, ty)) = op {
@@ -833,7 +889,7 @@ impl<'a> Translator<'a> {
                 let operand = self.expr(&args[0], scope)?;
                 return Ok(Term {
                     expr: call("inv", vec![operand.expr], span),
-                    ty: Some(SCALAR),
+                    ty: Some(Ty::Scalar),
                 });
             }
             Expr::Call { name, args, .. } => {
@@ -846,7 +902,7 @@ impl<'a> Translator<'a> {
                                 (k, p)
                             };
                             let (l, r) = (self.value(l, scope)?.expr, self.value(r, scope)?.expr);
-                            return engine(binary(BinaryOp::Mul, l, r), POINT);
+                            return engine(binary(BinaryOp::Mul, l, r), Ty::Point);
                         }
                         (
                             "add",
@@ -861,16 +917,16 @@ impl<'a> Translator<'a> {
                             ],
                         ) if group::member(name) == Some("neg") && *at == span => {
                             let kind = self.binary(BinaryOp::Sub, l, &args[0], scope)?;
-                            return engine(kind, POINT);
+                            return engine(kind, Ty::Point);
                         }
                         ("add", [l, r]) => {
-                            return engine(self.binary(BinaryOp::Add, l, r, scope)?, POINT);
+                            return engine(self.binary(BinaryOp::Add, l, r, scope)?, Ty::Point);
                         }
                         ("neg", [operand]) => {
-                            return engine(self.negation(operand, scope)?, POINT);
+                            return engine(self.negation(operand, scope)?, Ty::Point);
                         }
                         ("equal", [l, r]) => {
-                            return engine(self.binary(BinaryOp::Eq, l, r, scope)?, BOOL);
+                            return engine(self.binary(BinaryOp::Eq, l, r, scope)?, Ty::Bool);
                         }
                         _ => {}
                     }
