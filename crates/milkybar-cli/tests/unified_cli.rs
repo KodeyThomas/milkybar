@@ -485,6 +485,26 @@ fn arrays_and_structures_pass_through_all_four_commands() {
 }
 
 #[test]
+fn a_build_reads_messages_of_a_structure_named_bool() {
+    let ws = Workspace::new("structure-names");
+    ws.write(
+        "main.mb",
+        "struct Bool { a: bool, n: u8 }
+protocol P {
+    role A {}
+    role B {}
+    step s { A { let x = Bool { a: true, n: 7 }; } A -> B: x; }
+    verify B { assert x.a && x.n == 7; }
+}
+",
+    );
+    let transcript = "protocol P\n  [s] A -> B send x: 0107\n  verify B: PASS\n";
+    assert_eq!(ws.passes("run main.mb --unified"), transcript);
+    ws.passes("build main.mb --unified --out o");
+    assert_eq!(ws.passes("run o/P --unified"), transcript);
+}
+
+#[test]
 fn an_overflow_is_reported_with_its_cause_and_site() {
     let ws = Workspace::new("overflow");
     let source = example("transfer.mb");
