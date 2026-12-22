@@ -304,7 +304,8 @@ fn now(set: u8) -> u8 { let send = set; return send; }";
 #[test]
 fn a_property_has_no_contract_and_no_effects() {
     let contract = |clause| format!("only a function has a `{clause}` clause");
-    let effects = "the `effects` clause is not supported in the Preview subset".to_string();
+    let effects = "only a function in the body of a role has an `effects` list, before any `where`"
+        .to_string();
     for (source, clause, code, message) in [
         (
             "property p(x: u8) requires true { assert true; }",
@@ -327,17 +328,22 @@ fn a_property_has_no_contract_and_no_effects() {
         (
             "property p(x: u8) effects(state) { assert true; }",
             "effects",
-            codes::UNSUPPORTED,
+            codes::EFFECT,
             effects.clone(),
         ),
         (
             "fn f(x: u8) -> u8 effects(state) requires x < 9 { return x; }",
             "effects",
-            codes::UNSUPPORTED,
+            codes::EFFECT,
             effects,
         ),
     ] {
-        let expected = [(code, Stage::Parse, source.find(clause).unwrap())];
+        let stage = if source.starts_with("fn") {
+            Stage::Effects
+        } else {
+            Stage::Parse
+        };
+        let expected = [(code, stage, source.find(clause).unwrap())];
         assert_eq!(rejected(source), expected, "{source}");
         let errors = (load(&[("main.mb", source)]).checked).unwrap_err();
         assert_eq!(errors[0].message, message);

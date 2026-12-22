@@ -4,6 +4,7 @@ mod field;
 mod goal;
 mod group;
 mod hash;
+mod helper;
 mod label;
 mod primitive;
 mod psk;
@@ -25,12 +26,14 @@ use crate::ast::{
 use crate::int::IntType;
 use crate::integer::Integer;
 use crate::preview::counter;
+use crate::preview::helper::Helper;
 use crate::preview::{Action, Protocol, Role, RoleBlock, RoleRef, Send, Step, TokenRole, Verify};
 use crate::span::{Diagnostic, Span};
 use crate::types::{Bits, Variant};
 use crate::{codes, constant, lexer, parser, token};
 
 use group::Algorithms;
+use helper::Effects;
 pub(super) use traits::Impl;
 
 const RESERVED: &[&str] = &[
@@ -66,6 +69,7 @@ pub(super) struct Module {
     pub misnamed: Vec<Diagnostic>,
     pub hashes: bool,
     pub counters: bool,
+    pub helpers: Vec<Helper>,
     pub roles: Vec<TokenRole>,
 }
 
@@ -98,6 +102,7 @@ pub(super) fn parse(source: &str, base: usize) -> Result<Module, Vec<Diagnostic>
         depth: 0,
         returns: false,
         in_protocol: false,
+        in_helper: false,
         event_driven: false,
         in_handler: false,
         module: Module {
@@ -117,6 +122,7 @@ pub(super) fn parse(source: &str, base: usize) -> Result<Module, Vec<Diagnostic>
             misnamed: Vec::new(),
             hashes: false,
             counters: false,
+            helpers: Vec::new(),
             roles,
         },
     };
@@ -162,6 +168,12 @@ fn diagnostic(e: ScanDiagnostic) -> Diagnostic {
 
 fn span(s: scan::Span) -> Span {
     Span::new(s.start, s.end)
+}
+
+fn only_a_helper_has_effects(at: Span) -> Diagnostic {
+    let message = "only a function in the body of a role has an `effects` list, before any `where`";
+    Diagnostic::error(codes::EFFECT, message, at)
+        .with_help("any other function is pure; pass it the values that it needs")
 }
 
 fn steps_and_handlers(step: Span, handler: Span) -> Diagnostic {
@@ -361,6 +373,7 @@ struct Parser<'s> {
     depth: usize,
     returns: bool,
     in_protocol: bool,
+    in_helper: bool,
     /// Whether a role of this protocol has a handler.
     event_driven: bool,
     in_handler: bool,
@@ -1084,9 +1097,21 @@ impl Parser<'_> {
 
     fn function(&mut self, public: bool) -> Result<(), Diagnostic> {
         let (name, at) = self.item_name("a function name")?;
-        let function = self.signature_and_body(public, name, at)?;
+        let function = self.pure_function(public, name, at)?;
         self.module.funcs.push(function);
         Ok(())
+    }
+
+    fn pure_function(
+        &mut self,
+        public: bool,
+        name: String,
+        at: Span,
+    ) -> Result<FuncDef, Diagnostic> {
+        let (function, effects) = self.signature_and_body(public, name, at)?;
+        let refused = effects.map(|effects| only_a_helper_has_effects(effects.span));
+        self.module.misnamed.extend(refused);
+        Ok(function)
     }
 
     fn signature_and_body(
@@ -1094,7 +1119,7 @@ impl Parser<'_> {
         public: bool,
         name: String,
         at: Span,
-    ) -> Result<FuncDef, Diagnostic> {
+    ) -> Result<(FuncDef, Option<Effects>), Diagnostic> {
         let generic_params = self.generic_params()?;
         let params = self.params()?;
         let ret = if self.eat(&TokenKind::Arrow) {
@@ -1102,14 +1127,14 @@ impl Parser<'_> {
         } else {
             Type::Unit
         };
-        self.refuse_effects()?;
+        let effects = self.effects()?;
         let predicates = self.predicates()?;
         let contract = self.contract()?;
         self.refuse_effects()?;
         self.returns = true;
         let body = self.block()?;
         self.returns = false;
-        Ok(FuncDef {
+        let function = FuncDef {
             public,
             name,
             owner: None,
@@ -1122,7 +1147,8 @@ impl Parser<'_> {
             contract,
             body,
             span: at,
-        })
+        };
+        Ok((function, effects))
     }
 
     fn contract(&mut self) -> Result<Contract, Diagnostic> {
@@ -1175,7 +1201,7 @@ impl Parser<'_> {
 
     fn refuse_effects(&self) -> Result<(), Diagnostic> {
         if self.at_word("effects") {
-            return Err(unsupported("the `effects` clause", self.span()));
+            return Err(only_a_helper_has_effects(self.span()));
         }
         Ok(())
     }

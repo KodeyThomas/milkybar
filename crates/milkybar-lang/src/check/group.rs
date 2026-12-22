@@ -191,12 +191,9 @@ impl<N: Size> Checker<'_, N> {
     }
 
     pub(super) fn refuse_coordinates(&mut self, ty: &Type<N>, span: Span) -> Option<()> {
-        let name = if self.is_counter(ty) {
-            "Counter"
-        } else {
-            "Point"
-        };
-        if self.is_point(ty) || self.is_counter(ty) {
+        let opens_counter = self.opens_counter(ty, span);
+        let name = if opens_counter { "Counter" } else { "Point" };
+        if self.is_point(ty) || opens_counter {
             self.errors.push(Diagnostic::error(
                 codes::PRIVATE_ITEM,
                 format!("the fields of a `{name}` are private"),
