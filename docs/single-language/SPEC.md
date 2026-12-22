@@ -16,6 +16,7 @@ This is the reference for implementing the unified language. It defines what a p
 | Property coverage and composition | [Claims](#choose-the-scope-of-a-claim), [dispatch](#one-event-at-a-time), [diagnostics](#required-diagnostics) | C37–C42 |
 | Widths, role families, sampling and formats | [Draft 0.3 decisions](#draft-03-decisions) | C43–C62 |
 | Generics, operators, groups and encodings | [Constant parameters](#constant-parameters) to [canonical encodings](#canonical-encodings) | C63–C79 and [the three complete programs](#three-complete-programs) |
+| Secrecy codes | [Sequential labels](#labels-in-sequential-protocols), [codes](#codes-for-the-label-checks) | C101–C110 |
 | Hashes, declared primitives and counters | [Primitives](#primitives) | C130–C145 |
 | Protocols without steps, global and empty verification | [Verification across roles](#verification-across-roles) | C111–C114 |
 | Participant indices and many-party protocols | [Identity](#which-participant-is-this) to [bounds](#bounds) | C80–C89, C100 and both worked programs |
@@ -432,6 +433,89 @@ The changes below apply to the Schnorr program in [M26](#three-complete-programs
 | Add `reveal Prover -> Verifier: k;` after `s` | Rejected. `k` masked `s`. |
 
 **Why the two forms differ.** The steps of a sequential protocol run once per session in a fixed order. Every use of a nonce is therefore visible in the source, and the checker can count them. A handler can run any number of times and in any order. The source does not bound the uses of a value it draws or stores, so an event protocol must state each release and its reason.
+
+### Codes for the label checks
+
+**K1. Target.** Report the checks above in the `secrecy` stage with the codes below. E3 defines the terms. In them, a value contains a secret if it depends on a `secret` binding or a `psk` other than through a product with a generator or a primitive that E3 makes public. A nonce alone is not a secret, so `k + 2 * j` with two nonces is not masked. A nonce passed by name is the binding itself. A `let` copy of it, or `k + 0`, is not.
+
+| Code | Reported when | Site |
+|---|---|---|
+| M0501, error | A value that needs a release is sent without `reveal` | Sent name |
+| | The initializer of a `public` binding is not public | Initializer |
+| M0502, error | A masked or committed value is sent, with or without `reveal`, and a nonce that hides it was revealed, masked another binding or blinds another commitment that was sent. In a commitment these are the nonces passed by name. | Sent name |
+| | The first masked value of a nonce is sent, the nonce is declared at role level, and the threat model gives that role more than one session | Sent name |
+| M0502, warning | One name is the nonce argument of two `enc` calls in one role block, or in one role declaration. Report it once for that name and block. | That argument in the second call |
+| M0503, error | `reveal` names a nonce that masked a value | Sent name |
+| | `reveal` names another value that needs a release and contains a nonce that is unused or masked a value | Sent name |
+| | `reveal` opens a commitment that was sent and that contains another nonce which is unused or masked a value. It opens one by naming its nonce or a value that contains its nonce. | Sent name |
+| M0504, error | The initializer of a `nonce` is not exactly one draw | Whole `nonce` binding |
+| | `random` is part of a larger initializer | Whole initializer |
+| | `random` occurs in an assertion | Asserted expression |
+| | `random` occurs in the value of `set` or in an argument of a call to a declared function | The draw |
+| M0505, error | `reveal` names a nonce that the checker cannot trace to its draw. No known program causes this. Keep the check, so that such a value is refused. | Sent name |
+| M0506, warning | A secret scalar multiplies a generator, and it is not a draw, or a copy, negation or inverse of one. Any other expression that contains a nonce counts too, such as `(k + 1) * G`. The product need not be sent. | The product, inside a called function if it is there |
+| M0507, warning | A value is sent that needs a release and contains a hash with a secret among its arguments, unless that hash is itself committed. The result of a primitive operation does not contain the hashes it was computed from. Report it with and without `reveal`, so it can accompany M0501. | Sent name |
+| M0508, warning | `reveal` opens a commitment that was sent, and a secret of that commitment is never the subject of a `reveal` | Name that opens it |
+| M0509, warning | `reveal` names a public, masked or committed value | Sent name |
+
+**What suppresses a warning.** M0506 is not reported inside an assertion, a verification block or a function called from an assertion. For M0508 a secret of a commitment is a binding named in its arguments that contains a secret, unless it only occurs in a product with a generator. A `let` copy and its source are the same secret. A derived binding such as `let y = x + 1` is a secret of its own, so revealing `x` does not count for `y`. The `reveal` may come before or after and may go to any role. Nothing else suppresses a code. In particular, a warning does not depend on whether the program has goals.
+
+**Order and repetition.** Follow the steps in source order and judge each sent name once per send. Report at most one error for it, the first that applies. For M0503 that is the first failing nonce in declaration order. A send with an error uses and reveals no nonce. It still binds the name in the receiver, and uses of that binding cause no further errors. A `reveal` with M0509 uses the nonce like the same send without `reveal`. Report the same message at the same site once, for example when a function with an M0506 is called twice.
+
+If an earlier stage fails, O5 skips `secrecy`. A program with a type error therefore shows only that error, where the legacy `check` may add an M05xx code.
+
+These programs differ only in one line of Alice's role block or in the sends. Alice declares `secret x` and `nonce k`, both drawn as `Scalar`. Bob receives.
+
+| Role block and sends | Result |
+|---|---|
+| `let s = k + x;` then `Alice -> Bob: s;` | No diagnostic |
+| The same with `reveal Alice -> Bob: s;` | M0509 at `s` |
+| `let s = k + x; let t = s;` then both sent | M0502 at `t` |
+| `let h = hash("t", x, k);` sent, then `reveal` of `k` only | M0508 at `k` |
+| `let h = hash("t", x, k + 0);` sent | M0501 and M0507 at `h` |
+| `let h = hash("t", x, k);`, then `reveal` of `k`, then `h` sent | M0502 at `h` |
+| `let p = x * k;` then `reveal Alice -> Bob: p;` | M0503 at `p` |
+
+### Values outside the engine input
+
+**K2. Target.** The [engine input](01c-legacy-retirement.md#scan) that these checks run on today has scalars, points, fixed bytes, counters, declared primitive values, comparisons and boolean literals. The unified language adds integers, arrays, structures, enums, buffers, the operators `!`, `&&` and `||`, `let mut`, `if`, `match`, loops, and functions whose bodies use any of these. Such a computation is never left out of the check and never assumed to be public. Its result depends on every operand, argument, index and bound. It also depends on the condition of each enclosing `if`, `match` or loop, on both branches of a conditional, and on every value assigned to a mutable variable it reads.
+
+- If everything it depends on is public, the result is public. A value drawn by `let` or `public` is public here too, whatever its type.
+- Otherwise it needs a release. It contains every secret and every nonce it depends on. M0501, M0503, M0506, M0507 and M0508 apply to it accordingly.
+- It is never masked or committed, even if it is computed from such a value. Integers have no masked form, since their addition can trap. Elements of a named field follow E3.
+- The label belongs to the whole value. An element or a field read from an aggregate that is not public is not public.
+
+A `nonce` declared inside a branch or a loop is unsupported, because its uses cannot be counted from the source. If a checker cannot determine what a value depends on, report the construct as unsupported at its site and do not pass the `secrecy` stage. While a construct has no engine input, `scan` reports every goal of the protocol as `UNSUPPORTED` and names the construct.
+
+```milkybar
+protocol Screen {
+    group G = Ristretto255;
+
+    role Client {
+        secret x = random(Scalar);
+        nonce k = random(Scalar);
+        public limit = random(Scalar);
+    }
+    role Server {}
+
+    step report {
+        Client { let other = !(x == limit); }
+        reveal Client -> Server: other;
+    }
+
+    verify Server { assert other; }
+}
+```
+
+| Change | Observation |
+|---|---|
+| None | Accepted. `other` depends on `x`, and `reveal` releases it. |
+| Remove `reveal` | M0501 at `other` |
+| Compare `k` instead of `x` | M0503 at `other`, since `k` is unused |
+| Compare `limit` with itself | M0509 at `other`, since it is public |
+| Add `let flags = [true, other];` and send `flags` without `reveal` | M0501 at `flags` |
+| Add `let first = flags[0];` as well and send `first` without `reveal` | M0501 at `first`, although this element is a constant |
+| Add `goal secrecy Client.x;` and scan | `UNSUPPORTED`, naming `!` |
 
 ### Effect vocabulary
 
@@ -2722,6 +2806,23 @@ Use each case as a separate test. Unless stated otherwise each mutation starts f
 | C87 | Target · H18 | Compose CommitReveal under custom profiles with `max_entry_sends` 3 and 4. Run 70 and 71 parties in FIFO at the default event limit. | 3 is rejected with required capacity 4, and 4 is accepted. Complete in 9,730 dispatches, then incomplete at 10,000. |
 | C88 | Target · H10, H14, H16 | Run Reconstruct in FIFO with timeouts to holders 0, 2 and 4. Separately replay shares from 0, 2, 2 and 4. | Six dispatches, `opened` 10, accepting. The duplicate stops the replay at dispatch 3 with two shares and `opened` None. |
 | C89 | Target · H12, H14–H16 | Run CommitReveal in FIFO with the all-zero seed. Separately replay an opening before the last commitment, then one with value 10 against a commitment to 9. | Values 44, 147, 183 after 15 dispatches. Both replays stop at the opening, at dispatches 3 and 4, and never record the opened value. |
+
+### Protocol secrecy
+
+Each code in C101–C107 is expected at the site given in K1 and with no other diagnostic, unless stated otherwise.
+
+| ID | Scope and rule | Input or change | Expected observation |
+|---|---|---|---|
+| C101 | Target · E3, K1 | Send without `reveal` a secret, the product of a secret and a received point, `k + x - (k + 0)`, `2 * k + x`, and `k + 2 * j` for nonces k and j. Separately write `public y = x;`. | M0501 each time, at the sent name and at `x` |
+| C102 | Target · E3, K1 | After sending `k + x`, send in separate programs a `let` copy of it, `k + 2 * x` and `hash("t", x, k)`. Separately send two commitments blinded by `k`, and a commitment after `reveal` of `k`. | M0502 at the later name each time |
+| C103 | Target · E3, K1 | Declare `k` in the role and send `k + x` under `sessions` 2, then 1. Repeat with `k` declared in the step. | M0502 at the sent name for the first program only |
+| C104 | Target · E3, K1 | `reveal` k after sending `k + x`. In separate programs `reveal` the values `x * k`, `k == x` and `hash("t", k)`. Then send `hash("t", x, k, j + 0)` and `reveal` k. | M0503 each time, at the name after `reveal` |
+| C105 | Target · E3, K1 | `nonce k = 5;`, `let r = random(Scalar) + 1;`, `assert random(Scalar) == a;`, and a draw as an argument of a function | M0504 at the binding, the initializer, the asserted expression and the draw |
+| C106 | Target · E3, K1 | With `secret x = 5;` compute `x * G` in a role block and do not send it. Repeat with `x` drawn, with `-x` for a drawn x, with `x + 1` for a drawn x, and with `x = 5` inside an assertion. | M0506 at the product for the first and the fourth |
+| C107 | Target · E3, K1 | `reveal` a hash of `x` alone. Send a commitment to x and y, then `reveal` its nonce and `x`. `reveal` a masked value. Encrypt twice with one AEAD nonce in a block, then in two blocks. | Warnings M0507 at the hash, M0508 at the nonce, M0509 at the value, M0502 at the second use, then none |
+| C108 | Target · K1 | Send `s = k + x` and `t = k + 2 * x` to Bob, then `t` to Carol, then let Bob compute with `t` and send the result. Separately call `fn pk(s: Scalar) -> Point { return s * G; }` for two secrets that are not drawn. | M0502 at each send of `t` and nothing for Bob. One M0506, in `pk`. |
+| C109 | Target · E3, K2 | Screen and its seven changes | As listed in K2 |
+| C110 | Target · K2 | Send `n = pick(x == limit)` without `reveal`, for a secret x and `fn pick(flag: bool) -> u64 { let mut n = 0u64; if declassify(flag, "test") { n = 1u64; } return n; }`. Repeat with `limit == limit`. Separately declare a `nonce` in a branch of a role block. | M0501 at `n`. Then no M05xx code. Then unsupported at the `nonce`. |
 
 ### Protocol shapes
 
