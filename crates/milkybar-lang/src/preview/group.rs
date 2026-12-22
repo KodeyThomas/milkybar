@@ -131,9 +131,8 @@ pub fn member(name: &str) -> Option<&str> {
 }
 
 pub fn without_module(text: &str) -> String {
-    (Curve::ALL.into_iter()).fold(text.to_string(), |text, curve| {
-        text.replace(&curve.item(""), "")
-    })
+    let text = text.replace(&format!("{}::", super::counter::MODULE), "");
+    (Curve::ALL.into_iter()).fold(text, |text, curve| text.replace(&curve.item(""), ""))
 }
 
 pub(super) fn name_as_written(error: &mut Diagnostic) {

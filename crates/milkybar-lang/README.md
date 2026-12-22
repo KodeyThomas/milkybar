@@ -424,6 +424,19 @@ can be checked again without its protocol. `preview::expand` replaces each opera
 the library and frames the signed values as those of a hash. `Q.key` and `Q.decaps` get a function
 of their own, `$fails_decaps_N`, whose assertion has the span of the call.
 
+## Persistent fields and counters in the typed IR
+
+`state` is `Declaration::is_persistent`, and a `set` is a `Stmt::Assign` whose target is such a
+field. Only the syntax tree tells a `set` from another assignment (`ast::Stmt::Assign::set`), so
+that the checker can refuse one for the other (`M0226`). A role has several entries, so
+`milkybar-proto` checks that none sets a field twice.
+
+`Counter` is the structure of that name in `std/counter.mb`, which the loader adds if the protocol
+mentions `Counter` or `be_bytes`. No source can construct one or read its field. A literal is a
+`StructLit`, a comparison compares the two fields, and `c + 1` and `be_bytes(c)` call `next` and
+`be_bytes` of the module. `preview::expand` gives each `c + 1` a copy of `next`, `$next_N_M`,
+whose assertion has the span of the expression, so a rejection at the maximum names it.
+
 ## Bounded collections in the typed IR
 
 `Vec<T, N>` is a structure of the same library with two fields, which no source can name: the

@@ -1,3 +1,4 @@
+use super::counter::LEN as BE_BYTES_LEN;
 use super::{Checker, Choice, Resolved, Scope};
 use crate::ast::{BinOp, Expr, UnOp};
 use crate::constant::Size;
@@ -96,6 +97,7 @@ impl<N: Size> Checker<'_, N> {
                 _ if op.is_comparison() => Type::Bool,
                 BinOp::Add if self.joins_literal(lhs, rhs) => Type::Bytes,
                 BinOp::Shl | BinOp::Shr => self.known_type(lhs, scope)?,
+                BinOp::Add if self.denotes_counter(lhs, scope) => Type::Struct(self.counter?),
                 _ if self.has_interfaces() => {
                     match self.choose(*op, (lhs, rhs), None, scope, *span) {
                         Choice::Interface(_, ty) => ty,
@@ -212,6 +214,7 @@ impl<N: Size> Checker<'_, N> {
                 self.reinterpreted(&from, None)?
             }
             Resolved::Join => self.join_type(args, scope)?,
+            Resolved::BeBytes => Type::Struct(self.fixed_bytes(BE_BYTES_LEN.into(), span)?),
             Resolved::Hash(curve) => self.digest_type(curve, span)?,
             Resolved::Primitive(name) => self.primitive_type(&linked_primitive(&name)?)?,
             Resolved::Free(f) => match self.known_type(args.first()?, scope)? {

@@ -5,7 +5,7 @@ use std::sync::Arc;
 use super::group::{self, Curve, HASH, Name};
 use super::primitive::PrimitiveLine;
 use super::protocol::Protocol;
-use super::{Loader, Scope, is_reserved};
+use super::{Loader, Scope, counter, is_reserved};
 use crate::ast;
 use crate::contract::each_in_block;
 use crate::ir::{
@@ -18,7 +18,7 @@ use crate::{CONTENT, codes};
 
 pub(super) const NAMES: [&str; 2] = ["hash", "hash_scalar"];
 
-pub(super) const RESERVED: [&str; 3] = [NAMES[0], NAMES[1], "be_bytes"];
+pub(super) const RESERVED: [&str; 3] = [NAMES[0], NAMES[1], counter::BYTES];
 
 pub(super) const WITHOUT_GROUP: &str = "std/groups/none.mb";
 
@@ -119,12 +119,20 @@ pub(super) struct Expansion<'a> {
     pub(super) returns: HashMap<String, Type>,
     encoded: BTreeMap<usize, FuncDef>,
     pub(super) made: Vec<FuncDef>,
+    incremented: BTreeMap<(usize, usize), Span>,
     longest_hashed: usize,
     pub(super) longest_message: usize,
 }
 
 impl Expansion<'_> {
     fn expand(&mut self, e: &mut Expr) {
+        if let Expr::Call { name, span, .. } = e
+            && **name == *counter::NEXT
+        {
+            *name = counter::sited(*span);
+            self.incremented.insert((span.start, span.end), *span);
+            return;
+        }
         let Expr::Builtin {
             builtin: builtin @ (Builtin::Hash | Builtin::Primitive(_)),
             args,
@@ -181,6 +189,10 @@ impl Expansion<'_> {
             };
             let item = framed(FRAMED_BYTES.into(), content);
             return (item, FRAME_LEN + *width as usize);
+        }
+        if matches!(ty, Type::Struct(id) if self.structs[id].name == counter::TYPE) {
+            let item = framed(counter::ITEM.into(), operand);
+            return (item, FRAME_LEN + 8);
         }
         match (&ty, self.suite.curve) {
             (Type::Struct(_), Some(Curve::Secp256k1)) => {
@@ -269,6 +281,7 @@ pub fn expand<S, T>(mut program: Program, protocol: &Protocol<S, T>) -> Expanded
             .collect(),
         encoded: BTreeMap::new(),
         made: Vec::new(),
+        incremented: BTreeMap::new(),
         longest_hashed: 0,
         longest_message: 0,
     };
@@ -278,11 +291,17 @@ pub fn expand<S, T>(mut program: Program, protocol: &Protocol<S, T>) -> Expanded
     let Expansion {
         encoded,
         made,
+        incremented,
         longest_hashed,
         longest_message,
         ..
     } = expansion;
-    program.funcs.extend(encoded.into_values().chain(made));
+    let increments = incremented.into_values();
+    let increments: Vec<_> = increments
+        .map(|at| counter::increment(&program, at))
+        .collect();
+    let made = encoded.into_values().chain(made).chain(increments);
+    program.funcs.extend(made);
     Expanded {
         program,
         longest_hashed,

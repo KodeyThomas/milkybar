@@ -307,6 +307,8 @@ ways (K2):
   `M0507` as K2 requires.
 - `S.sign(..)` and the other operations of a declared primitive are the calls of the tree, and its
   types keep their names, such as `S.Sk`.
+- `M0201` of the analyzer is dropped. It takes the literal of a `Counter` for a `Scalar`, and the
+  checker already refuses a scalar without a group.
 - A draw of any other type but `Scalar` is one of `Bytes<N>`, where N is the bytes it reads but at most 64,
   the limit of the analyzer.
 - Each value stored in a mutable variable is a binding `$in_N`, which also depends on the
@@ -471,6 +473,19 @@ A message without an `enum` or a `Vec` is passed on as it is.
 A `Bytes<N>` is its N bytes in a state, in a buffer and on the wire. The manifest gives it the type
 and the encoding of the legacy language, `Bytes<22>` and `bytes22`, or `Bytes` and `bytes32` for 32
 bytes. The host and the entry's parameter fix the length, so an entry has nothing to check.
+
+A `Counter` is eight big-endian bytes in a state, in a buffer and on the wire, with the type
+`Counter` and the encoding `u64-be` of the legacy manifest.
+
+A `state` binding has `Lifetime::Persistent`, and `Var::persistent` in the layout. An entry returns
+its whole new state only when it succeeds, so a rejected one changes no field. `Schedule::run_sessions`
+runs the setup once and copies the persistent fields from the end of each session into the start of
+the next one, as `milkybar-host` does for a generated protocol. `plan/updates.rs` refuses an entry
+that can `set` a field twice on one path.
+
+In the engine input a `set` is a `LocalStmt::Set`. Inside a conditional or a loop its value is an
+opaque one that also depends on the conditions and on the old value. A field whose type the engine
+does not have is an opaque `Bool`, like any other such value.
 
 A hash stays a `Builtin::Hash` in the plan. `Items::check` turns every one in the entries and in the
 functions they call into calls of the library, for the suite of the root's protocol, before the

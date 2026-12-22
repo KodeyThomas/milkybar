@@ -1,5 +1,5 @@
 use milkybar_lang::ir::{self, Builtin, Expr, FieldFn, expr_type};
-use milkybar_lang::preview::{Operation, Primitive, group};
+use milkybar_lang::preview::{Operation, Primitive, counter, group};
 use milkybar_lang::{Bits, TARGET_ISA, Type};
 
 fn returns(program: &ir::Program, ty: &Type, output: &Type, fallible: bool) -> bool {
@@ -36,6 +36,14 @@ fn is_encoded(program: &ir::Program, ty: &Type) -> bool {
 }
 
 fn is_hash(program: &ir::Program, args: &[Expr], ty: &Type) -> bool {
+    let is_counter = |ty: &Type| {
+        matches!(ty, Type::Struct(id) if (program.structs.get(*id))
+            .is_some_and(|def| def.name == counter::TYPE))
+    };
+    let is_hashed = |operand: &Expr| {
+        let ty = expr_type(operand);
+        is_encoded(program, &ty) || is_counter(&ty)
+    };
     let [Expr::Bytes { value: tag, .. }, operands @ ..] = args else {
         return false;
     };
@@ -44,10 +52,7 @@ fn is_hash(program: &ir::Program, args: &[Expr], ty: &Type) -> bool {
             .is_some_and(|def| def.fixed_bytes() == Some(&32) && def.declared().is_none()),
         _ => is_encoded(program, ty),
     };
-    !tag.is_empty()
-        && !operands.is_empty()
-        && (operands.iter()).all(|operand| is_encoded(program, &expr_type(operand)))
-        && is_digest
+    !tag.is_empty() && !operands.is_empty() && operands.iter().all(is_hashed) && is_digest
 }
 
 fn is_operation(program: &ir::Program, primitive: Primitive, args: &[Expr], ty: &Type) -> bool {

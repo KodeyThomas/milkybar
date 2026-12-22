@@ -1,0 +1,44 @@
+// The type `Counter` of a unified protocol: Y3, Y4 and Y12 of docs/single-language/SPEC.md.
+
+import "mb_wire.mb" as wire;
+
+pub struct Counter {
+    value: u64,
+}
+
+pub fn next(c: Counter) -> Counter {
+    assert(declassify(c.value != 0xffffffffffffffffu64, "a counter at its maximum rejects the entry"));
+    return Counter { value: c.value +% 1u64 };
+}
+
+pub fn be_bytes(c: Counter) -> [u8; 8] {
+    let mut b: [u8; 8] = [0u8; 8];
+    for i in 0..8u64 {
+        b[i] = ((c.value >> (8u64 * (7u64 - i))) & 0xffu64) as u8;
+    }
+    return b;
+}
+
+// The framed operand of `hash` and `hash_scalar`.
+pub fn item(c: Counter) -> bytes {
+    let from = be_bytes(c);
+    let mut b: bytes = b"\x00\x00\x00\x00\x00\x00\x00\x00";
+    for i in 0..8u64 {
+        b[i] = from[i];
+    }
+    return wire::mb_item(6u8, b);
+}
+
+// ---- self-tests ----
+
+test "a counter is eight big-endian bytes" {
+    let c = Counter { value: 0x0102030405060708u64 };
+    assert(be_bytes(c) == [1u8, 2u8, 3u8, 4u8, 5u8, 6u8, 7u8, 8u8]);
+    assert(be_bytes(Counter { value: 258u64 }) == [0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 1u8, 2u8]);
+    assert(item(Counter { value: 258u64 }) == b"\x06\x08\x00\x00\x00\x00\x00\x00\x00\x00\x00\x01\x02");
+}
+
+test "a counter reaches its maximum" {
+    let last = next(Counter { value: 0xfffffffffffffffeu64 });
+    assert(last.value == 0xffffffffffffffffu64);
+}

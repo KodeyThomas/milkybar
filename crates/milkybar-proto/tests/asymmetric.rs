@@ -169,6 +169,25 @@ fn y9_every_item_is_signed_as_it_is_framed() {
 }
 
 #[test]
+fn y12_a_counter_signed_as_bytes_needs_no_group() {
+    let source = "protocol P {
+        sig S = ed25519;
+        role A { state secret sk: S.Sk = random(S.Sk); state public n: Counter = 0; }
+        role B {}
+        step s {
+            A { set n = n + 1; let t = S.sign(sk, be_bytes(n)); let vk = S.pk(sk); }
+            A -> B: n; A -> B: t; A -> B: vk;
+        }
+        verify B { assert S.verify(vk, be_bytes(n), t); }
+    }";
+    let run = drawing(source, &[], &[SIG_SK]);
+    assert!(run.session().accepted[1]);
+    assert_eq!(run.sent(0), [0, 0, 0, 0, 0, 0, 0, 1]);
+    let skipped = drawing(source, &[(0, &[0, 0, 0, 0, 0, 0, 0, 2])], &[SIG_SK]);
+    assert!(!skipped.session().accepted[1]);
+}
+
+#[test]
 fn y11_a_scheme_without_an_implementation_is_planned_and_not_lowered() {
     for (line, body) in [
         ("sig S = ecdsa_secp256k1;", ""),

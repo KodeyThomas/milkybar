@@ -1,3 +1,4 @@
+pub mod counter;
 mod element;
 mod goal;
 pub mod group;
@@ -239,7 +240,7 @@ pub fn stage_after_parsing(code: &str) -> Stage {
         | codes::SESSION_COUNTS
         | codes::GOAL_UNCHECKABLE
         | codes::SECRECY_OF_PUBLIC => Stage::Resolve,
-        codes::EFFECT => Stage::Effects,
+        codes::EFFECT | codes::BAD_STATE | codes::BAD_SET => Stage::Effects,
         codes::QUALIFIER | codes::DECLASSIFY_REASON => Stage::Type,
         code if codes::is_secrecy(code) => Stage::Secrecy,
         _ => Stage::Type,
@@ -277,6 +278,8 @@ struct Scope<'a> {
     primitives: Vec<(String, PrimitiveKind)>,
     /// Where the initializer of the binding being linked is.
     initializer: Option<Span>,
+    /// The module of `Counter`, if that name means its type here.
+    counter: Option<usize>,
     locals: Vec<String>,
     type_params: Vec<String>,
     /// Why the clause being linked cannot name `result`, if it cannot.
@@ -522,6 +525,15 @@ impl<R: FnMut(&str) -> Option<String>> Loader<R> {
         let mut aliases = HashMap::new();
         for import in parsed.imports {
             let module = match canonical(&path, &import.path) {
+                Ok(target) if target == counter::MODULE && !path.starts_with("std/") => {
+                    let message =
+                        format!("an import of `{target}` is not supported in the Preview subset");
+                    self.errors.push(
+                        Diagnostic::error(codes::UNSUPPORTED, message, import.span)
+                            .with_help("a protocol uses the type `Counter` without an import"),
+                    );
+                    None
+                }
                 Ok(target) if target.starts_with(group::DIRECTORY) && !path.starts_with("std/") => {
                     self.errors.push(
                         Diagnostic::error(
@@ -558,6 +570,10 @@ impl<R: FnMut(&str) -> Option<String>> Loader<R> {
             },
             None => None,
         };
+        let counter_module = parsed_protocol
+            .as_ref()
+            .filter(|_| parsed.counters)
+            .and_then(|protocol| self.load(counter::MODULE.to_string(), protocol.span));
         if let Some(protocol) = &parsed_protocol {
             self.errors.extend(hash::check(&protocol.hashes));
             self.load_primitives(&protocol.primitives);
@@ -644,6 +660,7 @@ impl<R: FnMut(&str) -> Option<String>> Loader<R> {
             hash: None,
             primitives: Vec::new(),
             initializer: None,
+            counter: None,
             locals: Vec::new(),
             type_params: Vec::new(),
             no_result: None,
@@ -733,6 +750,7 @@ impl<R: FnMut(&str) -> Option<String>> Loader<R> {
             scope.group = group_module.map(|found| self.group(found, &protocol, scope));
             scope.hash = self.declared_hash(&protocol, scope);
             scope.primitives = self.declared_primitives(&protocol, scope);
+            scope.counter = counter_module.filter(|_| !scope.declares(counter::NAME));
             let caller = is_root.then(|| Caller::Protocol(protocol.name.clone()));
             scope.roles = protocol.roles.iter().map(|r| r.name.clone()).collect();
             let mut bindings = vec![Vec::new(); protocol.roles.len()];
@@ -1026,6 +1044,7 @@ impl<R: FnMut(&str) -> Option<String>> Loader<R> {
             }
             let declaration = Declaration::Draw {
                 kind: BindingKind::Let,
+                persistent: false,
                 name: draw.name,
                 name_span: draw.span,
                 annotation: None,
@@ -1084,9 +1103,15 @@ impl<R: FnMut(&str) -> Option<String>> Loader<R> {
                 }
                 scope.locals.push(name.clone());
             }
-            Stmt::Assign { place, value, .. } => {
+            Stmt::Assign {
+                set, place, value, ..
+            } => {
+                let first = self.draws.len();
                 self.link_place(place, scope, caller, ops);
                 self.link_expr(value, scope, caller, ops);
+                for draw in self.draws[first..].iter_mut().filter(|_| *set) {
+                    draw.site.get_or_insert(draw.span);
+                }
             }
             Stmt::Expr(value) => {
                 if let Expr::Call { name, span, .. } = value
@@ -1357,7 +1382,7 @@ impl<R: FnMut(&str) -> Option<String>> Loader<R> {
                 for arg in &mut *args {
                     self.link_expr(arg, scope, caller, ops);
                 }
-                if is_builtin || Builtin::is_item(name) {
+                if is_builtin || self.link_be_bytes(name, scope, *span) || Builtin::is_item(name) {
                     return;
                 }
                 if (starts_with_param(&scope.type_params, name) && name.contains("::"))
@@ -1673,6 +1698,9 @@ impl<R: FnMut(&str) -> Option<String>> Loader<R> {
             None if scope.names_group_type(name) => {
                 let group = scope.group.as_ref();
                 group.and_then(|group| items(&self.modules[group.module]).get(name))
+            }
+            None if name == counter::NAME && scope.counter.is_some() => {
+                (scope.counter).and_then(|module| items(&self.modules[module]).get(name))
             }
             None => items(scope.names).get(name),
         };
