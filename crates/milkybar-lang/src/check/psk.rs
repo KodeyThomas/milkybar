@@ -40,6 +40,7 @@ impl<N: Size> Checker<'_, N> {
                 let info = LocalInfo {
                     ty: ty.clone(),
                     mutable: false,
+                    span: *at,
                 };
                 scopes[holder.id].declare(name, info);
             }
