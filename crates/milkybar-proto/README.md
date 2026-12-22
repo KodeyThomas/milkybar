@@ -253,10 +253,27 @@ are numbered in the order those items and then the steps run them.
 `plan::Flow` holds the label of each binding, computed by following every variable a
 computation reads. It refuses a `public` binding of a secret (`L0409`), and, until the
 secrecy of messages is checked, a step send of anything that depends on a draw or a secret
-(`L0460`). It also refuses the later sends of a role once an assertion, or a trap that a
-draw can cause, has made its progress depend on one. State fields that hold a secret are
-`secret` in the generated entries, so the secrecy check of the lowered code is a second,
-separate barrier.
+(`L0460`). It also refuses a send that a draw or a secret can prevent. An entry publishes its
+sends only when it succeeds (V1), a trap ends the run for every role (V4), and a role that
+stops blocks the roles that wait for it. So one mark serves the whole run: it is set by an
+assertion, a branch, a loop bound or a possible trap that depends on a draw or a secret, and
+it refuses every send of that entry and of all later ones, of any role. State fields that
+hold a secret are `secret` in the generated entries, so the secrecy check of the lowered
+code is a second, separate barrier.
+
+A label of a function or a structure makes a role value secret as well (E12), wherever the
+expression stands. `secrecy::Unreleased` answers for each expression, as if no function
+released anything: whether its value is secret, and whether a secret reaches a branch, a
+trap or another sink of E10 in it or in a function it calls. The second also makes the
+value secret and sets that mark.
+
+An assignment never lowers what a variable depends on. It adds the value, each index used
+and every enclosing condition and loop bound, and a statement with a loop is followed until
+nothing changes. A branch sets the mark by its condition alone, the left operand of `&&` or
+`||` included, because the two sides can differ in gas. A value can depend on a draw and on a
+secret at once. A binding that receives a secret in any entry is secret from its first one, since a
+label holds for the whole session. An assertion over a secret is declassified at that
+assertion, never at the statement around it.
 
 `Plan::validate` checks a plan against its program without trusting the builder:
 indices, owners, initialisation order, one send and one delivery per message,
@@ -313,8 +330,8 @@ fields in declaration order, without padding. A value of a named field takes the
 of SPEC M25: its canonical integer in `field::byte_len` bytes, in the byte order of the
 declaration. Every `bool` and field value inside a delivery is checked before the
 receiver computes; the canonical check is the checker's own `F::from_be_bytes` or
-`F::from_le_bytes`. A role cannot bind a `Checked<F>`, which has no message layout, but
-its expressions can read `.ok` and `.v` of one. A value has at most 4,096 parts, counting each array element type once, and
+`F::from_le_bytes`. A role cannot bind a `Checked<T>`, which has no message layout, but
+its expressions can read `.ok` and `.v` of one, and call every built-in. A value has at most 4,096 parts, counting each array element type once, and
 takes at most `u32::MAX` bytes; the VM's own limits are lower and are reported when
 lowering. `Ty` only gives the storage of such a value (`Bytes(n)` for anything but
 `bool`), because the layouts are shared with the generator, which has none of these

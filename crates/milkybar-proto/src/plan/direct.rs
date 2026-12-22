@@ -21,6 +21,7 @@ use crate::{
 
 pub use repr::Repr;
 use repr::{Offset, Source};
+use stmt::Lowering;
 
 const BACKEND: &Backend = &NOGROUP;
 const PARAMS: [&str; 3] = ["state", "msgs", "rand"];
@@ -71,9 +72,7 @@ impl<'p> Direct<'p> {
             drawn: (plan.sequence.draws.iter())
                 .map(|&binding| plan.reprs[binding].clone())
                 .collect(),
-            secret_checks: (plan.flow.secret_checks.iter())
-                .map(|&id| plan.sequence.computations[id].span())
-                .collect(),
+            secret_checks: plan.flow.secret_checks.clone(),
             wire: (plan.sequence.messages.iter())
                 .map(|m| plan.reprs[m.source].clone())
                 .collect(),
@@ -525,9 +524,11 @@ impl EntryItem<'_> {
         for action in &self.transition.body {
             match action {
                 Action::Compute(id) => {
-                    let released = self.plan.flow.secret_checks.contains(id);
-                    let computation = &s.computations[*id];
-                    stmts.push(stmt::computation(computation, self.program, released)?);
+                    let lowering = Lowering {
+                        program: self.program,
+                        secret_checks: &self.plan.flow.secret_checks,
+                    };
+                    stmts.push(lowering.computation(&s.computations[*id])?);
                 }
                 Action::Send(id) => {
                     let message = &s.messages[*id];
@@ -578,6 +579,16 @@ fn on_state(e: &ir::Expr, program: &ir::Program, locals: &[&str]) -> Result<Expr
             } else {
                 function.name().into()
             },
+            args: args.iter().map(on_state).collect::<Result<_, _>>()?,
+            span: *span,
+        },
+        ir::Expr::Builtin {
+            builtin: builtin @ (Builtin::Select | Builtin::Int(_)),
+            args,
+            span,
+            ..
+        } => Expr::Call {
+            name: builtin.name().into(),
             args: args.iter().map(on_state).collect::<Result<_, _>>()?,
             span: *span,
         },
