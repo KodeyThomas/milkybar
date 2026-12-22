@@ -1,0 +1,146 @@
+import "algebra.mb" as algebra;
+
+pub struct Vector<T, const N: usize> {
+    coords: [T; N]
+}
+
+pub struct Matrix<T, const R: usize, const C: usize> {
+    rows: [[T; C]; R]
+}
+
+impl<T, const N: usize> Vector<T, N> {
+    pub fn from_array(coords: [T; N]) -> Self {
+        return Vector { coords: coords };
+    }
+}
+
+impl<T: algebra::Semiring, const N: usize> Vector<T, N> {
+    pub fn dot(a: Self, b: Self) -> T {
+        let mut sum = T::zero();
+        for i in 0..N {
+            sum = sum + a.coords[i] * b.coords[i];
+        }
+        return sum;
+    }
+}
+
+impl<T: algebra::Additive, const N: usize> algebra::Additive for Vector<T, N> {
+    fn zero() -> Self {
+        return Vector { coords: [T::zero(); N] };
+    }
+    fn add(a: Self, b: Self) -> Self {
+        let mut coords = a.coords;
+        for i in 0..N {
+            coords[i] = coords[i] + b.coords[i];
+        }
+        return Vector { coords: coords };
+    }
+}
+
+impl<T: algebra::AdditiveGroup, const N: usize> algebra::AdditiveGroup for Vector<T, N> {
+    fn neg(a: Self) -> Self {
+        let mut coords = a.coords;
+        for i in 0..N {
+            coords[i] = -coords[i];
+        }
+        return Vector { coords: coords };
+    }
+}
+
+impl<T: algebra::Ring, const N: usize> algebra::Module for Vector<T, N> {
+    type Scalar = T;
+    fn scale(k: Self::Scalar, x: Self) -> Self {
+        let mut coords = x.coords;
+        for i in 0..N {
+            coords[i] = k * coords[i];
+        }
+        return Vector { coords: coords };
+    }
+}
+
+impl<T, const R: usize, const C: usize> Matrix<T, R, C> {
+    pub fn from_rows(rows: [[T; C]; R]) -> Self {
+        return Matrix { rows: rows };
+    }
+
+    pub fn transpose(a: Self) -> Matrix<T, C, R> where R >= 1, C >= 1 {
+        let mut rows = [[a.rows[0][0]; R]; C];
+        for i in 0..C {
+            for j in 0..R {
+                rows[i][j] = a.rows[j][i];
+            }
+        }
+        return Matrix { rows: rows };
+    }
+}
+
+impl<T: algebra::Semiring, const R: usize, const K: usize> Matrix<T, R, K> {
+    pub fn apply(a: Self, x: Vector<T, K>) -> Vector<T, R> {
+        let mut coords = [T::zero(); R];
+        for i in 0..R {
+            for k in 0..K {
+                coords[i] = coords[i] + a.rows[i][k] * x.coords[k];
+            }
+        }
+        return Vector { coords: coords };
+    }
+
+    pub fn mul<const C: usize>(a: Self, b: Matrix<T, K, C>) -> Matrix<T, R, C> {
+        let mut rows = [[T::zero(); C]; R];
+        for i in 0..R {
+            for j in 0..C {
+                for k in 0..K {
+                    rows[i][j] = rows[i][j] + a.rows[i][k] * b.rows[k][j];
+                }
+            }
+        }
+        return Matrix { rows: rows };
+    }
+}
+
+impl<T: algebra::Additive, const R: usize, const C: usize> algebra::Additive for Matrix<T, R, C> {
+    fn zero() -> Self {
+        return Matrix { rows: [[T::zero(); C]; R] };
+    }
+    fn add(a: Self, b: Self) -> Self {
+        let mut rows = a.rows;
+        for i in 0..R {
+            for j in 0..C {
+                rows[i][j] = rows[i][j] + b.rows[i][j];
+            }
+        }
+        return Matrix { rows: rows };
+    }
+}
+
+impl<T: algebra::AdditiveGroup, const R: usize, const C: usize> algebra::AdditiveGroup for Matrix<T, R, C> {
+    fn neg(a: Self) -> Self {
+        let mut rows = a.rows;
+        for i in 0..R {
+            for j in 0..C {
+                rows[i][j] = -rows[i][j];
+            }
+        }
+        return Matrix { rows: rows };
+    }
+}
+
+impl<T: algebra::Ring, const R: usize, const C: usize> algebra::Module for Matrix<T, R, C> {
+    type Scalar = T;
+    fn scale(k: Self::Scalar, x: Self) -> Self {
+        let mut rows = x.rows;
+        for i in 0..R {
+            for j in 0..C {
+                rows[i][j] = k * rows[i][j];
+            }
+        }
+        return Matrix { rows: rows };
+    }
+}
+
+test "two totals" {
+    let a: Matrix<u64, 2, 3> = Matrix::from_rows([[1, 2, 3], [4, 5, 6]]);
+    let x: Vector<u64, 3> = Vector::from_array([1, 0, 2]);
+    let expected: Vector<u64, 2> = Vector::from_array([7, 16]);
+    assert(Matrix::apply(a, x) == expected);
+}

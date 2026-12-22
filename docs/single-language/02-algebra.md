@@ -60,6 +60,8 @@ Structured messages can start with named fields. The named-field row of M25, the
 
 `Rational<I>` still needs a way to state that I is a bounded signed integer. No interface in M13 says so. Settle this in the rational numbers stage before writing the library type.
 
+`std/linear.mb` has the types and operations of M8. `Matrix::transpose` is open for a matrix without rows or columns, which it rejects at the call. M8 gives it no bound on the element type, and the language has no way to build an array of an unknown type without a first element.
+
 ## Acceptance
 
 - The same source function serves both fields. Combining values from different fields fails before lowering, even when their moduli match.

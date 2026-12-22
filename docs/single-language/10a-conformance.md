@@ -38,6 +38,7 @@ Assert what the case expects, on the interpreter and the VM if the program runs.
 | generics | [milkybar-lang/tests/generics.rs](../../crates/milkybar-lang/tests/generics.rs) |
 | traits | [milkybar-lang/tests/traits.rs](../../crates/milkybar-lang/tests/traits.rs) |
 | dispatch | [milkybar-proto/tests/traits.rs](../../crates/milkybar-proto/tests/traits.rs), every test and session on the interpreter and on the VM |
+| linear | [milkybar-proto/tests/linear.rs](../../crates/milkybar-proto/tests/linear.rs), every test and session on the interpreter and on the VM |
 | wide | [milkybar-lang/tests/wide.rs](../../crates/milkybar-lang/tests/wide.rs) |
 | wide_fields | [milkybar-lower/tests/wide_fields.rs](../../crates/milkybar-lower/tests/wide_fields.rs), every function on the interpreter and on the VM |
 | plan | [milkybar-proto/tests/plan.rs](../../crates/milkybar-proto/tests/plan.rs) |
@@ -80,9 +81,12 @@ Assert what the case expects, on the interpreter and the VM if the program runs.
 | C25 | typed `c25_a_structure_is_its_fields_in_declaration_order` | |
 | C27 | fields `c27_a_field_wraps_and_a_literal_must_be_canonical`, typed `c27_a_field_wraps_on_the_interpreter_and_the_vm` | |
 | C32 | dispatch `c13_c32_one_sum_serves_every_implementation` | |
+| C33 | linear `c33_a_matrix_applies_to_a_vector_with_one_coordinate_for_each_column` | |
+| C34 | linear `c34_an_empty_sum_is_zero_and_an_empty_shape_has_no_cells` | |
 | C37 | cli `c37_excluded_inputs_count_towards_the_case_limit` (both engines) | |
 | C38 | cli `c38_without_its_filter_the_property_traps_at_sixteen` (both engines) | |
 | C41 | variants `c41_a_match_without_an_arm_names_the_variant` | |
+| C42 | cli `c42_a_wrong_shape_names_both_dimensions_and_the_matrix` | |
 | C43 | wide `c43_a_native_width_is_an_alias_and_other_widths_are_checked`, cli `c43_c44_c46_wide_integers_pass_through_all_four_commands` | |
 | C44 | wide `c44_a_cast_keeps_the_value_or_traps`, typed `c44_a_wide_integer_is_its_twos_complement_in_messages_and_state`, cli `c43_c44_c46_wide_integers_pass_through_all_four_commands` | |
 | C45 | wide `c45_the_profile_limits_the_width`, cli `c45_the_profile_decides_the_widest_integer` | |
@@ -104,7 +108,7 @@ Assert what the case expects, on the interpreter and the VM if the program runs.
 | C68 | traits `c68_an_operator_needs_its_interface_at_the_definition`, dispatch `c68_the_schnorr_program_checks_with_operators` | The whole program, whose `Group` and `Codec` come from the library |
 | C69 | traits `c69_an_opaque_type_has_no_equality_of_its_own` | |
 | C74 | wide `c74_a_named_field_may_have_a_modulus_above_256_bits`, wide `a_wide_modulus_needs_evidence_and_room` (the limit), cli `c45_the_profile_decides_the_widest_integer` (the limit), typed `c74_c77_a_wide_field_value_has_one_encoding` | The modulus 2²⁵⁶ + 1, which is composite and needs a residue |
-| C77 | typed `c77_a_field_value_has_one_encoding`, typed `c74_c77_a_wide_field_value_has_one_encoding` | The rows for residues, fractions and binary fields |
+| C77 | typed `c77_a_field_value_has_one_encoding`, typed `c74_c77_a_wide_field_value_has_one_encoding`, linear `c77_a_message_holds_the_elements_in_row_major_order` | The rows for residues, fractions and binary fields |
 | C83 | slots `c83_an_asserting_receiver_rejects_a_duplicate_and_a_tolerating_one_keeps_the_first` (two steps of a sequential role, with the member index in a message) | Handlers, the sender index of a role family, and persistent slots with the indexed `set` |
 | C90 | labels `c90_a_label_in_every_position_reaches_the_program`, labels `both_frontends_report_the_same_misplaced_labels_and_reasons` | |
 | C91 | labels `c91_every_sink_is_reported_directly_and_through_an_imported_function`, labels `c91_c94_labels_cross_an_import`, labels `e10_the_comparison_and_each_change_to_it`, variants `c91_the_subject_of_a_match_is_a_sink` | |
@@ -163,7 +167,6 @@ A case is listed once, at the first thing it needs. The stages are those of the 
 | Properties over a field | C | C39 |
 | Residues | A7 | C28, C29, C63, C66, C74, C75, C77 |
 | Rational numbers | A8 | C30, C31 |
-| Vectors and matrices | A9 | C33, C34, C42 |
 | Polynomials | A10 | C35, C36 |
 | Quotient rings and binary fields | A12 | C70, C76, C79 |
 | Groups and pairings | A13 | C65, C68, C71–C73, C78 |

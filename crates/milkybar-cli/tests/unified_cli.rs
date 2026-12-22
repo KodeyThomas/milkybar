@@ -2760,6 +2760,75 @@ fn c16_a_false_assertion_reports_its_input_and_site() {
     assert!(err.contains("for x = 11, the assertion is false"), "{err}");
 }
 
+#[test]
+fn c42_a_wrong_shape_names_both_dimensions_and_the_matrix() {
+    let ws = Workspace::new("c42");
+    ws.write(
+        "totals.mb",
+        "import \"std/linear.mb\" as linear;
+pub type Weights = linear::Matrix<u64, 2, 3>;
+pub fn weights() -> Weights {
+    return linear::Matrix::from_rows([[1, 2, 3], [4, 5, 6]]);
+}
+pub fn totals<const R: usize, const C: usize>(
+    a: linear::Matrix<u64, R, C>,
+    x: linear::Vector<u64, C>
+) -> linear::Vector<u64, R> {
+    return linear::Matrix::apply(a, x);
+}
+",
+    );
+    let message = "type mismatch: expected `std/linear.mb::Vector<u64, 3>`, \
+                   found `std/linear.mb::Vector<u64, 2>`";
+    let declared = "`a` is a `std/linear.mb::Matrix<u64, 2, 3>`, declared here";
+    let argument = "this argument is a `std/linear.mb::Matrix<u64, 2, 3>`";
+    for (call, column, note, related) in [
+        (
+            "linear::Matrix::apply(a, x)",
+            38,
+            declared,
+            vec![("p.mb", 4, 5)],
+        ),
+        (
+            "linear::Matrix::apply(t::weights(), x)",
+            49,
+            argument,
+            vec![("p.mb", 6, 35)],
+        ),
+        (
+            "t::totals(a, x)",
+            26,
+            declared,
+            vec![("p.mb", 4, 5), ("totals.mb", 6, 8)],
+        ),
+    ] {
+        ws.write(
+            "p.mb",
+            &format!(
+                "import \"std/linear.mb\" as linear;
+import \"totals.mb\" as t;
+test \"two totals\" {{
+    let a: t::Weights = t::weights();
+    let x: linear::Vector<u64, 2> = linear::Vector::from_array([1, 0]);
+    let y = {call};
+    assert(y == y);
+}}
+"
+            ),
+        );
+        let stream = ws.stream("check p.mb --unified");
+        assert_eq!(stream.sites(), [("type", "L0204", 6, column)], "{call}");
+        let diagnostic = &stream.diagnostics[0];
+        assert_eq!(diagnostic.message, message);
+        let found: Vec<_> = (diagnostic.related.iter())
+            .map(|r| (r.path.as_str(), r.line, r.column))
+            .collect();
+        assert_eq!(found, related, "{call}");
+        let human = ws.fails("check p.mb --unified", 1);
+        assert!(human.contains(note), "{human}");
+    }
+}
+
 const CONTRACT_CAP: &str = "fn cap(x: u8) -> u8
     ensures result <= 10u8
 {
