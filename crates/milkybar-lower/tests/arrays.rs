@@ -535,3 +535,63 @@ fn at(i: u64) -> u64 {
     check(&at, &program, "at", &[narrow_arg(1, 64)], &[word(1)]);
     check_bounds_trap(&at, &program, "at", &[narrow_arg(2, 64)], &[word(2)]);
 }
+
+#[test]
+fn an_instance_agrees_with_the_written_function_on_both_backends() {
+    let source = r"
+struct Pad<const N: usize, const M: usize> { head: [u64; N], tail: [u64; M] }
+fn join<const N: usize, const M: usize>(p: Pad<N, M>) -> [u64; N + M] {
+    let mut out = [0u64; N + M];
+    for i in 0..N { out[i] = p.head[i]; }
+    for i in 0..M { out[N + i] = p.tail[i]; }
+    return out;
+}
+fn at<const L: usize>(xs: [u64; L], i: u64) -> u64 { return xs[i]; }
+fn pick(a: u64, i: u64) -> u64 {
+    return at(join(Pad { head: [a, a + 1u64], tail: [a + 2u64] }), i);
+}
+fn empty(i: u64) -> u64 { let none: [u64; 0] = []; return at(none, i); }
+fn shift<const N: usize>(x: u64) -> u64 { return x << N; }
+fn low(x: u64) -> u64 { return shift::<63>(x); }
+fn gone(x: u64) -> u64 { return shift::<64>(x); }
+fn below<const M: nat>(x: u64) -> u64 { return x % M; }
+fn hour(x: u64) -> u64 { return below::<12>(x); }
+fn first<const N: usize>(xs: [u64; N]) -> u64 { return xs[N - 1]; }
+fn wraps(i: u64) -> u64 { return first([0u64; 0]) + i; }
+";
+    let written = r"
+struct Pad { head: [u64; 2], tail: [u64; 1] }
+fn pick(a: u64, i: u64) -> u64 {
+    return at(join(Pad { head: [a, a + 1u64], tail: [a + 2u64] }), i);
+}
+fn at(xs: [u64; 3], i: u64) -> u64 { return xs[i]; }
+fn join(p: Pad) -> [u64; 3] {
+    let mut out = [0u64; 3];
+    for i in 0..2 { out[i] = p.head[i]; }
+    for i in 0..1 { out[2 + i] = p.tail[i]; }
+    return out;
+}
+";
+    let program = compile_ok(source);
+    let pick = lower_ok(&program, "pick");
+    assert_eq!(pick.bytes, lower_ok(&compile_ok(written), "pick").bytes);
+    let args = |a: u64, i: u64| ([narrow_arg(a, 64), narrow_arg(i, 64)], [word(a), word(i)]);
+    for i in 0..3 {
+        let (values, words) = args(7, i);
+        check(&pick, &program, "pick", &values, &words);
+    }
+    let (values, words) = args(7, 3);
+    check_bounds_trap(&pick, &program, "pick", &values, &words);
+    let empty = lower_ok(&program, "empty");
+    check_bounds_trap(&empty, &program, "empty", &[narrow_arg(0, 64)], &[word(0)]);
+    for (entry, x) in [
+        ("low", 1),
+        ("low", 3),
+        ("gone", 5),
+        ("hour", 14),
+        ("wraps", 1),
+    ] {
+        let lowered = lower_ok(&program, entry);
+        check(&lowered, &program, entry, &[narrow_arg(x, 64)], &[word(x)]);
+    }
+}

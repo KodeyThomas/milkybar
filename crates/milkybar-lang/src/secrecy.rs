@@ -193,7 +193,7 @@ fn bits(m: Mask) -> impl Iterator<Item = usize> {
     (1..BITS).filter(move |b| m >> b & 1 == 1)
 }
 
-fn shape(prog: &Program, ty: &Type, t: Tree) -> Tree {
+fn shape<N>(prog: &Program<N>, ty: &Type<N>, t: Tree) -> Tree {
     match (ty, t) {
         (Type::Struct(id), t) => {
             let s = &prog.structs[*id];
@@ -254,7 +254,7 @@ impl Summary {
     }
 }
 
-fn leaves_of(prog: &Program, ty: &Type, leaf: Leaf, out: &mut Vec<Leaf>) -> Tree {
+fn leaves_of<N>(prog: &Program<N>, ty: &Type<N>, leaf: Leaf, out: &mut Vec<Leaf>) -> Tree {
     match ty {
         Type::Struct(id) => Tree::Fields(
             prog.structs[*id]
@@ -286,15 +286,15 @@ struct Report {
 
 type Env = HashMap<String, Tree>;
 
-struct Cx<'a> {
-    prog: &'a Program,
+struct Cx<'a, N> {
+    prog: &'a Program<N>,
     sums: &'a [Summary],
     index: &'a HashMap<&'a str, usize>,
     keep_released: bool,
     func: usize,
     hot: Mask,
     env: Env,
-    types: HashMap<String, Type>,
+    types: HashMap<String, Type<N>>,
     public: HashSet<String>,
     sum: Summary,
     stmt: Pos,
@@ -303,7 +303,7 @@ struct Cx<'a> {
     declassified: Vec<Declassified>,
 }
 
-impl Cx<'_> {
+impl<N: Clone> Cx<'_, N> {
     fn sink(&mut self, m: Mask, kind: Kind, at: Span) {
         self.sum.steered |= m & SECRET != 0 && kind != Kind::Public;
         let site = Site {
@@ -381,7 +381,7 @@ impl Cx<'_> {
             .map(&|m| (m & SECRET) | bits(m).fold(0, |a, b| a | map[b]))
     }
 
-    fn expr(&mut self, e: &Expr) -> Tree {
+    fn expr(&mut self, e: &Expr<N>) -> Tree {
         match e {
             Expr::Int { .. } | Expr::Bool { .. } | Expr::Bytes { .. } | Expr::Unit { .. } => {
                 Tree::Leaf(0)
@@ -520,7 +520,7 @@ impl Cx<'_> {
         }
     }
 
-    fn place(&mut self, p: &Place) -> (String, Vec<usize>, Type, bool) {
+    fn place(&mut self, p: &Place<N>) -> (String, Vec<usize>, Type<N>, bool) {
         match p {
             Place::Local { name } => {
                 let ty = self.types.get(name).cloned().unwrap_or(Type::Unit);
@@ -551,7 +551,7 @@ impl Cx<'_> {
         }
     }
 
-    fn bind(&mut self, name: &str, ty: &Type, t: Tree) {
+    fn bind(&mut self, name: &str, ty: &Type<N>, t: Tree) {
         let t = match self.env.get(name) {
             Some(old) => old.join(&t),
             None => t,
@@ -560,13 +560,13 @@ impl Cx<'_> {
         self.env.insert(name.to_string(), t);
     }
 
-    fn block(&mut self, b: &Block) {
+    fn block(&mut self, b: &Block<N>) {
         let outer = (self.types.clone(), self.public.clone());
         b.stmts.iter().for_each(|s| self.stmt(s));
         (self.types, self.public) = outer;
     }
 
-    fn stmt(&mut self, s: &Stmt) {
+    fn stmt(&mut self, s: &Stmt<N>) {
         self.stmt = pos(s.span());
         match s {
             Stmt::Let {
@@ -652,15 +652,15 @@ static UNLABELED: Labels = Labels {
     ret: None,
 };
 
-struct Analysis<'a> {
-    prog: &'a Program,
+struct Analysis<'a, N = u64> {
+    prog: &'a Program<N>,
     sums: Vec<Summary>,
     index: HashMap<&'a str, usize>,
     keep_released: bool,
 }
 
-impl<'a> Analysis<'a> {
-    fn new(prog: &'a Program, keep_released: bool) -> Self {
+impl<'a, N: Clone> Analysis<'a, N> {
+    fn new(prog: &'a Program<N>, keep_released: bool) -> Self {
         let empty = Summary::new(Vec::new(), Tree::Leaf(0));
         let functions = prog.funcs.iter().enumerate();
         let mut analysis = Self {
@@ -678,7 +678,7 @@ impl<'a> Analysis<'a> {
         }
     }
 
-    fn cx(&self, func: usize, stmt: Pos, hot: Mask, env: Env, sum: Summary) -> Cx<'_> {
+    fn cx(&self, func: usize, stmt: Pos, hot: Mask, env: Env, sum: Summary) -> Cx<'_, N> {
         Cx {
             prog: self.prog,
             sums: &self.sums,
@@ -697,7 +697,7 @@ impl<'a> Analysis<'a> {
         }
     }
 
-    fn run(&self, func: usize) -> Cx<'_> {
+    fn run(&self, func: usize) -> Cx<'_, N> {
         let prog = self.prog;
         let (params, body, labels, ret, span) = if let Some(f) = prog.funcs.get(func) {
             (&f.params[..], &f.body, &f.labels, f.ret.clone(), f.span)
@@ -799,15 +799,16 @@ pub fn returns_secret(prog: &Program, func: &str) -> bool {
     })
 }
 
-pub fn check(prog: &Program) -> Vec<Diagnostic> {
+pub fn check<N: Clone>(prog: &Program<N>) -> Vec<Diagnostic> {
     audit(prog).diagnostics
 }
 
-pub fn audit(prog: &Program) -> Audit {
+pub fn audit<N: Clone>(prog: &Program<N>) -> Audit {
     let a = Analysis::new(prog, false);
     let mut reports: BTreeMap<Pos, Report> = BTreeMap::new();
     let mut warnings = Vec::new();
     let mut declassified = Vec::new();
+    let mut instantiated = HashSet::new();
     for func in 0..prog.funcs.len() + prog.tests.len() {
         let cx = a.run(func);
         let mut found = cx.reports;
@@ -839,8 +840,11 @@ pub fn audit(prog: &Program) -> Audit {
                 }
             }
         }
-        warnings.extend(cx.warnings);
-        declassified.extend(cx.declassified);
+        let instance = prog.funcs.get(func).filter(|f| f.is_instance());
+        if instance.is_none_or(|f| instantiated.insert(f.declared_name())) {
+            warnings.extend(cx.warnings);
+            declassified.extend(cx.declassified);
+        }
     }
     let fn_name = |f: usize| match prog.funcs.get(f) {
         Some(f) => format!("`{}`", f.name),

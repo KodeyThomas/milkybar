@@ -258,15 +258,13 @@ enum Target<'a> {
 }
 
 fn exported(checked: &Checked) -> impl Iterator<Item = &str> {
-    let root = checked
-        .functions
-        .iter()
-        .filter(|f| !is_imported(checked, f));
-    root.filter(|f| f.public).map(|f| f.name.as_str())
+    let root = checked.functions.iter().filter(|f| !is_imported(f));
+    root.filter(|f| f.public && !f.generic)
+        .map(|f| f.name.as_str())
 }
 
-fn is_imported(checked: &Checked, f: &preview::Function) -> bool {
-    checked.program.funcs[f.id.0].name != f.name
+fn is_imported(f: &preview::Function) -> bool {
+    f.ir_name != f.name
 }
 
 fn select<'a>(action: &Action<'a>, checked: &Checked) -> Result<Target<'a>, Finding> {
@@ -294,7 +292,10 @@ fn select<'a>(action: &Action<'a>, checked: &Checked) -> Result<Target<'a>, Find
         (Some(name), Some(protocol)) if name == protocol => Ok(Target::Protocol),
         (Some(name), _) => {
             let mut functions = checked.functions.iter();
-            match functions.find(|f| f.name == name && !is_imported(checked, f)) {
+            match functions.find(|f| f.name == name && !is_imported(f)) {
+                Some(f) if f.generic => Err(nothing(format!(
+                    "`{name}` has constant parameters; select a function that fixes them"
+                ))),
                 Some(f) if f.public => Ok(Target::Function(name)),
                 Some(f) => Err(source_finding(
                     Diagnostic::error(

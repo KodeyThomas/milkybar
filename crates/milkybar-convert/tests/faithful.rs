@@ -342,8 +342,16 @@ fn same(legacy: &Expr, unified: &scan::Expr) -> bool {
                 right: r,
             },
         ) => same_operator(*op, *unified_op) && same(left, l) && same(right, r),
-        (ExprKind::Call { callee, args }, Unified::Call { name, args: found }) => {
+        (
+            ExprKind::Call { callee, args },
+            Unified::Call {
+                name,
+                const_args,
+                args: found,
+            },
+        ) => {
             callee.name == *name
+                && const_args.is_empty()
                 && args.len() == found.len()
                 && args.iter().zip(found).all(|(a, b)| same(a, b))
         }

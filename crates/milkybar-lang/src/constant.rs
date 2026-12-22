@@ -2,7 +2,7 @@ use std::collections::BTreeMap;
 use std::fmt;
 use std::rc::Rc;
 
-use crate::ast::{BinOp, Expr};
+use crate::ast::{BinOp, Expr, Predicate};
 use crate::codes;
 use crate::integer::Integer;
 use crate::span::{Diagnostic, Span};
@@ -209,6 +209,51 @@ impl NormalForm {
     }
 }
 
+/// The length of an array: a number, or an expression while its parameters are unknown.
+pub trait Size: Clone + Eq + fmt::Display + From<u64> {
+    /// Whether a constant parameter stands for itself instead of a number.
+    const SYMBOLIC: bool;
+
+    /// The length that `form` gives, or none if it is not a number that fits.
+    fn from_form(form: NormalForm) -> Option<Self>;
+
+    fn form(&self) -> NormalForm;
+
+    fn known(&self) -> Option<u64>;
+}
+
+impl Size for u64 {
+    const SYMBOLIC: bool = false;
+
+    fn from_form(form: NormalForm) -> Option<Self> {
+        form.known()
+    }
+
+    fn form(&self) -> NormalForm {
+        (*self).into()
+    }
+
+    fn known(&self) -> Option<u64> {
+        Some(*self)
+    }
+}
+
+impl Size for NormalForm {
+    const SYMBOLIC: bool = true;
+
+    fn from_form(form: Self) -> Option<Self> {
+        (form.number().is_none() || form.known().is_some()).then_some(form)
+    }
+
+    fn form(&self) -> NormalForm {
+        self.clone()
+    }
+
+    fn known(&self) -> Option<u64> {
+        self.number()?.to_u64()
+    }
+}
+
 struct Operand<'a>(&'a NormalForm);
 
 impl fmt::Display for Operand<'_> {
@@ -282,8 +327,54 @@ pub(crate) fn is_operator(op: BinOp) -> bool {
     )
 }
 
-pub(crate) fn is_size_function(name: &str, args: &[Expr]) -> bool {
-    args.len() == 1 && [BIT_LEN, WORD_BITS].contains(&name)
+pub(crate) fn is_size_function(name: &str, const_args: &[Expr], args: &[Expr]) -> bool {
+    const_args.is_empty() && args.len() == 1 && [BIT_LEN, WORD_BITS].contains(&name)
+}
+
+pub(crate) fn check_grammar(e: &Expr) -> Result<(), Diagnostic> {
+    match e {
+        Expr::Binary { op, lhs, rhs, .. } if is_operator(*op) => {
+            check_grammar(lhs)?;
+            check_grammar(rhs)
+        }
+        Expr::Call {
+            name,
+            const_args,
+            args,
+            ..
+        } if is_size_function(name, const_args, args) => check_grammar(&args[0]),
+        Expr::Int { .. } | Expr::Local { .. } => Ok(()),
+        _ => Err(Diagnostic::error(
+            codes::SYNTAX,
+            "this is not allowed in a constant expression",
+            e.span(),
+        )
+        .with_help(
+            "use integers, constants, `+ - * / %`, `bit_len(..)`, `word_bits(..)` and parentheses",
+        )),
+    }
+}
+
+pub(crate) fn predicate(e: Expr) -> Result<Predicate, Diagnostic> {
+    let span = e.span();
+    match e {
+        Expr::Binary { op, lhs, rhs, .. } if op.is_comparison() => {
+            check_grammar(&lhs)?;
+            check_grammar(&rhs)?;
+            Ok(Predicate {
+                op,
+                lhs: *lhs,
+                rhs: *rhs,
+                span,
+            })
+        }
+        _ => Err(Diagnostic::error(
+            codes::SYNTAX,
+            "a `where` predicate compares two constant expressions",
+            span,
+        )
+        .with_help("separate two predicates with a comma")),
+    }
 }
 
 pub(crate) fn uses_size_function(e: &Expr) -> bool {
@@ -291,7 +382,12 @@ pub(crate) fn uses_size_function(e: &Expr) -> bool {
         Expr::Binary { op, lhs, rhs, .. } if is_operator(*op) => {
             uses_size_function(lhs) || uses_size_function(rhs)
         }
-        Expr::Call { name, args, .. } => is_size_function(name, args),
+        Expr::Call {
+            name,
+            const_args,
+            args,
+            ..
+        } => is_size_function(name, const_args, args),
         _ => false,
     }
 }
@@ -312,7 +408,12 @@ pub fn normalize(
                 _ => a.divide(b, *op),
             }
         }
-        Expr::Call { name, args, .. } if is_size_function(name, args) => {
+        Expr::Call {
+            name,
+            const_args,
+            args,
+            ..
+        } if is_size_function(name, const_args, args) => {
             let operand = normalize(&args[0], leaf)?;
             if name == BIT_LEN {
                 operand.bit_len()

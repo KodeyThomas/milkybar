@@ -637,6 +637,87 @@ const RECOVERY: &str = "protocol Recovery
   verify Dealer: PASS
 ";
 
+const GENERIC: &str = "import \"poly.mb\" as poly;
+fn sum<const N: usize>(xs: [u64; N]) -> u64 {
+    let mut total = 0u64;
+    for i in 0..N { total = total + xs[i]; }
+    return total;
+}
+pub fn six() -> u64 { return sum([1, 2, 3]); }
+pub fn open<const N: usize>(xs: [u64; N]) -> u64 { return sum(xs); }
+protocol Product {
+    role A {}
+    role B {}
+    step send {
+        A { let p = poly::mul(poly::of([1, 2]), poly::of([3, 0, 1])); let total = sum(p.coeffs); }
+        A -> B: p;
+        A -> B: total;
+    }
+    verify B { assert sum(p.coeffs) == total; }
+}
+test \"product\" { assert(poly::mul(poly::of([2]), poly::of([1, 5])).coeffs == [2, 10]); }
+";
+
+const GENERIC_MODULE: &str = "pub struct Poly<const N: usize> where N >= 1 { coeffs: [u64; N] }
+pub fn of<const N: usize>(coeffs: [u64; N]) -> Poly<N> { return Poly { coeffs: coeffs }; }
+pub fn mul<const N: usize, const M: usize>(a: Poly<N>, b: Poly<M>) -> Poly<N + M - 1> {
+    let mut coeffs = [0u64; N + M - 1];
+    for i in 0..N { for j in 0..M {
+        coeffs[i + j] = coeffs[i + j] + a.coeffs[i] * b.coeffs[j];
+    } }
+    return of(coeffs);
+}
+";
+
+const PRODUCT: &str = "protocol Product
+  [send] A -> B send p: 0000000000000003000000000000000600000000000000010000000000000002
+  [send] A -> B send total: 000000000000000c
+  verify B: PASS
+";
+
+#[test]
+fn generic_items_pass_through_all_four_commands() {
+    let ws = Workspace::new("generics");
+    ws.write("main.mb", GENERIC);
+    ws.write("poly.mb", GENERIC_MODULE);
+    let checked = ws.passes("check main.mb --unified --all");
+    assert!(checked.ends_with("lower: passed\nverify: passed\n"));
+    for engine in ["", " --interpreter"] {
+        let tested = ws.passes(&format!("test main.mb --unified{engine}"));
+        assert!(tested.ends_with("1 test(s) passed, 0 failed\n"));
+    }
+    assert_eq!(ws.passes("run main.mb --unified"), PRODUCT);
+    ws.passes("build main.mb --unified --out o");
+    assert_eq!(ws.passes("run o/Product --unified"), PRODUCT);
+    let typed = ws.passes("inspect main.mb --unified --ir");
+    for line in [
+        "struct poly.mb::Poly<4> { coeffs: [u64; 4] }",
+        "function 2 sum<..> at main.mb:2:4",
+        "function 2 sum<3>(xs: [u64; 3]) -> u64 at main.mb:2:4",
+    ] {
+        assert!(typed.lines().any(|l| l == line), "{line}: {typed}");
+    }
+    ws.passes("build main.mb --unified --entry six --out o");
+    let refused = ws.fails("build main.mb --unified --entry open --out o", 1);
+    assert!(
+        refused.contains("`open` has constant parameters"),
+        "{refused}"
+    );
+
+    ws.change("main.mb", "poly::of([2])", "poly::of([])");
+    let stream = ws.stream("check main.mb --unified");
+    assert_eq!(stream.sites(), [("type", "L0215", 19, 35)]);
+    ws.change("main.mb", "let mut total = 0u64;", "let mut total = 0u8;");
+    let stream = ws.stream("check main.mb --unified");
+    assert_eq!(stream.sites()[0].1, "L0204");
+    ws.write(
+        "leak.mb",
+        "pub fn f<const N: usize>(k: secret [u64; N]) -> u64 { if k[0] == 1 { return 1; } return 0; }",
+    );
+    let stream = ws.stream("check leak.mb --unified");
+    assert_eq!(stream.sites(), [("secrecy", "L0401", 1, 58)]);
+}
+
 #[test]
 fn fields_pass_through_all_four_commands() {
     let ws = Workspace::new("fields");

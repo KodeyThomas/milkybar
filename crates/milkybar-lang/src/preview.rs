@@ -8,13 +8,13 @@ use std::collections::{HashMap, HashSet};
 use milkybar_source::{SourceId, Stage};
 
 use crate::ast::{
-    Block, CertFactor, ConstDef, Expr, FieldDecl, FuncDef, Length, Place, Program, Stmt, StructDef,
-    Type,
+    Block, CertFactor, ConstDef, Expr, FieldDecl, FuncDef, Generics, Length, Place, Program, Stmt,
+    StructDef, Type,
 };
 use crate::ir::Builtin;
 use crate::module::{canonical, named, relative};
 use crate::span::{Diagnostic, SourceMap, Span};
-use crate::{check as checker, codes, ir};
+use crate::{USIZE, check as checker, codes, constant, ir};
 
 pub use protocol::{
     Action, Block as RoleBlock, Local, Protocol, Role, RoleRef, Send, Step, Verify,
@@ -31,7 +31,11 @@ pub struct Function {
     pub id: FunctionId,
     pub module: String,
     pub name: String,
+    /// The name in the typed program, which an instance extends with its constant arguments.
+    pub ir_name: String,
     pub public: bool,
+    /// Whether it has constant parameters, so that only its instances can run.
+    pub generic: bool,
     pub span: Span,
     pub rejects: Option<Span>,
 }
@@ -64,9 +68,15 @@ pub struct Checked {
     structs: Vec<StructDef>,
     consts: Vec<ConstDef>,
     funcs: Vec<FuncDef>,
+    instances: Vec<checker::NamedInstance>,
 }
 
 impl Checked {
+    /// The declaration of `function`, a function of the typed program.
+    pub fn declaration(&self, function: &ir::FuncDef) -> Option<&Function> {
+        let name = function.declared_name();
+        self.functions.iter().find(|f| f.ir_name == name)
+    }
     /// The program with each root property as a further function of its inputs.
     pub fn with_properties(&self) -> Cow<'_, ir::Program> {
         let mut program = Cow::Borrowed(&self.program);
@@ -101,7 +111,7 @@ impl Checked {
             funcs: self.funcs.iter().cloned().chain(funcs).collect(),
             tests: Vec::new(),
         };
-        checker::check_mixed(&program, &[]).map(|(program, _)| program)
+        checker::check_again(&program, &self.instances)
     }
 }
 
@@ -133,6 +143,8 @@ impl Loaded {
             | codes::PRIVATE_ITEM
             | codes::PRIVATE_IN_PUBLIC => Stage::Resolve,
             codes::EFFECT => Stage::Effects,
+            codes::QUALIFIER | codes::DECLASSIFY_REASON => Stage::Type,
+            code if codes::is_secrecy(code) => Stage::Secrecy,
             _ => Stage::Type,
         }
     }
@@ -310,7 +322,9 @@ impl<R: FnMut(&str) -> Option<String>> Loader<R> {
                 id,
                 module: path.clone(),
                 name: f.name.clone(),
+                ir_name: self.ir_name(&path, &f.name),
                 public: f.public,
+                generic: !f.generics.is_empty(),
                 span: f.span,
                 rejects: None,
             });
@@ -329,27 +343,34 @@ impl<R: FnMut(&str) -> Option<String>> Loader<R> {
             self.program.fields.push(field);
         }
         for mut s in parsed.structs {
+            self.link_generics(&mut s.generics, scope);
             for (_, ty, at) in &mut s.fields {
                 self.link_type(ty, *at, scope, s.public && !is_root);
             }
+            scope.locals.clear();
             s.name = self.ir_name(&path, &s.name);
             self.program.structs.push(s);
         }
         for mut c in parsed.consts {
-            self.link_type(&mut c.ty, c.span, scope, c.public && !is_root);
-            self.link_expr(&mut c.value, scope, None, &mut Vec::new());
+            if c.ty.is_named(USIZE) && !scope.names.types.contains_key(USIZE) {
+                self.link_constant(&mut c.value, scope);
+            } else {
+                self.link_type(&mut c.ty, c.span, scope, c.public && !is_root);
+                self.link_expr(&mut c.value, scope, None, &mut Vec::new());
+            }
             c.name = self.ir_name(&path, &c.name);
             self.program.consts.push(c);
         }
         for mut f in parsed.funcs {
             let caller = Caller::Function(f.name.clone());
             let exported = f.public && !is_root;
+            self.link_generics(&mut f.generics, scope);
             for p in &mut f.params {
                 self.link_type(&mut p.ty, p.span, scope, exported);
             }
             self.link_type(&mut f.ret, f.span, scope, exported);
             let mut ops = Vec::new();
-            scope.locals = f.params.iter().map(|p| p.name.clone()).collect();
+            (scope.locals).extend(f.params.iter().map(|p| p.name.clone()));
             self.link_block(&mut f.body, scope, Some(&caller), &mut ops);
             scope.locals.clear();
             self.ops.push(ops);
@@ -422,6 +443,14 @@ impl<R: FnMut(&str) -> Option<String>> Loader<R> {
         self.modules.push(names);
         self.done.insert(path, Some(id));
         Some(id)
+    }
+
+    fn link_generics(&mut self, generics: &mut Generics, scope: &mut Scope) {
+        scope.locals = generics.params.iter().map(|p| p.name.clone()).collect();
+        for predicate in &mut generics.predicates {
+            self.link_constant(&mut predicate.lhs, scope);
+            self.link_constant(&mut predicate.rhs, scope);
+        }
     }
 
     fn link_certificate(&mut self, cert: &mut Option<Vec<CertFactor>>, scope: &Scope) {
@@ -607,7 +636,12 @@ impl<R: FnMut(&str) -> Option<String>> Loader<R> {
                 }
                 self.link_name(name, *span, scope);
             }
-            Expr::Call { name, args, span } if name == crate::LEN && args.len() == 1 => {
+            Expr::Call {
+                name,
+                const_args,
+                args,
+                span,
+            } if name == crate::LEN && const_args.is_empty() && args.len() == 1 => {
                 let mut target = args.remove(0);
                 self.link_expr(&mut target, scope, caller, ops);
                 *expr = Expr::Len {
@@ -615,8 +649,16 @@ impl<R: FnMut(&str) -> Option<String>> Loader<R> {
                     span: *span,
                 };
             }
-            Expr::Call { name, args, span } => {
-                if name == crate::LEN {
+            Expr::Call {
+                name,
+                const_args,
+                args,
+                span,
+            } => {
+                for arg in &mut *const_args {
+                    self.link_constant(arg, scope);
+                }
+                if name == crate::LEN && const_args.is_empty() {
                     self.errors.push(Diagnostic::error(
                         codes::ARITY,
                         format!("`{name}` expects 1 argument(s), found {}", args.len()),
@@ -650,7 +692,25 @@ impl<R: FnMut(&str) -> Option<String>> Loader<R> {
 
     fn link_length(&mut self, length: &mut Length, scope: &Scope) {
         if let Length::Expr(e) = length {
-            self.link_expr(e, scope, None, &mut Vec::new());
+            self.link_constant(e, scope);
+        }
+    }
+
+    fn link_constant(&mut self, e: &mut Expr, scope: &Scope) {
+        match e {
+            Expr::Binary { op, lhs, rhs, .. } if constant::is_operator(*op) => {
+                self.link_constant(lhs, scope);
+                self.link_constant(rhs, scope);
+            }
+            Expr::Call {
+                name,
+                const_args,
+                args,
+                ..
+            } if constant::is_size_function(name, const_args, args) => {
+                self.link_constant(&mut args[0], scope);
+            }
+            _ => self.link_expr(e, scope, None, &mut Vec::new()),
         }
     }
 
@@ -794,6 +854,12 @@ impl<R: FnMut(&str) -> Option<String>> Loader<R> {
         }
         match ty {
             Type::Named(name) => self.link_name(name, at, scope),
+            Type::Instance(name, args) => {
+                self.link_name(name, at, scope);
+                for arg in args {
+                    self.link_constant(arg, scope);
+                }
+            }
             Type::Array(elem, length) => {
                 self.link_type(elem, at, scope, false);
                 self.link_length(length, scope);
@@ -817,6 +883,8 @@ impl<R: FnMut(&str) -> Option<String>> Loader<R> {
         let mut errors = self.errors;
         let mut typed = None;
         let functions = self.program.funcs.len();
+        let declared = self.functions.iter().filter(|f| !f.generic).count();
+        let checked_first = declared + self.properties.len();
         self.program.funcs.append(&mut self.properties);
         if errors.is_empty() {
             match checker::check_mixed(&self.program, &self.protocols) {
@@ -841,10 +909,16 @@ impl<R: FnMut(&str) -> Option<String>> Loader<R> {
         }
         errors.splice(0..0, self.unsupported);
         let checked = match typed {
-            Some((mut program, mut protocols)) if errors.is_empty() => {
+            Some(checker::Mixed {
+                mut program,
+                mut protocols,
+                instances,
+            }) if errors.is_empty() => {
                 let imported = program.tests.len() - self.root_tests;
                 let imported_tests = program.tests.drain(..imported).collect();
-                let mut properties = program.funcs.split_off(functions);
+                let instantiated = program.funcs.split_off(checked_first);
+                let mut properties = program.funcs.split_off(declared);
+                program.funcs.extend(instantiated);
                 let imported = properties.len() - self.root_properties;
                 let imported_properties = properties.drain(..imported).collect();
                 self.program.funcs.truncate(functions);
@@ -864,6 +938,7 @@ impl<R: FnMut(&str) -> Option<String>> Loader<R> {
                     structs: self.program.structs,
                     consts: self.program.consts,
                     funcs: self.program.funcs,
+                    instances,
                 })
             }
             _ => Err(errors),

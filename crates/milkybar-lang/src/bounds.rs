@@ -4,7 +4,11 @@ use crate::ir::{BinOp, Block, Bound, ConstDef, Expr, Place, Stmt, Type, const_in
 use crate::span::Span;
 use crate::u256::U256;
 
-pub fn annotate(consts: &[ConstDef], params: &[(String, Type)], body: &mut Block) -> Vec<Span> {
+pub fn annotate<N: Clone>(
+    consts: &[ConstDef<N>],
+    params: &[(String, Type<N>)],
+    body: &mut Block<N>,
+) -> Vec<Span> {
     let mut analysis = Analysis {
         consts,
         locals: params
@@ -22,7 +26,7 @@ pub fn annotate(consts: &[ConstDef], params: &[(String, Type)], body: &mut Block
     analysis.needless_wraps
 }
 
-pub fn binary(op: BinOp, a: u32, b: u32, k: Option<u32>, ty: &Type) -> Bound {
+pub fn binary<N>(op: BinOp, a: u32, b: u32, k: Option<u32>, ty: &Type<N>) -> Bound {
     let Type::U(bits) = ty else {
         return Bound::UNKNOWN;
     };
@@ -49,7 +53,7 @@ pub fn binary(op: BinOp, a: u32, b: u32, k: Option<u32>, ty: &Type) -> Bound {
     )
 }
 
-pub fn cast(x: u32, from: &Type, to: &Type) -> Bound {
+pub fn cast<N>(x: u32, from: &Type<N>, to: &Type<N>) -> Bound {
     let m = match to {
         Type::I(bits) => bits.width() - 1,
         _ => width(to),
@@ -63,7 +67,7 @@ pub fn cast(x: u32, from: &Type, to: &Type) -> Bound {
     }
 }
 
-fn width(ty: &Type) -> u32 {
+fn width<N>(ty: &Type<N>) -> u32 {
     match ty {
         Type::Bool => 1,
         Type::U(bits) => bits.width(),
@@ -71,14 +75,14 @@ fn width(ty: &Type) -> u32 {
     }
 }
 
-struct Analysis<'a> {
-    consts: &'a [ConstDef],
+struct Analysis<'a, N> {
+    consts: &'a [ConstDef<N>],
     locals: HashMap<String, u32>,
     changed: bool,
     needless_wraps: Vec<Span>,
 }
 
-impl Analysis<'_> {
+impl<N: Clone> Analysis<'_, N> {
     fn join(&mut self, name: &str, bits: u32) {
         let b = self.locals.entry(name.to_owned()).or_insert(0);
         if bits > *b {
@@ -87,13 +91,13 @@ impl Analysis<'_> {
         }
     }
 
-    fn block(&mut self, block: &mut Block) {
+    fn block(&mut self, block: &mut Block<N>) {
         for s in &mut block.stmts {
             self.stmt(s);
         }
     }
 
-    fn stmt(&mut self, s: &mut Stmt) {
+    fn stmt(&mut self, s: &mut Stmt<N>) {
         match s {
             Stmt::Let { name, value, .. } => {
                 let bits = self.expr(value);
@@ -143,7 +147,7 @@ impl Analysis<'_> {
         }
     }
 
-    fn place(&mut self, place: &mut Place) {
+    fn place(&mut self, place: &mut Place<N>) {
         match place {
             Place::Local { .. } => {}
             Place::Index { base, index } => {
@@ -154,7 +158,7 @@ impl Analysis<'_> {
         }
     }
 
-    fn expr(&mut self, e: &mut Expr) -> u32 {
+    fn expr(&mut self, e: &mut Expr<N>) -> u32 {
         let w = width(&expr_type(e));
         let constant = const_int(self.consts, e);
         let bits = match e {

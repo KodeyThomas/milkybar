@@ -9,7 +9,13 @@ pub(super) fn labelled(ty: &Type) -> bool {
     match ty {
         Type::Qualified(..) => true,
         Type::Array(inner, _) | Type::Checked(inner) => labelled(inner),
-        Type::Bool | Type::U(_) | Type::I(_) | Type::Named(_) | Type::Bytes | Type::Unit => false,
+        Type::Bool
+        | Type::U(_)
+        | Type::I(_)
+        | Type::Named(_)
+        | Type::Instance(..)
+        | Type::Bytes
+        | Type::Unit => false,
     }
 }
 

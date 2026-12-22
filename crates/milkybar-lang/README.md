@@ -109,6 +109,68 @@ It orders the constants and structs such a length needs with an iterative
 walk, which also finds the cycles, and evaluates everything else in source
 order, so a program with only literal lengths is checked as it always was.
 
+## Constant parameters
+
+A function or a structure may have constant parameters, in both frontends
+(M1, M9, M12 and G4 of the unified language specification):
+
+```text
+struct Poly<const N: usize> where N >= 1 { coeffs: [u64; N] }
+
+fn mul<const N: usize, const M: usize>(a: Poly<N>, b: Poly<M>) -> Poly<N + M - 1> {
+    let mut coeffs = [0u64; N + M - 1];
+    for i in 0..N { for j in 0..M {
+        coeffs[i + j] = coeffs[i + j] + a.coeffs[i] * b.coeffs[j];
+    } }
+    return Poly { coeffs: coeffs };
+}
+
+fn reduce<const M: nat>(x: u256) -> u256 where M >= 2 { return x % M; }
+```
+
+- A `usize` parameter is a `u64` in an ordinary expression. A `nat` parameter
+  is an exact number of at most 4,096 bits, and acts as an unsuffixed literal:
+  it takes the integer type of its context and is an error without one.
+- A call fixes the parameters from its operands, then from the expected result.
+  Only a parameter that stands alone as a length or an argument is fixed, so
+  `N + 1` fixes nothing. `reduce::<12>(x)` writes every constant. A structure
+  literal takes them from the expected type or from its fields.
+- `where` takes comparisons of constant expressions, separated by commas.
+- Type parameters, traits and `impl` blocks are not supported yet.
+
+**The two passes.** `check.rs` runs twice on a program with a generic item. The
+type of a size is a parameter of `Type`, of the typed IR and of the checker:
+
+1. With `NormalForm` as the size, every parameter stands for itself. This checks
+   each definition once, without a use, and compares sizes by normal form. The
+   secrecy check then runs on the result, so a leak in a function that nothing
+   calls is still an error.
+2. With `u64`, it checks the rest of the program again and collects the
+   instances it needs. Each body is then checked with numbers, which evaluates
+   every constant expression as it is written, not as it was simplified.
+
+Only the second pass gives a program, so the interpreter and the lowering see
+ordinary functions and structures, named `mul<3, 4>` and `Poly<6>`. Instances
+follow the declared functions in the order of their first use. A program without
+generic items is checked once, as before.
+
+An error of the first pass is at the definition. What only an instance can get
+wrong is a range, a `where` predicate or a limit. It is reported at the first
+use outside a generic function, with a note for each generic item on the way:
+
+| Code | Use |
+|---|---|
+| L0205 | gives a negative or too large length, argument or literal |
+| L0207 | has the wrong number of constant arguments |
+| L0213 | leaves a parameter open |
+| L0214 | needs more than 4,096 instances, 64 levels of structures or 4,096 bits |
+| L0215 | makes a `where` predicate false |
+
+An index or shift amount that depends on a parameter is a run-time check, so
+`if N == 0 { return 0; } return xs[0];` is allowed. A generic function that calls
+itself with any arguments is rejected (L0210): without a compile-time branch such
+an expansion cannot end.
+
 ## Secrets (WS14 design)
 
 Status: M1 (syntax), M2 (the checker, in `secrecy.rs`) and M3 (`milkybar
@@ -2362,11 +2424,13 @@ functions, tests and role statements become `ast` nodes and go through
 `check.rs`, so the Preview and legacy paths share scoping, typing, arity and
 recursion rules. `Loaded::checked` is `Err` if any diagnostic was produced.
 `Loaded::stage` names the unified stage of a diagnostic: `parse` for anything in a
-file that did not parse, otherwise `resolve` for names and imports and `type` for
-the rest. Only a property can fail `effects`.
+file that did not parse, otherwise `resolve` for names and imports, `secrecy` for a
+leak in a generic definition and `type` for the rest. Only a property can fail
+`effects`.
 
-Names. Calls are resolved to a `FunctionId` before checking, which also
-indexes `program.funcs`. Imported functions are named `path.mb::name` in the
+Names. Calls are resolved to a `FunctionId` before checking. `Checked::declaration`
+gives the function that an entry of `program.funcs` comes from, which for an instance
+is its generic declaration. Imported functions are named `path.mb::name` in the
 IR, with the path relative to the root's directory (`module::relative`), so the
 IR is the same in every checkout. Every module's tests are checked, but
 `program.tests` keeps the root's.
