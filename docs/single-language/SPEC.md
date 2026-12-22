@@ -926,8 +926,8 @@ An empty or tautological block is legal, and it must stay visible. Never add, re
 
 | Verification of the accepting role | Verdict today |
 |---|---|
-| `verify Bob {}`, agreement on a value Alice sends | `ATTACK` |
-| `assert true;`, `assert R + G == R + G;` or `assert R + s * G == s * G + R;`, soundness of a Schnorr proof | `ATTACK` |
+| `verify Bob {}`, agreement on a value Alice sends | `VIOLATED` |
+| `assert true;`, `assert R + G == R + G;` or `assert R + s * G == s * G + R;`, soundness of a Schnorr proof | `VIOLATED` |
 | The correct Schnorr equation followed by `assert R == R;` | `UNKNOWN`, although the equation alone gives `HOLDS` |
 | Any block, if the threat model corrupts a role the agreement names | `VACUOUS` |
 
@@ -3086,8 +3086,8 @@ Each code in C101–C107 is expected at the site given in K1 and with no other d
 |---|---|---|---|
 | C111 | Target · R7 | Run DiffieHellman, then with `!=` in the global block, then with a failing assertion in Bob's `derive` block. Separately let a role fail that the block does not name. | Passes. Fails at the global assertion. Global assertion not run. Global assertion passes and the run fails. |
 | C112 | Target · R7, R8 | In DiffieHellman use a bare `left` in the global block, `Alice.missing`, `Alice.a` in Bob's `derive` block, and `Alice.left` in `verify Alice`. Separately add `goal agreement Alice accepts with Bob on { B };`. | Unknown name twice, `Role.name` not allowed twice, then no acceptance condition for Alice (M0802) |
-| C113 | Target · R9 | Convert `generator_basis_sum_leak`, `corrupt_goal` and `unsupported_goals`, which have no steps. Check, run and scan them. | Accepted. The runs succeed without a message. `ATTACK`, `VACUOUS`, and two times `UNSUPPORTED`. |
-| C114 | Target · R9 | Convert `vacuous_empty_verify`, `vacuous_verify_tautology`, `vacuous_verify_commuted_tautology`, `vacuous_verify` and `vacuous_corrupt_goal`. Then remove the empty block from the first. | Four times `ATTACK`, then `VACUOUS` for both goals. Without the block, M0802. |
+| C113 | Target · R9 | Convert `generator_basis_sum_leak`, `corrupt_goal` and `unsupported_goals`, which have no steps. Check, run and scan them. | Accepted. The runs succeed without a message. `VIOLATED`, `VACUOUS`, and two times `UNSUPPORTED`. |
+| C114 | Target · R9 | Convert `vacuous_empty_verify`, `vacuous_verify_tautology`, `vacuous_verify_commuted_tautology`, `vacuous_verify` and `vacuous_corrupt_goal`. Then remove the empty block from the first. | Four times `VIOLATED`, then `VACUOUS` for both goals. Without the block, M0802. |
 
 ## Draft 0.3 decisions
 
