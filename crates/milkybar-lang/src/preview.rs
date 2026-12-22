@@ -1,8 +1,10 @@
 pub mod group;
+mod layout;
 mod library;
 mod outline;
 mod parse;
 mod protocol;
+mod role;
 mod setup;
 
 use std::borrow::Cow;
@@ -12,8 +14,8 @@ use std::rc::Rc;
 use milkybar_source::{SourceId, Stage};
 
 use crate::ast::{
-    AliasDef, Block, CertFactor, Clause, ConstDef, Expr, FieldDecl, FuncDef, Generics, Length,
-    ParamKind, Place, Program, Stmt, StructDef, Type, TypeArg, starts_with_param,
+    AliasDef, Block, CertFactor, Clause, ConstDef, Expr, FieldDecl, FuncDef, Generics, Import,
+    Length, ParamKind, Place, Program, Stmt, StructDef, Type, TypeArg, starts_with_param,
 };
 use crate::ir::Builtin;
 use crate::module::{canonical, names_in, relative};
@@ -22,10 +24,12 @@ use crate::wide::DEFAULT_INTEGER_BITS;
 use crate::{RESULT, USIZE, check as checker, codes, constant, ir};
 
 pub use group::GroupLine;
+pub use layout::{Unformatted, format};
 pub use outline::{ParsedModule, Symbol, SymbolKind};
 pub use protocol::{
     Action, Block as RoleBlock, Local, Protocol, Role, RoleRef, Send, Step, Verify,
 };
+pub use role::TokenRole;
 pub use setup::{BindingKind, Declaration, FIELD_DRAW_EXCESS, SetupItem, draw_len};
 
 const LEGACY_TYPES: [&str; 3] = ["Scalar", "Point", "Bytes"];
@@ -321,6 +325,17 @@ struct Loader<R> {
     unparsed: HashSet<SourceId>,
     errors: Vec<Diagnostic>,
     unsupported: Vec<Diagnostic>,
+}
+
+/// The role of every token of one module, whose imports are not read. The scanner numbers the
+/// tokens, and the end of the file is the last one.
+pub fn token_roles(source: &str) -> Result<Vec<TokenRole>, Vec<Diagnostic>> {
+    parse::parse(source, 0).map(|module| module.roles)
+}
+
+/// The imports of one module in source order. None of them is read.
+pub fn imports(source: &str) -> Result<Vec<Import>, Vec<Diagnostic>> {
+    parse::parse(source, 0).map(|module| module.imports)
 }
 
 pub fn check(root: &str, source: impl FnMut(&str) -> Option<String>) -> Loaded {

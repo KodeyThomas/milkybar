@@ -2577,6 +2577,29 @@ Each decision has a recommendation.
    added to `milkybar-lang` or `milkybar-vm`; if a Rust reference crate is
    wanted in `conformance/`, that is a separate owner call.
 
+## Formatter (unified language D7)
+
+`preview::format` lays out one module, from text to text, under the rules of
+[the formatter page](../../docs/single-language/11b-formatter.md#layout). It does not print the
+syntax tree, which has lost parentheses, literal spellings and comments. It moves the tokens and
+comments of the scanner and then scans its own output. If the two sequences differ, the result is
+`Unformatted::Altered` and no text, so an error in a layout rule cannot change a program.
+
+The parser decides what a token alone does not say. While it parses, `preview/parse/role.rs` records
+a `TokenRole` for each such token: `<` around arguments, `{` of a literal, `-` with one operand, a
+word that is a keyword in its place. `preview::token_roles` returns them for one module without
+reading its imports. A token without a role gets the common reading: a comparison, a block, a binary
+operator, a name. A new construct therefore needs a role only where that is wrong, together with its
+line in the layout table and a case in `tests/preview_format.rs`. The parser skips the body of a
+property that has an effect, so the layout in such a body can be poor until the effect is gone.
+
+`preview/layout.rs` walks over tokens and comments once, with a stack of open brackets. A bracket is a
+`Block`, the `Fields` of a structure declaration, a `List` if it ends its line, and otherwise
+`Flowing`, which means that its lines continue the statement around it. A block that was written on
+one line is measured before it is kept, up to the next `{` if an `else` follows. Every decision
+depends only on the tokens and on line breaks that the output keeps, which is why a second run
+changes nothing. `> >` keeps a space between two closing brackets, because `>>` is another token.
+
 ## Preview checker (unified language P5 to P7)
 
 `preview::check` loads a mixed module and its imports, parses the SPEC G1 grammar

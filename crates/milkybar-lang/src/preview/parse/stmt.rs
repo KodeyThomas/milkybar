@@ -161,7 +161,7 @@ impl Parser<'_> {
 
     fn conditional(&mut self) -> Result<Stmt, Diagnostic> {
         let at = self.span();
-        self.pos += 1;
+        self.word("if");
         let cond = self.expr_before(false)?;
         let then = self.block()?;
         let els = if !self.word("else") {
