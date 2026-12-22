@@ -144,6 +144,18 @@ impl<N> Type<N> {
         matches!(self, Self::Unit)
     }
 
+    /// The type inside a distinct type, however often it is wrapped, or else this type.
+    pub fn underlying<'a>(&'a self, structs: &'a [StructDef<N>]) -> &'a Self {
+        let mut ty = self;
+        while let Self::Struct(id) = ty
+            && structs[*id].distinct
+            && let Some((_, inner)) = structs[*id].fields.first()
+        {
+            ty = inner;
+        }
+        ty
+    }
+
     /// Whether a value of this type holds a `bytes` at any depth.
     pub fn has_bytes(&self, structs: &[StructDef<N>]) -> bool {
         fn reaches<N>(ty: &Type<N>, structs: &[StructDef<N>], seen: &mut Vec<usize>) -> bool {
@@ -189,6 +201,8 @@ impl<N: fmt::Display> fmt::Display for Type<N> {
 #[derive(Debug, Clone)]
 pub struct StructDef<N = u64> {
     pub name: String,
+    /// Whether this is a `distinct` type, whose one field is `value`.
+    pub distinct: bool,
     pub fields: Vec<(String, Type<N>)>,
     pub labels: Vec<Option<Label>>,
 }

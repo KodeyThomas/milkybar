@@ -41,7 +41,7 @@ The implementation checker, interpreter and lowering already handle everything h
 | Scan | [`milkybar scan` on a unified root](#scan) | Goals | Input that differs silently from what the engine gets today | O2, J2, J7 |
 | Bytes | `Bytes<N>`, `++`, slices of fixed width | Buffers, Setup | Wrong width accepted at a delivery | T2, L3, L4, X2, X3, R6, M25 |
 | Hash | `hash`, `hash_scalar`, the `hash` line | Bytes, Group | A changed tag or framing changes every digest | Y1–Y4, M21 |
-| Shapes | `verify { ... }` over all roles, `Role.name` inside it, a protocol with no steps, an empty `verify` | Setup | Losing the vacuous-verdict examples by padding them | R3, R7–R9 |
+| Shapes | `verify { ... }` over all roles, `Role.name` inside it, a protocol with no steps, an empty `verify` | Setup | Available in unified files. Losing the vacuous-verdict examples by padding them. Their verdicts (C113, C114) and M0802 (C112, C114) wait for Goals and Scan. | R3, R7–R9 |
 | Helpers | Functions over `Scalar`, `Point` and `Bytes`, called from roles | Group, Bytes | The engine must see the inlined expression, as it does today | N3–N5, M21. A module function needs an importable name for the two group types. |
 | Secp256k1 | The second curve | Group | The identity has no encoding | M21 |
 | Symmetric | `mac`, `kdf`, `aead`, `psk` | Bytes, Hash | A failed decryption must abort the role | Y5–Y8, V1 |

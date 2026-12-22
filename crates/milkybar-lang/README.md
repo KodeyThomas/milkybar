@@ -2458,7 +2458,12 @@ Role scopes. Each role has one session scope shared by its step blocks and
 receiver's scope; a second binding under the same name is an error.
 `Checked::protocol` is the root's protocol with typed statements, in source
 order; `milkybar_proto::plan` turns it into entries. Only a `let` directly in a role
-block joins the session scope, and only its role can assign to it. `Checked::with_items` checks
+block joins the session scope, and only its role can assign to it. Steps are optional and a
+`verify` block may be empty (R9). `verify { .. }` without a role is checked after all others
+in a scope of its own, which holds every session binding of every role as `Role.name` (R8).
+The linker turns the member access into that one name, which no source can spell, so nothing
+after it needs a second kind of variable. In a role, a local or a constant with the name of
+a role is an ordinary value; otherwise `Role.name` there is `L0464`. `Checked::with_items` checks
 those entries, given as `ast` nodes, together with the module's functions.
 
 Role bodies. `Protocol::setup` holds the items of all role bodies in the order they run.
@@ -2495,7 +2500,9 @@ callback on them, so the interpreter and the VM share the order, the counts and 
 limit. It steps through the tuples in place rather than indexing them, since a domain can
 have more inputs than fit an integer. `End::Exhaustive` is reached only by completing the
 last tuple; it is not derived from a count. `Domain::new` refuses an input type without an
-enumeration.
+enumeration. `Domain::bounds` gives the first and last value of each input, which a report
+states because a complete run says nothing beyond them. `describe` writes the inputs of a
+case and leaves out each value whose parameter or structure field is labelled `secret` (O3).
 
 `property::Sampler` makes the inputs of `uniform-v1` (F6-F8) from a byte stream that the
 caller supplies, so this crate needs no generator. Each scalar reads the fewest whole bytes
@@ -2503,8 +2510,8 @@ that hold the last index of its domain, keeps the low bits and reads again if th
 too large; a domain of one value reads nothing. A tuple is drawn whole before the filter
 runs, and an excluded one is not replaced. Any change to the values drawn from a stream needs
 a new sampler identifier. `Sampler::new` refuses `bytes`, `Checked<T>`, which no program can
-construct, and types of more than 65536 values, which would be allocated before any engine
-limit applies.
+construct, distinct types, for which F6 lists no choices, and types of more than 65536 values,
+which would be allocated before any engine limit applies.
 
 Contracts. The `requires` and `ensures` clauses of a function (F2) are checked as `bool`
 expressions in the scope of its parameters, before the body and whether or not anything
@@ -2550,6 +2557,16 @@ imported module may not expose a private struct in a `pub` item. Expressions com
 the shared parser; types are read by `parser.rs` and number spellings by
 `lexer.rs`, so neither has a second grammar. A hexadecimal literal needs a type
 suffix (L3): `0x41` alone could also mean a byte.
+
+Type names. `type A = T;` is another name for `T` (T2). The checker resolves it once, in the
+scope of its declaration, so a local or a constant parameter where `A` is used cannot capture
+a constant in `T`. `A` works wherever `T` does: `A { .. }` builds a structure, also an instance
+such as `Poly<3>`, and `A::reduce` is the function of a field. Whether a `pub` signature exposes
+a private type is decided by what the alias stands for. `type A = distinct T;` declares a
+new type. It is a structure with the one field `value`, so equality, labels, copies and the VM
+layout need no rules of their own, but it is built by `A(x)` and never by a literal. A type
+that contains itself through a `type` is `L0210`. A label in a `type` is `L0411` (E9), and
+constant parameters on one are `L0460`.
 
 Fields. `field F = M;` takes the forms of [§4.1](#41-declaration), certificates included,
 and then an optional `encoding big_endian` or `encoding little_endian` (M22), which only

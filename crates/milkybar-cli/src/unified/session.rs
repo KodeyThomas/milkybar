@@ -21,6 +21,8 @@ pub struct Runnable<'a> {
     pub schedule: Schedule<'a>,
     pub entries: HashMap<&'a str, (&'a VerifiedArtifact, &'a Manifest)>,
     pub draw_lens: Vec<usize>,
+    /// The root line of each assertion over the whole protocol.
+    pub global_lines: Vec<String>,
 }
 
 #[derive(Clone, Debug)]
@@ -34,6 +36,10 @@ pub enum Cause {
 pub struct Run {
     pub transcript: String,
     pub troubles: Vec<Cause>,
+}
+
+pub fn own_rejections(manifest: &Manifest) -> impl Iterator<Item = &RejectTag> {
+    (manifest.rejection_tags.iter()).filter(|tag| tag.function == manifest.symbol)
 }
 
 pub fn describe_stop(what: &str, outcome: &Outcome, profile: &Profile) -> (Status, String) {
@@ -191,10 +197,22 @@ impl Runnable<'_> {
             };
             let _ = writeln!(out, "  verify {}: {outcome}", role.name);
         }
+        match (self.schedule.global_verify, &session.global) {
+            (None, _) => {}
+            (Some(_), Some(Ok(()))) => out.push_str("  verify: PASS\n"),
+            (Some(_), Some(Err(_))) => out.push_str("  verify: FAIL\n"),
+            (Some(_), None) => {
+                for line in &self.global_lines {
+                    let _ = writeln!(out, "  verify line {line}: NOT RUN");
+                }
+            }
+        }
         out
     }
 
     fn troubles(&self, session: Session<(String, RejectTag)>) -> Vec<Cause> {
+        let global = session.global.and_then(Result::err);
+        let global = global.map(|(symbol, tag)| Cause::Rejected { symbol, tag });
         (self.schedule.roles.iter().zip(session.aborted))
             .filter_map(|(role, abort)| {
                 Some(match abort? {
@@ -205,6 +223,7 @@ impl Runnable<'_> {
                     },
                 })
             })
+            .chain(global)
             .collect()
     }
 }

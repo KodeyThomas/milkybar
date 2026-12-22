@@ -128,6 +128,15 @@ pub fn pretty_type(p: &ir::Program, t: &Type) -> String {
     }
 }
 
+pub fn pretty_labelled_type(p: &ir::Program, t: &Type, label: Option<Label>) -> String {
+    let ty = pretty_type(p, t);
+    if let Some(label) = label {
+        format!("{label} {ty}")
+    } else {
+        ty
+    }
+}
+
 fn int_str(x: U256, ty: &Type) -> String {
     if ty.int().is_some_and(|int| int.is_negative(x)) {
         format!("-{}", x.wrapping_neg().to_hex())
@@ -146,7 +155,7 @@ fn const_str(v: &ConstValue, ty: &Type, structs: &[ir::StructDef]) -> String {
             let items: Vec<String> = items.iter().map(|i| const_str(i, elem, structs)).collect();
             format!("[{}]", items.join(", "))
         }
-        (ConstValue::Struct(items), Type::Struct(id)) => {
+        (ConstValue::Struct(_, items), Type::Struct(id)) => {
             let fields: Vec<String> = items
                 .iter()
                 .zip(&structs[*id].fields)

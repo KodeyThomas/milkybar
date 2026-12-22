@@ -386,12 +386,52 @@ fn malformed_plans_fail_validation() {
         let error = check(&broken).expect_err(reason);
         assert!(error.message.contains(reason), "{reason}: {error:?}");
     }
+    let whole = single(&APPROVAL.replace(
+        "verify Server {",
+        "verify { assert Client.enabled == Server.ok; }\n    verify Server {",
+    ));
+    let global: [(&str, Break); 4] = [
+        ("whole protocol is missing", |p| p.global = None),
+        ("state it does not declare", |p| {
+            p.global.as_mut().unwrap().reads.pop();
+        }),
+        ("only asserts", |p| {
+            let stmt = p.sequence.computations[0].clone();
+            p.global.as_mut().unwrap().asserts[0] = stmt;
+        }),
+        ("is not bound", |p| p.sequence.roles[0] = "Other".into()),
+    ];
+    for (reason, corrupt) in global {
+        let mut broken = whole.plan().unwrap().clone();
+        corrupt(&mut broken);
+        let error = broken.validate("approval.mb", whole.checked());
+        let error = error.expect_err(reason);
+        assert!(error.message.contains(reason), "{reason}: {error:?}");
+    }
     let mut broken = plan.clone();
     rename(&mut broken.sequence.computations[1], "missing");
     let error = check(&broken).expect_err("unknown callee");
     assert!(error.message.contains("does not exist"), "{error:?}");
     let private = plan.validate("other.mb", program.checked());
     assert!(private.expect_err("private").message.contains("is private"));
+}
+
+#[test]
+fn a_dump_shows_the_check_of_the_whole_protocol() {
+    let program = single(
+        "protocol P { role A { let a = true; } role B { let a = false; }
+  verify { assert B.a != A.a; }
+  verify B {}
+  verify { assert A.a; } }",
+    );
+    let dump = program.to_string();
+    let end = "transition 2 B_verify after 1 at approval.mb:3:3
+verify every role
+  reads 1 0
+  assert (B.a != A.a) at approval.mb:2:12
+  assert A.a at approval.mb:4:12
+";
+    assert!(dump.ends_with(end), "{dump}");
 }
 
 #[test]

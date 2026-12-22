@@ -125,6 +125,7 @@ pub struct Property {
     pub failure_attempt: Option<u64>,
     pub reason: Option<String>,
     pub sampling: Option<Sampling>,
+    pub domain: Option<Vec<String>>,
 }
 
 #[derive(Debug, PartialEq, Eq)]
@@ -170,6 +171,12 @@ fn site(json: &Json) -> Site {
     }
 }
 
+fn bounds(input: &Json) -> String {
+    let text = |key| input.get(key).unwrap().str().unwrap();
+    let (name, ty) = (text("name"), text("type"));
+    format!("{name}: {ty} from {} to {}", text("first"), text("last"))
+}
+
 fn property(record: &Json) -> Result<Property, String> {
     let text = |key| record.get(key).and_then(Json::str).map(str::to_string);
     let number = |text: String| text.parse::<u64>().map_err(|e| e.to_string());
@@ -193,6 +200,8 @@ fn property(record: &Json) -> Result<Property, String> {
         failure_attempt: count("failure_attempt").ok(),
         reason: text("reason").ok(),
         sampling,
+        domain: (record.get("domain").ok())
+            .map(|inputs| inputs.arr().unwrap().iter().map(bounds).collect()),
     };
     if let Some(Sampling { requested, .. }) = property.sampling {
         let finished = attempted == requested && completed > 0;
@@ -200,11 +209,16 @@ fn property(record: &Json) -> Result<Property, String> {
             return Err(format!("inconsistent samples: {property:?}"));
         }
     }
-    if excluded + completed > attempted {
+    let settled = excluded + completed;
+    let consistent = match property.outcome.as_str() {
+        "exhaustive" => settled == attempted && completed > 0,
+        "empty_domain" => settled == attempted && completed == 0 && excluded > 0,
+        "failed" => settled < attempted && property.failure_attempt == Some(attempted),
+        "unchecked" => attempted == 0,
+        _ => settled <= attempted,
+    };
+    if !consistent {
         return Err(format!("inconsistent counts: {property:?}"));
-    }
-    if property.outcome == "failed" && property.failure_attempt.is_none() {
-        return Err(format!("no failing attempt: {property:?}"));
     }
     Ok(property)
 }

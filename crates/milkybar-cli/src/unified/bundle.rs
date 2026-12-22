@@ -5,18 +5,22 @@ use std::path::{Path, PathBuf};
 
 use milkybar_lang::SourceMap;
 use milkybar_lang::module::relative;
+use milkybar_lower::ArgLayout;
 use milkybar_proto::drive::Schedule;
 use milkybar_proto::manifest::sha256_hex;
 use milkybar_proto::plan::Repr;
-use milkybar_proto::{Call, Channel, DRAW_LEN, Entry, EntryKind, Message, NOGROUP, Role, Slot};
+use milkybar_proto::{
+    Call, Channel, DRAW_LEN, Entry, EntryKind, GlobalVerify, Message, NOGROUP, Role, Slot,
+};
 use milkybar_vm::profile::ProfileName;
 use milkybar_vm::{Profile, VerifiedArtifact};
 
 use super::report::Status;
-use super::session::Runnable;
+use super::session::{Runnable, own_rejections};
 use crate::compile::{same_file, staging_directory};
 use crate::exec::{Sidecar, parse_inline_sidecar, sidecar_path};
 use crate::json::Json;
+use crate::lower::ReportSites;
 
 const FORMAT: &str = "milkybar-build-1";
 const LANGUAGE: &str = "unified-0.3";
@@ -289,19 +293,21 @@ pub struct Bundle {
     roles: Vec<Role>,
     messages: Vec<Message>,
     calls: Vec<Call>,
+    global_verify: Option<GlobalVerify>,
     draws: Vec<usize>,
     parts: HashMap<String, (VerifiedArtifact, Sidecar)>,
 }
 
 impl Bundle {
     pub fn runnable(&self) -> Runnable<'_> {
+        let global = (self.global_verify.iter()).filter_map(|v| self.sidecar(&v.symbol));
         Runnable {
             protocol: &self.entry,
             schedule: Schedule {
                 roles: &self.roles,
                 messages: &self.messages,
                 calls: &self.calls,
-                global_verify: None,
+                global_verify: self.global_verify.as_ref(),
                 backend: &NOGROUP,
             },
             entries: (self.parts.iter())
@@ -310,6 +316,9 @@ impl Bundle {
                 })
                 .collect(),
             draw_lens: self.draws.clone(),
+            global_lines: global
+                .flat_map(|s| own_rejections(&s.manifest).map(|tag| s.reject_line(tag)))
+                .collect(),
         }
     }
 
@@ -506,6 +515,7 @@ fn load_manifest(dir: &Path, manifest: &[u8]) -> Result<Bundle, Invalid> {
         roles: Vec::new(),
         messages: Vec::new(),
         calls: Vec::new(),
+        global_verify: None,
         draws: Vec::new(),
         parts: HashMap::new(),
     };
@@ -616,7 +626,7 @@ impl Bundle {
                 _ => true,
             })
         };
-        for key in ["global_verify", "goals", "threat"] {
+        for key in ["goals", "threat"] {
             if needs(key)? {
                 return Err(unsupported(format!(
                     "`{key}` is not supported in a unified build"
@@ -712,6 +722,45 @@ impl Bundle {
         if !taken.into_iter().eq(0..self.draws.len()) {
             return Err("the entries do not take every draw once".into());
         }
+        match nested.get("global_verify")? {
+            Json::Null => {}
+            global => self.add_global(global, files)?,
+        }
+        Ok(())
+    }
+
+    fn add_global(&mut self, global: &Json, files: &Files) -> Result<(), String> {
+        let (symbol, artifact) = (text(global, "symbol")?, text(global, "artifact")?);
+        self.add_entry(
+            files,
+            artifact,
+            &sidecar_path(artifact, Some(symbol)),
+            symbol,
+        )?;
+        let manifest = &self.parts[symbol].1.manifest;
+        if index(global, "function_index")? != manifest.function_index {
+            return Err(format!("the manifests of `{symbol}` disagree"));
+        }
+        let roles = (global.get("roles")?.arr()?.iter())
+            .map(|name| {
+                let name = name.str()?;
+                (self.roles.iter().position(|r| r.name == name))
+                    .ok_or_else(|| format!("`{symbol}` reads the unknown role `{name}`"))
+            })
+            .collect::<Result<Vec<_>, String>>()?;
+        let states = roles.iter().map(|&role| self.roles[role].state_len as u64);
+        let takes_states = (manifest.args.iter().map(|arg| match arg.layout {
+            ArgLayout::FixedBytes { len, .. } => Some(len),
+            ArgLayout::Scalar { .. } | ArgLayout::Bytes { .. } => None,
+        }))
+        .eq(states.map(Some));
+        if !roles.is_sorted_by(|a, b| a < b) || !takes_states {
+            return Err(format!("`{symbol}` has bad `roles`"));
+        }
+        self.global_verify = Some(GlobalVerify {
+            symbol: symbol.to_string(),
+            roles,
+        });
         Ok(())
     }
 

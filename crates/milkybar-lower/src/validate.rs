@@ -745,13 +745,16 @@ fn const_matches(cx: &Cx, value: &ir::ConstValue, ty: &Type) -> bool {
         (C::Array(items), Type::Array(elem, len)) => {
             items.len() as u64 == *len && items.iter().all(|item| const_matches(cx, item, elem))
         }
-        (C::Struct(items), Type::Struct(id)) => cx.program.structs.get(*id).is_some_and(|def| {
-            items.len() == def.fields.len()
-                && items
-                    .iter()
-                    .zip(&def.fields)
-                    .all(|(item, (_, ty))| const_matches(cx, item, ty))
-        }),
+        (C::Struct(actual, items), Type::Struct(id)) => {
+            cx.program.structs.get(*id).is_some_and(|def| {
+                actual == id
+                    && items.len() == def.fields.len()
+                    && items
+                        .iter()
+                        .zip(&def.fields)
+                        .all(|(item, (_, ty))| const_matches(cx, item, ty))
+            })
+        }
         _ => false,
     }
 }

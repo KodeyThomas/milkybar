@@ -324,7 +324,7 @@ property runs, even after a failed test.
 
 | Outcome | When | Property reads |
 |---|---|---|
-| `exhaustive` | every input completed or was excluded, and at least one completed | `ok: small_cap (all 256 case(s))` or `ok: bounded_square (all 16 admissible case(s), 240 excluded)` |
+| `exhaustive` | every input completed or was excluded, and at least one completed | ``ok: small_cap (all 256 case(s) of `x: u8`)`` or ``ok: bounded_square (all 16 admissible case(s) of `x: u8`, 240 excluded)`` |
 | `empty_domain` | the filter excluded every input | the number of excluded inputs |
 | `failed` | an assertion was false or an operation trapped, in the filter or the body | the input, the counts and the site; later inputs do not run |
 | `incomplete` | the case limit, or a gas, memory, stack or call-depth limit, ended the run | the counts, such as 255 of 256 |
@@ -334,7 +334,13 @@ default, which covers a `u16` or two `u8` inputs. Excluded inputs count towards 
 larger domain runs up to the limit and is `incomplete`, even if every input so far was
 excluded; it is never sampled instead. The JSON `property` record gives the counts of
 attempted, excluded and completed cases, the reason, and `failure_attempt`, the position
-of the failing input counted from 1. The VM and `--interpreter` report the same outcome.
+of the failing input counted from 1. Its `domain` holds the `name`, `type`, `first` and
+`last` value of each input, such as `x`, `u8`, `0` and `255`, and is absent if the inputs
+cannot be enumerated or are sampled. The VM and `--interpreter` report the same outcome.
+
+A report shows `<secret>` in place of the value of an input or a structure field labelled
+`secret`, as in `for x = Key { k: <secret>, id: 52 }`. `failure_attempt` still identifies
+the case.
 
 `--samples N` runs each property on `N` inputs drawn at random instead of on every input:
 
@@ -355,8 +361,8 @@ again, so its inputs do not depend on the other properties. A larger `N` only ad
 A sampled property is `sampled` if at least one input completed and none failed, even if the
 samples happen to cover the domain. Excluded samples count towards `N` and are not replaced;
 if the filter excludes all of them, the property is `incomplete` with the reason
-`no_admissible_sample`. A `bytes` or `Checked<T>` input, or one of more than 65536 values,
-cannot be sampled and is `unsupported`. The JSON record has mode `sample` and a `sampling`
+`no_admissible_sample`. A `bytes`, `Checked<T>` or `distinct` input, or one of more than 65536
+values, cannot be sampled and is `unsupported`. The JSON record has mode `sample` and a `sampling`
 object with the sampler, the seed and `N`. `--max-cases` cannot be combined with `--samples`.
 
 A function can state what it needs and what it returns. Every `requires` clause goes before
@@ -403,6 +409,21 @@ functions, tests, properties and structures, not to roles. `secrecy` checks them
 module, and `build --entry` refuses a function whose result may be secret, because the
 manifest cannot say so.
 
+A `type` item names a type. `type Count = u64;` is another name for `u64`.
+`type OrderId = distinct u64;` is a new type that no other type can replace:
+
+```text
+type OrderId = distinct u64;
+type CustomerId = distinct u64;
+
+fn next(id: OrderId) -> OrderId { return OrderId(id.value + 1); }
+```
+
+`OrderId(7)` builds a value and `id.value` reads what is inside. `next(CustomerId(7))` and
+`next(7)` are type errors. Two values of one distinct type can be compared with `==` and
+`!=`; no other operator applies. A distinct type is sent and drawn like the type inside it, and
+the manifest names it as the type of the message.
+
 `bytes` is a buffer of any length, for functions, tests and constants: `b"\x01ab"`, `b[i]`,
 `b[lo..hi]`, `a + b`, `len(b)`, `==` and `b[i] = v;`. An index or a slice out of bounds traps.
 Write the type of a buffer that starts from a literal, `let b: bytes = b"ab";`, because a
@@ -421,6 +442,18 @@ integer or 1 to 64 bytes. `run` seeds the draws as the legacy `run` does: `--see
 a seed from the OS, printed to stderr as `seed: 0x...`. A protocol without draws prints a
 seed only if `--seed` gives one. The transcript lists the sends of the steps, not the
 imports.
+
+Steps are optional, and `verify Role {}` accepts whenever the role reaches it. A `verify`
+block without a role checks the final values of several roles, secrets included, after every
+role verification:
+
+```text
+verify { assert Alice.left == Bob.right; }
+```
+
+All such blocks are one check. The transcript ends with `verify: PASS` or `verify: FAIL`, and
+the check stops at its first false assertion. If a role it reads was rejected or blocked, it
+does not run, and the transcript has `verify line N: NOT RUN` for each of its assertions.
 
 The secrecy of messages is not checked yet, so these are refused at the send with `L0460`:
 
@@ -467,6 +500,7 @@ DIR/Approval/builds/<sha256>/        one immutable build, named by its build.jso
     Approval.manifest.json           milkybar-proto-manifest-5
     Client.mbvm                      one artifact per acting role
     Client.mbvm.<entry>.manifest.json
+    Approval.verify_global.mbvm      with its sidecar, for `verify { .. }` without a role
 ```
 
 A build is staged in `DIR/Approval`, loaded and verified there, renamed into

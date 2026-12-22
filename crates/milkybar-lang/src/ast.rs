@@ -96,9 +96,21 @@ pub struct Predicate {
     pub span: Span,
 }
 
+/// Another name for a type, with the same identity.
+#[derive(Debug, Clone)]
+pub struct AliasDef {
+    pub public: bool,
+    pub name: String,
+    pub ty: Type,
+    pub ty_span: Span,
+    pub span: Span,
+}
+
 #[derive(Debug, Clone)]
 pub struct StructDef {
     pub public: bool,
+    /// Whether this is a `distinct` type, whose one field is `value`.
+    pub distinct: bool,
     pub name: String,
     pub generics: Generics,
     pub fields: Vec<(String, Type, Span)>,
@@ -183,6 +195,7 @@ pub struct Import {
 pub struct Program {
     pub fields: Vec<FieldDecl>,
     pub imports: Vec<Import>,
+    pub aliases: Vec<AliasDef>,
     pub structs: Vec<StructDef>,
     pub consts: Vec<ConstDef>,
     pub funcs: Vec<FuncDef>,

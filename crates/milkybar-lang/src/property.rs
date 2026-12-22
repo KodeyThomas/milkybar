@@ -3,7 +3,7 @@ use std::fmt::Write;
 use crate::int::IntType;
 use crate::integer::Integer;
 use crate::ir;
-use crate::types::{StructDef, Type};
+use crate::types::{Label, StructDef, Type};
 use crate::u256::U256;
 use crate::value::Value;
 
@@ -76,6 +76,14 @@ impl<'p> Domain<'p> {
         })
     }
 
+    /// The first and the last value of each input, in declaration order.
+    pub fn bounds(&self) -> impl Iterator<Item = [String; 2]> {
+        self.params.iter().map(|(_, ty)| match ty.int() {
+            Some(int) => [int.min(), int.max()].map(|end| int.value(end).to_string()),
+            None => [false, true].map(|end| end.to_string()),
+        })
+    }
+
     /// Attempts the tuples in order until one fails, `max_cases` were attempted or none is left.
     pub fn enumerate<E>(
         &self,
@@ -115,19 +123,30 @@ impl<'p> Domain<'p> {
     }
 }
 
-/// Names each input with its value, as in `x = 11, b = true`.
-pub fn describe(params: &[(String, Type)], structs: &[StructDef], input: &[Value]) -> String {
+/// Names each input with its value, as in `x = 11, b = true`, or with `<secret>` in place of
+/// every value labelled `secret`.
+pub fn describe(
+    params: &[(String, Type)],
+    labels: &[Option<Label>],
+    structs: &[StructDef],
+    input: &[Value],
+) -> String {
+    let labels = labels.iter().copied().chain(std::iter::repeat(None));
     let mut out = String::new();
-    for (at, ((name, ty), value)) in params.iter().zip(input).enumerate() {
+    for (at, (((name, ty), value), label)) in params.iter().zip(input).zip(labels).enumerate() {
         out.push_str(if at > 0 { ", " } else { "" });
         out.push_str(name);
         out.push_str(" = ");
-        show(&mut out, ty, structs, value);
+        show(&mut out, label, ty, structs, value);
     }
     out
 }
 
-fn show(out: &mut String, ty: &Type, structs: &[StructDef], value: &Value) {
+fn show(out: &mut String, label: Option<Label>, ty: &Type, structs: &[StructDef], value: &Value) {
+    if label == Some(Label::Secret) {
+        out.push_str("<secret>");
+        return;
+    }
     let _ = match (value, ty) {
         (Value::Int(x), _) => {
             let number = ty
@@ -140,16 +159,17 @@ fn show(out: &mut String, ty: &Type, structs: &[StructDef], value: &Value) {
             out.push('[');
             for (at, item) in items.iter().enumerate() {
                 out.push_str(if at > 0 { ", " } else { "" });
-                show(out, elem, structs, item);
+                show(out, None, elem, structs, item);
             }
             write!(out, "]")
         }
         (Value::Struct(values), Type::Struct(id)) => {
             let def = &structs[*id];
             let _ = write!(out, "{} {{", def.name);
-            for (at, ((name, ty), value)) in def.fields.iter().zip(values).enumerate() {
+            let fields = def.fields.iter().zip(&def.labels).zip(values);
+            for (at, (((name, ty), label), value)) in fields.enumerate() {
                 let _ = write!(out, "{} {name}: ", if at > 0 { "," } else { "" });
-                show(out, ty, structs, value);
+                show(out, *label, ty, structs, value);
             }
             write!(out, " }}")
         }
@@ -241,7 +261,7 @@ fn sampled_words(ty: &Type, structs: &[StructDef]) -> Option<u64> {
     let words = match ty {
         Type::U(_) | Type::I(_) | Type::Bool | Type::Field(_) => 1,
         Type::Array(elem, len) => (sampled_words(elem, structs)?.checked_mul(*len)?).max(1),
-        Type::Struct(id) if !structs[*id].is_checked() => {
+        Type::Struct(id) if !structs[*id].is_checked() && !structs[*id].distinct => {
             (structs[*id].fields.iter()).try_fold(1, |sum, (_, ty)| {
                 let sum = sum + sampled_words(ty, structs)?;
                 (sum <= MAX_INPUT_WORDS).then_some(sum)

@@ -9,7 +9,7 @@ use milkybar_proto::plan::compile;
 
 const PAGE: &str = "10a-conformance.md";
 
-const REFUSED: [(&str, &str, &str, &str); 21] = [
+const REFUSED: [(&str, &str, &str, &str); 20] = [
     (
         "Traits and operators",
         "",
@@ -38,7 +38,6 @@ const REFUSED: [(&str, &str, &str, &str); 21] = [
         "import \"std/curve.mb\" as curve;",
         "",
     ),
-    ("Distinct types", "", "type OrderId = distinct u64;", ""),
     (
         "Variants and matching",
         "",
@@ -70,10 +69,10 @@ const REFUSED: [(&str, &str, &str, &str); 21] = [
         " } }",
     ),
     (
-        "Shapes",
-        "protocol P { role A {} role B {} step s { A { let x = true; } A -> B: x; } ",
-        "verify { assert A.x; }",
-        " }",
+        "Group",
+        "protocol P { ",
+        "group G = Ristretto255;",
+        " role A {} }",
     ),
     (
         "Goals",

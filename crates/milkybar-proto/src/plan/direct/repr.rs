@@ -25,6 +25,7 @@ pub enum Repr {
     Array(Box<Self>, usize),
     Struct {
         name: String,
+        distinct: bool,
         fields: Vec<(String, Self)>,
     },
 }
@@ -32,15 +33,20 @@ pub enum Repr {
 #[derive(Clone, Copy)]
 pub(super) enum Source<'a> {
     Message,
-    State { reason: Option<&'a str> },
-    Draw { reason: Option<&'a str> },
+    State {
+        array: &'a str,
+        reason: Option<&'a str>,
+    },
+    Draw {
+        reason: Option<&'a str>,
+    },
 }
 
 impl Source<'_> {
     fn byte(self, at: At, index: Expr) -> Expr {
         let array = match self {
             Self::Message => "msgs",
-            Self::State { .. } => "state",
+            Self::State { array, .. } => array,
             Self::Draw { .. } => "rand",
         };
         at.index(array, index)
@@ -50,11 +56,12 @@ impl Source<'_> {
         match self {
             Self::State {
                 reason: Some(reason),
+                ..
             }
             | Self::Draw {
                 reason: Some(reason),
             } => at.declassify(value, reason),
-            Self::Message | Self::State { reason: None } | Self::Draw { reason: None } => value,
+            Self::Message | Self::State { reason: None, .. } | Self::Draw { reason: None } => value,
         }
     }
 }
@@ -149,6 +156,7 @@ impl Repr {
                     .collect::<Result<_, String>>()?;
                 Self::Struct {
                     name: def.name.clone(),
+                    distinct: def.distinct,
                     fields,
                 }
             }
@@ -175,8 +183,19 @@ impl Repr {
         self.checked_len().expect("bounded when built")
     }
 
-    pub fn draw_len(&self) -> Option<usize> {
+    pub(super) fn underlying(&self) -> &Self {
         match self {
+            Self::Struct {
+                distinct: true,
+                fields,
+                ..
+            } => fields[0].1.underlying(),
+            _ => self,
+        }
+    }
+
+    pub fn draw_len(&self) -> Option<usize> {
+        match self.underlying() {
             Self::Array(elem, 1..=DRAW_LEN) if **elem == Self::Uint(Bits::B8) => Some(self.len()),
             Self::Bool | Self::Uint(_) | Self::Int(_) => Some(self.len()),
             Self::Field { .. } | Self::Array(..) | Self::Struct { .. } => None,
@@ -284,7 +303,7 @@ impl Repr {
                 count: (*len as u64).into(),
                 span: at.0,
             },
-            Self::Struct { name, fields } => Expr::StructLit {
+            Self::Struct { name, fields, .. } => Expr::StructLit {
                 name: name.clone(),
                 fields: (fields.iter())
                     .map(|(name, field)| (name.clone(), field.zero(at)))

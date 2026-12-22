@@ -417,6 +417,21 @@ fn a_property_runs_statements_and_reports_a_nested_failure() {
 }
 
 #[test]
+fn t2_a_constant_keeps_the_structure_it_was_built_as() {
+    let source = "struct A { v: u64 } struct B { v: u64 }
+        const ONE: A = A { v: 1 }; const SAME: A = ONE; const MANY: [A; 2] = [ONE, SAME];
+        test \"t\" { assert MANY[1] == ONE; }";
+    passes(&[("main.mb", source)]);
+    for (from, to, site) in [
+        ("ONE: A", "ONE: B", "ONE"),
+        ("SAME: A", "SAME: B", "SAME"),
+        ("MANY: [A; 2]", "MANY: [B; 2]", "MANY"),
+    ] {
+        rejects_at(&source.replace(from, to), codes::TYPE_MISMATCH, site);
+    }
+}
+
+#[test]
 fn a_public_constant_cannot_expose_a_private_type() {
     let library = "struct Hidden { v: u8 } pub const H: Hidden = Hidden { v: 1 };";
     let root = "import \"lib.mb\" as lib; test \"t\" { assert lib::H.v == 1; }";
