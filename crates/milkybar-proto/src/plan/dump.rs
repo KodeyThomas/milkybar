@@ -1,6 +1,6 @@
 use std::fmt::{self, Write};
 
-use milkybar_lang::ir::{Block, Stmt};
+use milkybar_lang::ir::{Block, FuncDef, Stmt};
 use milkybar_lang::module::relative;
 use milkybar_lang::preview::{Caller, Protocol};
 use milkybar_lang::{Span, pretty_expr};
@@ -12,15 +12,12 @@ impl fmt::Display for Program {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         for (id, function) in self.checked.functions.iter().enumerate() {
             let typed = &self.checked.program.funcs[id];
-            let params: Vec<_> = (typed.params.iter())
-                .map(|(name, ty)| format!("{name}: {ty}"))
-                .collect();
             writeln!(
                 f,
                 "function {id} {}{}({}) -> {} at {}",
                 if function.public { "pub " } else { "" },
                 typed.name,
-                params.join(", "),
+                params(typed),
                 typed.ret,
                 self.locate(function.span)
             )?;
@@ -29,6 +26,7 @@ impl fmt::Display for Program {
                 let (kind, name) = match &call.caller {
                     Caller::Function(name) => ("function", name),
                     Caller::Test(name) => ("test", name),
+                    Caller::Property(name) => ("property", name),
                     Caller::Protocol(name) => ("protocol", name),
                 };
                 writeln!(
@@ -45,11 +43,28 @@ impl fmt::Display for Program {
             writeln!(f, "test {:?} at {}", test.name, self.locate(test.span))?;
             self.block(f, &test.body)?;
         }
+        for property in &self.checked.properties {
+            let at = self.locate(property.span);
+            writeln!(
+                f,
+                "property {}({}) at {at}",
+                property.name,
+                params(property)
+            )?;
+            self.block(f, &property.body)?;
+        }
         match self.checked.protocol.as_ref().zip(self.plan.as_ref()) {
             Some((protocol, plan)) => self.protocol(f, protocol, plan),
             None => Ok(()),
         }
     }
+}
+
+fn params(function: &FuncDef) -> String {
+    let params: Vec<_> = (function.params.iter())
+        .map(|(name, ty)| format!("{name}: {ty}"))
+        .collect();
+    params.join(", ")
 }
 
 impl Program {

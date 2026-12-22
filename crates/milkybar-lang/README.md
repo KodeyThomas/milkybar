@@ -2334,7 +2334,7 @@ functions, tests and role statements become `ast` nodes and go through
 recursion rules. `Loaded::checked` is `Err` if any diagnostic was produced.
 `Loaded::stage` names the unified stage of a diagnostic: `parse` for anything in a
 file that did not parse, otherwise `resolve` for names and imports and `type` for
-the rest. No Preview program can fail `effects`.
+the rest. Only a property can fail `effects`.
 
 Names. Calls are resolved to a `FunctionId` before checking, which also
 indexes `program.funcs`. Imported functions are named `path.mb::name` in the
@@ -2354,8 +2354,21 @@ those entries, given as `ast` nodes, together with the module's functions.
 Effects. `Function::rejects` is the first assertion that evaluating the
 function can reach in source order, directly or through calls, whether or not
 a branch of `&&` or `||` would skip it. Integer operations can also trap, which
-E1 allows in a pure function. Preview has no state, time or draw, so no call is
-forbidden.
+E1 allows in a pure function. Preview has no state, time or draw, so a function
+cannot name one: `now()` is an unresolved function there.
+
+Properties. `property name(x: T, ..) { .. }` takes the parameters of a function and the
+body of a test, with at least one `assert`, and is checked as a function that returns
+`()`. It shares the module's item names, but nothing can call it. The root's properties
+are in `Checked::properties`, apart from `program.funcs`, so no other consumer meets
+them; `Checked::with_properties` adds them back as functions for the secrecy check and
+for evaluation. Those of imported modules are checked and dropped, as tests are.
+
+A property body is scanned for effects (E4) before it is parsed, because `set x = 1;`
+and `A -> B: x;` are not statements of a pure body and `random(u8)` is not an ordinary
+call. Each one is `L0464` at its own token, in stage `effects`. `random` and `now` are
+ordinary names if the module declares a function with that name. The clauses `where`,
+`requires`, `ensures` and `effects` are `L0460`.
 
 The shared scanner accepts legacy spellings that G1, L1 and L3 do not: block
 comments, a trailing comma in a call, and string escapes other than `\"` and
