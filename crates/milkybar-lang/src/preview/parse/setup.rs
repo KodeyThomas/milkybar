@@ -1,7 +1,7 @@
 use milkybar_source::scan::TokenKind;
 
 use super::event::{Endpoint, HandlerItem};
-use super::{Parser, builtin, unsupported};
+use super::{Parser, unsupported};
 use crate::ast::{Expr, Stmt, Type};
 use crate::codes;
 use crate::preview::{BindingKind, Declaration, Local, Role, RoleRef, SetupItem};
@@ -78,6 +78,10 @@ impl Parser<'_> {
     ) -> Result<(), Diagnostic> {
         self.expect(&TokenKind::LBrace, "`{`")?;
         while !self.eat(&TokenKind::RBrace) {
+            if self.word("fn") {
+                self.helper(role)?;
+                continue;
+            }
             if self.begins_handler(self.pos) {
                 handlers.push(self.handler(role)?);
                 continue;
@@ -125,22 +129,10 @@ impl Parser<'_> {
                 extent: at.merge(self.previous()),
             });
         }
-        if self.at_word("fn")
-            && let TokenKind::Ident(name) = &self.tokens[self.pos + 1].kind
-            && let Some(error) =
-                builtin::redefinition(name, super::span(self.tokens[self.pos + 1].span))
-        {
-            return Err(error);
-        }
-        if let TokenKind::Ident(word) = self.kind()
-            && word == "fn"
-        {
-            return Err(unsupported("a `fn` declaration in a role", at));
-        }
         Err(self.syntax(if self.event_driven {
-            "`state`, `let`, `secret`, `public`, `knows` or `on`"
+            "`state`, `let`, `secret`, `public`, `knows`, `fn` or `on`"
         } else {
-            "`let`, `secret`, `public`, `nonce`, `state` or `knows`"
+            "`let`, `secret`, `public`, `nonce`, `state`, `knows` or `fn`"
         }))
     }
 

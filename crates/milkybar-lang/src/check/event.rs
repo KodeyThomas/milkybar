@@ -77,7 +77,7 @@ impl<'a, N: Size> Checker<'a, N> {
                 if ty.has_bytes(&self.structs) {
                     self.unbounded(&ty, "received", *ty_span);
                 }
-                self.refuse_opaque_message(&ty, *ty_span);
+                self.check_encodings(&ty, *ty_span);
                 self.declare_once(&mut scope, name, ty.clone(), *name_span);
                 if let Some((sender, at)) = sender {
                     self.declare_once(&mut scope, sender, Type::U(Bits::B64), *at);
@@ -164,7 +164,7 @@ impl<'a, N: Size> Checker<'a, N> {
         if ty.has_bytes(&self.structs) {
             self.unbounded(&ty, "sent", value.span());
         }
-        self.refuse_opaque_message(&ty, value.span());
+        self.check_encodings(&ty, value.span());
         let members = match index.first() {
             Some(index) => Members::One(index),
             None if name == SEND_TO_EVERY => Members::Every,

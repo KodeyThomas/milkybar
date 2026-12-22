@@ -312,6 +312,7 @@ protocol P {
         assert_eq!(stream.sites(), [("execute", "V0002", line, 9)]);
         assert_eq!(stream.diagnostics[0].message, expected);
         let stream = ws.stream("run out/P --unified --events list.json");
+        assert_eq!(stream.sites(), [("execute", "V0002", line, 9)]);
         assert_eq!(stream.diagnostics[0].message, expected);
     }
 }
@@ -338,10 +339,16 @@ fn a_handler_reports_a_full_counter_and_an_identity_that_it_hashes() {
         ),
     ] {
         ws.write("causes.json", &list(&[event]));
-        for root in ["causes.mb", "out/P"] {
-            let errors = ws.fails(&format!("run {root} --unified --events causes.json"), 1);
+        let reports = ["causes.mb", "out/P"].map(|root| {
+            let command = format!("run {root} --unified --events causes.json");
+            let errors = ws.fails(&command, 1);
             assert!(errors.contains(code) && errors.contains(reason), "{errors}");
-        }
+            let stream = ws.stream(&command);
+            let failure = &stream.diagnostics[0];
+            assert!(failure.site.is_some(), "{stream:?}");
+            (failure.site.clone(), failure.related.clone())
+        });
+        assert_eq!(reports[0], reports[1]);
     }
 }
 

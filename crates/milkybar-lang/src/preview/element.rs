@@ -34,10 +34,6 @@ impl Ring {
 }
 
 impl Element {
-    pub(crate) fn is_declaration(name: &str) -> bool {
-        Ring::ALL.iter().any(|ring| name == ring.declaration())
-    }
-
     pub fn of_type(name: &str) -> Option<Self> {
         Ring::ALL.into_iter().find_map(|ring| {
             let argument = name.strip_prefix(ring.declaration())?.strip_prefix('<')?;

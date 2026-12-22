@@ -6,6 +6,7 @@ use crate::ast::{ConstKind, Expr, Generics, ParamKind, Type, TypeArg};
 use crate::codes;
 use crate::constant;
 use crate::preview::family::{Instance, Peer, PeerBinding, Template};
+use crate::preview::helper::Owner;
 use crate::preview::{Members, Role, RoleRef};
 use crate::span::{Diagnostic, Span};
 
@@ -186,9 +187,13 @@ impl Parser<'_> {
             })
             .collect();
         let (mut items, mut handlers) = (Vec::new(), Vec::new());
+        let (first_helper, id) = (self.module.helpers.len(), self.module.templates.len());
         self.in_protocol = true;
         self.event_driven = true;
         self.role_body(0, &mut items, &mut handlers)?;
+        for helper in &mut self.module.helpers[first_helper..] {
+            helper.owner = Owner::Template(id);
+        }
         self.in_protocol = false;
         self.event_driven = false;
         self.finds_counters(first);

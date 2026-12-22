@@ -8,7 +8,7 @@ use super::{At, Repr, generated, label_reason, nested, on_state, take};
 use crate::Origin;
 use crate::emit::CHECKED;
 use crate::events::{INDEX_LEN, ROUTE_LEN};
-use crate::plan::{Flow, Held, draws, invalid, repr};
+use crate::plan::{Flow, Held, Types, draws, invalid, repr};
 
 pub(super) const USED: &str = "used";
 const VALUE: &str = "value";
@@ -19,7 +19,7 @@ const ELEMENT: &str = "element";
 pub(super) const OWN: &str = "own";
 
 pub(super) struct Lowering<'a> {
-    pub program: &'a ir::Program,
+    pub types: Types<'a>,
     pub flow: &'a Flow,
     /// Where the sends of a handler go. A draw of a handler is secret.
     pub outbox: Option<Outbox<'a>>,
@@ -172,15 +172,15 @@ impl Lowering<'_> {
     /// The type of a local, which a handler does not store and which can therefore be `Checked`.
     fn local_type(&self, ty: &ir::Type, span: Span) -> Result<Type, Diagnostic> {
         if let ir::Type::Struct(id) = ty
-            && let Some(def) = self.program.structs.get(*id)
+            && let Some(def) = self.types.program.structs.get(*id)
             && self.outbox.is_some()
             && def.is_checked()
             && let Some(value) = def.field("v")
         {
-            let value = repr(self.program, &def.fields[value].1, span)?;
+            let value = repr(self.types, &def.fields[value].1, span)?;
             return Ok(Type::Checked(Box::new(value.ty())));
         }
-        Ok(match Held::of(self.program, ty, span)? {
+        Ok(match Held::of(self.types, ty, span)? {
             Held::Fixed(repr) => repr.ty(),
             Held::Buffer => Type::Bytes,
         })
@@ -276,7 +276,7 @@ impl Lowering<'_> {
                     span,
                     ..
                 } if draws::drawn(value).is_some() => {
-                    let (at, repr) = (At(*span), repr(self.program, ty, *span)?);
+                    let (at, repr) = (At(*span), repr(self.types, ty, *span)?);
                     stmts.push(Stmt::Let {
                         name: nested(name),
                         mutable: true,

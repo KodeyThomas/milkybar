@@ -4,6 +4,7 @@ pub(crate) mod family;
 mod goal;
 pub mod group;
 mod hash;
+pub mod helper;
 mod layout;
 mod library;
 mod outline;
@@ -49,6 +50,7 @@ pub use protocol::{
 };
 pub use role::TokenRole;
 pub use setup::{BindingKind, Declaration, FIELD_DRAW_EXCESS, SetupItem, draw_len};
+pub use traits::{DECODED, ENCODED};
 
 const LEGACY_TYPES: [&str; 3] = ["Scalar", "Point", "Bytes"];
 const TIME: &str = "now";
@@ -124,6 +126,20 @@ impl Checked {
         let name = function.declared_name();
         let item = name.strip_prefix("std::").unwrap_or(name);
         library::Function::ALL.iter().any(|f| f.name() == item) || name.starts_with('<')
+    }
+
+    /// The interface of `std/algebra.mb` and its item that each function implements, by the name of
+    /// its declaration.
+    pub fn interfaces(&self) -> HashMap<&str, (&str, &str)> {
+        let implemented = self.funcs.iter().filter_map(|f| {
+            let (interface, _) = self.impls[f.owner?].of.as_ref()?;
+            let interface = interface
+                .strip_prefix(traits::ALGEBRA)?
+                .strip_prefix("::")?;
+            let (_, item) = f.name.rsplit_once("::")?;
+            Some((f.name.as_str(), (interface, item)))
+        });
+        implemented.collect()
     }
 
     /// The names of the generic items, which the typed program has only as instances.
@@ -272,6 +288,8 @@ struct Names {
     consts: HashMap<String, usize>,
     traits: HashMap<String, usize>,
     templates: HashMap<String, usize>,
+    /// Whether this module or one that it imports has a trait or an implementation.
+    has_members: bool,
 }
 
 struct Group {
@@ -385,8 +403,6 @@ struct Loader<R> {
     traits: Vec<Item>,
     /// The variants of each enum.
     variants: HashMap<usize, Vec<String>>,
-    /// Whether a module so far has a trait or an implementation.
-    has_members: bool,
     /// The calls that the checker resolves by a type.
     members: Vec<(Option<Caller>, Span)>,
     functions: Vec<Function>,
@@ -451,7 +467,6 @@ pub fn check_within(
             .map(|item| item.variant_names())
             .enumerate()
             .collect(),
-        has_members: false,
         members: Vec::new(),
         functions: Vec::new(),
         library_used: [false; library::ITEMS.len()],
@@ -516,7 +531,7 @@ impl<R: FnMut(&str) -> Option<String>> Loader<R> {
             return None;
         };
         let base = self.sources.add(&path, &text);
-        let parsed = match parse::parse(&text, base) {
+        let mut parsed = match parse::parse(&text, base) {
             Ok(parsed) => parsed,
             Err(errors) => {
                 self.errors.extend(errors);
@@ -529,32 +544,36 @@ impl<R: FnMut(&str) -> Option<String>> Loader<R> {
             self.name_library(&parsed);
         }
         self.parsed.push(ParsedModule::new(&path, &parsed));
-        self.unsupported.extend(parsed.unsupported);
-        self.errors.extend(parsed.misnamed);
+        self.unsupported.append(&mut parsed.unsupported);
+        self.errors.append(&mut parsed.misnamed);
+        let is_function = |name: &str| parsed.funcs.iter().any(|f| f.name == name);
+        let expanded = helper::expand(
+            std::mem::take(&mut parsed.helpers),
+            parsed.protocol.as_mut(),
+            &mut parsed.templates,
+            is_function,
+        );
+        self.errors.extend(expanded.errors);
+        parsed.funcs.extend(expanded.funcs);
+        parsed.structs.extend(expanded.structs);
         self.hashes |= parsed.hashes;
         self.stack.push(path.clone());
         let mut aliases = HashMap::new();
         for import in parsed.imports {
             let module = match canonical(&path, &import.path) {
-                Ok(target) if target == counter::MODULE && !path.starts_with("std/") => {
+                Ok(target)
+                    if [counter::MODULE, hash::WITHOUT_GROUP].contains(&target.as_str())
+                        && !path.starts_with("std/") =>
+                {
                     let message =
                         format!("an import of `{target}` is not supported in the Preview subset");
+                    let help = if target == counter::MODULE {
+                        "a protocol uses the type `Counter` without an import"
+                    } else {
+                        "a protocol calls `hash` without an import"
+                    };
                     self.errors.push(
-                        Diagnostic::error(codes::UNSUPPORTED, message, import.span)
-                            .with_help("a protocol uses the type `Counter` without an import"),
-                    );
-                    None
-                }
-                Ok(target) if target.starts_with(group::DIRECTORY) && !path.starts_with("std/") => {
-                    self.errors.push(
-                        Diagnostic::error(
-                            codes::UNSUPPORTED,
-                            format!(
-                                "an import of `{target}` is not supported in the Preview subset"
-                            ),
-                            import.span,
-                        )
-                        .with_help("a protocol names the types of a group with a `group` line"),
+                        Diagnostic::error(codes::UNSUPPORTED, message, import.span).with_help(help),
                     );
                     None
                 }
@@ -642,7 +661,9 @@ impl<R: FnMut(&str) -> Option<String>> Loader<R> {
                 span: c.span,
             });
         }
-        self.has_members |= !parsed.traits.is_empty() || !parsed.impls.is_empty();
+        names.has_members = !parsed.traits.is_empty()
+            || !parsed.impls.is_empty()
+            || (aliases.values().flatten()).any(|&module| self.modules[module].has_members);
         self.declare_traits(&path, base, &parsed.traits, &mut names, &aliases);
         for f in &parsed.funcs {
             let id = FunctionId(self.functions.len());
@@ -705,7 +726,9 @@ impl<R: FnMut(&str) -> Option<String>> Loader<R> {
             field.name = self.ir_name(&path, &field.name);
             self.program.fields.push(field);
         }
+        let counter = counter_module.filter(|_| !scope.declares(counter::NAME));
         for mut s in parsed.structs {
+            scope.counter = counter.filter(|_| helper::is_linked(&s.name));
             self.link_generics(&mut s.generics, scope, s.public && !is_root);
             for (_, ty, at) in &mut s.fields {
                 self.link_type(ty, *at, scope, s.public && !is_root);
@@ -726,6 +749,7 @@ impl<R: FnMut(&str) -> Option<String>> Loader<R> {
         }
         for mut f in parsed.funcs {
             let exported = f.public && !is_root;
+            scope.counter = counter.filter(|_| helper::is_linked(&f.name));
             self.link_generics(&mut f.generics, scope, exported);
             self.link_function(&mut f, scope, exported);
             f.name = self.ir_name(&path, &f.name);
@@ -757,7 +781,7 @@ impl<R: FnMut(&str) -> Option<String>> Loader<R> {
             self.link_block(&mut test.body, scope, caller.as_ref(), &mut Vec::new());
             self.program.tests.push(test);
         }
-        scope.counter = counter_module.filter(|_| !scope.declares(counter::NAME));
+        scope.counter = counter;
         for template in parsed.templates {
             self.link_template(template, scope);
         }
@@ -1207,8 +1231,14 @@ impl<R: FnMut(&str) -> Option<String>> Loader<R> {
         };
     }
 
-    fn link_operator(&mut self, span: Span, caller: Option<&Caller>, ops: &mut Vec<Op>) {
-        if self.has_members {
+    fn link_operator(
+        &mut self,
+        span: Span,
+        scope: &Scope,
+        caller: Option<&Caller>,
+        ops: &mut Vec<Op>,
+    ) {
+        if scope.names.has_members {
             ops.push(Op::Member(span));
             self.members.push((caller.cloned(), span));
         }
@@ -1282,7 +1312,7 @@ impl<R: FnMut(&str) -> Option<String>> Loader<R> {
             Expr::Unary { op, operand, span } => {
                 self.link_expr(operand, scope, caller, ops);
                 if *op == UnOp::Neg {
-                    self.link_operator(*span, caller, ops);
+                    self.link_operator(*span, scope, caller, ops);
                 }
             }
             Expr::Binary { op, lhs, rhs, span } => {
@@ -1292,7 +1322,7 @@ impl<R: FnMut(&str) -> Option<String>> Loader<R> {
                     op,
                     BinOp::Add | BinOp::Sub | BinOp::Mul | BinOp::Div | BinOp::Eq | BinOp::Ne
                 ) {
-                    self.link_operator(*span, caller, ops);
+                    self.link_operator(*span, scope, caller, ops);
                 }
             }
             Expr::ArrayRepeat { element, count, .. } => {
@@ -1445,6 +1475,12 @@ impl<R: FnMut(&str) -> Option<String>> Loader<R> {
                 if hashes || self.link_be_bytes(name, scope, *span) || Builtin::is_item(name) {
                     return;
                 }
+                if scope.path == traits::ALGEBRA
+                    && let Some(converted) = traits::converted_bytes(name, args, *span)
+                {
+                    *expr = converted;
+                    return;
+                }
                 if (starts_with_param(&scope.type_params, name) && name.contains("::"))
                     || self.link_member(name, scope, *span)
                 {
@@ -1539,9 +1575,9 @@ impl<R: FnMut(&str) -> Option<String>> Loader<R> {
             return None;
         }
         match self.kind(ty, scope)? {
-            ItemKind::Enum if !self.has_members || self.has_variant(ty, variant, scope) => {}
+            ItemKind::Enum if !scope.names.has_members || self.has_variant(ty, variant, scope) => {}
             ItemKind::Vector if variant == checker::EMPTY => {}
-            ItemKind::Vector if !self.has_members => {
+            ItemKind::Vector if !scope.names.has_members => {
                 let error = Diagnostic::error(
                     codes::UNKNOWN_NAME,
                     format!("`{ty}` has no function `{variant}`"),

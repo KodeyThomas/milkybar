@@ -407,7 +407,6 @@ impl<'a, N: Size> Checker<'a, N> {
         if !N::SYMBOLIC {
             return;
         }
-        self.enter_counter();
         for template in self.templates {
             self.define(&template.generics, None, template.span, |this| {
                 for size in template.peers.iter().filter_map(|p| p.size.as_ref()) {

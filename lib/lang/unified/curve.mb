@@ -1,0 +1,225 @@
+import "algebra.mb" as algebra;
+
+const UNCOMPRESSED: u8 = 4;
+
+pub struct Coordinates<T> {
+    x: T,
+    y: T
+}
+
+pub trait Curve {
+    type Base: algebra::Field + algebra::Equal;
+    type Scalar: algebra::PrimeField;
+    const COFACTOR: nat;
+    fn a() -> Self::Base;
+    fn b() -> Self::Base;
+    fn generator() -> Coordinates<Self::Base>;
+}
+
+pub opaque struct Point<C: Curve> {
+    coordinates: Option<Coordinates<C::Base>>
+}
+
+fn exact<const V: nat, const B: usize>() -> UInt<B> {
+    return V;
+}
+
+fn affine<C: Curve>(p: Point<C>) -> Coordinates<C::Base> {
+    return match p.coordinates {
+        Option::Some(c) => c,
+        Option::None => C::generator(),
+    };
+}
+
+fn is_identity<C: Curve>(p: Point<C>) -> bool {
+    return match p.coordinates {
+        Option::Some(c) => false,
+        Option::None => true,
+    };
+}
+
+fn is_on_curve<C: Curve>(p: Coordinates<C::Base>) -> bool {
+    return p.y * p.y == (p.x * p.x + C::a()) * p.x + C::b();
+}
+
+fn has_order<C: Curve>(p: Point<C>) -> bool {
+    if exact::<C::COFACTOR, word_bits(C::COFACTOR + 1)>() == 1 {
+        return true;
+    }
+    let least = exact::<C::Scalar::MODULUS - 1, word_bits(C::Scalar::MODULUS)>();
+    return is_identity(algebra::multiply(least, p) + p);
+}
+
+fn uncompressed<const N: usize>(pair: [u8; N]) -> [u8; 1 + N] {
+    let mut wire = [UNCOMPRESSED; 1 + N];
+    for i in 0..N {
+        wire[1 + i] = pair[i];
+    }
+    return wire;
+}
+
+fn pair_of<T: algebra::Codec>(wire: [u8; 2 * T::SIZE]) -> Option<[T; 2]> {
+    return algebra::Codec::decode(wire);
+}
+
+impl<C: Curve> Point<C> {
+    pub fn new(x: C::Base, y: C::Base) -> Option<Self> {
+        let c = Coordinates { x: x, y: y };
+        if !is_on_curve::<C>(c) {
+            return Option::None;
+        }
+        let p: Point<C> = Point { coordinates: Option::Some(c) };
+        if !has_order(p) {
+            return Option::None;
+        }
+        return Option::Some(p);
+    }
+
+    pub fn coordinates(p: Self) -> Option<Coordinates<C::Base>> {
+        return p.coordinates;
+    }
+}
+
+impl<C: Curve> algebra::Equal for Point<C> {
+    fn equal(a: Self, b: Self) -> bool {
+        return a.coordinates == b.coordinates;
+    }
+}
+
+impl<C: Curve> algebra::Additive for Point<C> {
+    fn zero() -> Self {
+        return Point { coordinates: Option::None };
+    }
+    fn add(a: Self, b: Self) -> Self {
+        if is_identity(a) {
+            return b;
+        }
+        if is_identity(b) {
+            return a;
+        }
+        let p = affine(a);
+        let q = affine(b);
+        let mut rise = q.y - p.y;
+        let mut run = q.x - p.x;
+        if p.x == q.x {
+            if p.y != q.y || p.y == C::Base::zero() {
+                return Point { coordinates: Option::None };
+            }
+            let square = p.x * p.x;
+            rise = square + square + square + C::a();
+            run = p.y + p.y;
+        }
+        let slope = rise / run;
+        let x = slope * slope - p.x - q.x;
+        let y = slope * (p.x - x) - p.y;
+        return Point { coordinates: Option::Some(Coordinates { x: x, y: y }) };
+    }
+}
+
+impl<C: Curve> algebra::AdditiveGroup for Point<C> {
+    fn neg(a: Self) -> Self {
+        return Point {
+            coordinates: match a.coordinates {
+                Option::Some(c) => Option::Some(Coordinates { x: c.x, y: -c.y }),
+                Option::None => Option::None,
+            }
+        };
+    }
+}
+
+impl<C: Curve> algebra::Module for Point<C> {
+    type Scalar = C::Scalar;
+    fn scale(k: Self::Scalar, x: Self) -> Self {
+        return algebra::multiply(C::Scalar::value(k), x);
+    }
+}
+
+impl<C: Curve> algebra::Group for Point<C> {
+    fn generator() -> Self {
+        let g = C::generator();
+        let found = Self::new(g.x, g.y);
+        let checked = 1 / match found {
+            Option::Some(p) => 1,
+            Option::None => 0,
+        };
+        return match found {
+            Option::Some(p) => p,
+            Option::None => Point { coordinates: Option::None },
+        };
+    }
+}
+
+impl<C: Curve<Base: algebra::Codec>> algebra::Codec for Point<C> {
+    const SIZE: usize = 1 + 2 * C::Base::SIZE;
+    fn encode(value: Self) -> Option<[u8; Self::SIZE]> {
+        if is_identity(value) {
+            return Option::None;
+        }
+        let c = affine(value);
+        return match algebra::Codec::encode([c.x, c.y]) {
+            Option::Some(pair) => Option::Some(uncompressed(pair)),
+            Option::None => Option::None,
+        };
+    }
+    fn decode(wire: [u8; Self::SIZE]) -> Option<Self> {
+        let mut pair = [0u8; 2 * C::Base::SIZE];
+        for i in 0..2 * C::Base::SIZE {
+            pair[i] = wire[1 + i];
+        }
+        if wire[0] != UNCOMPRESSED {
+            return Option::None;
+        }
+        return match pair_of::<C::Base>(pair) {
+            Option::Some(c) => Self::new(c[0], c[1]),
+            Option::None => Option::None,
+        };
+    }
+}
+
+field F = 43u256;
+field Zr = 11u256;
+struct Toy {}
+
+impl Curve for Toy {
+    type Base = F;
+    type Scalar = Zr;
+    const COFACTOR: nat = 4;
+    fn a() -> Self::Base {
+        return 1;
+    }
+    fn b() -> Self::Base {
+        return 0;
+    }
+    fn generator() -> Coordinates<Self::Base> {
+        return Coordinates { x: 4, y: 5 };
+    }
+}
+
+type Small = Point<Toy>;
+
+test "a point is on the curve and in the subgroup" {
+    assert(Small::new(4, 5) == Option::Some(Small::generator()));
+    assert(Small::new(4, 6) == Option::None);
+    assert(Small::new(0, 0) == Option::None);
+}
+
+test "the chord and the tangent give the multiples" {
+    let g = Small::generator();
+    assert(3 * g == g + g + g);
+    assert(10 * g == -g);
+    assert(10 * g + g == Small::zero());
+    assert(Small::coordinates(3 * g) == Option::Some(Coordinates { x: 14, y: 36 }));
+}
+
+test "the identity has no encoding" {
+    let g = Small::generator();
+    assert(Small::encode(3 * g) == Option::Some([4u8, 14, 36]));
+    assert(Small::decode([4u8, 14, 36]) == Option::Some(3 * g));
+    assert(Small::encode(Small::zero()) == Option::None);
+}
+
+test "an invalid encoding is not a point" {
+    assert(Small::decode([2u8, 14, 36]) == Option::None);
+    assert(Small::decode([4u8, 14, 79]) == Option::None);
+    assert(Small::decode([4u8, 0, 0]) == Option::None);
+}

@@ -599,6 +599,95 @@ fn h10_an_index_starts_a_field_and_a_single_role_has_index_zero() {
     assert_eq!(held(&run), [1, 11, 16, 10]);
 }
 
+const TALLY: &str = "pub role Tally<const N: usize>(index me, peer desk) {
+    state public slots: [u64; N] = [0u64; N];
+    state public first: u64 = scaled(10u64);
+
+    fn scaled(by: u64) -> u64 { return me * by + N; }
+    fn keep(value: u64) -> u64 effects(state) {
+        slots[me] = value + scaled(100u64);
+        return slots[me];
+    }
+
+    on receive(value: u64) from desk {
+        let kept = keep(value);
+        send kept to desk;
+    }
+}
+
+protocol Tallies {
+    role Worker[3] = Tally<3>(desk = Desk);
+    role One = Tally<1>(desk = Desk);
+
+    role Desk {
+        on receive(value: u64) from Worker[*] {}
+        on receive(value: u64) from One {}
+    }
+}";
+
+#[test]
+fn h10_a_helper_reads_the_index_of_the_instance_that_calls_it() {
+    let held = |run: &Run<Span>, role| -> Vec<u64> {
+        let words = state(run, role).chunks(8);
+        words
+            .map(|word| u64::from_be_bytes(word.try_into().unwrap()))
+            .collect()
+    };
+    let to = |member: &str, value| delivery(1, "Desk", member, "u64", &number(value));
+    let list = [to("Worker[2]", 7), to("Worker[1]", 5), to("One", 4)];
+    let run = replay(TALLY, &list);
+    assert_eq!(messages(&run), [(2, 4, 210), (1, 4, 108), (3, 4, 5)]);
+    assert_eq!(held(&run, 0), [0, 0, 0, 3]);
+    assert_eq!(held(&run, 1), [0, 108, 0, 13]);
+    assert_eq!(held(&run, 2), [0, 0, 210, 23]);
+    assert_eq!(held(&run, 3), [5, 1]);
+}
+
+#[test]
+fn h10_a_template_and_a_role_of_one_name_have_their_own_helpers() {
+    let source = "role T(index me, peer other) { fn f() -> u64 { return me + 1; }
+            on timeout { send f() to other; } }
+        protocol P { role F[2] = T(other = T);
+            role T { state public held: u64 = f(); fn f() -> u64 { return 9; }
+                on receive(x: u64) from F[*] {} } }";
+    let run = replay(source, &[timeout(1, "F[1]")]);
+    assert_eq!(messages(&run), [(1, 2, 2)]);
+    assert_eq!(state(&run, 2), number(9));
+}
+
+#[test]
+fn h10_nothing_hides_or_changes_the_index_in_a_helper() {
+    let changed = |from: &str, to: &str| {
+        assert_eq!(TALLY.matches(from).count(), 1, "{from}");
+        TALLY.replace(from, to)
+    };
+    let with = |helper: &str| changed("fn scaled(", &format!("{helper} fn scaled("));
+    refused(
+        &with("fn same(me: u64) -> u64 { return 1; }"),
+        codes::DUPLICATE,
+        "me",
+    );
+    refused(
+        &with("fn me() -> u64 { return 1; }"),
+        codes::DUPLICATE,
+        "me",
+    );
+    refused(
+        &with("fn other() -> u64 { for me in 0..2 {} return 1; }"),
+        codes::DUPLICATE,
+        "for me in 0..2 {}",
+    );
+    refused(
+        &with("fn next() -> u64 { me = 2; return me; }"),
+        codes::IMMUTABLE,
+        "me",
+    );
+    let hidden = changed("let kept = keep(", "let me = 0u64; let kept = keep(");
+    refused(&hidden, codes::DUPLICATE, "keep(value)");
+    let sized = changed("let kept = keep(", "let kept = keep<3>(");
+    refused(&sized, codes::ARITY, "keep<3>(value)");
+}
+
 #[test]
 fn h10_an_index_does_not_hide_another_name() {
     let template = |formals: &str, body: &str| {
@@ -976,8 +1065,9 @@ fn a_wildcard_route_is_one_line_of_the_plan() {
 fn a_template_of_another_module_keeps_its_names() {
     use milkybar_proto::plan::compile;
     let library = "const STEP: u64 = 5; fn bump(x: u64) -> u64 { return x + STEP; }
-        pub role Bumper(peer desk) { state public n: u64 = STEP;
-            on timeout { set n = bump(n); send n to desk; } }
+        pub role Bumper(index me, peer desk) { state public n: u64 = STEP;
+            fn next() -> u64 effects(state) { n = bump(n) + me; return n; }
+            on timeout { let sent = next(); send sent to desk; } }
         role Hidden() { on timeout {} }";
     let root = "import \"library.mb\" as lib; const STEP: u64 = 1;
         protocol P { role B[2] = lib::Bumper(desk = D);
@@ -991,7 +1081,7 @@ fn a_template_of_another_module_keeps_its_names() {
     };
     let program = compiled(root).unwrap_or_else(|r| panic!("{:?}", r.diagnostics));
     let run = common::events::run(&events(&program), &[timeout(1, "B[1]")]);
-    assert_eq!(messages(&run), [(1, 2, 10)]);
+    assert_eq!(messages(&run), [(1, 2, 11)]);
     assert_eq!([state(&run, 0), state(&run, 2)], [number(5), number(1)]);
     let Err(rejected) = compiled(&root.replace("lib::Bumper(desk = D)", "lib::Hidden()")) else {
         panic!("a private template is used");

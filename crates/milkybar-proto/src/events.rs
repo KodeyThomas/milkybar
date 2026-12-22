@@ -644,7 +644,8 @@ impl Machine {
             },
         ) = (trigger, &event.input)
         {
-            if let Some((path, defect)) = from.encoding.defect(wire) {
+            // The entry itself rejects bytes from which the module of an opaque type reads no value.
+            if let Some((path, defect)) = from.encoding.defect(wire, &|_, _| true) {
                 let component = format!("{name}{path}");
                 return Ok(Some(Cause::Malformed { component, defect }));
             }

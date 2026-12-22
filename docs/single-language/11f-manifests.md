@@ -2,9 +2,11 @@
 
 [Plan](README.md) / [Tools](11-tools.md) / [Persistent artifacts](SPEC.md#persistent-artifact-compatibility)
 
-**Stage** — D5. **Owner** — CLI and lowering. **Depends on** — the [preview commands](09d-cli.md) (P9). Related calls need [D4](11e-diagnostics.md). **Status** — partly delivered. The rest is proposed here and not implemented.
+**Stage** — D5. **Owner** — CLI and lowering. **Depends on** — the [preview commands](09d-cli.md) (P9). Related calls need [D4](11e-diagnostics.md). **Status** — implemented.
 
 ## Problem
+
+This section describes builds before D5.
 
 A protocol that runs from source and from its build should fail in the same way. Take `rates.mb` and `share` from [D4](11e-diagnostics.md#problem) and call `share(heads)` in a step with zero heads:
 
@@ -15,7 +17,7 @@ A protocol that runs from source and from its build should fail in the same way.
 
 [V2](SPEC.md#execution) asks for the original site of an executed failure, also in a called function. The build cannot give one, because its manifests record too little:
 
-| Failure in a build | Reported today | Missing in |
+| Failure in a build | Reported then | Missing in |
 |---|---|---|
 | Trap in the root | No place, although the map has the line | `run`. The map has no column or byte range. |
 | Trap in an imported module | No place | `milkybar-lower-map-1`, which records line 0 for every other file |
@@ -31,13 +33,14 @@ A protocol that runs from source and from its build should fail in the same way.
 |---|---|---|---|
 | `build.json` with its inventories, checked before execution | [O7, O8](SPEC.md#persistent-artifact-compatibility), C61, C62 | `68bfbd65` | [unified_cli.rs](../../crates/milkybar-cli/tests/unified_cli.rs) `a_build_records_its_inputs_and_repeats_exactly`, `c61_a_changed_payload_is_rejected_before_execution`, `c62_an_unknown_or_inconsistent_build_never_runs`, `a_build_does_not_follow_symlinks` |
 | Safe publication | [O9](SPEC.md#persistent-artifact-compatibility), [01a](01a-outputs.md) | `68bfbd65` | [bundle.rs](../../crates/milkybar-cli/src/unified/bundle.rs) `a_failure_after_the_first_artifact_keeps_the_selected_build` |
-| One source map per artifact | [O9](SPEC.md#persistent-artifact-compatibility) | `6de137b0` | [unified_cli.rs](../../crates/milkybar-cli/tests/unified_cli.rs) `a_build_shares_one_source_map_per_artifact_and_reads_older_ones` |
+| One source map per artifact | [O9](SPEC.md#persistent-artifact-compatibility) | `6de137b0` | [unified_cli.rs](../../crates/milkybar-cli/tests/unified_cli.rs) `a_build_shares_one_source_map_per_artifact` |
 | The contract mode | [O7](SPEC.md#persistent-artifact-compatibility), [F2](SPEC.md#properties) | `0630c20c` | The same file, `a_false_contract_rejects_an_entry_of_a_run_and_of_its_build` |
 | Threats and goals. What the format cannot record is unsupported. | [O9](SPEC.md#persistent-artifact-compatibility), C124 | `a495c637` | The same file, `c124_goals_change_no_run_and_a_build_records_them`, `a_build_refuses_a_declaration_that_its_manifest_cannot_record` |
 | An unknown format of an entry manifest or a map is `unsupported` | [O7](SPEC.md#persistent-artifact-compatibility), [S2](SPEC.md#status), C62, D5-5 | [#441](https://github.com/KodeyThomas/milkybar/pull/441) | The same file, `d5_5_an_unknown_entry_manifest_format_is_unsupported`, `d5_5_an_unknown_source_map_format_is_unsupported` |
 | Readers for legacy artifacts | [O7](SPEC.md#persistent-artifact-compatibility), C60 | `68bfbd65` | The same file, `c60_legacy_artifacts_keep_their_reader` |
 | The [library manifest](08-library.md#scope), from which the compiler embeds `std/` | [N1](SPEC.md#names) | `840ba7de`, `b5ebc2b4` | [stdlib_manifest.rs](../../crates/milkybar-lang/tests/stdlib_manifest.rs) `the_manifest_lists_every_library_file`, `a_bad_entry_is_rejected_by_name` |
 | The [project file](11a-project.md), stage D6 | [O10–O12](SPEC.md#project-files), C151–C159 | `ce7158ba` | [project.rs](../../crates/milkybar-cli/tests/unified/project.rs) |
+| Sites of failures in a build, with the calls that led to them | [V2, V3](SPEC.md#execution), [O7–O9](SPEC.md#persistent-artifact-compatibility), C172–C176 | [#449](https://github.com/KodeyThomas/milkybar/pull/449) | [builds.rs](../../crates/milkybar-cli/tests/unified/builds.rs) `d5_1_…` to `d5_8_…` |
 
 ## The formats
 
@@ -63,7 +66,7 @@ The byte ranges, lines and columns are those of the example. The digest is cut, 
 |---|---|
 | `sources` | Logical paths, each also in `sources` of `build.json` |
 | `sites` | Distinct sites as source, first byte, end, line and column ([L2](SPEC.md#source)) |
-| `functions` | Name, first position, end and site of the declaration. The site is null for a generated wrapper. |
+| `functions` | Name, first position, end and site of the declaration. The site is null for code that no source declares, such as the wrapper of an entry. |
 | `positions` | Position in the bytecode and its site. If several have one position, the last is the one that a run from source reports. |
 | `operators` | The sites that are calls of an operator's implementation |
 
@@ -72,11 +75,11 @@ The byte ranges, lines and columns are those of the example. The digest is cut, 
 | Field | Meaning |
 |---|---|
 | `rejection_tags` | Tag, function, site, scope and blame. The blame is null, `["precondition", site]` with the call or null for the host, or `["postcondition", site]` with the return. |
-| `inbox` | For each message that the entry receives, in the order of the protocol manifest, the site where it is sent |
+| `inbox` | For each message that the entry receives, in the order of the protocol manifest, the site where it is sent. Empty for a handler, because several statements can send what it receives. |
 
 ## Decisions
 
-D5 implements every row, with the related sites of calls that [D4](11e-diagnostics.md) gives a run from source. D5-5 is [delivered](#what-is-delivered).
+D5 implements every row, with the related sites of calls that [D4](11e-diagnostics.md) gives a run from source. The user approved the new formats, a build without source text and unlisted files that are ignored. The [approved choices](11-tools.md#approved-choices) have the rejected alternatives.
 
 | Decision | Rule | Cases |
 |---|---|---|
@@ -90,25 +93,14 @@ D5 implements every row, with the related sites of calls that [D4](11e-diagnosti
 | Sites explain a failure and never decide one. Bytecode, gas, deliveries and outcomes stay the same. The build gets another name once, because its manifests change. | [O1](SPEC.md#outcomes), [O7](SPEC.md#persistent-artifact-compatibility), C01, C02 | D5-7 |
 | Equal inputs give equal bytes. Sites are sorted by source, start and end. | [O8](SPEC.md#persistent-artifact-compatibility), [V3](SPEC.md#execution) | D5-7 |
 
-## Choices to approve
-
-| Question | Proposal | Alternative |
-|---|---|---|
-| Extend the formats or replace them? | New versions. An older compiler then refuses the build ([O7](SPEC.md#persistent-artifact-compatibility), D5-5). | Add fields to map 1. An older compiler ignores them, and every line is recorded twice. |
-| Does the build contain the source text? | No. A build runs without its sources ([O8](SPEC.md#persistent-artifact-compatibility), D5-3). | Copy the sources, so that the terminal can show the line. A build would then publish code that its author may not want to give away. |
-| Is a file that `build.json` does not list an error? | No. `run` never reads it, as today ([O8](SPEC.md#persistent-artifact-compatibility), D5-8). | Refuse the build. A hidden file from a file manager would then break an immutable build. |
-
-## Conflict to settle in the specification
-
-[O9](SPEC.md#persistent-artifact-compatibility) names `milkybar-lower-manifest-3` and `milkybar-lower-map-1` as the formats of a shared map. The change that implements D5 adds the new versions there and says which commands write which. It also updates the list of formats that stay in [01c](01c-legacy-retirement.md#what-can-be-deleted) and gives the cases below the next free C numbers. The rules for the content of a build do not change.
-
 ## Implementation
 
-1. Report an unknown nested format as `unsupported`. This is [delivered](#what-is-delivered). It needed no approval, because O7 already requires it.
-2. Write and read the two formats in [exec.rs](../../crates/milkybar-cli/src/exec.rs), next to the current ones. Keep one reader for each file and turn both versions into the same value.
-3. Let `run_build` in [unified.rs](../../crates/milkybar-cli/src/unified.rs) place its findings as a run from source does. Both should share the code that turns a cause into a finding, so that they cannot differ. Remove the line from the message where a site replaces it.
-4. After D4, find the open calls of a failed entry by the same second execution, with the sites of the map.
-5. Record the new map and sidecar sizes in the [scaling baseline](01b-scaling.md#gate) and explain them in the review. The line tables and the passes over an artifact stay the same in number. A function build gains one file, its map.
+1. [exec.rs](../../crates/milkybar-cli/src/exec.rs) writes and reads every format. One reader turns all versions into the same value. The older ones have no sites, only lines of the root.
+2. A [source map without text](../../crates/milkybar-lang/src/span.rs) holds the files of a build and the lines and columns of their recorded sites. The code that prints a diagnostic takes it like the sources of a run.
+3. [session.rs](../../crates/milkybar-cli/src/unified/session.rs) turns the cause of a failure into a finding, for a run from source and for a build. Both find the open calls through [`Sites`](../../crates/milkybar-lower/src/lib.rs), by the second execution of D4.
+4. The [scaling baseline](01b-scaling.md#gate) records the new sizes. The line tables and the passes over an artifact stay the same in number. A function build has one more file, its map.
+
+[O9](SPEC.md#persistent-artifact-compatibility) names the formats and the commands that write them. The [retirement plan](01c-legacy-retirement.md#what-can-be-deleted) lists the ones that stay.
 
 ## Not in this stage
 
@@ -120,6 +112,8 @@ D5 implements every row, with the related sites of calls that [D4](11e-diagnosti
 | A command that prints a manifest | Not planned. The files are JSON. |
 
 ## Acceptance
+
+C172 covers D5-1 and D5-2, C173 D5-3, C174 D5-4, C62 D5-5, C175 D5-6, and C176 D5-7 and D5-8.
 
 | Case | Input | Expected observation |
 |---|---|---|

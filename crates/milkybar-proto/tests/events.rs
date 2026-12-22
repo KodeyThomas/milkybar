@@ -101,6 +101,85 @@ fn c24_now_is_the_tick_of_the_event_in_the_whole_handler() {
     refused(&helper, "L0203", "now()");
 }
 
+const CLOCK: &str = "protocol P {
+    role Clock {
+        state public count: u64 = 0;
+        fn tick() -> u64 effects(time) { return now(); }
+        fn stamp(extra: u64) -> u64 effects(state, time) {
+            count = count + 1;
+            return tick() + count + extra;
+        }
+        on timeout {
+            let first = tick();
+            send first to Desk;
+            send tick() to Desk;
+            let stamped = stamp(first);
+            send stamped to Desk;
+            assert count < 3;
+        }
+    }
+    role Desk { on receive(tick: u64) from Clock {} }
+}";
+
+#[test]
+fn c24_a_time_helper_reads_the_tick_in_a_handler_and_not_in_a_step() {
+    let run = replay(CLOCK, &[7, 7, 9].map(|tick| timeout(tick, "Clock")));
+    assert_eq!(sent(&run), [7, 7, 15, 7, 7, 16]);
+    assert_eq!(state(&run, 0), 2u64.to_be_bytes());
+    let End::Stopped {
+        at: Place::Dispatch(2),
+        cause: Cause::Rejected(at),
+    } = run.end
+    else {
+        panic!("{:?}", run.end);
+    };
+    assert_eq!(&CLOCK[at.start..at.end], "assert count < 3");
+
+    let step = "protocol P { role A { fn tick() -> u64 effects(time) { return now(); } }
+        role B {} step s { A { let t = tick(); } A -> B: t; } }";
+    refused(step, "L0464", "tick()");
+    let setup = CLOCK.replace("on timeout", "let start = tick(); on timeout");
+    refused(&setup, "L0464", "tick()");
+    let verify = CLOCK.replace(
+        "Clock {} }\n}",
+        "Clock {} }\n verify Clock { assert tick() == 9; } }",
+    );
+    refused(&verify, "L0464", "tick()");
+}
+
+#[test]
+fn e7_a_helper_reads_the_time_with_its_permission_only() {
+    let pure = CLOCK.replace("u64 effects(time)", "u64");
+    refused(&pure, "L0464", "now()");
+    let state = CLOCK.replace("effects(state, time)", "effects(state)");
+    refused(&state, "L0464", "tick()");
+    let time = CLOCK.replace("effects(state, time)", "effects(time)");
+    refused(&time, "L0464", "count");
+}
+
+#[test]
+fn e6_a_helper_updates_a_field_once_on_a_path_of_a_handler() {
+    let calls = |body: &str| worker("fn next() effects(state) { n = n + 1; }", body);
+    for body in [
+        "next(); next();",
+        "set n = 5; next();",
+        "if m == 1 { next(); } next();",
+        "for i in 0..2 { next(); }",
+    ] {
+        let found = refusals(&calls(body));
+        assert_eq!(found, [("M0226", "next()".to_string())], "{body}");
+    }
+    let run = replay(
+        &calls("if m == 1 { next(); } else { set n = 9; }"),
+        &[1, 1, 2].map(|m| delivery(1, "D", "W", "u8", &[m])),
+    );
+    assert_eq!(state(&run, 0), 9u64.to_be_bytes());
+    let twice = worker("fn next() effects(state) { n = 1; n = 2; }", "next();");
+    let found = refusals(&twice);
+    assert!(matches!(&found[..], [("M0226", _)]), "{found:?}");
+    refused(&calls("send next() to D;"), "L0460", "next()");
+}
+
 const SAMPLER: &str = "protocol Sampling {
     role Sampler {
         state public kept: u64 = 0u64;
@@ -454,6 +533,48 @@ fn a_group_works_in_handlers_with_explicit_releases() {
             ..
         }
     ));
+}
+
+#[test]
+fn m25_a_handler_receives_and_sends_an_opaque_value_in_its_own_encoding() {
+    let source = "import \"std/algebra.mb\" as algebra;
+        opaque struct Even { v: u8 }
+        fn next(e: Even) -> Even { return Even { v: e.v + 2 }; }
+        impl algebra::Codec for Even {
+            const SIZE: usize = 2;
+            fn encode(value: Self) -> Option<[u8; Self::SIZE]> {
+                if value.v == 6 { return Option::None; }
+                return Option::Some([value.v, 255u8]);
+            }
+            fn decode(wire: [u8; Self::SIZE]) -> Option<Self> {
+                if wire[0] % 2 == 1 { return Option::None; }
+                return Option::Some(Even { v: wire[0] });
+            }
+        }
+        protocol P {
+            role A { state public last: Even = Even { v: 0 };
+                on receive(e: Even) from B { set last = next(e); send next(e) to B; } }
+            role B { on receive(e: Even) from A {} } }";
+    let run = replay(source, &[delivery(1, "B", "A", "Even", &[2, 255])]);
+    assert_eq!(run.end, End::Complete);
+    assert_eq!(run.messages[0].payload, [4, 255]);
+    assert_eq!(state(&run, 0), [4]);
+    for payload in [[3, 255], [2, 0], [4, 255]] {
+        let run = replay(source, &[delivery(1, "B", "A", "Even", &payload)]);
+        let end = &run.end;
+        assert!(
+            matches!(
+                end,
+                End::Stopped {
+                    at: Place::Dispatch(0),
+                    cause: Cause::Rejected(_)
+                }
+            ),
+            "{payload:?}: {end:?}"
+        );
+        assert_eq!(state(&run, 0), [0]);
+        assert!(run.messages.is_empty());
+    }
 }
 
 fn worker(fields: &str, body: &str) -> String {

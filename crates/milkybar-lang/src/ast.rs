@@ -384,6 +384,21 @@ pub struct Program {
     pub scopes: Vec<TraitScope>,
 }
 
+impl Stmt {
+    pub fn span(&self) -> Span {
+        match self {
+            Self::Let { span, .. }
+            | Self::Assign { span, .. }
+            | Self::If { span, .. }
+            | Self::For { span, .. }
+            | Self::Return { span, .. }
+            | Self::Assert { span, .. } => *span,
+            Self::Expr(e) => e.span(),
+            Self::Block(block) => block.span,
+        }
+    }
+}
+
 #[derive(Debug, Clone)]
 pub struct Block {
     pub stmts: Vec<Stmt>,

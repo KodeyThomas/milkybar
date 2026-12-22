@@ -20,18 +20,6 @@ const REFUSED: &[(&str, &str, &str, &str)] = &[
         "A -> B: x;",
         " } }",
     ),
-    (
-        "Groups and pairings",
-        "",
-        "import \"std/curve.mb\" as curve;",
-        "",
-    ),
-    (
-        "Role helpers",
-        "protocol P { role A { ",
-        "fn next() -> u64 effects(state) { return 1; }",
-        " } role B {} }",
-    ),
     ("Helpers", "fn f(", "x: Scalar", ") {}"),
     (
         "Symmetric",
