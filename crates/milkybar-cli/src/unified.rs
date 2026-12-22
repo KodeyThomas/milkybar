@@ -28,22 +28,23 @@ use milkybar_lower::{
 };
 use milkybar_proto::AssertKind;
 use milkybar_proto::artifact::Artifacts;
+use milkybar_proto::encoding::Encoding;
 use milkybar_proto::manifest::{artifact_path, direct_to_json};
 use milkybar_proto::plan::{Direct, Oversized, Program};
 use milkybar_source::Stage;
-use milkybar_vm::verifier::RejectReason;
+use milkybar_vm::verifier::{ISA_VERSION, RejectReason};
 use milkybar_vm::{Outcome, Profile, VerifiedArtifact};
 
 use crate::exec::{ArtifactSidecar, map_path, sidecar_json, sidecar_path};
 use crate::flags::{Args, usage};
 use crate::lower::{ReportSites, hex_of};
 use crate::timing::{phase, work_counts};
-use crate::vm_run::named_profile;
+use crate::vm_run::{faults, named_profile, print_gas};
 use bundle::{BYTECODE, Draft, ENTRY_MANIFEST, Kind, PROTOCOL_MANIFEST, Payload, SOURCE_MAP};
 pub(crate) use bundle::{Invalid, unsupported};
 use property::{Cases, Engine, Sampling, evaluate};
 use report::{Finding, Report, Status};
-use session::{Cause, Runnable, describe_stop, own_rejections};
+use session::{Cause, Faults, Runnable, describe_stop, own_rejections};
 
 const ANALYSIS: [Stage; 5] = [
     Stage::Parse,
@@ -59,6 +60,7 @@ enum Action<'a> {
     Check(Option<Profile>),
     Test {
         profile: Option<Profile>,
+        interpreter: InterpOptions,
         max_cases: u64,
         samples: Option<Samples>,
     },
@@ -69,7 +71,7 @@ enum Action<'a> {
     },
     Run {
         profile: Profile,
-        seed: Option<[u8; 32]>,
+        session: session::Request,
     },
     Audit,
     Inspect,
@@ -122,14 +124,7 @@ pub fn requested(cmd: &str, args: &Args) -> bool {
             "needs --unified",
         ),
         ("run", true) => (
-            &[
-                "--tamper",
-                "--drop",
-                "--unchecked",
-                "--trace",
-                "--full-values",
-                "--engine",
-            ],
+            &["--unchecked", "--engine"],
             "is not available with --unified",
         ),
         ("test" | "build" | "audit" | "inspect", false) => {
@@ -225,11 +220,24 @@ impl<'a> Request<'a> {
                     );
                 }
                 let interpreter = args.has("--interpreter");
+                let limits = ["--fuel", "--mem", "--depth"];
                 if interpreter {
                     refuse_profile(cmd, args, "cannot be used with --interpreter");
+                } else if let Some(limit) = limits.into_iter().find(|flag| args.has(flag)) {
+                    usage(cmd, &format!("`{limit}` needs --interpreter"));
                 }
+                let [fuel, mem, depth] = limits.map(count);
+                let defaults = InterpOptions::default();
                 Action::Test {
                     profile: (!interpreter).then(profile),
+                    interpreter: InterpOptions {
+                        fuel: fuel.unwrap_or(defaults.fuel),
+                        mem_bytes: mem.unwrap_or(defaults.mem_bytes),
+                        call_depth: depth.map_or(defaults.call_depth, |depth| {
+                            u32::try_from(depth).unwrap_or(u32::MAX)
+                        }),
+                        isa: ISA_VERSION,
+                    },
                     max_cases: max_cases.unwrap_or(MAX_CASES),
                     samples: samples.map(|requested| Samples { requested, seed }),
                 }
@@ -241,7 +249,12 @@ impl<'a> Request<'a> {
             },
             "run" => Action::Run {
                 profile: profile(),
-                seed,
+                session: session::Request {
+                    seed,
+                    faults: faults(args),
+                    trace: args.has("--trace"),
+                    full_values: args.has("--full-values"),
+                },
             },
             "audit" => Action::Audit,
             "inspect" if args.has("--ir") => Action::Inspect,
@@ -292,8 +305,8 @@ pub fn main(cmd: &str, args: &Args) -> ! {
     }
     let request = Request::from_flags(cmd, args);
     let path = Path::new(request.path);
-    let status = match request.action {
-        Action::Run { seed, .. } if path.is_dir() => {
+    let status = match &request.action {
+        Action::Run { session, .. } if path.is_dir() => {
             refuse_profile(
                 cmd,
                 args,
@@ -305,7 +318,13 @@ pub fn main(cmd: &str, args: &Args) -> ! {
                     "`--contracts` cannot change a finished build, which records its own mode",
                 );
             }
-            run_build(path, request.json, seed)
+            if session.trace {
+                usage(
+                    cmd,
+                    "`--trace` needs the source, since a build does not record the types that a role holds",
+                );
+            }
+            run_build(path, request.json, session)
         }
         _ => request.fulfil(),
     };
@@ -396,6 +415,34 @@ pub fn plain_check(root: &str, loaded: Loaded) -> (Result<Program, SourceMap>, F
             (Ok(program), findings)
         }
         Err((sources, findings)) => (Err(sources), findings),
+    }
+}
+
+/// The program of a root whose functions a tool runs one at a time, after every check that a
+/// `check` without `--all` makes.
+pub fn functions(path: &str, max_integer_bits: u64) -> Program {
+    let (display, text) = crate::root::read_input(path, None).unwrap_or_else(|message| {
+        eprintln!("error: {message}");
+        process::exit(1)
+    });
+    let root = crate::root::logical_root(display);
+    let loaded = preview::check_within(&root, max_integer_bits, |path| {
+        crate::root::module_text(&root, &text, path)
+    });
+    let (program, findings) = plain_check(&root, loaded);
+    let sources = program
+        .as_ref()
+        .map_or_else(|sources| sources, Program::sources);
+    for (_, finding) in &findings {
+        finding.print(sources);
+    }
+    let errors = findings.iter().filter(|(_, f)| f.is_error()).count();
+    match program {
+        Ok(program) if errors == 0 => program,
+        _ => {
+            eprintln!("\n{errors} error(s)");
+            process::exit(1)
+        }
     }
 }
 
@@ -579,14 +626,18 @@ fn perform(report: &mut Report, action: &Action, contracts: bool, root: &str, lo
         Action::Check(Some(profile)) => compiler.check(report, unlowered, profile),
         Action::Test {
             profile,
+            interpreter,
             max_cases,
             samples,
-        } => compiler.test(report, profile.as_ref(), *max_cases, samples.as_ref()),
+        } => {
+            let samples = samples.as_ref();
+            compiler.test(report, profile.as_ref(), interpreter, *max_cases, samples);
+        }
         Action::Build { out, profile, .. } => match target {
             Target::Protocol => compiler.build_protocol(report, unlowered, profile, out),
             Target::Function(name) => compiler.build_function(report, name, profile, out),
         },
-        Action::Run { profile, seed } => compiler.run(report, unlowered, profile, *seed),
+        Action::Run { profile, session } => compiler.run(report, unlowered, profile, session),
         Action::Audit => {
             if !report.settle(Stage::Lower, &unlowered, sources) {
                 return;
@@ -865,6 +916,7 @@ impl Compiler<'_> {
         &self,
         report: &mut Report,
         profile: Option<&Profile>,
+        interpreter: &InterpOptions,
         max_cases: u64,
         samples: Option<&Samples>,
     ) {
@@ -884,8 +936,12 @@ impl Compiler<'_> {
             report.settle(Stage::Test, &[nothing], self.sources);
             return;
         }
+        let mut gas = Vec::new();
         let (results, engine) = match profile {
-            None => (self.interpret_tests(), Engine::Interpreter(program)),
+            None => (
+                self.interpret_tests(interpreter),
+                Engine::Interpreter(program, interpreter),
+            ),
             Some(profile) => {
                 let mut lowering = Lowering::new(&self.checked.program, profile, Vec::new());
                 let sampling = samples.is_some();
@@ -909,7 +965,10 @@ impl Compiler<'_> {
                 let results = (tests.iter())
                     .map(|(test, driver)| {
                         let outcome = execute("the test", test.span, driver, &[], profile);
-                        let note = outcome.map(|run| format!("gas {}", run.gas_used));
+                        let note = outcome.map(|run| {
+                            gas.push((test.name.clone(), run.gas_used));
+                            format!("gas {}", run.gas_used)
+                        });
                         (test.name.clone(), note)
                     })
                     .collect();
@@ -933,6 +992,11 @@ impl Compiler<'_> {
                 }
             }
         }
+        let gas: Vec<_> = gas
+            .iter()
+            .map(|(name, gas)| (name.as_str(), *gas))
+            .collect();
+        report.test_gas(&gas);
         if selects_tests {
             report.settle(Stage::Test, &failures, self.sources);
         }
@@ -978,9 +1042,9 @@ impl Compiler<'_> {
         report.progress(summary);
     }
 
-    fn interpret_tests(&self) -> Vec<(String, Result<String, Finding>)> {
+    fn interpret_tests(&self, options: &InterpOptions) -> Vec<(String, Result<String, Finding>)> {
         let program = self.program;
-        let results = milkybar_lang::run_tests(program, &InterpOptions::default());
+        let results = milkybar_lang::run_tests(program, options);
         (program.tests.iter().zip(results))
             .map(|(test, result)| {
                 let outcome = interpreted("the test", test.span, &result.outcome);
@@ -994,7 +1058,7 @@ impl Compiler<'_> {
         report: &mut Report,
         unlowered: Vec<Finding>,
         profile: &Profile,
-        seed: Option<[u8; 32]>,
+        session: &session::Request,
     ) {
         let mut lowering = Lowering::new(&self.checked.program, profile, unlowered);
         let artifacts = self.protocol(&mut lowering);
@@ -1026,8 +1090,11 @@ impl Compiler<'_> {
             unencodable: unencodable.collect(),
             global_lines: global.map(|tag| line(tag).to_string()).collect(),
         };
-        let run = runnable.run(profile, seed);
-        report.progress(run.transcript.trim_end());
+        let encoding = |message| direct.message_encoding(message);
+        let Some(run) = run_session(report, &runnable, profile, session, encoding, Some(direct))
+        else {
+            return;
+        };
         let place = |cause: &Cause| match cause {
             Cause::Rejected { tag, .. } => Some(tag.span),
             Cause::Blocked { message, .. } => Some(direct.message_span(*message)),
@@ -1321,7 +1388,37 @@ fn execute(
     Err(Finding::at(status, error))
 }
 
-fn run_build(dir: &Path, json: bool, seed: Option<[u8; 32]>) -> i32 {
+/// Runs a session and prints its transcript and trace. Without a run, the `execute` stage has
+/// failed because a fault that the user asked for has nothing to change.
+fn run_session(
+    report: &mut Report,
+    runnable: &Runnable,
+    profile: &Profile,
+    session: &session::Request,
+    encoding: impl Fn(usize) -> Encoding,
+    traced: Option<&Direct>,
+) -> Option<session::Run> {
+    let faults = match Faults::new(&session.faults, &runnable.schedule, encoding) {
+        Ok(faults) => faults,
+        Err(message) => {
+            let nothing = Finding::unplaced(Status::Failed, codes::NO_SELECTION, message);
+            report.settle(Stage::Execute, &[nothing], &SourceMap::default());
+            return None;
+        }
+    };
+    let traced = traced.filter(|_| session.trace);
+    let run = runnable.run(profile, session.seed, &faults, traced);
+    report.transcript(&run.transcript, session.full_values);
+    if session.trace {
+        let gas: Vec<_> = (run.gas.iter())
+            .map(|(symbol, gas)| (symbol.as_str(), *gas))
+            .collect();
+        print_gas(&gas);
+    }
+    Some(run)
+}
+
+fn run_build(dir: &Path, json: bool, session: &session::Request) -> i32 {
     let stages = vec![Stage::Verify, Stage::Execute];
     let mut report = Report::begin("run", &dir.to_string_lossy(), stages, json);
     let nowhere = SourceMap::default();
@@ -1342,8 +1439,18 @@ fn run_build(dir: &Path, json: bool, seed: Option<[u8; 32]>) -> i32 {
     };
     report.settle(Stage::Verify, &[], &nowhere);
     let runnable = bundle.runnable();
-    let run = runnable.run(&bundle.profile, seed);
-    report.progress(run.transcript.trim_end());
+    let encoding = |message| bundle.message_encoding(message);
+    let run = run_session(
+        &mut report,
+        &runnable,
+        &bundle.profile,
+        session,
+        encoding,
+        None,
+    );
+    let Some(run) = run else {
+        return report.finish();
+    };
     let findings: Vec<_> = (run.troubles.iter())
         .map(|cause| {
             let (status, code, message) = cause.describe(&runnable, &bundle.profile);

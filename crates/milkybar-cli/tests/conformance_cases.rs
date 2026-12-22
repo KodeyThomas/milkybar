@@ -11,7 +11,7 @@ const PAGE: &str = "10a-conformance.md";
 
 const SCAN: &str = "Scan of a unified root";
 
-const REFUSED: [(&str, &str, &str, &str); 9] = [
+const REFUSED: &[(&str, &str, &str, &str)] = &[
     ("Rational numbers", "fn f(", "x: Rational<i8>", ") {}"),
     (
         "Vectors and matrices",
@@ -221,7 +221,7 @@ fn what_a_case_waits_for_is_still_refused() {
         !scan.status.success() && errors.contains("unknown flag '--unified'"),
         "{SCAN} is accepted; cover its cases as {PAGE} describes: {errors}"
     );
-    for (name, before, construct, after) in REFUSED {
+    for &(name, before, construct, after) in REFUSED {
         let source = format!("{before}{construct}{after}");
         let result = compile("main.mb", |path| {
             (path == "main.mb").then(|| source.clone())
