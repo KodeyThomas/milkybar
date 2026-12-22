@@ -842,6 +842,7 @@ impl<'t> Parser<'t> {
             labels.push(' ');
             base = self.expect_ident("a type name")?;
         }
+        let is_sized = matches!(base.as_str(), "UInt" | "Int");
         let base = labels + &base;
         if let [lt, width, gt, ..] = &self.tokens[self.pos.min(self.tokens.len())..]
             && let (
@@ -854,6 +855,14 @@ impl<'t> Parser<'t> {
         {
             self.pos += 3;
             return Ok(format!("{base}<{digits}>"));
+        }
+        if is_sized && self.at(&TokenKind::Lt) {
+            let start = self.pos + 1;
+            self.parse_const_args()?;
+            let width: Vec<_> = (self.tokens[start..self.pos - 1].iter())
+                .map(|token| token.text)
+                .collect();
+            return Ok(format!("{base}<{}>", width.join(" ")));
         }
         Ok(base)
     }
@@ -1409,6 +1418,11 @@ mod tests {
         assert_eq!(parse("x as u64 + 1"), "(+ cast:u64(name:x) int:10:1)");
         assert_eq!(parse("x as Bytes<32>"), "cast:Bytes<32>(name:x)");
         assert_eq!(parse("x as [u8; 4]"), "cast:[u8; 4](name:x)");
+        assert_eq!(
+            parse("x as UInt<2 * B> >> 1 < y as Int<(N + 1) * 256>"),
+            parse("((x as UInt<2 * B>) >> 1) < (y as Int<(N + 1) * 256>)"),
+        );
+        assert_eq!(parse("x as UInt<2 * B>"), "cast:UInt<2 * B>(name:x)");
         assert_eq!(
             parse("x as secret public u8 + 1"),
             "(+ cast:secret public u8(name:x) int:10:1)"
