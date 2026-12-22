@@ -114,6 +114,7 @@ form, such as `Scalar(<hex>)`. A goal object has:
 | `line` | number | its line in the file |
 | `verdict` | string | `HOLDS`, `ATTACK`, `UNKNOWN`, `UNSUPPORTED` or `VACUOUS` |
 | `reason` | string | the text printed under the verdict |
+| `assumption` | string | `HOLDS` only: independent random draws of at least 128 bits are uniform and unguessable |
 | `derivation` | array of strings | `ATTACK` only: how the attacker derives the claim |
 | `attack_trace` | object | `ATTACK` only, below |
 | `vm_replay` | object | `ATTACK` only, below |

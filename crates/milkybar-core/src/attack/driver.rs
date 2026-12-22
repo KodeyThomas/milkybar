@@ -1512,6 +1512,15 @@ pub(super) fn attack_in<R: RngCore + CryptoRng, F: Field, S: RunSource<F>>(
             }
         }
     }
+    for (result, goal) in results.iter_mut().zip(&proto.goals) {
+        if let Verdict::Holds(why) = &mut result.verdict {
+            if let Some(reason) = super::low_entropy::reason(proto, &goal.kind) {
+                result.verdict = Verdict::Unknown(reason);
+            } else {
+                why.push_str(&format!("; {}", super::low_entropy::HOLDS_ASSUMPTION));
+            }
+        }
+    }
     if proto.goals.is_empty() {
         notes.push("no goals declared; add `goal ...;` lines to check something".into());
     }
