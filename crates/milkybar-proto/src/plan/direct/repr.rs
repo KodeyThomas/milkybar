@@ -6,7 +6,7 @@ use milkybar_lang::ir::{ByteOrder, FieldFn};
 use milkybar_lang::{Bits, U256, ast, ir};
 
 use super::At;
-use crate::Ty;
+use crate::{DRAW_LEN, Ty};
 
 const MAX_LEN: usize = u32::MAX as usize;
 const MAX_PARTS: usize = 1 << 12;
@@ -31,25 +31,29 @@ pub enum Repr {
 #[derive(Clone, Copy)]
 pub(super) enum Source<'a> {
     Message,
-    State { reason: &'a str },
+    State { reason: Option<&'a str> },
+    Draw { reason: Option<&'a str> },
 }
 
 impl Source<'_> {
     fn byte(self, at: At, index: Expr) -> Expr {
-        match self {
-            Self::Message => at.index("msgs", index),
-            Self::State { .. } => at.index("state", index),
-        }
+        let array = match self {
+            Self::Message => "msgs",
+            Self::State { .. } => "state",
+            Self::Draw { .. } => "rand",
+        };
+        at.index(array, index)
     }
 
     fn release(self, at: At, value: Expr) -> Expr {
         match self {
-            Self::Message => value,
-            Self::State { reason } => Expr::Declassify {
-                value: Box::new(value),
-                reason: reason.to_string(),
-                span: at.0,
-            },
+            Self::State {
+                reason: Some(reason),
+            }
+            | Self::Draw {
+                reason: Some(reason),
+            } => at.declassify(value, reason),
+            Self::Message | Self::State { reason: None } | Self::Draw { reason: None } => value,
         }
     }
 }
@@ -159,6 +163,26 @@ impl Repr {
         self.checked_len().expect("bounded when built")
     }
 
+    pub fn draw_len(&self) -> Option<usize> {
+        match self {
+            Self::Array(elem, 1..=DRAW_LEN) if **elem == Self::Uint(Bits::B8) => Some(self.len()),
+            Self::Bool | Self::Uint(_) => Some(self.len()),
+            Self::Field { .. } | Self::Array(..) | Self::Struct { .. } => None,
+        }
+    }
+
+    /// The bytes a draw takes from the random stream, from the type a manifest gives it.
+    pub fn recorded_draw(name: &str) -> Option<usize> {
+        let bytes = (name.strip_prefix("[u8; ")).and_then(|rest| rest.strip_suffix(']'));
+        let repr = match (name, Bits::from_name(name), bytes) {
+            ("Bool", ..) => Self::Bool,
+            (_, Some(bits), _) => Self::Uint(bits),
+            (_, _, Some(len)) => Self::Array(Box::new(Self::Uint(Bits::B8)), len.parse().ok()?),
+            _ => return None,
+        };
+        (repr.name() == name).then(|| repr.draw_len())?
+    }
+
     /// The storage of a message that a manifest describes.
     pub fn recorded(name: &str, encoding: &str, len: usize) -> Option<Ty> {
         let is_named = encoding.starts_with(['[', '{']) || encoding.starts_with(FIELD_ENCODING);
@@ -261,12 +285,16 @@ impl Repr {
     ) {
         match self {
             Self::Bool => {
-                let byte = from.byte(at, offset.expr(at));
-                if matches!(from, Source::Message) {
-                    stmts.push(Stmt::Assert {
+                let mut byte = from.byte(at, offset.expr(at));
+                match from {
+                    Source::Message => stmts.push(Stmt::Assert {
                         cond: at.binary(BinOp::Le, byte.clone(), at.int(1, Bits::B8)),
                         span: at.0,
-                    });
+                    }),
+                    Source::Draw { .. } => {
+                        byte = at.binary(BinOp::BitAnd, byte, at.int(1, Bits::B8));
+                    }
+                    Source::State { .. } => {}
                 }
                 let value = at.binary(BinOp::Eq, byte, at.int(1, Bits::B8));
                 stmts.push(at.set(to, from.release(at, value)));

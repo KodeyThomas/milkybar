@@ -108,7 +108,8 @@ impl Runnable<'_> {
         };
         let malformed = |message| Stop::Fault(format!("message {message} has the wrong length"));
         let deliver = &mut |_, sent: &[u8]| Some(sent.to_vec());
-        let ran = (self.schedule).run(&mut call, &malformed, &[], deliver);
+        let no_source = &mut |draw| Err(format!("draw {draw} has no random source"));
+        let ran = (self.schedule).run(&mut call, &malformed, no_source, deliver);
         match ran {
             Ok(session) => Run {
                 transcript: self.transcript(&session),

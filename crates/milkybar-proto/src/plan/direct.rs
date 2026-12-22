@@ -11,10 +11,12 @@ use milkybar_vm::Profile;
 
 use super::{Action, Plan, Transition, invalid};
 use crate::artifact::Artifacts;
-use crate::drive::{Network, Schedule, Session, Stop};
+use crate::drive::{Draws, Network, Schedule, Session, Stop};
+use crate::emit::CHECKED;
 use crate::generate::field;
 use crate::{
-    AssertKind, Backend, Call, Channel, Entry, EntryKind, Message, NOGROUP, Origin, Role, Slot, Var,
+    AssertKind, Backend, Call, Channel, DRAW_LEN, Draw, Entry, EntryKind, Message, NOGROUP, Role,
+    Slot, Var,
 };
 
 pub use repr::Repr;
@@ -28,8 +30,11 @@ pub struct Direct<'p> {
     pub roles: Vec<Role>,
     pub messages: Vec<Message>,
     pub schedule: Vec<Call>,
+    pub draws: Vec<Draw>,
     pub(crate) state: Vec<Vec<Repr>>,
     pub(crate) wire: Vec<Repr>,
+    pub(crate) drawn: Vec<Repr>,
+    pub(crate) secret_checks: Vec<Span>,
     program: ir::Program,
     receives: Vec<Span>,
     sources: &'p SourceMap,
@@ -60,7 +65,14 @@ impl<'p> Direct<'p> {
             roles: layout.roles,
             messages: layout.messages,
             schedule: layout.schedule,
+            draws: layout.draws,
             state: layout.state,
+            drawn: (plan.sequence.draws.iter())
+                .map(|&binding| plan.reprs[binding].clone())
+                .collect(),
+            secret_checks: (plan.flow.secret_checks.iter())
+                .map(|&id| plan.sequence.computations[id].span())
+                .collect(),
             wire: (plan.sequence.messages.iter())
                 .map(|m| plan.reprs[m.source].clone())
                 .collect(),
@@ -102,16 +114,27 @@ impl<'p> Direct<'p> {
         Ok(Artifacts::direct(self.sources.clone(), roles))
     }
 
+    /// Runs a session of a protocol that draws nothing.
     pub fn run(
         &self,
+        exec: impl FnMut(&str, &[&[u8]]) -> Result<Vec<u8>, Stop<Span>>,
+        network: &mut Network,
+    ) -> Result<Session<Site>, String> {
+        let no_source = &mut |draw| Err(format!("draw {draw} has no random source"));
+        self.run_with(exec, no_source, network)
+    }
+
+    pub fn run_with(
+        &self,
         mut exec: impl FnMut(&str, &[&[u8]]) -> Result<Vec<u8>, Stop<Span>>,
+        draws: &mut Draws,
         network: &mut Network,
     ) -> Result<Session<Site>, String> {
         let mut call = |symbol: &str, args: &[&[u8]]| {
             exec(symbol, args).map_err(|stop| stop.map(|span| self.site(span)))
         };
         let malformed = |message| Stop::Reject(self.site(self.receives[message]));
-        self.session().run(&mut call, &malformed, &[], network)
+        self.session().run(&mut call, &malformed, draws, network)
     }
 
     pub fn message_span(&self, message: usize) -> Span {
@@ -132,6 +155,7 @@ struct Layout {
     state: Vec<Vec<Repr>>,
     messages: Vec<Message>,
     schedule: Vec<Call>,
+    draws: Vec<Draw>,
 }
 
 impl Layout {
@@ -150,7 +174,8 @@ impl Layout {
         for (binding, repr) in s.bindings.iter().zip(&plan.reprs) {
             state[binding.role].push(repr.clone());
         }
-        for (id, (binding, &ty)) in s.bindings.iter().zip(&plan.types).enumerate() {
+        let stored = s.bindings.iter().zip(&plan.types).zip(&plan.flow.labels);
+        for ((binding, &ty), &label) in stored {
             let role = &mut roles[binding.role];
             role.state.push(Var {
                 name: binding.name.clone(),
@@ -159,29 +184,26 @@ impl Layout {
                 persistent: false,
             });
             role.state_len += BACKEND.state_len(ty);
-            let received = s.messages.iter().any(|m| m.target == id);
-            role.labels.push(crate::Label {
-                origin: if received {
-                    Origin::Received
-                } else {
-                    Origin::Let
-                },
-                secret: false,
-            });
+            role.labels.push(label);
         }
-        let messages = (s.messages.iter().enumerate())
-            .map(|(wire, m)| {
+        let mut wires = 0..;
+        let messages = (s.messages.iter())
+            .map(|m| {
                 let source = &s.bindings[m.source];
+                let channel = match &m.step {
+                    Some(step) => Channel::Wire {
+                        step: step.clone(),
+                        reveal: m.reveal,
+                        wire: wires.next().unwrap_or_default(),
+                    },
+                    None => Channel::Known,
+                };
                 Message {
                     from: s.roles[source.role].clone(),
                     to: s.roles[s.bindings[m.target].role].clone(),
                     var: source.name.clone(),
                     ty: plan.types[m.source],
-                    channel: Channel::Wire {
-                        step: m.step.clone().unwrap_or_default(),
-                        reveal: m.reveal,
-                        wire,
-                    },
+                    channel,
                 }
             })
             .collect();
@@ -217,14 +239,32 @@ impl Layout {
                 inbox_len,
                 outbox,
                 outbox_len,
-                draws: Vec::new(),
+                draws: t.draws.clone(),
             });
         }
+        let draws = (s.draws.iter().enumerate())
+            .map(|(id, &binding)| {
+                let step = (s.transitions.iter())
+                    .find(|t| t.draws.contains(&id))
+                    .and_then(|t| match &t.kind {
+                        EntryKind::Step { step, .. } => Some(step.clone()),
+                        EntryKind::Setup(_) | EntryKind::Verify => None,
+                    });
+                Draw {
+                    role: s.roles[s.bindings[binding].role].clone(),
+                    var: s.bindings[binding].name.clone(),
+                    step,
+                    ty: plan.types[binding],
+                    len: plan.reprs[binding].draw_len().unwrap_or(DRAW_LEN),
+                }
+            })
+            .collect();
         Self {
             roles,
             state,
             messages,
             schedule,
+            draws,
         }
     }
 
@@ -239,8 +279,15 @@ impl Layout {
                 items.structs.push(StructDef {
                     public: false,
                     name: state_name(role),
-                    fields: (role.state.iter().zip(reprs))
-                        .map(|(v, repr)| (field(&v.name), repr.ty(), first.span))
+                    fields: (role.state.iter().zip(reprs).zip(&role.labels))
+                        .map(|((v, repr), label)| {
+                            let ty = if label.secret {
+                                Type::Qualified(Label::Secret, Box::new(repr.ty()))
+                            } else {
+                                repr.ty()
+                            };
+                            (field(&v.name), ty, first.span)
+                        })
                         .collect(),
                     span: first.span,
                 });
@@ -333,6 +380,9 @@ impl EntryItem<'_> {
         if entry.inbox_len > 0 {
             params.push(at.param("msgs", bytes(entry.inbox_len)));
         }
+        if !entry.draws.is_empty() {
+            params.push(at.param("rand", secret(DRAW_LEN * entry.draws.len())));
+        }
         let mut stmts = self.load(at);
         let out_name = format!("{}_Out", entry.symbol);
         let (ret, state): (_, &[&str]) = if !returns {
@@ -363,6 +413,7 @@ impl EntryItem<'_> {
             (Type::Named(out_name), &["out", "state"])
         };
         self.receive(&mut stmts);
+        self.draw(&mut stmts);
         self.body(&mut stmts)?;
         if returns {
             for (v, repr, _) in self.fields(&self.transition.writes, !entry.takes_state) {
@@ -414,7 +465,8 @@ impl EntryItem<'_> {
         let mut stmts = vec![at.declare("st", empty)];
         if self.entry.takes_state {
             for (v, repr, label) in self.fields(&self.transition.reads, false) {
-                let reason = &format!("label:{}", label.origin.name());
+                let reason = format!("label:{}", label.origin.name());
+                let reason = (!label.secret).then_some(reason.as_str());
                 let from = Source::State { reason };
                 let to = at.var_place(&v.name);
                 repr.decode(at, from, &v.offset.into(), to, &mut stmts);
@@ -442,6 +494,20 @@ impl EntryItem<'_> {
         }
     }
 
+    fn draw(&self, stmts: &mut Vec<Stmt>) {
+        let s = &self.plan.sequence;
+        for (slot, &id) in self.entry.draws.iter().enumerate() {
+            let binding = s.draws[id];
+            let label = &self.plan.flow.labels[binding];
+            let at = At(s.bindings[binding].span);
+            let reason = format!("label:{}", label.origin.name());
+            let reason = (!label.secret).then_some(reason.as_str());
+            let to = at.var_place(&s.bindings[binding].name);
+            let offset = Offset::from(DRAW_LEN * slot);
+            self.plan.reprs[binding].decode(at, Source::Draw { reason }, &offset, to, stmts);
+        }
+    }
+
     fn body(&self, stmts: &mut Vec<Stmt>) -> Result<(), Diagnostic> {
         let s = &self.plan.sequence;
         let mut outbox = self.entry.outbox.iter();
@@ -453,10 +519,13 @@ impl EntryItem<'_> {
                     } => stmts.push(
                         At(*span).set(At(*span).var_place(name), on_state(value, self.fields)?),
                     ),
-                    ir::Stmt::Assert { cond, span } => stmts.push(Stmt::Assert {
-                        cond: on_state(cond, self.fields)?,
-                        span: *span,
-                    }),
+                    ir::Stmt::Assert { cond, span } => {
+                        let mut cond = on_state(cond, self.fields)?;
+                        if self.plan.flow.secret_checks.contains(id) {
+                            cond = At(*span).declassify(cond, CHECKED);
+                        }
+                        stmts.push(Stmt::Assert { cond, span: *span });
+                    }
                     other => return invalid("this statement has no lowering", other.span()),
                 },
                 Action::Send(id) => {
@@ -652,6 +721,14 @@ impl At {
             op,
             lhs: Box::new(lhs),
             rhs: Box::new(rhs),
+            span: self.0,
+        }
+    }
+
+    fn declassify(self, value: Expr, reason: &str) -> Expr {
+        Expr::Declassify {
+            value: Box::new(value),
+            reason: reason.to_string(),
             span: self.0,
         }
     }
