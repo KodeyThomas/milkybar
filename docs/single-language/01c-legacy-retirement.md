@@ -48,7 +48,7 @@ The implementation checker, interpreter and lowering already handle everything h
 | Asymmetric | `sig`, then `kem` | Bytes, Hash | ML-KEM and ECDSA must stay unavailable on the VM, not fail | Y5, Y9–Y11, O1 |
 | State | `state`, `set`, `Counter`, `be_bytes` | Hash | A rejected entry must not commit | R4, E5, E6, T3, V1, Y12 |
 | Timed | `after step`, `forward`, `healing` | Goals, Scan | Corruption at the wrong step | [J8–J10](SPEC.md#compromise-after-a-step), C125–C129 |
-| Tools | `run` with `--trace`, `--tamper` and `--drop`, gas reports for tests, `fuzz` and `lower ct` on unified roots | Scan | Scripts silently test less | O1. No example waits for it, but the [deletions](#what-can-be-deleted) do. |
+| Tools | `run` with `--trace`, `--tamper` and `--drop`, gas reports for tests, `fuzz` and `lower ct` on unified roots | Scan | Available on unified roots, except `fuzz`, which waits for the replay of Scan. Scripts silently test less, so a fault that changes nothing is an error. | O1. No example waits for it, but the [deletions](#what-can-be-deleted) do. |
 
 Groups do not have to wait for the generic `Group` trait. M21 fixes what the `group` line means, and its types can implement the trait once traits exist.
 

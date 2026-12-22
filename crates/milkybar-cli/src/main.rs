@@ -43,6 +43,9 @@ fn main() {
         }
         lsp::main();
     }
+    if cmd == "lower" {
+        return lower::lower_main(&args);
+    }
     if unified::requested(cmd, &args) {
         unified::main(cmd, &args);
     }
@@ -60,11 +63,6 @@ fn main() {
     if cmd == "explain" {
         return diag::explain_main(path);
     }
-    if cmd == "lower" {
-        lower::lower_main(&args);
-        return;
-    }
-
     if cmd == "lang" && args.operands[0] == "audit" {
         return lang_audit::audit_main(&args);
     }
