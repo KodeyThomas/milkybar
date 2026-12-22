@@ -16,6 +16,7 @@ use milkybar_lang::ir::{self, Arm, Builtin, Expr, FieldFn, Place, Stmt, expr_typ
 use milkybar_lang::pretty::{binop_str, unop_str};
 use milkybar_lang::preview::{
     self, BindingKind, Declaration, GroupLine, Protocol, RoleRef, SetupItem, draw_len, group,
+    is_misplaced_draw,
 };
 use milkybar_lang::secrecy::Unreleased;
 use milkybar_lang::{Diagnostic, Severity, Span, Type, codes};
@@ -140,6 +141,11 @@ enum Held {
         ty: Option<Ty>,
     },
     Assigned(usize),
+    /// A draw inside a larger expression, which only that expression reads.
+    Drawn {
+        value: ast::Expr,
+        ty: Option<Ty>,
+    },
     /// What an arm of a `match` binds, with the evaluation of the subject.
     Payload {
         subject: Option<String>,
@@ -517,6 +523,11 @@ impl<'a> Translator<'a> {
                     expr: call("random", vec![type_name(drawn, *ty_span)], *ty_span),
                     ty: engine,
                 };
+                if is_misplaced_draw(name) {
+                    let Term { expr: value, ty } = value;
+                    self.roles[role].insert(name.clone(), Held::Drawn { value, ty });
+                    return Ok(None);
+                }
                 let annotation = annotation.as_ref().map(|(_, at)| *at);
                 (*kind, name, *name_span, annotation, value, *span)
             }
@@ -578,7 +589,7 @@ impl<'a> Translator<'a> {
         };
         let name = engine_name(&send.name);
         let ty = match held {
-            Held::Fixed { ty, .. } | Held::Payload { ty, .. } => ty,
+            Held::Fixed { ty, .. } | Held::Drawn { ty, .. } | Held::Payload { ty, .. } => ty,
             Held::Assigned(id) => {
                 let block =
                     self.bind_variable(id, send.from, &send.name, send.span, send.extent)?;
@@ -880,6 +891,11 @@ impl<'a> Translator<'a> {
                 ty,
             },
             Held::Assigned(id) => self.assigned(id, scope.reader, span)?,
+            Held::Drawn { ty, .. } if scope.reader.is_none() => {
+                self.report("a draw outside a role", span);
+                return Ok(Term::opaque(ty, Vec::new(), span));
+            }
+            Held::Drawn { value, ty } => return Ok(Term { expr: value, ty }),
             Held::Payload { subject, ty } => {
                 let subject = subject.map(|name| node(ExprKind::Ident(name), span));
                 Term::opaque(ty, subject.into_iter().collect(), span)
@@ -1225,6 +1241,15 @@ pub(super) fn engine_name(name: &str) -> String {
         format!("{name}$")
     } else {
         name.into()
+    }
+}
+
+/// Gives the names of the engine input in `text` the spelling of the program.
+pub fn as_written(text: &mut String) {
+    if text.contains('$') {
+        let steps = text.replace("$$", "");
+        *text = (RESERVED_NAMES.iter())
+            .fold(steps, |text, name| text.replace(&format!("{name}$"), name));
     }
 }
 

@@ -3,6 +3,7 @@ use milkybar_lang::{Diagnostic, Span, codes};
 
 use super::Plan;
 use crate::generate;
+use crate::plan::as_written;
 use crate::{Goal, Threat};
 
 #[derive(Debug)]
@@ -50,10 +51,6 @@ impl Recorded {
             refused,
         }
     }
-}
-
-fn as_written(name: &mut String) {
-    name.truncate(name.trim_end_matches('$').len());
 }
 
 fn unrecorded_settings(threat: &SourceThreat) -> impl Iterator<Item = (&'static str, Span)> {

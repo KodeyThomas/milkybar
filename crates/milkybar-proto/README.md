@@ -291,8 +291,16 @@ up (E3, K1), as it does for a legacy protocol. `plan/engine.rs` translates the c
 into the syntax tree that the analyzer reads, `Plan::engine_input`. `compile` and `Program::new`
 reject a program with an error `M0501` to `M0505`. `Program::with_leaks` accepts it and keeps these
 errors in `Plan::leaks`, so that `scan` can show the attack (E3). `Plan::warnings` keeps the
-warnings. Only a misplaced `random` is found earlier, by `milkybar_lang::preview`. The translation differs from the source in these
-ways (K2):
+warnings. Only a misplaced `random` is found earlier, by `milkybar_lang::preview`, which keeps the
+program in `Loaded::with_misplaced_draws`. The tree has such a draw where the source has it, so that
+each session draws again.
+
+`Program::for_replay` lowers the roles for a replay of what the engine found. Unlike
+`Program::direct`, it does not check that the generated code keeps its secrets: the code of a leaking
+program must run too, and none of it is published. The record has the names of the tree, and a
+misplaced draw has the name of the binding that contains it, as in the trace of the engine.
+
+The translation differs from the source in these ways (K2):
 
 - A computation that the tree has no form for is a call of `ast::OPAQUE` on all its operands. It
   is public if they all are. Otherwise it needs a release, contains their nonces and is never

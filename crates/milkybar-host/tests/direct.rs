@@ -5,18 +5,19 @@ use milkybar_core::attack::{
 };
 use milkybar_host::replay::StateReplay;
 use milkybar_host::{HonestNetwork, Host, Run, ScriptedNetwork, SplitMix64, TraceDraws, Unknown};
-use milkybar_lang::module;
+use milkybar_lang::{module, preview};
 use milkybar_proto::artifact::Artifacts;
 use milkybar_proto::drive::Abort;
-use milkybar_proto::plan::{Program, compile};
+use milkybar_proto::plan::Program;
 use milkybar_proto::{AssertKind, EntryKind, Generated};
 use milkybar_vm::Profile;
 
 fn load(source: &str) -> Option<Program> {
-    let program = compile("main.mb", |path| match path {
+    let loaded = preview::check("main.mb", |path| match path {
         "main.mb" => Some(source.to_string()),
         _ => module::std_file(path),
     });
+    let program = Program::with_leaks("main.mb", loaded.sources, loaded.checked.ok()?);
     program.ok().filter(|program| program.plan().is_some())
 }
 

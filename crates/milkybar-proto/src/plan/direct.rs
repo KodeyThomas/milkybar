@@ -152,6 +152,12 @@ impl<'p> Direct<'p> {
         }
     }
 
+    pub(super) fn leaks(&self) -> Vec<Diagnostic> {
+        let mut leaks = secrecy::check(&self.program);
+        leaks.retain(|d| d.severity == Severity::Error);
+        leaks
+    }
+
     pub fn program(&self) -> &ir::Program {
         &self.program
     }
@@ -534,14 +540,7 @@ impl Items {
                 return taken(name, span);
             }
         }
-        let program = checked.with_items(self.structs, self.funcs)?;
-        let mut leaks = secrecy::check(&program);
-        leaks.retain(|d| d.severity == Severity::Error);
-        if leaks.is_empty() {
-            Ok(program)
-        } else {
-            Err(leaks)
-        }
+        checked.with_items(self.structs, self.funcs)
     }
 }
 

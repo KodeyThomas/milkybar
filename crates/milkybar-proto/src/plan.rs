@@ -18,6 +18,7 @@ use milkybar_lang::{Bits, Diagnostic, SourceMap, Span, Type, codes, pretty_type}
 
 use crate::{EntryKind, Origin, Ty};
 pub use direct::{Direct, Malformed, Oversized, Repr, Site};
+pub use engine::as_written;
 pub use flow::Flow;
 pub use sequence::{Action, Binding, Global, Lifetime, Message, Sequence, Transition};
 use sequence::{Builder, Phase};
@@ -134,6 +135,16 @@ impl Program {
     }
 
     pub fn direct(&self) -> Result<Option<Direct<'_>>, Vec<Diagnostic>> {
+        let direct = self.role_code()?;
+        let leaks = direct.as_ref().map_or_else(Vec::new, Direct::leaks);
+        if leaks.is_empty() {
+            Ok(direct)
+        } else {
+            Err(leaks)
+        }
+    }
+
+    fn role_code(&self) -> Result<Option<Direct<'_>>, Vec<Diagnostic>> {
         (self.plan.as_ref())
             .map(|plan| Direct::new(plan, &self.checked, &self.sources))
             .transpose()

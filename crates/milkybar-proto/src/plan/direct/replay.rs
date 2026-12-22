@@ -1,7 +1,7 @@
 use milkybar_core::ast::{GroupDecl, Ident};
-use milkybar_lang::Span;
 use milkybar_lang::ast::{Block, Contract, FuncDef, Generics, Stmt};
-use milkybar_lang::preview::Curve;
+use milkybar_lang::preview::{Action, Curve, Declaration, Local, SetupItem, is_misplaced_draw};
+use milkybar_lang::{Span, ir};
 use milkybar_lower::{EntryShape, LowerError, Lowerer};
 use milkybar_vm::Profile;
 
@@ -74,11 +74,12 @@ impl Direct<'_> {
 
 impl Program {
     /// The lowered roles and their record under the names of `Plan::engine_input`, on which an
-    /// attack that the engine finds can be replayed.
+    /// attack that the engine finds can be replayed. They may leak, unlike those of
+    /// [`Self::direct`], so they are not for deployment.
     pub fn for_replay(&self, profile: &Profile) -> Result<(Generated, Artifacts), String> {
-        let direct = (self.direct()).map_err(|errors| errors[0].message.clone())?;
+        let direct = (self.role_code()).map_err(|errors| errors[0].message.clone())?;
         let direct = direct.ok_or("the program has no protocol")?;
-        let failed = |errors: Vec<LowerError>| format!("lowering failed: {}", errors[0].kind);
+        let failed = |errors: Vec<LowerError>| errors[0].kind.to_string();
         let mut artifacts = direct.lower(profile).map_err(failed)?;
         let holds_point =
             (direct.roles.iter().flat_map(|role| &role.state)).any(|v| v.ty == Ty::Point);
@@ -93,8 +94,42 @@ impl Program {
             artifacts = artifacts.with_point_wire(encoder, profile);
         }
         let mut record = direct.record(&artifacts)?;
+        for draw in &mut record.draws {
+            if is_misplaced_draw(&draw.var) {
+                let binding = self.binding_around(draw.span.start);
+                draw.var = binding.ok_or("a draw is part of no binding")?.to_string();
+            }
+        }
         rename(&mut record);
         Ok((record, artifacts))
+    }
+
+    fn binding_around(&self, offset: usize) -> Option<&str> {
+        let protocol = self.checked().protocol.as_ref()?;
+        let setup = (protocol.setup.iter().flatten()).filter_map(|(_, item)| match item {
+            SetupItem::Declare(declaration) => Some(declaration),
+            SetupItem::Import { .. } => None,
+        });
+        let actions = protocol.steps.iter().flat_map(|step| &step.actions);
+        let steps = actions
+            .filter_map(|action| match action {
+                Action::Block(block) => Some(&block.body),
+                Action::Send(_) => None,
+            })
+            .flatten()
+            .filter_map(|local| match local {
+                Local::Declare(declaration) => Some(declaration),
+                Local::Compute(_) => None,
+            });
+        setup
+            .chain(steps)
+            .find_map(|declaration| match declaration {
+                Declaration::Value {
+                    stmt: ir::Stmt::Let { name, span, .. },
+                    ..
+                } if (span.start..span.end).contains(&offset) => Some(name.as_str()),
+                _ => None,
+            })
     }
 }
 
