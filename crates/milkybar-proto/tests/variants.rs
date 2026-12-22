@@ -443,3 +443,34 @@ fn a_role_reads_a_checked_payload_and_keeps_none() {
         assert_eq!(errors[0].message, message);
     }
 }
+
+#[test]
+fn m22_a_role_makes_a_field_value_from_an_integer_it_received() {
+    const P257: &str = "176294205570907903168525235085961847471320173404275294799733057832924615327969 by { 2^5: 7, 3^59: 2, 1219480277: 2 }";
+    for (modulus, len) in [("17u256", 1), (P257, 33)] {
+        let program = program(&format!(
+            "field F = {modulus};
+             fn or_two(slot: Option<F>) -> F {{
+                 return match slot {{ Option::Some(v) => v, Option::None => 2 }};
+             }}
+             protocol P {{ role A {{ public x: UInt<512> = 16; }} role B {{}}
+               step s {{ A -> B: x; B {{ let made = F::new(x); let y = or_two(made); }} B -> A: made; }}
+               step t {{ B {{ let back = or_two(made); }} B -> A: back; }}
+               verify A {{ assert back == or_two(made); }}
+               verify B {{ assert made == Option::Some(16) && y == 16; }} }}"
+        ));
+        let run = on_both(&program, &[]);
+        assert_eq!(run.session().accepted, [true, true], "{modulus}");
+        let some = |last: u8| {
+            let mut bytes = vec![0; 4 + len];
+            (bytes[3], bytes[3 + len]) = (1, last);
+            bytes
+        };
+        assert_eq!(run.sent(1), some(16));
+
+        let run = on_both(&program, &[(0, &[255; 64])]);
+        assert_eq!(run.session().accepted, [true, false], "{modulus}");
+        assert_eq!(run.sent(1), [0, 0, 0, 0]);
+        assert_eq!(run.sent(2)[len - 1], 2);
+    }
+}

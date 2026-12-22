@@ -429,6 +429,7 @@ pub enum FieldFn {
     ReduceLeBytes,
     ReduceBeBytes,
     Value,
+    New,
 }
 
 impl FieldFn {
@@ -441,7 +442,7 @@ impl FieldFn {
         Self::ToLeBytes,
         Self::ToBeBytes,
     ];
-    pub const ASSOCIATED: [Self; 8] = [
+    pub const ASSOCIATED: [Self; 9] = [
         Self::FromU256,
         Self::Reduce,
         Self::ReduceWide,
@@ -450,6 +451,7 @@ impl FieldFn {
         Self::ReduceLeBytes,
         Self::ReduceBeBytes,
         Self::Value,
+        Self::New,
     ];
 
     pub fn name(self) -> &'static str {
@@ -469,6 +471,7 @@ impl FieldFn {
             Self::ReduceLeBytes => "reduce_le_bytes",
             Self::ReduceBeBytes => "reduce_be_bytes",
             Self::Value => "value",
+            Self::New => "new",
         }
     }
 
@@ -483,7 +486,7 @@ impl FieldFn {
         let len = field.byte_len();
         match self {
             Self::Pow => vec![Type::Field(id), u256],
-            Self::FromU256 | Self::Reduce => vec![u256],
+            Self::FromU256 | Self::Reduce | Self::New => vec![u256],
             Self::ReduceWide => vec![u256.clone(), u256],
             Self::FromLeBytes | Self::FromBeBytes => vec![Type::bytes(len)],
             Self::ReduceLeBytes | Self::ReduceBeBytes => vec![Type::bytes(2 * len)],
@@ -492,7 +495,7 @@ impl FieldFn {
     }
 
     pub fn takes_any_width(self) -> bool {
-        matches!(self, Self::Pow | Self::Reduce)
+        matches!(self, Self::Pow | Self::Reduce | Self::New)
     }
 
     /// Whether the function names `u256`, so that it needs a modulus of at most 256 bits.

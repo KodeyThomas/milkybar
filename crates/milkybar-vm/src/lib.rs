@@ -19,5 +19,5 @@ pub use profile::{
 };
 pub use sha256::digest as sha256;
 pub use u256::U256;
-pub use verifier::{FuncMeta, RejectReason, VerifiedArtifact, verify};
+pub use verifier::{FuncMeta, RejectReason, VerifiedArtifact, artifact_passes, verify};
 pub use vm::HostError;

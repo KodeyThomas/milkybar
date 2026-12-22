@@ -2,7 +2,7 @@
 
 [Plan](README.md) / [Tools](11-tools.md) / [Compilation scaling](01b-scaling.md)
 
-**Stage** — D9. **Owner** — compiler and CLI. **Depends on** — the work counts of the [scaling gate](01b-scaling.md#reproduce) for unified commands (R4). **Status** — approved, not implemented.
+**Stage** — D9. **Owner** — compiler and CLI. **Depends on** — the work counts of the [scaling gate](01b-scaling.md#reproduce) for unified commands (R4). **Status** — implemented.
 
 ## Decision
 
@@ -12,7 +12,7 @@ A cache would help only where a build is slow. The builds that are slow today re
 
 ## Measurements
 
-Medians of five warm runs of the release binary on macOS arm64, a new process each time. The last three programs are generated, and the one with steps has no tests.
+Before the change. Medians of five warm runs of the release binary on macOS arm64, a new process each time. The last three programs are generated, and the one with steps has no tests.
 
 | Program | `check` | `check --all` | `test` |
 |---|---:|---:|---:|
@@ -25,7 +25,7 @@ Medians of five warm runs of the release binary on macOS arm64, a new process ea
 
 No library module or unified example is slow. `check` stays fast on the generated programs too, but lowering and verification do not: four times the functions take fourteen times as long.
 
-## Where the time goes
+## Where the time went
 
 | Site | Repeated work | Per |
 |---|---|---|
@@ -43,7 +43,22 @@ An experiment that removed only the first two gave the same output and exit stat
 | `std/ed25519.mb`, `check --all` | 204 ms | 91 ms |
 | `std/ed25519.mb`, `test` | 161 ms | 108 ms |
 
-The rest of the step case is in the verifier and the assembler, which the third site calls. Its effect has not been measured.
+The rest of the step case was in the verifier and the assembler, which the third site calls.
+
+## Result
+
+Medians of five warm runs after each change, on one machine under other load. The runs of all versions alternated.
+
+| Program | Before | Primitives once | Bytes verified once | Heights in one pass |
+|---|---:|---:|---:|---:|
+| `std/ed25519.mb`, `check --all` | 181 ms | 69 ms | 70 ms | 57 ms |
+| `std/ed25519.mb`, `test` | 141 ms | 93 ms | 93 ms | 81 ms |
+| 80 steps, `check --all` | 346 ms | 348 ms | 219 ms | 46 ms |
+| 80 steps, `build` | 682 ms | 705 ms | 295 ms | 127 ms |
+| 1,600 functions, `check --all` | 1,861 ms | 136 ms | 143 ms | 134 ms |
+| 1,600 functions, `test` | 734 ms | 81 ms | 80 ms | 78 ms |
+
+Lowering reads an artifact twice, once for the heights and once to verify the bytes. A unified command verifies it once more, and `build` again before it publishes. Opening a build also read each artifact once per entry, and now reads it once.
 
 ## Decisions
 

@@ -3,7 +3,9 @@ use std::collections::HashMap;
 use crate::opcode::{self, Isa, PUSH0, PUSH1};
 use crate::profile::Profile;
 use crate::u256::U256;
-use crate::verifier::{RejectReason, VerifiedArtifact, verify};
+use crate::verifier::{
+    FUNC_ENTRY_BYTES, HEADER_BYTES, RejectReason, VerifiedArtifact, max_heights, verify,
+};
 
 #[derive(Clone)]
 enum Item {
@@ -261,21 +263,13 @@ impl Program {
         profile: &Profile,
         top_entry: Option<usize>,
     ) -> Result<(Vec<u8>, VerifiedArtifact), RejectReason> {
-        let mut declared = vec![0u32; self.funcs.len()];
-        for _ in 0..=self.funcs.len() {
-            let bytes = self.assemble_with_declared(&declared);
-            match verify(&bytes, profile, top_entry) {
-                Ok(a) => return Ok((bytes, a)),
-                Err(RejectReason::DeclaredMaxStackMismatch { func, computed, .. }) => {
-                    declared[func] = computed as u32;
-                }
-                Err(e) => return Err(e),
-            }
+        let mut bytes = self.assemble_with_declared(&vec![0; self.funcs.len()]);
+        let heights = max_heights(&bytes, profile);
+        let (table, _) = bytes[HEADER_BYTES..].as_chunks_mut::<FUNC_ENTRY_BYTES>();
+        for (func, height) in table.iter_mut().zip(heights) {
+            func[8..12].copy_from_slice(&height.to_be_bytes());
         }
-        Err(RejectReason::DeclaredMaxStackMismatch {
-            func: 0,
-            declared: declared[0],
-            computed: u32::MAX as u64,
-        })
+        let artifact = verify(&bytes, profile, top_entry)?;
+        Ok((bytes, artifact))
     }
 }

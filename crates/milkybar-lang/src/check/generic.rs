@@ -870,6 +870,23 @@ impl<'a, N: Size> Checker<'a, N> {
         self.struct_instance(decl, bound, span)
     }
 
+    pub(super) fn library_option(&self) -> Option<usize> {
+        [crate::OPTION, crate::STD_OPTION]
+            .into_iter()
+            .filter_map(|name| self.generic_structs.get(name).copied())
+            .find(|&decl| {
+                let at = self.ast.structs[decl].span;
+                at.start == at.end
+            })
+    }
+
+    pub(super) fn option_of(&mut self, ty: Type<N>, span: Span) -> Option<Type<N>> {
+        let decl = self.library_option()?;
+        let generics = &self.ast.structs[decl].generics;
+        let bound = self.bind(generics, [(Argument::Type(ty), span)])?;
+        self.struct_instance(decl, bound, span).map(Type::Struct)
+    }
+
     fn struct_instance(
         &mut self,
         decl: usize,

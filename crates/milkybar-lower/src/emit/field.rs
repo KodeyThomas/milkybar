@@ -129,8 +129,8 @@ impl<'a> FuncEmitter<'a> {
                 }
                 self.push_u64(self.byte_offset(out));
             }
-            FieldFn::FromU256 => {
-                self.eval_expr(arg(0)?)?;
+            FieldFn::FromU256 | FieldFn::New => {
+                self.eval_word(arg(0)?)?;
                 self.canonical(m, span)?;
             }
             FieldFn::Reduce if !self.is_scalar(&ir::expr_type(arg(0)?)) => {
