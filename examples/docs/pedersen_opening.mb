@@ -18,7 +18,7 @@ protocol PedersenOpening {
     }
 
     step open {
-        reveal Alice -> Bob: x, r;
+        reveal Alice -> Bob: x; reveal Alice -> Bob: r;
     }
 
     verify Bob {

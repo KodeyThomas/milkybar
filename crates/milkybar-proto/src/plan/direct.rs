@@ -1,4 +1,5 @@
 mod recorded;
+mod replay;
 mod repr;
 mod size;
 mod stmt;
@@ -24,7 +25,7 @@ use milkybar_lower::{EntryShape, LowerError, LoweredSet, Lowerer, ceil_words};
 use milkybar_vm::Profile;
 use milkybar_vm::verifier::ISA_VERSION;
 
-use super::{Action, Drawn, Global, Lifetime, Plan, Transition, Types, invalid};
+use super::{Action, Drawn, Global, Lifetime, Plan, Transition, Types, engine, invalid};
 use crate::artifact::Artifacts;
 use crate::drive::{Draws, Network, Schedule, Session, SessionNetwork, Stop, interpret};
 use crate::encoding::{Defect, Encoding};
@@ -187,6 +188,10 @@ impl<'p> Direct<'p> {
             program: contract::enforce(self.program),
             ..self
         }
+    }
+
+    pub(super) fn leaks(&self) -> Vec<Diagnostic> {
+        leaks(&self.program)
     }
 
     pub fn program(&self) -> &ir::Program {
@@ -486,6 +491,10 @@ impl Layout {
                     step,
                     ty: repr.storage(),
                     len: repr.draw_len().unwrap_or(DRAW_LEN),
+                    span: engine::at(match drawn {
+                        Drawn::Binding(binding) => s.bindings[*binding].span,
+                        Drawn::Local { span, .. } => *span,
+                    }),
                 })
             })
             .collect();
@@ -611,6 +620,12 @@ struct Items {
     funcs: Vec<FuncDef>,
 }
 
+fn leaks(program: &ir::Program) -> Vec<Diagnostic> {
+    let mut leaks = secrecy::check(program);
+    leaks.retain(|d| d.severity == Severity::Error);
+    leaks
+}
+
 #[derive(Debug)]
 struct Executable {
     program: ir::Program,
@@ -664,16 +679,10 @@ impl Items {
                 longest_input = domain + expanded.longest_input_without_domain;
             }
         }
-        let mut leaks = secrecy::check(&program);
-        leaks.retain(|d| d.severity == Severity::Error);
-        if leaks.is_empty() {
-            Ok(Executable {
-                program,
-                bytes_capacity: ceil_words(longest_input as u64).max(1),
-            })
-        } else {
-            Err(leaks)
-        }
+        Ok(Executable {
+            program,
+            bytes_capacity: ceil_words(longest_input as u64).max(1),
+        })
     }
 }
 
@@ -1513,6 +1522,19 @@ mod tests {
         .unwrap_or_else(|rejected| panic!("{source}: {:?}", rejected.diagnostics))
     }
 
+    fn settle(
+        items: Items,
+        program: &crate::plan::Program,
+    ) -> Result<ir::Program, Vec<Diagnostic>> {
+        let Executable { program, .. } = items.check(program.checked())?;
+        let leaks = leaks(&program);
+        if leaks.is_empty() {
+            Ok(program)
+        } else {
+            Err(leaks)
+        }
+    }
+
     fn checked(
         program: &crate::plan::Program,
         labelled: &Plan,
@@ -1529,12 +1551,9 @@ mod tests {
     ) -> Result<ir::Program, Vec<&'static str>> {
         let protocol = program.checked().protocol.as_ref().unwrap();
         let backend = Backend::of_curve(Curve::of(&protocol.groups));
-        Layout::new(labelled, backend)
-            .items(lowered, Types::new(Some(protocol), typed))
-            .unwrap()
-            .check(program.checked())
-            .map(|executable| executable.program)
-            .map_err(|errors| errors.iter().map(|e| e.code).collect())
+        let items =
+            Layout::new(labelled, backend).items(lowered, Types::new(Some(protocol), typed));
+        settle(items.unwrap(), program).map_err(|errors| errors.iter().map(|e| e.code).collect())
     }
 
     fn reasons(program: &ir::Program) -> HashSet<String> {
@@ -1724,7 +1743,7 @@ mod tests {
                 .items(plan, Types::new(None, &program.checked().program))
                 .unwrap()
         };
-        assert!(items().check(program.checked()).is_ok());
+        assert!(settle(items(), &program).is_ok());
 
         const AT: At = At(Span { start: 0, end: 0 });
         type Break = fn(&mut Items);
@@ -1774,7 +1793,7 @@ mod tests {
         for (code, corrupt) in cases {
             let mut broken = items();
             corrupt(&mut broken);
-            let errors = broken.check(program.checked()).expect_err(code);
+            let errors = settle(broken, &program).expect_err(code);
             assert!(errors.iter().any(|e| e.code == code), "{code}: {errors:?}");
         }
     }
@@ -1889,7 +1908,7 @@ mod tests {
                 structs: structs().into(),
                 funcs: vec![copying(from, &order())],
             };
-            let Executable { program, .. } = items.check(source.checked()).unwrap();
+            let program = settle(items, &source).unwrap();
             let options = InterpOptions::default();
             let interpreted = interpret(&program, &options, "copy", &[buffer]);
             let profile = Profile::default_profile();

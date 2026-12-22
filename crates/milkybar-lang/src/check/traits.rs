@@ -1311,6 +1311,7 @@ impl<'a, N: Size> Checker<'a, N> {
         let target = self.or_operand_error(args, scope, |this| {
             this.target(name, args, expected, scope, span)
         })?;
+        let mut generic = None;
         let (callee, signature) = match target {
             Target::Field(id, f) => {
                 self.refuse_arguments(name, type_args, span)?;
@@ -1346,6 +1347,7 @@ impl<'a, N: Size> Checker<'a, N> {
                     (Arc::from(f.name.as_str()), signature)
                 } else {
                     self.check_arity(name, f.params.len(), args.len(), span)?;
+                    generic = Some(f);
                     let bound = self.or_operand_error(args, scope, |this| {
                         this.call_arguments(f, found, (type_args, args), expected, scope, span)
                     })?;
@@ -1354,7 +1356,8 @@ impl<'a, N: Size> Checker<'a, N> {
             }
         };
         self.check_arity(name, signature.params.len(), args.len(), span)?;
-        self.finish_call(callee, signature, args, span, ExprFlow { scope, edges })
+        let flow = ExprFlow { scope, edges };
+        self.finish_call((callee, generic), signature, args, span, flow)
     }
 
     pub(super) fn interface_call(

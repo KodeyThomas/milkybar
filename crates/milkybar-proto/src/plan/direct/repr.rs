@@ -712,23 +712,13 @@ impl Repr {
                 stmts.push(at.block(body));
             }
             Self::Scalar(curve) => {
-                let (name, order) = (curve.item("Scalar"), curve.scalar_order());
-                stmts.push(match from {
-                    Source::Draw { .. } if curve.scalar_draw_len() < DRAW_LEN => {
-                        self.reduce(at, from, offset, &name, order, to)
-                    }
-                    Source::Draw { .. } => {
-                        let read = |bytes| {
-                            at.call(format!("{name}::{}", FieldFn::ReduceLeBytes.name()), bytes)
-                        };
-                        decode_buffer(at, from, offset, to, DRAW_LEN, read, false)
-                    }
-                    Source::Message | Source::State { .. } => {
-                        let read =
-                            |bytes| at.call(format!("{name}::{}", from_bytes(order).name()), bytes);
-                        decode_buffer(at, from, offset, to, self.len(), read, true)
-                    }
-                });
+                let (len, read, fallible) = match from {
+                    Source::Draw { .. } => (DRAW_LEN, "draw", false),
+                    Source::State { .. } => (self.len(), "load_scalar", false),
+                    Source::Message => (self.len(), "decode_scalar", true),
+                };
+                let read = |bytes| at.call(curve.item(read), bytes);
+                stmts.push(decode_buffer(at, from, offset, to, len, read, fallible));
             }
             Self::Point(curve) => {
                 let (len, read, fallible) = match from {
@@ -956,7 +946,7 @@ impl Repr {
                 ]));
             }
             Self::Scalar(curve) => {
-                let bytes = at.call(to_bytes(curve.scalar_order()).name().into(), value);
+                let bytes = at.call(curve.item("store_scalar"), value);
                 stmts.push(encode_buffer(at, bytes, self.len(), to, offset));
             }
             Self::Point(curve) => {

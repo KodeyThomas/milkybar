@@ -26,7 +26,7 @@ protocol WeakFsWrappedChallenge {
             let c = hash_scalar("fs-wrapped", X) + 1;
             let s = k + c * x;
         }
-        Prover -> Verifier: R, s;
+        Prover -> Verifier: R; Prover -> Verifier: s;
     }
 
     verify Verifier {

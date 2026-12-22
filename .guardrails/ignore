@@ -17,3 +17,10 @@ conformance/vectors/upstream/rfc9496/ristretto255.json
 # secrets. The suppression is file-wide, so no other high-entropy literal may
 # be added to this file.
 crates/milkybar-core/src/group/mod.rs
+
+# The pin table holds the SHA-256 digests of public library function bodies in
+# lib/lang. The symbolic VM compares them before it trusts a summary of such a
+# function. They are not credentials, and the HexHighEntropyString detector
+# reports them as hard-coded secrets. The suppression is file-wide, so no other
+# high-entropy literal may be added to this file.
+crates/milkybar-symvm/src/pin.rs

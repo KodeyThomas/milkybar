@@ -230,7 +230,7 @@ static PROTOCOL_EXPECTED: &[ProtocolExpect] = &[
     ProtocolExpect {
         path: "examples/bytes/half_key.mb",
         check: CheckExpect::Pass {
-            warnings: &[("M0507", 18, 30), ("M0507", 18, 34)],
+            warnings: &[("M0507", 18, 30), ("M0507", 18, 55)],
         },
         compile: CompileExpect::Pass,
         run: RunExpect::Pass {
@@ -344,7 +344,7 @@ static PROTOCOL_EXPECTED: &[ProtocolExpect] = &[
     ProtocolExpect {
         path: "examples/corpus/commit_reveal.mb",
         check: CheckExpect::Pass {
-            warnings: &[("M0509", 25, 30)],
+            warnings: &[("M0509", 26, 30)],
         },
         compile: CompileExpect::Pass,
         run: RunExpect::Pass {
@@ -422,9 +422,9 @@ static PROTOCOL_EXPECTED: &[ProtocolExpect] = &[
         check: CheckExpect::Pass {
             warnings: &[
                 ("M0509", 54, 30),
-                ("M0507", 54, 34),
-                ("M0509", 54, 38),
-                ("M0507", 54, 42),
+                ("M0507", 54, 55),
+                ("M0509", 54, 80),
+                ("M0507", 54, 105),
             ],
         },
         compile: CompileExpect::Pass,
@@ -465,11 +465,11 @@ static PROTOCOL_EXPECTED: &[ProtocolExpect] = &[
     ProtocolExpect {
         path: "examples/corpus/linear_secret_relation_leak.mb",
         check: CheckExpect::Rejected {
-            errors: &[("M0502", 26, 27)],
+            errors: &[("M0502", 26, 41)],
             warnings: &[],
         },
-        compile: CompileExpect::Rejected(("M0502", 26, 27)),
-        run: RunExpect::Rejected(("M0502", 26, 27)),
+        compile: CompileExpect::Rejected(("M0502", 26, 41)),
+        run: RunExpect::Rejected(("M0502", 26, 41)),
     },
     ProtocolExpect {
         path: "examples/corpus/multiple_generators_distinct.mb",
@@ -492,11 +492,11 @@ static PROTOCOL_EXPECTED: &[ProtocolExpect] = &[
     ProtocolExpect {
         path: "examples/corpus/nonce_bias_two_equations.mb",
         check: CheckExpect::Rejected {
-            errors: &[("M0501", 44, 33)],
+            errors: &[("M0501", 44, 53)],
             warnings: &[("M0506", 27, 22)],
         },
-        compile: CompileExpect::Rejected(("M0501", 44, 33)),
-        run: RunExpect::Rejected(("M0501", 44, 33)),
+        compile: CompileExpect::Rejected(("M0501", 44, 53)),
+        run: RunExpect::Rejected(("M0501", 44, 53)),
     },
     ProtocolExpect {
         path: "examples/corpus/nonce_deterministic_reuse.mb",
@@ -519,11 +519,11 @@ static PROTOCOL_EXPECTED: &[ProtocolExpect] = &[
     ProtocolExpect {
         path: "examples/corpus/nonce_reuse.mb",
         check: CheckExpect::Rejected {
-            errors: &[("M0502", 42, 33)],
+            errors: &[("M0502", 42, 53)],
             warnings: &[],
         },
-        compile: CompileExpect::Rejected(("M0502", 42, 33)),
-        run: RunExpect::Rejected(("M0502", 42, 33)),
+        compile: CompileExpect::Rejected(("M0502", 42, 53)),
+        run: RunExpect::Rejected(("M0502", 42, 53)),
     },
     ProtocolExpect {
         path: "examples/corpus/nonce_reuse_cross_session_role.mb",
@@ -637,7 +637,7 @@ static PROTOCOL_EXPECTED: &[ProtocolExpect] = &[
     ProtocolExpect {
         path: "examples/corpus/reflection_tag_confirmation.mb",
         check: CheckExpect::Pass {
-            warnings: &[("M0509", 52, 30), ("M0507", 52, 34), ("M0507", 60, 30)],
+            warnings: &[("M0509", 52, 30), ("M0507", 52, 55), ("M0507", 60, 30)],
         },
         compile: CompileExpect::Pass,
         run: RunExpect::Pass {
@@ -1005,11 +1005,11 @@ static PROTOCOL_EXPECTED: &[ProtocolExpect] = &[
     ProtocolExpect {
         path: "examples/goals/bad_nonce_reuse.mb",
         check: CheckExpect::Rejected {
-            errors: &[("M0502", 32, 33)],
+            errors: &[("M0502", 32, 53)],
             warnings: &[],
         },
-        compile: CompileExpect::Rejected(("M0502", 32, 33)),
-        run: RunExpect::Rejected(("M0502", 32, 33)),
+        compile: CompileExpect::Rejected(("M0502", 32, 53)),
+        run: RunExpect::Rejected(("M0502", 32, 53)),
     },
     ProtocolExpect {
         path: "examples/goals/blind_schnorr.mb",

@@ -26,7 +26,7 @@ protocol TwoSigners {
             let RA = ka * G;
             let sa = ka + hash_scalar("sig-a", XA, RA) * xa;
         }
-        A -> VA: RA, sa;
+        A -> VA: RA; A -> VA: sa;
     }
 
     step sign_b {
@@ -35,7 +35,7 @@ protocol TwoSigners {
             let RB = kb * G;
             let sb = kb + hash_scalar("sig-b", XB, RB) * xb;
         }
-        B -> VB: RB, sb;
+        B -> VB: RB; B -> VB: sb;
     }
 
     verify VA {

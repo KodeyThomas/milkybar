@@ -1,0 +1,53 @@
+// Ground truth (derived by hand):
+//   False-alarm trap: two responses with fresh independent nonces k1, k2:
+//   s1 = k1 + c1*x, s2 = k2 + c2*x. Two linear equations look like they might solve
+//   for x, but they contain three unknowns (k1, k2, x); the nonces are independent, so
+//   the solution space leaves x free (contrast nonce_reuse.mb where the nonces coincide).
+//   secrecy Prover.x: HOLDS. x is not a linear combination of observed R1, R2, c1, c2,
+//   s1, s2; each equation is masked by a distinct hidden nonce.
+// Expected milkybar: check accepts; secrecy HOLDS.
+protocol TrapTwoFreshNonces {
+    group G = Ristretto255;
+
+    role Prover {
+        secret x = random(Scalar);
+        public X = x * G;
+    }
+
+    role Verifier {
+        knows Prover.X;
+    }
+
+    step commit {
+        Prover {
+            nonce k1 = random(Scalar);
+            nonce k2 = random(Scalar);
+            let R1 = k1 * G;
+            let R2 = k2 * G;
+        }
+        Prover -> Verifier: R1, R2;
+    }
+
+    step challenge {
+        Verifier {
+            let c1 = random(Scalar);
+            let c2 = random(Scalar);
+        }
+        Verifier -> Prover: c1, c2;
+    }
+
+    step respond {
+        Prover {
+            let s1 = k1 + c1 * x;
+            let s2 = k2 + c2 * x;
+        }
+        Prover -> Verifier: s1, s2;
+    }
+
+    verify Verifier {
+        assert s1 * G == R1 + c1 * X;
+        assert s2 * G == R2 + c2 * X;
+    }
+
+    goal secrecy Prover.x;
+}

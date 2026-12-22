@@ -1,0 +1,23 @@
+// Pedersen commitment C = x*G + r*H; both witnesses stay secret.
+// Adapted from examples/corpus/pedersen_hiding.mb; protocol body unchanged.
+// Note: Milkybar maps both declared generators G and H to the same Ristretto255
+// basepoint, so concretely H == G.
+protocol PedersenHiding {
+    group G = Ristretto255 encoding ristretto255 hash sha256;
+    group H = Ristretto255 encoding ristretto255 hash sha256;
+
+    role Alice {
+        secret x = random(Scalar);
+        nonce r = random(Scalar);
+        public C = x * G + r * H;
+    }
+
+    role Bob {}
+
+    step commit {
+        Alice -> Bob: C;
+    }
+
+    goal secrecy Alice.x;
+    goal secrecy Alice.r;
+}

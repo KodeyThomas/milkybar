@@ -22,7 +22,7 @@ protocol ConstantChallenge {
             let c = hash_scalar("const", 1);
             let s = k + c * x;
         }
-        Prover -> Verifier: R, s;
+        Prover -> Verifier: R; Prover -> Verifier: s;
     }
 
     verify Verifier {
