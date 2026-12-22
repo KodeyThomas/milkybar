@@ -1030,15 +1030,22 @@ impl Compiler<'_> {
         let place = |cause: &Cause| match cause {
             Cause::Rejected { tag, .. } => Some(tag.span),
             Cause::Blocked { message, .. } => Some(direct.message_span(*message)),
-            Cause::Stopped { symbol, outcome } => {
-                let (set, _) = artifacts.get(symbol)?;
+            Cause::Stopped { call, outcome } => {
+                let (set, _) = artifacts.get(&call.symbol)?;
                 let trapped = match outcome {
                     Outcome::Trap { pc, .. } => set.span_at(*pc),
                     _ => None,
                 };
-                trapped.or_else(|| direct.program().function(symbol).map(|f| f.span))
+                trapped.or_else(|| direct.program().function(&call.symbol).map(|f| f.span))
             }
             Cause::Fault(_) => None,
+        };
+        let operator = |cause: &Cause| {
+            let (Cause::Rejected { call, .. } | Cause::Stopped { call, .. }) = cause else {
+                return None;
+            };
+            let (set, manifest) = artifacts.get(&call.symbol)?;
+            set.stopped_operator(manifest.function_index, &call.args, profile)
         };
         let findings: Vec<_> = (run.troubles.iter())
             .map(|cause| {
@@ -1047,6 +1054,7 @@ impl Compiler<'_> {
                 if let Cause::Rejected { tag, .. } = cause {
                     finding.diagnostic.notes.extend(blamed(tag.blame));
                 }
+                blame_operator(&mut finding.diagnostic, operator(cause));
                 finding
             })
             .collect();
@@ -1204,11 +1212,24 @@ fn blamed(blame: Option<Blame>) -> Option<(String, Option<Span>)> {
     Some((what.to_string(), Some(at)))
 }
 
-fn false_assertion(span: Span, blame: Option<Blame>) -> Finding {
+fn blame_operator(error: &mut Diagnostic, operator: Option<Span>) {
+    let Some(operator) = operator else {
+        return;
+    };
+    let stopped = std::mem::replace(&mut error.span, operator);
+    error.notes.retain(|(_, at)| *at != Some(operator));
+    if stopped != operator && stopped.start < stopped.end {
+        let what = "the implementation of the operator stopped here".to_string();
+        error.notes.insert(0, (what, Some(stopped)));
+    }
+}
+
+fn false_assertion(span: Span, blame: Option<Blame>, operator: Option<Span>) -> Finding {
     let clause = blame.map_or("assertion", Blame::clause);
     let message = format!("the {clause} is false");
     let mut error = Diagnostic::error(codes::ENTRY_REJECTED, message, span);
     error.notes.extend(blamed(blame));
+    blame_operator(&mut error, operator);
     Finding::at(Status::Failed, error)
 }
 
@@ -1219,25 +1240,35 @@ fn interpreted(
 ) -> Result<String, Finding> {
     use milkybar_lang::{Outcome, TrapKind};
 
-    let (status, message, span) = match outcome {
+    let (status, message, span, operator) = match outcome {
         Outcome::Ok { fuel_used, .. } => return Ok(format!("fuel {fuel_used}")),
-        Outcome::Reject { span, blame, .. } => return Err(false_assertion(*span, *blame)),
-        Outcome::Trap { kind, span, .. } => {
+        Outcome::Reject {
+            span,
+            blame,
+            operator,
+            ..
+        } => return Err(false_assertion(*span, *blame, *operator)),
+        Outcome::Trap {
+            kind,
+            span,
+            operator,
+            ..
+        } => {
             let status = match kind {
                 TrapKind::CallDepth | TrapKind::MemoryLimit => Status::Limited,
                 _ => Status::Failed,
             };
-            (status, format!("{what} trapped: {}", kind.name()), *span)
+            let message = format!("{what} trapped: {}", kind.name());
+            (status, message, *span, *operator)
         }
         Outcome::OutOfGas { fuel_used, .. } => {
             let message = format!("{what} ran out of fuel after {fuel_used}");
-            (Status::Limited, message, declared)
+            (Status::Limited, message, declared, None)
         }
     };
-    Err(Finding::at(
-        status,
-        Diagnostic::error(codes::VM_STOPPED, message, span),
-    ))
+    let mut error = Diagnostic::error(codes::VM_STOPPED, message, span);
+    blame_operator(&mut error, operator);
+    Err(Finding::at(status, error))
 }
 
 struct Execution {
@@ -1269,7 +1300,10 @@ fn execute(
             let tag = lowered.manifest.rejection_tag_from_output(*origin, output);
             return Err(tag.map_or_else(
                 || fault(format!("{what} reverted without a rejection tag")),
-                |tag| false_assertion(tag.span, tag.blame),
+                |tag| {
+                    let operator = lowered.stopped_operator(&words, profile);
+                    false_assertion(tag.span, tag.blame, operator)
+                },
             ));
         }
         Outcome::Trap { pc, .. } => lowered.span_at(*pc),
@@ -1277,10 +1311,11 @@ fn execute(
     };
     let (status, message) = describe_stop(what, &outcome, profile);
     let span = trapped.unwrap_or(declared);
-    Err(Finding::at(
-        status,
-        Diagnostic::error(codes::VM_STOPPED, message, span),
-    ))
+    let mut error = Diagnostic::error(codes::VM_STOPPED, message, span);
+    if matches!(outcome, Outcome::Trap { .. }) {
+        blame_operator(&mut error, lowered.stopped_operator(&words, profile));
+    }
+    Err(Finding::at(status, error))
 }
 
 fn run_build(dir: &Path, json: bool, seed: Option<[u8; 32]>) -> i32 {
@@ -1310,8 +1345,8 @@ fn run_build(dir: &Path, json: bool, seed: Option<[u8; 32]>) -> i32 {
         .map(|cause| {
             let (status, code, message) = cause.describe(&runnable, &bundle.profile);
             let line = match cause {
-                Cause::Rejected { symbol, tag } => bundle
-                    .sidecar(symbol)
+                Cause::Rejected { call, tag } => bundle
+                    .sidecar(&call.symbol)
                     .map(|sidecar| sidecar.reject_line(tag)),
                 _ => None,
             };

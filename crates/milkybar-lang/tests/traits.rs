@@ -155,29 +155,178 @@ fn same<T: algebra::Equal>(a: T) -> bool { return T::equal(a, a); }\n";
 }
 
 #[test]
-fn operators_do_not_reach_an_implementation_yet() {
-    let generic = "import \"std/algebra.mb\" as algebra;\n".to_string();
-    for (body, code) in [
-        ("x + x", codes::TYPE_MISMATCH),
-        ("algebra::Additive::add(x, -x)", codes::TYPE_MISMATCH),
+fn c68_an_operator_needs_its_interface_at_the_definition() {
+    let accepts_with = |product: &str| {
+        format!(
+            "{ELEMENT}fn accepts<T: algebra::Module + algebra::Equal>(
+    g: T, key: T, nonce: T, c: T::Scalar, s: T::Scalar
+) -> bool {{ return s * g == nonce + {product}; }}"
+        )
+    };
+    accepts(&accepts_with("c * key"));
+    rejects(
+        &accepts_with("nonce * key"),
+        codes::TYPE_MISMATCH,
+        "nonce * key",
+        "`*` is not defined on `T`, which does not implement `Semiring`",
+    );
+    for (bound, body, message) in [
+        ("Semiring", "x - x", "does not implement `AdditiveGroup`"),
+        ("Semiring", "-x", "does not implement `AdditiveGroup`"),
+        ("Ring", "x / x", "does not implement `Field`"),
+        (
+            "Ring",
+            "2 * x",
+            "`*` is not defined on an integer literal and `T`",
+        ),
+        (
+            "Module",
+            "x * 2",
+            "`*` is not defined on `T` and an integer literal",
+        ),
+        ("Module", "x * 2u8", "`*` is not defined on `T` and `u8`"),
     ] {
-        let source =
-            format!("{generic}fn f<T: algebra::AdditiveGroup>(x: T) -> T {{ return {body}; }}");
-        assert_eq!(
-            load(&[("main.mb", &source)]).checked.unwrap_err()[0].code,
-            code
+        let source = format!(
+            "import \"std/algebra.mb\" as algebra;
+fn f<T: algebra::{bound}>(x: T) -> T {{ return {body}; }}"
+        );
+        rejects(&source, codes::TYPE_MISMATCH, body, message);
+    }
+}
+
+#[test]
+fn an_operator_on_a_declared_type_converts_nothing() {
+    let body = |body: &str| {
+        format!("{ELEMENT}fn f(p: Element, q: Element, k: Zq) -> Element {{ return {body}; }}")
+    };
+    for accepted in [
+        "p + q",
+        "p - q",
+        "-p",
+        "k * p",
+        "p * k",
+        "2 * p",
+        "p * -2",
+        "k * k * p",
+    ] {
+        accepts(&body(accepted));
+    }
+    for refused in ["p + 1", "1 + p"] {
+        rejects(
+            &body(refused),
+            codes::TYPE_MISMATCH,
+            "1",
+            "expected `Element`",
         );
     }
-    let bounded =
-        format!("{generic}fn same<T: algebra::Equal>(a: T, b: T) -> bool {{ return a == b; }}");
-    rejects(&bounded, codes::UNSUPPORTED, "a == b", "comes from `Equal`");
-    let opaque = format!("{ELEMENT}fn same(a: Element) -> bool {{ return a == a; }}");
-    rejects(&opaque, codes::UNSUPPORTED, "a == a", "comes from `Equal`");
-    let held = format!(
-        "{ELEMENT}fn both<T: algebra::Equal>(a: T) -> bool {{ return T::equal(a, a); }}
-fn same(a: [Element; 2]) -> bool {{ return both(a); }}"
+    for refused in ["p + k", "k - p"] {
+        rejects(
+            &body(refused),
+            codes::FIELD_MISMATCH,
+            "k",
+            "`Element` and `Zq`",
+        );
+    }
+    for refused in ["p * q", "p / q", "3u8 * p", "(1 + 2) * p"] {
+        rejects(
+            &body(refused),
+            codes::TYPE_MISMATCH,
+            refused,
+            "is not defined on",
+        );
+    }
+    for refused in ["p % q", "p +% q", "p & q", "p << 1u8"] {
+        let errors = load(&[("main.mb", &body(refused))])
+            .checked
+            .expect_err(refused);
+        assert_eq!(
+            errors[0].code,
+            codes::TYPE_MISMATCH,
+            "{refused}: {errors:?}"
+        );
+    }
+    let bytes = "import \"std/algebra.mb\" as algebra;
+fn f(a: Bytes<2>) -> Bytes<2> { return a + a; }";
+    rejects(bytes, codes::TYPE_MISMATCH, "a + a", "integer operands");
+    let plain = "struct Plain { v: u8 }
+fn f(a: Plain) -> Plain { return a + a; }";
+    rejects(plain, codes::TYPE_MISMATCH, "a + a", "integer operands");
+}
+
+#[test]
+fn a_product_of_two_types_that_scale_each_other_is_refused() {
+    let ring = |name: &str, scalar: &str| {
+        format!(
+            "opaque struct {name} {{ v: i16 }}
+impl algebra::Additive for {name} {{
+    fn zero() -> Self {{ return {name} {{ v: 0 }}; }}
+    fn add(a: Self, b: Self) -> Self {{ return {name} {{ v: a.v + b.v }}; }}
+}}
+impl algebra::AdditiveGroup for {name} {{ fn neg(a: Self) -> Self {{ return {name} {{ v: -a.v }}; }} }}
+impl algebra::Semiring for {name} {{
+    fn one() -> Self {{ return {name} {{ v: 1 }}; }}
+    fn mul(a: Self, b: Self) -> Self {{ return {name} {{ v: a.v * b.v }}; }}
+}}
+impl algebra::Ring for {name} {{}}
+impl algebra::Module for {name} {{
+    type Scalar = {scalar};
+    fn scale(k: Self::Scalar, x: Self) -> Self {{ return {name} {{ v: k.v * x.v }}; }}
+}}
+"
+        )
+    };
+    let source = |body: &str| {
+        format!(
+            "import \"std/algebra.mb\" as algebra;\n{}{}fn f(a: A, b: B) -> A {{ return {body}; }}",
+            ring("A", "B"),
+            ring("B", "A")
+        )
+    };
+    accepts(&source("a * a + A::scale(b, a)"));
+    let error = rejects(
+        &source("a * b"),
+        codes::TYPE_MISMATCH,
+        "a * b",
+        "`*` is not defined on `A` and `B`",
     );
-    rejects(&held, codes::UNSUPPORTED, "both(a)", "comes from `Equal`");
+    assert!(
+        error
+            .help
+            .is_some_and(|help| help.contains("scalar of the other"))
+    );
+}
+
+#[test]
+fn a_call_that_an_operator_makes_is_a_call_of_its_function() {
+    let source = format!(
+        "{ELEMENT}fn f(p: Element, q: Element) -> bool {{ return p + q == q; }}
+fn g(p: [Element; 2]) -> bool {{ return p == p; }}
+fn h(p: [Element; 2]) -> bool {{ return p != p; }}"
+    );
+    let checked = accepts(&source);
+    let mut found: Vec<_> = (checked.calls.iter())
+        .filter(|call| call.span.end <= source.len())
+        .map(|call| {
+            (
+                text(&source, call.span),
+                &*checked.functions[call.target.0].name,
+            )
+        })
+        .collect();
+    found.retain(|(site, _)| site.contains("==") || site.contains("!=") || *site == "p + q");
+    found.sort_unstable();
+    assert_eq!(
+        found,
+        [
+            ("p != p", "equal"),
+            ("p + q", "add"),
+            ("p + q == q", "equal"),
+            ("p == p", "equal")
+        ]
+    );
+    let recursive = source.replace("a.value == b.value", "a == b");
+    let errors = load(&[("main.mb", &recursive)]).checked.unwrap_err();
+    assert_eq!(errors[0].code, codes::RECURSION, "{errors:?}");
 }
 
 #[test]
@@ -649,6 +798,54 @@ fn through<T: Peek>(x: T) -> u64 { return T::peek(x); }
         let inside = (codes::SECRET_IN_CALLEE, format!("{call}(Nosy {{ v: k }})"));
         assert_eq!(leaks(&body("Nosy", call)), [inside], "{call}");
         assert_eq!(leaks(&body("Mute", call)), [], "{call}");
+    }
+}
+
+#[test]
+fn a_secret_keeps_its_label_through_an_operator() {
+    let source = |body: &str| {
+        format!(
+            "import \"std/algebra.mb\" as algebra;
+opaque struct Key {{ v: u64 }}
+impl algebra::Equal for Key {{
+    fn equal(a: Self, b: Self) -> bool {{ return a.v == b.v; }}
+}}
+impl algebra::Additive for Key {{
+    fn zero() -> Self {{ return Key {{ v: 0 }}; }}
+    fn add(a: Self, b: Self) -> Self {{ return Key {{ v: a.v ^ b.v }}; }}
+}}
+opaque struct Nosy {{ v: u64 }}
+impl algebra::Equal for Nosy {{
+    fn equal(a: Self, b: Self) -> bool {{ if a.v == b.v {{ return true; }} return false; }}
+}}
+fn sum<T: algebra::Additive>(a: T, b: T) -> T {{ return a + b; }}
+fn f(k: secret Key, l: Key, n: secret Nosy, m: Nosy) -> u64 {{ {body} return 0; }}"
+        )
+    };
+    let branch = |cond: &str| source(&format!("if {cond} {{ return 1; }}"));
+    for cond in [
+        "k == l",
+        "[k, l] != [l, l]",
+        "(k + l).v == 1",
+        "sum(k, l).v == 1",
+    ] {
+        assert_eq!(
+            leaks(&branch(cond)),
+            [(codes::SECRET_BRANCH, cond.to_string())]
+        );
+        let open = branch(&cond.replace('k', "l"));
+        assert_eq!(leaks(&open), [], "{cond}");
+    }
+    for held in ["k == l", "[k, l] == [l, k]"] {
+        assert_eq!(leaks(&source(&format!("let same = {held};"))), [], "{held}");
+    }
+    for held in ["n == m", "[m, n] == [m, m]"] {
+        let inside = (codes::SECRET_IN_CALLEE, held.to_string());
+        assert_eq!(
+            leaks(&source(&format!("let same = {held};"))),
+            [inside],
+            "{held}"
+        );
     }
 }
 
