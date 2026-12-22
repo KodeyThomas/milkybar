@@ -167,6 +167,11 @@ fn a_type_error_hides_no_item_and_no_call() {
     let (functions, calls) = loaded.resolved().expect("the names resolve");
     assert_eq!(functions[0].name, "accepted");
     assert_eq!(calls.len(), 2);
+    let [(target, at)] = loaded.other_calls[..] else {
+        panic!("the test of the library calls it once")
+    };
+    assert_eq!(target, functions[0].id);
+    assert_eq!(loaded.sources.file(at.start).1, "rules.mb");
     let outline: Vec<_> = (loaded.modules.iter())
         .map(|m| (m.path.as_str(), m.items.iter().map(|i| i.name.as_str())))
         .map(|(path, items)| (path, items.collect::<Vec<_>>()))

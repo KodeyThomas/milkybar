@@ -143,6 +143,9 @@ pub struct Loaded {
     pub root_properties: usize,
     /// The modules that parsed, in the order they were reached.
     pub modules: Vec<ParsedModule>,
+    /// The calls that no `CallEdge` holds: those in constants, and in the tests, the properties
+    /// and the protocol of an imported module.
+    pub other_calls: Vec<(FunctionId, Span)>,
     /// The functions and calls of a program that is not `checked`, if its names resolved.
     resolved: Option<(Vec<Function>, Vec<CallEdge>)>,
     unparsed: HashSet<SourceId>,
@@ -284,6 +287,7 @@ struct Loader<R> {
     mentions: HashMap<usize, Vec<usize>>,
     ops: Vec<Vec<Op>>,
     calls: Vec<CallEdge>,
+    other_calls: Vec<(FunctionId, Span)>,
     program: Program,
     properties: Vec<FuncDef>,
     protocols: Vec<Protocol<Stmt, Type>>,
@@ -311,6 +315,7 @@ pub fn check(root: &str, source: impl FnMut(&str) -> Option<String>) -> Loaded {
         mentions: HashMap::new(),
         ops: Vec::new(),
         calls: Vec::new(),
+        other_calls: Vec::new(),
         program: Program {
             fields: Vec::new(),
             imports: Vec::new(),
@@ -1015,6 +1020,8 @@ impl<R: FnMut(&str) -> Option<String>> Loader<R> {
                         target,
                         span: *span,
                     });
+                } else {
+                    self.other_calls.push((target, *span));
                 }
                 let Function {
                     module, name: item, ..
@@ -1409,6 +1416,7 @@ impl<R: FnMut(&str) -> Option<String>> Loader<R> {
             root_tests: self.root_tests,
             root_properties: self.root_properties,
             modules: self.parsed,
+            other_calls: self.other_calls,
             resolved,
             unparsed: self.unparsed,
         }
