@@ -6,7 +6,7 @@ A Milkybar author should be able to define a function once, call it from a role,
 
 Start with the [unified language specification](SPEC.md) for the proposed syntax, semantics and [conformance cases](SPEC.md#conformance). Use [the baseline](01-baseline.md) and [the first pull requests](09-migration.md) for implementation order. The first deliverable for users is [a working mixed file](04-modules.md) with an ordinary function, a two-role protocol and a test.
 
-For worked examples see [pure and stateful functions](SPEC.md#effects), [supported mathematical domains](SPEC.md#supported-mathematical-domains), [wire formats](SPEC.md#message-and-storage-lifetimes) and [property coverage](SPEC.md#choose-the-scope-of-a-claim).
+To write programs in the part that already works, follow the [tutorials](../tutorials/README.md). For worked examples see [pure and stateful functions](SPEC.md#effects), [supported mathematical domains](SPEC.md#supported-mathematical-domains), [wire formats](SPEC.md#message-and-storage-lifetimes) and [property coverage](SPEC.md#choose-the-scope-of-a-claim).
 
 [Draft 0.3 decisions](SPEC.md#draft-03-decisions) cover numeric widths, role composition, sampling and interoperability. See the [JSONL record schema](schemas/unified-jsonl-v2.schema.json) and [build manifest schema](schemas/build-v1.schema.json) for machine-readable contracts. The [project file schema](schemas/project-v1.schema.json) belongs to an approved [design](11a-project.md) that is not implemented yet.
 
