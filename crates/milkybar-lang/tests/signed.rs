@@ -314,7 +314,8 @@ fn a_property_runs_from_the_least_value_to_the_greatest() {
         ("on".to_string(), Type::Bool),
         ("x".to_string(), Type::I(Bits::B8)),
     ];
-    let domain = Domain::new(&params, &[]).unwrap();
+    let program = compile("").unwrap();
+    let domain = Domain::new(&program, &params).unwrap();
     assert_eq!(domain.size(), Some(512));
     let mut seen = Vec::new();
     let run = domain.enumerate(512, |input| -> Result<Case, ()> {

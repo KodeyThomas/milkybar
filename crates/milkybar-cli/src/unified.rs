@@ -800,7 +800,7 @@ impl Compiler<'_> {
     }
 
     fn is_enumerable(&self, inputs: &[(String, ir::Type)]) -> bool {
-        Domain::new(inputs, &self.program.structs).is_ok()
+        Domain::new(self.program, inputs).is_ok()
     }
 
     fn is_sampled(&self, inputs: &[(String, ir::Type)]) -> bool {
