@@ -20,7 +20,7 @@ A family is one or two reviewable changes. They are listed in the recommended or
 
 ### Modules
 
-The implementation checker, interpreter and lowering already handle everything here. The work is to parse these forms in a unified file and to resolve them across imports. Statements has landed.
+The implementation checker, interpreter and lowering already handle everything here. The work is to parse these forms in a unified file and to resolve them across imports. Statements and Builtins have landed.
 
 | Family | Adds | Needs | Main risk | Rules |
 |---|---|---|---|---|

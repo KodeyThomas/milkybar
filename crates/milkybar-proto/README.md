@@ -321,8 +321,8 @@ fields in declaration order, without padding. A value of a named field takes the
 of SPEC M25: its canonical integer in `field::byte_len` bytes, in the byte order of the
 declaration. Every `bool` and field value inside a delivery is checked before the
 receiver computes; the canonical check is the checker's own `F::from_be_bytes` or
-`F::from_le_bytes`. A role cannot bind a `Checked<F>`, which has no message layout, but
-its expressions can read `.ok` and `.v` of one. A value has at most 4,096 parts, counting each array element type once, and
+`F::from_le_bytes`. A role cannot bind a `Checked<T>`, which has no message layout, but
+its expressions can read `.ok` and `.v` of one, and call every built-in. A value has at most 4,096 parts, counting each array element type once, and
 takes at most `u32::MAX` bytes; the VM's own limits are lower and are reported when
 lowering. `Ty` only gives the storage of such a value (`Bytes(n)` for anything but
 `bool`), because the layouts are shared with the generator, which has none of these

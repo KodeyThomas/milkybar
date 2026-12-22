@@ -11,7 +11,7 @@ use crate::ast::{
     Block, CertFactor, ConstDef, Expr, FieldDecl, FuncDef, Length, Place, Program, Stmt, StructDef,
     Type,
 };
-use crate::ir::FieldFn;
+use crate::ir::Builtin;
 use crate::module::{canonical, named, relative};
 use crate::span::{Diagnostic, SourceMap, Span};
 use crate::{check as checker, codes, ir};
@@ -111,6 +111,7 @@ impl Loaded {
         }
         match diagnostic.code {
             codes::DUPLICATE
+            | codes::BUILTIN_REDEFINED
             | codes::UNKNOWN_NAME
             | codes::RECURSION
             | codes::IMPORT_NOT_FOUND
@@ -247,6 +248,7 @@ impl<R: FnMut(&str) -> Option<String>> Loader<R> {
             }
         };
         self.unsupported.extend(parsed.unsupported);
+        self.errors.extend(parsed.redefined);
         self.stack.push(path.clone());
         let mut aliases = HashMap::new();
         for import in parsed.imports {
@@ -481,7 +483,18 @@ impl<R: FnMut(&str) -> Option<String>> Loader<R> {
                 self.link_place(place, scope, caller, ops);
                 self.link_expr(value, scope, caller, ops);
             }
-            Stmt::Expr(value) => self.link_expr(value, scope, caller, ops),
+            Stmt::Expr(value) => {
+                if let Expr::Call { name, span, .. } = value
+                    && name == crate::TARGET_ISA
+                {
+                    self.errors.push(Diagnostic::error(
+                        codes::NO_EFFECT,
+                        "a call to a built-in has no effect as a statement",
+                        *span,
+                    ));
+                }
+                self.link_expr(value, scope, caller, ops);
+            }
             Stmt::Block(block) => self.link_block(block, scope, caller, ops),
             Stmt::If {
                 cond, then, els, ..
@@ -560,14 +573,6 @@ impl<R: FnMut(&str) -> Option<String>> Loader<R> {
                     self.link_expr(part, scope, caller, ops);
                 }
             }
-            Expr::Len { target, span } if scope.names.functions.contains_key("len") => {
-                *expr = Expr::Call {
-                    name: "len".into(),
-                    args: vec![std::mem::replace(&mut **target, Expr::Unit { span: *span })],
-                    span: *span,
-                };
-                self.link_expr(expr, scope, caller, ops);
-            }
             Expr::Len { target, .. } => self.link_expr(target, scope, caller, ops),
             Expr::Binary { lhs, rhs, .. }
             | Expr::Index {
@@ -589,11 +594,7 @@ impl<R: FnMut(&str) -> Option<String>> Loader<R> {
                 }
                 self.link_name(name, *span, scope);
             }
-            Expr::Call { name, args, span }
-                if name == "len"
-                    && args.len() == 1
-                    && !scope.names.functions.contains_key(name) =>
-            {
+            Expr::Call { name, args, span } if name == crate::LEN && args.len() == 1 => {
                 let mut target = args.remove(0);
                 self.link_expr(&mut target, scope, caller, ops);
                 *expr = Expr::Len {
@@ -602,10 +603,17 @@ impl<R: FnMut(&str) -> Option<String>> Loader<R> {
                 };
             }
             Expr::Call { name, args, span } => {
+                if name == crate::LEN {
+                    self.errors.push(Diagnostic::error(
+                        codes::ARITY,
+                        format!("`{name}` expects 1 argument(s), found {}", args.len()),
+                        *span,
+                    ));
+                }
                 for arg in args {
                     self.link_expr(arg, scope, caller, ops);
                 }
-                if self.link_field_function(name, scope, *span) {
+                if Builtin::is_item(name) || self.link_field_function(name, scope, *span) {
                     return;
                 }
                 let Some(target) = self.target(name, scope, *span) else {
@@ -665,8 +673,7 @@ impl<R: FnMut(&str) -> Option<String>> Loader<R> {
 
     fn link_field_function(&mut self, name: &mut String, scope: &Scope, at: Span) -> bool {
         let Some((ty, function)) = name.rsplit_once("::") else {
-            return !scope.names.functions.contains_key(name)
-                && FieldFn::FREE.iter().any(|f| f.name() == name);
+            return false;
         };
         let Lookup::Found(id) = self.lookup(ty, scope, |n| &n.types) else {
             return false;

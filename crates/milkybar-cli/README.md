@@ -332,11 +332,13 @@ ends in `encoding little_endian`. The build manifest records it as `field-0xM-be
 `field-0xM-le`. A delivery that holds a value of `M` or more, at any depth, is rejected
 and never reduced. Functions, tests and the steps of a role can use `const` and `table`
 items, `let mut`, assignment, `if`, `for` and blocks. `return` is only for functions, and
-a `role` body cannot hold a `let mut`. An overflow, a zero divisor, an index out of bounds or a narrowing
-`as` that does not fit traps, and stops a `run` or fails a `test` at the operation. Any
-other type is `unsupported` and named at its site. The parameters and result of a
-`pub fn` that is built or checked with `--all` must also have an entry layout, which a
-field, a struct parameter and an array of anything but `u8` do not.
+a `role` body cannot hold a `let mut`. An overflow, a zero divisor, an index out of bounds
+or a narrowing `as` that does not fit traps, and stops a `run` or fails a `test` at the
+operation. `Checked<T>`, the type of a `checked_add`, is for functions and tests; a role
+reads its `.ok` and `.v`. Any other type is `unsupported` and named at its site. The
+parameters and result of a `pub fn` that is built or checked with `--all` must also have
+an entry layout, which a field, a struct parameter and an array of anything but `u8` do
+not.
 
 The body of a role holds `let`, `secret`, `public` and `nonce` bindings and
 `knows Role.name;` imports, which run once before the steps. `random(T)` is the complete

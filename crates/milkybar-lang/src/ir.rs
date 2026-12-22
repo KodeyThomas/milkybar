@@ -421,6 +421,11 @@ impl Builtin {
             || IntFn::ALL.iter().any(|f| f.name() == name)
     }
 
+    /// Whether `name` is an item that every unified module has without declaring it.
+    pub fn is_item(name: &str) -> bool {
+        Self::reserved(name) || matches!(name, crate::LEN | crate::CHECKED)
+    }
+
     pub fn name(self) -> &'static str {
         match self {
             Self::Select => "select",

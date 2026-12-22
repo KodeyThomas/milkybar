@@ -463,7 +463,11 @@ fn can_trap(e: &Expr) -> bool {
             builtin: Builtin::Field(_, function),
             ..
         } => *function == FieldFn::Inv,
-        Expr::Builtin { .. } | Expr::Call { .. } | Expr::Cast { .. } => true,
+        Expr::Builtin {
+            builtin: Builtin::Select | Builtin::Int(_),
+            ..
+        } => false,
+        Expr::Call { .. } | Expr::Cast { .. } => true,
         _ => false,
     }
 }
