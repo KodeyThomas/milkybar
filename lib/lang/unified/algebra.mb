@@ -33,6 +33,10 @@ pub trait Module: AdditiveGroup {
 }
 
 pub enum ArithmeticError {
+    InvalidModulus,
+    NotCanonical,
+    ModulusMismatch,
+    NotInvertible,
     ZeroDenominator,
     DivisionByZero,
     OutOfRange
