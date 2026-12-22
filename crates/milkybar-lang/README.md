@@ -2854,6 +2854,15 @@ module. Each further one is a constant `generator::NAME` that the interpreter co
 its position among the lines with a name, as in the legacy language. A protocol and one that it
 imports can use different curves.
 
+Role families. A `role` item outside a protocol is a `preview::family::Template` (H5), linked with the
+names of its own module. It knows other roles only as peers, by position. `check/family.rs` checks each
+template once with its sizes left open, as a generic function, and again for every instance with
+the sizes given. `compose` follows the order of H13 and reports a fault inside a template at
+the instance, with a note at the place itself. The checked `Protocol` has the items and handlers of
+each instance under its role, so nothing after the checker sees a template. A family stays one
+role with a `size`. `Members` says which of its members an endpoint names, and `check/event.rs`
+compares routes by it without listing pairs of instances.
+
 Hashes. A `hash H = sha256;` line (Y1) stands among the `group` lines. An unknown scheme is
 `M0202`, a second line `M0204`, a wrong tag or operand `M0404` and `hash_scalar` without a group
 `M0201`, as in the legacy language. The names `hash`, `hash_scalar` and `be_bytes` are `L0202` for

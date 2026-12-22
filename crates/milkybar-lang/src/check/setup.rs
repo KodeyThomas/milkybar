@@ -88,7 +88,7 @@ impl<N: Size> Checker<'_, N> {
                     self.errors.push(Diagnostic::error(
                         codes::DUPLICATE,
                         format!("`{name}` is already a size of this role"),
-                        declaration.span(),
+                        declaration.name_span(),
                     ));
                     return None;
                 }

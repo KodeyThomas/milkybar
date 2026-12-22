@@ -290,7 +290,8 @@ integers, `checkout.mb`, which sends structures and arrays, `shares.mb`, which c
 in a prime field, `small_cap.mb`, which states a property, `raffle.mb`, whose roles
 draw random values and import each other's public ones, `quorum.mb`, whose role and
 test call a function of the standard library, `quota.mb`, whose role keeps a count for
-later sessions, and `jobs.mb`, whose roles have [handlers](#handlers-and-events).
+later sessions, `jobs.mb`, whose roles have [handlers](#handlers-and-events), and
+`reconstruct.mb` and `commit_reveal.mb`, whose roles are [families](#role-families).
 
 ```sh
 milkybar check examples/unified/approval.mb --unified --all --profile default
@@ -764,7 +765,7 @@ role Worker {
   public, or be released there with `declassify(value, "reason")`.
 - `verify Role { .. }` reads the committed state of the role after the last event.
 
-Role families, imports, helpers in a role and `nonce` are not available with handlers yet.
+Helpers in a role and `nonce` are not available with handlers yet.
 `threat` and `goal` are checked but no command decides them, and `scan` refuses the protocol (`L0460`).
 
 `run` needs the events, in the shape of
@@ -805,6 +806,53 @@ committed. With `--seed` a run repeats byte for byte. Slot k of its draws is byt
 64k + 63 of the stream, and a rejected entry gives none back. `--tamper`, `--drop` and `--trace` act on
 the steps of a protocol, so `--events` refuses them. To test a changed or lost message, change the
 event list.
+
+### Role families
+
+A module can declare a role as a template. It has parameters instead of the names of other roles,
+and a protocol gives it instances:
+
+```text
+pub role CounterWorker(peer desk) {
+    state public count: u64 = 0u64;
+
+    on receive(job: bool) from desk {
+        assert job;
+        set count = count + 1u64;
+        send count to desk;
+    }
+}
+
+protocol Pool {
+    role Worker[2] = CounterWorker(desk = Desk);
+
+    role Desk {
+        on receive(value: u64) from Worker[*] as who {}
+        on timeout { send true to Worker[0]; }
+    }
+}
+```
+
+- `peer p` is bound to one role or one member, as `Desk` or `Worker[0]`. `peer all[N]` is bound to a
+  whole family of N members, also to the family of the template itself.
+- `<const N: usize>` declares a size and `where` what the sizes must satisfy. Every instance is
+  checked against it (`L0215`). `index me` names the position of a member, from zero.
+- `from Worker[*] as who` handles a message of every other member, and `who` is the index in the source of the
+  envelope. **It is a claim.** Whoever supplies the event wrote it. Sign the message to know the sender.
+- `send e to Worker[*];` sends to every member but the sender, by ascending index.
+  `send e to Worker[i];` traps if there is no such member or if it is the sender.
+- `knows Worker[*].key as keys: [T; N];` holds the `public` setup binding `key` of every member, and
+  `knows Desk.key as key: T;` that of one role. The declarations of a role cannot read an import.
+- A protocol has at most 1,024 instances, or 65,536 under `researcher` (`L0214`). Each keeps its own
+  state. `verify Worker { .. }` checks every member.
+
+An event names a member as `Worker[0]`. `reconstruct.mb` opens a secret from three of five shares:
+
+```sh
+milkybar run examples/unified/reconstruct.mb --unified --events examples/unified/reconstruct.events.json
+```
+
+Replace the last share by a forged zero and the run still accepts, with a wrong secret.
 
 ### Scan a unified root
 

@@ -605,7 +605,7 @@ fn h10_an_index_does_not_hide_another_name() {
     refused(
         &template("index me, peer b", "public N = 1u8;"),
         codes::DUPLICATE,
-        "public N = 1u8;",
+        "N",
     );
     let sender = |name: &str| ROLL_CALL.replace("who", name);
     refused(&sender("claim"), codes::DUPLICATE, "claim");
@@ -614,7 +614,7 @@ fn h10_an_index_does_not_hide_another_name() {
 }
 
 #[test]
-fn h12_a_send_to_a_family_leaves_out_the_sender() {
+fn c81_a_send_to_a_family_leaves_out_the_sender() {
     let run = replay(NOTICE, &[timeout(5, "Node[1]")]);
     assert_eq!(messages(&run), [(1, 0, 5), (1, 2, 5), (1, 3, 5)]);
     assert_eq!(run.dispatches.len(), 1);

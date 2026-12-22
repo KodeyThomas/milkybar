@@ -79,16 +79,13 @@ impl<I> SetupItem<ast::Stmt, ast::Type, I> {
     }
 }
 
-impl Declaration<ast::Stmt, ast::Type> {
-    pub(crate) fn span(&self) -> Span {
+impl<S, T> Declaration<S, T> {
+    pub(crate) fn name_span(&self) -> Span {
         match self {
-            Self::Value { stmt, .. } => stmt.span(),
-            Self::Draw { span, .. } => *span,
+            Self::Value { name_span, .. } | Self::Draw { name_span, .. } => *name_span,
         }
     }
-}
 
-impl<S, T> Declaration<S, T> {
     pub fn is_persistent(&self) -> bool {
         match self {
             Self::Value { persistent, .. } | Self::Draw { persistent, .. } => *persistent,

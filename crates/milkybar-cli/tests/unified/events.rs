@@ -1,4 +1,5 @@
 use std::fs;
+use std::path::Path;
 
 use milkybar_proto::manifest::sha256_hex;
 
@@ -91,6 +92,145 @@ fn a_supplied_event_list_runs_the_same_from_a_source_and_from_its_build() {
             ws.run(&command).stdout
         });
         assert_eq!(transcripts[0], transcripts[1], "{events}");
+    }
+}
+
+#[test]
+fn a_role_family_runs_the_same_from_a_source_and_from_its_build() {
+    let ws = workspace("events-families");
+    for file in ["reconstruct.mb", "reconstruct.events.json"] {
+        ws.write(file, &example(file));
+    }
+    ws.passes("build reconstruct.mb --unified --out out");
+    let mut expected =
+        String::from("protocol Reconstruct\n  policy replay-v1, event limit 10000\n");
+    for (at, (member, share)) in [(0, 14), (2, 11), (4, 16)].into_iter().enumerate() {
+        let (tick, number) = (at + 1, 2 * at + 1);
+        expected += &format!(
+            "  {number}. tick {tick}, timeout to `Holder[{member}]`: ok
+       Holder[{member}] -> Combiner u256: {share:064x}
+  {}. tick {tick}, `u256` from `Holder[{member}]` to `Combiner`: ok\n",
+            number + 1
+        );
+    }
+    for (member, share) in [14, 3, 11, 4, 16].into_iter().enumerate() {
+        expected += &format!("  state Holder[{member}].share: {share:02x}\n");
+    }
+    expected += "  state Combiner.shares: 000000010e0000000000000000010b00000000000000000110
+  state Combiner.opened: 000000010a
+  verify Combiner: ACCEPTS
+  run: complete, accepting
+";
+    for root in ["reconstruct.mb", "out/Reconstruct"] {
+        let run = format!("run {root} --unified --events reconstruct.events.json");
+        assert_eq!(ws.passes(&run), expected);
+    }
+
+    ws.write(
+        "ring.mb",
+        "role Station<const N: usize>(index me, peer ring[N], peer hub) {
+            public key: u8 = 40 + (me as u8);
+            knows ring[*].key as keys: [u8; N];
+            state public seen: u8 = 0;
+            on receive(at: u64) from hub { send keys[at] to ring[at]; }
+            on receive(k: u8) from ring[*] as who { assert k == keys[me]; set seen = keys[who]; }
+        }
+        protocol Ring {
+            role S[3] = Station<3>(ring = S, hub = Hub);
+            role Hub { on timeout { send 2u64 to S[*]; } }
+            verify S { assert seen != 1; }
+        }",
+    );
+    ws.passes("build ring.mb --unified --out out");
+    let deliver = |to: &str, from: &str, ty: &str, payload: &str| {
+        format!(
+            r#"{{ "tick": 1, "to": "{to}", "on": "receive", "from": "{from}", "type": "{ty}", "payload": "{payload}" }}"#
+        )
+    };
+    let order = |member| deliver("S[1]", "Hub", "u64", &format!("{member:016x}"));
+    let runs = ["ring.mb", "out/Ring"].map(|root| format!("run {root} --unified --events "));
+    let pass = [
+        timeout(1, "Hub"),
+        order(2),
+        deliver("S[2]", "S[1]", "u8", "2a"),
+    ];
+    ws.write("ring.json", &list(&pass));
+    for run in &runs {
+        let printed = ws.passes(&format!("{run}ring.json"));
+        for line in [
+            "       Hub -> S[0] u64: 0000000000000002\n",
+            "       Hub -> S[2] u64: 0000000000000002\n",
+            "       S[1] -> S[2] u8: 2a\n",
+            "  state S[2].seen: 29\n",
+            "  verify S[0]: ACCEPTS\n",
+        ] {
+            assert!(printed.contains(line), "{printed}");
+        }
+    }
+    for (event, code) in [
+        (order(1), "V0001"),
+        (order(3), "V0001"),
+        (deliver("S[1]", "S[1]", "u8", "29"), "V0008"),
+        (timeout(1, "S"), "V0008"),
+    ] {
+        ws.write("ring.json", &list(&[event]));
+        for run in &runs {
+            let stream = ws.stream(&format!("{run}ring.json"));
+            let codes: Vec<_> = stream.diagnostics.iter().map(|d| d.code.as_str()).collect();
+            assert_eq!(codes, [code]);
+        }
+    }
+
+    let dir = ws.copy_selected("out/Ring", "copy");
+    ws.write("ring.json", &list(&pass));
+    let run = "run copy --unified --events ring.json";
+    ws.passes(run);
+    let changes = [
+        ("\"size\": 3", "\"size\": 0", "role instances"),
+        ("\"size\": 3", "\"size\": 4", "does not fit its source"),
+        ("\"every\"", "\"none\"", "unknown member"),
+        (
+            "\"takes_sender\": true",
+            "\"takes_sender\": false",
+            "disagree on the bytes",
+        ),
+        (
+            "\"source\": \"key\"",
+            "\"source\": \"seen\"",
+            "does not fit its source",
+        ),
+    ];
+    refuses_changes(&ws, &dir, "Ring", run, &changes);
+}
+
+/// Each change of the manifest, with its digest updated, is refused for its reason.
+fn refuses_changes(
+    ws: &Workspace,
+    dir: &Path,
+    protocol: &str,
+    run: &str,
+    changes: &[(&str, &str, &str)],
+) {
+    let path = dir.join(format!("{protocol}.manifest.json"));
+    let manifest = fs::read_to_string(&path).unwrap();
+    let build = fs::read_to_string(dir.join("build.json")).unwrap();
+    for (from, to, reason) in changes {
+        assert!(manifest.contains(from), "{from}");
+        let changed = manifest.replacen(from, to, 1);
+        fs::write(&path, &changed).unwrap();
+        let digests = [&manifest, &changed].map(|text| sha256_hex(text.as_bytes()));
+        fs::write(
+            dir.join("build.json"),
+            build.replace(&digests[0], &digests[1]),
+        )
+        .unwrap();
+        let out = ws.run(run);
+        let errors = text(&out);
+        assert_eq!(out.status.code(), Some(1), "{to}: {errors}");
+        assert!(
+            errors.contains("V0004") && errors.contains(reason),
+            "{to}: {errors}"
+        );
     }
 }
 
@@ -327,9 +467,9 @@ fn o9_an_event_manifest_records_the_entry_limits_and_is_closed() {
     let dir = ws.copy_selected("out/Jobs", "copy");
     let path = dir.join("Jobs.manifest.json");
     let manifest = fs::read_to_string(&path).unwrap();
-    let build = fs::read_to_string(dir.join("build.json")).unwrap();
     let json = Json::parse(&manifest).unwrap();
     let limits = json.get("limits").unwrap();
+    assert_eq!(limits.get("max_role_instances").unwrap().num(), Ok(1_024));
     assert_eq!(limits.get("max_entry_sends").unwrap().num(), Ok(4_096));
     assert_eq!(limits.get("max_entry_draws").unwrap().num(), Ok(256));
 
@@ -387,24 +527,7 @@ fn o9_an_event_manifest_records_the_entry_limits_and_is_closed() {
             "unknown field `extra`",
         ),
     ];
-    for (from, to, reason) in changes {
-        assert!(manifest.contains(from), "{from}");
-        let changed = manifest.replacen(from, to, 1);
-        fs::write(&path, &changed).unwrap();
-        let digests = [&manifest, &changed].map(|text| sha256_hex(text.as_bytes()));
-        fs::write(
-            dir.join("build.json"),
-            build.replace(&digests[0], &digests[1]),
-        )
-        .unwrap();
-        let out = ws.run(run);
-        let errors = text(&out);
-        assert_eq!(out.status.code(), Some(1), "{to}: {errors}");
-        assert!(
-            errors.contains("V0004") && errors.contains(reason),
-            "{to}: {errors}"
-        );
-    }
+    refuses_changes(&ws, &dir, "Jobs", run, &changes);
 }
 
 #[test]
