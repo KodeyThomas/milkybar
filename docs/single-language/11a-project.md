@@ -71,7 +71,7 @@ With `--project`, the operands are target names instead of a file. Each selected
 
 | Decision | Rule | Cases |
 |---|---|---|
-| Only `--project` selects a project file. A command that names a source file never looks for one. | [O1](SPEC.md#outcomes) | D6-1 |
+| Only `--project` selects a project file for a command. A command that names a source file never looks for one. The [language server](11c-language-server.md) reads `milkybar.json` in each workspace folder that the editor names, and no other. | [O1](SPEC.md#outcomes), [O10](SPEC.md#project-files), C167 | D6-1 |
 | A target publishes the build of its explicit command, with the same name and bytes. `build.json` records the effective profile, not the project. | [O7, O8](SPEC.md#persistent-artifact-compatibility), C01, C02 | D6-2 |
 | The file is closed: a missing or unknown field, a duplicate key and a wrong type are errors. Another `format` or `language` is unsupported. All of this is decided before any source file is read. | [O6](SPEC.md#unified-diagnostic-stream), [O7, O9](SPEC.md#persistent-artifact-compatibility), C62 | D6-3, D6-4 |
 | A new field needs `milkybar-project-2`, so an older compiler refuses the file instead of ignoring an option. | [O9](SPEC.md#persistent-artifact-compatibility) | D6-3 |
