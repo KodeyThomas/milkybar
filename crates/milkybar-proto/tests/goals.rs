@@ -1,4 +1,4 @@
-use milkybar_core::ast::{GoalDecl, GoalKind};
+use milkybar_core::ast::{Expr, GoalDecl, GoalKind};
 use milkybar_core::attack::{AttackOptions, Verdict, attack};
 use milkybar_core::drbg::Sha256CtrDrbg;
 use milkybar_core::parser;
@@ -81,6 +81,13 @@ fn verdicts(source: &str) -> Vec<&'static str> {
         .collect()
 }
 
+fn without_spans(text: &str) -> String {
+    let parts = text.split("Span {");
+    parts
+        .map(|part| part.split_once('}').map_or(part, |(_, rest)| rest))
+        .collect()
+}
+
 fn described(goals: &[GoalDecl]) -> Vec<String> {
     (goals.iter())
         .map(|goal| {
@@ -88,9 +95,7 @@ fn described(goals: &[GoalDecl]) -> Vec<String> {
             if !matches!(goal.kind, GoalKind::Never { .. }) {
                 return text;
             }
-            let parts = text.split("Span {");
-            let without = parts.map(|part| part.split_once('}').map_or(part, |(_, rest)| rest));
-            format!("{:?} {}", goal.span, without.collect::<String>())
+            format!("{:?} {}", goal.span, without_spans(&text))
         })
         .collect()
 }
@@ -150,6 +155,30 @@ fn goals_over_bytes_reach_the_engine_as_they_are_written() {
     let input = plan(source).engine_input;
     assert_eq!(input.threat, legacy.threat);
     assert_eq!(described(&input.goals), described(&legacy.goals));
+}
+
+#[test]
+fn a_declared_operator_in_never_is_translated_as_in_a_global_check() {
+    let source = "import \"std/algebra.mb\" as algebra;
+    struct Pair { x: u8, y: u8 }
+    impl algebra::Additive for Pair {
+        fn zero() -> Self { return Pair { x: 0u8, y: 0u8 }; }
+        fn add(a: Self, b: Self) -> Self { return Pair { x: a.x + b.x, y: a.y + b.y }; }
+    }
+    protocol P {
+        role A { let p = Pair { x: 1u8, y: 2u8 }; }
+        role B {}
+        step s { A -> B: p; }
+        verify { assert A.p + A.p == B.p; }
+        goal never { A.p + A.p == B.p };
+    }";
+    let input = plan(source).engine_input;
+    let GoalKind::Never { expr } = &input.goals[0].kind else {
+        panic!("{:?}", input.goals)
+    };
+    let shape = |expr: &Expr| without_spans(&format!("{expr:?}"));
+    assert_eq!(shape(expr), shape(&input.verifies[0].asserts[0].expr));
+    assert!(shape(expr).contains("$opaque"), "{expr:?}");
 }
 
 #[test]
