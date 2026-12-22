@@ -277,7 +277,7 @@ const COMMANDS: &[Command] = &[
             ),
         ],
         shared: &[],
-        notes: "Run the protocol's lowered roles on the VM, one session on concrete values, and check\nevery assert. Exits 1 if one fails or a role traps, 3 if the VM runs out of gas.\n\nWith --unified: make every check of `check --unified`, lower and verify the root's\nprotocol, then run one session with ordinary delivery. `test` blocks do not run. Given a\ndirectory written by `build --unified`, validate the selected build and run it without its\nsources. --seed fixes the values the roles draw. Without it, a seed is taken and printed to\nstderr only if they draw. With --contracts a false `requires` or `ensures` clause rejects the\nentry like a false assert; a build directory keeps the mode it was built with.\nA successful run is not a protocol verdict.",
+        notes: "Run the protocol's lowered roles on the VM, one session on concrete values, and check\nevery assert. Exits 1 if one fails or a role traps, 3 if the VM runs out of gas.\n\nWith --unified: make every check of `check --unified`, lower and verify the root's\nprotocol, then run one session. `test` blocks do not run. Given a directory written by\n`build --unified`, validate the selected build and run it without its sources; --trace then\nis not available. --tamper delivers another value of the same type. A name that no step\nsends is an error. --seed fixes the values the roles draw. Without it, a seed is taken and\nprinted to stderr only if they draw. With --contracts a false `requires` or `ensures` clause\nrejects the entry like a false assert; a build directory keeps the mode it was built with.\nA successful run is not a protocol verdict.",
     },
     Command {
         group: Group::Protocols,

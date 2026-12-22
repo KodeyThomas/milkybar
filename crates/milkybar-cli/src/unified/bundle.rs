@@ -296,6 +296,7 @@ pub struct Bundle {
     backend: &'static Backend,
     roles: Vec<Role>,
     messages: Vec<Message>,
+    encodings: Vec<Encoding>,
     variants: Vec<Option<Encoding>>,
     calls: Vec<Call>,
     global_verify: Option<GlobalVerify>,
@@ -335,6 +336,10 @@ impl Bundle {
                 .flat_map(|s| own_rejections(&s.manifest).map(|tag| s.reject_line(tag)))
                 .collect(),
         }
+    }
+
+    pub fn message_encoding(&self, message: usize) -> Encoding {
+        self.encodings[message].clone()
     }
 
     pub fn sidecar(&self, symbol: &str) -> Option<&Sidecar> {
@@ -566,6 +571,7 @@ fn load_manifest(dir: &Path, manifest: &[u8]) -> Result<Bundle, Invalid> {
         backend: &NOGROUP,
         roles: Vec::new(),
         messages: Vec::new(),
+        encodings: Vec::new(),
         variants: Vec::new(),
         calls: Vec::new(),
         global_verify: None,
@@ -763,7 +769,8 @@ impl Bundle {
                 ty,
                 channel,
             });
-            self.variants.push(layout.varies().then_some(layout));
+            self.variants.push(layout.varies().then(|| layout.clone()));
+            self.encodings.push(layout);
         }
         for d in nested.get("draws")?.arr()? {
             let ty = text(d, "type")?;

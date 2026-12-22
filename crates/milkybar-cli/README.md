@@ -627,6 +627,36 @@ declares outside a step (`M0502`). `build` records the block and the goals. It r
 `rom programmable` and `never`, which its manifest cannot hold. A compromise `after step` and the
 goals `forward` and `healing` are not available.
 
+`run --tamper VAR` changes each message that a step sends as `VAR`, and `--drop VAR` withholds
+it. Both can be repeated, and work on a build as well:
+
+```text
+$ milkybar run examples/schnorr.mb --unified --tamper s
+  [respond] Prover -> Verifier send s: 224c…1205  (TAMPERED, sent 214c…1205)
+  verify Verifier: FAIL
+```
+
+The receiver gets another value of the same type, so the checks of the protocol have to notice
+it, not the decoder. The first component that has another value changes:
+
+| Type | Delivered instead |
+|---|---|
+| `bool`, an integer | the other value; the lowest bit flipped |
+| `Bytes<N>` | the lowest bit of the first byte flipped |
+| `Scalar`, a `field` | the value plus one |
+| `Point` | the sum with the standard generator |
+| an array, a structure | the same with its first component changed |
+| an `enum` | a changed payload, or the next variant if the payload has no other value |
+| `Vec<T, N>` | a changed element, or another length if no element has another value |
+
+The legacy `run` changes its types in the same way. A fault that would change nothing is an error
+at `execute`, not a passing run: a name that no step sends, or a type with a single value.
+
+`--trace` also prints the value of each binding at the end of its role, secrets included, in the
+bytes of a message, and lists the gas of each entry on stderr. A binding that the role has not
+reached is zero. A build does not record the types of the bindings, so `--trace` needs the source.
+On a terminal, values are shortened unless `--full-values` is given.
+
 If a role has stopped, the draws of its later entries are skipped and consume nothing. The
 legacy `run` takes every draw before the session starts, so the two can
 differ after a rejection.
@@ -637,7 +667,7 @@ differ after a rejection.
 | `check --all` | the same, `lower` `verify` | the protocol and every `pub fn`, `test` and `property` of the root |
 | `test` | the same, `lower` `verify` `test` (`--interpreter`: only `test`), then `property` if the root declares one | the root's tests, in source order, and its properties |
 | `build --out DIR [--entry NAME]` | the same, `lower` `verify` `publish` | the protocol, or the root's `pub fn NAME` |
-| `run FILE` | the same, `lower` `verify` `execute` | the protocol, one session with ordinary delivery |
+| `run FILE` | the same, `lower` `verify` `execute` | the protocol, one session |
 | `run BUILD` | `verify` `execute` | the protocol of a build directory |
 | `audit` | those of `check`, `lower` | prints the releases and secret flows of every module's functions, tests and properties and of the role entries, also after an error in `secrecy` other than `M0501` to `M0509` |
 | `inspect --ir` | those of `check` | prints the typed program and plan |
