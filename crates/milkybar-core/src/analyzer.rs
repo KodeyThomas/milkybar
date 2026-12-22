@@ -2041,6 +2041,9 @@ impl<'a> Ctx<'a> {
                 let arg = (args.len() == 1).then(|| self.expr_flow(&args[0], role_idx));
                 self.flow_be_bytes(arg, expr)
             }
+            ast::OPAQUE => {
+                self.flow_opaque(args, expr.span, |ctx, arg| ctx.expr_flow(arg, role_idx))
+            }
             name if name.contains('.') => self.flow_prim(callee, args, expr, role_idx),
             "random" => {
                 self.discipline(
@@ -2060,6 +2063,40 @@ impl<'a> Ctx<'a> {
                 Flow::poison()
             }
         }
+    }
+
+    fn flow_opaque(
+        &mut self,
+        args: &[Expr],
+        span: Span,
+        mut flow_of: impl FnMut(&mut Self, &Expr) -> Flow,
+    ) -> Flow {
+        let ty = args.first().and_then(|ty| match &ty.kind {
+            ExprKind::Ident(name) => Ty::from_name(name),
+            _ => None,
+        });
+        let Some(ty) = ty else {
+            self.error(
+                codes::UNKNOWN_TYPE,
+                "a value outside the engine input needs a type",
+                span,
+            );
+            return Flow::poison();
+        };
+        let mut joined = Flow::public(ty);
+        for operand in &args[1..] {
+            let flow = flow_of(self, operand);
+            if self.is_poison(&flow) {
+                joined.ty = Ty::Error;
+            }
+            if !flow.is_public() {
+                joined.base = BaseLabel::Secret;
+            }
+            joined.residue_nonce_deps.extend(flow.all_nonce_deps());
+            joined.has_secret_term |= flow.has_secret_term;
+            joined.has_unblinded_secret_hash |= flow.has_unblinded_secret_hash;
+        }
+        joined
     }
 
     fn flow_be_bytes(&mut self, arg: Option<Flow>, expr: &Expr) -> Flow {
@@ -3016,6 +3053,7 @@ impl<'a> Ctx<'a> {
                 let arg = (args.len() == 1).then(|| self.expr_flow_global(&args[0]));
                 self.flow_be_bytes(arg, expr)
             }
+            ast::OPAQUE => self.flow_opaque(args, expr.span, Self::expr_flow_global),
             "random" => {
                 self.error(
                     codes::RANDOM_PLACEMENT,

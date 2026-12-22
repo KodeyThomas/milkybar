@@ -81,19 +81,39 @@ impl Source<'_> {
 #[derive(Clone, Copy)]
 pub(super) enum Target<'a> {
     State(&'a [&'a str]),
-    Wire(&'a [&'a str]),
+    Wire {
+        path: &'a [&'a str],
+        reason: Option<&'a str>,
+    },
 }
 
 impl Target<'_> {
     fn element(self, at: At, index: Expr) -> Place {
-        let (Self::State(path) | Self::Wire(path)) = self;
+        let (Self::State(path) | Self::Wire { path, .. }) = self;
         at.element(path, index)
     }
 
     fn scratch(self) -> &'static str {
         match self {
             Self::State(_) => KEPT,
-            Self::Wire(_) => RAW,
+            Self::Wire { .. } => RAW,
+        }
+    }
+
+    fn release(self, at: At, value: Expr) -> Expr {
+        match self {
+            Self::Wire {
+                reason: Some(reason),
+                ..
+            } => at.declassify(value, reason),
+            Self::State(_) | Self::Wire { reason: None, .. } => value,
+        }
+    }
+
+    fn released(self) -> Self {
+        match self {
+            Self::State(_) => self,
+            Self::Wire { path, .. } => Self::Wire { path, reason: None },
         }
     }
 }
@@ -468,6 +488,10 @@ impl Repr {
         offset: &Offset,
         stmts: &mut Vec<Stmt>,
     ) {
+        let value = match self {
+            Self::Array(..) | Self::Struct { .. } => value,
+            _ => to.release(at, value),
+        };
         match self {
             Self::Bool => {
                 let byte = at.cast(value, IntType::unsigned(Bits::B8));
@@ -492,7 +516,7 @@ impl Repr {
             Self::Int(bits) => {
                 let name = to.scratch();
                 let mut body = vec![at.declare(name, at.call(REINTERPRET.into(), value))];
-                Self::Uint(*bits).encode(at, at.path(&[name]), to, offset, &mut body);
+                Self::Uint(*bits).encode(at, at.path(&[name]), to.released(), offset, &mut body);
                 stmts.push(at.block(body));
             }
             Self::Field { order, .. } => {
@@ -510,7 +534,7 @@ impl Repr {
             Self::Point => {
                 let (len, encode) = match to {
                     Target::State(_) => (128, "store"),
-                    Target::Wire(_) => (32, "encode"),
+                    Target::Wire { .. } => (32, "encode"),
                 };
                 let bytes = at.call(group::item(encode), value);
                 stmts.push(encode_buffer(at, bytes, len, to, offset));

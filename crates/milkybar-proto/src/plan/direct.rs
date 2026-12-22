@@ -27,7 +27,7 @@ pub use repr::Repr;
 use repr::{Offset, Source, Target};
 use stmt::Lowering;
 
-const PRODUCT: &str = "the product of a generator with a drawn scalar is public";
+const PRODUCT: &str = "the product of a generator with a scalar is public";
 const INVERSE: &str = "`inv` shows only whether its operand is zero";
 const PARAMS: [&str; 3] = ["state", "msgs", "rand"];
 const ROLE_STATE: &str = "state_";
@@ -662,7 +662,15 @@ impl EntryItem<'_> {
                     let value = at.var(&s.bindings[message.source].name);
                     let repr = &self.plan.reprs[message.source];
                     let offset = Offset::from(slot.offset);
-                    let to = Target::Wire(&["out", "outbox"]);
+                    let secret = self.plan.flow.labels[message.source].secret;
+                    let to = Target::Wire {
+                        path: &["out", "outbox"],
+                        reason: secret.then_some(match message.step {
+                            None => "knows export",
+                            Some(_) if message.reveal => "reveal",
+                            Some(_) => "protocol send",
+                        }),
+                    };
                     repr.encode(at, value, to, &offset, stmts);
                 }
             }
@@ -1047,6 +1055,161 @@ mod tests {
     fn entry<'i>(items: &'i mut Items, symbol: &str) -> &'i mut Vec<Stmt> {
         let entry = items.funcs.iter_mut().find(|f| f.name == symbol);
         &mut entry.unwrap().body.stmts
+    }
+
+    fn load(source: &str) -> crate::plan::Program {
+        compile("p.mb", |path| match path {
+            "p.mb" => Some(source.into()),
+            _ => milkybar_lang::module::std_file(path),
+        })
+        .unwrap_or_else(|rejected| panic!("{source}: {:?}", rejected.diagnostics))
+    }
+
+    fn checked(
+        program: &crate::plan::Program,
+        labelled: &Plan,
+        lowered: &Plan,
+    ) -> Result<ir::Program, Vec<&'static str>> {
+        let backend = if program
+            .checked()
+            .protocol
+            .as_ref()
+            .unwrap()
+            .groups
+            .is_empty()
+        {
+            &NOGROUP
+        } else {
+            &RISTRETTO255
+        };
+        Layout::new(labelled, backend)
+            .items(lowered, &program.checked().program)
+            .unwrap()
+            .check(program.checked())
+            .map_err(|errors| errors.iter().map(|e| e.code).collect())
+    }
+
+    fn reasons(program: &ir::Program) -> HashSet<String> {
+        (secrecy::audit(program).declassified.into_iter())
+            .map(|site| site.reason)
+            .filter(|reason| ["knows export", "reveal", "protocol send"].contains(&&**reason))
+            .collect()
+    }
+
+    const TYPES: &str = "field F = 17u256; type Id = distinct u32;
+        struct Key { bytes: secret [u8; 2], tag: secret i16, id: u8 }
+        struct Pair { left: Key, right: bool }";
+
+    #[test]
+    fn a_secret_is_released_at_each_leaf_it_sends() {
+        let plain = [
+            "true",
+            "7u8",
+            "7u64",
+            "-7i8",
+            "-7i64",
+            "F::from_u256(7u256).v",
+            "Id(7)",
+            "[7u8; 3]",
+            "[[-7i32; 2]; 3]",
+            "Key { bytes: [1; 2], tag: -1, id: 3 }",
+            "[Pair { left: Key { bytes: [1; 2], tag: -1, id: 3 }, right: true }; 2]",
+        ];
+        let grouped = ["random(Scalar)", "3 * G"];
+        let cases = (plain.iter().map(|value| ("", value))).chain(
+            grouped
+                .iter()
+                .map(|value| ("group G = Ristretto255;", value)),
+        );
+        for (group, value) in cases {
+            let source = format!(
+                "{TYPES} protocol P {{ {group} role A {{ secret v = {value}; }} role B {{}}
+                    step s {{ A -> B: v; }} }}"
+            );
+            let program = load(&source);
+            let mut plan = program.plan().unwrap().clone();
+            assert!(plan.flow.labels[0].secret && !plan.flow.labels[1].secret);
+            let sent = checked(&program, &plan, &plan);
+            let sent = sent.unwrap_or_else(|codes| panic!("{value}: {codes:?}"));
+            assert_eq!(reasons(&sent), HashSet::from(["protocol send".into()]));
+
+            plan.sequence.messages[0].reveal = true;
+            let revealed = checked(&program, &plan, &plan).unwrap();
+            assert_eq!(reasons(&revealed), HashSet::from(["reveal".into()]));
+
+            let labelled = plan.clone();
+            plan.flow.labels[0].secret = false;
+            let codes = checked(&program, &labelled, &plan).expect_err(value);
+            assert!(
+                codes.contains(&codes::SECRET_TO_PUBLIC),
+                "{value}: {codes:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn an_import_of_a_secret_is_released_and_a_public_send_is_not() {
+        let program = load(
+            "protocol P { role A { secret x = 7u8; public y = x ^ 1; } role B { knows A.y; }
+                step s { B { let z = y; } B -> A: z; } }",
+        );
+        let plan = program.plan().unwrap();
+        let secret: Vec<_> = plan.flow.labels.iter().map(|label| label.secret).collect();
+        assert_eq!(secret, [true, true, false, false, false]);
+        let lowered = checked(&program, plan, plan).unwrap();
+        assert_eq!(reasons(&lowered), HashSet::from(["knows export".into()]));
+    }
+
+    #[test]
+    fn a_product_with_a_generator_is_public_and_inv_needs_a_draw() {
+        let drawn = "secret x = random(Scalar);";
+        let known = "secret x: Scalar = 5;";
+        let cases: [(_, _, &[_]); 14] = [
+            (known, "let S = x * G; A -> B: S;", &[]),
+            (known, "assert x * G == 5 * G;", &[]),
+            (drawn, "let S = (x + 1) * G; A -> B: S;", &[]),
+            (drawn, "let y = inv(x);", &[]),
+            (drawn, "let y = inv(-x);", &[]),
+            (drawn, "let z = x; let y = inv(inv(z));", &[]),
+            (drawn, "assert inv(x) * x == 1;", &[]),
+            (drawn, "if true { let z = -x; assert inv(z) != x; }", &[]),
+            (drawn, "let y = inv(x + 1);", &[codes::SECRET_FIELD_ZERO]),
+            (
+                drawn,
+                "let S = inv(x + 1) * G;",
+                &[codes::SECRET_FIELD_ZERO],
+            ),
+            (
+                drawn,
+                "assert inv(x + 1) != x;",
+                &[codes::SECRET_FIELD_ZERO],
+            ),
+            (
+                drawn,
+                "assert inv(x + 1) * G != G;",
+                &[codes::SECRET_FIELD_ZERO],
+            ),
+            (
+                drawn,
+                "if true { let mut z = x; let y = inv(z); }",
+                &[codes::SECRET_FIELD_ZERO],
+            ),
+            (known, "let y = inv(x);", &[codes::SECRET_FIELD_ZERO]),
+        ];
+        for (setup, body, expected) in cases {
+            let (body, send) = match body.strip_suffix("A -> B: S;") {
+                Some(body) => (body, "A -> B: S;"),
+                None => (body, ""),
+            };
+            let source = format!(
+                "protocol P {{ group G = Ristretto255; role A {{ {setup} }} role B {{}}
+                    step s {{ A {{ {body} }} {send} }} }}"
+            );
+            let program = load(&source);
+            let plan = program.plan().unwrap();
+            let codes = checked(&program, plan, plan).err().unwrap_or_default();
+            assert_eq!(codes, expected, "{source}");
+        }
     }
 
     #[test]

@@ -330,6 +330,10 @@ impl BinaryOp {
     }
 }
 
+/// The callee of a value that the engine has no form for. Its first argument names the type of the
+/// value, as in `random`, and the others are what it depends on. No source can spell the name.
+pub const OPAQUE: &str = "$opaque";
+
 pub const COUNTER_MAX: u64 = u64::MAX;
 
 pub const MAX_BYTES: u64 = 65536;
