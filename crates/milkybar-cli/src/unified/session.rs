@@ -27,10 +27,16 @@ pub struct Runnable<'a> {
 }
 
 #[derive(Clone, Debug)]
+pub struct Call {
+    pub symbol: String,
+    pub args: Vec<milkybar_vm::U256>,
+}
+
+#[derive(Clone, Debug)]
 pub enum Cause {
-    Rejected { symbol: String, tag: RejectTag },
+    Rejected { call: Box<Call>, tag: RejectTag },
     Blocked { role: String, message: usize },
-    Stopped { symbol: String, outcome: Outcome },
+    Stopped { call: Box<Call>, outcome: Outcome },
     Fault(String),
 }
 
@@ -81,7 +87,8 @@ impl Cause {
     ) -> (Status, &'static str, String) {
         let schedule = &runnable.schedule;
         match self {
-            Self::Rejected { symbol, tag } => {
+            Self::Rejected { call, tag } => {
+                let symbol = &call.symbol;
                 let unencodable = runnable.unencodable.get(&(symbol.as_str(), tag.tag));
                 if let Some(&message) = unencodable.filter(|_| tag.function == *symbol) {
                     let var = &schedule.messages[message].var;
@@ -106,8 +113,9 @@ impl Cause {
                 let message = format!("role `{role}` is blocked: `{var}` was never delivered");
                 (Status::Failed, codes::ROLE_BLOCKED, message)
             }
-            Self::Stopped { symbol, outcome } => {
-                let (status, message) = describe_stop(&format!("`{symbol}`"), outcome, profile);
+            Self::Stopped { call, outcome } => {
+                let what = format!("`{}`", call.symbol);
+                let (status, message) = describe_stop(&what, outcome, profile);
                 (status, codes::VM_STOPPED, message)
             }
             Self::Fault(message) => (Status::Failed, codes::VM_STOPPED, message.clone()),
@@ -130,7 +138,7 @@ impl Runnable<'_> {
         let mut call = |symbol: &str, args: &[&[u8]]| {
             self.call(symbol, args, profile)
                 .map_err(|cause| match cause {
-                    Cause::Rejected { symbol, tag } => Stop::Reject((symbol, tag)),
+                    Cause::Rejected { call, tag } => Stop::Reject((call, tag)),
                     cause => {
                         stopped = Some(cause);
                         Stop::Fault(String::new())
@@ -164,6 +172,12 @@ impl Runnable<'_> {
         let outcome = artifact
             .execute(manifest.function_index, &words, profile)
             .map_err(|e| fault(e.to_string()))?;
+        let stopped = |args| {
+            Box::new(Call {
+                symbol: symbol.to_string(),
+                args,
+            })
+        };
         match outcome {
             Outcome::Success { output, .. } => Ok(output),
             Outcome::Revert { output, origin, .. } => {
@@ -171,18 +185,18 @@ impl Runnable<'_> {
                     .rejection_tag_from_output(origin, &output)
                     .ok_or_else(|| fault("reverted without a rejection tag".into()))?;
                 Err(Cause::Rejected {
-                    symbol: symbol.to_string(),
+                    call: stopped(words),
                     tag: tag.clone(),
                 })
             }
             outcome => Err(Cause::Stopped {
-                symbol: symbol.to_string(),
+                call: stopped(words),
                 outcome,
             }),
         }
     }
 
-    fn transcript(&self, session: &Session<(String, RejectTag)>) -> String {
+    fn transcript(&self, session: &Session<(Box<Call>, RejectTag)>) -> String {
         let mut out = format!("protocol {}\n", self.protocol);
         for (message, sent) in self.schedule.messages.iter().zip(&session.sent) {
             let Channel::Wire { step, .. } = &message.channel else {
@@ -204,7 +218,7 @@ impl Runnable<'_> {
             };
             let outcome = match &session.aborted[id] {
                 _ if session.accepted[id] => "PASS",
-                Some(Abort::Rejected((symbol, _))) if *symbol == verify.symbol => "FAIL",
+                Some(Abort::Rejected((call, _))) if call.symbol == verify.symbol => "FAIL",
                 _ => "NOT RUN",
             };
             let _ = writeln!(out, "  verify {}: {outcome}", role.name);
@@ -222,13 +236,13 @@ impl Runnable<'_> {
         out
     }
 
-    fn troubles(&self, session: Session<(String, RejectTag)>) -> Vec<Cause> {
+    fn troubles(&self, session: Session<(Box<Call>, RejectTag)>) -> Vec<Cause> {
         let global = session.global.and_then(Result::err);
-        let global = global.map(|(symbol, tag)| Cause::Rejected { symbol, tag });
+        let global = global.map(|(call, tag)| Cause::Rejected { call, tag });
         (self.schedule.roles.iter().zip(session.aborted))
             .filter_map(|(role, abort)| {
                 Some(match abort? {
-                    Abort::Rejected((symbol, tag)) => Cause::Rejected { symbol, tag },
+                    Abort::Rejected((call, tag)) => Cause::Rejected { call, tag },
                     Abort::Blocked(message) => Cause::Blocked {
                         role: role.name.clone(),
                         message,

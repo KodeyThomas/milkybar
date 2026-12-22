@@ -50,6 +50,9 @@ impl Root {
         if loaded.resolved().is_none() {
             calls.clear();
         }
+        if let Ok(checked) = &loaded.checked {
+            calls.retain(|(_, call)| !checked.program.operator_calls.contains(call));
+        }
         let (program, findings) = match unreadable {
             Some(message) => (Err(loaded.sources), vec![(Stage::Parse, unread(message))]),
             None => plain_check(path, loaded),

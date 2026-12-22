@@ -10,7 +10,7 @@ use crate::ast::{
 use crate::span::{Diagnostic, Span};
 use crate::{SELF, codes};
 
-const ALGEBRA: &str = "std/algebra.mb";
+pub(super) const ALGEBRA: &str = "std/algebra.mb";
 
 /// The type of an implementation for every named field.
 const ALL_FIELDS: &str = "field";

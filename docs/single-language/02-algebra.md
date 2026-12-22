@@ -38,7 +38,7 @@ fn sum<T: Additive, const N: usize>(xs: [T; N]) -> T {
 
 ## Rules and stages
 
-The maintainer has approved constant generics, generic functions and traits. Traits needed structured messages and variants (B2, B3) and wide integers (A3), because `Field` returns an `Option` and `PrimeField` returns a `UInt`. The [checker design](../../crates/milkybar-lang/README.md#traits-and-implementations) records how A6 resolves them. `std/algebra.mb` has the interfaces of M13. `Group`, `Pairing`, `multiply` and `power` come with A13, and `Codec` with the encodings of M25. Equality through `Equal`, by `==` or for a type that holds an opaque one, comes with operators (A11). Three stages are new: operators (A11), quotient rings and binary fields (A12), and groups and pairings (A13).
+The maintainer has approved constant generics, generic functions and traits. Traits needed structured messages and variants (B2, B3) and wide integers (A3), because `Field` returns an `Option` and `PrimeField` returns a `UInt`. The [checker design](../../crates/milkybar-lang/README.md#traits-and-implementations) records how A6 resolves them. `std/algebra.mb` has the interfaces of M13. `Group`, `Pairing`, `multiply` and `power` come with A13, and `Codec` with the encodings of M25. The same design note covers operators (A11), which include `==` through `Equal`. Two stages are new: quotient rings and binary fields (A12), and groups and pairings (A13).
 
 | Rule | Subject | Stage | Needs first | Cases |
 |---|---|---|---|---|
@@ -68,4 +68,4 @@ Structured messages can start with named fields. The named-field row of M25, the
 - The [three complete programs](SPEC.md#three-complete-programs) run unchanged on both backends. They contain no construct that lacks a rule.
 - Interpreter and VM agree on the empty and nonempty cases. Existing [field tests](../../crates/milkybar-lang/tests/fields.rs) remain unchanged.
 
-Defer operators until these examples are stable with named operations. Dynamically dispatched interfaces, trait type parameters, default bodies and implementations for every type at once are outside M12–M26. Each would weaken a termination or coherence condition in [M14](SPEC.md#implementations-and-coherence).
+Dynamically dispatched interfaces, trait type parameters, default bodies and implementations for every type at once are outside M12–M26. Each would weaken a termination or coherence condition in [M14](SPEC.md#implementations-and-coherence).

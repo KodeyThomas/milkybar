@@ -1451,20 +1451,14 @@ impl<'a> Ctx<'a> {
                     .is_some_and(|f| f.affine.contains_key(&nonce_id))
         })?;
         let role = &self.roles.get(binding.role)?.name;
-        let (_, sessions) = self
-            .proto
-            .threat
-            .as_ref()?
-            .sessions
-            .iter()
-            .find(|(r, _)| r.name == *role)?;
+        let sessions = self.proto.threat.as_ref()?.sessions_of(role);
         let role_level = self.proto.roles.iter().any(|r| {
             r.name.name == *role
                 && r.items.iter().any(|item| {
                     matches!(item, ast::RoleItem::Binding(stmt) if binding.source.as_ref() == Some(stmt))
                 })
         });
-        (role_level && *sessions > 1).then(|| (role.clone(), *sessions))
+        (role_level && sessions > 1).then(|| (role.clone(), sessions))
     }
 
     fn nonce_binding_name(&self, nonce_id: NonceId) -> String {
@@ -3373,6 +3367,9 @@ impl<'a> Ctx<'a> {
                 self.goal_expr(left);
                 self.goal_expr(right);
             }
+            ExprKind::Call { callee, args } if callee.name == ast::OPAQUE => {
+                args.iter().skip(1).for_each(|arg| self.goal_expr(arg));
+            }
             ExprKind::Call { callee, args } => {
                 if !matches!(
                     callee.name.as_str(),
@@ -3716,6 +3713,9 @@ mod tests {
         let nonce = "nonce k = random(Scalar);";
         for (src, rejected) in [
             (schnorr("2", nonce, ""), true),
+            (schnorr("2", nonce, "").replace("P = 2, ", ""), true),
+            (schnorr("1", nonce, "").replace("P = 1, ", ""), false),
+            (schnorr("1", nonce, "").replace("V = 1", "V = 2"), false),
             (schnorr("1", nonce, ""), false),
             (schnorr("2", "", nonce), false),
         ] {

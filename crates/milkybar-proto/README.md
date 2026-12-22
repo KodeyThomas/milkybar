@@ -322,6 +322,14 @@ ways (K2):
   generator that another module declares is an opaque point, even under the same name, because
   its position among the lines can differ.
 
+The tree also holds the `threat` block and every goal, in source order (`plan/engine/goal.rs`).
+Each struct is taken apart field by field, so a new setting cannot be left out unnoticed. A mutable
+value that one of them names is bound under its name at the end of the last step, if no send bound it
+before. The analyzer uses the session counts for `M0502`, where a role that
+the block does not list has the largest one (J2), and reports the warnings `M0801` and
+`M0803`. `tests/goals.rs` compares the block and the goals with those of the legacy parser, and gives
+the tree to the engine for the verdicts of J7.
+
 The analyzer also checks what the generator of legacy protocols needs: that an acting role holds
 state (`M1001`) and that no two roles can generate one name (`M1002`). Both are ignored, since the
 direct lowering runs a role without state and checks the names it generates itself. Any other
@@ -667,7 +675,8 @@ protocol manifest `DIR/<Protocol>.manifest.json`
   `never`, the `roles` and `vars` it names, `injective`, `forward`, protocol
   `line`) and `threat` (`null` without a block; `sessions` per `role`,
   `network`, `passive`, `corrupt`, `leaks` with `owner`, `var`,
-  `after_step`);
+  `after_step`). For a unified root, `interleave`, `rom programmable` and `never` have no field
+  that holds them, so `Direct::unrecorded` lists them and there is no manifest (O9);
 - `files`: each source file's `path` (its file name), its range `start`..`end`
   in WS17's global offset space and its `sha256`: the root file at 0, then the
   imports of a mixed module in load order;
