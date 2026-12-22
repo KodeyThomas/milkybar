@@ -539,10 +539,8 @@ impl<'a, N: Size> Checker<'a, N> {
                 }
                 self.match_type(generics, elem, actual, found);
             }
-            (ast::Type::Instance(name, args), Type::Struct(id)) if name == crate::STD_BYTES => {
-                if let ([TypeArg::Const(e)], Some(width)) =
-                    (&args[..], self.structs[*id].fixed_bytes())
-                {
+            (ast::Type::Instance(name, args), Type::Struct(_)) if name == crate::STD_BYTES => {
+                if let ([TypeArg::Const(e)], Some(width)) = (&args[..], self.width_of(actual)) {
                     fix_const(generics, e, &width.form(), found);
                 }
             }

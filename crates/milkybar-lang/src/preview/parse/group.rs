@@ -2,19 +2,32 @@ use milkybar_source::scan::TokenKind;
 
 use super::Parser;
 use crate::codes;
-use crate::preview::{GroupLine, HashLine};
+use crate::preview::primitive::PrimitiveKind;
+use crate::preview::{GroupLine, HashLine, PrimitiveLine};
 use crate::span::Diagnostic;
 
+#[derive(Default)]
+pub(super) struct Algorithms {
+    pub groups: Vec<GroupLine>,
+    pub hashes: Vec<HashLine>,
+    pub primitives: Vec<PrimitiveLine>,
+}
+
 impl Parser<'_> {
-    pub(super) fn algorithms(&mut self) -> Result<(Vec<GroupLine>, Vec<HashLine>), Diagnostic> {
-        let (mut groups, mut hashes) = (Vec::new(), Vec::new());
+    pub(super) fn algorithms(&mut self) -> Result<Algorithms, Diagnostic> {
+        let mut declared = Algorithms::default();
         loop {
             if self.word("group") {
-                groups.push(self.group_line()?);
+                declared.groups.push(self.group_line()?);
             } else if self.word("hash") {
-                hashes.push(self.hash_line()?);
+                declared.hashes.push(self.hash_line()?);
+            } else if let TokenKind::Ident(word) = self.kind()
+                && let Some(kind) = PrimitiveKind::from_keyword(word)
+            {
+                self.word(kind.keyword());
+                declared.primitives.push(self.primitive_line(kind)?);
             } else {
-                return Ok((groups, hashes));
+                return Ok(declared);
             }
         }
     }

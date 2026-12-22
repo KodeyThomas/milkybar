@@ -13,7 +13,7 @@ use milkybar_vm::{FuncMeta, Isa, asm};
 
 use crate::abi::{self, ArgLayout, EntryParamPlan, EntryPlan, EntryResultPlan, EntryShape};
 use crate::contract::Precompiles;
-use crate::error::{HASH_WITHOUT_SUITE, LowerError, LowerErrorKind};
+use crate::error::{LowerError, LowerErrorKind, WITHOUT_PROTOCOL};
 use crate::layout::{
     Layout, MAX_LAYOUT_WORDS, WORD_BITS, WORD_BYTES, ceil_words, encode_int, pack_bytes,
 };
@@ -1219,10 +1219,10 @@ impl<'a> FuncEmitter<'a> {
                 Ok(())
             }
             Expr::Builtin {
-                builtin: ir::Builtin::Hash,
+                builtin: ir::Builtin::Hash | ir::Builtin::Primitive(_),
                 span,
                 ..
-            } => Err(unsupported(*span, HASH_WITHOUT_SUITE)),
+            } => Err(unsupported(*span, WITHOUT_PROTOCOL)),
             Expr::Builtin {
                 builtin: ir::Builtin::Reinterpret,
                 args,

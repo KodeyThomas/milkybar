@@ -66,6 +66,10 @@ pub const UNKNOWN_GOAL: &str = "M0106";
 pub const NO_GROUP_VALUE: &str = "M0201";
 pub const UNKNOWN_SCHEME: &str = "M0202";
 pub const ONE_HASH: &str = "M0204";
+pub const PRIMITIVE_TYPE: &str = "M0206";
+pub const PRIMITIVE_CALL: &str = "M0208";
+pub const PRIMITIVE_OPERAND: &str = "M0209";
+pub const PRIMITIVE_PLACEMENT: &str = "M0210";
 pub const UNKNOWN_HOLDER: &str = "M0304";
 pub const GOAL_TYPES: &str = "M0401";
 pub const HASH_ARGS: &str = "M0404";
@@ -76,6 +80,7 @@ pub const GROUP_DECL: &str = "M0704";
 pub const SESSION_COUNTS: &str = "M0801";
 pub const GOAL_UNCHECKABLE: &str = "M0802";
 pub const SECRECY_OF_PUBLIC: &str = "M0803";
+pub const NOT_COMPILABLE: &str = "M1001";
 
 pub const CONST_OVERFLOW: &str = "L0420";
 pub const CONST_CAST_OVERFLOW: &str = "L0421";
@@ -162,9 +167,14 @@ pub const ALL: &[&str] = &[
     ONE_HASH,
     UNKNOWN_HOLDER,
     GOAL_TYPES,
+    PRIMITIVE_TYPE,
+    PRIMITIVE_CALL,
+    PRIMITIVE_OPERAND,
+    PRIMITIVE_PLACEMENT,
     HASH_ARGS,
     INV_ZERO,
     RANDOM_PLACEMENT,
+    NOT_COMPILABLE,
     GROUP_CONFLICT,
     GROUP_DECL,
     SESSION_COUNTS,

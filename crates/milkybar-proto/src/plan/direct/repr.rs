@@ -31,6 +31,11 @@ pub enum Repr {
     Point(Curve),
     /// A `Bytes<N>` of this width.
     Bytes(usize),
+    /// A type of a declared primitive, such as `S.Sk`, with its width.
+    Declared {
+        name: String,
+        len: usize,
+    },
     Array(Box<Self>, usize),
     /// A structure, an `enum` if it has variants or a `Vec`, with the fields of `ir::StructDef`.
     Struct {
@@ -244,8 +249,13 @@ impl Repr {
                     return Ok(Self::Point(curve));
                 }
                 if let Some(width) = def.fixed_bytes() {
-                    let width = usize::try_from(*width).map_err(|_| too_long())?;
-                    return Ok(Self::Bytes(width));
+                    let len = usize::try_from(*width).map_err(|_| too_long())?;
+                    return Ok(if def.declared().is_some() {
+                        let name = def.name.clone();
+                        Self::Declared { name, len }
+                    } else {
+                        Self::Bytes(len)
+                    });
                 }
                 let fields = (def.fields.iter())
                     .map(|(name, ty)| match inside(ty, parts)? {
@@ -285,7 +295,7 @@ impl Repr {
             Self::Scalar(curve) | Self::Point(curve) => {
                 Backend::of_curve(Some(*curve)).state_len(self.storage())
             }
-            Self::Bytes(len) => *len,
+            Self::Bytes(len) | Self::Declared { len, .. } => *len,
             Self::Array(elem, len) => elem.checked_len()?.checked_mul(*len)?,
             Self::Struct { fields, .. } => (fields.iter())
                 .try_fold(0usize, |sum, (_, field)| {
@@ -347,7 +357,9 @@ impl Repr {
     pub fn draw_len(&self) -> Option<usize> {
         match self.underlying() {
             Self::Array(elem, 1..=DRAW_LEN) if **elem == Self::Uint(Bits::B8) => Some(self.len()),
-            Self::Bytes(len) => Some(*len).filter(|&len| len <= DRAW_LEN),
+            Self::Bytes(len) | Self::Declared { len, .. } => {
+                Some(*len).filter(|&len| len <= DRAW_LEN)
+            }
             Self::Bool | Self::Uint(_) | Self::Int(_) => Some(self.len()),
             Self::Wide(_) => Some(self.len()).filter(|&len| len <= DRAW_LEN),
             Self::Field { .. } => Some(self.len() + FIELD_DRAW_EXCESS),
@@ -400,7 +412,11 @@ impl Repr {
 
     pub fn name(&self) -> Cow<'_, str> {
         match self {
-            Self::Bool | Self::Scalar(_) | Self::Point(_) | Self::Bytes(_) => self.storage().name(),
+            Self::Bool
+            | Self::Scalar(_)
+            | Self::Point(_)
+            | Self::Bytes(_)
+            | Self::Declared { .. } => self.storage().name(),
             _ => self.source_name(),
         }
     }
@@ -414,7 +430,9 @@ impl Repr {
             Self::Int(bits) => IntType::signed(*bits).name().into(),
             Self::Wide(int) => int.to_string().into(),
             Self::Array(elem, len) => format!("[{}; {len}]", elem.source_name()).into(),
-            Self::Field { name, .. } | Self::Struct { name, .. } => name.into(),
+            Self::Field { name, .. } | Self::Declared { name, .. } | Self::Struct { name, .. } => {
+                name.into()
+            }
         }
     }
 
@@ -426,7 +444,7 @@ impl Repr {
             Self::Bool => Encoding::Bool,
             Self::Scalar(curve) => Encoding::Scalar(*curve),
             Self::Point(curve) => Encoding::Point(*curve),
-            Self::Bytes(len) => Encoding::Bytes(*len),
+            Self::Bytes(len) | Self::Declared { len, .. } => Encoding::Bytes(*len),
             Self::Uint(bits) => Encoding::Int(IntType::unsigned(*bits)),
             Self::Int(bits) => Encoding::Int(IntType::signed(*bits)),
             Self::Wide(int) => Encoding::Wide(*int),
@@ -466,6 +484,7 @@ impl Repr {
             Self::Field { name, .. } | Self::Struct { name, .. } => ast::Type::Named(name.clone()),
             Self::Scalar(curve) | Self::Point(curve) => ast::Type::Named(curve.item(&self.name())),
             Self::Bytes(len) => ast::Type::Named(typed_name(*len)),
+            Self::Declared { name, .. } => ast::Type::Named(name.clone()),
         }
     }
 
@@ -490,8 +509,11 @@ impl Repr {
                 ty: None,
                 span: at.0,
             },
-            Self::Bytes(len) => Expr::StructLit {
-                name: typed_name(*len),
+            Self::Bytes(len) | Self::Declared { len, .. } => Expr::StructLit {
+                name: match self {
+                    Self::Declared { name, .. } => name.clone(),
+                    _ => typed_name(*len),
+                },
                 fields: vec![(CONTENT.to_string(), at.zeros(*len))],
                 span: at.0,
             },
@@ -598,7 +620,7 @@ impl Repr {
                 let read = curve.item(read);
                 stmts.push(decode_buffer(at, from, offset, to, len, read, fallible));
             }
-            Self::Bytes(len) => {
+            Self::Bytes(len) | Self::Declared { len, .. } => {
                 let content = Place::Field {
                     base: Box::new(to),
                     field: CONTENT.to_string(),
@@ -710,7 +732,7 @@ impl Repr {
         stmts: &mut Vec<Stmt>,
     ) {
         let value = match self {
-            Self::Array(..) | Self::Struct { .. } | Self::Bytes(_) => value,
+            Self::Array(..) | Self::Struct { .. } | Self::Bytes(_) | Self::Declared { .. } => value,
             _ => to.release(at, value),
         };
         match self {
@@ -775,7 +797,7 @@ impl Repr {
                 let bytes = at.call(curve.item(encode), value);
                 stmts.push(encode_buffer(at, bytes, len, to, offset));
             }
-            Self::Bytes(len) => {
+            Self::Bytes(len) | Self::Declared { len, .. } => {
                 let content = Expr::Field {
                     base: Box::new(value),
                     field: CONTENT.to_string(),

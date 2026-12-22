@@ -283,6 +283,13 @@ impl<N> StructDef<N> {
         }
     }
 
+    /// The declaration and the name of this type, if a primitive of a protocol declares it, as in
+    /// `S.Sk`. Its one field is that of a `Bytes<N>`.
+    pub fn declared(&self) -> Option<(&str, &str)> {
+        self.fixed_bytes()?;
+        self.name.rsplit_once('.')
+    }
+
     pub(crate) fn has_one_label(&self) -> bool {
         self.is_enum() || self.vector().is_some()
     }

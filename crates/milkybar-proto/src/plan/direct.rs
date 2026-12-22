@@ -12,7 +12,8 @@ use milkybar_lang::ast::{
 use milkybar_lang::integer::Integer;
 use milkybar_lang::ir::{Builtin, FieldFn};
 use milkybar_lang::preview::{
-    Checked, Curve, GroupLine, Suite, encodes_operand, expand_hashes, group,
+    Checked, Curve, GroupLine, PrimitiveLine, Suite, encodes_operand, expand, failing_operation,
+    group, text_operand,
 };
 use milkybar_lang::wide::WideInt;
 use milkybar_lang::{
@@ -40,6 +41,7 @@ use stmt::Lowering;
 
 const PRODUCT: &str = "the product of a generator with a scalar is public";
 const INVERSE: &str = "`inv` shows only whether its operand is zero";
+const OPERATION: &str = "this operation of a declared primitive releases its result";
 const PARAMS: [&str; 3] = ["state", "msgs", "rand"];
 const ROLE_STATE: &str = "state_";
 const GIVEN: &str = "given";
@@ -56,6 +58,7 @@ pub struct Direct<'p> {
     pub global_verify: Option<GlobalVerify>,
     pub draws: Vec<Draw>,
     pub(crate) groups: Vec<GroupLine>,
+    pub(crate) primitives: Vec<PrimitiveLine>,
     pub(crate) backend: &'static Backend,
     pub(crate) state: Vec<Vec<Repr>>,
     bound: Vec<Vec<Span>>,
@@ -65,7 +68,8 @@ pub struct Direct<'p> {
     pub(crate) secret_checks: Vec<Span>,
     pub(crate) recorded: Recorded,
     pub(crate) bytes_capacity: u64,
-    hashed_points: Vec<Span>,
+    encoded_points: Vec<Span>,
+    decryptions: Vec<Span>,
     program: ir::Program,
     receives: Vec<Span>,
     draw_spans: Vec<Span>,
@@ -115,7 +119,15 @@ impl<'p> Direct<'p> {
         checked: &Checked,
         sources: &'p SourceMap,
     ) -> Result<Self, Vec<Diagnostic>> {
-        let groups = (checked.protocol.as_ref()).map_or_else(Vec::new, |p| p.groups.clone());
+        let protocol = checked.protocol.as_ref();
+        let groups = protocol.map_or_else(Vec::new, |p| p.groups.clone());
+        let primitives = protocol.map_or_else(Vec::new, |p| p.primitives.clone());
+        let unavailable: Vec<_> = (primitives.iter())
+            .filter_map(PrimitiveLine::unavailable)
+            .collect();
+        if !unavailable.is_empty() {
+            return Err(unavailable);
+        }
         let backend = Backend::of_curve(Curve::of(&groups));
         let layout = Layout::new(plan, backend);
         let Executable {
@@ -139,6 +151,7 @@ impl<'p> Direct<'p> {
             global_verify: layout.global_verify,
             draws: layout.draws,
             groups,
+            primitives,
             backend,
             state: layout.state,
             bound: layout.bound,
@@ -148,8 +161,12 @@ impl<'p> Direct<'p> {
             secret_checks: plan.flow.secret_checks.clone(),
             recorded: Recorded::new(plan, checked),
             bytes_capacity,
-            hashed_points: (program.funcs.iter())
+            encoded_points: (program.funcs.iter())
                 .filter(|f| encodes_operand(&f.name))
+                .map(|f| f.span)
+                .collect(),
+            decryptions: (program.funcs.iter())
+                .filter(|f| failing_operation(&f.name).is_some())
                 .map(|f| f.span)
                 .collect(),
             variants: (wire.iter().map(Repr::encoding))
@@ -297,7 +314,8 @@ impl<'p> Direct<'p> {
             (Some(message), _) if sends(message) => AssertKind::Encode(Some(message)),
             (Some(message), _) => AssertKind::Decode(message),
             (None, Some(draw)) => AssertKind::Draw(draw),
-            (None, None) if self.hashed_points.contains(&span) => AssertKind::Encode(None),
+            (None, None) if self.encoded_points.contains(&span) => AssertKind::Encode(None),
+            (None, None) if self.decryptions.contains(&span) => AssertKind::Decrypt,
             (None, None) => AssertKind::Protocol,
         };
         Site { span, kind }
@@ -584,12 +602,12 @@ impl Items {
         let mut program = checked.with_items(self.structs, self.funcs)?;
         let mut longest_input = 0;
         if let Some(protocol) = &checked.protocol {
-            let suite = Suite::of(protocol);
-            let expanded = expand_hashes(program, suite);
+            let expanded = expand(program, protocol);
             program = expanded.program;
-            if expanded.longest_input_without_domain > 0 {
-                let domain = Backend::of_curve(suite.domain()).domain_len();
-                longest_input = domain + expanded.longest_input_without_domain;
+            longest_input = expanded.longest_message;
+            if expanded.longest_hashed > 0 {
+                let domain = Backend::of_curve(Suite::of(protocol).domain()).domain_len();
+                longest_input = longest_input.max(domain + expanded.longest_hashed);
             }
         }
         let mut leaks = secrecy::check(&program);
@@ -983,6 +1001,28 @@ fn on_state(e: &ir::Expr, lowering: &Lowering, locals: &[&str]) -> Result<Expr, 
                 type_args: Vec::new(),
                 args: args.iter().map(on_state).collect::<Result<_, _>>()?,
                 span: *span,
+            }
+        }
+        ir::Expr::Builtin {
+            builtin: Builtin::Primitive(primitive),
+            args,
+            span,
+            ..
+        } => {
+            let operand = |e| match e {
+                &ir::Expr::Bytes { ref value, span } => Ok(text_operand(value.clone(), span)),
+                e => on_state(e),
+            };
+            let result = Expr::Call {
+                name: primitive.linked_name(&program.structs),
+                type_args: Vec::new(),
+                args: args.iter().map(operand).collect::<Result<_, _>>()?,
+                span: *span,
+            };
+            if released {
+                At(*span).declassify(result, OPERATION)
+            } else {
+                result
             }
         }
         ir::Expr::Builtin {
