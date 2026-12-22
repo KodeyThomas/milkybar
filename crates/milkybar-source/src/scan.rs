@@ -573,7 +573,7 @@ pub enum ExprKind {
     },
     ArrayRepeat {
         element: Box<Expr>,
-        count: u64,
+        count: Box<Expr>,
     },
     StructLit {
         name: String,
@@ -602,10 +602,22 @@ pub fn parse_expression_at(
     tokens: &[Token<'_>],
     pos: usize,
 ) -> Result<(Expr, usize), ScanDiagnostic> {
+    parse_expression_within(tokens, pos, 0, true)
+}
+
+/// Parses an expression that is already nested `depth` levels deep. Without `struct_literals`, a
+/// name before `{` is a value, unless a delimiter inside the expression encloses it.
+pub fn parse_expression_within(
+    tokens: &[Token<'_>],
+    pos: usize,
+    depth: usize,
+    struct_literals: bool,
+) -> Result<(Expr, usize), ScanDiagnostic> {
     let mut parser = Parser {
         tokens,
         pos,
-        depth: 0,
+        depth,
+        struct_literals,
     };
     let expr = parser.parse_expr()?;
     Ok((expr, parser.pos))
@@ -617,6 +629,7 @@ pub fn parse_operand_at(tokens: &[Token<'_>], pos: usize) -> Result<(Expr, usize
         tokens,
         pos,
         depth: 0,
+        struct_literals: true,
     };
     let expr = parser.parse_postfix()?;
     Ok((expr, parser.pos))
@@ -682,6 +695,7 @@ struct Parser<'t> {
     tokens: &'t [Token<'t>],
     pos: usize,
     depth: usize,
+    struct_literals: bool,
 }
 
 impl<'t> Parser<'t> {
@@ -749,6 +763,13 @@ impl<'t> Parser<'t> {
 
     fn parse_expr(&mut self) -> Result<Expr, ScanDiagnostic> {
         self.parse_binary(0)
+    }
+
+    fn parse_delimited_expr(&mut self) -> Result<Expr, ScanDiagnostic> {
+        let struct_literals = std::mem::replace(&mut self.struct_literals, true);
+        let expr = self.parse_expr();
+        self.struct_literals = struct_literals;
+        expr
     }
 
     fn parse_binary(&mut self, min_level: usize) -> Result<Expr, ScanDiagnostic> {
@@ -905,13 +926,13 @@ impl<'t> Parser<'t> {
                     let lo = if self.at(&TokenKind::Range) {
                         None
                     } else {
-                        Some(Box::new(self.parse_expr()?))
+                        Some(Box::new(self.parse_delimited_expr()?))
                     };
                     if self.eat(&TokenKind::Range) {
                         let hi = if self.at(&TokenKind::RBracket) {
                             None
                         } else {
-                            Some(Box::new(self.parse_expr()?))
+                            Some(Box::new(self.parse_delimited_expr()?))
                         };
                         let close = self.expect(&TokenKind::RBracket, "`]` after slice")?;
                         let span = expr.span.merge(close);
@@ -960,7 +981,7 @@ impl<'t> Parser<'t> {
         let mut args = Vec::new();
         if !self.at(&TokenKind::RParen) {
             loop {
-                args.push(self.parse_expr()?);
+                args.push(self.parse_delimited_expr()?);
                 if !self.eat(&TokenKind::Comma) {
                     break;
                 }
@@ -1032,7 +1053,7 @@ impl<'t> Parser<'t> {
                     path.push_str("::");
                     path.push_str(&segment);
                 }
-                if self.at(&TokenKind::LBrace) {
+                if self.struct_literals && self.at(&TokenKind::LBrace) {
                     self.pos += 1;
                     let mut fields = Vec::new();
                     while !self.at(&TokenKind::RBrace) {
@@ -1069,7 +1090,7 @@ impl<'t> Parser<'t> {
                         span: self.span_from(start),
                     });
                 }
-                let inner = self.parse_expr()?;
+                let inner = self.parse_delimited_expr()?;
                 let close = self.expect(&TokenKind::RParen, "`)`")?;
                 Ok(Expr {
                     kind: inner.kind,
@@ -1087,30 +1108,14 @@ impl<'t> Parser<'t> {
                         span: self.span_from(start),
                     });
                 }
-                let first = self.parse_expr()?;
+                let first = self.parse_delimited_expr()?;
                 if self.eat(&TokenKind::Semicolon) {
-                    let count = match &self.peek().kind {
-                        TokenKind::Int {
-                            digits, radix: 10, ..
-                        } => {
-                            let digits = digits.clone();
-                            self.pos += 1;
-                            digits.parse::<u64>().map_err(|_| {
-                                self.error("SYNTAX", "array repeat count overflows u64")
-                            })?
-                        }
-                        _ => {
-                            return Err(self.error(
-                                "SYNTAX",
-                                "array repeat count must be a non-negative integer literal",
-                            ));
-                        }
-                    };
+                    let count = self.parse_delimited_expr()?;
                     let close = self.expect(&TokenKind::RBracket, "`]` after array")?;
                     return Ok(Expr {
                         kind: ExprKind::ArrayRepeat {
                             element: Box::new(first),
-                            count,
+                            count: Box::new(count),
                         },
                         span: start.merge(close),
                     });
@@ -1120,7 +1125,7 @@ impl<'t> Parser<'t> {
                     if self.at(&TokenKind::RBracket) {
                         break;
                     }
-                    elements.push(self.parse_expr()?);
+                    elements.push(self.parse_delimited_expr()?);
                 }
                 let close = self.expect(&TokenKind::RBracket, "`]` after array")?;
                 Ok(Expr {
@@ -1148,12 +1153,15 @@ fn height(expr: &Expr) -> usize {
     1 + match &expr.kind {
         ExprKind::Unary { operand: e, .. }
         | ExprKind::Cast { value: e, .. }
-        | ExprKind::Field { base: e, .. }
-        | ExprKind::ArrayRepeat { element: e, .. } => height(e),
+        | ExprKind::Field { base: e, .. } => height(e),
         ExprKind::Binary { left, right, .. }
         | ExprKind::Index {
             base: left,
             index: right,
+        }
+        | ExprKind::ArrayRepeat {
+            element: left,
+            count: right,
         } => height(left).max(height(right)),
         ExprKind::Slice { base, lo, hi } => {
             let bound = |e: &Option<Box<Expr>>| e.as_deref().map_or(0, height);
@@ -1251,7 +1259,7 @@ mod tests {
                 format!("array:[{}]", elements.join(", "))
             }
             ExprKind::ArrayRepeat { element, count } => {
-                format!("repeat:[{}; {count}]", show(element))
+                format!("repeat:[{}; {}]", show(element), show(count))
             }
             ExprKind::StructLit { name, fields } => {
                 let fields: Vec<_> = fields
@@ -1265,6 +1273,24 @@ mod tests {
 
     fn parse(src: &str) -> String {
         show(&parse_expression(src).unwrap_or_else(|d| panic!("{src:?} failed: {d:?}")))
+    }
+
+    #[test]
+    fn a_brace_after_a_condition_starts_its_block() {
+        let within = |src: &str, struct_literals| {
+            let tokens = scan(src).unwrap();
+            let (expr, end) = parse_expression_within(&tokens, 0, 0, struct_literals).unwrap();
+            (show(&expr), end)
+        };
+        assert_eq!(within("a < b { x }", false).0, "(< name:a name:b)");
+        assert_eq!(within("b {}", true), ("struct:b{}".to_string(), 3));
+        assert_eq!(
+            within("f(b { x: 1 }) {", false),
+            ("call:f(struct:b{x: int:10:1})".to_string(), 9)
+        );
+        let tokens = scan("a").unwrap();
+        assert!(parse_expression_within(&tokens, 0, MAX_DEPTH - 1, true).is_ok());
+        assert!(parse_expression_within(&tokens, 0, MAX_DEPTH, true).is_err());
     }
 
     #[test]
@@ -1342,7 +1368,8 @@ mod tests {
         assert_eq!(parse(r#"b"\x41""#), "bytes:[65]");
         assert_eq!(parse(r#""hi\n""#), r#"str:"hi\n""#);
         assert_eq!(parse("[1, 2,]"), "array:[int:10:1, int:10:2]");
-        assert_eq!(parse("[x; 3]"), "repeat:[name:x; 3]");
+        assert_eq!(parse("[x; 3]"), "repeat:[name:x; int:10:3]");
+        assert_eq!(parse("[x; 2 * N]"), "repeat:[name:x; (* int:10:2 name:N)]");
         assert_eq!(parse("P { a: 1 }"), "struct:P{a: int:10:1}");
         assert_eq!(parse("()"), "unit");
     }

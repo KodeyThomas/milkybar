@@ -439,3 +439,72 @@ fn entries_checked_later_see_the_fields() {
     assert_eq!(program.fields, checked.program.fields);
     assert_eq!(program.fields[2].modulus, U256::from_u64(97));
 }
+
+#[test]
+fn constants_fields_and_lengths_may_depend_on_each_other() {
+    assert_passes(&[(
+        "main.mb",
+        "struct Point { x: F, tail: [F; SIZE] }
+const ORIGIN: Point = Point { x: THREE, tail: [THREE * 2; SIZE] };
+const THREE: F = 5;
+field F = MODULUS by { 2 ^ 4: WITNESS };
+const MODULUS: u256 = OFFSET + SIZE as u256;
+const OFFSET: u256 = 15;
+const WITNESS: u256 = 3;
+const SIZE: u64 = 2;
+fn shifted(xs: [F; SIZE]) -> F { let THREE: F = 1; return xs[0] + THREE; }
+test \"t\" {
+    assert ORIGIN.x == 5 && ORIGIN.tail == [10, 10];
+    assert shifted(ORIGIN.tail) == 11;
+    if true { let MODULUS = 1u256; assert F::reduce(MODULUS) == 1; }
+    let mut x = ORIGIN;
+    for i in 0..SIZE { x.tail[i] = x.tail[i] * F::reduce(MODULUS + 1); }
+    assert x == ORIGIN;
+}
+",
+    )]);
+}
+
+#[test]
+fn a_field_and_a_constant_are_imported_together() {
+    let library = "pub field F = MODULUS;
+const MODULUS: u256 = 17;
+pub const ROOTS: [F; COUNT] = [2, 3];
+pub const COUNT: u64 = 2;
+";
+    let root = "import \"lib.mb\" as lib;
+const MODULUS: u256 = 19;
+field G = MODULUS;
+const FIRST: lib::F = lib::ROOTS_FIRST;
+test \"t\" {
+    let all: [lib::F; lib::COUNT] = lib::ROOTS;
+    assert all[1] * 6 == 1 && FIRST == 2;
+    let g: G = 18;
+    assert g + 1 == 0;
+}
+";
+    let library = format!("{library}pub const ROOTS_FIRST: F = 2;\n");
+    assert_passes(&[("main.mb", root), ("lib.mb", &library)]);
+    let private = root.replace("lib::COUNT", "lib::MODULUS as u64");
+    let found = errors(&[("main.mb", &private), ("lib.mb", &library)]);
+    assert_eq!(found[0].code, codes::PRIVATE_ITEM);
+}
+
+#[test]
+fn a_cycle_through_a_field_is_reported_once() {
+    for source in [
+        "field F = N; const N: u256 = X as u256; const X: F = 1;",
+        "field F = N; const N: u256 = S as u256; const S: u64 = 1 as F as u64;",
+        "struct S { x: F } const P: S = S { x: 1 }; const N: u256 = 17 + P.y; field F = N;",
+        "field F = 17u256 by { 2 ^ 4: W }; const W: u256 = 3 + V as u256; const V: F = 0;",
+    ] {
+        assert_eq!(one_error(source).code, codes::RECURSION, "{source}");
+    }
+    for source in [
+        "field F = N; const N: u256 = 16; const X: F = 1;",
+        "field F = x;",
+        "field F = N; const N: bool = true; const X: F = 1;",
+    ] {
+        assert!(!errors(&[("main.mb", source)]).is_empty(), "{source}");
+    }
+}

@@ -167,7 +167,7 @@ impl Checker<'_> {
             if let Some(&k) = self.const_ids.get(name)
                 && let Some(cycle) = self.arrange(Item::Const(k), &mut order)
             {
-                self.bad_length = true;
+                self.unsettled = true;
                 self.cyclic_length(name, &cycle, span);
                 return;
             }
@@ -185,15 +185,47 @@ impl Checker<'_> {
         match item {
             Item::Struct(id) => self.resolve_struct(id),
             Item::Const(k) => {
-                self.visible_consts = k;
+                if self.field_slots.is_some() {
+                    self.visible_consts = k;
+                }
                 self.eval_const_decl(&ast.consts[k]);
             }
             Item::Field(f) => {
-                self.visible_consts = self.field_slots[f];
+                if let Some(slots) = self.field_slots {
+                    self.visible_consts = slots[f];
+                }
                 self.check_field_decl(&ast.fields[f]);
             }
         }
         self.visible_consts = usize::MAX;
+    }
+
+    pub(super) fn eval_consts_by_need(&mut self) {
+        let mut order = Order::default();
+        let consts = (0..self.ast.consts.len()).map(Item::Const);
+        for item in consts.chain((0..self.ast.fields.len()).map(Item::Field)) {
+            if let Some(cycle) = self.arrange(item, &mut order) {
+                let (name, at) = self.declared(cycle[0]);
+                let message = format!("`{name}` has a cyclic definition");
+                self.cyclic(message, &cycle, at);
+                self.unsettled = true;
+                return;
+            }
+        }
+        for item in order.items {
+            self.settle(item);
+        }
+        let ast = self.ast;
+        if let Some(c) = ast.consts.iter().find(|c| self.constant(&c.name).is_none()) {
+            self.unsettled = true;
+            if self.errors.is_empty() {
+                self.errors.push(Diagnostic::error(
+                    codes::NOT_CONSTANT,
+                    format!("`{}` has no constant value", c.name),
+                    c.span,
+                ));
+            }
+        }
     }
 
     fn arrange(&self, start: Item, order: &mut Order) -> Option<Vec<Item>> {
@@ -237,9 +269,12 @@ impl Checker<'_> {
             Reference::Type(name) => {
                 if let Some(&id) = self.struct_ids.get(name) {
                     out.push(Item::Struct(id));
-                } else if let Item::Const(k) = item
-                    && let Some(f) = self.ast.fields.iter().position(|f| f.name == name)
-                    && self.field_slots[f] <= k
+                } else if let Some(f) = self.ast.fields.iter().position(|f| f.name == name)
+                    && match (self.field_slots, item) {
+                        (None, _) => true,
+                        (Some(slots), Item::Const(k)) => slots[f] <= k,
+                        (Some(_), _) => false,
+                    }
                 {
                     out.push(Item::Field(f));
                 }
@@ -309,7 +344,7 @@ impl Checker<'_> {
             let item = name.rsplit("::").next().unwrap_or(name);
             if !self.const_ids.contains_key(name) && f.params.iter().any(|p| p.name == item) {
                 self.not_a_constant(name, "a parameter", span);
-                self.bad_length = true;
+                self.unsettled = true;
                 return true;
             }
         }
@@ -341,7 +376,7 @@ impl Checker<'_> {
         };
         let n = self.eval_length(e, names_in(length));
         if n.is_none() {
-            self.bad_length = true;
+            self.unsettled = true;
             if self.errors.is_empty() {
                 self.errors.push(Diagnostic::error(
                     codes::NOT_CONSTANT,
