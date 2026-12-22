@@ -28,12 +28,12 @@ use milkybar_source::Stage;
 use milkybar_vm::verifier::RejectReason;
 use milkybar_vm::{Outcome, Profile, VerifiedArtifact};
 
-use crate::exec::{ArtifactSidecar, sidecar_json, sidecar_path};
+use crate::exec::{ArtifactSidecar, map_path, sidecar_json, sidecar_path};
 use crate::flags::{Args, usage};
 use crate::lower::{ReportSites, hex_of};
 use crate::timing::{phase, work_counts};
 use crate::vm_run::named_profile;
-use bundle::{BYTECODE, Draft, ENTRY_MANIFEST, Kind, PROTOCOL_MANIFEST, Payload};
+use bundle::{BYTECODE, Draft, ENTRY_MANIFEST, Kind, PROTOCOL_MANIFEST, Payload, SOURCE_MAP};
 use property::{Cases, Engine, Sampling, evaluate};
 use report::{Finding, Report, Status};
 use session::{Cause, Runnable, describe_stop};
@@ -815,12 +815,17 @@ impl Compiler<'_> {
         for (role, set) in direct.roles.iter().zip(&artifacts.roles) {
             let Some(set) = set else { continue };
             let path = format!("{}.mbvm", role.name);
-            let shared = ArtifactSidecar::inline(
+            let (shared, map) = ArtifactSidecar::with_shared_map(
                 self.sources,
                 &set.artifact,
                 &set.functions,
                 &set.source_map,
             );
+            files.push(Payload {
+                path: map_path(&path),
+                kind: SOURCE_MAP,
+                bytes: map.into_bytes(),
+            });
             for m in &set.entries {
                 files.push(Payload {
                     path: sidecar_path(&path, Some(&m.symbol)),

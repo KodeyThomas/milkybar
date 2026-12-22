@@ -40,7 +40,7 @@ CI runs `scripts/measure-scaling.sh --check`. It runs every fixture twice and fa
 
 - the two runs differ in a work count or an output byte
 - a protocol of N steps does not build two line tables, perform 2N reachability traversals and write
-  2N entry sidecars, with one source map per role from `compile` and none from `build`
+  2N entry sidecars and one source map per role
 - N tests do not perform N reachability traversals
 - a work count or an output size differs from [scaling-baseline.txt](../../scripts/scaling-baseline.txt)
 
