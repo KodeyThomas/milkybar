@@ -168,9 +168,7 @@ impl<'p> Direct<'p> {
     }
 
     pub(super) fn leaks(&self) -> Vec<Diagnostic> {
-        let mut leaks = secrecy::check(&self.program);
-        leaks.retain(|d| d.severity == Severity::Error);
-        leaks
+        leaks(&self.program)
     }
 
     pub fn program(&self) -> &ir::Program {
@@ -534,6 +532,12 @@ impl Layout {
 struct Items {
     structs: Vec<StructDef>,
     funcs: Vec<FuncDef>,
+}
+
+fn leaks(program: &ir::Program) -> Vec<Diagnostic> {
+    let mut leaks = secrecy::check(program);
+    leaks.retain(|d| d.severity == Severity::Error);
+    leaks
 }
 
 impl Items {
@@ -1328,6 +1332,19 @@ mod tests {
         .unwrap_or_else(|rejected| panic!("{source}: {:?}", rejected.diagnostics))
     }
 
+    fn settle(
+        items: Items,
+        program: &crate::plan::Program,
+    ) -> Result<ir::Program, Vec<Diagnostic>> {
+        let typed = items.check(program.checked())?;
+        let leaks = leaks(&typed);
+        if leaks.is_empty() {
+            Ok(typed)
+        } else {
+            Err(leaks)
+        }
+    }
+
     fn checked(
         program: &crate::plan::Program,
         labelled: &Plan,
@@ -1344,11 +1361,8 @@ mod tests {
     ) -> Result<ir::Program, Vec<&'static str>> {
         let protocol = program.checked().protocol.as_ref().unwrap();
         let backend = Backend::of_curve(Curve::of(&protocol.groups));
-        Layout::new(labelled, backend)
-            .items(lowered, typed)
-            .unwrap()
-            .check(program.checked())
-            .map_err(|errors| errors.iter().map(|e| e.code).collect())
+        let items = Layout::new(labelled, backend).items(lowered, typed);
+        settle(items.unwrap(), program).map_err(|errors| errors.iter().map(|e| e.code).collect())
     }
 
     fn reasons(program: &ir::Program) -> HashSet<String> {
@@ -1538,7 +1552,7 @@ mod tests {
                 .items(plan, &program.checked().program)
                 .unwrap()
         };
-        assert!(items().check(program.checked()).is_ok());
+        assert!(settle(items(), &program).is_ok());
 
         const AT: At = At(Span { start: 0, end: 0 });
         type Break = fn(&mut Items);
@@ -1588,7 +1602,7 @@ mod tests {
         for (code, corrupt) in cases {
             let mut broken = items();
             corrupt(&mut broken);
-            let errors = broken.check(program.checked()).expect_err(code);
+            let errors = settle(broken, &program).expect_err(code);
             assert!(errors.iter().any(|e| e.code == code), "{code}: {errors:?}");
         }
     }
@@ -1702,7 +1716,7 @@ mod tests {
                 structs: structs().into(),
                 funcs: vec![copying(from, &order())],
             };
-            let program = items.check(source.checked()).unwrap();
+            let program = settle(items, &source).unwrap();
             let options = InterpOptions::default();
             let interpreted = interpret(&program, &options, "copy", &[buffer]);
             let profile = Profile::default_profile();
