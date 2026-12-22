@@ -7,7 +7,9 @@ use std::process;
 
 use milkybar_core::codes;
 use milkybar_lang::preview::{self, Checked};
-use milkybar_lang::{Diagnostic, InterpOptions, Severity, SourceMap, Span, audit, secrecy};
+use milkybar_lang::{
+    Diagnostic, InterpOptions, Severity, SourceMap, Span, audit, ir, pretty_type, secrecy,
+};
 use milkybar_lower::{
     LowerError, LowerErrorKind, Lowered, LoweredSet, LoweredTestDriver, lower_program,
     lower_test_drivers,
@@ -331,14 +333,16 @@ fn execute(report: &mut Report, action: &Action, root: &str, text: &str) {
 }
 
 struct Lowering<'a> {
+    program: &'a ir::Program,
     profile: &'a Profile,
     lower: Vec<Finding>,
     verify: Vec<Finding>,
 }
 
 impl<'a> Lowering<'a> {
-    fn new(profile: &'a Profile, lower: Vec<Finding>) -> Self {
+    fn new(program: &'a ir::Program, profile: &'a Profile, lower: Vec<Finding>) -> Self {
         Self {
+            program,
             profile,
             lower,
             verify: Vec::new(),
@@ -375,7 +379,13 @@ impl<'a> Lowering<'a> {
             | Kind::PrimSignature(_) => Status::Unsupported,
             _ => Status::Failed,
         };
-        let error = Diagnostic::error(codes::NOT_LOWERED, error.kind.to_string(), at);
+        let message = match &error.kind {
+            Kind::UnsupportedType { what, ty } => {
+                format!("unsupported {what} `{}`", pretty_type(self.program, ty))
+            }
+            kind => kind.to_string(),
+        };
+        let error = Diagnostic::error(codes::NOT_LOWERED, message, at);
         self.lower.push(Finding::at(status, error));
     }
 
@@ -470,7 +480,7 @@ impl Compiler<'_> {
     }
 
     fn check(&self, report: &mut Report, unlowered: Vec<Finding>, profile: &Profile) {
-        let mut lowering = Lowering::new(profile, unlowered);
+        let mut lowering = Lowering::new(&self.checked.program, profile, unlowered);
         self.protocol(&mut lowering);
         for name in exported(self.checked) {
             self.function(&mut lowering, name);
@@ -496,7 +506,7 @@ impl Compiler<'_> {
         let results = match profile {
             None => self.interpret_tests(),
             Some(profile) => {
-                let mut lowering = Lowering::new(profile, Vec::new());
+                let mut lowering = Lowering::new(&self.checked.program, profile, Vec::new());
                 let tests = self.tests(&mut lowering);
                 if !lowering.settle(report, self.sources) {
                     return;
@@ -561,7 +571,7 @@ impl Compiler<'_> {
     }
 
     fn run(&self, report: &mut Report, unlowered: Vec<Finding>, profile: &Profile) {
-        let mut lowering = Lowering::new(profile, unlowered);
+        let mut lowering = Lowering::new(&self.checked.program, profile, unlowered);
         let artifacts = self.protocol(&mut lowering);
         if !lowering.settle(report, self.sources) {
             return;
@@ -608,7 +618,7 @@ impl Compiler<'_> {
         profile: &Profile,
         out: &Path,
     ) {
-        let mut lowering = Lowering::new(profile, unlowered);
+        let mut lowering = Lowering::new(&self.checked.program, profile, unlowered);
         let artifacts = self.protocol(&mut lowering);
         if !lowering.settle(report, self.sources) {
             return;
@@ -660,7 +670,7 @@ impl Compiler<'_> {
     }
 
     fn build_function(&self, report: &mut Report, name: &str, profile: &Profile, out: &Path) {
-        let mut lowering = Lowering::new(profile, Vec::new());
+        let mut lowering = Lowering::new(&self.checked.program, profile, Vec::new());
         let lowered = self.function(&mut lowering, name);
         if !lowering.settle(report, self.sources) {
             return;
