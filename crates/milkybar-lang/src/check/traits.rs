@@ -10,7 +10,7 @@ use crate::ast::{
 };
 use crate::constant::{NormalForm, Size};
 use crate::ir::{self, FieldFn};
-use crate::preview::residue;
+use crate::preview::Element;
 use crate::span::{Diagnostic, Span};
 use crate::types::{Label, Type};
 use crate::{SELF, codes};
@@ -1469,7 +1469,7 @@ impl<'a, N: Size> Checker<'a, N> {
                 return false;
             };
             self.struct_declaration(*id)
-                .is_some_and(|def| def.opaque && !residue::is_declaration(&def.name))
+                .is_some_and(|def| def.opaque && !Element::is_declaration(&def.name))
         };
         if ty.holds(&self.structs, &is_unencoded) {
             let message = format!(
@@ -1478,8 +1478,8 @@ impl<'a, N: Size> Checker<'a, N> {
             );
             self.errors.push(
                 Diagnostic::error(codes::UNSUPPORTED, message, span).with_help(
-                    "of the opaque types only `Residue` has an encoding until `Codec` is \
-                         supported",
+                    "of the opaque types only `Residue` and `Binary` have an encoding until \
+                         `Codec` is supported",
                 ),
             );
         }

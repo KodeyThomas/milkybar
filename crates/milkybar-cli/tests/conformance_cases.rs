@@ -11,14 +11,8 @@ const PAGE: &str = "10a-conformance.md";
 
 const SCAN: &str = "Scan of a unified root";
 
-const REFUSED: [(&str, &str, &str, &str); 11] = [
+const REFUSED: [(&str, &str, &str, &str); 10] = [
     ("Rational numbers", "fn f(", "x: Rational<i8>", ") {}"),
-    (
-        "Quotient rings and binary fields",
-        "",
-        "import \"std/quotient.mb\" as quotient;",
-        "",
-    ),
     (
         "Groups and pairings",
         "",

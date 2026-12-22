@@ -26,6 +26,7 @@ The compiler owns type identity, resource accounting, effects and layout validat
 | `std/polynomial.mb` | `Polynomial<T, N>` | [M9](SPEC.md#polynomials) | Polynomials (A10) |
 | `std/residue.mb` | `Residue<M>`, `Modular<B>` | [M5](SPEC.md#rings-and-fractions), [M22](SPEC.md#wide-moduli), [M23](SPEC.md#runtime-moduli) | Residues (A7) |
 | `std/quotient.mb` | `Modulus`, `Quotient<P>` | [M18](SPEC.md#quotient-rings-and-extension-fields) | Quotient rings and binary fields (A12) |
+| `std/binary.mb` | `Binary<F>` | [M24](SPEC.md#binary-fields) | Quotient rings and binary fields (A12) |
 | `std/curve.mb` | `Curve`, `Coordinates<T>`, `Point<C>` | [M19](SPEC.md#groups-and-curves) | Groups and pairings (A13) |
 | `std/groups/ristretto255.mb`, `std/groups/secp256k1.mb` | The catalog types behind the legacy `group` clause | [M21](SPEC.md#legacy-group-declarations) | Groups and pairings (A13) |
 
