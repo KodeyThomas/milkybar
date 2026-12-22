@@ -238,6 +238,15 @@ impl<'a, N: Clone> Analysis<'a, N> {
                 }
                 w
             }
+            Expr::Match { subject, arms, .. } => {
+                self.expr(subject);
+                (arms.iter_mut()).fold(0, |bits, arm| {
+                    for (name, ty) in &arm.bindings {
+                        self.join(name, width(ty));
+                    }
+                    bits.max(self.expr(&mut arm.value))
+                })
+            }
             Expr::Bool { .. } | Expr::Bytes { .. } | Expr::Unit { .. } => w,
         };
         bits.min(w)

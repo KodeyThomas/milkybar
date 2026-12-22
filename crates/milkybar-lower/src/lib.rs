@@ -26,6 +26,7 @@ pub use driver::{
     TEST_DRIVER_PREFIX, TestDifferentialReport, TestDifferentialRun, lower_test_drivers,
     run_tests_differential,
 };
+pub use emit::expr_children;
 pub use error::{LowerError, LowerErrorKind};
 pub use flat::{flat_args, flat_entry};
 pub use layout::{MAX_LAYOUT_WORDS, WORD_BYTES, ceil_words};

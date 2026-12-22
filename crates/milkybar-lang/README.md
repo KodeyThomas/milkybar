@@ -150,6 +150,9 @@ fn reduce<const M: nat>(x: u256) -> u256 where M >= 2 { return x % M; }
   type or a constant. The linkers know it, so a `TypeArg` that reaches the
   checker is one or the other. A type parameter hides an item of its module, and
   a constant parameter hides one wherever a constant can stand.
+- An `enum` takes the same parameters. A variant takes them from the expected type
+  or from its payload, as a structure literal does from its fields, so
+  `let b: Buffer<3> = Buffer::Empty;` needs its type.
 
 **The two passes.** `check.rs` runs twice on a program with a generic item. The
 type of a size is a parameter of `Type`, of the typed IR and of the checker:
@@ -193,6 +196,37 @@ An index or shift amount that depends on a parameter is a run-time check, so
 `if N == 0 { return 0; } return xs[0];` is allowed. A generic function that calls
 itself with any arguments is rejected (L0210): without a compile-time branch such
 an expansion cannot end.
+
+## Variants in the typed IR
+
+An `enum` is a structure (`StructDef::variants` is not empty). Its first field,
+`<variant>`, is the `u32` index of the variant. The payload fields of every variant
+follow in declaration order, as `Variant.0`, `Variant.1` and so on. A constructed
+variant is a `StructLit` in which the fields of all other variants hold zeros, so
+each value has one representation and `==` compares fields. Equality, copies, calls
+and constants need no rule of their own.
+
+`Expr::Match` has one arm for each variant. It evaluates its subject once, then
+only the selected arm, whose bindings are immutable locals and may shadow others.
+The interpreter moves the payload out of the evaluated subject and charges for it
+as for a field read. The printer shows `Name::Variant(x)` and
+`match s { Name::Variant(a) => .., Name::Other => .. }`.
+
+`check/variant.rs` checks variants and patterns. A `match` without an arm for every variant is
+L0216. Building the zeros takes one expression for
+each part of the other payloads, so an `enum` whose payloads have more than 4,096 parts, counting
+each array element type once, is refused (L0214) where a variant is constructed.
+
+`Option<T>` and `Result<T, E>` are ordinary generic enums that `preview/library.rs` declares and
+a unified module can name without an import. The loader adds the declaration to a program that
+uses it. The variants are `None`, `Some(T)` and `Ok(T)`, `Err(E)`, in this order, which also
+numbers them in a message. The names are not reserved (X8): in a module that declares its own
+`Option`, the name means that declaration. If the root is such a module, the typed program calls
+the library's one `std::Option`.
+
+A contract clause that reads a parameter which the body shadows is evaluated under a
+renamed copy of it. `contract::enforce` renames a binding of that name in a `match` of the
+clause as well, so the binding still hides the parameter in its arm.
 
 ## Secrets (WS14 design)
 
@@ -369,12 +403,17 @@ public.
 
 Values carry labels per leaf. Struct fields are tracked separately. An array
 has one label for all its elements: array indices are public (see below), so
-per-element labels would rarely help. Every operator joins the labels of its
-operands. A **sink** demands a public operand:
+per-element labels would rarely help. A variant value also has one label, which covers
+its payload and which variant it is, since the choice of the variant may depend on
+the same secret. A payload type with a `secret` field makes the whole value secret, and
+`declassify` does not release such a field (E11), so no such value can be matched. Every
+operator joins the labels of its operands. The result of a `match` joins the labels of its
+arms and its subject. A **sink** demands a public operand:
 
 | Sink | Why it leaks in the VM | Lowering today |
 |---|---|---|
 | `if` condition | `JUMPI`: control flow, gas | `emit.rs` `Stmt::If` |
+| subject of `match` | `JUMPI` on the variant | `lower_match` |
 | left operand of `&&`, `\|\|` | short-circuit `JUMPI` | `BinOp::And`/`Or` |
 | `for` bounds | loop count | `Stmt::For` |
 | `assert` condition | failure is a `REVERT` or a trap, visible | `Stmt::Assert` |
@@ -644,7 +683,7 @@ error[L0402]: a secret argument reaches a branch in `mulmod_ref`
 
 | Code | Error |
 |---|---|
-| L0401 | branch, loop bound or `&&`/`\|\|` on a secret |
+| L0401 | branch, `match`, loop bound or `&&`/`\|\|` on a secret |
 | L0402 | a secret argument reaches a sink in a callee (with the chain) |
 | L0403 | secret array or `bytes` index, or slice bound |
 | L0404 | secret operand of `/` or `%` (the note says which side and why) |
@@ -2514,8 +2553,9 @@ in that protocol do `Scalar` and `Point` name its two types. `Scalar` is a `fiel
 operators and literals are those of any field. `check/group.rs` turns each operator on a
 `Point` into a call of that module, so the typed program and everything after it has no new
 expression. Operands are recognised as points by their names before they are checked, because
-the literal in `2 * X` needs its type first. Two points are never compared as structures: many
-coordinates stand for one point. The fields of a `Point` are private (`L0445`) although the
+the literal in `2 * X` needs its type first. Two points are never compared as structures, and
+a structure, an array or an `enum` that holds one has no `==`: many coordinates stand for one
+point. The fields of a `Point` are private (`L0445`) although the
 module declares a plain `struct`, since there are no opaque types yet (M17). For the same
 reason only the library may import `std/groups/`. The first generator is a constant of the
 module. Each further one is a constant `generator::NAME` that the interpreter computes from

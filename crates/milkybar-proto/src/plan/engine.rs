@@ -9,7 +9,7 @@ use milkybar_core::ast::{
 use milkybar_core::expand::{MAX_EXPAND_DEPTH, MAX_EXPAND_NODES};
 use milkybar_core::{codes as engine_codes, span};
 use milkybar_lang::ast::{BinOp, UnOp};
-use milkybar_lang::ir::{self, Builtin, Expr, FieldFn, Place, Stmt, expr_type};
+use milkybar_lang::ir::{self, Arm, Builtin, Expr, FieldFn, Place, Stmt, expr_type};
 use milkybar_lang::preview::{
     self, BindingKind, Declaration, GroupLine, Protocol, RoleRef, SetupItem, draw_len, group,
 };
@@ -17,7 +17,8 @@ use milkybar_lang::secrecy::Unreleased;
 use milkybar_lang::{Diagnostic, Severity, Span, Type, codes};
 
 use super::flow::{Assignments, Root};
-use super::{invalid, operands, operands_mut, returned};
+use super::walk::{operands, operands_mut};
+use super::{invalid, returned};
 
 const SCALAR: &str = "Scalar";
 const POINT: &str = "Point";
@@ -122,6 +123,11 @@ enum Held {
         ty: Option<&'static str>,
     },
     Assigned(usize),
+    /// What an arm of a `match` binds, with the evaluation of the subject.
+    Payload {
+        subject: Option<String>,
+        ty: Option<&'static str>,
+    },
 }
 
 struct Variable {
@@ -430,7 +436,7 @@ impl<'a> Translator<'a> {
         };
         let name = engine_name(&send.name);
         let ty = match held {
-            Held::Fixed { ty, .. } => ty,
+            Held::Fixed { ty, .. } | Held::Payload { ty, .. } => ty,
             Held::Assigned(id) => {
                 if !std::mem::replace(&mut self.variables[id].sent, true) {
                     let value = self.assigned(id, Some(send.from.id), send.span)?;
@@ -713,6 +719,10 @@ impl<'a> Translator<'a> {
                 ty,
             },
             Held::Assigned(id) => self.assigned(id, scope.reader, span)?,
+            Held::Payload { subject, ty } => {
+                let subject = subject.map(|name| node(ExprKind::Ident(name), span));
+                Term::opaque(ty, subject.into_iter().collect(), span)
+            }
         };
         if scope.reader.is_none()
             && let Some((role, _)) = name.split_once('.')
@@ -759,6 +769,12 @@ impl<'a> Translator<'a> {
             }
             Expr::Bool { value, .. } => return engine(ExprKind::Bool(*value), BOOL),
             Expr::Declassify { value, .. } => return self.expr(value, scope),
+            Expr::Match {
+                subject, arms, ty, ..
+            } => {
+                let parts = self.matched(subject, arms, scope)?;
+                return Ok(Term::opaque(self.engine_type(ty), parts, span));
+            }
             Expr::Int { value, ty, .. } if self.engine_type(ty).is_some() => {
                 if let Some(value) = value.to_u64() {
                     return engine(ExprKind::Int(value), SCALAR);
@@ -864,11 +880,42 @@ impl<'a> Translator<'a> {
             _ => {}
         }
         let mut parts = Vec::new();
-        operands(e, &mut |operand| {
+        operands(e, &mut |operand, _| {
             parts.push(self.value(operand, scope)?.expr);
             Ok(())
         })?;
         Ok(Term::opaque(self.engine_type(&expr_type(e)), parts, span))
+    }
+
+    fn matched(
+        &mut self,
+        subject: &Expr,
+        arms: &[Arm],
+        scope: Scope,
+    ) -> Result<Vec<ast::Expr>, Diagnostic> {
+        let mut value = self.value(subject, scope)?;
+        let bound = self.inlines.then(|| self.fresh());
+        if let Some(name) = &bound {
+            let kept = node(ExprKind::Ident(name.clone()), subject.span());
+            let expr = std::mem::replace(&mut value.expr, kept);
+            self.bind(name.clone(), Term { expr, ..value }, true, subject.span());
+        }
+        let mut parts = vec![value.expr];
+        let mut locals = scope.locals.to_vec();
+        let outer = locals.len();
+        for arm in arms {
+            locals.extend(arm.bindings.iter().map(|(name, ty)| {
+                let (subject, ty) = (bound.clone(), self.engine_type(ty));
+                (name.clone(), Held::Payload { subject, ty })
+            }));
+            let scope = Scope {
+                locals: &locals,
+                ..scope
+            };
+            parts.push(self.value(&arm.value, scope)?.expr);
+            locals.truncate(outer);
+        }
+        Ok(parts)
     }
 
     fn generator(&self, constant: &str, span: Span) -> Result<String, Diagnostic> {
@@ -977,7 +1024,9 @@ fn without_products(e: &mut Expr) {
     {
         *e = args.swap_remove(1);
     } else {
-        operands_mut(e).into_iter().for_each(without_products);
+        for (operand, _) in operands_mut(e) {
+            without_products(operand);
+        }
     }
 }
 

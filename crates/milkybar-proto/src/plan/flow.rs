@@ -7,7 +7,8 @@ use milkybar_lang::preview::group;
 use milkybar_lang::secrecy::{Reached, Unreleased};
 use milkybar_lang::{Diagnostic, Span, Type};
 
-use super::{Action, Global, Sequence, invalid, operands, operands_mut, returned};
+use super::walk::{Bound, operands, operands_mut};
+use super::{Action, Global, Sequence, invalid, returned};
 use crate::{Label, Origin};
 
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
@@ -58,12 +59,14 @@ impl Assignments {
 #[derive(Clone, Copy)]
 enum Variable {
     Local(usize),
+    Arm(usize),
     Binding(usize),
 }
 
 #[derive(Default)]
 struct Locals<'s> {
     visible: Vec<(&'s str, usize)>,
+    arms: Vec<(String, Roots)>,
     declared: usize,
     declarations: Vec<Span>,
     secret: Vec<Roots>,
@@ -75,6 +78,16 @@ impl<'s> Locals<'s> {
     fn restart(&mut self) {
         self.visible.clear();
         self.declared = 0;
+    }
+
+    fn bind(&mut self, names: &Bound, subject: &Roots) -> usize {
+        let outer = self.arms.len();
+        (self.arms).extend(
+            names
+                .iter()
+                .map(|(name, _)| (name.clone(), subject.clone())),
+        );
+        outer
     }
 
     fn find(&self, name: &str) -> Option<usize> {
@@ -133,7 +146,7 @@ impl<'a> Used<'a> {
     fn reads(
         &self,
         e: &Expr,
-        visit: &mut impl FnMut(&str, Span) -> Result<(), Diagnostic>,
+        visit: &mut dyn FnMut(&str, Span) -> Result<(), Diagnostic>,
     ) -> Result<(), Diagnostic> {
         match e {
             Expr::Local { name, span, .. } => visit(name, *span),
@@ -144,7 +157,14 @@ impl<'a> Used<'a> {
                     .filter(|(_, read)| **read)
                     .try_for_each(|(arg, _)| self.reads(arg, visit))
             }
-            _ => operands(e, &mut |operand| self.reads(operand, visit)),
+            _ => operands(e, &mut |operand, bound| {
+                self.reads(operand, &mut |name, span| {
+                    if bound.iter().any(|(bound, _)| bound == name) {
+                        return Ok(());
+                    }
+                    visit(name, span)
+                })
+            }),
         }
     }
 }
@@ -251,6 +271,9 @@ impl Tracker<'_> {
         locals: &Locals<'_>,
         span: Span,
     ) -> Result<Variable, Diagnostic> {
+        if let Some(id) = locals.arms.iter().rposition(|(bound, _)| bound == name) {
+            return Ok(Variable::Arm(id));
+        }
         if let Some(id) = locals.find(name) {
             return Ok(Variable::Local(id));
         }
@@ -270,6 +293,7 @@ impl Tracker<'_> {
         self.used.reads(value, &mut |name, span| {
             let roots = match self.variable(reader, name, locals, span)? {
                 Variable::Local(id) => &locals.secret[id],
+                Variable::Arm(id) => &locals.arms[id].1,
                 Variable::Binding(id) => &self.secret[id],
             };
             secret.extend(roots.iter().cloned());
@@ -304,7 +328,7 @@ impl Tracker<'_> {
                 match self.variable(reader, name, locals, *span) {
                     Ok(Variable::Binding(id)) => self.uniform[id],
                     Ok(Variable::Local(id)) => locals.uniform[id],
-                    Err(_) => false,
+                    Ok(Variable::Arm(_)) | Err(_) => false,
                 }
             }
             Expr::Unary {
@@ -326,10 +350,22 @@ impl Tracker<'_> {
         &mut self,
         reader: Option<usize>,
         e: &mut Expr,
-        locals: &Locals<'_>,
+        locals: &mut Locals<'_>,
     ) -> Result<(), Diagnostic> {
-        for operand in operands_mut(e) {
+        let mut subject = None;
+        for (operand, names) in operands_mut(e) {
+            if names.is_empty() {
+                self.settle(reader, operand, locals)?;
+                subject.get_or_insert(operand);
+                continue;
+            }
+            let matched = match &subject {
+                Some(subject) => self.read(reader, subject, locals)?,
+                None => Roots::new(),
+            };
+            let outer = locals.bind(names, &matched);
             self.settle(reader, operand, locals)?;
+            locals.arms.truncate(outer);
         }
         if let Some(k) = group::generator_scalar(e) {
             if !self.read(reader, k, locals)?.is_empty() {
@@ -351,7 +387,7 @@ impl Tracker<'_> {
         &mut self,
         reader: Option<usize>,
         value: &Expr,
-        locals: &Locals<'_>,
+        locals: &mut Locals<'_>,
     ) -> Result<Roots, Diagnostic> {
         let mut value = Cow::Borrowed(value);
         if self.scalar.is_some() {
@@ -375,7 +411,7 @@ impl Tracker<'_> {
             let Some(binding) = sequence.binding(role, name) else {
                 return invalid(format!("`{name}` has no binding"), *span);
             };
-            let secret = self.evaluate(Some(role), value, &locals)?;
+            let secret = self.evaluate(Some(role), value, &mut locals)?;
             if *mutable {
                 self.declarations[binding] = Some(*span);
                 self.store(*span, *span, &secret);
@@ -423,6 +459,9 @@ impl Tracker<'_> {
                     Variable::Local(id) => {
                         self.store(locals.declarations[id], *span, &secret);
                         self.changed |= raise(&mut locals.secret[id], secret);
+                    }
+                    Variable::Arm(_) => {
+                        return invalid(format!("`{name}` is not mutable"), *span);
                     }
                     Variable::Binding(id) => {
                         if let Some(declaration) = self.declarations[id] {
@@ -499,7 +538,7 @@ impl Tracker<'_> {
         &mut self,
         reader: Option<usize>,
         place: &'p Place,
-        locals: &Locals<'_>,
+        locals: &mut Locals<'_>,
         secret: &mut Roots,
     ) -> Result<&'p str, Diagnostic> {
         match place {

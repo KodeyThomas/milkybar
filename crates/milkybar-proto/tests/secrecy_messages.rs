@@ -350,6 +350,11 @@ fn c110_a_release_in_a_function_permits_no_send() {
 fn mixed(body: &str, sends: &str) -> String {
     format!(
         "struct Pair {{ a: u8, b: u8 }}
+        enum Opt {{ Some(u8), None }}
+        fn open(o: Opt) -> u8 {{ return match o {{ Opt::Some(x) => x, Opt::None => 0 }}; }}
+        fn or(o: Opt, d: u8) -> u8 {{
+            return match o {{ Opt::Some(x) => first(1, x), Opt::None => d }};
+        }}
         fn id(x: u8) -> u8 {{ return x; }}
         fn first(x: u8, y: u8) -> u8 {{ return x; }}
         fn twice(x: u8, y: u8) -> u8 {{ return first(first(x, y), y); }}
@@ -384,6 +389,10 @@ fn k2_a_value_depends_on_all_its_operands() {
         "select(K == 1, 1u8, 2u8)",
         "K as u16",
         "len([K; 3])",
+        "Opt::Some(K)",
+        "match Opt::Some(c) { Opt::Some(x) => K, Opt::None => 0u8 }",
+        "match Opt::Some(c) { Opt::Some(k) => k, Opt::None => K }",
+        "or(Opt::Some(c), K)",
     ];
     let copies = ["K", "id(K)", "first(K, 1)", "twice(K, 1)", "shown(K)"];
     let declared = [
@@ -415,6 +424,10 @@ fn k2_a_value_depends_on_all_its_operands() {
         "twice(c, k)",
         "long(1, c)",
         "c == 1",
+        "match Opt::Some(c) { Opt::Some(k) => k ^ 1, Opt::None => 0u8 }",
+        "match Opt::Some(c) { Opt::Some(n) => id(n), Opt::None => c }",
+        "open(Opt::Some(c))",
+        "or(Opt::Some(c), 2)",
     ] {
         only_unified(
             &mixed(&format!("let r = {value};"), "A -> B: r;"),
@@ -458,6 +471,75 @@ fn e9_a_computation_on_a_received_secret_field_needs_a_release() {
         only_unified(&program(body, "B -> C: z;"), true, &[]);
     }
     only_unified(&program("assert v == u;", "B -> C: v;"), true, &[]);
+}
+
+#[test]
+fn k2_a_match_depends_on_its_subject_and_every_arm() {
+    let codes = |source: &str| match load(source) {
+        Ok(program) => {
+            let refused = program.direct().expect_err(source);
+            assert!(
+                refused.iter().all(|d| codes::is_secrecy(d.code)),
+                "{source}: {refused:?}"
+            );
+            Vec::new()
+        }
+        Err(errors) => (errors.iter()).map(|d| d.code).collect(),
+    };
+    let program = |body: &str, send: &str| {
+        mixed(body, send)
+            .replace("protocol P {", "protocol P { group G = Ristretto255;")
+            .replace("role A {", "role A { secret q = random(Scalar);")
+    };
+    for (body, value) in [
+        (
+            "let r = match Opt::Some(K) { Opt::Some(x) => x, Opt::None => 0u8 };",
+            "r",
+        ),
+        (
+            "let r = match Opt::Some(K) { Opt::Some(x) => 1u8, Opt::None => 0u8 };",
+            "r",
+        ),
+        ("let r = open(Opt::Some(K));", "r"),
+        (
+            "let r = match Opt::Some(K) { Opt::Some(x) => match Opt::Some(x) {
+            Opt::Some(y) => id(y), Opt::None => 0u8 }, Opt::None => 0u8 };",
+            "r",
+        ),
+        (
+            "v = match Opt::Some(K) { Opt::Some(x) => x, Opt::None => 0u8 };",
+            "v",
+        ),
+        (
+            "xs[match Opt::Some(K) { Opt::Some(x) => 1u64, Opt::None => 0u64 }] = 1;",
+            "xs",
+        ),
+        (
+            "if on { let o = Opt::Some(K); w = match o { Opt::Some(x) => 1u8, Opt::None => 0u8 }; }",
+            "w",
+        ),
+    ] {
+        let send = format!("A -> B: {value};");
+        for (of, released) in [("k", None), ("n", Some("M0503"))] {
+            let body = body.replace('K', of);
+            assert_eq!(codes(&program(&body, &send)), ["M0501"], "{body}");
+            let revealed = codes(&program(&body, &format!("reveal {send}")));
+            assert_eq!(revealed, Vec::from_iter(released), "{body}");
+        }
+    }
+    for (arm, expected) in [
+        ("x * G == G", &["M0506", "M0501"][..]),
+        ("x == 1", &["M0501"]),
+        ("true", &["M0501"]),
+    ] {
+        let body = format!(
+            "let r = match Option::Some(q) {{ Option::Some(x) => {arm}, Option::None => true }};"
+        );
+        assert_eq!(codes(&program(&body, "A -> B: r;")), expected, "{body}");
+    }
+    let body =
+        "let r = match Option::Some(c) { Option::Some(x) => q * G == G, Option::None => true };";
+    only_unified(&program(body, "A -> B: r;"), true, &[]);
 }
 
 #[test]

@@ -319,8 +319,9 @@ property bounded_square(x: u8) where x <= 15u8 {
 ```
 
 `test` runs a property on its inputs one at a time, each in a fresh machine: integers
-upwards from the least value, `false` before `true`, and the last input fastest. A property takes any
-number of `bool` and integer inputs; any other input type is `unsupported`. Every root
+upwards from the least value, `false` before `true`, variants in declaration order, and the last
+input fastest. A property takes any number of `bool` and integer inputs and of `enum` inputs whose
+variants have no payload; any other input type is `unsupported`. Every root
 property runs, even after a failed test.
 
 | Outcome | When | Property reads |
@@ -354,7 +355,8 @@ summary: 1 test(s) passed, 0 failed; 1 of 1 property(s) sampled by uniform-v1 wi
 ```
 
 `--sampler uniform-v1` names the only sampler, which is also the default. It draws `bool`,
-integer and `field` inputs, and arrays and structs of them, uniformly and with replacement.
+integer and `field` inputs, an `enum` without payloads, and arrays and structs of them, uniformly
+and with replacement.
 `--seed` takes `0x` plus 64 lowercase hex digits. Without it, a seed is taken and reported,
 and passing that seed repeats the run. Every property starts the byte stream of the seed
 again, so its inputs do not depend on the other properties. A larger `N` only adds inputs.
@@ -395,7 +397,7 @@ without running it.
 
 Functions, role computations and messages take `bool`, the integers `u8`, `u16`,
 `u32`, `u64`, `u128` and `u256`, their signed counterparts `i8` to `i256`, arrays
-`[T; N]`, `struct` items and the types of `field` items. An integer is sent as exactly its
+`[T; N]`, `struct` and `enum` items and the types of `field` items. An integer is sent as exactly its
 width, big-endian and in two's complement if it is signed, an array as its elements, and a struct as its fields in declaration order. A value of `field F = M;` is
 sent as the shortest whole number of bytes that holds `M - 1`, big-endian unless the item
 ends in `encoding little_endian`. The build manifest records it as `field-0xM-be` or
@@ -409,6 +411,21 @@ reads its `.ok` and `.v`. `secret T`, `public T` and `declassify(e, "reason")` b
 functions, tests, properties and structures, not to roles. `secrecy` checks them in every
 module, and `build --entry` refuses a function whose result may be secret, because the
 manifest cannot say so.
+
+A value of an `enum` is sent as the number of its variant in declaration order, from zero, in
+four big-endian bytes, followed by the payload of that variant alone. In
+`enum Decision { Accepted(u64), Declined }` the value `Decision::Declined` is `00000001`. A
+delivery with an unknown number, or a payload that is too short, too long or not valid, is
+rejected. In a state and in the buffers of an entry a value takes the room of the payloads of all
+its variants. The transcript shows the bytes sent. The build manifest records the encoding as
+`enum(Accepted: u64-be, Declined)`, with parentheses around a payload of several values, and
+gives the length in the buffers as `len`. A build whose manifest has an unknown encoding is
+`unsupported`. An `enum` cannot be drawn.
+
+An entry of a role holds its state, its draws and the messages it receives or sends in the
+stack words of one frame, 32 bytes to a word. If they do not fit the profile, `check --all`,
+`build` and `run` stop at `verify` as `limited`. The error names the entry, the words it needs,
+the limit and the largest value, at the binding or the message of that value.
 
 A `type` item names a type. `type Count = u64;` is another name for `u64`.
 `type OrderId = distinct u64;` is a new type that no other type can replace:
@@ -424,6 +441,26 @@ fn next(id: OrderId) -> OrderId { return OrderId(id.value + 1); }
 `next(7)` are type errors. Two values of one distinct type can be compared with `==` and
 `!=`; no other operator applies. A distinct type is sent and drawn like the type inside it, and
 the manifest names it as the type of the message.
+
+An `enum` item lists variants, each with or without a payload. A `match` evaluates its subject once
+and then only the arm of its variant:
+
+```text
+enum Decision { Accepted(OrderId), Declined }
+
+fn was_accepted(d: Decision) -> bool {
+    return match d {
+        Decision::Accepted(id) => true,
+        Decision::Declined => false,
+    };
+}
+```
+
+Every variant has exactly one arm, there is no wildcard, and all arms have one type. A missing arm is
+`L0216` and names the variant. A variant without a payload takes no parentheses. `Option<T>`, with
+`Option::None` and `Option::Some(x)`, and `Result<T, E>`, with `Result::Ok(x)` and
+`Result::Err(e)`, need no declaration or import. An `Err` rejects nothing by itself.
+A variant value has one label for the whole, so a `match` on a secret is `L0401`.
 
 `bytes` is a buffer of any length, for functions, tests and constants: `b"\x01ab"`, `b[i]`,
 `b[lo..hi]`, `a + b`, `len(b)`, `==` and `b[i] = v;`. An index or a slice out of bounds traps.

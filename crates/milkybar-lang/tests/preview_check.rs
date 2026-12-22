@@ -196,6 +196,7 @@ fn each_item_covers_its_declaration_and_its_name() {
     let source = "const N: u8 = 1u8;
 pub type Id = distinct u8;
 struct Pair { a: u8, b: u8 }
+enum Choice { None, One(Id) }
 field F = 7;
 type Small = u8;
 pub fn f() -> u8 { return N; }
@@ -210,9 +211,11 @@ test \"t\" { assert true; }";
     let names: Vec<_> = items.iter().map(|i| text(i.span)).collect();
     assert_eq!(
         names,
-        ["N", "Id", "Pair", "F", "Small", "f", "holds", "P", "test"]
+        [
+            "N", "Id", "Pair", "Choice", "F", "Small", "f", "holds", "P", "test"
+        ]
     );
-    let parts: Vec<_> = items[7].children.iter().map(|c| text(c.extent)).collect();
+    let parts: Vec<_> = items[8].children.iter().map(|c| text(c.extent)).collect();
     assert_eq!(parts, ["role A {}", "step s { A { let x = 1u8; } }"]);
 }
 
@@ -553,7 +556,7 @@ fn constructs_outside_the_preview_are_unsupported_not_accepted() {
         "fn f() -> bool { while true {} return true; }",
         "fn f(x: bool) -> bool { match x { true => return x; } }",
         "fn f() -> bool { set a = true; return a; }",
-        "enum A { B, C }",
+        "trait A { fn f() -> bool; }",
         "protocol P { role A { state x = 1; } step s { A { let x = true; } } }",
     ] {
         assert_eq!(codes_of(source), [codes::UNSUPPORTED], "{source}");
