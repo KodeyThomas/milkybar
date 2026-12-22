@@ -487,10 +487,6 @@ test \"t\" {{ let p: Poly<2>= poly([1, 2]); let q: Poly<1 + 1> = p; assert(p == 
     passes(&source);
     for (source, message) in [
         (
-            "fn f<T: Ring>() -> u64 { return 0; }",
-            "a bound on a type parameter",
-        ),
-        (
             "fn f<>() -> u64 { return 0; }",
             "a type parameter or `const`",
         ),

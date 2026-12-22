@@ -49,8 +49,8 @@ pub(crate) fn place(target: Expr) -> Result<Place, Diagnostic> {
 
 pub const MAX_DEPTH: usize = 256;
 
-pub(crate) const BOUND: &str = "a bound on a type parameter";
-pub(crate) const BOUND_HELP: &str =
+const BOUND: &str = "a bound on a type parameter";
+const BOUND_HELP: &str =
     "write `T` alone for a type, and `const N: usize` or `const N: nat` for a constant";
 
 struct Parser<'t> {
@@ -147,6 +147,13 @@ impl<'t> Parser<'t> {
                 }
                 continue;
             }
+            if self.at_ident("trait") || self.at_ident("impl") {
+                let message = "an implementation file has no traits";
+                let error = Diagnostic::error(codes::SYNTAX, message, self.peek_span());
+                self.error(error.with_help("a file that `check --unified` accepts may have them"));
+                self.recover_item();
+                continue;
+            }
             if public
                 && !matches!(
                     self.peek(),
@@ -205,6 +212,9 @@ impl<'t> Parser<'t> {
                 consts,
                 funcs,
                 tests,
+                traits: Vec::new(),
+                impls: Vec::new(),
+                scopes: Vec::new(),
             })
         } else {
             Err(self.errors)
@@ -321,6 +331,7 @@ impl<'t> Parser<'t> {
         self.expect(&TokenKind::RBrace)?;
         Some(StructDef {
             public,
+            opaque: false,
             distinct: false,
             variants: Vec::new(),
             name,
@@ -379,6 +390,7 @@ impl<'t> Parser<'t> {
         Some(FuncDef {
             public,
             name,
+            owner: None,
             generics: Generics {
                 params: generic_params,
                 predicates,
@@ -415,7 +427,12 @@ impl<'t> Parser<'t> {
             } else {
                 ParamKind::Type
             };
-            params.push(GenericParam { name, kind, span });
+            params.push(GenericParam {
+                name,
+                kind,
+                bounds: Vec::new(),
+                span,
+            });
             if !self.eat(&TokenKind::Comma) {
                 self.expect(&TokenKind::Gt)?;
                 return Some(params);

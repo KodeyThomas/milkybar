@@ -388,6 +388,7 @@ impl Layout {
             if !role.state.is_empty() {
                 items.structs.push(StructDef {
                     public: false,
+                    opaque: false,
                     distinct: false,
                     variants: Vec::new(),
                     name: state_name(role),
@@ -462,6 +463,7 @@ impl Layout {
         Ok(FuncDef {
             public: false,
             name: verify.symbol.clone(),
+            owner: None,
             generics: Generics::default(),
             params,
             ret: Type::Unit,
@@ -623,6 +625,7 @@ impl EntryItem<'_> {
             let outbox = labeled(Label::Public, entry.outbox_len);
             items.structs.push(StructDef {
                 public: false,
+                opaque: false,
                 distinct: false,
                 variants: Vec::new(),
                 name: out_name.clone(),
@@ -661,6 +664,7 @@ impl EntryItem<'_> {
         items.funcs.push(FuncDef {
             public: false,
             name: entry.symbol.clone(),
+            owner: None,
             generics: Generics::default(),
             params,
             ret,
@@ -1550,6 +1554,7 @@ mod tests {
         FuncDef {
             public: false,
             name: "copy".into(),
+            owner: None,
             generics: Generics::default(),
             params: vec![AT.param(array, bytes(len))],
             ret: bytes(len),
@@ -1577,6 +1582,7 @@ mod tests {
                 let span = Span::new(0, 0);
                 StructDef {
                     public: false,
+                    opaque: false,
                     distinct,
                     variants,
                     name,

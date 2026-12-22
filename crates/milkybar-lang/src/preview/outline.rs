@@ -6,6 +6,8 @@ pub enum SymbolKind {
     Function,
     Type,
     Constant,
+    Trait,
+    Impl,
     Test,
     Property,
     Protocol,
@@ -21,7 +23,7 @@ pub struct Symbol {
     pub name: String,
     pub span: Span,
     pub extent: Span,
-    /// The roles and then the steps of a protocol.
+    /// The roles and then the steps of a protocol, or the functions of a `trait` or an `impl`.
     pub children: Vec<Self>,
 }
 
@@ -54,6 +56,8 @@ impl ParsedModule {
         names.extend((module.structs.iter()).map(|s| (Kind::Type, s.name.as_str(), s.span)));
         names.extend((module.consts.iter()).map(|c| (Kind::Constant, c.name.as_str(), c.span)));
         names.extend((module.funcs.iter()).map(|f| (Kind::Function, f.name.as_str(), f.span)));
+        names.extend((module.traits.iter()).map(|t| (Kind::Trait, t.name.as_str(), t.span)));
+        names.extend((module.impls.iter()).map(|i| (Kind::Impl, i.header.as_str(), i.def.span)));
         names.extend((module.properties.iter()).map(|p| (Kind::Property, p.name.as_str(), p.span)));
         names.extend((module.tests.iter()).map(|t| (Kind::Test, t.name.as_str(), t.span)));
         names.extend((module.protocol.iter()).map(|p| (Kind::Protocol, p.name.as_str(), p.span)));
@@ -66,6 +70,21 @@ impl ParsedModule {
                 item.children = roles
                     .map(|r| Symbol::new(Kind::Role, &r.name, r.span, r.extent))
                     .chain(steps.map(|s| Symbol::new(Kind::Step, &s.name, s.span, s.extent)))
+                    .collect();
+            }
+            if let Some(imp) =
+                (module.impls.iter()).find(|imp| matches!(kind, Kind::Impl) && imp.def.span == span)
+            {
+                let funcs = imp.funcs.iter().zip(&imp.extents);
+                item.children = funcs
+                    .map(|(f, extent)| Symbol::new(Kind::Function, &f.name, f.span, *extent))
+                    .collect();
+            }
+            if let Some(def) =
+                (module.traits.iter()).find(|def| matches!(kind, Kind::Trait) && def.span == span)
+            {
+                item.children = (def.funcs.iter())
+                    .map(|f| Symbol::new(Kind::Function, &f.name, f.span, f.span))
                     .collect();
             }
             item

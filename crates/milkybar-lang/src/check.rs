@@ -1,8 +1,10 @@
+mod coherence;
 mod generic;
 mod group;
 mod length;
 mod setup;
 mod shape;
+mod traits;
 mod variant;
 mod wide;
 
@@ -29,6 +31,7 @@ use crate::wide::{DEFAULT_INTEGER_BITS, Wide, WideInt};
 use generic::{Argument, Binding, Instance, StructInstance};
 pub(crate) use generic::{NamedInstance, no_arguments};
 use length::Item;
+use traits::{Definition, This, Traits};
 pub(crate) use variant::EMPTY;
 
 pub const MAX_CONST_WORDS: u64 = 1 << 16;
@@ -60,6 +63,7 @@ pub(crate) fn check_again(
     let mut checker = Checker::<u64>::new(ast, None, max_integer_bits);
     checker.known_instances = known_instances;
     checker.proven_fields = proven_fields;
+    checker.trusted = true;
     checker.run(&[]).map(|checked| checked.program)
 }
 
@@ -70,7 +74,9 @@ fn check_program(
     max_integer_bits: u64,
 ) -> Result<Mixed, Vec<Diagnostic>> {
     let is_generic = ast.funcs.iter().any(|f| !f.generics.is_empty())
-        || ast.structs.iter().any(|s| !s.generics.is_empty());
+        || ast.structs.iter().any(|s| !s.generics.is_empty())
+        || !ast.traits.is_empty()
+        || !ast.impls.is_empty();
     if !is_generic {
         return Checker::<u64>::new(ast, field_slots, max_integer_bits).run(protocols);
     }
@@ -187,6 +193,9 @@ pub(crate) struct Mixed<N = u64> {
     pub program: ir::Program<N>,
     pub protocols: Vec<Typed<N>>,
     pub instances: Vec<NamedInstance>,
+    /// The function that each call through a type or a trait reaches, by the name of its
+    /// declaration.
+    pub members: Vec<(Span, String)>,
 }
 
 #[derive(Debug, Clone)]
@@ -317,8 +326,16 @@ struct Checker<'a, N> {
 
     generic_structs: HashMap<&'a str, usize>,
     generic_fns: HashMap<&'a str, &'a ast::FuncDef>,
-    bound: Vec<Binding<N>>,
-    instance_ids: BTreeMap<(usize, Vec<Argument<N>>), usize>,
+    bound: Vec<Binding<'a, N>>,
+    this: Option<This<N>>,
+    definition: Definition<'a>,
+    /// What `Self` is written for while the operands of a call are matched.
+    pattern: Option<&'a ast::Type>,
+    traits: Traits<'a, N>,
+    /// Whether the source of these items was checked before.
+    trusted: bool,
+    /// By declaration, arguments and the definition whose bounds they depend on.
+    instance_ids: BTreeMap<(usize, Vec<Argument<N>>, usize), usize>,
     struct_instances: HashMap<usize, StructInstance<N>>,
     function_ids: BTreeMap<(&'a str, Vec<Argument<N>>), Arc<str>>,
     instance_names: HashSet<String>,
@@ -372,6 +389,11 @@ impl<'a, N: Size> Checker<'a, N> {
             generic_structs: HashMap::new(),
             generic_fns: HashMap::new(),
             bound: Vec::new(),
+            this: None,
+            definition: Definition::default(),
+            pattern: None,
+            traits: Traits::default(),
+            trusted: false,
             instance_ids: BTreeMap::new(),
             struct_instances: HashMap::new(),
             function_ids: BTreeMap::new(),
@@ -424,6 +446,12 @@ impl<'a, N: Size> Checker<'a, N> {
         let protocols = protocols.iter().map(|p| self.check_protocol(p)).collect();
         if self.errors.is_empty() {
             funcs.extend(self.check_instances());
+            if self.has_members() && self.errors.is_empty() {
+                self.check_recursion();
+            }
+            if N::SYMBOLIC {
+                funcs.extend(self.abstract_functions());
+            }
         }
 
         if self.errors.is_empty() {
@@ -445,6 +473,7 @@ impl<'a, N: Size> Checker<'a, N> {
                 program,
                 protocols,
                 instances,
+                members: self.traits.reached,
             })
         } else {
             Err(self.errors)
@@ -483,6 +512,7 @@ impl<'a, N: Size> Checker<'a, N> {
             self.structs.push(ir::StructDef {
                 name: s.name.clone(),
                 distinct: s.distinct,
+                opaque: s.opaque,
                 variants: s.variants.clone(),
                 fields: Vec::new(),
                 labels: Vec::new(),
@@ -496,6 +526,14 @@ impl<'a, N: Size> Checker<'a, N> {
         }
         for (k, c) in self.ast.consts.iter().enumerate() {
             self.const_ids.entry(c.name.clone()).or_insert(k);
+        }
+        self.list_traits();
+        if N::SYMBOLIC && self.has_members() {
+            self.check_trait_items();
+            if !self.errors.is_empty() {
+                self.unsettled = true;
+                return;
+            }
         }
         self.settle_lengths();
         if self.unsettled {
@@ -511,7 +549,19 @@ impl<'a, N: Size> Checker<'a, N> {
             }
         }
 
+        if N::SYMBOLIC && self.has_members() {
+            self.check_impls();
+            if !self.errors.is_empty() {
+                self.unsettled = true;
+                return;
+            }
+        }
+
         for f in &self.ast.funcs {
+            let is_template = f.owner.is_some_and(|at| self.ast.impls[at].all_fields);
+            if N::SYMBOLIC && is_template {
+                continue;
+            }
             if !self.claim_top(&f.name, f.span) || self.parameter_length(f) {
                 continue;
             }
@@ -522,7 +572,7 @@ impl<'a, N: Size> Checker<'a, N> {
                     continue;
                 }
             }
-            self.define(&f.generics, |this| {
+            self.define(&f.generics, f.owner, f.span, |this| {
                 let (signature, labels) = this.resolve_signature(f);
                 this.fn_labels.insert(f.name.clone(), labels);
                 this.fn_sigs.insert(f.name.clone(), signature);
@@ -531,16 +581,25 @@ impl<'a, N: Size> Checker<'a, N> {
     }
 
     fn resolve_signature(&mut self, f: &ast::FuncDef) -> (Signature<N>, ir::Labels) {
+        self.resolve_types(&f.params, &f.ret, f.span)
+    }
+
+    fn resolve_types(
+        &mut self,
+        declared: &[ast::Param],
+        ret: &ast::Type,
+        span: Span,
+    ) -> (Signature<N>, ir::Labels) {
         let mut params = Vec::new();
         let mut labels = ir::Labels::default();
-        for p in &f.params {
+        for p in declared {
             if let Some((t, label)) = self.resolve_declared(&p.ty, p.span) {
                 params.push(t);
                 labels.params.push(label);
             }
         }
         let (ret, ret_label) = self
-            .resolve_declared(&f.ret, f.span)
+            .resolve_declared(ret, span)
             .unwrap_or((Type::Unit, None));
         labels.ret = ret_label;
         (Signature { params, ret }, labels)
@@ -578,6 +637,7 @@ impl<'a, N: Size> Checker<'a, N> {
         ir::StructDef {
             name: s.name.clone(),
             distinct: s.distinct,
+            opaque: s.opaque,
             variants: s.variants.clone(),
             fields,
             labels,
@@ -676,6 +736,12 @@ impl<'a, N: Size> Checker<'a, N> {
         {
             return ty.cloned();
         }
+        if let ast::Type::Named(name) = t
+            && self.is_member(name)
+        {
+            let ty = self.member_type(name, span);
+            return self.or_unresolved(name, span, ty);
+        }
         match t {
             ast::Type::U(b) => Some(Type::U(*b)),
             ast::Type::I(b) => Some(Type::I(*b)),
@@ -764,6 +830,7 @@ impl<'a, N: Size> Checker<'a, N> {
         self.structs.push(ir::StructDef {
             name: format!("Checked<{}>", self.type_str(&inner)),
             distinct: false,
+            opaque: false,
             variants: Vec::new(),
             fields: vec![("ok".into(), Type::Bool), ("v".into(), inner.clone())],
             labels: vec![None, None],
@@ -1506,6 +1573,9 @@ impl<'a, N: Size> Checker<'a, N> {
                     );
                     return None;
                 }
+                if self.is_member(name) {
+                    return self.eval_member(name, expected, *span);
+                }
                 let Some(value) = self.constant(name).map(|c| c.value.clone()) else {
                     if self.field_slots.is_none() && self.const_ids.contains_key(name) {
                         return None;
@@ -1612,6 +1682,7 @@ impl<'a, N: Size> Checker<'a, N> {
                 } else {
                     self.named_struct(name, *span)?
                 };
+                self.refuse_opaque(&Type::Struct(id), "construct it from its fields", *span)?;
                 let sdef = self.structs[id].clone();
                 let mut ordered: Vec<Option<ConstValue>> = vec![None; sdef.fields.len()];
                 let mut seen = HashSet::new();
@@ -1834,6 +1905,22 @@ impl<'a, N: Size> Checker<'a, N> {
                 ));
                 None
             }
+        }
+    }
+
+    fn eval_member(
+        &mut self,
+        name: &str,
+        expected: Option<&Type<N>>,
+        span: Span,
+    ) -> Option<ConstValue> {
+        let value = self.member_constant(name, span)?;
+        match self.exact_operand(name, value, expected, span)? {
+            ir::Expr::Int { value, ty, .. } => {
+                self.const_int_literal(&ty, &ty.int()?.value(value), span)
+            }
+            ir::Expr::Wide { value, ty, .. } => self.const_int_literal(&ty, &value, span),
+            _ => None,
         }
     }
 
@@ -2061,11 +2148,11 @@ impl<'a, N: Size> Checker<'a, N> {
         let mut out = Vec::new();
         for f in &self.ast.funcs {
             if let Some(signature) = self.fn_sigs.get(&f.name).cloned() {
-                self.enter(&f.generics);
+                self.enter(&f.generics, f.owner, f.span);
                 out.push(self.check_function(f, f.name.clone(), signature));
             }
         }
-        self.bound.clear();
+        self.leave();
         out
     }
 
@@ -2284,6 +2371,7 @@ impl<'a, N: Size> Checker<'a, N> {
                 if ty.has_bytes(&self.structs) {
                     self.unbounded(&ty, "sent", *span);
                 }
+                self.refuse_opaque_message(&ty, *span);
                 if !scopes[to.id].declare(name, LocalInfo { ty, mutable: false }) {
                     self.errors.push(Diagnostic::error(
                         codes::DUPLICATE,
@@ -2588,6 +2676,7 @@ impl<'a, N: Size> Checker<'a, N> {
                     ));
                     return None;
                 };
+                self.refuse_opaque(&bty, "use its fields", *span)?;
                 let sdef = &self.structs[*id];
                 let Some(idx) = sdef.field(field) else {
                     self.errors.push(Diagnostic::error(
@@ -2642,6 +2731,10 @@ impl<'a, N: Size> Checker<'a, N> {
                     }
                 } else if self.binding(name).is_some() {
                     self.parameter(name, expected.as_ref(), *span)?
+                } else if self.is_member(name) {
+                    let value = self.member_constant(name, *span);
+                    let value = self.or_unresolved(name, *span, value)?;
+                    self.exact_operand(name, value, expected.as_ref(), *span)?
                 } else if self.const_ids.contains_key(name) {
                     let ty = self
                         .consts
@@ -2734,6 +2827,17 @@ impl<'a, N: Size> Checker<'a, N> {
                 let flow = ExprFlow { scope, edges };
                 self.check_binary(*op, lhs, rhs, *span, expected.clone(), flow)?
             }
+            ast::Expr::Call {
+                name,
+                type_args,
+                args,
+                span,
+            } if self.is_member(name) => {
+                let flow = ExprFlow { scope, edges };
+                let call =
+                    self.member_call((name, type_args, args), *span, expected.as_ref(), flow);
+                self.or_unresolved(name, *span, call)?
+            }
             ast::Expr::Call { name, span, .. } if self.is_type_param(name) => {
                 self.refuse_type_param(name, "a function", *span);
                 return None;
@@ -2779,32 +2883,21 @@ impl<'a, N: Size> Checker<'a, N> {
                 args,
                 span,
             } => {
-                let (name, Signature { params, ret }) =
-                    if let Some(&f) = self.generic_fns.get(name.as_str()) {
-                        self.call_generic(f, type_args, args, expected.as_ref(), scope, *span)?
-                    } else {
-                        let Some(signature) = self.named_function(name, *span) else {
-                            self.errors.push(Diagnostic::error(
-                                codes::UNKNOWN_NAME,
-                                format!("unknown function `{name}`"),
-                                *span,
-                            ));
-                            return None;
-                        };
-                        self.check_arity(name, signature.params.len(), args.len(), *span)?;
-                        (name.as_str().into(), signature)
+                let (name, signature) = if let Some(&f) = self.generic_fns.get(name.as_str()) {
+                    self.call_generic(f, type_args, args, expected.as_ref(), scope, *span)?
+                } else {
+                    let Some(signature) = self.named_function(name, *span) else {
+                        self.errors.push(Diagnostic::error(
+                            codes::UNKNOWN_NAME,
+                            format!("unknown function `{name}`"),
+                            *span,
+                        ));
+                        return None;
                     };
-                let mut checked = Vec::with_capacity(args.len());
-                for (a, p) in args.iter().zip(params) {
-                    checked.push(self.check_expr(a, Some(p), scope, edges)?);
-                }
-                edges.push(name.clone());
-                ir::Expr::Call {
-                    name,
-                    args: checked,
-                    ret,
-                    span: *span,
-                }
+                    self.check_arity(name, signature.params.len(), args.len(), *span)?;
+                    (name.as_str().into(), signature)
+                };
+                self.finish_call(name, signature, args, *span, ExprFlow { scope, edges })?
             }
             ast::Expr::Field { base, field, span } => {
                 let base = self.check_expr(base, None, scope, edges)?;
@@ -2818,6 +2911,7 @@ impl<'a, N: Size> Checker<'a, N> {
                     ));
                     return None;
                 };
+                self.refuse_opaque(&bty, "use its fields", *span)?;
                 let sdef = &self.structs[*id];
                 let Some(idx) = sdef.field(field) else {
                     self.errors.push(Diagnostic::error(
@@ -2943,6 +3037,7 @@ impl<'a, N: Size> Checker<'a, N> {
                     return None;
                 };
                 self.refuse_coordinates(&Type::Struct(id), *span)?;
+                self.refuse_opaque(&Type::Struct(id), "construct it from its fields", *span)?;
                 let sdef = self.structs[id].clone();
                 let mut seen = HashSet::new();
                 for (fname, _) in fields {
@@ -3117,6 +3212,27 @@ impl<'a, N: Size> Checker<'a, N> {
             }
         }
         Some(node)
+    }
+
+    fn finish_call(
+        &mut self,
+        name: Arc<str>,
+        signature: Signature<N>,
+        args: &[ast::Expr],
+        span: Span,
+        flow: ExprFlow<'_, N>,
+    ) -> Option<ir::Expr<N>> {
+        let mut checked = Vec::with_capacity(args.len());
+        for (a, p) in args.iter().zip(signature.params) {
+            checked.push(self.check_expr(a, Some(p), flow.scope, flow.edges)?);
+        }
+        flow.edges.push(name.clone());
+        Some(ir::Expr::Call {
+            name,
+            args: checked,
+            ret: signature.ret,
+            span,
+        })
     }
 
     fn check_arity(&mut self, name: &str, wanted: usize, found: usize, span: Span) -> Option<()> {
@@ -3508,11 +3624,7 @@ impl<'a, N: Size> Checker<'a, N> {
                     let r = self.check_expr(rhs, None, scope, edges)?;
                     let rt = ir::expr_type(&r);
                     if !self.is_equatable(&rt) {
-                        self.errors.push(Diagnostic::error(
-                            codes::TYPE_MISMATCH,
-                            format!("`{}` does not support equality", self.type_str(&rt)),
-                            span,
-                        ));
+                        self.refuse_equality(&rt, span);
                         return None;
                     }
                     let l = self.check_expr(lhs, Some(rt), scope, edges)?;
@@ -3528,11 +3640,7 @@ impl<'a, N: Size> Checker<'a, N> {
                     let l = self.check_expr(lhs, None, scope, edges)?;
                     let lt = ir::expr_type(&l);
                     if !self.is_equatable(&lt) {
-                        self.errors.push(Diagnostic::error(
-                            codes::TYPE_MISMATCH,
-                            format!("`{}` does not support equality", self.type_str(&lt)),
-                            span,
-                        ));
+                        self.refuse_equality(&lt, span);
                         return None;
                     }
                     let r = self.check_expr(rhs, Some(lt), scope, edges)?;
