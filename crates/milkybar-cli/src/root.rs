@@ -102,8 +102,7 @@ impl Site<'_> {
 
 pub(crate) fn site(sources: &SourceMap, span: Span) -> Site<'_> {
     let (start, path, text) = sources.file(span.start);
-    let at = span.start - start;
-    let (line, col) = Span::new(at, at).line_col(text);
+    let (line, col) = sources.line_col(span.start);
     Site {
         line,
         col,
