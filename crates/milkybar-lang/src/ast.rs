@@ -95,6 +95,10 @@ impl Generics {
         self.params.iter().position(|p| p.name == name)
     }
 
+    pub(crate) fn has_type(&self, name: &str) -> bool {
+        (self.position(name)).is_some_and(|i| self.params[i].kind == ParamKind::Type)
+    }
+
     /// The names of the type parameters, or else of the constant ones.
     pub(crate) fn names(&self, types: bool) -> Vec<String> {
         (self.params.iter())

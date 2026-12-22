@@ -79,6 +79,16 @@ impl Checked {
         let name = function.declared_name();
         self.functions.iter().find(|f| f.ir_name == name)
     }
+
+    /// The names of the generic items, which the typed program has only as instances.
+    pub fn generic_items(&self) -> impl Iterator<Item = &str> {
+        let structs = self.structs.iter().map(|s| (&s.name, &s.generics));
+        let funcs = self.funcs.iter().map(|f| (&f.name, &f.generics));
+        (structs.chain(funcs))
+            .filter(|(_, generics)| !generics.is_empty())
+            .map(|(name, _)| name.as_str())
+    }
+
     /// The program with each root property as a further function of its inputs.
     pub fn with_properties(&self) -> Cow<'_, ir::Program> {
         let mut program = Cow::Borrowed(&self.program);
@@ -401,7 +411,7 @@ impl<R: FnMut(&str) -> Option<String>> Loader<R> {
             let id = names.types[&alias.name];
             self.types[id].kind = ItemKind::Alias(self.alias_target(&alias.ty, scope));
             let mut mentioned = Vec::new();
-            names_in(&alias.ty, &mut mentioned);
+            names_in(&alias.ty, &|_, _| true, &mut mentioned);
             let mentioned = mentioned.into_iter().filter_map(|name| {
                 match self.lookup(name, scope, |n| &n.types) {
                     Lookup::Found(id) => Some(id),

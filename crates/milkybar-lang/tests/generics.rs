@@ -960,6 +960,9 @@ test \"t\" {{
     assert(id(5) != 6u8);
 }}"
     ));
+    passes(
+        "const K: u8 = 3;\nconst B: bool = 1 + 2 == K && K != 2 + 2;\ntest \"t\" { assert(B); }",
+    );
     let source = format!("{ID}test \"t\" {{ assert(id(5) == id(6)); }}");
     rejects(&source, codes::CANNOT_INFER, "id(5)", "type `T` of `id`");
 }
@@ -1189,16 +1192,17 @@ fn types_nest_64_levels() {
 test \"t\" {{ assert(f0(7u8) == 1); }}"
             )
     };
-    for (ty, value) in [("Nest<T>", "Nest { inner: x }"), ("[T; 1]", "[x]")] {
+    for (ty, value, levels) in [("Nest<T>", "Nest { inner: x }", 64), ("[T; 1]", "[x]", 65)] {
         assert!(
-            unified(&[("main.mb", &grown(64, ty, value))]).is_ok(),
+            unified(&[("main.mb", &grown(levels, ty, value))]).is_ok(),
             "{ty}"
         );
-        let source = grown(65, ty, value);
+        let source = grown(levels + 1, ty, value);
         let error = rejects(&source, codes::LIMIT, "f0(7u8)", "more than 64 levels deep");
         let last = notes(&source, &error).pop().unwrap();
-        assert!(last.0.starts_with("in `f64<"), "{last:?}");
-        assert!(last.1.starts_with("f65::<") || last.1 == ty, "{last:?}");
+        assert!(last.0.starts_with(&format!("in `f{levels}<")), "{last:?}");
+        let call = format!("f{}::<", levels + 1);
+        assert!(last.1.starts_with(&call) || last.1 == ty, "{last:?}");
     }
 }
 
@@ -1242,8 +1246,8 @@ fn an_expansion_through_types_is_bounded() {
                 "fn f{levels}<T>() -> u64 {{ return 1; }}\ntest \"t\" {{ assert(f0::<u8>() == 1); }}"
             )
     };
-    passes(&doubled(10));
-    let message = "the name of an instance of `P` is longer than 16384 characters";
+    passes(&doubled(9));
+    let message = "the type arguments of an instance of `P` are longer than 4096 characters";
     rejects(&doubled(60), codes::LIMIT, "f0::<u8>()", message);
 }
 
@@ -1408,4 +1412,206 @@ pub fn f(b: Shown) -> u64 {{ return 1; }}"
             assert!(checked.is_ok(), "{alias}: {checked:?}");
         }
     }
+}
+
+#[test]
+fn the_nesting_of_a_type_does_not_depend_on_its_uses() {
+    let chain = |levels: usize, before: &str| {
+        let mut source = String::from("struct A1<T> { x: T }\n");
+        for level in 2..=levels {
+            source += &format!("struct A{level}<T> {{ x: A{}<T> }}\n", level - 1);
+        }
+        source
+            + &format!(
+                "{before}\nfn g(x: A{levels}<u8>) -> u64 {{ return 1; }}
+test \"t\" {{ assert(true); }}"
+            )
+    };
+    let early = "fn u1(x: A1<u8>) -> u64 { return 1; }\nfn u40(x: A40<u8>) -> u64 { return 1; }";
+    for before in ["", early] {
+        assert!(compile(&chain(64, before)).is_ok());
+        let error = only_error(&chain(65, before));
+        assert_eq!(error.code, codes::LIMIT, "{error:?}");
+        assert!(error.message.contains("64 levels"), "{error:?}");
+    }
+    let mut nested = String::from("u8");
+    for _ in 0..40 {
+        nested = format!("A1<{nested}>");
+    }
+    let around = chain(
+        40,
+        &format!("fn h(x: A40<{nested}>) -> u64 {{ return 1; }}"),
+    );
+    assert_eq!(only_error(&around).code, codes::LIMIT);
+}
+
+#[test]
+fn a_definition_counts_only_its_own_instances() {
+    let source = |name: &dyn Fn(usize) -> String| {
+        let mut source = String::from("struct R<T, const N: usize> { x: T }\n");
+        for f in 0..42 {
+            let t = name(f);
+            source += &format!("fn f{f}<{t}>(x: {t}) -> {t} {{\n");
+            for n in 0..100 {
+                source += &format!("let y{n}: R<{t}, {n}> = R {{ x: x }};\n");
+            }
+            source += "return x; }\n";
+        }
+        source + "test \"t\" { assert(f0(1u8) == 1); }"
+    };
+    passes(&source(&|_| "T".into()));
+    passes(&source(&|f| format!("T{f}")));
+}
+
+#[test]
+fn two_instances_never_share_a_name() {
+    let width = "fn width<A, const N: usize, B, C>() -> u64 { return N; }";
+    let main = format!(
+        "import \"u2, a.mb\" as p;
+import \"2, u3, b.mb\" as q;
+import \"u, 1, u2, a.mb\" as r;
+import \"b.mb\" as b;
+struct u {{ e: u8 }}
+struct u2 {{ e: u8 }}
+struct u3 {{ e: u8 }}
+{width}
+test \"one\" {{ assert(width::<u, 1, p::S, q::S>() == 1); }}
+test \"two\" {{ assert(width::<r::S, 2, u3, b::S>() == 2); }}"
+    );
+    let module = "pub struct S { a: u8 }";
+    let files = [
+        ("main.mb", main.as_str()),
+        ("u2, a.mb", module),
+        ("2, u3, b.mb", module),
+        ("u, 1, u2, a.mb", module),
+        ("b.mb", module),
+    ];
+    let alone = main.replace("test \"one\"", "test \"one\" { assert(true); }\n//");
+    let mut only_two = files;
+    only_two[0].1 = &alone;
+    passes_files(&only_two);
+    let errors = unified(&files).unwrap_err();
+    assert_eq!((errors.len(), errors[0].code), (1, codes::DUPLICATE));
+    assert_eq!(text(&main, errors[0].span), "width::<r::S, 2, u3, b::S>()");
+    let source = "struct u8 { x: u64 }
+fn id<T>(x: T) -> T { return x; }
+test \"t\" { assert(id(u8 { x: 3 }).x == 3); assert(id(5u8) == 5); }";
+    rejects(
+        source,
+        codes::DUPLICATE,
+        "id(5u8)",
+        "`id<u8>` is the name of two instances",
+    );
+}
+
+#[test]
+fn the_implementation_audit_reads_type_arguments_and_lists_a_generic_release() {
+    let source = format!(
+        "{ID}{NEST}
+fn unused<T>(x: secret T) -> T {{ return declassify(x, \"never called\"); }}
+fn twice<T>(x: secret T) -> T {{ return declassify(x, \"called twice\"); }}
+fn wrap<T>(x: T) -> Nest<T> {{ return Nest {{ inner: x }}; }}
+test \"t\" {{
+    let p: Nest<u8> = wrap::<u8>(twice(1u8));
+    assert(p.inner == 1 && twice(true) && twice(Leaf {{}}) == Leaf {{}});
+}}"
+    );
+    let bundle = milkybar_lang::audit::Bundle::new([("main.mb", source.as_str())]);
+    let report = bundle.audit(&[]).unwrap();
+    for release in [
+        "in `unused`: \"never called\"",
+        "in `twice`: \"called twice\"",
+    ] {
+        assert_eq!(report.matches(release).count(), 1, "{report}");
+    }
+    assert!(report.ends_with("2 declassification(s), 0 secrecy error(s), 0 warning(s)\n"));
+}
+
+#[test]
+fn a_generic_release_keeps_the_labels_of_its_argument() {
+    let source = |body: &str| {
+        format!(
+            "struct S {{ k: secret u64, p: u64 }}
+fn release<T>(x: T) -> T {{ return declassify(x, \"r\"); }}
+fn g<U>(u: U, s: S) -> public {body} }}"
+        )
+    };
+    let error = only_error(&source("S { return release(s);"));
+    assert_eq!(error.code, codes::SECRET_TO_PUBLIC);
+    let error = only_error(&source(
+        "bool { if release(s) == release(s) { return true; } return false;",
+    ));
+    assert_eq!(error.code, codes::SECRET_BRANCH);
+    assert!(compile(&source("u64 { return release(s).p;")).is_ok());
+}
+
+#[test]
+fn a_primitive_keeps_its_contract_whatever_its_module_or_arguments() {
+    let module = "pub fn prim_modexp(m: u64, x: u64) -> u64 { return x ^ m; }";
+    for path in ["plib.mb", "p<lib.mb"] {
+        let main = format!(
+            "import \"{path}\" as l;\nfn f(s: secret u64) -> u64 {{ return l::prim_modexp(s, 1); }}"
+        );
+        let checked = unified(&[("main.mb", &main), (path, module)]).unwrap();
+        let found = secrecy::check(&checked.program);
+        assert_eq!(found[0].code, codes::SECRET_PRECOMPILE, "{path}: {found:?}");
+    }
+    let source = "fn helper(x: u64) -> u64 { if x == 0 { return 1; } return 0; }
+fn prim_foo<T>(m: u64, x: u64, t: T) -> u64 { return helper(x); }";
+    assert_eq!(only_error(source).code, codes::SECRET_IN_CALLEE);
+}
+
+#[test]
+fn a_private_type_beside_a_parameter_of_its_name_is_still_private() {
+    let main = "import \"m.mb\" as m;\ntest \"t\" { assert(true); }";
+    for item in [
+        "pub fn f<const N: usize>(x: N) -> u64 { return N; }",
+        "pub fn f<const N: usize>(x: Q<N, N>) -> u64 { return N; }",
+        "pub struct Z<const N: usize> { a: Q<N, 3> }",
+    ] {
+        let module = format!(
+            "struct N {{ q: u8 }}\npub struct Q<T, const M: usize> {{ v: [T; M] }}\n{item}"
+        );
+        let files = [("main.mb", main), ("m.mb", module.as_str())];
+        let errors = unified(&files).unwrap_err();
+        assert_eq!(
+            (errors.len(), errors[0].code),
+            (1, codes::PRIVATE_IN_PUBLIC)
+        );
+        let errors = compile_root("main.mb", |path| find(&files, path)).program;
+        let errors = errors.unwrap_err();
+        assert_eq!(
+            (errors.len(), errors[0].code),
+            (1, codes::PRIVATE_IN_PUBLIC)
+        );
+    }
+    let module = "struct N { q: u8 }\npub struct Q<T, const M: usize> { v: [T; M] }
+pub fn f<const N: usize>(x: Q<u8, N>) -> u64 { return N; }
+pub fn g<N>(x: Q<N, 2>) -> N { return x.v[0]; }";
+    let main = "import \"m.mb\" as m;
+test \"t\" { assert(m::f(m::Q { v: [1u8] }) == 1 && m::g(m::Q { v: [true, false] })); }";
+    passes_files(&[("main.mb", main), ("m.mb", module)]);
+}
+
+#[test]
+fn a_parameter_is_not_an_item_of_the_root() {
+    for (module, root, code) in [
+        (
+            "pub struct P<T> { a: [u8; T] }",
+            "const T: u64 = len([m::P { a: [1] }]);",
+            codes::NOT_CONSTANT,
+        ),
+        (
+            "pub fn f<T>(x: u8) -> T { return x as T; }",
+            "field T = 97;",
+            codes::TYPE_MISMATCH,
+        ),
+    ] {
+        let main = format!("import \"m.mb\" as m;\n{root}\ntest \"t\" {{ assert(true); }}");
+        let errors = unified(&[("main.mb", &main), ("m.mb", module)]).unwrap_err();
+        assert_eq!(errors[0].code, code, "{module}: {errors:?}");
+    }
+    let source = format!("{NEST}test \"t\" {{ let n = Nest {{ outer: 1u8 }}; assert(true); }}");
+    let message = "no field `outer` on struct `Nest`";
+    rejects(&source, codes::UNKNOWN_NAME, "Nest { outer: 1u8 }", message);
 }

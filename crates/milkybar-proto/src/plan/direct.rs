@@ -414,6 +414,7 @@ impl Items {
             .chain(checked.program.fields.iter().map(|f| &f.name))
             .chain(consts.iter().map(|c| &c.name))
             .map(String::as_str)
+            .chain(checked.generic_items())
             .collect();
         let items = (self.structs.iter().map(|s| (&s.name, s.span)))
             .chain(self.funcs.iter().map(|f| (&f.name, f.span)));

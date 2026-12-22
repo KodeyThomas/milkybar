@@ -14,6 +14,7 @@ use crate::int::IntType;
 use crate::ir::{self, Builtin, ConstValue, FieldFn, IntFn};
 use crate::pretty::binop_str;
 use crate::preview::{Action, Local, Protocol, Role, RoleBlock, Send, SetupItem, Step, Verify};
+use crate::secrecy::Audit;
 use crate::span::{Diagnostic, Severity, Span};
 use crate::types::{Bits, Label, Type};
 use crate::u256::U256;
@@ -28,21 +29,11 @@ pub const MAX_CONST_WORDS: u64 = 1 << 16;
 const SHIFT_AMOUNT: &str = "shift amount must be an unsigned integer";
 
 pub fn check(ast: &ast::Program) -> Result<ir::Program, Vec<Diagnostic>> {
-    let mut consts = ast
-        .consts
-        .iter()
-        .map(|c| c.span.start)
-        .enumerate()
-        .peekable();
-    let slots: Vec<usize> = ast
-        .fields
-        .iter()
-        .map(|f| {
-            while consts.next_if(|&(_, c)| c < f.span.start).is_some() {}
-            consts.peek().map_or(ast.consts.len(), |&(k, _)| k)
-        })
-        .collect();
-    check_ordered(ast, &slots)
+    if !ast.imports.is_empty() {
+        return Err(ast.imports.iter().map(unresolved_import).collect());
+    }
+    let (ast, slots) = crate::module::link(ast.clone())?;
+    check_ordered(&ast, &slots)
 }
 
 pub(crate) fn check_mixed(
@@ -74,18 +65,20 @@ fn check_program(
     let definitions = Checker::<NormalForm>::new(ast, field_slots)
         .run(protocols)?
         .program;
-    let is_in_definition = |d: &Diagnostic| {
-        let generic = ast.funcs.iter().filter(|f| !f.generics.is_empty());
-        let mut bodies = generic.map(|f| f.body.span);
-        bodies.any(|body| body.start <= d.span.start && d.span.end <= body.end)
-    };
-    let mut leaks = crate::secrecy::check(&definitions);
-    leaks.retain(|d| d.severity == Severity::Error && is_in_definition(d));
-    if !leaks.is_empty() {
-        return Err(leaks);
+    let generic: HashSet<&str> = (ast.funcs.iter().filter(|f| !f.generics.is_empty()))
+        .map(|f| f.name.as_str())
+        .collect();
+    let mut audit = crate::secrecy::audit_only(&definitions, |f| {
+        f.is_some_and(|f| generic.contains(f.name.as_str()))
+    });
+    let is_leak = |d: &Diagnostic| d.severity == Severity::Error;
+    if audit.diagnostics.iter().any(is_leak) {
+        audit.diagnostics.retain(is_leak);
+        return Err(audit.diagnostics);
     }
     let mut checked = Checker::<u64>::new(ast, field_slots).run(protocols)?;
     checked.program.warnings = definitions.warnings;
+    checked.program.generic = audit;
     Ok(checked)
 }
 
@@ -93,9 +86,6 @@ pub(crate) fn check_ordered(
     ast: &ast::Program,
     slots: &[usize],
 ) -> Result<ir::Program, Vec<Diagnostic>> {
-    if !ast.imports.is_empty() {
-        return Err(ast.imports.iter().map(unresolved_import).collect());
-    }
     check_program(ast, Some(slots), &[]).map(|checked| checked.program)
 }
 
@@ -265,6 +255,9 @@ struct Checker<'a, N> {
     bound: Vec<Binding<N>>,
     instance_ids: BTreeMap<(usize, Vec<Argument<N>>), usize>,
     struct_instances: HashMap<usize, StructInstance<N>>,
+    function_ids: BTreeMap<(&'a str, Vec<Argument<N>>), String>,
+    instance_names: HashSet<String>,
+    counted_from: usize,
     instances: Vec<Instance<'a, N>>,
     instance: Option<usize>,
     nesting: usize,
@@ -310,6 +303,9 @@ impl<'a, N: Size> Checker<'a, N> {
             bound: Vec::new(),
             instance_ids: BTreeMap::new(),
             struct_instances: HashMap::new(),
+            function_ids: BTreeMap::new(),
+            instance_names: HashSet::new(),
+            counted_from: 0,
             instances: Vec::new(),
             instance: None,
             nesting: 0,
@@ -370,6 +366,7 @@ impl<'a, N: Size> Checker<'a, N> {
                 funcs,
                 tests,
                 warnings: self.warnings,
+                generic: Audit::default(),
             };
             Ok(Mixed {
                 program,
@@ -1359,7 +1356,12 @@ impl<'a, N: Size> Checker<'a, N> {
                         (l, r)
                     }
                     BinOp::Eq | BinOp::Ne | BinOp::Lt | BinOp::Le | BinOp::Gt | BinOp::Ge => {
-                        if self.follows_other_operand(lhs, rhs) {
+                        let scope = Scope::new();
+                        if self.follows_other_operand(lhs, rhs)
+                            || matches!(op, BinOp::Eq | BinOp::Ne)
+                                && !self.has_own_type(lhs, &scope)
+                                && self.has_own_type(rhs, &scope)
+                        {
                             let r = self.eval_const(rhs, None)?;
                             let l = self.eval_const(lhs, const_operand_type(&r).as_ref())?;
                             (l, r)
@@ -1868,7 +1870,7 @@ impl<'a, N: Size> Checker<'a, N> {
         let mut out = Vec::new();
         for f in &self.ast.funcs {
             if let Some(signature) = self.fn_sigs.get(&f.name).cloned() {
-                self.bound = generic::symbolic(&f.generics);
+                self.enter(&f.generics);
                 out.push(self.check_function(f, f.name.clone(), signature));
             }
         }
@@ -1925,6 +1927,7 @@ impl<'a, N: Size> Checker<'a, N> {
         self.annotate_bounds(&params, &mut body);
         ir::FuncDef {
             labels: self.fn_labels.remove(&name).unwrap_or_default(),
+            args_at: (name.len() > f.name.len()).then_some(f.name.len()),
             name,
             params,
             ret,
@@ -2689,7 +2692,8 @@ impl<'a, N: Size> Checker<'a, N> {
                 let value = self.check_expr(value, None, scope, edges)?;
                 let vty = ir::expr_type(&value);
                 if vty.is_field()
-                    || matches!(ty, ast::Type::Named(n) if self.field_ids.contains_key(n))
+                    || matches!(ty, ast::Type::Named(n)
+                        if self.field_ids.contains_key(n) && !self.is_type_param(n))
                 {
                     self.field_operator("`as`", *span);
                     return None;

@@ -2,8 +2,8 @@ use std::collections::{BTreeMap, HashMap, HashSet};
 
 use crate::codes;
 use crate::ir::{
-    BinOp, Block, Builtin, Clause, Contract, Expr, FieldFn, Label, Labels, Place, Program, Stmt,
-    Type, expr_type,
+    BinOp, Block, Builtin, Clause, Contract, Expr, FieldFn, FuncDef, Label, Labels, Place, Program,
+    Stmt, Type, expr_type,
 };
 use crate::span::{Diagnostic, Span};
 
@@ -232,7 +232,6 @@ fn shape<N>(prog: &Program<N>, ty: &Type<N>, t: Tree) -> Tree {
 }
 
 fn prim_public(name: &str) -> Option<&'static [usize]> {
-    let name = name.split('<').next().unwrap_or(name);
     let name = name.rsplit_once("::").map_or(name, |(_, item)| item);
     if !name.starts_with("prim_") {
         None
@@ -349,7 +348,8 @@ impl<N: Clone> Cx<'_, N> {
         if name == crate::TARGET_ISA {
             return Tree::Leaf(0);
         }
-        if let Some(public) = prim_public(name) {
+        let function = self.index.get(name).map(|&f| &self.prog.funcs[f]);
+        if let Some(public) = prim_public(function.map_or(name, FuncDef::declared_name)) {
             for &i in public {
                 let kind = if i == 0 {
                     Kind::PrimOperand
@@ -471,10 +471,13 @@ impl<N: Clone> Cx<'_, N> {
                 Tree::Leaf(l | r)
             }
             Expr::Call {
-                name, args, span, ..
+                name,
+                args,
+                ret,
+                span,
             } => {
                 let args: Vec<Tree> = args.iter().map(|a| self.expr(a)).collect();
-                self.call(name, &args, *span)
+                shape(self.prog, ret, self.call(name, &args, *span))
             }
             Expr::Field { base, field, .. } => {
                 let ty = expr_type(base);
@@ -534,6 +537,7 @@ impl<N: Clone> Cx<'_, N> {
                 self.declassified.push(Declassified {
                     span: *span,
                     reason: reason.clone(),
+                    function: (self.prog.funcs.get(self.func)).map(|f| f.declared_name().into()),
                 });
                 let t = self.expr(value);
                 if t.flat() == 0 {
@@ -834,9 +838,11 @@ impl<'a> Unreleased<'a> {
 pub struct Declassified {
     pub span: Span,
     pub reason: String,
+    /// The function that it is in, by the name of its declaration.
+    pub function: Option<String>,
 }
 
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, Default)]
 pub struct Audit {
     pub diagnostics: Vec<Diagnostic>,
     pub declassified: Vec<Declassified>,
@@ -856,15 +862,32 @@ pub fn check<N: Clone>(prog: &Program<N>) -> Vec<Diagnostic> {
 }
 
 pub fn audit<N: Clone>(prog: &Program<N>) -> Audit {
+    let mut audit = audit_only(prog, |_| true);
+    (audit.diagnostics).extend_from_slice(&prog.generic.diagnostics);
+    (audit.declassified).extend_from_slice(&prog.generic.declassified);
+    (audit.diagnostics).sort_by_key(|d| (d.span.start, d.span.end));
+    (audit.declassified).sort_by_key(|d| (d.span.start, d.span.end));
+    audit
+}
+
+/// Audits the functions that `wanted` accepts, and the tests if it accepts `None`.
+pub(crate) fn audit_only<N: Clone>(
+    prog: &Program<N>,
+    wanted: impl Fn(Option<&FuncDef<N>>) -> bool,
+) -> Audit {
     let a = Analysis::new(prog, false);
     let mut reports: BTreeMap<Pos, Report> = BTreeMap::new();
     let mut warnings = Vec::new();
     let mut declassified = Vec::new();
-    let mut instantiated = HashSet::new();
-    for func in 0..prog.funcs.len() + prog.tests.len() {
+    let all = 0..prog.funcs.len() + prog.tests.len();
+    for func in all.filter(|&func| wanted(prog.funcs.get(func))) {
         let cx = a.run(func);
         let mut found = cx.reports;
-        if let Some(public) = prog.funcs.get(func).and_then(|f| prim_public(&f.name)) {
+        if let Some(public) = prog
+            .funcs
+            .get(func)
+            .and_then(|f| prim_public(f.declared_name()))
+        {
             let sum = &a.sums[func];
             for leaf in sum.leaves.iter().filter(|l| !public.contains(&l.param)) {
                 for (site, path) in &sum.sinks[leaf.bit] {
@@ -892,8 +915,7 @@ pub fn audit<N: Clone>(prog: &Program<N>) -> Audit {
                 }
             }
         }
-        let instance = prog.funcs.get(func).filter(|f| f.is_instance());
-        if instance.is_none_or(|f| instantiated.insert(f.declared_name())) {
+        if !prog.funcs.get(func).is_some_and(FuncDef::is_instance) {
             warnings.extend(cx.warnings);
             declassified.extend(cx.declassified);
         }

@@ -129,6 +129,7 @@ fn guard(f: &FuncDef, name: String, call: Option<Span>) -> FuncDef {
     });
     FuncDef {
         name,
+        args_at: f.args_at,
         params: f.params.clone(),
         ret: f.ret.clone(),
         labels: f.labels.clone(),

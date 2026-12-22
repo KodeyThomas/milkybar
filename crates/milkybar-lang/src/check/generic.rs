@@ -12,7 +12,7 @@ use crate::types::{Bits, Type};
 const MAX_INSTANCES: usize = 4096;
 const MAX_NESTING: usize = 64;
 const MAX_NAT_BITS: u64 = 4096;
-const MAX_NAME_LEN: usize = 1 << 14;
+const MAX_TYPE_LEN: usize = 4096;
 
 #[derive(Debug, Clone)]
 pub(crate) struct NamedInstance {
@@ -68,6 +68,10 @@ pub(super) fn symbolic<N>(generics: &Generics) -> Vec<Binding<N>> {
         },
     };
     generics.params.iter().map(bind).collect()
+}
+
+fn arguments<N: Clone>(bound: &[Binding<N>]) -> Vec<Argument<N>> {
+    bound.iter().map(|b| b.value.clone()).collect()
 }
 
 fn related(mut error: Diagnostic, name: &str, site: Span) -> Diagnostic {
@@ -244,10 +248,19 @@ impl<'a, N: Size> Checker<'a, N> {
                 ));
             }
         }
-        self.bound = symbolic(generics);
+        self.enter(generics);
         self.check_predicates(generics);
         run(self);
         self.bound.clear();
+    }
+
+    /// Binds the parameters of a definition to themselves. Its instances are counted alone, since
+    /// the names that other definitions give their parameters do not matter.
+    pub(super) fn enter(&mut self, generics: &Generics) {
+        self.bound = symbolic(generics);
+        if N::SYMBOLIC {
+            self.counted_from = self.instance_ids.len();
+        }
     }
 
     pub(super) fn duplicate_parameter(&mut self, name: &str, span: Span) {
@@ -593,12 +606,13 @@ impl<'a, N: Size> Checker<'a, N> {
         bound: Vec<Binding<N>>,
         span: Span,
     ) -> Option<(String, Signature<N>)> {
+        let key = (f.name.as_str(), arguments(&bound));
+        if let Some(name) = self.function_ids.get(&key) {
+            return Some((name.clone(), self.fn_sigs[name].clone()));
+        }
         let name = self.instance_name(&f.name, &bound);
         if !N::SYMBOLIC {
-            if let Some(signature) = self.fn_sigs.get(&name) {
-                return Some((name, signature.clone()));
-            }
-            self.charge_instance(&f.name, &name, self.deepest(&bound), span)?;
+            self.charge_instance(&f.name, &name, &bound, self.deepest(&bound), span)?;
         }
         let (signature, labels) = self.within(&name, bound.clone(), span, |this| {
             this.check_predicates(&f.generics)?;
@@ -609,6 +623,7 @@ impl<'a, N: Size> Checker<'a, N> {
         }
         self.fn_labels.insert(name.clone(), labels);
         self.fn_sigs.insert(name.clone(), signature.clone());
+        self.function_ids.insert(key, name.clone());
         self.instances.push(Instance {
             def: f,
             bound,
@@ -627,9 +642,13 @@ impl<'a, N: Size> Checker<'a, N> {
         bound.iter().map(depth).max().unwrap_or(0)
     }
 
+    /// How many generic structures, `Checked` and arrays nest in `ty`. An array of scalars adds none.
     fn depth(&self, ty: &Type<N>) -> usize {
         match ty {
-            Type::Array(elem, _) => 1 + self.depth(elem),
+            Type::Array(elem, _) => match **elem {
+                Type::Array(..) | Type::Struct(_) => 1 + self.depth(elem),
+                _ => 0,
+            },
             Type::Struct(id) => match self.struct_instances.get(id) {
                 Some(instance) => instance.depth,
                 None => (self.checked.iter().find(|(_, checked)| checked == id))
@@ -639,18 +658,55 @@ impl<'a, N: Size> Checker<'a, N> {
         }
     }
 
-    fn charge_instance(&mut self, item: &str, name: &str, depth: usize, span: Span) -> Option<()> {
-        let message = if self.instance_ids.len() + self.instances.len() >= MAX_INSTANCES {
-            format!("`{name}` is one instance more than the limit of {MAX_INSTANCES}")
-        } else if depth > MAX_NESTING {
-            format!("`{name}` is nested more than {MAX_NESTING} levels deep")
-        } else if name.len() > MAX_NAME_LEN {
-            format!("the name of an instance of `{item}` is longer than {MAX_NAME_LEN} characters")
+    fn check_depth(&mut self, name: &str, depth: usize, span: Span) -> Option<()> {
+        if depth <= MAX_NESTING {
+            return Some(());
+        }
+        self.errors.push(Diagnostic::error(
+            codes::LIMIT,
+            format!("`{name}` is nested more than {MAX_NESTING} levels deep"),
+            span,
+        ));
+        None
+    }
+
+    fn charge_instance(
+        &mut self,
+        item: &str,
+        name: &str,
+        bound: &[Binding<N>],
+        depth: usize,
+        span: Span,
+    ) -> Option<()> {
+        let written = |b: &Binding<N>| match &b.value {
+            Argument::Type(ty) => self.type_str(ty).len(),
+            Argument::Const(_) => 0,
+        };
+        let instances = self.instance_ids.len() - self.counted_from + self.instances.len();
+        let (code, message) = if bound.iter().map(written).sum::<usize>() > MAX_TYPE_LEN {
+            let message = format!(
+                "the type arguments of an instance of `{item}` are longer than {MAX_TYPE_LEN} \
+                 characters"
+            );
+            (codes::LIMIT, message)
+        } else if instances >= MAX_INSTANCES {
+            let message =
+                format!("`{name}` is one instance more than the limit of {MAX_INSTANCES}");
+            (codes::LIMIT, message)
+        } else if !N::SYMBOLIC && self.instance_names.contains(name) {
+            let message = format!("`{name}` is the name of two instances");
+            (codes::DUPLICATE, message)
         } else {
+            self.check_depth(name, depth, span)?;
+            self.instance_names.insert(name.to_string());
             return Some(());
         };
-        self.errors
-            .push(Diagnostic::error(codes::LIMIT, message, span));
+        let error = Diagnostic::error(code, message, span);
+        self.errors.push(if code == codes::DUPLICATE {
+            error.with_help("rename the type or the module file that two of its arguments share")
+        } else {
+            error
+        });
         None
     }
 
@@ -731,10 +787,16 @@ impl<'a, N: Size> Checker<'a, N> {
         } = &self.ast.structs[decl];
         let mut found = vec![None; generics.params.len()];
         for (field, value) in fields {
-            if let Some((_, pattern, _)) = declared.iter().find(|(name, ..)| name == field) {
-                let actual = self.shape(value, scope);
-                self.match_shape(generics, pattern, &actual, &mut found);
-            }
+            let Some((_, pattern, _)) = declared.iter().find(|(name, ..)| name == field) else {
+                self.errors.push(Diagnostic::error(
+                    codes::UNKNOWN_NAME,
+                    format!("no field `{field}` on struct `{name}`"),
+                    span,
+                ));
+                return None;
+            };
+            let actual = self.shape(value, scope);
+            self.match_shape(generics, pattern, &actual, &mut found);
         }
         let help = "give the value a type, as in `let NAME: TYPE = ..;`";
         let bound = self.inferred(name, generics, found, help, span)?;
@@ -747,7 +809,7 @@ impl<'a, N: Size> Checker<'a, N> {
         bound: Vec<Binding<N>>,
         span: Span,
     ) -> Option<usize> {
-        let key = (decl, bound.iter().map(|b| b.value.clone()).collect());
+        let key = (decl, arguments(&bound));
         if let Some(&id) = self.instance_ids.get(&key) {
             return Some(id);
         }
@@ -755,7 +817,7 @@ impl<'a, N: Size> Checker<'a, N> {
         let item = &ast.structs[decl].name;
         let name = self.instance_name(item, &bound);
         let depth = 1 + self.deepest(&bound);
-        self.charge_instance(item, &name, depth.max(self.nesting + 1), span)?;
+        self.charge_instance(item, &name, &bound, depth.max(self.nesting + 1), span)?;
         self.nesting += 1;
         let def = self.within(&name, bound, span, |this| {
             this.check_predicates(&ast.structs[decl].generics)?;
@@ -763,6 +825,9 @@ impl<'a, N: Size> Checker<'a, N> {
         });
         self.nesting -= 1;
         let mut def = def?;
+        let inner = def.fields.iter().map(|(_, ty)| self.depth(ty)).max();
+        let depth = depth.max(1 + inner.unwrap_or(0));
+        self.check_depth(&name, depth, span)?;
         def.name = name;
         let id = self.structs.len();
         self.structs.push(def);

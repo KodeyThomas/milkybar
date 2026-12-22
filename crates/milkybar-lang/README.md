@@ -148,7 +148,8 @@ fn reduce<const M: nat>(x: u256) -> u256 where M >= 2 { return x % M; }
 - `where` takes comparisons of constant expressions, separated by commas.
 - In `Poly<T, N>` the kind of each parameter decides whether a name alone is a
   type or a constant. The linkers know it, so a `TypeArg` that reaches the
-  checker is one or the other. A parameter hides an item of its module.
+  checker is one or the other. A type parameter hides an item of its module, and
+  a constant parameter hides one wherever a constant can stand.
 
 **The two passes.** `check.rs` runs twice on a program with a generic item. The
 type of a size is a parameter of `Type`, of the typed IR and of the checker:
@@ -156,7 +157,9 @@ type of a size is a parameter of `Type`, of the typed IR and of the checker:
 1. With `NormalForm` as the size, every parameter stands for itself: a type
    parameter is a `Type::Param`. This checks each definition once, without a use,
    and compares sizes by normal form. The secrecy check then runs on the result,
-   so a leak in a function that nothing calls is still an error.
+   so a leak in a function that nothing calls is still an error. A parameter N
+   counts as any number there, so no bound proves that `x * N` fits. `lang audit`
+   takes the releases of a generic function from its definition.
 2. With `u64`, it checks the rest of the program again and collects the
    instances it needs. Each body is then checked with its arguments, which
    evaluates every constant expression as it is written, not as it was simplified.
@@ -174,16 +177,17 @@ use outside a generic function, with a note for each generic item on the way:
 | Code | Use |
 |---|---|
 | L0204 | gives a type for a constant or a constant for a type |
+| L0201 | needs two instances that are written alike, which takes a structure called `u8` or a module path with a comma |
 | L0205 | gives a negative or too large length, argument or literal |
 | L0207 | has the wrong number of arguments |
 | L0213 | leaves a parameter open |
-| L0214 | needs more than 4,096 instances, types nested more than 64 levels deep, a constant of more than 4,096 bits or an instance whose name is longer than 16,384 characters |
+| L0214 | needs more than 4,096 instances, types nested more than 64 levels deep, a constant of more than 4,096 bits or type arguments of more than 4,096 characters |
 | L0215 | makes a `where` predicate false |
 
-A level of nesting is an array, a generic structure or a `Checked` around a type,
-or a generic structure in a field of another. The limit on names bounds a type
-that repeats itself, such as `Pair<T, T>` with a `Pair` for `T`: its name doubles
-at each level.
+A generic structure is one level deeper than the deepest of its type arguments
+and fields. So is a `Checked`, and an array of anything but scalars. The limit on
+characters bounds a type that repeats itself, such as `Pair<T, T>` with a `Pair`
+for `T`: its name doubles at each level.
 
 An index or shift amount that depends on a parameter is a run-time check, so
 `if N == 0 { return 0; } return xs[0];` is allowed. A generic function that calls

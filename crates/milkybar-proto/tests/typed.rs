@@ -1837,3 +1837,19 @@ fn an_instance_with_type_arguments_crosses_a_message_and_state() {
     let refused = on_both(&program, high);
     blocked_or_rejected(&refused, 1);
 }
+
+#[test]
+fn a_generic_item_cannot_take_the_name_of_an_entry() {
+    for (item, name) in [
+        ("struct A_State<T> { x: T }", "A_State"),
+        ("fn A_step_s_0<T>(x: T) -> T { return x; }", "A_step_s_0"),
+    ] {
+        let source = format!(
+            "{item} protocol P {{ role A {{}} role B {{}}
+               step s {{ A {{ let q = 3u64; }} A -> B: q; }} verify B {{ assert q == 3; }} }}"
+        );
+        let error = program(&source).direct().err().unwrap();
+        let message = format!("the name `{name}` is needed for an entry");
+        assert!(format!("{error:?}").contains(&message), "{error:?}");
+    }
+}

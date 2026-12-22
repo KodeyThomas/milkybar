@@ -176,6 +176,33 @@ struct Module {
     legacy: Vec<usize>,
 }
 
+fn items_of(ast: &Program) -> HashMap<String, (Kind, bool)> {
+    let mut items = HashMap::new();
+    let defs = ast
+        .structs
+        .iter()
+        .map(|s| (&s.name, Kind::Struct, s.public))
+        .chain(ast.fields.iter().map(|f| (&f.name, Kind::Field, f.public)))
+        .chain(ast.consts.iter().map(|c| (&c.name, Kind::Const, c.public)))
+        .chain(ast.funcs.iter().map(|f| (&f.name, Kind::Fn, f.public)));
+    for (name, kind, public) in defs {
+        items.entry(name.clone()).or_insert((kind, public));
+    }
+    items
+}
+
+/// Resolves the names of a program without imports, and where its fields are among its constants.
+pub(crate) fn link(ast: Program) -> Result<(Program, Vec<usize>), Vec<Diagnostic>> {
+    let module = Module {
+        path: SOURCE.to_string(),
+        items: items_of(&ast),
+        ast,
+        aliases: HashMap::new(),
+        legacy: Vec::new(),
+    };
+    flatten(&[module]).map(|(ast, slots, _)| (ast, slots))
+}
+
 struct Loader<R> {
     resolve: R,
     sources: SourceMap,
@@ -244,17 +271,7 @@ impl<R: FnMut(&str) -> Option<String>> Loader<R> {
             }
         };
 
-        let mut items = HashMap::new();
-        let defs = ast
-            .structs
-            .iter()
-            .map(|s| (&s.name, Kind::Struct, s.public))
-            .chain(ast.fields.iter().map(|f| (&f.name, Kind::Field, f.public)))
-            .chain(ast.consts.iter().map(|c| (&c.name, Kind::Const, c.public)))
-            .chain(ast.funcs.iter().map(|f| (&f.name, Kind::Fn, f.public)));
-        for (name, kind, public) in defs {
-            items.entry(name.clone()).or_insert((kind, public));
-        }
+        let items = items_of(&ast);
         let first_item = ast
             .structs
             .iter()
@@ -699,9 +716,9 @@ impl Resolver<'_> {
             }));
         for (generics, ty, span) in sigs {
             let mut names = Vec::new();
-            names_in(ty, &mut names);
+            names_in(ty, &|item, i| self.takes_type(item, i), &mut names);
             names.retain(|n| {
-                generics.is_none_or(|g| g.position(n).is_none())
+                generics.is_none_or(|g| !g.has_type(n))
                     && matches!(
                         module.items.get(*n),
                         Some((Kind::Struct | Kind::Field, false))
@@ -719,6 +736,19 @@ impl Resolver<'_> {
                 );
             }
         }
+    }
+
+    fn takes_type(&self, item: &str, i: usize) -> bool {
+        let module = &self.modules[self.m];
+        let ir_name = match item.split_once("::") {
+            None => self.ir_name(self.m, item),
+            Some((alias, item)) => match module.aliases.get(alias) {
+                Some(&target) => self.ir_name(target, item),
+                None => return false,
+            },
+        };
+        let param = (self.generics.get(&ir_name)).and_then(|params| params.get(i));
+        param.is_some_and(|p| p.kind == ParamKind::Type)
     }
 
     fn generics(&mut self, generics: &mut Generics) {
@@ -912,16 +942,25 @@ impl Resolver<'_> {
     }
 }
 
-pub(crate) fn names_in<'a>(ty: &'a Type, names: &mut Vec<&'a str>) {
+/// Collects the names of the types that `ty` is made of. `takes_type` tells whether an item takes
+/// a type as its argument at a position, where a name alone could also be a constant.
+pub(crate) fn names_in<'a>(
+    ty: &'a Type,
+    takes_type: &dyn Fn(&str, usize) -> bool,
+    names: &mut Vec<&'a str>,
+) {
     match ty {
-        Type::Array(t, _) | Type::Checked(t) | Type::Qualified(_, t) => names_in(t, names),
+        Type::Array(t, _) | Type::Checked(t) | Type::Qualified(_, t) => {
+            names_in(t, takes_type, names);
+        }
         Type::Named(name) => names.push(name),
         Type::Instance(name, args) => {
             names.push(name);
-            for arg in args {
+            for (i, arg) in args.iter().enumerate() {
                 match arg {
-                    TypeArg::Type(ty, _) => names_in(ty, names),
-                    TypeArg::Const(_) => names.extend(arg.name()),
+                    TypeArg::Type(ty, _) => names_in(ty, takes_type, names),
+                    TypeArg::Const(_) if takes_type(name, i) => names.extend(arg.name()),
+                    TypeArg::Const(_) => {}
                 }
             }
         }

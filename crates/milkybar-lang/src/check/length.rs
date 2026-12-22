@@ -1,7 +1,7 @@
 use std::collections::HashMap;
 
 use super::{Checker, MAX_CONST_WORDS, Scope};
-use crate::ast::{CertFactor, Expr, FuncDef, Generics, Length, ParamKind, Type, TypeArg, UnOp};
+use crate::ast::{CertFactor, Expr, FuncDef, Generics, Length, Type, TypeArg, UnOp};
 use crate::codes;
 use crate::constant::{self, Fault, NormalForm, Size};
 use crate::integer::Integer;
@@ -125,13 +125,9 @@ fn visit_generic<'a>(
     types: impl Iterator<Item = &'a Type>,
     visit: Visit<'_, 'a>,
 ) {
-    let is_param = |name, is_type| {
-        let param = generics.position(name).map(|i| &generics.params[i]);
-        param.is_some_and(|p| (p.kind == ParamKind::Type) == is_type)
-    };
     let mut visit = |reference: Reference<'a>| match reference {
-        Reference::Value(name, _) if is_param(name, false) => {}
-        Reference::Type(name) if is_param(name, true) => {}
+        Reference::Value(name, _) if generics.position(name).is_some() => {}
+        Reference::Type(name) if generics.has_type(name) => {}
         reference => visit(reference),
     };
     for predicate in &generics.predicates {

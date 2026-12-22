@@ -1,4 +1,5 @@
 use crate::int::IntType;
+use crate::secrecy::Audit;
 use crate::span::{Diagnostic, Span};
 use crate::types::Bits;
 use crate::u256::U256;
@@ -14,6 +15,8 @@ pub struct Program<N = u64> {
     pub funcs: Vec<FuncDef<N>>,
     pub tests: Vec<TestDef<N>>,
     pub warnings: Vec<Diagnostic>,
+    /// The releases and warnings of the generic definitions, which their instances repeat.
+    pub generic: Audit,
 }
 
 impl<N> Program<N> {
@@ -72,6 +75,8 @@ impl Bound {
 #[derive(Debug, Clone)]
 pub struct FuncDef<N = u64> {
     pub name: String,
+    /// Where the arguments start in the name of an instance of a generic function.
+    pub args_at: Option<usize>,
     pub params: Vec<(String, Type<N>)>,
     pub ret: Type<N>,
     pub labels: Labels,
@@ -473,12 +478,12 @@ impl FieldFn {
 impl<N> FuncDef<N> {
     /// Whether this is an instance of a generic function.
     pub fn is_instance(&self) -> bool {
-        self.name.contains('<')
+        self.args_at.is_some()
     }
 
     /// The name of the declaration, without the arguments of an instance.
     pub fn declared_name(&self) -> &str {
-        self.name.split('<').next().unwrap_or(&self.name)
+        &self.name[..self.args_at.unwrap_or(self.name.len())]
     }
 }
 
