@@ -279,6 +279,7 @@ impl<'a> Resolve<'a> {
                 AssertKind::Decode(_) => Check::Decode,
                 AssertKind::Encode(_) => Check::Encode,
                 AssertKind::Decrypt => return Err(fail("a decryption check")),
+                AssertKind::Draw(_) => return Err(fail("a draw on demand")),
             };
             let (term, want) = if folded {
                 (self.intern(Term::True), true)

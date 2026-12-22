@@ -3,10 +3,10 @@ use std::fmt::Write;
 
 use milkybar_core::codes;
 use milkybar_core::drbg::Sha256CtrDrbg;
-use milkybar_lang::U256;
 use milkybar_lang::contract::source_name;
 use milkybar_lang::ir::Blame;
 use milkybar_lang::value::Value;
+use milkybar_lang::{Span, U256};
 use milkybar_lower::{Manifest, RejectTag, source_trap};
 use milkybar_proto::drive::{Abort, Schedule, Session, Stop};
 use milkybar_proto::{Channel, EntryKind, slots_len};
@@ -21,6 +21,7 @@ pub struct Runnable<'a> {
     pub schedule: Schedule<'a>,
     pub entries: HashMap<&'a str, (&'a VerifiedArtifact, &'a Manifest)>,
     pub draw_lens: Vec<usize>,
+    pub draw_sites: HashMap<Span, usize>,
     pub unencodable: HashMap<(&'a str, u64), usize>,
     /// The root line of each assertion over the whole protocol.
     pub global_lines: Vec<String>,
@@ -146,8 +147,9 @@ impl Runnable<'_> {
                 })
         };
         let malformed = |message| Stop::Fault(format!("message {message} is malformed"));
+        let wanted = |(_, tag): &(Box<Call>, RejectTag)| self.draw_sites.get(&tag.span).copied();
         let deliver = &mut |_, sent: &[u8]| Some(sent.to_vec());
-        let ran = (self.schedule).run(&mut call, &malformed, &mut draws, deliver);
+        let ran = (self.schedule).run(&mut call, &malformed, &wanted, &mut draws, deliver);
         match ran {
             Ok(session) => Run {
                 transcript: self.transcript(&session),

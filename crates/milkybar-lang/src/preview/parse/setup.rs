@@ -181,7 +181,7 @@ impl Parser<'_> {
         }))
     }
 
-    fn binds_draw(&self) -> bool {
+    pub(super) fn binds_draw(&self) -> bool {
         let rest = &self.tokens[self.pos..];
         let ends = [TokenKind::LBrace, TokenKind::RBrace, TokenKind::Eof];
         let assign = (rest.iter())
@@ -205,7 +205,7 @@ impl Parser<'_> {
             && !self.declares("fn", "random")
     }
 
-    fn drawn_type(&mut self) -> Result<(Type, Span), Diagnostic> {
+    pub(super) fn drawn_type(&mut self) -> Result<(Type, Span), Diagnostic> {
         let start = self.span();
         let ty = self.ty()?;
         let span = start.merge(self.previous());
