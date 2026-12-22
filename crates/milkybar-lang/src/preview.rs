@@ -27,7 +27,7 @@ use crate::wide::DEFAULT_INTEGER_BITS;
 use crate::{RESULT, USIZE, check as checker, codes, constant, ir};
 
 pub use goal::{Claim, Goal, HeldValue, Leak, MAX_SESSIONS, Name, Network, Threat};
-pub use group::GroupLine;
+pub use group::{Curve, GroupLine};
 pub use layout::{Unformatted, format};
 pub use outline::{ParsedModule, Symbol, SymbolKind};
 pub use protocol::{
@@ -505,14 +505,17 @@ impl<R: FnMut(&str) -> Option<String>> Loader<R> {
         }
         let mut parsed_protocol = parsed.protocol;
         let group_module = match &parsed_protocol {
-            Some(Protocol { groups, .. }) if !groups.is_empty() => match group::check(groups) {
-                Ok(()) => self.load(group::MODULE.to_string(), groups[0].span),
+            Some(Protocol { groups, .. }) => match group::check(groups) {
+                Ok(()) => Curve::of(groups).and_then(|curve| {
+                    let module = self.load(curve.module().to_string(), groups[0].span)?;
+                    Some((curve, module))
+                }),
                 Err(error) => {
                     self.errors.push(error);
                     None
                 }
             },
-            _ => None,
+            None => None,
         };
         self.stack.pop();
         let is_root = self.stack.is_empty();
@@ -675,7 +678,7 @@ impl<R: FnMut(&str) -> Option<String>> Loader<R> {
         }
         parsed_protocol = parsed_protocol.filter(|p| p.groups.is_empty() || group_module.is_some());
         if let Some(mut protocol) = parsed_protocol {
-            scope.group = group_module.map(|module| self.group(module, &protocol, scope));
+            scope.group = group_module.map(|found| self.group(found, &protocol, scope));
             let caller = is_root.then(|| Caller::Protocol(protocol.name.clone()));
             scope.roles = protocol.roles.iter().map(|r| r.name.clone()).collect();
             let mut bindings = vec![Vec::new(); protocol.roles.len()];
@@ -760,7 +763,12 @@ impl<R: FnMut(&str) -> Option<String>> Loader<R> {
         Some(id)
     }
 
-    fn group(&mut self, module: usize, protocol: &Protocol<Stmt, Type>, scope: &Scope) -> Group {
+    fn group(
+        &mut self,
+        (curve, module): (Curve, usize),
+        protocol: &Protocol<Stmt, Type>,
+        scope: &Scope,
+    ) -> Group {
         let taken = |name: &str| {
             scope.names.functions.contains_key(name)
                 || scope.names.types.contains_key(name)
@@ -790,7 +798,7 @@ impl<R: FnMut(&str) -> Option<String>> Loader<R> {
                 ));
                 continue;
             }
-            let constant = group::constant(index, &self.ir_name(scope.path, name));
+            let constant = group::constant(curve, index, &self.ir_name(scope.path, name));
             let used = taken(name)
                 || protocol.roles.iter().any(|r| r.name == *name)
                 || protocol.steps.iter().any(|s| s.name == *name)
@@ -805,8 +813,8 @@ impl<R: FnMut(&str) -> Option<String>> Loader<R> {
                 self.program.consts.push(ConstDef {
                     public: false,
                     name: constant,
-                    ty: Type::Named(group::item("Point")),
-                    value: group::derived(index, name, *at),
+                    ty: Type::Named(curve.item("Point")),
+                    value: group::derived(curve, index, name, *at),
                     span: *at,
                 });
             }

@@ -2748,8 +2748,8 @@ is reported while its name is at hand. `check/goal.rs` resolves every other name
 of its role (J3): `M0304`, `M0802` and, for a value of two types, `M0401`. The expression of `never`
 is checked as an assertion of a global `verify`. No verdict is given here.
 
-Groups. A `group` line (M21) loads `std/groups/ristretto255.mb` (`preview/group.rs`), and only
-in that protocol do `Scalar` and `Point` name its two types. `Scalar` is a `field`, so its
+Groups. A `group` line (M21) loads `std/groups/ristretto255.mb` or `std/groups/secp256k1.mb`
+(`preview::Curve`), and only in that protocol do `Scalar` and `Point` name its two types. `Scalar` is a `field`, so its
 operators and literals are those of any field. `check/group.rs` turns each operator on a
 `Point` into a call of that module, so the typed program and everything after it has no new
 expression. Operands are recognised as points by their names before they are checked, because
@@ -2759,7 +2759,8 @@ point. The fields of a `Point` are private (`L0445`) although the
 module declares a plain `struct`, which an implementation file can read too. For the same
 reason only the library may import `std/groups/`. The first generator is a constant of the
 module. Each further one is a constant `generator::NAME` that the interpreter computes from
-its position among the lines with a name, as in the legacy language. Secp256k1 is `L0460`.
+its position among the lines with a name, as in the legacy language. A protocol and one that it
+imports can use different curves.
 
 Warnings in the embedded library are dropped unless the root belongs to it, because a user can
 neither see nor change that text.

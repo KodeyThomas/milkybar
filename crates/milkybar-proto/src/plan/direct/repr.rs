@@ -3,13 +3,13 @@ use std::borrow::Cow;
 use milkybar_lang::ast::{BinOp, Expr, Place, Stmt};
 use milkybar_lang::integer::Integer;
 use milkybar_lang::ir::{ByteOrder, FieldFn, Variant};
-use milkybar_lang::preview::{FIELD_DRAW_EXCESS, group};
+use milkybar_lang::preview::{Curve, FIELD_DRAW_EXCESS, group};
 use milkybar_lang::wide::WideInt;
 use milkybar_lang::{Bits, IntType, Label, REINTERPRET, ast, ir};
 
 use super::{At, sized};
 use crate::encoding::{Encoding, MAX_DEPTH, MAX_LEN, MAX_PARTS};
-use crate::{DRAW_LEN, Ty};
+use crate::{Backend, DRAW_LEN, Ty};
 
 const RAW: &str = "raw";
 const KEPT: &str = "kept";
@@ -26,8 +26,8 @@ pub enum Repr {
         modulus: Integer,
         order: ByteOrder,
     },
-    Scalar,
-    Point,
+    Scalar(Curve),
+    Point(Curve),
     Array(Box<Self>, usize),
     /// A structure, an `enum` if it has variants or a `Vec`, with the fields of `ir::StructDef`.
     Struct {
@@ -206,8 +206,8 @@ impl Repr {
             ir::Type::Wide(int) => Self::Wide(*int),
             ir::Type::Field(id) => {
                 let def = program.fields.get(*id).ok_or("is not declared")?;
-                if group::member(&def.name) == Some("Scalar") {
-                    return Ok(Self::Scalar);
+                if let Some((curve, "Scalar")) = group::split_item(&def.name) {
+                    return Ok(Self::Scalar(curve));
                 }
                 Self::Field {
                     name: def.name.clone(),
@@ -218,7 +218,7 @@ impl Repr {
             ir::Type::Array(elem, len) => {
                 let len = usize::try_from(*len).map_err(|_| too_long())?;
                 let elem = inside(elem, parts)?;
-                if matches!(elem, Self::Scalar | Self::Point) {
+                if matches!(elem, Self::Scalar(_) | Self::Point(_)) {
                     return Err(
                         "holds values of a group, which only a binding of its own can".into(),
                     );
@@ -230,12 +230,12 @@ impl Repr {
                 if def.is_checked() {
                     return Err("has no message layout".into());
                 }
-                if group::member(&def.name) == Some("Point") {
-                    return Ok(Self::Point);
+                if let Some((curve, "Point")) = group::split_item(&def.name) {
+                    return Ok(Self::Point(curve));
                 }
                 let fields = (def.fields.iter())
                     .map(|(name, ty)| match inside(ty, parts)? {
-                        Self::Point => Err(
+                        Self::Point(_) => Err(
                             "holds a point of a group, which only a binding of its own can".into(),
                         ),
                         field => Ok((name.clone(), field)),
@@ -268,8 +268,9 @@ impl Repr {
             Self::Uint(bits) | Self::Int(bits) => bits.width() as usize / 8,
             Self::Wide(int) => WORD_LEN * int.words() as usize,
             Self::Field { modulus, .. } => modulus.bit_len().div_ceil(8) as usize,
-            Self::Scalar => 32,
-            Self::Point => 128,
+            Self::Scalar(curve) | Self::Point(curve) => {
+                Backend::of_curve(Some(*curve)).state_len(self.storage())
+            }
             Self::Array(elem, len) => elem.checked_len()?.checked_mul(*len)?,
             Self::Struct { fields, .. } => (fields.iter())
                 .try_fold(0usize, |sum, (_, field)| {
@@ -334,8 +335,8 @@ impl Repr {
             Self::Bool | Self::Uint(_) | Self::Int(_) => Some(self.len()),
             Self::Wide(_) => Some(self.len()).filter(|&len| len <= DRAW_LEN),
             Self::Field { .. } => Some(self.len() + FIELD_DRAW_EXCESS),
-            Self::Scalar => Some(DRAW_LEN),
-            Self::Point | Self::Array(..) | Self::Struct { .. } => None,
+            Self::Scalar(curve) => Some(curve.scalar_draw_len()),
+            Self::Point(_) | Self::Array(..) | Self::Struct { .. } => None,
         }
     }
 
@@ -347,16 +348,20 @@ impl Repr {
 
     /// The bytes a draw takes from the random stream, from the type a manifest gives it. The
     /// manifest gives a draw of a field its encoding and length too.
-    pub fn recorded_draw(name: &str, field: Option<(&str, usize)>) -> Option<usize> {
+    pub fn recorded_draw(
+        name: &str,
+        field: Option<(&str, usize)>,
+        curve: Option<Curve>,
+    ) -> Option<usize> {
         if let Some((encoding, len)) = field {
-            let value = Encoding::parse(encoding)
+            let value = Encoding::parse(encoding, curve)
                 .filter(|encoding| matches!(encoding, Encoding::Field { .. }))?;
             return Some(value.len() + FIELD_DRAW_EXCESS).filter(|&drawn| drawn == len);
         }
         let bytes = (name.strip_prefix("[u8; ")).and_then(|rest| rest.strip_suffix(']'));
         let repr = match (name, Self::integer(name), bytes) {
             ("Bool", ..) => Self::Bool,
-            ("Scalar", ..) => Self::Scalar,
+            ("Scalar", ..) => Self::Scalar(curve?),
             (_, Some(int), _) => int,
             (_, _, Some(len)) => Self::Array(Box::new(Self::Uint(Bits::B8)), len.parse().ok()?),
             _ => return None,
@@ -367,15 +372,15 @@ impl Repr {
     pub fn storage(&self) -> Ty {
         match self {
             Self::Bool => Ty::Bool,
-            Self::Scalar => Ty::Scalar,
-            Self::Point => Ty::Point,
+            Self::Scalar(_) => Ty::Scalar,
+            Self::Point(_) => Ty::Point,
             _ => Ty::Bytes(self.len()),
         }
     }
 
     pub fn name(&self) -> Cow<'_, str> {
         match self {
-            Self::Bool | Self::Scalar | Self::Point => self.storage().name(),
+            Self::Bool | Self::Scalar(_) | Self::Point(_) => self.storage().name(),
             _ => self.source_name(),
         }
     }
@@ -383,7 +388,7 @@ impl Repr {
     pub(super) fn source_name(&self) -> Cow<'_, str> {
         match self {
             Self::Bool => "bool".into(),
-            Self::Scalar | Self::Point => self.storage().name(),
+            Self::Scalar(_) | Self::Point(_) => self.storage().name(),
             Self::Uint(bits) => bits.name().into(),
             Self::Int(bits) => IntType::signed(*bits).name().into(),
             Self::Wide(int) => int.to_string().into(),
@@ -398,8 +403,8 @@ impl Repr {
         }
         match self {
             Self::Bool => Encoding::Bool,
-            Self::Scalar => Encoding::Scalar,
-            Self::Point => Encoding::Point,
+            Self::Scalar(curve) => Encoding::Scalar(*curve),
+            Self::Point(curve) => Encoding::Point(*curve),
             Self::Uint(bits) => Encoding::Int(IntType::unsigned(*bits)),
             Self::Int(bits) => Encoding::Int(IntType::signed(*bits)),
             Self::Wide(int) => Encoding::Wide(*int),
@@ -437,7 +442,7 @@ impl Repr {
             Self::Wide(int) => sized(*int),
             Self::Array(elem, len) => ast::Type::Array(Box::new(elem.ty()), (*len as u64).into()),
             Self::Field { name, .. } | Self::Struct { name, .. } => ast::Type::Named(name.clone()),
-            Self::Scalar | Self::Point => ast::Type::Named(group::item(&self.name())),
+            Self::Scalar(curve) | Self::Point(curve) => ast::Type::Named(curve.item(&self.name())),
         }
     }
 
@@ -453,11 +458,11 @@ impl Repr {
                 ty: Some(IntType::signed(*bits)),
                 span: at.0,
             },
-            Self::Point => Expr::Local {
-                name: group::item("IDENTITY"),
+            Self::Point(curve) => Expr::Local {
+                name: curve.item("IDENTITY"),
                 span: at.0,
             },
-            Self::Field { .. } | Self::Scalar | Self::Wide(_) => Expr::Int {
+            Self::Field { .. } | Self::Scalar(_) | Self::Wide(_) => Expr::Int {
                 value: Integer::ZERO,
                 ty: None,
                 span: at.0,
@@ -536,21 +541,33 @@ impl Repr {
                 stmts.push(self.reduce(at, from, offset, name, *order, to));
             }
             Self::Field { name, order, .. } => {
-                let decode = match order {
-                    ByteOrder::Big => FieldFn::FromBeBytes,
-                    ByteOrder::Little => FieldFn::FromLeBytes,
-                };
-                let read = format!("{name}::{}", decode.name());
+                let read = format!("{name}::{}", from_bytes(*order).name());
                 stmts.push(decode_buffer(at, from, offset, to, self.len(), read, true));
             }
-            Self::Scalar | Self::Point => {
-                let (len, read, fallible) = match (self, from) {
-                    (Self::Point, Source::State { .. }) => (128, "load", false),
-                    (Self::Point, _) => (32, "decode", true),
-                    (_, Source::Draw { .. }) => (DRAW_LEN, "Scalar::reduce_le_bytes", false),
-                    _ => (32, "Scalar::from_le_bytes", true),
+            Self::Scalar(curve) => {
+                let (name, order) = (curve.item("Scalar"), curve.scalar_order());
+                stmts.push(match from {
+                    Source::Draw { .. } if curve.scalar_draw_len() < DRAW_LEN => {
+                        self.reduce(at, from, offset, &name, order, to)
+                    }
+                    Source::Draw { .. } => {
+                        let read = format!("{name}::{}", FieldFn::ReduceLeBytes.name());
+                        decode_buffer(at, from, offset, to, DRAW_LEN, read, false)
+                    }
+                    Source::Message | Source::State { .. } => {
+                        let read = format!("{name}::{}", from_bytes(order).name());
+                        decode_buffer(at, from, offset, to, self.len(), read, true)
+                    }
+                });
+            }
+            Self::Point(curve) => {
+                let (len, read, fallible) = match from {
+                    Source::State { .. } => (self.len(), "load", false),
+                    Source::Message | Source::Draw { .. } => {
+                        (self.encoding().len(), "decode", true)
+                    }
                 };
-                let read = group::item(read);
+                let read = curve.item(read);
                 stmts.push(decode_buffer(at, from, offset, to, len, read, fallible));
             }
             Self::Array(elem, len) if self.len() > 0 => {
@@ -699,23 +716,27 @@ impl Repr {
                 ]));
             }
             Self::Field { order, .. } => {
-                let encode = match order {
-                    ByteOrder::Big => FieldFn::ToBeBytes,
-                    ByteOrder::Little => FieldFn::ToLeBytes,
-                };
-                let bytes = at.call(encode.name().into(), value);
+                let bytes = at.call(to_bytes(*order).name().into(), value);
                 stmts.push(encode_buffer(at, bytes, self.len(), to, offset));
             }
-            Self::Scalar => {
-                let bytes = at.call(FieldFn::ToLeBytes.name().into(), value);
-                stmts.push(encode_buffer(at, bytes, 32, to, offset));
+            Self::Scalar(curve) => {
+                let bytes = at.call(to_bytes(curve.scalar_order()).name().into(), value);
+                stmts.push(encode_buffer(at, bytes, self.len(), to, offset));
             }
-            Self::Point => {
+            Self::Point(curve) => {
                 let (len, encode) = match to {
-                    Target::State(_) => (128, "store"),
-                    Target::Wire { .. } => (32, "encode"),
+                    Target::State(_) => (self.len(), "store"),
+                    Target::Wire { .. } => {
+                        if !Backend::of_curve(Some(*curve)).encodes_identity {
+                            stmts.push(Stmt::Assert {
+                                cond: at.call(curve.item("encodable"), value.clone()),
+                                span: at.0,
+                            });
+                        }
+                        (self.encoding().len(), "encode")
+                    }
                 };
-                let bytes = at.call(group::item(encode), value);
+                let bytes = at.call(curve.item(encode), value);
                 stmts.push(encode_buffer(at, bytes, len, to, offset));
             }
             Self::Array(elem, len) if self.len() > 0 => {
@@ -743,6 +764,20 @@ impl Repr {
                 }
             }
         }
+    }
+}
+
+fn from_bytes(order: ByteOrder) -> FieldFn {
+    match order {
+        ByteOrder::Big => FieldFn::FromBeBytes,
+        ByteOrder::Little => FieldFn::FromLeBytes,
+    }
+}
+
+fn to_bytes(order: ByteOrder) -> FieldFn {
+    match order {
+        ByteOrder::Big => FieldFn::ToBeBytes,
+        ByteOrder::Little => FieldFn::ToLeBytes,
     }
 }
 

@@ -132,7 +132,7 @@ pub fn to_json(
     path: &str,
     source: &str,
 ) -> String {
-    let rejection = |span: milkybar_lang::Span| {
+    let rejection = |_: &str, span: milkybar_lang::Span| {
         let site = g.assert_at(span.line_col(&a.source).0)?;
         Some(Rejection {
             span: site.span,
@@ -182,8 +182,8 @@ pub fn direct_to_json(direct: &Direct, a: &Artifacts, profile: &Profile) -> Resu
         primitives: Vec::new(),
         psks: Vec::new(),
     };
-    let rejection = |span| {
-        let site = direct.site(span);
+    let rejection = |symbol: &str, span| {
+        let site = direct.site(symbol, span);
         Some(Rejection {
             span: Span::new(site.span.start, site.span.end),
             kind: site.kind,
@@ -206,7 +206,7 @@ fn render(
     a: &Artifacts,
     profile: &Profile,
     files: &[(usize, &str, &str)],
-    rejection: &dyn Fn(milkybar_lang::Span) -> Option<Rejection>,
+    rejection: &dyn Fn(&str, milkybar_lang::Span) -> Option<Rejection>,
 ) -> String {
     let source = files.first().map_or("", |(_, _, text)| *text);
     let line = |span: Span| span.line_col(source).0;
@@ -259,7 +259,7 @@ fn render(
             .iter()
             .filter(|t| t.function == symbol)
             .filter_map(|t| {
-                let site = rejection(t.span)?;
+                let site = rejection(symbol, t.span)?;
                 let (kind, message) = match site.kind {
                     AssertKind::Protocol => ("assert", None),
                     AssertKind::Decode(m) => ("decode", Some(m)),

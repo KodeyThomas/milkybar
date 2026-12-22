@@ -403,8 +403,11 @@ declaration. That length follows the modulus and not the storage, so a 257-bit m
 bytes. Every `bool` and field value inside a delivery is checked before the receiver computes;
 the canonical check is the checker's own `F::from_be_bytes` or `F::from_le_bytes`. A `Scalar`
 and a `Point` of a `group` line have the wire and state bytes of
-"Values" above and a 64-byte draw. The functions `encode`, `decode`, `store` and `load` of
-`std/groups/ristretto255.mb` convert a point. An array of them has no layout. A structure
+"Values" above and a draw of 64 bytes for Ristretto255 or 48 for Secp256k1. The functions
+`encode`, `decode`, `store` and `load` of the curve's module in `std/groups/` convert a point.
+Before a Secp256k1 point is encoded for a message, the entry asserts `encodable` at the send, so
+the identity rejects the sender. That site is `AssertKind::Encode`, and `Direct::site` needs the
+entry's symbol to tell it from the decoding of the same message. An array of them has no layout. A structure
 can hold a `Scalar` but no `Point`, whose bytes in a state are not those of a message. Secret and public
 bytes are converted in variables of two names, `kept` and `raw`, since the secrecy check gives
 all variables of a function with one name one label. An `iN` is read and written as the `uN` with
@@ -689,7 +692,8 @@ same, big-endian), `point-ristretto255` (the 32-byte Ristretto encoding),
 `point-sec1-compressed` (33 bytes, `02`/`03` || x), `bytesN` (`N` raw bytes, `bytes32` for
 `Bytes`) or `bool-u8` (one
 byte, `0` or `1`). In a direct program it is the text of an `encoding::Encoding`, which also reads
-it back when a saved build runs and refuses any other text: `bool-u8`, `u8`, `i8`, `uN-be`,
+it back when a saved build runs and refuses any other text, including the encoding of another
+curve than the manifest's `group`: `bool-u8`, `u8`, `i8`, `uN-be`,
 `iN-be`, `UInt<B>-be`, `Int<B>-be`, `field-0xM-be` or `field-0xM-le`, `[E; n]`,
 `{name: E, ..}` and, for an `enum`,
 `enum(Accepted: u64-be, Pair: (u8, bool-u8), Declined)`, and for a `Vec<E, n>` `vec(E; n)`, each nested freely. The `len` of a

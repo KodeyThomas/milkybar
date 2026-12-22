@@ -110,6 +110,24 @@ fn a_changed_example_fails_at_the_stage_that_changed() {
             "assert R == s * G",
         ),
         ("schnorr.mb", "scan", "k + c * x", "c * x + k"),
+        (
+            "groups/schnorr_secp256k1.mb",
+            "check",
+            "Prover -> Verifier: s",
+            "Prover -> Verifier: k",
+        ),
+        (
+            "groups/schnorr_secp256k1.mb",
+            "secrecy",
+            "Prover -> Verifier: s",
+            "reveal Prover -> Verifier: s",
+        ),
+        (
+            "groups/schnorr_secp256k1.mb",
+            "run",
+            "let R = k * G",
+            "let R = k * G + G",
+        ),
     ] {
         let (old, new) = pair(name);
         assert_eq!(new.matches(from).count(), 1, "{name}: {from}");

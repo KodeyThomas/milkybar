@@ -56,7 +56,7 @@ fn direct_run(
             let result = exec(symbol, args);
             let outcome = match &result {
                 Ok(out) => Ok(out.clone()),
-                Err(Stop::Reject(span)) => Err(direct.site(*span)),
+                Err(Stop::Reject(span)) => Err(direct.site(symbol, *span)),
                 Err(Stop::Fault(_)) => return result,
             };
             entries.push(recorded(symbol, args, outcome));

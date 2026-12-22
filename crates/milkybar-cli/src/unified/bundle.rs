@@ -4,7 +4,7 @@ use std::io::Write;
 use std::path::{Path, PathBuf};
 
 use milkybar_lang::module::relative;
-use milkybar_lang::preview::MAX_SESSIONS;
+use milkybar_lang::preview::{Curve, MAX_SESSIONS};
 use milkybar_lang::{SourceMap, Type};
 use milkybar_lower::{ArgLayout, Manifest, ResultLayout};
 use milkybar_proto::drive::Schedule;
@@ -12,7 +12,7 @@ use milkybar_proto::encoding::Encoding;
 use milkybar_proto::manifest::sha256_hex;
 use milkybar_proto::plan::Repr;
 use milkybar_proto::{
-    Call, Channel, Entry, EntryKind, GlobalVerify, Message, NOGROUP, Role, Slot, slots_len,
+    Backend, Call, Channel, Entry, EntryKind, GlobalVerify, Message, NOGROUP, Role, Slot, slots_len,
 };
 use milkybar_vm::profile::ProfileName;
 use milkybar_vm::{Profile, VerifiedArtifact};
@@ -293,12 +293,14 @@ pub struct Bundle {
     pub kind: Kind,
     pub root: String,
     pub profile: Profile,
+    backend: &'static Backend,
     roles: Vec<Role>,
     messages: Vec<Message>,
     variants: Vec<Option<Encoding>>,
     calls: Vec<Call>,
     global_verify: Option<GlobalVerify>,
     draws: Vec<usize>,
+    unencodable: HashMap<(String, u64), usize>,
     artifacts: HashMap<String, VerifiedArtifact>,
     parts: HashMap<String, (String, Sidecar)>,
 }
@@ -313,7 +315,7 @@ impl Bundle {
                 messages: &self.messages,
                 calls: &self.calls,
                 global_verify: self.global_verify.as_ref(),
-                backend: &NOGROUP,
+                backend: self.backend,
                 variants: &self.variants,
             },
             entries: (self.parts.iter())
@@ -325,6 +327,9 @@ impl Bundle {
                 })
                 .collect(),
             draw_lens: self.draws.clone(),
+            unencodable: (self.unencodable.iter())
+                .map(|((symbol, tag), &message)| ((symbol.as_str(), *tag), message))
+                .collect(),
             global_lines: global
                 .flat_map(|s| own_rejections(&s.manifest).map(|tag| s.reject_line(tag)))
                 .collect(),
@@ -557,12 +562,14 @@ fn load_manifest(dir: &Path, manifest: &[u8]) -> Result<Bundle, Invalid> {
         kind,
         root: root.to_string(),
         profile,
+        backend: &NOGROUP,
         roles: Vec::new(),
         messages: Vec::new(),
         variants: Vec::new(),
         calls: Vec::new(),
         global_verify: None,
         draws: Vec::new(),
+        unencodable: HashMap::new(),
         artifacts: HashMap::new(),
         parts: HashMap::new(),
     };
@@ -703,6 +710,15 @@ impl Bundle {
     }
 
     fn add_protocol(&mut self, nested: &Json, files: &Files) -> Result<(), Invalid> {
+        let curve = match nested.get("group")?.get("group")?.str()? {
+            "none" => None,
+            name => Some(Curve::named(name).ok_or_else(|| {
+                unsupported(format!(
+                    "the group `{name}` is not supported in a unified build"
+                ))
+            })?),
+        };
+        self.backend = Backend::of_curve(curve);
         let mut wires = 0;
         for m in nested.get("messages")?.arr()? {
             let (ty, channel) = (m.get("type")?.str()?, m.get("channel")?.str()?);
@@ -713,7 +729,7 @@ impl Bundle {
                      supported in a unified build"
                 ))
             };
-            let layout = Encoding::parse(encoding).ok_or_else(unknown)?;
+            let layout = Encoding::parse(encoding, curve).ok_or_else(unknown)?;
             if layout.type_name().is_some_and(|name| name != ty) {
                 let known = ty == "Bool" || Type::integer(ty).is_some();
                 return Err(if known {
@@ -736,7 +752,7 @@ impl Bundle {
                 _ => return Err(unknown()),
             };
             let ty = layout.storage();
-            if NOGROUP.wire_len(ty) != len {
+            if self.backend.wire_len(ty) != len {
                 return Err(format!("a message `{encoding}` does not take {len} bytes").into());
             }
             self.messages.push(Message {
@@ -755,7 +771,7 @@ impl Bundle {
                 Err(_) => None,
             };
             self.draws
-                .push(Repr::recorded_draw(ty, field).ok_or_else(|| {
+                .push(Repr::recorded_draw(ty, field, curve).ok_or_else(|| {
                     unsupported(format!(
                         "a draw of type `{ty}` is not supported in a unified build"
                     ))
@@ -779,7 +795,19 @@ impl Bundle {
                     &sidecar_path(artifact, Some(symbol)),
                     symbol,
                 )?;
-                role.entries.push(self.entry(e, &role)?);
+                let entry = self.entry(e, &role)?;
+                for rejection in e.get("rejections")?.arr()? {
+                    if rejection.get("kind")?.str()? != "encode" {
+                        continue;
+                    }
+                    let message = index(rejection, "message")?;
+                    if !entry.outbox.iter().any(|slot| slot.message == message) {
+                        return Err(format!("`{symbol}` has bad `rejections`").into());
+                    }
+                    let tag = rejection.get("tag")?.num()?;
+                    self.unencodable.insert((symbol.to_string(), tag), message);
+                }
+                role.entries.push(entry);
             }
             self.roles.push(role);
         }
@@ -853,7 +881,7 @@ impl Bundle {
                     let (Some(owned), true) = (owned, offset == total) else {
                         return Err(format!("`{symbol}` has a bad `{key}`"));
                     };
-                    total = (total.checked_add(NOGROUP.wire_len(owned.ty)))
+                    total = (total.checked_add(self.backend.wire_len(owned.ty)))
                         .ok_or_else(|| format!("`{symbol}` has a bad `{len}`"))?;
                     Ok(Slot { message, offset })
                 })
