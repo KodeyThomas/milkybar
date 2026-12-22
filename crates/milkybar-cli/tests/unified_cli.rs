@@ -13,7 +13,7 @@ use std::process::{Command, Output, Stdio};
 
 use common::{repo_root, run_in, temp_path, text};
 use milkybar_proto::manifest::sha256_hex;
-use stream::{Stream, assert_build_manifest};
+use stream::{Property, Stream, assert_build_manifest};
 
 const TRANSCRIPT: &str =
     "protocol Approval\n  [submit] Client -> Server send enabled: 01\n  verify Server: PASS\n";
@@ -546,15 +546,6 @@ pub fn shown(x: bool) -> bool { return rules::accepted(x) && hidden(); }
     assert_eq!(ws.passes("run o/Approval --unified"), TRANSCRIPT);
 }
 
-const SMALL_CAP: &str = "pub fn cap(x: u8) -> u8 {
-    let over = (x > 10u8) as u8;
-    return x * (1u8 - over) + 10u8 * over;
-}
-
-property small_cap(x: u8) {
-    assert cap(x) <= 10u8;
-}
-";
 const CAP_PROTOCOL: &str = "
 protocol P {
     role A {}
@@ -563,12 +554,14 @@ protocol P {
     verify B { assert x == 10; }
 }
 ";
-const CAP_TEST: &str = "test \"zero\" { assert cap(0) == 0; }\n";
 
 #[test]
-fn a_declared_property_is_unchecked_and_never_passes() {
+fn only_test_evaluates_a_property() {
     let ws = Workspace::new("unchecked");
-    ws.write("cap.mb", &format!("{SMALL_CAP}{CAP_TEST}{CAP_PROTOCOL}"));
+    ws.write(
+        "cap.mb",
+        &format!("{}{CAP_PROTOCOL}", example("small_cap.mb")),
+    );
     for command in ["check cap.mb", "build cap.mb --out o", "run cap.mb"] {
         let out = ws.run(&format!("{command} --unified"));
         assert!(out.status.success(), "{command}: {}", text(&out));
@@ -590,31 +583,225 @@ fn a_declared_property_is_unchecked_and_never_passes() {
     ] {
         assert!(ir.lines().any(|l| l == line), "{line}\n{ir}");
     }
+}
+
+impl Workspace {
+    fn property(&self, options: &str) -> (Stream, Property) {
+        let command = format!("test p.mb --unified{options}");
+        let vm = self.stream(&command);
+        let mut interpreted = self.stream(&format!("{command} --interpreter"));
+        assert_eq!(vm.properties, interpreted.properties, "{command}");
+        assert_eq!(vm.sites(), interpreted.sites(), "{command}");
+        assert_eq!(vm.status("property"), interpreted.status("property"));
+        let property = interpreted.properties.remove(0);
+        assert!(interpreted.properties.is_empty(), "{interpreted:?}");
+        (vm, property)
+    }
+}
+
+fn counts(property: &Property) -> (&str, u64, u64, Option<u64>) {
+    (
+        property.outcome.as_str(),
+        property.attempted,
+        property.completed,
+        property.failure_attempt,
+    )
+}
+
+#[test]
+fn c15_only_a_complete_enumeration_is_exhaustive() {
+    let ws = Workspace::new("c15");
+    ws.write("p.mb", &example("small_cap.mb"));
+    for options in [" --max-cases 256", " --max-cases 257", ""] {
+        let (stream, property) = ws.property(options);
+        assert!(stream.ok, "{stream:?}");
+        assert_eq!(property.name, "small_cap");
+        assert_eq!(counts(&property), ("exhaustive", 256, 256, None));
+        assert_eq!(property.reason, None);
+    }
+    let (stream, property) = ws.property(" --max-cases 255");
+    assert_eq!(counts(&property), ("incomplete", 255, 255, None));
+    let reason = "the case limit was reached; 255 of 256 case(s) completed";
+    assert_eq!(property.reason.as_deref(), Some(reason));
+    assert_eq!(stream.status("property"), "incomplete");
+    assert_eq!(stream.sites(), [("property", "V0006", 6, 10)]);
     for engine in ["", " --interpreter"] {
-        let command = format!("test cap.mb{engine}");
-        let stream = ws.stream(&format!("{command} --unified"));
-        assert_eq!(stream.status("test"), "passed");
-        assert_eq!(stream.status("property"), "unsupported");
-        assert_eq!(stream.sites(), [("property", "L0460", 6, 10)]);
-        let [property] = &stream.properties[..] else {
-            panic!("{stream:?}")
-        };
-        assert_eq!(property.outcome, "unchecked");
-        assert_eq!((property.attempted, property.completed), (0, 0));
-        let out = ws.run(&format!("{command} --unified"));
+        let passed = ws.passes(&format!("test p.mb --unified{engine}"));
+        assert!(passed.contains("ok: small_cap (all 256 case(s))\n"));
+        let summary = "summary: 1 test(s) passed, 0 failed; 1 of 1 property(s) exhaustive\n";
+        assert!(passed.ends_with(summary), "{passed}");
+        let out = ws.run(&format!("test p.mb --unified --max-cases 255{engine}"));
         assert_eq!(out.status.code(), Some(1));
         let stdout = String::from_utf8(out.stdout).unwrap();
-        let summary = "summary: 1 test(s) passed, 0 failed; 1 property(s) unchecked\n";
-        assert!(stdout.ends_with(summary), "{stdout}");
+        assert!(stdout.contains(&format!("incomplete: property small_cap ({reason})\n")));
         assert!(!stdout.contains("ok: small_cap"), "{stdout}");
+    }
+}
+
+#[test]
+fn c16_a_false_assertion_reports_its_input_and_site() {
+    let ws = Workspace::new("c16");
+    let source = example("small_cap.mb");
+    ws.write("p.mb", &source.replace("x > 10u8", "x > 11u8"));
+    let (stream, property) = ws.property("");
+    assert_eq!(counts(&property), ("failed", 12, 11, Some(12)));
+    let reason = "for x = 11, the assertion is false; 11 of 256 case(s) completed";
+    assert_eq!(property.reason.as_deref(), Some(reason));
+    assert_eq!(stream.status("property"), "failed");
+    assert_eq!(stream.sites(), [("property", "V0002", 7, 5)]);
+    let [diagnostic] = &stream.diagnostics[..] else {
+        panic!("{stream:?}")
+    };
+    assert_eq!(
+        diagnostic.message,
+        format!("property `small_cap` failed: {reason}")
+    );
+    let declared = &diagnostic.related[0];
+    assert_eq!((declared.line, declared.column), (6, 10));
+    let err = ws.fails("test p.mb --unified", 1);
+    assert!(err.contains("for x = 11, the assertion is false"), "{err}");
+}
+
+#[test]
+fn a_property_stops_at_the_first_failure_in_order() {
+    let ws = Workspace::new("order");
+    for (property, first, attempt) in [
+        (
+            "p(a: bool, b: u8) { assert !a || b < 2; }",
+            "a = true, b = 2",
+            259,
+        ),
+        (
+            "p(b: u8, a: bool) { assert !a || b < 2; }",
+            "b = 2, a = true",
+            6,
+        ),
+        (
+            "p(a: u8, b: u8) { assert a == 0 || b == 0; }",
+            "a = 1, b = 1",
+            258,
+        ),
+        (
+            "p(a: u8, b: u8) { let c = a * b; assert c >= 0; }",
+            "a = 2, b = 128",
+            641,
+        ),
+        (
+            "p(x: u256, y: u16) { assert y != 300; }",
+            "x = 0, y = 300",
+            301,
+        ),
+    ] {
+        ws.write("p.mb", &format!("property {property}\n"));
+        let (_, result) = ws.property("");
+        assert_eq!(
+            counts(&result),
+            ("failed", attempt, attempt - 1, Some(attempt)),
+            "{property}"
+        );
+        let reason = result.reason.unwrap();
+        assert!(reason.starts_with(&format!("for {first}, ")), "{reason}");
+    }
+    ws.write("p.mb", "property p() { assert 1 > 2; }\n");
+    let (_, result) = ws.property("");
+    let reason = "the assertion is false; 0 of 1 case(s) completed";
+    assert_eq!(result.reason.as_deref(), Some(reason));
+}
+
+#[test]
+fn a_trap_is_a_failure_at_the_imported_operation() {
+    let ws = Workspace::new("trap");
+    ws.write(
+        "lib.mb",
+        "pub fn square(x: u8) -> u8 {\n    return x * x;\n}\nproperty never(x: u8) { assert x > x; }\n",
+    );
+    ws.write(
+        "p.mb",
+        "import \"lib.mb\" as lib;\nproperty p(x: u8) { assert lib::square(x) >= x; }\n",
+    );
+    let (stream, property) = ws.property("");
+    assert_eq!(property.name, "p");
+    assert_eq!(counts(&property), ("failed", 17, 16, Some(17)));
+    let reason = property.reason.unwrap();
+    assert!(
+        reason.starts_with("for x = 16, it trapped: ArithmeticOverflow;"),
+        "{reason}"
+    );
+    let site = stream.diagnostics[0].site.as_ref().unwrap();
+    assert_eq!(
+        (site.path.as_str(), site.line, site.column),
+        ("lib.mb", 2, 12)
+    );
+    let declared = &stream.diagnostics[0].related[0];
+    assert_eq!((declared.path.as_str(), declared.line), ("p.mb", 2));
+}
+
+#[test]
+fn an_unfinished_domain_is_never_exhaustive_or_sampled() {
+    let ws = Workspace::new("unfinished");
+    for (inputs, total) in [
+        ("x: u32", "4294967296"),
+        ("x: u64, b: bool", "36893488147419103232"),
+        ("x: u256", "at least 2^128"),
+    ] {
+        ws.write(
+            "p.mb",
+            &format!("property p({inputs}) {{ assert x < 1000; }}"),
+        );
+        let (stream, property) = ws.property(" --max-cases 1000");
+        assert_eq!(counts(&property), ("incomplete", 1000, 1000, None));
+        assert!(property.reason.unwrap().contains(&format!("of {total} ")));
+        assert!(!stream.ok);
+    }
+
+    let mut chain = String::from("fn f0(x: u8) -> bool { return x == x; }\n");
+    for i in 1..300 {
+        chain += &format!("fn f{i}(x: u8) -> bool {{ return f{}(x); }}\n", i - 1);
+    }
+    ws.write(
+        "deep.mb",
+        &format!("{chain}property p(x: u8) {{ assert x < 3 || f299(x); }}\n"),
+    );
+    for engine in [" --profile researcher --gas 2000", " --interpreter"] {
+        let stream = ws.stream(&format!("test deep.mb --unified{engine}"));
+        assert_eq!(stream.status("property"), "incomplete");
+        let property = &stream.properties[0];
+        assert_eq!(counts(property), ("incomplete", 4, 3, None), "{property:?}");
+        let reason = property.reason.as_ref().unwrap();
+        assert!(reason.starts_with("for x = 3, it "), "{reason}");
+        assert!(reason.ends_with("; 3 of 256 case(s) completed"), "{reason}");
+    }
+}
+
+#[test]
+fn a_failed_test_does_not_hide_the_properties() {
+    let ws = Workspace::new("both");
+    let source = example("small_cap.mb");
+    ws.write("p.mb", &source.replace("cap(200) == 10", "cap(200) == 11"));
+    let (stream, property) = ws.property("");
+    assert_eq!(stream.status("test"), "failed");
+    assert_eq!(stream.status("property"), "passed");
+    assert_eq!(counts(&property), ("exhaustive", 256, 256, None));
+    assert!(!stream.ok);
+
+    for limit in ["0", "-1", "many", "18446744073709551616"] {
+        let command = format!("test absent.mb --unified --json --max-cases {limit}");
+        let out = ws.run(&command);
+        assert_eq!(out.status.code(), Some(1), "{command}");
+        assert!(out.stdout.is_empty(), "{command}");
+        let expected = format!("error: --max-cases needs a positive integer, got `{limit}`");
+        assert!(text(&out).contains(&expected), "{}", text(&out));
     }
 }
 
 #[test]
 fn the_selected_stages_follow_the_items_of_the_root() {
     let ws = Workspace::new("selection");
-    ws.write("cap.mb", SMALL_CAP);
+    let source = example("small_cap.mb");
+    let without_test = source.split("test ").next().unwrap();
+    ws.write("cap.mb", without_test);
     let stream = ws.stream("test cap.mb --unified");
+    assert!(stream.ok, "{stream:?}");
     assert_eq!(
         (stream.status("test"), stream.properties.len()),
         ("absent", 1)

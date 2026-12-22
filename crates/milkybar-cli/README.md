@@ -280,8 +280,8 @@ tests, or fails a test. `lang run` remains permissive on empty files.
 [unified language](../../docs/single-language/SPEC.md) when given `--unified`. The
 flag selects the frontend once; a rejected root is never retried as a legacy file.
 `check` and `run` without it are unchanged, and the other four need it.
-`examples/unified` holds a one-file and a two-file root, and `transfer.mb`, which
-sends integers.
+`examples/unified` holds a one-file and a two-file root, `transfer.mb`, which
+sends integers, and `small_cap.mb`, which states a property.
 
 ```sh
 milkybar check examples/unified/approval.mb --unified --all --profile default
@@ -299,10 +299,25 @@ property small_cap(x: u8) {
 }
 ```
 
-Every command type-checks them, but none evaluates them yet. `check`, `build` and `run`
-print `unchecked: property small_cap`. `test` also ends its `property` stage as
-`unsupported` and exits 1, so an unevaluated property never reads as a pass. Properties of
-an imported module are type-checked and otherwise ignored.
+Every command type-checks them, and only `test` evaluates them. `check`, `build` and `run`
+print `unchecked: property small_cap`. Properties of an imported module are type-checked
+and never run.
+
+`test` runs a property on its inputs one at a time, each in a fresh machine: integers
+upwards from 0, `false` before `true`, and the last input fastest. A property takes any
+number of `bool` and integer inputs. Every root property runs, even after a failed test.
+
+| Outcome | When | Property reads |
+|---|---|---|
+| `exhaustive` | every input completed | `ok: small_cap (all 256 case(s))` |
+| `failed` | an assertion was false or an operation trapped | the input, the counts and the site; later inputs do not run |
+| `incomplete` | the case limit, or a gas, memory, stack or call-depth limit, ended the run | the counts, such as 255 of 256 |
+
+Only `exhaustive` passes. `--max-cases N` sets the case limit of each property, 65536 by
+default, which covers a `u16` or two `u8` inputs. A larger domain runs up to the limit and
+is `incomplete`; inputs are never sampled. The JSON `property` record gives the counts of
+attempted and completed cases, the reason, and `failure_attempt`, the position of the
+failing input counted from 1. The VM and `--interpreter` report the same outcome.
 
 Functions, role computations and messages take `bool` and the integers `u8`, `u16`,
 `u32`, `u64`, `u128` and `u256`. An integer is sent as exactly its width, big-endian.
@@ -313,7 +328,7 @@ its site.
 | Command | Stages | Selects |
 |---|---|---|
 | `check` | `parse` `resolve` `type` `effects` `secrecy` | the whole root |
-| `check --all` | the same, `lower` `verify` | the protocol, every `pub fn` and every `test` of the root |
+| `check --all` | the same, `lower` `verify` | the protocol and every `pub fn`, `test` and `property` of the root |
 | `test` | the same, `lower` `verify` `test` (`--interpreter`: only `test`), then `property` if the root declares one | the root's tests, in source order, and its properties |
 | `build --out DIR [--entry NAME]` | the same, `lower` `verify` `publish` | the protocol, or the root's `pub fn NAME` |
 | `run FILE` | the same, `lower` `verify` `execute` | the protocol, one session with ordinary delivery |
@@ -324,8 +339,9 @@ its site.
 `secrecy` covers the code generated for role entries. If that code cannot be
 generated, a plain `check` and `test` warn that it is unchecked, and the commands that
 need it stop at `lower`. A stage is `passed`, `failed`,
-`unsupported` (valid, but not available here), `limited` (over a profile limit) or
-`skipped` after an earlier stage stopped. The exit code is 0 only when every stage
+`unsupported` (valid, but not available here), `limited` (over a profile limit),
+`incomplete` (a property without a failure whose inputs did not all run) or `skipped`
+after an earlier stage stopped. The exit code is 0 only when every stage
 passed, 3 when `run` exhausts a limit while executing, and 1 otherwise. No stage
 gives a protocol verdict.
 
