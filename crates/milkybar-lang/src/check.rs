@@ -383,6 +383,10 @@ impl<'a> Checker<'a> {
         }
     }
 
+    fn is_type(&self, name: &str) -> bool {
+        self.struct_ids.contains_key(name) || self.field_ids.contains_key(name)
+    }
+
     fn resolve_type(&mut self, t: &ast::Type, span: Span) -> Option<Type> {
         match t {
             ast::Type::U(b) => Some(Type::U(*b)),
@@ -403,11 +407,16 @@ impl<'a> Checker<'a> {
                     Some(Type::Field(self.field_ids[name]))
                 }
                 None => {
-                    self.errors.push(Diagnostic::error(
+                    let error = Diagnostic::error(
                         codes::UNKNOWN_NAME,
                         format!("unknown type `{name}`"),
                         span,
-                    ));
+                    );
+                    self.errors.push(if name.rsplit("::").next() == Some(crate::USIZE) {
+                        error.with_help("`usize` is only the type of a `const`; a size has type `u64` in an expression")
+                    } else {
+                        error
+                    });
                     None
                 }
             },
@@ -833,7 +842,16 @@ impl<'a> Checker<'a> {
     }
 
     fn eval_const_decl(&mut self, c: &ast::ConstDef) {
-        if let Some(ty) = self.resolve_type(&c.ty, c.span)
+        if c.ty.is_named(crate::USIZE) && !self.is_type(crate::USIZE) {
+            if let Some(n) = self.exact_size(&c.value, "`usize` constant") {
+                self.consts.push(ir::ConstDef {
+                    name: c.name.clone(),
+                    ty: Type::U(Bits::B64),
+                    value: ConstValue::Int(U256::from_u64(n), Bits::B64),
+                    span: c.span,
+                });
+            }
+        } else if let Some(ty) = self.resolve_type(&c.ty, c.span)
             && let Some(v) = self.eval_const(&c.value, Some(&ty))
             && let Some(v) = self.validate_const(v, &ty, &c.name, c.span)
         {

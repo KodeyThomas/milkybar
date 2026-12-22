@@ -2,7 +2,7 @@ use std::collections::{HashMap, HashSet};
 
 use crate::ast::{Block, Expr, Length, Place, Program, Stmt, Type};
 use crate::span::{Diagnostic, SourceMap, Span};
-use crate::{codes, ir, lexer, parser, stdlib};
+use crate::{USIZE, codes, constant, ir, lexer, parser, stdlib};
 
 pub const SOURCE: &str = "<source>";
 
@@ -424,8 +424,12 @@ fn flatten(modules: &[Module]) -> Result<(Program, Vec<usize>, Vec<Diagnostic>),
             let mut c = c.clone();
             let name = c.name.clone();
             c.name = r.ir_name(m, &c.name);
-            r.ty(&mut c.ty, c.span);
-            r.expr(&mut c.value);
+            if c.ty.is_named(USIZE) && !modules[m].items.contains_key(USIZE) {
+                r.constant(&mut c.value);
+            } else {
+                r.ty(&mut c.ty, c.span);
+                r.expr(&mut c.value);
+            }
             out.consts.push(c);
             uses.insert((m, name), r.take_uses());
         }
@@ -696,7 +700,20 @@ impl Resolver<'_> {
 
     fn length(&mut self, n: &mut Length) {
         if let Length::Expr(e) = n {
-            self.expr(e);
+            self.constant(e);
+        }
+    }
+
+    fn constant(&mut self, e: &mut Expr) {
+        match e {
+            Expr::Binary { op, lhs, rhs, .. } if constant::is_operator(*op) => {
+                self.constant(lhs);
+                self.constant(rhs);
+            }
+            Expr::Call { name, args, .. } if constant::is_size_function(name, args) => {
+                args.iter_mut().for_each(|a| self.constant(a));
+            }
+            _ => self.expr(e),
         }
     }
 

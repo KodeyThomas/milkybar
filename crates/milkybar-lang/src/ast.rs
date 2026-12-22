@@ -14,6 +14,12 @@ pub enum Type {
     Qualified(Label, Box<Self>),
 }
 
+impl Type {
+    pub(crate) fn is_named(&self, name: &str) -> bool {
+        matches!(self, Self::Named(n) if n == name)
+    }
+}
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Length {
     Literal(u64),

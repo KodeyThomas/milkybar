@@ -170,6 +170,48 @@ fn a_length_may_name_a_constant_that_needs_another_struct() {
 }
 
 #[test]
+fn a_usize_constant_is_an_exact_size_and_a_u64_value() {
+    let root = "import \"lib/a.mb\" as a;
+        const K: u8 = 3;
+        const N: usize = K - 5 + 6;
+        const MAX: usize = 18446744073709551615;
+        const FULL: usize = (MAX + 1) / 4611686018427387904;
+        const ROW: [u8; N] = [1, 2, 3, 4];
+        fn f(x: [u64; N], y: [u64; a::BYTES]) -> u64 { return len(x) + len(y) + N * 2; }
+        test \"t\" {
+            let n: u64 = N;
+            assert(n == len(ROW) && FULL == 4);
+            assert(f([0; 4], [0; 32]) == 44);
+            assert(MAX +% 1 == 0);
+        }";
+    let lib =
+        "const ORDER: u256 = 0xFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFEBAAEDCE6AF48A03BBFD25E8CD0364141;
+        pub const BYTES: usize = word_bits(ORDER) / 8;";
+    passes(&[("m.mb", root), ("lib/a.mb", lib)]);
+}
+
+#[test]
+fn size_functions_are_lengths() {
+    let root = "import \"lib/a.mb\" as a;
+        const N: u64 = 300;
+        fn f(x: [bool; bit_len(N)]) -> u64 { return len(x); }
+        struct S { x: [u8; (bit_len(N - 1) + 7) / 8] }
+        test \"t\" {
+            assert(f([true; 9]) == 9);
+            assert(len(S { x: [0; 2] }.x) == 2);
+            assert(len([0u8; bit_len(0)]) == 0);
+            assert(len([0u8; word_bits(N) / 64]) == 4);
+            assert(len(a::limbs([0; 8])) == 8);
+        }";
+    let lib = "const M: u256 = 0x1_0000_0000_0000_0000;
+        fn bit_len(x: u64) -> u64 { return x; }
+        pub fn limbs(x: [u32; word_bits(M) / 32]) -> [u32; 8] { return x; }
+        pub const USED: u64 = 1;
+        pub fn call() -> u64 { return bit_len(1); }";
+    passes(&[("m.mb", root), ("lib/a.mb", lib)]);
+}
+
+#[test]
 fn a_length_costs_nothing_from_the_budget_of_the_tables() {
     let src = "const N: u64 = 65533;
         const T: [u8; N] = [0; N];
@@ -287,6 +329,48 @@ fn a_bad_length_is_one_error_at_the_expression() {
             codes::OUT_OF_RANGE,
             "array length cannot be negative",
             "-1",
+        ),
+        (
+            &format!("struct S {{ a: [bool; {max}] }}"),
+            codes::OUT_OF_RANGE,
+            "array length 18446744073709551616 does not fit `u64`",
+            max,
+        ),
+        (
+            "struct S { a: [u8; bit_len(3) - 5] }",
+            codes::OUT_OF_RANGE,
+            "array length -3 does not fit `u64`",
+            "bit_len(3) - 5",
+        ),
+        (
+            "const N: u64 = 0; struct S { a: [u8; 1 + word_bits(N)] }",
+            codes::OUT_OF_RANGE,
+            "`bit_len` of the negative number -1 in a constant expression",
+            "word_bits(N)",
+        ),
+        (
+            "const N: usize = 4; const M: usize = 8 / (N - 4);",
+            codes::NOT_CONSTANT,
+            "division by zero in a constant expression",
+            "8 / (N - 4",
+        ),
+        (
+            &format!("const N: usize = {max};"),
+            codes::OUT_OF_RANGE,
+            "`usize` constant 18446744073709551616 does not fit `u64`",
+            max,
+        ),
+        (
+            "const N: usize = true;",
+            codes::TYPE_MISMATCH,
+            "`usize` constant must be an integer, found a `bool`",
+            "true",
+        ),
+        (
+            "fn f(n: usize) -> u64 { return 1; }",
+            codes::UNKNOWN_NAME,
+            "unknown type `usize`",
+            "n",
         ),
         (
             &format!("struct S {{ a: [u8; {max}u256] }}"),
