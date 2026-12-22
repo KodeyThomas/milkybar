@@ -50,12 +50,6 @@ const REFUSED: &[(&str, &str, &str, &str)] = &[
         "role Worker[2] = Counting(desk = A);",
         " }",
     ),
-    (
-        "Timed goals",
-        "protocol P { role A {} role B {} step s { A { let x = true; } A -> B: x; } ",
-        "threat { corrupt B after step s; }",
-        " }",
-    ),
     ("Helpers", "fn f(", "x: Scalar", ") {}"),
     (
         "Symmetric",

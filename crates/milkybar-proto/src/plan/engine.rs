@@ -224,16 +224,8 @@ impl<'a> Translator<'a> {
                     preview::Action::Send(send) => self.send(send, &mut actions)?,
                 }
             }
-            let mut roles = self.protocol.roles.iter();
-            let taken = RESERVED_NAMES.contains(&step.name.as_str())
-                || roles.any(|role| role.name == step.name);
-            let name = if taken {
-                format!("{}$$", step.name)
-            } else {
-                step.name.clone()
-            };
             steps.push(ast::StepDecl {
-                name: ident(name, step.span),
+                name: ident(self.engine_step(step), step.span),
                 items: actions,
                 span: at(step.extent),
             });
@@ -298,6 +290,17 @@ impl<'a> Translator<'a> {
             goals,
             span: at(self.protocol.extent),
         })
+    }
+
+    fn engine_step(&self, step: &preview::Step) -> String {
+        let mut roles = self.protocol.roles.iter();
+        let taken = RESERVED_NAMES.contains(&step.name.as_str())
+            || roles.any(|role| role.name == step.name);
+        if taken {
+            format!("{}$$", step.name)
+        } else {
+            step.name.clone()
+        }
     }
 
     fn role(&self, role: RoleRef) -> Ident {

@@ -30,7 +30,9 @@ use crate::wide::DEFAULT_INTEGER_BITS;
 use crate::{RESULT, USIZE, check as checker, codes, constant, draws, ir};
 
 pub use element::Element;
-pub use goal::{Claim, Goal, HeldValue, Leak, MAX_SESSIONS, Name, Network, Threat};
+pub use goal::{
+    Claim, Compromise, Corrupt, Goal, HeldValue, Leak, MAX_SESSIONS, Name, Network, Threat,
+};
 pub use group::{Curve, GroupLine};
 pub(crate) use hash::linked as linked_hash;
 pub use hash::{HashLine, Suite, encodes_operand, expand as expand_hashes, hashing_functions};
