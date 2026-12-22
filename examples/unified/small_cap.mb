@@ -1,0 +1,13 @@
+pub fn cap(x: u8) -> u8 {
+    let over = (x > 10u8) as u8;
+    return x * (1u8 - over) + 10u8 * over;
+}
+
+property small_cap(x: u8) {
+    assert cap(x) <= 10u8;
+}
+
+test "larger values become ten" {
+    assert cap(7) == 7;
+    assert cap(200) == 10;
+}
