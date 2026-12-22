@@ -1411,7 +1411,7 @@ fn a_role_cannot_assign_what_is_not_its_own_mutable_binding() {
             codes::UNKNOWN_NAME,
         ),
         ("A { let mut x = 2u8; }", codes::DUPLICATE),
-        ("A { if true { A -> B: z; } }", codes::SYNTAX),
+        ("A { if true { A -> B: z; } }", codes::EFFECT),
         ("A { return; }", codes::SYNTAX),
     ] {
         let error = load(&source(body))
