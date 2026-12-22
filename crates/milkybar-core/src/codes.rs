@@ -248,7 +248,7 @@ pub const REGISTRY: &[Code] = &[
     Code {
         code: LANG_LIMIT,
         title: "compile-time limit exceeded",
-        explanation: "A constant expression expands to more terms than the checker compares, a constant argument, integer type or field modulus has more bits than the profile allows, or the program needs too many instances of its generic items. The message gives the limit. Name a part of the expression with a `const`, split the definition, or select a profile that allows the width.",
+        explanation: "A constant expression expands to more terms than the checker compares or needs larger numbers than it computes with, a constant argument, integer type or field modulus has more bits than the profile allows, or the program needs too many instances of its generic items. The message gives the limit. Name a part of the expression with a `const`, split the definition, or select a profile that allows the width.",
     },
     Code {
         code: LANG_UNSATISFIED,

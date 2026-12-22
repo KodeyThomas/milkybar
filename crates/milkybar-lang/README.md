@@ -89,10 +89,12 @@ const BYTES: usize = word_bits(ORDER) / 8;
 fn encode(x: u256) -> [u8; BYTES] { .. }
 ```
 
-- The value of a `usize` constant, and a length that uses either function, is
-  computed over the exact integers with `+ - * / %`. A step may be negative or
-  larger than `u64`; only the result must fit. The constants in it may have
-  different widths.
+- The value of a `usize` constant, a length that uses either function, a field
+  modulus and the entries of its certificate are computed over the exact
+  integers with `+ - * / %`. A step may be negative or larger than `u64`; only
+  the result must fit. The constants in it may have different widths.
+- An expression that expands to more than 1,024 terms, or whose numbers need
+  more than 262,144 bits in total, is L0214.
 - The operands of `/`, `%`, `bit_len` and `word_bits(n)`'s `n - 1` must not be
   negative, and a divisor must not be zero.
 - In any other expression a `usize` constant is a `u64`.
