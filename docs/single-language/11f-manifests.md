@@ -25,8 +25,6 @@ A protocol that runs from source and from its build should fail in the same way.
 | Failure in an implementation of an operator | The implementation, not the operator that [M16](SPEC.md#operators-on-user-types) names | The map |
 | Blocked role | No place, instead of the send | The entry manifest |
 
-In addition, a build whose entry manifest or map has an unknown format is `failed`. [O7](SPEC.md#persistent-artifact-compatibility) requires `unsupported`, which the outer and the protocol manifest already give.
-
 ## What is delivered
 
 | Part | Rules and cases | Commit | Tests |
@@ -36,6 +34,7 @@ In addition, a build whose entry manifest or map has an unknown format is `faile
 | One source map per artifact | [O9](SPEC.md#persistent-artifact-compatibility) | `6de137b0` | [unified_cli.rs](../../crates/milkybar-cli/tests/unified_cli.rs) `a_build_shares_one_source_map_per_artifact_and_reads_older_ones` |
 | The contract mode | [O7](SPEC.md#persistent-artifact-compatibility), [F2](SPEC.md#properties) | `0630c20c` | The same file, `a_false_contract_rejects_an_entry_of_a_run_and_of_its_build` |
 | Threats and goals. What the format cannot record is unsupported. | [O9](SPEC.md#persistent-artifact-compatibility), C124 | `a495c637` | The same file, `c124_goals_change_no_run_and_a_build_records_them`, `a_build_refuses_a_declaration_that_its_manifest_cannot_record` |
+| An unknown format of an entry manifest or a map is `unsupported` | [O7](SPEC.md#persistent-artifact-compatibility), [S2](SPEC.md#status), C62, D5-5 | [#441](https://github.com/KodeyThomas/milkybar/pull/441) | The same file, `d5_5_an_unknown_entry_manifest_format_is_unsupported`, `d5_5_an_unknown_source_map_format_is_unsupported` |
 | Readers for legacy artifacts | [O7](SPEC.md#persistent-artifact-compatibility), C60 | `68bfbd65` | The same file, `c60_legacy_artifacts_keep_their_reader` |
 | The [library manifest](08-library.md#scope), from which the compiler embeds `std/` | [N1](SPEC.md#names) | `840ba7de`, `b5ebc2b4` | [stdlib_manifest.rs](../../crates/milkybar-lang/tests/stdlib_manifest.rs) `the_manifest_lists_every_library_file`, `a_bad_entry_is_rejected_by_name` |
 | The [project file](11a-project.md), stage D6 | [O10–O12](SPEC.md#project-files), C151–C159 | `ce7158ba` | [project.rs](../../crates/milkybar-cli/tests/unified/project.rs) |
@@ -77,7 +76,7 @@ The byte ranges, lines and columns are those of the example. The digest is cut, 
 
 ## Decisions
 
-D5 implements every row. The related sites of calls follow once D4 has landed.
+D5 implements every row. D5-5 is [delivered](#what-is-delivered). The related sites of calls follow once D4 has landed.
 
 | Decision | Rule | Cases |
 |---|---|---|
@@ -105,7 +104,7 @@ D5 implements every row. The related sites of calls follow once D4 has landed.
 
 ## Implementation
 
-1. Report an unknown nested format as `unsupported`. This is independent of the rest and needs no approval, because O7 already requires it.
+1. Report an unknown nested format as `unsupported`. This is [delivered](#what-is-delivered). It needed no approval, because O7 already requires it.
 2. Write and read the two formats in [exec.rs](../../crates/milkybar-cli/src/exec.rs), next to the current ones. Keep one reader for each file and turn both versions into the same value.
 3. Let `run_build` in [unified.rs](../../crates/milkybar-cli/src/unified.rs) place its findings as a run from source does. Both should share the code that turns a cause into a finding, so that they cannot differ. Remove the line from the message where a site replaces it.
 4. After D4, find the open calls of a failed entry by the same second execution, with the sites of the map.
