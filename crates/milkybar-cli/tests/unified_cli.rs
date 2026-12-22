@@ -650,6 +650,107 @@ fn exhausted_limits_are_not_failures_of_the_program() {
     assert!(ws.stream(&format!("check wide.mb {larger}")).ok);
 }
 
+#[test]
+fn o3_an_oversized_entry_is_reported_at_its_largest_value() {
+    let ws = Workspace::new("oversized");
+    let sent = |len: usize| {
+        format!(
+            "protocol P {{\n role A {{}} role B {{}}\n step s {{\n  A {{ let on = true;\n    \
+             let big = [0u8; {len}]; }}\n  A -> B: big;\n  B {{ let r = big[0u64] == 0u8; }}\n }}\n \
+             verify B {{ assert r; }}\n}}\n"
+        )
+    };
+    let received = "protocol P {
+ role A { let x = [0u8; 10000]; } role C { let y = [0u8; 8000]; }
+ role B { let own = [0u8; 5000]; }
+ step s {
+  C -> B: y;
+  A -> B: x;
+  B { let r = x[0u64] == own[0u64]; }
+ }
+}
+";
+    let grouped = |len: usize, setup: &str, step: &str| {
+        format!(
+            "protocol P {{ group G = Ristretto255;\n role A {{\n  let big = [0u8; {len}]; {setup}\n \
+             }}\n step s {{ A {{ {step} }} }}\n}}\n"
+        )
+    };
+    let cases = [
+        (
+            grouped(32768, "let P = G;", "let on = true;"),
+            "verify",
+            "V0004",
+            (3, 3),
+            "`A_setup` needs 1029 stack words",
+            "`big` of type `[u8; 32768]` takes 1024",
+        ),
+        (
+            grouped(32704, "", "let x = random(Scalar);"),
+            "verify",
+            "V0004",
+            (3, 3),
+            "`A_step_s_0` needs 1025 stack words",
+            "`big` of type `[u8; 32704]` takes 1022",
+        ),
+        (
+            sent(60000),
+            "verify",
+            "V0004",
+            (5, 5),
+            "`A_step_s_0` needs 3751 stack words",
+            "`big` of type `[u8; 60000]` takes 1875",
+        ),
+        (
+            sent(16383),
+            "verify",
+            "V0004",
+            (5, 5),
+            "`A_step_s_0` needs 1025 stack words",
+            "`big` of type `[u8; 16383]` takes 512",
+        ),
+        (
+            sent(3_000_000),
+            "lower",
+            "L0462",
+            (5, 5),
+            "`A_step_s_0` needs 187501 stack words",
+            "`big` of type `[u8; 3000000]` takes 93750",
+        ),
+        (
+            received.into(),
+            "verify",
+            "V0004",
+            (6, 11),
+            "`B_step_s_0` needs 1282 stack words",
+            "`x` of type `[u8; 10000]` takes 313",
+        ),
+    ];
+    for (source, stage, code, (line, column), needed, largest) in cases {
+        ws.write("big.mb", &source);
+        assert!(ws.stream("check big.mb --unified").ok);
+        for command in [
+            "check big.mb --unified --all",
+            "build big.mb --unified --out o",
+        ] {
+            let stream = ws.stream(command);
+            assert_eq!(stream.status(stage), "limited", "{command}");
+            assert_eq!(stream.sites(), [(stage, code, line, column)], "{command}");
+            let message = &stream.diagnostics[0].message;
+            for needle in [
+                needed,
+                "the `default` profile allows 1024 per frame",
+                largest,
+            ] {
+                assert!(message.contains(needle), "{message}");
+            }
+        }
+        assert!(!ws.0.join("o").exists());
+    }
+    ws.write("big.mb", &sent(16000));
+    ws.passes("build big.mb --unified --out o");
+}
+
 const TRANSFER: &str = "protocol Transfer
   [quote] Bank -> Payer send rate: 0102
   [pay] Payer -> Bank send total: 00000000000fa708

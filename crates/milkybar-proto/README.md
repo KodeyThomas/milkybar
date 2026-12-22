@@ -332,6 +332,11 @@ never a program. The secrecy check then runs as it does for `milkybar compile`.
   the user's files. The whole check is `verify_global`, in an artifact of its own, with one
   state parameter `state_ROLE` for each role it reads. It loads only the bindings it reads,
   runs after every other entry and is left out if one of those roles has stopped.
+- `Direct::oversized(error)` turns an error of `lower` about the stack words of an entry into
+  the entry, the words it needs and its largest binding or message. A buffer takes one word
+  for 32 bytes: the state, the inbox and the draws are arguments, and the new state with the
+  outbox is the result. Any other error, such as a called function with too many words, gives
+  `None`.
 - `Direct::with_contracts()` gives the same protocol with the contracts of the functions its
   entries call turned into assertions, by `milkybar_lang::contract::enforce`.
 - `Direct::run_with(exec, draws, network)` also takes the source of the draws. It is asked

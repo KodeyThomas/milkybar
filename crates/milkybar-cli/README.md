@@ -409,6 +409,11 @@ functions, tests, properties and structures, not to roles. `secrecy` checks them
 module, and `build --entry` refuses a function whose result may be secret, because the
 manifest cannot say so.
 
+An entry of a role holds its state, its draws and the messages it receives or sends in the
+stack words of one frame, 32 bytes to a word. If they do not fit the profile, `check --all`,
+`build` and `run` stop at `verify` as `limited`. The error names the entry, the words it needs,
+the limit and the largest value, at the binding or the message of that value.
+
 A `type` item names a type. `type Count = u64;` is another name for `u64`.
 `type OrderId = distinct u64;` is a new type that no other type can replace:
 

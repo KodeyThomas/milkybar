@@ -1,4 +1,5 @@
 mod repr;
+mod size;
 mod stmt;
 
 use std::collections::HashSet;
@@ -27,6 +28,7 @@ use crate::{
 
 pub use repr::Repr;
 use repr::{Offset, Source, Target};
+pub use size::Oversized;
 use stmt::Lowering;
 
 const PRODUCT: &str = "the product of a generator with a drawn scalar is public";
@@ -45,6 +47,7 @@ pub struct Direct<'p> {
     pub(crate) groups: Vec<GroupLine>,
     pub(crate) backend: &'static Backend,
     pub(crate) state: Vec<Vec<Repr>>,
+    bound: Vec<Vec<Span>>,
     pub(crate) wire: Vec<Repr>,
     pub(crate) drawn: Vec<Repr>,
     pub(crate) secret_checks: Vec<Span>,
@@ -119,6 +122,7 @@ impl<'p> Direct<'p> {
             groups,
             backend,
             state: layout.state,
+            bound: layout.bound,
             drawn: (plan.sequence.draws.iter())
                 .map(|&binding| plan.reprs[binding].underlying().clone())
                 .collect(),
@@ -227,6 +231,7 @@ impl<'p> Direct<'p> {
 struct Layout {
     roles: Vec<Role>,
     state: Vec<Vec<Repr>>,
+    bound: Vec<Vec<Span>>,
     messages: Vec<Message>,
     schedule: Vec<Call>,
     global_verify: Option<GlobalVerify>,
@@ -246,8 +251,10 @@ impl Layout {
             })
             .collect();
         let mut state = vec![Vec::new(); roles.len()];
+        let mut bound = vec![Vec::new(); roles.len()];
         for (binding, repr) in s.bindings.iter().zip(&plan.reprs) {
             state[binding.role].push(repr.clone());
+            bound[binding.role].push(binding.span);
         }
         let stored = s.bindings.iter().zip(&plan.types).zip(&plan.flow.labels);
         for ((binding, &ty), &label) in stored {
@@ -341,6 +348,7 @@ impl Layout {
         Self {
             roles,
             state,
+            bound,
             messages,
             schedule,
             global_verify,
