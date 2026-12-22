@@ -41,6 +41,8 @@ Fallible operations return a struct with an `ok` flag. Each file has standalone 
 
 `scripts/check-lang-libs.sh [--public] [--tier-a] [--negative]` checks `keccak`, `secp256k1`, `ed25519`, `ristretto255` and both protocol adapters (the `mb_protocol` suites) against the conformance vectors (RFC 9496 appendix A included; the `mb_protocol` and `mb_protocol_secp256k1` vectors come from running the protocol runtime); `scripts/check-lang-signatures.py [--tier-b]` checks the signature libraries. `scripts/check-lower-libs.sh` runs every library through the bytecode compiler against the interpreter.
 
+**Counters.** `counter.mb` holds the type `Counter` of a unified protocol (Y12 of the specification): `next(c)` adds one and rejects at 2^64 - 1, `be_bytes(c)` gives the eight big-endian bytes, and `item(c)` frames them for a hash. The compiler loads it, and a unified module outside the library cannot import it. No function traps, and their control flow does not depend on the count, except that `next` rejects at the maximum.
+
 ## Adding a module
 
 No Rust file changes.
