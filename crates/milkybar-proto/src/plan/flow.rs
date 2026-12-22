@@ -3,7 +3,7 @@ use std::collections::{BTreeMap, BTreeSet, HashMap};
 
 use milkybar_lang::ast::UnOp;
 use milkybar_lang::ir::{self, Block, Builtin, Expr, FieldFn, Place, Stmt};
-use milkybar_lang::preview::group;
+use milkybar_lang::preview::{Curve, group};
 use milkybar_lang::secrecy::{Reached, Unreleased};
 use milkybar_lang::{Diagnostic, Span, Type};
 
@@ -188,13 +188,14 @@ struct Tracker<'a> {
 
 pub(super) fn track(
     program: &ir::Program,
+    curve: Option<Curve>,
     declared: &Unreleased<'_>,
     sequence: &Sequence<Stmt>,
     global: Option<&Global<Stmt>>,
     origins: &[Origin],
 ) -> Result<Flow, Diagnostic> {
-    let scalar = group::item("Scalar");
-    let scalar = program.fields.iter().position(|f| f.name == scalar);
+    let scalar = curve.map(|curve| curve.item("Scalar"));
+    let scalar = scalar.and_then(|name| program.fields.iter().position(|f| f.name == name));
     let mut tracker = Tracker {
         used: Used::new(program)?,
         sequence,

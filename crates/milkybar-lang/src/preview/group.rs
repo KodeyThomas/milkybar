@@ -1,27 +1,87 @@
 use std::sync::LazyLock;
 
 use crate::ast::Expr;
+use crate::ir::ByteOrder;
 use crate::module::{compile_root, std_file};
 use crate::span::{Diagnostic, Span};
+use crate::types::Type;
 use crate::value::Value;
 use crate::{InterpOptions, U256, call_function, codes, ir};
-pub const MODULE: &str = "std/groups/ristretto255.mb";
 
 pub(super) const DIRECTORY: &str = "std/groups/";
 
-const CURVE: &str = "std/ed25519.mb";
 const DERIVED: &str = "generator::";
-const RISTRETTO255: &str = "Ristretto255";
 const HASH: &str = "sha256";
-const CATALOG: [(&str, &str); 2] = [
-    (RISTRETTO255, "ristretto255"),
-    ("Secp256k1", "sec1_compressed"),
-];
 
-static LIBRARY: LazyLock<ir::Program> = LazyLock::new(|| {
-    let loaded = compile_root(MODULE, std_file);
-    loaded.program.expect("the embedded module checks")
-});
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Curve {
+    Ristretto255,
+    Secp256k1,
+}
+
+impl Curve {
+    const ALL: [Self; 2] = [Self::Ristretto255, Self::Secp256k1];
+
+    pub fn named(name: &str) -> Option<Self> {
+        Self::ALL.into_iter().find(|curve| curve.name() == name)
+    }
+
+    pub fn of(lines: &[GroupLine]) -> Option<Self> {
+        lines.first().and_then(|line| Self::named(&line.curve.0))
+    }
+
+    pub fn name(self) -> &'static str {
+        match self {
+            Self::Ristretto255 => "Ristretto255",
+            Self::Secp256k1 => "Secp256k1",
+        }
+    }
+
+    fn encoding(self) -> &'static str {
+        match self {
+            Self::Ristretto255 => "ristretto255",
+            Self::Secp256k1 => "sec1_compressed",
+        }
+    }
+
+    pub(super) fn module(self) -> &'static str {
+        match self {
+            Self::Ristretto255 => "std/groups/ristretto255.mb",
+            Self::Secp256k1 => "std/groups/secp256k1.mb",
+        }
+    }
+
+    pub fn item(self, name: &str) -> String {
+        format!("{}::{name}", self.module())
+    }
+
+    pub fn scalar_order(self) -> ByteOrder {
+        match self {
+            Self::Ristretto255 => ByteOrder::Little,
+            Self::Secp256k1 => ByteOrder::Big,
+        }
+    }
+
+    pub fn scalar_draw_len(self) -> usize {
+        match self {
+            Self::Ristretto255 => 64,
+            Self::Secp256k1 => 48,
+        }
+    }
+
+    fn library(self) -> &'static ir::Program {
+        static LIBRARIES: [LazyLock<ir::Program>; 2] = [
+            LazyLock::new(|| Curve::Ristretto255.compile()),
+            LazyLock::new(|| Curve::Secp256k1.compile()),
+        ];
+        &LIBRARIES[self as usize]
+    }
+
+    fn compile(self) -> ir::Program {
+        let loaded = compile_root(self.module(), std_file);
+        loaded.program.expect("the embedded module checks")
+    }
+}
 
 pub type Name = (String, Span);
 
@@ -32,15 +92,22 @@ pub struct GroupLine {
     pub clauses: Option<(Name, Name)>,
     pub span: Span,
 }
-pub fn item(name: &str) -> String {
-    format!("{MODULE}::{name}")
+
+pub fn split_item(name: &str) -> Option<(Curve, &str)> {
+    Curve::ALL.into_iter().find_map(|curve| {
+        let member = name.strip_prefix(curve.module())?.strip_prefix("::")?;
+        Some((curve, member))
+    })
 }
+
 pub fn member(name: &str) -> Option<&str> {
-    name.strip_prefix(MODULE)?.strip_prefix("::")
+    split_item(name).map(|(_, member)| member)
 }
 
 pub fn without_module(text: &str) -> String {
-    text.replace(&item(""), "")
+    (Curve::ALL.into_iter()).fold(text.to_string(), |text, curve| {
+        text.replace(&curve.item(""), "")
+    })
 }
 
 pub(super) fn name_as_written(error: &mut Diagnostic) {
@@ -67,13 +134,14 @@ pub fn generator_scalar(e: &ir::Expr) -> Option<&ir::Expr> {
     }
 }
 
-pub(super) fn constant(index: usize, name: &str) -> String {
+pub(super) fn constant(curve: Curve, index: usize, name: &str) -> String {
     if index == 0 {
-        item("GENERATOR")
+        curve.item("GENERATOR")
     } else {
         format!("{DERIVED}{name}")
     }
 }
+
 pub(super) fn check(lines: &[GroupLine]) -> Result<(), Diagnostic> {
     let mut first = None;
     let mut unnamed = false;
@@ -83,7 +151,11 @@ pub(super) fn check(lines: &[GroupLine]) -> Result<(), Diagnostic> {
         if curve != first {
             return Err(Diagnostic::error(
                 codes::GROUP_CONFLICT,
-                format!("this declaration names the group `{curve}`, an earlier one `{first}`"),
+                format!(
+                    "this declaration names the group `{}`, an earlier one `{}`",
+                    curve.name(),
+                    first.name()
+                ),
                 line.span,
             )
             .with_help("every `group` line must name the same group, encoding and hash"));
@@ -96,7 +168,7 @@ pub(super) fn check(lines: &[GroupLine]) -> Result<(), Diagnostic> {
             ));
         }
     }
-    match lines.iter().find(|line| line.curve.0 != RISTRETTO255) {
+    match lines.iter().find(|line| line.curve.0 != "Ristretto255") {
         Some(line) => Err(Diagnostic::error(
             codes::UNSUPPORTED,
             format!(
@@ -109,24 +181,25 @@ pub(super) fn check(lines: &[GroupLine]) -> Result<(), Diagnostic> {
     }
 }
 
-fn resolve(line: &GroupLine) -> Result<&'static str, Diagnostic> {
+fn resolve(line: &GroupLine) -> Result<Curve, Diagnostic> {
     let invalid = |message: String, at| Diagnostic::error(codes::GROUP_DECL, message, at);
     let (name, at) = &line.curve;
-    let Some((curve, encoding)) = CATALOG.into_iter().find(|(curve, _)| curve == name) else {
+    let Some(curve) = Curve::named(name) else {
         return Err(invalid(format!("unknown group `{name}`"), *at)
             .with_help("the catalog has: Ristretto255, Secp256k1"));
     };
+    let encoding = curve.encoding();
     let Some(((written, encoding_at), (hash, hash_at))) = &line.clauses else {
-        if curve == RISTRETTO255 {
+        if curve == Curve::Ristretto255 {
             return Ok(curve);
         }
         let message = format!("group `{name}` needs an explicit encoding and hash");
         return Err(invalid(message, *at).with_help(format!(
-            "write `group G = {curve} encoding {encoding} hash {HASH};`"
+            "write `group G = {name} encoding {encoding} hash {HASH};`"
         )));
     };
     if written != encoding {
-        let message = if CATALOG.iter().any(|(_, known)| known == written) {
+        let message = if Curve::ALL.iter().any(|known| known.encoding() == written) {
             format!("encoding `{written}` is not an encoding of group `{name}`")
         } else {
             format!("unknown encoding `{written}`")
@@ -138,37 +211,49 @@ fn resolve(line: &GroupLine) -> Result<&'static str, Diagnostic> {
     }
     Ok(curve)
 }
-pub(super) fn derived(index: usize, name: &str, span: Span) -> Expr {
+
+pub(super) fn derived(curve: Curve, index: usize, name: &str, span: Span) -> Expr {
+    let library = curve.library();
     let args = vec![
         Value::Int(U256::from_u64(index as u64)),
         Value::Bytes(name.as_bytes().to_vec()),
     ];
-    let point = call_function(&LIBRARY, "derive", args, &InterpOptions::default());
-    let Ok(Value::Struct(point)) = point else {
-        panic!("the derivation of a generator is total")
-    };
-    let [Value::Struct(coordinates)] = &point[..] else {
-        unreachable!("a point holds its coordinates")
-    };
-    let fields = (["x", "y", "z", "t"].iter().zip(coordinates)).map(|(field, value)| {
-        let Value::Int(value) = value else {
-            unreachable!("a coordinate is an integer")
-        };
-        let value = Expr::Int {
+    let point = call_function(library, "derive", args, &InterpOptions::default());
+    let point = point.unwrap_or_else(|_| panic!("the derivation of a generator is total"));
+    let ty = &library
+        .function("derive")
+        .expect("every group derives generators")
+        .ret;
+    literal(curve, library, &point, ty, span)
+}
+
+fn literal(curve: Curve, library: &ir::Program, value: &Value, ty: &Type, span: Span) -> Expr {
+    match (value, ty) {
+        (Value::Struct(values), Type::Struct(id)) => {
+            let def = &library.structs[*id];
+            let fields = def.fields.iter().zip(values).map(|((name, ty), value)| {
+                let value = literal(curve, library, value, ty, span);
+                (name.clone(), value)
+            });
+            Expr::StructLit {
+                name: if def.name.contains("::") {
+                    def.name.clone()
+                } else {
+                    curve.item(&def.name)
+                },
+                fields: fields.collect(),
+                span,
+            }
+        }
+        (Value::Int(value), _) => Expr::Int {
             value: (*value).into(),
             ty: None,
             span,
-        };
-        ((*field).to_string(), value)
-    });
-    let at = Expr::StructLit {
-        name: format!("{CURVE}::EPoint"),
-        fields: fields.collect(),
-        span,
-    };
-    Expr::StructLit {
-        name: item("Point"),
-        fields: vec![("at".into(), at)],
-        span,
+        },
+        (Value::Bool(value), _) => Expr::Bool {
+            value: *value,
+            span,
+        },
+        _ => unreachable!("a point holds its coordinates"),
     }
 }
