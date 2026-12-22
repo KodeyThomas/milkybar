@@ -38,12 +38,14 @@ fn parts<const B: usize>(
 ) -> [Int<B>; 3] {
     return match q {
         Result::Ok(q) => [0, rational::Rational::numerator(q), rational::Rational::denominator(q)],
-        Result::Err(e) => match e {
-            algebra::ArithmeticError::ZeroDenominator => [1, 0, 0],
-            algebra::ArithmeticError::DivisionByZero => [2, 0, 0],
-            algebra::ArithmeticError::OutOfRange => [3, 0, 0],
-        },
+        Result::Err(e) => [kind(e), 0, 0],
     };
+}
+fn kind<const B: usize>(e: algebra::ArithmeticError) -> Int<B> {
+    if e == algebra::ArithmeticError::ZeroDenominator { return 1; }
+    if e == algebra::ArithmeticError::DivisionByZero { return 2; }
+    if e == algebra::ArithmeticError::OutOfRange { return 3; }
+    return 4;
 }
 ";
 
