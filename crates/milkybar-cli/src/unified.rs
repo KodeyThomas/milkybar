@@ -1,4 +1,5 @@
 mod bundle;
+pub mod project;
 mod property;
 mod report;
 mod session;
@@ -100,11 +101,11 @@ pub fn requested(cmd: &str, args: &Args) -> bool {
     let unified = args.has("--unified");
     let (misplaced, why): (&[&str], _) = match (cmd, unified) {
         ("check", false) => (
-            &["--all", "--profile", "--gas", "--contracts"],
+            &["--all", "--profile", "--gas", "--contracts", "--project"],
             "needs --unified",
         ),
         ("run", false) => (
-            &["--json", "--stdin-filename", "--contracts"],
+            &["--json", "--stdin-filename", "--contracts", "--project"],
             "needs --unified",
         ),
         ("run", true) => (
@@ -132,120 +133,172 @@ pub fn requested(cmd: &str, args: &Args) -> bool {
     unified
 }
 
-pub fn main(cmd: &str, args: &Args) -> ! {
-    let path = args.operands[0].as_str();
-    let stdin_filename = args.value("--stdin-filename");
-    if stdin_filename.is_some() && path != "-" {
-        usage(cmd, "--stdin-filename can only be used with `-`");
+fn refuse_profile(cmd: &str, args: &Args, why: &str) {
+    if args.has("--profile") || args.has("--gas") {
+        usage(cmd, &format!("`--profile` and `--gas` {why}"));
     }
-    let (name, gas) = (args.value("--profile"), args.value("--gas"));
-    let profile = || named_profile(cmd, name, gas, None);
-    let refuse_profile = |why: &str| {
-        if name.is_some() || gas.is_some() {
-            usage(cmd, &format!("`--profile` and `--gas` {why}"));
+}
+
+struct Request<'a> {
+    command: &'a str,
+    path: &'a str,
+    stdin_filename: Option<&'a str>,
+    action: Action<'a>,
+    contracts: bool,
+    json: bool,
+}
+
+impl<'a> Request<'a> {
+    fn from_flags(cmd: &'a str, args: &'a Args) -> Self {
+        let path = args.operands[0].as_str();
+        if args.has("--stdin-filename") && path != "-" {
+            usage(cmd, "--stdin-filename can only be used with `-`");
         }
-    };
-    let seed = args.value("--seed").map(|raw| {
-        parse_seed_arg(raw)
-            .unwrap_or_else(|_| usage(cmd, "--seed needs 0x plus 64 lowercase hex digits"))
-    });
-    let contracts = args.has("--contracts");
-    let action = match cmd {
-        "check" if args.has("--all") => Action::Check(Some(profile())),
-        "check" => {
-            refuse_profile("need --all");
-            if contracts {
-                usage(cmd, "`--contracts` needs --all");
+        let (name, gas) = (args.value("--profile"), args.value("--gas"));
+        let out = args.value("--out").map(Path::new);
+        Self::new(cmd, args, path, args.value("--entry"), out, || {
+            named_profile(cmd, name, gas, None)
+        })
+    }
+
+    fn new(
+        cmd: &'a str,
+        args: &'a Args,
+        path: &'a str,
+        entry: Option<&'a str>,
+        out: Option<&'a Path>,
+        profile: impl Fn() -> Profile,
+    ) -> Self {
+        let seed = args.value("--seed").map(|raw| {
+            parse_seed_arg(raw)
+                .unwrap_or_else(|_| usage(cmd, "--seed needs 0x plus 64 lowercase hex digits"))
+        });
+        let contracts = args.has("--contracts");
+        let action = match cmd {
+            "check" if args.has("--all") => Action::Check(Some(profile())),
+            "check" => {
+                refuse_profile(cmd, args, "need --all");
+                if contracts {
+                    usage(cmd, "`--contracts` needs --all");
+                }
+                Action::Check(None)
             }
-            Action::Check(None)
-        }
-        "test" => {
-            let count = |flag: &str| {
-                args.value(flag).map(|raw| {
-                    let count = raw.parse().ok().filter(|n| *n > 0);
-                    count.unwrap_or_else(|| {
-                        usage(
-                            cmd,
-                            &format!("{flag} needs a positive integer, got `{raw}`"),
-                        )
+            "test" => {
+                let count = |flag: &str| {
+                    args.value(flag).map(|raw| {
+                        let count = raw.parse().ok().filter(|n| *n > 0);
+                        count.unwrap_or_else(|| {
+                            usage(
+                                cmd,
+                                &format!("{flag} needs a positive integer, got `{raw}`"),
+                            )
+                        })
                     })
-                })
-            };
-            let (max_cases, samples) = (count("--max-cases"), count("--samples"));
-            let sampler = args.value("--sampler");
-            if let Some(unknown) = sampler.filter(|id| *id != UNIFORM_V1) {
-                let message = format!("unknown sampler `{unknown}`; the sampler is `{UNIFORM_V1}`");
-                usage(cmd, &message);
+                };
+                let (max_cases, samples) = (count("--max-cases"), count("--samples"));
+                let sampler = args.value("--sampler");
+                if let Some(unknown) = sampler.filter(|id| *id != UNIFORM_V1) {
+                    let message =
+                        format!("unknown sampler `{unknown}`; the sampler is `{UNIFORM_V1}`");
+                    usage(cmd, &message);
+                }
+                if samples.is_none() && (sampler.is_some() || seed.is_some()) {
+                    usage(cmd, "`--sampler` and `--seed` need --samples");
+                }
+                if samples.is_some() && max_cases.is_some() {
+                    usage(
+                        cmd,
+                        "`--max-cases` limits an enumeration and cannot be used with --samples",
+                    );
+                }
+                let interpreter = args.has("--interpreter");
+                if interpreter {
+                    refuse_profile(cmd, args, "cannot be used with --interpreter");
+                }
+                Action::Test {
+                    profile: (!interpreter).then(profile),
+                    max_cases: max_cases.unwrap_or(MAX_CASES),
+                    samples: samples.map(|requested| Samples { requested, seed }),
+                }
             }
-            if samples.is_none() && (sampler.is_some() || seed.is_some()) {
-                usage(cmd, "`--sampler` and `--seed` need --samples");
+            "build" => Action::Build {
+                entry,
+                out: out.unwrap_or_else(|| usage(cmd, "missing --out DIR")),
+                profile: profile(),
+            },
+            "run" => Action::Run {
+                profile: profile(),
+                seed,
+            },
+            "audit" => Action::Audit,
+            "inspect" if args.has("--ir") => Action::Inspect,
+            "inspect" => usage(cmd, "missing --ir"),
+            _ => unreachable!("`requested` knows every unified command"),
+        };
+        Self {
+            command: cmd,
+            path,
+            stdin_filename: args.value("--stdin-filename"),
+            action,
+            contracts,
+            json: args.has("--json"),
+        }
+    }
+
+    fn fulfil(&self) -> i32 {
+        let input = crate::root::read_input(self.path, self.stdin_filename);
+        let display = self.stdin_filename.unwrap_or(if self.path == "-" {
+            crate::root::STDIN_DISPLAY
+        } else {
+            self.path
+        });
+        let root = crate::root::logical_root(display.to_string());
+        let started = Instant::now();
+        let loaded = input.map(|(_, text)| {
+            preview::check(&root, |path| crate::root::module_text(&root, &text, path))
+        });
+        phase("check", started);
+        let stages = self.action.stages(loaded.as_ref().ok());
+        let mut report = Report::begin(self.command, &root, stages, self.json);
+        match loaded {
+            Ok(loaded) => perform(&mut report, &self.action, self.contracts, &root, loaded),
+            Err(message) => {
+                report.settle(Stage::Parse, &[unread(message)], &SourceMap::default());
             }
-            if samples.is_some() && max_cases.is_some() {
+        }
+        work_counts();
+        report.finish()
+    }
+}
+
+pub fn main(cmd: &str, args: &Args) -> ! {
+    if let Some(file) = args.value("--project") {
+        project::main(cmd, args, file);
+    }
+    let request = Request::from_flags(cmd, args);
+    let path = Path::new(request.path);
+    let status = match request.action {
+        Action::Run { seed, .. } if path.is_dir() => {
+            refuse_profile(
+                cmd,
+                args,
+                "cannot change a finished build, which records its own profile",
+            );
+            if request.contracts {
                 usage(
                     cmd,
-                    "`--max-cases` limits an enumeration and cannot be used with --samples",
+                    "`--contracts` cannot change a finished build, which records its own mode",
                 );
             }
-            let interpreter = args.has("--interpreter");
-            if interpreter {
-                refuse_profile("cannot be used with --interpreter");
-            }
-            Action::Test {
-                profile: (!interpreter).then(profile),
-                max_cases: max_cases.unwrap_or(MAX_CASES),
-                samples: samples.map(|requested| Samples { requested, seed }),
-            }
+            run_build(path, request.json, seed)
         }
-        "build" => Action::Build {
-            entry: args.value("--entry"),
-            out: args
-                .value("--out")
-                .map_or_else(|| usage(cmd, "missing --out DIR"), Path::new),
-            profile: profile(),
-        },
-        "run" => Action::Run {
-            profile: profile(),
-            seed,
-        },
-        "audit" => Action::Audit,
-        "inspect" if args.has("--ir") => Action::Inspect,
-        "inspect" => usage(cmd, "missing --ir"),
-        _ => unreachable!("`requested` knows every unified command"),
+        _ => request.fulfil(),
     };
-    let json = args.has("--json");
-    if matches!(action, Action::Run { .. }) && Path::new(path).is_dir() {
-        refuse_profile("cannot change a finished build, which records its own profile");
-        if contracts {
-            usage(
-                cmd,
-                "`--contracts` cannot change a finished build, which records its own mode",
-            );
-        }
-        process::exit(run_build(Path::new(path), json, seed));
-    }
-    let input = crate::root::read_input(path, stdin_filename);
-    let display = stdin_filename.unwrap_or(if path == "-" {
-        crate::root::STDIN_DISPLAY
-    } else {
-        path
-    });
-    let root = crate::root::logical_root(display.to_string());
-    let started = Instant::now();
-    let loaded = input.map(|(_, text)| {
-        preview::check(&root, |path| crate::root::module_text(&root, &text, path))
-    });
-    phase("check", started);
-    let stages = action.stages(loaded.as_ref().ok());
-    let mut report = Report::begin(cmd, &root, stages, json);
-    match loaded {
-        Ok(loaded) => perform(&mut report, &action, contracts, &root, loaded),
-        Err(message) => {
-            let unread = Finding::unplaced(Status::Failed, codes::UNREADABLE_ROOT, message);
-            report.settle(Stage::Parse, &[unread], &SourceMap::default());
-        }
-    }
-    work_counts();
-    process::exit(report.finish())
+    process::exit(status)
+}
+
+pub fn unread(message: String) -> Finding {
+    Finding::unplaced(Status::Failed, codes::UNREADABLE_ROOT, message)
 }
 
 fn source_finding(d: Diagnostic) -> Finding {
@@ -257,7 +310,7 @@ fn source_finding(d: Diagnostic) -> Finding {
     Finding::at(status, d)
 }
 
-type Findings = Vec<(Stage, Finding)>;
+pub type Findings = Vec<(Stage, Finding)>;
 
 fn analyse(root: &str, loaded: Loaded) -> Result<(Program, Findings), (SourceMap, Findings)> {
     let stage = |d: &Diagnostic| loaded.stage(d);
@@ -290,6 +343,61 @@ fn analyse(root: &str, loaded: Loaded) -> Result<(Program, Findings), (SourceMap
             }
         }
         Err(errors) => Err((loaded.sources, staged(errors).collect())),
+    }
+}
+
+/// The code generated for the role entries, if there is a protocol and it can be generated, and
+/// why it cannot. What that code leaks is added to `findings`.
+fn role_entries<'a>(
+    program: &'a Program,
+    findings: &mut Findings,
+) -> (Option<Direct<'a>>, Vec<Finding>) {
+    let (direct, refused) = match program.direct() {
+        Ok(direct) => (direct, Vec::new()),
+        Err(errors) => (None, errors),
+    };
+    let (leaks, unlowered): (Vec<_>, Vec<_>) =
+        (refused.into_iter()).partition(|d| milkybar_lang::codes::is_secrecy(d.code));
+    findings.extend(leaks.into_iter().map(|mut d| {
+        d.message += " (in the code generated for a role entry)";
+        (Stage::Secrecy, source_finding(d))
+    }));
+    (direct, unlowered.into_iter().map(source_finding).collect())
+}
+
+fn unchecked_entry(mut finding: Finding) -> (Stage, Finding) {
+    finding.diagnostic.severity = Severity::Warning;
+    let message = &mut finding.diagnostic.message;
+    message.insert_str(0, "the secrecy of the role entries is unchecked: ");
+    (Stage::Secrecy, finding)
+}
+
+/// Everything that a `check` without `--all` finds, with the program if it could be planned and
+/// its sources otherwise.
+pub fn plain_check(root: &str, loaded: Loaded) -> (Result<Program, SourceMap>, Findings) {
+    match analyse(root, loaded) {
+        Ok((program, mut findings)) => {
+            let (_, unlowered) = role_entries(&program, &mut findings);
+            findings.extend(unlowered.into_iter().map(unchecked_entry));
+            (Ok(program), findings)
+        }
+        Err((sources, findings)) => (Err(sources), findings),
+    }
+}
+
+fn check(report: &mut Report, root: &str, loaded: Loaded) {
+    let started = Instant::now();
+    match plain_check(root, loaded) {
+        (Ok(program), findings) => {
+            if settle_analysis(report, findings, program.sources()) {
+                phase("analyse", started);
+                leave_unchecked(report, program.checked());
+                leave_contracts_unchecked(report, program.checked());
+            }
+        }
+        (Err(sources), findings) => {
+            settle_analysis(report, findings, &sources);
+        }
     }
 }
 
@@ -386,6 +494,9 @@ fn leave_contracts_unchecked(report: &Report, checked: &Checked) {
 }
 
 fn perform(report: &mut Report, action: &Action, contracts: bool, root: &str, loaded: Loaded) {
+    if matches!(action, Action::Check(None)) {
+        return check(report, root, loaded);
+    }
     let started = Instant::now();
     let (program, mut findings) = match analyse(root, loaded) {
         Ok(analysed) => analysed,
@@ -395,34 +506,19 @@ fn perform(report: &mut Report, action: &Action, contracts: bool, root: &str, lo
         }
     };
     let (sources, checked) = (program.sources(), program.checked());
-    let (direct, refused) = match program.direct() {
-        Ok(direct) => (direct, Vec::new()),
-        Err(errors) => (None, errors),
-    };
-    let (leaks, unlowered): (Vec<_>, Vec<_>) =
-        (refused.into_iter()).partition(|d| milkybar_lang::codes::is_secrecy(d.code));
-    findings.extend(leaks.into_iter().map(|mut d| {
-        d.message += " (in the code generated for a role entry)";
-        (Stage::Secrecy, source_finding(d))
-    }));
+    let (direct, mut unlowered) = role_entries(&program, &mut findings);
     let target = select(action, checked).unwrap_or_else(|refusal| {
         findings.push((Stage::Resolve, refusal));
         Target::Protocol
     });
     let needs_entries = match action {
-        Action::Check(profile) => profile.is_some(),
+        Action::Check(_) => true,
         Action::Build { .. } => matches!(target, Target::Protocol),
         Action::Run { .. } | Action::Audit => true,
         Action::Test { .. } | Action::Inspect => false,
     };
-    let mut unlowered: Vec<_> = unlowered.into_iter().map(source_finding).collect();
     if !needs_entries {
-        findings.extend(unlowered.drain(..).map(|mut finding| {
-            finding.diagnostic.severity = Severity::Warning;
-            let message = &mut finding.diagnostic.message;
-            message.insert_str(0, "the secrecy of the role entries is unchecked: ");
-            (Stage::Secrecy, finding)
-        }));
+        findings.extend(unlowered.drain(..).map(unchecked_entry));
     }
     let audited = checked.audited();
     let print_audit = |direct: Option<&Direct>| {
@@ -465,7 +561,7 @@ fn perform(report: &mut Report, action: &Action, contracts: bool, root: &str, lo
         direct: direct.as_ref(),
     };
     match action {
-        Action::Check(None) => {}
+        Action::Check(None) => unreachable!("a plain check needs no compiler"),
         Action::Check(Some(profile)) => compiler.check(report, unlowered, profile),
         Action::Test {
             profile,

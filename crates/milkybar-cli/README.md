@@ -280,7 +280,8 @@ tests, or fails a test. `lang run` remains permissive on empty files.
 `check`, `run`, `test`, `build`, `audit` and `inspect` read a root of the
 [unified language](../../docs/single-language/SPEC.md) when given `--unified`. The
 flag selects the frontend once; a rejected root is never retried as a legacy file.
-`check` and `run` without it are unchanged, and the other four need it.
+`check` and `run` without it are unchanged, and the other four need it, as does the
+[language server](#language-server).
 `examples/unified` holds a one-file and a two-file root, `transfer.mb`, which sends
 integers, `checkout.mb`, which sends structures and arrays, `shares.mb`, which computes
 in a prime field, `small_cap.mb`, which states a property, `raffle.mb`, whose roles
@@ -519,6 +520,120 @@ With `--json`, `check`, `run`, `test` and `build` write JSON Lines v2 to stdout
 ([rules O4 to O6](../../docs/single-language/SPEC.md#unified-diagnostic-stream)) and
 progress to stderr. A usage error writes no stream. All six take `-` with
 `--stdin-filename`; imports resolve relative to that name.
+
+### Project files
+
+A project file lists roots with the entry and profile each is built with, so a command and CI
+need not repeat them. `examples/unified/milkybar.json` is one:
+
+```json
+{
+  "format": "milkybar-project-1",
+  "language": "unified-0.3",
+  "out": "build",
+  "targets": [
+    { "name": "approval", "root": "src/approval.mb" },
+    {
+      "name": "cap",
+      "root": "src/small_cap.mb",
+      "entry": "cap",
+      "profile": { "name": "researcher", "gas_limit": "50000000" }
+    }
+  ]
+}
+```
+
+```sh
+milkybar check --project milkybar.json --all --unified    # every target
+milkybar test  --project milkybar.json cap --unified      # one target
+milkybar build --project milkybar.json --unified          # into build/approval and build/cap
+milkybar run   --project milkybar.json approval --unified
+```
+
+`--project` replaces the file operand of the six unified commands, and the operands name targets.
+Without one, `check`, `test` and `build` take every target, in the order of the file, and go on
+after a failure. If several are selected, a line `target NAME: ROOT` precedes the output of each.
+`run`, `audit`, `inspect` and `--json` need exactly one. The exit code is 0 only if every target
+passed.
+
+A target gives the output, the build and the exit code of the explicit command with its options.
+`check` uses the profile only with `--all`, and `test --interpreter` ignores it. The file sets
+`--entry`, `--profile`, `--gas` and `--out`, so these and `--stdin-filename` are refused next to
+`--project`. Every other option applies to each selected target, `--contracts` included.
+
+`root` and `out` are relative to the project file, use forward slashes and cannot leave its
+directory. `out` defaults to `build`, `profile` to `default`, and `entry` to the protocol of the
+root. The file follows a [closed schema](../../docs/single-language/schemas/project-v1.schema.json)
+and is validated before any root is read. An invalid file is a usage error that
+says what is wrong, and another `format` or `language` is reported as unsupported. No command looks for a
+project file by itself. The [language server](#language-server) reads the one in the folder
+that the editor names. The rules are
+[O10 to O12](../../docs/single-language/SPEC.md#project-files).
+
+### Language server
+
+`milkybar lsp --unified` shows in an editor what `check --unified` reports, for the text on
+screen and before the file is saved. It speaks the
+[Language Server Protocol 3.17](https://microsoft.github.io/language-server-protocol/specifications/lsp/3.17/specification/)
+on stdin and stdout. The editor starts it and needs to know the command and the extension
+`.mb`. In Neovim 0.11:
+
+```lua
+vim.filetype.add({ extension = { mb = "milkybar" } })
+vim.lsp.config("milkybar", { cmd = { "milkybar", "lsp", "--unified" }, filetypes = { "milkybar" } })
+vim.lsp.enable("milkybar")
+```
+
+In Helix, in `languages.toml`:
+
+```toml
+[language-server.milkybar]
+command = "milkybar"
+args = ["lsp", "--unified"]
+
+[[language]]
+name = "milkybar"
+scope = "source.milkybar"
+file-types = ["mb"]
+language-servers = ["milkybar"]
+```
+
+An editor that adds an argument of its own, such as `--stdio`, has to be told not to.
+
+| Message | Answer |
+|---|---|
+| open, change, save, close | the diagnostics of the files that the change affects |
+| `textDocument/documentSymbol` | the items of the module, and the roles and steps of its protocol |
+| `textDocument/definition` | the declaration of the function that a call names, or nothing if it is in `std/`, which has no file |
+| `textDocument/references` | the calls of a function in the roots that are checked |
+
+- The roots are the targets of the [project file](#project-files) `milkybar.json` in each
+  workspace folder, and each open document that no target loads. The editor names the folders,
+  so the server searches for nothing. A target needs no open document. Its entry and profile
+  play no part, because a plain `check` uses neither.
+- A change checks again the roots that load the file and those with an import that was not
+  found. A file that is not open is read from disk, again at each check, and so is the project
+  file. The server does not watch files, so save or edit an open document after a change that
+  another program made.
+- A project file that `--project` would refuse gives no targets, and the editor shows why.
+- A finding that several roots share is shown once. A type of an imported module is named with
+  the path from the root, so two messages that differ only in such paths count as one.
+- The protocol has no field for help, so it ends the message after `help:`. A related site in
+  `std/` ends it after `note:`.
+- A document that does not parse has no symbols. While a module of a root does not parse or a
+  name does not resolve, that root gives no definitions. A type error hides none.
+- One thread reads every message that has arrived, then answers them in order, each from the
+  text at that point. A burst of changes is therefore checked once. A change that arrives during
+  a check waits for the next one. Only a request that is still waiting can be cancelled.
+- Positions are in UTF-8 if the client offers it and in UTF-16 otherwise. A lone carriage return
+  ends a line, as the protocol says, although it does not end a comment.
+- Messages may hold any JSON, unlike manifests, whose reader takes only unsigned integers and
+  the escapes that manifests use. Half a surrogate pair is read as U+FFFD, which is one UTF-16
+  unit as well, so that one bad character does not leave the server with old text.
+
+The server runs no test, property or session, gives no protocol verdict, writes no file and
+opens no connection. It exits 0 after `shutdown` and `exit`, 1 if `shutdown` is missing, and 2
+if a message header is malformed.
 
 ### Builds
 

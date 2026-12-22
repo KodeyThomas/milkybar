@@ -41,6 +41,7 @@ Assert what the case expects, on the interpreter and the VM if the program runs.
 | setup | [milkybar-proto/tests/setup.rs](../../crates/milkybar-proto/tests/setup.rs) |
 | messages | [milkybar-proto/tests/secrecy_messages.rs](../../crates/milkybar-proto/tests/secrecy_messages.rs), most programs also in the legacy frontend, with the same codes and sites |
 | cli | [milkybar-cli/tests/unified_cli.rs](../../crates/milkybar-cli/tests/unified_cli.rs), the built command |
+| project | [milkybar-cli/tests/unified/project.rs](../../crates/milkybar-cli/tests/unified/project.rs), the built command |
 | roots | [milkybar-cli/tests/unified_roots.rs](../../crates/milkybar-cli/tests/unified_roots.rs), a converted protocol against its legacy plan |
 | bundle | [milkybar-cli/src/unified/bundle.rs](../../crates/milkybar-cli/src/unified/bundle.rs) |
 
@@ -105,6 +106,16 @@ Assert what the case expects, on the interpreter and the VM if the program runs.
 | C114 | roots `c113_c114_a_converted_protocol_keeps_its_verification`, shapes `empty_blocks_stay_in_the_checked_protocol` | The five examples, their verdicts and M0802 |
 | C146 | typed `c146_every_signed_width_has_the_same_edges_in_constants_and_at_run_time` | |
 | C147 | typed `c147_a_signed_integer_is_its_twos_complement_in_messages_and_state`, typed `c147_every_payload_of_the_right_length_is_a_signed_value`, setup `a_signed_draw_is_the_signed_value_of_its_bytes`, cli `c147_signed_integers_pass_through_all_four_commands` | |
+| C151 | project `d6_1_a_command_on_a_file_never_reads_a_project_file` | |
+| C152 | project `d6_2_a_target_publishes_the_build_of_its_explicit_command` | |
+| C153 | project `d6_3_an_invalid_file_is_refused_at_its_field_or_position` | |
+| C154 | project `d6_4_another_format_or_language_is_unsupported` | |
+| C155 | project `d6_5_paths_are_relative_to_the_project_file` | |
+| C156 | project `d6_6_a_target_name_is_one_portable_directory` | |
+| C157 | project `d6_7_the_file_sets_its_options_and_the_command_the_others` | |
+| C158 | project `d6_8_every_selected_target_runs_after_a_failure` | |
+| C159 | project `d6_9_json_needs_one_target_and_gives_its_stream` | |
+| C161 | check `c161_a_carriage_return_needs_a_line_feed`, cli `c161_only_unified_commands_reject_a_lone_carriage_return` | |
 
 C09 and C19 replace a delivery in process, because the preview `run` has no option to change one. The stream reader for C57 to C59 is the test suite's own, because no command reads a stream.
 

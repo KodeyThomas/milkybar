@@ -20,6 +20,7 @@ mod fuzz;
 mod json;
 mod lang_audit;
 mod lower;
+mod lsp;
 mod root;
 mod run_view;
 mod style;
@@ -31,11 +32,17 @@ mod vm_run;
 fn main() {
     let argv: Vec<String> = env::args().collect();
     let (cmd, args) = flags::parse_cli(&argv);
-    let path = &args.operands[0];
-
+    if cmd == "lsp" {
+        if !args.has("--unified") {
+            flags::usage(cmd, "`lsp` is a preview command and needs --unified");
+        }
+        lsp::main();
+    }
     if unified::requested(cmd, &args) {
         unified::main(cmd, &args);
     }
+    let path = &args.operands[0];
+
     if cmd == "vm-run" {
         return vm_run::vm_run_main(&args);
     }

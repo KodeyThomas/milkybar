@@ -35,6 +35,8 @@ pub(super) struct Module {
     pub properties: Vec<FuncDef>,
     pub tests: Vec<TestDef>,
     pub protocol: Option<Protocol<Stmt, Type>>,
+    /// Where each item is, in source order.
+    pub extents: Vec<Span>,
     pub unsupported: Vec<Diagnostic>,
     pub redefined: Vec<Diagnostic>,
 }
@@ -77,6 +79,7 @@ pub(super) fn parse(source: &str, base: usize) -> Result<Module, Vec<Diagnostic>
             properties: Vec::new(),
             tests: Vec::new(),
             protocol: None,
+            extents: Vec::new(),
             unsupported: Vec::new(),
             redefined: Vec::new(),
         },
@@ -691,6 +694,7 @@ impl Parser<'_> {
             } else {
                 return Err(self.syntax("a mixed module item"));
             }
+            self.module.extents.push(at.merge(self.previous()));
         }
         Ok(())
     }

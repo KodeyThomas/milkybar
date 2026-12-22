@@ -67,8 +67,9 @@ impl Finding {
         self.diagnostic.severity == Severity::Error
     }
 
-    fn json(&self, stage: Stage, sources: &SourceMap) -> String {
-        let shared = (self.placed)
+    /// The record that `--json` prints. Without a place, its file is not in `sources`.
+    pub fn shared(&self, stage: Stage, sources: &SourceMap) -> milkybar_source::Diagnostic {
+        (self.placed)
             .then(|| self.diagnostic.into_shared(sources, stage))
             .flatten()
             .unwrap_or_else(|| {
@@ -79,8 +80,11 @@ impl Finding {
                     self.diagnostic.message.as_str(),
                     nowhere,
                 )
-            });
-        diagnostic_json_v2(sources.registry(), &shared)
+            })
+    }
+
+    fn json(&self, stage: Stage, sources: &SourceMap) -> String {
+        diagnostic_json_v2(sources.registry(), &self.shared(stage, sources))
     }
 
     fn print(&self, sources: &SourceMap) {

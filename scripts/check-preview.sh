@@ -3,7 +3,9 @@
 # fixtures: check, test, build and run the tracked root, then change its helper in a temporary copy.
 # A false rule must fail the test and the server's assertion separately, a type error must fail the
 # rebuild at both callers and leave the previous build byte-identical and runnable, and a helper
-# without `pub` must be private to the importing root. Exit 1 on any difference.
+# without `pub` must be private to the importing root. Then check, test and build every root through
+# the project file: each target must give the output and the build of its explicit command. Exit 1 on
+# any difference.
 # Usage: scripts/check-preview.sh [milkybar-binary]
 set -euo pipefail
 export LC_ALL=C
@@ -134,6 +136,45 @@ accept() {
 
 accept approval.mb approval.mb 19:5 15:21 19:21 12:36
 accept approval_imported.mb rules.mb 17:5 13:21 17:28 10:43 17:11 10:27
+
+project=$work/project
+mkdir "$project"
+cp "$fixtures"/*.mb "$fixtures"/milkybar.json "$project"
+before=$failures
+targets=$(sed -n 's/.*{ "name": "\([a-z_]*\)", "root": "\1\.mb".*/\1/p' "$project/milkybar.json")
+if ! diff -u <(printf '%s\n' "$targets" rules | sort) \
+    <(cd "$project" && printf '%s\n' *.mb | sed 's/\.mb$//' | sort); then
+    fail "$fixtures/milkybar.json: every file but rules.mb is the root of a target"
+fi
+for command in check test build; do
+    options=(--unified)
+    if [ "$command" = check ]; then
+        options+=(--all)
+    fi
+    : >"$work/explicit"
+    for target in $targets; do
+        explicit=("${options[@]}")
+        if [ "$command" = build ]; then
+            explicit+=(--out "$work/builds/$target")
+            if [ "$target" = small_cap ]; then
+                explicit+=(--entry cap)
+            fi
+        fi
+        mb 0 "$command" "$project/$target.mb" "${explicit[@]}"
+        echo "target $target: $project/$target.mb" >>"$work/explicit"
+        sed "s|$work/builds/|$project/build/|" "$work/stdout" >>"$work/explicit"
+    done
+    mb 0 "$command" --project "$project/milkybar.json" "${options[@]}"
+    if ! diff -u "$work/explicit" "$work/stdout"; then
+        fail "$ran: not the output of the explicit commands"
+    fi
+done
+if ! diff -r "$work/builds" "$project/build"; then
+    fail "$ran: not the builds of the explicit commands"
+fi
+if [ "$failures" -eq "$before" ]; then
+    echo "ok $fixtures/milkybar.json"
+fi
 
 if ! git status --porcelain | diff -u "$work/tree" -; then
     fail "the checkout changed"
