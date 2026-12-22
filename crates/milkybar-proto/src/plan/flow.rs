@@ -28,15 +28,30 @@ pub(super) enum Root {
 
 type Roots = BTreeSet<Root>;
 
-/// What each value stored in a mutable variable depends on, by the declaration of the variable
-/// and in the order of the statements.
+/// By the declaration of each mutable variable, what the values depend on that its n-th
+/// statement and all later ones store.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
-pub(super) struct Assignments(HashMap<Span, BTreeMap<usize, Roots>>);
+pub(super) struct Assignments(HashMap<Span, Vec<Roots>>);
 
 impl Assignments {
+    fn new(stored: HashMap<Span, BTreeMap<usize, Roots>>) -> Self {
+        let later = |stored: BTreeMap<usize, Roots>| {
+            let mut later: Vec<_> = stored.into_values().collect();
+            for n in (1..later.len()).rev() {
+                later[n - 1] = &later[n - 1] | &later[n];
+            }
+            later
+        };
+        let stored = stored.into_iter();
+        Self(stored.map(|(at, stored)| (at, later(stored))).collect())
+    }
+
     pub(super) fn after(&self, declaration: Span, seen: usize) -> impl Iterator<Item = &Root> {
-        let stored = self.0.get(&declaration).into_iter().flatten();
-        stored.skip(seen).flat_map(|(_, roots)| roots)
+        let later = self.0.get(&declaration);
+        later
+            .and_then(|later| later.get(seen))
+            .into_iter()
+            .flatten()
     }
 }
 
@@ -94,7 +109,7 @@ struct Tracker<'a> {
     origins: &'a [Origin],
     secret: Vec<Roots>,
     declarations: Vec<Option<Span>>,
-    assignments: Assignments,
+    stored: HashMap<Span, BTreeMap<usize, Roots>>,
     secret_checks: Vec<Span>,
     released: Vec<Span>,
     scalar: Option<Type>,
@@ -128,7 +143,7 @@ pub(super) fn track(
             })
             .collect(),
         declarations: vec![None; sequence.bindings.len()],
-        assignments: Assignments::default(),
+        stored: HashMap::new(),
         secret_checks: Vec::new(),
         released: Vec::new(),
         scalar: scalar.map(Type::Field),
@@ -176,7 +191,7 @@ impl Tracker<'_> {
             labels,
             secret_checks: self.secret_checks,
             released: self.released,
-            assignments: self.assignments,
+            assignments: Assignments::new(self.stored),
         }
     }
 
@@ -451,7 +466,7 @@ impl Tracker<'_> {
     }
 
     fn store(&mut self, declaration: Span, at: Span, secret: &Roots) {
-        let stored = self.assignments.0.entry(declaration).or_default();
+        let stored = self.stored.entry(declaration).or_default();
         stored.insert(at.start, secret.clone());
     }
 

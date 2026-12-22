@@ -485,23 +485,19 @@ fn k2_a_later_assignment_counts_before_it_happens() {
 
 #[test]
 fn k2_a_name_of_the_engine_is_an_ordinary_name() {
-    for (from, to) in [
-        ("x = random", "hash = random"),
-        ("Client", "Counter"),
-        ("report", "Server"),
-        ("report", "String"),
+    let renamed = |names: &[(&str, &str)]| {
+        let source = SCREEN.replace("reveal ", "");
+        (names.iter()).fold(source, |source, (from, to)| source.replace(from, to))
+    };
+    for names in [
+        &[("secret x", "secret hash"), ("(x ==", "(hash ==")][..],
+        &[("Client", "Counter")],
+        &[("Client", "Counter"), ("report", "Counter")],
+        &[("report", "Server")],
+        &[("report", "String")],
+        &[("group G", "group be_bytes")],
     ] {
-        let source = SCREEN
-            .replace(from, to)
-            .replace(
-                "(x ==",
-                if to.starts_with("hash") {
-                    "(hash =="
-                } else {
-                    "(x =="
-                },
-            )
-            .replace("reveal ", "");
+        let source = renamed(names);
         only_unified(&source, false, &[("M0501", "other")]);
         let errors = load(&source).unwrap_err();
         assert!(!errors[0].message.contains('$'), "{errors:?}");

@@ -125,7 +125,8 @@ enum Held {
 
 struct Variable {
     ty: Option<&'static str>,
-    assigned: Vec<String>,
+    last: String,
+    stored: usize,
     declaration: Span,
     sent: bool,
 }
@@ -171,13 +172,15 @@ impl<'a> Translator<'a> {
         assignments: &'a Assignments,
     ) -> Self {
         let roles = protocol.roles.len();
-        let mut translator = Self {
+        Self {
             protocol,
             program,
             declared,
             assignments,
             roles: vec![HashMap::new(); roles],
-            role_names: Vec::new(),
+            role_names: (protocol.roles.iter())
+                .map(|role| engine_name(&role.name))
+                .collect(),
             variables: Vec::new(),
             stand_ins: vec![BTreeMap::new(); roles],
             before: Vec::new(),
@@ -185,11 +188,7 @@ impl<'a> Translator<'a> {
             names: 0,
             evaluations: 0,
             nodes: 0,
-        };
-        translator.role_names = (protocol.roles.iter())
-            .map(|role| translator.free(&role.name, |_| false))
-            .collect();
-        translator
+        }
     }
 
     fn protocol(mut self) -> Result<ast::Protocol, Diagnostic> {
@@ -208,9 +207,16 @@ impl<'a> Translator<'a> {
                     preview::Action::Send(send) => self.send(send, &mut actions)?,
                 }
             }
-            let taken = |name: &str| self.role_names.iter().any(|role| role == name);
+            let mut roles = self.protocol.roles.iter();
+            let taken = RESERVED_NAMES.contains(&step.name.as_str())
+                || roles.any(|role| role.name == step.name);
+            let name = if taken {
+                format!("{}$$", step.name)
+            } else {
+                step.name.clone()
+            };
             steps.push(ast::StepDecl {
-                name: ident(self.free(&step.name, taken), step.span),
+                name: ident(name, step.span),
                 items: actions,
                 span: at(step.extent),
             });
@@ -233,14 +239,8 @@ impl<'a> Translator<'a> {
             .collect();
         let named = |line: &GroupLine| {
             Some(ast::GroupDecl {
-                generator: line.generator.as_ref().map(|(name, at)| {
-                    let name = if RESERVED_NAMES.contains(&name.as_str()) {
-                        format!("{name}$")
-                    } else {
-                        name.clone()
-                    };
-                    ident(name, *at)
-                })?,
+                generator: (line.generator.as_ref())
+                    .map(|(name, at)| ident(engine_name(name), *at))?,
                 curve: ident(&line.curve.0, line.curve.1),
                 clauses: clauses(line),
                 span: at(line.span),
@@ -268,15 +268,6 @@ impl<'a> Translator<'a> {
             goals: Vec::new(),
             span: at(self.protocol.extent),
         })
-    }
-
-    fn free(&self, name: &str, taken: impl Fn(&str) -> bool) -> String {
-        let mut generators = self.protocol.groups.iter().flat_map(|g| &g.generator);
-        if RESERVED_NAMES.contains(&name) || taken(name) || generators.any(|(g, _)| g == name) {
-            format!("{name}$")
-        } else {
-            name.into()
-        }
     }
 
     fn role(&self, role: RoleRef) -> Ident {
@@ -316,7 +307,7 @@ impl<'a> Translator<'a> {
                 };
                 items.push(RoleItem::Knows(ast::KnowsStmt {
                     owner: self.role(*owner),
-                    var: ident(binding_name(name), *span),
+                    var: ident(engine_name(name), *span),
                     span: at(*extent),
                 }));
                 self.roles[role].insert(name.clone(), source);
@@ -382,7 +373,7 @@ impl<'a> Translator<'a> {
             }
         };
         let held = Held::Fixed {
-            name: binding_name(name),
+            name: engine_name(name),
             ty: value.ty,
         };
         self.roles[role].insert(name.clone(), held);
@@ -394,7 +385,7 @@ impl<'a> Translator<'a> {
                 BindingKind::Public => ast::BindingKind::Public,
             },
             state: false,
-            name: ident(binding_name(name), name_span),
+            name: ident(engine_name(name), name_span),
             ty: annotation
                 .zip(value.ty)
                 .map(|(span, name)| ident(name, span)),
@@ -436,7 +427,7 @@ impl<'a> Translator<'a> {
                 send.span,
             );
         };
-        let name = binding_name(&send.name);
+        let name = engine_name(&send.name);
         let ty = match held {
             Held::Fixed { ty, .. } => ty,
             Held::Assigned(id) => {
@@ -537,9 +528,13 @@ impl<'a> Translator<'a> {
                 let Held::Assigned(id) = self.held(Scope::role(role, locals), name, *span)? else {
                     return invalid(format!("`{name}` is not mutable"), *span);
                 };
-                let value = Term::opaque(self.variables[id].ty, operands, *span);
-                let name = self.evaluation(value, *span);
-                self.variables[id].assigned.push(name);
+                let variable = &self.variables[id];
+                operands.push(node(ExprKind::Ident(variable.last.clone()), *span));
+                let value = Term::opaque(variable.ty, operands, *span);
+                let last = self.evaluation(value, *span);
+                let variable = &mut self.variables[id];
+                variable.last = last;
+                variable.stored += 1;
             }
             Stmt::Call(e) => {
                 let value = self.value(e, Scope::role(role, locals))?;
@@ -645,10 +640,11 @@ impl<'a> Translator<'a> {
 
     fn variable(&mut self, value: Term, span: Span) -> Held {
         let ty = value.ty;
-        let first = self.evaluation(value, span);
+        let last = self.evaluation(value, span);
         self.variables.push(Variable {
             ty,
-            assigned: vec![first],
+            last,
+            stored: 1,
             declaration: span,
             sent: false,
         });
@@ -680,9 +676,9 @@ impl<'a> Translator<'a> {
         span: Span,
     ) -> Result<Term, Diagnostic> {
         let variable = &self.variables[id];
-        let mut names = variable.assigned.clone();
+        let mut names = vec![variable.last.clone()];
         let assignments = self.assignments;
-        for root in assignments.after(variable.declaration, names.len()) {
+        for root in assignments.after(variable.declaration, variable.stored) {
             let Some(role) = reader else {
                 return invalid("a verification reads a value before it is final", span);
             };
@@ -691,7 +687,7 @@ impl<'a> Translator<'a> {
                 Root::Binding { name, nonce } => match self.roles[role].get(name) {
                     Some(Held::Fixed { name, .. }) => name.clone(),
                     _ if *nonce => {
-                        let name = format!("{}$", binding_name(name));
+                        let name = format!("{}$", engine_name(name));
                         self.stand_in(role, name, ast::BindingKind::Nonce)
                     }
                     _ => self.stand_in(role, DECLARED.into(), ast::BindingKind::Secret),
@@ -877,7 +873,7 @@ impl<'a> Translator<'a> {
         };
         found.map_or_else(
             || invalid("this generator has no `group` line", span),
-            |(name, _)| Ok(binding_name(name)),
+            |(name, _)| Ok(engine_name(name)),
         )
     }
 
@@ -963,7 +959,7 @@ impl<'a> Translator<'a> {
     }
 }
 
-fn binding_name(name: &str) -> String {
+fn engine_name(name: &str) -> String {
     if RESERVED_NAMES.contains(&name) {
         format!("{name}$")
     } else {
