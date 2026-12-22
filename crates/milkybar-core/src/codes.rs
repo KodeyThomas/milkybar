@@ -163,7 +163,7 @@ pub const REGISTRY: &[Code] = &[
     Code {
         code: LANG_BAD_INT_LITERAL,
         title: "bad integer literal",
-        explanation: "An integer literal overflows `u256`, or its suffix names no integer type. Use a smaller literal or a valid suffix such as `u64`.",
+        explanation: "An integer literal needs more than 65,536 bits or has a digit outside its base, or its suffix names no integer type. Use a smaller literal or a valid suffix such as `u64`.",
     },
     Code {
         code: LANG_BAD_ESCAPE,
@@ -203,7 +203,7 @@ pub const REGISTRY: &[Code] = &[
     Code {
         code: LANG_OUT_OF_RANGE,
         title: "value out of range",
-        explanation: "A literal or constant does not fit its type, an array length is negative or does not fit `u64`, or a constant index or shift amount is out of range.",
+        explanation: "A literal or constant does not fit its type, an array length is negative or does not fit `u64`, the width of a `UInt` or `Int` is not 8, 16, 32, 64, 128 or a multiple of 256, or a constant index or shift amount is out of range.",
     },
     Code {
         code: LANG_NOT_CONSTANT,
@@ -248,7 +248,7 @@ pub const REGISTRY: &[Code] = &[
     Code {
         code: LANG_LIMIT,
         title: "compile-time limit exceeded",
-        explanation: "A constant expression expands to more terms than the checker compares, a constant argument is too wide, or the program needs too many instances of its generic items. The message gives the limit. Name a part of the expression with a `const`, or split the definition.",
+        explanation: "A constant expression expands to more terms than the checker compares, a constant argument, integer type or field modulus has more bits than the profile allows, or the program needs too many instances of its generic items. The message gives the limit. Name a part of the expression with a `const`, split the definition, or select a profile that allows the width.",
     },
     Code {
         code: LANG_UNSATISFIED,
