@@ -36,7 +36,7 @@ Implement with the first event handlers. The rules are the amended [E6 and E7](S
 | H15, execution | Events | Supply 64-byte slots in dispatch order and record how many each entry consumed. |
 | H18, `max_entry_sends` and `max_entry_draws` | Effects | Compute static maxima over branches and loops and compare them with the profile. |
 
-The host may pass an entry its static maximum of slots, but only executed draws count as consumed. A rejected VM entry must therefore report its consumed count. Do not infer it from the failing source line, since a draw can sit in a loop. Legacy and sequential draws keep their current order and derivation.
+The host may pass an entry its static maximum of slots, but only executed draws count as consumed. A rejected VM entry must therefore report its consumed count. Do not infer it from the failing source line, since a draw can sit in a loop. Legacy and sequential draws keep their current order and derivation. A named field uses [M22](SPEC.md#wide-moduli) in sequential and event protocols.
 
 ## Tests
 
