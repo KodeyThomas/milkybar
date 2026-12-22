@@ -44,7 +44,7 @@ protocol BlindSchnorr {
         User {
             let s2 = s + alpha;
         }
-        User -> Verifier: R2, s2;
+        User -> Verifier: R2; User -> Verifier: s2;
     }
 
     verify Verifier {

@@ -1,0 +1,25 @@
+// Ground truth (derived by hand):
+//   `D = x*G + H` mixes the secret with the second declared generator. The attacker
+//   knows X = x*G from the public statement and H from the declaration, so it knows
+//   D = X + H without solving anything.
+//   Expected verdict — secrecy Alice.D: VIOLATED. The attacker's point span needs a row
+//   for every declared generator; with only the anchor generator seeded, `X + H` looked
+//   underivable and the engine printed HOLDS (false HOLDS).
+//   Sibling case — `D = G - H` is public for the same reason.
+//   Expected engine: check accepts; secrecy VIOLATED.
+protocol GeneratorBasisSumLeak {
+    group G = Ristretto255;
+    group H = Ristretto255;
+
+    role Alice {
+        secret x = random(Scalar);
+        public X = x * G;
+        secret D = X + H;
+    }
+
+    role Bob {
+        knows Alice.X;
+    }
+
+    goal secrecy Alice.D;
+}

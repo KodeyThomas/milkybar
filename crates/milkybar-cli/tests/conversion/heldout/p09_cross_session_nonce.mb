@@ -1,0 +1,10 @@
+// Ground truth: secrecy A.x VIOLATED.
+// Attack: the role-level k is reused in both sessions, so s1 - s2 = (c1 - c2) * x with public c1, c2.
+protocol P { group G = Ristretto255;
+  role A { secret x = random(Scalar); secret k = random(Scalar); public X = x * G; public R = k * G; }
+  role B { knows A.X; knows A.R; }
+  step ch { B { let c = random(Scalar); } B -> A: c; }
+  step r { A { let s = k + c * x; } A -> B: s; }
+  verify B { assert s * G == R + c * X; }
+  threat { sessions A = 2, B = 2; network active; }
+  goal secrecy A.x; }

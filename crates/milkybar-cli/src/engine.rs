@@ -8,6 +8,8 @@ use milkybar_symvm::summary::summarize;
 use milkybar_vm::Profile;
 use rand_core::{CryptoRng, RngCore};
 
+use crate::confirm_vm::{Compile, NotCompiled};
+
 const VALIDATION_RUNS: usize = 16;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -38,6 +40,7 @@ impl Engine {
 
 pub fn vm_report<R: RngCore + CryptoRng>(
     proto: &Protocol,
+    compile: &Compile,
     profile: &Profile,
     options: &AttackOptions,
     rng: &mut R,
@@ -46,17 +49,13 @@ pub fn vm_report<R: RngCore + CryptoRng>(
         gap: Some(why),
         ..Summary::default()
     };
-    let g = match milkybar_proto::generate(proto) {
-        Ok(g) => g,
-        Err(d) => {
-            let why = format!("the protocol does not generate: {}", d.message);
-            return attack_with_summary(proto, &gap(why), None, options, rng);
-        }
-    };
-    let artifacts = match milkybar_proto::artifact::lower(&g, profile) {
-        Ok(a) => a,
-        Err(e) => {
-            let why = format!("the protocol does not lower: {e}");
+    let (g, artifacts) = match compile(profile) {
+        Ok(compiled) => compiled,
+        Err(refused) => {
+            let why = match refused {
+                NotCompiled::Generated(why) => format!("the protocol does not generate: {why}"),
+                NotCompiled::Lowered(why) => format!("the protocol does not lower: {why}"),
+            };
             return attack_with_summary(proto, &gap(why), None, options, rng);
         }
     };

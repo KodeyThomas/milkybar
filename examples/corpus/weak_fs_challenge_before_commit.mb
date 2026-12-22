@@ -29,7 +29,7 @@ protocol WeakFSChallengeBeforeCommit {
             let R = k * G;
             let s = k + c * x;
         }
-        Prover -> Verifier: R, s;
+        Prover -> Verifier: R; Prover -> Verifier: s;
     }
 
     verify Verifier {

@@ -1,0 +1,36 @@
+// Fiat-Shamir authentication across two sessions.
+// Adapted from examples/corpus/replay_fiat_shamir.mb; protocol body unchanged.
+// Fiat-Shamir transcripts are publicly replayable: session 0's (R, s) is accepted
+// again in session 1, so injective agreement fails.
+protocol ReplayFiatShamir {
+    group G = Ristretto255 encoding ristretto255 hash sha256;
+
+    role Prover {
+        secret x = random(Scalar);
+        public X = x * G;
+    }
+
+    role Verifier {
+        knows Prover.X;
+    }
+
+    step auth {
+        Prover {
+            nonce k = random(Scalar);
+            let R = k * G;
+            let c = hash_scalar("auth-fs-login-corpus", X, R);
+            let s = k + c * x;
+        }
+        Prover -> Verifier: R, s;
+    }
+
+    verify Verifier {
+        assert s * G == R + hash_scalar("auth-fs-login-corpus", X, R) * X;
+    }
+
+    threat { sessions Prover = 2, Verifier = 2; network active; }
+
+    goal secrecy Prover.x;
+    goal soundness Verifier accepts => knows Prover.x;
+    goal agreement Verifier accepts with Prover on { X, R, s };
+}

@@ -14,8 +14,8 @@ protocol HashCommitGroup {
     hash H = sha256;
 
     role Alice {
-        secret choice = random(Bytes);
-        nonce blind = random(Bytes);
+        secret choice = random(Bytes<32>);
+        nonce blind = random(Bytes<32>);
     }
     role Bob {}
 

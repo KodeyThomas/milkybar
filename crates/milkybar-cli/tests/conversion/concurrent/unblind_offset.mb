@@ -1,0 +1,50 @@
+// The unblinding shape with no ROS precondition. U sends S a point of its own
+// draw `alpha`, S signs on its key with a challenge over its key and nonce
+// point only, and U offsets the response by `alpha`, so `s2` unblinds the
+// response of S: the shape the concurrency guard refuses (attack README §4.7).
+// Unlike blind Schnorr, S picks its own challenge, so nothing the attacker
+// sends after seeing S's nonce reaches it (§4.5); the interleaved menu here is
+// exhaustive, so the guard lifts and U's acceptance keeps its HOLDS.
+protocol OffsetUnblind {
+    group G = Ristretto255 encoding ristretto255 hash sha256;
+
+    threat { sessions S = 2; interleave; }
+
+    role S {
+        secret x = random(Scalar);
+        public X = x * G;
+    }
+
+    role U {
+        knows S.X;
+    }
+
+    step blind {
+        U {
+            nonce alpha = random(Scalar);
+            let A = alpha * G;
+        }
+        U -> S: A;
+    }
+
+    step sign {
+        S {
+            nonce k = random(Scalar);
+            let R = k * G;
+            let s = k + hash_scalar("offset", X, R) * x;
+        }
+        S -> U: R, s;
+    }
+
+    step unblind {
+        U {
+            let s2 = s + alpha;
+        }
+    }
+
+    verify U {
+        assert s * G == R + hash_scalar("offset", X, R) * X;
+    }
+
+    goal soundness U accepts => knows S.x;
+}
