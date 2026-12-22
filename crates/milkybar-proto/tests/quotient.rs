@@ -37,9 +37,12 @@ type NotAField = quotient::Quotient<Split>;
 type Trap = (TrapKind, String);
 
 fn ends(tests: &str) -> Vec<Option<Trap>> {
-    let source = format!("{HEAD}{tests}");
+    ends_of(&format!("{HEAD}{tests}"))
+}
+
+fn ends_of(source: &str) -> Vec<Option<Trap>> {
     let report = run_tests_differential(
-        &program(&source).checked().program,
+        &program(source).checked().program,
         &Profile::default_profile(),
         &InterpOptions::default(),
     );
@@ -51,7 +54,7 @@ fn ends(tests: &str) -> Vec<Option<Trap>> {
                 Some(InterpTestOutcome::Ok { .. }) => None,
                 Some(InterpTestOutcome::Trap { kind, open, .. }) => {
                     let operator = open.operator.expect("an operator of the root");
-                    Some((*kind, text(&source, operator).to_string()))
+                    Some((*kind, text(source, operator).to_string()))
                 }
                 other => panic!("{}: {other:?}", test.name),
             }
@@ -573,90 +576,33 @@ protocol P {{
     );
 }
 
-const RING_LWE: &str = "field Zq = 97u256;
-struct Negacyclic {}
-impl quotient::Modulus for Negacyclic {
-    type Base = Zq;
-    const DEGREE: usize = 4;
-    fn tail() -> [Self::Base; Self::DEGREE] { return [1, 0, 0, 0]; }
-}
-type Rq = quotient::Quotient<Negacyclic>;
-struct PublicKey { a: Rq, b: Rq }
-struct Noise { r: Rq, e1: Rq, e2: Rq }
-struct Ciphertext { u: Rq, v: Rq }
-fn embed(bits: [bool; 4]) -> Rq {
-    let mut coeffs: [Zq; 4] = [0, 0, 0, 0];
-    for i in 0..4 {
-        if bits[i] { coeffs[i] = 48; }
-    }
-    return Rq::from_coeffs(coeffs);
-}
-fn encrypt(key: PublicKey, bits: [bool; 4], noise: Noise) -> Ciphertext {
-    return Ciphertext {
-        u: key.a * noise.r + noise.e1,
-        v: key.b * noise.r + noise.e2 + embed(bits),
-    };
-}
-fn decrypt(s: Rq, sent: Ciphertext) -> [bool; 4] {
-    let noisy = sent.v - sent.u * s;
-    let mut bits = [false, false, false, false];
-    for i in 0..4 {
-        let c = Zq::value(noisy.coeffs[i]);
-        bits[i] = c > 24 && c < 73;
-    }
-    return bits;
-}
-fn sample() -> Ciphertext {
-    let a = Rq::from_coeffs([12, 85, 3, 40]);
-    let e = Rq::from_coeffs([0, 1, 0, -1]);
-    let key = PublicKey { a: a, b: a * Rq::from_coeffs([1, 0, -1, 1]) + e };
-    let noise = Noise {
-        r: Rq::from_coeffs([1, -1, 0, 1]),
-        e1: Rq::from_coeffs([0, 0, 1, 0]),
-        e2: Rq::from_coeffs([1, 0, 0, -1]),
-    };
-    assert(key.b == Rq::from_coeffs([27, 26, 48, 63]));
-    return encrypt(key, [true, false, true, true], noise);
-}
-";
+const RING_LWE: &str = include_str!("../../../examples/unified/ring_lwe.mb");
 
 #[test]
 fn c79_ring_lwe_recovers_the_bits_and_sends_eight_bytes() {
-    let rest = format!(
-        "{RING_LWE}protocol Send {{
-    role A {{}}
-    role B {{}}
-    step s {{
-        A {{ let sent = sample(); }}
-        A -> B: sent;
-        B {{ let bits = decrypt(Rq::from_coeffs([1, 0, -1, 1]), sent); }}
-    }}
-    verify B {{ assert bits == [true, false, true, true]; }}
-}}
-test \"encrypt and decrypt\" {{
+    let rounding = "test \"before rounding\" {
     let s = Rq::from_coeffs([1, 0, -1, 1]);
-    let sent = sample();
-    assert(sent.u == Rq::from_coeffs([64, 70, 73, 49]));
-    assert(sent.v == Rq::from_coeffs([16, 48, 7, 89]));
+    let sent = Ciphertext {
+        u: Rq::from_coeffs([64, 70, 73, 49]),
+        v: Rq::from_coeffs([16, 48, 7, 89]),
+    };
     assert((sent.v - sent.u * s).coeffs == [46, 2, 47, 46]);
-    assert(Ciphertext::encode(sent) == Option::Some([64u8, 70, 73, 49, 16, 48, 7, 89]));
-    assert(decrypt(s, sent) == [true, false, true, true]);
-}}"
-    );
-    passes(&rest);
-    let program = program(&format!("{HEAD}{rest}"));
+}";
+    assert_eq!(ends_of(&format!("{RING_LWE}{rounding}")), [None, None]);
+    let program = program(RING_LWE);
     let run = on_both(&program, &[]);
-    assert_eq!(run.session().accepted, [false, true]);
+    assert_eq!(run.session().accepted, [true, false]);
+    assert_eq!(run.sent(0), [12, 85, 3, 40, 27, 26, 48, 63]);
     assert_eq!(
-        run.sent(0),
+        run.sent(1),
         [0x40, 0x46, 0x49, 0x31, 0x10, 0x30, 0x07, 0x59]
     );
     for payload in [
         &[0x40, 0x46, 0x49, 0x31, 0x10, 0x30, 0x07, 0x61][..],
         &[0x40, 0x46, 0x49, 0x31, 0x10, 0x30, 0x07],
     ] {
-        let run = on_both(&program, &[(0, payload)]);
-        let site = blocked_or_rejected(&run, 1);
-        assert_eq!(site.kind, AssertKind::Decode(0));
+        let run = on_both(&program, &[(1, payload)]);
+        let site = blocked_or_rejected(&run, 0);
+        assert_eq!(site.kind, AssertKind::Decode(1));
     }
 }

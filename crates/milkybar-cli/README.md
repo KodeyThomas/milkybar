@@ -294,6 +294,9 @@ draw random values and import each other's public ones, `quorum.mb`, whose role 
 test call a function of the standard library, `quota.mb`, whose role keeps a count for
 later sessions, `jobs.mb`, whose roles have [handlers](#handlers-and-events), and
 `packed.mb`, which sends field values in a byte order of its own.
+Three roots import the mathematics library, with parameters far too small to be secure:
+`schnorr.mb` over a declared group, `ring_lwe.mb` over a quotient ring and `pairing.mb`
+over a declared curve.
 
 ```sh
 milkybar check examples/unified/approval.mb --unified --all --profile default
