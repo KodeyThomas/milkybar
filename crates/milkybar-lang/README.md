@@ -2499,7 +2499,9 @@ callback on them, so the interpreter and the VM share the order, the counts and 
 limit. It steps through the tuples in place rather than indexing them, since a domain can
 have more inputs than fit an integer. `End::Exhaustive` is reached only by completing the
 last tuple; it is not derived from a count. `Domain::new` refuses an input type without an
-enumeration.
+enumeration. `Domain::bounds` gives the first and last value of each input, which a report
+states because a complete run says nothing beyond them. `describe` writes the inputs of a
+case and leaves out each value whose parameter or structure field is labelled `secret` (O3).
 
 `property::Sampler` makes the inputs of `uniform-v1` (F6-F8) from a byte stream that the
 caller supplies, so this crate needs no generator. Each scalar reads the fewest whole bytes
