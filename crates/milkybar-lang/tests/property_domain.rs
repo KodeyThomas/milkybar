@@ -10,8 +10,9 @@ fn params(types: &[Type]) -> Vec<(String, Type)> {
 }
 
 fn order(types: &[Type], max_cases: u64) -> (Vec<String>, End<()>) {
+    let program = compile(FIELDS).unwrap();
     let params = params(types);
-    let domain = Domain::new(&params, &[]).unwrap();
+    let domain = Domain::new(&program, &params).unwrap();
     let mut seen = Vec::new();
     let run = domain.enumerate(max_cases, |input| {
         seen.push(describe(&params, &[], &[], input));
@@ -55,8 +56,9 @@ fn only_the_last_completed_input_makes_a_run_exhaustive() {
     assert_eq!(order(&byte, 257).0.len(), 256);
     assert_eq!(order(&[], 1), (vec![String::new()], End::Exhaustive));
 
+    let program = compile("").unwrap();
     let params = params(&byte);
-    let domain = Domain::new(&params, &[]).unwrap();
+    let domain = Domain::new(&program, &params).unwrap();
     let last = Value::Int(U256::from_u64(255));
     let run = domain.enumerate(256, |input| {
         if input[0] == last {
@@ -79,8 +81,9 @@ fn only_the_last_completed_input_makes_a_run_exhaustive() {
 
 #[test]
 fn excluded_inputs_use_the_case_limit_and_never_make_a_run_exhaustive() {
+    let program = compile("").unwrap();
     let params = params(&[Type::U(Bits::B8)]);
-    let domain = Domain::new(&params, &[]).unwrap();
+    let domain = Domain::new(&program, &params).unwrap();
     let run = |max_cases, admits: fn(u64) -> bool| {
         let run = domain.enumerate(max_cases, |input| {
             let Value::Int(x) = &input[0] else {
@@ -112,7 +115,8 @@ fn excluded_inputs_use_the_case_limit_and_never_make_a_run_exhaustive() {
 
 #[test]
 fn a_domain_knows_its_size_below_two_to_the_128() {
-    let size = |types: &[Type]| Domain::new(&params(types), &[]).unwrap().size();
+    let program = compile(FIELDS).unwrap();
+    let size = |types: &[Type]| Domain::new(&program, &params(types)).unwrap().size();
     let (byte, word) = (Type::U(Bits::B8), Type::U(Bits::B64));
     assert_eq!(size(&[]), Some(1));
     assert_eq!(size(&[Type::Bool, byte]), Some(512));
@@ -120,13 +124,58 @@ fn a_domain_knows_its_size_below_two_to_the_128() {
     assert_eq!(size(&[word.clone(), word]), None);
     assert_eq!(size(&[Type::U(Bits::B128)]), None);
     assert_eq!(size(&[Type::Bool, Type::U(Bits::B256)]), None);
+    assert_eq!(size(&[SMALL, Type::Bool, SMALL]), Some(17 * 2 * 17));
+    let long = 209_162_349_037_657_851_246_956_028_887_041;
+    assert_eq!(size(&[LONG]), Some(long));
+    assert_eq!(size(&[LONG, SMALL]), Some(17 * long));
+    assert_eq!(size(&[LONG, LONG]), None);
+    assert_eq!(size(&[LONGER]), None);
+    assert_eq!(size(&[WIDE]), None);
+}
+
+const FIELDS: &str = "field Small = 17u256;
+field Long = 209162349037657851246956028887041 by { 2^100: 13 };
+field Longer = 0x7FFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFEDu256;
+field Wide = 116861031711507117942968879996637373555345612423250313509121155759695164604417
+    by { 2^240: 5, 3^2: 5, 7349: 2 };
+";
+const SMALL: Type = Type::Field(0);
+const LONG: Type = Type::Field(1);
+const LONGER: Type = Type::Field(2);
+const WIDE: Type = Type::Field(3);
+
+#[test]
+fn a_field_runs_from_zero_to_its_modulus_less_one() {
+    let (seen, end) = order(&[SMALL], 17);
+    assert_eq!(end, End::Exhaustive);
+    let canonical: Vec<_> = (0..17).map(|x| format!("a = {x}")).collect();
+    assert_eq!(seen, canonical);
+    assert_eq!(order(&[SMALL], 16).1, End::CaseLimit);
+
+    let (seen, end) = order(&[SMALL, Type::Bool, SMALL], 578);
+    assert_eq!((seen.len(), end), (578, End::Exhaustive));
+    assert_eq!(seen[16], "a = 0, b = false, c = 16");
+    assert_eq!(seen[17], "a = 0, b = true, c = 0");
+    assert_eq!(seen[34], "a = 1, b = false, c = 0");
+    assert_eq!(seen[577], "a = 16, b = true, c = 16");
+
+    let (seen, end) = order(&[WIDE, SMALL], 18);
+    assert_eq!(end, End::CaseLimit);
+    assert_eq!(seen[16..], ["a = 0, b = 16", "a = 1, b = 0"]);
+
+    let program = compile(FIELDS).unwrap();
+    let names = params(&[SMALL, WIDE]);
+    let bounds: Vec<_> = Domain::new(&program, &names).unwrap().bounds().collect();
+    let last = "116861031711507117942968879996637373555345612423250313509121155759695164604416";
+    assert_eq!(bounds, [["0", "16"], ["0", last]]);
 }
 
 #[test]
 fn the_bounds_are_the_first_and_the_last_input_of_an_enumeration() {
+    let program = compile("").unwrap();
     let types = [Type::U(Bits::B8), Type::Bool, Type::I(Bits::B8)];
     let names = params(&types);
-    let bounds: Vec<_> = Domain::new(&names, &[]).unwrap().bounds().collect();
+    let bounds: Vec<_> = Domain::new(&program, &names).unwrap().bounds().collect();
     assert_eq!(bounds, [["0", "255"], ["false", "true"], ["-128", "127"]]);
     for (ty, [first, last]) in types.into_iter().zip(bounds) {
         let (seen, end) = order(&[ty], 256);
@@ -134,7 +183,7 @@ fn the_bounds_are_the_first_and_the_last_input_of_an_enumeration() {
         assert_eq!(seen[0], format!("a = {first}"));
         assert_eq!(seen[seen.len() - 1], format!("a = {last}"));
     }
-    assert_eq!(Domain::new(&[], &[]).unwrap().bounds().count(), 0);
+    assert_eq!(Domain::new(&program, &[]).unwrap().bounds().count(), 0);
 }
 
 #[test]
@@ -170,9 +219,10 @@ fn f(ring: Ring) -> bool { return true; }",
 
 #[test]
 fn a_type_without_an_enumeration_is_refused() {
-    for ty in [Type::Bytes, Type::Array(Box::new(Type::Bool), 2)] {
-        let params = params(&[Type::Bool, ty]);
-        assert_eq!(Domain::new(&params, &[]).unwrap_err(), &params[1]);
+    let program = compile(FIELDS).unwrap();
+    for ty in [Type::Bytes, Type::Array(Box::new(SMALL), 2)] {
+        let params = params(&[SMALL, ty]);
+        assert_eq!(Domain::new(&program, &params).unwrap_err(), &params[1]);
     }
 }
 
