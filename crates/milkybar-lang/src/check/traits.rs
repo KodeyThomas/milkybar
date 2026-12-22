@@ -493,12 +493,17 @@ impl<'a, N: Size> Checker<'a, N> {
         form.as_ref() == Some(actual)
     }
 
-    /// The parameters of the `impl` block `at` for `ty`, or none if it is for other types.
+    /// The parameters of the `impl` block `at` for `ty`, or none if it is for other types. The
+    /// names in its header do not mean the parameters that are in scope here.
     fn fit(&mut self, at: usize, ty: &Type<N>) -> Option<Found<N>> {
         let imp = &self.ast.impls[at];
         let mut found = vec![None; imp.generics.params.len()];
+        let bound = std::mem::take(&mut self.bound);
+        let this = self.this.take();
         let fits = (!imp.all_fields || ty.is_field())
             && self.matches(&imp.generics, &imp.ty, ty, &mut found);
+        self.bound = bound;
+        self.this = this;
         fits.then_some(found)
     }
 

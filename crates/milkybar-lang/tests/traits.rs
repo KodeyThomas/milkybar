@@ -379,6 +379,28 @@ fn the_form_of_an_implementing_type_keeps_selection_finite() {
 }
 
 #[test]
+fn a_header_does_not_see_the_parameters_of_a_caller() {
+    let source = |argument: &str, length: u64| {
+        format!(
+            "const N: usize = 2;
+struct V<const M: usize> {{ x: [u8; M] }}
+trait Size {{ fn size(x: Self) -> u64; }}
+impl Size for V<N> {{ fn size(x: Self) -> u64 {{ return N; }} }}
+fn f<const N: usize>(x: V<{argument}>) -> u64 {{ return Size::size(x); }}
+fn g() -> u64 {{ return f::<3>(V {{ x: [0; {length}] }}); }}"
+        )
+    };
+    let message = "`V<N>` does not implement `Size`";
+    rejects(
+        &source("N", 3),
+        codes::MISSING_IMPL,
+        "Size::size(x)",
+        message,
+    );
+    accepts(&source("2", 2));
+}
+
+#[test]
 fn a_question_that_needs_its_own_answer_is_an_error() {
     for (source, site) in [
         ("trait A: B {}\ntrait B: A {}", "A"),
@@ -680,6 +702,14 @@ fn calls() -> bool {{ return generic::<Leaf>(); }}"
     assert_eq!(rejects("generic"), Some("assert(1u8 == 2)"));
     assert_eq!(rejects("depth"), None);
     assert_eq!(rejects("deeper"), None);
+    let calls = &checked.calls;
+    let depths: Vec<_> = (calls.iter())
+        .filter(|call| checked.functions[call.target.0].name == "depth")
+        .collect();
+    assert_eq!(depths.len(), 3, "{depths:?}");
+    for (at, call) in calls.iter().enumerate() {
+        assert!(!calls[..at].contains(call), "{call:?}");
+    }
 }
 
 #[test]
@@ -737,6 +767,8 @@ fn malformed_traits_and_blocks_are_one_error() {
     rejects(source, codes::IMPL_ITEMS, "X", "needs a trait");
     let source = "trait A { fn f() -> u64; fn f() -> u64; }";
     rejects(source, codes::DUPLICATE, "f", "twice");
+    let source = "trait A { fn f(a: Self, a: u8) -> u64; }";
+    rejects(source, codes::DUPLICATE, "a", "twice");
     let source = "enum E { A, B } impl E { fn A() -> u64 { return 1; } }";
     rejects(source, codes::DUPLICATE, "A", "has a variant `A`");
     let source = "enum E { A } impl E { fn f() -> u64 { return 1; } }

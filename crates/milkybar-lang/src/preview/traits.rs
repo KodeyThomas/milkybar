@@ -219,7 +219,10 @@ impl<R: FnMut(&str) -> Option<String>> Loader<R> {
         let mut found: HashMap<Span, Vec<FunctionId>> = HashMap::new();
         for (at, name) in members {
             if let Some(&id) = ids.get(name.as_str()) {
-                found.entry(*at).or_default().push(id);
+                let targets = found.entry(*at).or_default();
+                if !targets.contains(&id) {
+                    targets.push(id);
+                }
             }
         }
         for (caller, span) in std::mem::take(&mut self.members) {

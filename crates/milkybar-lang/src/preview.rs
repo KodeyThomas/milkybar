@@ -517,14 +517,12 @@ impl<R: FnMut(&str) -> Option<String>> Loader<R> {
         });
         let named = parsed.aliases.iter();
         let named = named.map(|a| (&a.name, a.public, ItemKind::Alias(None), a.span));
-        for s in parsed.structs.iter().filter(|s| !s.variants.is_empty()) {
-            let at = self.types.len() + parsed.fields.len();
-            let at = at
-                + (parsed.structs.iter())
-                    .take_while(|other| other.span != s.span)
-                    .count();
-            let variants = s.variants.iter().map(|v| v.name.clone()).collect();
-            self.variants.insert(at, variants);
+        let first_struct = self.types.len() + parsed.fields.len();
+        for (at, s) in parsed.structs.iter().enumerate() {
+            if !s.variants.is_empty() {
+                let variants = s.variants.iter().map(|v| v.name.clone()).collect();
+                self.variants.insert(first_struct + at, variants);
+            }
         }
         for (name, public, kind, span) in fields.chain(structs).chain(named) {
             names.types.insert(name.clone(), self.types.len());

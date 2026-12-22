@@ -35,6 +35,9 @@ impl<'a, N: Size> Checker<'a, N> {
             let consts = def.consts.iter().map(|c| (&c.name, c.span));
             let funcs = def.funcs.iter().map(|f| (&f.name, f.span));
             self.refuse_repeated(types.chain(consts).chain(funcs));
+            for f in &def.funcs {
+                self.refuse_repeated(f.params.iter().map(|p| (&p.name, p.span)));
+            }
         }
         self.check_trait_cycles();
         if !self.errors.is_empty() {
