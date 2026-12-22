@@ -44,4 +44,4 @@ In the first release, call a pure validator from a test and a role. A helper ref
 
 For the Target extension run [C19–C26](SPEC.md#permissions-and-messages). Also reject a module helper trying to capture the caller's state and a helper naming another role's field. Preserve the distinction between an inferred read set and the declared state permission.
 
-For handler draws run [C84](SPEC.md#draft-03-acceptance-cases) in the interpreter and the VM. Compare the consumed count of the rejected entry as well as the final state. Add a draw in a loop with a runtime bound and expect a static rejection.
+For handler draws run [C84 and C100](SPEC.md#draft-03-acceptance-cases) in the interpreter and the VM. Compare the consumed count of the rejected entry as well as the final state. Add a draw in a loop with a runtime bound and expect a static rejection.
