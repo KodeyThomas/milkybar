@@ -3,10 +3,13 @@ pub mod audit;
 pub mod bounds;
 pub mod check;
 pub mod codes;
+pub mod constant;
 pub mod field;
+pub mod integer;
 pub mod interpret;
 pub mod ir;
 pub mod lexer;
+mod limbs;
 pub mod module;
 pub mod parser;
 pub mod pretty;
@@ -37,6 +40,8 @@ pub const DECLASSIFY: &str = "declassify";
 pub const LEN: &str = "len";
 
 pub const CHECKED: &str = "Checked";
+
+pub(crate) const USIZE: &str = "usize";
 
 pub fn compile(source: &str) -> Result<ir::Program, Vec<Diagnostic>> {
     compile_root(module::SOURCE, |path| match path {

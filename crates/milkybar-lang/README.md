@@ -78,6 +78,30 @@ function bodies when it is in a declaration:
 | L0210 | depends on itself, directly or through other constants and structs; the note gives the chain |
 | L0420, L0421 | overflows in `+ - *` or in a narrowing `as` |
 
+A constant may have the type `usize`, and `bit_len(n)` and `word_bits(n)` give
+the bits needed to write n and the storage width for values below n:
+
+```text
+const ORDER: u256 = 0xFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFEBAAEDCE6AF48A03BBFD25E8CD0364141;
+const BYTES: usize = word_bits(ORDER) / 8;
+fn encode(x: u256) -> [u8; BYTES] { .. }
+```
+
+- The value of a `usize` constant, and a length that uses either function, is
+  computed over the exact integers with `+ - * / %`. A step may be negative or
+  larger than `u64`; only the result must fit. The constants in it may have
+  different widths.
+- The operands of `/`, `%`, `bit_len` and `word_bits(n)`'s `n - 1` must not be
+  negative, and a divisor must not be zero.
+- In any other expression a `usize` constant is a `u64`.
+
+`constant.rs` holds the evaluator. It rewrites an expression as a polynomial
+with integer coefficients in which a parameter, `/`, `%` and `bit_len` are
+indivisible symbols, so two expressions with the same normal form are equal for
+every value of their parameters. An expression without parameters becomes a
+number. `integer.rs` holds the exact integers and shares its limb loops
+(`limbs.rs`) with `U256`.
+
 The check settles constants on demand only for lengths written as expressions.
 It orders the constants and structs such a length needs with an iterative
 walk, which also finds the cycles, and evaluates everything else in source

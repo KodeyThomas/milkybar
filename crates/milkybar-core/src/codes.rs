@@ -35,6 +35,7 @@ pub const LANG_RECURSION: &str = "L0210";
 pub const LANG_IMMUTABLE: &str = "L0211";
 pub const LANG_NO_EFFECT: &str = "L0212";
 pub const LANG_CANNOT_INFER: &str = "L0213";
+pub const LANG_LIMIT: &str = "L0214";
 pub const SECRET_BRANCH: &str = "L0401";
 pub const SECRET_IN_CALLEE: &str = "L0402";
 pub const SECRET_INDEX: &str = "L0403";
@@ -241,6 +242,11 @@ pub const REGISTRY: &[Code] = &[
         code: LANG_CANNOT_INFER,
         title: "cannot infer the element type",
         explanation: "An empty array literal gives no element type. Add a type annotation.",
+    },
+    Code {
+        code: LANG_LIMIT,
+        title: "compile-time limit exceeded",
+        explanation: "A constant expression expands to more terms than the checker compares. The message gives the limit. Name a part of the expression with a `const`, or split the definition.",
     },
     Code {
         code: SECRET_BRANCH,
