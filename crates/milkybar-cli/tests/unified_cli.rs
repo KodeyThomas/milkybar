@@ -1391,6 +1391,28 @@ fn is(x: secret u8, y: u8) -> bool { return declassify(x == y, \"the test may te
 }
 
 #[test]
+fn o6_a_reader_rejects_counts_that_contradict_the_outcome() {
+    let ws = Workspace::new("counts");
+    ws.write("p.mb", BOUNDED_SQUARE);
+    let valid = ws.passes("test p.mb --unified --json");
+    assert!(stream::read(&valid).unwrap().ok);
+    for (from, to) in [
+        ("\"attempted\":\"256\"", "\"attempted\":\"257\""),
+        ("\"attempted\":\"256\"", "\"attempted\":\"0256\""),
+        ("\"completed\":\"16\"", "\"completed\":\"15\""),
+        ("\"excluded\":\"240\"", "\"excluded\":\"241\""),
+        ("\"outcome\":\"exhaustive\"", "\"outcome\":\"empty_domain\""),
+        ("\"outcome\":\"exhaustive\"", "\"outcome\":\"failed\""),
+        ("\"outcome\":\"exhaustive\"", "\"outcome\":\"proved\""),
+        ("\"last\":\"255\"", "\"last\":255"),
+    ] {
+        let changed = valid.replacen(from, to, 1);
+        assert_ne!(changed, valid, "{from}");
+        assert!(stream::read(&changed).is_err(), "{from} -> {to}");
+    }
+}
+
+#[test]
 fn a_filter_that_stops_is_a_failure_and_not_an_exclusion() {
     let ws = Workspace::new("filter_stops");
     let small = "fn small(x: u8) -> bool {\n    assert x < 20;\n    return x > 2;\n}\n";

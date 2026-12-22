@@ -207,11 +207,16 @@ fn property(record: &Json) -> Result<Property, String> {
             return Err(format!("inconsistent samples: {property:?}"));
         }
     }
-    if excluded + completed > attempted {
+    let settled = excluded + completed;
+    let consistent = match property.outcome.as_str() {
+        "exhaustive" => settled == attempted && completed > 0,
+        "empty_domain" => settled == attempted && completed == 0 && excluded > 0,
+        "failed" => settled < attempted && property.failure_attempt == Some(attempted),
+        "unchecked" => attempted == 0,
+        _ => settled <= attempted,
+    };
+    if !consistent {
         return Err(format!("inconsistent counts: {property:?}"));
-    }
-    if property.outcome == "failed" && property.failure_attempt.is_none() {
-        return Err(format!("no failing attempt: {property:?}"));
     }
     Ok(property)
 }
