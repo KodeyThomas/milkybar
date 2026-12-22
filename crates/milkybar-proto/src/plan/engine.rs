@@ -1,0 +1,1077 @@
+use std::borrow::Cow;
+use std::collections::{BTreeMap, HashMap};
+
+use milkybar_core::analyzer::{self, RESERVED_NAMES};
+use milkybar_core::ast::{
+    self, AssertStmt, BinaryOp, BindingStmt, ExprKind, Ident, LocalStmt, RoleBlock, RoleItem,
+    StepItem, UnaryOp,
+};
+use milkybar_core::expand::{MAX_EXPAND_DEPTH, MAX_EXPAND_NODES};
+use milkybar_core::{codes as engine_codes, span};
+use milkybar_lang::ast::{BinOp, UnOp};
+use milkybar_lang::ir::{self, Arm, Builtin, Expr, FieldFn, Place, Stmt, expr_type};
+use milkybar_lang::preview::{
+    self, BindingKind, Declaration, GroupLine, Protocol, RoleRef, SetupItem, draw_len, group,
+};
+use milkybar_lang::secrecy::Unreleased;
+use milkybar_lang::{Diagnostic, Severity, Span, Type, codes};
+
+use super::flow::{Assignments, Root};
+use super::walk::{operands, operands_mut};
+use super::{invalid, returned};
+use crate::DRAW_LEN;
+
+const SCALAR: &str = "Scalar";
+const POINT: &str = "Point";
+const BOOL: &str = "Bool";
+const DECLARED: &str = "$declared";
+
+pub(super) struct Checked {
+    pub input: ast::Protocol,
+    pub warnings: Vec<Diagnostic>,
+}
+
+pub(super) fn check(
+    protocol: &Protocol,
+    program: &ir::Program,
+    declared: &Unreleased<'_>,
+    assignments: &Assignments,
+) -> Result<Checked, Vec<Diagnostic>> {
+    let input = Translator::new(protocol, program, declared, assignments)
+        .protocol()
+        .map_err(|error| vec![error])?;
+    let mut warnings = Vec::new();
+    let mut errors = Vec::new();
+    for found in analyzer::analyze(&input) {
+        let at = Span::new(found.span.start, found.span.end);
+        let message = found.message.replace('$', "");
+        match (found.code, found.severity) {
+            (engine_codes::NOT_COMPILABLE | engine_codes::GENERATED_NAME_CLASH, _) => {}
+            (code, span::Severity::Warning) => {
+                warnings.push(Diagnostic::warning(code, message, at));
+            }
+            (code, span::Severity::Error) if codes::is_secrecy(code) => {
+                errors.push(Diagnostic::error(code, message, at));
+            }
+            (_, span::Severity::Error) => errors.push(Diagnostic::error(
+                codes::UNSUPPORTED,
+                format!("the secrecy of this protocol cannot be checked: {message}"),
+                at,
+            )),
+        }
+    }
+    if errors.is_empty() {
+        Ok(Checked { input, warnings })
+    } else {
+        errors.extend(warnings);
+        errors.sort_by_key(|d| (d.span.start, d.span.end, d.severity == Severity::Warning));
+        Err(errors)
+    }
+}
+
+fn at(span: Span) -> span::Span {
+    span::Span::new(span.start, span.end)
+}
+
+fn ident(name: impl Into<String>, span: Span) -> Ident {
+    Ident {
+        name: name.into(),
+        span: at(span),
+    }
+}
+
+fn node(kind: ExprKind, span: Span) -> ast::Expr {
+    ast::Expr {
+        kind,
+        span: at(span),
+    }
+}
+
+fn call(callee: &str, args: Vec<ast::Expr>, span: Span) -> ast::Expr {
+    let callee = ident(callee, span);
+    node(ExprKind::Call { callee, args }, span)
+}
+
+/// A value and its type in the engine, if both languages have that type.
+struct Term {
+    expr: ast::Expr,
+    ty: Option<&'static str>,
+}
+
+impl Term {
+    fn opaque(ty: Option<&'static str>, operands: Vec<ast::Expr>, span: Span) -> Self {
+        let mut args = vec![node(ExprKind::Ident(ty.unwrap_or(BOOL).into()), span)];
+        args.extend(operands);
+        Self {
+            expr: call(ast::OPAQUE, args, span),
+            ty,
+        }
+    }
+
+    fn known(self) -> ast::Expr {
+        if self.ty == Some(BOOL) {
+            return self.expr;
+        }
+        let at = Span::new(self.expr.span.start, self.expr.span.end);
+        Self::opaque(Some(BOOL), vec![self.expr], at).expr
+    }
+}
+
+#[derive(Clone)]
+enum Held {
+    Fixed {
+        name: String,
+        ty: Option<&'static str>,
+    },
+    Assigned(usize),
+    /// What an arm of a `match` binds, with the evaluation of the subject.
+    Payload {
+        subject: Option<String>,
+        ty: Option<&'static str>,
+    },
+}
+
+struct Variable {
+    ty: Option<&'static str>,
+    last: String,
+    stored: usize,
+    declaration: Span,
+    sent: bool,
+}
+
+#[derive(Clone, Copy)]
+struct Scope<'s> {
+    reader: Option<usize>,
+    locals: &'s [(String, Held)],
+    depth: usize,
+}
+
+impl<'s> Scope<'s> {
+    fn role(role: usize, locals: &'s [(String, Held)]) -> Self {
+        Self {
+            reader: Some(role),
+            locals,
+            depth: 0,
+        }
+    }
+}
+
+struct Translator<'a> {
+    protocol: &'a Protocol,
+    program: &'a ir::Program,
+    declared: &'a Unreleased<'a>,
+    assignments: &'a Assignments,
+    roles: Vec<HashMap<String, Held>>,
+    role_names: Vec<String>,
+    variables: Vec<Variable>,
+    stand_ins: Vec<BTreeMap<String, ast::BindingKind>>,
+    before: Vec<BindingStmt>,
+    inlines: bool,
+    names: usize,
+    evaluations: usize,
+    nodes: usize,
+}
+
+impl<'a> Translator<'a> {
+    fn new(
+        protocol: &'a Protocol,
+        program: &'a ir::Program,
+        declared: &'a Unreleased<'a>,
+        assignments: &'a Assignments,
+    ) -> Self {
+        let roles = protocol.roles.len();
+        Self {
+            protocol,
+            program,
+            declared,
+            assignments,
+            roles: vec![HashMap::new(); roles],
+            role_names: (protocol.roles.iter())
+                .map(|role| engine_name(&role.name))
+                .collect(),
+            variables: Vec::new(),
+            stand_ins: vec![BTreeMap::new(); roles],
+            before: Vec::new(),
+            inlines: true,
+            names: 0,
+            evaluations: 0,
+            nodes: 0,
+        }
+    }
+
+    fn protocol(mut self) -> Result<ast::Protocol, Diagnostic> {
+        let mut items = vec![Vec::new(); self.roles.len()];
+        for (role, item) in self.protocol.setup.iter().flatten() {
+            self.setup(*role, item, &mut items[*role])?;
+        }
+        let mut steps = Vec::with_capacity(self.protocol.steps.len());
+        for step in &self.protocol.steps {
+            let mut actions = Vec::with_capacity(step.actions.len());
+            for action in &step.actions {
+                match action {
+                    preview::Action::Block(block) => {
+                        actions.push(StepItem::RoleBlock(self.block(block)?));
+                    }
+                    preview::Action::Send(send) => self.send(send, &mut actions)?,
+                }
+            }
+            let mut roles = self.protocol.roles.iter();
+            let taken = RESERVED_NAMES.contains(&step.name.as_str())
+                || roles.any(|role| role.name == step.name);
+            let name = if taken {
+                format!("{}$$", step.name)
+            } else {
+                step.name.clone()
+            };
+            steps.push(ast::StepDecl {
+                name: ident(name, step.span),
+                items: actions,
+                span: at(step.extent),
+            });
+        }
+        self.inlines = false;
+        let verifies = (self.protocol.verifies.iter())
+            .map(|verify| self.verify(verify))
+            .collect::<Result<_, _>>()?;
+        let roles = (self.protocol.roles.iter().zip(items))
+            .zip(&self.role_names)
+            .zip(self.stand_ins)
+            .map(|(((role, items), name), stand_ins)| ast::RoleDecl {
+                name: ident(name, role.span),
+                items: (stand_ins.into_iter())
+                    .map(|(name, kind)| stand_in(name, kind, role.span))
+                    .chain(items)
+                    .collect(),
+                span: at(role.extent),
+            })
+            .collect();
+        let named = |line: &GroupLine| {
+            Some(ast::GroupDecl {
+                generator: (line.generator.as_ref())
+                    .map(|(name, at)| ident(engine_name(name), *at))?,
+                curve: ident(&line.curve.0, line.curve.1),
+                clauses: clauses(line),
+                span: at(line.span),
+            })
+        };
+        let unnamed = |line: &GroupLine| {
+            Some(ast::GroupSpecDecl {
+                curve: ident(&line.curve.0, line.curve.1),
+                clauses: clauses(line).filter(|_| line.generator.is_none())?,
+                span: at(line.span),
+            })
+        };
+        Ok(ast::Protocol {
+            name: ident(&self.protocol.name, self.protocol.span),
+            groups: self.protocol.groups.iter().filter_map(named).collect(),
+            group_spec: self.protocol.groups.iter().find_map(unnamed),
+            prims: Vec::new(),
+            psks: Vec::new(),
+            hashes: Vec::new(),
+            fns: Vec::new(),
+            roles,
+            steps,
+            verifies,
+            threat: None,
+            goals: Vec::new(),
+            span: at(self.protocol.extent),
+        })
+    }
+
+    fn role(&self, role: RoleRef) -> Ident {
+        ident(&self.role_names[role.id], role.span)
+    }
+
+    fn engine_type(&self, ty: &Type) -> Option<&'static str> {
+        let member = |name: &str, wanted| (group::member(name) == Some(wanted)).then_some(wanted);
+        match ty {
+            Type::Bool => Some(BOOL),
+            Type::Field(id) => member(&self.program.fields[*id].name, SCALAR),
+            Type::Struct(id) => member(&self.program.structs[*id].name, POINT),
+            _ => None,
+        }
+    }
+
+    fn setup(
+        &mut self,
+        role: usize,
+        item: &SetupItem,
+        items: &mut Vec<RoleItem>,
+    ) -> Result<(), Diagnostic> {
+        match item {
+            SetupItem::Declare(declaration) => {
+                let binding = self.declaration(role, declaration)?;
+                let bindings = self.before.drain(..).chain(binding);
+                items.extend(bindings.map(RoleItem::Binding));
+            }
+            SetupItem::Import {
+                owner,
+                name,
+                span,
+                extent,
+            } => {
+                let Some(source) = self.roles[owner.id].get(name).cloned() else {
+                    return invalid(format!("`{name}` is not bound by its owner"), *span);
+                };
+                items.push(RoleItem::Knows(ast::KnowsStmt {
+                    owner: self.role(*owner),
+                    var: ident(engine_name(name), *span),
+                    span: at(*extent),
+                }));
+                self.roles[role].insert(name.clone(), source);
+            }
+        }
+        Ok(())
+    }
+
+    fn declaration(
+        &mut self,
+        role: usize,
+        declaration: &Declaration,
+    ) -> Result<Option<BindingStmt>, Diagnostic> {
+        let (kind, name, name_span, annotation, value, span) = match declaration {
+            Declaration::Value {
+                kind,
+                name_span,
+                annotation,
+                stmt,
+            } => {
+                let Stmt::Let {
+                    name,
+                    mutable,
+                    value,
+                    span,
+                    ..
+                } = stmt
+                else {
+                    return invalid("this declaration binds nothing", stmt.span());
+                };
+                let value = self.value(value, Scope::role(role, &[]))?;
+                if *mutable {
+                    let variable = self.variable(value, *span);
+                    self.roles[role].insert(name.clone(), variable);
+                    return Ok(None);
+                }
+                (*kind, name, *name_span, *annotation, value, *span)
+            }
+            Declaration::Draw {
+                kind,
+                name,
+                name_span,
+                annotation,
+                ty,
+                ty_span,
+                span,
+            } => {
+                let engine = self.engine_type(ty).filter(|ty| *ty == SCALAR);
+                let drawn = match engine {
+                    Some(scalar) => scalar.into(),
+                    None => match draw_len(ty, &self.program.structs, &self.program.fields) {
+                        Some(len) => ast::bytes_type(len.min(DRAW_LEN) as u64),
+                        None => return invalid("this type cannot be drawn", *ty_span),
+                    },
+                };
+                let drawn = node(ExprKind::Ident(drawn), *ty_span);
+                let value = Term {
+                    expr: call("random", vec![drawn], *ty_span),
+                    ty: engine,
+                };
+                let annotation = annotation.as_ref().map(|(_, at)| *at);
+                (*kind, name, *name_span, annotation, value, *span)
+            }
+        };
+        let held = Held::Fixed {
+            name: engine_name(name),
+            ty: value.ty,
+        };
+        self.roles[role].insert(name.clone(), held);
+        Ok(Some(BindingStmt {
+            kind: match kind {
+                BindingKind::Let => ast::BindingKind::Let,
+                BindingKind::Secret => ast::BindingKind::Secret,
+                BindingKind::Nonce => ast::BindingKind::Nonce,
+                BindingKind::Public => ast::BindingKind::Public,
+            },
+            state: false,
+            name: ident(engine_name(name), name_span),
+            ty: annotation
+                .zip(value.ty)
+                .map(|(span, name)| ident(name, span)),
+            value: value.expr,
+            span: at(span),
+        }))
+    }
+
+    fn block(&mut self, block: &preview::RoleBlock) -> Result<RoleBlock, Diagnostic> {
+        let role = block.role.id;
+        let mut stmts = Vec::with_capacity(block.body.len());
+        for local in &block.body {
+            match local {
+                preview::Local::Declare(declaration) => {
+                    let binding = self.declaration(role, declaration)?;
+                    let bindings = self.before.drain(..).chain(binding);
+                    stmts.extend(bindings.map(LocalStmt::Binding));
+                }
+                preview::Local::Compute(stmt) => {
+                    self.statement(role, stmt, &[], &mut Vec::new(), &mut stmts)?;
+                }
+            }
+        }
+        Ok(RoleBlock {
+            role: self.role(block.role),
+            stmts,
+            span: at(block.extent),
+        })
+    }
+
+    fn send(
+        &mut self,
+        send: &preview::Send,
+        actions: &mut Vec<StepItem>,
+    ) -> Result<(), Diagnostic> {
+        let Some(held) = self.roles[send.from.id].get(&send.name).cloned() else {
+            return invalid(
+                format!("`{}` is not bound by its sender", send.name),
+                send.span,
+            );
+        };
+        let name = engine_name(&send.name);
+        let ty = match held {
+            Held::Fixed { ty, .. } | Held::Payload { ty, .. } => ty,
+            Held::Assigned(id) => {
+                if !std::mem::replace(&mut self.variables[id].sent, true) {
+                    let value = self.assigned(id, Some(send.from.id), send.span)?;
+                    let binding = BindingStmt {
+                        kind: ast::BindingKind::Let,
+                        state: false,
+                        name: ident(&name, send.span),
+                        ty: None,
+                        value: value.expr,
+                        span: at(send.span),
+                    };
+                    actions.push(StepItem::RoleBlock(RoleBlock {
+                        role: self.role(send.from),
+                        stmts: vec![LocalStmt::Binding(binding)],
+                        span: at(send.extent),
+                    }));
+                }
+                self.variables[id].ty
+            }
+        };
+        actions.push(StepItem::Send(ast::SendStmt {
+            is_reveal: send.reveal,
+            from: self.role(send.from),
+            to: self.role(send.to),
+            vars: vec![ident(&name, send.span)],
+            span: at(send.extent),
+        }));
+        self.roles[send.to.id].insert(send.name.clone(), Held::Fixed { name, ty });
+        Ok(())
+    }
+
+    fn verify(&mut self, verify: &preview::Verify<Stmt>) -> Result<ast::VerifyDecl, Diagnostic> {
+        let scope = Scope {
+            reader: verify.role.map(|role| role.id),
+            locals: &[],
+            depth: 0,
+        };
+        let asserts = (verify.asserts.iter())
+            .map(|stmt| {
+                let Stmt::Assert { cond, span, .. } = stmt else {
+                    return invalid("a verification only asserts", stmt.span());
+                };
+                Ok(AssertStmt {
+                    expr: self.value(cond, scope)?.known(),
+                    span: at(*span),
+                })
+            })
+            .collect::<Result<_, _>>()?;
+        Ok(ast::VerifyDecl {
+            role: verify.role.map(|role| self.role(role)),
+            asserts,
+            span: at(verify.extent),
+        })
+    }
+
+    fn statement(
+        &mut self,
+        role: usize,
+        stmt: &Stmt,
+        path: &[ast::Expr],
+        locals: &mut Vec<(String, Held)>,
+        out: &mut Vec<LocalStmt>,
+    ) -> Result<(), Diagnostic> {
+        match stmt {
+            Stmt::Let {
+                name,
+                mutable,
+                value,
+                span,
+                ..
+            } => {
+                let value = self.value(value, Scope::role(role, locals))?;
+                let held = if *mutable {
+                    self.variable(value, *span)
+                } else {
+                    let ty = value.ty;
+                    let name = self.evaluation(value, *span);
+                    Held::Fixed { name, ty }
+                };
+                locals.push((name.clone(), held));
+            }
+            Stmt::Assign { place, value, span } => {
+                let mut operands = vec![self.value(value, Scope::role(role, locals))?.expr];
+                let mut target = place;
+                let name = loop {
+                    match target {
+                        Place::Local { name } => break name,
+                        Place::Index { base, index } => {
+                            operands.push(self.value(index, Scope::role(role, locals))?.expr);
+                            target = base;
+                        }
+                        Place::Field { base, .. } => target = base,
+                    }
+                };
+                operands.extend_from_slice(path);
+                let Held::Assigned(id) = self.held(Scope::role(role, locals), name, *span)? else {
+                    return invalid(format!("`{name}` is not mutable"), *span);
+                };
+                let variable = &self.variables[id];
+                operands.push(node(ExprKind::Ident(variable.last.clone()), *span));
+                let value = Term::opaque(variable.ty, operands, *span);
+                let last = self.evaluation(value, *span);
+                let variable = &mut self.variables[id];
+                variable.last = last;
+                variable.stored += 1;
+            }
+            Stmt::Call(e) => {
+                let value = self.value(e, Scope::role(role, locals))?;
+                self.evaluation(value, e.span());
+            }
+            Stmt::Assert { cond, span, .. } => {
+                let expr = self.value(cond, Scope::role(role, locals))?.known();
+                self.settle(out);
+                out.push(LocalStmt::Assert(AssertStmt {
+                    expr,
+                    span: at(*span),
+                }));
+            }
+            Stmt::Block(block) => self.nested(role, block, path, locals, out)?,
+            Stmt::If {
+                cond, then, els, ..
+            } => {
+                let value = self.value(cond, Scope::role(role, locals))?;
+                let path = [path, &[self.kept(value, cond.span())]].concat();
+                self.settle(out);
+                self.nested(role, then, &path, locals, out)?;
+                if let Some(els) = els {
+                    let outer = locals.len();
+                    self.statement(role, els, &path, locals, out)?;
+                    locals.truncate(outer);
+                }
+            }
+            Stmt::For {
+                var,
+                ty,
+                start,
+                end,
+                body,
+                span,
+                ..
+            } => {
+                let bounds = [start, end]
+                    .map(|bound| {
+                        self.value(bound, Scope::role(role, locals))
+                            .map(|bound| bound.expr)
+                    })
+                    .into_iter()
+                    .collect::<Result<_, _>>()?;
+                let ty = self.engine_type(ty);
+                let name = self.evaluation(Term::opaque(ty, bounds, *span), *span);
+                self.settle(out);
+                let bounds = node(ExprKind::Ident(name.clone()), *span);
+                let path = [path, &[bounds]].concat();
+                let outer = locals.len();
+                locals.push((var.clone(), Held::Fixed { name, ty }));
+                self.nested(role, body, &path, locals, out)?;
+                locals.truncate(outer);
+            }
+            Stmt::Return { span, .. } => {
+                return invalid("a role computation cannot return", *span);
+            }
+        }
+        self.settle(out);
+        Ok(())
+    }
+
+    fn nested(
+        &mut self,
+        role: usize,
+        block: &ir::Block,
+        path: &[ast::Expr],
+        locals: &mut Vec<(String, Held)>,
+        out: &mut Vec<LocalStmt>,
+    ) -> Result<(), Diagnostic> {
+        let outer = locals.len();
+        for stmt in &block.stmts {
+            self.statement(role, stmt, path, locals, out)?;
+        }
+        locals.truncate(outer);
+        Ok(())
+    }
+
+    fn settle(&mut self, out: &mut Vec<LocalStmt>) {
+        out.extend(self.before.drain(..).map(LocalStmt::Binding));
+    }
+
+    fn bind(&mut self, name: String, value: Term, annotated: bool, span: Span) {
+        self.before.push(BindingStmt {
+            kind: ast::BindingKind::Let,
+            state: false,
+            name: ident(name, span),
+            ty: value.ty.filter(|_| annotated).map(|ty| ident(ty, span)),
+            value: value.expr,
+            span: at(span),
+        });
+    }
+
+    fn evaluation(&mut self, value: Term, span: Span) -> String {
+        let name = format!("$in_{}", self.evaluations);
+        self.evaluations += 1;
+        self.bind(name.clone(), value, false, span);
+        name
+    }
+
+    fn kept(&mut self, value: Term, span: Span) -> ast::Expr {
+        node(ExprKind::Ident(self.evaluation(value, span)), span)
+    }
+
+    fn variable(&mut self, value: Term, span: Span) -> Held {
+        let ty = value.ty;
+        let last = self.evaluation(value, span);
+        self.variables.push(Variable {
+            ty,
+            last,
+            stored: 1,
+            declaration: span,
+            sent: false,
+        });
+        Held::Assigned(self.variables.len() - 1)
+    }
+
+    fn held(&self, scope: Scope, name: &str, span: Span) -> Result<Held, Diagnostic> {
+        let local = scope.locals.iter().rev().find(|(local, _)| local == name);
+        if let Some((_, held)) = local {
+            return Ok(held.clone());
+        }
+        let found = match scope.reader {
+            Some(role) => self.roles[role].get(name),
+            None => (name.split_once('.')).and_then(|(role, name)| {
+                let role = self.protocol.roles.iter().position(|r| r.name == role)?;
+                self.roles[role].get(name)
+            }),
+        };
+        found.map_or_else(
+            || invalid(format!("`{name}` is not bound by this role"), span),
+            |held| Ok(held.clone()),
+        )
+    }
+
+    fn assigned(
+        &mut self,
+        id: usize,
+        reader: Option<usize>,
+        span: Span,
+    ) -> Result<Term, Diagnostic> {
+        let variable = &self.variables[id];
+        let mut names = vec![variable.last.clone()];
+        let assignments = self.assignments;
+        for root in assignments.after(variable.declaration, variable.stored) {
+            let Some(role) = reader else {
+                return invalid("a verification reads a value before it is final", span);
+            };
+            names.push(match root {
+                Root::Declared => self.stand_in(role, DECLARED.into(), ast::BindingKind::Secret),
+                Root::Binding { name, nonce } => match self.roles[role].get(name) {
+                    Some(Held::Fixed { name, .. }) => name.clone(),
+                    _ if *nonce => {
+                        let name = format!("{}$", engine_name(name));
+                        self.stand_in(role, name, ast::BindingKind::Nonce)
+                    }
+                    _ => self.stand_in(role, DECLARED.into(), ast::BindingKind::Secret),
+                },
+            });
+        }
+        let names = names
+            .into_iter()
+            .map(|name| node(ExprKind::Ident(name), span));
+        Ok(Term::opaque(self.variables[id].ty, names.collect(), span))
+    }
+
+    fn stand_in(&mut self, role: usize, name: String, kind: ast::BindingKind) -> String {
+        self.stand_ins[role].insert(name.clone(), kind);
+        name
+    }
+
+    fn read(&mut self, name: &str, scope: Scope, span: Span) -> Result<Term, Diagnostic> {
+        let mut term = match self.held(scope, name, span)? {
+            Held::Fixed { name, ty } => Term {
+                expr: node(ExprKind::Ident(name), span),
+                ty,
+            },
+            Held::Assigned(id) => self.assigned(id, scope.reader, span)?,
+            Held::Payload { subject, ty } => {
+                let subject = subject.map(|name| node(ExprKind::Ident(name), span));
+                Term::opaque(ty, subject.into_iter().collect(), span)
+            }
+        };
+        if scope.reader.is_none()
+            && let Some((role, _)) = name.split_once('.')
+            && let Some(role) = self.protocol.roles.iter().position(|r| r.name == role)
+        {
+            qualify(&mut term.expr, &ident(&self.role_names[role], span));
+        }
+        Ok(term)
+    }
+
+    fn value(&mut self, e: &Expr, scope: Scope) -> Result<Term, Diagnostic> {
+        let term = self.expr(e, scope)?;
+        let mut read = Cow::Borrowed(e);
+        if !self.protocol.groups.is_empty() {
+            without_products(read.to_mut());
+        }
+        let reached = self.declared.reach(&read);
+        if !(reached.value || reached.control) {
+            return Ok(term);
+        }
+        let mut operands = vec![term.expr];
+        if let Some(role) = scope.reader {
+            let secret = self.stand_in(role, DECLARED.into(), ast::BindingKind::Secret);
+            operands.push(node(ExprKind::Ident(secret), e.span()));
+        }
+        Ok(Term::opaque(term.ty, operands, e.span()))
+    }
+
+    fn expr(&mut self, e: &Expr, scope: Scope) -> Result<Term, Diagnostic> {
+        let span = e.span();
+        let engine = |kind, ty| {
+            Ok(Term {
+                expr: node(kind, span),
+                ty: Some(ty),
+            })
+        };
+        if scope.depth > 0 {
+            self.nodes += 1;
+        }
+        match e {
+            Expr::Local { name, .. } => return self.read(name, scope, span),
+            Expr::Const { name, .. } if group::is_generator(name) => {
+                return engine(ExprKind::Ident(self.generator(name, span)?), POINT);
+            }
+            Expr::Bool { value, .. } => return engine(ExprKind::Bool(*value), BOOL),
+            Expr::Declassify { value, .. } => return self.expr(value, scope),
+            Expr::Match {
+                subject, arms, ty, ..
+            } => {
+                let parts = self.matched(subject, arms, scope)?;
+                return Ok(Term::opaque(self.engine_type(ty), parts, span));
+            }
+            Expr::Int { value, ty, .. } if self.engine_type(ty).is_some() => {
+                if let Some(value) = value.to_u64() {
+                    return engine(ExprKind::Int(value), SCALAR);
+                }
+            }
+            Expr::Unary {
+                op: UnOp::Neg,
+                operand,
+                ty,
+                ..
+            } if self.engine_type(ty).is_some() => {
+                return engine(self.negation(operand, scope)?, SCALAR);
+            }
+            Expr::Unary {
+                op: UnOp::Not,
+                operand,
+                ..
+            } => {
+                if let Expr::Call {
+                    name,
+                    args,
+                    span: inner,
+                    ..
+                } = &**operand
+                    && let (Some("equal"), [l, r]) = (group::member(name), &args[..])
+                    && *inner == span
+                {
+                    return engine(self.binary(BinaryOp::Neq, l, r, scope)?, BOOL);
+                }
+            }
+            Expr::Binary { op, lhs, rhs, .. } => {
+                let ty = self.engine_type(&expr_type(lhs));
+                let op = match (op, ty) {
+                    (BinOp::Add, Some(_)) => Some((BinaryOp::Add, SCALAR)),
+                    (BinOp::Sub, Some(_)) => Some((BinaryOp::Sub, SCALAR)),
+                    (BinOp::Mul, Some(_)) => Some((BinaryOp::Mul, SCALAR)),
+                    (BinOp::Eq, Some(_)) => Some((BinaryOp::Eq, BOOL)),
+                    (BinOp::Ne, Some(_)) => Some((BinaryOp::Neq, BOOL)),
+                    _ => None,
+                };
+                if let Some((op, ty)) = op {
+                    let (l, r) = (self.expr(lhs, scope)?, self.expr(rhs, scope)?);
+                    if l.ty.is_some() && r.ty.is_some() {
+                        return engine(binary(op, l.expr, r.expr), ty);
+                    }
+                    return Ok(Term::opaque(Some(ty), vec![l.expr, r.expr], span));
+                }
+            }
+            Expr::Builtin {
+                builtin: Builtin::Field(_, FieldFn::Inv),
+                args,
+                ty,
+                ..
+            } if self.engine_type(ty).is_some() => {
+                let operand = self.expr(&args[0], scope)?;
+                return Ok(Term {
+                    expr: call("inv", vec![operand.expr], span),
+                    ty: Some(SCALAR),
+                });
+            }
+            Expr::Call { name, args, .. } => {
+                if let Some(operation) = group::member(name) {
+                    match (operation, &args[..]) {
+                        ("scale", [k, p]) => {
+                            let (l, r) = if p.span().start < k.span().start {
+                                (p, k)
+                            } else {
+                                (k, p)
+                            };
+                            let (l, r) = (self.value(l, scope)?.expr, self.value(r, scope)?.expr);
+                            return engine(binary(BinaryOp::Mul, l, r), POINT);
+                        }
+                        (
+                            "add",
+                            [
+                                l,
+                                Expr::Call {
+                                    name,
+                                    args,
+                                    span: at,
+                                    ..
+                                },
+                            ],
+                        ) if group::member(name) == Some("neg") && *at == span => {
+                            let kind = self.binary(BinaryOp::Sub, l, &args[0], scope)?;
+                            return engine(kind, POINT);
+                        }
+                        ("add", [l, r]) => {
+                            return engine(self.binary(BinaryOp::Add, l, r, scope)?, POINT);
+                        }
+                        ("neg", [operand]) => {
+                            return engine(self.negation(operand, scope)?, POINT);
+                        }
+                        ("equal", [l, r]) => {
+                            return engine(self.binary(BinaryOp::Eq, l, r, scope)?, BOOL);
+                        }
+                        _ => {}
+                    }
+                } else if let Some(body) = self.inlined(name, scope) {
+                    return self.inline(name, body, args, scope, span);
+                }
+            }
+            _ => {}
+        }
+        let mut parts = Vec::new();
+        operands(e, &mut |operand, _| {
+            parts.push(self.value(operand, scope)?.expr);
+            Ok(())
+        })?;
+        Ok(Term::opaque(self.engine_type(&expr_type(e)), parts, span))
+    }
+
+    fn matched(
+        &mut self,
+        subject: &Expr,
+        arms: &[Arm],
+        scope: Scope,
+    ) -> Result<Vec<ast::Expr>, Diagnostic> {
+        let mut value = self.value(subject, scope)?;
+        let bound = self.inlines.then(|| self.fresh());
+        if let Some(name) = &bound {
+            let kept = node(ExprKind::Ident(name.clone()), subject.span());
+            let expr = std::mem::replace(&mut value.expr, kept);
+            self.bind(name.clone(), Term { expr, ..value }, true, subject.span());
+        }
+        let mut parts = vec![value.expr];
+        let mut locals = scope.locals.to_vec();
+        let outer = locals.len();
+        for arm in arms {
+            locals.extend(arm.bindings.iter().map(|(name, ty)| {
+                let (subject, ty) = (bound.clone(), self.engine_type(ty));
+                (name.clone(), Held::Payload { subject, ty })
+            }));
+            let scope = Scope {
+                locals: &locals,
+                ..scope
+            };
+            parts.push(self.value(&arm.value, scope)?.expr);
+            locals.truncate(outer);
+        }
+        Ok(parts)
+    }
+
+    fn generator(&self, constant: &str, span: Span) -> Result<String, Diagnostic> {
+        let mut names = self.protocol.groups.iter().flat_map(|g| &g.generator);
+        let found = match constant.rsplit("::").next() {
+            Some(name) if group::member(constant).is_none() => names.find(|(n, _)| n == name),
+            _ => names.next(),
+        };
+        found.map_or_else(
+            || invalid("this generator has no `group` line", span),
+            |(name, _)| Ok(engine_name(name)),
+        )
+    }
+
+    fn negation(&mut self, operand: &Expr, scope: Scope) -> Result<ExprKind, Diagnostic> {
+        Ok(ExprKind::Unary {
+            op: UnaryOp::Neg,
+            expr: Box::new(self.expr(operand, scope)?.expr),
+        })
+    }
+
+    fn binary(
+        &mut self,
+        op: BinaryOp,
+        left: &Expr,
+        right: &Expr,
+        scope: Scope,
+    ) -> Result<ExprKind, Diagnostic> {
+        Ok(binary(
+            op,
+            self.expr(left, scope)?.expr,
+            self.expr(right, scope)?.expr,
+        ))
+    }
+
+    fn inlined(&self, name: &str, scope: Scope) -> Option<&'a Expr> {
+        let fits = scope.depth < MAX_EXPAND_DEPTH && self.nodes < MAX_EXPAND_NODES;
+        let function = self.program.function(name);
+        function.filter(|_| self.inlines && fits).and_then(returned)
+    }
+
+    fn inline(
+        &mut self,
+        name: &str,
+        body: &Expr,
+        args: &[Expr],
+        scope: Scope,
+        span: Span,
+    ) -> Result<Term, Diagnostic> {
+        let inner = Scope {
+            depth: scope.depth + 1,
+            ..scope
+        };
+        let values = (args.iter())
+            .map(|arg| self.value(arg, inner))
+            .collect::<Result<Vec<_>, _>>()?;
+        let function = self.program.function(name);
+        let params = function.iter().flat_map(|f| &f.params);
+        let mut locals = Vec::with_capacity(args.len());
+        for (((param, _), value), arg) in params.zip(values).zip(args) {
+            let ty = value.ty;
+            let name = self.fresh();
+            self.bind(name.clone(), value, true, arg.span());
+            locals.push((param.clone(), Held::Fixed { name, ty }));
+        }
+        let result = self.expr(
+            body,
+            Scope {
+                locals: &locals,
+                ..inner
+            },
+        )?;
+        let (name, ty) = (self.fresh(), result.ty);
+        self.bind(name.clone(), result, true, span);
+        Ok(Term {
+            expr: node(ExprKind::Ident(name), span),
+            ty,
+        })
+    }
+
+    fn fresh(&mut self) -> String {
+        self.names += 1;
+        format!("$fn_{}", self.names - 1)
+    }
+}
+
+fn engine_name(name: &str) -> String {
+    if RESERVED_NAMES.contains(&name) {
+        format!("{name}$")
+    } else {
+        name.into()
+    }
+}
+
+fn binary(op: BinaryOp, left: ast::Expr, right: ast::Expr) -> ExprKind {
+    ExprKind::Binary {
+        op,
+        left: Box::new(left),
+        right: Box::new(right),
+    }
+}
+
+fn without_products(e: &mut Expr) {
+    if group::generator_scalar(e).is_some()
+        && let Expr::Call { args, .. } = e
+    {
+        *e = args.swap_remove(1);
+    } else {
+        for (operand, _) in operands_mut(e) {
+            without_products(operand);
+        }
+    }
+}
+
+fn clauses(line: &GroupLine) -> Option<ast::GroupClauses> {
+    let ((encoding, encoding_at), (hash, hash_at)) = line.clauses.as_ref()?;
+    Some(ast::GroupClauses {
+        encoding: ident(encoding, *encoding_at),
+        hash: ident(hash, *hash_at),
+    })
+}
+
+fn qualify(e: &mut ast::Expr, role: &Ident) {
+    match &mut e.kind {
+        ExprKind::Ident(name) => {
+            e.kind = ExprKind::Qualified {
+                role: role.clone(),
+                var: Ident {
+                    name: std::mem::take(name),
+                    span: e.span,
+                },
+            };
+        }
+        ExprKind::Call { args, .. } => {
+            for arg in args.iter_mut().skip(1) {
+                qualify(arg, role);
+            }
+        }
+        _ => {}
+    }
+}
+
+fn stand_in(name: String, kind: ast::BindingKind, span: Span) -> RoleItem {
+    let value = if kind == ast::BindingKind::Nonce {
+        let bytes = node(ExprKind::Ident(ast::bytes_type(32)), span);
+        call("random", vec![bytes], span)
+    } else {
+        node(ExprKind::Bool(false), span)
+    };
+    RoleItem::Binding(BindingStmt {
+        kind,
+        state: false,
+        name: ident(name, span),
+        ty: None,
+        value,
+        span: at(span),
+    })
+}

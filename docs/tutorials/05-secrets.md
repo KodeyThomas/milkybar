@@ -130,15 +130,37 @@ protocol Login {
 $ milkybar check login.mb --unified
 parse: passed
 resolve: passed
-error[L0460]: sending `pin`, which depends on a secret, is not supported: the secrecy of messages is not checked yet
+type: passed
+effects: passed
+error[M0501]: secret `pin` cannot be sent without `reveal`
   --> login.mb:6:25
    |
  6 |         User -> Server: pin;
    |                         ^^^
-   = note: `pin` is bound here (login.mb:2:17)
-type: unsupported (sending `pin`, which depends on a secret, is not supported: the secrecy of messages is not checked yet)
-effects: skipped (`type` did not pass)
-secrecy: skipped (`type` did not pass)
+secrecy: failed (secret `pin` cannot be sent without `reveal`)
 ```
 
-The preview cannot tell yet whether such a message is safe, so it refuses to send it. `unsupported` means that the feature is missing, not that your program is wrong. The specification describes [which messages will be allowed](../single-language/SPEC.md#labels-in-sequential-protocols).
+Whoever can read the network would learn `pin`. If you accept that, say so in the program:
+
+```diff login.mb
+-        User -> Server: pin;
++        reveal User -> Server: pin;
+```
+
+```console
+$ milkybar check login.mb --unified
+parse: passed
+resolve: passed
+type: passed
+effects: passed
+secrecy: passed
+$ milkybar run login.mb --unified
+seed: 0x…
+protocol Login
+  [enter] User -> Server send pin: …
+  verify Server: PASS
+```
+
+`reveal` is for a message what `declassify` is for a value. It does not encrypt or hide anything: the server receives `pin`, and so does everyone who can read the message. `audit` lists this release too, with the reason `reveal`.
+
+So use it only for a value that may become public. A secret that is hidden by a fresh random `nonce` can be sent without it. The specification says [which messages need a `reveal`](../single-language/SPEC.md#labels-in-sequential-protocols).

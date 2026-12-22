@@ -1,7 +1,6 @@
+use milkybar_lang::Span;
 use milkybar_lang::ir::{Expr, Stmt};
 use milkybar_lang::preview::{Action, Declaration, Loaded, Local, Protocol, SetupItem, check};
-use milkybar_lang::{Span, codes};
-use milkybar_source::Stage;
 
 const SOURCE: &str = "// é
 protocol Shape {
@@ -194,28 +193,42 @@ fn names_and_whole_constructs_have_their_own_spans() {
 }
 
 #[test]
-fn a_reveal_is_refused_at_its_site_and_the_word_stays_a_name() {
-    let source = SOURCE.replace("A -> B: first;", "reveal A -> B: first;");
-    let loaded = load(&source);
-    let errors = loaded
-        .checked
-        .as_ref()
-        .expect_err("`reveal` is unsupported");
-    let [error] = &errors[..] else {
-        panic!("{errors:?}")
+fn a_reveal_is_a_send_and_the_word_stays_a_name() {
+    let sends = |source: &str| -> Vec<(bool, String)> {
+        let checked = load(source).checked.unwrap_or_else(|e| panic!("{e:?}"));
+        let steps = checked.protocol.unwrap().steps;
+        (steps.iter().flat_map(|step| &step.actions))
+            .filter_map(|action| match action {
+                Action::Send(send) => {
+                    let written = &source[send.extent.start..send.extent.end];
+                    Some((send.reveal, written.to_string()))
+                }
+                Action::Block(_) => None,
+            })
+            .collect()
     };
-    assert_eq!(error.code, codes::UNSUPPORTED);
-    assert_ne!(loaded.stage(error), Stage::Parse);
-    assert_eq!(error.span.start, source.find("reveal").unwrap());
-    assert_eq!(&source[error.span.start..error.span.end], "reveal");
+    let source = SOURCE.replace("A -> B: first;", "reveal A -> B: first;");
+    let expected = [
+        (false, "A -> B: a;".to_string()),
+        (true, "reveal A -> B: first;".to_string()),
+    ];
+    assert_eq!(sends(&source), expected);
 
     let named = "protocol P { role reveal {} role B {}
-        step s { reveal { let reveal = true; } reveal -> B: reveal; } }";
-    load(named).checked.unwrap_or_else(|e| panic!("{e:?}"));
+        step s { reveal { let reveal = true; let on = reveal; }
+            reveal -> B: reveal; reveal reveal -> B: on; } }";
+    let expected = [
+        (false, "reveal -> B: reveal;".to_string()),
+        (true, "reveal reveal -> B: on;".to_string()),
+    ];
+    assert_eq!(sends(named), expected);
 
     for (malformed, at) in [
         ("reveal A { let q = true; }", "{"),
         ("reveal C -> B: a;", "C"),
+        ("reveal A -> C: a;", "C"),
+        ("reveal A -> B a;", "a"),
+        ("reveal A -> B: a + 1;", "+"),
     ] {
         let source = SOURCE.replace("A -> B: a;", malformed);
         let errors = load(&source).checked.expect_err(malformed);

@@ -1391,7 +1391,7 @@ fn a_build_with_altered_draws_never_runs() {
 }
 
 #[test]
-fn a_draw_or_a_secret_never_leaves_its_role() {
+fn a_draw_or_a_secret_leaves_its_role_only_by_a_release() {
     let ws = Workspace::new("flows");
     let source = example("raffle.mb");
     ws.write(
@@ -1403,16 +1403,319 @@ fn a_draw_or_a_secret_never_leaves_its_role() {
     );
     for command in ["check sent.mb --unified", "run sent.mb --unified"] {
         let stream = ws.stream(command);
-        assert_eq!(stream.sites(), [("type", "L0460", 21, 25)], "{command}");
+        assert_eq!(stream.sites(), [("secrecy", "M0501", 21, 25)], "{command}");
         let message = &stream.diagnostics[0].message;
-        assert!(
-            message.starts_with("sending `sealed`, which depends on a secret,"),
-            "{message}"
-        );
+        assert!(message.contains("`sealed`"), "{message}");
     }
     ws.write("public.mb", &source.replace("let sealed", "public sealed"));
     let stream = ws.stream("check public.mb --unified");
-    assert_eq!(stream.sites(), [("secrecy", "L0409", 16, 25)]);
+    assert_eq!(stream.sites(), [("secrecy", "M0501", 16, 25)]);
+}
+
+const SCHNORR: &str = "protocol Schnorr {
+    group G = Ristretto255;
+
+    role Prover {
+        secret x = random(Scalar);
+        public X = x * G;
+    }
+    role Verifier { knows Prover.X; }
+
+    step commit {
+        Prover {
+            nonce k = random(Scalar);
+            let R = k * G;
+        }
+        Prover -> Verifier: R;
+    }
+
+    step challenge {
+        Verifier { let c = random(Scalar); }
+        Verifier -> Prover: c;
+    }
+
+    step respond {
+        Prover { let s = k + c * x; }
+        Prover -> Verifier: s;
+    }
+
+    verify Verifier { assert s * G == R + c * X; }
+}
+";
+
+#[test]
+fn e3_schnorr_passes_through_all_commands() {
+    let ws = Workspace::new("schnorr");
+    let seed = format!("--seed 0x{}", "5a".repeat(32));
+    ws.write("schnorr.mb", SCHNORR);
+    let stream = ws.stream("check schnorr.mb --unified");
+    assert_eq!(
+        (names(&stream), stream.sites()),
+        (ANALYSIS.to_vec(), vec![])
+    );
+    let checked = ws.passes("check schnorr.mb --unified --all");
+    assert!(checked.ends_with("lower: passed\nverify: passed\n"));
+
+    let legacy = ws.passes(&format!("run schnorr.mb {seed}"));
+    let legacy = ["Point(", "Scalar(", ")"]
+        .iter()
+        .fold(legacy, |text, part| text.replace(part, ""));
+    let expected = legacy.replace("verify Verifier line 28:", "verify Verifier:");
+    let sent: Vec<_> = (expected.lines())
+        .filter_map(|line| line.split_once(" send ")?.1.split_once(": "))
+        .map(|(name, bytes)| (name, bytes.len()))
+        .collect();
+    assert_eq!(sent, [("R", 64), ("c", 64), ("s", 64)], "{expected}");
+    assert!(
+        expected.ends_with("  verify Verifier: PASS\n"),
+        "{expected}"
+    );
+    ws.passes("build schnorr.mb --unified --out o");
+    for root in ["schnorr.mb", "o/Schnorr"] {
+        assert_eq!(ws.passes(&format!("run {root} --unified {seed}")), expected);
+    }
+
+    let audit = ws.passes("audit schnorr.mb --unified");
+    for release in [
+        "6:20 in `Prover_setup`: \"the product of a generator with a scalar is public\"",
+        "25:29 in `Prover_step_respond_0`: \"protocol send\"",
+    ] {
+        let line = format!("declassify schnorr.mb:{release}");
+        assert!(audit.lines().any(|found| found == line), "{line}\n{audit}");
+    }
+}
+
+#[test]
+fn e3_each_change_to_schnorr_is_rejected_at_the_sent_name() {
+    let ws = Workspace::new("schnorr-changes");
+    let response = "let s = k + c * x;";
+    let send = "Prover -> Verifier: s;";
+    for (changes, code, line, column) in [
+        (
+            vec![(send, "Prover -> Verifier: s; Prover -> Verifier: x;")],
+            "M0501",
+            25,
+            52,
+        ),
+        (vec![(response, "let s = 2 * k + c * x;")], "M0501", 25, 29),
+        (
+            vec![
+                (response, "let s = 2 * k + c * x;"),
+                (send, "reveal Prover -> Verifier: s;"),
+            ],
+            "M0503",
+            25,
+            36,
+        ),
+        (
+            vec![
+                (
+                    "let c = random(Scalar);",
+                    "let c = random(Scalar); let d = random(Scalar);",
+                ),
+                (
+                    "Verifier -> Prover: c;",
+                    "Verifier -> Prover: c; Verifier -> Prover: d;",
+                ),
+                (response, "let s = k + c * x; let t = k + d * x;"),
+                (send, "Prover -> Verifier: s; Prover -> Verifier: t;"),
+            ],
+            "M0502",
+            25,
+            52,
+        ),
+        (
+            vec![(send, "Prover -> Verifier: s; reveal Prover -> Verifier: k;")],
+            "M0503",
+            25,
+            59,
+        ),
+    ] {
+        let mut source = SCHNORR.to_string();
+        for (from, to) in &changes {
+            assert_eq!(source.matches(from).count(), 1, "{from}");
+            source = source.replace(from, to);
+        }
+        ws.write("schnorr.mb", &source);
+        let stream = ws.stream("check schnorr.mb --unified");
+        let expected = [("secrecy", code, line, column)];
+        assert_eq!(stream.sites(), expected, "{changes:?}");
+    }
+}
+
+const LOGIN: &str = "protocol Login {
+    role User { secret pin = random([u8; 4]); }
+    role Server {}
+
+    step enter { reveal User -> Server: pin; }
+
+    verify Server { assert pin[0] == pin[0]; }
+    verify { assert User.pin == Server.pin; }
+}
+";
+
+#[test]
+fn a_revealed_secret_reaches_its_receiver() {
+    let ws = Workspace::new("reveal");
+    ws.write("login.mb", LOGIN);
+    ws.passes("build login.mb --unified --out o");
+    let seeds = ["5a", "a5"].map(|byte| format!("--seed 0x{}", byte.repeat(32)));
+    let sent = seeds.map(|seed| {
+        let run = ws.passes(&format!("run login.mb --unified {seed}"));
+        assert_eq!(ws.passes(&format!("run o/Login --unified {seed}")), run);
+        let run = run.strip_prefix("protocol Login\n  [enter] User -> Server send pin: ");
+        let (pin, checks) = run.unwrap().split_once('\n').unwrap();
+        assert_eq!(checks, "  verify Server: PASS\n  verify: PASS\n");
+        assert_eq!(pin.len(), 8, "{pin}");
+        pin.to_string()
+    });
+    assert_ne!(sent[0], sent[1]);
+    let audit = ws.passes("audit login.mb --unified");
+    let release = "declassify login.mb:5:41 in `User_step_enter_0`: \"reveal\"";
+    assert!(audit.lines().any(|line| line == release), "{audit}");
+}
+
+#[test]
+fn a_secret_message_stops_every_command_and_publishes_nothing() {
+    let ws = Workspace::new("leaked-message");
+    ws.write("login.mb", &LOGIN.replace("reveal ", ""));
+    for command in [
+        "check login.mb",
+        "check login.mb --all",
+        "test login.mb",
+        "build login.mb --out out",
+        "run login.mb",
+    ] {
+        let stream = ws.stream(&format!("{command} --unified"));
+        assert_eq!(stream.sites(), [("secrecy", "M0501", 5, 34)], "{command}");
+        let secrecy = names(&stream).iter().position(|name| *name == "secrecy");
+        let statuses = statuses(&stream);
+        let (before, after) = statuses.split_at(secrecy.unwrap());
+        assert!(before.iter().all(|s| *s == "passed"), "{command}");
+        assert_eq!(after[0], "failed", "{command}");
+        assert!(after[1..].iter().all(|s| *s == "skipped"), "{command}");
+    }
+    assert!(!ws.0.join("out").exists());
+    let error = ws.fails("audit login.mb --unified", 1);
+    assert!(error.contains("error[M0501]"), "{error}");
+
+    ws.write(
+        "login.mb",
+        &LOGIN
+            .replace("reveal ", "")
+            .replace("pin[0] == pin[0]", "pin[0] == 7u16"),
+    );
+    let stream = ws.stream("check login.mb --unified");
+    assert_eq!(stream.sites(), [("type", "L0204", 7, 38)]);
+    assert_eq!(stream.status("secrecy"), "skipped");
+}
+
+#[test]
+fn a_secrecy_warning_stops_no_command() {
+    let ws = Workspace::new("secrecy-warnings");
+    ws.write(
+        "known.mb",
+        "protocol Known {
+    group G = Ristretto255;
+    role A { secret x: Scalar = 5; }
+    role B {}
+    step s {
+        A { let X = x * G; }
+        reveal A -> B: X;
+    }
+    verify B { assert X == 5 * G; }
+}
+",
+    );
+    for command in [
+        "check known.mb",
+        "check known.mb --all",
+        "build known.mb --out o",
+        "run known.mb",
+    ] {
+        let stream = ws.stream(&format!("{command} --unified"));
+        let expected = [("secrecy", "M0506", 6, 21), ("secrecy", "M0509", 7, 24)];
+        assert_eq!(stream.sites(), expected, "{command}");
+        assert!(stream.ok && statuses(&stream).iter().all(|s| *s == "passed"));
+    }
+    let run = ws.passes("run o/Known --unified");
+    assert!(run.ends_with("  verify B: PASS\n"), "{run}");
+}
+
+#[test]
+fn c101_a_product_with_a_received_point_needs_a_release() {
+    let ws = Workspace::new("received-point");
+    let source = DIFFIE_HELLMAN.replace(
+        "Bob { let right = b * A; }",
+        "Alice -> Bob: left; Bob { let right = b * A; }",
+    );
+    ws.write("dh.mb", &source);
+    let stream = ws.stream("check dh.mb --unified");
+    assert_eq!(stream.sites(), [("secrecy", "M0501", 16, 23)]);
+}
+
+const SCREEN: &str = "fn pick(flag: bool) -> u64 {
+    let mut n = 0u64;
+    if declassify(flag, \"test\") { n = 1u64; }
+    return n;
+}
+
+protocol Screen {
+    group G = Ristretto255;
+
+    role Client {
+        secret x = random(Scalar);
+        nonce k = random(Scalar);
+        public limit = random(Scalar);
+    }
+    role Server {}
+
+    step report {
+        Client { let other = !(x == limit); }
+        reveal Client -> Server: other;
+    }
+
+    verify Server { assert other; }
+}
+";
+
+#[test]
+fn c109_the_screen_protocol_runs_with_its_release_only() {
+    let ws = Workspace::new("screen");
+    ws.write("screen.mb", SCREEN);
+    let seed = format!("--seed 0x{}", "5a".repeat(32));
+    assert_eq!(
+        ws.passes(&format!("run screen.mb --unified {seed}")),
+        "protocol Screen\n  [report] Client -> Server send other: 01\n  verify Server: PASS\n"
+    );
+    ws.change("screen.mb", "reveal ", "");
+    let stream = ws.stream("run screen.mb --unified");
+    assert_eq!(stream.sites(), [("secrecy", "M0501", 19, 27)]);
+}
+
+#[test]
+fn c110_a_release_in_a_function_and_a_nested_nonce() {
+    let ws = Workspace::new("picked");
+    let picked = SCREEN
+        .replace("let other = !(x == limit)", "let n = pick(x == limit)")
+        .replace("reveal Client -> Server: other", "Client -> Server: n")
+        .replace("assert other", "assert n <= 1");
+    ws.write("picked.mb", &picked);
+    let stream = ws.stream("check picked.mb --unified");
+    assert_eq!(stream.sites(), [("secrecy", "M0501", 19, 27)]);
+    ws.change("picked.mb", "x == limit", "limit == limit");
+    assert_eq!(ws.stream("check picked.mb --unified").sites(), []);
+    let seed = format!("--seed 0x{}", "5a".repeat(32));
+    let run = ws.passes(&format!("run picked.mb --unified {seed}"));
+    assert!(run.contains(" send n: 0000000000000001\n"), "{run}");
+    ws.change(
+        "picked.mb",
+        "Client { let n",
+        "Client { if true { nonce j = random(u8); } let n",
+    );
+    let stream = ws.stream("check picked.mb --unified");
+    assert_eq!(stream.sites(), [("parse", "L0460", 18, 28)]);
+    assert_eq!(stream.status("parse"), "unsupported");
 }
 
 const CHECKOUT: &str = "protocol Checkout

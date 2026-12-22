@@ -329,6 +329,24 @@ fn every_construct_has_its_layout() {
 }
 
 #[test]
+fn a_release_is_laid_out_as_a_send() {
+    lays_out(
+        "protocol P{role A{secret x=random(u8);let reveal=1u8;}role B{}
+            step s{reveal  A->B:x;A -> B :reveal; // kept
+            }}",
+        "protocol P {
+    role A { secret x = random(u8); let reveal = 1u8; }
+    role B {}
+    step s {
+        reveal A -> B: x;
+        A -> B: reveal; // kept
+    }
+}
+",
+    );
+}
+
+#[test]
 fn a_word_is_a_keyword_only_in_its_place() {
     statement("if(a){}", "if (a) {}");
     statement("let x=if(a)+where [0];", "let x = if(a) + where[0];");

@@ -97,35 +97,41 @@ fn a_built_in_result_depends_on_every_argument() {
         );
         let errors = load(&source).expect_err(value);
         assert_eq!(errors.len(), 1, "{value}: {errors:?}");
-        assert_eq!(errors[0].code, codes::UNSUPPORTED, "{value}: {errors:?}");
-        assert!(errors[0].message.starts_with("sending `v`"), "{errors:?}");
+        assert_eq!(errors[0].code, "M0501", "{value}: {errors:?}");
+        let site = &source[errors[0].span.start..errors[0].span.end];
+        assert_eq!(site, "v", "{value}: {errors:?}");
+        load(&source.replace("A -> B", "reveal A -> B")).expect(value);
     }
 }
 
 #[test]
-fn only_a_built_in_that_can_trap_stops_a_later_send_after_a_draw() {
-    let source = |value: &str| {
+fn a_built_in_may_trap_on_a_draw_and_not_on_a_secret() {
+    let source = |label: &str, value: &str| {
         format!(
-            "protocol P {{ role A {{ let d = random(u8); }} role B {{}}
+            "protocol P {{ role A {{ {label} d = random(u8); }} role B {{}}
                 step s {{ A {{ let on = true; let v = {value}; }} A -> B: on; }} }}"
         )
     };
-    for value in [
-        "select(d == 1, 2u8, d)",
-        "checked_mul(d, 2).ok",
-        "saturating_sub(d, 9)",
-        "len([d])",
+    let found = |label: &str, value: &str| {
+        let program = load(&source(label, value));
+        let program = program.unwrap_or_else(|errors| panic!("{value}: {errors:?}"));
+        let errors = program.direct().err().unwrap_or_default();
+        errors.iter().map(|e| e.code).collect::<Vec<_>>()
+    };
+    for (value, traps) in [
+        ("select(d == 1, 2u8, d)", false),
+        ("checked_mul(d, 2).ok", false),
+        ("saturating_sub(d, 9)", false),
+        ("len([d])", false),
+        ("select(true, 2u8, d * 2)", true),
+        ("checked_add(d + 1, 0).ok", true),
     ] {
-        load(&source(value)).unwrap_or_else(|errors| panic!("{value}: {errors:?}"));
-    }
-    for value in ["select(true, 2u8, d * 2)", "checked_add(d + 1, 0).ok"] {
-        let errors = load(&source(value)).expect_err(value);
-        assert_eq!(errors.len(), 1, "{value}: {errors:?}");
-        assert_eq!(errors[0].code, codes::UNSUPPORTED, "{value}: {errors:?}");
-        let message = &errors[0].message;
-        assert!(
-            message.starts_with("sending `on`, which a check"),
-            "{errors:?}"
-        );
+        assert!(found("let", value).is_empty(), "{value}");
+        let expected = if traps {
+            vec![codes::SECRET_CHECKED]
+        } else {
+            Vec::new()
+        };
+        assert_eq!(found("secret", value), expected, "{value}");
     }
 }

@@ -1,6 +1,8 @@
 mod common;
 #[path = "common/families.rs"]
 mod families;
+#[path = "common/frontend.rs"]
+mod frontend;
 
 use std::collections::BTreeMap;
 use std::fmt::Write;

@@ -38,7 +38,9 @@ it has a form or an error.
 
 ## Evidence
 
-`tests/faithful.rs` does not use the unified frontend. For every legacy root:
+`tests/faithful.rs` does not use the unified frontend. It reads the old text of
+an example that was converted in place from
+`crates/milkybar-cli/tests/conversion/`. For every legacy root:
 
 1. **Same protocol.** The printed text is lexed with the legacy lexer, and the
    renamed types and the moved helpers are undone on the tokens. The legacy
@@ -52,5 +54,6 @@ it has a form or an error.
    nested operators covers combinations that no example has.
 4. **Same comments.** No comment is lost or repeated.
 
-`crates/milkybar-cli/tests/unified_roots.rs` gives the converted roots to the
-unified frontend.
+`crates/milkybar-cli/tests/unified_roots.rs` gives the output for every other
+legacy root to the unified frontend. `conversion.rs` beside it compares each
+example that was converted in place with its old text.

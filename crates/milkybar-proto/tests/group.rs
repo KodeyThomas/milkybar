@@ -1,6 +1,7 @@
 mod common;
 
 use common::session::agrees_on_malformed;
+use milkybar_core::codes::{LOW_ENTROPY_DLOG, SECRET_SENT};
 use milkybar_core::drbg::Sha256CtrDrbg;
 use milkybar_core::group::{Elem, GroupId};
 use milkybar_core::parser::parse_str;
@@ -8,7 +9,7 @@ use milkybar_core::term::Value;
 use milkybar_host::oracle::{self, RunOptions};
 use milkybar_lang::integer::Integer;
 use milkybar_lang::module::std_file;
-use milkybar_lang::{InterpOptions, Span, codes};
+use milkybar_lang::{Diagnostic, InterpOptions, Span, codes};
 use milkybar_proto::artifact::{self, Vm};
 use milkybar_proto::drive::{self, Abort, Executor, Interp, Session, interpret};
 use milkybar_proto::encoding::Defect;
@@ -230,7 +231,9 @@ const EQUIVALENT: [&str; 5] = [
     }",
 ];
 
-fn matches_the_legacy_protocol(source: &str, fill: Option<u8>) {
+const SCHNORR: &str = include_str!("../../../examples/schnorr.mb");
+
+fn matches_the_legacy_protocol(source: &str, fill: Option<u8>, sent_secrets: &[(&str, &str)]) {
     let g = legacy(source);
     let program = program(source);
     let direct = program.direct().unwrap().unwrap();
@@ -238,7 +241,14 @@ fn matches_the_legacy_protocol(source: &str, fill: Option<u8>) {
     assert_eq!(direct.messages, g.messages, "{source}");
     assert_eq!(direct.schedule, g.schedule, "{source}");
     assert_eq!(direct.global_verify, g.global_verify, "{source}");
-    assert_eq!(direct.roles, g.roles, "{source}");
+    let mut roles = g.roles.clone();
+    for (role, name) in sent_secrets {
+        let role = roles.iter_mut().find(|r| r.name == *role).unwrap();
+        let binding = role.state.iter().position(|v| v.name == *name).unwrap();
+        let secret = &mut role.labels[binding].secret;
+        assert!(!std::mem::replace(secret, true), "{source}: {name}");
+    }
+    assert_eq!(direct.roles, roles, "{source}");
 
     let ran = run(&direct, fill, &[]);
     let mut oracle = Stream::new(fill);
@@ -309,8 +319,9 @@ fn a_group_protocol_matches_the_legacy_protocol_and_the_oracle() {
     let cases = (EQUIVALENT.into_iter().chain([DIFFIE_HELLMAN])).map(|source| (source, None));
     std::thread::scope(|scope| {
         for (source, fill) in cases.chain(fixed) {
-            scope.spawn(move || matches_the_legacy_protocol(source, fill));
+            scope.spawn(move || matches_the_legacy_protocol(source, fill, &[]));
         }
+        scope.spawn(|| matches_the_legacy_protocol(SCHNORR, None, &[("Prover", "s")]));
     });
 }
 
@@ -613,19 +624,21 @@ fn an_arm_binding_is_no_draw_of_the_role_with_the_same_name() {
         )
     };
     let known = "secret k: Scalar = 5;";
-    for (compute, reason) in [
-        (
-            "let S = match Option::Some(k) { Option::Some(x) => x * G, Option::None => G };",
-            "the product of a generator with a secret that is not a draw",
-        ),
-        (
-            "let S = match Option::Some(k) { Option::Some(x) => inv(x), Option::None => 1 };",
-            "sending `on`, which a check, a branch or a possible trap",
-        ),
+    let product = "let S = match Option::Some(k) { Option::Some(x) => x * G, Option::None => G };";
+    let inverse = "let S = match Option::Some(k) { Option::Some(x) => inv(x), Option::None => 1 };";
+    for (compute, warnings, released) in [
+        (product, vec![LOW_ENTROPY_DLOG], vec!["x * G"]),
+        (inverse, Vec::new(), Vec::new()),
     ] {
-        let rejected = load(&source(known, compute)).expect_err(compute);
-        let message = &rejected.diagnostics[0].message;
-        assert!(message.starts_with(reason), "{message}");
+        let source = source(known, compute);
+        let program = program(&source);
+        let plan = program.plan().unwrap();
+        let list = |found: &[Diagnostic]| found.iter().map(|d| d.code).collect::<Vec<_>>();
+        assert_eq!(list(&plan.warnings), warnings, "{compute}");
+        let at = (plan.flow.released.iter()).map(|at| &source[at.start..at.end]);
+        assert_eq!(at.collect::<Vec<_>>(), released, "{compute}");
+        let refused = list(&program.direct().unwrap_err());
+        assert_eq!(refused, [codes::SECRET_BRANCH], "{compute}");
     }
     let public = "public o: Option<u8> = Option::Some(3);";
     let compute = "let S = match o { Option::Some(n) => x * G, Option::None => inv(x) * G };";
@@ -660,7 +673,7 @@ fn an_inverse_of_zero_at_run_time_is_a_fault() {
 }
 
 #[test]
-fn secrecy_accepts_products_with_a_generator_and_refuses_other_secrets() {
+fn secrecy_accepts_products_with_a_generator_and_refuses_to_send_other_secrets() {
     let source = |setup: &str, step: &str, verify: &str| {
         format!(
             "protocol P {{ group G = Ristretto255; group H = Ristretto255;
@@ -687,41 +700,71 @@ fn secrecy_accepts_products_with_a_generator_and_refuses_other_secrets() {
     ];
     for (setup, step, verify) in accepted {
         let source = source(setup, step, verify);
-        assert!(program(&source).direct().unwrap().is_some(), "{source}");
+        let program = program(&source);
+        assert_eq!(program.plan().unwrap().warnings, [], "{source}");
+        assert!(program.direct().unwrap().is_some(), "{source}");
     }
-    let private = codes::SECRET_TO_PUBLIC;
-    let unsupported = codes::UNSUPPORTED;
-    let refused = [
-        (known, unsupported, "let S = x * G;", "x * G"),
-        (known, unsupported, "let y = -x; let S = H * y;", "H * y"),
-        (known, unsupported, inverse, "S"),
-        (known, unsupported, "assert x * G == G; let S = G + G;", "S"),
-        (drawn, unsupported, "let S = (x + 1) * G;", "(x + 1) * G"),
-        (drawn, unsupported, "let S = x * x * G;", "x * x * G"),
-        (drawn, unsupported, "let mut y = x; let S = y * G;", "y * G"),
-        (drawn, unsupported, "let S = x * X;", "S"),
-        (drawn, unsupported, "let S = x * -G;", "S"),
-        (drawn, unsupported, "let S = x * (x * G);", "S"),
-        (drawn, unsupported, "let S = x * G + x * X;", "S"),
-        (drawn, unsupported, "let S = x;", "S"),
-        (drawn, unsupported, "let S = inv(x);", "S"),
-        (
-            drawn,
-            unsupported,
-            "let y = inv(x - 1); let S = G + G;",
-            "S",
-        ),
-        (drawn, private, "public T = x * X; let S = G + G;", "x * X"),
+    let found = |source: &str, diagnostics: &[Diagnostic]| -> Vec<_> {
+        (diagnostics.iter())
+            .map(|d| (d.code, source[d.span.start..d.span.end].to_string()))
+            .collect()
+    };
+
+    let failing = source(known, "assert x * G == G; let S = G + G;", "");
+    let checked = program(&failing);
+    assert_eq!(checked.plan().unwrap().warnings, [], "{failing}");
+    let session = run(&checked.direct().unwrap().unwrap(), None, &[]).session();
+    let Some(Abort::Rejected(site)) = &session.aborted[0] else {
+        panic!("{failing}: {:?}", session.aborted);
+    };
+    let assertion = &failing[site.span.start..site.span.end];
+    assert_eq!(assertion.trim_end_matches(';'), "assert x * G == G");
+    assert_eq!(session.sent.last(), Some(&None), "{failing}");
+
+    let guessable = [
+        (known, "let S = x * G;", "x * G"),
+        (known, "let y = -x; let S = H * y;", "H * y"),
+        (drawn, "let S = (x + 1) * G;", "(x + 1) * G"),
+        (drawn, "let S = x * x * G;", "x * x * G"),
+        (drawn, "let mut y = x; let S = y * G;", "y * G"),
     ];
-    for (setup, code, step, at) in refused {
+    for (setup, step, at) in guessable {
+        let source = source(setup, step, "");
+        let program = program(&source);
+        let warnings = found(&source, &program.plan().unwrap().warnings);
+        assert_eq!(warnings, [(LOW_ENTROPY_DLOG, at.to_string())], "{source}");
+        let session = run(&program.direct().unwrap().unwrap(), None, &[]).session();
+        assert_eq!(session.aborted, [None, None], "{source}");
+        assert!(session.sent.iter().all(Option::is_some), "{source}");
+    }
+
+    let inverted = [
+        (known, inverse, "x"),
+        (drawn, "let y = inv(x - 1); let S = G + G;", "x - 1"),
+    ];
+    for (setup, step, at) in inverted {
+        let source = source(setup, step, "");
+        let errors = program(&source).direct().map(|_| ()).expect_err(&source);
+        let expected = [(codes::SECRET_FIELD_ZERO, at.to_string())];
+        assert_eq!(found(&source, &errors), expected, "{source}");
+    }
+
+    let refused = [
+        (drawn, "let S = x * X;", "S"),
+        (drawn, "let S = x * -G;", "S"),
+        (drawn, "let S = x * (x * G);", "S"),
+        (drawn, "let S = x * G + x * X;", "S"),
+        (drawn, "let S = x;", "S"),
+        (drawn, "let S = inv(x);", "S"),
+        (drawn, "public T = x * X; let S = G + G;", "x * X"),
+    ];
+    for (setup, step, at) in refused {
         let source = source(setup, step, "");
         let Err(rejected) = load(&source) else {
             panic!("accepted: {source}");
         };
-        let found: Vec<_> = (rejected.diagnostics.iter())
-            .map(|d| (d.code, &source[d.span.start..d.span.end]))
-            .collect();
-        assert_eq!(found, [(code, at)], "{source}");
+        let errors = found(&source, &rejected.diagnostics);
+        assert_eq!(errors, [(SECRET_SENT, at.to_string())], "{source}");
     }
 }
 
