@@ -111,15 +111,19 @@ impl FuncEmitter<'_> {
             return self.eval_expr(e);
         };
         let base = self.wide_slots(e)?;
-        self.any_bit(base + 1, words - 1);
+        self.ones_if_any(base + 1, words - 1);
+        self.load_slot(base);
+        self.op(opcode::OR);
+        Ok(())
+    }
+
+    fn ones_if_any(&mut self, base: u64, words: u64) {
+        self.any_bit(base, words);
         for op in [opcode::ISZERO, opcode::ISZERO] {
             self.op(op);
         }
         self.push_u64(0);
         self.op(opcode::SUB);
-        self.load_slot(base);
-        self.op(opcode::OR);
-        Ok(())
     }
 
     fn any_bit(&mut self, base: u64, words: u64) {
@@ -614,6 +618,30 @@ impl FuncEmitter<'_> {
             FieldFn::Reduce => {
                 let (x, x_words, _) = self.unsigned_operand(first, span)?;
                 self.wide_reduce(id, (x, x_words), words, span)
+            }
+            FieldFn::New => {
+                let (x, x_words, _) = self.unsigned_operand(first, span)?;
+                let excess = x_words.saturating_sub(words);
+                let ones = if excess > 0 {
+                    let ones = self.alloc_words(1, span)?;
+                    self.ones_if_any(x + words, excess);
+                    self.store_slot(ones);
+                    Some(ones)
+                } else {
+                    None
+                };
+                for j in 0..words {
+                    if j < x_words {
+                        self.load_slot(x + j);
+                    } else {
+                        self.push_u64(0);
+                    }
+                    if let Some(ones) = ones {
+                        self.load_slot(ones);
+                        self.op(opcode::OR);
+                    }
+                }
+                self.runtime_slots(&field_function(id, "canonical"), span)
             }
             FieldFn::ReduceLeBytes | FieldFn::ReduceBeBytes => {
                 let order = byte_order(2 * len, f == FieldFn::ReduceLeBytes);
