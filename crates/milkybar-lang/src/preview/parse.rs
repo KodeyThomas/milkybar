@@ -1020,23 +1020,21 @@ impl Parser<'_> {
                 extent: start.merge(self.previous()),
             });
         }
-        if steps.is_empty() {
-            return Err(self.syntax("`step`"));
-        }
         let mut verifies = Vec::new();
         while self.word("verify") {
             let start = self.previous();
-            let role = self.role(&roles)?;
+            let role = if *self.kind() == TokenKind::LBrace {
+                None
+            } else {
+                Some(self.role(&roles)?)
+            };
             self.expect(&TokenKind::LBrace, "`{`")?;
             let mut asserts = Vec::new();
-            loop {
+            while !self.eat(&TokenKind::RBrace) {
                 if !self.at_word("assert") {
                     return Err(self.syntax("`assert`"));
                 }
                 asserts.push(self.statement()?);
-                if self.eat(&TokenKind::RBrace) {
-                    break;
-                }
             }
             verifies.push(Verify {
                 role,

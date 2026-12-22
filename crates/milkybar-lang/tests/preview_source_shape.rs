@@ -178,7 +178,7 @@ fn names_and_whole_constructs_have_their_own_spans() {
     let [verify] = &protocol.verifies[..] else {
         panic!("{:?}", protocol.verifies)
     };
-    assert_eq!(text(verify.role.span), "B");
+    assert_eq!(verify.role.map(|role| text(role.span)), Some("B"));
     assert!(text(verify.extent).starts_with("verify B {"));
     assert!(text(verify.extent).ends_with('}'));
     let asserted: Vec<&str> = (verify.asserts.iter())

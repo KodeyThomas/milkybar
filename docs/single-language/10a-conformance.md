@@ -30,12 +30,14 @@ Assert what the case expects, on the interpreter and the VM if the program runs.
 | labels | [milkybar-lang/tests/preview_labels.rs](../../crates/milkybar-lang/tests/preview_labels.rs) |
 | builtins | [milkybar-lang/tests/preview_builtins.rs](../../crates/milkybar-lang/tests/preview_builtins.rs) |
 | buffers | [milkybar-lang/tests/preview_buffers.rs](../../crates/milkybar-lang/tests/preview_buffers.rs) |
+| shapes | [milkybar-lang/tests/preview_shapes.rs](../../crates/milkybar-lang/tests/preview_shapes.rs) |
 | generics | [milkybar-lang/tests/generics.rs](../../crates/milkybar-lang/tests/generics.rs) |
 | plan | [milkybar-proto/tests/plan.rs](../../crates/milkybar-proto/tests/plan.rs) |
 | direct | [milkybar-proto/tests/direct.rs](../../crates/milkybar-proto/tests/direct.rs), every session on the interpreter and on the VM under two profiles |
 | typed | [milkybar-proto/tests/typed.rs](../../crates/milkybar-proto/tests/typed.rs), every test and session on the interpreter and on the VM |
 | setup | [milkybar-proto/tests/setup.rs](../../crates/milkybar-proto/tests/setup.rs) |
 | cli | [milkybar-cli/tests/unified_cli.rs](../../crates/milkybar-cli/tests/unified_cli.rs), the built command |
+| roots | [milkybar-cli/tests/unified_roots.rs](../../crates/milkybar-cli/tests/unified_roots.rs), a converted protocol against its legacy plan |
 | bundle | [milkybar-cli/src/unified/bundle.rs](../../crates/milkybar-cli/src/unified/bundle.rs) |
 
 `script` is [check-preview.sh](../../scripts/check-preview.sh), which runs the release binary.
@@ -61,17 +63,17 @@ Assert what the case expects, on the interpreter and the VM if the program runs.
 | C27 | fields `c27_a_field_wraps_and_a_literal_must_be_canonical`, typed `c27_a_field_wraps_on_the_interpreter_and_the_vm` | |
 | C37 | cli `c37_excluded_inputs_count_towards_the_case_limit` (both engines) | |
 | C38 | cli `c38_without_its_filter_the_property_traps_at_sixteen` (both engines) | |
-| C53 | cli `c53_uniform_v1_draws_the_specified_values` | |
+| C53 | cli `c53_uniform_v1_draws_the_specified_values` (both engines) | |
 | C54 | cli `c54_every_property_starts_the_stream_again` (both engines) | |
-| C55 | cli `c55_excluded_samples_are_counted_and_never_refilled` | |
+| C55 | cli `c55_excluded_samples_are_counted_and_never_refilled` (both engines) | |
 | C56 | cli `c56_a_sampling_request_is_checked_before_the_source_is_read` | |
 | C57, C58 | cli `c57_c58_a_reader_rejects_truncated_and_unknown_records` | |
 | C59 | cli `c59_a_sample_record_needs_its_seed` | |
 | C60 | cli `c60_legacy_artifacts_keep_their_reader` | |
 | C61 | cli `c61_a_changed_payload_is_rejected_before_execution` | |
 | C62 | cli `c62_an_unknown_or_inconsistent_build_never_runs` | |
-| C63 | statements `c63_an_array_length_outside_usize_is_rejected`, generics `c63_a_nat_is_exact_and_takes_the_type_of_its_context` (the same reduction of an integer) | The reduction into a residue |
-| C64 | generics `c64_sizes_are_compared_at_the_definition` (a structure of fixed element type) | The element type T and `Polynomial` |
+| C63 | statements `c63_an_array_length_outside_usize_is_rejected`, generics `c63_a_nat_is_exact_and_takes_the_type_of_its_context` | The reduction into a residue |
+| C64 | generics `c64_sizes_are_compared_at_the_definition` | The type parameter of `Polynomial<T, N>` |
 | C77 | typed `c77_a_field_value_has_one_encoding` | The rows for residues, fractions and binary fields |
 | C90 | labels `c90_a_label_in_every_position_reaches_the_program`, labels `both_frontends_report_the_same_misplaced_labels_and_reasons` | |
 | C91 | labels `c91_every_sink_is_reported_directly_and_through_an_imported_function`, labels `c91_c94_labels_cross_an_import`, labels `e10_the_comparison_and_each_change_to_it` | The subject of a `match` |
@@ -83,10 +85,14 @@ Assert what the case expects, on the interpreter and the VM if the program runs.
 | C97 | typed `c97_field_functions_agree_on_the_interpreter_and_the_vm`, labels `c91_every_sink_is_reported_directly_and_through_an_imported_function` (the secret operand) | |
 | C98 | buffers `c98_the_frames_test_and_each_change_to_it`, buffers `x12_a_copy_and_a_slice_never_alias_their_source`, typed `c98_buffers_agree_on_the_interpreter_and_the_vm` | |
 | C99 | buffers `c99_a_literal_takes_its_type_from_the_context_only`, buffers `r6_a_role_neither_sends_nor_draws_a_buffer` | The literal as a `Bytes<3>` |
+| C111 | cli `c111_a_global_check_passes_fails_or_does_not_run`, direct `a_global_check_reads_every_type_and_secrets_on_both_engines` | DiffieHellman itself; the tests use integers |
+| C112 | shapes `c112_names_in_and_outside_a_global_check` | DiffieHellman itself and M0802 for the goal |
+| C113 | cli `c113_a_protocol_without_steps_runs_its_setup_and_its_checks`, roots `c113_c114_a_converted_protocol_keeps_its_verification` | The three examples and their verdicts |
+| C114 | roots `c113_c114_a_converted_protocol_keeps_its_verification`, shapes `empty_blocks_stay_in_the_checked_protocol` | The five examples, their verdicts and M0802 |
 | C146 | typed `c146_every_signed_width_has_the_same_edges_in_constants_and_at_run_time` | |
 | C147 | typed `c147_a_signed_integer_is_its_twos_complement_in_messages_and_state`, typed `c147_every_payload_of_the_right_length_is_a_signed_value`, setup `a_signed_draw_is_the_signed_value_of_its_bytes`, cli `c147_signed_integers_pass_through_all_four_commands` | |
 
-C09 and C19 replace a delivery in process, because the preview `run` has no option to change one. The stream reader for C57 and C58 is the test suite's own, because no command reads a stream.
+C09 and C19 replace a delivery in process, because the preview `run` has no option to change one. The stream reader for C57 to C59 is the test suite's own, because no command reads a stream.
 
 ## Waiting
 
@@ -94,12 +100,12 @@ A case is listed once, at the first thing it needs. The stages are those of the 
 
 | Waits for | Stage | Cases |
 |---|---|---|
-| Traits and operators | A5, A6, A11 | C13, C32, C39, C65–C69 |
+| Traits and operators | A5, A6, A11 | C13, C32, C39, C64–C69 |
 | Wide integers | A3 | C43–C46 |
 | Residues | A7 | C28, C29, C63, C74, C75, C77 |
 | Rational numbers | A8 | C30, C31 |
 | Vectors and matrices | A9 | C33, C34, C42 |
-| Polynomials | A10 | C35, C36, C64 |
+| Polynomials | A10 | C35, C36 |
 | Quotient rings and binary fields | A12 | C70, C76, C79 |
 | Groups and pairings | A13 | C71–C73, C78 |
 | Distinct types | B1 | C11 |
@@ -109,7 +115,7 @@ A case is listed once, at the first thing it needs. The stages are those of the 
 | Role families | B8, B9 | C47–C52, C80–C83, C85–C89 |
 | Contracts | C3 | C16 |
 | Secrecy | R1 | C101–C110 |
-| Shapes | R1 | C111–C114 |
+| Group | R1 | C111–C114 |
 | Goals | R1 Goals, Scan | C115–C124 |
 | Timed goals | R1 Timed | C125–C129 |
 | Bytes | R1 | C99 |

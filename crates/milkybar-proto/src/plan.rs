@@ -13,13 +13,14 @@ use milkybar_lang::{Bits, Diagnostic, SourceMap, Span, Type, codes, pretty_type}
 use crate::{EntryKind, Origin, Ty};
 pub use direct::{Direct, Repr, Site};
 pub use flow::Flow;
-pub use sequence::{Action, Binding, Lifetime, Message, Sequence, Transition};
+pub use sequence::{Action, Binding, Global, Lifetime, Message, Sequence, Transition};
 use sequence::{Builder, Phase};
 use walk::{Local, Part, local, root, walk_stmt};
 
 #[derive(Debug, Clone)]
 pub struct Plan {
     pub sequence: Sequence<Stmt>,
+    pub global: Option<Global<Stmt>>,
     pub types: Vec<Ty>,
     pub reprs: Vec<Repr>,
     pub flow: Flow,
@@ -112,6 +113,13 @@ fn repr(program: &ir::Program, ty: &Type, span: Span) -> Result<Repr, Diagnostic
     })
 }
 
+struct Arranged {
+    sequence: Sequence<Stmt>,
+    global: Option<Global<Stmt>>,
+    reprs: Vec<Repr>,
+    origins: Vec<Origin>,
+}
+
 #[derive(PartialEq)]
 enum Held {
     Fixed(Repr),
@@ -127,8 +135,6 @@ impl Held {
         }
     }
 }
-
-type Arranged = (Sequence<Stmt>, Vec<Repr>, Vec<Origin>);
 
 fn walk(
     e: &Expr,
@@ -180,12 +186,17 @@ fn walk(
 
 impl Plan {
     fn new(protocol: &Protocol, program: &ir::Program) -> Result<Self, Vec<Diagnostic>> {
-        let (sequence, reprs, origins) =
-            Self::arrange(protocol, program).map_err(|error| vec![error])?;
-        let flow = flow::track(program, &sequence, &origins)?;
+        let Arranged {
+            sequence,
+            global,
+            reprs,
+            origins,
+        } = Self::arrange(protocol, program).map_err(|error| vec![error])?;
+        let flow = flow::track(program, &sequence, global.as_ref(), &origins)?;
         Ok(Self {
             types: reprs.iter().map(Repr::storage).collect(),
             sequence,
+            global,
             reprs,
             flow,
         })
@@ -250,12 +261,27 @@ impl Plan {
             }
         }
         builder.begin(Phase::Verify);
+        let mut global: Option<Global<Stmt>> = None;
         for verify in &protocol.verifies {
+            let Some(role) = verify.role else {
+                for stmt in &verify.asserts {
+                    examine(&builder.sequence, global.get_or_insert_default(), stmt)?;
+                }
+                continue;
+            };
+            if verify.asserts.is_empty() {
+                builder.entry(role.id, verify.extent);
+            }
             for stmt in &verify.asserts {
-                compute(program, &mut builder, &mut reprs, verify.role.id, stmt)?;
+                compute(program, &mut builder, &mut reprs, role.id, stmt)?;
             }
         }
-        Ok((builder.finish(), reprs, origins))
+        Ok(Arranged {
+            sequence: builder.finish(),
+            global,
+            reprs,
+            origins,
+        })
     }
 
     pub fn validate(&self, root: &str, checked: &Checked) -> Result<(), Diagnostic> {
@@ -293,6 +319,16 @@ impl Plan {
             }
             check.transition(transition)?;
         }
+        let whole = (checked.protocol.iter().flat_map(|p| &p.verifies))
+            .filter(|verify| verify.role.is_none())
+            .map(|verify| verify.asserts.len())
+            .sum::<usize>();
+        if self.global.as_ref().map_or(0, |g| g.asserts.len()) != whole {
+            return invalid("a check of the whole protocol is missing", start);
+        }
+        if let Some(global) = &self.global {
+            check.global(global)?;
+        }
         let actions = [
             &check.bound,
             &check.sent,
@@ -304,7 +340,7 @@ impl Plan {
             return invalid("an action of the protocol is missing", start);
         }
         let origins: Vec<_> = self.flow.labels.iter().map(|l| l.origin).collect();
-        match flow::track(&checked.program, s, &origins) {
+        match flow::track(&checked.program, s, self.global.as_ref(), &origins) {
             Ok(flow) if flow == self.flow => Ok(()),
             Ok(_) => invalid("the labels do not match the bindings", start),
             Err(mut refused) => Err(refused.remove(0)),
@@ -348,6 +384,24 @@ fn compute(
         builder.bind(entry, name, builder.lifetime(), span);
     }
     builder.compute(entry, stmt.clone());
+    Ok(())
+}
+
+fn examine(
+    sequence: &Sequence<Stmt>,
+    global: &mut Global<Stmt>,
+    stmt: &Stmt,
+) -> Result<(), Diagnostic> {
+    walk_stmt(stmt, &mut Vec::new(), &mut |part, _| {
+        if let Part::Expr(Expr::Local { name, span, .. }) = part {
+            let Some(binding) = sequence.resolve(None, name) else {
+                return invalid(format!("`{name}` is not bound by its role"), *span);
+            };
+            global.read(binding);
+        }
+        Ok(())
+    })?;
+    global.asserts.push(stmt.clone());
     Ok(())
 }
 
@@ -437,7 +491,8 @@ impl Check<'_> {
                 Action::Send(id) => {
                     once(&mut self.sent, id, "send of message", t.span)?;
                     let message = &s.messages[id];
-                    self.read(t, message.source, message.span, &mut reads, &writes)?;
+                    let reader = Some(t.role);
+                    self.read(reader, message.source, message.span, &mut reads, &writes)?;
                     let (source, target) = (message.source, message.target);
                     if self.plan.types.get(target) != self.plan.types.get(source)
                         || self.plan.reprs.get(target) != self.plan.reprs.get(source)
@@ -459,16 +514,34 @@ impl Check<'_> {
         Ok(())
     }
 
+    fn global(&self, global: &Global<Stmt>) -> Result<(), Diagnostic> {
+        let mut reads = Vec::new();
+        for stmt in &global.asserts {
+            if !matches!(stmt, Stmt::Assert { .. }) {
+                return invalid("a check of the whole protocol only asserts", stmt.span());
+            }
+            walk_stmt(stmt, &mut Vec::new(), &mut |part, locals| match part {
+                Part::Expr(e) => self.expression(None, e, locals, &mut reads, &[]),
+                Part::Stmt(s) => self.statement(None, s, locals, &mut reads, &mut Vec::new()),
+            })?;
+        }
+        if reads != global.reads {
+            let start = global.asserts.first().map_or(Span::new(0, 0), Stmt::span);
+            return invalid("a check uses state it does not declare", start);
+        }
+        Ok(())
+    }
+
     fn read(
         &self,
-        t: &Transition,
+        reader: Option<usize>,
         id: usize,
         span: Span,
         reads: &mut Vec<usize>,
         writes: &[usize],
     ) -> Result<(), Diagnostic> {
         match self.plan.sequence.bindings.get(id) {
-            Some(b) if b.role != t.role => {
+            Some(b) if reader.is_some_and(|role| b.role != role) => {
                 return invalid(format!("`{}` belongs to another role", b.name), span);
             }
             Some(b) if !self.bound[id] => {
@@ -509,8 +582,8 @@ impl Check<'_> {
         writes: &mut Vec<usize>,
     ) -> Result<(), Diagnostic> {
         walk_stmt(stmt, &mut Vec::new(), &mut |part, locals| match part {
-            Part::Expr(e) => self.expression(t, e, locals, reads, writes),
-            Part::Stmt(s) => self.statement(t, s, locals, reads, writes),
+            Part::Expr(e) => self.expression(Some(t.role), e, locals, reads, writes),
+            Part::Stmt(s) => self.statement(Some(t.role), s, locals, reads, writes),
         })?;
         let Stmt::Let {
             name,
@@ -535,7 +608,7 @@ impl Check<'_> {
 
     fn statement(
         &self,
-        t: &Transition,
+        reader: Option<usize>,
         stmt: &Stmt,
         locals: &[Local<'_>],
         reads: &mut Vec<usize>,
@@ -562,8 +635,8 @@ impl Check<'_> {
                 let mutable = if let Some(local) = local(locals, name) {
                     local.mutable
                 } else {
-                    let binding = self.binding(t, name, *span)?;
-                    self.read(t, binding, *span, reads, writes)?;
+                    let binding = self.binding(reader, name, *span)?;
+                    self.read(reader, binding, *span, reads, writes)?;
                     if !writes.contains(&binding) {
                         writes.push(binding);
                     }
@@ -573,7 +646,7 @@ impl Check<'_> {
                     return invalid(format!("`{name}` is not mutable"), *span);
                 }
                 let assigned = Held::of(program, &expr_type(value), value.span())?;
-                self.place(t, place, locals, *span)? == Some(assigned)
+                self.place(reader, place, locals, *span)? == Some(assigned)
             }
             Stmt::Call(e) => matches!(e, Expr::Call { .. }),
             Stmt::Assert { cond, .. } | Stmt::If { cond, .. } => expr_type(cond) == Type::Bool,
@@ -590,8 +663,8 @@ impl Check<'_> {
         }
     }
 
-    fn binding(&self, t: &Transition, name: &str, span: Span) -> Result<usize, Diagnostic> {
-        (self.plan.sequence.binding(t.role, name)).map_or_else(
+    fn binding(&self, reader: Option<usize>, name: &str, span: Span) -> Result<usize, Diagnostic> {
+        (self.plan.sequence.resolve(reader, name)).map_or_else(
             || invalid(format!("`{name}` is not bound by this role"), span),
             Ok,
         )
@@ -599,7 +672,7 @@ impl Check<'_> {
 
     fn place(
         &self,
-        t: &Transition,
+        reader: Option<usize>,
         place: &Place,
         locals: &[Local<'_>],
         span: Span,
@@ -608,10 +681,10 @@ impl Check<'_> {
         Ok(match place {
             Place::Local { name } => Some(match local(locals, name) {
                 Some(local) => Held::of(program, local.ty, span)?,
-                None => Held::Fixed(self.plan.reprs[self.binding(t, name, span)?].clone()),
+                None => Held::Fixed(self.plan.reprs[self.binding(reader, name, span)?].clone()),
             }),
             Place::Index { index, .. } if !expr_type(index).is_unsigned() => None,
-            Place::Index { base, .. } => match self.place(t, base, locals, span)? {
+            Place::Index { base, .. } => match self.place(reader, base, locals, span)? {
                 Some(Held::Fixed(Repr::Array(elem, _))) => Some(Held::Fixed(*elem)),
                 Some(Held::Buffer) => Some(Held::Fixed(Repr::Uint(Bits::B8))),
                 _ => None,
@@ -620,7 +693,7 @@ impl Check<'_> {
                 base,
                 field,
                 field_name,
-            } => match self.place(t, base, locals, span)? {
+            } => match self.place(reader, base, locals, span)? {
                 Some(Held::Fixed(Repr::Struct { mut fields, .. }))
                     if fields
                         .get(*field)
@@ -635,7 +708,7 @@ impl Check<'_> {
 
     fn expression(
         &self,
-        t: &Transition,
+        reader: Option<usize>,
         e: &Expr,
         locals: &[Local<'_>],
         reads: &mut Vec<usize>,
@@ -654,8 +727,8 @@ impl Check<'_> {
                 if let Some(local) = local(locals, name) {
                     local.ty == ty
                 } else {
-                    let binding = self.binding(t, name, *span)?;
-                    self.read(t, binding, *span, reads, writes)?;
+                    let binding = self.binding(reader, name, *span)?;
+                    self.read(reader, binding, *span, reads, writes)?;
                     repr(program, ty, *span)? == self.plan.reprs[binding]
                 }
             }

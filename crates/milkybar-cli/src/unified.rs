@@ -18,11 +18,11 @@ use milkybar_lang::{
     Diagnostic, InterpOptions, Severity, SourceMap, Span, audit, ir, pretty_type, secrecy,
 };
 use milkybar_lower::{
-    LowerError, LowerErrorKind, Lowered, LoweredSet, LoweredTestDriver, flat_entry, lower_program,
-    lower_test_drivers,
+    LowerError, LowerErrorKind, Lowered, LoweredSet, LoweredTestDriver, RejectTag, flat_entry,
+    lower_program, lower_test_drivers,
 };
 use milkybar_proto::artifact::Artifacts;
-use milkybar_proto::manifest::direct_to_json;
+use milkybar_proto::manifest::{artifact_path, direct_to_json};
 use milkybar_proto::plan::{Direct, Program};
 use milkybar_source::Stage;
 use milkybar_vm::verifier::RejectReason;
@@ -36,7 +36,7 @@ use crate::vm_run::named_profile;
 use bundle::{BYTECODE, Draft, ENTRY_MANIFEST, Kind, PROTOCOL_MANIFEST, Payload, SOURCE_MAP};
 use property::{Cases, Engine, Sampling, evaluate};
 use report::{Finding, Report, Status};
-use session::{Cause, Runnable, describe_stop};
+use session::{Cause, Runnable, describe_stop, own_rejections};
 
 const ANALYSIS: [Stage; 5] = [
     Stage::Parse,
@@ -765,11 +765,16 @@ impl Compiler<'_> {
         let entries = artifacts
             .all()
             .flat_map(|set| (set.entries.iter()).map(|m| (m.symbol.as_str(), (&set.artifact, m))));
+        let global = (direct.global_verify.iter())
+            .filter_map(|v| artifacts.get(&v.symbol))
+            .flat_map(|(_, manifest)| own_rejections(manifest));
+        let line = |tag: &RejectTag| self.sources.root_line(tag.span.start).unwrap_or_default();
         let runnable = Runnable {
             protocol: &direct.protocol,
             schedule: direct.session(),
             entries: entries.collect(),
             draw_lens: direct.draws.iter().map(|d| d.len).collect(),
+            global_lines: global.map(|tag| line(tag).to_string()).collect(),
         };
         let run = runnable.run(profile, seed);
         report.progress(run.transcript.trim_end());
@@ -812,9 +817,11 @@ impl Compiler<'_> {
         };
         let started = Instant::now();
         let mut files = Vec::new();
-        for (role, set) in direct.roles.iter().zip(&artifacts.roles) {
+        let roles = direct.roles.iter().map(|role| Some(role.name.as_str()));
+        let sets = roles.zip(&artifacts.roles);
+        for (role, set) in sets.chain([(None, &artifacts.global_verify)]) {
             let Some(set) = set else { continue };
-            let path = format!("{}.mbvm", role.name);
+            let path = artifact_path(&direct.protocol, role);
             let (shared, map) = ArtifactSidecar::with_shared_map(
                 self.sources,
                 &set.artifact,
