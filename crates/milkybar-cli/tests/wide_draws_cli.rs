@@ -28,6 +28,17 @@ protocol Wide {
 }
 ";
 
+const DRAWS: &str = "protocol Draws {
+    role A { public x = random(F); public n = random(u64); secret y = random(F); }
+    step s { A { let on = true; } }
+    verify A {
+        assert x == 3519488418111963895359863668647634184961676258991464503749738434848179009225008749092874842894485992650709793091364132697748598845748047498485142854600892178;
+        assert n == 6849037974305303559;
+        assert y == 782082888524604222749546072326525218020141975675031464812832265067927314451622437478349073484742420721060385318513150767171343125385750718256100701543154646;
+    }
+}
+";
+
 struct Workspace(PathBuf);
 
 impl Drop for Workspace {
@@ -38,6 +49,24 @@ impl Drop for Workspace {
 
 fn milkybar(dir: &Path, command: &str) -> Output {
     run_in(dir, &command.split(' ').collect::<Vec<_>>())
+}
+
+#[test]
+fn c148_a_seeded_run_gives_each_draw_the_next_bytes_that_it_reads() {
+    let dir = Workspace(temp_path("wide-draws", "stream"));
+    let dir = dir.0.as_path();
+    fs::create_dir_all(dir).unwrap();
+    let (field, _) = SOURCE.split_once("field Bool").unwrap();
+    fs::write(dir.join("draws.mb"), format!("{field}{DRAWS}")).unwrap();
+    let out = milkybar(dir, "build draws.mb --unified --out o");
+    assert!(out.status.success(), "{}", text(&out));
+    let seed = format!("--unified --seed 0x{}", "00".repeat(32));
+    for root in ["draws.mb", "o/Draws"] {
+        let out = milkybar(dir, &format!("run {root} {seed}"));
+        assert!(out.status.success(), "{root}: {}", text(&out));
+        let transcript = String::from_utf8(out.stdout).unwrap();
+        assert_eq!(transcript, "protocol Draws\n  verify A: PASS\n", "{root}");
+    }
 }
 
 #[test]

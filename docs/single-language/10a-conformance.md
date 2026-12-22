@@ -40,6 +40,7 @@ Assert what the case expects, on the interpreter and the VM if the program runs.
 | typed | [milkybar-proto/tests/typed.rs](../../crates/milkybar-proto/tests/typed.rs), every test and session on the interpreter and on the VM |
 | setup | [milkybar-proto/tests/setup.rs](../../crates/milkybar-proto/tests/setup.rs) |
 | cli | [milkybar-cli/tests/unified_cli.rs](../../crates/milkybar-cli/tests/unified_cli.rs), the built command |
+| draws | [milkybar-cli/tests/wide_draws_cli.rs](../../crates/milkybar-cli/tests/wide_draws_cli.rs), a source and its build through the built command |
 | roots | [milkybar-cli/tests/unified_roots.rs](../../crates/milkybar-cli/tests/unified_roots.rs), a converted protocol against its legacy plan |
 | bundle | [milkybar-cli/src/unified/bundle.rs](../../crates/milkybar-cli/src/unified/bundle.rs) |
 
@@ -100,7 +101,7 @@ Assert what the case expects, on the interpreter and the VM if the program runs.
 | C114 | roots `c113_c114_a_converted_protocol_keeps_its_verification`, shapes `empty_blocks_stay_in_the_checked_protocol` | The five examples, their verdicts and M0802 |
 | C146 | typed `c146_every_signed_width_has_the_same_edges_in_constants_and_at_run_time` | |
 | C147 | typed `c147_a_signed_integer_is_its_twos_complement_in_messages_and_state`, typed `c147_every_payload_of_the_right_length_is_a_signed_value`, setup `a_signed_draw_is_the_signed_value_of_its_bytes`, cli `c147_signed_integers_pass_through_all_four_commands` | |
-| C148 | typed `c148_a_field_draw_reduces_sixteen_more_bytes_than_its_encoding` | |
+| C148 | typed `c148_a_field_draw_reduces_sixteen_more_bytes_than_its_encoding`, draws `c148_a_seeded_run_gives_each_draw_the_next_bytes_that_it_reads` | |
 | C149 | typed `c149_field_functions_take_and_return_wide_integers`, wide `a_wide_field_has_roots_bytes_and_values`, wide `a_function_of_u256_does_not_take_a_wide_field`, wide `a_wide_modulus_needs_evidence_and_room` (the errors) | |
 | C150 | builtins `c96_every_declaration_with_a_built_in_name_is_rejected_at_the_name`, wide `a_width_is_a_public_constant_expression` | |
 
