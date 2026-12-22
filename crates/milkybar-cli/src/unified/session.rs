@@ -6,25 +6,41 @@ use milkybar_core::drbg::Sha256CtrDrbg;
 use milkybar_lang::contract::source_name;
 use milkybar_lang::ir::Blame;
 use milkybar_lang::value::Value;
-use milkybar_lang::{Span, U256};
-use milkybar_lower::{Manifest, RejectTag, source_trap};
+use milkybar_lang::{Diagnostic, SourceMap, Span, U256};
+use milkybar_lower::{Manifest, RejectTag, Sites, source_trap};
 use milkybar_proto::drive::{Abort, Schedule, Session, Stop};
 use milkybar_proto::{Channel, EntryKind, slots_len};
 use milkybar_vm::outcome::TrapKind;
-use milkybar_vm::{Outcome, Profile, VerifiedArtifact};
+use milkybar_vm::{Outcome, Profile};
 use rand_core::RngCore;
 
-use super::report::Status;
+use super::report::{Finding, Status};
+use super::{blamed, called_from, has_open_calls};
+
+pub struct Entry<'a> {
+    pub manifest: &'a Manifest,
+    pub code: Sites<'a>,
+    /// Whether the code and the manifest have sites, and not only lines of the root.
+    pub has_sites: bool,
+}
+
+impl Entry<'_> {
+    fn traced(&self, finding: Finding, call: &Call, profile: &Profile) -> Finding {
+        let entry = self.manifest.function_index;
+        called_from(finding, self.code.open_calls(entry, &call.args, profile))
+    }
+}
 
 pub struct Runnable<'a> {
     pub protocol: &'a str,
+    pub sources: &'a SourceMap,
     pub schedule: Schedule<'a>,
-    pub entries: HashMap<&'a str, (&'a VerifiedArtifact, &'a Manifest)>,
+    pub entries: HashMap<&'a str, Entry<'a>>,
     pub draw_lens: Vec<usize>,
     pub draw_sites: HashMap<Span, usize>,
     pub unencodable: HashMap<(&'a str, u64), usize>,
-    /// The root line of each assertion over the whole protocol.
-    pub global_lines: Vec<String>,
+    /// The site where each message is sent, if it is known.
+    pub sent: HashMap<usize, Span>,
 }
 
 #[derive(Clone, Debug)]
@@ -162,16 +178,70 @@ impl Runnable<'_> {
         }
     }
 
+    /// What each cause of `run` tells the author.
+    pub fn findings(&self, causes: &[Cause], profile: &Profile) -> Vec<Finding> {
+        (causes.iter())
+            .map(|cause| self.finding(cause, profile))
+            .collect()
+    }
+
+    fn finding(&self, cause: &Cause, profile: &Profile) -> Finding {
+        let (status, code, message) = cause.describe(self, profile);
+        match cause {
+            Cause::Rejected { call, tag } => {
+                let entry = &self.entries[call.symbol.as_str()];
+                if entry.has_sites {
+                    let mut finding =
+                        Finding::at(status, Diagnostic::error(code, message, tag.span));
+                    finding.diagnostic.notes.extend(blamed(tag.blame));
+                    return entry.traced(finding, call, profile);
+                }
+                let root = self.sources.paths().next().unwrap_or_default();
+                let message = match self.root_line(tag) {
+                    0 => message,
+                    line => format!("{message} (`{root}` line {line})"),
+                };
+                Finding::unplaced(status, code, message)
+            }
+            Cause::Stopped { call, outcome } => {
+                let entry = &self.entries[call.symbol.as_str()];
+                if !entry.has_sites {
+                    return Finding::unplaced(status, code, message);
+                }
+                let trapped = match outcome {
+                    Outcome::Trap { pc, .. } => entry.code.span_at(*pc),
+                    _ => None,
+                };
+                let declared = || entry.code.function(&call.symbol).map(|f| f.span);
+                let at = trapped.or_else(declared);
+                let finding = Finding::placed_if(status, code, message, at);
+                if has_open_calls(outcome) {
+                    entry.traced(finding, call, profile)
+                } else {
+                    finding
+                }
+            }
+            Cause::Blocked { message: sent, .. } => {
+                Finding::placed_if(status, code, message, self.sent.get(sent).copied())
+            }
+            Cause::Fault(_) => Finding::unplaced(status, code, message),
+        }
+    }
+
+    fn root_line(&self, tag: &RejectTag) -> usize {
+        self.sources.root_line(tag.span.start).unwrap_or_default()
+    }
+
     fn call(&self, symbol: &str, args: &[&[u8]], profile: &Profile) -> Result<Vec<u8>, Cause> {
         let fault = |reason: String| Cause::Fault(format!("`{symbol}`: {reason}"));
-        let (artifact, manifest) =
+        let Entry { manifest, code, .. } =
             (self.entries.get(symbol)).ok_or_else(|| fault("no artifact".into()))?;
         let byte = |&b: &u8| Value::Int(U256::from_u64(u64::from(b)));
         let values: Vec<_> = (args.iter())
             .map(|arg| Value::Array(arg.iter().map(byte).collect()))
             .collect();
         let words = (manifest.encode_args(&values)).map_err(|e| fault(e.to_string()))?;
-        let outcome = artifact
+        let outcome = (code.artifact)
             .execute(manifest.function_index, &words, profile)
             .map_err(|e| fault(e.to_string()))?;
         let stopped = |args| {
@@ -229,8 +299,10 @@ impl Runnable<'_> {
             (None, _) => {}
             (Some(_), Some(Ok(()))) => out.push_str("  verify: PASS\n"),
             (Some(_), Some(Err(_))) => out.push_str("  verify: FAIL\n"),
-            (Some(_), None) => {
-                for line in &self.global_lines {
+            (Some(global), None) => {
+                let entry = self.entries.get(global.symbol.as_str());
+                for tag in entry.into_iter().flat_map(|e| own_rejections(e.manifest)) {
+                    let line = self.root_line(tag);
                     let _ = writeln!(out, "  verify line {line}: NOT RUN");
                 }
             }

@@ -9,7 +9,7 @@ use milkybar_lang::{SourceMap, Type, U256, Wide};
 use milkybar_lower::{ArgLayout, ArgSpec, Lowered, WORD_BYTES, expr_children};
 use milkybar_vm::{Event, Observer, Outcome, Profile, U256 as Word};
 
-use crate::lower::{Parsed, function_at, hex_of, parse_arg};
+use crate::lower::{Parsed, hex_of, parse_arg};
 
 const BLOCK: u64 = 1024;
 const DEFAULT_SAMPLES: usize = 32;
@@ -303,7 +303,8 @@ impl Checker<'_> {
     }
 
     fn describe(&self, obs: Obs) -> String {
-        let func = function_at(self.lowered, obs.pc()).unwrap_or("<unknown>");
+        let func = self.lowered.sites().function_at(obs.pc());
+        let func = func.map_or("<unknown>", |f| &f.name);
         let Some(span) = self.lowered.span_at(obs.pc()) else {
             return format!("{obs:?} in {func}");
         };

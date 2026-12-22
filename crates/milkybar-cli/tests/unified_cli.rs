@@ -1,3 +1,5 @@
+#[path = "unified/builds.rs"]
+mod builds;
 mod common;
 #[path = "unified/diagnostics.rs"]
 mod diagnostics;
@@ -385,9 +387,11 @@ fn c08_a_false_rule_fails_the_test_and_the_verification_separately() {
         let [d] = &stream.diagnostics[..] else {
             panic!("{stream:?}")
         };
-        assert_eq!((d.code.as_str(), &d.site), ("V0002", &None));
-        let line = format!("(`{root}` line {})", verify.0);
-        assert!(d.message.ends_with(&line), "{}", d.message);
+        assert_eq!(
+            d.message,
+            "`Server_verify` rejected: the assertion is false"
+        );
+        assert_eq!(stream.sites(), [("execute", "V0002", verify.0, verify.1)]);
     }
 }
 
@@ -593,10 +597,7 @@ fn c111_diffie_hellman_passes_fails_and_does_not_run() {
             assert_eq!(errors.matches("rejected").count(), status as usize);
             if let Some((symbol, line, column)) = site {
                 assert!(errors.contains(&format!("`{symbol}` rejected")), "{errors}");
-                let at = match root {
-                    "dh.mb" => format!("--> dh.mb:{line}:{column}\n"),
-                    _ => format!("(`dh.mb` line {line})\n"),
-                };
+                let at = format!("--> dh.mb:{line}:{column}\n");
                 assert!(errors.contains(&at), "{root}: {errors}");
             }
         }
@@ -797,17 +798,14 @@ fn a_secp256k1_session_has_the_legacy_bytes_and_never_sends_the_identity() {
     assert_eq!(messages.matches(": NOT SENT\n").count(), 2, "{messages}");
     let reason = "`A` is the identity point, which `sec1_compressed` cannot encode";
     let rejected = format!("`Alice_step_exchange_0` rejected: {reason}");
-    for (root, at) in [
-        ("dh.mb", "--> dh.mb:10:23\n"),
-        ("p/DiffieHellman", "(`dh.mb` line 10)\n"),
-    ] {
+    for root in ["dh.mb", "p/DiffieHellman"] {
         let out = ws.run(&format!("run {root} --unified {seed}"));
         assert_eq!(out.status.code(), Some(1), "{root}: {}", text(&out));
         let transcript = String::from_utf8(out.stdout).unwrap();
         let expected = format!("{messages}  verify line 19: NOT RUN\n");
         assert_eq!(transcript, expected, "{root}");
         let errors = String::from_utf8(out.stderr).unwrap();
-        for text in ["M0903", &rejected, at] {
+        for text in ["M0903", &rejected, "--> dh.mb:10:23\n"] {
             assert!(errors.contains(text), "{root}: {text}: {errors}");
         }
     }
@@ -880,13 +878,12 @@ fn the_inverse_of_a_received_zero_traps_at_the_call() {
         );
         let _ = fs::remove_dir_all(ws.0.join("o"));
         ws.passes("build inverse.mb --unified --out o");
-        let at = "\n  --> inverse.mb:7:46\n";
-        for (root, at) in [("inverse.mb", at), ("o/Inverse", "")] {
+        for root in ["inverse.mb", "o/Inverse"] {
             let out = ws.run(&format!("run {root} --unified"));
             assert_eq!(out.status.code(), Some(status), "{}", text(&out));
             let errors = String::from_utf8(out.stderr).unwrap();
-            let trap = format!("`Bob_step_s_0` trapped: DivisionByZero{at}");
-            assert_eq!(errors.contains(&trap), status == 1, "{root}: {errors}");
+            let trap = "`Bob_step_s_0` trapped: DivisionByZero\n  --> inverse.mb:7:46\n";
+            assert_eq!(errors.contains(trap), status == 1, "{root}: {errors}");
         }
     }
 }
@@ -3314,8 +3311,11 @@ fn a_false_contract_rejects_an_entry_of_a_run_and_of_its_build() {
         ws.passes("build p.mb --unified --out o");
         ws.passes("run o/P --unified");
         ws.passes("build p.mb --unified --contracts --out o");
-        let err = ws.fails("run o/P --unified", 1);
-        assert!(err.contains(&format!("(`p.mb` line {line})")), "{err}");
+        let built = ws.stream("run o/P --unified");
+        let failure = &built.diagnostics[0];
+        assert_eq!(failure.message, message);
+        assert_eq!(failure.site, rejected.site);
+        assert_eq!(failure.related, rejected.related);
     }
 }
 
@@ -4368,7 +4368,7 @@ fn d5_5_an_unknown_entry_manifest_format_is_unsupported() {
     ws.change_payload(
         "protocol",
         "Server.mbvm.Server_verify.manifest.json",
-        "milkybar-lower-manifest-3",
+        "milkybar-lower-manifest-4",
         "milkybar-lower-manifest-5",
     );
     let reason = "unsupported manifest format `milkybar-lower-manifest-5`";
@@ -4381,7 +4381,7 @@ fn d5_5_an_unknown_entry_manifest_format_is_unsupported() {
     ws.change_payload(
         "function",
         "inc.mbvm.manifest.json",
-        "milkybar-lower-manifest-2",
+        "milkybar-lower-manifest-4",
         "milkybar-lower-manifest-5",
     );
     ws.assert_unsupported_build("function", reason);
@@ -4394,7 +4394,7 @@ fn d5_5_an_unknown_source_map_format_is_unsupported() {
     ws.copy_selected("o/Approval", "copy");
     assert_eq!(ws.passes("run copy --unified"), TRANSCRIPT);
     let map = "Server.mbvm.map.json";
-    let formats = ["milkybar-lower-map-1", "milkybar-lower-map-3"];
+    let formats = ["milkybar-lower-map-2", "milkybar-lower-map-3"];
     ws.change(&format!("copy/{map}"), formats[0], formats[1]);
     let stream = ws.stream("run copy --unified");
     assert_eq!(statuses(&stream), ["failed", "skipped"], "{stream:?}");
@@ -4408,7 +4408,7 @@ fn d5_5_an_unknown_source_map_format_is_unsupported() {
 }
 
 #[test]
-fn a_build_shares_one_source_map_per_artifact_and_reads_older_ones() {
+fn a_build_shares_one_source_map_per_artifact() {
     const ENTRIES: [(&str, &str); 3] = [
         ("Client", "Client_step_submit_0"),
         ("Server", "Server_step_submit_0"),
@@ -4430,7 +4430,7 @@ fn a_build_shares_one_source_map_per_artifact_and_reads_older_ones() {
         let recorded = json::Json::parse(&read(&sidecar((role, entry)))).unwrap();
         let shared = recorded.get("map_sha256").unwrap().str().unwrap();
         assert_eq!(shared, digest(&read(&map(role))));
-        assert!(recorded.get("lines").is_err(), "{entry}");
+        assert!(recorded.get("positions").is_err(), "{entry}");
     }
     let replace = |changes: &[(String, String)]| {
         let mut inventory = build.clone();
@@ -4446,9 +4446,9 @@ fn a_build_shares_one_source_map_per_artifact_and_reads_older_ones() {
     let (client, server) = (read(&map("Client")), read(&map("Server")));
     let verify = sidecar(ENTRIES[2]);
     let relinked = read(&verify).replace(&digest(&server), &digest(&client));
-    let stale = server.replace("\"lines\":[[", "\"lines\":[ [");
+    let stale = server.replace("\"positions\":[[", "\"positions\":[ [");
     assert_ne!(stale, server);
-    let unknown = server.replace("lower-map-1", "lower-map-2");
+    let unknown = server.replace("lower-map-2", "lower-map-3");
     let follow = |text: &str| {
         let mut changes = vec![(map("Server"), text.to_string())];
         for entry in &ENTRIES[1..] {
@@ -4461,7 +4461,7 @@ fn a_build_shares_one_source_map_per_artifact_and_reads_older_ones() {
     for (changes, reason) in [
         (vec![(verify, relinked)], "does not match manifest"),
         (vec![(map("Server"), stale)], "does not match manifest"),
-        (follow(&client), "artifact_sha256 does not match"),
+        (follow(&client), "does not match source map artifact_sha256"),
         (follow(&unknown), "unsupported source map format"),
     ] {
         replace(&changes);
@@ -4481,24 +4481,6 @@ fn a_build_shares_one_source_map_per_artifact_and_reads_older_ones() {
         err.contains("`Server.mbvm.map.json` is not in `files`"),
         "{err}"
     );
-
-    let inline: Vec<_> = (ENTRIES.into_iter())
-        .map(|entry| {
-            let shared = json::Json::parse(&read(&sidecar(entry))).unwrap();
-            let tables = json::Json::parse(&read(&map(entry.0))).unwrap();
-            let json::Json::Obj(mut fields) = shared else {
-                panic!("a sidecar is an object")
-            };
-            fields.remove("map_sha256").unwrap();
-            fields.insert("format".into(), "milkybar-lower-manifest-2".into());
-            for key in ["functions", "lines"] {
-                fields.insert(key.into(), tables.get(key).unwrap().clone());
-            }
-            (sidecar(entry), format!("{}\n", json::Json::Obj(fields)))
-        })
-        .collect();
-    replace(&inline);
-    assert_eq!(ws.passes("run copy --unified"), TRANSCRIPT);
 }
 
 #[cfg(unix)]

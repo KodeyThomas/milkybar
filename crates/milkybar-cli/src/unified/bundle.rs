@@ -2,10 +2,11 @@ use std::collections::{BTreeMap, HashMap};
 use std::fs;
 use std::io::Write;
 use std::path::{Path, PathBuf};
+use std::rc::Rc;
 
 use milkybar_lang::module::relative;
 use milkybar_lang::preview::{Curve, MAX_SESSIONS};
-use milkybar_lang::{SourceMap, Type};
+use milkybar_lang::{SourceMap, Span, Type};
 use milkybar_lower::{ArgLayout, Manifest, ResultLayout};
 use milkybar_proto::drive::Schedule;
 use milkybar_proto::encoding::Encoding;
@@ -18,11 +19,12 @@ use milkybar_vm::profile::ProfileName;
 use milkybar_vm::{Profile, VerifiedArtifact};
 
 use super::report::Status;
-use super::session::{Runnable, own_rejections};
+use super::session::{self, Runnable};
 use crate::compile::{same_file, staging_directory};
-use crate::exec::{Sidecar, map_path, parse_bundled_sidecar, sidecar_path, verify_artifact};
+use crate::exec::{
+    Code, MapFile, MapLink, SharedCode, Sidecar, map_path, sidecar_path, verify_artifact,
+};
 use crate::json::Json;
-use crate::lower::ReportSites;
 
 const FORMAT: &str = "milkybar-build-1";
 pub const LANGUAGE: &str = "unified-0.3";
@@ -297,11 +299,17 @@ pub fn unsupported(message: String) -> Invalid {
     }
 }
 
+struct Artifact {
+    verified: VerifiedArtifact,
+    map: Option<SharedCode>,
+}
+
 pub struct Bundle {
     pub entry: String,
     pub kind: Kind,
-    pub root: String,
     pub profile: Profile,
+    /// The root and then the other sources, without their text.
+    pub sources: SourceMap,
     backend: &'static Backend,
     roles: Vec<Role>,
     messages: Vec<Message>,
@@ -310,15 +318,16 @@ pub struct Bundle {
     global_verify: Option<GlobalVerify>,
     draws: Vec<usize>,
     unencodable: HashMap<(String, u64), usize>,
-    artifacts: HashMap<String, VerifiedArtifact>,
+    sent: HashMap<usize, Span>,
+    artifacts: HashMap<String, Artifact>,
     parts: HashMap<String, (String, Sidecar)>,
 }
 
 impl Bundle {
     pub fn runnable(&self) -> Runnable<'_> {
-        let global = (self.global_verify.iter()).filter_map(|v| self.sidecar(&v.symbol));
         Runnable {
             protocol: &self.entry,
+            sources: &self.sources,
             schedule: Schedule {
                 roles: &self.roles,
                 messages: &self.messages,
@@ -329,10 +338,12 @@ impl Bundle {
             },
             entries: (self.parts.iter())
                 .map(|(symbol, (artifact, sidecar))| {
-                    (
-                        symbol.as_str(),
-                        (&self.artifacts[artifact], &sidecar.manifest),
-                    )
+                    let entry = session::Entry {
+                        manifest: &sidecar.manifest,
+                        code: sidecar.code.sites(&self.artifacts[artifact].verified),
+                        has_sites: sidecar.code.has_sites(),
+                    };
+                    (symbol.as_str(), entry)
                 })
                 .collect(),
             draw_lens: self.draws.clone(),
@@ -340,14 +351,12 @@ impl Bundle {
             unencodable: (self.unencodable.iter())
                 .map(|((symbol, tag), &message)| ((symbol.as_str(), *tag), message))
                 .collect(),
-            global_lines: global
-                .flat_map(|s| own_rejections(&s.manifest).map(|tag| s.reject_line(tag)))
-                .collect(),
+            sent: self.sent.clone(),
         }
     }
 
-    pub fn sidecar(&self, symbol: &str) -> Option<&Sidecar> {
-        self.parts.get(symbol).map(|(_, sidecar)| sidecar)
+    fn root(&self) -> &str {
+        self.sources.paths().next().unwrap_or_default()
     }
 }
 
@@ -552,6 +561,8 @@ fn load_manifest(dir: &Path, manifest: &[u8]) -> Result<Bundle, Invalid> {
     if !sources.contains_key(root) {
         return Err(format!("the root `{root}` is not in `sources`").into());
     }
+    let others = sources.keys().copied().filter(|path| *path != root);
+    let sources = SourceMap::without_text(std::iter::once(root).chain(others));
     let mut files = HashMap::new();
     for (path, item) in inventory(&json, "files", &["path", "sha256", "kind"])? {
         if !stays_inside(path) {
@@ -570,8 +581,8 @@ fn load_manifest(dir: &Path, manifest: &[u8]) -> Result<Bundle, Invalid> {
     let mut bundle = Bundle {
         entry: text(&json, "entry")?.to_string(),
         kind,
-        root: root.to_string(),
         profile,
+        sources,
         backend: &NOGROUP,
         roles: Vec::new(),
         messages: Vec::new(),
@@ -580,6 +591,7 @@ fn load_manifest(dir: &Path, manifest: &[u8]) -> Result<Bundle, Invalid> {
         global_verify: None,
         draws: Vec::new(),
         unencodable: HashMap::new(),
+        sent: HashMap::new(),
         artifacts: HashMap::new(),
         parts: HashMap::new(),
     };
@@ -641,22 +653,25 @@ impl Bundle {
         sidecar_file: &str,
         symbol: &str,
     ) -> Result<(), Invalid> {
-        let map = || files.bytes(&map_path(artifact), SOURCE_MAP);
-        let sidecar = parse_bundled_sidecar(files.text(sidecar_file, ENTRY_MANIFEST)?, map)
+        let text = files.text(sidecar_file, ENTRY_MANIFEST)?;
+        if !self.artifacts.contains_key(artifact) {
+            let bytes = files.bytes(artifact, BYTECODE)?;
+            let verified =
+                verify_artifact(bytes, &self.profile).map_err(|e| format!("`{artifact}`: {e}"))?;
+            let artifact = artifact.to_string();
+            self.artifacts.insert(
+                artifact,
+                Artifact {
+                    verified,
+                    map: None,
+                },
+            );
+        }
+        let sidecar = (self.read_sidecar(files, artifact, text))
             .map_err(|e| e.within(&format!("`{sidecar_file}`")))?;
         if sidecar.manifest.symbol != symbol {
             return Err(format!("`{sidecar_file}` is not for the entry `{symbol}`").into());
         }
-        if sidecar.source_path != self.root {
-            return Err(format!("`{sidecar_file}` names another root").into());
-        }
-        let invalid = |e| format!("`{artifact}`: {e}");
-        if !self.artifacts.contains_key(artifact) {
-            let bytes = files.bytes(artifact, BYTECODE)?;
-            let verified = verify_artifact(bytes, &self.profile).map_err(invalid)?;
-            self.artifacts.insert(artifact.to_string(), verified);
-        }
-        (sidecar.check(&self.artifacts[artifact])).map_err(invalid)?;
         if (self.parts)
             .insert(symbol.to_string(), (artifact.to_string(), sidecar))
             .is_some()
@@ -664,6 +679,36 @@ impl Bundle {
             return Err(format!("the entry `{symbol}` is listed twice").into());
         }
         Ok(())
+    }
+
+    fn read_sidecar(
+        &mut self,
+        files: &Files,
+        artifact: &str,
+        text: &str,
+    ) -> Result<Sidecar, Invalid> {
+        let json = Json::parse(text)?;
+        let link = MapLink::of(&json)?;
+        if json.get("source_path")?.str()? != self.root() {
+            return Err("it names another root".into());
+        }
+        let path = map_path(artifact);
+        let sources = &mut self.sources;
+        let artifact = (self.artifacts.get_mut(artifact)).expect("a verified artifact");
+        let verified = &artifact.verified;
+        let code = if let Some(link) = link {
+            let invalid = |e: Invalid| e.within("invalid source map");
+            if artifact.map.is_none() {
+                let map = MapFile::read(files.bytes(&path, SOURCE_MAP)?, &link).map_err(invalid)?;
+                let map = map.resolve(verified, sources);
+                artifact.map = Some(map.map_err(|e| invalid(e.into()))?);
+            }
+            let shared = artifact.map.as_ref().expect("a map was read");
+            shared.linked(&link).map_err(|e| invalid(e.into()))?
+        } else {
+            Rc::new(Code::inline(&json, verified, sources)?)
+        };
+        Ok(Sidecar::read(&json, code, verified, sources)?)
     }
 
     fn check_protocol(&self, nested: &Json, outer: &Json) -> Result<(), Invalid> {
@@ -880,7 +925,7 @@ impl Bundle {
         Ok(())
     }
 
-    fn entry(&self, e: &Json, role: &Role) -> Result<Entry, String> {
+    fn entry(&mut self, e: &Json, role: &Role) -> Result<Entry, String> {
         let symbol = text(e, "symbol")?;
         let slots = |key: &str, len: &str, owner: fn(&Message) -> &str| {
             let mut total = 0usize;
@@ -923,9 +968,19 @@ impl Bundle {
             "verify" => EntryKind::Verify,
             other => return Err(format!("`{symbol}` has the unsupported kind `{other}`")),
         };
-        let manifest = &self.parts[symbol].1.manifest;
+        let sidecar = &self.parts[symbol].1;
+        let manifest = &sidecar.manifest;
         if index(e, "function_index")? != manifest.function_index {
             return Err(format!("the manifests of `{symbol}` disagree"));
+        }
+        if sidecar.code.has_sites() {
+            if sidecar.sent.len() != inbox.len() {
+                return Err(format!(
+                    "the manifests of `{symbol}` disagree on the messages it receives"
+                ));
+            }
+            let received = inbox.iter().map(|slot| slot.message);
+            self.sent.extend(received.zip(sidecar.sent.iter().copied()));
         }
         let takes_state = flag(e, "takes_state")?;
         let taken = [
@@ -968,13 +1023,9 @@ mod tests {
         let (_, root, text) = sources.files().next().unwrap();
         let program = milkybar_lang::compile(text).unwrap();
         let lowered = milkybar_lower::lower_program(&program, "f", profile).unwrap();
-        let shared = ArtifactSidecar::inline(
-            sources,
-            &lowered.artifact,
-            &lowered.functions,
-            &lowered.source_map,
-        );
-        let sidecar = sidecar_json(&shared, &lowered.manifest, root);
+        let (shared, map) =
+            ArtifactSidecar::with_site_map(sources, lowered.sites(), &lowered.rejection_tags, []);
+        let sidecar = sidecar_json(&shared, &lowered.manifest, root, &[]);
         let payload = |path: &str, kind, bytes| Payload {
             path: path.into(),
             kind,
@@ -989,6 +1040,7 @@ mod tests {
             files: vec![
                 payload("f.mbvm", BYTECODE, lowered.bytes),
                 payload("f.mbvm.manifest.json", ENTRY_MANIFEST, sidecar.into_bytes()),
+                payload("f.mbvm.map.json", SOURCE_MAP, map.into_bytes()),
             ],
             manifest: "f.mbvm.manifest.json".into(),
         }

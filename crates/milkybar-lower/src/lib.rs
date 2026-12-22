@@ -106,6 +106,13 @@ pub struct LoweredFunction {
     pub is_wrapper: bool,
 }
 
+impl LoweredFunction {
+    /// Where the source declares it, unless lowering made it.
+    pub fn declared(&self) -> Option<Span> {
+        (!self.is_wrapper && !runtime::is_runtime(&self.name)).then_some(self.span)
+    }
+}
+
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct RejectTag {
     pub tag: u64,
@@ -140,15 +147,65 @@ pub struct LoweredSet {
 }
 
 impl LoweredSet {
+    pub fn sites(&self) -> Sites<'_> {
+        Sites {
+            artifact: &self.artifact,
+            functions: &self.functions,
+            source_map: &self.source_map,
+            operator_calls: &self.operator_calls,
+        }
+    }
+
     pub fn span_at(&self, pc: u32) -> Option<Span> {
-        span_at(&self.artifact, &self.functions, &self.source_map, pc)
+        self.sites().span_at(pc)
+    }
+}
+
+/// Where the code of an artifact is in the source.
+#[derive(Clone, Copy)]
+pub struct Sites<'a> {
+    pub artifact: &'a VerifiedArtifact,
+    /// One for each function of the artifact, in its order.
+    pub functions: &'a [LoweredFunction],
+    pub source_map: &'a [SourcePos],
+    pub operator_calls: &'a HashSet<Span>,
+}
+
+impl<'a> Sites<'a> {
+    pub fn function(&self, name: &str) -> Option<&'a LoweredFunction> {
+        self.functions.iter().find(|f| f.name == name)
+    }
+
+    pub fn function_at(&self, pc: u32) -> Option<&'a LoweredFunction> {
+        self.functions.iter().find(|f| {
+            let start = self.artifact.funcs()[f.vm_index].entry_pc;
+            (start..self.artifact.region_end(f.vm_index)).contains(&pc)
+        })
+    }
+
+    pub fn span_at(&self, pc: u32) -> Option<Span> {
+        let function = self.function_at(pc)?.vm_index;
+        (self.source_map.iter())
+            .filter(|pos| pos.function == function && pos.pc <= pc)
+            .max_by_key(|pos| (pos.pc, pos.span.start))
+            .map(|pos| pos.span)
     }
 
     /// The open calls of an execution that stopped, which this repeats with an observer.
     pub fn open_calls(&self, entry: usize, args: &[U256], profile: &Profile) -> OpenCalls {
-        let calls = stopped_frames(&self.artifact, (entry, args), profile);
-        let sites = call_sites(&self.functions, &calls, |pc| self.span_at(pc));
-        OpenCalls::new(sites, &self.operator_calls)
+        let calls = stopped_frames(self.artifact, (entry, args), profile);
+        OpenCalls::new(self.call_sites(&calls), self.operator_calls)
+    }
+
+    /// The sites of the calls that the source makes, innermost first.
+    fn call_sites(&self, calls: &[FrameCall]) -> Vec<Span> {
+        let is_written = |call: &&FrameCall| {
+            let (caller, target) = (&self.functions[call.caller], &self.functions[call.target]);
+            !caller.is_wrapper && !runtime::is_runtime(&target.name)
+        };
+        (calls.iter().rev().filter(is_written))
+            .filter_map(|call| self.span_at(call.pc))
+            .collect()
     }
 }
 
@@ -183,8 +240,17 @@ pub struct Lowered {
 }
 
 impl Lowered {
+    pub fn sites(&self) -> Sites<'_> {
+        Sites {
+            artifact: &self.artifact,
+            functions: &self.functions,
+            source_map: &self.source_map,
+            operator_calls: &self.operator_calls,
+        }
+    }
+
     pub fn function(&self, name: &str) -> Option<&LoweredFunction> {
-        self.functions.iter().find(|f| f.name == name)
+        self.sites().function(name)
     }
 
     pub fn rejection_tag(&self, origin: RevertOrigin, word: U256) -> Option<&RejectTag> {
@@ -193,14 +259,12 @@ impl Lowered {
     }
 
     pub fn span_at(&self, pc: u32) -> Option<Span> {
-        span_at(&self.artifact, &self.functions, &self.source_map, pc)
+        self.sites().span_at(pc)
     }
 
-    /// The open calls of an execution that stopped, which this repeats with an observer.
+    /// The open calls of an execution of the entry that stopped.
     pub fn open_calls(&self, args: &[U256], profile: &Profile) -> OpenCalls {
-        let calls = stopped_frames(&self.artifact, (self.entry, args), profile);
-        let sites = call_sites(&self.functions, &calls, |pc| self.span_at(pc));
-        OpenCalls::new(sites, &self.operator_calls)
+        self.sites().open_calls(self.entry, args, profile)
     }
 }
 
@@ -240,37 +304,6 @@ fn stopped_frames(
     let mut frames = Frames::default();
     let repeated = artifact.execute_observed(entry, args, profile, &mut frames);
     repeated.map_or_else(|_| Vec::new(), |_| frames.calls)
-}
-
-/// The sites of the calls that the source makes, innermost first.
-fn call_sites(
-    functions: &[LoweredFunction],
-    calls: &[FrameCall],
-    span_at: impl Fn(u32) -> Option<Span>,
-) -> Vec<Span> {
-    let is_written = |call: &&FrameCall| {
-        !functions[call.caller].is_wrapper && !runtime::is_runtime(&functions[call.target].name)
-    };
-    (calls.iter().rev().filter(is_written))
-        .filter_map(|call| span_at(call.pc))
-        .collect()
-}
-
-fn span_at(
-    artifact: &VerifiedArtifact,
-    functions: &[LoweredFunction],
-    source_map: &[SourcePos],
-    pc: u32,
-) -> Option<Span> {
-    let function = functions.iter().find_map(|func| {
-        let meta = &artifact.funcs()[func.vm_index];
-        (pc >= meta.entry_pc && pc < artifact.region_end(func.vm_index)).then_some(func.vm_index)
-    })?;
-    source_map
-        .iter()
-        .filter(|pos| pos.function == function && pos.pc <= pc)
-        .max_by_key(|pos| (pos.pc, pos.span.start))
-        .map(|pos| pos.span)
 }
 
 pub fn lower_program(
