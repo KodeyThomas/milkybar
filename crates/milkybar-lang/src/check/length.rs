@@ -270,29 +270,29 @@ impl Checker<'_> {
         out
     }
 
+    fn declared(&self, item: Item) -> (&str, Span) {
+        match item {
+            Item::Struct(id) => (&self.struct_decls[id].name, self.struct_decls[id].span),
+            Item::Const(k) => (&self.ast.consts[k].name, self.ast.consts[k].span),
+            Item::Field(f) => (&self.ast.fields[f].name, self.ast.fields[f].span),
+        }
+    }
+
     fn cyclic_length(&mut self, name: &str, cycle: &[Item], span: Span) {
-        let declared = |item: Item| match item {
-            Item::Struct(id) => (
-                self.struct_decls[id].name.as_str(),
-                self.struct_decls[id].span,
-            ),
-            Item::Const(k) => (self.ast.consts[k].name.as_str(), self.ast.consts[k].span),
-            Item::Field(f) => (self.ast.fields[f].name.as_str(), self.ast.fields[f].span),
-        };
-        let (first, at) = declared(cycle[0]);
-        let mut chain: String = cycle
-            .iter()
-            .flat_map(|item| [declared(*item).0, " -> "])
+        let message = format!("array length `{name}` has a cyclic definition");
+        self.cyclic(message, cycle, span);
+    }
+
+    fn cyclic(&mut self, message: String, cycle: &[Item], span: Span) {
+        let (first, at) = self.declared(cycle[0]);
+        let mut chain: String = (cycle.iter())
+            .flat_map(|item| [self.declared(*item).0, " -> "])
             .collect();
         chain.push_str(first);
         self.errors.push(
-            Diagnostic::error(
-                codes::RECURSION,
-                format!("array length `{name}` has a cyclic definition"),
-                span,
-            )
-            .with_note(chain, Some(at))
-            .with_help("define one of them without the others"),
+            Diagnostic::error(codes::RECURSION, message, span)
+                .with_note(chain, Some(at))
+                .with_help("define one of them without the others"),
         );
     }
 
