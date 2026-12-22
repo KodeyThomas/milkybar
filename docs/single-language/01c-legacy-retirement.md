@@ -46,7 +46,7 @@ The implementation checker, interpreter and lowering already handle everything h
 | Secp256k1 | The second curve | Group | Available in unified files. The identity has no encoding, so sending or hashing it rejects the role (M0903). | M21, M25, V1 |
 | Symmetric | `mac`, `kdf`, `aead`, `psk` | Bytes, Hash | A failed decryption must abort the role | Y5–Y8, V1 |
 | Asymmetric | `sig`, then `kem` | Bytes, Hash | ML-KEM and ECDSA must stay unavailable on the VM, not fail | Y5, Y9–Y11, O1 |
-| State | `state`, `set`, `Counter`, `be_bytes` | Hash | Available in unified files, for fields of every type that a role can bind, also inside a conditional. A role helper with `effects(state)` waits for B5. A rejected entry must not commit. A nonce kept by a `set` is refused (K1), which the legacy frontend missed. | R4, E5, E6, T3, V1, Y12 |
+| State | `state`, `set`, `Counter`, `be_bytes` | Hash | Available in unified files, for fields of every type that a role can bind, also inside a conditional. A rejected entry must not commit. A nonce kept by a `set` is refused (K1), which the legacy frontend missed. | R4, E5, E6, T3, V1, Y12 |
 | Timed | `after step`, `forward`, `healing` | Goals, Scan | Available in unified files. Corruption at the wrong step. The five roots wait for Scan. | [J8–J10](SPEC.md#compromise-after-a-step), C125–C129 |
 | Tools | `run` with `--trace`, `--tamper` and `--drop`, gas reports for tests, `fuzz` and `lower ct` on unified roots | Scan | Available on unified roots. Scripts silently test less, so a fault that changes nothing is an error, and `fuzz` refuses a protocol that its reference runtime cannot run. | O1. No example waits for it, but the [deletions](#what-can-be-deleted) do. |
 

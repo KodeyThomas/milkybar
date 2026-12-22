@@ -43,7 +43,7 @@ impl<R: FnMut(&str) -> Option<String>> Loader<R> {
         if name != BYTES || scope.names.functions.contains_key(name) {
             return false;
         }
-        if scope.roles.is_empty() {
+        if scope.roles.is_empty() && scope.counter.is_none() {
             let message = format!("only a protocol can call `{BYTES}`");
             let error = Diagnostic::error(codes::EFFECT, message, at);
             let help = "call it in a role and pass the `Bytes<8>` on";
