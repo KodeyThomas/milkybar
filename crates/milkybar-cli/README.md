@@ -512,6 +512,54 @@ With `--json`, `check`, `run`, `test` and `build` write JSON Lines v2 to stdout
 progress to stderr. A usage error writes no stream. All six take `-` with
 `--stdin-filename`; imports resolve relative to that name.
 
+### Project files
+
+A project file lists roots with the entry and profile each is built with, so a command and CI
+need not repeat them. `examples/unified/milkybar.json` is one:
+
+```json
+{
+  "format": "milkybar-project-1",
+  "language": "unified-0.3",
+  "out": "build",
+  "targets": [
+    { "name": "approval", "root": "src/approval.mb" },
+    {
+      "name": "cap",
+      "root": "src/small_cap.mb",
+      "entry": "cap",
+      "profile": { "name": "researcher", "gas_limit": "50000000" }
+    }
+  ]
+}
+```
+
+```sh
+milkybar check --project milkybar.json --all --unified    # every target
+milkybar test  --project milkybar.json cap --unified      # one target
+milkybar build --project milkybar.json --unified          # into build/approval and build/cap
+milkybar run   --project milkybar.json approval --unified
+```
+
+`--project` replaces the file operand of the six unified commands, and the operands name targets.
+Without one, `check`, `test` and `build` take every target, in the order of the file, and go on
+after a failure. If several are selected, a line `target NAME: ROOT` precedes the output of each.
+`run`, `audit`, `inspect` and `--json` need exactly one. The exit code is 0 only if every target
+passed.
+
+A target gives the output, the build and the exit code of the explicit command with its options.
+`check` uses the profile only with `--all`, and `test --interpreter` ignores it. The file sets
+`--entry`, `--profile`, `--gas` and `--out`, so these and `--stdin-filename` are refused next to
+`--project`. Every other option applies to each selected target, `--contracts` included.
+
+`root` and `out` are relative to the project file, use forward slashes and cannot leave its
+directory. `out` defaults to `build`, `profile` to `default`, and `entry` to the protocol of the
+root. The file follows a [closed schema](../../docs/single-language/schemas/project-v1.schema.json)
+and is validated before any root is read. An invalid file is a usage error that
+says what is wrong, and another `format` or `language` is reported as unsupported. No command looks for a
+project file by itself. The rules are
+[O10 to O12](../../docs/single-language/SPEC.md#project-files).
+
 ### `milkybar fmt`
 
 ```sh

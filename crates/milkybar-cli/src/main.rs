@@ -32,14 +32,14 @@ mod vm_run;
 fn main() {
     let argv: Vec<String> = env::args().collect();
     let (cmd, args) = flags::parse_cli(&argv);
-    let path = &args.operands[0];
-
     if cmd == "fmt" {
         fmt::main(&args);
     }
     if unified::requested(cmd, &args) {
         unified::main(cmd, &args);
     }
+    let path = &args.operands[0];
+
     if cmd == "vm-run" {
         return vm_run::vm_run_main(&args);
     }
