@@ -3,7 +3,8 @@ mod dump;
 pub mod legacy;
 mod sequence;
 
-use milkybar_lang::ir::{self, BinOp, Expr, Stmt, UnOp, expr_type};
+use milkybar_lang::field::byte_len;
+use milkybar_lang::ir::{self, BinOp, Builtin, Expr, Stmt, UnOp, expr_type};
 use milkybar_lang::preview::{self, Checked, Protocol};
 use milkybar_lang::{Diagnostic, SourceMap, Span, Type, U256, codes, pretty_type};
 
@@ -98,7 +99,7 @@ fn invalid<T>(reason: impl std::fmt::Display, span: Span) -> Result<T, Diagnosti
 }
 
 fn repr(program: &ir::Program, ty: &Type, span: Span) -> Result<Repr, Diagnostic> {
-    Repr::of(ty, &program.structs).or_else(|reason| {
+    Repr::of(ty, program).or_else(|reason| {
         invalid(
             format!("type `{}` {reason}", pretty_type(program, ty)),
             span,
@@ -127,6 +128,7 @@ fn walk(
             walk(rhs, visit)?;
         }
         Expr::Call { args: values, .. }
+        | Expr::Builtin { args: values, .. }
         | Expr::ArrayLit {
             elements: values, ..
         } => {
@@ -403,9 +405,11 @@ impl Check<'_> {
     ) -> Result<(), Diagnostic> {
         let program = &self.checked.program;
         let typed = match e {
-            Expr::Int { value, ty, .. } => {
-                (ty.int_bits()).is_some_and(|bits| *value <= U256::mask(bits))
-            }
+            Expr::Int { value, ty, .. } => match ty {
+                Type::U(bits) => *value <= U256::mask(bits.width()),
+                Type::Field(id) => (program.fields.get(*id)).is_some_and(|f| *value < f.modulus),
+                _ => false,
+            },
             Expr::Local { name, ty, span } => {
                 let Some(binding) = self.plan.sequence.binding(t.role, name) else {
                     return invalid(format!("`{name}` is not bound by this role"), *span);
@@ -420,7 +424,7 @@ impl Check<'_> {
                     && match op {
                         UnOp::Not => *ty == Type::Bool,
                         UnOp::BitNot => ty.is_int(),
-                        UnOp::Neg => false,
+                        UnOp::Neg => ty.is_field(),
                     }
             }
             Expr::Binary {
@@ -434,6 +438,9 @@ impl Check<'_> {
                         l == r && l.is_int() && *ty == Type::Bool
                     }
                     BinOp::Shl | BinOp::Shr => l.is_int() && r.is_int() && *ty == l,
+                    BinOp::Add | BinOp::Sub | BinOp::Mul | BinOp::Div if l.is_field() => {
+                        l == r && *ty == l
+                    }
                     _ => l == r && l.is_int() && *ty == l,
                 }
             }
@@ -491,7 +498,25 @@ impl Check<'_> {
                     && args.iter().zip(params).all(|(a, ty)| expr_type(a) == *ty)
                     && *ret == function.ret
             }
-            _ => true,
+            Expr::Builtin {
+                builtin: Builtin::Field(id, function),
+                args,
+                ty,
+                ..
+            } => (program.fields.get(*id)).is_some_and(|field| {
+                let len = byte_len(field.modulus);
+                let output = function.output(*id, len);
+                let returned = match ty {
+                    Type::Struct(id) if function.is_fallible() => (program.structs.get(*id))
+                        .is_some_and(|def| {
+                            def.is_checked() && def.fields.last().is_some_and(|(_, v)| *v == output)
+                        }),
+                    _ => !function.is_fallible() && *ty == output,
+                };
+                returned && args.iter().map(expr_type).eq(function.params(*id, len))
+            }),
+            Expr::Bool { .. } => true,
+            _ => false,
         };
         if typed {
             Ok(())

@@ -1,6 +1,6 @@
 use std::fmt::{self, Write};
 
-use milkybar_lang::ir::{self, Block, Stmt};
+use milkybar_lang::ir::{self, Block, ByteOrder, Stmt};
 use milkybar_lang::module::relative;
 use milkybar_lang::preview::{Caller, Protocol};
 use milkybar_lang::{Span, Type, pretty_expr, pretty_type};
@@ -11,6 +11,14 @@ use crate::NOGROUP;
 impl fmt::Display for Program {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         let program = &self.checked.program;
+        for field in &program.fields {
+            let order = match field.encoding {
+                ByteOrder::Big => "big",
+                ByteOrder::Little => "little",
+            };
+            let modulus = field.modulus.to_hex();
+            writeln!(f, "field {} = {modulus}, {order}-endian", field.name)?;
+        }
         for def in &program.structs {
             writeln!(
                 f,
