@@ -15,8 +15,8 @@ This is the reference for implementing the unified language. It defines what a p
 | Labels, built-ins and buffers | [Secrecy labels](#secrecy-labels), [built-in functions](#built-in-functions), [byte buffers](#byte-buffers) | C90–C99 |
 | Mathematical libraries | [Supported domains](#supported-mathematical-domains), [rings and fractions](#rings-and-fractions), [linear algebra](#vectors-and-matrices), [polynomials](#polynomials) | C27–C36 |
 | Property coverage and composition | [Claims](#choose-the-scope-of-a-claim), [dispatch](#one-event-at-a-time), [diagnostics](#required-diagnostics) | C37–C42 |
-| Widths, role families, sampling and formats | [Draft 0.3 decisions](#draft-03-decisions) | C43–C62 |
-| Generics, operators, groups and encodings | [Constant parameters](#constant-parameters) to [canonical encodings](#canonical-encodings) | C63–C79 and [the three complete programs](#three-complete-programs) |
+| Widths, role families, sampling and formats | [Draft 0.3 decisions](#draft-03-decisions) | C43–C62, C150 |
+| Generics, operators, groups and encodings | [Constant parameters](#constant-parameters) to [canonical encodings](#canonical-encodings) | C63–C79, C148, C149 and [the three complete programs](#three-complete-programs) |
 | Secrecy codes | [Sequential labels](#labels-in-sequential-protocols), [codes](#codes-for-the-label-checks) | C101–C110 |
 | Hashes, declared primitives and counters | [Primitives](#primitives) | C130–C145 |
 | Protocols without steps, global and empty verification | [Verification across roles](#verification-across-roles) | C111–C114 |
@@ -112,7 +112,7 @@ Both variants produce the same message and verification result. Testing the impo
 
 **L2.** A source site is a logical file and a half-open range of zero-based UTF-8 byte offsets within it. Boundaries must be valid character boundaries. New mixed-file diagnostics use one-based lines and Unicode scalar columns. CRLF is one line break. A tab is one scalar. Preserve the [legacy JSON v1 conventions](../../crates/milkybar-cli/README.md) on their existing paths. Imported errors name the imported file. A diagnostic involving a call and its definition retains both sites.
 
-**L3.** Preview strings are double-quoted, single-line UTF-8 with `\"` and `\\` escapes. They name tests and import paths. **Target** byte literals use `b"..."` with printable ASCII and the additional escapes `\n`, `\t` and `\xNN` for two hexadecimal digits. A numeric suffix fixes an integer literal's type. In new mixed code, require an explicit numeric suffix for hexadecimal integers and a byte literal for bytes. Legacy hexadecimal spellings retain their original interpretation.
+**L3.** Preview strings are double-quoted, single-line UTF-8 with `\"` and `\\` escapes. They name tests and import paths. **Target** byte literals use `b"..."` with printable ASCII and the additional escapes `\n`, `\t` and `\xNN` for two hexadecimal digits. A numeric suffix fixes an integer literal's type. In new mixed code, require an explicit numeric suffix for hexadecimal integers and a byte literal for bytes. No suffix names a type above 256 bits, so write a constant of such a type in decimal. Legacy hexadecimal spellings retain their original interpretation.
 
 ### Literal decisions
 
@@ -276,7 +276,7 @@ fn was_accepted(d: Decision) -> bool {
 
 ### Wide integers
 
-**T6. Target.** The VM word stays 256 bits. The language accepts `UInt<B>` and `Int<B>` for a compile-time bit count B. Use 8, 16, 32, 64 or 128, or any multiple of 256 starting at 256. At native widths these are aliases of `uN` and `iN`. Above 256 use the generic spelling exclusively. `UInt<512>` is valid and `u512` is an unknown type unless explicitly defined as a user alias. The sign and width are part of type identity. Unsuffixed decimal literals take the expected width under X3.
+**T6. Target.** The VM word stays 256 bits. The language accepts `UInt<B>` and `Int<B>` for a compile-time bit count B. Use 8, 16, 32, 64 or 128, or any multiple of 256 starting at 256. At native widths these are aliases of `uN` and `iN`. Above 256 use the generic spelling exclusively. `UInt<512>` is valid and `u512` is an unknown type unless explicitly defined as a user alias. The sign and width are part of type identity. Unsuffixed decimal literals take the expected width under X3. B is a constant expression under the same rules as an array length. It is public, and naming a runtime value in it is an error. `UInt` and `Int` are reserved names under X8, like `Checked`, and neither is a type without a width.
 
 ```milkybar
 type Total = UInt<512>;
@@ -286,7 +286,7 @@ fn accumulate(total: Total, delta: u64) -> Total {
 }
 ```
 
-**T7. Target.** Use the same checked arithmetic, explicit wrapping and failure rules as for native widths. `UInt<B>` ranges from zero through 2ᴮ − 1. `Int<B>` ranges from −2ᴮ⁻¹ through 2ᴮ⁻¹ − 1. A cast preserves the mathematical value if representable and otherwise fails under X3. In particular, casting a negative value to an unsigned type cannot reinterpret its bits. Wire size is exactly B/8 bytes under R6. A value passed to the VM occupies B/256 words for B above 256. Word layout never changes the wire format. A wider integer declaration does not extend the allowed modulus of a named field.
+**T7. Target.** Use the same checked arithmetic, explicit wrapping and failure rules as for native widths. What X3 and X7 say about `uN` and `iN` holds for `UInt<B>` and `Int<B>`. `UInt<B>` ranges from zero through 2ᴮ − 1. `Int<B>` ranges from −2ᴮ⁻¹ through 2ᴮ⁻¹ − 1. A cast preserves the mathematical value if representable and otherwise fails under X3. In particular, casting a negative value to an unsigned type cannot reinterpret its bits. Wire size is exactly B/8 bytes under R6. A value passed to the VM occupies B/256 words for B above 256. Word layout never changes the wire format. A wider integer declaration does not extend the allowed modulus of a named field.
 
 **T8. Target.** Precision is chosen at compile time. Each unified profile declares `max_integer_bits`. The default is 4,096 and the researcher profile uses 65,536. A custom profile must supply a multiple of 256 in that inclusive range from 256 through 65,536. Check the width before allocating or evaluating constants. Check aggregate size, frame capacity, memory and gas independently. Wide operations charge the same execution budget as the rest of the program. No separately metered arbitrary-precision heap library or unbounded `Integer` type is part of this Target.
 
@@ -399,7 +399,7 @@ test "built-in results" {
 }
 ```
 
-**X8. Target.** A built-in is never shadowed and never ignored. The names in X7 and the free functions in X9 are items of every module. Under N2 reject a function, constant, table, type, trait or import alias with such a name. This includes the type name `Checked`. Under N5 reject a role helper with such a name. The same holds in an imported module, exported or not. Report L0202 at the declaration, even if nothing calls it.
+**X8. Target.** A built-in is never shadowed and never ignored. The names in X7 and the free functions in X9 are items of every module. Under N2 reject a function, constant, table, type, trait or import alias with such a name. This includes the type names `Checked`, `UInt` and `Int`. Under N5 reject a role helper with such a name. The same holds in an imported module, exported or not. Report L0202 at the declaration, even if nothing calls it.
 
 An unqualified call to such a name therefore always means the built-in. `alias::len(b)` never resolves.
 
@@ -1246,8 +1246,8 @@ fn sum<T: Additive, const N: usize>(xs: [T; N]) -> T {
 | Domain | Surface | Owner | Supported operations and limits |
 |---|---|---|---|
 | Boolean algebra | `bool` | Language | Negation, conjunction, disjunction, equality. No implicit integer conversion. |
-| Bounded natural numbers | `u8` through `u256` | Language | Checked arithmetic, integer quotient and remainder, explicit wrapping and bit operations |
-| Bounded signed integers | `i8` through `i256` | Language | Checked arithmetic, order and signed quotient and remainder |
+| Bounded natural numbers | `u8` through `u256`, `UInt<B>` | Language | Checked arithmetic, integer quotient and remainder, explicit wrapping and bit operations |
+| Bounded signed integers | `i8` through `i256`, `Int<B>` | Language | Checked arithmetic, order and signed quotient and remainder |
 | Named prime fields | `field F = 17u256;` | Language | Canonical values, field arithmetic, equality and explicit conversion under the existing validated modulus rules |
 | Residue rings | `Residue<M>` | Library | Addition, subtraction, negation, multiplication and equality for a compile-time modulus M ≥ 2 of any width the profile allows. No general division. |
 | Exact fractions | `Rational<I>` | Library | Normalized signed numerator and positive denominator in bounded signed type I. Fallible construction and arithmetic. |
@@ -3243,6 +3243,9 @@ Use each case as a separate test. Unless stated otherwise each mutation starts f
 | C79 | Target · M18, M25, M26 | Run the ring-LWE test and send the ciphertext | Bits recovered, eight bytes `40 46 49 31 10 30 07 59` |
 | C146 | Target · X3, X5, M3 | For each width of `iN` evaluate the minimum and maximum, then as constants and at run time minimum − 1, maximum + 1, −(minimum), minimum / −1, minimum % −1, minimum −% 1 and −1 as `uN`. Separately shift an `i8` and apply `~` to it. | The two literals are accepted and their neighbours are not. Overflow for the first four and for the cast, zero for the remainder, the maximum for `-%`. Then two type errors. |
 | C147 | Target · R6, H15 | For each width of `iN` send −2, the minimum and the maximum, alone and inside a structure and an array. Then deliver the minimum, −1, 0 and the maximum, and a payload one byte short and one byte long. Separately draw `random(iN)`. | Two's complement of N/8 bytes, big-endian. Each payload of the right length yields its value, the others reject. The draw is the value of its first N/8 bytes. |
+| C148 | Target · M22 | In a sequential protocol make one draw per fresh run with the all-zero seed, from the 17-element field, from `Q` and `L` of M25 and from a field modulo 2⁵²¹ − 1 | 12, 1,262 and 1,117, one slot each. The last value ends in hexadecimal `9e1a72004db61f12` and takes two slots. C100 asks the same of an event protocol. |
+| C149 | Target · M22 | For the 17-element field and for one with a modulus above 256 bits evaluate `F::value`, `F::reduce` of a `u8`, a `u256` and a `UInt<1024>`, and `pow` with a `UInt<512>` exponent. Separately call `to_u256`, `F::from_u256` and `F::reduce_wide` for the wide field, and declare its modulus without a certificate. | Exact values in the interpreter and the VM. The three calls and the declaration are rejected. |
+| C150 | Target · T6, X8 | Declare a function, a structure and a constant named `UInt`, then `Int`. Separately write `UInt` without a width as a type. | Every declaration is rejected with L0202 at the name. Then an unknown type. |
 
 ### Primitives
 
@@ -3380,11 +3383,11 @@ Verdicts are those of `scan`. Where a case expects `UNKNOWN`, a better analysis 
 | Area | Decision | Rules | Cases |
 |---|---|---|---|
 | Module labels, built-ins and buffers | Labels outside type identity, sinks checked through every call, releases listed by `audit`, reserved built-in names, buffers as values without implicit conversion | [E9–E12](#secrecy-labels), [X7–X9](#built-in-functions) and [X10–X12](#byte-buffers) | C90–C99 |
-| Numeric precision | Fixed compile-time widths with profile limits and one execution budget | [T6–T8](#wide-integers) | C43–C46 |
+| Numeric precision | Fixed compile-time widths with profile limits and one execution budget | [T6–T8](#wide-integers) | C43–C46, C150 |
 | Role composition | Static families, named peers, replay by default and opt-in FIFO | [H5–H9](#role-families-and-composition) | C47–C52 |
 | Sampling | Explicit uniform sampling with replacement, versioned replay and counted exclusions | [F6–F8](#reproducible-sampling) | C53–C56 |
 | Interchange | JSONL v2 for unified commands, build manifest v1 for new bundles, legacy readers retained | [O4–O6](#unified-diagnostic-stream) and [O7–O9](#persistent-artifact-compatibility) | C57–C62 |
-| Algebra | Constant parameters compared by normal form, traits with static dispatch, operators through interfaces, one canonical encoding per type | [M12–M26](#constant-parameters) | C63–C79 |
+| Algebra | Constant parameters compared by normal form, traits with static dispatch, operators through interfaces, one canonical encoding per type | [M12–M26](#constant-parameters) | C63–C79, C148, C149 |
 | Many-party protocols | Own and sender indices, sends to a family, sizes fixed in the source, ordered draw slots and acceptance by `verify` | [H10–H18](#which-participant-is-this) | C80–C89, C100 |
 
 These decisions define the proposed language and formats. The [implementation plan](README.md) tracks delivery separately.

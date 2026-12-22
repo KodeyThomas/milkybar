@@ -51,7 +51,7 @@ No Rust file changes.
 
 ## Integer semantics
 
-Integers are unsigned `u8` to `u256` and signed `i8` to `i256`; both operands of an operator except a shift have the same type. The interpreter and lowered bytecode agree on every row. The first table is for `uN`, the second lists what differs for `iN`.
+Integers are unsigned `u8` to `u256` and signed `i8` to `i256`, and above 256 bits [`UInt<B>` and `Int<B>`](../../crates/milkybar-lang/README.md#wide-integers); both operands of an operator except a shift have the same type. The interpreter and lowered bytecode agree on every row. The first table is for `uN` and `UInt<B>`, the second lists what differs for `iN` and `Int<B>`.
 
 | Operation | Result |
 |---|---|

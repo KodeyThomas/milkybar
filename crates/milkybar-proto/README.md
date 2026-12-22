@@ -337,13 +337,16 @@ never a program. The secrecy check then runs as it does for `milkybar compile`.
 name for manifests and dumps, and owns the entry code that reads and writes it.
 State and messages use the same bytes, those of SPEC R6: `bool` is `00` or `01`,
 `uN` is `N / 8` bytes, big-endian, `iN` is its two's complement in as many, an array is
-its elements and a struct is its fields in declaration order, without padding. A value of a named field takes the bytes
-of SPEC M25: its canonical integer in `field::byte_len` bytes, in the byte order of the
-declaration. Every `bool` and field value inside a delivery is checked before the
+its elements and a struct is its fields in declaration order, without padding. `UInt<B>` and
+`Int<B>` above 256 bits are `B / 8` bytes by the same rule. A value of a named field takes the bytes
+of SPEC M25: its canonical integer in `FieldDef::byte_len` bytes, in the byte order of the
+declaration. That length follows the modulus and not the storage, so a 257-bit modulus gives 33 bytes. Every `bool` and field value inside a delivery is checked before the
 receiver computes; the canonical check is the checker's own `F::from_be_bytes` or
 `F::from_le_bytes`. An `iN` is read and written as the `uN` with the same bits. The entry code converts
 with `$reinterpret`, a built-in whose name no source can spell: `as` would trap on a
-negative value, and a secret in a role's state may reach no trap. A role cannot bind a
+negative value, and a secret in a role's state may reach no trap. An integer above 256 bits is
+read and written one `u256` at a time, and the same built-in converts it to and from the array of
+its words. A role cannot bind a
 `Checked<T>`, which has no message layout, but
 its expressions can read `.ok` and `.v` of one, and call every built-in. A `bytes` has no
 layout either: an expression or a local of a nested block can hold one, a binding cannot. An
@@ -380,7 +383,22 @@ keep their names; a root constant with one of these names is `L0460`.
 Each `random(...)` takes the next 64-byte slot of the entry's `rand`:
 `random(Scalar)` is `mb_scalar_from_wide` of the slot (dalek's
 `Scalar::random` reduces 64 bytes), `random(Bytes<N>)` its first `N` bytes,
-`N <= 64` (the runtime fills `N`). `Generated::draws` lists every draw in the runtime's
+`N <= 64` (the runtime fills `N`).
+
+In a unified root a draw takes the next whole slots that hold its bytes, and reads them from the
+start (SPEC M22 and H15):
+
+| Type | Bytes read | Value |
+|---|---:|---|
+| `bool` | 1 | the low bit |
+| an integer of B bits, at most 512 | B / 8 | the value those bytes have in a message |
+| `[u8; N]`, N from 1 to 64 | N | the bytes |
+| a named field with an encoding of `SIZE` bytes | `SIZE + 16` | the integer in the byte order of the field, reduced modulo m |
+
+Only a field with a `SIZE` above 48 takes more than one slot. For a modulus of 521 bits `SIZE`
+is 66, so a draw reads 82 bytes and takes two slots. No other type can be drawn.
+
+`Generated::draws` lists every draw in the runtime's
 evaluation order (role-level resolution, then steps, left to right within an
 expression) with its runtime label `Role.var`, so a recorded RNG stream maps to
 entries without changing the runtime.
@@ -513,7 +531,7 @@ protocol manifest `DIR/<Protocol>.manifest.json`
   `bytes_capacity_words`;
 - `randomness`: `draw_len` (64) and how a draw becomes a value, `Scalar`
   `wide-reduce-le64` (the 64 bytes little-endian mod l) or `wide-reduce-be48`
-  (the first 48 bytes big-endian mod n), and `Bytes` `first-32` (a draw of type `Bytes<N>` is its first `N` bytes); an entry's `rand` is its `draws` slots in order (see
+  (the first 48 bytes big-endian mod n), and `Bytes` `first-32` (a draw of type `Bytes<N>` is its first `N` bytes); an entry's `rand` is the slots of its `draws` in order (see
   Randomness);
 - `roles`: `name`, `state_len`, `state` (`var`, `type`, `offset`, `len`,
   `label` and `secret`; see Labels; and `"persistent": true` on the field of
@@ -537,7 +555,8 @@ protocol manifest `DIR/<Protocol>.manifest.json`
   `authenticated` (true for `knows`), `decode`, the adapter function that
   decodes it, or `null` for raw `Bytes` and inline-checked `Bool`),
   `draws`
-  (`role`, `var`, `step`, `type`), `schedule` (entry symbols) and
+  (`role`, `var`, `step`, `type`, and for a named field its `encoding` and the `len` in bytes
+  that the draw reads), `schedule` (entry symbols) and
   `global_verify` (`symbol`, `roles`, its artifact, `functions` and entry
   fields);
 - `goals` (`kind` `secrecy`, `agreement`, `soundness`, `zero_knowledge` or
