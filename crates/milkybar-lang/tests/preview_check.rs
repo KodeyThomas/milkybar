@@ -256,6 +256,43 @@ fn c06_unbound_name_is_located_after_a_multibyte_test_name() {
 }
 
 #[test]
+fn c161_a_carriage_return_needs_a_line_feed() {
+    let located = |files: &[(&str, &str)]| {
+        let loaded = load(files);
+        let errors = loaded.checked.expect_err("rejected");
+        assert_eq!(errors.len(), 1, "{errors:?}");
+        assert_eq!(errors[0].code, codes::UNEXPECTED_CHAR);
+        let span = loaded.sources.to_file_span(errors[0].span).unwrap();
+        assert_eq!(span.end, span.start + 1);
+        let registry = loaded.sources.registry();
+        let (line, column) = registry.char_line_col(span).unwrap();
+        let path = registry.path(span.file).unwrap().to_string();
+        (path, span.start, line, column)
+    };
+    for (source, start, line, column) in [
+        ("// note\rfn g() -> bool { return x; }\n", 7, 1, 8),
+        ("fn f() -> bool {\r\n    return\rtrue;\r\n}\r\n", 28, 2, 11),
+        ("// é\ntest \"é\rb\" { assert true; }\n", 14, 2, 8),
+        ("fn f() -> bytes { return b\"a\rb\"; }", 28, 1, 29),
+        ("fn f() -> bool { return true; }\r", 31, 1, 32),
+        ("// a\r\r\nfn f() -> bool { return true; }\n", 4, 1, 5),
+    ] {
+        let site = ("main.mb".to_string(), start, line, column);
+        assert_eq!(located(&[("main.mb", source)]), site, "{source:?}");
+    }
+    let root = "import \"lib.mb\" as lib;\ntest \"t\" { assert lib::g(); }\n";
+    let library = "// é\npub fn g() -> bool { return true; } // a\rb\n";
+    assert_eq!(
+        located(&[("main.mb", root), ("lib.mb", library)]),
+        ("lib.mb".to_string(), 46, 2, 41)
+    );
+    assert_eq!(
+        outcomes(single(&APPROVAL.replace('\n', "\r\n"))),
+        outcomes(single(APPROVAL))
+    );
+}
+
+#[test]
 fn c07_skipped_rejecting_helper_is_checked_and_not_called() {
     let source = "fn helper() -> bool { assert false; return true; }\n\
                   fn wrapper() -> bool { return true || helper(); }\n\
