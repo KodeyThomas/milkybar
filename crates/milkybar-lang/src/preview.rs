@@ -1,3 +1,4 @@
+mod element;
 mod goal;
 pub mod group;
 mod hash;
@@ -8,7 +9,6 @@ mod parse;
 mod primitive;
 mod protocol;
 mod psk;
-pub mod residue;
 mod role;
 mod setup;
 mod traits;
@@ -30,6 +30,7 @@ use crate::span::{Diagnostic, SourceMap, Span};
 use crate::wide::DEFAULT_INTEGER_BITS;
 use crate::{RESULT, USIZE, check as checker, codes, constant, draws, ir};
 
+pub use element::Element;
 pub use goal::{Claim, Goal, HeldValue, Leak, MAX_SESSIONS, Name, Network, Threat};
 pub use group::{Curve, GroupLine};
 pub(crate) use hash::linked as linked_hash;
