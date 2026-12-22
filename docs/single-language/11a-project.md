@@ -2,7 +2,7 @@
 
 [Plan](README.md) / [Tools](11-tools.md)
 
-**Stage** — D6. **Owner** — CLI. **Depends on** — the [preview commands](09d-cli.md). **Status** — approved, not implemented.
+**Stage** — D6. **Owner** — CLI. **Depends on** — the [preview commands](09d-cli.md). **Status** — implemented.
 
 ## Problem
 

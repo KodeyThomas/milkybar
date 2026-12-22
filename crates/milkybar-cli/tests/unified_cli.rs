@@ -2,6 +2,8 @@ mod common;
 #[path = "../src/json.rs"]
 #[allow(dead_code)]
 mod json;
+#[path = "unified/project.rs"]
+mod project;
 #[path = "common/stream.rs"]
 mod stream;
 
