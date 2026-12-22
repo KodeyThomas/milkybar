@@ -148,6 +148,9 @@ fn walk(
 
 impl Plan {
     fn new(protocol: &Protocol, program: &ir::Program) -> Result<Self, Diagnostic> {
+        if protocol.setup.iter().any(|pass| !pass.is_empty()) {
+            return invalid("the body of a role has no plan yet", protocol.span);
+        }
         let roles = protocol.roles.iter().map(|r| r.name.clone()).collect();
         let mut builder = Builder::new(roles);
         let mut reprs = Vec::new();
@@ -155,6 +158,12 @@ impl Plan {
             builder.begin(Phase::Step(&step.name));
             for action in &step.actions {
                 match action {
+                    preview::Action::Declare { .. } => {
+                        return invalid(
+                            "a labelled or drawn binding has no plan yet",
+                            protocol.span,
+                        );
+                    }
                     preview::Action::Local { role, stmt } => {
                         compute(program, &mut builder, &mut reprs, *role, stmt)?;
                     }
