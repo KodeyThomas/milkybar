@@ -1,0 +1,43 @@
+// Ground truth (derived by hand):
+//   Fiat-Shamir with the challenge c = hash_scalar("decoy-fs", X, z) over the
+//   statement X and an unrelated random scalar z; the commitment R = k*G is NOT
+//   hashed. z is sent on the wire and is attacker-chosen.
+//   Expected verdict — soundness Verifier accepts => knows Prover.x: VIOLATED. The
+//     attacker picks any z, computes c = H(X, z) from the public statement, sets
+//     R = -c*X and s = 0; then s*G == R + c*X holds identically and no witness is
+//     involved. The challenge binds two values, but neither of them is the
+//     commitment, so the proof proves nothing.
+//   Why this fixture exists: a soundness gate that accepts "the challenge hashes
+//   some owner wire other than the statement and the response" as binding the
+//   commitment passes this protocol and prints a false HOLDS, because the decoy
+//   z is an owner wire too. Found in review of KOD-33 (MILK-27 round 2).
+//   Classification: class (b) engine bug (gate too weak) — the second P0 of this
+//   shape, after weak_fiat_shamir.mb.
+// Expected milkybar on current main: check accepts; soundness VIOLATED.
+protocol ChallengeBindsDecoy {
+    group G = Ristretto255;
+
+    role Prover {
+        secret x = random(Scalar);
+        public X = x * G;
+    }
+
+    role Verifier {}
+
+    step prove {
+        Prover {
+            nonce k = random(Scalar);
+            let z = random(Scalar);
+            let R = k * G;
+            let c = hash_scalar("decoy-fs", X, z);
+            let s = k + c * x;
+        }
+        Prover -> Verifier: X, z, R, s;
+    }
+
+    verify Verifier {
+        assert s * G == R + hash_scalar("decoy-fs", X, z) * X;
+    }
+
+    goal soundness Verifier accepts => knows Prover.x;
+}

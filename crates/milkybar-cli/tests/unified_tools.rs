@@ -27,12 +27,17 @@ fn bare(value: &str) -> String {
         "false" => return "00".into(),
         _ => {}
     }
-    (["Scalar(", "Point(", "Bytes("].iter()).fold(value.to_string(), |value, ty| {
+    (["Scalar(", "Point(", "Bytes(", "Counter("].iter()).fold(value.to_string(), |value, ty| {
         let mut parts = value.split(ty);
         let first = parts.next().unwrap_or_default().to_string();
         parts.fold(first, |text, part| {
-            let (hex, rest) = part.split_once(')').expect("a value ends in a parenthesis");
-            text + hex + rest
+            let (held, rest) = part.split_once(')').expect("a value ends in a parenthesis");
+            if *ty == "Counter(" {
+                let count: u64 = held.parse().expect("a counter is a number");
+                format!("{text}{count:016x}{rest}")
+            } else {
+                text + held + rest
+            }
         })
     })
 }

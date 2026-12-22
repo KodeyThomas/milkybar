@@ -6,8 +6,6 @@
 protocol MuSig2of2 {
     group G = Ristretto255 encoding ristretto255 hash sha256;
 
-    threat { sessions B = 2; interleave; rom programmable; }
-
     role B {
         secret xb = random(Scalar);
         public XB = xb * G;
@@ -51,7 +49,7 @@ protocol MuSig2of2 {
         A {
             let s = ka + c * xa + sb;
         }
-        A -> Verifier: R, s;
+        A -> Verifier: R; A -> Verifier: s;
     }
 
     verify A {
@@ -62,6 +60,7 @@ protocol MuSig2of2 {
         assert s * G == R + hash_scalar("musig", X, R) * X;
     }
 
+    threat { sessions B = 2; interleave; rom programmable; }
     goal secrecy A.xa;
     goal soundness Verifier accepts => knows A.xa;
     goal soundness A accepts => knows B.xb;

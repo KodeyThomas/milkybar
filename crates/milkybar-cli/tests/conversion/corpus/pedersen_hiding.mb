@@ -1,0 +1,29 @@
+// Ground truth (derived by hand):
+//   Pedersen commitment C = x*G + r*H with independent generators G, H and uniform
+//   blinding r is information-theoretically hiding: for any x, C is a uniform group
+//   element because r*H is uniform. x never appears on the wire.
+//   secrecy Alice.x: HOLDS; secrecy Alice.r: HOLDS. The attacker sees only the point C;
+//     no scalar equation determines x or r (generic-group DLP).
+// Engine-limit note: Milkybar maps H and G to the same Ristretto255 basepoint, which
+//   would destroy algebraic binding if alternate openings were tested (see RESULTS.md);
+//   hiding secrecy is still evaluated symbolically.
+// Expected milkybar: check accepts; secrecy HOLDS, secrecy HOLDS.
+protocol PedersenHiding {
+    group G = Ristretto255;
+    group H = Ristretto255;
+
+    role Alice {
+        secret x = random(Scalar);
+        nonce r = random(Scalar);
+        public C = x * G + r * H;
+    }
+
+    role Bob {}
+
+    step commit {
+        Alice -> Bob: C;
+    }
+
+    goal secrecy Alice.x;
+    goal secrecy Alice.r;
+}

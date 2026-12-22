@@ -670,8 +670,8 @@ goal agreement Verifier accepts with Prover on { X, R, c, s };
 ```
 
 `check` reports an unknown name, a goal that cannot be checked (`M0802`), different session counts
-(`M0801`) and secrecy of a `public` value (`M0803`). It decides no goal, and `scan` does not read
-unified roots yet. Goals change no run. The session counts do count for a `nonce` that a role
+(`M0801`) and secrecy of a `public` value (`M0803`). It decides no goal; [`scan --unified`](#scan-a-unified-root)
+does. Goals change no run. The session counts do count for a `nonce` that a role
 declares outside a step (`M0502`). `build` records the block and the goals. It refuses `interleave`,
 `rom programmable` and `never`, which its manifest cannot hold.
 
@@ -748,6 +748,27 @@ With `--json`, `check`, `run`, `test` and `build` write JSON Lines v2 to stdout
 ([rules O4 to O6](../../docs/single-language/SPEC.md#unified-diagnostic-stream)) and
 progress to stderr. A usage error writes no stream. All six take `-` with
 `--stdin-filename`; imports resolve relative to that name.
+
+### Scan a unified root
+
+`scan FILE --unified` decides the goals of the root protocol. The options, the text, the `--json`
+lines and the [exit codes](#milkybar-scan-exit-codes) are those of a legacy root. It takes no
+`--project`.
+
+The errors `M0501` to `M0505`, and other secret flows in the generated code, do not stop a scan: the
+header counts them, and the attack that they permit is found and replayed. After any other error
+of `check`, `scan` prints the diagnostics, gives no verdict and exits 1.
+
+The engines read scalars, points, `Bytes<N>`, `Counter`, `bool`, the operations on them, their hashes
+and persistent fields of these types. If the protocol uses anything else, such as an integer, `!`,
+`if` or a mutable variable, every goal is `UNSUPPORTED`
+and the reason names the first such construct
+([K2](../../docs/single-language/SPEC.md#codes-for-the-label-checks)):
+
+```text
+  line 19: secrecy Client.x  UNSUPPORTED
+      no analysis exists for `!` at line 11
+```
 
 ### Integers above 256 bits
 
