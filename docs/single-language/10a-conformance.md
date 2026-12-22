@@ -51,6 +51,8 @@ Assert what the case expects, on the interpreter and the VM if the program runs.
 | project | [milkybar-cli/tests/unified/project.rs](../../crates/milkybar-cli/tests/unified/project.rs), the built command |
 | roots | [milkybar-cli/tests/unified_roots.rs](../../crates/milkybar-cli/tests/unified_roots.rs), a converted protocol against its legacy plan |
 | bundle | [milkybar-cli/src/unified/bundle.rs](../../crates/milkybar-cli/src/unified/bundle.rs) |
+| lsp | [milkybar-cli/src/lsp/tests.rs](../../crates/milkybar-cli/src/lsp/tests.rs) |
+| lsp_cli | [milkybar-cli/tests/lsp_cli.rs](../../crates/milkybar-cli/tests/lsp_cli.rs), the built command |
 
 `script` is [check-preview.sh](../../scripts/check-preview.sh), which runs the release binary.
 
@@ -133,6 +135,7 @@ Assert what the case expects, on the interpreter and the VM if the program runs.
 | C157 | project `d6_7_the_file_sets_its_options_and_the_command_the_others` | |
 | C158 | project `d6_8_every_selected_target_runs_after_a_failure` | |
 | C159 | project `d6_9_json_needs_one_target_and_gives_its_stream` | |
+| C167 | lsp `a_target_is_checked_with_the_open_text_of_what_it_loads`, lsp `a_refused_project_file_is_shown_once_and_read_again`, lsp_cli `d8_1_every_target_of_a_project_shows_what_check_reports` | |
 | C161 | check `c161_a_carriage_return_needs_a_line_feed`, cli `c161_only_unified_commands_reject_a_lone_carriage_return` | |
 | C160 | messages `c160_option_and_result_have_fixed_indices` | |
 | C162 | vectors `c162_a_vector_grows_to_its_capacity_and_no_further`, vectors `c162_an_index_from_the_length_on_traps` | |

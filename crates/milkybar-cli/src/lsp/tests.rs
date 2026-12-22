@@ -385,6 +385,37 @@ protocol P {
     assert_eq!(session.0.len(), 4);
 }
 
+fn formatting(id: u64, uri: &str) -> Json {
+    let options = Json::obj([("tabSize", 2.into()), ("insertSpaces", Json::Bool(true))]);
+    let params = [("textDocument", document(uri, [])), ("options", options)];
+    request(id, "textDocument/formatting", Json::obj(params))
+}
+
+/// The text after `edits`, if they are one edit of the whole of `text`.
+fn edited(text: &str, edits: &Json, encoding: Encoding) -> String {
+    let [edit] = edits.arr().unwrap() else {
+        panic!("one edit: {edits}")
+    };
+    let lines = lines(text);
+    let last = lines.last().unwrap();
+    let width = match encoding {
+        Utf8 => last.len(),
+        Utf16 => last.encode_utf16().count(),
+    };
+    let point = |line: usize, character: usize| {
+        Json::obj([
+            ("line", (line as u64).into()),
+            ("character", (character as u64).into()),
+        ])
+    };
+    let whole = Json::obj([
+        ("start", point(0, 0)),
+        ("end", point(lines.len() - 1, width)),
+    ]);
+    assert_eq!(edit.get("range"), Ok(&whole), "{encoding:?}");
+    text_of(edit, "newText").to_string()
+}
+
 #[test]
 fn d8_5_a_document_that_does_not_parse_has_its_errors_and_no_symbols() {
     let disk = Workspace::new("d8-5");
@@ -405,6 +436,7 @@ fn d8_5_a_document_that_does_not_parse_has_its_errors_and_no_symbols() {
             ),
             about("textDocument/didSave", rules),
             symbols(4, rules),
+            formatting(5, rules),
         ],
     );
     let found = session.answer(1).arr().unwrap();
@@ -418,10 +450,52 @@ fn d8_5_a_document_that_does_not_parse_has_its_errors_and_no_symbols() {
     assert_eq!(session.answer(2), &none);
     assert_eq!(session.answer(3), &Json::Null);
     assert_eq!(session.answer(4), &none);
+    assert_eq!(session.answer(5), &none);
 
     let files: Vec<_> = fs::read_dir(&disk.0).unwrap().collect();
     assert_eq!(files.len(), 1);
     assert_eq!(fs::read_to_string(path_of(rules)).unwrap(), RULES);
+}
+
+#[test]
+fn d8_5_formatting_gives_one_edit_or_none_and_writes_no_file() {
+    let disk = Workspace::new("d8-5-format");
+    let untidy = "// \u{e9}\u{1d11e}\r\nfn  f( x:u8 )->u8{return x;}\r\ntest \"\u{1d11e}\" { assert f(1u8)==1u8; }";
+    let tidy = &milkybar_lang::preview::format(untidy).unwrap();
+    assert_ne!(tidy, untidy);
+    let uri = &disk.write("untidy.mb", untidy);
+    let closed = &format!("{}/closed.mb", disk.uri());
+    for encoding in [Utf8, Utf16] {
+        let session = session(
+            encoding,
+            [
+                open(uri, "fn f() {"),
+                change(uri, 2, untidy),
+                formatting(1, uri),
+                change(uri, 3, tidy),
+                formatting(2, uri),
+                change(uri, 4, &untidy.replacen("{return", "{return;", 1)),
+                formatting(3, uri),
+                formatting(4, closed),
+            ],
+        );
+        let capabilities = session.answer(0).get("capabilities").unwrap();
+        assert_eq!(
+            capabilities.get("documentFormattingProvider"),
+            Ok(&Json::Bool(true))
+        );
+        let edits = session.answer(1);
+        assert_eq!(&edited(untidy, edits, encoding), tidy, "{encoding:?}");
+        let none = Json::Arr(Vec::new());
+        for id in [2, 3, 4] {
+            assert_eq!(session.answer(id), &none, "{id} {encoding:?}");
+        }
+        assert!(session.shown(uri, 1).is_empty());
+        assert_eq!(session.shown(uri, 3).len(), 1);
+    }
+    let files: Vec<_> = fs::read_dir(&disk.0).unwrap().collect();
+    assert_eq!(files.len(), 1);
+    assert_eq!(fs::read_to_string(path_of(uri)).unwrap(), untidy);
 }
 
 struct Pieces<'a>(Vec<&'a [u8]>);
