@@ -395,7 +395,9 @@ at any depth, from the message's `encoding::Encoding`: `network`, `Session::sent
 `Session::delivered` have the bytes on the wire, the arguments and results of an entry the other
 form. A delivery with an unknown index, a truncated payload or trailing bytes is rejected
 before the entry starts, as one of the wrong length is. The entry checks every other
-component, and the index again. A message without an `enum` is passed on as it is.
+component, and the index again. It does not check that the other payloads are zero: the host
+writes those zeros, and another caller of an entry must do the same, since `==` compares them.
+A message without an `enum` is passed on as it is.
 
 A boolean entry repeats the generated one statement for statement, including the
 buffers it never reads (`rN`), so that the bytecode, gas and pc
