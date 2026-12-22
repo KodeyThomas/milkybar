@@ -11,6 +11,8 @@ pub trait Natural: Clone + PartialEq {
     fn shifted_right(&self, bits: u64) -> Self;
     fn minus(&self, smaller: &Self) -> Self;
     fn times(&self, other: &Self, modulus: &Self) -> Self;
+    /// The inverse of a canonical value that is not zero, modulo a prime.
+    fn inverse(&self, modulus: &Self) -> Self;
 }
 
 impl Natural for U256 {
@@ -39,6 +41,10 @@ impl Natural for U256 {
     fn times(&self, other: &Self, modulus: &Self) -> Self {
         mul(*self, *other, *modulus)
     }
+
+    fn inverse(&self, modulus: &Self) -> Self {
+        pow(self, &modulus.wrapping_sub(Self::from_u64(2)), modulus)
+    }
 }
 
 impl Natural for Integer {
@@ -66,6 +72,10 @@ impl Natural for Integer {
 
     fn times(&self, other: &Self, modulus: &Self) -> Self {
         reduce(&(self * other), modulus)
+    }
+
+    fn inverse(&self, modulus: &Self) -> Self {
+        reduce(&euclid(self.clone(), modulus.clone()).1, modulus)
     }
 }
 
@@ -146,8 +156,7 @@ pub fn pow<T: Natural>(a: &T, e: &impl Natural, m: &T) -> T {
 }
 
 pub fn inv<T: Natural>(a: &T, m: &T) -> Option<T> {
-    let e = m.minus(&T::one()).minus(&T::one());
-    (*a != T::ZERO).then(|| pow(a, &e, m))
+    (*a != T::ZERO).then(|| a.inverse(m))
 }
 
 pub fn sqrt<T: Natural>(a: &T, m: &T, z: &T) -> Option<T> {
@@ -180,11 +189,16 @@ pub fn sqrt<T: Natural>(a: &T, m: &T, z: &T) -> Option<T> {
     Some(if r.bit(0) { m.minus(&r) } else { r })
 }
 
-fn gcd(mut a: Integer, mut b: Integer) -> Integer {
-    while let Some((_, rest)) = a.div_rem(&b) {
-        (a, b) = (b, rest);
+/// The greatest common divisor `g` of `a` and `m`, and an `x` with `a * x = g` modulo `m`.
+fn euclid(a: Integer, m: Integer) -> (Integer, Integer) {
+    let (mut g, mut next) = (m, a);
+    let (mut x, mut y) = (Integer::ZERO, Integer::from(1));
+    while let Some((quotient, rest)) = g.div_rem(&next) {
+        let after = &x - &(&quotient * &y);
+        (g, next) = (next, rest);
+        (x, y) = (y, after);
     }
-    a
+    (g, x)
 }
 
 fn pow_u64(a: u64, mut e: u64, n: u64) -> u64 {
@@ -345,7 +359,7 @@ pub fn check_certificate(n: &Integer, factors: &[Factor]) -> Result<(), String> 
                 factor.a.to_hex()
             ));
         }
-        if gcd(&root - &one, n.clone()) != one {
+        if euclid(&root - &one, n.clone()).0 != one {
             return Err(format!(
                 "witness {} for factor {qx}: gcd(a^((m - 1) / q) - 1, {nx}) is not 1",
                 factor.a.to_hex()
