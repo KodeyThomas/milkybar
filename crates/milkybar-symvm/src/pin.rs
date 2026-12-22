@@ -183,4 +183,5 @@ pub const PINS: &[Pin] = &[
     row("codec.load_scalar", S, "groups/secp256k1.mb", "load_scalar", "d02a44e08edeafaf15647e8e3358e56e3095591e5ec01e09d137ed692822bea0"),
     row("codec.decode_scalar", S, "groups/secp256k1.mb", "decode_scalar", "bce07ffd26831b8ae9510b762d20b032089509e1ce3c9eac5e0e69002e94d977"),
     row("draw.draw", S, "groups/secp256k1.mb", "draw", "4f3e3f59b54f9378a972d6551908d18f64c3c230b87ab7ac67dc669d0fabb6c2"),
+    row("group.scale", S, "groups/secp256k1.mb", "scale", "c4be3e18228ba0d3df5f3d2d1d17ca13609db144a73f461a4f94f5d702623f2d"),
 ];

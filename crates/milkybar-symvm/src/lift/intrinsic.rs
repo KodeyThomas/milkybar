@@ -58,7 +58,7 @@ impl Rule {
             ("group.mbg_eq", _) => Self::PointEq,
             ("group.mbg_add", S) => Self::PointAdd,
             ("group.mbg_neg", S) => Self::PointNeg,
-            ("group.mbg_mul", S) => Self::PointMul,
+            ("group.mbg_mul" | "group.scale", S) => Self::PointMul,
             _ => return None,
         })
     }
