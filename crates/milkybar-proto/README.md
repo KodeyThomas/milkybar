@@ -397,7 +397,12 @@ form. A delivery with an unknown index, a truncated payload or trailing bytes is
 before the entry starts, as one of the wrong length is. The entry checks every other
 component, and the index again. It does not check that the other payloads are zero: the host
 writes those zeros, and another caller of an entry must do the same, since `==` compares them.
-A message without an `enum` is passed on as it is.
+A message without an `enum` or a `Vec` is passed on as it is.
+
+A `Vec<T, N>` has the same two forms: a four-byte big-endian count and N elements, with zeros from
+the count on, or on the wire only as many elements as the count says. The host rejects a count
+over N and a payload of another length, and the entry checks the count again. No loop of an
+entry depends on the count.
 
 A boolean entry repeats the generated one statement for statement, including the
 buffers it never reads (`rN`), so that the bytecode, gas and pc
@@ -622,9 +627,9 @@ same, big-endian), `point-ristretto255` (the 32-byte Ristretto encoding),
 byte, `0` or `1`). In a direct program it is the text of an `encoding::Encoding`, which also reads
 it back when a saved build runs and refuses any other text: `bool-u8`, `u8`, `i8`, `uN-be`,
 `iN-be`, `field-0xM-be` or `field-0xM-le`, `[E; n]`, `{name: E, ..}` and, for an `enum`,
-`enum(Accepted: u64-be, Pair: (u8, bool-u8), Declined)`, each nested freely. The `len` of a
+`enum(Accepted: u64-be, Pair: (u8, bool-u8), Declined)`, and for a `Vec<E, n>` `vec(E; n)`, each nested freely. The `len` of a
 message is its length in the entry's buffers, which is also the length on the wire
-unless its encoding has an `enum(..)`. A wire block is its messages concatenated in the entry's
+unless its encoding has an `enum(..)` or a `vec(..)`. A wire block is its messages concatenated in the entry's
 `inbox`/`outbox` order.
 
 The 97 examples lower to 199 artifacts (8.5 MB) instead of the 584 (11.0 MB)

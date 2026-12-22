@@ -7,8 +7,8 @@ use milkybar_lang::preview::group;
 use milkybar_lang::secrecy::{Reached, Unreleased};
 use milkybar_lang::{Diagnostic, Span, Type, codes};
 
-use super::walk::{Bound, Part, local, operands, operands_mut, walk_expr};
-use super::{Action, Global, Sequence, invalid};
+use super::walk::{Bound, Part, local, operands, operands_mut, root, walk_expr};
+use super::{Action, Global, Repr, Sequence, invalid, repr};
 use crate::{Label, Origin};
 
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
@@ -128,6 +128,8 @@ struct Tracker<'a> {
     sequence: &'a Sequence<Stmt>,
     global: Option<&'a Global<Stmt>>,
     declared: &'a Unreleased<'a>,
+    program: &'a ir::Program,
+    reprs: &'a [Repr],
     origins: &'a [Origin],
     secret: Vec<bool>,
     taint: Vec<Taint>,
@@ -146,6 +148,7 @@ pub(super) fn track(
     program: &ir::Program,
     sequence: &Sequence<Stmt>,
     global: Option<&Global<Stmt>>,
+    reprs: &[Repr],
     origins: &[Origin],
 ) -> Result<Flow, Vec<Diagnostic>> {
     let declared = Unreleased::new(program);
@@ -159,6 +162,8 @@ pub(super) fn track(
             sequence,
             global,
             declared: &declared,
+            program,
+            reprs,
             origins,
             secret,
             taint: vec![Taint::CLEAN; sequence.bindings.len()],
@@ -653,6 +658,9 @@ impl Tracker<'_> {
                 *taint |= chosen;
                 if let Some(id) = locals.buffer(base) {
                     self.stop(chosen | locals.taint[id], index.span());
+                } else if self.has_length(reader, base, locals, index.span())? {
+                    let held = self.held(reader, root(base), locals, index.span())?;
+                    self.stop(chosen | held, index.span());
                 } else if !matches!(index, Expr::Int { .. }) {
                     self.stop(chosen, index.span());
                 }
@@ -660,6 +668,22 @@ impl Tracker<'_> {
             }
             Place::Field { base, .. } => self.place(reader, base, locals, taint),
         }
+    }
+
+    fn has_length(
+        &self,
+        reader: Option<usize>,
+        place: &Place,
+        locals: &Locals<'_>,
+        span: Span,
+    ) -> Result<bool, Diagnostic> {
+        if let Some((_, ty)) = locals.find(root(place)) {
+            return Ok(*ty != Type::Bytes && repr(self.program, ty, span)?.has_length_at(place));
+        }
+        Ok(match self.variable(reader, root(place), locals, span)? {
+            Variable::Binding(id) => self.reprs[id].has_length_at(place),
+            Variable::Local(_) | Variable::Arm(_) => false,
+        })
     }
 
     fn send(&mut self, id: usize) -> Result<(), Diagnostic> {
@@ -726,7 +750,7 @@ fn can_trap(e: &Expr) -> bool {
                 | BinOp::WrapMul
         ),
         Expr::Index { base, index, .. } => {
-            expr_type(base) == Type::Bytes || !matches!(**index, Expr::Int { .. })
+            !matches!(expr_type(base), Type::Array(..)) || !matches!(**index, Expr::Int { .. })
         }
         Expr::Builtin {
             builtin: Builtin::Field(_, function),

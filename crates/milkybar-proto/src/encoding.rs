@@ -12,6 +12,7 @@ pub(crate) const MAX_LEN: usize = u32::MAX as usize;
 pub(crate) const MAX_PARTS: usize = 1 << 12;
 pub(crate) const MAX_DEPTH: usize = 128;
 const INDEX_LEN: usize = 4;
+const COUNT_LEN: usize = 4;
 
 /// The bytes of a message, which a manifest describes in the text of its `Display` form.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -29,6 +30,9 @@ pub enum Encoding {
     /// The variants with their payloads. The wire has the payload of one variant, a buffer or a
     /// state those of all, with zeros for every other variant.
     Enum(Vec<(String, Vec<Self>)>),
+    /// At most this many elements after their count. The wire has the elements up to the count, a
+    /// buffer or a state all of them, with zeros after the count.
+    Vector(Box<Self>, usize),
 }
 
 /// What is wrong with a component of a delivery.
@@ -40,6 +44,7 @@ pub enum Defect {
     Scalar,
     Point,
     Variant { index: u32, variants: usize },
+    Count { count: u32, capacity: usize },
 }
 
 #[derive(Clone, Copy)]
@@ -76,6 +81,7 @@ impl fmt::Display for Encoding {
             Self::Scalar => f.write_str(&RISTRETTO255.encoding(Ty::Scalar)),
             Self::Point => f.write_str(&RISTRETTO255.encoding(Ty::Point)),
             Self::Array(elem, len) => write!(f, "[{elem}; {len}]"),
+            Self::Vector(elem, capacity) => write!(f, "vec({elem}; {capacity})"),
             Self::Struct(fields) => {
                 f.write_str("{")?;
                 for (i, (name, field)) in fields.iter().enumerate() {
@@ -123,6 +129,9 @@ impl fmt::Display for Defect {
             Self::Variant { index, variants } => {
                 write!(f, "a variant index is below {variants}, found {index}")
             }
+            Self::Count { count, capacity } => {
+                write!(f, "a `Vec` has at most {capacity} elements, found {count}")
+            }
         }
     }
 }
@@ -145,7 +154,11 @@ impl Encoding {
             Self::Int(int) => Some(int.name()),
             Self::Scalar => Some("Scalar"),
             Self::Point => Some("Point"),
-            Self::Field { .. } | Self::Array(..) | Self::Struct(_) | Self::Enum(_) => None,
+            Self::Field { .. }
+            | Self::Array(..)
+            | Self::Struct(_)
+            | Self::Enum(_)
+            | Self::Vector(..) => None,
         }
     }
 
@@ -169,6 +182,10 @@ impl Encoding {
             Self::Scalar => RISTRETTO255.wire_len(Ty::Scalar),
             Self::Point => RISTRETTO255.wire_len(Ty::Point),
             Self::Array(elem, len) => elem.checked_len()?.checked_mul(*len)?,
+            Self::Vector(elem, capacity) if *capacity <= MAX_LEN => {
+                (elem.checked_len()?.checked_mul(*capacity)?).checked_add(COUNT_LEN)?
+            }
+            Self::Vector(..) => return None,
             Self::Struct(fields) => total(fields.iter().map(|(_, field)| field))?,
             Self::Enum(variants) => {
                 total(variants.iter().flat_map(|(_, payload)| payload))?.checked_add(INDEX_LEN)?
@@ -191,12 +208,12 @@ impl Encoding {
     }
 
     /// Whether the wire can have fewer bytes than a buffer.
-    pub fn has_variants(&self) -> bool {
+    pub fn varies(&self) -> bool {
         match self {
             Self::Bool | Self::Int(_) | Self::Field { .. } | Self::Scalar | Self::Point => false,
-            Self::Array(elem, _) => elem.has_variants(),
-            Self::Struct(fields) => fields.iter().any(|(_, field)| field.has_variants()),
-            Self::Enum(_) => true,
+            Self::Array(elem, _) => elem.varies(),
+            Self::Struct(fields) => fields.iter().any(|(_, field)| field.varies()),
+            Self::Enum(_) | Self::Vector(..) => true,
         }
     }
 
@@ -215,6 +232,9 @@ impl Encoding {
                 (elem.start() * len, elem.end() * len)
             }
             Self::Struct(fields) => fields.iter().map(|(_, field)| field).fold((0, 0), sum),
+            Self::Vector(elem, capacity) => {
+                (COUNT_LEN, COUNT_LEN + elem.wire_len().end() * capacity)
+            }
             Self::Enum(variants) => (variants.iter())
                 .map(|(_, payload)| payload.iter().fold((INDEX_LEN, INDEX_LEN), sum))
                 .reduce(|(low, high), (l, h)| (low.min(l), high.max(h)))
@@ -231,7 +251,7 @@ impl Encoding {
 
     fn pack_from(&self, buffer: &mut &[u8], wire: &mut Vec<u8>) -> Option<()> {
         match self {
-            Self::Array(elem, len) if elem.has_variants() => {
+            Self::Array(elem, len) if elem.varies() => {
                 (0..*len).try_for_each(|_| elem.pack_from(buffer, wire))
             }
             Self::Struct(fields) => {
@@ -250,6 +270,16 @@ impl Encoding {
                 }
                 Some(())
             }
+            Self::Vector(elem, capacity) => {
+                let count = buffer.split_off(..COUNT_LEN)?;
+                wire.extend(count);
+                let count = position(count);
+                let unused = capacity.checked_sub(count)? * elem.len();
+                if elem.len() > 0 {
+                    (0..count).try_for_each(|_| elem.pack_from(buffer, wire))?;
+                }
+                buffer.split_off(..unused).map(drop)
+            }
             _ => {
                 wire.extend(buffer.split_off(..self.len())?);
                 Some(())
@@ -264,7 +294,7 @@ impl Encoding {
 
     fn unpack_from(&self, wire: &mut &[u8], buffer: &mut Vec<u8>) -> Option<()> {
         match self {
-            Self::Array(elem, len) if elem.has_variants() => {
+            Self::Array(elem, len) if elem.varies() => {
                 (0..*len).try_for_each(|_| elem.unpack_from(wire, buffer))
             }
             Self::Struct(fields) => {
@@ -283,6 +313,17 @@ impl Encoding {
                 }
                 Some(())
             }
+            Self::Vector(elem, capacity) => {
+                let count = wire.split_off(..COUNT_LEN)?;
+                buffer.extend(count);
+                let count = position(count);
+                let unused = capacity.checked_sub(count)? * elem.len();
+                if elem.len() > 0 {
+                    (0..count).try_for_each(|_| elem.unpack_from(wire, buffer))?;
+                }
+                buffer.resize(buffer.len() + unused, 0);
+                Some(())
+            }
             _ => {
                 buffer.extend(wire.split_off(..self.len())?);
                 Some(())
@@ -293,7 +334,7 @@ impl Encoding {
     /// The first malformed component of a delivery, as its path below the message.
     pub fn defect(&self, delivered: &[u8]) -> Option<(String, Defect)> {
         let found = delivered.len();
-        if !self.has_variants() && found != self.len() {
+        if !self.varies() && found != self.len() {
             let expected = self.len();
             return Some((String::new(), Defect::Length { expected, found }));
         }
@@ -358,6 +399,19 @@ impl Encoding {
                 };
                 (payload.iter().enumerate())
                     .try_for_each(|(i, part)| delivery.enter(Step::Payload(name, i), part))
+            }
+            Self::Vector(elem, capacity) => {
+                let count = delivery.take(COUNT_LEN)?;
+                if position(count) > *capacity {
+                    return Err(Defect::Count {
+                        count: number(count),
+                        capacity: *capacity,
+                    });
+                }
+                if elem.len() == 0 {
+                    return Ok(());
+                }
+                (0..position(count)).try_for_each(|i| delivery.enter(Step::Index(i), elem))
             }
         }
     }
@@ -426,6 +480,13 @@ impl<'t> Text<'t> {
             let len = self.word()?.parse().ok()?;
             self.eat("]")?;
             return Some(Encoding::Array(Box::new(elem), len));
+        }
+        if self.eat("vec(").is_some() {
+            let elem = self.part()?;
+            self.eat("; ")?;
+            let capacity = self.word()?.parse().ok()?;
+            self.eat(")")?;
+            return Some(Encoding::Vector(Box::new(elem), capacity));
         }
         if self.eat("{").is_some() {
             let field = |text: &mut Self| {
@@ -513,6 +574,9 @@ mod tests {
             "{items: [u32-be; 3], receipt: {number: u16-be, paid: bool-u8}}",
             "enum(Accepted: u64-be, Declined)",
             "enum(Only)",
+            "vec(u8; 0)",
+            "vec({}; 4294967295)",
+            "[vec(enum(Some: vec(u16-be; 2), None); 3); 2]",
             "enum(Pair: (u8, {}), One: [bool-u8; 2], None)",
             "[enum(Some: enum(Some: {at: enum(A: (u8, bool-u8), B)}, None), None); 2]",
         ] {
@@ -563,6 +627,15 @@ mod tests {
             "{a: }",
             "{a: u8,b: u8}",
             "{a: u8}{b: u8}",
+            "vec",
+            "vec()",
+            "vec(u8)",
+            "vec(u8;2)",
+            "vec(u8; 02)",
+            "vec(u8; 2",
+            "vec(point-ristretto255; 2)",
+            "vec({}; 4294967296)",
+            "vec(u8; 4294967295)",
             "enum",
             "enum()",
             "enum(A",
@@ -600,7 +673,20 @@ mod tests {
         let nested =
             "{n: u8, d: [enum(Accepted: u16-be, Pair: (u8, bool-u8), Declined); 2], on: bool-u8}";
         let option = "enum(Some: enum(Some: u8, None), None)";
-        let cases: [(&str, &[u8], &[u8]); 8] = [
+        let vector = "vec(enum(A: u8, B); 2)";
+        let cases: [(&str, &[u8], &[u8]); 12] = [
+            (vector, &[0, 0, 0, 0], &[0; 14]),
+            (
+                vector,
+                &[0, 0, 0, 1, 0, 0, 0, 1],
+                &[0, 0, 0, 1, 0, 0, 0, 1, 0, 0, 0, 0, 0, 0],
+            ),
+            (
+                vector,
+                &[0, 0, 0, 2, 0, 0, 0, 0, 7, 0, 0, 0, 1],
+                &[0, 0, 0, 2, 0, 0, 0, 0, 7, 0, 0, 0, 1, 0],
+            ),
+            ("vec({}; 4294967295)", &[0xff; 4], &[0xff; 4]),
             (
                 "enum(A: u16-be, B)",
                 &[0, 0, 0, 0, 1, 2],
@@ -645,6 +731,9 @@ mod tests {
         }
         assert_eq!(parsed(nested).wire_len(), 10..=14);
         assert_eq!(parsed(option).wire_len(), 4..=9);
+        assert_eq!(parsed(vector).wire_len(), 4..=14);
+        assert_eq!(parsed("vec(u8; 1)").pack(&[0, 0, 0, 2, 0]), None);
+        assert_eq!(unpacked(&parsed("vec(u8; 1)"), &[0, 0, 0, 2, 0, 0]), None);
         assert_eq!(parsed("enum(A: u8)").pack(&[0, 0, 0, 1, 0]), None);
         assert_eq!(parsed("enum(A: u8)").pack(&[0, 0, 0, 0]), None);
     }

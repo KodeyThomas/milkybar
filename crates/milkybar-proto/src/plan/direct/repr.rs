@@ -26,10 +26,11 @@ pub enum Repr {
     Scalar,
     Point,
     Array(Box<Self>, usize),
-    /// A structure, or an `enum` if it has variants, with the fields of `ir::StructDef`.
+    /// A structure, an `enum` if it has variants or a `Vec`, with the fields of `ir::StructDef`.
     Struct {
         name: String,
         distinct: bool,
+        is_vector: bool,
         variants: Vec<Variant>,
         fields: Vec<(String, Self)>,
     },
@@ -214,7 +215,16 @@ impl Repr {
                         field => Ok((name.clone(), field)),
                     })
                     .collect::<Result<_, String>>()?;
+                if let Some((_, &capacity)) = def.vector()
+                    && u32::try_from(capacity).is_err()
+                {
+                    return Err(format!(
+                        "has a capacity over {}, the most a message can count",
+                        u32::MAX
+                    ));
+                }
                 Self::Struct {
+                    is_vector: def.vector().is_some(),
                     name: def.name.clone(),
                     distinct: def.distinct,
                     variants: def.variants.clone(),
@@ -244,6 +254,46 @@ impl Repr {
 
     fn len(&self) -> usize {
         self.checked_len().expect("bounded when built")
+    }
+
+    /// The representation and the number of the elements that a `Vec` has room for.
+    fn vector(&self) -> Option<(&Self, usize)> {
+        match self {
+            Self::Struct {
+                is_vector: true,
+                fields,
+                ..
+            } => match &fields[1].1 {
+                Self::Array(elem, capacity) => Some((elem, *capacity)),
+                _ => None,
+            },
+            _ => None,
+        }
+    }
+
+    /// What `xs[i]` is for a value `xs` of this representation.
+    pub(crate) fn element(&self) -> Option<&Self> {
+        match self {
+            Self::Array(elem, _) => Some(elem),
+            _ => self.vector().map(|(elem, _)| elem),
+        }
+    }
+
+    /// Whether an index into `place`, in a variable of this representation, depends on a length
+    /// that is known only at run time.
+    pub(crate) fn has_length_at(&self, place: &ir::Place) -> bool {
+        self.part(place).is_some_and(|repr| repr.vector().is_some())
+    }
+
+    fn part(&self, place: &ir::Place) -> Option<&Self> {
+        match place {
+            ir::Place::Local { .. } => Some(self),
+            ir::Place::Index { base, .. } => self.part(base)?.element(),
+            ir::Place::Field { base, field, .. } => match self.part(base)? {
+                Self::Struct { fields, .. } => fields.get(*field).map(|(_, field)| field),
+                _ => None,
+            },
+        }
     }
 
     pub(super) fn underlying(&self) -> &Self {
@@ -307,6 +357,9 @@ impl Repr {
     }
 
     pub fn encoding(&self) -> Encoding {
+        if let Some((elem, capacity)) = self.vector() {
+            return Encoding::Vector(Box::new(elem.encoding()), capacity);
+        }
         match self {
             Self::Bool => Encoding::Bool,
             Self::Scalar => Encoding::Scalar,
@@ -459,7 +512,10 @@ impl Repr {
             }
             Self::Array(..) => {}
             Self::Struct {
-                variants, fields, ..
+                variants,
+                fields,
+                is_vector,
+                ..
             } => {
                 let part = |name: &String| Place::Field {
                     base: Box::new(to.clone()),
@@ -476,6 +532,17 @@ impl Repr {
                     let count = at.int(variants.len(), Bits::B32);
                     stmts.push(Stmt::Assert {
                         cond: at.binary(BinOp::Lt, index, count),
+                        span: at.0,
+                    });
+                }
+                if matches!(from, Source::Message)
+                    && *is_vector
+                    && let Self::Array(_, capacity) = &fields[1].1
+                {
+                    let count = value_of(&part(&fields[0].0));
+                    let capacity = at.int(*capacity, Bits::B32);
+                    stmts.push(Stmt::Assert {
+                        cond: at.binary(BinOp::Le, count, capacity),
                         span: at.0,
                     });
                 }

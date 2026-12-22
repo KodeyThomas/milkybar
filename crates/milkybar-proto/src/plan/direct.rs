@@ -132,7 +132,7 @@ impl<'p> Direct<'p> {
                 .collect(),
             secret_checks: plan.flow.secret_checks.clone(),
             variants: (wire.iter().map(Repr::encoding))
-                .map(|encoding| encoding.has_variants().then_some(encoding))
+                .map(|encoding| encoding.varies().then_some(encoding))
                 .collect(),
             wire,
             program,
@@ -1220,6 +1220,7 @@ mod tests {
     }
     fn declared(name: &str, variants: Vec<Variant>, fields: Vec<(String, Repr)>) -> Repr {
         Repr::Struct {
+            is_vector: false,
             name: name.into(),
             distinct: false,
             variants,
@@ -1301,6 +1302,7 @@ mod tests {
                     distinct,
                     variants,
                     fields,
+                    ..
                 } = repr
                 else {
                     unreachable!()

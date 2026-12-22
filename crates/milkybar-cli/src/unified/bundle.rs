@@ -686,7 +686,7 @@ impl Bundle {
                 ty,
                 channel,
             });
-            self.variants.push(layout.has_variants().then_some(layout));
+            self.variants.push(layout.varies().then_some(layout));
         }
         for d in nested.get("draws")?.arr()? {
             let ty = text(d, "type")?;
