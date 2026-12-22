@@ -21,6 +21,7 @@ The compiler owns type identity, resource accounting, effects and layout validat
 | Module | Contents | Rules | Stage |
 |---|---|---|---|
 | `std/algebra.mb` | Interfaces, `Codec`, `multiply`, `power` | [M13](SPEC.md#traits-and-associated-items), [M19](SPEC.md#groups-and-curves), [M25](SPEC.md#canonical-encodings) | Traits (A6), extended by groups and pairings (A13) and structured messages (B2) |
+| `std/rational.mb` | `SignedInteger`, `Rational<I>` | [M6](SPEC.md#rings-and-fractions) | Rational numbers (A8) |
 | `std/polynomial.mb` | `Polynomial<T, N>` | [M9](SPEC.md#polynomials) | Polynomials (A10) |
 | `std/residue.mb` | `Residue<M>`, `Modular<B>` | [M5](SPEC.md#rings-and-fractions), [M22](SPEC.md#wide-moduli), [M23](SPEC.md#runtime-moduli) | Residues (A7) |
 | `std/quotient.mb` | `Modulus`, `Quotient<P>` | [M18](SPEC.md#quotient-rings-and-extension-fields) | Quotient rings and binary fields (A12) |
