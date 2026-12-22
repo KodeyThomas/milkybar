@@ -557,7 +557,7 @@ fn m25_a_handler_receives_and_sends_an_opaque_value_in_its_own_encoding() {
             role B { on receive(e: Even) from A {} } }";
     let run = replay(source, &[delivery(1, "B", "A", "Even", &[2, 255])]);
     assert_eq!(run.end, End::Complete);
-    assert_eq!(run.messages[0].payload, [4, 255]);
+    assert_eq!(run.messages[0].payload[..], [4, 255]);
     assert_eq!(state(&run, 0), [4]);
     for payload in [[3, 255], [2, 0], [4, 255]] {
         let run = replay(source, &[delivery(1, "B", "A", "Even", &payload)]);
