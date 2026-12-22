@@ -322,7 +322,8 @@ type with a built-in `==`; a call of `equal` on one is that `==`.
 
 **Opaque structures.** Only the module that declares one constructs it or uses its fields
 (L0445). It has no message encoding, no entry layout and no sampled inputs, and neither has a type
-that holds one. It has `==` only through an implementation of `Equal`. `Checked::with_items` skips
+that holds one. The exception is the `Residue<M>` of `std/residue.mb`, which a message may hold
+(`preview/residue.rs`). M25 gives it an encoding of its own. An opaque structure has `==` only through an implementation of `Equal`. `Checked::with_items` skips
 these rules, because the generated entries store and load the fields of checked programs.
 
 **Operators** (`check/operator.rs`, M16). An operator on a parameter or a declared type becomes calls of the
@@ -345,7 +346,7 @@ functions of its interface, so the typed IR has no operator that is not built in
   open calls, so the VM and its outcomes are unchanged. A stored build has no spans of operators and
   reports the inner line.
 
-Refused until their stages: `Codec` and messages with an opaque type, and `Group` and `Pairing` (A13).
+Refused until their stages: `Codec` and messages with any other opaque type, and `Group` and `Pairing` (A13).
 
 ## Variants in the typed IR
 
