@@ -2,6 +2,7 @@ use std::collections::BTreeSet;
 
 use milkybar_lang::Span;
 
+use super::Repr;
 use crate::EntryKind;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -28,8 +29,28 @@ pub struct Message {
     pub span: Span,
 }
 
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Drawn {
+    Binding(usize),
+    Local {
+        name: String,
+        repr: Repr,
+        span: Span,
+    },
+}
+
+impl Drawn {
+    pub fn binding(&self) -> Option<usize> {
+        match self {
+            Self::Binding(binding) => Some(*binding),
+            Self::Local { .. } => None,
+        }
+    }
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Action {
+    Draw(usize),
     Compute(usize),
     Send(usize),
 }
@@ -42,6 +63,7 @@ pub struct Transition {
     pub after: Option<usize>,
     pub receives: Vec<usize>,
     pub draws: Vec<usize>,
+    pub on_demand: Option<usize>,
     pub body: Vec<Action>,
     pub reads: Vec<usize>,
     pub writes: Vec<usize>,
@@ -52,7 +74,7 @@ pub struct Sequence<C> {
     pub roles: Vec<String>,
     pub bindings: Vec<Binding>,
     pub messages: Vec<Message>,
-    pub draws: Vec<usize>,
+    pub draws: Vec<Drawn>,
     pub computations: Vec<C>,
     pub transitions: Vec<Transition>,
 }
@@ -177,6 +199,7 @@ impl<'a, C> Builder<'a, C> {
             after: None,
             receives: Vec::new(),
             draws: Vec::new(),
+            on_demand: None,
             body: Vec::new(),
             reads: Vec::new(),
             writes: Vec::new(),
@@ -222,10 +245,16 @@ impl<'a, C> Builder<'a, C> {
     }
 
     pub(super) fn draw(&mut self, entry: usize, binding: usize) {
+        let id = self.sequence.draws.len();
+        self.sequence.transitions[entry].body.push(Action::Draw(id));
+        self.drawn(entry, Drawn::Binding(binding));
+    }
+
+    pub(super) fn drawn(&mut self, entry: usize, drawn: Drawn) {
         self.sequence.transitions[entry]
             .draws
             .push(self.sequence.draws.len());
-        self.sequence.draws.push(binding);
+        self.sequence.draws.push(drawn);
     }
 
     pub(super) fn compute(&mut self, entry: usize, computation: C) {
@@ -285,8 +314,7 @@ impl<'a, C> Builder<'a, C> {
 
     fn receive_entry(&mut self, role: usize, span: Span) -> usize {
         if let Some(open) = self.current[role]
-            && let Transition { draws, body, .. } = &self.sequence.transitions[open]
-            && !(draws.is_empty() && body.is_empty())
+            && !self.sequence.transitions[open].body.is_empty()
         {
             self.current[role] = None;
         }

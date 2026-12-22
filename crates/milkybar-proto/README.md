@@ -238,8 +238,10 @@ each named by its index:
   `Persistent`); a message joins the sender's binding to the receiver's;
 - a transition is one entry of one role. It is enabled when the transition named
   by `after`, the role's previous one, has completed and every message in
-  `receives` was delivered. `body` holds computations and sends in source order,
-  so a send takes the value at that point. `reads` and `writes` are the only
+  `receives` was delivered. `body` holds draws, computations and sends in source order,
+  so a send takes the value at that point. A draw inside a statement is a `Drawn::Local` of
+  that computation and has no binding; `on_demand` then bounds the bytes of all draws of the
+  transition (H18). `reads` and `writes` are the only
   bindings it may load and commit, and all writes become visible together when
   it completes;
 - transitions are in execution order, so the only successor of a transition is
@@ -381,7 +383,8 @@ never a program. The secrecy check then runs as it does for `milkybar compile`.
   for a draw when an entry that takes it or a later one starts, so the order is that of the
   source, and never for a draw of a role that has stopped. An entry takes all its draws when it starts
   and a rejection returns none of them (SPEC E7). E7 also skips a draw that follows the
-  failed assertion in the same entry; that draw is consumed here. Each draw gets its whole slots,
+  failed assertion in the same entry; that draw is consumed here, unless the entry
+  [draws on demand](#draws-on-demand). Each draw gets its whole slots,
   `slots_len(Draw::len)` bytes, and a source that gives any other number ends the run.
 - `Direct::run(exec, network)` drives one session through the scheduler that
   `drive::run` uses. `exec` is `drive::interpret` or `Vm::execute`. A rejection is
@@ -395,6 +398,27 @@ never a program. The secrecy check then runs as it does for `milkybar compile`.
   components in the order of their bytes. It is `None` exactly for the payloads that both
   executors accept. The canonical checks of a `Scalar` and a `Point` are those of
   `milkybar_core::group`.
+
+### Draws on demand
+
+The entry of a role block that draws inside an `if`, a `for` or a nested block cannot know its
+draws when it starts, and their types decide how many bytes of the stream each reads. It has the
+parameters `rand`, as long as `Entry::on_demand`, and `given`, the number of bytes of `rand` that
+hold draws, as eight big-endian bytes. Every draw of the entry, those of its bindings included,
+takes the next whole slots of `rand` in the order of execution and first asserts that they are
+given. That assertion has the span of the draw, and `Direct::site` gives it the kind
+`AssertKind::Draw`. The scheduler then asks the source for that draw, appends it to `rand` and
+runs the entry again. An entry computes from its arguments alone and commits nothing before it
+completes, so only the last run is observable. The draws consumed are exactly the executed ones,
+also when the entry rejects or traps, on both executors and without a count in the result.
+
+An entry that makes n draws runs n + 1 times. The draws of other entries that stand before its
+first one in the source are taken before it starts, as always. `milkybar-proto-manifest-5` lists
+the draws an entry takes and cannot say that a run decides about them, so
+`Direct::unrecorded` lists each such draw and `build` reports it as unsupported (SPEC O9).
+
+In the input of the analyzer such a draw is a call to `$opaque`, never `random`. No proof or
+search can therefore count on it as a fresh value.
 
 `plan::Repr` is how a role value is stored and sent. It keeps the source type's
 name for manifests and dumps, and owns the entry code that reads and writes it.

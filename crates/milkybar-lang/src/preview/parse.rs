@@ -1391,6 +1391,18 @@ impl Parser<'_> {
 
     fn action(&mut self, roles: &[Role]) -> Result<Action<Stmt, Type>, Diagnostic> {
         let start = self.span();
+        let chooses = ["if", "for"].into_iter().any(|word| {
+            self.begins(word)
+                && !self.follows(|next| matches!(next, TokenKind::Arrow | TokenKind::LBrace))
+        });
+        if chooses {
+            return Err(Diagnostic::error(
+                codes::EFFECT,
+                "a step runs each of its actions once",
+                start,
+            )
+            .with_help("write the statement inside a role block, and send its result after it"));
+        }
         let reveal = self.reveals() && self.word("reveal");
         let role = self.role(roles)?;
         if reveal || *self.kind() == TokenKind::Arrow {

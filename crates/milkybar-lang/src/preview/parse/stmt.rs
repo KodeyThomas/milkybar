@@ -3,6 +3,7 @@ use milkybar_source::scan::TokenKind;
 use super::{PERSISTENT, Parser, RESERVED, unsupported};
 use crate::ast::{Block, Expr, Stmt};
 use crate::codes;
+use crate::draws;
 use crate::parser::{MAX_DEPTH, place};
 use crate::span::{Diagnostic, Span};
 
@@ -21,16 +22,25 @@ fn statement_asserts(stmt: &Stmt) -> bool {
     }
 }
 
+fn misplaced_send(at: Span) -> Diagnostic {
+    Diagnostic::error(
+        codes::EFFECT,
+        "a send must stand directly in its step",
+        at,
+    )
+    .with_help("bind the value in the role block, then write `A -> B: value;` after the block; a sequential step sends the same messages in every run")
+}
+
 impl Parser<'_> {
     pub(super) fn previous(&self) -> Span {
         super::span(self.tokens[self.pos - 1].span)
     }
 
-    fn follows(&self, wanted: impl Fn(&TokenKind) -> bool) -> bool {
+    pub(super) fn follows(&self, wanted: impl Fn(&TokenKind) -> bool) -> bool {
         wanted(&self.tokens[(self.pos + 1).min(self.tokens.len() - 1)].kind)
     }
 
-    fn begins(&self, word: &str) -> bool {
+    pub(super) fn begins(&self, word: &str) -> bool {
         self.at_word(word)
             && !self.follows(|next| matches!(next, TokenKind::Assign | TokenKind::Dot))
     }
@@ -102,6 +112,9 @@ impl Parser<'_> {
         if self.begins("for") {
             return self.nested(Self::bounded_loop);
         }
+        if self.in_protocol && (self.reveals() || self.follows(|next| *next == TokenKind::Arrow)) {
+            return Err(misplaced_send(at));
+        }
         if let TokenKind::Ident(word) = self.kind() {
             if word == "set" && self.follows(|next| matches!(next, TokenKind::Ident(_))) {
                 return Err(unsupported("a `set` statement", at)
@@ -126,7 +139,12 @@ impl Parser<'_> {
     }
 
     fn binding(&mut self, at: Span) -> Result<Stmt, Diagnostic> {
-        let mutable = self.mutable_name(self.pos).is_some();
+        let draws = self.in_protocol && self.binds_draw();
+        let mutable = self.mutable_name(self.pos);
+        if let Some(at) = mutable.filter(|_| draws) {
+            return Err(unsupported("a mutable binding of this kind", at));
+        }
+        let mutable = mutable.is_some();
         self.pos += usize::from(mutable);
         let (name, _) = self.name("a binding name")?;
         let ty = if self.eat(&TokenKind::Colon) {
@@ -135,7 +153,14 @@ impl Parser<'_> {
             None
         };
         self.expect(&TokenKind::Assign, "`=`")?;
-        let value = self.expr()?;
+        let value = if draws {
+            let call = self.span();
+            self.pos += 2;
+            let (ty, ty_span) = self.drawn_type()?;
+            draws::draw(ty, ty_span, call.merge(self.previous()))
+        } else {
+            self.expr()?
+        };
         self.expect(&TokenKind::Semicolon, "`;`")?;
         Ok(Stmt::Let {
             name,

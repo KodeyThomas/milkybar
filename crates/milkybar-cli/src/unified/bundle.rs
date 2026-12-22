@@ -327,6 +327,7 @@ impl Bundle {
                 })
                 .collect(),
             draw_lens: self.draws.clone(),
+            draw_sites: HashMap::new(),
             unencodable: (self.unencodable.iter())
                 .map(|((symbol, tag), &message)| ((symbol.as_str(), *tag), message))
                 .collect(),
@@ -944,6 +945,7 @@ impl Bundle {
             outbox,
             outbox_len,
             draws,
+            on_demand: None,
         })
     }
 }

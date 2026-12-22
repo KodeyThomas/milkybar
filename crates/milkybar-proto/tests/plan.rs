@@ -65,7 +65,7 @@ fn planned<C>(s: &Sequence<C>) -> Shape {
                 let sends = (t.body.iter())
                     .filter_map(|a| match a {
                         Action::Send(id) => Some(*id),
-                        Action::Compute(_) => None,
+                        Action::Draw(_) | Action::Compute(_) => None,
                     })
                     .collect();
                 (
@@ -92,7 +92,8 @@ fn planned<C>(s: &Sequence<C>) -> Shape {
             })
             .collect(),
         draws: (s.draws.iter())
-            .map(|&b| (owner(b), s.bindings[b].name.clone()))
+            .map(|drawn| drawn.binding().unwrap())
+            .map(|b| (owner(b), s.bindings[b].name.clone()))
             .collect(),
         state: (0..s.roles.len())
             .map(|role| {
