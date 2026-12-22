@@ -10,7 +10,7 @@ Every unified command takes one file. An author with several roots repeats their
 |---|---|---|---|
 | D6 | [Project file](11a-project.md) | One command checks every root with the options it is built with | P9 |
 | D7 | [Formatter](11b-formatter.md) | `milkybar fmt` changes the layout of a file and none of its tokens | P4 |
-| D8 | [Language server](11c-language-server.md) | An editor shows what `check` reports, before the file is saved | P3, P5. D6 and D7 for the parts that use them |
+| D8 | [Language server (LSP)](11c-language-server.md) | An editor shows what `check` reports, before the file is saved | P3, P5. D6 and D7 for the parts that use them |
 | D9 | [Incremental builds](11d-incremental.md) | A program with 1,600 functions checks in 0.2 s instead of 1.6 s | R4 for the work counts |
 
 D6, D7 and D9 can proceed in any order. In the decision tables of the four designs, — marks a choice about the tool itself, which no rule of the specification governs.

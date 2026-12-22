@@ -1,4 +1,4 @@
-# 11c · Show diagnostics in the editor
+# 11c · Show diagnostics in the editor with an LSP server
 
 [Plan](README.md) / [Tools](11-tools.md)
 
@@ -6,7 +6,7 @@
 
 ## Approach
 
-`milkybar lsp --unified` speaks the [Language Server Protocol 3.17](https://microsoft.github.io/language-server-protocol/specifications/lsp/3.17/specification/) on standard input and output. It is a second front end to `check`, not a second checker: for the text on screen it shows the diagnostics that `check` would print for that text.
+`milkybar lsp --unified` speaks the [Language Server Protocol (LSP) 3.17](https://microsoft.github.io/language-server-protocol/specifications/lsp/3.17/specification/) on standard input and output. It is a second front end to `check`, not a second checker: for the text on screen it shows the diagnostics that `check` would print for that text.
 
 `preview::check` already takes its sources from a function. The server passes one that returns the open document if there is one, and the file on disk otherwise. Checking the slowest library module takes [about 40 ms](11d-incremental.md#measurements), a new process included, so each change can be answered with a full check. The server needs no incremental analysis.
 
