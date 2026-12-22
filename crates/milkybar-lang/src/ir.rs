@@ -3,7 +3,7 @@ use crate::types::Bits;
 use crate::u256::U256;
 
 pub use crate::ast::{BinOp, UnOp};
-pub use crate::types::{FieldDef, Label, StructDef, Type};
+pub use crate::types::{ByteOrder, FieldDef, Label, StructDef, Type};
 
 #[derive(Debug, Clone)]
 pub struct Program {

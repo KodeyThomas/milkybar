@@ -13,9 +13,13 @@ pub fn pretty_program(p: &ir::Program) -> String {
     };
 
     for f in &p.fields {
+        let encoding = match f.encoding {
+            ir::ByteOrder::Big => "",
+            ir::ByteOrder::Little => " encoding little_endian",
+        };
         let _ = writeln!(
             w.out,
-            "field {} = {}; // z = {}",
+            "field {} = {}{encoding}; // z = {}",
             f.name,
             f.modulus.to_hex(),
             f.z
@@ -25,7 +29,7 @@ pub fn pretty_program(p: &ir::Program) -> String {
         w.out.push('\n');
     }
 
-    for s in p.structs.iter().filter(|s| !s.name.starts_with("Checked<")) {
+    for s in p.structs.iter().filter(|s| !s.is_checked()) {
         let fields: Vec<String> = s
             .fields
             .iter()

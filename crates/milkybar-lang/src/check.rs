@@ -37,9 +37,10 @@ pub fn check(ast: &ast::Program) -> Result<ir::Program, Vec<Diagnostic>> {
 
 pub(crate) fn check_mixed(
     ast: &ast::Program,
+    field_slots: &[usize],
     protocols: &[Protocol<ast::Stmt>],
 ) -> Result<(ir::Program, Vec<Protocol>), Vec<Diagnostic>> {
-    Checker::new(ast, &[]).run(protocols)
+    Checker::new(ast, field_slots).run(protocols)
 }
 
 pub(crate) fn check_ordered(
@@ -207,6 +208,10 @@ impl<'a> Checker<'a> {
         let protocols = protocols.iter().map(|p| self.check_protocol(p)).collect();
 
         if self.errors.is_empty() {
+            assert!(
+                self.field_ok.iter().all(|ok| *ok),
+                "a field without a modulus is an error"
+            );
             let program = ir::Program {
                 fields: self.fields,
                 structs: self.structs,
@@ -232,6 +237,7 @@ impl<'a> Checker<'a> {
                     n0: 0,
                     r: U256::ZERO,
                     r2: U256::ZERO,
+                    encoding: f.encoding,
                 });
                 self.field_ok.push(false);
             }
@@ -603,6 +609,7 @@ impl<'a> Checker<'a> {
             n0: field::mont_n0(m),
             r,
             r2,
+            encoding: decl.encoding,
         };
         self.field_ok[id] = true;
     }

@@ -5,7 +5,8 @@ use std::collections::{HashMap, HashSet};
 
 use milkybar_source::{SourceId, Stage};
 
-use crate::ast::{Expr, FuncDef, Program, Stmt, StructDef, Type};
+use crate::ast::{CertFactor, Expr, FieldDecl, FuncDef, Program, Stmt, StructDef, Type};
+use crate::ir::FieldFn;
 use crate::module::{canonical, named, relative};
 use crate::span::{Diagnostic, SourceMap, Span};
 use crate::{check as checker, codes, ir};
@@ -86,6 +87,8 @@ pub struct Checked {
     pub protocol: Option<Protocol>,
     pub program: ir::Program,
     pub properties: Vec<ir::FuncDef>,
+    fields: Vec<FieldDecl>,
+    field_slots: Vec<usize>,
     structs: Vec<StructDef>,
     funcs: Vec<FuncDef>,
 }
@@ -106,14 +109,15 @@ impl Checked {
         structs: Vec<StructDef>,
         funcs: Vec<FuncDef>,
     ) -> Result<ir::Program, Vec<Diagnostic>> {
-        checker::check(&Program {
-            fields: Vec::new(),
+        let program = Program {
+            fields: self.fields.clone(),
             imports: Vec::new(),
             structs: self.structs.iter().cloned().chain(structs).collect(),
             consts: Vec::new(),
             funcs: self.funcs.iter().cloned().chain(funcs).collect(),
             tests: Vec::new(),
-        })
+        };
+        checker::check_ordered(&program, &self.field_slots)
     }
 }
 
@@ -158,7 +162,7 @@ enum Op {
 #[derive(Default)]
 struct Names {
     functions: HashMap<String, FunctionId>,
-    structs: HashMap<String, usize>,
+    types: HashMap<String, usize>,
 }
 
 struct Scope<'a> {
@@ -166,10 +170,17 @@ struct Scope<'a> {
     aliases: &'a HashMap<String, Option<usize>>,
 }
 
-struct Struct {
+enum Lookup<T> {
+    Found(T),
+    FailedImport,
+    Unknown,
+}
+
+struct NamedType {
     name: String,
     ir_name: String,
     public: bool,
+    is_field: bool,
     span: Span,
 }
 
@@ -178,11 +189,12 @@ struct Loader<R> {
     resolve: R,
     sources: SourceMap,
     modules: Vec<Names>,
-    structs: Vec<Struct>,
+    types: Vec<NamedType>,
     functions: Vec<Function>,
     ops: Vec<Vec<Op>>,
     calls: Vec<CallEdge>,
     program: Program,
+    field_slots: Vec<usize>,
     properties: Vec<FuncDef>,
     protocols: Vec<Protocol<Stmt>>,
     root_tests: usize,
@@ -201,7 +213,7 @@ pub fn check(root: &str, source: impl FnMut(&str) -> Option<String>) -> Loaded {
         resolve: source,
         sources: SourceMap::default(),
         modules: Vec::new(),
-        structs: Vec::new(),
+        types: Vec::new(),
         functions: Vec::new(),
         ops: Vec::new(),
         calls: Vec::new(),
@@ -213,6 +225,7 @@ pub fn check(root: &str, source: impl FnMut(&str) -> Option<String>) -> Loaded {
             funcs: Vec::new(),
             tests: Vec::new(),
         },
+        field_slots: Vec::new(),
         properties: Vec::new(),
         protocols: Vec::new(),
         root_tests: 0,
@@ -277,13 +290,18 @@ impl<R: FnMut(&str) -> Option<String>> Loader<R> {
         let is_root = self.stack.is_empty();
 
         let mut names = Names::default();
-        for s in &parsed.structs {
-            names.structs.insert(s.name.clone(), self.structs.len());
-            self.structs.push(Struct {
-                name: s.name.clone(),
-                ir_name: self.ir_name(&path, &s.name),
-                public: s.public,
-                span: s.span,
+        let fields = parsed.fields.iter();
+        let fields = fields.map(|f| (&f.name, f.public, true, f.span));
+        let structs = parsed.structs.iter();
+        let structs = structs.map(|s| (&s.name, s.public, false, s.span));
+        for (name, public, is_field, span) in fields.chain(structs) {
+            names.types.insert(name.clone(), self.types.len());
+            self.types.push(NamedType {
+                name: name.clone(),
+                ir_name: self.ir_name(&path, name),
+                public,
+                is_field,
+                span,
             });
         }
         for f in &parsed.funcs {
@@ -303,6 +321,13 @@ impl<R: FnMut(&str) -> Option<String>> Loader<R> {
             names: &names,
             aliases: &aliases,
         };
+        for mut field in parsed.fields {
+            self.link_expr(&mut field.modulus, scope, None, &mut Vec::new());
+            self.link_certificate(&mut field.cert, scope);
+            field.name = self.ir_name(&path, &field.name);
+            self.program.fields.push(field);
+            self.field_slots.push(self.program.consts.len());
+        }
         for mut s in parsed.structs {
             for (_, ty, at) in &mut s.fields {
                 self.link_type(ty, *at, scope, s.public && !is_root);
@@ -367,6 +392,14 @@ impl<R: FnMut(&str) -> Option<String>> Loader<R> {
         Some(id)
     }
 
+    fn link_certificate(&mut self, cert: &mut Option<Vec<CertFactor>>, scope: &Scope) {
+        for factor in cert.iter_mut().flatten() {
+            self.link_expr(&mut factor.prime, scope, None, &mut Vec::new());
+            self.link_expr(&mut factor.witness, scope, None, &mut Vec::new());
+            self.link_certificate(&mut factor.cert, scope);
+        }
+    }
+
     fn link(&mut self, stmt: &mut Stmt, scope: &Scope, caller: Option<&Caller>, ops: &mut Vec<Op>) {
         match stmt {
             Stmt::Let {
@@ -421,7 +454,7 @@ impl<R: FnMut(&str) -> Option<String>> Loader<R> {
                 for (_, value) in fields {
                     self.link_expr(value, scope, caller, ops);
                 }
-                self.link_struct(name, *span, scope);
+                self.link_name(name, *span, scope);
             }
             Expr::Call { name, args, span }
                 if name == "len"
@@ -438,6 +471,9 @@ impl<R: FnMut(&str) -> Option<String>> Loader<R> {
             Expr::Call { name, args, span } => {
                 for arg in args {
                     self.link_expr(arg, scope, caller, ops);
+                }
+                if self.link_field_function(name, scope, *span) {
+                    return;
                 }
                 let Some(target) = self.target(name, scope, *span) else {
                     return;
@@ -459,6 +495,49 @@ impl<R: FnMut(&str) -> Option<String>> Loader<R> {
         }
     }
 
+    fn link_field_function(&mut self, name: &mut String, scope: &Scope, at: Span) -> bool {
+        let Some((ty, function)) = name.rsplit_once("::") else {
+            return !scope.names.functions.contains_key(name)
+                && FieldFn::FREE.iter().any(|f| f.name() == name);
+        };
+        let Lookup::Found(id) = self.lookup(ty, scope, |n| &n.types) else {
+            return false;
+        };
+        let field = &self.types[id];
+        if !field.is_field {
+            return false;
+        }
+        if ty.contains("::") && !field.public {
+            self.errors.push(private(&field.name, field.span, at));
+        } else if matches!(function, "new" | "value") {
+            self.errors.push(Diagnostic::error(
+                codes::UNSUPPORTED,
+                format!("`{function}` of a field is not supported in the Preview subset"),
+                at,
+            ));
+        } else {
+            *name = format!("{}::{function}", field.ir_name);
+        }
+        true
+    }
+
+    fn lookup<T: Copy>(
+        &self,
+        name: &str,
+        scope: &Scope,
+        items: impl Fn(&Names) -> &HashMap<String, T>,
+    ) -> Lookup<T> {
+        let found = match name.split_once("::") {
+            Some((alias, member)) => match scope.aliases.get(alias) {
+                Some(Some(module)) => items(&self.modules[*module]).get(member),
+                Some(None) => return Lookup::FailedImport,
+                None => None,
+            },
+            None => items(scope.names).get(name),
+        };
+        found.map_or(Lookup::Unknown, |&item| Lookup::Found(item))
+    }
+
     fn find<T: Copy>(
         &mut self,
         name: &str,
@@ -467,21 +546,15 @@ impl<R: FnMut(&str) -> Option<String>> Loader<R> {
         unknown: &str,
         at: Span,
     ) -> Option<T> {
-        let found = match name.split_once("::") {
-            Some((alias, member)) => match scope.aliases.get(alias) {
-                Some(&module) => items(&self.modules[module?]).get(member),
-                None => None,
-            },
-            None => items(scope.names).get(name),
-        };
-        if let Some(&item) = found {
-            return Some(item);
+        match self.lookup(name, scope, items) {
+            Lookup::Found(item) => return Some(item),
+            Lookup::FailedImport => {}
+            Lookup::Unknown => self.errors.push(Diagnostic::error(
+                codes::UNKNOWN_NAME,
+                format!("{unknown} `{name}`"),
+                at,
+            )),
         }
-        self.errors.push(Diagnostic::error(
-            codes::UNKNOWN_NAME,
-            format!("{unknown} `{name}`"),
-            at,
-        ));
         None
     }
 
@@ -495,11 +568,11 @@ impl<R: FnMut(&str) -> Option<String>> Loader<R> {
         Some(id)
     }
 
-    fn link_struct(&mut self, name: &mut String, at: Span, scope: &Scope) {
-        let Some(id) = self.find(name, scope, |n| &n.structs, "unknown type", at) else {
+    fn link_name(&mut self, name: &mut String, at: Span, scope: &Scope) {
+        let Some(id) = self.find(name, scope, |n| &n.types, "unknown type", at) else {
             return;
         };
-        let item = &self.structs[id];
+        let item = &self.types[id];
         if name.contains("::") && !item.public {
             self.errors.push(private(&item.name, item.span, at));
             return;
@@ -510,8 +583,8 @@ impl<R: FnMut(&str) -> Option<String>> Loader<R> {
     fn link_type(&mut self, ty: &mut Type, at: Span, scope: &Scope, exported: bool) {
         if exported
             && let Some(name) = named(ty)
-            && let Some(&id) = scope.names.structs.get(name)
-            && !self.structs[id].public
+            && let Some(&id) = scope.names.types.get(name)
+            && !self.types[id].public
         {
             let error = Diagnostic::error(
                 codes::PRIVATE_IN_PUBLIC,
@@ -521,7 +594,7 @@ impl<R: FnMut(&str) -> Option<String>> Loader<R> {
             (self.errors).push(error.with_help(format!("mark `{name}` `pub`")));
         }
         match ty {
-            Type::Named(name) => self.link_struct(name, at, scope),
+            Type::Named(name) => self.link_name(name, at, scope),
             Type::Array(elem, _) => self.link_type(elem, at, scope, false),
             _ => {}
         }
@@ -541,7 +614,7 @@ impl<R: FnMut(&str) -> Option<String>> Loader<R> {
         let functions = self.program.funcs.len();
         self.program.funcs.append(&mut self.properties);
         if errors.is_empty() {
-            match checker::check_mixed(&self.program, &self.protocols) {
+            match checker::check_mixed(&self.program, &self.field_slots, &self.protocols) {
                 Ok(checked) => typed = Some(checked),
                 Err(found) => errors = found,
             }
@@ -578,6 +651,8 @@ impl<R: FnMut(&str) -> Option<String>> Loader<R> {
                     protocol: protocols.pop().filter(|_| self.root_protocol),
                     program,
                     properties,
+                    fields: self.program.fields,
+                    field_slots: self.field_slots,
                     structs: self.program.structs,
                     funcs: self.program.funcs,
                 })
