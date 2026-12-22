@@ -1,7 +1,7 @@
 mod common;
 
 use common::session::agrees_on_malformed;
-use milkybar_core::codes::{LOW_ENTROPY_DLOG, SECRET_SENT};
+use milkybar_core::codes::{LOW_ENTROPY_DLOG, SECRET_SENT, UNENCODABLE};
 use milkybar_core::drbg::Sha256CtrDrbg;
 use milkybar_core::group::{Elem, GroupId};
 use milkybar_core::parser::parse_str;
@@ -233,6 +233,17 @@ const EQUIVALENT: [&str; 5] = [
 
 const SCHNORR: &str = include_str!("../../../examples/schnorr.mb");
 
+const SECP256K1: &str = "Secp256k1 encoding sec1_compressed hash sha256";
+
+fn over_secp256k1(source: &str) -> String {
+    let twin = source
+        .replace("Ristretto255 encoding ristretto255 hash sha256", SECP256K1)
+        .replace("Ristretto255;", &format!("{SECP256K1};"));
+    assert_ne!(twin, source);
+    assert!(!twin.contains("Ristretto255"), "{twin}");
+    twin
+}
+
 fn matches_the_legacy_protocol(source: &str, fill: Option<u8>, sent_secrets: &[(&str, &str)]) {
     let g = legacy(source);
     let program = program(source);
@@ -251,10 +262,7 @@ fn matches_the_legacy_protocol(source: &str, fill: Option<u8>, sent_secrets: &[(
     assert_eq!(direct.roles, roles, "{source}");
 
     let ran = run(&direct, fill, &[]);
-    let mut oracle = Stream::new(fill);
-    let parsed = parse_str(source).unwrap();
-    let report = oracle::run(&parsed, &RunOptions::default(), &mut oracle).unwrap();
-    assert_eq!(ran.taken, oracle.taken, "{source}");
+    let taken = ran.taken.clone();
     let new = ran.session();
 
     let mut stream = Stream::new(fill);
@@ -270,8 +278,13 @@ fn matches_the_legacy_protocol(source: &str, fill: Option<u8>, sent_secrets: &[(
     let statement = |start: usize, end: usize| source[start..end].trim_end_matches(';');
     let site = |s: &Site| (statement(s.span.start, s.span.end), s.kind);
     let old_site = |s: &milkybar_proto::AssertSite| {
-        assert_eq!(s.kind, AssertKind::Protocol, "{source}");
-        (statement(s.span.start, s.span.end), s.kind)
+        let text = statement(s.span.start, s.span.end);
+        let text = match s.kind {
+            AssertKind::Protocol => text,
+            AssertKind::Encode(_) => text.rsplit(' ').next().unwrap(),
+            other => panic!("{source}: {other:?}"),
+        };
+        (text, s.kind)
     };
     for (new, old) in new.aborted.iter().zip(&old.aborted) {
         match (new, old) {
@@ -286,6 +299,25 @@ fn matches_the_legacy_protocol(source: &str, fill: Option<u8>, sent_secrets: &[(
     let global = new.global.as_ref().map(|r| r.as_ref().map_err(site));
     let old_global = (old.global.as_ref()).map(|r| r.as_ref().map_err(old_site));
     assert_eq!(global, old_global, "{source}");
+
+    let mut oracle = Stream::new(fill);
+    let parsed = parse_str(source).unwrap();
+    let unencodable = (new.aborted.iter().flatten()).find_map(|abort| match abort {
+        Abort::Rejected(site) if matches!(site.kind, AssertKind::Encode(_)) => Some(site),
+        _ => None,
+    });
+    let report = match oracle::run(&parsed, &RunOptions::default(), &mut oracle) {
+        Ok(report) => report,
+        Err(error) => {
+            assert_eq!(error.code, UNENCODABLE, "{source}");
+            let sent = &source[error.span.start..error.span.end];
+            let site = unencodable.unwrap_or_else(|| panic!("{source}: {error:?}"));
+            assert_eq!(&source[site.span.start..site.span.end], sent);
+            return;
+        }
+    };
+    assert_eq!(unencodable, None, "{source}");
+    assert_eq!(taken, oracle.taken, "{source}");
 
     let accepted = new.aborted.iter().all(Option::is_none) && !matches!(global, Some(Err(_)));
     assert_eq!(accepted, report.all_passed(), "{source}");
@@ -313,16 +345,61 @@ fn matches_the_legacy_protocol(source: &str, fill: Option<u8>, sent_secrets: &[(
     }
 }
 
-#[test]
-fn a_group_protocol_matches_the_legacy_protocol_and_the_oracle() {
+fn every_protocol_matches(over_curve: impl Fn(&str) -> String + Sync) {
+    let over_curve = &over_curve;
     let fixed = [Some(0), Some(0xff)].map(|fill| (DIFFIE_HELLMAN, fill));
     let cases = (EQUIVALENT.into_iter().chain([DIFFIE_HELLMAN])).map(|source| (source, None));
     std::thread::scope(|scope| {
         for (source, fill) in cases.chain(fixed) {
-            scope.spawn(move || matches_the_legacy_protocol(source, fill, &[]));
+            scope.spawn(move || matches_the_legacy_protocol(&over_curve(source), fill, &[]));
         }
-        scope.spawn(|| matches_the_legacy_protocol(SCHNORR, None, &[("Prover", "s")]));
+        let secrets = &[("Prover", "s")];
+        scope.spawn(move || matches_the_legacy_protocol(&over_curve(SCHNORR), None, secrets));
     });
+}
+
+#[test]
+fn a_group_protocol_matches_the_legacy_protocol_and_the_oracle() {
+    every_protocol_matches(str::to_string);
+}
+
+#[test]
+fn m21_a_secp256k1_protocol_matches_the_legacy_protocol_and_the_oracle() {
+    every_protocol_matches(over_secp256k1);
+}
+
+#[test]
+fn m21_the_secp256k1_identity_rejects_its_sender_and_reaches_nobody() {
+    let step = "protocol P { group G = Ristretto255; role A { let on = true; } role B {}
+        step s { A { let X = G; let O = X - X; } A -> B: on; A -> B: X; A -> B: O; }
+        step t { B { let Y = X + G; } B -> A: Y; }
+        verify A { assert Y == 2 * G; } verify B { assert O == G - G; } }";
+    let import = "protocol P { group G = Ristretto255; role A { public O = 0 * G; }
+        role B { knows A.O; } step s { B { let same = O == G - G; } B -> A: same; } }";
+    let unset = [vec![0; 64], vec![1]].concat();
+    let before_step = [vec![1], unset.repeat(3)].concat();
+    for (source, message, kept) in [(step, 2, Some(before_step)), (import, 0, None)] {
+        let ristretto = program(source);
+        let direct = ristretto.direct().unwrap().unwrap();
+        let session = run(&direct, None, &[]).session();
+        assert_eq!(session.aborted, [None, None], "{source}");
+        assert_eq!(session.sent[message], Some(vec![0; 32]), "{source}");
+
+        let source = over_secp256k1(source);
+        let secp = program(&source);
+        let direct = secp.direct().unwrap().unwrap();
+        let session = run(&direct, None, &[]).session();
+        let site = Site {
+            span: direct.message_span(message),
+            kind: AssertKind::Encode(Some(message)),
+        };
+        assert_eq!(&source[site.span.start..site.span.end], "O");
+        assert_eq!(session.aborted[0], Some(Abort::Rejected(site)), "{source}");
+        assert!(matches!(session.aborted[1], Some(Abort::Blocked(_))));
+        assert!(session.sent.iter().all(Option::is_none), "{source}");
+        assert_eq!(session.states[0], kept, "{source}");
+        assert_eq!(session.accepted, [false, false], "{source}");
+    }
 }
 
 fn bytes(hex: &str) -> Vec<u8> {
@@ -364,7 +441,7 @@ fn check_deliveries(
         assert_eq!(session.aborted[0], Some(Abort::Blocked(1)), "{sent:02x?}");
         assert_eq!(session.accepted, [false, false], "{sent:02x?}");
         let malformed = direct.malformed(0, sent).unwrap();
-        let (expected, found) = (32, sent.len());
+        let (expected, found) = (honest.sent[0].as_ref().unwrap().len(), sent.len());
         let defect = if expected == found {
             invalid.clone()
         } else {
@@ -406,6 +483,66 @@ fn an_invalid_point_rejects_the_receiver_and_any_other_is_a_value() {
 }
 
 #[test]
+fn m21_an_invalid_secp256k1_point_rejects_the_receiver() {
+    let source = over_secp256k1(
+        "protocol P { group G = Ristretto255; role A {} role B {}
+        step s { A { let V = 3 * G; } A -> B: V; B { let W = V + G; } B -> A: W; }
+        verify A { assert W != V; } verify B { assert W - G == V; } }",
+    );
+    let compressed = |tag: u8, x: &str| [vec![tag], bytes(x)].concat();
+    let small = |x: u8| format!("{:062}{x:02x}", 0);
+    let base = "79be667ef9dcbbac55a06295ce870b07029bfcdb2dce28d959f2815b16f81798";
+    let double = "c6047f9441ed7d6d3045406e95c07cd85c778e4b8cef3ca7abac09b95c709ee5";
+    let modulus = "fffffffffffffffffffffffffffffffffffffffffffffffffffffffefffffc2f";
+    let above = "fffffffffffffffffffffffffffffffffffffffffffffffffffffffefffffc30";
+    let invalid = [
+        vec![0; 33],
+        compressed(0, base),
+        compressed(1, base),
+        compressed(4, base),
+        compressed(2, &small(5)),
+        compressed(3, &small(0)),
+        compressed(2, modulus),
+        compressed(2, above),
+        vec![0xff; 33],
+    ];
+    for encoding in &invalid {
+        assert!(Elem::decode(GroupId::Secp256k1, encoding).is_none());
+    }
+    let lengths = [vec![0], bytes(base), vec![2; 34], vec![4; 65], vec![]];
+    let refused = [invalid.to_vec(), lengths.to_vec()].concat();
+    let accepted = [(compressed(2, base), compressed(2, double))];
+    check_deliveries(&source, &Defect::Point, &refused, &accepted);
+
+    let program = program(&source);
+    let direct = program.direct().unwrap().unwrap();
+    let session = run(&direct, None, &[(0, &compressed(3, base))]).session();
+    let Some(Abort::Rejected(site)) = &session.aborted[1] else {
+        panic!("{:?}", session.aborted);
+    };
+    assert_eq!(site.kind, AssertKind::Encode(Some(1)));
+    assert_eq!(session.aborted[0], Some(Abort::Blocked(1)));
+}
+
+#[test]
+fn m21_a_secp256k1_scalar_message_is_canonical_and_big_endian() {
+    let source = over_secp256k1(
+        "protocol P { group G = Ristretto255; role A {} role B {}
+        step s { A { let V: Scalar = 5; } A -> B: V; B { let w = V + 1; } B -> A: w; }
+        verify A { assert w != V; } verify B { assert w * G == V * G + G; } }",
+    );
+    let top = bytes("fffffffffffffffffffffffffffffffebaaedce6af48a03bbfd25e8cd0364140");
+    let above = |by: u8| {
+        let mut out = top.clone();
+        out[31] += by;
+        out
+    };
+    let refused = [above(1), above(2), vec![0xff; 32], vec![0; 31], vec![0; 33]];
+    let accepted = [(top.clone(), vec![0; 32]), (vec![0; 32], edges(0, 0, 1))];
+    check_deliveries(&source, &Defect::Scalar, &refused, &accepted);
+}
+
+#[test]
 fn a_scalar_message_is_canonical() {
     let source = "protocol P { group G = Ristretto255; role A {} role B {}
         step s { A { let V: Scalar = 5; } A -> B: V; B { let w = V + 1; } B -> A: w; }
@@ -423,33 +560,35 @@ fn a_scalar_message_is_canonical() {
 
 #[test]
 fn a_malformed_group_value_inside_a_generic_structure_is_named() {
-    let source = "struct Pair<T> { on: bool, a: T, b: T }
+    let ristretto = "struct Pair<T> { on: bool, a: T, b: T }
         protocol P { group G = Ristretto255; role A {} role B {}
         step s { A { let x: Scalar = 5; let p = Pair { on: true, a: x, b: 7 };
             let all = [p, p]; }
           A -> B: p; A -> B: all; B { let sum = p.a + p.b; } B -> A: sum; }
         verify A { assert sum == 12; } }";
-    let program = program(source);
-    let direct = program.direct().unwrap().unwrap();
-    let honest = run(&direct, None, &[]).session();
-    assert_eq!(honest.accepted, [true, false]);
-    for (message, at, component, ty, defect) in [
-        (0, 1, "p.a", "Pair<Scalar>", Defect::Scalar),
-        (0, 33, "p.b", "Pair<Scalar>", Defect::Scalar),
-        (0, 0, "p.on", "Pair<Scalar>", Defect::Bool(255)),
-        (1, 98, "all[1].b", "[Pair<Scalar>; 2]", Defect::Scalar),
-    ] {
-        let mut sent = honest.sent[message].clone().unwrap();
-        let len = if component == "p.on" { 1 } else { 32 };
-        sent[at..at + len].fill(0xff);
-        let session = run(&direct, None, &[(message, &sent)]).session();
-        let Some(Abort::Rejected(site)) = &session.aborted[1] else {
-            panic!("{component}: {:?}", session.aborted);
-        };
-        assert_eq!(site.kind, AssertKind::Decode(message), "{component}");
-        let malformed = direct.malformed(message, &sent).unwrap();
-        assert_eq!(malformed.component, component);
-        assert_eq!((malformed.ty.as_str(), malformed.defect), (ty, defect));
+    for source in [ristretto.to_string(), over_secp256k1(ristretto)] {
+        let program = program(&source);
+        let direct = program.direct().unwrap().unwrap();
+        let honest = run(&direct, None, &[]).session();
+        assert_eq!(honest.accepted, [true, false]);
+        for (message, at, component, ty, defect) in [
+            (0, 1, "p.a", "Pair<Scalar>", Defect::Scalar),
+            (0, 33, "p.b", "Pair<Scalar>", Defect::Scalar),
+            (0, 0, "p.on", "Pair<Scalar>", Defect::Bool(255)),
+            (1, 98, "all[1].b", "[Pair<Scalar>; 2]", Defect::Scalar),
+        ] {
+            let mut sent = honest.sent[message].clone().unwrap();
+            let len = if component == "p.on" { 1 } else { 32 };
+            sent[at..at + len].fill(0xff);
+            let session = run(&direct, None, &[(message, &sent)]).session();
+            let Some(Abort::Rejected(site)) = &session.aborted[1] else {
+                panic!("{component}: {:?}", session.aborted);
+            };
+            assert_eq!(site.kind, AssertKind::Decode(message), "{component}");
+            let malformed = direct.malformed(message, &sent).unwrap();
+            assert_eq!(malformed.component, component);
+            assert_eq!((malformed.ty.as_str(), malformed.defect), (ty, defect));
+        }
     }
 }
 
@@ -674,9 +813,18 @@ fn an_inverse_of_zero_at_run_time_is_a_fault() {
 
 #[test]
 fn secrecy_accepts_products_with_a_generator_and_refuses_to_send_other_secrets() {
+    secrecy_of_products("Ristretto255");
+}
+
+#[test]
+fn e3_secrecy_judges_products_over_secp256k1_alike() {
+    secrecy_of_products(SECP256K1);
+}
+
+fn secrecy_of_products(curve: &str) {
     let source = |setup: &str, step: &str, verify: &str| {
         format!(
-            "protocol P {{ group G = Ristretto255; group H = Ristretto255;
+            "protocol P {{ group G = {curve}; group H = {curve};
                 role A {{ knows B.X; {setup} }} role B {{ public X = 7 * G; }}
                 step s {{ A {{ {step} }} A -> B: S; }} verify A {{ {verify} }} }}"
         )
@@ -770,7 +918,7 @@ fn secrecy_accepts_products_with_a_generator_and_refuses_to_send_other_secrets()
 
 #[test]
 fn the_manifest_describes_the_group_as_the_legacy_one_does() {
-    let source = "protocol P {
+    let ristretto = "protocol P {
         group G = Ristretto255;
         group H = Ristretto255;
         role A { secret x = random(Scalar); public X = x * H; let half = inv(2); }
@@ -779,46 +927,61 @@ fn the_manifest_describes_the_group_as_the_legacy_one_does() {
             A -> B: half; A -> B: R; A -> B: on; }
         verify B { assert on; assert X != R; }
     }";
-    let profile = Profile::default_profile();
-    let g = legacy(source);
-    let old = artifact::lower(&g, &profile).unwrap();
-    let program = program(source);
-    let direct = program.direct().unwrap().unwrap();
-    let new = direct.lower(&profile).unwrap();
-    let manifests = [
-        manifest::to_json(&g, &old, &profile, "group.mb", source),
-        manifest::direct_to_json(&direct, &new, &profile).unwrap(),
-    ];
-    let between = |json: &str, from: &str, to: &str| {
-        let (_, rest) = json.split_once(&format!("\n  \"{from}\": ")).unwrap();
-        let (section, _) = rest.split_once(&format!("\n  \"{to}\": ")).unwrap();
-        section.to_string()
-    };
-    for (section, next, part) in [
-        ("group", "bytes_capacity_words", r#""index": 1"#),
-        ("randomness", "roles", r#""Scalar": "wide-reduce"#),
-        ("messages", "draws", r#""encoding": "point-ristretto255"#),
-        ("draws", "schedule", r#""type": "Scalar""#),
+    for (source, draw, point, stored) in [
+        (
+            ristretto.to_string(),
+            "wide-reduce-le64",
+            "point-ristretto255",
+            128,
+        ),
+        (
+            over_secp256k1(ristretto),
+            "wide-reduce-be48",
+            "point-sec1-compressed",
+            65,
+        ),
     ] {
-        let [old, new] = [0, 1].map(|i| between(&manifests[i], section, next));
-        assert_eq!(new, old, "{section}");
-        assert!(new.contains(part), "{section}: {new}");
+        let profile = Profile::default_profile();
+        let g = legacy(&source);
+        let old = artifact::lower(&g, &profile).unwrap();
+        let program = program(&source);
+        let direct = program.direct().unwrap().unwrap();
+        let new = direct.lower(&profile).unwrap();
+        let manifests = [
+            manifest::to_json(&g, &old, &profile, "group.mb", &source),
+            manifest::direct_to_json(&direct, &new, &profile).unwrap(),
+        ];
+        let between = |json: &str, from: &str, to: &str| {
+            let (_, rest) = json.split_once(&format!("\n  \"{from}\": ")).unwrap();
+            let (section, _) = rest.split_once(&format!("\n  \"{to}\": ")).unwrap();
+            section.to_string()
+        };
+        for (section, next, part) in [
+            ("group", "bytes_capacity_words", r#""index": 1"#),
+            ("randomness", "roles", &format!("\"Scalar\": \"{draw}\"")),
+            ("messages", "draws", &format!("\"encoding\": \"{point}\"")),
+            ("draws", "schedule", r#""type": "Scalar""#),
+        ] {
+            let [old, new] = [0, 1].map(|i| between(&manifests[i], section, next));
+            assert_eq!(new, old, "{section}");
+            assert!(new.contains(part), "{section}: {new}");
+        }
+        let states = |json: &str| -> Vec<String> {
+            (json.split(r#""state": ["#).skip(1))
+                .map(|rest| rest.split_once(r#""artifact""#).unwrap().0.to_string())
+                .collect()
+        };
+        let [old, new] = [0, 1].map(|i| states(&manifests[i]));
+        assert_eq!(new, old);
+        assert_eq!(new.len(), 2);
+        assert!(new[0].contains(&format!("\"len\": {stored}")), "{}", new[0]);
     }
-    let states = |json: &str| -> Vec<String> {
-        (json.split(r#""state": ["#).skip(1))
-            .map(|rest| rest.split_once(r#""artifact""#).unwrap().0.to_string())
-            .collect()
-    };
-    let [old, new] = [0, 1].map(|i| states(&manifests[i]));
-    assert_eq!(new, old);
-    assert_eq!(new.len(), 2);
-    assert!(new[0].contains(r#""len": 128"#), "{}", new[0]);
 }
 
 #[test]
 fn m21_a_scalar_keeps_its_draw_beside_wide_values() {
     let modulus = "116861031711507117942968879996637373555345612423250313509121155759695164604417";
-    let source = format!(
+    let ristretto = format!(
         "field F = {modulus} by {{ 2^240: 5, 3^2: 5, 7349: 2 }};
          struct Note {{ f: F, n: Int<512> }}
          protocol P {{ group G = Ristretto255;
@@ -830,31 +993,43 @@ fn m21_a_scalar_keeps_its_draw_beside_wide_values() {
            verify A {{ assert twice == -14; assert X == x * G; }}
            verify B {{ assert sum - f == 258 && X != G; }} }}"
     );
-    let program = program(&source);
-    let direct = program.direct().unwrap().unwrap();
-    let lens: Vec<_> = direct.draws.iter().map(|d| d.len).collect();
-    assert_eq!(lens, [64, 49, 64]);
-    let run = run(&direct, None, &[]);
-    let taken = run.taken.clone();
-    let session = run.session();
-    assert_eq!(session.accepted, [true, true]);
-
     let order = "7237005577332262213973186563042994240857116359379907606001950938285454250989";
-    let reduced = |bytes: &[u8], modulus: &str, len: usize| {
-        let modulus = Integer::parse(modulus, 10).unwrap();
-        let (_, rest) = Integer::from_be_bytes(bytes).div_rem(&modulus).unwrap();
-        rest.to_be_bytes(len)
-    };
-    let mut wide = taken[0].clone();
-    wide.reverse();
-    let mut x = reduced(&wide, order, 32);
-    x.reverse();
-    let f = reduced(&taken[1], modulus, 33);
-    let state = session.states[0].as_ref().unwrap();
-    assert_eq!(state[..129], [&x[..], &f, &taken[2]].concat());
+    let secp_order =
+        "115792089237316195423570985008687907852837564279074904382605163141518161494337";
+    let secp256k1 = over_secp256k1(&ristretto);
+    for (source, order, drawn, little_endian) in [
+        (ristretto, order, 64, true),
+        (secp256k1, secp_order, 48, false),
+    ] {
+        let program = program(&source);
+        let direct = program.direct().unwrap().unwrap();
+        let lens: Vec<_> = direct.draws.iter().map(|d| d.len).collect();
+        assert_eq!(lens, [drawn, 49, 64]);
+        let run = run(&direct, None, &[]);
+        let taken = run.taken.clone();
+        let session = run.session();
+        assert_eq!(session.accepted, [true, true]);
 
-    let profile = Profile::default_profile();
-    let artifacts = direct.lower(&profile).unwrap();
-    let json = manifest::direct_to_json(&direct, &artifacts, &profile).unwrap();
-    assert!(json.contains("\"var\": \"x\", \"step\": null, \"type\": \"Scalar\" }"));
+        let reduced = |bytes: &[u8], modulus: &str, len: usize| {
+            let modulus = Integer::parse(modulus, 10).unwrap();
+            let (_, rest) = Integer::from_be_bytes(bytes).div_rem(&modulus).unwrap();
+            rest.to_be_bytes(len)
+        };
+        let mut wide = taken[0].clone();
+        if little_endian {
+            wide.reverse();
+        }
+        let mut x = reduced(&wide, order, 32);
+        if little_endian {
+            x.reverse();
+        }
+        let f = reduced(&taken[1], modulus, 33);
+        let state = session.states[0].as_ref().unwrap();
+        assert_eq!(state[..129], [&x[..], &f, &taken[2]].concat());
+
+        let profile = Profile::default_profile();
+        let artifacts = direct.lower(&profile).unwrap();
+        let json = manifest::direct_to_json(&direct, &artifacts, &profile).unwrap();
+        assert!(json.contains("\"var\": \"x\", \"step\": null, \"type\": \"Scalar\" }"));
+    }
 }

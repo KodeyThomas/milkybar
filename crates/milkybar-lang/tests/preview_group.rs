@@ -25,6 +25,9 @@ const DIFFIE_HELLMAN: &str = "protocol DiffieHellman {
 ";
 const LINE: &str = "group G = Ristretto255;";
 const TYPES: &str = "group Ristretto255 encoding ristretto255 hash sha256;";
+const SECP256K1: &str = "group G = Secp256k1 encoding sec1_compressed hash sha256;";
+const SECP256K1_H: &str = "group H = Secp256k1 encoding sec1_compressed hash sha256;";
+const SECP256K1_TYPES: &str = "group Secp256k1 encoding sec1_compressed hash sha256;";
 
 fn load(source: &str) -> Loaded {
     check("main.mb", |path| match path {
@@ -94,6 +97,15 @@ fn every_form_of_the_group_line_is_accepted() {
         (format!("{LINE} {TYPES}"), uses_g),
         (format!("{LINE} {h}"), uses_h),
         (format!("{clauses} {TYPES} {h}"), uses_h),
+        (SECP256K1.to_string(), uses_g),
+        (
+            SECP256K1_TYPES.to_string(),
+            "role Alice { secret a = random(Scalar); }",
+        ),
+        (
+            format!("{SECP256K1} {SECP256K1_TYPES} {SECP256K1_H}"),
+            uses_h,
+        ),
         (
             "group group = Ristretto255;".into(),
             "role Alice { let hash: Scalar = 2; let encoding = hash * group; }",
@@ -110,7 +122,12 @@ fn a_further_generator_depends_on_its_name_and_its_place_among_the_named_lines()
     let second = constant(&format!("{LINE} {h}"), "H");
     assert_eq!(constant(&format!("{TYPES} {LINE} {h}"), "H"), second);
     assert_eq!(constant(&format!("{LINE} {TYPES} {h} {k}"), "H"), second);
+    let secp256k1 = constant(&format!("{SECP256K1} {SECP256K1_H}"), "H");
+    let unnamed_first = format!("{SECP256K1_TYPES} {SECP256K1} {SECP256K1_H}");
+    assert_eq!(constant(&unnamed_first, "H"), secp256k1);
     let others = [
+        secp256k1,
+        constant(SECP256K1, "GENERATOR"),
         constant(&format!("{LINE} {k}"), "K"),
         constant(&format!("{LINE} {k} {h}"), "H"),
         constant(LINE, "GENERATOR"),
@@ -125,13 +142,14 @@ fn a_further_generator_depends_on_its_name_and_its_place_among_the_named_lines()
 fn an_imported_protocol_has_generators_of_its_own() {
     let body = "role Alice { let X = 2 * H; }";
     let lines = format!("{LINE} group K = Ristretto255; group H = Ristretto255;");
-    let source = format!("import \"peer.mb\" as peer; {}", protocol(&lines, body));
-    assert_eq!(found(&source), []);
+    for lines in [lines, format!("{SECP256K1} {SECP256K1_H}")] {
+        let source = format!("import \"peer.mb\" as peer; {}", protocol(&lines, body));
+        assert_eq!(found(&source), []);
+    }
 }
 
 #[test]
 fn a_wrong_group_line_is_refused_at_the_wrong_part() {
-    let secp = "group S = Secp256k1 encoding sec1_compressed hash sha256;";
     let cases = [
         ("group G = Curve25519;", codes::GROUP_DECL, "Curve25519"),
         (
@@ -156,23 +174,32 @@ fn a_wrong_group_line_is_refused_at_the_wrong_part() {
         ),
         ("group S = Secp256k1;", codes::GROUP_DECL, "Secp256k1"),
         (
+            "group S = Secp256k1 encoding ristretto255 hash sha256;",
+            codes::GROUP_DECL,
+            "ristretto255",
+        ),
+        (
             "group G = Ristretto255; group H = Ristretto255 encoding raw hash sha256;",
             codes::GROUP_DECL,
             "raw",
         ),
-        (secp, codes::UNSUPPORTED, "Secp256k1"),
     ];
     for (lines, code, at) in cases {
         let source = protocol(lines, "role Alice {}");
-        let stage = match code {
-            codes::UNSUPPORTED => Stage::Type,
-            _ => Stage::Resolve,
-        };
-        assert_eq!(found(&source), [(stage, code, at)], "{lines}");
+        assert_eq!(found(&source), [(Stage::Resolve, code, at)], "{lines}");
     }
     for (lines, code, at) in [
-        (format!("{LINE} {secp}"), codes::GROUP_CONFLICT, secp),
-        (format!("{secp} {LINE}"), codes::GROUP_CONFLICT, LINE),
+        (
+            format!("{LINE} {SECP256K1_H}"),
+            codes::GROUP_CONFLICT,
+            SECP256K1_H,
+        ),
+        (format!("{SECP256K1_H} {LINE}"), codes::GROUP_CONFLICT, LINE),
+        (
+            format!("{SECP256K1_TYPES} {SECP256K1} {SECP256K1_TYPES}"),
+            codes::DUPLICATE,
+            SECP256K1_TYPES,
+        ),
         (format!("{TYPES} {LINE} {TYPES}"), codes::DUPLICATE, TYPES),
     ] {
         let source = protocol(&lines, "role Alice {}");
@@ -386,6 +413,7 @@ fn operators_on_points_and_scalars_have_one_type() {
         for value in values {
             let source = alice(&format!("let r: {ty} = {value};"));
             assert_eq!(found(&source), [], "{value}");
+            assert_eq!(found(&source.replace(LINE, SECP256K1)), [], "{value}");
         }
     }
     for ty in ["Point", "Scalar", "bool"] {
@@ -430,6 +458,8 @@ fn an_operator_without_a_meaning_on_a_point_is_refused_at_its_site() {
         let source = alice(&format!("let r = {value};"));
         let expected = [(Stage::Type, codes::TYPE_MISMATCH, at)];
         assert_eq!(found(&source), expected, "{value}");
+        let twin = source.replace(LINE, SECP256K1);
+        assert_eq!(found(&twin), expected, "{value}");
     }
     for (value, code, at) in [
         ("X * 2u8", codes::FIELD_MISMATCH, "2u8"),
@@ -496,20 +526,23 @@ fn messages_use_the_names_of_the_program() {
         ("Scalar::nope(1u256)", ["`nope`", "`Scalar`"]),
         ("Scalar::reduce(1i8)", ["`u256`", "`i8`"]),
         (
-            "x + 7237005577332262213973186563042994240857116359379907606001950938285454250989",
+            "x + 115792089237316195423570985008687907852837564279074904382605163141518161494337",
             ["`Scalar`", "modulus"],
         ),
     ] {
-        let errors = errors(&alice(&format!("let r = {value};")));
-        let [(_, d)] = &errors[..] else {
-            panic!("{value}: {errors:?}")
-        };
-        for word in words {
-            assert!(d.message.contains(word), "{value}: {d:?}");
-        }
-        let notes = d.notes.iter().map(|(note, _)| note);
-        for text in notes.chain(&d.help).chain([&d.message]) {
-            assert!(!text.contains("std/"), "{value}: {text}");
+        let source = alice(&format!("let r = {value};"));
+        for source in [source.replace(LINE, SECP256K1), source] {
+            let errors = errors(&source);
+            let [(_, d)] = &errors[..] else {
+                panic!("{value}: {errors:?}")
+            };
+            for word in words {
+                assert!(d.message.contains(word), "{value}: {d:?}");
+            }
+            let notes = d.notes.iter().map(|(note, _)| note);
+            for text in notes.chain(&d.help).chain([&d.message]) {
+                assert!(!text.contains("std/"), "{value}: {text}");
+            }
         }
     }
 }

@@ -365,7 +365,7 @@ mod tests {
             calls: &[0, 1].map(|role| Call { role, entry: 0 }),
             global_verify: None,
             backend: &NOGROUP,
-            variants: &[None, Encoding::parse("enum(A: u16-be, B, C: u8)")],
+            variants: &[None, Encoding::parse("enum(A: u16-be, B, C: u8)", None)],
         };
         let plain = [9; BUFFER];
         let run = |choice: [u8; BUFFER], change: Option<&[u8]>| {
