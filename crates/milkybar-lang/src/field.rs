@@ -1,6 +1,17 @@
+use std::cell::Cell;
+
 use crate::ast::BinOp;
 use crate::integer::Integer;
 use crate::u256::U256;
+
+thread_local! {
+    static CERTIFICATES: Cell<usize> = const { Cell::new(0) };
+}
+
+/// The number of certificates this thread has checked, to show that a path checks none.
+pub fn certificates_checked() -> usize {
+    CERTIFICATES.get()
+}
 
 /// An unsigned integer that modular powers and roots are computed with.
 pub trait Natural: Clone + PartialEq {
@@ -306,6 +317,7 @@ pub struct Factor {
 }
 
 pub fn check_certificate(n: &Integer, factors: &[Factor]) -> Result<(), String> {
+    CERTIFICATES.set(CERTIFICATES.get() + 1);
     let nx = n.to_hex();
     if *n < Integer::from(3) || !n.bit(0) {
         return Err(format!("{nx} is not an odd number above 2"));

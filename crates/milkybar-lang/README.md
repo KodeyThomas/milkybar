@@ -217,6 +217,7 @@ type of a size is a parameter of `Type`, of the typed IR and of the checker:
 2. With `u64`, it checks the rest of the program again and collects the
    instances it needs. Each body is then checked with its arguments, which
    evaluates every constant expression as it is written, not as it was simplified.
+   The fields come from the first pass, which has proven their moduli.
 
 Only the second pass gives a program, so the interpreter and the lowering see
 ordinary functions and structures, named `mul<3, 4>` and `Poly<u64, 6>`. One

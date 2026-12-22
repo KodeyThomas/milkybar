@@ -129,7 +129,12 @@ impl Checked {
             funcs: self.funcs.iter().cloned().chain(funcs).collect(),
             tests: Vec::new(),
         };
-        checker::check_again(&program, &self.instances, self.max_integer_bits)
+        checker::check_again(
+            &program,
+            &self.instances,
+            &self.program.fields,
+            self.max_integer_bits,
+        )
     }
 }
 

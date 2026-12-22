@@ -1,3 +1,4 @@
+use milkybar_lang::field::certificates_checked;
 use milkybar_lang::integer::Integer;
 use milkybar_lang::ir::{Bound, Expr, Program, Stmt};
 use milkybar_lang::property::{Case, Domain, End, Sampler, describe};
@@ -851,6 +852,22 @@ fn a_wide_modulus_needs_evidence_and_room() {
     }
     let errors = errors_within(256, FIELDS);
     assert_eq!(errors[0].code, codes::LIMIT, "{errors:?}");
+}
+
+#[test]
+fn a_field_is_proven_once_for_every_pass() {
+    let source = format!(
+        "{FIELDS} {GENERIC} fn f(x: P257) -> P257 {{ return swap(Pair {{ a: id(x), b: X }}).a; }}"
+    );
+    let before = certificates_checked();
+    compile(&source).unwrap();
+    assert_eq!(certificates_checked(), before + 3);
+    let load = |path: &str| (path == "m.mb").then(|| source.clone());
+    let checked = preview::check("m.mb", load).checked.unwrap();
+    assert_eq!(certificates_checked(), before + 6);
+    let again = checked.with_items(Vec::new(), Vec::new()).unwrap();
+    assert_eq!(certificates_checked(), before + 6);
+    assert_eq!(again.fields, checked.program.fields);
 }
 
 #[test]

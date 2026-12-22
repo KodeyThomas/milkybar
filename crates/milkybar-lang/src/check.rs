@@ -52,10 +52,12 @@ pub(crate) fn check_mixed(
 pub(crate) fn check_again(
     ast: &ast::Program,
     known_instances: &[NamedInstance],
+    proven_fields: &[ir::FieldDef],
     max_integer_bits: u64,
 ) -> Result<ir::Program, Vec<Diagnostic>> {
     let mut checker = Checker::<u64>::new(ast, None, max_integer_bits);
     checker.known_instances = known_instances;
+    checker.proven_fields = proven_fields;
     checker.run(&[]).map(|checked| checked.program)
 }
 
@@ -84,7 +86,9 @@ fn check_program(
         audit.diagnostics.retain(is_leak);
         return Err(audit.diagnostics);
     }
-    let mut checked = Checker::<u64>::new(ast, field_slots, max_integer_bits).run(protocols)?;
+    let mut checker = Checker::<u64>::new(ast, field_slots, max_integer_bits);
+    checker.proven_fields = &definitions.fields;
+    let mut checked = checker.run(protocols)?;
     checked.program.warnings = definitions.warnings;
     checked.program.generic = audit;
     Ok(checked)
@@ -320,6 +324,7 @@ struct Checker<'a, N> {
     instance: Option<usize>,
     nesting: usize,
     known_instances: &'a [NamedInstance],
+    proven_fields: &'a [ir::FieldDef],
 
     fields: Vec<ir::FieldDef>,
     field_ids: HashMap<String, usize>,
@@ -372,6 +377,7 @@ impl<'a, N: Size> Checker<'a, N> {
             instance: None,
             nesting: 0,
             known_instances: &[],
+            proven_fields: &[],
             fields: Vec::new(),
             field_ids: HashMap::new(),
             field_ok: Vec::new(),
@@ -1326,7 +1332,12 @@ impl<'a, N: Size> Checker<'a, N> {
         if let Some(&id) = self.field_ids.get(&f.name)
             && !self.field_ok[id]
         {
-            self.declare_field(id, f);
+            if let Some(proven) = self.proven_fields.iter().find(|p| p.name == f.name) {
+                self.fields[id] = proven.clone();
+                self.field_ok[id] = true;
+            } else {
+                self.declare_field(id, f);
+            }
         }
     }
 
