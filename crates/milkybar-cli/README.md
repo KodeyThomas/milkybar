@@ -770,6 +770,7 @@ milkybar run examples/unified/jobs.mb --unified --events examples/unified/jobs.e
 }
 ```
 
+`format` names the version of the format. `run` refuses any other version and any unknown field.
 `type` is the type as the handler writes it, with aliases expanded, and `payload` is its message
 encoding in hexadecimal. Events run by tick, and at one tick in the order of the file. This is the
 policy `replay-v1`: a sent message is printed and never delivered. The transcript lists every
