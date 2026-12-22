@@ -38,11 +38,11 @@ fn main() {
         }
         lsp::main();
     }
-    let path = &args.operands[0];
-
     if unified::requested(cmd, &args) {
         unified::main(cmd, &args);
     }
+    let path = &args.operands[0];
+
     if cmd == "vm-run" {
         return vm_run::vm_run_main(&args);
     }
