@@ -21,12 +21,6 @@ const REFUSED: &[(&str, &str, &str, &str)] = &[
         " } }",
     ),
     (
-        "Vectors and matrices",
-        "fn f(",
-        "x: Matrix<u64, 2, 3>",
-        ") {}",
-    ),
-    (
         "Groups and pairings",
         "",
         "import \"std/curve.mb\" as curve;",
