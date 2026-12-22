@@ -207,7 +207,26 @@ impl<'a, C> Builder<'a, C> {
         self.deliver(message, sender, receiver);
     }
 
-    pub(super) fn deliver(&mut self, message: Message, sender: usize, receiver: usize) {
+    pub(super) fn import(&mut self, source: usize, to: usize, span: Span) -> bool {
+        let sender = (self.sequence.transitions.iter()).position(|t| t.writes.contains(&source));
+        let Some(sender) = sender else {
+            return false;
+        };
+        let name = self.sequence.bindings[source].name.clone();
+        let receiver = self.entry(to, span);
+        let target = self.bind(receiver, &name, Lifetime::Setup, span);
+        let message = Message {
+            source,
+            target,
+            step: None,
+            reveal: false,
+            span,
+        };
+        self.deliver(message, sender, receiver);
+        true
+    }
+
+    fn deliver(&mut self, message: Message, sender: usize, receiver: usize) {
         let id = self.sequence.messages.len();
         self.sequence.messages.push(message);
         self.sequence.transitions[sender]

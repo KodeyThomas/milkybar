@@ -4,7 +4,7 @@ use milkybar_core::ast::{
 use milkybar_core::span::{Diagnostic, Span};
 
 use super::sequence::{Builder, Phase};
-use super::{Lifetime, Message, Sequence};
+use super::{Lifetime, Sequence};
 use crate::generate::reject;
 
 type Res<T> = Result<T, Diagnostic>;
@@ -158,25 +158,11 @@ impl<'p> Translator<'p> {
 
     fn import(&mut self, role: usize, owner: &Ident, var: &Ident, span: Span) -> Res<()> {
         let from = self.role(owner)?;
-        let sequence = &self.builder.sequence;
-        let bound = sequence.binding(from, &var.name).and_then(|source| {
-            let sender = (sequence.transitions.iter()).position(|t| t.writes.contains(&source))?;
-            Some((source, sender))
-        });
-        let Some((source, sender)) = bound.filter(|_| from != role) else {
-            return reject("a role cannot import this variable", span);
-        };
-        let receiver = self.builder.entry(role, at(span));
-        let target = (self.builder).bind(receiver, &var.name, Lifetime::Setup, at(span));
-        let message = Message {
-            source,
-            target,
-            step: None,
-            reveal: false,
-            span: at(span),
-        };
-        self.builder.deliver(message, sender, receiver);
-        Ok(())
+        let source = self.builder.sequence.binding(from, &var.name);
+        match source.filter(|_| from != role) {
+            Some(source) if self.builder.import(source, role, at(span)) => Ok(()),
+            _ => reject("a role cannot import this variable", span),
+        }
     }
 
     fn assign(
