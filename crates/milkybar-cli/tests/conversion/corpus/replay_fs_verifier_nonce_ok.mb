@@ -1,0 +1,52 @@
+// Ground truth (derived by hand):
+//   Fiat-Shamir Schnorr proof bound to a fresh Verifier-supplied scalar nonce n,
+//   c = Hscalar("fs-verifier-nonce", X, R, n), s = k + c*x; Verifier checks
+//   s*G == R + Hscalar("fs-verifier-nonce", X, R, n)*X.
+//   Expected verdict — secrecy Prover.x: HOLDS. Fresh k masks x; n is public.
+//   Expected verdict — soundness Verifier accepts => knows Prover.x: HOLDS. Rewinding with
+//     fixed k and two different challenges yields two responses whose difference extracts x.
+//   Expected verdict — agreement Verifier accepts with Prover on { n, R, s }: HOLDS.
+//     Replaying session 0's (R, s) to session 1 fails because Verifier1 uses its fresh n1
+//     in the hash; tampering n, R, or s breaks the equation; (R+G, s+1) fails because c
+//     changes with R.
+//   Threat: sessions=2, slots=3 => 20^3 = 8000 exhaustive active configurations.
+// Expected engine: check accepts; secrecy HOLDS; soundness HOLDS; agreement HOLDS.
+protocol ReplayFSVerifierNonceOk {
+    group G = Ristretto255;
+
+    role Prover {
+        secret x = random(Scalar);
+        public X = x * G;
+    }
+
+    role Verifier {
+        knows Prover.X;
+    }
+
+    step challenge {
+        Verifier {
+            let n = random(Scalar);
+        }
+        Verifier -> Prover: n;
+    }
+
+    step prove {
+        Prover {
+            nonce k = random(Scalar);
+            let R = k * G;
+            let c = hash_scalar("fs-verifier-nonce", X, R, n);
+            let s = k + c * x;
+        }
+        Prover -> Verifier: R, s;
+    }
+
+    verify Verifier {
+        assert s * G == R + hash_scalar("fs-verifier-nonce", X, R, n) * X;
+    }
+
+    threat { sessions Prover = 2, Verifier = 2; network active; }
+
+    goal secrecy Prover.x;
+    goal soundness Verifier accepts => knows Prover.x;
+    goal agreement Verifier accepts with Prover on { n, R, s };
+}

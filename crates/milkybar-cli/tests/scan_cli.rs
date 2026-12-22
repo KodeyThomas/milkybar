@@ -450,6 +450,13 @@ fn c113_c114_the_converted_shapes_keep_their_verdicts() {
         ("docs/corrupt_goal.mb", &["VACUOUS"], 0),
         ("docs/unsupported_goals.mb", &["UNSUPPORTED"; 2], 3),
         ("corpus/vacuous_empty_verify.mb", &["VIOLATED"], 2),
+        ("corpus/vacuous_verify_tautology.mb", &["VIOLATED"], 2),
+        (
+            "corpus/vacuous_verify_commuted_tautology.mb",
+            &["VIOLATED"],
+            2,
+        ),
+        ("docs/vacuous_verify.mb", &["VIOLATED"], 2),
         ("corpus/vacuous_corrupt_goal.mb", &["VACUOUS"; 2], 0),
     ] {
         let file = format!("examples/{file}");

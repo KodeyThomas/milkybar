@@ -20,7 +20,7 @@ protocol VacuousVerify {
             let c = hash_scalar("schnorr-fs", X, R);
             let s = k + c * x;
         }
-        Prover -> Verifier: R, s;
+        Prover -> Verifier: R; Prover -> Verifier: s;
     }
 
     verify Verifier {

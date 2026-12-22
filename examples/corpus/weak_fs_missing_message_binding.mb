@@ -31,7 +31,7 @@ protocol WeakFSMissingMessageBinding {
             let c = hash_scalar("weak-fs-message", R);
             let s = k + c * x;
         }
-        Prover -> Verifier: m, R, s;
+        Prover -> Verifier: m; Prover -> Verifier: R; Prover -> Verifier: s;
     }
 
     verify Verifier {

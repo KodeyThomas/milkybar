@@ -1,0 +1,58 @@
+// Ground truth (derived by hand):
+//   Unauthenticated ephemeral DH with key confirmation: Alice sends A = a*G, Bob sends
+//   B = b*G; Alice computes K_a = Hscalar("kex-ip-kdf", a*B), tA = H("kex-ip-auth", K_a);
+//   Bob computes K_b = Hscalar("kex-ip-kdf", b*A) and accepts if tA == H(..., K_b).
+//   Expected verdict — secrecy Alice.a / Bob.b: HOLDS. Only points A, B are on the wire;
+//     DLP protects a and b.
+//   Expected verdict — secrecy Alice.K_a / Bob.K_b: VIOLATED. An active attacker replaces
+//     both delivered ephemerals with the identity point 0 (invalid/identity public-key
+//     attack). Then a*0 = b*0 = 0, so K_a = K_b = Hscalar("kex-ip-kdf", 0) is a public
+//     constant (hash of the identity point) that the attacker knows.
+//   Expected verdict — agreement Bob accepts with Alice on { A, B, tA }: VIOLATED. With A
+//     delivered 0 and B delivered 0 both sides derive H(0); Alice's tA = H("kex-ip-auth",
+//     H(0)) verifies at Bob, so Bob accepts, but Bob's transcript has A=0, B=b*G while
+//     Alice's has A=a*G, B=0; no Alice session matches both values. (Fix: authenticated
+//     static keys and identity/role/ephemeral binding, see kex_static_auth_fix_ok.mb.)
+//   Expected engine: check accepts; secrecy a/b HOLDS; secrecy K_a/K_b VIOLATED;
+//     agreement VIOLATED (Identity substitution exists per slot).
+protocol KexIdentityPointAttack {
+    group G = Ristretto255;
+
+    role Alice {
+        secret a = random(Scalar);
+        public A = a * G;
+    }
+
+    role Bob {
+        secret b = random(Scalar);
+        public B = b * G;
+    }
+
+    step exchange {
+        Alice -> Bob: A;
+        Bob -> Alice: B;
+    }
+
+    step derive {
+        Alice {
+            let K_a = hash_scalar("kex-ip-kdf", a * B);
+            let tA = hash("kex-ip-auth", K_a);
+        }
+        Bob {
+            let K_b = hash_scalar("kex-ip-kdf", b * A);
+        }
+        reveal Alice -> Bob: tA;
+    }
+
+    verify Bob {
+        assert tA == hash("kex-ip-auth", K_b);
+    }
+
+    threat { sessions Alice = 1, Bob = 1; network active; }
+
+    goal secrecy Alice.a;
+    goal secrecy Bob.b;
+    goal secrecy Alice.K_a;
+    goal secrecy Bob.K_b;
+    goal agreement Bob accepts with Alice on { A, B, tA };
+}

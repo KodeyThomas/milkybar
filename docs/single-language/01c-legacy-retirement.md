@@ -82,7 +82,7 @@ MILKYBAR_BLESS=1 cargo test --release --locked -p milkybar-cli --test legacy_fam
 
 <!-- figures: begin -->
 
-81 protocol roots (69 accepted, 12 rejected on purpose) and 0 modules.
+43 protocol roots (31 accepted, 12 rejected on purpose) and 0 modules.
 
 | Family | Protocols that need it | Unlocked in order | Modules that need it | Unlocked in order |
 |---|---:|---:|---:|---:|
@@ -91,14 +91,14 @@ MILKYBAR_BLESS=1 cargo test --release --locked -p milkybar-cli --test legacy_fam
 | Buffers | 0 | 0 | 0 | 0 |
 | Labels | 0 | 0 | 0 | 0 |
 | Builtins | 0 | 0 | 0 | 0 |
-| Setup | 81 | 0 | 0 | 0 |
-| Group | 81 | 0 | 0 | 0 |
-| Secrecy | 79 | 0 | 0 | 0 |
-| Goals | 60 | 0 | 0 | 0 |
-| Scan | 60 | 0 | 0 | 0 |
-| Bytes | 64 | 0 | 0 | 0 |
-| Hash | 59 | 37 | 0 | 0 |
-| Shapes | 11 | 1 | 0 | 0 |
+| Setup | 43 | 0 | 0 | 0 |
+| Group | 43 | 0 | 0 | 0 |
+| Secrecy | 41 | 0 | 0 | 0 |
+| Goals | 22 | 0 | 0 | 0 |
+| Scan | 22 | 0 | 0 | 0 |
+| Bytes | 26 | 0 | 0 | 0 |
+| Hash | 21 | 0 | 0 | 0 |
+| Shapes | 10 | 0 | 0 | 0 |
 | Helpers | 21 | 21 | 0 | 0 |
 | Secp256k1 | 2 | 0 | 0 | 0 |
 | Symmetric | 5 | 5 | 0 | 0 |
@@ -110,8 +110,6 @@ MILKYBAR_BLESS=1 cargo test --release --locked -p milkybar-cli --test legacy_fam
 
 | Families | Roots |
 |---|---|
-| Setup, Group, Secrecy, Goals, Scan, Bytes, Hash | `examples/bytes/`: half_key<br>`examples/concurrent/`: blind_schnorr, musig_2of2, nonce_fold, response_sum, unblind_offset<br>`examples/corpus/`: commit_reveal, commit_reveal_trusted_ok, fs_challenge_binds_decoy, interleaving_dual_confirmation, or_proof, or_proof_hvzk_inexpressible, reflection_tag_confirmation, replay_fiat_shamir, replay_fs_verifier_nonce_ok, schnorr_fiat_shamir, trap_salted_commit, vacuous_verify_commuted_tautology, vacuous_verify_tautology, weak_fiat_shamir, weak_fs_alias_challenge, weak_fs_challenge_before_commit, weak_fs_constant_challenge, weak_fs_missing_message_binding, weak_fs_random_mask, weak_fs_statement_not_bound_random, weak_fs_wrapped_challenge<br>`examples/docs/`: constant_challenge, replay_fiat_shamir, vacuous_verify, weak_fiat_shamir<br>`examples/goals/`: blind_schnorr, commit_reveal, half_aggregate, musig_2of2, schnorr_fiat_shamir, two_signers |
-| Setup, Group, Secrecy, Goals, Scan, Bytes, Hash, Shapes | `examples/bytes/`: split_key |
 | Setup, Group, Secrecy, Bytes, Hash, Shapes, Helpers | `examples/`: bad_fn_hash_scalar |
 | Setup, Group, Secrecy, Bytes, Hash, Helpers | `examples/`: bad_fn_nonce_hash_blinded, bad_fn_nonce_hash_double, bad_fn_nonce_hash_linear, bad_fn_nonce_hash_revealed, fn_macro, fn_macro_combine_alias, fn_macro_commit_named_arg, fn_macro_hash_dlog_gen, fn_macro_hash_secret_tweak, fn_macro_named_result_reveal, fn_macro_named_result_unrevealed, fn_macro_nonce_hash_blind |
 | Setup, Group, Secrecy, Shapes, Helpers | `examples/`: bad_fn_arity, bad_fn_capture, bad_fn_random, bad_fn_recursion |
@@ -153,7 +151,7 @@ Splitting the sends leaves the output of `run` and `scan` unchanged on every exa
 
 Every module in `lib/lang` and `examples/lang` is converted in place. The text is valid in both languages, because generated code and the `lang` commands still read it with the old parser. [`preview_library.rs`](../../crates/milkybar-lang/tests/preview_library.rs) requires the same typed program from both frontends. The only changes were `let x: bytes = b"..";` where the type was left out, and another name for a local called `pub`.
 
-A protocol root is converted in place by the change that lands the last family it needs. The 66 that need no more than Setup, Group, Secrecy, Goals, Scan, Bytes, Shapes and Secp256k1 are converted. 42 of them needed no change. For the roots that still wait, `unified_roots.rs` in `milkybar-cli` converts each one in memory. The unified frontend must accept it, reject it with a paired code, or lack a family that the root needs. A small protocol for each family shows whether the frontend has it, so no root stays skipped after its families land. A root that no longer waits gets checks 2 to 5 below.
+A protocol root is converted in place by the change that lands the last family it needs. The 134 that need no more than Setup, Group, Secrecy, Goals, Scan, Bytes, Hash, Shapes and Secp256k1 are converted. 68 of them needed no change. For the roots that still wait, `unified_roots.rs` in `milkybar-cli` converts each one in memory. The unified frontend must accept it, reject it with a paired code, or lack a family that the root needs. A small protocol for each family shows whether the frontend has it, so no root stays skipped after its families land. A root that no longer waits gets checks 2 to 5 below.
 
 `conversion.rs` in `milkybar-cli` checks every root that is converted in place:
 
