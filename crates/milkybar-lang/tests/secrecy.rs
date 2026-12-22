@@ -306,3 +306,28 @@ fn an_inner_binding_leaves_the_outer_label_in_place() {
     }";
     assert_eq!(diagnostics(inner), []);
 }
+
+#[test]
+fn an_imported_primitive_keeps_its_operand_rules() {
+    let program = |body: &str| {
+        format!(
+            "import \"std/prims.mb\" as p;
+fn f(k: secret u256) -> u256 {{
+    let c = p::PrimCurve {{ p: 7u256, a: 0u256, b: 7u256 }};
+    let g = p::PrimSw {{ x: 1u256, y: 2u256, z: 1u256 }};
+    {body}
+}}"
+        )
+    };
+    for (body, noun) in [
+        ("return p::prim_sw_smul_vt(c, k, g).p.x;", "scalar"),
+        ("return p::prim_fmul(k, 1u256, 1u256).v;", "modulus"),
+    ] {
+        let source = program(body);
+        let errors = diagnostics(&source);
+        assert_eq!(errors.len(), 1, "{errors:?}");
+        assert_eq!(errors[0].0, "L0407", "{noun}: {errors:?}");
+    }
+    let allowed = program("return p::prim_sw_smul(c, k, g).p.x;");
+    assert_eq!(diagnostics(&allowed), []);
+}
