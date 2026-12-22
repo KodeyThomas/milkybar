@@ -1824,9 +1824,15 @@ fn schnorr_with_goals() -> String {
 fn c124_goals_change_no_run_and_a_build_records_them() {
     let ws = Workspace::new("goals");
     let seed = format!("--seed 0x{}", "00".repeat(32));
-    let source = schnorr_with_goals();
+    let plain = schnorr_with_goals().replace(GOALS, "}\n");
+    let source = schnorr_with_goals()
+        .replace(
+            "leak Prover.X;",
+            "leak Prover.X; leak Prover.x after step commit;",
+        )
+        .replace("goal secrecy Prover.x;", "goal secrecy Prover.x forward;");
     ws.write("goals.mb", &source);
-    ws.write("plain.mb", &source.replace(GOALS, "}\n"));
+    ws.write("plain.mb", &plain);
     let run = |root: &str| ws.passes(&format!("run {root} --unified {seed}"));
     let expected = run("plain.mb");
     assert!(
@@ -1842,12 +1848,13 @@ fn c124_goals_change_no_run_and_a_build_records_them() {
     let nested = fs::read_to_string(copy.join("Schnorr.manifest.json")).unwrap();
     let words = nested.split_whitespace().collect::<Vec<_>>().join(" ");
     for recorded in [
-        "\"kind\": \"secrecy\", \"roles\": [\"Prover\"], \"vars\": [\"x\"]",
+        "\"kind\": \"secrecy\", \"roles\": [\"Prover\"], \"vars\": [\"x\"], \"injective\": false, \"forward\": true",
         "\"kind\": \"soundness\", \"roles\": [\"Verifier\", \"Prover\"], \"vars\": [\"x\"]",
         "\"vars\": [\"X\", \"R\", \"c\", \"hash\"], \"injective\": true",
         "\"role\": \"Verifier\", \"sessions\": 2",
         "\"network\": \"active\", \"passive\": false",
         "\"owner\": \"Prover\", \"var\": \"X\", \"after_step\": null",
+        "\"owner\": \"Prover\", \"var\": \"x\", \"after_step\": \"commit\"",
     ] {
         assert!(words.contains(recorded), "{recorded}\n{words}");
     }
@@ -1857,7 +1864,9 @@ fn c124_goals_change_no_run_and_a_build_records_them() {
         ("\"kind\": \"secrecy\"", "\"kind\": \"privacy\""),
         ("\"kind\": \"secrecy\"", "\"kind\": \"agreement\""),
         ("\"forward\": false", "\"forward\": true"),
-        ("\"after_step\": null", "\"after_step\": \"commit\""),
+        ("\"forward\": true", "\"forward\": \"first\""),
+        ("\"after_step\": \"commit\"", "\"after_step\": \"\""),
+        ("\"after_step\": null", "\"after_step\": 1"),
         ("\"passive\": false", "\"passive\": true"),
         ("\"sessions\": 2", "\"sessions\": 9"),
     ] {
@@ -1881,7 +1890,25 @@ fn a_build_refuses_a_declaration_that_its_manifest_cannot_record() {
     for (from, to, line, column) in [
         ("network active;", "interleave;", 30, 49),
         ("network active;", "rom programmable;", 30, 49),
+        (
+            "network active;",
+            "corrupt Prover, Verifier after step commit;",
+            30,
+            49,
+        ),
         (secrecy, "goal never { Prover.x == Verifier.c };", 32, 5),
+        (
+            secrecy,
+            "goal secrecy Prover.x forward after step commit;",
+            32,
+            5,
+        ),
+        (
+            secrecy,
+            "goal secrecy Prover.hash healing after step commit;",
+            32,
+            5,
+        ),
     ] {
         ws.write("goals.mb", &source.replace(from, to));
         ws.passes("check goals.mb --unified --all");

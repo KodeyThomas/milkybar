@@ -1342,7 +1342,7 @@ impl Parser<'_> {
                 extent: start.merge(self.previous()),
             });
         }
-        let (threat, goals) = self.threat_and_goals(&steps)?;
+        let (threat, goals) = self.threat_and_goals()?;
         self.expect(&TokenKind::RBrace, "`}` after the protocol")?;
         self.in_protocol = false;
         self.module.protocol = Some(Protocol {

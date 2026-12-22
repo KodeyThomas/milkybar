@@ -11,7 +11,7 @@ const PAGE: &str = "10a-conformance.md";
 
 const SCAN: &str = "Scan of a unified root";
 
-const REFUSED: [(&str, &str, &str, &str); 13] = [
+const REFUSED: [(&str, &str, &str, &str); 12] = [
     ("Residues", "fn f(", "x: Residue<12>", ") {}"),
     ("Rational numbers", "fn f(", "x: Rational<i8>", ") {}"),
     (
@@ -48,12 +48,6 @@ const REFUSED: [(&str, &str, &str, &str); 13] = [
         "Role families",
         "protocol P { role A {} ",
         "role Worker[2] = Counting(desk = A);",
-        " }",
-    ),
-    (
-        "Timed goals",
-        "protocol P { role A {} role B {} step s { A { let x = true; } A -> B: x; } ",
-        "threat { corrupt B after step s; }",
         " }",
     ),
     ("Helpers", "fn f(", "x: Scalar", ") {}"),

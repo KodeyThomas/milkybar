@@ -2310,13 +2310,17 @@ impl<'a, N: Size> Checker<'a, N> {
         let mut edges = Vec::new();
         let setup = self.check_setup(protocol, &mut scopes, &mut edges);
         let steps = (protocol.steps.iter())
-            .map(|step| Step {
-                name: step.name.clone(),
-                span: step.span,
-                extent: step.extent,
-                actions: (step.actions.iter())
+            .map(|step| {
+                let actions = (step.actions.iter())
                     .filter_map(|action| self.check_action(action, &mut scopes, &mut edges))
-                    .collect(),
+                    .collect();
+                self.check_healing_after(protocol, step, &scopes);
+                Step {
+                    name: step.name.clone(),
+                    span: step.span,
+                    extent: step.extent,
+                    actions,
+                }
             })
             .collect();
         let reads_every_role = protocol.verifies.iter().any(|v| v.role.is_none())

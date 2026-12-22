@@ -144,6 +144,11 @@ Assert what the case expects, on the interpreter and the VM if the program runs.
 | C122 | goals `c122_the_condition_of_never_follows_the_global_check`, engine `c122_a_goal_without_an_analysis_leaves_the_others_their_verdicts` | `scan` itself |
 | C123 | releases `c123_a_role_without_a_session_count_has_the_largest_one` | |
 | C124 | cli `c124_goals_change_no_run_and_a_build_records_them` | The `scan` of a program without goals |
+| C125 | engine `c125_a_timed_corruption_reveals_what_the_role_held` | `timed/corrupt_after`, `scan` itself |
+| C126 | engine `c126_the_engine_input_of_rekey_has_the_verdicts_of_j10` | The two converted roots, `scan` itself |
+| C127 | goals `c127_a_value_held_before_the_corruption_cannot_heal` | |
+| C128 | engine `c128_a_delivery_after_the_moment_leaves_a_goal_undecided` | `scan` itself |
+| C129 | engine `c129_healing_is_undecided_when_sessions_overlap`, cli `a_build_refuses_a_declaration_that_its_manifest_cannot_record` | `scan` itself |
 | C146 | typed `c146_every_signed_width_has_the_same_edges_in_constants_and_at_run_time` | |
 | C147 | typed `c147_a_signed_integer_is_its_twos_complement_in_messages_and_state`, typed `c147_every_payload_of_the_right_length_is_a_signed_value`, setup `a_signed_draw_is_the_signed_value_of_its_bytes`, cli `c147_signed_integers_pass_through_all_four_commands` | |
 | C148 | typed `c148_a_field_draw_reduces_sixteen_more_bytes_than_its_encoding`, draws `c148_a_seeded_run_gives_each_draw_the_next_bytes_that_it_reads` | |
@@ -185,8 +190,7 @@ A case is listed once, at the first thing it needs. The stages are those of the 
 | State and effects | B5, R1 State | C10, C17, C18, C20–C23, C26, C144, C145 |
 | Handlers | B7 | C14, C24, C40, C84, C100 |
 | Role families | B8, B9 | C47–C52, C80–C83, C85–C89 |
-| Scan of a unified root | R1 Scan | C109, C113, C114, C119–C122, C124 |
-| Timed goals | R1 Timed | C125–C129 |
+| Scan of a unified root | R1 Scan | C109, C113, C114, C119–C122, C124–C126, C128, C129 |
 | Helpers | R1 | C108 |
 | Hash | R1 | C102, C104, C107, C130–C134 |
 | Symmetric | R1 | C135–C140 |
