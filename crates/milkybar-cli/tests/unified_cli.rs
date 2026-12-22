@@ -4700,14 +4700,14 @@ fn a_trace_shows_the_bindings_and_the_gas_of_a_session() {
     assert_eq!(out.status.code(), Some(0), "{}", text(&out));
     let stdout = String::from_utf8(out.stdout).unwrap();
     let bindings = "  role A:
-    n = 
+    n =\x20
     q = 00010002
     q2 = 0001
     r = 00000000
     x = 05
   role B:
     last = 0001
-    n = 
+    n =\x20
     q = 00010002
     q2 = 0001
     r = 00000000
