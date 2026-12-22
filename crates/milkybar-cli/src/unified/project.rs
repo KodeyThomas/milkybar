@@ -45,13 +45,13 @@ pub fn load(file: &str) -> Result<Vec<Target>, String> {
     project.targets(dir).map_err(invalid)
 }
 
-struct Object<'a> {
+pub struct Object<'a> {
     at: String,
     fields: &'a BTreeMap<String, Json>,
 }
 
 impl<'a> Object<'a> {
-    fn new(value: &'a Json, at: String) -> Result<Self, String> {
+    pub fn new(value: &'a Json, at: String) -> Result<Self, String> {
         match value {
             Json::Obj(fields) => Ok(Self { at, fields }),
             _ if at.is_empty() => Err("the file needs an object".into()),
@@ -68,25 +68,25 @@ impl<'a> Object<'a> {
         }
     }
 
-    fn close(&self, known: &[&str]) -> Result<(), String> {
+    pub fn close(&self, known: &[&str]) -> Result<(), String> {
         match self.fields.keys().find(|f| !known.contains(&f.as_str())) {
             Some(unknown) => Err(format!("unknown field `{}`", self.path(unknown))),
             None => Ok(()),
         }
     }
 
-    fn required(&self, field: &str) -> Result<&'a Json, String> {
+    pub fn required(&self, field: &str) -> Result<&'a Json, String> {
         (self.fields.get(field)).ok_or_else(|| format!("missing field `{}`", self.path(field)))
     }
 
-    fn text(&self, field: &str) -> Result<&'a str, String> {
+    pub fn text(&self, field: &str) -> Result<&'a str, String> {
         match self.required(field)? {
             Json::Str(text) => Ok(text),
             _ => Err(self.needs(field, "a string")),
         }
     }
 
-    fn needs(&self, field: &str, what: &str) -> String {
+    pub fn needs(&self, field: &str, what: &str) -> String {
         format!("`{}` needs {what}", self.path(field))
     }
 

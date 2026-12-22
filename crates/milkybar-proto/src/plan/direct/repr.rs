@@ -155,7 +155,7 @@ impl Offset {
         }
     }
 
-    fn after(&self, len: usize) -> Self {
+    pub(super) fn after(&self, len: usize) -> Self {
         Self {
             start: self.start + len,
             loops: self.loops.clone(),

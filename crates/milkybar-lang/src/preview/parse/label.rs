@@ -31,7 +31,7 @@ fn missing_reason(at: Span) -> Diagnostic {
 
 impl Parser<'_> {
     pub(super) fn refuse_role_label(&mut self, ty: &Type, at: Span) {
-        if self.in_protocol && labelled(ty) {
+        if self.in_protocol && !self.in_handler && labelled(ty) {
             let error = unsupported("a label in the type of a role value", at);
             (self.module.unsupported)
                 .push(error.with_help("write `secret name = value;` or `public name = value;`"));
@@ -68,7 +68,7 @@ impl Parser<'_> {
                 String::new()
             }
         };
-        if self.in_protocol {
+        if self.in_protocol && !self.event_driven {
             let error = unsupported("`declassify` in a role", at);
             (self.module.unsupported)
                 .push(error.with_help("release the value in a function that the role calls"));

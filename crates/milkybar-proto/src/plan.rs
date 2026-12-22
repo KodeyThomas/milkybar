@@ -21,7 +21,7 @@ use milkybar_lang::{Bits, Diagnostic, SourceMap, Span, Type, codes, pretty_type}
 
 use crate::encoding::MAX_LEN;
 use crate::{DRAW_LEN, EntryKind, Origin, Ty, slots_len};
-pub use direct::{Direct, Malformed, Oversized, Repr, Site};
+pub use direct::{Direct, Events, Malformed, Oversized, Repr, Site};
 pub use engine::as_written;
 pub use flow::Flow;
 pub use sequence::{Action, Binding, Drawn, Global, Lifetime, Message, Sequence, Transition};
@@ -100,6 +100,12 @@ impl Program {
         let Some(protocol) = &checked.protocol else {
             return Ok(None);
         };
+        if !protocol.handlers.is_empty() {
+            updates::check_handlers(&checked.program, protocol)
+                .and_then(|()| Events::validate(protocol, &checked.program))
+                .map_err(|error| vec![error])?;
+            return Ok(None);
+        }
         let plan = Plan::new(protocol, &checked.program)?;
         if !may_leak && !plan.leaks.is_empty() {
             return Err(engine::in_order(plan.leaks, plan.warnings));
@@ -138,6 +144,15 @@ impl Program {
         self.plan.as_ref()
     }
 
+    /// The entries of a protocol with handlers.
+    pub fn events(&self) -> Result<Option<Events<'_>>, Vec<Diagnostic>> {
+        (self.checked.protocol.as_ref())
+            .filter(|protocol| !protocol.handlers.is_empty())
+            .map(|protocol| Events::new(protocol, &self.checked, &self.sources))
+            .transpose()
+    }
+
+    /// The entries of a protocol without handlers.
     pub fn direct(&self) -> Result<Option<Direct<'_>>, Vec<Diagnostic>> {
         let direct = self.role_code()?;
         let leaks = direct.as_ref().map_or_else(Vec::new, Direct::leaks);

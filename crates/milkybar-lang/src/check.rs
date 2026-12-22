@@ -1,6 +1,7 @@
 mod bytes;
 mod coherence;
 mod counter;
+mod event;
 mod generic;
 mod goal;
 mod group;
@@ -2354,6 +2355,7 @@ impl<'a, N: Size> Checker<'a, N> {
                 }
             })
             .collect();
+        let handlers = self.check_handlers(protocol, &scopes, &mut edges);
         let reads_every_role = protocol.verifies.iter().any(|v| v.role.is_none())
             || (protocol.goals.iter()).any(|goal| matches!(goal.claim, Claim::Never(_)));
         let mut all_roles = if reads_every_role {
@@ -2390,6 +2392,7 @@ impl<'a, N: Size> Checker<'a, N> {
             roles: protocol.roles.clone(),
             setup,
             steps,
+            handlers,
             verifies,
             threat: protocol.threat.clone(),
             goals,
@@ -2574,6 +2577,9 @@ impl<'a, N: Size> Checker<'a, N> {
                 })
             }
             ast::Stmt::Expr(e) => {
+                if let Some(stmt) = self.check_event_statement(e, scope, edges) {
+                    return stmt;
+                }
                 let checked = self.check_expr(e, None, scope, edges)?;
                 if matches!(
                     (e, &checked),
