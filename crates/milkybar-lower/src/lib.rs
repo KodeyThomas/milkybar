@@ -3,6 +3,7 @@ mod contract;
 mod driver;
 mod emit;
 mod error;
+mod flat;
 mod fold;
 mod layout;
 mod validate;
@@ -26,6 +27,7 @@ pub use driver::{
     run_tests_differential,
 };
 pub use error::{LowerError, LowerErrorKind};
+pub use flat::{flat_args, flat_entry};
 pub use layout::{MAX_LAYOUT_WORDS, WORD_BYTES, ceil_words};
 
 pub const TRAP_MISSING_RETURN: u8 = 0x01;

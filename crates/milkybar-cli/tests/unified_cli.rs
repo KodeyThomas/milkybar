@@ -13,7 +13,7 @@ use std::process::{Command, Output, Stdio};
 
 use common::{repo_root, run_in, temp_path, text};
 use milkybar_proto::manifest::sha256_hex;
-use stream::{Property, Stream, assert_build_manifest};
+use stream::{Property, Sampling, Stream, assert_build_manifest};
 
 const TRANSCRIPT: &str =
     "protocol Approval\n  [submit] Client -> Server send enabled: 01\n  verify Server: PASS\n";
@@ -636,6 +636,87 @@ const RECOVERY: &str = "protocol Recovery
   [open] Collector -> Dealer send opened: 002a
   verify Dealer: PASS
 ";
+
+const GENERIC: &str = "import \"poly.mb\" as poly;
+fn sum<const N: usize>(xs: [u64; N]) -> u64 {
+    let mut total = 0u64;
+    for i in 0..N { total = total + xs[i]; }
+    return total;
+}
+pub fn six() -> u64 { return sum([1, 2, 3]); }
+pub fn open<const N: usize>(xs: [u64; N]) -> u64 { return sum(xs); }
+protocol Product {
+    role A {}
+    role B {}
+    step send {
+        A { let p = poly::mul(poly::of([1, 2]), poly::of([3, 0, 1])); let total = sum(p.coeffs); }
+        A -> B: p;
+        A -> B: total;
+    }
+    verify B { assert sum(p.coeffs) == total; }
+}
+test \"product\" { assert(poly::mul(poly::of([2]), poly::of([1, 5])).coeffs == [2, 10]); }
+";
+
+const GENERIC_MODULE: &str = "pub struct Poly<const N: usize> where N >= 1 { coeffs: [u64; N] }
+pub fn of<const N: usize>(coeffs: [u64; N]) -> Poly<N> { return Poly { coeffs: coeffs }; }
+pub fn mul<const N: usize, const M: usize>(a: Poly<N>, b: Poly<M>) -> Poly<N + M - 1> {
+    let mut coeffs = [0u64; N + M - 1];
+    for i in 0..N { for j in 0..M {
+        coeffs[i + j] = coeffs[i + j] + a.coeffs[i] * b.coeffs[j];
+    } }
+    return of(coeffs);
+}
+";
+
+const PRODUCT: &str = "protocol Product
+  [send] A -> B send p: 0000000000000003000000000000000600000000000000010000000000000002
+  [send] A -> B send total: 000000000000000c
+  verify B: PASS
+";
+
+#[test]
+fn generic_items_pass_through_all_four_commands() {
+    let ws = Workspace::new("generics");
+    ws.write("main.mb", GENERIC);
+    ws.write("poly.mb", GENERIC_MODULE);
+    let checked = ws.passes("check main.mb --unified --all");
+    assert!(checked.ends_with("lower: passed\nverify: passed\n"));
+    for engine in ["", " --interpreter"] {
+        let tested = ws.passes(&format!("test main.mb --unified{engine}"));
+        assert!(tested.ends_with("1 test(s) passed, 0 failed\n"));
+    }
+    assert_eq!(ws.passes("run main.mb --unified"), PRODUCT);
+    ws.passes("build main.mb --unified --out o");
+    assert_eq!(ws.passes("run o/Product --unified"), PRODUCT);
+    let typed = ws.passes("inspect main.mb --unified --ir");
+    for line in [
+        "struct poly.mb::Poly<4> { coeffs: [u64; 4] }",
+        "function 2 sum<..> at main.mb:2:4",
+        "function 2 sum<3>(xs: [u64; 3]) -> u64 at main.mb:2:4",
+    ] {
+        assert!(typed.lines().any(|l| l == line), "{line}: {typed}");
+    }
+    ws.passes("build main.mb --unified --entry six --out o");
+    let refused = ws.fails("build main.mb --unified --entry open --out o", 1);
+    assert!(
+        refused.contains("`open` has constant parameters"),
+        "{refused}"
+    );
+
+    ws.change("main.mb", "poly::of([2])", "poly::of([])");
+    let stream = ws.stream("check main.mb --unified");
+    assert_eq!(stream.sites(), [("type", "L0215", 19, 35)]);
+    ws.change("main.mb", "let mut total = 0u64;", "let mut total = 0u8;");
+    let stream = ws.stream("check main.mb --unified");
+    assert_eq!(stream.sites()[0].1, "L0204");
+    ws.write(
+        "leak.mb",
+        "pub fn f<const N: usize>(k: secret [u64; N]) -> u64 { if k[0] == 1 { return 1; } return 0; }",
+    );
+    let stream = ws.stream("check leak.mb --unified");
+    assert_eq!(stream.sites(), [("secrecy", "L0401", 1, 58)]);
+}
 
 #[test]
 fn fields_pass_through_all_four_commands() {
@@ -1406,6 +1487,222 @@ fn an_unfinished_domain_is_never_exhaustive_or_sampled() {
         let reason = property.reason.as_ref().unwrap();
         assert!(reason.starts_with("for x = 3, it "), "{reason}");
         assert!(reason.ends_with("; 3 of 256 case(s) completed"), "{reason}");
+    }
+}
+
+const ZERO_SEED: &str = "0x0000000000000000000000000000000000000000000000000000000000000000";
+
+fn samples(requested: u64) -> String {
+    format!(" --samples {requested} --seed {ZERO_SEED}")
+}
+
+#[test]
+fn c53_uniform_v1_draws_the_specified_values() {
+    let ws = Workspace::new("c53");
+    for (ty, drawn) in [
+        ("u8", ["44", "52", "206", "29"]),
+        ("F", ["12", "14", "3", "12"]),
+        ("i8", ["-84", "-76", "78", "-99"]),
+        ("[u8; 1]", ["[44]", "[52]", "[206]", "[29]"]),
+    ] {
+        let source = |assertion: &str| {
+            format!("field F = 17u256;\nproperty p(x: {ty}) {{ assert {assertion}; }}\n")
+        };
+        let known: Vec<_> = drawn.iter().map(|value| format!("x == {value}")).collect();
+        ws.write("p.mb", &source(&known.join(" || ")));
+        let (stream, property) = ws.property(&samples(4));
+        assert!(stream.ok, "{stream:?}");
+        assert_eq!(counts(&property), ("sampled", 4, 4, None), "{ty}");
+        let sampling = Sampling {
+            seed: ZERO_SEED.to_string(),
+            requested: 4,
+        };
+        assert_eq!(property.sampling, Some(sampling));
+        for (at, value) in drawn.iter().enumerate() {
+            let first = drawn.iter().position(|v| v == value).unwrap() as u64;
+            ws.write("p.mb", &source(&format!("x != {value}")));
+            let (stream, property) = ws.property(&samples(at as u64 + 1));
+            let failed = ("failed", first + 1, first, Some(first + 1));
+            assert_eq!(counts(&property), failed, "{ty} {value}");
+            let reason = format!(
+                "for x = {value}, the assertion is false; {first} of {} case(s) completed",
+                at + 1
+            );
+            assert_eq!(property.reason, Some(reason));
+            assert_eq!(
+                stream.sites(),
+                [("property", "V0002", 2, 19 + ty.len() as u64)]
+            );
+        }
+    }
+}
+
+#[test]
+fn c54_every_property_starts_the_stream_again() {
+    let ws = Workspace::new("c54");
+    let pair = "property pair(b: bool, x: u8) { assert b || x != 52; }\n";
+    let other = "property other(x: u32) { assert x == x; }\n";
+    for (source, at) in [(format!("{pair}{other}"), 0), (format!("{other}{pair}"), 1)] {
+        ws.write("p.mb", &source);
+        for engine in ["", " --interpreter"] {
+            let stream = ws.stream(&format!("test p.mb --unified{}{engine}", samples(4)));
+            let property = &stream.properties[at];
+            assert_eq!(counts(property), ("failed", 1, 0, Some(1)));
+            let reason = property.reason.as_ref().unwrap();
+            assert!(reason.starts_with("for b = false, x = 52, "), "{reason}");
+            assert_eq!(counts(&stream.properties[1 - at]), ("sampled", 4, 4, None));
+        }
+    }
+}
+
+#[test]
+fn c55_excluded_samples_are_counted_and_never_refilled() {
+    let ws = Workspace::new("c55");
+    ws.write("p.mb", &BOUNDED_SQUARE.replace("x <= 15u8", "false"));
+    let (stream, property) = ws.property(&samples(4));
+    assert_eq!(counts(&property), ("incomplete", 4, 0, None));
+    assert_eq!(property.excluded, 4);
+    assert_eq!(property.reason.as_deref(), Some("no_admissible_sample"));
+    assert_eq!(stream.status("property"), "incomplete");
+    assert_eq!(stream.sites(), [("property", "V0006", 1, 10)]);
+    ws.fails(&format!("test p.mb --unified{}", samples(4)), 1);
+
+    ws.write("p.mb", &BOUNDED_SQUARE.replace("x <= 15u8", "x < 50"));
+    let (stream, property) = ws.property(&samples(4));
+    assert_eq!(counts(&property), ("failed", 1, 0, Some(1)));
+    assert_eq!(stream.sites(), [("property", "V0001", 2, 13)]);
+
+    ws.write(
+        "p.mb",
+        "property small(x: u8) where x < 50 { assert x < 45; }\n",
+    );
+    let (stream, property) = ws.property(&samples(4));
+    assert!(stream.ok, "{stream:?}");
+    assert_eq!(counts(&property), ("sampled", 4, 2, None));
+    assert_eq!((property.excluded, property.reason), (2, None));
+    let passed = ws.passes(&format!("test p.mb --unified{}", samples(4)));
+    let expected = format!(
+        "ok: small (2 sample(s) passed, 2 excluded)\nsummary: 0 test(s) passed, 0 failed; \
+         1 of 1 property(s) sampled by uniform-v1 with seed {ZERO_SEED}\n"
+    );
+    assert_eq!(passed, expected);
+}
+
+#[test]
+fn c56_a_sampling_request_is_checked_before_the_source_is_read() {
+    let ws = Workspace::new("c56");
+    for (options, message) in [
+        (
+            "--samples 4 --sampler uniform-v2",
+            "unknown sampler `uniform-v2`",
+        ),
+        ("--sampler uniform-v2", "unknown sampler `uniform-v2`"),
+        ("--sampler uniform-v1", "need --samples"),
+        (&format!("--seed {ZERO_SEED}"), "need --samples"),
+        ("--samples 4 --seed 0x00", "64 lowercase hex digits"),
+        ("--samples 4 --max-cases 4", "`--max-cases` limits"),
+        ("--samples 0", "--samples needs a positive integer, got `0`"),
+        (
+            "--samples 18446744073709551616",
+            "--samples needs a positive integer",
+        ),
+    ] {
+        let out = ws.run(&format!("test absent.mb --unified --json {options}"));
+        assert_eq!(out.status.code(), Some(1), "{options}");
+        assert!(out.stdout.is_empty(), "{options}");
+        assert!(text(&out).contains(message), "{options}: {}", text(&out));
+    }
+}
+
+#[test]
+fn c59_a_sample_record_needs_its_seed() {
+    let ws = Workspace::new("c59");
+    ws.write("p.mb", &example("small_cap.mb"));
+    let command = format!("test p.mb --unified --json{}", samples(4));
+    let valid = ws.passes(&command);
+    assert!(stream::read(&valid).unwrap().ok);
+    for (from, to) in [
+        (format!(",\"seed\":\"{ZERO_SEED}\""), ""),
+        ("\"mode\":\"sample\"".to_string(), "\"mode\":\"enumerate\""),
+        (
+            "\"outcome\":\"sampled\"".to_string(),
+            "\"outcome\":\"exhaustive\"",
+        ),
+        ("\"requested\":\"4\"".to_string(), "\"requested\":\"5\""),
+        ("\"uniform-v1\"".to_string(), "\"uniform-v2\""),
+    ] {
+        let changed = valid.replacen(&from, to, 1);
+        assert_ne!(changed, valid, "{from}");
+        assert!(stream::read(&changed).is_err(), "{from} -> {to}");
+    }
+}
+
+#[test]
+fn a_covered_domain_stays_sampled_and_an_omitted_seed_is_reported() {
+    let ws = Workspace::new("resampled");
+    ws.write(
+        "p.mb",
+        "property p(a: bool) { assert a || !a; }\nproperty q() { assert 1 < 2; }\n",
+    );
+    let command = "test p.mb --unified --json --samples 64";
+    let first = ws.passes(command);
+    let stream = stream::read(&first).unwrap();
+    for property in &stream.properties {
+        assert_eq!(counts(property), ("sampled", 64, 64, None));
+    }
+    let seed = &stream.properties[0].sampling.as_ref().unwrap().seed;
+    assert_eq!(ws.passes(&format!("{command} --seed {seed}")), first);
+}
+
+#[test]
+fn structures_and_arrays_are_drawn_in_declaration_and_index_order() {
+    let ws = Workspace::new("sampled_aggregates");
+    ws.write(
+        "lib.mb",
+        "pub field F = 17u256;\npub struct Row { a: u8, f: F, on: [bool; 2] }\n",
+    );
+    ws.write(
+        "p.mb",
+        "import \"lib.mb\" as lib;
+struct Pair { row: lib::Row, tag: [u8; 0] }
+property p(pair: Pair, n: [u16; 1]) where pair.row.on[0] {
+    let twice = pair.row.f + pair.row.f;
+    assert twice != 11 || n[0] != 15235 || pair.row.a != 44;
+}
+",
+    );
+    let (stream, property) = ws.property(&samples(1));
+    assert_eq!(counts(&property), ("failed", 1, 0, Some(1)));
+    let reason = property.reason.unwrap();
+    let row = "Row { a: 44, f: 14, on: [true, false] }";
+    assert!(
+        reason.contains(row) && reason.contains("n = [15235]"),
+        "{reason}"
+    );
+    assert_eq!(stream.sites(), [("property", "V0002", 5, 5)]);
+}
+
+#[test]
+fn an_input_without_a_uniform_choice_is_unchecked_on_both_engines() {
+    let ws = Workspace::new("unsampled");
+    for (ty, check) in [
+        ("bytes", "len(x) >= 0"),
+        ("Checked<u8>", "x.ok || !x.ok"),
+        ("[u8; 100000]", "x[0] >= 0"),
+    ] {
+        ws.write(
+            "p.mb",
+            &format!("property p(x: {ty}) {{ assert {check}; }}\nproperty q(x: u8) {{ assert x >= 0; }}\n"),
+        );
+        for engine in ["", " --interpreter"] {
+            let stream = ws.stream(&format!("test p.mb --unified{}{engine}", samples(4)));
+            assert_eq!(counts(&stream.properties[0]), ("unchecked", 0, 0, None));
+            let reason = format!("inputs like `x: {ty}` cannot be sampled");
+            assert_eq!(stream.properties[0].reason, Some(reason));
+            assert_eq!(counts(&stream.properties[1]), ("sampled", 4, 4, None));
+            assert_eq!(stream.status("property"), "unsupported");
+            assert_eq!(stream.sites(), [("property", "L0460", 1, 10)]);
+        }
     }
 }
 

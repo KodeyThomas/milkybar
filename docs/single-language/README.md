@@ -40,5 +40,6 @@ For worked examples see [pure and stateful functions](SPEC.md#effects), [support
 | Old syntax | [Legacy retirement](01c-legacy-retirement.md) |
 | Mathematics | [Numeric representation](02a-numbers.md) · [Functional properties](02b-properties.md) |
 | Compiler migration | [Source locations and diagnostics](09a-diagnostics.md) · [Typed program](09b-program.md) · [Direct lowering](09c-lowering.md) · [CLI](09d-cli.md) |
+| Release | [Conformance coverage](10a-conformance.md) |
 
 The numbers correspond to the design topics. Use the [dependency order](09-migration.md) to schedule implementation. No proposed feature is considered shipped by the presence of these documents.

@@ -302,6 +302,13 @@ Result encoding over `RETURN`:
   copying, never a silent truncation. The wrapper stores the words and emits
   `RETURN(0, length)`.
 
+A field element, a struct or an array of anything but `u8` cannot be an entry parameter.
+`flat_entry` gives a function with such parameters an equivalent entry: each one is taken
+apart into scalars and byte arrays, and the entry first puts it together again, a field
+element with `F::reduce`, which keeps a canonical value. `flat_args` takes the arguments
+apart in the same way. Sampled properties run on the VM through these; the entry ABI itself
+is unchanged.
+
 `Manifest::encode_args(&[Value])` validates typed values against the declared
 types (widths, `bool`, array element counts, `u8` elements, `bytes`), packs
 them, and rejects a `bytes` input whose `ceil(len / 32)` differs from the

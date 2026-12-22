@@ -36,6 +36,7 @@ pub const LANG_IMMUTABLE: &str = "L0211";
 pub const LANG_NO_EFFECT: &str = "L0212";
 pub const LANG_CANNOT_INFER: &str = "L0213";
 pub const LANG_LIMIT: &str = "L0214";
+pub const LANG_UNSATISFIED: &str = "L0215";
 pub const SECRET_BRANCH: &str = "L0401";
 pub const SECRET_IN_CALLEE: &str = "L0402";
 pub const SECRET_INDEX: &str = "L0403";
@@ -241,13 +242,18 @@ pub const REGISTRY: &[Code] = &[
     },
     Code {
         code: LANG_CANNOT_INFER,
-        title: "cannot infer the element type",
-        explanation: "An empty array literal gives no element type. Add a type annotation.",
+        title: "cannot infer a type or constant",
+        explanation: "An empty array literal gives no element type, and a use of a generic function or structure may not fix every constant parameter. Add a type annotation, or write the constants as `name::<3>(..)`.",
     },
     Code {
         code: LANG_LIMIT,
         title: "compile-time limit exceeded",
-        explanation: "A constant expression expands to more terms than the checker compares. The message gives the limit. Name a part of the expression with a `const`, or split the definition.",
+        explanation: "A constant expression expands to more terms than the checker compares, a constant argument is too wide, or the program needs too many instances of its generic items. The message gives the limit. Name a part of the expression with a `const`, or split the definition.",
+    },
+    Code {
+        code: LANG_UNSATISFIED,
+        title: "`where` predicate is false",
+        explanation: "The constant arguments of a generic function or structure do not meet its `where` clause. The note gives the predicate. Change the arguments.",
     },
     Code {
         code: SECRET_BRANCH,
@@ -844,7 +850,7 @@ orderings take only `Counter`s. An integer literal is a `Counter` where one is e
     Code {
         code: PROPERTY_INCOMPLETE,
         title: "property not checked for every input",
-        explanation: "No case that ran failed, but the case limit ended the run before the last input. An input that the `where` filter excludes counts towards the limit. Raise it with `--max-cases`, or give the property narrower input types. Inputs are never sampled instead.",
+        explanation: "No case that ran failed, but the case limit ended the run before the last input. An input that the `where` filter excludes counts towards the limit. Raise it with `--max-cases`, or give the property narrower input types. An enumeration is never replaced by sampling. With `--samples`, the `where` filter excluded every sample instead, which does not show that no input is admissible.",
     },
     Code {
         code: PROPERTY_EMPTY,

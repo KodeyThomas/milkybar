@@ -50,6 +50,15 @@ impl Integer {
         }
     }
 
+    pub fn to_u256(&self) -> Option<U256> {
+        let mut limbs = [0; 4];
+        limbs
+            .get_mut(..self.limbs.len())
+            .filter(|_| !self.negative)?
+            .copy_from_slice(&self.limbs);
+        Some(U256 { limbs })
+    }
+
     /// Quotient and remainder of the magnitudes, or `None` for a zero divisor.
     pub fn div_rem(&self, divisor: &Self) -> Option<(Self, Self)> {
         let shift = divisor.limbs.last()?.leading_zeros();

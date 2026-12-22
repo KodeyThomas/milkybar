@@ -1,4 +1,5 @@
 use super::RoleRef;
+use crate::constant::Size;
 use crate::ir;
 use crate::span::Span;
 use crate::types::Type;
@@ -45,12 +46,13 @@ pub enum SetupItem<S = ir::Stmt, T = Type> {
 }
 
 /// How many bytes `random(ty)` takes from the random stream, or none if `ty` cannot be drawn.
-pub fn draw_len(ty: &Type) -> Option<usize> {
+pub fn draw_len<N: Size>(ty: &Type<N>) -> Option<usize> {
     match ty {
         Type::Bool => Some(1),
         Type::U(bits) | Type::I(bits) => Some(bits.width() as usize / 8),
         Type::Array(elem, len) if **elem == Type::U(crate::Bits::B8) => {
-            (1..=MAX_DRAW_BYTES).contains(len).then_some(*len as usize)
+            let len = len.known()?;
+            (1..=MAX_DRAW_BYTES).contains(&len).then_some(len as usize)
         }
         _ => None,
     }

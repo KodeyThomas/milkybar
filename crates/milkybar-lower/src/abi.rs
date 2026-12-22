@@ -583,7 +583,7 @@ impl EntryPlan {
     }
 }
 
-fn is_entry_scalar(ty: &Type) -> bool {
+pub(crate) fn is_entry_scalar(ty: &Type) -> bool {
     is_scalar(ty) && !ty.is_field()
 }
 

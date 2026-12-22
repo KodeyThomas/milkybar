@@ -140,6 +140,27 @@ fn on_both(program: &Program, script: Script) -> Run {
     interpreted
 }
 
+fn test_ends(source: &str) -> Vec<(Option<TrapKind>, &str)> {
+    let report = run_tests_differential(
+        &program(source).checked().program,
+        &Profile::default_profile(),
+        &InterpOptions::default(),
+    );
+    (report.tests.iter())
+        .map(|test| {
+            assert_eq!(test.verdict, DifferentialVerdict::Agree, "{test:?}");
+            match &test.interpreter {
+                Some(InterpTestOutcome::Ok { .. }) => (None, ""),
+                Some(InterpTestOutcome::Reject { span, .. }) => (None, text(source, *span)),
+                Some(InterpTestOutcome::Trap { kind, span, .. }) => {
+                    (Some(*kind), text(source, *span))
+                }
+                other => panic!("{}: {other:?}", test.name),
+            }
+        })
+        .collect()
+}
+
 fn load(source: &str) -> Result<Program, Rejected> {
     compile("typed.mb", |path| {
         (path == "typed.mb").then(|| source.to_string())
@@ -417,22 +438,9 @@ fn c98_buffers_agree_on_the_interpreter_and_the_vm() {
             "test \"t\" {{ let body: bytes = b\"AB\"; let framed = frame(7u8, body); {body} }}\n"
         );
     }
-    let program = program(&source);
-    let report = run_tests_differential(
-        &program.checked().program,
-        &Profile::default_profile(),
-        &InterpOptions::default(),
-    );
-    assert_eq!(report.tests.len(), cases.len());
-    for (test, (body, expected)) in report.tests.iter().zip(cases) {
-        assert_eq!(test.verdict, DifferentialVerdict::Agree, "{body}: {test:?}");
-        let end = match &test.interpreter {
-            Some(InterpTestOutcome::Ok { .. }) => "",
-            Some(InterpTestOutcome::Reject { span, .. } | InterpTestOutcome::Trap { span, .. }) => {
-                text(&source, *span)
-            }
-            other => panic!("{body}: {other:?}"),
-        };
+    let ends = test_ends(&source);
+    assert_eq!(ends.len(), cases.len());
+    for ((_, end), (body, expected)) in ends.into_iter().zip(cases) {
         assert_eq!(end, expected, "{body}");
     }
 }
@@ -444,25 +452,76 @@ fn integer_tests_agree_on_the_interpreter_and_the_vm() {
         test \"skips\" { let d = 0u64; assert d == 0 || quotient_or_zero(8, d) == 0; }
         test \"rejects\" { let x = 0xffu8; assert x > 1; assert x as u16 + 1 == 255; }
         test \"traps\" { assert quotient_or_zero(8, 0) == 0; }";
-    let program = program(source);
-    let report = run_tests_differential(
-        &program.checked().program,
-        &Profile::default_profile(),
-        &InterpOptions::default(),
+    let expected = [
+        (None, ""),
+        (None, ""),
+        (None, "assert x as u16 + 1 == 255"),
+        (Some(TrapKind::DivisionByZero), "n / d"),
+    ];
+    assert_eq!(test_ends(source), expected);
+}
+
+#[test]
+fn c12_a_constant_overflow_is_an_error_and_a_wrapping_one_is_zero() {
+    let checked = "const SUM: u8 = 255u8 + 1u8;";
+    let errors = load(checked).unwrap_err().diagnostics;
+    let [error] = errors.as_slice() else {
+        panic!("{errors:?}");
+    };
+    assert_eq!(error.code, codes::CONST_OVERFLOW);
+    assert_eq!(text(checked, error.span), "255u8 + 1u8");
+    let wrapping = "const SUM: u8 = 255u8 +% 1u8; test \"t\" { assert SUM == 0; }";
+    assert_eq!(test_ends(wrapping), [(None, "")]);
+}
+
+#[test]
+fn c27_a_field_wraps_on_the_interpreter_and_the_vm() {
+    let source = "field F = 17u256;
+        fn advance(x: F) -> F { return x + 3; }
+        test \"field wrap\" { let before: F = 16; assert(advance(before) == 2); }";
+    assert_eq!(test_ends(source), [(None, "")]);
+}
+
+#[test]
+fn c95_c96_built_in_results_agree_on_the_interpreter_and_the_vm() {
+    let source = "test \"built-in results\" {
+            let sum = checked_add(255u8, 1);
+            assert(!sum.ok && sum.v == 0);
+            assert(checked_sub(0u16, 1).v == 65535);
+            assert(saturating_add(250u8, 10) == 255);
+            assert(saturating_sub(3u8, 10) == 0);
+            assert(select(false, 7u8, 9) == 9);
+            assert(len([1u8, 2, 3]) == 3);
+        }
+        test \"a local\" { let select = 1u64; assert select(true, 1u64, select) == 1; }
+        test \"both arguments\" { let z = 0u64; assert select(true, 1u64, 1u64 / z) == 1; }";
+    let trap = (Some(TrapKind::DivisionByZero), "1u64 / z");
+    assert_eq!(test_ends(source), [(None, ""), (None, ""), trap]);
+}
+
+#[test]
+fn c97_field_functions_agree_on_the_interpreter_and_the_vm() {
+    let source = "field F = 17u256;
+        field Q = 3329u256;
+        test \"roots\" {
+            let square: F = 2; let other: F = 3;
+            let root = sqrt(square); let none = sqrt(other);
+            assert root.ok && root.v == 6 && !none.ok && none.v == 0;
+        }
+        test \"zero\" {
+            let zero: F = 0; let none = try_inv(zero); let large = F::from_u256(17u256);
+            assert !none.ok && none.v == 0 && !large.ok && large.v == 0;
+        }
+        test \"bytes\" {
+            let x: Q = 258;
+            assert to_be_bytes(x) == [1, 2] && to_le_bytes(x) == [2, 1];
+        }
+        test \"no inverse\" { let zero: F = 0; assert inv(zero) == 0; }";
+    let trap = (Some(TrapKind::DivisionByZero), "inv(zero)");
+    assert_eq!(
+        test_ends(source),
+        [(None, ""), (None, ""), (None, ""), trap]
     );
-    let ends: Vec<_> = (report.tests.iter())
-        .map(|test| {
-            assert_eq!(test.verdict, DifferentialVerdict::Agree, "{}", test.name);
-            match &test.interpreter {
-                Some(InterpTestOutcome::Ok { .. }) => "",
-                Some(
-                    InterpTestOutcome::Reject { span, .. } | InterpTestOutcome::Trap { span, .. },
-                ) => text(source, *span),
-                other => panic!("{}: {other:?}", test.name),
-            }
-        })
-        .collect();
-    assert_eq!(ends, ["", "", "assert x as u16 + 1 == 255", "n / d"]);
 }
 
 #[test]
@@ -1407,6 +1466,75 @@ fn signed(bits: Bits) -> IntType {
 }
 
 #[test]
+fn c146_every_signed_width_has_the_same_edges_in_constants_and_at_run_time() {
+    for bits in WIDTHS {
+        let int = signed(bits);
+        let (ty, unsigned) = (&int.to_string(), &bits.to_string());
+        let min = int.value(int.min()).to_string();
+        let max = int.value(int.max()).to_string();
+        let below = format!("{}9", min.strip_suffix('8').unwrap());
+        let above = min.strip_prefix('-').unwrap().to_string();
+        for (ty, initializer, code) in [
+            (ty, below, codes::OUT_OF_RANGE),
+            (ty, above, codes::OUT_OF_RANGE),
+            (ty, format!("{min} - 1"), codes::CONST_OVERFLOW),
+            (ty, format!("{max} + 1"), codes::CONST_OVERFLOW),
+            (ty, format!("-({min}{ty})"), codes::CONST_OVERFLOW),
+            (ty, format!("{min} / -1"), codes::CONST_OVERFLOW),
+            (
+                unsigned,
+                format!("-1{ty} as {unsigned}"),
+                codes::CONST_CAST_OVERFLOW,
+            ),
+        ] {
+            let source = format!("const C: {ty} = {initializer};");
+            let errors = load(&source).unwrap_err().diagnostics;
+            let [error] = errors.as_slice() else {
+                panic!("{source}: {errors:?}");
+            };
+            assert_eq!(error.code, code, "{source}");
+            assert_eq!(text(&source, error.span), initializer);
+        }
+
+        let mut source = format!(
+            "const LOW: {int} = {min}; const HIGH: {int} = {max};
+             const REST: {int} = {min} % -1; const NEXT: {int} = {min} -% 1;
+             test \"edges\" {{
+                 let low = {min}{int};
+                 assert low == LOW && low % -1 == 0 && low -% 1 == HIGH;
+                 assert REST == 0 && NEXT == HIGH;
+             }}\n"
+        );
+        let traps = [
+            "low - 1".to_string(),
+            "high + 1".to_string(),
+            "-low".to_string(),
+            "low / -1".to_string(),
+            format!("minus as {bits}"),
+        ];
+        for operation in &traps {
+            source += &format!(
+                "test \"t\" {{ let low = LOW; let high = HIGH; let minus = -1{int};
+                     let x = {operation}; assert true; }}\n"
+            );
+        }
+        let overflow = Some(TrapKind::ArithmeticOverflow);
+        let trapped = traps.iter().map(|site| (overflow, site.as_str()));
+        let expected: Vec<_> = [(None, "")].into_iter().chain(trapped).collect();
+        assert_eq!(test_ends(&source), expected, "{int}");
+    }
+    for operation in ["x << 1u8", "~x"] {
+        let source = format!("fn f(x: i8) {{ let y = {operation}; }}");
+        let errors = load(&source).unwrap_err().diagnostics;
+        let [error] = errors.as_slice() else {
+            panic!("{source}: {errors:?}");
+        };
+        assert_eq!(error.code, codes::TYPE_MISMATCH, "{source}");
+        assert_eq!(text(&source, error.span), operation);
+    }
+}
+
+#[test]
 fn c147_a_signed_integer_is_its_twos_complement_in_messages_and_state() {
     for bits in WIDTHS {
         let int = signed(bits);
@@ -1568,4 +1696,28 @@ fn malformed_signed_plans_fail_validation() {
         let error = check(&broken).unwrap_err();
         assert!(error.message.contains(message), "{}", error.message);
     }
+}
+
+#[test]
+fn an_instance_of_a_generic_structure_crosses_a_message_and_state() {
+    let program = program(
+        "struct Poly<const N: usize> where N >= 1 { coeffs: [u16; N] }
+         fn grow<const N: usize>(p: Poly<N>) -> Poly<N + 1> {
+           let mut coeffs = [0u16; N + 1];
+           for i in 0..N { coeffs[i] = p.coeffs[i]; }
+           return Poly { coeffs: coeffs };
+         }
+         fn last<const N: usize>(p: Poly<N>) -> u16 { return p.coeffs[N - 1]; }
+         protocol P { role A { let base: Poly<2> = Poly { coeffs: [1, 2] }; } role B {}
+           step s { A { let p = grow(base); } A -> B: p; }
+           step t { B { let q = grow(p); let end = last(p) + last(q); } B -> A: q; }
+           verify A { assert q.coeffs == [1, 2, 0, 0]; } verify B { assert end == 0; } }",
+    );
+    let run = on_both(&program, &[]);
+    assert_eq!(run.sent(0), [0, 1, 0, 2, 0, 0]);
+    assert_eq!(run.sent(1), [0, 1, 0, 2, 0, 0, 0, 0]);
+    assert_eq!(run.session().accepted, [true, true]);
+    let short: Script = &[(0, &[0, 1, 0, 2])];
+    let refused = on_both(&program, short);
+    blocked_or_rejected(&refused, 1);
 }

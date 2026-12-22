@@ -7,7 +7,7 @@ use crate::preview::{BindingKind, Declaration, Local, Role, RoleRef, SetupItem};
 use crate::span::{Diagnostic, Span};
 
 pub(super) enum RoleItem {
-    Declare(Declaration<Stmt, Type>),
+    Declare(Box<Declaration<Stmt, Type>>),
     Knows {
         owner: String,
         owner_span: Span,
@@ -20,7 +20,7 @@ pub(super) enum RoleItem {
 impl RoleItem {
     pub(super) fn resolve(self, roles: &[Role]) -> Result<SetupItem<Stmt, Type>, Diagnostic> {
         match self {
-            Self::Declare(declaration) => Ok(SetupItem::Declare(declaration)),
+            Self::Declare(declaration) => Ok(SetupItem::Declare(*declaration)),
             Self::Knows {
                 owner,
                 owner_span,
@@ -70,7 +70,7 @@ impl Parser<'_> {
             return Err(unsupported("a mutable role binding", at));
         }
         if let Some(declaration) = self.declaration()? {
-            return Ok(RoleItem::Declare(declaration));
+            return Ok(RoleItem::Declare(Box::new(declaration)));
         }
         if self.word("knows") {
             let (owner, owner_span) = self.name("a role name")?;

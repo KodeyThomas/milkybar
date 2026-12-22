@@ -36,17 +36,22 @@ impl fmt::Display for Program {
             )?;
         }
         for (id, function) in self.checked.functions.iter().enumerate() {
-            let typed = &program.funcs[id];
-            writeln!(
-                f,
-                "function {id} {}{}({}) -> {} at {}",
-                if function.public { "pub " } else { "" },
-                typed.name,
-                named(program, &typed.params, &typed.labels.params),
-                labelled(program, &typed.ret, typed.labels.ret),
-                self.locate(function.span)
-            )?;
-            self.block(f, &typed.body, 1)?;
+            let public = if function.public { "pub " } else { "" };
+            let at = self.locate(function.span);
+            if function.generic {
+                writeln!(f, "function {id} {public}{}<..> at {at}", function.ir_name)?;
+            }
+            let declared = |typed: &&ir::FuncDef| typed.declared_name() == function.ir_name;
+            for typed in program.funcs.iter().filter(declared) {
+                writeln!(
+                    f,
+                    "function {id} {public}{}({}) -> {} at {at}",
+                    typed.name,
+                    named(program, &typed.params, &typed.labels.params),
+                    labelled(program, &typed.ret, typed.labels.ret),
+                )?;
+                self.block(f, &typed.body, 1)?;
+            }
             for call in self.checked.calls.iter().filter(|c| c.target.0 == id) {
                 let (kind, name) = match &call.caller {
                     Caller::Function(name) => ("function", name),

@@ -1,5 +1,5 @@
 use milkybar_lang::ir::{Bound, Expr, Stmt};
-use milkybar_lang::property::{Case, Domain, End};
+use milkybar_lang::property::{Case, Domain, End, describe};
 use milkybar_lang::value::Value;
 use milkybar_lang::{
     Bits, CallFailure, InterpOptions, Outcome, TrapKind, Type, U256, call_function, compile,
@@ -318,7 +318,7 @@ fn a_property_runs_from_the_least_value_to_the_greatest() {
     assert_eq!(domain.size(), Some(512));
     let mut seen = Vec::new();
     let run = domain.enumerate(512, |input| -> Result<Case, ()> {
-        seen.push(domain.describe(input));
+        seen.push(describe(&params, &[], input));
         Ok(Case::Completed)
     });
     assert_eq!((run.completed, run.end), (512, End::Exhaustive));
@@ -373,7 +373,7 @@ fn a_failed_operation_traps() {
 
 #[test]
 fn a_word_outside_the_type_is_not_a_value() {
-    let int = Type::I(Bits::B8).int().unwrap();
+    let int = Type::<u64>::I(Bits::B8).int().unwrap();
     assert!(!int.contains(U256::from_u64(0xff)));
     assert_eq!(int.wrap(U256::from_u64(0xff)), U256::MAX);
 }
