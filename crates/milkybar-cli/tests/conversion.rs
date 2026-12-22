@@ -1,20 +1,27 @@
 mod common;
 #[path = "common/frontend.rs"]
 mod frontend;
+#[allow(dead_code)]
+#[path = "../src/json.rs"]
+mod json;
 #[path = "common/meaning.rs"]
 mod meaning;
 
 use std::collections::BTreeSet;
 use std::path::PathBuf;
 
-use common::{protocol_files, repo_root};
+use common::{protocol_files, repo_root, run_at_repo_root};
 use frontend::settle;
+use json::Json;
 use meaning::{compare, judge_all};
+use milkybar_core::{lexer, parser};
 
 const NEVER_LEGACY_PROTOCOLS: [&str; 2] = ["lang/", "unified/"];
+const OLD_TEXTS: &str = "crates/milkybar-cli/tests/conversion";
+const SEED: &str = "0x5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a";
 
 fn old_texts() -> PathBuf {
-    repo_root().join("crates/milkybar-cli/tests/conversion")
+    repo_root().join(OLD_TEXTS)
 }
 
 fn read(path: PathBuf) -> String {
@@ -64,6 +71,107 @@ fn a_converted_example_keeps_its_meaning() {
         check(name, &old, &new).err()
     });
     assert!(failures.is_empty(), "{}", failures.join("\n"));
+}
+
+struct Report {
+    exit: Option<i32>,
+    goals: String,
+}
+
+fn scan(file: &str, options: &[&str]) -> Result<Report, String> {
+    let output = run_at_repo_root(&[&["scan", file, "--json", "--seed", SEED], options].concat());
+    let exit = output.status.code();
+    if exit == Some(1) {
+        let errors = String::from_utf8_lossy(&output.stderr);
+        return Err(format!("{file} was not scanned: {errors}"));
+    }
+    let goals = String::from_utf8(output.stdout).map_err(|e| format!("{file}: {e}"))?;
+    Ok(Report { exit, goals })
+}
+
+/// A goal without its line, and without the gas and the identity of the program that replayed it.
+fn verdict(goal: &str) -> Result<Json, String> {
+    let mut goal = Json::parse(goal)?;
+    if let Json::Obj(fields) = &mut goal {
+        fields.remove("line");
+        if let Some(Json::Obj(replay)) = fields.get_mut("vm_replay") {
+            replay.remove("artifact_sha256");
+            replay.remove("gas");
+        }
+    }
+    Ok(goal)
+}
+
+fn same_verdicts(old: &Report, new: &Report) -> Result<(), String> {
+    let (before, after) = (old.goals.lines().count(), new.goals.lines().count());
+    if before != after {
+        return Err(format!("{before} goals were reported and {after} are"));
+    }
+    for (before, after) in old.goals.lines().zip(new.goals.lines()) {
+        let (before, after) = (verdict(before)?, verdict(after)?);
+        if before != after {
+            return Err(format!("a goal was {before} and is {after}"));
+        }
+    }
+    if old.exit != new.exit {
+        return Err(format!("the exit was {:?} and is {:?}", old.exit, new.exit));
+    }
+    Ok(())
+}
+
+#[test]
+fn a_converted_example_keeps_its_verdicts() {
+    let scanned: Vec<String> = (protocol_files(&old_texts()).into_iter())
+        .filter(|name| {
+            let old = lexer::lex(&read(old_texts().join(name))).expect("an old text");
+            let old = parser::parse_raw(&old).expect("an old text");
+            old.threat.is_some() || !old.goals.is_empty()
+        })
+        .collect();
+    assert!(!scanned.is_empty());
+    let failures = judge_all(&scanned, |name| {
+        let compared = scan(&format!("{OLD_TEXTS}/{name}"), &[]).and_then(|old| {
+            let new = scan(&format!("examples/{name}"), &["--unified"])?;
+            same_verdicts(&old, &new)
+        });
+        (compared.err()).map(|difference| format!("examples/{name}: scan: {difference}"))
+    });
+    assert!(failures.is_empty(), "{}", failures.join("\n"));
+}
+
+#[test]
+fn only_a_position_and_the_replayed_program_may_change_in_a_verdict() {
+    let holds = r#"{"goal":"secrecy A.x","line":4,"reason":"masked","verdict":"HOLDS"}"#;
+    let violated = r#"{"goal":"secrecy A.y","line":5,"verdict":"VIOLATED","vm_replay":{"artifact_sha256":"ab","gas":7,"isa":"vm-isa-2","status":"confirmed"}}"#;
+    let report = |exit, goals: String| Report {
+        exit: Some(exit),
+        goals,
+    };
+    let goals = format!("{holds}\n{violated}\n");
+    let old = report(2, goals.clone());
+    for (from, to, same) in [
+        (r#""line":4"#, r#""line":6"#, true),
+        (r#""gas":7"#, r#""gas":8"#, true),
+        (r#""ab""#, r#""cd""#, true),
+        ("HOLDS", "UNKNOWN", false),
+        ("VIOLATED", "UNKNOWN", false),
+        ("masked", "bounded", false),
+        ("confirmed", "skipped", false),
+        ("vm-isa-2", "vm-isa-1", false),
+        ("secrecy A.x", "secrecy A.y", false),
+    ] {
+        assert_eq!(goals.matches(from).count(), 1, "{from}");
+        let new = report(2, goals.replace(from, to));
+        assert_eq!(same_verdicts(&old, &new).is_ok(), same, "{to}");
+    }
+    for new in [
+        report(3, goals),
+        report(2, format!("{violated}\n{holds}\n")),
+        report(2, format!("{violated}\n")),
+        report(2, format!("{holds}\n{violated}\n{violated}\n")),
+    ] {
+        assert!(same_verdicts(&old, &new).is_err(), "{}", new.goals);
+    }
 }
 
 #[test]
