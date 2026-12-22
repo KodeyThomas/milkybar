@@ -135,6 +135,24 @@ fn every_setting_and_goal_reaches_the_engine_as_it_is_written() {
 }
 
 #[test]
+fn goals_over_bytes_reach_the_engine_as_they_are_written() {
+    let source = "protocol P {
+        role A { let m = random(Bytes<4>); }
+        role B {}
+        step s { A -> B: m; }
+        verify B { assert m == m; }
+        threat { leak A.m; }
+        goal secrecy A.m;
+        goal agreement B accepts with A on { m };
+        goal never { A.m[0..2] ++ B.m[2..4] == B.m };
+    }";
+    let legacy = parser::parse_str(source).unwrap();
+    let input = plan(source).engine_input;
+    assert_eq!(input.threat, legacy.threat);
+    assert_eq!(described(&input.goals), described(&legacy.goals));
+}
+
+#[test]
 fn a_named_mutable_value_is_bound_in_the_engine() {
     let source = "protocol P {
         role A { secret k = random(u64); }
