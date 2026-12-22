@@ -415,6 +415,15 @@ field. Only the syntax tree tells a `set` from another assignment (`ast::Stmt::A
 that the checker can refuse one for the other (`M0226`). A role has several entries, so
 `milkybar-proto` checks that none sets a field twice.
 
+A role helper leaves the syntax tree before the names are linked. `preview/helper.rs` makes
+`increment` of `Desk` the module function `Desk.increment`, with a further parameter for each
+persistent field that it or a helper it calls uses. One that changes fields returns the structure
+`Desk.increment.outcome` of its result and the new values. A call in a step first keeps that
+structure in a binding `increment@N`, then has a `set` for each field, and then uses the result.
+No source can write these names. The rest of the compiler sees functions and `set` statements only,
+so labels, both engines and the limit of one update on a path apply to a helper without a rule of
+their own.
+
 `Counter` is the structure of that name in `std/counter.mb`, which the loader adds if the protocol
 mentions `Counter` or `be_bytes`. No source can construct one or read its field. A literal is a
 `StructLit`, a comparison compares the two fields, and `c + 1` and `be_bytes(c)` call `next` and

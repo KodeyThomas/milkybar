@@ -11,7 +11,7 @@ const PAGE: &str = "10a-conformance.md";
 
 const SCAN: &str = "Scan of a unified root";
 
-const REFUSED: [(&str, &str, &str, &str); 12] = [
+const REFUSED: [(&str, &str, &str, &str); 11] = [
     ("Residues", "fn f(", "x: Residue<12>", ") {}"),
     ("Rational numbers", "fn f(", "x: Rational<i8>", ") {}"),
     (
@@ -31,12 +31,6 @@ const REFUSED: [(&str, &str, &str, &str); 12] = [
         "",
         "import \"std/curve.mb\" as curve;",
         "",
-    ),
-    (
-        "Role helpers",
-        "protocol P { role A { ",
-        "fn next() -> u64 effects(state) { return 1; }",
-        " } role B {} }",
     ),
     (
         "Handlers",

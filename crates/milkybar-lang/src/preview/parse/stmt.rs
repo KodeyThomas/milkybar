@@ -137,7 +137,7 @@ impl Parser<'_> {
     }
 
     fn update(&mut self, at: Span) -> Result<Stmt, Diagnostic> {
-        if !self.in_protocol {
+        if !(self.in_protocol || self.in_helper) {
             return Err(Diagnostic::error(
                 codes::EFFECT,
                 "`set` changes the state of a role, which only a role can",

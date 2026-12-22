@@ -1,3 +1,4 @@
+use super::helper::Helper;
 use super::parse;
 use crate::span::Span;
 
@@ -23,7 +24,8 @@ pub struct Symbol {
     pub name: String,
     pub span: Span,
     pub extent: Span,
-    /// The roles and then the steps of a protocol, or the functions of a `trait` or an `impl`.
+    /// The roles and then the steps of a protocol, the helpers of a role, or the functions of a
+    /// `trait` or an `impl`.
     pub children: Vec<Self>,
 }
 
@@ -68,7 +70,23 @@ impl ParsedModule {
                 let roles = protocol.roles.iter();
                 let steps = protocol.steps.iter();
                 item.children = roles
-                    .map(|r| Symbol::new(Kind::Role, &r.name, r.span, r.extent))
+                    .enumerate()
+                    .map(|(id, r)| {
+                        let helpers = module.helpers.iter().filter(|helper| helper.role == id);
+                        let mut role = Symbol::new(Kind::Role, &r.name, r.span, r.extent);
+                        role.children = helpers
+                            .map(
+                                |Helper {
+                                     function: f,
+                                     extent,
+                                     ..
+                                 }| {
+                                    Symbol::new(Kind::Function, &f.name, f.span, *extent)
+                                },
+                            )
+                            .collect();
+                        role
+                    })
                     .chain(steps.map(|s| Symbol::new(Kind::Step, &s.name, s.span, s.extent)))
                     .collect();
             }

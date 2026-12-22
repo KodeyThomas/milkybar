@@ -468,6 +468,7 @@ impl<'a, N: Size> Checker<'a, N> {
             return Err(self.errors);
         }
         self.check_struct_cycles();
+        self.find_counter();
         match self.field_slots {
             Some(slots) => self.eval_consts(slots),
             None => self.eval_consts_by_need(),
@@ -2333,7 +2334,6 @@ impl<'a, N: Size> Checker<'a, N> {
 
     fn check_protocol(&mut self, protocol: &Protocol<ast::Stmt, ast::Type>) -> Typed<N> {
         self.enter_group(&protocol.groups);
-        self.enter_counter();
         let mut scopes: Vec<Scope<N>> = protocol.roles.iter().map(|_| Scope::new()).collect();
         let mut edges = Vec::new();
         let setup = self.check_setup(protocol, &mut scopes, &mut edges);

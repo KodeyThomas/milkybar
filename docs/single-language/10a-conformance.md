@@ -37,6 +37,7 @@ Assert what the case expects, on the interpreter and the VM if the program runs.
 | goals | [milkybar-lang/tests/preview_goals.rs](../../crates/milkybar-lang/tests/preview_goals.rs) |
 | group | [milkybar-lang/tests/preview_group.rs](../../crates/milkybar-lang/tests/preview_group.rs) |
 | hashes | [milkybar-lang/tests/preview_hash.rs](../../crates/milkybar-lang/tests/preview_hash.rs) |
+| helpers | [milkybar-proto/tests/helpers.rs](../../crates/milkybar-proto/tests/helpers.rs), several sessions of a protocol on the interpreter and on the VM |
 | counters | [milkybar-lang/tests/preview_state.rs](../../crates/milkybar-lang/tests/preview_state.rs) |
 | state | [milkybar-proto/tests/state.rs](../../crates/milkybar-proto/tests/state.rs), several sessions of a protocol on the interpreter and on the VM |
 | digests | [milkybar-proto/tests/hash.rs](../../crates/milkybar-proto/tests/hash.rs), every session on the interpreter and on the VM under two profiles |
@@ -87,7 +88,12 @@ Assert what the case expects, on the interpreter and the VM if the program runs.
 | C17 | state `c17_the_third_session_of_quota_gets_nothing`, cli `c17_quota_passes_its_test_and_its_property_for_every_input` | |
 | C18 | counters `c18_a_module_function_reads_no_field_of_a_role` | |
 | C19 | direct `c19_a_changed_delivery_rejects_without_failing_the_test` | |
+| C20 | helpers `c20_the_third_ticket_is_not_issued` | |
+| C21 | helpers `c21_a_helper_without_the_permission_names_no_field` | |
+| C22 | helpers `c22_a_pure_helper_cannot_call_one_with_state_even_in_a_dead_branch` | |
+| C23 | helpers `c23_a_helper_has_the_permission_state_and_no_other` | |
 | C25 | typed `c25_a_structure_is_its_fields_in_declaration_order` | |
+| C26 | helpers `c26_two_calls_on_one_path_change_the_field_twice` | |
 | C27 | fields `c27_a_field_wraps_and_a_literal_must_be_canonical`, typed `c27_a_field_wraps_on_the_interpreter_and_the_vm` | |
 | C32 | dispatch `c13_c32_one_sum_serves_every_implementation` | |
 | C35 | polynomial `c35_a_polynomial_has_a_value_and_at_most_one_degree` | |
@@ -183,7 +189,7 @@ Assert what the case expects, on the interpreter and the VM if the program runs.
 | C164 | traits `c164_a_name_finds_the_functions_that_its_module_may_use`, traits `c164_the_signature_and_the_type_of_an_implementation_are_checked` | |
 | C165 | traits `c165_only_its_module_sees_inside_an_opaque_type` | |
 
-C09 and C19 replace a delivery in process, because the preview `run` has no option to change one. C10, C17 and C145 run their sessions in process, because `run` has no option for more than one. The stream reader for C57 to C59 is the test suite's own, because no command reads a stream.
+C09 and C19 replace a delivery in process, because the preview `run` has no option to change one. C10, C17, C20 and C145 run their sessions in process, because `run` has no option for more than one. The stream reader for C57 to C59 is the test suite's own, because no command reads a stream.
 
 ## Waiting
 
@@ -196,7 +202,6 @@ A case is listed once, at the first thing it needs. The stages are those of the 
 | Vectors and matrices | A9 | C33, C34, C42 |
 | Quotient rings and binary fields | A12 | C70, C76, C79 |
 | Groups and pairings | A13 | C65, C68, C71–C73, C78 |
-| Role helpers | B5 | C20–C23, C26 |
 | Handlers | B7 | C14, C24, C40, C84, C100 |
 | Role families | B8, B9 | C47–C52, C80–C83, C85–C89 |
 | Scan of a unified root | R1 Scan | C109, C113, C114, C119–C122, C124 |

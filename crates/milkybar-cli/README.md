@@ -510,6 +510,23 @@ value, and it commits when the entry ends. An entry that rejects changes nothing
 `set` a field once on each path (`M0226`). A public field takes public values, another role cannot
 import a field with `knows` (`M0225`), and no field keeps a nonce (`M0502`). `run` runs one session.
 
+A role can declare functions of its own, which only it can call. One with `effects(state)` after its
+result type reads the persistent fields and changes them with `name = value;`:
+
+```text
+role Desk {
+    state public counter: u64 = 0;
+    fn increment() -> u64 effects(state) { counter = counter + 1; return counter; }
+}
+step issue { Desk { let ticket = increment(); } Desk -> Client: ticket; }
+```
+
+A helper without the list is pure, and cannot name a field or call a helper with the list (`L0464`).
+A call that changes a field is the whole value of a `let`, an assignment or a `return`, or a
+statement, and a `verify` block cannot make one. A field that a helper uses needs its type written.
+Other bindings of the role are passed as arguments. A helper with a contract, with `<..>` parameters
+or with `effects(time)` is `unsupported`.
+
 `Counter` is a number below 2^64 for such a field, and needs no `group` line. It has `c + 1`, which
 rejects the entry at the maximum, the comparisons with another `Counter` and `be_bytes(c)`, its
 eight bytes as a `Bytes<8>`. A literal beside a `Counter` is one, and any other operation is
