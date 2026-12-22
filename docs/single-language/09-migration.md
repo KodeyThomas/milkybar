@@ -20,7 +20,7 @@ Open P1 and P2 independently. P1 captures the current behaviour before touching 
 | P8 | Lowering | P7 | [Direct lowering](09c-lowering.md) for the first fixture, VM and interpreter agree |
 | P9 | CLI | P2, P8 | [Preview commands](09d-cli.md) check, test, build and run both versions of Approval |
 | P10 | Integration | P9 | [Preview gate](10-release.md) passes on a fresh checkout with legacy commands unchanged |
-| P11 | Types and lowering | P9 | [Existing language types](07-types.md) in functions, roles and messages, one family per change: integers, then arrays and structures, then fields. [Wire bytes](SPEC.md#message-and-storage-lifetimes), rejections and traps agree on the VM and interpreter, legacy output unchanged. Fields in messages need an approved encoding first |
+| P11 | Types and lowering | P9 | [Existing language types](07-types.md) in functions, roles and messages, one family per change: integers, then arrays and structures, then fields in their canonical encoding. [Wire bytes](SPEC.md#message-and-storage-lifetimes), rejections and traps agree on the VM and interpreter, legacy output unchanged |
 
 ## Parallel work and later releases
 
