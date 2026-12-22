@@ -2445,9 +2445,15 @@ and then an optional `encoding big_endian` or `encoding little_endian` (M22), wh
 sets the byte order of a value in a message. A field is a type of its module, like a
 struct, so two fields with one modulus stay distinct, also across modules. The operators
 and functions of §4.2 and §4.3 apply. `F::reduce` is resolved through the field, as is
-`alias::F::reduce`. The free ones, such as `inv` and `to_u256`, give way to a function
-of that name in an imported module, and the root cannot define one (L0202). `F::new` and
-`F::value` of M22 are `L0460`, as is a written `Checked<F>`.
+`alias::F::reduce`. `F::new` and `F::value` of M22 are `L0460`.
+
+Built-ins. The free functions of a field, `select`, `len`, `target_isa`, `declassify` and the
+`checked_*` and `saturating_*` functions are items of every module (X8), as is the type
+`Checked<T>`. A call by such a name is always the built-in. `preview/parse/builtin.rs`
+refuses (L0202) a function, constant, table, type, property, import alias or role helper
+with one of these names, in imported modules too, where the legacy language keeps an
+imported `len` or `inv`. Locals, parameters and structure fields may have the names.
+`random` and `reduce` are ordinary names. `len` is the only built-in allowed in a constant.
 
 Any other type reports `L0460` at its own site and is still checked, so callers
 of a `bytes` parameter also see their mismatches. Other constructs outside the

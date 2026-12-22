@@ -1,3 +1,4 @@
+mod builtin;
 mod field;
 mod setup;
 mod stmt;
@@ -31,6 +32,7 @@ pub(super) struct Module {
     pub tests: Vec<TestDef>,
     pub protocol: Option<Protocol<Stmt, Type>>,
     pub unsupported: Vec<Diagnostic>,
+    pub redefined: Vec<Diagnostic>,
 }
 
 pub(super) fn parse(source: &str, base: usize) -> Result<Module, Vec<Diagnostic>> {
@@ -70,6 +72,7 @@ pub(super) fn parse(source: &str, base: usize) -> Result<Module, Vec<Diagnostic>
             tests: Vec::new(),
             protocol: None,
             unsupported: Vec::new(),
+            redefined: Vec::new(),
         },
     };
     if let Err(error) = parser.module() {
@@ -78,7 +81,9 @@ pub(super) fn parse(source: &str, base: usize) -> Result<Module, Vec<Diagnostic>
     if parser.errors.is_empty() {
         Ok(parser.module)
     } else {
-        Err(parser.errors)
+        let mut errors = parser.module.redefined;
+        errors.append(&mut parser.errors);
+        Err(errors)
     }
 }
 
@@ -126,7 +131,8 @@ fn supported(ty: &Type) -> bool {
     match ty {
         Type::Bool | Type::U(_) | Type::Named(_) => true,
         Type::Array(elem, _) => supported(elem),
-        Type::Bytes | Type::Unit | Type::Checked(_) | Type::Qualified(..) => false,
+        Type::Checked(inner) => supported(inner),
+        Type::Bytes | Type::Unit | Type::Qualified(..) => false,
     }
 }
 
@@ -296,6 +302,9 @@ impl Parser<'_> {
     }
 
     fn claim(&mut self, name: &str, at: Span) {
+        if self.redefines_builtin(name, at) {
+            return;
+        }
         if !self.names.insert(name.to_string()) {
             self.errors.push(Diagnostic::error(
                 codes::DUPLICATE,
@@ -552,7 +561,7 @@ impl Parser<'_> {
         }
         let (alias, alias_at) = self.name("an import alias")?;
         self.expect(&TokenKind::Semicolon, "`;`")?;
-        if !self.names.insert(alias.clone()) {
+        if !self.redefines_builtin(&alias, alias_at) && !self.names.insert(alias.clone()) {
             self.errors.push(Diagnostic::error(
                 codes::IMPORT_ALIAS,
                 format!("`{alias}` is already defined"),

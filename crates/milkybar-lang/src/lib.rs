@@ -37,6 +37,10 @@ pub const TARGET_ISA: &str = "target_isa";
 
 pub const DECLASSIFY: &str = "declassify";
 
+pub const LEN: &str = "len";
+
+pub const CHECKED: &str = "Checked";
+
 pub(crate) const USIZE: &str = "usize";
 
 pub fn compile(source: &str) -> Result<ir::Program, Vec<Diagnostic>> {

@@ -1,3 +1,4 @@
+mod builtin;
 mod direct;
 mod dump;
 mod flow;
@@ -5,8 +6,7 @@ pub mod legacy;
 mod sequence;
 mod walk;
 
-use milkybar_lang::field::byte_len;
-use milkybar_lang::ir::{self, BinOp, Builtin, Expr, Place, Stmt, UnOp, expr_type};
+use milkybar_lang::ir::{self, BinOp, Expr, Place, Stmt, UnOp, expr_type};
 use milkybar_lang::preview::{self, BindingKind, Checked, Declaration, Protocol, SetupItem};
 use milkybar_lang::{Diagnostic, SourceMap, Span, Type, U256, codes, pretty_type};
 
@@ -702,6 +702,9 @@ impl Check<'_> {
                     })
             }),
             Expr::Call {
+                name, args, ret, ..
+            } if builtin::is_target_isa(name, args, ret) => true,
+            Expr::Call {
                 name,
                 args,
                 ret,
@@ -714,22 +717,8 @@ impl Check<'_> {
                     && *ret == function.ret
             }
             Expr::Builtin {
-                builtin: Builtin::Field(id, function),
-                args,
-                ty,
-                ..
-            } => (program.fields.get(*id)).is_some_and(|field| {
-                let len = byte_len(field.modulus);
-                let output = function.output(*id, len);
-                let returned = match ty {
-                    Type::Struct(id) if function.is_fallible() => (program.structs.get(*id))
-                        .is_some_and(|def| {
-                            def.is_checked() && def.fields.last().is_some_and(|(_, v)| *v == output)
-                        }),
-                    _ => !function.is_fallible() && *ty == output,
-                };
-                returned && args.iter().map(expr_type).eq(function.params(*id, len))
-            }),
+                builtin, args, ty, ..
+            } => builtin::is_typed(program, *builtin, args, ty),
             Expr::Bool { .. } => true,
             _ => false,
         };
