@@ -2364,6 +2364,13 @@ are in `Checked::properties`, apart from `program.funcs`, so no other consumer m
 them; `Checked::with_properties` adds them back as functions for the secrecy check and
 for evaluation. Those of imported modules are checked and dropped, as tests are.
 
+`property::Domain` orders the inputs of a property (F3) and `Domain::enumerate` runs a
+callback on them, so the interpreter and the VM share the order, the counts and the case
+limit. It steps through the tuples in place rather than indexing them, since a domain can
+have more inputs than fit an integer. `End::Exhaustive` is reached only by completing the
+last tuple; it is not derived from a count. `Domain::new` refuses an input type without an
+enumeration.
+
 A property body is scanned for effects (E4) before it is parsed, because `set x = 1;`
 and `A -> B: x;` are not statements of a pure body and `random(u8)` is not an ordinary
 call. Each one is `L0464` at its own token, in stage `effects`. `random` and `now` are
