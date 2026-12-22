@@ -1,0 +1,179 @@
+import "algebra.mb" as algebra;
+
+pub trait SignedInteger {}
+
+impl<const B: usize> SignedInteger for Int<B> {}
+
+pub opaque struct Rational<I: SignedInteger> {
+    numerator: I,
+    denominator: I
+}
+
+fn magnitude<const B: usize>(x: Int<B>) -> UInt<B> {
+    if x < 0 {
+        return (-(x + 1)) as UInt<B> + 1;
+    }
+    return x as UInt<B>;
+}
+
+fn gcd<const B: usize>(a: UInt<B>, b: UInt<B>) -> UInt<B> {
+    let mut x = a;
+    let mut y = b;
+    for step in 0..2 * B {
+        if y == 0 {
+            return x;
+        }
+        let rest = x % y;
+        x = y;
+        y = rest;
+    }
+    return x;
+}
+
+fn from_lowest<const B: usize>(
+    negative: bool,
+    n: UInt<B>,
+    d: Checked<UInt<B>>
+) -> Result<Rational<Int<B>>, algebra::ArithmeticError> {
+    let limit = (1 as UInt<B>) << (B - 1);
+    let fits = n < limit || (negative && n == limit);
+    if !fits || !d.ok || d.v >= limit {
+        return Result::Err(algebra::ArithmeticError::OutOfRange);
+    }
+    let mut numerator: Int<B> = 0;
+    if negative && n != 0 {
+        numerator = -((n - 1) as Int<B>) - 1;
+    } else {
+        numerator = n as Int<B>;
+    }
+    return Result::Ok(Rational { numerator: numerator, denominator: d.v as Int<B> });
+}
+
+fn product<const B: usize>(
+    negative: bool,
+    a: UInt<B>,
+    b: UInt<B>,
+    c: UInt<B>,
+    d: UInt<B>
+) -> Result<Rational<Int<B>>, algebra::ArithmeticError> {
+    let first = gcd(a, d);
+    let second = gcd(c, b);
+    let n = checked_mul(a / first, c / second);
+    if !n.ok {
+        return Result::Err(algebra::ArithmeticError::OutOfRange);
+    }
+    return from_lowest(negative, n.v, checked_mul(b / second, d / first));
+}
+
+fn sum<const B: usize>(
+    a: Int<2 * B>,
+    b: UInt<B>,
+    c: Int<2 * B>,
+    d: UInt<B>
+) -> Result<Rational<Int<B>>, algebra::ArithmeticError> {
+    let shared = gcd(b, d);
+    let total = a * ((d / shared) as Int<2 * B>) + c * ((b / shared) as Int<2 * B>);
+    let size = magnitude(total);
+    let common = gcd(shared, (size % (shared as UInt<2 * B>)) as UInt<B>);
+    let n = size / (common as UInt<2 * B>);
+    if n >> B != 0 {
+        return Result::Err(algebra::ArithmeticError::OutOfRange);
+    }
+    return from_lowest(total < 0, n as UInt<B>, checked_mul(b / shared, d / common));
+}
+
+impl<const B: usize> Rational<Int<B>> {
+    pub fn new(n: Int<B>, d: Int<B>) -> Result<Self, algebra::ArithmeticError> {
+        if d == 0 {
+            return Result::Err(algebra::ArithmeticError::ZeroDenominator);
+        }
+        return product((n < 0) != (d < 0), magnitude(n), 1, 1, magnitude(d));
+    }
+
+    pub fn numerator(a: Self) -> Int<B> {
+        return a.numerator;
+    }
+
+    pub fn denominator(a: Self) -> Int<B> {
+        return a.denominator;
+    }
+
+    pub fn add(a: Self, b: Self) -> Result<Self, algebra::ArithmeticError> {
+        return sum(
+            a.numerator as Int<2 * B>,
+            a.denominator as UInt<B>,
+            b.numerator as Int<2 * B>,
+            b.denominator as UInt<B>
+        );
+    }
+
+    pub fn sub(a: Self, b: Self) -> Result<Self, algebra::ArithmeticError> {
+        return sum(
+            a.numerator as Int<2 * B>,
+            a.denominator as UInt<B>,
+            -(b.numerator as Int<2 * B>),
+            b.denominator as UInt<B>
+        );
+    }
+
+    pub fn neg(a: Self) -> Result<Self, algebra::ArithmeticError> {
+        return product(a.numerator > 0, magnitude(a.numerator), a.denominator as UInt<B>, 1, 1);
+    }
+
+    pub fn mul(a: Self, b: Self) -> Result<Self, algebra::ArithmeticError> {
+        return product(
+            (a.numerator < 0) != (b.numerator < 0),
+            magnitude(a.numerator),
+            a.denominator as UInt<B>,
+            magnitude(b.numerator),
+            b.denominator as UInt<B>
+        );
+    }
+
+    pub fn div(a: Self, b: Self) -> Result<Self, algebra::ArithmeticError> {
+        if b.numerator == 0 {
+            return Result::Err(algebra::ArithmeticError::DivisionByZero);
+        }
+        return product(
+            (a.numerator < 0) != (b.numerator < 0),
+            magnitude(a.numerator),
+            a.denominator as UInt<B>,
+            b.denominator as UInt<B>,
+            magnitude(b.numerator)
+        );
+    }
+}
+
+impl<const B: usize> algebra::Equal for Rational<Int<B>> {
+    fn equal(a: Self, b: Self) -> bool {
+        return a.numerator == b.numerator && a.denominator == b.denominator;
+    }
+}
+
+fn holds(q: Result<Rational<i8>, algebra::ArithmeticError>, n: i8, d: i8) -> bool {
+    return match q {
+        Result::Ok(q) => q.numerator == n && q.denominator == d,
+        Result::Err(e) => false
+    };
+}
+
+fn fails(
+    q: Result<Rational<i8>, algebra::ArithmeticError>,
+    error: algebra::ArithmeticError
+) -> bool {
+    return match q {
+        Result::Ok(q) => false,
+        Result::Err(e) => e == error
+    };
+}
+
+test "a fraction is stored in lowest terms" {
+    assert(holds(Rational::new(6, -8), -3, 4));
+    assert(holds(Rational::new(0, -5), 0, 1));
+    assert(holds(Rational::new(-128, -128), 1, 1));
+}
+
+test "a fraction outside its type is refused" {
+    assert(fails(Rational::new(1, 0), algebra::ArithmeticError::ZeroDenominator));
+    assert(fails(Rational::new(1, -128), algebra::ArithmeticError::OutOfRange));
+}
