@@ -38,13 +38,13 @@ fn sum<T: Additive, const N: usize>(xs: [T; N]) -> T {
 
 ## Rules and stages
 
-The maintainer must approve constant generics, generic functions and traits before their implementation starts. Three stages are new: operators (A11), quotient rings and binary fields (A12), and groups and pairings (A13).
+The maintainer has approved constant generics, generic functions and traits. Traits start once structured messages and variants (B2, B3) and wide integers (A3) are complete, because `Field` returns an `Option` and `PrimeField` returns a `UInt`. Three stages are new: operators (A11), quotient rings and binary fields (A12), and groups and pairings (A13).
 
 | Rule | Subject | Stage | Needs first | Cases |
 |---|---|---|---|---|
 | M1, M9 and G4 amendments, M12 | Constant parameters, expression equality, `where` | Constant generics (A4) | Numeric layout (A1) | C63, C64 |
 | M15, instance limits in M14 | Inference, explicit arguments, name lookup | Generic functions (A5) | Constant generics | C67 |
-| M2, M3 and M7 amendments, M13, M14, M17 | Associated items, coherence, opaque types, equality | Traits (A6) | Generic functions | C65, C66, C69 |
+| M2, M3 and M7 amendments, M13, M14, M17 | Associated items, coherence, opaque types, equality | Traits (A6) | Generic functions, structured messages (B2), variants (B3), wide integers (A3) | C65, C66, C69 |
 | M11 amendment, M16 | Operators | Operators (A11) | Traits | C68, C69 |
 | M5 amendment, M22 for residues, M23 | Wide and runtime moduli | Residues (A7) | Wide integers (A3), operators | C63, C74, C75 |
 | M22 for named fields | Field moduli above 256 bits, byte order clause, draws | Wide integers (A3) | Numeric layout | C74, C77 |
