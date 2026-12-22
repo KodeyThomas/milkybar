@@ -15,7 +15,7 @@ use milkybar_lang::wide::WideInt;
 use milkybar_lang::{
     Bits, Diagnostic, IntType, Label, Severity, SourceMap, Span, codes, contract, ir, secrecy,
 };
-use milkybar_lower::{EntryShape, LowerError, LoweredSet, lower_entries};
+use milkybar_lower::{EntryShape, LowerError, LoweredSet, Lowerer};
 use milkybar_vm::Profile;
 
 use super::{Action, Global, Plan, Transition, invalid};
@@ -171,10 +171,11 @@ impl<'p> Direct<'p> {
     }
 
     pub fn lower(&self, profile: &Profile) -> Result<Artifacts, Vec<LowerError>> {
+        let lowerer = Lowerer::new(&self.program);
         let lower = |symbols: &mut dyn Iterator<Item = &str>| {
             let entries: Vec<_> = symbols.map(|symbol| (symbol, EntryShape::new())).collect();
             (!entries.is_empty())
-                .then(|| lower_entries(&self.program, &entries, profile))
+                .then(|| lowerer.entries(&entries, profile))
                 .transpose()
         };
         let roles: Vec<Option<LoweredSet>> = (self.roles.iter())
@@ -1366,7 +1367,9 @@ mod tests {
             let options = InterpOptions::default();
             let interpreted = interpret(&program, &options, "copy", &[buffer]);
             let profile = Profile::default_profile();
-            let set = lower_entries(&program, &[("copy", EntryShape::new())], &profile).unwrap();
+            let set = Lowerer::new(&program)
+                .entries(&[("copy", EntryShape::new())], &profile)
+                .unwrap();
             let artifacts = Artifacts::direct(source.sources().clone(), vec![Some(set)], None);
             let compiled = Vm::new(&artifacts, profile).execute("copy", &[buffer]);
             assert_eq!(compiled, interpreted, "{buffer:?}");

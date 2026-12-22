@@ -17,5 +17,10 @@ pub fn work_counts() {
             "count reachability-traversals {}",
             milkybar_lower::reachability_traversals()
         );
+        eprintln!(
+            "count primitive-scans {}",
+            milkybar_lower::primitive_scans()
+        );
+        eprintln!("count artifact-passes {}", milkybar_vm::artifact_passes());
     }
 }
