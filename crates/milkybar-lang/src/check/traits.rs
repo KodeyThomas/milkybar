@@ -1,7 +1,7 @@
 use std::collections::BTreeMap;
 use std::sync::Arc;
 
-use super::generic::{Argument, Binding, Found, bindings, symbolic};
+use super::generic::{Argument, Binding, Found, MAX_NESTING, bindings, symbolic};
 use super::length::{Item, Order};
 use super::{Checker, ExprFlow, Resolved, Scope, Signature};
 use crate::ast::{
@@ -80,7 +80,8 @@ pub(super) struct Traits<'a, N> {
     pub impls: Vec<Vec<usize>>,
     pub inherent: Vec<usize>,
     open: Vec<Goal<N>>,
-    chosen: BTreeMap<(Type<N>, usize), Evidence<'a, N>>,
+    /// By type, trait and the definition whose bounds the answer depends on.
+    chosen: BTreeMap<(Type<N>, usize, usize), Evidence<'a, N>>,
     /// The functions that the calls through a type or a trait reach.
     pub reached: Vec<(Span, String)>,
 }
@@ -276,12 +277,20 @@ impl<'a, N: Size> Checker<'a, N> {
         }
     }
 
-    fn is_subject(&self, path: &str) -> bool {
-        self.traits.ids.contains_key(path)
-            || self.is_type_param(path)
-            || self.is_type(path)
-            || ast::Type::scalar(path).is_some()
-            || (path.rsplit_once("::")).is_some_and(|(head, _)| self.is_subject(head))
+    fn is_subject(&self, mut path: &str) -> bool {
+        loop {
+            if self.traits.ids.contains_key(path)
+                || self.is_type_param(path)
+                || self.is_type(path)
+                || ast::Type::scalar(path).is_some()
+            {
+                return true;
+            }
+            let Some((head, _)) = path.rsplit_once("::") else {
+                return false;
+            };
+            path = head;
+        }
     }
 
     /// Whether `name` in the signature of a definition starts with a type or a trait.
@@ -504,17 +513,25 @@ impl<'a, N: Size> Checker<'a, N> {
 
     /// Whether every part of `ty` has an equality, which may be an implementation of `Equal`.
     fn has_equality(&mut self, ty: &Type<N>, equal: usize) -> bool {
+        self.parts_have_equality(ty, equal, &mut Vec::new())
+    }
+
+    fn parts_have_equality(&mut self, ty: &Type<N>, equal: usize, seen: &mut Vec<usize>) -> bool {
         if self.is_equatable(ty) {
             return true;
         }
         match ty {
             _ if self.is_point(ty) => false,
-            Type::Param(_) => self.quietly(|this| this.assumed(ty, equal)).is_some(),
-            Type::Array(elem, _) => self.has_equality(elem, equal),
-            Type::Struct(id) if self.is_opaque(*id) => self.fitting(ty, equal).is_some(),
+            Type::Param(_) => self.assumed(ty, equal).is_some(),
+            Type::Array(elem, _) => self.parts_have_equality(elem, equal, seen),
+            Type::Struct(id) if seen.contains(id) => true,
+            Type::Struct(id) if self.is_opaque(*id) => self
+                .quietly(|this| this.implementation(ty, equal, Span::new(0, 0)))
+                .is_some(),
             Type::Struct(id) => {
+                seen.push(*id);
                 let fields = self.structs[*id].fields.clone();
-                fields.iter().all(|(_, ty)| self.has_equality(ty, equal))
+                (fields.iter()).all(|(_, ty)| self.parts_have_equality(ty, equal, seen))
             }
             _ => false,
         }
@@ -601,12 +618,13 @@ impl<'a, N: Size> Checker<'a, N> {
             let assumed = self.assumed(ty, of);
             return assumed.or_else(|| self.missing(ty, of, span));
         }
-        let key = (ty.clone(), of);
+        let key = (ty.clone(), of, self.bounds_scope(ty));
         if let Some(known) = self.traits.chosen.get(&key) {
             return Some(known.clone());
         }
         let Some((at, found)) = self.fitting(ty, of) else {
-            if self.is_library_trait(of, EQUAL) {
+            let is_opaque = matches!(ty, Type::Struct(id) if self.is_opaque(*id));
+            if self.is_library_trait(of, EQUAL) && !is_opaque {
                 if self.is_equatable(ty) {
                     return Some(Evidence::Equality);
                 }
@@ -628,9 +646,7 @@ impl<'a, N: Size> Checker<'a, N> {
             })
         })?;
         let evidence = Evidence::Impl(at, bound);
-        if !N::SYMBOLIC {
-            self.traits.chosen.insert(key, evidence.clone());
-        }
+        self.traits.chosen.insert(key, evidence.clone());
         Some(evidence)
     }
 
@@ -749,11 +765,16 @@ impl<'a, N: Size> Checker<'a, N> {
         };
         let imp = &self.ast.impls[at];
         if let (Type::Field(id), true) = (ty, imp.all_fields && item == MODULUS) {
-            let name = self.fields[*id].name.as_str();
+            let name = self.fields[*id].name.clone();
             let decl = self.ast.fields.iter().position(|f| f.name == name)?;
             self.demand(Item::Field(decl));
             if !self.field_ok[*id] {
                 self.unsettled = true;
+                if self.errors.is_empty() {
+                    let message = format!("the modulus of `{name}` depends on itself");
+                    self.errors
+                        .push(Diagnostic::error(codes::RECURSION, message, span));
+                }
                 return None;
             }
             return Some(self.fields[*id].modulus().into());
@@ -773,6 +794,12 @@ impl<'a, N: Size> Checker<'a, N> {
     }
 
     fn subject(&mut self, prefix: &str, span: Span) -> Option<Subject<N>> {
+        if prefix.matches("::").count() > MAX_NESTING {
+            let message = format!("a path has more than {MAX_NESTING} names");
+            self.errors
+                .push(Diagnostic::error(codes::LIMIT, message, span));
+            return None;
+        }
         if let Some(&id) = self.traits.ids.get(prefix) {
             return Some(Subject::Trait(id));
         }
@@ -933,6 +960,16 @@ impl<'a, N: Size> Checker<'a, N> {
         Some((ty, of, item))
     }
 
+    /// Reports `name` if nothing did, so that no statement is dropped without an error.
+    pub(super) fn or_unresolved<T>(&mut self, name: &str, span: Span, out: Option<T>) -> Option<T> {
+        if out.is_none() && self.errors.is_empty() {
+            let message = format!("cannot resolve `{name}`");
+            self.errors
+                .push(Diagnostic::error(codes::UNKNOWN_NAME, message, span));
+        }
+        out
+    }
+
     pub(super) fn member_type(&mut self, name: &str, span: Span) -> Option<Type<N>> {
         let (ty, of, item) = self.associated(name, Need::Type, span)?;
         self.project(&ty, of, item, span)
@@ -952,7 +989,7 @@ impl<'a, N: Size> Checker<'a, N> {
 
     /// The kind of an associated constant, if every trait that could supply it agrees.
     pub(super) fn member_kind(&self, name: &str) -> Option<ConstKind> {
-        if !self.is_member(name) {
+        if !self.is_member(name) || name.matches("::").count() > MAX_NESTING {
             return None;
         }
         let (prefix, item) = name.rsplit_once("::")?;

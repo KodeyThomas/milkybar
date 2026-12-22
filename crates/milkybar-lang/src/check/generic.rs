@@ -16,7 +16,7 @@ use crate::span::{Diagnostic, Span};
 use crate::types::{Bits, Type};
 
 const MAX_INSTANCES: usize = 4096;
-const MAX_NESTING: usize = 64;
+pub(super) const MAX_NESTING: usize = 64;
 const MAX_TYPE_LEN: usize = 1 << 14;
 
 #[derive(Debug, Clone)]
@@ -181,7 +181,8 @@ impl<'a, N: Size> Checker<'a, N> {
                     return self.this_type().cloned();
                 }
                 if self.is_member(name) {
-                    return self.member_type(name, span);
+                    let ty = self.member_type(name, span);
+                    return self.or_unresolved(name, span, ty);
                 }
                 self.refuse_type_param(name, "a type", span);
             }
@@ -975,7 +976,10 @@ impl<'a, N: Size> Checker<'a, N> {
         span: Span,
     ) -> Option<usize> {
         let ast = self.ast;
-        let is_open = bound.iter().any(|b| self.is_open(&b.value));
+        let is_open = bound.iter().any(|b| match &b.value {
+            Argument::Type(ty) => self.is_open(ty),
+            Argument::Const(_) => false,
+        });
         let scope = if is_open { self.definition.id } else { 0 };
         let key = (decl, arguments(&bound), scope);
         if let Some(&id) = self.instance_ids.get(&key) {
@@ -1006,20 +1010,29 @@ impl<'a, N: Size> Checker<'a, N> {
         Some(id)
     }
 
-    /// Whether the bounds of a definition may decide what a part of `argument` is.
-    fn is_open(&self, argument: &Argument<N>) -> bool {
-        let Argument::Type(ty) = argument else {
-            return false;
-        };
+    /// Whether the bounds of a definition may decide what a part of `ty` is.
+    fn is_open(&self, ty: &Type<N>) -> bool {
         match ty {
             Type::Param(_) => true,
-            Type::Array(elem, _) => self.is_open(&Argument::Type((**elem).clone())),
+            Type::Array(elem, _) => self.is_open(elem),
             Type::Struct(id) => match self.struct_instances.get(id) {
-                Some(instance) => instance.args.iter().any(|arg| self.is_open(arg)),
+                Some(instance) => instance.args.iter().any(|arg| match arg {
+                    Argument::Type(ty) => self.is_open(ty),
+                    Argument::Const(_) => false,
+                }),
                 None => (self.checked.iter().find(|(_, checked)| checked == id))
-                    .is_some_and(|(inner, _)| self.is_open(&Argument::Type(inner.clone()))),
+                    .is_some_and(|(inner, _)| self.is_open(inner)),
             },
             _ => false,
+        }
+    }
+
+    /// The definition whose bounds decide what `ty` is, or 0 if none does.
+    pub(super) fn bounds_scope(&self, ty: &Type<N>) -> usize {
+        if self.is_open(ty) {
+            self.definition.id
+        } else {
+            0
         }
     }
 

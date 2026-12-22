@@ -140,6 +140,21 @@ impl algebra::Additive for u64 {
 }
 
 #[test]
+fn a_part_without_equality_leaves_the_whole_without_one() {
+    let head = "import \"std/algebra.mb\" as algebra;
+opaque struct Key { v: u8 }
+struct Held { k: Key }
+fn same<T: algebra::Equal>(a: T) -> bool { return T::equal(a, a); }\n";
+    for ty in ["Key", "Held"] {
+        for call in [format!("{ty}::equal(x, x)"), "same(x)".to_string()] {
+            let source = format!("{head}fn f(x: {ty}) -> bool {{ return {call}; }}");
+            let message = format!("`{ty}` does not implement");
+            rejects(&source, codes::MISSING_IMPL, &call, &message);
+        }
+    }
+}
+
+#[test]
 fn operators_do_not_reach_an_implementation_yet() {
     let generic = "import \"std/algebra.mb\" as algebra;\n".to_string();
     for (body, code) in [
@@ -732,4 +747,65 @@ fn g() -> u64 { return E::h(); }";
         "E::h()",
         "`E` has no function `h`",
     );
+}
+
+#[test]
+fn a_question_is_answered_once_however_often_it_is_asked() {
+    let mut source = String::from(
+        "trait A {} trait B {}
+struct Leaf {} impl A for Leaf {} impl B for Leaf {}
+struct Nest<T> { inner: T }
+impl<T: A + B> A for Nest<T> {} impl<T: A + B> B for Nest<T> {}
+fn needs<T: A + B>(x: T) -> u64 { return 1; }\n",
+    );
+    let nested = |inner: &str| format!("{}{inner}{}", "Nest<".repeat(50), ">".repeat(50));
+    let (leaf, open) = (nested("Leaf"), nested("T"));
+    source += &format!("fn f(x: {leaf}) -> u64 {{ return needs(x); }}\n");
+    source += &format!("fn g<T: A + B>(x: {open}) -> u64 {{ return needs(x); }}\n");
+    accepts(&source);
+
+    let mut source = String::from("import \"std/algebra.mb\" as algebra;\n");
+    source += "opaque struct K { v: u8 }\nstruct S0 { a: K }\n";
+    for level in 1..=50 {
+        let inner = level - 1;
+        source += &format!("struct S{level} {{ a: S{inner}, b: S{inner} }}\n");
+    }
+    source += "fn f(x: S50) -> bool { return x == x; }";
+    rejects(
+        &source,
+        codes::TYPE_MISMATCH,
+        "x == x",
+        "`S50` does not support equality",
+    );
+}
+
+#[test]
+fn a_name_that_cannot_end_is_an_error() {
+    let long = |name: &str| format!("{name}{}", "::X".repeat(10_000));
+    let head = "trait A { type X; }\n";
+    let path = long("T");
+    let source = format!("{head}fn f<T: A>(x: {path}) -> u64 {{ return 1; }}");
+    rejects(&source, codes::LIMIT, "x", "more than 64 names");
+    for value in [long("T"), format!("{}()", long("T"))] {
+        let source = format!("{head}fn f<T: A>() -> u64 {{ return {value}; }}");
+        rejects(&source, codes::LIMIT, &value, "more than 64 names");
+    }
+    for source in [
+        "field F = F::MODULUS + 2;",
+        "const N: UInt<512> = F::MODULUS;\nfield F = N;",
+        "fn f(x: UInt<word_bits(F::MODULUS)>) -> u64 { return 1; }\nfield F = N;\nconst N: u256 = F::MODULUS;",
+    ] {
+        let source = format!("import \"std/algebra.mb\" as algebra;\n{source}");
+        assert!(load(&[("main.mb", &source)]).checked.is_err(), "{source}");
+    }
+    let source = "import \"std/algebra.mb\" as algebra;
+trait Wire { const SIZE: usize; }
+struct S {}
+impl Wire for S { const SIZE: usize = N; }
+const N: usize = 4;
+fn f(x: UInt<word_bits(F::MODULUS)>, y: [u8; S::SIZE]) -> u64 { return len(y); }
+field F = M;
+const M: u256 = 17u256;
+fn g() -> u64 { return f(3u256, [0; N]); }";
+    accepts(source);
 }

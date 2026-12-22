@@ -738,7 +738,8 @@ impl<'a, N: Size> Checker<'a, N> {
         if let ast::Type::Named(name) = t
             && self.is_member(name)
         {
-            return self.member_type(name, span);
+            let ty = self.member_type(name, span);
+            return self.or_unresolved(name, span, ty);
         }
         match t {
             ast::Type::U(b) => Some(Type::U(*b)),
@@ -2731,7 +2732,8 @@ impl<'a, N: Size> Checker<'a, N> {
                 } else if self.binding(name).is_some() {
                     self.parameter(name, expected.as_ref(), *span)?
                 } else if self.is_member(name) {
-                    let value = self.member_constant(name, *span)?;
+                    let value = self.member_constant(name, *span);
+                    let value = self.or_unresolved(name, *span, value)?;
                     self.exact_operand(name, value, expected.as_ref(), *span)?
                 } else if self.const_ids.contains_key(name) {
                     let ty = self
@@ -2832,7 +2834,9 @@ impl<'a, N: Size> Checker<'a, N> {
                 span,
             } if self.is_member(name) => {
                 let flow = ExprFlow { scope, edges };
-                self.member_call((name, type_args, args), *span, expected.as_ref(), flow)?
+                let call =
+                    self.member_call((name, type_args, args), *span, expected.as_ref(), flow);
+                self.or_unresolved(name, *span, call)?
             }
             ast::Expr::Call { name, span, .. } if self.is_type_param(name) => {
                 self.refuse_type_param(name, "a function", *span);
