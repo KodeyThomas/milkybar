@@ -159,7 +159,7 @@ pub const REGISTRY: &[Code] = &[
     Code {
         code: LANG_UNEXPECTED_CHAR,
         title: "unexpected character",
-        explanation: "The lexer met a character that starts no token of the implementation language. Remove it.",
+        explanation: "The lexer met a character that starts no token of the implementation language. Remove it. In a unified file it can also be a carriage return without a line feed, which some editors show as a line break. End the line with a line feed or with both.",
     },
     Code {
         code: LANG_BAD_INT_LITERAL,

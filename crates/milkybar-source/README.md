@@ -22,8 +22,11 @@ carry their own file and position.
 the P4 comparison path and the Preview checker. It preserves literal spelling
 in `Token::text` and keeps `0x` literals as `Hex` without deciding whether
 they are integers or bytes, so each legacy frontend keeps its own meaning.
-Plain strings may hold any UTF-8; byte strings are ASCII. Precedence follows
-SPEC X2. A chain of operators, casts or postfix forms counts towards
-`MAX_DEPTH` like nesting does, because it builds a tree of the same height.
+A carriage return without a line feed is an error anywhere in the text (SPEC
+L2). It is reported alone and once, because a file that ends every line with one
+would otherwise repeat its whole text for each. Plain strings may hold any other
+UTF-8; byte strings are ASCII. Precedence follows SPEC X2. A chain of operators,
+casts or postfix forms counts towards `MAX_DEPTH` like nesting does, because it
+builds a tree of the same height.
 Neither legacy parser uses it; comparison tests in `milkybar-lang` check its
 normalized trees against both.

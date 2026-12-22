@@ -256,6 +256,38 @@ fn c04_c05_c06_name_and_syntax_cases_keep_their_sites() {
 }
 
 #[test]
+fn c161_only_unified_commands_reject_a_lone_carriage_return() {
+    let ws = Workspace::new("carriage-return");
+    let hidden = "// note\rfn g() -> bool { return x; }\n";
+    let source = hidden.to_string() + &example("approval.mb");
+    ws.write("approval.mb", &source);
+    for command in [
+        "check approval.mb --unified",
+        "test approval.mb --unified",
+        "build approval.mb --unified --out built",
+        "run approval.mb --unified",
+    ] {
+        let stream = ws.stream(command);
+        assert_eq!(stream.sites(), [("parse", "L0002", 1, 8)], "{command}");
+        let site = stream.diagnostics[0].site.clone().unwrap();
+        assert_eq!((site.start, site.end), (7, 8), "{command}");
+    }
+    ws.write("approval.mb", &example("approval.mb").replace('\n', "\r\n"));
+    assert_eq!(ws.passes("run approval.mb --unified"), TRANSCRIPT);
+
+    let rules = "fn f() -> bool {\rreturn true; }\ntest \"a\rb\" { assert(f()); }\n";
+    ws.write("legacy.mb", &(hidden.to_string() + rules));
+    ws.passes("lang check legacy.mb");
+    assert!(ws.passes("lang test legacy.mb").contains("ok: a\rb"));
+
+    let schnorr = fs::read_to_string(repo_root().join("examples/schnorr.mb")).unwrap();
+    ws.write("schnorr.mb", &schnorr);
+    let expected = ws.passes("check schnorr.mb");
+    ws.write("schnorr.mb", &(hidden.to_string() + &schnorr + "\r"));
+    assert_eq!(ws.passes("check schnorr.mb"), expected);
+}
+
+#[test]
 fn c07_a_skipped_call_does_not_reject() {
     let ws = Workspace::new("skip");
     ws.write(
