@@ -611,6 +611,17 @@ pub fn parse_expression_at(
     Ok((expr, parser.pos))
 }
 
+/// Parses one operand, so an operator after it is left unread.
+pub fn parse_operand_at(tokens: &[Token<'_>], pos: usize) -> Result<(Expr, usize), ScanDiagnostic> {
+    let mut parser = Parser {
+        tokens,
+        pos,
+        depth: 0,
+    };
+    let expr = parser.parse_postfix()?;
+    Ok((expr, parser.pos))
+}
+
 fn describe(token: &Token<'_>) -> String {
     match &token.kind {
         TokenKind::Ident(name) => format!("identifier `{name}`"),

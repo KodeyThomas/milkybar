@@ -1,10 +1,13 @@
+mod field;
+
 use std::collections::HashSet;
 use std::ops::Range;
 
 use milkybar_source::scan::{self, ExprKind, ScanDiagnostic, Token, TokenKind};
 
 use crate::ast::{
-    BinOp, Block, Expr, FuncDef, Import, Length, Param, Stmt, StructDef, TestDef, Type, UnOp,
+    BinOp, Block, Expr, FieldDecl, FuncDef, Import, Length, Param, Stmt, StructDef, TestDef, Type,
+    UnOp,
 };
 use crate::preview::{Action, Protocol, Role, Step, Verify};
 use crate::span::{Diagnostic, Span};
@@ -18,6 +21,7 @@ const RESERVED: &[&str] = &[
 
 pub(super) struct Module {
     pub imports: Vec<Import>,
+    pub fields: Vec<FieldDecl>,
     pub structs: Vec<StructDef>,
     pub funcs: Vec<FuncDef>,
     pub properties: Vec<FuncDef>,
@@ -53,6 +57,7 @@ pub(super) fn parse(source: &str, base: usize) -> Result<Module, Vec<Diagnostic>
         errors: Vec::new(),
         module: Module {
             imports: Vec::new(),
+            fields: Vec::new(),
             structs: Vec::new(),
             funcs: Vec::new(),
             properties: Vec::new(),
@@ -419,8 +424,16 @@ impl Parser<'_> {
     }
 
     fn expr(&mut self) -> Result<Expr, Diagnostic> {
+        let parsed = scan::parse_expression_at(&self.tokens, self.pos);
+        self.converted(parsed)
+    }
+
+    fn converted(
+        &mut self,
+        parsed: Result<(scan::Expr, usize), ScanDiagnostic>,
+    ) -> Result<Expr, Diagnostic> {
         let start = self.pos;
-        let (expr, next) = scan::parse_expression_at(&self.tokens, start).map_err(diagnostic)?;
+        let (expr, next) = parsed.map_err(diagnostic)?;
         self.pos = next;
         let trailing = (self.tokens[start..next].windows(2))
             .find(|pair| pair[0].kind == TokenKind::Comma && pair[1].kind == TokenKind::RParen);
@@ -469,10 +482,12 @@ impl Parser<'_> {
                 self.function(public)?;
             } else if self.word("struct") {
                 self.structure(public)?;
+            } else if self.word("field") {
+                self.field(public)?;
             } else if public {
                 return Err(Diagnostic::error(
                     codes::PUB_MISPLACED,
-                    "only a function or a struct can be `pub`",
+                    "only a function, a struct or a field can be `pub`",
                     at,
                 ));
             } else if self.word("test") {
@@ -490,7 +505,7 @@ impl Parser<'_> {
             } else if let TokenKind::Ident(word) = self.kind()
                 && matches!(
                     word.as_str(),
-                    "const" | "table" | "field" | "type" | "enum" | "trait" | "impl"
+                    "const" | "table" | "type" | "enum" | "trait" | "impl"
                 )
             {
                 return Err(unsupported(&format!("a `{word}` item"), at));

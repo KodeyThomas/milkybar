@@ -2,7 +2,7 @@ use crate::ast::*;
 use crate::codes;
 use crate::span::{Diagnostic, Span};
 use crate::token::{Token, TokenKind};
-use crate::types::{Bits, Label};
+use crate::types::{Bits, ByteOrder, Label};
 
 pub fn parse(tokens: &[Token]) -> Result<Program, Vec<Diagnostic>> {
     Parser::new(tokens).parse_program()
@@ -189,6 +189,7 @@ impl<'t> Parser<'t> {
             public,
             modulus,
             cert,
+            encoding: ByteOrder::default(),
             span: self.span_from(start),
         })
     }
