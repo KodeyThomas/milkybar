@@ -135,14 +135,9 @@ impl Emitter<'_> {
         });
         let file = dest.display().to_string();
         let shared = if self.legacy_sidecars {
-            ArtifactSidecar::inline(self.sources, &set.artifact, &set.functions, &set.source_map)
+            ArtifactSidecar::inline(self.sources, set.sites())
         } else {
-            let (shared, map) = ArtifactSidecar::with_shared_map(
-                self.sources,
-                &set.artifact,
-                &set.functions,
-                &set.source_map,
-            );
+            let (shared, map) = ArtifactSidecar::with_shared_map(self.sources, set.sites());
             plan.push(Planned {
                 dest: map_path(&file).into(),
                 bytes: map.into_bytes(),
@@ -152,7 +147,7 @@ impl Emitter<'_> {
         for m in &set.entries {
             plan.push(Planned {
                 dest: sidecar_path(&file, Some(&m.symbol)).into(),
-                bytes: sidecar_json(&shared, m, self.source_path).into_bytes(),
+                bytes: sidecar_json(&shared, m, self.source_path, &[]).into_bytes(),
             });
         }
         format!("{} bytes in {file}", set.bytes.len())

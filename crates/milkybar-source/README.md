@@ -11,6 +11,10 @@ are computed only during rendering. `FileSpan::merge` rejects spans from
 different files, and `Registry::validate` rejects inverted or out-of-range
 spans.
 
+A file can also be added without its text, for a build that records only sites.
+`Registry::record` then gives an offset its line and character column, and a span
+is valid if its start is recorded.
+
 `Diagnostic` carries severity, original code, stage, primary span, related
 spans, help and a discipline classification. `diagnostic_json_v2` emits the
 `diagnostic` record of the unified JSONL v2 schema (SPEC O4), and `Stage` is

@@ -9,27 +9,51 @@ use milkybar_lang::contract::source_name;
 use milkybar_lang::ir::Blame;
 use milkybar_lang::preview::{counter::is_increment, encodes_operand};
 use milkybar_lang::value::Value;
-use milkybar_lang::{Span, U256};
-use milkybar_lower::{Manifest, RejectTag, source_trap};
+use milkybar_lang::{Diagnostic, SourceMap, Span, U256};
+use milkybar_lower::{Manifest, RejectTag, Sites, source_trap};
 use milkybar_proto::drive::{Abort, Schedule, Session, Stop};
 use milkybar_proto::encoding::Encoding;
 use milkybar_proto::plan::Direct;
 use milkybar_proto::{Backend, Channel, EntryKind, Ty, slots_len};
 use milkybar_vm::outcome::TrapKind;
-use milkybar_vm::{Outcome, Profile, VerifiedArtifact};
+use milkybar_vm::{Outcome, Profile};
 use rand_core::RngCore;
 
-use super::report::Status;
+use super::report::{Finding, Status};
+use super::{blamed, called_from, has_open_calls};
+
+pub struct Entry<'a> {
+    pub manifest: &'a Manifest,
+    pub code: Sites<'a>,
+    /// Whether the code and the manifest have sites, and not only lines of the root.
+    pub has_sites: bool,
+}
+
+pub type Entries<'a> = HashMap<&'a str, Entry<'a>>;
+
+impl Entry<'_> {
+    /// Where the source declares what it runs.
+    pub fn declared(&self) -> Option<Span> {
+        let function = self.code.function(&self.manifest.symbol);
+        function.filter(|_| self.has_sites).map(|f| f.span)
+    }
+
+    fn traced(&self, finding: Finding, call: &Call, profile: &Profile) -> Finding {
+        let entry = self.manifest.function_index;
+        called_from(finding, self.code.open_calls(entry, &call.args, profile))
+    }
+}
 
 pub struct Runnable<'a> {
     pub protocol: &'a str,
+    pub sources: &'a SourceMap,
     pub schedule: Schedule<'a>,
     pub entries: Entries<'a>,
     pub draw_lens: Vec<usize>,
     pub draw_sites: HashMap<Span, usize>,
     pub unencodable: HashMap<(&'a str, u64), usize>,
-    /// The root line of each assertion over the whole protocol.
-    pub global_lines: Vec<String>,
+    /// The site where each message is sent, if it is known.
+    pub sent: HashMap<usize, Span>,
 }
 
 /// What a run is asked to do besides an ordinary session.
@@ -226,6 +250,56 @@ impl Cause {
             Self::Fault(message) => (Status::Failed, codes::VM_STOPPED, message.clone()),
         }
     }
+
+    /// Reports it as `described`, at the place where the entry stopped, with the calls that led
+    /// there and the operator that answers for it.
+    pub fn placed(
+        &self,
+        (status, code, message): (Status, &'static str, String),
+        entries: &Entries,
+        sources: &SourceMap,
+        profile: &Profile,
+    ) -> Finding {
+        match self {
+            Self::Rejected { call, tag } => {
+                let entry = &entries[call.symbol.as_str()];
+                if entry.has_sites {
+                    let mut finding =
+                        Finding::at(status, Diagnostic::error(code, message, tag.span));
+                    finding.diagnostic.notes.extend(blamed(tag.blame));
+                    return entry.traced(finding, call, profile);
+                }
+                let root = sources.paths().next().unwrap_or_default();
+                let message = match root_line(sources, tag) {
+                    0 => message,
+                    line => format!("{message} (`{root}` line {line})"),
+                };
+                Finding::unplaced(status, code, message)
+            }
+            Self::Stopped { call, outcome } => {
+                let entry = &entries[call.symbol.as_str()];
+                if !entry.has_sites {
+                    return Finding::unplaced(status, code, message);
+                }
+                let trapped = match outcome {
+                    Outcome::Trap { pc, .. } => entry.code.span_at(*pc),
+                    _ => None,
+                };
+                let at = trapped.or_else(|| entry.declared());
+                let finding = Finding::placed_if(status, code, message, at);
+                if has_open_calls(outcome) {
+                    entry.traced(finding, call, profile)
+                } else {
+                    finding
+                }
+            }
+            Self::Blocked { .. } | Self::Fault(_) => Finding::unplaced(status, code, message),
+        }
+    }
+}
+
+fn root_line(sources: &SourceMap, tag: &RejectTag) -> usize {
+    sources.root_line(tag.span.start).unwrap_or_default()
 }
 
 fn unencodable_point(
@@ -248,8 +322,6 @@ pub fn is_exhausted(outcome: &Outcome) -> bool {
     }
 }
 
-pub type Entries<'a> = HashMap<&'a str, (&'a VerifiedArtifact, &'a Manifest)>;
-
 /// Runs one entry on the VM and sets the gas it used.
 pub fn call(
     entries: &Entries,
@@ -259,13 +331,14 @@ pub fn call(
     gas: &mut u64,
 ) -> Result<Vec<u8>, Cause> {
     let fault = |reason: String| Cause::Fault(format!("`{symbol}`: {reason}"));
-    let (artifact, manifest) = (entries.get(symbol)).ok_or_else(|| fault("no artifact".into()))?;
+    let Entry { manifest, code, .. } =
+        (entries.get(symbol)).ok_or_else(|| fault("no artifact".into()))?;
     let byte = |&b: &u8| Value::Int(U256::from_u64(u64::from(b)));
     let values: Vec<_> = (args.iter())
         .map(|arg| Value::Array(arg.iter().map(byte).collect()))
         .collect();
     let words = (manifest.encode_args(&values)).map_err(|e| fault(e.to_string()))?;
-    let outcome = artifact
+    let outcome = (code.artifact)
         .execute(manifest.function_index, &words, profile)
         .map_err(|e| fault(e.to_string()))?;
     *gas = outcome.gas_used();
@@ -344,6 +417,21 @@ impl Runnable<'_> {
         }
     }
 
+    /// What each cause of `run` tells the author.
+    pub fn findings(&self, causes: &[Cause], profile: &Profile) -> Vec<Finding> {
+        (causes.iter())
+            .map(|cause| {
+                let described = cause.describe(self, profile);
+                if let Cause::Blocked { message: sent, .. } = cause {
+                    let (status, code, message) = described;
+                    let at = self.sent.get(sent).copied();
+                    return Finding::placed_if(status, code, message, at);
+                }
+                cause.placed(described, &self.entries, self.sources, profile)
+            })
+            .collect()
+    }
+
     fn transcript(
         &self,
         session: &Session<(Box<Call>, RejectTag)>,
@@ -401,8 +489,10 @@ impl Runnable<'_> {
             (None, _) => {}
             (Some(_), Some(Ok(()))) => out.push_str("  verify: PASS\n"),
             (Some(_), Some(Err(_))) => out.push_str("  verify: FAIL\n"),
-            (Some(_), None) => {
-                for line in &self.global_lines {
+            (Some(global), None) => {
+                let entry = self.entries.get(global.symbol.as_str());
+                for tag in entry.into_iter().flat_map(|e| own_rejections(e.manifest)) {
+                    let line = root_line(self.sources, tag);
                     let _ = writeln!(out, "  verify line {line}: NOT RUN");
                 }
             }

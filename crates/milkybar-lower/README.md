@@ -674,16 +674,20 @@ masked one shows no leak.
 |---|---|---|
 |`milkybar-lower-manifest-2`|`lower compile`, `compile --legacy-sidecars`|In the sidecar|
 |`milkybar-lower-manifest-3`|`compile`|In `<artifact>.map.json`, one per artifact|
+|`milkybar-lower-manifest-4`|`build --unified`|In `<artifact>.map.json`, one per artifact|
 
 The tables describe the whole artifact, so with one sidecar per entry a copy in
 each makes their total size grow with entries times code. A
 `milkybar-lower-manifest-3` sidecar holds `map_sha256` instead, the SHA-256 of
 the exact bytes of the map (`format` `milkybar-lower-map-1`, `artifact_sha256`,
-`functions` and `lines`). The map's path follows from the artifact's, so the
-artifact, its map and its sidecars move together. `lower exec` reads both
+`functions` and `lines`). A `milkybar-lower-manifest-4` links a
+`milkybar-lower-map-2` in the same way. It records whole sites, in every file, instead
+of lines of the root ([11f](../../docs/single-language/11f-manifests.md#the-formats)).
+The map's path follows from the artifact's, so the
+artifact, its map and its sidecars move together. `lower exec` reads all
 formats and never rewrites them. Before executing, it refuses a map that is
-missing, whose bytes do not match `map_sha256`, whose format is unknown or that
-names another artifact.
+missing, whose bytes do not match `map_sha256`, whose format is unknown, that
+names another artifact or whose tables do not fit the artifact.
 
 ## Missing interfaces
 

@@ -26,7 +26,7 @@ use milkybar_lang::{
     pretty_type, secrecy,
 };
 use milkybar_lower::{
-    LowerError, LowerErrorKind, Lowered, LoweredSet, LoweredTestDriver, Lowerer, RejectTag,
+    LowerError, LowerErrorKind, Lowered, LoweredSet, LoweredTestDriver, Lowerer, Manifest,
     flat_entry,
 };
 use milkybar_proto::artifact::Artifacts;
@@ -40,15 +40,15 @@ use milkybar_vm::{Outcome, Profile, VerifiedArtifact};
 
 use crate::exec::{ArtifactSidecar, map_path, sidecar_json, sidecar_path};
 use crate::flags::{Args, usage};
-use crate::lower::{ReportSites, hex_of};
+use crate::lower::hex_of;
 use crate::timing::{phase, work_counts};
 use crate::vm_run::{faults, named_profile, print_gas};
 use bundle::{BYTECODE, Draft, ENTRY_MANIFEST, Kind, PROTOCOL_MANIFEST, Payload, SOURCE_MAP};
 pub(crate) use bundle::{Invalid, unsupported};
-use events::{Supply, Trouble};
+use events::Supply;
 use property::{Cases, Engine, Sampling, evaluate};
 use report::{Finding, Report, Status};
-use session::{Cause, Entries, Faults, Runnable, describe_stop, own_rejections};
+use session::{Entries, Entry, Faults, Runnable, describe_stop, own_rejections};
 
 const ANALYSIS: [Stage; 5] = [
     Stage::Parse,
@@ -475,6 +475,19 @@ impl<'a> Roles<'a> {
                 .map(|r| r.name.as_str())
                 .collect(),
         }
+    }
+
+    /// Where each message that the entry `symbol` receives is sent. A handler has no such place,
+    /// because it can receive what several statements send.
+    fn sent_to(&self, symbol: &str) -> Vec<Span> {
+        let Self::Steps(direct) = self else {
+            return Vec::new();
+        };
+        let mut entries = direct.roles.iter().flat_map(|role| &role.entries);
+        let entry = entries.find(|entry| entry.symbol == symbol);
+        (entry.into_iter().flat_map(|entry| &entry.inbox))
+            .map(|slot| direct.message_span(slot.message))
+            .collect()
     }
 
     fn over_limit(&self, profile: &Profile) -> Vec<Diagnostic> {
@@ -1266,39 +1279,27 @@ impl Compiler<'_> {
         profile: &Profile,
         session: &session::Request,
     ) -> Option<Vec<Finding>> {
-        let global = (direct.global_verify.iter())
-            .filter_map(|v| artifacts.get(&v.symbol))
-            .flat_map(|(_, manifest)| own_rejections(manifest));
         let unencodable = artifacts.all().flat_map(|set| &set.entries).flat_map(|m| {
             own_rejections(m).filter_map(|tag| match direct.site(&m.symbol, tag.span).kind {
                 AssertKind::Encode(Some(message)) => Some(((m.symbol.as_str(), tag.tag), message)),
                 _ => None,
             })
         });
-        let line = |tag: &RejectTag| self.sources.root_line(tag.span.start).unwrap_or_default();
         let runnable = Runnable {
             protocol: &direct.protocol,
+            sources: self.sources,
             schedule: direct.session(),
             entries: entries(artifacts),
             draw_lens: direct.draws.iter().map(|d| d.len).collect(),
             draw_sites: direct.draw_sites().collect(),
             unencodable: unencodable.collect(),
-            global_lines: global.map(|tag| line(tag).to_string()).collect(),
+            sent: (0..direct.messages.len())
+                .map(|message| (message, direct.message_span(message)))
+                .collect(),
         };
         let encoding = |message| direct.message_encoding(message);
         let run = run_session(report, &runnable, profile, session, encoding, Some(direct))?;
-        let findings = (run.troubles.iter())
-            .map(|cause| {
-                let (status, code, message) = cause.describe(&runnable, profile);
-                let span = match cause {
-                    Cause::Blocked { message, .. } => Some(direct.message_span(*message)),
-                    _ => stopped_at(artifacts, direct.program(), cause),
-                };
-                let finding = Finding::placed_if(status, code, message, span);
-                explained(finding, artifacts, cause, profile)
-            })
-            .collect();
-        Some(findings)
+        Some(runnable.findings(&run.troubles, profile))
     }
 
     fn build_protocol(
@@ -1324,16 +1325,16 @@ impl Compiler<'_> {
         let protocol = protocol.name.as_str();
         let started = Instant::now();
         let mut files = Vec::new();
-        let roles = direct.names().into_iter().map(Some);
-        let sets = roles.zip(&artifacts.roles);
+        let sets = direct.names().into_iter().map(Some).zip(&artifacts.roles);
         for (role, set) in sets.chain([(None, &artifacts.global_verify)]) {
             let Some(set) = set else { continue };
             let path = artifact_path(protocol, role);
-            let (shared, map) = ArtifactSidecar::with_shared_map(
+            let sent = |m: &Manifest| direct.sent_to(&m.symbol);
+            let (shared, map) = ArtifactSidecar::with_site_map(
                 self.sources,
-                &set.artifact,
-                &set.functions,
-                &set.source_map,
+                set.sites(),
+                &set.rejection_tags,
+                set.entries.iter().flat_map(sent),
             );
             files.push(Payload {
                 path: map_path(&path),
@@ -1344,7 +1345,7 @@ impl Compiler<'_> {
                 files.push(Payload {
                     path: sidecar_path(&path, Some(&m.symbol)),
                     kind: ENTRY_MANIFEST,
-                    bytes: sidecar_json(&shared, m, &self.root_name()).into_bytes(),
+                    bytes: sidecar_json(&shared, m, &self.root_name(), &sent(m)).into_bytes(),
                 });
             }
             files.push(Payload {
@@ -1399,13 +1400,13 @@ impl Compiler<'_> {
         let lowered = lowered.expect("a function that passes `lower` has an artifact");
         let path = format!("{name}.mbvm");
         let manifest = sidecar_path(&path, None);
-        let shared = ArtifactSidecar::inline(
+        let (shared, map) = ArtifactSidecar::with_site_map(
             self.sources,
-            &lowered.artifact,
-            &lowered.functions,
-            &lowered.source_map,
+            lowered.sites(),
+            &lowered.rejection_tags,
+            [],
         );
-        let sidecar = sidecar_json(&shared, &lowered.manifest, &self.root_name());
+        let sidecar = sidecar_json(&shared, &lowered.manifest, &self.root_name(), &[]);
         let draft = Draft {
             entry: name,
             kind: Kind::Function,
@@ -1413,6 +1414,11 @@ impl Compiler<'_> {
             contracts: self.contracts,
             sources: self.sources,
             files: vec![
+                Payload {
+                    path: map_path(&path),
+                    kind: SOURCE_MAP,
+                    bytes: map.into_bytes(),
+                },
                 Payload {
                     path,
                     kind: BYTECODE,
@@ -1446,48 +1452,17 @@ impl Compiler<'_> {
 
 fn entries(artifacts: &Artifacts) -> Entries<'_> {
     (artifacts.all())
-        .flat_map(|set| (set.entries.iter()).map(|m| (m.symbol.as_str(), (&set.artifact, m))))
+        .flat_map(|set| {
+            set.entries.iter().map(|manifest| {
+                let entry = Entry {
+                    manifest,
+                    code: set.sites(),
+                    has_sites: true,
+                };
+                (manifest.symbol.as_str(), entry)
+            })
+        })
         .collect()
-}
-
-/// Where an entry stopped.
-fn stopped_at(artifacts: &Artifacts, program: &ir::Program, cause: &Cause) -> Option<Span> {
-    match cause {
-        Cause::Rejected { tag, .. } => Some(tag.span),
-        Cause::Stopped { call, outcome } => {
-            let (set, _) = artifacts.get(&call.symbol)?;
-            let trapped = match outcome {
-                Outcome::Trap { pc, .. } => set.span_at(*pc),
-                _ => None,
-            };
-            trapped.or_else(|| program.function(&call.symbol).map(|f| f.span))
-        }
-        Cause::Blocked { .. } | Cause::Fault(_) => None,
-    }
-}
-
-/// Adds the calls that led to where an entry stopped, and the operator that answers for it.
-fn explained(
-    mut finding: Finding,
-    artifacts: &Artifacts,
-    cause: &Cause,
-    profile: &Profile,
-) -> Finding {
-    if let Cause::Rejected { tag, .. } = cause {
-        finding.diagnostic.notes.extend(blamed(tag.blame));
-    }
-    let call = match cause {
-        Cause::Stopped { call, outcome } if has_open_calls(outcome) => call,
-        Cause::Rejected { call, .. } => call,
-        _ => return finding,
-    };
-    match artifacts.get(&call.symbol) {
-        Some((set, manifest)) => {
-            let open = set.open_calls(manifest.function_index, &call.args, profile);
-            called_from(finding, open)
-        }
-        None => finding,
-    }
 }
 
 fn run_events(
@@ -1507,30 +1482,14 @@ fn run_events(
     });
     let runnable = events::Runnable {
         machine: &events.machine,
+        sources: events.sources(),
         entries: entries(artifacts),
         draws: draws.collect(),
         backend: Backend::of_curve(events.curve()),
     };
     let run = runnable.run(profile, session.seed, supply);
     report.transcript(&run.transcript, session.full_values);
-    (run.troubles.into_iter())
-        .map(|trouble| {
-            let Trouble {
-                status,
-                code,
-                message,
-                cause,
-                receiver,
-            } = trouble;
-            let Some(cause) = cause else {
-                let handler = receiver.and_then(|symbol| events.declared_at(&symbol));
-                return Finding::placed_if(status, code, message, handler);
-            };
-            let span = stopped_at(artifacts, events.program(), &cause);
-            let finding = Finding::placed_if(status, code, message, span);
-            explained(finding, artifacts, &cause, profile)
-        })
-        .collect()
+    runnable.findings(run.troubles, profile)
 }
 
 fn publish(report: &Report, draft: &Draft, out: &Path) -> Result<(), String> {
@@ -1711,26 +1670,10 @@ fn run_build(dir: &Path, json: bool, session: &session::Request, supply: Option<
         report.settle(Stage::Execute, &[refused], &nowhere);
         return report.finish();
     }
-    let line = |cause: &Cause| match cause {
-        Cause::Rejected { call, tag } => {
-            let line = bundle.sidecar(&call.symbol)?.reject_line(tag);
-            Some(line).filter(|line| line != "0")
-        }
-        _ => None,
-    };
-    let placed = |status, code, message: String, cause: Option<&Cause>| {
-        let message = match cause.and_then(line) {
-            Some(line) => format!("{message} (`{}` line {line})", bundle.root),
-            None => message,
-        };
-        Finding::unplaced(status, code, message)
-    };
-    let findings: Vec<_> = if let Some((runnable, supply)) = bundle.events().zip(supply) {
+    let findings = if let Some((runnable, supply)) = bundle.events().zip(supply) {
         let run = runnable.run(&bundle.profile, session.seed, supply);
         report.transcript(&run.transcript, session.full_values);
-        (run.troubles.into_iter())
-            .map(|t| placed(t.status, t.code, t.message, t.cause.as_ref()))
-            .collect()
+        runnable.findings(run.troubles, &bundle.profile)
     } else {
         let runnable = bundle.runnable();
         let encoding = |message| bundle.message_encoding(message);
@@ -1745,14 +1688,9 @@ fn run_build(dir: &Path, json: bool, session: &session::Request, supply: Option<
         let Some(run) = run else {
             return report.finish();
         };
-        (run.troubles.iter())
-            .map(|cause| {
-                let (status, code, message) = cause.describe(&runnable, &bundle.profile);
-                placed(status, code, message, Some(cause))
-            })
-            .collect()
+        runnable.findings(&run.troubles, &bundle.profile)
     };
-    report.settle(Stage::Execute, &findings, &nowhere);
+    report.settle(Stage::Execute, &findings, &bundle.sources);
     report.finish()
 }
 

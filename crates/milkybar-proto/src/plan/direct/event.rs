@@ -162,11 +162,6 @@ impl<'p> Events<'p> {
         &self.unrecorded
     }
 
-    /// Where the source declares what the entry `symbol` runs.
-    pub fn declared_at(&self, symbol: &str) -> Option<Span> {
-        self.entries.get(symbol).copied()
-    }
-
     /// The index in its entry of the draw at `site`, and the slots it takes.
     pub fn draw_at(&self, site: Span) -> Option<(usize, usize)> {
         self.draws.get(&site).copied()
