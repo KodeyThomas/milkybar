@@ -285,6 +285,14 @@ pub fn integer_of<const B: usize, const N: usize>(bytes: [u8; N]) -> UInt<B> {
     return x;
 }
 
+pub fn sum<T: Additive, const N: usize>(xs: [T; N]) -> T {
+    let mut acc = T::zero();
+    for i in 0..N {
+        acc = acc + xs[i];
+    }
+    return acc;
+}
+
 pub fn multiply<T: Additive, const B: usize>(k: UInt<B>, x: T) -> T {
     let mut acc = T::zero();
     for i in 0..B {
@@ -335,6 +343,12 @@ test "integers are checked semirings" {
     assert(u64::add(u64::zero(), u64::one()) == 1);
     assert(Semiring::mul(-3i16, 5) == -15);
     assert(i16::neg(7) == -7);
+}
+
+test "a sum starts at zero" {
+    let none: [u8; 0] = [];
+    assert(sum(none) == 0 && sum([7u8]) == 7);
+    assert(sum([1i16, -2, 3, -4]) == -2);
 }
 
 test "a multiple and a power take one step for each bit" {

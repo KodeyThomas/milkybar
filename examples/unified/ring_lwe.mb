@@ -1,0 +1,89 @@
+import "std/algebra.mb" as algebra;
+import "std/quotient.mb" as quotient;
+
+field Zq = 97u256;
+struct Negacyclic {}
+
+impl quotient::Modulus for Negacyclic {
+    type Base = Zq;
+    const DEGREE: usize = 4;
+    fn tail() -> [Self::Base; Self::DEGREE] { return [1, 0, 0, 0]; }
+}
+
+type Rq = quotient::Quotient<Negacyclic>;
+
+struct PublicKey { a: Rq, b: Rq }
+struct Noise { r: Rq, e1: Rq, e2: Rq }
+struct Ciphertext { u: Rq, v: Rq }
+
+fn embed(bits: [bool; 4]) -> Rq {
+    let mut coeffs: [Zq; 4] = [0, 0, 0, 0];
+    for i in 0..4 {
+        if bits[i] { coeffs[i] = 48; }
+    }
+    return Rq::from_coeffs(coeffs);
+}
+
+fn encrypt(key: PublicKey, bits: [bool; 4], noise: Noise) -> Ciphertext {
+    return Ciphertext {
+        u: key.a * noise.r + noise.e1,
+        v: key.b * noise.r + noise.e2 + embed(bits),
+    };
+}
+
+fn decrypt(s: Rq, sent: Ciphertext) -> [bool; 4] {
+    let noisy = sent.v - sent.u * s;
+    let mut bits = [false, false, false, false];
+    for i in 0..4 {
+        let c = Zq::value(noisy.coeffs[i]);
+        bits[i] = c > 24 && c < 73;
+    }
+    return bits;
+}
+
+test "encrypt and decrypt" {
+    let s = Rq::from_coeffs([1, 0, -1, 1]);
+    let a = Rq::from_coeffs([12, 85, 3, 40]);
+    let e = Rq::from_coeffs([0, 1, 0, -1]);
+    let key = PublicKey { a: a, b: a * s + e };
+    let noise = Noise {
+        r: Rq::from_coeffs([1, -1, 0, 1]),
+        e1: Rq::from_coeffs([0, 0, 1, 0]),
+        e2: Rq::from_coeffs([1, 0, 0, -1]),
+    };
+    let bits = [true, false, true, true];
+    let sent = encrypt(key, bits, noise);
+    assert(sent.u == Rq::from_coeffs([64, 70, 73, 49]));
+    assert(sent.v == Rq::from_coeffs([16, 48, 7, 89]));
+    assert(Ciphertext::encode(sent) == Option::Some([64u8, 70, 73, 49, 16, 48, 7, 89]));
+    assert(decrypt(s, sent) == bits);
+}
+
+protocol Encryption {
+    role Reader {}
+    role Writer {}
+
+    step publish {
+        Reader {
+            let s = Rq::from_coeffs([1, 0, -1, 1]);
+            let a = Rq::from_coeffs([12, 85, 3, 40]);
+            let key = PublicKey { a: a, b: a * s + Rq::from_coeffs([0, 1, 0, -1]) };
+        }
+        Reader -> Writer: key;
+    }
+
+    step answer {
+        Writer {
+            let noise = Noise {
+                r: Rq::from_coeffs([1, -1, 0, 1]),
+                e1: Rq::from_coeffs([0, 0, 1, 0]),
+                e2: Rq::from_coeffs([1, 0, 0, -1]),
+            };
+            let sent = encrypt(key, [true, false, true, true], noise);
+        }
+        Writer -> Reader: sent;
+        Reader { let bits = decrypt(s, sent); }
+    }
+
+    verify Reader { assert bits == [true, false, true, true]; }
+}

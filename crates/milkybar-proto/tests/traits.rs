@@ -55,43 +55,34 @@ fn stops<'s>(source: &'s str, whole: &Program) -> Vec<Option<(&'s str, String)>>
         .collect()
 }
 
-const SUM: &str = "import \"std/algebra.mb\" as algebra;
-field F = 17u256;
-fn sum<T: algebra::Additive, const N: usize>(xs: [T; N]) -> T {
-    let mut acc = T::zero();
-    for i in 0..N { acc = T::add(acc, xs[i]); }
-    return acc;
-}
-";
-
 #[test]
 fn c13_c32_one_sum_serves_every_implementation() {
-    let source = format!(
-        "{SUM}field G = 23u256;
-opaque struct Once {{ v: u8 }}
-impl algebra::Additive for Once {{
-    fn zero() -> Self {{ return Once {{ v: 9 }}; }}
-    fn add(a: Self, b: Self) -> Self {{ assert(false); return a; }}
-}}
-test \"c13: an empty sum adds nothing\" {{
+    let source = "import \"std/algebra.mb\" as algebra;
+field F = 17u256;
+field G = 23u256;
+opaque struct Once { v: u8 }
+impl algebra::Additive for Once {
+    fn zero() -> Self { return Once { v: 9 }; }
+    fn add(a: Self, b: Self) -> Self { assert(false); return a; }
+}
+test \"c13: an empty sum adds nothing\" {
     let none: [Once; 0] = [];
-    assert(sum(none).v == 9);
-}}
-test \"c32: the sum over F\" {{
+    assert(algebra::sum(none).v == 9);
+}
+test \"c32: the sum over F\" {
     let xs: [F; 3] = [16, 2, 4];
     let ys: [G; 4] = [16, 2, 4, 5];
     let one: [F; 1] = [16];
-    assert(sum(xs) == 5 && sum(ys) == 4 && sum(one) == 16);
-}}
-test \"checked integers\" {{
-    assert(sum([1u8, 2, 3]) == 6 && sum([-1i16, 2, -3]) == -2);
+    assert(algebra::sum(xs) == 5 && algebra::sum(ys) == 4 && algebra::sum(one) == 16);
+}
+test \"checked integers\" {
+    assert(algebra::sum([1u8, 2, 3]) == 6 && algebra::sum([-1i16, 2, -3]) == -2);
     let wide: [UInt<512>; 2] = [7, 8];
-    assert(sum(wide) == 15);
-}}
-test \"an addition overflows\" {{ assert(sum([200u8, 100]) == 44); }}"
-    );
+    assert(algebra::sum(wide) == 15);
+}
+test \"an addition overflows\" { assert(algebra::sum([200u8, 100]) == 44); }";
     assert_eq!(
-        ends(&source),
+        ends(source),
         [None, None, None, Some(TrapKind::ArithmeticOverflow)]
     );
 }
