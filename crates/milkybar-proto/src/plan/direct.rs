@@ -10,7 +10,7 @@ use milkybar_lang::ast::{
 };
 use milkybar_lang::integer::Integer;
 use milkybar_lang::ir::{Builtin, FieldFn};
-use milkybar_lang::preview::{Checked, GroupLine, group};
+use milkybar_lang::preview::{Checked, Curve, GroupLine, group};
 use milkybar_lang::wide::WideInt;
 use milkybar_lang::{
     Bits, Diagnostic, IntType, Label, Severity, SourceMap, Span, codes, contract, ir, secrecy,
@@ -25,7 +25,7 @@ use crate::encoding::{Defect, Encoding};
 use crate::generate::field;
 use crate::{
     AssertKind, Backend, Call, Channel, DRAW_LEN, Draw, Entry, EntryKind, GlobalVerify, Message,
-    NOGROUP, RISTRETTO255, Role, Slot, Var, slots_len,
+    Role, Slot, Var, slots_len,
 };
 
 pub use repr::Repr;
@@ -102,11 +102,7 @@ impl<'p> Direct<'p> {
         sources: &'p SourceMap,
     ) -> Result<Self, Vec<Diagnostic>> {
         let groups = (checked.protocol.as_ref()).map_or_else(Vec::new, |p| p.groups.clone());
-        let backend = if groups.is_empty() {
-            &NOGROUP
-        } else {
-            &RISTRETTO255
-        };
+        let backend = Backend::of_curve(Curve::of(&groups));
         let layout = Layout::new(plan, backend);
         let program = layout
             .items(plan, &checked.program)
@@ -205,9 +201,14 @@ impl<'p> Direct<'p> {
         network: &mut Network,
     ) -> Result<Session<Site>, String> {
         let mut call = |symbol: &str, args: &[&[u8]]| {
-            exec(symbol, args).map_err(|stop| stop.map(|span| self.site(span)))
+            exec(symbol, args).map_err(|stop| stop.map(|span| self.site(symbol, span)))
         };
-        let malformed = |message| Stop::Reject(self.site(self.receives[message]));
+        let malformed = |message| {
+            Stop::Reject(Site {
+                span: self.receives[message],
+                kind: AssertKind::Decode(message),
+            })
+        };
         let mut slots = |draw: usize| {
             let slots = draws(draw)?;
             let (found, len) = (slots.as_ref().len(), slots_len(self.draws[draw].len));
@@ -241,12 +242,19 @@ impl<'p> Direct<'p> {
         self.receives[message]
     }
 
-    pub fn site(&self, span: Span) -> Site {
+    pub fn site(&self, symbol: &str, span: Span) -> Site {
         let message = self.receives.iter().position(|&at| at == span);
-        Site {
-            span,
-            kind: message.map_or(AssertKind::Protocol, AssertKind::Decode),
-        }
+        let sends = |message| {
+            (self.roles.iter().flat_map(|role| &role.entries))
+                .filter(|entry| entry.symbol == symbol)
+                .any(|entry| entry.outbox.iter().any(|slot| slot.message == message))
+        };
+        let kind = match message {
+            Some(message) if sends(message) => AssertKind::Encode(Some(message)),
+            Some(message) => AssertKind::Decode(message),
+            None => AssertKind::Protocol,
+        };
+        Site { span, kind }
     }
 }
 
@@ -791,15 +799,18 @@ fn on_state(e: &ir::Expr, lowering: &Lowering, locals: &[&str]) -> Result<Expr, 
             At(*span).declassify(product, PRODUCT)
         }
         ir::Expr::Builtin {
-            builtin: builtin @ Builtin::Field(_, FieldFn::Inv),
+            builtin: builtin @ Builtin::Field(id, FieldFn::Inv),
             args,
             span,
             ..
         } if released => {
+            let Some((curve, _)) = group::split_item(&program.fields[*id].name) else {
+                return invalid("only the inverse of a `Scalar` is released", *span);
+            };
             let at = At(*span);
             let operand = at.declassify(on_state(&args[0])?, INVERSE);
             at.call(
-                group::item("conceal"),
+                curve.item("conceal"),
                 at.call(builtin.name().into(), operand),
             )
         }
@@ -808,7 +819,7 @@ fn on_state(e: &ir::Expr, lowering: &Lowering, locals: &[&str]) -> Result<Expr, 
             ty: ir::Type::Field(id),
             span,
         } if group::member(&program.fields[*id].name).is_some() => At(*span).call(
-            group::item("Scalar::reduce"),
+            format!("{}::reduce", program.fields[*id].name),
             literal((*value).into(), Some(IntType::unsigned(Bits::B256)), *span),
         ),
         ir::Expr::Int { value, ty, span } => {
@@ -1210,6 +1221,7 @@ mod tests {
     use milkybar_lang::ir::Variant;
 
     use super::*;
+    use crate::NOGROUP;
     use crate::artifact::Vm;
     use crate::drive::interpret;
     use crate::plan::{Flow, compile};
@@ -1245,18 +1257,8 @@ mod tests {
         labelled: &Plan,
         lowered: &Plan,
     ) -> Result<ir::Program, Vec<&'static str>> {
-        let backend = if program
-            .checked()
-            .protocol
-            .as_ref()
-            .unwrap()
-            .groups
-            .is_empty()
-        {
-            &NOGROUP
-        } else {
-            &RISTRETTO255
-        };
+        let protocol = program.checked().protocol.as_ref().unwrap();
+        let backend = Backend::of_curve(Curve::of(&protocol.groups));
         Layout::new(labelled, backend)
             .items(lowered, typed)
             .unwrap()

@@ -1,0 +1,140 @@
+// The types behind `group G = Secp256k1 encoding sec1_compressed hash sha256;` in a unified
+// protocol: M21 of docs/single-language/SPEC.md. The arithmetic is that of mb_secp256k1.mb.
+
+import "../mb_secp256k1.mb" as g;
+import "../prims.mb" as prims;
+import "../secp256k1.mb" as secp;
+
+pub field Scalar = 0xFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFEBAAEDCE6AF48A03BBFD25E8CD0364141u256;
+
+pub struct Point {
+    at: secp::Point,
+}
+
+pub struct Decoded {
+    ok: bool,
+    v: Point,
+}
+
+pub const GENERATOR: Point = Point { at: secp::G };
+pub const IDENTITY: Point = Point { at: secp::INF };
+
+// The generator of the `group` line `index`, counting from 0 the lines that name one.
+pub fn derive(index: u64, name: bytes) -> Point {
+    return Point { at: g::mbg_generator(index, b"Secp256k1", name) };
+}
+
+pub fn add(a: Point, b: Point) -> Point {
+    return Point { at: g::mbg_add(a.at, b.at) };
+}
+
+pub fn neg(a: Point) -> Point {
+    return Point { at: g::mbg_neg(a.at) };
+}
+
+// `secp::pmul` compares its point with the generator. This may not, since the point can be secret.
+pub fn scale(k: Scalar, p: Point) -> Point {
+    let inf = 0u256 -% (p.at.inf as u256);
+    let q = prims::prim_sw_smul(secp::SECP_DESC, to_u256(k), prims::PrimSw { x: p.at.x, y: p.at.y | (inf & 1u256), z: ~inf & 1u256 }).p;
+    return Point { at: secp::Point { x: q.x, y: q.y & (0u256 -% q.z), inf: q.z == 0u256 } };
+}
+
+pub fn equal(a: Point, b: Point) -> bool {
+    return g::mbg_eq(a.at, b.at);
+}
+
+// The same value with the label `secret`.
+pub fn conceal(k: Scalar) -> secret Scalar {
+    return k;
+}
+
+// Whether a message can carry the point. The identity has no encoding.
+pub fn encodable(p: Point) -> bool {
+    return g::mbg_encodable(p.at);
+}
+
+// Rejects the identity.
+pub fn encode(p: Point) -> [u8; 33] {
+    return g::mbg_encode(p.at);
+}
+
+pub fn decode(b: [u8; 33]) -> Decoded {
+    let r = g::mbg_decode(g::mbg_wire_bytes(b));
+    return Decoded { ok: r.ok, v: Point { at: r.p } };
+}
+
+// The coordinates of a point in the state of a role, which no message carries: x and y, each 32
+// bytes big-endian, then 1 for the identity and 0 for any other point. `load` accepts only what
+// `store` wrote.
+pub fn store(p: Point) -> [u8; 65] {
+    let x = secp::to_be32(p.at.x);
+    let y = secp::to_be32(p.at.y);
+    let mut out: [u8; 65] = [0u8; 65];
+    for i in 0..32u64 {
+        out[i] = x[i];
+        out[32u64 + i] = y[i];
+    }
+    out[64] = p.at.inf as u8;
+    return out;
+}
+
+pub fn load(b: [u8; 65]) -> Point {
+    let mut x: [u8; 32] = [0u8; 32];
+    let mut y: [u8; 32] = [0u8; 32];
+    for i in 0..32u64 {
+        x[i] = b[i];
+        y[i] = b[32u64 + i];
+    }
+    return Point { at: secp::Point { x: secp::from_be32(x), y: secp::from_be32(y), inf: b[64] == 1u8 } };
+}
+
+// ---- self-tests ----
+
+test "the group laws hold on small multiples" {
+    let two = add(GENERATOR, GENERATOR);
+    assert(equal(two, scale(2, GENERATOR)));
+    assert(equal(add(two, neg(GENERATOR)), GENERATOR));
+    assert(equal(scale(0, GENERATOR), IDENTITY));
+    assert(equal(add(GENERATOR, neg(GENERATOR)), IDENTITY));
+    assert(!equal(two, GENERATOR));
+}
+
+test "the identity is neutral" {
+    assert(equal(scale(2, IDENTITY), IDENTITY));
+    assert(equal(neg(IDENTITY), IDENTITY));
+    assert(equal(add(GENERATOR, IDENTITY), GENERATOR));
+}
+
+test "the scalar field has the order of the group" {
+    assert(equal(add(scale(-1, GENERATOR), GENERATOR), IDENTITY));
+    assert(!Scalar::from_u256(secp::N).ok);
+}
+
+test "a point survives a message and the state" {
+    let p = scale(5, GENERATOR);
+    let read = decode(encode(p));
+    assert(read.ok && equal(read.v, p));
+    assert(equal(load(store(p)), p));
+    assert(equal(load(store(IDENTITY)), IDENTITY));
+}
+
+test "the identity has no encoding" {
+    assert(encodable(GENERATOR));
+    assert(!encodable(IDENTITY));
+    assert(!decode([0u8; 33]).ok);
+}
+
+test "an invalid encoding is not a point" {
+    let mut b = encode(GENERATOR);
+    b[0] = 4u8;
+    assert(!decode(b).ok);
+    b = [255u8; 33];
+    b[0] = 2u8;
+    assert(!decode(b).ok);
+}
+
+test "a further generator depends on its line and its name" {
+    assert(equal(derive(0u64, b"G"), GENERATOR));
+    assert(!equal(derive(1u64, b"H"), derive(2u64, b"H")));
+    assert(!equal(derive(1u64, b"H"), derive(1u64, b"K")));
+}

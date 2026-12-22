@@ -26,6 +26,7 @@ use milkybar_lower::{
     LowerError, LowerErrorKind, Lowered, LoweredSet, LoweredTestDriver, Lowerer, RejectTag,
     flat_entry,
 };
+use milkybar_proto::AssertKind;
 use milkybar_proto::artifact::Artifacts;
 use milkybar_proto::manifest::{artifact_path, direct_to_json};
 use milkybar_proto::plan::{Direct, Oversized, Program};
@@ -1009,12 +1010,19 @@ impl Compiler<'_> {
         let global = (direct.global_verify.iter())
             .filter_map(|v| artifacts.get(&v.symbol))
             .flat_map(|(_, manifest)| own_rejections(manifest));
+        let unencodable = artifacts.all().flat_map(|set| &set.entries).flat_map(|m| {
+            own_rejections(m).filter_map(|tag| match direct.site(&m.symbol, tag.span).kind {
+                AssertKind::Encode(Some(message)) => Some(((m.symbol.as_str(), tag.tag), message)),
+                _ => None,
+            })
+        });
         let line = |tag: &RejectTag| self.sources.root_line(tag.span.start).unwrap_or_default();
         let runnable = Runnable {
             protocol: &direct.protocol,
             schedule: direct.session(),
             entries: entries.collect(),
             draw_lens: direct.draws.iter().map(|d| d.len).collect(),
+            unencodable: unencodable.collect(),
             global_lines: global.map(|tag| line(tag).to_string()).collect(),
         };
         let run = runnable.run(profile, seed);
@@ -1034,7 +1042,7 @@ impl Compiler<'_> {
         };
         let findings: Vec<_> = (run.troubles.iter())
             .map(|cause| {
-                let (status, code, message) = cause.describe(&runnable.schedule, profile);
+                let (status, code, message) = cause.describe(&runnable, profile);
                 let mut finding = Finding::placed_if(status, code, message, place(cause));
                 if let Cause::Rejected { tag, .. } = cause {
                     finding.diagnostic.notes.extend(blamed(tag.blame));
@@ -1300,7 +1308,7 @@ fn run_build(dir: &Path, json: bool, seed: Option<[u8; 32]>) -> i32 {
     report.progress(run.transcript.trim_end());
     let findings: Vec<_> = (run.troubles.iter())
         .map(|cause| {
-            let (status, code, message) = cause.describe(&runnable.schedule, &bundle.profile);
+            let (status, code, message) = cause.describe(&runnable, &bundle.profile);
             let line = match cause {
                 Cause::Rejected { symbol, tag } => bundle
                     .sidecar(symbol)

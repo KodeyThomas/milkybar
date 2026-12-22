@@ -541,10 +541,20 @@ The other forms are those of the legacy language: `group G = Ristretto255 encodi
 hash sha256;`, the same without `G =` for the types alone, and further lines for further
 generators. A mistake in a line is `M0702` or `M0704`. Points have `+`, `-`, `==`, `!=` and the
 product with a scalar, scalars are a field, and an integer literal beside either is a scalar.
-Bind a literal alone as `let c: Scalar = 5;`. `random(Scalar)` takes 64 bytes. A scalar is sent
-as 32 bytes, little-endian, and a point as its 32-byte encoding. A delivery that is not a
-canonical encoding is rejected. `inv(0)` is an error (`M0405`), and `inv` of a value that is zero at run time traps.
-`Secp256k1`, and `Scalar` or `Point` outside a protocol or in an array, are `L0460`.
+Bind a literal alone as `let c: Scalar = 5;`. A delivery that is not a canonical encoding is
+rejected. `inv(0)` is an error (`M0405`), and `inv` of a value that is zero at run time traps.
+`Scalar` or `Point` outside a protocol or in an array is `L0460`.
+
+The other curve is `group G = Secp256k1 encoding sec1_compressed hash sha256;`, where the
+encoding and the hash are required. All lines of a protocol name the same curve.
+
+| | `random(Scalar)` | Scalar in a message | Point in a message |
+|---|---|---|---|
+| `Ristretto255` | 64 bytes | 32 bytes, little-endian | 32 bytes |
+| `Secp256k1` | 48 bytes | 32 bytes, big-endian | 33 bytes, `02` or `03` then x |
+
+The identity of `Secp256k1` has no encoding. A role that would send it is rejected at the send
+with `M0903`, and none of the messages in that entry is sent.
 
 Steps are optional, and `verify Role {}` accepts whenever the role reaches it. A `verify`
 block without a role checks the final values of several roles, secrets included, after every

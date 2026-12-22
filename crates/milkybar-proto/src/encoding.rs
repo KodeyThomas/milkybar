@@ -5,9 +5,10 @@ use std::ops::RangeInclusive;
 use milkybar_core::group::{Elem, Fq, GroupId};
 use milkybar_lang::integer::Integer;
 use milkybar_lang::ir::ByteOrder;
+use milkybar_lang::preview::Curve;
 use milkybar_lang::{Bits, IntType, WideInt};
 
-use crate::{RISTRETTO255, Ty};
+use crate::{Backend, Ty};
 
 pub(crate) const MAX_LEN: usize = u32::MAX as usize;
 pub(crate) const MAX_PARTS: usize = 1 << 12;
@@ -26,8 +27,8 @@ pub enum Encoding {
         modulus: Integer,
         order: ByteOrder,
     },
-    Scalar,
-    Point,
+    Scalar(Curve),
+    Point(Curve),
     /// A `Bytes<N>`, which is its N bytes.
     Bytes(usize),
     Array(Box<Self>, usize),
@@ -61,6 +62,7 @@ enum Step<'a> {
 
 struct Text<'t> {
     rest: &'t str,
+    curve: Option<Curve>,
     parts: usize,
     depth: usize,
 }
@@ -84,9 +86,10 @@ impl fmt::Display for Encoding {
                 };
                 write!(f, "field-{}-{order}", modulus.to_hex())
             }
-            Self::Scalar => f.write_str(&RISTRETTO255.encoding(Ty::Scalar)),
-            Self::Point => f.write_str(&RISTRETTO255.encoding(Ty::Point)),
-            Self::Bytes(len) => f.write_str(&RISTRETTO255.encoding(Ty::Bytes(*len))),
+            Self::Scalar(curve) | Self::Point(curve) => {
+                f.write_str(&Backend::of_curve(Some(*curve)).encoding(self.storage()))
+            }
+            Self::Bytes(_) => f.write_str(&Backend::of_curve(None).encoding(self.storage())),
             Self::Array(elem, len) => write!(f, "[{elem}; {len}]"),
             Self::Vector(elem, capacity) => write!(f, "vec({elem}; {capacity})"),
             Self::Struct(fields) => {
@@ -160,8 +163,8 @@ impl Encoding {
             Self::Bool => Some("Bool".into()),
             Self::Int(int) => Some(int.name().into()),
             Self::Wide(int) => Some(int.to_string().into()),
-            Self::Scalar => Some("Scalar".into()),
-            Self::Point => Some("Point".into()),
+            Self::Scalar(_) => Some("Scalar".into()),
+            Self::Point(_) => Some("Point".into()),
             Self::Bytes(len) => Some(Ty::Bytes(*len).name()),
             Self::Field { .. }
             | Self::Array(..)
@@ -171,10 +174,12 @@ impl Encoding {
         }
     }
 
-    /// The encoding with this text in a manifest, or none if it is the text of no encoding.
-    pub fn parse(text: &str) -> Option<Self> {
+    /// The encoding with this text in the manifest of a protocol over `curve`, or none if it is
+    /// the text of no encoding there.
+    pub fn parse(text: &str, curve: Option<Curve>) -> Option<Self> {
         let mut parser = Text {
             rest: text,
+            curve,
             parts: MAX_PARTS,
             depth: MAX_DEPTH,
         };
@@ -189,8 +194,9 @@ impl Encoding {
             Self::Int(int) => int.width() as usize / 8,
             Self::Wide(int) => int.bits as usize / 8,
             Self::Field { modulus, .. } => modulus.bit_len().div_ceil(8) as usize,
-            Self::Scalar => RISTRETTO255.wire_len(Ty::Scalar),
-            Self::Point => RISTRETTO255.wire_len(Ty::Point),
+            Self::Scalar(curve) | Self::Point(curve) => {
+                Backend::of_curve(Some(*curve)).wire_len(self.storage())
+            }
             Self::Bytes(len) => *len,
             Self::Array(elem, len) => elem.checked_len()?.checked_mul(*len)?,
             Self::Vector(elem, capacity) if *capacity <= MAX_LEN => {
@@ -212,8 +218,8 @@ impl Encoding {
     pub fn storage(&self) -> Ty {
         match self {
             Self::Bool => Ty::Bool,
-            Self::Scalar => Ty::Scalar,
-            Self::Point => Ty::Point,
+            Self::Scalar(_) => Ty::Scalar,
+            Self::Point(_) => Ty::Point,
             _ => Ty::Bytes(self.len()),
         }
     }
@@ -225,8 +231,8 @@ impl Encoding {
             | Self::Int(_)
             | Self::Wide(_)
             | Self::Field { .. }
-            | Self::Scalar
-            | Self::Point
+            | Self::Scalar(_)
+            | Self::Point(_)
             | Self::Bytes(_) => false,
             Self::Array(elem, _) => elem.varies(),
             Self::Struct(fields) => fields.iter().any(|(_, field)| field.varies()),
@@ -245,8 +251,8 @@ impl Encoding {
             | Self::Int(_)
             | Self::Wide(_)
             | Self::Field { .. }
-            | Self::Scalar
-            | Self::Point
+            | Self::Scalar(_)
+            | Self::Point(_)
             | Self::Bytes(_) => (self.len(), self.len()),
             Self::Array(elem, len) => {
                 let elem = elem.wire_len();
@@ -391,14 +397,14 @@ impl Encoding {
                     Err(Defect::Field { modulus })
                 }
             }
-            Self::Scalar => {
+            Self::Scalar(curve) => {
                 let bytes = delivery.take(self.len())?;
-                let scalar = Fq::from_canonical(GroupId::Ristretto255, bytes);
+                let scalar = Fq::from_canonical(group_id(*curve), bytes);
                 scalar.map(drop).ok_or(Defect::Scalar)
             }
-            Self::Point => {
+            Self::Point(curve) => {
                 let bytes = delivery.take(self.len())?;
-                let point = Elem::decode(GroupId::Ristretto255, bytes);
+                let point = Elem::decode(group_id(*curve), bytes);
                 point.map(drop).ok_or(Defect::Point)
             }
             Self::Array(elem, len) if elem.len() > 0 => {
@@ -433,6 +439,10 @@ impl Encoding {
             }
         }
     }
+}
+
+fn group_id(curve: Curve) -> GroupId {
+    Backend::of_curve(Some(curve)).profile.group
 }
 
 fn total<'e>(mut parts: impl Iterator<Item = &'e Encoding>) -> Option<usize> {
@@ -487,7 +497,7 @@ impl<'t> Text<'t> {
         self.depth = self.depth.checked_sub(1)?;
         let part = self.encoding()?;
         self.depth += 1;
-        (part != Encoding::Point).then_some(part)
+        (!matches!(part, Encoding::Point(_))).then_some(part)
     }
 
     fn encoding(&mut self) -> Option<Encoding> {
@@ -534,13 +544,14 @@ impl<'t> Text<'t> {
             self.eat(">-be")?;
             return Some(Encoding::Wide(int));
         }
-        basic(word)
+        basic(word, self.curve)
     }
 }
 
-fn basic(word: &str) -> Option<Encoding> {
-    let named = [Encoding::Bool, Encoding::Scalar, Encoding::Point];
-    if let Some(encoding) = named.into_iter().find(|e| e.to_string() == word) {
+fn basic(word: &str, curve: Option<Curve>) -> Option<Encoding> {
+    let grouped = curve.map(|curve| [Encoding::Scalar(curve), Encoding::Point(curve)]);
+    let mut named = grouped.into_iter().flatten().chain([Encoding::Bool]);
+    if let Some(encoding) = named.find(|e| e.to_string() == word) {
         return Some(encoding);
     }
     if let Some(len) = word.strip_prefix("bytes") {
@@ -618,8 +629,39 @@ mod tests {
             "enum(Pair: (u8, {}), One: [bool-u8; 2], None)",
             "[enum(Some: enum(Some: {at: enum(A: (u8, bool-u8), B)}, None), None); 2]",
         ] {
-            let encoding = Encoding::parse(text).expect(text);
+            let encoding = Encoding::parse(text, Some(Curve::Ristretto255)).expect(text);
             assert_eq!(encoding.to_string(), text);
+        }
+    }
+
+    #[test]
+    fn a_group_value_is_read_only_with_the_encoding_of_its_curve() {
+        let curves = [None, Some(Curve::Ristretto255), Some(Curve::Secp256k1)];
+        for (text, owner, len) in [
+            ("scalar-le32", Curve::Ristretto255, 32),
+            ("point-ristretto255", Curve::Ristretto255, 32),
+            ("{on: bool-u8, a: scalar-le32}", Curve::Ristretto255, 33),
+            ("scalar-be32", Curve::Secp256k1, 32),
+            ("point-sec1-compressed", Curve::Secp256k1, 33),
+            ("{on: bool-u8, a: scalar-be32}", Curve::Secp256k1, 33),
+        ] {
+            for curve in curves {
+                let encoding = Encoding::parse(text, curve);
+                let read = encoding.map(|e| (e.to_string(), e.len()));
+                let expected = (curve == Some(owner)).then(|| (text.to_string(), len));
+                assert_eq!(read, expected, "{text} {curve:?}");
+            }
+        }
+        for text in [
+            "[point-sec1-compressed; 2]",
+            "{a: point-sec1-compressed}",
+            "vec(point-sec1-compressed; 2)",
+        ] {
+            assert_eq!(
+                Encoding::parse(text, Some(Curve::Secp256k1)),
+                None,
+                "{text}"
+            );
         }
     }
 
@@ -703,15 +745,19 @@ mod tests {
             "enum (A)",
             "Enum(A)",
         ] {
-            assert_eq!(Encoding::parse(text), None, "{text}");
+            assert_eq!(
+                Encoding::parse(text, Some(Curve::Ristretto255)),
+                None,
+                "{text}"
+            );
         }
         let deep = |levels: usize| format!("{}u8{}", "{a: ".repeat(levels), "}".repeat(levels));
-        assert!(Encoding::parse(&deep(MAX_DEPTH)).is_some());
-        assert_eq!(Encoding::parse(&deep(MAX_DEPTH + 1)), None);
-        assert_eq!(Encoding::parse(&deep(1 << 20)), None);
+        assert!(Encoding::parse(&deep(MAX_DEPTH), None).is_some());
+        assert_eq!(Encoding::parse(&deep(MAX_DEPTH + 1), None), None);
+        assert_eq!(Encoding::parse(&deep(1 << 20), None), None);
     }
     fn parsed(text: &str) -> Encoding {
-        Encoding::parse(text).expect(text)
+        Encoding::parse(text, None).expect(text)
     }
 
     fn unpacked(encoding: &Encoding, wire: &[u8]) -> Option<Vec<u8>> {

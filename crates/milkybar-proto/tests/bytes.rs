@@ -158,7 +158,7 @@ fn a_manifest_names_the_legacy_codec() {
         assert!(json.contains(text), "{text}: {json}");
     }
     for (encoding, name) in [("bytes32", "Bytes"), ("bytes22", "Bytes<22>")] {
-        let known = Encoding::parse(encoding).and_then(|encoding| encoding.type_name());
+        let known = Encoding::parse(encoding, None).and_then(|encoding| encoding.type_name());
         assert_eq!(known.as_deref(), Some(name));
     }
 }
