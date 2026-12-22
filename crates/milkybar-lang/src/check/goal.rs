@@ -152,7 +152,7 @@ impl<N: Size> Checker<'_, N> {
             if let Some(first) = first.replace(ty.clone())
                 && first != ty
             {
-                self.errors.push(Diagnostic::error(
+                let error = Diagnostic::error(
                     codes::GOAL_TYPES,
                     format!(
                         "`{}` is a `{}` in one role and a `{}` in the other",
@@ -161,7 +161,9 @@ impl<N: Size> Checker<'_, N> {
                         self.type_str(&ty)
                     ),
                     value.span,
-                ));
+                );
+                self.errors
+                    .push(self.with_declarations(error, &[&first, &ty]));
             }
         }
     }

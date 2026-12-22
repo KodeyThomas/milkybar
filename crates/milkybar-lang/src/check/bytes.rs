@@ -164,14 +164,15 @@ impl<N: Size> Checker<'_, N> {
                 {
                     return Some(self.wrapped(*id, byte_array(value, span), span));
                 }
-                self.errors.push(Diagnostic::error(
+                let error = Diagnostic::error(
                     codes::TYPE_MISMATCH,
                     format!(
                         "type mismatch: expected `{}`, found a byte literal of length {len}",
                         self.type_str(ty)
                     ),
                     span,
-                ));
+                );
+                self.errors.push(self.with_declarations(error, &[ty]));
                 None
             }
             None if self.is_mixed() => {

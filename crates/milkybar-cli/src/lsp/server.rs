@@ -515,11 +515,12 @@ impl<W: Write> Server<W> {
                     continue;
                 }
                 let related = self.related(root, finding);
-                let key = [&range, &finding.code.into(), &related]
-                    .map(ToString::to_string)
-                    .into_iter()
-                    .chain([unqualified(&message)])
-                    .collect::<Vec<_>>();
+                let key = [
+                    range.to_string(),
+                    finding.code.to_string(),
+                    unqualified(&related.to_string()),
+                    unqualified(&message),
+                ];
                 if seen.contains(&key) {
                     continue;
                 }
