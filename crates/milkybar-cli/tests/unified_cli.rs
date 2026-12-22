@@ -883,7 +883,7 @@ fn a_mixed_root_gets_no_protocol_verdict() {
     for root in ["approval.mb", "approval_imported.mb"] {
         ws.passes(&format!("run {root} --unified"));
         for json in ["", " --json"] {
-            let out = ws.run(&format!("attack {root}{json}"));
+            let out = ws.run(&format!("scan {root}{json}"));
             assert_eq!(out.status.code(), Some(1), "{}", text(&out));
             assert!(out.stdout.is_empty(), "{}", text(&out));
             assert!(text(&out).contains("error[M0101]"), "{}", text(&out));
