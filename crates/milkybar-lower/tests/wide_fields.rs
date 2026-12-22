@@ -92,7 +92,7 @@ fn lowered(program: &mut Program, function: &str) -> Lowered {
     let at = (program.funcs.iter())
         .position(|f| f.name == function)
         .unwrap();
-    if let Some(flat) = flat_entry(&program.funcs[at], program) {
+    if let Some(flat) = flat_entry(&program.funcs[at], program, |_| true) {
         program.funcs[at] = flat;
     }
     lower_program(program, function, &Profile::default_profile())
