@@ -140,6 +140,27 @@ fn on_both(program: &Program, script: Script) -> Run {
     interpreted
 }
 
+fn test_ends(source: &str) -> Vec<(Option<TrapKind>, &str)> {
+    let report = run_tests_differential(
+        &program(source).checked().program,
+        &Profile::default_profile(),
+        &InterpOptions::default(),
+    );
+    (report.tests.iter())
+        .map(|test| {
+            assert_eq!(test.verdict, DifferentialVerdict::Agree, "{test:?}");
+            match &test.interpreter {
+                Some(InterpTestOutcome::Ok { .. }) => (None, ""),
+                Some(InterpTestOutcome::Reject { span, .. }) => (None, text(source, *span)),
+                Some(InterpTestOutcome::Trap { kind, span, .. }) => {
+                    (Some(*kind), text(source, *span))
+                }
+                other => panic!("{}: {other:?}", test.name),
+            }
+        })
+        .collect()
+}
+
 fn load(source: &str) -> Result<Program, Rejected> {
     compile("typed.mb", |path| {
         (path == "typed.mb").then(|| source.to_string())
@@ -417,22 +438,9 @@ fn c98_buffers_agree_on_the_interpreter_and_the_vm() {
             "test \"t\" {{ let body: bytes = b\"AB\"; let framed = frame(7u8, body); {body} }}\n"
         );
     }
-    let program = program(&source);
-    let report = run_tests_differential(
-        &program.checked().program,
-        &Profile::default_profile(),
-        &InterpOptions::default(),
-    );
-    assert_eq!(report.tests.len(), cases.len());
-    for (test, (body, expected)) in report.tests.iter().zip(cases) {
-        assert_eq!(test.verdict, DifferentialVerdict::Agree, "{body}: {test:?}");
-        let end = match &test.interpreter {
-            Some(InterpTestOutcome::Ok { .. }) => "",
-            Some(InterpTestOutcome::Reject { span, .. } | InterpTestOutcome::Trap { span, .. }) => {
-                text(&source, *span)
-            }
-            other => panic!("{body}: {other:?}"),
-        };
+    let ends = test_ends(&source);
+    assert_eq!(ends.len(), cases.len());
+    for ((_, end), (body, expected)) in ends.into_iter().zip(cases) {
         assert_eq!(end, expected, "{body}");
     }
 }
@@ -444,25 +452,13 @@ fn integer_tests_agree_on_the_interpreter_and_the_vm() {
         test \"skips\" { let d = 0u64; assert d == 0 || quotient_or_zero(8, d) == 0; }
         test \"rejects\" { let x = 0xffu8; assert x > 1; assert x as u16 + 1 == 255; }
         test \"traps\" { assert quotient_or_zero(8, 0) == 0; }";
-    let program = program(source);
-    let report = run_tests_differential(
-        &program.checked().program,
-        &Profile::default_profile(),
-        &InterpOptions::default(),
-    );
-    let ends: Vec<_> = (report.tests.iter())
-        .map(|test| {
-            assert_eq!(test.verdict, DifferentialVerdict::Agree, "{}", test.name);
-            match &test.interpreter {
-                Some(InterpTestOutcome::Ok { .. }) => "",
-                Some(
-                    InterpTestOutcome::Reject { span, .. } | InterpTestOutcome::Trap { span, .. },
-                ) => text(source, *span),
-                other => panic!("{}: {other:?}", test.name),
-            }
-        })
-        .collect();
-    assert_eq!(ends, ["", "", "assert x as u16 + 1 == 255", "n / d"]);
+    let expected = [
+        (None, ""),
+        (None, ""),
+        (None, "assert x as u16 + 1 == 255"),
+        (Some(TrapKind::DivisionByZero), "n / d"),
+    ];
+    assert_eq!(test_ends(source), expected);
 }
 
 #[test]
