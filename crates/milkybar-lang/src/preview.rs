@@ -8,6 +8,7 @@ mod parse;
 mod primitive;
 mod protocol;
 mod psk;
+pub mod residue;
 mod role;
 mod setup;
 mod traits;

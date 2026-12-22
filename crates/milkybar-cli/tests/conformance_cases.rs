@@ -11,8 +11,7 @@ const PAGE: &str = "10a-conformance.md";
 
 const SCAN: &str = "Scan of a unified root";
 
-const REFUSED: [(&str, &str, &str, &str); 10] = [
-    ("Residues", "fn f(", "x: Residue<12>", ") {}"),
+const REFUSED: [(&str, &str, &str, &str); 9] = [
     ("Rational numbers", "fn f(", "x: Rational<i8>", ") {}"),
     (
         "Vectors and matrices",
