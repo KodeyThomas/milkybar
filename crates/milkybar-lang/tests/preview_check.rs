@@ -155,6 +155,63 @@ fn c03_private_import_rejects_both_callers_at_both_sites() {
 }
 
 #[test]
+fn a_type_error_hides_no_item_and_no_call() {
+    let root = imported().replace("assert ok;", "assert ok == 1u8;");
+    let files = |rules| [("main.mb", root.clone()), ("rules.mb", rules)];
+    let load = |files: &[(&str, String)]| {
+        let files: Vec<_> = files.iter().map(|(p, s)| (*p, s.as_str())).collect();
+        load(&files)
+    };
+    let loaded = load(&files(RULES.to_string()));
+    assert!(loaded.checked.is_err());
+    let (functions, calls) = loaded.resolved().expect("the names resolve");
+    assert_eq!(functions[0].name, "accepted");
+    assert_eq!(calls.len(), 2);
+    let outline: Vec<_> = (loaded.modules.iter())
+        .map(|m| (m.path.as_str(), m.items.iter().map(|i| i.name.as_str())))
+        .map(|(path, items)| (path, items.collect::<Vec<_>>()))
+        .collect();
+    assert_eq!(
+        outline,
+        [
+            ("main.mb", vec!["Approval", "enabled requests pass"]),
+            ("rules.mb", vec!["accepted", "library self check"]),
+        ]
+    );
+
+    for (rules, modules) in [(RULES[4..].to_string(), 2), (RULES.replace(';', ""), 1)] {
+        let loaded = load(&files(rules));
+        assert!(loaded.resolved().is_none());
+        assert_eq!(loaded.modules.len(), modules);
+    }
+}
+
+#[test]
+fn each_item_covers_its_declaration_and_its_name() {
+    let source = "const N: u8 = 1u8;
+pub type Id = distinct u8;
+struct Pair { a: u8, b: u8 }
+field F = 7;
+type Small = u8;
+pub fn f() -> u8 { return N; }
+property holds(x: u8) { assert x == x; }
+protocol P { role A {} step s { A { let x = 1u8; } } }
+test \"t\" { assert true; }";
+    let loaded = single(source);
+    let items = &loaded.modules[0].items;
+    let text = |s: milkybar_lang::Span| &source[s.start..s.end];
+    let declared: Vec<_> = items.iter().map(|i| text(i.extent)).collect();
+    assert_eq!(declared, source.lines().collect::<Vec<_>>());
+    let names: Vec<_> = items.iter().map(|i| text(i.span)).collect();
+    assert_eq!(
+        names,
+        ["N", "Id", "Pair", "F", "Small", "f", "holds", "P", "test"]
+    );
+    let parts: Vec<_> = items[7].children.iter().map(|c| text(c.extent)).collect();
+    assert_eq!(parts, ["role A {}", "step s { A { let x = 1u8; } }"]);
+}
+
+#[test]
 fn c04_deleting_the_send_leaves_the_server_binding_unbound() {
     let source = with("        Client -> Server: enabled;\n", "");
     let errors = errors(&source);
