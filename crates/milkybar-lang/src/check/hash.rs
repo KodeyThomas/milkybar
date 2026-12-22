@@ -1,7 +1,7 @@
 use super::{Checker, ExprFlow, group::Group};
 use crate::ast::Expr;
 use crate::constant::Size;
-use crate::preview::{Curve, group};
+use crate::preview::{Curve, counter, group};
 use crate::span::{Diagnostic, Span};
 use crate::types::Type;
 use crate::{codes, ir};
@@ -20,7 +20,11 @@ impl<N: Size> Checker<'_, N> {
         let is = |name: &str, member| group::member(name) == Some(member);
         match ty {
             Type::Field(id) => is(&self.fields[*id].name, "Scalar"),
-            Type::Struct(id) => self.is_fixed_bytes(ty) || is(&self.structs[*id].name, "Point"),
+            Type::Struct(id) => {
+                self.is_fixed_bytes(ty)
+                    || self.structs[*id].name == counter::TYPE
+                    || is(&self.structs[*id].name, "Point")
+            }
             _ => false,
         }
     }
@@ -41,7 +45,7 @@ impl<N: Size> Checker<'_, N> {
                 let message = format!("a value of type `{}` cannot be hashed", self.type_str(&ty));
                 let error = Diagnostic::error(codes::HASH_ARGS, message, operand.span());
                 self.errors.push(error.with_help(
-                    "a hash takes the `Scalar` and `Point` of a `group` line and `Bytes<N>`",
+                    "a hash takes the `Scalar` and `Point` of a `group` line, `Bytes<N>` and `Counter`",
                 ));
                 return None;
             }

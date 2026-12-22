@@ -1,0 +1,36 @@
+// Each session of `Desk` starts with the `used` that the last one left, so the third
+// request gets nothing. The rule is the same function in the role, the test and the
+// property.
+fn available(used: u8) -> bool
+    ensures result == (used < 2)
+{
+    return used < 2;
+}
+
+protocol Quota {
+    role Desk {
+        state public used: u8 = 0;
+    }
+    role Client {}
+
+    step request {
+        Desk {
+            let granted = available(used);
+            if granted {
+                set used = used + 1;
+            }
+        }
+        Desk -> Client: granted;
+    }
+
+    verify Client { assert granted; }
+}
+
+test "last available slot" {
+    assert available(1);
+    assert !available(2);
+}
+
+property limit(used: u8) {
+    assert available(used) == (used < 2);
+}

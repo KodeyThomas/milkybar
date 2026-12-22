@@ -159,20 +159,3 @@ fn e10_a_secret_reaches_neither_the_index_of_a_slot_nor_a_test_for_it() {
         );
     }
 }
-
-#[test]
-fn h14_persistent_slots_are_refused_where_they_are_declared_and_set() {
-    let field = "state public slots: [Option<u8>; 3] = [Option::None; 3];";
-    let update = "set slots[1] = Option::Some(1);";
-    for (role, step, word) in [(field, "", "state"), ("", update, "set")] {
-        let source = format!(
-            "protocol P {{ role A {{ {role} }} role B {{}} step s {{ A {{ {step} let x = 1u8; }} }} }}"
-        );
-        let errors = load(&source).expect_err(word).diagnostics;
-        assert_eq!(errors.len(), 1, "{errors:?}");
-        assert_eq!(errors[0].code, codes::UNSUPPORTED);
-        assert_eq!(text(&source, errors[0].span), word);
-        let (note, _) = &errors[0].notes[0];
-        assert!(note.contains("no persistent field yet"), "{errors:?}");
-    }
-}

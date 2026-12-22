@@ -1,4 +1,4 @@
-use milkybar_lang::preview::{Claim, check};
+use milkybar_lang::preview::{Claim, Compromise, Name, check};
 use milkybar_lang::{Severity, codes};
 use milkybar_source::Stage;
 
@@ -76,7 +76,7 @@ fn j1_a_protocol_declares_a_threat_and_every_kind_of_goal() {
     let protocol = loaded.checked.unwrap().protocol.unwrap();
     let goals: Vec<_> = (protocol.goals.iter())
         .map(|goal| match &goal.claim {
-            Claim::Secrecy(_) => "secrecy",
+            Claim::Secrecy { .. } => "secrecy",
             Claim::ZeroKnowledge(_) => "zero_knowledge",
             Claim::Never(_) => "never",
             Claim::Agreement { injective, .. } if *injective => "agreement",
@@ -122,6 +122,18 @@ fn c115_a_declaration_that_the_grammar_lacks_is_refused_at_its_word() {
             "goal secrecy Prover.x after step commit;",
             codes::GOAL_SYNTAX,
             "after",
+        ),
+        (
+            SECRECY,
+            "goal secrecy Prover.x forward after commit;",
+            codes::GOAL_SYNTAX,
+            "commit",
+        ),
+        (
+            NETWORK,
+            "corrupt Prover after commit;",
+            codes::GOAL_SYNTAX,
+            "commit",
         ),
         (NETWORK, "quantum;", codes::BAD_THREAT, "quantum"),
         (NETWORK, "network quiet;", codes::BAD_THREAT, "quiet"),
@@ -230,10 +242,11 @@ fn c117_every_name_is_resolved_without_a_scan() {
         (SECRECY, "goal secrecy Prover.x forward after step later;"),
         (SECRECY, "goal secrecy Prover.x healing after step later;"),
     ] {
-        let source = changed(from, to);
-        let errors = found(&source);
-        let unknown = (Stage::Resolve, codes::UNKNOWN_HOLDER, "later");
-        assert!(errors.contains(&unknown), "{to}: {errors:?}");
+        refused(
+            from,
+            to,
+            &[(Stage::Resolve, codes::UNKNOWN_HOLDER, "later")],
+        );
     }
     let nested = changed(
         "let s = k + c * x;",
@@ -245,37 +258,102 @@ fn c117_every_name_is_resolved_without_a_scan() {
 }
 
 #[test]
-fn a_timed_compromise_is_unsupported_and_never_dropped() {
-    for (from, to, at) in [
-        (
-            NETWORK,
-            "corrupt Prover after step commit;",
-            "after step commit",
-        ),
-        (
-            NETWORK,
-            "leak Prover.x after step commit;",
-            "after step commit",
-        ),
-        (SECRECY, "goal secrecy Prover.x forward;", "forward"),
-        (
-            SECRECY,
-            "goal secrecy Prover.x forward after step commit;",
-            "forward after step commit",
-        ),
-        (
-            SECRECY,
-            "goal secrecy Prover.x healing after step commit;",
-            "healing after step commit",
-        ),
-    ] {
-        let source = changed(from, to);
-        let errors = found(&source);
-        let [(_, codes::UNSUPPORTED, site)] = errors[..] else {
-            panic!("{to}: {errors:?}")
-        };
-        assert_eq!(site, at, "{to}");
+fn j8_j9_every_timed_compromise_is_kept_as_it_is_written() {
+    let settings = "corrupt Prover, Verifier after step commit; corrupt Verifier;
+        leak Prover.x; leak Prover.s after step challenge;";
+    let goals = "goal secrecy Prover.x forward; goal secrecy Prover.x forward after step commit;
+        goal secrecy Prover.s healing after step challenge;";
+    let source = changed(NETWORK, settings).replace(SECRECY, goals);
+    let loaded = check("main.mb", |path| match path {
+        "main.mb" => Some(source.clone()),
+        _ => milkybar_lang::module::std_file(path),
+    });
+    let protocol = loaded.checked.unwrap().protocol.unwrap();
+    let step = |name: &Option<Name>| name.as_ref().map(|name| name.text.clone());
+    let threat = protocol.threat.unwrap();
+    let corrupt: Vec<_> = (threat.corrupt.iter())
+        .map(|c| (c.roles.len(), step(&c.after_step)))
+        .collect();
+    assert_eq!(corrupt, [(2, Some("commit".into())), (1, None)]);
+    let leaks: Vec<_> = threat.leaks.iter().map(|l| step(&l.after_step)).collect();
+    assert_eq!(leaks, [None, Some("challenge".into())]);
+    let compromises: Vec<_> = (protocol.goals.iter())
+        .filter_map(|goal| match &goal.claim {
+            Claim::Secrecy { compromise, .. } => compromise.as_ref(),
+            _ => None,
+        })
+        .map(|compromise| match compromise {
+            Compromise::Forward { after_step } => ("forward", step(after_step)),
+            Compromise::Healing { after_step } => ("healing", Some(after_step.text.clone())),
+        })
+        .collect();
+    assert_eq!(
+        compromises,
+        [
+            ("forward", None),
+            ("forward", Some("commit".into())),
+            ("healing", Some("challenge".into())),
+        ]
+    );
+}
+
+const REKEY: &str = r#"protocol Rekey {
+    group G = Ristretto255;
+
+    role Alice { knows Bob.B; }
+    role Bob {
+        secret b = random(Scalar);
+        public B = b * G;
     }
+
+    step first {
+        Bob { secret y = random(Scalar); let Y = y * G; }
+        Bob -> Alice: Y;
+        Alice { secret x1 = random(Scalar); let X1 = x1 * G; }
+        Alice -> Bob: X1;
+    }
+    step second {
+        Alice {
+            secret x2 = random(Scalar);
+            let X2 = x2 * G;
+            let new = hash("new", x2 * Y);
+        }
+        Alice -> Bob: X2;
+    }
+
+    goal secrecy Alice.new healing after step first;
+}
+"#;
+
+#[test]
+fn c127_a_value_held_before_the_corruption_cannot_heal() {
+    assert_eq!(found(REKEY), []);
+    let goal = "Alice.new healing after step first";
+    assert_eq!(REKEY.matches(goal).count(), 1);
+    for (value, claim) in [
+        ("new", "Alice.new healing after step second"),
+        ("x1", "Alice.x1 healing after step first"),
+        ("Y", "Alice.Y healing after step first"),
+        ("B", "Alice.B healing after step first"),
+        ("b", "Bob.b healing after step first"),
+        ("X1", "Bob.X1 healing after step first"),
+    ] {
+        let source = REKEY.replace(goal, claim);
+        let expected = [(Stage::Resolve, codes::GOAL_UNCHECKABLE, value)];
+        assert_eq!(found(&source), expected, "{claim}");
+    }
+    for claim in [
+        "Bob.X2 healing after step first",
+        "Alice.x1 forward after step first",
+    ] {
+        assert_eq!(found(&REKEY.replace(goal, claim)), [], "{claim}");
+    }
+    let early = "let X1 = x1 * G; let mut sum = x1;";
+    let source = (REKEY.replace("let X1 = x1 * G;", early))
+        .replace("let X2 = x2 * G;", "let X2 = x2 * G; sum = sum + x2;")
+        .replace(goal, "Alice.sum healing after step first");
+    let expected = [(Stage::Resolve, codes::GOAL_UNCHECKABLE, "sum")];
+    assert_eq!(found(&source), expected);
 }
 
 #[test]

@@ -477,6 +477,7 @@ impl<'a, N: Size> Checker<'a, N> {
             let info = LocalInfo {
                 ty: ty.clone(),
                 mutable: false,
+                span: *at,
             };
             if !scope.declare(name, info) {
                 self.errors.push(Diagnostic::error(
