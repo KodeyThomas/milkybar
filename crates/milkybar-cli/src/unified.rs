@@ -15,7 +15,7 @@ use milkybar_core::codes;
 use milkybar_core::drbg::parse_seed_arg;
 use milkybar_lang::ir::Blame;
 use milkybar_lang::preview::{self, Checked, Loaded};
-use milkybar_lang::property::{Sampler, UNIFORM_V1};
+use milkybar_lang::property::{Domain, Sampler, UNIFORM_V1};
 use milkybar_lang::value::Value;
 use milkybar_lang::{
     Diagnostic, InterpOptions, Severity, SourceMap, Span, audit, contract, ir, pretty_type, secrecy,
@@ -732,30 +732,44 @@ impl Compiler<'_> {
         &self.program.funcs[self.first_property()..][..self.checked.properties.len()]
     }
 
+    fn with_flat_properties(
+        &self,
+        has_cases: impl Fn(&ir::FuncDef) -> bool,
+    ) -> Cow<'_, ir::Program> {
+        let mut program = Cow::Borrowed(self.program);
+        for (at, property) in (self.first_property()..).zip(self.property_functions()) {
+            if has_cases(property)
+                && let Some(flat) = flat_entry(property, &self.program.structs)
+            {
+                program.to_mut().funcs[at] = flat;
+            }
+        }
+        program
+    }
+
     fn properties(&self, lowering: &mut Lowering) -> HashMap<&str, Lowered> {
+        let structs = &self.program.structs;
+        let program =
+            self.with_flat_properties(|property| Domain::new(&property.params, structs).is_ok());
         (self.property_functions().iter())
             .filter_map(|property| {
-                let lowered = self.function(lowering, self.program, &property.name)?;
+                let lowered = self.function(lowering, &program, &property.name)?;
                 Some((property.name.as_str(), lowered))
             })
             .collect()
     }
 
     fn sampled_properties(&self, lowering: &mut Lowering) -> HashMap<&str, Lowered> {
-        let mut program = self.program.clone();
-        let mut lowered = HashMap::new();
-        for (at, property) in (self.first_property()..).zip(self.property_functions()) {
-            if Sampler::new(self.program, &property.params).is_err() {
-                continue;
-            }
-            if let Some(flat) = flat_entry(property, &self.program.structs) {
-                program.funcs[at] = flat;
-            }
-            if let Some(entry) = self.function(lowering, &program, &property.name) {
-                lowered.insert(property.name.as_str(), entry);
-            }
-        }
-        lowered
+        let has_samples =
+            |property: &ir::FuncDef| Sampler::new(self.program, &property.params).is_ok();
+        let program = self.with_flat_properties(has_samples);
+        (self.property_functions().iter())
+            .filter(|property| has_samples(property))
+            .filter_map(|property| {
+                let lowered = self.function(lowering, &program, &property.name)?;
+                Some((property.name.as_str(), lowered))
+            })
+            .collect()
     }
 
     fn tests(&self, lowering: &mut Lowering) -> Vec<(LoweredTestDriver, Lowered)> {

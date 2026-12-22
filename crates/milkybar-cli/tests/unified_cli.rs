@@ -1457,6 +1457,41 @@ fn a_local_file_never_replaces_a_packaged_module() {
 }
 
 #[test]
+fn f6_every_variant_is_enumerated_on_both_engines() {
+    let ws = Workspace::new("enum-property");
+    ws.write(
+        "p.mb",
+        "enum K { X, Y, Z }
+property total(k: K, on: bool) {
+    let n = match k { K::X => 1u8, K::Y => 2, K::Z => 3 };
+    assert n > 0 && (on || k == k);
+}
+property small(k: K) { assert match k { K::X => true, K::Y => true, K::Z => false }; }
+property byte(x: u8) { assert x == x; }
+test \"other\" { assert K::X != K::Y; }
+",
+    );
+    ws.passes("check p.mb --unified --all");
+    for engine in ["", " --interpreter"] {
+        let out = ws.run(&format!("test p.mb --unified{engine}"));
+        assert_eq!(out.status.code(), Some(1), "{engine}");
+        let stdout = String::from_utf8(out.stdout).unwrap();
+        for line in [
+            "ok: total (all 6 case(s) of `k: K, on: bool`)\n",
+            "ok: byte (all 256 case(s) of `x: u8`)\n",
+            "summary: 1 test(s) passed, 0 failed; 2 of 3 property(s) exhaustive\n",
+        ] {
+            assert!(stdout.contains(line), "{engine}: {line}: {stdout}");
+        }
+        let stream = ws.stream(&format!("test p.mb --unified{engine}"));
+        let [failed] = &stream.diagnostics[..] else {
+            panic!("{engine}: {stream:?}");
+        };
+        assert!(failed.message.contains("K::Z"), "{}", failed.message);
+    }
+}
+
+#[test]
 fn a_property_over_a_field_is_unchecked() {
     let ws = Workspace::new("field-property");
     ws.write(
