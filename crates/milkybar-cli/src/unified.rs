@@ -220,7 +220,7 @@ fn analyse(root: &str, loaded: Loaded) -> Result<(Program, Findings), (SourceMap
     match loaded.checked {
         Ok(checked) => {
             let mut findings: Findings = staged(checked.program.warnings.clone()).collect();
-            let leaks = secrecy::check(&checked.with_properties()).into_iter();
+            let leaks = secrecy::check(&checked.audited()).into_iter();
             findings.extend(leaks.map(|d| (Stage::Secrecy, source_finding(d))));
             match Program::new(root, loaded.sources, checked) {
                 Ok(program) => Ok((program, findings)),
@@ -356,7 +356,13 @@ fn perform(report: &mut Report, action: &Action, root: &str, loaded: Loaded) {
             (Stage::Secrecy, finding)
         }));
     }
+    let audited = checked.audited();
+    let mut programs = vec![&*audited];
+    programs.extend(direct.as_ref().map(Direct::program));
     if !settle_analysis(report, findings, sources) {
+        if matches!(action, Action::Audit) {
+            print!("{}", audit::report(sources, &programs, &[]));
+        }
         return;
     }
     if matches!(
@@ -383,8 +389,7 @@ fn perform(report: &mut Report, action: &Action, root: &str, loaded: Loaded) {
             if !report.settle(Stage::Lower, &unlowered, sources) {
                 return;
             }
-            let entries = direct.as_ref().map_or(&checked.program, Direct::program);
-            print!("{}", audit::report(sources, entries, &[]));
+            print!("{}", audit::report(sources, &programs, &[]));
         }
         Action::Inspect => print!("{program}"),
     }
