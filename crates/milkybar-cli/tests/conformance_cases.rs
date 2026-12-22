@@ -11,7 +11,7 @@ const PAGE: &str = "10a-conformance.md";
 
 const SCAN: &str = "Scan of a unified root";
 
-const REFUSED: [(&str, &str, &str, &str); 11] = [
+const REFUSED: [(&str, &str, &str, &str); 10] = [
     ("Rational numbers", "fn f(", "x: Rational<i8>", ") {}"),
     (
         "Vectors and matrices",
@@ -29,12 +29,6 @@ const REFUSED: [(&str, &str, &str, &str); 11] = [
         "State and effects",
         "protocol P { role A { ",
         "state public count: u64 = 0;",
-        " } role B {} }",
-    ),
-    (
-        "Handlers",
-        "protocol P { role A { ",
-        "on timeout { }",
         " } role B {} }",
     ),
     (

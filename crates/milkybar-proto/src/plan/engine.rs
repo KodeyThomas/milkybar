@@ -350,6 +350,7 @@ impl<'a> Translator<'a> {
         let (kind, name, name_span, annotation, value, span) = match declaration {
             Declaration::Value {
                 kind,
+                persistent: _,
                 name_span,
                 annotation,
                 stmt,
@@ -374,6 +375,7 @@ impl<'a> Translator<'a> {
             }
             Declaration::Draw {
                 kind,
+                persistent: _,
                 name,
                 name_span,
                 annotation,

@@ -21,6 +21,8 @@ pub enum BindingKind {
 pub enum Declaration<S = ir::Stmt, T = Type> {
     Value {
         kind: BindingKind,
+        /// Whether it is a `state` field, which `set` updates.
+        persistent: bool,
         name_span: Span,
         /// Where the type is written, if it is. The statement holds the type itself.
         annotation: Option<Span>,
@@ -28,6 +30,7 @@ pub enum Declaration<S = ir::Stmt, T = Type> {
     },
     Draw {
         kind: BindingKind,
+        persistent: bool,
         name: String,
         name_span: Span,
         annotation: Option<(T, Span)>,

@@ -1,7 +1,8 @@
 use milkybar_lang::value::Value;
-use milkybar_lang::{CallFailure, InterpOptions, Outcome, Span, U256, ir};
+use milkybar_lang::{CallFailure, InterpOptions, Outcome, Span, TrapKind, U256, ir};
 
 use crate::encoding::Encoding;
+use crate::events::Halt;
 use crate::{
     AssertSite, Backend, Call, DRAW_LEN, EntryKind, Generated, GlobalVerify, Message, Role,
 };
@@ -63,17 +64,54 @@ pub fn interpret(
     symbol: &str,
     args: &[&[u8]],
 ) -> Result<Vec<u8>, Stop<Span>> {
-    let byte = |b: &u8| Value::Int(U256::from_u64(*b as u64));
-    let args = args
-        .iter()
-        .map(|a| Value::Array(a.iter().map(byte).collect()))
-        .collect();
-    match milkybar_lang::call_function(program, symbol, args, options) {
-        Ok(Value::Unit) => Ok(Vec::new()),
-        Ok(v) => bytes(&v).ok_or_else(|| Stop::Fault(format!("unexpected result {v:?}"))),
+    match milkybar_lang::call_function(program, symbol, byte_arrays(args), options) {
+        Ok(v) => returned(&v).map_err(Stop::Fault),
         Err(CallFailure::Exit(Outcome::Reject { span, .. })) => Err(Stop::Reject(span)),
         Err(e) => Err(Stop::Fault(format!("{symbol}: {e:?}"))),
     }
+}
+
+/// As `interpret`, and tells a trap from an exhausted resource.
+pub fn attempt(
+    program: &ir::Program,
+    options: &InterpOptions,
+    symbol: &str,
+    args: &[&[u8]],
+) -> Result<Vec<u8>, Halt<Span>> {
+    let failure = match milkybar_lang::call_function(program, symbol, byte_arrays(args), options) {
+        Ok(v) => return returned(&v).map_err(Halt::Fault),
+        Err(failure) => failure,
+    };
+    let CallFailure::Exit(outcome) = failure else {
+        return Err(Halt::Fault(format!("{symbol}: {failure:?}")));
+    };
+    Err(match outcome {
+        Outcome::Reject { span, .. } => Halt::Rejected(span),
+        Outcome::Trap {
+            kind: TrapKind::CallDepth | TrapKind::MemoryLimit,
+            span,
+            ..
+        } => Halt::Exhausted(span),
+        Outcome::Trap { span, .. } => Halt::Trapped(span),
+        Outcome::OutOfGas { .. } => Halt::Exhausted(
+            (program.function(symbol)).map_or_else(|| Span::new(0, 0), |function| function.span),
+        ),
+        Outcome::Ok { .. } => Halt::Fault(format!("{symbol}: {outcome:?}")),
+    })
+}
+
+pub(crate) fn byte_arrays(args: &[&[u8]]) -> Vec<Value> {
+    let byte = |b: &u8| Value::Int(U256::from_u64(u64::from(*b)));
+    (args.iter())
+        .map(|a| Value::Array(a.iter().map(byte).collect()))
+        .collect()
+}
+
+fn returned(v: &Value) -> Result<Vec<u8>, String> {
+    if *v == Value::Unit {
+        return Ok(Vec::new());
+    }
+    bytes(v).ok_or_else(|| format!("unexpected result {v:?}"))
 }
 
 fn bytes(v: &Value) -> Option<Vec<u8>> {

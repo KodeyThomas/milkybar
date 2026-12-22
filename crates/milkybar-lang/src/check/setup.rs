@@ -129,6 +129,7 @@ impl<N: Size> Checker<'_, N> {
         match declaration {
             Declaration::Value {
                 kind,
+                persistent,
                 name_span,
                 annotation,
                 stmt,
@@ -136,6 +137,7 @@ impl<N: Size> Checker<'_, N> {
                 let stmt = self.check_stmt(stmt, &ir::Type::Unit, scope, edges)?;
                 Some(Declaration::Value {
                     kind: *kind,
+                    persistent: *persistent,
                     name_span: *name_span,
                     annotation: *annotation,
                     stmt,
@@ -143,6 +145,7 @@ impl<N: Size> Checker<'_, N> {
             }
             Declaration::Draw {
                 kind,
+                persistent,
                 name,
                 name_span,
                 annotation,
@@ -175,6 +178,7 @@ impl<N: Size> Checker<'_, N> {
                 self.declare_once(scope, name, ty.clone(), *span);
                 Some(Declaration::Draw {
                     kind: *kind,
+                    persistent: *persistent,
                     name: name.clone(),
                     name_span: *name_span,
                     annotation: (annotation.as_ref()).map(|(_, at)| (ty.clone(), *at)),
@@ -224,7 +228,13 @@ impl<N: Size> Checker<'_, N> {
             .push(error.with_help("copy the bytes into an array `[u8; N]`"));
     }
 
-    fn declare_once(&mut self, scope: &mut Scope<N>, name: &str, ty: ir::Type<N>, span: Span) {
+    pub(super) fn declare_once(
+        &mut self,
+        scope: &mut Scope<N>,
+        name: &str,
+        ty: ir::Type<N>,
+        span: Span,
+    ) {
         if !scope.declare(name, LocalInfo { ty, mutable: false }) {
             self.errors.push(Diagnostic::error(
                 codes::DUPLICATE,

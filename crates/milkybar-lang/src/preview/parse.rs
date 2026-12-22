@@ -1,4 +1,5 @@
 mod builtin;
+mod event;
 mod field;
 mod goal;
 mod group;
@@ -90,6 +91,8 @@ pub(super) fn parse(source: &str, base: usize) -> Result<Module, Vec<Diagnostic>
         depth: 0,
         returns: false,
         in_protocol: false,
+        event_driven: false,
+        in_handler: false,
         module: Module {
             imports: Vec::new(),
             fields: Vec::new(),
@@ -150,6 +153,19 @@ fn diagnostic(e: ScanDiagnostic) -> Diagnostic {
 
 fn span(s: scan::Span) -> Span {
     Span::new(s.start, s.end)
+}
+
+fn steps_and_handlers(step: Span, handler: Span) -> Diagnostic {
+    let message = "a protocol declares steps or handlers, not both";
+    Diagnostic::error(codes::EFFECT, message, step)
+        .with_note("the first handler is here", Some(handler))
+        .with_help("write the exchange of this step as handlers that send and receive")
+}
+
+fn global_check_of_events(at: Span) -> Diagnostic {
+    let message = "a protocol with handlers has no check over every role";
+    Diagnostic::error(codes::EFFECT, message, at)
+        .with_help("write `verify Role { .. }`, which reads the state of that role")
 }
 
 const PERSISTENT: &str =
@@ -339,6 +355,9 @@ struct Parser<'s> {
     depth: usize,
     returns: bool,
     in_protocol: bool,
+    /// Whether a role of this protocol has a handler.
+    event_driven: bool,
+    in_handler: bool,
     module: Module,
 }
 
@@ -1268,9 +1287,11 @@ impl Parser<'_> {
         }
         self.expect(&TokenKind::LBrace, "`{`")?;
         self.in_protocol = true;
+        self.event_driven = self.declares_handlers();
         let groups = self.group_lines()?;
         let mut roles: Vec<Role> = Vec::new();
         let mut items = Vec::new();
+        let mut handlers = Vec::new();
         while self.word("role") {
             let start = self.previous();
             let (name, span) = self.name("a role name")?;
@@ -1281,7 +1302,7 @@ impl Parser<'_> {
                     span,
                 ));
             }
-            self.role_body(roles.len(), &mut items)?;
+            self.role_body(roles.len(), &mut items, &mut handlers)?;
             roles.push(Role {
                 name,
                 span,
@@ -1294,9 +1315,15 @@ impl Parser<'_> {
         let setup = (items.into_iter())
             .map(|(role, item)| Ok((role, item.resolve(&roles)?)))
             .collect::<Result<_, Diagnostic>>()?;
+        let handlers = (handlers.into_iter())
+            .map(|handler| handler.resolve(&roles))
+            .collect::<Result<Vec<_>, _>>()?;
         let mut steps: Vec<Step<Stmt, Type>> = Vec::new();
         while self.word("step") {
             let start = self.previous();
+            if let Some(handler) = handlers.first() {
+                return Err(steps_and_handlers(start, handler.span));
+            }
             let (name, at) = self.name("a step name")?;
             if steps.iter().any(|s| s.name == name) {
                 return Err(Diagnostic::error(
@@ -1324,6 +1351,9 @@ impl Parser<'_> {
         while self.word("verify") {
             let start = self.previous();
             let role = if *self.kind() == TokenKind::LBrace {
+                if self.event_driven {
+                    return Err(global_check_of_events(start));
+                }
                 None
             } else {
                 Some(self.role(&roles)?)
@@ -1345,6 +1375,7 @@ impl Parser<'_> {
         let (threat, goals) = self.threat_and_goals(&steps)?;
         self.expect(&TokenKind::RBrace, "`}` after the protocol")?;
         self.in_protocol = false;
+        self.event_driven = false;
         self.module.protocol = Some(Protocol {
             name,
             span: at,
@@ -1352,6 +1383,7 @@ impl Parser<'_> {
             roles,
             setup: vec![setup],
             steps,
+            handlers,
             verifies,
             threat,
             goals,

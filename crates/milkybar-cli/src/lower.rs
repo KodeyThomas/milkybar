@@ -202,7 +202,7 @@ fn named_profile(parsed: &Parsed) -> Profile {
     }
 }
 
-fn parse_hex_bytes(raw: &str, what: &str) -> Result<Vec<u8>, String> {
+pub(crate) fn parse_hex_bytes(raw: &str, what: &str) -> Result<Vec<u8>, String> {
     let digits = raw
         .strip_prefix("0x")
         .or_else(|| raw.strip_prefix("0X"))

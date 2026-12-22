@@ -1,5 +1,6 @@
 use milkybar_source::scan::TokenKind;
 
+use super::event::HandlerItem;
 use super::{PERSISTENT, Parser, builtin, unsupported};
 use crate::ast::{Expr, Stmt, Type};
 use crate::codes;
@@ -52,9 +53,14 @@ impl Parser<'_> {
         &mut self,
         role: usize,
         items: &mut Vec<(usize, RoleItem)>,
+        handlers: &mut Vec<HandlerItem>,
     ) -> Result<(), Diagnostic> {
         self.expect(&TokenKind::LBrace, "`{`")?;
         while !self.eat(&TokenKind::RBrace) {
+            if self.begins_handler(self.pos) {
+                handlers.push(self.handler(role)?);
+                continue;
+            }
             let item = self.role_item()?;
             items.push((role, item));
         }
@@ -68,6 +74,9 @@ impl Parser<'_> {
             && let Some(at) = self.mutable_name(self.pos + 1)
         {
             return Err(unsupported("a mutable role binding", at));
+        }
+        if self.event_driven {
+            self.refuse_sequential_item()?;
         }
         if let Some(declaration) = self.declaration()? {
             return Ok(RoleItem::Declare(Box::new(declaration)));
@@ -103,7 +112,11 @@ impl Parser<'_> {
                 error
             });
         }
-        Err(self.syntax("`let`, `secret`, `public`, `nonce` or `knows`"))
+        Err(self.syntax(if self.event_driven {
+            "`state`, `let`, `secret`, `public` or `on`"
+        } else {
+            "`let`, `secret`, `public`, `nonce` or `knows`"
+        }))
     }
 
     pub(super) fn reveals(&self) -> bool {
@@ -119,6 +132,7 @@ impl Parser<'_> {
 
     fn declaration(&mut self) -> Result<Option<Declaration<Stmt, Type>>, Diagnostic> {
         let at = self.span();
+        let persistent = self.event_driven && self.persistent()?;
         let TokenKind::Ident(word) = self.kind() else {
             return Ok(None);
         };
@@ -155,6 +169,7 @@ impl Parser<'_> {
             self.expect(&TokenKind::Semicolon, "`;`")?;
             return Ok(Some(Declaration::Draw {
                 kind,
+                persistent,
                 name,
                 name_span,
                 annotation,
@@ -169,6 +184,7 @@ impl Parser<'_> {
         let (ty, annotation) = annotation.unzip();
         Ok(Some(Declaration::Value {
             kind,
+            persistent,
             name_span,
             annotation,
             stmt: Stmt::Let {

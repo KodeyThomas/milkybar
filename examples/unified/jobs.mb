@@ -1,0 +1,30 @@
+protocol Jobs {
+    role Worker {
+        state public completed: u64 = 0u64;
+
+        on receive(job: bool) from Coordinator {
+            assert job;
+            set completed = completed + 1u64;
+            send completed to Coordinator;
+        }
+
+        on timeout {
+            send completed to Coordinator;
+        }
+    }
+
+    role Coordinator {
+        state public last: u64 = 0u64;
+
+        on receive(count: u64) from Worker {
+            assert count >= last;
+            set last = count;
+        }
+
+        on timeout {
+            send true to Worker;
+        }
+    }
+
+    verify Worker { assert completed > 0u64; }
+}

@@ -16,6 +16,7 @@ During preview, expose the new behaviour behind an explicit `--unified` option. 
 | `milkybar build FILE --out DIR` | Build the selected protocol with the default profile | `compile` with its existing explicit profile rules |
 | `milkybar build FILE --entry NAME --out DIR` | Build an exported root entry | `lower compile` |
 | `milkybar run FILE` | Run the sole protocol, require selection if ambiguous | `run` |
+| `milkybar run FILE --events EVENTS` | Replay a supplied [event list](schemas/events-v1.schema.json) on a protocol with handlers, up to `--event-limit N` dispatches | New capability |
 | `milkybar audit FILE` | Show flow diagnostics and explicit releases | `lang audit` |
 | `milkybar inspect FILE --ir` | Display typed definitions and the protocol plan | `lang ir` |
 | `milkybar fmt FILE...` | [Lay out source](11b-formatter.md) without changing a token, or list the files that would change with `--check` | New capability |

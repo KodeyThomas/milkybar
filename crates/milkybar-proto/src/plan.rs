@@ -19,7 +19,7 @@ use milkybar_lang::{Bits, Diagnostic, SourceMap, Span, Type, codes, pretty_type}
 
 use crate::encoding::MAX_LEN;
 use crate::{DRAW_LEN, EntryKind, Origin, Ty, slots_len};
-pub use direct::{Direct, Malformed, Oversized, Repr, Site};
+pub use direct::{Direct, Events, Malformed, Oversized, Repr, Site};
 pub use flow::Flow;
 pub use sequence::{Action, Binding, Drawn, Global, Lifetime, Message, Sequence, Transition};
 use sequence::{Builder, Phase};
@@ -66,12 +66,20 @@ pub fn compile(
 
 impl Program {
     pub fn new(root: &str, sources: SourceMap, checked: Checked) -> Result<Self, Rejected> {
-        let plan = (checked.protocol.as_ref())
+        let sequential = checked.protocol.as_ref().filter(|p| p.handlers.is_empty());
+        let plan = sequential
             .map(|protocol| Plan::new(protocol, &checked.program))
             .transpose();
         let plan = plan.and_then(|plan| {
             if let Some(plan) = &plan {
                 (plan.validate(root, &checked)).map_err(|error| vec![error])?;
+            }
+            Ok(plan)
+        });
+        let plan = plan.and_then(|plan| {
+            let events = checked.protocol.as_ref().filter(|p| !p.handlers.is_empty());
+            if let Some(events) = events {
+                Events::validate(events, &checked.program).map_err(|error| vec![error])?;
             }
             Ok(plan)
         });
@@ -100,6 +108,15 @@ impl Program {
         self.plan.as_ref()
     }
 
+    /// The entries of a protocol with handlers.
+    pub fn events(&self) -> Result<Option<Events<'_>>, Vec<Diagnostic>> {
+        (self.checked.protocol.as_ref())
+            .filter(|protocol| !protocol.handlers.is_empty())
+            .map(|protocol| Events::new(protocol, &self.checked, &self.sources))
+            .transpose()
+    }
+
+    /// The entries of a protocol without handlers.
     pub fn direct(&self) -> Result<Option<Direct<'_>>, Vec<Diagnostic>> {
         (self.plan.as_ref())
             .map(|plan| Direct::new(plan, &self.checked, &self.sources))

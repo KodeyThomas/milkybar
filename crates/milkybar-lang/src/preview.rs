@@ -21,11 +21,13 @@ use crate::ast::{
     ImplDef, Import, Length, ParamKind, Place, Program, Stmt, StructDef, TraitDef, TraitScope,
     Type, TypeArg, starts_with_param,
 };
+use crate::int::IntType;
 use crate::ir::{BinOp, Builtin, FieldFn, UnOp};
 use crate::module::{canonical, names_in, relative};
 use crate::span::{Diagnostic, SourceMap, Span};
+use crate::types::Bits;
 use crate::wide::DEFAULT_INTEGER_BITS;
-use crate::{RESULT, USIZE, check as checker, codes, constant, draws, ir};
+use crate::{RESULT, USIZE, check as checker, codes, constant, draws, events, ir};
 
 pub use element::Element;
 pub use goal::{Claim, Goal, HeldValue, Leak, MAX_SESSIONS, Name, Network, Threat};
@@ -33,12 +35,14 @@ pub use group::{Curve, GroupLine};
 pub use layout::{Unformatted, format};
 pub use outline::{ParsedModule, Symbol, SymbolKind};
 pub use protocol::{
-    Action, Block as RoleBlock, Local, Protocol, Role, RoleRef, Send, Step, Verify,
+    Action, Block as RoleBlock, Handler, Local, Protocol, Role, RoleRef, Send, Step, Trigger,
+    Verify,
 };
 pub use role::TokenRole;
 pub use setup::{BindingKind, Declaration, FIELD_DRAW_EXCESS, SetupItem, draw_len};
 
 const LEGACY_TYPES: [&str; 3] = ["Scalar", "Point", "Bytes"];
+const TIME: &str = "now";
 const GROUP_TYPES: [&str; 2] = ["Scalar", "Point"];
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
@@ -267,6 +271,7 @@ struct Scope<'a> {
     no_result: Option<&'static str>,
     roles: Vec<String>,
     global: bool,
+    in_handler: bool,
 }
 
 impl Scope<'_> {
@@ -606,6 +611,7 @@ impl<R: FnMut(&str) -> Option<String>> Loader<R> {
             no_result: None,
             roles: Vec::new(),
             global: false,
+            in_handler: false,
         };
         for alias in &parsed.aliases {
             let id = names.types[&alias.name];
@@ -741,6 +747,21 @@ impl<R: FnMut(&str) -> Option<String>> Loader<R> {
                     }
                 }
             }
+            scope.in_handler = true;
+            for handler in &mut protocol.handlers {
+                scope.locals.clone_from(&bindings[handler.role]);
+                if let Trigger::Receive {
+                    name, ty, ty_span, ..
+                } = &mut handler.trigger
+                {
+                    self.link_type(ty, *ty_span, scope, false);
+                    scope.locals.push(name.clone());
+                }
+                for stmt in &mut handler.body {
+                    self.link_computation(stmt, handler.role, scope, caller.as_ref());
+                }
+            }
+            scope.in_handler = false;
             for verify in &mut protocol.verifies {
                 scope.global = verify.role.is_none();
                 if let Some(role) = verify.role {
@@ -980,6 +1001,7 @@ impl<R: FnMut(&str) -> Option<String>> Loader<R> {
             }
             let declaration = Declaration::Draw {
                 kind: BindingKind::Let,
+                persistent: false,
                 name: draw.name,
                 name_span: draw.span,
                 annotation: None,
@@ -1040,6 +1062,13 @@ impl<R: FnMut(&str) -> Option<String>> Loader<R> {
                 self.link_place(place, scope, caller, ops);
                 self.link_expr(value, scope, caller, ops);
             }
+            Stmt::Expr(Expr::Call { name, args, .. }) if name == events::SET => {
+                self.link_expr(&mut args[1], scope, caller, ops);
+            }
+            Stmt::Expr(Expr::Call { name, args, .. }) if name == events::SEND => {
+                self.link_expr(&mut args[0], scope, caller, ops);
+                self.link_role(&mut args[1], scope);
+            }
             Stmt::Expr(value) => {
                 if let Expr::Call { name, span, .. } = value
                     && name == crate::TARGET_ISA
@@ -1089,6 +1118,23 @@ impl<R: FnMut(&str) -> Option<String>> Loader<R> {
                 ops.push(Op::Assert(*span));
             }
         }
+    }
+
+    /// Replaces the name of a role by its index.
+    fn link_role(&mut self, role: &mut Expr, scope: &Scope) {
+        let Expr::Local { name, span } = role else {
+            return;
+        };
+        let Some(id) = scope.roles.iter().position(|role| role == name) else {
+            let message = format!("unknown role `{name}`");
+            (self.errors).push(Diagnostic::error(codes::UNKNOWN_NAME, message, *span));
+            return;
+        };
+        *role = Expr::Int {
+            value: (id as u64).into(),
+            ty: Some(IntType::unsigned(Bits::B64)),
+            span: *span,
+        };
     }
 
     fn link_operator(&mut self, span: Span, caller: Option<&Caller>, ops: &mut Vec<Op>) {
@@ -1280,6 +1326,22 @@ impl<R: FnMut(&str) -> Option<String>> Loader<R> {
                 self.link_expr(&mut target, scope, caller, ops);
                 *expr = Expr::Len {
                     target: Box::new(target),
+                    span: *span,
+                };
+            }
+            Expr::Call {
+                name,
+                type_args,
+                args,
+                span,
+            } if name == TIME
+                && scope.in_handler
+                && type_args.is_empty()
+                && args.is_empty()
+                && !scope.names.functions.contains_key(name) =>
+            {
+                *expr = Expr::Local {
+                    name: events::NOW.to_string(),
                     span: *span,
                 };
             }
@@ -1651,6 +1713,16 @@ impl<R: FnMut(&str) -> Option<String>> Loader<R> {
     fn target(&mut self, name: &str, scope: &Scope, at: Span) -> Option<FunctionId> {
         if name == "random" && !scope.names.functions.contains_key(name) {
             self.errors.push(cannot_draw(at));
+            return None;
+        }
+        if name == TIME && !scope.roles.is_empty() && !scope.names.functions.contains_key(name) {
+            let error = if scope.in_handler {
+                Diagnostic::error(codes::ARITY, "`now` takes no arguments", at)
+            } else {
+                Diagnostic::error(codes::EFFECT, "`now` cannot read a time here", at)
+                    .with_help("only a handler runs at a time; pass the time on as an argument")
+            };
+            self.errors.push(error);
             return None;
         }
         let id = self.find(name, scope, |n| &n.functions, "unresolved function", at)?;

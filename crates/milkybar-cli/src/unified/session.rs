@@ -19,7 +19,7 @@ use super::report::Status;
 pub struct Runnable<'a> {
     pub protocol: &'a str,
     pub schedule: Schedule<'a>,
-    pub entries: HashMap<&'a str, (&'a VerifiedArtifact, &'a Manifest)>,
+    pub entries: Entries<'a>,
     pub draw_lens: Vec<usize>,
     pub draw_sites: HashMap<Span, usize>,
     pub unencodable: HashMap<(&'a str, u64), usize>,
@@ -100,6 +100,22 @@ impl Cause {
                     );
                     return (Status::Failed, codes::UNENCODABLE, message);
                 }
+                self.describe_entry(profile)
+            }
+            Self::Blocked { role, message } => {
+                let var = &schedule.messages[*message].var;
+                let message = format!("role `{role}` is blocked: `{var}` was never delivered");
+                (Status::Failed, codes::ROLE_BLOCKED, message)
+            }
+            Self::Stopped { .. } | Self::Fault(_) => self.describe_entry(profile),
+        }
+    }
+
+    /// Describes what one entry did, without the schedule around it.
+    pub fn describe_entry(&self, profile: &Profile) -> (Status, &'static str, String) {
+        match self {
+            Self::Rejected { call, tag } => {
+                let symbol = &call.symbol;
                 let function = source_name(&tag.function);
                 let what = match tag.blame.map(Blame::clause) {
                     Some(clause) => format!("{clause} of `{function}`"),
@@ -109,9 +125,8 @@ impl Cause {
                 let message = format!("`{symbol}` rejected: the {what} is false");
                 (Status::Failed, codes::ENTRY_REJECTED, message)
             }
-            Self::Blocked { role, message } => {
-                let var = &schedule.messages[*message].var;
-                let message = format!("role `{role}` is blocked: `{var}` was never delivered");
+            Self::Blocked { role, .. } => {
+                let message = format!("role `{role}` is blocked");
                 (Status::Failed, codes::ROLE_BLOCKED, message)
             }
             Self::Stopped { call, outcome } => {
@@ -121,6 +136,57 @@ impl Cause {
             }
             Self::Fault(message) => (Status::Failed, codes::VM_STOPPED, message.clone()),
         }
+    }
+}
+
+pub fn is_exhausted(outcome: &Outcome) -> bool {
+    match outcome {
+        Outcome::OutOfGas { .. } => true,
+        Outcome::Trap { kind, .. } => kind.is_exhaustion(),
+        Outcome::Success { .. } | Outcome::Revert { .. } => false,
+    }
+}
+
+pub type Entries<'a> = HashMap<&'a str, (&'a VerifiedArtifact, &'a Manifest)>;
+
+/// Runs one entry on the VM.
+pub fn call(
+    entries: &Entries,
+    symbol: &str,
+    args: &[&[u8]],
+    profile: &Profile,
+) -> Result<Vec<u8>, Cause> {
+    let fault = |reason: String| Cause::Fault(format!("`{symbol}`: {reason}"));
+    let (artifact, manifest) = (entries.get(symbol)).ok_or_else(|| fault("no artifact".into()))?;
+    let byte = |&b: &u8| Value::Int(U256::from_u64(u64::from(b)));
+    let values: Vec<_> = (args.iter())
+        .map(|arg| Value::Array(arg.iter().map(byte).collect()))
+        .collect();
+    let words = (manifest.encode_args(&values)).map_err(|e| fault(e.to_string()))?;
+    let outcome = artifact
+        .execute(manifest.function_index, &words, profile)
+        .map_err(|e| fault(e.to_string()))?;
+    let stopped = |args| {
+        Box::new(Call {
+            symbol: symbol.to_string(),
+            args,
+        })
+    };
+    match outcome {
+        Outcome::Success { output, .. } => Ok(output),
+        Outcome::Revert { output, origin, .. } => {
+            let tag = manifest
+                .rejection_tag_from_output(origin, &output)
+                .ok_or_else(|| fault("reverted without a rejection tag".into()))?;
+            Err(Cause::Rejected {
+                call: stopped(words),
+                tag: tag.clone(),
+            })
+        }
+        outcome => Err(Cause::Stopped {
+            call: stopped(words),
+            outcome,
+        }),
     }
 }
 
@@ -136,20 +202,19 @@ impl Runnable<'_> {
             Ok(slots)
         };
         let mut stopped = None;
-        let mut call = |symbol: &str, args: &[&[u8]]| {
-            self.call(symbol, args, profile)
-                .map_err(|cause| match cause {
-                    Cause::Rejected { call, tag } => Stop::Reject((call, tag)),
-                    cause => {
-                        stopped = Some(cause);
-                        Stop::Fault(String::new())
-                    }
-                })
+        let mut execute = |symbol: &str, args: &[&[u8]]| {
+            call(&self.entries, symbol, args, profile).map_err(|cause| match cause {
+                Cause::Rejected { call, tag } => Stop::Reject((call, tag)),
+                cause => {
+                    stopped = Some(cause);
+                    Stop::Fault(String::new())
+                }
+            })
         };
         let malformed = |message| Stop::Fault(format!("message {message} is malformed"));
         let wanted = |(_, tag): &(Box<Call>, RejectTag)| self.draw_sites.get(&tag.span).copied();
         let deliver = &mut |_, sent: &[u8]| Some(sent.to_vec());
-        let ran = (self.schedule).run(&mut call, &malformed, &wanted, &mut draws, deliver);
+        let ran = (self.schedule).run(&mut execute, &malformed, &wanted, &mut draws, deliver);
         match ran {
             Ok(session) => Run {
                 transcript: self.transcript(&session),
@@ -159,42 +224,6 @@ impl Runnable<'_> {
                 transcript: format!("protocol {}\n", self.protocol),
                 troubles: vec![stopped.unwrap_or(Cause::Fault(reason))],
             },
-        }
-    }
-
-    fn call(&self, symbol: &str, args: &[&[u8]], profile: &Profile) -> Result<Vec<u8>, Cause> {
-        let fault = |reason: String| Cause::Fault(format!("`{symbol}`: {reason}"));
-        let (artifact, manifest) =
-            (self.entries.get(symbol)).ok_or_else(|| fault("no artifact".into()))?;
-        let byte = |&b: &u8| Value::Int(U256::from_u64(u64::from(b)));
-        let values: Vec<_> = (args.iter())
-            .map(|arg| Value::Array(arg.iter().map(byte).collect()))
-            .collect();
-        let words = (manifest.encode_args(&values)).map_err(|e| fault(e.to_string()))?;
-        let outcome = artifact
-            .execute(manifest.function_index, &words, profile)
-            .map_err(|e| fault(e.to_string()))?;
-        let stopped = |args| {
-            Box::new(Call {
-                symbol: symbol.to_string(),
-                args,
-            })
-        };
-        match outcome {
-            Outcome::Success { output, .. } => Ok(output),
-            Outcome::Revert { output, origin, .. } => {
-                let tag = manifest
-                    .rejection_tag_from_output(origin, &output)
-                    .ok_or_else(|| fault("reverted without a rejection tag".into()))?;
-                Err(Cause::Rejected {
-                    call: stopped(words),
-                    tag: tag.clone(),
-                })
-            }
-            outcome => Err(Cause::Stopped {
-                call: stopped(words),
-                outcome,
-            }),
         }
     }
 

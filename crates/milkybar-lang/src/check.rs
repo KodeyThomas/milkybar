@@ -1,5 +1,6 @@
 mod bytes;
 mod coherence;
+mod event;
 mod generic;
 mod goal;
 mod group;
@@ -229,6 +230,8 @@ struct Scope<N> {
     frames: Vec<HashMap<String, LocalInfo<N>>>,
     failed: HashSet<String>,
     global: bool,
+    /// The persistent fields of the role whose handler this is.
+    fields: HashSet<String>,
 }
 
 impl<N> Scope<N> {
@@ -237,6 +240,7 @@ impl<N> Scope<N> {
             frames: vec![HashMap::new()],
             failed: HashSet::new(),
             global: false,
+            fields: HashSet::new(),
         }
     }
 
@@ -2319,6 +2323,7 @@ impl<'a, N: Size> Checker<'a, N> {
                     .collect(),
             })
             .collect();
+        let handlers = self.check_handlers(protocol, &scopes, &mut edges);
         let reads_every_role = protocol.verifies.iter().any(|v| v.role.is_none())
             || (protocol.goals.iter()).any(|goal| matches!(goal.claim, Claim::Never(_)));
         let mut all_roles = if reads_every_role {
@@ -2354,6 +2359,7 @@ impl<'a, N: Size> Checker<'a, N> {
             roles: protocol.roles.clone(),
             setup,
             steps,
+            handlers,
             verifies,
             threat: protocol.threat.clone(),
             goals,
@@ -2490,6 +2496,9 @@ impl<'a, N: Size> Checker<'a, N> {
                 };
                 let vty = ir::expr_type(&value);
                 let final_ty = declared.unwrap_or(vty);
+                if scope.frames.len() > 1 {
+                    self.refuse_hidden_field(name, scope, *span);
+                }
                 if !scope.declare(
                     name,
                     LocalInfo {
@@ -2522,6 +2531,9 @@ impl<'a, N: Size> Checker<'a, N> {
                 })
             }
             ast::Stmt::Expr(e) => {
+                if let Some(stmt) = self.check_event_statement(e, scope, edges) {
+                    return stmt;
+                }
                 let checked = self.check_expr(e, None, scope, edges)?;
                 if matches!(
                     (e, &checked),
@@ -2596,6 +2608,7 @@ impl<'a, N: Size> Checker<'a, N> {
                         (start, end)
                     };
                 let st = ir::expr_type(&start);
+                self.refuse_hidden_field(var, scope, *span);
                 scope.push();
                 scope.declare(
                     var,

@@ -133,7 +133,7 @@ impl fmt::Display for Defect {
                 let plural = if *expected == 1 { "" } else { "s" };
                 write!(f, "expected {expected} byte{plural}, found {found}")
             }
-            Self::Bool(byte) => write!(f, "a `bool` is the byte 00 or 01, found {byte:02x}"),
+            Self::Bool(_) => f.write_str("a `bool` is the byte 00 or 01"),
             Self::Field { modulus } => {
                 write!(f, "a field value is below {}", modulus.to_hex())
             }
@@ -146,11 +146,9 @@ impl fmt::Display for Defect {
             }
             Self::Scalar => f.write_str("a `Scalar` is below the order of its group"),
             Self::Point => f.write_str("these bytes are the encoding of no `Point`"),
-            Self::Variant { index, variants } => {
-                write!(f, "a variant index is below {variants}, found {index}")
-            }
-            Self::Count { count, capacity } => {
-                write!(f, "a `Vec` has at most {capacity} elements, found {count}")
+            Self::Variant { variants, .. } => write!(f, "a variant index is below {variants}"),
+            Self::Count { capacity, .. } => {
+                write!(f, "a `Vec` has at most {capacity} elements")
             }
         }
     }
@@ -225,6 +223,11 @@ impl Encoding {
 
     pub(crate) fn len(&self) -> usize {
         self.checked_len().expect("bounded when built")
+    }
+
+    /// The bytes of a value in the buffers of an entry.
+    pub fn storage_len(&self) -> usize {
+        self.len()
     }
 
     pub fn storage(&self) -> Ty {

@@ -1,3 +1,4 @@
+mod event;
 mod recorded;
 mod repr;
 mod size;
@@ -29,6 +30,7 @@ use crate::{
     Origin, Role, Slot, Var, slots_len,
 };
 
+pub use event::Events;
 use recorded::Recorded;
 pub use repr::Repr;
 use repr::{Offset, Source, Target};
@@ -501,6 +503,7 @@ impl Layout {
         let lowering = Lowering {
             program,
             flow: &plan.flow,
+            outbox: None,
         };
         for stmt in &global.asserts {
             stmts.push(lowering.computation(stmt)?);
@@ -833,6 +836,7 @@ impl EntryItem<'_> {
                     let lowering = Lowering {
                         program: self.program,
                         flow: &self.plan.flow,
+                        outbox: None,
                     };
                     stmts.push(lowering.computation(&s.computations[*id])?);
                 }
@@ -1077,6 +1081,11 @@ fn on_state(e: &ir::Expr, lowering: &Lowering, locals: &[&str]) -> Result<Expr, 
                 span: *span,
             }
         }
+        ir::Expr::Declassify {
+            value,
+            reason,
+            span,
+        } => At(*span).declassify(on_state(value)?, reason),
         other => return invalid("this expression has no lowering", other.span()),
     })
 }
@@ -1807,6 +1816,7 @@ mod tests {
         let lowering = Lowering {
             program: &program,
             flow: &Flow::default(),
+            outbox: None,
         };
         assert_eq!(on_state(&outer, &lowering, &[]).unwrap(), expected);
     }
