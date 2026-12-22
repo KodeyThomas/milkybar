@@ -1,6 +1,6 @@
 mod common;
 
-use common::run_at_repo_root;
+use common::{run_at_repo_root, temp_path, text};
 
 const SEED: &str = "0x1111111111111111111111111111111111111111111111111111111111111111";
 
@@ -44,4 +44,429 @@ fn attack_is_an_unknown_command() {
         assert!(stderr.starts_with(message), "{args:?}: {stderr}");
         assert!(!stderr.contains("scan"), "{args:?}: {stderr}");
     }
+}
+
+struct Scan {
+    code: Option<i32>,
+    stdout: String,
+    stderr: String,
+}
+
+impl Scan {
+    fn of(args: &[&str]) -> Self {
+        let out = run_at_repo_root(&[&["scan"], args, &["--seed", SEED]].concat());
+        Self {
+            code: out.status.code(),
+            stdout: String::from_utf8(out.stdout).expect("utf-8 stdout"),
+            stderr: String::from_utf8(out.stderr).expect("utf-8 stderr"),
+        }
+    }
+
+    fn unified(source: &str, extra: &[&str]) -> Self {
+        let path = temp_path("scan", "root.mb");
+        std::fs::write(&path, source).expect("write a root");
+        let file = path.to_str().expect("a utf-8 path");
+        let scan = Self::of(&[&[file, "--unified"], extra].concat());
+        std::fs::remove_file(&path).expect("remove the root");
+        scan
+    }
+
+    /// The verdict on each goal, with the line of the goal.
+    fn verdicts(&self) -> Vec<(usize, &str)> {
+        let goals = self
+            .stdout
+            .lines()
+            .filter_map(|l| l.strip_prefix("  line "));
+        goals
+            .map(|goal| {
+                let (line, _) = goal.split_once(": ").expect("a line number");
+                let (_, verdict) = goal.rsplit_once("  ").expect("a verdict");
+                (line.parse().expect("a line number"), verdict)
+            })
+            .collect()
+    }
+
+    fn kinds(&self) -> Vec<&str> {
+        self.verdicts().into_iter().map(|(_, kind)| kind).collect()
+    }
+
+    fn confirmed(&self) -> usize {
+        self.stdout.matches("\n      vm: confirmed on ").count()
+    }
+}
+
+const LOGIN: &str = "protocol Login {
+    group G = Ristretto255;
+
+    role Prover {
+        secret x = random(Scalar);
+        public X = x * G;
+    }
+    role Verifier { knows Prover.X; }
+
+    step commit {
+        Prover { nonce k = random(Scalar); let R = k * G; }
+        Prover -> Verifier: R;
+    }
+    step challenge {
+        Verifier { let c = random(Scalar); }
+        Verifier -> Prover: c;
+    }
+    step respond {
+        Prover { let s = k + c * x; }
+        Prover -> Verifier: s;
+    }
+
+    verify Verifier { assert s * G == R + c * X; }
+
+    threat { sessions Prover = 2, Verifier = 2; network active; }
+
+    goal secrecy Prover.x;
+    goal soundness Verifier accepts => knows Prover.x;
+    goal agreement Verifier accepts with Prover on { X, R, c, s };
+}
+";
+
+const THREAT: &str = "threat { sessions Prover = 2, Verifier = 2; network active; }";
+const SECRECY: &str = "goal secrecy Prover.x;";
+const RESPONSE: &str = "Prover -> Verifier: s;";
+
+fn login(from: &str, to: &str) -> String {
+    assert_eq!(LOGIN.matches(from).count(), 1, "{from}");
+    LOGIN.replace(from, to)
+}
+
+#[test]
+fn c119_login_and_its_changes_have_the_verdicts_of_j7() {
+    let add = |setting: &str| login("network active;", &format!("network active; {setting}"));
+    let verify = "verify Verifier { assert s * G == R + c * X; }";
+    for (source, expected, exit) in [
+        (LOGIN.to_string(), ["HOLDS", "HOLDS", "VIOLATED"], 2),
+        (login(THREAT, ""), ["HOLDS", "HOLDS", "VIOLATED"], 2),
+        (
+            login("network active;", "network passive;"),
+            ["HOLDS", "HOLDS", "HOLDS"],
+            0,
+        ),
+        (
+            login(verify, "verify Verifier {}"),
+            ["HOLDS", "VIOLATED", "VIOLATED"],
+            2,
+        ),
+        (
+            login("Verifier = 2;", "Verifier = 1;"),
+            ["HOLDS", "HOLDS", "UNKNOWN"],
+            3,
+        ),
+        (add("corrupt Prover;"), ["VACUOUS", "UNKNOWN", "VACUOUS"], 3),
+        (
+            add("corrupt Verifier;"),
+            ["UNKNOWN", "VACUOUS", "VACUOUS"],
+            3,
+        ),
+        (
+            add("leak Prover.x;"),
+            ["VIOLATED", "UNKNOWN", "VIOLATED"],
+            2,
+        ),
+        (add("interleave;"), ["UNKNOWN", "HOLDS", "VIOLATED"], 2),
+        (
+            add("rom programmable;"),
+            ["UNKNOWN", "UNKNOWN", "VIOLATED"],
+            2,
+        ),
+    ] {
+        let scan = Scan::unified(&source, &[]);
+        assert_eq!(scan.kinds(), expected, "{source}{}", scan.stderr);
+        assert_eq!(scan.code, Some(exit), "{source}");
+        let attacks = expected.iter().filter(|kind| **kind == "VIOLATED").count();
+        assert_eq!(scan.confirmed(), attacks, "{}", scan.stdout);
+    }
+}
+
+#[test]
+fn a_unified_scan_prints_what_a_legacy_scan_prints() {
+    let path = temp_path("scan", "both.mb");
+    std::fs::write(&path, LOGIN).unwrap();
+    let file = path.to_str().unwrap();
+    let without_artifact = |text: &str| -> String {
+        let line = |line: &str| match line.split_once(" (artifact sha256=") {
+            Some((head, _)) => format!("{head}\n"),
+            None => format!("{line}\n"),
+        };
+        text.lines().map(line).collect()
+    };
+    for extra in [
+        &[][..],
+        &["--no-confirm-vm"],
+        &["--budget", "50"],
+        &["--no-confirm-vm", "--json"],
+    ] {
+        let legacy = Scan::of(&[&[file], extra].concat());
+        let unified = Scan::of(&[&[file, "--unified"], extra].concat());
+        assert_eq!(unified.code, legacy.code, "{extra:?}");
+        assert_eq!(unified.stderr, legacy.stderr, "{extra:?}");
+        assert_eq!(
+            without_artifact(&unified.stdout),
+            without_artifact(&legacy.stdout),
+            "{extra:?}"
+        );
+    }
+    std::fs::remove_file(&path).unwrap();
+}
+
+#[test]
+fn c120_secrecy_judges_what_a_role_binds_whether_or_not_it_is_sent() {
+    let source = "protocol P {
+    role A {}
+    role B {}
+    step s { A { public p = random(Bytes<32>); let q = random(Bytes<32>); } }
+    goal secrecy A.p;
+    goal secrecy A.q;
+}
+";
+    let scan = Scan::unified(source, &[]);
+    assert_eq!(scan.kinds(), ["VIOLATED", "HOLDS"], "{}", scan.stdout);
+    assert_eq!(scan.code, Some(2));
+    let path = temp_path("scan", "secrecy.mb");
+    std::fs::write(&path, source).unwrap();
+    let check = run_at_repo_root(&["check", path.to_str().unwrap(), "--unified"]);
+    std::fs::remove_file(&path).unwrap();
+    assert_eq!(check.status.code(), Some(0), "{}", text(&check));
+    assert_eq!(text(&check).matches("warning[M0803]").count(), 1);
+}
+
+#[test]
+fn c121_an_agreement_with_a_peer_of_fewer_sessions_never_holds() {
+    let source = login(
+        "sessions Prover = 2, Verifier = 2",
+        "sessions Prover = 1, Verifier = 2",
+    )
+    .replace("network active", "network passive");
+    let scan = Scan::unified(&source, &[]);
+    assert_ne!(scan.kinds()[2], "HOLDS", "{}", scan.stdout);
+    let equal = source.replace("Prover = 1", "Prover = 2");
+    assert_eq!(Scan::unified(&equal, &[]).kinds()[2], "HOLDS");
+}
+
+#[test]
+fn c122_a_goal_without_an_analysis_is_unsupported_and_keeps_its_place() {
+    let goals = "goal zero_knowledge Prover.x; goal never { Prover.x == Verifier.c };";
+    let source = login(SECRECY, &format!("{goals} {SECRECY}"));
+    let scan = Scan::unified(&source, &[]);
+    let expected = ["UNSUPPORTED", "UNSUPPORTED", "HOLDS", "HOLDS", "VIOLATED"];
+    assert_eq!(scan.kinds(), expected);
+    assert_eq!(scan.code, Some(2));
+
+    for (condition, code) in [
+        ("x == Verifier.c", "error[L0203]"),
+        ("Prover.x", "error[L0423]"),
+    ] {
+        let source = login(SECRECY, &format!("goal never {{ {condition} }};"));
+        let scan = Scan::unified(&source, &[]);
+        assert_eq!(scan.code, Some(1), "{condition}");
+        assert_eq!(scan.stdout, "", "{condition}");
+        assert!(
+            scan.stderr.starts_with(code),
+            "{condition}: {}",
+            scan.stderr
+        );
+    }
+}
+
+#[test]
+fn c124_a_protocol_without_goals_gets_no_verdict_and_no_success() {
+    let (body, _) = LOGIN.split_once("    threat").unwrap();
+    let scan = Scan::unified(&format!("{body}}}\n"), &[]);
+    assert_eq!(scan.code, Some(3), "{}", scan.stderr);
+    assert_eq!(scan.verdicts(), []);
+    assert_eq!(
+        Scan::unified(&format!("{body}}}\n"), &["--json"]).stdout,
+        ""
+    );
+}
+
+#[test]
+fn c109_a_construct_without_an_engine_input_is_named_and_decides_no_goal() {
+    let screen = "protocol Screen {
+    group G = Ristretto255;
+
+    role Client {
+        secret x = random(Scalar);
+        nonce k = random(Scalar);
+        public limit = random(Scalar);
+    }
+    role Server {}
+
+    step report {
+        Client { let other = !(x == limit); }
+        reveal Client -> Server: other;
+    }
+
+    verify Server { assert other; }
+
+    goal secrecy Client.x;
+}
+";
+    let scan = Scan::unified(screen, &[]);
+    assert_eq!(scan.verdicts(), [(18, "UNSUPPORTED")], "{}", scan.stderr);
+    assert_eq!(scan.code, Some(3));
+    let reason = "\n      no analysis exists for `!` at line 12\n";
+    assert!(scan.stdout.contains(reason), "{}", scan.stdout);
+
+    let guarded = |guard: &str| login(RESPONSE, &format!("Verifier {{ {guard} }} {RESPONSE}"));
+    for (source, construct) in [
+        (
+            guarded("if c == c { assert c != R_c; }").replace("R_c", "0"),
+            "`if`",
+        ),
+        (guarded("for i in 0..2u8 { assert c == c; }"), "a loop"),
+        (guarded("let mut n = c; n = c;"), "the mutable variable `n`"),
+        (guarded("let n = random(u8);"), "a draw of type `u8`"),
+    ] {
+        let scan = Scan::unified(&source, &[]);
+        assert_eq!(scan.kinds(), ["UNSUPPORTED"; 3], "{source}{}", scan.stderr);
+        assert_eq!(scan.code, Some(3), "{source}");
+        let reason = format!("no analysis exists for {construct} at line 20");
+        let named = scan.stdout.matches(&reason).count();
+        assert_eq!(named, 3, "{construct}: {}", scan.stdout);
+    }
+}
+
+#[test]
+fn a_secrecy_error_does_not_hide_the_attack() {
+    let source = login(
+        RESPONSE,
+        "Prover -> Verifier: s; Prover { let t = k + x; } Prover -> Verifier: t;",
+    );
+    let scan = Scan::unified(&source, &[]);
+    assert_eq!(scan.code, Some(2), "{}", scan.stderr);
+    assert_eq!(scan.kinds()[0], "VIOLATED", "{}", scan.stdout);
+    assert_eq!(
+        scan.confirmed(),
+        scan.kinds().iter().filter(|k| **k == "VIOLATED").count()
+    );
+    let note =
+        "note: the static analyzer reports 1 error(s); run `milkybar check --unified` for details";
+    assert!(scan.stdout.contains(note), "{}", scan.stdout);
+    assert!(!scan.stderr.contains("error["), "{}", scan.stderr);
+}
+
+#[test]
+fn c105_a_misplaced_draw_is_analysed_where_it_is_written() {
+    let protocol = |role: &str, answer: &str, end: &str| {
+        format!(
+            "protocol P {{
+    group G = Ristretto255;
+    role A {{ secret x = random(Scalar); {role} }}
+    role B {{}}
+    step ask {{ B {{ let c = random(Scalar); }} B -> A: c; }}
+    step answer {{ A {{ let r = {answer} + c * x; }} A -> B: r; }}
+    {end}
+}}
+"
+        )
+    };
+    const GOAL: &str = "threat { sessions A = 2, B = 2; } goal secrecy A.x;";
+    let checked = format!("verify A {{ assert random(Scalar) == r; }} {GOAL}");
+    for (source, verdict) in [
+        (protocol("", "random(Scalar)", GOAL), "HOLDS"),
+        (protocol("", "random(Scalar)", &checked), "HOLDS"),
+        (
+            protocol("let n = 2 * random(Scalar);", "n", GOAL),
+            "VIOLATED",
+        ),
+    ] {
+        let path = temp_path("scan", "draw.mb");
+        std::fs::write(&path, &source).unwrap();
+        let file = path.to_str().unwrap();
+        let options = ["--json", "--no-confirm-vm", "--unified"];
+        let legacy = Scan::of(&[&[file], &options[..2]].concat());
+        let unified = Scan::of(&[&[file], &options[..]].concat());
+        let on_the_vm = Scan::of(&[file, "--unified", "--engine", "vm"]);
+        std::fs::remove_file(&path).unwrap();
+        assert_eq!(unified.stdout, legacy.stdout, "{source}");
+        assert_eq!(unified.code, legacy.code, "{source}");
+        let shown = format!("\"verdict\":\"{verdict}\"");
+        assert!(unified.stdout.contains(&shown), "{}", unified.stdout);
+        let lowers = !source.contains("verify");
+        assert_eq!(
+            on_the_vm.kinds(),
+            [if lowers { verdict } else { "UNKNOWN" }],
+            "{}",
+            on_the_vm.stdout
+        );
+    }
+
+    for end in [
+        "goal secrecy A.x; goal never { random(Scalar) == A.x };",
+        "verify { assert random(Scalar) == A.x; } goal secrecy A.x;",
+    ] {
+        let scan = Scan::unified(&protocol("", "1", end), &[]);
+        assert_eq!(scan.code, Some(3), "{end}: {}", scan.stderr);
+        assert!(scan.kinds().iter().all(|kind| *kind == "UNSUPPORTED"));
+        let reason = "no analysis exists for a draw outside a role at line 7";
+        assert!(scan.stdout.contains(reason), "{}", scan.stdout);
+    }
+}
+
+#[test]
+fn a_root_that_does_not_check_gets_no_verdict() {
+    let missing = Scan::of(&["examples/unified/absent.mb", "--unified"]);
+    assert_eq!((missing.code, &missing.stdout[..]), (Some(1), ""));
+    for (source, code) in [
+        ("protocol P {".to_string(), "error[L0101]"),
+        (login("s = k + c * x", "s = k + c * y"), "error[L0203]"),
+        (login("s = k + c * x", "s = k + R"), "error[L0204]"),
+        (login(SECRECY, "goal secrecy Prover.y;"), "error[M0304]"),
+        ("fn one() -> u8 { return 1u8; }".into(), "error["),
+    ] {
+        let scan = Scan::unified(&source, &[]);
+        assert_eq!(scan.code, Some(1), "{source}");
+        assert_eq!(scan.stdout, "", "{source}");
+        assert!(scan.stderr.starts_with(code), "{source}: {}", scan.stderr);
+        assert!(!scan.stderr.contains("seed: "), "{source}");
+    }
+}
+
+#[test]
+fn a_reserved_name_is_printed_as_it_is_written() {
+    let source = login("let R =", "let hash =")
+        .replace("Verifier: R;", "Verifier: hash;")
+        .replace("== R +", "== hash +")
+        .replace("{ X, R, c, s }", "{ X, hash, c, s }");
+    for extra in [&[][..], &["--json"], &["--engine", "both"]] {
+        let scan = Scan::unified(&source, extra);
+        assert_eq!(scan.code, Some(2), "{extra:?}: {}", scan.stderr);
+        assert!(scan.stdout.contains("{X, hash, c, s}"), "{}", scan.stdout);
+        assert!(!scan.stdout.contains('$'), "{}", scan.stdout);
+    }
+}
+
+#[test]
+fn c113_c114_the_converted_shapes_keep_their_verdicts() {
+    for (file, expected, exit) in [
+        ("corpus/generator_basis_sum_leak.mb", &["VIOLATED"][..], 2),
+        ("docs/corrupt_goal.mb", &["VACUOUS"], 0),
+        ("docs/unsupported_goals.mb", &["UNSUPPORTED"; 2], 3),
+        ("corpus/vacuous_empty_verify.mb", &["VIOLATED"], 2),
+        ("corpus/vacuous_corrupt_goal.mb", &["VACUOUS"; 2], 0),
+    ] {
+        let file = format!("examples/{file}");
+        let check = run_at_repo_root(&["check", &file, "--unified"]);
+        assert_eq!(check.status.code(), Some(0), "{file}: {}", text(&check));
+        let run = run_at_repo_root(&["run", &file, "--unified", "--seed", SEED]);
+        assert_eq!(run.status.code(), Some(0), "{file}: {}", text(&run));
+        let scan = Scan::of(&[&file, "--unified"]);
+        assert_eq!(scan.kinds(), expected, "{file}: {}", scan.stderr);
+        assert_eq!(scan.code, Some(exit), "{file}");
+    }
+
+    let path = "examples/corpus/vacuous_empty_verify.mb";
+    let source = std::fs::read_to_string(common::repo_root().join(path)).unwrap();
+    let without = source.replace("    verify Bob {}\n", "");
+    assert_ne!(without, source);
+    let scan = Scan::unified(&without, &[]);
+    assert_eq!((scan.code, &scan.stdout[..]), (Some(1), ""));
+    assert!(scan.stderr.starts_with("error[M0802]"), "{}", scan.stderr);
 }

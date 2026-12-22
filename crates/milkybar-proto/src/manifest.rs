@@ -1,6 +1,5 @@
 use std::fmt::{self, Write};
 
-use milkybar_core::ast::{GroupDecl, Ident};
 use milkybar_core::span::Span;
 use milkybar_lang::U256;
 use milkybar_lang::module::relative;
@@ -9,7 +8,6 @@ use milkybar_vm::Profile;
 use sha2::{Digest, Sha256};
 
 use crate::artifact::Artifacts;
-use crate::generate::declared_curve;
 use crate::plan::{Direct, Repr};
 use crate::{AssertKind, Channel, DRAW_LEN, Entry, EntryKind, Generated, Ty, slots_len};
 
@@ -119,12 +117,6 @@ pub fn sha256_hex(bytes: &[u8]) -> String {
     hex(&Sha256::digest(bytes))
 }
 
-struct Rejection {
-    span: Span,
-    kind: AssertKind,
-    secret: bool,
-}
-
 pub fn to_json(
     g: &Generated,
     a: &Artifacts,
@@ -132,64 +124,14 @@ pub fn to_json(
     path: &str,
     source: &str,
 ) -> String {
-    let rejection = |_: &str, span: milkybar_lang::Span| {
-        let site = g.assert_at(span.line_col(&a.source).0)?;
-        Some(Rejection {
-            span: site.span,
-            kind: site.kind,
-            secret: site.secret,
-        })
-    };
-    render(g, None, a, profile, &[(0, path, source)], &rejection)
+    render(g, None, a, profile, &[(0, path, source)])
 }
 
 pub fn direct_to_json(direct: &Direct, a: &Artifacts, profile: &Profile) -> Result<String, String> {
     if let Some(refused) = direct.unrecorded().first() {
         return Err(refused.message.clone());
     }
-    let name = |(name, at): &(String, milkybar_lang::Span)| Ident {
-        name: name.clone(),
-        span: Span::new(at.start, at.end),
-    };
-    let groups: Vec<_> = (direct.groups.iter())
-        .filter_map(|line| {
-            Some(GroupDecl {
-                generator: name(line.generator.as_ref()?),
-                curve: name(&line.curve),
-                clauses: None,
-                span: Span::new(line.span.start, line.span.end),
-            })
-        })
-        .collect();
-    let curve = declared_curve(direct.backend, &groups).map_err(|d| d.message)?;
-    let g = Generated {
-        protocol: direct.protocol.clone(),
-        roles: direct.roles.clone(),
-        messages: direct.messages.clone(),
-        draws: direct.draws.clone(),
-        schedule: direct.schedule.clone(),
-        global_verify: direct.global_verify.clone(),
-        asserts: Vec::new(),
-        imports: String::new(),
-        libraries: String::new(),
-        source: String::new(),
-        source_map: Vec::new(),
-        bytes_capacity: 1,
-        backend: direct.backend,
-        curve,
-        threat: direct.recorded.threat.clone(),
-        goals: direct.recorded.goals.clone(),
-        primitives: Vec::new(),
-        psks: Vec::new(),
-    };
-    let rejection = |symbol: &str, span| {
-        let site = direct.site(symbol, span);
-        Some(Rejection {
-            span: Span::new(site.span.start, site.span.end),
-            kind: site.kind,
-            secret: direct.secret_checks.contains(&span),
-        })
-    };
+    let g = direct.record(a)?;
     let root = direct.sources().paths().next().unwrap_or_default();
     let files: Vec<_> = (direct.sources().files())
         .map(|(start, path, text)| (start, relative(root, path), text))
@@ -197,7 +139,7 @@ pub fn direct_to_json(direct: &Direct, a: &Artifacts, profile: &Profile) -> Resu
     let files: Vec<_> = (files.iter())
         .map(|(start, path, text)| (*start, path.as_str(), *text))
         .collect();
-    Ok(render(&g, Some(direct), a, profile, &files, &rejection))
+    Ok(render(&g, Some(direct), a, profile, &files))
 }
 
 fn render(
@@ -206,7 +148,6 @@ fn render(
     a: &Artifacts,
     profile: &Profile,
     files: &[(usize, &str, &str)],
-    rejection: &dyn Fn(&str, milkybar_lang::Span) -> Option<Rejection>,
 ) -> String {
     let source = files.first().map_or("", |(_, _, text)| *text);
     let line = |span: Span| span.line_col(source).0;
@@ -259,7 +200,7 @@ fn render(
             .iter()
             .filter(|t| t.function == symbol)
             .filter_map(|t| {
-                let site = rejection(symbol, t.span)?;
+                let site = g.rejected(symbol, t)?;
                 let (kind, message) = match site.kind {
                     AssertKind::Protocol => ("assert", None),
                     AssertKind::Decode(m) => ("decode", Some(m)),

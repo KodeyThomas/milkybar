@@ -6,7 +6,7 @@ protocol CorruptGoal {
         secret x = random(Scalar);
     }
 
-    goal secrecy Alice.x;
-
     threat { corrupt Alice; }
+
+    goal secrecy Alice.x;
 }

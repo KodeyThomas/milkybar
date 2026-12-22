@@ -37,11 +37,11 @@ The implementation checker, interpreter and lowering already handle everything h
 | Setup | Role bodies: `secret`, `public`, `nonce`, `let`, `random(T)` and `knows` | Types | Available in unified files for `bool`, integers of at most 512 bits, field values and `[u8; N]`. Draw order. | R3, R4, E7 |
 | Group | The `group` line, `Scalar`, `Point`, their operators and `inv` | Setup and all module families, since the arithmetic is in `std/` | Available in unified files, first in the protocol. The library module of M21 cannot be imported yet, and an array cannot hold a scalar or a point in a role. A product with a generator can be sent whatever its scalar is. `inv` of a secret is refused unless the secret is a draw, or a copy, negation or inverse of one. Invalid encodings and `inv(0)` must still reject | M16, M19, M21, M25 |
 | Secrecy | `reveal`, and the errors and warnings M0501–M0509 for leaked secrets, reused nonces and unsafe masks | Setup, Group | Available in unified files. The highest in this list: a missed flow is a lost check. The existing analyzer runs on the [engine input](#scan). Do not write a second set of rules. Commitments, M0507 and M0508 wait for Hash, and the warning of M0502 about AEAD nonces for Symmetric. Helpers must keep the `$fn_` names of inlined bindings, since the analyzer uses them to see that a nonce was passed to `hash` by name. | [E3](SPEC.md#labels-in-sequential-protocols), K1, K2 |
-| Goals | `threat` and `goal`: parse, resolve, type-check | Secrecy | Available in unified files, without `after step`, `forward` and `healing`, which wait for Timed. A declaration that is parsed and then ignored. Every setting and goal is in the engine input, but no command decides a goal of a unified root before Scan. | [J1–J7](SPEC.md#threats-and-goals), C115–C124 |
-| Scan | [`milkybar scan` on a unified root](#scan) | Goals | Input that differs silently from what the engine gets today | O2, J2, J7 |
+| Goals | `threat` and `goal`: parse, resolve, type-check | Secrecy | Available in unified files, without `after step`, `forward` and `healing`, which wait for Timed. A declaration that is parsed and then ignored. Every setting and goal is in the engine input. | [J1–J7](SPEC.md#threats-and-goals), C115–C124 |
+| Scan | [`milkybar scan` on a unified root](#scan) | Goals | Available in unified files. Input that differs silently from what the engine gets today. Goals of a protocol with a construct outside the engine input are `UNSUPPORTED`. | O2, J2, J7, K2 |
 | Bytes | `Bytes<N>`, `++`, slices of fixed width | Buffers, Setup | Available in unified files. Wrong width accepted at a delivery. The conversions to and from `[u8; N]` are `Codec` functions of M25 and wait for traits | T2, L3, L4, X2, X3, R6, M25 |
 | Hash | `hash`, `hash_scalar`, the `hash` line | Bytes, Group | A changed tag or framing changes every digest | Y1–Y4, M21 |
-| Shapes | `verify { ... }` over all roles, `Role.name` inside it, a protocol with no steps, an empty `verify` | Setup | Available in unified files. Losing the vacuous-verdict examples by padding them. Their verdicts (C113, C114) and M0802 (C112, C114) wait for Goals and Scan. | R3, R7–R9 |
+| Shapes | `verify { ... }` over all roles, `Role.name` inside it, a protocol with no steps, an empty `verify` | Setup | Available in unified files. Losing the vacuous-verdict examples by padding them. The three examples of C114 that need `hash` wait for Hash. | R3, R7–R9 |
 | Helpers | Functions over `Scalar`, `Point` and `Bytes`, called from roles | Group, Bytes | The engine must see the inlined expression, as it does today | N3–N5, M21. A module function needs an importable name for the two group types. |
 | Secp256k1 | The second curve | Group | Available in unified files. The identity has no encoding, so sending it rejects the sender (M0903). The error for hashing it waits for Hash. | M21, M25, V1 |
 | Symmetric | `mac`, `kdf`, `aead`, `psk` | Bytes, Hash | A failed decryption must abort the role | Y5–Y8, V1 |
@@ -82,7 +82,7 @@ MILKYBAR_BLESS=1 cargo test --release --locked -p milkybar-cli --test legacy_fam
 
 <!-- figures: begin -->
 
-170 protocol roots (133 accepted, 37 rejected on purpose) and 0 modules.
+111 protocol roots (94 accepted, 17 rejected on purpose) and 0 modules.
 
 | Family | Protocols that need it | Unlocked in order | Modules that need it | Unlocked in order |
 |---|---:|---:|---:|---:|
@@ -91,14 +91,14 @@ MILKYBAR_BLESS=1 cargo test --release --locked -p milkybar-cli --test legacy_fam
 | Buffers | 0 | 0 | 0 | 0 |
 | Labels | 0 | 0 | 0 | 0 |
 | Builtins | 0 | 0 | 0 | 0 |
-| Setup | 170 | 0 | 0 | 0 |
-| Group | 167 | 0 | 0 | 0 |
-| Secrecy | 168 | 0 | 0 | 0 |
-| Goals | 144 | 0 | 0 | 0 |
-| Scan | 144 | 52 | 0 | 0 |
-| Bytes | 96 | 2 | 0 | 0 |
+| Setup | 111 | 0 | 0 | 0 |
+| Group | 110 | 0 | 0 | 0 |
+| Secrecy | 109 | 0 | 0 | 0 |
+| Goals | 85 | 0 | 0 | 0 |
+| Scan | 85 | 0 | 0 | 0 |
+| Bytes | 94 | 0 | 0 | 0 |
 | Hash | 89 | 61 | 0 | 0 |
-| Shapes | 21 | 10 | 0 | 0 |
+| Shapes | 16 | 5 | 0 | 0 |
 | Helpers | 21 | 21 | 0 | 0 |
 | Secp256k1 | 4 | 2 | 0 | 0 |
 | Symmetric | 5 | 5 | 0 | 0 |
@@ -110,13 +110,10 @@ MILKYBAR_BLESS=1 cargo test --release --locked -p milkybar-cli --test legacy_fam
 
 | Families | Roots |
 |---|---|
-| Setup, Group, Secrecy, Goals, Scan | `examples/checks/`: paired_echo<br>`examples/corpus/`: blind_otp_secure, blinding_inv, chaum_pedersen, elgamal_exchange, linear_secret_relation_leak, multiple_generators_distinct, nonce_bias_two_equations, nonce_fixed_zero, nonce_reuse, nonce_reuse_cross_session_role, okamoto, pedersen_commitment_rerandomize, pedersen_hiding, pedersen_opening, prod3_leak, product_row_single, product_rows_unknown_factor, ratio_composite_divisor, schnorr_interactive, trap_nonce_point_reuse, trap_point_dlog, trap_two_fresh_nonces, vacuous_corrupt_goal<br>`examples/docs/`: chaum_pedersen, elgamal_exchange, pedersen_hiding, pedersen_opening<br>`examples/goals/`: bad_ecdh_leak, bad_mask_cancel, bad_nonce_reuse, schnorr, unbound_echo, unsound_no_challenge<br>`examples/heldout/`: p01_inv_mask, p02_product, p03_related_nonce, p05_shares, p08_point_secret_scalar_mult, p09_cross_session_nonce, p10_inv_eq, p11_square, q01_inv_plus, q02_inv_sum, q06_point_secret, q08_xor_like, q09_point_dl, r01_public_dh_tag, r03_linear_tag, r04_point_tag, r05_mult_tag, r06_inv_tag |
-| Setup, Secrecy, Goals, Scan, Bytes | `examples/bytes/`: halves, short_nonce |
 | Setup, Group, Secrecy, Goals, Scan, Bytes, Hash | `examples/bytes/`: half_key<br>`examples/concurrent/`: blind_schnorr, musig_2of2, nonce_fold, response_sum, unblind_offset<br>`examples/corpus/`: commit_reveal, commit_reveal_trusted_ok, fs_challenge_binds_decoy, interleaving_dual_confirmation, kex_identity_point_attack, kex_static_auth_fix_ok, key_confusion_unknown_key_share, multiple_generators_mask_trap, nonce_deterministic_reuse, or_proof, or_proof_hvzk_inexpressible, reflection_role_bound_fix_ok, reflection_symmetric, reflection_tag_confirmation, replay_fiat_shamir, replay_fs_verifier_nonce_ok, schnorr_fiat_shamir, trap_salted_commit, vacuous_verify_commuted_tautology, vacuous_verify_tautology, weak_fiat_shamir, weak_fs_alias_challenge, weak_fs_challenge_before_commit, weak_fs_constant_challenge, weak_fs_missing_message_binding, weak_fs_random_mask, weak_fs_statement_not_bound_random, weak_fs_wrapped_challenge<br>`examples/docs/`: constant_challenge, replay_fiat_shamir, trap_salted_commit, vacuous_verify, weak_fiat_shamir<br>`examples/goals/`: blind_schnorr, commit_reveal, half_aggregate, musig_2of2, schnorr_fiat_shamir, two_signers<br>`examples/heldout/`: p04_kdf_public, p06_mitm_dh, p07_hash_of_wire_secret, q03_ecdsa_nonce_reuse, q04_seed_reveal, q05_hash_pad_dh, q07_double_hash, q10_challenge_resp_auth, q11_no_nonce_auth, r02_unbound_field, r07_two_step_relay, r08_dh_mac_bound_tag<br>`examples/primitives/`: hash_commit_group |
 | Setup, Group, Secrecy, Bytes, Hash | `examples/`: bad_unblinded_hash, commit_reveal |
 | Setup, Secrecy, Goals, Scan, Bytes, Hash | `examples/primitives/`: hash_commit |
 | Setup, Group, Secrecy, Goals, Scan, Bytes, Hash, Shapes | `examples/bytes/`: split_key<br>`examples/corpus/`: dh_mac_hash, dh_unauth<br>`examples/docs/`: dh_mac_hash |
-| Setup, Group, Secrecy, Goals, Scan, Shapes | `examples/corpus/`: generator_basis_difference_leak, generator_basis_sum_leak, vacuous_empty_verify<br>`examples/docs/`: corrupt_goal, unsupported_goals |
 | Setup, Group, Secrecy, Bytes, Hash, Shapes | `examples/`: diffie_hellman |
 | Setup, Group, Secrecy, Bytes, Hash, Shapes, Helpers | `examples/`: bad_fn_hash_scalar |
 | Setup, Group, Secrecy, Bytes, Hash, Helpers | `examples/`: bad_fn_nonce_hash_blinded, bad_fn_nonce_hash_double, bad_fn_nonce_hash_linear, bad_fn_nonce_hash_revealed, fn_macro, fn_macro_combine_alias, fn_macro_commit_named_arg, fn_macro_hash_dlog_gen, fn_macro_hash_secret_tweak, fn_macro_named_result_reveal, fn_macro_named_result_unrevealed, fn_macro_nonce_hash_blind |
@@ -140,8 +137,8 @@ MILKYBAR_BLESS=1 cargo test --release --locked -p milkybar-cli --test legacy_fam
 
 `scan` takes a `milkybar_core::ast::Protocol` with every helper already inlined. This is frontend work only. The engine and its verdicts do not change.
 
-1. **Build the same input.** `Plan::engine_input` in `milkybar-proto` translates the checked program into that `Protocol`: `group` lines, roles, steps, sends and verification. It inlines module functions with the limits of [expand.rs](../../crates/milkybar-core/src/expand.rs) and keeps source positions. A value without a counterpart, such as an integer or the result of a loop, is an opaque value that lists what it depends on. The secrecy stage reads this input. It holds the `threat` block and every goal. What remains for `scan`: report every goal as `UNSUPPORTED` if the input has an opaque value, naming the construct. Never leave it out.
-2. **Replay on the compiled program.** The replay of a `VIOLATED`, and `--engine vm`, read the generator's `Generated` record. Provide the same entries, messages, assertion sites and positions from [direct lowering](09c-lowering.md).
+1. **Build the same input.** `Plan::engine_input` in `milkybar-proto` translates the checked program into that `Protocol`: `group` lines, roles, steps, sends and verification. It inlines module functions with the limits of [expand.rs](../../crates/milkybar-core/src/expand.rs) and keeps source positions. A value without a counterpart, such as an integer or the result of a loop, is an opaque value that lists what it depends on. The secrecy stage reads this input. It holds the `threat` block and every goal. If it does not hold a construct exactly, `scan` runs no engine and reports every goal as `UNSUPPORTED`, naming the construct. A secrecy error does not stop `scan`.
+2. **Replay on the compiled program.** The replay of a `VIOLATED`, and `--engine vm`, read the generator's `Generated` record. `Program::for_replay` provides the same entries, messages, assertion sites and positions from [direct lowering](09c-lowering.md). It also lowers a program with a secrecy error, because this code only shows the attack and is never published.
 
 While the old parser exists, the first part has an exact test. A converted root must produce the same `Protocol` as the old one, apart from positions, split sends and `: Scalar` on a binding of literals.
 
@@ -161,9 +158,7 @@ Splitting the sends leaves the output of `run` and `scan` unchanged on every exa
 
 Every module in `lib/lang` and `examples/lang` is converted in place. The text is valid in both languages, because generated code and the `lang` commands still read it with the old parser. [`preview_library.rs`](../../crates/milkybar-lang/tests/preview_library.rs) requires the same typed program from both frontends. The only changes were `let x: bytes = b"..";` where the type was left out, and another name for a local called `pub`.
 
-A protocol root is converted in place by the change that lands the last family it needs. The seven that need only Setup, Group, Secrecy and Secp256k1 are converted. Six of them needed no change. For the roots that still wait, `unified_roots.rs` in `milkybar-cli` converts each one in memory. The unified frontend must accept it, reject it with a paired code, or lack a family that the root needs. A small protocol for each family shows whether the frontend has it, so no root stays skipped after its families land. A root that no longer waits gets checks 2 to 5 below.
-
-A root with a threat block or a goal waits for Scan. Many of them already read the same in both languages. They stay in the [figures](#figures) and need no old text until a `scan` can compare their verdicts.
+A protocol root is converted in place by the change that lands the last family it needs. The 66 that need no more than Setup, Group, Secrecy, Goals, Scan, Bytes, Shapes and Secp256k1 are converted. 42 of them needed no change. For the roots that still wait, `unified_roots.rs` in `milkybar-cli` converts each one in memory. The unified frontend must accept it, reject it with a paired code, or lack a family that the root needs. A small protocol for each family shows whether the frontend has it, so no root stays skipped after its families land. A root that no longer waits gets checks 2 to 5 below.
 
 `conversion.rs` in `milkybar-cli` checks every root that is converted in place:
 
@@ -171,10 +166,10 @@ A root with a threat block or a goal waits for Scan. Many of them already read t
 2. **Check.** Both are accepted, or both are rejected with the same code at the corresponding statement. Where the two frontends use different codes for one error, list the pair with a reason.
 3. **Secrecy.** The same M05xx errors and warnings, and the same M0801 and M0803, in the same order, for the same names at the corresponding statements. Parentheses that a name does not need do not count, since a converted text has only those that it needs. If the unified frontend stops at an earlier error, only that error is compared.
 4. **Run.** With one seed, the same outcome, the same failing assertion, and the same step, sender, receiver, name and value for each delivery. This is repeated with a changed bit in each message, so that assertions fail, and without each message, so that its receiver waits. The unified side runs on the interpreter and on the VM, each against the old session.
-5. **Scan.** The same engine input. The input includes the threat block and the goals. Verdicts and replay status are compared once Scan lands. A `HOLDS` or `VIOLATED` that becomes `UNKNOWN` fails as well.
+5. **Scan.** The same engine input. The input includes the threat block and the goals. With one seed, `scan` on the old text and `scan --unified` on the converted one also give the same exit code and the same report for each goal, apart from its line and the gas and identity of the replayed program. A `HOLDS` or `VIOLATED` that becomes `UNKNOWN` fails as well. A root with a secrecy error has no accepted program, so only its reports are compared.
 6. Change a sent value and a `reveal` in a copy, and show that each one fails with the root and the stage. Do the same with a setting of the threat block and a goal, if it has them.
 
-Rows in `compatibility_baseline.rs` may change position, but not code or outcome. The files `expected*.txt` do not change. `examples/checks/paired_echo.mb` is pinned by a [certificate](../../certs/README.md), so convert it on its own and record the certificate again.
+Rows in `compatibility_baseline.rs` may change position, but not code or outcome. The files `expected*.txt` do not change. `examples/checks/paired_echo.mb` is pinned by a [certificate](../../certs/README.md). It needed no change.
 
 ## What can be deleted
 

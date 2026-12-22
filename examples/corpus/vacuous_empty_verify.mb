@@ -7,6 +7,8 @@
 //     value, so no Alice session matches Bob's accepted transcript.
 //   Expected engine: check accepts; agreement VIOLATED.
 protocol VacuousEmptyVerify {
+    group G = Ristretto255;
+
     role Alice {
         let m = random(Scalar);
     }

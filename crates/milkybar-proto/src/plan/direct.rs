@@ -1,4 +1,5 @@
 mod recorded;
+mod replay;
 mod repr;
 mod size;
 mod stmt;
@@ -19,7 +20,7 @@ use milkybar_lang::{
 use milkybar_lower::{EntryShape, LowerError, LoweredSet, Lowerer};
 use milkybar_vm::Profile;
 
-use super::{Action, Drawn, Global, Plan, Transition, invalid};
+use super::{Action, Drawn, Global, Plan, Transition, engine, invalid};
 use crate::artifact::Artifacts;
 use crate::drive::{Draws, Network, Schedule, Session, Stop};
 use crate::encoding::{Defect, Encoding};
@@ -164,6 +165,12 @@ impl<'p> Direct<'p> {
             program: contract::enforce(self.program),
             ..self
         }
+    }
+
+    pub(super) fn leaks(&self) -> Vec<Diagnostic> {
+        let mut leaks = secrecy::check(&self.program);
+        leaks.retain(|d| d.severity == Severity::Error);
+        leaks
     }
 
     pub fn program(&self) -> &ir::Program {
@@ -424,6 +431,10 @@ impl Layout {
                     step,
                     ty: repr.storage(),
                     len: repr.draw_len().unwrap_or(DRAW_LEN),
+                    span: engine::at(match drawn {
+                        Drawn::Binding(binding) => s.bindings[*binding].span,
+                        Drawn::Local { span, .. } => *span,
+                    }),
                 })
             })
             .collect();
@@ -580,14 +591,7 @@ impl Items {
                 return taken(name, span);
             }
         }
-        let program = checked.with_items(self.structs, self.funcs)?;
-        let mut leaks = secrecy::check(&program);
-        leaks.retain(|d| d.severity == Severity::Error);
-        if leaks.is_empty() {
-            Ok(program)
-        } else {
-            Err(leaks)
-        }
+        checked.with_items(self.structs, self.funcs)
     }
 }
 

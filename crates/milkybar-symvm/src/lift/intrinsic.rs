@@ -41,12 +41,12 @@ impl Rule {
             ("codec.to_be32", S) => Self::ToBytes(Codec::Word(Endian::Be)),
             ("codec.from_le32", R) => Self::FromBytes(Codec::Word(Endian::Le)),
             ("codec.from_be32", S) => Self::FromBytes(Codec::Word(Endian::Be)),
-            ("codec.mbg_scalar_encode", _) => Self::ToBytes(Codec::Scalar),
-            ("codec.mbg_scalar_from32", _) => Self::FromBytes(Codec::Scalar),
+            ("codec.mbg_scalar_encode" | "codec.store_scalar", _) => Self::ToBytes(Codec::Scalar),
+            ("codec.mbg_scalar_from32" | "codec.load_scalar", _) => Self::FromBytes(Codec::Scalar),
             ("codec.mbg_encode", _) => Self::EncodePoint,
             ("codec.mbg_decode", _) => Self::DecodePoint,
             ("codec.mbg_encodable", S) => Self::EncodablePoint,
-            ("codec.mb_scalar_decode", _) => Self::DecodeScalar,
+            ("codec.mb_scalar_decode" | "codec.decode_scalar", _) => Self::DecodeScalar,
             ("codec.mbg_wire_bytes" | "hash.mb_bytes32", _) => Self::Copy,
             ("hash.mb_item_scalar", _) => Self::Item(1),
             ("hash.mbg_item_point", _) => Self::Item(2),
@@ -54,11 +54,11 @@ impl Rule {
             ("hash.mb_hash_bytes", _) => Self::Hash { scalar: false },
             ("hash.mb_hash_scalar", _) => Self::Hash { scalar: true },
             ("hash.sha256_msg", _) => Self::Digest,
-            ("draw.mb_scalar_from_wide", _) => Self::Wide,
+            ("draw.mb_scalar_from_wide" | "draw.draw", _) => Self::Wide,
             ("group.mbg_eq", _) => Self::PointEq,
             ("group.mbg_add", S) => Self::PointAdd,
             ("group.mbg_neg", S) => Self::PointNeg,
-            ("group.mbg_mul", S) => Self::PointMul,
+            ("group.mbg_mul" | "group.scale", S) => Self::PointMul,
             _ => return None,
         })
     }
@@ -379,12 +379,18 @@ impl Lifter<'_> {
                 ([vec![Tag::Whole(ok)], coords].concat(), Vec::new())
             }
             Rule::DecodeScalar => {
-                let [(src, data)] = &Self::blocks(call, 1)?[..] else {
-                    unreachable!("one block")
+                let (src, data) = if call.words.is_empty() {
+                    let (src, data) = Self::blocks(call, 1)?.remove(0);
+                    (src, data.to_vec())
+                } else {
+                    (
+                        Self::word_sources(&call.tags)?,
+                        Self::word_data(&call.words)?,
+                    )
                 };
-                let b = self.whole(src, data)?;
+                let b = self.whole(&src, &data)?;
                 let v = (data.len() == 32)
-                    .then(|| bytes_word(g.endian(), data))
+                    .then(|| bytes_word(g.endian(), &data))
                     .filter(|v| *v < g.order());
                 let want = [U256::from_u64(v.is_some().into()), v.unwrap_or_default()];
                 if rets != want {
@@ -637,6 +643,49 @@ mod tests {
             Ok((vec![Tag::Whole(n)], Vec::new()))
         );
         assert_eq!(l.intrinsic(&back, &[U256::ONE], &[]), Err(Reason::Mismatch));
+    }
+
+    #[test]
+    fn scalar_codecs_reject_a_result_off_the_canonical_range() {
+        let a = artifact();
+        for (g, group) in [
+            (crate::group::ristretto(), pin::Group::Ristretto255),
+            (crate::group::secp(), pin::Group::Secp256k1),
+        ] {
+            let mut l = Lifter::new(&a, &g, &[], 1 << 20);
+            let rule = |id| Rule::of(Meaning { id, version: 1 }, group).expect("a rule");
+            let five = U256::from_u64(5);
+            for (v, ok) in [(five, true), (g.order(), false)] {
+                let bytes = word_bytes(g.endian(), v);
+                let b = l.node(Node::Input(0), Val::Bytes(bytes.to_vec()));
+                let args = |id| {
+                    let words = bytes.map(|b| U256::from_u64(b.into())).to_vec();
+                    call(rule(id), Lifter::byte_words(b, 32), words)
+                };
+                let decode = args("codec.decode_scalar");
+                let read = |ok: bool, v| [U256::from_u64(ok.into()), v];
+                let value = if ok { v } else { U256::ZERO };
+                let (tags, _) = l.intrinsic(&decode, &read(ok, value), &[]).expect("valid");
+                let nodes: Vec<_> = (tags.iter())
+                    .map(|t| match t {
+                        Tag::Whole(n) => l.nodes[*n as usize].clone(),
+                        _ => panic!("{t:?}"),
+                    })
+                    .collect();
+                assert_eq!(
+                    nodes,
+                    [
+                        (Node::Valid(Codec::Scalar, b), Val::Bool(ok)),
+                        (Node::Decode(Codec::Scalar, b), Val::Scalar(value)),
+                    ]
+                );
+                for wrong in [read(!ok, value), read(ok, U256::ONE)] {
+                    assert_eq!(l.intrinsic(&decode, &wrong, &[]), Err(Reason::Mismatch));
+                }
+                let load = l.intrinsic(&args("codec.load_scalar"), &[value], &[]);
+                assert_eq!(load.err(), (!ok).then_some(Reason::Mismatch));
+            }
+        }
     }
 
     #[test]
