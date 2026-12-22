@@ -1,7 +1,11 @@
-use milkybar_core::ast::{self, GoalDecl, GoalKind, Ident, LeakDecl, ThreatDecl};
+use milkybar_core::ast::{
+    self, GoalDecl, GoalKind, Ident, LeakDecl, ThreatDecl, TimedCorrupt, TimedGoal,
+};
 use milkybar_lang::Diagnostic;
 use milkybar_lang::ir::Stmt;
-use milkybar_lang::preview::{Claim, Goal, HeldValue, Leak, Name, Network, RoleRef, Threat};
+use milkybar_lang::preview::{
+    Claim, Compromise, Goal, HeldValue, Leak, Name, Network, RoleRef, Threat,
+};
 
 use super::{Held, Scope, Translator, at, engine_name, ident};
 use crate::plan::invalid;
@@ -21,7 +25,7 @@ impl Translator<'_> {
         named.extend(leaks.map(|leak| (&leak.value.role, &leak.value.value)));
         for goal in &protocol.goals {
             match &goal.claim {
-                Claim::Secrecy(held)
+                Claim::Secrecy { value: held, .. }
                 | Claim::ZeroKnowledge(held)
                 | Claim::Soundness { value: held, .. } => named.push((&held.role, &held.value)),
                 Claim::Agreement {
@@ -79,6 +83,14 @@ impl Translator<'_> {
         Ok((self.role_name(&held.role)?, value(&held.value)))
     }
 
+    fn step_name(&self, step: &Name) -> Result<Ident, Diagnostic> {
+        let declared = self.protocol.steps.iter().find(|s| s.name == step.text);
+        declared.map_or_else(
+            || invalid(format!("step `{}` does not exist", step.text), step.span),
+            |declared| Ok(ident(self.engine_step(declared), step.span)),
+        )
+    }
+
     pub(super) fn threat(&self, threat: &Threat) -> Result<ThreatDecl, Diagnostic> {
         let Threat {
             sessions,
@@ -92,25 +104,38 @@ impl Translator<'_> {
         let mode = |Network { passive, span }: &Network| {
             ident(if *passive { "passive" } else { "active" }, *span)
         };
-        let leak = |Leak { value, extent }: &Leak| {
-            let (owner, var) = self.held_value(value)?;
+        let leak = |leak: &Leak| {
+            let (owner, var) = self.held_value(&leak.value)?;
+            let after_step = leak.after_step.as_ref();
             Ok(LeakDecl {
                 owner,
                 var,
-                after_step: None,
-                span: at(*extent),
+                after_step: after_step.map(|step| self.step_name(step)).transpose()?,
+                span: at(leak.extent),
             })
         };
+        let (mut corrupted, mut corrupt_after) = (Vec::new(), Vec::new());
+        for setting in corrupt {
+            for role in &setting.roles {
+                let role = self.role_name(role)?;
+                match &setting.after_step {
+                    None => corrupted.push(role),
+                    Some(step) => corrupt_after.push(TimedCorrupt {
+                        role,
+                        after_step: self.step_name(step)?,
+                        span: at(setting.extent),
+                    }),
+                }
+            }
+        }
         Ok(ThreatDecl {
             sessions: (sessions.iter())
                 .map(|(role, count)| Ok((self.role_name(role)?, *count)))
                 .collect::<Result<_, Diagnostic>>()?,
             network: network.as_ref().map(mode),
             passive: network.is_some_and(|network| network.passive),
-            corrupt: (corrupt.iter())
-                .map(|role| self.role_name(role))
-                .collect::<Result<_, _>>()?,
-            corrupt_after: Vec::new(),
+            corrupt: corrupted,
+            corrupt_after,
             leaks: leaks.iter().map(leak).collect::<Result<_, Diagnostic>>()?,
             interleave: interleave.is_some(),
             rom_programmable: rom_programmable.is_some(),
@@ -120,13 +145,21 @@ impl Translator<'_> {
 
     pub(super) fn goal(&mut self, goal: &Goal) -> Result<GoalDecl, Diagnostic> {
         let kind = match &goal.claim {
-            Claim::Secrecy(held) => {
+            Claim::Secrecy {
+                value: held,
+                compromise,
+            } => {
                 let (owner, var) = self.held_value(held)?;
+                let healing = matches!(compromise, Some(Compromise::Healing { .. }));
+                let after_step = compromise.as_ref().and_then(Compromise::after_step);
+                let timed = after_step
+                    .map(|step| self.step_name(step).map(|step| TimedGoal { healing, step }))
+                    .transpose()?;
                 GoalKind::Secrecy {
                     owner,
                     var,
-                    forward: false,
-                    timed: None,
+                    forward: matches!(compromise, Some(Compromise::Forward { .. })),
+                    timed,
                 }
             }
             Claim::ZeroKnowledge(held) => {

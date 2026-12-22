@@ -21,12 +21,6 @@ const REFUSED: &[(&str, &str, &str, &str)] = &[
         " } }",
     ),
     (
-        "Vectors and matrices",
-        "fn f(",
-        "x: Matrix<u64, 2, 3>",
-        ") {}",
-    ),
-    (
         "Groups and pairings",
         "",
         "import \"std/curve.mb\" as curve;",
@@ -48,12 +42,6 @@ const REFUSED: &[(&str, &str, &str, &str)] = &[
         "Role families",
         "protocol P { role A {} ",
         "role Worker[2] = Counting(desk = A);",
-        " }",
-    ),
-    (
-        "Timed goals",
-        "protocol P { role A {} role B {} step s { A { let x = true; } A -> B: x; } ",
-        "threat { corrupt B after step s; }",
         " }",
     ),
     (
