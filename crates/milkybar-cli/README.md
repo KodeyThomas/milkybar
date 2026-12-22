@@ -338,10 +338,18 @@ operation. `Checked<T>`, the type of a `checked_add`, is for functions and tests
 reads its `.ok` and `.v`. `secret T`, `public T` and `declassify(e, "reason")` belong to
 functions, tests, properties and structures, not to roles. `secrecy` checks them in every
 module, and `build --entry` refuses a function whose result may be secret, because the
-manifest cannot say so. Any other type is `unsupported` and named at its site. The
-parameters and result of a `pub fn` that is built or checked with `--all` must also have
-an entry layout, which a field, a struct parameter and an array of anything but `u8` do
-not.
+manifest cannot say so.
+
+`bytes` is a buffer of any length, for functions, tests and constants: `b"\x01ab"`, `b[i]`,
+`b[lo..hi]`, `a + b`, `len(b)`, `==` and `b[i] = v;`. An index or a slice out of bounds traps.
+Write the type of a buffer that starts from a literal, `let b: bytes = b"ab";`, because a
+literal can also be an array `[u8; 2]`. A role can use buffers in an expression or in a nested
+block, but cannot bind one for later, send it or draw it. On the VM a structure or an array
+cannot contain one.
+
+Any other type is `unsupported` and named at its site. The parameters and result of a
+`pub fn` that is built or checked with `--all` must also have an entry layout, which a field,
+a `bytes`, a struct parameter and an array of anything but `u8` do not.
 
 The body of a role holds `let`, `secret`, `public` and `nonce` bindings and
 `knows Role.name;` imports, which run once before the steps. `random(T)` is the complete

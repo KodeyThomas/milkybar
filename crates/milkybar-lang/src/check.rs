@@ -72,8 +72,9 @@ fn const_words(v: &ConstValue) -> u64 {
     }
 }
 
-fn const_int_type(v: &ConstValue) -> Option<Type> {
+fn const_operand_type(v: &ConstValue) -> Option<Type> {
     match v {
+        ConstValue::Bytes(_) => Some(Type::Bytes),
         ConstValue::Int(_, bits) => Some(Type::U(*bits)),
         ConstValue::Field(_, id) => Some(Type::Field(*id)),
         _ => None,
@@ -1004,8 +1005,16 @@ impl<'a> Checker<'a> {
                 Some(ConstValue::Bool(*value))
             }
             ast::Expr::Bytes { value, span } => {
-                self.charge_const_size(bytes_words(value.len()), *span)?;
-                Some(ConstValue::Bytes(value.clone()))
+                let literal = match expected {
+                    None if self.is_mixed() => return self.untyped_bytes(value, *span),
+                    Some(ty) if self.is_mixed() && *ty == Type::bytes(value.len() as u64) => {
+                        let byte = |b: &u8| ConstValue::Int(U256::from_u64((*b).into()), Bits::B8);
+                        ConstValue::Array(value.iter().map(byte).collect())
+                    }
+                    _ => ConstValue::Bytes(value.clone()),
+                };
+                self.charge_const_size(const_words(&literal), *span)?;
+                Some(literal)
             }
             ast::Expr::Unit { span } => {
                 self.charge_const_size(1, *span)?;
@@ -1038,14 +1047,19 @@ impl<'a> Checker<'a> {
                         let r = self.eval_const(rhs, None)?;
                         (l, r)
                     }
+                    BinOp::Add if self.joins_literal(lhs, rhs) => {
+                        let l = self.eval_const(lhs, Some(&Type::Bytes))?;
+                        let r = self.eval_const(rhs, Some(&Type::Bytes))?;
+                        (l, r)
+                    }
                     BinOp::Eq | BinOp::Ne | BinOp::Lt | BinOp::Le | BinOp::Gt | BinOp::Ge => {
-                        if is_untyped_int_literal(lhs) {
+                        if self.follows_other_operand(lhs, rhs) {
                             let r = self.eval_const(rhs, None)?;
-                            let l = self.eval_const(lhs, const_int_type(&r).as_ref())?;
+                            let l = self.eval_const(lhs, const_operand_type(&r).as_ref())?;
                             (l, r)
                         } else {
                             let l = self.eval_const(lhs, None)?;
-                            let r = self.eval_const(rhs, const_int_type(&l).as_ref())?;
+                            let r = self.eval_const(rhs, const_operand_type(&l).as_ref())?;
                             (l, r)
                         }
                     }
@@ -1057,11 +1071,11 @@ impl<'a> Checker<'a> {
                     _ => {
                         if is_untyped_int_literal(lhs) && !is_untyped_int_literal(rhs) {
                             let r = self.eval_const(rhs, None)?;
-                            let l = self.eval_const(lhs, const_int_type(&r).as_ref())?;
+                            let l = self.eval_const(lhs, const_operand_type(&r).as_ref())?;
                             (l, r)
                         } else {
                             let l = self.eval_const(lhs, expected.filter(|t| is_numeric(t)))?;
-                            let r = self.eval_const(rhs, const_int_type(&l).as_ref())?;
+                            let r = self.eval_const(rhs, const_operand_type(&l).as_ref())?;
                             (l, r)
                         }
                     }
@@ -1687,6 +1701,9 @@ impl<'a> Checker<'a> {
                     scopes[to.id].failed.insert(name.clone());
                     return None;
                 };
+                if ty.has_bytes(&self.structs) {
+                    self.unbounded(&ty, "sent", *span);
+                }
                 if !scopes[to.id].declare(name, LocalInfo { ty, mutable: false }) {
                     self.errors.push(Diagnostic::error(
                         codes::DUPLICATE,
@@ -2021,10 +2038,9 @@ impl<'a> Checker<'a> {
                 value: *value,
                 span: *span,
             },
-            ast::Expr::Bytes { value, span } => ir::Expr::Bytes {
-                value: value.clone(),
-                span: *span,
-            },
+            ast::Expr::Bytes { value, span } => {
+                self.check_bytes(value, expected.as_ref(), *span)?
+            }
             ast::Expr::Unit { span } => ir::Expr::Unit { span: *span },
             ast::Expr::Local { name, span } => {
                 if let Some(info) = scope.lookup(name) {
@@ -2466,6 +2482,84 @@ impl<'a> Checker<'a> {
         Some(node)
     }
 
+    fn is_mixed(&self) -> bool {
+        self.field_slots.is_none()
+    }
+
+    fn is_byte_literal(&self, e: &ast::Expr) -> bool {
+        self.is_mixed() && matches!(e, ast::Expr::Bytes { .. })
+    }
+
+    fn joins_literal(&self, lhs: &ast::Expr, rhs: &ast::Expr) -> bool {
+        self.is_byte_literal(lhs) || self.is_byte_literal(rhs)
+    }
+
+    fn follows_other_operand(&self, lhs: &ast::Expr, rhs: &ast::Expr) -> bool {
+        is_untyped_int_literal(lhs) || self.is_byte_literal(lhs) && !self.is_byte_literal(rhs)
+    }
+
+    fn untyped_bytes<T>(&mut self, value: &[u8], span: Span) -> Option<T> {
+        self.errors.push(if value.is_empty() {
+            Diagnostic::error(
+                codes::CANNOT_INFER,
+                "cannot infer the type of an empty byte literal",
+                span,
+            )
+            .with_help("annotate it as `bytes`")
+        } else {
+            Diagnostic::error(
+                codes::UNSUPPORTED,
+                format!(
+                    "type `Bytes<{}>`, which this byte literal has here, is not supported in the \
+                     Preview subset",
+                    value.len()
+                ),
+                span,
+            )
+            .with_help("give it an expected type, as in `let b: bytes = b\"..\";`")
+        });
+        None
+    }
+
+    fn check_bytes(
+        &mut self,
+        value: &[u8],
+        expected: Option<&Type>,
+        span: Span,
+    ) -> Option<ir::Expr> {
+        let len = value.len() as u64;
+        match expected {
+            None if self.is_mixed() => self.untyped_bytes(value, span),
+            Some(ty) if self.is_mixed() && *ty == Type::bytes(len) => Some(ir::Expr::ArrayLit {
+                elements: (value.iter())
+                    .map(|b| ir::Expr::Int {
+                        value: U256::from_u64((*b).into()),
+                        ty: Type::U(Bits::B8),
+                        span,
+                    })
+                    .collect(),
+                elem_ty: Type::U(Bits::B8),
+                len,
+                span,
+            }),
+            Some(ty) if self.is_mixed() && *ty != Type::Bytes => {
+                self.errors.push(Diagnostic::error(
+                    codes::TYPE_MISMATCH,
+                    format!(
+                        "type mismatch: expected `{}`, found a byte literal of length {len}",
+                        self.type_str(ty)
+                    ),
+                    span,
+                ));
+                None
+            }
+            _ => Some(ir::Expr::Bytes {
+                value: value.to_vec(),
+                span,
+            }),
+        }
+    }
+
     fn check_int(
         &mut self,
         value: U256,
@@ -2567,7 +2661,9 @@ impl<'a> Checker<'a> {
             | BinOp::BitAnd
             | BinOp::BitOr
             | BinOp::BitXor => {
-                if op == BinOp::Add && matches!(&expected, Some(Type::Bytes)) {
+                if op == BinOp::Add
+                    && (expected == Some(Type::Bytes) || self.joins_literal(lhs, rhs))
+                {
                     let l = self.check_expr(lhs, Some(Type::Bytes), scope, edges)?;
                     let r = self.check_expr(rhs, Some(Type::Bytes), scope, edges)?;
                     return Some(ir::Expr::Binary {
@@ -2723,7 +2819,7 @@ impl<'a> Checker<'a> {
                 })
             }
             BinOp::Eq | BinOp::Ne => {
-                if is_untyped_int_literal(lhs) {
+                if self.follows_other_operand(lhs, rhs) {
                     let r = self.check_expr(rhs, None, scope, edges)?;
                     let rt = ir::expr_type(&r);
                     if !rt.is_equatable() {

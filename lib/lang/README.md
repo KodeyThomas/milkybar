@@ -35,7 +35,7 @@ Fallible operations return a struct with an `ok` flag. Each file has standalone 
 
 No Rust file changes.
 
-1. Write the source file in this directory or a subdirectory. Mark what other files use `pub`, and import other library modules relative to the import path from step 2 (`"../sha256.mb"` from `std/collections/count.mb`).
+1. Write the source file in this directory or a subdirectory. Both the legacy and the [unified](../../docs/single-language/SPEC.md) frontend must read it as the same program (`cargo test -p milkybar-lang --test preview_library`), so give a local that starts from a byte literal its type: `let b: bytes = b"..";`. Mark what other files use `pub`, and import other library modules relative to the import path from step 2 (`"../sha256.mb"` from `std/collections/count.mb`).
 2. Add a line to `manifest.txt`: the path programs import, then the source file relative to this directory.
 
    ```text

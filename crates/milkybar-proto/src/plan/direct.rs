@@ -598,6 +598,10 @@ fn on_state(e: &ir::Expr, program: &ir::Program, locals: &[&str]) -> Result<Expr
             span,
             ..
         } => At(*span).cast(on_state(value)?, *bits),
+        ir::Expr::Bytes { value, span } => Expr::Bytes {
+            value: value.clone(),
+            span: *span,
+        },
         ir::Expr::Bool { value, span } => Expr::Bool {
             value: *value,
             span: *span,
@@ -643,6 +647,17 @@ fn on_state(e: &ir::Expr, program: &ir::Program, locals: &[&str]) -> Result<Expr
         } => Expr::Index {
             base: Box::new(on_state(base)?),
             index: Box::new(on_state(index)?),
+            span: *span,
+        },
+        ir::Expr::Slice {
+            target,
+            lo,
+            hi,
+            span,
+        } => Expr::Slice {
+            target: Box::new(on_state(target)?),
+            lo: Box::new(on_state(lo)?),
+            hi: Box::new(on_state(hi)?),
             span: *span,
         },
         ir::Expr::Len { target, span } => Expr::Len {

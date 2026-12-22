@@ -120,6 +120,22 @@ impl Type {
         }
     }
 
+    /// Whether a value of this type holds a `bytes` at any depth.
+    pub fn has_bytes(&self, structs: &[StructDef]) -> bool {
+        fn reaches(ty: &Type, structs: &[StructDef], seen: &mut Vec<usize>) -> bool {
+            match ty {
+                Type::Bytes => true,
+                Type::Array(elem, _) => reaches(elem, structs, seen),
+                Type::Struct(id) if !seen.contains(id) => {
+                    seen.push(*id);
+                    (structs[*id].fields.iter()).any(|(_, field)| reaches(field, structs, seen))
+                }
+                _ => false,
+            }
+        }
+        reaches(self, structs, &mut Vec::new())
+    }
+
     pub fn is_equatable(&self) -> bool {
         match self {
             Self::U(_) | Self::Bool | Self::Bytes | Self::Unit | Self::Field(_) => true,

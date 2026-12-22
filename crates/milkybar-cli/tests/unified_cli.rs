@@ -322,8 +322,8 @@ fn c08_a_false_rule_fails_the_test_and_the_verification_separately() {
 
 #[test]
 fn an_unsupported_type_is_reported_with_the_errors_it_causes() {
-    let ws = Workspace::new("bytes");
-    ws.change("approval.mb", "enabled: bool", "enabled: bytes");
+    let ws = Workspace::new("unsupported");
+    ws.change("approval.mb", "enabled: bool", "enabled: [(); 1]");
     let stream = ws.stream("check approval.mb --unified");
     let codes: Vec<_> = stream.sites().iter().map(|s| (s.0, s.1, s.2)).collect();
     assert_eq!(codes[0], ("type", "L0460", 1));
@@ -715,6 +715,66 @@ fn a_property_over_a_field_is_unchecked() {
     let stream = ws.stream("test p.mb --unified --interpreter");
     assert_eq!(stream.status("property"), "unsupported");
     let message = "property `zero` is unchecked: inputs like `x: F` cannot be enumerated";
+    assert_eq!(stream.diagnostics[0].message, message);
+}
+
+#[test]
+fn a_buffer_runs_out_of_bounds_and_memory_at_its_own_site() {
+    let ws = Workspace::new("buffers");
+    ws.write(
+        "b.mb",
+        "const NAME: bytes = b\"milky\";
+fn doubled(b: bytes, n: u64) -> bytes {
+    let mut out = b;
+    for i in 0..n { out = out + out; }
+    return out;
+}
+test \"grows\" { assert len(doubled(NAME, 3)) == 40 && doubled(NAME, 1)[5..10] == NAME; }
+test \"slice\" { assert NAME[1..6] == NAME; }
+test \"index\" { assert NAME[5] == 0; }
+test \"memory\" { assert len(doubled(NAME, 40)) == 0; }
+",
+    );
+    for engine in ["", " --interpreter"] {
+        let stream = ws.stream(&format!("test b.mb --unified{engine}"));
+        let sites = stream.sites();
+        let bounds = [("test", "V0001", 8, 23), ("test", "V0001", 9, 23)];
+        assert_eq!(sites[..2], bounds, "{engine}");
+        let [(_, code, line, _)] = sites[2..] else {
+            panic!("{engine}: {sites:?}");
+        };
+        assert_eq!((code, line), ("V0001", 4), "{engine}");
+    }
+}
+
+#[test]
+fn a_buffer_has_no_entry_layout() {
+    let ws = Workspace::new("buffer-entry");
+    ws.write("b.mb", "pub fn whole(b: bytes) -> bytes { return b; }\n");
+    ws.passes("check b.mb --unified");
+    for command in [
+        "check b.mb --unified --all",
+        "build b.mb --unified --entry whole --out o",
+    ] {
+        let stream = ws.stream(command);
+        assert_eq!(stream.status("lower"), "unsupported", "{command}");
+        let messages: Vec<_> = (stream.diagnostics.iter())
+            .map(|d| d.message.as_str())
+            .collect();
+        assert_eq!(
+            messages,
+            [
+                "unsupported entry parameter `b`: a `bytes` has no fixed length",
+                "unsupported entry result: a `bytes` has no fixed length",
+            ],
+            "{command}"
+        );
+    }
+    assert!(!ws.0.join("o").exists());
+    ws.write("p.mb", "property p(b: bytes) { assert b == b; }\n");
+    let stream = ws.stream("test p.mb --unified --interpreter");
+    assert_eq!(stream.status("property"), "unsupported");
+    let message = "property `p` is unchecked: inputs like `b: bytes` cannot be enumerated";
     assert_eq!(stream.diagnostics[0].message, message);
 }
 

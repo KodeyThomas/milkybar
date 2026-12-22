@@ -279,6 +279,162 @@ fn a_failed_operation_traps_at_its_own_site() {
     }
 }
 
+const TAGGED: &str = "fn tagged(tag: bytes, x: [u8; 2]) -> bytes {
+    let mut out = tag + b\"\\x00\\x00\";
+    for i in 0u64..2 { out[len(tag) + i] = x[i]; }
+    return out;
+}
+";
+
+#[test]
+fn a_role_computes_with_buffers_inside_an_entry() {
+    let source = format!(
+        "{TAGGED}const NAME: bytes = b\"name\";
+        protocol P {{ role A {{ public x: [u8; 2] = b\"\\x07\\x09\"; }} role B {{}}
+            step s {{
+                A {{
+                    let size = len(tagged(b\"tag\", x));
+                    let last = tagged(b\"\", x)[1];
+                    let same = tagged(b\"t\", x)[0..2] == b\"t\\x07\";
+                    let mut sum = NAME[0] ^ NAME[0..1][0];
+                    {{
+                        let mut b: bytes = b\"ab\" + tagged(b\"c\", x);
+                        b[1] = last;
+                        b[len(b) - 1] = 1;
+                        for i in 0..len(b) {{ sum = sum ^ b[i]; }}
+                        b = b[1..2];
+                        assert b == b\"\\x09\";
+                    }}
+                }}
+                A -> B: size; A -> B: last; A -> B: same; A -> B: sum;
+            }}
+            verify A {{ assert same; }}
+            verify B {{ assert size == 5 && last == 9 && same && sum == (97 ^ 9 ^ 99 ^ 7 ^ 1); }}
+        }}"
+    );
+    let run = on_both(&program(&source), &[]);
+    assert_eq!(run.session().accepted, [true, true]);
+}
+
+#[test]
+fn a_buffer_access_out_of_bounds_traps_at_its_own_site() {
+    for (body, kind, site) in [
+        (
+            "let y = tagged(b\"t\", x)[3];",
+            TrapKind::IndexOutOfBounds,
+            "tagged(b\"t\", x)[3]",
+        ),
+        (
+            "let y = len(tagged(b\"t\", x)[2..4]);",
+            TrapKind::SliceOutOfBounds,
+            "tagged(b\"t\", x)[2..4]",
+        ),
+        (
+            "{ let mut b: bytes = b\"\"; b[0] = 1; }",
+            TrapKind::IndexOutOfBounds,
+            "0",
+        ),
+    ] {
+        let source = format!(
+            "{TAGGED}protocol P {{ role A {{ public x: [u8; 2] = [1, 2]; }} role B {{}}
+                step s {{ A {{ let on = true; {body} }} A -> B: on; }} }}"
+        );
+        let run = on_both(&program(&source), &[]);
+        let End::Trapped { kind: k, span, .. } = &run.end else {
+            panic!("{body}: {run:?}");
+        };
+        assert_eq!(*k, kind, "{body}");
+        assert!(text(&source, *span).starts_with(site), "{body}: {span:?}");
+    }
+}
+
+#[test]
+fn c98_buffers_agree_on_the_interpreter_and_the_vm() {
+    let cases = [
+        ("assert framed == b\"\\x07AB\" && framed[1..3] == body;", ""),
+        (
+            "assert len(framed) == 3 && fixed(b\"wxyz\") == b\"wxyz\";",
+            "",
+        ),
+        (
+            "assert framed[3..3] == b\"\" && len(framed[1..1]) == 0;",
+            "",
+        ),
+        (
+            "let mut copy = framed; let part = copy[1..3]; copy[1] = 0;
+             assert framed == b\"\\x07AB\" && part == b\"AB\" && copy == b\"\\x07\\x00B\";",
+            "",
+        ),
+        ("assert framed[0u8] == 7 && framed[2u256] == 66;", ""),
+        (
+            "assert NAME + framed[1..2] == b\"nameA\" && NAME != body;",
+            "",
+        ),
+        (
+            "assert fixed(b\"xyz\") == b\"wxyz\";",
+            "assert len(b) == 4u64",
+        ),
+        ("assert framed[1..4] == body;", "framed[1..4]"),
+        ("assert framed[2..1] == body;", "framed[2..1]"),
+        (
+            "assert framed[(1u256 << 64)..(1u256 << 64)] == body;",
+            "framed[(1u256 << 64)..(1u256 << 64)]",
+        ),
+        ("assert framed[3] == 0;", "framed[3]"),
+        ("assert framed[1u256 << 64] == 7;", "framed[1u256 << 64]"),
+        (
+            "let mut m = framed; m[1u256 << 64] = 1; assert true;",
+            "1u256 << 64",
+        ),
+        (
+            "let z = 0u8; let mut m = framed; m[3] = 1u8 / z; assert true;",
+            "1u8 / z",
+        ),
+        (
+            "let z = 0u64; let mut m = framed; m[1u64 / z] = m[3]; assert true;",
+            "m[3]",
+        ),
+        (
+            "let z = 0u64; assert framed[9..1u64 / z] == body;",
+            "1u64 / z",
+        ),
+    ];
+    let mut source = "const NAME: bytes = b\"name\";
+        fn frame(tag: u8, body: bytes) -> bytes {
+            let head: bytes = b\"\\x00\"; let mut out = head + body; out[0] = tag; return out;
+        }
+        fn fixed(b: bytes) -> [u8; 4] {
+            assert len(b) == 4u64;
+            let mut out = [0u8; 4];
+            for i in 0u64..4u64 { out[i] = b[i]; }
+            return out;
+        }"
+    .to_string();
+    for (body, _) in cases {
+        source += &format!(
+            "test \"t\" {{ let body: bytes = b\"AB\"; let framed = frame(7u8, body); {body} }}\n"
+        );
+    }
+    let program = program(&source);
+    let report = run_tests_differential(
+        &program.checked().program,
+        &Profile::default_profile(),
+        &InterpOptions::default(),
+    );
+    assert_eq!(report.tests.len(), cases.len());
+    for (test, (body, expected)) in report.tests.iter().zip(cases) {
+        assert_eq!(test.verdict, DifferentialVerdict::Agree, "{body}: {test:?}");
+        let end = match &test.interpreter {
+            Some(InterpTestOutcome::Ok { .. }) => "",
+            Some(InterpTestOutcome::Reject { span, .. } | InterpTestOutcome::Trap { span, .. }) => {
+                text(&source, *span)
+            }
+            other => panic!("{body}: {other:?}"),
+        };
+        assert_eq!(end, expected, "{body}");
+    }
+}
+
 #[test]
 fn integer_tests_agree_on_the_interpreter_and_the_vm() {
     let source = "fn quotient_or_zero(n: u64, d: u64) -> u64 { return n / d; }
