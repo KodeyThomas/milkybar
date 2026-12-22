@@ -17,6 +17,11 @@ pub struct Decoded {
     v: Point,
 }
 
+pub struct OpenedScalar {
+    ok: bool,
+    v: Scalar,
+}
+
 pub const GENERATOR: Point = Point { at: secp::G };
 pub const IDENTITY: Point = Point { at: secp::INF };
 
@@ -107,6 +112,41 @@ pub fn digest_scalar(tag: bytes, payload: bytes) -> Scalar {
     return Scalar::reduce(g::mb_hash_scalar(tag, payload));
 }
 
+// The value in a plaintext of `mb_sealed.mb`, after its sort byte. An empty plaintext and bytes that
+// encode no value are not `ok`. That is all these declassify, and no branch depends on the value.
+pub fn opened_scalar(plain: bytes) -> OpenedScalar {
+    if len(plain) != 33u64 {
+        return OpenedScalar { ok: false, v: 0 };
+    }
+    let v = g::mbg_scalar_from32(bytes32_at(plain, 1u64));
+    return OpenedScalar { ok: declassify(secp::borrow_mask(v, g::MBG_Q) != 0u256, "the receiver's abort is observable"), v: Scalar::reduce(v) };
+}
+
+fn bytes32_at(b: bytes, start: u64) -> [u8; 32] {
+    let mut out: [u8; 32] = [0u8; 32];
+    for i in 0..32u64 {
+        out[i] = b[start + i];
+    }
+    return out;
+}
+
+// `decode` for a secret encoding.
+pub fn opened_point(plain: bytes) -> Decoded {
+    if len(plain) != 34u64 {
+        return Decoded { ok: false, v: IDENTITY };
+    }
+    let sign = plain[1] as u256;
+    let encoded = secp::from_be32(bytes32_at(plain, 2u64));
+    let canonical = secp::borrow_mask(encoded, secp::P) & secp::ct_eq_mask(sign | 1u256, 3u256);
+    let x = encoded & canonical;
+    let square = prims::prim_fadd(secp::P, prims::prim_fmul(secp::P, x, prims::prim_fmul(secp::P, x, x).v).v, 7u256).v;
+    let root = prims::prim_fpow(secp::P, square, (secp::P + 1u256) / 4u256).v;
+    let y = secp::ct_select(0u256 -% ((root ^ sign) & 1u256), prims::prim_fsub(secp::P, 0u256, root).v, root);
+    let valid = canonical & secp::ct_eq_mask(prims::prim_fmul(secp::P, root, root).v, square);
+    let ok = declassify(valid != 0u256, "the receiver's abort is observable");
+    return Decoded { ok: ok, v: Point { at: secp::Point { x: x, y: y, inf: false } } };
+}
+
 // ---- self-tests ----
 
 test "the group laws hold on small multiples" {
@@ -163,4 +203,51 @@ test "a digest frames its operands under the domain of the group" {
     let words = wire::mb_item_bytes(b"abc") + wire::mb_item_bytes(b"\x01\x02");
     assert(wire::mb_bytes32(digest(b"vector-v1", words)) == b"\x92\x3b\xed\x9b\xc9\x8f\x2c\x9b\x66\x98\x18\xd3\xa5\x6c\xe7\x75\x28\xca\x44\xb3\x80\x11\x7d\xd3\xcf\x74\xb8\x2c\xfc\x33\x1f\xc1");
     assert(wire::mb_bytes32(g::mbg_scalar_encode(to_u256(digest_scalar(b"vector-v1", payload)))) == b"\x39\x65\x7f\x2b\xd5\xb2\xcf\x8f\x33\x69\x28\x8f\x2e\xd0\x7e\x58\xac\xa3\xfd\x78\x11\xbc\xd9\xe6\xef\xee\x69\xdc\x0f\x5b\x8c\xb8");
+}
+
+test "a plaintext holds one canonical value after its sort byte" {
+    let scalar = scalar_item(7);
+    let plain = scalar[0u64..1u64] + scalar[5u64..len(scalar)];
+    let k = opened_scalar(plain);
+    assert(k.ok && k.v == 7);
+    assert(!opened_scalar(b"").ok && !opened_scalar(plain + b"\x00").ok);
+    let mut wrong = plain;
+    for i in 1u64..33 {
+        wrong[i] = 255u8;
+    }
+    assert(!opened_scalar(wrong).ok);
+}
+
+test "a point in a plaintext is decoded as one in a message is" {
+    let mut p = GENERATOR;
+    for round in 0..6u64 {
+        let item = point_item(p);
+        let plain = item[0u64..1u64] + item[5u64..len(item)];
+        let opened = opened_point(plain);
+        assert(opened.ok && equal(opened.v, p));
+        let negated = opened_point(b"\x02" + g::mbg_point_bytes(neg(p).at));
+        assert(negated.ok && equal(negated.v, neg(p)));
+        for at in 1u64..4 {
+            let mut changed = plain;
+            changed[at] = changed[at] ^ ((round as u8) + 1u8);
+            let message = decode(encoding(changed));
+            let secret_one = opened_point(changed);
+            assert(message.ok == secret_one.ok && (!message.ok || equal(message.v, secret_one.v)));
+        }
+        p = add(add(p, p), GENERATOR);
+    }
+    let mut high = b"\x02" + g::mbg_point_bytes(GENERATOR.at);
+    for i in 2u64..34 {
+        high[i] = 255u8;
+    }
+    assert(!opened_point(high).ok);
+    assert(!opened_point(b"").ok && !opened_point(b"\x02" + g::mbg_point_bytes(GENERATOR.at) + b"\x00").ok);
+}
+
+fn encoding(plain: bytes) -> [u8; 33] {
+    let mut out: [u8; 33] = [0u8; 33];
+    for i in 0..33u64 {
+        out[i] = plain[1u64 + i];
+    }
+    return out;
 }
