@@ -57,10 +57,10 @@ impl Parser<'_> {
             return Ok(RoleItem::Declare(declaration));
         }
         if self.at_word("let") {
-            let stmt = self.statement()?;
-            if !matches!(stmt, Stmt::Let { mutable: false, .. }) {
+            if let Some(at) = self.mutable_name(self.pos + 1) {
                 return Err(unsupported("a mutable role binding", at));
             }
+            let stmt = self.statement()?;
             let kind = BindingKind::Let;
             return Ok(RoleItem::Declare(Declaration::Value { kind, stmt }));
         }
@@ -114,6 +114,9 @@ impl Parser<'_> {
         }
         let draws = self.binds_draw();
         self.pos += 1;
+        if let Some(at) = self.mutable_name(self.pos) {
+            return Err(unsupported("a mutable binding of this kind", at));
+        }
         let (name, _) = self.name("a binding name")?;
         let declared = if self.eat(&TokenKind::Colon) {
             Some(self.ty()?)
@@ -168,13 +171,13 @@ impl Parser<'_> {
         self.pos += 2;
         let ty_span = self.span();
         let ty = self.ty()?;
-        let ty_span = ty_span.merge(self.last_span());
+        let ty_span = ty_span.merge(self.previous());
         self.expect(&TokenKind::RParen, "`)` after the type to draw")?;
         if *self.kind() != TokenKind::Semicolon {
             let error = Diagnostic::error(
                 codes::EFFECT,
                 "`random(T)` must be the complete initializer of a binding",
-                site.merge(self.last_span()),
+                site.merge(self.previous()),
             );
             (self.module.unsupported)
                 .push(error.with_help("bind the draw first, then compute with it"));
@@ -193,9 +196,5 @@ impl Parser<'_> {
             ty_span,
             span,
         })
-    }
-
-    fn last_span(&self) -> Span {
-        super::span(self.tokens[self.pos - 1].span)
     }
 }

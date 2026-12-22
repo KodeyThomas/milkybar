@@ -332,7 +332,7 @@ fn an_unsupported_type_is_reported_with_the_errors_it_causes() {
     }
     assert_eq!(statuses(&stream)[..3], ["passed", "passed", "failed"]);
 
-    ws.write("loop.mb", "test \"t\" { if true { assert true; } }\n");
+    ws.write("loop.mb", "test \"t\" { while true { assert true; } }\n");
     let stream = ws.stream("test loop.mb --unified");
     assert_eq!(stream.status("parse"), "unsupported");
     assert_eq!(stream.status("test"), "skipped");

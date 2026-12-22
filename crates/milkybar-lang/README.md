@@ -2366,13 +2366,30 @@ IR, with the path relative to the root's directory (`module::relative`), so the
 IR is the same in every checkout. Every module's tests are checked, but
 `program.tests` keeps the root's.
 Parameters form the scope outside the function body, so a body `let` may
-shadow one.
+shadow one. The linker follows every block, branch and loop with the names bound so
+far, because an IR name is all the checker sees: a local shadows a constant of its module
+(N3), and an unbound name of an imported module gets that module's prefix, so it cannot
+reach a constant of the root.
+
+Constants. `const` and `table` are visible throughout their module (N2) and, with `pub`,
+as `alias::NAME`. The checker therefore evaluates the constants of a mixed module in
+dependency order, where a legacy module may only use earlier ones, and a cycle is
+`L0210`.
+
+Statements. Functions, tests, properties and role blocks share `preview/parse/stmt.rs`:
+`let mut`, assignment to a variable, element or field, `if`, `for`, blocks and calls.
+`return` belongs to functions, where it may end any path; a function without a result
+returns `()`. Tests, properties and role blocks refuse it, since it would skip the
+assertions after it. `if`, `for`, `match`, `while` and `set` are not reserved words
+(L1), so `set = 1;` is an assignment. A name before `{` in a condition or a loop bound is
+a value; parenthesize a struct literal there.
 
 Role scopes. Each role has one session scope shared by its step blocks and
 `verify` blocks. A send copies the sender's type into a new binding in the
 receiver's scope; a second binding under the same name is an error.
 `Checked::protocol` is the root's protocol with typed statements, in source
-order; `milkybar_proto::plan` turns it into entries. `Checked::with_items` checks
+order; `milkybar_proto::plan` turns it into entries. Only a `let` directly in a role
+block joins the session scope, and only its role can assign to it. `Checked::with_items` checks
 those entries, given as `ast` nodes, together with the module's functions.
 
 Role bodies. `Protocol::setup` holds the items of all role bodies in the order they run.
@@ -2416,7 +2433,7 @@ once, and calls through an import that failed add no further diagnostics.
 
 Types and literals. `bool`, the integers `u8` to `u256`, arrays `[T; N]`, `struct` and
 `field` items are supported, with every operator, cast and bound that `check.rs`
-gives them. `N` is a literal, because a module cannot declare constants yet. A
+gives them. `N` is a constant expression. A
 struct belongs to its module like a function does: `alias::Name` needs `pub`, and an
 imported module may not expose a private struct in a `pub` item. Expressions come from
 the shared parser; types are read by `parser.rs` and number spellings by

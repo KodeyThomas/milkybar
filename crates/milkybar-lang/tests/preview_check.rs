@@ -80,7 +80,7 @@ fn each_diagnostic_belongs_to_the_stage_that_found_it() {
             vec![(codes::UNSUPPORTED, Stage::Type)],
         ),
         (
-            "test \"t\" { if true { } }",
+            "test \"t\" { while true { } }",
             "",
             vec![(codes::UNSUPPORTED, Stage::Parse)],
         ),
@@ -335,14 +335,7 @@ fn a_hexadecimal_literal_needs_a_suffix() {
 
 #[test]
 fn an_unsupported_type_is_named_at_its_site() {
-    for ty in [
-        "bytes",
-        "()",
-        "[bytes; 4]",
-        "[u8; 2 + 2]",
-        "secret u8",
-        "Checked<u8>",
-    ] {
+    for ty in ["bytes", "()", "[bytes; 4]", "secret u8", "Checked<u8>"] {
         for source in [
             format!("fn f(x: {ty}) -> bool {{ return true; }}"),
             format!("fn f() -> {ty} {{ let x: bool = true; return x; }}"),
@@ -455,8 +448,10 @@ fn constructs_outside_the_preview_are_unsupported_not_accepted() {
         "fn f() -> bool { let x = b\"a\"; return true; }",
         "fn f(x: [u8; 4]) -> bool { let y = x[0..2]; return true; }",
         "fn f() -> bool { let x = (); return true; }",
-        "fn f() -> bool { let mut a = true; return a; }",
-        "const A: bool = true;",
+        "fn f() -> bool { while true {} return true; }",
+        "fn f(x: bool) -> bool { match x { true => return x; } }",
+        "fn f() -> bool { set a = true; return a; }",
+        "type A = bool;",
         "protocol P { role A { state x = 1; } step s { A { let x = true; } } }",
     ] {
         assert_eq!(codes_of(source), [codes::UNSUPPORTED], "{source}");
@@ -569,7 +564,10 @@ fn malformed_modules_are_rejected() {
         "protocol P { role A {} }",
         "protocol P { step s { A { let x = true; } } }",
         "test \"empty\" { let x = true; }",
-        "fn f() -> bool { assert true; }",
+        "test \"a branch\" { if true { let x = true; } else {} }",
+        "test \"early\" { return; assert false; }",
+        "property p(x: bool) { if x { return; } assert false; }",
+        "protocol P { role A {} step s { A { return; } } }",
         "fn f() -> bool { return true; } import \"a.mb\" as a;",
         "fn let() -> bool { return true; }",
         "struct S { a: u8 b: u8 }",
