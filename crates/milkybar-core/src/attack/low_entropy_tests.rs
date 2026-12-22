@@ -165,3 +165,10 @@ fn a_doubling_chain_is_resolved_once_per_binding() {
         None
     );
 }
+
+#[test]
+fn a_wide_draw_sent_in_the_clear_adds_no_entropy() {
+    let src = r#"protocol T { group G = Ristretto255 encoding ristretto255 hash sha256; role A { secret b = random(Bytes<1>); } role B {} step x { A { let salt = random(Bytes<32>); secret k = hash("k", salt, b); let t = hash("t", k); } A -> B: salt; reveal A -> B: t; } goal secrecy A.k; }"#;
+    unknown_with(src, "secrecy", "A.b", "8 bits");
+    holds(&src.replace("Bytes<1>", "Bytes<32>"), "secrecy");
+}
