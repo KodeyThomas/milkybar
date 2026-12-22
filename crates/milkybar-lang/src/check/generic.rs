@@ -1,6 +1,6 @@
 use super::length::{Item, Order, names_in_expr};
-use super::{Checker, Resolved, Scope, Signature};
-use crate::ast::{self, ConstKind, Expr, FuncDef, Generics, Length, StructDef};
+use super::{Checker, Resolved, Scope, Signature, literal};
+use crate::ast::{self, BinOp, ConstKind, Expr, FuncDef, Generics, Length, StructDef};
 use crate::codes;
 use crate::constant::{NormalForm, Size};
 use crate::integer::Integer;
@@ -10,7 +10,6 @@ use crate::types::{Bits, Type};
 
 const MAX_INSTANCES: usize = 4096;
 const MAX_NESTING: usize = 64;
-const MAX_NAT_BITS: u64 = 4096;
 
 #[derive(Debug, Clone)]
 pub(crate) struct NamedInstance {
@@ -80,9 +79,9 @@ impl<'a, N: Size> Checker<'a, N> {
     ) -> Option<ir::Expr<N>> {
         let name = &binding.name;
         let int = match binding.kind {
-            ConstKind::Usize => crate::IntType::unsigned(Bits::B64),
+            ConstKind::Usize => Type::U(Bits::B64),
             ConstKind::Nat => {
-                let Some(int) = expected.and_then(Type::int) else {
+                let Some(int) = expected.filter(|ty| ty.is_int()).cloned() else {
                     self.errors.push(
                         Diagnostic::error(
                             codes::CANNOT_INFER,
@@ -99,23 +98,19 @@ impl<'a, N: Size> Checker<'a, N> {
         let Some(number) = binding.value.number() else {
             return Some(ir::Expr::Const {
                 name: format!("<{name}>"),
-                ty: int.into(),
+                ty: int,
                 span,
             });
         };
-        let value = (number.to_u256()).and_then(|word| int.literal(false, word));
-        if value.is_none() {
+        let literal = literal(&int, &number, span);
+        if literal.is_none() {
             self.errors.push(Diagnostic::error(
                 codes::OUT_OF_RANGE,
                 format!("`{name}` is {number}, which does not fit `{int}`"),
                 span,
             ));
         }
-        Some(ir::Expr::Int {
-            value: value?,
-            ty: int.into(),
-            span,
-        })
+        literal
     }
 
     pub(super) fn define(&mut self, generics: &Generics, run: impl FnOnce(&mut Self)) {
@@ -215,12 +210,13 @@ impl<'a, N: Size> Checker<'a, N> {
                 ));
                 None
             }
-            ConstKind::Nat if n.bit_len() > MAX_NAT_BITS => {
+            ConstKind::Nat if n.bit_len() > self.max_integer_bits => {
                 self.errors.push(Diagnostic::error(
                     codes::LIMIT,
                     format!(
-                        "a constant argument of {} bits is over the limit of {MAX_NAT_BITS} bits",
-                        n.bit_len()
+                        "a constant argument of {} bits is over the limit of {} bits",
+                        n.bit_len(),
+                        self.max_integer_bits
                     ),
                     span,
                 ));
@@ -301,6 +297,17 @@ impl<'a, N: Size> Checker<'a, N> {
                     }
                 }
             }
+            (
+                ast::Type::Sized {
+                    signed,
+                    bits: Length::Expr(e),
+                },
+                actual,
+            ) if actual.is_int() && actual.is_signed() == *signed => match (actual, actual.int()) {
+                (Type::Wide(int), _) => fix(e, int.bits.form()),
+                (_, Some(int)) => fix(e, u64::from(int.width()).into()),
+                _ => {}
+            },
             (ast::Type::Qualified(_, pattern), _) => {
                 self.unify(generics, pattern, actual, found);
             }
@@ -323,6 +330,18 @@ impl<'a, N: Size> Checker<'a, N> {
                 Some(info) => info.ty.clone(),
                 None if self.binding(name).is_some() => Type::Unit,
                 None => self.constant(name)?.ty.clone(),
+            },
+            Expr::Int { ty, .. } => (*ty)?.into(),
+            Expr::Cast { ty, span, .. } => self.quietly(|this| this.resolve_type(ty, *span))?,
+            Expr::Unary { operand, .. } => self.sized(operand, scope)?,
+            Expr::Binary { op, .. }
+                if op.is_comparison() || matches!(op, BinOp::And | BinOp::Or) =>
+            {
+                Type::Bool
+            }
+            Expr::Binary { op, lhs, rhs, .. } => match self.sized(lhs, scope) {
+                None if !matches!(op, BinOp::Shl | BinOp::Shr) => self.sized(rhs, scope)?,
+                ty => ty?,
             },
             Expr::Declassify { value, .. } => self.sized(value, scope)?,
             Expr::Field { base, field, .. } => {

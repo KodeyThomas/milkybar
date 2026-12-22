@@ -14,6 +14,7 @@ use crate::ast::{
 use crate::ir::Builtin;
 use crate::module::{canonical, named, relative};
 use crate::span::{Diagnostic, SourceMap, Span};
+use crate::wide::DEFAULT_INTEGER_BITS;
 use crate::{USIZE, check as checker, codes, constant, ir};
 
 pub use protocol::{
@@ -69,6 +70,7 @@ pub struct Checked {
     consts: Vec<ConstDef>,
     funcs: Vec<FuncDef>,
     instances: Vec<checker::NamedInstance>,
+    max_integer_bits: u64,
 }
 
 impl Checked {
@@ -111,7 +113,7 @@ impl Checked {
             funcs: self.funcs.iter().cloned().chain(funcs).collect(),
             tests: Vec::new(),
         };
-        checker::check_again(&program, &self.instances)
+        checker::check_again(&program, &self.instances, self.max_integer_bits)
     }
 }
 
@@ -186,6 +188,7 @@ struct Item {
 
 struct Loader<R> {
     root: String,
+    max_integer_bits: u64,
     resolve: R,
     sources: SourceMap,
     modules: Vec<Names>,
@@ -208,8 +211,18 @@ struct Loader<R> {
 }
 
 pub fn check(root: &str, source: impl FnMut(&str) -> Option<String>) -> Loaded {
+    check_within(root, DEFAULT_INTEGER_BITS, source)
+}
+
+/// Checks a module under a profile that allows integers of `max_integer_bits`.
+pub fn check_within(
+    root: &str,
+    max_integer_bits: u64,
+    source: impl FnMut(&str) -> Option<String>,
+) -> Loaded {
     let mut loader = Loader {
         root: root.to_string(),
+        max_integer_bits,
         resolve: source,
         sources: SourceMap::default(),
         modules: Vec::new(),
@@ -757,7 +770,7 @@ impl<R: FnMut(&str) -> Option<String>> Loader<R> {
         }
         if ty.contains("::") && !field.public {
             self.errors.push(private(&field.name, field.span, at));
-        } else if matches!(function, "new" | "value") {
+        } else if function == "new" {
             self.errors.push(Diagnostic::error(
                 codes::UNSUPPORTED,
                 format!("`{function}` of a field is not supported in the Preview subset"),
@@ -864,6 +877,7 @@ impl<R: FnMut(&str) -> Option<String>> Loader<R> {
                 self.link_type(elem, at, scope, false);
                 self.link_length(length, scope);
             }
+            Type::Sized { bits, .. } => self.link_length(bits, scope),
             Type::Checked(inner) | Type::Qualified(_, inner) => {
                 self.link_type(inner, at, scope, false);
             }
@@ -887,7 +901,7 @@ impl<R: FnMut(&str) -> Option<String>> Loader<R> {
         let checked_first = declared + self.properties.len();
         self.program.funcs.append(&mut self.properties);
         if errors.is_empty() {
-            match checker::check_mixed(&self.program, &self.protocols) {
+            match checker::check_mixed(&self.program, &self.protocols, self.max_integer_bits) {
                 Ok(checked) => typed = Some(checked),
                 Err(found) => errors = found,
             }
@@ -939,6 +953,7 @@ impl<R: FnMut(&str) -> Option<String>> Loader<R> {
                     consts: self.program.consts,
                     funcs: self.program.funcs,
                     instances,
+                    max_integer_bits: self.max_integer_bits,
                 })
             }
             _ => Err(errors),

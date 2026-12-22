@@ -383,9 +383,11 @@ impl<N: Clone> Cx<'_, N> {
 
     fn expr(&mut self, e: &Expr<N>) -> Tree {
         match e {
-            Expr::Int { .. } | Expr::Bool { .. } | Expr::Bytes { .. } | Expr::Unit { .. } => {
-                Tree::Leaf(0)
-            }
+            Expr::Int { .. }
+            | Expr::Wide { .. }
+            | Expr::Bool { .. }
+            | Expr::Bytes { .. }
+            | Expr::Unit { .. } => Tree::Leaf(0),
             Expr::Const { ty, .. } => shape(self.prog, ty, Tree::Leaf(0)),
             Expr::Local { name, .. } => self.env.get(name).cloned().unwrap_or(Tree::Leaf(0)),
             Expr::Unary {

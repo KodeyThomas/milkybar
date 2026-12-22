@@ -1,6 +1,7 @@
 use std::fmt::Write;
 
-use crate::ir::{self, BinOp, ConstValue, UnOp};
+use crate::integer::Integer;
+use crate::ir::{self, BinOp, ConstValue, Modulus, UnOp};
 use crate::types::{Label, Type};
 use crate::u256::U256;
 
@@ -18,13 +19,13 @@ pub fn pretty_program(p: &ir::Program) -> String {
             ir::ByteOrder::Big => "",
             ir::ByteOrder::Little => " encoding little_endian",
         };
-        let _ = writeln!(
-            w.out,
-            "field {} = {}{encoding}; // z = {}",
-            f.name,
-            f.modulus.to_hex(),
-            f.z
-        );
+        let _ = write!(w.out, "field {} = ", f.name);
+        let _ = match &f.modulus {
+            Modulus::Word(word) => {
+                writeln!(w.out, "{}{encoding}; // z = {}", word.m.to_hex(), word.z)
+            }
+            Modulus::Wide { m, z } => writeln!(w.out, "{}{encoding}; // z = {z}", m.to_hex()),
+        };
     }
     if !p.fields.is_empty() {
         w.out.push('\n');
@@ -129,9 +130,15 @@ fn int_str(x: U256, ty: &Type) -> String {
     }
 }
 
+fn wide_str(x: &Integer) -> String {
+    let sign = if x.is_negative() { "-" } else { "" };
+    format!("{sign}{}", x.to_hex())
+}
+
 fn const_str(v: &ConstValue, ty: &Type, structs: &[ir::StructDef]) -> String {
     match (v, ty) {
         (ConstValue::Int(x, _) | ConstValue::Field(x, _), _) => int_str(*x, ty),
+        (ConstValue::Wide(x, _) | ConstValue::WideField(x, _), _) => wide_str(&x.value),
         (ConstValue::Bool(b), _) => b.to_string(),
         (ConstValue::Bytes(b), _) => bytes_str(b),
         (ConstValue::Unit, _) => "()".to_string(),
@@ -357,6 +364,7 @@ impl Writer<'_> {
     fn expr(&self, e: &ir::Expr) -> String {
         match e {
             ir::Expr::Int { value, ty, .. } => int_str(*value, ty),
+            ir::Expr::Wide { value, .. } => wide_str(value),
             ir::Expr::Bool { value, .. } => value.to_string(),
             ir::Expr::Bytes { value, .. } => bytes_str(value),
             ir::Expr::Unit { .. } => "()".to_string(),

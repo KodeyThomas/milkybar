@@ -23,17 +23,19 @@ pub mod token;
 pub mod types;
 pub mod u256;
 pub mod value;
+pub mod wide;
 
 pub use check::check;
 pub use int::IntType;
 pub use interpret::{
     CallFailure, InterpOptions, Outcome, TestOutcome, TrapKind, call_function, run_tests,
 };
-pub use module::{Loaded, compile_bundle, compile_root};
+pub use module::{Loaded, compile_bundle, compile_root, compile_within};
 pub use pretty::{pretty_const, pretty_expr, pretty_place, pretty_program, pretty_type};
 pub use span::{Diagnostic, Severity, SourceMap, Span};
 pub use types::{Bits, Label, Type};
 pub use u256::U256;
+pub use wide::{Wide, WideInt};
 
 pub const TARGET_ISA: &str = "target_isa";
 
@@ -46,6 +48,10 @@ pub const LEN: &str = "len";
 pub const CHECKED: &str = "Checked";
 
 pub(crate) const USIZE: &str = "usize";
+
+pub(crate) const UINT: &str = "UInt";
+
+pub(crate) const INT: &str = "Int";
 
 pub fn compile(source: &str) -> Result<ir::Program, Vec<Diagnostic>> {
     compile_root(module::SOURCE, |path| match path {

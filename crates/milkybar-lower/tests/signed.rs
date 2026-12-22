@@ -1,23 +1,18 @@
+#[path = "common/agree.rs"]
+mod agree;
 mod common;
 
 use std::collections::BTreeSet;
 
+use agree::{agree, trace};
 use common::compile_ok;
-use milkybar_lang::ir::Program;
 use milkybar_lang::value::Value;
-use milkybar_lang::{
-    CallFailure, IntType, InterpOptions, Outcome, Span, TrapKind, U256, call_function,
-};
-use milkybar_lower::{
-    DifferentialVerdict, EncodeError, Lowered, lower_program, run_tests_differential, source_trap,
-};
-use milkybar_vm::outcome::TrapKind as VmTrapKind;
-use milkybar_vm::{Outcome as VmOutcome, Profile, TraceDigest};
+use milkybar_lang::{IntType, InterpOptions, TrapKind, U256};
+use milkybar_lower::{DifferentialVerdict, EncodeError, lower_program, run_tests_differential};
+use milkybar_vm::Profile;
 
 const SIGNED: [&str; 6] = ["i8", "i16", "i32", "i64", "i128", "i256"];
 const UNSIGNED: [&str; 6] = ["u8", "u16", "u32", "u64", "u128", "u256"];
-
-type End = Result<Value, (TrapKind, Span)>;
 
 fn int(name: &str) -> IntType {
     IntType::from_name(name).unwrap()
@@ -47,37 +42,6 @@ fn boundaries(int: IntType) -> Vec<U256> {
             .filter(|w| int.contains(*w)),
     );
     words.into_iter().collect()
-}
-
-fn on_vm(lowered: &Lowered, args: &[Value], profile: &Profile) -> End {
-    let words = lowered.manifest.encode_args(args).unwrap();
-    match lowered.artifact.execute(lowered.entry, &words, profile) {
-        Ok(VmOutcome::Success { output, .. }) => {
-            Ok(lowered.manifest.decode_result(&output).unwrap())
-        }
-        Ok(VmOutcome::Trap {
-            kind: VmTrapKind::User(reason),
-            pc,
-            ..
-        }) => Err((source_trap(reason).unwrap(), lowered.span_at(pc).unwrap())),
-        other => panic!("{other:?}"),
-    }
-}
-
-fn agree(program: &Program, lowered: &Lowered, args: &[Value], profile: &Profile) -> End {
-    let entry = &lowered.manifest.symbol;
-    let interpreted = match call_function(program, entry, args.to_vec(), &InterpOptions::default())
-    {
-        Ok(value) => Ok(value),
-        Err(CallFailure::Exit(Outcome::Trap { kind, span, .. })) => Err((kind, span)),
-        other => panic!("{other:?}"),
-    };
-    assert_eq!(
-        on_vm(lowered, args, profile),
-        interpreted,
-        "{entry} {args:?}"
-    );
-    interpreted
 }
 
 #[test]
@@ -288,15 +252,7 @@ fn operations_on_secrets_run_the_same_trace_for_every_value() {
             for &b in &boundaries(int(ty)) {
                 let args = [a, b].map(Value::Int);
                 agree(&program, &lowered, &args, &profile).unwrap();
-                let words = lowered.manifest.encode_args(&args).unwrap();
-                let mut digest = TraceDigest::new();
-                let run = (lowered.artifact)
-                    .execute_observed(lowered.entry, &words, &profile, &mut digest)
-                    .unwrap();
-                let VmOutcome::Success { gas_used, .. } = run else {
-                    panic!("{run:?}");
-                };
-                traces.insert((gas_used, format!("{:?}", digest.finish())));
+                traces.insert(trace(&lowered, &args, &profile));
             }
         }
         assert_eq!(traces.len(), 1, "{ty}");

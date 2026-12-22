@@ -1,0 +1,164 @@
+import "std/runtime/word.mb" as word;
+
+fn chosen(c: secret bool, x: secret [u256; W], y: secret [u256; W]) -> secret [u256; W] {
+    let mut out = y;
+    for i in 0..W { out[i] = select(c, x[i], y[i]); }
+    return out;
+}
+
+fn reduced(high: secret u256, x: secret [u256; W]) -> secret [u256; W] {
+    let mut out = x;
+    let mut c = 0u256;
+    for i in 0..W {
+        let d = x[i] -% M[i] -% c;
+        c = ((~x[i] & M[i]) | ((~x[i] | M[i]) & d)) >> 255;
+        out[i] = d;
+    }
+    return chosen((high | (c ^ 1)) == 1, out, x);
+}
+
+fn mont(a: secret [u256; W], b: secret [u256; W]) -> secret [u256; W] {
+    let mut t = [0u256; W];
+    let mut top = 0u256;
+    for i in 0..W {
+        let x = b[i];
+        let mut c = 0u256;
+        for j in 0..W {
+            let low = x *% a[j];
+            let old = t[j];
+            let s = low +% old;
+            let r = s +% c;
+            c = word::mul_hi(x, a[j]) +% (((low & old) | ((low | old) & ~s)) >> 255) +% (((s & c) | ((s | c) & ~r)) >> 255);
+            t[j] = r;
+        }
+        let high = top +% c;
+        let over = ((top | c) & ~high) >> 255;
+        let q = t[0] *% N0;
+        c = word::mul_hi(q, M[0]) +% ((t[0] != 0) as u256);
+        for j in 1..W {
+            let low = q *% M[j];
+            let old = t[j];
+            let s = low +% old;
+            let r = s +% c;
+            c = word::mul_hi(q, M[j]) +% (((low & old) | ((low | old) & ~s)) >> 255) +% (((s & c) | ((s | c) & ~r)) >> 255);
+            t[j - 1] = r;
+        }
+        let r = high +% c;
+        t[W - 1] = r;
+        top = over +% (((high & c) | ((high | c) & ~r)) >> 255);
+    }
+    return reduced(top, t);
+}
+
+fn raised(a: secret [u256; W], e: [u256; W]) -> secret [u256; W] {
+    let mut r = ONE;
+    for k in 0..BITS {
+        let i = BITS - 1 - k;
+        r = mont(r, r);
+        if (e[i / 256] >> (i % 256)) & 1 == 1 { r = mont(r, a); }
+    }
+    return r;
+}
+
+fn plain(a: secret [u256; W]) -> secret [u256; W] {
+    let mut one = [0u256; W];
+    one[0] = 1;
+    return mont(a, one);
+}
+
+pub fn add(a: secret [u256; W], b: secret [u256; W]) -> secret [u256; W] {
+    let mut out = a;
+    let mut c = 0u256;
+    for i in 0..W {
+        let s = a[i] +% b[i] +% c;
+        c = ((a[i] & b[i]) | ((a[i] | b[i]) & ~s)) >> 255;
+        out[i] = s;
+    }
+    return reduced(c, out);
+}
+
+pub fn sub(a: secret [u256; W], b: secret [u256; W]) -> secret [u256; W] {
+    let mut out = a;
+    let mut c = 0u256;
+    for i in 0..W {
+        let d = a[i] -% b[i] -% c;
+        c = ((~a[i] & b[i]) | ((~a[i] | b[i]) & d)) >> 255;
+        out[i] = d;
+    }
+    let mask = 0 -% c;
+    c = 0;
+    for i in 0..W {
+        let m = M[i] & mask;
+        let s = out[i] +% m +% c;
+        c = ((out[i] & m) | ((out[i] | m) & ~s)) >> 255;
+        out[i] = s;
+    }
+    return out;
+}
+
+pub fn neg(a: secret [u256; W]) -> secret [u256; W] {
+    return sub([0u256; W], a);
+}
+
+pub fn mul(a: secret [u256; W], b: secret [u256; W]) -> secret [u256; W] {
+    return mont(mont(a, b), R2);
+}
+
+pub fn inverse(a: secret [u256; W]) -> secret [u256; W + 1] {
+    let x = plain(raised(mont(a, R2), MINUS_TWO));
+    let mut out = [0u256; W + 1];
+    out[0] = (a != [0u256; W]) as u256;
+    for i in 0..W { out[i + 1] = x[i]; }
+    return out;
+}
+
+pub fn root(a: secret [u256; W]) -> secret [u256; W + 1] {
+    let x = mont(a, R2);
+    let mut z = raised(x, HALF_ODD);
+    let mut t = mont(mont(z, z), x);
+    z = mont(z, x);
+    let mut c = ROOT;
+    for k in 2..TWOS + 1 {
+        let mut b = t;
+        for j in k..TWOS { b = mont(b, b); }
+        let is_one = b == ONE;
+        z = chosen(is_one, z, mont(z, c));
+        c = mont(c, c);
+        t = chosen(is_one, t, mont(t, c));
+    }
+    let ok = mont(z, z) == x;
+    let r = plain(z);
+    let even = chosen((r[0] & 1) == 1, sub([0u256; W], r), r);
+    let mut out = [0u256; W + 1];
+    out[0] = ok as u256;
+    for i in 0..W { out[i + 1] = select(ok, even[i], 0u256); }
+    return out;
+}
+
+pub fn pow_word(r: secret [u256; W], a: secret [u256; W], e: secret u256, bits: u64) -> secret [u256; W] {
+    let base = mont(a, R2);
+    let mut x = mont(r, R2);
+    for k in 0..bits {
+        x = mont(x, x);
+        x = chosen((e >> (bits - 1 - k)) & 1 == 1, mont(x, base), x);
+    }
+    return plain(x);
+}
+
+pub fn shift_in(r: secret [u256; W], word: secret u256) -> secret [u256; W] {
+    let mut low = [0u256; W];
+    low[0] = word;
+    return add(mont(r, SHIFT), low);
+}
+
+pub fn canonical(x: secret [u256; W]) -> secret [u256; W + 1] {
+    let mut c = 0u256;
+    for i in 0..W {
+        let d = x[i] -% M[i] -% c;
+        c = ((~x[i] & M[i]) | ((~x[i] | M[i]) & d)) >> 255;
+    }
+    let mut out = [0u256; W + 1];
+    out[0] = c;
+    for i in 0..W { out[i + 1] = x[i] & (0 -% c); }
+    return out;
+}

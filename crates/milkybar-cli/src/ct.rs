@@ -1,10 +1,11 @@
 use std::hash::{DefaultHasher, Hash, Hasher};
 use std::process;
 
+use milkybar_lang::integer::Integer;
 use milkybar_lang::ir::{Expr, Label, Program, Stmt, UnOp};
 use milkybar_lang::span::Span;
 use milkybar_lang::value::Value;
-use milkybar_lang::{SourceMap, Type, U256};
+use milkybar_lang::{SourceMap, Type, U256, Wide};
 use milkybar_lower::{ArgLayout, ArgSpec, Lowered, WORD_BYTES};
 use milkybar_vm::{Event, Observer, Outcome, Profile, U256 as Word};
 
@@ -200,6 +201,11 @@ fn sample(spec: &ArgSpec, index: usize, rng: &mut Rng) -> Value {
             };
             Value::Int(int.wrap(value))
         }
+        ArgLayout::Wide { int } => {
+            let words = int.words();
+            let value = int.wrap(Integer::from_be_bytes(&bytes(words * WORD_BYTES)));
+            Value::Wide(Wide { value, words })
+        }
         ArgLayout::FixedBytes { len, .. } => Value::Array(
             bytes(*len)
                 .into_iter()
@@ -220,6 +226,8 @@ fn show_arg(spec: &ArgSpec, value: &Value) -> String {
 fn show(value: &Value) -> String {
     match value {
         Value::Int(v) => v.to_hex(),
+        Value::Wide(wide) if wide.value.is_negative() => wide.value.to_string(),
+        Value::Wide(wide) => wide.value.to_hex(),
         Value::Bool(b) => b.to_string(),
         Value::Bytes(b) => hex_of(b),
         Value::Array(items) => format!(

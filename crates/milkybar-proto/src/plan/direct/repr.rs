@@ -1,9 +1,9 @@
 use std::borrow::Cow;
 
 use milkybar_lang::ast::{BinOp, Expr, Place, Stmt};
-use milkybar_lang::field::byte_len;
+use milkybar_lang::integer::Integer;
 use milkybar_lang::ir::{ByteOrder, FieldFn};
-use milkybar_lang::{Bits, IntType, REINTERPRET, U256, ast, ir};
+use milkybar_lang::{Bits, IntType, REINTERPRET, ast, ir};
 
 use super::At;
 use crate::{DRAW_LEN, Ty};
@@ -19,7 +19,7 @@ pub enum Repr {
     Int(Bits),
     Field {
         name: String,
-        modulus: U256,
+        modulus: Integer,
         order: ByteOrder,
     },
     Array(Box<Self>, usize),
@@ -131,7 +131,7 @@ impl Repr {
                 let def = program.fields.get(*id).ok_or("is not declared")?;
                 Self::Field {
                     name: def.name.clone(),
-                    modulus: def.modulus,
+                    modulus: def.modulus(),
                     order: def.encoding,
                 }
             }
@@ -161,7 +161,7 @@ impl Repr {
         let len = match self {
             Self::Bool => 1,
             Self::Uint(bits) | Self::Int(bits) => bits.width() as usize / 8,
-            Self::Field { modulus, .. } => byte_len(*modulus) as usize,
+            Self::Field { modulus, .. } => modulus.bit_len().div_ceil(8) as usize,
             Self::Array(elem, len) => elem.checked_len()?.checked_mul(*len)?,
             Self::Struct { fields, .. } => (fields.iter())
                 .try_fold(0usize, |sum, (_, field)| {
@@ -270,12 +270,12 @@ impl Repr {
             },
             Self::Uint(bits) => at.int(0, *bits),
             Self::Int(bits) => Expr::Int {
-                value: U256::ZERO,
+                value: Integer::ZERO,
                 ty: Some(IntType::signed(*bits)),
                 span: at.0,
             },
             Self::Field { .. } => Expr::Int {
-                value: U256::ZERO,
+                value: Integer::ZERO,
                 ty: None,
                 span: at.0,
             },

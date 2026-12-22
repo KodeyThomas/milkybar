@@ -9,7 +9,8 @@ use milkybar_lang::types::{Bits, Type};
 use crate::abi::{EntryShape, entry_plan};
 use crate::contract::Precompiles;
 use crate::error::{LowerError, LowerErrorKind};
-use crate::layout::{aggregate_words, is_scalar};
+use crate::layout::Layout;
+use crate::runtime;
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum ExprPosition {
@@ -27,15 +28,24 @@ enum ValueMode {
 
 struct Cx<'a> {
     program: &'a ir::Program,
+    layout: Layout<'a>,
 }
 
 fn mode_of(cx: &Cx, ty: &Type) -> Option<ValueMode> {
-    if is_scalar(ty) {
+    if cx.layout.is_scalar(ty) {
         Some(ValueMode::Scalar)
     } else if *ty == Type::Bytes {
         Some(ValueMode::Bytes)
     } else {
-        aggregate_words(ty, &cx.program.structs).map(|_| ValueMode::Aggregate)
+        (cx.layout.aggregate_words(ty)).map(|_| ValueMode::Aggregate)
+    }
+}
+
+/// The mode of an operand that is a number, which takes several words if its type is wide.
+fn number_mode(cx: &Cx, e: &Expr) -> ValueMode {
+    match cx.layout.wide_words(&ir::expr_type(e)) {
+        Some(_) => ValueMode::Aggregate,
+        None => ValueMode::Scalar,
     }
 }
 
@@ -76,7 +86,10 @@ pub(crate) fn reachable_functions(
     prims: Precompiles,
 ) -> Result<Vec<usize>, Vec<LowerError>> {
     TRAVERSALS.fetch_add(1, Ordering::Relaxed);
-    let cx = &Cx { program };
+    let cx = &Cx {
+        program,
+        layout: Layout::of(program),
+    };
     if milkybar_lang::module::check_entry(entry).is_err() {
         return Err(vec![LowerError {
             span: Span::new(0, 0),
@@ -130,7 +143,8 @@ pub(crate) fn reachable_functions(
             &mut calls,
             &mut errors,
         );
-        let inline = |name: &str| name == TARGET_ISA || prims.op(name).is_some();
+        let inline =
+            |name: &str| name == TARGET_ISA || name == runtime::MUL_HI || prims.op(name).is_some();
         for (name, span) in calls.into_iter().filter(|(name, _)| !inline(name)) {
             match by_name.get(name.as_str()) {
                 Some(&target) => queue.push(target),
@@ -274,22 +288,15 @@ fn check_stmt(
                     },
                 });
             }
-            check_expr(
-                cx,
-                start,
-                ValueMode::Scalar,
-                ExprPosition::Operand,
-                calls,
-                errors,
-            );
-            check_expr(
-                cx,
-                end,
-                ValueMode::Scalar,
-                ExprPosition::Operand,
-                calls,
-                errors,
-            );
+            for e in [start, end] {
+                let mode = number_mode(cx, e);
+                check_expr(cx, e, mode, ExprPosition::Operand, calls, errors);
+            }
+            if let Type::Wide(int) = ty {
+                for name in [runtime::less(int.signed), "next"] {
+                    calls.push((runtime::uint_function(int.words(), name), *span));
+                }
+            }
             scopes.push();
             scopes.declare(var, ty.clone());
             check_block(cx, scopes, ret_ty, body, calls, errors);
@@ -352,14 +359,8 @@ fn check_place(
                 }
                 None => None,
             };
-            check_expr(
-                cx,
-                index,
-                ValueMode::Scalar,
-                ExprPosition::Operand,
-                calls,
-                errors,
-            );
+            let mode = number_mode(cx, index);
+            check_expr(cx, index, mode, ExprPosition::Operand, calls, errors);
             dest
         }
         Place::Field { base, field, .. } => {
@@ -379,6 +380,8 @@ fn check_expr(
     calls: &mut Vec<(String, Span)>,
     errors: &mut Vec<LowerError>,
 ) {
+    let own = runtime::callees(cx.program, expr);
+    calls.extend(own.into_iter().map(|name| (name, expr.span())));
     match expr {
         Expr::Declassify { value, .. } => check_expr(cx, value, mode, position, calls, errors),
         Expr::Builtin { args, ty, span, .. } => {
@@ -407,7 +410,7 @@ fn check_expr(
                 });
             }
         }
-        Expr::Bool { .. } => {}
+        Expr::Bool { .. } | Expr::Wide { .. } => {}
         Expr::Bytes { span, .. } => {
             if mode != ValueMode::Bytes {
                 errors.push(LowerError {
@@ -452,7 +455,8 @@ fn check_expr(
         Expr::Unary {
             operand, ty, span, ..
         } => {
-            if mode_of(cx, ty) != Some(ValueMode::Scalar) {
+            let operands = number_mode(cx, operand);
+            if mode_of(cx, ty) != Some(operands) {
                 errors.push(LowerError {
                     span: *span,
                     kind: LowerErrorKind::UnsupportedType {
@@ -461,14 +465,7 @@ fn check_expr(
                     },
                 });
             }
-            check_expr(
-                cx,
-                operand,
-                ValueMode::Scalar,
-                ExprPosition::Operand,
-                calls,
-                errors,
-            );
+            check_expr(cx, operand, operands, ExprPosition::Operand, calls, errors);
         }
         Expr::Binary {
             op,
@@ -478,13 +475,17 @@ fn check_expr(
             span,
             ..
         } => {
-            let operands = match (op, mode_of(cx, &ir::expr_type(lhs))) {
+            let operands = |e: &Expr| match (op, mode_of(cx, &ir::expr_type(lhs))) {
                 (BinOp::Eq | BinOp::Ne, Some(mode)) => mode,
                 (BinOp::Add, Some(ValueMode::Bytes)) => ValueMode::Bytes,
-                _ => ValueMode::Scalar,
+                _ => number_mode(cx, e),
             };
             let concat = *op == BinOp::Add && *ty == Type::Bytes;
-            if !(mode_of(cx, ty) == Some(ValueMode::Scalar) || concat && mode == ValueMode::Bytes) {
+            let is_wide = cx.layout.wide_words(ty).is_some();
+            if !(mode_of(cx, ty) == Some(ValueMode::Scalar)
+                || concat && mode == ValueMode::Bytes
+                || is_wide && mode == ValueMode::Aggregate)
+            {
                 errors.push(LowerError {
                     span: *span,
                     kind: LowerErrorKind::UnsupportedType {
@@ -494,7 +495,8 @@ fn check_expr(
                 });
             }
             for operand in [lhs, rhs] {
-                check_expr(cx, operand, operands, ExprPosition::Operand, calls, errors);
+                let mode = operands(operand);
+                check_expr(cx, operand, mode, ExprPosition::Operand, calls, errors);
             }
         }
         Expr::Call {
@@ -538,14 +540,8 @@ fn check_expr(
                     },
                 });
             }
-            check_expr(
-                cx,
-                value,
-                ValueMode::Scalar,
-                ExprPosition::Operand,
-                calls,
-                errors,
-            );
+            let mode = number_mode(cx, value);
+            check_expr(cx, value, mode, ExprPosition::Operand, calls, errors);
         }
         Expr::Field { base, ty, span, .. } => {
             check_expr(
@@ -583,11 +579,14 @@ fn check_expr(
                         },
                     });
                 }
-                for (operand, mode) in [(base, ValueMode::Aggregate), (index, ValueMode::Scalar)] {
+                for (operand, mode) in [
+                    (base, ValueMode::Aggregate),
+                    (index, number_mode(cx, index)),
+                ] {
                     check_expr(cx, operand, mode, ExprPosition::Operand, calls, errors);
                 }
             } else if base_ty == Type::Bytes {
-                if !is_scalar(ty) {
+                if !cx.layout.is_scalar(ty) {
                     errors.push(LowerError {
                         span: *span,
                         kind: LowerErrorKind::UnsupportedType {
@@ -604,14 +603,8 @@ fn check_expr(
                     calls,
                     errors,
                 );
-                check_expr(
-                    cx,
-                    index,
-                    ValueMode::Scalar,
-                    ExprPosition::Operand,
-                    calls,
-                    errors,
-                );
+                let mode = number_mode(cx, index);
+                check_expr(cx, index, mode, ExprPosition::Operand, calls, errors);
             } else {
                 errors.push(LowerError {
                     span: *span,
@@ -649,7 +642,7 @@ fn check_expr(
         Expr::StructLit {
             id, fields, span, ..
         } => {
-            if aggregate_words(&Type::Struct(*id), &cx.program.structs).is_none() {
+            if cx.layout.aggregate_words(&Type::Struct(*id)).is_none() {
                 errors.push(LowerError {
                     span: *span,
                     kind: LowerErrorKind::UnsupportedType {
@@ -715,8 +708,8 @@ fn check_expr(
             }
             for (operand, mode) in [
                 (target, ValueMode::Bytes),
-                (lo, ValueMode::Scalar),
-                (hi, ValueMode::Scalar),
+                (lo, number_mode(cx, lo)),
+                (hi, number_mode(cx, hi)),
             ] {
                 check_expr(cx, operand, mode, ExprPosition::Operand, calls, errors);
             }
@@ -741,7 +734,8 @@ fn const_matches(cx: &Cx, value: &ir::ConstValue, ty: &Type) -> bool {
     match (value, ty) {
         (C::Int(_, int), Type::U(_) | Type::I(_)) => ty.int() == Some(*int),
         (C::Bool(_), Type::Bool) | (C::Bytes(_), Type::Bytes) => true,
-        (C::Field(_, a), Type::Field(b)) => a == b,
+        (C::Field(_, a) | C::WideField(_, a), Type::Field(b)) => a == b,
+        (C::Wide(_, int), Type::Wide(ty)) => int == ty,
         (C::Array(items), Type::Array(elem, len)) => {
             items.len() as u64 == *len && items.iter().all(|item| const_matches(cx, item, elem))
         }

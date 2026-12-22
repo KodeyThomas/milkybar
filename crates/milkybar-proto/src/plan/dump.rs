@@ -16,7 +16,7 @@ impl fmt::Display for Program {
                 ByteOrder::Big => "big",
                 ByteOrder::Little => "little",
             };
-            let modulus = field.modulus.to_hex();
+            let modulus = field.modulus().to_hex();
             writeln!(f, "field {} = {modulus}, {order}-endian", field.name)?;
         }
         for def in &program.structs {

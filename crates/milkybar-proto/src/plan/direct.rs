@@ -691,13 +691,10 @@ fn on_state(e: &ir::Expr, program: &ir::Program, locals: &[&str]) -> Result<Expr
 }
 
 fn literal(value: U256, int: Option<IntType>, span: Span) -> Expr {
-    let negative = int.is_some_and(|int| int.is_negative(value));
+    let value = int.map_or_else(|| value.into(), |int| int.value(value));
+    let negative = value.is_negative();
     let magnitude = Expr::Int {
-        value: if negative {
-            value.wrapping_neg()
-        } else {
-            value
-        },
+        value: if negative { -value } else { value },
         ty: int,
         span,
     };
@@ -745,7 +742,7 @@ impl At {
 
     fn int(self, value: usize, bits: Bits) -> Expr {
         Expr::Int {
-            value: U256::from_u64(value as u64),
+            value: (value as u64).into(),
             ty: Some(IntType::unsigned(bits)),
             span: self.0,
         }

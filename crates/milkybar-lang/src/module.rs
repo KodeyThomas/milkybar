@@ -2,6 +2,7 @@ use std::collections::{HashMap, HashSet};
 
 use crate::ast::{Block, Expr, Generics, Length, Place, Program, Stmt, Type};
 use crate::span::{Diagnostic, SourceMap, Span};
+use crate::wide::DEFAULT_INTEGER_BITS;
 use crate::{USIZE, codes, constant, ir, lexer, parser, stdlib};
 
 pub const SOURCE: &str = "<source>";
@@ -17,9 +18,27 @@ pub fn compile_root(root: &str, resolve: impl FnMut(&str) -> Option<String>) -> 
     compile_bundle(&[], root, resolve)
 }
 
+/// Compiles a module under a profile that allows integers of `max_integer_bits`.
+pub fn compile_within(
+    root: &str,
+    max_integer_bits: u64,
+    resolve: impl FnMut(&str) -> Option<String>,
+) -> Loaded {
+    compile_line(&[], root, max_integer_bits, resolve)
+}
+
 pub fn compile_bundle(
     line: &[&str],
     root: &str,
+    resolve: impl FnMut(&str) -> Option<String>,
+) -> Loaded {
+    compile_line(line, root, DEFAULT_INTEGER_BITS, resolve)
+}
+
+fn compile_line(
+    line: &[&str],
+    root: &str,
+    max_integer_bits: u64,
     resolve: impl FnMut(&str) -> Option<String>,
 ) -> Loaded {
     let mut loader = Loader {
@@ -57,7 +76,7 @@ pub fn compile_bundle(
         flatten(&loader.modules)
             .and_then(|(ast, slots, warnings)| {
                 loader.warnings.extend(warnings);
-                crate::check::check_ordered(&ast, &slots)
+                crate::check::check_ordered(&ast, &slots, max_integer_bits)
             })
             .map_err(|ds| loader.unmangle(ds))
     } else {
@@ -707,6 +726,7 @@ impl Resolver<'_> {
                 self.ty(t, span);
                 self.length(n);
             }
+            Type::Sized { bits, .. } => self.length(bits),
             Type::Checked(t) | Type::Qualified(_, t) => self.ty(t, span),
             Type::U(_) | Type::I(_) | Type::Bool | Type::Bytes | Type::Unit => {}
         }

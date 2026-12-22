@@ -6,6 +6,7 @@ mod error;
 mod flat;
 mod fold;
 mod layout;
+mod runtime;
 mod validate;
 
 use milkybar_lang::span::Span;
@@ -221,7 +222,9 @@ pub fn lower_entries(
     profile: &Profile,
 ) -> Result<LoweredSet, Vec<LowerError>> {
     let folded = fold::resolve(program, Isa::V2);
-    lower_resolved(folded.as_ref().unwrap_or(program), entries, profile)
+    let program = folded.as_ref().unwrap_or(program);
+    let linked = runtime::link(program);
+    lower_resolved(linked.as_ref().unwrap_or(program), entries, profile)
 }
 
 fn lower_resolved(

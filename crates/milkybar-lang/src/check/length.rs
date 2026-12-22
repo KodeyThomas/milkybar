@@ -7,7 +7,11 @@ use crate::constant::{self, Fault, NormalForm, Size};
 use crate::integer::Integer;
 use crate::ir::{self, ConstValue};
 use crate::span::{Diagnostic, Span};
-use crate::u256::U256;
+use crate::types;
+use crate::wide::{MAX_INTEGER_BITS, WideInt};
+
+const ARRAY_LENGTH: &str = "array length";
+const INTEGER_WIDTH: &str = "integer width";
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub(super) enum Item {
@@ -48,6 +52,7 @@ fn visit_type<'a>(ty: &'a Type, visit: Visit<'_, 'a>) {
             visit_type(elem, visit);
             visit_length(n, visit);
         }
+        Type::Sized { bits, .. } => visit_length(bits, visit),
         Type::Checked(inner) | Type::Qualified(_, inner) => visit_type(inner, visit),
         Type::Named(name) => visit(Reference::Type(name)),
         Type::Instance(name, args) => {
@@ -173,13 +178,13 @@ fn article(noun: &str) -> &'static str {
 
 fn describe(value: &ConstValue) -> &'static str {
     match value {
-        ConstValue::Int(..) => "an integer",
+        ConstValue::Int(..) | ConstValue::Wide(..) => "an integer",
         ConstValue::Bool(_) => "a `bool`",
         ConstValue::Bytes(_) => "`bytes`",
         ConstValue::Unit => "`()`",
         ConstValue::Array(_) => "an array",
         ConstValue::Struct(_) => "a struct",
-        ConstValue::Field(..) => "a field value",
+        ConstValue::Field(..) | ConstValue::WideField(..) => "a field value",
     }
 }
 
@@ -404,7 +409,7 @@ impl<'a, N: Size> Checker<'a, N> {
                 format!("`{name}` is {kind}, not a constant"),
                 span,
             )
-            .with_help("an array length is fixed at compile time: use an integer or a `const`"),
+            .with_help("a length or width is fixed at compile time: use an integer or a `const`"),
         );
     }
 
@@ -449,17 +454,84 @@ impl<'a, N: Size> Checker<'a, N> {
     }
 
     pub(super) fn length(&mut self, length: &Length) -> Option<N> {
+        self.measure(length, ARRAY_LENGTH)
+    }
+
+    /// The type `UInt<bits>` or `Int<bits>`, which is a native type at a native width.
+    pub(super) fn sized_integer(
+        &mut self,
+        signed: bool,
+        bits: &Length,
+        span: Span,
+    ) -> Option<types::Type<N>> {
+        let width = self.measure(bits, INTEGER_WIDTH)?;
+        let Some(n) = width.known() else {
+            return Some(types::Type::Wide(WideInt {
+                signed,
+                bits: width,
+            }));
+        };
+        if let Some(bits) = types::Bits::from_width(n) {
+            return Some(crate::IntType { signed, bits }.into());
+        }
+        let at = match bits {
+            Length::Literal(_) => span,
+            Length::Expr(e) => e.span(),
+        };
+        if !WideInt::is_width(n) {
+            self.unsettled = true;
+            self.errors.push(
+                Diagnostic::error(
+                    codes::OUT_OF_RANGE,
+                    format!("an integer type cannot have {n} bits"),
+                    at,
+                )
+                .with_help("the widths are 8, 16, 32, 64, 128 and the multiples of 256"),
+            );
+            return None;
+        }
+        let int = WideInt { signed, bits: n };
+        self.within_integer_limit(&format!("`{int}`"), n, at)?;
+        Some(types::Type::Wide(WideInt {
+            signed,
+            bits: width,
+        }))
+    }
+
+    pub(super) fn within_integer_limit(&mut self, what: &str, bits: u64, at: Span) -> Option<()> {
+        let limit = self.max_integer_bits;
+        if bits <= limit {
+            return Some(());
+        }
+        self.unsettled = true;
+        let error = Diagnostic::error(
+            codes::LIMIT,
+            format!("{what} needs {bits} bits, over the limit of {limit} bits"),
+            at,
+        );
+        self.errors.push(if limit < MAX_INTEGER_BITS {
+            error.with_help(format!(
+                "`max_integer_bits` is {limit} in this profile and {MAX_INTEGER_BITS} in the \
+                 `researcher` profile"
+            ))
+        } else {
+            error.with_help("no profile has a higher `max_integer_bits`")
+        });
+        None
+    }
+
+    fn measure(&mut self, length: &Length, what: &str) -> Option<N> {
         let e = match length {
             Length::Literal(n) => return Some((*n).into()),
             Length::Expr(e) => e,
         };
-        let n = self.eval_length(e, names_in(length));
+        let n = self.eval_length(e, names_in(length), what);
         if n.is_none() {
             self.unsettled = true;
             if self.errors.is_empty() {
                 self.errors.push(Diagnostic::error(
                     codes::NOT_CONSTANT,
-                    "array length is not a constant expression",
+                    format!("{what} is not a constant expression"),
                     e.span(),
                 ));
             }
@@ -467,41 +539,44 @@ impl<'a, N: Size> Checker<'a, N> {
         n
     }
 
-    fn eval_length(&mut self, e: &Expr, names: Names<'_>) -> Option<N> {
-        const WHAT: &str = "array length";
+    fn eval_length(&mut self, e: &Expr, names: Names<'_>, what: &str) -> Option<N> {
         let mut is_generic = false;
         for (name, span) in names {
-            self.length_name(name, WHAT, span)?;
+            self.length_name(name, what, span)?;
             is_generic |= self.binding(name).is_some();
         }
         if is_generic || matches!(e, Expr::Int { ty: None, .. }) || constant::uses_size_function(e)
         {
-            let form = self.exact_form(e, WHAT)?;
+            let form = self.exact_form(e, what)?;
             return match form.number() {
-                Some(n) => self.size(&n, WHAT, e.span()).map(N::from),
+                Some(n) => self.size(&n, what, e.span()).map(N::from),
                 None => N::from_form(form),
             };
         }
         if matches!(e, Expr::Unary { op: UnOp::Neg, .. }) {
             self.errors.push(Diagnostic::error(
                 codes::OUT_OF_RANGE,
-                "array length cannot be negative",
+                format!("{what} cannot be negative"),
                 e.span(),
             ));
             return None;
         }
-        let n = self.integer(e, WHAT)?;
-        self.size(&n.into(), WHAT, e.span()).map(N::from)
+        let n = self.integer(e, what)?;
+        self.size(&n, what, e.span()).map(N::from)
     }
 
-    fn integer(&mut self, e: &Expr, what: &str) -> Option<U256> {
+    fn integer(&mut self, e: &Expr, what: &str) -> Option<Integer> {
         let budget = std::mem::replace(&mut self.const_budget_words, MAX_CONST_WORDS);
         let value = self.eval_const(e, None);
         self.const_budget_words = budget;
         let value = value?;
         let message = match value {
-            ConstValue::Int(n, int) if !int.signed => return Some(n),
+            ConstValue::Int(n, int) if !int.signed => return Some(n.into()),
+            ConstValue::Wide(wide, int) if !int.signed => return Some(wide.value),
             ConstValue::Int(_, int) => {
+                format!("{what} must be an unsigned integer, found an `{int}`")
+            }
+            ConstValue::Wide(_, int) => {
                 format!("{what} must be an unsigned integer, found an `{int}`")
             }
             _ => format!("{what} must be an integer, found {}", describe(&value)),
@@ -515,11 +590,15 @@ impl<'a, N: Size> Checker<'a, N> {
         self.size(&n, what, e.span())
     }
 
+    pub(super) fn exact_integer(&mut self, e: &Expr, what: &str) -> Option<Integer> {
+        self.exact_form(e, what)?.number()
+    }
+
     fn exact_form(&mut self, e: &Expr, what: &str) -> Option<NormalForm> {
         constant::normalize(e, &mut |leaf| match leaf {
             Expr::Int {
                 value, ty: None, ..
-            } => Ok((*value).into()),
+            } => Ok(value.clone().into()),
             Expr::Local { name, .. } if self.binding(name).is_some() => {
                 self.binding_form(name).ok_or(None)
             }

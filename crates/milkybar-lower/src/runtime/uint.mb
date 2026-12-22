@@ -1,0 +1,278 @@
+import "std/runtime/word.mb" as word;
+
+const LOW: u256 = 0xffffffffffffffffffffffffffffffff;
+const BASE: u256 = 1 << 128;
+const DIGITS: u64 = 2 * W;
+
+pub fn add(a: secret [u256; W], b: secret [u256; W]) -> secret [u256; W + 1] {
+    let mut out = [0u256; W + 1];
+    let mut c = 0u256;
+    for i in 0..W {
+        let s = a[i] +% b[i] +% c;
+        c = ((a[i] & b[i]) | ((a[i] | b[i]) & ~s)) >> 255;
+        out[i + 1] = s;
+    }
+    out[0] = c ^ 1;
+    return out;
+}
+
+pub fn sub(a: secret [u256; W], b: secret [u256; W]) -> secret [u256; W + 1] {
+    let mut out = [0u256; W + 1];
+    let mut c = 0u256;
+    for i in 0..W {
+        let d = a[i] -% b[i] -% c;
+        c = ((~a[i] & b[i]) | ((~a[i] | b[i]) & d)) >> 255;
+        out[i + 1] = d;
+    }
+    out[0] = c ^ 1;
+    return out;
+}
+
+pub fn iadd(a: secret [u256; W], b: secret [u256; W]) -> secret [u256; W + 1] {
+    let mut out = add(a, b);
+    out[0] = (((a[W - 1] ^ out[W]) & (b[W - 1] ^ out[W])) >> 255) ^ 1;
+    return out;
+}
+
+pub fn isub(a: secret [u256; W], b: secret [u256; W]) -> secret [u256; W + 1] {
+    let mut out = sub(a, b);
+    out[0] = (((a[W - 1] ^ b[W - 1]) & (a[W - 1] ^ out[W])) >> 255) ^ 1;
+    return out;
+}
+
+pub fn neg(a: secret [u256; W]) -> secret [u256; W + 1] {
+    return isub([0u256; W], a);
+}
+
+pub fn next(a: [u256; W]) -> [u256; W] {
+    let mut out = a;
+    let mut c = 1u256;
+    for i in 0..W {
+        out[i] = out[i] +% c;
+        c = c & ((out[i] == 0) as u256);
+    }
+    return out;
+}
+
+pub fn less(a: [u256; W], b: [u256; W]) -> bool {
+    let mut below = false;
+    for i in 0..W {
+        if a[i] != b[i] { below = a[i] < b[i]; }
+    }
+    return below;
+}
+
+pub fn iless(a: [u256; W], b: [u256; W]) -> bool {
+    let negative = a[W - 1] >> 255;
+    if negative != b[W - 1] >> 255 { return negative == 1; }
+    return less(a, b);
+}
+
+pub fn mul(a: secret [u256; W], b: secret [u256; W]) -> secret [u256; W + 1] {
+    let mut p = [0u256; 2 * W];
+    for i in 0..W {
+        let x = a[i];
+        let mut c = 0u256;
+        for j in 0..W {
+            let low = x *% b[j];
+            let old = p[i + j];
+            let s = low +% old;
+            let t = s +% c;
+            c = word::mul_hi(x, b[j]) +% (((low & old) | ((low | old) & ~s)) >> 255) +% (((s & c) | ((s | c) & ~t)) >> 255);
+            p[i + j] = t;
+        }
+        p[i + W] = c;
+    }
+    let mut out = [0u256; W + 1];
+    let mut high = 0u256;
+    for i in 0..W {
+        out[i + 1] = p[i];
+        high = high | p[i + W];
+    }
+    out[0] = (high == 0) as u256;
+    return out;
+}
+
+pub fn mul_low(a: secret [u256; W], b: secret [u256; W]) -> secret [u256; W] {
+    let mut p = [0u256; W];
+    for i in 0..W {
+        let x = a[i];
+        let mut c = 0u256;
+        for j in i..W {
+            let low = x *% b[j - i];
+            let old = p[j];
+            let s = low +% old;
+            let t = s +% c;
+            c = word::mul_hi(x, b[j - i]) +% (((low & old) | ((low | old) & ~s)) >> 255) +% (((s & c) | ((s | c) & ~t)) >> 255);
+            p[j] = t;
+        }
+    }
+    return p;
+}
+
+fn negated_if(a: [u256; W], negative: bool) -> [u256; W] {
+    if !negative { return a; }
+    let mut out = a;
+    for i in 0..W { out[i] = ~a[i]; }
+    return next(out);
+}
+
+fn is_negative(a: [u256; W]) -> bool {
+    return a[W - 1] >> 255 == 1;
+}
+
+pub fn imul(a: [u256; W], b: [u256; W]) -> [u256; W + 1] {
+    let negative = is_negative(a) != is_negative(b);
+    let p = declassify(
+        mul(negated_if(a, is_negative(a)), negated_if(b, is_negative(b))),
+        "both factors are public"
+    );
+    let mut magnitude = [0u256; W];
+    for i in 0..W { magnitude[i] = p[i + 1]; }
+    let signed = negated_if(magnitude, negative);
+    let mut out = [0u256; W + 1];
+    for i in 0..W { out[i + 1] = signed[i]; }
+    let fits = is_negative(signed) == negative || magnitude == [0u256; W];
+    out[0] = (p[0] == 1 && fits) as u256;
+    return out;
+}
+
+pub fn div(a: [u256; W], b: [u256; W]) -> [u256; 2 * W] {
+    let mut u = [0u256; DIGITS + 1];
+    let mut v = [0u256; DIGITS];
+    let mut n = 0u64;
+    for i in 0..W {
+        u[2 * i] = a[i] & LOW;
+        u[2 * i + 1] = a[i] >> 128;
+        v[2 * i] = b[i] & LOW;
+        v[2 * i + 1] = b[i] >> 128;
+    }
+    for i in 0..DIGITS {
+        if v[i] != 0 { n = i + 1; }
+    }
+    let mut q = [0u256; DIGITS];
+    if n == 1 {
+        let mut rest = 0u256;
+        for k in 0..DIGITS {
+            let i = DIGITS - 1 - k;
+            let digits = (rest << 128) | u[i];
+            q[i] = digits / v[0];
+            rest = digits % v[0];
+            u[i] = 0;
+        }
+        u[0] = rest;
+    } else {
+        let mut top = v[n - 1];
+        let mut s = 0u256;
+        let mut step = 64u256;
+        for k in 0..7 {
+            if top >> (128 - step) == 0 {
+                top = top << step;
+                s = s + step;
+            }
+            step = step >> 1;
+        }
+        for k in 1..n {
+            let i = n - k;
+            v[i] = ((v[i] << s) | (v[i - 1] >> (128 - s))) & LOW;
+        }
+        v[0] = (v[0] << s) & LOW;
+        top = v[n - 1];
+        u[DIGITS] = u[DIGITS - 1] >> (128 - s);
+        for k in 1..DIGITS {
+            let i = DIGITS - k;
+            u[i] = ((u[i] << s) | (u[i - 1] >> (128 - s))) & LOW;
+        }
+        u[0] = (u[0] << s) & LOW;
+
+        for k in 0..DIGITS - n + 1 {
+            let j = DIGITS - n - k;
+            let digits = (u[j + n] << 128) | u[j + n - 1];
+            let mut guess = digits / top;
+            let mut rest = digits % top;
+            for t in 0..2 {
+                if rest < BASE && (guess >= BASE || guess *% v[n - 2] > ((rest << 128) | u[j + n - 2])) {
+                    guess = guess - 1;
+                    rest = rest + top;
+                }
+            }
+            let mut c = 0u256;
+            let mut kept = 1u256;
+            for i in 0..n {
+                let p = guess *% v[i] +% c;
+                let d = u[i + j] +% (LOW +% kept) -% (p & LOW);
+                u[i + j] = d & LOW;
+                kept = d >> 128;
+                c = p >> 128;
+            }
+            let d = u[j + n] +% (LOW +% kept) -% c;
+            u[j + n] = d & LOW;
+            if d >> 128 == 0 {
+                guess = guess - 1;
+                c = 0;
+                for i in 0..n {
+                    let s2 = u[i + j] +% v[i] +% c;
+                    u[i + j] = s2 & LOW;
+                    c = s2 >> 128;
+                }
+                u[j + n] = (u[j + n] +% c) & LOW;
+            }
+            q[j] = guess;
+        }
+        for i in 0..n {
+            u[i] = ((u[i] >> s) | (u[i + 1] << (128 - s))) & LOW;
+        }
+    }
+    let mut out = [0u256; 2 * W];
+    for i in 0..W {
+        out[i] = q[2 * i] | (q[2 * i + 1] << 128);
+        out[i + W] = u[2 * i] | (u[2 * i + 1] << 128);
+    }
+    return out;
+}
+
+pub fn idiv(a: [u256; W], b: [u256; W]) -> [u256; 2 * W + 1] {
+    let negative = is_negative(a) != is_negative(b);
+    let both = div(negated_if(a, is_negative(a)), negated_if(b, is_negative(b)));
+    let mut q = [0u256; W];
+    let mut r = [0u256; W];
+    for i in 0..W {
+        q[i] = both[i];
+        r[i] = both[i + W];
+    }
+    q = negated_if(q, negative);
+    r = negated_if(r, is_negative(a));
+    let mut out = [0u256; 2 * W + 1];
+    out[0] = (negative || !is_negative(q)) as u256;
+    for i in 0..W {
+        out[i + 1] = q[i];
+        out[i + W + 1] = r[i];
+    }
+    return out;
+}
+
+pub fn shl(a: secret [u256; W], n: u256) -> secret [u256; W] {
+    let mut out = [0u256; W];
+    if n < 256 * (W as u256) {
+        let words = (n >> 8) as u64;
+        let bits = n & 255;
+        for i in words..W {
+            out[i] = a[i - words] << bits;
+            if i > words { out[i] = out[i] | (a[i - words - 1] >> (256 - bits)); }
+        }
+    }
+    return out;
+}
+
+pub fn shr(a: secret [u256; W], n: u256) -> secret [u256; W] {
+    let mut out = [0u256; W];
+    if n < 256 * (W as u256) {
+        let words = (n >> 8) as u64;
+        let bits = n & 255;
+        for i in words..W {
+            out[i - words] = a[i] >> bits;
+            if i + 1 < W { out[i - words] = out[i - words] | (a[i + 1] << (256 - bits)); }
+        }
+    }
+    return out;
+}

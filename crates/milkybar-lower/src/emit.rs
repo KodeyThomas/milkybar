@@ -3,7 +3,7 @@ use std::collections::{BTreeMap, HashMap};
 use milkybar_lang::TARGET_ISA;
 use milkybar_lang::ir::{self, BinOp, Expr, Place, Stmt, UnOp};
 use milkybar_lang::span::Span;
-use milkybar_lang::types::{Bits, StructDef, Type};
+use milkybar_lang::types::{Bits, Type};
 use milkybar_vm::opcode;
 use milkybar_vm::precompile;
 use milkybar_vm::profile::Profile;
@@ -14,9 +14,9 @@ use crate::abi::{self, ArgLayout, EntryParamPlan, EntryPlan, EntryResultPlan, En
 use crate::contract::Precompiles;
 use crate::error::{LowerError, LowerErrorKind};
 use crate::layout::{
-    MAX_LAYOUT_WORDS, WORD_BITS, WORD_BYTES, aggregate_words, ceil_words, encode_int, field_layout,
-    is_scalar, pack_bytes,
+    Layout, MAX_LAYOUT_WORDS, WORD_BITS, WORD_BYTES, ceil_words, encode_int, pack_bytes,
 };
+use crate::runtime::{self, children};
 use crate::{
     LoweredFunction, LoweredSet, RejectTag, SourcePos, TRAP_ARITHMETIC_OVERFLOW,
     TRAP_DIVISION_BY_ZERO, TRAP_ENTRY_BYTES_OVERFLOW, TRAP_INDEX_OUT_OF_BOUNDS,
@@ -25,6 +25,7 @@ use crate::{
 
 mod field;
 mod signed;
+mod wide;
 
 const DUP2: u8 = opcode::DUP1 + 1;
 const DUP3: u8 = opcode::DUP1 + 2;
@@ -39,6 +40,7 @@ pub(crate) enum RetConv {
     Scalar,
     Flat { words: u64 },
     EntryFixedBytes { len: u64, packed_words: u64 },
+    EntryWide { words: u64 },
     Bytes { capacity: u64 },
     Buffer,
 }
@@ -57,6 +59,7 @@ impl RetConv {
                 len: *len,
                 packed_words: *packed_words,
             },
+            EntryResultPlan::Wide { int } => Self::EntryWide { words: int.words() },
             EntryResultPlan::Bytes { capacity_words, .. } => Self::Bytes {
                 capacity: *capacity_words,
             },
@@ -91,16 +94,16 @@ pub(crate) struct FunctionSig {
 }
 
 impl FunctionSig {
-    fn internal(func: &ir::FuncDef, structs: &[StructDef]) -> Result<Self, LowerError> {
+    fn internal(func: &ir::FuncDef, layout: Layout<'_>) -> Result<Self, LowerError> {
         let mut params = Vec::with_capacity(func.params.len());
         let mut nargs: u64 = 0;
         for (name, ty) in &func.params {
-            let conv = if is_scalar(ty) {
+            let conv = if layout.is_scalar(ty) {
                 ParamConv::Scalar {
                     name: name.clone(),
                     ty: ty.clone(),
                 }
-            } else if let Some(words) = aggregate_words(ty, structs) {
+            } else if let Some(words) = layout.aggregate_words(ty) {
                 ParamConv::Flat {
                     name: name.clone(),
                     ty: ty.clone(),
@@ -131,9 +134,9 @@ impl FunctionSig {
         }
         let (ret, nrets) = if func.ret.is_unit() {
             (RetConv::Unit, 0)
-        } else if is_scalar(&func.ret) {
+        } else if layout.is_scalar(&func.ret) {
             (RetConv::Scalar, 1)
-        } else if let Some(words) = aggregate_words(&func.ret, structs) {
+        } else if let Some(words) = layout.aggregate_words(&func.ret) {
             (RetConv::Flat { words }, words)
         } else if func.ret == Type::Bytes {
             (RetConv::Buffer, 0)
@@ -214,7 +217,7 @@ pub(crate) fn lower(
         signatures.push(match entry_plan(source_index) {
             Some(_) => None,
             None => Some(
-                FunctionSig::internal(&program.funcs[source_index], &program.structs)
+                FunctionSig::internal(&program.funcs[source_index], Layout::of(program))
                     .map_err(|error| vec![error])?,
             ),
         });
@@ -481,14 +484,9 @@ fn lower_wrapper(
         }
         | EntryResultPlan::ByteStruct {
             len, packed_words, ..
-        } => {
-            for j in (0..*packed_words).rev() {
-                emitter.push_u64(j * 32);
-                emitter.op(opcode::MSTORE);
-            }
-            emitter.push_u64(*len);
-            emitter.push_u64(0);
-            emitter.op(opcode::RETURN);
+        } => emitter.return_words(*packed_words, *len),
+        EntryResultPlan::Wide { int } => {
+            emitter.return_words(int.words(), int.words() * WORD_BYTES);
         }
         EntryResultPlan::Bytes { capacity_words, .. } => {
             let out_base = emitter.alloc_words(*capacity_words, entry.span)?;
@@ -769,6 +767,10 @@ impl<'a> FuncEmitter<'a> {
             Scalar {
                 base: u64,
             },
+            Wide {
+                base: u64,
+                words: u64,
+            },
             Fixed {
                 packed_base: u64,
                 elem_base: u64,
@@ -789,6 +791,12 @@ impl<'a> FuncEmitter<'a> {
                     let base = self.alloc_words(1, span)?;
                     self.declare(&param.name, base, param.ty.clone());
                     stores.push(Store::Scalar { base });
+                }
+                ArgLayout::Wide { int } => {
+                    let words = int.words();
+                    let base = self.alloc_words(words, span)?;
+                    self.declare(&param.name, base, param.ty.clone());
+                    stores.push(Store::Wide { base, words });
                 }
                 ArgLayout::FixedBytes { len, .. } => {
                     let elem_base = self.alloc_words(*len, span)?;
@@ -824,6 +832,11 @@ impl<'a> FuncEmitter<'a> {
                 Store::Scalar { base } => {
                     self.push_u64(self.byte_offset(*base));
                     self.op(opcode::MSTORE);
+                }
+                Store::Wide { base, words } => {
+                    for slot in *base..*base + *words {
+                        self.store_slot(slot);
+                    }
                 }
                 Store::Fixed {
                     packed_base,
@@ -968,7 +981,7 @@ impl<'a> FuncEmitter<'a> {
                     let base = self.alloc_words(words, *span)?;
                     self.declare(name, base, ty.clone());
                     self.copy_words(base, words);
-                } else if is_scalar(ty) {
+                } else if self.is_scalar(ty) {
                     self.eval_expr(value)?;
                     let base = self.alloc_words(1, *span)?;
                     self.declare(name, base, ty.clone());
@@ -1118,6 +1131,9 @@ impl<'a> FuncEmitter<'a> {
         body: &ir::Block,
         span: Span,
     ) -> Result<Flow, LowerError> {
+        if let Type::Wide(int) = ty {
+            return self.wide_for(var, *int, (start, end), body, span);
+        }
         let head = self.fresh();
         let done = self.fresh();
         let mark = self.mark(self.heap_temps(start) || self.heap_temps(end), span)?;
@@ -1163,6 +1179,10 @@ impl<'a> FuncEmitter<'a> {
     }
 
     fn eval_expr(&mut self, expr: &Expr) -> Result<(), LowerError> {
+        if let Some(base) = self.wide_result(expr)? {
+            self.push_u64(self.byte_offset(base));
+            return Ok(());
+        }
         match expr {
             Expr::Declassify { value, .. } => self.eval_expr(value),
             Expr::Builtin {
@@ -1212,6 +1232,10 @@ impl<'a> FuncEmitter<'a> {
                 self.push_u256(encode_int(int, *value));
                 Ok(())
             }
+            Expr::Wide { span, .. } => Err(LowerError {
+                span: *span,
+                kind: LowerErrorKind::Internal("wide literal of a one-word type in the IR"),
+            }),
             Expr::Bool { value, .. } => {
                 self.push_u64(u64::from(*value));
                 Ok(())
@@ -1229,7 +1253,7 @@ impl<'a> FuncEmitter<'a> {
                     self.load_slot(binding.base);
                 } else if self.words(&binding.ty).is_some() {
                     self.push_u64(self.byte_offset(binding.base));
-                } else if is_scalar(&binding.ty) {
+                } else if self.is_scalar(&binding.ty) {
                     self.load_slot(binding.base);
                 } else {
                     return Err(LowerError {
@@ -1309,15 +1333,19 @@ impl<'a> FuncEmitter<'a> {
                 bound,
                 span,
             } => {
-                self.eval_expr(value)?;
                 let Some(to) = ty.int() else {
                     return Err(LowerError {
                         span: *span,
                         kind: LowerErrorKind::Internal("non-integer cast target in the IR"),
                     });
                 };
+                let from = ir::expr_type(value);
+                if matches!(from, Type::Wide(_)) {
+                    return self.narrowed(value, to, bound.fits, *span);
+                }
+                self.eval_expr(value)?;
                 if !bound.fits {
-                    self.checked_cast(ir::expr_type(value).int(), to, *span);
+                    self.checked_cast(from.int(), to, *span);
                 }
                 Ok(())
             }
@@ -1328,7 +1356,7 @@ impl<'a> FuncEmitter<'a> {
             } => {
                 self.eval_expr(base)?;
                 let ty = self.field_offset(&ir::expr_type(base), *field, *span)?;
-                if is_scalar(&ty) {
+                if self.is_scalar(&ty) {
                     self.op(opcode::MLOAD);
                 }
                 Ok(())
@@ -1342,24 +1370,24 @@ impl<'a> FuncEmitter<'a> {
                 let base_ty = ir::expr_type(base);
                 if let Type::Array(elem, len) = &base_ty {
                     self.eval_expr(base)?;
-                    self.eval_expr(index)?;
+                    self.eval_word(index)?;
                     self.bounds_check_read(*len, *span);
                     self.push_u64(self.byte_offset(self.stride(elem)));
                     self.op(opcode::MUL);
                     self.op(opcode::ADD);
-                    if is_scalar(ty) {
+                    if self.is_scalar(ty) {
                         self.op(opcode::MLOAD);
                     }
                     Ok(())
                 } else if base_ty == Type::Bytes {
-                    if !is_scalar(ty) {
+                    if !self.is_scalar(ty) {
                         return Err(LowerError {
                             span: *span,
                             kind: LowerErrorKind::Internal("index result is not a scalar"),
                         });
                     }
                     self.eval_expr(base)?;
-                    self.eval_expr(index)?;
+                    self.eval_word(index)?;
                     self.bounds_check_bytes_read(*span);
                     self.push_u64(32);
                     self.op(opcode::ADD);
@@ -1391,9 +1419,9 @@ impl<'a> FuncEmitter<'a> {
                 hi,
                 span,
             } => {
-                for e in [target, lo, hi] {
-                    self.eval_expr(e)?;
-                }
+                self.eval_expr(target)?;
+                self.eval_word(lo)?;
+                self.eval_word(hi)?;
                 self.slice_bytes(*span)
             }
             Expr::StructLit {
@@ -1402,8 +1430,7 @@ impl<'a> FuncEmitter<'a> {
                 let words = self.words(&Type::Struct(*id));
                 let base = self.alloc_words(words.unwrap_or(0), *span)?;
                 for (field, _, value) in fields {
-                    let structs = &self.program().structs;
-                    let Some((offset, ty)) = field_layout(structs, *id, *field) else {
+                    let Some((offset, ty)) = self.layout().field(*id, *field) else {
                         return Err(unsupported(*span, "struct literal"));
                     };
                     self.eval_expr(value)?;
@@ -1550,8 +1577,11 @@ impl<'a> FuncEmitter<'a> {
                 }
             }
             _ => {
+                if let Type::Wide(int) = ir::expr_type(lhs) {
+                    return self.wide_order(op, (lhs, rhs), int, span);
+                }
                 self.eval_expr(lhs)?;
-                self.eval_expr(rhs)?;
+                self.eval_word(rhs)?;
                 if matches!(op, BinOp::Div | BinOp::Rem)
                     && ir::const_int(&self.program().consts, rhs)
                         .is_none_or(milkybar_lang::U256::is_zero)
@@ -1631,6 +1661,13 @@ impl<'a> FuncEmitter<'a> {
         if let Some(prim) = self.prims.op(name) {
             return self.lower_prim(name, prim, args, span);
         }
+        if name == runtime::MUL_HI {
+            for arg in args {
+                self.eval_expr(arg)?;
+            }
+            self.op(opcode::MULHI);
+            return Ok(());
+        }
         let Some(&index) = self.functions.get(name) else {
             return Err(LowerError {
                 span,
@@ -1682,20 +1719,11 @@ impl<'a> FuncEmitter<'a> {
             self.op(opcode::ADD);
         }
         self.push_argument_buffer(&buffers, span)?;
-        let index = u32::try_from(index).map_err(|_| LowerError {
-            span,
-            kind: LowerErrorKind::Internal("function table index exceeds u32"),
-        })?;
-        self.record(span);
-        self.call(index);
+        self.call_index(index, span)?;
         match &sig.ret {
             RetConv::Unit | RetConv::Scalar => Ok(()),
             RetConv::Flat { words } => {
-                let base = self.alloc_words(*words, span)?;
-                for j in (0..*words).rev() {
-                    self.push_u64(self.byte_offset(base + j));
-                    self.op(opcode::MSTORE);
-                }
+                let base = self.store_result(*words, span)?;
                 self.push_u64(self.byte_offset(base));
                 Ok(())
             }
@@ -1712,11 +1740,40 @@ impl<'a> FuncEmitter<'a> {
                 self.store_slot(top);
                 Ok(())
             }
-            RetConv::EntryFixedBytes { .. } | RetConv::Bytes { .. } => Err(LowerError {
-                span,
-                kind: LowerErrorKind::Internal("entry ABI result reached an internal call"),
-            }),
+            RetConv::EntryFixedBytes { .. } | RetConv::EntryWide { .. } | RetConv::Bytes { .. } => {
+                Err(LowerError {
+                    span,
+                    kind: LowerErrorKind::Internal("entry ABI result reached an internal call"),
+                })
+            }
         }
+    }
+
+    fn call_index(&mut self, index: usize, span: Span) -> Result<(), LowerError> {
+        let index = u32::try_from(index).map_err(|_| LowerError {
+            span,
+            kind: LowerErrorKind::Internal("function table index exceeds u32"),
+        })?;
+        self.record(span);
+        self.call(index);
+        Ok(())
+    }
+
+    fn store_result(&mut self, words: u64, span: Span) -> Result<u64, LowerError> {
+        let base = self.alloc_words(words, span)?;
+        for j in (0..words).rev() {
+            self.store_slot(base + j);
+        }
+        Ok(base)
+    }
+
+    fn return_words(&mut self, words: u64, len: u64) {
+        for j in (0..words).rev() {
+            self.store_slot(j);
+        }
+        self.push_u64(len);
+        self.push_u64(0);
+        self.op(opcode::RETURN);
     }
 
     fn push_argument_buffer(&mut self, slots: &[u64], span: Span) -> Result<(), LowerError> {
@@ -1933,6 +1990,17 @@ impl<'a> FuncEmitter<'a> {
                 }
                 Ok(())
             }
+            RetConv::EntryWide { words } => {
+                let ptr_slot = self.alloc_words(1, span)?;
+                self.store_slot(ptr_slot);
+                for j in (0..*words).rev() {
+                    self.load_slot(ptr_slot);
+                    self.push_u64(self.byte_offset(j));
+                    self.op(opcode::ADD);
+                    self.op(opcode::MLOAD);
+                }
+                Ok(())
+            }
             RetConv::EntryFixedBytes { len, packed_words } => {
                 let ptr_slot = self.alloc_words(1, span)?;
                 self.push_u64(self.byte_offset(ptr_slot));
@@ -2038,8 +2106,16 @@ impl<'a> FuncEmitter<'a> {
         }
     }
 
+    fn layout(&self) -> Layout<'a> {
+        Layout::of(self.program())
+    }
+
+    fn is_scalar(&self, ty: &Type) -> bool {
+        self.layout().is_scalar(ty)
+    }
+
     fn words(&self, ty: &Type) -> Option<u64> {
-        aggregate_words(ty, &self.program().structs)
+        self.layout().aggregate_words(ty)
     }
 
     fn stride(&self, ty: &Type) -> u64 {
@@ -2069,12 +2145,14 @@ impl<'a> FuncEmitter<'a> {
             }
             (ir::ConstValue::Struct(items), Type::Struct(id)) => {
                 for (field, item) in items.iter().enumerate() {
-                    let Some((offset, ty)) = field_layout(&self.program().structs, *id, field)
-                    else {
+                    let Some((offset, ty)) = self.layout().field(*id, field) else {
                         return Err(unsupported(span, "constant struct"));
                     };
                     self.store_const(item, ty, dst + offset, span)?;
                 }
+            }
+            (ir::ConstValue::Wide(wide, _) | ir::ConstValue::WideField(wide, _), _) => {
+                self.store_words(&wide.value, wide.words, dst);
             }
             _ => {
                 self.push_const_scalar(value, ty, span)?;
@@ -2091,7 +2169,7 @@ impl<'a> FuncEmitter<'a> {
         span: Span,
     ) -> Result<Type, LowerError> {
         let layout = match base_ty {
-            Type::Struct(id) => field_layout(&self.program().structs, *id, field),
+            Type::Struct(id) => self.layout().field(*id, field),
             _ => None,
         };
         let Some((offset, ty)) = layout else {
@@ -2132,7 +2210,7 @@ impl<'a> FuncEmitter<'a> {
                 Slot::Byte => Err(internal("field of a byte reached emission")),
             },
             Place::Index { base, index } => {
-                self.eval_expr(index)?;
+                self.eval_word(index)?;
                 let base_ty = self.place_address(base, span)?;
                 self.op(opcode::SWAP1);
                 match base_ty {
@@ -2356,9 +2434,7 @@ impl<'a> FuncEmitter<'a> {
                 }),
             _ => false,
         };
-        own || expr_children(expr)
-            .into_iter()
-            .any(|sub| self.heap_temps(sub))
+        own || children(expr).into_iter().any(|sub| self.heap_temps(sub))
     }
 
     fn place_temps(&self, place: &Place) -> bool {
@@ -2422,9 +2498,8 @@ impl<'a> FuncEmitter<'a> {
             .map(|(&id, &slot)| (id, slot))
             .collect();
         for (id, slot) in moduli {
-            let m = VmU256(self.program().fields[id].modulus.limbs);
-            self.push_u256(m);
-            self.store_slot(slot);
+            let modulus = self.program().fields[id].modulus();
+            self.store_words(&modulus, 1, slot);
         }
         let consts: Vec<(usize, u64)> = self
             .const_slots
@@ -2797,9 +2872,8 @@ impl<'a> FuncEmitter<'a> {
             Type::Struct(id) => Some(*id),
             _ => None,
         };
-        let structs = &self.program().structs;
         let v_ty = match id {
-            Some(id) => field_layout(structs, id, 1).map(|(_, t)| t.clone()),
+            Some(id) => self.layout().field(id, 1).map(|(_, t)| t.clone()),
             None => Some(ty.clone()),
         };
         let Some(Type::U(bits)) = v_ty else {
@@ -2812,8 +2886,7 @@ impl<'a> FuncEmitter<'a> {
         match (id, f.op) {
             (Some(id), _) => {
                 let base = self.alloc_words(self.words(ty).unwrap_or(0), span)?;
-                let structs = &self.program().structs;
-                let slots = [0, 1].map(|i| field_layout(structs, id, i).map(|(o, _)| o));
+                let slots = [0, 1].map(|i| self.layout().field(id, i).map(|(o, _)| o));
                 let [Some(ok), Some(v)] = slots else {
                     return Err(unsupported(span, "`Checked` struct"));
                 };
@@ -2915,7 +2988,9 @@ impl<'a> FuncEmitter<'a> {
     }
 
     fn record(&mut self, span: Span) {
-        self.state.map.push((self.func_index, self.len, span));
+        if !runtime::is_runtime(&self.func_name) {
+            self.state.map.push((self.func_index, self.len, span));
+        }
     }
 
     fn fresh(&mut self) -> String {
@@ -2990,29 +3065,6 @@ fn assigns_local(block: &ir::Block, name: &str) -> bool {
     block.stmts.iter().any(|s| stmt(s, name))
 }
 
-fn expr_children(expr: &Expr) -> Vec<&Expr> {
-    match expr {
-        Expr::Int { .. }
-        | Expr::Bool { .. }
-        | Expr::Unit { .. }
-        | Expr::Local { .. }
-        | Expr::Bytes { .. }
-        | Expr::Const { .. } => Vec::new(),
-        Expr::Unary { operand: e, .. }
-        | Expr::Field { base: e, .. }
-        | Expr::Len { target: e, .. }
-        | Expr::Cast { value: e, .. }
-        | Expr::Declassify { value: e, .. }
-        | Expr::ArrayRepeat { element: e, .. } => vec![e],
-        Expr::Binary { lhs, rhs, .. } => vec![lhs, rhs],
-        Expr::Index { base, index, .. } => vec![base, index],
-        Expr::Slice { target, lo, hi, .. } => vec![target, lo, hi],
-        Expr::Call { args, .. } | Expr::Builtin { args, .. } => args.iter().collect(),
-        Expr::ArrayLit { elements, .. } => elements.iter().collect(),
-        Expr::StructLit { fields, .. } => fields.iter().map(|(_, _, e)| e).collect(),
-    }
-}
-
 fn unsupported(span: Span, what: &'static str) -> LowerError {
     LowerError {
         span,
@@ -3034,6 +3086,7 @@ fn over_ret(a: u8) -> [u8; 65536] { return [0u8; 65536]; }
 fn entry() -> u8 { return 0u8; }
 ";
         let program = compile(source).expect("boundary functions compile");
+        let layout = Layout::of(&program);
         let func = |name: &str| {
             program
                 .funcs
@@ -3041,12 +3094,12 @@ fn entry() -> u8 { return 0u8; }
                 .find(|func| func.name == name)
                 .expect("test function")
         };
-        let ok = FunctionSig::internal(func("max_ok"), &[]).expect("u16::MAX words fit");
+        let ok = FunctionSig::internal(func("max_ok"), layout).expect("u16::MAX words fit");
         assert_eq!(ok.nargs, u16::MAX);
         assert_eq!(ok.nrets, u16::MAX);
 
-        let param_error =
-            FunctionSig::internal(func("over_param"), &[]).expect_err("65536 parameter words fail");
+        let param_error = FunctionSig::internal(func("over_param"), layout)
+            .expect_err("65536 parameter words fail");
         assert!(matches!(
             param_error.kind,
             LowerErrorKind::FunctionWordsTooLarge {
@@ -3056,7 +3109,7 @@ fn entry() -> u8 { return 0u8; }
         ));
 
         let ret_error =
-            FunctionSig::internal(func("over_ret"), &[]).expect_err("65536 result words fail");
+            FunctionSig::internal(func("over_ret"), layout).expect_err("65536 result words fail");
         assert!(matches!(
             ret_error.kind,
             LowerErrorKind::FunctionWordsTooLarge {

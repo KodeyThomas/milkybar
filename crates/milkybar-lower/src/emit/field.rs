@@ -1,6 +1,6 @@
-use milkybar_lang::field::byte_len;
-use milkybar_lang::ir::{self, Builtin, Expr, FieldFn};
+use milkybar_lang::ir::{self, Builtin, Expr, FieldFn, Modulus};
 use milkybar_lang::span::Span;
+use milkybar_lang::types::WordModulus;
 use milkybar_vm::opcode;
 use milkybar_vm::precompile::{F_ADD, F_INV, F_MUL, F_NEG, F_POW, F_SQR, F_SQRT, F_SUB, FIELD_256};
 use milkybar_vm::u256::U256 as VmU256;
@@ -8,18 +8,20 @@ use milkybar_vm::u256::U256 as VmU256;
 use super::{FuncEmitter, Item, SWAP2};
 use crate::TRAP_DIVISION_BY_ZERO;
 use crate::error::{LowerError, LowerErrorKind};
-use crate::layout::is_scalar;
 
-impl FuncEmitter<'_> {
-    fn modulus(&self, id: usize, span: Span) -> Result<VmU256, LowerError> {
-        self.program()
-            .fields
-            .get(id)
-            .map(|f| VmU256(f.modulus.limbs))
-            .ok_or(LowerError {
+impl<'a> FuncEmitter<'a> {
+    fn word_modulus(&self, id: usize, span: Span) -> Result<&'a WordModulus, LowerError> {
+        match self.program().fields.get(id).map(|field| &field.modulus) {
+            Some(Modulus::Word(word)) => Ok(word),
+            _ => Err(LowerError {
                 span,
-                kind: LowerErrorKind::Internal("unknown field type in the IR"),
-            })
+                kind: LowerErrorKind::Internal("unknown one-word field type in the IR"),
+            }),
+        }
+    }
+
+    fn modulus(&self, id: usize, span: Span) -> Result<VmU256, LowerError> {
+        Ok(VmU256(self.word_modulus(id, span)?.m.limbs))
     }
 
     pub(super) fn field_binary(
@@ -77,7 +79,7 @@ impl FuncEmitter<'_> {
             })
         };
         let m = self.modulus(id, span)?;
-        let k = byte_len(self.program().fields[id].modulus);
+        let k = self.program().fields[id].byte_len();
         match f {
             FieldFn::Inv => {
                 let a = self.word_operand(arg(0)?, span)?;
@@ -91,16 +93,20 @@ impl FuncEmitter<'_> {
             }
             FieldFn::Sqrt => {
                 let a = self.word_operand(arg(0)?, span)?;
-                let z = self.program().fields[id].z;
+                let z = self.word_modulus(id, span)?.z;
                 let z = self.const_operand(VmU256(z.limbs), span)?;
                 self.field_checked(F_SQRT, id, &[a, z], span)?;
             }
             FieldFn::Pow => {
                 let a = self.word_operand(arg(0)?, span)?;
-                let e = self.word_operand(arg(1)?, span)?;
+                let e = arg(1)?;
+                if !self.is_scalar(&ir::expr_type(e)) {
+                    return self.pow_words(id, a, e, span);
+                }
+                let e = self.word_operand(e, span)?;
                 self.field_value(F_POW, id, &[a, e], span)?;
             }
-            FieldFn::ToU256 => self.eval_expr(arg(0)?)?,
+            FieldFn::ToU256 | FieldFn::Value => self.eval_expr(arg(0)?)?,
             FieldFn::ToLeBytes | FieldFn::ToBeBytes => {
                 self.eval_expr(arg(0)?)?;
                 let x = self.alloc_words(1, span)?;
@@ -127,6 +133,10 @@ impl FuncEmitter<'_> {
                 self.eval_expr(arg(0)?)?;
                 self.canonical(m, span)?;
             }
+            FieldFn::Reduce if !self.is_scalar(&ir::expr_type(arg(0)?)) => {
+                let (x, len, _) = self.unsigned_operand(arg(0)?, span)?;
+                self.reduce(id, &(x..x + len).collect::<Vec<_>>(), span)?;
+            }
             FieldFn::Reduce | FieldFn::ReduceWide => {
                 let mut words = Vec::with_capacity(args.len());
                 for a in args {
@@ -152,6 +162,28 @@ impl FuncEmitter<'_> {
         Ok(())
     }
 
+    /// Raises the operand at `a` to an exponent of several words, from its most significant word.
+    fn pow_words(&mut self, id: usize, a: u64, e: &Expr, span: Span) -> Result<(), LowerError> {
+        let (e, len, _) = self.unsigned_operand(e, span)?;
+        let all_ones = self.const_operand(VmU256::MAX, span)?;
+        let compute = |e: &mut Self, op, inputs: [u64; 2]| {
+            let base = e.field_xop(op, id, &inputs, span)?;
+            e.op(opcode::POP);
+            Ok(e.byte_offset(base + 1))
+        };
+        let top = self.byte_offset(e + len - 1);
+        let mut r = compute(self, F_POW, [a, top])?;
+        for slot in (e..e + len - 1).rev() {
+            let below_shift = compute(self, F_POW, [r, all_ones])?;
+            let shifted = compute(self, F_MUL, [below_shift, r])?;
+            let factor = compute(self, F_POW, [a, self.byte_offset(slot)])?;
+            r = compute(self, F_MUL, [shifted, factor])?;
+        }
+        self.push_u64(r);
+        self.op(opcode::MLOAD);
+        Ok(())
+    }
+
     fn lower_select(&mut self, args: &[Expr]) -> Result<(), LowerError> {
         for a in args {
             self.eval_expr(a)?;
@@ -164,7 +196,7 @@ impl FuncEmitter<'_> {
     fn word_operand(&mut self, e: &Expr, span: Span) -> Result<u64, LowerError> {
         if let Expr::Local { name, .. } = e
             && let Some(binding) = self.lookup(name)
-            && is_scalar(&binding.ty)
+            && self.is_scalar(&binding.ty)
         {
             return Ok(self.byte_offset(binding.base));
         }
@@ -280,7 +312,7 @@ impl FuncEmitter<'_> {
         Ok(())
     }
 
-    fn assemble(
+    pub(super) fn assemble(
         &mut self,
         e: &Expr,
         order: &[Vec<u64>],
@@ -361,7 +393,7 @@ impl FuncEmitter<'_> {
     }
 }
 
-fn byte_order(n: u64, le: bool) -> Vec<Vec<u64>> {
+pub(super) fn byte_order(n: u64, le: bool) -> Vec<Vec<u64>> {
     (0..n.div_ceil(32))
         .map(|j| {
             (32 * j..n.min(32 * j + 32))

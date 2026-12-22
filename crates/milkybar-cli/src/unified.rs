@@ -586,7 +586,7 @@ impl Compiler<'_> {
             if Sampler::new(&self.checked.program, &property.params).is_err() {
                 continue;
             }
-            if let Some(flat) = flat_entry(property, &self.checked.program.structs) {
+            if let Some(flat) = flat_entry(property, &self.checked.program) {
                 program.funcs[at] = flat;
             }
             if let Some(entry) = self.function(lowering, &program, &property.name) {

@@ -450,7 +450,7 @@ mod tests {
     fn with(src: &str, values: &[(&str, u64)]) -> Result<NormalForm, Failure> {
         normalize(&expression(src), &mut |e| {
             Ok(match e {
-                Expr::Int { value, .. } => (*value).into(),
+                Expr::Int { value, .. } => value.clone().into(),
                 Expr::Local { name, .. } => (values.iter())
                     .find(|(n, _)| n == name)
                     .map_or_else(|| NormalForm::parameter(name), |(_, v)| (*v).into()),

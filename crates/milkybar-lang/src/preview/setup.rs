@@ -6,6 +6,9 @@ use crate::types::Type;
 
 const MAX_DRAW_BYTES: u64 = 64;
 
+/// How many bytes a draw of a field value reads beyond the length of its encoding.
+const EXCESS_BYTES: u64 = 16;
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum BindingKind {
     Let,
@@ -46,10 +49,15 @@ pub enum SetupItem<S = ir::Stmt, T = Type> {
 }
 
 /// How many bytes `random(ty)` takes from the random stream, or none if `ty` cannot be drawn.
-pub fn draw_len<N: Size>(ty: &Type<N>) -> Option<usize> {
+pub fn draw_len<N: Size>(ty: &Type<N>, fields: &[ir::FieldDef]) -> Option<usize> {
     match ty {
         Type::Bool => Some(1),
         Type::U(bits) | Type::I(bits) => Some(bits.width() as usize / 8),
+        Type::Wide(int) => {
+            let len = int.bits.known()? / 8;
+            (len <= MAX_DRAW_BYTES).then_some(len as usize)
+        }
+        Type::Field(id) => usize::try_from(fields[*id].byte_len() + EXCESS_BYTES).ok(),
         Type::Array(elem, len) if **elem == Type::U(crate::Bits::B8) => {
             let len = len.known()?;
             (1..=MAX_DRAW_BYTES).contains(&len).then_some(len as usize)
