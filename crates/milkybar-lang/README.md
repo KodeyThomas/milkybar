@@ -156,7 +156,8 @@ A width that is not a constant of an unsigned type has the codes of a bad length
 `wide.rs` holds the range and the arithmetic of these types over the exact
 integers of `integer.rs`. A value counts as B / 256 words towards the budget for
 constants and the memory of the interpreter. The interpreter also charges a
-product or a quotient for the square of that number.
+product or a quotient for the square of that number, and a power, an inverse or
+a root for the products it takes.
 
 ## Constant parameters
 

@@ -672,6 +672,29 @@ fn a_wide_field_has_roots_bytes_and_values() {
 }
 
 #[test]
+fn a_root_is_charged_for_every_product() {
+    let smooth = &(&Integer::from(13) * &power(1000)) + &1.into();
+    let src = format!(
+        "{FIELDS}
+         field Smooth = {smooth} by {{ 2^1000: 3 }};
+         fn short() -> bool {{ let x: P384 = 9; return sqrt(x).ok; }}
+         fn long() -> bool {{ let x: Smooth = 9; return sqrt(x).ok; }}"
+    );
+    let program = compile(&src).unwrap();
+    let options = InterpOptions {
+        fuel: 1_000_000,
+        ..InterpOptions::default()
+    };
+    let root = |name| call_function(&program, name, Vec::new(), &options);
+    assert_eq!(root("short").unwrap(), Value::Bool(true));
+    let long = root("long").unwrap_err();
+    assert!(
+        matches!(long, CallFailure::Exit(Outcome::OutOfGas { .. })),
+        "{long:?}"
+    );
+}
+
+#[test]
 fn a_wide_modulus_needs_evidence_and_room() {
     let with = |field: &str| only_error(&format!("{field} fn f(x: F) -> F {{ return x; }}"));
     let prime = "116861031711507117942968879996637373555345612423250313509121155759695164604417";

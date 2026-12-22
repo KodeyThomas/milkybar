@@ -265,21 +265,29 @@ impl<'p> Machine<'p> {
             return Err(bad());
         };
         let words = field.words();
-        let root_work = 256 * words;
         let x = args.first().ok_or_else(bad)?;
         let little = matches!(f, FieldFn::FromLeBytes | FieldFn::ReduceLeBytes);
         let x = unsigned(x).or_else(|| bytes(x, little)).ok_or_else(bad)?;
-        let (value, work) = match f {
-            FieldFn::Inv => match field::inv(&x, m) {
-                Some(value) => (Some(value), root_work),
-                None => return Err(Control::Trap(TrapKind::DivisionByZero, at)),
-            },
-            FieldFn::TryInv => (field::inv(&x, m), root_work),
-            FieldFn::Sqrt => (field::sqrt(&x, m, z), root_work),
-            FieldFn::Pow => {
-                let e = args.get(1).and_then(unsigned).ok_or_else(bad)?;
-                (Some(field::pow(&x, &e, m)), e.bit_len())
+        let exponent = args.get(1).and_then(unsigned);
+        let work = match f {
+            FieldFn::Inv | FieldFn::TryInv => 256 * words,
+            FieldFn::Sqrt => {
+                let (_, twos) = field::odd_part(&(m - &1.into()));
+                256 * words + twos * twos / 2
             }
+            FieldFn::Pow => exponent.as_ref().map_or(0, Integer::bit_len),
+            FieldFn::Reduce | FieldFn::ReduceLeBytes | FieldFn::ReduceBeBytes => 1,
+            _ => 0,
+        };
+        self.charge(work.saturating_mul(words * words))?;
+        let value = match f {
+            FieldFn::Inv => {
+                let zero = Control::Trap(TrapKind::DivisionByZero, at);
+                Some(field::inv(&x, m).ok_or(zero)?)
+            }
+            FieldFn::TryInv => field::inv(&x, m),
+            FieldFn::Sqrt => field::sqrt(&x, m, z),
+            FieldFn::Pow => Some(field::pow(&x, &exponent.ok_or_else(bad)?, m)),
             FieldFn::ToLeBytes | FieldFn::ToBeBytes => {
                 let mut bytes = x.to_be_bytes(field.byte_len() as usize);
                 if f == FieldFn::ToLeBytes {
@@ -292,15 +300,15 @@ impl<'p> Machine<'p> {
                 self.alloc(array.words(), at)?;
                 return Ok(array);
             }
-            FieldFn::Value => (Some(x), 0),
-            FieldFn::FromLeBytes | FieldFn::FromBeBytes => ((x < *m).then_some(x), 0),
+            FieldFn::Value => Some(x),
+            FieldFn::FromLeBytes | FieldFn::FromBeBytes => (x < *m).then_some(x),
             FieldFn::Reduce | FieldFn::ReduceLeBytes | FieldFn::ReduceBeBytes => {
-                (Some(field::reduce(&x, m)), 1)
+                Some(field::reduce(&x, m))
             }
             FieldFn::ToU256 | FieldFn::FromU256 | FieldFn::ReduceWide => return Err(bad()),
         };
         let ok = value.is_some();
-        let value = self.made(value.unwrap_or(Integer::ZERO), words, work, at)?;
+        let value = self.made(value.unwrap_or(Integer::ZERO), words, 0, at)?;
         if f.is_fallible() {
             return self.checked_wide(value, ok, at);
         }
