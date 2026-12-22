@@ -613,7 +613,7 @@ impl Generator {
         for name in sends {
             for role in ["Bob", "Carol"] {
                 let reveal = self.pick(&["", "", "", "reveal "]);
-                if self.0.next_u32() % 3 == 0 {
+                if self.0.next_u32().is_multiple_of(3) {
                     write!(actions, "{reveal}Alice -> {role}: {name};").unwrap();
                 }
             }

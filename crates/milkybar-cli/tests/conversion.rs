@@ -116,6 +116,5 @@ fn a_changed_example_fails_at_the_stage_that_changed() {
         let failure = check(name, &old, &new.replace(from, to)).expect_err(to);
         let place = format!("examples/{name}: {stage}: ");
         assert!(failure.starts_with(&place), "{to}: {failure}");
-        println!("{failure}");
     }
 }
