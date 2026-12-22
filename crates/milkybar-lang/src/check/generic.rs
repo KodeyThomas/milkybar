@@ -19,6 +19,8 @@ const MAX_INSTANCES: usize = 4096;
 pub(super) const MAX_NESTING: usize = 64;
 const MAX_TYPE_LEN: usize = 1 << 14;
 
+const EQUALITY: &str = "==";
+
 #[derive(Debug, Clone)]
 pub(crate) struct NamedInstance {
     name: String,
@@ -1063,6 +1065,10 @@ impl<'a, N: Size> Checker<'a, N> {
             return Some(signature.clone());
         }
         let (item, args) = self.known_instance(name)?;
+        if let (EQUALITY, [(Argument::Type(ty), at)]) = (item, &args[..]) {
+            let name = self.equality_function(ty, *at)?;
+            return self.fn_sigs.get(&*name).cloned();
+        }
         let &f = self.generic_fns.get(item)?;
         let bound = self.bind(&f.generics, args)?;
         self.function_instance(f, bound, span).map(|(_, s)| s)
@@ -1122,7 +1128,17 @@ impl<'a, N: Size> Checker<'a, N> {
             item: i.def.name.clone(),
             args: named(&mut i.bound.iter().map(|b| &b.value)),
         });
-        structs.chain(functions).collect()
+        (structs.chain(functions))
+            .chain(self.named_equalities())
+            .collect()
+    }
+
+    pub(super) fn named_equality(&self, ty: &Type<N>, name: String) -> Option<NamedInstance> {
+        Some(NamedInstance {
+            name,
+            item: EQUALITY.to_string(),
+            args: vec![NamedArgument::Type(self.named_type(ty)?)],
+        })
     }
 
     pub(super) fn define_struct(&mut self, decl: usize) {

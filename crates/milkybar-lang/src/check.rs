@@ -2,6 +2,7 @@ mod coherence;
 mod generic;
 mod group;
 mod length;
+mod operator;
 mod setup;
 mod shape;
 mod traits;
@@ -31,6 +32,8 @@ use crate::wide::{DEFAULT_INTEGER_BITS, Wide, WideInt};
 use generic::{Argument, Binding, Instance, StructInstance};
 pub(crate) use generic::{NamedInstance, no_arguments};
 use length::Item;
+pub(crate) use operator::Operations;
+use operator::{Choice, Equality};
 use traits::{Definition, This, Traits};
 pub(crate) use variant::EMPTY;
 
@@ -57,11 +60,13 @@ pub(crate) fn check_mixed(
 pub(crate) fn check_again(
     ast: &ast::Program,
     known_instances: &[NamedInstance],
+    operations: Operations,
     proven_fields: &[ir::FieldDef],
     max_integer_bits: u64,
 ) -> Result<ir::Program, Vec<Diagnostic>> {
     let mut checker = Checker::<u64>::new(ast, None, max_integer_bits);
     checker.known_instances = known_instances;
+    checker.operations = operations;
     checker.proven_fields = proven_fields;
     checker.trusted = true;
     checker.run(&[]).map(|checked| checked.program)
@@ -80,9 +85,11 @@ fn check_program(
     if !is_generic {
         return Checker::<u64>::new(ast, field_slots, max_integer_bits).run(protocols);
     }
-    let definitions = Checker::<NormalForm>::new(ast, field_slots, max_integer_bits)
-        .run(protocols)?
-        .program;
+    let Mixed {
+        program: definitions,
+        operations,
+        ..
+    } = Checker::<NormalForm>::new(ast, field_slots, max_integer_bits).run(protocols)?;
     let generic: HashSet<&str> = (ast.funcs.iter().filter(|f| !f.generics.is_empty()))
         .map(|f| f.name.as_str())
         .collect();
@@ -96,6 +103,7 @@ fn check_program(
     }
     let mut checker = Checker::<u64>::new(ast, field_slots, max_integer_bits);
     checker.proven_fields = &definitions.fields;
+    checker.operations = operations;
     let mut checked = checker.run(protocols)?;
     checked.program.warnings = definitions.warnings;
     checked.program.generic = audit;
@@ -196,6 +204,7 @@ pub(crate) struct Mixed<N = u64> {
     /// The function that each call through a type or a trait reaches, by the name of its
     /// declaration.
     pub members: Vec<(Span, String)>,
+    pub operations: Operations,
 }
 
 #[derive(Debug, Clone)]
@@ -332,6 +341,10 @@ struct Checker<'a, N> {
     /// What `Self` is written for while the operands of a call are matched.
     pattern: Option<&'a ast::Type>,
     traits: Traits<'a, N>,
+    operations: Operations,
+    operator_calls: HashSet<Span>,
+    equalities: BTreeMap<Type<N>, Equality>,
+    supplied_functions: Vec<ir::FuncDef<N>>,
     /// Whether the source of these items was checked before.
     trusted: bool,
     /// By declaration, arguments and the definition whose bounds they depend on.
@@ -393,6 +406,10 @@ impl<'a, N: Size> Checker<'a, N> {
             definition: Definition::default(),
             pattern: None,
             traits: Traits::default(),
+            operations: Operations::new(),
+            operator_calls: HashSet::new(),
+            equalities: BTreeMap::new(),
+            supplied_functions: Vec::new(),
             trusted: false,
             instance_ids: BTreeMap::new(),
             struct_instances: HashMap::new(),
@@ -446,6 +463,7 @@ impl<'a, N: Size> Checker<'a, N> {
         let protocols = protocols.iter().map(|p| self.check_protocol(p)).collect();
         if self.errors.is_empty() {
             funcs.extend(self.check_instances());
+            funcs.append(&mut self.supplied_functions);
             if self.has_members() && self.errors.is_empty() {
                 self.check_recursion();
             }
@@ -468,12 +486,14 @@ impl<'a, N: Size> Checker<'a, N> {
                 tests,
                 warnings: self.warnings,
                 generic: Audit::default(),
+                operator_calls: self.operator_calls,
             };
             Ok(Mixed {
                 program,
                 protocols,
                 instances,
                 members: self.traits.reached,
+                operations: self.operations,
             })
         } else {
             Err(self.errors)
@@ -2762,6 +2782,9 @@ impl<'a, N: Size> Checker<'a, N> {
             }
             ast::Expr::Unary { op, operand, span } => {
                 let operand = self.check_expr(operand, expected.clone(), scope, edges)?;
+                if *op == UnOp::Neg && self.negates_declared(&operand, *span) {
+                    return self.declared_negation(operand, *span, edges);
+                }
                 let oty = ir::expr_type(&operand);
                 let ty = match (op, &oty) {
                     (UnOp::Not, Type::Bool) => Type::Bool,
@@ -3454,6 +3477,15 @@ impl<'a, N: Size> Checker<'a, N> {
         }
         let scope = flow.scope;
         let edges = flow.edges;
+        let declared = ExprFlow {
+            scope,
+            edges: &mut *edges,
+        };
+        if let Some(call) =
+            self.declared_operator(op, (lhs, rhs), span, expected.as_ref(), declared)
+        {
+            return call;
+        }
         match op {
             BinOp::Add
             | BinOp::Sub
@@ -3622,36 +3654,16 @@ impl<'a, N: Size> Checker<'a, N> {
                     || !self.has_own_type(lhs, scope) && self.has_own_type(rhs, scope)
                 {
                     let r = self.check_expr(rhs, None, scope, edges)?;
-                    let rt = ir::expr_type(&r);
-                    if !self.is_equatable(&rt) {
-                        self.refuse_equality(&rt, span);
-                        return None;
-                    }
-                    let l = self.check_expr(lhs, Some(rt), scope, edges)?;
-                    Some(ir::Expr::Binary {
-                        op,
-                        lhs: Box::new(l),
-                        rhs: Box::new(r),
-                        ty: Type::Bool,
-                        bound: ir::Bound::UNKNOWN,
-                        span,
-                    })
+                    let ty = ir::expr_type(&r);
+                    self.require_equality(&ty, span)?;
+                    let l = self.check_expr(lhs, Some(ty.clone()), scope, edges)?;
+                    self.equality_operator(op, &ty, (l, r), span, edges)
                 } else {
                     let l = self.check_expr(lhs, None, scope, edges)?;
-                    let lt = ir::expr_type(&l);
-                    if !self.is_equatable(&lt) {
-                        self.refuse_equality(&lt, span);
-                        return None;
-                    }
-                    let r = self.check_expr(rhs, Some(lt), scope, edges)?;
-                    Some(ir::Expr::Binary {
-                        op,
-                        lhs: Box::new(l),
-                        rhs: Box::new(r),
-                        ty: Type::Bool,
-                        bound: ir::Bound::UNKNOWN,
-                        span,
-                    })
+                    let ty = ir::expr_type(&l);
+                    self.require_equality(&ty, span)?;
+                    let r = self.check_expr(rhs, Some(ty.clone()), scope, edges)?;
+                    self.equality_operator(op, &ty, (l, r), span, edges)
                 }
             }
             BinOp::Lt | BinOp::Le | BinOp::Gt | BinOp::Ge => {

@@ -11,13 +11,7 @@ use milkybar_proto::plan::compile;
 
 const PAGE: &str = "10a-conformance.md";
 
-const REFUSED: [(&str, &str, &str, &str); 18] = [
-    (
-        "Operators",
-        "struct Pair { x: u8, y: u8 } fn twice(p: Pair) -> Pair { return ",
-        "p + p",
-        "; }",
-    ),
+const REFUSED: [(&str, &str, &str, &str); 17] = [
     (
         "Properties over a field",
         "field F = 17u256; ",

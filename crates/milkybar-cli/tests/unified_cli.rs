@@ -18,7 +18,7 @@ use milkybar_lang::integer::Integer;
 use milkybar_lang::wide::{DEFAULT_INTEGER_BITS, MAX_INTEGER_BITS};
 use milkybar_proto::manifest::sha256_hex;
 use milkybar_vm::Profile;
-use stream::{Property, Sampling, Stream, assert_build_manifest};
+use stream::{Diagnostic, Property, Sampling, Stream, assert_build_manifest};
 
 const TRANSCRIPT: &str =
     "protocol Approval\n  [submit] Client -> Server send enabled: 01\n  verify Server: PASS\n";
@@ -614,6 +614,49 @@ protocol P { group G = Ristretto255; role A {} role B {}
         );
         let stream = ws.stream("run copy --unified");
         assert_eq!(statuses(&stream), [status, "skipped"], "{to}: {stream:?}");
+    }
+}
+
+#[test]
+fn an_operator_answers_for_its_implementation() {
+    let ws = Workspace::new("operator");
+    let source = "import \"std/algebra.mb\" as algebra;
+opaque struct Small { v: u8 }
+impl algebra::Additive for Small {
+    fn zero() -> Self { return Small { v: 0 }; }
+    fn add(a: Self, b: Self) -> Self {
+        assert a.v < 200;
+        return Small { v: a.v + b.v };
+    }
+}
+fn sum(a: u8, b: u8) -> u8 {
+    let c = Small { v: a } + Small { v: b };
+    return c.v;
+}
+test \"sum\" { assert sum(START, 100) == 101; }
+property total() { assert sum(START, 100) == 101; }
+protocol Add {
+    role Alice { let a: u8 = START; let b: u8 = 100; }
+    role Bob {}
+    step s { Alice { let c = Small { v: a } + Small { v: b }; let d = c.v; } Alice -> Bob: d; }
+}
+";
+    for (start, code, inside) in [("156", "V0001", (7, 27)), ("200", "V0002", (6, 9))] {
+        ws.write("p.mb", &source.replace("START", start));
+        let related = |stream: &Stream| {
+            let first = |d: &Diagnostic| (d.related[0].line, d.related[0].column);
+            stream.diagnostics.iter().map(first).collect::<Vec<_>>()
+        };
+        for engine in ["", " --interpreter"] {
+            let stream = ws.stream(&format!("test p.mb --unified{engine}"));
+            let sites = [("test", code, 11, 13), ("property", code, 11, 13)];
+            assert_eq!(stream.sites(), sites, "{stream:?}");
+            assert_eq!(related(&stream), [inside; 2], "{stream:?}");
+        }
+        let stream = ws.stream("run p.mb --unified");
+        assert_eq!(stream.sites()[0], ("execute", code, 19, 30), "{stream:?}");
+        let first = &stream.diagnostics[0].related[0];
+        assert_eq!((first.line, first.column), inside, "{stream:?}");
     }
 }
 

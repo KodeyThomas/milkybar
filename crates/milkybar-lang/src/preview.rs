@@ -19,7 +19,7 @@ use crate::ast::{
     Import, Length, ParamKind, Place, Program, Stmt, StructDef, TraitDef, TraitScope, Type,
     TypeArg, starts_with_param,
 };
-use crate::ir::{Builtin, FieldFn};
+use crate::ir::{BinOp, Builtin, FieldFn, UnOp};
 use crate::module::{canonical, names_in, relative};
 use crate::span::{Diagnostic, SourceMap, Span};
 use crate::wide::DEFAULT_INTEGER_BITS;
@@ -87,6 +87,7 @@ pub struct Checked {
     impls: Vec<ImplDef>,
     scopes: Vec<TraitScope>,
     instances: Vec<checker::NamedInstance>,
+    operations: checker::Operations,
     max_integer_bits: u64,
 }
 
@@ -97,12 +98,15 @@ impl Checked {
         self.functions.iter().find(|f| f.ir_name == name)
     }
 
-    /// Whether `function` is an instance of a library function, which no module declares.
-    pub fn is_library(&self, function: &ir::FuncDef) -> bool {
+    /// Whether the language supplies `function`: an instance of a library function or a comparison
+    /// of parts, which no module declares, or a function that only an operator calls.
+    pub fn is_supplied(&self, function: &ir::FuncDef) -> bool {
+        if let Some(declared) = self.declaration(function) {
+            return declared.module == traits::ALGEBRA;
+        }
         let name = function.declared_name();
-        let name = name.strip_prefix("std::").unwrap_or(name);
-        self.declaration(function).is_none()
-            && library::Function::ALL.iter().any(|f| f.name() == name)
+        let item = name.strip_prefix("std::").unwrap_or(name);
+        library::Function::ALL.iter().any(|f| f.name() == item) || name.starts_with('<')
     }
 
     /// The names of the generic items, which the typed program has only as instances.
@@ -152,12 +156,15 @@ impl Checked {
             impls: self.impls.clone(),
             scopes: self.scopes.clone(),
         };
-        checker::check_again(
+        let mut program = checker::check_again(
             &program,
             &self.instances,
+            self.operations.clone(),
             &self.program.fields,
             self.max_integer_bits,
-        )
+        )?;
+        program.operator_calls.extend(&self.program.operator_calls);
+        Ok(program)
     }
 }
 
@@ -1051,6 +1058,13 @@ impl<R: FnMut(&str) -> Option<String>> Loader<R> {
         }
     }
 
+    fn link_operator(&mut self, span: Span, caller: Option<&Caller>, ops: &mut Vec<Op>) {
+        if self.has_members {
+            ops.push(Op::Member(span));
+            self.members.push((caller.cloned(), span));
+        }
+    }
+
     fn link_place(
         &mut self,
         place: &mut Place,
@@ -1112,8 +1126,22 @@ impl<R: FnMut(&str) -> Option<String>> Loader<R> {
                     self.link_expr(base, scope, caller, ops);
                 }
             }
-            Expr::Unary { operand: e, .. } | Expr::Declassify { value: e, .. } => {
-                self.link_expr(e, scope, caller, ops);
+            Expr::Declassify { value, .. } => self.link_expr(value, scope, caller, ops),
+            Expr::Unary { op, operand, span } => {
+                self.link_expr(operand, scope, caller, ops);
+                if *op == UnOp::Neg {
+                    self.link_operator(*span, caller, ops);
+                }
+            }
+            Expr::Binary { op, lhs, rhs, span } => {
+                self.link_expr(lhs, scope, caller, ops);
+                self.link_expr(rhs, scope, caller, ops);
+                if matches!(
+                    op,
+                    BinOp::Add | BinOp::Sub | BinOp::Mul | BinOp::Div | BinOp::Eq | BinOp::Ne
+                ) {
+                    self.link_operator(*span, caller, ops);
+                }
             }
             Expr::ArrayRepeat { element, count, .. } => {
                 self.link_expr(element, scope, caller, ops);
@@ -1141,14 +1169,9 @@ impl<R: FnMut(&str) -> Option<String>> Loader<R> {
                     scope.locals.truncate(outer);
                 }
             }
-            Expr::Binary { lhs, rhs, .. }
-            | Expr::Index {
-                base: lhs,
-                index: rhs,
-                ..
-            } => {
-                self.link_expr(lhs, scope, caller, ops);
-                self.link_expr(rhs, scope, caller, ops);
+            Expr::Index { base, index, .. } => {
+                self.link_expr(base, scope, caller, ops);
+                self.link_expr(index, scope, caller, ops);
             }
             Expr::ArrayLit { elements, .. } => {
                 for element in elements {
@@ -1764,6 +1787,7 @@ impl<R: FnMut(&str) -> Option<String>> Loader<R> {
                 mut protocols,
                 instances,
                 members,
+                operations,
             }) if errors.is_empty() => {
                 let members = self.resolved_members(&members);
                 if !self.root.starts_with("std/") {
@@ -1801,6 +1825,7 @@ impl<R: FnMut(&str) -> Option<String>> Loader<R> {
                     impls: self.program.impls,
                     scopes: self.program.scopes,
                     instances,
+                    operations,
                     max_integer_bits: self.max_integer_bits,
                 })
             }
