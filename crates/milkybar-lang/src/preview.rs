@@ -1,4 +1,5 @@
 pub mod group;
+mod layout;
 mod parse;
 mod protocol;
 mod role;
@@ -20,6 +21,7 @@ use crate::span::{Diagnostic, SourceMap, Span};
 use crate::{RESULT, USIZE, check as checker, codes, constant, ir};
 
 pub use group::GroupLine;
+pub use layout::{Unformatted, format};
 pub use protocol::{
     Action, Block as RoleBlock, Local, Protocol, Role, RoleRef, Send, Step, Verify,
 };
