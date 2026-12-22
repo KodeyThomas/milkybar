@@ -728,6 +728,79 @@ protocol P {
     assert_eq!(ws.passes("run o/P --unified"), transcript);
 }
 
+const QUORUM: &str = "protocol Quorum
+  [vote] Board -> Clerk send votes: 01000101
+  [vote] Clerk -> Board send passed: 01
+  verify Board: PASS
+  verify Clerk: PASS
+";
+
+#[test]
+fn a_role_and_a_test_share_a_packaged_or_a_local_module() {
+    let ws = Workspace::new("packaged");
+    let packaged = example("quorum.mb");
+    let library = repo_root().join("lib/lang/collections/count.mb");
+    fs::create_dir(ws.0.join("collections")).unwrap();
+    ws.write(
+        "collections/count.mb",
+        &fs::read_to_string(library).unwrap(),
+    );
+    ws.write("quorum.mb", &packaged);
+    ws.write("local.mb", &packaged.replace("\"std/", "\""));
+
+    for engine in ["", " --interpreter"] {
+        let tested = ws.passes(&format!("test quorum.mb --unified{engine}"));
+        assert!(tested.starts_with("ok: three of four votes approve ("));
+        assert!(tested.ends_with("\nsummary: 1 test(s) passed, 0 failed\n"));
+        let local = ws.passes(&format!("test local.mb --unified{engine}"));
+        assert_eq!(local, tested);
+        let own = ws.passes(&format!("test collections/count.mb --unified{engine}"));
+        assert!(own.starts_with("ok: count_true: none to all of four flags ("));
+    }
+    for (root, out) in [("quorum.mb", "packaged"), ("local.mb", "near")] {
+        ws.passes(&format!("check {root} --unified --all"));
+        assert_eq!(ws.passes(&format!("run {root} --unified")), QUORUM);
+        ws.passes(&format!("build {root} --unified --out {out}"));
+        assert_eq!(ws.passes(&format!("run {out}/Quorum --unified")), QUORUM);
+    }
+}
+
+#[test]
+fn a_local_file_never_replaces_a_packaged_module() {
+    let ws = Workspace::new("conflicting");
+    let packaged = example("quorum.mb");
+    for dir in ["collections", "std/collections"] {
+        fs::create_dir_all(ws.0.join(dir)).unwrap();
+        ws.write(
+            &format!("{dir}/count.mb"),
+            "pub fn count_true(flags: [bool; 4]) -> u64 { return 0; }\n",
+        );
+    }
+    ws.write("quorum.mb", &packaged);
+    ws.passes("test quorum.mb --unified");
+    assert_eq!(ws.passes("run quorum.mb --unified"), QUORUM);
+
+    for (root, prefix) in [("near.mb", "\""), ("nested.mb", "\"./std/")] {
+        ws.write(root, &packaged.replace("\"std/", prefix));
+        let stream = ws.stream(&format!("test {root} --unified"));
+        assert_eq!(stream.sites()[0], ("test", "V0002", 23, 5), "{root}");
+        let stream = ws.stream(&format!("run {root} --unified"));
+        let failed = [("execute", "V0002", 19, 20), ("execute", "V0002", 18, 20)];
+        assert_eq!(stream.sites(), failed, "{root}");
+    }
+
+    ws.write(
+        "std/collections/extra.mb",
+        "pub fn f() -> u8 { return 1; }\n",
+    );
+    ws.write(
+        "missing.mb",
+        "import \"std/collections/extra.mb\" as extra;\ntest \"t\" { assert extra::f() == 1; }\n",
+    );
+    let stream = ws.stream("test missing.mb --unified");
+    assert_eq!(stream.sites(), [("resolve", "L0440", 1, 1)]);
+}
+
 #[test]
 fn a_property_over_a_field_is_unchecked() {
     let ws = Workspace::new("field-property");
