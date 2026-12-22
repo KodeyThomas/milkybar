@@ -190,7 +190,7 @@ fn digest_scalar(tag: bytes, payload: bytes) -> Scalar {
 
 // The value in a plaintext of `mb_sealed.mb`, after its sort byte. An empty plaintext and bytes that
 // encode no value are not `ok`. That is all these declassify, and no branch depends on the value.
-pub fn opened_scalar(plain: bytes) -> DecodedScalar {
+fn opened_scalar(plain: bytes) -> DecodedScalar {
     if len(plain) != 33u64 {
         return DecodedScalar { ok: false, v: 0 };
     }
@@ -207,7 +207,7 @@ fn bytes32_at(b: bytes, start: u64) -> [u8; 32] {
 }
 
 // `decode` for a secret encoding.
-pub fn opened_point(plain: bytes) -> Decoded {
+fn opened_point(plain: bytes) -> Decoded {
     if len(plain) != 34u64 {
         return Decoded { ok: false, v: IDENTITY };
     }
