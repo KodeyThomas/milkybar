@@ -1,4 +1,4 @@
 audit: prims.mb secp256k1.mb sha256.mb mb_wire.mb mb_secp256k1.mb --secret mbg_mul.k --secret mbg_add.a --secret mbg_add.b --secret mbg_neg.a --secret mbg_eq.a --secret mbg_eq.b --secret smul.a --secret smul.b --secret mbg_encode.p --secret mb_hash_scalar.payload --secret mbg_scalar_encode.k --secret mb_item_scalar.k
-declassify secp256k1.mb:856:8 in `encode`: "the identity is k = 0 mod N, which every protocol rejects"
+declassify secp256k1.mb:855:8 in `encode`: "the identity is k = 0 mod N, which every protocol rejects"
 declassify mb_secp256k1.mb:51:13 in `mbg_encode`: "the identity is k = 0 mod N, which every protocol rejects"
 2 declassification(s), 0 secrecy error(s), 0 warning(s)

@@ -100,6 +100,8 @@ jobs:
       - run: cargo build --release --locked -p milkybar-cli
       - run: scripts/check-examples.sh
       - run: scripts/check-preview.sh
+      # Every library module and unified example has the layout of `milkybar fmt`.
+      - run: find lib/lang examples/unified -name '*.mb' -exec target/release/milkybar fmt --check --unified {} +
       - run: scripts/check-heldout.sh
       # Blocking only on a false HOLDS or false VIOLATED; other mismatches print as ADVISORY.
       - run: scripts/check-corpus.sh --soundness-only

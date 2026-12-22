@@ -4,6 +4,7 @@ use super::{Parser, integer};
 use crate::ast::{CertFactor, Expr, FieldDecl};
 use crate::codes;
 use crate::parser::MAX_DEPTH;
+use crate::preview::TokenRole;
 use crate::span::Diagnostic;
 use crate::types::ByteOrder;
 
@@ -53,11 +54,13 @@ impl Parser<'_> {
             ));
         }
         self.expect(&TokenKind::LBrace, "`{`")?;
+        self.mark_previous(TokenRole::List);
         let mut factors = Vec::new();
         while *self.kind() != TokenKind::RBrace {
             let start = self.span();
             let prime = self.operand()?;
             let exp = if self.eat(&TokenKind::Xor) {
+                self.mark_previous(TokenRole::Exponent);
                 self.exponent()?
             } else {
                 1
