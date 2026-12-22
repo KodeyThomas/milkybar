@@ -23,7 +23,7 @@ fn milkybar(args: &[&str], tty: bool, locale: &str) -> Output {
 fn a_terminal_outside_utf8_gets_only_ascii() {
     let runs: [&[&str]; 3] = [
         &["check", DASHED],
-        &["attack", "examples/goals/blind_schnorr.mb", "--seed", SEED],
+        &["scan", "examples/goals/blind_schnorr.mb", "--seed", SEED],
         &["explain", "L0400"],
     ];
     for args in runs {

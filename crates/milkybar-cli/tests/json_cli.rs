@@ -26,7 +26,7 @@ fn root() -> PathBuf {
 fn attack(file: &str, extra: &[&str], env: &[(&str, &str)]) -> (i32, String) {
     let out = Command::new(env!("CARGO_BIN_EXE_milkybar"))
         .current_dir(root())
-        .args(["attack", file, "--json", "--seed", SEED])
+        .args(["scan", file, "--json", "--seed", SEED])
         .args(extra)
         .envs(env.iter().copied())
         .output()
@@ -53,7 +53,7 @@ fn snapshots() {
             .unwrap_or_else(|e| panic!("{}: {e}; rerun with MILKYBAR_BLESS=1", snapshot.display()));
         assert_eq!(
             out, want,
-            "{file}: `attack --json` changed; if that is intended, update the README schema and rerun with MILKYBAR_BLESS=1"
+            "{file}: `scan --json` changed; if that is intended, update the README schema and rerun with MILKYBAR_BLESS=1"
         );
     }
 }

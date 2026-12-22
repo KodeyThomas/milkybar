@@ -246,7 +246,7 @@ pub(crate) fn resolve_seed(seed: Option<[u8; 32]>) -> [u8; 32] {
 fn attack_cmd(path: &str, args: &flags::Args) {
     use milkybar_core::attack::{AttackOptions, Verdict};
 
-    let usage = |m: &str| -> ! { flags::usage(&args.invoked_as, m) };
+    let usage = |m: &str| -> ! { flags::usage("scan", m) };
     let started = std::time::Instant::now();
     let mut options = AttackOptions::default();
     let mut vm = confirm_vm::ConfirmVm::from_flags(args);

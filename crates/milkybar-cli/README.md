@@ -71,9 +71,6 @@ exits 3. The AST runtime is a test oracle only, in `milkybar-oracle`
 
 ## `milkybar scan` header
 
-`milkybar attack` is an alias of `milkybar scan`: the same flags, output and exit
-codes. Usage and `rerun` lines name the command as it was typed.
-
 Before the verdicts, `scan` prints the model it checked under, since that is
 what a `HOLDS` means:
 

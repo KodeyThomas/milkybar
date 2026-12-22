@@ -18,9 +18,9 @@ that compile to one deterministic, gas-metered stack VM.
 
 ---
 
-<p align="center"><img src="docs/attack.png" alt="milkybar scan finding and replaying a forgery against a Schnorr proof of knowledge" width="900"></p>
+<p align="center"><img src="docs/scan.png" alt="milkybar scan finding and replaying a forgery against a Schnorr proof of knowledge" width="900"></p>
 
-<p align="center"><sub>Real output of <code>milkybar scan examples/goals/schnorr.mb</code>, captured under its alias <code>attack</code>: two goals hold, one is broken, and the forgery is replayed on the VM.</sub></p>
+<p align="center"><sub>Real output of <code>milkybar scan examples/goals/schnorr.mb</code>: two goals hold, one is broken, and the forgery is replayed on the VM.</sub></p>
 
 <table>
 <tr>
