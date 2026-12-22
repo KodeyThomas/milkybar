@@ -172,3 +172,21 @@ fn a_wide_draw_sent_in_the_clear_adds_no_entropy() {
     unknown_with(src, "secrecy", "A.b", "8 bits");
     holds(&src.replace("Bytes<1>", "Bytes<32>"), "secrecy");
 }
+
+#[test]
+fn field_arithmetic_with_a_wide_secret_does_not_hide_a_narrow_one() {
+    let cancel = BASE.replace(
+        "secret x = hash_scalar(\"k\", b);",
+        "secret w = random(Scalar); secret t = w + hash_scalar(\"k\", b); secret x = t - w;",
+    );
+    unknown_with(&cancel, "secrecy", "A.b", "8 bits");
+    let product = BASE.replace(
+        "secret x = hash_scalar(\"k\", b);",
+        "secret w = random(Scalar); secret t = w * hash_scalar(\"k\", b); secret x = t * inv(w);",
+    );
+    let proto = crate::parser::parse_str(&product).unwrap();
+    assert!(
+        super::low_entropy::reason(&proto, &proto.goals[0].kind)
+            .is_some_and(|why| why.contains("A.b") && why.contains("8 bits"))
+    );
+}

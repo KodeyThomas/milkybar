@@ -278,11 +278,11 @@ impl<'a> Analyzer<'a> {
             ExprKind::Binary { op, left, right } => {
                 let mut out = self.expr(left, role, locals, seen, label);
                 let other = self.expr(right, role, locals, seen, label);
-                if *op == BinaryOp::Mul {
-                    if self.is_public(left, role) && out.reason().is_some() {
+                if matches!(op, BinaryOp::Add | BinaryOp::Sub | BinaryOp::Mul) {
+                    if out.reason().is_some() {
                         return out;
                     }
-                    if self.is_public(right, role) && other.reason().is_some() {
+                    if other.reason().is_some() {
                         return other;
                     }
                 }
@@ -364,19 +364,6 @@ impl<'a> Analyzer<'a> {
         } else {
             Entropy::default()
         }
-    }
-
-    fn is_public(&self, expr: &Expr, role: &str) -> bool {
-        let key = match &expr.kind {
-            ExprKind::Ident(name) => format!("{role}.{name}"),
-            ExprKind::Qualified { role, var } => format!("{}.{}", role.name, var.name),
-            _ => return false,
-        };
-        self.public.contains(&key)
-            || self
-                .knows
-                .get(&key)
-                .is_some_and(|target| self.public.contains(target))
     }
 
     fn goal(&self, goal: &GoalKind) -> Option<String> {
