@@ -12,7 +12,7 @@ This is the reference for implementing the unified language. It defines what a p
 | P9–P10, user-visible results | [Outcomes](#outcomes), [conformance](#conformance) | Both versions of Approval |
 | Later language features | [Algebra](#algebra), [events](#events), [properties](#properties) | C10–C18 and [the complete target example](#quota) |
 | Role helpers and communication | [Effect vocabulary](#effect-vocabulary), [stateful helpers](#stateful-helpers), [messages](#message-and-storage-lifetimes) | C19–C26 |
-| Module labels | [Secrecy labels](#secrecy-labels) | C90–C94 |
+| Labels, built-ins and buffers | [Secrecy labels](#secrecy-labels), [built-in functions](#built-in-functions), [byte buffers](#byte-buffers) | C90–C99 |
 | Mathematical libraries | [Supported domains](#supported-mathematical-domains), [rings and fractions](#rings-and-fractions), [linear algebra](#vectors-and-matrices), [polynomials](#polynomials) | C27–C36 |
 | Property coverage and composition | [Claims](#choose-the-scope-of-a-claim), [dispatch](#one-event-at-a-time), [diagnostics](#required-diagnostics) | C37–C42 |
 | Widths, role families, sampling and formats | [Draft 0.3 decisions](#draft-03-decisions) | C43–C62 |
@@ -348,6 +348,143 @@ fn quotient_or_zero(n: u64, d: u64) -> u64 {
 | `1u8 + 1u64` | Static type error before arithmetic |
 
 **X6. Target.** Test loops at both bounds. For `for i in 2..5` the body observes 2, 3 and 4. Changing either original bound inside the body cannot change those iterations. Changing `i` is invalid. An empty range never executes an assertion inside the loop.
+
+### Built-in functions
+
+**X7. Target.** The functions below belong to the language and are available in every module without an import. They are pure. All arguments are evaluated once, in source order. None of them draws, reads state or communicates.
+
+| Call | Result | Trap |
+|---|---|---|
+| `select(c, a, b)` with `c: bool` and both a and b of one unsigned integer type, `bool` or a named field | a if c holds, otherwise b | None of its own. Both a and b are evaluated, so a trap in either one always happens. |
+| `checked_add(a, b)`, `checked_sub`, `checked_mul` on one type `uN` | `Checked<uN>`. `ok` says whether the exact result fits and `v` is the result modulo 2ᴺ. | None |
+| `saturating_add(a, b)`, `saturating_sub`, `saturating_mul` on one type `uN` | `uN`. The exact result, or the nearest bound 0 or 2ᴺ − 1 if it does not fit. | None |
+| `len(x)` for `bytes` or `[T; N]` | The number of elements as a `u64`. The argument is evaluated. | None of its own |
+| `target_isa()` | The instruction set of the selected target as a `u16`, which is 2 for `vm-isa-2` | None |
+| `declassify(e, "reason")` | e, under E11 | None of its own |
+
+`Checked<T>` is a built-in structure with the fields `ok: bool` and `v: T`. Its name can be written as a type. A program cannot construct one with a literal.
+
+An unsuffixed literal takes the type of the other value operand. If both are unsuffixed, `select` and `saturating_*` use the expected type. `checked_*` then uses `u64`.
+
+Signed integers, structures, arrays and `bytes` are type errors except where the table names them. A constant initializer may call `len` and no other function here. A call to a built-in is not a statement of its own.
+
+Every function in the table runs in constant time and is no sink of E10. The result is secret if any argument is. This includes `ok`, so branching on it needs a release. The exceptions are `declassify` under E11, `len` and `target_isa()`, whose results are public. The interpreter returns the same `target_isa()` as the target it is compared with, as V3 requires.
+
+```milkybar
+test "built-in results" {
+    let sum = checked_add(255u8, 1);
+    assert(!sum.ok && sum.v == 0);
+    assert(checked_sub(0u16, 1).v == 65535);
+    assert(saturating_add(250u8, 10) == 255);
+    assert(saturating_sub(3u8, 10) == 0);
+    assert(select(false, 7u8, 9) == 9);
+    assert(len([1u8, 2, 3]) == 3);
+}
+```
+
+**X8. Target.** A built-in is never shadowed and never ignored. The names in X7 and the free functions in X9 are items of every module. Under N2 reject a function, constant, table, type, trait or import alias with such a name. This includes the type name `Checked`. Under N5 reject a role helper with such a name. The same holds in an imported module, exported or not. Report L0202 at the declaration, even if nothing calls it.
+
+An unqualified call to such a name therefore always means the built-in. `alias::len(b)` never resolves.
+
+Local variables, parameters, structure fields and associated functions may use the names. A call never refers to a local variable, so `select(true, 1u64, select)` calls the built-in with a local as its last argument. The associated functions in X9 are found through their field type and reserve nothing. A module may declare its own `reduce`.
+
+Adding a built-in reserves a name that programs may already use. It needs a new rule, never a silent change.
+
+**X9. Target.** A named field F with modulus m has these built-ins. Let K be the encoded `SIZE` of M25.
+
+| Call | Result | Trap |
+|---|---|---|
+| `inv(x)` | The inverse of x | x = 0, as a division by zero |
+| `try_inv(x)` | `Checked<F>`, with `ok` false and `v` 0 for x = 0 | None |
+| `sqrt(x)` | `Checked<F>`. The root whose canonical value is even, or `ok` false and `v` 0 if x is not a square. | None |
+| `pow(x, e)` with `e: u256` | x to the power e, and 1 for e = 0 | None |
+| `to_u256(x)` | The canonical value as a `u256` | None |
+| `to_le_bytes(x)`, `to_be_bytes(x)` | The canonical value as `[u8; K]` in the named byte order | None |
+| `F::from_u256(n)` | `Checked<F>`, with `ok` false and `v` 0 unless n < m | None |
+| `F::from_le_bytes(b)`, `F::from_be_bytes(b)` with `b: [u8; K]` | The same for the integer in b | None |
+| `F::reduce(n)` with `n: u256` | n modulo m | None |
+| `F::reduce_wide(lo, hi)` on two `u256` values | hi · 2²⁵⁶ + lo modulo m | None |
+| `F::reduce_le_bytes(b)`, `F::reduce_be_bytes(b)` with `b: [u8; 2 * K]` | The integer in b modulo m | None |
+
+The operand of a free function must be a field value. For an imported field write `alias::F::reduce(n)`. Reject another member name. M22 extends the widths of the exponent and of `reduce`. The other functions that name `u256` need a modulus of at most 256 bits. A constant initializer cannot call any of these functions.
+
+All of them run in constant time and are no sinks, except that the operand of `inv` must be public. For a secret use `try_inv`. Each result is secret if an argument is. Releasing the `ok` of a `try_inv` says that the value was not zero, so the reason should state why that is harmless.
+
+### Byte buffers
+
+**X10. Target.** Three types hold bytes. They never convert implicitly. Comparing or joining two different ones is a type error, even with the same content.
+
+| | `bytes` | `[u8; N]` | `Bytes<N>` |
+|---|---|---|---|
+| Purpose | Data of any length inside a computation | A fixed array under T2 | A protocol value of fixed width |
+| Length | Known at run time, may be 0 | Part of the type, may be 0 | Part of the type, 1 through 65,536 |
+| Message, draw or persistent field | No | Yes | Yes |
+| Join | `a + b` | No | `a ++ b` under X3 |
+| Slice | Run-time bounds, a `bytes` | No | Constant bounds and not empty, a `Bytes<hi - lo>` |
+| Index and `len` | Yes | Yes | No |
+| `==` | Stops at the first difference, a sink of E10 | Constant time | Equal widths only, constant time |
+
+L4 gives the type of a byte literal. The other operand of `==` or `+` and a `bytes` parameter count as an expected type. Every operand of `+` that is a literal is a `bytes`. A `let` without a type gives `Bytes<N>`, so write `let pad: bytes = b"\x80";` for a buffer. `b""` needs the expected type.
+
+A structure or an array may contain `bytes`. A target that cannot represent this must report it as unsupported at the type, never change the meaning. A `bytes` in a message or a persistent field is an unbounded layout under R6 and is rejected.
+
+**X11. Target.** These are the operations on a `bytes` value b of length n.
+
+| Expression | Result | Trap |
+|---|---|---|
+| `len(b)` | n as a `u64` | None |
+| `b[i]` | The `u8` at zero-based index i | Index out of bounds if i ≥ n |
+| `b[lo..hi]` | A new buffer with the bytes from lo up to but not including hi | Slice out of bounds unless lo ≤ hi ≤ n |
+| `a + b` | A new buffer of length `len(a) + n` | None of its own |
+| `a == b`, `a != b` | Whether length and content agree | None |
+| `b[i] = v;` for a `let mut` b and `v: u8` | Replaces one byte, the length stays n | Index out of bounds if i ≥ n |
+
+An index and each slice bound may have any unsigned type of its own. A value above 64 bits is out of bounds and is never truncated. Both bounds of a slice are written. `b[n..n]` is empty and valid. The length is not part of the type, so even a constant bound that is too large traps when it executes.
+
+An assignment evaluates v, then i, then checks the index. A slice evaluates b, lo and hi, then checks the bounds. Buffers have no order, no `as`, no arithmetic other than joining, and no assignment to a slice or past the end. Extend a buffer by joining. A buffer that outgrows the memory of the profile ends with resource exhaustion under V2, never with a shortened value.
+
+A constant may be a `bytes` literal, join, slice or `len`. A constant cannot index a buffer.
+
+**X12. Target.** Buffers are values under T1. Binding, passing, returning, slicing and joining copy the content. A slice never aliases its source, so a later assignment to either one does not change the other. An implementation may share storage only if no program can observe it.
+
+Convert explicitly and check the length first. Between `bytes` and `[u8; N]`, copy the bytes in a loop, as `fixed` does below. Between `Bytes<N>` and `[u8; N]`, use the `Codec` functions of M25. No conversion pads or truncates.
+
+```milkybar
+fn frame(tag: u8, body: bytes) -> bytes {
+    let head: bytes = b"\x00";
+    let mut out = head + body;
+    out[0] = tag;
+    return out;
+}
+
+fn fixed(b: bytes) -> [u8; 4] {
+    assert(len(b) == 4u64);
+    let mut out = [0u8; 4];
+    for i in 0u64..4u64 {
+        out[i] = b[i];
+    }
+    return out;
+}
+
+test "frames" {
+    let body: bytes = b"AB";
+    let framed = frame(7u8, body);
+    assert(framed == b"\x07AB");
+    assert(framed[1..3] == body);
+    assert(len(framed) == 3);
+    assert(fixed(b"wxyz") == [119u8, 120, 121, 122]);
+}
+```
+
+| Change | Observation |
+|---|---|
+| `fixed(b"xyz")` | The assertion fails |
+| `framed[1..4]` | Slice out of bounds |
+| `framed[2..1]` | Slice out of bounds |
+| `framed[3]` | Index out of bounds |
+| Return b from `fixed` | Type error, expected `[u8; 4]` and found `bytes` |
+
+The label of a buffer covers its content under E10. Its length is public, so a program must not choose a length from a secret. The sinks for branches and slice bounds enforce this.
 
 ## Effects
 
@@ -2702,7 +2839,7 @@ Use each case as a separate test. Unless stated otherwise each mutation starts f
 | C41 | Target · T4 | Remove the Declined match arm | Non-exhaustive match naming the missing variant |
 | C42 | Target · O3 | Pass a two-coordinate argument to the three-column example across a module boundary | Primary argument site, related matrix declaration, both dimensions |
 
-### Module labels
+### Labels, built-ins and buffers
 
 | ID | Scope and rule | Input or change | Expected observation |
 |---|---|---|---|
@@ -2711,6 +2848,11 @@ Use each case as a separate test. Unless stated otherwise each mutation starts f
 | C92 | Target · E10 | Store a secret in one field of a structure and in one array element, then branch on the other field and the other element. Branch in a loop on a variable that the same loop later sets to a secret. Assign a secret to a `public` variable after an inner block declares the same name. | The field is accepted. The element and the loop variable are L0401. The assignment is L0409. |
 | C93 | Target · E11 | Release a structure with a `secret` field and branch on the field. Release the field instead. Omit the reason, use `""`, release a constant expression and release inside a constant. | L0401, then accepted. L0410 twice, a warning L0412, then rejected. |
 | C94 | Target · E10, E12 | Import `std/prims.mb` and pass a secret scalar to `prim_sw_smul_vt`, then to `prim_sw_smul`. Separately import a function that releases its argument and audit the root. | L0407 at the first call. The second is accepted. The audit lists the release in the imported file. |
+| C95 | Target · X7 | Run the built-in results test in the interpreter and the VM. Evaluate `select(true, 1u64, 1u64 / z)` with z = 0. Branch on the `ok` of a `checked_add` with a secret operand. | The test passes in both. Division by zero. L0401. |
+| C96 | Target · X8, N2, N5 | Declare a function `len`, then `select`, in the root, in an imported module and as a role helper, without calling it. Name an alias `len` and a structure `Checked`. Name a local `select` and call `select(true, 1u64, select)`. | Every declaration is rejected with L0202 at its own site. The local is accepted and the call returns 1. |
+| C97 | Target · X9 | In the 17-element field evaluate `sqrt(2)`, `sqrt(3)`, `try_inv(0)`, `inv(0)` and `F::from_u256(17u256)`. For modulus 3329 evaluate `to_be_bytes(258)` and `to_le_bytes(258)`. Call `inv` on a secret. | 6 with `ok` true, then `ok` false and 0 twice, then a trap, then `ok` false and 0. `[1, 2]` and `[2, 1]`. L0427. |
+| C98 | Target · X11, X12 | Run the frames test and each change to it. Index with the `u256` value 2⁶⁴. Copy a buffer, take a slice of it and change the copy. | The listed observations in the interpreter and the VM. Index out of bounds. The original and the slice keep their bytes. |
+| C99 | Target · L4, X10 | Use `b"abc"` where `bytes`, `[u8; 3]`, `Bytes<3>` and `[u8; 2]` are expected. Slice a `[u8; 3]`, join a `bytes` with a `[u8; 3]` and put a `bytes` in a message. | The first three are accepted. All others are type errors before execution. |
 
 ### Draft 0.3 acceptance cases
 
@@ -2760,7 +2902,7 @@ Use each case as a separate test. Unless stated otherwise each mutation starts f
 
 | Area | Decision | Rules | Cases |
 |---|---|---|---|
-| Module labels | Labels outside type identity, sinks checked through every call, releases listed by `audit` | [E9–E12](#secrecy-labels) | C90–C94 |
+| Module labels, built-ins and buffers | Labels outside type identity, sinks checked through every call, releases listed by `audit`, reserved built-in names, buffers as values without implicit conversion | [E9–E12](#secrecy-labels), [X7–X9](#built-in-functions) and [X10–X12](#byte-buffers) | C90–C99 |
 | Numeric precision | Fixed compile-time widths with profile limits and one execution budget | [T6–T8](#wide-integers) | C43–C46 |
 | Role composition | Static families, named peers, replay by default and opt-in FIFO | [H5–H9](#role-families-and-composition) | C47–C52 |
 | Sampling | Explicit uniform sampling with replacement, versioned replay and counted exclusions | [F6–F8](#reproducible-sampling) | C53–C56 |
