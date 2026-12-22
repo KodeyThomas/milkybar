@@ -1524,6 +1524,40 @@ test \"other\" { assert K::X != K::Y; }
 }
 
 #[test]
+fn only_an_input_without_an_enumeration_is_blamed() {
+    let ws = Workspace::new("mixed-property");
+    let types = "field Q = 17u256;\nenum Side { L, R }\nenum Held { One(u8), None }\n";
+    for (inputs, stage, code, message) in [
+        (
+            "o: Side, q: Q",
+            "lower",
+            "L0462",
+            "unsupported parameter type `Q`",
+        ),
+        (
+            "h: Held, o: Side",
+            "lower",
+            "L0462",
+            "unsupported parameter type `Held`",
+        ),
+        (
+            "o: Side, b: [u8; 4]",
+            "property",
+            "L0460",
+            "property `mixed` is unchecked: inputs like `b: [u8; 4]` cannot be enumerated",
+        ),
+    ] {
+        ws.write(
+            "p.mb",
+            &format!("{types}property mixed({inputs}) {{ assert o == o; }}\n"),
+        );
+        let stream = ws.stream("test p.mb --unified");
+        assert_eq!(stream.sites(), [(stage, code, 4, 10)], "{inputs}");
+        assert_eq!(stream.diagnostics[0].message, message);
+    }
+}
+
+#[test]
 fn a_property_over_a_field_is_unchecked() {
     let ws = Workspace::new("field-property");
     ws.write(

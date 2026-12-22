@@ -9,6 +9,7 @@ use std::collections::HashMap;
 use std::fmt::Write;
 use std::path::Path;
 use std::process;
+use std::slice;
 use std::time::Instant;
 
 use milkybar_core::codes;
@@ -780,13 +781,12 @@ impl Compiler<'_> {
 
     fn with_flat_properties(
         &self,
-        has_cases: impl Fn(&ir::FuncDef) -> bool,
+        has_cases: impl Fn(&[(String, ir::Type)]) -> bool,
     ) -> Cow<'_, ir::Program> {
         let mut program = Cow::Borrowed(self.program);
         for (at, property) in (self.first_property()..).zip(self.property_functions()) {
-            if has_cases(property)
-                && let Some(flat) = flat_entry(property, &self.program.structs)
-            {
+            let is_taken = |input: &_| has_cases(slice::from_ref(input));
+            if let Some(flat) = flat_entry(property, &self.program.structs, is_taken) {
                 program.to_mut().funcs[at] = flat;
             }
         }
@@ -795,8 +795,7 @@ impl Compiler<'_> {
 
     fn properties(&self, lowering: &mut Lowering) -> HashMap<&str, Lowered> {
         let structs = &self.program.structs;
-        let program =
-            self.with_flat_properties(|property| Domain::new(&property.params, structs).is_ok());
+        let program = self.with_flat_properties(|inputs| Domain::new(inputs, structs).is_ok());
         (self.property_functions().iter())
             .filter_map(|property| {
                 let lowered = self.function(lowering, &program, &property.name)?;
@@ -807,10 +806,10 @@ impl Compiler<'_> {
 
     fn sampled_properties(&self, lowering: &mut Lowering) -> HashMap<&str, Lowered> {
         let has_samples =
-            |property: &ir::FuncDef| Sampler::new(self.program, &property.params).is_ok();
+            |inputs: &[(String, ir::Type)]| Sampler::new(self.program, inputs).is_ok();
         let program = self.with_flat_properties(has_samples);
         (self.property_functions().iter())
-            .filter(|property| has_samples(property))
+            .filter(|property| has_samples(&property.params))
             .filter_map(|property| {
                 let lowered = self.function(lowering, &program, &property.name)?;
                 Some((property.name.as_str(), lowered))

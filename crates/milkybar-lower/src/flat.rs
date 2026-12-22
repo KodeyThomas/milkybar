@@ -18,10 +18,16 @@ fn is_flat(params: &Params) -> bool {
     params.iter().all(|(_, ty)| is_entry_type(ty))
 }
 
-/// `func` with each field element, structure and array among its parameters taken apart into
-/// parameters that an entry can have, or none if there is nothing to take apart.
-pub fn flat_entry(func: &FuncDef, structs: &[StructDef]) -> Option<FuncDef> {
-    if is_flat(&func.params) {
+/// `func` with each field element, structure and array among its parameters that `is_taken`
+/// accepts taken apart into parameters that an entry can have, or none if there is nothing to
+/// take apart.
+pub fn flat_entry(
+    func: &FuncDef,
+    structs: &[StructDef],
+    is_taken: impl Fn(&(String, Type)) -> bool,
+) -> Option<FuncDef> {
+    let is_kept = |param: &(String, Type)| is_entry_type(&param.1) || !is_taken(param);
+    if func.params.iter().all(is_kept) {
         return None;
     }
     let mut flat = Flat {
@@ -30,8 +36,8 @@ pub fn flat_entry(func: &FuncDef, structs: &[StructDef]) -> Option<FuncDef> {
         params: Vec::with_capacity(func.params.len()),
     };
     let mut stmts = Vec::new();
-    for (name, ty) in &func.params {
-        if is_entry_type(ty) {
+    for param @ (name, ty) in &func.params {
+        if is_kept(param) {
             flat.params.push((name.clone(), ty.clone()));
             continue;
         }
@@ -109,7 +115,8 @@ impl Flat<'_> {
     }
 }
 
-/// The arguments of `flat_entry(func, ..)` that stand for `args`, the arguments of `func`.
+/// The arguments of `flat_entry(func, ..)` that stand for `args`, the arguments of `func`, if it
+/// takes every parameter.
 pub fn flat_args<'a>(
     params: &Params,
     structs: &[StructDef],
