@@ -3,7 +3,9 @@ mod stmt;
 
 use std::collections::HashSet;
 
-use milkybar_lang::ast::{BinOp, Block, Expr, FuncDef, Param, Place, Stmt, StructDef, Type, UnOp};
+use milkybar_lang::ast::{
+    BinOp, Block, Expr, FuncDef, Generics, Param, Place, Stmt, StructDef, Type, UnOp,
+};
 use milkybar_lang::ir::Builtin;
 use milkybar_lang::preview::Checked;
 use milkybar_lang::{
@@ -281,6 +283,7 @@ impl Layout {
                 items.structs.push(StructDef {
                     public: false,
                     name: state_name(role),
+                    generics: Generics::default(),
                     fields: (role.state.iter().zip(reprs).zip(&role.labels))
                         .map(|((v, repr), label)| {
                             let ty = if label.secret {
@@ -407,6 +410,7 @@ impl EntryItem<'_> {
             items.structs.push(StructDef {
                 public: false,
                 name: out_name.clone(),
+                generics: Generics::default(),
                 fields: vec![
                     ("state".into(), secret(len), at.0),
                     ("outbox".into(), outbox, at.0),
@@ -439,6 +443,7 @@ impl EntryItem<'_> {
         items.funcs.push(FuncDef {
             public: false,
             name: entry.symbol.clone(),
+            generics: Generics::default(),
             params,
             ret,
             body: Block { stmts, span: at.0 },
@@ -564,6 +569,7 @@ fn on_state(e: &ir::Expr, program: &ir::Program, locals: &[&str]) -> Result<Expr
             } else {
                 function.name().into()
             },
+            const_args: Vec::new(),
             args: args.iter().map(on_state).collect::<Result<_, _>>()?,
             span: *span,
         },
@@ -574,6 +580,7 @@ fn on_state(e: &ir::Expr, program: &ir::Program, locals: &[&str]) -> Result<Expr
             ..
         } => Expr::Call {
             name: builtin.name().into(),
+            const_args: Vec::new(),
             args: args.iter().map(on_state).collect::<Result<_, _>>()?,
             span: *span,
         },
@@ -616,6 +623,7 @@ fn on_state(e: &ir::Expr, program: &ir::Program, locals: &[&str]) -> Result<Expr
             name, args, span, ..
         } => Expr::Call {
             name: name.clone(),
+            const_args: Vec::new(),
             args: (args.iter()).map(on_state).collect::<Result<_, _>>()?,
             span: *span,
         },
@@ -788,6 +796,7 @@ impl At {
     fn call(self, name: String, arg: Expr) -> Expr {
         Expr::Call {
             name,
+            const_args: Vec::new(),
             args: vec![arg],
             span: self.0,
         }
@@ -904,6 +913,7 @@ mod tests {
             (codes::RECURSION, |items| {
                 let call = Expr::Call {
                     name: "A_step_s_0".into(),
+                    const_args: Vec::new(),
                     args: Vec::new(),
                     span: AT.0,
                 };

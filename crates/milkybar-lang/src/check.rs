@@ -1,22 +1,25 @@
+mod generic;
 mod length;
 mod setup;
 
 use std::cmp::Ordering;
-use std::collections::{HashMap, HashSet};
+use std::collections::{BTreeMap, HashMap, HashSet};
 
 use crate::ast::{self, BinOp, UnOp};
 use crate::codes;
-use crate::constant::Size;
+use crate::constant::{NormalForm, Size};
 use crate::field;
 use crate::int::IntType;
 use crate::ir::{self, Builtin, ConstValue, FieldFn, IntFn};
 use crate::pretty::binop_str;
 use crate::preview::{Action, Local, Protocol, RoleBlock, Send, SetupItem, Step, Verify};
-use crate::span::{Diagnostic, Span};
+use crate::span::{Diagnostic, Severity, Span};
 use crate::types::{Bits, Label, Type};
 use crate::u256::U256;
 use crate::value::bytes_words;
 
+pub(crate) use generic::NamedInstance;
+use generic::{Binding, Instance};
 use length::Item;
 
 pub const MAX_CONST_WORDS: u64 = 1 << 16;
@@ -44,8 +47,45 @@ pub fn check(ast: &ast::Program) -> Result<ir::Program, Vec<Diagnostic>> {
 pub(crate) fn check_mixed(
     ast: &ast::Program,
     protocols: &[Protocol<ast::Stmt, ast::Type>],
-) -> Result<(ir::Program, Vec<Protocol>), Vec<Diagnostic>> {
-    Checker::<u64>::new(ast, None).run(protocols)
+) -> Result<Mixed, Vec<Diagnostic>> {
+    check_program(ast, None, protocols)
+}
+
+pub(crate) fn check_again(
+    ast: &ast::Program,
+    known_instances: &[NamedInstance],
+) -> Result<ir::Program, Vec<Diagnostic>> {
+    let mut checker = Checker::<u64>::new(ast, None);
+    checker.known_instances = known_instances;
+    checker.run(&[]).map(|checked| checked.program)
+}
+
+fn check_program(
+    ast: &ast::Program,
+    field_slots: Option<&[usize]>,
+    protocols: &[Protocol<ast::Stmt, ast::Type>],
+) -> Result<Mixed, Vec<Diagnostic>> {
+    let is_generic = ast.funcs.iter().any(|f| !f.generics.is_empty())
+        || ast.structs.iter().any(|s| !s.generics.is_empty());
+    if !is_generic {
+        return Checker::<u64>::new(ast, field_slots).run(protocols);
+    }
+    let definitions = Checker::<NormalForm>::new(ast, field_slots)
+        .run(protocols)?
+        .program;
+    let is_in_definition = |d: &Diagnostic| {
+        let generic = ast.funcs.iter().filter(|f| !f.generics.is_empty());
+        let mut bodies = generic.map(|f| f.body.span);
+        bodies.any(|body| body.start <= d.span.start && d.span.end <= body.end)
+    };
+    let mut leaks = crate::secrecy::check(&definitions);
+    leaks.retain(|d| d.severity == Severity::Error && is_in_definition(d));
+    if !leaks.is_empty() {
+        return Err(leaks);
+    }
+    let mut checked = Checker::<u64>::new(ast, field_slots).run(protocols)?;
+    checked.program.warnings = definitions.warnings;
+    Ok(checked)
 }
 
 pub(crate) fn check_ordered(
@@ -55,8 +95,7 @@ pub(crate) fn check_ordered(
     if !ast.imports.is_empty() {
         return Err(ast.imports.iter().map(unresolved_import).collect());
     }
-    let (program, _) = Checker::<u64>::new(ast, Some(slots)).run(&[])?;
-    Ok(program)
+    check_program(ast, Some(slots), &[]).map(|checked| checked.program)
 }
 
 fn unresolved_import(i: &ast::Import) -> Diagnostic {
@@ -87,7 +126,18 @@ fn const_int_type<N>(v: &ConstValue) -> Option<Type<N>> {
 
 type Typed<N> = Protocol<ir::Stmt<N>, Type<N>>;
 type TypedItem<N> = SetupItem<ir::Stmt<N>, Type<N>>;
-type Outcome<N> = Result<(ir::Program<N>, Vec<Typed<N>>), Vec<Diagnostic>>;
+
+pub(crate) struct Mixed<N = u64> {
+    pub program: ir::Program<N>,
+    pub protocols: Vec<Typed<N>>,
+    pub instances: Vec<NamedInstance>,
+}
+
+#[derive(Debug, Clone)]
+struct Signature<N> {
+    params: Vec<Type<N>>,
+    ret: Type<N>,
+}
 
 #[derive(Debug, Clone)]
 struct LocalInfo<N> {
@@ -153,6 +203,16 @@ struct Checker<'a, N> {
     struct_decls: Vec<&'a ast::StructDef>,
     checked: Vec<(Type<N>, usize)>,
 
+    generic_structs: HashMap<&'a str, usize>,
+    generic_fns: HashMap<&'a str, &'a ast::FuncDef>,
+    bound: Vec<Binding>,
+    instance_ids: BTreeMap<(usize, Vec<NormalForm>), usize>,
+    instance_args: HashMap<usize, (usize, Vec<NormalForm>)>,
+    instances: Vec<Instance<'a>>,
+    instance: Option<usize>,
+    nesting: usize,
+    known_instances: &'a [NamedInstance],
+
     fields: Vec<ir::FieldDef>,
     field_ids: HashMap<String, usize>,
     field_ok: Vec<bool>,
@@ -164,10 +224,9 @@ struct Checker<'a, N> {
     settled: HashSet<Item>,
     unsettled: bool,
 
-    fn_sigs: HashMap<String, (Vec<Type<N>>, Type<N>)>,
+    fn_sigs: HashMap<String, Signature<N>>,
     fn_labels: HashMap<String, ir::Labels>,
     fn_spans: HashMap<String, Span>,
-    fn_bodies: HashMap<String, (Vec<ast::Param>, ast::Type, &'a ast::Block)>,
 
     top_names: HashSet<String>,
 
@@ -187,6 +246,15 @@ impl<'a, N: Size> Checker<'a, N> {
             struct_ids: HashMap::new(),
             struct_decls: Vec::new(),
             checked: Vec::new(),
+            generic_structs: HashMap::new(),
+            generic_fns: HashMap::new(),
+            bound: Vec::new(),
+            instance_ids: BTreeMap::new(),
+            instance_args: HashMap::new(),
+            instances: Vec::new(),
+            instance: None,
+            nesting: 0,
+            known_instances: &[],
             fields: Vec::new(),
             field_ids: HashMap::new(),
             field_ok: Vec::new(),
@@ -198,14 +266,16 @@ impl<'a, N: Size> Checker<'a, N> {
             fn_sigs: HashMap::new(),
             fn_labels: HashMap::new(),
             fn_spans: HashMap::new(),
-            fn_bodies: HashMap::new(),
             top_names: HashSet::new(),
             call_edges: HashMap::new(),
             const_budget_words: MAX_CONST_WORDS,
         }
     }
 
-    fn run(mut self, protocols: &[Protocol<ast::Stmt, ast::Type>]) -> Outcome<N> {
+    fn run(
+        mut self,
+        protocols: &[Protocol<ast::Stmt, ast::Type>],
+    ) -> Result<Mixed<N>, Vec<Diagnostic>> {
         self.declare_items();
         if self.unsettled {
             return Err(self.errors);
@@ -220,16 +290,20 @@ impl<'a, N: Size> Checker<'a, N> {
         if self.unsettled {
             return Err(self.errors);
         }
-        let funcs = self.check_functions();
+        let mut funcs = self.check_functions();
         self.check_recursion();
         let tests = self.check_tests();
         let protocols = protocols.iter().map(|p| self.check_protocol(p)).collect();
+        if self.errors.is_empty() {
+            funcs.extend(self.check_instances());
+        }
 
         if self.errors.is_empty() {
             assert!(
                 self.field_ok.iter().all(|ok| *ok),
                 "a field without a modulus is an error"
             );
+            let instances = self.named_instances();
             let program = ir::Program {
                 fields: self.fields,
                 structs: self.structs,
@@ -238,7 +312,11 @@ impl<'a, N: Size> Checker<'a, N> {
                 tests,
                 warnings: self.warnings,
             };
-            Ok((program, protocols))
+            Ok(Mixed {
+                program,
+                protocols,
+                instances,
+            })
         } else {
             Err(self.errors)
         }
@@ -260,8 +338,19 @@ impl<'a, N: Size> Checker<'a, N> {
                 self.field_ok.push(false);
             }
         }
-        for s in &self.ast.structs {
+        for (decl, s) in self.ast.structs.iter().enumerate() {
             if !self.claim_top(&s.name, s.span) {
+                continue;
+            }
+            if !s.generics.is_empty() {
+                if s.name == crate::CHECKED {
+                    self.errors.push(Diagnostic::error(
+                        codes::BUILTIN_REDEFINED,
+                        format!("`{}` is a built-in and cannot be redefined", s.name),
+                        s.span,
+                    ));
+                }
+                self.generic_structs.insert(&s.name, decl);
                 continue;
             }
             let id = self.structs.len();
@@ -294,29 +383,44 @@ impl<'a, N: Size> Checker<'a, N> {
             if !self.claim_top(&f.name, f.span) || self.parameter_length(f) {
                 continue;
             }
-            let mut params = Vec::new();
-            let mut labels = ir::Labels::default();
-            for p in &f.params {
-                if let Some((t, label)) = self.resolve_declared(&p.ty, p.span) {
-                    params.push(t);
-                    labels.params.push(label);
+            self.fn_spans.insert(f.name.clone(), f.span);
+            if !f.generics.is_empty() {
+                self.generic_fns.insert(&f.name, f);
+                if !N::SYMBOLIC {
+                    continue;
                 }
             }
-            let (ret, ret_label) = self
-                .resolve_declared(&f.ret, f.span)
-                .unwrap_or((Type::Unit, None));
-            labels.ret = ret_label;
-            self.fn_labels.insert(f.name.clone(), labels);
-            self.fn_sigs
-                .insert(f.name.clone(), (params.clone(), ret.clone()));
-            self.fn_spans.insert(f.name.clone(), f.span);
-            self.fn_bodies
-                .insert(f.name.clone(), (f.params.clone(), f.ret.clone(), &f.body));
+            self.define(&f.generics, |this| {
+                let (signature, labels) = this.resolve_signature(f);
+                this.fn_labels.insert(f.name.clone(), labels);
+                this.fn_sigs.insert(f.name.clone(), signature);
+            });
         }
+    }
+
+    fn resolve_signature(&mut self, f: &ast::FuncDef) -> (Signature<N>, ir::Labels) {
+        let mut params = Vec::new();
+        let mut labels = ir::Labels::default();
+        for p in &f.params {
+            if let Some((t, label)) = self.resolve_declared(&p.ty, p.span) {
+                params.push(t);
+                labels.params.push(label);
+            }
+        }
+        let (ret, ret_label) = self
+            .resolve_declared(&f.ret, f.span)
+            .unwrap_or((Type::Unit, None));
+        labels.ret = ret_label;
+        (Signature { params, ret }, labels)
     }
 
     fn resolve_struct(&mut self, id: usize) {
         let s = self.struct_decls[id];
+        self.check_predicates(&s.generics);
+        self.structs[id] = self.struct_fields(s);
+    }
+
+    fn struct_fields(&mut self, s: &ast::StructDef) -> ir::StructDef<N> {
         let mut fields = Vec::new();
         let mut labels = Vec::new();
         let mut seen: HashSet<&str> = HashSet::new();
@@ -334,8 +438,11 @@ impl<'a, N: Size> Checker<'a, N> {
                 labels.push(label);
             }
         }
-        self.structs[id].fields = fields;
-        self.structs[id].labels = labels;
+        ir::StructDef {
+            name: s.name.clone(),
+            fields,
+            labels,
+        }
     }
 
     fn claim_top(&mut self, name: &str, span: Span) -> bool {
@@ -408,7 +515,9 @@ impl<'a, N: Size> Checker<'a, N> {
     }
 
     fn is_type(&self, name: &str) -> bool {
-        self.struct_ids.contains_key(name) || self.field_ids.contains_key(name)
+        self.struct_ids.contains_key(name)
+            || self.generic_structs.contains_key(name)
+            || self.field_ids.contains_key(name)
     }
 
     fn resolve_type(&mut self, t: &ast::Type, span: Span) -> Option<Type<N>> {
@@ -426,10 +535,14 @@ impl<'a, N: Size> Checker<'a, N> {
                 let inner = self.resolve_type(inner, span)?;
                 Some(self.checked_type(inner))
             }
-            ast::Type::Named(name) => match self.struct_ids.get(name) {
-                Some(&id) => Some(Type::Struct(id)),
+            ast::Type::Instance(name, args) => self.struct_type(name, args, span),
+            ast::Type::Named(name) => match self.named_struct(name, span) {
+                Some(id) => Some(Type::Struct(id)),
                 None if self.field_ids.contains_key(name) => {
                     Some(Type::Field(self.field_ids[name]))
+                }
+                None if self.generic_structs.contains_key(name.as_str()) => {
+                    self.struct_type(name, &[], span)
                 }
                 None => {
                     let error = Diagnostic::error(
@@ -772,12 +885,17 @@ impl<'a, N: Size> Checker<'a, N> {
         scope: &Scope<N>,
         edges: &mut Vec<String>,
     ) -> Option<(ir::Expr<N>, ir::Expr<N>)> {
-        if is_untyped_int_literal(a) && !is_untyped_int_literal(b) {
+        if self.is_unsuffixed(a, scope) && !self.is_unsuffixed(b, scope) {
             let y = self.check_expr(b, None, scope, edges)?;
             let x = self.check_expr(a, Some(ir::expr_type(&y)), scope, edges)?;
             return Some((x, y));
         }
-        let x = self.check_expr(a, literal_width(a, expected), scope, edges)?;
+        let x = self.check_expr(
+            a,
+            self.unsuffixed_type(a, expected.as_ref(), scope),
+            scope,
+            edges,
+        )?;
         let y = self.check_expr(b, Some(ir::expr_type(&x)), scope, edges)?;
         Some((x, y))
     }
@@ -1085,6 +1203,19 @@ impl<'a, N: Size> Checker<'a, N> {
                 Some(ConstValue::Unit)
             }
             ast::Expr::Local { name, span } => {
+                if self.binding(name).is_some() {
+                    self.errors.push(
+                        Diagnostic::error(
+                            codes::NOT_CONSTANT,
+                            format!("the constant parameter `{name}` cannot be used here"),
+                            *span,
+                        )
+                        .with_help(
+                            "combine it with `+ - * / %`, `bit_len(..)` and `word_bits(..)` only",
+                        ),
+                    );
+                    return None;
+                }
                 let Some(value) = self.constant(name).map(|c| c.value.clone()) else {
                     if self.field_slots.is_none() && self.const_ids.contains_key(name) {
                         return None;
@@ -1186,7 +1317,11 @@ impl<'a, N: Size> Checker<'a, N> {
                 }
             }
             ast::Expr::StructLit { name, fields, span } => {
-                let id = *self.struct_ids.get(name)?;
+                let id = if let Some(&decl) = self.generic_structs.get(name.as_str()) {
+                    self.struct_literal(decl, fields, expected, &Scope::new(), *span)?
+                } else {
+                    self.named_struct(name, *span)?
+                };
                 let sdef = self.structs[id].clone();
                 let mut ordered: Vec<Option<ConstValue>> = vec![None; sdef.fields.len()];
                 let mut seen = HashSet::new();
@@ -1611,58 +1746,65 @@ impl<'a, N: Size> Checker<'a, N> {
     fn check_functions(&mut self) -> Vec<ir::FuncDef<N>> {
         let mut out = Vec::new();
         for f in &self.ast.funcs {
-            let Some((param_types, ret)) = self.fn_sigs.get(&f.name).cloned() else {
-                continue;
-            };
-            let mut scope = Scope::new();
-            for (p, t) in f.params.iter().zip(&param_types) {
-                if !scope.declare(
-                    &p.name,
-                    LocalInfo {
-                        ty: t.clone(),
-                        mutable: false,
-                    },
-                ) {
-                    self.errors.push(Diagnostic::error(
-                        codes::DUPLICATE,
-                        format!("duplicate parameter name `{}`", p.name),
-                        p.span,
-                    ));
-                }
+            if let Some(signature) = self.fn_sigs.get(&f.name).cloned() {
+                self.bound = generic::symbolic(&f.generics);
+                out.push(self.check_function(f, f.name.clone(), signature));
             }
-            let mut edges = Vec::new();
-            let errors = self.errors.len();
-            let mut body = self.check_block(&f.body, &ret, &mut scope, &mut edges);
-            self.drop_repeated_unknown_names(errors);
-            if !ret.is_unit() && errors == self.errors.len() && !block_returns(&body) {
-                self.errors.push(Diagnostic::error(
-                    codes::MISSING_RETURN,
-                    format!(
-                        "function `{}` must return a value of type `{}` on all paths",
-                        f.name,
-                        self.type_str(&ret)
-                    ),
-                    f.span,
-                ));
-            }
-            self.call_edges.insert(f.name.clone(), edges);
-            let params: Vec<_> = f
-                .params
-                .iter()
-                .zip(&param_types)
-                .map(|(p, t)| (p.name.clone(), t.clone()))
-                .collect();
-            self.annotate_bounds(&params, &mut body);
-            out.push(ir::FuncDef {
-                labels: self.fn_labels.remove(&f.name).unwrap_or_default(),
-                name: f.name.clone(),
-                params,
-                ret,
-                body,
-                span: f.span,
-            });
         }
+        self.bound.clear();
         out
+    }
+
+    fn check_function(
+        &mut self,
+        f: &ast::FuncDef,
+        name: String,
+        signature: Signature<N>,
+    ) -> ir::FuncDef<N> {
+        let Signature {
+            params: param_types,
+            ret,
+        } = signature;
+        let mut scope = Scope::new();
+        for (p, t) in f.params.iter().zip(&param_types) {
+            let info = LocalInfo {
+                ty: t.clone(),
+                mutable: false,
+            };
+            if f.generics.position(&p.name).is_some() || !scope.declare(&p.name, info) {
+                self.duplicate_parameter(&p.name, p.span);
+            }
+        }
+        let mut edges = Vec::new();
+        let errors = self.errors.len();
+        let mut body = self.check_block(&f.body, &ret, &mut scope, &mut edges);
+        self.drop_repeated_unknown_names(errors);
+        if !ret.is_unit() && errors == self.errors.len() && !block_returns(&body) {
+            self.errors.push(Diagnostic::error(
+                codes::MISSING_RETURN,
+                format!(
+                    "function `{name}` must return a value of type `{}` on all paths",
+                    self.type_str(&ret)
+                ),
+                f.span,
+            ));
+        }
+        self.call_edges.insert(name.clone(), edges);
+        let params: Vec<_> = f
+            .params
+            .iter()
+            .zip(param_types)
+            .map(|(p, t)| (p.name.clone(), t))
+            .collect();
+        self.annotate_bounds(&params, &mut body);
+        ir::FuncDef {
+            labels: self.fn_labels.remove(&name).unwrap_or_default(),
+            name,
+            params,
+            ret,
+            body,
+            span: f.span,
+        }
     }
 
     fn drop_repeated_unknown_names(&mut self, from: usize) {
@@ -1925,34 +2067,34 @@ impl<'a, N: Size> Checker<'a, N> {
                 body,
                 span,
             } => {
-                let (start, end) = if is_untyped_int_literal(start) && !is_untyped_int_literal(end)
-                {
-                    let end = self.check_expr(end, None, scope, edges)?;
-                    let et = ir::expr_type(&end);
-                    if !et.is_int() {
-                        self.errors.push(Diagnostic::error(
-                            codes::TYPE_MISMATCH,
-                            "loop bounds must be integers",
-                            end.span(),
-                        ));
-                        return None;
-                    }
-                    let start = self.check_expr(start, Some(et), scope, edges)?;
-                    (start, end)
-                } else {
-                    let start = self.check_expr(start, None, scope, edges)?;
-                    let st = ir::expr_type(&start);
-                    if !st.is_int() {
-                        self.errors.push(Diagnostic::error(
-                            codes::TYPE_MISMATCH,
-                            "loop bounds must be integers",
-                            start.span(),
-                        ));
-                        return None;
-                    }
-                    let end = self.check_expr(end, Some(st), scope, edges)?;
-                    (start, end)
-                };
+                let (start, end) =
+                    if self.is_unsuffixed(start, scope) && !self.is_unsuffixed(end, scope) {
+                        let end = self.check_expr(end, None, scope, edges)?;
+                        let et = ir::expr_type(&end);
+                        if !et.is_int() {
+                            self.errors.push(Diagnostic::error(
+                                codes::TYPE_MISMATCH,
+                                "loop bounds must be integers",
+                                end.span(),
+                            ));
+                            return None;
+                        }
+                        let start = self.check_expr(start, Some(et), scope, edges)?;
+                        (start, end)
+                    } else {
+                        let start = self.check_expr(start, None, scope, edges)?;
+                        let st = ir::expr_type(&start);
+                        if !st.is_int() {
+                            self.errors.push(Diagnostic::error(
+                                codes::TYPE_MISMATCH,
+                                "loop bounds must be integers",
+                                start.span(),
+                            ));
+                            return None;
+                        }
+                        let end = self.check_expr(end, Some(st), scope, edges)?;
+                        (start, end)
+                    };
                 let st = ir::expr_type(&start);
                 scope.push();
                 scope.declare(
@@ -2127,6 +2269,8 @@ impl<'a, N: Size> Checker<'a, N> {
                         ty: info.ty.clone(),
                         span: *span,
                     }
+                } else if let Some(binding) = self.binding(name).cloned() {
+                    self.parameter(&binding, expected.as_ref(), *span)?
                 } else if self.const_ids.contains_key(name) {
                     let ty = self
                         .consts
@@ -2216,7 +2360,22 @@ impl<'a, N: Size> Checker<'a, N> {
                 let flow = ExprFlow { scope, edges };
                 self.check_binary(*op, lhs, rhs, *span, expected.clone(), flow)?
             }
-            ast::Expr::Call { name, args, span } if name == crate::TARGET_ISA => {
+            ast::Expr::Call {
+                name,
+                const_args,
+                span,
+                ..
+            } if !const_args.is_empty() && !self.generic_fns.contains_key(name.as_str()) => {
+                self.errors.push(Diagnostic::error(
+                    codes::ARITY,
+                    format!("`{name}` takes no constant arguments"),
+                    *span,
+                ));
+                return None;
+            }
+            ast::Expr::Call {
+                name, args, span, ..
+            } if name == crate::TARGET_ISA => {
                 if !args.is_empty() {
                     self.errors.push(Diagnostic::error(
                         codes::ARITY,
@@ -2232,39 +2391,41 @@ impl<'a, N: Size> Checker<'a, N> {
                     span: *span,
                 }
             }
-            ast::Expr::Call { name, args, span } if self.builtin(name).is_some() => {
+            ast::Expr::Call {
+                name, args, span, ..
+            } if self.builtin(name).is_some() => {
                 let b = self.builtin(name)?;
                 let flow = ExprFlow { scope, edges };
                 self.check_builtin(b, args, *span, expected.clone(), flow)?
             }
-            ast::Expr::Call { name, args, span } => {
-                let Some((params, ret)) = self.fn_sigs.get(name).cloned() else {
-                    self.errors.push(Diagnostic::error(
-                        codes::UNKNOWN_NAME,
-                        format!("unknown function `{name}`"),
-                        *span,
-                    ));
-                    return None;
-                };
-                if args.len() != params.len() {
-                    self.errors.push(Diagnostic::error(
-                        codes::ARITY,
-                        format!(
-                            "`{name}` expects {} argument(s), found {}",
-                            params.len(),
-                            args.len()
-                        ),
-                        *span,
-                    ));
-                    return None;
-                }
+            ast::Expr::Call {
+                name,
+                const_args,
+                args,
+                span,
+            } => {
+                let (name, Signature { params, ret }) =
+                    if let Some(&f) = self.generic_fns.get(name.as_str()) {
+                        self.call_generic(f, const_args, args, expected.as_ref(), scope, *span)?
+                    } else {
+                        let Some(signature) = self.named_function(name, *span) else {
+                            self.errors.push(Diagnostic::error(
+                                codes::UNKNOWN_NAME,
+                                format!("unknown function `{name}`"),
+                                *span,
+                            ));
+                            return None;
+                        };
+                        self.check_arity(name, signature.params.len(), args.len(), *span)?;
+                        (name.clone(), signature)
+                    };
                 let mut checked = Vec::with_capacity(args.len());
-                for (a, p) in args.iter().zip(&params) {
-                    checked.push(self.check_expr(a, Some(p.clone()), scope, edges)?);
+                for (a, p) in args.iter().zip(params) {
+                    checked.push(self.check_expr(a, Some(p), scope, edges)?);
                 }
                 edges.push(name.clone());
                 ir::Expr::Call {
-                    name: name.clone(),
+                    name,
                     args: checked,
                     ret,
                     span: *span,
@@ -2386,7 +2547,14 @@ impl<'a, N: Size> Checker<'a, N> {
                 }
             }
             ast::Expr::StructLit { name, fields, span } => {
-                let Some(&id) = self.struct_ids.get(name) else {
+                let id = if let Some(&decl) = self.generic_structs.get(name.as_str()) {
+                    let operands = fields.iter().map(|(_, e)| e);
+                    self.or_operand_error(operands, scope, |this| {
+                        this.struct_literal(decl, fields, expected.as_ref(), scope, *span)
+                    })?
+                } else if let Some(id) = self.named_struct(name, *span) {
+                    id
+                } else {
                     self.errors.push(Diagnostic::error(
                         codes::UNKNOWN_NAME,
                         format!("unknown struct `{name}`"),
@@ -2440,7 +2608,7 @@ impl<'a, N: Size> Checker<'a, N> {
                     lowered.push((idx, fname.clone(), v));
                 }
                 ir::Expr::StructLit {
-                    name: name.clone(),
+                    name: sdef.name,
                     id,
                     fields: lowered,
                     span: *span,
@@ -2564,6 +2732,44 @@ impl<'a, N: Size> Checker<'a, N> {
         Some(node)
     }
 
+    fn check_arity(&mut self, name: &str, wanted: usize, found: usize, span: Span) -> Option<()> {
+        if wanted == found {
+            return Some(());
+        }
+        self.errors.push(Diagnostic::error(
+            codes::ARITY,
+            format!("`{name}` expects {wanted} argument(s), found {found}"),
+            span,
+        ));
+        None
+    }
+
+    fn is_unsuffixed(&self, e: &ast::Expr, scope: &Scope<N>) -> bool {
+        is_untyped_int_literal(e) || self.is_nat(e, scope)
+    }
+
+    fn unsuffixed_type(
+        &self,
+        e: &ast::Expr,
+        expected: Option<&Type<N>>,
+        scope: &Scope<N>,
+    ) -> Option<Type<N>> {
+        expected
+            .filter(|t| is_numeric(t) && self.has_no_suffix(e, scope))
+            .cloned()
+    }
+
+    fn has_no_suffix(&self, e: &ast::Expr, scope: &Scope<N>) -> bool {
+        match e {
+            ast::Expr::Int { ty, .. } => ty.is_none(),
+            ast::Expr::Unary { operand, .. } => self.has_no_suffix(operand, scope),
+            ast::Expr::Binary { lhs, rhs, .. } => {
+                self.has_no_suffix(lhs, scope) && self.has_no_suffix(rhs, scope)
+            }
+            _ => self.is_nat(e, scope),
+        }
+    }
+
     fn check_int(
         &mut self,
         value: U256,
@@ -2588,7 +2794,8 @@ impl<'a, N: Size> Checker<'a, N> {
     }
 
     fn check_const_index(&mut self, index: &ir::Expr<N>, base: &Type<N>) {
-        if let Type::Array(_, n) = base
+        if self.instance.is_none()
+            && let Type::Array(_, n) = base
             && let Some(n) = n.known()
             && let Some(i) = ir::const_int(&self.consts, index)
             && i >= U256::from_u64(n)
@@ -2602,7 +2809,8 @@ impl<'a, N: Size> Checker<'a, N> {
     }
 
     fn check_const_shift(&mut self, amount: &ir::Expr<N>, ty: &Type<N>) {
-        if let Some(int) = ty.int()
+        if self.instance.is_none()
+            && let Some(int) = ty.int()
             && let Some(k) = ir::const_int(&self.consts, amount)
             && k.shift_amount() >= int.width()
         {
@@ -2652,7 +2860,7 @@ impl<'a, N: Size> Checker<'a, N> {
                         span,
                     });
                 }
-                if is_untyped_int_literal(lhs) && !is_untyped_int_literal(rhs) {
+                if self.is_unsuffixed(lhs, scope) && !self.is_unsuffixed(rhs, scope) {
                     let r = self.check_expr(rhs, None, scope, edges)?;
                     let rt = ir::expr_type(&r);
                     if op == BinOp::Add && rt == Type::Bytes {
@@ -2677,7 +2885,12 @@ impl<'a, N: Size> Checker<'a, N> {
                         span,
                     });
                 }
-                let l = self.check_expr(lhs, literal_width(lhs, &expected), scope, edges)?;
+                let l = self.check_expr(
+                    lhs,
+                    self.unsuffixed_type(lhs, expected.as_ref(), scope),
+                    scope,
+                    edges,
+                )?;
                 let lt = ir::expr_type(&l);
                 if op == BinOp::Add && lt == Type::Bytes {
                     let r = self.check_expr(rhs, Some(Type::Bytes), scope, edges)?;
@@ -2691,8 +2904,12 @@ impl<'a, N: Size> Checker<'a, N> {
                     });
                 }
                 self.check_operand(op, &lt, span)?;
-                let r =
-                    self.check_expr(rhs, literal_width(rhs, &Some(lt.clone())), scope, edges)?;
+                let r = self.check_expr(
+                    rhs,
+                    self.unsuffixed_type(rhs, Some(&lt), scope),
+                    scope,
+                    edges,
+                )?;
                 let rt = ir::expr_type(&r);
                 if rt.is_field() && !is_field_op(op) {
                     self.field_operator(&format!("`{}`", binop_str(op)), span);
@@ -2728,7 +2945,12 @@ impl<'a, N: Size> Checker<'a, N> {
                 })
             }
             BinOp::Shl | BinOp::Shr => {
-                let l = self.check_expr(lhs, literal_width(lhs, &expected), scope, edges)?;
+                let l = self.check_expr(
+                    lhs,
+                    self.unsuffixed_type(lhs, expected.as_ref(), scope),
+                    scope,
+                    edges,
+                )?;
                 let lt = ir::expr_type(&l);
                 if lt.is_field() {
                     self.field_operator(&format!("`{}`", binop_str(op)), span);
@@ -2775,7 +2997,7 @@ impl<'a, N: Size> Checker<'a, N> {
                 })
             }
             BinOp::Eq | BinOp::Ne => {
-                if is_untyped_int_literal(lhs) {
+                if self.is_unsuffixed(lhs, scope) {
                     let r = self.check_expr(rhs, None, scope, edges)?;
                     let rt = ir::expr_type(&r);
                     if !rt.is_equatable() {
@@ -2818,7 +3040,7 @@ impl<'a, N: Size> Checker<'a, N> {
                 }
             }
             BinOp::Lt | BinOp::Le | BinOp::Gt | BinOp::Ge => {
-                if is_untyped_int_literal(lhs) {
+                if self.is_unsuffixed(lhs, scope) {
                     let r = self.check_expr(rhs, None, scope, edges)?;
                     let rt = ir::expr_type(&r);
                     if rt.is_field() {
@@ -2951,20 +3173,6 @@ fn unsigned_value(v: &ConstValue) -> Option<U256> {
 
 fn size_value(n: u64) -> ConstValue {
     ConstValue::Int(U256::from_u64(n), IntType::unsigned(Bits::B64))
-}
-
-fn literal_width<N: Clone>(e: &ast::Expr, expected: &Option<Type<N>>) -> Option<Type<N>> {
-    fn literals_only(e: &ast::Expr) -> bool {
-        match e {
-            ast::Expr::Int { ty, .. } => ty.is_none(),
-            ast::Expr::Unary { operand, .. } => literals_only(operand),
-            ast::Expr::Binary { lhs, rhs, .. } => literals_only(lhs) && literals_only(rhs),
-            _ => false,
-        }
-    }
-    expected
-        .clone()
-        .filter(|t| is_numeric(t) && literals_only(e))
 }
 
 fn is_numeric<N>(t: &Type<N>) -> bool {

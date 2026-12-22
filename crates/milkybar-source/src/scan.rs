@@ -553,6 +553,7 @@ pub enum ExprKind {
     },
     Call {
         name: String,
+        const_args: Vec<Expr>,
         args: Vec<Expr>,
     },
     Field {
@@ -915,6 +916,7 @@ impl<'t> Parser<'t> {
                         expr = Expr {
                             kind: ExprKind::Call {
                                 name: format!("{base}.{field}"),
+                                const_args: Vec::new(),
                                 args,
                             },
                             span: start.merge(self.prev_span()),
@@ -974,7 +976,11 @@ impl<'t> Parser<'t> {
                     let args = self.parse_args()?;
                     let span = start.merge(self.prev_span());
                     expr = Expr {
-                        kind: ExprKind::Call { name, args },
+                        kind: ExprKind::Call {
+                            name,
+                            const_args: Vec::new(),
+                            args,
+                        },
                         span,
                     };
                 }
@@ -983,6 +989,24 @@ impl<'t> Parser<'t> {
             expr = self.fits(expr)?;
         }
         Ok(expr)
+    }
+
+    fn at_const_args(&self) -> bool {
+        let next = self.tokens.get(self.pos + 1);
+        self.at(&TokenKind::ColonColon) && next.is_some_and(|t| t.kind == TokenKind::Lt)
+    }
+
+    fn parse_const_args(&mut self) -> Result<Vec<Expr>, ScanDiagnostic> {
+        self.expect(&TokenKind::Lt, "`<`")?;
+        let mut args = Vec::new();
+        loop {
+            args.push(self.parse_binary(SUM_LEVEL)?);
+            if !self.eat(&TokenKind::Comma) {
+                break;
+            }
+        }
+        self.expect(&TokenKind::Gt, "`>` after constant arguments")?;
+        Ok(args)
     }
 
     fn parse_args(&mut self) -> Result<Vec<Expr>, ScanDiagnostic> {
@@ -1057,10 +1081,22 @@ impl<'t> Parser<'t> {
                 let start = self.peek().span;
                 self.pos += 1;
                 let mut path = name;
-                while self.eat(&TokenKind::ColonColon) {
+                while !self.at_const_args() && self.eat(&TokenKind::ColonColon) {
                     let segment = self.expect_ident("a name after `::`")?;
                     path.push_str("::");
                     path.push_str(&segment);
+                }
+                if self.eat(&TokenKind::ColonColon) {
+                    let const_args = self.parse_const_args()?;
+                    let args = self.parse_args()?;
+                    return self.fits(Expr {
+                        kind: ExprKind::Call {
+                            name: path,
+                            const_args,
+                            args,
+                        },
+                        span: self.span_from(start),
+                    });
                 }
                 if self.struct_literals && self.at(&TokenKind::LBrace) {
                     self.pos += 1;
@@ -1176,9 +1212,13 @@ fn height(expr: &Expr) -> usize {
             let bound = |e: &Option<Box<Expr>>| e.as_deref().map_or(0, height);
             height(base).max(bound(lo)).max(bound(hi))
         }
-        ExprKind::Call { args, .. } | ExprKind::ArrayLit { elements: args } => {
-            args.iter().map(height).max().unwrap_or(0)
+        ExprKind::Call {
+            const_args, args, ..
+        } => {
+            let args = const_args.iter().chain(args);
+            args.map(height).max().unwrap_or(0)
         }
+        ExprKind::ArrayLit { elements } => elements.iter().map(height).max().unwrap_or(0),
         ExprKind::StructLit { fields, .. } => {
             fields.iter().map(|(_, e)| height(e)).max().unwrap_or(0)
         }
@@ -1191,6 +1231,8 @@ fn height(expr: &Expr) -> usize {
         | ExprKind::Name(_) => 0,
     }
 }
+
+const SUM_LEVEL: usize = 8;
 
 fn binop(kind: &TokenKind) -> Option<(usize, BinOp)> {
     Some(match kind {
@@ -1207,11 +1249,11 @@ fn binop(kind: &TokenKind) -> Option<(usize, BinOp)> {
         TokenKind::And => (6, BinOp::BitAnd),
         TokenKind::Shl => (7, BinOp::Shl),
         TokenKind::Shr => (7, BinOp::Shr),
-        TokenKind::Plus => (8, BinOp::Add),
-        TokenKind::Minus => (8, BinOp::Sub),
-        TokenKind::PlusPercent => (8, BinOp::WrapAdd),
-        TokenKind::MinusPercent => (8, BinOp::WrapSub),
-        TokenKind::PlusPlus => (8, BinOp::Concat),
+        TokenKind::Plus => (SUM_LEVEL, BinOp::Add),
+        TokenKind::Minus => (SUM_LEVEL, BinOp::Sub),
+        TokenKind::PlusPercent => (SUM_LEVEL, BinOp::WrapAdd),
+        TokenKind::MinusPercent => (SUM_LEVEL, BinOp::WrapSub),
+        TokenKind::PlusPlus => (SUM_LEVEL, BinOp::Concat),
         TokenKind::Star => (9, BinOp::Mul),
         TokenKind::StarPercent => (9, BinOp::WrapMul),
         TokenKind::Slash => (9, BinOp::Div),
@@ -1252,9 +1294,17 @@ mod tests {
                 format!("({} {} {})", op.symbol(), show(left), show(right))
             }
             ExprKind::Cast { value, ty } => format!("cast:{ty}({})", show(value)),
-            ExprKind::Call { name, args } => {
-                let args: Vec<_> = args.iter().map(show).collect();
-                format!("call:{name}({})", args.join(", "))
+            ExprKind::Call {
+                name,
+                const_args,
+                args,
+            } => {
+                let show = |args: &[Expr]| args.iter().map(show).collect::<Vec<_>>().join(", ");
+                let const_args = match &const_args[..] {
+                    [] => String::new(),
+                    args => format!("<{}>", show(args)),
+                };
+                format!("call:{name}{const_args}({})", show(args))
             }
             ExprKind::Field { base, field } => format!("field:{}.{}", show(base), field),
             ExprKind::Index { base, index } => format!("index:{}[{}]", show(base), show(index)),
@@ -1377,6 +1427,10 @@ mod tests {
         );
         assert_eq!(parse("a.b(1)"), "call:a.b(int:10:1)");
         assert_eq!(parse("a::b::c"), "name:a::b::c");
+        assert_eq!(
+            parse("a::f::<N + 1, 2>(x) > y"),
+            "(> call:a::f<(+ name:N int:10:1), int:10:2>(name:x) name:y)"
+        );
         assert_eq!(parse("(1 + 2) * 3"), "(* (+ int:10:1 int:10:2) int:10:3)");
         assert_eq!(parse("0b101"), "int:2:101");
         assert_eq!(parse(r#"b"\x41""#), "bytes:[65]");
@@ -1390,7 +1444,15 @@ mod tests {
 
     #[test]
     fn malformed_expressions_report_one_diagnostic() {
-        for (src, start) in [("1 +", 3), ("(1", 2), ("a [", 3), ("1 2", 2)] {
+        for (src, start) in [
+            ("1 +", 3),
+            ("(1", 2),
+            ("a [", 3),
+            ("1 2", 2),
+            ("f::<>(1)", 4),
+            ("f::<N", 5),
+            ("f::<N>", 6),
+        ] {
             let diag = parse_expression(src).unwrap_err();
             assert_eq!(diag.code, "SYNTAX", "{src}");
             assert_eq!(diag.span.start, start, "{src}");

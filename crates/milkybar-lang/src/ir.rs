@@ -416,6 +416,18 @@ impl FieldFn {
     }
 }
 
+impl<N> FuncDef<N> {
+    /// Whether this is an instance of a function with constant parameters.
+    pub fn is_instance(&self) -> bool {
+        self.name.contains('<')
+    }
+
+    /// The name of the declaration, without the constant arguments of an instance.
+    pub fn declared_name(&self) -> &str {
+        self.name.split('<').next().unwrap_or(&self.name)
+    }
+}
+
 impl Builtin {
     pub fn reserved(name: &str) -> bool {
         [crate::TARGET_ISA, crate::DECLASSIFY, Self::Select.name()].contains(&name)

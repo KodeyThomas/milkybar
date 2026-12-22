@@ -820,6 +820,7 @@ pub fn audit<N: Clone>(prog: &Program<N>) -> Audit {
     let mut reports: BTreeMap<Pos, Report> = BTreeMap::new();
     let mut warnings = Vec::new();
     let mut declassified = Vec::new();
+    let mut instantiated = HashSet::new();
     for func in 0..prog.funcs.len() + prog.tests.len() {
         let cx = a.run(func);
         let mut found = cx.reports;
@@ -851,8 +852,11 @@ pub fn audit<N: Clone>(prog: &Program<N>) -> Audit {
                 }
             }
         }
-        warnings.extend(cx.warnings);
-        declassified.extend(cx.declassified);
+        let instance = prog.funcs.get(func).filter(|f| f.is_instance());
+        if instance.is_none_or(|f| instantiated.insert(f.declared_name())) {
+            warnings.extend(cx.warnings);
+            declassified.extend(cx.declassified);
+        }
     }
     let fn_name = |f: usize| match prog.funcs.get(f) {
         Some(f) => format!("`{}`", f.name),

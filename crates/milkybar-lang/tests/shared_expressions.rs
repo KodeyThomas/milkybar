@@ -66,10 +66,12 @@ fn lang_show(expr: &Expr) -> String {
                 lang_show(rhs)
             )
         }
-        Expr::Call { name, args, .. } => {
-            let args: Vec<_> = args.iter().map(lang_show).collect();
-            format!("call:{name}({})", args.join(", "))
-        }
+        Expr::Call {
+            name,
+            const_args,
+            args,
+            ..
+        } => shown_call(name, const_args, args, lang_show),
         Expr::Field { base, field, .. } => match base.as_ref() {
             Expr::Local { name, .. } => format!("field:{name}.{field}"),
             _ => format!("field:{}.{}", lang_show(base), field),
@@ -216,10 +218,11 @@ fn scan_show(expr: &milkybar_source::scan::Expr) -> String {
             )
         }
         ScanExprKind::Cast { value, ty } => format!("cast:{ty}({})", scan_show(value)),
-        ScanExprKind::Call { name, args } => {
-            let args: Vec<_> = args.iter().map(scan_show).collect();
-            format!("call:{name}({})", args.join(", "))
-        }
+        ScanExprKind::Call {
+            name,
+            const_args,
+            args,
+        } => shown_call(name, const_args, args, scan_show),
         ScanExprKind::Field { base, field } => match &base.kind {
             ScanExprKind::Name(name) => format!("field:{name}.{field}"),
             _ => format!("field:{}.{}", scan_show(base), field),
@@ -247,6 +250,15 @@ fn scan_show(expr: &milkybar_source::scan::Expr) -> String {
             format!("struct:{name}{{{}}}", fields.join(", "))
         }
     }
+}
+
+fn shown_call<E>(name: &str, const_args: &[E], args: &[E], show: fn(&E) -> String) -> String {
+    let list = |args: &[E]| args.iter().map(show).collect::<Vec<_>>().join(", ");
+    let const_args = match const_args {
+        [] => String::new(),
+        args => format!("::<{}>", list(args)),
+    };
+    format!("call:{name}{const_args}({})", list(args))
 }
 
 fn scan_symbol(op: ScanBinOp) -> &'static str {
@@ -327,6 +339,8 @@ fn lang_only_operators_agree_with_shared_and_core_rejects_them() {
         "x as u64 < b",
         "a % b",
         "a[0]",
+        "f::<3, N + 1>(a) > b",
+        "a::f::<(N - 1) * 2>()",
     ] {
         assert_eq!(
             lang_show(&lang_expr(src).unwrap_or_else(|e| panic!("{src}: {e:?}"))),
