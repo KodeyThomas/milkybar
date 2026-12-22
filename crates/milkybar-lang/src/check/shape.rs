@@ -1,0 +1,170 @@
+use super::{Checker, Resolved, Scope};
+use crate::ast::{BinOp, Expr, UnOp};
+use crate::constant::Size;
+use crate::types::{Bits, Type};
+
+/// What is known of the type of an operand before its context gives it one.
+pub(super) enum Shape<N> {
+    Unknown,
+    Known(Type<N>),
+    /// An array whose elements are not `Known`.
+    Array(Box<Self>, N),
+}
+
+impl<N> Shape<N> {
+    fn array(elem: Self, len: N) -> Self {
+        match elem {
+            Self::Known(elem) => Self::Known(Type::Array(Box::new(elem), len)),
+            elem => Self::Array(Box::new(elem), len),
+        }
+    }
+
+    fn known(self) -> Option<Type<N>> {
+        match self {
+            Self::Known(ty) => Some(ty),
+            _ => None,
+        }
+    }
+}
+
+impl<N: Size> Checker<'_, N> {
+    pub(super) fn shape(&mut self, e: &Expr, scope: &Scope<N>) -> Shape<N> {
+        match e {
+            Expr::ArrayLit { elements, .. } => {
+                let elem = (elements.first()).map_or(Shape::Unknown, |e| self.shape(e, scope));
+                Shape::array(elem, (elements.len() as u64).into())
+            }
+            Expr::ArrayRepeat { element, count, .. } => {
+                let elem = self.shape(element, scope);
+                match self.quietly(|this| this.length(count)) {
+                    Some(len) => Shape::array(elem, len),
+                    None => Shape::Unknown,
+                }
+            }
+            Expr::Index { base, .. } => match self.shape(base, scope) {
+                Shape::Known(Type::Array(elem, _)) => Shape::Known(*elem),
+                Shape::Known(Type::Bytes) => Shape::Known(Type::U(Bits::B8)),
+                Shape::Array(elem, _) => *elem,
+                _ => Shape::Unknown,
+            },
+            Expr::Declassify { value, .. } => self.shape(value, scope),
+            _ => self.own_type(e, scope).map_or(Shape::Unknown, Shape::Known),
+        }
+    }
+
+    fn known_type(&mut self, e: &Expr, scope: &Scope<N>) -> Option<Type<N>> {
+        self.shape(e, scope).known()
+    }
+
+    fn own_type(&mut self, e: &Expr, scope: &Scope<N>) -> Option<Type<N>> {
+        Some(match e {
+            Expr::Int { ty, .. } => (*ty)?.into(),
+            Expr::Bool { .. } => Type::Bool,
+            Expr::Unit { .. } => Type::Unit,
+            Expr::Bytes { .. } if self.is_mixed() => return None,
+            Expr::Bytes { .. } | Expr::Slice { .. } => Type::Bytes,
+            Expr::Len { .. } => Type::U(Bits::B64),
+            Expr::Local { name, .. } => match scope.lookup(name) {
+                Some(info) => info.ty.clone(),
+                None if self.is_nat(e, scope) || self.is_type_param(name) => return None,
+                None if self.binding(name).is_some() => Type::U(Bits::B64),
+                None => self.constant(name)?.ty.clone(),
+            },
+            Expr::Unary { op: UnOp::Not, .. } => Type::Bool,
+            Expr::Unary { operand, .. } => self.known_type(operand, scope)?,
+            Expr::Binary { op, lhs, rhs, .. } => match op {
+                BinOp::And | BinOp::Or => Type::Bool,
+                _ if op.is_comparison() => Type::Bool,
+                BinOp::Add if self.joins_literal(lhs, rhs) => Type::Bytes,
+                BinOp::Shl | BinOp::Shr => self.known_type(lhs, scope)?,
+                _ if self.is_unsuffixed(lhs, scope) => self.known_type(rhs, scope)?,
+                _ => self.known_type(lhs, scope)?,
+            },
+            Expr::Cast { ty, span, .. } => self.quietly(|this| this.resolve_type(ty, *span))?,
+            Expr::Field { base, field, .. } => {
+                let Type::Struct(id) = self.known_type(base, scope)? else {
+                    return None;
+                };
+                let def = &self.structs[id];
+                def.fields[def.field(field)?].1.clone()
+            }
+            Expr::StructLit { name, .. } | Expr::Call { name, .. } if self.is_type_param(name) => {
+                return None;
+            }
+            Expr::StructLit { name, fields, span } => {
+                Type::Struct(match self.generic_structs.get(name.as_str()) {
+                    Some(&decl) => {
+                        self.quietly(|this| this.struct_literal(decl, fields, None, scope, *span))?
+                    }
+                    None => self.named_struct(name, *span)?,
+                })
+            }
+            Expr::Call {
+                name,
+                type_args,
+                args,
+                span,
+            } => {
+                if let Some(&f) = self.generic_fns.get(name.as_str()) {
+                    return self.quietly(|this| {
+                        let bound = this.call_arguments(f, type_args, args, None, scope, *span)?;
+                        this.within(name, bound, *span, |this| {
+                            this.resolve_declared(&f.ret, f.span).map(|(ty, _)| ty)
+                        })
+                    });
+                }
+                if name == crate::TARGET_ISA {
+                    return Some(Type::U(Bits::B16));
+                }
+                match self.builtin(name) {
+                    Some(builtin) => self.builtin_type(builtin, args, scope)?,
+                    None => self.fn_sigs.get(name)?.ret.clone(),
+                }
+            }
+            Expr::ArrayLit { .. }
+            | Expr::ArrayRepeat { .. }
+            | Expr::Index { .. }
+            | Expr::Declassify { .. } => self.known_type(e, scope)?,
+        })
+    }
+
+    fn builtin_type(
+        &mut self,
+        builtin: Resolved,
+        args: &[Expr],
+        scope: &Scope<N>,
+    ) -> Option<Type<N>> {
+        Some(match builtin {
+            Resolved::Select => self.pair_type(args.get(1..3)?, scope)?,
+            Resolved::Int(f) => {
+                let ty = self.pair_type(args.get(..2)?, scope);
+                if f.saturating {
+                    ty?
+                } else {
+                    let ty = ty.unwrap_or(Type::U(Bits::B64));
+                    if !ty.is_unsigned() {
+                        return None;
+                    }
+                    self.checked_type(ty)
+                }
+            }
+            Resolved::Reinterpret => {
+                let int = self.known_type(args.first()?, scope)?.int()?;
+                int.reinterpreted().into()
+            }
+            Resolved::Free(f) => match self.known_type(args.first()?, scope)? {
+                Type::Field(id) => self.field_result(id, f),
+                _ => return None,
+            },
+            Resolved::Associated(id, f) => self.field_result(id, f.ok()?),
+        })
+    }
+
+    fn pair_type(&mut self, pair: &[Expr], scope: &Scope<N>) -> Option<Type<N>> {
+        let [a, b] = pair else {
+            return None;
+        };
+        let first = if self.is_unsuffixed(a, scope) { b } else { a };
+        self.known_type(first, scope)
+    }
+}

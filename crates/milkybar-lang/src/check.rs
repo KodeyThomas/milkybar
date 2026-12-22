@@ -1,6 +1,7 @@
 mod generic;
 mod length;
 mod setup;
+mod shape;
 
 use std::cmp::Ordering;
 use std::collections::{BTreeMap, HashMap, HashSet};
@@ -19,7 +20,7 @@ use crate::u256::U256;
 use crate::value::bytes_words;
 
 pub(crate) use generic::NamedInstance;
-use generic::{Binding, Instance};
+use generic::{Argument, Binding, Instance, StructInstance};
 use length::Item;
 
 pub const MAX_CONST_WORDS: u64 = 1 << 16;
@@ -206,10 +207,10 @@ struct Checker<'a, N> {
 
     generic_structs: HashMap<&'a str, usize>,
     generic_fns: HashMap<&'a str, &'a ast::FuncDef>,
-    bound: Vec<Binding>,
-    instance_ids: BTreeMap<(usize, Vec<NormalForm>), usize>,
-    instance_args: HashMap<usize, (usize, Vec<NormalForm>)>,
-    instances: Vec<Instance<'a>>,
+    bound: Vec<Binding<N>>,
+    instance_ids: BTreeMap<(usize, Vec<Argument<N>>), usize>,
+    struct_instances: HashMap<usize, StructInstance<N>>,
+    instances: Vec<Instance<'a, N>>,
     instance: Option<usize>,
     nesting: usize,
     known_instances: &'a [NamedInstance],
@@ -251,7 +252,7 @@ impl<'a, N: Size> Checker<'a, N> {
             generic_fns: HashMap::new(),
             bound: Vec::new(),
             instance_ids: BTreeMap::new(),
-            instance_args: HashMap::new(),
+            struct_instances: HashMap::new(),
             instances: Vec::new(),
             instance: None,
             nesting: 0,
@@ -522,6 +523,11 @@ impl<'a, N: Size> Checker<'a, N> {
     }
 
     fn resolve_type(&mut self, t: &ast::Type, span: Span) -> Option<Type<N>> {
+        if let ast::Type::Named(name) | ast::Type::Instance(name, _) = t
+            && self.is_type_param(name)
+        {
+            return self.param_type(t, span);
+        }
         match t {
             ast::Type::U(b) => Some(Type::U(*b)),
             ast::Type::I(b) => Some(Type::I(*b)),
@@ -2290,8 +2296,8 @@ impl<'a, N: Size> Checker<'a, N> {
                         ty: info.ty.clone(),
                         span: *span,
                     }
-                } else if let Some(binding) = self.binding(name).cloned() {
-                    self.parameter(&binding, expected.as_ref(), *span)?
+                } else if self.binding(name).is_some() {
+                    self.parameter(name, expected.as_ref(), *span)?
                 } else if self.const_ids.contains_key(name) {
                     let ty = self
                         .consts
@@ -2381,17 +2387,18 @@ impl<'a, N: Size> Checker<'a, N> {
                 let flow = ExprFlow { scope, edges };
                 self.check_binary(*op, lhs, rhs, *span, expected.clone(), flow)?
             }
+            ast::Expr::Call { name, span, .. } if self.is_type_param(name) => {
+                self.refuse_type_param(name, "a function", *span);
+                return None;
+            }
             ast::Expr::Call {
                 name,
-                const_args,
+                type_args,
                 span,
                 ..
-            } if !const_args.is_empty() && !self.generic_fns.contains_key(name.as_str()) => {
-                self.errors.push(Diagnostic::error(
-                    codes::ARITY,
-                    format!("`{name}` takes no constant arguments"),
-                    *span,
-                ));
+            } if !type_args.is_empty() && !self.generic_fns.contains_key(name.as_str()) => {
+                let error = generic::no_arguments(&format!("`{name}`"), type_args, *span);
+                self.errors.push(error);
                 return None;
             }
             ast::Expr::Call {
@@ -2421,13 +2428,13 @@ impl<'a, N: Size> Checker<'a, N> {
             }
             ast::Expr::Call {
                 name,
-                const_args,
+                type_args,
                 args,
                 span,
             } => {
                 let (name, Signature { params, ret }) =
                     if let Some(&f) = self.generic_fns.get(name.as_str()) {
-                        self.call_generic(f, const_args, args, expected.as_ref(), scope, *span)?
+                        self.call_generic(f, type_args, args, expected.as_ref(), scope, *span)?
                     } else {
                         let Some(signature) = self.named_function(name, *span) else {
                             self.errors.push(Diagnostic::error(
@@ -2566,6 +2573,10 @@ impl<'a, N: Size> Checker<'a, N> {
                     bound: ir::Bound::UNKNOWN,
                     span: *span,
                 }
+            }
+            ast::Expr::StructLit { name, span, .. } if self.is_type_param(name) => {
+                self.refuse_type_param(name, "a structure", *span);
+                return None;
             }
             ast::Expr::StructLit { name, fields, span } => {
                 let id = if let Some(&decl) = self.generic_structs.get(name.as_str()) {
@@ -3101,7 +3112,7 @@ impl<'a, N: Size> Checker<'a, N> {
                 if self.is_nat(lhs, scope) || self.follows_other_operand(lhs, rhs) {
                     let r = self.check_expr(rhs, None, scope, edges)?;
                     let rt = ir::expr_type(&r);
-                    if !rt.is_equatable() {
+                    if !rt.is_equatable(&self.structs) {
                         self.errors.push(Diagnostic::error(
                             codes::TYPE_MISMATCH,
                             format!("`{}` does not support equality", self.type_str(&rt)),
@@ -3121,7 +3132,7 @@ impl<'a, N: Size> Checker<'a, N> {
                 } else {
                     let l = self.check_expr(lhs, None, scope, edges)?;
                     let lt = ir::expr_type(&l);
-                    if !lt.is_equatable() {
+                    if !lt.is_equatable(&self.structs) {
                         self.errors.push(Diagnostic::error(
                             codes::TYPE_MISMATCH,
                             format!("`{}` does not support equality", self.type_str(&lt)),

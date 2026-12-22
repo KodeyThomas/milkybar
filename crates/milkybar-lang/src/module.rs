@@ -1,6 +1,9 @@
 use std::collections::{HashMap, HashSet};
 
-use crate::ast::{Block, Expr, Generics, Length, Place, Program, Stmt, Type};
+use crate::ast::{
+    Block, Expr, GenericParam, Generics, Length, ParamKind, Place, Program, Stmt, Type, TypeArg,
+    starts_with_param,
+};
 use crate::span::{Diagnostic, SourceMap, Span};
 use crate::{USIZE, codes, constant, ir, lexer, parser, stdlib};
 
@@ -388,12 +391,21 @@ fn flatten(modules: &[Module]) -> Result<(Program, Vec<usize>, Vec<Diagnostic>),
     let mut uses: HashMap<Item, Vec<Item>> = HashMap::new();
     let mut seeds: Vec<Item> = Vec::new();
     let root = modules.len() - 1;
+    let generics = modules.iter().enumerate().flat_map(|(m, module)| {
+        let structs = module.ast.structs.iter().map(|s| (&s.name, &s.generics));
+        let funcs = module.ast.funcs.iter().map(|f| (&f.name, &f.generics));
+        (structs.chain(funcs))
+            .map(move |(name, g)| (ir_name(modules, root, m, name), &g.params[..]))
+    });
+    let generics: HashMap<_, _> = generics.filter(|(_, params)| !params.is_empty()).collect();
     for m in 0..modules.len() {
         let mut r = Resolver {
             modules,
+            generics: &generics,
             m,
             root,
             locals: Vec::new(),
+            type_params: Vec::new(),
             errors: Vec::new(),
             uses: Vec::new(),
             aliases: HashSet::new(),
@@ -418,7 +430,7 @@ fn flatten(modules: &[Module]) -> Result<(Program, Vec<usize>, Vec<Diagnostic>),
             for (_, ty, span) in &mut s.fields {
                 r.ty(ty, *span);
             }
-            r.locals.clear();
+            r.leave();
             out.structs.push(s);
             uses.insert((m, name), r.take_uses());
         }
@@ -446,13 +458,13 @@ fn flatten(modules: &[Module]) -> Result<(Program, Vec<usize>, Vec<Diagnostic>),
             r.ty(&mut f.ret, f.span);
             r.locals.extend(f.params.iter().map(|p| p.name.clone()));
             r.block(&mut f.body);
+            r.leave();
             out.funcs.push(f);
             uses.insert((m, name), r.take_uses());
         }
         for t in &ast.tests {
             let mut t = t.clone();
             let mark = r.errors.len();
-            r.locals.clear();
             r.block(&mut t.body);
             match m == root {
                 true => out.tests.push(t),
@@ -542,11 +554,20 @@ fn unused_items(
     out
 }
 
+fn ir_name(modules: &[Module], root: usize, m: usize, name: &str) -> String {
+    match m == root || ir::Builtin::reserved(name) {
+        true => name.to_string(),
+        false => format!("{}::{name}", modules[m].path),
+    }
+}
+
 struct Resolver<'a> {
     modules: &'a [Module],
+    generics: &'a HashMap<String, &'a [GenericParam]>,
     m: usize,
     root: usize,
     locals: Vec<String>,
+    type_params: Vec<String>,
     errors: Vec<Diagnostic>,
     uses: Vec<Item>,
     aliases: HashSet<String>,
@@ -558,13 +579,18 @@ impl Resolver<'_> {
     }
 
     fn ir_name(&self, m: usize, name: &str) -> String {
-        match m == self.root || ir::Builtin::reserved(name) {
-            true => name.to_string(),
-            false => format!("{}::{name}", self.modules[m].path),
-        }
+        ir_name(self.modules, self.root, m, name)
+    }
+
+    fn leave(&mut self) {
+        self.locals.clear();
+        self.type_params.clear();
     }
 
     fn resolve(&mut self, name: &str, span: Span) -> String {
+        if starts_with_param(&self.type_params, name) {
+            return name.to_string();
+        }
         let module = &self.modules[self.m];
         let Some((alias, item)) = name.split_once("::") else {
             return self.unqualified(name, span);
@@ -656,26 +682,32 @@ impl Resolver<'_> {
             .structs
             .iter()
             .filter(|s| s.public)
-            .flat_map(|s| s.fields.iter().map(|(_, ty, span)| (ty, *span)))
+            .flat_map(|s| (s.fields.iter()).map(|(_, ty, span)| (Some(&s.generics), ty, *span)))
             .chain(
                 ast.consts
                     .iter()
                     .filter(|c| c.public)
-                    .map(|c| (&c.ty, c.span)),
+                    .map(|c| (None, &c.ty, c.span)),
             )
             .chain(ast.funcs.iter().filter(|f| f.public).flat_map(|f| {
                 f.params
                     .iter()
                     .map(|p| (&p.ty, p.span))
                     .chain([(&f.ret, f.span)])
+                    .map(|(ty, span)| (Some(&f.generics), ty, span))
             }));
-        for (ty, span) in sigs {
-            if let Some(name) = named(ty).filter(|n| {
-                matches!(
-                    module.items.get(*n),
-                    Some((Kind::Struct | Kind::Field, false))
-                )
-            }) {
+        for (generics, ty, span) in sigs {
+            let mut names = Vec::new();
+            names_in(ty, &mut names);
+            names.retain(|n| {
+                generics.is_none_or(|g| g.position(n).is_none())
+                    && matches!(
+                        module.items.get(*n),
+                        Some((Kind::Struct | Kind::Field, false))
+                    )
+            });
+            names.dedup();
+            for name in names {
                 self.errors.push(
                     Diagnostic::error(
                         codes::PRIVATE_IN_PUBLIC,
@@ -689,7 +721,8 @@ impl Resolver<'_> {
     }
 
     fn generics(&mut self, generics: &mut Generics) {
-        self.locals = generics.params.iter().map(|p| p.name.clone()).collect();
+        self.locals = generics.names(false);
+        self.type_params = generics.names(true);
         for predicate in &mut generics.predicates {
             self.constant(&mut predicate.lhs);
             self.constant(&mut predicate.rhs);
@@ -701,7 +734,7 @@ impl Resolver<'_> {
             Type::Named(name) => *name = self.resolve(name, span),
             Type::Instance(name, args) => {
                 *name = self.resolve(name, span);
-                args.iter_mut().for_each(|a| self.constant(a));
+                self.type_args(name, args);
             }
             Type::Array(t, n) => {
                 self.ty(t, span);
@@ -710,6 +743,33 @@ impl Resolver<'_> {
             Type::Checked(t) | Type::Qualified(_, t) => self.ty(t, span),
             Type::U(_) | Type::I(_) | Type::Bool | Type::Bytes | Type::Unit => {}
         }
+    }
+
+    fn type_args(&mut self, item: &str, args: &mut [TypeArg]) {
+        let params = self.generics.get(item).copied().unwrap_or_default();
+        for (i, arg) in args.iter_mut().enumerate() {
+            let is_type = match params.get(i) {
+                Some(param) => param.kind == ParamKind::Type,
+                None => arg.name().is_some_and(|name| self.names_type(name)),
+            };
+            if is_type {
+                arg.make_type();
+            }
+            match arg {
+                TypeArg::Type(ty, at) => self.ty(ty, *at),
+                TypeArg::Const(e) => self.constant(e),
+            }
+        }
+    }
+
+    fn names_type(&self, name: &str) -> bool {
+        let items = &self.modules[self.m].items;
+        self.type_params.iter().any(|t| t == name)
+            || !self.locals.iter().any(|l| l == name)
+                && match items.get(name) {
+                    Some((kind, _)) => matches!(kind, Kind::Struct | Kind::Field),
+                    None => Type::scalar(name).is_some(),
+                }
     }
 
     fn length(&mut self, n: &mut Length) {
@@ -726,10 +786,10 @@ impl Resolver<'_> {
             }
             Expr::Call {
                 name,
-                const_args,
+                type_args,
                 args,
                 ..
-            } if constant::is_size_function(name, const_args, args) => {
+            } if constant::is_size_function(name, type_args, args) => {
                 args.iter_mut().for_each(|a| self.constant(a));
             }
             _ => self.expr(e),
@@ -810,12 +870,12 @@ impl Resolver<'_> {
             }
             Expr::Call {
                 name,
-                const_args,
+                type_args,
                 args,
                 span,
             } => {
                 *name = self.resolve(name, *span);
-                const_args.iter_mut().for_each(|a| self.constant(a));
+                self.type_args(name, type_args);
                 args.iter_mut().for_each(|a| self.expr(a));
             }
             Expr::StructLit { name, fields, span } => {
@@ -851,13 +911,20 @@ impl Resolver<'_> {
     }
 }
 
-pub(crate) fn named(mut ty: &Type) -> Option<&str> {
-    while let Type::Array(t, _) | Type::Checked(t) | Type::Qualified(_, t) = ty {
-        ty = t;
-    }
+fn names_in<'a>(ty: &'a Type, names: &mut Vec<&'a str>) {
     match ty {
-        Type::Named(n) | Type::Instance(n, _) if !n.contains("::") => Some(n),
-        _ => None,
+        Type::Array(t, _) | Type::Checked(t) | Type::Qualified(_, t) => names_in(t, names),
+        Type::Named(name) => names.push(name),
+        Type::Instance(name, args) => {
+            names.push(name);
+            for arg in args {
+                match arg {
+                    TypeArg::Type(ty, _) => names_in(ty, names),
+                    TypeArg::Const(_) => names.extend(arg.name()),
+                }
+            }
+        }
+        Type::U(_) | Type::I(_) | Type::Bool | Type::Bytes | Type::Unit => {}
     }
 }
 

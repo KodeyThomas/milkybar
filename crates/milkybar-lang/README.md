@@ -109,50 +109,62 @@ It orders the constants and structs such a length needs with an iterative
 walk, which also finds the cycles, and evaluates everything else in source
 order, so a program with only literal lengths is checked as it always was.
 
-## Constant parameters
+## Type and constant parameters
 
-A function or a structure may have constant parameters, in both frontends
-(M1, M9, M12 and G4 of the unified language specification):
+A function or a structure may have type and constant parameters, in both
+frontends (M1, M9, M12, M14, M15 and G4 of the unified language specification):
 
 ```text
-struct Poly<const N: usize> where N >= 1 { coeffs: [u64; N] }
+struct Poly<T, const N: usize> where N >= 1 { coeffs: [T; N] }
 
-fn mul<const N: usize, const M: usize>(a: Poly<N>, b: Poly<M>) -> Poly<N + M - 1> {
+fn poly<T, const N: usize>(coeffs: [T; N]) -> Poly<T, N> { return Poly { coeffs: coeffs }; }
+
+fn mul<const N: usize, const M: usize>(a: Poly<u64, N>, b: Poly<u64, M>) -> Poly<u64, N + M - 1> {
     let mut coeffs = [0u64; N + M - 1];
     for i in 0..N { for j in 0..M {
         coeffs[i + j] = coeffs[i + j] + a.coeffs[i] * b.coeffs[j];
     } }
-    return Poly { coeffs: coeffs };
+    return poly(coeffs);
 }
 
 fn reduce<const M: nat>(x: u256) -> u256 where M >= 2 { return x % M; }
 ```
 
+- Nothing is known of a type parameter, so its values can be bound, copied,
+  stored, passed and returned, and nothing else. In particular they have no
+  `==`, and neither has a type that contains one. Bounds, traits and `impl`
+  blocks are not supported yet.
 - A `usize` parameter is a `u64` in an ordinary expression. A `nat` parameter
   is an exact number of at most 4,096 bits, and acts as an unsuffixed literal:
   it takes the integer type of its context and is an error without one.
 - A call fixes the parameters from its operands, then from the expected result.
-  Only a parameter that stands alone as a length or an argument is fixed, so
-  `N + 1` fixes nothing. `reduce::<12>(x)` writes every constant. A structure
-  literal takes them from the expected type or from its fields.
+  Only a parameter that stands alone as a type, a length or an argument is
+  fixed, so `N + 1` fixes nothing. An operand counts if it has a type without
+  its context (`check/shape.rs`). An unsuffixed literal has none, so `id(5)` is
+  an error where nothing expects a type, and `poly([1, 2])` gives only N.
+  `reduce::<12>(x)` and `poly::<u8, 2>([1, 2])` write every argument. A
+  structure literal takes them from the expected type or from its fields.
 - `where` takes comparisons of constant expressions, separated by commas.
-- Type parameters, traits and `impl` blocks are not supported yet.
+- In `Poly<T, N>` the kind of each parameter decides whether a name alone is a
+  type or a constant. The linkers know it, so a `TypeArg` that reaches the
+  checker is one or the other. A parameter hides an item of its module.
 
 **The two passes.** `check.rs` runs twice on a program with a generic item. The
 type of a size is a parameter of `Type`, of the typed IR and of the checker:
 
-1. With `NormalForm` as the size, every parameter stands for itself. This checks
-   each definition once, without a use, and compares sizes by normal form. The
-   secrecy check then runs on the result, so a leak in a function that nothing
-   calls is still an error.
+1. With `NormalForm` as the size, every parameter stands for itself: a type
+   parameter is a `Type::Param`. This checks each definition once, without a use,
+   and compares sizes by normal form. The secrecy check then runs on the result,
+   so a leak in a function that nothing calls is still an error.
 2. With `u64`, it checks the rest of the program again and collects the
-   instances it needs. Each body is then checked with numbers, which evaluates
-   every constant expression as it is written, not as it was simplified.
+   instances it needs. Each body is then checked with its arguments, which
+   evaluates every constant expression as it is written, not as it was simplified.
 
 Only the second pass gives a program, so the interpreter and the lowering see
-ordinary functions and structures, named `mul<3, 4>` and `Poly<6>`. Instances
-follow the declared functions in the order of their first use. A program without
-generic items is checked once, as before.
+ordinary functions and structures, named `mul<3, 4>` and `Poly<u64, 6>`. One
+definition has one instance for each list of arguments. Instances follow the
+declared functions in the order of their first use. A program without generic
+items is checked once, as before.
 
 An error of the first pass is at the definition. What only an instance can get
 wrong is a range, a `where` predicate or a limit. It is reported at the first
@@ -160,11 +172,17 @@ use outside a generic function, with a note for each generic item on the way:
 
 | Code | Use |
 |---|---|
+| L0204 | gives a type for a constant or a constant for a type |
 | L0205 | gives a negative or too large length, argument or literal |
-| L0207 | has the wrong number of constant arguments |
+| L0207 | has the wrong number of arguments |
 | L0213 | leaves a parameter open |
-| L0214 | needs more than 4,096 instances, 64 levels of structures or 4,096 bits |
+| L0214 | needs more than 4,096 instances, types nested more than 64 levels deep, a constant of more than 4,096 bits or an instance whose name is longer than 16,384 characters |
 | L0215 | makes a `where` predicate false |
+
+A level of nesting is an array, a generic structure or a `Checked` around a type,
+or a generic structure in a field of another. The limit on names bounds a type
+that repeats itself, such as `Pair<T, T>` with a `Pair` for `T`: its name doubles
+at each level.
 
 An index or shift amount that depends on a parameter is a run-time check, so
 `if N == 0 { return 0; } return xs[0];` is allowed. A generic function that calls

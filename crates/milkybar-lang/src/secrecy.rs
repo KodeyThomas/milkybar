@@ -170,9 +170,13 @@ impl Tree {
     }
 
     fn map(&self, f: &impl Fn(Mask) -> Mask) -> Self {
+        self.expand(&|m| Self::Leaf(f(m)))
+    }
+
+    fn expand(&self, f: &impl Fn(Mask) -> Self) -> Self {
         match self {
-            Self::Leaf(m) => Self::Leaf(f(*m)),
-            Self::Fields(v) => Self::Fields(v.iter().map(|t| t.map(f)).collect()),
+            Self::Leaf(m) => f(*m),
+            Self::Fields(v) => Self::Fields(v.iter().map(|t| t.expand(f)).collect()),
         }
     }
 
@@ -215,6 +219,7 @@ fn shape<N>(prog: &Program<N>, ty: &Type<N>, t: Tree) -> Tree {
 }
 
 fn prim_public(name: &str) -> Option<&'static [usize]> {
+    let name = name.split('<').next().unwrap_or(name);
     let name = name.rsplit_once("::").map_or(name, |(_, item)| item);
     if !name.starts_with("prim_") {
         None
@@ -348,12 +353,16 @@ impl<N: Clone> Cx<'_, N> {
         };
         let callee = &sums[g];
         let mut map = [0 as Mask; BITS];
+        let mut structures = Vec::new();
         for leaf in &callee.leaves {
             let arg = leaf
                 .path
                 .iter()
                 .fold(args[leaf.param].clone(), |t, &i| t.field(i));
             map[leaf.bit] |= arg.flat();
+            if leaf.bit < BITS - 1 && matches!(arg, Tree::Fields(_)) {
+                structures.push((leaf.bit, arg));
+            }
         }
         for leaf in &callee.leaves {
             let m = map[leaf.bit];
@@ -376,9 +385,16 @@ impl<N: Clone> Cx<'_, N> {
                 }
             }
         }
-        callee
-            .ret
-            .map(&|m| (m & SECRET) | bits(m).fold(0, |a, b| a | map[b]))
+        let flat = |m| (m & SECRET) | bits(m).fold(0, |a, b| a | map[b]);
+        if structures.is_empty() {
+            return callee.ret.map(&flat);
+        }
+        let structured = structures.iter().fold(0, |m, (bit, _)| m | 1 << bit);
+        callee.ret.expand(&|m| {
+            (structures.iter())
+                .filter(|(bit, _)| m >> bit & 1 == 1)
+                .fold(Tree::Leaf(flat(m & !structured)), |t, (_, arg)| t.join(arg))
+        })
     }
 
     fn expr(&mut self, e: &Expr<N>) -> Tree {

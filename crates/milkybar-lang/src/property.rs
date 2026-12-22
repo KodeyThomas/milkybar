@@ -232,7 +232,9 @@ impl<'p> Sampler<'p> {
                 let fields = &self.program.structs[*id].fields;
                 Value::Struct(fields.iter().map(|(_, ty)| self.draw(ty, fill)).collect())
             }
-            Type::Bytes | Type::Unit => unreachable!("`Sampler::new` refuses `{ty}`"),
+            Type::Bytes | Type::Unit | Type::Param(_) => {
+                unreachable!("`Sampler::new` refuses `{ty}`")
+            }
         }
     }
 }
@@ -247,7 +249,7 @@ fn sampled_words(ty: &Type, structs: &[StructDef]) -> Option<u64> {
                 (sum <= MAX_INPUT_WORDS).then_some(sum)
             })?
         }
-        Type::Struct(_) | Type::Bytes | Type::Unit => return None,
+        Type::Struct(_) | Type::Bytes | Type::Unit | Type::Param(_) => return None,
     };
     (words <= MAX_INPUT_WORDS).then_some(words)
 }

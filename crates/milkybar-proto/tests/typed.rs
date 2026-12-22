@@ -1721,3 +1721,40 @@ fn an_instance_of_a_generic_structure_crosses_a_message_and_state() {
     let refused = on_both(&program, short);
     blocked_or_rejected(&refused, 1);
 }
+
+#[test]
+fn an_instance_with_type_arguments_crosses_a_message_and_state() {
+    let program = program(
+        "field F = 97;
+         struct Pair<A, B> { a: A, b: B }
+         struct Row<T, const N: usize> { cells: [T; N] }
+         fn swap<A, B>(p: Pair<A, B>) -> Pair<B, A> { return Pair { a: p.b, b: p.a }; }
+         fn push<T, const N: usize>(r: Row<T, N>, x: T) -> Row<T, N + 1> {
+           let mut cells = [x; N + 1];
+           for i in 0..N { cells[i] = r.cells[i]; }
+           return Row { cells: cells };
+         }
+         fn or_else<T>(c: Checked<T>, d: T) -> T { if c.ok { return c.v; } return d; }
+         protocol P {
+           role A { let base: Pair<F, [i8; 2]> = Pair { a: 96, b: [-1, 2] }; } role B {}
+           step s { A { let p = swap(base); } A -> B: p; }
+           step t {
+             B {
+               let row: Row<Pair<[i8; 2], F>, 0> = Row { cells: [] };
+               let q = push(push(row, p), swap(swap(p)));
+               let n = or_else::<u16>(checked_mul(256u16, 256), 9);
+             }
+             B -> A: q;
+           }
+           verify A { assert q.cells == [swap(base), p]; }
+           verify B { assert n == 9 && swap(p).a + 1 == 0; }
+         }",
+    );
+    let run = on_both(&program, &[]);
+    assert_eq!(run.sent(0), [0xff, 2, 96]);
+    assert_eq!(run.sent(1), [0xff, 2, 96, 0xff, 2, 96]);
+    assert_eq!(run.session().accepted, [true, true]);
+    let high: Script = &[(0, &[0xff, 2, 97])];
+    let refused = on_both(&program, high);
+    blocked_or_rejected(&refused, 1);
+}

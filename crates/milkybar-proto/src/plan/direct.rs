@@ -569,7 +569,7 @@ fn on_state(e: &ir::Expr, program: &ir::Program, locals: &[&str]) -> Result<Expr
             } else {
                 function.name().into()
             },
-            const_args: Vec::new(),
+            type_args: Vec::new(),
             args: args.iter().map(on_state).collect::<Result<_, _>>()?,
             span: *span,
         },
@@ -580,7 +580,7 @@ fn on_state(e: &ir::Expr, program: &ir::Program, locals: &[&str]) -> Result<Expr
             ..
         } => Expr::Call {
             name: builtin.name().into(),
-            const_args: Vec::new(),
+            type_args: Vec::new(),
             args: args.iter().map(on_state).collect::<Result<_, _>>()?,
             span: *span,
         },
@@ -627,7 +627,7 @@ fn on_state(e: &ir::Expr, program: &ir::Program, locals: &[&str]) -> Result<Expr
             name, args, span, ..
         } => Expr::Call {
             name: name.clone(),
-            const_args: Vec::new(),
+            type_args: Vec::new(),
             args: (args.iter()).map(on_state).collect::<Result<_, _>>()?,
             span: *span,
         },
@@ -811,7 +811,7 @@ impl At {
     fn call(self, name: String, arg: Expr) -> Expr {
         Expr::Call {
             name,
-            const_args: Vec::new(),
+            type_args: Vec::new(),
             args: vec![arg],
             span: self.0,
         }
@@ -928,7 +928,7 @@ mod tests {
             (codes::RECURSION, |items| {
                 let call = Expr::Call {
                     name: "A_step_s_0".into(),
-                    const_args: Vec::new(),
+                    type_args: Vec::new(),
                     args: Vec::new(),
                     span: AT.0,
                 };

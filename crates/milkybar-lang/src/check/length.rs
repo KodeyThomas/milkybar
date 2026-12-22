@@ -1,7 +1,7 @@
 use std::collections::HashMap;
 
 use super::{Checker, MAX_CONST_WORDS, Scope};
-use crate::ast::{CertFactor, Expr, FuncDef, Generics, Length, Type, UnOp};
+use crate::ast::{CertFactor, Expr, FuncDef, Generics, Length, ParamKind, Type, TypeArg, UnOp};
 use crate::codes;
 use crate::constant::{self, Fault, NormalForm, Size};
 use crate::integer::Integer;
@@ -53,10 +53,17 @@ fn visit_type<'a>(ty: &'a Type, visit: Visit<'_, 'a>) {
         Type::Instance(name, args) => {
             visit(Reference::Type(name));
             for arg in args {
-                visit_expr(arg, visit);
+                visit_arg(arg, visit);
             }
         }
         Type::U(_) | Type::I(_) | Type::Bool | Type::Bytes | Type::Unit => {}
+    }
+}
+
+fn visit_arg<'a>(arg: &'a TypeArg, visit: Visit<'_, 'a>) {
+    match arg {
+        TypeArg::Type(ty, _) => visit_type(ty, visit),
+        TypeArg::Const(e) => visit_expr(e, visit),
     }
 }
 
@@ -89,9 +96,12 @@ fn visit_expr<'a>(e: &'a Expr, visit: Visit<'_, 'a>) {
             visit_length(count, visit);
         }
         Expr::Call {
-            const_args, args, ..
+            type_args, args, ..
         } => {
-            for part in const_args.iter().chain(args) {
+            for arg in type_args {
+                visit_arg(arg, visit);
+            }
+            for part in args {
                 visit_expr(part, visit);
             }
         }
@@ -114,8 +124,13 @@ fn visit_generic<'a>(
     types: impl Iterator<Item = &'a Type>,
     visit: Visit<'_, 'a>,
 ) {
+    let is_param = |name, is_type| {
+        let param = generics.position(name).map(|i| &generics.params[i]);
+        param.is_some_and(|p| (p.kind == ParamKind::Type) == is_type)
+    };
     let mut visit = |reference: Reference<'a>| match reference {
-        Reference::Value(name, _) if generics.position(name).is_some() => {}
+        Reference::Value(name, _) if is_param(name, false) => {}
+        Reference::Type(name) if is_param(name, true) => {}
         reference => visit(reference),
     };
     for predicate in &generics.predicates {
@@ -151,9 +166,15 @@ pub(super) fn names_in(length: &Length) -> Names<'_> {
     names
 }
 
-pub(super) fn names_in_expr(e: &Expr) -> Names<'_> {
+fn names_in_expr(e: &Expr) -> Names<'_> {
     let mut names = Names::new();
     visit_expr(e, &mut |r| push_value(&mut names, r));
+    names
+}
+
+pub(super) fn names_in_arg(arg: &TypeArg) -> Names<'_> {
+    let mut names = Names::new();
+    visit_arg(arg, &mut |r| push_value(&mut names, r));
     names
 }
 
@@ -545,6 +566,10 @@ impl<'a, N: Size> Checker<'a, N> {
     }
 
     fn length_name(&mut self, name: &str, what: &str, span: Span) -> Option<()> {
+        if self.is_type_param(name) {
+            self.not_a_constant(name, "a type", span);
+            return None;
+        }
         if self.binding(name).is_some() || self.constant(name).is_some() {
             return Some(());
         }

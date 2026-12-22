@@ -11,8 +11,7 @@ const PAGE: &str = "10a-conformance.md";
 
 const WITHOUT_A_CONSTRUCT: &str = "Sampling";
 
-const REFUSED: [(&str, &str, &str, &str); 23] = [
-    ("Constant parameters", "fn f", "<const N: usize>", "() {}"),
+const REFUSED: [(&str, &str, &str, &str); 22] = [
     (
         "Traits and operators",
         "",

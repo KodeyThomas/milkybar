@@ -1,6 +1,7 @@
-use super::length::{Item, Order, names_in_expr};
-use super::{Checker, Resolved, Scope, Signature};
-use crate::ast::{self, ConstKind, Expr, FuncDef, Generics, Length, StructDef};
+use super::length::{Item, Order, names_in_arg};
+use super::shape::Shape;
+use super::{Checker, Scope, Signature, is_untyped_int_literal};
+use crate::ast::{self, ConstKind, Expr, FuncDef, Generics, Length, ParamKind, StructDef, TypeArg};
 use crate::codes;
 use crate::constant::{NormalForm, Size};
 use crate::integer::Integer;
@@ -11,44 +12,62 @@ use crate::types::{Bits, Type};
 const MAX_INSTANCES: usize = 4096;
 const MAX_NESTING: usize = 64;
 const MAX_NAT_BITS: u64 = 4096;
+const MAX_NAME_LEN: usize = 1 << 14;
 
 #[derive(Debug, Clone)]
 pub(crate) struct NamedInstance {
     name: String,
     item: String,
-    args: Vec<Integer>,
+    args: Vec<NamedArgument>,
 }
 
 #[derive(Debug, Clone)]
-pub(super) struct Binding {
-    pub name: String,
-    kind: ConstKind,
-    value: NormalForm,
+enum NamedArgument {
+    Type(ast::Type),
+    Const(Integer),
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord)]
+pub(super) enum Argument<N> {
+    Type(Type<N>),
+    Const(NormalForm),
+}
+
+#[derive(Debug, Clone)]
+pub(super) struct Binding<N> {
+    name: String,
+    kind: ParamKind,
+    value: Argument<N>,
 }
 
 #[derive(Clone)]
-pub(super) struct Instance<'a> {
+pub(super) struct Instance<'a, N> {
     def: &'a FuncDef,
-    bound: Vec<Binding>,
+    bound: Vec<Binding<N>>,
     name: String,
     site: Span,
     caller: Option<usize>,
 }
 
-type Found = Vec<Option<NormalForm>>;
-
-pub(super) fn symbolic(generics: &Generics) -> Vec<Binding> {
-    let bind = |p: &ast::ConstParam| Binding {
-        name: p.name.clone(),
-        kind: p.kind,
-        value: NormalForm::parameter(&p.name),
-    };
-    generics.params.iter().map(bind).collect()
+pub(super) struct StructInstance<N> {
+    decl: usize,
+    args: Vec<Argument<N>>,
+    depth: usize,
 }
 
-fn instance_name(item: &str, bound: &[Binding]) -> String {
-    let args: Vec<_> = bound.iter().map(|b| b.value.to_string()).collect();
-    format!("{item}<{}>", args.join(", "))
+type Found<N> = Vec<Option<Argument<N>>>;
+type Arguments<N> = Vec<(Argument<N>, Span)>;
+
+pub(super) fn symbolic<N>(generics: &Generics) -> Vec<Binding<N>> {
+    let bind = |p: &ast::GenericParam| Binding {
+        name: p.name.clone(),
+        kind: p.kind,
+        value: match p.kind {
+            ParamKind::Type => Argument::Type(Type::Param(p.name.clone())),
+            ParamKind::Const(_) => Argument::Const(NormalForm::parameter(&p.name)),
+        },
+    };
+    generics.params.iter().map(bind).collect()
 }
 
 fn related(mut error: Diagnostic, name: &str, site: Span) -> Diagnostic {
@@ -57,29 +76,121 @@ fn related(mut error: Diagnostic, name: &str, site: Span) -> Diagnostic {
     error
 }
 
+fn noun(are_types: impl Iterator<Item = bool>) -> &'static str {
+    let (mut types, mut constants) = (false, false);
+    for is_type in are_types {
+        types |= is_type;
+        constants |= !is_type;
+    }
+    match (types, constants) {
+        (true, true) => "type or constant",
+        (true, false) => "type",
+        _ => "constant",
+    }
+}
+
+pub(super) fn no_arguments(item: &str, args: &[TypeArg], span: Span) -> Diagnostic {
+    let noun = noun(args.iter().map(|arg| matches!(arg, TypeArg::Type(..))));
+    Diagnostic::error(
+        codes::ARITY,
+        format!("{item} takes no {noun} arguments"),
+        span,
+    )
+}
+
+fn fix<N: Size>(
+    generics: &Generics,
+    name: &str,
+    value: impl FnOnce() -> Argument<N>,
+    found: &mut Found<N>,
+) {
+    if let Some(i) = generics.position(name)
+        && found[i].is_none()
+    {
+        let value = value();
+        let is_type = matches!(value, Argument::Type(_));
+        if is_type == (generics.params[i].kind == ParamKind::Type) {
+            found[i] = Some(value);
+        }
+    }
+}
+
+fn fix_const<N: Size>(generics: &Generics, e: &Expr, form: &NormalForm, found: &mut Found<N>) {
+    if let Expr::Local { name, .. } = e {
+        fix(generics, name, || Argument::Const(form.clone()), found);
+    }
+}
+
 impl<'a, N: Size> Checker<'a, N> {
-    pub(super) fn binding(&self, name: &str) -> Option<&Binding> {
+    pub(super) fn binding(&self, name: &str) -> Option<&Binding<N>> {
         self.bound.iter().find(|b| b.name == name)
     }
 
     pub(super) fn binding_form(&self, name: &str) -> Option<NormalForm> {
-        self.binding(name).map(|b| b.value.clone())
+        match &self.binding(name)?.value {
+            Argument::Const(form) => Some(form.clone()),
+            Argument::Type(_) => None,
+        }
+    }
+
+    fn const_kind(&self, name: &str) -> Option<ConstKind> {
+        match self.binding(name)?.kind {
+            ParamKind::Const(kind) => Some(kind),
+            ParamKind::Type => None,
+        }
+    }
+
+    /// Whether `path` is a type parameter or starts with one.
+    pub(super) fn is_type_param(&self, path: &str) -> bool {
+        self.bound.iter().any(|b| {
+            b.kind == ParamKind::Type
+                && (path.strip_prefix(b.name.as_str()))
+                    .is_some_and(|rest| rest.is_empty() || rest.starts_with("::"))
+        })
+    }
+
+    pub(super) fn refuse_type_param(&mut self, path: &str, wanted: &str, span: Span) {
+        let message = match path.split_once("::") {
+            Some((param, item)) => format!("the type parameter `{param}` has no item `{item}`"),
+            None => format!("`{path}` is a type parameter, not {wanted}"),
+        };
+        self.errors
+            .push(Diagnostic::error(codes::UNKNOWN_NAME, message, span));
+    }
+
+    pub(super) fn param_type(&mut self, ty: &ast::Type, span: Span) -> Option<Type<N>> {
+        match ty {
+            ast::Type::Named(name) => {
+                if let Some(Argument::Type(ty)) = self.binding(name).map(|b| &b.value) {
+                    return Some(ty.clone());
+                }
+                self.refuse_type_param(name, "a type", span);
+            }
+            ast::Type::Instance(name, args) => {
+                let item = format!("the type parameter `{name}`");
+                self.errors.push(no_arguments(&item, args, span));
+            }
+            _ => {}
+        }
+        None
     }
 
     pub(super) fn is_nat(&self, e: &Expr, scope: &Scope<N>) -> bool {
         matches!(e, Expr::Local { name, .. }
-            if scope.lookup(name).is_none()
-                && self.binding(name).is_some_and(|b| b.kind == ConstKind::Nat))
+            if scope.lookup(name).is_none() && self.const_kind(name) == Some(ConstKind::Nat))
     }
 
     pub(super) fn parameter(
         &mut self,
-        binding: &Binding,
+        name: &str,
         expected: Option<&Type<N>>,
         span: Span,
     ) -> Option<ir::Expr<N>> {
-        let name = &binding.name;
-        let int = match binding.kind {
+        let Some((kind, value)) = self.const_kind(name).zip(self.binding_form(name)) else {
+            self.refuse_type_param(name, "a value", span);
+            return None;
+        };
+        let int = match kind {
             ConstKind::Usize => crate::IntType::unsigned(Bits::B64),
             ConstKind::Nat => {
                 let Some(int) = expected.and_then(Type::int) else {
@@ -96,7 +207,7 @@ impl<'a, N: Size> Checker<'a, N> {
                 int
             }
         };
-        let Some(number) = binding.value.number() else {
+        let Some(number) = value.number() else {
             return Some(ir::Expr::Const {
                 name: format!("<{name}>"),
                 ty: int.into(),
@@ -123,6 +234,15 @@ impl<'a, N: Size> Checker<'a, N> {
             if generics.position(&p.name) != Some(i) {
                 self.duplicate_parameter(&p.name, p.span);
             }
+            if p.kind == ParamKind::Type
+                && (ir::Builtin::is_item(&p.name) || ast::Type::scalar(&p.name).is_some())
+            {
+                self.errors.push(Diagnostic::error(
+                    codes::BUILTIN_REDEFINED,
+                    format!("`{}` is a built-in and cannot be redefined", p.name),
+                    p.span,
+                ));
+            }
         }
         self.bound = symbolic(generics);
         self.check_predicates(generics);
@@ -138,10 +258,10 @@ impl<'a, N: Size> Checker<'a, N> {
         ));
     }
 
-    fn within<T>(
+    pub(super) fn within<T>(
         &mut self,
         name: &str,
-        bound: Vec<Binding>,
+        bound: Vec<Binding<N>>,
         site: Span,
         run: impl FnOnce(&mut Self) -> Option<T>,
     ) -> Option<T> {
@@ -158,7 +278,7 @@ impl<'a, N: Size> Checker<'a, N> {
         None
     }
 
-    fn quietly<T>(&mut self, run: impl FnOnce(&mut Self) -> Option<T>) -> Option<T> {
+    pub(super) fn quietly<T>(&mut self, run: impl FnOnce(&mut Self) -> Option<T>) -> Option<T> {
         let errors = self.errors.len();
         let out = run(self);
         self.errors.truncate(errors);
@@ -188,12 +308,14 @@ impl<'a, N: Size> Checker<'a, N> {
     fn bind(
         &mut self,
         generics: &Generics,
-        values: impl IntoIterator<Item = (NormalForm, Span)>,
-    ) -> Option<Vec<Binding>> {
+        values: impl IntoIterator<Item = (Argument<N>, Span)>,
+    ) -> Option<Vec<Binding<N>>> {
         let mut bound = Vec::with_capacity(generics.params.len());
         for (p, (value, span)) in generics.params.iter().zip(values) {
-            if let Some(n) = value.number() {
-                self.check_argument(p.kind, &n, span)?;
+            if let (ParamKind::Const(kind), Argument::Const(form)) = (p.kind, &value)
+                && let Some(n) = form.number()
+            {
+                self.check_constant(kind, &n, span)?;
             }
             bound.push(Binding {
                 name: p.name.clone(),
@@ -204,7 +326,7 @@ impl<'a, N: Size> Checker<'a, N> {
         Some(bound)
     }
 
-    fn check_argument(&mut self, kind: ConstKind, n: &Integer, span: Span) -> Option<()> {
+    fn check_constant(&mut self, kind: ConstKind, n: &Integer, span: Span) -> Option<()> {
         match kind {
             ConstKind::Usize => self.size(n, "constant argument", span).map(|_| ()),
             ConstKind::Nat if n.is_negative() => {
@@ -234,15 +356,16 @@ impl<'a, N: Size> Checker<'a, N> {
         &mut self,
         name: &str,
         generics: &Generics,
-        args: &[Expr],
+        args: &[TypeArg],
         span: Span,
-    ) -> Option<Vec<Binding>> {
+    ) -> Option<Vec<Binding<N>>> {
         let wanted = generics.params.len();
         if args.len() != wanted {
+            let noun = noun((generics.params.iter()).map(|p| p.kind == ParamKind::Type));
             self.errors.push(Diagnostic::error(
                 codes::ARITY,
                 format!(
-                    "`{name}` expects {wanted} constant argument(s), found {}",
+                    "`{name}` expects {wanted} {noun} argument(s), found {}",
                     args.len()
                 ),
                 span,
@@ -250,8 +373,32 @@ impl<'a, N: Size> Checker<'a, N> {
             return None;
         }
         let mut values = Vec::with_capacity(wanted);
-        for arg in args {
-            values.push((self.constant_form(arg, "constant argument")?, arg.span()));
+        for (param, arg) in generics.params.iter().zip(args) {
+            values.push(match (param.kind, arg) {
+                (ParamKind::Type, TypeArg::Type(ty, at)) => {
+                    (Argument::Type(self.resolve_type(ty, *at)?), *at)
+                }
+                (ParamKind::Const(_), TypeArg::Const(e)) => {
+                    let form = self.constant_form(e, "constant argument")?;
+                    (Argument::Const(form), e.span())
+                }
+                (ParamKind::Type, TypeArg::Const(e)) => {
+                    self.errors.push(Diagnostic::error(
+                        codes::TYPE_MISMATCH,
+                        format!("`{}` of `{name}` is a type, found a constant", param.name),
+                        e.span(),
+                    ));
+                    return None;
+                }
+                (ParamKind::Const(_), TypeArg::Type(_, at)) => {
+                    self.errors.push(Diagnostic::error(
+                        codes::TYPE_MISMATCH,
+                        format!("`{}` of `{name}` is a constant, found a type", param.name),
+                        *at,
+                    ));
+                    return None;
+                }
+            });
         }
         self.bind(generics, values)
     }
@@ -260,15 +407,14 @@ impl<'a, N: Size> Checker<'a, N> {
         &mut self,
         name: &str,
         generics: &Generics,
-        found: Found,
+        found: Found<N>,
         help: &str,
         span: Span,
-    ) -> Option<Vec<Binding>> {
+    ) -> Option<Vec<Binding<N>>> {
         if let Some(i) = found.iter().position(Option::is_none) {
-            let message = format!(
-                "cannot infer the constant `{}` of `{name}`",
-                generics.params[i].name
-            );
+            let param = &generics.params[i];
+            let noun = noun([param.kind == ParamKind::Type].into_iter());
+            let message = format!("cannot infer the {noun} `{}` of `{name}`", param.name);
             self.errors
                 .push(Diagnostic::error(codes::CANNOT_INFER, message, span).with_help(help));
             return None;
@@ -276,143 +422,103 @@ impl<'a, N: Size> Checker<'a, N> {
         self.bind(generics, found.into_iter().flatten().map(|f| (f, span)))
     }
 
-    fn unify(&self, generics: &Generics, pattern: &ast::Type, actual: &Type<N>, found: &mut Found) {
-        let mut fix = |e: &Expr, value: NormalForm| {
-            if let Expr::Local { name, .. } = e
-                && let Some(i) = generics.position(name)
-                && found[i].is_none()
-            {
-                found[i] = Some(value);
-            }
-        };
+    fn match_shape(
+        &self,
+        generics: &Generics,
+        pattern: &ast::Type,
+        actual: &Shape<N>,
+        found: &mut Found<N>,
+    ) {
         match (pattern, actual) {
+            (_, Shape::Known(actual)) => self.match_type(generics, pattern, actual, found),
+            (ast::Type::Array(elem, len), Shape::Array(actual, n)) => {
+                if let Length::Expr(e) = len {
+                    fix_const(generics, e, &n.form(), found);
+                }
+                self.match_shape(generics, elem, actual, found);
+            }
+            (ast::Type::Qualified(_, pattern), _) => {
+                self.match_shape(generics, pattern, actual, found);
+            }
+            _ => {}
+        }
+    }
+
+    fn match_type(
+        &self,
+        generics: &Generics,
+        pattern: &ast::Type,
+        actual: &Type<N>,
+        found: &mut Found<N>,
+    ) {
+        match (pattern, actual) {
+            (ast::Type::Named(name), _) => {
+                fix(generics, name, || Argument::Type(actual.clone()), found);
+            }
             (ast::Type::Array(elem, len), Type::Array(actual, n)) => {
                 if let Length::Expr(e) = len {
-                    fix(e, n.form());
+                    fix_const(generics, e, &n.form(), found);
                 }
-                self.unify(generics, elem, actual, found);
+                self.match_type(generics, elem, actual, found);
             }
             (ast::Type::Instance(name, args), Type::Struct(id)) => {
-                if let Some((decl, values)) = self.instance_args.get(id)
-                    && self.ast.structs[*decl].name == *name
+                if let Some(instance) = self.struct_instances.get(id)
+                    && self.ast.structs[instance.decl].name == *name
                 {
-                    for (e, value) in args.iter().zip(values) {
-                        fix(e, value.clone());
+                    for arg in args.iter().zip(&instance.args) {
+                        match arg {
+                            (TypeArg::Type(pattern, _), Argument::Type(actual)) => {
+                                self.match_type(generics, pattern, actual, found);
+                            }
+                            (TypeArg::Const(e), Argument::Const(form)) => {
+                                fix_const(generics, e, form, found);
+                            }
+                            _ => {}
+                        }
                     }
                 }
             }
             (ast::Type::Qualified(_, pattern), _) => {
-                self.unify(generics, pattern, actual, found);
+                self.match_type(generics, pattern, actual, found);
             }
             (ast::Type::Checked(pattern), Type::Struct(id)) => {
                 if let Some((actual, _)) = self.checked.iter().find(|(_, checked)| checked == id) {
-                    self.unify(generics, pattern, actual, found);
+                    self.match_type(generics, pattern, actual, found);
                 }
             }
             _ => {}
         }
     }
 
-    fn sized_type(&mut self, e: &Expr, scope: &Scope<N>) -> Type<N> {
-        self.sized(e, scope).unwrap_or(Type::Unit)
-    }
-
-    fn sized(&mut self, e: &Expr, scope: &Scope<N>) -> Option<Type<N>> {
-        Some(match e {
-            Expr::Local { name, .. } => match scope.lookup(name) {
-                Some(info) => info.ty.clone(),
-                None if self.binding(name).is_some() => Type::Unit,
-                None => self.constant(name)?.ty.clone(),
-            },
-            Expr::Declassify { value, .. } => self.sized(value, scope)?,
-            Expr::Field { base, field, .. } => {
-                let Type::Struct(id) = self.sized(base, scope)? else {
-                    return None;
-                };
-                let def = &self.structs[id];
-                def.fields[def.field(field)?].1.clone()
-            }
-            Expr::Index { base, .. } => match self.sized(base, scope)? {
-                Type::Array(elem, _) => *elem,
-                _ => return None,
-            },
-            Expr::ArrayLit { elements, .. } => {
-                let elem = elements.first().map(|e| self.sized_type(e, scope));
-                let len = (elements.len() as u64).into();
-                Type::Array(Box::new(elem.unwrap_or(Type::Unit)), len)
-            }
-            Expr::ArrayRepeat { element, count, .. } => {
-                let elem = self.sized_type(element, scope);
-                let len = self.quietly(|this| this.length(count))?;
-                Type::Array(Box::new(elem), len)
-            }
-            Expr::StructLit { name, fields, span } => {
-                if let Some(&decl) = self.generic_structs.get(name.as_str()) {
-                    let id =
-                        self.quietly(|this| this.struct_literal(decl, fields, None, scope, *span))?;
-                    Type::Struct(id)
-                } else {
-                    Type::Struct(self.named_struct(name, *span)?)
-                }
-            }
-            Expr::Call {
-                name,
-                const_args,
-                args,
-                span,
-            } => {
-                if let Some(&f) = self.generic_fns.get(name.as_str()) {
-                    return self.quietly(|this| {
-                        let bound = this.call_arguments(f, const_args, args, None, scope, *span)?;
-                        this.within(name, bound, *span, |this| {
-                            this.resolve_declared(&f.ret, f.span).map(|(ty, _)| ty)
-                        })
-                    });
-                }
-                match self.builtin(name) {
-                    Some(Resolved::Select) => self.sized(args.get(1)?, scope)?,
-                    Some(Resolved::Free(f)) => match self.sized(args.first()?, scope)? {
-                        Type::Field(id) => self.field_result(id, f),
-                        _ => return None,
-                    },
-                    Some(Resolved::Associated(id, Ok(f))) => self.field_result(id, f),
-                    Some(_) => return None,
-                    None => self.fn_sigs.get(name)?.ret.clone(),
-                }
-            }
-            _ => return None,
-        })
-    }
-
-    fn call_arguments(
+    pub(super) fn call_arguments(
         &mut self,
         f: &FuncDef,
-        const_args: &[Expr],
+        type_args: &[TypeArg],
         args: &[Expr],
         expected: Option<&Type<N>>,
         scope: &Scope<N>,
         span: Span,
-    ) -> Option<Vec<Binding>> {
+    ) -> Option<Vec<Binding<N>>> {
         let generics = &f.generics;
-        if !const_args.is_empty() {
-            for arg in const_args {
-                self.constant_lengths(names_in_expr(arg), scope)?;
+        if !type_args.is_empty() {
+            for arg in type_args {
+                self.constant_lengths(names_in_arg(arg), scope)?;
             }
-            return self.explicit(&f.name, generics, const_args, span);
+            return self.explicit(&f.name, generics, type_args, span);
         }
         let mut found = vec![None; generics.params.len()];
         for (p, a) in f.params.iter().zip(args) {
             if found.iter().any(Option::is_none) {
-                let actual = self.sized_type(a, scope);
-                self.unify(generics, &p.ty, &actual, &mut found);
+                let actual = self.shape(a, scope);
+                self.match_shape(generics, &p.ty, &actual, &mut found);
             }
         }
         if let Some(expected) = expected {
-            self.unify(generics, &f.ret, expected, &mut found);
+            self.match_type(generics, &f.ret, expected, &mut found);
         }
         let names: Vec<_> = generics.params.iter().map(|p| p.name.as_str()).collect();
         let help = format!(
-            "write every constant, as in `{}::<{}>(..)`",
+            "write every argument, as in `{}::<{}>(..)`",
             f.name,
             names.join(", ")
         );
@@ -433,16 +539,7 @@ impl<'a, N: Size> Checker<'a, N> {
         }
         let own = self.errors.split_off(errors);
         for e in operands {
-            let has_own_type = match e {
-                Expr::Local { .. } => !self.is_nat(e, scope),
-                Expr::Call { .. } | Expr::StructLit { .. } => true,
-                Expr::Field { .. } | Expr::Index { .. } => true,
-                _ => false,
-            };
-            if has_own_type
-                && (self.check_expr(e, None, scope, &mut Vec::new())).is_none()
-                && !self.errors.is_empty()
-            {
+            if self.fails_alone(e, scope) {
                 return None;
             }
         }
@@ -450,10 +547,25 @@ impl<'a, N: Size> Checker<'a, N> {
         None
     }
 
+    fn fails_alone(&mut self, e: &Expr, scope: &Scope<N>) -> bool {
+        match e {
+            Expr::ArrayLit { elements, .. } => elements
+                .iter()
+                .any(|element| self.fails_alone(element, scope)),
+            Expr::ArrayRepeat { element, .. } => self.fails_alone(element, scope),
+            Expr::Bytes { .. } => false,
+            _ if is_untyped_int_literal(e) || self.is_nat(e, scope) => false,
+            _ => {
+                (self.check_expr(e, None, scope, &mut Vec::new())).is_none()
+                    && !self.errors.is_empty()
+            }
+        }
+    }
+
     pub(super) fn call_generic(
         &mut self,
         f: &'a FuncDef,
-        const_args: &[Expr],
+        type_args: &[TypeArg],
         args: &[Expr],
         expected: Option<&Type<N>>,
         scope: &Scope<N>,
@@ -461,23 +573,32 @@ impl<'a, N: Size> Checker<'a, N> {
     ) -> Option<(String, Signature<N>)> {
         self.check_arity(&f.name, f.params.len(), args.len(), span)?;
         let bound = self.or_operand_error(args, scope, |this| {
-            this.call_arguments(f, const_args, args, expected, scope, span)
+            this.call_arguments(f, type_args, args, expected, scope, span)
         })?;
         self.function_instance(f, bound, span)
+    }
+
+    fn instance_name(&self, item: &str, bound: &[Binding<N>]) -> String {
+        let shown = |b: &Binding<N>| match &b.value {
+            Argument::Type(ty) => self.type_str(ty),
+            Argument::Const(form) => form.to_string(),
+        };
+        let args: Vec<_> = bound.iter().map(shown).collect();
+        format!("{item}<{}>", args.join(", "))
     }
 
     fn function_instance(
         &mut self,
         f: &'a FuncDef,
-        bound: Vec<Binding>,
+        bound: Vec<Binding<N>>,
         span: Span,
     ) -> Option<(String, Signature<N>)> {
-        let name = instance_name(&f.name, &bound);
+        let name = self.instance_name(&f.name, &bound);
         if !N::SYMBOLIC {
             if let Some(signature) = self.fn_sigs.get(&name) {
                 return Some((name, signature.clone()));
             }
-            self.charge_instance(&name, span)?;
+            self.charge_instance(&f.name, &name, self.deepest(&bound), span)?;
         }
         let (signature, labels) = self.within(&name, bound.clone(), span, |this| {
             this.check_predicates(&f.generics)?;
@@ -498,15 +619,38 @@ impl<'a, N: Size> Checker<'a, N> {
         Some((name, signature))
     }
 
-    fn charge_instance(&mut self, name: &str, span: Span) -> Option<()> {
-        if self.instance_ids.len() + self.instances.len() < MAX_INSTANCES {
-            return Some(());
+    fn deepest(&self, bound: &[Binding<N>]) -> usize {
+        let depth = |b: &Binding<N>| match &b.value {
+            Argument::Type(ty) => self.depth(ty),
+            Argument::Const(_) => 0,
+        };
+        bound.iter().map(depth).max().unwrap_or(0)
+    }
+
+    fn depth(&self, ty: &Type<N>) -> usize {
+        match ty {
+            Type::Array(elem, _) => 1 + self.depth(elem),
+            Type::Struct(id) => match self.struct_instances.get(id) {
+                Some(instance) => instance.depth,
+                None => (self.checked.iter().find(|(_, checked)| checked == id))
+                    .map_or(0, |(inner, _)| 1 + self.depth(inner)),
+            },
+            _ => 0,
         }
-        self.errors.push(Diagnostic::error(
-            codes::LIMIT,
-            format!("`{name}` is one instance more than the limit of {MAX_INSTANCES}"),
-            span,
-        ));
+    }
+
+    fn charge_instance(&mut self, item: &str, name: &str, depth: usize, span: Span) -> Option<()> {
+        let message = if self.instance_ids.len() + self.instances.len() >= MAX_INSTANCES {
+            format!("`{name}` is one instance more than the limit of {MAX_INSTANCES}")
+        } else if depth > MAX_NESTING {
+            format!("`{name}` is nested more than {MAX_NESTING} levels deep")
+        } else if name.len() > MAX_NAME_LEN {
+            format!("the name of an instance of `{item}` is longer than {MAX_NAME_LEN} characters")
+        } else {
+            return Some(());
+        };
+        self.errors
+            .push(Diagnostic::error(codes::LIMIT, message, span));
         None
     }
 
@@ -548,14 +692,15 @@ impl<'a, N: Size> Checker<'a, N> {
         error
     }
 
-    pub(super) fn struct_type(&mut self, name: &str, args: &[Expr], span: Span) -> Option<Type<N>> {
+    pub(super) fn struct_type(
+        &mut self,
+        name: &str,
+        args: &[TypeArg],
+        span: Span,
+    ) -> Option<Type<N>> {
         let Some(&decl) = self.generic_structs.get(name) else {
             self.errors.push(if self.is_type(name) {
-                Diagnostic::error(
-                    codes::ARITY,
-                    format!("type `{name}` takes no constant arguments"),
-                    span,
-                )
+                no_arguments(&format!("type `{name}`"), args, span)
             } else {
                 Diagnostic::error(codes::UNKNOWN_NAME, format!("unknown type `{name}`"), span)
             });
@@ -574,7 +719,7 @@ impl<'a, N: Size> Checker<'a, N> {
         span: Span,
     ) -> Option<usize> {
         if let Some(Type::Struct(id)) = expected
-            && (self.instance_args.get(id)).is_some_and(|(expected, _)| *expected == decl)
+            && (self.struct_instances.get(id)).is_some_and(|expected| expected.decl == decl)
         {
             return Some(*id);
         }
@@ -587,8 +732,8 @@ impl<'a, N: Size> Checker<'a, N> {
         let mut found = vec![None; generics.params.len()];
         for (field, value) in fields {
             if let Some((_, pattern, _)) = declared.iter().find(|(name, ..)| name == field) {
-                let actual = self.sized_type(value, scope);
-                self.unify(generics, pattern, &actual, &mut found);
+                let actual = self.shape(value, scope);
+                self.match_shape(generics, pattern, &actual, &mut found);
             }
         }
         let help = "give the value a type, as in `let NAME: TYPE = ..;`";
@@ -596,22 +741,21 @@ impl<'a, N: Size> Checker<'a, N> {
         self.struct_instance(decl, bound, span)
     }
 
-    fn struct_instance(&mut self, decl: usize, bound: Vec<Binding>, span: Span) -> Option<usize> {
+    fn struct_instance(
+        &mut self,
+        decl: usize,
+        bound: Vec<Binding<N>>,
+        span: Span,
+    ) -> Option<usize> {
         let key = (decl, bound.iter().map(|b| b.value.clone()).collect());
         if let Some(&id) = self.instance_ids.get(&key) {
             return Some(id);
         }
         let ast = self.ast;
-        let name = instance_name(&ast.structs[decl].name, &bound);
-        self.charge_instance(&name, span)?;
-        if self.nesting == MAX_NESTING {
-            self.errors.push(Diagnostic::error(
-                codes::LIMIT,
-                format!("`{name}` is nested more than {MAX_NESTING} levels deep"),
-                span,
-            ));
-            return None;
-        }
+        let item = &ast.structs[decl].name;
+        let name = self.instance_name(item, &bound);
+        let depth = 1 + self.deepest(&bound);
+        self.charge_instance(item, &name, depth.max(self.nesting + 1), span)?;
         self.nesting += 1;
         let def = self.within(&name, bound, span, |this| {
             this.check_predicates(&ast.structs[decl].generics)?;
@@ -622,7 +766,9 @@ impl<'a, N: Size> Checker<'a, N> {
         def.name = name;
         let id = self.structs.len();
         self.structs.push(def);
-        self.instance_args.insert(id, key.clone());
+        let args = key.1.clone();
+        self.struct_instances
+            .insert(id, StructInstance { decl, args, depth });
         self.instance_ids.insert(key, id);
         Some(id)
     }
@@ -647,26 +793,55 @@ impl<'a, N: Size> Checker<'a, N> {
         self.function_instance(f, bound, span).map(|(_, s)| s)
     }
 
-    fn known_instance(&self, name: &str) -> Option<(&'a str, Vec<(NormalForm, Span)>)> {
+    fn known_instance(&mut self, name: &str) -> Option<(&'a str, Arguments<N>)> {
         let known = self.known_instances.iter().find(|i| i.name == name)?;
-        let args = known.args.iter().cloned();
-        let args = args.map(|n| (n.into(), Span::new(0, 0))).collect();
+        let at = Span::new(0, 0);
+        let mut args = Vec::with_capacity(known.args.len());
+        for arg in &known.args {
+            args.push(match arg {
+                NamedArgument::Type(ty) => (Argument::Type(self.resolve_type(ty, at)?), at),
+                NamedArgument::Const(n) => (Argument::Const(n.clone().into()), at),
+            });
+        }
         Some((&known.item, args))
     }
 
+    fn named_type(&self, ty: &Type<N>) -> Option<ast::Type> {
+        Some(match ty {
+            Type::U(bits) => ast::Type::U(*bits),
+            Type::I(bits) => ast::Type::I(*bits),
+            Type::Bool => ast::Type::Bool,
+            Type::Bytes => ast::Type::Bytes,
+            Type::Unit => ast::Type::Unit,
+            Type::Array(elem, n) => {
+                ast::Type::Array(Box::new(self.named_type(elem)?), n.known()?.into())
+            }
+            Type::Struct(id) => match self.checked.iter().find(|(_, checked)| checked == id) {
+                Some((inner, _)) => ast::Type::Checked(Box::new(self.named_type(inner)?)),
+                None => ast::Type::Named(self.structs[*id].name.clone()),
+            },
+            Type::Field(id) => ast::Type::Named(self.fields[*id].name.clone()),
+            Type::Param(_) => return None,
+        })
+    }
+
     pub(super) fn named_instances(&self) -> Vec<NamedInstance> {
-        let numbers = |forms: &mut dyn Iterator<Item = &NormalForm>| {
-            forms.filter_map(NormalForm::number).collect()
+        let named = |args: &mut dyn Iterator<Item = &Argument<N>>| {
+            args.filter_map(|arg| match arg {
+                Argument::Type(ty) => self.named_type(ty).map(NamedArgument::Type),
+                Argument::Const(form) => form.number().map(NamedArgument::Const),
+            })
+            .collect()
         };
         let structs = (self.instance_ids.iter()).map(|((decl, args), &id)| NamedInstance {
             name: self.structs[id].name.clone(),
             item: self.ast.structs[*decl].name.clone(),
-            args: numbers(&mut args.iter()),
+            args: named(&mut args.iter()),
         });
         let functions = self.instances.iter().map(|i| NamedInstance {
             name: i.name.clone(),
             item: i.def.name.clone(),
-            args: numbers(&mut i.bound.iter().map(|b| &b.value)),
+            args: named(&mut i.bound.iter().map(|b| &b.value)),
         });
         structs.chain(functions).collect()
     }
