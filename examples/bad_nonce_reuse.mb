@@ -21,7 +21,8 @@ protocol BadNonceReuse {
             let c2 = random(Scalar);
         }
         Prover -> Verifier: R;
-        Verifier -> Prover: c1, c2;
+        Verifier -> Prover: c1;
+        Verifier -> Prover: c2;
     }
 
     step respond_twice {
@@ -29,7 +30,8 @@ protocol BadNonceReuse {
             let s1 = k + c1 * x;
             let s2 = k + c2 * x;
         }
-        Prover -> Verifier: s1, s2;
+        Prover -> Verifier: s1;
+        Prover -> Verifier: s2;
     }
 
     verify Verifier {
