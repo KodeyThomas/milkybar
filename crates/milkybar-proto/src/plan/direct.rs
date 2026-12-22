@@ -3,6 +3,7 @@ mod repr;
 use std::collections::HashSet;
 
 use milkybar_lang::ast::{BinOp, Block, Expr, FuncDef, Param, Place, Stmt, StructDef, Type};
+use milkybar_lang::ir::Builtin;
 use milkybar_lang::preview::Checked;
 use milkybar_lang::{Bits, Diagnostic, Label, Severity, SourceMap, Span, U256, codes, ir, secrecy};
 use milkybar_lower::{EntryShape, LowerError, LoweredSet, lower_entries};
@@ -48,7 +49,7 @@ impl<'p> Direct<'p> {
     ) -> Result<Self, Vec<Diagnostic>> {
         let layout = Layout::new(plan);
         let program = layout
-            .items(plan)
+            .items(plan, &checked.program.fields)
             .map_err(|error| vec![error])?
             .check(checked)?;
         Ok(Self {
@@ -227,7 +228,7 @@ impl Layout {
         }
     }
 
-    fn items(&self, plan: &Plan) -> Result<Items, Diagnostic> {
+    fn items(&self, plan: &Plan, fields: &[ir::FieldDef]) -> Result<Items, Diagnostic> {
         let mut items = Items::default();
         for (id, (role, reprs)) in self.roles.iter().zip(&self.state).enumerate() {
             let transitions = || plan.sequence.transitions.iter().filter(|t| t.role == id);
@@ -247,6 +248,7 @@ impl Layout {
             for (transition, entry) in transitions().zip(&role.entries) {
                 EntryItem {
                     plan,
+                    fields,
                     role,
                     reprs,
                     transition,
@@ -269,6 +271,7 @@ impl Items {
     fn check(self, checked: &Checked) -> Result<ir::Program, Vec<Diagnostic>> {
         let mut names: HashSet<&str> = (checked.program.funcs.iter().map(|f| &f.name))
             .chain(checked.program.structs.iter().map(|s| &s.name))
+            .chain(checked.program.fields.iter().map(|f| &f.name))
             .map(String::as_str)
             .collect();
         let items = (self.structs.iter().map(|s| (&s.name, s.span)))
@@ -302,6 +305,7 @@ fn state_name(role: &Role) -> String {
 
 struct EntryItem<'a> {
     plan: &'a Plan,
+    fields: &'a [ir::FieldDef],
     role: &'a Role,
     reprs: &'a [Repr],
     transition: &'a Transition,
@@ -446,9 +450,11 @@ impl EntryItem<'_> {
                 Action::Compute(id) => match &s.computations[*id] {
                     ir::Stmt::Let {
                         name, value, span, ..
-                    } => stmts.push(At(*span).set(At(*span).var_place(name), on_state(value)?)),
+                    } => stmts.push(
+                        At(*span).set(At(*span).var_place(name), on_state(value, self.fields)?),
+                    ),
                     ir::Stmt::Assert { cond, span } => stmts.push(Stmt::Assert {
-                        cond: on_state(cond)?,
+                        cond: on_state(cond, self.fields)?,
                         span: *span,
                     }),
                     other => return invalid("this statement has no lowering", other.span()),
@@ -470,7 +476,8 @@ impl EntryItem<'_> {
     }
 }
 
-fn on_state(e: &ir::Expr) -> Result<Expr, Diagnostic> {
+fn on_state(e: &ir::Expr, fields: &[ir::FieldDef]) -> Result<Expr, Diagnostic> {
+    let on_state = |e| on_state(e, fields);
     Ok(match e {
         ir::Expr::Int {
             value,
@@ -479,6 +486,29 @@ fn on_state(e: &ir::Expr) -> Result<Expr, Diagnostic> {
         } => Expr::Int {
             value: *value,
             ty: Some(Type::U(*bits)),
+            span: *span,
+        },
+        ir::Expr::Int {
+            value,
+            ty: ir::Type::Field(_),
+            span,
+        } => Expr::Int {
+            value: *value,
+            ty: None,
+            span: *span,
+        },
+        ir::Expr::Builtin {
+            builtin: Builtin::Field(id, function),
+            args,
+            span,
+            ..
+        } => Expr::Call {
+            name: if function.is_associated() {
+                format!("{}::{}", fields[*id].name, function.name())
+            } else {
+                function.name().into()
+            },
+            args: args.iter().map(on_state).collect::<Result<_, _>>()?,
             span: *span,
         },
         ir::Expr::Cast {
@@ -634,6 +664,21 @@ impl At {
         }
     }
 
+    fn call(self, name: String, arg: Expr) -> Expr {
+        Expr::Call {
+            name,
+            args: vec![arg],
+            span: self.0,
+        }
+    }
+
+    fn block(self, stmts: Vec<Stmt>) -> Stmt {
+        Stmt::Block(Block {
+            stmts,
+            span: self.0,
+        })
+    }
+
     fn each(self, index: &str, len: usize, stmts: Vec<Stmt>) -> Stmt {
         Stmt::For {
             var: index.into(),
@@ -708,7 +753,7 @@ mod tests {
     fn malformed_entries_fail_the_checker() {
         let program = compile("ping.mb", |_| Some(PING.into())).unwrap();
         let plan = program.plan().unwrap();
-        let items = || Layout::new(plan).items(plan).unwrap();
+        let items = || Layout::new(plan).items(plan, &[]).unwrap();
         assert!(items().check(program.checked()).is_ok());
 
         const AT: At = At(Span { start: 0, end: 0 });
