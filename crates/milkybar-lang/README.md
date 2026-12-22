@@ -2386,8 +2386,9 @@ Properties. `property name(x: T, ..) { .. }` takes the parameters of a function 
 body of a test, with at least one `assert`, and is checked as a function that returns
 `()`. It shares the module's item names, but nothing can call it. The root's properties
 are in `Checked::properties`, apart from `program.funcs`, so no other consumer meets
-them; `Checked::with_properties` adds them back as functions for the secrecy check and
-for evaluation. Those of imported modules are checked and dropped, as tests are.
+them; `Checked::with_properties` adds them back as functions for evaluation.
+`Checked::audited` also adds the tests and properties of imported modules, which nothing
+runs, for the secrecy check and the audit (E10, E11).
 
 `property::Domain` orders the inputs of a property (F3) and `Domain::enumerate` runs a
 callback on them, so the interpreter and the VM share the order, the counts and the case
