@@ -1,5 +1,5 @@
 use milkybar_lang::integer::Integer;
-use milkybar_lang::ir::{Bound, Expr, Stmt};
+use milkybar_lang::ir::{Bound, Expr, Program, Stmt};
 use milkybar_lang::property::{Case, Domain, End, Sampler, describe};
 use milkybar_lang::value::Value;
 use milkybar_lang::wide::{DEFAULT_INTEGER_BITS, MAX_INTEGER_BITS};
@@ -27,27 +27,42 @@ fn only_error(src: &str) -> Diagnostic {
     errors.remove(0)
 }
 
+/// The programs that the legacy and the unified frontend make of a source without errors.
+fn programs(src: &str) -> [Program; 2] {
+    let source = |path: &str| (path == "m.mb").then(|| src.to_string());
+    let unified = preview::check("m.mb", source).checked;
+    let unified = unified.map(|checked| checked.program);
+    [compile(src), unified].map(|p| p.unwrap_or_else(|errors| panic!("{src}: {errors:?}")))
+}
+
 fn result(items: &str, ty: &str, body: &str) -> Result<String, TrapKind> {
     let src = format!("{items} fn f() -> {ty} {{ {body} }}");
-    let program = compile(&src).unwrap_or_else(|errors| panic!("{src}: {errors:?}"));
-    match call_function(&program, "f", Vec::new(), &InterpOptions::default()) {
-        Ok(Value::Wide(wide)) => Ok(wide.value.to_string()),
-        Ok(Value::Int(word)) => Ok(program.funcs.last().unwrap().ret.int().map_or_else(
-            || Integer::from(word).to_string(),
-            |int| int.value(word).to_string(),
-        )),
-        Ok(Value::Bool(b)) => Ok(b.to_string()),
-        Err(CallFailure::Exit(Outcome::Trap { kind, .. })) => Err(kind),
-        other => panic!("{src}: {other:?}"),
-    }
+    let [legacy, unified] = programs(&src).map(|program| {
+        match call_function(&program, "f", Vec::new(), &InterpOptions::default()) {
+            Ok(Value::Wide(wide)) => Ok(wide.value.to_string()),
+            Ok(Value::Int(word)) => Ok(program.funcs.last().unwrap().ret.int().map_or_else(
+                || Integer::from(word).to_string(),
+                |int| int.value(word).to_string(),
+            )),
+            Ok(Value::Bool(b)) => Ok(b.to_string()),
+            Err(CallFailure::Exit(Outcome::Trap { kind, .. })) => Err(kind),
+            other => panic!("{src}: {other:?}"),
+        }
+    });
+    assert_eq!(legacy, unified, "{src}");
+    unified
 }
 
 fn passes(src: &str) {
-    let program = compile(src).unwrap_or_else(|errors| panic!("{src}: {errors:?}"));
-    assert!(!program.tests.is_empty());
-    for test in run_tests(&program, &InterpOptions::default()) {
-        assert!(test.outcome.is_ok(), "{}: {:?}", test.name, test.outcome);
-    }
+    let [legacy, unified] = programs(src).map(|program| {
+        let tests = run_tests(&program, &InterpOptions::default());
+        for test in &tests {
+            assert!(test.outcome.is_ok(), "{}: {:?}", test.name, test.outcome);
+        }
+        tests.into_iter().map(|test| test.name).collect::<Vec<_>>()
+    });
+    assert!(!legacy.is_empty());
+    assert_eq!(legacy, unified);
 }
 
 fn power(exponent: u64) -> Integer {
@@ -253,23 +268,18 @@ fn c46_an_overflow_traps_and_an_explicit_wrap_does_not() {
     assert_eq!(result(EDGES, "Int<512>", body).as_ref(), Ok(&zero));
 }
 
-const A: &str = "0x36f675cc81e74ef5e8e25d940ed904759531985d5d9dc9f81818e811892f902bd23f0824128b2f330c5c7fd0a6a3a4506513270e269e0d37f2a74de452e6b438";
-const B: &str = "0xd95a8d116ece1738f7d93d9c172411e20b8f6b0d549b6f03675a1600a35a099950d8";
-const Q: &str = "0x40bc3d48fec7ebbb94f15bf2192f4f34217821642fd03cb1ef023c9005b3";
-const R: &str = "0xb46aaeb0ddd5e3a1c115aa24dde4c698673e49cef9e07974109d51ab4df849ef530";
+const A: &str = "2878632006852039861398374444252833604607928908011031527239529357080103665536524539155621949196490440913140525952976749477520271611552307027187511041897528";
+const B: &str =
+    "6442967236255546380330075555878447044158540644037428889487488030790116993287147736";
+const Q: &str = "446786690246311403084445995729992848531296926910655445677867447723492787";
+const R: &str = "334253278027904692180820524389512269860069692464519485207371257783658712242517296";
 
 #[test]
 fn division_truncates_and_agrees_in_constants_and_at_run_time() {
-    let decimal = |hex: &str| Integer::parse(&hex[2..], 16).unwrap().to_string();
-    let negative = |hex: &str| (-Integer::parse(&hex[2..], 16).unwrap()).to_string();
+    let same = |digits: &str| digits.to_string();
+    let negative = |digits: &str| format!("-{digits}");
     for (ty, a, b, q, r) in [
-        (
-            "UInt<512>",
-            A.to_string(),
-            B.to_string(),
-            decimal(Q),
-            decimal(R),
-        ),
+        ("UInt<512>", A.to_string(), B.to_string(), same(Q), same(R)),
         (
             "Int<512>",
             format!("-{A}"),
@@ -282,13 +292,13 @@ fn division_truncates_and_agrees_in_constants_and_at_run_time() {
             A.to_string(),
             format!("-{B}"),
             negative(Q),
-            decimal(R),
+            same(R),
         ),
         (
             "Int<512>",
             format!("-{A}"),
             format!("-{B}"),
-            decimal(Q),
+            same(Q),
             negative(R),
         ),
         (
@@ -296,7 +306,7 @@ fn division_truncates_and_agrees_in_constants_and_at_run_time() {
             B.to_string(),
             A.to_string(),
             "0".to_string(),
-            decimal(B),
+            same(B),
         ),
     ] {
         for (op, expected) in [("/", &q), ("%", &r)] {
@@ -456,7 +466,7 @@ fn a_wide_value_counts_indexes_and_is_copied() {
              let mut xs = [1u8, 2, 3, 4];
              xs[i] = 9;
              assert(pick(xs, i) == 9);
-             let bs = b\"abcd\";
+             let bs: bytes = b\"abcd\";
              assert(len(bs[1..i]) == 2 && bs[i] == 100);
          }",
     );
@@ -602,10 +612,10 @@ fn c74_a_named_field_may_have_a_modulus_above_256_bits() {
          }}
          test \"exact\" {{
              let x = X;
-             assert(x * x == 0x291f7a12be8b2e873ff959c63c54428ca9933f04135e3a50307d67a215f222c4);
-             assert(inv(x) == 0x7a8415083d1089ff486af21b5244c2166e79044f0ea276e3d78687c52a4d6fb);
+             assert(x * x == 18600441569321991763537142263488650076169739662334217793938257278421517345476);
+             assert(inv(x) == 3463471031155809725940947171714904978019801224823089065697616620686093375227);
              assert(1 / x == inv(x) && try_inv(x).ok && !try_inv(x - x).ok);
-             assert(pow(x, E300) == 0x79a8f1afffaeb922042e3950ccb47a9bfbec18adc19b31014a93194eb42048a6);
+             assert(pow(x, E300) == 55028353051244756158564662276794950869253337354537948904930283969549984352422);
              assert(pow(x, 2) == x * x && pow(x, 3u8) == x * x * x && pow(x, 0u128) == 1);
          }}"
     ));
@@ -622,7 +632,7 @@ fn a_wide_field_has_roots_bytes_and_values() {
              let r = sqrt(x * x);
              assert(r.ok && r.v * r.v == x * x && (P257::value(r.v) & 1) == 0);
              assert(!sqrt(5 * x * x).ok && sqrt(x - x).ok);
-             let y: P384 = 0x1234567890abcdef;
+             let y: P384 = 1311768467294899695;
              let s = sqrt(y * y);
              assert(s.ok && s.v * s.v == y * y && !sqrt(-(y * y)).ok);
          }}
