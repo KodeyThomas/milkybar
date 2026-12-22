@@ -1134,18 +1134,14 @@ mod tests {
         for (group, value) in cases {
             let source = format!(
                 "{TYPES} protocol P {{ {group} role A {{ secret v = {value}; }} role B {{}}
-                    step s {{ A -> B: v; }} }}"
+                    step s {{ reveal A -> B: v; }} }}"
             );
             let program = load(&source);
             let mut plan = program.plan().unwrap().clone();
             assert!(plan.flow.labels[0].secret && !plan.flow.labels[1].secret);
             let sent = checked(&program, &plan, &plan);
             let sent = sent.unwrap_or_else(|codes| panic!("{value}: {codes:?}"));
-            assert_eq!(reasons(&sent), HashSet::from(["protocol send".into()]));
-
-            plan.sequence.messages[0].reveal = true;
-            let revealed = checked(&program, &plan, &plan).unwrap();
-            assert_eq!(reasons(&revealed), HashSet::from(["reveal".into()]));
+            assert_eq!(reasons(&sent), HashSet::from(["reveal".into()]));
 
             let labelled = plan.clone();
             plan.flow.labels[0].secret = false;
@@ -1162,9 +1158,24 @@ mod tests {
     }
 
     #[test]
+    fn a_masked_secret_is_released_without_reveal() {
+        let program = load(
+            "protocol P { group G = Ristretto255; role B {}
+                role A { secret x = random(Scalar); nonce k = random(Scalar); }
+                step s { A { let v = k + x; } A -> B: v; } }",
+        );
+        let plan = program.plan().unwrap();
+        assert!(plan.flow.labels[plan.sequence.messages[0].source].secret);
+        assert!(plan.warnings.is_empty(), "{:?}", plan.warnings);
+        let lowered = checked(&program, plan, plan).unwrap();
+        assert_eq!(reasons(&lowered), HashSet::from(["protocol send".into()]));
+    }
+
+    #[test]
     fn an_import_of_a_secret_is_released_and_a_public_send_is_not() {
         let program = load(
-            "protocol P { role A { secret x = 7u8; public y = x ^ 1; } role B { knows A.y; }
+            "fn one(x: u8) -> u8 { return 1; } protocol P {
+                role A { secret x = 7u8; public y = one(x); } role B { knows A.y; }
                 step s { B { let z = y; } B -> A: z; } }",
         );
         let plan = program.plan().unwrap();
@@ -1189,15 +1200,14 @@ mod tests {
             let source = format!(
                 "{TYPES} type Sealed = distinct Key; struct Plain {{ id: u8, on: bool }}
                     protocol P {{ role A {{ secret v = {value}; }} role B {{}} role C {{}}
-                    step s {{ A -> B: v; B {{ let w = v; }} B -> C: v; B -> A: w; }} }}"
+                    step s {{ reveal A -> B: v; B {{ let w = v; }} B -> C: v; B -> A: w; }} }}"
             );
             let program = load(&source);
-            let mut plan = program.plan().unwrap().clone();
-            plan.sequence.messages[0].reveal = true;
+            let plan = program.plan().unwrap();
             for message in &plan.sequence.messages[1..] {
                 assert!(!plan.flow.labels[message.source].secret, "{value}");
             }
-            let sent = checked(&program, &plan, &plan);
+            let sent = checked(&program, plan, plan);
             let sent = sent.unwrap_or_else(|codes| panic!("{value}: {codes:?}"));
             let expected: &[_] = if declared {
                 &["reveal", "protocol send"]
