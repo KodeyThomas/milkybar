@@ -5,7 +5,7 @@ use milkybar_lang::value::Value;
 use milkybar_lang::wide::{DEFAULT_INTEGER_BITS, MAX_INTEGER_BITS};
 use milkybar_lang::{
     CallFailure, Diagnostic, InterpOptions, Outcome, TrapKind, call_function, codes, compile,
-    compile_within, preview, run_tests, secrecy,
+    compile_within, pretty_program, preview, run_tests, secrecy,
 };
 
 fn errors_within(max_integer_bits: u64, src: &str) -> Vec<Diagnostic> {
@@ -400,6 +400,15 @@ fn a_literal_takes_its_type_from_the_context() {
         assert_eq!(only_error(&src).code, codes::OUT_OF_RANGE, "{src}");
         let src = format!("const X: {ty} = {value};");
         assert_eq!(only_error(&src).code, codes::OUT_OF_RANGE, "{src}");
+    }
+}
+
+#[test]
+fn a_negative_constant_is_printed_with_one_sign() {
+    let src = "const X: Int<512> = -5; fn f() -> Int<512> { return X + -7; }";
+    let printed = pretty_program(&compile(src).unwrap());
+    for expected in ["const X: Int<512> = -0x5;", "return (X + -0x7);"] {
+        assert!(printed.contains(expected), "{expected}: {printed}");
     }
 }
 
