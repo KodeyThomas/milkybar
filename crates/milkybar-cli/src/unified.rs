@@ -3,6 +3,7 @@ mod property;
 mod report;
 mod session;
 
+use std::collections::HashMap;
 use std::fmt::Write;
 use std::path::Path;
 use std::process;
@@ -10,13 +11,14 @@ use std::process;
 use milkybar_core::codes;
 use milkybar_core::drbg::parse_seed_arg;
 use milkybar_lang::preview::{self, Checked, Loaded};
+use milkybar_lang::property::{Sampler, UNIFORM_V1};
 use milkybar_lang::value::Value;
 use milkybar_lang::{
     Diagnostic, InterpOptions, Severity, SourceMap, Span, audit, ir, pretty_type, secrecy,
 };
 use milkybar_lower::{
-    LowerError, LowerErrorKind, Lowered, LoweredSet, LoweredTestDriver, RejectTag, lower_program,
-    lower_test_drivers,
+    LowerError, LowerErrorKind, Lowered, LoweredSet, LoweredTestDriver, RejectTag, flat_entry,
+    lower_program, lower_test_drivers,
 };
 use milkybar_proto::artifact::Artifacts;
 use milkybar_proto::manifest::{artifact_path, direct_to_json};
@@ -27,10 +29,10 @@ use milkybar_vm::{Outcome, Profile, VerifiedArtifact};
 
 use crate::exec::{ArtifactSidecar, sidecar_json, sidecar_path};
 use crate::flags::{Args, usage};
-use crate::lower::ReportSites;
+use crate::lower::{ReportSites, hex_of};
 use crate::vm_run::named_profile;
 use bundle::{BYTECODE, Draft, ENTRY_MANIFEST, Kind, PROTOCOL_MANIFEST, Payload};
-use property::{Engine, evaluate};
+use property::{Cases, Engine, Sampling, evaluate};
 use report::{Finding, Report, Status};
 use session::{Cause, Runnable, describe_stop, own_rejections};
 
@@ -49,6 +51,7 @@ enum Action<'a> {
     Test {
         profile: Option<Profile>,
         max_cases: u64,
+        samples: Option<Samples>,
     },
     Build {
         entry: Option<&'a str>,
@@ -61,6 +64,11 @@ enum Action<'a> {
     },
     Audit,
     Inspect,
+}
+
+struct Samples {
+    requested: u64,
+    seed: Option<[u8; 32]>,
 }
 
 impl Action<'_> {
@@ -138,22 +146,40 @@ pub fn main(cmd: &str, args: &Args) -> ! {
             Action::Check(None)
         }
         "test" => {
-            let max_cases = args.value("--max-cases").map_or(MAX_CASES, |raw| {
-                let max_cases = raw.parse().ok().filter(|n| *n > 0);
-                max_cases.unwrap_or_else(|| {
-                    usage(
-                        cmd,
-                        &format!("--max-cases needs a positive integer, got `{raw}`"),
-                    )
+            let count = |flag: &str| {
+                args.value(flag).map(|raw| {
+                    let count = raw.parse().ok().filter(|n| *n > 0);
+                    count.unwrap_or_else(|| {
+                        usage(
+                            cmd,
+                            &format!("{flag} needs a positive integer, got `{raw}`"),
+                        )
+                    })
                 })
-            });
+            };
+            let (max_cases, samples) = (count("--max-cases"), count("--samples"));
+            let sampler = args.value("--sampler");
+            if let Some(unknown) = sampler.filter(|id| *id != UNIFORM_V1) {
+                let message = format!("unknown sampler `{unknown}`; the sampler is `{UNIFORM_V1}`");
+                usage(cmd, &message);
+            }
+            if samples.is_none() && (sampler.is_some() || seed.is_some()) {
+                usage(cmd, "`--sampler` and `--seed` need --samples");
+            }
+            if samples.is_some() && max_cases.is_some() {
+                usage(
+                    cmd,
+                    "`--max-cases` limits an enumeration and cannot be used with --samples",
+                );
+            }
             let interpreter = args.has("--interpreter");
             if interpreter {
                 refuse_profile("cannot be used with --interpreter");
             }
             Action::Test {
                 profile: (!interpreter).then(profile),
-                max_cases,
+                max_cases: max_cases.unwrap_or(MAX_CASES),
+                samples: samples.map(|requested| Samples { requested, seed }),
             }
         }
         "build" => Action::Build {
@@ -380,7 +406,11 @@ fn perform(report: &mut Report, action: &Action, root: &str, loaded: Loaded) {
     match action {
         Action::Check(None) => {}
         Action::Check(Some(profile)) => compiler.check(report, unlowered, profile),
-        Action::Test { profile, max_cases } => compiler.test(report, profile.as_ref(), *max_cases),
+        Action::Test {
+            profile,
+            max_cases,
+            samples,
+        } => compiler.test(report, profile.as_ref(), *max_cases, samples.as_ref()),
         Action::Build { out, profile, .. } => match target {
             Target::Protocol => compiler.build_protocol(report, unlowered, profile, out),
             Target::Function(name) => compiler.build_function(report, name, profile, out),
@@ -539,10 +569,31 @@ impl Compiler<'_> {
         Some(lowered)
     }
 
-    fn properties(&self, lowering: &mut Lowering, program: &ir::Program) -> Vec<Lowered> {
+    fn properties(&self, lowering: &mut Lowering, program: &ir::Program) -> HashMap<&str, Lowered> {
         (self.checked.properties.iter())
-            .filter_map(|property| self.function(lowering, program, &property.name))
+            .filter_map(|property| {
+                let lowered = self.function(lowering, program, &property.name)?;
+                Some((property.name.as_str(), lowered))
+            })
             .collect()
+    }
+
+    fn sampled_properties(&self, lowering: &mut Lowering) -> HashMap<&str, Lowered> {
+        let mut program = self.checked.with_properties().into_owned();
+        let first = program.funcs.len() - self.checked.properties.len();
+        let mut lowered = HashMap::new();
+        for (at, property) in (first..).zip(&self.checked.properties) {
+            if Sampler::new(&self.checked.program, &property.params).is_err() {
+                continue;
+            }
+            if let Some(flat) = flat_entry(property, &self.checked.program.structs) {
+                program.funcs[at] = flat;
+            }
+            if let Some(entry) = self.function(lowering, &program, &property.name) {
+                lowered.insert(property.name.as_str(), entry);
+            }
+        }
+        lowered
     }
 
     fn tests(&self, lowering: &mut Lowering) -> Vec<(LoweredTestDriver, Lowered)> {
@@ -568,7 +619,13 @@ impl Compiler<'_> {
         lowering.settle(report, self.sources);
     }
 
-    fn test(&self, report: &mut Report, profile: Option<&Profile>, max_cases: u64) {
+    fn test(
+        &self,
+        report: &mut Report,
+        profile: Option<&Profile>,
+        max_cases: u64,
+        samples: Option<&Samples>,
+    ) {
         let selects_tests = !self.checked.program.tests.is_empty();
         let properties = &self.checked.properties;
         if !selects_tests && properties.is_empty() {
@@ -590,7 +647,11 @@ impl Compiler<'_> {
             Some(profile) => {
                 let mut lowering = Lowering::new(&self.checked.program, profile, Vec::new());
                 let tests = self.tests(&mut lowering);
-                let lowered = self.properties(&mut lowering, &program);
+                let lowered = if samples.is_some() {
+                    self.sampled_properties(&mut lowering)
+                } else {
+                    self.properties(&mut lowering, &program)
+                };
                 if !lowering.settle(report, self.sources) {
                     leave_unchecked(report, self.checked);
                     return;
@@ -602,7 +663,12 @@ impl Compiler<'_> {
                         (test.name.clone(), note)
                     })
                     .collect();
-                (results, Engine::Vm(lowered, profile))
+                let engine = Engine::Vm {
+                    lowered,
+                    structs: &program.structs,
+                    profile,
+                };
+                (results, engine)
             }
         };
         let total = results.len();
@@ -625,19 +691,35 @@ impl Compiler<'_> {
             total - failed
         );
         if !properties.is_empty() {
-            let findings: Vec<_> = (properties.iter().enumerate())
-                .filter_map(|(index, property)| {
-                    let mut run = |input: &[Value]| engine.run(index, property, input);
-                    evaluate(report, &program, property, max_cases, &mut run).err()
+            let cases = match samples {
+                None => Cases::Enumerated { limit: max_cases },
+                Some(&Samples { requested, seed }) => Cases::Sampled(Sampling {
+                    requested,
+                    seed: crate::resolve_seed(seed),
+                }),
+            };
+            let findings: Vec<_> = (properties.iter())
+                .filter_map(|property| {
+                    let mut run = |input: &[Value]| engine.run(property, input);
+                    evaluate(report, &program, property, &cases, &mut run).err()
                 })
                 .collect();
             report.settle(Stage::Property, &findings, self.sources);
             let selected = properties.len();
-            let _ = write!(
-                summary,
-                "; {} of {selected} property(s) exhaustive",
-                selected - findings.len()
-            );
+            let succeeded = selected - findings.len();
+            let _ = match &cases {
+                Cases::Enumerated { .. } => {
+                    write!(
+                        summary,
+                        "; {succeeded} of {selected} property(s) exhaustive"
+                    )
+                }
+                Cases::Sampled(sampling) => write!(
+                    summary,
+                    "; {succeeded} of {selected} property(s) sampled by {UNIFORM_V1} with seed {}",
+                    hex_of(&sampling.seed)
+                ),
+            };
         }
         report.progress(summary);
     }

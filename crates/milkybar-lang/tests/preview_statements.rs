@@ -391,6 +391,13 @@ fn a_length_uses_the_operators_of_an_expression() {
 }
 
 #[test]
+fn c63_an_array_length_outside_usize_is_rejected() {
+    let length = "18446744073709551616";
+    let source = format!("fn f(x: [bool; {length}]) {{}}");
+    rejects_at(&source, codes::OUT_OF_RANGE, length);
+}
+
+#[test]
 fn a_property_runs_statements_and_reports_a_nested_failure() {
     let source = "property p(x: u8) {
         let mut y = x;

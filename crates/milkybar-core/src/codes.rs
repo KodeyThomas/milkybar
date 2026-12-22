@@ -850,7 +850,7 @@ orderings take only `Counter`s. An integer literal is a `Counter` where one is e
     Code {
         code: PROPERTY_INCOMPLETE,
         title: "property not checked for every input",
-        explanation: "No case that ran failed, but the case limit ended the run before the last input. An input that the `where` filter excludes counts towards the limit. Raise it with `--max-cases`, or give the property narrower input types. Inputs are never sampled instead.",
+        explanation: "No case that ran failed, but the case limit ended the run before the last input. An input that the `where` filter excludes counts towards the limit. Raise it with `--max-cases`, or give the property narrower input types. An enumeration is never replaced by sampling. With `--samples`, the `where` filter excluded every sample instead, which does not show that no input is admissible.",
     },
     Code {
         code: PROPERTY_EMPTY,

@@ -329,12 +329,35 @@ property runs, even after a failed test.
 | `failed` | an assertion was false or an operation trapped, in the filter or the body | the input, the counts and the site; later inputs do not run |
 | `incomplete` | the case limit, or a gas, memory, stack or call-depth limit, ended the run | the counts, such as 255 of 256 |
 
-Only `exhaustive` passes. `--max-cases N` sets the case limit of each property, 65536 by
+Without `--samples`, only `exhaustive` passes. `--max-cases N` sets the case limit of each property, 65536 by
 default, which covers a `u16` or two `u8` inputs. Excluded inputs count towards it. A
 larger domain runs up to the limit and is `incomplete`, even if every input so far was
-excluded; inputs are never sampled. The JSON `property` record gives the counts of
+excluded; it is never sampled instead. The JSON `property` record gives the counts of
 attempted, excluded and completed cases, the reason, and `failure_attempt`, the position
 of the failing input counted from 1. The VM and `--interpreter` report the same outcome.
+
+`--samples N` runs each property on `N` inputs drawn at random instead of on every input:
+
+```text
+$ milkybar test small_cap.mb --unified --samples 4 --seed 0x0000…0000
+ok: larger values become ten (gas 474)
+seed: 0x0000…0000
+ok: small_cap (4 sample(s) passed)
+summary: 1 test(s) passed, 0 failed; 1 of 1 property(s) sampled by uniform-v1 with seed 0x0000…0000
+```
+
+`--sampler uniform-v1` names the only sampler, which is also the default. It draws `bool`,
+integer and `field` inputs, and arrays and structs of them, uniformly and with replacement.
+`--seed` takes `0x` plus 64 lowercase hex digits. Without it, a seed is taken and reported,
+and passing that seed repeats the run. Every property starts the byte stream of the seed
+again, so its inputs do not depend on the other properties. A larger `N` only adds inputs.
+
+A sampled property is `sampled` if at least one input completed and none failed, even if the
+samples happen to cover the domain. Excluded samples count towards `N` and are not replaced;
+if the filter excludes all of them, the property is `incomplete` with the reason
+`no_admissible_sample`. A `bytes` or `Checked<T>` input, or one of more than 65536 values,
+cannot be sampled and is `unsupported`. The JSON record has mode `sample` and a `sampling`
+object with the sampler, the seed and `N`. `--max-cases` cannot be combined with `--samples`.
 
 Functions, role computations and messages take `bool`, the integers `u8`, `u16`,
 `u32`, `u64`, `u128` and `u256`, their signed counterparts `i8` to `i256`, arrays

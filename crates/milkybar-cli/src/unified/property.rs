@@ -1,27 +1,29 @@
+use std::collections::HashMap;
 use std::fmt::Write;
 
 use milkybar_core::codes;
-use milkybar_lang::property::{Case, Domain, End, Enumeration};
+use milkybar_core::drbg::Sha256CtrDrbg;
+use milkybar_lang::property::{Case, Coverage, Domain, End, Sampler, describe};
 use milkybar_lang::value::Value;
 use milkybar_lang::{CallFailure, Diagnostic, InterpOptions, call_function, ir, pretty_type};
-use milkybar_lower::Lowered;
+use milkybar_lower::{Lowered, flat_args};
 use milkybar_vm::Profile;
+use rand_core::RngCore;
 
 use super::report::{Finding, PropertyResult, Report, Status};
 use super::{execute, interpreted, source_finding};
 
 pub enum Engine<'a> {
     Interpreter(&'a ir::Program),
-    Vm(Vec<Lowered>, &'a Profile),
+    Vm {
+        lowered: HashMap<&'a str, Lowered>,
+        structs: &'a [ir::StructDef],
+        profile: &'a Profile,
+    },
 }
 
 impl Engine<'_> {
-    pub fn run(
-        &self,
-        index: usize,
-        property: &ir::FuncDef,
-        input: &[Value],
-    ) -> Result<Case, Finding> {
+    pub fn run(&self, property: &ir::FuncDef, input: &[Value]) -> Result<Case, Finding> {
         let result = match self {
             Self::Interpreter(program) => {
                 let options = InterpOptions::default();
@@ -34,35 +36,76 @@ impl Engine<'_> {
                     Err(other) => unreachable!("a checked property is callable: {other:?}"),
                 }
             }
-            Self::Vm(lowered, profile) => {
-                execute("it", property.span, &lowered[index], input, profile)?.result
+            Self::Vm {
+                lowered,
+                structs,
+                profile,
+            } => {
+                let args = flat_args(&property.params, structs, input);
+                let entry = &lowered[property.name.as_str()];
+                execute("it", property.span, entry, &args, profile)?.result
             }
         };
         Ok(Case::from_result(&result).expect("a property returns `()` or a `bool`"))
     }
 }
 
+pub struct Sampling {
+    pub requested: u64,
+    pub seed: [u8; 32],
+}
+
+pub enum Cases {
+    Enumerated { limit: u64 },
+    Sampled(Sampling),
+}
+
 pub fn evaluate(
     report: &Report,
     program: &ir::Program,
     property: &ir::FuncDef,
-    max_cases: u64,
+    cases: &Cases,
     run: &mut dyn FnMut(&[Value]) -> Result<Case, Finding>,
 ) -> Result<(), Finding> {
+    let params = &property.params;
+    let mut size = None;
+    let (sampling, covered) = match cases {
+        Cases::Enumerated { limit } => {
+            let covered = Domain::new(params).map(|domain| {
+                size = domain.size();
+                domain.enumerate(*limit, run)
+            });
+            (None, covered)
+        }
+        Cases::Sampled(sampling) => {
+            size = Some(sampling.requested.into());
+            let covered = Sampler::new(program, params).map(|sampler| {
+                let mut stream = Sha256CtrDrbg::new(sampling.seed);
+                sampler.sample(sampling.requested, |bytes| stream.fill_bytes(bytes), run)
+            });
+            (Some(sampling), covered)
+        }
+    };
     let mut result = PropertyResult {
         name: &property.name,
-        outcome: "exhaustive",
+        outcome: "unchecked",
+        sampling,
         attempted: 0,
         excluded: 0,
         completed: 0,
         reason: None,
     };
-    let domain = match Domain::new(&property.params) {
-        Ok(domain) => domain,
+    let Coverage {
+        attempted,
+        excluded,
+        completed,
+        end,
+    } = match covered {
+        Ok(coverage) => coverage,
         Err((name, ty)) => {
             let ty = pretty_type(program, ty);
-            let reason = format!("inputs like `{name}: {ty}` cannot be enumerated");
-            result.outcome = "unchecked";
+            let chosen = sampling.map_or("enumerated", |_| "sampled");
+            let reason = format!("inputs like `{name}: {ty}` cannot be {chosen}");
             result.reason = Some(&reason);
             report.property(&result);
             return Err(source_finding(Diagnostic::error(
@@ -72,23 +115,29 @@ pub fn evaluate(
             )));
         }
     };
-    let Enumeration {
-        attempted,
-        excluded,
-        completed,
-        end,
-    } = domain.enumerate(max_cases, run);
     (result.attempted, result.excluded, result.completed) = (attempted, excluded, completed);
-    let size = domain.size();
     let total = size.map_or_else(|| "at least 2^128".to_string(), |size| size.to_string());
     let mut counts = format!("{completed} of {total} case(s) completed");
     if excluded > 0 {
         let _ = write!(counts, ", {excluded} excluded");
     }
     let (reason, mut finding) = match end {
-        End::Exhaustive => {
+        End::Exhaustive | End::Sampled => {
+            result.outcome = sampling.map_or("exhaustive", |_| "sampled");
             report.property(&result);
             return Ok(());
+        }
+        End::NoAdmissibleSample => {
+            result.outcome = "incomplete";
+            result.reason = Some("no_admissible_sample");
+            report.property(&result);
+            let message = format!(
+                "property `{}` is incomplete: the filter excluded all {excluded} sample(s)",
+                property.name
+            );
+            let error = Diagnostic::error(codes::PROPERTY_INCOMPLETE, message, property.span)
+                .with_help("nothing was checked; raise `--samples` or widen the `where` filter");
+            return Err(Finding::at(Status::Incomplete, error));
         }
         End::Empty => {
             let reason = format!("the filter excluded all {excluded} case(s)");
@@ -114,7 +163,10 @@ pub fn evaluate(
             let reason = if input.is_empty() {
                 message.clone()
             } else {
-                format!("for {}, {message}", domain.describe(&input))
+                format!(
+                    "for {}, {message}",
+                    describe(params, &program.structs, &input)
+                )
             };
             (reason, error)
         }
