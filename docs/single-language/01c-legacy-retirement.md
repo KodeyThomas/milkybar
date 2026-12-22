@@ -150,6 +150,8 @@ While the old parser exists, the first part has an exact test. A converted root 
 | `fn` inside the protocol, ending in an expression | Module function with `return` |
 | Any declaration order | Roles, steps, verification, then threat and goals |
 
+[`milkybar-convert`](../../crates/milkybar-convert/README.md) prints a legacy file in the converted form, with its comments, and lists the choices this table leaves open. Its tests read the output back with the legacy parser and compare the syntax trees.
+
 Splitting the sends leaves the output of `run` and `scan` unchanged on every example that has such a send.
 
 No legacy root has been converted. Every protocol needs a family besides Setup. The modules that need only Types and Statements already check under `--unified` and still have to move. There is therefore no conversion check yet. The first change that converts a root adds it, as a test in `milkybar-cli`:
