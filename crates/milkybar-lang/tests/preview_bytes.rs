@@ -261,3 +261,43 @@ fn modules_agree_on_the_type_and_may_declare_the_name() {
         passes_with(&[("main.mb", &root), ("lib.mb", library)]);
     }
 }
+
+#[test]
+fn m14_an_implementation_is_chosen_by_the_width() {
+    let tag = "trait Tag { fn tag(x: Self) -> u8; }";
+    passes(&format!(
+        "{tag}
+        impl Tag for Bytes<4> {{ fn tag(x: Self) -> u8 {{ return 4; }} }}
+        impl Tag for Bytes<5> {{ fn tag(x: Self) -> u8 {{ return 5; }} }}
+        trait Any {{ fn any(x: Self) -> u8; }}
+        impl<const N: usize> Any for Bytes<N> {{ fn any(x: Self) -> u8 {{ return 1; }} }}
+        fn both<T: Tag + Any>(x: T) -> u8 {{ return Tag::tag(x) + Any::any(x); }}
+        test \"widths\" {{
+            let x = b\"abcd\";
+            assert Tag::tag(x) == 4 && Tag::tag(x ++ b\"e\") == 5 && Any::any(x[0..1]) == 1;
+            assert both(x) == 5;
+        }}"
+    ));
+    let one = |header: &str| format!("{header} {{ fn tag(x: Self) -> u8 {{ return 1; }} }}");
+    let general = one("impl<const N: usize> Tag for Bytes<N>");
+    for (items, code, site) in [
+        (
+            format!("{general} {}", one("impl Tag for Bytes<5>")),
+            codes::IMPL_OVERLAP,
+            "Bytes<5>",
+        ),
+        (
+            one("impl<const N: usize> Tag for Bytes<N + 1>"),
+            codes::IMPL_TYPE,
+            "Bytes<N + 1>",
+        ),
+        (one("impl Bytes<4>"), codes::IMPL_OWNER, "Bytes<4>"),
+        (
+            one("impl Tag for Bytes<4>") + " fn f(x: Bytes<5>) -> u8 { return Tag::tag(x); }",
+            codes::MISSING_IMPL,
+            "Tag::tag(x)",
+        ),
+    ] {
+        rejects(&format!("{tag} {items}"), code, site);
+    }
+}

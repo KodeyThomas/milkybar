@@ -79,7 +79,9 @@ impl<N: Size> Checker<'_, N> {
             Expr::Len { .. } => Type::U(Bits::B64),
             Expr::Local { name, .. } => match scope.lookup(name) {
                 Some(info) => info.ty.clone(),
-                None if self.is_nat(e, scope) || self.is_type_param(name) => return None,
+                None if self.is_nat(e, scope) => return None,
+                None if self.is_member(name) => Type::U(Bits::B64),
+                None if self.is_type_param(name) => return None,
                 None if self.binding(name).is_some() => Type::U(Bits::B64),
                 None => self.constant(name)?.ty.clone(),
             },
@@ -103,6 +105,14 @@ impl<N: Size> Checker<'_, N> {
                 };
                 let def = &self.structs[id];
                 def.fields[def.field(field)?].1.clone()
+            }
+            Expr::Call {
+                name,
+                type_args,
+                args,
+                span,
+            } if self.is_member(name) => {
+                self.quietly(|this| this.member_result((name, type_args, args), scope, *span))?
             }
             Expr::StructLit { name, .. } | Expr::Call { name, .. } if self.is_type_param(name) => {
                 return None;
@@ -137,8 +147,15 @@ impl<N: Size> Checker<'_, N> {
             } => {
                 if let Some(&f) = self.generic_fns.get(name.as_str()) {
                     return self.quietly(|this| {
-                        let bound = this.call_arguments(f, type_args, args, None, scope, *span)?;
-                        this.within(name, bound, *span, |this| {
+                        let bound = this.call_arguments(
+                            f,
+                            Vec::new(),
+                            (type_args, args),
+                            None,
+                            scope,
+                            *span,
+                        )?;
+                        this.within(name, bound, None, *span, |this| {
                             this.resolve_declared(&f.ret, f.span).map(|(ty, _)| ty)
                         })
                     });

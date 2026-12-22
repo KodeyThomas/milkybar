@@ -1,3 +1,5 @@
+use std::ops::Range;
+
 use crate::int::IntType;
 use crate::integer::Integer;
 use crate::span::Span;
@@ -124,7 +126,31 @@ pub(crate) fn starts_with_param(type_params: &[String], path: &str) -> bool {
 pub struct GenericParam {
     pub name: String,
     pub kind: ParamKind,
+    /// The traits that the argument of a type parameter implements.
+    pub bounds: Vec<Bound>,
     pub span: Span,
+}
+
+/// A trait that a type must implement, as in `Module<Scalar = F>`.
+#[derive(Debug, Clone)]
+pub struct Bound {
+    pub name: String,
+    pub items: Vec<ItemBound>,
+    pub span: Span,
+}
+
+/// What a bound demands of an associated type of its trait.
+#[derive(Debug, Clone)]
+pub struct ItemBound {
+    pub name: String,
+    pub rule: ItemRule,
+    pub span: Span,
+}
+
+#[derive(Debug, Clone)]
+pub enum ItemRule {
+    Is(Type),
+    Implements(Vec<Bound>),
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -173,6 +199,8 @@ pub struct AliasDef {
 #[derive(Debug, Clone)]
 pub struct StructDef {
     pub public: bool,
+    /// Whether only its module may read the fields or construct it.
+    pub opaque: bool,
     /// Whether this is a `distinct` type, whose one field is `value`.
     pub distinct: bool,
     /// The variants of an `enum`, laid out as in `types::StructDef`.
@@ -241,12 +269,90 @@ pub struct Clause {
 pub struct FuncDef {
     pub public: bool,
     pub name: String,
+    /// The `impl` block that holds the function, among those of the program. Its parameters come
+    /// first in `generics`.
+    pub owner: Option<usize>,
     pub generics: Generics,
     pub params: Vec<Param>,
     pub ret: Type,
     pub contract: Contract,
     pub body: Block,
     pub span: Span,
+}
+
+#[derive(Debug, Clone)]
+pub struct TraitDef {
+    pub public: bool,
+    /// Whether `std/algebra.mb` declares it.
+    pub library: bool,
+    pub name: String,
+    pub bounds: Vec<Bound>,
+    pub types: Vec<TraitType>,
+    pub consts: Vec<TraitConst>,
+    pub funcs: Vec<TraitFn>,
+    pub span: Span,
+}
+
+#[derive(Debug, Clone)]
+pub struct TraitType {
+    pub name: String,
+    pub bounds: Vec<Bound>,
+    pub span: Span,
+}
+
+#[derive(Debug, Clone)]
+pub struct TraitConst {
+    pub name: String,
+    pub kind: ConstKind,
+    pub span: Span,
+}
+
+#[derive(Debug, Clone)]
+pub struct TraitFn {
+    pub name: String,
+    pub params: Vec<Param>,
+    pub ret: Type,
+    pub span: Span,
+}
+
+#[derive(Debug, Clone)]
+pub struct ImplDef {
+    pub generics: Generics,
+    /// The trait, or none if the block adds functions to the type alone.
+    pub of: Option<(String, Span)>,
+    pub ty: Type,
+    pub ty_span: Span,
+    /// Whether this implements the trait for every named field, which only `std/algebra.mb` does.
+    /// The one parameter then stands for the field.
+    pub all_fields: bool,
+    pub types: Vec<ImplType>,
+    pub consts: Vec<ImplConst>,
+    /// Its functions among those of the program.
+    pub funcs: Range<usize>,
+    pub span: Span,
+}
+
+#[derive(Debug, Clone)]
+pub struct ImplType {
+    pub name: String,
+    pub ty: Type,
+    pub span: Span,
+}
+
+#[derive(Debug, Clone)]
+pub struct ImplConst {
+    pub name: String,
+    pub kind: ConstKind,
+    pub value: Expr,
+    pub span: Span,
+}
+
+/// The traits whose functions a module can call on a type by the name of the type.
+#[derive(Debug, Clone)]
+pub struct TraitScope {
+    /// Where the text of the module starts among the sources.
+    pub start: usize,
+    pub traits: Vec<usize>,
 }
 
 #[derive(Debug, Clone)]
@@ -272,6 +378,10 @@ pub struct Program {
     pub consts: Vec<ConstDef>,
     pub funcs: Vec<FuncDef>,
     pub tests: Vec<TestDef>,
+    pub traits: Vec<TraitDef>,
+    pub impls: Vec<ImplDef>,
+    /// The modules in the order of their text.
+    pub scopes: Vec<TraitScope>,
 }
 
 #[derive(Debug, Clone)]
@@ -558,5 +668,44 @@ impl Expr {
             | Self::Variant { span, .. }
             | Self::Match { span, .. } => *span,
         }
+    }
+}
+
+/// `ty` as a source could write it.
+pub(crate) fn written(ty: &Type) -> String {
+    let argument = |arg: &TypeArg| match arg {
+        TypeArg::Type(ty, _) => written(ty),
+        TypeArg::Const(e) => written_constant(e),
+    };
+    let length = |length: &Length| match length {
+        Length::Literal(n) => n.to_string(),
+        Length::Expr(e) => written_constant(e),
+    };
+    match ty {
+        Type::U(bits) => IntType::unsigned(*bits).to_string(),
+        Type::I(bits) => IntType::signed(*bits).to_string(),
+        Type::Sized { signed, bits } => {
+            let name = if *signed { crate::INT } else { crate::UINT };
+            format!("{name}<{}>", length(bits))
+        }
+        Type::Bool => "bool".into(),
+        Type::Bytes => "bytes".into(),
+        Type::Unit => "()".into(),
+        Type::Array(elem, n) => format!("[{}; {}]", written(elem), length(n)),
+        Type::Named(name) => name.clone(),
+        Type::Instance(name, args) => {
+            let args: Vec<_> = args.iter().map(argument).collect();
+            format!("{name}<{}>", args.join(", "))
+        }
+        Type::Checked(inner) => format!("{}<{}>", crate::CHECKED, written(inner)),
+        Type::Qualified(label, inner) => format!("{label} {}", written(inner)),
+    }
+}
+
+fn written_constant(e: &Expr) -> String {
+    match e {
+        Expr::Int { value, .. } => value.to_string(),
+        Expr::Local { name, .. } => name.clone(),
+        _ => "_".into(),
     }
 }

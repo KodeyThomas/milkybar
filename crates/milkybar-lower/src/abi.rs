@@ -647,7 +647,7 @@ fn byte_struct(ty: &Type, structs: &[StructDef]) -> Option<(String, Vec<(String,
     let Type::Struct(id) = ty else {
         return None;
     };
-    let def = structs.get(*id)?;
+    let def = structs.get(*id).filter(|def| !def.opaque)?;
     let fields = def
         .fields
         .iter()

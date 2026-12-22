@@ -1,6 +1,7 @@
 # The standard library: the path a program imports, then its source file in this directory.
 # Every `.mb` file here is listed once; see "Adding a module" in README.md.
 
+std/algebra.mb                    unified/algebra.mb
 std/bip340.mb                     bip340.mb
 std/chacha20_poly1305.mb          chacha20_poly1305.mb
 std/collections/count.mb          collections/count.mb

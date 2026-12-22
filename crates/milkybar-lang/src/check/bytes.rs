@@ -1,6 +1,7 @@
+use super::generic::Argument;
 use super::length::names_in_expr;
 use super::{Checker, ExprFlow, Scope, const_words};
-use crate::ast::{ConstKind, Expr, GenericParam, Generics, ParamKind, TypeArg};
+use crate::ast::{ConstKind, Expr, GenericParam, ParamKind, TypeArg};
 use crate::codes;
 use crate::constant::{Failure, Fault, NormalForm, Size};
 use crate::int::IntType;
@@ -19,15 +20,12 @@ struct Range<N> {
     ty: Type<N>,
 }
 
-fn width_parameter() -> Generics {
-    let width = GenericParam {
+fn width_parameter() -> GenericParam {
+    GenericParam {
         name: "N".to_string(),
         kind: ParamKind::Const(ConstKind::Usize),
+        bounds: Vec::new(),
         span: Span::new(0, 0),
-    };
-    Generics {
-        params: vec![width],
-        predicates: Vec::new(),
     }
 }
 
@@ -61,7 +59,7 @@ fn const_bytes(value: &[u8]) -> ConstValue {
 }
 
 impl<N: Size> Checker<'_, N> {
-    fn width_of(&self, ty: &Type<N>) -> Option<&N> {
+    pub(super) fn width_of(&self, ty: &Type<N>) -> Option<&N> {
         ty.fixed_bytes(&self.structs)
     }
 
@@ -91,6 +89,7 @@ impl<N: Size> Checker<'_, N> {
         self.structs.push(ir::StructDef {
             name: format!("{item}<{width}>"),
             distinct: false,
+            opaque: false,
             variants: Vec::new(),
             fields: vec![(crate::CONTENT.to_string(), bytes)],
             labels: vec![None],
@@ -100,15 +99,20 @@ impl<N: Size> Checker<'_, N> {
     }
 
     pub(super) fn written_bytes(&mut self, args: &[TypeArg], span: Span) -> Option<Type<N>> {
-        let bound = self.explicit(crate::BYTES, &width_parameter(), args, span);
-        let width = bound.and_then(|bound| N::from_form(bound[0].form()?));
-        let at = match args {
-            [TypeArg::Const(e)] => e.span(),
-            _ => span,
-        };
-        let id = width.and_then(|width| self.fixed_bytes(width, at));
+        let id = self.written_width(args, span);
         self.unsettled |= id.is_none();
         id.map(Type::Struct)
+    }
+
+    fn written_width(&mut self, args: &[TypeArg], span: Span) -> Option<usize> {
+        let values = self.explicit(crate::BYTES, &[width_parameter()], args, span)?;
+        let (Argument::Const(form), at) = values.into_iter().next()? else {
+            return None;
+        };
+        if let Some(n) = form.number() {
+            self.check_constant(ConstKind::Usize, &n, at)?;
+        }
+        self.fixed_bytes(N::from_form(form)?, at)
     }
 
     /// The `Bytes<N>` that the typed program calls `name`, which no source can write.
