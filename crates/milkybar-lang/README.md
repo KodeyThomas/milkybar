@@ -2476,6 +2476,16 @@ tells the protocol planner which expressions of a role hold a secret that a call
 or a structure declares, and which ones a secret can steer. It ignores every `declassify`,
 because a release inside a function does not permit a send (E12).
 
+Buffers. `bytes`, `b".."`, `b[lo..hi]`, `len` and `+` are those of the legacy language, with
+three differences. A byte literal takes its type from its context (L4): `bytes`, or `[u8; N]`
+of its exact length. The other operand of `==` is such a context, and a literal operand of `+`
+is a `bytes`. Without a context it is a `Bytes<N>`, which is `L0460`, so write
+`let b: bytes = b"..";`. An empty literal without a context is `L0213`. A literal holds
+printable ASCII and the escapes `\"`, `\\`, `\n`, `\t` and `\xNN` (L3), not `\r` or `\0`. A
+value that contains a `bytes` cannot be sent or drawn (`L0204`, R6 and X10).
+`tests/preview_library.rs` checks that every library module is the same typed program in both
+frontends.
+
 Any other type reports `L0460` at its own site and is still checked, so callers
-of a `bytes` parameter also see their mismatches. Other constructs outside the
+of a `[(); 1]` parameter also see their mismatches. Other constructs outside the
 subset stop at the first one. The legacy `Bool` spelling is an unknown type here.

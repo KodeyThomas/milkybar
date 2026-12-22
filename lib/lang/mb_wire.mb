@@ -6,7 +6,7 @@
 
 // The low `w` bytes of `n`, little-endian (w <= 8).
 pub fn mb_le(n: u64, w: u64) -> bytes {
-    let mut b = b"\x00\x00\x00\x00\x00\x00\x00\x00";
+    let mut b: bytes = b"\x00\x00\x00\x00\x00\x00\x00\x00";
     for i in 0..8u64 {
         b[i] = ((n >> (8u64 * i)) & 0xFFu64) as u8;
     }

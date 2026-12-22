@@ -1,9 +1,9 @@
-use milkybar_lang::ast::{Block, Place, Stmt};
+use milkybar_lang::ast::{Block, Place, Stmt, Type};
 use milkybar_lang::{Diagnostic, Span, ir};
 
 use super::{At, nested, on_state};
 use crate::emit::CHECKED;
-use crate::plan::{invalid, repr};
+use crate::plan::{Held, invalid};
 
 pub(super) struct Lowering<'a> {
     pub program: &'a ir::Program,
@@ -43,7 +43,10 @@ impl Lowering<'_> {
                 Stmt::Let {
                     name: nested(name),
                     mutable: *mutable,
-                    ty: Some(repr(program, ty, *span)?.ty()),
+                    ty: Some(match Held::of(program, ty, *span)? {
+                        Held::Fixed(repr) => repr.ty(),
+                        Held::Buffer => Type::Bytes,
+                    }),
                     value,
                     span: *span,
                 }

@@ -168,7 +168,9 @@ impl Checker<'_> {
                         *ty_span,
                     ));
                 }
-                if draw_len(&ty).is_none() {
+                if ty.has_bytes(&self.structs) {
+                    self.unbounded(&ty, "drawn", *ty_span);
+                } else if draw_len(&ty).is_none() {
                     let error = Diagnostic::error(
                         codes::UNSUPPORTED,
                         format!("a draw of type `{}` is not supported", self.type_str(&ty)),
@@ -190,6 +192,19 @@ impl Checker<'_> {
                 })
             }
         }
+    }
+
+    pub(super) fn unbounded(&mut self, ty: &ir::Type, what: &str, span: Span) {
+        let error = Diagnostic::error(
+            codes::TYPE_MISMATCH,
+            format!(
+                "a value of type `{}` has no fixed length and cannot be {what}",
+                self.type_str(ty)
+            ),
+            span,
+        );
+        self.errors
+            .push(error.with_help("copy the bytes into an array `[u8; N]`"));
     }
 
     fn declare_once(&mut self, scope: &mut Scope, name: &str, ty: ir::Type, span: Span) {

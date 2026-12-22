@@ -12,10 +12,10 @@ pub fn extract(salt: bytes, ikm: bytes) -> [u8; 32] {
 // T(i) = HMAC(prk, T(i - 1) || info || i). `l` is at most 255 * 32.
 pub fn expand(prk: bytes, info: bytes, l: u64) -> bytes {
     assert(l <= 8160u64);
-    let mut out = b"";
-    let mut t = b"";
+    let mut out: bytes = b"";
+    let mut t: bytes = b"";
     for i in 0..(l + 31u64) / 32u64 {
-        let mut c = b"\x00";
+        let mut c: bytes = b"\x00";
         c[0] = (i + 1u64) as u8;
         t = hmac::bytes32(hmac::mac(prk, t + info + c));
         out = out + t;
