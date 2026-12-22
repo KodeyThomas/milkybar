@@ -166,6 +166,23 @@ fn visit_certificate<'a>(cert: &'a [CertFactor], visit: Visit<'_, 'a>) {
     }
 }
 
+impl Order {
+    pub(super) fn into_items(self) -> Vec<Item> {
+        self.items
+    }
+}
+
+/// The names of the types that `ty` is made of.
+pub(super) fn type_names(ty: &Type) -> Vec<&str> {
+    let mut names = Vec::new();
+    visit_type(ty, &mut |reference| {
+        if let Reference::Type(name) = reference {
+            names.push(name);
+        }
+    });
+    names
+}
+
 type Names<'a> = Vec<(&'a str, Span)>;
 
 fn push_value<'a>(names: &mut Names<'a>, reference: Reference<'a>) {
@@ -462,7 +479,8 @@ impl<'a, N: Size> Checker<'a, N> {
     pub(super) fn parameter_length(&mut self, f: &FuncDef) -> bool {
         for (name, span) in signature(f).flat_map(names_in_type) {
             let item = name.rsplit("::").next().unwrap_or(name);
-            if !self.const_ids.contains_key(name)
+            if !self.names_member(&f.generics, name)
+                && !self.const_ids.contains_key(name)
                 && f.generics.position(name).is_none()
                 && f.params.iter().any(|p| p.name == item)
             {
@@ -588,7 +606,7 @@ impl<'a, N: Size> Checker<'a, N> {
         let mut is_generic = false;
         for (name, span) in names {
             self.length_name(name, what, span)?;
-            is_generic |= self.binding(name).is_some();
+            is_generic |= self.binding(name).is_some() || self.is_member(name);
         }
         if is_generic || matches!(e, Expr::Int { ty: None, .. }) || constant::uses_size_function(e)
         {
@@ -647,6 +665,9 @@ impl<'a, N: Size> Checker<'a, N> {
             Expr::Local { name, .. } if self.binding(name).is_some() => {
                 self.binding_form(name).ok_or(None)
             }
+            Expr::Local { name, span } if self.is_member(name) => {
+                (self.member_constant(name, *span)).map_or(Err(None), |(_, form)| Ok(form))
+            }
             _ => self.integer(leaf, what).map(NormalForm::from).ok_or(None),
         })
         .map_err(|fault| self.errors.extend(fault.as_ref().map(Fault::diagnostic)))
@@ -669,10 +690,14 @@ impl<'a, N: Size> Checker<'a, N> {
     }
 
     fn length_name(&mut self, name: &str, what: &str, span: Span) -> Option<()> {
+        if self.is_member(name) {
+            return self.member_constant(name, span).map(|_| ());
+        }
         if self.is_type_param(name) {
             self.not_a_constant(name, "a type", span);
             return None;
         }
+        self.demand_constant(name);
         if self.binding(name).is_some() || self.constant(name).is_some() {
             return Some(());
         }

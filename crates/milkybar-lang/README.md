@@ -183,10 +183,10 @@ fn mul<const N: usize, const M: usize>(a: Poly<u64, N>, b: Poly<u64, M>) -> Poly
 fn reduce<const M: nat>(x: u256) -> u256 where M >= 2 { return x % M; }
 ```
 
-- Nothing is known of a type parameter, so its values can be bound, copied,
-  stored, passed and returned, and nothing else. In particular they have no
-  `==`, and neither has a type that contains one. Bounds, traits and `impl`
-  blocks are not supported yet.
+- Nothing is known of a type parameter without a bound, so its values can be bound,
+  copied, stored, passed and returned, and nothing else. In particular they have no
+  `==`, and neither has a type that contains one. Only a unified module has
+  [bounds](#traits-and-implementations).
 - A `usize` parameter is a `u64` in an ordinary expression. A `nat` parameter
   is an exact number of at most `max_integer_bits` bits, and acts as an unsuffixed literal:
   it takes the integer type of its context and is an error without one.
@@ -251,6 +251,77 @@ An index or shift amount that depends on a parameter is a run-time check, so
 `if N == 0 { return 0; } return xs[0];` is allowed. A generic function that calls
 itself with any arguments is rejected (L0210): without a compile-time branch such
 an expansion cannot end.
+
+## Traits and implementations
+
+A unified module may declare traits, `impl` blocks and `opaque struct`s (M2, M3, M7, M13, M14, M17
+and the lookup in M15). An implementation file has none of them.
+
+```text
+trait Depth { fn depth() -> u64; }
+struct Leaf {}
+struct Nest<T> { inner: T }
+impl Depth for Leaf { fn depth() -> u64 { return 0; } }
+impl<T: Depth> Depth for Nest<T> { fn depth() -> u64 { return 1 + T::depth(); } }
+```
+
+**Every call is resolved before the typed IR.** Generic functions are monomorphised, so traits are
+too: there is no dictionary, and the interpreter, the lowering and the secrecy check see calls of
+ordinary functions. A function of an `impl` block is a function of the program whose parameters are
+those of the block and then its own (`FuncDef::owner`). It is named `<Element as Additive>::add`, or
+`Element::make` in a block without a trait. An associated type is a type and an associated constant
+a number by the time the IR is built. Instances count towards the same limits.
+
+**Definitions.** The first pass checks a definition against its bounds alone:
+
+- An associated type of a parameter is a `Type::Param` whose name is a path, `T::Scalar`, unless a
+  bound such as `Module<Scalar = F>` fixes it. An associated constant is a symbol `T::SIZE` in the
+  normal form of a size.
+- `T::add(..)` calls a function `Additive::add` that has a signature and no body. For the secrecy
+  check it is a function whose result holds all its arguments, with the labels that the trait
+  declares. So a leak that the trait does not rule out is an error at the definition, and the check
+  of each instance then sees the function that is really called. No label is lost at a call.
+- An instance of a structure that depends on the bounds of a definition is kept apart from that of
+  another definition, since `T::Scalar` may be fixed in only one of them.
+
+The traits that supply `T::name` come from the bounds as written, in both passes. The second pass
+finds the same trait and only then the implementation for the concrete type.
+
+**Selection** (`check/traits.rs`). An `impl` is selected by matching its type, without its bounds.
+Then its `where` clause and its bounds are checked, and a failure there is an error, never a reason to try
+another block. A question that needs its own answer is L0210.
+
+`Type::name` is an inherent function first, then a function of the field type, then one of a trait.
+A trait counts if the calling module declares it, if a directly imported module exports it, or if
+the module of the type implements it and it is `pub` or of the calling module. If two of
+them have the name, `Trait::name(..)` says which, and finds the type from the operands or the
+expected result. `ast::Program::scopes` tells the checker which module a span belongs to.
+
+**Coherence** (`check/coherence.rs`), once and before any body:
+
+| Code | An `impl` |
+|---|---|
+| L0218 | whose type unifies with that of another block for the trait, or that defines an inherent function again |
+| L0219 | in a module that declares neither the type nor the trait |
+| L0220 | for a parameter, an array, `()` or `Checked`, with an argument that is neither a parameter nor a number, or with a parameter that the type does not use |
+| L0221 | without an item of its trait, with another one, or with another signature, labels included |
+
+L0217 is a type without a trait that a bound, an associated type or another trait requires, and L0222
+a name that two traits supply. A trait that requires itself is L0210. In a header a bound may fix
+an associated type only to types declared before it, so replacing such types ends.
+
+**The language's own implementations.** `std/algebra.mb` writes them out. `impl Additive for UInt<B>`
+fits every unsigned width. `impl Additive for field`, which only that file may write, stands for
+each named field: the checker instantiates it on use and supplies `MODULUS`. `Equal` has no block for a
+type with a built-in `==`; a call of `equal` on one is that `==`.
+
+**Opaque structures.** Only the module that declares one constructs it or uses its fields
+(L0445). It has no `==`, no message encoding, no entry layout and no sampled inputs, and neither has a
+type that holds one. `Checked::with_items` skips these rules, because the generated entries store and
+load the fields of checked programs.
+
+Refused until their stages: operators on types that are not built in, which include `==` where `Equal` would supply
+it (A11), `Codec` and messages with an opaque type, and `Group` and `Pairing` (A13).
 
 ## Variants in the typed IR
 
@@ -2628,7 +2699,7 @@ expression. Operands are recognised as points by their names before they are che
 the literal in `2 * X` needs its type first. Two points are never compared as structures, and
 a structure, an array or an `enum` that holds one has no `==`: many coordinates stand for one
 point. The fields of a `Point` are private (`L0445`) although the
-module declares a plain `struct`, since there are no opaque types yet (M17). For the same
+module declares a plain `struct`, which an implementation file can read too. For the same
 reason only the library may import `std/groups/`. The first generator is a constant of the
 module. Each further one is a constant `generator::NAME` that the interpreter computes from
 its position among the lines with a name, as in the legacy language. Secp256k1 is `L0460`.

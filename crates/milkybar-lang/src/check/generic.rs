@@ -3,8 +3,11 @@ use std::sync::Arc;
 
 use super::length::{Item, Order, names_in_arg};
 use super::shape::Shape;
+use super::traits::Definition;
 use super::{Checker, Scope, Signature, is_untyped_int_literal, literal};
-use crate::ast::{self, ConstKind, Expr, FuncDef, Generics, Length, ParamKind, StructDef, TypeArg};
+use crate::ast::{
+    self, ConstKind, Expr, FuncDef, GenericParam, Generics, Length, ParamKind, StructDef, TypeArg,
+};
 use crate::codes;
 use crate::constant::{NormalForm, Size};
 use crate::integer::Integer;
@@ -36,16 +39,15 @@ pub(super) enum Argument<N> {
 }
 
 #[derive(Debug, Clone)]
-pub(super) struct Binding<N> {
-    name: String,
-    kind: ParamKind,
-    value: Argument<N>,
+pub(super) struct Binding<'a, N> {
+    pub param: &'a GenericParam,
+    pub value: Argument<N>,
 }
 
 #[derive(Clone)]
 pub(super) struct Instance<'a, N> {
     def: &'a FuncDef,
-    bound: Vec<Binding<N>>,
+    bound: Vec<Binding<'a, N>>,
     name: String,
     site: Span,
     caller: Option<usize>,
@@ -57,26 +59,33 @@ pub(super) struct StructInstance<N> {
     depth: usize,
 }
 
-type Found<N> = Vec<Option<Argument<N>>>;
+pub(super) type Found<N> = Vec<Option<Argument<N>>>;
 type Arguments<N> = Vec<(Argument<N>, Span)>;
 
-pub(super) fn symbolic<N>(generics: &Generics) -> Vec<Binding<N>> {
-    let bind = |p: &ast::GenericParam| Binding {
-        name: p.name.clone(),
-        kind: p.kind,
-        value: match p.kind {
-            ParamKind::Type => Argument::Type(Type::Param(p.name.clone())),
-            ParamKind::Const(_) => Argument::Const(NormalForm::parameter(&p.name)),
+pub(super) fn symbolic<N>(params: &[GenericParam]) -> Vec<Binding<'_, N>> {
+    let bind = |param| Binding {
+        param,
+        value: match param.kind {
+            ParamKind::Type => Argument::Type(Type::Param(param.name.clone())),
+            ParamKind::Const(_) => Argument::Const(NormalForm::parameter(&param.name)),
         },
     };
-    generics.params.iter().map(bind).collect()
+    params.iter().map(bind).collect()
 }
 
-fn arguments<N: Clone>(bound: &[Binding<N>]) -> Vec<Argument<N>> {
+pub(super) fn bindings<N>(
+    generics: &Generics,
+    values: impl Iterator<Item = Argument<N>>,
+) -> Vec<Binding<'_, N>> {
+    let bind = |(param, value)| Binding { param, value };
+    generics.params.iter().zip(values).map(bind).collect()
+}
+
+fn arguments<N: Clone>(bound: &[Binding<'_, N>]) -> Vec<Argument<N>> {
     bound.iter().map(|b| b.value.clone()).collect()
 }
 
-fn related(mut error: Diagnostic, name: &str, site: Span) -> Diagnostic {
+pub(super) fn related(mut error: Diagnostic, name: &str, site: Span) -> Diagnostic {
     let at = std::mem::replace(&mut error.span, site);
     error.notes.insert(0, (format!("in `{name}`"), Some(at)));
     error
@@ -128,8 +137,8 @@ fn fix_const<N: Size>(generics: &Generics, e: &Expr, form: &NormalForm, found: &
 }
 
 impl<'a, N: Size> Checker<'a, N> {
-    pub(super) fn binding(&self, name: &str) -> Option<&Binding<N>> {
-        self.bound.iter().find(|b| b.name == name)
+    pub(super) fn binding(&self, name: &str) -> Option<&Binding<'a, N>> {
+        self.bound.iter().find(|b| b.param.name == name)
     }
 
     pub(super) fn binding_form(&self, name: &str) -> Option<NormalForm> {
@@ -140,7 +149,7 @@ impl<'a, N: Size> Checker<'a, N> {
     }
 
     fn const_kind(&self, name: &str) -> Option<ConstKind> {
-        match self.binding(name)?.kind {
+        match self.binding(name)?.param.kind {
             ParamKind::Const(kind) => Some(kind),
             ParamKind::Type => None,
         }
@@ -148,11 +157,9 @@ impl<'a, N: Size> Checker<'a, N> {
 
     /// Whether `path` is a type parameter or starts with one.
     pub(super) fn is_type_param(&self, path: &str) -> bool {
-        self.bound.iter().any(|b| {
-            b.kind == ParamKind::Type
-                && (path.strip_prefix(b.name.as_str()))
-                    .is_some_and(|rest| rest.is_empty() || rest.starts_with("::"))
-        })
+        let first = path.split("::").next().unwrap_or(path);
+        first == crate::SELF && self.this_type().is_some()
+            || (self.binding(first)).is_some_and(|b| b.param.kind == ParamKind::Type)
     }
 
     pub(super) fn refuse_type_param(&mut self, path: &str, wanted: &str, span: Span) {
@@ -170,6 +177,12 @@ impl<'a, N: Size> Checker<'a, N> {
                 if let Some(Argument::Type(ty)) = self.binding(name).map(|b| &b.value) {
                     return Some(ty.clone());
                 }
+                if name == crate::SELF {
+                    return self.this_type().cloned();
+                }
+                if self.is_member(name) {
+                    return self.member_type(name, span);
+                }
                 self.refuse_type_param(name, "a type", span);
             }
             ast::Type::Instance(name, args) => {
@@ -183,7 +196,8 @@ impl<'a, N: Size> Checker<'a, N> {
 
     pub(super) fn is_nat(&self, e: &Expr, scope: &Scope<N>) -> bool {
         matches!(e, Expr::Local { name, .. }
-            if scope.lookup(name).is_none() && self.const_kind(name) == Some(ConstKind::Nat))
+            if scope.lookup(name).is_none()
+                && self.const_kind(name).or_else(|| self.member_kind(name)) == Some(ConstKind::Nat))
     }
 
     pub(super) fn parameter(
@@ -196,6 +210,17 @@ impl<'a, N: Size> Checker<'a, N> {
             self.refuse_type_param(name, "a value", span);
             return None;
         };
+        self.exact_operand(name, (kind, value), expected, span)
+    }
+
+    /// The number of a parameter or an associated constant in an ordinary expression.
+    pub(super) fn exact_operand(
+        &mut self,
+        name: &str,
+        (kind, value): (ConstKind, NormalForm),
+        expected: Option<&Type<N>>,
+        span: Span,
+    ) -> Option<ir::Expr<N>> {
         let int = match kind {
             ConstKind::Usize => Type::U(Bits::B64),
             ConstKind::Nat => {
@@ -231,8 +256,17 @@ impl<'a, N: Size> Checker<'a, N> {
         literal
     }
 
-    pub(super) fn define(&mut self, generics: &Generics, run: impl FnOnce(&mut Self)) {
-        for (i, p) in generics.params.iter().enumerate() {
+    /// Runs with the parameters of a definition bound to themselves. Those of its `impl` block come
+    /// first and were checked with the block.
+    pub(super) fn define(
+        &mut self,
+        generics: &'a Generics,
+        owner: Option<usize>,
+        span: Span,
+        run: impl FnOnce(&mut Self),
+    ) {
+        let first = owner.map_or(0, |at| self.ast.impls[at].generics.params.len());
+        for (i, p) in generics.params.iter().enumerate().skip(first) {
             if generics.position(&p.name) != Some(i) {
                 self.duplicate_parameter(&p.name, p.span);
             }
@@ -246,19 +280,30 @@ impl<'a, N: Size> Checker<'a, N> {
                 ));
             }
         }
-        self.enter(generics);
+        if N::SYMBOLIC {
+            self.check_param_bounds(generics, first);
+        }
+        self.enter(generics, owner, span);
         self.check_predicates(generics);
         run(self);
-        self.bound.clear();
+        self.leave();
     }
 
     /// Binds the parameters of a definition to themselves. Its instances are counted alone, since
     /// the names that other definitions give their parameters do not matter.
-    pub(super) fn enter(&mut self, generics: &Generics) {
-        self.bound = symbolic(generics);
+    pub(super) fn enter(&mut self, generics: &'a Generics, owner: Option<usize>, span: Span) {
+        self.bound = symbolic(&generics.params);
+        self.definition = Definition::new(&generics.params, span);
         if N::SYMBOLIC {
             self.counted_from = self.instance_ids.len();
         }
+        self.enter_owner(owner);
+    }
+
+    pub(super) fn leave(&mut self) {
+        self.bound.clear();
+        self.this = None;
+        self.definition = Definition::default();
     }
 
     pub(super) fn duplicate_parameter(&mut self, name: &str, span: Span) {
@@ -272,14 +317,20 @@ impl<'a, N: Size> Checker<'a, N> {
     pub(super) fn within<T>(
         &mut self,
         name: &str,
-        bound: Vec<Binding<N>>,
+        bound: Vec<Binding<'a, N>>,
+        owner: Option<usize>,
         site: Span,
         run: impl FnOnce(&mut Self) -> Option<T>,
     ) -> Option<T> {
         let outer = std::mem::replace(&mut self.bound, bound);
+        let this = self.this.take();
         let errors = self.errors.len();
-        let out = run(self);
+        let out = match self.enter_owner(owner) {
+            Some(()) => run(self),
+            None => None,
+        };
         self.bound = outer;
+        self.this = this;
         if self.errors.len() == errors {
             return out;
         }
@@ -318,9 +369,9 @@ impl<'a, N: Size> Checker<'a, N> {
 
     fn bind(
         &mut self,
-        generics: &Generics,
+        generics: &'a Generics,
         values: impl IntoIterator<Item = (Argument<N>, Span)>,
-    ) -> Option<Vec<Binding<N>>> {
+    ) -> Option<Vec<Binding<'a, N>>> {
         let mut bound = Vec::with_capacity(generics.params.len());
         for (p, (value, span)) in generics.params.iter().zip(values) {
             if let (ParamKind::Const(kind), Argument::Const(form)) = (p.kind, &value)
@@ -328,16 +379,17 @@ impl<'a, N: Size> Checker<'a, N> {
             {
                 self.check_constant(kind, &n, span)?;
             }
-            bound.push(Binding {
-                name: p.name.clone(),
-                kind: p.kind,
-                value,
-            });
+            bound.push(Binding { param: p, value });
         }
         Some(bound)
     }
 
-    fn check_constant(&mut self, kind: ConstKind, n: &Integer, span: Span) -> Option<()> {
+    pub(super) fn check_constant(
+        &mut self,
+        kind: ConstKind,
+        n: &Integer,
+        span: Span,
+    ) -> Option<()> {
         match kind {
             ConstKind::Usize => self.size(n, "constant argument", span).map(|_| ()),
             ConstKind::Nat if n.is_negative() => {
@@ -367,13 +419,13 @@ impl<'a, N: Size> Checker<'a, N> {
     fn explicit(
         &mut self,
         name: &str,
-        generics: &Generics,
+        params: &[GenericParam],
         args: &[TypeArg],
         span: Span,
-    ) -> Option<Vec<Binding<N>>> {
-        let wanted = generics.params.len();
+    ) -> Option<Arguments<N>> {
+        let wanted = params.len();
         if args.len() != wanted {
-            let noun = noun((generics.params.iter()).map(|p| p.kind == ParamKind::Type));
+            let noun = noun(params.iter().map(|p| p.kind == ParamKind::Type));
             self.errors.push(Diagnostic::error(
                 codes::ARITY,
                 format!(
@@ -385,7 +437,7 @@ impl<'a, N: Size> Checker<'a, N> {
             return None;
         }
         let mut values = Vec::with_capacity(wanted);
-        for (param, arg) in generics.params.iter().zip(args) {
+        for (param, arg) in params.iter().zip(args) {
             values.push(match (param.kind, arg) {
                 (ParamKind::Type, TypeArg::Type(ty, at)) => {
                     (Argument::Type(self.resolve_type(ty, *at)?), *at)
@@ -412,17 +464,17 @@ impl<'a, N: Size> Checker<'a, N> {
                 }
             });
         }
-        self.bind(generics, values)
+        Some(values)
     }
 
     fn inferred(
         &mut self,
         name: &str,
-        generics: &Generics,
+        generics: &'a Generics,
         found: Found<N>,
         help: &str,
         span: Span,
-    ) -> Option<Vec<Binding<N>>> {
+    ) -> Option<Vec<Binding<'a, N>>> {
         if let Some(i) = found.iter().position(Option::is_none) {
             let param = &generics.params[i];
             let noun = noun([param.kind == ParamKind::Type].into_iter());
@@ -434,7 +486,7 @@ impl<'a, N: Size> Checker<'a, N> {
         self.bind(generics, found.into_iter().flatten().map(|f| (f, span)))
     }
 
-    fn match_shape(
+    pub(super) fn match_shape(
         &self,
         generics: &Generics,
         pattern: &ast::Type,
@@ -456,7 +508,7 @@ impl<'a, N: Size> Checker<'a, N> {
         }
     }
 
-    fn match_type(
+    pub(super) fn match_type(
         &self,
         generics: &Generics,
         pattern: &ast::Type,
@@ -464,6 +516,11 @@ impl<'a, N: Size> Checker<'a, N> {
         found: &mut Found<N>,
     ) {
         match (pattern, actual) {
+            (ast::Type::Named(name), _) if name == crate::SELF && self.pattern.is_some() => {
+                if let Some(pattern) = self.pattern {
+                    self.match_type(generics, pattern, actual, found);
+                }
+            }
             (ast::Type::Named(name), _) => {
                 fix(generics, name, || Argument::Type(actual.clone()), found);
             }
@@ -515,38 +572,57 @@ impl<'a, N: Size> Checker<'a, N> {
         }
     }
 
+    /// The arguments of a call of `f`, some of which may be `found` already. A written list names
+    /// the parameters of the function without those of its `impl` block.
     pub(super) fn call_arguments(
         &mut self,
-        f: &FuncDef,
-        type_args: &[TypeArg],
-        args: &[Expr],
+        f: &'a FuncDef,
+        mut found: Found<N>,
+        (type_args, args): (&[TypeArg], &[Expr]),
         expected: Option<&Type<N>>,
         scope: &Scope<N>,
         span: Span,
-    ) -> Option<Vec<Binding<N>>> {
+    ) -> Option<Vec<Binding<'a, N>>> {
         let generics = &f.generics;
+        let owner = f.owner.map(|at| &self.ast.impls[at]);
+        let shared = owner.map_or(0, |imp| imp.generics.params.len());
+        found.resize(generics.params.len(), None);
         if !type_args.is_empty() {
             for arg in type_args {
                 self.constant_lengths(names_in_arg(arg), scope)?;
             }
-            return self.explicit(&f.name, generics, type_args, span);
+            let own = &generics.params[shared..];
+            let values = self.explicit(&f.name, own, type_args, span)?;
+            if shared == 0 {
+                return self.bind(generics, values);
+            }
+            for (at, (value, _)) in values.into_iter().enumerate() {
+                found[shared + at] = Some(value);
+            }
         }
-        let mut found = vec![None; generics.params.len()];
         for (p, a) in f.params.iter().zip(args) {
             if found.iter().any(Option::is_none) {
                 let actual = self.shape(a, scope);
+                self.pattern = owner.map(|imp| &imp.ty);
                 self.match_shape(generics, &p.ty, &actual, &mut found);
+                self.pattern = None;
             }
         }
         if let Some(expected) = expected {
+            self.pattern = owner.map(|imp| &imp.ty);
             self.match_type(generics, &f.ret, expected, &mut found);
+            self.pattern = None;
         }
-        let names: Vec<_> = generics.params.iter().map(|p| p.name.as_str()).collect();
-        let help = format!(
-            "write every argument, as in `{}::<{}>(..)`",
-            f.name,
-            names.join(", ")
-        );
+        let help = if shared > 0 {
+            "name the type, as in `type NAME = ..;`, or give the result a type".to_string()
+        } else {
+            let names: Vec<_> = generics.params.iter().map(|p| p.name.as_str()).collect();
+            format!(
+                "write every argument, as in `{}::<{}>(..)`",
+                f.name,
+                names.join(", ")
+            )
+        };
         self.inferred(&f.name, generics, found, &help, span)
     }
 
@@ -598,13 +674,13 @@ impl<'a, N: Size> Checker<'a, N> {
     ) -> Option<(Arc<str>, Signature<N>)> {
         self.check_arity(&f.name, f.params.len(), args.len(), span)?;
         let bound = self.or_operand_error(args, scope, |this| {
-            this.call_arguments(f, type_args, args, expected, scope, span)
+            this.call_arguments(f, Vec::new(), (type_args, args), expected, scope, span)
         })?;
         self.function_instance(f, bound, span)
     }
 
-    fn instance_name(&self, item: &str, bound: &[Binding<N>]) -> String {
-        let shown = |b: &Binding<N>| match &b.value {
+    fn instance_name(&self, item: &str, bound: &[Binding<'_, N>]) -> String {
+        let shown = |b: &Binding<'_, N>| match &b.value {
             Argument::Type(ty) => self.type_str(ty),
             Argument::Const(form) => form.to_string(),
         };
@@ -612,10 +688,10 @@ impl<'a, N: Size> Checker<'a, N> {
         format!("{item}<{}>", args.join(", "))
     }
 
-    fn function_instance(
+    pub(super) fn function_instance(
         &mut self,
         f: &'a FuncDef,
-        bound: Vec<Binding<N>>,
+        bound: Vec<Binding<'a, N>>,
         span: Span,
     ) -> Option<(Arc<str>, Signature<N>)> {
         let key = (f.name.as_str(), arguments(&bound));
@@ -626,8 +702,9 @@ impl<'a, N: Size> Checker<'a, N> {
         if !N::SYMBOLIC {
             self.charge_instance(&f.name, &name, &bound, self.deepest(&bound), span)?;
         }
-        let (signature, labels) = self.within(&name, bound.clone(), span, |this| {
+        let (signature, labels) = self.within(&name, bound.clone(), f.owner, span, |this| {
             this.check_predicates(&f.generics)?;
+            this.check_bounds(&f.generics)?;
             Some(this.resolve_signature(f))
         })?;
         if N::SYMBOLIC {
@@ -647,8 +724,8 @@ impl<'a, N: Size> Checker<'a, N> {
         Some((shared, signature))
     }
 
-    fn deepest(&self, bound: &[Binding<N>]) -> usize {
-        let depth = |b: &Binding<N>| match &b.value {
+    fn deepest(&self, bound: &[Binding<'_, N>]) -> usize {
+        let depth = |b: &Binding<'_, N>| match &b.value {
             Argument::Type(ty) => self.depth(ty),
             Argument::Const(_) => 0,
         };
@@ -701,11 +778,11 @@ impl<'a, N: Size> Checker<'a, N> {
         &mut self,
         item: &str,
         name: &str,
-        bound: &[Binding<N>],
+        bound: &[Binding<'_, N>],
         depth: usize,
         span: Span,
     ) -> Option<()> {
-        let written = |b: &Binding<N>| match &b.value {
+        let written = |b: &Binding<'_, N>| match &b.value {
             Argument::Type(ty) => self.type_str(ty).len(),
             Argument::Const(_) => 0,
         };
@@ -746,8 +823,10 @@ impl<'a, N: Size> Checker<'a, N> {
             let at = out.len();
             self.instance = Some(at);
             self.bound = bound;
+            self.enter_owner(def.owner);
             let errors = self.errors.len();
             let signature = self.fn_sigs[&name].clone();
+            self.fn_spans.insert(name.clone(), def.span);
             out.push(self.check_function(def, name, signature));
             if self.errors.len() > errors {
                 let first = self.errors.swap_remove(errors);
@@ -761,7 +840,7 @@ impl<'a, N: Size> Checker<'a, N> {
             }
         }
         self.instance = None;
-        self.bound.clear();
+        self.leave();
         out
     }
 
@@ -789,7 +868,9 @@ impl<'a, N: Size> Checker<'a, N> {
             });
             return None;
         };
-        let bound = self.explicit(name, &self.ast.structs[decl].generics, args, span)?;
+        let generics = &self.ast.structs[decl].generics;
+        let values = self.explicit(name, &generics.params, args, span)?;
+        let bound = self.bind(generics, values)?;
         self.struct_instance(decl, bound, span).map(Type::Struct)
     }
 
@@ -873,21 +954,24 @@ impl<'a, N: Size> Checker<'a, N> {
     fn struct_instance(
         &mut self,
         decl: usize,
-        bound: Vec<Binding<N>>,
+        bound: Vec<Binding<'a, N>>,
         span: Span,
     ) -> Option<usize> {
-        let key = (decl, arguments(&bound));
+        let ast = self.ast;
+        let is_open = bound.iter().any(|b| self.is_open(&b.value));
+        let scope = if is_open { self.definition.id } else { 0 };
+        let key = (decl, arguments(&bound), scope);
         if let Some(&id) = self.instance_ids.get(&key) {
             return Some(id);
         }
-        let ast = self.ast;
         let item = &ast.structs[decl].name;
         let name = self.instance_name(item, &bound);
         let depth = 1 + self.deepest(&bound);
         self.charge_instance(item, &name, &bound, depth.max(self.nesting + 1), span)?;
         self.nesting += 1;
-        let def = self.within(&name, bound, span, |this| {
+        let def = self.within(&name, bound, None, span, |this| {
             this.check_predicates(&ast.structs[decl].generics)?;
+            this.check_bounds(&ast.structs[decl].generics)?;
             Some(this.struct_fields(&ast.structs[decl]))
         });
         self.nesting -= 1;
@@ -903,6 +987,29 @@ impl<'a, N: Size> Checker<'a, N> {
             .insert(id, StructInstance { decl, args, depth });
         self.instance_ids.insert(key, id);
         Some(id)
+    }
+
+    /// Whether the bounds of a definition may decide what a part of `argument` is.
+    fn is_open(&self, argument: &Argument<N>) -> bool {
+        let Argument::Type(ty) = argument else {
+            return false;
+        };
+        match ty {
+            Type::Param(_) => true,
+            Type::Array(elem, _) => self.is_open(&Argument::Type((**elem).clone())),
+            Type::Struct(id) => match self.struct_instances.get(id) {
+                Some(instance) => instance.args.iter().any(|arg| self.is_open(arg)),
+                None => (self.checked.iter().find(|(_, checked)| checked == id))
+                    .is_some_and(|(inner, _)| self.is_open(&Argument::Type(inner.clone()))),
+            },
+            _ => false,
+        }
+    }
+
+    /// The declaration and the arguments of an instance of a generic structure.
+    pub(super) fn instance_parts(&self, id: usize) -> Option<(usize, Vec<Argument<N>>)> {
+        let instance = self.struct_instances.get(&id)?;
+        Some((instance.decl, instance.args.clone()))
     }
 
     pub(super) fn named_struct(&mut self, name: &str, span: Span) -> Option<usize> {
@@ -975,7 +1082,7 @@ impl<'a, N: Size> Checker<'a, N> {
             })
             .collect()
         };
-        let structs = (self.instance_ids.iter()).map(|((decl, args), &id)| NamedInstance {
+        let structs = (self.instance_ids.iter()).map(|((decl, args, _), &id)| NamedInstance {
             name: self.structs[id].name.clone(),
             item: self.ast.structs[*decl].name.clone(),
             args: named(&mut args.iter()),
@@ -991,7 +1098,7 @@ impl<'a, N: Size> Checker<'a, N> {
     pub(super) fn define_struct(&mut self, decl: usize) {
         let ast = self.ast;
         let def = &ast.structs[decl];
-        self.define(&def.generics, |this| {
+        self.define(&def.generics, None, def.span, |this| {
             this.struct_fields(def);
         });
     }

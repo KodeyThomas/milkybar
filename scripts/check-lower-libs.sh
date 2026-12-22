@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Lower every lib/lang library and every examples/lang program, and run its `test` blocks on the
+# Lower every lib/lang library outside unified/ and every examples/lang program, and run its `test` blocks on the
 # interpreter and on the VM (`milkybar lower run-tests`). Then run `milkybar lower ct` on every
 # lib/lang function with a `secret` parameter (WS14 M6), its secrets taken from the qualifiers.
 # Exit 1 on any disagreement, lowering error, failing test, or a leak or unknown result in a
@@ -70,7 +70,7 @@ root_labels=(
     "Sig-bip340:mbs_bip340.mb"
 )
 labelled_files=$(printf '%s\n' "${root_labels[@]}" | cut -d: -f2)
-for lib in $(find lib/lang -name '*.mb' | sort); do
+for lib in $(find lib/lang -name '*.mb' -not -path 'lib/lang/unified/*' | sort); do
     if ! grep -qx "${lib#lib/lang/}" <<<"$labelled_files"; then
         check "$lib" "$lib"
     fi

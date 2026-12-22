@@ -4,6 +4,7 @@ mod outline;
 mod parse;
 mod protocol;
 mod setup;
+mod traits;
 
 use std::borrow::Cow;
 use std::collections::{HashMap, HashSet};
@@ -12,8 +13,9 @@ use std::rc::Rc;
 use milkybar_source::{SourceId, Stage};
 
 use crate::ast::{
-    AliasDef, Block, CertFactor, Clause, ConstDef, Expr, FieldDecl, FuncDef, Generics, Length,
-    ParamKind, Place, Program, Stmt, StructDef, Type, TypeArg, starts_with_param,
+    AliasDef, Block, CertFactor, Clause, ConstDef, Expr, FieldDecl, FuncDef, Generics, ImplDef,
+    Length, ParamKind, Place, Program, Stmt, StructDef, TraitDef, TraitScope, Type, TypeArg,
+    starts_with_param,
 };
 use crate::ir::Builtin;
 use crate::module::{canonical, names_in, relative};
@@ -77,6 +79,9 @@ pub struct Checked {
     structs: Vec<StructDef>,
     consts: Vec<ConstDef>,
     funcs: Vec<FuncDef>,
+    traits: Vec<TraitDef>,
+    impls: Vec<ImplDef>,
+    scopes: Vec<TraitScope>,
     instances: Vec<checker::NamedInstance>,
     max_integer_bits: u64,
 }
@@ -131,6 +136,9 @@ impl Checked {
             consts: self.consts.clone(),
             funcs: self.funcs.iter().cloned().chain(funcs).collect(),
             tests: Vec::new(),
+            traits: self.traits.clone(),
+            impls: self.impls.clone(),
+            scopes: self.scopes.clone(),
         };
         checker::check_again(
             &program,
@@ -204,6 +212,8 @@ fn stage_after_parsing(code: &str) -> Stage {
 enum Op {
     Assert(Span),
     Call(FunctionId),
+    /// A call at this place that the checker resolves by a type.
+    Member(Span),
 }
 
 #[derive(Default)]
@@ -211,6 +221,7 @@ struct Names {
     functions: HashMap<String, FunctionId>,
     types: HashMap<String, usize>,
     consts: HashMap<String, usize>,
+    traits: HashMap<String, usize>,
 }
 
 struct Group {
@@ -273,6 +284,7 @@ enum ItemKind {
     Struct,
     Enum,
     Distinct,
+    Trait,
     Alias(Option<Target>),
 }
 
@@ -292,6 +304,13 @@ struct Loader<R> {
     modules: Vec<Names>,
     types: Vec<Item>,
     consts: Vec<Item>,
+    traits: Vec<Item>,
+    /// The variants of each enum.
+    variants: HashMap<usize, Vec<String>>,
+    /// Whether a module so far has a trait or an implementation.
+    has_members: bool,
+    /// The calls that the checker resolves by a type.
+    members: Vec<(Option<Caller>, Span)>,
     functions: Vec<Function>,
     library_used: [bool; library::ITEMS.len()],
     generics: HashMap<String, Rc<[ParamKind]>>,
@@ -331,6 +350,14 @@ pub fn check_within(
         modules: Vec::new(),
         types: library::ITEMS.map(library_type).into(),
         consts: Vec::new(),
+        traits: Vec::new(),
+        variants: library::ITEMS
+            .iter()
+            .map(|item| item.variant_names())
+            .enumerate()
+            .collect(),
+        has_members: false,
+        members: Vec::new(),
         functions: Vec::new(),
         library_used: [false; library::ITEMS.len()],
         generics: HashMap::new(),
@@ -346,6 +373,9 @@ pub fn check_within(
             consts: Vec::new(),
             funcs: Vec::new(),
             tests: Vec::new(),
+            traits: Vec::new(),
+            impls: Vec::new(),
+            scopes: Vec::new(),
         },
         properties: Vec::new(),
         protocols: Vec::new(),
@@ -457,6 +487,15 @@ impl<R: FnMut(&str) -> Option<String>> Loader<R> {
         });
         let named = parsed.aliases.iter();
         let named = named.map(|a| (&a.name, a.public, ItemKind::Alias(None), a.span));
+        for s in parsed.structs.iter().filter(|s| !s.variants.is_empty()) {
+            let at = self.types.len() + parsed.fields.len();
+            let at = at
+                + (parsed.structs.iter())
+                    .take_while(|other| other.span != s.span)
+                    .count();
+            let variants = s.variants.iter().map(|v| v.name.clone()).collect();
+            self.variants.insert(at, variants);
+        }
         for (name, public, kind, span) in fields.chain(structs).chain(named) {
             names.types.insert(name.clone(), self.types.len());
             self.types.push(Item {
@@ -477,6 +516,8 @@ impl<R: FnMut(&str) -> Option<String>> Loader<R> {
                 span: c.span,
             });
         }
+        self.has_members |= !parsed.traits.is_empty() || !parsed.impls.is_empty();
+        self.declare_traits(&path, base, &parsed.traits, &mut names, &aliases);
         for f in &parsed.funcs {
             let id = FunctionId(self.functions.len());
             names.functions.insert(f.name.clone(), id);
@@ -536,7 +577,7 @@ impl<R: FnMut(&str) -> Option<String>> Loader<R> {
             self.program.fields.push(field);
         }
         for mut s in parsed.structs {
-            self.link_generics(&mut s.generics, scope);
+            self.link_generics(&mut s.generics, scope, s.public && !is_root);
             for (_, ty, at) in &mut s.fields {
                 self.link_type(ty, *at, scope, s.public && !is_root);
             }
@@ -555,21 +596,17 @@ impl<R: FnMut(&str) -> Option<String>> Loader<R> {
             self.program.consts.push(c);
         }
         for mut f in parsed.funcs {
-            let caller = Caller::Function(f.name.clone());
             let exported = f.public && !is_root;
-            self.link_generics(&mut f.generics, scope);
-            for p in &mut f.params {
-                self.link_type(&mut p.ty, p.span, scope, exported);
-            }
-            self.link_type(&mut f.ret, f.span, scope, exported);
-            let mut ops = Vec::new();
-            (scope.locals).extend(f.params.iter().map(|p| p.name.clone()));
-            self.link_contract(&mut f, scope, &caller);
-            self.link_block(&mut f.body, scope, Some(&caller), &mut ops);
-            scope.leave();
-            self.ops.push(ops);
+            self.link_generics(&mut f.generics, scope, exported);
+            self.link_function(&mut f, scope, exported);
             f.name = self.ir_name(&path, &f.name);
             self.program.funcs.push(f);
+        }
+        for def in parsed.traits {
+            self.link_trait(def, scope, is_root);
+        }
+        for imp in parsed.impls {
+            self.link_impl(imp, scope, is_root);
         }
         if is_root {
             self.root_tests = parsed.tests.len();
@@ -727,13 +764,31 @@ impl<R: FnMut(&str) -> Option<String>> Loader<R> {
         }
     }
 
-    fn link_generics(&mut self, generics: &mut Generics, scope: &mut Scope) {
+    fn link_generics(&mut self, generics: &mut Generics, scope: &mut Scope, exported: bool) {
         scope.locals = generics.names(false);
         scope.type_params = generics.names(true);
+        for param in &mut generics.params {
+            self.link_bounds(&mut param.bounds, scope, exported);
+        }
         for predicate in &mut generics.predicates {
             self.link_constant(&mut predicate.lhs, scope);
             self.link_constant(&mut predicate.rhs, scope);
         }
+    }
+
+    /// Links a function whose parameters are in `scope`, which this leaves.
+    fn link_function(&mut self, f: &mut FuncDef, scope: &mut Scope, exported: bool) {
+        let caller = Caller::Function(f.name.clone());
+        for p in &mut f.params {
+            self.link_type(&mut p.ty, p.span, scope, exported);
+        }
+        self.link_type(&mut f.ret, f.span, scope, exported);
+        let mut ops = Vec::new();
+        (scope.locals).extend(f.params.iter().map(|p| p.name.clone()));
+        self.link_contract(f, scope, &caller);
+        self.link_block(&mut f.body, scope, Some(&caller), &mut ops);
+        scope.leave();
+        self.ops.push(ops);
     }
 
     fn link_contract(&mut self, f: &mut FuncDef, scope: &mut Scope, caller: &Caller) {
@@ -1081,8 +1136,17 @@ impl<R: FnMut(&str) -> Option<String>> Loader<R> {
                 for arg in args {
                     self.link_expr(arg, scope, caller, ops);
                 }
-                if Builtin::is_item(name)
-                    || starts_with_param(&scope.type_params, name)
+                if Builtin::is_item(name) {
+                    return;
+                }
+                if (starts_with_param(&scope.type_params, name) && name.contains("::"))
+                    || self.link_member(name, scope, *span)
+                {
+                    ops.push(Op::Member(*span));
+                    self.members.push((caller.cloned(), *span));
+                    return;
+                }
+                if starts_with_param(&scope.type_params, name)
                     || self.link_field_function(name, scope, *span)
                 {
                     return;
@@ -1111,7 +1175,9 @@ impl<R: FnMut(&str) -> Option<String>> Loader<R> {
     /// Splits a name that starts with an enum into the linked type and the variant.
     fn variant(&mut self, name: &str, at: Span, scope: &Scope) -> Option<(String, String)> {
         let (ty, variant) = name.rsplit_once("::")?;
-        if !matches!(self.kind(ty, scope), Some(ItemKind::Enum)) {
+        if !matches!(self.kind(ty, scope), Some(ItemKind::Enum))
+            || self.has_members && !self.has_variant(ty, variant, scope)
+        {
             return None;
         }
         let mut ty = ty.to_string();
@@ -1190,6 +1256,11 @@ impl<R: FnMut(&str) -> Option<String>> Loader<R> {
         }
         if !name.contains("::") && !scope.names.consts.contains_key(name) {
             *name = self.ir_name(scope.path, name);
+            return;
+        }
+        if matches!(self.lookup(name, scope, |n| &n.consts), Lookup::Unknown)
+            && self.link_member(name, scope, at)
+        {
             return;
         }
         let Some(id) = self.find(name, scope, |n| &n.consts, "unresolved constant", at) else {
@@ -1386,6 +1457,11 @@ impl<R: FnMut(&str) -> Option<String>> Loader<R> {
             });
             return;
         }
+        if matches!(self.lookup(name, scope, |n| &n.types), Lookup::Unknown)
+            && self.link_member(name, scope, at)
+        {
+            return;
+        }
         let Some(id) = self.find(name, scope, |n| &n.types, "unknown type", at) else {
             return;
         };
@@ -1459,12 +1535,13 @@ impl<R: FnMut(&str) -> Option<String>> Loader<R> {
             let declaration = item.declaration(named.ir_name.clone());
             self.program.structs.push(declaration);
         }
-        let mut errors = self.errors;
+        let mut errors = std::mem::take(&mut self.errors);
         let names_resolved = self.unparsed.is_empty()
             && (errors.iter()).all(|e| stage_after_parsing(e.code) != Stage::Resolve);
         let mut typed = None;
         let mut resolved = None;
         let functions = self.program.funcs.len();
+        let unresolved_members = !self.members.is_empty();
         let declared = self.functions.iter().filter(|f| !f.generic).count();
         let checked_first = declared + self.properties.len();
         self.program.funcs.append(&mut self.properties);
@@ -1490,13 +1567,15 @@ impl<R: FnMut(&str) -> Option<String>> Loader<R> {
                 ));
             }
         }
-        errors.splice(0..0, self.unsupported);
+        errors.splice(0..0, std::mem::take(&mut self.unsupported));
         let checked = match typed {
             Some(checker::Mixed {
                 mut program,
                 mut protocols,
                 instances,
+                members,
             }) if errors.is_empty() => {
+                let members = self.resolved_members(&members);
                 if !self.root.starts_with("std/") {
                     let sources = &self.sources;
                     (program.warnings)
@@ -1512,7 +1591,8 @@ impl<R: FnMut(&str) -> Option<String>> Loader<R> {
                 self.program.funcs.truncate(functions);
                 let mut summaries = vec![None; self.functions.len()];
                 for function in &mut self.functions {
-                    function.rejects = rejects(function.id, &self.ops, &mut summaries);
+                    function.rejects =
+                        first_rejection(function.id, &self.ops, &members, &mut summaries);
                 }
                 Ok(Checked {
                     functions: self.functions,
@@ -1527,12 +1607,16 @@ impl<R: FnMut(&str) -> Option<String>> Loader<R> {
                     structs: self.program.structs,
                     consts: self.program.consts,
                     funcs: self.program.funcs,
+                    traits: self.program.traits,
+                    impls: self.program.impls,
+                    scopes: self.program.scopes,
                     instances,
                     max_integer_bits: self.max_integer_bits,
                 })
             }
             _ => {
-                resolved = names_resolved.then_some((self.functions, self.calls));
+                resolved =
+                    (names_resolved && !unresolved_members).then_some((self.functions, self.calls));
                 Err(errors)
             }
         };
@@ -1564,14 +1648,46 @@ fn private(name: &str, defined: Span, at: Span) -> Diagnostic {
         .with_note("defined here", Some(defined))
 }
 
-fn rejects(id: FunctionId, ops: &[Vec<Op>], known: &mut [Option<Option<Span>>]) -> Option<Span> {
+/// The first assertion that `id` can reach, in the order of the source.
+fn first_rejection(
+    id: FunctionId,
+    ops: &[Vec<Op>],
+    members: &HashMap<Span, Vec<FunctionId>>,
+    known: &mut [Option<Option<Span>>],
+) -> Option<Span> {
+    let mut seen = HashSet::new();
+    let found = rejects(id, ops, members, known, &mut seen);
+    if found.is_none() {
+        for id in seen {
+            known[id.0] = Some(None);
+        }
+    }
+    found
+}
+
+/// Follows the calls of `id` but for the functions `seen`. The instances of a generic function may
+/// call each other in a circle of declarations, so only an assertion is final here.
+fn rejects(
+    id: FunctionId,
+    ops: &[Vec<Op>],
+    members: &HashMap<Span, Vec<FunctionId>>,
+    known: &mut [Option<Option<Span>>],
+    seen: &mut HashSet<FunctionId>,
+) -> Option<Span> {
     if let Some(summary) = known[id.0] {
         return summary;
     }
-    let summary = ops[id.0].iter().find_map(|op| match *op {
+    if !seen.insert(id) {
+        return None;
+    }
+    let found = ops[id.0].iter().find_map(|op| match *op {
         Op::Assert(span) => Some(span),
-        Op::Call(target) => rejects(target, ops, known),
+        Op::Call(target) => rejects(target, ops, members, known, seen),
+        Op::Member(at) => (members.get(&at).into_iter().flatten())
+            .find_map(|&target| rejects(target, ops, members, known, seen)),
     });
-    known[id.0] = Some(summary);
-    summary
+    if found.is_some() {
+        known[id.0] = Some(found);
+    }
+    found
 }

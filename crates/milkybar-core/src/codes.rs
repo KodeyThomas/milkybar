@@ -38,6 +38,12 @@ pub const LANG_CANNOT_INFER: &str = "L0213";
 pub const LANG_LIMIT: &str = "L0214";
 pub const LANG_UNSATISFIED: &str = "L0215";
 pub const LANG_NON_EXHAUSTIVE: &str = "L0216";
+pub const LANG_MISSING_IMPL: &str = "L0217";
+pub const LANG_IMPL_OVERLAP: &str = "L0218";
+pub const LANG_IMPL_OWNER: &str = "L0219";
+pub const LANG_IMPL_TYPE: &str = "L0220";
+pub const LANG_IMPL_ITEMS: &str = "L0221";
+pub const LANG_AMBIGUOUS_ITEM: &str = "L0222";
 pub const SECRET_BRANCH: &str = "L0401";
 pub const SECRET_IN_CALLEE: &str = "L0402";
 pub const SECRET_INDEX: &str = "L0403";
@@ -260,6 +266,36 @@ pub const REGISTRY: &[Code] = &[
         code: LANG_NON_EXHAUSTIVE,
         title: "`match` without an arm for every variant",
         explanation: "A `match` needs exactly one arm for each variant of its enum. The message names the variants without one. Add an arm for each.",
+    },
+    Code {
+        code: LANG_MISSING_IMPL,
+        title: "type does not implement a trait",
+        explanation: "A bound, or a trait that another trait requires, needs an implementation that the type does not have. Write `impl Trait for Type`, or use a type that has one.",
+    },
+    Code {
+        code: LANG_IMPL_OVERLAP,
+        title: "two implementations for one type",
+        explanation: "At most one implementation of a trait may fit a type, whatever its bounds. The language supplies some of those in `std/algebra.mb`. Remove one of the two, or implement the trait for a `distinct` type.",
+    },
+    Code {
+        code: LANG_IMPL_OWNER,
+        title: "implementation that the module does not own",
+        explanation: "The module of an `impl` declares the type, or for a trait the type or the trait. Wrap the type in a structure or a `distinct` type of this module.",
+    },
+    Code {
+        code: LANG_IMPL_TYPE,
+        title: "type that cannot have an implementation",
+        explanation: "An `impl` is for a named or built-in type whose constant arguments are parameters or numbers. The type must use every parameter of the `impl`.",
+    },
+    Code {
+        code: LANG_IMPL_ITEMS,
+        title: "implementation that differs from its trait",
+        explanation: "An implementation supplies each associated type, constant and function of its trait exactly once, with the declared signature, and nothing else.",
+    },
+    Code {
+        code: LANG_AMBIGUOUS_ITEM,
+        title: "item that two traits supply",
+        explanation: "More than one trait supplies the name for this type. Call a function as `Trait::name(..)`.",
     },
     Code {
         code: SECRET_BRANCH,

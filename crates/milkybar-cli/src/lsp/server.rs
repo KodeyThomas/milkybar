@@ -667,8 +667,9 @@ fn symbol_kind(kind: SymbolKind) -> u64 {
         SymbolKind::Role => 5,
         SymbolKind::Test | SymbolKind::Property => 6,
         SymbolKind::Function => 12,
+        SymbolKind::Trait => 11,
         SymbolKind::Constant => 14,
-        SymbolKind::Type => 23,
+        SymbolKind::Type | SymbolKind::Impl => 23,
         SymbolKind::Step => 24,
     }
 }

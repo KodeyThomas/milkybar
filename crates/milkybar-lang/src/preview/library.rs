@@ -24,6 +24,13 @@ pub(super) const ITEMS: [Item; 2] = [
 ];
 
 impl Item {
+    pub fn variant_names(self) -> Vec<String> {
+        self.variants
+            .iter()
+            .map(|(name, _)| name.to_string())
+            .collect()
+    }
+
     pub fn kinds(self) -> impl Iterator<Item = ParamKind> {
         self.params.iter().map(|_| ParamKind::Type)
     }
@@ -45,10 +52,12 @@ impl Item {
         let param = |name: &&str| GenericParam {
             name: name.to_string(),
             kind: ParamKind::Type,
+            bounds: Vec::new(),
             span,
         };
         StructDef {
             public: true,
+            opaque: false,
             distinct: false,
             variants,
             name,

@@ -1,0 +1,129 @@
+pub trait Equal {
+    fn equal(a: Self, b: Self) -> bool;
+}
+
+pub trait Additive {
+    fn zero() -> Self;
+    fn add(a: Self, b: Self) -> Self;
+}
+
+pub trait AdditiveGroup: Additive {
+    fn neg(a: Self) -> Self;
+}
+
+pub trait Semiring: Additive {
+    fn one() -> Self;
+    fn mul(a: Self, b: Self) -> Self;
+}
+
+pub trait Ring: Semiring + AdditiveGroup {}
+
+pub trait Field: Ring {
+    fn inverse(a: Self) -> Option<Self>;
+}
+
+pub trait PrimeField: Field + Equal {
+    const MODULUS: nat;
+    fn value(a: Self) -> UInt<word_bits(Self::MODULUS)>;
+}
+
+pub trait Module: AdditiveGroup {
+    type Scalar: Ring;
+    fn scale(k: Self::Scalar, x: Self) -> Self;
+}
+
+impl<const B: usize> Additive for UInt<B> {
+    fn zero() -> Self {
+        return 0;
+    }
+    fn add(a: Self, b: Self) -> Self {
+        return a + b;
+    }
+}
+
+impl<const B: usize> Semiring for UInt<B> {
+    fn one() -> Self {
+        return 1;
+    }
+    fn mul(a: Self, b: Self) -> Self {
+        return a * b;
+    }
+}
+
+impl<const B: usize> Additive for Int<B> {
+    fn zero() -> Self {
+        return 0;
+    }
+    fn add(a: Self, b: Self) -> Self {
+        return a + b;
+    }
+}
+
+impl<const B: usize> AdditiveGroup for Int<B> {
+    fn neg(a: Self) -> Self {
+        return -a;
+    }
+}
+
+impl<const B: usize> Semiring for Int<B> {
+    fn one() -> Self {
+        return 1;
+    }
+    fn mul(a: Self, b: Self) -> Self {
+        return a * b;
+    }
+}
+
+impl<const B: usize> Ring for Int<B> {}
+
+impl Additive for field {
+    fn zero() -> Self {
+        return 0;
+    }
+    fn add(a: Self, b: Self) -> Self {
+        return a + b;
+    }
+}
+
+impl AdditiveGroup for field {
+    fn neg(a: Self) -> Self {
+        return -a;
+    }
+}
+
+impl Semiring for field {
+    fn one() -> Self {
+        return 1;
+    }
+    fn mul(a: Self, b: Self) -> Self {
+        return a * b;
+    }
+}
+
+impl Ring for field {}
+
+impl Field for field {
+    fn inverse(a: Self) -> Option<Self> {
+        if a == 0 {
+            return Option::None;
+        }
+        return Option::Some(inv(a));
+    }
+}
+
+impl PrimeField for field {
+    fn value(a: Self) -> UInt<word_bits(Self::MODULUS)> {
+        return Self::value(a);
+    }
+}
+
+fn double<T: Additive>(x: T) -> T {
+    return T::add(x, x);
+}
+
+test "integers are checked semirings" {
+    assert(double(21u8) == 42);
+    assert(u64::add(u64::zero(), u64::one()) == 1);
+    assert(Semiring::mul(-3i16, 5) == -15);
+    assert(i16::neg(7) == -7);
+}

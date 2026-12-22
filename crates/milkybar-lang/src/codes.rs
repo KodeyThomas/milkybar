@@ -20,6 +20,12 @@ pub const CANNOT_INFER: &str = "L0213";
 pub const LIMIT: &str = "L0214";
 pub const UNSATISFIED: &str = "L0215";
 pub const NON_EXHAUSTIVE: &str = "L0216";
+pub const MISSING_IMPL: &str = "L0217";
+pub const IMPL_OVERLAP: &str = "L0218";
+pub const IMPL_OWNER: &str = "L0219";
+pub const IMPL_TYPE: &str = "L0220";
+pub const IMPL_ITEMS: &str = "L0221";
+pub const AMBIGUOUS_ITEM: &str = "L0222";
 pub const SECRET_BRANCH: &str = "L0401";
 pub const SECRET_IN_CALLEE: &str = "L0402";
 pub const SECRET_INDEX: &str = "L0403";
@@ -90,6 +96,12 @@ pub const ALL: &[&str] = &[
     LIMIT,
     UNSATISFIED,
     NON_EXHAUSTIVE,
+    MISSING_IMPL,
+    IMPL_OVERLAP,
+    IMPL_OWNER,
+    IMPL_TYPE,
+    IMPL_ITEMS,
+    AMBIGUOUS_ITEM,
     SECRET_BRANCH,
     SECRET_IN_CALLEE,
     SECRET_INDEX,

@@ -43,7 +43,9 @@ impl<N: Size> Checker<'_, N> {
     }
 
     pub(super) fn is_equatable(&self, ty: &Type<N>) -> bool {
-        ty.is_equatable(&self.structs) && !ty.holds(&self.structs, &|ty| self.is_point(ty))
+        let is_opaque = |ty: &Type<N>| matches!(ty, Type::Struct(id) if self.is_opaque(*id));
+        ty.is_equatable(&self.structs)
+            && !ty.holds(&self.structs, &|ty| self.is_point(ty) || is_opaque(ty))
     }
     pub(super) fn denotes_point(&self, e: &Expr, scope: &Scope<N>) -> bool {
         self.group.is_some()
