@@ -1,11 +1,15 @@
 mod common;
 
 use milkybar_lang::{Span, codes};
-use milkybar_proto::events::{Cause, End, Event, Limits, Place, Run, Verdict};
+use milkybar_proto::events::{
+    Cause, DEFAULT_EVENT_LIMIT, End, Event, EventId, Limits, Place, Policy, Run, Verdict,
+};
 use milkybar_vm::Profile;
 use sha2::{Digest, Sha256};
 
-use common::events::{delivery, events, load, program, refused, replay, state, timeout};
+use common::events::{
+    delivery, events, fifo, load, program, refused, replay, run_on_vm, state, supply, timeout,
+};
 
 const RECONSTRUCT: &str = include_str!("../../../examples/unified/reconstruct.mb");
 const COMMIT_REVEAL: &str = include_str!("../../../examples/unified/commit_reveal.mb");
@@ -203,6 +207,44 @@ fn c50_a_peer_is_a_member_that_exists() {
     refused(&source("Nobody"), codes::UNKNOWN_NAME, "Nobody");
 }
 
+#[test]
+fn c51_a_policy_records_or_delivers_what_is_sent() {
+    let list = [timeout(7, "Desk")];
+    let run = replay(POOL, &list);
+    assert_eq!(run.end, End::Complete);
+    assert_eq!(run.dispatches.len(), 1);
+    assert_eq!(messages(&run), [(2, 0, 1)]);
+    assert_eq!([0, 1, 2].map(|i| state(&run, i)), [number(0); 3]);
+
+    let run = fifo(POOL, &list, DEFAULT_EVENT_LIMIT);
+    assert_eq!(run.end, End::Complete);
+    let order: Vec<_> = (run.dispatches.iter())
+        .map(|d| (d.event, d.tick, d.handler.unwrap().0))
+        .collect();
+    let expected = [
+        (EventId::Supplied(0), 7, 2),
+        (EventId::Sent(0), 7, 0),
+        (EventId::Sent(1), 7, 2),
+    ];
+    assert_eq!(order, expected);
+    assert_eq!(messages(&run), [(2, 0, 1), (0, 2, 1)]);
+    let states = [0, 1, 2].map(|i| state(&run, i));
+    assert_eq!(states, [number(1), number(0), number(1)]);
+}
+
+#[test]
+fn c52_a_queue_that_is_empty_at_the_limit_is_complete() {
+    let run = |limit| fifo(POOL, &[timeout(7, "Desk")], limit);
+    let short = run(2);
+    let next = EventId::Sent(1);
+    assert_eq!(short.end, End::Incomplete { next, tick: 7 });
+    assert_eq!((short.messages[1].from, short.messages[1].to), (0, 2));
+    assert_eq!(short.dispatches.len(), 2);
+    assert_eq!([state(&short, 0), state(&short, 2)], [number(1), number(0)]);
+    assert_eq!(run(3).end, End::Complete);
+    assert_eq!(run(3), run(4));
+}
+
 /// The five slots of `Combiner`, each a tag of four bytes and a share.
 fn shares(held: [Option<u8>; 5]) -> Vec<u8> {
     (held.iter())
@@ -231,6 +273,14 @@ fn c88_the_holders_open_the_secret_and_a_duplicate_stops_the_run() {
     let mut verdicts = vec![Verdict::NoClaim; 5];
     verdicts.push(Verdict::Accepts);
     assert_eq!(run.verdicts, verdicts);
+
+    let sending =
+        [(1, 0), (2, 2), (3, 4)].map(|(tick, member)| timeout(tick, &format!("Holder[{member}]")));
+    let delivered = fifo(RECONSTRUCT, &sending, DEFAULT_EVENT_LIMIT);
+    assert!(delivered.is_accepting());
+    assert_eq!(delivered.dispatches.len(), 6);
+    assert_eq!(delivered.states, run.states);
+    assert_eq!(delivered.messages, run.messages);
 
     let twice = [
         share(1, 0, 14),
@@ -448,6 +498,59 @@ fn c85_only_the_party_that_ran_accepts() {
 }
 
 #[test]
+fn c85_a_run_accepts_only_if_nothing_is_left_at_the_limit() {
+    let starts = [0, 1, 2].map(|member| timeout(0, &format!("Party[{member}]")));
+    let run = fifo(COMMIT_REVEAL, &starts, 15);
+    assert_eq!(run.end, End::Complete);
+    assert!(run.is_accepting());
+    let short = fifo(COMMIT_REVEAL, &starts, 14);
+    let next = EventId::Sent(11);
+    assert_eq!(short.end, End::Incomplete { next, tick: 0 });
+    assert_eq!(short.verdicts, vec![Verdict::Undecided; 3]);
+    assert!(!short.is_accepting());
+    assert_eq!(short.dispatches, run.dispatches[..14]);
+}
+
+#[test]
+fn c87_the_limits_bound_what_an_entry_sends_and_a_run_dispatches() {
+    let source = program(COMMIT_REVEAL);
+    let events = events(&source);
+    let with = |max_entry_sends| {
+        let limits = Limits {
+            max_entry_sends,
+            ..Limits::of(&Profile::default_profile())
+        };
+        events.over_limit(limits, "custom")
+    };
+    let [error] = &with(3)[..] else {
+        panic!("{:?}", with(3));
+    };
+    assert_eq!(error.code, codes::LIMIT);
+    let message = "this entry can send 4 messages, but the `custom` profile allows 3";
+    assert_eq!(error.message, message);
+    assert!(with(4).is_empty());
+
+    for (parties, end) in [(70, None), (71, Some(10_000))] {
+        let source =
+            COMMIT_REVEAL.replace("PARTIES: usize = 3", &format!("PARTIES: usize = {parties}"));
+        let program = program(&source);
+        let starts: Vec<_> = (0..parties)
+            .map(|member| timeout(0, &format!("Party[{member}]")))
+            .collect();
+        let supply = supply(Policy::Fifo, &starts, DEFAULT_EVENT_LIMIT);
+        let run = run_on_vm(&common::events::events(&program), &supply);
+        let most = 2 * parties * parties - parties;
+        assert_eq!(run.dispatches.len(), end.unwrap_or(most), "{:?}", run.end);
+        assert_eq!(matches!(run.end, End::Complete), end.is_none());
+        assert_eq!(run.is_accepting(), end.is_none());
+        assert_eq!(
+            matches!(run.end, End::Incomplete { tick: 0, .. }),
+            end.is_some()
+        );
+    }
+}
+
+#[test]
 fn c89_an_early_or_wrong_opening_stops_the_replay() {
     let first = commitment(0, 9, &ELEVENS);
     let start = [timeout(0, "Party[1]"), commits(1, 0, &first)];
@@ -474,11 +577,12 @@ fn c89_an_early_or_wrong_opening_stops_the_replay() {
 }
 
 #[test]
-fn an_honest_reveal_gives_every_party_every_value() {
+fn c89_fifo_delivers_what_a_replay_is_supplied_with_by_hand() {
     let source = program(COMMIT_REVEAL);
     let events = events(&source);
     let party = |member: usize| events.machine.name(member);
     let mut list: Vec<Event> = (0..3).map(|member| timeout(0, &party(member))).collect();
+    let delivered = fifo(COMMIT_REVEAL, &list, DEFAULT_EVENT_LIMIT);
     let mut run = common::events::run(&events, &list);
     let committed: Vec<_> = run.messages.iter().map(|m| hex(&m.payload[..4])).collect();
     let expected = ["c46d2508", "d1e95194", "80181eee"];
@@ -498,6 +602,17 @@ fn an_honest_reveal_gives_every_party_every_value() {
     }
     let senders: Vec<_> = run.messages[6..].iter().map(|m| m.from).collect();
     assert_eq!(senders, [2, 2, 0, 0, 1, 1]);
+    assert_eq!(delivered.messages, run.messages);
+    assert_eq!(delivered.states, run.states);
+    assert_eq!(delivered.verdicts, run.verdicts);
+    assert_eq!(delivered.end, End::Complete);
+    let handled = |run: &Run<Span>| -> Vec<_> {
+        let dispatches = run.dispatches.iter();
+        dispatches
+            .map(|d| (d.tick, d.handler, d.slots, d.sent.clone()))
+            .collect()
+    };
+    assert_eq!(handled(&delivered), handled(&run));
 }
 
 const COLLECTOR: &str = "Collector<HOLDERS, THRESHOLD>(holders = Holder)";
@@ -727,10 +842,27 @@ fn c81_a_send_to_a_family_leaves_out_the_sender() {
     assert_eq!(run.dispatches.len(), 1);
     assert_eq!(run.end, End::Complete);
 
+    let starts = [timeout(5, "Node[1]")];
+    let run = fifo(NOTICE, &starts, DEFAULT_EVENT_LIMIT);
+    assert_eq!(messages(&run), [(1, 0, 5), (1, 2, 5), (1, 3, 5)]);
+    assert_eq!(run.dispatches.len(), 4);
+    assert_eq!(run.end, End::Complete);
+    let heard = |run: &Run<Span>| [0, 1, 2, 3].map(|i| state(run, i)[7]);
+    assert_eq!(heard(&run), [1, 0, 1, 1]);
+    let short = fifo(NOTICE, &starts, 2);
+    let next = EventId::Sent(1);
+    assert_eq!(short.end, End::Incomplete { next, tick: 5 });
+    assert_eq!(short.messages[1].to, 2);
+    assert_eq!(heard(&short), [1, 0, 0, 0]);
+
     let failing = NOTICE.replace("to group[*];", "to group[*]; assert false;");
-    let run = replay(&failing, &[timeout(5, "Node[1]")]);
-    rejected_at(&failing, &run, 1, "assert false");
-    assert!(run.messages.is_empty());
+    for run in [
+        replay(&failing, &starts),
+        fifo(&failing, &starts, DEFAULT_EVENT_LIMIT),
+    ] {
+        rejected_at(&failing, &run, 1, "assert false");
+        assert!(run.messages.is_empty());
+    }
 
     let run = replay(
         NOTICE,
@@ -1003,7 +1135,7 @@ fn h6_a_protocol_has_a_limited_number_of_instances() {
         let program = program(&source(size));
         let events = events(&program);
         [Profile::default_profile(), Profile::researcher(1)]
-            .map(|profile| events.over_limit(&profile).len())
+            .map(|profile| events.over_limit(Limits::of(&profile), "p").len())
     };
     assert_eq!(limited(1_023), [0, 0]);
     assert_eq!(limited(1_024), [1, 0]);

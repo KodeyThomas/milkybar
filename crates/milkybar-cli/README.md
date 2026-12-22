@@ -836,16 +836,25 @@ milkybar run examples/unified/jobs.mb --unified --events examples/unified/jobs.e
 
 `format` names the version of the format. `run` refuses any other version and any unknown field.
 `type` is the type as the handler writes it, with aliases expanded, and `payload` is its message
-encoding in hexadecimal. Events run by tick, and at one tick in the order of the file. This is the
-policy `replay-v1`: a sent message is printed and never delivered. The transcript lists every
-dispatch with its messages, the committed public state, and the result of each role with a
-`verify` block.
+encoding in hexadecimal. Events run by tick, and at one tick in the order of the file. The
+transcript names the policy and the limit, then lists every dispatch with its messages, the
+committed public state, and the result of each role with a `verify` block.
+
+`--policy` selects what happens to a sent message. The handlers are the same under both.
+
+| `--policy` | A sent message |
+|---|---|
+| `replay-v1`, the default | Is printed. The events of the file are the whole run. |
+| `fifo-v1` | Is printed, and delivered at the same tick. It waits behind the events of the file at that tick and the messages sent before it, and comes before later ticks. Its delivery counts against `--event-limit`. |
+
+A complete `fifo-v1` run shows one order of delivery, that of an honest network without delay. It
+is no evidence about any other order.
 
 | Run | `execute` | Code |
 |---|---|---|
 | Every event succeeded, and every verified role accepts or none is declared | `passed` | |
 | Every event succeeded, and a role rejects | `failed` | `V0002` |
-| Events are left at `--event-limit N`, 10,000 by default | `incomplete` | `V0009` |
+| Events or deliveries are left at `--event-limit N`, 10,000 by default | `incomplete` | `V0009` |
 | An event has no handler | `failed` | `V0008` |
 | A payload is malformed, or an entry rejects or traps | `failed` | `V0002`, `V0001` |
 | An entry runs out of gas, memory or stack | `limited` | `V0001` |

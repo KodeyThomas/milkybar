@@ -1,7 +1,7 @@
 use milkybar_lang::preview::{Curve, Members};
 use milkybar_proto::encoding::Encoding;
 use milkybar_proto::events::{
-    Draw, Entry, Field, Handler, Import, Limits, Machine, POLICY, Role, Route, Trigger,
+    Draw, Entry, Field, Handler, Import, Limits, Machine, Policy, Role, Route, Trigger,
 };
 use milkybar_proto::{Backend, DRAW_LEN};
 
@@ -125,7 +125,10 @@ impl Bundle {
             return Err("the recorded `limits` do not match the profile".into());
         }
         let policies = nested.get("policies")?.arr()?;
-        if policies.len() != 1 || policies[0].str()? != POLICY {
+        let policies = (policies.iter())
+            .map(Json::str)
+            .collect::<Result<Vec<_>, _>>()?;
+        if policies != Policy::ALL.map(Policy::name) {
             return Err(unsupported("unsupported delivery `policies`".into()));
         }
         if index(nested, "draw_len")? != DRAW_LEN {

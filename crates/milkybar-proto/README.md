@@ -484,9 +484,12 @@ The struct that holds the state labels each field `public` or `secret`, and the 
 `set`, `send` and `assert`. A role-level `let` has the label of its value: it is generated as
 public, and as secret if that is refused. A draw is secret.
 
-`Machine::replay` runs the setup of every instance in order, copies the imports from state to state
+`Machine::run` runs the setup of every instance in order, copies the imports from state to state
 without running code, then takes the events sorted by tick and input
-position, and verification only if none is left and none failed. It checks a payload with
+position, and verification only if none is left and none failed. Under `Policy::Fifo` it also delivers
+every sent message. A message leaves the queue before the tick advances, so all that wait have the
+current tick and `Queue` only counts how many were delivered. An `EventId` is a position in the
+input or in `Run::messages`, which is the order of SPEC H8. A run checks a payload with
 `Encoding::defect` before the entry starts. It selects a handler by receiver, kind, sender and
 declared type and never by what decodes. The entry itself rejects bytes from which the module of
 an opaque type reads no value. `Run` holds the selected handler, consumed slots and

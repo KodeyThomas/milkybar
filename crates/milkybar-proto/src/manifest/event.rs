@@ -5,7 +5,7 @@ use milkybar_vm::Profile;
 use super::{J, artifact_path, hex, sha256_hex};
 use crate::DRAW_LEN;
 use crate::artifact::Artifacts;
-use crate::events::{Entry, Limits, POLICY, Route, Trigger};
+use crate::events::{Entry, Limits, Policy, Route, Trigger};
 use crate::plan::Events;
 
 pub const EVENT_FORMAT: &str = "milkybar-event-manifest-1";
@@ -176,7 +176,10 @@ pub fn events_to_json(
                 ("max_entry_draws", limits.max_entry_draws.into()),
             ]),
         ),
-        ("policies", J::Arr(vec![POLICY.into()])),
+        (
+            "policies",
+            J::Arr(Policy::ALL.map(|policy| J::from(policy.name())).into()),
+        ),
         ("group", events.curve().map_or("none", Curve::name).into()),
         ("draw_len", DRAW_LEN.into()),
         ("roles", J::Arr(roles.collect())),

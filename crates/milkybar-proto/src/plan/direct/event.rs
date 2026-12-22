@@ -23,7 +23,7 @@ use super::{
 use crate::artifact::Artifacts;
 use crate::encoding::MAX_LEN;
 use crate::events::{
-    self, Entry, Event, Execute, Host, INDEX_LEN, Import, Limits, Machine, Route, Run, USED_LEN,
+    self, Entry, Execute, Host, INDEX_LEN, Import, Limits, Machine, Route, Run, Supply, USED_LEN,
 };
 use crate::plan::walk::{Local, Part, local, root, walk_stmt};
 use crate::plan::{Flow, Types, repr};
@@ -191,14 +191,13 @@ impl<'p> Events<'p> {
         Ok(Artifacts::direct(self.sources.clone(), roles, None))
     }
 
-    /// What needs more instances, sends or draws than the profile allows.
-    pub fn over_limit(&self, profile: &Profile) -> Vec<Diagnostic> {
+    /// What needs more instances, sends or draws than the `limits` of the profile `name`.
+    pub fn over_limit(&self, limits: Limits, name: &str) -> Vec<Diagnostic> {
         let Limits {
             max_role_instances,
             max_entry_sends,
             max_entry_draws,
-        } = Limits::of(profile);
-        let name = profile.name.as_str();
+        } = limits;
         let mut found = Vec::new();
         let instances = self.machine.instance_count() as u64;
         if instances > max_role_instances {
@@ -226,11 +225,10 @@ impl<'p> Events<'p> {
         found
     }
 
-    /// Replays `events` on `execute`, which runs one entry.
-    pub fn replay(
+    /// Runs the protocol on `execute`, which runs one entry.
+    pub fn run(
         &self,
-        events: &[Event],
-        limit: u64,
+        supply: &Supply,
         execute: &mut Execute<'_, Span>,
         slots: &mut dyn FnMut(usize) -> Option<Vec<u8>>,
     ) -> Result<Run<Span>, String> {
@@ -239,7 +237,7 @@ impl<'p> Events<'p> {
             wanted: &|symbol, site| self.draw_at(symbol, *site).map(|(_, slots)| slots),
             slots,
         };
-        self.machine.replay(events, limit, &mut host)
+        self.machine.run(supply, &mut host)
     }
 }
 

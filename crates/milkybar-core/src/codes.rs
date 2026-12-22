@@ -909,7 +909,7 @@ orderings take only `Counter`s. An integer literal is a `Counter` where one is e
     Code {
         code: RUN_INCOMPLETE,
         title: "event limit reached",
-        explanation: "Events were left when the run had dispatched as many as `--event-limit` allows. What the dispatched events committed stays, but no `verify` block runs and no role accepts. Raise the limit or supply fewer events.",
+        explanation: "Events were left when the run had dispatched as many as `--event-limit` allows. What the dispatched events committed stays, but no `verify` block runs and no role accepts. Under `--policy fifo-v1` a sent message that waits for its delivery is such an event too. Raise the limit or supply fewer events.",
     },
 ];
 
