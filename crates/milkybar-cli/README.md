@@ -321,10 +321,23 @@ property bounded_square(x: u8) where x <= 15u8 {
 ```
 
 `test` runs a property on its inputs one at a time, each in a fresh machine: integers
-upwards from the least value, `false` before `true`, variants in declaration order, and the last
-input fastest. A property takes any number of `bool` and integer inputs and of `enum` inputs whose
-variants have no payload; any other input type is `unsupported`. Every root
-property runs, even after a failed test.
+upwards from the least value, `field` values upwards from 0, `false` before `true`, variants in
+declaration order, and the last input fastest. A property takes any number of `bool`, integer and
+`field` inputs and of `enum` inputs whose variants have no payload; any other input type is
+`unsupported`. Every root property runs, even after a failed test.
+
+An `impl` of a trait asserts no law. State each law as a property of the type that implements it:
+
+```text
+import "std/algebra.mb" as algebra;
+field F = 17u256;
+property additive_identity(x: F) {
+    assert F::add(x, F::zero()) == x;
+}
+```
+
+This completes 17 cases. The result covers this implementation for `F`, not the trait, another
+field or another implementation.
 
 | Outcome | When | Property reads |
 |---|---|---|

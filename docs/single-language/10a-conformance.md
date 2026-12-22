@@ -55,7 +55,7 @@ Assert what the case expects, on the interpreter and the VM if the program runs.
 | draws | [milkybar-cli/tests/wide_draws_cli.rs](../../crates/milkybar-cli/tests/wide_draws_cli.rs), a source and its build through the built command |
 | project | [milkybar-cli/tests/unified/project.rs](../../crates/milkybar-cli/tests/unified/project.rs), the built command |
 | reports | [milkybar-cli/tests/unified/diagnostics.rs](../../crates/milkybar-cli/tests/unified/diagnostics.rs), the built command with JSON, in a pipe and on a terminal |
-| roots | [milkybar-cli/tests/unified_roots.rs](../../crates/milkybar-cli/tests/unified_roots.rs), a converted protocol against its legacy plan |
+| roots | [milkybar-cli/tests/unified_roots.rs](../../crates/milkybar-cli/tests/unified_roots.rs), a converted protocol against its legacy plan, and every session on the interpreter and on the VM |
 | bundle | [milkybar-cli/src/unified/bundle.rs](../../crates/milkybar-cli/src/unified/bundle.rs) |
 | lsp | [milkybar-cli/src/lsp/tests.rs](../../crates/milkybar-cli/src/lsp/tests.rs) |
 | lsp_cli | [milkybar-cli/tests/lsp_cli.rs](../../crates/milkybar-cli/tests/lsp_cli.rs), the built command |
@@ -88,6 +88,7 @@ Assert what the case expects, on the interpreter and the VM if the program runs.
 | C36 | polynomial `c36_a_product_has_room_for_every_coefficient` | |
 | C37 | cli `c37_excluded_inputs_count_towards_the_case_limit` (both engines) | |
 | C38 | cli `c38_without_its_filter_the_property_traps_at_sixteen` (both engines) | |
+| C39 | cli `c39_an_interface_property_covers_every_value_of_a_field` (both engines) | |
 | C41 | variants `c41_a_match_without_an_arm_names_the_variant` | |
 | C43 | wide `c43_a_native_width_is_an_alias_and_other_widths_are_checked`, cli `c43_c44_c46_wide_integers_pass_through_all_four_commands` | |
 | C44 | wide `c44_a_cast_keeps_the_value_or_traps`, typed `c44_a_wide_integer_is_its_twos_complement_in_messages_and_state`, cli `c43_c44_c46_wide_integers_pass_through_all_four_commands` | |
@@ -175,11 +176,10 @@ C09 and C19 replace a delivery in process, because the preview `run` has no opti
 
 ## Waiting
 
-A case is listed once, at the first thing it needs. The stages are those of the [algebra plan](02-algebra.md#rules-and-stages) (A), the protocol plans [05](05-effects.md), [06](06-transitions.md) and [07](07-types.md) (B), the [property plan](02b-properties.md) (C) and the families of the [retirement plan](01c-legacy-retirement.md#protocols) (R1).
+A case is listed once, at the first thing it needs. The stages are those of the [algebra plan](02-algebra.md#rules-and-stages) (A), the protocol plans [05](05-effects.md), [06](06-transitions.md) and [07](07-types.md) (B) and the families of the [retirement plan](01c-legacy-retirement.md#protocols) (R1).
 
 | Waits for | Stage | Cases |
 |---|---|---|
-| Properties over a field | C | C39 |
 | Residues | A7 | C28, C29, C63, C66, C74, C75, C77 |
 | Rational numbers | A8 | C30, C31 |
 | Vectors and matrices | A9 | C33, C34, C42 |

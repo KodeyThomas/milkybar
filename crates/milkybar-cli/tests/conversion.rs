@@ -4,12 +4,12 @@ mod frontend;
 #[path = "common/meaning.rs"]
 mod meaning;
 
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 use std::path::PathBuf;
 
 use common::{protocol_files, repo_root};
 use frontend::{settle, waits_for_scan};
-use meaning::compare;
+use meaning::{Difference, Legacy, compare};
 
 const NEVER_LEGACY_PROTOCOLS: [&str; 2] = ["lang/", "unified/"];
 
@@ -21,14 +21,14 @@ fn read(path: PathBuf) -> String {
     std::fs::read_to_string(&path).unwrap_or_else(|e| panic!("{}: {e}", path.display()))
 }
 
-fn pair(name: &str) -> (String, String) {
+fn pair(name: &str) -> (Legacy, String) {
     let new = repo_root().join("examples").join(name);
-    (read(old_texts().join(name)), read(new))
+    (Legacy::new(read(old_texts().join(name))), read(new))
 }
 
-fn check(name: &str, old: &str, new: &str) -> Result<(), String> {
+fn check(name: &str, old: &Legacy, new: &str) -> Vec<Difference> {
     let path = format!("examples/{name}");
-    let settled = settle(&path, new).map_err(|d| format!("{path}: check: {}", d.message))?;
+    let settled = settle(&path, new).unwrap_or_else(|d| panic!("{path}: {}", d.message));
     compare(&path, old, new, &settled)
 }
 
@@ -60,16 +60,18 @@ fn every_example_that_the_unified_frontend_reads_has_its_old_text() {
 #[test]
 fn a_converted_example_keeps_its_meaning() {
     let failures: Vec<String> = (protocol_files(&old_texts()).iter())
-        .filter_map(|name| {
+        .flat_map(|name| {
             let (old, new) = pair(name);
-            check(name, &old, &new).err()
+            check(name, &old, &new)
         })
+        .map(|difference| difference.to_string())
         .collect();
     assert!(failures.is_empty(), "{}", failures.join("\n"));
 }
 
 #[test]
 fn a_changed_example_fails_at_the_stage_that_changed() {
+    let mut pairs = BTreeMap::new();
     for (name, stage, from, to) in [
         (
             "bad_secret_leak.mb",
@@ -129,10 +131,14 @@ fn a_changed_example_fails_at_the_stage_that_changed() {
             "let R = k * G + G",
         ),
     ] {
-        let (old, new) = pair(name);
+        let (old, new) = pairs.entry(name).or_insert_with(|| pair(name));
         assert_eq!(new.matches(from).count(), 1, "{name}: {from}");
-        let failure = check(name, &old, &new.replace(from, to)).expect_err(to);
-        let place = format!("examples/{name}: {stage}: ");
-        assert!(failure.starts_with(&place), "{to}: {failure}");
+        let differences = check(name, old, &new.replace(from, to));
+        let stages: Vec<_> = differences.iter().map(|d| d.stage).collect();
+        let first = match stage {
+            "run" => vec!["run", "vm"],
+            _ => vec![stage],
+        };
+        assert!(stages.starts_with(&first), "{to}: {differences:?}");
     }
 }
