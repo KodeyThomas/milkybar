@@ -335,7 +335,8 @@ impl Cx<'_> {
                 };
                 self.sink(args.get(i).map_or(0, Tree::flat), kind, span);
             }
-            return Tree::Leaf(all);
+            let declared = (self.index.get(name)).map_or(0, |&f| sums[f].ret.flat() & SECRET);
+            return Tree::Leaf(all | declared);
         }
         let Some(&g) = self.index.get(name) else {
             return Tree::Leaf(all);
@@ -499,7 +500,7 @@ impl Cx<'_> {
                         *span,
                     ));
                 }
-                t.map(&|_| 0)
+                shape(self.prog, &expr_type(value), t.map(&|_| 0))
             }
         }
     }
