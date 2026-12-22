@@ -227,6 +227,7 @@ fn has_bytes(prog: &Program, ty: &Type) -> bool {
 }
 
 fn prim_public(name: &str) -> Option<&'static [usize]> {
+    let name = name.rsplit_once("::").map_or(name, |(_, item)| item);
     if !name.starts_with("prim_") {
         None
     } else if name.starts_with("prim_sha") || name.starts_with("prim_keccak") {
