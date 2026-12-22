@@ -8,7 +8,6 @@ use crate::u256::U256;
 use crate::value::Value;
 use crate::wide::{Wide, WideInt, compared};
 
-/// The mathematical value of an unsigned integer or of a field value.
 fn unsigned(value: &Value) -> Option<Integer> {
     match value {
         Value::Int(x) => Some((*x).into()),
@@ -17,7 +16,6 @@ fn unsigned(value: &Value) -> Option<Integer> {
     }
 }
 
-/// An unsigned index or amount as one word, which is `U256::MAX` for every larger value.
 pub(super) fn clamped(value: &Value) -> Option<U256> {
     match value {
         Value::Int(x) => Some(*x),
@@ -47,7 +45,6 @@ fn bytes(value: &Value, little: bool) -> Option<Integer> {
 }
 
 impl<'p> Machine<'p> {
-    /// Charges a wide result, and `work` for each pair of words that a product or quotient has.
     fn made(&mut self, value: Integer, words: u64, work: u64, at: Span) -> Result<Value, Control> {
         self.charge(work.saturating_mul(words).saturating_mul(words))?;
         self.alloc(words, at)?;
@@ -174,7 +171,6 @@ impl<'p> Machine<'p> {
         Ok(checked)
     }
 
-    /// Converts between integer types of which at least one is wide.
     pub(super) fn wide_cast(
         &mut self,
         value: Value,
@@ -252,7 +248,6 @@ impl<'p> Machine<'p> {
         Ok(Flow::Next)
     }
 
-    /// A function of a field whose values take more than one word.
     pub(super) fn wide_field_builtin(
         &mut self,
         f: FieldFn,

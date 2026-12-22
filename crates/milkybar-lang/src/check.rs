@@ -153,7 +153,6 @@ fn known_width<N: Size>(int: &WideInt<N>) -> Option<WideInt> {
     })
 }
 
-/// The literal `value` of the integer type `ty`, or none if it is out of range.
 fn literal<N: Size>(ty: &Type<N>, value: &Integer, span: Span) -> Option<ir::Expr<N>> {
     if let Type::Wide(int) = ty {
         let fits = match known_width(int) {
@@ -173,7 +172,6 @@ fn literal<N: Size>(ty: &Type<N>, value: &Integer, span: Span) -> Option<ir::Exp
     })
 }
 
-/// The constant `value` of the integer type `ty`, or none if it is out of range.
 fn const_literal<N: Size>(ty: &Type<N>, value: Integer) -> Option<ConstValue> {
     if let Type::Wide(int) = ty {
         let int = known_width(int)?;
@@ -931,7 +929,6 @@ impl<'a, N: Size> Checker<'a, N> {
         None
     }
 
-    /// Evaluates a part of a field declaration and drops every error except a limit.
     fn field_constant(&mut self, e: &ast::Expr, what: &str) -> Option<Integer> {
         let errors = self.errors.len();
         let value = self.exact_integer(e, what);
@@ -3202,7 +3199,6 @@ impl<'a, N: Size> Checker<'a, N> {
         self.int_literal(&literal_type(suffix, expected), value, span)
     }
 
-    /// The value of a literal or of the name of a constant, which is an integer.
     fn known_integer(&self, e: &ir::Expr<N>) -> Option<Integer> {
         match e {
             ir::Expr::Int { value, .. } => Some((*value).into()),

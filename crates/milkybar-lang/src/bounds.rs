@@ -100,8 +100,6 @@ fn declared_width<N: Size>(ty: &Type<N>) -> Option<u32> {
     }
 }
 
-/// The bits of the widest value of `ty`. A signed value that may be negative counts as this wide,
-/// which no other value of its type is.
 fn width<N: Size>(ty: &Type<N>) -> u32 {
     match ty {
         Type::Bool | Type::U(_) | Type::Wide(_) => declared_width(ty).unwrap_or(UNKNOWN_WIDTH),

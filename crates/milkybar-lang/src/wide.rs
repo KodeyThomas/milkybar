@@ -94,7 +94,6 @@ impl WideInt {
         Integer::from_limbs(&value.to_limbs(self.bits as usize / 64), self.signed)
     }
 
-    /// The value modulo 2^bits and whether a checked operation fails on it.
     pub(crate) fn overflowing(
         self,
         op: BinOp,

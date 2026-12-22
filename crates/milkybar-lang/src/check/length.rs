@@ -474,7 +474,6 @@ impl<'a, N: Size> Checker<'a, N> {
         self.measure(length, ARRAY_LENGTH)
     }
 
-    /// The type `UInt<bits>` or `Int<bits>`, which is a native type at a native width.
     pub(super) fn sized_integer(
         &mut self,
         signed: bool,

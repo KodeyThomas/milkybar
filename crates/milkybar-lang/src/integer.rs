@@ -116,7 +116,6 @@ impl Integer {
         Self::new(self.negative, limbs)
     }
 
-    /// The magnitude without its low `bits` bits, with the same sign.
     pub(crate) fn shr(&self, bits: u64) -> Self {
         let dropped = usize::try_from(bits / 64).unwrap_or(usize::MAX);
         let mut limbs = self.limbs.get(dropped..).unwrap_or_default().to_vec();
@@ -124,14 +123,12 @@ impl Integer {
         Self::new(self.negative, limbs)
     }
 
-    /// Combines the limbs of two values that are not negative.
     pub(crate) fn bitwise(&self, other: &Self, op: impl Fn(u64, u64) -> u64) -> Self {
         let len = self.limbs.len().max(other.limbs.len());
         let (a, b) = (self.to_limbs(len), other.to_limbs(len));
         Self::new(false, a.into_iter().zip(b).map(|(a, b)| op(a, b)).collect())
     }
 
-    /// The quotient rounded toward zero and the remainder with the sign of the dividend.
     pub(crate) fn truncated_div_rem(&self, divisor: &Self) -> Option<(Self, Self)> {
         let (quotient, remainder) = self.div_rem(divisor)?;
         Some((

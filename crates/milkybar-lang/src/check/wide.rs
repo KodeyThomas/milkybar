@@ -16,7 +16,6 @@ fn wide_value(value: Integer, int: WideInt) -> ConstValue {
     ConstValue::Wide(Wide { value, words }, int)
 }
 
-/// The least and the greatest value of an integer type, as text.
 pub(super) fn range<N: Size>(ty: &Type<N>) -> String {
     match (ty, ty.int()) {
         (_, Some(int)) => format!("{} to {}", int.value(int.min()), int.value(int.max())),
@@ -69,7 +68,6 @@ impl<N: Size> Checker<'_, N> {
         Some(wide_value(value, int))
     }
 
-    /// Evaluates an operator with an operand that takes more than one word.
     pub(super) fn wide_const_binary(
         &mut self,
         op: BinOp,

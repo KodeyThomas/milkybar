@@ -189,7 +189,6 @@ pub fn sqrt<T: Natural>(a: &T, m: &T, z: &T) -> Option<T> {
     Some(if r.bit(0) { m.minus(&r) } else { r })
 }
 
-/// The greatest common divisor `g` of `a` and `m`, and an `x` with `a * x = g` modulo `m`.
 fn euclid(a: Integer, m: Integer) -> (Integer, Integer) {
     let (mut g, mut next) = (m, a);
     let (mut x, mut y) = (Integer::ZERO, Integer::from(1));
@@ -383,7 +382,6 @@ fn prove_factor(factor: &Factor) -> Result<(), String> {
     }
 }
 
-/// Whether the Jacobi symbol of `a` over the odd number `n` is -1.
 fn is_jacobi_negative(mut a: u64, mut n: u64) -> bool {
     let mut negative = false;
     a %= n;
