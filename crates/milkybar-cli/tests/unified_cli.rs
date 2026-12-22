@@ -934,15 +934,12 @@ fn e3_schnorr_passes_through_all_commands() {
     }
 
     let audit = ws.passes("audit schnorr.mb --unified");
-    for (site, reason) in [
-        ("6:20", "the product of a generator with a scalar is public"),
-        ("25:29", "protocol send"),
+    for release in [
+        "6:20 in `Prover_setup`: \"the product of a generator with a scalar is public\"",
+        "25:29 in `Prover_step_respond_0`: \"protocol send\"",
     ] {
-        let listed = audit.lines().any(|line| {
-            line.starts_with(&format!("declassify schnorr.mb:{site} in "))
-                && line.ends_with(&format!(": {reason:?}"))
-        });
-        assert!(listed, "{site}\n{audit}");
+        let line = format!("declassify schnorr.mb:{release}");
+        assert!(audit.lines().any(|found| found == line), "{line}\n{audit}");
     }
 }
 

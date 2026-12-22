@@ -50,9 +50,7 @@ pub fn report(map: &SourceMap, programs: &[&ir::Program], secrets: &[(String, St
         let audit = secrecy::audit(prog);
         for d in audit.declassified {
             let site = (d.span.start, d.span.end, d.reason);
-            declassified
-                .entry(site)
-                .or_insert_with(|| (d.span, enclosing(prog, d.span)));
+            declassified.entry(site).or_insert((d.span, d.within));
         }
         for d in audit.diagnostics {
             let same = |(known, _): &(Diagnostic, String)| {

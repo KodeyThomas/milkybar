@@ -304,7 +304,7 @@ struct Cx<'a, N> {
     stmt: Pos,
     reports: Vec<Report>,
     warnings: Vec<Diagnostic>,
-    declassified: Vec<Declassified>,
+    declassified: Vec<(Span, String)>,
 }
 
 impl<N: Clone> Cx<'_, N> {
@@ -506,10 +506,7 @@ impl<N: Clone> Cx<'_, N> {
                 reason,
                 span,
             } => {
-                self.declassified.push(Declassified {
-                    span: *span,
-                    reason: reason.clone(),
-                });
+                self.declassified.push((*span, reason.clone()));
                 let t = self.expr(value);
                 if t.flat() == 0 {
                     self.warnings.push(Diagnostic::warning(
@@ -809,6 +806,8 @@ impl<'a> Unreleased<'a> {
 pub struct Declassified {
     pub span: Span,
     pub reason: String,
+    /// The function or test that releases the value, as a report names it.
+    pub within: String,
 }
 
 #[derive(Clone, Debug)]
@@ -836,6 +835,10 @@ pub fn audit<N: Clone>(prog: &Program<N>) -> Audit {
     let mut warnings = Vec::new();
     let mut declassified = Vec::new();
     let mut instantiated = HashSet::new();
+    let fn_name = |f: usize| match prog.funcs.get(f) {
+        Some(f) => format!("`{}`", f.name),
+        None => format!("test {:?}", prog.tests[f - prog.funcs.len()].name),
+    };
     for func in 0..prog.funcs.len() + prog.tests.len() {
         let cx = a.run(func);
         let mut found = cx.reports;
@@ -870,13 +873,14 @@ pub fn audit<N: Clone>(prog: &Program<N>) -> Audit {
         let instance = prog.funcs.get(func).filter(|f| f.is_instance());
         if instance.is_none_or(|f| instantiated.insert(f.declared_name())) {
             warnings.extend(cx.warnings);
-            declassified.extend(cx.declassified);
+            let released = cx.declassified.into_iter();
+            declassified.extend(released.map(|(span, reason)| Declassified {
+                span,
+                reason,
+                within: fn_name(func),
+            }));
         }
     }
-    let fn_name = |f: usize| match prog.funcs.get(f) {
-        Some(f) => format!("`{}`", f.name),
-        None => format!("test {:?}", prog.tests[f - prog.funcs.len()].name),
-    };
     let mut out: Vec<Diagnostic> = reports
         .into_values()
         .map(|r| {
