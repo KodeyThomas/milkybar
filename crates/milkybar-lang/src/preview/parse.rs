@@ -1166,9 +1166,6 @@ impl Parser<'_> {
             let (name, span) = self.name("a binding to send")?;
             self.expect(&TokenKind::Semicolon, "`;`")?;
             let extent = start.merge(self.previous());
-            if reveal {
-                self.module.unsupported.push(unsupported("`reveal`", start));
-            }
             return Ok(Action::Send(Send {
                 reveal,
                 from: role,
