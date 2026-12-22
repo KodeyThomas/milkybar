@@ -9,7 +9,7 @@ use std::path::PathBuf;
 
 use common::{protocol_files, repo_root};
 use frontend::{settle, waits_for_scan};
-use meaning::compare;
+use meaning::{compare, judge_all};
 
 const NEVER_LEGACY_PROTOCOLS: [&str; 2] = ["lang/", "unified/"];
 
@@ -59,12 +59,10 @@ fn every_example_that_the_unified_frontend_reads_has_its_old_text() {
 
 #[test]
 fn a_converted_example_keeps_its_meaning() {
-    let failures: Vec<String> = (protocol_files(&old_texts()).iter())
-        .filter_map(|name| {
-            let (old, new) = pair(name);
-            check(name, &old, &new).err()
-        })
-        .collect();
+    let failures = judge_all(&protocol_files(&old_texts()), |name| {
+        let (old, new) = pair(name);
+        check(name, &old, &new).err()
+    });
     assert!(failures.is_empty(), "{}", failures.join("\n"));
 }
 

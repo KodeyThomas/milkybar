@@ -7,8 +7,6 @@ mod frontend;
 mod meaning;
 
 use std::collections::BTreeMap;
-use std::num::NonZero;
-use std::thread;
 
 use common::repo_root;
 use families::{
@@ -17,7 +15,7 @@ use families::{
     legacy_roots, protocol_needs,
 };
 use frontend::{Settled, settle};
-use meaning::{compare, schedule};
+use meaning::{compare, judge_all, schedule};
 use milkybar_core::span::Severity;
 use milkybar_core::{analyzer, lexer, parser};
 use milkybar_lang::Diagnostic;
@@ -198,25 +196,10 @@ fn every_legacy_root_is_accepted_rejected_alike_or_waits_for_a_family() {
             }
         }
     };
-    let workers = thread::available_parallelism().map_or(1, NonZero::get);
     let mut waiting: BTreeMap<Needs, usize> = BTreeMap::new();
-    thread::scope(|scope| {
-        let judge = |worker| {
-            let share = roots.iter().skip(worker).step_by(workers);
-            share.filter_map(&missing).collect::<Vec<_>>()
-        };
-        let running: Vec<_> = (0..workers)
-            .map(|worker| scope.spawn(move || judge(worker)))
-            .collect();
-        for worker in running {
-            for missing in worker
-                .join()
-                .expect("every root of the worker keeps its meaning")
-            {
-                *waiting.entry(missing).or_default() += 1;
-            }
-        }
-    });
+    for missing in judge_all(&roots, missing) {
+        *waiting.entry(missing).or_default() += 1;
+    }
     println!("landed: {landed:?}");
     for (missing, count) in waiting {
         println!("{count} roots wait for {missing:?}");
