@@ -156,18 +156,41 @@ fn a_converted_root_traces_and_takes_faults_as_its_old_text() {
     assert!(faults >= 12, "only {faults} faults");
 }
 
-/// A report without the instructions at which an entry trapped, which differ between the
-/// generated text and direct lowering.
-fn without_traps(report: &str) -> String {
+/// A report without its lines and gas, which differ between the generated text and direct
+/// lowering. What was found, at how many checks and by which deliveries has to be the same.
+fn without_places(report: &str) -> String {
     (report.lines())
-        .map(|line| match line.split_once(" at ") {
-            Some((entry, trap)) if line.contains(": crash on attacker input: ") => {
+        .map(|line| {
+            if let Some((entry, trap)) = line.split_once(" at ")
+                && line.contains(": crash on attacker input: ")
+            {
                 let fields = trap.rsplit_once(" (fields ").unwrap().1;
-                format!("{entry} (fields {fields}\n")
+                return format!("{entry} (fields {fields}\n");
             }
-            _ => format!("{line}\n"),
+            if line.contains(": timing signal: ") {
+                return without_measures(line) + "\n";
+            }
+            format!("{line}\n")
         })
         .collect()
+}
+
+/// A timing finding without the numbers of its lines and gas. The number of rejections and their
+/// session stay.
+fn without_measures(finding: &str) -> String {
+    let words: Vec<&str> = (finding.split(' '))
+        .filter(|word| !word.ends_with("generated"))
+        .collect();
+    let shown = words.iter().enumerate().map(|(i, word)| {
+        let counts = words.get(i + 1) == Some(&"rejections") || i > 0 && words[i - 1] == "session";
+        let number = word.trim_matches(|c: char| "(),:".contains(c));
+        if counts || number.is_empty() || !number.bytes().all(|b| b.is_ascii_digit()) {
+            word.trim_start_matches('(').to_string()
+        } else {
+            word.replace(number, "N")
+        }
+    });
+    shown.collect::<Vec<_>>().join(" ")
 }
 
 fn same_fuzzing(name: &str) -> usize {
@@ -187,7 +210,11 @@ fn same_fuzzing(name: &str) -> usize {
                 run(&[&["fuzz", new, "--unified"], &options[..]].concat());
             let what = format!("{name} {options:?}");
             assert_eq!(code, new_code, "{what}: {why}{new_why}");
-            assert_eq!(without_traps(&report), without_traps(&new_report), "{what}");
+            assert_eq!(
+                without_places(&report),
+                without_places(&new_report),
+                "{what}"
+            );
             if code == 3 {
                 assert_eq!(why, new_why, "{what}");
             }
