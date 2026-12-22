@@ -364,6 +364,14 @@ impl<'a, N: Size> Checker<'a, N> {
         })
     }
 
+    fn enum_declared_at(&self, name: &str) -> Option<Span> {
+        if let Some(&decl) = self.generic_structs.get(name) {
+            let span = self.ast.structs[decl].span;
+            return (span.start < span.end).then_some(span);
+        }
+        self.declared_at(*self.struct_ids.get(name)?)
+    }
+
     fn names_enum(&mut self, ty: &str, id: usize, span: Span) -> bool {
         if let Some(&decl) = self.generic_structs.get(ty) {
             self.is_instance_of(id, decl)
@@ -490,14 +498,20 @@ impl<'a, N: Size> Checker<'a, N> {
         let mut covered = Vec::with_capacity(arms.len());
         for arm in arms {
             if !self.names_enum(&arm.ty, id, arm.span) {
-                self.errors.push(Diagnostic::error(
+                let error = Diagnostic::error(
                     codes::TYPE_MISMATCH,
                     format!(
                         "expected a variant of `{}`, found `{}::{}`",
                         self.structs[id].name, arm.ty, arm.variant
                     ),
                     arm.span,
-                ));
+                );
+                let error = self.with_declarations(error, &[&Type::Struct(id)]);
+                let found = self.enum_declared_at(&arm.ty);
+                self.errors.push(match found {
+                    Some(at) => error.with_note(format!("`{}` is declared here", arm.ty), Some(at)),
+                    None => error,
+                });
                 continue;
             }
             let Some(variant) = self.variant_index(id, &arm.variant) else {

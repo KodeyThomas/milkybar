@@ -23,7 +23,8 @@ use milkybar_lang::property::{Domain, Sampler, UNIFORM_V1};
 use milkybar_lang::value::Value;
 use milkybar_lang::wide::DEFAULT_INTEGER_BITS;
 use milkybar_lang::{
-    Diagnostic, InterpOptions, Severity, SourceMap, Span, audit, contract, ir, pretty_type, secrecy,
+    Diagnostic, InterpOptions, OpenCalls, Severity, SourceMap, Span, audit, contract, ir,
+    pretty_type, secrecy,
 };
 use milkybar_lower::{
     LowerError, LowerErrorKind, Lowered, LoweredSet, LoweredTestDriver, Lowerer, RejectTag,
@@ -1466,7 +1467,7 @@ fn stopped_at(artifacts: &Artifacts, program: &ir::Program, cause: &Cause) -> Op
     }
 }
 
-/// Adds the call or the operator that led to where an entry stopped.
+/// Adds the calls that led to where an entry stopped, and the operator that answers for it.
 fn explained(
     mut finding: Finding,
     artifacts: &Artifacts,
@@ -1476,13 +1477,18 @@ fn explained(
     if let Cause::Rejected { tag, .. } = cause {
         finding.diagnostic.notes.extend(blamed(tag.blame));
     }
-    if let Cause::Rejected { call, .. } | Cause::Stopped { call, .. } = cause
-        && let Some((set, manifest)) = artifacts.get(&call.symbol)
-    {
-        let operator = set.stopped_operator(manifest.function_index, &call.args, profile);
-        blame_operator(&mut finding.diagnostic, operator);
+    let call = match cause {
+        Cause::Stopped { call, outcome } if has_open_calls(outcome) => call,
+        Cause::Rejected { call, .. } => call,
+        _ => return finding,
+    };
+    match artifacts.get(&call.symbol) {
+        Some((set, manifest)) => {
+            let open = set.open_calls(manifest.function_index, &call.args, profile);
+            called_from(finding, open)
+        }
+        None => finding,
     }
-    finding
 }
 
 fn run_events(
@@ -1542,10 +1548,20 @@ fn blamed(blame: Option<Blame>) -> Option<(String, Option<Span>)> {
     Some((what.to_string(), Some(at)))
 }
 
-fn blame_operator(error: &mut Diagnostic, operator: Option<Span>) {
-    let Some(operator) = operator else {
-        return;
-    };
+/// Whether the calls that were open tell where `outcome` was reached. The whole run spends gas.
+fn has_open_calls(outcome: &Outcome) -> bool {
+    matches!(outcome, Outcome::Trap { .. } | Outcome::Revert { .. })
+}
+
+fn called_from(mut finding: Finding, open: OpenCalls) -> Finding {
+    if let Some(operator) = open.operator {
+        blame_operator(&mut finding.diagnostic, operator);
+    }
+    finding.calls = open.sites;
+    finding
+}
+
+fn blame_operator(error: &mut Diagnostic, operator: Span) {
     let stopped = std::mem::replace(&mut error.span, operator);
     error.notes.retain(|(_, at)| *at != Some(operator));
     if stopped != operator && stopped.start < stopped.end {
@@ -1554,13 +1570,12 @@ fn blame_operator(error: &mut Diagnostic, operator: Option<Span>) {
     }
 }
 
-fn false_assertion(span: Span, blame: Option<Blame>, operator: Option<Span>) -> Finding {
+fn false_assertion(span: Span, blame: Option<Blame>, open: OpenCalls) -> Finding {
     let clause = blame.map_or("assertion", Blame::clause);
     let message = format!("the {clause} is false");
     let mut error = Diagnostic::error(codes::ENTRY_REJECTED, message, span);
     error.notes.extend(blamed(blame));
-    blame_operator(&mut error, operator);
-    Finding::at(Status::Failed, error)
+    called_from(Finding::at(Status::Failed, error), open)
 }
 
 fn interpreted(
@@ -1570,35 +1585,28 @@ fn interpreted(
 ) -> Result<String, Finding> {
     use milkybar_lang::{Outcome, TrapKind};
 
-    let (status, message, span, operator) = match outcome {
+    let (status, message, span, open) = match outcome {
         Outcome::Ok { fuel_used, .. } => return Ok(format!("fuel {fuel_used}")),
         Outcome::Reject {
-            span,
-            blame,
-            operator,
-            ..
-        } => return Err(false_assertion(*span, *blame, *operator)),
+            span, blame, open, ..
+        } => return Err(false_assertion(*span, *blame, open.clone())),
         Outcome::Trap {
-            kind,
-            span,
-            operator,
-            ..
+            kind, span, open, ..
         } => {
             let status = match kind {
                 TrapKind::CallDepth | TrapKind::MemoryLimit => Status::Limited,
                 _ => Status::Failed,
             };
             let message = format!("{what} trapped: {}", kind.name());
-            (status, message, *span, *operator)
+            (status, message, *span, open.clone())
         }
         Outcome::OutOfGas { fuel_used, .. } => {
             let message = format!("{what} ran out of fuel after {fuel_used}");
-            (Status::Limited, message, declared, None)
+            (Status::Limited, message, declared, OpenCalls::default())
         }
     };
-    let mut error = Diagnostic::error(codes::VM_STOPPED, message, span);
-    blame_operator(&mut error, operator);
-    Err(Finding::at(status, error))
+    let error = Diagnostic::error(codes::VM_STOPPED, message, span);
+    Err(called_from(Finding::at(status, error), open))
 }
 
 struct Execution {
@@ -1631,8 +1639,8 @@ fn execute(
             return Err(tag.map_or_else(
                 || fault(format!("{what} reverted without a rejection tag")),
                 |tag| {
-                    let operator = lowered.stopped_operator(&words, profile);
-                    false_assertion(tag.span, tag.blame, operator)
+                    let open = lowered.open_calls(&words, profile);
+                    false_assertion(tag.span, tag.blame, open)
                 },
             ));
         }
@@ -1641,11 +1649,12 @@ fn execute(
     };
     let (status, message) = describe_stop(what, &outcome, profile);
     let span = trapped.unwrap_or(declared);
-    let mut error = Diagnostic::error(codes::VM_STOPPED, message, span);
-    if matches!(outcome, Outcome::Trap { .. }) {
-        blame_operator(&mut error, lowered.stopped_operator(&words, profile));
-    }
-    Err(Finding::at(status, error))
+    let stopped = Finding::at(status, Diagnostic::error(codes::VM_STOPPED, message, span));
+    Err(if has_open_calls(&outcome) {
+        called_from(stopped, lowered.open_calls(&words, profile))
+    } else {
+        stopped
+    })
 }
 
 /// Runs a session and prints its transcript and trace. Without a run, the `execute` stage has
