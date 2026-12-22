@@ -1,4 +1,5 @@
 mod repr;
+mod stmt;
 
 use std::collections::HashSet;
 
@@ -11,16 +12,19 @@ use milkybar_vm::Profile;
 
 use super::{Action, Plan, Transition, invalid};
 use crate::artifact::Artifacts;
-use crate::drive::{Network, Schedule, Session, Stop};
+use crate::drive::{Draws, Network, Schedule, Session, Stop};
 use crate::generate::field;
 use crate::{
-    AssertKind, Backend, Call, Channel, Entry, EntryKind, Message, NOGROUP, Origin, Role, Slot, Var,
+    AssertKind, Backend, Call, Channel, DRAW_LEN, Draw, Entry, EntryKind, Message, NOGROUP, Role,
+    Slot, Var,
 };
 
 pub use repr::Repr;
 use repr::{Offset, Source};
+use stmt::Lowering;
 
 const BACKEND: &Backend = &NOGROUP;
+const PARAMS: [&str; 3] = ["state", "msgs", "rand"];
 
 #[derive(Debug)]
 pub struct Direct<'p> {
@@ -28,8 +32,11 @@ pub struct Direct<'p> {
     pub roles: Vec<Role>,
     pub messages: Vec<Message>,
     pub schedule: Vec<Call>,
+    pub draws: Vec<Draw>,
     pub(crate) state: Vec<Vec<Repr>>,
     pub(crate) wire: Vec<Repr>,
+    pub(crate) drawn: Vec<Repr>,
+    pub(crate) secret_checks: Vec<Span>,
     program: ir::Program,
     receives: Vec<Span>,
     sources: &'p SourceMap,
@@ -49,7 +56,7 @@ impl<'p> Direct<'p> {
     ) -> Result<Self, Vec<Diagnostic>> {
         let layout = Layout::new(plan);
         let program = layout
-            .items(plan, &checked.program.fields)
+            .items(plan, &checked.program)
             .map_err(|error| vec![error])?
             .check(checked)?;
         Ok(Self {
@@ -60,7 +67,12 @@ impl<'p> Direct<'p> {
             roles: layout.roles,
             messages: layout.messages,
             schedule: layout.schedule,
+            draws: layout.draws,
             state: layout.state,
+            drawn: (plan.sequence.draws.iter())
+                .map(|&binding| plan.reprs[binding].clone())
+                .collect(),
+            secret_checks: plan.flow.secret_checks.clone(),
             wire: (plan.sequence.messages.iter())
                 .map(|m| plan.reprs[m.source].clone())
                 .collect(),
@@ -102,16 +114,27 @@ impl<'p> Direct<'p> {
         Ok(Artifacts::direct(self.sources.clone(), roles))
     }
 
+    /// Runs a session of a protocol that draws nothing.
     pub fn run(
         &self,
+        exec: impl FnMut(&str, &[&[u8]]) -> Result<Vec<u8>, Stop<Span>>,
+        network: &mut Network,
+    ) -> Result<Session<Site>, String> {
+        let no_source = &mut |draw| Err(format!("draw {draw} has no random source"));
+        self.run_with(exec, no_source, network)
+    }
+
+    pub fn run_with(
+        &self,
         mut exec: impl FnMut(&str, &[&[u8]]) -> Result<Vec<u8>, Stop<Span>>,
+        draws: &mut Draws,
         network: &mut Network,
     ) -> Result<Session<Site>, String> {
         let mut call = |symbol: &str, args: &[&[u8]]| {
             exec(symbol, args).map_err(|stop| stop.map(|span| self.site(span)))
         };
         let malformed = |message| Stop::Reject(self.site(self.receives[message]));
-        self.session().run(&mut call, &malformed, &[], network)
+        self.session().run(&mut call, &malformed, draws, network)
     }
 
     pub fn message_span(&self, message: usize) -> Span {
@@ -132,6 +155,7 @@ struct Layout {
     state: Vec<Vec<Repr>>,
     messages: Vec<Message>,
     schedule: Vec<Call>,
+    draws: Vec<Draw>,
 }
 
 impl Layout {
@@ -150,7 +174,8 @@ impl Layout {
         for (binding, repr) in s.bindings.iter().zip(&plan.reprs) {
             state[binding.role].push(repr.clone());
         }
-        for (id, (binding, &ty)) in s.bindings.iter().zip(&plan.types).enumerate() {
+        let stored = s.bindings.iter().zip(&plan.types).zip(&plan.flow.labels);
+        for ((binding, &ty), &label) in stored {
             let role = &mut roles[binding.role];
             role.state.push(Var {
                 name: binding.name.clone(),
@@ -159,29 +184,26 @@ impl Layout {
                 persistent: false,
             });
             role.state_len += BACKEND.state_len(ty);
-            let received = s.messages.iter().any(|m| m.target == id);
-            role.labels.push(crate::Label {
-                origin: if received {
-                    Origin::Received
-                } else {
-                    Origin::Let
-                },
-                secret: false,
-            });
+            role.labels.push(label);
         }
-        let messages = (s.messages.iter().enumerate())
-            .map(|(wire, m)| {
+        let mut wires = 0..;
+        let messages = (s.messages.iter())
+            .map(|m| {
                 let source = &s.bindings[m.source];
+                let channel = match &m.step {
+                    Some(step) => Channel::Wire {
+                        step: step.clone(),
+                        reveal: m.reveal,
+                        wire: wires.next().unwrap_or_default(),
+                    },
+                    None => Channel::Known,
+                };
                 Message {
                     from: s.roles[source.role].clone(),
                     to: s.roles[s.bindings[m.target].role].clone(),
                     var: source.name.clone(),
                     ty: plan.types[m.source],
-                    channel: Channel::Wire {
-                        step: m.step.clone().unwrap_or_default(),
-                        reveal: m.reveal,
-                        wire,
-                    },
+                    channel,
                 }
             })
             .collect();
@@ -217,18 +239,36 @@ impl Layout {
                 inbox_len,
                 outbox,
                 outbox_len,
-                draws: Vec::new(),
+                draws: t.draws.clone(),
             });
         }
+        let draws = (s.draws.iter().enumerate())
+            .map(|(id, &binding)| {
+                let step = (s.transitions.iter())
+                    .find(|t| t.draws.contains(&id))
+                    .and_then(|t| match &t.kind {
+                        EntryKind::Step { step, .. } => Some(step.clone()),
+                        EntryKind::Setup(_) | EntryKind::Verify => None,
+                    });
+                Draw {
+                    role: s.roles[s.bindings[binding].role].clone(),
+                    var: s.bindings[binding].name.clone(),
+                    step,
+                    ty: plan.types[binding],
+                    len: plan.reprs[binding].draw_len().unwrap_or(DRAW_LEN),
+                }
+            })
+            .collect();
         Self {
             roles,
             state,
             messages,
             schedule,
+            draws,
         }
     }
 
-    fn items(&self, plan: &Plan, fields: &[ir::FieldDef]) -> Result<Items, Diagnostic> {
+    fn items(&self, plan: &Plan, program: &ir::Program) -> Result<Items, Diagnostic> {
         let mut items = Items::default();
         for (id, (role, reprs)) in self.roles.iter().zip(&self.state).enumerate() {
             let transitions = || plan.sequence.transitions.iter().filter(|t| t.role == id);
@@ -239,8 +279,15 @@ impl Layout {
                 items.structs.push(StructDef {
                     public: false,
                     name: state_name(role),
-                    fields: (role.state.iter().zip(reprs))
-                        .map(|(v, repr)| (field(&v.name), repr.ty(), first.span))
+                    fields: (role.state.iter().zip(reprs).zip(&role.labels))
+                        .map(|((v, repr), label)| {
+                            let ty = if label.secret {
+                                Type::Qualified(Label::Secret, Box::new(repr.ty()))
+                            } else {
+                                repr.ty()
+                            };
+                            (field(&v.name), ty, first.span)
+                        })
                         .collect(),
                     span: first.span,
                 });
@@ -248,7 +295,7 @@ impl Layout {
             for (transition, entry) in transitions().zip(&role.entries) {
                 EntryItem {
                     plan,
-                    fields,
+                    program,
                     role,
                     reprs,
                     transition,
@@ -269,23 +316,33 @@ struct Items {
 
 impl Items {
     fn check(self, checked: &Checked) -> Result<ir::Program, Vec<Diagnostic>> {
+        let consts = &checked.program.consts;
+        let taken = |name: &str, span| {
+            Err(vec![Diagnostic::error(
+                codes::UNSUPPORTED,
+                format!(
+                    "no direct lowering: the name `{name}` is needed for a role's entry but is \
+                     already defined; rename the role, the step or that item"
+                ),
+                span,
+            )])
+        };
+        if !self.funcs.is_empty()
+            && let Some(c) = consts.iter().find(|c| PARAMS.contains(&c.name.as_str()))
+        {
+            return taken(&c.name, c.span);
+        }
         let mut names: HashSet<&str> = (checked.program.funcs.iter().map(|f| &f.name))
             .chain(checked.program.structs.iter().map(|s| &s.name))
             .chain(checked.program.fields.iter().map(|f| &f.name))
+            .chain(consts.iter().map(|c| &c.name))
             .map(String::as_str)
             .collect();
         let items = (self.structs.iter().map(|s| (&s.name, s.span)))
             .chain(self.funcs.iter().map(|f| (&f.name, f.span)));
         for (name, span) in items {
             if !names.insert(name) {
-                return Err(vec![Diagnostic::error(
-                    codes::UNSUPPORTED,
-                    format!(
-                        "no direct lowering: the name `{name}` is needed for a role's entry but is \
-                         already defined; rename the role, the step or that item"
-                    ),
-                    span,
-                )]);
+                return taken(name, span);
             }
         }
         let program = checked.with_items(self.structs, self.funcs)?;
@@ -305,7 +362,7 @@ fn state_name(role: &Role) -> String {
 
 struct EntryItem<'a> {
     plan: &'a Plan,
-    fields: &'a [ir::FieldDef],
+    program: &'a ir::Program,
     role: &'a Role,
     reprs: &'a [Repr],
     transition: &'a Transition,
@@ -332,6 +389,9 @@ impl EntryItem<'_> {
         }
         if entry.inbox_len > 0 {
             params.push(at.param("msgs", bytes(entry.inbox_len)));
+        }
+        if !entry.draws.is_empty() {
+            params.push(at.param("rand", secret(DRAW_LEN * entry.draws.len())));
         }
         let mut stmts = self.load(at);
         let out_name = format!("{}_Out", entry.symbol);
@@ -363,6 +423,7 @@ impl EntryItem<'_> {
             (Type::Named(out_name), &["out", "state"])
         };
         self.receive(&mut stmts);
+        self.draw(&mut stmts);
         self.body(&mut stmts)?;
         if returns {
             for (v, repr, _) in self.fields(&self.transition.writes, !entry.takes_state) {
@@ -414,7 +475,8 @@ impl EntryItem<'_> {
         let mut stmts = vec![at.declare("st", empty)];
         if self.entry.takes_state {
             for (v, repr, label) in self.fields(&self.transition.reads, false) {
-                let reason = &format!("label:{}", label.origin.name());
+                let reason = format!("label:{}", label.origin.name());
+                let reason = (!label.secret).then_some(reason.as_str());
                 let from = Source::State { reason };
                 let to = at.var_place(&v.name);
                 repr.decode(at, from, &v.offset.into(), to, &mut stmts);
@@ -442,23 +504,32 @@ impl EntryItem<'_> {
         }
     }
 
+    fn draw(&self, stmts: &mut Vec<Stmt>) {
+        let s = &self.plan.sequence;
+        for (slot, &id) in self.entry.draws.iter().enumerate() {
+            let binding = s.draws[id];
+            let label = &self.plan.flow.labels[binding];
+            let at = At(s.bindings[binding].span);
+            let reason = format!("label:{}", label.origin.name());
+            let reason = (!label.secret).then_some(reason.as_str());
+            let to = at.var_place(&s.bindings[binding].name);
+            let offset = Offset::from(DRAW_LEN * slot);
+            self.plan.reprs[binding].decode(at, Source::Draw { reason }, &offset, to, stmts);
+        }
+    }
+
     fn body(&self, stmts: &mut Vec<Stmt>) -> Result<(), Diagnostic> {
         let s = &self.plan.sequence;
         let mut outbox = self.entry.outbox.iter();
         for action in &self.transition.body {
             match action {
-                Action::Compute(id) => match &s.computations[*id] {
-                    ir::Stmt::Let {
-                        name, value, span, ..
-                    } => stmts.push(
-                        At(*span).set(At(*span).var_place(name), on_state(value, self.fields)?),
-                    ),
-                    ir::Stmt::Assert { cond, span } => stmts.push(Stmt::Assert {
-                        cond: on_state(cond, self.fields)?,
-                        span: *span,
-                    }),
-                    other => return invalid("this statement has no lowering", other.span()),
-                },
+                Action::Compute(id) => {
+                    let lowering = Lowering {
+                        program: self.program,
+                        secret_checks: &self.plan.flow.secret_checks,
+                    };
+                    stmts.push(lowering.computation(&s.computations[*id])?);
+                }
                 Action::Send(id) => {
                     let message = &s.messages[*id];
                     let Some(slot) = outbox.next() else {
@@ -476,8 +547,8 @@ impl EntryItem<'_> {
     }
 }
 
-fn on_state(e: &ir::Expr, fields: &[ir::FieldDef]) -> Result<Expr, Diagnostic> {
-    let on_state = |e| on_state(e, fields);
+fn on_state(e: &ir::Expr, program: &ir::Program, locals: &[&str]) -> Result<Expr, Diagnostic> {
+    let on_state = |e| on_state(e, program, locals);
     Ok(match e {
         ir::Expr::Int {
             value,
@@ -504,10 +575,20 @@ fn on_state(e: &ir::Expr, fields: &[ir::FieldDef]) -> Result<Expr, Diagnostic> {
             ..
         } => Expr::Call {
             name: if function.is_associated() {
-                format!("{}::{}", fields[*id].name, function.name())
+                format!("{}::{}", program.fields[*id].name, function.name())
             } else {
                 function.name().into()
             },
+            args: args.iter().map(on_state).collect::<Result<_, _>>()?,
+            span: *span,
+        },
+        ir::Expr::Builtin {
+            builtin: builtin @ (Builtin::Select | Builtin::Int(_)),
+            args,
+            span,
+            ..
+        } => Expr::Call {
+            name: builtin.name().into(),
             args: args.iter().map(on_state).collect::<Result<_, _>>()?,
             span: *span,
         },
@@ -521,7 +602,15 @@ fn on_state(e: &ir::Expr, fields: &[ir::FieldDef]) -> Result<Expr, Diagnostic> {
             value: *value,
             span: *span,
         },
+        ir::Expr::Local { name, span, .. } if locals.contains(&name.as_str()) => Expr::Local {
+            name: nested(name),
+            span: *span,
+        },
         ir::Expr::Local { name, span, .. } => At(*span).var(name),
+        ir::Expr::Const { name, span, .. } => Expr::Local {
+            name: name.clone(),
+            span: *span,
+        },
         ir::Expr::Unary {
             op, operand, span, ..
         } => Expr::Unary {
@@ -536,7 +625,7 @@ fn on_state(e: &ir::Expr, fields: &[ir::FieldDef]) -> Result<Expr, Diagnostic> {
             name, args, span, ..
         } => Expr::Call {
             name: name.clone(),
-            args: args.iter().map(on_state).collect::<Result<_, _>>()?,
+            args: (args.iter()).map(on_state).collect::<Result<_, _>>()?,
             span: *span,
         },
         ir::Expr::Field {
@@ -561,7 +650,7 @@ fn on_state(e: &ir::Expr, fields: &[ir::FieldDef]) -> Result<Expr, Diagnostic> {
             span: *span,
         },
         ir::Expr::ArrayLit { elements, span, .. } => Expr::ArrayLit {
-            elements: elements.iter().map(on_state).collect::<Result<_, _>>()?,
+            elements: (elements.iter()).map(on_state).collect::<Result<_, _>>()?,
             span: *span,
         },
         ir::Expr::ArrayRepeat {
@@ -595,13 +684,25 @@ fn labeled(label: Label, len: usize) -> Type {
     Type::Qualified(label, Box::new(bytes(len)))
 }
 
+fn generated(name: &str) -> String {
+    if PARAMS.contains(&name) {
+        name.into()
+    } else {
+        format!("entry::{name}")
+    }
+}
+
+fn nested(name: &str) -> String {
+    format!("local::{name}")
+}
+
 #[derive(Clone, Copy)]
 struct At(Span);
 
 impl At {
     fn param(self, name: &str, ty: Type) -> Param {
         Param {
-            name: name.into(),
+            name: generated(name),
             ty,
             span: self.0,
         }
@@ -625,7 +726,7 @@ impl At {
 
     fn path(self, names: &[&str]) -> Expr {
         let local = Expr::Local {
-            name: names[0].into(),
+            name: generated(names[0]),
             span: self.0,
         };
         names[1..].iter().fold(local, |base, &field| Expr::Field {
@@ -656,6 +757,14 @@ impl At {
         }
     }
 
+    fn declassify(self, value: Expr, reason: &str) -> Expr {
+        Expr::Declassify {
+            value: Box::new(value),
+            reason: reason.to_string(),
+            span: self.0,
+        }
+    }
+
     fn cast(self, value: Expr, bits: Bits) -> Expr {
         Expr::Cast {
             value: Box::new(value),
@@ -681,7 +790,7 @@ impl At {
 
     fn each(self, index: &str, len: usize, stmts: Vec<Stmt>) -> Stmt {
         Stmt::For {
-            var: index.into(),
+            var: generated(index),
             start: self.int(0, Bits::B64),
             end: self.int(len, Bits::B64),
             body: Block {
@@ -694,7 +803,7 @@ impl At {
 
     fn place(self, names: &[&str]) -> Place {
         let local = Place::Local {
-            name: names[0].into(),
+            name: generated(names[0]),
             span: self.0,
         };
         names[1..].iter().fold(local, |base, &field| Place::Field {
@@ -718,7 +827,7 @@ impl At {
 
     fn declare(self, name: &str, value: Expr) -> Stmt {
         Stmt::Let {
-            name: name.into(),
+            name: generated(name),
             mutable: true,
             ty: None,
             value,
@@ -753,7 +862,11 @@ mod tests {
     fn malformed_entries_fail_the_checker() {
         let program = compile("ping.mb", |_| Some(PING.into())).unwrap();
         let plan = program.plan().unwrap();
-        let items = || Layout::new(plan).items(plan, &[]).unwrap();
+        let items = || {
+            Layout::new(plan)
+                .items(plan, &program.checked().program)
+                .unwrap()
+        };
         assert!(items().check(program.checked()).is_ok());
 
         const AT: At = At(Span { start: 0, end: 0 });

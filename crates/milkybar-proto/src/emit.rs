@@ -7,7 +7,7 @@ use crate::generate::{Gen, GlobalAssert, Helper, Op, field};
 use crate::labels::{Label, Labelling, Origin};
 use crate::*;
 
-const CHECKED: &str = "the outcome of a protocol check is public";
+pub(crate) const CHECKED: &str = "the outcome of a protocol check is public";
 const IDENTITY: &str = "the identity is k = 0 mod N, which every protocol rejects";
 
 #[derive(Default)]

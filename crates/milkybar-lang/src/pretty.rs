@@ -43,13 +43,7 @@ pub fn pretty_program(p: &ir::Program) -> String {
     }
 
     for c in &p.consts {
-        let _ = writeln!(
-            w.out,
-            "const {}: {} = {};",
-            c.name,
-            w.ty(&c.ty),
-            const_str(&c.value, &c.ty, &p.structs)
-        );
+        let _ = writeln!(w.out, "{};", pretty_const(p, c));
     }
     if !p.consts.is_empty() {
         w.out.push('\n');
@@ -92,6 +86,11 @@ pub fn pretty_program(p: &ir::Program) -> String {
     out
 }
 
+pub fn pretty_const(p: &ir::Program, c: &ir::ConstDef) -> String {
+    let value = const_str(&c.value, &c.ty, &p.structs);
+    format!("const {}: {} = {value}", c.name, pretty_type(p, &c.ty))
+}
+
 pub fn pretty_expr(p: &ir::Program, e: &ir::Expr) -> String {
     Writer {
         out: &mut String::new(),
@@ -100,6 +99,16 @@ pub fn pretty_expr(p: &ir::Program, e: &ir::Expr) -> String {
         fields: &p.fields,
     }
     .expr(e)
+}
+
+pub fn pretty_place(p: &ir::Program, place: &ir::Place) -> String {
+    Writer {
+        out: &mut String::new(),
+        indent: 0,
+        structs: &p.structs,
+        fields: &p.fields,
+    }
+    .place(place)
 }
 
 pub fn pretty_type(p: &ir::Program, t: &Type) -> String {

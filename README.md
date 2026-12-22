@@ -141,6 +141,7 @@ On a terminal, output is coloured and laid out for reading; piped output and `--
 | [`milkybar-proto`](crates/milkybar-proto/README.md) | Protocol-to-implementation code generation |
 | [`milkybar-symvm`](crates/milkybar-symvm/README.md) | Symbolic VM for attacks on lowered artifacts |
 | [`milkybar-host`](crates/milkybar-host/README.md), [`milkybar-fuzz`](crates/milkybar-fuzz/README.md) | Host runner and fuzzer |
+| [`milkybar-convert`](crates/milkybar-convert/README.md) | Development tool that converts legacy protocols to the unified language |
 | [`milkybar-cli`](crates/milkybar-cli/README.md) | The `milkybar` binary |
 
 ## Model and limits

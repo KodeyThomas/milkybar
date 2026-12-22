@@ -31,7 +31,7 @@ fn order(source: &str) -> Vec<Vec<String>> {
                 other => panic!("{other:?}"),
             },
             SetupItem::Import { owner, name, .. } => {
-                format!("{role}<{}.{name}", protocol.roles[*owner].name)
+                format!("{role}<{}.{name}", protocol.roles[owner.id].name)
             }
         }
     };
@@ -236,6 +236,8 @@ fn other_role_items_are_unsupported() {
         ("state n: u8 = 1;", "state"),
         ("fn f() -> u8 { return 1; }", "fn"),
         ("let mut x = 1u8;", "mut"),
+        ("secret mut x = 1u8;", "mut"),
+        ("let mut x = random(u8);", "mut"),
     ] {
         let errors = load(&roles(item, "")).expect_err(item);
         assert_eq!(errors.len(), 1, "{errors:?}");
@@ -243,5 +245,42 @@ fn other_role_items_are_unsupported() {
         assert_eq!(error.code, codes::UNSUPPORTED, "{item}: {error:?}");
         let source = roles(item, "");
         assert!(source[error.span.start..].starts_with(at), "{error:?}");
+    }
+}
+
+#[test]
+fn n3_a_role_binding_shadows_a_constant_from_its_declaration_on() {
+    let source = format!(
+        "const N: u8 = 7; {}",
+        roles(
+            "let before = N; public N = random(u8); let after = N;",
+            "let other = N; knows A.N; let mine = N;",
+        )
+    );
+    let text = format!("{:?}", load(&source).unwrap().protocol.unwrap().setup);
+    assert_eq!(text.matches("Const { name: \"N\"").count(), 2, "{text}");
+    assert_eq!(text.matches("Local { name: \"N\"").count(), 2, "{text}");
+}
+
+#[test]
+fn a_drawn_type_may_name_a_constant_length() {
+    let source = format!(
+        "const N: u64 = 4; {}",
+        roles("secret x = random([u8; N * 2]);", "")
+    );
+    let text = format!("{:?}", load(&source).unwrap().protocol.unwrap().setup);
+    assert!(text.contains("Array(U(B8), 8)"), "{text}");
+}
+
+#[test]
+fn a_draw_inside_a_statement_is_refused() {
+    for body in [
+        "let mut x = 1u8; x = random(u8);",
+        "if true { let x = random(u8); }",
+        "for i in 0..2 { let x = random(u8); }",
+        "for i in 0..random(u8) { }",
+    ] {
+        let source = format!("protocol P {{ role A {{}} step s {{ A {{ {body} }} }} }}");
+        refused(&source, Stage::Effects, codes::EFFECT, "random(u8)");
     }
 }
