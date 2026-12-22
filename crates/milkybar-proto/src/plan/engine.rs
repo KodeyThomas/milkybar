@@ -5,16 +5,16 @@ use std::collections::{BTreeMap, HashMap, HashSet};
 
 use milkybar_core::analyzer::{self, RESERVED_NAMES};
 use milkybar_core::ast::{
-    self, AssertStmt, BinaryOp, BindingStmt, ExprKind, Ident, LocalStmt, RoleBlock, RoleItem,
-    StepItem, UnaryOp,
+    self, AssertStmt, BinaryOp, BindingStmt, ExprKind, Ident, LocalStmt, PrimKind, RoleBlock,
+    RoleItem, StepItem, UnaryOp,
 };
 use milkybar_core::expand::{MAX_EXPAND_DEPTH, MAX_EXPAND_NODES};
 use milkybar_core::{codes as engine_codes, span};
 use milkybar_lang::ast::{BinOp, UnOp};
 use milkybar_lang::ir::{self, Arm, Builtin, Expr, FieldFn, Place, Stmt, expr_type};
 use milkybar_lang::preview::{
-    self, BindingKind, Declaration, GroupLine, Protocol, RoleRef, SetupItem, draw_len, group,
-    hashing_functions,
+    self, BindingKind, Declaration, GroupLine, PrimitiveKind, Protocol, RoleRef, SetupItem,
+    draw_len, group, hashing_functions,
 };
 use milkybar_lang::secrecy::Unreleased;
 use milkybar_lang::{Diagnostic, Severity, Span, Type, codes};
@@ -22,7 +22,7 @@ use milkybar_lang::{Diagnostic, Severity, Span, Type, codes};
 use super::flow::{Assignments, Root};
 use super::walk::{operands, operands_mut};
 use super::{invalid, returned};
-use crate::{DRAW_LEN, Ty};
+use crate::DRAW_LEN;
 
 const DECLARED: &str = "$declared";
 
@@ -96,14 +96,38 @@ fn type_name(ty: Ty, span: Span) -> ast::Expr {
     node(ExprKind::Ident(ty.name().into_owned()), span)
 }
 
-/// A value and its type in the engine, if both languages have that type.
-struct Term {
-    expr: ast::Expr,
-    ty: Option<Ty>,
+#[derive(Clone, Copy, PartialEq)]
+enum Ty<'a> {
+    Scalar,
+    Point,
+    Bytes(usize),
+    Bool,
+    /// A type of a declared primitive, such as `S.Sk`.
+    Declared(&'a str),
 }
 
-impl Term {
-    fn opaque(ty: Option<Ty>, operands: Vec<ast::Expr>, span: Span) -> Self {
+impl Ty<'_> {
+    const BYTES: Self = Self::Bytes(32);
+
+    fn name(self) -> Cow<'static, str> {
+        match self {
+            Self::Scalar => "Scalar".into(),
+            Self::Point => "Point".into(),
+            Self::Bytes(n) => ast::bytes_type(n as u64).into(),
+            Self::Bool => "Bool".into(),
+            Self::Declared(name) => name.to_string().into(),
+        }
+    }
+}
+
+/// A value and its type in the engine, if both languages have that type.
+struct Term<'a> {
+    expr: ast::Expr,
+    ty: Option<Ty<'a>>,
+}
+
+impl<'a> Term<'a> {
+    fn opaque(ty: Option<Ty<'a>>, operands: Vec<ast::Expr>, span: Span) -> Self {
         let mut args = vec![type_name(ty.unwrap_or(Ty::Bool), span)];
         args.extend(operands);
         Self {
@@ -122,21 +146,21 @@ impl Term {
 }
 
 #[derive(Clone)]
-enum Held {
+enum Held<'a> {
     Fixed {
         name: String,
-        ty: Option<Ty>,
+        ty: Option<Ty<'a>>,
     },
     Assigned(usize),
     /// What an arm of a `match` binds, with the evaluation of the subject.
     Payload {
         subject: Option<String>,
-        ty: Option<Ty>,
+        ty: Option<Ty<'a>>,
     },
 }
 
-struct Variable {
-    ty: Option<Ty>,
+struct Variable<'a> {
+    ty: Option<Ty<'a>>,
     last: String,
     stored: usize,
     declaration: Span,
@@ -144,14 +168,14 @@ struct Variable {
 }
 
 #[derive(Clone, Copy)]
-struct Scope<'s> {
+struct Scope<'s, 'a> {
     reader: Option<usize>,
-    locals: &'s [(String, Held)],
+    locals: &'s [(String, Held<'a>)],
     depth: usize,
 }
 
-impl<'s> Scope<'s> {
-    fn role(role: usize, locals: &'s [(String, Held)]) -> Self {
+impl<'s, 'a> Scope<'s, 'a> {
+    fn role(role: usize, locals: &'s [(String, Held<'a>)]) -> Self {
         Self {
             reader: Some(role),
             locals,
@@ -165,9 +189,9 @@ struct Translator<'a> {
     program: &'a ir::Program,
     declared: &'a Unreleased<'a>,
     assignments: &'a Assignments,
-    roles: Vec<HashMap<String, Held>>,
+    roles: Vec<HashMap<String, Held<'a>>>,
     role_names: Vec<String>,
-    variables: Vec<Variable>,
+    variables: Vec<Variable<'a>>,
     stand_ins: Vec<BTreeMap<String, ast::BindingKind>>,
     before: Vec<BindingStmt>,
     inlines: bool,
@@ -278,7 +302,14 @@ impl<'a> Translator<'a> {
             name: ident(&self.protocol.name, self.protocol.span),
             groups: self.protocol.groups.iter().filter_map(named).collect(),
             group_spec: self.protocol.groups.iter().find_map(unnamed),
-            prims: Vec::new(),
+            prims: (self.protocol.primitives.iter())
+                .map(|line| ast::PrimDecl {
+                    kind: engine_kind(line.kind),
+                    name: ident(&line.name.0, line.name.1),
+                    scheme: ident(&line.scheme.0, line.scheme.1),
+                    span: at(line.span),
+                })
+                .collect(),
             psks: Vec::new(),
             hashes: (self.protocol.hashes.iter())
                 .map(|line| ast::HashDecl {
@@ -301,7 +332,7 @@ impl<'a> Translator<'a> {
         ident(&self.role_names[role.id], role.span)
     }
 
-    fn engine_type(&self, ty: &Type) -> Option<Ty> {
+    fn engine_type(&self, ty: &Type) -> Option<Ty<'a>> {
         let member = |name: &str, wanted| group::member(name) == Some(wanted);
         match ty {
             Type::Bool => Some(Ty::Bool),
@@ -310,6 +341,9 @@ impl<'a> Translator<'a> {
             }
             Type::Struct(id) => {
                 let def = &self.program.structs[*id];
+                if def.declared().is_some() {
+                    return Some(Ty::Declared(&def.name));
+                }
                 match def.fixed_bytes() {
                     Some(width) => Some(Ty::Bytes(*width as usize)),
                     None => member(&def.name, "Point").then_some(Ty::Point),
@@ -391,7 +425,7 @@ impl<'a> Translator<'a> {
                 span,
             } => {
                 let engine =
-                    (self.engine_type(ty)).filter(|ty| matches!(ty, Ty::Scalar | Ty::Bytes(_)));
+                    (self.engine_type(ty)).filter(|ty| !matches!(ty, Ty::Bool | Ty::Point));
                 let drawn = match engine {
                     Some(drawn) => drawn,
                     None => match draw_len(ty, &self.program.structs, &self.program.fields) {
@@ -538,7 +572,7 @@ impl<'a> Translator<'a> {
         role: usize,
         stmt: &Stmt,
         path: &[ast::Expr],
-        locals: &mut Vec<(String, Held)>,
+        locals: &mut Vec<(String, Held<'a>)>,
         out: &mut Vec<LocalStmt>,
     ) -> Result<(), Diagnostic> {
         match stmt {
@@ -649,7 +683,7 @@ impl<'a> Translator<'a> {
         role: usize,
         block: &ir::Block,
         path: &[ast::Expr],
-        locals: &mut Vec<(String, Held)>,
+        locals: &mut Vec<(String, Held<'a>)>,
         out: &mut Vec<LocalStmt>,
     ) -> Result<(), Diagnostic> {
         let outer = locals.len();
@@ -664,7 +698,7 @@ impl<'a> Translator<'a> {
         out.extend(self.before.drain(..).map(LocalStmt::Binding));
     }
 
-    fn bind(&mut self, name: String, value: Term, annotated: bool, span: Span) {
+    fn bind(&mut self, name: String, value: Term<'a>, annotated: bool, span: Span) {
         self.before.push(BindingStmt {
             kind: ast::BindingKind::Let,
             state: false,
@@ -675,18 +709,18 @@ impl<'a> Translator<'a> {
         });
     }
 
-    fn evaluation(&mut self, value: Term, span: Span) -> String {
+    fn evaluation(&mut self, value: Term<'a>, span: Span) -> String {
         let name = format!("$in_{}", self.evaluations);
         self.evaluations += 1;
         self.bind(name.clone(), value, false, span);
         name
     }
 
-    fn kept(&mut self, value: Term, span: Span) -> ast::Expr {
+    fn kept(&mut self, value: Term<'a>, span: Span) -> ast::Expr {
         node(ExprKind::Ident(self.evaluation(value, span)), span)
     }
 
-    fn variable(&mut self, value: Term, span: Span) -> Held {
+    fn variable(&mut self, value: Term<'a>, span: Span) -> Held<'a> {
         let ty = value.ty;
         let last = self.evaluation(value, span);
         self.variables.push(Variable {
@@ -699,7 +733,7 @@ impl<'a> Translator<'a> {
         Held::Assigned(self.variables.len() - 1)
     }
 
-    fn held(&self, scope: Scope, name: &str, span: Span) -> Result<Held, Diagnostic> {
+    fn held(&self, scope: Scope<'_, 'a>, name: &str, span: Span) -> Result<Held<'a>, Diagnostic> {
         let local = scope.locals.iter().rev().find(|(local, _)| local == name);
         if let Some((_, held)) = local {
             return Ok(held.clone());
@@ -722,7 +756,7 @@ impl<'a> Translator<'a> {
         id: usize,
         reader: Option<usize>,
         span: Span,
-    ) -> Result<Term, Diagnostic> {
+    ) -> Result<Term<'a>, Diagnostic> {
         let variable = &self.variables[id];
         let mut names = vec![variable.last.clone()];
         let assignments = self.assignments;
@@ -753,7 +787,12 @@ impl<'a> Translator<'a> {
         name
     }
 
-    fn read(&mut self, name: &str, scope: Scope, span: Span) -> Result<Term, Diagnostic> {
+    fn read(
+        &mut self,
+        name: &str,
+        scope: Scope<'_, 'a>,
+        span: Span,
+    ) -> Result<Term<'a>, Diagnostic> {
         let mut term = match self.held(scope, name, span)? {
             Held::Fixed { name, ty } => Term {
                 expr: node(ExprKind::Ident(name), span),
@@ -774,7 +813,7 @@ impl<'a> Translator<'a> {
         Ok(term)
     }
 
-    fn value(&mut self, e: &Expr, scope: Scope) -> Result<Term, Diagnostic> {
+    fn value(&mut self, e: &Expr, scope: Scope<'_, 'a>) -> Result<Term<'a>, Diagnostic> {
         let term = self.expr(e, scope)?;
         let mut read = Cow::Borrowed(e);
         if !self.protocol.groups.is_empty() {
@@ -792,7 +831,7 @@ impl<'a> Translator<'a> {
         Ok(Term::opaque(term.ty, operands, e.span()))
     }
 
-    fn expr(&mut self, e: &Expr, scope: Scope) -> Result<Term, Diagnostic> {
+    fn expr(&mut self, e: &Expr, scope: Scope<'_, 'a>) -> Result<Term<'a>, Diagnostic> {
         let span = e.span();
         let engine = |kind, ty| {
             Ok(Term {
@@ -879,6 +918,27 @@ impl<'a> Translator<'a> {
                         ty: Some(ty),
                     });
                 }
+            }
+            Expr::Builtin {
+                builtin: Builtin::Primitive(primitive),
+                args,
+                ty,
+                ..
+            } => {
+                let mut operands = Vec::with_capacity(args.len());
+                for arg in args {
+                    operands.push(match arg {
+                        Expr::Bytes { value, span } => {
+                            let text = String::from_utf8_lossy(value).into_owned();
+                            node(ExprKind::String(text), *span)
+                        }
+                        arg => self.expr(arg, scope)?.expr,
+                    });
+                }
+                return Ok(Term {
+                    expr: call(&primitive.written_name(structs), operands, span),
+                    ty: self.engine_type(ty),
+                });
             }
             Expr::Bool { value, .. } => return engine(ExprKind::Bool(*value), Ty::Bool),
             Expr::Declassify { value, .. } => return self.expr(value, scope),
@@ -1012,7 +1072,7 @@ impl<'a> Translator<'a> {
         &mut self,
         subject: &Expr,
         arms: &[Arm],
-        scope: Scope,
+        scope: Scope<'_, 'a>,
     ) -> Result<Vec<ast::Expr>, Diagnostic> {
         let mut value = self.value(subject, scope)?;
         let bound = self.inlines.then(|| self.fresh());
@@ -1051,7 +1111,7 @@ impl<'a> Translator<'a> {
         )
     }
 
-    fn negation(&mut self, operand: &Expr, scope: Scope) -> Result<ExprKind, Diagnostic> {
+    fn negation(&mut self, operand: &Expr, scope: Scope<'_, 'a>) -> Result<ExprKind, Diagnostic> {
         Ok(ExprKind::Unary {
             op: UnaryOp::Neg,
             expr: Box::new(self.expr(operand, scope)?.expr),
@@ -1063,7 +1123,7 @@ impl<'a> Translator<'a> {
         op: BinaryOp,
         left: &Expr,
         right: &Expr,
-        scope: Scope,
+        scope: Scope<'_, 'a>,
     ) -> Result<ExprKind, Diagnostic> {
         Ok(binary(
             op,
@@ -1080,7 +1140,7 @@ impl<'a> Translator<'a> {
         .contains(function)
     }
 
-    fn inlined(&self, name: &str, scope: Scope) -> Option<&'a Expr> {
+    fn inlined(&self, name: &str, scope: Scope<'_, 'a>) -> Option<&'a Expr> {
         let fits = scope.depth < MAX_EXPAND_DEPTH && self.nodes < MAX_EXPAND_NODES;
         let function = self.program.function(name);
         function.filter(|_| self.inlines && fits).and_then(returned)
@@ -1091,9 +1151,9 @@ impl<'a> Translator<'a> {
         name: &str,
         body: &Expr,
         args: &[Expr],
-        scope: Scope,
+        scope: Scope<'_, 'a>,
         span: Span,
-    ) -> Result<Term, Diagnostic> {
+    ) -> Result<Term<'a>, Diagnostic> {
         let inner = Scope {
             depth: scope.depth + 1,
             ..scope
@@ -1128,6 +1188,16 @@ impl<'a> Translator<'a> {
     fn fresh(&mut self) -> String {
         self.names += 1;
         format!("$fn_{}", self.names - 1)
+    }
+}
+
+fn engine_kind(kind: PrimitiveKind) -> PrimKind {
+    match kind {
+        PrimitiveKind::Mac => PrimKind::Mac,
+        PrimitiveKind::Kdf => PrimKind::Kdf,
+        PrimitiveKind::Aead => PrimKind::Aead,
+        PrimitiveKind::Sig => PrimKind::Sig,
+        PrimitiveKind::Kem => PrimKind::Kem,
     }
 }
 

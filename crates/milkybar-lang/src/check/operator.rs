@@ -167,7 +167,7 @@ impl<'a, N: Size> Checker<'a, N> {
     fn is_declared(&self, ty: &Type<N>) -> bool {
         matches!(ty, Type::Param(_) | Type::Struct(_))
             && !self.is_point(ty)
-            && !self.is_fixed_bytes(ty)
+            && ty.fixed_bytes(&self.structs).is_none()
     }
 
     fn scalar(&mut self, ty: &Type<N>, span: Span) -> Option<Type<N>> {

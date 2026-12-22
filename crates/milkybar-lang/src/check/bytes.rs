@@ -59,8 +59,13 @@ fn const_bytes(value: &[u8]) -> ConstValue {
 }
 
 impl<N: Size> Checker<'_, N> {
+    /// The width of a `Bytes<N>`. A type of a declared primitive is not one.
     pub(super) fn width_of(&self, ty: &Type<N>) -> Option<&N> {
-        ty.fixed_bytes(&self.structs)
+        let Type::Struct(id) = ty else {
+            return None;
+        };
+        let def = &self.structs[*id];
+        def.fixed_bytes().filter(|_| def.declared().is_none())
     }
 
     pub(super) fn is_fixed_bytes(&self, ty: &Type<N>) -> bool {

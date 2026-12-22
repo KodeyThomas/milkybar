@@ -465,14 +465,18 @@ impl Writer<'_> {
                 format!("[{}; {}]", self.expr(element), count)
             }
             ir::Expr::Builtin {
-                builtin: ir::Builtin::Hash,
+                builtin: builtin @ (ir::Builtin::Hash | ir::Builtin::Primitive(_)),
                 args,
                 ty,
                 ..
             } => {
-                let name = if ty.is_field() { "hash_scalar" } else { "hash" };
-                let args = args.iter().enumerate().map(|(i, arg)| match arg {
-                    ir::Expr::Bytes { value, .. } if i == 0 => {
+                let name = match builtin {
+                    ir::Builtin::Primitive(primitive) => primitive.written_name(self.structs),
+                    _ if ty.is_field() => "hash_scalar".to_string(),
+                    _ => "hash".to_string(),
+                };
+                let args = args.iter().map(|arg| match arg {
+                    ir::Expr::Bytes { value, .. } => {
                         format!("{:?}", String::from_utf8_lossy(value))
                     }
                     _ => self.expr(arg),

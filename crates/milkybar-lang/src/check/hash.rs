@@ -1,7 +1,7 @@
-use super::{Checker, ExprFlow, group::Group};
+use super::{Checker, ExprFlow};
 use crate::ast::Expr;
 use crate::constant::Size;
-use crate::preview::{Curve, group};
+use crate::preview::Curve;
 use crate::span::{Diagnostic, Span};
 use crate::types::Type;
 use crate::{codes, ir};
@@ -16,32 +16,22 @@ impl<N: Size> Checker<'_, N> {
         }
     }
 
-    fn is_hashable(&self, ty: &Type<N>) -> bool {
-        let is = |name: &str, member| group::member(name) == Some(member);
-        match ty {
-            Type::Field(id) => is(&self.fields[*id].name, "Scalar"),
-            Type::Struct(id) => self.is_fixed_bytes(ty) || is(&self.structs[*id].name, "Point"),
-            _ => false,
-        }
-    }
-
     pub(super) fn check_hash(
         &mut self,
         args: &[Expr],
         flow: ExprFlow<'_, N>,
     ) -> Option<Vec<ir::Expr<N>>> {
         let (tag, operands) = args.split_first()?;
-        let mut checked = vec![self.check_expr(tag, Some(Type::Bytes), flow.scope, flow.edges)?];
-        let scalar = self.group.map(Group::scalar);
+        let ExprFlow { scope, edges } = flow;
+        let mut checked = vec![self.check_expr(tag, Some(Type::Bytes), scope, edges)?];
         for operand in operands {
-            let wanted = self.unsuffixed_type(operand, scalar.as_ref(), flow.scope);
-            let operand = self.check_expr(operand, wanted, flow.scope, flow.edges)?;
+            let operand = self.check_encoded(operand, ExprFlow { scope, edges })?;
             let ty = ir::expr_type(&operand);
-            if !self.is_hashable(&ty) {
+            if !self.is_encoded(&ty) {
                 let message = format!("a value of type `{}` cannot be hashed", self.type_str(&ty));
                 let error = Diagnostic::error(codes::HASH_ARGS, message, operand.span());
                 self.errors.push(error.with_help(
-                    "a hash takes the `Scalar` and `Point` of a `group` line and `Bytes<N>`",
+                    "a hash takes the `Scalar` and `Point` of a `group` line, `Bytes<N>` and the types of a declared primitive",
                 ));
                 return None;
             }

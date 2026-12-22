@@ -3,6 +3,7 @@ use std::sync::Arc;
 
 use crate::int::IntType;
 use crate::integer::Integer;
+use crate::preview::Primitive;
 use crate::secrecy::Audit;
 use crate::span::{Diagnostic, Span};
 use crate::types::Bits;
@@ -397,6 +398,7 @@ pub enum Builtin {
     /// The bytes of a `Bytes<N>` from the second argument up to the third, two literals.
     Slice,
     Hash,
+    Primitive(Primitive),
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -586,6 +588,7 @@ impl Builtin {
             Self::Join => crate::JOIN,
             Self::Slice => "[..]",
             Self::Hash => "hash",
+            Self::Primitive(primitive) => primitive.operation.name(),
         }
     }
 }

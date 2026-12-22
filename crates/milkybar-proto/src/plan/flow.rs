@@ -3,7 +3,7 @@ use std::collections::{BTreeMap, BTreeSet, HashMap};
 
 use milkybar_lang::ast::UnOp;
 use milkybar_lang::ir::{self, Block, Builtin, Expr, FieldFn, Place, Stmt};
-use milkybar_lang::preview::{Curve, group};
+use milkybar_lang::preview::{Curve, Operation, group};
 use milkybar_lang::secrecy::{Reached, Unreleased};
 use milkybar_lang::{Diagnostic, Span, Type};
 
@@ -181,6 +181,7 @@ struct Tracker<'a> {
     secret_checks: Vec<Span>,
     released: Vec<Span>,
     scalar: Option<Type>,
+    releases: bool,
     uniform: Vec<bool>,
     changed: bool,
     relabelled: bool,
@@ -216,6 +217,7 @@ pub(super) fn track(
         stored: HashMap::new(),
         secret_checks: Vec::new(),
         released: Vec::new(),
+        releases: scalar.is_some() || program.structs.iter().any(|def| def.declared().is_some()),
         scalar: scalar.map(Type::Field),
         uniform: vec![false; sequence.bindings.len()],
         changed: false,
@@ -382,6 +384,40 @@ impl Tracker<'_> {
             && !self.read(reader, k, locals)?.is_empty()
         {
             self.release(e.span());
+        } else {
+            self.settle_operation(reader, e, locals)?;
+        }
+        Ok(())
+    }
+
+    /// Drops the operands of an operation whose result is public although one of them is secret.
+    fn settle_operation(
+        &mut self,
+        reader: Option<usize>,
+        e: &mut Expr,
+        locals: &Locals<'_>,
+    ) -> Result<(), Diagnostic> {
+        let Expr::Builtin {
+            builtin: Builtin::Primitive(primitive),
+            args,
+            span,
+            ..
+        } = e
+        else {
+            return Ok(());
+        };
+        let mut secret = Vec::with_capacity(args.len());
+        for arg in &*args {
+            secret.push(!self.read(reader, arg, locals)?.is_empty());
+        }
+        let is_public = match primitive.operation {
+            Operation::Sign => !secret[1..].contains(&true),
+            Operation::Mac | Operation::Enc => secret[0],
+            operation => operation.is_public(),
+        };
+        if is_public && secret.contains(&true) {
+            self.release(*span);
+            args.clear();
         }
         Ok(())
     }
@@ -393,7 +429,7 @@ impl Tracker<'_> {
         locals: &mut Locals<'_>,
     ) -> Result<Roots, Diagnostic> {
         let mut value = Cow::Borrowed(value);
-        if self.scalar.is_some() {
+        if self.releases {
             self.settle(reader, value.to_mut(), locals)?;
         }
         self.read(reader, &value, locals)

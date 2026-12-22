@@ -4,7 +4,8 @@ use milkybar_lang::span::Span;
 use milkybar_lang::types::Type;
 use milkybar_vm::verifier::RejectReason;
 
-pub(crate) const HASH_WITHOUT_SUITE: &str = "`hash` outside of a protocol, which has no suite";
+pub(crate) const WITHOUT_PROTOCOL: &str =
+    "`hash` or an operation of a declared primitive outside of a protocol";
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct LowerError {

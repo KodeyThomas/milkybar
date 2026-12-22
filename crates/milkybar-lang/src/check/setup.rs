@@ -187,6 +187,7 @@ impl<N: Size> Checker<'_, N> {
     }
 
     pub(super) fn check_drawn(&mut self, ty: &ir::Type<N>, span: Span) {
+        self.refuse_derived_draw(ty, span);
         if ty.has_bytes(&self.structs) {
             self.unbounded(ty, "drawn", span);
         } else if draw_len(ty, &self.structs, &self.fields).is_none() {

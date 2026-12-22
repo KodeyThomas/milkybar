@@ -1,4 +1,4 @@
-use super::{Declaration, Goal, GroupLine, HashLine, SetupItem, Threat};
+use super::{Declaration, Goal, GroupLine, HashLine, PrimitiveLine, SetupItem, Threat};
 use crate::ir;
 use crate::span::Span;
 
@@ -68,6 +68,7 @@ pub struct Protocol<S = ir::Stmt, T = ir::Type> {
     pub span: Span,
     pub groups: Vec<GroupLine>,
     pub hashes: Vec<HashLine>,
+    pub primitives: Vec<PrimitiveLine>,
     pub roles: Vec<Role>,
     /// The role items in the order they run, with a new pass where a role waited for another.
     pub setup: Vec<Vec<(usize, SetupItem<S, T>)>>,

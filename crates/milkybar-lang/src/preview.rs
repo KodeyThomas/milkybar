@@ -5,6 +5,7 @@ mod layout;
 mod library;
 mod outline;
 mod parse;
+mod primitive;
 mod protocol;
 mod role;
 mod setup;
@@ -30,9 +31,13 @@ use crate::{RESULT, USIZE, check as checker, codes, constant, draws, ir};
 pub use goal::{Claim, Goal, HeldValue, Leak, MAX_SESSIONS, Name, Network, Threat};
 pub use group::{Curve, GroupLine};
 pub(crate) use hash::linked as linked_hash;
-pub use hash::{HashLine, Suite, encodes_operand, expand as expand_hashes, hashing_functions};
+pub use hash::{HashLine, Suite, encodes_operand, expand, hashing_functions};
 pub use layout::{Unformatted, format};
 pub use outline::{ParsedModule, Symbol, SymbolKind};
+pub(crate) use primitive::{Linked, linked as linked_primitive, text};
+pub use primitive::{
+    Operation, Primitive, PrimitiveKind, PrimitiveLine, failing_operation, text_operand,
+};
 pub use protocol::{
     Action, Block as RoleBlock, Local, Protocol, Role, RoleRef, Send, Step, Verify,
 };
@@ -227,6 +232,7 @@ pub fn stage_after_parsing(code: &str) -> Stage {
         | codes::GROUP_DECL
         | codes::UNKNOWN_SCHEME
         | codes::ONE_HASH
+        | codes::PRIMITIVE_TYPE
         | codes::UNKNOWN_HOLDER
         | codes::SESSION_COUNTS
         | codes::GOAL_UNCHECKABLE
@@ -266,6 +272,9 @@ struct Scope<'a> {
     aliases: &'a HashMap<String, Option<usize>>,
     group: Option<Group>,
     hash: Option<String>,
+    primitives: Vec<(String, PrimitiveKind)>,
+    /// Where the initializer of the binding being linked is.
+    initializer: Option<Span>,
     locals: Vec<String>,
     type_params: Vec<String>,
     /// Why the clause being linked cannot name `result`, if it cannot.
@@ -297,6 +306,12 @@ impl Scope<'_> {
             || self.names.types.contains_key(name)
             || self.names.consts.contains_key(name)
             || self.aliases.contains_key(name)
+    }
+
+    fn primitive(&self, name: &str) -> Option<PrimitiveKind> {
+        let declared = self.primitives.iter().find(|(known, _)| known == name);
+        let is_hidden = self.locals.iter().any(|local| local == name);
+        declared.map(|(_, kind)| *kind).filter(|_| !is_hidden)
     }
 
     fn generator(&self, name: &str) -> Option<&String> {
@@ -543,6 +558,7 @@ impl<R: FnMut(&str) -> Option<String>> Loader<R> {
         };
         if let Some(protocol) = &parsed_protocol {
             self.errors.extend(hash::check(&protocol.hashes));
+            self.load_primitives(&protocol.primitives);
             self.refuse_hash_functions(&parsed.funcs);
             if protocol.groups.is_empty() && self.hashes && self.stack.len() == 1 {
                 self.load(hash::WITHOUT_GROUP.to_string(), protocol.span);
@@ -624,6 +640,8 @@ impl<R: FnMut(&str) -> Option<String>> Loader<R> {
             aliases: &aliases,
             group: None,
             hash: None,
+            primitives: Vec::new(),
+            initializer: None,
             locals: Vec::new(),
             type_params: Vec::new(),
             no_result: None,
@@ -712,6 +730,7 @@ impl<R: FnMut(&str) -> Option<String>> Loader<R> {
         if let Some(mut protocol) = parsed_protocol {
             scope.group = group_module.map(|found| self.group(found, &protocol, scope));
             scope.hash = self.declared_hash(&protocol, scope);
+            scope.primitives = self.declared_primitives(&protocol, scope);
             let caller = is_root.then(|| Caller::Protocol(protocol.name.clone()));
             scope.roles = protocol.roles.iter().map(|r| r.name.clone()).collect();
             let mut bindings = vec![Vec::new(); protocol.roles.len()];
@@ -857,6 +876,8 @@ impl<R: FnMut(&str) -> Option<String>> Loader<R> {
             "a generator"
         } else if scope.hash.as_deref() == Some(name) {
             "the hash"
+        } else if scope.primitives.iter().any(|(known, _)| known == name) {
+            "a primitive"
         } else {
             return;
         };
@@ -1055,7 +1076,9 @@ impl<R: FnMut(&str) -> Option<String>> Loader<R> {
                 if let Some((ty, at)) = draws::written_type(value) {
                     self.link_type(ty, at, scope, false);
                 } else {
+                    scope.initializer = Some(value.span());
                     self.link_expr(value, scope, caller, ops);
+                    scope.initializer = None;
                 }
                 scope.locals.push(name.clone());
             }
@@ -1169,6 +1192,7 @@ impl<R: FnMut(&str) -> Option<String>> Loader<R> {
             };
         }
         match expr {
+            Expr::Call { name, .. } if name == crate::TEXT => {}
             Expr::Cast { value, ty, span } => {
                 self.link_expr(value, scope, caller, ops);
                 self.link_type(ty, *span, scope, false);
@@ -1318,7 +1342,8 @@ impl<R: FnMut(&str) -> Option<String>> Loader<R> {
                     _ => library.clone().unwrap_or_else(|| name.clone()),
                 };
                 self.link_type_args(&item, type_args, scope, false);
-                let hashes = self.link_hash(name, args, scope, *span);
+                let is_builtin = self.link_hash(name, args, scope, *span)
+                    || self.link_primitive(name, args, scope, *span);
                 if name == crate::LEN && type_args.is_empty() {
                     self.errors.push(Diagnostic::error(
                         codes::ARITY,
@@ -1330,7 +1355,7 @@ impl<R: FnMut(&str) -> Option<String>> Loader<R> {
                 for arg in &mut *args {
                     self.link_expr(arg, scope, caller, ops);
                 }
-                if hashes || Builtin::is_item(name) {
+                if is_builtin || Builtin::is_item(name) {
                     return;
                 }
                 if (starts_with_param(&scope.type_params, name) && name.contains("::"))
@@ -1687,6 +1712,9 @@ impl<R: FnMut(&str) -> Option<String>> Loader<R> {
     }
 
     fn link_name(&mut self, name: &mut String, at: Span, scope: &Scope) {
+        if self.link_declared_type(name, at, scope) {
+            return;
+        }
         if starts_with_param(&scope.type_params, name) {
             return;
         }
@@ -1932,6 +1960,14 @@ impl<R: FnMut(&str) -> Option<String>> Loader<R> {
 
 fn is_reserved(name: &str) -> bool {
     LEGACY_TYPES.contains(&name) || name == "random" || Builtin::is_item(name)
+}
+
+fn unsupported(what: &str, at: Span) -> Diagnostic {
+    Diagnostic::error(
+        codes::UNSUPPORTED,
+        format!("{what} is not supported in the Preview subset"),
+        at,
+    )
 }
 
 fn cannot_draw(at: Span) -> Diagnostic {

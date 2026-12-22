@@ -11,7 +11,7 @@ use sha2::{Digest, Sha256};
 use crate::artifact::Artifacts;
 use crate::generate::declared_curve;
 use crate::plan::{Direct, Repr};
-use crate::{AssertKind, Channel, DRAW_LEN, Entry, EntryKind, Generated, Ty, slots_len};
+use crate::{AssertKind, Channel, DRAW_LEN, Entry, EntryKind, Generated, Primitive, Ty, slots_len};
 
 pub const FORMAT: &str = "milkybar-proto-manifest-5";
 
@@ -179,7 +179,16 @@ pub fn direct_to_json(direct: &Direct, a: &Artifacts, profile: &Profile) -> Resu
         curve,
         threat: direct.recorded.threat.clone(),
         goals: direct.recorded.goals.clone(),
-        primitives: Vec::new(),
+        primitives: (direct.primitives.iter())
+            .filter_map(|line| {
+                Some(Primitive {
+                    name: line.name.0.clone(),
+                    kind: line.kind.keyword(),
+                    scheme: line.scheme.0.clone(),
+                    module: line.module()?,
+                })
+            })
+            .collect(),
         psks: Vec::new(),
     };
     let rejection = |symbol: &str, span| {
