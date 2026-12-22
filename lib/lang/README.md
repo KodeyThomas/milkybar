@@ -44,7 +44,7 @@ No Rust file changes.
 
    Both paths use `/`, end in `.mb` and contain no `.` or `..` segment. The build fails, naming the line, if an import path is listed twice, a path leaves this directory or the source file does not exist. Moving a file changes only the second column, so its imports keep working.
 3. Document the module in this file: its exported signatures, what it rejects and any resource limits.
-4. Put `test` blocks in the source file, covering accepted and rejected inputs, and run them with `milkybar lang run lib/lang/FILE.mb`. For a file directly in this directory, `scripts/check-lower-libs.sh` also compares the interpreter with the VM and pins each test's gas in `test-gas-isa2.txt`; add the new lines with `MILKYBAR_BLESS=1`.
+4. Put `test` blocks in the source file, covering accepted and rejected inputs, and run them with `milkybar lang run lib/lang/FILE.mb`. `scripts/check-lower-libs.sh` also compares the interpreter with the VM and pins each test's gas in `test-gas-isa2.txt`; add the new lines with `MILKYBAR_BLESS=1`. `scripts/check-lang-libs.sh` fails on a secrecy diagnostic.
 5. Run `cargo test -p milkybar-lang --test stdlib_manifest`. It fails if a `.mb` file here is missing from the manifest.
 
 ## Integer semantics
