@@ -6,7 +6,7 @@ use milkybar_lang::preview::{Caller, Protocol};
 use milkybar_lang::{Span, Type, pretty_expr, pretty_type};
 
 use super::{Action, Lifetime, Plan, Program};
-use crate::NOGROUP;
+use crate::{NOGROUP, Origin};
 
 impl fmt::Display for Program {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
@@ -133,25 +133,43 @@ impl Program {
                 Lifetime::Session => "session",
                 Lifetime::Persistent => "persistent",
             };
+            let label = match plan.flow.labels[id].origin {
+                Origin::Let | Origin::Received => "",
+                Origin::Secret => ", secret",
+                Origin::Nonce => ", nonce",
+                Origin::Public => ", public",
+                Origin::Knows => ", knows",
+            };
             writeln!(
                 f,
-                "binding {id} {}.{}: {}, {lifetime}, at {}",
+                "binding {id} {}.{}: {}, {lifetime}{label}, at {}",
                 s.roles[binding.role],
                 binding.name,
                 repr.name(),
                 self.locate(binding.span)
             )?;
         }
+        for (id, &binding) in s.draws.iter().enumerate() {
+            let len = plan.reprs[binding].draw_len().unwrap_or_default();
+            writeln!(
+                f,
+                "draw {id} -> binding {binding}: {len} byte{}",
+                plural(len)
+            )?;
+        }
         for (id, message) in s.messages.iter().enumerate() {
+            let route = match &message.step {
+                Some(step) => format!("step {step}"),
+                None => "knows".into(),
+            };
             let len = NOGROUP.wire_len(plan.types[message.source]);
             writeln!(
                 f,
-                "message {id} binding {} -> binding {}: {}, {len} byte{}, step {}, at {}",
+                "message {id} binding {} -> binding {}: {}, {len} byte{}, {route}, at {}",
                 message.source,
                 message.target,
                 plan.reprs[message.source].encoding(),
-                if len == 1 { "" } else { "s" },
-                message.step.as_deref().unwrap_or_default(),
+                plural(len),
                 self.locate(message.span)
             )?;
         }
@@ -162,6 +180,7 @@ impl Program {
             }
             writeln!(f, " at {}", self.locate(t.span))?;
             ids(f, "receives", &t.receives)?;
+            ids(f, "draws", &t.draws)?;
             ids(f, "reads", &t.reads)?;
             ids(f, "writes", &t.writes)?;
             for action in &t.body {
@@ -173,6 +192,10 @@ impl Program {
         }
         Ok(())
     }
+}
+
+fn plural(len: usize) -> &'static str {
+    if len == 1 { "" } else { "s" }
 }
 
 fn ids(f: &mut fmt::Formatter<'_>, what: &str, ids: &[usize]) -> fmt::Result {

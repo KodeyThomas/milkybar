@@ -105,6 +105,13 @@ impl<'a, C> Builder<'a, C> {
         self.current.fill(None);
     }
 
+    pub(super) fn lifetime(&self) -> Lifetime {
+        match self.phase {
+            Phase::Setup => Lifetime::Setup,
+            Phase::Step(_) | Phase::Verify => Lifetime::Session,
+        }
+    }
+
     pub(super) fn entry(&mut self, role: usize, span: Span) -> usize {
         if let Some(entry) = self.current[role] {
             return entry;
@@ -237,7 +244,8 @@ impl<'a, C> Builder<'a, C> {
 
     fn receive_entry(&mut self, role: usize, span: Span) -> usize {
         if let Some(open) = self.current[role]
-            && !self.sequence.transitions[open].body.is_empty()
+            && let Transition { draws, body, .. } = &self.sequence.transitions[open]
+            && !(draws.is_empty() && body.is_empty())
         {
             self.current[role] = None;
         }
