@@ -8,7 +8,8 @@ use std::process;
 
 use milkybar_core::codes;
 use milkybar_lang::preview::{self, Checked, Loaded};
-use milkybar_lang::{Diagnostic, InterpOptions, Severity, SourceMap, Span, audit, secrecy};
+use milkybar_lang::value::Value;
+use milkybar_lang::{Diagnostic, InterpOptions, Severity, SourceMap, Span, audit, ir, secrecy};
 use milkybar_lower::{
     LowerError, LowerErrorKind, Lowered, LoweredSet, LoweredTestDriver, lower_program,
     lower_test_drivers,
@@ -156,7 +157,7 @@ pub fn main(cmd: &str, args: &Args) -> ! {
     let stages = action.stages(loaded.as_ref().ok());
     let mut report = Report::begin(cmd, &root, stages, json);
     match loaded {
-        Ok(loaded) => execute(&mut report, &action, &root, loaded),
+        Ok(loaded) => perform(&mut report, &action, &root, loaded),
         Err(message) => {
             let unread = Finding::unplaced(Status::Failed, codes::UNREADABLE_ROOT, message);
             report.settle(Stage::Parse, &[unread], &SourceMap::default());
@@ -274,7 +275,7 @@ fn select<'a>(action: &Action<'a>, checked: &Checked) -> Result<Target<'a>, Find
     }
 }
 
-fn execute(report: &mut Report, action: &Action, root: &str, loaded: Loaded) {
+fn perform(report: &mut Report, action: &Action, root: &str, loaded: Loaded) {
     let (program, mut findings) = match analyse(root, loaded) {
         Ok(analysed) => analysed,
         Err((sources, findings)) => {
@@ -466,8 +467,12 @@ impl Compiler<'_> {
         Some(artifacts)
     }
 
-    fn function(&self, lowering: &mut Lowering, name: &str) -> Option<Lowered> {
-        let program = &self.checked.program;
+    fn function(
+        &self,
+        lowering: &mut Lowering,
+        program: &ir::Program,
+        name: &str,
+    ) -> Option<Lowered> {
         let span = program.function(name)?.span;
         let lowered = lower_program(program, name, lowering.profile);
         let lowered = lowering.accept(lowered, span)?;
@@ -491,7 +496,7 @@ impl Compiler<'_> {
         let mut lowering = Lowering::new(profile, unlowered);
         self.protocol(&mut lowering);
         for name in exported(self.checked) {
-            self.function(&mut lowering, name);
+            self.function(&mut lowering, &self.checked.program, name);
         }
         self.tests(&mut lowering);
         lowering.settle(report, self.sources);
@@ -523,7 +528,7 @@ impl Compiler<'_> {
                 }
                 (tests.iter())
                     .map(|(test, driver)| {
-                        let outcome = execute_test(test, driver, profile);
+                        let outcome = execute("the test", test.span, driver, &[], profile);
                         (test.name.clone(), outcome)
                     })
                     .collect()
@@ -571,32 +576,11 @@ impl Compiler<'_> {
     }
 
     fn interpret_tests(&self) -> Vec<(String, Result<String, Finding>)> {
-        use milkybar_lang::Outcome;
-
         let program = &self.checked.program;
         let results = milkybar_lang::run_tests(program, &InterpOptions::default());
         (program.tests.iter().zip(results))
             .map(|(test, result)| {
-                let outcome = match result.outcome {
-                    Outcome::Ok { fuel_used, .. } => Ok(format!("fuel {fuel_used}")),
-                    Outcome::Reject { span, .. } => Err(false_assertion(span)),
-                    Outcome::Trap { kind, span, .. } => Err(Finding::at(
-                        Status::Failed,
-                        Diagnostic::error(
-                            codes::VM_STOPPED,
-                            format!("the test trapped: {}", kind.name()),
-                            span,
-                        ),
-                    )),
-                    Outcome::OutOfGas { fuel_used, .. } => Err(Finding::at(
-                        Status::Limited,
-                        Diagnostic::error(
-                            codes::VM_STOPPED,
-                            format!("the test ran out of fuel after {fuel_used}"),
-                            test.span,
-                        ),
-                    )),
-                };
+                let outcome = interpreted("the test", test.span, &result.outcome);
                 (result.name, outcome)
             })
             .collect()
@@ -703,7 +687,7 @@ impl Compiler<'_> {
 
     fn build_function(&self, report: &mut Report, name: &str, profile: &Profile, out: &Path) {
         let mut lowering = Lowering::new(profile, Vec::new());
-        let lowered = self.function(&mut lowering, name);
+        let lowered = self.function(&mut lowering, &self.checked.program, name);
         if !lowering.settle(report, self.sources) {
             return;
         }
@@ -766,29 +750,57 @@ fn false_assertion(span: Span) -> Finding {
     )
 }
 
-fn execute_test(
-    test: &LoweredTestDriver,
+fn interpreted(
+    what: &str,
+    declared: Span,
+    outcome: &milkybar_lang::Outcome,
+) -> Result<String, Finding> {
+    use milkybar_lang::Outcome;
+
+    let (status, message, span) = match outcome {
+        Outcome::Ok { fuel_used, .. } => return Ok(format!("fuel {fuel_used}")),
+        Outcome::Reject { span, .. } => return Err(false_assertion(*span)),
+        Outcome::Trap { kind, span, .. } => {
+            let message = format!("{what} trapped: {}", kind.name());
+            (Status::Failed, message, *span)
+        }
+        Outcome::OutOfGas { fuel_used, .. } => {
+            let message = format!("{what} ran out of fuel after {fuel_used}");
+            (Status::Limited, message, declared)
+        }
+    };
+    Err(Finding::at(
+        status,
+        Diagnostic::error(codes::VM_STOPPED, message, span),
+    ))
+}
+
+fn execute(
+    what: &str,
+    declared: Span,
     lowered: &Lowered,
+    input: &[Value],
     profile: &Profile,
 ) -> Result<String, Finding> {
     let fault = |message: String| Finding::unplaced(Status::Failed, codes::VM_STOPPED, message);
+    let words = (lowered.manifest.encode_args(input)).map_err(|e| fault(e.to_string()))?;
     let outcome = (lowered.artifact)
-        .execute(lowered.entry, &[], profile)
+        .execute(lowered.entry, &words, profile)
         .map_err(|e| fault(e.to_string()))?;
     let trapped = match &outcome {
         Outcome::Success { gas_used, .. } => return Ok(format!("gas {gas_used}")),
         Outcome::Revert { output, origin, .. } => {
             let tag = lowered.manifest.rejection_tag_from_output(*origin, output);
             return Err(tag.map_or_else(
-                || fault("the test reverted without a rejection tag".into()),
+                || fault(format!("{what} reverted without a rejection tag")),
                 |tag| false_assertion(tag.span),
             ));
         }
         Outcome::Trap { pc, .. } => lowered.span_at(*pc),
         Outcome::OutOfGas { .. } => None,
     };
-    let (status, message) = describe_stop("the test", &outcome, profile);
-    let span = trapped.unwrap_or(test.span);
+    let (status, message) = describe_stop(what, &outcome, profile);
+    let span = trapped.unwrap_or(declared);
     Err(Finding::at(
         status,
         Diagnostic::error(codes::VM_STOPPED, message, span),
