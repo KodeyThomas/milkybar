@@ -9,7 +9,7 @@ use milkybar_proto::plan::compile;
 
 const PAGE: &str = "10a-conformance.md";
 
-const REFUSED: [(&str, &str, &str, &str); 20] = [
+const REFUSED: [(&str, &str, &str, &str); 19] = [
     (
         "Traits and operators",
         "",
