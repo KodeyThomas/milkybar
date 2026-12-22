@@ -58,6 +58,8 @@ pub struct Checked {
     pub protocol: Option<Protocol>,
     pub program: ir::Program,
     pub properties: Vec<ir::FuncDef>,
+    imported_tests: Vec<ir::TestDef>,
+    imported_properties: Vec<ir::FuncDef>,
     fields: Vec<FieldDecl>,
     structs: Vec<StructDef>,
     consts: Vec<ConstDef>,
@@ -70,6 +72,17 @@ impl Checked {
         let mut program = Cow::Borrowed(&self.program);
         if !self.properties.is_empty() {
             (program.to_mut().funcs).extend_from_slice(&self.properties);
+        }
+        program
+    }
+
+    /// The program with the tests and properties of every module, for checks that run nothing.
+    pub fn audited(&self) -> Cow<'_, ir::Program> {
+        let mut program = self.with_properties();
+        if !self.imported_properties.is_empty() || !self.imported_tests.is_empty() {
+            let all = program.to_mut();
+            all.funcs.extend_from_slice(&self.imported_properties);
+            all.tests.extend_from_slice(&self.imported_tests);
         }
         program
     }
@@ -829,9 +842,11 @@ impl<R: FnMut(&str) -> Option<String>> Loader<R> {
         errors.splice(0..0, self.unsupported);
         let checked = match typed {
             Some((mut program, mut protocols)) if errors.is_empty() => {
-                program.tests.drain(..program.tests.len() - self.root_tests);
+                let imported = program.tests.len() - self.root_tests;
+                let imported_tests = program.tests.drain(..imported).collect();
                 let mut properties = program.funcs.split_off(functions);
-                properties.drain(..properties.len() - self.root_properties);
+                let imported = properties.len() - self.root_properties;
+                let imported_properties = properties.drain(..imported).collect();
                 self.program.funcs.truncate(functions);
                 let mut summaries = vec![None; self.functions.len()];
                 for function in &mut self.functions {
@@ -843,6 +858,8 @@ impl<R: FnMut(&str) -> Option<String>> Loader<R> {
                     protocol: protocols.pop().filter(|_| self.root_protocol),
                     program,
                     properties,
+                    imported_tests,
+                    imported_properties,
                     fields: self.program.fields,
                     structs: self.program.structs,
                     consts: self.program.consts,

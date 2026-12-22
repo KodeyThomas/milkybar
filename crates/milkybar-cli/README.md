@@ -335,7 +335,10 @@ items, `let mut`, assignment, `if`, `for` and blocks. `return` is only for funct
 a `role` body cannot hold a `let mut`. An overflow, a zero divisor, an index out of bounds
 or a narrowing `as` that does not fit traps, and stops a `run` or fails a `test` at the
 operation. `Checked<T>`, the type of a `checked_add`, is for functions and tests; a role
-reads its `.ok` and `.v`. Any other type is `unsupported` and named at its site. The
+reads its `.ok` and `.v`. `secret T`, `public T` and `declassify(e, "reason")` belong to
+functions, tests, properties and structures, not to roles. `secrecy` checks them in every
+module, and `build --entry` refuses a function whose result may be secret, because the
+manifest cannot say so. Any other type is `unsupported` and named at its site. The
 parameters and result of a `pub fn` that is built or checked with `--all` must also have
 an entry layout, which a field, a struct parameter and an array of anything but `u8` do
 not.
@@ -351,8 +354,9 @@ imports.
 The secrecy of messages is not checked yet, so these are refused at the send with `L0460`:
 
 - a value that depends on a draw or a secret, however it was computed;
-- any later value of a role that has asserted over a draw or a secret, or computed
-  something from a draw that can trap.
+- any value, of any role, that is sent in or after an entry in which a draw or a secret can
+  stop a role or the run: through an assertion, a branch, a loop bound or an operation that
+  can trap.
 
 If a role has stopped, the draws of its later entries are skipped and consume nothing. The
 legacy `run` takes every draw before the session starts, so the two can
@@ -366,7 +370,7 @@ differ after a rejection.
 | `build --out DIR [--entry NAME]` | the same, `lower` `verify` `publish` | the protocol, or the root's `pub fn NAME` |
 | `run FILE` | the same, `lower` `verify` `execute` | the protocol, one session with ordinary delivery |
 | `run BUILD` | `verify` `execute` | the protocol of a build directory |
-| `audit` | those of `check`, `lower` | prints the releases and secret flows of the functions and role entries |
+| `audit` | those of `check`, `lower` | prints the releases and secret flows of every module's functions, tests and properties and of the role entries, also after an error in `secrecy` |
 | `inspect --ir` | those of `check` | prints the typed program and plan |
 
 `secrecy` covers the code generated for role entries. If that code cannot be

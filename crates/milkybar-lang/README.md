@@ -2410,8 +2410,9 @@ Properties. `property name(x: T, ..) { .. }` takes the parameters of a function 
 body of a test, with at least one `assert`, and is checked as a function that returns
 `()`. It shares the module's item names, but nothing can call it. The root's properties
 are in `Checked::properties`, apart from `program.funcs`, so no other consumer meets
-them; `Checked::with_properties` adds them back as functions for the secrecy check and
-for evaluation. Those of imported modules are checked and dropped, as tests are.
+them; `Checked::with_properties` adds them back as functions for evaluation.
+`Checked::audited` also adds the tests and properties of imported modules, which nothing
+runs, for the secrecy check and the audit (E10, E11).
 
 `property::Domain` orders the inputs of a property (F3) and `Domain::enumerate` runs a
 callback on them, so the interpreter and the VM share the order, the counts and the case
@@ -2454,6 +2455,15 @@ refuses (L0202) a function, constant, table, type, property, import alias or rol
 with one of these names, in imported modules too, where the legacy language keeps an
 imported `len` or `inv`. Locals, parameters and structure fields may have the names.
 `random` and `reduce` are ordinary names. `len` is the only built-in allowed in a constant.
+
+Labels. `secret T`, `public T` and `declassify(e, "reason")` become the same `ast` nodes
+as in [the legacy language](#secrets-ws14-design), so `check.rs` places the labels and
+`secrecy.rs` follows them, over imports as inside one module. In a protocol a label in a type
+and a `declassify` are `L0460`: role bindings have their own `secret` and `public`
+declarations, and a role releases a value by calling a function. `secrecy::Unreleased`
+tells the protocol planner which expressions of a role hold a secret that a called function
+or a structure declares, and which ones a secret can steer. It ignores every `declassify`,
+because a release inside a function does not permit a send (E12).
 
 Any other type reports `L0460` at its own site and is still checked, so callers
 of a `bytes` parameter also see their mismatches. Other constructs outside the

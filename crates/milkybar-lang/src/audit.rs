@@ -1,3 +1,4 @@
+use std::collections::BTreeMap;
 use std::fmt::Write;
 
 use crate::ast::{self, Type};
@@ -37,12 +38,33 @@ impl Bundle {
             mark_secret(&mut ast, func, param)?;
         }
         let prog = crate::check(&ast).map_err(rendered)?;
-        Ok(report(&self.map, &prog, secrets))
+        Ok(report(&self.map, &[&prog], secrets))
     }
 }
 
-pub fn report(map: &SourceMap, prog: &ir::Program, secrets: &[(String, String)]) -> String {
-    let audit = secrecy::audit(prog);
+/// Lists the releases and flows of `programs`, which share `map`, each site once.
+pub fn report(map: &SourceMap, programs: &[&ir::Program], secrets: &[(String, String)]) -> String {
+    let mut declassified = BTreeMap::new();
+    let mut diagnostics: Vec<(Diagnostic, String)> = Vec::new();
+    for prog in programs {
+        let audit = secrecy::audit(prog);
+        for d in audit.declassified {
+            let site = (d.span.start, d.span.end, d.reason);
+            declassified
+                .entry(site)
+                .or_insert_with(|| (d.span, enclosing(prog, d.span)));
+        }
+        for d in audit.diagnostics {
+            let same = |(known, _): &(Diagnostic, String)| {
+                (known.code, known.span, &known.message) == (d.code, d.span, &d.message)
+            };
+            if !diagnostics.iter().any(same) {
+                let within = enclosing(prog, d.span);
+                diagnostics.push((d, within));
+            }
+        }
+    }
+    diagnostics.sort_by_key(|(d, _)| (d.span.start, d.span.end));
     let mut out = String::from("audit:");
     for name in map.paths() {
         let _ = write!(out, " {name}");
@@ -51,17 +73,12 @@ pub fn report(map: &SourceMap, prog: &ir::Program, secrets: &[(String, String)])
         let _ = write!(out, " --secret {func}.{param}");
     }
     out.push('\n');
-    for d in &audit.declassified {
-        let _ = writeln!(
-            out,
-            "declassify {} in {}: {:?}",
-            map.locate(d.span),
-            enclosing(prog, d.span),
-            d.reason
-        );
+    for ((_, _, reason), (span, within)) in &declassified {
+        let at = map.locate(*span);
+        let _ = writeln!(out, "declassify {at} in {within}: {reason:?}");
     }
     let mut errors = 0;
-    for d in &audit.diagnostics {
+    for (d, within) in &diagnostics {
         let severity = match d.severity {
             Severity::Error => {
                 errors += 1;
@@ -71,10 +88,9 @@ pub fn report(map: &SourceMap, prog: &ir::Program, secrets: &[(String, String)])
         };
         let _ = writeln!(
             out,
-            "{severity}[{}] {} in {}: {}",
+            "{severity}[{}] {} in {within}: {}",
             d.code,
             map.locate(d.span),
-            enclosing(prog, d.span),
             d.message
         );
         for (note, at) in &d.notes {
@@ -86,8 +102,8 @@ pub fn report(map: &SourceMap, prog: &ir::Program, secrets: &[(String, String)])
     let _ = writeln!(
         out,
         "{} declassification(s), {errors} secrecy error(s), {} warning(s)",
-        audit.declassified.len(),
-        audit.diagnostics.len() - errors
+        declassified.len(),
+        diagnostics.len() - errors
     );
     out
 }
@@ -96,12 +112,12 @@ fn enclosing(prog: &ir::Program, span: Span) -> String {
     let holds = |s: Span| s.start <= span.start && span.end <= s.end;
     prog.funcs
         .iter()
-        .find(|f| holds(f.span))
+        .find(|f| holds(f.span) || holds(f.body.span))
         .map(|f| format!("`{}`", f.name))
         .or_else(|| {
             prog.tests
                 .iter()
-                .find(|t| holds(t.span))
+                .find(|t| holds(t.span) || holds(t.body.span))
                 .map(|t| format!("test {:?}", t.name))
         })
         .unwrap_or_else(|| "the bundle".to_string())
