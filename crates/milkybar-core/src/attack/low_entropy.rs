@@ -321,6 +321,16 @@ impl<'a> Analyzer<'a> {
                     },
                 }
             }
+            ExprKind::Call { callee, args }
+                if args.len() == 4
+                    && callee.name.strip_suffix(".dec").is_some_and(|prim| {
+                        self.proto
+                            .prim(prim)
+                            .is_some_and(|p| p.kind == PrimKind::Aead)
+                    }) =>
+            {
+                self.plaintext(&args[3], role, seen)
+            }
             ExprKind::Call { callee, args } => {
                 let values: Vec<_> = args
                     .iter()
@@ -359,6 +369,40 @@ impl<'a> Analyzer<'a> {
                 out
             }
         }
+    }
+
+    fn plaintext(&self, ct: &Expr, role: &str, seen: &mut BTreeSet<String>) -> Entropy {
+        let key = match &ct.kind {
+            ExprKind::Ident(name) => format!("{role}.{name}"),
+            ExprKind::Qualified { role, var } => format!("{}.{}", role.name, var.name),
+            _ => String::new(),
+        };
+        let origins = if self.bindings.contains_key(&key) {
+            vec![key]
+        } else {
+            self.received.get(&key).cloned().unwrap_or_default()
+        };
+        origins
+            .into_iter()
+            .map(|origin| {
+                let (from, _) = origin.split_once('.').unwrap_or(("", &origin));
+                match self.bindings.get(&origin).map(|e| &e.kind) {
+                    Some(ExprKind::Call { callee, args })
+                        if args.len() == 4 && callee.name.ends_with(".enc") =>
+                    {
+                        self.expr(&args[3], from, &BTreeMap::new(), seen, &origin)
+                    }
+                    _ => Entropy {
+                        unknown: true,
+                        ..Entropy::default()
+                    },
+                }
+            })
+            .min_by_key(|entropy| entropy.bits().map_or(0, |bits| bits.saturating_add(1)))
+            .unwrap_or(Entropy {
+                unknown: true,
+                ..Entropy::default()
+            })
     }
 
     fn public_entropy(&self, key: &str, seen: &mut BTreeSet<String>) -> Entropy {
