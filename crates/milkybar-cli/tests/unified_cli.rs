@@ -718,6 +718,69 @@ fn a_property_over_a_field_is_unchecked() {
     assert_eq!(stream.diagnostics[0].message, message);
 }
 
+const COUNTER: &str = "import \"limits.mb\" as limits;
+
+pub fn capped(x: u64) -> u64 {
+    let mut out = x;
+    if out > limits::MAX {
+        out = limits::MAX;
+    }
+    return out;
+}
+
+protocol Counter {
+    role Client {}
+    role Server {}
+
+    step first {
+        Client { let start = 40u64; }
+        Client -> Server: start;
+        Server {
+            let mut total = start;
+            for i in 0..3 { total = total + limits::STEPS[i]; }
+        }
+    }
+    step second {
+        Server { if total > limits::MAX { total = capped(total); } }
+        Server -> Client: total;
+    }
+
+    verify Client { assert total == limits::MAX; }
+}
+
+test \"capping\" {
+    let mut x = 48u64;
+    for i in 0..4 { x = x + 1; assert capped(x) == x || x > limits::MAX; }
+}
+";
+
+const LIMITS: &str = "pub const MAX: u64 = LOW + 10;
+const LOW: u64 = 40;
+pub table STEPS: [u64; 3] = [1, 2, 30];
+";
+
+#[test]
+fn statements_and_constants_pass_through_all_four_commands() {
+    let w = Workspace::new("statements");
+    w.write("counter.mb", COUNTER);
+    w.write("limits.mb", LIMITS);
+    w.passes("check counter.mb --unified --all --profile default");
+    w.passes("test counter.mb --unified");
+    w.passes("test counter.mb --unified --interpreter");
+    let transcript = w.passes("run counter.mb --unified");
+    assert!(
+        transcript.contains("[second] Server -> Client send total: 0000000000000032\n"),
+        "{transcript}"
+    );
+    assert!(transcript.contains("verify Client: PASS"), "{transcript}");
+    w.passes("build counter.mb --unified --out built");
+    assert_eq!(w.passes("run built/Counter --unified"), transcript);
+    w.passes("build counter.mb --unified --out built --entry capped");
+    w.change("limits.mb", "30]", "3]");
+    let failure = w.fails("run counter.mb --unified", 1);
+    assert!(failure.contains("total == limits::MAX"), "{failure}");
+}
+
 #[test]
 fn an_overflow_is_reported_with_its_cause_and_site() {
     let ws = Workspace::new("overflow");
