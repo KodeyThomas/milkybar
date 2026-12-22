@@ -161,22 +161,25 @@ impl<N> Type<N> {
 
     /// Whether a value of this type holds a `bytes` at any depth.
     pub fn has_bytes(&self, structs: &[StructDef<N>]) -> bool {
-        self.holds(structs, |ty| matches!(ty, Self::Bytes))
+        self.holds(structs, &|ty| matches!(ty, Self::Bytes))
     }
 
     /// Whether `==` compares two values of this type. Nothing says how to compare the values of a
     /// type parameter.
     pub fn is_equatable(&self, structs: &[StructDef<N>]) -> bool {
-        !self.holds(structs, |ty| matches!(ty, Self::Param(_)))
+        !self.holds(structs, &|ty| matches!(ty, Self::Param(_)))
     }
 
-    fn holds(&self, structs: &[StructDef<N>], wanted: fn(&Self) -> bool) -> bool {
+    pub(crate) fn holds(&self, structs: &[StructDef<N>], wanted: &dyn Fn(&Self) -> bool) -> bool {
         fn reaches<N>(
             ty: &Type<N>,
             structs: &[StructDef<N>],
-            wanted: fn(&Type<N>) -> bool,
+            wanted: &dyn Fn(&Type<N>) -> bool,
             seen: &mut Vec<usize>,
         ) -> bool {
+            if wanted(ty) {
+                return true;
+            }
             match ty {
                 Type::Array(elem, _) => reaches(elem, structs, wanted, seen),
                 Type::Struct(id) if !seen.contains(id) => {
@@ -184,7 +187,7 @@ impl<N> Type<N> {
                     let mut fields = structs[*id].fields.iter();
                     fields.any(|(_, field)| reaches(field, structs, wanted, seen))
                 }
-                _ => wanted(ty),
+                _ => false,
             }
         }
         reaches(self, structs, wanted, &mut Vec::new())

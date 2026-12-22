@@ -2541,8 +2541,9 @@ in that protocol do `Scalar` and `Point` name its two types. `Scalar` is a `fiel
 operators and literals are those of any field. `check/group.rs` turns each operator on a
 `Point` into a call of that module, so the typed program and everything after it has no new
 expression. Operands are recognised as points by their names before they are checked, because
-the literal in `2 * X` needs its type first. Two points are never compared as structures: many
-coordinates stand for one point. The fields of a `Point` are private (`L0445`) although the
+the literal in `2 * X` needs its type first. Two points are never compared as structures, and
+a structure, an array or an `enum` that holds one has no `==`: many coordinates stand for one
+point. The fields of a `Point` are private (`L0445`) although the
 module declares a plain `struct`, since there are no opaque types yet (M17). For the same
 reason only the library may import `std/groups/`. The first generator is a constant of the
 module. Each further one is a constant `generator::NAME` that the interpreter computes from
