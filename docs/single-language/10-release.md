@@ -79,16 +79,20 @@ C09 and C19 replace a delivery in process, because the preview `run` has no opti
 
 ## Default switch
 
-- [ ] Every tracked legacy root has a reviewed comparison result against the [inventory](01-baseline.md). Include invalid examples and expected failures.
-- [ ] No unexplained differences in supported outputs, type errors, secrecy checks, verdicts, gas, manifest layouts or artifact identities. Preserve a clear diagnostic for unsupported combinations.
+After the switch the unified frontend is the only one, and commands no longer take `--unified`. Old syntax is rejected. Output bytes, check JSON v1, gas and artifact identities may change.
+
+- [ ] Every example and library module is [converted](01c-legacy-retirement.md#convert-an-example) and keeps its meaning: accepted or rejected for the same reason, with the same secrecy result, run outcome, delivered values and verdicts. Include invalid examples and expected failures.
+- [ ] No verdict is weaker, no `HOLDS` is new and no secrecy check is lost. Every test that used old syntax has a converted counterpart. An unsupported combination has a clear diagnostic.
 - [ ] [Performance fixtures](01b-scaling.md) report phase times, output sizes and deterministic work counts. No unreviewed regressions against the pre-switch implementation.
 - [ ] All checks in [AGENTS.md](../../AGENTS.md) pass, including the release assembly check on its supported CI target. Confirm the MSRV and certificate dependency guard in [CI](../../.github/workflows/ci.yml).
-- [ ] Publish a grammar reference, compatibility table, migration examples and known limitations. Update the root quickstart only when the proposed commands work.
-- [ ] Exercise rollback on a clean checkout. Older valid sources still run and published artifacts remain readable.
+- [ ] Publish a grammar reference and known limitations. Update the root quickstart only when the proposed commands work.
+- [ ] Artifacts made before the switch are handled as [O7](SPEC.md#persistent-artifact-compatibility) says at that point. An artifact that is no longer supported is refused with a clear diagnostic, never misread.
 
 ## Retire duplicate internals
 
-Remove a legacy parser or generator only after all of its consumers have switched, compatibility wrappers have tests and independent reference coverage remains available. Keep public aliases until a separately announced compatibility decision. Avoid deleting a reference implementation just because it shares an input language.
+Delete a legacy parser, generator, command or test helper once everything that uses it has moved, in the order of the [deletion list](01c-legacy-retirement.md#what-can-be-deleted). No wrapper, alias or notice period is needed.
+
+Independent checks stay. Keep the protocol runtime, the language interpreter, the certificate checker and the conformance vectors, and move their inputs to the new syntax. Do not delete a reference implementation because it shares an input language with a deleted part. A deletion must not reduce what the tests cover.
 
 ## Longer-term measure of success
 
