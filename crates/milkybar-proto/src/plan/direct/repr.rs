@@ -194,7 +194,12 @@ impl Repr {
                     return Ok(Self::Point);
                 }
                 let fields = (def.fields.iter())
-                    .map(|(name, ty)| Ok((name.clone(), Self::build(ty, program, parts)?)))
+                    .map(|(name, ty)| match Self::build(ty, program, parts)? {
+                        Self::Point => Err(
+                            "holds a point of a group, which only a binding of its own can".into(),
+                        ),
+                        field => Ok((name.clone(), field)),
+                    })
                     .collect::<Result<_, String>>()?;
                 Self::Struct {
                     name: def.name.clone(),

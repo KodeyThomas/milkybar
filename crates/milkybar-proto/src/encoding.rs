@@ -131,7 +131,7 @@ impl Encoding {
             Self::Int(int) => int.width() as usize / 8,
             Self::Field { modulus, .. } => byte_len(*modulus) as usize,
             Self::Scalar => RISTRETTO255.wire_len(Ty::Scalar),
-            Self::Point => RISTRETTO255.state_len(Ty::Point),
+            Self::Point => RISTRETTO255.wire_len(Ty::Point),
             Self::Array(elem, len) => elem.checked_len()?.checked_mul(*len)?,
             Self::Struct(fields) => total(fields.iter().map(|(_, field)| field))?,
         };
@@ -139,13 +139,6 @@ impl Encoding {
     }
 
     fn len(&self) -> usize {
-        match self {
-            Self::Point => RISTRETTO255.wire_len(Ty::Point),
-            _ => self.nested_len(),
-        }
-    }
-
-    fn nested_len(&self) -> usize {
         self.checked_len().expect("bounded when built")
     }
 
@@ -201,16 +194,11 @@ impl Encoding {
                 scalar.map(drop).ok_or(Defect::Scalar)
             }
             Self::Point => {
-                let nested = !delivery.path.is_empty();
-                let bytes = delivery.take(if nested {
-                    self.nested_len()
-                } else {
-                    self.len()
-                })?;
-                let point = Elem::decode(GroupId::Ristretto255, &bytes[..self.len()]);
+                let bytes = delivery.take(self.len())?;
+                let point = Elem::decode(GroupId::Ristretto255, bytes);
                 point.map(drop).ok_or(Defect::Point)
             }
-            Self::Array(elem, len) if elem.nested_len() > 0 => {
+            Self::Array(elem, len) if elem.len() > 0 => {
                 (0..*len).try_for_each(|i| delivery.enter(Step::Index(i), elem))
             }
             Self::Array(..) => Ok(()),
@@ -254,10 +242,14 @@ impl<'t> Text<'t> {
         Some(items)
     }
 
+    fn part(&mut self) -> Option<Encoding> {
+        self.encoding().filter(|part| *part != Encoding::Point)
+    }
+
     fn encoding(&mut self) -> Option<Encoding> {
         self.parts = self.parts.checked_sub(1)?;
         if self.eat("[").is_some() {
-            let elem = self.encoding()?;
+            let elem = self.part()?;
             self.eat("; ")?;
             let len = self.word()?.parse().ok()?;
             self.eat("]")?;
@@ -267,7 +259,7 @@ impl<'t> Text<'t> {
             let field = |text: &mut Self| {
                 let name = text.word()?;
                 text.eat(": ")?;
-                Some((name.to_string(), text.encoding()?))
+                Some((name.to_string(), text.part()?))
             };
             return self.list("}", field).map(Encoding::Struct);
         }
@@ -327,7 +319,7 @@ mod tests {
             "field-0x11-be",
             "scalar-le32",
             "point-ristretto255",
-            "{on: bool-u8, a: scalar-le32, b: point-ristretto255}",
+            "{on: bool-u8, a: scalar-le32}",
             "[u8; 0]",
             "[[bool-u8; 2]; 3]",
             "{}",
@@ -349,6 +341,9 @@ mod tests {
             "bytes32",
             "scalar-be32",
             "point-sec1-compressed",
+            "{a: point-ristretto255}",
+            "[point-ristretto255; 2]",
+            "[{on: bool-u8, a: {b: point-ristretto255}}; 2]",
             "u8-be",
             "u16",
             "u16-le",

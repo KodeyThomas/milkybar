@@ -413,21 +413,19 @@ fn a_scalar_message_is_canonical() {
 fn a_malformed_group_value_inside_a_generic_structure_is_named() {
     let source = "struct Pair<T> { on: bool, a: T, b: T }
         protocol P { group G = Ristretto255; role A {} role B {}
-        step s { A { let x: Scalar = 5; let X = 2 * G; let p = Pair { on: true, a: x, b: 7 };
-            let all = [p, p]; let q = Pair { on: true, a: X, b: G }; }
-          A -> B: p; A -> B: all; A -> B: q; B { let sum = p.a + p.b; } B -> A: sum; }
-        verify A { assert sum == 12; } verify B { assert q.a == q.b + G; } }";
+        step s { A { let x: Scalar = 5; let p = Pair { on: true, a: x, b: 7 };
+            let all = [p, p]; }
+          A -> B: p; A -> B: all; B { let sum = p.a + p.b; } B -> A: sum; }
+        verify A { assert sum == 12; } }";
     let program = program(source);
     let direct = program.direct().unwrap().unwrap();
     let honest = run(&direct, None, &[]).session();
-    assert_eq!(honest.accepted, [true, true]);
+    assert_eq!(honest.accepted, [true, false]);
     for (message, at, component, ty, defect) in [
         (0, 1, "p.a", "Pair<Scalar>", Defect::Scalar),
         (0, 33, "p.b", "Pair<Scalar>", Defect::Scalar),
         (0, 0, "p.on", "Pair<Scalar>", Defect::Bool(255)),
         (1, 98, "all[1].b", "[Pair<Scalar>; 2]", Defect::Scalar),
-        (2, 1, "q.a", "Pair<Point>", Defect::Point),
-        (2, 129, "q.b", "Pair<Point>", Defect::Point),
     ] {
         let mut sent = honest.sent[message].clone().unwrap();
         let len = if component == "p.on" { 1 } else { 32 };
@@ -440,6 +438,32 @@ fn a_malformed_group_value_inside_a_generic_structure_is_named() {
         let malformed = direct.malformed(message, &sent).unwrap();
         assert_eq!(malformed.component, component);
         assert_eq!((malformed.ty.as_str(), malformed.defect), (ty, defect));
+    }
+}
+
+#[test]
+fn a_point_inside_a_structure_of_a_role_is_refused() {
+    for (value, sent, ty) in [
+        ("Box { v: X }", "A -> B: p;", "Box<Point>"),
+        ("Box { v: X }", "", "Box<Point>"),
+        ("[Box { v: X }; 2]", "A -> B: p;", "[Box<Point>; 2]"),
+        ("Box { v: Box { v: X } }", "", "Box<Box<Point>>"),
+    ] {
+        let source = format!(
+            "struct Box<T> {{ v: T }}
+             protocol P {{ group G = Ristretto255; role A {{}} role B {{}}
+               step s {{ A {{ let X = 2 * G; let p = {value}; }} {sent} }} }}"
+        );
+        let Err(rejected) = load(&source) else {
+            panic!("accepted: {source}");
+        };
+        let [error] = &rejected.diagnostics[..] else {
+            panic!("{:?}", rejected.diagnostics);
+        };
+        assert_eq!(error.code, codes::UNSUPPORTED);
+        let reason = "holds a point of a group, which only a binding of its own can";
+        let message = format!("no protocol plan: type `{ty}` {reason}");
+        assert_eq!(error.message, message);
     }
 }
 
