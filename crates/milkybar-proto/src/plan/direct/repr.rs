@@ -7,7 +7,8 @@ use milkybar_lang::preview::group;
 use milkybar_lang::{Bits, IntType, REINTERPRET, U256, ast, ir};
 
 use super::At;
-use crate::{DRAW_LEN, RISTRETTO255, Ty};
+use crate::encoding::Encoding;
+use crate::{DRAW_LEN, Ty};
 
 const MAX_LEN: usize = u32::MAX as usize;
 const MAX_PARTS: usize = 1 << 12;
@@ -269,7 +270,7 @@ impl Repr {
             _ if is_named => Some(Ty::Bytes(len)),
             ("Bool", _) => Some(Self::Bool.storage()),
             ("Scalar" | "Point", _) => ([Self::Scalar, Self::Point].into_iter())
-                .find(|repr| repr.name() == name && repr.encoding() == encoding)
+                .find(|repr| repr.name() == name && repr.encoding().to_string() == encoding)
                 .map(|repr| repr.storage()),
             (_, Some(int)) => Some(Self::from(int).storage()),
             _ => None,
@@ -303,26 +304,23 @@ impl Repr {
         }
     }
 
-    pub fn encoding(&self) -> Cow<'_, str> {
+    pub fn encoding(&self) -> Encoding {
         match self {
-            Self::Bool => "bool-u8".into(),
-            Self::Scalar | Self::Point => RISTRETTO255.encoding(self.storage()),
-            Self::Uint(Bits::B8) | Self::Int(Bits::B8) => self.source_name(),
-            Self::Uint(_) | Self::Int(_) => format!("{}-be", self.source_name()).into(),
-            Self::Field { modulus, order, .. } => {
-                let order = match order {
-                    ByteOrder::Big => "be",
-                    ByteOrder::Little => "le",
-                };
-                format!("{FIELD_ENCODING}{}-{order}", modulus.to_hex()).into()
-            }
-            Self::Array(elem, len) => format!("[{}; {len}]", elem.encoding()).into(),
-            Self::Struct { fields, .. } => {
-                let fields: Vec<_> = (fields.iter())
-                    .map(|(name, field)| format!("{name}: {}", field.encoding()))
-                    .collect();
-                format!("{{{}}}", fields.join(", ")).into()
-            }
+            Self::Bool => Encoding::Bool,
+            Self::Scalar => Encoding::Scalar,
+            Self::Point => Encoding::Point,
+            Self::Uint(bits) => Encoding::Int(IntType::unsigned(*bits)),
+            Self::Int(bits) => Encoding::Int(IntType::signed(*bits)),
+            Self::Field { modulus, order, .. } => Encoding::Field {
+                modulus: *modulus,
+                order: *order,
+            },
+            Self::Array(elem, len) => Encoding::Array(Box::new(elem.encoding()), *len),
+            Self::Struct { fields, .. } => Encoding::Struct(
+                (fields.iter())
+                    .map(|(name, field)| (name.clone(), field.encoding()))
+                    .collect(),
+            ),
         }
     }
 
