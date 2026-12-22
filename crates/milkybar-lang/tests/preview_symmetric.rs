@@ -138,6 +138,18 @@ fn c136_a_shared_key_names_its_holders_and_a_key_type() {
             "k",
         ),
         ("psk G: E.Key shared Alice, Bob;", "", codes::DUPLICATE, "G"),
+        (
+            "psk k: E.Key shared Alice, Bob;",
+            "fn k() -> bool { return true; }",
+            codes::DUPLICATE,
+            "k",
+        ),
+        (
+            "psk k: E.Key shared Alice, Bob;",
+            "fn holds() -> bool { let key = k; return true; }",
+            codes::EFFECT,
+            "k",
+        ),
     ] {
         let source = shared(lines, body);
         let errors = found(&source);

@@ -749,6 +749,11 @@ fn bodies(protocol: Option<&Source>, templates: &[Template]) -> Vec<Body> {
             generics: Generics::default(),
             bindings: Bindings::new(),
         }));
+        for psk in &protocol.psks {
+            for holder in &psk.holders {
+                bodies[holder.id].bindings.insert(psk.name.0.clone(), None);
+            }
+        }
         for (role, item) in protocol.setup.iter().flatten() {
             bind(item, &mut bodies[*role].bindings);
         }
