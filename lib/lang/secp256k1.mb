@@ -59,7 +59,6 @@ const N_Z: u256 = 5u256;
 // a module that imports another (WS17), so a self-test ties the two.
 field Scalar = 0xFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFEBAAEDCE6AF48A03BBFD25E8CD0364141u256;
 
-
 // ---- modular arithmetic on reduced operands (a, b < m) -----------------------
 
 // Everything on the path of `pmul` is branch-free: no `if`, `&&` or `||` on

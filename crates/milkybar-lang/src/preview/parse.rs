@@ -2,6 +2,7 @@ mod builtin;
 mod field;
 mod group;
 mod label;
+mod role;
 mod setup;
 mod stmt;
 
@@ -17,7 +18,7 @@ use crate::ast::{
 };
 use crate::int::IntType;
 use crate::integer::Integer;
-use crate::preview::{Action, Protocol, Role, RoleBlock, RoleRef, Send, Step, Verify};
+use crate::preview::{Action, Protocol, Role, RoleBlock, RoleRef, Send, Step, TokenRole, Verify};
 use crate::span::{Diagnostic, Span};
 use crate::types::{Bits, Variant};
 use crate::{codes, constant, lexer, parser, token};
@@ -40,6 +41,7 @@ pub(super) struct Module {
     pub extents: Vec<Span>,
     pub unsupported: Vec<Diagnostic>,
     pub redefined: Vec<Diagnostic>,
+    pub roles: Vec<TokenRole>,
 }
 
 pub(super) fn parse(source: &str, base: usize) -> Result<Module, Vec<Diagnostic>> {
@@ -60,6 +62,7 @@ pub(super) fn parse(source: &str, base: usize) -> Result<Module, Vec<Diagnostic>
     for token in &mut tokens {
         token.span = shift(token.span);
     }
+    let roles = vec![TokenRole::default(); tokens.len()];
     let mut parser = Parser {
         source,
         base,
@@ -83,6 +86,7 @@ pub(super) fn parse(source: &str, base: usize) -> Result<Module, Vec<Diagnostic>
             extents: Vec::new(),
             unsupported: Vec::new(),
             redefined: Vec::new(),
+            roles,
         },
     };
     if let Err(error) = parser.module() {
@@ -331,7 +335,10 @@ impl Parser<'_> {
 
     fn word(&mut self, word: &str) -> bool {
         let found = self.at_word(word);
-        self.pos += usize::from(found);
+        if found {
+            self.pos += 1;
+            self.mark_previous(TokenRole::Word);
+        }
         found
     }
 
@@ -437,7 +444,9 @@ impl Parser<'_> {
                 error
             })?;
         let mut at = tokens[0].span.merge(tokens[len - 1].span);
+        self.mark_type(start, start + len);
         if splits {
+            self.mark(start + len, TokenRole::Angle);
             let rest = &mut self.tokens[start + len];
             rest.kind = match rest.kind {
                 TokenKind::Ge => TokenKind::Assign,
@@ -480,15 +489,19 @@ impl Parser<'_> {
         }
     }
 
-    fn literal(&self, at: Span) -> &Token<'_> {
+    fn first(&self, at: Span) -> usize {
         let first = self.tokens.partition_point(|t| t.span.start < at.start);
-        (self.tokens[first..].iter())
-            .find(|t| t.kind != TokenKind::LParen)
-            .expect("a literal has a token")
+        let parens = (self.tokens[first..].iter()).take_while(|t| t.kind == TokenKind::LParen);
+        first + parens.count()
+    }
+
+    fn literal(&self, at: Span) -> &Token<'_> {
+        &self.tokens[self.first(at)]
     }
 
     fn expression(&mut self, e: scan::Expr) -> Result<Expr, Diagnostic> {
         let at = span(e.span);
+        self.mark_expression(&e);
         if self.in_protocol
             && let ExprKind::Call {
                 name,
@@ -764,6 +777,7 @@ impl Parser<'_> {
         if !self.eat(&TokenKind::Lt) {
             return Ok(params);
         }
+        self.mark_previous(TokenRole::Angle);
         loop {
             let is_const = self.word("const");
             let (name, span) = self.name(if is_const {
@@ -788,6 +802,7 @@ impl Parser<'_> {
             params.push(GenericParam { name, kind, span });
             if !self.eat(&TokenKind::Comma) {
                 self.expect(&TokenKind::Gt, "`>`")?;
+                self.mark_previous(TokenRole::Angle);
                 return Ok(params);
             }
         }
@@ -818,6 +833,7 @@ impl Parser<'_> {
         let (name, span) = self.item_name("an enum name")?;
         let generics = self.generics()?;
         self.expect(&TokenKind::LBrace, "`{`")?;
+        self.mark_previous(TokenRole::Fields);
         let mut variants: Vec<Variant> = Vec::new();
         let mut fields = vec![(crate::VARIANT.to_string(), Type::U(Bits::B32), span)];
         loop {
@@ -867,6 +883,7 @@ impl Parser<'_> {
         let (name, span) = self.item_name("a struct name")?;
         let generics = self.generics()?;
         self.expect(&TokenKind::LBrace, "`{`")?;
+        self.mark_previous(TokenRole::Fields);
         let mut fields = Vec::new();
         while *self.kind() != TokenKind::RBrace {
             let (field, at) = self.name("a field name")?;
@@ -903,7 +920,9 @@ impl Parser<'_> {
                 self.tokens[self.pos + 1].kind,
                 TokenKind::Ident(_) | TokenKind::LBracket | TokenKind::LParen
             );
-        self.pos += usize::from(distinct);
+        if distinct {
+            self.word("distinct");
+        }
         let start = self.span();
         let ty = self.ty()?;
         let ty_span = start.merge(self.previous());
@@ -1293,8 +1312,7 @@ impl Parser<'_> {
 
     fn action(&mut self, roles: &[Role]) -> Result<Action<Stmt, Type>, Diagnostic> {
         let start = self.span();
-        let reveal = self.reveals();
-        self.pos += usize::from(reveal);
+        let reveal = self.reveals() && self.word("reveal");
         let role = self.role(roles)?;
         if reveal || *self.kind() == TokenKind::Arrow {
             self.expect(&TokenKind::Arrow, "`->`")?;
