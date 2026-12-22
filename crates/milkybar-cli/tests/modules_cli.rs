@@ -1,20 +1,13 @@
+mod common;
+
 use std::fs;
 use std::path::PathBuf;
 use std::process::{Command, Output};
-use std::sync::atomic::{AtomicUsize, Ordering};
-use std::time::{SystemTime, UNIX_EPOCH};
+
+use common::temp_path;
 
 fn tree(files: &[(&str, &str)]) -> PathBuf {
-    let nanos = SystemTime::now()
-        .duration_since(UNIX_EPOCH)
-        .expect("clock")
-        .as_nanos();
-    static NEXT: AtomicUsize = AtomicUsize::new(0);
-    let dir = std::env::temp_dir().join(format!(
-        "milkybar-modules-cli-{}-{nanos}-{}",
-        std::process::id(),
-        NEXT.fetch_add(1, Ordering::Relaxed)
-    ));
+    let dir = temp_path("modules-cli", "tree");
     for (path, text) in files {
         let path = dir.join(path);
         fs::create_dir_all(path.parent().expect("parent")).expect("mkdir");
