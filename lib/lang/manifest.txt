@@ -22,6 +22,7 @@ std/mbs_bip340.mb                 mbs_bip340.mb
 std/mbs_ed25519.mb                mbs_ed25519.mb
 std/polynomial.mb                 unified/polynomial.mb
 std/prims.mb                      prims.mb
+std/residue.mb                    unified/residue.mb
 std/ristretto255.mb               ristretto255.mb
 std/secp256k1.mb                  secp256k1.mb
 std/sha256.mb                     sha256.mb
