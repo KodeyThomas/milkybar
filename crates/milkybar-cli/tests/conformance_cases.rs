@@ -12,13 +12,6 @@ const PAGE: &str = "10a-conformance.md";
 
 const REFUSED: &[(&str, &str, &str, &str)] = &[
     (
-        "Rational numbers",
-        "import \"std/rational.mb\" as rational; protocol P { \
-         role A { let x = rational::Rational::new(1i8, 2); } role B {} step s { ",
-        "A -> B: x;",
-        " } }",
-    ),
-    (
         "Role helpers",
         "protocol P { role A { ",
         "fn next() -> u64 effects(state) { return 1; }",

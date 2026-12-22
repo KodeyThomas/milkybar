@@ -1,0 +1,39 @@
+import "std/algebra.mb" as algebra;
+import "std/encoding.mb" as encoding;
+
+field Q = 3329u256;
+type Share = encoding::LittleEndian<Q>;
+
+fn pack(shares: [Q; 3]) -> [u8; 6] {
+    let packed = [Share::new(shares[0]), Share::new(shares[1]), Share::new(shares[2])];
+    return match algebra::Codec::encode(packed) {
+        Option::Some(wire) => wire,
+        Option::None => [255; 6]
+    };
+}
+
+fn total(wire: [u8; 6]) -> Option<Q> {
+    let shares: Option<[Share; 3]> = algebra::Codec::decode(wire);
+    return match shares {
+        Option::Some(v) => Option::Some(Share::value(v[0]) + Share::value(v[1]) + Share::value(v[2])),
+        Option::None => Option::None
+    };
+}
+
+protocol Packed {
+    role Dealer { let shares: [Q; 3] = [3328, 258, 2]; }
+    role Server {}
+
+    step deal {
+        Dealer { let wire = pack(shares); }
+        Dealer -> Server: wire;
+        Server { let sum = total(wire); }
+    }
+
+    verify Server { assert sum == Option::Some(259); }
+}
+
+test "a share is a canonical number of two bytes" {
+    assert pack([3328, 258, 2]) == [0, 13, 2, 1, 2, 0];
+    assert total([1, 13, 2, 1, 2, 0]) == Option::None;
+}
