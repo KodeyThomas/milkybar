@@ -585,6 +585,8 @@ fn with_library(root: &str, library: &str) -> Result<Program, Vec<Diagnostic>> {
 fn m21_the_generator_of_another_module_is_not_one_of_the_protocol() {
     let library = "pub fn base(k: Scalar) -> Point { return k * G; }
         pub fn blind(k: Scalar) -> Point { return k * H; }
+        pub fn shifted(k: Scalar) -> Point { return k * (G + H); }
+        pub fn over(k: Scalar, X: Point) -> Point { return k * X; }
         protocol L { group G = Ristretto255; group K = Ristretto255; group H = Ristretto255;
             role A {} }";
     let root = |call: &str, send: &str| {
@@ -603,6 +605,16 @@ fn m21_the_generator_of_another_module_is_not_one_of_the_protocol() {
     let input = format!("{:?}", plan.engine_input);
     assert!(input.contains(milkybar_core::ast::OPAQUE), "{input}");
     assert!(!plan.unrepresented.is_empty(), "no goal can be decided");
+
+    for source in [
+        root("shifted", "Alice -> Bob: v;"),
+        root("base", "Alice -> Bob: v;").replace("lib::base(x)", "lib::over(x, G + H)"),
+        root("base", "Alice -> Bob: v;").replace("lib::base(x)", "lib::over(x, B)"),
+    ] {
+        let errors = with_library(&source, library).unwrap_err();
+        let codes: Vec<_> = errors.iter().map(|d| d.code).collect();
+        assert_eq!(codes, ["M0501"], "{source}: {errors:?}");
+    }
 }
 
 const RISTRETTO255: &str = "group G = Ristretto255;";

@@ -512,7 +512,7 @@ fn an_error_that_is_no_leak_stays_fatal_beside_one() {
             "Alice -> Bob: x; reveal Alice -> Bob: one;",
         );
     let expected = [
-        ("L0460", "same::<Scalar>(0)"),
+        ("M0405", "same::<Scalar>(0)"),
         ("M0501", "x"),
         ("M0509", "one"),
     ];
