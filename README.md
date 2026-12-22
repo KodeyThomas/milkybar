@@ -152,6 +152,7 @@ Milkybar is a bounded search tool, not a prover.
 - **Cryptography.** One group per protocol (`Ristretto255` or `Secp256k1 encoding sec1_compressed hash sha256`) and a random-oracle hash; `hash` and `inv` are opaque atoms. Every delivery uses the group wire codec.
 - **Algebra.** Scalar knowledge covers linear spans, one round of pairwise products, inverses of derivable `inv(..)` values, and up to 16 exact quotients. Non-rational steps, unmodelled products of deliveries, and most hashed targets report `UNKNOWN`.
 - **Soundness.** `HOLDS` is granted only by special soundness; multiple generators assume no known discrete-log relation.
+- **Randomness.** Every `HOLDS` assumes independent random draws of at least 128 bits are uniform and unguessable. Goals that depend on narrower or unknown-width entropy report `UNKNOWN` because an attacker may enumerate the value. Independent draws add their entropy; reuse of one draw does not.
 
 The full model is in the [attack engine reference](crates/milkybar-core/src/attack/README.md).
 

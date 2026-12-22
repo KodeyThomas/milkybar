@@ -71,6 +71,22 @@ fn a_vm_replay_is_in_the_schema() {
 }
 
 #[test]
+fn each_engine_gates_the_short_draw() {
+    let file = "crates/milkybar-cli/tests/fixtures/short_draw.mb";
+    for engine in ["ast", "vm", "both"] {
+        let (code, out) = attack(file, &["--no-confirm-vm", "--engine", engine], &[]);
+        assert_eq!(code, 3, "{engine}: {out}");
+        let goal = Json::parse(&out).unwrap();
+        assert_eq!(goal.get("verdict").unwrap().str(), Ok("UNKNOWN"));
+        let reason = goal.get("reason").unwrap().str().unwrap();
+        assert!(
+            reason.contains("A.b") && reason.contains("8 bits"),
+            "{engine}: {reason}"
+        );
+    }
+}
+
+#[test]
 fn json_is_the_same_on_a_terminal() {
     let file = CASES[0].0;
     let piped = attack(file, &["--no-confirm-vm"], &[]);
@@ -136,12 +152,16 @@ fn goal(line: &str, replay: &str) {
             &v,
             &[&base[..], &["derivation", "attack_trace", "vm_replay"]].concat(),
         ),
-        "HOLDS" | "UNKNOWN" | "UNSUPPORTED" | "VACUOUS" => exact(&v, &base),
+        "HOLDS" => exact(&v, &[&base[..], &["assumption"]].concat()),
+        "UNKNOWN" | "UNSUPPORTED" | "VACUOUS" => exact(&v, &base),
         other => panic!("unknown verdict {other}"),
     };
     text(&m["goal"]);
     number(&m["line"]);
     text(&m["reason"]);
+    if verdict == "HOLDS" {
+        assert!(text(&m["assumption"]).contains("128 bits"));
+    }
     if verdict == "ATTACK" {
         arr(&m["derivation"]).iter().for_each(|d| _ = text(d));
         trace(&m["attack_trace"]);

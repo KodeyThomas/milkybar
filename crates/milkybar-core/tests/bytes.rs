@@ -183,8 +183,16 @@ fn attack_decides_secrecy_over_byte_ranges() {
                step go { A { secret lo = s[0..8]; secret hi = s[8..16]; let h = hash(\"h\", s); } \
                reveal A -> B: lo, h; } goal secrecy A.s; goal secrecy A.hi; goal secrecy A.lo; }";
     let v = verdicts(src);
-    assert!(matches!(&v[0], Verdict::Holds(_)), "{:?}", v[0]);
-    assert!(matches!(&v[1], Verdict::Holds(_)), "{:?}", v[1]);
+    assert!(
+        matches!(&v[0], Verdict::Unknown(why) if why.contains("A.s") && why.contains("64 bits")),
+        "{:?}",
+        v[0]
+    );
+    assert!(
+        matches!(&v[1], Verdict::Unknown(why) if why.contains("A.s") && why.contains("64 bits")),
+        "{:?}",
+        v[1]
+    );
     assert!(matches!(&v[2], Verdict::Attack { .. }), "{:?}", v[2]);
 }
 
