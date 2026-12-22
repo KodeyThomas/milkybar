@@ -1,4 +1,6 @@
-use milkybar_core::attack::{AttackClaim, AttackTrace, GoalResult, Verdict, WireAction};
+use milkybar_core::attack::{
+    AttackClaim, AttackTrace, GoalResult, HOLDS_ASSUMPTION, Verdict, WireAction,
+};
 use milkybar_core::term::Value;
 
 use crate::confirm_vm::Replay;
@@ -27,6 +29,11 @@ pub(crate) fn goal(line: usize, r: &GoalResult, replay: Option<&(Replay, u16)>) 
         ("verdict", engine::kind(&r.verdict).into()),
         ("reason", engine::reason(&r.verdict).into()),
     ]);
+    if matches!(r.verdict, Verdict::Holds(_))
+        && let Json::Obj(map) = &mut out
+    {
+        map.insert("assumption".into(), HOLDS_ASSUMPTION.into());
+    }
     if let (
         Verdict::Attack {
             derivation,

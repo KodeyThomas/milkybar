@@ -1,0 +1,502 @@
+use std::collections::{BTreeMap, BTreeSet};
+
+use crate::ast::{
+    self, BinaryOp, BindingKind, Expr, ExprKind, GoalKind, LocalStmt, PrimKind, Protocol, RoleItem,
+    StepItem,
+};
+
+pub(super) const MIN_ENTROPY_BITS: u64 = 128;
+pub(super) const HOLDS_ASSUMPTION: &str =
+    "assumes independent random draws of at least 128 bits are uniform and unguessable";
+
+#[derive(Default, Clone)]
+struct Entropy {
+    sources: BTreeMap<String, u64>,
+    unknown: bool,
+    cap: Option<u64>,
+}
+
+impl Entropy {
+    fn add(&mut self, other: Self) {
+        let bound = self.max_bits().saturating_add(other.max_bits());
+        self.unknown |= other.unknown;
+        for (name, bits) in other.sources {
+            self.sources
+                .entry(name)
+                .and_modify(|old| *old = (*old).max(bits))
+                .or_insert(bits);
+        }
+        self.cap = Some(bound);
+    }
+
+    fn cap(&mut self, bits: u64) {
+        for width in self.sources.values_mut() {
+            *width = (*width).min(bits);
+        }
+        self.cap = Some(self.cap.map_or(bits, |cap| cap.min(bits)));
+    }
+
+    fn max_bits(&self) -> u64 {
+        let total = self
+            .sources
+            .values()
+            .copied()
+            .fold(0_u64, u64::saturating_add);
+        self.cap.map_or(total, |cap| total.min(cap))
+    }
+
+    fn bits(&self) -> Option<u64> {
+        (!self.unknown).then(|| self.max_bits())
+    }
+
+    fn reason(&self) -> Option<String> {
+        if self.sources.is_empty() && !self.unknown {
+            return None;
+        }
+        let bits = self.bits();
+        if bits.is_some_and(|n| n >= MIN_ENTROPY_BITS) {
+            return None;
+        }
+        let (name, width) = self
+            .sources
+            .iter()
+            .next()
+            .map(|(name, bits)| (name.as_str(), format!("{bits} bits")))
+            .unwrap_or(("an unresolved value", "unknown width".into()));
+        Some(format!(
+            "cannot establish HOLDS: `{name}` has {width} of entropy; an attacker may enumerate it"
+        ))
+    }
+}
+
+struct Analyzer<'a> {
+    proto: &'a Protocol,
+    bindings: BTreeMap<String, &'a Expr>,
+    knows: BTreeMap<String, String>,
+    received: BTreeSet<String>,
+    public: BTreeSet<String>,
+    exposed: BTreeMap<String, u64>,
+}
+
+impl<'a> Analyzer<'a> {
+    fn new(proto: &'a Protocol) -> Self {
+        let mut bindings = BTreeMap::new();
+        let mut knows = BTreeMap::new();
+        let mut received = BTreeSet::new();
+        let mut public = BTreeSet::new();
+        let mut ranges: BTreeMap<String, Vec<(u64, u64)>> = BTreeMap::new();
+        for role in &proto.roles {
+            for item in &role.items {
+                match item {
+                    RoleItem::Binding(b) => {
+                        let key = format!("{}.{}", role.name.name, b.name.name);
+                        if b.kind == BindingKind::Public {
+                            public.insert(key.clone());
+                        }
+                        bindings.insert(key, &b.value);
+                    }
+                    RoleItem::Knows(k) => {
+                        knows.insert(
+                            format!("{}.{}", role.name.name, k.var.name),
+                            format!("{}.{}", k.owner.name, k.var.name),
+                        );
+                    }
+                }
+            }
+        }
+        for step in &proto.steps {
+            for item in &step.items {
+                if let StepItem::Send(send) = item {
+                    for var in &send.vars {
+                        received.insert(format!("{}.{}", send.to.name, var.name));
+                    }
+                }
+                if let StepItem::RoleBlock(block) = item {
+                    for stmt in &block.stmts {
+                        match stmt {
+                            LocalStmt::Binding(b) => {
+                                let key = format!("{}.{}", block.role.name, b.name.name);
+                                if !bindings.contains_key(&key) {
+                                    if b.kind == BindingKind::Public {
+                                        public.insert(key.clone());
+                                    }
+                                    bindings.insert(key, &b.value);
+                                }
+                            }
+                            LocalStmt::Set(s) => {
+                                bindings
+                                    .entry(format!("{}.{}", block.role.name, s.name.name))
+                                    .or_insert(&s.value);
+                            }
+                            LocalStmt::Assert(_) => {}
+                        }
+                    }
+                }
+            }
+        }
+        for step in &proto.steps {
+            for item in &step.items {
+                if let StepItem::Send(send) = item {
+                    for var in &send.vars {
+                        let key = format!("{}.{}", send.from.name, var.name);
+                        if let Some(Expr {
+                            kind: ExprKind::Slice { expr, start, end },
+                            ..
+                        }) = bindings.get(&key)
+                            && let ExprKind::Ident(source) = &expr.kind
+                        {
+                            ranges
+                                .entry(format!("{}.{}", send.from.name, source))
+                                .or_default()
+                                .push((*start, *end));
+                        }
+                    }
+                }
+            }
+        }
+        let exposed = ranges
+            .into_iter()
+            .map(|(name, mut ranges)| {
+                ranges.sort_unstable();
+                let mut end = 0;
+                let mut bytes = 0_u64;
+                for (start, stop) in ranges {
+                    bytes = bytes.saturating_add(stop.saturating_sub(start.max(end)));
+                    end = end.max(stop);
+                }
+                (name, bytes.saturating_mul(8))
+            })
+            .collect();
+        Self {
+            proto,
+            bindings,
+            knows,
+            received,
+            public,
+            exposed,
+        }
+    }
+
+    fn name(&self, key: &str, seen: &mut BTreeSet<String>) -> Entropy {
+        if !seen.insert(key.to_string()) {
+            return Entropy {
+                unknown: true,
+                ..Entropy::default()
+            };
+        }
+        let result = if let Some(expr) = self.bindings.get(key) {
+            let (role, _) = key.split_once('.').unwrap_or(("", key));
+            self.expr(expr, role, &BTreeMap::new(), seen, key)
+        } else if let Some(target) = self.knows.get(key) {
+            self.name(target, seen)
+        } else if self.received.contains(key) {
+            Entropy::default()
+        } else if let Some((role, name)) = key.split_once('.')
+            && self
+                .proto
+                .psks
+                .iter()
+                .any(|p| p.name.name == name && p.roles.iter().any(|r| r.name == role))
+        {
+            Entropy {
+                sources: BTreeMap::from([(name.to_string(), 256)]),
+                unknown: false,
+                cap: None,
+            }
+        } else {
+            Entropy {
+                unknown: true,
+                ..Entropy::default()
+            }
+        };
+        seen.remove(key);
+        result
+    }
+
+    fn expr(
+        &self,
+        expr: &Expr,
+        role: &str,
+        locals: &BTreeMap<String, Entropy>,
+        seen: &mut BTreeSet<String>,
+        label: &str,
+    ) -> Entropy {
+        match &expr.kind {
+            ExprKind::Ident(name) => locals.get(name).cloned().unwrap_or_else(|| {
+                if name == "G" || self.proto.groups.iter().any(|g| g.generator.name == *name) {
+                    Entropy::default()
+                } else if self.proto.psks.iter().any(|p| p.name.name == *name) {
+                    Entropy {
+                        sources: BTreeMap::from([(name.clone(), 256)]),
+                        unknown: false,
+                        cap: None,
+                    }
+                } else if self.public.contains(&format!("{role}.{name}"))
+                    || self
+                        .knows
+                        .get(&format!("{role}.{name}"))
+                        .is_some_and(|key| self.public.contains(key))
+                {
+                    let key = self
+                        .knows
+                        .get(&format!("{role}.{name}"))
+                        .cloned()
+                        .unwrap_or_else(|| format!("{role}.{name}"));
+                    self.public_entropy(&key, seen)
+                } else {
+                    self.name(&format!("{role}.{name}"), seen)
+                }
+            }),
+            ExprKind::Qualified { role, var } => {
+                let key = format!("{}.{}", role.name, var.name);
+                if self.public.contains(&key) {
+                    self.public_entropy(&key, seen)
+                } else {
+                    self.name(&key, seen)
+                }
+            }
+            ExprKind::Int(_) | ExprKind::String(_) | ExprKind::Bytes(_) | ExprKind::Bool(_) => {
+                Entropy::default()
+            }
+            ExprKind::Slice { expr, start, end } => {
+                let mut out = self.expr(expr, role, locals, seen, label);
+                out.cap(end.saturating_sub(*start).saturating_mul(8));
+                out
+            }
+            ExprKind::Unary { expr, .. } => self.expr(expr, role, locals, seen, label),
+            ExprKind::Binary { op, left, right } => {
+                let mut out = self.expr(left, role, locals, seen, label);
+                let other = self.expr(right, role, locals, seen, label);
+                if *op == BinaryOp::Mul {
+                    if self.is_public(left, role) && out.reason().is_some() {
+                        return out;
+                    }
+                    if self.is_public(right, role) && other.reason().is_some() {
+                        return other;
+                    }
+                }
+                out.add(other);
+                out
+            }
+            ExprKind::Call { callee, args } if callee.name == "random" => {
+                let bits = args.first().and_then(|a| match &a.kind {
+                    ExprKind::Ident(ty) => width(ty).or_else(|| {
+                        let (prim, item) = ty.split_once('.')?;
+                        self.proto
+                            .prim(prim)
+                            .filter(|p| p.kind.types().contains(&item))
+                            .map(|p| prim_width(p.kind, item))
+                    }),
+                    ExprKind::Qualified { role, var } => self
+                        .proto
+                        .prim(&role.name)
+                        .filter(|p| p.kind.types().contains(&var.name.as_str()))
+                        .map(|p| prim_width(p.kind, &var.name)),
+                    _ => None,
+                });
+                match bits {
+                    Some(bits) => Entropy {
+                        sources: BTreeMap::from([(label.to_string(), bits)]),
+                        unknown: false,
+                        cap: None,
+                    },
+                    None => Entropy {
+                        unknown: true,
+                        ..Entropy::default()
+                    },
+                }
+            }
+            ExprKind::Call { callee, args } => {
+                let values: Vec<_> = args
+                    .iter()
+                    .map(|a| self.expr(a, role, locals, seen, label))
+                    .collect();
+                if let Some(fun) = self.proto.fns.iter().find(|f| f.name.name == callee.name) {
+                    let mut frame: BTreeMap<_, _> = fun
+                        .params
+                        .iter()
+                        .zip(values)
+                        .map(|(p, value)| (p.name.name.clone(), value))
+                        .collect();
+                    for stmt in &fun.lets {
+                        let value = self.expr(&stmt.value, role, &frame, seen, label);
+                        frame.insert(stmt.name.name.clone(), value);
+                    }
+                    return self.expr(&fun.body, role, &frame, seen, label);
+                }
+                let mut out = Entropy::default();
+                for value in values {
+                    out.add(value);
+                }
+                if let Some(bits) = callee
+                    .name
+                    .strip_prefix("u")
+                    .and_then(|n| n.parse::<u64>().ok())
+                {
+                    out.cap(bits);
+                }
+                if let Some(bits) = args.last().and_then(|a| match a.kind {
+                    ExprKind::Int(n) if callee.name.contains("expand") => Some(n.saturating_mul(8)),
+                    _ => None,
+                }) {
+                    out.cap(bits);
+                }
+                out
+            }
+        }
+    }
+
+    fn public_entropy(&self, key: &str, seen: &mut BTreeSet<String>) -> Entropy {
+        let entropy = self.name(key, seen);
+        if entropy.reason().is_some() {
+            entropy
+        } else {
+            Entropy::default()
+        }
+    }
+
+    fn is_public(&self, expr: &Expr, role: &str) -> bool {
+        let key = match &expr.kind {
+            ExprKind::Ident(name) => format!("{role}.{name}"),
+            ExprKind::Qualified { role, var } => format!("{}.{}", role.name, var.name),
+            _ => return false,
+        };
+        self.public.contains(&key)
+            || self
+                .knows
+                .get(&key)
+                .is_some_and(|target| self.public.contains(target))
+    }
+
+    fn goal(&self, goal: &GoalKind) -> Option<String> {
+        let mut seen = BTreeSet::new();
+        match goal {
+            GoalKind::Secrecy { owner, var, .. } => {
+                let key = format!("{}.{}", owner.name, var.name);
+                let entropy = self.adjust(self.name(&key, &mut seen));
+                entropy.reason().or_else(|| {
+                    entropy.sources.is_empty().then(|| format!(
+                        "cannot establish HOLDS: `{key}` has 0 bits of entropy; an attacker may enumerate it"
+                    ))
+                })
+            }
+            GoalKind::ZeroKnowledge { owner, var } => self
+                .adjust(self.name(&format!("{}.{}", owner.name, var.name), &mut seen))
+                .reason(),
+            GoalKind::Agreement {
+                verifier,
+                peer,
+                vars,
+                ..
+            } => {
+                for var in vars {
+                    if let Some(reason) = self
+                        .adjust(self.name(&format!("{}.{}", peer.name, var.name), &mut seen))
+                        .reason()
+                    {
+                        return Some(reason);
+                    }
+                }
+                self.assertions(&verifier.name, &mut seen)
+            }
+            GoalKind::Soundness {
+                verifier,
+                owner,
+                var,
+            } => self
+                .adjust(self.name(&format!("{}.{}", owner.name, var.name), &mut seen))
+                .reason()
+                .or_else(|| self.assertions(&verifier.name, &mut seen)),
+            GoalKind::Never { expr } => self.expr_reason(expr, "", &mut seen),
+        }
+    }
+
+    fn adjust(&self, mut entropy: Entropy) -> Entropy {
+        for (name, bits) in &mut entropy.sources {
+            let exposed = self.exposed.get(name).copied().unwrap_or(0);
+            if *bits > exposed {
+                *bits = bits.saturating_sub(exposed);
+            }
+        }
+        entropy
+    }
+
+    fn assertions(&self, role: &str, seen: &mut BTreeSet<String>) -> Option<String> {
+        for step in &self.proto.steps {
+            for item in &step.items {
+                if let StepItem::RoleBlock(block) = item
+                    && block.role.name == role
+                {
+                    for stmt in &block.stmts {
+                        if let LocalStmt::Assert(assertion) = stmt
+                            && let Some(reason) = self.expr_reason(&assertion.expr, role, seen)
+                        {
+                            return Some(reason);
+                        }
+                    }
+                }
+            }
+        }
+        for verify in &self.proto.verifies {
+            if verify.role.as_ref().is_some_and(|r| r.name == role) {
+                for assertion in &verify.asserts {
+                    if let Some(reason) = self.expr_reason(&assertion.expr, role, seen) {
+                        return Some(reason);
+                    }
+                }
+            }
+        }
+        None
+    }
+
+    fn expr_reason(&self, expr: &Expr, role: &str, seen: &mut BTreeSet<String>) -> Option<String> {
+        if let Some(reason) = self
+            .expr(expr, role, &BTreeMap::new(), seen, "verify")
+            .reason()
+        {
+            return Some(reason);
+        }
+        match &expr.kind {
+            ExprKind::Unary { expr, .. } | ExprKind::Slice { expr, .. } => {
+                self.expr_reason(expr, role, seen)
+            }
+            ExprKind::Binary { left, right, .. } => self
+                .expr_reason(left, role, seen)
+                .or_else(|| self.expr_reason(right, role, seen)),
+            ExprKind::Call { callee, args } if callee.name == "random" => {
+                let _ = args;
+                None
+            }
+            ExprKind::Call { args, .. } => {
+                args.iter().find_map(|a| self.expr_reason(a, role, seen))
+            }
+            _ => None,
+        }
+    }
+}
+
+fn width(ty: &str) -> Option<u64> {
+    ast::bytes_width(ty)
+        .map(|n| n.saturating_mul(8))
+        .or(match ty {
+            "Scalar" | "Point" => Some(256),
+            "Bool" => Some(1),
+            "U8" => Some(8),
+            "U16" => Some(16),
+            "U32" => Some(32),
+            "U64" => Some(64),
+            _ => None,
+        })
+}
+
+fn prim_width(kind: PrimKind, item: &str) -> u64 {
+    if kind == PrimKind::Aead && item == "Nonce" {
+        96
+    } else {
+        256
+    }
+}
+
+pub(super) fn reason(proto: &Protocol, goal: &GoalKind) -> Option<String> {
+    Analyzer::new(proto).goal(goal)
+}

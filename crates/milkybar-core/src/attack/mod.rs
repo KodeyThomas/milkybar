@@ -16,6 +16,7 @@ mod freehash;
 mod goals;
 mod know;
 mod linalg;
+mod low_entropy;
 mod oracle;
 mod report;
 mod schedule;
@@ -49,6 +50,8 @@ mod interleave_tests;
 #[cfg(test)]
 mod linalg_tests;
 #[cfg(test)]
+mod low_entropy_tests;
+#[cfg(test)]
 mod oracle_tests;
 #[cfg(test)]
 mod quotient_tests;
@@ -73,6 +76,8 @@ use crate::term::Value;
 pub use budget::{MAX_ATTACK_WORK, MAX_SECRECY_EXTRA};
 pub use declared::{TraceReplay, VmReplay};
 pub use driver::attack;
+pub const HOLDS_ASSUMPTION: &str = low_entropy::HOLDS_ASSUMPTION;
+pub const MIN_ENTROPY_BITS: u64 = low_entropy::MIN_ENTROPY_BITS;
 pub use source::{Agreement, RuleOutcome, attack_with_summary, compare, compare_rules};
 
 pub trait Schemes: std::fmt::Debug + Send + Sync {
