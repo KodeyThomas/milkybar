@@ -4,7 +4,7 @@ use milkybar_core::ast::bytes_width;
 use milkybar_lang::ast::{BinOp, Expr, Place, Stmt};
 use milkybar_lang::integer::Integer;
 use milkybar_lang::ir::{ByteOrder, FieldFn, Variant};
-use milkybar_lang::preview::{Curve, FIELD_DRAW_EXCESS, group};
+use milkybar_lang::preview::{Curve, Element, FIELD_DRAW_EXCESS, group};
 use milkybar_lang::wide::WideInt;
 use milkybar_lang::{Bits, CONTENT, IntType, Label, REINTERPRET, STD_BYTES, ast, ir};
 
@@ -15,6 +15,7 @@ use crate::{Backend, DRAW_LEN, Ty};
 const RAW: &str = "raw";
 const KEPT: &str = "kept";
 const WORD_LEN: usize = 32;
+const ELEMENT_VALUE: &str = "value";
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Repr {
@@ -26,6 +27,10 @@ pub enum Repr {
         name: String,
         modulus: Integer,
         order: ByteOrder,
+    },
+    Element {
+        name: String,
+        element: Element,
     },
     Scalar(Curve),
     Point(Curve),
@@ -257,6 +262,10 @@ impl Repr {
                         Self::Bytes(len)
                     });
                 }
+                if let Some(element) = Element::of_type(&def.name) {
+                    let name = def.name.clone();
+                    return Ok(Self::Element { name, element });
+                }
                 let fields = (def.fields.iter())
                     .map(|(name, ty)| match inside(ty, parts)? {
                         Self::Point(_) => Err(
@@ -292,6 +301,7 @@ impl Repr {
             Self::Uint(bits) | Self::Int(bits) => bits.width() as usize / 8,
             Self::Wide(int) => WORD_LEN * int.words() as usize,
             Self::Field { modulus, .. } => modulus.bit_len().div_ceil(8) as usize,
+            Self::Element { element, .. } => element.encoded_len(),
             Self::Scalar(curve) | Self::Point(curve) => {
                 Backend::of_curve(Some(*curve)).state_len(self.storage())
             }
@@ -364,7 +374,7 @@ impl Repr {
             Self::Wide(_) => Some(self.len()).filter(|&len| len <= DRAW_LEN),
             Self::Field { .. } => Some(self.len() + FIELD_DRAW_EXCESS),
             Self::Scalar(curve) => Some(curve.scalar_draw_len()),
-            Self::Point(_) | Self::Array(..) | Self::Struct { .. } => None,
+            Self::Point(_) | Self::Element { .. } | Self::Array(..) | Self::Struct { .. } => None,
         }
     }
 
@@ -430,9 +440,10 @@ impl Repr {
             Self::Int(bits) => IntType::signed(*bits).name().into(),
             Self::Wide(int) => int.to_string().into(),
             Self::Array(elem, len) => format!("[{}; {len}]", elem.source_name()).into(),
-            Self::Field { name, .. } | Self::Declared { name, .. } | Self::Struct { name, .. } => {
-                name.into()
-            }
+            Self::Field { name, .. }
+            | Self::Element { name, .. }
+            | Self::Declared { name, .. }
+            | Self::Struct { name, .. } => name.into(),
         }
     }
 
@@ -452,6 +463,7 @@ impl Repr {
                 modulus: modulus.clone(),
                 order: *order,
             },
+            Self::Element { element, .. } => Encoding::Element(element.clone()),
             Self::Array(elem, len) => Encoding::Array(Box::new(elem.encoding()), *len),
             Self::Struct {
                 variants, fields, ..
@@ -481,10 +493,12 @@ impl Repr {
             Self::Int(bits) => ast::Type::I(*bits),
             Self::Wide(int) => sized(*int),
             Self::Array(elem, len) => ast::Type::Array(Box::new(elem.ty()), (*len as u64).into()),
-            Self::Field { name, .. } | Self::Struct { name, .. } => ast::Type::Named(name.clone()),
+            Self::Field { name, .. }
+            | Self::Element { name, .. }
+            | Self::Declared { name, .. }
+            | Self::Struct { name, .. } => ast::Type::Named(name.clone()),
             Self::Scalar(curve) | Self::Point(curve) => ast::Type::Named(curve.item(&self.name())),
             Self::Bytes(len) => ast::Type::Named(typed_name(*len)),
-            Self::Declared { name, .. } => ast::Type::Named(name.clone()),
         }
     }
 
@@ -504,11 +518,8 @@ impl Repr {
                 name: curve.item("IDENTITY"),
                 span: at.0,
             },
-            Self::Field { .. } | Self::Scalar(_) | Self::Wide(_) => Expr::Int {
-                value: Integer::ZERO,
-                ty: None,
-                span: at.0,
-            },
+            Self::Field { .. } | Self::Scalar(_) | Self::Wide(_) => literal(at, Integer::ZERO),
+            Self::Element { name, .. } => element_of(at, name, literal(at, Integer::ZERO)),
             Self::Bytes(len) | Self::Declared { len, .. } => Expr::StructLit {
                 name: match self {
                     Self::Declared { name, .. } => name.clone(),
@@ -593,6 +604,38 @@ impl Repr {
             Self::Field { name, order, .. } => {
                 let read = format!("{name}::{}", from_bytes(*order).name());
                 stmts.push(decode_buffer(at, from, offset, to, self.len(), read, true));
+            }
+            Self::Element { name, element } => {
+                let words = self.len().div_ceil(WORD_LEN);
+                let raw = from.scratch();
+                let result = format!("{raw}_value");
+                let (i, offset) = offset.each(1);
+                let (word, shift) = word_and_shift(at, self.len(), &i);
+                let byte = from.release(at, from.byte(at, offset.expr(at)));
+                let byte = at.cast(byte, IntType::unsigned(Bits::B256));
+                let byte = at.binary(BinOp::Shl, byte, shift);
+                let sum = at.binary(BinOp::BitOr, at.index(raw, word.clone()), byte);
+                let zeros = Self::Array(Box::new(Self::WORD), words).zero(at);
+                let whole = if words == 1 {
+                    at.index(raw, at.int(0, Bits::B64))
+                } else {
+                    at.call(REINTERPRET.into(), at.path(&[raw]))
+                };
+                let set = at.set(at.element(&[raw], word), sum);
+                let mut body = vec![
+                    at.declare(raw, zeros),
+                    at.each(&i, self.len(), vec![set]),
+                    at.declare(&result, element_of(at, name, whole)),
+                ];
+                if matches!(from, Source::Message) {
+                    let largest = literal(at, element.largest_value());
+                    body.push(Stmt::Assert {
+                        cond: at.binary(BinOp::Le, at.path(&[&result, ELEMENT_VALUE]), largest),
+                        span: at.0,
+                    });
+                }
+                body.push(at.set(to, at.path(&[&result])));
+                stmts.push(at.block(body));
             }
             Self::Scalar(curve) => {
                 let (name, order) = (curve.item("Scalar"), curve.scalar_order());
@@ -732,7 +775,11 @@ impl Repr {
         stmts: &mut Vec<Stmt>,
     ) {
         let value = match self {
-            Self::Array(..) | Self::Struct { .. } | Self::Bytes(_) | Self::Declared { .. } => value,
+            Self::Array(..)
+            | Self::Struct { .. }
+            | Self::Element { .. }
+            | Self::Bytes(_)
+            | Self::Declared { .. } => value,
             _ => to.release(at, value),
         };
         match self {
@@ -776,6 +823,33 @@ impl Repr {
             Self::Field { order, .. } => {
                 let bytes = at.call(to_bytes(*order).name().into(), value);
                 stmts.push(encode_buffer(at, bytes, self.len(), to, offset));
+            }
+            Self::Element { .. } => {
+                let raw = to.scratch();
+                let value = Expr::Field {
+                    base: Box::new(value),
+                    field: ELEMENT_VALUE.to_string(),
+                    span: at.0,
+                };
+                let value = to.release(at, value);
+                let words = if self.len() <= WORD_LEN {
+                    Expr::ArrayLit {
+                        elements: vec![value],
+                        span: at.0,
+                    }
+                } else {
+                    at.call(REINTERPRET.into(), value)
+                };
+                let (i, offset) = offset.each(1);
+                let (word, shift) = word_and_shift(at, self.len(), &i);
+                let byte = at.binary(BinOp::Shr, at.index(raw, word), shift);
+                let byte = at.binary(BinOp::BitAnd, byte, at.int(0xff, Bits::B256));
+                let byte = at.cast(byte, IntType::unsigned(Bits::B8));
+                let set = at.set(to.element(at, offset.expr(at)), byte);
+                stmts.push(at.block(vec![
+                    at.declare(raw, words),
+                    at.each(&i, self.len(), vec![set]),
+                ]));
             }
             Self::Scalar(curve) => {
                 let bytes = at.call(to_bytes(curve.scalar_order()).name().into(), value);
@@ -836,6 +910,30 @@ impl Repr {
 /// The name of `Bytes<N>` in a typed program, whatever types its modules declare.
 fn typed_name(len: usize) -> String {
     format!("{STD_BYTES}<{len}>")
+}
+
+fn literal(at: At, value: Integer) -> Expr {
+    Expr::Int {
+        value,
+        ty: None,
+        span: at.0,
+    }
+}
+
+fn element_of(at: At, name: &str, value: Expr) -> Expr {
+    Expr::StructLit {
+        name: name.to_string(),
+        fields: vec![(ELEMENT_VALUE.to_string(), value)],
+        span: at.0,
+    }
+}
+
+fn word_and_shift(at: At, len: usize, i: &str) -> (Expr, Expr) {
+    let count = |n| at.int(n, Bits::B64);
+    let below = at.binary(BinOp::Sub, count(len - 1), at.path(&[i]));
+    let word = at.binary(BinOp::Div, below.clone(), count(WORD_LEN));
+    let byte = at.binary(BinOp::Rem, below, count(WORD_LEN));
+    (word, at.binary(BinOp::Mul, count(8), byte))
 }
 
 fn byte_array(len: usize) -> Repr {

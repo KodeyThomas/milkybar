@@ -1301,7 +1301,7 @@ test "field wrap" {
 
 ### Rings and fractions
 
-**M5. Target.** A residue's modulus is part of its type. The library declares `Residue<const M: nat>` with M ≥ 2, up to the profile limit in M22. `Residue::reduce` accepts an unsigned integer of any width and returns the canonical representative in `[0, M)`. `Residue::value` returns it as `UInt<word_bits(M)>`, which is `u256` for every M through 2²⁵⁶. `Residue::new` returns an error on a noncanonical input. The caller supplies the modulus through the expected type. A prime modulus does not give a residue type field operations.
+**M5. Target.** A residue's modulus is part of its type. The library declares `Residue<const M: nat>` with M ≥ 2, up to the profile limit in M22. `Residue::reduce` accepts an unsigned integer of any width and returns the canonical representative in `[0, M)`. `Residue::value` returns it as `UInt<word_bits(M)>`, which is `u256` for every M through 2²⁵⁶. `Residue::new` accepts the same integers and returns `Result<Residue<M>, ArithmeticError>`, with `NotCanonical` for M or more. The caller supplies the modulus through the expected type. A prime modulus does not give a residue type field operations.
 
 ```milkybar
 test "clock arithmetic" {
@@ -1313,6 +1313,8 @@ test "clock arithmetic" {
 ```
 
 `Residue<12>` and `Residue<24>` cannot be added. The library must return the mathematical residue even if the corresponding unchecked host addition would overflow. A profile unable to represent the operation must reject it explicitly.
+
+The module `std/residue.mb` declares `Residue` and the `Modular` of [M23](#runtime-moduli). `ArithmeticError` is an `enum` of `std/algebra.mb`.
 
 **M6. Target.** `Rational::new(n, d)` returns `Result<Rational<I>, ArithmeticError>`. Reduce to lowest terms, with a positive denominator and a unique zero `0/1`. A zero denominator returns `ZeroDenominator`. Arithmetic returns a result, including `DivisionByZero` for division by a zero rational and `OutOfRange` when the canonical answer cannot fit. Canonicalize before deciding that the result is out of range. Equality compares normalized values.
 
@@ -1632,7 +1634,7 @@ The modulus is xᴰ + tail[D − 1]·xᴰ⁻¹ + … + tail[0]. An element has e
 
 Every `Quotient<P>` implements `Ring` and `Module` with scalar `P::Base`. Add coefficient by coefficient. Multiply as in M9, then for each power d from 2D − 2 down to D replace c·xᵈ by −c·tail[i]·xᵈ⁻ᴰ⁺ⁱ for i from 0 through D − 1. An implementation may use a faster method, such as a number-theoretic transform, only if every observation is unchanged. `Quotient::from_coeffs` builds a value from its array.
 
-When the base implements `Field`, `Quotient<P>` also implements `Field`. `inverse(a)` uses the extended Euclidean algorithm. It returns the exact inverse if a and the modulus have no common factor and `None` otherwise. The result is correct for every modulus. That every nonzero element has an inverse holds only for an irreducible modulus and remains a property to test. A `Residue` base gives a ring without `inverse`.
+When the base implements `Field`, `Quotient<P>` also implements `Field`. `inverse(a)` uses the extended Euclidean algorithm. It returns the exact inverse if a and the modulus have no common factor and `None` otherwise. The result is correct for every modulus. That every nonzero element has an inverse holds only for an irreducible modulus and remains a property to test. A `Residue` base gives a ring without `inverse`. If the base breaks the law that every nonzero element has an inverse, `None` can also mean that the algorithm met a coefficient without one. A returned inverse is exact over any base.
 
 ```milkybar
 import "std/algebra.mb" as algebra;
@@ -1789,7 +1791,7 @@ A `Modular` also has no encoding. Send the `UInt<B>` value and rebuild it with a
 
 **M24. Target.** `Binary<const F: nat>` with F ≥ 2 is the ring of polynomials over GF(2) modulo one polynomial. Bit i of F is its coefficient of xⁱ. The degree k is `bit_len(F) - 1`. An element is an integer below 2ᵏ with the same reading of bits, stored in `UInt<256 * ((bit_len(F) + 254) / 256)>`.
 
-Addition and subtraction are bitwise exclusive or, and negation is the identity. Multiplication is the carry-free product reduced modulo F. `Binary` implements `Field` with the `inverse` of M18, which returns `None` for an element with no inverse. Only an irreducible F makes it a field, and this is a property to test. `Binary::new` rejects an integer of 2ᵏ or more, `Binary::reduce` reduces it as a polynomial and `Binary::value` returns the stored integer. It has no literals, order, bit operators or conversion to integer arithmetic.
+Addition and subtraction are bitwise exclusive or, and negation is the identity. Multiplication is the carry-free product reduced modulo F. `Binary` implements `Field` with the `inverse` of M18, which returns `None` for an element with no inverse. Only an irreducible F makes it a field, and this is a property to test. `Binary::new` accepts an unsigned integer of any width and returns `Result<Binary<F>, ArithmeticError>`, with `NotCanonical` for 2ᵏ or more. `Binary::reduce` reduces the integer as a polynomial and `Binary::value` returns the stored integer. It has no literals, order, bit operators or conversion to integer arithmetic.
 
 ```milkybar
 const AES: u256 = 0x11Bu256;
@@ -1803,7 +1805,7 @@ test "bytes of GF(256)" {
 }
 ```
 
-A format that numbers bits from the other end, such as GHASH, must reverse them explicitly.
+The module `std/binary.mb` declares `Binary`. A format that numbers bits from the other end, such as GHASH, must reverse them explicitly.
 
 ### Canonical encodings
 

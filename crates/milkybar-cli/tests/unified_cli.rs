@@ -112,6 +112,38 @@ impl Workspace {
         }
         copy
     }
+
+    fn change_payload(&self, build: &str, file: &str, from: &str, to: &str) {
+        let path = format!("{build}/{file}");
+        let before = fs::read_to_string(self.0.join(&path)).unwrap();
+        self.change(&path, from, to);
+        let digest = |text: &str| sha256_hex(text.as_bytes());
+        let recorded = digest(&before);
+        let changed = digest(&before.replace(from, to));
+        for path in self.files(build).into_keys() {
+            let name = path.file_name().unwrap().to_str().unwrap();
+            if name.ends_with(".json") && fs::read_to_string(&path).unwrap().contains(&recorded) {
+                self.change_payload(build, name, &recorded, &changed);
+            }
+        }
+    }
+
+    fn assert_unsupported_build(&self, build: &str, reason: &str) {
+        let command = format!("run {build} --unified");
+        let out = self.run(&command);
+        let err = String::from_utf8(out.stderr).unwrap();
+        assert_eq!(out.status.code(), Some(1), "{err}");
+        assert!(out.stdout.is_empty(), "nothing ran");
+        assert!(err.starts_with("error[V0004]: "), "{err}");
+        assert!(err.contains(reason), "{err}");
+        assert!(err.ends_with("\nverify unsupported\n"), "{err}");
+
+        let stream = self.stream(&command);
+        assert_eq!(statuses(&stream), ["unsupported", "skipped"], "{stream:?}");
+        assert_eq!(stream.diagnostics.len(), 1, "{stream:?}");
+        assert_eq!(stream.diagnostics[0].code, "V0004");
+        assert!(stream.diagnostics[0].message.contains(reason), "{stream:?}");
+    }
 }
 
 fn statuses(stream: &Stream) -> Vec<&str> {
@@ -2468,6 +2500,46 @@ fn fields_pass_through_all_four_commands() {
 }
 
 #[test]
+fn residues_pass_through_all_four_commands() {
+    let ws = Workspace::new("residues");
+    ws.write(
+        "clock.mb",
+        "import \"std/residue.mb\" as residue;
+type Hour = residue::Residue<12>;
+struct Shift { hours: [Hour; 2], late: bool }
+protocol Clock {
+    role Desk { let now: Hour = residue::Residue::reduce(11u8); }
+    role Wall {}
+    step tell {
+        Desk {
+            let shift = Shift { hours: [now, now + residue::Residue::reduce(3u8)], late: true };
+        }
+        Desk -> Wall: shift;
+    }
+    verify Wall { assert residue::Residue::value(shift.hours[1]) == 2; }
+}
+test \"wrap\" {
+    let hour: Hour = residue::Residue::reduce(23u8);
+    assert(residue::Residue::value(hour * hour) == 1);
+}
+",
+    );
+    ws.passes("check clock.mb --unified --all");
+    for engine in ["", " --interpreter"] {
+        let tested = ws.passes(&format!("test clock.mb --unified{engine}"));
+        assert!(tested.ends_with("1 test(s) passed, 0 failed\n"));
+    }
+    let transcript = ws.passes("run clock.mb --unified");
+    assert!(transcript.contains("Desk -> Wall send shift: 0b0201\n"));
+    ws.passes("build clock.mb --unified --out o");
+    assert_eq!(ws.passes("run o/Clock --unified"), transcript);
+    let nested = ws.selected("o/Clock").join("Clock.manifest.json");
+    let nested = fs::read_to_string(nested).unwrap();
+    let layout = "\"encoding\": \"{hours: [residue-0xc-be; 2], late: bool-u8}\", \"len\": 3";
+    assert!(nested.contains(layout), "{nested}");
+}
+
+#[test]
 fn a_build_reads_messages_of_an_imported_field_and_a_field_named_bool() {
     let ws = Workspace::new("field-names");
     ws.write(
@@ -4448,6 +4520,54 @@ fn c62_an_unknown_or_inconsistent_build_never_runs() {
 }
 
 #[test]
+fn d5_5_an_unknown_entry_manifest_format_is_unsupported() {
+    let ws = Workspace::new("entry-format");
+    ws.passes("build approval.mb --unified --out o");
+    ws.copy_selected("o/Approval", "protocol");
+    assert_eq!(ws.passes("run protocol --unified"), TRANSCRIPT);
+    ws.change_payload(
+        "protocol",
+        "Server.mbvm.Server_verify.manifest.json",
+        "milkybar-lower-manifest-3",
+        "milkybar-lower-manifest-5",
+    );
+    let reason = "unsupported manifest format `milkybar-lower-manifest-5`";
+    ws.assert_unsupported_build("protocol", reason);
+
+    ws.write("inc.mb", "pub fn inc(x: u64) -> u64 { return x + 1u64; }\n");
+    ws.passes("build inc.mb --unified --entry inc --out o");
+    ws.copy_selected("o/inc", "function");
+    ws.assert_unsupported_build("function", "is a function build");
+    ws.change_payload(
+        "function",
+        "inc.mbvm.manifest.json",
+        "milkybar-lower-manifest-2",
+        "milkybar-lower-manifest-5",
+    );
+    ws.assert_unsupported_build("function", reason);
+}
+
+#[test]
+fn d5_5_an_unknown_source_map_format_is_unsupported() {
+    let ws = Workspace::new("map-format");
+    ws.passes("build approval.mb --unified --out o");
+    ws.copy_selected("o/Approval", "copy");
+    assert_eq!(ws.passes("run copy --unified"), TRANSCRIPT);
+    let map = "Server.mbvm.map.json";
+    let formats = ["milkybar-lower-map-1", "milkybar-lower-map-3"];
+    ws.change(&format!("copy/{map}"), formats[0], formats[1]);
+    let stream = ws.stream("run copy --unified");
+    assert_eq!(statuses(&stream), ["failed", "skipped"], "{stream:?}");
+
+    ws.copy_selected("o/Approval", "copy");
+    ws.change_payload("copy", map, formats[0], formats[1]);
+    ws.assert_unsupported_build(
+        "copy",
+        "unsupported source map format `milkybar-lower-map-3`",
+    );
+}
+
+#[test]
 fn a_build_shares_one_source_map_per_artifact_and_reads_older_ones() {
     const ENTRIES: [(&str, &str); 3] = [
         ("Client", "Client_step_submit_0"),
@@ -4628,6 +4748,150 @@ fn an_unreadable_root_ends_a_complete_stream() {
     assert_eq!(stream.diagnostics[0].site, None);
 }
 
+const FAULTS: &str = "enum Answer { Yes, No(u8) }
+struct Nothing {}
+protocol Faults {
+    role A { public x: u8 = 5; }
+    role B { knows A.x; }
+    step ask { A { let q: [u16; 2] = [1, 2]; let n = Nothing {}; } A -> B: q; A -> B: n; }
+    step reply { B { let r = Answer::Yes; let last = q[0]; } B -> A: r; }
+    step end { A { let q2 = q[0]; } A -> B: q2; }
+    verify B { assert q[0] == 1; }
+}
+";
+
+#[test]
+fn a_fault_changes_each_delivery_of_its_name_from_source_and_build() {
+    let ws = Workspace::new("faults");
+    ws.write("f.mb", FAULTS);
+    ws.passes("build f.mb --unified --out o");
+    let run = |faults: &str, code| {
+        let [source, build] = ["f.mb", "o/Faults"].map(|root| {
+            let out = ws.run(&format!("run {root} --unified {faults}"));
+            assert_eq!(
+                out.status.code(),
+                Some(code),
+                "{root} {faults}: {}",
+                text(&out)
+            );
+            String::from_utf8(out.stdout).unwrap()
+        });
+        assert_eq!(source, build, "{faults}");
+        source
+    };
+    let sent = |step: &str, value: &str| format!("  [{step}] {value}\n");
+    let q = sent("ask", "A -> B send q: 00000002  (TAMPERED, sent 00010002)");
+    let n = sent("ask", "A -> B send n: ");
+    let r = sent(
+        "reply",
+        "B -> A send r: 0000000100  (TAMPERED, sent 00000000)",
+    );
+    let q2 = sent("end", "A -> B send q2: 0001");
+    let failed = "  verify B: FAIL\n";
+    assert_eq!(
+        run("--tamper q --tamper r", 1),
+        format!("protocol Faults\n{q}{n}{r}{q2}{failed}")
+    );
+    let q = sent("ask", "A -> B send q: DROPPED");
+    let r = sent("reply", "B -> A send r: NOT SENT");
+    let q2 = sent("end", "A -> B send q2: NOT SENT");
+    let not_run = "  verify B: NOT RUN\n";
+    assert_eq!(
+        run("--tamper q --drop q", 1),
+        format!("protocol Faults\n{q}{n}{r}{q2}{not_run}")
+    );
+
+    for root in ["f.mb", "o/Faults"] {
+        for (fault, message) in [
+            ("--tamper x", "no step sends a message `x`"),
+            ("--drop missing", "no step sends a message `missing`"),
+            (
+                "--tamper n",
+                "`n` cannot be tampered with: its type has only one value",
+            ),
+        ] {
+            let stream = ws.stream(&format!("run {root} --unified {fault}"));
+            assert_eq!(stream.status("execute"), "failed", "{root} {fault}");
+            assert_eq!(stream.diagnostics[0].code, "L0461", "{root} {fault}");
+            assert_eq!(stream.diagnostics[0].message, message, "{root}");
+        }
+    }
+}
+
+#[test]
+fn a_trace_shows_the_bindings_and_the_gas_of_a_session() {
+    let ws = Workspace::new("trace");
+    ws.write("f.mb", FAULTS);
+    let out = ws.run("run f.mb --unified --trace");
+    assert_eq!(out.status.code(), Some(0), "{}", text(&out));
+    let stdout = String::from_utf8(out.stdout).unwrap();
+    let bindings = "  role A:
+    n =\x20
+    q = 00010002
+    q2 = 0001
+    r = 00000000
+    x = 05
+  role B:
+    last = 0001
+    n =\x20
+    q = 00010002
+    q2 = 0001
+    r = 00000000
+    x = 05
+  verify B: PASS
+";
+    assert!(stdout.ends_with(bindings), "{stdout}");
+    let gas: Vec<(u64, String)> = (String::from_utf8(out.stderr).unwrap().lines())
+        .map(|line| {
+            let mut words = line.strip_prefix("  gas ").unwrap().split_whitespace();
+            let gas = words.next().unwrap().parse().unwrap();
+            (gas, words.next().unwrap().to_string())
+        })
+        .collect();
+    let ((total, last), entries) = gas.split_last().unwrap();
+    assert_eq!((last.as_str(), entries.len()), ("total", 9), "{gas:?}");
+    assert_eq!(entries.iter().map(|(gas, _)| gas).sum::<u64>(), *total);
+    assert!(entries.iter().all(|(gas, _)| *gas > 0), "{gas:?}");
+    let last = &entries.last().unwrap().1;
+    assert_eq!(last, "B_verify");
+
+    ws.write(
+        "none.mb",
+        "protocol None {
+            group G = Secp256k1 encoding sec1_compressed hash sha256;
+            role A { let o = G - G; let p = o + G; }
+        }",
+    );
+    let trace = ws.passes("run none.mb --unified --trace");
+    let generator = "0279be667ef9dcbbac55a06295ce870b07029bfcdb2dce28d959f2815b16f81798";
+    let bindings = format!("  role A:\n    o = the identity point\n    p = {generator}\n");
+    assert_eq!(trace, format!("protocol None\n{bindings}"));
+}
+
+#[test]
+fn a_trace_counts_an_entry_that_draws_on_demand_once() {
+    let ws = Workspace::new("trace-draws");
+    ws.write(
+        "d.mb",
+        "protocol D {
+            role A {}
+            role B {}
+            step s {
+                A { let mut sum = 0u8; for i in 0..3 { let k = random(bool); if k { sum = sum | 1; } } }
+                A -> B: sum;
+            }
+        }",
+    );
+    let out = ws.run(&format!(
+        "run d.mb --unified --trace --seed 0x{}",
+        "5a".repeat(32)
+    ));
+    let stderr = String::from_utf8(out.stderr.clone()).unwrap();
+    assert_eq!(out.status.code(), Some(0), "{}", text(&out));
+    let entries = stderr.lines().filter(|l| l.ends_with(" A_step_s_0"));
+    assert_eq!(entries.count(), 1, "{stderr}");
+}
+
 #[test]
 fn inspection_shows_the_plan_and_the_releases() {
     let ws = Workspace::new("inspect");
@@ -4675,8 +4939,13 @@ fn usage_errors_precede_any_file_access_and_stream() {
             "`--contracts` cannot change a finished build",
         ),
         (
-            "run absent.mb --unified --json --tamper x",
-            "`--tamper` is not available with --unified",
+            "run absent.mb --unified --json --unchecked",
+            "`--unchecked` is not available with --unified",
+        ),
+        ("run . --unified --trace", "`--trace` needs the source"),
+        (
+            "test absent.mb --unified --json --fuel 5",
+            "`--fuel` needs --interpreter",
         ),
         (
             "check absent.mb --unified --json --profile default",
