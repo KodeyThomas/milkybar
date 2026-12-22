@@ -481,6 +481,74 @@ fn f(k: secret u256) -> u256 {{
 }
 
 #[test]
+fn c91_every_sink_is_reported_directly_and_through_an_imported_function() {
+    let sinks = [
+        ("u8", "if k == 1 { }", "L0401", "k == 1"),
+        ("u8", "let x = k == 1 && q == 1;", "L0401", "k == 1"),
+        ("u8", "let x = k == 1 || q == 1;", "L0401", "k == 1"),
+        ("u64", "for i in 0..k { }", "L0401", "k"),
+        ("u8", "assert k == 1;", "L0408", "k == 1"),
+        ("u64", "let a = [0u8; 4]; let x = a[k];", "L0403", "k"),
+        ("u64", "let mut a = [0u8; 4]; a[k] = 1;", "L0403", "k"),
+        (
+            "u64",
+            "let b: bytes = b\"ab\"; let x = len(b[0..k]);",
+            "L0403",
+            "k",
+        ),
+        ("u8", "let x = k / q;", "L0404", "k"),
+        ("u8", "let x = q % k;", "L0404", "k"),
+        ("F", "let x = q / k;", "L0427", "k"),
+        ("F", "let x = inv(k);", "L0427", "k"),
+        ("u8", "let x = q << k;", "L0405", "k"),
+        ("u8", "let x = q >> k;", "L0405", "k"),
+        ("u8", "let x = k < q;", "L0405", "k < q"),
+        ("u8", "let x = q >= k;", "L0405", "q >= k"),
+        ("bytes", "let x = k == q;", "L0406", "k == q"),
+        ("u8", "let x = k + q;", "L0422", "k + q"),
+        ("u8", "let x = q - k;", "L0422", "q - k"),
+        ("u8", "let x = k * q;", "L0422", "k * q"),
+        ("i8", "let x = -k;", "L0422", "-k"),
+        ("u16", "let x = k as u8;", "L0422", "k as u8"),
+        (
+            "u256",
+            "let x = p::prim_fmul(k, q, q);",
+            "L0407",
+            "p::prim_fmul(k, q, q)",
+        ),
+        ("u8", "let x: public u8 = k;", "L0409", "k"),
+    ];
+    let text = |files: Files, span: Span| {
+        let sources: Vec<_> = files.iter().map(|(_, source)| *source).collect();
+        sources.join("\n")[span.start..span.end].to_string()
+    };
+    for (ty, body, code, site) in sinks {
+        let imports = "import \"std/prims.mb\" as p; pub field F = 17;";
+        let direct = format!("{imports} fn sink(k: secret {ty}, q: {ty}) {{ {body} }}");
+        let found = unified(&[("main.mb", &direct)]);
+        assert_eq!(found.len(), 1, "{body}: {found:?}");
+        assert_eq!(found[0].code, code, "{body}: {found:?}");
+        let span = found[0].span;
+        assert_eq!(&direct[span.start..span.end], site, "{body}");
+
+        let library = format!("{imports} pub fn sink(k: {ty}, q: {ty}) {{ {body} }}");
+        let own = if ty == "F" { "lib::F" } else { ty };
+        let root = format!(
+            "import \"lib.mb\" as lib; fn f(k: secret {own}, q: {own}) {{ lib::sink(k, q); }}"
+        );
+        let files = [("main.mb", root.as_str()), ("lib.mb", library.as_str())];
+        let found = unified(&files);
+        assert_eq!(found.len(), 1, "{body}: {found:?}");
+        assert_eq!(found[0].code, codes::SECRET_IN_CALLEE, "{body}: {found:?}");
+        assert_eq!(text(&files, found[0].span), "lib::sink(k, q)");
+        let related: Vec<_> = (found[0].notes.iter())
+            .filter_map(|(_, span)| span.map(|span| text(&files, span)))
+            .collect();
+        assert!(related.iter().any(|r| r == site), "{body}: {related:?}");
+    }
+}
+
+#[test]
 fn e10_every_function_test_and_property_is_checked() {
     let leak = "let made: secret u8 = 1; if made == 1 { }";
     for item in [

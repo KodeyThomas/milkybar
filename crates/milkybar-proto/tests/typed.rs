@@ -462,6 +462,69 @@ fn integer_tests_agree_on_the_interpreter_and_the_vm() {
 }
 
 #[test]
+fn c12_a_constant_overflow_is_an_error_and_a_wrapping_one_is_zero() {
+    let checked = "const SUM: u8 = 255u8 + 1u8;";
+    let errors = load(checked).unwrap_err().diagnostics;
+    let [error] = errors.as_slice() else {
+        panic!("{errors:?}");
+    };
+    assert_eq!(error.code, codes::CONST_OVERFLOW);
+    assert_eq!(text(checked, error.span), "255u8 + 1u8");
+    let wrapping = "const SUM: u8 = 255u8 +% 1u8; test \"t\" { assert SUM == 0; }";
+    assert_eq!(test_ends(wrapping), [(None, "")]);
+}
+
+#[test]
+fn c27_a_field_wraps_on_the_interpreter_and_the_vm() {
+    let source = "field F = 17u256;
+        fn advance(x: F) -> F { return x + 3; }
+        test \"field wrap\" { let before: F = 16; assert(advance(before) == 2); }";
+    assert_eq!(test_ends(source), [(None, "")]);
+}
+
+#[test]
+fn c95_c96_built_in_results_agree_on_the_interpreter_and_the_vm() {
+    let source = "test \"built-in results\" {
+            let sum = checked_add(255u8, 1);
+            assert(!sum.ok && sum.v == 0);
+            assert(checked_sub(0u16, 1).v == 65535);
+            assert(saturating_add(250u8, 10) == 255);
+            assert(saturating_sub(3u8, 10) == 0);
+            assert(select(false, 7u8, 9) == 9);
+            assert(len([1u8, 2, 3]) == 3);
+        }
+        test \"a local\" { let select = 1u64; assert select(true, 1u64, select) == 1; }
+        test \"both arguments\" { let z = 0u64; assert select(true, 1u64, 1u64 / z) == 1; }";
+    let trap = (Some(TrapKind::DivisionByZero), "1u64 / z");
+    assert_eq!(test_ends(source), [(None, ""), (None, ""), trap]);
+}
+
+#[test]
+fn c97_field_functions_agree_on_the_interpreter_and_the_vm() {
+    let source = "field F = 17u256;
+        field Q = 3329u256;
+        test \"roots\" {
+            let square: F = 2; let other: F = 3;
+            let root = sqrt(square); let none = sqrt(other);
+            assert root.ok && root.v == 6 && !none.ok && none.v == 0;
+        }
+        test \"zero\" {
+            let zero: F = 0; let none = try_inv(zero); let large = F::from_u256(17u256);
+            assert !none.ok && none.v == 0 && !large.ok && large.v == 0;
+        }
+        test \"bytes\" {
+            let x: Q = 258;
+            assert to_be_bytes(x) == [1, 2] && to_le_bytes(x) == [2, 1];
+        }
+        test \"no inverse\" { let zero: F = 0; assert inv(zero) == 0; }";
+    let trap = (Some(TrapKind::DivisionByZero), "inv(zero)");
+    assert_eq!(
+        test_ends(source),
+        [(None, ""), (None, ""), (None, ""), trap]
+    );
+}
+
+#[test]
 fn malformed_integer_plans_fail_validation() {
     use milkybar_lang::Type;
     use milkybar_lang::ir::{Expr, Stmt};
@@ -1400,6 +1463,75 @@ fn malformed_statement_plans_fail_validation() {
 
 fn signed(bits: Bits) -> IntType {
     IntType::signed(bits)
+}
+
+#[test]
+fn c146_every_signed_width_has_the_same_edges_in_constants_and_at_run_time() {
+    for bits in WIDTHS {
+        let int = signed(bits);
+        let (ty, unsigned) = (&int.to_string(), &bits.to_string());
+        let min = int.value(int.min()).to_string();
+        let max = int.value(int.max()).to_string();
+        let below = format!("{}9", min.strip_suffix('8').unwrap());
+        let above = min.strip_prefix('-').unwrap().to_string();
+        for (ty, initializer, code) in [
+            (ty, below, codes::OUT_OF_RANGE),
+            (ty, above, codes::OUT_OF_RANGE),
+            (ty, format!("{min} - 1"), codes::CONST_OVERFLOW),
+            (ty, format!("{max} + 1"), codes::CONST_OVERFLOW),
+            (ty, format!("-({min}{ty})"), codes::CONST_OVERFLOW),
+            (ty, format!("{min} / -1"), codes::CONST_OVERFLOW),
+            (
+                unsigned,
+                format!("-1{ty} as {unsigned}"),
+                codes::CONST_CAST_OVERFLOW,
+            ),
+        ] {
+            let source = format!("const C: {ty} = {initializer};");
+            let errors = load(&source).unwrap_err().diagnostics;
+            let [error] = errors.as_slice() else {
+                panic!("{source}: {errors:?}");
+            };
+            assert_eq!(error.code, code, "{source}");
+            assert_eq!(text(&source, error.span), initializer);
+        }
+
+        let mut source = format!(
+            "const LOW: {int} = {min}; const HIGH: {int} = {max};
+             const REST: {int} = {min} % -1; const NEXT: {int} = {min} -% 1;
+             test \"edges\" {{
+                 let low = {min}{int};
+                 assert low == LOW && low % -1 == 0 && low -% 1 == HIGH;
+                 assert REST == 0 && NEXT == HIGH;
+             }}\n"
+        );
+        let traps = [
+            "low - 1".to_string(),
+            "high + 1".to_string(),
+            "-low".to_string(),
+            "low / -1".to_string(),
+            format!("minus as {bits}"),
+        ];
+        for operation in &traps {
+            source += &format!(
+                "test \"t\" {{ let low = LOW; let high = HIGH; let minus = -1{int};
+                     let x = {operation}; assert true; }}\n"
+            );
+        }
+        let overflow = Some(TrapKind::ArithmeticOverflow);
+        let trapped = traps.iter().map(|site| (overflow, site.as_str()));
+        let expected: Vec<_> = [(None, "")].into_iter().chain(trapped).collect();
+        assert_eq!(test_ends(&source), expected, "{int}");
+    }
+    for operation in ["x << 1u8", "~x"] {
+        let source = format!("fn f(x: i8) {{ let y = {operation}; }}");
+        let errors = load(&source).unwrap_err().diagnostics;
+        let [error] = errors.as_slice() else {
+            panic!("{source}: {errors:?}");
+        };
+        assert_eq!(error.code, codes::TYPE_MISMATCH, "{source}");
+        assert_eq!(text(&source, error.span), operation);
+    }
 }
 
 #[test]
