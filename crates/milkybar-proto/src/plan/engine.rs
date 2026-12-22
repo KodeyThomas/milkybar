@@ -265,9 +265,7 @@ impl<'a> Translator<'a> {
             self.setup(*role, item, &mut items[*role])?;
         }
         let mut steps = Vec::with_capacity(self.protocol.steps.len());
-        let roles: Vec<_> = (self.protocol.roles.iter())
-            .map(|role| role.name.clone())
-            .collect();
+        let roles = self.declared_roles();
         for step in &self.protocol.steps {
             let mut actions = Vec::with_capacity(step.actions.len());
             for action in &step.actions {
@@ -460,6 +458,11 @@ impl<'a> Translator<'a> {
             "equal" => Some(BinOp::Eq),
             _ => None,
         }
+    }
+
+    fn declared_roles(&self) -> Vec<String> {
+        let roles = self.protocol.roles.iter();
+        roles.map(|role| role.name.clone()).collect()
     }
 
     fn role(&self, role: RoleRef) -> Ident {

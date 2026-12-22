@@ -142,6 +142,45 @@ fn a_converted_example_keeps_its_verdicts() {
     assert!(failures.is_empty(), "{}", failures.join("\n"));
 }
 
+/// The exit of a scan, and each goal with its verdict. The reasons of the VM engine quote the
+/// program that it reads.
+fn decided(report: &Report) -> Result<(Option<i32>, Vec<[Option<Json>; 2]>), String> {
+    let goals = report.goals.lines().map(|goal| match Json::parse(goal)? {
+        Json::Obj(mut goal) => Ok(["goal", "verdict"].map(|field| goal.remove(field))),
+        other => Err(format!("{other} is not a goal")),
+    });
+    Ok((report.exit, goals.collect::<Result<_, String>>()?))
+}
+
+#[test]
+fn signatures_and_encapsulation_keep_their_verdicts_on_every_engine() {
+    for name in [
+        "kem_static",
+        "kem_static_mlkem",
+        "kem_unsigned",
+        "signed_dh",
+        "signed_dh_bip340",
+        "signed_kem",
+        "signed_kem_ecdsa",
+        "unbound_dh",
+        "unbound_dh_bip340",
+    ] {
+        for engine in ["ast", "vm", "both"] {
+            let old = format!("{OLD_TEXTS}/primitives/{name}.mb");
+            let new = format!("examples/primitives/{name}.mb");
+            let old = scan(&old, &["--engine", engine]).and_then(|old| decided(&old));
+            let new = scan(&new, &["--unified", "--engine", engine]).and_then(|new| decided(&new));
+            let (_, goals) = old.as_ref().expect("a scan");
+            assert!(!goals.is_empty(), "{name}: {engine}");
+            assert!(
+                goals.iter().flatten().all(Option::is_some),
+                "{name}: {engine}"
+            );
+            assert_eq!(old, new, "{name}: {engine}");
+        }
+    }
+}
+
 #[test]
 fn only_a_position_and_the_replayed_program_may_change_in_a_verdict() {
     let holds = r#"{"goal":"secrecy A.x","line":4,"reason":"masked","verdict":"HOLDS"}"#;

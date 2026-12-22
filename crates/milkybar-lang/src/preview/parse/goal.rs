@@ -1,14 +1,13 @@
 use milkybar_source::scan::TokenKind;
 
-use super::{Parser, integer, unsupported};
-use crate::ast::{Stmt, Type};
+use super::{Parser, integer};
+use crate::ast::Stmt;
 use crate::codes;
 use crate::preview::{
-    Claim, Goal, HeldValue, Leak, MAX_SESSIONS, Name, Network, Step, Threat, TokenRole,
+    Claim, Compromise, Corrupt, Goal, HeldValue, Leak, MAX_SESSIONS, Name, Network, Threat,
+    TokenRole,
 };
 use crate::span::{Diagnostic, Span};
-
-type Steps = [Step<Stmt, Type>];
 
 fn bad_setting(message: impl Into<String>, at: Span) -> Diagnostic {
     Diagnostic::error(codes::BAD_THREAT, message, at)
@@ -17,13 +16,12 @@ fn bad_setting(message: impl Into<String>, at: Span) -> Diagnostic {
 impl Parser<'_> {
     pub(super) fn threat_and_goals(
         &mut self,
-        steps: &Steps,
     ) -> Result<(Option<Threat>, Vec<Goal<Stmt>>), Diagnostic> {
         let mut threat = None;
         let mut goals = Vec::new();
         loop {
             if (threat.is_some() || goals.is_empty()) && self.word("threat") {
-                let block = self.threat(steps)?;
+                let block = self.threat()?;
                 if threat.is_some() {
                     return Err(Diagnostic::error(
                         codes::DUPLICATE_THREAT,
@@ -33,14 +31,14 @@ impl Parser<'_> {
                 }
                 threat = Some(block);
             } else if self.word("goal") {
-                goals.push(self.goal(steps)?);
+                goals.push(self.goal()?);
             } else {
                 return Ok((threat, goals));
             }
         }
     }
 
-    fn threat(&mut self, steps: &Steps) -> Result<Threat, Diagnostic> {
+    fn threat(&mut self) -> Result<Threat, Diagnostic> {
         let start = self.previous();
         let mut threat = Threat {
             sessions: Vec::new(),
@@ -53,14 +51,14 @@ impl Parser<'_> {
         };
         self.expect(&TokenKind::LBrace, "`{`")?;
         while !self.eat(&TokenKind::RBrace) {
-            self.setting(&mut threat, steps)?;
+            self.setting(&mut threat)?;
             self.expect(&TokenKind::Semicolon, "`;`")?;
         }
         threat.extent = start.merge(self.previous());
         Ok(threat)
     }
 
-    fn setting(&mut self, threat: &mut Threat, steps: &Steps) -> Result<(), Diagnostic> {
+    fn setting(&mut self, threat: &mut Threat) -> Result<(), Diagnostic> {
         let start = self.span();
         if self.word("sessions") {
             loop {
@@ -96,20 +94,27 @@ impl Parser<'_> {
             return self.once(&mut threat.rom_programmable, extent, "rom", start);
         }
         if self.word("corrupt") {
-            loop {
-                threat.corrupt.push(self.named("a role name")?);
-                if !self.eat(&TokenKind::Comma) {
-                    let at = self.span();
-                    return self.refuse_timing(at, steps);
-                }
+            let mut roles = vec![self.named("a role name")?];
+            while self.eat(&TokenKind::Comma) {
+                roles.push(self.named("a role name")?);
             }
+            let after_step = self.after_step()?;
+            threat.corrupt.push(Corrupt {
+                roles,
+                after_step,
+                extent: start.merge(self.previous()),
+            });
+            return Ok(());
         }
         if self.word("leak") {
             let value = self.held_value()?;
-            let extent = start.merge(self.previous());
-            threat.leaks.push(Leak { value, extent });
-            let at = self.span();
-            return self.refuse_timing(at, steps);
+            let after_step = self.after_step()?;
+            threat.leaks.push(Leak {
+                value,
+                after_step,
+                extent: start.merge(self.previous()),
+            });
+            return Ok(());
         }
         let settings = "`sessions`, `network`, `corrupt`, `leak`, `interleave` or `rom`";
         if let TokenKind::Ident(word) = self.kind() {
@@ -158,9 +163,9 @@ impl Parser<'_> {
         Ok(count)
     }
 
-    fn goal(&mut self, steps: &Steps) -> Result<Goal<Stmt>, Diagnostic> {
+    fn goal(&mut self) -> Result<Goal<Stmt>, Diagnostic> {
         let start = self.previous();
-        let claim = self.goal_claim(steps)?;
+        let claim = self.goal_claim()?;
         self.expect(&TokenKind::Semicolon, "`;`")?;
         Ok(Goal {
             claim,
@@ -168,11 +173,11 @@ impl Parser<'_> {
         })
     }
 
-    fn goal_claim(&mut self, steps: &Steps) -> Result<Claim<Stmt>, Diagnostic> {
+    fn goal_claim(&mut self) -> Result<Claim<Stmt>, Diagnostic> {
         if self.word("secrecy") {
             let value = self.held_value()?;
-            self.refuse_suffix(steps)?;
-            return Ok(Claim::Secrecy(value));
+            let compromise = self.compromise()?;
+            return Ok(Claim::Secrecy { value, compromise });
         }
         if self.word("agreement") {
             let verifier = self.named("a role name")?;
@@ -254,45 +259,31 @@ impl Parser<'_> {
         )
     }
 
-    fn refuse_suffix(&mut self, steps: &Steps) -> Result<(), Diagnostic> {
-        let start = self.span();
-        let healing = self.word("healing");
-        if !healing && !self.word("forward") {
-            if self.at_word("after") {
-                let error = self.unfit("`;`, `forward` or `healing`");
-                return Err(
-                    error.with_help("write `forward after step s` or `healing after step s`")
-                );
-            }
-            return Ok(());
+    fn compromise(&mut self) -> Result<Option<Compromise>, Diagnostic> {
+        if self.word("forward") {
+            let after_step = self.after_step()?;
+            return Ok(Some(Compromise::Forward { after_step }));
+        }
+        if self.word("healing") {
+            let Some(after_step) = self.after_step()? else {
+                return Err(self.unfit("`after step` and the name of a step"));
+            };
+            return Ok(Some(Compromise::Healing { after_step }));
         }
         if self.at_word("after") {
-            return self.refuse_timing(start, steps);
+            let error = self.unfit("`;`, `forward` or `healing`");
+            return Err(error.with_help("write `forward after step s` or `healing after step s`"));
         }
-        if healing {
-            return Err(self.unfit("`after step` and the name of a step"));
-        }
-        (self.module.unsupported).push(unsupported("a `forward` goal", start));
-        Ok(())
+        Ok(None)
     }
 
-    fn refuse_timing(&mut self, start: Span, steps: &Steps) -> Result<(), Diagnostic> {
+    fn after_step(&mut self) -> Result<Option<Name>, Diagnostic> {
         if !self.word("after") {
-            return Ok(());
+            return Ok(None);
         }
         if !self.word("step") {
             return Err(self.unfit("`step`"));
         }
-        let step = self.named("a step name")?;
-        if steps.iter().all(|s| s.name != step.text) {
-            self.module.misnamed.push(Diagnostic::error(
-                codes::UNKNOWN_HOLDER,
-                format!("unknown step `{}`", step.text),
-                step.span,
-            ));
-        }
-        let extent = start.merge(step.span);
-        (self.module.unsupported).push(unsupported("a compromise after a step", extent));
-        Ok(())
+        self.named("a step name").map(Some)
     }
 }

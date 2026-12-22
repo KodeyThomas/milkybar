@@ -743,8 +743,8 @@ protocol manifest `DIR/<Protocol>.manifest.json`
   `never`, the `roles` and `vars` it names, `injective`, `forward`, protocol
   `line`) and `threat` (`null` without a block; `sessions` per `role`,
   `network`, `passive`, `corrupt`, `leaks` with `owner`, `var`,
-  `after_step`). For a unified root, `interleave`, `rom programmable` and `never` have no field
-  that holds them, so `Direct::unrecorded` lists them and there is no manifest (O9);
+  `after_step`). For a unified root, `interleave`, `rom programmable`, `never`, a `corrupt`
+  after a step and the step of a goal have no field that holds them, so `Direct::unrecorded` lists them and there is no manifest (O9);
 - `files`: each source file's `path` (its file name), its range `start`..`end`
   in WS17's global offset space and its `sha256`: the root file at 0, then the
   imports of a mixed module in load order;

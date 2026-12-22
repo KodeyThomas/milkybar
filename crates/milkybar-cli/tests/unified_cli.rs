@@ -2023,9 +2023,15 @@ fn schnorr_with_goals() -> String {
 fn c124_goals_change_no_run_and_a_build_records_them() {
     let ws = Workspace::new("goals");
     let seed = format!("--seed 0x{}", "00".repeat(32));
-    let source = schnorr_with_goals();
+    let plain = schnorr_with_goals().replace(GOALS, "}\n");
+    let source = schnorr_with_goals()
+        .replace(
+            "leak Prover.X;",
+            "leak Prover.X; leak Prover.x after step commit;",
+        )
+        .replace("goal secrecy Prover.x;", "goal secrecy Prover.x forward;");
     ws.write("goals.mb", &source);
-    ws.write("plain.mb", &source.replace(GOALS, "}\n"));
+    ws.write("plain.mb", &plain);
     let run = |root: &str| ws.passes(&format!("run {root} --unified {seed}"));
     let expected = run("plain.mb");
     assert!(
@@ -2041,12 +2047,13 @@ fn c124_goals_change_no_run_and_a_build_records_them() {
     let nested = fs::read_to_string(copy.join("Schnorr.manifest.json")).unwrap();
     let words = nested.split_whitespace().collect::<Vec<_>>().join(" ");
     for recorded in [
-        "\"kind\": \"secrecy\", \"roles\": [\"Prover\"], \"vars\": [\"x\"]",
+        "\"kind\": \"secrecy\", \"roles\": [\"Prover\"], \"vars\": [\"x\"], \"injective\": false, \"forward\": true",
         "\"kind\": \"soundness\", \"roles\": [\"Verifier\", \"Prover\"], \"vars\": [\"x\"]",
         "\"vars\": [\"X\", \"R\", \"c\", \"Bool\"], \"injective\": true",
         "\"role\": \"Verifier\", \"sessions\": 2",
         "\"network\": \"active\", \"passive\": false",
         "\"owner\": \"Prover\", \"var\": \"X\", \"after_step\": null",
+        "\"owner\": \"Prover\", \"var\": \"x\", \"after_step\": \"commit\"",
     ] {
         assert!(words.contains(recorded), "{recorded}\n{words}");
     }
@@ -2056,7 +2063,9 @@ fn c124_goals_change_no_run_and_a_build_records_them() {
         ("\"kind\": \"secrecy\"", "\"kind\": \"privacy\""),
         ("\"kind\": \"secrecy\"", "\"kind\": \"agreement\""),
         ("\"forward\": false", "\"forward\": true"),
-        ("\"after_step\": null", "\"after_step\": \"commit\""),
+        ("\"forward\": true", "\"forward\": \"first\""),
+        ("\"after_step\": \"commit\"", "\"after_step\": \"\""),
+        ("\"after_step\": null", "\"after_step\": 1"),
         ("\"passive\": false", "\"passive\": true"),
         ("\"sessions\": 2", "\"sessions\": 9"),
     ] {
@@ -2080,7 +2089,25 @@ fn a_build_refuses_a_declaration_that_its_manifest_cannot_record() {
     for (from, to, line, column) in [
         ("network active;", "interleave;", 30, 49),
         ("network active;", "rom programmable;", 30, 49),
+        (
+            "network active;",
+            "corrupt Prover, Verifier after step commit;",
+            30,
+            49,
+        ),
         (secrecy, "goal never { Prover.x == Verifier.c };", 32, 5),
+        (
+            secrecy,
+            "goal secrecy Prover.x forward after step commit;",
+            32,
+            5,
+        ),
+        (
+            secrecy,
+            "goal secrecy Prover.Bool healing after step commit;",
+            32,
+            5,
+        ),
     ] {
         ws.write("goals.mb", &source.replace(from, to));
         ws.passes("check goals.mb --unified --all");
@@ -3369,6 +3396,75 @@ fn c16_a_false_assertion_reports_its_input_and_site() {
     assert_eq!((declared.line, declared.column), (6, 10));
     let err = ws.fails("test p.mb --unified", 1);
     assert!(err.contains("for x = 11, the assertion is false"), "{err}");
+}
+
+#[test]
+fn c42_a_wrong_shape_names_both_dimensions_and_the_matrix() {
+    let ws = Workspace::new("c42");
+    ws.write(
+        "totals.mb",
+        "import \"std/linear.mb\" as linear;
+pub type Weights = linear::Matrix<u64, 2, 3>;
+pub fn weights() -> Weights {
+    return linear::Matrix::from_rows([[1, 2, 3], [4, 5, 6]]);
+}
+pub fn totals<const R: usize, const C: usize>(
+    a: linear::Matrix<u64, R, C>,
+    x: linear::Vector<u64, C>
+) -> linear::Vector<u64, R> {
+    return linear::Matrix::apply(a, x);
+}
+",
+    );
+    let message = "type mismatch: expected `std/linear.mb::Vector<u64, 3>`, \
+                   found `std/linear.mb::Vector<u64, 2>`";
+    let declared = "`a` is a `std/linear.mb::Matrix<u64, 2, 3>`, declared here";
+    let argument = "this argument is a `std/linear.mb::Matrix<u64, 2, 3>`";
+    for (call, column, note, related) in [
+        (
+            "linear::Matrix::apply(a, x)",
+            38,
+            declared,
+            vec![("p.mb", 4, 5)],
+        ),
+        (
+            "linear::Matrix::apply(t::weights(), x)",
+            49,
+            argument,
+            vec![("p.mb", 6, 35)],
+        ),
+        (
+            "t::totals(a, x)",
+            26,
+            declared,
+            vec![("p.mb", 4, 5), ("totals.mb", 6, 8)],
+        ),
+    ] {
+        ws.write(
+            "p.mb",
+            &format!(
+                "import \"std/linear.mb\" as linear;
+import \"totals.mb\" as t;
+test \"two totals\" {{
+    let a: t::Weights = t::weights();
+    let x: linear::Vector<u64, 2> = linear::Vector::from_array([1, 0]);
+    let y = {call};
+    assert(y == y);
+}}
+"
+            ),
+        );
+        let stream = ws.stream("check p.mb --unified");
+        assert_eq!(stream.sites(), [("type", "L0204", 6, column)], "{call}");
+        let diagnostic = &stream.diagnostics[0];
+        assert_eq!(diagnostic.message, message);
+        let found: Vec<_> = (diagnostic.related.iter())
+            .map(|r| (r.path.as_str(), r.line, r.column))
+            .collect();
+        assert_eq!(found, related, "{call}");
+        let human = ws.fails("check p.mb --unified", 1);
+        assert!(human.contains(note), "{human}");
+    }
 }
 
 const CONTRACT_CAP: &str = "fn cap(x: u8) -> u8

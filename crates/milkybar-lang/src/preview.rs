@@ -31,7 +31,9 @@ use crate::wide::DEFAULT_INTEGER_BITS;
 use crate::{RESULT, USIZE, check as checker, codes, constant, draws, ir};
 
 pub use element::Element;
-pub use goal::{Claim, Goal, HeldValue, Leak, MAX_SESSIONS, Name, Network, Threat};
+pub use goal::{
+    Claim, Compromise, Corrupt, Goal, HeldValue, Leak, MAX_SESSIONS, Name, Network, Threat,
+};
 pub use group::{Curve, GroupLine};
 pub(crate) use hash::linked as linked_hash;
 pub use hash::{HashLine, Suite, encodes_operand, expand, hashing_functions};
@@ -1253,6 +1255,9 @@ impl<R: FnMut(&str) -> Option<String>> Loader<R> {
                     *expr = Expr::Local { name, span: *span };
                 } else {
                     self.link_expr(base, scope, caller, ops);
+                    if scope.path == library::LINEAR && field == library::UNUSED {
+                        *field = crate::ITEMS.to_string();
+                    }
                 }
             }
             Expr::Declassify { value, .. } => self.link_expr(value, scope, caller, ops),
