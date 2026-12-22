@@ -43,6 +43,7 @@ Assert what the case expects, on the interpreter and the VM if the program runs.
 | dispatch | [milkybar-proto/tests/traits.rs](../../crates/milkybar-proto/tests/traits.rs), every test and session on the interpreter and on the VM |
 | polynomial | [milkybar-proto/tests/polynomial.rs](../../crates/milkybar-proto/tests/polynomial.rs), every test and session on the interpreter and on the VM |
 | residue | [milkybar-proto/tests/residue.rs](../../crates/milkybar-proto/tests/residue.rs), every test and session on the interpreter and on the VM |
+| quotient | [milkybar-proto/tests/quotient.rs](../../crates/milkybar-proto/tests/quotient.rs), every test and session on the interpreter and on the VM |
 | wide | [milkybar-lang/tests/wide.rs](../../crates/milkybar-lang/tests/wide.rs) |
 | wide_fields | [milkybar-lower/tests/wide_fields.rs](../../crates/milkybar-lower/tests/wide_fields.rs), every function on the interpreter and on the VM |
 | plan | [milkybar-proto/tests/plan.rs](../../crates/milkybar-proto/tests/plan.rs) |
@@ -114,9 +115,12 @@ Assert what the case expects, on the interpreter and the VM if the program runs.
 | C67 | traits `c67_growing_instances_stop_at_the_nesting_limit`, dispatch `c67_traits_nest_and_an_opaque_type_compares_through_equal` | |
 | C68 | traits `c68_an_operator_needs_its_interface_at_the_definition`, dispatch `c68_the_schnorr_program_checks_with_operators` | The whole program, whose `Group` and `Codec` come from the library |
 | C69 | traits `c69_an_opaque_type_has_no_equality_of_its_own` | |
+| C70 | quotient `c70_an_extension_field_divides_and_a_split_modulus_does_not` | |
 | C74 | wide `c74_a_named_field_may_have_a_modulus_above_256_bits`, wide `a_wide_modulus_needs_evidence_and_room` (the limit), cli `c45_the_profile_decides_the_widest_integer` (the limit), typed `c74_c77_a_wide_field_value_has_one_encoding`, residue `c74_a_result_is_exact_whatever_width_it_needs`, residue `c74_the_profile_limits_the_modulus_and_no_product_needs_more`, residue `c74_c77_a_residue_has_one_encoding` | |
 | C75 | residue `c75_values_of_two_runtime_moduli_do_not_mix` | |
-| C77 | typed `c77_a_field_value_has_one_encoding`, typed `c74_c77_a_wide_field_value_has_one_encoding`, residue `c74_c77_a_residue_has_one_encoding`, polynomial `c77_a_polynomial_is_its_coefficients_in_ascending_power` | The rows for fractions and binary fields |
+| C76 | quotient `c76_bytes_of_gf_256_have_an_inverse_and_not_every_modulus_gives_a_field` | |
+| C77 | typed `c77_a_field_value_has_one_encoding`, typed `c74_c77_a_wide_field_value_has_one_encoding`, residue `c74_c77_a_residue_has_one_encoding`, polynomial `c77_a_polynomial_is_its_coefficients_in_ascending_power`, quotient `c77_a_binary_element_is_its_stored_integer` | The row for fractions |
+| C79 | quotient `c79_ring_lwe_recovers_the_bits_and_sends_eight_bytes` | The call of `Ciphertext::encode`, which needs `Codec` |
 | C83 | slots `c83_an_asserting_receiver_rejects_a_duplicate_and_a_tolerating_one_keeps_the_first` (two steps of a sequential role, with the member index in a message) | Handlers, the sender index of a role family, and persistent slots with the indexed `set` |
 | C90 | labels `c90_a_label_in_every_position_reaches_the_program`, labels `both_frontends_report_the_same_misplaced_labels_and_reasons` | |
 | C91 | labels `c91_every_sink_is_reported_directly_and_through_an_imported_function`, labels `c91_c94_labels_cross_an_import`, labels `e10_the_comparison_and_each_change_to_it`, variants `c91_the_subject_of_a_match_is_a_sink` | |
@@ -190,8 +194,7 @@ A case is listed once, at the first thing it needs. The stages are those of the 
 |---|---|---|
 | Rational numbers | A8 | C30, C31, C77 |
 | Vectors and matrices | A9 | C33, C34, C42 |
-| Quotient rings and binary fields | A12 | C70, C76, C79 |
-| Groups and pairings | A13 | C65, C68, C71–C73, C78 |
+| Groups and pairings | A13 | C65, C68, C71–C73, C78, C79 |
 | State and effects | B5, R1 State | C10, C17, C18, C20–C23, C26, C144, C145 |
 | Handlers | B7 | C14, C24, C40, C84, C100 |
 | Role families | B8, B9 | C47–C52, C80–C83, C85–C89 |
