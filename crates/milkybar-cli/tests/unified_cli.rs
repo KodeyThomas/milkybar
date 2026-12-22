@@ -2833,6 +2833,49 @@ fn c72_a_pairing_equation_holds_and_the_pairing_is_bilinear() {
 }
 
 #[test]
+fn m25_an_opaque_message_passes_through_every_command() {
+    let start = PAIRING.find("opaque struct Target").unwrap();
+    let ws = Workspace::new("opaque");
+    let source = format!(
+        "{}protocol P {{
+    role A {{ let p = 3 * Point::generator(); }}
+    role B {{}}
+    step s {{ A -> B: p; B {{ let q = p + p; let z = 10 * q + q; }} B -> A: q; }}
+    step t {{ B -> A: z; }}
+    verify A {{ assert q == p + p; }}
+}}
+",
+        &PAIRING[..start]
+    );
+    ws.write("p.mb", &source);
+    ws.passes("check p.mb --unified --all --profile default");
+    ws.passes("build p.mb --unified --out out");
+    for run in ["run p.mb --unified --trace", "run out/P --unified"] {
+        let out = ws.run(run);
+        assert!(!out.status.success(), "{run}");
+        let stdout = String::from_utf8(out.stdout).unwrap();
+        for line in [
+            "A -> B send p: 040e24",
+            "B -> A send q: ",
+            "B -> A send z: NOT SENT",
+        ] {
+            assert!(stdout.contains(line), "{stdout}");
+        }
+        let traced = "    p = 040e24\n";
+        assert_eq!(stdout.contains(traced), run.contains("trace"), "{stdout}");
+        let stderr = String::from_utf8(out.stderr).unwrap();
+        let reason = "`z` holds an opaque value that its module does not encode";
+        assert!(
+            stderr.contains("M0903") && stderr.contains(reason),
+            "{stderr}"
+        );
+    }
+    let out = ws.run("run p.mb --unified --tamper p");
+    let stderr = String::from_utf8(out.stderr).unwrap();
+    assert!(stderr.contains("`p` cannot be tampered with"), "{stderr}");
+}
+
+#[test]
 fn f5_a_complete_property_says_nothing_about_another_implementation() {
     let ws = Workspace::new("implementations");
     ws.write(
@@ -4761,6 +4804,150 @@ fn an_unreadable_root_ends_a_complete_stream() {
     assert_eq!(stream.diagnostics[0].site, None);
 }
 
+const FAULTS: &str = "enum Answer { Yes, No(u8) }
+struct Nothing {}
+protocol Faults {
+    role A { public x: u8 = 5; }
+    role B { knows A.x; }
+    step ask { A { let q: [u16; 2] = [1, 2]; let n = Nothing {}; } A -> B: q; A -> B: n; }
+    step reply { B { let r = Answer::Yes; let last = q[0]; } B -> A: r; }
+    step end { A { let q2 = q[0]; } A -> B: q2; }
+    verify B { assert q[0] == 1; }
+}
+";
+
+#[test]
+fn a_fault_changes_each_delivery_of_its_name_from_source_and_build() {
+    let ws = Workspace::new("faults");
+    ws.write("f.mb", FAULTS);
+    ws.passes("build f.mb --unified --out o");
+    let run = |faults: &str, code| {
+        let [source, build] = ["f.mb", "o/Faults"].map(|root| {
+            let out = ws.run(&format!("run {root} --unified {faults}"));
+            assert_eq!(
+                out.status.code(),
+                Some(code),
+                "{root} {faults}: {}",
+                text(&out)
+            );
+            String::from_utf8(out.stdout).unwrap()
+        });
+        assert_eq!(source, build, "{faults}");
+        source
+    };
+    let sent = |step: &str, value: &str| format!("  [{step}] {value}\n");
+    let q = sent("ask", "A -> B send q: 00000002  (TAMPERED, sent 00010002)");
+    let n = sent("ask", "A -> B send n: ");
+    let r = sent(
+        "reply",
+        "B -> A send r: 0000000100  (TAMPERED, sent 00000000)",
+    );
+    let q2 = sent("end", "A -> B send q2: 0001");
+    let failed = "  verify B: FAIL\n";
+    assert_eq!(
+        run("--tamper q --tamper r", 1),
+        format!("protocol Faults\n{q}{n}{r}{q2}{failed}")
+    );
+    let q = sent("ask", "A -> B send q: DROPPED");
+    let r = sent("reply", "B -> A send r: NOT SENT");
+    let q2 = sent("end", "A -> B send q2: NOT SENT");
+    let not_run = "  verify B: NOT RUN\n";
+    assert_eq!(
+        run("--tamper q --drop q", 1),
+        format!("protocol Faults\n{q}{n}{r}{q2}{not_run}")
+    );
+
+    for root in ["f.mb", "o/Faults"] {
+        for (fault, message) in [
+            ("--tamper x", "no step sends a message `x`"),
+            ("--drop missing", "no step sends a message `missing`"),
+            (
+                "--tamper n",
+                "`n` cannot be tampered with: its type has only one value",
+            ),
+        ] {
+            let stream = ws.stream(&format!("run {root} --unified {fault}"));
+            assert_eq!(stream.status("execute"), "failed", "{root} {fault}");
+            assert_eq!(stream.diagnostics[0].code, "L0461", "{root} {fault}");
+            assert_eq!(stream.diagnostics[0].message, message, "{root}");
+        }
+    }
+}
+
+#[test]
+fn a_trace_shows_the_bindings_and_the_gas_of_a_session() {
+    let ws = Workspace::new("trace");
+    ws.write("f.mb", FAULTS);
+    let out = ws.run("run f.mb --unified --trace");
+    assert_eq!(out.status.code(), Some(0), "{}", text(&out));
+    let stdout = String::from_utf8(out.stdout).unwrap();
+    let bindings = "  role A:
+    n =\x20
+    q = 00010002
+    q2 = 0001
+    r = 00000000
+    x = 05
+  role B:
+    last = 0001
+    n =\x20
+    q = 00010002
+    q2 = 0001
+    r = 00000000
+    x = 05
+  verify B: PASS
+";
+    assert!(stdout.ends_with(bindings), "{stdout}");
+    let gas: Vec<(u64, String)> = (String::from_utf8(out.stderr).unwrap().lines())
+        .map(|line| {
+            let mut words = line.strip_prefix("  gas ").unwrap().split_whitespace();
+            let gas = words.next().unwrap().parse().unwrap();
+            (gas, words.next().unwrap().to_string())
+        })
+        .collect();
+    let ((total, last), entries) = gas.split_last().unwrap();
+    assert_eq!((last.as_str(), entries.len()), ("total", 9), "{gas:?}");
+    assert_eq!(entries.iter().map(|(gas, _)| gas).sum::<u64>(), *total);
+    assert!(entries.iter().all(|(gas, _)| *gas > 0), "{gas:?}");
+    let last = &entries.last().unwrap().1;
+    assert_eq!(last, "B_verify");
+
+    ws.write(
+        "none.mb",
+        "protocol None {
+            group G = Secp256k1 encoding sec1_compressed hash sha256;
+            role A { let o = G - G; let p = o + G; }
+        }",
+    );
+    let trace = ws.passes("run none.mb --unified --trace");
+    let generator = "0279be667ef9dcbbac55a06295ce870b07029bfcdb2dce28d959f2815b16f81798";
+    let bindings = format!("  role A:\n    o = the identity point\n    p = {generator}\n");
+    assert_eq!(trace, format!("protocol None\n{bindings}"));
+}
+
+#[test]
+fn a_trace_counts_an_entry_that_draws_on_demand_once() {
+    let ws = Workspace::new("trace-draws");
+    ws.write(
+        "d.mb",
+        "protocol D {
+            role A {}
+            role B {}
+            step s {
+                A { let mut sum = 0u8; for i in 0..3 { let k = random(bool); if k { sum = sum | 1; } } }
+                A -> B: sum;
+            }
+        }",
+    );
+    let out = ws.run(&format!(
+        "run d.mb --unified --trace --seed 0x{}",
+        "5a".repeat(32)
+    ));
+    let stderr = String::from_utf8(out.stderr.clone()).unwrap();
+    assert_eq!(out.status.code(), Some(0), "{}", text(&out));
+    let entries = stderr.lines().filter(|l| l.ends_with(" A_step_s_0"));
+    assert_eq!(entries.count(), 1, "{stderr}");
+}
+
 #[test]
 fn inspection_shows_the_plan_and_the_releases() {
     let ws = Workspace::new("inspect");
@@ -4808,8 +4995,13 @@ fn usage_errors_precede_any_file_access_and_stream() {
             "`--contracts` cannot change a finished build",
         ),
         (
-            "run absent.mb --unified --json --tamper x",
-            "`--tamper` is not available with --unified",
+            "run absent.mb --unified --json --unchecked",
+            "`--unchecked` is not available with --unified",
+        ),
+        ("run . --unified --trace", "`--trace` needs the source"),
+        (
+            "test absent.mb --unified --json --fuel 5",
+            "`--fuel` needs --interpreter",
         ),
         (
             "check absent.mb --unified --json --profile default",

@@ -20,15 +20,16 @@ use milkybar_lang::{
 };
 use milkybar_lower::{EntryShape, LowerError, LoweredSet, Lowerer};
 use milkybar_vm::Profile;
+use milkybar_vm::verifier::ISA_VERSION;
 
 use super::{Action, Drawn, Global, Plan, Transition, Types, invalid};
 use crate::artifact::Artifacts;
-use crate::drive::{Draws, Network, Schedule, Session, Stop};
+use crate::drive::{Draws, Network, Schedule, Session, Stop, interpret};
 use crate::encoding::{Defect, Encoding};
 use crate::generate::field;
 use crate::{
     AssertKind, Backend, Call, Channel, DRAW_LEN, Draw, Entry, EntryKind, GlobalVerify, Message,
-    Origin, Role, Slot, Var, slots_len,
+    NOGROUP, Origin, Role, Slot, Var, slots_len,
 };
 
 use recorded::Recorded;
@@ -45,6 +46,13 @@ const GIVEN: &str = "given";
 const GIVEN_LEN: usize = 8;
 const SUPPLIED: &str = "supplied";
 const TAKEN: &str = "taken";
+
+const UNLIMITED: InterpOptions = InterpOptions {
+    fuel: u64::MAX,
+    mem_bytes: u64::MAX,
+    call_depth: 256,
+    isa: ISA_VERSION,
+};
 
 #[derive(Debug)]
 pub struct Direct<'p> {
@@ -276,13 +284,38 @@ impl<'p> Direct<'p> {
         let read = format!("{DECODED}<{ty}>");
         let byte = |&byte: &u8| Value::Int(U256::from_u64(byte.into()));
         let args = vec![Value::Array(bytes.iter().map(byte).collect()), Value::Unit];
-        let options = InterpOptions {
-            fuel: u64::MAX,
-            mem_bytes: u64::MAX,
-            ..InterpOptions::default()
-        };
-        let result = call_function(&self.program, &read, args, &options);
+        let result = call_function(&self.program, &read, args, &UNLIMITED);
         matches!(result, Ok(Value::Struct(fields)) if fields[0] == Value::Bool(true))
+    }
+
+    pub fn message_encoding(&self, message: usize) -> Encoding {
+        self.wire[message].encoding()
+    }
+
+    /// The name of each binding of a role with its value in `state`, in the bytes that a message
+    /// would have, or what the value is if it has none.
+    pub fn bindings(
+        &self,
+        role: usize,
+        state: &[u8],
+    ) -> Vec<(&str, Result<Vec<u8>, &'static str>)> {
+        const UNENCODED: &str = "a value without an encoding";
+        let (role, reprs) = (&self.roles[role], &self.state[role]);
+        (role.state.iter().zip(reprs))
+            .map(|(var, repr)| {
+                let raw = &state[var.offset..][..self.backend.state_len(var.ty)];
+                let bytes = match repr {
+                    Repr::Point(curve) => curve.encode_stored(raw).ok_or("the identity point"),
+                    _ if repr.holds_codec() => {
+                        let name = conversion_name(role, var);
+                        let converted = interpret(&self.program, &UNLIMITED, &name, &[raw]).ok();
+                        (converted.and_then(|wire| repr.encoding().pack(&wire))).ok_or(UNENCODED)
+                    }
+                    _ => repr.encoding().pack(raw).ok_or(UNENCODED),
+                };
+                (var.name.as_str(), bytes)
+            })
+            .collect()
     }
 
     pub fn message_span(&self, message: usize) -> Span {
@@ -474,6 +507,11 @@ impl Layout {
                     span: first.span,
                 });
             }
+            let held = role.state.iter().zip(reprs);
+            for (var, repr) in held.filter(|(_, repr)| repr.holds_codec()) {
+                let name = conversion_name(role, var);
+                items.funcs.push(conversion(name, repr, first.span));
+            }
             for (transition, entry) in transitions().zip(&role.entries) {
                 EntryItem {
                     plan,
@@ -592,6 +630,47 @@ impl Items {
         } else {
             Err(leaks)
         }
+    }
+}
+
+fn conversion_name(role: &Role, var: &Var) -> String {
+    format!("message::{}::{}", role.name, var.name)
+}
+
+/// A function from the bytes of a value in a state to those in a buffer of a message.
+fn conversion(name: String, repr: &Repr, span: Span) -> FuncDef {
+    const STATE: &str = "state";
+    let at = At(span);
+    let (stored, sent) = (repr.storage(), repr.encoding().storage());
+    let len = |ty| NOGROUP.wire_len(ty);
+    let mut stmts = vec![
+        at.declare("v", repr.zero(at)),
+        at.declare("out", at.zeros(len(sent))),
+    ];
+    let from = Source::State {
+        array: STATE,
+        reason: None,
+    };
+    let to = Target::Wire {
+        path: &["out"],
+        reason: None,
+    };
+    repr.decode(at, from, &0.into(), at.place(&["v"]), &mut stmts);
+    repr.encode(at, at.path(&["v"]), to, &0.into(), &mut stmts);
+    stmts.push(Stmt::Return {
+        value: Some(at.path(&["out"])),
+        span,
+    });
+    FuncDef {
+        public: false,
+        name,
+        owner: None,
+        generics: Generics::default(),
+        params: vec![at.param(STATE, bytes(len(stored)))],
+        ret: bytes(len(sent)),
+        contract: Contract::default(),
+        body: Block { stmts, span },
+        span,
     }
 }
 
@@ -1351,7 +1430,6 @@ mod tests {
     use milkybar_lang::ir::Variant;
 
     use super::*;
-    use crate::NOGROUP;
     use crate::artifact::Vm;
     use crate::drive::interpret;
     use crate::plan::{Flow, compile};

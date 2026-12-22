@@ -371,7 +371,7 @@ impl Repr {
     }
 
     /// Whether a part has an encoding of its module, which need not read zeros as a value.
-    fn holds_codec(&self) -> bool {
+    pub(super) fn holds_codec(&self) -> bool {
         match self {
             Self::Array(elem, _) => elem.holds_codec(),
             Self::Struct { codec, fields, .. } => {
