@@ -70,6 +70,9 @@ pub const PRIMITIVE_TYPE: &str = "M0206";
 pub const PRIMITIVE_CALL: &str = "M0208";
 pub const PRIMITIVE_OPERAND: &str = "M0209";
 pub const PRIMITIVE_PLACEMENT: &str = "M0210";
+pub const BAD_STATE: &str = "M0225";
+pub const BAD_SET: &str = "M0226";
+pub const COUNTER_OP: &str = "M0227";
 pub const UNKNOWN_HOLDER: &str = "M0304";
 pub const GOAL_TYPES: &str = "M0401";
 pub const PSK_DECL: &str = "M0205";
@@ -164,6 +167,9 @@ pub const ALL: &[&str] = &[
     BAD_THREAT,
     UNKNOWN_GOAL,
     NO_GROUP_VALUE,
+    BAD_STATE,
+    BAD_SET,
+    COUNTER_OP,
     UNKNOWN_SCHEME,
     ONE_HASH,
     PSK_DECL,

@@ -18,6 +18,9 @@ use families::{
 };
 use frontend::{Settled, settle};
 use meaning::{Difference, Legacy, compare, schedule};
+use milkybar_core::ast::Protocol;
+use milkybar_core::attack::{AttackOptions, attack};
+use milkybar_core::drbg::Sha256CtrDrbg;
 use milkybar_core::span::Severity;
 use milkybar_core::{analyzer, lexer, parser};
 use milkybar_lang::Diagnostic;
@@ -455,6 +458,59 @@ fn a_converted_protocol_over_byte_strings_keeps_its_meaning() {
             verify { assert A.head == B.head; }
         }"#,
     );
+}
+
+#[test]
+fn a_converted_protocol_over_state_keeps_its_meaning_and_verdicts() {
+    let verdicts = |protocol: &Protocol| -> Vec<_> {
+        let mut rng = Sha256CtrDrbg::new([7; 32]);
+        let report = attack(protocol, &AttackOptions::default(), &mut rng).unwrap();
+        (report.results.iter())
+            .map(|result| format!("{} {:?}", result.goal, result.verdict))
+            .collect()
+    };
+    for name in ["ratchet", "sequence", "sequence_unchecked"] {
+        let path = format!("examples/state/{name}.mb");
+        let source = std::fs::read_to_string(repo_root().join(&path)).expect("example");
+        let program = accepted(&path, &source);
+        let before = verdicts(&parser::parse_str(&source).unwrap());
+        assert!(!before.is_empty(), "{path}");
+        let input = &program.plan().unwrap().engine_input;
+        assert_eq!(before, verdicts(input), "{path}");
+    }
+    let source = r#"protocol Kept {
+        group G = Ristretto255;
+        role A {
+            secret x = random(Scalar);
+            state secret key: Scalar = random(Scalar);
+            state public P: Point = G;
+            state public n: Counter = 254;
+            state public tag: Bytes<8> = 0x0102030405060708;
+        }
+        role B { state public seen: Counter = 0; }
+        step one {
+            A {
+                let before = n;
+                set n = n + 1;
+                let b = be_bytes(n);
+                set tag = b;
+                set key = hash_scalar("next", key, n, before);
+                set P = x * G + P;
+                assert before < n;
+                assert be_bytes(before) != b;
+            }
+            A -> B: n, P, tag;
+            B { assert seen < n; assert n <= 255; set seen = n; }
+        }
+        step two {
+            B { let ok = seen == n; } B -> A: ok;
+            A { assert ok; set n = n + 1; let again = n; } A -> B: again;
+        }
+        verify A { assert n >= again; assert n > 254; }
+        verify B { assert again != n; assert seen + 1 == again; }
+        verify { assert be_bytes(A.n) == be_bytes(B.again); }
+    }"#;
+    accepted("kept.mb", source);
 }
 
 #[test]
