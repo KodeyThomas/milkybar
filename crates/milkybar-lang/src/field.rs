@@ -337,15 +337,15 @@ pub fn check_certificate(n: &Integer, factors: &[Factor]) -> Result<(), String> 
     }
     for factor in factors {
         let (qx, a) = (factor.q.to_hex(), reduce(&factor.a, n));
-        if pow(&a, &n1, n) != one {
+        let cofactor = n1.div_rem(&factor.q).map_or(Integer::ZERO, |(q, _)| q);
+        let root = pow(&a, &cofactor, n);
+        if pow(&root, &factor.q, n) != one {
             return Err(format!(
                 "witness {} for factor {qx}: a^(m - 1) is not 1 mod {nx}",
                 factor.a.to_hex()
             ));
         }
-        let cofactor = n1.div_rem(&factor.q).map_or(Integer::ZERO, |(q, _)| q);
-        let t = reduce(&(&pow(&a, &cofactor, n) - &one), n);
-        if gcd(t, n.clone()) != one {
+        if gcd(&root - &one, n.clone()) != one {
             return Err(format!(
                 "witness {} for factor {qx}: gcd(a^((m - 1) / q) - 1, {nx}) is not 1",
                 factor.a.to_hex()
