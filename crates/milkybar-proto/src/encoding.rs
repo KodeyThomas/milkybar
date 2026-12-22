@@ -398,17 +398,14 @@ impl Encoding {
                 wire[start] ^= 1;
             }
             Self::Field { modulus, order } => {
-                let mut bytes = sent.split_off(..self.len())?.to_vec();
-                if *order == ByteOrder::Little {
-                    bytes.reverse();
-                }
-                let next = &Integer::from_be_bytes(&bytes) + &1.into();
-                let next = if next < *modulus { next } else { Integer::ZERO };
-                bytes = next.to_be_bytes(bytes.len());
-                if *order == ByteOrder::Little {
-                    bytes.reverse();
-                }
-                wire.extend(bytes);
+                wire.extend(plus_one(sent.split_off(..self.len())?, modulus, *order));
+            }
+            Self::Residue { modulus } => {
+                wire.extend(plus_one(
+                    sent.split_off(..self.len())?,
+                    modulus,
+                    ByteOrder::Big,
+                ));
             }
             Self::Scalar(curve) => {
                 let group = group_id(*curve);
@@ -498,6 +495,7 @@ impl Encoding {
             | Self::Int(_)
             | Self::Wide(_)
             | Self::Field { .. }
+            | Self::Residue { .. }
             | Self::Scalar(_)
             | Self::Bytes(_) => vec![0; self.len()],
         }
@@ -597,6 +595,21 @@ impl Encoding {
 
 pub(crate) fn residue_len(modulus: &Integer) -> usize {
     (modulus - &1.into()).bit_len().div_ceil(8) as usize
+}
+
+/// The value after this one below `modulus`, which 0 follows.
+fn plus_one(value: &[u8], modulus: &Integer, order: ByteOrder) -> Vec<u8> {
+    let mut bytes = value.to_vec();
+    if order == ByteOrder::Little {
+        bytes.reverse();
+    }
+    let next = &Integer::from_be_bytes(&bytes) + &1.into();
+    let next = if next < *modulus { next } else { Integer::ZERO };
+    bytes = next.to_be_bytes(value.len());
+    if order == ByteOrder::Little {
+        bytes.reverse();
+    }
+    bytes
 }
 
 fn group_id(curve: Curve) -> GroupId {
@@ -810,6 +823,7 @@ mod tests {
             ("field-0x11-be", &[3], &[4]),
             ("field-0x11-be", &[16], &[0]),
             ("field-0xd01-le", &[0xff, 1], &[0, 2]),
+            ("residue-0xc-be", &[11], &[0]),
             ("[u8; 3]", &[1, 2, 3], &[0, 2, 3]),
             ("{none: {}, on: bool-u8, id: u8}", &[0, 9], &[1, 9]),
             ("enum(A: u8, B)", &[0, 0, 0, 0, 5], &[0, 0, 0, 0, 4]),

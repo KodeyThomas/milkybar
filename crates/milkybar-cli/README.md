@@ -644,7 +644,7 @@ it, not the decoder. The first component that has another value changes:
 |---|---|
 | `bool`, an integer | the other value; the lowest bit flipped |
 | `Bytes<N>` | the lowest bit of the first byte flipped |
-| `Scalar`, a `field` | the value plus one |
+| `Scalar`, a `field`, a `Residue<M>` | the value plus one, or zero after the last |
 | `Point` | the sum with the standard generator |
 | an array, a structure | the same with its first component changed |
 | an `enum` | a changed payload, or the next variant if the payload has no other value |
