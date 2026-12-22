@@ -63,12 +63,6 @@ const REFUSED: [(&str, &str, &str, &str); 20] = [
         " }",
     ),
     (
-        "Contracts",
-        "fn f(x: u8) -> u8 ",
-        "requires x > 1",
-        " { return x; }",
-    ),
-    (
         "Secrecy",
         "protocol P { role A {} role B {} step s { A { let x = true; } ",
         "reveal A -> B: x;",

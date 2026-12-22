@@ -156,6 +156,11 @@ const UNIFIED_GAS_FLAG: Flag = opt(
     "gas limit (required with --profile researcher)",
 );
 
+const UNIFIED_CONTRACTS_FLAG: Flag = switch(
+    "--contracts",
+    "evaluate the `requires` and `ensures` clauses of every function that is called",
+);
+
 const LOWER_PROFILE_FLAGS: &[Flag] = &[
     opt("--profile", "P", "required: default, researcher, or custom"),
     opt("--gas", "N", "gas limit (researcher, custom)"),
@@ -185,6 +190,10 @@ const COMMANDS: &[Command] = &[
             switch(
                 "--all",
                 "also lower and verify every VM entry (with --unified)",
+            ),
+            switch(
+                "--contracts",
+                "lower the entries with their contracts evaluated (with --all)",
             ),
             opt(
                 "--profile",
@@ -240,9 +249,13 @@ const COMMANDS: &[Command] = &[
                 "PATH",
                 "logical file path when reading from `-` (with --unified)",
             ),
+            switch(
+                "--contracts",
+                "evaluate the contracts of the functions called (with --unified)",
+            ),
         ],
         shared: &[],
-        notes: "Run the protocol's lowered roles on the VM, one session on concrete values, and check\nevery assert. Exits 1 if one fails or a role traps, 3 if the VM runs out of gas.\n\nWith --unified: make every check of `check --unified`, lower and verify the root's\nprotocol, then run one session with ordinary delivery. `test` blocks do not run. Given a\ndirectory written by `build --unified`, validate the selected build and run it without its\nsources. --seed fixes the values the roles draw. Without it, a seed is taken and printed to\nstderr only if they draw.\nA successful run is not a protocol verdict.",
+        notes: "Run the protocol's lowered roles on the VM, one session on concrete values, and check\nevery assert. Exits 1 if one fails or a role traps, 3 if the VM runs out of gas.\n\nWith --unified: make every check of `check --unified`, lower and verify the root's\nprotocol, then run one session with ordinary delivery. `test` blocks do not run. Given a\ndirectory written by `build --unified`, validate the selected build and run it without its\nsources. --seed fixes the values the roles draw. Without it, a seed is taken and printed to\nstderr only if they draw. With --contracts a false `requires` or `ensures` clause rejects the\nentry like a false assert; a build directory keeps the mode it was built with.\nA successful run is not a protocol verdict.",
     },
     Command {
         group: Group::Protocols,
@@ -487,6 +500,7 @@ const COMMANDS: &[Command] = &[
             STDIN_FILENAME_FLAG,
             UNIFIED_PROFILE_FLAG,
             UNIFIED_GAS_FLAG,
+            UNIFIED_CONTRACTS_FLAG,
             switch(
                 "--interpreter",
                 "run on the reference interpreter instead of the VM",
@@ -513,7 +527,7 @@ const COMMANDS: &[Command] = &[
             ),
         ],
         shared: &[],
-        notes: "Make every check of `check --unified`, lower and verify the root's tests and properties,\nthen run them in source order, tests first. A property runs on every input in order until\none fails or --max-cases have run, and passes only if every input completes. With --samples\nit runs on N drawn inputs instead, and passes as sampled if one is admissible and none fails.\nTests and properties of imported modules and the protocol do not run. Exits 1 if a\ncheck or a test fails, if a property fails or is incomplete, or if the root has neither.",
+        notes: "Make every check of `check --unified`, lower and verify the root's tests and properties,\nthen run them in source order, tests first. A property runs on every input in order until\none fails or --max-cases have run, and passes only if every input completes. With --samples\nit runs on N drawn inputs instead, and passes as sampled if one is admissible and none fails.\nWith --contracts a false `requires` or `ensures` clause is a failure; without it, contracts\nare only type-checked and show nothing.\nTests and properties of imported modules and the protocol do not run. Exits 1 if a\ncheck or a test fails, if a property fails or is incomplete, or if the root has neither.",
     },
     Command {
         group: Group::Unified,
@@ -533,9 +547,10 @@ const COMMANDS: &[Command] = &[
             STDIN_FILENAME_FLAG,
             UNIFIED_PROFILE_FLAG,
             UNIFIED_GAS_FLAG,
+            UNIFIED_CONTRACTS_FLAG,
         ],
         shared: &[],
-        notes: "Make every check of `check --unified`, lower and verify the selected entry, then write an\nimmutable build to DIR/NAME/builds/ and select it in DIR/NAME/current. A failure leaves the\nselected build unchanged. Neither tests nor the protocol run.",
+        notes: "Make every check of `check --unified`, lower and verify the selected entry, then write an\nimmutable build to DIR/NAME/builds/ and select it in DIR/NAME/current. A failure leaves the\nselected build unchanged. Neither tests nor the protocol run. With --contracts the build\nevaluates contracts whenever it runs, and records that it does.",
     },
     Command {
         group: Group::Unified,

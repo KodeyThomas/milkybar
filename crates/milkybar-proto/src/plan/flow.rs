@@ -509,7 +509,7 @@ impl Tracker<'_> {
             Stmt::Call(e) => {
                 self.evaluate(reader, e, locals)?;
             }
-            Stmt::Assert { cond, span } => {
+            Stmt::Assert { cond, span, .. } => {
                 self.asserting = true;
                 let taint = self.evaluate(reader, cond, locals);
                 self.asserting = false;
