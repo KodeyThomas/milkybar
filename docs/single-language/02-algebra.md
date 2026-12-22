@@ -38,7 +38,7 @@ fn sum<T: Additive, const N: usize>(xs: [T; N]) -> T {
 
 ## Rules and stages
 
-The maintainer has approved constant generics, generic functions and traits. Traits needed structured messages and variants (B2, B3) and wide integers (A3), because `Field` returns an `Option` and `PrimeField` returns a `UInt`. The [checker design](../../crates/milkybar-lang/README.md#traits-and-implementations) records how A6 resolves them. `std/algebra.mb` has the interfaces of M13, `Group` and `Pairing` of M19, `Codec` of M25, and `multiply` and `power`. The same design note covers operators (A11), which include `==` through `Equal`. Two stages are new: quotient rings and binary fields (A12), and groups and pairings (A13).
+The maintainer has approved constant generics, generic functions and traits. Traits needed structured messages and variants (B2, B3) and wide integers (A3), because `Field` returns an `Option` and `PrimeField` returns a `UInt`. The [checker design](../../crates/milkybar-lang/README.md#traits-and-implementations) records how A6 resolves them. `std/algebra.mb` has the interfaces of M13, `Group` and `Pairing` of M19, `Codec` of M25, and `sum`, `multiply` and `power`. The same design note covers operators (A11), which include `==` through `Equal`. Two stages are new: quotient rings and binary fields (A12), and groups and pairings (A13).
 
 | Rule | Subject | Stage | Needs first | Cases |
 |---|---|---|---|---|

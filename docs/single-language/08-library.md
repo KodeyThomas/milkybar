@@ -20,7 +20,7 @@ The compiler owns type identity, resource accounting, effects and layout validat
 
 | Module | Contents | Rules | Stage |
 |---|---|---|---|
-| `std/algebra.mb` | Interfaces, `Codec`, `multiply`, `power` | [M13](SPEC.md#traits-and-associated-items), [M19](SPEC.md#groups-and-curves), [M25](SPEC.md#canonical-encodings) | Traits (A6), extended by groups and pairings (A13) and structured messages (B2) |
+| `std/algebra.mb` | Interfaces, `Codec`, `sum`, `multiply`, `power` | [M13](SPEC.md#traits-and-associated-items), [M19](SPEC.md#groups-and-curves), [M25](SPEC.md#canonical-encodings) | Traits (A6), extended by groups and pairings (A13) and structured messages (B2) |
 | `std/linear.mb` | `Vector<T, N>`, `Matrix<T, R, C>` | [M8](SPEC.md#vectors-and-matrices), [M16](SPEC.md#operators-on-user-types) | Vectors and matrices (A9) |
 | `std/rational.mb` | `SignedInteger`, `Rational<I>` | [M6](SPEC.md#rings-and-fractions) | Rational numbers (A8) |
 | `std/polynomial.mb` | `Polynomial<T, N>` | [M9](SPEC.md#polynomials) | Polynomials (A10) |

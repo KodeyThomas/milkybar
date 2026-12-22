@@ -1353,7 +1353,7 @@ test "reuse a generic sum" {
 }
 ```
 
-This example uses the earlier `F`, `Additive` and `sum` declarations. The traits in the table are declared in `std/algebra.mb`, which implements them for built-in types under M14. A locally declared trait such as this `Additive` is a different trait, so a second field needs its own implementation of it. Checked integers can implement `Additive` with checked addition. A fallible operation returning `Result` does not satisfy a method returning `Self`. Do not silently unwrap errors to meet an interface.
+This example uses the earlier `F`, `Additive` and `sum` declarations. `std/algebra.mb` exports the same `sum` over its own `Additive`. The traits in the table are declared in `std/algebra.mb`, which implements them for built-in types under M14. A locally declared trait such as this `Additive` is a different trait, so a second field needs its own implementation of it. Checked integers can implement `Additive` with checked addition. A fallible operation returning `Result` does not satisfy a method returning `Self`. Do not silently unwrap errors to meet an interface.
 
 ### Vectors and matrices
 

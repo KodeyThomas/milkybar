@@ -165,7 +165,7 @@ fn rejects_decode(program: &Program, message: usize, payload: &[u8]) {
 #[test]
 fn every_library_test_of_a_group_agrees_on_the_interpreter_and_the_vm() {
     for (module, tests) in [
-        ("std/algebra.mb", 3),
+        ("std/algebra.mb", 4),
         ("std/binary.mb", 2),
         ("std/curve.mb", 4),
         ("std/groups/ristretto255.mb", 9),
