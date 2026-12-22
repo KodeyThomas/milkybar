@@ -331,3 +331,40 @@ fn f(k: secret u256) -> u256 {{
     let allowed = program("return p::prim_sw_smul(c, k, g).p.x;");
     assert_eq!(diagnostics(&allowed), []);
 }
+
+#[test]
+fn a_declared_secret_leaves_a_primitive() {
+    for body in [
+        "-> secret u256 { return a ^ b; }",
+        "-> u256 { let made: secret u256 = 1u256; return made ^ a ^ b; }",
+    ] {
+        let source = format!(
+            "fn prim_fmul(m: u256, a: u256, b: u256) {body}
+            fn f(p: u256) -> bool {{ return prim_fmul(p, p, p) != 0u256 && p == 1u256; }}"
+        );
+        assert_eq!(one(&source).0, "L0401");
+    }
+}
+
+#[test]
+fn a_released_structure_keeps_its_secret_fields() {
+    let released = |value: &str| {
+        format!(
+            "struct Key {{ bytes: secret u64, id: u64 }}
+            fn f(k: Key) -> u64 {{ let v = {value}; if v {{ return 1u64; }} return k.id; }}"
+        )
+    };
+    for value in [
+        "declassify(k, \"wrong\") == declassify(k, \"wrong\")",
+        "declassify([k; 1], \"wrong\")[0u64].bytes == 1u64",
+    ] {
+        assert_eq!(one(&released(value)).0, "L0401");
+    }
+    for value in [
+        "declassify(k.bytes, \"one component\") == 1u64",
+        "declassify(k == k, \"the comparison\")",
+        "declassify(k, \"the identifier\").id == 1u64",
+    ] {
+        assert_eq!(diagnostics(&released(value)), []);
+    }
+}
