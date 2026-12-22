@@ -1,5 +1,6 @@
 use milkybar_lang::preview::{Loaded, check};
-use milkybar_lang::{Diagnostic, codes, ir, module};
+use milkybar_lang::property::Sampler;
+use milkybar_lang::{Diagnostic, InterpOptions, Outcome, codes, ir, module, run_tests};
 use milkybar_source::Stage;
 
 const DIFFIE_HELLMAN: &str = "protocol DiffieHellman {
@@ -318,45 +319,195 @@ fn a_generator_is_known_to_every_role_and_never_sent() {
     let unnamed = protocol(TYPES, "role Alice { let X = 2 * G; }");
     let unknown = [(Stage::Resolve, codes::UNKNOWN_NAME, "G")];
     assert_eq!(found(&unnamed), unknown);
-    let outside = format!(
-        "fn f() -> bool {{ return G == G; }} {}",
-        protocol(LINE, "role Alice {}")
-    );
-    assert_eq!(found(&outside), unknown);
+    let nowhere = "fn f() -> bool { return G == G; } protocol P { role Alice {} }";
+    assert_eq!(found(nowhere), unknown);
 }
 
 #[test]
-fn the_group_types_need_a_group_line_and_stay_inside_the_protocol() {
-    let unsupported = |source: &str, count: usize| {
-        let errors = errors(source);
-        assert_eq!(errors.len(), count, "{source}: {errors:?}");
-        for (_, d) in &errors {
-            assert_eq!(d.code, codes::UNSUPPORTED, "{source}: {d:?}");
-        }
-        errors[0].1.clone()
-    };
+fn the_group_types_need_a_group_line_or_an_import() {
     for name in ["Scalar", "Point"] {
-        let source = protocol("", &format!("role Alice {{ let x: {name} = 1; }}"));
-        let error = unsupported(&source, 1);
-        assert!(error.message.contains(&format!("`{name}`")), "{error:?}");
-        let help = error.help.unwrap();
-        assert!(help.contains(LINE), "{help}");
-
-        for item in [
-            format!("fn f(k: {name}) -> bool {{ return true; }}"),
-            format!("struct S {{ k: {name} }}"),
+        for (item, help) in [
+            (
+                format!("protocol P {{ role Alice {{ let x: {name} = 1; }} }}"),
+                LINE,
+            ),
+            (format!("fn f(k: {name}) {{}}"), "std/groups/"),
+            (format!("struct S {{ k: {name} }}"), "std/groups/"),
         ] {
-            let source = format!("{item} {}", protocol(LINE, "role Alice {}"));
-            let error = unsupported(&source, 1);
-            assert!(error.span.end <= item.len(), "{source}: {error:?}");
+            let errors = errors(&item);
+            let [(_, error)] = &errors[..] else {
+                panic!("{item}: {errors:?}")
+            };
+            assert_eq!(error.code, codes::UNSUPPORTED, "{item}");
             assert!(error.message.contains(&format!("`{name}`")), "{error:?}");
+            assert!(error.help.as_ref().unwrap().contains(help), "{error:?}");
         }
     }
-    for file in ["ristretto255", "secp256k1"] {
-        let source = format!("import \"std/groups/{file}.mb\" as g; {}", alice(""));
-        let error = unsupported(&source, 1);
-        assert_eq!(error.span.start, 0, "{error:?}");
+}
+
+const HELPERS: &str = "
+type Key = Point;
+struct Proof { commitment: Point, response: Scalar }
+const TWO: Scalar = 2;
+fn pk(s: Scalar) -> Key { return s * G; }
+fn base() -> Point { return G; }
+fn half() -> Scalar { return inv(2); }
+fn answer(k: Scalar, c: Scalar, x: Scalar) -> Scalar { let cx = c * x; return k + cx; }
+fn accepts(p: Proof, c: Scalar, X: Point) -> bool {
+    let left = pk(p.response);
+    return left == p.commitment + c * X && -p.commitment != X;
+}
+fn choose(first: bool, a: Point, b: Point) -> Point {
+    if first { return a; }
+    return b + 0 * base();
+}
+fn shadowed(G: Scalar) -> Scalar { return G + 1; }
+test \"m21 a module function computes with the group of its protocol\" {
+    let proof = Proof { commitment: pk(5), response: answer(5, 7, 3) };
+    assert accepts(proof, 7, pk(3));
+    assert !accepts(proof, 8, pk(3));
+    assert 2 * base() == pk(TWO) && pk(half()) * 2 == G;
+    assert choose(true, G, pk(2)) != choose(false, G, pk(2));
+    assert shadowed(1) == TWO;
+}
+";
+
+#[test]
+fn n3_m21_a_group_line_names_its_types_and_generators_in_its_module() {
+    let source = format!("{HELPERS}{}", alice("let Z: Point = pk(x) + base();"));
+    for source in [source.replace(LINE, SECP256K1), source] {
+        assert_eq!(found(&source), [], "{source}");
+        let program = load(&source).checked.unwrap().program;
+        let options = InterpOptions {
+            fuel: u64::MAX / 2,
+            mem_bytes: 1 << 32,
+            ..InterpOptions::default()
+        };
+        for test in run_tests(&program, &options) {
+            assert!(matches!(test.outcome, Outcome::Ok { .. }), "{test:?}");
+        }
     }
+    let unnamed = format!(
+        "fn twice(X: Point) -> Point {{ return 2 * X; }} {}",
+        protocol(TYPES, "role Alice {}")
+    );
+    assert_eq!(found(&unnamed), []);
+}
+
+#[test]
+fn an_error_in_a_function_over_a_group_has_the_site_of_a_role() {
+    for (body, stage, code, at) in [
+        ("return X * X;", Stage::Type, codes::TYPE_MISMATCH, "X * X"),
+        ("return X + 1;", Stage::Type, codes::TYPE_MISMATCH, "1"),
+        ("return x;", Stage::Type, codes::TYPE_MISMATCH, "x"),
+        ("return f(X, x);", Stage::Type, codes::TYPE_MISMATCH, "X"),
+        ("return f(x);", Stage::Type, codes::ARITY, "f(x)"),
+        ("return inv(0) * X;", Stage::Type, codes::INV_ZERO, "0"),
+        ("return y * X;", Stage::Resolve, codes::UNKNOWN_NAME, "y"),
+        (
+            "let y = X.at; return X;",
+            Stage::Resolve,
+            codes::PRIVATE_ITEM,
+            "X.at",
+        ),
+        (
+            "let y = random(Scalar); return X;",
+            Stage::Effects,
+            codes::EFFECT,
+            "random(Scalar)",
+        ),
+    ] {
+        let source = format!(
+            "fn f(x: Scalar, X: Point) -> Point {{ {body} }} {}",
+            protocol(LINE, "role Alice { let y = 1u8; }")
+        );
+        assert_eq!(found(&source)[0], (stage, code, at), "{body}");
+    }
+    let circular = format!(
+        "fn f(x: Scalar) -> Scalar {{ return g(x + 1); }} fn g(x: Scalar) -> Scalar {{ return f(x); }} {}",
+        protocol(LINE, "role Alice {}")
+    );
+    assert_eq!(found(&circular)[0].1, codes::RECURSION);
+    let wrong_line = format!(
+        "fn f(x: Scalar) -> Point {{ return x * G; }} {}",
+        protocol("group G = Ristretto256;", "role Alice {}")
+    );
+    let expected = (Stage::Resolve, codes::GROUP_DECL, "Ristretto256");
+    assert_eq!(found(&wrong_line), [expected]);
+}
+
+const IMPORTED: &str = "import \"std/groups/ristretto255.mb\" as g;
+pub fn mask(k: g::Scalar, x: g::Scalar) -> g::Scalar { return k + 2 * x; }
+pub fn shift(X: g::Point, k: g::Scalar) -> g::Point { return X - k * X; }
+";
+
+fn with_helpers(library: &str, root: &str) -> Vec<(Stage, Diagnostic)> {
+    let loaded = check("main.mb", |path| match path {
+        "main.mb" => Some(format!("import \"helpers.mb\" as h; {root}")),
+        "helpers.mb" => Some(library.to_string()),
+        _ => module::std_file(path),
+    });
+    let errors = loaded.checked.as_ref().err().into_iter().flatten();
+    errors.map(|d| (loaded.stage(d), d.clone())).collect()
+}
+
+#[test]
+fn m21_a_module_without_a_protocol_imports_the_group_types() {
+    let root = alice("let y = h::mask(x, 1); let Z: Point = h::shift(X, y) + G;");
+    assert!(with_helpers(IMPORTED, &root).is_empty());
+
+    for member in [
+        "GENERATOR",
+        "scale(k, X)",
+        "encode(X)",
+        "Decoded { ok: true }",
+    ] {
+        let library =
+            format!("{IMPORTED} fn f(X: g::Point, k: g::Scalar) {{ let y = g::{member}; }}");
+        let errors = with_helpers(&library, &root);
+        assert_eq!(
+            errors[0].1.code,
+            codes::UNKNOWN_NAME,
+            "{member}: {errors:?}"
+        );
+    }
+    for (body, code) in [
+        ("return X.at;", codes::PRIVATE_ITEM),
+        ("return g::Point { at: X };", codes::PRIVATE_ITEM),
+        ("return inv(2) * X;", codes::TYPE_MISMATCH),
+    ] {
+        let library = format!("{IMPORTED} fn f(X: g::Point) -> g::Point {{ {body} }}");
+        let errors = with_helpers(&library, &root);
+        assert_eq!(errors[0].1.code, code, "{body}: {errors:?}");
+    }
+}
+
+#[test]
+fn m21_the_types_of_two_curves_never_mix() {
+    let root = alice("let y = h::mask(x, 1);");
+    let errors = with_helpers(&IMPORTED.replace("ristretto255", "secp256k1"), &root);
+    let [(_, error), ..] = &errors[..] else {
+        panic!("accepted")
+    };
+    assert_eq!(error.code, codes::FIELD_MISMATCH);
+    for curve in ["ristretto255", "secp256k1"] {
+        assert!(error.message.contains(curve), "{error:?}");
+    }
+}
+
+#[test]
+fn a_property_never_samples_the_coordinates_of_a_point() {
+    let source = format!(
+        "struct Pair {{ a: Point, b: u8 }}
+        property scalars(x: Scalar) {{ assert x * G == G * x; }}
+        property points(X: Point) {{ assert X == X; }}
+        property pairs(p: Pair) {{ assert p.a == p.a; }} {}",
+        protocol(LINE, "role Alice {}")
+    );
+    let checked = load(&source).checked.unwrap();
+    let refused =
+        (checked.properties.iter()).map(|p| Sampler::new(&checked.program, &p.params).is_err());
+    assert_eq!(refused.collect::<Vec<_>>(), [false, true, true]);
 }
 
 #[test]

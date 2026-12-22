@@ -8,7 +8,7 @@ use milkybar_lang::secrecy::{Reached, Unreleased};
 use milkybar_lang::{Diagnostic, Span, Type};
 
 use super::walk::{Bound, operands, operands_mut};
-use super::{Action, Global, Sequence, invalid, returned};
+use super::{Action, Global, Sequence, bindings_and_result, invalid};
 use crate::{Label, Origin};
 
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
@@ -115,22 +115,34 @@ fn raise(secret: &mut Roots, by: Roots) -> bool {
     secret.len() > before
 }
 
-/// Which arguments the value of a call depends on, for each function that only returns a value.
-struct Used<'a>(HashMap<&'a str, Vec<bool>>);
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+enum Use {
+    None,
+    PublicProduct,
+    Value,
+}
+
+type Visit<'v> = &'v mut dyn FnMut(&str, Span, Use) -> Result<(), Diagnostic>;
+
+/// How the value of a call uses each argument, for each function that only returns a value.
+struct Used<'a>(HashMap<&'a str, Vec<Use>>);
 
 impl<'a> Used<'a> {
     fn new(program: &'a ir::Program) -> Result<Self, Diagnostic> {
-        let functions = (program.funcs.iter()).filter_map(|f| Some((f, returned(f)?)));
+        let functions = (program.funcs.iter()).filter_map(|f| match bindings_and_result(f)? {
+            ([], value) => Some((f, value)),
+            _ => None,
+        });
         let functions: Vec<_> = functions.collect();
         let mut used = Self(HashMap::new());
         loop {
             let mut next = HashMap::with_capacity(functions.len());
             for &(function, value) in &functions {
-                let mut read = vec![false; function.params.len()];
-                used.reads(value, &mut |name, _| {
+                let mut read = vec![Use::None; function.params.len()];
+                used.reads(value, Use::Value, &mut |name, _, by| {
                     let param = function.params.iter().position(|(param, _)| param == name);
                     if let Some(param) = param {
-                        read[param] = true;
+                        read[param] = read[param].max(by);
                     }
                     Ok(())
                 })?;
@@ -143,29 +155,32 @@ impl<'a> Used<'a> {
         }
     }
 
-    fn reads(
-        &self,
-        e: &Expr,
-        visit: &mut dyn FnMut(&str, Span) -> Result<(), Diagnostic>,
-    ) -> Result<(), Diagnostic> {
+    fn reads(&self, e: &Expr, by: Use, visit: Visit<'_>) -> Result<(), Diagnostic> {
+        if let Some(scalar) = group::generator_scalar(e) {
+            return self.reads(scalar, by.min(Use::PublicProduct), visit);
+        }
         match e {
-            Expr::Local { name, span, .. } => visit(name, *span),
+            Expr::Local { name, span, .. } => visit(name, *span, by),
             Expr::Unit { .. } => Ok(()),
-            Expr::Declassify { value, .. } => self.reads(value, visit),
+            Expr::Declassify { value, .. } => self.reads(value, by, visit),
             Expr::Call { name, args, .. } if self.0.contains_key(&**name) => {
                 (args.iter().zip(&self.0[&**name]))
-                    .filter(|(_, read)| **read)
-                    .try_for_each(|(arg, _)| self.reads(arg, visit))
+                    .filter(|(_, used)| **used != Use::None)
+                    .try_for_each(|(arg, used)| self.reads(arg, by.min(*used), visit))
             }
             _ => operands(e, &mut |operand, bound| {
-                self.reads(operand, &mut |name, span| {
+                self.reads(operand, by, &mut |name, span, by| {
                     if bound.iter().any(|(bound, _)| bound == name) {
                         return Ok(());
                     }
-                    visit(name, span)
+                    visit(name, span, by)
                 })
             }),
         }
+    }
+
+    fn follows(&self, e: &Expr) -> bool {
+        matches!(e, Expr::Call { name, .. } if self.0.contains_key(&**name))
     }
 }
 
@@ -181,6 +196,7 @@ struct Tracker<'a> {
     secret_checks: Vec<Span>,
     released: Vec<Span>,
     scalar: Option<Type>,
+    has_groups: bool,
     uniform: Vec<bool>,
     changed: bool,
     relabelled: bool,
@@ -217,6 +233,7 @@ pub(super) fn track(
         secret_checks: Vec::new(),
         released: Vec::new(),
         scalar: scalar.map(Type::Field),
+        has_groups: (program.fields.iter()).any(|f| group::member(&f.name).is_some()),
         uniform: vec![false; sequence.bindings.len()],
         changed: false,
         relabelled: true,
@@ -284,14 +301,18 @@ impl Tracker<'_> {
         )
     }
 
-    fn read(
+    fn roots(
         &self,
         reader: Option<usize>,
         value: &Expr,
+        wanted: Use,
         locals: &Locals<'_>,
     ) -> Result<Roots, Diagnostic> {
         let mut secret = Roots::new();
-        self.used.reads(value, &mut |name, span| {
+        self.used.reads(value, Use::Value, &mut |name, span, by| {
+            if by != wanted {
+                return Ok(());
+            }
             let roots = match self.variable(reader, name, locals, span)? {
                 Variable::Local(id) => &locals.secret[id],
                 Variable::Arm(id) => &locals.arms[id].1,
@@ -300,6 +321,16 @@ impl Tracker<'_> {
             secret.extend(roots.iter().cloned());
             Ok(())
         })?;
+        Ok(secret)
+    }
+
+    fn read(
+        &self,
+        reader: Option<usize>,
+        value: &Expr,
+        locals: &Locals<'_>,
+    ) -> Result<Roots, Diagnostic> {
+        let mut secret = self.roots(reader, value, Use::Value, locals)?;
         let Reached { value, control } = self.declared.reach(value);
         if value || control {
             secret.insert(Root::Declared);
@@ -380,6 +411,13 @@ impl Tracker<'_> {
             && !self.read(reader, k, locals)?.is_empty()
         {
             self.release(e.span());
+        } else if self.used.follows(e)
+            && self.read(reader, e, locals)?.is_empty()
+            && !self
+                .roots(reader, e, Use::PublicProduct, locals)?
+                .is_empty()
+        {
+            self.release(e.span());
         }
         Ok(())
     }
@@ -391,7 +429,7 @@ impl Tracker<'_> {
         locals: &mut Locals<'_>,
     ) -> Result<Roots, Diagnostic> {
         let mut value = Cow::Borrowed(value);
-        if self.scalar.is_some() {
+        if self.has_groups {
             self.settle(reader, value.to_mut(), locals)?;
         }
         self.read(reader, &value, locals)

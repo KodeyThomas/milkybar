@@ -16,7 +16,7 @@ use milkybar_source::{SourceId, Stage};
 
 use crate::ast::{
     AliasDef, Block, CertFactor, Clause, ConstDef, ConstKind, Expr, FieldDecl, FuncDef, Generics,
-    ImplDef, Import, Length, ParamKind, Place, Program, Stmt, StructDef, TraitDef, TraitScope,
+    ImplDef, Import, Length, ModuleScope, ParamKind, Place, Program, Stmt, StructDef, TraitDef,
     Type, TypeArg, starts_with_param,
 };
 use crate::ir::{Builtin, FieldFn};
@@ -85,7 +85,7 @@ pub struct Checked {
     funcs: Vec<FuncDef>,
     traits: Vec<TraitDef>,
     impls: Vec<ImplDef>,
-    scopes: Vec<TraitScope>,
+    scopes: Vec<ModuleScope>,
     instances: Vec<checker::NamedInstance>,
     max_integer_bits: u64,
 }
@@ -236,9 +236,12 @@ struct Names {
     traits: HashMap<String, usize>,
 }
 
-struct Group {
-    module: usize,
-    generators: HashMap<String, String>,
+enum Group {
+    Declared {
+        module: usize,
+        generators: HashMap<String, String>,
+    },
+    Failed,
 }
 
 struct Scope<'a> {
@@ -268,12 +271,15 @@ impl Scope<'_> {
         (self.roles.contains(name) && (self.global || !hidden())).then(|| format!("{name}.{value}"))
     }
 
-    fn names_group_type(&self, name: &str) -> bool {
-        self.group.is_some() && GROUP_TYPES.contains(&name)
+    fn group_types(&self, name: &str) -> Option<&Group> {
+        self.group.as_ref().filter(|_| GROUP_TYPES.contains(&name))
     }
 
     fn generator(&self, name: &str) -> Option<&String> {
-        self.group.as_ref()?.generators.get(name)
+        match self.group.as_ref()? {
+            Group::Declared { generators, .. } => generators.get(name),
+            Group::Failed => None,
+        }
     }
 }
 
@@ -476,17 +482,7 @@ impl<R: FnMut(&str) -> Option<String>> Loader<R> {
         for import in parsed.imports {
             let module = match canonical(&path, &import.path) {
                 Ok(target) if target.starts_with(group::DIRECTORY) && !path.starts_with("std/") => {
-                    self.errors.push(
-                        Diagnostic::error(
-                            codes::UNSUPPORTED,
-                            format!(
-                                "an import of `{target}` is not supported in the Preview subset"
-                            ),
-                            import.span,
-                        )
-                        .with_help("a protocol names the types of a group with a `group` line"),
-                    );
-                    None
+                    (self.load(target, import.span)).map(|module| self.only_group_types(module))
                 }
                 Ok(target) => self.load(target, import.span),
                 Err(reason) => {
@@ -559,7 +555,8 @@ impl<R: FnMut(&str) -> Option<String>> Loader<R> {
             });
         }
         self.has_members |= !parsed.traits.is_empty() || !parsed.impls.is_empty();
-        self.declare_traits(&path, base, &parsed.traits, &mut names, &aliases);
+        let curve = group_module.map(|(curve, _)| curve);
+        self.declare_traits(&path, (base, curve), &parsed.traits, &mut names, &aliases);
         for f in &parsed.funcs {
             let id = FunctionId(self.functions.len());
             names.functions.insert(f.name.clone(), id);
@@ -592,6 +589,12 @@ impl<R: FnMut(&str) -> Option<String>> Loader<R> {
             roles: Vec::new(),
             global: false,
         };
+        if let Some(protocol) = parsed_protocol.as_ref().filter(|p| !p.groups.is_empty()) {
+            scope.group = Some(match group_module {
+                Some(found) => self.group(found, protocol, scope),
+                None => Group::Failed,
+            });
+        }
         for alias in &parsed.aliases {
             let id = names.types[&alias.name];
             self.types[id].kind = ItemKind::Alias(self.alias_target(&alias.ty, scope));
@@ -672,7 +675,6 @@ impl<R: FnMut(&str) -> Option<String>> Loader<R> {
         }
         parsed_protocol = parsed_protocol.filter(|p| p.groups.is_empty() || group_module.is_some());
         if let Some(mut protocol) = parsed_protocol {
-            scope.group = group_module.map(|found| self.group(found, &protocol, scope));
             let caller = is_root.then(|| Caller::Protocol(protocol.name.clone()));
             scope.roles = protocol.roles.iter().map(|r| r.name.clone()).collect();
             let mut bindings = vec![Vec::new(); protocol.roles.len()];
@@ -806,7 +808,17 @@ impl<R: FnMut(&str) -> Option<String>> Loader<R> {
                 });
             }
         }
-        Group { module, generators }
+        Group::Declared { module, generators }
+    }
+
+    fn only_group_types(&mut self, module: usize) -> usize {
+        let all = &self.modules[module].types;
+        let types = GROUP_TYPES.map(|name| (name.to_string(), all[name]));
+        self.modules.push(Names {
+            types: types.into(),
+            ..Names::default()
+        });
+        self.modules.len() - 1
     }
 
     fn keep_generator(&mut self, name: &str, at: Span, scope: &Scope) {
@@ -1571,11 +1583,11 @@ impl<R: FnMut(&str) -> Option<String>> Loader<R> {
                 Some(None) => return Lookup::FailedImport,
                 None => None,
             },
-            None if scope.names_group_type(name) => {
-                let group = scope.group.as_ref();
-                group.and_then(|group| items(&self.modules[group.module]).get(name))
-            }
-            None => items(scope.names).get(name),
+            None => match scope.group_types(name) {
+                Some(Group::Declared { module, .. }) => items(&self.modules[*module]).get(name),
+                Some(Group::Failed) => return Lookup::FailedImport,
+                None => items(scope.names).get(name),
+            },
         };
         found.map_or(Lookup::Unknown, |&item| Lookup::Found(item))
     }
@@ -1630,20 +1642,19 @@ impl<R: FnMut(&str) -> Option<String>> Loader<R> {
         }
         if GROUP_TYPES.contains(&name.as_str())
             && !scope.names.types.contains_key(name)
-            && !scope.names_group_type(name)
+            && scope.group.is_none()
         {
             let error = Diagnostic::error(
                 codes::UNSUPPORTED,
                 format!("type `{name}` is not supported in the Preview subset"),
                 at,
             );
-            self.errors.push(if scope.roles.is_empty() {
-                error
+            self.errors.push(error.with_help(if scope.roles.is_empty() {
+                "a `group` line of a protocol in this module defines `Scalar` and `Point`; elsewhere \
+                 `import \"std/groups/ristretto255.mb\" as g;` and write `g::Scalar`"
             } else {
-                error.with_help(
-                    "start the protocol with `group G = Ristretto255;`, which defines `Scalar` and `Point`",
-                )
-            });
+                "start the protocol with `group G = Ristretto255;`, which defines `Scalar` and `Point`"
+            }));
             return;
         }
         if matches!(self.lookup(name, scope, |n| &n.types), Lookup::Unknown)

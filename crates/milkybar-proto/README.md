@@ -283,6 +283,9 @@ label holds for the whole session. An assertion over a secret is declassified at
 assertion, never at the statement around it. A secret that is sent is declassified as it is
 encoded, with the reason `reveal` or `protocol send`, as in generated source. A call of a function
 whose body is one `return` depends only on the arguments that the body reads, as in the engine input.
+If it reads every secret argument only in products with a generator, as `pk(k)` does in
+`return k * G;`, the call is one of `Flow::released`. Any other call depends on all its arguments.
+`inv` of a parameter is `L0427` for a secret argument, even for a draw.
 
 ### Secrecy of messages
 
@@ -309,9 +312,15 @@ ways (K2):
   latter also stands for a secret that a label declares.
 - A name that is reserved in the engine, or that a role or step shares there with another
   declaration, ends in `$`. Messages leave out the `$`.
-- A function whose body is one `return` is inlined under names `$fn_N`, as `expand.rs` of the
-  core does, within its limits of depth and size. A call beyond these limits, in a `verify` block
-  or of any other function is an opaque value that depends on every argument.
+- A function whose body is `let` bindings and one `return` is inlined under names `$fn_N`, as
+  `expand.rs` of the core does, within its limits of depth and size. A call beyond these limits, in a
+  `verify` block or of any other function is an opaque value that depends on every argument.
+- If such a body has a binding, E3 makes the result public only if every argument is. The analyzer
+  itself says which bindings are public (`analyze_with_public_expansions`). A result that is public although an
+  argument is not becomes an opaque value of all arguments, and the analysis runs again.
+- Only the generators and the curve of the protocol's own `group` lines are those of the tree. A
+  generator that another module declares is an opaque point, even under the same name, because
+  its position among the lines can differ.
 
 The analyzer also checks what the generator of legacy protocols needs: that an acting role holds
 state (`M1001`) and that no two roles can generate one name (`M1002`). Both are ignored, since the

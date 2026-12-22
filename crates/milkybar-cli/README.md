@@ -543,7 +543,22 @@ generators. A mistake in a line is `M0702` or `M0704`. Points have `+`, `-`, `==
 product with a scalar, scalars are a field, and an integer literal beside either is a scalar.
 Bind a literal alone as `let c: Scalar = 5;`. A delivery that is not a canonical encoding is
 rejected. `inv(0)` is an error (`M0405`), and `inv` of a value that is zero at run time traps.
-`Scalar` or `Point` outside a protocol or in an array is `L0460`.
+In a role, an array that holds one is `L0460`.
+
+The names of a `group` line hold in its whole file, so its functions, tests and structures can use
+them. A file without one imports the two types:
+
+```text
+import "std/groups/ristretto255.mb" as g;
+pub fn respond(k: g::Scalar, c: g::Scalar, x: g::Scalar) -> g::Scalar {
+    let cx = c * x;
+    return k + cx;
+}
+```
+
+`secrecy` judges a call in a role as if the body stood there. If the body has a `let`, the result is
+public only if every argument is. A role holds values of the curve of its own protocol only, and a
+`pub fn` with a `Scalar` or `Point` parameter cannot be built or checked with `--all`.
 
 The other curve is `group G = Secp256k1 encoding sec1_compressed hash sha256;`, where the
 encoding and the hash are required. All lines of a protocol name the same curve.

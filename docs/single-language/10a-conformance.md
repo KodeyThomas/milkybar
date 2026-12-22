@@ -121,7 +121,7 @@ Assert what the case expects, on the interpreter and the VM if the program runs.
 | C105 | releases `c105_a_nonce_is_exactly_one_draw`, placement `c105_a_misplaced_draw_is_reported_at_the_site_k1_names` | |
 | C106 | releases `c106_a_product_with_a_guessable_scalar_is_a_warning` | |
 | C107 | releases `c107_a_reveal_without_need_is_a_warning` | M0507 and M0508, which need `hash`, and the AEAD nonce |
-| C108 | releases `c108_a_refused_value_is_refused_at_each_send` | The function `pk` |
+| C108 | releases `c108_a_refused_value_is_refused_at_each_send` | |
 | C109 | releases `c109_the_screen_protocol_and_its_changes`, cli `c109_the_screen_protocol_runs_with_its_release_only` | The goal and its `scan` |
 | C110 | releases `c110_a_release_in_a_function_permits_no_send`, placement `c110_a_label_inside_a_statement_is_unsupported`, cli `c110_a_release_in_a_function_and_a_nested_nonce` | |
 | C111 | cli `c111_diffie_hellman_passes_fails_and_does_not_run`, cli `c111_a_global_check_passes_fails_or_does_not_run`, direct `a_global_check_reads_every_type_and_secrets_on_both_engines` | |
@@ -172,7 +172,6 @@ A case is listed once, at the first thing it needs. The stages are those of the 
 | Role families | B8, B9 | C47–C52, C80–C83, C85–C89 |
 | Goals | R1 Goals, Scan | C103, C109, C112–C124 |
 | Timed goals | R1 Timed | C125–C129 |
-| Helpers | R1 | C108 |
 | Hash | R1 | C102, C104, C107, C130–C134 |
 | Symmetric | R1 | C135–C140 |
 | Asymmetric | R1 | C141–C143 |

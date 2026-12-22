@@ -61,6 +61,11 @@ impl<N: Size> Checker<'_, N> {
     }
 
     fn own_type(&mut self, e: &Expr, scope: &Scope<N>) -> Option<Type<N>> {
+        if matches!(e, Expr::Unary { .. } | Expr::Binary { .. })
+            && let Some(group) = self.point_group(e, scope)
+        {
+            return Some(group.point());
+        }
         Some(match e {
             Expr::Int { ty, .. } => (*ty)?.into(),
             Expr::Bool { .. } => Type::Bool,
@@ -86,9 +91,6 @@ impl<N: Size> Checker<'_, N> {
                 None => self.constant(name)?.ty.clone(),
             },
             Expr::Unary { op: UnOp::Not, .. } => Type::Bool,
-            Expr::Unary { .. } | Expr::Binary { .. } if self.denotes_point(e, scope) => {
-                self.point_type()?
-            }
             Expr::Unary { operand, .. } => self.known_type(operand, scope)?,
             Expr::Binary { op, lhs, rhs, .. } => match op {
                 BinOp::And | BinOp::Or => Type::Bool,

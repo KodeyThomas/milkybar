@@ -789,7 +789,7 @@ fn on_state(e: &ir::Expr, lowering: &Lowering, locals: &[&str]) -> Result<Expr, 
     Ok(match e {
         ir::Expr::Call {
             name, args, span, ..
-        } if released && group::generator_scalar(e).is_some() => {
+        } if released => {
             let product = Expr::Call {
                 name: name.to_string(),
                 type_args: Vec::new(),

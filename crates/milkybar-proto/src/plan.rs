@@ -143,12 +143,17 @@ impl Held {
     }
 }
 
-/// The value of a function that does nothing but return it.
-fn returned(function: &ir::FuncDef) -> Option<&Expr> {
-    match &function.body.stmts[..] {
-        [Stmt::Return { value, .. }] => value.as_ref(),
-        _ => None,
-    }
+fn bindings_and_result(function: &ir::FuncDef) -> Option<(&[Stmt], &Expr)> {
+    let (last, lets) = function.body.stmts.split_last()?;
+    let Stmt::Return {
+        value: Some(value), ..
+    } = last
+    else {
+        return None;
+    };
+    (lets.iter())
+        .all(|stmt| matches!(stmt, Stmt::Let { mutable: false, .. }))
+        .then_some((lets, value))
 }
 
 impl Plan {
@@ -257,8 +262,21 @@ impl Plan {
                 compute(program, &mut builder, &mut reprs, role.id, stmt)?;
             }
         }
+        let sequence = builder.finish();
+        let curve = Curve::of(&protocol.groups);
+        if let Some((binding, _)) =
+            (sequence.bindings.iter().zip(&reprs)).find(|(_, repr)| !repr.only_holds_group(curve))
+        {
+            let name = &binding.name;
+            return invalid(
+                format!(
+                    "`{name}` holds a value of a group that no `group` line of the protocol names"
+                ),
+                binding.span,
+            );
+        }
         Ok(Arranged {
-            sequence: builder.finish(),
+            sequence,
             global,
             reprs,
             origins,

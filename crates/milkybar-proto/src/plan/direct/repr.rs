@@ -382,6 +382,17 @@ impl Repr {
         (repr.name() == name).then(|| repr.draw_len())?
     }
 
+    pub(crate) fn only_holds_group(&self, group: Option<Curve>) -> bool {
+        match self {
+            Self::Scalar(curve) | Self::Point(curve) => Some(*curve) == group,
+            Self::Array(elem, _) => elem.only_holds_group(group),
+            Self::Struct { fields, .. } => fields
+                .iter()
+                .all(|(_, field)| field.only_holds_group(group)),
+            _ => true,
+        }
+    }
+
     pub fn storage(&self) -> Ty {
         match self {
             Self::Bool => Ty::Bool,

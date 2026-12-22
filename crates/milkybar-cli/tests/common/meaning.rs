@@ -15,7 +15,14 @@ use crate::frontend::Settled;
 
 const SEED: [u8; 32] = [0x5a; 32];
 
-const PAIRED: [(&str, &str); 2] = [("M0304", codes::UNKNOWN_NAME), ("M0302", codes::DUPLICATE)];
+const PAIRED: [(&str, &str); 6] = [
+    ("M0304", codes::UNKNOWN_NAME),
+    ("M0302", codes::DUPLICATE),
+    ("M0107", codes::EFFECT),
+    ("M0305", codes::RECURSION),
+    ("M0401", codes::TYPE_MISMATCH),
+    ("M0403", codes::ARITY),
+];
 
 type Ends = (String, String);
 
@@ -80,6 +87,12 @@ impl Finding {
 /// The blocks around `at`, and the number of the statement in the innermost one. Each name that a
 /// legacy send lists counts as a statement.
 fn statement(source: &str, at: usize) -> String {
+    let (before, rest) = source.split_at(at.min(source.len()));
+    let declared = (rest.strip_prefix("fn ")).or_else(|| before.ends_with("fn ").then_some(rest));
+    if let Some(header) = declared {
+        let name = header.split('(').next().unwrap_or_default();
+        return format!("function {name}");
+    }
     let tokens = scan(source).unwrap_or_else(|d| panic!("{d:?}: {source}"));
     let mut seen: Vec<String> = Vec::new();
     let mut open = vec![("file".to_string(), 1)];
@@ -88,7 +101,10 @@ fn statement(source: &str, at: usize) -> String {
         let (block, count) = open.last_mut().expect("the file is open");
         match token.text {
             "{" => {
-                let path = format!("{block} / {}", words.join(" "));
+                let path = match words[..] {
+                    ["fn", name, ..] => format!("function {name}"),
+                    _ => format!("{block} / {}", words.join(" ")),
+                };
                 let nth = seen.iter().filter(|p| **p == path).count();
                 open.push((format!("{path} #{}", nth + 1), 1));
                 seen.push(path);

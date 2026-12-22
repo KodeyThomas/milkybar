@@ -20,7 +20,7 @@ pub enum Curve {
 }
 
 impl Curve {
-    const ALL: [Self; 2] = [Self::Ristretto255, Self::Secp256k1];
+    pub(crate) const ALL: [Self; 2] = [Self::Ristretto255, Self::Secp256k1];
 
     pub fn named(name: &str) -> Option<Self> {
         Self::ALL.into_iter().find(|curve| curve.name() == name)
@@ -105,9 +105,11 @@ pub fn member(name: &str) -> Option<&str> {
 }
 
 pub fn without_module(text: &str) -> String {
-    (Curve::ALL.into_iter()).fold(text.to_string(), |text, curve| {
-        text.replace(&curve.item(""), "")
-    })
+    let modules = Curve::ALL.map(|curve| curve.item(""));
+    if modules.iter().all(|module| text.contains(module)) {
+        return text.to_string();
+    }
+    (modules.iter()).fold(text.to_string(), |text, module| text.replace(module, ""))
 }
 
 pub(super) fn name_as_written(error: &mut Diagnostic) {
@@ -124,6 +126,11 @@ pub(super) fn name_as_written(error: &mut Diagnostic) {
 pub fn is_generator(constant: &str) -> bool {
     member(constant) == Some("GENERATOR") || constant.starts_with(DERIVED)
 }
+
+pub fn is_derived_in_root(constant: &str, name: &str) -> bool {
+    constant.strip_prefix(DERIVED) == Some(name)
+}
+
 pub fn generator_scalar(e: &ir::Expr) -> Option<&ir::Expr> {
     match e {
         ir::Expr::Call { name, args, .. } if member(name) == Some("scale") => match &args[..] {

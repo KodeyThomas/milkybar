@@ -1,5 +1,5 @@
 use std::borrow::Cow;
-use std::collections::{BTreeMap, HashMap};
+use std::collections::{BTreeMap, HashMap, HashSet};
 
 use milkybar_core::analyzer::{self, RESERVED_NAMES};
 use milkybar_core::ast::{
@@ -11,14 +11,14 @@ use milkybar_core::{codes as engine_codes, span};
 use milkybar_lang::ast::{BinOp, UnOp};
 use milkybar_lang::ir::{self, Arm, Builtin, Expr, FieldFn, Place, Stmt, expr_type};
 use milkybar_lang::preview::{
-    self, BindingKind, Declaration, GroupLine, Protocol, RoleRef, SetupItem, draw_len, group,
+    self, BindingKind, Curve, Declaration, GroupLine, Protocol, RoleRef, SetupItem, draw_len, group,
 };
 use milkybar_lang::secrecy::Unreleased;
 use milkybar_lang::{Diagnostic, Severity, Span, Type, codes};
 
 use super::flow::{Assignments, Root};
 use super::walk::{operands, operands_mut};
-use super::{invalid, returned};
+use super::{bindings_and_result, invalid};
 use crate::{DRAW_LEN, Ty};
 
 const DECLARED: &str = "$declared";
@@ -34,12 +34,26 @@ pub(super) fn check(
     declared: &Unreleased<'_>,
     assignments: &Assignments,
 ) -> Result<Checked, Vec<Diagnostic>> {
-    let input = Translator::new(protocol, program, declared, assignments)
+    let (mut input, mut calls) = Translator::new(protocol, program, declared, assignments)
         .protocol()
         .map_err(|error| vec![error])?;
+    let found = loop {
+        let (found, public) = analyzer::analyze_with_public_expansions(&input);
+        let (exposed, kept): (Vec<_>, Vec<_>) =
+            (calls.into_iter()).partition(|call| call.exposes(&public));
+        if exposed.is_empty() {
+            break found;
+        }
+        calls = kept;
+        for binding in bindings_mut(&mut input) {
+            if let Some(call) = (exposed.iter()).find(|call| call.result == binding.name.name) {
+                binding.value = call.opaque();
+            }
+        }
+    };
     let mut warnings = Vec::new();
     let mut errors = Vec::new();
-    for found in analyzer::analyze(&input) {
+    for found in found {
         let at = Span::new(found.span.start, found.span.end);
         let message = found.message.replace('$', "");
         match (found.code, found.severity) {
@@ -47,7 +61,9 @@ pub(super) fn check(
             (code, span::Severity::Warning) => {
                 warnings.push(Diagnostic::warning(code, message, at));
             }
-            (code, span::Severity::Error) if codes::is_secrecy(code) => {
+            (code, span::Severity::Error)
+                if codes::is_secrecy(code) || code == engine_codes::INV_ZERO =>
+            {
                 errors.push(Diagnostic::error(code, message, at));
             }
             (_, span::Severity::Error) => errors.push(Diagnostic::error(
@@ -118,6 +134,43 @@ impl Term {
     }
 }
 
+struct Inlined {
+    result: String,
+    args: Vec<String>,
+    ty: Option<Ty>,
+    span: Span,
+}
+
+impl Inlined {
+    fn exposes(&self, public: &HashSet<String>) -> bool {
+        public.contains(&self.result) && self.args.iter().any(|arg| !public.contains(arg))
+    }
+
+    fn opaque(&self) -> ast::Expr {
+        let args = self.args.iter();
+        let args = args.map(|arg| node(ExprKind::Ident(arg.clone()), self.span));
+        Term::opaque(self.ty, args.collect(), self.span).expr
+    }
+}
+
+fn bindings_mut(protocol: &mut ast::Protocol) -> impl Iterator<Item = &mut BindingStmt> {
+    let items = protocol.roles.iter_mut().flat_map(|role| &mut role.items);
+    let own = items.filter_map(|item| match item {
+        RoleItem::Binding(binding) => Some(binding),
+        RoleItem::Knows(_) => None,
+    });
+    let items = protocol.steps.iter_mut().flat_map(|step| &mut step.items);
+    let blocks = items.filter_map(|item| match item {
+        StepItem::RoleBlock(block) => Some(&mut block.stmts),
+        StepItem::Send(_) => None,
+    });
+    let local = blocks.flatten().filter_map(|stmt| match stmt {
+        LocalStmt::Binding(binding) => Some(binding),
+        LocalStmt::Assert(_) | LocalStmt::Set(_) => None,
+    });
+    own.chain(local)
+}
+
 #[derive(Clone)]
 enum Held {
     Fixed {
@@ -159,6 +212,7 @@ impl<'s> Scope<'s> {
 
 struct Translator<'a> {
     protocol: &'a Protocol,
+    curve: Option<Curve>,
     program: &'a ir::Program,
     declared: &'a Unreleased<'a>,
     assignments: &'a Assignments,
@@ -167,6 +221,7 @@ struct Translator<'a> {
     variables: Vec<Variable>,
     stand_ins: Vec<BTreeMap<String, ast::BindingKind>>,
     before: Vec<BindingStmt>,
+    calls: Vec<Inlined>,
     inlines: bool,
     names: usize,
     evaluations: usize,
@@ -183,6 +238,7 @@ impl<'a> Translator<'a> {
         let roles = protocol.roles.len();
         Self {
             protocol,
+            curve: Curve::of(&protocol.groups),
             program,
             declared,
             assignments,
@@ -193,6 +249,7 @@ impl<'a> Translator<'a> {
             variables: Vec::new(),
             stand_ins: vec![BTreeMap::new(); roles],
             before: Vec::new(),
+            calls: Vec::new(),
             inlines: true,
             names: 0,
             evaluations: 0,
@@ -200,7 +257,7 @@ impl<'a> Translator<'a> {
         }
     }
 
-    fn protocol(mut self) -> Result<ast::Protocol, Diagnostic> {
+    fn protocol(mut self) -> Result<(ast::Protocol, Vec<Inlined>), Diagnostic> {
         let mut items = vec![Vec::new(); self.roles.len()];
         for (role, item) in self.protocol.setup.iter().flatten() {
             self.setup(*role, item, &mut items[*role])?;
@@ -262,7 +319,7 @@ impl<'a> Translator<'a> {
                 span: at(line.span),
             })
         };
-        Ok(ast::Protocol {
+        let input = ast::Protocol {
             name: ident(&self.protocol.name, self.protocol.span),
             groups: self.protocol.groups.iter().filter_map(named).collect(),
             group_spec: self.protocol.groups.iter().find_map(unnamed),
@@ -276,7 +333,8 @@ impl<'a> Translator<'a> {
             threat: None,
             goals: Vec::new(),
             span: at(self.protocol.extent),
-        })
+        };
+        Ok((input, self.calls))
     }
 
     fn role(&self, role: RoleRef) -> Ident {
@@ -284,7 +342,7 @@ impl<'a> Translator<'a> {
     }
 
     fn engine_type(&self, ty: &Type) -> Option<Ty> {
-        let member = |name: &str, wanted| group::member(name) == Some(wanted);
+        let member = |name: &str, wanted| self.own_group_item(name) == Some(wanted);
         match ty {
             Type::Bool => Some(Ty::Bool),
             Type::Field(id) => {
@@ -299,6 +357,11 @@ impl<'a> Translator<'a> {
             }
             _ => None,
         }
+    }
+
+    fn own_group_item<'n>(&self, name: &'n str) -> Option<&'n str> {
+        let (curve, item) = group::split_item(name)?;
+        (Some(curve) == self.curve).then_some(item)
     }
 
     fn setup(
@@ -776,7 +839,9 @@ impl<'a> Translator<'a> {
         match e {
             Expr::Local { name, .. } => return self.read(name, scope, span),
             Expr::Const { name, .. } if group::is_generator(name) => {
-                return engine(ExprKind::Ident(self.generator(name, span)?), Ty::Point);
+                if let Some(generator) = self.own_generator(name) {
+                    return engine(ExprKind::Ident(generator), Ty::Point);
+                }
             }
             Expr::Const { name, ty, .. } if ty.fixed_bytes(structs).is_some() => {
                 let constant = self.program.const_by_name(name);
@@ -856,7 +921,7 @@ impl<'a> Translator<'a> {
                     span: inner,
                     ..
                 } = &**operand
-                    && let (Some("equal"), [l, r]) = (group::member(name), &args[..])
+                    && let (Some("equal"), [l, r]) = (self.own_group_item(name), &args[..])
                     && *inner == span
                 {
                     return engine(self.binary(BinaryOp::Neq, l, r, scope)?, Ty::Bool);
@@ -893,8 +958,8 @@ impl<'a> Translator<'a> {
                 });
             }
             Expr::Call { name, args, .. } => {
-                if let Some(operation) = group::member(name) {
-                    match (operation, &args[..]) {
+                if group::member(name).is_some() {
+                    match (self.own_group_item(name).unwrap_or_default(), &args[..]) {
                         ("scale", [k, p]) => {
                             let (l, r) = if p.span().start < k.span().start {
                                 (p, k)
@@ -930,8 +995,8 @@ impl<'a> Translator<'a> {
                         }
                         _ => {}
                     }
-                } else if let Some(body) = self.inlined(name, scope) {
-                    return self.inline(name, body, args, scope, span);
+                } else if let Some((function, lets, value)) = self.inlined(name, scope) {
+                    return self.inline(function, lets, value, args, scope, span);
                 }
             }
             _ => {}
@@ -975,16 +1040,16 @@ impl<'a> Translator<'a> {
         Ok(parts)
     }
 
-    fn generator(&self, constant: &str, span: Span) -> Result<String, Diagnostic> {
+    fn own_generator(&self, constant: &str) -> Option<String> {
         let mut names = self.protocol.groups.iter().flat_map(|g| &g.generator);
-        let found = match constant.rsplit("::").next() {
-            Some(name) if group::member(constant).is_none() => names.find(|(n, _)| n == name),
-            _ => names.next(),
-        };
-        found.map_or_else(
-            || invalid("this generator has no `group` line", span),
-            |(name, _)| Ok(engine_name(name)),
-        )
+        let (name, _) = if group::member(constant).is_some() {
+            names
+                .next()
+                .filter(|_| self.own_group_item(constant).is_some())
+        } else {
+            names.find(|(name, _)| group::is_derived_in_root(constant, name))
+        }?;
+        Some(engine_name(name))
     }
 
     fn negation(&mut self, operand: &Expr, scope: Scope) -> Result<ExprKind, Diagnostic> {
@@ -1008,16 +1073,18 @@ impl<'a> Translator<'a> {
         ))
     }
 
-    fn inlined(&self, name: &str, scope: Scope) -> Option<&'a Expr> {
+    fn inlined(&self, name: &str, scope: Scope) -> Option<(&'a ir::FuncDef, &'a [Stmt], &'a Expr)> {
         let fits = scope.depth < MAX_EXPAND_DEPTH && self.nodes < MAX_EXPAND_NODES;
-        let function = self.program.function(name);
-        function.filter(|_| self.inlines && fits).and_then(returned)
+        let function = (self.program.function(name)).filter(|_| self.inlines && fits)?;
+        let (lets, value) = bindings_and_result(function)?;
+        Some((function, lets, value))
     }
 
     fn inline(
         &mut self,
-        name: &str,
-        body: &Expr,
+        function: &ir::FuncDef,
+        lets: &[Stmt],
+        value: &Expr,
         args: &[Expr],
         scope: Scope,
         span: Span,
@@ -1029,17 +1096,38 @@ impl<'a> Translator<'a> {
         let values = (args.iter())
             .map(|arg| self.value(arg, inner))
             .collect::<Result<Vec<_>, _>>()?;
-        let function = self.program.function(name);
-        let params = function.iter().flat_map(|f| &f.params);
-        let mut locals = Vec::with_capacity(args.len());
-        for (((param, _), value), arg) in params.zip(values).zip(args) {
+        let mut locals = Vec::with_capacity(args.len() + lets.len());
+        let mut names = Vec::with_capacity(args.len());
+        for (((param, _), value), arg) in function.params.iter().zip(values).zip(args) {
             let ty = value.ty;
             let name = self.fresh();
             self.bind(name.clone(), value, true, arg.span());
+            names.push(name.clone());
             locals.push((param.clone(), Held::Fixed { name, ty }));
         }
+        for stmt in lets {
+            let Stmt::Let {
+                name: local,
+                value,
+                span,
+                ..
+            } = stmt
+            else {
+                return invalid("this statement binds nothing", stmt.span());
+            };
+            let scope = Scope {
+                locals: &locals,
+                ..inner
+            };
+            let value = self.expr(value, scope)?;
+            let ty = value.ty;
+            let name = self.fresh();
+            self.nodes += 1;
+            self.bind(name.clone(), value, false, *span);
+            locals.push((local.clone(), Held::Fixed { name, ty }));
+        }
         let result = self.expr(
-            body,
+            value,
             Scope {
                 locals: &locals,
                 ..inner
@@ -1047,6 +1135,14 @@ impl<'a> Translator<'a> {
         )?;
         let (name, ty) = (self.fresh(), result.ty);
         self.bind(name.clone(), result, true, span);
+        if !lets.is_empty() {
+            self.calls.push(Inlined {
+                result: name.clone(),
+                args: names,
+                ty,
+                span,
+            });
+        }
         Ok(Term {
             expr: node(ExprKind::Ident(name), span),
             ty,

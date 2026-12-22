@@ -2,7 +2,7 @@ use crate::ast::{self, BinaryOp, BindingKind, Expr, ExprKind, GoalKind, Ident, P
 use crate::codes;
 use crate::span::{Diagnostic, Severity, Span, drop_repeated_unknown_names};
 use std::borrow::Cow;
-use std::collections::{BTreeMap, BTreeSet, HashMap};
+use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 
 #[cfg(test)]
 #[path = "../../milkybar-cli/tests/common/old_text.rs"]
@@ -292,14 +292,31 @@ pub fn default_group_warning(proto: &Protocol) -> Option<Diagnostic> {
 }
 
 pub fn analyze(proto: &Protocol) -> Vec<Diagnostic> {
-    let mut ctx = Ctx::new(proto);
-    ctx.validate_global();
-    ctx.check_role_entries();
-    ctx.process_roles_and_steps();
-    ctx.process_verifies();
-    ctx.process_threat();
-    ctx.process_goals();
-    ctx.finish()
+    Ctx::analyzed(proto).finish()
+}
+
+pub fn analyze_with_public_expansions(proto: &Protocol) -> (Vec<Diagnostic>, HashSet<String>) {
+    let ctx = Ctx::analyzed(proto);
+    let public = (ctx.bindings.iter().enumerate())
+        .filter(|(id, binding)| {
+            ctx.is_expansion_binding(*id) && binding.flow.as_ref().is_some_and(Flow::is_public)
+        })
+        .map(|(_, binding)| binding.name.clone())
+        .collect();
+    (ctx.finish(), public)
+}
+
+impl<'a> Ctx<'a> {
+    fn analyzed(proto: &'a Protocol) -> Self {
+        let mut ctx = Self::new(proto);
+        ctx.validate_global();
+        ctx.check_role_entries();
+        ctx.process_roles_and_steps();
+        ctx.process_verifies();
+        ctx.process_threat();
+        ctx.process_goals();
+        ctx
+    }
 }
 
 pub fn wire_types(proto: &Protocol) -> Vec<Option<Ty>> {
