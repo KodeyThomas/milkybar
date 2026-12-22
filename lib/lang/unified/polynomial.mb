@@ -1,4 +1,5 @@
 import "algebra.mb" as algebra;
+import "linear.mb" as linear;
 
 pub struct Polynomial<T, const N: usize> where N >= 1 {
     coeffs: [T; N]
@@ -73,6 +74,20 @@ impl<T: algebra::Ring, const N: usize> algebra::Module for Polynomial<T, N> {
             coeffs[i] = k * x.coeffs[i];
         }
         return Polynomial { coeffs: coeffs };
+    }
+}
+
+impl<T: algebra::Codec, const N: usize> algebra::Codec for Polynomial<T, N> {
+    const SIZE: usize = N * T::SIZE;
+    fn encode(value: Self) -> Option<[u8; Self::SIZE]> {
+        return algebra::Codec::encode(linear::Vector::from_array(value.coeffs));
+    }
+    fn decode(wire: [u8; Self::SIZE]) -> Option<Self> {
+        let found: Option<linear::Vector<T, N>> = algebra::Codec::decode(wire);
+        return match found {
+            Option::Some(vector) => Option::Some(Polynomial { coeffs: vector.coords }),
+            Option::None => Option::None
+        };
     }
 }
 

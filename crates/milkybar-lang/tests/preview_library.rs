@@ -1,11 +1,16 @@
+use std::path::Path;
+
 use milkybar_lang::{
     InterpOptions, Outcome, codes, compile_root, module, pretty_program, preview, run_tests, stdlib,
 };
 
-/// The modules with traits, which only the unified frontend reads.
-const UNIFIED: [&str; 3] = ["algebra.mb", "linear.mb", "polynomial.mb"];
-
 const EXAMPLES: [&str; 4] = ["keccak_f", "keccak_flat", "modmul256", "modmul256_ct"];
+
+/// Whether `name` is a module with traits, which only the unified frontend reads.
+fn is_unified(name: &str) -> bool {
+    let library = concat!(env!("CARGO_MANIFEST_DIR"), "/../../lib/lang/unified");
+    Path::new(library).join(name).exists()
+}
 
 fn without_spans(program: &str) -> String {
     let mut parts = program.split(" /* @");
@@ -18,7 +23,7 @@ fn without_spans(program: &str) -> String {
 #[test]
 fn every_module_is_the_same_program_in_both_frontends() {
     let library = (stdlib::FILES.iter().map(|(name, _)| *name))
-        .filter(|name| !UNIFIED.contains(name))
+        .filter(|name| !is_unified(name))
         .map(|name| format!("std/{name}"));
     let examples = EXAMPLES.map(|name| format!("examples/lang/{name}.mb"));
     for root in library.chain(examples) {
@@ -45,7 +50,11 @@ fn every_module_is_the_same_program_in_both_frontends() {
 
 #[test]
 fn a_module_with_traits_is_read_by_the_unified_frontend_alone() {
-    for name in UNIFIED {
+    let modules: Vec<_> = (stdlib::FILES.iter().map(|(name, _)| *name))
+        .filter(|name| is_unified(name))
+        .collect();
+    assert!(modules.contains(&"algebra.mb"), "{modules:?}");
+    for name in modules {
         let root = format!("std/{name}");
         let errors = compile_root(&root, module::std_file).program.unwrap_err();
         assert_eq!(errors[0].code, codes::SYNTAX, "{root}");

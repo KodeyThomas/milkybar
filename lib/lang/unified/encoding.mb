@@ -1,0 +1,129 @@
+import "algebra.mb" as algebra;
+
+pub opaque struct BigEndian<F: algebra::PrimeField> {
+    value: F
+}
+
+pub opaque struct LittleEndian<F: algebra::PrimeField> {
+    value: F
+}
+
+fn reversed<const N: usize>(wire: [u8; N]) -> [u8; N] {
+    let mut out = wire;
+    for i in 0..N {
+        out[i] = wire[N - 1 - i];
+    }
+    return out;
+}
+
+fn digits<const B: usize, const K: usize>(x: UInt<B>) -> [u8; K] {
+    let mut wire = [0u8; K];
+    for i in 0..K {
+        wire[i] = ((x >> 8 * (K - 1 - i)) & 255) as u8;
+    }
+    return wire;
+}
+
+fn member<F: algebra::PrimeField, const BITS: usize, const K: usize>(wire: [u8; K]) -> Option<F> {
+    let mut x: UInt<word_bits(F::MODULUS)> = 0;
+    for i in 0..K {
+        x = x << 8 | wire[i] as UInt<word_bits(F::MODULUS)>;
+    }
+    if x >= F::MODULUS {
+        return Option::None;
+    }
+    let mut value = F::zero();
+    for i in 0..BITS {
+        value = value + value;
+        if (x >> (BITS - 1 - i)) & 1 == 1 {
+            value = value + F::one();
+        }
+    }
+    return Option::Some(value);
+}
+
+impl<F: algebra::PrimeField> BigEndian<F> {
+    pub fn new(value: F) -> Self {
+        return BigEndian { value: value };
+    }
+    pub fn value(a: Self) -> F {
+        return a.value;
+    }
+}
+
+impl<F: algebra::PrimeField> algebra::Equal for BigEndian<F> {
+    fn equal(a: Self, b: Self) -> bool {
+        return a.value == b.value;
+    }
+}
+
+impl<F: algebra::PrimeField> algebra::Codec for BigEndian<F> {
+    const SIZE: usize = (bit_len(F::MODULUS - 1) + 7) / 8;
+    fn encode(value: Self) -> Option<[u8; Self::SIZE]> {
+        return Option::Some(digits(algebra::PrimeField::value(value.value)));
+    }
+    fn decode(wire: [u8; Self::SIZE]) -> Option<Self> {
+        let found = member::<F, bit_len(F::MODULUS - 1), Self::SIZE>(wire);
+        return match found {
+            Option::Some(value) => Option::Some(BigEndian { value: value }),
+            Option::None => Option::None
+        };
+    }
+}
+
+impl<F: algebra::PrimeField> LittleEndian<F> {
+    pub fn new(value: F) -> Self {
+        return LittleEndian { value: value };
+    }
+    pub fn value(a: Self) -> F {
+        return a.value;
+    }
+}
+
+impl<F: algebra::PrimeField> algebra::Equal for LittleEndian<F> {
+    fn equal(a: Self, b: Self) -> bool {
+        return a.value == b.value;
+    }
+}
+
+impl<F: algebra::PrimeField> algebra::Codec for LittleEndian<F> {
+    const SIZE: usize = (bit_len(F::MODULUS - 1) + 7) / 8;
+    fn encode(value: Self) -> Option<[u8; Self::SIZE]> {
+        return Option::Some(reversed(digits(algebra::PrimeField::value(value.value))));
+    }
+    fn decode(wire: [u8; Self::SIZE]) -> Option<Self> {
+        let found = member::<F, bit_len(F::MODULUS - 1), Self::SIZE>(reversed(wire));
+        return match found {
+            Option::Some(value) => Option::Some(LittleEndian { value: value }),
+            Option::None => Option::None
+        };
+    }
+}
+
+pub fn decode_bytes<T: algebra::Codec>(wire: bytes) -> Option<T> {
+    if len(wire) != T::SIZE {
+        return Option::None;
+    }
+    let mut fixed = [0u8; T::SIZE];
+    for i in 0..T::SIZE {
+        fixed[i] = wire[i];
+    }
+    let found = T::decode(fixed);
+    let canonical = match found {
+        Option::Some(value) => T::encode(value) == Option::Some(fixed),
+        Option::None => false
+    };
+    if !canonical {
+        return Option::None;
+    }
+    return found;
+}
+
+test "bytes of the wrong length or value are refused" {
+    let short: Option<u16> = decode_bytes(b"\x01");
+    let exact: Option<u16> = decode_bytes(b"\x01\x02");
+    let long: Option<u16> = decode_bytes(b"\x01\x02\x00");
+    let flag: Option<bool> = decode_bytes(b"\x02");
+    assert(exact == Option::Some(258));
+    assert(short == Option::None && long == Option::None && flag == Option::None);
+}

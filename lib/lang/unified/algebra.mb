@@ -2,6 +2,12 @@ pub trait Equal {
     fn equal(a: Self, b: Self) -> bool;
 }
 
+pub trait Codec {
+    const SIZE: usize;
+    fn encode(value: Self) -> Option<[u8; Self::SIZE]>;
+    fn decode(wire: [u8; Self::SIZE]) -> Option<Self>;
+}
+
 pub trait Additive {
     fn zero() -> Self;
     fn add(a: Self, b: Self) -> Self;
@@ -117,6 +123,61 @@ impl PrimeField for field {
     }
 }
 
+impl Codec for bool {
+    const SIZE: usize = 1;
+    fn encode(value: Self) -> Option<[u8; Self::SIZE]> {
+        return Option::Some([value as u8]);
+    }
+    fn decode(wire: [u8; Self::SIZE]) -> Option<Self> {
+        if wire[0] > 1 {
+            return Option::None;
+        }
+        return Option::Some(wire[0] == 1);
+    }
+}
+
+impl<const B: usize> Codec for UInt<B> {
+    const SIZE: usize = B / 8;
+    fn encode(value: Self) -> Option<[u8; Self::SIZE]> {
+        let mut wire = [0u8; Self::SIZE];
+        for i in 0..Self::SIZE {
+            wire[i] = ((value >> 8 * (Self::SIZE - 1 - i)) & 255) as u8;
+        }
+        return Option::Some(wire);
+    }
+    fn decode(wire: [u8; Self::SIZE]) -> Option<Self> {
+        let mut value: Self = 0;
+        for i in 0..Self::SIZE {
+            value = value << 8 | wire[i] as Self;
+        }
+        return Option::Some(value);
+    }
+}
+
+impl<const B: usize> Codec for Int<B> {
+    const SIZE: usize = B / 8;
+    fn encode(value: Self) -> Option<[u8; Self::SIZE]> {
+        if value < 0 {
+            return Codec::encode(~(-(value + 1) as UInt<B>));
+        }
+        return Codec::encode(value as UInt<B>);
+    }
+    fn decode(wire: [u8; Self::SIZE]) -> Option<Self> {
+        let bits: Option<UInt<B>> = Codec::decode(wire);
+        return match bits {
+            Option::Some(bits) => Option::Some(signed(bits)),
+            Option::None => Option::None,
+        };
+    }
+}
+
+fn signed<const B: usize>(bits: UInt<B>) -> Int<B> {
+    if bits >> (B - 1) == 1 {
+        return -(~bits as Int<B>) - 1;
+    }
+    return bits as Int<B>;
+}
+
 fn scale_left<T: Module>(x: T, k: T::Scalar) -> T {
     return T::scale(k, x);
 }
@@ -143,4 +204,12 @@ test "integers are checked semirings" {
     assert(u64::add(u64::zero(), u64::one()) == 1);
     assert(Semiring::mul(-3i16, 5) == -15);
     assert(i16::neg(7) == -7);
+}
+
+test "integers have the encodings of messages" {
+    assert(u16::encode(258) == Option::Some([1, 2]));
+    assert(u16::decode([1, 2]) == Option::Some(258));
+    assert(i16::encode(-2) == Option::Some([255, 254]));
+    assert(i16::decode([128, 0]) == Option::Some(-32768));
+    assert(bool::decode([2]) == Option::None);
 }
