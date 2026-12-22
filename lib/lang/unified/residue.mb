@@ -102,6 +102,19 @@ impl<const M: nat> algebra::Semiring for Residue<M> {
 
 impl<const M: nat> algebra::Ring for Residue<M> {}
 
+impl<const M: nat> algebra::Codec for Residue<M> {
+    const SIZE: usize = (bit_len(M - 1) + 7) / 8;
+    fn encode(value: Self) -> Option<[u8; Self::SIZE]> {
+        return Option::Some(algebra::bytes_of(value.value));
+    }
+    fn decode(wire: [u8; Self::SIZE]) -> Option<Self> {
+        return match Self::new(algebra::integer_of::<word_bits(M), (bit_len(M - 1) + 7) / 8>(wire)) {
+            Result::Ok(value) => Option::Some(value),
+            Result::Err(error) => Option::None,
+        };
+    }
+}
+
 impl<const B: usize> Modular<B> {
     pub fn new(x: UInt<B>, m: UInt<B>) -> Result<Self, algebra::ArithmeticError> {
         if m < 2 {

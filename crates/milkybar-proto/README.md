@@ -272,6 +272,7 @@ trap or another sink of E10 in it or in a function it calls. Either one makes th
 
 The product of a generator with a scalar is public for every scalar (E3), and `inv` stops the run
 only for zero. A draw, or a copy, negation or inverse of one, is zero with probability 2^-252.
+The generator may be `T::generator()` of any type that implements `Group` (`plan/algebra.rs`).
 `Flow` follows an expression as if such a product were the generator and each `inv` its operand.
 `Flow::released` lists the products and the inverses of a draw that depend on a secret, and the
 entry releases exactly these: the product itself, and the operand of `inv`, whose result
@@ -326,6 +327,13 @@ The translation differs from the source in these ways (K2):
 - A function whose body is one `return` is inlined under names `$fn_N`, as `expand.rs` of the
   core does, within its limits of depth and size. A call beyond these limits, in a `verify` block
   or of any other function is an opaque value that depends on every argument.
+
+The rules of E3 are the same for every group and every named field, but the engine knows the theory of the
+catalog groups alone (M19). So the analyzer reads a second tree if a protocol computes with other groups or
+fields. In it (`Reading::Labels`) their values have the types `Scalar` and `Point`, and the generator of each such
+group is `$generator_N`. `Plan::engine_input` (`Reading::Theory`) leaves them opaque.
+The constructs that this tree does not hold are those of `Reading::Theory`, so `scan` reports a goal of a
+protocol over another group as `UNSUPPORTED`.
 
 The attack engine does not know `ast::OPAQUE`, and two differences leave no such call in the tree: a
 draw of another type looks like one of `Bytes<N>`, and an assertion inside an `if` or a loop looks
@@ -463,7 +471,8 @@ public, and as secret if that is refused. A draw is secret.
 `Machine::replay` runs every setup in declaration order, then the events sorted by tick and input
 position, and verification only if none is left and none failed. It checks a payload with
 `Encoding::defect` before the entry starts. It selects a handler by receiver, kind, sender and
-declared type and never by what decodes. `Run` holds the selected handler, consumed slots and
+declared type and never by what decodes. The entry itself rejects bytes from which the module of
+an opaque type reads no value. `Run` holds the selected handler, consumed slots and
 messages of each dispatch, the committed states, why the run ended and the result of each role.
 `drive::attempt` and `Vm::attempt` execute an entry and tell a trap from an exhausted resource.
 
@@ -484,7 +493,12 @@ its elements and a struct is its fields in declaration order, without padding. `
 of SPEC M25: its canonical integer in `FieldDef::byte_len` bytes, in the byte order of the
 declaration. That length follows the modulus and not the storage, so a 257-bit modulus gives 33
 bytes. Every `bool` and field value inside a delivery is checked before the receiver computes;
-the canonical check is the checker's own `F::from_be_bytes` or `F::from_le_bytes`. A `Scalar`
+the canonical check is the checker's own `F::from_be_bytes` or `F::from_le_bytes`. An opaque structure is its fields in a state. On the wire it is the
+`Codec::SIZE` bytes of its module, `codecN`, so the two lengths differ (`Side`). The entry encodes with `encoded` of
+`std/algebra.mb`, which has no bytes for `None`, and decodes with `decoded`, which also compares the bytes that `encode`
+gives for the value (M25, step 3). An element past the count of a `Vec` and the payload of another variant are zeros
+in a buffer and need be no value, so the entry skips them. A manifest has only the length, so a saved build rejects
+such a delivery without naming the component. `Direct::malformed` runs `decoded` to name it. A `Scalar`
 and a `Point` of a `group` line have the wire and state bytes of
 "Values" above and a draw of 64 bytes for Ristretto255 or 48 for Secp256k1. The functions
 `encode`, `decode`, `store` and `load` of the curve's module in `std/groups/` convert a point,
@@ -801,7 +815,7 @@ same, big-endian), `point-ristretto255` (the 32-byte Ristretto encoding),
 byte, `0` or `1`). In a direct program it is the text of an `encoding::Encoding`, which also reads
 it back when a saved build runs and refuses any other text, including the encoding of another
 curve than the manifest's `group`: `bool-u8`, `u8`, `i8`, `uN-be`,
-`iN-be`, `UInt<B>-be`, `Int<B>-be`, `field-0xM-be` or `field-0xM-le`, `residue-0xM-be`, `binary-0xF-be`, `bytesN`, `[E; n]`,
+`iN-be`, `UInt<B>-be`, `Int<B>-be`, `field-0xM-be` or `field-0xM-le`, `residue-0xM-be`, `binary-0xF-be`, `codecN`, `bytesN`, `[E; n]`,
 `{name: E, ..}` and, for an `enum`,
 `enum(Accepted: u64-be, Pair: (u8, bool-u8), Declined)`, and for a `Vec<E, n>` `vec(E; n)`, each nested freely. The `len` of a
 message is its length in the entry's buffers, which is also the length on the wire

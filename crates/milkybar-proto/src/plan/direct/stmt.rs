@@ -6,13 +6,13 @@ use super::{At, Repr, generated, label_reason, nested, on_state, take};
 use crate::Origin;
 use crate::emit::CHECKED;
 use crate::events::ROUTE_LEN;
-use crate::plan::{Flow, Held, draws, invalid, repr};
+use crate::plan::{Flow, Held, Types, draws, invalid, repr};
 
 pub(super) const USED: &str = "used";
 const VALUE: &str = "value";
 
 pub(super) struct Lowering<'a> {
-    pub program: &'a ir::Program,
+    pub types: Types<'a>,
     pub flow: &'a Flow,
     /// Where the sends of a handler go. A draw of a handler is secret.
     pub outbox: Option<Outbox<'a>>,
@@ -50,7 +50,6 @@ impl Lowering<'_> {
         stmt: &'s ir::Stmt,
         locals: &mut Vec<&'s str>,
     ) -> Result<Stmt, Diagnostic> {
-        let program = self.program;
         if let Some((outbox, (value, to))) = self.outbox.zip(events::sent(stmt)) {
             return self.send(outbox, value, to, At(stmt.span()), locals);
         }
@@ -65,7 +64,7 @@ impl Lowering<'_> {
             } => {
                 let value = on_state(value, self, locals)?;
                 locals.push(name);
-                let ty = match Held::of(program, ty, *span)? {
+                let ty = match Held::of(self.types, ty, *span)? {
                     Held::Fixed(repr) => repr.ty(),
                     Held::Buffer => Type::Bytes,
                 };
@@ -204,7 +203,7 @@ impl Lowering<'_> {
                     span,
                     ..
                 } if draws::drawn(value).is_some() => {
-                    let (at, repr) = (At(*span), repr(self.program, ty, *span)?);
+                    let (at, repr) = (At(*span), repr(self.types, ty, *span)?);
                     stmts.push(Stmt::Let {
                         name: nested(name),
                         mutable: true,

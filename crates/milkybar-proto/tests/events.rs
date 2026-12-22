@@ -624,6 +624,48 @@ fn a_group_works_in_handlers_with_explicit_releases() {
     ));
 }
 
+#[test]
+fn m25_a_handler_receives_and_sends_an_opaque_value_in_its_own_encoding() {
+    let source = "import \"std/algebra.mb\" as algebra;
+        opaque struct Even { v: u8 }
+        fn next(e: Even) -> Even { return Even { v: e.v + 2 }; }
+        impl algebra::Codec for Even {
+            const SIZE: usize = 2;
+            fn encode(value: Self) -> Option<[u8; Self::SIZE]> {
+                if value.v == 6 { return Option::None; }
+                return Option::Some([value.v, 255u8]);
+            }
+            fn decode(wire: [u8; Self::SIZE]) -> Option<Self> {
+                if wire[0] % 2 == 1 { return Option::None; }
+                return Option::Some(Even { v: wire[0] });
+            }
+        }
+        protocol P {
+            role A { state public last: Even = Even { v: 0 };
+                on receive(e: Even) from B { set last = next(e); send next(e) to B; } }
+            role B { on receive(e: Even) from A {} } }";
+    let run = replay(source, &[delivery(1, "B", "A", "Even", &[2, 255])]);
+    assert_eq!(run.end, End::Complete);
+    assert_eq!(run.messages[0].payload, [4, 255]);
+    assert_eq!(state(&run, 0), [4]);
+    for payload in [[3, 255], [2, 0], [4, 255]] {
+        let run = replay(source, &[delivery(1, "B", "A", "Even", &payload)]);
+        let end = &run.end;
+        assert!(
+            matches!(
+                end,
+                End::Stopped {
+                    at: Place::Dispatch(0),
+                    cause: Cause::Rejected(_)
+                }
+            ),
+            "{payload:?}: {end:?}"
+        );
+        assert_eq!(state(&run, 0), [0]);
+        assert!(run.messages.is_empty());
+    }
+}
+
 fn refusals(source: &str) -> Vec<(&'static str, String)> {
     let found = match load(source) {
         Err(rejected) => rejected.diagnostics,

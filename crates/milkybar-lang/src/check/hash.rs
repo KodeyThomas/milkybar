@@ -17,7 +17,10 @@ impl<N: Size> Checker<'_, N> {
     }
 
     fn is_hashable(&self, ty: &Type<N>) -> bool {
-        let is = |name: &str, member| group::member(name) == Some(member);
+        if self.is_scalar(ty) || self.is_point(ty) {
+            return true;
+        }
+        let is = |name: &str, member| self.trusted && group::member(name) == Some(member);
         match ty {
             Type::Field(id) => is(&self.fields[*id].name, "Scalar"),
             Type::Struct(id) => {

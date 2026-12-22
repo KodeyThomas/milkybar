@@ -352,10 +352,35 @@ fn the_group_types_need_a_group_line_and_stay_inside_the_protocol() {
             assert!(error.message.contains(&format!("`{name}`")), "{error:?}");
         }
     }
-    for file in ["ristretto255", "secp256k1"] {
-        let source = format!("import \"std/groups/{file}.mb\" as g; {}", alice(""));
-        let error = unsupported(&source, 1);
-        assert_eq!(error.span.start, 0, "{error:?}");
+}
+
+#[test]
+fn m21_an_import_and_a_group_line_name_the_same_types() {
+    let imported = |file: &str, body: &str| {
+        let head = format!("import \"std/groups/{file}.mb\" as g;");
+        format!(
+            "{head} fn f(p: g::Point) -> g::Point {{ return p; }} {}",
+            alice(body)
+        )
+    };
+    for body in [
+        "",
+        "let Z = f(X); let k: g::Scalar = x; let same = Z == X;",
+        "let Z: g::Point = g::Point::generator(); let same = Z == G;",
+        "let Z = Point::generator(); let k = Scalar::value(x);",
+    ] {
+        assert_eq!(found(&imported("ristretto255", body)), [], "{body}");
+    }
+    let other = imported("secp256k1", "let Z = f(X);");
+    assert_eq!(found(&other), [(Stage::Type, codes::TYPE_MISMATCH, "X")]);
+    for private in ["g::GENERATOR", "g::load([0; 128])", "g::decode([0; 32]).v"] {
+        let source = imported("ristretto255", &format!("let Z = {private};"));
+        let errors = errors(&source);
+        assert_eq!(
+            errors[0].1.code,
+            codes::PRIVATE_ITEM,
+            "{private}: {errors:?}"
+        );
     }
 }
 

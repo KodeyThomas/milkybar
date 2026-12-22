@@ -19,12 +19,6 @@ const REFUSED: &[(&str, &str, &str, &str)] = &[
         " } }",
     ),
     (
-        "Groups and pairings",
-        "",
-        "import \"std/curve.mb\" as curve;",
-        "",
-    ),
-    (
         "Role families",
         "protocol P { role A {} ",
         "role Worker[2] = Counting(desk = A);",
