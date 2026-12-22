@@ -24,6 +24,11 @@ The analyzer's errors come in two kinds (`Diagnostic::discipline`):
 `proto/tests/examples.rs` requires every example without an ill-formed error
 to generate source that type-checks.
 
+The analyzer also judges the messages of a unified protocol, whose tree `milkybar-proto` builds
+([Secrecy of messages](../milkybar-proto/README.md#secrecy-of-messages)). `ast::OPAQUE` is the
+callee of a value there that this language has no form for. Only the analyzer knows it: the value
+needs a `reveal` unless every operand is public, and it holds the nonces of all of them.
+
 ## Byte strings: `Bytes<N>`
 
 `Bytes<N>` is a string of `N` bytes, `1 <= N <= 65536`; `Bytes` is a

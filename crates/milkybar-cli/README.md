@@ -473,14 +473,22 @@ All such blocks are one check. The transcript ends with `verify: PASS` or `verif
 the check stops at its first false assertion. If a role it reads was rejected or blocked, it
 does not run, and the transcript has `verify line N: NOT RUN` for each of its assertions.
 
-The secrecy of messages is not checked yet, so these are refused at the send with `L0460`:
+A role sends a secret only with `reveal`:
 
-- a value that depends on a draw or a secret, however it was computed, except the product of a
-  generator with a public scalar, a draw, or the negation or inverse of a draw. The product with
-  any other secret is refused where it is written;
-- any value, of any role, that is sent in or after an entry in which a draw or a secret can
-  stop a role or the run: through an assertion, a branch, a loop bound or an operation that
-  can trap.
+```text
+reveal Alice -> Bob: a;
+```
+
+`secrecy` decides for every sent value whether it needs that word, by
+[rules E3, K1 and K2](../../docs/single-language/SPEC.md#labels-in-sequential-protocols). The
+product of a scalar with a generator does not, and neither does the sum of a secret scalar and a
+`nonce`. A nonce is one draw and hides one value. Any other value depends on everything it was
+computed from, the conditions around an assignment included. A leaked secret, a second use of a
+nonce, a `reveal` that opens a hidden value and a misplaced draw are the errors `M0501` to
+`M0504`. A product with a secret scalar that is not a draw (`M0506`) and a needless `reveal`
+(`M0509`) are warnings and stop nothing. `milkybar explain CODE` describes each one. In a role,
+a branch, an index or a trap that depends on a secret is an error too, such as `L0427` for `inv`
+of a secret that is not a draw. An `assert` may read a secret, since its outcome is public.
 
 If a role has stopped, the draws of its later entries are skipped and consume nothing. The
 legacy `run` takes every draw before the session starts, so the two can
@@ -494,10 +502,10 @@ differ after a rejection.
 | `build --out DIR [--entry NAME]` | the same, `lower` `verify` `publish` | the protocol, or the root's `pub fn NAME` |
 | `run FILE` | the same, `lower` `verify` `execute` | the protocol, one session with ordinary delivery |
 | `run BUILD` | `verify` `execute` | the protocol of a build directory |
-| `audit` | those of `check`, `lower` | prints the releases and secret flows of every module's functions, tests and properties and of the role entries, also after an error in `secrecy` |
+| `audit` | those of `check`, `lower` | prints the releases and secret flows of every module's functions, tests and properties and of the role entries, also after an error in `secrecy` other than `M0501` to `M0509` |
 | `inspect --ir` | those of `check` | prints the typed program and plan |
 
-`secrecy` covers the code generated for role entries. If that code cannot be
+`secrecy` covers the messages and the code generated for role entries. If that code cannot be
 generated, a plain `check` and `test` warn that it is unchecked, and the commands that
 need it stop at `lower`. A stage is `passed`, `failed`,
 `unsupported` (valid, but not available here), `limited` (over a profile limit),

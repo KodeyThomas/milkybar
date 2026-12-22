@@ -2479,7 +2479,8 @@ initializer, in an assertion directly in a role block or in a `verify` block, an
 argument of a call to a declared function, at the site that K1 names. To type the rest of the
 program, the linker binds each such draw to a name that no source can spell, and reports
 `M0504` only if nothing else is wrong, because `secrecy` runs last (O5). Anywhere else a draw
-is `L0464`. This crate decides no other code from `M0501` to `M0509`. It accepts a `nonce`
+is `L0464`. The other checks of K1 need the whole protocol and run on its
+[plan](../milkybar-proto/README.md#secrecy-of-messages). For them this crate accepts a `nonce`
 initialized without a draw, as `Declaration::Value`, and records `reveal A -> B: x;` in
 `Send::reveal`.
 

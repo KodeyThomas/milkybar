@@ -227,7 +227,7 @@ before receivers, then verify entries.
 
 `plan::compile(root, source)` checks a mixed module with `milkybar_lang::preview`
 and returns a `plan::Program`: the typed functions and tests, and a `Plan` when
-the root has a protocol. A program with any diagnostic has no plan. The
+the root has a protocol. A program with an error has no plan. The
 `--unified` commands of `milkybar-cli` use it, through `Program::new`, which plans a
 module that is already checked.
 
@@ -258,39 +258,59 @@ setup entries, one for each pass of `Protocol::setup` in which the role acts, an
 are numbered in the order those items and then the steps run them.
 
 `plan::Flow` holds the label of each binding, computed by following every variable a
-computation reads. It refuses a `public` binding of a secret (`L0409`), and, until the
-secrecy of messages is checked, a step send of anything that depends on a draw or a secret
-(`L0460`). It also refuses a send that a draw or a secret can prevent. An entry publishes its
-sends only when it succeeds (V1), a trap ends the run for every role (V4), and a role that
-stops blocks the roles that wait for it. So one mark serves the whole run: it is set by an
-assertion, a branch, a loop bound or a possible trap that depends on a draw or a secret, and
-it refuses every send of that entry and of all later ones, of any role. State fields that
-hold a secret are `secret` in the generated entries, so the secrecy check of the lowered
-code is a second, separate barrier.
+computation reads. It does not judge the messages (see
+[Secrecy of messages](#secrecy-of-messages)). It decides what the generated entries keep
+`secret` and what they release. State fields that hold a secret are `secret` there, so the
+secrecy check of the lowered code refuses a branch, an index or a trap that depends on one.
 
 A label of a function or a structure makes a role value secret as well (E12), wherever the
 expression stands. `secrecy::Unreleased` answers for each expression, as if no function
 released anything: whether its value is secret, and whether a secret reaches a branch, a
-trap or another sink of E10 in it or in a function it calls. The second also makes the
-value secret and sets that mark.
+trap or another sink of E10 in it or in a function it calls. Either one makes the value secret.
 
 The product of a generator with a scalar is public for every scalar (E3), and `inv` stops the run
-only for zero. `Flow` uses both facts only for a scalar that is a draw, or a copy, negation or
-inverse of one, which is zero with probability 2^-252. It follows an expression as if such a
-product were the generator and each `inv` its operand. The product with any other secret is
-`L0460` outside an assertion, because K1 wants the warning M0506 there and the family Secrecy
-brings it. An `inv` of any other value that depends on a draw or a secret sets the mark. A local
-of a nested block counts as such a value. `Flow::released` lists the products and inverses of a
-secret, and the entry releases exactly these: the product itself, and the operand of `inv`, whose
-result `conceal` makes secret again.
+only for zero. A draw, or a copy, negation or inverse of one, is zero with probability 2^-252.
+`Flow` follows an expression as if such a product were the generator and each `inv` its operand.
+`Flow::released` lists the products and the inverses of a draw that depend on a secret, and the
+entry releases exactly these: the product itself, and the operand of `inv`, whose result
+`conceal` makes secret again. `inv` of any other secret is not released, so it is `L0427`.
 
 An assignment never lowers what a variable depends on. It adds the value, each index used
 and every enclosing condition and loop bound, and a statement with a loop is followed until
-nothing changes. A branch sets the mark by its condition alone, the left operand of `&&` or
-`||` included, because the two sides can differ in gas. A value can depend on a draw and on a
-secret at once. A binding that receives a secret in any entry is secret from its first one, since a
+nothing changes. A binding that receives a secret in any entry is secret from its first one, since a
 label holds for the whole session. An assertion over a secret is declassified at that
-assertion, never at the statement around it.
+assertion, never at the statement around it. A secret that is sent is declassified as it is
+encoded, with the reason `reveal`, `protocol send` or `knows export`, as in generated source.
+
+### Secrecy of messages
+
+The analyzer of `milkybar-core` decides which messages need a `reveal` and which nonces are used
+up (E3, K1), as it does for a legacy protocol. `plan/engine.rs` translates the checked protocol
+into the syntax tree that the analyzer reads, `Plan::engine_input`. An error `M0501` to `M0505`
+means that there is no plan, and `Plan::warnings` keeps the warnings. Only a misplaced `random` is
+found earlier, by `milkybar_lang::preview`. The translation differs from the source in four
+ways (K2):
+
+- A computation that the tree has no form for is a call of `ast::OPAQUE` on all its operands. It
+  is public if they all are. Otherwise it needs a release, contains their nonces and is never
+  masked. If the engine has no such type either, the value stands there as a `Bool`.
+- Each value stored in a mutable variable is a binding `$in_N`, which also depends on the
+  indices and conditions around the assignment. A read depends on every value stored so far
+  and, through `Flow`, on what later statements store. A secret or nonce that is not declared at
+  that point gets a stand-in in the role: `name$` for a nonce, `$declared` for a secret. The
+  latter also stands for a secret that a label declares.
+- A name that is reserved in the engine, or that a role or step shares there with another
+  declaration, ends in `$`. Messages leave out the `$`.
+- A function whose body is one `return` is inlined under names `$fn_N`, as `expand.rs` of the
+  core does, within its limits of depth and size. A call beyond these limits, in a `verify` block
+  or of any other function is an opaque value that depends on every argument.
+
+The analyzer also checks what the generator of legacy protocols needs: that an acting role holds
+state (`M1001`) and that no two roles can generate one name (`M1002`). Both are ignored, since the
+direct lowering runs a role without state and checks the names it generates itself. Any other
+error means that the translation is wrong. It is reported as `L0460`, so such a mistake refuses a
+program and never accepts one. `tests/secrecy_messages.rs` compares the tree, the codes and the
+sites with those of the legacy frontend.
 
 `Plan::validate` checks a plan against its program without trusting the builder:
 indices, owners, initialisation order, one send and one delivery per message,
@@ -362,9 +382,7 @@ with `$reinterpret`, a built-in whose name no source can spell: `as` would trap 
 negative value, and a secret in a role's state may reach no trap. A role cannot bind a
 `Checked<T>`, which has no message layout, but
 its expressions can read `.ok` and `.v` of one, and call every built-in. A `bytes` has no
-layout either: an expression or a local of a nested block can hold one, a binding cannot. An
-index into a buffer and a slice count as possible traps in `Flow`, even with constant bounds,
-because the length is known only at run time. A value has at most 4,096 parts, counting each array element type once, and
+layout either: an expression or a local of a nested block can hold one, a binding cannot. A value has at most 4,096 parts, counting each array element type once, and
 takes at most `u32::MAX` bytes; the VM's own limits are lower and are reported when
 lowering. `Ty` only gives the storage of such a value (`Bytes(n)` for anything but
 `bool`), because the layouts are shared with the generator, which has none of these
