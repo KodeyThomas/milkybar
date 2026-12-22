@@ -19,18 +19,37 @@ The first three values are medians of seven runs on macOS arm64. The last is one
 
 ## Reproduce
 
-`scripts/measure-scaling.sh` generates the fixtures above and compiles each
-with the release binary and the default profile, one warm-up run excluded and
-the median of at least five measured runs reported by default, with phase
-medians from `MILKYBAR_TIMING`, peak RSS and output sizes. Build first with
-`cargo build --release --locked -p milkybar-cli`, then run the script with no
-arguments for 5, 10, 20 and 40 steps. Use `--steps`, `--runs` and `--warmup`
-for focused comparisons; the 40-step fixture is the slow case, so a single run
-is enough to confirm a change before re-measuring the median. The deterministic
-gate is `--check`: 5 and 10 steps compiled twice, requiring byte-identical
-outputs, exactly 2N entry sidecars, two source maps, one per role artifact, each
-built from one line table, and 2N reachability traversals, one per entry. Wall time is
-investigation data; output counts and bytes gate regressions.
+Build with `cargo build --release --locked -p milkybar-cli`, then run
+[measure-scaling.sh](../../scripts/measure-scaling.sh). It runs two fixtures on both frontends
+with the default profile:
+
+| Fixture | Sizes | Legacy command | Unified command |
+|---|---|---|---|
+| The protocol above | 5, 10, 20 and 40 steps | `compile` | `build --unified` |
+| One constant assertion per test | 100, 400 and 1,600 tests | `lang test` | `test --unified` |
+
+The unified protocol sends the literal `97u8`, the same byte, and leaves out the `hash` and `threat`
+lines. Unified files accept none of the three legacy forms yet. The report gives the median of five
+runs after one warm-up run, peak memory, output sizes, and the phase times and work counts that
+`MILKYBAR_TIMING=1` prints. Use `--steps`, `--assertions`, `--runs` and `--warmup` for focused
+comparisons, and `--bin` to measure another build.
+
+## Gate
+
+CI runs `scripts/measure-scaling.sh --check`. It runs every fixture twice and fails if
+
+- the two runs differ in a work count or an output byte
+- a protocol of N steps does not build two line tables, perform 2N reachability traversals and write
+  2N entry sidecars, with one source map per role from `compile` and none from `build`
+- N tests do not perform N reachability traversals
+- a work count or an output size differs from [scaling-baseline.txt](../../scripts/scaling-baseline.txt)
+
+An improvement fails too, so that a later regression cannot hide behind an old figure. Record an
+intended change with `--bless` and explain the new figures in the review. `--bless` refuses to record
+a failure of the first three kinds. Wall time and memory are for investigation and never fail the gate.
+
+The legacy rows are the pre-switch figures for the [default switch](10-release.md#default-switch).
+When the legacy commands go, move their last rows into that review.
 
 ## Separate pull requests
 

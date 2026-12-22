@@ -1,0 +1,15 @@
+fixture     frontend  size  line-tables  reachability-traversals  files  generated-bytes  sidecar-bytes  map-bytes  artifact-bytes  total-bytes
+steps       legacy    5     2            10                       16     6562             3871           2911       7037            35055
+steps       legacy    10    2            20                       26     13849            7849           5813       16074           71281
+steps       legacy    20    2            40                       46     33824            15789          12155      38464           154192
+steps       legacy    40    2            80                       86     94297            31669          25143      102116          359824
+steps       unified   5     2            10                       15     0                10781          0          3549            29977
+steps       unified   10    2            20                       25     0                37969          0          7898            74709
+steps       unified   20    2            40                       45     0                142009         0          17908           215340
+steps       unified   40    2            80                       85     0                587869         0          44800           741252
+assertions  legacy    100   0            100                      0      0                0              0          0               0
+assertions  legacy    400   0            400                      0      0                0              0          0               0
+assertions  legacy    1600  0            1600                     0      0                0              0          0               0
+assertions  unified   100   0            100                      0      0                0              0          0               0
+assertions  unified   400   0            400                      0      0                0              0          0               0
+assertions  unified   1600  0            1600                     0      0                0              0          0               0

@@ -1,17 +1,13 @@
 #!/usr/bin/env bash
-# PERF1: reproducible compile benchmarks for docs/single-language/01b-scaling.md.
-# Generates, for each step count, a protocol with `hash H = sha256;`, two empty
-# roles A and B, and N steps; step i binds a fresh x_i to b"a" in A and sends it
-# to B. Each size is compiled once to warm up (excluded), then `runs` times with
-# the default profile; the report gives the median wall time, min and max, the
-# median peak RSS, phase medians from MILKYBAR_TIMING, and deterministic output
-# sizes. Wall time is for investigation; output counts and bytes are the
-# deterministic gate. --check compiles 5 and 10 steps twice and requires
-# byte-identical outputs with exactly 2N entry sidecars, two source maps, two
-# line tables and 2N reachability traversals.
+# Measure and gate the performance fixtures of docs/single-language/01b-scaling.md on the legacy
+# and the unified frontend. The report gives wall time, peak RSS, phase medians, work counts and
+# output sizes. --check compares work counts and output sizes with scripts/scaling-baseline.txt,
+# requires repeated runs to agree byte for byte, and exits 1 on any difference. --bless records the
+# current figures instead; explain the change in its review.
 #
-# Usage: scripts/measure-scaling.sh [--steps "5 10 20 40"] [--runs 5]
-#        [--warmup 1] [--bin PATH] [--out FILE] | --check
+# Usage: scripts/measure-scaling.sh [--steps "5 10 20 40"] [--assertions "100 400 1600"]
+#        [--runs 5] [--warmup 1] [--bin PATH] [--out FILE]
+#        | [--bin PATH] [--baseline FILE] --check | --bless
 # Environment: MILKYBAR_BIN, MILKYBAR_SCALING_STEPS, MILKYBAR_SCALING_RUNS,
 # MILKYBAR_SCALING_WARMUP. Builds nothing; run cargo build --release first.
 set -euo pipefail
@@ -23,14 +19,26 @@ bin=${MILKYBAR_BIN:-target/release/milkybar}
 steps=${MILKYBAR_SCALING_STEPS:-"5 10 20 40"}
 runs=${MILKYBAR_SCALING_RUNS:-5}
 warmup=${MILKYBAR_SCALING_WARMUP:-1}
+assertions="100 400 1600"
+baseline=scripts/scaling-baseline.txt
 out_file=
-check=0
+mode=report
 
 while [ $# -gt 0 ]; do
     case $1 in
     --steps)
         [ $# -ge 2 ] || { echo "usage: --steps needs a list" >&2; exit 2; }
         steps=$2
+        shift 2
+        ;;
+    --assertions)
+        [ $# -ge 2 ] || { echo "usage: --assertions needs a list" >&2; exit 2; }
+        assertions=$2
+        shift 2
+        ;;
+    --baseline)
+        [ $# -ge 2 ] || { echo "usage: --baseline needs a file" >&2; exit 2; }
+        baseline=$2
         shift 2
         ;;
     --runs)
@@ -53,15 +61,12 @@ while [ $# -gt 0 ]; do
         out_file=$2
         shift 2
         ;;
-    --check)
-        check=1
-        steps="5 10"
-        runs=2
-        warmup=0
+    --check | --bless)
+        mode=${1#--}
         shift
         ;;
     *)
-        echo "usage: $0 [--steps ...] [--runs N] [--warmup N] [--bin PATH] [--out FILE] | --check" >&2
+        echo "usage: $0 [--steps ...] [--assertions ...] [--runs N] [--warmup N] [--bin PATH] [--out FILE] | [--baseline FILE] --check | --bless" >&2
         exit 2
         ;;
     esac
@@ -78,10 +83,15 @@ case $warmup in
 '' | *[!0-9]*) echo "error: --warmup needs a non-negative integer" >&2; exit 2 ;;
 esac
 
+if [ "$mode" = check ] && [ ! -f "$baseline" ]; then
+    echo "error: $baseline is missing; record it with --bless" >&2
+    exit 2
+fi
+
 tmp=$(mktemp -d)
 trap 'rm -rf "$tmp"' EXIT
 
-python3 - "$bin" "$tmp" "$steps" "$runs" "$warmup" "$check" >"$tmp/report" <<'PY'
+python3 - "$bin" "$tmp" "$mode" "$baseline" "$steps" "$assertions" "$runs" "$warmup" >"$tmp/report" <<'PY'
 import hashlib
 import os
 import platform
@@ -91,200 +101,224 @@ import subprocess
 import sys
 import time
 
-bin_path, tmp, steps_arg, runs, warmup, check = (
-    sys.argv[1],
-    sys.argv[2],
-    sys.argv[3].split(),
-    int(sys.argv[4]),
-    int(sys.argv[5]),
-    sys.argv[6] == "1",
-)
+bin_path, tmp, mode, baseline_path = sys.argv[1:5]
+steps, assertions = ([int(n) for n in sizes.split()] for sizes in sys.argv[5:7])
+runs, warmup = int(sys.argv[7]), int(sys.argv[8])
+bin_path = os.path.abspath(bin_path)
+baseline_path = os.path.abspath(baseline_path)
 revision = subprocess.run(
     ["git", "rev-parse", "HEAD"], capture_output=True, text=True
 ).stdout.strip() or "unknown"
+# Legacy sidecars record the output path, so a relative one keeps their size independent of $TMPDIR.
+os.chdir(tmp)
+
+COLUMNS = [
+    "line-tables",
+    "reachability-traversals",
+    "files",
+    "generated-bytes",
+    "sidecar-bytes",
+    "map-bytes",
+    "artifact-bytes",
+    "total-bytes",
+]
+GATED_STEPS = [5, 10, 20, 40]
+GATED_ASSERTIONS = [100, 400, 1600]
 
 
-def fixture(n, path):
-    lines = ["protocol Scaling {", "    hash H = sha256;", "", "    role A {}", "    role B {}", ""]
+def protocol(n, header, value, footer):
+    lines = ["protocol Scaling {", *header, "    role A {}", "    role B {}", ""]
     for i in range(n):
         lines += [
             f"    step s{i} {{",
-            f'        A {{ let x{i} = b"a"; }}',
+            f"        A {{ let x{i} = {value}; }}",
             f"        A -> B: x{i};",
             "    }",
             "",
         ]
-    lines += ["    threat { sessions A = 1, B = 1; network active; }", "}"]
-    with open(path, "w", encoding="utf-8") as f:
-        f.write("\n".join(lines) + "\n")
+    return "\n".join([*lines, *footer, "}"]) + "\n"
 
 
-def run(argv, env):
-    out_r, out_w = os.pipe()
-    err_r, err_w = os.pipe()
-    pid = os.fork()
-    if pid == 0:
-        os.dup2(out_w, 1)
-        os.dup2(err_w, 2)
-        os.close(out_r)
-        os.close(out_w)
-        os.close(err_r)
-        os.close(err_w)
-        try:
-            os.execve(argv[0], argv, env)
-        except OSError:
-            os._exit(127)
-    os.close(out_w)
-    os.close(err_w)
-    data = b""
-    err = b""
-    for fd, acc in ((out_r, "out"), (err_r, "err")):
-        chunks = []
-        while True:
-            chunk = os.read(fd, 65536)
-            if not chunk:
-                break
-            chunks.append(chunk)
-        os.close(fd)
-        if acc == "out":
-            data = b"".join(chunks)
-        else:
-            err = b"".join(chunks)
-    _, status, usage = os.wait4(pid, 0)
-    return os.waitstatus_to_exitcode(status), data.decode(), err.decode(), usage
+def legacy_steps(n):
+    threat = "    threat { sessions A = 1, B = 1; network active; }"
+    return protocol(n, ["    hash H = sha256;", ""], 'b"a"', [threat])
 
 
-def compile_once(n, out_dir, env):
-    shutil.rmtree(out_dir, ignore_errors=True)
-    start = time.perf_counter()
-    rc, stdout, stderr, usage = run(
-        [bin_path, "compile", f"{tmp}/scaling{n}.mb", "--profile", "default", "--out", out_dir],
-        env,
-    )
-    return rc, time.perf_counter() - start, stdout, stderr, usage.ru_maxrss
+def unified_steps(n):
+    return protocol(n, [], "97u8", [])
 
 
-def snapshot(out_dir):
-    files = {}
-    for root, _dirs, names in os.walk(out_dir):
-        for name in names:
-            path = os.path.join(root, name)
-            with open(path, "rb") as f:
-                files[os.path.relpath(path, out_dir)] = hashlib.sha256(f.read()).hexdigest()
-    return files
+def constant_assertions(n):
+    return "".join(f'test "t{i}" {{ assert({n} == {n}); }}\n' for i in range(n))
 
 
-def output_stats(out_dir):
-    total = sidecars = maps = artifacts = generated = 0
-    for root, _dirs, names in os.walk(out_dir):
-        for name in names:
-            size = os.path.getsize(os.path.join(root, name))
-            total += size
-            if name.endswith(".manifest.json") and ".mbvm." in name:
-                sidecars += size
-            elif name.endswith(".mbvm.map.json"):
-                maps += size
-            elif name.endswith(".mbvm"):
-                artifacts += size
-            elif name.endswith(".mb"):
-                generated += size
-    return total, sidecars, maps, artifacts, generated
+CASES = {
+    ("steps", "legacy"): (legacy_steps, ["compile"], ["--profile", "default", "--out", "out"]),
+    ("steps", "unified"): (unified_steps, ["build"], ["--unified", "--out", "out"]),
+    ("assertions", "legacy"): (constant_assertions, ["lang", "test"], []),
+    ("assertions", "unified"): (constant_assertions, ["test"], ["--unified"]),
+}
 
 
-def phases(stderr):
-    found = {}
-    for line in stderr.splitlines():
-        parts = line.split()
-        if len(parts) == 4 and parts[0] == "timing" and parts[3] == "ms" and parts[2].isdigit():
-            found[parts[1]] = int(parts[2])
-    return found
+class Run:
+    def __init__(self, fixture, frontend, n):
+        source, command, options = CASES[fixture, frontend]
+        with open("input.mb", "w", encoding="utf-8") as f:
+            f.write(source(n))
+        shutil.rmtree("out", ignore_errors=True)
+        argv = [bin_path, *command, "input.mb", *options]
+        env = dict(os.environ, MILKYBAR_TIMING="1")
+        with open("stdout", "wb") as out, open("stderr", "wb") as err:
+            start = time.perf_counter()
+            child = subprocess.Popen(argv, stdout=out, stderr=err, env=env)
+            _, status, usage = os.wait4(child.pid, 0)
+            self.elapsed = time.perf_counter() - start
+        child.returncode = os.waitstatus_to_exitcode(status)
+        with open("stderr", encoding="utf-8") as f:
+            stderr = f.read()
+        if child.returncode != 0:
+            sys.exit(f"FAIL {fixture} {frontend} {n}: exit {child.returncode}\n{stderr}")
+        self.peak_kib = usage.ru_maxrss // (1024 if platform.system() == "Darwin" else 1)
+        self.phases, counts = {}, {}
+        for line in stderr.splitlines():
+            words = line.split()
+            if len(words) == 4 and words[0] == "timing":
+                self.phases[words[1]] = int(words[2])
+            elif len(words) == 3 and words[0] == "count":
+                counts[words[1]] = int(words[2])
+        self.files, sizes = {}, dict.fromkeys(COLUMNS[2:], 0)
+        self.sidecars = self.maps = 0
+        for root, _dirs, names in os.walk("out"):
+            for name in names:
+                path = os.path.join(root, name)
+                with open(path, "rb") as f:
+                    content = f.read()
+                self.files[path] = hashlib.sha256(content).hexdigest()
+                sizes["files"] += 1
+                sizes["total-bytes"] += len(content)
+                if name.endswith(".mbvm.map.json"):
+                    self.maps += 1
+                    sizes["map-bytes"] += len(content)
+                elif name.endswith(".manifest.json") and ".mbvm." in name:
+                    self.sidecars += 1
+                    sizes["sidecar-bytes"] += len(content)
+                elif name.endswith(".mbvm"):
+                    sizes["artifact-bytes"] += len(content)
+                elif name.endswith(".mb"):
+                    sizes["generated-bytes"] += len(content)
+        self.figures = [counts.get(name, -1) for name in COLUMNS[:2]] + list(sizes.values())
 
 
-env = dict(os.environ, MILKYBAR_TIMING="1")
-failures = []
+def broken_invariants(fixture, frontend, n, run):
+    tables, traversals = run.figures[:2]
+    found = {
+        "line tables": tables,
+        "reachability traversals": traversals,
+        "sidecars": run.sidecars,
+        "source maps": run.maps,
+    }
+    if fixture == "steps":
+        want = [2, 2 * n, 2 * n, 2 if frontend == "legacy" else 0]
+    else:
+        want = [0, n, 0, 0]
+    for (what, count), expected in zip(found.items(), want):
+        if count != expected:
+            yield f"{count} {what}, want {expected}"
 
-if check:
-    for n in map(int, steps_arg):
-        fixture(n, f"{tmp}/scaling{n}.mb")
-        seen = None
-        for _ in range(runs):
-            rc, _elapsed, _stdout, stderr, _rss = compile_once(n, f"{tmp}/check{n}", env)
-            if rc != 0:
-                failures.append(f"{n} steps: compile exited {rc}")
-                break
-            counts = [line for line in stderr.splitlines() if line.startswith("count ")]
-            want = ["count line-tables 2", f"count reachability-traversals {2 * n}"]
-            if counts != want:
-                failures.append(f"{n} steps: work counts {counts}, want {want}")
-            files = snapshot(f"{tmp}/check{n}")
-            if seen is None:
-                seen = files
-            elif files != seen:
-                failures.append(f"{n} steps: repeated compiles differ")
-                break
-            map_count = sum(1 for name in files if name.endswith(".mbvm.map.json"))
-            if map_count != 2:
-                failures.append(f"{n} steps: {map_count} source maps, want 2")
-            sidecar_count = sum(1 for name in files if ".mbvm." in name) - map_count
-            if sidecar_count != 2 * n:
-                failures.append(f"{n} steps: {sidecar_count} sidecars, want {2 * n}")
-            if len(files) != 2 * n + 6:
-                failures.append(f"{n} steps: {len(files)} files, want {2 * n + 6}")
+
+def read_baseline():
+    rows = {}
+    with open(baseline_path, encoding="utf-8") as f:
+        header, *lines = [line.split() for line in f if not line.startswith("#")]
+    if header != ["fixture", "frontend", "size", *COLUMNS]:
+        sys.exit(f"FAIL {baseline_path}: unexpected columns")
+    for fixture, frontend, n, *figures in lines:
+        rows[fixture, frontend, int(n)] = [int(figure) for figure in figures]
+    return rows
+
+
+def gate():
+    failures, measured = [], {}
+    for fixture, frontend in CASES:
+        for n in GATED_STEPS if fixture == "steps" else GATED_ASSERTIONS:
+            label = f"{fixture} {frontend} {n}"
+            first, second = (Run(fixture, frontend, n) for _ in range(2))
+            measured[fixture, frontend, n] = first.figures
+            if (first.files, first.figures) != (second.files, second.figures):
+                failures.append(f"{label}: repeated runs differ")
+            for broken in broken_invariants(fixture, frontend, n, first):
+                failures.append(f"{label}: {broken}")
+    if mode == "check":
+        recorded = read_baseline()
+        for key in recorded.keys() | measured.keys():
+            label = " ".join(map(str, key))
+            if key not in recorded or key not in measured:
+                where = "measured" if key in recorded else "in the baseline"
+                failures.append(f"{label}: not {where}")
+                continue
+            for name, was, now in zip(COLUMNS, recorded[key], measured[key]):
+                if now != was:
+                    kind = "regression" if now > was else "improvement"
+                    failures.append(f"{label}: {name} {was} -> {now}, unreviewed {kind}")
     if failures:
-        for failure in failures:
-            print(f"FAIL {failure}", file=sys.stderr)
+        print(*(f"FAIL {failure}" for failure in sorted(failures)), sep="\n", file=sys.stderr)
+        if mode == "check":
+            hint = "record an intended change with scripts/measure-scaling.sh --bless"
+            print(f"{hint} and explain it in its review", file=sys.stderr)
         sys.exit(1)
-    print(f"scaling check ok: steps {steps_arg}, {runs} byte-identical compiles each")
-    sys.exit(0)
+    if mode == "bless":
+        rows = [["fixture", "frontend", "size", *COLUMNS]]
+        rows += [[*map(str, key), *map(str, figures)] for key, figures in measured.items()]
+        widths = [max(map(len, column)) for column in zip(*rows)]
+        with open(baseline_path, "w", encoding="utf-8") as f:
+            for row in rows:
+                print("  ".join(cell.ljust(w) for cell, w in zip(row, widths)).rstrip(), file=f)
+    print(f"scaling {mode} ok: {len(measured)} fixtures, 2 identical runs each")
 
-print(f"revision: {revision}")
-print(f"platform: {platform.system()} {platform.machine()} {platform.release()}")
-try:
-    print("rustc:", subprocess.run(["rustc", "--version"], capture_output=True, text=True).stdout.strip())
-except OSError:
-    pass
-print(f"binary: {bin_path}")
-print(f"warmup runs excluded: {warmup}; measured runs per size: {runs}")
-print()
-print("| Steps | Input | Generated source | Median | Min | Max | Peak RSS | Sidecars | Source maps | Artifact bytes | Total bytes |")
-print("|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|")
-rows = []
-for n in map(int, steps_arg):
-    fixture(n, f"{tmp}/scaling{n}.mb")
-    with open(f"{tmp}/scaling{n}.mb", "rb") as f:
-        source = f.read()
-    for _ in range(warmup):
-        rc, *_rest = compile_once(n, f"{tmp}/warm{n}", env)
-        if rc != 0:
-            print(f"FAIL {n} steps: warmup compile exited {rc}", file=sys.stderr)
-            sys.exit(1)
-    times, peaks, phase_rows = [], [], []
-    for _ in range(runs):
-        rc, elapsed, _stdout, stderr, rss = compile_once(n, f"{tmp}/run{n}", env)
-        if rc != 0:
-            print(f"FAIL {n} steps: compile exited {rc}", file=sys.stderr)
-            sys.exit(1)
-        times.append(elapsed)
-        peaks.append(rss // 1024 if platform.system() == "Darwin" else rss)
-        phase_rows.append(phases(stderr))
-    total, sidecar_bytes, map_bytes, artifact_bytes, generated = output_stats(f"{tmp}/run{n}")
-    rows.append(
-        (
-            f"| {n} | {len(source)} B | {generated} B | {statistics.median(times):.3f} s | "
-            f"{min(times):.3f} s | {max(times):.3f} s | {statistics.median(peaks):.0f} KiB | "
-            f"{sidecar_bytes} B | {map_bytes} B | {artifact_bytes} B | {total} B |",
-            phase_rows,
-        )
-    )
-for row, phase_rows in rows:
-    print(row)
-print()
-for n, (_row, phase_rows) in zip(map(int, steps_arg), rows):
-    print(f"phases, {n} steps:")
-    for phase in sorted({name for row in phase_rows for name in row}):
-        values = [row[phase] for row in phase_rows if phase in row]
-        if values:
-            print(f"  {phase}: median {statistics.median(values):.0f} ms (min {min(values)} ms, max {max(values)} ms)")
+
+def report():
+    print(f"revision: {revision}")
+    print(f"platform: {platform.system()} {platform.machine()} {platform.release()}")
+    try:
+        rustc = subprocess.run(["rustc", "--version"], capture_output=True, text=True)
+        print("rustc:", rustc.stdout.strip())
+    except OSError:
+        pass
+    print(f"binary: {bin_path}")
+    print(f"warmup runs excluded: {warmup}; measured runs per size: {runs}")
+    phase_lines = []
+    for fixture, sizes in (("steps", steps), ("assertions", assertions)):
+        titles = [name for name in COLUMNS if fixture == "steps" or name in COLUMNS[:2]]
+        print()
+        print(f"| {fixture.capitalize()} | Frontend | Median | Min | Max | Peak RSS |", end="")
+        print("".join(f" {title} |" for title in titles))
+        print("|---:|---|" + "---:|" * (4 + len(titles)))
+        for n in sizes:
+            for frontend in ("legacy", "unified"):
+                for _ in range(warmup):
+                    Run(fixture, frontend, n)
+                measured = [Run(fixture, frontend, n) for _ in range(runs)]
+                times = [run.elapsed * 1000 for run in measured]
+                peak = statistics.median(run.peak_kib for run in measured)
+                print(
+                    f"| {n} | {frontend} | {statistics.median(times):.1f} ms | "
+                    f"{min(times):.1f} ms | {max(times):.1f} ms | {peak:.0f} KiB |",
+                    end="",
+                )
+                print("".join(f" {figure} |" for figure in measured[-1].figures[: len(titles)]))
+                phases = (
+                    f"{phase} {statistics.median(run.phases[phase] for run in measured):.0f} ms"
+                    for phase in measured[-1].phases
+                )
+                phase_lines.append(f"  {fixture} {n} {frontend}: {', '.join(phases)}")
+    print("\nphase medians:")
+    print(*phase_lines, sep="\n")
+
+
+if mode == "report":
+    report()
+else:
+    gate()
 PY
 
 cat "$tmp/report"
