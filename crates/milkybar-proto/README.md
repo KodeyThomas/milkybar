@@ -691,7 +691,7 @@ same, big-endian), `point-ristretto255` (the 32-byte Ristretto encoding),
 byte, `0` or `1`). In a direct program it is the text of an `encoding::Encoding`, which also reads
 it back when a saved build runs and refuses any other text, including the encoding of another
 curve than the manifest's `group`: `bool-u8`, `u8`, `i8`, `uN-be`,
-`iN-be`, `UInt<B>-be`, `Int<B>-be`, `field-0xM-be` or `field-0xM-le`, `bytesN`, `[E; n]`,
+`iN-be`, `UInt<B>-be`, `Int<B>-be`, `field-0xM-be` or `field-0xM-le`, `residue-0xM-be`, `bytesN`, `[E; n]`,
 `{name: E, ..}` and, for an `enum`,
 `enum(Accepted: u64-be, Pair: (u8, bool-u8), Declined)`, and for a `Vec<E, n>` `vec(E; n)`, each nested freely. The `len` of a
 message is its length in the entry's buffers, which is also the length on the wire

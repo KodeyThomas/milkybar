@@ -11,14 +11,13 @@ use milkybar_proto::plan::compile;
 
 const PAGE: &str = "10a-conformance.md";
 
-const REFUSED: [(&str, &str, &str, &str); 16] = [
+const REFUSED: [(&str, &str, &str, &str); 15] = [
     (
         "Properties over a field",
         "field F = 17u256; ",
         "property p(x: F) { assert x == x; }",
         "",
     ),
-    ("Residues", "fn f(", "x: Residue<12>", ") {}"),
     ("Rational numbers", "fn f(", "x: Rational<i8>", ") {}"),
     (
         "Vectors and matrices",

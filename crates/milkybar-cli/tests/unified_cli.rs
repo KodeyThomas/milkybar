@@ -2167,6 +2167,46 @@ fn fields_pass_through_all_four_commands() {
 }
 
 #[test]
+fn residues_pass_through_all_four_commands() {
+    let ws = Workspace::new("residues");
+    ws.write(
+        "clock.mb",
+        "import \"std/residue.mb\" as residue;
+type Hour = residue::Residue<12>;
+struct Shift { hours: [Hour; 2], late: bool }
+protocol Clock {
+    role Desk { let now: Hour = residue::Residue::reduce(11u8); }
+    role Wall {}
+    step tell {
+        Desk {
+            let shift = Shift { hours: [now, now + residue::Residue::reduce(3u8)], late: true };
+        }
+        Desk -> Wall: shift;
+    }
+    verify Wall { assert residue::Residue::value(shift.hours[1]) == 2; }
+}
+test \"wrap\" {
+    let hour: Hour = residue::Residue::reduce(23u8);
+    assert(residue::Residue::value(hour * hour) == 1);
+}
+",
+    );
+    ws.passes("check clock.mb --unified --all");
+    for engine in ["", " --interpreter"] {
+        let tested = ws.passes(&format!("test clock.mb --unified{engine}"));
+        assert!(tested.ends_with("1 test(s) passed, 0 failed\n"));
+    }
+    let transcript = ws.passes("run clock.mb --unified");
+    assert!(transcript.contains("Desk -> Wall send shift: 0b0201\n"));
+    ws.passes("build clock.mb --unified --out o");
+    assert_eq!(ws.passes("run o/Clock --unified"), transcript);
+    let nested = ws.selected("o/Clock").join("Clock.manifest.json");
+    let nested = fs::read_to_string(nested).unwrap();
+    let layout = "\"encoding\": \"{hours: [residue-0xc-be; 2], late: bool-u8}\", \"len\": 3";
+    assert!(nested.contains(layout), "{nested}");
+}
+
+#[test]
 fn a_build_reads_messages_of_an_imported_field_and_a_field_named_bool() {
     let ws = Workspace::new("field-names");
     ws.write(
