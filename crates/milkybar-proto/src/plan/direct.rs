@@ -14,25 +14,27 @@ use milkybar_lang::ast::{
 use milkybar_lang::integer::Integer;
 use milkybar_lang::ir::{Builtin, FieldFn};
 use milkybar_lang::preview::{
-    Checked, Curve, GroupLine, Operation, PrimitiveLine, Suite, encodes_operand, expand,
+    Checked, Curve, DECODED, GroupLine, Operation, PrimitiveLine, Suite, encodes_operand, expand,
     failing_operation, group, text_operand,
 };
+use milkybar_lang::value::Value;
 use milkybar_lang::wide::WideInt;
 use milkybar_lang::{
-    Bits, Diagnostic, HASH, HASH_SCALAR, IntType, Label, Severity, SourceMap, Span, codes,
-    contract, ir, secrecy,
+    Bits, Diagnostic, HASH, HASH_SCALAR, IntType, InterpOptions, Label, Severity, SourceMap, Span,
+    U256, call_function, codes, contract, ir, secrecy,
 };
 use milkybar_lower::{EntryShape, LowerError, LoweredSet, Lowerer, ceil_words};
 use milkybar_vm::Profile;
+use milkybar_vm::verifier::ISA_VERSION;
 
-use super::{Action, Drawn, Global, Lifetime, Plan, Transition, engine, invalid};
+use super::{Action, Drawn, Global, Lifetime, Plan, Transition, Types, engine, invalid};
 use crate::artifact::Artifacts;
-use crate::drive::{Draws, Network, Schedule, Session, SessionNetwork, Stop};
+use crate::drive::{Draws, Network, Schedule, Session, SessionNetwork, Stop, interpret};
 use crate::encoding::{Defect, Encoding};
 use crate::generate::field;
 use crate::{
     AssertKind, Backend, Call, Channel, DRAW_LEN, Draw, Entry, EntryKind, GlobalVerify, Message,
-    Origin, Psk, Role, Slot, Ty, Var, slots_len,
+    NOGROUP, Origin, Psk, Role, Slot, Ty, Var, slots_len,
 };
 
 pub use event::Events;
@@ -52,6 +54,13 @@ const GIVEN: &str = "given";
 const GIVEN_LEN: usize = 8;
 const SUPPLIED: &str = "supplied";
 const TAKEN: &str = "taken";
+
+const UNLIMITED: InterpOptions = InterpOptions {
+    fuel: u64::MAX,
+    mem_bytes: u64::MAX,
+    call_depth: 256,
+    isa: ISA_VERSION,
+};
 
 #[derive(Debug)]
 pub struct Direct<'p> {
@@ -138,11 +147,12 @@ impl<'p> Direct<'p> {
             .collect();
         let backend = Backend::of_curve(Curve::of(&groups));
         let layout = Layout::new(plan, backend);
+        let types = Types::new(checked.protocol.as_ref(), &checked.program);
         let Executable {
             program,
             bytes_capacity,
         } = layout
-            .items(plan, &checked.program)
+            .items(plan, types)
             .map_err(|error| vec![error])?
             .check(checked)?;
         let wire: Vec<_> = (plan.sequence.messages.iter())
@@ -310,7 +320,8 @@ impl<'p> Direct<'p> {
     /// its type.
     pub fn malformed(&self, message: usize, delivered: &[u8]) -> Option<Malformed> {
         let repr = &self.wire[message];
-        let (path, defect) = repr.encoding().defect(delivered)?;
+        let decodes = |ty: &str, bytes: &[u8]| self.decodes(ty, bytes);
+        let (path, defect) = repr.encoding().defect(delivered, &decodes)?;
         let Message { from, to, var, .. } = &self.messages[message];
         Some(Malformed {
             from: from.clone(),
@@ -322,19 +333,39 @@ impl<'p> Direct<'p> {
         })
     }
 
+    /// Whether the module of the opaque `ty` reads a value from these bytes and writes them back.
+    fn decodes(&self, ty: &str, bytes: &[u8]) -> bool {
+        let read = format!("{DECODED}<{ty}>");
+        let byte = |&byte: &u8| Value::Int(U256::from_u64(byte.into()));
+        let args = vec![Value::Array(bytes.iter().map(byte).collect()), Value::Unit];
+        let result = call_function(&self.program, &read, args, &UNLIMITED);
+        matches!(result, Ok(Value::Struct(fields)) if fields[0] == Value::Bool(true))
+    }
+
     pub fn message_encoding(&self, message: usize) -> Encoding {
         self.wire[message].encoding()
     }
 
     /// The name of each binding of a role with its value in `state`, in the bytes that a message
-    /// would have. The identity of a group without an encoding for it has no bytes.
-    pub fn bindings(&self, role: usize, state: &[u8]) -> Vec<(&str, Option<Vec<u8>>)> {
-        (self.roles[role].state.iter().zip(&self.state[role]))
+    /// would have, or what the value is if it has none.
+    pub fn bindings(
+        &self,
+        role: usize,
+        state: &[u8],
+    ) -> Vec<(&str, Result<Vec<u8>, &'static str>)> {
+        const UNENCODED: &str = "a value without an encoding";
+        let (role, reprs) = (&self.roles[role], &self.state[role]);
+        (role.state.iter().zip(reprs))
             .map(|(var, repr)| {
                 let raw = &state[var.offset..][..self.backend.state_len(var.ty)];
                 let bytes = match repr {
-                    Repr::Point(curve) => curve.encode_stored(raw),
-                    _ => repr.encoding().pack(raw),
+                    Repr::Point(curve) => curve.encode_stored(raw).ok_or("the identity point"),
+                    _ if repr.holds_codec() => {
+                        let name = conversion_name(role, var);
+                        let converted = interpret(&self.program, &UNLIMITED, &name, &[raw]).ok();
+                        (converted.and_then(|wire| repr.encoding().pack(&wire))).ok_or(UNENCODED)
+                    }
+                    _ => repr.encoding().pack(raw).ok_or(UNENCODED),
                 };
                 (var.name.as_str(), bytes)
             })
@@ -408,6 +439,9 @@ impl Layout {
             role.state_len += backend.state_len(ty);
             role.labels.push(label);
         }
+        let wire: Vec<_> = (plan.reprs.iter().map(Repr::encoding))
+            .map(|encoding| encoding.storage())
+            .collect();
         let mut wires = 0..;
         let messages = (s.messages.iter())
             .map(|m| {
@@ -424,7 +458,7 @@ impl Layout {
                     from: s.roles[source.role].clone(),
                     to: s.roles[s.bindings[m.target].role].clone(),
                     var: source.name.clone(),
-                    ty: plan.types[m.source],
+                    ty: wire[m.source],
                     channel,
                 }
             })
@@ -434,7 +468,7 @@ impl Layout {
             let slots = ids
                 .map(|message| {
                     let offset = len;
-                    len += backend.wire_len(plan.types[s.messages[message].source]);
+                    len += backend.wire_len(wire[s.messages[message].source]);
                     Slot { message, offset }
                 })
                 .collect();
@@ -505,7 +539,7 @@ impl Layout {
         }
     }
 
-    fn items(&self, plan: &Plan, program: &ir::Program) -> Result<Items, Diagnostic> {
+    fn items(&self, plan: &Plan, types: Types) -> Result<Items, Diagnostic> {
         let mut items = Items::default();
         for (id, (role, reprs)) in self.roles.iter().zip(&self.state).enumerate() {
             let transitions = || plan.sequence.transitions.iter().filter(|t| t.role == id);
@@ -533,10 +567,15 @@ impl Layout {
                     span: first.span,
                 });
             }
+            let held = role.state.iter().zip(reprs);
+            for (var, repr) in held.filter(|(_, repr)| repr.holds_codec()) {
+                let name = conversion_name(role, var);
+                items.funcs.push(conversion(name, repr, first.span));
+            }
             for (transition, entry) in transitions().zip(&role.entries) {
                 EntryItem {
                     plan,
-                    program,
+                    types,
                     draws: &self.draws,
                     role,
                     reprs,
@@ -549,7 +588,7 @@ impl Layout {
         if let Some((global, verify)) = plan.global.as_ref().zip(self.global_verify.as_ref()) {
             items
                 .funcs
-                .push(self.global_entry(plan, program, global, verify)?);
+                .push(self.global_entry(plan, types, global, verify)?);
         }
         Ok(items)
     }
@@ -557,7 +596,7 @@ impl Layout {
     fn global_entry(
         &self,
         plan: &Plan,
-        program: &ir::Program,
+        types: Types,
         global: &Global<ir::Stmt>,
         verify: &GlobalVerify,
     ) -> Result<FuncDef, Diagnostic> {
@@ -581,7 +620,7 @@ impl Layout {
             load(at, &array, &held, fields, &mut stmts);
         }
         let lowering = Lowering {
-            program,
+            types,
             flow: &plan.flow,
             outbox: None,
         };
@@ -679,6 +718,47 @@ impl Items {
     }
 }
 
+fn conversion_name(role: &Role, var: &Var) -> String {
+    format!("message::{}::{}", role.name, var.name)
+}
+
+/// A function from the bytes of a value in a state to those in a buffer of a message.
+fn conversion(name: String, repr: &Repr, span: Span) -> FuncDef {
+    const STATE: &str = "state";
+    let at = At(span);
+    let (stored, sent) = (repr.storage(), repr.encoding().storage());
+    let len = |ty| NOGROUP.wire_len(ty);
+    let mut stmts = vec![
+        at.declare("v", repr.zero(at)),
+        at.declare("out", at.zeros(len(sent))),
+    ];
+    let from = Source::State {
+        array: STATE,
+        reason: None,
+    };
+    let to = Target::Wire {
+        path: &["out"],
+        reason: None,
+    };
+    repr.decode(at, from, &0.into(), at.place(&["v"]), &mut stmts);
+    repr.encode(at, at.path(&["v"]), to, &0.into(), &mut stmts);
+    stmts.push(Stmt::Return {
+        value: Some(at.path(&["out"])),
+        span,
+    });
+    FuncDef {
+        public: false,
+        name,
+        owner: None,
+        generics: Generics::default(),
+        params: vec![at.param(STATE, bytes(len(stored)))],
+        ret: bytes(len(sent)),
+        contract: Contract::default(),
+        body: Block { stmts, span },
+        span,
+    }
+}
+
 fn state_name(role: &Role) -> String {
     format!("{}_State", role.name)
 }
@@ -748,7 +828,7 @@ fn take(at: At, repr: &Repr, reason: Option<&str>, to: Place, stmts: &mut Vec<St
 
 struct EntryItem<'a> {
     plan: &'a Plan,
-    program: &'a ir::Program,
+    types: Types<'a>,
     draws: &'a [Draw],
     role: &'a Role,
     reprs: &'a [Repr],
@@ -938,7 +1018,7 @@ impl EntryItem<'_> {
                 }
                 Action::Compute(id) => {
                     let lowering = Lowering {
-                        program: self.program,
+                        types: self.types,
                         flow: &self.plan.flow,
                         outbox: None,
                     };
@@ -954,7 +1034,7 @@ impl EntryItem<'_> {
                     let repr = &self.plan.reprs[message.source];
                     let offset = Offset::from(slot.offset);
                     let secret = self.plan.flow.labels[message.source].secret
-                        || repr.declares_secret(self.program);
+                        || repr.declares_secret(self.types.program);
                     let to = Target::Wire {
                         path: &["out", "outbox"],
                         reason: secret.then_some(if message.reveal {
@@ -974,13 +1054,13 @@ impl EntryItem<'_> {
 }
 
 fn on_state(e: &ir::Expr, lowering: &Lowering, locals: &[&str]) -> Result<Expr, Diagnostic> {
-    let program = lowering.program;
+    let program = lowering.types.program;
     let on_state = |e| on_state(e, lowering, locals);
     let released = lowering.flow.released.contains(&e.span());
     Ok(match e {
         ir::Expr::Call {
             name, args, span, ..
-        } if released && group::generator_scalar(e).is_some() => {
+        } if released => {
             let product = Expr::Call {
                 name: name.to_string(),
                 type_args: Vec::new(),
@@ -1410,6 +1490,32 @@ impl At {
         }
     }
 
+    fn each_below(self, index: &str, len: usize, count: Option<Expr>, stmts: Vec<Stmt>) -> Stmt {
+        let Some(count) = count else {
+            return self.each(index, len, stmts);
+        };
+        let count = self.cast(count, IntType::unsigned(Bits::B64));
+        let is_used = self.binary(BinOp::Lt, self.path(&[index]), count);
+        self.each(index, len, vec![self.when(is_used, stmts)])
+    }
+
+    fn when_variant(self, index: Expr, variant: usize, stmts: Vec<Stmt>) -> Stmt {
+        let is_held = self.binary(BinOp::Eq, index, self.int(variant, Bits::B32));
+        self.when(is_held, stmts)
+    }
+
+    fn when(self, cond: Expr, stmts: Vec<Stmt>) -> Stmt {
+        Stmt::If {
+            cond,
+            then: Block {
+                stmts,
+                span: self.0,
+            },
+            els: None,
+            span: self.0,
+        }
+    }
+
     fn place(self, names: &[&str]) -> Place {
         let local = Place::Local {
             name: generated(names[0]),
@@ -1460,7 +1566,6 @@ mod tests {
     use milkybar_lang::ir::Variant;
 
     use super::*;
-    use crate::NOGROUP;
     use crate::artifact::Vm;
     use crate::drive::interpret;
     use crate::plan::{Flow, compile};
@@ -1511,7 +1616,8 @@ mod tests {
     ) -> Result<ir::Program, Vec<&'static str>> {
         let protocol = program.checked().protocol.as_ref().unwrap();
         let backend = Backend::of_curve(Curve::of(&protocol.groups));
-        let items = Layout::new(labelled, backend).items(lowered, typed);
+        let items =
+            Layout::new(labelled, backend).items(lowered, Types::new(Some(protocol), typed));
         settle(items.unwrap(), program).map_err(|errors| errors.iter().map(|e| e.code).collect())
     }
 
@@ -1699,7 +1805,7 @@ mod tests {
         let plan = program.plan().unwrap();
         let items = || {
             Layout::new(plan, &NOGROUP)
-                .items(plan, &program.checked().program)
+                .items(plan, Types::new(None, &program.checked().program))
                 .unwrap()
         };
         assert!(settle(items(), &program).is_ok());
@@ -1758,6 +1864,7 @@ mod tests {
     }
     fn declared(name: &str, variants: Vec<Variant>, fields: Vec<(String, Repr)>) -> Repr {
         Repr::Struct {
+            codec: None,
             is_vector: false,
             name: name.into(),
             distinct: false,
@@ -1973,7 +2080,10 @@ mod tests {
             vec![arm(0, &["x"], inner), arm(1, &[], At(at(4)).var("x"))],
         );
         let lowering = Lowering {
-            program: &program,
+            types: Types {
+                program: &program,
+                curve: None,
+            },
             flow: &Flow::default(),
             outbox: None,
         };

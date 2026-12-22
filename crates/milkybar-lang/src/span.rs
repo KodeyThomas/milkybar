@@ -1,3 +1,5 @@
+use std::fmt::Write;
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub struct Span {
     pub start: usize,
@@ -102,11 +104,6 @@ impl Diagnostic {
 
     pub fn render(&self, filename: &str, source: &str) -> String {
         let (line, col) = self.span.line_col(source);
-        let severity = match self.severity {
-            Severity::Error => "error",
-            Severity::Warning => "warning",
-        };
-        let label = format!("{severity}[{}]", self.code);
         let line_text = source.lines().nth(line.saturating_sub(1)).unwrap_or("");
         let line_chars = line_text.chars().count();
         let span_chars = source[self.span.start.min(source.len())..self.span.end.min(source.len())]
@@ -118,22 +115,34 @@ impl Diagnostic {
             "^".repeat(span_chars.min(line_chars.saturating_sub(col.saturating_sub(1)).max(1)));
 
         let mut out = format!(
-            "{label}: {}\n  --> {filename}:{line}:{col}\n   |\n{line:>2} | {line_text}\n   | {padding}{carets}\n",
-            self.message
+            "{}\n  --> {filename}:{line}:{col}\n   |\n{line:>2} | {line_text}\n   | {padding}{carets}\n",
+            self.title()
         );
+        self.write_notes(&mut out, |at| {
+            let (line, col) = at.line_col(source);
+            format!("{filename}:{line}:{col}")
+        });
+        out
+    }
+
+    fn title(&self) -> String {
+        let severity = match self.severity {
+            Severity::Error => "error",
+            Severity::Warning => "warning",
+        };
+        format!("{severity}[{}]: {}", self.code, self.message)
+    }
+
+    fn write_notes(&self, out: &mut String, locate: impl Fn(Span) -> String) {
         for (note, at) in &self.notes {
-            match at {
-                Some(at) => {
-                    let (line, col) = at.line_col(source);
-                    out.push_str(&format!("   = note: {note} ({filename}:{line}:{col})\n"));
-                }
-                None => out.push_str(&format!("   = note: {note}\n")),
-            }
+            let _ = match at {
+                Some(at) => writeln!(out, "   = note: {note} ({})", locate(*at)),
+                None => writeln!(out, "   = note: {note}"),
+            };
         }
         if let Some(help) = &self.help {
-            out.push_str(&format!("   = help: {help}\n"));
+            let _ = writeln!(out, "   = help: {help}");
         }
-        out
     }
 }
 
@@ -144,6 +153,41 @@ pub struct SourceMap {
 }
 
 impl SourceMap {
+    /// Files whose text is not at hand. `record` adds the sites that are known.
+    pub fn without_text<P: Into<String>>(paths: impl IntoIterator<Item = P>) -> Self {
+        let mut registry = milkybar_source::Registry::new();
+        for path in paths {
+            registry.add_without_text(path);
+        }
+        let room = usize::MAX / registry.len().max(1);
+        Self {
+            bases: (0..registry.len()).map(|file| file * room).collect(),
+            registry,
+        }
+    }
+
+    /// The span of bytes `start` to `end` of a file without text. It starts at the line and
+    /// character column `at`.
+    pub fn record(
+        &mut self,
+        file: usize,
+        (start, end): (usize, usize),
+        at: (usize, usize),
+    ) -> Result<Span, milkybar_source::SourceError> {
+        use milkybar_source::SourceError;
+
+        let base = *self.bases.get(file).ok_or(SourceError::UnknownFile)?;
+        if end < start {
+            return Err(SourceError::InvertedRange);
+        }
+        if end >= self.bases.get(1).copied().unwrap_or(usize::MAX) {
+            return Err(SourceError::OutOfRange);
+        }
+        let id = milkybar_source::SourceId(file as u32);
+        self.registry.record(id, start, at)?;
+        Ok(Span::new(base + start, base + end))
+    }
+
     pub fn add(&mut self, path: impl Into<String>, text: impl Into<String>) -> usize {
         let start = match self.bases.len() {
             0 => 0,
@@ -203,13 +247,32 @@ impl SourceMap {
         }
     }
 
+    pub fn has_text(&self, offset: usize) -> bool {
+        (self.file_id(offset)).is_some_and(|id| self.registry.get(id).is_some())
+    }
+
+    /// The line and the character column of `offset` in its file.
+    pub fn line_col(&self, offset: usize) -> (usize, usize) {
+        let (start, _, text) = self.file(offset);
+        let at = offset - start;
+        let recorded = (self.file_id(offset).filter(|_| !self.has_text(offset))).and_then(|id| {
+            (self.registry).char_line_col(milkybar_source::FileSpan::new(id, at, at))
+        });
+        recorded.unwrap_or_else(|| Span::new(at, at).line_col(text))
+    }
+
     pub fn locate(&self, span: Span) -> String {
-        let (start, path, text) = self.file(span.start);
-        let (line, col) = Span::new(span.start - start, span.end - start).line_col(text);
+        let (_, path, _) = self.file(span.start);
+        let (line, col) = self.line_col(span.start);
         format!("{path}:{line}:{col}")
     }
 
     pub fn render(&self, d: &Diagnostic) -> String {
+        if !self.has_text(d.span.start) {
+            let mut out = format!("{}\n  --> {}\n", d.title(), self.locate(d.span));
+            d.write_notes(&mut out, |at| self.locate(at));
+            return out;
+        }
         let (start, path, text) = self.file(d.span.start);
         let end = start + text.len();
         let inside = |s: Span| (start..=end).contains(&s.start);

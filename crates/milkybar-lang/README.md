@@ -317,14 +317,24 @@ an associated type only to types declared before it, so replacing such types end
 
 **The language's own implementations.** `std/algebra.mb` writes them out. `impl Additive for UInt<B>`
 fits every unsigned width. `impl Additive for field`, which only that file may write, stands for
-each named field: the checker instantiates it on use and supplies `MODULUS`. `Equal` has no block for a
+each named field: the checker instantiates it on use and supplies `MODULUS` and `LITTLE_ENDIAN`.
+In that file alone `content(x)` is the array of a `Bytes<N>` and `Bytes(x)` its inverse. `Equal` has no block for a
 type with a built-in `==`; a call of `equal` on one is that `==`.
 
+**Encodings** (`check/codec.rs`, M25). `std/algebra.mb` implements `Codec` for the built-in types. For an array, a
+distinct type or a transparent structure whose parts all have a `Codec` the checker supplies `SIZE`, the sum of theirs,
+and generates `<Reply as Codec>::encode` and `decode`, which go through the parts in order and stop at the first
+`None`. Both branch on it, so a secret needs a release first. An `impl` of `Codec` for any type that is not opaque
+is L0218, or L0219 outside its module. If the source gives a type another trait with an item `SIZE`, `encode` or `decode`, that one is
+`Type::SIZE`.
+
 **Opaque structures.** Only the module that declares one constructs it or uses its fields
-(L0445). It has no message encoding, no entry layout and no sampled inputs, and neither has a type
-that holds one. The exceptions are the `Residue<M>` of `std/residue.mb` and the `Binary<F>` of
-`std/binary.mb`, which a message may hold (`preview/element.rs`). M25 encodes each as the integer that its
-one field stores. An opaque structure has `==` only through an implementation of `Equal`. `Checked::with_items` skips
+(L0445). It has no entry layout and no sampled inputs, and neither has a type
+that holds one. A message may hold one if its module implements `Codec`, and is L0217 otherwise.
+`ir::Program::encodings` has the length of each one in a message. The entries encode the `Residue<M>` of
+`std/residue.mb` and the `Binary<F>` of `std/binary.mb` directly as the integer that the one field stores
+(`preview/element.rs`), with the bytes of their `Codec`. A type with a field labelled `secret` cannot be sent, because the
+entry branches on whether it has an encoding. An opaque structure has `==` only through an implementation of `Equal`. `Checked::with_items` skips
 these rules, because the generated entries store and load the fields of checked programs.
 
 **Operators** (`check/operator.rs`, M16). An operator on a parameter or a declared type becomes calls of the
@@ -347,8 +357,6 @@ functions of its interface, so the typed IR has no operator that is not built in
   `Lowered::open_calls` repeats the run with an observer, so the VM and its outcomes are unchanged. It
   leaves out the wrapper of an entry and the runtime of wide types, which the source does not call. A
   stored build has no spans of operators and reports the inner line.
-
-Refused until their stages: `Codec` and messages with any other opaque type, and `Group` and `Pairing` (A13).
 
 ## Variants in the typed IR
 
@@ -2876,9 +2884,9 @@ operators and literals are those of any field. `check/group.rs` turns each opera
 expression. Operands are recognised as points by their names before they are checked, because
 the literal in `2 * X` needs its type first. Two points are never compared as structures, and
 a structure, an array or an `enum` that holds one has no `==`: many coordinates stand for one
-point. The fields of a `Point` are private (`L0445`) although the
-module declares a plain `struct`, which an implementation file can read too. For the same
-reason only the library may import `std/groups/`. The first generator is a constant of the
+point. The fields of a `Point` are private (`L0445`), since it is opaque. A module that imports
+`std/groups/` names the same two types, and outside the protocol their operators are calls of the
+interfaces that the module implements with these functions. The first generator is a constant of the
 module. Each further one is a constant `generator::NAME` that the interpreter computes from
 its position among the lines with a name, as in the legacy language. A protocol and one that it
 imports can use different curves.

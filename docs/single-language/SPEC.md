@@ -15,7 +15,7 @@ This is the reference for implementing the unified language. It defines what a p
 | Labels, built-ins and buffers | [Secrecy labels](#secrecy-labels), [built-in functions](#built-in-functions), [byte buffers](#byte-buffers) | C90–C99 |
 | Mathematical libraries | [Supported domains](#supported-mathematical-domains), [rings and fractions](#rings-and-fractions), [linear algebra](#vectors-and-matrices), [polynomials](#polynomials) | C27–C36 |
 | Property coverage and composition | [Claims](#choose-the-scope-of-a-claim), [dispatch](#one-event-at-a-time), [diagnostics](#required-diagnostics) | C37–C42, C160, C162, C163, C170, C171 |
-| Widths, role families, sampling and formats | [Draft 0.3 decisions](#draft-03-decisions) | C43–C62, C150 |
+| Widths, role families, sampling and formats | [Draft 0.3 decisions](#draft-03-decisions) | C43–C62, C150, C172–C176 |
 | Generics, operators, groups and encodings | [Constant parameters](#constant-parameters) to [canonical encodings](#canonical-encodings) | C63–C79, C148, C149, C166 and [the three complete programs](#three-complete-programs) |
 | Secrecy codes | [Sequential labels](#labels-in-sequential-protocols), [codes](#codes-for-the-label-checks) | C101–C110 |
 | Hashes, declared primitives and counters | [Primitives](#primitives) | C130–C145 |
@@ -1834,7 +1834,7 @@ pub trait Codec {
 }
 ```
 
-The language supplies `Codec` for every other type whose encoding has one fixed length: `bool`, integers, named fields, `Bytes<N>`, and arrays, distinct types and transparent structures whose components all have a `Codec`. `Bytes<N>` is its N bytes. The supplied `encode` returns the R6 bytes, or `None` if a component does. The supplied `decode` applies the same checks as a delivery. User code cannot replace it. A variant or `Vec` has no `Codec` but remains a valid message under R6. One type has one encoding. For a second format declare a wrapper type.
+The language supplies `Codec` for every other type whose encoding has one fixed length: `bool`, integers, named fields, `Bytes<N>`, and arrays, distinct types and transparent structures whose components all have a `Codec`. `Bytes<N>` is its N bytes. The supplied `encode` returns the R6 bytes, or `None` if a component does. The supplied `decode` applies the same checks as a delivery. User code cannot replace it. If another trait that the type implements supplies the same name, `Type::name` means that one, and a call of `Codec::encode` or `Codec::decode` means the supplied one. A variant or `Vec` has no `Codec` but remains a valid message under R6. One type has one encoding. For a second format declare a wrapper type.
 
 **Send.** Encode the snapshot at the send position. If any component's `encode` returns `None`, reject the entry at the send site under V1. Nothing is delivered. The identity of `curve::Point` has no encoding, as with the legacy Secp256k1 point.
 
@@ -3178,7 +3178,7 @@ Example **single property record** for four attempts in the `small_cap` example.
 
 | Consumer input | Decision |
 |---|---|
-| Existing `milkybar-proto-manifest-5` or `milkybar-lower-manifest-2` | Keep the legacy reader and validation rules. Never rewrite on read. |
+| Existing `milkybar-proto-manifest-5`, `milkybar-lower-manifest-2`, `milkybar-lower-manifest-3` or `milkybar-lower-map-1` | Keep the legacy reader and validation rules. Never rewrite on read. |
 | `milkybar-build-1` with supported nested formats | Validate the complete bundle before selecting its entry |
 | Unknown format, unsupported language revision, ISA or gas schedule | Report unsupported before execution. Never fall back to a legacy parser. |
 | Missing file, duplicate path, digest mismatch or incompatible profile | Reject without executing or replacing a previously selected build |
@@ -3186,7 +3186,7 @@ Example **single property record** for four attempts in the `small_cap` example.
 
 **O8.** Sort inventories by logical UTF-8 path. Hash exact file bytes with SHA-256 and encode as 64 lowercase hex digits. `sources` includes the root, imports and embedded modules used. Source digests record provenance. Executing a complete bundle does not require the source tree. `files` covers all published payloads except `build.json`. Output paths are normalized relative paths within the bundle with no symlinks, absolute paths or parent traversal. `manifest` names exactly one inventoried protocol or entry manifest matching `kind`. Every referenced binary and sidecar must be present and verified. Reject conflicting inner and outer metadata. Validate artifacts using the existing VM verifier before execution.
 
-**O9.** Retain current nested manifest formats only where they can represent all required semantics. No information may be discarded to squeeze an event plan into a sequential format. For an unrepresentable feature, report unsupported artifact export until a separately versioned nested format is implemented. An event protocol uses the nested format `milkybar-event-manifest-1`, which records the entry limits of H18. It has no field for a declared primitive, a threat or a goal. An entry manifest that shares the source map of its artifact uses `milkybar-lower-manifest-3`, and the map uses `milkybar-lower-map-1`. The build lists the map as a `source_map` file. Reject a missing or mismatched map. Schema changes to the closed build envelope require a new manifest version. Publication follows the [safe output plan](01a-outputs.md). A rejected build cannot change the active build.
+**O9.** Retain current nested manifest formats only where they can represent all required semantics. No information may be discarded to squeeze an event plan into a sequential format. For an unrepresentable feature, report unsupported artifact export until a separately versioned nested format is implemented. An event protocol uses the nested format `milkybar-event-manifest-1`, which records the entry limits of H18. It has no field for a declared primitive, a threat or a goal. A unified build uses `milkybar-lower-manifest-4` for each entry and `milkybar-lower-map-2` for the source map that the entries of an artifact share. They record the site of every place in the code that can fail, of every rejection, of every handler and of every message that an entry of a step receives, so that a failure in a build has the site and the related sites of a run from source. They hold no source text. The build lists the map as a `source_map` file. Reject a missing or mismatched map and one that contradicts itself or the build. The legacy `compile` writes `milkybar-lower-manifest-3` with `milkybar-lower-map-1`, and `compile --legacy-sidecars` and `lower compile` write `milkybar-lower-manifest-2`. These record only lines of the root. A build that contains them still runs and reports those lines. Schema changes to the closed build envelope require a new manifest version. Publication follows the [safe output plan](01a-outputs.md). A rejected build cannot change the active build.
 
 ### Project files
 
@@ -3373,6 +3373,11 @@ Use each case as a separate test. Unless stated otherwise each mutation starts f
 | C60 | Preview · O7 | Read a valid legacy entry artifact using its existing command | Same outcome, no rewritten bytes |
 | C61 | Preview · O8 | Change one byte of an inventoried payload | Reject before execution and preserve the active build |
 | C62 | Preview · O9 | Supply an unknown bundle version containing a familiar inner manifest | Unsupported bundle, no fallback |
+| C172 | Target · V2, V3, O1, O3, O9 | Build and run a trap in a step, in setup and in `verify` without a role, a false assertion, a value without an encoding and a blocked role. Repeat in an imported module, in `std/`, in the implementation of an operator and in a false contract. | The code, status, message, site, related sites and transcript of a run from source with the same seed. Paths are those in `sources`. |
+| C173 | Target · O8 | Delete the sources of a build that fails, then put other files in their place | The same report each time, without a line of code |
+| C174 | Target · O7, O9 | Run a build with `milkybar-lower-manifest-3` and `milkybar-lower-map-1`, then one with `milkybar-lower-manifest-2`. Run `lower exec` on an entry of each and of a new build. | The outcome is the same. The older builds report lines of the root as before, and no file changes. |
+| C175 | Target · O8, O9 | With valid digests give a map a source that the build does not list, an index past the end of its list, an end before its start, a line or column 0 and a position out of order or outside every function | Reject before execution |
+| C176 | Target · O8, V3 | Build one program twice, then add a file that `build.json` does not list | Both builds have one name, and the build runs as before |
 | C80 | Target · H10, H11 | In Reconstruct, forge `Holder[4]` with share 0 after genuine shares 14 from 0 and 11 from 2. Repeat with the H11 changes, genuine signatures and 64 zero signature bytes on the forgery. | First binds index 4 and opens 4. Second rejects the forgery at the signature check with slot 4 empty. |
 | C81 | Target · H7, H12 | Send one timeout to `Node[1]` in Notice in both policies. Add `assert false;` after the send. Separately deliver from `Node[1]` to itself. | Outputs to 0, 2, 3 in order. One dispatch in replay, four in FIFO. No output after the failed assertion. The self delivery is unmatched. |
 | C82 | Target · H5, H13 | Instantiate `Collector` for five holders with thresholds 0, 1, 5 and 6, then with N = 4 | 1 and 5 accepted. 0 fails `1 <= T`, 6 fails `T <= N` and 4 fails the peer family size, all before allocation or draws. |
@@ -3441,7 +3446,7 @@ Verdicts are those of `scan`. Where a case expects `UNKNOWN`, a better analysis 
 | Numeric precision | Fixed compile-time widths with profile limits and one execution budget | [T6–T8](#wide-integers) | C43–C46, C150 |
 | Role composition | Static families, named peers, replay by default and opt-in FIFO | [H5–H9](#role-families-and-composition) | C47–C52 |
 | Sampling | Explicit uniform sampling with replacement, versioned replay and counted exclusions | [F6–F8](#reproducible-sampling) | C53–C56 |
-| Interchange | JSONL v2 for unified commands, build manifest v1 for new bundles, legacy readers retained | [O4–O6](#unified-diagnostic-stream) and [O7–O9](#persistent-artifact-compatibility) | C57–C62 |
+| Interchange | JSONL v2 for unified commands, build manifest v1 for new bundles, legacy readers retained | [O4–O6](#unified-diagnostic-stream) and [O7–O9](#persistent-artifact-compatibility) | C57–C62, C172–C176 |
 | Algebra | Constant parameters compared by normal form, traits with static dispatch, operators through interfaces, one canonical encoding per type | [M12–M26](#constant-parameters) | C63–C79, C148, C149, C166 |
 | Many-party protocols | Own and sender indices, sends to a family, sizes fixed in the source, ordered draw slots and acceptance by `verify` | [H10–H18](#which-participant-is-this) | C80–C89, C100 |
 

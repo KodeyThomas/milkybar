@@ -430,7 +430,10 @@ shortest whole number of bytes that holds `M - 1`, big-endian unless the item en
 `field-0xM-le`. A delivery that holds a value of `M` or more, at any depth, is rejected
 and never reduced. A `Residue<M>` of `std/residue.mb` follows the same rules, always big-endian, and
 the manifest records it as `residue-0xM-be`. A `Binary<F>` of `std/binary.mb` is an integer below 2ᵏ for
-a polynomial F of degree k, and the manifest records it as `binary-0xF-be`. Functions, tests and the steps of a role can use `const` and `table`
+a polynomial F of degree k, and the manifest records it as `binary-0xF-be`.
+Any other opaque structure needs an implementation of `Codec` from `std/algebra.mb` in its module, whose
+bytes the manifest records as `codecN`, N being their number. A delivery is rejected if `decode` returns
+`None` or if `encode` does not give the same bytes back. Functions, tests and the steps of a role can use `const` and `table`
 items, `let mut`, assignment, `if`, `for` and blocks. `return` is only for functions, and
 a `role` body cannot hold a `let mut`. An overflow, a zero divisor, an index out of bounds
 or a narrowing `as` that does not fit traps, and stops a `run` or fails a `test` at the
@@ -753,9 +756,10 @@ it, not the decoder. The first component that has another value changes:
 | an array, a structure | the same with its first component changed |
 | an `enum` | a changed payload, or the next variant if the payload has no other value |
 | `Vec<T, N>` | a changed element, or another length if no element has another value |
+| another opaque type | nothing, since only its module knows its values |
 
 The legacy `run` changes its types in the same way. A fault that would change nothing is an error
-at `execute`, not a passing run: a name that no step sends, or a type with a single value.
+at `execute`, not a passing run: a name that no step sends, a type with a single value, or one whose only parts are opaque.
 
 `--trace` also prints the value of each binding at the end of its role, secrets included, in the
 bytes of a message, and lists the gas of each entry on stderr. A binding that the role has not
@@ -1061,7 +1065,7 @@ DIR/Approval/builds/<sha256>/        one immutable build, named by its build.jso
     Approval.manifest.json           milkybar-proto-manifest-5
     Client.mbvm                      one artifact per acting role
     Client.mbvm.<entry>.manifest.json
-    Client.mbvm.map.json             the line table its entries share
+    Client.mbvm.map.json             the source sites its entries share
     Approval.verify_global.mbvm      with its sidecar and map, for `verify { .. }` without a role
 ```
 
@@ -1081,11 +1085,17 @@ digest, that no path is a symlink or leaves the directory, that both manifests a
 that each entry takes and returns as many bytes as the protocol manifest gives its state,
 messages and draws, and that each artifact passes the VM verifier. An unknown version,
 also of a nested manifest or a map, is `unsupported`, never read as an older format.
-The nested manifests are those of `compile`
-(`milkybar-lower-manifest-3` for an entry of a protocol, with one
-`milkybar-lower-map-1` per artifact), so `milkybar lower exec` runs a single entry of
-a build. A function build has one entry, which keeps its line table in its
-`milkybar-lower-manifest-2`. `run` also reads protocol builds that use that format for
-every entry. The manifests record only root line
-numbers: a failure in a build has no source span, and one in an imported function
-names the function without a line.
+A map that contradicts itself or the build is rejected.
+
+Each entry has a `milkybar-lower-manifest-4`, and the entries of an artifact share one
+`milkybar-lower-map-2`, also in a function build. They record where the code, the
+rejections and the messages are in the source, so a failure in a build has the message, the
+site and the related sites of a run from source. The paths are those in `sources` of
+`build.json`, relative to the directory of the root. The sources themselves are neither
+recorded nor read, so no line of code is shown. `milkybar lower exec` runs a single entry
+of a build.
+
+`run` also reads builds with the older `milkybar-lower-manifest-3` and
+`milkybar-lower-map-1`, or `milkybar-lower-manifest-2`. They record only lines of the root:
+a rejection there names its line in the message, one in an imported function names the
+function, and no failure has a site.

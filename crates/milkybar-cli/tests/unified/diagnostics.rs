@@ -6,11 +6,11 @@ use super::stream::{self, Site, Stream};
 
 const ENGINES: [&str; 2] = ["", " --interpreter"];
 
-const RATES: &str = "pub fn per_head(total: u64, heads: u64) -> u64 {
+pub const RATES: &str = "pub fn per_head(total: u64, heads: u64) -> u64 {
     return total / heads;
 }
 ";
-const GUARDED: &str = "pub fn per_head(total: u64, heads: u64) -> u64 {
+pub const GUARDED: &str = "pub fn per_head(total: u64, heads: u64) -> u64 {
     assert heads > 0u64;
     return total / heads;
 }
@@ -28,13 +28,13 @@ test "a group pays" {
 "#;
 
 /// The code of a diagnostic, its primary site and the sites it relates, in order.
-type Report = (String, Vec<String>);
+pub type Report = (String, Vec<String>);
 
 fn place(site: &Site) -> String {
     format!("{}:{}:{}", site.path, site.line, site.column)
 }
 
-fn recorded(stream: &Stream) -> Vec<Report> {
+pub fn recorded(stream: &Stream) -> Vec<Report> {
     (stream.diagnostics.iter())
         .map(|d| {
             let sites = d.site.iter().chain(&d.related);
@@ -43,7 +43,7 @@ fn recorded(stream: &Stream) -> Vec<Report> {
         .collect()
 }
 
-fn printed(text: &str) -> Vec<Report> {
+pub fn printed(text: &str) -> Vec<Report> {
     let mut found: Vec<Report> = Vec::new();
     for line in text.lines() {
         if let Some(rest) = line.strip_prefix("error[") {
@@ -65,7 +65,7 @@ fn printed(text: &str) -> Vec<Report> {
     found
 }
 
-fn on_a_terminal(ws: &Workspace, command: &str) -> (String, String) {
+pub fn on_a_terminal(ws: &Workspace, command: &str) -> (String, String) {
     let out = Command::new(env!("CARGO_BIN_EXE_milkybar"))
         .current_dir(&ws.0)
         .args(command.split(' '))
@@ -93,7 +93,7 @@ fn reports(ws: &Workspace, command: &str) -> Vec<Report> {
     recorded
 }
 
-fn expected(reports: &[(&str, &[&str])]) -> Vec<Report> {
+pub fn expected(reports: &[(&str, &[&str])]) -> Vec<Report> {
     let owned = |sites: &[&str]| sites.iter().map(ToString::to_string).collect();
     (reports.iter())
         .map(|(code, sites)| (code.to_string(), owned(sites)))

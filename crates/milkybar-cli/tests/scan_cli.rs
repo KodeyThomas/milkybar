@@ -375,6 +375,18 @@ fn c109_a_construct_without_an_engine_input_is_named_and_decides_no_goal() {
 }
 
 #[test]
+fn m19_no_goal_of_a_protocol_over_an_imported_group_is_decided() {
+    let module = "std/groups/ristretto255.mb";
+    let protocol = (LOGIN.replace("    group G = Ristretto255;\n", ""))
+        .replace("(Scalar)", "(r::Scalar)")
+        .replace("* G", "* r::Point::generator()");
+    let source = format!("import \"{module}\" as r;\n{protocol}");
+    let scan = Scan::unified(&source, &[]);
+    assert_eq!(scan.kinds(), ["UNSUPPORTED"; 3], "{}", scan.stderr);
+    assert_eq!(scan.code, Some(3), "{}", scan.stdout);
+}
+
+#[test]
 fn a_secrecy_error_does_not_hide_the_attack() {
     let source = login(
         RESPONSE,

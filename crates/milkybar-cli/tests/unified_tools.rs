@@ -20,7 +20,8 @@ fn run(args: &[&str]) -> (i32, String, String) {
     (status.code().unwrap(), read(stdout), read(stderr))
 }
 
-/// A value without the name of its type, which only a legacy transcript gives.
+/// A value without the name of its type, which only a legacy transcript gives. That transcript
+/// writes the identity of secp256k1, which has no encoding, as zeros.
 fn bare(value: &str) -> String {
     match value {
         "true" => return "01".into(),
@@ -35,6 +36,8 @@ fn bare(value: &str) -> String {
             if *ty == "Counter(" {
                 let count: u64 = held.parse().expect("a counter is a number");
                 format!("{text}{count:016x}{rest}")
+            } else if *ty == "Point(" && held == "00".repeat(33) {
+                format!("{text}the identity point{rest}")
             } else {
                 text + held + rest
             }

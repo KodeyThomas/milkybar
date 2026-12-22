@@ -1,71 +1,72 @@
 // The types behind `group G = Ristretto255;` in a unified protocol: M21 of
 // docs/single-language/SPEC.md. The arithmetic is that of mb_ristretto255.mb.
 
+import "../algebra.mb" as algebra;
 import "../ed25519.mb" as ed;
 import "../mb_ristretto255.mb" as g;
 import "../mb_wire.mb" as wire;
 import "../prims.mb" as prims;
 import "../ristretto255.mb" as rist;
 
-pub field Scalar = 0x1000000000000000000000000000000014DEF9DEA2F79CD65812631A5CF5D3EDu256;
-
-pub struct Point {
+pub opaque struct Point {
     at: ed::EPoint,
 }
 
-pub struct Decoded {
+pub field Scalar = 0x1000000000000000000000000000000014DEF9DEA2F79CD65812631A5CF5D3EDu256 encoding little_endian;
+
+struct Decoded {
     ok: bool,
     v: Point,
 }
 
-pub struct DecodedScalar {
+struct DecodedScalar {
     ok: bool,
     v: Scalar,
 }
 
-pub const GENERATOR: Point = Point { at: ed::B };
-pub const IDENTITY: Point = Point { at: ed::EPoint { x: 0u256, y: 1u256, z: 1u256, t: 0u256 } };
+const GENERATOR: Point = Point { at: ed::B };
+const IDENTITY: Point = Point { at: ed::EPoint { x: 0u256, y: 1u256, z: 1u256, t: 0u256 } };
 
 // The generator of the `group` line `index`, counting from 0 the lines that name one.
-pub fn derive(index: u64, name: bytes) -> Point {
+fn derive(index: u64, name: bytes) -> Point {
     return Point { at: g::mbg_generator(index, b"Ristretto255", name) };
 }
 
-pub fn add(a: Point, b: Point) -> Point {
+fn add(a: Point, b: Point) -> Point {
     return Point { at: g::mbg_add(a.at, b.at) };
 }
 
-pub fn neg(a: Point) -> Point {
+fn neg(a: Point) -> Point {
     return Point { at: g::mbg_neg(a.at) };
 }
 
 // `ed::emul` compares its point with the base point. This may not, since the point can be secret.
-pub fn scale(k: Scalar, p: Point) -> Point {
+fn scale(k: Scalar, p: Point) -> Point {
     let q = prims::prim_te_smul(ed::ED_DESC, to_u256(k), prims::PrimTe { x: p.at.x, y: p.at.y, z: p.at.z, t: p.at.t }).p;
     return Point { at: ed::EPoint { x: q.x, y: q.y, z: q.z, t: q.t } };
 }
 
-pub fn equal(a: Point, b: Point) -> bool {
+fn equal(a: Point, b: Point) -> bool {
     return g::mbg_eq(a.at, b.at);
 }
 
 // The same value with the label `secret`.
-pub fn conceal(k: Scalar) -> secret Scalar {
+fn conceal(k: Scalar) -> secret Scalar {
     return k;
 }
 
-pub fn encode(p: Point) -> [u8; 32] {
+fn encode(p: Point) -> [u8; 32] {
     return g::mbg_encode(p.at);
 }
 
-pub fn decode(b: [u8; 32]) -> Decoded {
+fn decode(b: [u8; 32]) -> Decoded {
     let r = g::mbg_decode(g::mbg_wire_bytes(b));
     return Decoded { ok: r.ok, v: Point { at: r.p } };
 }
 
 // The coordinates of a point in the state of a role, which no message carries: x, y, z and t,
 // each 32 bytes little-endian. `load` accepts only what `store` wrote.
-pub fn store(p: Point) -> [u8; 128] {
+fn store(p: Point) -> [u8; 128] {
     let coordinates = [ed::to_le32(p.at.x), ed::to_le32(p.at.y), ed::to_le32(p.at.z), ed::to_le32(p.at.t)];
     let mut out: [u8; 128] = [0u8; 128];
     for c in 0..4u64 {
@@ -76,7 +77,7 @@ pub fn store(p: Point) -> [u8; 128] {
     return out;
 }
 
-pub fn load(b: [u8; 128]) -> Point {
+fn load(b: [u8; 128]) -> Point {
     let mut coordinates: [[u8; 32]; 4] = [[0u8; 32]; 4];
     for c in 0..4u64 {
         for i in 0..32u64 {
@@ -93,40 +94,88 @@ pub fn load(b: [u8; 128]) -> Point {
     };
 }
 
+impl algebra::Equal for Point {
+    fn equal(a: Self, b: Self) -> bool {
+        return equal(a, b);
+    }
+}
+
+impl algebra::Additive for Point {
+    fn zero() -> Self {
+        return IDENTITY;
+    }
+    fn add(a: Self, b: Self) -> Self {
+        return add(a, b);
+    }
+}
+
+impl algebra::AdditiveGroup for Point {
+    fn neg(a: Self) -> Self {
+        return neg(a);
+    }
+}
+
+impl algebra::Module for Point {
+    type Scalar = Scalar;
+    fn scale(k: Self::Scalar, x: Self) -> Self {
+        return scale(k, x);
+    }
+}
+
+impl algebra::Group for Point {
+    fn generator() -> Self {
+        return GENERATOR;
+    }
+}
+
+impl algebra::Codec for Point {
+    const SIZE: usize = 32;
+    fn encode(value: Self) -> Option<[u8; Self::SIZE]> {
+        return Option::Some(encode(value));
+    }
+    fn decode(wire: [u8; Self::SIZE]) -> Option<Self> {
+        let read = decode(wire);
+        if !read.ok {
+            return Option::None;
+        }
+        return Option::Some(read.v);
+    }
+}
+
 // The scalar of a draw: all 64 bytes, little-endian, modulo the order of the group.
-pub fn draw(b: [u8; 64]) -> Scalar {
+fn draw(b: [u8; 64]) -> Scalar {
     return Scalar::reduce_le_bytes(b);
 }
 
 // The canonical encoding of a scalar, 32 bytes little-endian.
-pub fn store_scalar(k: Scalar) -> [u8; 32] {
+fn store_scalar(k: Scalar) -> [u8; 32] {
     return to_le_bytes(k);
 }
 
 // The scalar that `store_scalar` wrote.
-pub fn load_scalar(b: [u8; 32]) -> Scalar {
+fn load_scalar(b: [u8; 32]) -> Scalar {
     return Scalar::from_le_bytes(b).v;
 }
 
-pub fn decode_scalar(b: [u8; 32]) -> DecodedScalar {
+fn decode_scalar(b: [u8; 32]) -> DecodedScalar {
     let r = Scalar::from_le_bytes(b);
     return DecodedScalar { ok: r.ok, v: r.v };
 }
 
 // The framed operands of `hash` and `hash_scalar`, which `payload` joins in order.
-pub fn scalar_item(k: Scalar) -> bytes {
+fn scalar_item(k: Scalar) -> bytes {
     return g::mb_item_scalar(to_u256(k));
 }
 
-pub fn point_item(p: Point) -> bytes {
+fn point_item(p: Point) -> bytes {
     return g::mbg_item_point(p.at);
 }
 
-pub fn digest(tag: bytes, payload: bytes) -> [u8; 32] {
+fn digest(tag: bytes, payload: bytes) -> [u8; 32] {
     return g::mb_hash_bytes(tag, payload);
 }
 
-pub fn digest_scalar(tag: bytes, payload: bytes) -> Scalar {
+fn digest_scalar(tag: bytes, payload: bytes) -> Scalar {
     return Scalar::reduce(g::mb_hash_scalar(tag, payload));
 }
 
@@ -224,6 +273,21 @@ test "a further generator depends on its line and its name" {
     assert(equal(derive(0u64, b"G"), GENERATOR));
     assert(!equal(derive(1u64, b"H"), derive(2u64, b"H")));
     assert(!equal(derive(1u64, b"H"), derive(1u64, b"K")));
+}
+
+fn double<T: algebra::Group>(k: T::Scalar) -> T {
+    let p = k * T::generator();
+    return p + p;
+}
+
+test "the operators of a point are those of its group" {
+    let p: Point = double(3);
+    assert(p == scale(6, GENERATOR) && -p + p == IDENTITY);
+    assert(Point::decode(encode(p)) == Option::Some(p));
+    assert(Point::decode([255u8; 32]) == Option::None);
+    let mut one = [0u8; 32];
+    one[0] = 1u8;
+    assert(Scalar::encode(1) == Option::Some(one));
 }
 
 test "a digest frames its operands under the domain of the group" {
