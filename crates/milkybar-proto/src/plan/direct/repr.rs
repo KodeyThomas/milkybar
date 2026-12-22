@@ -3,7 +3,7 @@ use std::borrow::Cow;
 use milkybar_lang::ast::{BinOp, Expr, Place, Stmt};
 use milkybar_lang::integer::Integer;
 use milkybar_lang::ir::{ByteOrder, FieldFn};
-use milkybar_lang::preview::group;
+use milkybar_lang::preview::{FIELD_DRAW_EXCESS, group};
 use milkybar_lang::wide::WideInt;
 use milkybar_lang::{Bits, IntType, REINTERPRET, ast, ir};
 
@@ -16,8 +16,6 @@ const RAW: &str = "raw";
 const KEPT: &str = "kept";
 const FIELD_ENCODING: &str = "field-";
 const WORD_LEN: usize = 32;
-/// How many bytes a draw of a field value takes beyond those of the value (SPEC M22).
-const EXCESS_LEN: usize = 16;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Repr {
@@ -38,6 +36,13 @@ pub enum Repr {
         distinct: bool,
         fields: Vec<(String, Self)>,
     },
+}
+
+/// What a manifest says of a message that no build can say.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Unrecorded {
+    Type,
+    Encoding,
 }
 
 #[derive(Clone, Copy)]
@@ -255,7 +260,7 @@ impl Repr {
             Self::Array(elem, 1..=DRAW_LEN) if **elem == Self::Uint(Bits::B8) => Some(self.len()),
             Self::Bool | Self::Uint(_) | Self::Int(_) => Some(self.len()),
             Self::Wide(_) => Some(self.len()).filter(|&len| len <= DRAW_LEN),
-            Self::Field { .. } => Some(self.len() + EXCESS_LEN),
+            Self::Field { .. } => Some(self.len() + FIELD_DRAW_EXCESS),
             Self::Scalar => Some(DRAW_LEN),
             Self::Point | Self::Array(..) | Self::Struct { .. } => None,
         }
@@ -301,16 +306,21 @@ impl Repr {
     }
 
     /// The storage of a message that a manifest describes.
-    pub fn recorded(name: &str, encoding: &str, len: usize) -> Option<Ty> {
-        let is_named = encoding.starts_with(['[', '{']) || encoding.starts_with(FIELD_ENCODING);
-        match name {
-            _ if is_named => Some(Ty::Bytes(len)),
-            "Bool" => Some(Self::Bool.storage()),
+    pub fn recorded(name: &str, encoding: &str, len: usize) -> Result<Ty, Unrecorded> {
+        if encoding.starts_with(['[', '{']) || encoding.starts_with(FIELD_ENCODING) {
+            return Ok(Ty::Bytes(len));
+        }
+        let repr = match name {
+            "Bool" => Self::Bool,
             "Scalar" | "Point" => ([Self::Scalar, Self::Point].into_iter())
                 .find(|repr| repr.name() == name && repr.encoding() == encoding)
-                .map(|repr| repr.storage()),
-            _ => Self::integer(name).map(|int| int.storage()),
+                .ok_or(Unrecorded::Type)?,
+            _ => Self::integer(name).ok_or(Unrecorded::Type)?,
+        };
+        if repr.encoding() != encoding {
+            return Err(Unrecorded::Encoding);
         }
+        Ok(repr.storage())
     }
 
     pub fn storage(&self) -> Ty {
@@ -517,7 +527,6 @@ impl Repr {
         }
     }
 
-    /// Sets `to` to the integer in the first `draw_len` bytes, reduced to a value of the field.
     fn reduce(
         &self,
         at: At,
@@ -528,7 +537,7 @@ impl Repr {
         to: Place,
     ) -> Stmt {
         let size = self.len();
-        let len = size + EXCESS_LEN;
+        let len = size + FIELD_DRAW_EXCESS;
         let (i, offset) = offset.each(1);
         let byte = from.release(at, from.byte(at, offset.expr(at)));
         let raw = from.scratch();
@@ -658,8 +667,6 @@ impl Repr {
     }
 }
 
-/// Where the word that `each` loop `w` reaches in a message stands among the words of an integer,
-/// which start with the least significant.
 fn word_index(at: At, int: WideInt, w: &str) -> Expr {
     let last = at.int(int.words() as usize - 1, Bits::B64);
     at.binary(BinOp::Sub, last, at.path(&[w]))

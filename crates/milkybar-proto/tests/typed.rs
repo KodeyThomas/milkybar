@@ -9,7 +9,7 @@ use milkybar_proto::AssertKind;
 use milkybar_proto::artifact::{Artifacts, Vm};
 use milkybar_proto::drive::{Abort, Session, Stop, interpret};
 use milkybar_proto::manifest::direct_to_json;
-use milkybar_proto::plan::{Direct, Plan, Program, Rejected, Repr, Site, compile};
+use milkybar_proto::plan::{Direct, Plan, Program, Rejected, Repr, Site, Unrecorded, compile};
 use milkybar_proto::slots_len;
 use milkybar_vm::outcome::TrapKind as VmTrapKind;
 use milkybar_vm::{Outcome as VmOutcome, Profile};
@@ -2216,9 +2216,18 @@ fn a_manifest_gives_the_length_of_every_draw() {
     }
     for (name, len) in [("UInt<512>", 64), ("Int<1024>", 128)] {
         let stored = Repr::recorded(name, &format!("{name}-be"), len);
-        assert_eq!(stored, Some(milkybar_proto::Ty::Bytes(len)));
+        assert_eq!(stored, Ok(milkybar_proto::Ty::Bytes(len)));
     }
-    assert_eq!(Repr::recorded("UInt<513>", "UInt<513>-be", 64), None);
+    for (name, encoding, len, error) in [
+        ("UInt<513>", "UInt<513>-be", 64, Unrecorded::Type),
+        ("UInt<512>", "UInt<512>-le", 64, Unrecorded::Encoding),
+        ("Int<512>", "UInt<512>-be", 64, Unrecorded::Encoding),
+        ("i16", "u16-be", 2, Unrecorded::Encoding),
+        ("Bool", "u8", 1, Unrecorded::Encoding),
+    ] {
+        let found = Repr::recorded(name, encoding, len);
+        assert_eq!(found, Err(error), "{name} {encoding}");
+    }
 }
 
 #[test]

@@ -7,7 +7,7 @@ use crate::types::{StructDef, Type};
 const MAX_DRAW_BYTES: u64 = 64;
 
 /// How many bytes a draw of a field value reads beyond the length of its encoding.
-const EXCESS_BYTES: u64 = 16;
+pub const FIELD_DRAW_EXCESS: usize = 16;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum BindingKind {
@@ -64,7 +64,10 @@ pub fn draw_len<N: Size>(
         Type::Field(id) if group::member(&fields[*id].name) == Some("Scalar") => {
             Some(MAX_DRAW_BYTES as usize)
         }
-        Type::Field(id) => usize::try_from(fields[*id].byte_len() + EXCESS_BYTES).ok(),
+        Type::Field(id) => {
+            let len = usize::try_from(fields[*id].byte_len()).ok()?;
+            len.checked_add(FIELD_DRAW_EXCESS)
+        }
         Type::Array(elem, len) if **elem == Type::U(crate::Bits::B8) => {
             let len = len.known()?;
             (1..=MAX_DRAW_BYTES).contains(&len).then_some(len as usize)

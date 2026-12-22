@@ -48,7 +48,6 @@ fn value(ty: &Type, value: &Integer) -> Option<Value> {
     }
 }
 
-/// The ends of the range and the neighbours of the word boundaries inside it.
 fn boundaries(ty: &Type) -> Vec<Integer> {
     let (min, max) = range(ty);
     let mut found = vec![min.clone(), max.clone()];
@@ -75,7 +74,6 @@ impl Random {
         self.0
     }
 
-    /// An integer made of 64-bit digits that are often all zeros, all ones or one bit.
     fn digits(&mut self, len: u64) -> Integer {
         let limbs: Vec<_> = (0..len)
             .map(|_| match self.next() % 6 {

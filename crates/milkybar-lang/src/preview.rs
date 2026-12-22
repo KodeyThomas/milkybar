@@ -22,7 +22,7 @@ pub use group::GroupLine;
 pub use protocol::{
     Action, Block as RoleBlock, Local, Protocol, Role, RoleRef, Send, Step, Verify,
 };
-pub use setup::{BindingKind, Declaration, SetupItem, draw_len};
+pub use setup::{BindingKind, Declaration, FIELD_DRAW_EXCESS, SetupItem, draw_len};
 
 const LEGACY_TYPES: [&str; 3] = ["Scalar", "Point", "Bytes"];
 const GROUP_TYPES: [&str; 2] = ["Scalar", "Point"];

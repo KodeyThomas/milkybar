@@ -25,8 +25,8 @@ use crate::{
     NOGROUP, RISTRETTO255, Role, Slot, Var, slots_len,
 };
 
-pub use repr::Repr;
 use repr::{Offset, Source, Target};
+pub use repr::{Repr, Unrecorded};
 use stmt::Lowering;
 
 const PRODUCT: &str = "the product of a generator with a drawn scalar is public";
@@ -883,7 +883,6 @@ fn sized(int: WideInt) -> Type {
     }
 }
 
-/// A literal, which takes its type from where it stands unless `int` gives it a suffix.
 fn literal(value: Integer, int: Option<IntType>, span: Span) -> Expr {
     let negative = value.is_negative();
     let magnitude = Expr::Int {

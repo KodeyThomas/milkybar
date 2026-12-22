@@ -8,7 +8,7 @@ use milkybar_lang::module::relative;
 use milkybar_lower::{ArgLayout, Manifest, ResultLayout};
 use milkybar_proto::drive::Schedule;
 use milkybar_proto::manifest::sha256_hex;
-use milkybar_proto::plan::Repr;
+use milkybar_proto::plan::{Repr, Unrecorded};
 use milkybar_proto::{
     Call, Channel, Entry, EntryKind, GlobalVerify, Message, NOGROUP, Role, Slot, slots_len,
 };
@@ -539,7 +539,6 @@ fn load_manifest(dir: &Path, manifest: &[u8]) -> Result<Bundle, Invalid> {
     Ok(bundle)
 }
 
-/// The length of each argument, or none for one that is not an array of bytes.
 fn arg_lens(manifest: &Manifest) -> impl Iterator<Item = Option<u64>> {
     manifest.args.iter().map(|arg| match arg.layout {
         ArgLayout::FixedBytes { len, .. } => Some(len),
@@ -664,7 +663,12 @@ impl Bundle {
                     "a `{channel}` message of type `{ty}` is not supported in a unified build"
                 ))
             };
-            let stored = Repr::recorded(ty, encoding, len).ok_or_else(unknown)?;
+            let stored = Repr::recorded(ty, encoding, len).map_err(|error| match error {
+                Unrecorded::Type => unknown(),
+                Unrecorded::Encoding => {
+                    format!("a message of type `{ty}` is not sent as `{encoding}`").into()
+                }
+            })?;
             let channel = match channel {
                 "wire" => {
                     let wire = wires;

@@ -94,7 +94,6 @@ impl Random {
         items[self.below(items.len() as u64) as usize]
     }
 
-    /// A value in the range of `int`, mostly small or next to a power of two.
     fn value(&mut self, int: Int) -> Integer {
         let magnitude_bits = int.bits - u64::from(int.signed);
         let one = Integer::from(1);
@@ -297,7 +296,6 @@ impl Source {
         format!("({a} {op} {b})")
     }
 
-    /// Declares a local, which often has the name of an earlier one of another type.
     fn declare(&mut self, out: &mut String, int: Int, value: &str) -> String {
         let shadowed = (self.locals.iter())
             .map(|(name, ..)| name)
@@ -529,7 +527,6 @@ fn a_constant_has_the_value_of_the_same_expression_at_run_time() {
     assert!(folded > 30 && refused > 30, "{folded} {refused}");
 }
 
-/// Lowers `f` of a source that both frontends must give the same bytecode.
 fn lowered(source: &str) -> (Program, Lowered) {
     let profile = Profile::default_profile();
     let program = compile_ok(source);
@@ -541,8 +538,6 @@ fn lowered(source: &str) -> (Program, Lowered) {
     (program, lowered)
 }
 
-/// An expression of type `UInt<512>` that the analysis gives about `bits` bits, and that has as
-/// many if all bits of `p` are set.
 fn as_wide_as(random: &mut Random, bits: u64, depth: u32) -> String {
     if depth == 0 || !(3..=510).contains(&bits) {
         return format!("(p >> {})", 512 - bits);

@@ -27,7 +27,6 @@ fn only_error(src: &str) -> Diagnostic {
     errors.remove(0)
 }
 
-/// The programs that the legacy and the unified frontend make of a source without errors.
 fn programs(src: &str) -> [Program; 2] {
     let source = |path: &str| (path == "m.mb").then(|| src.to_string());
     let unified = preview::check("m.mb", source).checked;

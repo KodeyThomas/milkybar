@@ -73,7 +73,6 @@ fn wide(value: Integer, words: u64) -> Value {
     Value::Wide(Wide { value, words })
 }
 
-/// Lowers `function` with its field parameters replaced by their canonical values.
 fn lowered(program: &mut Program, function: &str) -> Lowered {
     let at = (program.funcs.iter())
         .position(|f| f.name == function)
