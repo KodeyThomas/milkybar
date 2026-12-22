@@ -5,6 +5,7 @@ mod library;
 mod outline;
 mod parse;
 mod protocol;
+pub mod residue;
 mod role;
 mod setup;
 mod traits;

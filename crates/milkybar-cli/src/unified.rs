@@ -41,6 +41,7 @@ use crate::lower::{ReportSites, hex_of};
 use crate::timing::{phase, work_counts};
 use crate::vm_run::{faults, named_profile, print_gas};
 use bundle::{BYTECODE, Draft, ENTRY_MANIFEST, Kind, PROTOCOL_MANIFEST, Payload, SOURCE_MAP};
+pub(crate) use bundle::{Invalid, unsupported};
 use property::{Cases, Engine, Sampling, evaluate};
 use report::{Finding, Report, Status};
 use session::{Cause, Faults, Runnable, describe_stop, own_rejections};
@@ -1423,7 +1424,7 @@ fn run_build(dir: &Path, json: bool, session: &session::Request) -> i32 {
     let nowhere = SourceMap::default();
     let opened = bundle::open(dir).and_then(|bundle| match bundle.kind {
         Kind::Protocol => Ok(bundle),
-        Kind::Function => Err(bundle::unsupported(format!(
+        Kind::Function => Err(unsupported(format!(
             "`{}` is a function build and has no session to run",
             bundle.entry
         ))),
