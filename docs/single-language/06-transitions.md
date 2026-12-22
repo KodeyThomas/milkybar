@@ -16,6 +16,8 @@ Represent each transition with an owner, source span, activation condition, requ
 2. Execute that plan on the existing host. Stage changes until an entry completes. A rejection drops its pending changes and outgoing messages. Compare successful, rejected, blocked and exhausted runs separately.
 3. Add local conditionals and bounded iteration with the existing language rules. Enforce initialization on all paths. Keep sends inside loops out of this change.
 4. Add explicit receive and logical-timeout handlers. For the first version, replay a supplied finite event list ordered by logical time and input position. Record the selected transition and the reason for termination. No wall-clock input.
+
+   The event list is a public interface. `run --events FILE` reads one JSON object whose `format` is `milkybar-events-1`, as the [closed schema](schemas/events-v1.schema.json) defines it. Reject any other `format` and any unknown member. A change to the members or their meaning needs a new version of the format. `--event-limit N` sets the event limit of [H8](SPEC.md#delivery-policies). Refuse `--tamper`, `--drop` and `--trace` with `--events`, since they act on the steps of a protocol.
 5. Implement [H5–H7](SPEC.md#role-families-and-composition). Bind role templates to named peers, expand bounded families and validate every route. Check isolation and invalid endpoints with Pool.
 6. Keep replay as the default and add [opt-in FIFO](SPEC.md#delivery-policies). Test tie order, event limits and queued replies under C47–C52. Never switch schedules based on the inputs.
 7. Run verification blocks after a complete event run and report [acceptance](SPEC.md#accepting-runs) per instance and per run. Stopped and incomplete runs skip verification.

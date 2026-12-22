@@ -447,6 +447,43 @@ the draws an entry takes and cannot say that a run decides about them, so
 In the input of the analyzer such a draw is a call to `$opaque`, never `random`. No proof or
 search can therefore count on it as a fresh value.
 
+### Handlers
+
+A protocol with handlers has no `Plan`. `Program::events` lowers it to `plan::Events`, whose
+`events::Machine` describes the entries without source text, so that a build can carry it. A role
+has one entry for its declarations, one for each handler and one for each `verify` block.
+
+An entry takes, each only if it needs it, the state of the role, the payload, the tick as eight
+big-endian bytes, and `rand` with `given` as an entry that draws on demand does. `rand` is as long
+as the static maximum of draw slots. The count of consumed slots is therefore exact on both
+executors, also for an entry that rejects or traps, and is not inferred from a source line.
+
+It returns the state and an outbox. The outbox starts with its length in use, eight big-endian
+bytes, and then holds each executed `send` in order: four bytes for the index of the receiver and
+type in `Entry::sends`, and the value as in any other buffer. Its size is the static maximum of
+SPEC H18.
+
+The struct that holds the state labels each field `public` or `secret`, and the outbox is
+`public`, so the secrecy check of the generated entries enforces SPEC E12 at the source of each
+`set`, `send` and `assert`. A role-level `let` has the label of its value: it is generated as
+public, and as secret if that is refused. A draw is secret.
+
+`Machine::replay` runs every setup in declaration order, then the events sorted by tick and input
+position, and verification only if none is left and none failed. It checks a payload with
+`Encoding::defect` before the entry starts. It selects a handler by receiver, kind, sender and
+declared type and never by what decodes. The entry itself rejects bytes from which the module of
+an opaque type reads no value. `Run` holds the selected handler, consumed slots and
+messages of each dispatch, the committed states, why the run ended and the result of each role.
+`drive::attempt` and `Vm::attempt` execute an entry and tell a trap from an exhausted resource.
+
+`manifest::events_to_json` writes `milkybar-event-manifest-1`: the profile, the `limits` of SPEC
+H18, the delivery `policies`, the `group`, and for each role its `state`, `artifact`, `setup` and
+`handlers`, then `verifies` in declaration order and the source `files`. An entry has its
+`symbol`, `function_index`, `takes_state`, `takes_now`, `sends` (`to`, `type`, `encoding`),
+`max_sends`, `outbox_len`, `draws` (`var`, `type`, `slots`, and the rejection `tag` with which it
+asks for them) and `max_draws`. A handler adds `on` and, for a message, `from`, `var`, `type` and
+`encoding`. The arguments, results and assertions of an entry stand in its own sidecar.
+
 `plan::Repr` is how a role value is stored and sent. It keeps the source type's
 name for manifests and dumps, and owns the entry code that reads and writes it.
 State and messages use the same bytes, those of SPEC R6: `bool` is `00` or `01`,

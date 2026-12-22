@@ -58,6 +58,7 @@ Assert what the case expects, on the interpreter and the VM if the program runs.
 | releases | [milkybar-proto/tests/secrecy_messages.rs](../../crates/milkybar-proto/tests/secrecy_messages.rs), most programs also in the legacy frontend, with the same codes and sites |
 | engine | [milkybar-proto/tests/goals.rs](../../crates/milkybar-proto/tests/goals.rs), the engine on the input of a unified program |
 | messages | [milkybar-proto/tests/variants.rs](../../crates/milkybar-proto/tests/variants.rs), every session on the interpreter and on the VM |
+| events | [milkybar-proto/tests/events.rs](../../crates/milkybar-proto/tests/events.rs), every run twice on the interpreter and on the VM under two profiles |
 | slots | [milkybar-proto/tests/option_arrays.rs](../../crates/milkybar-proto/tests/option_arrays.rs), every session on the interpreter and on the VM |
 | vectors | [milkybar-proto/tests/vectors.rs](../../crates/milkybar-proto/tests/vectors.rs), every test and session on the interpreter and on the VM |
 | cli | [milkybar-cli/tests/unified_cli.rs](../../crates/milkybar-cli/tests/unified_cli.rs), the built command |
@@ -84,15 +85,17 @@ Assert what the case expects, on the interpreter and the VM if the program runs.
 | C07 | check `c07_a_skipped_helper_is_type_checked`, check `c07_skipped_rejecting_helper_is_checked_and_not_called`, direct `c07_a_role_skips_or_reaches_an_assertion_in_a_function`, cli `c07_a_skipped_call_does_not_reject` (both engines) | |
 | C08 | direct `c08_a_false_rule_fails_the_test_and_the_verification`, cli `c08_a_false_rule_fails_the_test_and_the_verification_separately`, script | |
 | C09 | direct `c09_an_invalid_boolean_rejects_and_an_absent_one_blocks` | |
-| C10 | state `c10_a_rejected_entry_keeps_the_last_commit_and_sends_nothing` | |
+| C10 | state `c10_a_rejected_entry_keeps_the_last_commit_and_sends_nothing`, events `c10_a_rejected_entry_commits_neither_its_update_nor_its_message` (two dispatches of a handler) | |
 | C11 | types `c11_a_distinct_type_is_not_another_one_with_the_same_storage`, typed `c11_a_received_distinct_value_is_not_another_type` | |
 | C12 | typed `c12_a_constant_overflow_is_an_error_and_a_wrapping_one_is_zero` | |
 | C13 | traits `c13_an_empty_sum_calls_zero_once`, dispatch `c13_c32_one_sum_serves_every_implementation` | |
+| C14 | events `c14_simultaneous_events_run_in_the_order_of_the_input` | |
 | C15 | cli `c15_only_a_complete_enumeration_is_exhaustive` (both engines) | |
 | C16 | cli `c16_a_false_assertion_reports_its_input_and_site` (both engines), cli `c16_a_false_postcondition_reports_its_input_and_return` (both engines, with and without contracts) | |
 | C17 | state `c17_the_third_session_of_quota_gets_nothing`, cli `c17_quota_passes_its_test_and_its_property_for_every_input` | |
 | C18 | counters `c18_a_module_function_reads_no_field_of_a_role` | |
 | C19 | direct `c19_a_changed_delivery_rejects_without_failing_the_test` | |
+| C24 | events `c24_now_is_the_tick_of_the_event_in_the_whole_handler` (the time is read in the handler itself) | The helper with `effects(time)` |
 | C25 | typed `c25_a_structure_is_its_fields_in_declaration_order` | |
 | C27 | fields `c27_a_field_wraps_and_a_literal_must_be_canonical`, typed `c27_a_field_wraps_on_the_interpreter_and_the_vm` | |
 | C28 | residue `c28_a_sum_of_hours_wraps_and_two_moduli_do_not_mix` | |
@@ -107,6 +110,7 @@ Assert what the case expects, on the interpreter and the VM if the program runs.
 | C37 | cli `c37_excluded_inputs_count_towards_the_case_limit` (both engines) | |
 | C38 | cli `c38_without_its_filter_the_property_traps_at_sixteen` (both engines) | |
 | C39 | cli `c39_an_interface_property_covers_every_value_of_a_field` (both engines) | |
+| C40 | events `c40_the_worker_replays_its_four_events` | |
 | C41 | variants `c41_a_match_without_an_arm_names_the_variant` | |
 | C42 | cli `c42_a_wrong_shape_names_both_dimensions_and_the_matrix` | |
 | C43 | wide `c43_a_native_width_is_an_alias_and_other_widths_are_checked`, cli `c43_c44_c46_wide_integers_pass_through_all_four_commands` | |
@@ -139,7 +143,8 @@ Assert what the case expects, on the interpreter and the VM if the program runs.
 | C77 | typed `c77_a_field_value_has_one_encoding`, typed `c74_c77_a_wide_field_value_has_one_encoding`, residue `c74_c77_a_residue_has_one_encoding`, linear `c77_a_message_holds_the_elements_in_row_major_order`, polynomial `c77_a_polynomial_is_its_coefficients_in_ascending_power`, quotient `c77_a_binary_element_is_its_stored_integer` | The row for fractions |
 | C78 | curve `c78_an_opaque_value_is_read_by_its_module_and_written_back` | |
 | C79 | quotient `c79_ring_lwe_recovers_the_bits_and_sends_eight_bytes` | |
-| C83 | slots `c83_an_asserting_receiver_rejects_a_duplicate_and_a_tolerating_one_keeps_the_first` (two steps of a sequential role, with the member index in a message), state `c83_a_persistent_slot_is_set_by_its_index` (two sessions) | Handlers and the sender index of a role family |
+| C83 | slots `c83_an_asserting_receiver_rejects_a_duplicate_and_a_tolerating_one_keeps_the_first` (two steps of a sequential role, with the member index in a message), state `c83_a_persistent_slot_is_set_by_its_index` (two sessions), events `c83_a_handler_sets_a_persistent_slot_by_its_index` (two dispatches of a handler) | The sender index of a role family |
+| C84 | events `c84_a_rejected_handler_keeps_only_the_draws_it_made` | |
 | C90 | labels `c90_a_label_in_every_position_reaches_the_program`, labels `both_frontends_report_the_same_misplaced_labels_and_reasons` | |
 | C91 | labels `c91_every_sink_is_reported_directly_and_through_an_imported_function`, labels `c91_c94_labels_cross_an_import`, labels `e10_the_comparison_and_each_change_to_it`, variants `c91_the_subject_of_a_match_is_a_sink` | |
 | C92 | labels `c92_labels_follow_fields_elements_and_loops`, labels `e9_each_position_enforces_its_label` (an inner block with the same name) | |
@@ -150,6 +155,7 @@ Assert what the case expects, on the interpreter and the VM if the program runs.
 | C97 | typed `c97_field_functions_agree_on_the_interpreter_and_the_vm`, labels `c91_every_sink_is_reported_directly_and_through_an_imported_function` (the secret operand) | |
 | C98 | buffers `c98_the_frames_test_and_each_change_to_it`, buffers `x12_a_copy_and_a_slice_never_alias_their_source`, typed `c98_buffers_agree_on_the_interpreter_and_the_vm` | |
 | C99 | buffers `c99_a_literal_takes_its_type_from_the_context_only`, buffers `r6_a_role_neither_sends_nor_draws_a_buffer` | |
+| C100 | events `c100_a_field_draw_of_a_handler_reads_its_own_slots` (in a handler and in the setup) | |
 | C101 | releases `c101_a_value_that_needs_a_release_is_not_sent_without_one`, cli `c101_a_product_with_a_received_point_needs_a_release` | |
 | C102 | releases `c102_a_nonce_masks_one_binding`, releases `c102_a_nonce_blinds_one_commitment` | |
 | C103 | releases `c103_a_role_level_nonce_masks_a_value_in_one_session_only` | |
@@ -220,8 +226,7 @@ A case is listed once, at the first thing it needs. The stages are those of the 
 | Waits for | Stage | Cases |
 |---|---|---|
 | Rational numbers | A8 | C77 |
-| Role helpers | B5 | C20–C23, C26 |
-| Handlers | B7 | C14, C24, C40, C84, C100 |
+| Role helpers | B5 | C20–C24, C26 |
 | Role families | B8, B9 | C47–C52, C80–C83, C85–C89 |
 | Helpers | R1 | C108 |
 | Symmetric | R1 | C107, C121, C132, C135–C140, C145 |

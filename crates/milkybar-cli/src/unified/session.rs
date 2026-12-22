@@ -14,7 +14,7 @@ use milkybar_lower::{Manifest, RejectTag, source_trap};
 use milkybar_proto::drive::{Abort, Schedule, Session, Stop};
 use milkybar_proto::encoding::Encoding;
 use milkybar_proto::plan::Direct;
-use milkybar_proto::{Channel, EntryKind, Ty, slots_len};
+use milkybar_proto::{Backend, Channel, EntryKind, Ty, slots_len};
 use milkybar_vm::outcome::TrapKind;
 use milkybar_vm::{Outcome, Profile, VerifiedArtifact};
 use rand_core::RngCore;
@@ -24,7 +24,7 @@ use super::report::Status;
 pub struct Runnable<'a> {
     pub protocol: &'a str,
     pub schedule: Schedule<'a>,
-    pub entries: HashMap<&'a str, (&'a VerifiedArtifact, &'a Manifest)>,
+    pub entries: Entries<'a>,
     pub draw_lens: Vec<usize>,
     pub draw_sites: HashMap<Span, usize>,
     pub unencodable: HashMap<(&'a str, u64), usize>,
@@ -166,24 +166,40 @@ impl Cause {
                 let symbol = &call.symbol;
                 let unencodable = runnable.unencodable.get(&(symbol.as_str(), tag.tag));
                 let unencodable = unencodable.filter(|_| tag.function == *symbol);
-                let sent = unencodable.map(|&id| &schedule.messages[id]);
-                if let Some(message) = sent.filter(|message| message.ty != Ty::Point) {
+                if let Some(&id) = unencodable {
+                    let message = &schedule.messages[id];
+                    let var = &message.var;
+                    if message.ty == Ty::Point {
+                        return unencodable_point(symbol, &format!("`{var}`"), schedule.backend);
+                    }
                     let message = format!(
-                        "`{symbol}` rejected: `{}` holds an opaque value that its module does not \
-                         encode",
-                        message.var
+                        "`{symbol}` rejected: `{var}` holds an opaque value that its module does \
+                         not encode"
                     );
                     return (Status::Failed, codes::UNENCODABLE, message);
                 }
-                let sent = sent.map(|message| format!("`{}`", message.var));
-                let hashed = || encodes_operand(&tag.function).then(|| "a hash input".into());
-                if let Some(what) = sent.or_else(hashed) {
-                    let encoding = schedule.backend.profile.encoding.spec().name;
-                    let message = format!(
-                        "`{symbol}` rejected: {what} is the identity point, which `{encoding}` \
-                         cannot encode"
-                    );
-                    return (Status::Failed, codes::UNENCODABLE, message);
+                self.describe_entry(schedule.backend, profile)
+            }
+            Self::Blocked { role, message } => {
+                let var = &schedule.messages[*message].var;
+                let message = format!("role `{role}` is blocked: `{var}` was never delivered");
+                (Status::Failed, codes::ROLE_BLOCKED, message)
+            }
+            Self::Stopped { .. } | Self::Fault(_) => self.describe_entry(schedule.backend, profile),
+        }
+    }
+
+    /// Describes what one entry did, without the schedule around it.
+    pub fn describe_entry(
+        &self,
+        backend: &Backend,
+        profile: &Profile,
+    ) -> (Status, &'static str, String) {
+        match self {
+            Self::Rejected { call, tag } => {
+                let symbol = &call.symbol;
+                if encodes_operand(&tag.function) {
+                    return unencodable_point(symbol, "a hash input", backend);
                 }
                 if is_increment(&tag.function) {
                     let message = format!("`{symbol}` rejected: a `Counter` is at its maximum");
@@ -198,9 +214,8 @@ impl Cause {
                 let message = format!("`{symbol}` rejected: the {what} is false");
                 (Status::Failed, codes::ENTRY_REJECTED, message)
             }
-            Self::Blocked { role, message } => {
-                let var = &schedule.messages[*message].var;
-                let message = format!("role `{role}` is blocked: `{var}` was never delivered");
+            Self::Blocked { role, .. } => {
+                let message = format!("role `{role}` is blocked");
                 (Status::Failed, codes::ROLE_BLOCKED, message)
             }
             Self::Stopped { call, outcome } => {
@@ -210,6 +225,71 @@ impl Cause {
             }
             Self::Fault(message) => (Status::Failed, codes::VM_STOPPED, message.clone()),
         }
+    }
+}
+
+fn unencodable_point(
+    symbol: &str,
+    what: &str,
+    backend: &Backend,
+) -> (Status, &'static str, String) {
+    let encoding = backend.profile.encoding.spec().name;
+    let message = format!(
+        "`{symbol}` rejected: {what} is the identity point, which `{encoding}` cannot encode"
+    );
+    (Status::Failed, codes::UNENCODABLE, message)
+}
+
+pub fn is_exhausted(outcome: &Outcome) -> bool {
+    match outcome {
+        Outcome::OutOfGas { .. } => true,
+        Outcome::Trap { kind, .. } => kind.is_exhaustion(),
+        Outcome::Success { .. } | Outcome::Revert { .. } => false,
+    }
+}
+
+pub type Entries<'a> = HashMap<&'a str, (&'a VerifiedArtifact, &'a Manifest)>;
+
+/// Runs one entry on the VM and sets the gas it used.
+pub fn call(
+    entries: &Entries,
+    symbol: &str,
+    args: &[&[u8]],
+    profile: &Profile,
+    gas: &mut u64,
+) -> Result<Vec<u8>, Cause> {
+    let fault = |reason: String| Cause::Fault(format!("`{symbol}`: {reason}"));
+    let (artifact, manifest) = (entries.get(symbol)).ok_or_else(|| fault("no artifact".into()))?;
+    let byte = |&b: &u8| Value::Int(U256::from_u64(u64::from(b)));
+    let values: Vec<_> = (args.iter())
+        .map(|arg| Value::Array(arg.iter().map(byte).collect()))
+        .collect();
+    let words = (manifest.encode_args(&values)).map_err(|e| fault(e.to_string()))?;
+    let outcome = artifact
+        .execute(manifest.function_index, &words, profile)
+        .map_err(|e| fault(e.to_string()))?;
+    *gas = outcome.gas_used();
+    let stopped = |args| {
+        Box::new(Call {
+            symbol: symbol.to_string(),
+            args,
+        })
+    };
+    match outcome {
+        Outcome::Success { output, .. } => Ok(output),
+        Outcome::Revert { output, origin, .. } => {
+            let tag = manifest
+                .rejection_tag_from_output(origin, &output)
+                .ok_or_else(|| fault("reverted without a rejection tag".into()))?;
+            Err(Cause::Rejected {
+                call: stopped(words),
+                tag: tag.clone(),
+            })
+        }
+        outcome => Err(Cause::Stopped {
+            call: stopped(words),
+            outcome,
+        }),
     }
 }
 
@@ -233,24 +313,23 @@ impl Runnable<'_> {
         };
         let mut stopped = None;
         let mut gas: Vec<(String, u64)> = Vec::new();
-        let mut call = |symbol: &str, args: &[&[u8]]| {
+        let mut execute = |symbol: &str, args: &[&[u8]]| {
             if gas.last().is_none_or(|(last, _)| last != symbol) {
                 gas.push((symbol.to_string(), 0));
             }
             let (_, used) = gas.last_mut().expect("the entry that runs");
-            self.call(symbol, args, profile, used)
-                .map_err(|cause| match cause {
-                    Cause::Rejected { call, tag } => Stop::Reject((call, tag)),
-                    cause => {
-                        stopped = Some(cause);
-                        Stop::Fault(String::new())
-                    }
-                })
+            call(&self.entries, symbol, args, profile, used).map_err(|cause| match cause {
+                Cause::Rejected { call, tag } => Stop::Reject((call, tag)),
+                cause => {
+                    stopped = Some(cause);
+                    Stop::Fault(String::new())
+                }
+            })
         };
         let malformed = |message| Stop::Fault(format!("message {message} is malformed"));
         let wanted = |(_, tag): &(Box<Call>, RejectTag)| self.draw_sites.get(&tag.span).copied();
         let deliver = &mut |message, sent: &[u8]| faults.deliver(message, sent);
-        let ran = (self.schedule).run(&mut call, &malformed, &wanted, &mut draws, deliver);
+        let ran = (self.schedule).run(&mut execute, &malformed, &wanted, &mut draws, deliver);
         match ran {
             Ok(session) => Run {
                 transcript: self.transcript(&session, traced),
@@ -262,49 +341,6 @@ impl Runnable<'_> {
                 gas,
                 troubles: vec![stopped.unwrap_or(Cause::Fault(reason))],
             },
-        }
-    }
-
-    fn call(
-        &self,
-        symbol: &str,
-        args: &[&[u8]],
-        profile: &Profile,
-        gas: &mut u64,
-    ) -> Result<Vec<u8>, Cause> {
-        let fault = |reason: String| Cause::Fault(format!("`{symbol}`: {reason}"));
-        let (artifact, manifest) =
-            (self.entries.get(symbol)).ok_or_else(|| fault("no artifact".into()))?;
-        let byte = |&b: &u8| Value::Int(U256::from_u64(u64::from(b)));
-        let values: Vec<_> = (args.iter())
-            .map(|arg| Value::Array(arg.iter().map(byte).collect()))
-            .collect();
-        let words = (manifest.encode_args(&values)).map_err(|e| fault(e.to_string()))?;
-        let outcome = artifact
-            .execute(manifest.function_index, &words, profile)
-            .map_err(|e| fault(e.to_string()))?;
-        *gas = outcome.gas_used();
-        let stopped = |args| {
-            Box::new(Call {
-                symbol: symbol.to_string(),
-                args,
-            })
-        };
-        match outcome {
-            Outcome::Success { output, .. } => Ok(output),
-            Outcome::Revert { output, origin, .. } => {
-                let tag = manifest
-                    .rejection_tag_from_output(origin, &output)
-                    .ok_or_else(|| fault("reverted without a rejection tag".into()))?;
-                Err(Cause::Rejected {
-                    call: stopped(words),
-                    tag: tag.clone(),
-                })
-            }
-            outcome => Err(Cause::Stopped {
-                call: stopped(words),
-                outcome,
-            }),
         }
     }
 

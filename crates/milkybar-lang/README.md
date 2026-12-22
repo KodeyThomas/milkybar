@@ -2829,7 +2829,9 @@ it: the value of that `let` is a call to a name that no source can spell, which
 make (H18): it adds along a path, takes the larger branch and multiplies by the iterations of a
 loop. A loop with a draw therefore needs bounds made of literals, constants, lengths of arrays,
 `+`, `-`, `*`, `/`, `%` and casts, and any other bound is `L0206`. A send inside a statement is
-`L0464` (R5). To type the rest of the
+`L0464` (R5). A handler may send in a statement (H12). Its `send` is a call to a name that no
+source can spell, which `events::sent` recognises, `set` becomes an assignment to the field, and
+`now()` reads a binding `events::NOW`. `draws::most_of` bounds the sends as it does the draws. To type the rest of the
 program, the linker binds each such draw to a name that no source can spell, and reports
 `M0504` only if nothing else is wrong, because `secrecy` runs last (O5). The other codes of
 that stage are reported once the draws are in place. Anywhere else a draw
