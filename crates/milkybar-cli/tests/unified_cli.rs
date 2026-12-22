@@ -484,6 +484,85 @@ fn arrays_and_structures_pass_through_all_four_commands() {
     );
 }
 
+const RECOVERY: &str = "protocol Recovery
+  [deal] Dealer -> Holder send first: 000100f2
+  [deal] Dealer -> Collector send second: 000200b9
+  [open] Holder -> Collector send first: 000100f2
+  [open] Collector -> Dealer send opened: 002a
+  verify Dealer: PASS
+";
+
+#[test]
+fn fields_pass_through_all_four_commands() {
+    let ws = Workspace::new("fields");
+    ws.write("shares.mb", &example("shares.mb"));
+    let checked = ws.passes("check shares.mb --unified --all");
+    assert!(checked.ends_with("lower: passed\nverify: passed\n"));
+    for engine in ["", " --interpreter"] {
+        let tested = ws.passes(&format!("test shares.mb --unified{engine}"));
+        assert!(tested.ends_with("1 test(s) passed, 0 failed\n"));
+    }
+    assert_eq!(ws.passes("run shares.mb --unified"), RECOVERY);
+    ws.passes("build shares.mb --unified --out o");
+    assert_eq!(ws.passes("run o/Recovery --unified"), RECOVERY);
+    let nested = ws.selected("o/Recovery").join("Recovery.manifest.json");
+    let nested = fs::read_to_string(nested).unwrap();
+    for layout in [
+        "\"type\": \"F\", \"encoding\": \"field-0x101-be\", \"len\": 2",
+        "\"type\": \"Share\", \"encoding\": \"{x: field-0x101-be, y: field-0x101-be}\", \"len\": 4",
+    ] {
+        assert!(nested.contains(layout), "{nested}");
+    }
+
+    let source = example("shares.mb");
+    ws.write("trap.mb", &source.replace("200, 2)", "200, 1)"));
+    let stream = ws.stream("run trap.mb --unified");
+    assert_eq!(stream.sites(), [("execute", "V0001", 10, 12)]);
+    let message = "`Collector_step_open_0` trapped: DivisionByZero";
+    assert_eq!(stream.diagnostics[0].message, message);
+
+    ws.write("literal.mb", &source.replace("= 42;", "= 257;"));
+    let stream = ws.stream("check literal.mb --unified");
+    assert_eq!(stream.sites(), [("type", "L0425", 20, 29)]);
+    ws.write("composite.mb", &source.replace("257u256;", "259u256;"));
+    let stream = ws.stream("check composite.mb --unified");
+    assert_eq!(stream.sites()[0], ("type", "L0426", 1, 7));
+}
+
+#[test]
+fn a_build_reads_messages_of_an_imported_field_and_a_field_named_bool() {
+    let ws = Workspace::new("field-names");
+    ws.write(
+        "lib.mb",
+        "pub field Q = 3329u256 encoding little_endian;\npub fn q() -> Q { return 258; }\n",
+    );
+    ws.write(
+        "main.mb",
+        "import \"lib.mb\" as lib;
+field Bool = 17u256;
+protocol P {
+    role A {}
+    role B {}
+    step s {
+        A { let x: Bool = 16; let q = lib::q(); }
+        A -> B: x;
+        A -> B: q;
+    }
+    verify B { assert x == 16 && q == lib::q(); }
+}
+",
+    );
+    let transcript =
+        "protocol P\n  [s] A -> B send x: 10\n  [s] A -> B send q: 0201\n  verify B: PASS\n";
+    assert_eq!(ws.passes("run main.mb --unified"), transcript);
+    ws.passes("build main.mb --unified --out o");
+    assert_eq!(ws.passes("run o/P --unified"), transcript);
+    let nested = ws.selected("o/P").join("P.manifest.json");
+    let nested = fs::read_to_string(nested).unwrap();
+    let layout = "\"type\": \"lib.mb::Q\", \"encoding\": \"field-0xd01-le\", \"len\": 2";
+    assert!(nested.contains(layout), "{nested}");
+}
+
 #[test]
 fn a_build_reads_messages_of_a_structure_named_bool() {
     let ws = Workspace::new("structure-names");
@@ -502,6 +581,24 @@ protocol P {
     assert_eq!(ws.passes("run main.mb --unified"), transcript);
     ws.passes("build main.mb --unified --out o");
     assert_eq!(ws.passes("run o/P --unified"), transcript);
+}
+
+#[test]
+fn a_property_over_a_field_is_unchecked() {
+    let ws = Workspace::new("field-property");
+    ws.write(
+        "p.mb",
+        "field F = 17u256;\nproperty zero(x: F) { assert x - x == 0; }\n",
+    );
+    let stream = ws.stream("test p.mb --unified");
+    assert_eq!(stream.status("lower"), "unsupported");
+    assert_eq!(stream.sites(), [("lower", "L0462", 2, 10)]);
+    let message = "unsupported parameter type `F`";
+    assert_eq!(stream.diagnostics[0].message, message);
+    let stream = ws.stream("test p.mb --unified --interpreter");
+    assert_eq!(stream.status("property"), "unsupported");
+    let message = "property `zero` is unchecked: inputs like `x: F` cannot be enumerated";
+    assert_eq!(stream.diagnostics[0].message, message);
 }
 
 #[test]

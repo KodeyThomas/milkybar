@@ -282,8 +282,8 @@ tests, or fails a test. `lang run` remains permissive on empty files.
 flag selects the frontend once; a rejected root is never retried as a legacy file.
 `check` and `run` without it are unchanged, and the other four need it.
 `examples/unified` holds a one-file and a two-file root, `transfer.mb`, which sends
-integers, `checkout.mb`, which sends structures and arrays, and `small_cap.mb`, which
-states a property.
+integers, `checkout.mb`, which sends structures and arrays, `shares.mb`, which computes
+in a prime field, and `small_cap.mb`, which states a property.
 
 ```sh
 milkybar check examples/unified/approval.mb --unified --all --profile default
@@ -307,7 +307,8 @@ and never run.
 
 `test` runs a property on its inputs one at a time, each in a fresh machine: integers
 upwards from 0, `false` before `true`, and the last input fastest. A property takes any
-number of `bool` and integer inputs. Every root property runs, even after a failed test.
+number of `bool` and integer inputs; any other input type is `unsupported`. Every root
+property runs, even after a failed test.
 
 | Outcome | When | Property reads |
 |---|---|---|
@@ -322,13 +323,17 @@ attempted and completed cases, the reason, and `failure_attempt`, the position o
 failing input counted from 1. The VM and `--interpreter` report the same outcome.
 
 Functions, role computations and messages take `bool`, the integers `u8`, `u16`,
-`u32`, `u64`, `u128` and `u256`, arrays `[T; N]` and `struct` items. An integer is sent
-as exactly its width, big-endian, an array as its elements, and a struct as its fields
-in declaration order. An overflow, a zero divisor, an index out of bounds or a narrowing
+`u32`, `u64`, `u128` and `u256`, arrays `[T; N]`, `struct` items and the types of
+`field` items. An integer is sent as exactly its width, big-endian, an array as its
+elements, and a struct as its fields in declaration order. A value of `field F = M;` is
+sent as the shortest whole number of bytes that holds `M - 1`, big-endian unless the item
+ends in `encoding little_endian`. The build manifest records it as `field-0xM-be` or
+`field-0xM-le`. A delivery that holds a value of `M` or more, at any depth, is rejected
+and never reduced. An overflow, a zero divisor, an index out of bounds or a narrowing
 `as` that does not fit traps, and stops a `run` or fails a `test` at the operation. Any
 other type is `unsupported` and named at its site. The parameters and result of a
 `pub fn` that is built or checked with `--all` must also have an entry layout, which a
-struct parameter and an array of anything but `u8` do not.
+field, a struct parameter and an array of anything but `u8` do not.
 
 | Command | Stages | Selects |
 |---|---|---|
