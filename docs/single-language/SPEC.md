@@ -155,7 +155,7 @@ args       = expr, { ",", expr } ;
 
 ### Target declaration order
 
-**G4. Target.** In a function header the order is name, optional generic parameters, parameters, optional result, optional effect list, then preconditions and postconditions. Omission of the result means `()`. An effect list is a nonempty comma-separated list of distinct names from E4. Contracts each consume one boolean expression. A following clause or the opening body brace ends the expression.
+**G4. Target.** In a function header the order is name, optional generic parameters, parameters, optional result, optional effect list, optional `where` clause of constant predicates under M12, then preconditions and postconditions. Omission of the result means `()`. An effect list is a nonempty comma-separated list of distinct names from E4. Contracts each consume one boolean expression. A following clause or the opening body brace ends the expression.
 
 ```milkybar
 fn square(x: u64) -> u64
@@ -422,11 +422,11 @@ From a fresh setup the first two sessions issue 1 and 2. The third stages 3 and 
 |---|---|---|
 | Pure wrapper | Arguments, constants and other pure functions | Calling `increment()`, even in an untaken branch |
 | Desk step | Its own persistent fields, explicit draws, ordinary and state helpers | Calling a time helper outside event dispatch |
-| Receive or timeout handler | Its own fields and current logical time | Waiting for another receive inside a helper |
+| Receive or timeout handler | Its own fields, explicit draws under H15, current logical time, ordinary functions and declared helpers | Waiting for another receive or drawing inside a helper |
 | Verification | Final values and pure computations | Writes, draws, communication and time-dependent helpers |
 | Test, contract or property | Explicit test values and pure computations | Capturing live protocol state |
 
-**E7. Target.** A handler's `now()` returns the supplied logical time as a `u64`. Reading it twice during one dispatch yields the same value. A helper reading both a field and the timestamp declares `effects(state, time)`. A role draw consumes exactly one value at the executed draw site. Skipped draws consume nothing. A rejected entry never rewinds a consumed draw or delivered event. Replay uses the original ordered input stream. Preserve the established draw order of legacy protocols.
+**E7. Target.** A handler's `now()` returns the supplied logical time as a `u64`. Reading it twice during one dispatch yields the same value. A helper reading both a field and the timestamp declares `effects(state, time)`. A role draw consumes exactly one value at the executed draw site. This holds in a role declaration, a step and a handler. Skipped draws consume nothing. A rejected entry never rewinds a consumed draw or delivered event. Replay uses the original ordered input stream. H15 fixes that stream and its order for event protocols. Preserve the established draw order of legacy protocols.
 
 **E8. Target.** If a permission check fails, report the caller, its allowed set, the missing permission and the declaration or operation requiring it. For a pure wrapper calling `increment`, point first to the call, relate the declaration and identify the owning role. Never infer permission by editing the caller's signature automatically.
 
@@ -495,7 +495,7 @@ For an entry that starts with count 4, stages 5, stages a message and then fails
 
 ## Algebra
 
-**M1. Target.** Type parameters range over semantic types. A constant size parameter `const N: usize` is a nonnegative compile-time value independent of host pointer width. Infer it from the array length. Reject missing or inconsistent arguments. Check layout limits before allocating. A generic function body may use only operations guaranteed by its bounds.
+**M1. Target.** Type parameters range over semantic types. A constant size parameter `const N: usize` is a nonnegative compile-time value independent of host pointer width. Infer it from the array length. Reject missing or inconsistent arguments. Check layout limits before allocating. A generic function body may use only operations guaranteed by its bounds. M12 adds `nat` parameters and defines constant expressions.
 
 ```milkybar
 trait Additive {
@@ -512,7 +512,7 @@ fn sum<T: Additive, const N: usize>(xs: [T; N]) -> T {
 }
 ```
 
-**M2. Target.** An `impl Additive for T` supplies the declared functions with `Self` bound to T. The module must own the trait or the implementing type. Reject overlapping implementations. Resolve calls statically. Empty input invokes `zero` once. Nonempty input folds in ascending index order without reassociation. An interface asserts no mathematical identities. A missing implementation is a type error.
+**M2. Target.** An `impl Additive for T` supplies the declared functions with `Self` bound to T. The module must own the trait or the implementing type. Reject overlapping implementations. M14 defines ownership and overlap for generic implementations. Resolve calls statically. Empty input invokes `zero` once. Nonempty input folds in ascending index order without reassociation. An interface asserts no mathematical identities. A missing implementation is a type error.
 
 ### Supported mathematical domains
 
@@ -524,12 +524,17 @@ fn sum<T: Additive, const N: usize>(xs: [T; N]) -> T {
 | Bounded natural numbers | `u8` through `u256` | Language | Checked arithmetic, integer quotient and remainder, explicit wrapping and bit operations |
 | Bounded signed integers | `i8` through `i256` | Language | Checked arithmetic, order and signed quotient and remainder |
 | Named prime fields | `field F = 17u256;` | Language | Canonical values, field arithmetic, equality and explicit conversion under the existing validated modulus rules |
-| Residue rings | `Residue<M>` | Library | Addition, subtraction, negation, multiplication and equality for a fixed integer modulus M ≥ 2. No general division. |
+| Residue rings | `Residue<M>` | Library | Addition, subtraction, negation, multiplication and equality for a compile-time modulus M ≥ 2 of any width the profile allows. No general division. |
 | Exact fractions | `Rational<I>` | Library | Normalized signed numerator and positive denominator in bounded signed type I. Fallible construction and arithmetic. |
 | Fixed vectors | `Vector<T, N>` | Library | Addition, scalar multiplication and dot product with conforming element operations |
 | Fixed matrices | `Matrix<T, R, C>` | Library | Addition, transpose, matrix product and matrix-vector application |
 | Univariate polynomials | `Polynomial<T, N>` | Library | Bounded coefficient arrays, evaluation, addition and full product |
-| User-defined structures | `struct`, `distinct`, `trait`, `impl` | User modules | Named operations and static dispatch, subject to the same effect and resource rules |
+| Runtime moduli | `Modular<B>` | Library | Fallible named operations on values that carry their modulus. No operators. |
+| Binary fields | `Binary<F>` | Library | Polynomials over GF(2) modulo the polynomial with bit pattern F |
+| Quotient rings and extension fields | `Quotient<P>` | Library | Polynomials modulo a declared monic polynomial, over any ring. Fallible inverse over a field. |
+| Prime-order groups | `Group`, `curve::Point<C>` | Library or user module | Addition, negation, scalar multiplication, equality and a generator |
+| Pairings | `Pairing` | Library or user module | A map from two groups to a third, all with one scalar field |
+| User-defined structures | `struct`, `distinct`, `trait`, `impl` | User modules | Named operations, operators under M16 and static dispatch, subject to the same effect and resource rules |
 
 The first Target release excludes floating-point approximations, unbounded heap integers, unrestricted symbolic simplification, automatic equation solving and implicit promotion to a larger domain. A user may define additional bounded structures as library types. Their availability carries no automatic assurance about their laws.
 
@@ -564,7 +569,7 @@ test "field wrap" {
 
 ### Rings and fractions
 
-**M5. Target.** A residue's modulus is part of its type. The first library accepts compile-time moduli from 2 through the maximum `u256` value. `Residue::reduce` accepts a `u256` and returns the canonical representative in `[0, M)`. `Residue::new` returns an error on a noncanonical input. The caller supplies the modulus through the expected type. A prime modulus does not give a residue type field operations.
+**M5. Target.** A residue's modulus is part of its type. The library declares `Residue<const M: nat>` with M ≥ 2, up to the profile limit in M22. `Residue::reduce` accepts an unsigned integer of any width and returns the canonical representative in `[0, M)`. `Residue::value` returns it as `UInt<word_bits(M)>`, which is `u256` for every M through 2²⁵⁶. `Residue::new` returns an error on a noncanonical input. The caller supplies the modulus through the expected type. A prime modulus does not give a residue type field operations.
 
 ```milkybar
 test "clock arithmetic" {
@@ -597,7 +602,7 @@ test "clock arithmetic" {
 | `AdditiveGroup` | `Additive` plus `neg` | Every value has an additive inverse |
 | `Semiring` | `Additive` plus `one`, `mul` | Additive commutativity, multiplication identity, associativity, distributivity and zero absorption |
 | `Ring` | `Semiring` and `AdditiveGroup` | Additive inverses and both distributive laws |
-| `Field` | `Ring` plus a fallible inverse on nonzero values | Commutative multiplication, distinct zero and one, inverse for every nonzero value |
+| `Field` | `Ring` plus `inverse`, which returns `None` when no inverse exists | Commutative multiplication, distinct zero and one, inverse for every nonzero value |
 
 ```milkybar
 impl Additive for F {
@@ -611,7 +616,7 @@ test "reuse a generic sum" {
 }
 ```
 
-This example uses the earlier `F`, `Additive` and `sum` declarations. A second field needs its own implementation. Checked integers can implement `Additive` with checked addition. A fallible operation returning `Result` does not satisfy a method returning `Self`. Do not silently unwrap errors to meet an interface.
+This example uses the earlier `F`, `Additive` and `sum` declarations. The traits in the table are declared in `std/algebra.mb`, which implements them for built-in types under M14. A locally declared trait such as this `Additive` is a different trait, so a second field needs its own implementation of it. Checked integers can implement `Additive` with checked addition. A fallible operation returning `Result` does not satisfy a method returning `Self`. Do not silently unwrap errors to meet an interface.
 
 ### Vectors and matrices
 
@@ -639,7 +644,7 @@ The standard library supplies checked `Semiring` operations for unsigned integer
 
 ### Polynomials
 
-**M9. Target.** `Polynomial<T, N>` stores exactly N coefficients in ascending power order. Require N ≥ 1. The maximum degree is N − 1. The zero polynomial has no degree, represented by `None`. Trailing zeros lower the degree without changing the type. Addition requires equal capacities. The full product of capacities N and M requires N + M − 1 slots. Reject a capacity that cannot be represented. Never truncate the product.
+**M9. Target.** `Polynomial<T, N>` stores exactly N coefficients in ascending power order. Require N ≥ 1. The maximum degree is N − 1. The zero polynomial has no degree, represented by `None`. Trailing zeros lower the degree without changing the type. Addition requires equal capacities. The full product of capacities N and M has type `Polynomial<T, N + M - 1>`, compared under M12. Reject a capacity that cannot be represented. Never truncate the product.
 
 ```milkybar
 test "evaluate a quadratic" {
@@ -654,7 +659,7 @@ This is 2 + 3x + x². Evaluate from the highest coefficient down with `acc = acc
 
 ### How a library type participates
 
-**M11. Target.** Use the existing `import "path.mb" as alias;` form to bring in a module. Use `alias::Type` or `alias::operation` to refer to public members. In examples, `Vector::dot` and similar names denote associated functions on the named type. Infer their type and size arguments from operands and the expected result. If more than one implementation could supply the operation, require an unambiguous qualified call or reject it. User types acquire operations through explicit implementations. Arithmetic symbols retain their built-in meanings.
+**M11. Target.** Use the existing `import "path.mb" as alias;` form to bring in a module. Use `alias::Type` or `alias::operation` to refer to public members. In examples, `Vector::dot` and similar names denote associated functions on the named type. Infer their type and size arguments from operands and the expected result. If more than one implementation could supply the operation, require an unambiguous qualified call or reject it. User types acquire operations through explicit implementations. Arithmetic symbols keep their built-in meanings on built-in types. On other types they call the interfaces listed in M16. M15 defines inference and lookup.
 
 | Desired abstraction | First implementation choice |
 |---|---|
@@ -667,9 +672,747 @@ This is 2 + 3x + x². Evaluate from the highest coefficient down with `acc = acc
 
 Avoid assuming that an array of bytes, a vector of numbers and a polynomial with the same storage can substitute for one another. Require an explicit constructor so the author chooses the interpretation.
 
+### Constant parameters
+
+**M12. Target.** A constant parameter has kind `usize` or `nat`. `usize` is the size of M10. `nat` is an exact nonnegative compile-time integer for moduli and similar numbers, of at most `max_integer_bits` bits under T8. Neither kind has storage or an encoding. In an ordinary expression a `usize` parameter has type `u64`. A `nat` parameter acts as an unsuffixed literal and requires an expected integer type.
+
+```ebnf
+generics  = "<", generic, { ",", generic }, ">" ;
+generic   = id, [ ":", bounds ] | "const", id, ":", kind ;
+kind      = "usize" | "nat" ;
+where     = "where", predicate, { ",", predicate } ;
+predicate = constSum, ( "==" | "!=" | "<" | "<=" | ">" | ">=" ), constSum ;
+type      = path, [ typeArgs ] | "[", type, ";", constSum, "]" | "(", ")" ;
+typeArgs  = "<", typeArg, { ",", typeArg }, ">" ;
+typeArg   = type | constSum ;
+constSum  = constTerm, { ( "+" | "-" ), constTerm } ;
+constTerm = constAtom, { ( "*" | "/" | "%" ), constAtom } ;
+constAtom = integer | path | ( "bit_len" | "word_bits" ), "(", constSum, ")"
+          | "(", constSum, ")" ;
+path      = id, { "::", id } ;
+```
+
+M13 defines `bounds`. A path in a constant expression names a constant parameter, an associated constant or a module constant of unsigned integer type. The kind of the parameter decides whether a bare path is a type or a constant. Inside a type argument list, split `>>` and `>=` where a list closes. `bit_len(n)` is the number of bits needed to write n, with `bit_len(0) = 0`. `word_bits(n)` abbreviates `256 * ((bit_len(n - 1) + 255) / 256)`, the storage width for values below n.
+
+**Evaluate** over the exact integers. An intermediate result may be negative or larger than its kind allows. Only the final value is checked against the kind of the parameter or array length it supplies. The operands of `/`, `%` and `bit_len` must be nonnegative and a divisor must be nonzero.
+
+**Compare** two constant expressions by normal form. Expand names of module constants and `word_bits`. If no parameter remains, evaluate to a number. Otherwise write the expression as a polynomial with integer coefficients, collect equal terms and sort them. Treat a parameter, an associated constant of a parameter and each application of `/`, `%` or `bit_len` as an indivisible symbol. The arguments of such an application are themselves in normal form, and an application without parameters evaluates to a number. The expressions are equal exactly when the normal forms are identical. A normal form of more than 1,024 terms is a resource-limit error.
+
+Two types are equal when, after expanding aliases and associated types, they name the same declaration and their arguments are pairwise equal. Comparison always terminates. It is deliberately incomplete and never uses a `where` predicate as an equation.
+
+| Expressions, with parameters N and M | Result |
+|---|---|
+| `N + M - 1` and `M - 1 + N` | Equal |
+| `2 * N` and `N + N` | Equal |
+| `N - M + M` and `N` | Equal |
+| `2 * N / 2` and `N` | Different, because the division is indivisible |
+| `(7 + N) / 8` and `(N + 7) / 8` | Equal |
+
+Check a generic definition once, with its parameters symbolic. At each concrete use evaluate every constant expression as written, check its range, then check each `where` predicate and layout limit. Report a failure at the use and relate the definition. Simplification for comparison never removes such a failure.
+
+```milkybar
+import "std/algebra.mb" as algebra;
+
+pub struct Polynomial<T, const N: usize> where N >= 1 { coeffs: [T; N] }
+
+impl<T, const N: usize> Polynomial<T, N> {
+    pub fn from_coeffs(coeffs: [T; N]) -> Self {
+        return Polynomial { coeffs: coeffs };
+    }
+}
+
+impl<T: algebra::Semiring, const N: usize> Polynomial<T, N> {
+    pub fn mul<const M: usize>(a: Self, b: Polynomial<T, M>) -> Polynomial<T, N + M - 1> {
+        let mut coeffs = [T::zero(); N + M - 1];
+        for i in 0..N {
+            for j in 0..M {
+                coeffs[i + j] = coeffs[i + j] + a.coeffs[i] * b.coeffs[j];
+            }
+        }
+        return Polynomial::from_coeffs(coeffs);
+    }
+}
+```
+
+Multiplying capacities 3 and 4 produces capacity 6. An unsuffixed literal in a constant expression is decimal. Name a hexadecimal modulus with a module constant such as `const AES: u256 = 0x11Bu256;`, then write `Binary<AES>`. That is the same type as `Binary<283>`.
+
+### Traits and associated items
+
+**M13. Target.** A trait may require other traits and may declare associated types, associated constants and functions. Traits take no type parameters. Trait functions have no generic parameters of their own and no default bodies. An associated type or constant belongs to one implementation, so its value follows from the implementing type.
+
+```ebnf
+bounds    = bound, { "+", bound } ;
+bound     = path, [ "<", assoc, { ",", assoc }, ">" ] ;
+assoc     = id, ( "=", type | ":", bounds ) ;
+trait     = [ "pub" ], "trait", id, [ ":", bounds ], "{", { member }, "}" ;
+member    = "type", id, [ ":", bounds ], ";" | "const", id, ":", kind, ";"
+          | "fn", id, "(", [ typedParams ], ")", [ "->", type ], ";" ;
+typedParams = id, ":", type, { ",", id, ":", type } ;
+structure = [ "pub" ], [ "opaque" ], "struct", id, [ generics ], [ where ],
+            "{", [ typedParams, [ "," ] ], "}" ;
+impl      = "impl", [ generics ], [ path, "for" ], type, [ where ],
+            "{", { definition }, "}" ;
+definition = "type", id, "=", type, ";" | "const", id, ":", kind, "=", constSum, ";"
+           | [ "pub" ], function ;
+```
+
+Here `function` is a Target function under G4 with typed parameters. An `enum` takes `generics` and `where` after its name, as a structure does. A transparent alias takes only `generics` and expands before any other check. M17 defines `opaque`. The library module `std/algebra.mb` declares these interfaces.
+
+```milkybar
+pub trait Equal { fn equal(a: Self, b: Self) -> bool; }
+
+pub trait Additive {
+    fn zero() -> Self;
+    fn add(a: Self, b: Self) -> Self;
+}
+pub trait AdditiveGroup: Additive { fn neg(a: Self) -> Self; }
+pub trait Semiring: Additive {
+    fn one() -> Self;
+    fn mul(a: Self, b: Self) -> Self;
+}
+pub trait Ring: Semiring + AdditiveGroup {}
+pub trait Field: Ring { fn inverse(a: Self) -> Option<Self>; }
+pub trait PrimeField: Field + Equal {
+    const MODULUS: nat;
+    fn value(a: Self) -> UInt<word_bits(Self::MODULUS)>;
+}
+pub trait Module: AdditiveGroup {
+    type Scalar: Ring;
+    fn scale(k: Self::Scalar, x: Self) -> Self;
+}
+```
+
+A bound `T: Ring` also supplies every trait that `Ring` requires. A trait reached by two routes, such as `Additive` here, is one trait with one implementation. An implementation of `Ring` is accepted only if the type also implements `Semiring` and `AdditiveGroup`. An implementation supplies each declared item exactly once, with the declared signature after replacing `Self` and associated items, and supplies nothing else.
+
+`T::Scalar` names the associated type that the bounds of T supply. Reject the name if two different traits supply it. `Module<Scalar = F>` fixes an associated type and `Module<Scalar: Field>` adds a bound to it. After `=`, a type may mention only parameters and associated types declared earlier in the same header or trait. Replace a fixed associated type by its right side before comparing types. The graph that joins each trait to the traits in its requirements and associated-type bounds must be acyclic. Each parameter therefore has a finite set of associated types and replacement terminates.
+
+Only the language implements `PrimeField`, once for each named field, because a field declaration validates its modulus. An associated item asserts no law. M7 is unchanged.
+
+### Implementations and coherence
+
+**M14. Target.** `impl Type { ... }` adds associated functions to a type. `impl Trait for Type { ... }` implements a trait. Either form may be generic. The following conditions keep selection unambiguous and checking finite.
+
+| Condition | Reject |
+|---|---|
+| The module owns the outermost type of an inherent implementation. For a trait implementation it owns that type or the trait. | An implementation of a library trait for a library type in user code |
+| After alias expansion the implementing type is a named or built-in type. Its constant arguments are parameters or numbers. | `impl<T: Ring> Show for T`, an implementation for `Vector<T, N + 1>` |
+| Every parameter of the implementation occurs in the implementing type outside associated types. | A parameter used only in the body |
+| Two implementations of one trait never unify, ignoring their bounds and predicates. | Implementations for both `Residue<M>` and `Residue<12>` |
+| Two inherent implementations whose types unify never define the same name. | Two definitions of `Residue::value` |
+
+Unification treats a type parameter as standing for any type and a constant parameter as standing for any number. At most one implementation therefore matches a concrete type. A `where` predicate that fails for the selected implementation is an error. It never selects another one. To check a bound on a type, select its implementation, then check the bounds on its parameters, including those on associated types such as `P: Modulus<Base: Field>`. A check or an associated item that depends on itself is an error. Together with the limits below, every check ends.
+
+The module `std/algebra.mb` comes with implementations for the built-in types. Unsigned integers implement `Semiring`, signed integers implement `Ring`, both with checked operations, and named fields implement `PrimeField`. User code cannot replace them.
+
+For N4 a generic definition counts as a separate definition for each set of concrete arguments. An operation on `Vector<Vector<F, 2>, 2>` may call the same operation on `Vector<F, 2>`. A cycle between identical instances is recursion and is rejected. All profiles allow types nested 64 levels deep and 4,096 distinct instances of types, functions and implementations in a program. Exceeding either is a resource-limit error that names the last instance and its call site.
+
+```milkybar
+trait Depth { fn depth() -> u64; }
+struct Leaf {}
+struct Nest<T> { inner: T }
+
+impl Depth for Leaf { fn depth() -> u64 { return 0; } }
+impl<T: Depth> Depth for Nest<T> {
+    fn depth() -> u64 { return 1 + T::depth(); }
+}
+
+type Two = Nest<Nest<Leaf>>;
+
+test "smaller instances terminate" { assert(Two::depth() == 2); }
+```
+
+### Calls to generic functions
+
+**M15. Target.** Infer arguments by matching, without search. Take the expected result type and the type of every operand that has one without context. Match each against the declared type. A parameter is fixed only where it stands alone as a type, a type argument, an array length or a constant argument. An associated type such as `T::Scalar` and an expression such as `N + M - 1` fix nothing and are checked afterwards. All matches must agree. Then check the remaining operands, such as unsuffixed literals and `Option::None`, against the resulting types. An operand of `==` that has no type of its own takes the type of the other operand.
+
+If a parameter is still unfixed, reject the call and ask for explicit arguments. Write them in declaration order as `name::<A, B>(...)`. Supply all or none. For an associated function of a generic type, name the concrete type with an alias or supply an expected type. A structure literal follows the same rules.
+
+| Call | Fixed by |
+|---|---|
+| `sum(xs)` with `xs: [F; 3]` | T = F and N = 3 from the operand |
+| `let r: Residue<12> = Residue::reduce(11u256);` | M = 12 from the result, integer width 256 from the operand |
+| `let p: Polynomial<u64, 5> = Polynomial::mul(a, b);` with capacities 3 and 4 | N and M from the operands. The result is then a type error, 6 against 5. |
+| `verified::<Toy>(key, hash, signature)` in [the pairing program](#three-complete-programs) | Explicit, because E occurs only in associated types |
+
+Resolve `Type::name` first to an inherent function. Otherwise consider the functions of traits that the calling module declares, that a directly imported module exports, or that the module declaring Type implements for it. If several traits supply the name, require `Trait::name(...)`, where matching also fixes `Self`. Associated constants such as `P::SIZE` use the same order. Within a generic definition `T::name` and `T::Item::name` consider only what the bounds of T supply.
+
+### Operators on user types
+
+**M16. Target.** An operator on a type that is not built in calls an interface from `std/algebra.mb`. Precedence, associativity and operand order are those of X1 and X2. Evaluate both operands once, left then right, then make the call.
+
+| Expression | Operand types | Interface | Meaning |
+|---|---|---|---|
+| `a + b` | Both T | `Additive` | `T::add(a, b)` |
+| `a - b` | Both T | `AdditiveGroup` | `T::add(a, T::neg(b))` |
+| `-a` | T | `AdditiveGroup` | `T::neg(a)` |
+| `a * b` | Both T | `Semiring` | `T::mul(a, b)` |
+| `k * x` or `x * k` | `T::Scalar` and T, different types | `Module` | `T::scale(k, x)` |
+| `a / b` | Both T | `Field` | `T::mul(a, i)` where `T::inverse(b)` is `Some(i)`. Trap at the operator on `None`. |
+| `a == b`, `a != b` | Both T | `Equal` | `T::equal(a, b)` and its negation, except where M17 supplies equality |
+
+No other operator applies to these types. There is no conversion, promotion or search for a common type. Reject a mixed product if both operands could be the scalar of the other. In a mixed product, an unsuffixed literal operand takes the type `T::Scalar` when that is an integer or named field. `2 * p` doubles a point. A type that is not built in has no literals of its own, so `p + 1` is an error.
+
+Choose the interface from the types written in the definition. Do not choose again for a concrete instance. If both operands have type T, `*` is `mul` even where T is its own scalar type. An operation whose result type differs from its operands stays a named function, as with `Matrix::mul` and `Polynomial::mul`. The library implements `Ring` for `Residue`, and `Additive`, `AdditiveGroup` and `Module` for `Vector`, `Matrix` and `Polynomial` as far as their element type allows. `Rational` stays with the fallible named functions of M6.
+
+Interface functions are pure under M7, so an operator is legal wherever a pure call is. It may still trap or fail an assertion. Report the operator as the primary site and relate the implementation. Secrecy labels pass through as for any call.
+
+```milkybar
+import "std/algebra.mb" as algebra;
+
+fn accepts<T: algebra::Group>(key: T, nonce: T, c: T::Scalar, s: T::Scalar) -> bool {
+    return s * T::generator() == nonce + c * key;
+}
+```
+
+This parses as `(s * T::generator()) == (nonce + (c * key))`. The products are `scale`, the sum is `add` and the comparison is `equal`. Also `c * s * key` multiplies two scalars and then scales once. Writing `key * nonce` is a type error because a group has no product of two elements.
+
+### Opaque types and equality
+
+**M17. Target.** Only the module that declares an `opaque struct` may construct it with a literal or read its fields. Use it when some field values are not valid members of the type, for example coordinates off a curve. The exporting module then establishes the invariant in its constructors. A structure without `opaque` is transparent and exposes its fields wherever its name is visible.
+
+`==` is built in for `bool`, integers, named fields and byte strings. The language supplies it for arrays, distinct types, transparent structures and enums whenever every component has equality, built in or through `Equal`. It compares components in declaration or index order. Every type with built-in or supplied equality satisfies the bound `Equal`. An opaque structure has no equality until its module implements `Equal`. An implementation of `Equal` for a transparent type overlaps the supplied one and is rejected.
+
+Requiring the author to choose prevents a silent wrong answer. One point can have many projective coordinates, so comparing fields would call equal points different. `Residue`, `Rational`, `Binary`, `Modular` and `curve::Point` are opaque. `Vector`, `Matrix`, `Polynomial` and `Quotient` are transparent. Equality of values should agree with equality of their encodings under M25. This is a property to test.
+
+### Quotient rings and extension fields
+
+**M18. Target.** `Quotient<P>` is the ring of polynomials over `P::Base` modulo a monic polynomial of degree D. A marker type P with no fields names the modulus. Its trait lists the D coefficients below the leading one, in ascending order. The module `std/quotient.mb` declares both.
+
+```milkybar
+import "std/algebra.mb" as algebra;
+
+pub trait Modulus {
+    type Base: algebra::Ring + algebra::Equal;
+    const DEGREE: usize;
+    fn tail() -> [Self::Base; Self::DEGREE];
+}
+
+pub struct Quotient<P: Modulus> where P::DEGREE >= 1 {
+    coeffs: [P::Base; P::DEGREE]
+}
+```
+
+The modulus is xᴰ + tail[D − 1]·xᴰ⁻¹ + … + tail[0]. An element has exactly D coefficients in ascending power order, so every coefficient array is a distinct element. Two markers give two types even if their polynomials agree. A quotient type may itself be the base of another, which gives towers.
+
+Every `Quotient<P>` implements `Ring` and `Module` with scalar `P::Base`. Add coefficient by coefficient. Multiply as in M9, then for each power d from 2D − 2 down to D replace c·xᵈ by −c·tail[i]·xᵈ⁻ᴰ⁺ⁱ for i from 0 through D − 1. An implementation may use a faster method, such as a number-theoretic transform, only if every observation is unchanged. `Quotient::from_coeffs` builds a value from its array.
+
+When the base implements `Field`, `Quotient<P>` also implements `Field`. `inverse(a)` uses the extended Euclidean algorithm. It returns the exact inverse if a and the modulus have no common factor and `None` otherwise. The result is correct for every modulus. That every nonzero element has an inverse holds only for an irreducible modulus and remains a property to test. A `Residue` base gives a ring without `inverse`.
+
+```milkybar
+import "std/algebra.mb" as algebra;
+import "std/quotient.mb" as quotient;
+
+field F = 17u256;
+struct RootOfThree {}
+struct Split {}
+
+impl quotient::Modulus for RootOfThree {
+    type Base = F;
+    const DEGREE: usize = 2;
+    fn tail() -> [Self::Base; Self::DEGREE] { return [-3, 0]; }
+}
+impl quotient::Modulus for Split {
+    type Base = F;
+    const DEGREE: usize = 2;
+    fn tail() -> [Self::Base; Self::DEGREE] { return [1, 0]; }
+}
+
+type F289 = quotient::Quotient<RootOfThree>;
+type NotAField = quotient::Quotient<Split>;
+
+test "extension arithmetic" {
+    let x = F289::from_coeffs([0, 1]);
+    assert(F289::from_coeffs([2, 1]) * F289::from_coeffs([5, 1]) == F289::from_coeffs([13, 7]));
+    assert(F289::one() / x == F289::from_coeffs([0, 6]));
+    assert(NotAField::inverse(NotAField::from_coeffs([-4, 1])) == Option::None);
+}
+```
+
+Three is not a square modulo 17, so x² − 3 is irreducible. In contrast x² + 1 = (x − 4)(x + 4) modulo 17, so x − 4 has no inverse.
+
+### Groups and curves
+
+**M19. Target.** A group type implements `Group`. All groups are written additively, including multiplicative subgroups and pairing targets. The value space is a group of prime order `Scalar::MODULUS`.
+
+```milkybar
+pub trait Group: Module<Scalar: PrimeField> + Equal {
+    fn generator() -> Self;
+}
+
+pub trait Pairing {
+    type Scalar: PrimeField;
+    type G1: Group<Scalar = Self::Scalar>;
+    type G2: Group<Scalar = Self::Scalar>;
+    type GT: Group<Scalar = Self::Scalar>;
+    fn pair(p: Self::G1, q: Self::G2) -> Self::GT;
+}
+```
+
+These belong to `std/algebra.mb`. The module also exports `multiply<T: Additive, const B: usize>(k: UInt<B>, x: T) -> T` and `power<T: Semiring, const B: usize>(x: T, k: UInt<B>) -> T`. They give the k-fold sum and product by B steps from the most significant bit. Each step doubles or squares the accumulator, combines it with x, then keeps the combination if the bit is one. They start at `zero` and `one`. The sequence of calls does not depend on k.
+
+Declare a group type `opaque` and check membership in every constructor. The language does not establish that the operations form a group, that its order is the scalar modulus or that the generator generates it. These are laws to test under M7. Implementing `Group` never extends the symbolic theory of `attack`. For a group outside the catalog in M21, report `UNSUPPORTED` under O2.
+
+The module `std/curve.mb` supplies short Weierstrass curves y² = x³ + ax + b over a field of characteristic other than 2 or 3.
+
+```milkybar
+import "std/algebra.mb" as algebra;
+
+pub struct Coordinates<T> { x: T, y: T }
+
+pub trait Curve {
+    type Base: algebra::Field + algebra::Equal;
+    type Scalar: algebra::PrimeField;
+    const COFACTOR: nat;
+    fn a() -> Self::Base;
+    fn b() -> Self::Base;
+    fn generator() -> Coordinates<Self::Base>;
+}
+
+pub opaque struct Point<C: Curve> {
+    coordinates: Option<Coordinates<C::Base>>
+}
+```
+
+| Operation on `Point<C>` | Result |
+|---|---|
+| `Point::new(x, y)` | `Option<Point<C>>`. `None` if the equation fails or, for a cofactor other than one, if the point lies outside the subgroup of order `Scalar::MODULUS`. |
+| `Point::coordinates(p)` | `Option<Coordinates<C::Base>>`, with `None` for the identity |
+| `Group` | The chord and tangent law with the identity as `zero`. `generator` passes the declared coordinates through `new` and traps on `None`. |
+
+Test membership by adding `(q - 1) * p` and p, where q is the scalar modulus. The base may be a `Quotient`, which covers curves over extension fields. Other curve shapes and point formats are user types that implement `Group` directly. The marker C names a curve, so equal equations under two markers give distinct types.
+
+### Pairings
+
+**M20. Target.** `Pairing`, declared in M19, is implemented by a marker type. Its three groups share one scalar field. The function is pure and defined on every pair of values, including the identities. Write an equation between products of pairings as a sum in `GT`.
+
+For scalars a and b, `E::pair(a * p, b * q)` should equal `(a * b) * E::pair(p, q)`, and the pairing of the two generators should not be zero. These are laws to test. A pairing with interchangeable inputs uses one type for `G1` and `G2`. Otherwise the types differ and swapped arguments are type errors. A generic function that mentions only the associated types needs an explicit argument under M15.
+
+### Legacy group declarations
+
+**M21. Target.** The protocol `group` declaration keeps its accepted forms, meaning, diagnostics and bytes. It is a shorthand that selects catalog types which implement `Group` and `Codec`. A role can therefore pass its values to a generic function.
+
+| Legacy form | Meaning |
+|---|---|
+| `group G = C encoding E hash H;` | Select the library module for the pair (C, E). In this protocol `Scalar` and `Point` name its two types and `G` is `Point::generator()`. |
+| `group G = Ristretto255;` | The same with `encoding ristretto255 hash sha256` |
+| A later `group` line with another name | A further generator, derived from its line index and name exactly as today. Its curve, encoding and hash must match. |
+| `group C encoding E hash H;` | The two types, with no generator name |
+| `hash H` | The function behind `hash` and `hash_scalar`. It is a property of the protocol and no part of the group type. |
+| No `group` line | The existing legacy rules |
+
+| Pair | Library module | `Scalar` on the wire | `Point` on the wire |
+|---|---|---|---|
+| `Ristretto255`, `ristretto255` | `std/groups/ristretto255.mb` | 32 bytes, little-endian | 32 bytes. The identity is 32 zero bytes. |
+| `Secp256k1`, `sec1_compressed` | `std/groups/secp256k1.mb` | 32 bytes, big-endian | 33 bytes, `02` or `03` then x. The identity has no encoding. |
+
+The clause accepts only catalog names. Use a user-defined group by naming its type and leaving the clause out. A protocol cannot give `Scalar` or `Point` a second meaning beside a `group` line. In a protocol with a `group` line, `random(Scalar)` keeps its legacy draw of 64 bytes for Ristretto255 and 48 for Secp256k1. A new curve becomes available to the clause only when the catalog, its codec and its symbolic theory all support it.
+
+### Wide moduli
+
+**M22. Target.** A residue modulus and a named field modulus may exceed 256 bits. The storage width of `Residue<M>` is `word_bits(M)`, and it must not exceed `max_integer_bits`. Operations return the mathematical result whatever temporary width they need. A larger `Residue` modulus never turns the type into a field.
+
+A named field accepts any odd prime modulus m ≥ 3 with `word_bits(m)` within the same limit. The existing [validation rules](../../crates/milkybar-lang/README.md#41-declaration) apply at every width. A modulus above 64 bits needs a listed prime or a primality certificate. A probable-prime test is never enough. This agrees with T7, since the field declaration and not an integer type sets the modulus. Existing fields keep their operations and cost.
+
+```ebnf
+field = [ "pub" ], "field", id, "=", constSum, [ "by", certificate ],
+        [ "encoding", ( "big_endian" | "little_endian" ) ], ";" ;
+```
+
+`certificate` is the existing braced form. A suffixed literal such as `17u256` is also accepted as the modulus. The `encoding` clause sets the byte order in M25 and defaults to big-endian. For an integer of any unsigned width, `F::new` returns `Option<F>` and rejects a noncanonical value, and `F::reduce` reduces it. `F::value` returns the canonical representative as `UInt<word_bits(F::MODULUS)>`. The existing built-in `pow` accepts an unsigned exponent of any width. At a role draw site outside M21, `random(F)` reads `SIZE + 16` bytes, where `SIZE` is given in M25. It interprets them in the byte order of the field and reduces modulo m.
+
+```milkybar
+const M: UInt<512> = 115792089237316195423570985008687907853269984665640564039457584007913129639937;
+
+test "a 257-bit modulus" {
+    let x: Residue<M> = Residue::reduce(M - 1);
+    let one: Residue<M> = Residue::reduce(1u256);
+    assert(x * x == one);
+}
+```
+
+This M is 2²⁵⁶ + 1, so x represents −1. Its storage width is 512 bits. A 381-bit field has the same storage width and a 48-byte encoding.
+
+### Runtime moduli
+
+**M23. Target.** `Modular<const B: usize>` holds a value and its modulus, both `UInt<B>`. Use it when the modulus is an input. Its type cannot tell two moduli apart, so every operation checks them. Mixing different moduli returns `ModulusMismatch` before any arithmetic. It never reduces one operand by the modulus of the other, picks a common modulus or compares the values.
+
+| Operation | Success | Error |
+|---|---|---|
+| `Modular::new(x, m)` | The value x modulo m | `InvalidModulus` if m < 2, then `NotCanonical` if x ≥ m |
+| `Modular::reduce(x, m)` | The canonical representative of x | `InvalidModulus` if m < 2 |
+| `Modular::add`, `sub`, `mul` on (a, b) | The exact result modulo m | `ModulusMismatch` |
+| `Modular::equal(a, b)` | A `bool` | `ModulusMismatch` |
+| `Modular::neg(a)`, `Modular::pow(a, e)` | The exact result modulo m | None. `pow` with e = 0 gives one. |
+| `Modular::inverse(a)` | The inverse modulo m | `NotInvertible` |
+
+Every operation in the table returns `Result<_, ArithmeticError>`, except `neg` and `pow`, which return `Modular<B>`. `Modular::value` and `Modular::modulus` read the parts. `Modular` implements none of the interfaces in M13, since `zero()` could not know its modulus. It has no operators, including `==`. Convert explicitly through `value` to combine it with a `Residue` or a named field.
+
+A `Modular` also has no encoding. Send the `UInt<B>` value and rebuild it with a modulus the receiver already trusts. If the protocol must send the modulus, send it as its own integer and validate it.
+
+### Binary fields
+
+**M24. Target.** `Binary<const F: nat>` with F ≥ 2 is the ring of polynomials over GF(2) modulo one polynomial. Bit i of F is its coefficient of xⁱ. The degree k is `bit_len(F) - 1`. An element is an integer below 2ᵏ with the same reading of bits, stored in `UInt<256 * ((bit_len(F) + 254) / 256)>`.
+
+Addition and subtraction are bitwise exclusive or, and negation is the identity. Multiplication is the carry-free product reduced modulo F. `Binary` implements `Field` with the `inverse` of M18, which returns `None` for an element with no inverse. Only an irreducible F makes it a field, and this is a property to test. `Binary::new` rejects an integer of 2ᵏ or more, `Binary::reduce` reduces it as a polynomial and `Binary::value` returns the stored integer. It has no literals, order, bit operators or conversion to integer arithmetic.
+
+```milkybar
+const AES: u256 = 0x11Bu256;
+type Byte = Binary<AES>;
+
+test "bytes of GF(256)" {
+    let a: Byte = Binary::reduce(0x57u256);
+    let b: Byte = Binary::reduce(0x83u256);
+    assert(Binary::value(a * b) == 0xC1u256);
+    assert(Binary::value(a + b) == 0xD4u256);
+}
+```
+
+A format that numbers bits from the other end, such as GHASH, must reverse them explicitly.
+
+### Canonical encodings
+
+**M25. Target.** The type of a message fixes its encoding. R6 covers integers, arrays, structures, variants and bounded vectors. This rule adds mathematical and opaque types and applies wherever R6 needs a component encoding. There is no type tag, length prefix or padding. For a modulus m define `SIZE = (bit_len(m - 1) + 7) / 8`.
+
+| Type | Bytes | Layout | Reject |
+|---|---:|---|---|
+| Named field with modulus m | SIZE | Canonical representative as an unsigned integer, big-endian unless its declaration says `encoding little_endian` | Any integer of m or more |
+| `Residue<M>` | SIZE for M | Canonical representative, big-endian | Any integer of M or more |
+| `Binary<F>` of degree k | (k + 7) / 8 | Stored integer, big-endian | Any set bit at position k or above |
+| `Rational<I>` | Twice the size of I | Numerator then denominator under R6 | Denominator below 1, terms not lowest, zero not written 0/1 |
+| `Vector`, `Matrix`, `Polynomial`, `Quotient` | Sum of elements | Transparent structures of M8, M9 and M18. Ascending index, row-major for a matrix, ascending power for coefficients. Trailing zeros are included. | Any invalid element |
+| `curve::Point<C>` | 1 + twice the base size | `04`, x, y, when the base has a fixed-size encoding | Another first byte, an invalid coordinate or any pair that `Point::new` rejects |
+| Other opaque structure | Its `Codec::SIZE` | Its `Codec::encode` | As described below |
+
+An opaque type never falls back to the encoding of its fields. Its module provides one by implementing this trait from `std/algebra.mb`. Without it the type cannot occur in a message.
+
+```milkybar
+pub trait Codec {
+    const SIZE: usize;
+    fn encode(value: Self) -> Option<[u8; Self::SIZE]>;
+    fn decode(wire: [u8; Self::SIZE]) -> Option<Self>;
+}
+```
+
+The language supplies `Codec` for every other type whose encoding has one fixed length: `bool`, integers, named fields, `Bytes<N>`, and arrays, distinct types and transparent structures whose components all have a `Codec`. `Bytes<N>` is its N bytes. The supplied `encode` returns the R6 bytes, or `None` if a component does. The supplied `decode` applies the same checks as a delivery. User code cannot replace it. A variant or `Vec` has no `Codec` but remains a valid message under R6. One type has one encoding. For a second format declare a wrapper type.
+
+**Send.** Encode the snapshot at the send position. If any component's `encode` returns `None`, reject the entry at the send site under V1. Nothing is delivered. The identity of `curve::Point` has no encoding, as with the legacy Secp256k1 point.
+
+**Receive.** Process the payload before the receiving computation starts.
+
+1. For a fixed-length type compare the payload length with the type's length. Reject any difference.
+2. Decode components in order. Read the exact length of each and apply the table. Never reduce, normalize or substitute a value.
+3. For an opaque component with a user `Codec`, call `decode`. Reject on `None`. On `Some(v)`, call `encode(v)` and reject unless it returns `Some` of the bytes received.
+4. Reject bytes left over after the last component.
+
+Step 3 means an accepted payload is always the encoding of the value it produced, even if a user `decode` is too permissive. A rejection reports the endpoint, the type and the first bad component under O3 and rejects the entry under R2 or H4. Codec functions are pure. A trap inside one is a trap of the entry.
+
+Two fields with the same modulus have the same bytes but remain incompatible endpoint types, as distinct wrappers do in R6. Encoding keeps secrecy labels, so a send still needs the permission of E3. This rule fixes neither the storage layout nor the legacy encodings of `Scalar`, `Point` and other legacy types.
+
+With `field F = 17u256;`, `field Q = 3329u256;`, `field L = 3329u256 encoding little_endian;` and `struct Reply { s: Q, ok: bool }`:
+
+| Type | Value | Bytes | Rejected bytes |
+|---|---|---|---|
+| `F` | 16 | `10` | `11`, `00 10` |
+| `Q` | 3328 | `0d 00` | `0d 01`, `00` |
+| `L` | 3328 | `00 0d` | `01 0d` |
+| `[F; 2]` | [16, 2] | `10 02` | `10 11`, `10` |
+| `Reply` | s = 258, ok = true | `01 02 01` | `0d 01 01`, `01 02 02` |
+| `Residue<256>` | 255 | `ff` | None of length one |
+| `Residue<257>` | 256 | `01 00` | `01 01` |
+| `Rational<i8>` | −3/4 | `fd 04` | `fa 08`, `03 fc` |
+| `Binary<283>` | 0x57 | `57` | None of length one |
+
+### Three complete programs
+
+**M26. Target.** The following roots use only the constructs above. Their parameters are far too small to be secure. They fix the expected values for C68, C72 and C79.
+
+**Schnorr over a user-defined group.** The group is the subgroup of order 11 in the nonzero integers modulo 23, generated by 2.
+
+```milkybar
+import "std/algebra.mb" as algebra;
+
+field P = 23u256;
+field Zq = 11u256;
+
+opaque struct Element { value: P }
+
+fn member(value: P) -> Option<Element> {
+    if pow(value, 11u256) == 1 {
+        return Option::Some(Element { value: value });
+    }
+    return Option::None;
+}
+
+impl algebra::Equal for Element {
+    fn equal(a: Self, b: Self) -> bool { return a.value == b.value; }
+}
+impl algebra::Additive for Element {
+    fn zero() -> Self { return Element { value: 1 }; }
+    fn add(a: Self, b: Self) -> Self { return Element { value: a.value * b.value }; }
+}
+impl algebra::AdditiveGroup for Element {
+    fn neg(a: Self) -> Self { return Element { value: pow(a.value, 10u256) }; }
+}
+impl algebra::Module for Element {
+    type Scalar = Zq;
+    fn scale(k: Self::Scalar, x: Self) -> Self {
+        return Element { value: pow(x.value, Zq::value(k)) };
+    }
+}
+impl algebra::Group for Element {
+    fn generator() -> Self { return Element { value: 2 }; }
+}
+impl algebra::Codec for Element {
+    const SIZE: usize = P::SIZE;
+    fn encode(value: Self) -> Option<[u8; Self::SIZE]> { return P::encode(value.value); }
+    fn decode(wire: [u8; Self::SIZE]) -> Option<Self> {
+        return match P::decode(wire) {
+            Option::Some(value) => member(value),
+            Option::None => Option::None,
+        };
+    }
+}
+
+fn accepts<T: algebra::Group>(key: T, nonce: T, c: T::Scalar, s: T::Scalar) -> bool {
+    return s * T::generator() == nonce + c * key;
+}
+
+protocol Schnorr {
+    role Prover {
+        secret x = random(Zq);
+        public X = x * Element::generator();
+    }
+    role Verifier { knows Prover.X; }
+
+    step commit {
+        Prover {
+            nonce k = random(Zq);
+            let R = k * Element::generator();
+        }
+        Prover -> Verifier: R;
+    }
+    step challenge {
+        Verifier { let c = random(Zq); }
+        Verifier -> Prover: c;
+    }
+    step respond {
+        Prover { let s = k + c * x; }
+        Prover -> Verifier: s;
+    }
+
+    verify Verifier { assert accepts(X, R, c, s); }
+}
+
+test "fixed transcript" {
+    let g = Element::generator();
+    let x: Zq = 7;
+    let k: Zq = 3;
+    let c: Zq = 5;
+    let key = x * g;
+    let nonce = k * g;
+    assert(accepts(key, nonce, c, k + c * x));
+    assert(!accepts(key, nonce, c, k));
+    assert(Element::encode(nonce) == Option::Some([8u8]));
+    assert(Element::decode([5u8]) == Option::None);
+}
+```
+
+The key is 13, the nonce 8 and the response 3 + 5 · 7 = 5 modulo 11. Both sides of the check are 9. A session with these draws sends `08`, `05` and `05`. The byte `05` is not a valid R because 5 lies outside the subgroup.
+
+**Ring-LWE encryption.** The ring is the polynomials over the integers modulo 97, modulo x⁴ + 1. A one bit becomes the coefficient 48.
+
+```milkybar
+import "std/algebra.mb" as algebra;
+import "std/quotient.mb" as quotient;
+
+field Zq = 97u256;
+struct Negacyclic {}
+
+impl quotient::Modulus for Negacyclic {
+    type Base = Zq;
+    const DEGREE: usize = 4;
+    fn tail() -> [Self::Base; Self::DEGREE] { return [1, 0, 0, 0]; }
+}
+
+type Rq = quotient::Quotient<Negacyclic>;
+
+struct PublicKey { a: Rq, b: Rq }
+struct Noise { r: Rq, e1: Rq, e2: Rq }
+struct Ciphertext { u: Rq, v: Rq }
+
+fn embed(bits: [bool; 4]) -> Rq {
+    let mut coeffs: [Zq; 4] = [0, 0, 0, 0];
+    for i in 0..4 {
+        if bits[i] { coeffs[i] = 48; }
+    }
+    return Rq::from_coeffs(coeffs);
+}
+
+fn encrypt(key: PublicKey, bits: [bool; 4], noise: Noise) -> Ciphertext {
+    return Ciphertext {
+        u: key.a * noise.r + noise.e1,
+        v: key.b * noise.r + noise.e2 + embed(bits),
+    };
+}
+
+fn decrypt(s: Rq, sent: Ciphertext) -> [bool; 4] {
+    let noisy = sent.v - sent.u * s;
+    let mut bits = [false, false, false, false];
+    for i in 0..4 {
+        let c = Zq::value(noisy.coeffs[i]);
+        bits[i] = c > 24 && c < 73;
+    }
+    return bits;
+}
+
+test "encrypt and decrypt" {
+    let s = Rq::from_coeffs([1, 0, -1, 1]);
+    let a = Rq::from_coeffs([12, 85, 3, 40]);
+    let e = Rq::from_coeffs([0, 1, 0, -1]);
+    let key = PublicKey { a: a, b: a * s + e };
+    let noise = Noise {
+        r: Rq::from_coeffs([1, -1, 0, 1]),
+        e1: Rq::from_coeffs([0, 0, 1, 0]),
+        e2: Rq::from_coeffs([1, 0, 0, -1]),
+    };
+    let bits = [true, false, true, true];
+    let sent = encrypt(key, bits, noise);
+    assert(sent.u == Rq::from_coeffs([64, 70, 73, 49]));
+    assert(sent.v == Rq::from_coeffs([16, 48, 7, 89]));
+    assert(Ciphertext::encode(sent) == Option::Some([64u8, 70, 73, 49, 16, 48, 7, 89]));
+    assert(decrypt(s, sent) == bits);
+}
+```
+
+The key has b = [27, 26, 48, 63]. Decryption sees [46, 2, 47, 46] before rounding. With all secret and noise coefficients in {−1, 0, 1}, the error is at most 9 and rounding tolerates 23. In a protocol, `Ciphertext` is an eight-byte message.
+
+**A pairing equation.** The curve is y² = x³ + x modulo 43. It has 44 points and a subgroup of order 11. The pairing maps its second argument (x, y) to (−x, iy) over GF(43²) and runs a Miller loop for 11 = 1011 in binary.
+
+```milkybar
+import "std/algebra.mb" as algebra;
+import "std/curve.mb" as curve;
+import "std/quotient.mb" as quotient;
+
+field Fp = 43u256;
+field Zr = 11u256;
+struct RootOfMinusOne {}
+struct Toy {}
+
+type Fp2 = quotient::Quotient<RootOfMinusOne>;
+type Point = curve::Point<Toy>;
+type Affine = curve::Coordinates<Fp>;
+
+impl quotient::Modulus for RootOfMinusOne {
+    type Base = Fp;
+    const DEGREE: usize = 2;
+    fn tail() -> [Self::Base; Self::DEGREE] { return [1, 0]; }
+}
+
+impl curve::Curve for Toy {
+    type Base = Fp;
+    type Scalar = Zr;
+    const COFACTOR: nat = 4;
+    fn a() -> Self::Base { return 1; }
+    fn b() -> Self::Base { return 0; }
+    fn generator() -> curve::Coordinates<Self::Base> {
+        return curve::Coordinates { x: 4, y: 5 };
+    }
+}
+
+opaque struct Target { value: Fp2 }
+
+impl algebra::Equal for Target {
+    fn equal(a: Self, b: Self) -> bool { return a.value == b.value; }
+}
+impl algebra::Additive for Target {
+    fn zero() -> Self { return Target { value: Fp2::one() }; }
+    fn add(a: Self, b: Self) -> Self { return Target { value: a.value * b.value }; }
+}
+impl algebra::AdditiveGroup for Target {
+    fn neg(a: Self) -> Self { return Target { value: algebra::power(a.value, 10u256) }; }
+}
+impl algebra::Module for Target {
+    type Scalar = Zr;
+    fn scale(k: Self::Scalar, x: Self) -> Self {
+        return Target { value: algebra::power(x.value, Zr::value(k)) };
+    }
+}
+impl algebra::Group for Target {
+    fn generator() -> Self { return Toy::pair(Point::generator(), Point::generator()); }
+}
+
+fn affine(p: Point) -> Affine {
+    return match curve::Point::coordinates(p) {
+        Option::Some(c) => c,
+        Option::None => curve::Coordinates { x: 0, y: 0 },
+    };
+}
+
+fn line(s: Point, t: Point, at: Affine) -> Fp2 {
+    let a = affine(s);
+    let b = affine(t);
+    let mut slope: Fp = 0;
+    if a.x != b.x {
+        slope = (b.y - a.y) / (b.x - a.x);
+    } else {
+        if a.y != b.y { return Fp2::one(); }
+        slope = (3 * a.x * a.x + 1) / (2 * a.y);
+    }
+    return Fp2::from_coeffs([slope * (at.x + a.x) - a.y, at.y]);
+}
+
+fn miller(p: Point, q: Point) -> Fp2 {
+    if p == Point::zero() || q == Point::zero() { return Fp2::one(); }
+    let at = affine(q);
+    let bits = [false, true, true];
+    let mut f = Fp2::one();
+    let mut t = p;
+    for i in 0..3 {
+        f = f * f * line(t, t, at);
+        t = t + t;
+        if bits[i] {
+            f = f * line(t, p, at);
+            t = t + p;
+        }
+    }
+    return algebra::power(f, 168u256);
+}
+
+impl algebra::Pairing for Toy {
+    type Scalar = Zr;
+    type G1 = Point;
+    type G2 = Point;
+    type GT = Target;
+    fn pair(p: Self::G1, q: Self::G2) -> Self::GT { return Target { value: miller(p, q) }; }
+}
+
+fn verified<E: algebra::Pairing>(key: E::G2, hash: E::G1, signature: E::G1) -> bool {
+    return E::pair(signature, E::G2::generator()) == E::pair(hash, key);
+}
+
+test "signature equation" {
+    let g = Point::generator();
+    let x: Zr = 7;
+    let hash = 3 * g;
+    let key = x * g;
+    let signature = x * hash;
+    assert(verified::<Toy>(key, hash, signature));
+    assert(!verified::<Toy>(key, hash, hash));
+    assert(Toy::pair(hash, key) == 10 * Toy::pair(g, g));
+    assert(Toy::pair(hash, key) == Target { value: Fp2::from_coeffs([26, 23]) });
+}
+
+property bilinear(a: Zr, b: Zr) {
+    let g = Point::generator();
+    assert Toy::pair(a * g, b * g) == a * b * Toy::pair(g, g);
+}
+```
+
+The points are hash = (14, 36), key = (23, 8) and signature = (4, 38). The final exponent is (43² − 1)/11 = 168. It removes the vertical lines, which take values in GF(43), so `line` returns one for them. Both sides of the equation are 26 + 23i. The property completes all 121 cases.
+
 ## Events
 
-**H1. Target.** An event protocol declares handlers inside roles. A sequential protocol declares steps. Mixing the two scheduling forms within one protocol is invalid in this draft. Handler inputs are typed and scoped to the handler. The following illustrates a role fragment within a protocol with a declared Coordinator.
+**H1. Target.** An event protocol declares handlers inside roles. A sequential protocol declares steps. Mixing the two scheduling forms within one protocol is invalid in this draft. Either form may declare verification blocks. H16 defines when an event protocol runs them. Handler inputs are typed and scoped to the handler. The following illustrates a role fragment within a protocol with a declared Coordinator.
 
 ```milkybar
 role Worker {
@@ -713,15 +1456,27 @@ Use steps for a known sequence of exchanges. Use events when the next operation 
 **H5. Target.** Compose event protocols by binding named peers of a reusable role template. A template has no identity, state or schedule until instantiated. A module may export a template with `pub`. A protocol is the unit of execution. Nested running protocols, dynamic role creation and shared mutable storage across instances are excluded.
 
 ```ebnf
-template = [ "pub" ], "role", id, "(", [ peers ], ")", roleBody ;
-peers    = "peer", id, { ",", "peer", id } ;
+template = [ "pub" ], "role", id, [ sizes ], "(", [ formals ], ")",
+           [ "where", expr ], roleBody ;
+sizes    = "<", sizeParam, { ",", sizeParam }, ">" ;
+sizeParam = "const", id, ":", "usize" ;
+formals  = formal, { ",", formal } ;
+formal   = "peer", id, [ "[", size, "]" ] | "index", id ;
 instance = "role", id, [ "[", size, "]" ], "=", id, [ "::", id ],
-           "(", [ bindings ], ")", ";" ;
+           [ "<", sizeArg, { ",", sizeArg }, ">" ], "(", [ bindings ], ")", ";" ;
+sizeArg  = integer | id | "(", expr, ")" ;
 bindings = id, "=", endpoint, { ",", id, "=", endpoint } ;
 endpoint = id, [ "[", index, "]" ] ;
+source   = "from", id, [ "[", index, "]" | "[", "*", "]", [ "as", id ] ] ;
+send     = "send", expr, "to", id, [ "[", ( "*" | expr ), "]" ], ";" ;
+update   = "set", id, [ "[", expr, "]" ], "=", expr, ";" ;
+setupImport = "knows", id, [ "[", ( index | "*" ), "]" ], ".", id,
+              "as", id, ":", type, ";" ;
 ```
 
-`roleBody` is the event role body from H1, `size` is a positive constant `usize` expression, and `index` is a constant in range. The additional `[*]` spelling is legal only in a handler's `from` clause. An unindexed role is a singleton. `Worker[1]` in a declaration creates a one-element family addressed as `Worker[0]`. Reject an unindexed family as a send destination or peer binding.
+`roleBody` is the event role body from H1, `size` is a positive constant `usize` expression, and `index` is a constant in range. Here `expr` and `type` are the Target forms. A `sizeArg` is a constant `usize` expression and may be zero unless it is used as a size. A `where` expression ends at the opening body brace, as in G4. `source` belongs to a receive handler, `send` and `update` to a handler body, and `setupImport` to a role body.
+
+The `[*]` spelling names every member of a family. It is legal only in a handler's `from` clause (H10), a send destination (H12) and a setup import (H11). An unindexed role is a singleton. `Worker[1]` in a declaration creates a one-element family addressed as `Worker[0]`. Reject an unindexed family as a send destination. An unindexed family may bind only a formal peer family, such as `peer group[N]`, of the same size. Reject a singleton or a single member bound to a peer family.
 
 ```milkybar
 pub role CounterWorker(peer desk) {
@@ -751,9 +1506,9 @@ protocol Pool {
 }
 ```
 
-**H6. Target.** Resolve all instance names before peer bindings, so forward references are valid. Bind each formal peer exactly once to a concrete endpoint. A template body can name only its own fields, declared peers and lexical module definitions. Expand families by declaration order then ascending index. The profile limit is 1,024 total instances by default and 65,536 under researcher. Custom profiles declare `max_role_instances` from 1 through 65,536. Check the total before allocating state. Each instance has independent setup, persistent storage and rejection status.
+**H6. Target.** Resolve all instance names before peer bindings, so forward references are valid. Bind each formal peer exactly once, to a concrete endpoint or, for a peer family, to a whole family. A family may be bound to its own template's peer. A template body can name only its own fields and setup bindings, setup imports, size parameters, declared index, declared peers and lexical module definitions. The index takes no binding. Expand families by declaration order then ascending index. The profile limit is 1,024 total instances by default and 65,536 under researcher. Custom profiles declare `max_role_instances` from 1 through 65,536. Check the total before allocating state. Each instance has independent setup, persistent storage and rejection status.
 
-**H7. Target.** Compile `from Worker[*]` into a receive for each instance. Validate every internal send against exactly one handler with matching source, destination and semantic payload type. Reject overlapping wildcard and explicit handlers, missing named peers, out-of-range endpoints and incompatible types. An externally supplied delivery still has to match a declared handler. Distinct endpoint names do not make differently typed payloads interchangeable. In Pool, `Desk` accepts a `u64` from either worker. It cannot accept a `bool` on that route.
+**H7. Target.** Treat `from Worker[*]` as a receive for each instance other than the receiver itself. There is no route from an instance to itself. Validate every internal send against exactly one handler with matching source, destination and semantic payload type. Validate a send to `[*]` or to a computed index against every member it can reach. Reject overlapping wildcard and explicit handlers, missing named peers, out-of-range endpoints and incompatible types. An externally supplied delivery still has to match a declared handler. Distinct endpoint names do not make differently typed payloads interchangeable. In Pool, `Desk` accepts a `u64` from either worker. It cannot accept a `bool` on that route.
 
 ### Delivery policies
 
@@ -769,6 +1524,516 @@ Assign supplied events sequence numbers in original input order. Assign generate
 **H9. Target.** Every attempted dispatch counts once, including an unmatched or rejected event. Stop on the first unmatched event, failed entry or exhausted resource, retaining earlier commits. Check for pending events before reporting the dispatch limit. An empty queue on the last permitted event is complete. Pending events at the limit yield an incomplete result with the next endpoint and tick. An undelivered outbox in replay mode is an observation, never a pending event.
 
 With one Desk timeout at tick 7, replay emits one boolean and leaves both counters at zero. FIFO runs Desk, Worker[0], then Desk at tick 7. Worker[0] and Desk each finish at 1, while Worker[1] remains at zero. A limit of two stops before Desk processes the reply.
+
+### Which participant is this?
+
+**H10. Target.** A template may declare one formal `index name`. It is a constant `u64` holding the instance's position in its family, from zero. A singleton has index zero. It is readable in field initializers, handlers and role helpers without an effect. A handler written `from F[*] as name` binds the member index of the envelope's source as an immutable `u64` for that handler. Reject either name if it collides with a field, peer, import, parameter or visible module value.
+
+**The sender index is a claim, not an identity.** It is the source written on the envelope. For a supplied event the host or the adversary wrote it. Matching a route proves only that the named member exists. Neither H7 validation nor FIFO delivery authenticates a supplied event. H11 says what an author must add.
+
+```milkybar
+pub role Numbered(index me, peer desk) {
+    on timeout {
+        send me to desk;
+    }
+}
+
+protocol RollCall {
+    role Worker[3] = Numbered(desk = Desk);
+
+    role Desk {
+        state public last: u64 = 0u64;
+
+        on receive(claim: u64) from Worker[*] as who {
+            assert claim == who;
+            set last = who;
+        }
+    }
+}
+```
+
+| Single event supplied to a fresh replay | Observation |
+|---|---|
+| Timeout to `Worker[2]` | Sends 2 to Desk, `last` stays 0 |
+| Delivery to Desk, source `Worker[2]`, payload 2, no worker ever ran | Commits `last = 2` |
+| Delivery to Desk, source `Worker[1]`, payload 2 | Rejects, `last` stays 0 |
+| Delivery to Desk, source `Worker[3]` | Unmatched event |
+
+The second row is the point. Comparing the payload with the index detects an inconsistent message, never a forged one.
+
+**H11. Target.** To authenticate a sender, an author must do all of the following in the source.
+
+1. Fix a verification key for each member before the run and select it by the sender index.
+2. Sign or MAC a statement that covers a protocol label, the sender index, the whole payload and, where they can vary, the message kind, the receiver and the round. Cover a run identifier if a key outlives one run.
+3. Assert the check before any update, send or release that depends on the message.
+4. Keep the duplicate check of H14. A valid message can be delivered twice.
+
+`knows F[*].name as keys: [T; N];` imports the public setup binding `name` from every member of F, in index order and including the importing instance. `knows p.name as key: T;` imports from one endpoint. The source must be a role-level `public` binding of type T. Reject an import of a `secret` or `state` binding. Evaluate all instances' own setup bindings first, then copy imports once. An initializer cannot read an import. Imports arrive out of band and are never network events, so their correctness is a trust assumption of the run.
+
+The following changes authenticate the holders of [the reconstruction program](#worked-program-threshold-reconstruction). They use its declarations and `import "std/mbs_ed25519.mb" as ed;`, `import "std/hmac_sha256.mb" as hmac;` and `import "std/sha256.mb" as sha;`. First the shared definitions.
+
+```milkybar
+struct SignedShare { raw: u256, sig: [u8; 64] }
+
+fn share_statement(member: u64, share: F) -> bytes {
+    let label: [u8; 32] = b"milkybar/example/signed-share/v1";
+    let mut head: [u8; 32] = [0u8; 32];
+    head[0] = member as u8;
+    head[1] = to_u256(share) as u8;
+    let mut s = sha::sha256_init();
+    s = sha::sha256_update_arr32(s, label);
+    s = sha::sha256_update_arr32(s, head);
+    return hmac::bytes32(sha::sha256_final(s));
+}
+```
+
+Then the replacement body of `ShareHolder`.
+
+```milkybar
+secret sk: [u8; 32] = random([u8; 32]);
+public vk: [u8; 32] = declassify(ed::mbs_ed25519_pk(sk), "published key");
+state public share: F = dealt_share(me);
+
+on timeout {
+    let sig = ed::mbs_ed25519_sign(sk, share_statement(me, share));
+    send SignedShare {
+        raw: to_u256(share),
+        sig: declassify(sig, "published signature"),
+    } to combiner;
+}
+```
+
+Finally `Collector` gains the import and checks the signature before its existing duplicate check.
+
+```milkybar
+knows holders[*].vk as keys: [[u8; 32]; N];
+
+on receive(m: SignedShare) from holders[*] as j {
+    let parsed = F::from_u256(m.raw);
+    assert parsed.ok;
+    assert ed::mbs_ed25519_verify(keys[j], share_statement(j, parsed.v), m.sig);
+    assert !is_some(shares[j]);
+    set shares[j] = Option::Some(parsed.v);
+    if filled(shares) == T {
+        set opened = Option::Some(secret_at_zero(shares));
+    }
+}
+```
+
+There is one message kind, one receiver and one round, and the keys are drawn afresh in each run, so the statement needs no more fields. One byte each suffices because an index is at most 15 and a share at most 16. A larger family or field must encode every byte. A forged delivery naming `Holder[4]` with share 0 and 64 zero signature bytes now rejects. So does one signed with another holder's key. Authentication identifies the member that signed. It does not make that member honest or its share correct.
+
+### Sending to a family
+
+**H12. Target.** `send e to F[*];` evaluates e once, then stages one message for each member of F in ascending index order. It omits the sending instance when that instance belongs to F. `send e to F[i];` evaluates e, then the `u64` index i, and stages one message. An index outside the family traps, or is a source error if it is constant. An executed send whose destination is the sending instance also traps. Record an instance's own contribution directly in its state. Handler sends may appear in conditionals and in loops bounded under H18. A sent value must be public or released under E3, so a received payload is public.
+
+All staged messages belong to the entry's outbox. They commit together under V1 or none is released. Under FIFO they receive consecutive sequence numbers in stage order. The statement itself costs no extra dispatch. Each delivery costs one dispatch when it is attempted, so under FIFO a send by one member to its whole family of n adds n − 1. Under replay it adds none.
+
+A family send is a set of separate messages, not an agreed broadcast. An adversary can deliver different values to different members, or to some and not others. A protocol that needs agreement must check it.
+
+```milkybar
+pub role Announcer<const N: usize>(peer group[N]) {
+    state public heard: u64 = 0u64;
+
+    on timeout {
+        send now() to group[*];
+    }
+
+    on receive(tick: u64) from group[*] {
+        set heard = heard + 1u64;
+    }
+}
+
+protocol Notice {
+    role Node[4] = Announcer<4>(group = Node);
+}
+```
+
+| One timeout to `Node[1]` at tick 5 | Observation |
+|---|---|
+| Replay | One dispatch. Outputs of 5 to `Node[0]`, `Node[2]` and `Node[3]`, in that order |
+| FIFO | Four dispatches. `heard` is 1, 0, 1, 1 by index |
+| FIFO with limit 2 | Incomplete after `Node[0]`, next is `Node[2]` at tick 5 |
+| Either policy with `assert false;` after the send | One dispatch, no outputs, nothing enqueued |
+
+### Family sizes and thresholds
+
+**H13. Target.** A template is general in its `const` size parameters. It states their constraints in one `where` clause, a pure boolean constant expression over those parameters and module constants. `where` is part of composition. Evaluate it for every instance declaration in every build and execution mode, unlike a runtime contract under F2. A protocol fixes each size with a constant expression in the source. No invocation option changes it. Compare sizes as `usize` in a `where` clause or a type. Elsewhere in a role or verification body a size constant is a `u64` value, as M10 does for loop bounds.
+
+Check a composition in this order. Any failure is a source or profile error that allocates no state, consumes no draw and dispatches nothing.
+
+1. Evaluate size arguments and family sizes. Overflow or a zero family size is an error.
+2. Evaluate each `where` clause. A false or failed evaluation is an error at the instance declaration, related to the clause.
+3. Compare each peer family's declared size with the bound family.
+4. Check the total instance count and the limits of H18 against the profile.
+5. Resolve routes under H7.
+
+For `Collector<const N: usize, const T: usize>` below, `where 1 <= T && T <= N && N <= 16` covers the threshold and also keeps every evaluation point nonzero in the 17-element field. A member at point 17 would hold the secret itself.
+
+| Instance declaration, with five holders | Result |
+|---|---|
+| `Collector<5, 3>(holders = Holder)` | Accepted |
+| `Collector<5, 5>(holders = Holder)` | Accepted, every share is needed |
+| `Collector<5, 0>(holders = Holder)` | `where` is false |
+| `Collector<5, 6>(holders = Holder)` | `where` is false |
+| `Collector<4, 3>(holders = Holder)` | Peer family size 4, bound family size 5 |
+
+### One slot per sender
+
+**H14. Target.** Collect one value per member in a fixed array of options, `[Option<T>; N]`, initialized to `[Option::None; N]`. This uses the array and variant rules T2 and T4. No separate collection type is needed. The bound is N and every slot has a value from setup on.
+
+`set slots[i] = v;` stages the array with element i replaced and all others unchanged. The index is a `u64`. An index outside the array traps. Under E6 it is one update to the field `slots`, whatever the index. Later reads in the entry see the staged array.
+
+A slot is empty exactly when it is `Option::None`. Assignment to a full slot is legal and replaces it, so a handler that must reject duplicates asserts that the slot is empty before assigning. A handler that must tolerate them tests the slot and does nothing. A rejection stops the run under H9, whereas a tolerated duplicate is an ordinary dispatch. Count full slots instead of keeping a separate counter, which could disagree. Filling an empty slot raises the count by exactly one. An equality test against the threshold made only after such an assignment therefore holds at most once in a run. A tolerating handler must skip that test for a duplicate.
+
+| `slots: [Option<u8>; 3]` before | Delivery | Asserting handler | Tolerating handler |
+|---|---|---|---|
+| None, None, None | 7 from member 1 | None, 7, None | None, 7, None |
+| None, 7, None | 7 from member 1 again | Rejects, slots unchanged | Commits, slots unchanged |
+| None, 7, None | 8 from member 1 | Rejects, slots unchanged | Commits, slots unchanged |
+
+### Draws in handlers
+
+**H15. Target.** `random(T)` is legal as the complete initializer of a role-level binding or of a local binding in a handler body. It is invalid in a helper, an assertion, a larger expression, a verification block or a `where` clause. The drawn value is secret. Releasing it follows E3.
+
+A run has one ordered stream of 64-byte draw slots. Each executed draw consumes the next whole slot, whatever its type, and derives its value from that slot alone. Setup draws come first, in the expansion order of H6 and then declaration order. Handler draws follow in dispatch order, then evaluation order within the entry. There is no stream per instance and no discarded candidate.
+
+| Type | Value taken from the slot |
+|---|---|
+| `bool` | Low bit of the first byte |
+| Fixed integer of B ≤ 512 bits | First B/8 bytes, decoded as in R6 |
+| `Bytes<N>` or `[u8; N]`, 1 ≤ N ≤ 64 | First N bytes |
+| Named field | All 64 bytes as an unsigned big-endian integer, reduced modulo the field's modulus |
+| Distinct wrapper | The value for its underlying type |
+| Existing group and primitive types | Their established derivation from the start of the slot |
+
+Any other type is unsupported before execution. Draw its components separately. The field reduction differs from uniform by less than 2⁻²⁵⁶ because a modulus is below 2²⁵⁶.
+
+A seeded run starts one fresh `sha256-ctr-drbg-v1` stream (F7), separate from any property's. Slot k is its bytes 64k through 64k + 63. The replay record holds the generator ID and seed, or the consumed slots in order. It reveals every secret the run drew, so treat it as secret. Replaying with too few recorded slots stops the run as an exhausted resource. Never substitute a default.
+
+A handler that later rejects or traps keeps the slots of the draws it executed consumed. Its drawn values are discarded with its pending state and never published. Draws after the failing point were not executed and consume nothing. An unmatched event or invalid payload consumes nothing. Interpreter and VM must report the same consumed count for every entry, including failed ones.
+
+```milkybar
+role Sampler {
+    state public kept: u64 = 0u64;
+    state secret last: u8 = 0u8;
+
+    on receive(keep: bool) from Desk {
+        let first = random(u8);
+        if keep {
+            let second = random(u8);
+            set last = second;
+        }
+        assert keep;
+        set kept = kept + 1u64;
+    }
+}
+```
+
+For the all-zero seed the first bytes of slots 0 through 4 are 44, 151, 147, 21 and 183. As other types slot 0 is `false`, 11,316 as a `u16` and 9 in the 17-element field.
+
+| Payloads in order | Slots consumed by each entry | Final state |
+|---|---|---|
+| true, true, false | 0 and 1, 2 and 3, then 4 before rejecting | `kept` 2, `last` 21, five slots consumed |
+| false, true, true | 0 before rejecting, then the run stops | `kept` 0, `last` 0, one slot consumed |
+
+### Accepting runs
+
+**H16. Target.** An event protocol states acceptance with the existing `verify Role { ... }` block. The block names a declared role or family. For a family it runs once for every member. The body reads that instance's committed persistent fields, module definitions and pure functions. An unnamed global verification block is invalid in an event protocol.
+
+A run is **complete** when its queue is empty and every dispatched entry succeeded. Only a complete run is verified. Run verification blocks in declaration order, then ascending index, each as an entry under V1. These entries are not dispatches and do not count against the event limit. A false assertion rejects that instance and skips its later blocks. Other instances are still verified. A trap or exhausted resource stops verification.
+
+An instance **accepts** when the run is complete and all of its verification blocks succeed. A run is **accepting** when it is complete, at least one instance is verified and every verified instance accepts. Report both levels. When an adversary plays some members, read the results of the others. Satisfying the condition partway through a run is not acceptance.
+
+| Run | Verification | Instance result | Run result | `execute` stage |
+|---|---|---|---|---|
+| Complete, every block succeeds | Runs | Accepts | Accepting | `passed` |
+| Complete, some block is false | Runs | Accepts or rejects, each reported | Not accepting | `failed` |
+| Complete, no `verify` declared | None | No claim | Complete without an acceptance condition | `passed` |
+| Event limit reached with pending events | Skipped | Undecided | Incomplete, with next endpoint and tick | `incomplete` |
+| Unmatched event, rejected entry or trap | Skipped | Undecided | Stopped, with dispatch number, endpoint and cause | `failed` |
+| Resource exhausted | Skipped | Undecided | Stopped, with the limit | `limited` |
+
+A trap or exhaustion during verification makes the run stopped, with the stage status of the matching row. Instances already decided keep their result and the rest are undecided. Stopped and incomplete runs keep earlier commits and report them as observations. Neither is ever an accepting run, and no instance accepts unless dispatch completed. Under O2 an accepting run is one execution, never a protocol verdict.
+
+In `replay-v1` every prefix of the dispatch order is itself a complete schedule of a shorter event list. An analysis must therefore consider each prefix, so a later failure cannot hide an earlier acceptance. A FIFO run has no such property because its queue is not under the supplier's control.
+
+### Steps and families
+
+**H17. Target.** A sequential protocol cannot declare a family or instantiate a template. Reject it at the instance declaration, relate the first step and direct the author to handlers. A step has one named sender, one named receiver and one binding per message name (R5) in one fixed order (R3). A family would need indexed bindings, an entry order between members and a meaning for a member that never answers. Handlers already define all three. Write a fixed set of step participants as separate roles.
+
+For example, `role Worker[2] = CounterWorker(desk = Desk);` in a protocol that also declares `step report { ... }` is invalid. Removing the step makes the declaration valid.
+
+### Bounds
+
+**H18. Target.** Every construct above has a bound known before execution. Check the static ones during composition. For a static maximum, add along a path, take the larger branch of a conditional and multiply by the iteration count of a loop. A loop containing a send or draw must have constant bounds.
+
+| Construct | Bound |
+|---|---|
+| Instances | `max_role_instances` (H6) |
+| Per-sender slots | N options in each instance that declares them, within the profile's layout limits |
+| Setup imports | One value per member of the named family, copied once |
+| Messages staged by one entry | Static maximum, at most `max_entry_sends`. A send to `[*]` counts each destination |
+| Draws in one entry | Static maximum, at most `max_entry_draws`, 64 bytes each |
+| Dispatches | The event limit L (H8) |
+| Recorded messages | At most L × the largest static send count |
+| Pending deliveries in FIFO | At most the supplied events plus the recorded messages |
+| Draw slots in a run | Setup draws plus L × the largest static draw count |
+| Verification entries | Verification blocks × members of the named role |
+
+| Limit | Default | Researcher | Custom profile |
+|---|---:|---:|---|
+| `max_entry_sends` | 4,096 | 262,144 | 1 through 262,144 |
+| `max_entry_draws` | 256 | 4,096 | 1 through 4,096 |
+
+Under the defaults a run therefore records at most 10,000 × 4,096 = 40,960,000 messages. The commit-then-reveal program below dispatches 2n² − n events for n parties. Seventy parties need 9,730 dispatches and complete under the default limit. Seventy-one need 10,011 and are incomplete.
+
+### Worked program: threshold reconstruction
+
+This complete root reconstructs a secret from any T of N Shamir shares. The dealt polynomial is x² + 3x + 10 over the 17-element field, so the secret at zero is 10. It is written in the source to make the trace reproducible. A real dealer draws its coefficients. Member i holds the value at i + 1. Shares are public here because reconstruction opens them.
+
+```milkybar
+const HOLDERS: usize = 5;
+const THRESHOLD: usize = 3;
+
+field F = 17u256;
+
+fn is_some<V>(slot: Option<V>) -> bool {
+    return match slot {
+        Option::Some(v) => true,
+        Option::None => false,
+    };
+}
+
+fn filled<V, const N: usize>(slots: [Option<V>; N]) -> u64 {
+    let mut n = 0u64;
+    for i in 0..N {
+        if is_some(slots[i]) {
+            n = n + 1u64;
+        }
+    }
+    return n;
+}
+
+fn share_or_zero(slot: Option<F>) -> F {
+    return match slot {
+        Option::Some(v) => v,
+        Option::None => 0,
+    };
+}
+
+fn point(i: u64) -> F {
+    return F::reduce((i + 1u64) as u256);
+}
+
+fn dealt_share(i: u64) -> F {
+    let x = point(i);
+    return (x + 3) * x + 10;
+}
+
+fn secret_at_zero<const N: usize>(shares: [Option<F>; N]) -> F {
+    let mut total: F = 0;
+    for i in 0..N {
+        if is_some(shares[i]) {
+            let mut num: F = 1;
+            let mut den: F = 1;
+            for j in 0..N {
+                if j != i && is_some(shares[j]) {
+                    num = num * point(j);
+                    den = den * (point(j) - point(i));
+                }
+            }
+            total = total + share_or_zero(shares[i]) * num / den;
+        }
+    }
+    return total;
+}
+
+pub role ShareHolder(index me, peer combiner) {
+    state public share: F = dealt_share(me);
+
+    on timeout {
+        send to_u256(share) to combiner;
+    }
+}
+
+pub role Collector<const N: usize, const T: usize>(peer holders[N])
+    where 1 <= T && T <= N && N <= 16
+{
+    state public shares: [Option<F>; N] = [Option::None; N];
+    state public opened: Option<F> = Option::None;
+
+    on receive(raw: u256) from holders[*] as j {
+        let parsed = F::from_u256(raw);
+        assert parsed.ok;
+        assert !is_some(shares[j]);
+        set shares[j] = Option::Some(parsed.v);
+        if filled(shares) == T {
+            set opened = Option::Some(secret_at_zero(shares));
+        }
+    }
+}
+
+protocol Reconstruct {
+    role Holder[HOLDERS] = ShareHolder(combiner = Combiner);
+    role Combiner = Collector<HOLDERS, THRESHOLD>(holders = Holder);
+
+    verify Combiner { assert is_some(opened); }
+}
+```
+
+The shares are 14, 3, 11, 4 and 16 by index. With FIFO and timeouts to `Holder[0]`, `Holder[2]` and `Holder[4]` at ticks 1, 2 and 3, the run is accepting.
+
+| Dispatch | Tick | Event | Effect |
+|---:|---:|---|---|
+| 1 | 1 | Timeout to `Holder[0]` | Sends 14 |
+| 2 | 1 | 14 from `Holder[0]` | One share |
+| 3 | 2 | Timeout to `Holder[2]` | Sends 11 |
+| 4 | 2 | 11 from `Holder[2]` | Two shares |
+| 5 | 3 | Timeout to `Holder[4]` | Sends 16 |
+| 6 | 3 | 16 from `Holder[4]` | Three shares, `opened` is 10 |
+
+The adversary supplies these deliveries to Combiner under replay, one per tick, each on a fresh run.
+
+| Supplied sources and shares | Result |
+|---|---|
+| `Holder[0]` 14, `Holder[2]` 11, `Holder[2]` 11, `Holder[4]` 16 | Stopped at dispatch 3 by the duplicate check. Two shares are kept, `opened` is None, the fourth event is not dispatched and nothing accepts |
+| `Holder[0]` 14, `Holder[2]` 11 | Complete. Verification of Combiner is false, so not accepting |
+| `Holder[0]` 14, `Holder[2]` 11, forged `Holder[4]` 0 | Complete and accepting, with the wrong secret 4 |
+| Forged `Holder[4]` 0, then the genuine `Holder[4]` 16 | Stopped at dispatch 2. The forgery took the slot |
+
+The last two rows follow from H10. The duplicate check stops one member from counting twice. It does not establish who sent a share. With the changes in H11 both forged deliveries reject at the signature check, before the slot is written.
+
+### Worked program: commit then reveal
+
+In this complete root each party commits to a drawn byte and opens it only after holding every commitment. The commitment covers the owner's index, so copying another party's commitment does not help.
+
+```milkybar
+import "std/sha256.mb" as sha;
+
+const PARTIES: usize = 3;
+
+type Commitment = distinct [u8; 32];
+struct Opening { value: u8, blind: [u8; 32] }
+
+fn is_some<V>(slot: Option<V>) -> bool {
+    return match slot {
+        Option::Some(v) => true,
+        Option::None => false,
+    };
+}
+
+fn filled<V, const N: usize>(slots: [Option<V>; N]) -> u64 {
+    let mut n = 0u64;
+    for i in 0..N {
+        if is_some(slots[i]) {
+            n = n + 1u64;
+        }
+    }
+    return n;
+}
+
+fn commit_to(owner: u64, value: u8, blind: [u8; 32]) -> Commitment {
+    let label: [u8; 32] = b"milkybar/example/commit-reveal/1";
+    let mut head: [u8; 32] = [0u8; 32];
+    head[0] = owner as u8;
+    head[1] = value;
+    let mut s = sha::sha256_init();
+    s = sha::sha256_update_arr32(s, label);
+    s = sha::sha256_update_arr32(s, head);
+    s = sha::sha256_update_arr32(s, blind);
+    return Commitment(sha::sha256_final(s));
+}
+
+fn holds(slot: Option<Commitment>, candidate: Commitment) -> bool {
+    return match slot {
+        Option::Some(c) => c == candidate,
+        Option::None => false,
+    };
+}
+
+fn open_value(value: u8) -> u8 {
+    return declassify(value, "every commitment is fixed");
+}
+
+fn opening(value: u8, blind: [u8; 32]) -> Opening {
+    return Opening {
+        value: open_value(value),
+        blind: declassify(blind, "every commitment is fixed"),
+    };
+}
+
+pub role Member<const N: usize>(index me, peer group[N])
+    where 2 <= N && N <= 256
+{
+    state secret mine: u8 = 0u8;
+    state secret mask: [u8; 32] = [0u8; 32];
+    state public commits: [Option<Commitment>; N] = [Option::None; N];
+    state public values: [Option<u8>; N] = [Option::None; N];
+
+    on timeout {
+        assert !is_some(commits[me]);
+        let v = random(u8);
+        let r = random([u8; 32]);
+        let own = declassify(commit_to(me, v, r), "hiding commitment");
+        set mine = v;
+        set mask = r;
+        set commits[me] = Option::Some(own);
+        send own to group[*];
+        if filled(commits) == N {
+            set values[me] = Option::Some(open_value(v));
+            send opening(v, r) to group[*];
+        }
+    }
+
+    on receive(c: Commitment) from group[*] as j {
+        assert !is_some(commits[j]);
+        set commits[j] = Option::Some(c);
+        if filled(commits) == N {
+            set values[me] = Option::Some(open_value(mine));
+            send opening(mine, mask) to group[*];
+        }
+    }
+
+    on receive(o: Opening) from group[*] as j {
+        assert filled(commits) == N;
+        assert !is_some(values[j]);
+        assert holds(commits[j], commit_to(j, o.value, o.blind));
+        set values[j] = Option::Some(o.value);
+    }
+}
+
+protocol CommitReveal {
+    role Party[PARTIES] = Member<PARTIES>(group = Party);
+
+    verify Party { assert filled(values) == PARTIES; }
+}
+```
+
+Both the timeout and the commitment handler test for the last commitment, because a party may receive the others' commitments before its own timeout. With FIFO, the all-zero seed and a timeout to each party at tick 0, the run takes 15 dispatches.
+
+| Dispatches | Events | Effect |
+|---|---|---|
+| 1–3 | Timeouts to `Party[0]`, `Party[1]`, `Party[2]` | Each consumes two slots and sends two commitments. The values are 44, 147 and 183 |
+| 4–6 | `Party[0]`'s commitment to 1 and 2, then `Party[1]`'s to 0 | Recorded |
+| 7 | `Party[1]`'s commitment to 2 | `Party[2]` holds all three and opens 183 |
+| 8 | `Party[2]`'s commitment to 0 | `Party[0]` opens 44 |
+| 9 | `Party[2]`'s commitment to 1 | `Party[1]` opens 147 |
+| 10–11 | Opening of 183 to 0 and 1 | Recorded |
+| 12–13 | Opening of 44 to 1 and 2 | Recorded |
+| 14–15 | Opening of 147 to 0 and 2 | Recorded, queue empty |
+
+Every party holds 44, 147, 183 and accepts. The commitments begin `c46d2508`, `d1e95194` and `80181eee`. Six slots were consumed. With an event limit of 14 the run is incomplete with `Party[2]` next at tick 0. No party accepts, although `Party[0]` and `Party[1]` already hold all three values.
+
+Under replay an adversary plays `Party[0]` and `Party[2]` against `Party[1]`. Each run starts with the all-zero seed and a timeout to `Party[1]` at tick 0, which draws 44. The adversary commits as `Party[0]` to value 9 with 32 blinding bytes of `11`, giving a commitment beginning `a453b971`. As `Party[2]` it commits to value 5 with bytes of `22`, giving `a30fb52e`.
+
+| Deliveries to `Party[1]`, one per tick from tick 1 | Result |
+|---|---|
+| `Party[0]` commits, then opens 9 | Stopped at dispatch 3. Only two of three commitments are held and `Party[1]` has revealed nothing |
+| Both commit, then `Party[0]` opens 10 with the same blinding bytes | Stopped at dispatch 4. The opening does not match and only `Party[1]`'s own value is recorded |
+| `Party[0]` commits, `Party[2]` copies `Party[1]`'s commitment, then its opening | Stopped at dispatch 4. The recomputed commitment uses index 2 and does not match |
+| Both commit, then open 9 and 5 | Complete after five dispatches. `Party[1]` accepts with 9, 44, 5. `Party[0]` and `Party[2]` never ran and reject, so the run is not accepting |
+
+The third run reuses `Party[1]`'s own opening, which it sent at dispatch 3. A party that never opens leaves `Party[1]` rejecting in a complete run. As in the previous program, sources are unauthenticated. Add H11 before treating a recorded value as a particular party's choice.
 
 ## Properties
 
@@ -1039,6 +2304,23 @@ Use each case as a separate test. Unless stated otherwise each mutation starts f
 | C34 | Target · M8 | Multiply shapes 2 × 0 and 0 × 3 over u64 | Shape 2 × 3 with six zeros |
 | C35 | Target · M9 | Evaluate [2, 3, 1] at 4, then ask for the degree of [0, 0, 0] | Value 30 and absent degree respectively |
 | C36 | Target · M9 | Multiply capacities 3 and 4 into an expected capacity 5 | Type error, required capacity 6 |
+| C63 | Target · M5, M12 | Reduce 18446744073709551621 into `Residue<18446744073709551616>`, then declare `[bool; 18446744073709551616]` | Value 5. The array length is outside `usize`. |
+| C64 | Target · M12 | In a function generic over N and M return a `Polynomial<T, N + M - 1>` as `Polynomial<T, M - 1 + N>`, then as `Polynomial<T, 2 * (N + M - 1) / 2>` | First accepted. Second is a type error at the definition, before any use. |
+| C65 | Target · M13 | Delete the `AdditiveGroup` implementation of Element in the Schnorr program | Reject its `Module` implementation, naming the missing `AdditiveGroup` |
+| C66 | Target · M14 | Beside a local trait `Show` implemented for every `Residue<M>`, implement it for `Residue<12>`. Separately write `impl<T: algebra::Ring> Show for T`. | Overlapping implementations at both sites. Then an invalid implementing type. |
+| C67 | Target · M14 | Evaluate `Two::depth()`. Then add `fn deeper<U: Depth>() -> u64 { return U::depth(); }` and make the `Nest<T>` body return `deeper::<Nest<Nest<T>>>()`. | Value 2. Then a resource-limit error at nesting 64, naming the instance. |
+| C68 | Target · M16, M26 | Run the Schnorr program test, then replace `c * key` in `accepts` with `nonce * key` | Key 13, nonce 8, response 5, both sides 9. Then a type error at `*`. |
+| C69 | Target · M16, M17 | Compare two values of an `opaque struct` that has no `Equal` implementation. Separately implement `algebra::Additive` for `u64`. | No equality on an opaque type. Then an implementation the module does not own. |
+| C70 | Target · M18 | Run the extension arithmetic test, then evaluate `NotAField::one() / NotAField::from_coeffs([-4, 1])` | Coefficients [13, 7] and [0, 6], absent inverse. Then a trap at `/`. |
+| C71 | Target · M19 | On Toy call `Point::new` with (4, 5), (4, 6) and (0, 0) | A point, then `None` off the curve, then `None` for a point of order 2 |
+| C72 | Target · M20, M26 | Run the pairing test and enumerate `bilinear` | Both sides 26 + 23i, 121 completed cases |
+| C73 | Target · M21 | Run one Schnorr session under a Ristretto255 `group` line, then with the types and generator of `std/groups/ristretto255.mb` and the same scalar values | Identical message bytes and verification. The scalars are 32 bytes, little-endian. |
+| C74 | Target · M22 | Run the 257-bit modulus test. Then use a modulus M where M − 1 needs 4,097 bits under default. | x · x = 1 with a 33-byte encoding. Then a resource limit, 4,097 bits requested against 4,096. |
+| C75 | Target · M23 | Add 30 and 9 modulo 35 as `Modular<256>` values, then add 30 modulo 35 to 9 modulo 33 | Value 4. Then `ModulusMismatch` with no arithmetic. |
+| C76 | Target · M24 | Run the GF(256) test, invert 0x53, then invert 3 in `Binary<5>` | 0xC1 and 0xD4, then 0xCA. Then `None`, since x² + 1 = (x + 1)² over GF(2). |
+| C77 | Target · M25 | Encode every value in the M25 table and deliver every rejected payload | Exact bytes. Each rejected payload rejects before the receiving computation. |
+| C78 | Target · M25 | Deliver `05`, `17` and `1f` as R in the Schnorr program. Then make `Element::decode` call `member(P::reduce(wire[0]))` and deliver `1f` again. Separately send the identity of `curve::Point`. | All three reject. `1f` still rejects, since 31 reduces to 8 and re-encodes as `08`. The send rejects its entry. |
+| C79 | Target · M18, M25, M26 | Run the ring-LWE test and send the ciphertext | Bits recovered, eight bytes `40 46 49 31 10 30 07 59` |
 
 ### Coverage and diagnostics
 
@@ -1075,6 +2357,16 @@ Use each case as a separate test. Unless stated otherwise each mutation starts f
 | C60 | Preview · O7 | Read a valid legacy entry artifact using its existing command | Same outcome, no rewritten bytes |
 | C61 | Preview · O8 | Change one byte of an inventoried payload | Reject before execution and preserve the active build |
 | C62 | Preview · O9 | Supply an unknown bundle version containing a familiar inner manifest | Unsupported bundle, no fallback |
+| C80 | Target · H10, H11 | In Reconstruct, forge `Holder[4]` with share 0 after genuine shares 14 from 0 and 11 from 2. Repeat with the H11 changes, genuine signatures and 64 zero signature bytes on the forgery. | First binds index 4 and opens 4. Second rejects the forgery at the signature check with slot 4 empty. |
+| C81 | Target · H7, H12 | Send one timeout to `Node[1]` in Notice in both policies. Add `assert false;` after the send. Separately deliver from `Node[1]` to itself. | Outputs to 0, 2, 3 in order. One dispatch in replay, four in FIFO. No output after the failed assertion. The self delivery is unmatched. |
+| C82 | Target · H5, H13 | Instantiate `Collector` for five holders with thresholds 0, 1, 5 and 6, then with N = 4 | 1 and 5 accepted. 0 and 6 fail `where`, 4 fails the peer family size, all before allocation or draws. |
+| C83 | Target · H14 | Deliver 7 then 8 from member 1 to an empty three-slot array, with asserting and tolerating handlers | Asserting handler rejects the second. Tolerating handler commits it. Slots are None, 7, None in both. |
+| C84 | Target · E6, E7, H15 | Run Sampler with the all-zero seed on true, true, false, then on false, true, true | Five slots consumed, `kept` 2, `last` 21. Then one slot consumed, `kept` 0, run stopped. |
+| C85 | Target · H16 | Run CommitReveal in FIFO with limits 15 and 14, then supply the replay in which the adversary opens 9 and 5 | Accepting. Incomplete with nobody accepting. Complete with only `Party[1]` accepting. |
+| C86 | Target · H17 | Add a step to Pool | Reject the Worker instance declaration and relate the step |
+| C87 | Target · H18 | Compose CommitReveal under custom profiles with `max_entry_sends` 3 and 4. Run 70 and 71 parties in FIFO at the default event limit. | 3 is rejected with required capacity 4, and 4 is accepted. Complete in 9,730 dispatches, then incomplete at 10,000. |
+| C88 | Target · H10, H14, H16 | Run Reconstruct in FIFO with timeouts to holders 0, 2 and 4. Separately replay shares from 0, 2, 2 and 4. | Six dispatches, `opened` 10, accepting. The duplicate stops the replay at dispatch 3 with two shares and `opened` None. |
+| C89 | Target · H12, H14–H16 | Run CommitReveal in FIFO with the all-zero seed. Separately replay an opening before the last commitment, then one with value 10 against a commitment to 9. | Values 44, 147, 183 after 15 dispatches. Both replays stop at the opening, at dispatches 3 and 4, and never record the opened value. |
 
 ## Draft 0.3 decisions
 
