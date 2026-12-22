@@ -144,7 +144,9 @@ pub fn to_json(
 }
 
 pub fn direct_to_json(direct: &Direct, a: &Artifacts, profile: &Profile) -> Result<String, String> {
-    direct.recordable().map_err(|d| d.message)?;
+    if let Some(refused) = direct.unrecorded().first() {
+        return Err(refused.message.clone());
+    }
     let name = |(name, at): &(String, milkybar_lang::Span)| Ident {
         name: name.clone(),
         span: Span::new(at.start, at.end),
@@ -175,8 +177,8 @@ pub fn direct_to_json(direct: &Direct, a: &Artifacts, profile: &Profile) -> Resu
         bytes_capacity: 1,
         backend: direct.backend,
         curve,
-        threat: None,
-        goals: Vec::new(),
+        threat: direct.recorded.threat.clone(),
+        goals: direct.recorded.goals.clone(),
         primitives: Vec::new(),
         psks: Vec::new(),
     };

@@ -2788,6 +2788,13 @@ initialized without a draw, as `Declaration::Value`, and records `reveal A -> B:
 `Send::reveal`. Only the protocol of the root module is planned. One in an imported module is
 type-checked, but the messages it sends are judged only where it is the root.
 
+Threats and goals. `preview/parse/goal.rs` reads the `threat` block and the goals, and `Protocol`
+keeps them in source order (J1). Their words are contextual. A mistake in the grammar is one of
+`M0101` and `M0104` to `M0106`, and `after step`, `forward` and `healing` are `L0460`. An unknown step
+is reported while its name is at hand. `check/goal.rs` resolves every other name in the final scope
+of its role (J3): `M0304`, `M0802` and, for a value of two types, `M0401`. The expression of `never`
+is checked as an assertion of a global `verify`. No verdict is given here.
+
 Groups. A `group` line (M21) loads `std/groups/ristretto255.mb` or `std/groups/secp256k1.mb`
 (`preview::Curve`), and only in that protocol do `Scalar` and `Point` name its two types. `Scalar` is a `field`, so its
 operators and literals are those of any field. `check/group.rs` turns each operator on a

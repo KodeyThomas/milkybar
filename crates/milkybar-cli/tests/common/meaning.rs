@@ -1,12 +1,15 @@
 use std::fmt::Debug;
 
 use milkybar_convert::print;
+use milkybar_core::ast::StepItem;
 use milkybar_core::drbg::Sha256CtrDrbg;
 use milkybar_core::{analyzer, parser, span};
 use milkybar_lang::{Diagnostic, InterpOptions, Severity, codes};
 use milkybar_proto::drive::{self, Abort, Interp, Session, interpret};
 use milkybar_proto::plan::{Global, Program, Sequence, legacy};
-use milkybar_proto::{Channel, DRAW_LEN, Draw, EntryKind, Message, Role, generate};
+use milkybar_proto::{
+    AssertKind, AssertSite, Channel, DRAW_LEN, Draw, EntryKind, Message, Role, generate,
+};
 use milkybar_source::scan::scan;
 use milkybar_vm::verifier::ISA_VERSION;
 use rand_core::RngCore;
@@ -70,6 +73,7 @@ struct Finding {
 impl Finding {
     fn new(source: &str, code: &'static str, error: bool, start: usize, end: usize) -> Self {
         let name = source.get(start..end).unwrap_or_default();
+        let name = name.replace(['(', ')'], " ");
         Self {
             code,
             error,
@@ -169,6 +173,10 @@ fn same_acceptance(old: &[Finding], new: &[Finding]) -> Result<(), String> {
     Ok(())
 }
 
+fn warns_about_goals(found: &Finding) -> bool {
+    [codes::SESSION_COUNTS, codes::SECRECY_OF_PUBLIC].contains(&found.code)
+}
+
 /// An error of an earlier stage leaves the secrecy unreported in a unified file.
 fn same_secrecy(old: Vec<Finding>, new: Vec<Finding>) -> Result<(), String> {
     if error(&new, false).is_some() {
@@ -176,7 +184,7 @@ fn same_secrecy(old: Vec<Finding>, new: Vec<Finding>) -> Result<(), String> {
     }
     let secrecy = |found: Vec<Finding>| -> Vec<Finding> {
         (found.into_iter())
-            .filter(|f| codes::is_secrecy(f.code))
+            .filter(|f| codes::is_secrecy(f.code) || warns_about_goals(f))
             .collect()
     };
     same("the secrecy report", &secrecy(old), &secrecy(new))
@@ -261,15 +269,29 @@ fn same_run(old: &str, new: &str, program: &Program) -> Result<(), String> {
         isa: ISA_VERSION,
         ..InterpOptions::default()
     };
+    let sent: Vec<_> = (protocol.steps.iter().flat_map(|step| &step.items))
+        .filter_map(|item| match item {
+            StepItem::Send(send) => Some(&send.vars),
+            StepItem::RoleBlock(_) => None,
+        })
+        .flatten()
+        .collect();
+    let old_site = |site: AssertSite| {
+        let start = match site.kind {
+            AssertKind::Decode(message) => match generated.messages[message].channel {
+                Channel::Wire { wire, .. } => sent[wire].span.start,
+                Channel::Known => site.span.start,
+            },
+            _ => site.span.start,
+        };
+        format!("{:?} at {}", site.kind, statement(old, start))
+    };
     let mut interp = Interp::new(&generated, options)?;
     let (old_slots, new_slots) = (slots(&generated.draws), slots(&direct.draws));
     let mut sessions = |changed: Option<usize>| {
         let before = drive::run(&generated, &mut interp, &old_slots, &mut deliver(changed));
-        let before = before.map(|session| {
-            transcript(session, &generated.messages, &generated.roles, |site| {
-                format!("{:?} at {}", site.kind, statement(old, site.span.start))
-            })
-        });
+        let before = before
+            .map(|session| transcript(session, &generated.messages, &generated.roles, old_site));
         let after = direct.run_with(
             |symbol, args| interpret(direct.program(), &options, symbol, args),
             &mut |draw| Ok(new_slots[draw]),

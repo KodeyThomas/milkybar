@@ -315,6 +315,14 @@ ways (K2):
   core does, within its limits of depth and size. A call beyond these limits, in a `verify` block
   or of any other function is an opaque value that depends on every argument.
 
+The tree also holds the `threat` block and every goal, in source order (`plan/engine/goal.rs`).
+Each struct is taken apart field by field, so a new setting cannot be left out unnoticed. A mutable
+value that one of them names is bound under its name at the end of the last step, if no send bound it
+before. The analyzer uses the session counts for `M0502`, where a role that
+the block does not list has the largest one (J2), and reports the warnings `M0801` and
+`M0803`. `tests/goals.rs` compares the block and the goals with those of the legacy parser, and gives
+the tree to the engine for the verdicts of J7.
+
 The analyzer also checks what the generator of legacy protocols needs: that an acting role holds
 state (`M1001`) and that no two roles can generate one name (`M1002`). Both are ignored, since the
 direct lowering runs a role without state and checks the names it generates itself. Any other
@@ -405,7 +413,10 @@ also when the entry rejects or traps, on both executors and without a count in t
 An entry that makes n draws runs n + 1 times. The draws of other entries that stand before its
 first one in the source are taken before it starts, as always. `milkybar-proto-manifest-5` lists
 the draws an entry takes and cannot say that a run decides about them, so
-`Direct::recordable` refuses the protocol and `build` reports it as unsupported (SPEC O9).
+`Direct::unrecorded` lists each such draw and `build` reports it as unsupported (SPEC O9).
+
+In the input of the analyzer such a draw is a call to `$opaque`, never `random`. No proof or
+search can therefore count on it as a fresh value.
 
 `plan::Repr` is how a role value is stored and sent. It keeps the source type's
 name for manifests and dumps, and owns the entry code that reads and writes it.
@@ -679,7 +690,8 @@ protocol manifest `DIR/<Protocol>.manifest.json`
   `never`, the `roles` and `vars` it names, `injective`, `forward`, protocol
   `line`) and `threat` (`null` without a block; `sessions` per `role`,
   `network`, `passive`, `corrupt`, `leaks` with `owner`, `var`,
-  `after_step`);
+  `after_step`). For a unified root, `interleave`, `rom programmable` and `never` have no field
+  that holds them, so `Direct::unrecorded` lists them and there is no manifest (O9);
 - `files`: each source file's `path` (its file name), its range `start`..`end`
   in WS17's global offset space and its `sha256`: the root file at 0, then the
   imports of a mixed module in load order;

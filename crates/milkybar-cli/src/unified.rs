@@ -326,6 +326,10 @@ fn source_finding(d: Diagnostic) -> Finding {
 
 pub type Findings = Vec<(Stage, Finding)>;
 
+fn planned(d: Diagnostic) -> (Stage, Finding) {
+    (preview::stage_after_parsing(d.code), source_finding(d))
+}
+
 fn analyse(root: &str, loaded: Loaded) -> Result<(Program, Findings), (SourceMap, Findings)> {
     let stage = |d: &Diagnostic| loaded.stage(d);
     let stages: Vec<_> = match &loaded.checked {
@@ -341,17 +345,12 @@ fn analyse(root: &str, loaded: Loaded) -> Result<(Program, Findings), (SourceMap
             match Program::new(root, loaded.sources, checked) {
                 Ok(program) => {
                     let warnings = program.plan().map_or(&[][..], |plan| &plan.warnings);
-                    let warnings = warnings.iter().cloned().map(source_finding);
-                    findings.extend(warnings.map(|finding| (Stage::Secrecy, finding)));
+                    findings.extend(warnings.iter().cloned().map(planned));
                     Ok((program, findings))
                 }
                 Err(rejected) => {
                     let errors = rejected.diagnostics.into_iter();
-                    findings.extend(errors.map(|d| {
-                        let secrecy = milkybar_lang::codes::is_secrecy(d.code);
-                        let stage = if secrecy { Stage::Secrecy } else { Stage::Type };
-                        (stage, source_finding(d))
-                    }));
+                    findings.extend(errors.map(planned));
                     Err((rejected.sources, findings))
                 }
             }
@@ -1069,8 +1068,8 @@ impl Compiler<'_> {
         profile: &Profile,
         out: &Path,
     ) {
-        let recordable = self.direct.map_or(Ok(()), Direct::recordable);
-        unlowered.extend(recordable.err().map(source_finding));
+        let unrecorded = self.direct.iter().flat_map(|direct| direct.unrecorded());
+        unlowered.extend(unrecorded.cloned().map(source_finding));
         let mut lowering = Lowering::new(&self.checked.program, profile, unlowered);
         let artifacts = self.protocol(&mut lowering);
         if !lowering.settle(report, self.sources) {

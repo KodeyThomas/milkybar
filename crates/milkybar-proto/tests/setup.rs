@@ -1689,6 +1689,21 @@ fn a_draw_in_a_statement_has_the_value_of_one_in_a_binding() {
 }
 
 #[test]
+fn k2_a_draw_in_a_statement_is_opaque_to_the_analyzer() {
+    let draws = |source: &str| {
+        let program = program(source);
+        let input = format!("{:?}", program.plan().unwrap().engine_input);
+        let count = |name: &str| input.matches(&format!("name: \"{name}\"")).count();
+        (count("random"), count("$opaque"))
+    };
+    let source = |body: &str| {
+        format!("protocol P {{ role A {{}} role B {{}} step s {{ A {{ {body} }} }} }}")
+    };
+    assert_eq!(draws(&source("let x = random(u256);")), (1, 0));
+    assert_eq!(draws(&source("{ let x = random(u256); }")), (0, 1));
+}
+
+#[test]
 fn e10_a_secret_never_decides_whether_a_statement_draws() {
     leaks(
         "protocol P { role A { secret k = random(bool); } role B {}
