@@ -42,6 +42,7 @@ Each rule belongs to the stage that can first observe it. No new stage is needed
 | H17, no families in sequential protocols | Role families | — |
 | H18, constant bounds for loops with sends or draws | Control flow | — |
 | H18, entry limits | Effects | Control flow |
+| O9, nested event format with the entry limits | Events | — |
 | H18, dispatch and queue bounds | Scheduling | Role families |
 
 The case for each rule is in [C80–C89](SPEC.md#draft-03-acceptance-cases). C80 and C81 close role families, C83 bounded collections, C84 effects and C87 scheduling. C88 and C89 are the end-to-end checks and need every stage in the table.

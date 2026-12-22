@@ -1858,6 +1858,8 @@ For example, `role Worker[2] = CounterWorker(desk = Desk);` in a protocol that a
 
 Under the defaults a run therefore records at most 10,000 × 4,096 = 40,960,000 messages. The commit-then-reveal program below dispatches 2n² − n events for n parties. Seventy parties need 9,730 dispatches and complete under the default limit. Seventy-one need 10,011 and are incomplete.
 
+Record both effective limits in the nested event format of O9. The profile in `build.json` is closed and does not list them.
+
 ### Worked program: threshold reconstruction
 
 This complete root reconstructs a secret from any T of N Shamir shares. The dealt polynomial is x² + 3x + 10 over the 17-element field, so the secret at zero is 10. It is written in the source to make the trace reproducible. A real dealer draws its coefficients. Member i holds the value at i + 1. Shares are public here because reconstruction opens them.
@@ -2321,7 +2323,7 @@ Example **single property record** for four attempts in the `small_cap` example.
 
 **O8.** Sort inventories by logical UTF-8 path. Hash exact file bytes with SHA-256 and encode as 64 lowercase hex digits. `sources` includes the root, imports and embedded modules used. Source digests record provenance. Executing a complete bundle does not require the source tree. `files` covers all published payloads except `build.json`. Output paths are normalized relative paths within the bundle with no symlinks, absolute paths or parent traversal. `manifest` names exactly one inventoried protocol or entry manifest matching `kind`. Every referenced binary and sidecar must be present and verified. Reject conflicting inner and outer metadata. Validate artifacts using the existing VM verifier before execution.
 
-**O9.** Retain current nested manifest formats only where they can represent all required semantics. No information may be discarded to squeeze an event plan into a sequential format. For an unrepresentable feature, report unsupported artifact export until a separately versioned nested format is implemented. Shared source-map sidecars likewise require a new nested format. Schema changes to the closed build envelope require a new manifest version. Publication follows the [safe output plan](01a-outputs.md). A rejected build cannot change the active build.
+**O9.** Retain current nested manifest formats only where they can represent all required semantics. No information may be discarded to squeeze an event plan into a sequential format. For an unrepresentable feature, report unsupported artifact export until a separately versioned nested format is implemented. The Events stage (B7) adds the nested format for event protocols. It records the entry limits of H18. Shared source-map sidecars likewise require a new nested format. Schema changes to the closed build envelope require a new manifest version. Publication follows the [safe output plan](01a-outputs.md). A rejected build cannot change the active build.
 
 ## Conformance
 
