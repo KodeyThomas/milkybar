@@ -201,7 +201,7 @@ fn exec_fails_closed_on_missing_or_mismatched_manifest() {
     let out = exec(&["--arg", "1", "--arg", "2", "--arg", "3"]);
     assert_eq!(out.status.code(), Some(1), "{}", text(&out));
     assert!(
-        text(&out).contains("unsupported manifest format"),
+        text(&out).contains("unsupported manifest format `milkybar-lower-manifest-1`"),
         "{}",
         text(&out)
     );
