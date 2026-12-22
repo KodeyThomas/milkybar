@@ -5,7 +5,7 @@ mod json;
 
 use std::collections::BTreeSet;
 use std::fs;
-use std::path::{Path, PathBuf};
+use std::path::Path;
 use std::process::{Command, Output};
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::mpsc;
@@ -1857,15 +1857,6 @@ fn observe_check(args: &[&str]) -> CheckObserved {
     parse_check(&run_cli(args))
 }
 
-static OUT_COUNTER: AtomicUsize = AtomicUsize::new(0);
-
-fn fresh_out_dir(tag: &str) -> PathBuf {
-    temp_path(
-        "baseline",
-        &format!("{}-{}", tag, OUT_COUNTER.fetch_add(1, Ordering::Relaxed)),
-    )
-}
-
 fn manifest_written(dir: &Path) -> bool {
     fs::read_dir(dir)
         .into_iter()
@@ -1905,7 +1896,7 @@ fn first_error(stderr: &str) -> Option<OwnedDiag> {
 }
 
 fn observe_compile(path: &str) -> StageOutcome {
-    let dir = fresh_out_dir("compile");
+    let dir = temp_path("baseline", "compile");
     let out_arg = dir.to_string_lossy().into_owned();
     let out = run_cli(&["compile", path, "--profile", "default", "--out", &out_arg]);
     let stderr = String::from_utf8_lossy(&out.stderr).into_owned();

@@ -260,10 +260,19 @@ fn is_digest(text: &str) -> bool {
     text.len() == 64 && text.bytes().all(|b| matches!(b, b'0'..=b'9' | b'a'..=b'f'))
 }
 
-#[derive(Debug)]
+#[derive(Debug, PartialEq, Eq)]
 pub struct Invalid {
     pub status: Status,
     pub message: String,
+}
+
+impl Invalid {
+    pub fn within(self, place: &str) -> Self {
+        Self {
+            message: format!("{place}: {}", self.message),
+            ..self
+        }
+    }
 }
 
 impl From<String> for Invalid {
@@ -631,15 +640,15 @@ impl Bundle {
         artifact: &str,
         sidecar_file: &str,
         symbol: &str,
-    ) -> Result<(), String> {
+    ) -> Result<(), Invalid> {
         let map = || files.bytes(&map_path(artifact), SOURCE_MAP);
         let sidecar = parse_bundled_sidecar(files.text(sidecar_file, ENTRY_MANIFEST)?, map)
-            .map_err(|e| format!("`{sidecar_file}`: {e}"))?;
+            .map_err(|e| e.within(&format!("`{sidecar_file}`")))?;
         if sidecar.manifest.symbol != symbol {
-            return Err(format!("`{sidecar_file}` is not for the entry `{symbol}`"));
+            return Err(format!("`{sidecar_file}` is not for the entry `{symbol}`").into());
         }
         if sidecar.source_path != self.root {
-            return Err(format!("`{sidecar_file}` names another root"));
+            return Err(format!("`{sidecar_file}` names another root").into());
         }
         let invalid = |e| format!("`{artifact}`: {e}");
         if !self.artifacts.contains_key(artifact) {
@@ -652,7 +661,7 @@ impl Bundle {
             .insert(symbol.to_string(), (artifact.to_string(), sidecar))
             .is_some()
         {
-            return Err(format!("the entry `{symbol}` is listed twice"));
+            return Err(format!("the entry `{symbol}` is listed twice").into());
         }
         Ok(())
     }
@@ -840,7 +849,7 @@ impl Bundle {
         Ok(())
     }
 
-    fn add_global(&mut self, global: &Json, files: &Files) -> Result<(), String> {
+    fn add_global(&mut self, global: &Json, files: &Files) -> Result<(), Invalid> {
         let (symbol, artifact) = (text(global, "symbol")?, text(global, "artifact")?);
         self.add_entry(
             files,
@@ -850,7 +859,7 @@ impl Bundle {
         )?;
         let manifest = &self.parts[symbol].1.manifest;
         if index(global, "function_index")? != manifest.function_index {
-            return Err(format!("the manifests of `{symbol}` disagree"));
+            return Err(format!("the manifests of `{symbol}` disagree").into());
         }
         let roles = (global.get("roles")?.arr()?.iter())
             .map(|name| {
@@ -862,7 +871,7 @@ impl Bundle {
         let states = roles.iter().map(|&role| self.roles[role].state_len as u64);
         let takes_states = arg_lens(manifest).eq(states.map(Some));
         if !roles.is_sorted_by(|a, b| a < b) || !takes_states {
-            return Err(format!("`{symbol}` has bad `roles`"));
+            return Err(format!("`{symbol}` has bad `roles`").into());
         }
         self.global_verify = Some(GlobalVerify {
             symbol: symbol.to_string(),
