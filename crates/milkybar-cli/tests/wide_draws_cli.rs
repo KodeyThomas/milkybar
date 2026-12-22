@@ -170,6 +170,7 @@ fn a_build_knows_the_length_of_each_field_draw() {
             &[("\"takes_state\": true", "\"takes_state\": false")],
             "A_step_s_0",
         ),
+        (&[("\"state_len\": ", "\"state_len\": 1")], "A_setup"),
     ] {
         let reason =
             format!("the manifests of `{entry}` disagree on the bytes it takes or returns");
