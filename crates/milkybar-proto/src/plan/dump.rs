@@ -7,7 +7,7 @@ use milkybar_lang::{
     Label, Span, Type, pretty_const, pretty_expr, pretty_labelled_type, pretty_place, pretty_type,
 };
 
-use super::{Action, Lifetime, Plan, Program};
+use super::{Action, Drawn, Lifetime, Plan, Program};
 use crate::Origin;
 
 impl fmt::Display for Program {
@@ -250,13 +250,16 @@ impl Program {
                 self.locate(binding.span)
             )?;
         }
-        for (id, &binding) in s.draws.iter().enumerate() {
-            let len = plan.reprs[binding].draw_len().unwrap_or_default();
-            writeln!(
-                f,
-                "draw {id} -> binding {binding}: {len} byte{}",
-                plural(len)
-            )?;
+        for (id, drawn) in s.draws.iter().enumerate() {
+            let len = plan.drawn_repr(drawn).draw_len().unwrap_or_default();
+            let bytes = format!("{len} byte{}", plural(len));
+            match drawn {
+                Drawn::Binding(binding) => writeln!(f, "draw {id} -> binding {binding}: {bytes}")?,
+                Drawn::Local { name, repr, span } => {
+                    let (ty, at) = (repr.name(), self.locate(*span));
+                    writeln!(f, "draw {id} -> local {name}: {ty}, {bytes}, at {at}")?;
+                }
+            }
         }
         for (id, message) in s.messages.iter().enumerate() {
             let route = match &message.step {
@@ -287,10 +290,14 @@ impl Program {
             writeln!(f, " at {}", self.locate(t.span))?;
             ids(f, "receives", &t.receives)?;
             ids(f, "draws", &t.draws)?;
+            if let Some(most) = t.on_demand {
+                writeln!(f, "  on demand, at most {most} bytes")?;
+            }
             ids(f, "reads", &t.reads)?;
             ids(f, "writes", &t.writes)?;
             for action in &t.body {
                 match *action {
+                    Action::Draw(id) => writeln!(f, "  draw {id}")?,
                     Action::Compute(id) => self.statement(f, &s.computations[id], 1)?,
                     Action::Send(id) => writeln!(f, "  send {id}")?,
                 }

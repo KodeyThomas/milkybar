@@ -2771,7 +2771,14 @@ an `if`, a `for` or a nested block, `secret`, `public` and `nonce` are `L0460` (
 Draws. `random(T)` is parsed as a draw where it is the complete initializer of a binding,
 unless the module declares a function `random`. In a protocol it is `M0504` in a larger
 initializer, in an assertion and in an
-argument of a call to a declared function, at the site that K1 names. To type the rest of the
+argument of a call to a declared function, at the site that K1 names. A `let` inside an `if`,
+a `for` or a nested block of a step may draw too (E7). The typed program has no statement for
+it: the value of that `let` is a call to a name that no source can spell, which
+`draws::drawn` recognises. `draws::most` gives the largest number of draws that a statement can
+make (H18): it adds along a path, takes the larger branch and multiplies by the iterations of a
+loop. A loop with a draw therefore needs bounds made of literals, constants, lengths of arrays,
+`+`, `-`, `*`, `/`, `%` and casts, and any other bound is `L0206`. A send inside a statement is
+`L0464` (R5). To type the rest of the
 program, the linker binds each such draw to a name that no source can spell, and reports
 `M0504` only if nothing else is wrong, because `secrecy` runs last (O5). The other codes of
 that stage are reported once the draws are in place. Anywhere else a draw
