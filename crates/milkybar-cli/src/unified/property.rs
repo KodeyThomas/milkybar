@@ -186,7 +186,7 @@ pub fn evaluate(
             } else {
                 format!(
                     "for {}, {message}",
-                    describe(params, &program.structs, &input)
+                    describe(params, &property.labels.params, &program.structs, &input)
                 )
             };
             (reason, error)

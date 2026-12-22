@@ -1357,6 +1357,40 @@ incomplete: property wide";
 }
 
 #[test]
+fn o3_a_failure_never_shows_the_value_of_a_secret_input() {
+    let ws = Workspace::new("secret_input");
+    let items = "struct Key { k: secret u8, id: u8 }
+fn is(x: secret u8, y: u8) -> bool { return declassify(x == y, \"the test may tell\"); }
+";
+    for (property, options, failed, reason) in [
+        (
+            "p(b: bool, x: secret u8) { assert b || !is(x, 11); }",
+            String::new(),
+            ("failed", 12, 11, Some(12)),
+            "for b = false, x = <secret>, the assertion is false; 11 of 512 case(s) completed",
+        ),
+        (
+            "p(x: Key, y: public u8) { assert !is(x.k, 44); }",
+            samples(4),
+            ("failed", 1, 0, Some(1)),
+            "for x = Key { k: <secret>, id: 52 }, y = 206, the assertion is false; \
+             0 of 4 case(s) completed",
+        ),
+    ] {
+        ws.write("p.mb", &format!("{items}property {property}\n"));
+        let (stream, result) = ws.property(&options);
+        assert_eq!(counts(&result), failed);
+        assert_eq!(result.reason.as_deref(), Some(reason));
+        let expected = format!("property `p` failed: {reason}");
+        assert_eq!(stream.diagnostics[0].message, expected);
+        if let Some(domain) = result.domain {
+            let bounds = ["b: bool from false to true", "x: secret u8 from 0 to 255"];
+            assert_eq!(domain, bounds);
+        }
+    }
+}
+
+#[test]
 fn a_filter_that_stops_is_a_failure_and_not_an_exclusion() {
     let ws = Workspace::new("filter_stops");
     let small = "fn small(x: u8) -> bool {\n    assert x < 20;\n    return x > 2;\n}\n";

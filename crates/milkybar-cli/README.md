@@ -338,6 +338,10 @@ of the failing input counted from 1. Its `domain` holds the `name`, `type`, `fir
 `last` value of each input, such as `x`, `u8`, `0` and `255`, and is absent if the inputs
 cannot be enumerated or are sampled. The VM and `--interpreter` report the same outcome.
 
+A report shows `<secret>` in place of the value of an input or a structure field labelled
+`secret`, as in `for x = Key { k: <secret>, id: 52 }`. `failure_attempt` still identifies
+the case.
+
 `--samples N` runs each property on `N` inputs drawn at random instead of on every input:
 
 ```text
