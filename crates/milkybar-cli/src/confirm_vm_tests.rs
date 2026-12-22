@@ -21,13 +21,22 @@ fn first_attack(proto: &Protocol) -> AttackTrace {
         .expect("an attack")
 }
 
+fn from_text(source: &str, g: Generated, profile: &Profile) -> Lowered {
+    let artifacts = milkybar_proto::artifact::lower(&g, profile).unwrap();
+    Lowered {
+        source: source.to_string(),
+        g,
+        artifacts,
+    }
+}
+
 #[test]
 fn a_role_that_skips_an_assert_is_not_reproduced() {
     let profile = Profile::default_profile();
     let (source, proto) = example("corpus/reflection_tag_confirmation.mb");
     let trace = first_attack(&proto);
     assert!(trace.wires.iter().any(|w| w.injected));
-    let lowered = Lowered::new(&proto, &source, &profile).unwrap();
+    let lowered = Lowered::new(&|p: &Profile| generated(&proto, p), &source, &profile).unwrap();
     assert!(matches!(
         lowered.replay(&profile, &trace),
         Replay::Confirmed { .. }
@@ -46,7 +55,7 @@ fn a_role_that_skips_an_assert_is_not_reproduced() {
     assert!(lines[site.line - 1].trim_start().starts_with("assert("));
     lines[site.line - 1] = "    assert(true);";
     broken.source = lines.join("\n") + "\n";
-    let broken = Lowered::from_generated(&source, broken, &profile).unwrap();
+    let broken = from_text(&source, broken, &profile);
     let replay = broken.replay(&profile, &trace).line(2);
     assert!(
         replay.starts_with(
@@ -61,7 +70,7 @@ fn a_wrong_secret_is_not_reproduced() {
     let profile = Profile::default_profile();
     let (source, proto) = example("goals/bad_mask_cancel.mb");
     let mut trace = first_attack(&proto);
-    let lowered = Lowered::new(&proto, &source, &profile).unwrap();
+    let lowered = Lowered::new(&|p: &Profile| generated(&proto, p), &source, &profile).unwrap();
     assert!(matches!(
         lowered.replay(&profile, &trace),
         Replay::Confirmed { .. }

@@ -98,7 +98,7 @@ impl ConfirmVm {
         milkybar_vm::verifier::ISA_VERSION
     }
 
-    pub fn ill_formed(&mut self, errors: &[milkybar_core::span::Diagnostic]) {
+    pub fn ill_formed(&mut self, errors: &[&milkybar_core::span::Diagnostic]) {
         if let Some(first) = errors.first() {
             let why = format!(
                 "{} ill-formed error(s), first: {}",
@@ -109,12 +109,12 @@ impl ConfirmVm {
         }
     }
 
-    pub fn confirm(&mut self, proto: &Protocol, source: &str, trace: &AttackTrace) -> Replay {
+    pub fn confirm(&mut self, compile: &Compile, source: &str, trace: &AttackTrace) -> Replay {
         let _progress = crate::tty::Progress::start("replaying the attack on the VM");
         let profile = &self.profile;
         let replay = match self
             .lowered
-            .get_or_insert_with(|| Lowered::new(proto, source, profile))
+            .get_or_insert_with(|| Lowered::new(compile, source, profile))
         {
             Ok(lowered) => lowered.replay(profile, trace),
             Err(e) => Replay::Skipped(e.clone()),
@@ -139,6 +139,22 @@ impl ConfirmVm {
     }
 }
 
+pub type Compiled = (Generated, Artifacts);
+
+pub type Compile<'a> = dyn Fn(&Profile) -> Result<Compiled, NotCompiled> + 'a;
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum NotCompiled {
+    Generated(String),
+    Lowered(String),
+}
+
+pub fn generated(proto: &Protocol, profile: &Profile) -> Result<Compiled, NotCompiled> {
+    let g = milkybar_proto::generate(proto).map_err(|d| NotCompiled::Generated(d.message))?;
+    let artifacts = milkybar_proto::artifact::lower(&g, profile).map_err(NotCompiled::Lowered)?;
+    Ok((g, artifacts))
+}
+
 pub struct Lowered {
     source: String,
     g: Generated,
@@ -156,15 +172,11 @@ fn show(ty: Ty, bytes: Option<&[u8]>) -> String {
 }
 
 impl Lowered {
-    pub fn new(proto: &Protocol, source: &str, profile: &Profile) -> Result<Self, String> {
-        milkybar_proto::generate(proto)
-            .map_err(|d| format!("generation: {}", d.message))
-            .and_then(|g| Self::from_generated(source, g, profile))
-    }
-
-    pub fn from_generated(source: &str, g: Generated, profile: &Profile) -> Result<Self, String> {
-        let artifacts = milkybar_proto::artifact::lower(&g, profile)
-            .map_err(|e| format!("lowering failed: {e}"))?;
+    pub fn new(compile: &Compile, source: &str, profile: &Profile) -> Result<Self, String> {
+        let (g, artifacts) = compile(profile).map_err(|refused| match refused {
+            NotCompiled::Generated(why) => format!("generation: {why}"),
+            NotCompiled::Lowered(why) => format!("lowering failed: {why}"),
+        })?;
         Ok(Self {
             source: source.to_string(),
             g,
