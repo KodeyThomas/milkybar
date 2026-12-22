@@ -90,7 +90,6 @@ impl Lowering<'_> {
         stmt: &'s ir::Stmt,
         locals: &mut Vec<&'s str>,
     ) -> Result<Stmt, Diagnostic> {
-        let program = self.program;
         if let Some((outbox, sent)) = self.outbox.zip(events::sent(stmt)) {
             return self.send(outbox, &sent, At(stmt.span()), locals);
         }
@@ -105,10 +104,7 @@ impl Lowering<'_> {
             } => {
                 let value = on_state(value, self, locals)?;
                 locals.push(name);
-                let ty = match Held::of(program, ty, *span)? {
-                    Held::Fixed(repr) => repr.ty(),
-                    Held::Buffer => Type::Bytes,
-                };
+                let ty = self.local_type(ty, *span)?;
                 Stmt::Let {
                     name: nested(name),
                     mutable: *mutable,
@@ -170,6 +166,23 @@ impl Lowering<'_> {
             ir::Stmt::Return { span, .. } => {
                 return invalid("a role computation cannot return", *span);
             }
+        })
+    }
+
+    /// The type of a local, which a handler does not store and which can therefore be `Checked`.
+    fn local_type(&self, ty: &ir::Type, span: Span) -> Result<Type, Diagnostic> {
+        if let ir::Type::Struct(id) = ty
+            && let Some(def) = self.program.structs.get(*id)
+            && self.outbox.is_some()
+            && def.is_checked()
+            && let Some(value) = def.field("v")
+        {
+            let value = repr(self.program, &def.fields[value].1, span)?;
+            return Ok(Type::Checked(Box::new(value.ty())));
+        }
+        Ok(match Held::of(self.program, ty, span)? {
+            Held::Fixed(repr) => repr.ty(),
+            Held::Buffer => Type::Bytes,
         })
     }
 

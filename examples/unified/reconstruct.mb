@@ -85,3 +85,19 @@ protocol Reconstruct {
 
     verify Combiner { assert is_some(opened); }
 }
+
+test "any three shares open the secret" {
+    let mut shares: [Option<F>; HOLDERS] = [Option::None; HOLDERS];
+    for member in 0..THRESHOLD {
+        let at = 2 * member;
+        shares[at] = Option::Some(dealt_share(at));
+    }
+    assert secret_at_zero(shares) == 10;
+}
+
+test "a share is below the modulus" {
+    let largest = F::from_u256(16u256);
+    assert largest.ok;
+    assert to_u256(largest.v) == 16u256;
+    assert !F::from_u256(17u256).ok;
+}

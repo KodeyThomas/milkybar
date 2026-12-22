@@ -44,6 +44,7 @@ fn order(source: &str) -> Vec<Vec<String>> {
             SetupItem::Import { owner, name, .. } => {
                 format!("{role}<{}.{name}", protocol.roles[owner.id].name)
             }
+            SetupItem::Copy { .. } => panic!("{item:?}"),
         }
     };
     (protocol.setup.iter())

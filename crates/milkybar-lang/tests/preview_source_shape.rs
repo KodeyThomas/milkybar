@@ -82,6 +82,7 @@ fn role_items_keep_their_source_order_beside_the_setup_passes() {
                     extent,
                     ..
                 } => [text(owner.span), text(*span), text(*extent)],
+                SetupItem::Copy { .. } => panic!("{item:?}"),
             })
             .collect()
     };

@@ -97,3 +97,9 @@ protocol CommitReveal {
 
     verify Party { assert filled(values) == PARTIES; }
 }
+
+test "a commitment belongs to its owner" {
+    let blind = [7u8; 32];
+    assert holds(Option::Some(commit_to(0, 44, blind)), commit_to(0, 44, blind));
+    assert !holds(Option::Some(commit_to(0, 44, blind)), commit_to(1, 44, blind));
+}

@@ -1610,7 +1610,12 @@ static PROTOCOL_EXPECTED: &[ProtocolExpect] = &[
     ProtocolExpect {
         path: "examples/unified/commit_reveal.mb",
         check: CheckExpect::Rejected {
-            errors: &[("M0004", 64, 16), ("M0004", 79, 16), ("M0004", 89, 16)],
+            errors: &[
+                ("M0004", 64, 16),
+                ("M0004", 79, 16),
+                ("M0004", 89, 16),
+                ("M0004", 104, 12),
+            ],
             warnings: &[],
         },
         compile: CompileExpect::Rejected(("M0004", 64, 16)),
@@ -1660,6 +1665,7 @@ static PROTOCOL_EXPECTED: &[ProtocolExpect] = &[
                 ("M0004", 46, 28),
                 ("M0004", 51, 60),
                 ("M0004", 74, 16),
+                ("M0004", 102, 12),
             ],
             warnings: &[],
         },

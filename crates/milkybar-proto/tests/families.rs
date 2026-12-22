@@ -266,6 +266,24 @@ fn c80_a_forged_share_opens_a_wrong_secret_or_takes_the_slot() {
     assert_eq!(state(&run, 5)[..25], taken);
 }
 
+#[test]
+fn a_checked_conversion_stays_in_its_handler() {
+    let run = replay(RECONSTRUCT, &[share(1, 0, 14), share(2, 2, 17)]);
+    rejected_at(RECONSTRUCT, &run, 2, "assert parsed.ok");
+    let kept = shares([Some(14), None, None, None, None]);
+    assert_eq!(state(&run, 5)[..25], kept);
+
+    let holding = |item: &str| {
+        format!(
+            "field F = 17u256; protocol P {{ role A {{ {item} on timeout {{}} }} role B {{}} }}"
+        )
+    };
+    let binding = "let c = F::from_u256(3u256);";
+    refused(&holding(binding), codes::UNSUPPORTED, binding);
+    let handler = "on receive(c: Checked<F>) from B {}";
+    refused(&holding(handler), codes::UNSUPPORTED, "Checked<F>");
+}
+
 /// `Reconstruct` with the changes of SPEC H11.
 fn signed() -> String {
     const HOLDER: &str = "    state public share: F = dealt_share(me);
