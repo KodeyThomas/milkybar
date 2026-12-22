@@ -230,9 +230,10 @@ impl Lowering<'_> {
         let number = at.int(route, Bits::B32);
         Repr::Uint(Bits::B32).encode(at, number, target, &start, &mut stmts);
         let mut value_at = ROUTE_LEN;
-        if destination.members == Members::One(None) {
-            let member = at.path(&[MEMBER]);
-            word.encode(at, member, target, &start.after(value_at), &mut stmts);
+        if let (Members::One(None), Members::One(member)) = (destination.members, sent.members) {
+            let at = At(member.span());
+            let index = at.path(&[MEMBER]);
+            word.encode(at, index, target, &start.after(value_at), &mut stmts);
             value_at += INDEX_LEN;
         }
         let sent = At(sent.value.span());
