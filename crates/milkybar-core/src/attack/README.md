@@ -1198,7 +1198,7 @@ release URL and sha256 (Maude from the runner's package index). Rows come from
 ### 8.1 Today's cost, measured
 
 `origin/main` 193da210, release build, Apple M5 Pro, one fixed seed, per-file
-wall clock of `milkybar attack <file> --seed 0x11..11` (which includes process
+wall clock of `milkybar scan <file> --seed 0x11..11` (which includes process
 start, parse and `check`, about 30 ms of the floor):
 
 | Set | Files | Total | Median | p90 | Max |
@@ -1232,7 +1232,7 @@ Reproduce with:
 cargo build --release --locked
 for f in examples/corpus/*.mb examples/heldout/*.mb examples/goals/*.mb; do
     s=$(python3 -c 'import time;print(time.time())')
-    target/release/milkybar attack "$f" --seed "0x$(printf '11%.0s' $(seq 32))" >/dev/null 2>&1
+    target/release/milkybar scan "$f" --seed "0x$(printf '11%.0s' $(seq 32))" >/dev/null 2>&1
     python3 -c "import time;print('$f', round((time.time()-$s)*1000))"
 done
 ```
