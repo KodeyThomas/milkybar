@@ -226,8 +226,7 @@ fn show_arg(spec: &ArgSpec, value: &Value) -> String {
 fn show(value: &Value) -> String {
     match value {
         Value::Int(v) => v.to_hex(),
-        Value::Wide(wide) if wide.value.is_negative() => wide.value.to_string(),
-        Value::Wide(wide) => wide.value.to_hex(),
+        Value::Wide(wide) => wide.value.to_string(),
         Value::Bool(b) => b.to_string(),
         Value::Bytes(b) => hex_of(b),
         Value::Array(items) => format!(

@@ -2,7 +2,7 @@ use std::fs;
 use std::process;
 use std::sync::atomic::{AtomicUsize, Ordering};
 
-use milkybar_lang::{IntType, SourceMap, Span, Type};
+use milkybar_lang::{SourceMap, Span, Type};
 use milkybar_lower::{
     ArgLayout, EntryShape, LoweredFunction, Manifest, RejectTag, ResultLayout, SourcePos,
 };
@@ -235,7 +235,7 @@ fn parse_type(raw: &str) -> Result<Type, String> {
         "bool" => Some(Type::Bool),
         "bytes" => Some(Type::Bytes),
         "()" => Some(Type::Unit),
-        _ => IntType::from_name(raw).map(Type::from).or_else(|| {
+        _ => Type::integer(raw).or_else(|| {
             let (elem, len) = raw.strip_prefix('[')?.strip_suffix(']')?.split_once("; ")?;
             Some(Type::Array(
                 Box::new(parse_type(elem).ok()?),
@@ -579,10 +579,30 @@ mod tests {
     #[test]
     fn entry_types_round_trip() {
         for raw in [
-            "u8", "u256", "i8", "i256", "bool", "bytes", "()", "[u8; 32]", "[u8; 0]",
+            "u8",
+            "u256",
+            "i8",
+            "i256",
+            "UInt<512>",
+            "Int<1024>",
+            "UInt<65536>",
+            "bool",
+            "bytes",
+            "()",
+            "[u8; 32]",
+            "[u8; 0]",
         ] {
             assert_eq!(parse_type(raw).expect(raw).to_string(), raw);
         }
-        assert!(parse_type("struct#0").is_err());
+        for raw in [
+            "struct#0",
+            "u512",
+            "UInt<256>",
+            "UInt<257>",
+            "UInt<0512>",
+            "Int<65792>",
+        ] {
+            assert!(parse_type(raw).is_err(), "{raw}");
+        }
     }
 }
