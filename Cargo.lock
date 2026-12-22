@@ -246,6 +246,14 @@ dependencies = [
 ]
 
 [[package]]
+name = "milkybar-convert"
+version = "0.1.0"
+dependencies = [
+ "milkybar-core",
+ "milkybar-source",
+]
+
+[[package]]
 name = "milkybar-core"
 version = "0.1.0"
 dependencies = [
