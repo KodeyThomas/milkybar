@@ -1,4 +1,5 @@
 mod bundle;
+mod project;
 mod property;
 mod report;
 mod session;
@@ -100,11 +101,11 @@ pub fn requested(cmd: &str, args: &Args) -> bool {
     let unified = args.has("--unified");
     let (misplaced, why): (&[&str], _) = match (cmd, unified) {
         ("check", false) => (
-            &["--all", "--profile", "--gas", "--contracts"],
+            &["--all", "--profile", "--gas", "--contracts", "--project"],
             "needs --unified",
         ),
         ("run", false) => (
-            &["--json", "--stdin-filename", "--contracts"],
+            &["--json", "--stdin-filename", "--contracts", "--project"],
             "needs --unified",
         ),
         ("run", true) => (
@@ -272,6 +273,9 @@ impl<'a> Request<'a> {
 }
 
 pub fn main(cmd: &str, args: &Args) -> ! {
+    if let Some(file) = args.value("--project") {
+        project::main(cmd, args, file);
+    }
     let request = Request::from_flags(cmd, args);
     let path = Path::new(request.path);
     let status = match request.action {
