@@ -754,8 +754,22 @@ impl Compiler<'_> {
     }
 
     fn build_function(&self, report: &mut Report, name: &str, profile: &Profile, out: &Path) {
-        let mut lowering = Lowering::new(&self.checked.program, profile, Vec::new());
-        let lowered = self.function(&mut lowering, &self.checked.program, name);
+        let program = &self.checked.program;
+        let secret = program
+            .function(name)
+            .filter(|_| secrecy::returns_secret(program, name));
+        let unplaced = secret.map(|f| {
+            source_finding(
+                Diagnostic::error(
+                    codes::LANG_UNSUPPORTED,
+                    format!("the result of `{name}` may be secret, and a build cannot record that"),
+                    f.span,
+                )
+                .with_help("release the result with `declassify`, or build a function that does"),
+            )
+        });
+        let mut lowering = Lowering::new(program, profile, unplaced.into_iter().collect());
+        let lowered = self.function(&mut lowering, program, name);
         if !lowering.settle(report, self.sources) {
             return;
         }

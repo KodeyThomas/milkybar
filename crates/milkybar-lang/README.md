@@ -2432,6 +2432,15 @@ with one of these names, in imported modules too, where the legacy language keep
 imported `len` or `inv`. Locals, parameters and structure fields may have the names.
 `random` and `reduce` are ordinary names. `len` is the only built-in allowed in a constant.
 
+Labels. `secret T`, `public T` and `declassify(e, "reason")` become the same `ast` nodes
+as in [the legacy language](#secrets-ws14-design), so `check.rs` places the labels and
+`secrecy.rs` follows them, over imports as inside one module. In a protocol a label in a type
+and a `declassify` are `L0460`: role bindings have their own `secret` and `public`
+declarations, and a role releases a value by calling a function. `secrecy::Unreleased`
+tells the protocol planner which expressions of a role hold a secret that a called function
+or a structure declares, and which ones a secret can steer. It ignores every `declassify`,
+because a release inside a function does not permit a send (E12).
+
 Any other type reports `L0460` at its own site and is still checked, so callers
 of a `bytes` parameter also see their mismatches. Other constructs outside the
 subset stop at the first one. The legacy `Bool` spelling is an unknown type here.

@@ -1,5 +1,6 @@
 use milkybar_lang::ast::BinOp;
-use milkybar_lang::ir::{Block, Builtin, Expr, FieldFn, Place, Stmt, expr_type};
+use milkybar_lang::ir::{self, Block, Builtin, Expr, FieldFn, Place, Stmt, expr_type};
+use milkybar_lang::secrecy::{Reached, Unreleased};
 use milkybar_lang::{Diagnostic, Span, Type, codes};
 
 use super::{Action, Sequence, invalid, walk};
@@ -58,6 +59,7 @@ impl<'s> Locals<'s> {
 
 struct Tracker<'a> {
     sequence: &'a Sequence<Stmt>,
+    declared: &'a Unreleased<'a>,
     origins: &'a [Origin],
     secret: Vec<bool>,
     taint: Vec<Taint>,
@@ -69,15 +71,18 @@ struct Tracker<'a> {
 }
 
 pub(super) fn track(
+    program: &ir::Program,
     sequence: &Sequence<Stmt>,
     origins: &[Origin],
 ) -> Result<Flow, Vec<Diagnostic>> {
+    let declared = Unreleased::new(program);
     let mut secret: Vec<_> = (origins.iter())
         .map(|origin| matches!(origin, Origin::Secret | Origin::Nonce))
         .collect();
     loop {
         let mut tracker = Tracker {
             sequence,
+            declared: &declared,
             origins,
             secret,
             taint: vec![Taint::Clean; sequence.bindings.len()],
@@ -162,14 +167,47 @@ impl Tracker<'_> {
         let mut taint = Taint::Clean;
         walk(value, &mut |e| {
             if let Expr::Local { name, span, .. } = e {
-                taint = taint.max(match self.variable(role, name, locals, *span)? {
-                    Variable::Local(id) => locals.taint[id],
-                    Variable::Binding(id) => self.taint[id],
-                });
+                taint = taint.max(self.held(role, name, locals, *span)?);
             }
             Ok(())
         })?;
-        Ok(taint)
+        let Reached { value, control } = self.reached(role, value, locals)?;
+        Ok(if value || control {
+            Taint::Secret
+        } else {
+            taint
+        })
+    }
+
+    fn held(
+        &self,
+        role: usize,
+        name: &str,
+        locals: &Locals<'_>,
+        span: Span,
+    ) -> Result<Taint, Diagnostic> {
+        Ok(match self.variable(role, name, locals, span)? {
+            Variable::Local(id) => locals.taint[id],
+            Variable::Binding(id) => self.taint[id],
+        })
+    }
+
+    fn reached(
+        &self,
+        role: usize,
+        value: &Expr,
+        locals: &Locals<'_>,
+    ) -> Result<Reached, Diagnostic> {
+        let mut secret = Vec::new();
+        walk(value, &mut |e| {
+            if let Expr::Local { name, span, .. } = e
+                && self.held(role, name, locals, *span)? == Taint::Secret
+            {
+                secret.push(name.clone());
+            }
+            Ok(())
+        })?;
+        Ok(self.declared.reach(value, secret))
     }
 
     fn reads_draw(
@@ -221,6 +259,9 @@ impl Tracker<'_> {
             }
             Ok(())
         })?;
+        if self.reached(role, value, locals)?.control {
+            decided = Taint::Secret;
+        }
         self.decide(role, decided);
         self.read(role, value, locals)
     }
@@ -381,10 +422,7 @@ impl Tracker<'_> {
                 let chosen = self.evaluate(role, index, path, locals)?;
                 *taint = (*taint).max(chosen);
                 if !matches!(index, Expr::Int { .. }) {
-                    self.decide(role, path);
-                    if self.reads_draw(role, index, locals)? {
-                        self.decide(role, Taint::Drawn);
-                    }
+                    self.decide(role, path.max(chosen));
                 }
                 self.place(role, base, path, locals, taint)
             }

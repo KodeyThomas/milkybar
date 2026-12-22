@@ -207,7 +207,7 @@ impl Parser<'_> {
             let value = self.expr()?;
             let span = at.merge(value.span());
             Stmt::Assign { place, value, span }
-        } else if matches!(target, Expr::Call { .. }) {
+        } else if matches!(target, Expr::Call { .. } | Expr::Declassify { .. }) {
             Stmt::Expr(target)
         } else {
             return Err(self.syntax("`=` after the assigned place"));

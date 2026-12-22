@@ -832,7 +832,16 @@ impl<'t> Parser<'t> {
             self.expect(&TokenKind::RBracket, "`]` after array type")?;
             return Ok(format!("[{elem}; {count}]"));
         }
-        let base = self.expect_ident("a type name")?;
+        let mut base = self.expect_ident("a type name")?;
+        let mut labels = String::new();
+        while matches!(base.as_str(), "secret" | "public")
+            && matches!(&self.peek().kind, TokenKind::Ident(next) if next != "as")
+        {
+            labels += &base;
+            labels.push(' ');
+            base = self.expect_ident("a type name")?;
+        }
+        let base = labels + &base;
         if let [lt, width, gt, ..] = &self.tokens[self.pos.min(self.tokens.len())..]
             && let (
                 TokenKind::Lt,
@@ -1350,6 +1359,11 @@ mod tests {
         assert_eq!(parse("x as u64 + 1"), "(+ cast:u64(name:x) int:10:1)");
         assert_eq!(parse("x as Bytes<32>"), "cast:Bytes<32>(name:x)");
         assert_eq!(parse("x as [u8; 4]"), "cast:[u8; 4](name:x)");
+        assert_eq!(
+            parse("x as secret public u8 + 1"),
+            "(+ cast:secret public u8(name:x) int:10:1)"
+        );
+        assert_eq!(parse("x as secret as u8"), "cast:u8(cast:secret(name:x))");
         assert_eq!(parse("x as u8 < 5"), "(< cast:u8(name:x) int:10:5)");
         assert_eq!(parse("x as u8 < y"), "(< cast:u8(name:x) name:y)");
         assert_eq!(
