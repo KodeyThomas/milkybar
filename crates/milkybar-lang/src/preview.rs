@@ -7,6 +7,7 @@ mod library;
 mod outline;
 mod parse;
 mod protocol;
+pub mod rational;
 mod role;
 mod setup;
 mod traits;

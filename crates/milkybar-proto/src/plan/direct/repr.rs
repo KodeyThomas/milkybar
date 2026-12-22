@@ -1,10 +1,10 @@
 use std::borrow::Cow;
 
 use milkybar_core::ast::bytes_width;
-use milkybar_lang::ast::{BinOp, Expr, Place, Stmt};
+use milkybar_lang::ast::{BinOp, Block, Expr, Place, Stmt};
 use milkybar_lang::integer::Integer;
 use milkybar_lang::ir::{ByteOrder, FieldFn, Variant};
-use milkybar_lang::preview::{Curve, Element, FIELD_DRAW_EXCESS, group};
+use milkybar_lang::preview::{Curve, Element, FIELD_DRAW_EXCESS, group, rational};
 use milkybar_lang::wide::WideInt;
 use milkybar_lang::{Bits, CONTENT, IntType, Label, REINTERPRET, STD_BYTES, ast, ir};
 
@@ -16,6 +16,7 @@ const RAW: &str = "raw";
 const KEPT: &str = "kept";
 const WORD_LEN: usize = 32;
 const ELEMENT_VALUE: &str = "value";
+const FRACTION: [&str; 2] = ["numerator", "denominator"];
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Repr {
@@ -31,6 +32,11 @@ pub enum Repr {
     Element {
         name: String,
         element: Element,
+    },
+    /// A fraction, whose numerator and denominator are of the type `part`.
+    Rational {
+        name: String,
+        part: Box<Self>,
     },
     Scalar(Curve),
     Point(Curve),
@@ -256,6 +262,12 @@ impl Repr {
                     let name = def.name.clone();
                     return Ok(Self::Element { name, element });
                 }
+                if rational::is_instance(&def.name) {
+                    let part = Box::new(inside(&def.fields[0].1, parts)?);
+                    let name = def.name.clone();
+                    let repr = Self::Rational { name, part };
+                    return repr.checked_len().map(|_| repr).ok_or_else(too_long);
+                }
                 let fields = (def.fields.iter())
                     .map(|(name, ty)| match inside(ty, parts)? {
                         Self::Point(_) => Err(
@@ -292,6 +304,7 @@ impl Repr {
             Self::Wide(int) => WORD_LEN * int.words() as usize,
             Self::Field { modulus, .. } => modulus.bit_len().div_ceil(8) as usize,
             Self::Element { element, .. } => element.encoded_len(),
+            Self::Rational { part, .. } => part.checked_len()?.checked_mul(2)?,
             Self::Scalar(curve) | Self::Point(curve) => {
                 Backend::of_curve(Some(*curve)).state_len(self.storage())
             }
@@ -362,7 +375,11 @@ impl Repr {
             Self::Wide(_) => Some(self.len()).filter(|&len| len <= DRAW_LEN),
             Self::Field { .. } => Some(self.len() + FIELD_DRAW_EXCESS),
             Self::Scalar(curve) => Some(curve.scalar_draw_len()),
-            Self::Point(_) | Self::Element { .. } | Self::Array(..) | Self::Struct { .. } => None,
+            Self::Point(_)
+            | Self::Element { .. }
+            | Self::Rational { .. }
+            | Self::Array(..)
+            | Self::Struct { .. } => None,
         }
     }
 
@@ -424,9 +441,10 @@ impl Repr {
             Self::Int(bits) => IntType::signed(*bits).name().into(),
             Self::Wide(int) => int.to_string().into(),
             Self::Array(elem, len) => format!("[{}; {len}]", elem.source_name()).into(),
-            Self::Field { name, .. } | Self::Element { name, .. } | Self::Struct { name, .. } => {
-                name.into()
-            }
+            Self::Field { name, .. }
+            | Self::Element { name, .. }
+            | Self::Rational { name, .. }
+            | Self::Struct { name, .. } => name.into(),
         }
     }
 
@@ -447,6 +465,7 @@ impl Repr {
                 order: *order,
             },
             Self::Element { element, .. } => Encoding::Element(element.clone()),
+            Self::Rational { part, .. } => Encoding::Rational(Box::new(part.encoding())),
             Self::Array(elem, len) => Encoding::Array(Box::new(elem.encoding()), *len),
             Self::Struct {
                 variants, fields, ..
@@ -476,9 +495,10 @@ impl Repr {
             Self::Int(bits) => ast::Type::I(*bits),
             Self::Wide(int) => sized(*int),
             Self::Array(elem, len) => ast::Type::Array(Box::new(elem.ty()), (*len as u64).into()),
-            Self::Field { name, .. } | Self::Element { name, .. } | Self::Struct { name, .. } => {
-                ast::Type::Named(name.clone())
-            }
+            Self::Field { name, .. }
+            | Self::Element { name, .. }
+            | Self::Rational { name, .. }
+            | Self::Struct { name, .. } => ast::Type::Named(name.clone()),
             Self::Scalar(curve) | Self::Point(curve) => ast::Type::Named(curve.item(&self.name())),
             Self::Bytes(len) => ast::Type::Named(typed_name(*len)),
         }
@@ -502,6 +522,13 @@ impl Repr {
             },
             Self::Field { .. } | Self::Scalar(_) | Self::Wide(_) => literal(at, Integer::ZERO),
             Self::Element { name, .. } => element_of(at, name, literal(at, Integer::ZERO)),
+            Self::Rational { name, part } => Expr::StructLit {
+                name: name.clone(),
+                fields: FRACTION
+                    .map(|side| (side.to_string(), part.zero(at)))
+                    .into(),
+                span: at.0,
+            },
             Self::Bytes(len) => Expr::StructLit {
                 name: typed_name(*len),
                 fields: vec![(CONTENT.to_string(), at.zeros(*len))],
@@ -616,6 +643,16 @@ impl Repr {
                 body.push(at.set(to, at.path(&[&result])));
                 stmts.push(at.block(body));
             }
+            Self::Rational { part, .. } => {
+                for (i, side) in FRACTION.into_iter().enumerate() {
+                    let to = Place::Field {
+                        base: Box::new(to.clone()),
+                        field: side.to_string(),
+                        span: at.0,
+                    };
+                    part.decode(at, from, &offset.after(i * part.len()), to, stmts);
+                }
+            }
             Self::Scalar(curve) => {
                 let (name, order) = (curve.item("Scalar"), curve.scalar_order());
                 stmts.push(match from {
@@ -699,6 +736,78 @@ impl Repr {
         }
     }
 
+    /// Asserts that each fraction in the decoded `value` is one, in `depth` loops. The zeros of
+    /// a variant or an element that is absent are none.
+    pub(super) fn fractions(&self, at: At, value: Expr, depth: usize) -> Vec<Stmt> {
+        let when = |cond, stmts: Vec<Stmt>| {
+            (!stmts.is_empty()).then_some(Stmt::If {
+                cond,
+                then: Block { stmts, span: at.0 },
+                els: None,
+                span: at.0,
+            })
+        };
+        let i = format!("i{depth}");
+        let elements = |elem: &Self, items| {
+            let element = Expr::Index {
+                base: Box::new(items),
+                index: Box::new(at.path(&[&i])),
+                span: at.0,
+            };
+            elem.fractions(at, element, depth + 1)
+        };
+        match self {
+            Self::Rational { .. } => vec![Stmt::Assert {
+                cond: at.call(rational::IS_LOWEST.into(), value),
+                span: at.0,
+            }],
+            Self::Array(elem, len) => {
+                let stmts = elements(elem, value);
+                if stmts.is_empty() {
+                    return stmts;
+                }
+                vec![at.each(&i, *len, stmts)]
+            }
+            Self::Struct {
+                is_vector: true,
+                fields,
+                ..
+            } => {
+                let [(length, _), (items, Self::Array(elem, capacity))] = &fields[..] else {
+                    return Vec::new();
+                };
+                let stmts = elements(elem, at.field(value.clone(), items));
+                let count = at.cast(at.field(value, length), IntType::unsigned(Bits::B64));
+                let present = when(at.binary(BinOp::Lt, at.path(&[&i]), count), stmts);
+                (present.into_iter())
+                    .map(|stmt| at.each(&i, *capacity, vec![stmt]))
+                    .collect()
+            }
+            Self::Struct {
+                variants, fields, ..
+            } => {
+                let inside = |fields: &[(String, Self)]| -> Vec<Stmt> {
+                    (fields.iter())
+                        .flat_map(|(name, field)| {
+                            field.fractions(at, at.field(value.clone(), name), depth)
+                        })
+                        .collect()
+                };
+                if variants.is_empty() {
+                    return inside(fields);
+                }
+                (variants.iter().enumerate())
+                    .filter_map(|(index, variant)| {
+                        let chosen = at.field(value.clone(), &fields[0].0);
+                        let chosen = at.binary(BinOp::Eq, chosen, at.int(index, Bits::B32));
+                        when(chosen, inside(&fields[variant.fields.clone()]))
+                    })
+                    .collect()
+            }
+            _ => Vec::new(),
+        }
+    }
+
     fn reduce(
         &self,
         at: At,
@@ -754,7 +863,11 @@ impl Repr {
         stmts: &mut Vec<Stmt>,
     ) {
         let value = match self {
-            Self::Array(..) | Self::Struct { .. } | Self::Element { .. } | Self::Bytes(_) => value,
+            Self::Array(..)
+            | Self::Struct { .. }
+            | Self::Element { .. }
+            | Self::Rational { .. }
+            | Self::Bytes(_) => value,
             _ => to.release(at, value),
         };
         match self {
@@ -825,6 +938,12 @@ impl Repr {
                     at.declare(raw, words),
                     at.each(&i, self.len(), vec![set]),
                 ]));
+            }
+            Self::Rational { part, .. } => {
+                for (i, side) in FRACTION.into_iter().enumerate() {
+                    let value = at.field(value.clone(), side);
+                    part.encode(at, value, to, &offset.after(i * part.len()), stmts);
+                }
             }
             Self::Scalar(curve) => {
                 let bytes = at.call(to_bytes(curve.scalar_order()).name().into(), value);

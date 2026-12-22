@@ -2,9 +2,11 @@ mod common;
 
 use std::fmt::Write;
 
-use common::session::{load, program, text};
+use common::session::{blocked_or_rejected, load, on_both, program, text};
 use milkybar_lang::{InterpOptions, codes};
 use milkybar_lower::{DifferentialVerdict, InterpTestOutcome, run_tests_differential};
+use milkybar_proto::AssertKind;
+use milkybar_proto::encoding::Defect;
 use milkybar_vm::Profile;
 
 const HEAD: &str = "import \"std/algebra.mb\" as algebra;
@@ -244,4 +246,180 @@ fn f(x: Q) -> [Int<4096>; 3] { return parts(";
         message,
         "`Int<8192>` needs 8192 bits, over the limit of 4096 bits"
     );
+}
+
+const MESSAGES: &str = "type Q = rational::Rational<i8>;
+type Wide = rational::Rational<Int<512>>;
+struct Offer { all: [Q; 2], best: Option<Q>, more: Vec<Q, 2>, ok: bool }
+fn some<const B: usize>(n: Int<B>, d: Int<B>) -> rational::Rational<Int<B>> {
+    let none: Vec<rational::Rational<Int<B>>, 1> = Vec::empty();
+    return match rational::Rational::new(n, d) { Result::Ok(q) => q, Result::Err(e) => none[0] };
+}
+fn offer(best: Option<Q>, count: u8) -> Offer {
+    let mut more: Vec<Q, 2> = Vec::empty();
+    for i in 0..count {
+        more = match push(more, some(1, (i as i8) + 2)) { Result::Ok(v) => v, Result::Err(e) => more };
+    }
+    return Offer { all: [some(0, -5), some(-128, 127)], best: best, more: more, ok: true };
+}
+protocol P {
+    role A { let a = some(6i8, -8); }
+    role B {}
+    step s {
+        A {
+            let w: Wide = some(-6, 4);
+            let x = offer(Option::Some(a), 1);
+            let y = offer(Option::None, 0);
+        }
+        A -> B: a;
+        A -> B: w;
+        A -> B: x;
+        A -> B: y;
+        B { let z = a; }
+        B -> A: z;
+    }
+    verify A { assert z == a; }
+    verify B {
+        assert w == some(-3, 2) && x.best == Option::Some(a) && y.best == Option::None;
+        assert x == offer(Option::Some(some(-3, 4)), 1) && y == offer(Option::None, 0);
+    }
+}";
+
+#[test]
+fn c77_a_fraction_is_its_numerator_and_denominator() {
+    let program = program(&format!("{HEAD}{MESSAGES}"));
+    let run = on_both(&program, &[]);
+    assert_eq!(run.session().accepted, [true, true]);
+    let mut wide = vec![0xff; 64];
+    wide[63] = 0xfd;
+    wide.extend([0; 63]);
+    wide.push(2);
+    let all = [0, 1, 0x80, 0x7f];
+    let full = [&all[..], &[0, 0, 0, 1, 0xfd, 4, 0, 0, 0, 1, 1, 2, 1]].concat();
+    let empty = [&all[..], &[0, 0, 0, 0, 0, 0, 0, 0, 1]].concat();
+    assert_eq!(run.sent(0), [0xfd, 4]);
+    assert_eq!(run.sent(1), wide);
+    assert_eq!(run.sent(2), full);
+    assert_eq!(run.sent(3), empty);
+    assert_eq!(run.sent(4), [0xfd, 4]);
+
+    let with = |bytes: &[u8], at: usize, part: [u8; 2]| {
+        let mut bytes = bytes.to_vec();
+        bytes[at..at + 2].copy_from_slice(&part);
+        bytes
+    };
+    let mut wide_multiple = wide.clone();
+    (wide_multiple[63], wide_multiple[127]) = (0xfa, 4);
+    let mut wide_negative = vec![0xff; 128];
+    wide_negative[63] = 3;
+    let rejected: [(usize, Vec<Vec<u8>>); 4] = [
+        (
+            0,
+            [
+                &[0xfa, 8][..],
+                &[3, 0xfc],
+                &[0, 0],
+                &[1, 0],
+                &[0, 2],
+                &[0, 0xff],
+                &[0x80, 0x80],
+                &[0x80, 2],
+                &[0xfd],
+                &[0xfd, 4, 0],
+                &[],
+            ]
+            .map(<[u8]>::to_vec)
+            .into(),
+        ),
+        (1, vec![wide_multiple, wide_negative, vec![0; 128]]),
+        (
+            2,
+            vec![
+                with(&full, 0, [0, 0]),
+                with(&full, 2, [2, 2]),
+                with(&full, 8, [0, 0]),
+                with(&full, 14, [2, 4]),
+            ],
+        ),
+        (3, vec![with(&empty, 2, [0, 3])]),
+    ];
+    for (message, payloads) in rejected {
+        for payload in payloads {
+            let run = on_both(&program, &[(message, &payload)]);
+            let site = blocked_or_rejected(&run, 1);
+            assert_eq!(site.kind, AssertKind::Decode(message), "{payload:?}");
+            assert_eq!(run.session().sent[4], None);
+        }
+    }
+    for payload in [[0, 1], [1, 1], [0x80, 1], [0x80, 127], [127, 126]] {
+        let run = on_both(&program, &[(0, &payload)]);
+        assert_eq!(run.sent(4), payload);
+    }
+
+    let direct = program.direct().unwrap().unwrap();
+    for (at, part, component) in [
+        (2, [2, 2], "x.all[1]"),
+        (8, [0, 0], "x.best.Some.0"),
+        (14, [2, 4], "x.more[0]"),
+    ] {
+        let malformed = direct.malformed(2, &with(&full, at, part)).unwrap();
+        assert_eq!(malformed.component, component);
+        assert_eq!(malformed.defect, Defect::Rational);
+    }
+}
+
+#[test]
+fn a_delivery_is_a_fraction_exactly_if_its_parts_are_in_lowest_terms() {
+    let source = format!(
+        "{HEAD}type Q = rational::Rational<i8>;
+fn some(n: i8, d: i8) -> Q {{
+    let none: Vec<Q, 1> = Vec::empty();
+    return match Q::new(n, d) {{ Result::Ok(q) => q, Result::Err(e) => none[0] }};
+}}
+protocol P {{
+    role A {{ let a = some(1, 1); }}
+    role B {{}}
+    step s {{ A -> B: a; B {{ let z = a; }} B -> A: z; }}
+}}"
+    );
+    let program = program(&source);
+    let sides = [-128, -127, -9, -1, 0, 1, 2, 3, 9, 64, 126, 127];
+    for n in sides {
+        for d in sides {
+            let sent = [n as i8 as u8, d as i8 as u8];
+            let run = on_both(&program, &[(0, &sent)]);
+            if d > 0 && exact(n, d) == [0, n, d] {
+                assert_eq!(run.sent(1), sent, "{n}/{d}");
+            } else {
+                let site = blocked_or_rejected(&run, 1);
+                assert_eq!(site.kind, AssertKind::Decode(0), "{n}/{d}");
+            }
+        }
+    }
+}
+
+#[test]
+fn a_secret_fraction_is_sent_only_by_a_release() {
+    let source = |send: &str| {
+        format!(
+            "{HEAD}type Q = rational::Rational<i8>;
+fn some(n: i8, d: i8) -> Q {{
+    let none: Vec<Q, 1> = Vec::empty();
+    return match Q::new(n, d) {{ Result::Ok(q) => q, Result::Err(e) => none[0] }};
+}}
+protocol P {{
+    role A {{ secret a = some(1, 2); }}
+    role B {{}}
+    step s {{ {send} a; }}
+}}"
+        )
+    };
+    let run = on_both(&program(&source("reveal A -> B:")), &[]);
+    assert_eq!(run.sent(0), [1, 2]);
+    let hidden = source("A -> B:");
+    let errors = load(&hidden).expect_err(&hidden).diagnostics;
+    let found: Vec<_> = (errors.iter())
+        .map(|d| (d.code, text(&hidden, d.span)))
+        .collect();
+    assert_eq!(found, [("M0501", "a")]);
 }

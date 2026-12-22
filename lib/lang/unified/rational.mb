@@ -82,6 +82,10 @@ fn sum<const B: usize>(
     return from_lowest(total < 0, n as UInt<B>, checked_mul(b / shared, d / common));
 }
 
+fn is_lowest<const B: usize>(a: Rational<Int<B>>) -> bool {
+    return a.denominator > 0 && gcd(magnitude(a.numerator), a.denominator as UInt<B>) == 1;
+}
+
 impl<const B: usize> Rational<Int<B>> {
     pub fn new(n: Int<B>, d: Int<B>) -> Result<Self, algebra::ArithmeticError> {
         if d == 0 {
@@ -171,6 +175,15 @@ test "a fraction is stored in lowest terms" {
     assert(holds(Rational::new(6, -8), -3, 4));
     assert(holds(Rational::new(0, -5), 0, 1));
     assert(holds(Rational::new(-128, -128), 1, 1));
+}
+
+test "only the parts of a fraction are in lowest terms" {
+    assert(is_lowest(Rational { numerator: -128i8, denominator: 127 }));
+    assert(is_lowest(Rational { numerator: 0i8, denominator: 1 }));
+    assert(!is_lowest(Rational { numerator: 0i8, denominator: 2 }));
+    assert(!is_lowest(Rational { numerator: 0i8, denominator: 0 }));
+    assert(!is_lowest(Rational { numerator: 3i8, denominator: -4 }));
+    assert(!is_lowest(Rational { numerator: -6i8, denominator: 8 }));
 }
 
 test "a fraction outside its type is refused" {

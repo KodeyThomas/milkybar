@@ -28,6 +28,8 @@ pub enum Encoding {
         order: ByteOrder,
     },
     Element(Element),
+    /// A numerator and a denominator of this type in lowest terms.
+    Rational(Box<Self>),
     Scalar(Curve),
     Point(Curve),
     /// A `Bytes<N>`, which is its N bytes.
@@ -49,6 +51,7 @@ pub enum Defect {
     Bool(u8),
     Field { modulus: Integer },
     Element(Element),
+    Rational,
     Scalar,
     Point,
     Variant { index: u32, variants: usize },
@@ -89,6 +92,7 @@ impl fmt::Display for Encoding {
                 write!(f, "field-{}-{order}", modulus.to_hex())
             }
             Self::Element(element) => write!(f, "{element}-be"),
+            Self::Rational(part) => write!(f, "rational({part})"),
             Self::Scalar(curve) | Self::Point(curve) => {
                 f.write_str(&Backend::of_curve(Some(*curve)).encoding(self.storage()))
             }
@@ -144,6 +148,9 @@ impl fmt::Display for Defect {
                     element.largest_value().to_hex()
                 )
             }
+            Self::Rational => {
+                f.write_str("a fraction is in lowest terms with a denominator above zero")
+            }
             Self::Scalar => f.write_str("a `Scalar` is below the order of its group"),
             Self::Point => f.write_str("these bytes are the encoding of no `Point`"),
             Self::Variant { index, variants } => {
@@ -178,6 +185,7 @@ impl Encoding {
             Self::Bytes(len) => Some(Ty::Bytes(*len).name()),
             Self::Field { .. }
             | Self::Element(_)
+            | Self::Rational(_)
             | Self::Array(..)
             | Self::Struct(_)
             | Self::Enum(_)
@@ -206,6 +214,7 @@ impl Encoding {
             Self::Wide(int) => int.bits as usize / 8,
             Self::Field { modulus, .. } => modulus.bit_len().div_ceil(8) as usize,
             Self::Element(element) => element.encoded_len(),
+            Self::Rational(part) => part.checked_len()?.checked_mul(2)?,
             Self::Scalar(curve) | Self::Point(curve) => {
                 Backend::of_curve(Some(*curve)).wire_len(self.storage())
             }
@@ -244,6 +253,7 @@ impl Encoding {
             | Self::Wide(_)
             | Self::Field { .. }
             | Self::Element(_)
+            | Self::Rational(_)
             | Self::Scalar(_)
             | Self::Point(_)
             | Self::Bytes(_) => false,
@@ -265,6 +275,7 @@ impl Encoding {
             | Self::Wide(_)
             | Self::Field { .. }
             | Self::Element(_)
+            | Self::Rational(_)
             | Self::Scalar(_)
             | Self::Point(_)
             | Self::Bytes(_) => (self.len(), self.len()),
@@ -409,6 +420,17 @@ impl Encoding {
                 let sent = sent.split_off(..self.len())?;
                 wire.extend(plus_one(sent, &element.largest_value(), ByteOrder::Big));
             }
+            Self::Rational(part) => {
+                let (n, d) = fraction(sent.split_off(..self.len())?);
+                let next = &n + &d;
+                let fits = next.bit_len() < 8 * part.len() as u64;
+                let (n, d) = if fits {
+                    (next, d)
+                } else {
+                    (Integer::ZERO, 1.into())
+                };
+                wire.extend([n, d].iter().flat_map(|side| side.to_be_bytes(part.len())));
+            }
             Self::Scalar(curve) => {
                 let group = group_id(*curve);
                 let scalar = Fq::from_canonical(group, sent.split_off(..self.len())?)?;
@@ -484,6 +506,11 @@ impl Encoding {
             Self::Point(curve) => {
                 (Elem::generator(group_id(*curve)).encode()).expect("a generator has an encoding")
             }
+            Self::Rational(part) => {
+                let mut zero = vec![0; 2 * part.len()];
+                zero[2 * part.len() - 1] = 1;
+                zero
+            }
             Self::Array(elem, len) => elem.example().repeat(*len),
             Self::Struct(fields) => (fields.iter())
                 .flat_map(|(_, field)| field.example())
@@ -550,6 +577,14 @@ impl Encoding {
                     Err(Defect::Element(element.clone()))
                 }
             }
+            Self::Rational(_) => {
+                let (n, d) = fraction(delivery.take(self.len())?);
+                if is_lowest(n, d) {
+                    Ok(())
+                } else {
+                    Err(Defect::Rational)
+                }
+            }
             Self::Scalar(curve) => {
                 let bytes = delivery.take(self.len())?;
                 let scalar = Fq::from_canonical(group_id(*curve), bytes);
@@ -611,6 +646,33 @@ fn plus_one(value: &[u8], largest: &Integer, order: ByteOrder) -> Vec<u8> {
         bytes.reverse();
     }
     bytes
+}
+
+/// The numerator and the denominator in the two halves of `bytes`.
+fn fraction(bytes: &[u8]) -> (Integer, Integer) {
+    let signed = |bytes: &[u8]| {
+        let value = Integer::from_be_bytes(bytes);
+        if bytes[0] >> 7 == 0 {
+            value
+        } else {
+            &value - &Integer::power_of_two(8 * bytes.len() as u64)
+        }
+    };
+    let (n, d) = bytes.split_at(bytes.len() / 2);
+    (signed(n), signed(d))
+}
+
+fn is_lowest(n: Integer, d: Integer) -> bool {
+    if d <= Integer::ZERO {
+        return false;
+    }
+    let mut a = if n.is_negative() { -n } else { n };
+    let mut b = d;
+    while let Some((_, rest)) = a.div_rem(&b) {
+        a = b;
+        b = rest;
+    }
+    a == 1.into()
 }
 
 fn group_id(curve: Curve) -> GroupId {
@@ -680,6 +742,16 @@ impl<'t> Text<'t> {
             let len = self.word()?.parse().ok()?;
             self.eat("]")?;
             return Some(Encoding::Array(Box::new(elem), len));
+        }
+        if self.eat("rational(").is_some() {
+            let part = self.encoding()?;
+            self.eat(")")?;
+            let is_signed = match &part {
+                Encoding::Int(int) => int.signed,
+                Encoding::Wide(int) => int.signed,
+                _ => false,
+            };
+            return is_signed.then(|| Encoding::Rational(Box::new(part)));
         }
         if self.eat("vec(").is_some() {
             let elem = self.part()?;
@@ -786,6 +858,8 @@ mod tests {
             "field-0xd01-le",
             "field-0x11-be",
             "residue-0x2-be",
+            "rational(i8)",
+            "enum(Half: rational(Int<512>-be), None: [rational(i16-be); 2])",
             "binary-0x2-be",
             "[binary-0x11b-be; 2]",
             "[residue-0x10000000000000000000000000000000000000000000000000000000000000001-be; 2]",
@@ -827,6 +901,10 @@ mod tests {
             ("residue-0xc-be", &[11], &[0]),
             ("binary-0x11b-be", &[254], &[255]),
             ("binary-0x11b-be", &[255], &[0]),
+            ("rational(i8)", &[0xfd, 4], &[1, 4]),
+            ("rational(i8)", &[0, 1], &[1, 1]),
+            ("rational(i8)", &[127, 2], &[0, 1]),
+            ("rational(i16-be)", &[0, 127, 0, 2], &[0, 129, 0, 2]),
             ("[u8; 3]", &[1, 2, 3], &[0, 2, 3]),
             ("{none: {}, on: bool-u8, id: u8}", &[0, 9], &[1, 9]),
             ("enum(A: u8, B)", &[0, 0, 0, 0, 5], &[0, 0, 0, 0, 4]),
@@ -937,6 +1015,14 @@ mod tests {
             "residue-0x1-be",
             "residue-0x0-be",
             "residue-12-be",
+            "rational",
+            "rational()",
+            "rational(u8)",
+            "rational(i16)",
+            "rational(UInt<512>-be)",
+            "rational(bool-u8)",
+            "rational(rational(i8))",
+            "rational(i8",
             "binary-0x11b",
             "binary-0x11b-le",
             "binary-0x11B-be",

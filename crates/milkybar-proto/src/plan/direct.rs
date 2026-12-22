@@ -46,6 +46,7 @@ const GIVEN: &str = "given";
 const GIVEN_LEN: usize = 8;
 const SUPPLIED: &str = "supplied";
 const TAKEN: &str = "taken";
+const RECEIVED: &str = "received";
 
 #[derive(Debug)]
 pub struct Direct<'p> {
@@ -838,7 +839,18 @@ impl EntryItem<'_> {
                 stmts.push(at.each("i", 1, vec![copy]));
             }
             let to = at.var_place(&s.bindings[message.target].name);
-            repr.decode(at, Source::Message, &slot.offset.into(), to, stmts);
+            let offset = slot.offset.into();
+            let fractions = repr.fractions(at, at.path(&[RECEIVED]), 0);
+            if fractions.is_empty() {
+                repr.decode(at, Source::Message, &offset, to, stmts);
+                continue;
+            }
+            let received = at.place(&[RECEIVED]);
+            let mut body = vec![at.declare(RECEIVED, repr.zero(at))];
+            repr.decode(at, Source::Message, &offset, received, &mut body);
+            body.extend(fractions);
+            body.push(at.set(to, at.path(&[RECEIVED])));
+            stmts.push(at.block(body));
         }
     }
 
@@ -1258,6 +1270,14 @@ impl At {
             None => (None, name),
         };
         self.path(&[&held_state(role), &field(name)])
+    }
+
+    fn field(self, base: Expr, name: &str) -> Expr {
+        Expr::Field {
+            base: Box::new(base),
+            field: name.to_string(),
+            span: self.0,
+        }
     }
 
     fn index(self, array: &str, index: Expr) -> Expr {

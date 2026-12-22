@@ -427,7 +427,9 @@ shortest whole number of bytes that holds `M - 1`, big-endian unless the item en
 `field-0xM-le`. A delivery that holds a value of `M` or more, at any depth, is rejected
 and never reduced. A `Residue<M>` of `std/residue.mb` follows the same rules, always big-endian, and
 the manifest records it as `residue-0xM-be`. A `Binary<F>` of `std/binary.mb` is an integer below 2ᵏ for
-a polynomial F of degree k, and the manifest records it as `binary-0xF-be`. Functions, tests and the steps of a role can use `const` and `table`
+a polynomial F of degree k, and the manifest records it as `binary-0xF-be`. A `Rational<I>` of
+`std/rational.mb` is its numerator, then its denominator, and the manifest records it as `rational(E)` for the
+encoding E of I. A delivery that is not in lowest terms with a denominator above zero is rejected. Functions, tests and the steps of a role can use `const` and `table`
 items, `let mut`, assignment, `if`, `for` and blocks. `return` is only for functions, and
 a `role` body cannot hold a `let mut`. An overflow, a zero divisor, an index out of bounds
 or a narrowing `as` that does not fit traps, and stops a `run` or fails a `test` at the
@@ -664,6 +666,7 @@ it, not the decoder. The first component that has another value changes:
 | `bool`, an integer | the other value; the lowest bit flipped |
 | `Bytes<N>` | the lowest bit of the first byte flipped |
 | `Scalar`, a `field`, a `Residue<M>`, a `Binary<F>` | the number that is sent plus one, or zero after the last |
+| `Rational<I>` | the fraction that is sent plus one, or zero if that does not fit |
 | `Point` | the sum with the standard generator |
 | an array, a structure | the same with its first component changed |
 | an `enum` | a changed payload, or the next variant if the payload has no other value |
