@@ -19,7 +19,7 @@ impl Parser<'_> {
     pub(super) fn redefines_builtin(&mut self, name: &str, at: Span) -> bool {
         let error = redefinition(name, at);
         let redefines = error.is_some();
-        self.module.redefined.extend(error);
+        self.module.misnamed.extend(error);
         redefines
     }
 }
