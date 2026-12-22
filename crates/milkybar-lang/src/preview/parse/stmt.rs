@@ -21,16 +21,25 @@ fn statement_asserts(stmt: &Stmt) -> bool {
     }
 }
 
+fn misplaced_send(at: Span) -> Diagnostic {
+    Diagnostic::error(
+        codes::EFFECT,
+        "a send must stand directly in its step",
+        at,
+    )
+    .with_help("bind the value in the role block, then write `A -> B: value;` after the block; a sequential step sends the same messages in every run")
+}
+
 impl Parser<'_> {
     pub(super) fn previous(&self) -> Span {
         super::span(self.tokens[self.pos - 1].span)
     }
 
-    fn follows(&self, wanted: impl Fn(&TokenKind) -> bool) -> bool {
+    pub(super) fn follows(&self, wanted: impl Fn(&TokenKind) -> bool) -> bool {
         wanted(&self.tokens[(self.pos + 1).min(self.tokens.len() - 1)].kind)
     }
 
-    fn begins(&self, word: &str) -> bool {
+    pub(super) fn begins(&self, word: &str) -> bool {
         self.at_word(word)
             && !self.follows(|next| matches!(next, TokenKind::Assign | TokenKind::Dot))
     }
@@ -101,6 +110,9 @@ impl Parser<'_> {
         }
         if self.begins("for") {
             return self.nested(Self::bounded_loop);
+        }
+        if self.in_protocol && (self.reveals() || self.follows(|next| *next == TokenKind::Arrow)) {
+            return Err(misplaced_send(at));
         }
         if let TokenKind::Ident(word) = self.kind() {
             if word == "set" && self.follows(|next| matches!(next, TokenKind::Ident(_))) {

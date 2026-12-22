@@ -3226,6 +3226,7 @@ Use each case as a separate test. Unless stated otherwise each mutation starts f
 | C24 | Target · E7 | Call a time helper twice in a timeout handler at tick 7. Separately call an equivalent helper from a sequential step. | Both handler reads return 7. The step call is invalid. |
 | C25 | Target · R6 | Decode Receipt from `01 02 01` and then from `01 02 01 00` | First yields 258 and true. Second rejects trailing input. |
 | C26 | Target · E6 | Call increment twice on one path in one entry | Reject two writes to the same persistent field before execution |
+| C169 | Target · R5 | Put a send in an `if` and in a `for`, inside a role block and directly in a step | Each is rejected with L0464, at the send or at the statement around it |
 
 ### Mathematical domains
 

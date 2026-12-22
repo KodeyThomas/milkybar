@@ -470,3 +470,24 @@ fn a_draw_inside_a_statement_is_refused() {
         refused(&source, Stage::Effects, codes::EFFECT, "random(u8)");
     }
 }
+
+#[test]
+fn c169_a_send_stands_directly_in_its_step() {
+    let step = |step: &str| {
+        format!(
+            "protocol P {{ role A {{}} role B {{}} step s {{ A {{ let x = true; }} {step} }} }}"
+        )
+    };
+    for (body, at) in [
+        ("A { if x { A -> B: x; } }", "A"),
+        ("A { for i in 0..2 { reveal A -> B: x; } }", "reveal"),
+        ("A { let y = x; A -> B: y; }", "A"),
+        ("if x { A -> B: x; }", "if"),
+        ("for i in 0..2 { A -> B: x; }", "for"),
+    ] {
+        refused(&step(body), Stage::Parse, codes::EFFECT, at);
+    }
+    accepted(
+        "protocol P { role if {} role for {} step s { if { let x = true; } if -> for: x; for { let y = x; } } }",
+    );
+}
