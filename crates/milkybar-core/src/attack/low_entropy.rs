@@ -1,3 +1,4 @@
+use std::cell::RefCell;
 use std::collections::btree_map::Entry;
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -77,6 +78,7 @@ struct Analyzer<'a> {
     received: BTreeSet<String>,
     public: BTreeSet<String>,
     exposed: BTreeMap<String, u64>,
+    resolved: RefCell<BTreeMap<String, Entropy>>,
 }
 
 impl<'a> Analyzer<'a> {
@@ -175,10 +177,14 @@ impl<'a> Analyzer<'a> {
             received,
             public,
             exposed,
+            resolved: RefCell::default(),
         }
     }
 
     fn name(&self, key: &str, seen: &mut BTreeSet<String>) -> Entropy {
+        if let Some(known) = self.resolved.borrow().get(key) {
+            return known.clone();
+        }
         if !seen.insert(key.to_string()) {
             return Entropy {
                 unknown: true,
@@ -211,6 +217,9 @@ impl<'a> Analyzer<'a> {
             }
         };
         seen.remove(key);
+        self.resolved
+            .borrow_mut()
+            .insert(key.to_string(), result.clone());
         result
     }
 
