@@ -291,13 +291,13 @@ fn d8_2_a_definition_and_an_unsaved_change_cross_files() {
 fn d8_3_ranges_cover_the_same_characters_in_both_encodings() {
     let text = "test \"\u{1d11e}\" { assert missing; }\r\n\
         \ttest \"\u{e9}\" { assert missing; }\r\n\
-        // a comment\rthat goes on \u{1d11e}\n\
+        // a comment\r\n// that goes on \u{1d11e}\n\
         fn g() -> bool { return true; }\n\
         test \"\u{1d11e}\u{e9}\" { assert g(); }\r\n\
         test \"last\" { assert missing; }";
     let uri = "file:///d8/positions.mb";
-    let unfinished = "fn\rg(\u{e9}";
-    for (encoding, first) in [(Utf8, 21), (Utf16, 19)] {
+    let unfinished = "fn\r\ng(\u{e9}";
+    for (encoding, first, lone) in [(Utf8, 21, 7), (Utf16, 19, 5)] {
         assert_eq!(
             position(text, "missing", encoding),
             (0, first),
@@ -314,7 +314,7 @@ fn d8_3_ranges_cover_the_same_characters_in_both_encodings() {
                 at(4, DEFINITION, uri, (line, start + 2)),
                 change(uri, 2, unfinished),
                 symbols(5, uri),
-                change(uri, 3, "// \r\u{1d11e}\r\nfn g("),
+                change(uri, 3, "// \u{1d11e}\r\u{e9}\r\nfn g("),
                 symbols(6, uri),
             ],
         );
@@ -353,11 +353,10 @@ fn d8_3_ranges_cover_the_same_characters_in_both_encodings() {
         assert_eq!(selected(unfinished, range, encoding), "\u{e9}");
         assert_eq!(start(range), (1, 2));
         let [error] = session.shown(uri, 6) else {
-            panic!("one syntax error")
+            panic!("one carriage return error")
         };
-        let range = error.get("range").unwrap();
-        assert_eq!(start(range), (2, 5));
-        assert_eq!(range.get("start"), range.get("end"));
+        assert!(text_of(error, "message").contains("carriage return"));
+        assert_eq!(start(error.get("range").unwrap()), (0, lone));
     }
 }
 
