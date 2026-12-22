@@ -76,6 +76,14 @@ impl<'p> Domain<'p> {
         })
     }
 
+    /// The first and the last value of each input, in declaration order.
+    pub fn bounds(&self) -> impl Iterator<Item = [String; 2]> {
+        self.params.iter().map(|(_, ty)| match ty.int() {
+            Some(int) => [int.min(), int.max()].map(|end| int.value(end).to_string()),
+            None => [false, true].map(|end| end.to_string()),
+        })
+    }
+
     /// Attempts the tuples in order until one fails, `max_cases` were attempted or none is left.
     pub fn enumerate<E>(
         &self,

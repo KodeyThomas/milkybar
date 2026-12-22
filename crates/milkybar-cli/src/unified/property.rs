@@ -5,12 +5,14 @@ use milkybar_core::codes;
 use milkybar_core::drbg::Sha256CtrDrbg;
 use milkybar_lang::property::{Case, Coverage, Domain, End, Sampler, describe};
 use milkybar_lang::value::Value;
-use milkybar_lang::{CallFailure, Diagnostic, InterpOptions, call_function, ir, pretty_type};
+use milkybar_lang::{
+    CallFailure, Diagnostic, InterpOptions, call_function, ir, pretty_labelled_type, pretty_type,
+};
 use milkybar_lower::{Lowered, flat_args};
 use milkybar_vm::Profile;
 use rand_core::RngCore;
 
-use super::report::{Finding, PropertyResult, Report, Status};
+use super::report::{Bounds, Finding, PropertyResult, Report, Status};
 use super::{execute, interpreted, source_finding};
 
 pub enum Engine<'a> {
@@ -60,6 +62,23 @@ pub enum Cases {
     Sampled(Sampling),
 }
 
+fn bounds<'p>(
+    program: &ir::Program,
+    property: &'p ir::FuncDef,
+    domain: &Domain,
+) -> Vec<Bounds<'p>> {
+    let labels = property.labels.params.iter().copied();
+    let labels = labels.chain(std::iter::repeat(None));
+    (property.params.iter().zip(labels).zip(domain.bounds()))
+        .map(|(((name, ty), label), [first, last])| Bounds {
+            name,
+            ty: pretty_labelled_type(program, ty, label),
+            first,
+            last,
+        })
+        .collect()
+}
+
 pub fn evaluate(
     report: &Report,
     program: &ir::Program,
@@ -68,11 +87,12 @@ pub fn evaluate(
     run: &mut dyn FnMut(&[Value]) -> Result<Case, Finding>,
 ) -> Result<(), Finding> {
     let params = &property.params;
-    let mut size = None;
+    let (mut size, mut enumerated) = (None, None);
     let (sampling, covered) = match cases {
         Cases::Enumerated { limit } => {
             let covered = Domain::new(params).map(|domain| {
                 size = domain.size();
+                enumerated = Some(bounds(program, property, &domain));
                 domain.enumerate(*limit, run)
             });
             (None, covered)
@@ -89,6 +109,7 @@ pub fn evaluate(
     let mut result = PropertyResult {
         name: &property.name,
         outcome: "unchecked",
+        domain: enumerated,
         sampling,
         attempted: 0,
         excluded: 0,

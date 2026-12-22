@@ -94,6 +94,10 @@
         "contracts": { "type": "boolean" },
         "reason": { "type": ["string", "null"] },
         "failure_attempt": { "type": "string", "pattern": "^[1-9][0-9]*$" },
+        "domain": {
+          "type": "array",
+          "items": { "$ref": "#/$defs/input" }
+        },
         "sampling": { "$ref": "#/$defs/sampling" }
       },
       "additionalProperties": true
@@ -146,6 +150,29 @@
         "column": {
           "type": "integer",
           "minimum": 1
+        }
+      },
+      "additionalProperties": true
+    },
+    "input": {
+      "type": "object",
+      "required": ["name", "type", "first", "last"],
+      "properties": {
+        "name": {
+          "type": "string",
+          "minLength": 1
+        },
+        "type": {
+          "type": "string",
+          "minLength": 1
+        },
+        "first": {
+          "type": "string",
+          "minLength": 1
+        },
+        "last": {
+          "type": "string",
+          "minLength": 1
         }
       },
       "additionalProperties": true

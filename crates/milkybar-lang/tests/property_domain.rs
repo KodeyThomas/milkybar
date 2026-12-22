@@ -123,6 +123,21 @@ fn a_domain_knows_its_size_below_two_to_the_128() {
 }
 
 #[test]
+fn the_bounds_are_the_first_and_the_last_input_of_an_enumeration() {
+    let types = [Type::U(Bits::B8), Type::Bool, Type::I(Bits::B8)];
+    let names = params(&types);
+    let bounds: Vec<_> = Domain::new(&names).unwrap().bounds().collect();
+    assert_eq!(bounds, [["0", "255"], ["false", "true"], ["-128", "127"]]);
+    for (ty, [first, last]) in types.into_iter().zip(bounds) {
+        let (seen, end) = order(&[ty], 256);
+        assert_eq!(end, End::Exhaustive);
+        assert_eq!(seen[0], format!("a = {first}"));
+        assert_eq!(seen[seen.len() - 1], format!("a = {last}"));
+    }
+    assert_eq!(Domain::new(&[]).unwrap().bounds().count(), 0);
+}
+
+#[test]
 fn a_type_without_an_enumeration_is_refused() {
     for ty in [Type::Bytes, Type::Array(Box::new(Type::Bool), 2)] {
         let params = params(&[Type::Bool, ty]);

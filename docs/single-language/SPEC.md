@@ -3148,7 +3148,7 @@ Example **complete check stream** for Approval, without `--all`.
 {"v":2,"kind":"summary","ok":true,"errors":0,"warnings":0}
 ```
 
-**O6.** Property counts are unsigned decimal strings without leading zeros except `"0"`. Require `sampling` exactly for sample mode. Require `failure_attempt` for a failing candidate. Excluded plus completed cannot exceed attempted. Only `sampled` and `exhaustive` are successful property outcomes. Reject duplicate object keys, unknown versions, unknown record kinds, unknown statuses, inconsistent counts and truncated streams. Readers may ignore additional object fields within v2. A breaking change requires a new integer version. Never interpret a missing summary as success.
+**O6.** Property counts are unsigned decimal strings without leading zeros except `"0"`. Require `sampling` exactly for sample mode. Require `failure_attempt` for a failing candidate. A runner records the exact bounds of an enumeration (F3) in `domain`, which lists each input with its name, its type with any label, and its first and last value. Readers accept a record without it. Excluded plus completed cannot exceed attempted. Only `sampled` and `exhaustive` are successful property outcomes. Reject duplicate object keys, unknown versions, unknown record kinds, unknown statuses, inconsistent counts and truncated streams. Readers may ignore additional object fields within v2. A breaking change requires a new integer version. Never interpret a missing summary as success.
 
 Example **single property record** for four attempts in the `small_cap` example.
 

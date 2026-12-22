@@ -324,7 +324,7 @@ property runs, even after a failed test.
 
 | Outcome | When | Property reads |
 |---|---|---|
-| `exhaustive` | every input completed or was excluded, and at least one completed | `ok: small_cap (all 256 case(s))` or `ok: bounded_square (all 16 admissible case(s), 240 excluded)` |
+| `exhaustive` | every input completed or was excluded, and at least one completed | ``ok: small_cap (all 256 case(s) of `x: u8`)`` or ``ok: bounded_square (all 16 admissible case(s) of `x: u8`, 240 excluded)`` |
 | `empty_domain` | the filter excluded every input | the number of excluded inputs |
 | `failed` | an assertion was false or an operation trapped, in the filter or the body | the input, the counts and the site; later inputs do not run |
 | `incomplete` | the case limit, or a gas, memory, stack or call-depth limit, ended the run | the counts, such as 255 of 256 |
@@ -334,7 +334,9 @@ default, which covers a `u16` or two `u8` inputs. Excluded inputs count towards 
 larger domain runs up to the limit and is `incomplete`, even if every input so far was
 excluded; it is never sampled instead. The JSON `property` record gives the counts of
 attempted, excluded and completed cases, the reason, and `failure_attempt`, the position
-of the failing input counted from 1. The VM and `--interpreter` report the same outcome.
+of the failing input counted from 1. Its `domain` holds the `name`, `type`, `first` and
+`last` value of each input, such as `x`, `u8`, `0` and `255`, and is absent if the inputs
+cannot be enumerated or are sampled. The VM and `--interpreter` report the same outcome.
 
 `--samples N` runs each property on `N` inputs drawn at random instead of on every input:
 

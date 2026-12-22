@@ -1203,16 +1203,18 @@ fn c15_only_a_complete_enumeration_is_exhaustive() {
         assert_eq!(property.name, "small_cap");
         assert_eq!(counts(&property), ("exhaustive", 256, 256, None));
         assert_eq!(property.reason, None);
+        assert_eq!(property.domain.unwrap(), ["x: u8 from 0 to 255"]);
     }
     let (stream, property) = ws.property(" --max-cases 255");
     assert_eq!(counts(&property), ("incomplete", 255, 255, None));
+    assert_eq!(property.domain.unwrap(), ["x: u8 from 0 to 255"]);
     let reason = "the case limit was reached; 255 of 256 case(s) completed";
     assert_eq!(property.reason.as_deref(), Some(reason));
     assert_eq!(stream.status("property"), "incomplete");
     assert_eq!(stream.sites(), [("property", "V0006", 6, 10)]);
     for engine in ["", " --interpreter"] {
         let passed = ws.passes(&format!("test p.mb --unified{engine}"));
-        assert!(passed.contains("ok: small_cap (all 256 case(s))\n"));
+        assert!(passed.contains("ok: small_cap (all 256 case(s) of `x: u8`)\n"));
         let summary = "summary: 1 test(s) passed, 0 failed; 1 of 1 property(s) exhaustive\n";
         assert!(passed.ends_with(summary), "{passed}");
         let out = ws.run(&format!("test p.mb --unified --max-cases 255{engine}"));
@@ -1273,7 +1275,7 @@ fn c37_excluded_inputs_count_towards_the_case_limit() {
     assert_eq!(property.reason.as_deref(), Some(reason));
     for engine in ["", " --interpreter"] {
         let passed = ws.passes(&format!("test p.mb --unified{engine}"));
-        let line = "ok: bounded_square (all 16 admissible case(s), 240 excluded)\n";
+        let line = "ok: bounded_square (all 16 admissible case(s) of `x: u8`, 240 excluded)\n";
         assert!(passed.contains(line), "{passed}");
     }
     ws.passes("check p.mb --unified --all --profile default");
@@ -1313,6 +1315,45 @@ fn a_filter_that_admits_nothing_is_an_empty_domain_only_after_every_input() {
     let reason = "the case limit was reached; 0 of 256 case(s) completed, 255 excluded";
     assert_eq!(property.reason.as_deref(), Some(reason));
     assert_eq!(stream.sites(), [("property", "V0006", 1, 10)]);
+}
+
+#[test]
+fn f3_an_enumeration_records_its_exact_bounds() {
+    let ws = Workspace::new("bounds");
+    ws.write(
+        "p.mb",
+        "field F = 17u256;
+property two(x: i8, b: bool) where b { assert x == x; }
+property none() { assert 1 < 2; }
+property wide(x: u256) { assert x == x; }
+property over(x: F) { assert x == x; }
+",
+    );
+    let signed = ["x: i8 from -128 to 127", "b: bool from false to true"];
+    let last = "115792089237316195423570985008687907853269984665640564039457584007913129639935";
+    let wide = [format!("x: u256 from 0 to {last}")];
+    let stream = ws.stream("test p.mb --unified --interpreter --max-cases 512");
+    let [two, none, unfinished, unchecked] = &stream.properties[..] else {
+        panic!("{stream:?}")
+    };
+    assert_eq!(counts(two), ("exhaustive", 512, 256, None));
+    assert_eq!(two.domain.as_ref().unwrap(), &signed);
+    assert_eq!(counts(none), ("exhaustive", 1, 1, None));
+    assert_eq!(none.domain.as_deref(), Some(&[][..]));
+    assert_eq!(counts(unfinished), ("incomplete", 512, 512, None));
+    assert_eq!(unfinished.domain.as_ref().unwrap(), &wide);
+    assert_eq!(counts(unchecked), ("unchecked", 0, 0, None));
+    assert_eq!(unchecked.domain, None);
+    let out = ws.run("test p.mb --unified --interpreter --max-cases 512");
+    let stdout = String::from_utf8(out.stdout).unwrap();
+    let passed = "ok: two (all 256 admissible case(s) of `x: i8, b: bool`, 256 excluded)
+ok: none (all 1 case(s))
+incomplete: property wide";
+    assert!(stdout.starts_with(passed), "{stdout}");
+
+    let stream = ws.stream(&format!("test p.mb --unified{}", samples(4)));
+    assert!(stream.ok, "{stream:?}");
+    assert!(stream.properties.iter().all(|p| p.domain.is_none()));
 }
 
 #[test]
