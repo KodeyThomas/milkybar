@@ -1287,18 +1287,18 @@ impl<'a> Checker<'a> {
                     ));
                     return None;
                 };
-                let (Some(l), Some(h)) = (l.to_u64(), h.to_u64()) else {
-                    return None;
-                };
-                if l > h || h > b.len() as u64 {
+                let part = (l.to_u64().zip(h.to_u64()))
+                    .filter(|&(l, h)| l <= h && h <= b.len() as u64)
+                    .map(|(l, h)| &b[l as usize..h as usize]);
+                let Some(part) = part else {
                     self.errors.push(Diagnostic::error(
                         codes::NOT_CONSTANT,
                         "constant slice out of bounds",
                         *span,
                     ));
                     return None;
-                }
-                let out = ConstValue::Bytes(b[l as usize..h as usize].to_vec());
+                };
+                let out = ConstValue::Bytes(part.to_vec());
                 self.charge_const_size(const_words(&out), *span)?;
                 Some(out)
             }

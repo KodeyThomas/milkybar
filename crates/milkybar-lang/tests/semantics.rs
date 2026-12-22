@@ -1509,3 +1509,25 @@ fn f(a: u8, b: u16, c: bool) -> u8 {
         assert!(errors.contains(message), "{message}:\n{errors}");
     }
 }
+
+#[test]
+fn a_constant_slice_with_a_bound_above_64_bits_is_out_of_bounds() {
+    for bounds in ["0..(1u256 << 64)", "(1u256 << 64)..(1u256 << 64)"] {
+        let source = format!("const A: bytes = b\"abc\"; const X: bytes = A[{bounds}];");
+        let errors = compile(&source).expect_err(bounds);
+        assert_eq!(errors.len(), 1, "{bounds}: {errors:?}");
+        assert_eq!(errors[0].message, "constant slice out of bounds");
+    }
+}
+
+#[test]
+fn joining_past_the_memory_limit_stops_at_the_join() {
+    let source = "test \"t\" { let mut b = b\"ab\"; for i in 0..40 { b = b + b; } }";
+    let program = compile(source).unwrap();
+    let results = run_tests(&program, &InterpOptions::default());
+    let Outcome::Trap { kind, span, .. } = &results[0].outcome else {
+        panic!("{results:?}");
+    };
+    assert_eq!(kind.name(), "MemoryLimit");
+    assert_eq!(&source[span.start..span.end], "b + b");
+}

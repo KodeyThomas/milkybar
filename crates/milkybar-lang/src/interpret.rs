@@ -703,7 +703,7 @@ impl<'p> Machine<'p> {
                 {
                     return Err(Control::Trap(TrapKind::ArithmeticOverflow, e.span()));
                 }
-                self.eval_binary(*op, l, r, ty)
+                self.eval_binary(*op, l, r, ty, e.span())
             }
             ir::Expr::Call {
                 name,
@@ -875,7 +875,14 @@ impl<'p> Machine<'p> {
         }
     }
 
-    fn eval_binary(&mut self, op: BinOp, l: Value, r: Value, ty: &Type) -> Result<Value, Control> {
+    fn eval_binary(
+        &mut self,
+        op: BinOp,
+        l: Value,
+        r: Value,
+        ty: &Type,
+        span: Span,
+    ) -> Result<Value, Control> {
         if let (Type::Field(id), Value::Int(a), Value::Int(b)) = (ty, &l, &r) {
             let m = self.program.fields[*id].modulus;
             let v = match op {
@@ -892,7 +899,7 @@ impl<'p> Machine<'p> {
             (BinOp::Ne, l, r) => Ok(Value::Bool(l != r)),
             (BinOp::Add, Value::Bytes(mut a), Value::Bytes(b)) => {
                 a.extend(b);
-                self.alloc(bytes_words(a.len()), Span::new(0, 0))?;
+                self.alloc(bytes_words(a.len()), span)?;
                 Ok(Value::Bytes(a))
             }
             (BinOp::And, Value::Bool(a), Value::Bool(b)) => Ok(Value::Bool(a && b)),
