@@ -33,9 +33,9 @@ const REFUSED: [(&str, &str, &str, &str); 12] = [
         "",
     ),
     (
-        "State and effects",
+        "Role helpers",
         "protocol P { role A { ",
-        "state public count: u64 = 0;",
+        "fn next() -> u64 effects(state) { return 1; }",
         " } role B {} }",
     ),
     (

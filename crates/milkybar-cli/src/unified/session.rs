@@ -5,7 +5,7 @@ use milkybar_core::codes;
 use milkybar_core::drbg::Sha256CtrDrbg;
 use milkybar_lang::contract::source_name;
 use milkybar_lang::ir::Blame;
-use milkybar_lang::preview::encodes_operand;
+use milkybar_lang::preview::{counter::is_increment, encodes_operand};
 use milkybar_lang::value::Value;
 use milkybar_lang::{Span, U256};
 use milkybar_lower::{Manifest, RejectTag, source_trap};
@@ -102,6 +102,10 @@ impl Cause {
                          cannot encode"
                     );
                     return (Status::Failed, codes::UNENCODABLE, message);
+                }
+                if is_increment(&tag.function) {
+                    let message = format!("`{symbol}` rejected: a `Counter` is at its maximum");
+                    return (Status::Failed, codes::ENTRY_REJECTED, message);
                 }
                 let function = source_name(&tag.function);
                 let what = match tag.blame.map(Blame::clause) {

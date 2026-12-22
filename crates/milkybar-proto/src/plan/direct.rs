@@ -22,9 +22,9 @@ use milkybar_lang::{
 use milkybar_lower::{EntryShape, LowerError, LoweredSet, Lowerer, ceil_words};
 use milkybar_vm::Profile;
 
-use super::{Action, Drawn, Global, Plan, Transition, invalid};
+use super::{Action, Drawn, Global, Lifetime, Plan, Transition, invalid};
 use crate::artifact::Artifacts;
-use crate::drive::{Draws, Network, Schedule, Session, Stop};
+use crate::drive::{Draws, Network, Schedule, Session, SessionNetwork, Stop};
 use crate::encoding::{Defect, Encoding};
 use crate::generate::field;
 use crate::{
@@ -232,10 +232,23 @@ impl<'p> Direct<'p> {
     /// bytes, and the run ends if it gives any other number.
     pub fn run_with<B: AsRef<[u8]>>(
         &self,
-        mut exec: impl FnMut(&str, &[&[u8]]) -> Result<Vec<u8>, Stop<Span>>,
+        exec: impl FnMut(&str, &[&[u8]]) -> Result<Vec<u8>, Stop<Span>>,
         draws: &mut Draws<B>,
         network: &mut Network,
     ) -> Result<Session<Site>, String> {
+        let mut deliver = |_, message, sent: &[u8]| network(message, sent);
+        let mut ran = self.run_sessions(1, exec, draws, &mut deliver)?;
+        Ok(ran.pop().unwrap_or_default())
+    }
+
+    /// Runs several sessions after one setup, as `run_with` runs one.
+    pub fn run_sessions<B: AsRef<[u8]>>(
+        &self,
+        sessions: usize,
+        mut exec: impl FnMut(&str, &[&[u8]]) -> Result<Vec<u8>, Stop<Span>>,
+        draws: &mut Draws<B>,
+        network: &mut SessionNetwork,
+    ) -> Result<Vec<Session<Site>>, String> {
         let mut call = |symbol: &str, args: &[&[u8]]| {
             exec(symbol, args).map_err(|stop| stop.map(|span| self.site(symbol, span)))
         };
@@ -258,8 +271,9 @@ impl<'p> Direct<'p> {
             AssertKind::Draw(draw) => Some(draw),
             _ => None,
         };
-        self.session()
-            .run(&mut call, &malformed, &wanted, &mut slots, network)
+        self.session().run_sessions(
+            sessions, &mut call, &malformed, &wanted, &mut slots, network,
+        )
     }
 
     /// What makes the receiver of `message` reject these bytes, or none if they are a value of
@@ -339,7 +353,7 @@ impl Layout {
                 name: binding.name.clone(),
                 ty,
                 offset: role.state_len,
-                persistent: false,
+                persistent: binding.lifetime == Lifetime::Persistent,
             });
             role.state_len += backend.state_len(ty);
             role.labels.push(label);
@@ -1339,6 +1353,7 @@ impl At {
 
     fn set(self, place: Place, value: Expr) -> Stmt {
         Stmt::Assign {
+            set: false,
             place,
             value,
             span: self.0,

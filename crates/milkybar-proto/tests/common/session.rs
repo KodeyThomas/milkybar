@@ -2,7 +2,7 @@ use milkybar_lang::value::Value;
 use milkybar_lang::{CallFailure, InterpOptions, Outcome, Span, TrapKind, U256};
 use milkybar_lower::source_trap;
 use milkybar_proto::artifact::{Artifacts, Vm};
-use milkybar_proto::drive::{Abort, Session, Stop, interpret};
+use milkybar_proto::drive::{Abort, Invoke, Session, Stop, interpret};
 use milkybar_proto::plan::{Direct, Program, Rejected, Site, compile};
 use milkybar_proto::{AssertKind, slots_len};
 use milkybar_vm::outcome::TrapKind as VmTrapKind;
@@ -161,6 +161,37 @@ pub fn engines(direct: &Direct, script: Script, record: &[u8]) -> Run {
     if let End::Finished(session) = &interpreted.end {
         agrees_on_malformed(direct, session);
     }
+    interpreted
+}
+
+/// What the network delivers for a message of a session.
+pub type Deliver<'a> = &'a dyn Fn(usize, usize, &[u8]) -> Vec<u8>;
+
+/// Runs several sessions after one setup, on the interpreter and on the VM. Each draw takes the
+/// next byte value.
+pub fn sessions(program: &Program, count: usize, deliver: Deliver) -> Vec<Session<Site>> {
+    let direct = program.direct().unwrap().unwrap();
+    let run = |exec: &mut Invoke<Span>| {
+        let mut drawn = 0u8;
+        let mut draws = |draw: usize| {
+            drawn += 1;
+            Ok(vec![drawn; slots_len(direct.draws[draw].len)])
+        };
+        let mut network = |session, message, sent: &[u8]| Some(deliver(session, message, sent));
+        (direct.run_sessions(count, exec, &mut draws, &mut network)).unwrap()
+    };
+    let options = InterpOptions {
+        fuel: 1 << 32,
+        mem_bytes: 1 << 30,
+        isa: ISA_VERSION,
+        ..InterpOptions::default()
+    };
+    let interpreted = run(&mut |symbol, args| interpret(direct.program(), &options, symbol, args));
+    let profile = Profile::default_profile();
+    let artifacts = direct.lower(&profile).unwrap();
+    let mut vm = Vm::new(&artifacts, profile);
+    let compiled = run(&mut |symbol, args| vm.execute(symbol, args));
+    assert_eq!(compiled, interpreted);
     interpreted
 }
 
