@@ -684,8 +684,8 @@ fn h10_nothing_hides_or_changes_the_index_in_a_helper() {
     );
     let hidden = changed("let kept = keep(", "let me = 0u64; let kept = keep(");
     refused(&hidden, codes::DUPLICATE, "keep(value)");
-    let sized = changed("let kept = keep(", "let kept = keep<3>(");
-    refused(&sized, codes::ARITY, "keep<3>(value)");
+    let sized = changed("let kept = keep(", "let kept = keep::<3>(");
+    refused(&sized, codes::ARITY, "keep::<3>(value)");
 }
 
 #[test]
@@ -798,13 +798,7 @@ fn h12_the_index_of_a_receiver_is_public() {
     let source = "role T(peer d) { on receive(x: u8) from d {} }
         protocol P { role M[2] = T(d = D);
             role D { on timeout { let i = random(u64); send 1u8 to M[i]; } } }";
-    let found = refusals(source);
-    assert!(found.iter().all(|(_, at)| at == "i"), "{found:?}");
-    assert!(
-        found
-            .iter()
-            .any(|(code, _)| *code == codes::SECRET_TO_PUBLIC)
-    );
+    refused(source, codes::SECRET_INDEX, "i");
     refused(&source.replace("M[i]", "M[2]"), codes::OUT_OF_RANGE, "2");
     refused(&source.replace("M[i]", "M"), codes::TYPE_MISMATCH, "M");
 }
@@ -919,10 +913,10 @@ fn h11_an_import_holds_what_every_member_declared() {
     refused(
         &change(
             "as one: u16;",
-            "as one: u16; knows Holder[1].vk as tag: u16;",
+            "as one: u16; knows Holder[1].vk as sum: u16;",
         ),
         codes::DUPLICATE,
-        "tag",
+        "sum",
     );
     refused(&change(" as one: u16", ""), codes::SYNTAX, ";");
 }

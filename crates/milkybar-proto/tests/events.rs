@@ -598,6 +598,9 @@ fn e12_a_secret_leaves_a_handler_only_through_a_release() {
         ("let d = random(bool); if d { send m to D; }", "L0401", "d"),
         ("let v: secret u8 = m; send v to D;", "L0409", "v"),
     ];
+    let without_state = "protocol P { role A { on timeout { let d = random(u8); send d to B; } }
+        role B { on receive(x: u8) from A {} } }";
+    refused(without_state, "L0409", "d");
     for (body, code, at) in cases {
         refused(&worker(secret, body), code, at);
     }

@@ -17,8 +17,8 @@ use super::repr::{Offset, Repr, Source, Target};
 use super::stmt::{Destination, Lowering, OWN, Outbox, USED};
 use super::{
     At, Contract, Executable, FuncDef, GIVEN, GIVEN_LEN, Generics, Items, SUPPLIED, StructDef,
-    TAKEN, bytes, field, held_state, invalid, labeled, leaks, load, nested, state_name, take,
-    unset,
+    TAKEN, bytes, field, generated, held_state, invalid, labeled, leaks, load, nested, state_name,
+    take, unset,
 };
 use crate::artifact::Artifacts;
 use crate::encoding::MAX_LEN;
@@ -788,8 +788,14 @@ impl<'a> Builder<'a> {
                 (secret(role.state_len), STATE_ONLY, OUTBOX)
             }
             (false, true) => {
-                stmts.push(at.declare("out", at.zeros(entry.outbox_len)));
-                (outbox, OUTBOX, STATE_ONLY)
+                stmts.push(ast::Stmt::Let {
+                    name: generated("out"),
+                    mutable: true,
+                    ty: Some(outbox),
+                    value: at.zeros(entry.outbox_len),
+                    span,
+                });
+                (bytes(entry.outbox_len), OUTBOX, STATE_ONLY)
             }
             (true, true) => {
                 let name = format!("{}_Out", entry.symbol);
