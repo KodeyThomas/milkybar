@@ -949,6 +949,22 @@ fn every_match_of_a_type_must_agree() {
 }
 
 #[test]
+fn an_operand_of_equality_without_a_type_takes_the_type_of_the_other() {
+    passes(&format!(
+        "{ID}{NEST}
+fn fill<T, const N: usize>(x: T) -> [T; N] {{ return [x; N]; }}
+test \"t\" {{
+    let x = 5u8;
+    assert(id(5) == x && x == id(5) && 2 + 3 == x);
+    assert(fill(5) == [x, x] && [5, 5] == [x, x] && Nest {{ inner: 5 }} == Nest {{ inner: x }});
+    assert(id(5) != 6u8);
+}}"
+    ));
+    let source = format!("{ID}test \"t\" {{ assert(id(5) == id(6)); }}");
+    rejects(&source, codes::CANNOT_INFER, "id(5)", "type `T` of `id`");
+}
+
+#[test]
 fn explicit_arguments_are_all_written_in_order() {
     let make = "fn make<T, const N: usize>(x: T) -> [T; N] { return [x; N]; }\n";
     let source = |call: &str| format!("{NEST}{make}test \"t\" {{ let y = {call}; assert(true); }}");

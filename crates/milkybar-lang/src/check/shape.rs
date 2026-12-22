@@ -52,6 +52,10 @@ impl<N: Size> Checker<'_, N> {
         }
     }
 
+    pub(super) fn has_own_type(&mut self, e: &Expr, scope: &Scope<N>) -> bool {
+        matches!(self.shape(e, scope), Shape::Known(_))
+    }
+
     fn known_type(&mut self, e: &Expr, scope: &Scope<N>) -> Option<Type<N>> {
         self.shape(e, scope).known()
     }

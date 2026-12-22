@@ -144,6 +144,7 @@ fn reduce<const M: nat>(x: u256) -> u256 where M >= 2 { return x % M; }
   an error where nothing expects a type, and `poly([1, 2])` gives only N.
   `reduce::<12>(x)` and `poly::<u8, 2>([1, 2])` write every argument. A
   structure literal takes them from the expected type or from its fields.
+- An operand of `==` without a type of its own takes the type of the other one.
 - `where` takes comparisons of constant expressions, separated by commas.
 - In `Poly<T, N>` the kind of each parameter decides whether a name alone is a
   type or a constant. The linkers know it, so a `TypeArg` that reaches the

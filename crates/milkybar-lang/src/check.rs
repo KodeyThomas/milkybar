@@ -3109,7 +3109,10 @@ impl<'a, N: Size> Checker<'a, N> {
                 })
             }
             BinOp::Eq | BinOp::Ne => {
-                if self.is_nat(lhs, scope) || self.follows_other_operand(lhs, rhs) {
+                if self.is_nat(lhs, scope)
+                    || self.follows_other_operand(lhs, rhs)
+                    || !self.has_own_type(lhs, scope) && self.has_own_type(rhs, scope)
+                {
                     let r = self.check_expr(rhs, None, scope, edges)?;
                     let rt = ir::expr_type(&r);
                     if !rt.is_equatable(&self.structs) {
