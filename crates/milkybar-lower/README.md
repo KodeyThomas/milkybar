@@ -75,6 +75,24 @@ Only the transitive call graph of the selected entry is lowered. An unused
 function or `test` block cannot block a supported entry, and is not lowered
 either.
 
+## Source types and word layout
+
+A width belongs to the source type and storage belongs to this crate:
+
+- `milkybar_lang::Bits` owns an integer type's width and range (`width`,
+  `contains`). `milkybar_lang::bounds` decides whether a cast or an operation
+  can leave that range; lowering emits a check exactly when the bound is not
+  proved.
+- `src/layout.rs` owns the word size, which types are one stack word
+  (`is_scalar`), how many words any other flat type takes, struct field
+  offsets, and how an integer or packed bytes become words.
+- `src/abi.rs` decides which layouts an entry accepts. A scalar entry type
+  must be one stack word, so a type with another layout is rejected there
+  until its entry ABI is defined.
+
+The interpreter's memory budget also counts words (`Value::words` in
+`milkybar-lang`). That is its own cost model, not this layout.
+
 ## Array layout and bounds
 
 An array local reserves `N` element layouts of consecutive 32-byte words in

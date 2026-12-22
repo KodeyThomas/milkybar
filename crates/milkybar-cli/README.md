@@ -291,6 +291,19 @@ milkybar run   examples/unified/approval.mb --unified
 milkybar run   DIR/Approval --unified                 # the build, without its sources
 ```
 
+A root can declare properties of its functions next to its tests:
+
+```text
+property small_cap(x: u8) {
+    assert cap(x) <= 10u8;
+}
+```
+
+Every command type-checks them, but none evaluates them yet. `check`, `build` and `run`
+print `unchecked: property small_cap`. `test` also ends its `property` stage as
+`unsupported` and exits 1, so an unevaluated property never reads as a pass. Properties of
+an imported module are type-checked and otherwise ignored.
+
 Functions, role computations and messages take `bool`, the integers `u8`, `u16`,
 `u32`, `u64`, `u128` and `u256`, arrays `[T; N]` and `struct` items. An integer is sent
 as exactly its width, big-endian, an array as its elements, and a struct as its fields
@@ -304,7 +317,7 @@ struct parameter and an array of anything but `u8` do not.
 |---|---|---|
 | `check` | `parse` `resolve` `type` `effects` `secrecy` | the whole root |
 | `check --all` | the same, `lower` `verify` | the protocol, every `pub fn` and every `test` of the root |
-| `test` | the same, `lower` `verify` `test` (`--interpreter`: only `test`) | the root's tests, in source order |
+| `test` | the same, `lower` `verify` `test` (`--interpreter`: only `test`), then `property` if the root declares one | the root's tests, in source order, and its properties |
 | `build --out DIR [--entry NAME]` | the same, `lower` `verify` `publish` | the protocol, or the root's `pub fn NAME` |
 | `run FILE` | the same, `lower` `verify` `execute` | the protocol, one session with ordinary delivery |
 | `run BUILD` | `verify` `execute` | the protocol of a build directory |

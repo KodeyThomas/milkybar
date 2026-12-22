@@ -1,5 +1,6 @@
 mod parse;
 
+use std::borrow::Cow;
 use std::collections::{HashMap, HashSet};
 
 use milkybar_source::{SourceId, Stage};
@@ -26,6 +27,7 @@ pub struct Function {
 pub enum Caller {
     Function(String),
     Test(String),
+    Property(String),
     Protocol(String),
 }
 
@@ -83,11 +85,21 @@ pub struct Checked {
     pub calls: Vec<CallEdge>,
     pub protocol: Option<Protocol>,
     pub program: ir::Program,
+    pub properties: Vec<ir::FuncDef>,
     structs: Vec<StructDef>,
     funcs: Vec<FuncDef>,
 }
 
 impl Checked {
+    /// The program with each root property as a further function of its inputs.
+    pub fn with_properties(&self) -> Cow<'_, ir::Program> {
+        let mut program = Cow::Borrowed(&self.program);
+        if !self.properties.is_empty() {
+            (program.to_mut().funcs).extend_from_slice(&self.properties);
+        }
+        program
+    }
+
     /// Type-checks `structs` and `funcs` as if the module declared them after its own items.
     pub fn with_items(
         &self,
@@ -109,6 +121,10 @@ impl Checked {
 pub struct Loaded {
     pub sources: SourceMap,
     pub checked: Result<Checked, Vec<Diagnostic>>,
+    /// How many tests the root declares, or none if it does not parse.
+    pub root_tests: usize,
+    /// How many properties the root declares, or none if it does not parse.
+    pub root_properties: usize,
     unparsed: HashSet<SourceId>,
 }
 
@@ -127,6 +143,7 @@ impl Loaded {
             | codes::IMPORT_PATH
             | codes::PRIVATE_ITEM
             | codes::PRIVATE_IN_PUBLIC => Stage::Resolve,
+            codes::EFFECT => Stage::Effects,
             _ => Stage::Type,
         }
     }
@@ -166,8 +183,10 @@ struct Loader<R> {
     ops: Vec<Vec<Op>>,
     calls: Vec<CallEdge>,
     program: Program,
+    properties: Vec<FuncDef>,
     protocols: Vec<Protocol<Stmt>>,
     root_tests: usize,
+    root_properties: usize,
     root_protocol: bool,
     done: HashMap<String, Option<usize>>,
     stack: Vec<String>,
@@ -194,8 +213,10 @@ pub fn check(root: &str, source: impl FnMut(&str) -> Option<String>) -> Loaded {
             funcs: Vec::new(),
             tests: Vec::new(),
         },
+        properties: Vec::new(),
         protocols: Vec::new(),
         root_tests: 0,
+        root_properties: 0,
         root_protocol: false,
         done: HashMap::new(),
         stack: Vec::new(),
@@ -306,6 +327,18 @@ impl<R: FnMut(&str) -> Option<String>> Loader<R> {
         }
         if is_root {
             self.root_tests = parsed.tests.len();
+            self.root_properties = parsed.properties.len();
+        }
+        for mut property in parsed.properties {
+            let caller = is_root.then(|| Caller::Property(property.name.clone()));
+            for p in &mut property.params {
+                self.link_type(&mut p.ty, p.span, scope, false);
+            }
+            for stmt in &mut property.body.stmts {
+                self.link(stmt, scope, caller.as_ref(), &mut Vec::new());
+            }
+            property.name = self.ir_name(&path, &property.name);
+            self.properties.push(property);
         }
         for mut test in parsed.tests {
             let caller = is_root.then(|| Caller::Test(test.name.clone()));
@@ -505,6 +538,8 @@ impl<R: FnMut(&str) -> Option<String>> Loader<R> {
     fn finish(mut self) -> Loaded {
         let mut errors = self.errors;
         let mut typed = None;
+        let functions = self.program.funcs.len();
+        self.program.funcs.append(&mut self.properties);
         if errors.is_empty() {
             match checker::check_mixed(&self.program, &self.protocols) {
                 Ok(checked) => typed = Some(checked),
@@ -530,6 +565,9 @@ impl<R: FnMut(&str) -> Option<String>> Loader<R> {
         let checked = match typed {
             Some((mut program, mut protocols)) if errors.is_empty() => {
                 program.tests.drain(..program.tests.len() - self.root_tests);
+                let mut properties = program.funcs.split_off(functions);
+                properties.drain(..properties.len() - self.root_properties);
+                self.program.funcs.truncate(functions);
                 let mut summaries = vec![None; self.functions.len()];
                 for function in &mut self.functions {
                     function.rejects = rejects(function.id, &self.ops, &mut summaries);
@@ -539,6 +577,7 @@ impl<R: FnMut(&str) -> Option<String>> Loader<R> {
                     calls: self.calls,
                     protocol: protocols.pop().filter(|_| self.root_protocol),
                     program,
+                    properties,
                     structs: self.program.structs,
                     funcs: self.program.funcs,
                 })
@@ -548,6 +587,8 @@ impl<R: FnMut(&str) -> Option<String>> Loader<R> {
         Loaded {
             sources: self.sources,
             checked,
+            root_tests: self.root_tests,
+            root_properties: self.root_properties,
             unparsed: self.unparsed,
         }
     }

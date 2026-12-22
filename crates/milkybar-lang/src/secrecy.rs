@@ -382,14 +382,10 @@ impl Cx<'_> {
             Expr::Local { name, .. } => self.env.get(name).cloned().unwrap_or(Tree::Leaf(0)),
             Expr::Unary { operand: v, .. } => Tree::Leaf(self.expr(v).flat()),
             Expr::Cast {
-                value,
-                ty,
-                bound,
-                span,
+                value, bound, span, ..
             } => {
                 let v = self.expr(value).flat();
-                let from = expr_type(value).int_bits().unwrap_or(256);
-                if ty.int_bits().is_some_and(|to| to < from) && !bound.fits {
+                if !bound.fits {
                     self.sink(v, Kind::Checked, *span);
                 }
                 Tree::Leaf(v)

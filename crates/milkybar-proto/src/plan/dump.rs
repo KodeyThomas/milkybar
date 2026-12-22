@@ -1,6 +1,6 @@
 use std::fmt::{self, Write};
 
-use milkybar_lang::ir::{Block, Stmt};
+use milkybar_lang::ir::{self, Block, Stmt};
 use milkybar_lang::module::relative;
 use milkybar_lang::preview::{Caller, Protocol};
 use milkybar_lang::{Span, Type, pretty_expr, pretty_type};
@@ -10,23 +10,24 @@ use crate::NOGROUP;
 
 impl fmt::Display for Program {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        let named = |(name, ty): &(String, Type)| {
-            format!("{name}: {}", pretty_type(&self.checked.program, ty))
-        };
-        for def in &self.checked.program.structs {
-            let fields: Vec<_> = def.fields.iter().map(named).collect();
-            writeln!(f, "struct {} {{ {} }}", def.name, fields.join(", "))?;
+        let program = &self.checked.program;
+        for def in &program.structs {
+            writeln!(
+                f,
+                "struct {} {{ {} }}",
+                def.name,
+                named(program, &def.fields)
+            )?;
         }
         for (id, function) in self.checked.functions.iter().enumerate() {
-            let typed = &self.checked.program.funcs[id];
-            let params: Vec<_> = typed.params.iter().map(named).collect();
+            let typed = &program.funcs[id];
             writeln!(
                 f,
                 "function {id} {}{}({}) -> {} at {}",
                 if function.public { "pub " } else { "" },
                 typed.name,
-                params.join(", "),
-                pretty_type(&self.checked.program, &typed.ret),
+                named(program, &typed.params),
+                pretty_type(program, &typed.ret),
                 self.locate(function.span)
             )?;
             self.block(f, &typed.body)?;
@@ -34,6 +35,7 @@ impl fmt::Display for Program {
                 let (kind, name) = match &call.caller {
                     Caller::Function(name) => ("function", name),
                     Caller::Test(name) => ("test", name),
+                    Caller::Property(name) => ("property", name),
                     Caller::Protocol(name) => ("protocol", name),
                 };
                 writeln!(
@@ -50,11 +52,28 @@ impl fmt::Display for Program {
             writeln!(f, "test {:?} at {}", test.name, self.locate(test.span))?;
             self.block(f, &test.body)?;
         }
+        for property in &self.checked.properties {
+            let at = self.locate(property.span);
+            writeln!(
+                f,
+                "property {}({}) at {at}",
+                property.name,
+                named(program, &property.params)
+            )?;
+            self.block(f, &property.body)?;
+        }
         match self.checked.protocol.as_ref().zip(self.plan.as_ref()) {
             Some((protocol, plan)) => self.protocol(f, protocol, plan),
             None => Ok(()),
         }
     }
+}
+
+fn named(program: &ir::Program, typed: &[(String, Type)]) -> String {
+    let typed: Vec<_> = (typed.iter())
+        .map(|(name, ty)| format!("{name}: {}", pretty_type(program, ty)))
+        .collect();
+    typed.join(", ")
 }
 
 impl Program {

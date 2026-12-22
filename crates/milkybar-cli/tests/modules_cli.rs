@@ -182,3 +182,23 @@ fn an_imported_modules_unknown_name_reads_as_written() {
     assert!(out.contains("--> lib/math.mb:1:"), "{out}");
     assert!(!out.contains("lib/math.mb::y"), "{out}");
 }
+
+#[test]
+fn a_local_file_never_replaces_a_library_module_of_the_same_name() {
+    let dir = tree(&[
+        (
+            "main.mb",
+            "import \"sha256.mb\" as near;\nimport \"./std/sha256.mb\" as nested;\n\
+             import \"std/sha256.mb\" as library;\nimport \"std/hmac_sha256.mb\" as hmac;\n\
+             test \"names\" {\n    assert(near::which() == 1u8);\n    \
+             assert(nested::which() == 2u8);\n    \
+             assert(library::sha256_msg(b\"\")[0] == 0xe3u8);\n    \
+             assert(hmac::mac(b\"\", b\"\")[0] == 0xb6u8);\n}\n",
+        ),
+        ("sha256.mb", "pub fn which() -> u8 { return 1u8; }\n"),
+        ("std/sha256.mb", "pub fn which() -> u8 { return 2u8; }\n"),
+    ]);
+    let (code, out) = run(&dir, &["lang", "run", "main.mb"]);
+    assert_eq!(code, 0, "{out}");
+    assert!(out.contains("ok: names"), "{out}");
+}
