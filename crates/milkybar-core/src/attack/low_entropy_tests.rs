@@ -210,3 +210,15 @@ fn a_repeated_slice_of_two_draws_counts_once() {
     unknown_with(src, "secrecy", "A.l", "64 bits");
     holds(&src.replace("w[0..8] ++ w[0..8]", "w"), "secrecy");
 }
+
+#[test]
+fn a_decrypted_value_has_the_plaintexts_entropy_not_the_keys() {
+    let src = r#"protocol T { aead E = chacha20_poly1305; psk p: E.Key shared A, B; role A {} role B {} step x { A { secret b = random(Bytes<1>); secret m = hash("m", b); nonce n = random(E.Nonce); let c = E.enc(p, n, "h", m); } A -> B: n; A -> B: c; B { secret m: Bytes = E.dec(p, n, "h", c); } } goal secrecy B.m; }"#;
+    let proto = crate::parser::parse_str(src).unwrap();
+    assert!(
+        super::low_entropy::reason(&proto, &proto.goals[0].kind)
+            .is_some_and(|why| why.contains("A.b") && why.contains("8 bits"))
+    );
+    let wide = crate::parser::parse_str(&src.replace("Bytes<1>", "Bytes<32>")).unwrap();
+    assert_eq!(super::low_entropy::reason(&wide, &wide.goals[0].kind), None);
+}
