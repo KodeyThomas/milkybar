@@ -746,8 +746,8 @@ impl Bundle {
                 ))
             };
             let layout = Encoding::parse(encoding, curve).ok_or_else(unknown)?;
-            if layout.type_name().is_some_and(|name| name != ty) {
-                let known = ty == "Bool" || Type::integer(ty).is_some();
+            if !layout.is_of_type(ty) {
+                let known = ["Bool", "Counter"].contains(&ty) || Type::integer(ty).is_some();
                 return Err(if known {
                     format!("a message of type `{ty}` is not encoded as `{encoding}`").into()
                 } else {

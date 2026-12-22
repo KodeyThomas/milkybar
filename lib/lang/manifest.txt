@@ -6,6 +6,7 @@ std/binary.mb                     unified/binary.mb
 std/bip340.mb                     bip340.mb
 std/chacha20_poly1305.mb          chacha20_poly1305.mb
 std/collections/count.mb          collections/count.mb
+std/counter.mb                    counter.mb
 std/dhkem_x25519_hkdf_sha256.mb   dhkem_x25519_hkdf_sha256.mb
 std/ecdh_secp256k1.mb             ecdh_secp256k1.mb
 std/ecdsa_secp256k1.mb            ecdsa_secp256k1.mb

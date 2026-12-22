@@ -91,7 +91,9 @@ step send {
   entry that aborts stores nothing.
 - Codes: M0225 (`state` on anything but a role-level `secret` or `public`
   binding, or a `knows` import of one), M0226 (`set`), M0227 (`Counter`
-  operations and `be_bytes`).
+  operations and `be_bytes`). A `set` whose value depends on a nonce is M0502, unless the
+  value is a hash or a copy of one: a later session could use the nonce again, and the
+  analyzer follows a nonce through one session only.
 - `scan` reports UNKNOWN for every goal of a protocol that uses any of
   these until the engine models state (M4). `examples/state/` holds a
   hash ratchet over a `state secret` chain key and a sequence-number
