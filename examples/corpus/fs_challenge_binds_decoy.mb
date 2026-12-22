@@ -32,7 +32,7 @@ protocol ChallengeBindsDecoy {
             let c = hash_scalar("decoy-fs", X, z);
             let s = k + c * x;
         }
-        Prover -> Verifier: X, z, R, s;
+        Prover -> Verifier: X; Prover -> Verifier: z; Prover -> Verifier: R; Prover -> Verifier: s;
     }
 
     verify Verifier {

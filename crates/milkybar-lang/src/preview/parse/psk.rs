@@ -1,6 +1,6 @@
 use milkybar_source::scan::TokenKind;
 
-use super::Parser;
+use super::{Parser, unsupported};
 use crate::ast::Type;
 use crate::codes;
 use crate::preview::group::Name;
@@ -47,6 +47,9 @@ impl PskLine {
 impl Parser<'_> {
     pub(super) fn psk_line(&mut self) -> Result<PskLine, Diagnostic> {
         let start = self.previous();
+        if self.event_driven {
+            return Err(unsupported("a `psk` between roles with handlers", start));
+        }
         let name = self.name("a name for the shared value")?;
         self.expect(&TokenKind::Colon, "`:`")?;
         let first = self.span();

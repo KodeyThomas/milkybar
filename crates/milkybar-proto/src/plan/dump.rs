@@ -2,9 +2,10 @@ use std::fmt::{self, Write};
 
 use milkybar_lang::ir::{self, Block, ByteOrder, Stmt, StructDef, Variant};
 use milkybar_lang::module::relative;
-use milkybar_lang::preview::{Caller, Protocol};
+use milkybar_lang::preview::{BindingKind, Caller, Declaration, Protocol, SetupItem, Trigger};
 use milkybar_lang::{
-    Label, Span, Type, pretty_const, pretty_expr, pretty_labelled_type, pretty_place, pretty_type,
+    Label, Span, Type, events, pretty_const, pretty_expr, pretty_labelled_type, pretty_place,
+    pretty_type,
 };
 
 use super::{Action, Drawn, Lifetime, Plan, Program};
@@ -92,9 +93,10 @@ impl fmt::Display for Program {
             )?;
             self.block(f, &property.body, 1)?;
         }
-        match self.checked.protocol.as_ref().zip(self.plan.as_ref()) {
-            Some((protocol, plan)) => self.protocol(f, protocol, plan),
-            None => Ok(()),
+        match (&self.checked.protocol, &self.plan) {
+            (Some(protocol), Some(plan)) => self.protocol(f, protocol, plan),
+            (Some(protocol), None) => self.event_protocol(f, protocol),
+            (None, _) => Ok(()),
         }
     }
 }
@@ -164,7 +166,12 @@ impl Program {
             Stmt::Assign { place, value, .. } => {
                 format!("{} = {}", pretty_place(program, place), expr(value))
             }
-            Stmt::Call(call) => expr(call),
+            Stmt::Call(call) => match events::sent(stmt).zip(self.checked.protocol.as_ref()) {
+                Some(((value, to), protocol)) => {
+                    format!("send {} to {}", expr(value), protocol.roles[to].name)
+                }
+                None => expr(call),
+            },
             Stmt::Block(_) => "block".into(),
             Stmt::If { cond, .. } => format!("if {}", expr(cond)),
             Stmt::For {
@@ -208,13 +215,7 @@ impl Program {
         }
     }
 
-    fn protocol(
-        &self,
-        f: &mut fmt::Formatter<'_>,
-        protocol: &Protocol,
-        plan: &Plan,
-    ) -> fmt::Result {
-        let s = &plan.sequence;
+    fn header(&self, f: &mut fmt::Formatter<'_>, protocol: &Protocol) -> fmt::Result {
         let at = self.locate(protocol.span);
         writeln!(f, "protocol {} at {at}", protocol.name)?;
         for line in &protocol.groups {
@@ -228,6 +229,101 @@ impl Program {
         for (id, role) in protocol.roles.iter().enumerate() {
             writeln!(f, "role {id} {} at {}", role.name, self.locate(role.span))?;
         }
+        Ok(())
+    }
+
+    fn event_protocol(&self, f: &mut fmt::Formatter<'_>, protocol: &Protocol) -> fmt::Result {
+        self.header(f, protocol)?;
+        let program = &self.checked.program;
+        let name = |id: usize| &protocol.roles[id].name;
+        for (role, item) in protocol.setup.iter().flatten() {
+            let SetupItem::Declare(declaration) = item else {
+                continue;
+            };
+            let (kind, persistent, bound, ty, span, value) = match declaration {
+                Declaration::Value {
+                    kind,
+                    persistent,
+                    stmt:
+                        Stmt::Let {
+                            name,
+                            ty,
+                            value,
+                            span,
+                            ..
+                        },
+                    ..
+                } => (
+                    kind,
+                    persistent,
+                    name,
+                    ty,
+                    span,
+                    pretty_expr(program, value),
+                ),
+                Declaration::Draw {
+                    kind,
+                    persistent,
+                    name,
+                    ty,
+                    span,
+                    ..
+                } => (kind, persistent, name, ty, span, "random".into()),
+                Declaration::Value { .. } => continue,
+            };
+            let lifetime = if *persistent { "persistent" } else { "setup" };
+            let label = match kind {
+                BindingKind::Let => "",
+                BindingKind::Secret => ", secret",
+                BindingKind::Nonce => ", nonce",
+                BindingKind::Public => ", public",
+            };
+            let (ty, at) = (pretty_type(program, ty), self.locate(*span));
+            writeln!(
+                f,
+                "binding {}.{bound}: {ty} = {value}, {lifetime}{label}, at {at}",
+                name(*role)
+            )?;
+        }
+        for handler in &protocol.handlers {
+            write!(f, "handler {} on ", name(handler.role))?;
+            match &handler.trigger {
+                Trigger::Timeout => write!(f, "timeout")?,
+                Trigger::Receive {
+                    name: payload,
+                    ty,
+                    from,
+                    ..
+                } => {
+                    let ty = pretty_type(program, ty);
+                    write!(f, "receive {payload}: {ty} from {}", name(from.id))?;
+                }
+            }
+            writeln!(f, " at {}", self.locate(handler.span))?;
+            handler
+                .body
+                .iter()
+                .try_for_each(|stmt| self.statement(f, stmt, 1))?;
+        }
+        for verify in &protocol.verifies {
+            let role = verify.role.map_or("every role", |role| name(role.id));
+            writeln!(f, "verify {role} at {}", self.locate(verify.extent))?;
+            verify
+                .asserts
+                .iter()
+                .try_for_each(|stmt| self.statement(f, stmt, 1))?;
+        }
+        Ok(())
+    }
+
+    fn protocol(
+        &self,
+        f: &mut fmt::Formatter<'_>,
+        protocol: &Protocol,
+        plan: &Plan,
+    ) -> fmt::Result {
+        let s = &plan.sequence;
+        self.header(f, protocol)?;
         for (id, (binding, repr)) in s.bindings.iter().zip(&plan.reprs).enumerate() {
             let lifetime = match binding.lifetime {
                 Lifetime::Setup => "setup",

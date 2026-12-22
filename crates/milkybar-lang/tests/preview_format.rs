@@ -398,6 +398,27 @@ fn a_threat_and_goals_have_their_layout() {
 }
 
 #[test]
+fn a_handler_is_laid_out_as_a_function() {
+    lays_out(
+        "protocol P{role A{state   public n:u8=0;on receive (m:u8)from B{set n=m;
+            if m==1{send(n)to B;}send [n ;2] to   B;}on   timeout{}}role B{}}",
+        "protocol P {
+    role A {
+        state public n: u8 = 0;
+        on receive(m: u8) from B {
+            set n = m;
+            if m == 1 { send (n) to B; }
+            send [n; 2] to B;
+        }
+        on timeout {}
+    }
+    role B {}
+}
+",
+    );
+}
+
+#[test]
 fn a_word_is_a_keyword_only_in_its_place() {
     statement("if(a){}", "if (a) {}");
     statement("let x=if(a)+where [0];", "let x = if(a) + where[0];");

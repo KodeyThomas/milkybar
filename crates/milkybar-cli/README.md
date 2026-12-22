@@ -289,8 +289,8 @@ flag selects the frontend once; a rejected root is never retried as a legacy fil
 integers, `checkout.mb`, which sends structures and arrays, `shares.mb`, which computes
 in a prime field, `small_cap.mb`, which states a property, `raffle.mb`, whose roles
 draw random values and import each other's public ones, `quorum.mb`, whose role and
-test call a function of the standard library, and `quota.mb`, whose role keeps a count for
-later sessions.
+test call a function of the standard library, `quota.mb`, whose role keeps a count for
+later sessions, and `jobs.mb`, whose roles have [handlers](#handlers-and-events).
 
 ```sh
 milkybar check examples/unified/approval.mb --unified --all --profile default
@@ -699,7 +699,7 @@ of a secret that is not a draw. An `assert` may read a secret, since its outcome
 the protocol of the root file. Check a file that it imports on its own to judge a protocol there.
 
 After the verification blocks a protocol can state a threat model and goals
-([rules J1 to J7](../../docs/single-language/SPEC.md#threats-and-goals)):
+([rules J1 to J10](../../docs/single-language/SPEC.md#threats-and-goals)):
 
 ```text
 threat { sessions Prover = 2, Verifier = 2; network active; }
@@ -709,11 +709,25 @@ goal agreement Verifier accepts with Prover on { X, R, c, s };
 ```
 
 `check` reports an unknown name, a goal that cannot be checked (`M0802`), different session counts
-(`M0801`) and secrecy of a `public` value (`M0803`). It decides no goal, and `scan` does not read
-unified roots yet. Goals change no run. The session counts do count for a `nonce` that a role
+(`M0801`) and secrecy of a `public` value (`M0803`). It decides no goal; [`scan --unified`](#scan-a-unified-root)
+does. Goals change no run. The session counts do count for a `nonce` that a role
 declares outside a step (`M0502`). `build` records the block and the goals. It refuses `interleave`,
-`rom programmable` and `never`, which its manifest cannot hold. A compromise `after step` and the
-goals `forward` and `healing` are not available.
+`rom programmable` and `never`, which its manifest cannot hold.
+
+A compromise can also start at a step:
+
+```text
+threat { network passive; corrupt Bob after step exchange; leak Alice.x after step exchange; }
+
+goal secrecy Alice.k forward;
+goal secrecy Alice.k forward after step exchange;
+goal secrecy Alice.new healing after step exchange;
+```
+
+`forward` asks whether the value survives a later leak of everything declared in the roles, and
+`healing` whether a role recovers after its corruption. `check` reports an unknown step (`M0304`)
+and a `healing` goal for a value that the role already holds when the step ends (`M0802`). `build`
+records `forward` and a timed `leak`. It refuses a timed `corrupt` and a goal that names a step.
 
 `run --tamper VAR` changes each message that a step sends as `VAR`, and `--drop VAR` withholds
 it. Both can be repeated, and work on a build as well:
@@ -773,6 +787,101 @@ With `--json`, `check`, `run`, `test` and `build` write JSON Lines v2 to stdout
 ([rules O4 to O6](../../docs/single-language/SPEC.md#unified-diagnostic-stream)) and
 progress to stderr. A usage error writes no stream. All six take `-` with
 `--stdin-filename`; imports resolve relative to that name.
+
+### Handlers and events
+
+A protocol declares steps or handlers, not both (`L0464`). A handler runs when its role receives
+a message or a timeout:
+
+```text
+role Worker {
+    state public completed: u64 = 0u64;
+
+    on receive(job: bool) from Coordinator {
+        assert job;
+        set completed = completed + 1u64;
+        send completed to Coordinator;
+    }
+
+    on timeout {
+        send completed to Coordinator;
+    }
+}
+```
+
+- A `state public` or `state secret` field keeps its value between the entries of its role. `set`
+  updates it, at most once on each path through a handler (`M0226`).
+- `now()` is the tick of the event. `send`, and a draw as the initializer of a `let`, may stand
+  in an `if` or in a `for` with constant bounds. The profile limits the messages and the 64-byte
+  draw slots of one entry to 4,096 and 256, or 262,144 and 4,096 under `researcher` (`L0214`).
+- Each sent message needs a handler at its receiver with the same sender and type. Two handlers of
+  one role cannot be for the same event (`L0201`).
+- Every draw is secret. A sent value, a `public` field and the condition of an assertion must be
+  public, or be released there with `declassify(value, "reason")`.
+- `verify Role { .. }` reads the committed state of the role after the last event.
+
+Role families, imports, helpers in a role, `psk` and `nonce` are not available with handlers yet.
+`threat` and `goal` are checked but no command decides them, and `scan` refuses the protocol (`L0460`).
+
+`run` needs the events, in the shape of
+[a closed schema](../../docs/single-language/schemas/events-v1.schema.json):
+
+```sh
+milkybar run examples/unified/jobs.mb --unified --events examples/unified/jobs.events.json
+```
+
+```json
+{
+  "format": "milkybar-events-1",
+  "events": [
+    { "tick": 7, "to": "Worker", "on": "receive", "from": "Coordinator", "type": "bool", "payload": "01" },
+    { "tick": 7, "to": "Worker", "on": "timeout" }
+  ]
+}
+```
+
+`format` names the version of the format. `run` refuses any other version and any unknown field.
+`type` is the type as the handler writes it, with aliases expanded, and `payload` is its message
+encoding in hexadecimal. Events run by tick, and at one tick in the order of the file. This is the
+policy `replay-v1`: a sent message is printed and never delivered. The transcript lists every
+dispatch with its messages, the committed public state, and the result of each role with a
+`verify` block.
+
+| Run | `execute` | Code |
+|---|---|---|
+| Every event succeeded, and every verified role accepts or none is declared | `passed` | |
+| Every event succeeded, and a role rejects | `failed` | `V0002` |
+| Events are left at `--event-limit N`, 10,000 by default | `incomplete` | `V0009` |
+| An event has no handler | `failed` | `V0008` |
+| A payload is malformed, or an entry rejects or traps | `failed` | `V0002`, `V0001` |
+| An entry runs out of gas, memory or stack | `limited` | `V0001` |
+
+Only the first two runs are verified. Every run keeps what the entries before the failure
+committed. With `--seed` a run repeats byte for byte. Slot k of its draws is bytes 64k to
+64k + 63 of the stream, and a rejected entry gives none back. `--tamper`, `--drop` and `--trace` act on
+the steps of a protocol, so `--events` refuses them. To test a changed or lost message, change the
+event list.
+
+### Scan a unified root
+
+`scan FILE --unified` decides the goals of the root protocol. The options, the text, the `--json`
+lines and the [exit codes](#milkybar-scan-exit-codes) are those of a legacy root. It takes no
+`--project`.
+
+The errors `M0501` to `M0505`, and other secret flows in the generated code, do not stop a scan: the
+header counts them, and the attack that they permit is found and replayed. After any other error
+of `check`, `scan` prints the diagnostics, gives no verdict and exits 1.
+
+The engines read scalars, points, `Bytes<N>`, `Counter`, `bool`, the operations on them, their hashes
+and persistent fields of these types. If the protocol uses anything else, such as an integer, `!`,
+`if` or a mutable variable, every goal is `UNSUPPORTED`
+and the reason names the first such construct
+([K2](../../docs/single-language/SPEC.md#codes-for-the-label-checks)):
+
+```text
+  line 19: secrecy Client.x  UNSUPPORTED
+      no analysis exists for `!` at line 11
+```
 
 ### Integers above 256 bits
 
@@ -952,6 +1061,10 @@ DIR/Approval/builds/<sha256>/        one immutable build, named by its build.jso
     Client.mbvm.map.json             the line table its entries share
     Approval.verify_global.mbvm      with its sidecar and map, for `verify { .. }` without a role
 ```
+
+The protocol manifest of a protocol with [handlers](#handlers-and-events) is
+`milkybar-event-manifest-1`, and `run` then needs `--events`. `build` refuses such a protocol with
+a `threat` or a `goal`, because that format cannot record them.
 
 A build is staged in `DIR/Approval`, loaded and verified there, renamed into
 `builds` and then selected by renaming a new `current` over the old one. Any failure

@@ -1,0 +1,23 @@
+// Ground truth (derived by hand):
+//   `r1 = a*b` is revealed while `a` and `b` stay secret. The attacker cannot split a
+//   single product row into its factors, so `a` is really secret; but the closure's
+//   span is complete only for affine rows, and a degree-2 row is outside that
+//   fragment, so the engine must not claim HOLDS on the strength of a failed search.
+//   Expected engine: check accepts; secrecy UNKNOWN (fail closed, never HOLDS).
+protocol ProductRowSingle {
+    group G = Ristretto255;
+
+    role Alice {
+        secret a = random(Scalar);
+        secret b = random(Scalar);
+    }
+
+    role Bob {}
+
+    step publish {
+        Alice { let r1 = a * b; }
+        reveal Alice -> Bob: r1;
+    }
+
+    goal secrecy Alice.a;
+}

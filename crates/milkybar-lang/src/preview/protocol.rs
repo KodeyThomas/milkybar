@@ -53,6 +53,29 @@ pub struct Step<S = ir::Stmt, T = ir::Type> {
     pub extent: Span,
 }
 
+/// What makes a handler run. A payload is matched by the type it is declared with.
+#[derive(Debug, Clone)]
+pub enum Trigger<T = ir::Type> {
+    Receive {
+        name: String,
+        name_span: Span,
+        ty: T,
+        ty_span: Span,
+        from: RoleRef,
+    },
+    Timeout,
+}
+
+#[derive(Debug, Clone)]
+pub struct Handler<S = ir::Stmt, T = ir::Type> {
+    pub role: usize,
+    pub trigger: Trigger<T>,
+    pub body: Vec<S>,
+    /// From `on` to the `{` of the body.
+    pub span: Span,
+    pub extent: Span,
+}
+
 /// Without a role, the assertions are over the final values of every role.
 #[derive(Debug, Clone)]
 pub struct Verify<S> {
@@ -74,6 +97,9 @@ pub struct Protocol<S = ir::Stmt, T = ir::Type> {
     /// The role items in the order they run, with a new pass where a role waited for another.
     pub setup: Vec<Vec<(usize, SetupItem<S, T>)>>,
     pub steps: Vec<Step<S, T>>,
+    /// The handlers of an event protocol, by role and then in source order. A protocol with steps
+    /// has none.
+    pub handlers: Vec<Handler<S, T>>,
     pub verifies: Vec<Verify<S>>,
     pub threat: Option<Threat>,
     pub goals: Vec<Goal<S>>,

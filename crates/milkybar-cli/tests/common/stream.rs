@@ -5,6 +5,7 @@ use crate::json::Json;
 const RECORD: &str =
     include_str!("../../../../docs/single-language/schemas/unified-jsonl-v2.schema.json");
 const BUILD: &str = include_str!("../../../../docs/single-language/schemas/build-v1.schema.json");
+const EVENTS: &str = include_str!("../../../../docs/single-language/schemas/events-v1.schema.json");
 const PROJECT: &str =
     include_str!("../../../../docs/single-language/schemas/project-v1.schema.json");
 
@@ -17,6 +18,11 @@ pub fn assert_build_manifest(text: &str) -> Json {
 
 pub fn is_project_file(text: &str) -> bool {
     let schema = Json::parse(PROJECT).unwrap();
+    Json::parse(text).is_ok_and(|value| conforms(&schema, &value, &schema))
+}
+
+pub fn is_event_file(text: &str) -> bool {
+    let schema = Json::parse(EVENTS).unwrap();
     Json::parse(text).is_ok_and(|value| conforms(&schema, &value, &schema))
 }
 
@@ -39,6 +45,9 @@ fn matches_pattern(pattern: &str, text: &str) -> bool {
         r"^(?!\.{1,2}(/|$))[^/\\:]+(/(?!\.{1,2}(/|$))[^/\\:]+)*$" => {
             let ordinary = |part| !["", ".", ".."].contains(&part);
             !text.contains(['\\', ':']) && text.split('/').all(ordinary)
+        }
+        "^([0-9A-Fa-f]{2})*$" => {
+            text.len().is_multiple_of(2) && text.bytes().all(|b| b.is_ascii_hexdigit())
         }
         other => panic!("unknown pattern {other}"),
     }

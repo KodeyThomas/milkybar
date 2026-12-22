@@ -242,8 +242,19 @@ impl<N: Size> Checker<'_, N> {
             .push(error.with_help("copy the bytes into an array `[u8; N]`"));
     }
 
-    fn declare_once(&mut self, scope: &mut Scope<N>, name: &str, ty: ir::Type<N>, span: Span) {
-        if !scope.declare(name, LocalInfo { ty, mutable: false }) {
+    pub(super) fn declare_once(
+        &mut self,
+        scope: &mut Scope<N>,
+        name: &str,
+        ty: ir::Type<N>,
+        span: Span,
+    ) {
+        let info = LocalInfo {
+            ty,
+            mutable: false,
+            span,
+        };
+        if !scope.declare(name, info) {
             self.errors.push(Diagnostic::error(
                 codes::DUPLICATE,
                 format!("`{name}` is already defined in this scope"),

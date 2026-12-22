@@ -1,0 +1,33 @@
+// Weak Fiat-Shamir: the challenge c = hash_scalar("weak-fs", R) omits the
+// statement X, which travels in the transcript. A forger can pick R and s,
+// compute c = H(R), and set X = (s*G - R)/c so the verifier accepts without
+// knowing dlog(X).
+// Adapted from examples/corpus/weak_fiat_shamir.mb; protocol body unchanged.
+// The soundness checker forges an accepting transcript: VIOLATED.
+protocol WeakFiatShamir {
+    group G = Ristretto255 encoding ristretto255 hash sha256;
+
+    role Prover {
+        secret x = random(Scalar);
+        public X = x * G;
+    }
+
+    role Verifier {}
+
+    step prove {
+        Prover {
+            nonce k = random(Scalar);
+            let R = k * G;
+            let c = hash_scalar("weak-fs", R);
+            let s = k + c * x;
+        }
+        Prover -> Verifier: X, R, s;
+    }
+
+    verify Verifier {
+        assert s * G == R + hash_scalar("weak-fs", R) * X;
+    }
+
+    goal secrecy Prover.x;
+    goal soundness Verifier accepts => knows Prover.x;
+}

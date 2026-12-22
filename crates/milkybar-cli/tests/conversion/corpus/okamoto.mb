@@ -1,0 +1,61 @@
+// Ground truth (derived by hand):
+//   secrecy Prover.x, Prover.y: HOLDS. Each response s1 = k1 + c*x and s2 = k2 + c*y is
+//     masked by its own fresh nonce; the two equations have four unknowns k1, k2, x, y
+//     and cannot be combined to isolate either witness.
+//   soundness Verifier accepts => knows Prover.x: HOLDS under Milkybar's extractor
+//     definition. Rewinding with fixed k1, k2 and two challenges extracts x from
+//     s1 - s1' = (c - c')*x (and y from s2). Canonically Okamoto proves knowledge of a
+//     representation (x, y) of X, which the single-variable goal cannot express.
+//   agreement Verifier accepts with Prover on {X, R, c, s1, s2}: VIOLATED. Tampering
+//     (R -> R + G, s1 -> s1 + 1) leaves s1*G + s2*H == R + c*X true.
+// Expected milkybar: check accepts; secrecy HOLDS, secrecy HOLDS, soundness HOLDS,
+//   agreement VIOLATED.
+protocol Okamoto {
+    group G = Ristretto255;
+    group H = Ristretto255;
+
+    role Prover {
+        secret x = random(Scalar);
+        secret y = random(Scalar);
+        public X = x * G + y * H;
+    }
+
+    role Verifier {
+        knows Prover.X;
+    }
+
+    step commit {
+        Prover {
+            nonce k1 = random(Scalar);
+            nonce k2 = random(Scalar);
+            let R = k1 * G + k2 * H;
+        }
+        Prover -> Verifier: R;
+    }
+
+    step challenge {
+        Verifier {
+            let c = random(Scalar);
+        }
+        Verifier -> Prover: c;
+    }
+
+    step respond {
+        Prover {
+            let s1 = k1 + c * x;
+            let s2 = k2 + c * y;
+        }
+        Prover -> Verifier: s1, s2;
+    }
+
+    verify Verifier {
+        assert s1 * G + s2 * H == R + c * X;
+    }
+
+    threat { sessions Prover = 1, Verifier = 1; network active; }
+
+    goal secrecy Prover.x;
+    goal secrecy Prover.y;
+    goal soundness Verifier accepts => knows Prover.x;
+    goal agreement Verifier accepts with Prover on { X, R, c, s1, s2 };
+}

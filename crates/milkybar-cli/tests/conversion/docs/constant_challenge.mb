@@ -1,0 +1,34 @@
+// Soundness: c = hash_scalar("const", 1) is a constant challenge that binds
+// neither R nor X, so a forger chooses s = 0 and sets R = -c*X, and is
+// accepted without knowing x. The engine reports VIOLATED for soundness.
+//
+// (Two blank comment lines below keep the line numbers stable for docs.)
+protocol ConstantChallenge {
+    group G = Ristretto255 encoding ristretto255 hash sha256;
+
+    role Prover {
+        secret x = random(Scalar);
+        public X = x * G;
+    }
+
+    role Verifier {
+        knows Prover.X;
+    }
+
+    step prove {
+        Prover {
+            nonce k = random(Scalar);
+            let R = k * G;
+            let c = hash_scalar("const", 1);
+            let s = k + c * x;
+        }
+        Prover -> Verifier: R, s;
+    }
+
+    verify Verifier {
+        assert s * G == R + hash_scalar("const", 1) * X;
+    }
+
+    goal secrecy Prover.x;
+    goal soundness Verifier accepts => knows Prover.x;
+}

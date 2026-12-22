@@ -1,0 +1,36 @@
+// Ground truth (derived by hand):
+//   Alice keeps secret x and publishes out = x + h where h = Hscalar("alias-mask",
+//   x*(G-H)). G and H are independent Ristretto255 generators, so D = G - H is a nonzero
+//   point with unknown discrete log relative to G/H and P = x*D encodes x in the group.
+//   Expected verdict — secrecy Alice.x: HOLDS. The only wire value is
+//     out = x + Hscalar(xD). Given out, a generic/random-oracle adversary must search over
+//     x (or invert/preimage Hscalar) to recover x; x has ~252 bits entropy, so exhaustive
+//     search is infeasible, and symbolically no linear/polynomial relation derives x.
+//   Known engine bug: Milkybar aliases G and H to the same basepoint, so D = 0,
+//     P = x*0 = identity regardless of x, h becomes the public constant
+//     Hscalar("alias-mask", identity), and out - h = x is directly recoverable. The engine
+//     is expected to print VIOLATED on secrecy Alice.x: a false VIOLATED caused by generator
+//     aliasing (class (b) engine bug). Ground truth is HOLDS.
+// Expected engine: check accepts; run pass; secrecy Alice.x VIOLATED (wrong; ground truth HOLDS).
+protocol MultipleGeneratorsMaskTrap {
+    group G = Ristretto255;
+    group H = Ristretto255;
+
+    role Alice {
+        secret x = random(Scalar);
+    }
+
+    role Bob {}
+
+    step publish {
+        Alice {
+            let D = G - H;
+            let P = x * D;
+            let h = hash_scalar("alias-mask", P);
+            let out = x + h;
+        }
+        reveal Alice -> Bob: out;
+    }
+
+    goal secrecy Alice.x;
+}

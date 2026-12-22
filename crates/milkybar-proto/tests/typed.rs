@@ -831,7 +831,7 @@ fn m25_a_malformed_delivery_is_described_by_its_first_malformed_component() {
     assert_eq!(
         direct.malformed(0, &[1, 2, 2]).unwrap().to_string(),
         "`Customer` rejects `receipt: Receipt` from `Shop`: `receipt.paid` is malformed: \
-         a `bool` is the byte 00 or 01, found 02"
+         a `bool` is the byte 00 or 01"
     );
 }
 

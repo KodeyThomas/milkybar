@@ -35,7 +35,7 @@ protocol Prod3Leak {
     role Bob {}
 
     step leak {
-        reveal Alice -> Bob: r1, r2, r3;
+        reveal Alice -> Bob: r1; reveal Alice -> Bob: r2; reveal Alice -> Bob: r3;
     }
 
     goal secrecy Alice.s;

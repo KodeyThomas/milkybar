@@ -1,0 +1,43 @@
+// Ground truth (derived by hand):
+//   Hash-based commit-reveal with a trusted commitment: Bob knows Alice.commitment in
+//   advance; commitment = H("cr-trusted", choice*G, blind*H) (hash of DLP images of the
+//   secrets, allowed as a public binding); Alice later opens choice, blind; Bob checks
+//   H("cr-trusted", choice*G, blind*H) == commitment.
+//   Expected verdict — secrecy Alice.choice / Alice.blind: VIOLATED. The opening explicitly
+//     reveals both; points choice*G/blind*H are public commitments hiding them only before
+//     opening.
+//   Expected verdict — agreement Bob accepts with Alice on { commitment, choice, blind }:
+//     HOLDS. Bob's commitment is pre-shared and cannot be changed by the network; any
+//     tampering of the opening breaks the hash equality (collision resistance and
+//     independent generators G,H); every accepting Bob session matches Alice's values.
+//     This is the authenticated commitment fix for the untrusted-commitment failure in
+//     round-1 commit_reveal.mb.
+// Expected engine: check accepts (warnings allowed); secrecy VIOLATED (x2); agreement HOLDS.
+protocol CommitRevealTrusted {
+    group G = Ristretto255;
+    group H = Ristretto255;
+
+    role Alice {
+        secret choice = random(Scalar);
+        nonce blind = random(Scalar);
+        public commitment = hash("cr-trusted", choice * G, blind * H);
+    }
+
+    role Bob {
+        knows Alice.commitment;
+    }
+
+    step open {
+        reveal Alice -> Bob: choice, blind;
+    }
+
+    verify Bob {
+        assert hash("cr-trusted", choice * G, blind * H) == commitment;
+    }
+
+    threat { sessions Alice = 1, Bob = 1; network active; }
+
+    goal secrecy Alice.choice;
+    goal secrecy Alice.blind;
+    goal agreement Bob accepts with Alice on { commitment, choice, blind };
+}

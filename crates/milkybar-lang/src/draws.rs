@@ -39,37 +39,39 @@ pub fn drawn<N>(e: &Expr<N>) -> Option<&Type<N>> {
     }
 }
 
-fn draws<N>(stmt: &Stmt<N>) -> bool {
-    match stmt {
-        Stmt::Let { value, .. } => drawn(value).is_some(),
-        Stmt::Block(block) | Stmt::For { body: block, .. } => block.stmts.iter().any(draws),
-        Stmt::If { then, els, .. } => {
-            then.stmts.iter().any(draws) || els.as_deref().is_some_and(draws)
-        }
-        Stmt::Assign { .. } | Stmt::Call(_) | Stmt::Assert { .. } | Stmt::Return { .. } => false,
-    }
-}
-
+/// The most that the draws of `stmt` can cost on one path, or the bound of a loop that draws if
+/// that bound is not constant.
 pub fn most<N: Size>(
     consts: &[ConstDef<N>],
     stmt: &Stmt<N>,
     cost: &impl Fn(&Type<N>) -> u64,
 ) -> Result<u64, Span> {
+    most_of(consts, stmt, &|stmt| match stmt {
+        Stmt::Let { value, .. } => drawn(value).map(cost),
+        _ => None,
+    })
+}
+
+/// As `most`, for the statements to which `cost` gives a cost.
+pub fn most_of<N: Size>(
+    consts: &[ConstDef<N>],
+    stmt: &Stmt<N>,
+    cost: &impl Fn(&Stmt<N>) -> Option<u64>,
+) -> Result<u64, Span> {
     let block = |block: &Block<N>| {
         (block.stmts.iter()).try_fold(0u64, |sum, stmt| {
-            Ok(sum.saturating_add(most(consts, stmt, cost)?))
+            Ok(sum.saturating_add(most_of(consts, stmt, cost)?))
         })
     };
     match stmt {
-        Stmt::Let { value, .. } => Ok(drawn(value).map_or(0, cost)),
         Stmt::Block(body) => block(body),
         Stmt::If { then, els, .. } => {
-            let els = (els.as_deref()).map_or(Ok(0), |els| most(consts, els, cost))?;
+            let els = (els.as_deref()).map_or(Ok(0), |els| most_of(consts, els, cost))?;
             Ok(block(then)?.max(els))
         }
         Stmt::For {
             start, end, body, ..
-        } if body.stmts.iter().any(draws) => {
+        } if any(&body.stmts, &|stmt| cost(stmt).is_some()) => {
             let count = iterations(consts, start, end);
             let count = count.ok_or_else(|| {
                 let start_is_known = constant(consts, start).is_some();
@@ -77,12 +79,29 @@ pub fn most<N: Size>(
             })?;
             Ok(count.saturating_mul(block(body)?))
         }
-        Stmt::For { .. }
+        Stmt::For { .. } => Ok(0),
+        Stmt::Let { .. }
         | Stmt::Assign { .. }
         | Stmt::Call(_)
         | Stmt::Assert { .. }
-        | Stmt::Return { .. } => Ok(0),
+        | Stmt::Return { .. } => Ok(cost(stmt).unwrap_or(0)),
     }
+}
+
+/// Whether `wanted` accepts one of `stmts` or a statement inside them.
+fn any<N>(stmts: &[Stmt<N>], wanted: &impl Fn(&Stmt<N>) -> bool) -> bool {
+    stmts.iter().any(|stmt| {
+        wanted(stmt)
+            || match stmt {
+                Stmt::Block(block) | Stmt::For { body: block, .. } => any(&block.stmts, wanted),
+                Stmt::If { then, els, .. } => {
+                    any(&then.stmts, wanted)
+                        || (els.as_deref())
+                            .is_some_and(|els| any(std::slice::from_ref(els), wanted))
+                }
+                _ => false,
+            }
+    })
 }
 
 /// How often a loop over `start..end` runs, or none if its bounds are not constant.

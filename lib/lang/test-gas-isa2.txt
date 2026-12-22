@@ -14,6 +14,8 @@ lib/lang/groups/ristretto255.mb: the group laws hold on small multiples: 86147
 lib/lang/groups/ristretto255.mb: the scalar field has the order of the group: 38218
 lib/lang/groups/ristretto255.mb: a point survives a message and the state: 280478
 lib/lang/groups/ristretto255.mb: an invalid encoding is not a point: 50992
+lib/lang/groups/ristretto255.mb: a scalar survives a message and the state: 19543
+lib/lang/groups/ristretto255.mb: a draw is reduced from all 64 bytes: 16629
 lib/lang/groups/ristretto255.mb: a further generator depends on its line and its name: 730823
 lib/lang/groups/ristretto255.mb: a digest frames its operands under the domain of the group: 494232
 lib/lang/groups/ristretto255.mb: a plaintext holds one canonical value after its sort byte: 68486
@@ -24,6 +26,8 @@ lib/lang/groups/secp256k1.mb: the scalar field has the order of the group: 64453
 lib/lang/groups/secp256k1.mb: a point survives a message and the state: 263147
 lib/lang/groups/secp256k1.mb: the identity has no encoding: 36992
 lib/lang/groups/secp256k1.mb: an invalid encoding is not a point: 106040
+lib/lang/groups/secp256k1.mb: a scalar survives a message and the state: 20856
+lib/lang/groups/secp256k1.mb: a draw is reduced from the first 48 bytes: 45778
 lib/lang/groups/secp256k1.mb: a further generator depends on its line and its name: 913857
 lib/lang/groups/secp256k1.mb: a digest frames its operands under the domain of the group: 582126
 lib/lang/groups/secp256k1.mb: a plaintext holds one canonical value after its sort byte: 68710

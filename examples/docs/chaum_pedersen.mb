@@ -24,7 +24,7 @@ protocol ChaumPedersen {
             let R1 = k * G;
             let R2 = k * H;
         }
-        Prover -> Verifier: R1, R2;
+        Prover -> Verifier: R1; Prover -> Verifier: R2;
     }
 
     step challenge {

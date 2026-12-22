@@ -3,6 +3,7 @@ use milkybar_lang::{Diagnostic, Span, codes};
 
 use super::{Drawn, Plan};
 use crate::generate;
+use crate::plan::as_written;
 use crate::{Goal, Threat};
 
 #[derive(Debug)]
@@ -27,6 +28,7 @@ impl Recorded {
             for leak in leaks {
                 as_written(&mut leak.owner);
                 as_written(&mut leak.var);
+                leak.after_step.iter_mut().for_each(as_written);
             }
         }
         let mut goals = generate::goals(&plan.engine_input);
@@ -60,29 +62,31 @@ fn unrecorded_draw(drawn: &Drawn) -> Option<(&'static str, Span)> {
     }
 }
 
-fn as_written(name: &mut String) {
-    name.truncate(name.trim_end_matches('$').len());
-}
-
 fn unrecorded_settings(threat: &SourceThreat) -> impl Iterator<Item = (&'static str, Span)> {
     let SourceThreat {
         sessions: _,
         network: _,
-        corrupt: _,
+        corrupt,
         leaks: _,
         interleave,
         rom_programmable,
         extent: _,
     } = threat;
+    let timed = corrupt.iter().filter(|c| c.after_step.is_some());
+    let timed = timed.map(|c| ("a corruption after a step", c.extent));
     let interleave = interleave.map(|at| ("`interleave`", at));
     let rom = rom_programmable.map(|at| ("`rom programmable`", at));
-    interleave.into_iter().chain(rom)
+    timed.chain(interleave).chain(rom)
 }
 
 fn unrecorded_goal(goal: &SourceGoal) -> Option<(&'static str, Span)> {
-    match goal.claim {
+    match &goal.claim {
         Claim::Never(_) => Some(("the expression of a `never` goal", goal.extent)),
-        Claim::Secrecy(_)
+        Claim::Secrecy {
+            compromise: Some(compromise),
+            ..
+        } if compromise.after_step().is_some() => Some(("the step of a goal", goal.extent)),
+        Claim::Secrecy { .. }
         | Claim::Agreement { .. }
         | Claim::Soundness { .. }
         | Claim::ZeroKnowledge(_) => None,

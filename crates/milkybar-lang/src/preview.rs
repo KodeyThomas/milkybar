@@ -25,14 +25,18 @@ use crate::ast::{
     ImplDef, Import, Length, ParamKind, Place, Program, Stmt, StructDef, TraitDef, TraitScope,
     Type, TypeArg, starts_with_param,
 };
+use crate::int::IntType;
 use crate::ir::{BinOp, Builtin, FieldFn, UnOp};
 use crate::module::{canonical, names_in, relative};
 use crate::span::{Diagnostic, SourceMap, Span};
+use crate::types::Bits;
 use crate::wide::DEFAULT_INTEGER_BITS;
-use crate::{RESULT, USIZE, check as checker, codes, constant, draws, ir};
+use crate::{RESULT, USIZE, check as checker, codes, constant, draws, events, ir};
 
 pub use element::Element;
-pub use goal::{Claim, Goal, HeldValue, Leak, MAX_SESSIONS, Name, Network, Threat};
+pub use goal::{
+    Claim, Compromise, Corrupt, Goal, HeldValue, Leak, MAX_SESSIONS, Name, Network, Threat,
+};
 pub use group::{Curve, GroupLine};
 pub(crate) use hash::linked as linked_hash;
 pub use hash::{HashLine, Suite, encodes_operand, expand, hashing_functions};
@@ -44,13 +48,15 @@ pub use primitive::{
     text_operand,
 };
 pub use protocol::{
-    Action, Block as RoleBlock, Local, Protocol, Role, RoleRef, Send, Step, Verify,
+    Action, Block as RoleBlock, Handler, Local, Protocol, Role, RoleRef, Send, Step, Trigger,
+    Verify,
 };
 pub use psk::Psk;
 pub use role::TokenRole;
 pub use setup::{BindingKind, Declaration, FIELD_DRAW_EXCESS, SetupItem, draw_len};
 
 const LEGACY_TYPES: [&str; 3] = ["Scalar", "Point", "Bytes"];
+const TIME: &str = "now";
 const GROUP_TYPES: [&str; 2] = ["Scalar", "Point"];
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
@@ -188,6 +194,10 @@ impl Checked {
 pub struct Loaded {
     pub sources: SourceMap,
     pub checked: Result<Checked, Vec<Diagnostic>>,
+    /// The program, if `checked` only fails because `random` is part of a larger expression. Each
+    /// such draw is a `let` of its own that [`is_misplaced_draw`] recognises by its name. In a step
+    /// it stands before the item that contains it, and elsewhere before every other item.
+    pub with_misplaced_draws: Option<Checked>,
     /// How many tests the root declares, or none if it does not parse.
     pub root_tests: usize,
     /// How many properties the root declares, or none if it does not parse.
@@ -206,12 +216,15 @@ impl Loaded {
     /// The functions and the calls to them, or none if a module did not parse or an import, an
     /// item or a call did not resolve. A type error does not hide them.
     pub fn resolved(&self) -> Option<(&[Function], &[CallEdge])> {
-        match &self.checked {
-            Ok(checked) => Some((&checked.functions, &checked.calls)),
-            Err(_) => {
-                (self.resolved.as_ref()).map(|(functions, calls)| (&functions[..], &calls[..]))
-            }
+        if let Some(checked) = self
+            .checked
+            .as_ref()
+            .ok()
+            .or(self.with_misplaced_draws.as_ref())
+        {
+            return Some((&checked.functions, &checked.calls));
         }
+        (self.resolved.as_ref()).map(|(functions, calls)| (&functions[..], &calls[..]))
     }
 
     pub fn stage(&self, diagnostic: &Diagnostic) -> Stage {
@@ -290,6 +303,7 @@ struct Scope<'a> {
     no_result: Option<&'static str>,
     roles: Vec<String>,
     global: bool,
+    in_handler: bool,
 }
 
 impl Scope<'_> {
@@ -360,6 +374,12 @@ struct Item {
     span: Span,
 }
 
+const MISPLACED_DRAW: &str = "random@";
+
+pub fn is_misplaced_draw(name: &str) -> bool {
+    name.starts_with(MISPLACED_DRAW)
+}
+
 struct MisplacedDraw {
     name: String,
     ty: Type,
@@ -405,7 +425,7 @@ struct Loader<R> {
     errors: Vec<Diagnostic>,
     unsupported: Vec<Diagnostic>,
     draws: Vec<MisplacedDraw>,
-    hoisted: Vec<(usize, SetupItem<Stmt, Type>)>,
+    hoisted: Vec<(usize, Declaration<Stmt, Type>)>,
     misplaced: Vec<Diagnostic>,
     hashes: bool,
 }
@@ -670,6 +690,7 @@ impl<R: FnMut(&str) -> Option<String>> Loader<R> {
             no_result: None,
             roles: Vec::new(),
             global: false,
+            in_handler: false,
         };
         for alias in &parsed.aliases {
             let id = names.types[&alias.name];
@@ -779,13 +800,14 @@ impl<R: FnMut(&str) -> Option<String>> Loader<R> {
                     }
                 }
             }
+            let mut hoisted = std::mem::take(&mut self.hoisted);
             for action in protocol.steps.iter_mut().flat_map(|s| &mut s.actions) {
                 match action {
                     Action::Block(block) => {
                         let role = block.role.id;
                         std::mem::swap(&mut scope.locals, &mut bindings[role]);
-                        for local in &mut block.body {
-                            match local {
+                        for mut local in std::mem::take(&mut block.body) {
+                            match &mut local {
                                 Local::Declare(declaration) => {
                                     self.link_declaration(
                                         declaration,
@@ -798,6 +820,9 @@ impl<R: FnMut(&str) -> Option<String>> Loader<R> {
                                     self.link_computation(stmt, role, scope, caller.as_ref());
                                 }
                             }
+                            let draws = self.hoisted.drain(..);
+                            (block.body).extend(draws.map(|(_, draw)| Local::Declare(draw)));
+                            block.body.push(local);
                         }
                         std::mem::swap(&mut scope.locals, &mut bindings[role]);
                     }
@@ -816,6 +841,21 @@ impl<R: FnMut(&str) -> Option<String>> Loader<R> {
                     }
                 }
             }
+            scope.in_handler = true;
+            for handler in &mut protocol.handlers {
+                scope.locals.clone_from(&bindings[handler.role]);
+                if let Trigger::Receive {
+                    name, ty, ty_span, ..
+                } = &mut handler.trigger
+                {
+                    self.link_type(ty, *ty_span, scope, false);
+                    scope.locals.push(name.clone());
+                }
+                for stmt in &mut handler.body {
+                    self.link_computation(stmt, handler.role, scope, caller.as_ref());
+                }
+            }
+            scope.in_handler = false;
             for verify in &mut protocol.verifies {
                 scope.global = verify.role.is_none();
                 if let Some(role) = verify.role {
@@ -835,7 +875,12 @@ impl<R: FnMut(&str) -> Option<String>> Loader<R> {
                     self.link_computation(stmt, 0, scope, caller.as_ref());
                 }
             }
-            protocol.setup.insert(0, std::mem::take(&mut self.hoisted));
+            hoisted.append(&mut self.hoisted);
+            let hoisted = hoisted.into_iter();
+            (protocol.setup).insert(
+                0,
+                (hoisted.map(|(role, draw)| (role, SetupItem::Declare(draw)))).collect(),
+            );
             self.root_protocol = is_root;
             self.protocols.push(protocol);
         }
@@ -1064,7 +1109,7 @@ impl<R: FnMut(&str) -> Option<String>> Loader<R> {
                 ty_span: draw.ty_span,
                 span: draw.span,
             };
-            (self.hoisted).push((role, SetupItem::Declare(declaration)));
+            self.hoisted.push((role, declaration));
         }
     }
 
@@ -1125,6 +1170,10 @@ impl<R: FnMut(&str) -> Option<String>> Loader<R> {
                     draw.site.get_or_insert(draw.span);
                 }
             }
+            Stmt::Expr(Expr::Call { name, args, .. }) if name == events::SEND => {
+                self.link_expr(&mut args[0], scope, caller, ops);
+                self.link_role(&mut args[1], scope);
+            }
             Stmt::Expr(value) => {
                 if let Expr::Call { name, span, .. } = value
                     && name == crate::TARGET_ISA
@@ -1174,6 +1223,23 @@ impl<R: FnMut(&str) -> Option<String>> Loader<R> {
                 ops.push(Op::Assert(*span));
             }
         }
+    }
+
+    /// Replaces the name of a role by its index.
+    fn link_role(&mut self, role: &mut Expr, scope: &Scope) {
+        let Expr::Local { name, span } = role else {
+            return;
+        };
+        let Some(id) = scope.roles.iter().position(|role| role == name) else {
+            let message = format!("unknown role `{name}`");
+            (self.errors).push(Diagnostic::error(codes::UNKNOWN_NAME, message, *span));
+            return;
+        };
+        *role = Expr::Int {
+            value: (id as u64).into(),
+            ty: Some(IntType::unsigned(Bits::B64)),
+            span: *span,
+        };
     }
 
     fn link_operator(&mut self, span: Span, caller: Option<&Caller>, ops: &mut Vec<Op>) {
@@ -1243,6 +1309,9 @@ impl<R: FnMut(&str) -> Option<String>> Loader<R> {
                     *expr = Expr::Local { name, span: *span };
                 } else {
                     self.link_expr(base, scope, caller, ops);
+                    if scope.path == library::LINEAR && field == library::UNUSED {
+                        *field = crate::ITEMS.to_string();
+                    }
                 }
             }
             Expr::Declassify { value, .. } => self.link_expr(value, scope, caller, ops),
@@ -1374,6 +1443,22 @@ impl<R: FnMut(&str) -> Option<String>> Loader<R> {
                 type_args,
                 args,
                 span,
+            } if name == TIME
+                && scope.in_handler
+                && type_args.is_empty()
+                && args.is_empty()
+                && !scope.names.functions.contains_key(name) =>
+            {
+                *expr = Expr::Local {
+                    name: events::NOW.to_string(),
+                    span: *span,
+                };
+            }
+            Expr::Call {
+                name,
+                type_args,
+                args,
+                span,
             } => {
                 let library = self.library_function(name, scope);
                 let item = match self.lookup(name, scope, |n| &n.functions) {
@@ -1428,7 +1513,7 @@ impl<R: FnMut(&str) -> Option<String>> Loader<R> {
                 ] = &mut args[..]
                     && matches!(**value, Expr::Unit { .. })
                 {
-                    let name = format!("random@{}", span.start);
+                    let name = format!("{MISPLACED_DRAW}{}", span.start);
                     let used = if scope.global {
                         format!("{}.{name}", scope.roles[0])
                     } else {
@@ -1744,6 +1829,16 @@ impl<R: FnMut(&str) -> Option<String>> Loader<R> {
             self.errors.push(cannot_draw(at));
             return None;
         }
+        if name == TIME && !scope.roles.is_empty() && !scope.names.functions.contains_key(name) {
+            let error = if scope.in_handler {
+                Diagnostic::error(codes::ARITY, "`now` takes no arguments", at)
+            } else {
+                Diagnostic::error(codes::EFFECT, "`now` cannot read a time here", at)
+                    .with_help("only a handler runs at a time; pass the time on as an argument")
+            };
+            self.errors.push(error);
+            return None;
+        }
         let id = self.find(name, scope, |n| &n.functions, "unresolved function", at)?;
         let function = &self.functions[id.0];
         if name.contains("::") && !function.public {
@@ -1930,10 +2025,8 @@ impl<R: FnMut(&str) -> Option<String>> Loader<R> {
             }
         }
         errors.splice(0..0, std::mem::take(&mut self.unsupported));
-        if errors.is_empty() {
-            errors = std::mem::take(&mut self.misplaced);
-        }
-        let checked = match typed {
+        let misplaced = std::mem::take(&mut self.misplaced);
+        let mut checked = match typed {
             Some(checker::Mixed {
                 mut program,
                 mut protocols,
@@ -1987,9 +2080,14 @@ impl<R: FnMut(&str) -> Option<String>> Loader<R> {
                 Err(errors)
             }
         };
+        let mut with_misplaced_draws = None;
+        if !misplaced.is_empty() && checked.is_ok() {
+            with_misplaced_draws = std::mem::replace(&mut checked, Err(misplaced)).ok();
+        }
         Loaded {
             sources: self.sources,
             checked,
+            with_misplaced_draws,
             root_tests: self.root_tests,
             root_properties: self.root_properties,
             modules: self.parsed,

@@ -39,7 +39,7 @@ protocol KdfLabels {
 
     step send {
         Client {
-            secret m = random(Bytes);
+            secret m = random(Bytes<32>);
             nonce n = random(E.Nonce);
             let c = E.enc(ek, n, "data", m);
             let t = M.mac(mk, n, c);
@@ -50,7 +50,7 @@ protocol KdfLabels {
     }
 
     step open {
-        Server { let p: Bytes = E.dec(ek, n, "data", c); }
+        Server { let p: Bytes<32> = E.dec(ek, n, "data", c); }
     }
 
     verify Server { assert t == M.mac(mk, n, c); }

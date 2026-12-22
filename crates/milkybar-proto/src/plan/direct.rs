@@ -1,4 +1,6 @@
+mod event;
 mod recorded;
+mod replay;
 mod repr;
 mod size;
 mod stmt;
@@ -23,7 +25,7 @@ use milkybar_lang::{
 use milkybar_lower::{EntryShape, LowerError, LoweredSet, Lowerer, ceil_words};
 use milkybar_vm::Profile;
 
-use super::{Action, Drawn, Global, Lifetime, Plan, Transition, invalid};
+use super::{Action, Drawn, Global, Lifetime, Plan, Transition, engine, invalid};
 use crate::artifact::Artifacts;
 use crate::drive::{Draws, Network, Schedule, Session, SessionNetwork, Stop};
 use crate::encoding::{Defect, Encoding};
@@ -33,6 +35,7 @@ use crate::{
     Origin, Psk, Role, Slot, Ty, Var, slots_len,
 };
 
+pub use event::Events;
 use recorded::Recorded;
 pub use repr::Repr;
 use repr::{Offset, Source, Target};
@@ -124,12 +127,6 @@ impl<'p> Direct<'p> {
         let protocol = checked.protocol.as_ref();
         let groups = protocol.map_or_else(Vec::new, |p| p.groups.clone());
         let primitives = protocol.map_or_else(Vec::new, |p| p.primitives.clone());
-        let unavailable: Vec<_> = (primitives.iter())
-            .filter_map(PrimitiveLine::unavailable)
-            .collect();
-        if !unavailable.is_empty() {
-            return Err(unavailable);
-        }
         let psks = (protocol.iter().flat_map(|p| &p.psks))
             .map(|psk| Psk {
                 name: psk.name.0.clone(),
@@ -206,6 +203,10 @@ impl<'p> Direct<'p> {
             program: contract::enforce(self.program),
             ..self
         }
+    }
+
+    pub(super) fn leaks(&self) -> Vec<Diagnostic> {
+        leaks(&self.program)
     }
 
     pub fn program(&self) -> &ir::Program {
@@ -482,6 +483,10 @@ impl Layout {
                     step,
                     ty: repr.storage(),
                     len: repr.draw_len().unwrap_or(DRAW_LEN),
+                    span: engine::at(match drawn {
+                        Drawn::Binding(binding) => s.bindings[*binding].span,
+                        Drawn::Local { span, .. } => *span,
+                    }),
                 })
             })
             .collect();
@@ -578,6 +583,7 @@ impl Layout {
         let lowering = Lowering {
             program,
             flow: &plan.flow,
+            outbox: None,
         };
         for stmt in &global.asserts {
             stmts.push(lowering.computation(stmt)?);
@@ -602,6 +608,12 @@ struct Items {
     funcs: Vec<FuncDef>,
 }
 
+fn leaks(program: &ir::Program) -> Vec<Diagnostic> {
+    let mut leaks = secrecy::check(program);
+    leaks.retain(|d| d.severity == Severity::Error);
+    leaks
+}
+
 #[derive(Debug)]
 struct Executable {
     program: ir::Program,
@@ -610,6 +622,11 @@ struct Executable {
 
 impl Items {
     fn check(self, checked: &Checked) -> Result<Executable, Vec<Diagnostic>> {
+        let primitives = checked.protocol.iter().flat_map(|p| &p.primitives);
+        let unavailable: Vec<_> = primitives.filter_map(PrimitiveLine::unavailable).collect();
+        if !unavailable.is_empty() {
+            return Err(unavailable);
+        }
         let consts = &checked.program.consts;
         let taken = |name: &str, span| {
             Err(vec![Diagnostic::error(
@@ -655,16 +672,10 @@ impl Items {
                 longest_input = longest_input.max(domain + expanded.longest_hashed);
             }
         }
-        let mut leaks = secrecy::check(&program);
-        leaks.retain(|d| d.severity == Severity::Error);
-        if leaks.is_empty() {
-            Ok(Executable {
-                program,
-                bytes_capacity: ceil_words(longest_input as u64).max(1),
-            })
-        } else {
-            Err(leaks)
-        }
+        Ok(Executable {
+            program,
+            bytes_capacity: ceil_words(longest_input as u64).max(1),
+        })
     }
 }
 
@@ -929,6 +940,7 @@ impl EntryItem<'_> {
                     let lowering = Lowering {
                         program: self.program,
                         flow: &self.plan.flow,
+                        outbox: None,
                     };
                     stmts.push(lowering.computation(&s.computations[*id])?);
                 }
@@ -1217,6 +1229,11 @@ fn on_state(e: &ir::Expr, lowering: &Lowering, locals: &[&str]) -> Result<Expr, 
                 span: *span,
             }
         }
+        ir::Expr::Declassify {
+            value,
+            reason,
+            span,
+        } => At(*span).declassify(on_state(value)?, reason),
         other => return invalid("this expression has no lowering", other.span()),
     })
 }
@@ -1465,6 +1482,19 @@ mod tests {
         .unwrap_or_else(|rejected| panic!("{source}: {:?}", rejected.diagnostics))
     }
 
+    fn settle(
+        items: Items,
+        program: &crate::plan::Program,
+    ) -> Result<ir::Program, Vec<Diagnostic>> {
+        let Executable { program, .. } = items.check(program.checked())?;
+        let leaks = leaks(&program);
+        if leaks.is_empty() {
+            Ok(program)
+        } else {
+            Err(leaks)
+        }
+    }
+
     fn checked(
         program: &crate::plan::Program,
         labelled: &Plan,
@@ -1481,12 +1511,8 @@ mod tests {
     ) -> Result<ir::Program, Vec<&'static str>> {
         let protocol = program.checked().protocol.as_ref().unwrap();
         let backend = Backend::of_curve(Curve::of(&protocol.groups));
-        Layout::new(labelled, backend)
-            .items(lowered, typed)
-            .unwrap()
-            .check(program.checked())
-            .map(|executable| executable.program)
-            .map_err(|errors| errors.iter().map(|e| e.code).collect())
+        let items = Layout::new(labelled, backend).items(lowered, typed);
+        settle(items.unwrap(), program).map_err(|errors| errors.iter().map(|e| e.code).collect())
     }
 
     fn reasons(program: &ir::Program) -> HashSet<String> {
@@ -1676,7 +1702,7 @@ mod tests {
                 .items(plan, &program.checked().program)
                 .unwrap()
         };
-        assert!(items().check(program.checked()).is_ok());
+        assert!(settle(items(), &program).is_ok());
 
         const AT: At = At(Span { start: 0, end: 0 });
         type Break = fn(&mut Items);
@@ -1726,7 +1752,7 @@ mod tests {
         for (code, corrupt) in cases {
             let mut broken = items();
             corrupt(&mut broken);
-            let errors = broken.check(program.checked()).expect_err(code);
+            let errors = settle(broken, &program).expect_err(code);
             assert!(errors.iter().any(|e| e.code == code), "{code}: {errors:?}");
         }
     }
@@ -1840,7 +1866,7 @@ mod tests {
                 structs: structs().into(),
                 funcs: vec![copying(from, &order())],
             };
-            let Executable { program, .. } = items.check(source.checked()).unwrap();
+            let program = settle(items, &source).unwrap();
             let options = InterpOptions::default();
             let interpreted = interpret(&program, &options, "copy", &[buffer]);
             let profile = Profile::default_profile();
@@ -1949,6 +1975,7 @@ mod tests {
         let lowering = Lowering {
             program: &program,
             flow: &Flow::default(),
+            outbox: None,
         };
         assert_eq!(on_state(&outer, &lowering, &[]).unwrap(), expected);
     }

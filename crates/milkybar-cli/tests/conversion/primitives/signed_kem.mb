@@ -1,0 +1,54 @@
+// Ground truth (derived by hand):
+//   Server holds a long-term Ed25519 key (ssk, vk = pk(ssk)); Client knows vk.
+//   In each session Server draws an ephemeral KEM key (esk, epk = pk(esk)),
+//   signs epk and sends epk and the signature t. Client checks t in the step,
+//   before it encapsulates to epk: c = encaps(epk, r), k = key(epk, r).
+//   secrecy Client.k: HOLDS. Client encapsulates only to an epk Server signed
+//     (Ed25519 is strongly unforgeable and ssk never leaves Server), whose esk
+//     the attacker never holds; a replayed epk is another honest one.
+//   secrecy Server.ssk: HOLDS, ssk is on no wire.
+//   secrecy Server.k: VIOLATED (in the ideal model): c is not authenticated, so
+//     the attacker delivers its own encaps(epk, r') and knows the key.
+// Expected milkybar: HOLDS, HOLDS, VIOLATED (Ed25519 and DHKEM run on the VM since
+// WS20 part a M5, and the attack replays there).
+protocol SignedKem {
+    group G = Ristretto255;
+    sig S = ed25519;
+    kem Q = dhkem_x25519_hkdf_sha256;
+
+    role Server {
+        secret ssk = random(S.Sk);
+        public vk = S.pk(ssk);
+    }
+    role Client { knows Server.vk; }
+
+    step offer {
+        Server {
+            secret esk = random(Q.Sk);
+            let epk = Q.pk(esk);
+            let t = S.sign(ssk, "offer", epk);
+        }
+        Server -> Client: epk;
+        Server -> Client: t;
+    }
+
+    step answer {
+        Client {
+            assert S.verify(vk, "offer", epk, t);
+            secret r = random(Q.Coins);
+            let c = Q.encaps(epk, r);
+            secret k = Q.key(epk, r);
+        }
+        Client -> Server: c;
+    }
+
+    step open {
+        Server { let k = Q.decaps(esk, c); }
+    }
+
+    threat { sessions Client = 2, Server = 2; network active; }
+
+    goal secrecy Client.k;
+    goal secrecy Server.ssk;
+    goal secrecy Server.k;
+}

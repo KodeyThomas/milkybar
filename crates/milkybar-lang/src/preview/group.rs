@@ -1,7 +1,6 @@
 use std::sync::LazyLock;
 
 use crate::ast::Expr;
-use crate::ir::ByteOrder;
 use crate::module::{compile_root, std_file};
 use crate::span::{Diagnostic, Span};
 use crate::types::Type;
@@ -53,13 +52,6 @@ impl Curve {
 
     pub fn item(self, name: &str) -> String {
         format!("{}::{name}", self.module())
-    }
-
-    pub fn scalar_order(self) -> ByteOrder {
-        match self {
-            Self::Ristretto255 => ByteOrder::Little,
-            Self::Secp256k1 => ByteOrder::Big,
-        }
     }
 
     pub fn point_len(self) -> u64 {

@@ -1,0 +1,25 @@
+// Ground truth (derived by hand):
+//   Bob's verify block is empty, so Bob accepts any received transcript unconditionally
+//   (vacuous verifier).
+//   Expected verdict — agreement Bob accepts with Alice on { m }: VIOLATED. Alice sends a
+//     random scalar m; an active attacker substitutes any value (m+1, 0, or a fresh chosen
+//     scalar) on the wire. Bob still accepts and his accepted m differs from Alice's session
+//     value, so no Alice session matches Bob's accepted transcript.
+//   Expected engine: check accepts; agreement VIOLATED.
+protocol VacuousEmptyVerify {
+    role Alice {
+        let m = random(Scalar);
+    }
+
+    role Bob {}
+
+    step send {
+        Alice -> Bob: m;
+    }
+
+    verify Bob {}
+
+    threat { sessions Alice = 1, Bob = 1; network active; }
+
+    goal agreement Bob accepts with Alice on { m };
+}

@@ -212,6 +212,13 @@ fn y8_a_decryption_is_the_initializer_of_an_annotated_binding() {
 }
 
 #[test]
+fn y6_a_shared_key_is_unsupported_between_roles_with_handlers() {
+    let source = "protocol P { aead E = chacha20_poly1305; psk k: E.Key shared A, B;
+        role A { on timeout { } } role B {} }";
+    assert_eq!(found(source), [(Stage::Parse, codes::UNSUPPORTED, "psk")]);
+}
+
+#[test]
 fn y7_a_wrong_call_is_an_error_at_the_part_at_fault() {
     for (body, code, site) in [
         ("let t = M.mac(key);", codes::PRIMITIVE_CALL, "M.mac(key)"),
