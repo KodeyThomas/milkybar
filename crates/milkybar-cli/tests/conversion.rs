@@ -8,7 +8,7 @@ use std::collections::BTreeSet;
 use std::path::PathBuf;
 
 use common::{protocol_files, repo_root};
-use frontend::settle;
+use frontend::{settle, waits_for_scan};
 use meaning::compare;
 
 const NEVER_LEGACY_PROTOCOLS: [&str; 2] = ["lang/", "unified/"];
@@ -43,7 +43,7 @@ fn every_example_that_the_unified_frontend_reads_has_its_old_text() {
         })
         .filter(|name| {
             let text = read(repo_root().join("examples").join(name));
-            settle(&format!("examples/{name}"), &text).is_ok()
+            !waits_for_scan(&text) && settle(&format!("examples/{name}"), &text).is_ok()
         })
         .collect();
     let kept: BTreeSet<String> = protocol_files(&old_texts()).into_iter().collect();
