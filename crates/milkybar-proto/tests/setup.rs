@@ -244,6 +244,46 @@ fn every_type_decodes_its_draw() {
 }
 
 #[test]
+fn a_signed_draw_is_the_signed_value_of_its_bytes() {
+    let source = "protocol P {
+        role A { public a = random(i8); public b = random(i16); public c = random(i32);
+          public d = random(i64); public e = random(i128); public f = random(i256);
+          let low = [a < 0, b < 0, c < 0, d < 0, e < 0, f < 0]; }
+        role B { knows A.a; knows A.b; knows A.c; knows A.d; knows A.e; knows A.f; }
+        step s { A { let on = true; } A -> B: on; } }";
+    let (session, taken) = run(source);
+    let bytes: Vec<_> = taken.iter().map(|(_, bytes)| bytes.clone()).collect();
+    let lens: Vec<_> = bytes.iter().map(Vec::len).collect();
+    assert_eq!(lens, [1, 2, 4, 8, 16, 32]);
+    let delivered: Vec<_> = session.delivered.into_iter().flatten().collect();
+    assert_eq!(delivered[..6], bytes);
+    let negative = bytes.iter().map(|bytes| bytes[0] >> 7);
+    let state = session.states[0].as_ref().unwrap();
+    assert!(
+        state[bytes.concat().len()..]
+            .iter()
+            .copied()
+            .take(6)
+            .eq(negative)
+    );
+}
+
+#[test]
+fn a_secret_signed_value_is_stored_without_a_trap_or_a_branch() {
+    let source = "protocol P {
+        role A { secret k = random(i16); secret w = random(i256); }
+        step s { A { let on = true; let t = k *% k -% 1; let v = (k as i32) +% 1; } }
+        step t { A { let same = t == k; let u = w +% -1; } } }";
+    let (session, taken) = run(source);
+    let k = i16::from_be_bytes(taken[0].1[..].try_into().unwrap());
+    let state = session.states[0].as_ref().unwrap();
+    let t = k.wrapping_mul(k).wrapping_sub(1).to_be_bytes();
+    let v = (i32::from(k) + 1).to_be_bytes();
+    assert_eq!(state[..2], k.to_be_bytes());
+    assert_eq!(state[35..41], [&t[..], &v[..]].concat());
+}
+
+#[test]
 fn a_bool_draw_takes_the_low_bit() {
     let source = "protocol P { role A { public b = random(bool); } role B { knows A.b; }
         step s { A { let on = true; } } }";
@@ -426,6 +466,9 @@ fn a_send_after_a_check_of_a_draw_or_a_secret_is_refused() {
         ("let k = random(u8);", "let t = [1u8, 2][k & 1];"),
         ("let k = random(u8); let t = 1 / k;", ""),
         ("let k = random(u16);", "let t = k as u8;"),
+        ("let k = random(i16);", "let t = -k;"),
+        ("let k = random(i16);", "let t = k / -1;"),
+        ("let k = random(i8);", "let t = k as u256;"),
         (
             "let k = random(u8); secret s = random(u8);",
             "let t = (200u8 + k) ^ s;",
@@ -464,14 +507,19 @@ fn a_public_binding_never_holds_a_secret() {
 
 #[test]
 fn a_secret_never_decides_a_trap_a_branch_or_an_index() {
-    for step in [
-        "let t = 200u8 + k;",
-        "let t = 1u8 / k;",
-        "let t = [1u8, 2][k & 1];",
-        "let t = 1u8 << k;",
+    for (ty, step) in [
+        ("u8", "let t = 200u8 + k;"),
+        ("u8", "let t = 1u8 / k;"),
+        ("u8", "let t = [1u8, 2][k & 1];"),
+        ("u8", "let t = 1u8 << k;"),
+        ("i8", "let t = k + 1;"),
+        ("i8", "let t = -k;"),
+        ("i8", "let t = k / 2;"),
+        ("i8", "let t = k < 0;"),
+        ("i8", "let t = k as u8;"),
     ] {
         let source = format!(
-            "protocol P {{ role A {{ secret k = random(u8); }} step s {{ A {{ {step} }} }} }}"
+            "protocol P {{ role A {{ secret k = random({ty}); }} step s {{ A {{ {step} }} }} }}"
         );
         let rejected = match load(&source) {
             Err(rejected) => rejected.diagnostics,

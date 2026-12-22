@@ -43,10 +43,7 @@ fn shared_expr(
 fn lang_show(expr: &Expr) -> String {
     match expr {
         Expr::Int { value, ty, .. } => {
-            let suffix = match ty {
-                Some(Type::U(bits)) => format!(":{}", bits.name()),
-                _ => String::new(),
-            };
+            let suffix = ty.map_or_else(String::new, |int| format!(":{int}"));
             format!("int:10:{value}{suffix}")
         }
         Expr::Bool { value, .. } => format!("bool:{value}"),

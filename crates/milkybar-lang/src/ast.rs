@@ -1,3 +1,4 @@
+use crate::int::IntType;
 use crate::span::Span;
 use crate::types::{Bits, ByteOrder, Label};
 use crate::u256::U256;
@@ -5,6 +6,7 @@ use crate::u256::U256;
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Type {
     U(Bits),
+    I(Bits),
     Bool,
     Bytes,
     Unit,
@@ -12,6 +14,16 @@ pub enum Type {
     Named(String),
     Checked(Box<Self>),
     Qualified(Label, Box<Self>),
+}
+
+impl From<IntType> for Type {
+    fn from(int: IntType) -> Self {
+        if int.signed {
+            Self::I(int.bits)
+        } else {
+            Self::U(int.bits)
+        }
+    }
 }
 
 impl Type {
@@ -254,7 +266,7 @@ impl BinOp {
 pub enum Expr {
     Int {
         value: U256,
-        ty: Option<Type>,
+        ty: Option<IntType>,
         span: Span,
     },
     Bool {

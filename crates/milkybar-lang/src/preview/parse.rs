@@ -13,9 +13,9 @@ use crate::ast::{
     BinOp, Block, ConstDef, Expr, FieldDecl, FuncDef, Import, Length, Param, Stmt, StructDef,
     TestDef, Type, UnOp,
 };
+use crate::int::IntType;
 use crate::preview::{Action, Protocol, Role, RoleBlock, RoleRef, Send, Step, Verify};
 use crate::span::{Diagnostic, Span};
-use crate::types::Bits;
 use crate::u256::U256;
 use crate::{codes, lexer, parser, token};
 
@@ -131,7 +131,7 @@ fn unsupported(what: &str, at: Span) -> Diagnostic {
 
 fn supported(ty: &Type) -> bool {
     match ty {
-        Type::Bool | Type::U(_) | Type::Named(_) => true,
+        Type::Bool | Type::U(_) | Type::I(_) | Type::Named(_) => true,
         Type::Array(elem, _) => supported(elem),
         Type::Checked(inner) => supported(inner),
         Type::Qualified(_, inner) => **inner == Type::Unit || supported(inner),
@@ -222,7 +222,7 @@ fn unescaped(token: &Token<'_>) -> Result<(), Diagnostic> {
     Ok(())
 }
 
-fn integer(token: &Token<'_>) -> Result<(U256, Option<Bits>), Diagnostic> {
+fn integer(token: &Token<'_>) -> Result<(U256, Option<IntType>), Diagnostic> {
     let (value, suffix) = lexer::integer(token.text).map_err(|errors| {
         let mut error = errors.into_iter().next().expect("a literal has an error");
         let start = token.span.start;
@@ -398,7 +398,7 @@ impl Parser<'_> {
                 let (value, suffix) = integer(literal)?;
                 Expr::Int {
                     value,
-                    ty: suffix.map(Type::U),
+                    ty: suffix,
                     span: at,
                 }
             }

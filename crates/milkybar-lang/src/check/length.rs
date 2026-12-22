@@ -49,7 +49,7 @@ fn visit_type<'a>(ty: &'a Type, visit: Visit<'_, 'a>) {
         }
         Type::Checked(inner) | Type::Qualified(_, inner) => visit_type(inner, visit),
         Type::Named(name) => visit(Reference::Type(name)),
-        Type::U(_) | Type::Bool | Type::Bytes | Type::Unit => {}
+        Type::U(_) | Type::I(_) | Type::Bool | Type::Bytes | Type::Unit => {}
     }
 }
 
@@ -416,15 +416,15 @@ impl Checker<'_> {
         let value = self.eval_const(e, None);
         self.const_budget_words = budget;
         let value = value?;
-        let ConstValue::Int(n, _) = value else {
-            self.errors.push(Diagnostic::error(
-                codes::TYPE_MISMATCH,
-                format!("{what} must be an integer, found {}", describe(&value)),
-                e.span(),
-            ));
-            return None;
+        let message = match value {
+            ConstValue::Int(n, int) if !int.signed => return Some(n),
+            ConstValue::Int(_, int) => {
+                format!("{what} must be an unsigned integer, found an `{int}`")
+            }
+            _ => format!("{what} must be an integer, found {}", describe(&value)),
         };
-        Some(n)
+        (self.errors).push(Diagnostic::error(codes::TYPE_MISMATCH, message, e.span()));
+        None
     }
 
     pub(super) fn exact_size(&mut self, e: &Expr, what: &str) -> Option<u64> {

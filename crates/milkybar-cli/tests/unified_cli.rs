@@ -438,6 +438,34 @@ fn integers_pass_through_all_four_commands() {
     }
 }
 
+const DRIFT: &str = "protocol Drift
+  [report] Sensor -> Log send reading: fffeee90
+  [report] Sensor -> Log send pair: 80ff
+  verify Log: PASS
+";
+
+#[test]
+fn c147_signed_integers_pass_through_all_four_commands() {
+    let ws = Workspace::new("signed");
+    let source = "test \"signs\" { assert -7i8 / 2 == -3; }
+        protocol Drift {
+          role Sensor {} role Log {}
+          step report {
+            Sensor { let reading: i32 = -70000; let pair = [-128i8, -1]; }
+            Sensor -> Log: reading; Sensor -> Log: pair;
+            Log { let scaled = reading / 7; }
+          }
+          verify Log { assert scaled == -10000 && pair[1u8] == -1; } }\n";
+    ws.write("drift.mb", source);
+    let checked = ws.passes("check drift.mb --unified --all");
+    assert!(checked.ends_with("lower: passed\nverify: passed\n"));
+    let tested = ws.passes("test drift.mb --unified");
+    assert!(tested.ends_with("1 test(s) passed, 0 failed\n"), "{tested}");
+    assert_eq!(ws.passes("run drift.mb --unified"), DRIFT);
+    ws.passes("build drift.mb --unified --out o");
+    assert_eq!(ws.passes("run o/Drift --unified"), DRIFT);
+}
+
 const RAFFLE: &str = "protocol Raffle
   [enter] Player -> Host send fits: 01
   verify Host: PASS
@@ -1050,6 +1078,12 @@ fn a_property_stops_at_the_first_failure_in_order() {
             "p(x: u256, y: u16) { assert y != 300; }",
             "x = 0, y = 300",
             301,
+        ),
+        ("p(x: i8) { assert -x != x; }", "x = -128", 1),
+        (
+            "p(x: i8, y: i8) { assert x < -127 || y < 0; }",
+            "x = -127, y = 0",
+            385,
         ),
     ] {
         ws.write("p.mb", &format!("property {property}\n"));

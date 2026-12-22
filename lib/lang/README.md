@@ -49,7 +49,7 @@ No Rust file changes.
 
 ## Integer semantics
 
-Integers are unsigned `u8` to `u256`; both operands of an operator except a shift have the same width. The interpreter and lowered bytecode agree on every row.
+Integers are unsigned `u8` to `u256` and signed `i8` to `i256`; both operands of an operator except a shift have the same type. The interpreter and lowered bytecode agree on every row. The first table is for `uN`, the second lists what differs for `iN`.
 
 | Operation | Result |
 |---|---|
@@ -61,3 +61,13 @@ Integers are unsigned `u8` to `u256`; both operands of an operator except a shif
 | `<< >>` | Logical shifts; bits shifted past the width are lost. A constant amount at or above the width is a compile error; a computed one gives `0`. The amount may have any width. |
 | `as` | Zero-extends to a wider type. To a narrower one it is checked: a value that does not fit is an `ArithmeticOverflow` trap (a compile error, L0421, in a constant). `(x & 0xFFu256) as u8` truncates; the bounds prove the mask, so the cast costs nothing beyond the `AND`. A `bool` casts to any width as `1` or `0`, with no bytecode (WS14 decision 12). |
 | `a[i]` | A constant index outside a fixed-size array is a compile error; any other out-of-range index is a sticky `IndexOutOfBounds` trap. |
+
+| Operation on `iN` | Result |
+|---|---|
+| literal | `-128i8` is one literal, so the minimum can be written. |
+| `+ - *`, unary `-` | Checked against `-2^(N-1)..2^(N-1)`. `-x` traps for the minimum. The bounds never prove one, so a secret operand is an error (L0422). |
+| `+% -% *%` | Wraps to the two's-complement value. |
+| `/ %` | Truncates toward zero; the remainder has the sign of the dividend. The minimum divided by `-1` is an `ArithmeticOverflow` trap, its remainder is `0`. |
+| `< <= > >=` | Orders the values, so `-1 < 0`. |
+| `as` | Keeps the value or traps. A negative value fits no `uN`; `iN` to a wider `iM` always fits. |
+| `<< >> & \| ^ ~`, `checked_*`, `saturating_*`, `select` | Not defined. A shift amount, an index and an array length are unsigned too. |

@@ -1,8 +1,9 @@
 use crate::ast::*;
 use crate::codes;
+use crate::int::IntType;
 use crate::span::{Diagnostic, Span};
 use crate::token::{Token, TokenKind};
-use crate::types::{Bits, ByteOrder, Label};
+use crate::types::{ByteOrder, Label};
 
 pub fn parse(tokens: &[Token]) -> Result<Program, Vec<Diagnostic>> {
     Parser::new(tokens).parse_program()
@@ -413,8 +414,8 @@ impl<'t> Parser<'t> {
                     "bool" => Some(Type::Bool),
                     "bytes" => Some(Type::Bytes),
                     other => Some(
-                        Bits::from_name(other)
-                            .map_or_else(|| Type::Named(other.to_string()), Type::U),
+                        IntType::from_name(other)
+                            .map_or_else(|| Type::Named(other.to_string()), Type::from),
                     ),
                 }
             }
@@ -742,8 +743,11 @@ impl<'t> Parser<'t> {
             TokenKind::Int { value, suffix } => {
                 self.pos += 1;
                 let span = self.prev_span();
-                let ty = suffix.map(Type::U);
-                Some(Expr::Int { value, ty, span })
+                Some(Expr::Int {
+                    value,
+                    ty: suffix,
+                    span,
+                })
             }
             TokenKind::True => {
                 self.pos += 1;
@@ -1074,7 +1078,7 @@ fn type_height(ty: &Type) -> usize {
     match ty {
         Type::Array(elem, n) => 1 + type_height(elem).max(length_height(n)),
         Type::Checked(inner) | Type::Qualified(_, inner) => 1 + type_height(inner),
-        Type::U(_) | Type::Bool | Type::Bytes | Type::Unit | Type::Named(_) => 0,
+        Type::U(_) | Type::I(_) | Type::Bool | Type::Bytes | Type::Unit | Type::Named(_) => 0,
     }
 }
 

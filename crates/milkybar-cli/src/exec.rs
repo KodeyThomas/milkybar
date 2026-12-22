@@ -2,7 +2,7 @@ use std::fs;
 use std::process;
 use std::sync::atomic::{AtomicUsize, Ordering};
 
-use milkybar_lang::{Bits, SourceMap, Span, Type};
+use milkybar_lang::{IntType, SourceMap, Span, Type};
 use milkybar_lower::{
     ArgLayout, EntryShape, LoweredFunction, Manifest, RejectTag, ResultLayout, SourcePos,
 };
@@ -235,7 +235,7 @@ fn parse_type(raw: &str) -> Result<Type, String> {
         "bool" => Some(Type::Bool),
         "bytes" => Some(Type::Bytes),
         "()" => Some(Type::Unit),
-        _ => Bits::from_name(raw).map(Type::U).or_else(|| {
+        _ => IntType::from_name(raw).map(Type::from).or_else(|| {
             let (elem, len) = raw.strip_prefix('[')?.strip_suffix(']')?.split_once("; ")?;
             Some(Type::Array(
                 Box::new(parse_type(elem).ok()?),
@@ -575,7 +575,9 @@ mod tests {
 
     #[test]
     fn entry_types_round_trip() {
-        for raw in ["u8", "u256", "bool", "bytes", "()", "[u8; 32]", "[u8; 0]"] {
+        for raw in [
+            "u8", "u256", "i8", "i256", "bool", "bytes", "()", "[u8; 32]", "[u8; 0]",
+        ] {
             assert_eq!(parse_type(raw).expect(raw).to_string(), raw);
         }
         assert!(parse_type("struct#0").is_err());

@@ -223,6 +223,38 @@ fn exec_fails_closed_on_missing_or_mismatched_manifest() {
 }
 
 #[test]
+fn a_signed_argument_and_result_are_written_with_their_sign() {
+    let path = temp_path("signed.mb");
+    let source = "fn scale(x: i8, y: i256) -> i256 { return (x as i256) * y; }\n";
+    std::fs::write(&path, source).expect("write source");
+    let source = path.to_str().expect("utf8");
+    let artifact = temp_path("signed.mbvm");
+    compile(source, "scale", &artifact);
+    for args in [["-128", "-0x10"], ["127", "-1"], ["-0", "5"]] {
+        assert_exec_matches_run(source, "scale", &artifact, &args);
+    }
+    let exec = |x: &str| {
+        let artifact = artifact.to_str().expect("utf8");
+        let args = ["lower", "exec", artifact, "--profile", "default"];
+        run(&[&args[..], &["--arg", x, "--arg", "3"]].concat())
+    };
+    let out = text(&exec("-128"));
+    assert!(out.contains("result: -384\n"), "{out}");
+    for (x, message) in [
+        ("-129", "argument `x`: value does not fit `i8`"),
+        ("128", "argument `x`: value does not fit `i8`"),
+        ("--5", "argument `x`: `--5` is not a valid integer"),
+        ("-", "argument `x`: `-` is not a valid integer"),
+    ] {
+        let out = exec(x);
+        assert!(!out.status.success(), "{x}");
+        assert!(text(&out).contains(message), "{x}: {}", text(&out));
+    }
+    cleanup(&artifact);
+    let _ = std::fs::remove_file(path);
+}
+
+#[test]
 fn exec_returns_a_struct_of_byte_arrays_as_its_flattened_bytes() {
     let source = temp_path("role.mb");
     std::fs::write(

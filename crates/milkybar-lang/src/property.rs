@@ -1,3 +1,4 @@
+use crate::int::IntType;
 use crate::types::Type;
 use crate::u256::U256;
 use crate::value::Value;
@@ -28,8 +29,7 @@ impl<'p> Domain<'p> {
     pub fn new(params: &'p [(String, Type)]) -> Result<Self, &'p (String, Type)> {
         let first = |param: &'p (String, Type)| match param.1 {
             Type::Bool => Ok(Value::Bool(false)),
-            Type::U(_) => Ok(Value::Int(U256::ZERO)),
-            _ => Err(param),
+            _ => (param.1.int()).map_or(Err(param), |int| Ok(Value::Int(int.min()))),
         };
         Ok(Self {
             params,
@@ -40,11 +40,8 @@ impl<'p> Domain<'p> {
     /// The number of input tuples, if it is below 2^128.
     pub fn size(&self) -> Option<u128> {
         self.params.iter().try_fold(1u128, |size, (_, ty)| {
-            let bits = match ty {
-                Type::U(bits) => bits.width(),
-                _ => 1,
-            };
-            size.checked_mul(1u128.checked_shl(bits)?)
+            let width = ty.int().map_or(1, IntType::width);
+            size.checked_mul(1u128.checked_shl(width)?)
         })
     }
 
@@ -81,10 +78,10 @@ impl<'p> Domain<'p> {
 
     pub fn describe(&self, input: &[Value]) -> String {
         let values: Vec<_> = (self.params.iter().zip(input))
-            .map(|((name, _), value)| match value {
-                Value::Int(x) => format!("{name} = {x}"),
-                Value::Bool(b) => format!("{name} = {b}"),
-                other => format!("{name} = {other:?}"),
+            .map(|((name, ty), value)| match (value, ty.int()) {
+                (Value::Int(x), Some(int)) => format!("{name} = {}", int.value(*x)),
+                (Value::Bool(b), _) => format!("{name} = {b}"),
+                (other, _) => format!("{name} = {other:?}"),
             })
             .collect();
         values.join(", ")
@@ -92,14 +89,14 @@ impl<'p> Domain<'p> {
 }
 
 fn advance(value: &mut Value, ty: &Type) -> bool {
-    match (value, ty) {
+    match (value, ty.int()) {
         (Value::Bool(b), _) => {
             *b = !*b;
             *b
         }
-        (Value::Int(x), Type::U(bits)) => {
-            *x = x.wrapping_add(U256::from_u64(1)).truncate(bits.width());
-            !x.is_zero()
+        (Value::Int(x), Some(int)) => {
+            *x = int.wrap(x.wrapping_add(U256::ONE));
+            *x != int.min()
         }
         _ => false,
     }

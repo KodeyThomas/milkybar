@@ -23,9 +23,10 @@ pub fn annotate(consts: &[ConstDef], params: &[(String, Type)], body: &mut Block
 }
 
 pub fn binary(op: BinOp, a: u32, b: u32, k: Option<u32>, ty: &Type) -> Bound {
-    let Some(n) = ty.int_bits() else {
+    let Type::U(bits) = ty else {
         return Bound::UNKNOWN;
     };
+    let n = bits.width();
     let exact = match op {
         BinOp::Add | BinOp::WrapAdd => Some(a.max(b) + 1),
         BinOp::Mul | BinOp::WrapMul => Some(a + b),
@@ -48,17 +49,25 @@ pub fn binary(op: BinOp, a: u32, b: u32, k: Option<u32>, ty: &Type) -> Bound {
     )
 }
 
-pub fn cast(x: u32, m: u32) -> Bound {
+pub fn cast(x: u32, from: &Type, to: &Type) -> Bound {
+    let m = match to {
+        Type::I(bits) => bits.width() - 1,
+        _ => width(to),
+    };
+    let widens = matches!((from, to), (Type::I(a), Type::I(b)) if a.width() <= b.width());
+    let keeps_sign = from.is_signed() && to.is_signed();
+    let may_be_negative = from.is_signed() && x == 256;
     Bound {
-        bits: x.min(m),
-        fits: x <= m,
+        bits: if keeps_sign { x } else { x.min(m) },
+        fits: widens || !may_be_negative && x <= m,
     }
 }
 
 fn width(ty: &Type) -> u32 {
     match ty {
         Type::Bool => 1,
-        _ => ty.int_bits().unwrap_or(256),
+        Type::U(bits) => bits.width(),
+        _ => 256,
     }
 }
 
@@ -113,14 +122,22 @@ impl Analysis<'_> {
             }
             Stmt::For {
                 var,
+                ty,
                 start,
                 end,
                 body,
                 ..
             } => {
-                self.expr(start);
+                let first = self.expr(start);
                 let bits = self.expr(end);
-                self.join(var, bits);
+                self.join(
+                    var,
+                    if ty.is_signed() {
+                        bits.max(first)
+                    } else {
+                        bits
+                    },
+                );
                 self.block(body);
             }
         }
@@ -163,7 +180,7 @@ impl Analysis<'_> {
                 value, ty, bound, ..
             } => {
                 let x = self.expr(value);
-                *bound = cast(x, width(ty));
+                *bound = cast(x, &expr_type(value), ty);
                 bound.bits
             }
             Expr::Declassify { value, .. } => self.expr(value),

@@ -1,5 +1,6 @@
 use std::fmt;
 
+use crate::int::IntType;
 use crate::u256::U256;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
@@ -35,7 +36,7 @@ impl Bits {
         }
     }
 
-    const ALL: [Self; 6] = [
+    pub(crate) const ALL: [Self; 6] = [
         Self::B8,
         Self::B16,
         Self::B32,
@@ -87,6 +88,7 @@ impl fmt::Display for Label {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Type {
     U(Bits),
+    I(Bits),
     Bool,
     Bytes,
     Unit,
@@ -95,14 +97,40 @@ pub enum Type {
     Field(usize),
 }
 
+impl From<IntType> for Type {
+    fn from(int: IntType) -> Self {
+        if int.signed {
+            Self::I(int.bits)
+        } else {
+            Self::U(int.bits)
+        }
+    }
+}
+
 impl Type {
     /// A fixed array of `len` bytes.
     pub fn bytes(len: u64) -> Self {
         Self::Array(Box::new(Self::U(Bits::B8)), len)
     }
 
+    pub fn int(&self) -> Option<IntType> {
+        match *self {
+            Self::U(bits) => Some(IntType::unsigned(bits)),
+            Self::I(bits) => Some(IntType::signed(bits)),
+            _ => None,
+        }
+    }
+
     pub fn is_int(&self) -> bool {
+        self.int().is_some()
+    }
+
+    pub fn is_unsigned(&self) -> bool {
         matches!(self, Self::U(_))
+    }
+
+    pub fn is_signed(&self) -> bool {
+        matches!(self, Self::I(_))
     }
 
     pub fn is_field(&self) -> bool {
@@ -113,16 +141,11 @@ impl Type {
         matches!(self, Self::Unit)
     }
 
-    pub fn int_bits(&self) -> Option<u32> {
-        match self {
-            Self::U(b) => Some(b.width()),
-            _ => None,
-        }
-    }
-
     pub fn is_equatable(&self) -> bool {
         match self {
-            Self::U(_) | Self::Bool | Self::Bytes | Self::Unit | Self::Field(_) => true,
+            Self::U(_) | Self::I(_) | Self::Bool | Self::Bytes | Self::Unit | Self::Field(_) => {
+                true
+            }
             Self::Array(elem, _) => elem.is_equatable(),
             Self::Struct(_) => true,
         }
@@ -133,6 +156,7 @@ impl fmt::Display for Type {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
             Self::U(b) => write!(f, "{b}"),
+            Self::I(bits) => write!(f, "{}", IntType::signed(*bits)),
             Self::Bool => write!(f, "bool"),
             Self::Bytes => write!(f, "bytes"),
             Self::Unit => write!(f, "()"),

@@ -264,18 +264,18 @@ fn encode_scalar(
     index: usize,
     name: &str,
 ) -> Result<VmU256, EncodeError> {
-    match (ty, value) {
-        (Type::U(bits), Value::Int(v)) => {
-            if !bits.contains(*v) {
+    match (ty.int(), value) {
+        (Some(int), Value::Int(v)) => {
+            if !int.contains(*v) {
                 return Err(EncodeError::OutOfRange {
                     index,
                     name: name.to_string(),
                     ty: ty.clone(),
                 });
             }
-            Ok(encode_int(*bits, *v))
+            Ok(encode_int(int, *v))
         }
-        (Type::Bool, Value::Bool(b)) => Ok(VmU256::from_u64(u64::from(*b))),
+        (None, Value::Bool(b)) if *ty == Type::Bool => Ok(VmU256::from_u64(u64::from(*b))),
         _ => Err(EncodeError::ArgumentType {
             index,
             name: name.to_string(),
@@ -330,10 +330,12 @@ fn fixed_bytes_from_value(
 }
 
 fn decode_scalar(ty: &Type, word: VmU256) -> Result<Value, DecodeError> {
-    match ty {
-        Type::U(bits) => decode_int(*bits, word)
+    if let Some(int) = ty.int() {
+        return decode_int(int, word)
             .map(Value::Int)
-            .ok_or_else(|| DecodeError::OutOfRange { ty: ty.clone() }),
+            .ok_or_else(|| DecodeError::OutOfRange { ty: ty.clone() });
+    }
+    match ty {
         Type::Bool => {
             if word == VmU256::from_u64(0) {
                 Ok(Value::Bool(false))

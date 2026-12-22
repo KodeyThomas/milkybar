@@ -24,6 +24,7 @@ use crate::{
 };
 
 mod field;
+mod signed;
 
 const DUP2: u8 = opcode::DUP1 + 1;
 const DUP3: u8 = opcode::DUP1 + 2;
@@ -1131,7 +1132,11 @@ impl<'a> FuncEmitter<'a> {
         self.label(&head);
         self.load_slot(bound);
         self.load_slot(counter);
-        self.op(opcode::LT);
+        self.op(if ty.is_signed() {
+            opcode::SLT
+        } else {
+            opcode::LT
+        });
         self.op(opcode::ISZERO);
         self.jumpi(&done);
 
@@ -1147,7 +1152,9 @@ impl<'a> FuncEmitter<'a> {
             self.load_slot(counter);
             self.push_u64(1);
             self.op(opcode::ADD);
-            self.mask(ty);
+            if ty.is_unsigned() {
+                self.mask(ty);
+            }
             self.store_slot(counter);
             self.jump(&head);
         }
@@ -1170,6 +1177,18 @@ impl<'a> FuncEmitter<'a> {
                 self.int_builtin(*f, ty, *span)
             }
             Expr::Builtin {
+                builtin: ir::Builtin::Reinterpret,
+                args,
+                ty,
+                ..
+            } => {
+                for arg in args {
+                    self.eval_expr(arg)?;
+                }
+                self.mask(ty);
+                Ok(())
+            }
+            Expr::Builtin {
                 builtin,
                 args,
                 span,
@@ -1184,13 +1203,13 @@ impl<'a> FuncEmitter<'a> {
                 Ok(())
             }
             Expr::Int { value, ty, span } => {
-                let Type::U(bits) = ty else {
+                let Some(int) = ty.int() else {
                     return Err(LowerError {
                         span: *span,
                         kind: LowerErrorKind::Internal("non-integer literal in the IR"),
                     });
                 };
-                self.push_u256(encode_int(*bits, *value));
+                self.push_u256(encode_int(int, *value));
                 Ok(())
             }
             Expr::Bool { value, .. } => {
@@ -1258,10 +1277,13 @@ impl<'a> FuncEmitter<'a> {
                         self.mask(ty);
                     }
                     UnOp::Neg => {
-                        return Err(LowerError {
-                            span: expr.span(),
-                            kind: LowerErrorKind::Internal("field negation in the IR"),
-                        });
+                        let Type::I(bits) = ty else {
+                            return Err(LowerError {
+                                span: expr.span(),
+                                kind: LowerErrorKind::Internal("unsigned negation in the IR"),
+                            });
+                        };
+                        self.signed_neg(*bits, expr.span());
                     }
                 }
                 Ok(())
@@ -1288,14 +1310,14 @@ impl<'a> FuncEmitter<'a> {
                 span,
             } => {
                 self.eval_expr(value)?;
-                let Type::U(to) = ty else {
+                let Some(to) = ty.int() else {
                     return Err(LowerError {
                         span: *span,
                         kind: LowerErrorKind::Internal("non-integer cast target in the IR"),
                     });
                 };
                 if !bound.fits {
-                    self.trap_if_high(to.width(), *span);
+                    self.checked_cast(ir::expr_type(value).int(), to, *span);
                 }
                 Ok(())
             }
@@ -1535,6 +1557,9 @@ impl<'a> FuncEmitter<'a> {
                         .is_none_or(milkybar_lang::U256::is_zero)
                 {
                     self.trap_if_zero(span);
+                }
+                if let Type::I(bits) = ir::expr_type(lhs) {
+                    return self.signed_binary(op, bits, rhs, span);
                 }
                 if let (BinOp::Add | BinOp::Sub | BinOp::Mul, Type::U(bits), false) =
                     (op, ty, bound.fits)
@@ -1978,8 +2003,8 @@ impl<'a> FuncEmitter<'a> {
         span: Span,
     ) -> Result<(), LowerError> {
         match (value, ty) {
-            (ir::ConstValue::Int(value, _), Type::U(bits)) => {
-                self.push_u256(encode_int(*bits, *value));
+            (ir::ConstValue::Int(value, int), Type::U(_) | Type::I(_)) => {
+                self.push_u256(encode_int(*int, *value));
                 Ok(())
             }
             (ir::ConstValue::Bool(value), Type::Bool) => {
@@ -1998,8 +2023,10 @@ impl<'a> FuncEmitter<'a> {
     }
 
     fn mask(&mut self, ty: &Type) {
-        if let Type::U(bits) = ty {
-            self.mask_int(*bits);
+        match ty {
+            Type::U(bits) => self.mask_int(*bits),
+            Type::I(bits) => self.sign_extend(*bits),
+            _ => {}
         }
     }
 
