@@ -578,3 +578,36 @@ fn altered_draws_and_labels_fail_validation() {
         assert!(check(&altered).is_err(), "{case}");
     }
 }
+
+#[test]
+fn n3_a_constant_named_like_a_variable_of_the_entry_keeps_its_value() {
+    let source = "field F = 257u256; const NAME: F = 7; protocol P {
+        role A { knows B.p; } role B { public p = random(u16); }
+        step s { A { let k = random(u16); let x: [F; 2] = [NAME, 256]; let on = true; assert k == k; } }
+        step t { A { secret r = random(u16); assert x[0] == NAME; } B { let z = NAME * NAME; } }
+        verify A { assert p == p && on; assert r == r; } verify B { assert z == 49; } }";
+    for name in ["raw", "read", "st", "i0", "i", "r0", "out"] {
+        let (session, taken) = run(&source.replace("NAME", name));
+        assert_eq!(session.accepted, [true, true], "{name}");
+        assert_eq!(taken.len(), 3, "{name}");
+    }
+    let program = program(&source.replace("NAME", "rand"));
+    let errors = program.direct().unwrap_err();
+    assert_eq!(errors.len(), 1, "{errors:?}");
+    assert_eq!(errors[0].code, codes::UNSUPPORTED, "{errors:?}");
+}
+
+#[test]
+fn a_statement_beside_a_draw_or_a_secret_is_unsupported() {
+    for source in ["let k = random(u8);", "secret k = random(u8);"] {
+        for body in ["x = k;", "if k == 1 { x = 1; }", "for i in 0..k { x = 1; }"] {
+            let text = format!(
+                "protocol P {{ role A {{ {source} }} role B {{ }}
+                    step s {{ A {{ let mut x = 0u8; {body} }} A -> B: x; }} }}"
+            );
+            let found = refusals(&text);
+            assert_eq!(found.len(), 1, "{text}: {found:?}");
+            assert_eq!(found[0].0, codes::UNSUPPORTED, "{text}: {found:?}");
+        }
+    }
+}

@@ -925,3 +925,321 @@ fn malformed_field_plans_fail_validation() {
         "{error:?}"
     );
 }
+
+const TALLY: &str = "struct Cell { on: bool, at: [u16; 2] }
+    const STEP: u8 = 2;
+    fn doubled(xs: [u8; 3]) -> [u8; 3] {
+        let mut out = xs;
+        for i in 0..3 { out[i] = xs[i] * STEP; }
+        return out;
+    }
+    protocol P { role A {} role B {}
+      step s { A {
+            let mut n = 1u8;
+            let mut xs = [1u8, 2, 3];
+            let mut cell = Cell { on: true, at: [5, 6] };
+            let kept = xs;
+          } A -> B: n; B { let mut seen = n; let mut n_max = 9u8; } }
+      step t { A { n = n + STEP; if n > 100 { xs = [0; 3]; } } A -> B: xs;
+        A { xs[1] = 7; cell.at[0] = 300; }
+        B { if n > 100 { seen = 0; } else { for i in 0..3 { let n = xs[i]; seen = seen + n; } } }
+        B -> A: seen; }
+      step u { A { xs = doubled(xs); cell.on = seen == 0; } B { { seen = seen * 10; } } }
+      verify A {
+        assert n == 3 && kept == [1, 2, 3];
+        assert xs == [2, 14, 6];
+        assert cell == Cell { on: false, at: [300, 6] };
+        assert seen == 7;
+      }
+      verify B { assert seen == 70 && n == 1 && xs == [1, 2, 3] && n_max == 9; } }";
+
+#[test]
+fn x4_a_role_keeps_what_it_assigned_in_an_earlier_entry() {
+    let run = on_both(&program(TALLY), &[]);
+    assert_eq!(run.session().accepted, [true, true]);
+    assert_eq!(run.sent(1), [1, 2, 3]);
+    assert_eq!(run.sent(2), [7]);
+    let run = on_both(&program(TALLY), &[(0, &[101])]);
+    assert_eq!(run.sent(2), [0]);
+    assert_eq!(
+        text(TALLY, blocked_or_rejected(&run, 0).span),
+        "assert cell == Cell { on: false, at: [300, 6] }"
+    );
+}
+
+#[test]
+fn n3_a_constant_named_like_an_entry_parameter_is_unsupported() {
+    let source = "const NAME: u8 = 1; protocol P { role A {} role B {}
+        step s { A { let x = 1u8; } A -> B: x; B { let y = x + NAME; } }
+        step t { B { let z = y + NAME; } } verify B { assert z == 3; } }";
+    let program = |name| program(&source.replace("NAME", name));
+    let run = on_both(&program("st"), &[]);
+    assert_eq!(run.session().accepted, [false, true]);
+    for name in ["state", "msgs", "rand"] {
+        let program = program(name);
+        let errors = program.direct().expect_err(name);
+        assert_eq!(errors.len(), 1, "{errors:?}");
+        assert_eq!(errors[0].code, codes::UNSUPPORTED);
+        assert!(errors[0].message.contains(&format!("`{name}`")));
+    }
+}
+
+#[test]
+fn n3_a_nested_binding_does_not_change_the_role_binding_it_shadows() {
+    let source = "const x: u8 = 40;
+        const st: u8 = 41;
+        const i: u8 = 0;
+        fn out() -> u8 { return x; }
+        protocol P { role A {} role B {}
+          step s { A { let mut y = x; let state = st; }
+            A -> B: y;
+            B { let msgs = y; let mut x = x + 1; if true { let mut x = 7u8; x = x + 1; assert x == 8; }
+                { let i0 = [x, msgs]; let x = i0[0]; assert x == 41; } }
+            B -> A: msgs; }
+          step t { A { for y in 0..2 { let x = y; assert x < 2; } y = y + 1; }
+            B { x = x + 1; for i in 0..1 { let out = st; x = x + out - 41; } } }
+          verify A { assert y == 41 && state == 41 && msgs == 40 && x == 40; }
+          verify B { assert x == 42 && y == 40 && out() == 40; } }";
+    assert_eq!(
+        on_both(&program(source), &[]).session().accepted,
+        [true, true]
+    );
+}
+
+#[test]
+fn n3_a_name_used_by_the_generated_entry_keeps_its_own_meaning() {
+    for name in [
+        "raw", "read", "rand", "st", "i0", "i", "r0", "out", "state", "msgs",
+    ] {
+        let nested = "field F = 257u256; const OTHER: u8 = 50; protocol P { role A {} role B {}
+            step s { A { let mut x: F = 256; let on = true; let NAME = 9u8; } A -> B: x; A -> B: on;
+              B { let mut y = x; { let NAME = [y, x + 2]; y = NAME[0] + NAME[1]; }
+                  for NAME in 1..3u8 { y = y + F::reduce(NAME as u256); } } B -> A: y; }
+            step t { A { if on { let mut NAME = NAME; NAME = NAME + 1; assert NAME == 10; }
+                x = x + y; } }
+            verify A { assert NAME == 9 && to_u256(y) == 3 && x == 2; }
+            verify B { assert y == 3 && on; } }"
+            .replace("NAME", name);
+        let run = on_both(&program(&nested), &[]);
+        assert_eq!(run.session().accepted, [true, true], "{name}");
+        assert_eq!(run.sent(2), [0, 3], "{name}");
+    }
+}
+
+#[test]
+fn e1_a_nested_assertion_rejects_its_entry_and_keeps_no_assignment() {
+    for body in [
+        "if x == 0 { assert x > 0; }",
+        "if x > 0 {} else { assert x > 0; }",
+        "for i in 0..3 { assert x > 0; }",
+        "{ { assert x > 0; } }",
+        "check(x);",
+    ] {
+        let source = format!(
+            "fn check(x: u8) {{ if x > 7 {{ return; }} assert x > 0; }}
+             protocol P {{ role A {{}} role B {{}}
+               step s {{ A {{ let x = 1u8; }} A -> B: x; B {{ let mut n = 1u8; n = 2; }} }}
+               step t {{ B {{ n = 3; {body} n = 4; }} B -> A: n; }}
+               verify A {{ assert n == 4; }} verify B {{ assert n == 4; }} }}"
+        );
+        let program = program(&source);
+        let run = on_both(&program, &[]);
+        assert_eq!(run.session().accepted, [true, true], "{body}");
+        let run = on_both(&program, &[(0, &[0])]);
+        let site = blocked_or_rejected(&run, 1);
+        assert_eq!(
+            (site.kind, text(&source, site.span)),
+            (AssertKind::Protocol, "assert x > 0"),
+            "{body}"
+        );
+        assert_eq!(run.session().states[1], Some(vec![0, 2]), "{body}");
+        assert_eq!(run.session().sent[1], None, "{body}");
+        assert_eq!(run.session().accepted, [false, false], "{body}");
+    }
+}
+
+#[test]
+fn x5_a_statement_traps_at_the_operation_that_failed() {
+    let cases = [
+        ("if 10 / x == 1 {}", "10 / x", TrapKind::DivisionByZero),
+        (
+            "if x == 0 { n = n - 2; }",
+            "n - 2",
+            TrapKind::ArithmeticOverflow,
+        ),
+        ("for i in 0..10 / x {}", "10 / x", TrapKind::DivisionByZero),
+        (
+            "for i in 0..4u8 { n = xs[x + i]; }",
+            "xs[x + i]",
+            TrapKind::IndexOutOfBounds,
+        ),
+        ("xs[x + 3] = 1;", "x + 3", TrapKind::IndexOutOfBounds),
+        ("xs[x + 3] = x - 1;", "x - 1", TrapKind::ArithmeticOverflow),
+        ("div(x);", "10 / d", TrapKind::DivisionByZero),
+    ];
+    for (body, operation, kind) in cases {
+        let source = format!(
+            "fn div(d: u8) {{ let q = 10 / d; }}
+             protocol P {{ role A {{}} role B {{}}
+               step s {{ A {{ let x = 1u8; }} A -> B: x;
+                 B {{ let mut n = 1u8; let mut xs = [1u8, 2, 3]; }} }}
+               step t {{ B {{ {body} }} }} }}"
+        );
+        let run = on_both(&program(&source), &[(0, &[0])]);
+        let End::Trapped {
+            symbol,
+            kind: found,
+            span,
+        } = &run.end
+        else {
+            panic!("{body}: {run:?}");
+        };
+        assert_eq!((symbol.as_str(), *found), ("B_step_t_0", kind), "{body}");
+        assert_eq!(text(&source, *span), operation, "{body}");
+    }
+}
+
+#[test]
+fn x6_a_loop_stops_at_the_gas_limit() {
+    let source = "protocol P { role A {}
+        step s { A { let mut n = 0u64; for i in 0..1000000 { n = n + i; } } } }";
+    let program = program(source);
+    let direct = program.direct().unwrap().unwrap();
+    let artifacts = direct.lower(&Profile::default_profile()).unwrap();
+    for gas_limit in [1000, 100_000] {
+        let profile = Profile {
+            gas_limit,
+            ..Profile::default_profile()
+        };
+        let mut vm = Vm::new(&artifacts, profile);
+        let stopped = direct.run(|s, a| vm.execute(s, a), &mut |_, sent| Some(sent.to_vec()));
+        assert!(stopped.unwrap_err().contains("OutOfGas"));
+    }
+}
+
+#[test]
+fn a_role_cannot_assign_what_is_not_its_own_mutable_binding() {
+    let source = |body: &str| {
+        format!(
+            "const N: u8 = 1; protocol P {{ role A {{}} role B {{}}
+               step s {{ A {{ let mut x = 1u8; let y = 1u8; let mut z = 1u8; }} A -> B: x; }}
+               step t {{ {body} }} }}"
+        )
+    };
+    for (body, code) in [
+        ("B { x = 2; }", codes::IMMUTABLE),
+        ("A { y = 2; }", codes::IMMUTABLE),
+        ("B { z = 2; }", codes::UNKNOWN_NAME),
+        ("B { if true { z = 2; } }", codes::UNKNOWN_NAME),
+        ("A { N = 2; }", codes::UNKNOWN_NAME),
+        ("A { x = 2u16; }", codes::TYPE_MISMATCH),
+        (
+            "A { if true { let mut w = 1u8; } w = 2; }",
+            codes::UNKNOWN_NAME,
+        ),
+        ("A { let mut x = 2u8; }", codes::DUPLICATE),
+        ("A { if true { A -> B: z; } }", codes::SYNTAX),
+        ("A { return; }", codes::SYNTAX),
+    ] {
+        let error = load(&source(body))
+            .err()
+            .unwrap_or_else(|| panic!("{body}"));
+        let found: Vec<_> = error.diagnostics.iter().map(|d| d.code).collect();
+        assert_eq!(found, [code], "{body}: {:?}", error.diagnostics);
+    }
+}
+
+#[test]
+fn malformed_statement_plans_fail_validation() {
+    use milkybar_lang::Type;
+    use milkybar_lang::ir::{Block, Expr, Place, Stmt};
+
+    let program = program(
+        "const N: u8 = 1; protocol P { role A {} role B {} step s {
+          A { let mut x = 1u8; let y = N; } A -> B: x; }
+          step t { A { x = 2; if x == 2 { let z = y; x = z; } for i in 0..3u8 { x = i; } } } }",
+    );
+    let plan = program.plan().unwrap();
+    let check = |plan: &Plan| plan.validate("typed.mb", program.checked());
+    assert!(check(plan).is_ok());
+    let local = |name: &str| Place::Local { name: name.into() };
+    let assign = |place, value: &Expr| Stmt::Assign {
+        place,
+        value: value.clone(),
+        span: Span::new(0, 0),
+    };
+    let int = Expr::Int {
+        value: U256::ONE,
+        ty: Type::U(Bits::B8),
+        span: Span::new(0, 0),
+    };
+    let truth = Expr::Bool {
+        value: true,
+        span: Span::new(0, 0),
+    };
+    let y = Expr::Local {
+        name: "y".into(),
+        ty: Type::U(Bits::B8),
+        span: Span::new(0, 0),
+    };
+    let element = Place::Index {
+        base: Box::new(local("x")),
+        index: int.clone(),
+    };
+    let nested = Stmt::Block(Block {
+        stmts: vec![assign(local("y"), &int)],
+        span: Span::new(0, 0),
+    });
+    for (reason, id, stmt) in [
+        ("not mutable", 2, assign(local("y"), &int)),
+        ("not mutable", 2, nested),
+        ("not bound", 2, assign(local("z"), &int)),
+        ("not well typed", 2, assign(local("x"), &truth)),
+        ("not well typed", 2, assign(element, &int)),
+        ("not well typed", 2, Stmt::Call(int.clone())),
+        (
+            "cannot return",
+            2,
+            Stmt::Return {
+                value: None,
+                span: Span::new(0, 0),
+            },
+        ),
+        ("does not declare", 2, assign(local("x"), &y)),
+        (
+            "not well typed",
+            3,
+            Stmt::If {
+                cond: int.clone(),
+                then: Block {
+                    stmts: Vec::new(),
+                    span: Span::new(0, 0),
+                },
+                els: None,
+                span: Span::new(0, 0),
+            },
+        ),
+        (
+            "not well typed",
+            1,
+            Stmt::Let {
+                name: "y".into(),
+                mutable: false,
+                ty: Type::U(Bits::B8),
+                label: None,
+                value: Expr::Const {
+                    name: "M".into(),
+                    ty: Type::U(Bits::B8),
+                    span: Span::new(0, 0),
+                },
+                span: Span::new(0, 0),
+            },
+        ),
+    ] {
+        let mut broken = plan.clone();
+        broken.sequence.computations[id] = stmt;
+        let error = check(&broken).expect_err(reason);
+        assert_eq!(error.code, codes::UNSUPPORTED);
+        assert!(error.message.contains(reason), "{reason}: {error:?}");
+    }
+}
