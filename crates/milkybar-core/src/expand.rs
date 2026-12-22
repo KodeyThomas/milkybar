@@ -2529,7 +2529,7 @@ mod tests {
 
     #[test]
     fn examples_fn_macro_and_bad_fn_match_expectations() {
-        let good = include_str!("../../../examples/fn_macro.mb");
+        let good = include_str!("../../milkybar-cli/tests/conversion/fn_macro.mb");
         let proto = parse_str(good).expect("fn_macro.mb should parse and expand");
         let diags = analyzer::analyze(&proto);
         assert!(diags.is_empty(), "fn_macro.mb diagnostics: {diags:?}");
@@ -2547,7 +2547,7 @@ mod tests {
             ),
             (
                 "bad_fn_hash_scalar.mb",
-                include_str!("../../../examples/bad_fn_hash_scalar.mb"),
+                include_str!("../../milkybar-cli/tests/conversion/bad_fn_hash_scalar.mb"),
             ),
             (
                 "bad_fn_arity.mb",
@@ -2572,37 +2572,39 @@ mod tests {
             ),
             (
                 "fn_macro_hash_secret_tweak.mb",
-                include_str!("../../../examples/fn_macro_hash_secret_tweak.mb"),
+                include_str!("../../milkybar-cli/tests/conversion/fn_macro_hash_secret_tweak.mb"),
                 0,
             ),
             (
                 "fn_macro_hash_dlog_gen.mb",
-                include_str!("../../../examples/fn_macro_hash_dlog_gen.mb"),
+                include_str!("../../milkybar-cli/tests/conversion/fn_macro_hash_dlog_gen.mb"),
                 0,
             ),
             (
                 "fn_macro_nonce_hash_blind.mb",
-                include_str!("../../../examples/fn_macro_nonce_hash_blind.mb"),
+                include_str!("../../milkybar-cli/tests/conversion/fn_macro_nonce_hash_blind.mb"),
                 0,
             ),
             (
                 "fn_macro_named_result_reveal.mb",
-                include_str!("../../../examples/fn_macro_named_result_reveal.mb"),
+                include_str!("../../milkybar-cli/tests/conversion/fn_macro_named_result_reveal.mb"),
                 0,
             ),
             (
                 "fn_macro_commit_named_arg.mb",
-                include_str!("../../../examples/fn_macro_commit_named_arg.mb"),
+                include_str!("../../milkybar-cli/tests/conversion/fn_macro_commit_named_arg.mb"),
                 0,
             ),
             (
                 "fn_macro_combine_alias.mb",
-                include_str!("../../../examples/fn_macro_combine_alias.mb"),
+                include_str!("../../milkybar-cli/tests/conversion/fn_macro_combine_alias.mb"),
                 0,
             ),
             (
                 "fn_macro_named_result_unrevealed.mb",
-                include_str!("../../../examples/fn_macro_named_result_unrevealed.mb"),
+                include_str!(
+                    "../../milkybar-cli/tests/conversion/fn_macro_named_result_unrevealed.mb"
+                ),
                 1,
             ),
         ] {
@@ -2637,19 +2639,19 @@ mod tests {
             ),
             (
                 "bad_fn_nonce_hash_linear.mb",
-                include_str!("../../../examples/bad_fn_nonce_hash_linear.mb"),
+                include_str!("../../milkybar-cli/tests/conversion/bad_fn_nonce_hash_linear.mb"),
             ),
             (
                 "bad_fn_nonce_hash_blinded.mb",
-                include_str!("../../../examples/bad_fn_nonce_hash_blinded.mb"),
+                include_str!("../../milkybar-cli/tests/conversion/bad_fn_nonce_hash_blinded.mb"),
             ),
             (
                 "bad_fn_nonce_hash_revealed.mb",
-                include_str!("../../../examples/bad_fn_nonce_hash_revealed.mb"),
+                include_str!("../../milkybar-cli/tests/conversion/bad_fn_nonce_hash_revealed.mb"),
             ),
             (
                 "bad_fn_nonce_hash_double.mb",
-                include_str!("../../../examples/bad_fn_nonce_hash_double.mb"),
+                include_str!("../../milkybar-cli/tests/conversion/bad_fn_nonce_hash_double.mb"),
             ),
             (
                 "bad_fn_inv_zero_param.mb",

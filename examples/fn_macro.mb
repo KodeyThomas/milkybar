@@ -1,34 +1,29 @@
 // Stage S1 `fn` macro example: Schnorr proof helpers using hygienic call-by-value macros.
+
+fn pubkey(s: Scalar) -> Point { return s * G; }
+
+fn linear_response(k: Scalar, c: Scalar, x: Scalar) -> Scalar {
+    let cx = c * x;
+    return k + cx;
+}
+
+fn transcript(X: Point, R: Point) -> Bytes<32> { return hash("schnorr-fn-v1", X, R); }
+
+fn verify_eq(s: Scalar, R: Point, c: Scalar, X: Point) -> bool {
+    let lhs = pubkey(s);
+    let rhs = R + c * X;
+    return lhs == rhs;
+}
+
 protocol SchnorrFnMacro {
     group G = Ristretto255 encoding ristretto255 hash sha256;
-
-    fn pubkey(s: Scalar) -> Point {
-        s * G
-    }
-
-    fn linear_response(k: Scalar, c: Scalar, x: Scalar) -> Scalar {
-        let cx = c * x;
-        k + cx
-    }
-
-    fn transcript(X: Point, R: Point) -> Bytes {
-        hash("schnorr-fn-v1", X, R)
-    }
-
-    fn verify_eq(s: Scalar, R: Point, c: Scalar, X: Point) -> Bool {
-        let lhs = pubkey(s);
-        let rhs = R + c * X;
-        lhs == rhs
-    }
 
     role Prover {
         secret x = random(Scalar);
         public X = pubkey(x);
     }
 
-    role Verifier {
-        knows Prover.X;
-    }
+    role Verifier { knows Prover.X; }
 
     step commit {
         Prover {
@@ -36,7 +31,8 @@ protocol SchnorrFnMacro {
             let R = pubkey(k);
             let tag = transcript(X, R);
         }
-        Prover -> Verifier: R, tag;
+        Prover -> Verifier: R;
+        Prover -> Verifier: tag;
     }
 
     step challenge {
@@ -48,19 +44,13 @@ protocol SchnorrFnMacro {
     }
 
     step respond {
-        Prover {
-            let s = linear_response(k, c, x);
-        }
+        Prover { let s = linear_response(k, c, x); }
         Prover -> Verifier: s;
     }
 
     step check_proof {
-        Verifier {
-            let ok = verify_eq(s, R, c, X);
-        }
+        Verifier { let ok = verify_eq(s, R, c, X); }
     }
 
-    verify Verifier {
-        assert ok;
-    }
+    verify Verifier { assert ok; }
 }

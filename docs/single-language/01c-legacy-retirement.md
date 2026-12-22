@@ -82,7 +82,7 @@ MILKYBAR_BLESS=1 cargo test --release --locked -p milkybar-cli --test legacy_fam
 
 <!-- figures: begin -->
 
-157 protocol roots (128 accepted, 29 rejected on purpose) and 0 modules.
+144 protocol roots (120 accepted, 24 rejected on purpose) and 0 modules.
 
 | Family | Protocols that need it | Unlocked in order | Modules that need it | Unlocked in order |
 |---|---:|---:|---:|---:|
@@ -91,15 +91,15 @@ MILKYBAR_BLESS=1 cargo test --release --locked -p milkybar-cli --test legacy_fam
 | Buffers | 0 | 0 | 0 | 0 |
 | Labels | 0 | 0 | 0 | 0 |
 | Builtins | 0 | 0 | 0 | 0 |
-| Setup | 157 | 0 | 0 | 0 |
-| Group | 154 | 0 | 0 | 0 |
-| Secrecy | 157 | 0 | 0 | 0 |
+| Setup | 144 | 0 | 0 | 0 |
+| Group | 141 | 0 | 0 | 0 |
+| Secrecy | 144 | 0 | 0 | 0 |
 | Goals | 144 | 0 | 0 | 0 |
 | Scan | 144 | 52 | 0 | 0 |
-| Bytes | 91 | 2 | 0 | 0 |
-| Hash | 84 | 59 | 0 | 0 |
-| Shapes | 13 | 9 | 0 | 0 |
-| Helpers | 13 | 13 | 0 | 0 |
+| Bytes | 78 | 2 | 0 | 0 |
+| Hash | 71 | 59 | 0 | 0 |
+| Shapes | 12 | 9 | 0 | 0 |
+| Helpers | 0 | 0 | 0 | 0 |
 | Secp256k1 | 2 | 0 | 0 | 0 |
 | Symmetric | 5 | 5 | 0 | 0 |
 | Asymmetric | 9 | 9 | 0 | 0 |
@@ -116,8 +116,6 @@ MILKYBAR_BLESS=1 cargo test --release --locked -p milkybar-cli --test legacy_fam
 | Setup, Secrecy, Goals, Scan, Bytes, Hash | `examples/primitives/`: hash_commit |
 | Setup, Group, Secrecy, Goals, Scan, Bytes, Hash, Shapes | `examples/bytes/`: split_key<br>`examples/corpus/`: dh_mac_hash, dh_unauth<br>`examples/docs/`: dh_mac_hash |
 | Setup, Group, Secrecy, Goals, Scan, Shapes | `examples/corpus/`: generator_basis_difference_leak, generator_basis_sum_leak, vacuous_empty_verify<br>`examples/docs/`: corrupt_goal, unsupported_goals |
-| Setup, Group, Secrecy, Bytes, Hash, Shapes, Helpers | `examples/`: bad_fn_hash_scalar |
-| Setup, Group, Secrecy, Bytes, Hash, Helpers | `examples/`: bad_fn_nonce_hash_blinded, bad_fn_nonce_hash_double, bad_fn_nonce_hash_linear, bad_fn_nonce_hash_revealed, fn_macro, fn_macro_combine_alias, fn_macro_commit_named_arg, fn_macro_hash_dlog_gen, fn_macro_hash_secret_tweak, fn_macro_named_result_reveal, fn_macro_named_result_unrevealed, fn_macro_nonce_hash_blind |
 | Setup, Group, Secrecy, Goals, Scan, Bytes, Symmetric | `examples/primitives/`: kdf_confusion, kdf_labels, nonce_reuse, psk_channel, psk_corrupt |
 | Setup, Group, Secrecy, Goals, Scan, Secp256k1, Asymmetric | `examples/primitives/`: signed_dh_bip340, unbound_dh_bip340 |
 | Setup, Group, Secrecy, Goals, Scan, Asymmetric | `examples/primitives/`: kem_static, kem_static_mlkem, kem_unsigned, signed_dh, signed_kem, signed_kem_ecdsa, unbound_dh |
@@ -154,7 +152,7 @@ Splitting the sends leaves the output of `run` and `scan` unchanged on every exa
 
 Every module in `lib/lang` and `examples/lang` is converted in place. The text is valid in both languages, because generated code and the `lang` commands still read it with the old parser. [`preview_library.rs`](../../crates/milkybar-lang/tests/preview_library.rs) requires the same typed program from both frontends. The only changes were `let x: bytes = b"..";` where the type was left out, and another name for a local called `pub`.
 
-A protocol root is converted in place by the change that lands the last family it needs. The twelve that need only Setup, Group, Secrecy, Bytes, Hash, Shapes and Secp256k1 are converted. Nine of them needed no change. Of the 21 that also need Helpers, the eight without a hash are converted too. The legacy parser cannot read a function outside a protocol, so the tests and scripts of the legacy tools read the old text of these. For the roots that still wait, `unified_roots.rs` in `milkybar-cli` converts each one in memory. The unified frontend must accept it, reject it with a paired code, or lack a family that the root needs. A small protocol for each family shows whether the frontend has it, so no root stays skipped after its families land. A root that no longer waits gets checks 2 to 5 below.
+A protocol root is converted in place by the change that lands the last family it needs. The twelve that need only Setup, Group, Secrecy, Bytes, Hash, Shapes and Secp256k1 are converted. Nine of them needed no change. The 21 that also need Helpers are converted too. The legacy parser cannot read a function outside a protocol, so the tests and scripts of the legacy tools read the old text of these. For the roots that still wait, `unified_roots.rs` in `milkybar-cli` converts each one in memory. The unified frontend must accept it, reject it with a paired code, or lack a family that the root needs. A small protocol for each family shows whether the frontend has it, so no root stays skipped after its families land. A root that no longer waits gets checks 2 to 5 below.
 
 A root with a threat block or a goal waits for Scan. Many of them already read the same in both languages. They stay in the [figures](#figures) and need no old text until a `scan` can compare their verdicts.
 
