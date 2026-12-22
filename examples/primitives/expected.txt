@@ -1,29 +1,29 @@
 examples/primitives/hash_commit.mb
 secrecy Alice.choice  HOLDS
-secrecy Alice.blind  ATTACK
+secrecy Alice.blind  VIOLATED
 examples/primitives/hash_commit_group.mb
 secrecy Alice.choice  HOLDS
-secrecy Alice.blind  ATTACK
+secrecy Alice.blind  VIOLATED
 examples/primitives/kdf_confusion.mb
-secrecy Client.m  ATTACK
-secrecy Client.ek  ATTACK
-secrecy Client.mk  ATTACK
+secrecy Client.m  VIOLATED
+secrecy Client.ek  VIOLATED
+secrecy Client.mk  VIOLATED
 agreement Server accepts with Client on {c}  UNKNOWN
 examples/primitives/kdf_labels.mb
 secrecy Client.m  HOLDS
 secrecy Client.ek  HOLDS
-secrecy Client.mk  ATTACK
+secrecy Client.mk  VIOLATED
 agreement Server accepts with Client on {c}  UNKNOWN
 examples/primitives/kem_static.mb
 secrecy Client.k  HOLDS
 secrecy Server.sk  HOLDS
-secrecy Server.k  ATTACK
+secrecy Server.k  VIOLATED
 examples/primitives/kem_static_mlkem.mb
 secrecy Client.k  HOLDS
 secrecy Server.sk  HOLDS
 secrecy Server.k  UNKNOWN
 examples/primitives/kem_unsigned.mb
-secrecy Client.k  ATTACK
+secrecy Client.k  VIOLATED
 secrecy Server.esk  HOLDS
 examples/primitives/nonce_reuse.mb
 secrecy Client.m2  UNKNOWN
@@ -33,8 +33,8 @@ secrecy Client.m  HOLDS
 secrecy Client.k  HOLDS
 secrecy Server.m  HOLDS
 examples/primitives/psk_corrupt.mb
-secrecy Client.m  ATTACK
-secrecy Client.k  ATTACK
+secrecy Client.m  VIOLATED
+secrecy Client.k  VIOLATED
 examples/primitives/signed_dh.mb
 secrecy Client.k  UNKNOWN
 secrecy Server.ssk  UNKNOWN
@@ -44,14 +44,14 @@ secrecy Server.ssk  UNKNOWN
 examples/primitives/signed_kem.mb
 secrecy Client.k  HOLDS
 secrecy Server.ssk  HOLDS
-secrecy Server.k  ATTACK
+secrecy Server.k  VIOLATED
 examples/primitives/signed_kem_ecdsa.mb
 secrecy Client.k  UNKNOWN
 secrecy Server.ssk  UNKNOWN
 secrecy Server.k  UNKNOWN
 examples/primitives/unbound_dh.mb
-secrecy Client.k  ATTACK
+secrecy Client.k  VIOLATED
 secrecy Server.ssk  UNKNOWN
 examples/primitives/unbound_dh_bip340.mb
-secrecy Client.k  ATTACK
+secrecy Client.k  VIOLATED
 secrecy Server.ssk  UNKNOWN

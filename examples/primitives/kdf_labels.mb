@@ -7,13 +7,13 @@
 //   secrecy Client.m: HOLDS. The labels differ, so mk says nothing of ek,
 //     and c needs ek.
 //   secrecy Client.ek: HOLDS, for the same reason.
-//   secrecy Client.mk: ATTACK, Server's mk leaks and is the same key.
+//   secrecy Client.mk: VIOLATED, Server's mk leaks and is the same key.
 //   agreement Server accepts with Client on {c}: HOLDS. With mk the
 //     attacker tags anything, but Server's `E.dec` accepts only a ciphertext
 //     under ek, which stays secret, so the c Server accepts is Client's.
-// The ATTACK replays on the VM; agreement is not decided for symmetric
+// The VIOLATED replays on the VM; agreement is not decided for symmetric
 // primitives yet.
-// Expected milkybar: HOLDS, HOLDS, ATTACK, UNKNOWN.
+// Expected milkybar: HOLDS, HOLDS, VIOLATED, UNKNOWN.
 protocol KdfLabels {
     group G = Ristretto255;
     mac M = hmac_sha256;

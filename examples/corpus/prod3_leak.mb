@@ -2,7 +2,7 @@
 //   Six secret scalars u1..u6; three revealed pairwise products
 //   r1 = u1*u2, r2 = u3*u4, r3 = u5*u6; the secret is their total product
 //   s = u1*u2*u3*u4*u5*u6.
-//   Expected verdict — secrecy Alice.s: ATTACK. The attacker observes r1, r2, r3 and
+//   Expected verdict — secrecy Alice.s: VIOLATED. The attacker observes r1, r2, r3 and
 //     multiplies them: s = r1*r2*r3. This is a single-generator protocol with no hash,
 //     inverse or Bytes value anywhere, so nothing masks the product.
 //   Engine behaviour on main: HOLDS ("no attack found within bounds", exhaustive, no
@@ -15,7 +15,7 @@
 //     default-deny design (KOD-52). It also falsifies a "single generator + no hash =>
 //     the closure is the complete attacker" completeness claim; the secrecy fragment
 //     must bound the degree instead (see design/false-holds-root-causes.md §3.1).
-// Expected milkybar on current main: check accepts; secrecy HOLDS (ground truth ATTACK).
+// Expected milkybar on current main: check accepts; secrecy HOLDS (ground truth VIOLATED).
 protocol Prod3Leak {
     group G = Ristretto255;
 

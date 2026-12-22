@@ -3,13 +3,13 @@
 //   value reused across the two declared sessions (sessions Prover=2, Verifier=2).
 //   Session transcripts are R = k*G (same R in both), fresh challenges c1 != c2, and
 //   responses s1 = k + c1*x and s2 = k + c2*x.
-//   Expected verdict — secrecy Prover.x: ATTACK. Subtracting responses cancels the reused
+//   Expected verdict — secrecy Prover.x: VIOLATED. Subtracting responses cancels the reused
 //     nonce: s1 - s2 = (c1 - c2)*x, so x = (s1 - s2)/(c1 - c2) from public wire values.
 //   Check expectation — check: REJECT (nonce reuse: one nonce masks two separate session
 //     outputs across declared sessions). The static analyzer tracks nonce use syntactically
 //     within a single binding/run and may accept role-level cross-session reuse; if it
 //     accepts, that is a missed nonce-reuse bug (classified in RESULTS.md).
-// Expected engine: check accept (gap) / secrecy ATTACK (confirmed concrete).
+// Expected engine: check accept (gap) / secrecy VIOLATED (confirmed concrete).
 protocol NonceReuseCrossSession {
     group G = Ristretto255;
 

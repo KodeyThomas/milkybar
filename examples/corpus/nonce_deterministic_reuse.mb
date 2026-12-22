@@ -4,14 +4,14 @@
 //   (deterministic nonce omitting the message/challenge). In sessions Prover=2, Verifier=2
 //   the transcripts have R = k*G, fresh challenges c1 != c2, and responses
 //   s1 = k + c1*x, s2 = k + c2*x.
-//   Expected verdict — secrecy Prover.x: ATTACK. Subtracting cancels the reused nonce:
+//   Expected verdict — secrecy Prover.x: VIOLATED. Subtracting cancels the reused nonce:
 //     s1 - s2 = (c1 - c2)*x, recovering x from public wire values; deterministic nonce
 //     derivation without fresh/challenge-dependent randomness is nonce reuse.
 //   Check expectation — check: REJECT. Deterministic nonce reuse across sessions is a
 //     key-recovery design error. (The current analyzer rejects the send of s as secret-
 //     tainted because k is a role-level hash of x rather than a declared nonce; it does not
 //     model cross-session nonce reuse, but the protocol is broken and check rejects it.)
-// Expected engine: check reject (secret s cannot be sent without reveal); secrecy ATTACK
+// Expected engine: check reject (secret s cannot be sent without reveal); secrecy VIOLATED
 //   (confirmed concrete); default run refuses to execute on the static error.
 protocol NonceDeterministicReuse {
     group G = Ristretto255;

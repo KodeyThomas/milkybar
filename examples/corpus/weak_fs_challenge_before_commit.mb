@@ -4,7 +4,7 @@
 //   commit).
 //   Expected verdict — secrecy Prover.x: HOLDS. s = k + c*x with fresh nonce k; c is
 //     public; a single masked equation does not determine x.
-//   Expected verdict — soundness Verifier accepts => knows Prover.x: ATTACK. An attacker
+//   Expected verdict — soundness Verifier accepts => knows Prover.x: VIOLATED. An attacker
 //     picks arbitrary s, computes c = Hscalar(X), sets R = s*G - c*X; the verifier equation
 //     s*G == R + c*X holds without knowing x. The transcript is simulatable with no
 //     witness, so the proof proves nothing about knowledge of x.

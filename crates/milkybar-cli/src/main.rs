@@ -334,7 +334,7 @@ fn attack_cmd(path: &str, args: &flags::Args) {
         .results
         .iter()
         .map(|r| match (&r.verdict, vm.as_mut()) {
-            (Verdict::Attack { attack_trace, .. }, Some(vm)) => {
+            (Verdict::Violated { attack_trace, .. }, Some(vm)) => {
                 Some((vm.confirm(&ast, source, attack_trace), vm.isa()))
             }
             _ => None,
@@ -423,13 +423,13 @@ fn attack_cmd(path: &str, args: &flags::Args) {
             let differ = differ.unwrap_or_default();
             let (label, reason) = match &r.verdict {
                 Verdict::Holds(m) => ("HOLDS", m),
-                Verdict::Attack { summary, .. } => ("ATTACK", summary),
+                Verdict::Violated { summary, .. } => ("VIOLATED", summary),
                 Verdict::Unknown(m) => ("UNKNOWN", m),
                 Verdict::Unsupported(m) => ("UNSUPPORTED", m),
                 Verdict::Vacuous(m) => ("VACUOUS", m),
             };
             println!("  line {line}: {}  {label}\n      {reason}{differ}", r.goal);
-            if let Verdict::Attack {
+            if let Verdict::Violated {
                 trace, derivation, ..
             } = &r.verdict
             {

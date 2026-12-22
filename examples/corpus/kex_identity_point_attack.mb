@@ -4,17 +4,17 @@
 //   Bob computes K_b = Hscalar("kex-ip-kdf", b*A) and accepts if tA == H(..., K_b).
 //   Expected verdict — secrecy Alice.a / Bob.b: HOLDS. Only points A, B are on the wire;
 //     DLP protects a and b.
-//   Expected verdict — secrecy Alice.K_a / Bob.K_b: ATTACK. An active attacker replaces
+//   Expected verdict — secrecy Alice.K_a / Bob.K_b: VIOLATED. An active attacker replaces
 //     both delivered ephemerals with the identity point 0 (invalid/identity public-key
 //     attack). Then a*0 = b*0 = 0, so K_a = K_b = Hscalar("kex-ip-kdf", 0) is a public
 //     constant (hash of the identity point) that the attacker knows.
-//   Expected verdict — agreement Bob accepts with Alice on { A, B, tA }: ATTACK. With A
+//   Expected verdict — agreement Bob accepts with Alice on { A, B, tA }: VIOLATED. With A
 //     delivered 0 and B delivered 0 both sides derive H(0); Alice's tA = H("kex-ip-auth",
 //     H(0)) verifies at Bob, so Bob accepts, but Bob's transcript has A=0, B=b*G while
 //     Alice's has A=a*G, B=0; no Alice session matches both values. (Fix: authenticated
 //     static keys and identity/role/ephemeral binding, see kex_static_auth_fix_ok.mb.)
-//   Expected engine: check accepts; secrecy a/b HOLDS; secrecy K_a/K_b ATTACK;
-//     agreement ATTACK (Identity substitution exists per slot).
+//   Expected engine: check accepts; secrecy a/b HOLDS; secrecy K_a/K_b VIOLATED;
+//     agreement VIOLATED (Identity substitution exists per slot).
 protocol KexIdentityPointAttack {
     group G = Ristretto255;
 

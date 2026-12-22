@@ -5,10 +5,10 @@
 //   The attacker controls delivery but holds neither sk nor any r.
 //   secrecy Client.k: HOLDS, key(pk, r) needs r or sk.
 //   secrecy Server.sk: HOLDS, sk is on no wire and in no corrupt role.
-//   secrecy Server.k: ATTACK (in the ideal model), the KEM is unauthenticated:
+//   secrecy Server.k: VIOLATED (in the ideal model), the KEM is unauthenticated:
 //     the attacker delivers its own c' = encaps(pk, r') and knows
 //     key(pk, r'), which Server decapsulates to.
-// Expected milkybar: HOLDS, HOLDS, ATTACK (DHKEM runs on the VM since WS20 part a
+// Expected milkybar: HOLDS, HOLDS, VIOLATED (DHKEM runs on the VM since WS20 part a
 // M5b, and the attack replays there).
 protocol KemStatic {
     group G = Ristretto255;

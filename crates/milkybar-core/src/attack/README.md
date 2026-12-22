@@ -316,9 +316,9 @@ atom table; only `aead` has a destructor, and it is a new rule in `know.rs`.
   decrypts with, or checks a MAC with inside a step, before the run ends, is
   UNKNOWN. A tag checked only in a `verify` block cannot change a run.
 - **Verdicts.** Secrecy is decided: HOLDS within the bounds above, naming the
-  theories. Part a decision 6: an ATTACK through these declarations stands
+  theories. Part a decision 6: a VIOLATED through these declarations stands
   only once it replays on the VM. With the real schemes the engine reports it
-  and sets `AttackReport::replay_required`; the CLI then turns any ATTACK whose
+  and sets `AttackReport::replay_required`; the CLI then turns any VIOLATED whose
   replay is not `confirmed` (`--no-confirm-vm`, a skipped compile, a
   disagreeing or inconclusive replay) into UNKNOWN naming the attack and the
   replay's outcome. With the ideal stand-ins the engine itself reports UNKNOWN,
@@ -388,21 +388,21 @@ arguments, and the destructors are rules in `know.rs`.
 - **Verdicts** as in §2.6: secrecy is decided, and agreement and soundness
   HOLDS become UNKNOWN. With the concrete schemes (`Schemes::asym`, WS20 part
   a M5a) Ed25519 and BIP-340 sign and verify the framed items with the VM's
-  bytes, the ideal tables are bypassed, and an ATTACK stands pending its VM
+  bytes, the ideal tables are bypassed, and a VIOLATED stands pending its VM
   replay when every declared `sig` and `kem` is one the VM runs
   (`ASYM_SCHEMES`; M5b adds DHKEM, whose attacker ciphertext is the
   encapsulation under the attacker's coins, which `key` maps back to, and
   whose refused decapsulation stops the role). The concrete schemes run
-  only when every declared `sig` and `kem` is replayable. Any other ATTACK
+  only when every declared `sig` and `kem` is replayable. Any other VIOLATED
   becomes UNKNOWN naming the ideal-model attack and the declarations the VM
   does not run (ECDSA, ML-KEM), as does one whose derivation reads a signed
   message: the theory allows it, but neither scheme reveals the message.
 - **Examples (M5a).** `signed_dh` and its BIP-340 twin run their scheme on the
   VM (UNKNOWN, UNKNOWN: Client keys by multiplying a delivered point, which
   the search does not cover); `unbound_dh` and its BIP-340 twin, whose
-  signature does not cover the share, have a secrecy ATTACK confirmed on the
+  signature does not cover the share, have a secrecy VIOLATED confirmed on the
   VM. With M5b, `kem_static` (Server.k), `kem_unsigned` (Client.k) and
-  `signed_kem` (Server.k) move from UNKNOWN to their hand-derived ATTACK,
+  `signed_kem` (Server.k) move from UNKNOWN to their hand-derived VIOLATED,
   confirmed on the VM.
 - **Tests.** `asym_tests.rs`; five examples in `examples/primitives/`
   (`kem_static`, its ML-KEM twin, `signed_kem`, its ECDSA twin, `kem_unsigned`);
@@ -448,10 +448,10 @@ state", §2.3, in `bytes.rs`.
   offsets where other values line up. Agreement and
   soundness HOLDS become UNKNOWN in a protocol that builds byte strings (the
   derivation search and the tag binding do not model them), except agreement
-  on a passive network. Every ATTACK replays on the VM.
+  on a passive network. Every VIOLATED replays on the VM.
 - **Tests.** `bytes_tests.rs` (one per equation; partial, full and nested
-  cover), `tests/bytes.rs`, and `examples/bytes/` (`halves` ATTACK by
-  assembly, `half_key` HOLDS under partial knowledge, `short_nonce` ATTACK
+  cover), `tests/bytes.rs`, and `examples/bytes/` (`halves` VIOLATED by
+  assembly, `half_key` HOLDS under partial knowledge, `short_nonce` VIOLATED
   with a chosen 16-byte value, `split_key` UNKNOWN by the receive-and-build
   rule).
 
@@ -745,7 +745,7 @@ engine can find it — ProVerif and Tamarin cannot either. So:
 - **That is a vulnerability signal, not a demonstrated attack.** A solvable
   system means the scheme has the structure ROS exploits (a challenge that is a
   linear form the attacker can span). It does not mean the attacker can force the
-  needed challenge value, so reporting it as an ATTACK would risk a false ATTACK,
+  needed challenge value, so reporting it as a VIOLATED would risk a false VIOLATED,
   which plan rule 2 forbids as firmly as a false HOLDS.
 - **Verdict class.** The finding is reported as **`UNKNOWN` carrying a
   `RosLinear { verifier, sessions, relation }` note**: "the challenge is a linear
@@ -754,7 +754,7 @@ engine can find it — ProVerif and Tamarin cannot either. So:
   this is not decided". It does not set exit code 2, it never enters
   `--confirm-vm`, and it never becomes a HOLDS. The report prints the relation so
   a human can judge it.
-- **Why `NoExtractor` is different.** `AttackClaim::NoExtractor` is an ATTACK
+- **Why `NoExtractor` is different.** `AttackClaim::NoExtractor` is a VIOLATED
   today, under a programmed oracle (`eval.rs:291`, `sim.rs:542`), because it is a
   statement about the *proof structure* of a `soundness` goal — no extractor
   exists for the rewound owner — and not a claim that an attacker reaches a
@@ -763,7 +763,7 @@ engine can find it — ProVerif and Tamarin cannot either. So:
   own reasoning it cannot, for blind Schnorr or two-round MuSig — the answer is to
   report them out of reach: those shapes keep the WS13.8 UNKNOWN, with the reason
   naming ROS and, where it applies, the `RosLinear` relation. That outcome is
-  acceptable; a HOLDS there is not, and nor is an ATTACK.
+  acceptable; a HOLDS there is not, and nor is a VIOLATED.
 
 ### 4.6 Programmable-oracle mode is a proof abstraction, not an attacker
 
@@ -776,7 +776,7 @@ labelled as an analysis abstraction and fenced in:
 - It is selected explicitly — `threat { rom programmable; }` — and the setting is
   printed in every bounds line of that run, so no verdict from it can be read as
   an ordinary Dolev-Yao result.
-- **It never produces a HOLDS and never produces an ATTACK.** Its only output is
+- **It never produces a HOLDS and never produces a VIOLATED.** Its only output is
   a note class (`RosLinear`, and any later sibling) attached to an `UNKNOWN`
   verdict. The exit code of such a run is 3, not 2.
 - A note from it is never confirmed on the VM, so it cannot reach
@@ -786,7 +786,7 @@ labelled as an analysis abstraction and fenced in:
   still wanted so the notes have regression tests.
 
 The one pre-existing use of the programmed oracle, `NoExtractor`, keeps its
-current ATTACK status for the reason in §4.5 and is not widened.
+current VIOLATED status for the reason in §4.5 and is not widened.
 
 **What M15.6 landed (narrowed, owner decision 2026-12-19).** The scope is
 defensive: no ROS relation is solved and no forgery is built. `threat { rom
@@ -795,7 +795,7 @@ becomes UNKNOWN, and each agreement or soundness goal left UNKNOWN on a shape
 the WS13.8 guard matches carries a `RosLinear:` note naming the concurrent-session
 risk and pointing here (`concurrency::ros_note`). The note prints no linear
 relation yet. The oracle is not programmed: verdicts still come from the ordinary
-search, so an ATTACK it finds (and the VM confirms) stands. Without the setting
+search, so a VIOLATED it finds (and the VM confirms) stands. Without the setting
 the output is unchanged. `examples/concurrent/` holds interleaved twins of the
 blind Schnorr and two-round MuSig goals examples, checked against
 `examples/concurrent/expected.txt` by `scripts/check-examples.sh`, which also
@@ -896,9 +896,9 @@ from slot zero (`know.rs:641`). A corrupt event contributes only the values the
 role held *at that event*, which the scheduler knows exactly.
 
 Soundness note: granting knowledge earlier than it is due over-approximates the
-attacker and risks a **false ATTACK**, not a false HOLDS. Today that risk is
+attacker and risks a **false VIOLATED**, not a false HOLDS. Today that risk is
 contained because `search.rs:560` takes a timed leak out of fragment and because
-every ATTACK is confirmed concretely. Timed corruption must keep that: an attack
+every VIOLATED is confirmed concretely. Timed corruption must keep that: an attack
 whose claim depends on a corrupt event is replayed with the corruption applied at
 the same point, or it is `UNKNOWN`.
 
@@ -972,7 +972,7 @@ pattern, PR #176), and `forward after` on a value with no post-`s` draw warns.
 - **Verdicts.** Secrecy is judged on the end-of-run knowledge, which a later
   corruption cannot shrink, and every delivery the menu tries is one the
   attacker makes without the compromised values; so an explored run is a run of
-  the timed model, and every ATTACK replays on the VM as before (the corruption
+  the timed model, and every VIOLATED replays on the VM as before (the corruption
   only adds knowledge, never a delivery). What the search never tries is a
   delivery forged *with* compromised keys, so a secrecy HOLDS becomes UNKNOWN
   whenever an attacker-chosen delivery can follow a corruption (`corrupt ..
@@ -997,7 +997,7 @@ The rule is one line in the theory table and one in the driver:
 - A goal whose derivation or whose acceptance condition **uses** a probabilistic
   equation is reported `UNKNOWN` with the reason "the verdict would depend on a
   decryption-failure event, which is not modelled". It is never HOLDS and never
-  ATTACK.
+  VIOLATED.
 - Attacks that do *not* traverse a probabilistic equation are unaffected.
 
 That keeps ML-KEM protocols analysable for everything except failure-boosting
@@ -1026,32 +1026,32 @@ Fail-closed by default stays literal: a theory with no `complete_for`
 implementation returns `BestEffort`, a sort with no theory is `Unknown`, and an
 unrecognised primitive name is a `check` error rather than a silent free symbol.
 
-**And the new way a false ATTACK could arise**, which matters just as much under
+**And the new way a false VIOLATED could arise**, which matters just as much under
 plan rule 2: a model that gives the attacker more than it has. Two sources, both
 closed above. Timed corruption applied too early (§5.1) is closed by replaying
 the attack with the corruption at the same point, or reporting `UNKNOWN`. The
 programmable-oracle abstraction (§4.6) is closed by construction: it emits notes
-on `UNKNOWN` verdicts and cannot emit an ATTACK, because programming the
+on `UNKNOWN` verdicts and cannot emit a VIOLATED, because programming the
 oracle's answers is a reduction's power and not an attacker's.
 
 ### 7.2 The verdict gate
 
 Same shape as WS18 §7, so one gate serves both:
 
-- **0 false HOLDS and 0 false ATTACK on `examples/heldout` and
+- **0 false HOLDS and 0 false VIOLATED on `examples/heldout` and
   `examples/corpus`**, enforced by `scripts/check-heldout.sh` and
   `scripts/check-corpus.sh --soundness-only` in CI, which is already a required
   job.
 - No goal is weaker than before. Measured on 193da210: `check-heldout.sh` reports
   34 goals, 33 agree, 1 open UNKNOWN, 0 failures; `check-corpus.sh
-  --soundness-only` reports 0 false HOLDS, 0 false ATTACK and 14 advisory
+  --soundness-only` reports 0 false HOLDS, 0 false VIOLATED and 14 advisory
   mismatches. Neither open count may rise.
 - Every newly decided goal has a unit test naming the theory and the fragment
   that decided it.
 - Any change to a heldout verdict is a STOP for owner review (WS13.8's rule,
   kept).
-- `--confirm-vm` still replays every ATTACK, except the `NoExtractor` class.
-  The programmable-oracle mode produces no ATTACK at all (§4.6), so nothing from
+- `--confirm-vm` still replays every VIOLATED, except the `NoExtractor` class.
+  The programmable-oracle mode produces no VIOLATED at all (§4.6), so nothing from
   it reaches the replay.
 
 #### As landed (M15.11): the harness, with one engine
@@ -1067,23 +1067,23 @@ the output in the job summary.
   engine with the schedule flipped: `interleave;` added to a sequential
   multi-session threat block, or removed from an interleaved one, on the same
   line so goal lines match. The interleaved attacker includes the sequential
-  one, so a sequential ATTACK against an interleaved HOLDS is a `CONFLICT` (a
-  P0); an ATTACK only the interleaved schedule finds, an interleaved `UNKNOWN`
+  one, so a sequential VIOLATED against an interleaved HOLDS is a `CONFLICT` (a
+  P0); a VIOLATED only the interleaved schedule finds, an interleaved `UNKNOWN`
   where the sequential run decided (the §4.3 agreement rule) and the reverse
   are classified but pass. Single-session and passive-network protocols run the
   reference only. A flip that does not change the model line, a goal only one
-  run reports, an engine error or an ATTACK the VM does not reproduce fails the
-  job; an ATTACK with no VM confirmation fails it outside `--soundness-only`.
+  run reports, an engine error or a VIOLATED the VM does not reproduce fails the
+  job; a VIOLATED with no VM confirmation fails it outside `--soundness-only`.
   WS18 M11 adds the VM column to the same rows (below).
 - **The VM column (WS18 M11).** When the binary has `scan --engine` (WS18
   M11's CLI engine column; `MILKYBAR_VM_ENGINE=0` turns it off), every
   protocol also runs with `--engine vm`, the attack engine over the symbolic
   VM's entry summaries, at the same seed. Each goal is classified against the
-  AST reference: `VM-CONFLICT` (one engine ATTACK, the other HOLDS or VACUOUS:
+  AST reference: `VM-CONFLICT` (one engine VIOLATED, the other HOLDS or VACUOUS:
   a P0 that fails the job, as does a goal only one engine reports),
   `VM-WEAKER` (AST decided, VM undecided: a summary gap or a rule the VM
   source does not conclude), `VM-STRONGER`, `VM-DIFFER` or `same`, with one
-  summary row per example set. A VM ATTACK must be confirmed by its replay
+  summary row per example set. A VM VIOLATED must be confirmed by its replay
   like the reference's. Under `--time` the VM engine's total is printed beside
   the AST reference's, against WS18 §7's 1.5x gate, which is reported and not
   enforced until the default flips (WS18 M12). Without `--engine` the column
@@ -1099,16 +1099,16 @@ the output in the job summary.
 **The gate run**, on 67af89ac's tree (ws15-m10) plus this harness:
 `check-heldout.sh` 34 goals, 34 agree, 0 open, 0 failures (both open counts
 of the 193da210 baseline fell: q10 is decided since M15.3b);
-`check-corpus.sh --soundness-only` 0 false HOLDS, 0 false ATTACK, 0
+`check-corpus.sh --soundness-only` 0 false HOLDS, 0 false VIOLATED, 0
 unreproduced, 13 advisory mismatches; `check-examples.sh` clean. The harness
-reports 274 goals, 0 conflicts, 0 engine errors, 0 unconfirmed ATTACKs. Of
+reports 274 goals, 0 conflicts, 0 engine errors, 0 unconfirmed VIOLATED verdicts. Of
 the 45 goals on 18 multi-session files that ran both schedules, 43 agree and 2
 are interleaved-weaker: `goals/schnorr.mb` `secrecy Prover.x` (HOLDS → UNKNOWN,
 the scalar product closure hits its budget once relays are in the menu) and
 `corpus/replay_fs_verifier_nonce_ok.mb`'s agreement (HOLDS → UNKNOWN, the §4.3
-rule). No interleaving-only ATTACK appears in these sets.
+rule). No interleaving-only VIOLATED appears in these sets.
 
-| Theory | Goals | HOLDS | ATTACK | UNKNOWN | other | both schedules: same / weaker |
+| Theory | Goals | HOLDS | VIOLATED | UNKNOWN | other | both schedules: same / weaker |
 |---|---:|---:|---:|---:|---:|---:|
 | group | 274 | 116 | 101 | 49 | 8 | 43 / 2 |
 | hash | 156 | 73 | 54 | 26 | 3 | 22 / 1 |
@@ -1135,7 +1135,7 @@ measure, which the `engines` job's summary now records.
 CI already has `.github/workflows/crosscheck.yml`: an advisory, non-required
 ProVerif 2.05 job pinned by sha256, running `scripts/crosscheck.sh` on
 `examples/crosscheck` and failing loudly on a non-gap Milkybar-HOLDS vs
-ProVerif-ATTACK contradiction. WS15 extends it rather than adding anything new:
+ProVerif-VIOLATED contradiction. WS15 extends it rather than adding anything new:
 
 - **ProVerif, extended.** The new theories map almost directly onto ProVerif's
   `fun`/`reduc` declarations: hash as a free `fun`, `senc`/`adec`/`sign`/`verify`
@@ -1152,7 +1152,7 @@ ProVerif-ATTACK contradiction. WS15 extends it rather than adding anything new:
   only, and non-required (it needs Maude and can be slow). Milestone M15.10;
   owner decision 8 covers whether to add a second external tool at all.
 - **Contradiction policy.** Unchanged: a Milkybar HOLDS against an external
-  ATTACK is a P0; the reverse is a gap note.
+  VIOLATED is a P0; the reverse is a gap note.
 
 #### As landed (M15.10): the Tamarin job
 
@@ -1179,7 +1179,7 @@ release URL and sha256 (Maude from the runner's package index). Rows come from
   can be `superset`: Tamarin's adversary is strictly stronger than the declared
   threat model (unbounded sessions against `sessions Alice = 2`, a compromise
   available at any point after the step Milkybar fixes). A Milkybar HOLDS
-  against a Tamarin ATTACK is a P0 on a `faithful` row and a printed warning on
+  against a Tamarin VIOLATED is a P0 on a `faithful` row and a printed warning on
   a `superset` one — the stronger model's trace has to be read first. The
   false-HOLDS check against ground truth is unconditional.
 - **A model Tamarin cannot analyse fails the job** (exit 2), as does a missing
@@ -1198,7 +1198,7 @@ release URL and sha256 (Maude from the runner's package index). Rows come from
 ### 8.1 Today's cost, measured
 
 `origin/main` 193da210, release build, Apple M5 Pro, one fixed seed, per-file
-wall clock of `milkybar attack <file> --seed 0x11..11` (which includes process
+wall clock of `milkybar scan <file> --seed 0x11..11` (which includes process
 start, parse and `check`, about 30 ms of the floor):
 
 | Set | Files | Total | Median | p90 | Max |
@@ -1217,9 +1217,9 @@ count edited (copies in a scratch directory, nothing in the repo):
 
 | Sessions | Wall | Verdicts |
 |---:|---:|---|
-| 1 | 0.44 s | 3 HOLDS, 2 ATTACK |
-| 2 | 32.6 s | 3 HOLDS, 1 ATTACK |
-| 3 | 59.7 s | 2 ATTACK, 6 UNKNOWN (budget exhausted) |
+| 1 | 0.44 s | 3 HOLDS, 2 VIOLATED |
+| 2 | 32.6 s | 3 HOLDS, 1 VIOLATED |
+| 3 | 59.7 s | 2 VIOLATED, 6 UNKNOWN (budget exhausted) |
 
 So the configuration budget already binds at three sessions, and the cost per
 added session is roughly two orders of magnitude. Interleaving multiplies the
@@ -1232,7 +1232,7 @@ Reproduce with:
 cargo build --release --locked
 for f in examples/corpus/*.mb examples/heldout/*.mb examples/goals/*.mb; do
     s=$(python3 -c 'import time;print(time.time())')
-    target/release/milkybar attack "$f" --seed "0x$(printf '11%.0s' $(seq 32))" >/dev/null 2>&1
+    target/release/milkybar scan "$f" --seed "0x$(printf '11%.0s' $(seq 32))" >/dev/null 2>&1
     python3 -c "import time;print('$f', round((time.time()-$s)*1000))"
 done
 ```
@@ -1275,8 +1275,8 @@ AST engine and the VM engine stay in step.
 | M15.3b | **Free-hash deduction** (§3): `hash.free/1` and the saturation fixpoint, so an acceptance condition that hashes a *delivered* value can be decided instead of stopping. Per-goal fragments for the remaining protocol-wide clauses. | M9 | Acceptance: the two goals of §3 decided (corpus `replay_fs_verifier_nonce_ok`'s agreement, and heldout `q10`, whose change is a STOP for owner review); 0 false HOLDS. This is audit finding H2. Implemented in `freehash.rs`: both goals move `UNKNOWN` → `HOLDS`, matching ground truth, and no other verdict on the 96 files moves. A hash the timed closure derives only after the target session's last delivery no longer restricts the search; one derived only untimed (a leak, a session value) still does. A candidate that uses a fresh oracle answer is not replayed, so it ends `UNKNOWN`. |
 | M15.4 | **Scheduler** (§4.1): explicit event schedule, sequential composition only. | M9 | Acceptance: byte-identical `RunData` and verdicts on all 96 files. |
 | M15.5 | **Interleaving + POR** (§4.2–4.4) behind `threat { interleave; }`, off by default. | M9–M10 | Acceptance: the cross-session relay example; unreduced-vs-POR differential on small protocols. Landed: with `interleave`, corpus `interleaving_dual_confirmation` reports the splice of §4.4 (Bob's session 0 takes Alice's session 1 answers to its own challenge), confirmed on the VM; without it every report is byte-identical. |
-| M15.6 | **Programmable-oracle mode and the `RosLinear` note** (§4.5–4.6), plus blind-Schnorr and MuSig examples. | M10 | Acceptance: both examples report `UNKNOWN` with the `RosLinear` relation printed, and no ATTACK or HOLDS; the WS13.8 UNKNOWN stands. Needs decision 7 (new examples). |
-| M15.7 | **Timed corruption and FS/PCS goals** (§5): `corrupt .. after step`, `leak .. after step` honoured, `forward after`, `healing after`. | M10 | Acceptance: a forward-secrecy example decided both ways; the knowledge-monotonicity property test. Landed (§5.4): `examples/timed/` decides forward secrecy both ways (`k_eph` HOLDS, `k_static` ATTACK), healing both ways, and a timed `corrupt`; files without the new syntax report byte-identically. |
+| M15.6 | **Programmable-oracle mode and the `RosLinear` note** (§4.5–4.6), plus blind-Schnorr and MuSig examples. | M10 | Acceptance: both examples report `UNKNOWN` with the `RosLinear` relation printed, and no VIOLATED or HOLDS; the WS13.8 UNKNOWN stands. Needs decision 7 (new examples). |
+| M15.7 | **Timed corruption and FS/PCS goals** (§5): `corrupt .. after step`, `leak .. after step` honoured, `forward after`, `healing after`. | M10 | Acceptance: a forward-secrecy example decided both ways; the knowledge-monotonicity property test. Landed (§5.4): `examples/timed/` decides forward secrecy both ways (`k_eph` HOLDS, `k_static` VIOLATED), healing both ways, and a timed `corrupt`; files without the new syntax report byte-identically. |
 | M15.8 | **Symmetric theories** (20.a): `senc`, `aead`, `mac`, `kdf`, plus PSK bindings in `knows`. | M10 | Each with ProVerif cross-check rows. |
 | M15.9 | **Signature and KEM theories** (20.a, WS20) and the probabilistic-equation rule (§6). | M10–M11 | `kem` arrives with its implicit-rejection equation or as `BestEffort`. Landed (§2.7): both KEM families with implicit rejection; `ecdsa_secp256k1` best-effort; ML-KEM decapsulation probabilistic; files without the new declarations report byte-identically. |
 | M15.10 | **XOR theory over GF(2)** (20.b) and the Tamarin advisory job (§7.3). | M11 | Decision 4 and decision 8. Half landed: the Tamarin job is in (§7.3 *As landed*), the XOR theory is **blocked**. WS20 20.b has no design and no owner sign-off — part b (#213) excludes XOR in as many words — so the protocol language has no way to write an XOR, and a theory nothing can reach would be untestable. The GF(2) plumbing stays with it: `Coeff` (M15.1) already admits a GF(2) coefficient, proved by the `F2` of `linalg_tests.rs`, and promoting that type plus the per-`(TheoryId, Sort)` space of §2.4 belongs in the PR that gives XOR a surface. No verdict moves. |
@@ -1292,8 +1292,8 @@ while WS18 builds the VM engine, and the two meet at the same gate.
 ## 10. Owner decisions
 
 The owner approved all 11 recommendations below on 2026-12-19, decision 9
-included: a ROS finding is an `UNKNOWN` carrying a `RosLinear` note, never an
-ATTACK. Agents follow the recommendations unless told otherwise.
+included: a ROS finding is an `UNKNOWN` carrying a `RosLinear` note, never a
+VIOLATED. Agents follow the recommendations unless told otherwise.
 
 1. **Where this design lives.** Recommended: this file,
    `crates/milkybar-core/src/attack/README.md`, linked from the crate README.
@@ -1338,14 +1338,14 @@ ATTACK. Agents follow the recommendations unless told otherwise.
    Alternative: extend ProVerif coverage only, and accept no external check on
    interleaving.
 9. **How a ROS finding is reported.** Recommended: `UNKNOWN` carrying a
-   `RosLinear` note that prints the linear relation, never an ATTACK. The
+   `RosLinear` note that prints the linear relation, never a VIOLATED. The
    engine can decide that the challenge is a form the attacker can span; it
    cannot decide that the attacker can force the challenge value the forgery
    needs, since that requires a Wagner-style hash search outside the symbolic
-   model. Calling it an ATTACK would risk a false ATTACK, which plan rule 2
+   model. Calling it a VIOLATED would risk a false VIOLATED, which plan rule 2
    forbids. The cost is that a real and publishable attack class is reported as
    a signal rather than a demonstration. Alternative: a fourth verdict beside
-   HOLDS/ATTACK/UNKNOWN for "structurally vulnerable, not demonstrated", which
+   HOLDS/VIOLATED/UNKNOWN for "structurally vulnerable, not demonstrated", which
    is clearer but changes every exit code, script and certificate.
 10. **Probabilistic equations.** Recommended: any verdict whose reasoning
     traverses one is `UNKNOWN` (§6). Alternative: a `--assume-no-failure` flag;
@@ -1361,7 +1361,7 @@ ATTACK. Agents follow the recommendations unless told otherwise.
 
 Status on `origin/main` at ed61a7d5, built with the one-line build fix of #285:
 `scripts/check-corpus.sh --soundness-only` reports 0 false HOLDS, 0 false
-ATTACK, 0 not reproduced and **13 advisory mismatches**. Heldout is 34 of 34
+VIOLATED, 0 not reproduced and **13 advisory mismatches**. Heldout is 34 of 34
 agree, 0 open. This section maps each advisory to its blocker and records the
 decision for each blocker. It supersedes the status column of §3's table; file
 and line references in this section are at ed61a7d5.
@@ -1379,10 +1379,10 @@ and line references in this section are at ed61a7d5.
   (PR1, #191) is on main and is report-only.
 - **WS8 P2 and P3 landed as #98 (special soundness) and #100 and #107
   (quotients).** P3 leaves no corpus or heldout goal blocked:
-  `ratio_composite_divisor` is ATTACK, as ground truth says, and the corpus's
+  `ratio_composite_divisor` is VIOLATED, as ground truth says, and the corpus's
   other product goals (`product_row_single`, `product_rows_unknown_factor`,
   `prod3_leak`) have ground truth UNKNOWN. P2 left
-  exactly one goal, `or_proof`, and its ground truth is **ATTACK**, not HOLDS
+  exactly one goal, `or_proof`, and its ground truth is **VIOLATED**, not HOLDS
   (§11.3).
 
 ### 11.2 The 13 advisories
@@ -1392,7 +1392,7 @@ and line references in this section are at ed61a7d5.
 | 1–4 | `dh_mac_hash` secrecy `Alice.K_a`, `Bob.K_b`, `Alice.S_a`, `Bob.S_b` | HOLDS | UNKNOWN | WS8 P1: cross-wire delivery coverage |
 | 5–8 | `kex_static_auth_fix_ok` secrecy `Alice.K_a`, `Bob.K_b`, `Alice.S_a`, `Bob.S_b` | HOLDS | UNKNOWN | WS8 P1 |
 | 9 | `key_confusion_unknown_key_share` secrecy `Alice.K_a` | HOLDS | UNKNOWN | WS8 P1 |
-| 10 | `or_proof` soundness `Verifier accepts => knows Prover.x1` | ATTACK | UNKNOWN | WS8 P2 |
+| 10 | `or_proof` soundness `Verifier accepts => knows Prover.x1` | VIOLATED | UNKNOWN | WS8 P2 |
 | 11 | `replay_fs_verifier_nonce_ok` secrecy `Prover.x` | HOLDS | UNKNOWN | product-closure budget |
 | 12 | `pedersen_opening` agreement `Bob accepts with Alice on {C, x, r}` | HOLDS | UNKNOWN | multiple generators |
 | 13 | `multiple_generators_distinct` agreement `Bob accepts with Alice on {X}` | HOLDS | UNKNOWN | verify assert that is not an equality |
@@ -1441,10 +1441,10 @@ blockers leave `examples/docs/dh_mac_hash.mb` (4 goals, WS8 P1) and
   `certify` refuses (S1, S2) stay UNKNOWN
   (`shield_tests.rs refused_near_misses_stay_unknown`).
 
-**WS8 P2: `or_proof` soundness (1 goal; truth ATTACK).**
+**WS8 P2: `or_proof` soundness (1 goal; truth VIOLATED).**
 - *Correction to the plan.* §2 of the close-out plan lists this goal under
   "soundness for or_proof" as if it should reach HOLDS. The ground truth file
-  says **ATTACK**. A prover who knows `x0` alone can simulate branch 1, so
+  says **VIOLATED**. A prover who knows `x0` alone can simulate branch 1, so
   "accepts ⇒ knows `x1`" is false. The comment at the top of `or_proof.mb`
   still says "expected engine verdict ... HOLDS (limit)". That comment is
   stale, and a HOLDS here would be a P0 false HOLDS.
@@ -1452,7 +1452,7 @@ blockers leave `examples/docs/dh_mac_hash.mb` (4 goals, WS8 P1) and
   declines: its rule needs every assert to multiply its statement by the same
   challenge, and `or_proof` uses `c0` and `c - c0`. The rewind fallback then
   stops at `soundness.rs:722 two_session_facts` ("the attacker-programmed
-  session is not accepted"). Reaching ATTACK needs a forger that knows `x0`,
+  session is not accepted"). Reaching VIOLATED needs a forger that knows `x0`,
   but `x0` belongs to `Other`, who is not corrupted, and
   `soundness.rs:804 forge_soundness` runs only when the soundness gate fails.
   So the engine's attacker cannot realise the counterexample under the
@@ -1516,7 +1516,7 @@ blockers leave `examples/docs/dh_mac_hash.mb` (4 goals, WS8 P1) and
     unaudited shape like these. This needs two-generator cases in the
     false-HOLDS generator (#199) and the existing guard
     `deriv_tests.rs` "pedersen_opening agreement must not become a false
-    ATTACK". About 2–3 days.
+    VIOLATED". About 2–3 days.
   - (b) Keep UNKNOWN.
 - *Recommendation:* **defer, with UNKNOWN documented here**, to a WS8
   follow-up PR that does (a) together with the generator cases. This is not
@@ -1565,11 +1565,11 @@ agreement, 1 goal).**
     argument applied unchanged; the interleave downgrade still applies.
   - (b) The general fix: drop `!=` asserts from the acceptance condition the
     derivation search solves. That over-approximates acceptance, so a HOLDS
-    stays sound, and an ATTACK is still confirmed by a concrete run that
+    stays sound, and a VIOLATED is still confirmed by a concrete run that
     evaluates every assert. It decides no corpus goal today:
-    `key_confusion_unknown_key_share` agreement is already ATTACK. It would
+    `key_confusion_unknown_key_share` agreement is already VIOLATED. It would
     turn the `a_non_equality_assert_is_out_of_fragment` test from UNKNOWN into
-    the ATTACK its truth names.
+    the VIOLATED its truth names.
 - *Recommendation:* **fixed now with (a)**, in #292. Across
   `examples/` it changes only this goal, from UNKNOWN to HOLDS. Do **(b)
   later**, as a WS8 follow-up with its own tests. It is not urgent, since no
@@ -1580,7 +1580,7 @@ agreement, 1 goal).**
 | Blocker | Goals | Recommendation | Owner decision? |
 |---|---:|---|---|
 | WS8 P1: cross-wire coverage | 9 | Fix now: WS8 P1 PR2 wires `shield::certify` into `driver.rs`. 9 UNKNOWN → HOLDS | No; the lead schedules it after #282 |
-| WS8 P2: `or_proof` (truth ATTACK) | 1 | Defer; UNKNOWN is correct and must never become HOLDS | **Yes**: whether a soundness forger may use a corrupted role's secret, or whether disjunctive goals are wanted; also correct the stale comment in `or_proof.mb` |
+| WS8 P2: `or_proof` (truth VIOLATED) | 1 | Defer; UNKNOWN is correct and must never become HOLDS | **Yes**: whether a soundness forger may use a corrupted role's secret, or whether disjunctive goals are wanted; also correct the stale comment in `or_proof.mb` |
 | WS8 P3: rational derivations | 0 | Done (#100, #107) | No |
 | Product-closure budget | 1 | Fixed in #292: masking consulted before the cut, without primitives | No |
 | Multiple generators | 1 | Defer to a WS8 follow-up: lift `derived_terms_allowed` for the agreement search, with two-generator false-HOLDS cases | No |

@@ -6,10 +6,10 @@
 //     definition. Rewinding with fixed k1, k2 and two challenges extracts x from
 //     s1 - s1' = (c - c')*x (and y from s2). Canonically Okamoto proves knowledge of a
 //     representation (x, y) of X, which the single-variable goal cannot express.
-//   agreement Verifier accepts with Prover on {X, R, c, s1, s2}: ATTACK. Tampering
+//   agreement Verifier accepts with Prover on {X, R, c, s1, s2}: VIOLATED. Tampering
 //     (R -> R + G, s1 -> s1 + 1) leaves s1*G + s2*H == R + c*X true.
 // Expected milkybar: check accepts; secrecy HOLDS, secrecy HOLDS, soundness HOLDS,
-//   agreement ATTACK.
+//   agreement VIOLATED.
 protocol Okamoto {
     group G = Ristretto255;
     group H = Ristretto255;

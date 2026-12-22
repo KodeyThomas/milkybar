@@ -1,4 +1,4 @@
-// Ground truth: agreement B accepts with A on {R, s} ATTACK.
+// Ground truth: agreement B accepts with A on {R, s} VIOLATED.
 // Attack: the signature covers no fresh value; with 1 A session and 2 B sessions the attacker replays
 // (R, s) to the second B session. Agreement is injective by default, so that is an attack.
 protocol P { group G = Ristretto255; role A { secret x = random(Scalar); public X = x * G; } role B { knows A.X; }

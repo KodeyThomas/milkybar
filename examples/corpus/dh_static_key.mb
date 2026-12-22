@@ -5,11 +5,11 @@
 //   secrecy Alice.a / Bob.b / Alice.shared_a: HOLDS under an active network because the
 //     long-term public keys are fixed inputs, not attacker-replaceable wire values, and
 //     neither a, b, nor the point a*b*G is derivable from the public transcript.
-//   secrecy Alice.shared_a forward: ATTACK. If long-term secrets leak (forward variant
+//   secrecy Alice.shared_a forward: VIOLATED. If long-term secrets leak (forward variant
 //     adds all role secrets to attacker knowledge), a and b are known and a*B = a*b*G is
 //     derivable, so the old session key is recomputable: no forward secrecy.
 // Expected milkybar: check accepts; secrecy HOLDS, secrecy HOLDS, secrecy HOLDS,
-//   secrecy forward ATTACK.
+//   secrecy forward VIOLATED.
 protocol DHStaticKey {
     group G = Ristretto255;
 

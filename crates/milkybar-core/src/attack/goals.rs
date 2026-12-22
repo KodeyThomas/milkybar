@@ -302,7 +302,7 @@ pub(super) fn check_secrecy<R: RngCore + CryptoRng, F: Field>(
             Answer::Yes(Recipe {
                 how,
                 confirmed: true,
-            }) => Verdict::Attack {
+            }) => Verdict::Violated {
                 summary: format!(
                     "adversary derives {name}: {how} (confirmed against concrete values)"
                 ),
@@ -402,7 +402,7 @@ pub(super) fn check_agreement<R: RngCore + CryptoRng, F: Field>(
         .iter()
         .filter_map(|n| Some((n.clone(), run.envs[vs][verifier].get(n)?.val.clone())))
         .collect();
-    Some(Verdict::Attack {
+    Some(Verdict::Violated {
         summary: format!(
             "{verifier} (session {vs}) accepted with {{{}}} but {}{peer} session ran with those values",
             detail.join(", "),

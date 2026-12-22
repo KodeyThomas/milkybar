@@ -5,8 +5,8 @@
 # time-indexed corruption.
 #
 # CROSSCHECK_CI=1 requires live verdicts from both tools and fails on a
-# faithful-row Milkybar-HOLDS-vs-Tamarin-ATTACK contradiction, on a Milkybar
-# HOLDS against a ground-truth ATTACK, or on any Tamarin tool error. A Tamarin
+# faithful-row Milkybar-HOLDS-vs-Tamarin-VIOLATED contradiction, on a Milkybar
+# HOLDS against a ground-truth VIOLATED, or on any Tamarin tool error. A Tamarin
 # timeout or an incomplete analysis is UNKNOWN, not a failure.
 set -euo pipefail
 
@@ -93,7 +93,7 @@ while IFS= read -r model; do
         insummary && match($0, /^[[:space:]]+[A-Za-z_][A-Za-z_0-9]*[[:space:]]*\(/) {
             name = $1
             if ($0 ~ /: verified/) verdict = "HOLDS"
-            else if ($0 ~ /: falsified/) verdict = "ATTACK"
+            else if ($0 ~ /: falsified/) verdict = "VIOLATED"
             else verdict = "UNKNOWN"
             print name "|" verdict
         }
@@ -114,7 +114,7 @@ while IFS= read -r src; do
         head -5 "$out" >&2 || true
         exit 2
     fi
-    sed -n -E 's/^[[:space:]]*line [0-9]+: (.*)[[:space:]][[:space:]](HOLDS|ATTACK|UNKNOWN|UNSUPPORTED|VACUOUS)[[:space:]]*$/\1|\2/p' \
+    sed -n -E 's/^[[:space:]]*line [0-9]+: (.*)[[:space:]][[:space:]](HOLDS|VIOLATED|UNKNOWN|UNSUPPORTED|VACUOUS)[[:space:]]*$/\1|\2/p' \
         "$out" > "$tmp/mb/$(safe_name "$src").res"
 done < "$tmp/sources"
 
@@ -176,18 +176,18 @@ while IFS=$'\t' read -r src goal spthy lemma class gt mb_stored note; do
 
     if [ "$mb_verdict" = "$gt" ]; then
         mb_status="Milkybar=GT"
-    elif [ "$mb_verdict" = "HOLDS" ] && [ "$gt" = "ATTACK" ]; then
-        mb_status="Milkybar HOLDS vs GT ATTACK (P0 false-HOLDS)"
+    elif [ "$mb_verdict" = "HOLDS" ] && [ "$gt" = "VIOLATED" ]; then
+        mb_status="Milkybar HOLDS vs GT VIOLATED (P0 false-HOLDS)"
     else
         mb_status="Milkybar≠GT ($mb_verdict vs $gt)"
     fi
     status="$mb_status; $tam_status"
 
-    if [ "$mb_verdict" = "HOLDS" ] && [ "$gt" = "ATTACK" ]; then
+    if [ "$mb_verdict" = "HOLDS" ] && [ "$gt" = "VIOLATED" ]; then
         p0_count=$((p0_count + 1))
-        if [ "$tam_verdict" = "ATTACK" ]; then
+        if [ "$tam_verdict" = "VIOLATED" ]; then
             p0_confirmed=$((p0_confirmed + 1))
-            printf 'P0 false-HOLDS: %s | %s (Tamarin %s ATTACK confirms)\n' \
+            printf 'P0 false-HOLDS: %s | %s (Tamarin %s VIOLATED confirms)\n' \
                 "$src" "$goal" "$class" >> "$tmp/p0.txt"
         else
             printf 'P0 false-HOLDS: %s | %s (not confirmed by Tamarin: %s)\n' \
@@ -195,13 +195,13 @@ while IFS=$'\t' read -r src goal spthy lemma class gt mb_stored note; do
         fi
     fi
 
-    if [ "$mb_verdict" = "HOLDS" ] && [ "$tam_verdict" = "ATTACK" ]; then
+    if [ "$mb_verdict" = "HOLDS" ] && [ "$tam_verdict" = "VIOLATED" ]; then
         if [ "$class" = "faithful" ]; then
             contradictions=$((contradictions + 1))
-            printf 'CONTRADICTION (faithful): %s | %s: Milkybar HOLDS, Tamarin ATTACK\n' \
+            printf 'CONTRADICTION (faithful): %s | %s: Milkybar HOLDS, Tamarin VIOLATED\n' \
                 "$src" "$goal" >> "$tmp/p0.txt"
         else
-            printf 'warning (%s model): %s | %s: Milkybar HOLDS, Tamarin ATTACK — read the trace before calling it a bug\n' \
+            printf 'warning (%s model): %s | %s: Milkybar HOLDS, Tamarin VIOLATED — read the trace before calling it a bug\n' \
                 "$class" "$src" "$goal" >> "$tmp/warnings.txt"
         fi
     fi
@@ -266,8 +266,8 @@ if [ "$ci_mode" -eq 1 ] && [ "$table_changed" -eq 1 ]; then
 fi
 
 echo "Summary:"
-echo "  P0 false-HOLDS vs ground truth: $p0_count ($p0_confirmed confirmed by a Tamarin ATTACK)"
-echo "  Faithful-row Milkybar HOLDS vs Tamarin ATTACK: $contradictions"
+echo "  P0 false-HOLDS vs ground truth: $p0_count ($p0_confirmed confirmed by a Tamarin VIOLATED)"
+echo "  Faithful-row Milkybar HOLDS vs Tamarin VIOLATED: $contradictions"
 echo "  Tamarin faithful rows: $faithful_agree/$faithful_total agree with ground truth; $faithful_disagree disagree"
 unknown_rows=$(awk -F'\t' '$4 == "UNKNOWN" { n++ } END { print n+0 }' "$tmp/rows.tsv")
 echo "  Tamarin UNKNOWN rows (timeout or incomplete analysis): $unknown_rows"

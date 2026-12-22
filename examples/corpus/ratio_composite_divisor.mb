@@ -1,6 +1,6 @@
 // Ground truth (derived by hand):
 //   Alice keeps a, b, c secret and reveals r1 = b + c and r2 = a*(b + c).
-//   Expected verdict — secrecy Alice.a: ATTACK. The attacker divides the two
+//   Expected verdict — secrecy Alice.a: VIOLATED. The attacker divides the two
 //     revealed values: a = r2 * inv(r1). Both r1 and r2 are on the wire, so a is
 //     a one-division derivation away.
 //   Why this fixture exists: the scalar knowledge closure forms sums, scaled
@@ -12,7 +12,7 @@
 //     secrecy fragment needs a quotient/divisibility condition, not just a
 //     degree bound.
 //   Classification: class (b) engine bug (closure lacks division).
-// Expected milkybar: check accepts; secrecy ATTACK (a = r2 / r1, by an exact quotient step).
+// Expected milkybar: check accepts; secrecy VIOLATED (a = r2 / r1, by an exact quotient step).
 protocol RatioCompositeDivisor {
     group G = Ristretto255;
 

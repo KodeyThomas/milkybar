@@ -139,7 +139,7 @@ honest run is identical; of 458 faulted runs 373 are identical, 39 differ only
 in `NOT RUN`/`NOT SENT` lines, and 46 are drops of a value the receiver never
 reads. None accepts what the runtime rejects.
 
-`tests/scripted.rs` replays every `ATTACK` of `examples/goals/` through
+`tests/scripted.rs` replays every `VIOLATED` of `examples/goals/` through
 `ScriptedNetwork` and `TraceDraws` with the trace's session count: the wire
 bytes match the trace in every session. `tests/unknown.rs` covers a trap and
 out-of-gas.
@@ -150,7 +150,7 @@ out-of-gas.
 milkybar scan FILE [--profile default | --profile researcher --gas N]
 ```
 
-replays, by default at `vm-isa-2`, each `ATTACK`'s trace (its draws, deliveries and injections, with
+replays, by default at `vm-isa-2`, each `VIOLATED`'s trace (its draws, deliveries and injections, with
 `Derived` deliveries taken as recorded, never re-derived) and then checks the
 claim on the VM run:
 
@@ -174,12 +174,12 @@ A `vm:` line under the verdict's summary says one of
 - `replay UNKNOWN: ...`: a trap, out-of-gas, or a no-extractor claim, whose
   programmed hash oracle the VM does not run;
 - `replay skipped, the protocol does not compile (...)`: generation or lowering
-  failed, so the `ATTACK` stands unconfirmed. Protocols with only discipline
+  failed, so the `VIOLATED` stands unconfirmed. Protocols with only discipline
   errors from `milkybar check` still compile here.
 
 `--no-confirm-vm` skips the replay and prints no `vm:` line; `--confirm-vm`,
 the old opt-in, is accepted as a no-op. `--json` reports the replay as
-`vm_replay` (`crates/milkybar-cli/README.md`). Every `ATTACK` in `examples/`
+`vm_replay` (`crates/milkybar-cli/README.md`). Every `VIOLATED` in `examples/`
 is confirmed: `crates/milkybar-cli/tests/confirm_vm.rs` checks goals and
 heldout at `vm-isa-2`, and `scripts/check-examples.sh`, `check-heldout.sh` and
 `check-corpus.sh` fail otherwise. A role whose generated code skips the

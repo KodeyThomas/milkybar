@@ -103,7 +103,7 @@ fn confirmed_lines(plain: &str, vm: &str, name: &str) -> usize {
     assert_eq!(verdicts(plain), verdicts(vm), "{name}");
     let attacks = verdicts(vm)
         .iter()
-        .filter(|l| l.ends_with("  ATTACK"))
+        .filter(|l| l.ends_with("  VIOLATED"))
         .count();
     let prefix = "      vm: confirmed on vm-isa-2 (artifact sha256=";
     let confirmed = vm.lines().filter(|l| l.starts_with(prefix)).count();
@@ -171,7 +171,7 @@ fn an_uncompilable_protocol_keeps_its_verdict_unconfirmed() {
     std::fs::remove_file(&path).unwrap();
     assert_eq!((code, json_code), (Some(2), Some(2)));
     assert!(
-        out.contains("  line 44: secrecy Prover.x  ATTACK\n"),
+        out.contains("  line 44: secrecy Prover.x  VIOLATED\n"),
         "{out}"
     );
     assert!(
@@ -189,7 +189,7 @@ fn a_replay_mismatch_is_never_silent() {
     let (out, err, code) = attack_env(&path, &[], true);
     assert_eq!(code, Some(4));
     assert!(
-        out.contains("  line 40: secrecy Prover.x  ATTACK\n"),
+        out.contains("  line 40: secrecy Prover.x  VIOLATED\n"),
         "{out}"
     );
     assert!(
@@ -205,7 +205,7 @@ fn a_replay_mismatch_is_never_silent() {
     assert!(err.contains(error), "{err}");
     let (json, err, code) = attack_env(&path, &["--json"], true);
     assert_eq!(code, Some(4));
-    assert!(json.contains("\"verdict\":\"ATTACK\",\"vm_replay\":{\"isa\":\"vm-isa-2\",\"reason\":\"forced by MILKYBAR_TEST_FORCE_VM_MISMATCH\",\"status\":\"not_reproduced\"}"), "{json}");
+    assert!(json.contains("\"verdict\":\"VIOLATED\",\"vm_replay\":{\"isa\":\"vm-isa-2\",\"reason\":\"forced by MILKYBAR_TEST_FORCE_VM_MISMATCH\",\"status\":\"not_reproduced\"}"), "{json}");
     assert!(err.contains(error), "{err}");
     assert_eq!(attack_env(&path, &["--no-confirm-vm"], true).2, Some(2));
 }
@@ -222,7 +222,7 @@ fn a_primitive_attack_needs_its_vm_replay() {
     {
         let (out, code) = attack(&path, &[]);
         assert_eq!(code, Some(2), "{out}");
-        assert_eq!(verdicts(&out), ["ATTACK", "ATTACK"], "{out}");
+        assert_eq!(verdicts(&out), ["VIOLATED", "VIOLATED"], "{out}");
         assert_eq!(out.matches("vm: confirmed on vm-isa-").count(), 2, "{out}");
     }
     let (out, code) = attack(&path, &["--no-confirm-vm"]);
@@ -252,7 +252,7 @@ fn every_primitive_example_attack_is_confirmed() {
                     let (out, _) = attack(path, &[]);
                     let attacks = out
                         .lines()
-                        .filter(|l| l.starts_with("  line ") && l.ends_with("  ATTACK"))
+                        .filter(|l| l.starts_with("  line ") && l.ends_with("  VIOLATED"))
                         .count();
                     let ok = out
                         .matches(&format!("vm: confirmed on vm-isa-{isa}"))

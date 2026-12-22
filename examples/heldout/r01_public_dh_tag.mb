@@ -1,4 +1,4 @@
-// Ground truth: agreement B accepts with A on {n, T} ATTACK.
+// Ground truth: agreement B accepts with A on {n, T} VIOLATED.
 // Attack: B checks T == n*X with public X, so T is computable without x: the attacker delivers n' != n
 // to A and answers B itself with T' = n*X; B accepts {n, n*X} while A ran with n'.
 protocol P { group G = Ristretto255; role A { secret x = random(Scalar); public X = x * G; } role B { knows A.X; }

@@ -1219,7 +1219,7 @@ isa 2 therefore costs nothing, and it is the hook symvm wants (§6).
 is also symvm M6, has 18 lines in which `addmod`, `submod` and `mulmod` call `prim_f*` at isa 2.
 With it, `scripts/measure-vm-coverage.sh 8 2` reports, for the honest sessions of
 all 135 protocols that generate, 391,157,531 gas before and 387,934,832 after
-(**−0.82%**). Every run still agrees with `milkybar run`, and every ATTACK
+(**−0.82%**). Every run still agrees with `milkybar run`, and every VIOLATED
 replays as before. Sessions spend their gas on hashing, codecs and `EC_*`, not
 on scalar arithmetic. So field types are worth having for safety and for
 symvm. Their gas benefit is large at isa 1 (multiplication halves) and small
@@ -1439,7 +1439,7 @@ M6–M10 (fields) are independent tracks.
   per-bundle gas at both ISAs, with conformance unchanged.
 - **M10, the generator emits `Scalar`** (`milkybar-proto`), and `mbp_inv` is
   removed. Every protocol session is byte-identical on the wire, the gas of
-  the honest sessions is reported, and the ATTACK replays are unchanged.
+  the honest sessions is reported, and the VIOLATED replays are unchanged.
 - **With WS14 M2:** L0422 and L0427 join #178's checker, and §3's sink row
   joins its table.
 
@@ -2062,7 +2062,7 @@ can land first.
   imports and need only (a). Acceptance for (a)–(c): every bundle artifact
   and every test's gas byte-identical at both ISAs, and conformance
   unchanged. For (d): gas and sizes identical, the artifact hash change
-  reported, wire bytes and ATTACK replays unchanged.
+  reported, wire bytes and VIOLATED replays unchanged.
 - **M8, cleanup:** delete the legacy rule, the multi-file manifest lines and
   then the manifest. `lib/lang/README.md` shows imports instead of bundles.
   The vector generators emit imports. Acceptance: `rg 'strip_tests|libs!|prelude\('`
@@ -2279,10 +2279,10 @@ goal once A.i;
   (WS15 decision 6).
 - **Index reuse.** XMSS's theory is `Complete` only on runs in which no index
   repeats. A run with a repeated index (possible only through `rollback` or a
-  lost update under `interleave`) is an ATTACK on `goal once`, replayed on
+  lost update under `interleave`) is a VIOLATED on `goal once`, replayed on
   the VM, and makes every other goal that depends on that key `UNKNOWN`, not
   HOLDS: after reuse, forgeries are possible for some messages and the theory
-  does not say which, so neither a HOLDS nor a forgery ATTACK can be claimed.
+  does not say which, so neither a HOLDS nor a forgery VIOLATED can be claimed.
 - **symvm (WS18).** `sig.slh-dsa-sha2-128f.verify/1` and `.sign/1`, and the
   XMSS rows, are intrinsics with pinned code hashes. Their bodies run
   concretely (thousands of hash calls each), and the dynamic check compares
@@ -2306,7 +2306,7 @@ Each is one small PR with tests, on `vm-isa-2`.
 - **M5, XMSS-SHA2_10_256** with the cached tree, against vectors from the
   RFC 8391 reference implementation.
 - **M6, protocol tier:** the `sig` schemes in part a's adapter, the XMSS
-  `once` example with a `rollback` ATTACK (part b M5), an SLH-DSA-signed
+  `once` example with a `rollback` VIOLATED (part b M5), an SLH-DSA-signed
   key exchange example, symvm rows.
 
 ### 8. Soundness

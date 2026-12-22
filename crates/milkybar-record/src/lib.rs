@@ -98,13 +98,13 @@ struct ReportSig {
 fn verdict_key(verdict: &Verdict) -> (&'static str, String) {
     match verdict {
         Verdict::Holds(m) => ("Holds", m.clone()),
-        Verdict::Attack {
+        Verdict::Violated {
             summary,
             trace,
             derivation,
             ..
         } => (
-            "Attack",
+            "Violated",
             format!(
                 "{}\n{}\n{}",
                 summary,

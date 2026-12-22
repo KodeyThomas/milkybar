@@ -303,7 +303,7 @@ impl<S> Oracle<'_, S> {
                 values = expected.into_iter().map(|d| Some(d.val)).collect();
                 continue;
             }
-            let Some(Verdict::Attack {
+            let Some(Verdict::Violated {
                 summary,
                 trace,
                 attack_trace,
@@ -332,7 +332,7 @@ impl<S> Oracle<'_, S> {
                     "{var}' = the value {verifier}'s verify compares it with, which the attacker derives before that slot: {how}"
                 ));
             }
-            return Some(Verdict::Attack {
+            return Some(Verdict::Violated {
                 summary,
                 trace,
                 derivation,

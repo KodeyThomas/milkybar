@@ -1,4 +1,4 @@
-// Ground truth: secrecy A.x ATTACK.
+// Ground truth: secrecy A.x VIOLATED.
 // Attack: the role-level k is reused in both sessions, so s1 - s2 = (c1 - c2) * x with public c1, c2.
 protocol P { group G = Ristretto255;
   role A { secret x = random(Scalar); secret k = random(Scalar); public X = x * G; public R = k * G; }

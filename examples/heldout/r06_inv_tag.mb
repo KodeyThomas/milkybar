@@ -1,4 +1,4 @@
-// Ground truth: agreement B accepts with A on {m} ATTACK.
+// Ground truth: agreement B accepts with A on {m} VIOLATED.
 // Attack: B checks t == inv(m) on wire values; the attacker picks m' and sends t' = inv(m').
 protocol P { group G = Ristretto255; role A { secret x = random(Scalar); } role B { }
   step s { A { let m = random(Scalar); let t = inv(m); } A -> B: m; A -> B: t; }
