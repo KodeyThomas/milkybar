@@ -112,6 +112,7 @@ impl<'a> Analyzer<'a> {
                 if let StepItem::Send(send) = item {
                     for var in &send.vars {
                         received.insert(format!("{}.{}", send.to.name, var.name));
+                        public.insert(format!("{}.{}", send.from.name, var.name));
                     }
                 }
                 if let StepItem::RoleBlock(block) = item {
