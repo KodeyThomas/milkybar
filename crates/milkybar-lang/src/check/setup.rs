@@ -173,7 +173,7 @@ impl<N: Size> Checker<'_, N> {
                 if let Some(Some((wanted, _))) = wanted
                     && wanted != ty
                 {
-                    self.errors.push(Diagnostic::error(
+                    let error = Diagnostic::error(
                         codes::TYPE_MISMATCH,
                         format!(
                             "expected `{}`, found a draw of `{}`",
@@ -181,7 +181,9 @@ impl<N: Size> Checker<'_, N> {
                             self.type_str(&ty)
                         ),
                         *ty_span,
-                    ));
+                    );
+                    self.errors
+                        .push(self.with_declarations(error, &[&wanted, &ty]));
                 }
                 self.check_drawn(&ty, *ty_span);
                 self.declare_once(scope, name, ty.clone(), *span);

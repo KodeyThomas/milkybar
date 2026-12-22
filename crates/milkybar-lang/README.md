@@ -342,10 +342,11 @@ functions of its interface, so the typed IR has no operator that is not built in
   compares in the order of the parts, with `select` instead of an early exit. It skips the payload
   of other variants and the elements past the length of a `Vec`, whose zeros need not be valid values.
 - `ir::Program::operator_calls` holds the spans of the operators that call a function. A run that stops
-  inside one reports the outermost such operator and relates the place. The interpreter notes it on
-  the way out. For compiled code `stopped_operator` repeats the run with an observer that keeps the
-  open calls, so the VM and its outcomes are unchanged. A stored build has no spans of operators and
-  reports the inner line.
+  inside one reports the outermost such operator and relates the place. `OpenCalls` finds it among the
+  calls that were open. The interpreter collects them on the way out. For compiled code
+  `Lowered::open_calls` repeats the run with an observer, so the VM and its outcomes are unchanged. It
+  leaves out the wrapper of an entry and the runtime of wide types, which the source does not call. A
+  stored build has no spans of operators and reports the inner line.
 
 Refused until their stages: `Codec` and messages with any other opaque type, and `Group` and `Pairing` (A13).
 

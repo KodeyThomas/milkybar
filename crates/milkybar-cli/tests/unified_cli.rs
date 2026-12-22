@@ -1,4 +1,6 @@
 mod common;
+#[path = "unified/diagnostics.rs"]
+mod diagnostics;
 #[path = "unified/events.rs"]
 mod events;
 #[path = "../src/json.rs"]
@@ -3473,24 +3475,25 @@ pub fn totals<const R: usize, const C: usize>(
                    found `std/linear.mb::Vector<u64, 2>`";
     let declared = "`a` is a `std/linear.mb::Matrix<u64, 2, 3>`, declared here";
     let argument = "this argument is a `std/linear.mb::Matrix<u64, 2, 3>`";
+    let vector = ("std/linear.mb", 3, 12);
     for (call, column, note, related) in [
         (
             "linear::Matrix::apply(a, x)",
             38,
             declared,
-            vec![("p.mb", 4, 5)],
+            vec![vector, ("p.mb", 4, 5)],
         ),
         (
             "linear::Matrix::apply(t::weights(), x)",
             49,
             argument,
-            vec![("p.mb", 6, 35)],
+            vec![vector, ("p.mb", 6, 35)],
         ),
         (
             "t::totals(a, x)",
             26,
             declared,
-            vec![("p.mb", 4, 5), ("totals.mb", 6, 8)],
+            vec![vector, ("p.mb", 4, 5), ("totals.mb", 6, 8)],
         ),
     ] {
         ws.write(
@@ -3545,7 +3548,11 @@ fn c16_a_false_postcondition_reports_its_input_and_return() {
     ws.change("p.mb", "x > 10u8", "x > 11u8");
     for (options, clause, sites) in [
         ("", "assertion", &[(11, 5), (10, 10)][..]),
-        (" --contracts", "postcondition", &[(2, 5), (7, 5), (10, 10)]),
+        (
+            " --contracts",
+            "postcondition",
+            &[(2, 5), (7, 5), (10, 10), (11, 12)],
+        ),
     ] {
         let (_, property) = ws.property(options);
         assert_eq!(property.contracts, !options.is_empty());

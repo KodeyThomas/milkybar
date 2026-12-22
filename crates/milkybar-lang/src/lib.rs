@@ -32,7 +32,7 @@ pub mod wide;
 pub use check::check;
 pub use int::IntType;
 pub use interpret::{
-    CallFailure, InterpOptions, Outcome, TestOutcome, TrapKind, call_function, run_tests,
+    CallFailure, InterpOptions, OpenCalls, Outcome, TestOutcome, TrapKind, call_function, run_tests,
 };
 pub use module::{Loaded, compile_bundle, compile_root, compile_within};
 pub use pretty::{
