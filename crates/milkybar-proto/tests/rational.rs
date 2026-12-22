@@ -2,9 +2,10 @@ mod common;
 
 use std::fmt::Write;
 
-use common::session::{load, program, text};
+use common::session::{blocked_or_rejected, load, on_both, program, text};
 use milkybar_lang::{InterpOptions, codes};
 use milkybar_lower::{DifferentialVerdict, InterpTestOutcome, run_tests_differential};
+use milkybar_proto::AssertKind;
 use milkybar_vm::Profile;
 
 const HEAD: &str = "import \"std/algebra.mb\" as algebra;
@@ -212,6 +213,45 @@ test \"equal\" {
     assert(rational::Rational::new(1i8, 0) != rational::Rational::new(1, 3));
 }",
     );
+}
+
+#[test]
+fn c77_a_fraction_is_its_numerator_and_its_denominator() {
+    let source = format!(
+        "{HEAD}fn zero() -> rational::Rational<i8> {{
+    let none: Vec<rational::Rational<i8>, 1> = Vec::empty();
+    let read: Option<rational::Rational<i8>> = algebra::Codec::decode([0, 1]);
+    return match read {{ Option::Some(q) => q, Option::None => none[0] }};
+}}
+fn fraction(n: i8, d: i8) -> rational::Rational<i8> {{
+    return match rational::Rational::new(n, d) {{ Result::Ok(q) => q, Result::Err(e) => zero() }};
+}}
+protocol P {{
+    role A {{ let x = fraction(6, -8); let least = fraction(-128, 1); let none = zero(); }}
+    role B {{}}
+    step s {{ A -> B: x; A -> B: least; A -> B: none; }}
+    verify B {{ assert x == fraction(-3, 4) && none == fraction(0, 5); }}
+}}"
+    );
+    let program = program(&source);
+    let run = on_both(&program, &[]);
+    assert_eq!(run.session().accepted, [false, true]);
+    assert_eq!(run.sent(0), [0xfd, 4]);
+    assert_eq!(run.sent(1), [0x80, 1]);
+    assert_eq!(run.sent(2), [0, 1]);
+    for payload in [
+        &[0xfa, 8][..],
+        &[3, 0xfc],
+        &[0, 2],
+        &[1, 0],
+        &[0x80, 0x80],
+        &[0xfd],
+        &[0xfd, 4, 0],
+    ] {
+        let run = on_both(&program, &[(0, payload)]);
+        let site = blocked_or_rejected(&run, 1);
+        assert_eq!(site.kind, AssertKind::Decode(0), "{payload:?}");
+    }
 }
 
 #[test]
