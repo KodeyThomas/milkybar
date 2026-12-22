@@ -279,6 +279,19 @@ numbers them in a message. The names are not reserved (X8): in a module that dec
 `Option`, the name means that declaration. If the root is such a module, the typed program calls
 the library's one `std::Option`.
 
+## Bounded collections in the typed IR
+
+`Vec<T, N>` is a structure of the same library with two fields, which no source can name: the
+`u32` length `<length>` and the array `<items>` of N elements (`StructDef::vector`). The elements from the length on are zeros, so
+`==` compares fields here too. `Vec::empty()` becomes a `StructLit`. `push` and `get` are
+generic functions whose bodies `preview/library.rs` builds, at an empty span because no source has
+them. A program has them only if it calls them, as `std::push` if the root declares a `push`.
+`Checked::is_library` tells their instances from functions without a declaration.
+
+`Expr::Index` and `Place::Index` take a `Vec` as they take an array. The interpreter and the
+lowering check the index against the length. `Vec::empty()` is refused (L0214) for a type of more
+than 4,096 parts, as a variant is. A property cannot take a `Vec` as an input.
+
 A contract clause that reads a parameter which the body shadows is evaluated under a
 renamed copy of it. `contract::enforce` renames a binding of that name in a `match` of the
 clause as well, so the binding still hides the parameter in its arm.
@@ -461,7 +474,8 @@ has one label for all its elements: array indices are public (see below), so
 per-element labels would rarely help. A variant value also has one label, which covers
 its payload and which variant it is, since the choice of the variant may depend on
 the same secret. A payload type with a `secret` field makes the whole value secret, and
-`declassify` does not release such a field (E11), so no such value can be matched. Every
+`declassify` does not release such a field (E11), so no such value can be matched. A `Vec`
+has one label with its length too. Every
 operator joins the labels of its operands. The result of a `match` joins the labels of its
 arms and its subject. A **sink** demands a public operand:
 
@@ -473,6 +487,7 @@ arms and its subject. A **sink** demands a public operand:
 | `for` bounds | loop count | `Stmt::For` |
 | `assert` condition | failure is a `REVERT` or a trap, visible | `Stmt::Assert` |
 | array or `bytes` index, read or store | bounds-check `JUMPI` and the memory address | `bounds_check_read`/`_write` |
+| a `Vec` that is indexed, read or store | bounds-check `JUMPI` on its length | `bounds_check_bytes_read` |
 | slice bounds `b[lo..hi]` | bounds check and copy length | `TRAP_SLICE_OUT_OF_BOUNDS` |
 | either operand of `/`, `%` | divisor: the #174 zero check; dividend: host time (§1) | `DIV`, `MOD` |
 | shift amount of `<<`, `>>` | static gas, but host time depends on the amount (§1) | `SHL`, `SHR` |

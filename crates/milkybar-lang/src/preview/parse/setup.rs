@@ -1,6 +1,6 @@
 use milkybar_source::scan::TokenKind;
 
-use super::{Parser, builtin, unsupported};
+use super::{PERSISTENT, Parser, builtin, unsupported};
 use crate::ast::{Expr, Stmt, Type};
 use crate::codes;
 use crate::preview::{BindingKind, Declaration, Local, Role, RoleRef, SetupItem};
@@ -95,10 +95,13 @@ impl Parser<'_> {
         if let TokenKind::Ident(word) = self.kind()
             && matches!(word.as_str(), "state" | "fn")
         {
-            return Err(unsupported(
-                &format!("a `{word}` declaration in a role"),
-                at,
-            ));
+            let error = unsupported(&format!("a `{word}` declaration in a role"), at);
+            return Err(if word == "state" {
+                (error.with_note(PERSISTENT, None))
+                    .with_help("bind the value with `let mut` in a step to keep it for one session")
+            } else {
+                error
+            });
         }
         Err(self.syntax("`let`, `secret`, `public`, `nonce` or `knows`"))
     }

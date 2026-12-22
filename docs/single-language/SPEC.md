@@ -14,7 +14,7 @@ This is the reference for implementing the unified language. It defines what a p
 | Role helpers and communication | [Effect vocabulary](#effect-vocabulary), [stateful helpers](#stateful-helpers), [messages](#message-and-storage-lifetimes) | C19–C26 |
 | Labels, built-ins and buffers | [Secrecy labels](#secrecy-labels), [built-in functions](#built-in-functions), [byte buffers](#byte-buffers) | C90–C99 |
 | Mathematical libraries | [Supported domains](#supported-mathematical-domains), [rings and fractions](#rings-and-fractions), [linear algebra](#vectors-and-matrices), [polynomials](#polynomials) | C27–C36 |
-| Property coverage and composition | [Claims](#choose-the-scope-of-a-claim), [dispatch](#one-event-at-a-time), [diagnostics](#required-diagnostics) | C37–C42, C160 |
+| Property coverage and composition | [Claims](#choose-the-scope-of-a-claim), [dispatch](#one-event-at-a-time), [diagnostics](#required-diagnostics) | C37–C42, C160, C162, C163 |
 | Widths, role families, sampling and formats | [Draft 0.3 decisions](#draft-03-decisions) | C43–C62, C150 |
 | Generics, operators, groups and encodings | [Constant parameters](#constant-parameters) to [canonical encodings](#canonical-encodings) | C63–C79, C148, C149, C166 and [the three complete programs](#three-complete-programs) |
 | Secrecy codes | [Sequential labels](#labels-in-sequential-protocols), [codes](#codes-for-the-label-checks) | C101–C110 |
@@ -274,6 +274,12 @@ fn was_accepted(d: Decision) -> bool {
 | A match with the declined arm deleted | Non-exhaustive match, identify `Declined` |
 
 **T5. Target.** A bounded collection `Vec<T, N>` has runtime length from 0 through N and a compile-time maximum N. `Vec::empty()` takes its type from context. `push(xs, value)` returns `Result<Vec<T, N>, CapacityError>`. At capacity it returns an error and leaves the input unchanged. `get(xs, i)` returns `Option<T>`. Direct indexing outside the current length traps. Never expose unused capacity as elements.
+
+- `CapacityError` is the library type `enum CapacityError { Full }`.
+- The index of `get` is a `u64`. `xs[i]` takes any unsigned integer, as an array does. `xs[i] = v;` replaces an element of a mutable binding under the same check and never changes the length. A constant index of N or more is a source error.
+- `==` compares the lengths and the elements. Two equal collections are equal whatever they held before.
+- A collection has one label for the whole, which covers its length (E10). Direct indexing, `push` and `get` all check the length, so a secret collection reaches a sink in each of them. The public lengths of E9 are those of arrays and buffers. `len` takes no `Vec`.
+- `Vec`, `CapacityError`, `push` and `get` need no import. Like `Option`, they are not reserved. A declaration of a module hides them there.
 
 ### Wide integers
 
@@ -761,7 +767,7 @@ Literals, constants, tables, `target_isa()` and every length are public. In part
 
 A parameter of an executed entry or a test input without a label is public. An entry result without a label may still be secret. Record that label with the entry, and reject the entry if the artifact format has no place for it. Returning the value is no release.
 
-**E10. Target.** An operation on a secret operand has a secret result, except as stated in E9 and E11. A call follows the called body, so its result is secret only if a secret argument reaches it or a declared label says so. Track each field of a structure separately. An array, a `bytes` value and a variant value, including which variant it is, each have one label for the whole. Storing one secret element therefore makes every element secret.
+**E10. Target.** An operation on a secret operand has a secret result, except as stated in E9 and E11. A call follows the called body, so its result is secret only if a secret argument reaches it or a declared label says so. Track each field of a structure separately. An array, a `bytes` value, a `Vec` with its length and a variant value, including which variant it is, each have one label for the whole. Storing one secret element therefore makes every element secret.
 
 A local variable has one label in the whole function. It is secret if any assignment to it stores a secret, before or after the use and in any iteration of a loop. Overwriting it with a public value does not make it public. A `public` annotation holds until the end of the variable's scope, also after an inner block declares another variable with the same name.
 
@@ -771,7 +777,7 @@ A secret must not influence control flow, an address, a trap or running time. Re
 |---|---|---|
 | Condition of `if`, subject of `match`, left operand of `&&` and `\|\|`, bound of a `for` | L0401 | `select`, or a mask from `b as u256` |
 | Condition of `assert` | L0408 | Release the condition under E11 |
-| Index of a read or an assignment, bound of a slice | L0403 | Read every element under a mask |
+| Index of a read or an assignment, bound of a slice, a `Vec` that is indexed | L0403 | Read every element under a mask |
 | Either operand of integer `/` and `%` | L0404 | A field type |
 | Divisor of a field `/`, operand of `inv` | L0427 | `try_inv` |
 | Amount of `<<` and `>>`, either operand of `<`, `<=`, `>`, `>=` | L0405 | A public amount, a borrow mask |
@@ -3289,6 +3295,8 @@ Use each case as a separate test. Unless stated otherwise each mutation starts f
 | C41 | Target · T4 | Remove the Declined match arm | Non-exhaustive match naming the missing variant |
 | C42 | Target · O3 | Pass a two-coordinate argument to the three-column example across a module boundary | Primary argument site, related matrix declaration, both dimensions |
 | C160 | Target · T2, R6 | Send `None` and `Some(7)` as `Option<u8>`, then `Ok(7)` and `Err(258)` as `Result<u8, u16>`. Deliver the index 2 for each type. | `00 00 00 00`, `00 00 00 01 07`, `00 00 00 00 07` and `00 00 00 01 01 02`. Index 2 rejects. |
+| C162 | Target · T5 | Push two values to an empty `Vec<T, 2>`, then a third. Call `get` and index at the last element and at the length. Push to a `Vec<T, 0>`. | The third push gives `Err(CapacityError::Full)` and its input is unchanged. `get` gives the last element, then `None`. Indexing gives the last element, then traps. The last push gives the same error. |
+| C163 | Target · T5, R6 | Send an empty `Vec<u16, 3>` and one with 258 and 7. Then deliver a count of 4, a count of 2 with one and a half elements, and a byte after the last element. | `00 00 00 00` and `00 00 00 02 01 02 00 07`. The other three reject before the receiver computes. |
 
 ### Source text cases
 

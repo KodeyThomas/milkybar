@@ -29,6 +29,7 @@ use crate::wide::{DEFAULT_INTEGER_BITS, Wide, WideInt};
 use generic::{Argument, Binding, Instance, StructInstance};
 pub(crate) use generic::{NamedInstance, no_arguments};
 use length::Item;
+pub(crate) use variant::EMPTY;
 
 pub const MAX_CONST_WORDS: u64 = 1 << 16;
 
@@ -2548,10 +2549,9 @@ impl<'a, N: Size> Checker<'a, N> {
             }
             ast::Place::Index { base, index, span } => {
                 let (base, bty) = self.check_place(base, scope, edges)?;
-                let elem = match &bty {
-                    Type::Array(elem, _) => (**elem).clone(),
-                    Type::Bytes => Type::U(Bits::B8),
-                    _ => {
+                let elem = match self.element(&bty) {
+                    Some(elem) => elem,
+                    None => {
                         self.errors.push(Diagnostic::error(
                             codes::TYPE_MISMATCH,
                             format!("cannot index into `{}`", self.type_str(&bty)),
@@ -2848,10 +2848,9 @@ impl<'a, N: Size> Checker<'a, N> {
                     return None;
                 }
                 self.check_const_index(&index, &bty);
-                let ty = match &bty {
-                    Type::Array(elem, _) => (**elem).clone(),
-                    Type::Bytes => Type::U(Bits::B8),
-                    _ => {
+                let ty = match self.element(&bty) {
+                    Some(elem) => elem,
+                    None => {
                         self.errors.push(Diagnostic::error(
                             codes::TYPE_MISMATCH,
                             format!("cannot index into `{}`", self.type_str(&bty)),
@@ -3273,10 +3272,26 @@ impl<'a, N: Size> Checker<'a, N> {
         }
     }
 
+    fn element(&self, ty: &Type<N>) -> Option<Type<N>> {
+        match ty {
+            Type::Array(elem, _) => Some((**elem).clone()),
+            Type::Bytes => Some(Type::U(Bits::B8)),
+            Type::Struct(id) => self.structs[*id].vector().map(|(elem, _)| elem.clone()),
+            _ => None,
+        }
+    }
+
+    fn capacity<'t>(&'t self, ty: &'t Type<N>) -> Option<&'t N> {
+        match ty {
+            Type::Array(_, len) => Some(len),
+            Type::Struct(id) => self.structs[*id].vector().map(|(_, capacity)| capacity),
+            _ => None,
+        }
+    }
+
     fn check_const_index(&mut self, index: &ir::Expr<N>, base: &Type<N>) {
         if self.instance.is_none()
-            && let Type::Array(_, n) = base
-            && let Some(n) = n.known()
+            && let Some(n) = self.capacity(base).and_then(Size::known)
             && let Some(i) = self.known_integer(index)
             && i >= Integer::from(n)
         {

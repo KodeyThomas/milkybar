@@ -62,6 +62,10 @@ pub(crate) const VALUE: &str = "value";
 
 pub(crate) const VARIANT: &str = "<variant>";
 
+pub(crate) const LENGTH: &str = "<length>";
+
+pub(crate) const ITEMS: &str = "<items>";
+
 pub(crate) const OPTION: &str = "Option";
 
 pub(crate) const STD_OPTION: &str = "std::Option";

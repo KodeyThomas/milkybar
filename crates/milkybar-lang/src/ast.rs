@@ -183,6 +183,12 @@ pub struct StructDef {
     pub span: Span,
 }
 
+impl StructDef {
+    pub(crate) fn is_vector(&self) -> bool {
+        (self.fields.first()).is_some_and(|(name, ..)| name == crate::LENGTH)
+    }
+}
+
 #[derive(Debug, Clone)]
 pub struct FieldDecl {
     pub name: String,

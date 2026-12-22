@@ -425,6 +425,10 @@ its variants. The transcript shows the bytes sent. The build manifest records th
 gives the length in the buffers as `len`. A build whose manifest has an unknown encoding is
 `unsupported`. An `enum` cannot be drawn.
 
+A `Vec<T, N>` is sent as its number of elements in four big-endian bytes, followed by those
+elements alone. A delivery with a number over N, or with too few or too many bytes, is rejected.
+The manifest records it as `vec(E; N)`. A `Vec` cannot be drawn.
+
 An entry of a role holds its state, its draws and the messages it receives or sends in the
 stack words of one frame, 32 bytes to a word. If they do not fit the profile, `check --all`,
 `build` and `run` stop at `verify` as `limited`. The error names the entry, the words it needs,
@@ -464,6 +468,28 @@ Every variant has exactly one arm, there is no wildcard, and all arms have one t
 `Option::None` and `Option::Some(x)`, and `Result<T, E>`, with `Result::Ok(x)` and
 `Result::Err(e)`, need no declaration or import. An `Err` rejects nothing by itself.
 A variant value has one label for the whole, so a `match` on a secret is `L0401`.
+
+`Vec<T, N>` holds from 0 to N values. `Vec::empty()` takes its type from the context.
+`push(xs, value)` gives `Result::Ok` with the longer collection, or
+`Result::Err(CapacityError::Full)`, and never changes `xs`. `get(xs, i)` gives an `Option<T>`:
+
+```text
+fn first_two(a: u8, b: u8) -> Vec<u8, 2> {
+    let none: Vec<u8, 2> = Vec::empty();
+    return match push(none, a) {
+        Result::Ok(one) => match push(one, b) {
+            Result::Ok(two) => two,
+            Result::Err(full) => one,
+        },
+        Result::Err(full) => none,
+    };
+}
+```
+
+`xs[i]` and `xs[i] = v;` trap from the length on. A `Vec` and its length have one label, so a
+secret one cannot be indexed (`L0403`) or passed to `push` or `get` (`L0402`). `len` takes no `Vec`.
+
+A role has no persistent fields yet. `state` and `set` are `unsupported`.
 
 `bytes` is a buffer of any length, for functions, tests and constants: `b"\x01ab"`, `b[i]`,
 `b[lo..hi]`, `a + b`, `len(b)`, `==` and `b[i] = v;`. An index or a slice out of bounds traps.

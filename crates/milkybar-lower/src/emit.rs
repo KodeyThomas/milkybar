@@ -1396,6 +1396,16 @@ impl<'a> FuncEmitter<'a> {
                     self.op(opcode::ADD);
                     self.op(opcode::MLOAD8);
                     Ok(())
+                } else if let Some(stride) = self.vector_stride(&base_ty) {
+                    self.eval_expr(base)?;
+                    self.eval_word(index)?;
+                    self.bounds_check_bytes_read(*span);
+                    self.vector_offset(stride);
+                    self.op(opcode::ADD);
+                    if self.is_scalar(ty) {
+                        self.op(opcode::MLOAD);
+                    }
+                    Ok(())
                 } else {
                     Err(unsupported(*span, "array or bytes index"))
                 }
@@ -2177,6 +2187,21 @@ impl<'a> FuncEmitter<'a> {
         self.words(ty).unwrap_or(1)
     }
 
+    fn vector_stride(&self, ty: &Type) -> Option<u64> {
+        let Type::Struct(id) = ty else {
+            return None;
+        };
+        let (elem, _) = self.program().structs[*id].vector()?;
+        Some(self.stride(elem))
+    }
+
+    fn vector_offset(&mut self, stride: u64) {
+        self.push_u64(self.byte_offset(stride));
+        self.op(opcode::MUL);
+        self.push_u64(WORD_BYTES);
+        self.op(opcode::ADD);
+    }
+
     fn store_value(&mut self, dst: u64, ty: &Type) {
         match self.words(ty) {
             Some(words) => self.copy_words(dst, words),
@@ -2282,6 +2307,15 @@ impl<'a> FuncEmitter<'a> {
                         self.push_u64(32);
                         self.op(opcode::ADD);
                         Ok(Slot::Byte)
+                    }
+                    Slot::Value(Type::Struct(id)) => {
+                        let Some((elem, _)) = self.program().structs[id].vector() else {
+                            return Err(internal("index of a structure reached emission"));
+                        };
+                        self.bounds_check_bytes_read(index.span());
+                        self.vector_offset(self.stride(elem));
+                        self.op(opcode::ADD);
+                        Ok(Slot::Value(elem.clone()))
                     }
                     _ => Err(internal("index of a non-array place reached emission")),
                 }

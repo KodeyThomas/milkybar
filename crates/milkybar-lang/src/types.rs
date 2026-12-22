@@ -254,6 +254,21 @@ impl<N> StructDef<N> {
         !self.variants.is_empty()
     }
 
+    /// The element type and the capacity of a `Vec<T, N>`. Its fields are the `u32` length and an
+    /// array of N elements, which holds zeros from the length on.
+    pub fn vector(&self) -> Option<(&Type<N>, &N)> {
+        match self.fields.as_slice() {
+            [(length, _), (_, Type::Array(elem, capacity))] if length == crate::LENGTH => {
+                Some((elem, capacity))
+            }
+            _ => None,
+        }
+    }
+
+    pub(crate) fn has_one_label(&self) -> bool {
+        self.is_enum() || self.vector().is_some()
+    }
+
     /// Whether this is the built-in `Checked<T>`, which no module can declare or construct.
     pub fn is_checked(&self) -> bool {
         self.name.starts_with("Checked<")

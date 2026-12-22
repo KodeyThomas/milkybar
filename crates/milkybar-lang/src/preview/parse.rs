@@ -133,6 +133,9 @@ fn span(s: scan::Span) -> Span {
     Span::new(s.start, s.end)
 }
 
+const PERSISTENT: &str =
+    "a role has no persistent field yet, whose value `set` would keep for the next session";
+
 fn unsupported(what: &str, at: Span) -> Diagnostic {
     Diagnostic::error(
         codes::UNSUPPORTED,

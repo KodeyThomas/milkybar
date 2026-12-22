@@ -337,7 +337,7 @@ fn sampled_words(ty: &Type, program: &ir::Program) -> Option<u64> {
         Type::Struct(id)
             if !program.structs[*id].is_checked()
                 && !program.structs[*id].distinct
-                && !program.structs[*id].is_enum() =>
+                && !program.structs[*id].has_one_label() =>
         {
             (program.structs[*id].fields.iter()).try_fold(1, |sum, (_, ty)| {
                 let sum = sum + sampled_words(ty, program)?;
