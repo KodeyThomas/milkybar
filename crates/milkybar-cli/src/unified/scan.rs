@@ -35,6 +35,7 @@ pub fn main(args: &Args) -> ! {
         Err((sources, findings)) => refuse(findings, &sources),
     };
     let sources = program.sources();
+    role_entries(&program, &mut findings);
     let Some(plan) = program.plan() else {
         let protocol = program.checked().protocol.as_ref();
         findings.push(match protocol.and_then(|p| p.handlers.first()) {
@@ -51,7 +52,6 @@ pub fn main(args: &Args) -> ! {
         });
         refuse(findings, sources)
     };
-    role_entries(&program, &mut findings);
     let errors = || {
         let found = findings.iter().map(|(_, finding)| &finding.diagnostic);
         found.filter(|d| d.severity == Severity::Error)
