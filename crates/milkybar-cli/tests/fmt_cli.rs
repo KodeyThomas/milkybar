@@ -60,7 +60,7 @@ fn stderr(out: &Output) -> &str {
 #[test]
 fn d7_3_each_file_is_formatted_or_reported_on_its_own() {
     let dir = Directory::new("each");
-    let (cut, new) = ("fn f(", "enum  Side { Left, Right }\n");
+    let (cut, new) = ("fn f(", "trait  Show {}\n");
     dir.write("ill_typed.mb", "fn f()->u64{ return  true; }");
     dir.write("orphan.mb", "import  \"missing.mb\" as m;");
     dir.write("cut.mb", cut);

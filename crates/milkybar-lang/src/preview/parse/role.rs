@@ -39,6 +39,11 @@ impl Parser<'_> {
                 let word = (self.tokens).partition_point(|t| t.span.start < value.span.end);
                 self.mark(word, TokenRole::Word);
             }
+            ExprKind::Match { subject, .. } => {
+                self.mark(self.first(start), TokenRole::Word);
+                let brace = (self.tokens).partition_point(|t| t.span.start < subject.span.end);
+                self.mark(brace, TokenRole::Arms);
+            }
             ExprKind::StructLit { name, .. } => {
                 let brace = self.first(start) + 2 * separators(name) + 1;
                 self.mark(brace, TokenRole::List);

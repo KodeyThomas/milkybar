@@ -806,6 +806,7 @@ impl Parser<'_> {
         let (name, span) = self.item_name("an enum name")?;
         let generics = self.generics()?;
         self.expect(&TokenKind::LBrace, "`{`")?;
+        self.mark_previous(TokenRole::Fields);
         let mut variants: Vec<Variant> = Vec::new();
         let mut fields = vec![(crate::VARIANT.to_string(), Type::U(Bits::B32), span)];
         loop {

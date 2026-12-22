@@ -28,7 +28,7 @@ The formatter therefore does not print the syntax tree. The tree has already los
 | Lists | If `(`, `[` or a literal's `{` ends its line, the lines inside have four more spaces, and the closing bracket returns to the indentation of the line that opened it. |
 | Blocks | `{` ends the line of its header. If the header itself continues over lines, as with `requires`, `{` has its own line. An empty block is `{}`. |
 | One-line blocks | A block that the author wrote on one line stays there if it has no comment and the line has at most 100 characters. |
-| Structure declarations | A block whose fields are laid out like statements. |
+| Structure and enum declarations | A block whose fields or variants are laid out like statements, one after each `,`. |
 | Contracts and constraints | `where`, `requires` and `ensures` are part of the header and keep the author's line breaks. |
 | Certificates | The `{` of a `by { }` is laid out like that of a literal. The `^` before an exponent has no spaces, as in `2^32: 5`. |
 | Match arms | Each arm starts a line, unless the `match` is a one-line block. |

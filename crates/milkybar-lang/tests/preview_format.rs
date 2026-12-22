@@ -1,7 +1,7 @@
 use std::fmt::Write;
 use std::path::Path;
 
-use milkybar_lang::preview::format;
+use milkybar_lang::preview::{Unformatted, format};
 use milkybar_lang::stdlib;
 use milkybar_source::scan::scan;
 
@@ -90,6 +90,26 @@ table POWERS: [u64; 4] = [
 ];
 
 struct Pair<T, const N: usize> { items: [T; N], id: Id }
+
+pub enum Shape<T> { Empty, Line(u64), Text(bytes, T) }
+
+enum Held {
+    Nothing, // no key
+    One(Pair<u8, 2>),
+}
+
+fn size(s: Shape<bool>, held: Held) -> u64
+    ensures match s { Shape::Line(n) => result == n, Shape::Empty => true, Shape::Text(b, t) => t }
+{
+    let match = 1u64;
+    return match s {
+        Shape::Empty => 0,
+        Shape::Line(n) => match (held) { Held::Nothing => n, Held::One(p) => p.items[0] as u64 },
+        // the length
+        Shape::Text(b, twice) =>
+            len(b) * (twice as u64 + match(1)),
+    };
+}
 
 pub struct Shares<const N: usize, const T: usize>
     where 1 <= T, T <= N
@@ -201,6 +221,16 @@ fn d7_1_every_token_keeps_its_spelling() {
     ] {
         statement(source, expected);
     }
+    lays_out(
+        "enum E{A,B( u8 ,[u8;2] ),}fn f(e:E)->u8{return match e{E::A=>-1,E::B(x,y)=>x>>y[0],};}",
+        "enum E { A, B(u8, [u8; 2]), }
+fn f(e: E) -> u8 { return match e { E::A => -1, E::B(x, y) => x >> y[0], }; }
+",
+    );
+    statement(
+        "return match(x){E::A=>1,\nE::B=>match(2)};",
+        "return match (x) {\n        E::A => 1,\n        E::B => match(2)\n    };",
+    );
     lays_out("import\t\"a//b.mb\"as m ;", "import \"a//b.mb\" as m;\n");
 }
 
@@ -315,7 +345,7 @@ fn f(a: u8) { // opens
 } //end
 ",
     );
-    lays_out("// a\rb\n// c", "// a\rb\n// c\n");
+    assert!(matches!(format("// a\rb\n"), Err(Unformatted::Unparsed(_))));
 }
 
 #[test]

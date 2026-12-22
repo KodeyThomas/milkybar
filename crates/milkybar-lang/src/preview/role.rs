@@ -15,4 +15,6 @@ pub enum TokenRole {
     List,
     /// The `{` of a structure declaration.
     Fields,
+    /// The `{` of the arms of a `match`.
+    Arms,
 }

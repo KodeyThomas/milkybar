@@ -52,7 +52,7 @@ impl Piece<'_> {
     }
 
     fn opens_block(&self) -> bool {
-        self.is(&TokenKind::LBrace) && self.role() != TokenRole::List
+        self.is(&TokenKind::LBrace) && !matches!(self.role(), TokenRole::List | TokenRole::Arms)
     }
 
     fn width(&self) -> usize {
@@ -110,6 +110,7 @@ enum Bracket {
 enum Shape {
     Block,
     Fields,
+    Arms,
     List,
     Flowing,
 }
@@ -123,7 +124,7 @@ struct Frame {
 
 impl Frame {
     fn is_block(&self) -> bool {
-        matches!(self.shape, Shape::Block | Shape::Fields)
+        matches!(self.shape, Shape::Block | Shape::Fields | Shape::Arms)
     }
 }
 
@@ -271,14 +272,14 @@ impl<'p, 's> Layout<'p, 's> {
             TokenKind::LBracket => self.open(at, Bracket::Square),
             TokenKind::LBrace if role == TokenRole::List => self.open(at, Bracket::Brace),
             TokenKind::LBrace => {
-                let closer = self.statement_indent();
+                let (shape, closer) = match role {
+                    TokenRole::Fields => (Shape::Fields, self.statement_indent()),
+                    TokenRole::Arms => (Shape::Arms, self.line_indent),
+                    _ => (Shape::Block, self.statement_indent()),
+                };
                 self.frames.push(Frame {
                     bracket: Bracket::Brace,
-                    shape: if role == TokenRole::Fields {
-                        Shape::Fields
-                    } else {
-                        Shape::Block
-                    },
+                    shape,
                     contents: closer + INDENT,
                     closer,
                 });
@@ -294,11 +295,14 @@ impl<'p, 's> Layout<'p, 's> {
             TokenKind::RBrace => {
                 let mut braces = self.frames.iter().rev();
                 let brace = braces.find(|f| f.bracket == Bracket::Brace);
-                self.starts = brace.is_some_and(Frame::is_block);
+                self.starts =
+                    brace.is_some_and(|f| matches!(f.shape, Shape::Block | Shape::Fields));
                 self.close(Bracket::Brace);
             }
             TokenKind::Semicolon => self.starts = self.top().shape == Shape::Block,
-            TokenKind::Comma => self.starts = self.top().shape == Shape::Fields,
+            TokenKind::Comma => {
+                self.starts = matches!(self.top().shape, Shape::Fields | Shape::Arms);
+            }
             TokenKind::Lt if role == TokenRole::Angle => self.frames.push(Frame {
                 bracket: Bracket::Angle,
                 shape: Shape::Flowing,
