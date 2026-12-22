@@ -132,13 +132,13 @@ fn a_replay_names_the_line_of_a_unified_root_or_of_the_generated_text() {
 }
 
 const RESERVED: &str = "protocol Echo {
-    group hash = Ristretto255;
-    role String { secret x = random(Scalar); public random = x * hash; }
+    group Bool = Ristretto255;
+    role String { secret x = random(Scalar); public random = x * Bool; }
     role B { knows String.random; }
-    step B { String { nonce k = random(Scalar); let Counter = k * hash; } String -> B: Counter; }
-    step inv { B { let be_bytes = random(Scalar); } B -> String: be_bytes; }
-    step last { String { let s = k + be_bytes * x; } String -> B: s; }
-    verify B { assert s * hash == Counter + be_bytes * random; }
+    step B { String { nonce k = random(Scalar); let Counter = k * Bool; } String -> B: Counter; }
+    step inv { B { let Point = random(Scalar); } B -> String: Point; }
+    step last { String { let s = k + Point * x; } String -> B: s; }
+    verify B { assert s * Bool == Counter + Point * random; }
 }";
 
 #[test]
@@ -146,7 +146,7 @@ fn a_unified_root_keeps_its_names_in_reports_and_scripts() {
     let root = temporary("reserved.mb", RESERVED);
     let fuzz = |args: &[&str]| run(&[&["fuzz", &root, "--unified"], args].concat());
     for (role, targets) in [
-        ("String", "inv.be_bytes (Scalar)"),
+        ("String", "inv.Point (Scalar)"),
         ("B", "B.Counter (Point), last.s (Scalar)"),
     ] {
         let o = fuzz(&["--role", role, "--iterations", "30"]);
@@ -154,7 +154,7 @@ fn a_unified_root_keeps_its_names_in_reports_and_scripts() {
         let head = format!("fuzz Echo role {role} seed 0x0: {targets}\n");
         assert!(stdout(&o).starts_with(&head), "{}", stdout(&o));
     }
-    let replayed = temporary("reserved.txt", &script("String", "inv.be_bytes", "01"));
+    let replayed = temporary("reserved.txt", &script("String", "inv.Point", "01"));
     let o = fuzz(&["--replay", &replayed]);
     std::fs::remove_file(&replayed).ok();
     std::fs::remove_file(&root).ok();
