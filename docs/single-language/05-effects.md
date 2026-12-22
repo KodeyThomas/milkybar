@@ -21,7 +21,7 @@ Permit a role to call an ordinary function only when its behaviour is understood
 
 1. Add a summary to each resolved function. Record effects with their source sites, then propagate through direct calls in dependency order. Keep existing recursion rejection. Unknown imported effects are an error in a restricted context.
 2. Check summaries where a function is used. A disallowed call points to the call site and the first operation requiring permission, including across an import.
-3. Preserve separate [secrecy checks](../../crates/milkybar-lang/src/secrecy.rs). Pure computation can still depend on a secret. Public visibility of a function never makes its result public. Move the [label checks for sequential protocols](SPEC.md#labels-in-sequential-protocols) to the typed program with their existing cases before removing the [analyzer](../../crates/milkybar-core/src/analyzer.rs) that enforces them now.
+3. Preserve separate [secrecy checks](../../crates/milkybar-lang/src/secrecy.rs). Pure computation can still depend on a secret. Public visibility of a function never makes its result public. Keep the existing [analyzer](../../crates/milkybar-core/src/analyzer.rs) for the [label checks of sequential protocols](SPEC.md#labels-in-sequential-protocols), as the [Secrecy family](01c-legacy-retirement.md#protocols) plans.
 4. After the pure subset ships, add private role helpers with `effects(state)` and `effects(time)`. Bind the current instance when entering the helper. Keep transport, draws and scheduling explicit in protocol code. The [Tickets example](SPEC.md#stateful-helpers) defines the rollback boundary.
 
 ## Draws in handlers
