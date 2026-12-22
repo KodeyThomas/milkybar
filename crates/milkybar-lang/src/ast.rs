@@ -1,4 +1,5 @@
 use crate::int::IntType;
+use crate::integer::Integer;
 use crate::span::Span;
 use crate::types::{Bits, ByteOrder, Label, Variant};
 use crate::u256::U256;
@@ -7,6 +8,11 @@ use crate::u256::U256;
 pub enum Type {
     U(Bits),
     I(Bits),
+    /// `UInt<bits>` or `Int<bits>`.
+    Sized {
+        signed: bool,
+        bits: Length,
+    },
     Bool,
     Bytes,
     Unit,
@@ -390,6 +396,13 @@ impl BinOp {
         }
     }
 
+    pub(crate) fn needs_unsigned(self) -> bool {
+        matches!(
+            self,
+            Self::Shl | Self::Shr | Self::BitAnd | Self::BitOr | Self::BitXor
+        )
+    }
+
     pub(crate) fn is_comparison(self) -> bool {
         self.compare(&(), &()).is_some()
     }
@@ -410,7 +423,7 @@ impl BinOp {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Expr {
     Int {
-        value: U256,
+        value: Integer,
         ty: Option<IntType>,
         span: Span,
     },

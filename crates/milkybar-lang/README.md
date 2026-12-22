@@ -89,10 +89,12 @@ const BYTES: usize = word_bits(ORDER) / 8;
 fn encode(x: u256) -> [u8; BYTES] { .. }
 ```
 
-- The value of a `usize` constant, and a length that uses either function, is
-  computed over the exact integers with `+ - * / %`. A step may be negative or
-  larger than `u64`; only the result must fit. The constants in it may have
-  different widths.
+- The value of a `usize` constant, a length that uses either function, a field
+  modulus and the entries of its certificate are computed over the exact
+  integers with `+ - * / %`. A step may be negative or larger than `u64`; only
+  the result must fit. The constants in it may have different widths.
+- An expression that expands to more than 1,024 terms, or whose numbers need
+  more than 262,144 bits in total, is L0214.
 - The operands of `/`, `%`, `bit_len` and `word_bits(n)`'s `n - 1` must not be
   negative, and a divisor must not be zero.
 - In any other expression a `usize` constant is a `u64`.
@@ -108,6 +110,57 @@ The check settles constants on demand only for lengths written as expressions.
 It orders the constants and structs such a length needs with an iterative
 walk, which also finds the cycles, and evaluates everything else in source
 order, so a program with only literal lengths is checked as it always was.
+
+## Wide integers
+
+`UInt<B>` and `Int<B>` are the unsigned and the signed integers of B bits, in
+both frontends (T6 to T8 of the unified language specification):
+
+```text
+const WIDTH: usize = 512;
+const LIMIT: UInt<WIDTH> = (1 << 300) - 1;
+
+fn total(sum: UInt<512>, delta: u64) -> UInt<512> { return sum + (delta as UInt<512>); }
+fn double<const B: usize>(x: UInt<B>) -> UInt<B> { return x + x; }
+```
+
+- B is 8, 16, 32, 64, 128 or a multiple of 256, written as a constant expression
+  under the rules of an array length. Up to 256 bits the type is another name
+  for `uN` or `iN`, so `UInt<256>` is `u256`. `u512` is not a type.
+- `UInt` and `Int` cannot be declared (L0202), as `Checked` cannot.
+- There is no suffix above 256 bits. A literal takes the type its context
+  expects, and may have up to 65,536 bits. In a unified file a hexadecimal
+  literal needs a suffix, so a constant above 256 bits is written in decimal.
+- Operators, casts, the `checked_*` and `saturating_*` functions, `select` and
+  the secrecy rules are those of `uN` and `iN`. An overflow is a trap, or L0420
+  in a constant. It never gives a wider type.
+- `as` keeps the value or traps, so the `Int<1024>` value -1 has no `UInt<1024>`.
+- An index, a slice bound, a shift amount and the bounds of a `for` loop may be
+  wide. An index or an amount must be unsigned.
+
+A width is checked before any value of its type is evaluated:
+
+| Code | The width |
+|---|---|
+| L0203 | is missing, as in `x: UInt` |
+| L0204 | is a type, as in `UInt<UInt<8>>` |
+| L0205 | is one that no integer type has, such as 257 |
+| L0207 | is followed by a second argument |
+| L0214 | is above `max_integer_bits`; the message gives the bits requested and the limit |
+
+A width that is not a constant of an unsigned type has the codes of a bad length.
+
+`max_integer_bits` is the most bits that an integer type, a field modulus or a
+`nat` argument may have. A profile sets it, and the caller passes it to
+`preview::check_within` or `compile_within`. The other entry points use
+`wide::DEFAULT_INTEGER_BITS`, 4,096. No profile allows more than
+`wide::MAX_INTEGER_BITS`, 65,536.
+
+`wide.rs` holds the range and the arithmetic of these types over the exact
+integers of `integer.rs`. A value counts as B / 256 words towards the budget for
+constants and the memory of the interpreter. The interpreter also charges a
+product or a quotient for the square of that number, and a power, an inverse or
+a root for the products it takes.
 
 ## Type and constant parameters
 
@@ -135,13 +188,14 @@ fn reduce<const M: nat>(x: u256) -> u256 where M >= 2 { return x % M; }
   `==`, and neither has a type that contains one. Bounds, traits and `impl`
   blocks are not supported yet.
 - A `usize` parameter is a `u64` in an ordinary expression. A `nat` parameter
-  is an exact number of at most 4,096 bits, and acts as an unsuffixed literal:
+  is an exact number of at most `max_integer_bits` bits, and acts as an unsuffixed literal:
   it takes the integer type of its context and is an error without one.
 - A call fixes the parameters from its operands, then from the expected result.
-  Only a parameter that stands alone as a type, a length or an argument is
-  fixed, so `N + 1` fixes nothing. An operand counts if it has a type without
-  its context (`check/shape.rs`). An unsuffixed literal has none, so `id(5)` is
-  an error where nothing expects a type, and `poly([1, 2])` gives only N.
+  Only a parameter that stands alone as a type, a length, an integer width or an
+  argument is fixed, so `N + 1` fixes nothing. An operand counts if it has a type
+  without its context (`check/shape.rs`). An unsuffixed literal has none, so
+  `id(5)` is an error where nothing expects a type, and `poly([1, 2])` gives only
+  N.
   `reduce::<12>(x)` and `poly::<u8, 2>([1, 2])` write every argument. A
   structure literal takes them from the expected type or from its fields.
 - An operand of `==` without a type of its own takes the type of the other one.
@@ -166,6 +220,7 @@ type of a size is a parameter of `Type`, of the typed IR and of the checker:
 2. With `u64`, it checks the rest of the program again and collects the
    instances it needs. Each body is then checked with its arguments, which
    evaluates every constant expression as it is written, not as it was simplified.
+   The fields come from the first pass, which has proven their moduli.
 
 Only the second pass gives a program, so the interpreter and the lowering see
 ordinary functions and structures, named `mul<3, 4>` and `Poly<u64, 6>`. One
@@ -181,10 +236,10 @@ use outside a generic function, with a note for each generic item on the way:
 |---|---|
 | L0204 | gives a type for a constant or a constant for a type |
 | L0201 | needs two instances that are written alike, which takes a structure called `u8` or a module path with a comma |
-| L0205 | gives a negative or too large length, argument or literal |
+| L0205 | gives a negative or too large length, argument or literal, or a width that no integer type has |
 | L0207 | has the wrong number of arguments |
 | L0213 | leaves a parameter open |
-| L0214 | needs more than 4,096 instances, types nested more than 64 levels deep, a constant of more than 4,096 bits or type arguments of more than 16,384 characters |
+| L0214 | needs more than 4,096 instances, types nested more than 64 levels deep, a constant or an integer type of more than `max_integer_bits` bits or type arguments of more than 16,384 characters |
 | L0215 | makes a `where` predicate false |
 
 A generic structure is one level deeper than the deepest of its type arguments
@@ -1080,7 +1135,7 @@ operation cannot overflow:
 | `x as uM` | `bits(x)` |
 | `declassify(x, ..)` | `bits(x)` (M4: it is the identity, so qualifiers leave the bytecode unchanged) |
 | any `bool` expression | 1 |
-| `iN` expression that may be negative | 256 |
+| `iN` expression that may be negative | 256, or B for an `Int<B>` above 256 bits |
 | local | the join over every `let`, every assignment and, for a loop variable, the end bound; iterated to a fixpoint per function |
 | anything else (`-`, `~`, calls, fields, indices) | the type width |
 
@@ -1088,7 +1143,9 @@ Every result is capped at the type width. `a + b` needs no check when
 `max(bits) < N`, `a * b` when `bits(a) + bits(b) <= N`, and `x as uM` when
 `bits(x) <= M`. `-` is never elided by bit lengths. For signed types only a cast
 is elided: `x as iM` when `bits(x) < M`, and `iN as iM` when `N <= M`. A bound of
-256 on an `iN` means the sign is unknown, so `iN as u256` keeps its check. The analysis is
+256 on an `iN` means the sign is unknown, so `iN as u256` keeps its check.
+`UInt<B>` and `Int<B>` follow the same rules with B for N. A local of such a type
+whose bound still grows after 256 passes gets its type width. The analysis is
 flow-insensitive per function. It is about 150 lines in the prototype, and it
 is sound because every rule is an upper bound. The rules are normative (decision
 5) because WS14 depends on them (§3): an operation the bounds prove is
@@ -1142,8 +1199,8 @@ A `field` declaration introduces a nominal type. Two declarations with the same
 modulus are different types. The modulus is an integer constant expression
 (literal or `const`). The checker requires:
 
-- `m` odd, `3 <= m < 2^256`. This is the precompile's descriptor rule (VM
-  README §3).
+- `m` odd and at least 3. Below 2^256 this is the precompile's descriptor rule (VM
+  README §3). §4.6 covers a larger `m`.
 - **`m` prime, and proven so** at compile time (decision 8). For `m < 2^64`
   the test is a proof: deterministic Miller-Rabin with Sinclair's 7 bases.
   Above 2^64, `m` must either be on a built-in list of standard primes, or
@@ -1161,7 +1218,7 @@ modulus are different types. The modulus is an integer constant expression
   by Euler's criterion. A search over `2..2^16` finds it for every modulus
   in the repository; failing it is L0426.
 
-The checker also computes the Montgomery constants `n0 = -m^-1 mod 2^64`,
+For `m < 2^256` the checker also computes the Montgomery constants `n0 = -m^-1 mod 2^64`,
 `R mod m` and `R^2 mod m` (R = 2^256). The libraries hold these today as
 hand-written `P_N0`, `P_R2`, `L_N0` and the like, checked by self-tests. Those
 constants and self-tests go away.
@@ -1177,7 +1234,7 @@ brings generics, `Fp<M>` can be added as sugar for a declaration.
 
 #### 4.2 Values, operators and built-ins
 
-A field value is one word, always canonical (`0 <= v < m`). That is a type
+A field value is always canonical (`0 <= v < m`), and one word for `m < 2^256`. That is a type
 invariant, so no operation needs a range check, and #178's group C (`a >= L
 || b >= L` on secrets) disappears.
 
@@ -1189,9 +1246,9 @@ invariant, so no operation needs a range check, and #178's group C (`a >= L
 | `inv(a)` | `a^-1`; traps if `a = 0` | `F_INV` | as above |
 | `try_inv(a)` | `Checked<Fe>`, `{ false, 0 }` for 0 | `F_INV`, status as `ok` | constant time |
 | `sqrt(a)` | `Checked<Fe>`: the even root, `{ false, 0 }` for a non-square (`F_SQRT`'s semantics) | `F_SQRT` with the declaration's `z` | constant-time Tonelli-Shanks, or the closed forms for `m = 3 mod 4` and `5 mod 8` |
-| `pow(a, e: u256)` | `a^e`, `0^0 = 1` | `F_POW` | a fixed 256-step ladder |
+| `pow(a, e)`, `e` of any unsigned type | `a^e`, `0^0 = 1` | `F_POW` for `e: u256` | a fixed 256-step ladder |
 | `a == b`, `a != b` | equality of the values | `EQ` | `EQ` (on Montgomery words, §4.4) |
-| `select(c: bool, a, b)` | `a` if `c`, else `b`, for any one-word type (fields and integers); branch-free, so `c` may be secret | `ct_select` over the 0/1 word | the same |
+| `select(c: bool, a, b)` | `a` if `c`, else `b`, for `bool`, a field or an unsigned integer; branch-free, so `c` may be secret | `ct_select` over the 0/1 word | the same |
 | `<`, `%`, `&`, shifts, `+%`, `~` | not defined (L0424) | | |
 | unsuffixed literal where an `Fe` is expected, `const X: Fe = ...` | the value; L0425 if it is `>= m` | constant | constant (pre-converted) |
 
@@ -1215,10 +1272,11 @@ Each conversion is an associated built-in of the field type. The path syntax
 | Built-in | Result | Notes |
 |---|---|---|
 | `Fe::from_u256(x)` | `Checked<Fe>`; `ok` iff `x < m` | canonical check, branch-free (`borrow_mask`) |
-| `Fe::reduce(x: u256)` | `x mod m` | branch-free. When `2^256 / m` is small (every curve modulus here: at most 3 for `2^255 - 19`), that many masked subtractions. Otherwise a Barrett reduction with checker-computed constants. This holds at both ISAs, since no precompile reduces a non-canonical operand. It is #178's `ct_reduce` (group B) |
+| `Fe::reduce(x)`, `x` of any unsigned type | `x mod m` | branch-free. When `2^256 / m` is small (every curve modulus here: at most 3 for `2^255 - 19`), that many masked subtractions. Otherwise a Barrett reduction with checker-computed constants. This holds at both ISAs, since no precompile reduces a non-canonical operand. It is #178's `ct_reduce` (group B) |
 | `Fe::reduce_wide(lo: u256, hi: u256)` | `(hi * 2^256 + lo) mod m` | branch-free: `reduce(hi) * (2^256 mod m) + reduce(lo)`, which is one `F_MUL` and one `F_ADD` at isa 2. Replaces `mb_scalar_wide`, `ed25519_mod_l_64` and `mbg_scalar_from_wide` |
 | `Fe::from_le_bytes(b: [u8; K])`, `Fe::from_be_bytes` | `Checked<Fe>`; `ok` iff the integer is `< m` | **the canonical check**: non-canonical encodings (`S >= L` in Ed25519, `r >= N` in ECDSA, `x >= P` in a point encoding) are rejected, never reduced. `K = ceil(bits(m) / 8)`, so 32 for every current field and 2 for `q = 3329` |
 | `Fe::reduce_le_bytes(b: [u8; 2K])`, `Fe::reduce_be_bytes` | wide reduction from bytes | hash-to-scalar, RNG draws |
+| `Fe::value(x)` | the canonical integer | a `u256` for `m < 2^256`, otherwise a wider type (§4.6) |
 | `to_u256(x)` | the canonical integer | a free built-in resolved by the argument's type, like `len` (decision 11) |
 | `to_le_bytes(x)`, `to_be_bytes(x)` | `[u8; K]` | canonical encoding |
 
@@ -1269,6 +1327,32 @@ test for zero, and so are sinks for a secret operand:
 
 `from_*` computes its canonical flag branch-free. Branching on the flag of a
 secret input is the ordinary `if` sink.
+
+#### 4.6 Moduli above 256 bits
+
+A modulus may have as many bits as an [integer type](#wide-integers) (M22 of the
+unified language specification):
+
+```text
+field P384 = 19701170938771641135422761257197133105078663893908567237058111856321074566568481366767087401376662156823744947346407
+    by { 2: 3, 3^228: 5, 7: 2, 231589: 2 };
+
+fn canonical(x: P384) -> UInt<512> { return P384::value(x); }
+```
+
+- The rules of §4.1 hold at every size. The built-in list ends at 256 bits, so a
+  larger modulus always needs a certificate. A modulus above `max_integer_bits`
+  is L0214, which is reported before the certificate is checked.
+- A value takes `word_bits(m) / 256` words of storage and `K = ceil(bits(m) / 8)`
+  bytes in its encoding. The 384-bit field above has 2 words and 48 bytes.
+- `F::value(x)` is a `UInt<word_bits(m)>`, which is `u256` for a modulus of at most
+  256 bits.
+- `F::reduce(x)` and the exponent of `pow(a, e)` take any unsigned type, for a field
+  of any size. An unsuffixed literal there is a `u256`.
+- `to_u256`, `F::from_u256` and `F::reduce_wide` name `u256` and are L0424 for a
+  larger modulus. Use `F::value`, `F::reduce` and the byte functions instead.
+
+The other operators, functions and secrecy rules of this section do not change.
 
 ### 5. Migration of `lib/lang`
 
@@ -1456,7 +1540,7 @@ for a word comes from the type rather than from pattern-matching bytecode.
 The 18-line prototype of §5.2 is enough for symvm's M6 by itself: decision 13
 recommends landing it now and letting WS16 M9 turn it into types later.
 
-**WS20, small moduli.** The declaration takes any odd prime below 2^256, so
+**WS20, small moduli.** The declaration takes any odd prime of at least 3, so
 `field Zq = 3329;` (ML-KEM) and `field Zq = 8380417;` (ML-DSA) are fields,
 and their arithmetic is constant-time and canonical with no new rule. What
 fits and what does not:
@@ -1520,7 +1604,7 @@ error[L0425]: literal is not below the modulus of `Scalar`
 | L0421 | narrowing `as` of a constant that does not fit |
 | L0422 | an overflow check that the bounds do not prove, on a secret operand (WS14) |
 | L0423 | a field mixed with an integer or with another field |
-| L0424 | an operator that fields do not have (`<`, `%`, bit operators, shifts, `+%`); the help names the conversion |
+| L0424 | an operator that fields do not have (`<`, `%`, bit operators, shifts, `+%`), or a function that needs a modulus of at most 256 bits (§4.6); the help names the conversion |
 | L0425 | a field literal or constant not below the modulus |
 | L0426 | an invalid `field` declaration: a non-constant modulus, even, below 3, composite (the note gives the witness), above 2^64 with neither a built-in entry nor a valid certificate (the note names the failing check), or no non-residue below 2^16 |
 | L0427 | `/` or `inv` on a secret divisor (the zero test); the help suggests `try_inv` |
@@ -2588,7 +2672,7 @@ that hold the last index of its domain, keeps the low bits and reads again if th
 too large; a domain of one value reads nothing. A tuple is drawn whole before the filter
 runs, and an excluded one is not replaced. Any change to the values drawn from a stream needs
 a new sampler identifier. `Sampler::new` refuses `bytes`, `Checked<T>`, which no program can
-construct, distinct types, for which F6 lists no choices, and types of more than 65536 values,
+construct, distinct types, for which F6 lists no choices, and types of more than 65536 words,
 which would be allocated before any engine limit applies.
 
 Contracts. The `requires` and `ensures` clauses of a function (F2) are checked as `bool`
@@ -2627,14 +2711,16 @@ comments, a trailing comma in a call, and string escapes other than `\"` and
 `\\`. The Preview parser rejects them. A module that fails to parse is reported
 once, and calls through an import that failed add no further diagnostics.
 
-Types and literals. `bool`, the integers `u8` to `u256` and `i8` to `i256`, arrays `[T; N]`, `struct` and
+Types and literals. `bool`, the integers `u8` to `u256` and `i8` to `i256`,
+[`UInt<B>` and `Int<B>`](#wide-integers), arrays `[T; N]`, `struct` and
 `field` items are supported, with every operator, cast and bound that `check.rs`
 gives them. `N` is a constant expression. A
 struct belongs to its module like a function does: `alias::Name` needs `pub`, and an
 imported module may not expose a private struct in a `pub` item. Expressions come from
 the shared parser; types are read by `parser.rs` and number spellings by
 `lexer.rs`, so neither has a second grammar. A hexadecimal literal needs a type
-suffix (L3): `0x41` alone could also mean a byte.
+suffix (L3): `0x41` alone could also mean a byte. No suffix exists above 256 bits, so the
+help for such a literal asks for decimal.
 
 Type names. `type A = T;` is another name for `T` (T2). The checker resolves it once, in the
 scope of its declaration, so a local or a constant parameter where `A` is used cannot capture
@@ -2650,12 +2736,13 @@ Fields. `field F = M;` takes the forms of [§4.1](#41-declaration), certificates
 and then an optional `encoding big_endian` or `encoding little_endian` (M22), which only
 sets the byte order of a value in a message. A field is a type of its module, like a
 struct, so two fields with one modulus stay distinct, also across modules. The operators
-and functions of §4.2 and §4.3 apply. `F::reduce` is resolved through the field, as is
-`alias::F::reduce`. `F::new` and `F::value` of M22 are `L0460`.
+and functions of §4.2 and §4.3 apply, and [§4.6](#46-moduli-above-256-bits) for a wide
+modulus. `F::reduce` is resolved through the field, as is `alias::F::reduce`. `F::new` of
+M22 is not implemented yet and is `L0460`.
 
 Built-ins. The free functions of a field, `select`, `len`, `target_isa`, `declassify` and the
-`checked_*` and `saturating_*` functions are items of every module (X8), as is the type
-`Checked<T>`. A call by such a name is always the built-in. `preview/parse/builtin.rs`
+`checked_*` and `saturating_*` functions are items of every module (X8), as are the types
+`Checked<T>`, `UInt<B>` and `Int<B>`. A call by such a name is always the built-in. `preview/parse/builtin.rs`
 refuses (L0202) a function, constant, table, type, property, import alias or role helper
 with one of these names, in imported modules too, where the legacy language keeps an
 imported `len` or `inv`. Locals, parameters and structure fields may have the names.

@@ -8,10 +8,12 @@ use std::fmt;
 use milkybar_lang::ast::{
     Arm, BinOp, Block, Contract, Expr, FuncDef, Generics, Param, Place, Stmt, StructDef, Type, UnOp,
 };
+use milkybar_lang::integer::Integer;
 use milkybar_lang::ir::{Builtin, FieldFn};
 use milkybar_lang::preview::{Checked, GroupLine, group};
+use milkybar_lang::wide::WideInt;
 use milkybar_lang::{
-    Bits, Diagnostic, IntType, Label, Severity, SourceMap, Span, U256, codes, contract, ir, secrecy,
+    Bits, Diagnostic, IntType, Label, Severity, SourceMap, Span, codes, contract, ir, secrecy,
 };
 use milkybar_lower::{EntryShape, LowerError, LoweredSet, lower_entries};
 use milkybar_vm::Profile;
@@ -23,7 +25,7 @@ use crate::encoding::{Defect, Encoding};
 use crate::generate::field;
 use crate::{
     AssertKind, Backend, Call, Channel, DRAW_LEN, Draw, Entry, EntryKind, GlobalVerify, Message,
-    NOGROUP, RISTRETTO255, Role, Slot, Var,
+    NOGROUP, RISTRETTO255, Role, Slot, Var, slots_len,
 };
 
 pub use repr::Repr;
@@ -188,21 +190,34 @@ impl<'p> Direct<'p> {
         exec: impl FnMut(&str, &[&[u8]]) -> Result<Vec<u8>, Stop<Span>>,
         network: &mut Network,
     ) -> Result<Session<Site>, String> {
-        let no_source = &mut |draw| Err(format!("draw {draw} has no random source"));
+        let no_source =
+            &mut |draw| -> Result<[u8; 0], _> { Err(format!("draw {draw} has no random source")) };
         self.run_with(exec, no_source, network)
     }
 
-    pub fn run_with(
+    /// Runs a session. `draws` gives each draw all of its slots, `slots_len` of its `Draw::len`
+    /// bytes, and the run ends if it gives any other number.
+    pub fn run_with<B: AsRef<[u8]>>(
         &self,
         mut exec: impl FnMut(&str, &[&[u8]]) -> Result<Vec<u8>, Stop<Span>>,
-        draws: &mut Draws,
+        draws: &mut Draws<B>,
         network: &mut Network,
     ) -> Result<Session<Site>, String> {
         let mut call = |symbol: &str, args: &[&[u8]]| {
             exec(symbol, args).map_err(|stop| stop.map(|span| self.site(span)))
         };
         let malformed = |message| Stop::Reject(self.site(self.receives[message]));
-        self.session().run(&mut call, &malformed, draws, network)
+        let mut slots = |draw: usize| {
+            let slots = draws(draw)?;
+            let (found, len) = (slots.as_ref().len(), slots_len(self.draws[draw].len));
+            if found == len {
+                Ok(slots)
+            } else {
+                Err(format!("draw {draw} takes {len} bytes, not {found}"))
+            }
+        };
+        self.session()
+            .run(&mut call, &malformed, &mut slots, network)
     }
 
     /// What makes the receiver of `message` reject these bytes, or none if they are a value of
@@ -393,6 +408,7 @@ impl Layout {
                 EntryItem {
                     plan,
                     program,
+                    draws: &self.draws,
                     role,
                     reprs,
                     transition,
@@ -563,6 +579,7 @@ fn load<'f>(
 struct EntryItem<'a> {
     plan: &'a Plan,
     program: &'a ir::Program,
+    draws: &'a [Draw],
     role: &'a Role,
     reprs: &'a [Repr],
     transition: &'a Transition,
@@ -591,7 +608,8 @@ impl EntryItem<'_> {
             params.push(at.param("msgs", bytes(entry.inbox_len)));
         }
         if !entry.draws.is_empty() {
-            params.push(at.param("rand", secret(DRAW_LEN * entry.draws.len())));
+            let len = entry.draws.iter().map(|&id| self.slots_len(id)).sum();
+            params.push(at.param("rand", secret(len)));
         }
         let mut stmts = self.load(at);
         let out_name = format!("{}_Out", entry.symbol);
@@ -692,17 +710,23 @@ impl EntryItem<'_> {
         }
     }
 
+    fn slots_len(&self, draw: usize) -> usize {
+        slots_len(self.draws[draw].len)
+    }
+
     fn draw(&self, stmts: &mut Vec<Stmt>) {
         let s = &self.plan.sequence;
-        for (slot, &id) in self.entry.draws.iter().enumerate() {
+        let mut start = 0;
+        for &id in &self.entry.draws {
             let binding = s.draws[id];
             let label = &self.plan.flow.labels[binding];
             let at = At(s.bindings[binding].span);
             let reason = format!("label:{}", label.origin.name());
             let reason = (!label.secret).then_some(reason.as_str());
             let to = at.var_place(&s.bindings[binding].name);
-            let offset = Offset::from(DRAW_LEN * slot);
-            self.plan.reprs[binding].decode(at, Source::Draw { reason }, &offset, to, stmts);
+            let from = Source::Draw { reason };
+            self.plan.reprs[binding].decode(at, from, &start.into(), to, stmts);
+            start += self.slots_len(id);
         }
     }
 
@@ -771,9 +795,14 @@ fn on_state(e: &ir::Expr, lowering: &Lowering, locals: &[&str]) -> Result<Expr, 
             span,
         } if group::member(&program.fields[*id].name).is_some() => At(*span).call(
             group::item("Scalar::reduce"),
-            literal(*value, Some(IntType::unsigned(Bits::B256)), *span),
+            literal((*value).into(), Some(IntType::unsigned(Bits::B256)), *span),
         ),
-        ir::Expr::Int { value, ty, span } => literal(*value, ty.int(), *span),
+        ir::Expr::Int { value, ty, span } => {
+            let int = ty.int();
+            let value = int.map_or_else(|| (*value).into(), |int| int.value(*value));
+            literal(value, int, *span)
+        }
+        ir::Expr::Wide { value, span, .. } => literal(value.clone(), None, *span),
         ir::Expr::Builtin {
             builtin: Builtin::Field(id, function),
             args,
@@ -800,6 +829,12 @@ fn on_state(e: &ir::Expr, lowering: &Lowering, locals: &[&str]) -> Result<Expr, 
             args: args.iter().map(on_state).collect::<Result<_, _>>()?,
             span: *span,
         },
+        ir::Expr::Cast {
+            value,
+            ty: ir::Type::Wide(int),
+            span,
+            ..
+        } => At(*span).cast(on_state(value)?, sized(*int)),
         ir::Expr::Cast {
             value,
             ty: ir::Type::U(bits),
@@ -924,6 +959,13 @@ fn on_state(e: &ir::Expr, lowering: &Lowering, locals: &[&str]) -> Result<Expr, 
     })
 }
 
+fn sized(int: WideInt) -> Type {
+    Type::Sized {
+        signed: int.signed,
+        bits: int.bits.into(),
+    }
+}
+
 fn arm(
     def: &ir::StructDef,
     arm: &ir::Arm,
@@ -942,14 +984,10 @@ fn arm(
     })
 }
 
-fn literal(value: U256, int: Option<IntType>, span: Span) -> Expr {
-    let negative = int.is_some_and(|int| int.is_negative(value));
+fn literal(value: Integer, int: Option<IntType>, span: Span) -> Expr {
+    let negative = value.is_negative();
     let magnitude = Expr::Int {
-        value: if negative {
-            value.wrapping_neg()
-        } else {
-            value
-        },
+        value: if negative { -value } else { value },
         ty: int,
         span,
     };
@@ -997,7 +1035,7 @@ impl At {
 
     fn int(self, value: usize, bits: Bits) -> Expr {
         Expr::Int {
-            value: U256::from_u64(value as u64),
+            value: (value as u64).into(),
             ty: Some(IntType::unsigned(bits)),
             span: self.0,
         }
@@ -1056,7 +1094,7 @@ impl At {
         }
     }
 
-    fn cast(self, value: Expr, to: IntType) -> Expr {
+    fn cast(self, value: Expr, to: impl Into<Type>) -> Expr {
         Expr::Cast {
             value: Box::new(value),
             ty: to.into(),

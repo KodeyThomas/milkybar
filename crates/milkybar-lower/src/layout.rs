@@ -1,5 +1,6 @@
 use milkybar_lang::IntType;
-use milkybar_lang::types::{Bits, StructDef, Type};
+use milkybar_lang::ir;
+use milkybar_lang::types::{Bits, FieldDef, StructDef, Type};
 use milkybar_lang::u256::U256 as LangU256;
 use milkybar_vm::u256::U256 as VmU256;
 
@@ -30,10 +31,6 @@ pub(crate) fn pack_bytes(bytes: &[u8]) -> impl Iterator<Item = VmU256> {
     })
 }
 
-pub(crate) fn is_scalar(ty: &Type) -> bool {
-    matches!(ty, Type::U(_) | Type::I(_) | Type::Bool | Type::Field(_))
-}
-
 pub(crate) fn fixed_byte_array_len(ty: &Type) -> Option<u64> {
     match ty {
         Type::Array(elem, len) if **elem == Type::U(Bits::B8) => Some(*len),
@@ -41,29 +38,65 @@ pub(crate) fn fixed_byte_array_len(ty: &Type) -> Option<u64> {
     }
 }
 
-fn flat_words(ty: &Type, structs: &[StructDef]) -> Option<u64> {
-    match ty {
-        Type::Struct(id) => (structs.get(*id)?.fields.iter()).try_fold(0u64, |sum, (_, field)| {
-            sum.checked_add(flat_words(field, structs)?)
-        }),
-        Type::Array(elem, len) => flat_words(elem, structs)?.checked_mul(*len),
-        _ if is_scalar(ty) => Some(1),
-        _ => None,
-    }
+/// How the values of a program lie in memory.
+#[derive(Clone, Copy, Debug)]
+pub(crate) struct Layout<'a> {
+    pub structs: &'a [StructDef],
+    pub fields: &'a [FieldDef],
 }
 
-pub(crate) fn aggregate_words(ty: &Type, structs: &[StructDef]) -> Option<u64> {
-    if is_scalar(ty) {
-        None
-    } else {
-        flat_words(ty, structs)
+impl<'a> Layout<'a> {
+    pub fn of(program: &'a ir::Program) -> Self {
+        Self {
+            structs: &program.structs,
+            fields: &program.fields,
+        }
     }
-}
 
-pub(crate) fn field_layout(structs: &[StructDef], id: usize, field: usize) -> Option<(u64, &Type)> {
-    let fields = &structs.get(id)?.fields;
-    let offset = fields[..field].iter().try_fold(0u64, |sum, (_, ty)| {
-        sum.checked_add(flat_words(ty, structs)?)
-    })?;
-    Some((offset, &fields.get(field)?.1))
+    /// The number of words in an integer or a field value that takes more than one.
+    pub fn wide_words(self, ty: &Type) -> Option<u64> {
+        match ty {
+            Type::Wide(int) => Some(int.words()),
+            Type::Field(id) => (self.fields.get(*id))
+                .filter(|field| field.is_wide())
+                .map(FieldDef::words),
+            _ => None,
+        }
+    }
+
+    pub fn is_scalar(self, ty: &Type) -> bool {
+        match ty {
+            Type::U(_) | Type::I(_) | Type::Bool => true,
+            Type::Field(_) => self.wide_words(ty).is_none(),
+            _ => false,
+        }
+    }
+
+    fn flat_words(self, ty: &Type) -> Option<u64> {
+        match ty {
+            Type::Struct(id) => (self.structs.get(*id)?.fields.iter())
+                .try_fold(0u64, |sum, (_, field)| {
+                    sum.checked_add(self.flat_words(field)?)
+                }),
+            Type::Array(elem, len) => self.flat_words(elem)?.checked_mul(*len),
+            _ if self.is_scalar(ty) => Some(1),
+            _ => self.wide_words(ty),
+        }
+    }
+
+    pub fn aggregate_words(self, ty: &Type) -> Option<u64> {
+        if self.is_scalar(ty) {
+            None
+        } else {
+            self.flat_words(ty)
+        }
+    }
+
+    pub fn field(self, id: usize, field: usize) -> Option<(u64, &'a Type)> {
+        let fields = &self.structs.get(id)?.fields;
+        let offset = fields[..field]
+            .iter()
+            .try_fold(0u64, |sum, (_, ty)| sum.checked_add(self.flat_words(ty)?))?;
+        Some((offset, &fields.get(field)?.1))
+    }
 }

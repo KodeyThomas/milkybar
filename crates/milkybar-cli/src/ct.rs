@@ -1,10 +1,11 @@
 use std::hash::{DefaultHasher, Hash, Hasher};
 use std::process;
 
+use milkybar_lang::integer::Integer;
 use milkybar_lang::ir::{Expr, Label, Place, Program, Stmt, UnOp};
 use milkybar_lang::span::Span;
 use milkybar_lang::value::Value;
-use milkybar_lang::{SourceMap, Type, U256};
+use milkybar_lang::{SourceMap, Type, U256, Wide};
 use milkybar_lower::{ArgLayout, ArgSpec, Lowered, WORD_BYTES, expr_children};
 use milkybar_vm::{Event, Observer, Outcome, Profile, U256 as Word};
 
@@ -200,6 +201,11 @@ fn sample(spec: &ArgSpec, index: usize, rng: &mut Rng) -> Value {
             };
             Value::Int(int.wrap(value))
         }
+        ArgLayout::Wide { int } => {
+            let words = int.words();
+            let value = int.wrap(Integer::from_be_bytes(&bytes(words * WORD_BYTES)));
+            Value::Wide(Wide { value, words })
+        }
         ArgLayout::FixedBytes { len, .. } => Value::Array(
             bytes(*len)
                 .into_iter()
@@ -220,6 +226,7 @@ fn show_arg(spec: &ArgSpec, value: &Value) -> String {
 fn show(value: &Value) -> String {
     match value {
         Value::Int(v) => v.to_hex(),
+        Value::Wide(wide) => wide.value.to_string(),
         Value::Bool(b) => b.to_string(),
         Value::Bytes(b) => hex_of(b),
         Value::Array(items) => format!(
@@ -296,11 +303,11 @@ impl Checker<'_> {
     }
 
     fn describe(&self, obs: Obs) -> String {
+        let func = function_at(self.lowered, obs.pc()).unwrap_or("<unknown>");
         let Some(span) = self.lowered.span_at(obs.pc()) else {
-            return format!("{obs:?}");
+            return format!("{obs:?} in {func}");
         };
         let site = crate::root::site(self.sources, span);
-        let func = function_at(self.lowered, obs.pc()).unwrap_or("<unknown>");
         format!(
             "{obs:?} in {func} at line {}: {}",
             site.line(),

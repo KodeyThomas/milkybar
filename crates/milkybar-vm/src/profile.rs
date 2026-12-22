@@ -12,6 +12,8 @@ pub const DEFAULT_MEMORY_BYTES: u64 = 64 * (1 << 20);
 pub const RESEARCHER_STACK_WORDS_PER_FRAME: u64 = 65_536;
 pub const RESEARCHER_CALL_DEPTH: u64 = 2_048;
 pub const RESEARCHER_MEMORY_BYTES: u64 = 4 * (1 << 30);
+pub const DEFAULT_MAX_INTEGER_BITS: u64 = 4_096;
+pub const RESEARCHER_MAX_INTEGER_BITS: u64 = 65_536;
 
 pub const MAX_CODE_BYTES: u32 = 16 * 1024 * 1024;
 pub const MAX_FUNC_COUNT: u32 = 65_536;
@@ -189,6 +191,14 @@ impl Profile {
         }
         p.validate()?;
         Ok(p)
+    }
+
+    /// The widest integer or field modulus a program may declare.
+    pub fn max_integer_bits(&self) -> u64 {
+        match self.base_profile.unwrap_or(self.name) {
+            ProfileName::Researcher => RESEARCHER_MAX_INTEGER_BITS,
+            ProfileName::Default | ProfileName::Custom => DEFAULT_MAX_INTEGER_BITS,
+        }
     }
 
     pub fn validate(&self) -> Result<(), ProfileError> {

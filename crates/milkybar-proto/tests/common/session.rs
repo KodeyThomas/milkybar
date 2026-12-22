@@ -1,10 +1,10 @@
 use milkybar_lang::value::Value;
 use milkybar_lang::{CallFailure, InterpOptions, Outcome, Span, TrapKind, U256};
 use milkybar_lower::source_trap;
-use milkybar_proto::AssertKind;
 use milkybar_proto::artifact::{Artifacts, Vm};
 use milkybar_proto::drive::{Abort, Session, Stop, interpret};
 use milkybar_proto::plan::{Direct, Program, Rejected, Site, compile};
+use milkybar_proto::{AssertKind, slots_len};
 use milkybar_vm::outcome::TrapKind as VmTrapKind;
 use milkybar_vm::{Outcome as VmOutcome, Profile};
 
@@ -20,11 +20,13 @@ pub enum End {
         kind: TrapKind,
         span: Span,
     },
+    Stopped(String),
 }
 
 #[derive(Debug, PartialEq, Eq)]
 pub struct Run {
     pub entries: Vec<Entry>,
+    pub drawn: usize,
     pub end: End,
 }
 
@@ -32,7 +34,7 @@ impl Run {
     pub fn session(&self) -> &Session<Site> {
         match &self.end {
             End::Finished(session) => session,
-            trapped => panic!("{trapped:?}"),
+            other => panic!("{other:?}"),
         }
     }
 
@@ -41,15 +43,17 @@ impl Run {
     }
 }
 
-fn drive(
+pub fn drive(
     direct: &Direct,
     script: Script,
+    record: &[u8],
     mut exec: impl FnMut(&str, &[&[u8]]) -> Result<Vec<u8>, Stop<Span>>,
     trap: impl Fn(&str, Vec<Value>) -> (TrapKind, Span),
 ) -> Run {
     let mut entries = Vec::new();
     let mut trapped = None;
-    let finished = direct.run(
+    let mut drawn = 0;
+    let finished = direct.run_with(
         |symbol, args| {
             let result = exec(symbol, args);
             let outcome = match &result {
@@ -66,6 +70,13 @@ fn drive(
             entries.push((symbol.to_string(), args, outcome));
             result
         },
+        &mut |draw| {
+            let end = drawn + slots_len(direct.draws[draw].len);
+            let slots = (record.get(drawn..end))
+                .ok_or_else(|| format!("draw {draw} has too few recorded slots"))?;
+            drawn = end;
+            Ok(slots)
+        },
         &mut |message, sent| {
             let changed = script.iter().find(|(m, _)| *m == message);
             Some(changed.map_or(sent, |(_, bytes)| bytes).to_vec())
@@ -73,9 +84,13 @@ fn drive(
     );
     let end = match finished {
         Ok(session) => End::Finished(session),
-        Err(reason) => trapped.unwrap_or_else(|| panic!("{reason}")),
+        Err(reason) => trapped.unwrap_or(End::Stopped(reason)),
     };
-    Run { entries, end }
+    Run {
+        entries,
+        drawn,
+        end,
+    }
 }
 
 fn byte_array(bytes: &[u8]) -> Value {
@@ -100,11 +115,21 @@ fn vm_trap(artifacts: &Artifacts, profile: &Profile, symbol: &str, args: &[Value
 }
 
 pub fn on_both(program: &Program, script: Script) -> Run {
-    let direct = &program.direct().unwrap().unwrap();
+    let run = replayed(program, script, &[]);
+    assert!(!matches!(run.end, End::Stopped(_)), "{run:?}");
+    run
+}
+
+pub fn replayed(program: &Program, script: Script, record: &[u8]) -> Run {
+    engines(&program.direct().unwrap().unwrap(), script, record)
+}
+
+pub fn engines(direct: &Direct, script: Script, record: &[u8]) -> Run {
     let options = InterpOptions::default();
     let interpreted = drive(
         direct,
         script,
+        record,
         |symbol, args| interpret(direct.program(), &options, symbol, args),
         |symbol, args| match milkybar_lang::call_function(direct.program(), symbol, args, &options)
         {
@@ -118,6 +143,7 @@ pub fn on_both(program: &Program, script: Script) -> Run {
         let compiled = drive(
             direct,
             script,
+            record,
             |symbol, args| vm.execute(symbol, args),
             |symbol, args| {
                 let (reason, span) = vm_trap(&artifacts, &profile, symbol, &args);

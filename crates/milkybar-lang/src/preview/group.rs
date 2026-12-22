@@ -155,7 +155,7 @@ pub(super) fn derived(index: usize, name: &str, span: Span) -> Expr {
             unreachable!("a coordinate is an integer")
         };
         let value = Expr::Int {
-            value: *value,
+            value: (*value).into(),
             ty: None,
             span,
         };

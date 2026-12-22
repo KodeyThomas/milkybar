@@ -494,7 +494,7 @@ fn messages_use_the_names_of_the_program() {
         ("X.at", ["`Point`", "private"]),
         ("random(Point)", ["`Point`", "draw"]),
         ("Scalar::nope(1u256)", ["`nope`", "`Scalar`"]),
-        ("Scalar::reduce(1u8)", ["`u256`", "`u8`"]),
+        ("Scalar::reduce(1i8)", ["`u256`", "`i8`"]),
         (
             "x + 7237005577332262213973186563042994240857116359379907606001950938285454250989",
             ["`Scalar`", "modulus"],

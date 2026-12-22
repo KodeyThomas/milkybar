@@ -138,6 +138,7 @@ pub(super) fn operands<'s>(
     match e {
         Expr::Bool { .. }
         | Expr::Int { .. }
+        | Expr::Wide { .. }
         | Expr::Bytes { .. }
         | Expr::Local { .. }
         | Expr::Const { .. } => Ok(()),
@@ -205,6 +206,7 @@ pub(super) fn operands_mut(e: &mut Expr) -> Vec<(&mut Expr, &Bound)> {
         }
         Expr::Bool { .. }
         | Expr::Int { .. }
+        | Expr::Wide { .. }
         | Expr::Bytes { .. }
         | Expr::Unit { .. }
         | Expr::Local { .. }

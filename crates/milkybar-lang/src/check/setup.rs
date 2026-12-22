@@ -173,14 +173,14 @@ impl<N: Size> Checker<'_, N> {
                 }
                 if ty.has_bytes(&self.structs) {
                     self.unbounded(&ty, "drawn", *ty_span);
-                } else if draw_len(&ty, &self.structs).is_none() && !self.is_scalar(&ty) {
+                } else if draw_len(&ty, &self.structs, &self.fields).is_none() {
                     let error = Diagnostic::error(
                         codes::UNSUPPORTED,
                         format!("a draw of type `{}` is not supported", self.type_str(&ty)),
                         *ty_span,
                     );
                     self.errors.push(error.with_help(
-                        "draw a `bool`, an integer, 1 to 64 bytes or a distinct type of one of them; draw the components of any other type separately",
+                        "draw a `bool`, an integer of at most 512 bits, a value of a `field`, a `Scalar`, 1 to 64 bytes or a distinct type of one of them; draw the components of any other type separately",
                     ));
                 }
                 self.declare_once(scope, name, ty.clone(), *span);

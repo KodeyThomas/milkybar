@@ -1,4 +1,115 @@
+use std::cell::Cell;
+
+use crate::ast::BinOp;
+use crate::integer::Integer;
 use crate::u256::U256;
+
+thread_local! {
+    static CERTIFICATES: Cell<usize> = const { Cell::new(0) };
+}
+
+/// The number of certificates this thread has checked, to show that a path checks none.
+pub fn certificates_checked() -> usize {
+    CERTIFICATES.get()
+}
+
+/// An unsigned integer that modular powers and roots are computed with.
+pub trait Natural: Clone + PartialEq {
+    const ZERO: Self;
+    fn one() -> Self;
+    fn bits(&self) -> u64;
+    fn bit(&self, index: u64) -> bool;
+    fn shifted_right(&self, bits: u64) -> Self;
+    fn minus(&self, smaller: &Self) -> Self;
+    fn times(&self, other: &Self, modulus: &Self) -> Self;
+    /// The inverse of a canonical value that is not zero, modulo a prime.
+    fn inverse(&self, modulus: &Self) -> Self;
+}
+
+impl Natural for U256 {
+    const ZERO: Self = Self::ZERO;
+
+    fn one() -> Self {
+        Self::ONE
+    }
+
+    fn bits(&self) -> u64 {
+        self.bit_len().into()
+    }
+
+    fn bit(&self, index: u64) -> bool {
+        self.limbs[(index / 64) as usize] >> (index % 64) & 1 == 1
+    }
+
+    fn shifted_right(&self, bits: u64) -> Self {
+        self.wrapping_shr(bits as u32)
+    }
+
+    fn minus(&self, smaller: &Self) -> Self {
+        self.wrapping_sub(*smaller)
+    }
+
+    fn times(&self, other: &Self, modulus: &Self) -> Self {
+        mul(*self, *other, *modulus)
+    }
+
+    fn inverse(&self, modulus: &Self) -> Self {
+        pow(self, &modulus.wrapping_sub(Self::from_u64(2)), modulus)
+    }
+}
+
+impl Natural for Integer {
+    const ZERO: Self = Self::ZERO;
+
+    fn one() -> Self {
+        1.into()
+    }
+
+    fn bits(&self) -> u64 {
+        self.bit_len()
+    }
+
+    fn bit(&self, index: u64) -> bool {
+        self.bit(index)
+    }
+
+    fn shifted_right(&self, bits: u64) -> Self {
+        self.shr(bits)
+    }
+
+    fn minus(&self, smaller: &Self) -> Self {
+        self - smaller
+    }
+
+    fn times(&self, other: &Self, modulus: &Self) -> Self {
+        reduce(&(self * other), modulus)
+    }
+
+    fn inverse(&self, modulus: &Self) -> Self {
+        reduce(&euclid(self.clone(), modulus.clone()).1, modulus)
+    }
+}
+
+/// The canonical representative of `x`, which may be negative.
+pub fn reduce(x: &Integer, m: &Integer) -> Integer {
+    let (_, rest) = x.div_rem(m).expect("a modulus is not zero");
+    if x.is_negative() && !rest.is_zero() {
+        m - &rest
+    } else {
+        rest
+    }
+}
+
+/// `a op b` for one of the field operators, or none for a zero divisor.
+pub fn arithmetic(op: BinOp, a: &Integer, b: &Integer, m: &Integer) -> Option<Integer> {
+    Some(match op {
+        BinOp::Add => reduce(&(a + b), m),
+        BinOp::Sub => reduce(&(a - b), m),
+        BinOp::Mul => a.times(b, m),
+        BinOp::Div => a.times(&inv(b, m)?, m),
+        _ => return None,
+    })
+}
 
 fn add_carry(a: U256, b: U256) -> (U256, bool) {
     let mut limbs = [0u64; 4];
@@ -12,12 +123,10 @@ fn add_carry(a: U256, b: U256) -> (U256, bool) {
     (U256 { limbs }, carry)
 }
 
-fn bit(x: U256, i: u32) -> bool {
-    x.limbs[(i / 64) as usize] >> (i % 64) & 1 == 1
-}
-
-fn trailing_zeros(x: U256) -> u32 {
-    (0..256).find(|&i| bit(x, i)).unwrap_or(256)
+/// Writes `x`, which is not zero, as an odd number and a power of two.
+pub fn odd_part<T: Natural>(x: &T) -> (T, u64) {
+    let twos = (0..x.bits()).find(|&i| x.bit(i)).unwrap_or(0);
+    (x.shifted_right(twos), twos)
 }
 
 pub fn reduce_wide(lo: U256, hi: U256, m: U256) -> U256 {
@@ -50,52 +159,56 @@ pub fn mul(a: U256, b: U256, m: U256) -> U256 {
     reduce_wide(lo, hi, m)
 }
 
-pub fn pow(a: U256, e: U256, m: U256) -> U256 {
-    (0..e.bit_len()).rev().fold(U256::ONE, |r, i| {
-        let r = mul(r, r, m);
-        if bit(e, i) { mul(r, a, m) } else { r }
+pub fn pow<T: Natural>(a: &T, e: &impl Natural, m: &T) -> T {
+    (0..e.bits()).rev().fold(T::one(), |r, i| {
+        let r = r.times(&r, m);
+        if e.bit(i) { r.times(a, m) } else { r }
     })
 }
 
-pub fn inv(a: U256, m: U256) -> Option<U256> {
-    (!a.is_zero()).then(|| pow(a, m.wrapping_sub(U256::from_u64(2)), m))
+pub fn inv<T: Natural>(a: &T, m: &T) -> Option<T> {
+    (*a != T::ZERO).then(|| a.inverse(m))
 }
 
-pub fn sqrt(a: U256, m: U256, z: U256) -> Option<U256> {
-    if a.is_zero() {
-        return Some(U256::ZERO);
+pub fn sqrt<T: Natural>(a: &T, m: &T, z: &T) -> Option<T> {
+    if *a == T::ZERO {
+        return Some(T::ZERO);
     }
-    let m1 = m.wrapping_sub(U256::ONE);
-    if pow(a, m1.wrapping_shr(1), m) != U256::ONE {
+    let m1 = m.minus(&T::one());
+    let one = T::one();
+    if pow(a, &m1.shifted_right(1), m) != one {
         return None;
     }
-    let s = trailing_zeros(m1);
-    let q = m1.wrapping_shr(s);
-    let mut c = pow(z, q, m);
-    let mut t = pow(a, q, m);
-    let mut r = pow(a, q.wrapping_add(U256::ONE).wrapping_shr(1), m);
+    let (q, s) = odd_part(&m1);
+    let mut c = pow(z, &q, m);
+    let mut t = pow(a, &q, m);
+    let mut r = pow(a, &q.shifted_right(1), m).times(a, m);
     let mut k = s;
-    while t != U256::ONE {
+    while t != one {
         let mut i = 0;
-        let mut t2 = t;
-        while t2 != U256::ONE {
-            t2 = mul(t2, t2, m);
+        let mut t2 = t.clone();
+        while t2 != one {
+            t2 = t2.times(&t2, m);
             i += 1;
         }
-        let b = (1..k - i).fold(c, |b, _| mul(b, b, m));
+        let b = (1..k - i).fold(c, |b, _| b.times(&b, m));
         k = i;
-        c = mul(b, b, m);
-        t = mul(t, c, m);
-        r = mul(r, b, m);
+        c = b.times(&b, m);
+        t = t.times(&c, m);
+        r = r.times(&b, m);
     }
-    Some(if bit(r, 0) { neg(r, m) } else { r })
+    Some(if r.bit(0) { m.minus(&r) } else { r })
 }
 
-fn gcd(mut a: U256, mut b: U256) -> U256 {
-    while !b.is_zero() {
-        (a, b) = (b, a.div_rem(b).1);
+fn euclid(a: Integer, m: Integer) -> (Integer, Integer) {
+    let (mut g, mut next) = (m, a);
+    let (mut x, mut y) = (Integer::ZERO, Integer::from(1));
+    while let Some((quotient, rest)) = g.div_rem(&next) {
+        let after = &x - &(&quotient * &y);
+        (g, next) = (next, rest);
+        (x, y) = (y, after);
     }
-    a
+    (g, x)
 }
 
 fn pow_u64(a: u64, mut e: u64, n: u64) -> u64 {
@@ -138,21 +251,21 @@ pub fn is_prime_u64(n: u64) -> bool {
     n == 2 || (n >= 3 && n % 2 == 1 && mr_witness_u64(n, &SINCLAIR).is_none())
 }
 
-pub fn composite_witness(n: U256) -> Option<U256> {
+pub fn composite_witness(n: &Integer) -> Option<Integer> {
     const BASES: [u64; 12] = [2, 3, 5, 7, 11, 13, 17, 19, 23, 29, 31, 37];
-    if n.fits_u64() {
-        return mr_witness_u64(n.as_u64(), &BASES).map(U256::from_u64);
+    if let Some(n) = n.to_u64() {
+        return mr_witness_u64(n, &BASES).map(Integer::from);
     }
-    let m1 = n.wrapping_sub(U256::ONE);
-    let s = trailing_zeros(m1);
-    let d = m1.wrapping_shr(s);
-    BASES.into_iter().map(U256::from_u64).find(|&a| {
-        let mut x = pow(a, d, n);
-        if x == U256::ONE || x == m1 {
+    let one = Integer::from(1);
+    let m1 = n - &one;
+    let (d, s) = odd_part(&m1);
+    BASES.into_iter().map(Integer::from).find(|a| {
+        let mut x = pow(a, &d, n);
+        if x == one || x == m1 {
             return false;
         }
         for _ in 1..s {
-            x = mul(x, x, n);
+            x = x.times(&x, n);
             if x == m1 {
                 return false;
             }
@@ -188,31 +301,33 @@ pub const STANDARD_PRIMES: &[(&str, &str)] = &[
     ),
 ];
 
-pub fn standard_prime(n: U256) -> Option<&'static str> {
+pub fn standard_prime(n: &Integer) -> Option<&'static str> {
     STANDARD_PRIMES
         .iter()
-        .find(|(_, hex)| U256::parse(hex, 16) == Some(n))
+        .find(|(_, hex)| Integer::parse(hex, 16).as_ref() == Some(n))
         .map(|(name, _)| *name)
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Factor {
-    pub q: U256,
+    pub q: Integer,
     pub e: u32,
-    pub a: U256,
+    pub a: Integer,
     pub cert: Option<Vec<Self>>,
 }
 
-pub fn check_certificate(n: U256, factors: &[Factor]) -> Result<(), String> {
+pub fn check_certificate(n: &Integer, factors: &[Factor]) -> Result<(), String> {
+    CERTIFICATES.set(CERTIFICATES.get() + 1);
     let nx = n.to_hex();
-    if n < U256::from_u64(3) || !bit(n, 0) {
+    if *n < Integer::from(3) || !n.bit(0) {
         return Err(format!("{nx} is not an odd number above 2"));
     }
     if factors.is_empty() {
         return Err(format!("the certificate of {nx} lists no factors"));
     }
-    let n1 = n.wrapping_sub(U256::ONE);
-    let mut f = U256::ONE;
+    let one = Integer::from(1);
+    let n1 = n - &one;
+    let mut f = one.clone();
     for (i, factor) in factors.iter().enumerate() {
         let qx = factor.q.to_hex();
         if factors[..i].iter().any(|g| g.q == factor.q) {
@@ -221,38 +336,41 @@ pub fn check_certificate(n: U256, factors: &[Factor]) -> Result<(), String> {
         if factor.e == 0 {
             return Err(format!("factor {qx} has exponent 0"));
         }
+        let too_large = || format!("the factors' product does not divide {nx} - 1");
+        if factor.q > n1 {
+            return Err(too_large());
+        }
         prove_factor(factor)?;
         for _ in 0..factor.e {
-            let (lo, hi) = f.mul_wide(factor.q);
-            if !hi.is_zero() || lo > n1 {
-                return Err(format!("the factors' product does not divide {nx} - 1"));
+            f = &f * &factor.q;
+            if f > n1 {
+                return Err(too_large());
             }
-            f = lo;
         }
     }
-    if !n1.div_rem(f).1.is_zero() {
+    if n1.div_rem(&f).is_none_or(|(_, rest)| !rest.is_zero()) {
         return Err(format!(
             "the factors' product {} does not divide {nx} - 1",
             f.to_hex()
         ));
     }
-    let (lo, hi) = f.mul_wide(f);
-    if hi.is_zero() && lo <= n {
+    if &f * &f <= *n {
         return Err(format!(
             "the factors' product {} is not above the square root of {nx}",
             f.to_hex()
         ));
     }
     for factor in factors {
-        let (qx, a) = (factor.q.to_hex(), factor.a.div_rem(n).1);
-        if pow(a, n1, n) != U256::ONE {
+        let (qx, a) = (factor.q.to_hex(), reduce(&factor.a, n));
+        let cofactor = n1.div_rem(&factor.q).map_or(Integer::ZERO, |(q, _)| q);
+        let root = pow(&a, &cofactor, n);
+        if pow(&root, &factor.q, n) != one {
             return Err(format!(
                 "witness {} for factor {qx}: a^(m - 1) is not 1 mod {nx}",
                 factor.a.to_hex()
             ));
         }
-        let t = sub(pow(a, n1.div_rem(factor.q).0, n), U256::ONE, n);
-        if gcd(t, n) != U256::ONE {
+        if euclid(&root - &one, n.clone()).0 != one {
             return Err(format!(
                 "witness {} for factor {qx}: gcd(a^((m - 1) / q) - 1, {nx}) is not 1",
                 factor.a.to_hex()
@@ -263,26 +381,43 @@ pub fn check_certificate(n: U256, factors: &[Factor]) -> Result<(), String> {
 }
 
 fn prove_factor(factor: &Factor) -> Result<(), String> {
-    let q = factor.q;
-    match &factor.cert {
-        Some(cert) => check_certificate(q, cert),
-        None if q.fits_u64() && is_prime_u64(q.as_u64()) => Ok(()),
-        None if q.fits_u64() => Err(format!("factor {} is not prime", q.to_hex())),
-        None if standard_prime(q).is_some() => Ok(()),
-        None => Err(format!(
+    let q = &factor.q;
+    match (&factor.cert, q.to_u64()) {
+        (Some(cert), _) => check_certificate(q, cert),
+        (None, Some(q)) if is_prime_u64(q) => Ok(()),
+        (None, Some(_)) => Err(format!("factor {} is not prime", q.to_hex())),
+        (None, None) if standard_prime(q).is_some() => Ok(()),
+        (None, None) => Err(format!(
             "factor {} is above 2^64 and has neither a built-in entry nor its own certificate",
             q.to_hex()
         )),
     }
 }
 
-pub fn least_non_residue(m: U256) -> Option<U256> {
-    let m1 = m.wrapping_sub(U256::ONE);
-    let half = m1.wrapping_shr(1);
-    (2..1u64 << 16)
-        .map(U256::from_u64)
-        .take_while(|&z| z < m)
-        .find(|&z| pow(z, half, m) == m1)
+fn is_jacobi_negative(mut a: u64, mut n: u64) -> bool {
+    let mut negative = false;
+    a %= n;
+    while a != 0 {
+        let twos = a.trailing_zeros();
+        a >>= twos;
+        negative ^= twos % 2 == 1 && matches!(n % 8, 3 | 5);
+        negative ^= a % 4 == 3 && n % 4 == 3;
+        (a, n) = (n % a, a);
+    }
+    n == 1 && negative
+}
+
+/// The least quadratic non-residue of the odd prime `m`, if it is below 2^16.
+pub fn least_non_residue(m: &Integer) -> Option<Integer> {
+    let is_non_residue = |z: &u64| {
+        let period = Integer::from(4 * z);
+        let rest = m.div_rem(&period).and_then(|(_, rest)| rest.to_u64());
+        rest.is_some_and(|rest| is_jacobi_negative(*z, rest))
+    };
+    (2..1 << 16)
+        .take_while(|z| Integer::from(*z) < *m)
+        .find(is_non_residue)
+        .map(Integer::from)
 }
 
 pub fn mont_n0(m: U256) -> u64 {
@@ -298,16 +433,51 @@ pub fn mont_r(m: U256) -> (U256, U256) {
     (r, mul(r, r, m))
 }
 
-pub fn byte_len(m: U256) -> u64 {
-    u64::from(m.bit_len().div_ceil(8))
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
 
     fn h(s: &str) -> U256 {
         U256::parse(s, 16).unwrap()
+    }
+
+    fn residue(m: u64) -> U256 {
+        least_non_residue(&m.into()).unwrap().to_u256().unwrap()
+    }
+
+    #[test]
+    fn both_representations_give_the_same_powers_and_roots() {
+        let m = h("7fffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffed");
+        let z = U256::from_u64(2);
+        let wide = |x: U256| Integer::from(x);
+        for a in [0, 1, 2, 3, 4, 5, 9, 1 << 40] {
+            let a = U256::from_u64(a);
+            for e in [U256::ZERO, U256::ONE, h("ffffffffffffffffff"), U256::MAX] {
+                let power = pow(&wide(a), &e, &wide(m));
+                assert_eq!(power, wide(pow(&a, &wide(e), &m)), "{a}^{e}");
+            }
+            assert_eq!(inv(&wide(a), &wide(m)), inv(&a, &m).map(wide));
+            let root = sqrt(&wide(a), &wide(m), &wide(z));
+            assert_eq!(root, sqrt(&a, &m, &z).map(wide), "{a}");
+        }
+        let minus = -Integer::from(5);
+        assert_eq!(reduce(&minus, &Integer::from(7)), Integer::from(2));
+        assert_eq!(reduce(&minus, &Integer::from(5)), Integer::ZERO);
+    }
+
+    #[test]
+    fn the_least_non_residue_is_no_square() {
+        for m in (3u64..3000).step_by(2).filter(|&m| is_prime_u64(m)) {
+            let least = (2..m).find(|&z| pow_u64(z, m / 2, m) == m - 1);
+            assert_eq!(
+                least_non_residue(&m.into()),
+                least.map(Integer::from),
+                "{m}"
+            );
+        }
+        let small_squares = "12440369659558269817960302024910926227758679811699867341557236149916658754140366872540043229628611613879473162123779545355137577616670721";
+        let m = Integer::parse(small_squares, 10).unwrap();
+        assert_eq!(least_non_residue(&m), Some(151.into()));
     }
 
     #[test]
@@ -341,7 +511,7 @@ mod tests {
     fn arithmetic_matches_u128_on_small_moduli() {
         for m in [3u64, 7, 3329, 8_380_417, 4_294_967_291] {
             let mu = U256::from_u64(m);
-            let z = least_non_residue(mu).unwrap();
+            let z = residue(m);
             let samples = [0, 1, 2, m / 2, m / 3 + 1, m - 2, m - 1];
             for &a in &samples {
                 for &b in &samples {
@@ -353,22 +523,22 @@ mod tests {
                         (a128 + m128 - b128) % m128
                     );
                     assert_eq!(mul(au, bu, mu).as_u64() as u128, a128 * b128 % m128);
-                    assert_eq!(pow(au, bu, mu).as_u64(), pow_u64(a, b, m) % m);
+                    assert_eq!(pow(&au, &bu, &mu).as_u64(), pow_u64(a, b, m) % m);
                 }
                 let au = U256::from_u64(a);
-                match inv(au, mu) {
+                match inv(&au, &mu) {
                     Some(i) => assert_eq!(mul(au, i, mu), U256::ONE),
                     None => assert_eq!(a, 0),
                 }
                 let square = mul(au, au, mu);
-                let root = sqrt(square, mu, z).unwrap();
+                let root = sqrt(&square, &mu, &z).unwrap();
                 assert_eq!(mul(root, root, mu), square);
-                assert!(!bit(root, 0));
+                assert!(!root.bit(0));
             }
             if m < 10_000 {
                 let squares: std::collections::HashSet<u64> = (1..m).map(|x| x * x % m).collect();
                 for a in 1..m {
-                    let has = sqrt(U256::from_u64(a), mu, z).is_some();
+                    let has = sqrt(&U256::from_u64(a), &mu, &z).is_some();
                     assert_eq!(has, squares.contains(&a), "{a} mod {m}");
                 }
             }
@@ -378,20 +548,18 @@ mod tests {
     #[test]
     fn wide_arithmetic_on_curve_primes() {
         let p = h("7fffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffed");
-        let i = pow(
-            U256::from_u64(2),
-            p.wrapping_sub(U256::ONE).wrapping_shr(2),
-            p,
-        );
+        let quarter = p.wrapping_sub(U256::ONE).wrapping_shr(2);
+        let i = pow(&U256::from_u64(2), &quarter, &p);
         let minus_one = neg(U256::ONE, p);
         assert_eq!(mul(i, i, p), minus_one);
-        let root = sqrt(minus_one, p, least_non_residue(p).unwrap()).unwrap();
-        assert_eq!(root, if bit(i, 0) { neg(i, p) } else { i });
+        let z = least_non_residue(&p.into()).unwrap().to_u256().unwrap();
+        let root = sqrt(&minus_one, &p, &z).unwrap();
+        assert_eq!(root, if i.bit(0) { neg(i, p) } else { i });
         assert_eq!(mul(minus_one, minus_one, p), U256::ONE);
         assert_eq!(mont_r(p).0, U256::from_u64(38));
         assert_eq!(mont_r(p).1, U256::from_u64(38 * 38));
         assert_eq!(
-            inv(U256::from_u64(2), p).unwrap(),
+            inv(&U256::from_u64(2), &p).unwrap(),
             p.wrapping_add(U256::ONE).wrapping_shr(1)
         );
         assert_eq!(reduce_wide(U256::MAX, U256::MAX, p), {
@@ -412,35 +580,41 @@ mod tests {
     #[test]
     fn standard_primes_pass_miller_rabin() {
         for (name, hex) in STANDARD_PRIMES {
-            let n = h(hex);
-            assert!(!n.fits_u64(), "{name}");
-            assert_eq!(composite_witness(n), None, "{name}");
-            assert_eq!(standard_prime(n), Some(*name));
+            let n = Integer::from(h(hex));
+            assert_eq!(n.to_u64(), None, "{name}");
+            assert_eq!(composite_witness(&n), None, "{name}");
+            assert_eq!(standard_prime(&n), Some(*name));
         }
         assert_eq!(
-            composite_witness(U256::from_u64(561)),
-            Some(U256::from_u64(2))
+            composite_witness(&Integer::from(561)),
+            Some(Integer::from(2))
         );
     }
 
     #[test]
     fn certificates() {
         let f = |q: u64, e: u32, a: u64| Factor {
-            q: U256::from_u64(q),
+            q: q.into(),
             e,
-            a: U256::from_u64(a),
+            a: a.into(),
             cert: None,
         };
-        let n = U256::from_u64(3329);
-        assert_eq!(check_certificate(n, &[f(2, 8, 3)]), Ok(()));
-        let err = |c: &[Factor]| check_certificate(n, c).unwrap_err();
+        let n = Integer::from(3329);
+        assert_eq!(check_certificate(&n, &[f(2, 8, 3)]), Ok(()));
+        let err = |c: &[Factor]| check_certificate(&n, c).unwrap_err();
         assert!(err(&[f(2, 4, 3)]).contains("not above the square root"));
         assert!(err(&[f(2, 9, 3)]).contains("does not divide"));
         assert!(err(&[f(4, 4, 3)]).contains("not prime"));
         assert!(err(&[f(2, 8, 1)]).contains("gcd"));
         assert!(err(&[f(2, 8, 3), f(2, 1, 3)]).contains("twice"));
         assert!(err(&[]).contains("no factors"));
-        let c = U256::from_u64(561);
-        assert!(check_certificate(c, &[f(2, 4, 2), f(5, 1, 2)]).is_err());
+        let huge = Factor {
+            q: &Integer::power_of_two(1 << 16) + &1.into(),
+            cert: Some(vec![f(2, 1 << 16, 3)]),
+            ..f(2, 1, 3)
+        };
+        assert!(err(&[huge]).contains("does not divide"));
+        let c = Integer::from(561);
+        assert!(check_certificate(&c, &[f(2, 4, 2), f(5, 1, 2)]).is_err());
     }
 }
