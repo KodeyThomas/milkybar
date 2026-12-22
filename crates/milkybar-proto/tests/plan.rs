@@ -393,3 +393,28 @@ fn malformed_plans_fail_validation() {
     let private = plan.validate("other.mb", program.checked());
     assert!(private.expect_err("private").message.contains("is private"));
 }
+
+#[test]
+fn a_dump_shows_nested_statements_and_constants() {
+    let program = single(
+        "const N: u8 = 2;
+fn f(x: u8) {
+    if x > N { return; } else if x == 0 { assert false; } else { f2(); }
+}
+fn f2() { for i in 0..N { let mut y = [i; 2]; y[1] = N; } }
+protocol P { role A {} step s { A { let mut n = N; { n = n + 1; } f(n); } } }",
+    );
+    let dump = program.to_string();
+    let shown = |text: &str| assert!(dump.contains(text), "{text}\n{dump}");
+    shown("const N: u8 = 0x2 at approval.mb:1:");
+    shown(
+        "  if (x > N) at approval.mb:3:5\n    return at approval.mb:3:16\n  else\n    if (x == 0x0) at approval.mb:3:",
+    );
+    shown("      assert false at approval.mb:3:");
+    shown("    else\n      f2() at approval.mb:3:");
+    shown("  for i: u8 in 0x0..N at approval.mb:5:11\n    let mut y: [u8; 2] = [i; 2] at");
+    shown("    y[0x1] = N at approval.mb:5:");
+    shown("  writes 0\n  let mut n: u8 = N at");
+    shown("  block at approval.mb:6:");
+    shown("    n = (n + 0x1) at approval.mb:6:");
+}

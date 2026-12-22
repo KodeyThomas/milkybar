@@ -3,9 +3,10 @@ mod dump;
 mod flow;
 pub mod legacy;
 mod sequence;
+mod walk;
 
 use milkybar_lang::field::byte_len;
-use milkybar_lang::ir::{self, BinOp, Builtin, Expr, Stmt, UnOp, expr_type};
+use milkybar_lang::ir::{self, BinOp, Builtin, Expr, Place, Stmt, UnOp, expr_type};
 use milkybar_lang::preview::{self, BindingKind, Checked, Declaration, Protocol, SetupItem};
 use milkybar_lang::{Diagnostic, SourceMap, Span, Type, U256, codes, pretty_type};
 
@@ -14,6 +15,7 @@ pub use direct::{Direct, Repr, Site};
 pub use flow::Flow;
 pub use sequence::{Action, Binding, Lifetime, Message, Sequence, Transition};
 use sequence::{Builder, Phase};
+use walk::{Local, Part, local, root, walk_stmt};
 
 #[derive(Debug, Clone)]
 pub struct Plan {
@@ -117,7 +119,7 @@ fn walk(
     visit: &mut impl FnMut(&Expr) -> Result<(), Diagnostic>,
 ) -> Result<(), Diagnostic> {
     match e {
-        Expr::Bool { .. } | Expr::Int { .. } | Expr::Local { .. } => {}
+        Expr::Bool { .. } | Expr::Int { .. } | Expr::Local { .. } | Expr::Const { .. } => {}
         Expr::Unary { operand: e, .. }
         | Expr::Cast { value: e, .. }
         | Expr::Field { base: e, .. }
@@ -233,6 +235,7 @@ impl Plan {
             root,
             checked,
             bound: vec![false; s.bindings.len()],
+            mutable: vec![false; s.bindings.len()],
             sent: vec![false; s.messages.len()],
             received: vec![false; s.messages.len()],
             drawn: vec![false; s.draws.len()],
@@ -287,18 +290,26 @@ fn compute(
     stmt: &Stmt,
 ) -> Result<(), Diagnostic> {
     let span = stmt.span();
-    let value = match stmt {
-        Stmt::Let { value, .. } => value,
-        Stmt::Assert { cond, .. } => cond,
-        _ => return invalid("this statement is outside the Preview subset", span),
-    };
     let entry = builder.entry(role, span);
-    walk(value, &mut |e| {
-        if let Expr::Local { name, span, .. } = e {
-            let Some(binding) = builder.sequence.binding(role, name) else {
-                return invalid(format!("`{name}` is not bound by this role"), *span);
-            };
-            builder.read(entry, binding);
+    let unbound = |name: &str, span| invalid(format!("`{name}` is not bound by this role"), span);
+    walk_stmt(stmt, &mut Vec::new(), &mut |part, locals| {
+        match part {
+            Part::Expr(Expr::Local { name, span, .. }) if local(locals, name).is_none() => {
+                let Some(binding) = builder.sequence.binding(role, name) else {
+                    return unbound(name, *span);
+                };
+                builder.read(entry, binding);
+            }
+            Part::Stmt(Stmt::Assign { place, span, .. })
+                if local(locals, root(place)).is_none() =>
+            {
+                let Some(binding) = builder.sequence.binding(role, root(place)) else {
+                    return unbound(root(place), *span);
+                };
+                builder.read(entry, binding);
+                builder.write(entry, binding);
+            }
+            Part::Expr(_) | Part::Stmt(_) => {}
         }
         Ok(())
     })?;
@@ -349,6 +360,7 @@ struct Check<'a> {
     root: &'a str,
     checked: &'a Checked,
     bound: Vec<bool>,
+    mutable: Vec<bool>,
     sent: Vec<bool>,
     received: Vec<bool>,
     drawn: Vec<bool>,
@@ -466,39 +478,133 @@ impl Check<'_> {
         reads: &mut Vec<usize>,
         writes: &mut Vec<usize>,
     ) -> Result<(), Diagnostic> {
-        let span = stmt.span();
-        let value = match stmt {
+        walk_stmt(stmt, &mut Vec::new(), &mut |part, locals| match part {
+            Part::Expr(e) => self.expression(t, e, locals, reads, writes),
+            Part::Stmt(s) => self.statement(t, s, locals, reads, writes),
+        })?;
+        let Stmt::Let {
+            name,
+            mutable,
+            ty,
+            span,
+            ..
+        } = stmt
+        else {
+            return Ok(());
+        };
+        let Some(binding) = self.plan.sequence.binding(t.role, name) else {
+            return invalid(format!("`{name}` has no binding"), *span);
+        };
+        let bound = repr(&self.checked.program, ty, *span)?;
+        if self.plan.reprs[binding] != bound || self.plan.types[binding] != bound.storage() {
+            return invalid(format!("`{name}` changes type"), *span);
+        }
+        self.mutable[binding] = *mutable;
+        self.write(t, binding, writes)
+    }
+
+    fn statement(
+        &self,
+        t: &Transition,
+        stmt: &Stmt,
+        locals: &[Local<'_>],
+        reads: &mut Vec<usize>,
+        writes: &mut Vec<usize>,
+    ) -> Result<(), Diagnostic> {
+        let program = &self.checked.program;
+        let typed = match stmt {
             Stmt::Let {
-                mutable: false,
+                name,
+                ty,
                 label: None,
                 value,
+                span,
                 ..
-            } => value,
-            Stmt::Assert { cond, .. } => cond,
-            _ => return invalid("this statement is outside the Preview subset", span),
-        };
-        walk(value, &mut |e| self.expression(t, e, reads, writes))?;
-        let program = &self.checked.program;
-        let result = repr(program, &expr_type(value), value.span())?;
-        if let Stmt::Let { name, ty, .. } = stmt {
-            let Some(binding) = self.plan.sequence.binding(t.role, name) else {
-                return invalid(format!("`{name}` has no binding"), span);
-            };
-            if repr(program, ty, span)? != result
-                || self.plan.reprs[binding] != result
-                || self.plan.types[binding] != result.storage()
-            {
-                return invalid(format!("`{name}` changes type"), span);
+            } => {
+                if repr(program, ty, *span)? != repr(program, &expr_type(value), value.span())? {
+                    return invalid(format!("`{name}` changes type"), *span);
+                }
+                true
             }
-            self.write(t, binding, writes)?;
+            Stmt::Assign { place, value, span } => {
+                let name = root(place);
+                let mutable = if let Some(local) = local(locals, name) {
+                    local.mutable
+                } else {
+                    let binding = self.binding(t, name, *span)?;
+                    self.read(t, binding, *span, reads, writes)?;
+                    if !writes.contains(&binding) {
+                        writes.push(binding);
+                    }
+                    self.mutable[binding]
+                };
+                if !mutable {
+                    return invalid(format!("`{name}` is not mutable"), *span);
+                }
+                let assigned = repr(program, &expr_type(value), value.span())?;
+                self.place(t, place, locals, *span)? == Some(assigned)
+            }
+            Stmt::Call(e) => matches!(e, Expr::Call { .. }),
+            Stmt::Assert { cond, .. } | Stmt::If { cond, .. } => expr_type(cond) == Type::Bool,
+            Stmt::For { ty, start, end, .. } => {
+                ty.is_int() && expr_type(start) == *ty && expr_type(end) == *ty
+            }
+            Stmt::Block(_) => true,
+            Stmt::Let { .. } | Stmt::Return { .. } => false,
+        };
+        if typed {
+            Ok(())
+        } else {
+            invalid("a statement is not well typed", stmt.span())
         }
-        Ok(())
+    }
+
+    fn binding(&self, t: &Transition, name: &str, span: Span) -> Result<usize, Diagnostic> {
+        (self.plan.sequence.binding(t.role, name)).map_or_else(
+            || invalid(format!("`{name}` is not bound by this role"), span),
+            Ok,
+        )
+    }
+
+    fn place(
+        &self,
+        t: &Transition,
+        place: &Place,
+        locals: &[Local<'_>],
+        span: Span,
+    ) -> Result<Option<Repr>, Diagnostic> {
+        let program = &self.checked.program;
+        Ok(match place {
+            Place::Local { name } => Some(match local(locals, name) {
+                Some(local) => repr(program, local.ty, span)?,
+                None => self.plan.reprs[self.binding(t, name, span)?].clone(),
+            }),
+            Place::Index { base, index } => match self.place(t, base, locals, span)? {
+                Some(Repr::Array(elem, _)) if expr_type(index).is_int() => Some(*elem),
+                _ => None,
+            },
+            Place::Field {
+                base,
+                field,
+                field_name,
+            } => match self.place(t, base, locals, span)? {
+                Some(Repr::Struct { mut fields, .. })
+                    if fields
+                        .get(*field)
+                        .is_some_and(|(name, _)| name == field_name) =>
+                {
+                    Some(fields.swap_remove(*field).1)
+                }
+                _ => None,
+            },
+        })
     }
 
     fn expression(
         &self,
         t: &Transition,
         e: &Expr,
+        locals: &[Local<'_>],
         reads: &mut Vec<usize>,
         writes: &[usize],
     ) -> Result<(), Diagnostic> {
@@ -509,12 +615,17 @@ impl Check<'_> {
                 Type::Field(id) => (program.fields.get(*id)).is_some_and(|f| *value < f.modulus),
                 _ => false,
             },
+            Expr::Const { name, ty, .. } => {
+                (program.consts.iter()).any(|c| c.name == *name && c.ty == *ty)
+            }
             Expr::Local { name, ty, span } => {
-                let Some(binding) = self.plan.sequence.binding(t.role, name) else {
-                    return invalid(format!("`{name}` is not bound by this role"), *span);
-                };
-                self.read(t, binding, *span, reads, writes)?;
-                repr(program, ty, *span)? == self.plan.reprs[binding]
+                if let Some(local) = local(locals, name) {
+                    local.ty == ty
+                } else {
+                    let binding = self.binding(t, name, *span)?;
+                    self.read(t, binding, *span, reads, writes)?;
+                    repr(program, ty, *span)? == self.plan.reprs[binding]
+                }
             }
             Expr::Unary {
                 op, operand, ty, ..
