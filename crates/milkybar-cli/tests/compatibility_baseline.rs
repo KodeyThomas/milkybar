@@ -1608,6 +1608,15 @@ static PROTOCOL_EXPECTED: &[ProtocolExpect] = &[
         run: RunExpect::Rejected(("M0004", 9, 31)),
     },
     ProtocolExpect {
+        path: "examples/unified/jobs.mb",
+        check: CheckExpect::Rejected {
+            errors: &[("M0101", 1, 1)],
+            warnings: &[],
+        },
+        compile: CompileExpect::Rejected(("M0101", 1, 1)),
+        run: RunExpect::Rejected(("M0101", 1, 1)),
+    },
+    ProtocolExpect {
         path: "examples/unified/quorum.mb",
         check: CheckExpect::Rejected {
             errors: &[("M0004", 24, 12)],

@@ -174,6 +174,12 @@ fn a_unified_root_that_cannot_be_fuzzed_says_why() {
             "cannot fuzz: the reference runtime has no `+` on `u64`, as at line ",
         ),
         (
+            "examples/unified/jobs.mb",
+            "Worker",
+            3,
+            "cannot fuzz: the reference runtime has no handlers, as at line ",
+        ),
+        (
             "lib/lang/sha256.mb",
             "A",
             1,

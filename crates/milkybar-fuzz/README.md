@@ -18,7 +18,7 @@ With `--unified` it reads a root of the unified language and fuzzes the roles as
 gives them. The cases, scripts, oracles and exit codes are the same, and a line is one of the
 root, not of generated text. `--unchecked` allows a root whose messages leak, but no other error.
 The reference runtime reads the [engine input](../milkybar-proto/README.md), so a protocol with
-a construct that this input does not hold, such as an operator on `u64`, exits 3 with the
+a construct that this input does not hold, such as an operator on `u64` or a handler, exits 3 with the
 construct and its line. The fuzzer never runs without its reference.
 
 Exit codes follow the CLI's: 0 no finding, 1 a usage, parse or static error

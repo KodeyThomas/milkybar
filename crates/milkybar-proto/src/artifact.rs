@@ -5,7 +5,8 @@ use milkybar_lang::{SourceMap, Span, U256, module};
 use milkybar_lower::{EntryShape, LoweredSet, Lowerer, Manifest};
 use milkybar_vm::{Outcome, Profile};
 
-use crate::drive::{Executor, Stop};
+use crate::drive::{Executor, Stop, byte_arrays};
+use crate::events::Halt;
 use crate::{Generated, Ty};
 
 pub struct Artifacts {
@@ -186,6 +187,8 @@ pub struct Vm<'a> {
     pub gas: Vec<(String, u64)>,
 }
 
+type Executed<'a> = (&'a LoweredSet, &'a Manifest, Outcome);
+
 impl<'a> Vm<'a> {
     pub fn new(artifacts: &'a Artifacts, profile: Profile) -> Self {
         let entries = artifacts
@@ -212,26 +215,10 @@ impl Executor for Vm<'_> {
     }
 }
 
-impl Vm<'_> {
+impl<'a> Vm<'a> {
     pub fn execute(&mut self, symbol: &str, args: &[&[u8]]) -> Result<Vec<u8>, Stop<Span>> {
         let fault = |m: String| Stop::Fault(format!("{symbol}: {m}"));
-        let (set, manifest) = *self
-            .entries
-            .get(symbol)
-            .ok_or_else(|| fault("no artifact".into()))?;
-        let byte = |b: &u8| Value::Int(U256::from_u64(*b as u64));
-        let values: Vec<Value> = args
-            .iter()
-            .map(|a| Value::Array(a.iter().map(byte).collect()))
-            .collect();
-        let words = manifest
-            .encode_args(&values)
-            .map_err(|e| fault(format!("{e:?}")))?;
-        let outcome = set
-            .artifact
-            .execute(manifest.function_index, &words, &self.profile)
-            .map_err(|e| fault(format!("{e:?}")))?;
-        self.gas.push((symbol.to_string(), outcome.gas_used()));
+        let (_, manifest, outcome) = self.outcome(symbol, args).map_err(fault)?;
         match outcome {
             Outcome::Success { output, .. } => Ok(output),
             Outcome::Revert { output, origin, .. } => {
@@ -242,5 +229,46 @@ impl Vm<'_> {
             }
             other => Err(fault(format!("{other:?}"))),
         }
+    }
+
+    /// As `execute`, and tells a trap from an exhausted resource.
+    pub fn attempt(&mut self, symbol: &str, args: &[&[u8]]) -> Result<Vec<u8>, Halt<Span>> {
+        let fault = |m: String| Halt::Fault(format!("{symbol}: {m}"));
+        let (set, manifest, outcome) = self.outcome(symbol, args).map_err(fault)?;
+        let start = || {
+            let entry = set.functions.iter().find(|f| f.name == symbol);
+            entry.map_or_else(|| Span::new(0, 0), |f| f.span)
+        };
+        match outcome {
+            Outcome::Success { output, .. } => Ok(output),
+            Outcome::Revert { output, origin, .. } => {
+                Err(match manifest.rejection_tag_from_output(origin, &output) {
+                    Some(tag) => Halt::Rejected(tag.span),
+                    None => fault("REVERT without a rejection tag".into()),
+                })
+            }
+            Outcome::Trap { kind, pc, .. } => {
+                let at = set.span_at(pc).unwrap_or_else(start);
+                Err(if kind.is_exhaustion() {
+                    Halt::Exhausted(at)
+                } else {
+                    Halt::Trapped(at)
+                })
+            }
+            Outcome::OutOfGas { .. } => Err(Halt::Exhausted(start())),
+        }
+    }
+
+    fn outcome(&mut self, symbol: &str, args: &[&[u8]]) -> Result<Executed<'a>, String> {
+        let (set, manifest) = *self.entries.get(symbol).ok_or("no artifact")?;
+        let words = manifest
+            .encode_args(&byte_arrays(args))
+            .map_err(|e| format!("{e:?}"))?;
+        let outcome = set
+            .artifact
+            .execute(manifest.function_index, &words, &self.profile)
+            .map_err(|e| format!("{e:?}"))?;
+        self.gas.push((symbol.to_string(), outcome.gas_used()));
+        Ok((set, manifest, outcome))
     }
 }

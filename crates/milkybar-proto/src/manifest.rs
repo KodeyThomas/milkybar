@@ -1,3 +1,5 @@
+mod event;
+
 use std::fmt::{self, Write};
 
 use milkybar_core::span::Span;
@@ -10,6 +12,8 @@ use sha2::{Digest, Sha256};
 use crate::artifact::Artifacts;
 use crate::plan::{Direct, Repr};
 use crate::{AssertKind, Channel, DRAW_LEN, Entry, EntryKind, Generated, Ty, slots_len};
+
+pub use event::{EVENT_FORMAT, events_to_json};
 
 pub const FORMAT: &str = "milkybar-proto-manifest-5";
 
