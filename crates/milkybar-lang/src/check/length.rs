@@ -117,6 +117,18 @@ fn visit_expr<'a>(e: &'a Expr, visit: Visit<'_, 'a>) {
                 visit_expr(value, visit);
             }
         }
+        Expr::Variant { ty, args, .. } => {
+            visit(Reference::Type(ty));
+            for part in args.iter().flatten() {
+                visit_expr(part, visit);
+            }
+        }
+        Expr::Match { subject, arms, .. } => {
+            visit_expr(subject, visit);
+            for arm in arms {
+                visit_expr(&arm.value, visit);
+            }
+        }
     }
 }
 

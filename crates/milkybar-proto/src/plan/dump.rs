@@ -1,6 +1,6 @@
 use std::fmt::{self, Write};
 
-use milkybar_lang::ir::{self, Block, ByteOrder, Stmt};
+use milkybar_lang::ir::{self, Block, ByteOrder, Stmt, StructDef, Variant};
 use milkybar_lang::module::relative;
 use milkybar_lang::preview::{Caller, Protocol};
 use milkybar_lang::{
@@ -8,7 +8,7 @@ use milkybar_lang::{
 };
 
 use super::{Action, Lifetime, Plan, Program};
-use crate::{NOGROUP, Origin};
+use crate::Origin;
 
 impl fmt::Display for Program {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
@@ -22,12 +22,12 @@ impl fmt::Display for Program {
             writeln!(f, "field {} = {modulus}, {order}-endian", field.name)?;
         }
         for def in &program.structs {
-            writeln!(
-                f,
-                "struct {} {{ {} }}",
-                def.name,
-                named(program, &def.fields, &def.labels)
-            )?;
+            let (item, inside) = if def.is_enum() {
+                ("enum", variants(program, def))
+            } else {
+                ("struct", named(program, &def.fields, &def.labels))
+            };
+            writeln!(f, "{item} {} {{ {inside} }}", def.name)?;
         }
         for constant in &program.consts {
             writeln!(
@@ -108,6 +108,28 @@ fn named(program: &ir::Program, typed: &[(String, Type)], labels: &[Option<Label
         })
         .collect();
     typed.join(", ")
+}
+
+fn variants(program: &ir::Program, def: &StructDef) -> String {
+    let payload = |variant: &Variant| {
+        let types: Vec<_> = (variant.fields.clone())
+            .map(|field| {
+                let label = def.labels.get(field).copied().flatten();
+                pretty_labelled_type(program, &def.fields[field].1, label)
+            })
+            .collect();
+        types.join(", ")
+    };
+    let variants: Vec<_> = (def.variants.iter())
+        .map(|variant| {
+            if variant.fields.is_empty() {
+                variant.name.clone()
+            } else {
+                format!("{}({})", variant.name, payload(variant))
+            }
+        })
+        .collect();
+    variants.join(", ")
 }
 
 impl Program {
@@ -241,14 +263,19 @@ impl Program {
                 Some(step) => format!("step {step}"),
                 None => "knows".into(),
             };
-            let len = NOGROUP.wire_len(plan.types[message.source]);
+            let encoding = plan.reprs[message.source].encoding();
+            let (low, high) = encoding.wire_len().into_inner();
+            let fewest = if low == high {
+                String::new()
+            } else {
+                format!("{low} to ")
+            };
             writeln!(
                 f,
-                "message {id} binding {} -> binding {}: {}, {len} byte{}, {route}, at {}",
+                "message {id} binding {} -> binding {}: {encoding}, {fewest}{high} byte{}, {route}, at {}",
                 message.source,
                 message.target,
-                plan.reprs[message.source].encoding(),
-                plural(len),
+                plural(high),
                 self.locate(message.span)
             )?;
         }

@@ -30,6 +30,7 @@ Assert what the case expects, on the interpreter and the VM if the program runs.
 | types | [milkybar-lang/tests/preview_types.rs](../../crates/milkybar-lang/tests/preview_types.rs) |
 | labels | [milkybar-lang/tests/preview_labels.rs](../../crates/milkybar-lang/tests/preview_labels.rs) |
 | builtins | [milkybar-lang/tests/preview_builtins.rs](../../crates/milkybar-lang/tests/preview_builtins.rs) |
+| variants | [milkybar-lang/tests/preview_variants.rs](../../crates/milkybar-lang/tests/preview_variants.rs) |
 | buffers | [milkybar-lang/tests/preview_buffers.rs](../../crates/milkybar-lang/tests/preview_buffers.rs) |
 | shapes | [milkybar-lang/tests/preview_shapes.rs](../../crates/milkybar-lang/tests/preview_shapes.rs) |
 | group | [milkybar-lang/tests/preview_group.rs](../../crates/milkybar-lang/tests/preview_group.rs) |
@@ -66,6 +67,7 @@ Assert what the case expects, on the interpreter and the VM if the program runs.
 | C27 | fields `c27_a_field_wraps_and_a_literal_must_be_canonical`, typed `c27_a_field_wraps_on_the_interpreter_and_the_vm` | |
 | C37 | cli `c37_excluded_inputs_count_towards_the_case_limit` (both engines) | |
 | C38 | cli `c38_without_its_filter_the_property_traps_at_sixteen` (both engines) | |
+| C41 | variants `c41_a_match_without_an_arm_names_the_variant` | |
 | C53 | cli `c53_uniform_v1_draws_the_specified_values` (both engines) | |
 | C54 | cli `c54_every_property_starts_the_stream_again` (both engines) | |
 | C55 | cli `c55_excluded_samples_are_counted_and_never_refilled` (both engines) | |
@@ -79,7 +81,7 @@ Assert what the case expects, on the interpreter and the VM if the program runs.
 | C64 | generics `c64_sizes_are_compared_at_the_definition`, generics `c64_sizes_beside_a_type_parameter_are_compared_at_the_definition` | |
 | C77 | typed `c77_a_field_value_has_one_encoding` | The rows for residues, fractions and binary fields |
 | C90 | labels `c90_a_label_in_every_position_reaches_the_program`, labels `both_frontends_report_the_same_misplaced_labels_and_reasons` | |
-| C91 | labels `c91_every_sink_is_reported_directly_and_through_an_imported_function`, labels `c91_c94_labels_cross_an_import`, labels `e10_the_comparison_and_each_change_to_it` | The subject of a `match` |
+| C91 | labels `c91_every_sink_is_reported_directly_and_through_an_imported_function`, labels `c91_c94_labels_cross_an_import`, labels `e10_the_comparison_and_each_change_to_it`, variants `c91_the_subject_of_a_match_is_a_sink` | |
 | C92 | labels `c92_labels_follow_fields_elements_and_loops`, labels `e9_each_position_enforces_its_label` (an inner block with the same name) | |
 | C93 | labels `c93_a_release_covers_its_result_only`, labels `both_frontends_report_the_same_misplaced_labels_and_reasons` (reasons and constants) | |
 | C94 | labels `c91_c94_labels_cross_an_import`, labels `e11_the_audit_finds_the_sites_of_every_module` | |
@@ -111,7 +113,6 @@ A case is listed once, at the first thing it needs. The stages are those of the 
 | Polynomials | A10 | C35, C36 |
 | Quotient rings and binary fields | A12 | C70, C76, C79 |
 | Groups and pairings | A13 | C71–C73, C78 |
-| Variants and matching | B3 | C41, C91 |
 | State and effects | B5, R1 State | C10, C17, C18, C20–C23, C26, C144, C145 |
 | Handlers | B7 | C14, C24, C40, C84, C100 |
 | Role families | B8, B9 | C47–C52, C80–C83, C85–C89 |

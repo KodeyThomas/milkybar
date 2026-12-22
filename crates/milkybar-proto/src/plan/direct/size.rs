@@ -24,7 +24,6 @@ struct Stored<'a> {
     span: Span,
 }
 
-/// The buffers that an entry takes or returns, each with the values inside it.
 type Buffers<'a> = Vec<Vec<Stored<'a>>>;
 
 fn stack_words(buffers: &Buffers) -> u64 {

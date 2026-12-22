@@ -839,6 +839,72 @@ fn integers_pass_through_all_four_commands() {
     }
 }
 
+#[test]
+fn r6_a_build_packs_the_messages_that_its_manifest_gives_variants() {
+    let ws = Workspace::new("variants");
+    ws.write(
+        "main.mb",
+        "struct Choice { index: u32, some: u16, other: u8 }
+protocol P {
+ role A {} role B {}
+ step s {
+  A { let one = Choice { index: 1, some: 0, other: 7 };
+      let all = [one, Choice { index: 2, some: 0, other: 0 }, Choice { index: 0, some: 258, other: 0 }]; }
+  A -> B: one; A -> B: all;
+ }
+ verify B { assert one == all[0] && all[1].index == 2 && all[2].some == 258; }
+}
+",
+    );
+    ws.passes("build main.mb --unified --out o");
+    ws.copy_selected("o/P", "copy");
+    let manifest = fs::read_to_string(ws.0.join("copy/build.json")).unwrap();
+    let nested = fs::read_to_string(ws.0.join("copy/P.manifest.json")).unwrap();
+    let fixed = "{index: u32-be, some: u16-be, other: u8}";
+    let run = |encoding: &str| {
+        let changed = nested.replace(fixed, encoding);
+        let digest = |text: &str| sha256_hex(text.as_bytes());
+        ws.write("copy/P.manifest.json", &changed);
+        ws.write(
+            "copy/build.json",
+            &manifest.replace(&digest(&nested), &digest(&changed)),
+        );
+        ws.run("run copy --unified")
+    };
+    for (encoding, one, all) in [
+        (
+            fixed,
+            "00000001000007",
+            "000000010000070000000200000000000000010200",
+        ),
+        (
+            "enum(Some: u16-be, Other: u8, None)",
+            "0000000107",
+            "000000010700000002000000000102",
+        ),
+    ] {
+        let out = run(encoding);
+        let expected = format!(
+            "protocol P\n  [s] A -> B send one: {one}\n  [s] A -> B send all: {all}\n  verify B: PASS\n"
+        );
+        assert_eq!(
+            String::from_utf8(out.stdout).unwrap(),
+            expected,
+            "{encoding}"
+        );
+    }
+    for (encoding, status) in [
+        ("enum(Some: u16-be, Other: u8, None", "unsupported"),
+        ("enum(Some: u16-be; Other: u8, None)", "unsupported"),
+        ("enum(Some: Other)", "unsupported"),
+        ("enum(Some: u16-be, Other: u16-be, None)", "failed"),
+    ] {
+        run(encoding);
+        let stream = ws.stream("run copy --unified");
+        assert_eq!(statuses(&stream), [status, "skipped"], "{encoding}");
+    }
+}
+
 const DRIFT: &str = "protocol Drift
   [report] Sensor -> Log send reading: fffeee90
   [report] Sensor -> Log send pair: 80ff

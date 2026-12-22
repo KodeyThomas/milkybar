@@ -37,6 +37,7 @@ pub const LANG_NO_EFFECT: &str = "L0212";
 pub const LANG_CANNOT_INFER: &str = "L0213";
 pub const LANG_LIMIT: &str = "L0214";
 pub const LANG_UNSATISFIED: &str = "L0215";
+pub const LANG_NON_EXHAUSTIVE: &str = "L0216";
 pub const SECRET_BRANCH: &str = "L0401";
 pub const SECRET_IN_CALLEE: &str = "L0402";
 pub const SECRET_INDEX: &str = "L0403";
@@ -254,6 +255,11 @@ pub const REGISTRY: &[Code] = &[
         code: LANG_UNSATISFIED,
         title: "`where` predicate is false",
         explanation: "The constant arguments of a generic function or structure do not meet its `where` clause. The note gives the predicate. Change the arguments.",
+    },
+    Code {
+        code: LANG_NON_EXHAUSTIVE,
+        title: "`match` without an arm for every variant",
+        explanation: "A `match` needs exactly one arm for each variant of its enum. The message names the variants without one. Add an arm for each.",
     },
     Code {
         code: SECRET_BRANCH,

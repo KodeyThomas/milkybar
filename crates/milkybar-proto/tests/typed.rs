@@ -661,6 +661,17 @@ fn a_message_without_a_bounded_layout_is_refused() {
             codes::UNSUPPORTED,
             "has more than 4096 parts",
         ),
+        (
+            format!(
+                "protocol P {{ role A {{}} step s {{ A {{ let x: {}u8{} = {}1{}; }} }} }}",
+                "[".repeat(129),
+                "; 1]".repeat(129),
+                "[".repeat(129),
+                "]".repeat(129)
+            ),
+            codes::UNSUPPORTED,
+            "nests more than 128 levels",
+        ),
     ];
     for (source, code, message) in cases {
         let errors = load(&source).expect_err(message).diagnostics;
@@ -1812,5 +1823,80 @@ fn a_generic_item_cannot_take_the_name_of_an_entry() {
         let error = program(&source).direct().err().unwrap();
         let message = format!("the name `{name}` is needed for an entry");
         assert!(format!("{error:?}").contains(&message), "{error:?}");
+    }
+}
+
+#[test]
+fn malformed_match_plans_fail_validation() {
+    use milkybar_lang::Type;
+    use milkybar_lang::ir::{Arm, Expr, Stmt, Variant};
+    use milkybar_lang::preview;
+    use milkybar_proto::plan::Program;
+
+    let source = "struct Choice { index: u32, some: u8 }
+        protocol P { role A {} step s { A { let c = Choice { index: 0, some: 1 }; let x = 7u8; let y = 0u8; } } }";
+    let loaded = preview::check("typed.mb", |_| Some(source.to_string()));
+    let mut checked = loaded.checked.unwrap();
+    checked.program.structs[0].variants = [("Some", 1..2), ("None", 2..2)]
+        .map(|(name, fields)| Variant {
+            name: name.into(),
+            fields,
+        })
+        .into();
+    let program = Program::new("typed.mb", loaded.sources, checked).unwrap();
+    let at = Span::new(0, 0);
+    let byte = || Type::U(Bits::B8);
+    let read = |name: &str, ty| Expr::Local {
+        name: name.into(),
+        ty,
+        span: at,
+    };
+    let arms = vec![
+        Arm {
+            variant: 1,
+            bindings: Vec::new(),
+            value: read("x", byte()),
+            span: at,
+        },
+        Arm {
+            variant: 0,
+            bindings: vec![("v".into(), byte())],
+            value: read("v", byte()),
+            span: at,
+        },
+    ];
+    let choice = read("c", Type::Struct(0));
+    type Break = fn(&mut Expr, &mut Vec<Arm>, &mut Type);
+    let cases: [Break; 8] = [
+        |_, arms, _| arms.truncate(1),
+        |_, arms, _| arms[1] = arms[0].clone(),
+        |_, arms, _| arms.push(arms[0].clone()),
+        |_, arms, _| arms[0].variant = 2,
+        |_, arms, _| arms[1].bindings[0].1 = Type::U(Bits::B16),
+        |_, arms, _| arms[0].bindings.push(("w".into(), Type::U(Bits::B8))),
+        |_, _, ty| *ty = Type::Bool,
+        |subject, _, _| {
+            *subject = Expr::Bool {
+                value: true,
+                span: Span::new(0, 0),
+            };
+        },
+    ];
+    for (id, corrupt) in cases.into_iter().enumerate() {
+        let (mut subject, mut arms, mut ty) = (choice.clone(), arms.clone(), byte());
+        corrupt(&mut subject, &mut arms, &mut ty);
+        let mut broken = program.plan().unwrap().clone();
+        let Stmt::Let { value, .. } = &mut broken.sequence.computations[2] else {
+            panic!("a binding");
+        };
+        *value = Expr::Match {
+            subject: Box::new(subject),
+            arms,
+            ty,
+            span: at,
+        };
+        let error = broken.validate("typed.mb", program.checked());
+        let error = error.expect_err(&format!("case {id}"));
+        assert!(error.message.contains("not well typed"), "{id}: {error:?}");
     }
 }

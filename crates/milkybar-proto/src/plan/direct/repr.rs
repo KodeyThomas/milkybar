@@ -2,12 +2,12 @@ use std::borrow::Cow;
 
 use milkybar_lang::ast::{BinOp, Expr, Place, Stmt};
 use milkybar_lang::field::byte_len;
-use milkybar_lang::ir::{ByteOrder, FieldFn};
+use milkybar_lang::ir::{ByteOrder, FieldFn, Variant};
 use milkybar_lang::preview::group;
 use milkybar_lang::{Bits, IntType, REINTERPRET, U256, ast, ir};
 
 use super::At;
-use crate::encoding::{Encoding, MAX_LEN, MAX_PARTS};
+use crate::encoding::{Encoding, MAX_DEPTH, MAX_LEN, MAX_PARTS};
 use crate::{DRAW_LEN, Ty};
 
 const RAW: &str = "raw";
@@ -26,9 +26,11 @@ pub enum Repr {
     Scalar,
     Point,
     Array(Box<Self>, usize),
+    /// A structure, or an `enum` if it has variants, with the fields of `ir::StructDef`.
     Struct {
         name: String,
         distinct: bool,
+        variants: Vec<Variant>,
         fields: Vec<(String, Self)>,
     },
 }
@@ -154,10 +156,21 @@ impl From<IntType> for Repr {
 impl Repr {
     pub(crate) fn of(ty: &ir::Type, program: &ir::Program) -> Result<Self, String> {
         let mut parts = MAX_PARTS;
-        Self::build(ty, program, &mut parts)
+        Self::build(ty, program, &mut parts, MAX_DEPTH)
     }
 
-    fn build(ty: &ir::Type, program: &ir::Program, parts: &mut usize) -> Result<Self, String> {
+    fn build(
+        ty: &ir::Type,
+        program: &ir::Program,
+        parts: &mut usize,
+        depth: usize,
+    ) -> Result<Self, String> {
+        let inside = |ty: &ir::Type, parts: &mut usize| {
+            let depth = depth.checked_sub(1).ok_or_else(|| {
+                format!("nests more than {MAX_DEPTH} levels, the most a value can have")
+            })?;
+            Self::build(ty, program, parts, depth)
+        };
         *parts = (parts.checked_sub(1))
             .ok_or_else(|| format!("has more than {MAX_PARTS} parts, the most a value can have"))?;
         let repr = match ty {
@@ -177,7 +190,7 @@ impl Repr {
             }
             ir::Type::Array(elem, len) => {
                 let len = usize::try_from(*len).map_err(|_| too_long())?;
-                let elem = Self::build(elem, program, parts)?;
+                let elem = inside(elem, parts)?;
                 if matches!(elem, Self::Scalar | Self::Point) {
                     return Err(
                         "holds values of a group, which only a binding of its own can".into(),
@@ -194,7 +207,7 @@ impl Repr {
                     return Ok(Self::Point);
                 }
                 let fields = (def.fields.iter())
-                    .map(|(name, ty)| match Self::build(ty, program, parts)? {
+                    .map(|(name, ty)| match inside(ty, parts)? {
                         Self::Point => Err(
                             "holds a point of a group, which only a binding of its own can".into(),
                         ),
@@ -204,6 +217,7 @@ impl Repr {
                 Self::Struct {
                     name: def.name.clone(),
                     distinct: def.distinct,
+                    variants: def.variants.clone(),
                     fields,
                 }
             }
@@ -304,6 +318,19 @@ impl Repr {
                 order: *order,
             },
             Self::Array(elem, len) => Encoding::Array(Box::new(elem.encoding()), *len),
+            Self::Struct {
+                variants, fields, ..
+            } if !variants.is_empty() => {
+                let payload = |variant: &Variant| {
+                    let fields = &fields[variant.fields.clone()];
+                    fields.iter().map(|(_, field)| field.encoding()).collect()
+                };
+                Encoding::Enum(
+                    (variants.iter())
+                        .map(|variant| (variant.name.clone(), payload(variant)))
+                        .collect(),
+                )
+            }
             Self::Struct { fields, .. } => Encoding::Struct(
                 (fields.iter())
                     .map(|(name, field)| (name.clone(), field.encoding()))
@@ -431,16 +458,26 @@ impl Repr {
                 stmts.push(at.each(&i, *len, body));
             }
             Self::Array(..) => {}
-            Self::Struct { fields, .. } => {
+            Self::Struct {
+                variants, fields, ..
+            } => {
+                let part = |name: &String| Place::Field {
+                    base: Box::new(to.clone()),
+                    field: name.clone(),
+                    span: at.0,
+                };
                 let mut start = 0;
                 for (name, field) in fields {
-                    let to = Place::Field {
-                        base: Box::new(to.clone()),
-                        field: name.clone(),
-                        span: at.0,
-                    };
-                    field.decode(at, from, &offset.after(start), to, stmts);
+                    field.decode(at, from, &offset.after(start), part(name), stmts);
                     start += field.len();
+                }
+                if matches!(from, Source::Message) && !variants.is_empty() {
+                    let index = value_of(&part(&fields[0].0));
+                    let count = at.int(variants.len(), Bits::B32);
+                    stmts.push(Stmt::Assert {
+                        cond: at.binary(BinOp::Lt, index, count),
+                        span: at.0,
+                    });
                 }
             }
         }

@@ -1,4 +1,5 @@
 use std::fmt;
+use std::ops::Range;
 
 use crate::int::IntType;
 use crate::u256::U256;
@@ -206,16 +207,30 @@ impl<N: fmt::Display> fmt::Display for Type<N> {
     }
 }
 
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Variant {
+    pub name: String,
+    /// The fields of the structure that hold its payload.
+    pub fields: Range<usize>,
+}
+
 #[derive(Debug, Clone)]
 pub struct StructDef<N = u64> {
     pub name: String,
     /// Whether this is a `distinct` type, whose one field is `value`.
     pub distinct: bool,
+    /// The variants of an `enum`, or none for any other type. The first field of an `enum` is the
+    /// `u32` index of the variant. The fields of every other variant hold zeros.
+    pub variants: Vec<Variant>,
     pub fields: Vec<(String, Type<N>)>,
     pub labels: Vec<Option<Label>>,
 }
 
 impl<N> StructDef<N> {
+    pub fn is_enum(&self) -> bool {
+        !self.variants.is_empty()
+    }
+
     /// Whether this is the built-in `Checked<T>`, which no module can declare or construct.
     pub fn is_checked(&self) -> bool {
         self.name.starts_with("Checked<")

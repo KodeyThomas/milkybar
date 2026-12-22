@@ -1166,6 +1166,12 @@ impl<'a> FuncEmitter<'a> {
     fn eval_expr(&mut self, expr: &Expr) -> Result<(), LowerError> {
         match expr {
             Expr::Declassify { value, .. } => self.eval_expr(value),
+            Expr::Match {
+                subject,
+                arms,
+                span,
+                ..
+            } => self.lower_match(subject, arms, *span),
             Expr::Builtin {
                 builtin: ir::Builtin::Int(f),
                 args,
@@ -1481,6 +1487,59 @@ impl<'a> FuncEmitter<'a> {
                 Ok(())
             }
         }
+    }
+
+    fn lower_match(
+        &mut self,
+        subject: &Expr,
+        arms: &[ir::Arm],
+        span: Span,
+    ) -> Result<(), LowerError> {
+        let ty = ir::expr_type(subject);
+        let (&Type::Struct(id), Some(words), Some((last, rest))) =
+            (&ty, self.words(&ty), arms.split_last())
+        else {
+            return Err(unsupported(span, "match subject"));
+        };
+        self.eval_expr(subject)?;
+        let base = self.alloc_words(words, subject.span())?;
+        self.copy_words(base, words);
+        self.record(subject.span());
+        let end = self.fresh();
+        let labels: Vec<String> = rest.iter().map(|_| self.fresh()).collect();
+        for (arm, label) in rest.iter().zip(&labels) {
+            self.load_slot(base);
+            self.push_u64(arm.variant as u64);
+            self.op(opcode::EQ);
+            self.jumpi(label);
+        }
+        self.lower_arm(id, base, last)?;
+        for (arm, label) in rest.iter().zip(&labels) {
+            self.jump(&end);
+            self.label(label);
+            self.lower_arm(id, base, arm)?;
+        }
+        if !rest.is_empty() {
+            self.record(span);
+            self.label(&end);
+        }
+        Ok(())
+    }
+
+    fn lower_arm(&mut self, id: usize, base: u64, arm: &ir::Arm) -> Result<(), LowerError> {
+        let structs = &self.program().structs;
+        self.record(arm.value.span());
+        self.push_scope();
+        let payload = structs[id].variants[arm.variant].fields.clone();
+        for (field, (name, ty)) in payload.zip(&arm.bindings) {
+            let Some((offset, _)) = field_layout(structs, id, field) else {
+                return Err(unsupported(arm.span, "variant payload"));
+            };
+            self.declare(name, base + offset, ty.clone());
+        }
+        self.eval_expr(&arm.value)?;
+        self.pop_scope();
+        Ok(())
     }
 
     fn eval_binary(
@@ -2991,7 +3050,7 @@ fn assigns_local(block: &ir::Block, name: &str) -> bool {
     block.stmts.iter().any(|s| stmt(s, name))
 }
 
-fn expr_children(expr: &Expr) -> Vec<&Expr> {
+pub fn expr_children(expr: &Expr) -> Vec<&Expr> {
     match expr {
         Expr::Int { .. }
         | Expr::Bool { .. }
@@ -3011,6 +3070,9 @@ fn expr_children(expr: &Expr) -> Vec<&Expr> {
         Expr::Call { args, .. } | Expr::Builtin { args, .. } => args.iter().collect(),
         Expr::ArrayLit { elements, .. } => elements.iter().collect(),
         Expr::StructLit { fields, .. } => fields.iter().map(|(_, _, e)| e).collect(),
+        Expr::Match { subject, arms, .. } => std::iter::once(&**subject)
+            .chain(arms.iter().map(|arm| &arm.value))
+            .collect(),
     }
 }
 

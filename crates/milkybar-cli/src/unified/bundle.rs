@@ -294,6 +294,7 @@ pub struct Bundle {
     pub profile: Profile,
     roles: Vec<Role>,
     messages: Vec<Message>,
+    variants: Vec<Option<Encoding>>,
     calls: Vec<Call>,
     global_verify: Option<GlobalVerify>,
     draws: Vec<usize>,
@@ -311,6 +312,7 @@ impl Bundle {
                 calls: &self.calls,
                 global_verify: self.global_verify.as_ref(),
                 backend: &NOGROUP,
+                variants: &self.variants,
             },
             entries: (self.parts.iter())
                 .map(|(symbol, (artifact, sidecar))| {
@@ -516,6 +518,7 @@ fn load_manifest(dir: &Path, manifest: &[u8]) -> Result<Bundle, Invalid> {
         profile,
         roles: Vec::new(),
         messages: Vec::new(),
+        variants: Vec::new(),
         calls: Vec::new(),
         global_verify: None,
         draws: Vec::new(),
@@ -683,6 +686,7 @@ impl Bundle {
                 ty,
                 channel,
             });
+            self.variants.push(layout.has_variants().then_some(layout));
         }
         for d in nested.get("draws")?.arr()? {
             let ty = text(d, "type")?;

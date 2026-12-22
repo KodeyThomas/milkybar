@@ -3,6 +3,7 @@ mod group;
 mod length;
 mod setup;
 mod shape;
+mod variant;
 
 use std::cmp::Ordering;
 use std::collections::{BTreeMap, HashMap, HashSet};
@@ -248,6 +249,7 @@ struct Checker<'a, N> {
     struct_ids: HashMap<String, usize>,
     struct_decls: Vec<&'a ast::StructDef>,
     checked: Vec<(Type<N>, usize)>,
+    has_type_cycle: bool,
 
     aliases: HashMap<&'a str, usize>,
     alias_types: Vec<Option<Type<N>>>,
@@ -300,6 +302,7 @@ impl<'a, N: Size> Checker<'a, N> {
             struct_ids: HashMap::new(),
             struct_decls: Vec::new(),
             checked: Vec::new(),
+            has_type_cycle: false,
             aliases: HashMap::new(),
             alias_types: vec![None; ast.aliases.len()],
             generic_structs: HashMap::new(),
@@ -419,6 +422,7 @@ impl<'a, N: Size> Checker<'a, N> {
             self.structs.push(ir::StructDef {
                 name: s.name.clone(),
                 distinct: s.distinct,
+                variants: s.variants.clone(),
                 fields: Vec::new(),
                 labels: Vec::new(),
             });
@@ -500,7 +504,12 @@ impl<'a, N: Size> Checker<'a, N> {
                 ));
                 continue;
             }
-            if let Some((t, label)) = self.resolve_declared(fty, *fspan) {
+            let resolved = if s.variants.is_empty() {
+                self.resolve_declared(fty, *fspan)
+            } else {
+                self.resolve_type(fty, *fspan).map(|t| (t, None))
+            };
+            if let Some((t, label)) = resolved {
                 fields.push((fname.clone(), t));
                 labels.push(label);
             }
@@ -508,6 +517,7 @@ impl<'a, N: Size> Checker<'a, N> {
         ir::StructDef {
             name: s.name.clone(),
             distinct: s.distinct,
+            variants: s.variants.clone(),
             fields,
             labels,
         }
@@ -569,6 +579,7 @@ impl<'a, N: Size> Checker<'a, N> {
                 has_cycle = true;
             }
         }
+        self.has_type_cycle = has_cycle;
         if has_cycle {
             let names: Vec<String> = self.structs.iter().map(|s| s.name.clone()).collect();
             self.errors.push(Diagnostic::error(
@@ -689,6 +700,7 @@ impl<'a, N: Size> Checker<'a, N> {
         self.structs.push(ir::StructDef {
             name: format!("Checked<{}>", self.type_str(&inner)),
             distinct: false,
+            variants: Vec::new(),
             fields: vec![("ok".into(), Type::Bool), ("v".into(), inner.clone())],
             labels: vec![None, None],
         });
@@ -1661,6 +1673,15 @@ impl<'a, N: Size> Checker<'a, N> {
                 self.errors.push(Diagnostic::error(
                     codes::NOT_CONSTANT,
                     "`declassify` is not allowed in a constant (constants are public)",
+                    *span,
+                ));
+                None
+            }
+            ast::Expr::Variant { .. } => self.eval_const_variant(e, expected),
+            ast::Expr::Match { span, .. } => {
+                self.errors.push(Diagnostic::error(
+                    codes::NOT_CONSTANT,
+                    "`match` is not allowed in a constant",
                     *span,
                 ));
                 None
@@ -2895,6 +2916,12 @@ impl<'a, N: Size> Checker<'a, N> {
                     span: *span,
                 }
             }
+            ast::Expr::Variant { .. } => self.check_variant(e, expected.as_ref(), scope, edges)?,
+            ast::Expr::Match {
+                subject,
+                arms,
+                span,
+            } => self.check_match(subject, arms, expected.as_ref(), scope, edges, *span)?,
             ast::Expr::Slice {
                 target,
                 lo,

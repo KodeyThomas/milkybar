@@ -454,7 +454,7 @@ fn constructs_outside_the_preview_are_unsupported_not_accepted() {
         "fn f() -> bool { while true {} return true; }",
         "fn f(x: bool) -> bool { match x { true => return x; } }",
         "fn f() -> bool { set a = true; return a; }",
-        "enum A { B, C }",
+        "trait A { fn f() -> bool; }",
         "protocol P { role A { state x = 1; } step s { A { let x = true; } } }",
     ] {
         assert_eq!(codes_of(source), [codes::UNSUPPORTED], "{source}");
