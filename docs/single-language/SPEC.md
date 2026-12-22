@@ -360,7 +360,76 @@ fn quotient_or_zero(n: u64, d: u64) -> u64 {
 | Communicate | No | Declared send, receive or handler only | No |
 | Observe time | No | Supplied logical event only | No |
 
-**E3. Target.** `pub` exports a name. `public` and `secret` classify data. Exporting a function leaves all input and output labels intact. Preserve secret dependencies through calls, returns, structures, storage and assignments. Apply the existing [secret-flow checks](../../crates/milkybar-lang/src/secrecy.rs) before executable publication. A public sink requires public data or an explicit permitted release with its source site. A role's permission to send cannot authorize an implicit release.
+**E3. Target.** `pub` exports a name. `public` and `secret` classify data. Exporting a function leaves all input and output labels intact. Preserve secret dependencies through calls, returns, structures, storage and assignments. Apply the existing [secret-flow checks](../../crates/milkybar-lang/src/secrecy.rs) before executable publication. A public sink requires public data or an explicit permitted release with its source site. A role's permission to send cannot authorize an implicit release. In an event protocol every draw is secret under H15 and every release is an explicit `declassify` with a reason. In a sequential protocol the labels and checks below decide which sends need a release.
+
+### Labels in sequential protocols
+
+This section is part of E3 and applies to protocols with steps. A nonce is a random value that hides one other value. Every binding has a label.
+
+| Binding | Label |
+|---|---|
+| `secret x = e;` | Secret, whatever e is |
+| `nonce k = random(T);` | Nonce. Any other initializer is an error. If T is the nonce type of a declared AEAD, the binding is public. |
+| `public X = e;` | Public. Reject an e that is not public. |
+| `let v = e;` | The label of e |
+| `let c = random(T);` or `public c = random(T);` | Public |
+| `psk` | Secret in every role that shares it |
+| Received value | Public |
+| `knows` import | Public. Only a `public` binding that is not persistent can be imported. |
+| Persistent field | Its declared label, also after `set`. Reject a value that is not public for a `state public` field. Nonces in a stored value are not tracked further. |
+
+An expression is public if every operand is public. Otherwise it is secret. This includes comparisons, slices and hashes. There are two exceptions.
+
+| Expression | Label |
+|---|---|
+| `k * G`, where G is a declared generator or `T::generator()` for a group type T | Public for every scalar k. A product with any other group element is no exception. |
+| Operation of a declared primitive | `pk`, `encaps` and `verify` are public. `mac` and `enc` are public if their key is not. `sign` is public if every signed item is. All others follow the general rule. |
+
+Check a call as if the body of the function stood in its place. If the body is more than one expression, the result is public only if every argument is.
+
+**Sends.** The value of `A -> B: v;` decides whether it needs a release.
+
+| Value v | Release |
+|---|---|
+| Public | Not needed |
+| **Masked.** A sum or difference of scalars or elements of one named field. Exactly one nonce is a whole term with factor 1 or −1. It occurs in no other term, and some term contains a secret. | Not needed. The nonce is used. |
+| **Committed.** The result of `hash` or `hash_scalar`. At least one argument is the name of a `nonce` binding and at least one contains a secret. | Not needed. Every nonce passed by name is used. |
+| Anything else that is not public | Required |
+
+The release is `reveal A -> B: v;`, a send that is otherwise subject to R5. It is the only release in a sequential protocol. A `declassify` inside a called function does not replace it. A `let` copy of a masked or committed value stays masked or committed. A `secret` copy does not. An aggregate with a component that is not public always needs a release.
+
+Reject the following in every sequential protocol.
+
+- A value that needs a release is sent without `reveal`.
+- One nonce masks two bindings, blinds two commitments or does both. Sending one binding to several roles is a single use.
+- A nonce hides a value after it was revealed.
+- A nonce declared at role level masks a value while the threat model gives that role more than one session.
+- `reveal` names a nonce that masked a value, or another value that contains a nonce which is unused or masked a value.
+- `reveal` opens a commitment that also contains another nonce which is unused or masked a value.
+- A value that needs a release is sent twice to the same role, once with and once without `reveal`.
+- `random` occurs anywhere but as the complete initializer of a binding.
+
+Warn about the following.
+
+- A secret scalar multiplies a generator outside an assertion, and it is not a draw, or the negation or inverse of one.
+- A hash of a secret is sent without a nonce, even with `reveal`.
+- The nonce of a commitment is revealed, but a secret in that commitment never is.
+- One AEAD nonce encrypts twice in a role block or among the bindings of a role declaration.
+- `reveal` names a value that needs no release.
+
+Whether an assertion passes is public, even if it reads a secret. The secret-flow checks of E3 still apply to every other computation, such as a branch or an index that depends on a secret. For them a nonce is a secret. The errors above stop `check`, `build` and `run`. `scan` still analyses the protocol so that it can show the attack. Passing these checks is no secrecy verdict under O2.
+
+The changes below apply to the Schnorr program in [M26](#three-complete-programs).
+
+| Change | Observation |
+|---|---|
+| None | Accepted. `X` and `R` are products with the generator, `c` is a `let` draw and `k` masks `s`. |
+| Also send `x` in `respond` | Rejected. `x` needs a release. |
+| Replace `k` by `2 * k` in the response | Rejected. The factor is not 1, so `s` needs a release. With `reveal` it is still rejected, because `k` is unused. |
+| Send a second response `k + d * x` for a second challenge `d` | Rejected. `k` masks two bindings. |
+| Add `reveal Prover -> Verifier: k;` after `s` | Rejected. `k` masked `s`. |
+
+**Why the two forms differ.** The steps of a sequential protocol run once per session in a fixed order. Every use of a nonce is therefore visible in the source, and the checker can count them. A handler can run any number of times and in any order. The source does not bound the uses of a value it draws or stores, so an event protocol must state each release and its reason.
 
 ### Effect vocabulary
 
@@ -454,7 +523,7 @@ From a fresh setup the first two sessions issue 1 and 2. The third stages 3 and 
 | Persistent field | Owning role instance | A successful update commits or setup restarts |
 | Outgoing message | Receiver after delivery | Captured by value at its send site |
 
-**R5. Target.** In new sequential code, send a previously bound name with `A -> B: value;`. There is one sender, one destination and one declared value type. A receiver cannot overwrite an existing binding with a second delivery under the same name. Use separate bindings for separate steps. A send inside a local conditional or loop is invalid in a sequential step. Use an event handler for conditional communication.
+**R5. Target.** In new sequential code, send a previously bound name with `A -> B: value;`, or with `reveal A -> B: value;` if it needs a release under E3. There is one sender, one destination and one declared value type. A receiver cannot overwrite an existing binding with a second delivery under the same name. Use separate bindings for separate steps. A send inside a local conditional or loop is invalid in a sequential step. Use an event handler for conditional communication.
 
 **R6. Target.** The default wire representation of new message values is independent of VM storage. Use the following encodings in declaration order. A decoder must consume the entire payload before exposing any value. Declared legacy codecs take precedence for legacy types.
 
@@ -856,7 +925,7 @@ No other operator applies to these types. There is no conversion, promotion or s
 
 Choose the interface from the types written in the definition. Do not choose again for a concrete instance. If both operands have type T, `*` is `mul` even where T is its own scalar type. An operation whose result type differs from its operands stays a named function, as with `Matrix::mul` and `Polynomial::mul`. The library implements `Ring` for `Residue`, and `Additive`, `AdditiveGroup` and `Module` for `Vector`, `Matrix` and `Polynomial` as far as their element type allows. `Rational` stays with the fallible named functions of M6.
 
-Interface functions are pure under M7, so an operator is legal wherever a pure call is. It may still trap or fail an assertion. Report the operator as the primary site and relate the implementation. Secrecy labels pass through as for any call.
+Interface functions are pure under M7, so an operator is legal wherever a pure call is. It may still trap or fail an assertion. Report the operator as the primary site and relate the implementation. Secrecy labels pass through as for any call, except where E3 makes a product with a generator public.
 
 ```milkybar
 import "std/algebra.mb" as algebra;
@@ -1108,7 +1177,7 @@ The language supplies `Codec` for every other type whose encoding has one fixed 
 
 Step 3 means an accepted payload is always the encoding of the value it produced, even if a user `decode` is too permissive. A rejection reports the endpoint, the type and the first bad component under O3 and rejects the entry under R2 or H4. Codec functions are pure. A trap inside one is a trap of the entry.
 
-Two fields with the same modulus have the same bytes but remain incompatible endpoint types, as distinct wrappers do in R6. Encoding keeps secrecy labels, so a send still needs the permission of E3. This rule fixes neither the storage layout nor the legacy encodings of `Scalar`, `Point` and other legacy types.
+Two fields with the same modulus have the same bytes but remain incompatible endpoint types, as distinct wrappers do in R6. Encoding keeps secrecy labels. A send therefore follows E3, with an explicit release in an event protocol and the label checks in a sequential one. This rule fixes neither the storage layout nor the legacy encodings of `Scalar`, `Point` and other legacy types.
 
 With `field F = 17u256;`, `field Q = 3329u256;`, `field L = 3329u256 encoding little_endian;` and `struct Reply { s: Q, ok: bool }`:
 
@@ -1219,7 +1288,7 @@ test "fixed transcript" {
 }
 ```
 
-The key is 13, the nonce 8 and the response 3 + 5 · 7 = 5 modulo 11. Both sides of the check are 9. A session with these draws sends `08`, `05` and `05`. The byte `05` is not a valid R because 5 lies outside the subgroup.
+The key is 13, the nonce 8 and the response 3 + 5 · 7 = 5 modulo 11. Both sides of the check are 9. No send in the program needs a release under [E3](#labels-in-sequential-protocols). A session with these draws sends `08`, `05` and `05`. The byte `05` is not a valid R because 5 lies outside the subgroup.
 
 **Ring-LWE encryption.** The ring is the polynomials over the integers modulo 97, modulo x⁴ + 1. A one bit becomes the coefficient 48.
 
