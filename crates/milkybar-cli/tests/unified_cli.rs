@@ -687,14 +687,11 @@ fn hashes_pass_through_all_four_commands_and_never_take_the_identity() {
     ws.passes("build commit.mb --unified --out p");
     let reason = "a hash input is the identity point, which `sec1_compressed` cannot encode";
     let rejected = format!("`B_step_t_0` rejected: {reason}");
-    for (root, at) in [
-        ("commit.mb", "--> commit.mb:8:41\n"),
-        ("p/Commit", "(`commit.mb` line 8)\n"),
-    ] {
+    for root in ["commit.mb", "p/Commit"] {
         let out = ws.run(&format!("run {root} --unified {seed}"));
         assert_eq!(out.status.code(), Some(1), "{root}: {}", text(&out));
         let errors = String::from_utf8(out.stderr).unwrap();
-        for text in ["M0903", &rejected, at] {
+        for text in ["M0903", &rejected, "--> commit.mb:8:41\n"] {
             assert!(errors.contains(text), "{root}: {text}: {errors}");
         }
     }
