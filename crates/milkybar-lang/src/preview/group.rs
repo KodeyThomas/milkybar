@@ -1,13 +1,11 @@
 use std::sync::LazyLock;
 
 use crate::ast::Expr;
-use crate::module::{compile_root, std_file};
+use crate::module::std_file;
 use crate::span::{Diagnostic, Span};
 use crate::types::Type;
 use crate::value::Value;
 use crate::{InterpOptions, U256, call_function, codes, ir};
-
-pub(super) const DIRECTORY: &str = "std/groups/";
 
 const DERIVED: &str = "generator::";
 pub(super) const HASH: &str = "sha256";
@@ -96,8 +94,8 @@ impl Curve {
     }
 
     fn compile(self) -> ir::Program {
-        let loaded = compile_root(self.module(), std_file);
-        loaded.program.expect("the embedded module checks")
+        let loaded = super::check(self.module(), std_file);
+        loaded.checked.expect("the embedded module checks").program
     }
 }
 
@@ -138,17 +136,13 @@ pub(super) fn name_as_written(error: &mut Diagnostic) {
     }
 }
 
-pub fn is_generator(constant: &str) -> bool {
-    member(constant) == Some("GENERATOR") || constant.starts_with(DERIVED)
+/// Whether a `group` line gives `constant` its value.
+pub fn is_line(constant: &str) -> bool {
+    constant.starts_with(DERIVED)
 }
-pub fn generator_scalar(e: &ir::Expr) -> Option<&ir::Expr> {
-    match e {
-        ir::Expr::Call { name, args, .. } if member(name) == Some("scale") => match &args[..] {
-            [k, ir::Expr::Const { name, .. }] if is_generator(name) => Some(k),
-            _ => None,
-        },
-        _ => None,
-    }
+
+pub fn is_generator(constant: &str) -> bool {
+    member(constant) == Some("GENERATOR") || is_line(constant)
 }
 
 pub(super) fn constant(curve: Curve, index: usize, name: &str) -> String {

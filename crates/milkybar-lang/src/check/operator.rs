@@ -2,7 +2,7 @@ use std::collections::HashMap;
 use std::sync::Arc;
 
 use super::generic::{Argument, NamedInstance, bindings};
-use super::traits::EQUAL;
+use super::traits::{CODEC, EQUAL};
 use super::{Checker, ExprFlow, Scope, Signature};
 use crate::ast::{BinOp, Expr, UnOp};
 use crate::codes;
@@ -22,7 +22,7 @@ const SCALAR: &str = "Scalar";
 const DIVIDE: &str = "divide";
 const SCALE_LEFT: &str = "scale_left";
 
-const NOWHERE: Span = Span { start: 0, end: 0 };
+pub(super) const NOWHERE: Span = Span { start: 0, end: 0 };
 
 const LHS: &str = "a";
 const RHS: &str = "b";
@@ -47,9 +47,51 @@ pub(super) enum Choice<N> {
     Refused(Option<Type<N>>, Option<Type<N>>),
 }
 
-pub(super) struct Equality {
+/// What a function that the language supplies for a type does with its parts.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+pub(super) enum Purpose {
+    Equal,
+    Encode,
+    Decode,
+}
+
+pub(super) struct Supplied {
     name: Arc<str>,
     reached: Vec<String>,
+}
+
+impl Purpose {
+    pub const ALL: [Self; 3] = [Self::Equal, Self::Encode, Self::Decode];
+
+    pub fn of_codec(item: &str) -> Option<Self> {
+        [Self::Encode, Self::Decode]
+            .into_iter()
+            .find(|purpose| purpose.item() == item)
+    }
+
+    fn interface(self) -> &'static str {
+        match self {
+            Self::Equal => EQUAL,
+            Self::Encode | Self::Decode => CODEC,
+        }
+    }
+
+    fn item(self) -> &'static str {
+        match self {
+            Self::Equal => "equal",
+            Self::Encode => "encode",
+            Self::Decode => "decode",
+        }
+    }
+
+    /// The item of an instance, which no source can declare.
+    pub fn instance_item(self) -> &'static str {
+        match self {
+            Self::Equal => "==",
+            Self::Encode => "<encode>",
+            Self::Decode => "<decode>",
+        }
+    }
 }
 
 impl Operation {
@@ -83,14 +125,14 @@ impl Operation {
     }
 }
 
-fn boolean<N>(value: bool) -> ir::Expr<N> {
+pub(super) fn boolean<N>(value: bool) -> ir::Expr<N> {
     ir::Expr::Bool {
         value,
         span: NOWHERE,
     }
 }
 
-fn number<N>(value: u64, ty: Type<N>) -> ir::Expr<N> {
+pub(super) fn number<N>(value: u64, ty: Type<N>) -> ir::Expr<N> {
     ir::Expr::Int {
         value: U256::from_u64(value),
         ty,
@@ -98,7 +140,7 @@ fn number<N>(value: u64, ty: Type<N>) -> ir::Expr<N> {
     }
 }
 
-fn local<N>(name: &str, ty: Type<N>) -> ir::Expr<N> {
+pub(super) fn local<N>(name: &str, ty: Type<N>) -> ir::Expr<N> {
     ir::Expr::Local {
         name: name.to_string(),
         ty,
@@ -106,7 +148,12 @@ fn local<N>(name: &str, ty: Type<N>) -> ir::Expr<N> {
     }
 }
 
-fn compared<N>(op: BinOp, lhs: ir::Expr<N>, rhs: ir::Expr<N>, span: Span) -> ir::Expr<N> {
+pub(super) fn compared<N>(
+    op: BinOp,
+    lhs: ir::Expr<N>,
+    rhs: ir::Expr<N>,
+    span: Span,
+) -> ir::Expr<N> {
     ir::Expr::Binary {
         op,
         lhs: Box::new(lhs),
@@ -117,21 +164,21 @@ fn compared<N>(op: BinOp, lhs: ir::Expr<N>, rhs: ir::Expr<N>, span: Span) -> ir:
     }
 }
 
-fn returned<N>(value: ir::Expr<N>) -> ir::Stmt<N> {
+pub(super) fn returned<N>(value: ir::Expr<N>) -> ir::Stmt<N> {
     ir::Stmt::Return {
         value: Some(value),
         span: NOWHERE,
     }
 }
 
-fn block<N>(stmts: Vec<ir::Stmt<N>>) -> ir::Block<N> {
+pub(super) fn block<N>(stmts: Vec<ir::Stmt<N>>) -> ir::Block<N> {
     ir::Block {
         stmts,
         span: NOWHERE,
     }
 }
 
-fn when<N>(cond: ir::Expr<N>, stmts: Vec<ir::Stmt<N>>) -> ir::Stmt<N> {
+pub(super) fn when<N>(cond: ir::Expr<N>, stmts: Vec<ir::Stmt<N>>) -> ir::Stmt<N> {
     ir::Stmt::If {
         cond,
         then: block(stmts),
@@ -156,7 +203,7 @@ fn narrowed<N>(equal: ir::Expr<N>) -> ir::Stmt<N> {
 }
 
 impl<'a, N: Size> Checker<'a, N> {
-    fn interface(&self, name: &str) -> Option<usize> {
+    pub(super) fn interface(&self, name: &str) -> Option<usize> {
         (0..self.ast.traits.len()).find(|&id| self.is_library_trait(id, name))
     }
 
@@ -410,7 +457,7 @@ impl<'a, N: Size> Checker<'a, N> {
         self.interface_call((of, "neg"), ty, vec![operand], span, edges)
     }
 
-    fn supplied_call(
+    pub(super) fn supplied_call(
         &mut self,
         (of, item): (usize, &str),
         ty: Type<N>,
@@ -488,7 +535,7 @@ impl<'a, N: Size> Checker<'a, N> {
         if N::SYMBOLIC {
             return Some(compared(BinOp::Eq, lhs, rhs, span));
         }
-        let name = self.equality_function(ty, span)?;
+        let name = self.supplied_function(ty, Purpose::Equal, span)?;
         edges.push(name.clone());
         Some(ir::Expr::Call {
             name,
@@ -498,41 +545,60 @@ impl<'a, N: Size> Checker<'a, N> {
         })
     }
 
-    pub(super) fn equality_function(&mut self, ty: &Type<N>, span: Span) -> Option<Arc<str>> {
-        if let Some(known) = self.equalities.get(ty) {
+    /// The function that the language supplies for the parts of `ty`.
+    pub(super) fn supplied_function(
+        &mut self,
+        ty: &Type<N>,
+        purpose: Purpose,
+        span: Span,
+    ) -> Option<Arc<str>> {
+        let key = (ty.clone(), purpose);
+        if let Some(known) = self.supplied.get(&key) {
             let reached = known.reached.iter().map(|name| (span, name.clone()));
             self.traits.reached.extend(reached);
             return Some(known.name.clone());
         }
-        let equal = self.interface(EQUAL)?;
+        let of = self.interface(purpose.interface())?;
         let name = format!(
-            "<{} as {}>::equal",
+            "<{} as {}>::{}",
             self.type_str(ty),
-            self.trait_def(equal).name
+            self.trait_def(of).name,
+            purpose.item()
         );
         let first = self.traits.reached.len();
         let mut edges = Vec::new();
-        let body = self.compared_parts(ty, span, &mut edges)?;
+        let (params, ret, body) = match purpose {
+            Purpose::Equal => {
+                let params = [LHS, RHS].map(|p| (p.to_string(), ty.clone())).into();
+                (
+                    params,
+                    Type::Bool,
+                    self.compared_parts(ty, span, &mut edges)?,
+                )
+            }
+            Purpose::Encode => self.encoded_parts(ty, of, span, &mut edges)?,
+            Purpose::Decode => self.decoded_parts(ty, of, span, &mut edges)?,
+        };
         let reached = self.traits.reached[first..].iter();
         let reached = reached.map(|(_, name)| name.clone()).collect();
         self.call_edges.insert(name.clone(), edges);
         self.fn_spans.insert(name.clone(), span);
         let signature = Signature {
-            params: vec![ty.clone(); 2],
-            ret: Type::Bool,
+            params: params.iter().map(|(_, ty)| ty.clone()).collect(),
+            ret: ret.clone(),
         };
         self.fn_sigs.insert(name.clone(), signature);
         let shared: Arc<str> = name.as_str().into();
-        let equality = Equality {
+        let supplied = Supplied {
             name: shared.clone(),
             reached,
         };
-        self.equalities.insert(ty.clone(), equality);
+        self.supplied.insert(key, supplied);
         self.supplied_functions.push(ir::FuncDef {
             name,
             args_at: None,
-            params: [LHS, RHS].map(|p| (p.to_string(), ty.clone())).into(),
-            ret: Type::Bool,
+            params,
+            ret,
             labels: ir::Labels::default(),
             contract: ir::Contract::default(),
             body: block(body),
@@ -649,8 +715,11 @@ impl<'a, N: Size> Checker<'a, N> {
         })
     }
 
-    pub(super) fn named_equalities(&self) -> impl Iterator<Item = NamedInstance> {
-        (self.equalities.iter())
-            .filter_map(|(ty, equality)| self.named_equality(ty, equality.name.to_string()))
+    pub(super) fn named_supplies(&self) -> impl Iterator<Item = NamedInstance> {
+        self.supplied
+            .iter()
+            .filter_map(|((ty, purpose), supplied)| {
+                self.named_supply(ty, purpose.instance_item(), supplied.name.to_string())
+            })
     }
 }

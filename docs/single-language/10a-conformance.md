@@ -48,6 +48,7 @@ Assert what the case expects, on the interpreter and the VM if the program runs.
 | polynomial | [milkybar-proto/tests/polynomial.rs](../../crates/milkybar-proto/tests/polynomial.rs), every test and session on the interpreter and on the VM |
 | residue | [milkybar-proto/tests/residue.rs](../../crates/milkybar-proto/tests/residue.rs), every test and session on the interpreter and on the VM |
 | quotient | [milkybar-proto/tests/quotient.rs](../../crates/milkybar-proto/tests/quotient.rs), every test and session on the interpreter and on the VM |
+| curve | [milkybar-proto/tests/curve.rs](../../crates/milkybar-proto/tests/curve.rs), every test and session on the interpreter and on the VM |
 | wide | [milkybar-lang/tests/wide.rs](../../crates/milkybar-lang/tests/wide.rs) |
 | wide_fields | [milkybar-lower/tests/wide_fields.rs](../../crates/milkybar-lower/tests/wide_fields.rs), every function on the interpreter and on the VM |
 | plan | [milkybar-proto/tests/plan.rs](../../crates/milkybar-proto/tests/plan.rs) |
@@ -128,17 +129,21 @@ Assert what the case expects, on the interpreter and the VM if the program runs.
 | C62 | cli `c62_an_unknown_or_inconsistent_build_never_runs` | |
 | C63 | statements `c63_an_array_length_outside_usize_is_rejected`, generics `c63_a_nat_is_exact_and_takes_the_type_of_its_context`, residue `c63_a_wide_integer_is_reduced_modulo_two_to_the_sixty_four` | |
 | C64 | generics `c64_sizes_are_compared_at_the_definition`, generics `c64_sizes_beside_a_type_parameter_are_compared_at_the_definition`, polynomial `c64_a_generic_product_is_compared_at_its_definition` | |
-| C65 | traits `c65_a_module_needs_the_group_that_its_trait_requires`, dispatch `c65_the_group_of_the_schnorr_program_works_by_named_calls` | The change to the whole program, which needs `Group` and `Codec` |
+| C65 | traits `c65_a_module_needs_the_group_that_its_trait_requires`, dispatch `c65_the_group_of_the_schnorr_program_works_by_named_calls`, curve `c65_a_module_of_the_schnorr_program_needs_its_additive_group` | |
 | C66 | traits `c66_two_implementations_may_not_fit_one_type` | |
 | C67 | traits `c67_growing_instances_stop_at_the_nesting_limit`, dispatch `c67_traits_nest_and_an_opaque_type_compares_through_equal` | |
-| C68 | traits `c68_an_operator_needs_its_interface_at_the_definition`, dispatch `c68_the_schnorr_program_checks_with_operators` | The whole program, whose `Group` and `Codec` come from the library |
+| C68 | traits `c68_an_operator_needs_its_interface_at_the_definition`, dispatch `c68_the_schnorr_program_checks_with_operators`, curve `c68_the_schnorr_program_over_a_declared_group_runs` | |
 | C69 | traits `c69_an_opaque_type_has_no_equality_of_its_own` | |
 | C70 | quotient `c70_an_extension_field_divides_and_a_split_modulus_does_not` | |
+| C71 | curve `c71_a_point_is_on_its_curve_and_in_its_subgroup` | |
+| C72 | cli `c72_a_pairing_equation_holds_and_the_pairing_is_bilinear` (both engines) | |
+| C73 | curve `c73_an_imported_group_sends_the_bytes_of_its_group_line` (both curves) | |
 | C74 | wide `c74_a_named_field_may_have_a_modulus_above_256_bits`, wide `a_wide_modulus_needs_evidence_and_room` (the limit), cli `c45_the_profile_decides_the_widest_integer` (the limit), typed `c74_c77_a_wide_field_value_has_one_encoding`, residue `c74_a_result_is_exact_whatever_width_it_needs`, residue `c74_the_profile_limits_the_modulus_and_no_product_needs_more`, residue `c74_c77_a_residue_has_one_encoding` | |
 | C75 | residue `c75_values_of_two_runtime_moduli_do_not_mix` | |
 | C76 | quotient `c76_bytes_of_gf_256_have_an_inverse_and_not_every_modulus_gives_a_field` | |
 | C77 | typed `c77_a_field_value_has_one_encoding`, typed `c74_c77_a_wide_field_value_has_one_encoding`, residue `c74_c77_a_residue_has_one_encoding`, linear `c77_a_message_holds_the_elements_in_row_major_order`, polynomial `c77_a_polynomial_is_its_coefficients_in_ascending_power`, quotient `c77_a_binary_element_is_its_stored_integer` | The row for fractions |
-| C79 | quotient `c79_ring_lwe_recovers_the_bits_and_sends_eight_bytes` | The call of `Ciphertext::encode`, which needs `Codec` |
+| C78 | curve `c78_an_opaque_value_is_read_by_its_module_and_written_back` | |
+| C79 | quotient `c79_ring_lwe_recovers_the_bits_and_sends_eight_bytes` | |
 | C83 | slots `c83_an_asserting_receiver_rejects_a_duplicate_and_a_tolerating_one_keeps_the_first` (two steps of a sequential role, with the member index in a message), state `c83_a_persistent_slot_is_set_by_its_index` (two sessions), events `c83_a_handler_sets_a_persistent_slot_by_its_index` (two dispatches of a handler) | The sender index of a role family |
 | C84 | events `c84_a_rejected_handler_keeps_only_the_draws_it_made` | |
 | C90 | labels `c90_a_label_in_every_position_reaches_the_program`, labels `both_frontends_report_the_same_misplaced_labels_and_reasons` | |
@@ -224,7 +229,6 @@ A case is listed once, at the first thing it needs. The stages are those of the 
 | Waits for | Stage | Cases |
 |---|---|---|
 | Rational numbers | A8 | C77 |
-| Groups and pairings | A13 | C65, C68, C71–C73, C78, C79 |
 | Role helpers | B5 | C20–C24, C26 |
 | Role families | B8, B9 | C47–C52, C80–C83, C85–C89 |
 | Helpers | R1 | C108 |
