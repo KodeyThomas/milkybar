@@ -2414,6 +2414,12 @@ them; `Checked::with_properties` adds them back as functions for evaluation.
 `Checked::audited` also adds the tests and properties of imported modules, which nothing
 runs, for the secrecy check and the audit (E10, E11).
 
+A `where` filter (F4) becomes part of that function, which then returns `bool`:
+`if filter { body; return true; } return false;`. So `false` means excluded, the filter
+is evaluated once before the body in the same call, a trap or false assertion in it stops
+the case like one in the body, and a secret that decides it is `L0401`. `inspect --ir`
+prints that form.
+
 `property::Domain` orders the inputs of a property (F3) and `Domain::enumerate` runs a
 callback on them, so the interpreter and the VM share the order, the counts and the case
 limit. It steps through the tuples in place rather than indexing them, since a domain can
@@ -2424,8 +2430,8 @@ enumeration.
 A property body is scanned for effects (E4) before it is parsed, because `set x = 1;`
 and `A -> B: x;` are not statements of a pure body and `random(u8)` is not an ordinary
 call. Each one is `L0464` at its own token, in stage `effects`. `random` and `now` are
-ordinary names if the module declares a function with that name. The clauses `where`,
-`requires`, `ensures` and `effects` are `L0460`.
+ordinary names if the module declares a function with that name. The filter is scanned
+with the body. The clauses `requires`, `ensures` and `effects` are `L0460`.
 
 The shared scanner accepts legacy spellings that G1, L1 and L3 do not: block
 comments, a trailing comma in a call, and string escapes other than `\"` and

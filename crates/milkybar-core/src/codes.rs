@@ -128,6 +128,7 @@ pub const ROLE_BLOCKED: &str = "V0003";
 pub const INVALID_ARTIFACT: &str = "V0004";
 pub const NOT_PUBLISHED: &str = "V0005";
 pub const PROPERTY_INCOMPLETE: &str = "V0006";
+pub const PROPERTY_EMPTY: &str = "V0007";
 pub const DEFAULT_GROUP: &str = "M0200";
 pub const NO_GROUP_VALUE: &str = "M0201";
 pub const UNKNOWN_SCHEME: &str = "M0202";
@@ -843,7 +844,12 @@ orderings take only `Counter`s. An integer literal is a `Counter` where one is e
     Code {
         code: PROPERTY_INCOMPLETE,
         title: "property not checked for every input",
-        explanation: "Every case that ran satisfied the property, but the case limit ended the run before the last input. Raise it with `--max-cases`, or give the property narrower input types. Inputs are never sampled instead.",
+        explanation: "No case that ran failed, but the case limit ended the run before the last input. An input that the `where` filter excludes counts towards the limit. Raise it with `--max-cases`, or give the property narrower input types. Inputs are never sampled instead.",
+    },
+    Code {
+        code: PROPERTY_EMPTY,
+        title: "property without an admissible input",
+        explanation: "The `where` filter of a property was false for every input, so the body never ran. That is no evidence for the property. Widen the filter or the input types.",
     },
 ];
 
