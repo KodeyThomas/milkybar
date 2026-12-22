@@ -1,11 +1,12 @@
 use milkybar_source::scan::TokenKind;
 
+use super::Parser;
 use super::label::labelled;
-use super::{Parser, unsupported};
-use crate::ast::{Block, Stmt, Type};
+use crate::ast::{Block, Expr, Stmt, Type};
 use crate::codes;
+use crate::constant;
 use crate::events;
-use crate::preview::{Handler, Role, RoleRef, TokenRole, Trigger};
+use crate::preview::{Handler, Members, Role, TokenRole, Trigger};
 use crate::span::{Diagnostic, Span};
 
 struct Received {
@@ -13,7 +14,14 @@ struct Received {
     name_span: Span,
     ty: Type,
     ty_span: Span,
-    from: (String, Span),
+    from: Endpoint,
+    sender: Option<(String, Span)>,
+}
+
+/// A role by its name, or members of a family.
+pub(super) struct Endpoint {
+    pub role: (String, Span),
+    pub members: Members<Expr>,
 }
 
 /// A handler whose sender may be declared after it.
@@ -26,23 +34,18 @@ pub(super) struct HandlerItem {
 }
 
 impl HandlerItem {
-    pub(super) fn resolve(self, roles: &[Role]) -> Result<Handler<Stmt, Type>, Diagnostic> {
+    pub(super) fn resolve(self, roles: &[Role]) -> Result<Handler<Stmt, Type, Expr>, Diagnostic> {
         let trigger = match self.received {
             None => Trigger::Timeout,
-            Some(received) => {
-                let (from, span) = received.from;
-                let Some(id) = roles.iter().position(|r| r.name == from) else {
-                    let message = format!("unknown role `{from}`");
-                    return Err(Diagnostic::error(codes::UNKNOWN_NAME, message, span));
-                };
-                Trigger::Receive {
-                    name: received.name,
-                    name_span: received.name_span,
-                    ty: received.ty,
-                    ty_span: received.ty_span,
-                    from: RoleRef { id, span },
-                }
-            }
+            Some(received) => Trigger::Receive {
+                name: received.name,
+                name_span: received.name_span,
+                ty: received.ty,
+                ty_span: received.ty_span,
+                from: received.from.resolve(roles)?,
+                members: received.from.members,
+                sender: received.sender,
+            },
         };
         Ok(Handler {
             role: self.role,
@@ -64,7 +67,7 @@ impl Parser<'_> {
         is(at, &["on"]) && is(at + 1, &["receive", "timeout"])
     }
 
-    /// Whether a role of the protocol whose body starts here has a handler.
+    /// Whether a role of the protocol whose body starts here has a handler or a template.
     pub(super) fn declares_handlers(&self) -> bool {
         let mut depth = 1usize;
         for (at, token) in self.tokens.iter().enumerate().skip(self.pos) {
@@ -76,7 +79,9 @@ impl Parser<'_> {
             if depth == 0 {
                 return false;
             }
-            if depth == 2 && self.begins_handler(at) {
+            let is_role =
+                matches!(&token.kind, TokenKind::Ident(word) if depth == 1 && word == "role");
+            if depth == 2 && self.begins_handler(at) || is_role && self.begins_instance(at + 1) {
                 return true;
             }
         }
@@ -91,12 +96,6 @@ impl Parser<'_> {
             let message = "a role with handlers cannot declare a `nonce`";
             return Err(Diagnostic::error(codes::EFFECT, message, self.span()).with_help(
                 "a handler can run any number of times; use `secret`, and release each sent value with `declassify`",
-            ));
-        }
-        if self.at_word("knows") {
-            return Err(unsupported(
-                "an import between roles with handlers",
-                self.span(),
             ));
         }
         Ok(())
@@ -145,22 +144,45 @@ impl Parser<'_> {
         if !self.word("from") {
             return Err(self.syntax("`from` and the sending role"));
         }
-        let from = self.endpoint()?;
+        let from = self.fixed_endpoint()?;
+        let sender = if from.members == Members::Every && self.word("as") {
+            Some(self.name("a name for the index of the sender")?)
+        } else {
+            None
+        };
         Ok(Received {
             name,
             name_span,
             ty,
             ty_span,
             from,
+            sender,
         })
     }
 
-    fn endpoint(&mut self) -> Result<(String, Span), Diagnostic> {
-        let role = self.name("a role name")?;
-        if *self.kind() == TokenKind::LBracket {
-            return Err(unsupported("a member of a role family", self.span()));
+    /// An endpoint whose index, if it has one, is a constant.
+    pub(super) fn fixed_endpoint(&mut self) -> Result<Endpoint, Diagnostic> {
+        let endpoint = self.endpoint()?;
+        if let Members::One(index) = &endpoint.members {
+            constant::check_grammar(index)?;
         }
-        Ok(role)
+        Ok(endpoint)
+    }
+
+    fn endpoint(&mut self) -> Result<Endpoint, Diagnostic> {
+        let role = self.name("a role name")?;
+        let members = if !self.eat(&TokenKind::LBracket) {
+            Members::Only
+        } else {
+            let members = if self.eat(&TokenKind::Star) {
+                Members::Every
+            } else {
+                Members::One(self.expr()?)
+            };
+            self.expect(&TokenKind::RBracket, "`]`")?;
+            members
+        };
+        Ok(Endpoint { role, members })
     }
 
     pub(super) fn send(&mut self, at: Span) -> Result<Stmt, Diagnostic> {
@@ -172,6 +194,6 @@ impl Parser<'_> {
         let to = self.endpoint()?;
         let span = at.merge(self.previous());
         self.expect(&TokenKind::Semicolon, "`;`")?;
-        Ok(events::send(value, to, span))
+        Ok(events::send(value, to.role, to.members, span))
     }
 }

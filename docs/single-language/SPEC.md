@@ -2723,7 +2723,7 @@ For example, `role Worker[2] = CounterWorker(desk = Desk);` in a protocol that a
 
 Under the defaults a run therefore records at most 10,000 × 4,096 = 40,960,000 messages. The commit-then-reveal program below dispatches 2n² − n events for n parties. Seventy parties need 9,730 dispatches and complete under the default limit. Seventy-one need 10,011 and are incomplete.
 
-Record both effective limits in the nested event format of O9. The profile in `build.json` is closed and does not list them.
+Record the three effective limits in the nested event format of O9. The profile in `build.json` is closed and does not list them.
 
 ### Worked program: threshold reconstruction
 

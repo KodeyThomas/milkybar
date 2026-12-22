@@ -648,11 +648,7 @@ fn select<'a>(action: &Action<'a>, checked: &Checked) -> Result<Target<'a>, Find
     let protocol = checked.protocol.as_ref().map(|p| p.name.as_str());
     let nothing = |message| Finding::unplaced(Status::Failed, codes::NO_SELECTION, message);
     if let (Action::Run { supply, .. }, Some(protocol)) = (action, &checked.protocol) {
-        takes_events(
-            &protocol.name,
-            !protocol.handlers.is_empty(),
-            supply.as_ref(),
-        )?;
+        takes_events(&protocol.name, protocol.event_driven, supply.as_ref())?;
     }
     match (entry, protocol) {
         (None, Some(_)) => Ok(Target::Protocol),
@@ -1478,7 +1474,7 @@ fn run_events(
     let manifests = artifacts.all().flat_map(|set| &set.entries);
     let draws = manifests.flat_map(|m| {
         own_rejections(m).filter_map(|tag| {
-            let (_, slots) = events.draw_at(tag.span)?;
+            let (_, slots) = events.draw_at(&tag.function, tag.span)?;
             Some(((m.symbol.as_str(), tag.tag), slots))
         })
     });

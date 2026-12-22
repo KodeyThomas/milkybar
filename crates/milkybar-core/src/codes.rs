@@ -257,7 +257,7 @@ pub const REGISTRY: &[Code] = &[
     Code {
         code: LANG_LIMIT,
         title: "compile-time limit exceeded",
-        explanation: "A constant expression expands to more terms than the checker compares or needs larger numbers than it computes with, a constant argument, integer type or field modulus has more bits than the profile allows, or the program needs too many instances of its generic items or nests their types too deeply. The message gives the limit. Name a part of the expression with a `const`, split the definition, or select a profile that allows the width. A handler can also send more messages or draw more random slots than the profile allows for one entry.",
+        explanation: "A constant expression expands to more terms than the checker compares or needs larger numbers than it computes with, a constant argument, integer type or field modulus has more bits than the profile allows, or the program needs too many instances of its generic items or nests their types too deeply. The message gives the limit. Name a part of the expression with a `const`, split the definition, or select a profile that allows the width. A handler can also send more messages or draw more random slots than the profile allows for one entry, and a protocol can have more role instances than it allows.",
     },
     Code {
         code: LANG_UNSATISFIED,
@@ -492,7 +492,7 @@ pub const REGISTRY: &[Code] = &[
     Code {
         code: LANG_EFFECT,
         title: "effect not allowed here",
-        explanation: "A `property` only computes and asserts over its inputs. It cannot draw randomness, read the time, read or change the state of a role, or send a message. Take the value as an input of the property. In a protocol, `random` only initializes a binding, `knows` only imports a `public` binding of another role, and only a `verify` block without a role reads `Role.name`. A protocol has steps or handlers, and only a handler calls `now()`, updates a persistent field with `set`, at most once, and sends with `send value to Role;`.",
+        explanation: "A `property` only computes and asserts over its inputs. It cannot draw randomness, read the time, read or change the state of a role, or send a message. Take the value as an input of the property. In a protocol, `random` only initializes a binding, `knows` only imports a `public` binding of another role, and only a `verify` block without a role reads `Role.name`. A protocol has steps or handlers, and only a handler calls `now()`, updates a persistent field with `set`, at most once, and sends with `send value to Role;`. A role family needs handlers. An import is made after every role has run its declarations, so none of them can read it.",
     },
     Code {
         code: INT_OVERFLOW,

@@ -1,15 +1,22 @@
-use milkybar_lang::ast::{BinOp, Block, Place, Stmt, Type};
-use milkybar_lang::{Bits, Diagnostic, Label, Span, events, ir};
+use milkybar_lang::ast::{BinOp, Block, Expr, Place, Stmt, Type};
+use milkybar_lang::events::{self, Sent};
+use milkybar_lang::preview::Members;
+use milkybar_lang::{Bits, Diagnostic, Label, Span, ir};
 
 use super::repr::{Offset, Target};
 use super::{At, Repr, generated, label_reason, nested, on_state, take};
 use crate::Origin;
 use crate::emit::CHECKED;
-use crate::events::ROUTE_LEN;
+use crate::events::{INDEX_LEN, ROUTE_LEN};
 use crate::plan::{Flow, Held, Types, draws, invalid, repr};
 
 pub(super) const USED: &str = "used";
 const VALUE: &str = "value";
+const MEMBER: &str = "member";
+const ELEMENTS: &str = "elements";
+const ELEMENT: &str = "element";
+/// The index of the instance that runs the entry.
+pub(super) const OWN: &str = "own";
 
 pub(super) struct Lowering<'a> {
     pub types: Types<'a>,
@@ -22,26 +29,59 @@ pub(super) struct Lowering<'a> {
 pub(super) struct Outbox<'a> {
     pub path: &'a [&'a str],
     pub routes: &'a [Destination],
+    /// The role that sends.
+    pub role: usize,
+    /// The size of each family.
+    pub sizes: &'a [Option<u64>],
 }
 
-/// A role and a type that a handler sends to it.
+/// Members of a role and a type that a handler sends to them.
 #[derive(PartialEq)]
 pub(super) struct Destination {
     pub role: usize,
+    pub members: Members<Option<u64>>,
     pub ty: ir::Type,
     pub repr: Repr,
 }
 
+impl Destination {
+    /// The members that `sent` goes to. A constant index is part of the route.
+    pub(super) fn members_of(sent: &Sent) -> Members<Option<u64>> {
+        match sent.members {
+            Members::Only => Members::Only,
+            Members::Every => Members::Every,
+            Members::One(ir::Expr::Int { value, .. }) => Members::One(Some(value.as_u64())),
+            Members::One(_) => Members::One(None),
+        }
+    }
+
+    pub(super) fn is_of(&self, sent: &Sent) -> bool {
+        self.role == sent.role
+            && self.members == Self::members_of(sent)
+            && self.ty == ir::expr_type(sent.value)
+    }
+
+    /// The bytes of a message to it in the outbox.
+    pub(super) fn record_len(&self) -> usize {
+        let index = if self.members == Members::One(None) {
+            INDEX_LEN
+        } else {
+            0
+        };
+        ROUTE_LEN + index + self.repr.encoding().len()
+    }
+}
+
 impl Lowering<'_> {
-    pub(super) fn computation(&self, stmt: &ir::Stmt) -> Result<Stmt, Diagnostic> {
+    pub(super) fn computation(&self, stmt: &ir::Stmt, locals: &[&str]) -> Result<Stmt, Diagnostic> {
         match stmt {
             ir::Stmt::Let {
                 name, value, span, ..
             } => {
                 let at = At(*span);
-                Ok(at.set(at.var_place(name), on_state(value, self, &[])?))
+                Ok(at.set(at.var_place(name), on_state(value, self, locals)?))
             }
-            _ => self.statement(stmt, &mut Vec::new()),
+            _ => self.statement(stmt, &mut locals.to_vec()),
         }
     }
 
@@ -50,8 +90,8 @@ impl Lowering<'_> {
         stmt: &'s ir::Stmt,
         locals: &mut Vec<&'s str>,
     ) -> Result<Stmt, Diagnostic> {
-        if let Some((outbox, (value, to))) = self.outbox.zip(events::sent(stmt)) {
-            return self.send(outbox, value, to, At(stmt.span()), locals);
+        if let Some((outbox, sent)) = self.outbox.zip(events::sent(stmt)) {
+            return self.send(outbox, &sent, At(stmt.span()), locals);
         }
         Ok(match stmt {
             ir::Stmt::Let {
@@ -64,10 +104,7 @@ impl Lowering<'_> {
             } => {
                 let value = on_state(value, self, locals)?;
                 locals.push(name);
-                let ty = match Held::of(self.types, ty, *span)? {
-                    Held::Fixed(repr) => repr.ty(),
-                    Held::Buffer => Type::Bytes,
-                };
+                let ty = self.local_type(ty, *span)?;
                 Stmt::Let {
                     name: nested(name),
                     mutable: *mutable,
@@ -132,40 +169,77 @@ impl Lowering<'_> {
         })
     }
 
-    /// Appends the value to the outbox, after the index of its route.
+    /// The type of a local, which a handler does not store and which can therefore be `Checked`.
+    fn local_type(&self, ty: &ir::Type, span: Span) -> Result<Type, Diagnostic> {
+        if let ir::Type::Struct(id) = ty
+            && let Some(def) = self.types.program.structs.get(*id)
+            && self.outbox.is_some()
+            && def.is_checked()
+            && let Some(value) = def.field("v")
+        {
+            let value = repr(self.types, &def.fields[value].1, span)?;
+            return Ok(Type::Checked(Box::new(value.ty())));
+        }
+        Ok(match Held::of(self.types, ty, span)? {
+            Held::Fixed(repr) => repr.ty(),
+            Held::Buffer => Type::Bytes,
+        })
+    }
+
+    /// Appends the value to the outbox, after the index of its route and that of a member that the
+    /// entry computes. It traps if there is no such member or if that is the sender itself.
     fn send(
         &self,
-        Outbox { path, routes }: Outbox,
-        value: &ir::Expr,
-        to: usize,
+        outbox: Outbox,
+        sent: &Sent,
         at: At,
         locals: &[&str],
     ) -> Result<Stmt, Diagnostic> {
-        let ty = ir::expr_type(value);
-        let Some(route) = (routes.iter()).position(|r| r.role == to && r.ty == ty) else {
+        let Outbox { path, routes, .. } = outbox;
+        let Some(route) = routes.iter().position(|r| r.is_of(sent)) else {
             return invalid("a send has no route", at.0);
         };
-        let repr = &routes[route].repr;
-        let mut stmts = vec![Stmt::Let {
-            name: generated(VALUE),
-            mutable: false,
-            ty: Some(repr.ty()),
-            value: on_state(value, self, locals)?,
-            span: value.span(),
-        }];
+        let destination = &routes[route];
+        let repr = &destination.repr;
+        let bind = |name, ty, value: &ir::Expr| {
+            Ok(Stmt::Let {
+                name: generated(name),
+                mutable: false,
+                ty: Some(ty),
+                value: on_state(value, self, locals)?,
+                span: value.span(),
+            })
+        };
+        let mut stmts = vec![bind(VALUE, repr.ty(), sent.value)?];
         let target = Target::Wire { path, reason: None };
+        let word = Repr::Uint(Bits::B64);
+        if let Members::One(member) = sent.members {
+            let public = Type::Qualified(Label::Public, Box::new(word.ty()));
+            stmts.push(bind(MEMBER, public, member)?);
+            let at = At(member.span());
+            let index = || at.path(&[MEMBER]);
+            if let Some(size) = outbox.sizes[sent.role] {
+                let size = at.int(size as usize, Bits::B64);
+                stmts.push(trap_if(at, at.binary(BinOp::Ge, index(), size)));
+            }
+            if sent.role == outbox.role {
+                stmts.push(trap_if(at, at.binary(BinOp::Eq, index(), at.path(&[OWN]))));
+            }
+        }
         let start = Offset::at(USED);
-        let route = at.int(route, Bits::B32);
-        Repr::Uint(Bits::B32).encode(at, route, target, &start, &mut stmts);
-        let sent = At(value.span());
-        repr.encode(
-            sent,
-            sent.path(&[VALUE]),
-            target,
-            &start.after(ROUTE_LEN),
-            &mut stmts,
-        );
-        let len = at.int(ROUTE_LEN + repr.encoding().len(), Bits::B64);
+        let number = at.int(route, Bits::B32);
+        Repr::Uint(Bits::B32).encode(at, number, target, &start, &mut stmts);
+        let mut value_at = ROUTE_LEN;
+        if let (Members::One(None), Members::One(member)) = (destination.members, sent.members) {
+            let at = At(member.span());
+            let index = at.path(&[MEMBER]);
+            word.encode(at, index, target, &start.after(value_at), &mut stmts);
+            value_at += INDEX_LEN;
+        }
+        let sent = At(sent.value.span());
+        let value = sent.path(&[VALUE]);
+        repr.encode(sent, value, target, &start.after(value_at), &mut stmts);
+        let len = at.int(destination.record_len(), Bits::B64);
         let used = at.binary(BinOp::Add, at.path(&[USED]), len);
         stmts.push(at.set(at.place(&[USED]), used));
         Ok(at.block(stmts))
@@ -223,6 +297,15 @@ impl Lowering<'_> {
         }
         Ok(stmts)
     }
+}
+
+/// Reads outside an array of one element if `cond` holds.
+fn trap_if(at: At, cond: Expr) -> Stmt {
+    let index = at.cast(cond, Type::U(Bits::B64));
+    at.block(vec![
+        at.declare(ELEMENTS, at.zeros(1)),
+        at.declare(ELEMENT, at.index(ELEMENTS, index)),
+    ])
 }
 
 fn labelled(label: Option<Label>, ty: Type) -> Type {

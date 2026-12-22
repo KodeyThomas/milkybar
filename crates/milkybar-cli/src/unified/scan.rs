@@ -33,10 +33,11 @@ pub fn main(args: &Args) -> ! {
     role_entries(&program, &mut findings);
     let Some(plan) = program.plan() else {
         let protocol = program.checked().protocol.as_ref();
-        findings.push(match protocol.and_then(|p| p.handlers.first()) {
-            Some(handler) => {
+        findings.push(match protocol.filter(|p| p.event_driven) {
+            Some(protocol) => {
                 let message = "no analysis exists for a protocol with handlers";
-                let error = Diagnostic::error(codes::LANG_UNSUPPORTED, message, handler.span);
+                let at = protocol.handlers.first().map_or(protocol.span, |h| h.span);
+                let error = Diagnostic::error(codes::LANG_UNSUPPORTED, message, at);
                 (Stage::Effects, Finding::at(Status::Unsupported, error))
             }
             None => {

@@ -1,7 +1,8 @@
 use std::collections::{BTreeSet, HashMap};
 
-use super::{BindingKind, Declaration, Local, Protocol, SetupItem, Trigger};
-use crate::ast::{Block, Expr, FuncDef, Generics, Param, Place, Stmt, StructDef, Type};
+use super::{BindingKind, Declaration, Local, Protocol, SetupItem, Template, Trigger};
+use crate::ast::{Block, Expr, FuncDef, Generics, Param, Place, Stmt, StructDef, Type, TypeArg};
+use crate::check::no_arguments;
 use crate::events::NOW;
 use crate::span::{Diagnostic, Span};
 use crate::types::Bits;
@@ -11,18 +12,20 @@ const RESULT: &str = "<result>";
 pub(super) const STATE: &str = "state";
 pub(super) const TIME: &str = "time";
 
+/// The role that declares a helper, among those of the protocol or the templates of the module.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(super) enum Owner {
+    Role(usize),
+    Template(usize),
+}
+
 /// A function that a role declares.
 pub(super) struct Helper {
-    pub role: usize,
+    pub owner: Owner,
     /// The permissions in its `effects` list.
     pub effects: Vec<String>,
     pub function: FuncDef,
     pub extent: Span,
-}
-
-/// The name of a helper among the functions of its module.
-fn linked(role: &str, helper: &str) -> String {
-    format!("{role}.{helper}")
 }
 
 pub(super) fn is_linked(function: &str) -> bool {
@@ -49,13 +52,48 @@ pub fn changed_fields(function: &ir::FuncDef) -> Vec<&str> {
     kept.collect()
 }
 
+/// What a helper can name of its role: a persistent field, or the index of the instance.
 struct Field {
     ty: Option<Type>,
     span: Span,
+    is_index: bool,
 }
 
-/// The bindings in the body of a role, of which only the persistent fields are known to a helper.
+impl Field {
+    fn kind(&self) -> &'static str {
+        if self.is_index {
+            "index"
+        } else {
+            "persistent field"
+        }
+    }
+}
+
+/// The bindings in the body of a role, with a field for those that a helper can name.
 type Bindings = HashMap<String, Option<Field>>;
+
+/// The body of a role or a template, whose sizes each of its helpers takes.
+struct Body {
+    role: String,
+    /// What comes before the name of a helper among the functions of the module. It differs from
+    /// that of a role with the name of a template.
+    prefix: String,
+    generics: Generics,
+    bindings: Bindings,
+}
+
+impl Body {
+    fn sizes(&self, at: Span) -> Vec<TypeArg> {
+        let params = self.generics.params.iter();
+        let size = |name: &String| Expr::Local {
+            name: name.clone(),
+            span: at,
+        };
+        params
+            .map(|param| TypeArg::Const(size(&param.name)))
+            .collect()
+    }
+}
 
 #[derive(Default)]
 struct Summary {
@@ -98,6 +136,8 @@ fn lacks(helper: &str, has: &[String], effect: &str, does: &str, at: Span) -> Di
     ))
 }
 
+type Item = SetupItem<Stmt, Type, Expr>;
+type Source = Protocol<Stmt, Type, Expr>;
 type Visit<'v> = &'v mut dyn FnMut(&mut Expr, &[String]);
 
 fn each(e: &mut Expr, locals: &mut Vec<String>, visit: Visit<'_>) {
@@ -182,6 +222,10 @@ impl Survey<'_> {
             }
             Some(Some(field)) => field,
         };
+        if field.is_index {
+            self.found.reads.insert(name.to_string());
+            return;
+        }
         let fields = if writes {
             &mut self.found.writes
         } else {
@@ -200,9 +244,10 @@ impl Survey<'_> {
 
     fn declares(&mut self, name: &str, at: Span) {
         if let Some(Some(field)) = self.bindings.get(name) {
-            let message = format!("`{name}` hides a persistent field of the role");
+            let kind = field.kind();
+            let message = format!("`{name}` hides the {kind} of the role");
             let error = Diagnostic::error(codes::DUPLICATE, message, at);
-            (self.errors).push(error.with_note("the field", Some(field.span)));
+            (self.errors).push(error.with_note(format!("the {kind}"), Some(field.span)));
         }
     }
 
@@ -325,7 +370,7 @@ struct Rewriter<'a> {
     helpers: &'a HashMap<String, Summary>,
     /// The role of each helper that this code cannot call.
     foreign: &'a HashMap<String, String>,
-    bindings: &'a Bindings,
+    body: &'a Body,
     reads_time: bool,
     errors: &'a mut Vec<Diagnostic>,
 }
@@ -342,7 +387,13 @@ impl<'a> Rewriter<'a> {
 
     fn call(&mut self, e: &mut Expr, locals: &[String]) {
         let at = e.span();
-        let Expr::Call { name, args, .. } = e else {
+        let Expr::Call {
+            name,
+            type_args,
+            args,
+            ..
+        } = e
+        else {
             return;
         };
         let Some(helper) = self.helpers.get(name) else {
@@ -367,6 +418,12 @@ impl<'a> Rewriter<'a> {
             *e = Expr::Unit { span: at };
             return;
         }
+        if !type_args.is_empty() {
+            let error = no_arguments(&format!("`{name}`"), type_args, at);
+            self.errors.push(error);
+            *e = Expr::Unit { span: at };
+            return;
+        }
         if args.len() != helper.params {
             let message = format!(
                 "`{name}` expects {} argument(s), found {}",
@@ -377,17 +434,20 @@ impl<'a> Rewriter<'a> {
             *e = Expr::Unit { span: at };
             return;
         }
-        if let Some(hidden) = helper.fields().find(|field| locals.contains(field)) {
-            let message = format!("`{hidden}` hides here the persistent field that `{name}` uses");
-            let field = self.bindings.get(hidden).and_then(Option::as_ref);
+        if let Some(hidden) = helper.fields().find(|field| locals.contains(field))
+            && let Some(Some(field)) = self.body.bindings.get(hidden)
+        {
+            let kind = field.kind();
+            let message = format!("`{hidden}` hides here the {kind} that `{name}` uses");
             let error = Diagnostic::error(codes::DUPLICATE, message, at);
-            (self.errors).push(error.with_note("the field", field.map(|field| field.span)));
+            (self.errors).push(error.with_note(format!("the {kind}"), Some(field.span)));
         }
         args.extend(helper.fields().map(|field| Expr::Local {
             name: field.clone(),
             span: at,
         }));
         args.extend(helper.has(TIME).then(|| now(at)));
+        *type_args = self.body.sizes(at);
         name.clone_from(&helper.linked);
     }
 
@@ -500,7 +560,7 @@ impl<'a> Rewriter<'a> {
                 set, place, value, ..
             } => {
                 let (name, _) = place.root();
-                let is_field = matches!(self.bindings.get(name), Some(Some(_)));
+                let is_field = matches!(self.body.bindings.get(name), Some(Some(_)));
                 *set &= self.context != Context::Helper || !is_field;
                 let mut is_indexed = false;
                 indices(place, &mut |index| {
@@ -554,9 +614,23 @@ impl<'a> Rewriter<'a> {
         out.push(stmt);
     }
 
-    fn handler(&mut self, trigger: &Trigger<Type>, body: &mut Vec<Stmt>) {
+    /// Rewrites the initializer of a binding of the role.
+    fn item(&mut self, item: &mut Item) {
+        if let SetupItem::Declare(Declaration::Value {
+            stmt: Stmt::Let { value, .. },
+            ..
+        }) = item
+        {
+            self.expr(value, &mut Vec::new());
+        }
+    }
+
+    fn handler(&mut self, trigger: &Trigger<Type, Expr>, body: &mut Vec<Stmt>) {
         let mut locals = match trigger {
-            Trigger::Receive { name, .. } => vec![name.clone()],
+            Trigger::Receive { name, sender, .. } => {
+                let sender = sender.iter().map(|(name, _)| name);
+                sender.chain([name]).cloned().collect()
+            }
             Trigger::Timeout => Vec::new(),
         };
         for stmt in std::mem::take(body) {
@@ -643,39 +717,69 @@ fn outcome(value: Option<Expr>, summary: &Summary, span: Span) -> Expr {
     }
 }
 
-fn bindings(protocol: &Protocol<Stmt, Type>) -> Vec<Bindings> {
-    let mut all: Vec<Bindings> = protocol.roles.iter().map(|_| HashMap::new()).collect();
-    for (role, item) in protocol.setup.iter().flatten() {
-        let (name, field) = match item {
-            SetupItem::Import { name, .. } => (name, None),
-            SetupItem::Declare(declaration) => {
-                let (name, ty, span) = match declaration {
-                    Declaration::Value {
-                        stmt: Stmt::Let { name, ty, .. },
-                        name_span,
-                        ..
-                    } => (name, ty.clone(), *name_span),
-                    Declaration::Draw {
-                        name,
-                        ty,
-                        name_span,
-                        ..
-                    } => (name, Some(ty.clone()), *name_span),
-                    Declaration::Value { .. } => continue,
-                };
-                let field = declaration.is_persistent().then_some(Field { ty, span });
-                (name, field)
-            }
-        };
-        all[*role].insert(name.clone(), field);
+fn bind(item: &Item, bindings: &mut Bindings) {
+    let Some(name) = item.name() else {
+        return;
+    };
+    let field = match item {
+        SetupItem::Declare(declaration) if declaration.is_persistent() => Some(Field {
+            ty: match declaration {
+                Declaration::Value {
+                    stmt: Stmt::Let { ty, .. },
+                    ..
+                } => ty.clone(),
+                Declaration::Value { .. } => None,
+                Declaration::Draw { ty, .. } => Some(ty.clone()),
+            },
+            span: declaration.name_span(),
+            is_index: false,
+        }),
+        _ => None,
+    };
+    bindings.insert(name.clone(), field);
+}
+
+/// The bodies of the roles of `protocol` and then of `templates`.
+fn bodies(protocol: Option<&Source>, templates: &[Template]) -> Vec<Body> {
+    let mut bodies = Vec::new();
+    if let Some(protocol) = protocol {
+        bodies.extend(protocol.roles.iter().map(|role| Body {
+            role: role.name.clone(),
+            prefix: role.name.clone(),
+            generics: Generics::default(),
+            bindings: Bindings::new(),
+        }));
+        for (role, item) in protocol.setup.iter().flatten() {
+            bind(item, &mut bodies[*role].bindings);
+        }
     }
-    all
+    bodies.extend(templates.iter().map(|template| {
+        let index = template.index.iter().map(|(name, span)| {
+            let field = Field {
+                ty: Some(Type::U(Bits::B64)),
+                span: *span,
+                is_index: true,
+            };
+            (name.clone(), Some(field))
+        });
+        let mut bindings: Bindings = index.collect();
+        for item in &template.items {
+            bind(item, &mut bindings);
+        }
+        Body {
+            role: template.name.clone(),
+            prefix: format!("role {}", template.name),
+            generics: template.generics.clone(),
+            bindings,
+        }
+    }));
+    bodies
 }
 
 struct All {
     summaries: Vec<HashMap<String, Summary>>,
     foreign: Vec<HashMap<String, String>>,
-    bindings: Vec<Bindings>,
+    bodies: Vec<Body>,
     reads_time: bool,
 }
 
@@ -697,7 +801,7 @@ fn rewriter<'a>(
         context,
         helpers: &all.summaries[role],
         foreign: &all.foreign[role],
-        bindings: &all.bindings[role],
+        body: &all.bodies[role],
         reads_time: all.reads_time,
         errors,
     }
@@ -715,20 +819,26 @@ pub(super) struct Expanded {
 /// calls of those. `is_function` tells whether the module has a function of a name.
 pub(super) fn expand(
     helpers: Vec<Helper>,
-    protocol: &mut Protocol<Stmt, Type>,
+    protocol: Option<&mut Source>,
+    templates: &mut [Template],
     is_function: impl Fn(&str) -> bool,
 ) -> Expanded {
     let mut expanded = Expanded::default();
     let errors = &mut expanded.errors;
-    let bindings = bindings(protocol);
+    let bodies = bodies(protocol.as_deref(), templates);
+    let first_template = bodies.len() - templates.len();
     let reads_time = !is_function(super::TIME);
-    let mut roles: Vec<Vec<Helper>> = protocol.roles.iter().map(|_| Vec::new()).collect();
+    let mut roles: Vec<Vec<Helper>> = bodies.iter().map(|_| Vec::new()).collect();
     for helper in helpers {
         let (name, at) = (&helper.function.name, helper.function.span);
-        let declared = &mut roles[helper.role];
+        let id = match helper.owner {
+            Owner::Role(id) => id,
+            Owner::Template(id) => first_template + id,
+        };
+        let declared = &mut roles[id];
         let taken = if is_function(name) {
             "a function of this module"
-        } else if bindings[helper.role].contains_key(name) {
+        } else if bodies[id].bindings.contains_key(name) {
             "a binding of this role"
         } else if declared.iter().any(|other| other.function.name == *name) {
             "another helper of this role"
@@ -739,17 +849,15 @@ pub(super) fn expand(
         let message = format!("`{name}` is already the name of {taken}");
         errors.push(Diagnostic::error(codes::DUPLICATE, message, at));
     }
-    let summaries: Vec<_> = (roles.iter_mut().zip(&bindings).zip(&protocol.roles))
-        .map(|((helpers, bindings), role)| {
-            summaries(&role.name, helpers, bindings, reads_time, errors)
-        })
+    let summaries: Vec<_> = (roles.iter_mut().zip(&bodies))
+        .map(|(helpers, body)| summaries(body, helpers, reads_time, errors))
         .collect();
-    let foreign: Vec<HashMap<String, String>> = (0..roles.len())
+    let foreign: Vec<HashMap<String, String>> = (0..bodies.len())
         .map(|own| {
-            let others = (summaries.iter().zip(&protocol.roles).enumerate())
+            let others = (summaries.iter().zip(&bodies).enumerate())
                 .filter(|(id, _)| *id != own)
-                .flat_map(|(_, (helpers, role))| {
-                    helpers.keys().map(|name| (name.clone(), role.name.clone()))
+                .flat_map(|(_, (helpers, body))| {
+                    helpers.keys().map(|name| (name.clone(), body.role.clone()))
                 });
             others.collect()
         })
@@ -757,47 +865,50 @@ pub(super) fn expand(
     let all = All {
         summaries,
         foreign,
-        bindings,
+        bodies,
         reads_time,
     };
-    for (role, item) in protocol.setup.iter_mut().flatten() {
-        if let SetupItem::Declare(Declaration::Value {
-            stmt: Stmt::Let { value, .. },
-            ..
-        }) = item
-        {
-            rewriter(&all, &mut expanded.errors, *role, Context::Setup)
-                .expr(value, &mut Vec::new());
+    if let Some(protocol) = protocol {
+        for (role, item) in protocol.setup.iter_mut().flatten() {
+            rewriter(&all, errors, *role, Context::Setup).item(item);
         }
-    }
-    for action in protocol.steps.iter_mut().flat_map(|step| &mut step.actions) {
-        if let super::Action::Block(block) = action {
-            rewriter(&all, &mut expanded.errors, block.role.id, Context::Step)
-                .step(&mut block.body);
+        for action in protocol.steps.iter_mut().flat_map(|step| &mut step.actions) {
+            if let super::Action::Block(block) = action {
+                rewriter(&all, errors, block.role.id, Context::Step).step(&mut block.body);
+            }
         }
-    }
-    for handler in &mut protocol.handlers {
-        rewriter(&all, &mut expanded.errors, handler.role, Context::Handler)
-            .handler(&handler.trigger, &mut handler.body);
-    }
-    for verify in &mut protocol.verifies {
-        if let Some(role) = verify.role {
-            for stmt in &mut verify.asserts {
-                if let Stmt::Assert { cond, .. } = stmt {
-                    rewriter(&all, &mut expanded.errors, role.id, Context::Verify)
-                        .expr(cond, &mut Vec::new());
+        for handler in &mut protocol.handlers {
+            rewriter(&all, errors, handler.role, Context::Handler)
+                .handler(&handler.trigger, &mut handler.body);
+        }
+        for verify in &mut protocol.verifies {
+            if let Some(role) = verify.role {
+                for stmt in &mut verify.asserts {
+                    if let Stmt::Assert { cond, .. } = stmt {
+                        rewriter(&all, errors, role.id, Context::Verify)
+                            .expr(cond, &mut Vec::new());
+                    }
                 }
             }
         }
     }
+    for (id, template) in (first_template..).zip(templates) {
+        for item in &mut template.items {
+            rewriter(&all, errors, id, Context::Setup).item(item);
+        }
+        for handler in &mut template.handlers {
+            rewriter(&all, errors, id, Context::Handler)
+                .handler(&handler.trigger, &mut handler.body);
+        }
+    }
     for (id, helpers) in roles.into_iter().enumerate() {
+        let body = &all.bodies[id];
         for Helper { mut function, .. } in helpers {
             let summary = &all.summaries[id][&function.name];
             let mut locals = function.params.iter().map(|p| p.name.clone()).collect();
-            rewriter(&all, &mut expanded.errors, id, Context::Helper)
-                .block(&mut function.body, &mut locals);
+            rewriter(&all, errors, id, Context::Helper).block(&mut function.body, &mut locals);
             for name in summary.fields() {
-                let Some(Some(field)) = all.bindings[id].get(name) else {
+                let Some(Some(field)) = body.bindings.get(name) else {
                     continue;
                 };
                 function.params.push(Param {
@@ -819,11 +930,16 @@ pub(super) fn expand(
             }
             if !summary.writes.is_empty() {
                 let types = summary.writes.iter().filter_map(|name| {
-                    let field = all.bindings[id].get(name)?.as_ref()?;
+                    let field = body.bindings.get(name)?.as_ref()?;
                     Some((name.clone(), field.ty.clone()?, field.span))
                 });
-                let ret =
-                    std::mem::replace(&mut function.ret, Type::Named(summary.outcome.clone()));
+                let outcome_type = if body.generics.is_empty() {
+                    Type::Named(summary.outcome.clone())
+                } else {
+                    let sizes = body.sizes(function.span).into();
+                    Type::Instance(summary.outcome.clone(), sizes)
+                };
+                let ret = std::mem::replace(&mut function.ret, outcome_type);
                 let result = (!summary.is_unit).then(|| (RESULT.to_string(), ret, function.span));
                 expanded.structs.push(StructDef {
                     public: false,
@@ -831,7 +947,7 @@ pub(super) fn expand(
                     distinct: false,
                     variants: Vec::new(),
                     name: summary.outcome.clone(),
-                    generics: Generics::default(),
+                    generics: body.generics.clone(),
                     fields: result.into_iter().chain(types).collect(),
                     span: function.span,
                 });
@@ -856,6 +972,7 @@ pub(super) fn expand(
                 });
                 function.body.stmts.splice(0..0, kept);
             }
+            function.generics = body.generics.clone();
             function.name.clone_from(&summary.linked);
             expanded.funcs.push(function);
         }
@@ -864,9 +981,13 @@ pub(super) fn expand(
 }
 
 fn summaries(
-    role: &str,
+    Body {
+        role,
+        prefix,
+        bindings,
+        ..
+    }: &Body,
     helpers: &mut [Helper],
-    bindings: &Bindings,
     reads_time: bool,
     errors: &mut Vec<Diagnostic>,
 ) -> HashMap<String, Summary> {
@@ -883,8 +1004,8 @@ fn summaries(
             helpers: &names,
             reads_time,
             found: Summary {
-                linked: linked(role, &function.name),
-                outcome: format!("{}.outcome", linked(role, &function.name)),
+                linked: format!("{prefix}.{}", function.name),
+                outcome: format!("{prefix}.{}.outcome", function.name),
                 params: function.params.len(),
                 is_unit: function.ret == Type::Unit,
                 effects: std::mem::take(effects),
@@ -946,7 +1067,7 @@ fn summaries(
     }
     let used: BTreeSet<_> = found.values().flat_map(Summary::fields).collect();
     for name in used {
-        if let Some(Some(Field { ty: None, span })) = bindings.get(name) {
+        if let Some(Some(Field { ty: None, span, .. })) = bindings.get(name) {
             let message = format!(
                 "a helper that uses `{name}`, which is declared without its type, is not supported in the Preview subset"
             );

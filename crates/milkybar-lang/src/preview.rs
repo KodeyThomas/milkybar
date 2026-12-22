@@ -1,5 +1,6 @@
 pub mod counter;
 mod element;
+pub(crate) mod family;
 mod goal;
 pub mod group;
 mod hash;
@@ -35,6 +36,8 @@ use crate::wide::DEFAULT_INTEGER_BITS;
 use crate::{RESULT, USIZE, check as checker, codes, constant, draws, events, ir};
 
 pub use element::Element;
+pub(crate) use family::Template;
+pub use family::{Instance, MAX_ROLE_INSTANCES};
 pub use goal::{
     Claim, Compromise, Corrupt, Goal, HeldValue, Leak, MAX_SESSIONS, Name, Network, Threat,
 };
@@ -51,8 +54,8 @@ pub use primitive::{
     text_operand,
 };
 pub use protocol::{
-    Action, Block as RoleBlock, Handler, Local, Protocol, Role, RoleRef, Send, Step, Trigger,
-    Verify,
+    Action, Block as RoleBlock, Handler, Local, Members, Protocol, Role, RoleRef, Send, SetupPass,
+    Step, Trigger, Verify,
 };
 pub use psk::Psk;
 pub use role::TokenRole;
@@ -222,8 +225,8 @@ pub struct Loaded {
     pub root_properties: usize,
     /// The modules that parsed, in the order they were reached.
     pub modules: Vec<ParsedModule>,
-    /// The calls that no `CallEdge` holds: those in constants, and in the tests, the properties
-    /// and the protocol of an imported module.
+    /// The calls that no `CallEdge` holds: those in constants and in role templates, and in the
+    /// tests, the properties and the protocol of an imported module.
     pub other_calls: Vec<(FunctionId, Span)>,
     /// The functions and calls of a program that is not `checked`, if its names resolved.
     resolved: Option<(Vec<Function>, Vec<CallEdge>)>,
@@ -296,6 +299,7 @@ struct Names {
     types: HashMap<String, usize>,
     consts: HashMap<String, usize>,
     traits: HashMap<String, usize>,
+    templates: HashMap<String, usize>,
     /// Whether this module or one that it imports has a trait or an implementation.
     has_members: bool,
 }
@@ -445,7 +449,8 @@ struct Loader<R> {
     other_calls: Vec<(FunctionId, Span)>,
     program: Program,
     properties: Vec<FuncDef>,
-    protocols: Vec<Protocol<Stmt, Type>>,
+    templates: Vec<Template>,
+    protocols: Vec<Protocol<Stmt, Type, Expr>>,
     root_tests: usize,
     root_properties: usize,
     root_protocol: bool,
@@ -518,6 +523,7 @@ pub fn check_within(
             scopes: Vec::new(),
         },
         properties: Vec::new(),
+        templates: Vec::new(),
         protocols: Vec::new(),
         root_tests: 0,
         root_properties: 0,
@@ -574,15 +580,16 @@ impl<R: FnMut(&str) -> Option<String>> Loader<R> {
         self.parsed.push(ParsedModule::new(&path, &parsed));
         self.unsupported.append(&mut parsed.unsupported);
         self.errors.append(&mut parsed.misnamed);
-        if let Some(protocol) = &mut parsed.protocol {
-            let funcs = &parsed.funcs;
-            let is_function = |name: &str| funcs.iter().any(|f| f.name == name);
-            let helpers = std::mem::take(&mut parsed.helpers);
-            let expanded = helper::expand(helpers, protocol, is_function);
-            self.errors.extend(expanded.errors);
-            parsed.funcs.extend(expanded.funcs);
-            parsed.structs.extend(expanded.structs);
-        }
+        let is_function = |name: &str| parsed.funcs.iter().any(|f| f.name == name);
+        let expanded = helper::expand(
+            std::mem::take(&mut parsed.helpers),
+            parsed.protocol.as_mut(),
+            &mut parsed.templates,
+            is_function,
+        );
+        self.errors.extend(expanded.errors);
+        parsed.funcs.extend(expanded.funcs);
+        parsed.structs.extend(expanded.structs);
         self.hashes |= parsed.hashes;
         self.stack.push(path.clone());
         let mut aliases = HashMap::new();
@@ -627,10 +634,10 @@ impl<R: FnMut(&str) -> Option<String>> Loader<R> {
             },
             None => None,
         };
-        let counter_module = parsed_protocol
-            .as_ref()
-            .filter(|_| parsed.counters)
-            .and_then(|protocol| self.load(counter::MODULE.to_string(), protocol.span));
+        let counter_module = (parsed_protocol.iter().map(|protocol| protocol.span))
+            .chain(parsed.templates.iter().map(|template| template.span))
+            .find(|_| parsed.counters)
+            .and_then(|at| self.load(counter::MODULE.to_string(), at));
         if let Some(protocol) = &parsed_protocol {
             self.errors.extend(hash::check(&protocol.hashes));
             self.load_primitives(&protocol.primitives);
@@ -643,6 +650,9 @@ impl<R: FnMut(&str) -> Option<String>> Loader<R> {
         let is_root = self.stack.is_empty();
 
         let mut names = Names::default();
+        for (id, template) in (self.templates.len()..).zip(&parsed.templates) {
+            names.templates.insert(template.name.clone(), id);
+        }
         let library = library::ITEMS.iter().enumerate();
         (names.types).extend(library.map(|(id, item)| (item.name.to_string(), id)));
         let fields = parsed.fields.iter();
@@ -818,10 +828,13 @@ impl<R: FnMut(&str) -> Option<String>> Loader<R> {
             self.link_block(&mut test.body, scope, caller.as_ref(), &mut Vec::new());
             self.program.tests.push(test);
         }
+        scope.counter = counter;
+        for template in parsed.templates {
+            self.link_template(template, scope);
+        }
         parsed_protocol = parsed_protocol.filter(|p| p.groups.is_empty() || group_module.is_some());
         if let Some(mut protocol) = parsed_protocol {
             scope.primitives = self.declared_primitives(&protocol, scope);
-            scope.counter = counter;
             let caller = is_root.then(|| Caller::Protocol(protocol.name.clone()));
             scope.roles = protocol.roles.iter().map(|r| r.name.clone()).collect();
             let mut bindings = vec![Vec::new(); protocol.roles.len()];
@@ -834,17 +847,13 @@ impl<R: FnMut(&str) -> Option<String>> Loader<R> {
                 }
             }
             for (role, item) in protocol.setup.iter_mut().flatten() {
-                match item {
-                    SetupItem::Declare(declaration) => {
-                        std::mem::swap(&mut scope.locals, &mut bindings[*role]);
-                        self.link_declaration(declaration, *role, scope, caller.as_ref());
-                        std::mem::swap(&mut scope.locals, &mut bindings[*role]);
-                    }
-                    SetupItem::Import { name, span, .. } => {
-                        self.keep_generator(name, *span, scope);
-                        bindings[*role].push(name.clone());
-                    }
-                }
+                std::mem::swap(&mut scope.locals, &mut bindings[*role]);
+                self.link_role_item(item, *role, scope, caller.as_ref());
+                std::mem::swap(&mut scope.locals, &mut bindings[*role]);
+            }
+            for instance in &mut protocol.instances {
+                let template = self.link_instance(instance, scope);
+                bindings[instance.role] = template.map_or_else(Vec::new, Template::names);
             }
             let mut hoisted = std::mem::take(&mut self.hoisted);
             for action in protocol.steps.iter_mut().flat_map(|s| &mut s.actions) {
@@ -887,21 +896,10 @@ impl<R: FnMut(&str) -> Option<String>> Loader<R> {
                     }
                 }
             }
-            scope.in_handler = true;
             for handler in &mut protocol.handlers {
                 scope.locals.clone_from(&bindings[handler.role]);
-                if let Trigger::Receive {
-                    name, ty, ty_span, ..
-                } = &mut handler.trigger
-                {
-                    self.link_type(ty, *ty_span, scope, false);
-                    scope.locals.push(name.clone());
-                }
-                for stmt in &mut handler.body {
-                    self.link_computation(stmt, handler.role, scope, caller.as_ref());
-                }
+                self.link_handler(handler, scope, caller.as_ref());
             }
-            scope.in_handler = false;
             for verify in &mut protocol.verifies {
                 scope.global = verify.role.is_none();
                 if let Some(role) = verify.role {
@@ -941,7 +939,7 @@ impl<R: FnMut(&str) -> Option<String>> Loader<R> {
     fn group(
         &mut self,
         (curve, module): (Curve, usize),
-        protocol: &Protocol<Stmt, Type>,
+        protocol: &Protocol<Stmt, Type, Expr>,
         scope: &Scope,
     ) -> Group {
         for name in GROUP_TYPES.into_iter().filter(|name| scope.declares(name)) {
@@ -1216,9 +1214,12 @@ impl<R: FnMut(&str) -> Option<String>> Loader<R> {
                     draw.site.get_or_insert(draw.span);
                 }
             }
-            Stmt::Expr(Expr::Call { name, args, .. }) if name == events::SEND => {
+            Stmt::Expr(Expr::Call { name, args, .. }) if events::is_send(name) => {
                 self.link_expr(&mut args[0], scope, caller, ops);
                 self.link_role(&mut args[1], scope);
+                if let Some(index) = args.get_mut(2) {
+                    self.link_expr(index, scope, caller, ops);
+                }
             }
             Stmt::Expr(value) => {
                 if let Expr::Call { name, span, .. } = value
@@ -2055,7 +2056,12 @@ impl<R: FnMut(&str) -> Option<String>> Loader<R> {
         let unresolved_members = !self.members.is_empty();
         self.program.funcs.append(&mut self.properties);
         if errors.is_empty() {
-            match checker::check_mixed(&self.program, &self.protocols, self.max_integer_bits) {
+            match checker::check_mixed(
+                &self.program,
+                &self.templates,
+                &self.protocols,
+                self.max_integer_bits,
+            ) {
                 Ok(checked) => {
                     if self.hashes {
                         errors = hash::refuse_without_suite(&checked.program, properties.clone());
