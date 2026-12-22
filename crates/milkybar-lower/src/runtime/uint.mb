@@ -8,8 +8,10 @@ pub fn add(a: secret [u256; W], b: secret [u256; W]) -> secret [u256; W + 1] {
     let mut out = [0u256; W + 1];
     let mut c = 0u256;
     for i in 0..W {
-        let s = a[i] +% b[i] +% c;
-        c = ((a[i] & b[i]) | ((a[i] | b[i]) & ~s)) >> 255;
+        let x = a[i];
+        let y = b[i];
+        let s = x +% y +% c;
+        c = ((x & y) | ((x | y) & ~s)) >> 255;
         out[i + 1] = s;
     }
     out[0] = c ^ 1;
@@ -20,8 +22,10 @@ pub fn sub(a: secret [u256; W], b: secret [u256; W]) -> secret [u256; W + 1] {
     let mut out = [0u256; W + 1];
     let mut c = 0u256;
     for i in 0..W {
-        let d = a[i] -% b[i] -% c;
-        c = ((~a[i] & b[i]) | ((~a[i] | b[i]) & d)) >> 255;
+        let x = a[i];
+        let y = b[i];
+        let d = x -% y -% c;
+        c = ((~x & y) | ((~x | y) & d)) >> 255;
         out[i + 1] = d;
     }
     out[0] = c ^ 1;
@@ -57,7 +61,9 @@ pub fn next(a: [u256; W]) -> [u256; W] {
 pub fn less(a: [u256; W], b: [u256; W]) -> bool {
     let mut below = false;
     for i in 0..W {
-        if a[i] != b[i] { below = a[i] < b[i]; }
+        let x = a[i];
+        let y = b[i];
+        if x != y { below = x < y; }
     }
     return below;
 }
@@ -74,11 +80,12 @@ pub fn mul(a: secret [u256; W], b: secret [u256; W]) -> secret [u256; W + 1] {
         let x = a[i];
         let mut c = 0u256;
         for j in 0..W {
-            let low = x *% b[j];
+            let y = b[j];
+            let low = x *% y;
             let old = p[i + j];
             let s = low +% old;
             let t = s +% c;
-            c = word::mul_hi(x, b[j]) +% (((low & old) | ((low | old) & ~s)) >> 255) +% (((s & c) | ((s | c) & ~t)) >> 255);
+            c = word::mul_hi(x, y) +% (((low & old) | ((low | old) & ~s)) >> 255) +% (((s & c) | ((s | c) & ~t)) >> 255);
             p[i + j] = t;
         }
         p[i + W] = c;
@@ -99,11 +106,12 @@ pub fn mul_low(a: secret [u256; W], b: secret [u256; W]) -> secret [u256; W] {
         let x = a[i];
         let mut c = 0u256;
         for j in i..W {
-            let low = x *% b[j - i];
+            let y = b[j - i];
+            let low = x *% y;
             let old = p[j];
             let s = low +% old;
             let t = s +% c;
-            c = word::mul_hi(x, b[j - i]) +% (((low & old) | ((low | old) & ~s)) >> 255) +% (((s & c) | ((s | c) & ~t)) >> 255);
+            c = word::mul_hi(x, y) +% (((low & old) | ((low | old) & ~s)) >> 255) +% (((s & c) | ((s | c) & ~t)) >> 255);
             p[j] = t;
         }
     }
