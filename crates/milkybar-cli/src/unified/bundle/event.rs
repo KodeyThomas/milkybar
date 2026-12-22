@@ -172,7 +172,7 @@ impl Bundle {
             }
             if let Some((path, digest)) = self::artifact(json)?
                 && let Some(artifact) = self.artifacts.get(path)
-                && hex_of(&artifact.artifact_hash()) != format!("0x{digest}")
+                && hex_of(&artifact.verified.artifact_hash()) != format!("0x{digest}")
             {
                 return Err(format!("`{path}` is not the artifact in the event manifest").into());
             }

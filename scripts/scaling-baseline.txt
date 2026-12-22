@@ -4,11 +4,11 @@ steps       legacy    10    2            20                       1             
 steps       legacy    20    2            40                       1                4                46     33824            15789          12155      38464           154192
 steps       legacy    40    2            80                       1                4                86     94297            31669          25143      102116          359824
 steps       legacy    80    2            160                      1                4                166    296857           63549          53706      302308          928656
-steps       unified   5     2            10                       1                8                17     0                3811           1792       3549            25045
-steps       unified   10    2            20                       1                8                27     0                7729           3422       7898            48137
-steps       unified   20    2            40                       1                8                47     0                15549          6721       17908           95847
-steps       unified   40    2            80                       1                8                87     0                31189          14315      44800           199133
-steps       unified   80    2            160                      1                8                167    0                62589          29365      123472          430815
+steps       unified   5     2            10                       1                8                17     0                3926           2163       3549            25531
+steps       unified   10    2            20                       1                8                27     0                7959           4098       7898            49043
+steps       unified   20    2            40                       1                8                47     0                16019          8124       17908           97720
+steps       unified   40    2            80                       1                8                87     0                32139          16958      44800           202726
+steps       unified   80    2            160                      1                8                167    0                64499          34788      123472          438148
 assertions  legacy    100   0            100                      1                200              0      0                0              0          0               0
 assertions  legacy    400   0            400                      1                800              0      0                0              0          0               0
 assertions  legacy    1600  0            1600                     1                3200             0      0                0              0          0               0

@@ -65,6 +65,7 @@ Assert what the case expects, on the interpreter and the VM if the program runs.
 | scan | [milkybar-cli/tests/scan_cli.rs](../../crates/milkybar-cli/tests/scan_cli.rs), the built command, some programs also in the legacy frontend, with the same output |
 | draws | [milkybar-cli/tests/wide_draws_cli.rs](../../crates/milkybar-cli/tests/wide_draws_cli.rs), a source and its build through the built command |
 | project | [milkybar-cli/tests/unified/project.rs](../../crates/milkybar-cli/tests/unified/project.rs), the built command |
+| builds | [milkybar-cli/tests/unified/builds.rs](../../crates/milkybar-cli/tests/unified/builds.rs), a source and its build through the built command |
 | reports | [milkybar-cli/tests/unified/diagnostics.rs](../../crates/milkybar-cli/tests/unified/diagnostics.rs), the built command with JSON, in a pipe and on a terminal |
 | roots | [milkybar-cli/tests/unified_roots.rs](../../crates/milkybar-cli/tests/unified_roots.rs), a converted protocol against its legacy plan, and every session on the interpreter and on the VM |
 | bundle | [milkybar-cli/src/unified/bundle.rs](../../crates/milkybar-cli/src/unified/bundle.rs) |
@@ -126,7 +127,7 @@ Assert what the case expects, on the interpreter and the VM if the program runs.
 | C59 | cli `c59_a_sample_record_needs_its_seed` | |
 | C60 | cli `c60_legacy_artifacts_keep_their_reader` | |
 | C61 | cli `c61_a_changed_payload_is_rejected_before_execution` | |
-| C62 | cli `c62_an_unknown_or_inconsistent_build_never_runs` | |
+| C62 | cli `c62_an_unknown_or_inconsistent_build_never_runs`, cli `d5_5_an_unknown_entry_manifest_format_is_unsupported`, cli `d5_5_an_unknown_source_map_format_is_unsupported` | |
 | C63 | statements `c63_an_array_length_outside_usize_is_rejected`, generics `c63_a_nat_is_exact_and_takes_the_type_of_its_context`, residue `c63_a_wide_integer_is_reduced_modulo_two_to_the_sixty_four` | |
 | C64 | generics `c64_sizes_are_compared_at_the_definition`, generics `c64_sizes_beside_a_type_parameter_are_compared_at_the_definition`, polynomial `c64_a_generic_product_is_compared_at_its_definition` | |
 | C65 | traits `c65_a_module_needs_the_group_that_its_trait_requires`, dispatch `c65_the_group_of_the_schnorr_program_works_by_named_calls`, curve `c65_a_module_of_the_schnorr_program_needs_its_additive_group` | |
@@ -214,6 +215,11 @@ Assert what the case expects, on the interpreter and the VM if the program runs.
 | C169 | placement `c169_a_send_stands_directly_in_its_step` | |
 | C170 | reports `d4_1_a_failure_in_an_import_names_every_open_call` (both engines), reports `d4_2_a_role_block_and_both_checks_name_their_call`, reports `d4_2_an_event_handler_names_its_call`, reports `d4_3_a_generic_function_names_the_call_of_its_instance` (both engines), reports `d4_4_an_operator_relates_its_implementation_before_the_calls` (both engines), reports `d4_5_a_contract_relates_the_call_or_return_it_judges_first` (both engines), reports `d4_6_a_property_relates_its_declaration_before_the_call_and_hides_a_secret` (both engines), reports `d4_7_gas_relates_no_call_and_memory_relates_its_calls` (both engines), reports `d4_9_the_stream_is_the_same_in_a_pipe_and_on_a_terminal` (both engines) | |
 | C171 | reports `d4_8_a_type_mismatch_relates_the_declaration_of_each_type` | |
+| C172 | builds `d5_1_a_build_fails_like_a_run_from_source`, builds `d5_2_a_build_names_the_places_and_calls_in_other_files`, builds `a_build_of_a_protocol_with_handlers_fails_like_a_run_from_source` | |
+| C173 | builds `d5_3_a_build_reports_without_its_sources` | |
+| C174 | builds `d5_4_builds_with_older_formats_run_and_report_their_lines`, builds `d5_4_a_function_build_runs_an_entry_and_names_other_files` | |
+| C175 | builds `d5_6_a_map_that_contradicts_its_build_never_runs` | |
+| C176 | builds `d5_7_a_map_lists_each_site_once_in_order`, builds `d5_8_a_file_that_the_build_does_not_list_is_not_read` | |
 | C160 | messages `c160_option_and_result_have_fixed_indices` | |
 | C162 | vectors `c162_a_vector_grows_to_its_capacity_and_no_further`, vectors `c162_an_index_from_the_length_on_traps` | |
 | C163 | vectors `c163_a_vector_is_its_count_and_that_many_elements`, vectors `c163_a_wrong_count_rejects_before_the_receiver_computes` | |

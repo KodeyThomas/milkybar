@@ -1,6 +1,6 @@
 pub mod scan;
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, HashMap};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord)]
 pub struct SourceId(pub u32);
@@ -46,6 +46,7 @@ pub enum SourceError {
     OutOfRange,
     InvertedRange,
     CrossFileSpan,
+    TwoPositions,
 }
 
 impl std::fmt::Display for SourceError {
@@ -55,6 +56,7 @@ impl std::fmt::Display for SourceError {
             Self::OutOfRange => "span outside the source",
             Self::InvertedRange => "span end before its start",
             Self::CrossFileSpan => "span crosses source files",
+            Self::TwoPositions => "one byte has two positions",
         };
         f.write_str(text)
     }
@@ -68,29 +70,44 @@ pub enum Column {
     Char,
 }
 
-pub fn line_col(source: &str, offset: usize, column: Column) -> (usize, usize) {
+impl Column {
+    fn after(self, line_prefix: &str) -> usize {
+        1 + match self {
+            Self::Byte => line_prefix.len(),
+            Self::Char => line_prefix.chars().count(),
+        }
+    }
+}
+
+fn prefix(source: &str, offset: usize) -> &str {
     let mut clamped = offset.min(source.len());
     while clamped > 0 && !source.is_char_boundary(clamped) {
         clamped -= 1;
     }
-    let prefix = &source[..clamped];
-    let line = prefix.bytes().filter(|&b| b == b'\n').count() + 1;
-    let line_prefix = match prefix.rfind('\n') {
-        Some(pos) => &prefix[pos + 1..],
-        None => prefix,
-    };
-    let col = match column {
-        Column::Byte => line_prefix.len() + 1,
-        Column::Char => line_prefix.chars().count() + 1,
-    };
-    (line, col)
+    &source[..clamped]
 }
 
-#[derive(Debug, Clone, Default)]
+pub fn line_col(source: &str, offset: usize, column: Column) -> (usize, usize) {
+    let prefix = prefix(source, offset);
+    let line = prefix.bytes().filter(|&b| b == b'\n').count() + 1;
+    let line_start = prefix.rfind('\n').map_or(0, |pos| pos + 1);
+    (line, column.after(&prefix[line_start..]))
+}
+
+#[derive(Debug, Clone)]
+enum Contents {
+    Text {
+        text: String,
+        line_starts: Vec<usize>,
+    },
+    /// The line and the character column of each offset that is known without the text.
+    Positions(HashMap<usize, (usize, usize)>),
+}
+
+#[derive(Debug, Clone)]
 struct File {
     path: String,
-    text: String,
-    line_starts: Vec<usize>,
+    contents: Contents,
 }
 
 impl File {
@@ -104,8 +121,7 @@ impl File {
         }
         Self {
             path: path.into(),
-            text,
-            line_starts,
+            contents: Contents::Text { text, line_starts },
         }
     }
 }
@@ -126,6 +142,38 @@ impl Registry {
         id
     }
 
+    /// Adds a file whose text is not at hand. `record` tells what is known of it.
+    pub fn add_without_text(&mut self, path: impl Into<String>) -> SourceId {
+        let id = SourceId(self.files.len() as u32);
+        self.files.push(File {
+            path: path.into(),
+            contents: Contents::Positions(HashMap::new()),
+        });
+        id
+    }
+
+    /// Gives an offset of a file without text its line and its character column.
+    pub fn record(
+        &mut self,
+        id: SourceId,
+        offset: usize,
+        at: (usize, usize),
+    ) -> Result<(), SourceError> {
+        let file = self.files.get_mut(id.0 as usize);
+        let Some(Contents::Positions(known)) = file.map(|f| &mut f.contents) else {
+            return Err(SourceError::UnknownFile);
+        };
+        if *known.entry(offset).or_insert(at) == at {
+            Ok(())
+        } else {
+            Err(SourceError::TwoPositions)
+        }
+    }
+
+    fn contents(&self, id: SourceId) -> Option<&Contents> {
+        self.files.get(id.0 as usize).map(|f| &f.contents)
+    }
+
     pub fn len(&self) -> usize {
         self.files.len()
     }
@@ -135,7 +183,10 @@ impl Registry {
     }
 
     pub fn get(&self, id: SourceId) -> Option<&str> {
-        self.files.get(id.0 as usize).map(|f| f.text.as_str())
+        match self.contents(id)? {
+            Contents::Text { text, .. } => Some(text),
+            Contents::Positions(_) => None,
+        }
     }
 
     pub fn path(&self, id: SourceId) -> Option<&str> {
@@ -143,44 +194,51 @@ impl Registry {
     }
 
     pub fn line_starts(&self, id: SourceId) -> Option<&[usize]> {
-        self.files
-            .get(id.0 as usize)
-            .map(|f| f.line_starts.as_slice())
+        match self.contents(id)? {
+            Contents::Text { line_starts, .. } => Some(line_starts),
+            Contents::Positions(_) => None,
+        }
     }
 
     pub fn line(&self, id: SourceId, offset: usize) -> Option<usize> {
-        let starts = self.line_starts(id)?;
-        Some(starts.partition_point(|&start| start <= offset))
+        Some(match self.contents(id)? {
+            Contents::Text { line_starts, .. } => {
+                line_starts.partition_point(|&start| start <= offset)
+            }
+            Contents::Positions(known) => known.get(&offset)?.0,
+        })
     }
 
     pub fn line_text(&self, id: SourceId, line: usize) -> Option<&str> {
-        let file = self.files.get(id.0 as usize)?;
-        let start = *file.line_starts.get(line.checked_sub(1)?)?;
-        let end = file
-            .line_starts
-            .get(line)
-            .map_or(file.text.len(), |&next| next.saturating_sub(1));
-        Some(&file.text[start..end.min(file.text.len())])
+        let (text, line_starts) = (self.get(id)?, self.line_starts(id)?);
+        let start = *line_starts.get(line.checked_sub(1)?)?;
+        let end = (line_starts.get(line)).map_or(text.len(), |&next| next.saturating_sub(1));
+        Some(&text[start..end.min(text.len())])
     }
 
     pub fn validate(&self, span: FileSpan) -> Result<(), SourceError> {
-        let Some(file) = self.files.get(span.file.0 as usize) else {
-            return Err(SourceError::UnknownFile);
-        };
-        if span.end < span.start || span.end > file.text.len() {
-            return Err(if span.end < span.start {
-                SourceError::InvertedRange
-            } else {
-                SourceError::OutOfRange
-            });
+        let contents = self.contents(span.file).ok_or(SourceError::UnknownFile)?;
+        if span.end < span.start {
+            return Err(SourceError::InvertedRange);
         }
-        Ok(())
+        let is_known = match contents {
+            Contents::Text { text, .. } => span.end <= text.len(),
+            Contents::Positions(known) => known.contains_key(&span.start),
+        };
+        is_known.then_some(()).ok_or(SourceError::OutOfRange)
     }
 
     pub fn line_col(&self, span: FileSpan, column: Column) -> Option<(usize, usize)> {
         self.validate(span).ok()?;
-        let text = self.get(span.file)?;
-        Some(line_col(text, span.start, column))
+        match (self.contents(span.file)?, column) {
+            (Contents::Text { text, line_starts }, _) => {
+                let prefix = prefix(text, span.start);
+                let line = line_starts.partition_point(|&start| start <= prefix.len());
+                Some((line, column.after(&prefix[line_starts[line - 1]..])))
+            }
+            (Contents::Positions(known), Column::Char) => known.get(&span.start).copied(),
+            (Contents::Positions(_), Column::Byte) => None,
+        }
     }
 
     pub fn byte_line_col(&self, span: FileSpan) -> Option<(usize, usize)> {
