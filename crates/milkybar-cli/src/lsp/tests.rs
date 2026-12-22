@@ -1,0 +1,693 @@
+use std::fs;
+use std::io::{self, Read};
+use std::path::PathBuf;
+
+use super::position::Encoding::{self, Utf8, Utf16};
+use super::server::serve;
+use super::uri::{path_of, uri_of};
+use crate::json::Json;
+
+fn framed(body: impl ToString) -> Vec<u8> {
+    let body = body.to_string();
+    format!("Content-Length: {}\r\n\r\n{body}", body.len()).into_bytes()
+}
+
+fn frames(mut bytes: &[u8]) -> Vec<Json> {
+    let mut found = Vec::new();
+    while !bytes.is_empty() {
+        let text = std::str::from_utf8(bytes).unwrap();
+        let (header, rest) = text.split_once("\r\n\r\n").unwrap();
+        let length = header.strip_prefix("Content-Length: ").unwrap();
+        let (body, _) = rest.split_at(length.parse().unwrap());
+        found.push(Json::parse_any(body).unwrap());
+        bytes = &bytes[header.len() + 4 + body.len()..];
+    }
+    found
+}
+
+fn message(method: &str, params: Json) -> Json {
+    Json::obj([
+        ("jsonrpc", "2.0".into()),
+        ("method", method.into()),
+        ("params", params),
+    ])
+}
+
+fn request(id: u64, method: &str, params: Json) -> Json {
+    let Json::Obj(mut fields) = message(method, params) else {
+        unreachable!()
+    };
+    fields.insert("id".into(), id.into());
+    Json::Obj(fields)
+}
+
+fn initialize(encoding: Encoding) -> Json {
+    let offered = match encoding {
+        Utf8 => r#"["utf-32","utf-8","utf-16"]"#,
+        Utf16 => r#"["utf-16"]"#,
+    };
+    let params = format!(
+        r#"{{"processId":-1,"capabilities":{{"general":{{"positionEncodings":{offered}}},
+            "textDocument":{{"documentSymbol":{{"hierarchicalDocumentSymbolSupport":true}}}}}}}}"#
+    );
+    request(0, "initialize", Json::parse_any(&params).unwrap())
+}
+
+fn document(uri: &str, more: impl IntoIterator<Item = (&'static str, Json)>) -> Json {
+    Json::obj([("uri", uri.into())].into_iter().chain(more))
+}
+
+fn open(uri: &str, text: &str) -> Json {
+    let document = document(uri, [("version", 1.into()), ("text", text.into())]);
+    let params = Json::obj([("textDocument", document)]);
+    message("textDocument/didOpen", params)
+}
+
+fn change(uri: &str, version: u64, text: &str) -> Json {
+    let changes = Json::Arr(vec![Json::obj([("text", text.into())])]);
+    let params = [
+        ("textDocument", document(uri, [("version", version.into())])),
+        ("contentChanges", changes),
+    ];
+    message("textDocument/didChange", Json::obj(params))
+}
+
+fn about(method: &str, uri: &str) -> Json {
+    message(method, Json::obj([("textDocument", document(uri, []))]))
+}
+
+fn symbols(id: u64, uri: &str) -> Json {
+    let params = Json::obj([("textDocument", document(uri, []))]);
+    request(id, "textDocument/documentSymbol", params)
+}
+
+fn at(id: u64, method: &str, uri: &str, (line, character): (u64, u64)) -> Json {
+    let position = Json::obj([("line", line.into()), ("character", character.into())]);
+    let context = Json::obj([("includeDeclaration", Json::Bool(true))]);
+    let params = [
+        ("textDocument", document(uri, [])),
+        ("position", position),
+        ("context", context),
+    ];
+    request(id, method, Json::obj(params))
+}
+
+const DEFINITION: &str = "textDocument/definition";
+const REFERENCES: &str = "textDocument/references";
+
+struct Session(Vec<Json>);
+
+fn session(encoding: Encoding, messages: impl IntoIterator<Item = Json>) -> Session {
+    let last = [
+        request(900, "shutdown", Json::Null),
+        message("exit", Json::Null),
+    ];
+    let messages = [initialize(encoding)]
+        .into_iter()
+        .chain(messages)
+        .chain(last);
+    let input: Vec<u8> = messages.flat_map(framed).collect();
+    let mut output = Vec::new();
+    assert_eq!(serve(&input[..], &mut output), 0);
+    Session(frames(&output))
+}
+
+impl Session {
+    fn index(&self, id: u64) -> usize {
+        let index = (self.0.iter()).position(|m| m.get("id") == Ok(&id.into()));
+        index.unwrap_or_else(|| panic!("no answer to {id}"))
+    }
+
+    fn answer(&self, id: u64) -> &Json {
+        self.0[self.index(id)].get("result").unwrap()
+    }
+
+    fn published(&self) -> impl Iterator<Item = &Json> {
+        let is_answer = |m: &&Json| m.get("id").is_ok();
+        self.0.iter().filter(move |m| !is_answer(m)).map(|m| {
+            let method = m.get("method").unwrap();
+            assert_eq!(method, &"textDocument/publishDiagnostics".into());
+            m.get("params").unwrap()
+        })
+    }
+
+    /// The diagnostics that an editor shows for `uri` when the answer to `id` arrives.
+    fn shown(&self, uri: &str, id: u64) -> &[Json] {
+        let before = &self.0[..self.index(id)];
+        let of_uri = |m: &&Json| {
+            let params = m.get("params");
+            params.and_then(|p| p.get("uri")) == Ok(&uri.into())
+        };
+        let last = before.iter().rfind(of_uri);
+        last.map_or(&[], |m| {
+            let params = m.get("params").unwrap();
+            params.get("diagnostics").unwrap().arr().unwrap()
+        })
+    }
+}
+
+fn text_of<'a>(json: &'a Json, key: &str) -> &'a str {
+    json.get(key).unwrap().str().unwrap()
+}
+
+fn lines(text: &str) -> Vec<&str> {
+    let mut lines = Vec::new();
+    let mut rest = text;
+    while let Some(at) = rest.find(['\r', '\n']) {
+        lines.push(&rest[..at]);
+        rest = &rest[at..];
+        rest = rest.strip_prefix("\r\n").unwrap_or_else(|| &rest[1..]);
+    }
+    lines.push(rest);
+    lines
+}
+
+fn selected(text: &str, range: &Json, encoding: Encoding) -> String {
+    let point = |key: &str| {
+        let point = range.get(key).unwrap();
+        let number = |key| point.get(key).unwrap().num().unwrap() as usize;
+        (number("line"), number("character"))
+    };
+    let ((line, start), (last, end)) = (point("start"), point("end"));
+    assert_eq!(line, last);
+    let line = lines(text)[line];
+    match encoding {
+        Utf8 => line[start..end].to_string(),
+        Utf16 => {
+            let units: Vec<_> = line.encode_utf16().collect();
+            String::from_utf16(&units[start..end]).unwrap()
+        }
+    }
+}
+
+fn position(text: &str, needle: &str, encoding: Encoding) -> (u64, u64) {
+    let mut found = lines(text)
+        .into_iter()
+        .enumerate()
+        .filter_map(|(line, text)| {
+            let before = &text[..text.find(needle)?];
+            let character = match encoding {
+                Utf8 => before.len(),
+                Utf16 => before.encode_utf16().count(),
+            };
+            Some((line as u64, character as u64))
+        });
+    let position = found.next();
+    position.unwrap_or_else(|| panic!("{needle}"))
+}
+
+struct Workspace(PathBuf);
+
+impl Workspace {
+    fn new(name: &str) -> Self {
+        let id = std::process::id();
+        let path = std::env::temp_dir().join(format!("milkybar-lsp {name}-{id}"));
+        fs::create_dir_all(&path).unwrap();
+        Self(path)
+    }
+
+    fn write(&self, name: &str, text: &str) -> String {
+        let path = self.0.join(name);
+        fs::write(&path, text).unwrap();
+        uri_of(path.to_str().unwrap())
+    }
+}
+
+impl Drop for Workspace {
+    fn drop(&mut self) {
+        let _ = fs::remove_dir_all(&self.0);
+    }
+}
+
+const APPROVAL: &str = include_str!("../../../../examples/unified/approval_imported.mb");
+const RULES: &str = include_str!("../../../../examples/unified/rules.mb");
+const QUORUM: &str = include_str!("../../../../examples/unified/quorum.mb");
+
+#[test]
+fn d8_2_a_definition_and_an_unsaved_change_cross_files() {
+    let disk = Workspace::new("d8-2");
+    let approval = &disk.write("approval_imported.mb", APPROVAL);
+    let rules = &disk.write("rules.mb", RULES);
+    let quorum = &disk.write("quorum.mb", QUORUM);
+    let call = position(APPROVAL, "rules::accepted(enabled)", Utf8);
+    let private = &RULES.replacen("pub fn", "fn", 1);
+    let session = session(
+        Utf8,
+        [
+            open(approval, APPROVAL),
+            open(rules, RULES),
+            at(1, DEFINITION, approval, call),
+            change(rules, 2, private),
+            symbols(2, approval),
+            open(quorum, QUORUM),
+            at(
+                3,
+                DEFINITION,
+                quorum,
+                position(QUORUM, "count::count_true", Utf8),
+            ),
+        ],
+    );
+    let definition = session.answer(1);
+    assert_eq!(text_of(definition, "uri"), rules);
+    let range = definition.get("range").unwrap();
+    assert_eq!(selected(RULES, range, Utf8), "accepted");
+    assert_eq!(range.get("start").unwrap().get("line"), Ok(&0.into()));
+
+    assert!(session.shown(approval, 1).is_empty());
+    let shown = session.shown(approval, 2);
+    assert_eq!(shown.len(), 2);
+    for diagnostic in shown {
+        assert_eq!(text_of(diagnostic, "code"), "L0445");
+        assert_eq!(text_of(diagnostic, "message"), "`accepted` is private");
+        let range = diagnostic.get("range").unwrap();
+        let call = selected(APPROVAL, range, Utf8);
+        assert!(call.trim_start_matches('(').starts_with("rules::accepted("));
+        let related = diagnostic.get("relatedInformation").unwrap();
+        let [declaration] = related.arr().unwrap() else {
+            panic!("{related}")
+        };
+        let location = declaration.get("location").unwrap();
+        assert_eq!(text_of(location, "uri"), rules);
+        let range = location.get("range").unwrap();
+        assert_eq!(selected(private, range, Utf8), "accepted");
+    }
+    assert!(session.shown(rules, 2).is_empty());
+    assert_eq!(fs::read_to_string(path_of(rules)).unwrap(), RULES);
+
+    assert_eq!(session.answer(3), &Json::Null);
+}
+
+#[test]
+fn d8_3_ranges_cover_the_same_characters_in_both_encodings() {
+    let text = "test \"\u{1d11e}\" { assert missing; }\r\n\
+        \ttest \"\u{e9}\" { assert missing; }\r\n\
+        // a comment\rthat goes on \u{1d11e}\n\
+        fn g() -> bool { return true; }\n\
+        test \"\u{1d11e}\u{e9}\" { assert g(); }\r\n\
+        test \"last\" { assert missing; }";
+    let uri = "file:///d8/positions.mb";
+    let unfinished = "fn\rg(\u{e9}";
+    for (encoding, first) in [(Utf8, 21), (Utf16, 19)] {
+        assert_eq!(
+            position(text, "missing", encoding),
+            (0, first),
+            "{encoding:?}"
+        );
+        let (line, start) = position(text, "g();", encoding);
+        let session = session(
+            encoding,
+            [
+                open(uri, text),
+                at(1, DEFINITION, uri, (line, start - 1)),
+                at(2, DEFINITION, uri, (line, start)),
+                at(3, DEFINITION, uri, (line, start + 1)),
+                at(4, DEFINITION, uri, (line, start + 2)),
+                change(uri, 2, unfinished),
+                symbols(5, uri),
+                change(uri, 3, "// \r\u{1d11e}\r\nfn g("),
+                symbols(6, uri),
+            ],
+        );
+        let capabilities = session.answer(0).get("capabilities").unwrap();
+        assert_eq!(text_of(capabilities, "positionEncoding"), encoding.name());
+
+        let shown = session.shown(uri, 1);
+        let ranges = shown.iter().map(|d| d.get("range").unwrap());
+        let ranges: Vec<_> = ranges.collect();
+        let covered: Vec<_> = (ranges.iter())
+            .map(|r| selected(text, r, encoding))
+            .collect();
+        assert_eq!(covered, ["missing"; 3]);
+        let start = |range: &Json| {
+            let start = range.get("start").unwrap();
+            let number = |key| start.get(key).unwrap().num().unwrap();
+            (number("line"), number("character"))
+        };
+        let starts: Vec<_> = ranges.iter().map(|r| start(r)).collect();
+        assert_eq!(starts[0], (0, first));
+        assert_eq!(starts[1].0, 1);
+        assert_eq!(starts[2].0, 6);
+
+        assert_eq!(session.answer(1), &Json::Null);
+        assert_eq!(session.answer(4), &Json::Null);
+        for id in [2, 3] {
+            let range = session.answer(id).get("range").unwrap();
+            assert_eq!(start(range), (4, 3));
+            assert_eq!(selected(text, range, encoding), "g");
+        }
+
+        let [error] = session.shown(uri, 5) else {
+            panic!("one lexical error")
+        };
+        let range = error.get("range").unwrap();
+        assert_eq!(selected(unfinished, range, encoding), "\u{e9}");
+        assert_eq!(start(range), (1, 2));
+        let [error] = session.shown(uri, 6) else {
+            panic!("one syntax error")
+        };
+        let range = error.get("range").unwrap();
+        assert_eq!(start(range), (2, 5));
+        assert_eq!(range.get("start"), range.get("end"));
+    }
+}
+
+#[test]
+fn d8_4_nothing_runs_and_no_verdict_is_shown() {
+    let text = "fn no() -> bool { return false; }
+property never(x: u8) { assert no(); }
+test \"fails\" { assert no(); }
+protocol P {
+    role A {}
+    role B {}
+    step s { A { let on = false; } A -> B: on; }
+    verify B { assert on; }
+}
+";
+    let uri = "file:///d8/fails.mb";
+    let session = session(Utf8, [open(uri, text), symbols(1, uri)]);
+    let published: Vec<_> = session.published().collect();
+    assert_eq!(published.len(), 1);
+    assert_eq!(
+        published[0].get("diagnostics"),
+        Ok(&Json::Arr(Vec::new())),
+        "{}",
+        published[0]
+    );
+    assert_eq!(session.0.len(), 4);
+}
+
+#[test]
+fn d8_5_a_document_that_does_not_parse_has_its_errors_and_no_symbols() {
+    let disk = Workspace::new("d8-5");
+    let rules = &disk.write("rules.mb", RULES);
+    let broken = &RULES.replacen("return enabled;", "return enabled", 1);
+    let session = session(
+        Utf8,
+        [
+            open(rules, RULES),
+            symbols(1, rules),
+            change(rules, 2, broken),
+            symbols(2, rules),
+            at(
+                3,
+                DEFINITION,
+                rules,
+                position(RULES, "accepted(true)", Utf8),
+            ),
+            about("textDocument/didSave", rules),
+            symbols(4, rules),
+        ],
+    );
+    let found = session.answer(1).arr().unwrap();
+    let found: Vec<_> = found.iter().map(|s| text_of(s, "name")).collect();
+    assert_eq!(found, ["accepted", "library self check"]);
+    let [error] = session.shown(rules, 2) else {
+        panic!("one syntax error")
+    };
+    assert_eq!(text_of(error, "code"), "L0101");
+    let none = Json::Arr(Vec::new());
+    assert_eq!(session.answer(2), &none);
+    assert_eq!(session.answer(3), &Json::Null);
+    assert_eq!(session.answer(4), &none);
+
+    let files: Vec<_> = fs::read_dir(&disk.0).unwrap().collect();
+    assert_eq!(files.len(), 1);
+    assert_eq!(fs::read_to_string(path_of(rules)).unwrap(), RULES);
+}
+
+struct Pieces<'a>(Vec<&'a [u8]>);
+
+impl Read for Pieces<'_> {
+    fn read(&mut self, into: &mut [u8]) -> io::Result<usize> {
+        if self.0.is_empty() {
+            return Ok(0);
+        }
+        let piece = self.0.remove(0);
+        into[..piece.len()].copy_from_slice(piece);
+        Ok(piece.len())
+    }
+}
+
+#[test]
+fn d8_6_a_burst_of_changes_is_checked_once() {
+    let uri = "file:///d8/burst.mb";
+    let changes = (2..=51).map(|version| {
+        let text = format!("test \"t\" {{ assert missing_{version}; }}");
+        change(uri, version, &text)
+    });
+    let first: Vec<u8> = [initialize(Utf8), open(uri, RULES)]
+        .into_iter()
+        .flat_map(framed)
+        .collect();
+    let burst: Vec<u8> = changes.chain([symbols(1, uri)]).flat_map(framed).collect();
+    let mut pieces = vec![&first[..]];
+    pieces.extend(burst.chunks(burst.len() / 7 + 1));
+    let mut output = Vec::new();
+    assert_eq!(serve(Pieces(pieces), &mut output), 1);
+    let session = Session(frames(&output));
+    let versions: Vec<_> = (session.published())
+        .map(|p| p.get("version").unwrap().num().unwrap())
+        .collect();
+    assert_eq!(versions, [1, 51]);
+    let [shown] = session.shown(uri, 1) else {
+        panic!("one finding")
+    };
+    assert!(text_of(shown, "message").contains("missing_51"));
+    assert_eq!(session.answer(1).arr().unwrap().len(), 1);
+}
+
+fn run(input: &[u8]) -> (Vec<Json>, i32) {
+    let mut output = Vec::new();
+    let status = serve(input, &mut output);
+    (frames(&output), status)
+}
+
+#[test]
+fn d8_7_the_life_of_a_server_has_the_codes_of_the_protocol() {
+    let uri = "file:///d8/life.mb";
+    let cancel = |id: u64| message("$/cancelRequest", Json::obj([("id", id.into())]));
+    let exit = || message("exit", Json::Null);
+    let messages = [
+        symbols(1, uri),
+        initialize(Utf8),
+        request(2, "textDocument/hover", Json::Null),
+        symbols(3, uri),
+        symbols(4, uri),
+        cancel(3),
+        request(
+            5,
+            DEFINITION,
+            Json::obj([("textDocument", document(uri, []))]),
+        ),
+        initialize(Utf8),
+        Json::Arr(Vec::new()),
+        message("$/unknown", Json::Null),
+        request(6, "shutdown", Json::Null),
+        symbols(7, uri),
+        exit(),
+    ];
+    let mut input: Vec<u8> = messages.into_iter().flat_map(framed).collect();
+    input.extend(framed("{not JSON"));
+    let (answers, status) = run(&input);
+    let outcomes: Vec<_> = (answers.iter())
+        .map(|answer| {
+            let id = answer.get("id").unwrap().to_string();
+            let code = answer.get("error").and_then(|e| e.get("code"));
+            (id, code.map_or("ok".to_string(), ToString::to_string))
+        })
+        .collect();
+    let expected = [
+        ("1", "-32002"),
+        ("0", "ok"),
+        ("2", "-32601"),
+        ("3", "-32800"),
+        ("4", "ok"),
+        ("5", "-32602"),
+        ("0", "-32600"),
+        ("null", "-32600"),
+        ("6", "ok"),
+        ("7", "-32600"),
+    ];
+    assert_eq!(
+        outcomes,
+        expected.map(|(id, code)| (id.into(), code.into()))
+    );
+    assert_eq!(status, 0);
+
+    assert_eq!(run(&framed(exit())), (Vec::new(), 1));
+    assert_eq!(run(b""), (Vec::new(), 1));
+    let (answers, status) = run(&framed("{not JSON"));
+    let code = answers[0].get("error").unwrap().get("code").unwrap();
+    assert_eq!((code.to_string().as_str(), status), ("-32700", 1));
+
+    for malformed in [
+        "Content-Type: text\r\n\r\n{}",
+        "Content-Length: many\r\n\r\n{}",
+        "Content-Length: -1\r\n\r\n{}",
+        "no header\r\n\r\n{}",
+        "Content-Length: 20\r\n\r\n{}",
+        "Content-Length: 18446744073709551615\r\n\r\n{}",
+        &"x".repeat(5000),
+    ] {
+        let mut input = framed(initialize(Utf8));
+        input.extend(malformed.bytes());
+        let (answers, status) = run(&input);
+        assert_eq!((answers.len(), status), (1, 2), "{malformed}");
+    }
+}
+
+#[test]
+fn d8_8_a_type_error_hides_no_definition() {
+    let text = "fn wrong() -> u8 { return true; }
+fn right(x: u8) -> u8 { return x; }
+fn caller() -> u8 { return (right(right(1u8))); }
+";
+    let uri = "file:///d8/types.mb";
+    let (line, start) = position(text, "right(right", Utf8);
+    let session = session(
+        Utf8,
+        [
+            open(uri, text),
+            at(1, DEFINITION, uri, (line, start)),
+            at(2, DEFINITION, uri, (line, start + 6)),
+            at(3, REFERENCES, uri, position(text, "right(x", Utf8)),
+        ],
+    );
+    assert_eq!(session.shown(uri, 1).len(), 1);
+    for id in [1, 2] {
+        let range = session.answer(id).get("range").unwrap();
+        let line = range.get("start").unwrap().get("line");
+        assert_eq!(line, Ok(&1.into()));
+        assert_eq!(selected(text, range, Utf8), "right");
+    }
+    let places = session.answer(3).arr().unwrap();
+    let places: Vec<_> = (places.iter())
+        .map(|place| selected(text, place.get("range").unwrap(), Utf8))
+        .collect();
+    assert_eq!(places, ["right"; 3]);
+}
+
+#[test]
+fn a_root_is_checked_again_when_a_missing_import_appears_and_when_it_goes() {
+    let (root, library) = ("file:///d8/a%20b/root.mb", "file:///d8/a%20b/lib.mb");
+    let text = "import \"lib.mb\" as lib;\nfn f() -> bool { return lib::accepted(true); }\n";
+    let session = session(
+        Utf16,
+        [
+            open(root, text),
+            symbols(1, root),
+            open(library, RULES),
+            symbols(2, root),
+            at(3, REFERENCES, library, position(RULES, "accepted", Utf16)),
+            about("textDocument/didClose", library),
+            symbols(4, root),
+            about("textDocument/didClose", root),
+            symbols(5, root),
+        ],
+    );
+    let codes = |id| {
+        let shown = session.shown(root, id).iter();
+        shown.map(|d| text_of(d, "code")).collect::<Vec<_>>()
+    };
+    assert_eq!(codes(1), ["L0440"]);
+    assert!(codes(2).is_empty());
+    let places = session.answer(3).arr().unwrap();
+    let places: Vec<_> = places.iter().map(|p| text_of(p, "uri")).collect();
+    assert_eq!(places, [library, library, root]);
+    assert_eq!(codes(4), ["L0440"]);
+    assert!(codes(5).is_empty());
+    assert_eq!(session.answer(5), &Json::Arr(Vec::new()));
+}
+
+#[test]
+fn a_finding_that_two_roots_share_is_shown_once() {
+    let disk = Workspace::new("shared");
+    let wrong = "pub struct Pair { a: u8 }
+pub fn first(p: Pair) -> u8 { return p; }
+";
+    let importing = "import \"lib.mb\" as lib;
+fn f(p: lib::Pair) -> u8 { return lib::first(p); }
+";
+    let library = &disk.write("lib.mb", wrong);
+    let root = &disk.write("root.mb", importing);
+    let session = session(
+        Utf8,
+        [
+            open(root, importing),
+            symbols(1, root),
+            open(library, wrong),
+            symbols(2, root),
+            about("textDocument/didClose", library),
+            symbols(3, root),
+            about("textDocument/didClose", root),
+            symbols(4, root),
+        ],
+    );
+    for (id, name) in [(1, "lib.mb::Pair"), (2, "`Pair`"), (3, "lib.mb::Pair")] {
+        let [shown] = session.shown(library, id) else {
+            panic!("one finding for {id}")
+        };
+        assert!(text_of(shown, "message").contains(name), "{shown}");
+        assert!(session.shown(root, id).is_empty());
+    }
+    assert!(session.shown(library, 4).is_empty());
+}
+
+#[test]
+fn symbols_have_the_shape_that_the_client_reads() {
+    let uri = "file:///d8/approval.mb";
+    let nested = session(Utf8, [open(uri, APPROVAL), symbols(1, uri)]);
+    let [protocol, test] = nested.answer(1).arr().unwrap() else {
+        panic!("two items")
+    };
+    assert_eq!(text_of(test, "name"), "enabled requests pass");
+    let children = protocol.get("children").unwrap().arr().unwrap();
+    let children: Vec<_> = children.iter().map(|c| text_of(c, "name")).collect();
+    assert_eq!(children, ["Client", "Server", "submit"]);
+
+    let plain = request(
+        0,
+        "initialize",
+        Json::obj([("capabilities", Json::obj([]))]),
+    );
+    let messages = [plain, open(uri, APPROVAL), symbols(1, uri)];
+    let input: Vec<u8> = messages.into_iter().flat_map(framed).collect();
+    let flat = Session(run(&input).0);
+    let flat = flat.answer(1).arr().unwrap();
+    let flat: Vec<_> = (flat.iter())
+        .map(|s| {
+            (
+                text_of(s, "name"),
+                s.get("containerName").map(Json::to_string),
+            )
+        })
+        .collect();
+    let inside = || Ok("\"Approval\"".to_string());
+    assert_eq!(flat.len(), 5);
+    assert!(flat[0].1.is_err() && flat[4].1.is_err());
+    assert_eq!(
+        flat[1..4],
+        [
+            ("Client", inside()),
+            ("Server", inside()),
+            ("submit", inside())
+        ]
+    );
+}
+
+#[test]
+fn a_uri_names_the_path_that_an_import_resolves_to() {
+    for (uri, path) in [
+        ("file:///a/b.mb", "/a/b.mb"),
+        ("file://localhost/a/./x/../b.mb", "/a/b.mb"),
+        ("file:///a%20b/%C3%A9.mb", "/a b/\u{e9}.mb"),
+        ("file://host/a.mb", "file://host/a.mb"),
+        ("file:///a%2.mb", "file:///a%2.mb"),
+        ("untitled:Untitled-1", "untitled:Untitled-1"),
+    ] {
+        assert_eq!(path_of(uri), path);
+    }
+    assert_eq!(uri_of("/a b/\u{e9}%.mb"), "file:///a%20b/%C3%A9%25.mb");
+    assert_eq!(uri_of("untitled:Untitled-1"), "untitled:Untitled-1");
+}

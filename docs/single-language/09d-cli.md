@@ -18,6 +18,7 @@ During preview, expose the new behaviour behind an explicit `--unified` option. 
 | `milkybar run FILE` | Run the sole protocol, require selection if ambiguous | `run` |
 | `milkybar audit FILE` | Show flow diagnostics and explicit releases | `lang audit` |
 | `milkybar inspect FILE --ir` | Display typed definitions and the protocol plan | `lang ir` |
+| `milkybar lsp` | Show in an editor what `check` reports, see [D8](11c-language-server.md) | New capability |
 
 ## Implementation
 
