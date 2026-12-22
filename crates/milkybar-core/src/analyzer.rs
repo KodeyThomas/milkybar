@@ -482,7 +482,7 @@ impl<'a> Ctx<'a> {
         {
             self.diags.push(
                 Diagnostic::warning(codes::SESSION_COUNTS,
-                    format!("per-role session counts differ; `attack` runs every role for {max} sessions"),
+                    format!("per-role session counts differ; `scan` runs every role for {max} sessions"),
                     t.span,
                 )
                 .with_help("an ATTACK stands only when it holds under the declared counts, and an agreement whose peer runs fewer sessions cannot HOLD"),

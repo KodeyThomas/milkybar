@@ -198,12 +198,12 @@ pub const REGISTRY: &[Code] = &[
     Code {
         code: LANG_OUT_OF_RANGE,
         title: "value out of range",
-        explanation: "A literal or constant does not fit its type, or a constant index or shift amount is out of range.",
+        explanation: "A literal or constant does not fit its type, an array length is negative or does not fit `u64`, or a constant index or shift amount is out of range.",
     },
     Code {
         code: LANG_NOT_CONSTANT,
         title: "not a constant expression",
-        explanation: "A `const` or `table` initialiser uses something that cannot be folded at compile time (a call, a field access, `declassify`, a later constant), or folds to a value past the compile-time budget.",
+        explanation: "A `const` or `table` initialiser uses something that cannot be folded at compile time (a call, a field access, `declassify`, a later constant), or folds to a value past the compile-time budget. An array length or repeat count names a variable, parameter, function or type, or cannot be folded; use an integer or a `const`.",
     },
     Code {
         code: LANG_ARITY,
@@ -223,7 +223,7 @@ pub const REGISTRY: &[Code] = &[
     Code {
         code: LANG_RECURSION,
         title: "recursion",
-        explanation: "A function is part of a recursive call cycle, or a struct contains itself by value. Neither is supported; use a loop, or restructure the type.",
+        explanation: "A function is part of a recursive call cycle, a struct contains itself by value, or an array length depends on itself through constants. None is supported; use a loop, restructure the type, or define one of the constants on its own.",
     },
     Code {
         code: LANG_IMMUTABLE,
@@ -760,7 +760,7 @@ orderings take only `Counter`s. An integer literal is a `Counter` where one is e
     Code {
         code: SESSION_COUNTS,
         title: "per-role session counts differ",
-        explanation: "(warning) The `threat` block gives roles different session counts. `attack` runs every role for the largest count, then settles verdicts against the declared counts.",
+        explanation: "(warning) The `threat` block gives roles different session counts. `scan` runs every role for the largest count, then settles verdicts against the declared counts.",
     },
     Code {
         code: GOAL_UNCHECKABLE,

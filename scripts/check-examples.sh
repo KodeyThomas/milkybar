@@ -60,16 +60,16 @@ for dir in examples/goals examples/concurrent examples/timed examples/primitives
     : >"$verdicts"
     for file in "$dir"/*.mb; do
         set +e
-        report=$("$bin" attack "$file" 2>&1)
+        report=$("$bin" scan "$file" 2>&1)
         code=$?
         set -e
         if [ "$code" -eq 1 ] || [ "$code" -gt 3 ]; then
-            echo "FAIL attack exited $code on $file"
+            echo "FAIL scan exited $code on $file"
             failures=$((failures + 1))
         fi
         # README quickstart expects exit 2 for examples/goals/schnorr.mb.
         if [ "$file" = examples/goals/schnorr.mb ] && [ "$code" -ne 2 ]; then
-            echo "FAIL attack exited $code on $file; README quickstart expects exit 2"
+            echo "FAIL scan exited $code on $file; README quickstart expects exit 2"
             failures=$((failures + 1))
         fi
         rows=$(printf '%s\n' "$report" | grep -E '^ +line [0-9]+: |^  note: RosLinear: ' | sed -E 's/^ +line [0-9]+: +//; s/^ +//')
@@ -87,7 +87,7 @@ for dir in examples/goals examples/concurrent examples/timed examples/primitives
             failures=$((failures + 1))
         fi
         if [ -z "$rows" ]; then
-            echo "FAIL attack reported no goals for $file"
+            echo "FAIL scan reported no goals for $file"
             failures=$((failures + 1))
             continue
         fi

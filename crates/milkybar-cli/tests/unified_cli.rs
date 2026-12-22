@@ -832,6 +832,20 @@ fn c60_legacy_artifacts_keep_their_reader() {
 }
 
 #[test]
+fn a_mixed_root_gets_no_protocol_verdict() {
+    let ws = Workspace::new("verdict");
+    for root in ["approval.mb", "approval_imported.mb"] {
+        ws.passes(&format!("run {root} --unified"));
+        for json in ["", " --json"] {
+            let out = ws.run(&format!("attack {root}{json}"));
+            assert_eq!(out.status.code(), Some(1), "{}", text(&out));
+            assert!(out.stdout.is_empty(), "{}", text(&out));
+            assert!(text(&out).contains("error[M0101]"), "{}", text(&out));
+        }
+    }
+}
+
+#[test]
 fn stdin_keeps_its_name_and_resolves_imports() {
     let ws = Workspace::new("stdin");
     for (command, expected) in [

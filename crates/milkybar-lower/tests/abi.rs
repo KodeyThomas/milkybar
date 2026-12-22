@@ -962,3 +962,29 @@ fn entry_fixed_byte_array_over_packed_word_limit_is_rejected() {
             if words == u64::from(u16::MAX) + 1
     )));
 }
+
+#[test]
+fn a_named_length_has_the_entry_abi_of_its_literal() {
+    let source = r"
+struct Out { head: [u8; N], tail: [u8; N * 2] }
+const N: u64 = 33;
+fn split(a: [u8; N], b: [u8; N * 2]) -> Out {
+    return Out { head: a, tail: b };
+}
+";
+    let literal = source.replace("; N]", "; 33]").replace("; N * 2]", "; 66]");
+    let shape = EntryShape::new();
+    let program = compile_ok(source);
+    let named = lower_ok(&program, "split", &shape);
+    let twin = lower_ok(&compile_ok(&literal), "split", &shape);
+    assert_eq!(named.bytes, twin.bytes);
+    assert_eq!(named.manifest.args, twin.manifest.args);
+    assert_eq!(named.manifest.result, twin.manifest.result);
+    let bytes: Vec<u8> = (0..99).collect();
+    check(
+        &named,
+        &program,
+        "split",
+        &[byte_array(&bytes[..33]), byte_array(&bytes[33..])],
+    );
+}

@@ -959,7 +959,7 @@ pattern, PR #176), and `forward after` on a value with no post-`s` draw warns.
   session state) at `cut(s)`; `healing after step s` corrupts the owner at
   `cut(s)` and keeps every later delivery honest, the honest exchange of §5.2.
   A healing target already bound by `s`, and an unknown step, are errors in
-  `check` and `attack`.
+  `check` and `scan`.
 - **Knowledge.** `KnowledgeSpec::timed` carries the grants. The timed view
   (`build_knowledge_until(Some(t))`) adds a grant's long-term values once its
   slot precedes `t`, so the derivation search and the oracle use them only from
@@ -1057,7 +1057,7 @@ Same shape as WS18 §7, so one gate serves both:
 #### As landed (M15.11): the harness, with one engine
 
 `scripts/check-engines.sh` is the harness WS18 §7 names, built ahead of the VM
-engine it is for. It runs `milkybar attack` at a fixed seed on every protocol
+engine it is for. It runs `milkybar scan` at a fixed seed on every protocol
 of `examples/{goals,heldout,corpus,docs,timed,primitives,concurrent}`, once
 with a reference engine and once with a candidate, and classifies each goal. A
 CI job (`engines` in `ci.yml`) runs it with `--soundness-only --time` and puts
@@ -1075,7 +1075,7 @@ the output in the job summary.
   run reports, an engine error or an ATTACK the VM does not reproduce fails the
   job; an ATTACK with no VM confirmation fails it outside `--soundness-only`.
   WS18 M11 adds the VM column to the same rows (below).
-- **The VM column (WS18 M11).** When the binary has `attack --engine` (WS18
+- **The VM column (WS18 M11).** When the binary has `scan --engine` (WS18
   M11's CLI engine column; `MILKYBAR_VM_ENGINE=0` turns it off), every
   protocol also runs with `--engine vm`, the attack engine over the symbolic
   VM's entry summaries, at the same seed. Each goal is classified against the

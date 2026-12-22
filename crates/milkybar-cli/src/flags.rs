@@ -64,8 +64,8 @@ impl Command {
         self.all_flags().find(|f| f.name == name)
     }
 
-    fn synopsis(&self) -> String {
-        let mut out = format!("Usage: milkybar {}", self.full_name());
+    fn synopsis(&self, invoked_as: &str) -> String {
+        let mut out = format!("Usage: milkybar {invoked_as}");
         if !self.operands_syntax.is_empty() {
             let _ = write!(out, " {}", self.operands_syntax);
         }
@@ -246,8 +246,8 @@ const COMMANDS: &[Command] = &[
     },
     Command {
         group: Group::Protocols,
-        path: &["attack"],
-        summary: "Search for attacks on every goal",
+        path: &["scan"],
+        summary: "Search for attacks on every goal (alias: attack)",
         operands_syntax: "<file.mb>",
         operands: (1, 1),
         flags: &[
@@ -650,7 +650,20 @@ const COMMANDS: &[Command] = &[
 
 const GROUPS: &[&str] = &["lang", "lower"];
 
+const ALIASES: &[(&str, &str)] = &[("attack", "scan")];
+
+fn canonical_name(name: &str) -> &str {
+    ALIASES
+        .iter()
+        .find(|(alias, _)| *alias == name)
+        .map_or(name, |(_, canonical)| canonical)
+}
+
 fn find_command(path: &[&str]) -> Option<&'static Command> {
+    if let [name] = path {
+        let name = canonical_name(name);
+        return COMMANDS.iter().find(|c| c.path == [name]);
+    }
     COMMANDS.iter().find(|c| c.path == path)
 }
 
@@ -724,8 +737,8 @@ pub fn group_help(group: &str) -> Option<String> {
     Some(out)
 }
 
-pub fn command_help(cmd: &Command) -> String {
-    let mut out = cmd.synopsis();
+fn command_help(cmd: &Command, invoked_as: &str) -> String {
+    let mut out = cmd.synopsis(invoked_as);
     let _ = write!(out, "\n\n{}", cmd.summary);
     if !cmd.notes.is_empty() {
         let _ = write!(out, "\n\n{}", cmd.notes);
@@ -750,7 +763,7 @@ pub fn command_help(cmd: &Command) -> String {
 pub fn synopsis(topic: &str) -> String {
     let parts: Vec<&str> = topic.split_whitespace().collect();
     if let Some(cmd) = find_command(&parts) {
-        return cmd.synopsis();
+        return cmd.synopsis(topic);
     }
     if parts.len() == 1 && is_group(parts[0]) {
         return format!("Usage: milkybar {} <action> [args]", parts[0]);
@@ -762,7 +775,7 @@ fn help_for_topic(topic: &[&str]) -> Option<String> {
     match topic {
         [] => Some(root_help()),
         [single] if is_group(single) => group_help(single),
-        _ => find_command(topic).map(command_help),
+        _ => find_command(topic).map(|cmd| command_help(cmd, &topic.join(" "))),
     }
 }
 
@@ -809,8 +822,9 @@ fn suggest_topic(typed: &str) -> Option<String> {
     let all = COMMANDS
         .iter()
         .map(Command::full_name)
-        .chain(GROUPS.iter().map(std::string::ToString::to_string));
-    unique_suggestion(typed, all)
+        .chain(GROUPS.iter().map(std::string::ToString::to_string))
+        .chain(ALIASES.iter().map(|(alias, _)| (*alias).to_string()));
+    unique_suggestion(typed, all).map(|name| canonical_name(&name).to_string())
 }
 
 fn suggest_action(group: &str, typed: &str) -> Option<String> {
@@ -827,6 +841,7 @@ fn with_suggestion(msg: String, suggestion: Option<String>) -> String {
 
 #[derive(Debug, PartialEq, Eq)]
 pub struct Args {
+    pub invoked_as: String,
     pub operands: Vec<String>,
     flags: Vec<(&'static str, Option<String>)>,
 }
@@ -916,10 +931,15 @@ fn unknown_flag_message(cmd: &Command, flag: &str) -> String {
 
 fn parse_for_command(
     cmd: &'static Command,
+    cmd_name: &str,
     tail: &[String],
     initial_color: Option<Color>,
     prefix_action: Option<&str>,
 ) -> Result<Invocation, CliError> {
+    let invoked_as = prefix_action.map_or_else(
+        || cmd_name.to_string(),
+        |action| format!("{cmd_name} {action}"),
+    );
     let mut operands = Vec::new();
     if let Some(action) = prefix_action {
         operands.push(action.to_string());
@@ -950,7 +970,7 @@ fn parse_for_command(
             if flag.value.is_some() {
                 let value = tail.get(idx).ok_or_else(|| CliError {
                     message: format!("{} needs a value", flag.name),
-                    synopsis: Some(cmd.synopsis()),
+                    synopsis: Some(cmd.synopsis(&invoked_as)),
                 })?;
                 idx += 1;
                 flags.push((flag.name, Some(value.clone())));
@@ -964,14 +984,14 @@ fn parse_for_command(
 
     if saw_help {
         return Ok(Invocation::Help {
-            text: command_help(cmd),
+            text: command_help(cmd, &invoked_as),
             color,
         });
     }
     if let Some(message) = first_error {
         return Err(CliError {
             message,
-            synopsis: Some(cmd.synopsis()),
+            synopsis: Some(cmd.synopsis(&invoked_as)),
         });
     }
     let user_operands = usize::from(prefix_action.is_some());
@@ -980,19 +1000,23 @@ fn parse_for_command(
     if count < min {
         return Err(CliError {
             message: "missing operand".to_string(),
-            synopsis: Some(cmd.synopsis()),
+            synopsis: Some(cmd.synopsis(&invoked_as)),
         });
     }
     if count > max {
         let extra = &operands[user_operands + max];
         return Err(CliError {
             message: format!("unexpected argument '{extra}'"),
-            synopsis: Some(cmd.synopsis()),
+            synopsis: Some(cmd.synopsis(&invoked_as)),
         });
     }
     Ok(Invocation::Run {
         cmd: cmd.path[0],
-        args: Args { operands, flags },
+        args: Args {
+            invoked_as,
+            operands,
+            flags,
+        },
         color,
     })
 }
@@ -1089,7 +1113,7 @@ fn try_parse_invocation(argv: &[String]) -> Result<Invocation, CliError> {
                 synopsis: group_help(cmd_name),
             });
         };
-        return parse_for_command(cmd, &argv[idx..], color, Some(action));
+        return parse_for_command(cmd, cmd_name, &argv[idx..], color, Some(action));
     }
 
     let Some(cmd) = find_command(&[cmd_name]) else {
@@ -1101,7 +1125,7 @@ fn try_parse_invocation(argv: &[String]) -> Result<Invocation, CliError> {
             synopsis: Some(synopsis("")),
         });
     };
-    parse_for_command(cmd, &argv[idx..], color, None)
+    parse_for_command(cmd, cmd_name, &argv[idx..], color, None)
 }
 
 pub fn parse_cli(argv: &[String]) -> (&'static str, Args) {
@@ -1300,6 +1324,8 @@ mod tests {
     fn suggestions_are_unique_and_bounded() {
         assert_eq!(suggest_topic("chek").as_deref(), Some("check"));
         assert_eq!(suggest_topic("lower exc").as_deref(), Some("lower exec"));
+        assert_eq!(suggest_topic("scna").as_deref(), Some("scan"));
+        assert_eq!(suggest_topic("atack").as_deref(), Some("scan"));
         assert_eq!(suggest_topic("frobnicate"), None);
         assert_eq!(
             suggest_action("lower", "exc").as_deref(),

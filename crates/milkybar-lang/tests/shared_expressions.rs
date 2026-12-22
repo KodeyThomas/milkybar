@@ -1,6 +1,6 @@
 use milkybar_core::ast::{BinaryOp, ExprKind, UnaryOp};
 use milkybar_core::parser::parse_raw as core_parse_raw;
-use milkybar_lang::ast::{BinOp, Expr, Type, UnOp};
+use milkybar_lang::ast::{BinOp, Expr, Length, Type, UnOp};
 use milkybar_lang::lexer::lex as lang_lex;
 use milkybar_lang::parser::parse as lang_parse;
 use milkybar_source::scan::{BinOp as ScanBinOp, ExprKind as ScanExprKind, UnOp as ScanUnOp};
@@ -94,7 +94,7 @@ fn lang_show(expr: &Expr) -> String {
             format!("array:[{}]", elements.join(", "))
         }
         Expr::ArrayRepeat { element, count, .. } => {
-            format!("repeat:[{}; {count}]", lang_show(element))
+            format!("repeat:[{}; {}]", lang_show(element), lang_length(count))
         }
         Expr::Slice { target, lo, hi, .. } => {
             format!(
@@ -134,10 +134,17 @@ fn lang_binop(op: BinOp) -> &'static str {
     }
 }
 
+fn lang_length(length: &Length) -> String {
+    match length {
+        Length::Literal(n) => n.to_string(),
+        Length::Expr(e) => lang_show(e),
+    }
+}
+
 fn lang_type(ty: &Type) -> String {
     match ty {
         Type::U(bits) => bits.name().to_string(),
-        Type::Array(elem, count) => format!("[{}; {count}]", lang_type(elem)),
+        Type::Array(elem, count) => format!("[{}; {}]", lang_type(elem), lang_length(count)),
         Type::Named(name) => name.clone(),
         other => format!("{other:?}"),
     }

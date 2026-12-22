@@ -62,7 +62,7 @@ fn main() {
     if cmd == "run" {
         return vm_run::run_main(path, &args);
     }
-    if cmd == "attack" {
+    if cmd == "scan" {
         return attack_cmd(path, &args);
     }
     if cmd == "check" {
@@ -246,7 +246,7 @@ pub(crate) fn resolve_seed(seed: Option<[u8; 32]>) -> [u8; 32] {
 fn attack_cmd(path: &str, args: &flags::Args) {
     use milkybar_core::attack::{AttackOptions, Verdict};
 
-    let usage = |m: &str| -> ! { flags::usage("attack", m) };
+    let usage = |m: &str| -> ! { flags::usage(&args.invoked_as, m) };
     let started = std::time::Instant::now();
     let mut options = AttackOptions::default();
     let mut vm = confirm_vm::ConfirmVm::from_flags(args);

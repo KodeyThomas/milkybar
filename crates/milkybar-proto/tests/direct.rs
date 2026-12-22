@@ -340,6 +340,20 @@ fn tests(program: &Program) -> Vec<Option<&str>> {
 }
 
 #[test]
+fn c05_a_parenthesised_assertion_has_the_same_operand_and_outcome() {
+    let plain = single(APPROVAL);
+    let parenthesised = single(&APPROVAL.replace("assert ok;", "assert(ok);"));
+    assert!(plain.to_string().contains("\n  assert ok at "));
+    assert_eq!(parenthesised.to_string(), plain.to_string());
+    let direct = parenthesised.direct().unwrap().unwrap();
+    assert_eq!(on_both(&direct, &[]).session.accepted, [false, true]);
+    let run = on_both(&direct, &[(0, Some(&[0]))]);
+    let expected = ("assert(ok)", AssertKind::Protocol);
+    assert_eq!(rejection(&parenthesised, &run, SERVER), expected);
+    assert_eq!(tests(&parenthesised), [None]);
+}
+
+#[test]
 fn c08_a_false_rule_fails_the_test_and_the_verification() {
     let program = single(&APPROVAL.replace("return enabled;", "return false;"));
     assert_eq!(tests(&program), [Some("assert(accepted(true))")]);
