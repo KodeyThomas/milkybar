@@ -694,7 +694,7 @@ impl Resolver<'_> {
                 self.length(n);
             }
             Type::Checked(t) | Type::Qualified(_, t) => self.ty(t, span),
-            Type::U(_) | Type::Bool | Type::Bytes | Type::Unit => {}
+            Type::U(_) | Type::I(_) | Type::Bool | Type::Bytes | Type::Unit => {}
         }
     }
 
@@ -783,12 +783,7 @@ impl Resolver<'_> {
 
     fn expr(&mut self, e: &mut Expr) {
         match e {
-            Expr::Int { ty, span, .. } => {
-                if let Some(ty) = ty {
-                    self.ty(ty, *span);
-                }
-            }
-            Expr::Bool { .. } | Expr::Bytes { .. } | Expr::Unit { .. } => {}
+            Expr::Int { .. } | Expr::Bool { .. } | Expr::Bytes { .. } | Expr::Unit { .. } => {}
             Expr::Local { name, span } => {
                 if !self.locals.contains(name) {
                     *name = self.resolve(name, *span);

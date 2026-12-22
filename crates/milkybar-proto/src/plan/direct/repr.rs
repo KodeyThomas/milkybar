@@ -3,7 +3,7 @@ use std::borrow::Cow;
 use milkybar_lang::ast::{BinOp, Expr, Place, Stmt};
 use milkybar_lang::field::byte_len;
 use milkybar_lang::ir::{ByteOrder, FieldFn};
-use milkybar_lang::{Bits, U256, ast, ir};
+use milkybar_lang::{Bits, IntType, U256, ast, ir};
 
 use super::At;
 use crate::{DRAW_LEN, Ty};
@@ -307,7 +307,7 @@ impl Repr {
                 let (i, offset) = offset.each(1);
                 let byte = from.release(at, from.byte(at, offset.expr(at)));
                 let high = at.binary(BinOp::Shl, value_of(&to), at.int(8, Bits::B64));
-                let value = at.binary(BinOp::BitOr, high, at.cast(byte, *bits));
+                let value = at.binary(BinOp::BitOr, high, at.cast(byte, IntType::unsigned(*bits)));
                 stmts.push(at.each(&i, self.len(), vec![at.set(to, value)]));
             }
             Self::Field { name, order, .. } => {
@@ -370,7 +370,7 @@ impl Repr {
     ) {
         match self {
             Self::Bool => {
-                let byte = at.cast(value, Bits::B8);
+                let byte = at.cast(value, IntType::unsigned(Bits::B8));
                 stmts.push(at.set(at.element(to, offset.expr(at)), byte));
             }
             Self::Uint(Bits::B8) => {
@@ -383,7 +383,10 @@ impl Repr {
                 let shift = at.binary(BinOp::Mul, at.int(8, Bits::B64), after);
                 let high = at.binary(BinOp::Shr, value, shift);
                 let byte = at.binary(BinOp::BitAnd, high, at.int(0xff, *bits));
-                let set = at.set(at.element(to, offset.expr(at)), at.cast(byte, Bits::B8));
+                let set = at.set(
+                    at.element(to, offset.expr(at)),
+                    at.cast(byte, IntType::unsigned(Bits::B8)),
+                );
                 stmts.push(at.each(&i, self.len(), vec![set]));
             }
             Self::Field { order, .. } => {

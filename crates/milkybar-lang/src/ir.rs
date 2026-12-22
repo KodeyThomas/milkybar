@@ -1,3 +1,4 @@
+use crate::int::IntType;
 use crate::span::{Diagnostic, Span};
 use crate::types::Bits;
 use crate::u256::U256;
@@ -35,7 +36,7 @@ pub struct ConstDef {
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum ConstValue {
-    Int(U256, crate::types::Bits),
+    Int(U256, IntType),
     Bool(bool),
     Bytes(Vec<u8>),
     Unit,

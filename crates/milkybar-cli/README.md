@@ -307,7 +307,7 @@ print `unchecked: property small_cap`. Properties of an imported module are type
 and never run.
 
 `test` runs a property on its inputs one at a time, each in a fresh machine: integers
-upwards from 0, `false` before `true`, and the last input fastest. A property takes any
+upwards from the least value, `false` before `true`, and the last input fastest. A property takes any
 number of `bool` and integer inputs; any other input type is `unsupported`. Every root
 property runs, even after a failed test.
 

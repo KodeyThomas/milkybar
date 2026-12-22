@@ -1,6 +1,8 @@
+use std::cmp::Ordering;
 use std::collections::HashMap;
 
 use crate::field;
+use crate::int::IntType;
 use crate::ir::{self, BinOp, Builtin, FieldFn, IntFn, UnOp};
 use crate::span::Span;
 use crate::types::Type;
@@ -238,6 +240,15 @@ fn is_path(mut e: &ir::Expr) -> bool {
     }
 }
 
+#[inline]
+fn checked(int: IntType, op: BinOp, a: U256, b: U256, e: &ir::Expr) -> Result<Value, Control> {
+    match int.overflowing(op, a, b) {
+        Some((word, false)) => Ok(Value::Int(word)),
+        Some((_, true)) => Err(Control::Trap(TrapKind::ArithmeticOverflow, e.span())),
+        None => Err(Control::Trap(TrapKind::IndexOutOfBounds, e.span())),
+    }
+}
+
 fn copied_words(v: &Value) -> Option<u64> {
     v.is_aggregate().then(|| v.words())
 }
@@ -442,10 +453,6 @@ impl<'p> Machine<'p> {
         self.charge(FUEL_ALLOC_PER_WORD.saturating_mul(words))
     }
 
-    fn mask(&self, x: U256, bits: u32) -> U256 {
-        x.truncate(bits)
-    }
-
     fn index_of(&self, ix: U256, len: usize, span: Span) -> Result<usize, Control> {
         let Ok(index) = usize::try_from(ix.as_u64()) else {
             return Err(Control::Trap(TrapKind::IndexOutOfBounds, span));
@@ -517,14 +524,11 @@ impl<'p> Machine<'p> {
             } => {
                 let start_v = self.eval_expr(start)?;
                 let end_v = self.eval_expr(end)?;
-                let (Value::Int(mut i), Value::Int(end)) = (start_v, end_v) else {
+                let (Value::Int(mut i), Value::Int(end), Some(int)) = (start_v, end_v, ty.int())
+                else {
                     return Err(Control::Trap(TrapKind::IndexOutOfBounds, *span));
                 };
-                let bits = ty.int_bits().unwrap_or(64);
-                loop {
-                    if i >= end {
-                        break;
-                    }
+                while int.compare(i, end).is_lt() {
                     self.charge(FUEL_NODE)?;
                     self.env.push();
                     self.env.declare(var, Value::Int(i), false);
@@ -533,7 +537,7 @@ impl<'p> Machine<'p> {
                     if let Flow::Returned(v) = flow {
                         return Ok(Flow::Returned(v));
                     }
-                    i = self.mask(i.wrapping_add(U256::ONE), bits);
+                    i = i.wrapping_add(U256::ONE);
                 }
                 Ok(Flow::Next)
             }
@@ -646,9 +650,7 @@ impl<'p> Machine<'p> {
         self.charge(FUEL_NODE)?;
         match e {
             ir::Expr::Declassify { value, .. } => self.eval_expr(value),
-            ir::Expr::Int { value, ty, .. } => {
-                Ok(Value::Int(value.truncate(ty.int_bits().unwrap_or(256))))
-            }
+            ir::Expr::Int { value, .. } => Ok(Value::Int(*value)),
             ir::Expr::Bool { value, .. } => Ok(Value::Bool(*value)),
             ir::Expr::Bytes { value, span, .. } => {
                 self.alloc(bytes_words(value.len()), *span)?;
@@ -662,7 +664,7 @@ impl<'p> Machine<'p> {
                 op, operand, ty, ..
             } => {
                 let v = self.eval_expr(operand)?;
-                self.eval_unary(*op, v, ty)
+                self.eval_unary(*op, v, ty, e)
             }
             ir::Expr::Binary {
                 op, lhs, rhs, ty, ..
@@ -698,12 +700,23 @@ impl<'p> Machine<'p> {
                 if matches!(op, BinOp::Div | BinOp::Rem) && r == Value::Int(U256::ZERO) {
                     return Err(Control::Trap(TrapKind::DivisionByZero, e.span()));
                 }
-                if let (Value::Int(a), Value::Int(b), Some(bits)) = (&l, &r, ty.int_bits())
-                    && op.overflows(*a, *b, bits)
-                {
-                    return Err(Control::Trap(TrapKind::ArithmeticOverflow, e.span()));
+                let (a, b) = match (l, r) {
+                    (Value::Int(a), Value::Int(b)) => (a, b),
+                    (l, r) => return self.eval_binary(*op, l, r, ty),
+                };
+                if let Some(int) = ty.int() {
+                    return checked(int, *op, a, b, e);
                 }
-                self.eval_binary(*op, l, r, ty)
+                let order = if a.top_bit() == b.top_bit() {
+                    a.cmp(&b)
+                } else {
+                    let int = ir::expr_type(lhs).int();
+                    int.map_or_else(|| a.cmp(&b), |int| int.compare(a, b))
+                };
+                match op.compare(&order, &Ordering::Equal) {
+                    Some(holds) => Ok(Value::Bool(holds)),
+                    None => self.eval_binary(*op, Value::Int(a), Value::Int(b), ty),
+                }
             }
             ir::Expr::Call {
                 name,
@@ -773,16 +786,13 @@ impl<'p> Machine<'p> {
                 Ok(Value::Int(U256::from_u64(n as u64)))
             }
             ir::Expr::Cast { value, ty, .. } => {
-                let x = match self.eval_expr(value)? {
-                    Value::Int(x) => x,
-                    Value::Bool(b) => U256::from_u64(b.into()),
-                    _ => return Err(Control::Trap(TrapKind::IndexOutOfBounds, e.span())),
-                };
-                let bits = ty.int_bits().unwrap_or(256);
-                if x > U256::mask(bits) {
-                    return Err(Control::Trap(TrapKind::ArithmeticOverflow, e.span()));
+                match (self.eval_expr(value)?, ir::expr_type(value).int(), ty.int()) {
+                    (Value::Int(x), Some(from), Some(to)) => (from.cast(x, to))
+                        .map(Value::Int)
+                        .ok_or(Control::Trap(TrapKind::ArithmeticOverflow, e.span())),
+                    (Value::Bool(b), _, _) => Ok(Value::Int(U256::from_u64(b.into()))),
+                    _ => Err(Control::Trap(TrapKind::IndexOutOfBounds, e.span())),
                 }
-                Ok(Value::Int(x))
             }
             ir::Expr::StructLit { fields, span, .. } => {
                 let mut evaluated: Vec<(usize, Value)> = Vec::with_capacity(fields.len());
@@ -861,15 +871,23 @@ impl<'p> Machine<'p> {
         }
     }
 
-    fn eval_unary(&mut self, op: UnOp, v: Value, ty: &Type) -> Result<Value, Control> {
+    fn eval_unary(
+        &mut self,
+        op: UnOp,
+        v: Value,
+        ty: &Type,
+        e: &ir::Expr,
+    ) -> Result<Value, Control> {
         match (op, v, ty) {
             (UnOp::Not, Value::Bool(b), _) => Ok(Value::Bool(!b)),
             (UnOp::Neg, Value::Int(x), Type::Field(id)) => {
                 Ok(Value::Int(field::neg(x, self.program.fields[*id].modulus)))
             }
-            (UnOp::BitNot, Value::Int(x), _) => {
-                let bits = ty.int_bits().unwrap_or(256);
-                Ok(Value::Int(self.mask(x.complement(), bits)))
+            (UnOp::Neg, Value::Int(x), Type::I(bits)) => {
+                checked(IntType::signed(*bits), BinOp::Sub, U256::ZERO, x, e)
+            }
+            (UnOp::BitNot, Value::Int(x), Type::U(bits)) => {
+                Ok(Value::Int(x.complement().truncate(bits.width())))
             }
             _ => Err(Control::Trap(TrapKind::IndexOutOfBounds, Span::new(0, 0))),
         }
@@ -897,13 +915,6 @@ impl<'p> Machine<'p> {
             }
             (BinOp::And, Value::Bool(a), Value::Bool(b)) => Ok(Value::Bool(a && b)),
             (BinOp::Or, Value::Bool(a), Value::Bool(b)) => Ok(Value::Bool(a || b)),
-            (op, Value::Int(a), Value::Int(b)) => match op.wrapping(a, b) {
-                Some(x) => Ok(Value::Int(self.mask(x, ty.int_bits().unwrap_or(256)))),
-                None => op
-                    .compare(&a, &b)
-                    .map(Value::Bool)
-                    .ok_or(Control::Trap(TrapKind::IndexOutOfBounds, Span::new(0, 0))),
-            },
             _ => Err(Control::Trap(TrapKind::IndexOutOfBounds, Span::new(0, 0))),
         }
     }
@@ -917,10 +928,10 @@ impl<'p> Machine<'p> {
         span: Span,
     ) -> Result<Value, Control> {
         let bits = match ty {
-            Type::Struct(id) => self.program.structs[*id].fields[1].1.int_bits(),
-            _ => ty.int_bits(),
+            Type::Struct(id) => self.program.structs[*id].fields[1].1.int(),
+            _ => ty.int(),
         }
-        .unwrap_or(256);
+        .map_or(256, IntType::width);
         let (v, ok) = f.eval(a, b, bits);
         Ok(match (f.saturating, ok) {
             (false, _) => {

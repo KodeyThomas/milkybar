@@ -3,10 +3,12 @@ mod stmt;
 
 use std::collections::HashSet;
 
-use milkybar_lang::ast::{BinOp, Block, Expr, FuncDef, Param, Place, Stmt, StructDef, Type};
+use milkybar_lang::ast::{BinOp, Block, Expr, FuncDef, Param, Place, Stmt, StructDef, Type, UnOp};
 use milkybar_lang::ir::Builtin;
 use milkybar_lang::preview::Checked;
-use milkybar_lang::{Bits, Diagnostic, Label, Severity, SourceMap, Span, U256, codes, ir, secrecy};
+use milkybar_lang::{
+    Bits, Diagnostic, IntType, Label, Severity, SourceMap, Span, U256, codes, ir, secrecy,
+};
 use milkybar_lower::{EntryShape, LowerError, LoweredSet, lower_entries};
 use milkybar_vm::Profile;
 
@@ -550,24 +552,7 @@ impl EntryItem<'_> {
 fn on_state(e: &ir::Expr, program: &ir::Program, locals: &[&str]) -> Result<Expr, Diagnostic> {
     let on_state = |e| on_state(e, program, locals);
     Ok(match e {
-        ir::Expr::Int {
-            value,
-            ty: ir::Type::U(bits),
-            span,
-        } => Expr::Int {
-            value: *value,
-            ty: Some(Type::U(*bits)),
-            span: *span,
-        },
-        ir::Expr::Int {
-            value,
-            ty: ir::Type::Field(_),
-            span,
-        } => Expr::Int {
-            value: *value,
-            ty: None,
-            span: *span,
-        },
+        ir::Expr::Int { value, ty, span } => literal(*value, ty.int(), *span),
         ir::Expr::Builtin {
             builtin: Builtin::Field(id, function),
             args,
@@ -597,7 +582,13 @@ fn on_state(e: &ir::Expr, program: &ir::Program, locals: &[&str]) -> Result<Expr
             ty: ir::Type::U(bits),
             span,
             ..
-        } => At(*span).cast(on_state(value)?, *bits),
+        } => At(*span).cast(on_state(value)?, IntType::unsigned(*bits)),
+        ir::Expr::Cast {
+            value,
+            ty: ir::Type::I(bits),
+            span,
+            ..
+        } => At(*span).cast(on_state(value)?, IntType::signed(*bits)),
         ir::Expr::Bool { value, span } => Expr::Bool {
             value: *value,
             span: *span,
@@ -676,6 +667,27 @@ fn on_state(e: &ir::Expr, program: &ir::Program, locals: &[&str]) -> Result<Expr
     })
 }
 
+fn literal(value: U256, int: Option<IntType>, span: Span) -> Expr {
+    let negative = int.is_some_and(|int| int.is_negative(value));
+    let magnitude = Expr::Int {
+        value: if negative {
+            value.wrapping_neg()
+        } else {
+            value
+        },
+        ty: int,
+        span,
+    };
+    if !negative {
+        return magnitude;
+    }
+    Expr::Unary {
+        op: UnOp::Neg,
+        operand: Box::new(magnitude),
+        span,
+    }
+}
+
 fn bytes(len: usize) -> Type {
     Type::Array(Box::new(Type::U(Bits::B8)), (len as u64).into())
 }
@@ -711,7 +723,7 @@ impl At {
     fn int(self, value: usize, bits: Bits) -> Expr {
         Expr::Int {
             value: U256::from_u64(value as u64),
-            ty: Some(Type::U(bits)),
+            ty: Some(IntType::unsigned(bits)),
             span: self.0,
         }
     }
@@ -765,10 +777,10 @@ impl At {
         }
     }
 
-    fn cast(self, value: Expr, bits: Bits) -> Expr {
+    fn cast(self, value: Expr, to: IntType) -> Expr {
         Expr::Cast {
             value: Box::new(value),
-            ty: Type::U(bits),
+            ty: to.into(),
             span: self.0,
         }
     }
@@ -873,7 +885,7 @@ mod tests {
         type Break = fn(&mut Items);
         let cases: [(&str, Break); 7] = [
             (codes::OUT_OF_RANGE, |items| {
-                let value = AT.cast(AT.var("x"), Bits::B8);
+                let value = AT.cast(AT.var("x"), IntType::unsigned(Bits::B8));
                 entry(items, "A_step_s_0").insert(
                     2,
                     AT.set(AT.element(&["out", "outbox"], AT.int(1, Bits::B64)), value),

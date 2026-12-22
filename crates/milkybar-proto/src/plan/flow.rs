@@ -502,6 +502,7 @@ impl Tracker<'_> {
 
 fn can_trap(e: &Expr) -> bool {
     match e {
+        Expr::Unary { ty, .. } => ty.is_signed(),
         Expr::Binary { op, ty, .. } if ty.is_field() => *op == BinOp::Div,
         Expr::Binary { op, .. } => !matches!(
             op,

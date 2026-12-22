@@ -18,7 +18,7 @@ pub(super) fn is_typed(program: &ir::Program, builtin: Builtin, args: &[Expr], t
             a == b && a == ty && matches!(a, Type::U(_) | Type::Bool | Type::Field(_))
         }
         (Builtin::Int(function), [a, b]) => {
-            a == b && a.is_int() && returns(program, ty, a, !function.saturating)
+            a == b && a.is_unsigned() && returns(program, ty, a, !function.saturating)
         }
         (Builtin::Field(id, function), types) => (program.fields.get(id)).is_some_and(|field| {
             let len = byte_len(field.modulus);

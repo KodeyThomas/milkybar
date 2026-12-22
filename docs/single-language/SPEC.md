@@ -323,6 +323,16 @@ as
 
 **X3. Target.** Unsuffixed decimal integers take the expected numeric type or default to `u64`. Reject out-of-range literals. Integer operands have the same type except for shifts. Checked arithmetic and narrowing casts reject overflow in constant evaluation and trap on overflow at runtime. The operators `+%`, `-%` and `*%` wrap to the operand width. Integer division truncates toward zero. Remainder has the sign of the dividend when nonzero. A zero divisor traps. Signed minimum divided by −1 overflows. Keep the [existing unsigned shift and indexing rules](../../lib/lang/README.md). Fixed byte concatenation `++` adds lengths with a checked size bound.
 
+For a signed type `iN` the following also holds.
+
+- A `-` directly before an integer literal belongs to the literal. `-128i8` is in range and `128i8` is not.
+- Any other unary `-` is checked and overflows for the minimum.
+- `+%`, `-%` and `*%` give the two's-complement value of width N.
+- The remainder of the minimum and −1 is zero. Only the division overflows.
+- Comparison orders the mathematical values.
+- There are no shifts, no `&`, `|` and `^`, and no `~`. A shift amount, an index and an array length stay unsigned.
+- A `for` loop may have signed bounds.
+
 **X4. Target.** `let mut` permits reassignment of an initialized local of the same type. A block introduces lexical scope. An `if` evaluates only the selected branch. A loop `for i in lo..hi` evaluates each bound once, visits increasing values starting at lo and excludes hi. An empty or reversed range runs zero iterations. The index is immutable. Only values definitely initialized on every path may be read. A return exits its own function.
 
 ### Evaluation examples
@@ -347,6 +357,11 @@ fn quotient_or_zero(n: u64, d: u64) -> u64 {
 | `x + 1u8` with runtime `x = 255u8` | Overflow trap |
 | `x +% 1u8` with the same input | Zero |
 | `1u8 + 1u64` | Static type error before arithmetic |
+| `-7i8 / 2` and `-7i8 % 2` | −3 and −1 |
+| `-128i8 -% 1` | 127 |
+| `-x` with runtime `x = -128i8` | Overflow trap |
+| `x as u8` with runtime `x = -1i8` | Overflow trap |
+| `-1i8 >> 1u8` | Static type error |
 
 **X6. Target.** Test loops at both bounds. For `for i in 2..5` the body observes 2, 3 and 4. Changing either original bound inside the body cannot change those iterations. Changing `i` is invalid. An empty range never executes an assertion inside the loop.
 
@@ -759,7 +774,7 @@ A secret must not influence control flow, an address, a trap or running time. Re
 | Divisor of a field `/`, operand of `inv` | L0427 | `try_inv` |
 | Amount of `<<` and `>>`, either operand of `<`, `<=`, `>`, `>=` | L0405 | A public amount, a borrow mask |
 | Either operand of `==` and `!=` on `bytes`, or on a type that contains `bytes` | L0406 | Compare every byte, as below |
-| Operand of checked `+`, `-`, `*` or a narrowing `as`, unless the [bit-length bounds](../../crates/milkybar-lang/README.md#23-bit-length-bounds-normative) prove that the result fits | L0422 | `+%`, `checked_add`, a field type |
+| Operand of checked `+`, `-`, `*`, of a signed unary `-` or of an `as` that can fail, unless the [bit-length bounds](../../crates/milkybar-lang/README.md#23-bit-length-bounds-normative) prove that the result fits | L0422 | `+%`, `checked_add`, a field type |
 | Modulus or curve descriptor of a `prim_*` function of the standard library, scalar of a variable-time one | L0407 | The constant-time function |
 | A `public` position of E9 | L0409 | Release the value under E11 |
 
@@ -2962,6 +2977,7 @@ Use each case as a separate test. Unless stated otherwise each mutation starts f
 | C77 | Target · M25 | Encode every value in the M25 table and deliver every rejected payload | Exact bytes. Each rejected payload rejects before the receiving computation. |
 | C78 | Target · M25 | Deliver `05`, `17` and `1f` as R in the Schnorr program. Then make `Element::decode` call `member(P::reduce(wire[0]))` and deliver `1f` again. Separately send the identity of `curve::Point`. | All three reject. `1f` still rejects, since 31 reduces to 8 and re-encodes as `08`. The send rejects its entry. |
 | C79 | Target · M18, M25, M26 | Run the ring-LWE test and send the ciphertext | Bits recovered, eight bytes `40 46 49 31 10 30 07 59` |
+| C146 | Target · X3, X5, M3 | For each width of `iN` evaluate the minimum and maximum, then as constants and at run time minimum − 1, maximum + 1, −(minimum), minimum / −1, minimum % −1, minimum −% 1 and −1 as `uN`. Separately shift an `i8` and apply `~` to it. | The two literals are accepted and their neighbours are not. Overflow for the first four and for the cast, zero for the remainder, the maximum for `-%`. Then two type errors. |
 
 ### Primitives
 

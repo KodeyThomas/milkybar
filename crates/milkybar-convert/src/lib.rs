@@ -21,7 +21,9 @@ const RESERVED: [&str; 11] = [
     "import", "as", "pub", "fn", "bool", "return", "test", "let", "assert", "true", "false",
 ];
 
-const NEW_TYPES: [&str; 7] = ["bytes", "u8", "u16", "u32", "u64", "u128", "u256"];
+const NEW_TYPES: [&str; 13] = [
+    "bytes", "u8", "u16", "u32", "u64", "u128", "u256", "i8", "i16", "i32", "i64", "i128", "i256",
+];
 
 const GROUP_NAMES: [&str; 5] = ["Scalar", "Point", "hash", "hash_scalar", "inv"];
 

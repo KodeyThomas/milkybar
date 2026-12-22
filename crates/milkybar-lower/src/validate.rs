@@ -265,7 +265,7 @@ fn check_stmt(
             body,
             span,
         } => {
-            if !matches!(ty, Type::U(_)) {
+            if !ty.is_int() {
                 errors.push(LowerError {
                     span: *span,
                     kind: LowerErrorKind::UnsupportedType {
@@ -397,7 +397,7 @@ fn check_expr(
             }
         }
         Expr::Int { ty, span, .. } => {
-            if !matches!(ty, Type::U(_)) && !ty.is_field() {
+            if !ty.is_int() && !ty.is_field() {
                 errors.push(LowerError {
                     span: *span,
                     kind: LowerErrorKind::UnsupportedType {
@@ -529,7 +529,7 @@ fn check_expr(
         Expr::Cast {
             value, ty, span, ..
         } => {
-            if !matches!(ty, Type::U(_)) {
+            if !ty.is_int() {
                 errors.push(LowerError {
                     span: *span,
                     kind: LowerErrorKind::UnsupportedType {
@@ -739,7 +739,8 @@ fn check_const_value(cx: &Cx, def: &ir::ConstDef, span: Span, errors: &mut Vec<L
 fn const_matches(cx: &Cx, value: &ir::ConstValue, ty: &Type) -> bool {
     use ir::ConstValue as C;
     match (value, ty) {
-        (C::Int(..), Type::U(_)) | (C::Bool(_), Type::Bool) | (C::Bytes(_), Type::Bytes) => true,
+        (C::Int(_, int), Type::U(_) | Type::I(_)) => ty.int() == Some(*int),
+        (C::Bool(_), Type::Bool) | (C::Bytes(_), Type::Bytes) => true,
         (C::Field(_, a), Type::Field(b)) => a == b,
         (C::Array(items), Type::Array(elem, len)) => {
             items.len() as u64 == *len && items.iter().all(|item| const_matches(cx, item, elem))

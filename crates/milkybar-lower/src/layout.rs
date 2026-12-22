@@ -1,3 +1,4 @@
+use milkybar_lang::IntType;
 use milkybar_lang::types::{Bits, StructDef, Type};
 use milkybar_lang::u256::U256 as LangU256;
 use milkybar_vm::u256::U256 as VmU256;
@@ -12,13 +13,13 @@ pub fn ceil_words(bytes: u64) -> u64 {
     bytes.div_ceil(WORD_BYTES)
 }
 
-pub(crate) fn encode_int(bits: Bits, value: LangU256) -> VmU256 {
-    VmU256(value.truncate(bits.width()).limbs)
+pub(crate) fn encode_int(int: IntType, value: LangU256) -> VmU256 {
+    VmU256(int.wrap(value).limbs)
 }
 
-pub(crate) fn decode_int(bits: Bits, word: VmU256) -> Option<LangU256> {
+pub(crate) fn decode_int(int: IntType, word: VmU256) -> Option<LangU256> {
     let value = LangU256 { limbs: word.0 };
-    bits.contains(value).then_some(value)
+    int.contains(value).then_some(value)
 }
 
 pub(crate) fn pack_bytes(bytes: &[u8]) -> impl Iterator<Item = VmU256> {
@@ -30,7 +31,7 @@ pub(crate) fn pack_bytes(bytes: &[u8]) -> impl Iterator<Item = VmU256> {
 }
 
 pub(crate) fn is_scalar(ty: &Type) -> bool {
-    matches!(ty, Type::U(_) | Type::Bool | Type::Field(_))
+    matches!(ty, Type::U(_) | Type::I(_) | Type::Bool | Type::Field(_))
 }
 
 pub(crate) fn fixed_byte_array_len(ty: &Type) -> Option<u64> {

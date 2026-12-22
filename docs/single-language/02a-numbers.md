@@ -6,7 +6,7 @@
 
 ## Current constraint
 
-[Bits and Type](../../crates/milkybar-lang/src/types.rs) model unsigned integers through 256 bits. The [lowering ABI](../../crates/milkybar-lower/src/abi.rs) describes their physical layout. Larger values and signed values need explicit language rules before selecting a representation.
+[Bits and Type](../../crates/milkybar-lang/src/types.rs) model unsigned and signed integers through 256 bits. The [lowering ABI](../../crates/milkybar-lower/src/abi.rs) describes their physical layout. Larger values need explicit language rules before selecting a representation.
 
 ## Delivery order
 

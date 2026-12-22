@@ -801,7 +801,7 @@ impl<R: FnMut(&str) -> Option<String>> Loader<R> {
             Type::Checked(inner) | Type::Qualified(_, inner) => {
                 self.link_type(inner, at, scope, false);
             }
-            Type::U(_) | Type::Bool | Type::Bytes | Type::Unit => {}
+            Type::U(_) | Type::I(_) | Type::Bool | Type::Bytes | Type::Unit => {}
         }
     }
 

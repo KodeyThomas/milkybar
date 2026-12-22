@@ -221,7 +221,7 @@ fn module_type(ty: &lang::Type, needs: &mut Needs) {
         Type::Unit => {
             needs.insert(Statements);
         }
-        Type::U(_) | Type::Named(_) => {
+        Type::U(_) | Type::I(_) | Type::Named(_) => {
             needs.insert(Types);
         }
         Type::Bool => {}
