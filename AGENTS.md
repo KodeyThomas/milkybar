@@ -4,7 +4,7 @@ Rules for anyone, human or agent, changing this repository. Each rule exists bec
 
 ## Unified language work
 
-For changes to the proposed unified language, consult the [draft specification](docs/single-language/SPEC.md) for semantics and conformance cases and the [migration plan](docs/single-language/09-migration.md) for scope. Preserve current behaviour on legacy paths. Cite the relevant rule and case IDs in the change description.
+For changes to the proposed unified language, consult the [draft specification](docs/single-language/SPEC.md) for semantics and conformance cases and the [migration plan](docs/single-language/09-migration.md) for scope. The legacy syntax is being [retired](docs/single-language/01c-legacy-retirement.md), so it need not stay compatible, but a converted file must keep its meaning, with no weaker verdict and no lost secrecy check or test coverage. Cite the relevant rule and case IDs in the change description.
 
 ## Before you push
 
