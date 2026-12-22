@@ -143,10 +143,6 @@ impl Analysis<'_> {
         let bits = match e {
             Expr::Int { .. } | Expr::Const { .. } => constant.map_or(w, U256::bit_len),
             Expr::Local { name, .. } => self.locals.get(name).copied().unwrap_or(w),
-            Expr::Len { target, .. } => {
-                self.expr(target);
-                64
-            }
             Expr::Binary {
                 op,
                 lhs,
@@ -173,6 +169,7 @@ impl Analysis<'_> {
             Expr::Declassify { value, .. } => self.expr(value),
             Expr::Unary { operand: v, .. }
             | Expr::Field { base: v, .. }
+            | Expr::Len { target: v, .. }
             | Expr::ArrayRepeat { element: v, .. } => {
                 self.expr(v);
                 w
