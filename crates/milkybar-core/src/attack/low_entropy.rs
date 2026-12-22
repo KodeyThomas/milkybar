@@ -16,6 +16,7 @@ struct Entropy {
     sources: BTreeMap<String, u64>,
     unknown: bool,
     cap: Option<u64>,
+    window: Option<(u64, u64)>,
 }
 
 impl Entropy {
@@ -29,6 +30,7 @@ impl Entropy {
                 .or_insert(bits);
         }
         self.cap = Some(bound);
+        self.window = None;
     }
 
     fn cap(&mut self, bits: u64) {
@@ -77,7 +79,7 @@ struct Analyzer<'a> {
     knows: BTreeMap<String, String>,
     received: BTreeMap<String, Vec<String>>,
     public: BTreeSet<String>,
-    exposed: BTreeMap<String, u64>,
+    exposed: BTreeMap<String, Vec<(u64, u64)>>,
     resolved: RefCell<BTreeMap<String, Entropy>>,
 }
 
@@ -162,26 +164,13 @@ impl<'a> Analyzer<'a> {
                 }
             }
         }
-        let exposed = ranges
-            .into_iter()
-            .map(|(name, mut ranges)| {
-                ranges.sort_unstable();
-                let mut end = 0;
-                let mut bytes = 0_u64;
-                for (start, stop) in ranges {
-                    bytes = bytes.saturating_add(stop.saturating_sub(start.max(end)));
-                    end = end.max(stop);
-                }
-                (name, bytes.saturating_mul(8))
-            })
-            .collect();
         Self {
             proto,
             bindings,
             knows,
             received,
             public,
-            exposed,
+            exposed: ranges,
             resolved: RefCell::default(),
         }
     }
@@ -216,8 +205,7 @@ impl<'a> Analyzer<'a> {
         {
             Entropy {
                 sources: BTreeMap::from([(name.to_string(), 256)]),
-                unknown: false,
-                cap: None,
+                ..Entropy::default()
             }
         } else {
             Entropy {
@@ -247,8 +235,7 @@ impl<'a> Analyzer<'a> {
                 } else if self.proto.psks.iter().any(|p| p.name.name == *name) {
                     Entropy {
                         sources: BTreeMap::from([(name.clone(), 256)]),
-                        unknown: false,
-                        cap: None,
+                        ..Entropy::default()
                     }
                 } else if self.public.contains(&format!("{role}.{name}"))
                     || self
@@ -279,6 +266,9 @@ impl<'a> Analyzer<'a> {
             }
             ExprKind::Slice { expr, start, end } => {
                 let mut out = self.expr(expr, role, locals, seen, label);
+                out.window = out
+                    .window
+                    .map(|(lo, hi)| (lo.saturating_add(*start), lo.saturating_add(*end).min(hi)));
                 out.cap(end.saturating_sub(*start).saturating_mul(8));
                 out
             }
@@ -318,6 +308,7 @@ impl<'a> Analyzer<'a> {
                         sources: BTreeMap::from([(label.to_string(), bits)]),
                         unknown: false,
                         cap: None,
+                        window: Some((0, bits / 8)),
                     },
                     None => Entropy {
                         unknown: true,
@@ -418,11 +409,13 @@ impl<'a> Analyzer<'a> {
     }
 
     fn adjust(&self, mut entropy: Entropy) -> Entropy {
+        let window = entropy
+            .window
+            .filter(|_| entropy.sources.len() == 1)
+            .unwrap_or((0, u64::MAX));
         for (name, bits) in &mut entropy.sources {
-            let exposed = self.exposed.get(name).copied().unwrap_or(0);
-            if *bits > exposed {
-                *bits = bits.saturating_sub(exposed);
-            }
+            let ranges = self.exposed.get(name).map_or(&[][..], Vec::as_slice);
+            *bits = bits.saturating_sub(revealed_bits(ranges, window));
         }
         entropy
     }
@@ -479,6 +472,20 @@ impl<'a> Analyzer<'a> {
             _ => None,
         }
     }
+}
+
+fn revealed_bits(ranges: &[(u64, u64)], (lo, hi): (u64, u64)) -> u64 {
+    let mut ranges = ranges.to_vec();
+    ranges.sort_unstable();
+    let (mut end, mut bytes) = (lo, 0_u64);
+    for (start, stop) in ranges {
+        let (from, to) = (start.max(end), stop.min(hi));
+        if from < to {
+            bytes = bytes.saturating_add(to - from);
+            end = to;
+        }
+    }
+    bytes.saturating_mul(8)
 }
 
 fn width(ty: &str) -> Option<u64> {

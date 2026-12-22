@@ -196,3 +196,10 @@ fn a_received_value_keeps_its_senders_narrow_provenance() {
     let masked = r#"protocol T { group G = Ristretto255 encoding ristretto255 hash sha256; role A { secret a = random(Scalar); public PA = a * G; knows B.PB; secret s = random(Bytes<1>); secret m = hash_scalar("m", s); } role B { secret b = random(Scalar); public PB = b * G; knows A.PA; } step x { A { let c = m + hash_scalar("k", a * PB); } reveal A -> B: c; B { secret v = c - hash_scalar("k", b * PA); let V = v * G; } B -> A: V; } goal secrecy B.v; }"#;
     unknown_with(masked, "secrecy", "A.s", "8 bits");
 }
+
+#[test]
+fn revealing_more_of_a_draw_than_the_target_spans_still_counts() {
+    let src = r#"protocol T { group G = Ristretto255 encoding ristretto255 hash sha256; role A { secret s = random(Bytes<32>); secret k = s[16..32]; } role B {} step x { A { secret lo = s[0..24]; } reveal A -> B: lo; } goal secrecy A.k; }"#;
+    unknown_with(src, "secrecy", "A.s", "64 bits");
+    holds(&src.replace("s[0..24]", "s[0..16]"), "secrecy");
+}
