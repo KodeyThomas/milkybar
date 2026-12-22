@@ -1,3 +1,4 @@
+mod recorded;
 mod repr;
 mod size;
 mod stmt;
@@ -28,6 +29,7 @@ use crate::{
     Role, Slot, Var, slots_len,
 };
 
+use recorded::Recorded;
 pub use repr::Repr;
 use repr::{Offset, Source, Target};
 pub use size::Oversized;
@@ -54,6 +56,7 @@ pub struct Direct<'p> {
     variants: Vec<Option<Encoding>>,
     pub(crate) drawn: Vec<Repr>,
     pub(crate) secret_checks: Vec<Span>,
+    pub(crate) recorded: Recorded,
     program: ir::Program,
     receives: Vec<Span>,
     sources: &'p SourceMap,
@@ -129,6 +132,7 @@ impl<'p> Direct<'p> {
                 .map(|&binding| plan.reprs[binding].underlying().clone())
                 .collect(),
             secret_checks: plan.flow.secret_checks.clone(),
+            recorded: Recorded::new(plan, checked),
             variants: (wire.iter().map(Repr::encoding))
                 .map(|encoding| encoding.varies().then_some(encoding))
                 .collect(),
@@ -153,6 +157,10 @@ impl<'p> Direct<'p> {
 
     pub fn sources(&self) -> &SourceMap {
         self.sources
+    }
+
+    pub fn unrecorded(&self) -> &[Diagnostic] {
+        &self.recorded.refused
     }
 
     pub fn session(&self) -> Schedule<'_> {
