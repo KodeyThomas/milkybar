@@ -66,7 +66,7 @@ impl<N: Size> Checker<'_, N> {
             self.type_str(&ty)
         );
         let error = Diagnostic::error(codes::TYPE_MISMATCH, message, value.span());
-        self.errors.push(error);
+        self.errors.push(self.with_declarations(error, &[&ty]));
         None
     }
 
