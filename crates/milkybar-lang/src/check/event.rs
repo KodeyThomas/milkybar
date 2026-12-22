@@ -292,17 +292,17 @@ impl<'a, N: Size> Checker<'a, N> {
         };
         let receiver = &roles[sent.role].name;
         let sender = sender.of(&roles[from].name);
-        let sent = self.type_str(&ty);
-        let message = format!("`{receiver}` has no handler for a `{sent}` from `{sender}`");
+        let shown = self.type_str(&ty);
+        let message = format!("`{receiver}` has no handler for a `{shown}` from `{sender}`");
         Some(match receives().find(|(received, ..)| **received != ty) {
-            Some((received, _, span)) => Diagnostic::error(codes::TYPE_MISMATCH, message, at)
-                .with_note(
-                    format!("it receives a `{}` here", self.type_str(received)),
-                    Some(span),
-                ),
+            Some((received, _, span)) => {
+                let note = format!("it receives a `{}` here", self.type_str(received));
+                let error = Diagnostic::error(codes::TYPE_MISMATCH, message, at);
+                self.with_declarations(error.with_note(note, Some(span)), &[received, &ty])
+            }
             None => {
                 let help =
-                    format!("declare `on receive(name: {sent}) from {sender}` in `{receiver}`");
+                    format!("declare `on receive(name: {shown}) from {sender}` in `{receiver}`");
                 Diagnostic::error(codes::UNKNOWN_NAME, message, at).with_help(help)
             }
         })

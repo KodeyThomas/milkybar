@@ -951,6 +951,21 @@ impl<'a, N: Size> Checker<'a, N> {
         (self.struct_instances.get(&id)).is_some_and(|instance| instance.decl == decl)
     }
 
+    /// The types that the name of a structure has as arguments, also that of a `Checked`.
+    pub(super) fn type_arguments(&self, id: usize) -> impl Iterator<Item = &Type<N>> {
+        let checked = self
+            .checked
+            .iter()
+            .filter(move |(_, checked)| *checked == id);
+        let instance = self.struct_instances.get(&id);
+        let args = instance.into_iter().flat_map(|instance| &instance.args);
+        let types = args.filter_map(|arg| match arg {
+            Argument::Type(ty) => Some(ty),
+            Argument::Const(_) => None,
+        });
+        checked.map(|(inner, _)| inner).chain(types)
+    }
+
     pub(super) fn struct_declaration(&self, id: usize) -> Option<&'a StructDef> {
         match self.struct_instances.get(&id) {
             Some(instance) => Some(&self.ast.structs[instance.decl]),

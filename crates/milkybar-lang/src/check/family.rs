@@ -565,7 +565,8 @@ impl<'a, N: Size> Checker<'a, N> {
                 value.0,
                 self.type_str(&ty)
             );
-            (self.errors).push(Diagnostic::error(codes::TYPE_MISMATCH, message, *ty_span));
+            let error = Diagnostic::error(codes::TYPE_MISMATCH, message, *ty_span);
+            (self.errors).push(self.with_declarations(error, &[&held, &ty]));
             return None;
         }
         scopes[role].failed.remove(name);

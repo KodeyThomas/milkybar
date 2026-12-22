@@ -2,7 +2,7 @@
 
 [Plan](README.md) / [Tools](11-tools.md) / [Source locations](09a-diagnostics.md)
 
-**Stage** — D4. **Owner** — frontend, lowering and CLI. **Depends on** — [source locations](09a-diagnostics.md) (P3) and the [preview commands](09d-cli.md) (P9). **Status** — partly delivered. The rest is proposed here and not implemented.
+**Stage** — D4. **Owner** — frontend, lowering and CLI. **Depends on** — [source locations](09a-diagnostics.md) (P3) and the [preview commands](09d-cli.md) (P9). **Status** — implemented. The [open rows](#what-is-open) belong to other stages.
 
 ## Problem
 
@@ -29,14 +29,14 @@ test "a group pays" {
 }
 ```
 
-`milkybar test split.mb --unified` prints this today:
+Before D4, `milkybar test split.mb --unified` printed this:
 
 ```text
 error[V0001]: the test trapped: DivisionByZero
   --> rates.mb:2:12
 ```
 
-The author has to change the call in line 9 of `split.mb`, and nothing names it. [O3](SPEC.md#required-diagnostics) asks for the user call site, and [09a](09a-diagnostics.md#proposed-change) planned it. With D4 the same error has two related sites:
+The author has to change the call in line 9 of `split.mb`, and nothing named it. [O3](SPEC.md#required-diagnostics) asks for the user call site, and [09a](09a-diagnostics.md#proposed-change) planned it. With D4 the same error has two related sites:
 
 ```text
 error[V0001]: the test trapped: DivisionByZero
@@ -57,12 +57,17 @@ error[V0001]: the test trapped: DivisionByZero
 | Property failures with name, input and counts. A secret input is not shown. | [O3](SPEC.md#required-diagnostics), [F4](SPEC.md#choose-the-scope-of-a-claim), C16, C38 | `2eb4a7e7`, `48dace71` | The same file, `c16_a_false_assertion_reports_its_input_and_site`, `o3_a_failure_never_shows_the_value_of_a_secret_input` |
 | A failure inside an operator is reported at the operator and relates the implementation | [M16](SPEC.md#operators-on-user-types) | `dd19edaf` | The same file, `an_operator_answers_for_its_implementation` |
 
+D4 added two requirements of [O3](SPEC.md#required-diagnostics). The tests are in [diagnostics.rs](../../crates/milkybar-cli/tests/unified/diagnostics.rs), named after the [cases](#acceptance).
+
+| Requirement | Cases | Tests |
+|---|---|---|
+| A failure in a library includes the user call site | C170 | `d4_1_…` to `d4_7_…`, and `d4_9_…` |
+| A wrong mathematical domain names both declared types and their definition sites | C171 | `d4_8_…` |
+
 ## What is open
 
 | Requirement of O3 | Today | Stage |
 |---|---|---|
-| A failure in a library includes the user call site | Only a false precondition names its call | **D4** |
-| A wrong mathematical domain names both declared types and their definition sites | Both are named. Only [distinct types](07-types.md) relate their declarations. Fields, structures and enums do not. | **D4** |
 | Original source sites, when a build runs | A build reports no site | [D5](11f-manifests.md) |
 | Wrong dimension: relate the matrix as well as the argument | Both shapes are named, and the called function is related | [A9](02-algebra.md), C42 |
 | Missing effect: the call, the permission, the context and the operation | No function can declare an effect yet | [B5](05-effects.md), [E8](SPEC.md#stateful-helpers), C21–C23 |
@@ -70,7 +75,7 @@ error[V0001]: the test trapped: DivisionByZero
 
 ## Decisions
 
-D4 implements every row except the last.
+D4 implements every row except the last. The choice to relate all open calls is [approved](11-tools.md#approved-choices).
 
 | Decision | Rule | Cases |
 |---|---|---|
@@ -87,22 +92,14 @@ D4 implements every row except the last.
 
 Plain `check` executes nothing and reports no calls. The [language server](11c-language-server.md) shows the declarations of mismatched types without a change, because it shows what `check` finds.
 
-## Choice to approve
-
-| Question | Proposal | Alternative |
-|---|---|---|
-| Which open calls are related? | All. Recursion is rejected (N4), so the list is no longer than the deepest chain of functions. | Only the last call in the root module. This hides which of two calls inside a library stopped. |
-
 ## Implementation
 
-Make two independent changes.
-
-1. **Declarations of types.** Extend the mismatch errors in [check.rs](../../crates/milkybar-lang/src/check.rs), which already relate distinct types, to every declared type. L0423 for fields takes the same path as L0204.
-2. **Open calls.** Both engines already look for one open call, the operator that M16 blames. The [interpreter](../../crates/milkybar-lang/src/interpret.rs) notes it while it unwinds. [`stopped_operator`](../../crates/milkybar-lower/src/lib.rs) executes the failed entry again with the same input and an observer. Let both return all open calls and derive the operator from them. Do not add a second search. [unified.rs](../../crates/milkybar-cli/src/unified.rs) and [property.rs](../../crates/milkybar-cli/src/unified/property.rs) then turn the calls into related sites.
+1. **Declarations of types.** The mismatch errors in [check.rs](../../crates/milkybar-lang/src/check.rs) relate every declared type that they name. L0423 for fields takes the same path as L0204.
+2. **Open calls.** Both engines return all open calls, and the operator that M16 blames is derived from them. The [interpreter](../../crates/milkybar-lang/src/interpret.rs) collects them while it unwinds. [`open_calls`](../../crates/milkybar-lower/src/lib.rs) executes the failed entry again with the same input and an observer. [report.rs](../../crates/milkybar-cli/src/unified/report.rs) then adds the calls after the sites that a diagnostic already relates. The [differential driver](../../crates/milkybar-lower/src/driver.rs) compares the calls of both engines for every test that fails.
 
 The second execution happens only after a failure and is deterministic (V3). A run that passes does no more work than before, so the [work counts](01b-scaling.md#gate) stay the same.
 
-No conformance case covers related calls or the declarations of mismatched types yet. The change adds both to the [conformance table](SPEC.md#coverage-and-diagnostics) and its tests to the [conformance page](10a-conformance.md).
+C170 and C171 in the [conformance table](SPEC.md#coverage-and-diagnostics) cover related calls and the declarations of mismatched types. The [conformance page](10a-conformance.md) lists their tests.
 
 ## Not in this stage
 
