@@ -58,6 +58,8 @@ The maintainer has approved constant generics, generic functions and traits. Tra
 
 Structured messages can start with named fields. The named-field row of M25, the receive steps and the composition with arrays and structures need no generics or traits. The `encoding` clause may land with them. The remaining rows and `Codec` follow the types they describe. The first change should pass the named-field, array and structure lines of the M25 table.
 
+The `Residue` row landed with residues (A7), as an encoding that the compiler gives to that library type. The trait `Codec` and other opaque types in messages still wait for their stages.
+
 `Rational<I>` still needs a way to state that I is a bounded signed integer. No interface in M13 says so. Settle this in the rational numbers stage before writing the library type.
 
 ## Acceptance
