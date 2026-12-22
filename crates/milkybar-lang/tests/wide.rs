@@ -720,6 +720,16 @@ fn a_wide_modulus_needs_evidence_and_room() {
             "the modulus of `F` needs 4097 bits, over the limit of 4096 bits"
         );
     }
+    let widest = less_one(&power(MAX_INTEGER_BITS)).to_string();
+    let product = format!("({})", [widest.as_str(); 5].join(" * "));
+    for field in [
+        format!("field F = {product};"),
+        format!("field F = {prime} by {{ {product}: 3 }};"),
+        format!("field F = {prime} by {{ 2^240: {product} }};"),
+        "field F = 17 as UInt<8192>;".to_string(),
+    ] {
+        assert_eq!(with(&field).code, codes::LIMIT);
+    }
     let errors = errors_within(256, FIELDS);
     assert_eq!(errors[0].code, codes::LIMIT, "{errors:?}");
 }

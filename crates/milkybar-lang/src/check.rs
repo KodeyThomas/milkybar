@@ -931,6 +931,16 @@ impl<'a, N: Size> Checker<'a, N> {
         None
     }
 
+    /// Evaluates a part of a field declaration and drops every error except a limit.
+    fn field_constant(&mut self, e: &ast::Expr, what: &str) -> Option<Integer> {
+        let errors = self.errors.len();
+        let value = self.exact_integer(e, what);
+        if self.errors[errors..].iter().all(|d| d.code != codes::LIMIT) {
+            self.errors.truncate(errors);
+        }
+        value
+    }
+
     fn declare_field(&mut self, id: usize, decl: &ast::FieldDecl) {
         let name = &decl.name;
         let errors = self.errors.len();
@@ -941,8 +951,10 @@ impl<'a, N: Size> Checker<'a, N> {
                 None => d,
             });
         };
-        let Some(m) = self.exact_integer(&decl.modulus, "field modulus") else {
-            self.errors.truncate(errors);
+        let Some(m) = self.field_constant(&decl.modulus, "field modulus") else {
+            if self.errors.len() > errors {
+                return;
+            }
             let msg = format!("the modulus of `{name}` must be a constant integer expression");
             return fail(self, msg, None);
         };
@@ -1002,16 +1014,17 @@ impl<'a, N: Size> Checker<'a, N> {
             const WHAT: &str = "certificate entry";
             let errors = self.errors.len();
             let entry = (
-                self.exact_integer(&f.prime, WHAT),
-                self.exact_integer(&f.witness, WHAT),
+                self.field_constant(&f.prime, WHAT),
+                self.field_constant(&f.witness, WHAT),
             );
             let (Some(q), Some(a)) = entry else {
-                self.errors.truncate(errors);
-                self.errors.push(Diagnostic::error(
-                    codes::FIELD_DECL,
-                    "a certificate entry must be constant integers",
-                    f.span,
-                ));
+                if self.errors.len() == errors {
+                    self.errors.push(Diagnostic::error(
+                        codes::FIELD_DECL,
+                        "a certificate entry must be constant integers",
+                        f.span,
+                    ));
+                }
                 return Err(None);
             };
             let cert = match &f.cert {
