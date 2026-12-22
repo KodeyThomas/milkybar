@@ -363,6 +363,138 @@ fn a_blocked_role_does_not_verify() {
     );
 }
 
+const AGREE: &str = "protocol Agree {
+    role Alice { secret k = 7u64; public p = 3u8; }
+    role Bob { secret k = 7u64; knows Alice.p; }
+    role Carol {}
+    step derive {
+        Alice { let left = k ^ 1u64; }
+        Bob { let right = 1u64 ^ k; assert p == 3u8; }
+        Carol { let ok = true; }
+    }
+    verify { assert Alice.left == Bob.right; }
+    verify Alice {}
+    verify Carol { assert ok; }
+    verify {
+        assert Bob.p == 3u8;
+    }
+}
+";
+
+#[test]
+fn c111_a_global_check_passes_fails_or_does_not_run() {
+    let ws = Workspace::new("global");
+    let roles = "  verify Alice: PASS\n  verify Carol: PASS\n";
+    let not_run = "  verify line 10: NOT RUN\n  verify line 14: NOT RUN\n";
+    let cases = [
+        ("", "", format!("{roles}  verify: PASS\n"), None),
+        (
+            "left == Bob",
+            "left != Bob",
+            format!("{roles}  verify: FAIL\n"),
+            Some(("verify_global", 10, 14)),
+        ),
+        (
+            "assert Bob.p == 3u8",
+            "assert Bob.p == 4u8",
+            format!("{roles}  verify: FAIL\n"),
+            Some(("verify_global", 14, 9)),
+        ),
+        (
+            "assert p == 3u8",
+            "assert p == 4u8",
+            format!("{roles}{not_run}"),
+            Some(("Bob_step_derive_0", 7, 37)),
+        ),
+        (
+            "verify Alice {}",
+            "verify Alice { assert p == 4u8; }",
+            format!("  verify Alice: FAIL\n  verify Carol: PASS\n{not_run}"),
+            Some(("Alice_verify", 11, 20)),
+        ),
+        (
+            "assert ok;",
+            "assert !ok;",
+            "  verify Alice: PASS\n  verify Carol: FAIL\n  verify: PASS\n".into(),
+            Some(("Carol_verify", 12, 20)),
+        ),
+    ];
+    for (from, to, expected, site) in cases {
+        ws.write("agree.mb", &AGREE.replace(from, to));
+        let status = i32::from(site.is_some());
+        let stream = ws.stream("run agree.mb --unified");
+        let sites = site.map(|(_, line, column)| ("execute", "V0002", line, column));
+        assert_eq!(stream.sites(), Vec::from_iter(sites), "{to}");
+
+        let _ = fs::remove_dir_all(ws.0.join("o"));
+        ws.passes("build agree.mb --unified --out o");
+        for root in ["agree.mb", "o/Agree"] {
+            let out = ws.run(&format!("run {root} --unified"));
+            assert_eq!(out.status.code(), Some(status), "{to}: {}", text(&out));
+            let transcript = String::from_utf8(out.stdout).unwrap();
+            assert_eq!(transcript, format!("protocol Agree\n{expected}"), "{to}");
+            let errors = String::from_utf8(out.stderr).unwrap();
+            let symbols = errors.matches("rejected").count();
+            assert_eq!(symbols, status as usize, "{to}: {errors}");
+            if let Some((symbol, ..)) = site {
+                assert!(errors.contains(&format!("`{symbol}` rejected")), "{errors}");
+            }
+        }
+    }
+}
+
+#[test]
+fn c113_a_protocol_without_steps_runs_its_setup_and_its_checks() {
+    let ws = Workspace::new("stepless");
+    for (body, expected) in [
+        ("", ""),
+        ("verify A {}", "  verify A: PASS\n"),
+        ("verify { assert A.x == 1u8; }", "  verify: PASS\n"),
+        ("verify {}", ""),
+        ("verify { assert len(B.none) == 0u64; }", "  verify: PASS\n"),
+    ] {
+        ws.write(
+            "still.mb",
+            &format!("protocol Still {{ role A {{ let x = 1u8; }} role B {{ let none = [0u8; 0]; }} {body} }}"),
+        );
+        ws.passes("check still.mb --unified --all");
+        ws.passes("build still.mb --unified --out o");
+        for root in ["still.mb", "o/Still"] {
+            let transcript = ws.passes(&format!("run {root} --unified"));
+            assert_eq!(transcript, format!("protocol Still\n{expected}"));
+        }
+    }
+}
+
+#[test]
+fn a_build_with_an_inconsistent_global_check_never_runs() {
+    let ws = Workspace::new("global-manifest");
+    ws.write("agree.mb", AGREE);
+    ws.passes("build agree.mb --unified --out o");
+    let copy = ws.copy_selected("o/Agree", "copy");
+    let manifest = fs::read_to_string(copy.join("build.json")).unwrap();
+    let nested = fs::read_to_string(copy.join("Agree.manifest.json")).unwrap();
+    let digest = |text: &str| sha256_hex(text.as_bytes());
+    let both = "\"roles\": [\"Alice\", \"Bob\"]";
+    for changed in [
+        "\"roles\": [\"Alice\"]",
+        "\"roles\": [\"Bob\", \"Alice\"]",
+        "\"roles\": [\"Alice\", \"Alice\"]",
+        "\"roles\": [\"Alice\", \"Carol\"]",
+        "\"roles\": [\"Alice\", \"Dave\"]",
+    ] {
+        assert!(nested.contains(both), "{nested}");
+        let changed = nested.replace(both, changed);
+        ws.write("copy/Agree.manifest.json", &changed);
+        ws.write(
+            "copy/build.json",
+            &manifest.replace(&digest(&nested), &digest(&changed)),
+        );
+        let stream = ws.stream("run copy --unified");
+        assert_eq!(statuses(&stream), ["failed", "skipped"], "{stream:?}");
+    }
+}
+
 #[test]
 fn exhausted_limits_are_not_failures_of_the_program() {
     let ws = Workspace::new("limits");

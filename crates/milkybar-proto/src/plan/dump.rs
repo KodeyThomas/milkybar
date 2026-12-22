@@ -258,6 +258,13 @@ impl Program {
                 }
             }
         }
+        if let Some(global) = &plan.global {
+            writeln!(f, "verify every role")?;
+            ids(f, "reads", &global.reads)?;
+            for stmt in &global.asserts {
+                self.statement(f, stmt, 1)?;
+            }
+        }
         Ok(())
     }
 }

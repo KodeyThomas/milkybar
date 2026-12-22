@@ -30,12 +30,14 @@ Assert what the case expects, on the interpreter and the VM if the program runs.
 | labels | [milkybar-lang/tests/preview_labels.rs](../../crates/milkybar-lang/tests/preview_labels.rs) |
 | builtins | [milkybar-lang/tests/preview_builtins.rs](../../crates/milkybar-lang/tests/preview_builtins.rs) |
 | buffers | [milkybar-lang/tests/preview_buffers.rs](../../crates/milkybar-lang/tests/preview_buffers.rs) |
+| shapes | [milkybar-lang/tests/preview_shapes.rs](../../crates/milkybar-lang/tests/preview_shapes.rs) |
 | generics | [milkybar-lang/tests/generics.rs](../../crates/milkybar-lang/tests/generics.rs) |
 | plan | [milkybar-proto/tests/plan.rs](../../crates/milkybar-proto/tests/plan.rs) |
 | direct | [milkybar-proto/tests/direct.rs](../../crates/milkybar-proto/tests/direct.rs), every session on the interpreter and on the VM under two profiles |
 | typed | [milkybar-proto/tests/typed.rs](../../crates/milkybar-proto/tests/typed.rs), every test and session on the interpreter and on the VM |
 | setup | [milkybar-proto/tests/setup.rs](../../crates/milkybar-proto/tests/setup.rs) |
 | cli | [milkybar-cli/tests/unified_cli.rs](../../crates/milkybar-cli/tests/unified_cli.rs), the built command |
+| roots | [milkybar-cli/tests/unified_roots.rs](../../crates/milkybar-cli/tests/unified_roots.rs), a converted protocol against its legacy plan |
 | bundle | [milkybar-cli/src/unified/bundle.rs](../../crates/milkybar-cli/src/unified/bundle.rs) |
 
 `script` is [check-preview.sh](../../scripts/check-preview.sh), which runs the release binary.
@@ -83,6 +85,10 @@ Assert what the case expects, on the interpreter and the VM if the program runs.
 | C97 | typed `c97_field_functions_agree_on_the_interpreter_and_the_vm`, labels `c91_every_sink_is_reported_directly_and_through_an_imported_function` (the secret operand) | |
 | C98 | buffers `c98_the_frames_test_and_each_change_to_it`, buffers `x12_a_copy_and_a_slice_never_alias_their_source`, typed `c98_buffers_agree_on_the_interpreter_and_the_vm` | |
 | C99 | buffers `c99_a_literal_takes_its_type_from_the_context_only`, buffers `r6_a_role_neither_sends_nor_draws_a_buffer` | The literal as a `Bytes<3>` |
+| C111 | cli `c111_a_global_check_passes_fails_or_does_not_run`, direct `a_global_check_reads_every_type_and_secrets_on_both_engines` | DiffieHellman itself; the tests use integers |
+| C112 | shapes `c112_names_in_and_outside_a_global_check` | DiffieHellman itself and M0802 for the goal |
+| C113 | cli `c113_a_protocol_without_steps_runs_its_setup_and_its_checks`, roots `c113_c114_a_converted_protocol_keeps_its_verification` | The three examples and their verdicts |
+| C114 | roots `c113_c114_a_converted_protocol_keeps_its_verification`, shapes `empty_blocks_stay_in_the_checked_protocol` | The five examples, their verdicts and M0802 |
 | C146 | typed `c146_every_signed_width_has_the_same_edges_in_constants_and_at_run_time` | |
 | C147 | typed `c147_a_signed_integer_is_its_twos_complement_in_messages_and_state`, typed `c147_every_payload_of_the_right_length_is_a_signed_value`, setup `a_signed_draw_is_the_signed_value_of_its_bytes`, cli `c147_signed_integers_pass_through_all_four_commands` | |
 
@@ -109,7 +115,7 @@ A case is listed once, at the first thing it needs. The stages are those of the 
 | Role families | B8, B9 | C47–C52, C80–C83, C85–C89 |
 | Contracts | C3 | C16 |
 | Secrecy | R1 | C101–C110 |
-| Shapes | R1 | C111–C114 |
+| Group | R1 | C111–C114 |
 | Goals | R1 Goals, Scan | C115–C124 |
 | Timed goals | R1 Timed | C125–C129 |
 | Bytes | R1 | C99 |

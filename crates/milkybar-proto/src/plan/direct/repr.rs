@@ -32,15 +32,20 @@ pub enum Repr {
 #[derive(Clone, Copy)]
 pub(super) enum Source<'a> {
     Message,
-    State { reason: Option<&'a str> },
-    Draw { reason: Option<&'a str> },
+    State {
+        array: &'a str,
+        reason: Option<&'a str>,
+    },
+    Draw {
+        reason: Option<&'a str>,
+    },
 }
 
 impl Source<'_> {
     fn byte(self, at: At, index: Expr) -> Expr {
         let array = match self {
             Self::Message => "msgs",
-            Self::State { .. } => "state",
+            Self::State { array, .. } => array,
             Self::Draw { .. } => "rand",
         };
         at.index(array, index)
@@ -50,11 +55,12 @@ impl Source<'_> {
         match self {
             Self::State {
                 reason: Some(reason),
+                ..
             }
             | Self::Draw {
                 reason: Some(reason),
             } => at.declassify(value, reason),
-            Self::Message | Self::State { reason: None } | Self::Draw { reason: None } => value,
+            Self::Message | Self::State { reason: None, .. } | Self::Draw { reason: None } => value,
         }
     }
 }

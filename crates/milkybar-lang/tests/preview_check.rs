@@ -564,7 +564,7 @@ test \"index\" { let i = 2; assert path(Point { x: 0, y: [0; 2] }).tag.y[i] == 0
 #[test]
 fn malformed_modules_are_rejected() {
     for source in [
-        "protocol P { role A {} }",
+        "protocol P { role A {} step s {} }",
         "protocol P { step s { A { let x = true; } } }",
         "test \"empty\" { let x = true; }",
         "test \"a branch\" { if true { let x = true; } else {} }",
