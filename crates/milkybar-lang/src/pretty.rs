@@ -168,6 +168,9 @@ fn const_str(v: &ConstValue, ty: &Type, structs: &[ir::StructDef]) -> String {
         }
         (ConstValue::Struct(_, items), Type::Struct(id)) => {
             let def = &structs[*id];
+            if let Some(value) = v.fixed_bytes(structs) {
+                return bytes_str(&value);
+            }
             if let Some(ConstValue::Int(tag, _)) = items.first()
                 && let Some(variant) = variant_of(def, *tag)
             {
@@ -198,7 +201,7 @@ fn payload_str(payload: impl ExactSizeIterator<Item = String>) -> String {
     }
 }
 
-fn bytes_str(b: &[u8]) -> String {
+pub(crate) fn bytes_str(b: &[u8]) -> String {
     let mut s = String::from("b\"");
     for &byte in b {
         match byte {
@@ -435,6 +438,9 @@ impl Writer<'_> {
             ir::Expr::StructLit {
                 name, id, fields, ..
             } => {
+                if let Some(value) = e.fixed_bytes(self.structs) {
+                    return bytes_str(&value);
+                }
                 let value = |slot| fields.iter().find(|(at, ..)| *at == slot).map(|f| &f.2);
                 if let Some(ir::Expr::Int { value: tag, .. }) = value(0)
                     && let Some(variant) = variant_of(&self.structs[*id], *tag)
@@ -459,6 +465,8 @@ impl Writer<'_> {
             ir::Expr::Builtin { builtin, args, .. } => {
                 let args: Vec<String> = args.iter().map(|a| self.expr(a)).collect();
                 let name = match builtin {
+                    ir::Builtin::Join => return format!("({})", args.join(" ++ ")),
+                    ir::Builtin::Slice => return format!("{}[{}]", args[0], args[1..].join("..")),
                     ir::Builtin::Field(id, f) if f.is_associated() => {
                         format!("{}::{}", self.fields[*id].name, f.name())
                     }

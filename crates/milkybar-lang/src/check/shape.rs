@@ -66,7 +66,16 @@ impl<N: Size> Checker<'_, N> {
             Expr::Bool { .. } => Type::Bool,
             Expr::Unit { .. } => Type::Unit,
             Expr::Bytes { .. } if self.is_mixed() => return None,
-            Expr::Bytes { .. } | Expr::Slice { .. } => Type::Bytes,
+            Expr::Bytes { .. } => Type::Bytes,
+            Expr::Slice {
+                target,
+                lo,
+                hi,
+                span,
+            } => match self.slice_type(target, [lo, hi], scope, *span) {
+                Some(fixed) => fixed?,
+                None => Type::Bytes,
+            },
             Expr::Len { .. } => Type::U(Bits::B64),
             Expr::Local { name, .. } => match scope.lookup(name) {
                 Some(info) => info.ty.clone(),
@@ -176,6 +185,7 @@ impl<N: Size> Checker<'_, N> {
                 let from = self.known_type(args.first()?, scope)?;
                 self.reinterpreted(&from, None)?
             }
+            Resolved::Join => self.join_type(args, scope)?,
             Resolved::Free(f) => match self.known_type(args.first()?, scope)? {
                 Type::Field(id) => self.field_result(id, f, span)?,
                 _ => return None,

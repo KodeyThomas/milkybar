@@ -453,9 +453,6 @@ fn an_unsupported_type_is_named_at_its_site() {
             assert_eq!(&source[span.start..span.end], ty, "{source}");
         }
     }
-    let cast = errors("test \"t\" { assert (true as Bytes<4>) == true; }");
-    assert_eq!(cast[0].code, codes::UNSUPPORTED);
-    assert_eq!(cast[0].span, milkybar_lang::Span::new(27, 32));
     for (source, site) in [
         ("fn f(x: ) -> bool { return true; }", ") ->"),
         ("fn f(x: [u8; 4) -> bool { return true; }", ") ->"),
@@ -549,9 +546,6 @@ fn call_arity_recursion_and_annotations_are_checked() {
 #[test]
 fn constructs_outside_the_preview_are_unsupported_not_accepted() {
     for source in [
-        "fn f(x: u8) -> u8 { return x ++ x; }",
-        "fn f() -> bool { let x = b\"a\"; return true; }",
-        "fn f(x: Bytes<4>) -> bool { return true; }",
         "fn f() -> bool { let x = (); return true; }",
         "fn f() -> bool { while true {} return true; }",
         "fn f(x: bool) -> bool { match x { true => return x; } }",

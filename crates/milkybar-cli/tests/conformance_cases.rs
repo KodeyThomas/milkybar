@@ -9,7 +9,7 @@ use milkybar_proto::plan::compile;
 
 const PAGE: &str = "10a-conformance.md";
 
-const REFUSED: [(&str, &str, &str, &str); 17] = [
+const REFUSED: [(&str, &str, &str, &str); 16] = [
     (
         "Traits and operators",
         "",
@@ -67,7 +67,6 @@ const REFUSED: [(&str, &str, &str, &str); 17] = [
         "threat { corrupt B after step s; }",
         " }",
     ),
-    ("Bytes", "fn f(x: ", "Bytes<3>", ") {}"),
     ("Helpers", "fn f(", "x: Scalar", ") {}"),
     (
         "Hash",

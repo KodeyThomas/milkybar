@@ -3,6 +3,7 @@ use std::fmt::Write;
 use crate::int::IntType;
 use crate::integer::Integer;
 use crate::ir::{self, Modulus};
+use crate::pretty::bytes_str;
 use crate::types::{Label, StructDef, Type};
 use crate::u256::U256;
 use crate::value::Value;
@@ -211,6 +212,20 @@ fn show(out: &mut String, label: Option<Label>, ty: &Type, structs: &[StructDef]
                 show(out, None, &def.fields[field].1, structs, &values[field]);
             }
             write!(out, "{}", if variant.fields.is_empty() { "" } else { ")" })
+        }
+        (Value::Struct(values), Type::Struct(id)) if structs[*id].fixed_bytes().is_some() => {
+            let content = match values.first() {
+                Some(Value::Array(items)) => &items[..],
+                _ => &[],
+            };
+            let byte = |item: &Value| match item {
+                Value::Int(x) => Some(x.as_u64() as u8),
+                _ => None,
+            };
+            out.push_str(&bytes_str(
+                &content.iter().filter_map(byte).collect::<Vec<_>>(),
+            ));
+            Ok(())
         }
         (Value::Struct(values), Type::Struct(id)) => {
             let def = &structs[*id];

@@ -387,6 +387,7 @@ fn only_a_supported_type_is_drawn() {
         "Point",
         "[u8; 0]",
         "[u8; 65]",
+        "Bytes<65>",
         "[u16; 4]",
         "[bool; 4]",
         "[[u8; 2]; 2]",
@@ -405,8 +406,8 @@ fn only_a_supported_type_is_drawn() {
             assert_eq!(&source[error.span.start..error.span.end], ty, "{source}");
         }
     }
-    let source = roles("secret x = random(Bytes<32>);", "");
-    refused(&source, Stage::Parse, codes::UNSUPPORTED, "Bytes");
+    let source = roles("secret x = random(Bytes);", "");
+    refused(&source, Stage::Resolve, codes::UNKNOWN_NAME, "Bytes");
     let source = roles("secret x: u16 = random(u8);", "");
     refused(&source, Stage::Type, codes::TYPE_MISMATCH, "u8");
     let source = roles("secret x = random(Missing);", "");

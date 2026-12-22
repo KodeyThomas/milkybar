@@ -14,8 +14,8 @@ use std::rc::Rc;
 use milkybar_source::{SourceId, Stage};
 
 use crate::ast::{
-    AliasDef, Block, CertFactor, Clause, ConstDef, Expr, FieldDecl, FuncDef, Generics, Import,
-    Length, ParamKind, Place, Program, Stmt, StructDef, Type, TypeArg, starts_with_param,
+    AliasDef, Block, CertFactor, Clause, ConstDef, ConstKind, Expr, FieldDecl, FuncDef, Generics,
+    Import, Length, ParamKind, Place, Program, Stmt, StructDef, Type, TypeArg, starts_with_param,
 };
 use crate::ir::{Builtin, FieldFn};
 use crate::module::{canonical, names_in, relative};
@@ -1537,7 +1537,17 @@ impl<R: FnMut(&str) -> Option<String>> Loader<R> {
         if starts_with_param(&scope.type_params, name) {
             return;
         }
-        if LEGACY_TYPES.contains(&name.as_str())
+        if name == crate::BYTES && !scope.names.types.contains_key(name) {
+            let error = Diagnostic::error(
+                codes::UNKNOWN_NAME,
+                format!("`{name}` is not a type without its width"),
+                at,
+            );
+            let help = format!("write the number of bytes, as in `{name}<32>`");
+            self.errors.push(error.with_help(help));
+            return;
+        }
+        if GROUP_TYPES.contains(&name.as_str())
             && !scope.names.types.contains_key(name)
             && !scope.names_group_type(name)
         {
@@ -1546,13 +1556,12 @@ impl<R: FnMut(&str) -> Option<String>> Loader<R> {
                 format!("type `{name}` is not supported in the Preview subset"),
                 at,
             );
-            let needs_line = !scope.roles.is_empty() && GROUP_TYPES.contains(&name.as_str());
-            self.errors.push(if needs_line {
+            self.errors.push(if scope.roles.is_empty() {
+                error
+            } else {
                 error.with_help(
                     "start the protocol with `group G = Ristretto255;`, which defines `Scalar` and `Point`",
                 )
-            } else {
-                error
             });
             return;
         }
@@ -1583,7 +1592,14 @@ impl<R: FnMut(&str) -> Option<String>> Loader<R> {
         match ty {
             Type::Named(name) => self.link_name(name, at, scope),
             Type::Instance(name, args) => {
-                self.link_name(name, at, scope);
+                if name == crate::BYTES
+                    && !scope.names.types.contains_key(name)
+                    && !scope.type_params.contains(name)
+                {
+                    *name = crate::STD_BYTES.to_string();
+                } else {
+                    self.link_name(name, at, scope);
+                }
                 self.link_type_args(name, args, scope, exported);
             }
             Type::Array(elem, length) => {
@@ -1621,6 +1637,8 @@ impl<R: FnMut(&str) -> Option<String>> Loader<R> {
             }
             (self.generics).insert(named.ir_name.clone(), item.kinds().collect());
         }
+        let width = [ParamKind::Const(ConstKind::Usize)];
+        (self.generics).insert(crate::STD_BYTES.to_string(), width.into());
         for (function, (ir_name, _)) in
             (library::Function::ALL.into_iter()).zip(&mut self.library_calls)
         {

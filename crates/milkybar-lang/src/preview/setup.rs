@@ -68,10 +68,12 @@ pub fn draw_len<N: Size>(
             let len = usize::try_from(fields[*id].byte_len()).ok()?;
             len.checked_add(FIELD_DRAW_EXCESS)
         }
-        Type::Array(elem, len) if **elem == Type::U(crate::Bits::B8) => {
-            let len = len.known()?;
-            (1..=MAX_DRAW_BYTES).contains(&len).then_some(len as usize)
-        }
-        _ => None,
+        Type::Array(elem, len) if **elem == Type::U(crate::Bits::B8) => drawn_bytes(len),
+        ty => drawn_bytes(ty.fixed_bytes(structs)?),
     }
+}
+
+fn drawn_bytes<N: Size>(len: &N) -> Option<usize> {
+    let len = len.known()?;
+    (1..=MAX_DRAW_BYTES).contains(&len).then_some(len as usize)
 }
