@@ -1,6 +1,7 @@
 pub mod group;
 mod parse;
 mod protocol;
+mod role;
 mod setup;
 
 use std::borrow::Cow;
@@ -22,6 +23,7 @@ pub use group::GroupLine;
 pub use protocol::{
     Action, Block as RoleBlock, Local, Protocol, Role, RoleRef, Send, Step, Verify,
 };
+pub use role::TokenRole;
 pub use setup::{BindingKind, Declaration, SetupItem, draw_len};
 
 const LEGACY_TYPES: [&str; 3] = ["Scalar", "Point", "Bytes"];
@@ -274,6 +276,12 @@ struct Loader<R> {
     unparsed: HashSet<SourceId>,
     errors: Vec<Diagnostic>,
     unsupported: Vec<Diagnostic>,
+}
+
+/// The role of every token of one module, whose imports are not read. The scanner numbers the
+/// tokens, and the end of the file is the last one.
+pub fn token_roles(source: &str) -> Result<Vec<TokenRole>, Vec<Diagnostic>> {
+    parse::parse(source, 0).map(|module| module.roles)
 }
 
 pub fn check(root: &str, source: impl FnMut(&str) -> Option<String>) -> Loaded {
