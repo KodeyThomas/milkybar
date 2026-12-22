@@ -174,7 +174,11 @@ fn signature(f: &FuncDef) -> impl Iterator<Item = &Type> {
 }
 
 fn article(noun: &str) -> &'static str {
-    if noun.starts_with('a') { "an" } else { "a" }
+    if noun.starts_with(['a', 'i']) {
+        "an"
+    } else {
+        "a"
+    }
 }
 
 fn describe(value: &ConstValue) -> &'static str {

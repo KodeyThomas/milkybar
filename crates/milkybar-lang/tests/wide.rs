@@ -138,6 +138,8 @@ fn a_width_is_a_public_constant_expression() {
         let errors = compile(src).expect_err(src);
         assert_eq!(errors[0].code, code, "{src}: {errors:?}");
     }
+    let unknown = only_error("fn f(x: UInt<W>) -> bool { return true; }");
+    assert_eq!(unknown.message, "unknown constant `W` in an integer width");
 }
 
 #[test]
