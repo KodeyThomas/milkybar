@@ -209,7 +209,7 @@ class Run:
         self.figures = [counts.get(name, -1) for name in COLUMNS[:2]] + list(sizes.values())
 
 
-def broken_invariants(fixture, frontend, n, run):
+def broken_invariants(fixture, n, run):
     tables, traversals = run.figures[:2]
     found = {
         "line tables": tables,
@@ -218,7 +218,7 @@ def broken_invariants(fixture, frontend, n, run):
         "source maps": run.maps,
     }
     if fixture == "steps":
-        want = [2, 2 * n, 2 * n, 2 if frontend == "legacy" else 0]
+        want = [2, 2 * n, 2 * n, 2]
     else:
         want = [0, n, 0, 0]
     for (what, count), expected in zip(found.items(), want):
@@ -246,7 +246,7 @@ def gate():
             measured[fixture, frontend, n] = first.figures
             if (first.files, first.figures) != (second.files, second.figures):
                 failures.append(f"{label}: repeated runs differ")
-            for broken in broken_invariants(fixture, frontend, n, first):
+            for broken in broken_invariants(fixture, n, first):
                 failures.append(f"{label}: {broken}")
     if mode == "check":
         recorded = read_baseline()
