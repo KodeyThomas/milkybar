@@ -145,6 +145,7 @@ Assert what the case expects, on the interpreter and the VM if the program runs.
 | C159 | project `d6_9_json_needs_one_target_and_gives_its_stream` | |
 | C167 | lsp `a_target_is_checked_with_the_open_text_of_what_it_loads`, lsp `a_refused_project_file_is_shown_once_and_read_again`, lsp_cli `d8_1_every_target_of_a_project_shows_what_check_reports` | |
 | C161 | check `c161_a_carriage_return_needs_a_line_feed`, cli `c161_only_unified_commands_reject_a_lone_carriage_return` | |
+| C168 | placement `c168_a_statement_draws_under_constant_bounds`, setup `c168_a_skipped_draw_takes_nothing_from_the_stream`, setup `c168_a_rejected_entry_keeps_only_the_draws_it_made`, cli `c168_a_loop_draws_what_the_same_bindings_draw` | |
 | C169 | placement `c169_a_send_stands_directly_in_its_step` | |
 | C160 | messages `c160_option_and_result_have_fixed_indices` | |
 | C162 | vectors `c162_a_vector_grows_to_its_capacity_and_no_further`, vectors `c162_an_index_from_the_length_on_traps` | |

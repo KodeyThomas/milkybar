@@ -3,6 +3,7 @@ use milkybar_source::scan::TokenKind;
 use super::{PERSISTENT, Parser, RESERVED, unsupported};
 use crate::ast::{Block, Expr, Stmt};
 use crate::codes;
+use crate::draws;
 use crate::parser::{MAX_DEPTH, place};
 use crate::span::{Diagnostic, Span};
 
@@ -138,7 +139,12 @@ impl Parser<'_> {
     }
 
     fn binding(&mut self, at: Span) -> Result<Stmt, Diagnostic> {
-        let mutable = self.mutable_name(self.pos).is_some();
+        let draws = self.in_protocol && self.binds_draw();
+        let mutable = self.mutable_name(self.pos);
+        if let Some(at) = mutable.filter(|_| draws) {
+            return Err(unsupported("a mutable binding of this kind", at));
+        }
+        let mutable = mutable.is_some();
         self.pos += usize::from(mutable);
         let (name, _) = self.name("a binding name")?;
         let ty = if self.eat(&TokenKind::Colon) {
@@ -147,7 +153,14 @@ impl Parser<'_> {
             None
         };
         self.expect(&TokenKind::Assign, "`=`")?;
-        let value = self.expr()?;
+        let value = if draws {
+            let call = self.span();
+            self.pos += 2;
+            let (ty, ty_span) = self.drawn_type()?;
+            draws::draw(ty, ty_span, call.merge(self.previous()))
+        } else {
+            self.expr()?
+        };
         self.expect(&TokenKind::Semicolon, "`;`")?;
         Ok(Stmt::Let {
             name,

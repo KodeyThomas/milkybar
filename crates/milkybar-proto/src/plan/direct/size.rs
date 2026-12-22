@@ -3,7 +3,7 @@ use milkybar_lang::preview::group;
 use milkybar_lower::{LowerError, LowerErrorKind, ceil_words};
 use milkybar_vm::verifier::RejectReason;
 
-use super::{Direct, Repr};
+use super::{Direct, GIVEN_LEN, Repr};
 use crate::{Entry, EntryKind, Role, Slot, slots_len};
 
 /// An entry over a limit on stack words, and the binding or message that takes the most of them.
@@ -71,15 +71,35 @@ impl Direct<'_> {
 
     fn takes<'a>(&'a self, role: usize, entry: &'a Entry) -> Buffers<'a> {
         let state = entry.takes_state.then(|| self.held(role).collect());
-        let drawn = entry.draws.iter().filter_map(|&draw| {
-            let drawn = self.held(role).find(|v| v.name == self.draws[draw].var)?;
-            Some(Stored {
-                len: slots_len(self.draws[draw].len),
-                ..drawn
-            })
-        });
+        let drawn = if let Some(most) = entry.on_demand {
+            self.on_demand(entry, most)
+        } else {
+            let drawn = entry.draws.iter().filter_map(|&draw| {
+                let drawn = self.held(role).find(|v| v.name == self.draws[draw].var)?;
+                Some(Stored {
+                    len: slots_len(self.draws[draw].len),
+                    ..drawn
+                })
+            });
+            vec![drawn.collect()]
+        };
         let inbox = self.carried(&entry.inbox).collect();
-        state.into_iter().chain([inbox, drawn.collect()]).collect()
+        (state.into_iter().chain([inbox]).chain(drawn)).collect()
+    }
+
+    fn on_demand<'a>(&'a self, entry: &Entry, most: usize) -> Buffers<'a> {
+        let draw = entry.draws.iter().find(|&&draw| self.nested[draw]);
+        [most, GIVEN_LEN]
+            .map(|len| {
+                draw.map(|&draw| Stored {
+                    name: &self.draws[draw].var,
+                    repr: &self.drawn[draw],
+                    len,
+                    span: self.draw_spans[draw],
+                })
+            })
+            .map(|stored| stored.into_iter().collect())
+            .into()
     }
 
     fn returns<'a>(&'a self, role: usize, entry: &'a Entry) -> Buffers<'a> {

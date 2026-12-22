@@ -1,9 +1,10 @@
 use milkybar_lang::ast::{Block, Place, Stmt, Type};
 use milkybar_lang::{Diagnostic, Span, ir};
 
-use super::{At, nested, on_state};
+use super::{At, label_reason, nested, on_state, take};
+use crate::Origin;
 use crate::emit::CHECKED;
-use crate::plan::{Flow, Held, invalid};
+use crate::plan::{Flow, Held, draws, invalid, repr};
 
 pub(super) struct Lowering<'a> {
     pub program: &'a ir::Program,
@@ -112,9 +113,34 @@ impl Lowering<'_> {
         locals: &mut Vec<&'s str>,
     ) -> Result<Block, Diagnostic> {
         let outer = locals.len();
-        let stmts = (block.stmts.iter())
-            .map(|stmt| self.statement(stmt, locals))
-            .collect::<Result<_, _>>()?;
+        let mut stmts = Vec::with_capacity(block.stmts.len());
+        for stmt in &block.stmts {
+            match stmt {
+                ir::Stmt::Let {
+                    name,
+                    ty,
+                    value,
+                    span,
+                    ..
+                } if draws::drawn(value).is_some() => {
+                    let (at, repr) = (At(*span), repr(self.program, ty, *span)?);
+                    stmts.push(Stmt::Let {
+                        name: nested(name),
+                        mutable: true,
+                        ty: Some(repr.ty()),
+                        value: repr.zero(at),
+                        span: *span,
+                    });
+                    let to = Place::Local {
+                        name: nested(name),
+                        span: *span,
+                    };
+                    take(at, &repr, Some(&label_reason(Origin::Let)), to, &mut stmts);
+                    locals.push(name);
+                }
+                _ => stmts.push(self.statement(stmt, locals)?),
+            }
+        }
         locals.truncate(outer);
         Ok(Block {
             stmts,

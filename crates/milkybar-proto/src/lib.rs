@@ -252,6 +252,7 @@ pub struct Entry {
     pub outbox: Vec<Slot>,
     pub outbox_len: usize,
     pub draws: Vec<usize>,
+    pub on_demand: Option<usize>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -318,6 +319,7 @@ pub enum AssertKind {
     Decode(usize),
     Encode(Option<usize>),
     Decrypt,
+    Draw(usize),
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]

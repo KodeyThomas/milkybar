@@ -21,8 +21,8 @@ impl<S> Stop<S> {
     }
 }
 
-/// Yields the slots of a draw. It is asked once for each draw an entry takes, in the order of the
-/// draws in the source.
+/// Yields the slots of a draw. It is asked each time a draw is made, in the order of the draws in
+/// the source, or in the order of execution for an entry that draws on demand.
 pub type Draws<'a, B = [u8; DRAW_LEN]> = dyn FnMut(usize) -> Result<B, String> + 'a;
 
 pub type Network<'a> = dyn FnMut(usize, &[u8]) -> Option<Vec<u8>> + 'a;
@@ -162,7 +162,13 @@ pub fn run(
         })
     };
     let malformed = |message| Stop::Fault(format!("message {message} has the wrong length"));
-    schedule.run(&mut call, &malformed, &mut |draw| Ok(draws[draw]), network)
+    schedule.run(
+        &mut call,
+        &malformed,
+        &|_| None,
+        &mut |draw| Ok(draws[draw]),
+        network,
+    )
 }
 
 pub type Invoke<'a, S> = dyn FnMut(&str, &[&[u8]]) -> Result<Vec<u8>, Stop<S>> + 'a;
@@ -179,16 +185,21 @@ pub struct Schedule<'a> {
 }
 
 impl Schedule<'_> {
-    fn stopped<S>(&self, session: &Session<S>, draw: usize) -> bool {
-        let owner =
-            (self.roles.iter()).position(|r| r.entries.iter().any(|e| e.draws.contains(&draw)));
-        owner.is_none_or(|role| session.aborted[role].is_some())
+    fn skips<S>(&self, session: &Session<S>, draw: usize) -> bool {
+        let owner = (self.roles.iter().enumerate()).find_map(|(role, r)| {
+            let entry = r.entries.iter().find(|e| e.draws.contains(&draw))?;
+            Some((role, entry))
+        });
+        owner.is_none_or(|(role, entry)| {
+            entry.on_demand.is_some() || session.aborted[role].is_some()
+        })
     }
 
     pub fn run<S, B: AsRef<[u8]>>(
         &self,
         exec: &mut Invoke<S>,
         malformed: &dyn Fn(usize) -> Stop<S>,
+        wanted: &dyn Fn(&S) -> Option<usize>,
         draws: &mut Draws<B>,
         network: &mut Network,
     ) -> Result<Session<S>, String> {
@@ -235,11 +246,13 @@ impl Schedule<'_> {
                 s.aborted[call.role] = Some(Abort::Blocked(message));
                 continue;
             }
-            if unreadable.is_none()
-                && let Some(&last) = e.draws.last()
-            {
-                for draw in drawn.len()..=last {
-                    drawn.push(if self.stopped(&s, draw) {
+            if unreadable.is_none() {
+                let ready = match e.on_demand {
+                    Some(_) => e.draws.first().copied(),
+                    None => e.draws.last().map(|last| last + 1),
+                };
+                for draw in drawn.len()..ready.unwrap_or(0) {
+                    drawn.push(if self.skips(&s, draw) {
                         None
                     } else {
                         Some(draws(draw)?)
@@ -247,21 +260,42 @@ impl Schedule<'_> {
                 }
             }
             let slots = (e.draws.iter()).filter_map(|&d| drawn.get(d)?.as_ref().map(B::as_ref));
-            let rand = slots.collect::<Vec<_>>().concat();
+            let mut rand = slots.collect::<Vec<_>>().concat();
+            if let Some(most) = e.on_demand {
+                rand.resize(most, 0);
+            }
             let state = s.states[call.role].as_deref().unwrap_or_default();
-            let mut args: Vec<&[u8]> = Vec::new();
-            if e.takes_state {
-                args.push(state);
-            }
-            if !inbox.is_empty() {
-                args.push(&inbox);
-            }
-            if !rand.is_empty() {
-                args.push(&rand);
-            }
-            let result = match unreadable {
-                Some(message) => Err(malformed(message)),
-                None => exec(&e.symbol, &args),
+            let mut given = 0;
+            let result = loop {
+                if let Some(message) = unreadable {
+                    break Err(malformed(message));
+                }
+                let given_bytes = (given as u64).to_be_bytes();
+                let mut args: Vec<&[u8]> = Vec::new();
+                if e.takes_state {
+                    args.push(state);
+                }
+                if !inbox.is_empty() {
+                    args.push(&inbox);
+                }
+                if !rand.is_empty() {
+                    args.push(&rand);
+                }
+                if e.on_demand.is_some() {
+                    args.push(&given_bytes);
+                }
+                let result = exec(&e.symbol, &args);
+                let next = match &result {
+                    Err(Stop::Reject(site)) => wanted(site),
+                    _ => None,
+                };
+                let Some(draw) = next else {
+                    break result;
+                };
+                let slots = draws(draw)?;
+                let slots = slots.as_ref();
+                rand[given..given + slots.len()].copy_from_slice(slots);
+                given += slots.len();
             };
             match result {
                 Ok(_) if e.kind == EntryKind::Verify => s.accepted[call.role] = true,
@@ -330,6 +364,7 @@ mod tests {
             outbox_len: BUFFER * outbox.len(),
             outbox,
             draws: Vec::new(),
+            on_demand: None,
         };
         Role {
             name: name.into(),
@@ -379,6 +414,7 @@ mod tests {
                     Ok(args[0].to_vec())
                 },
                 &Stop::Reject,
+                &|_| None,
                 &mut |_| Err::<[u8; 0], _>("no draws".into()),
                 &mut |message, sent| {
                     let changed = change.filter(|_| message == 1);

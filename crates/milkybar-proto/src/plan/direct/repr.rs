@@ -139,6 +139,13 @@ impl From<usize> for Offset {
 }
 
 impl Offset {
+    pub(super) fn at(variable: &str) -> Self {
+        Self {
+            start: 0,
+            loops: vec![(variable.to_string(), 1)],
+        }
+    }
+
     fn after(&self, len: usize) -> Self {
         Self {
             start: self.start + len,

@@ -144,6 +144,7 @@ pub fn to_json(
 }
 
 pub fn direct_to_json(direct: &Direct, a: &Artifacts, profile: &Profile) -> Result<String, String> {
+    direct.recordable().map_err(|d| d.message)?;
     let name = |(name, at): &(String, milkybar_lang::Span)| Ident {
         name: name.clone(),
         span: Span::new(at.start, at.end),
@@ -262,6 +263,7 @@ fn render(
                     AssertKind::Decode(m) => ("decode", Some(m)),
                     AssertKind::Encode(m) => ("encode", m),
                     AssertKind::Decrypt => ("decrypt", None),
+                    AssertKind::Draw(_) => return None,
                 };
                 Some(J::Obj(vec![
                     ("tag", t.tag.into()),

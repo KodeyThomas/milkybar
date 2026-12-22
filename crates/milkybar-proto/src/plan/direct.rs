@@ -18,14 +18,14 @@ use milkybar_lang::{
 use milkybar_lower::{EntryShape, LowerError, LoweredSet, Lowerer};
 use milkybar_vm::Profile;
 
-use super::{Action, Global, Plan, Transition, invalid};
+use super::{Action, Drawn, Global, Plan, Transition, invalid};
 use crate::artifact::Artifacts;
 use crate::drive::{Draws, Network, Schedule, Session, Stop};
 use crate::encoding::{Defect, Encoding};
 use crate::generate::field;
 use crate::{
     AssertKind, Backend, Call, Channel, DRAW_LEN, Draw, Entry, EntryKind, GlobalVerify, Message,
-    NOGROUP, RISTRETTO255, Role, Slot, Var, slots_len,
+    NOGROUP, Origin, RISTRETTO255, Role, Slot, Var, slots_len,
 };
 
 pub use repr::Repr;
@@ -37,6 +37,10 @@ const PRODUCT: &str = "the product of a generator with a scalar is public";
 const INVERSE: &str = "`inv` shows only whether its operand is zero";
 const PARAMS: [&str; 3] = ["state", "msgs", "rand"];
 const ROLE_STATE: &str = "state_";
+const GIVEN: &str = "given";
+const GIVEN_LEN: usize = 8;
+const SUPPLIED: &str = "supplied";
+const TAKEN: &str = "taken";
 
 #[derive(Debug)]
 pub struct Direct<'p> {
@@ -56,6 +60,8 @@ pub struct Direct<'p> {
     pub(crate) secret_checks: Vec<Span>,
     program: ir::Program,
     receives: Vec<Span>,
+    draw_spans: Vec<Span>,
+    nested: Vec<bool>,
     sources: &'p SourceMap,
 }
 
@@ -130,7 +136,7 @@ impl<'p> Direct<'p> {
             state: layout.state,
             bound: layout.bound,
             drawn: (plan.sequence.draws.iter())
-                .map(|&binding| plan.reprs[binding].underlying().clone())
+                .map(|drawn| plan.drawn_repr(drawn).underlying().clone())
                 .collect(),
             secret_checks: plan.flow.secret_checks.clone(),
             variants: (wire.iter().map(Repr::encoding))
@@ -139,6 +145,15 @@ impl<'p> Direct<'p> {
             wire,
             program,
             receives: plan.sequence.messages.iter().map(|m| m.span).collect(),
+            nested: (plan.sequence.draws.iter())
+                .map(|drawn| drawn.binding().is_none())
+                .collect(),
+            draw_spans: (plan.sequence.draws.iter())
+                .map(|drawn| match drawn {
+                    Drawn::Binding(binding) => plan.sequence.bindings[*binding].span,
+                    Drawn::Local { span, .. } => *span,
+                })
+                .collect(),
             sources,
         })
     }
@@ -217,8 +232,12 @@ impl<'p> Direct<'p> {
                 Err(format!("draw {draw} takes {len} bytes, not {found}"))
             }
         };
+        let wanted = |site: &Site| match site.kind {
+            AssertKind::Draw(draw) => Some(draw),
+            _ => None,
+        };
         self.session()
-            .run(&mut call, &malformed, &mut slots, network)
+            .run(&mut call, &malformed, &wanted, &mut slots, network)
     }
 
     /// What makes the receiver of `message` reject these bytes, or none if they are a value of
@@ -241,12 +260,33 @@ impl<'p> Direct<'p> {
         self.receives[message]
     }
 
+    pub fn draw_sites(&self) -> impl Iterator<Item = (Span, usize)> {
+        self.draw_spans.iter().copied().zip(0..)
+    }
+
+    pub fn recordable(&self) -> Result<(), Diagnostic> {
+        let Some(nested) = self.nested.iter().position(|&nested| nested) else {
+            return Ok(());
+        };
+        let span = self.draw_spans[nested];
+        let message = "a build cannot record a draw inside a statement yet";
+        Err(
+            Diagnostic::error(codes::UNSUPPORTED, message, span).with_help(
+                "`run` and `check --all` accept it; to build, draw directly in the role block",
+            ),
+        )
+    }
+
     pub fn site(&self, span: Span) -> Site {
-        let message = self.receives.iter().position(|&at| at == span);
-        Site {
-            span,
-            kind: message.map_or(AssertKind::Protocol, AssertKind::Decode),
-        }
+        let at = |spans: &[Span]| spans.iter().position(|&at| at == span);
+        let kind = if let Some(message) = at(&self.receives) {
+            AssertKind::Decode(message)
+        } else if let Some(draw) = at(&self.draw_spans) {
+            AssertKind::Draw(draw)
+        } else {
+            AssertKind::Protocol
+        };
+        Site { span, kind }
     }
 }
 
@@ -328,7 +368,7 @@ impl Layout {
             let (outbox, outbox_len) =
                 slots(&mut t.body.iter().filter_map(|action| match action {
                     Action::Send(id) => Some(*id),
-                    Action::Compute(_) => None,
+                    Action::Draw(_) | Action::Compute(_) => None,
                 }));
             let role = &mut roles[t.role];
             schedule.push(Call {
@@ -344,23 +384,28 @@ impl Layout {
                 outbox,
                 outbox_len,
                 draws: t.draws.clone(),
+                on_demand: t.on_demand,
             });
         }
         let draws = (s.draws.iter().enumerate())
-            .map(|(id, &binding)| {
-                let step = (s.transitions.iter())
-                    .find(|t| t.draws.contains(&id))
-                    .and_then(|t| match &t.kind {
-                        EntryKind::Step { step, .. } => Some(step.clone()),
-                        EntryKind::Setup(_) | EntryKind::Verify => None,
-                    });
-                Draw {
-                    role: s.roles[s.bindings[binding].role].clone(),
-                    var: s.bindings[binding].name.clone(),
+            .filter_map(|(id, drawn)| {
+                let entry = s.transitions.iter().find(|t| t.draws.contains(&id))?;
+                let step = match &entry.kind {
+                    EntryKind::Step { step, .. } => Some(step.clone()),
+                    EntryKind::Setup(_) | EntryKind::Verify => None,
+                };
+                let var = match drawn {
+                    Drawn::Binding(binding) => &s.bindings[*binding].name,
+                    Drawn::Local { name, .. } => name,
+                };
+                let repr = plan.drawn_repr(drawn);
+                Some(Draw {
+                    role: s.roles[entry.role].clone(),
+                    var: var.clone(),
                     step,
-                    ty: plan.types[binding],
-                    len: plan.reprs[binding].draw_len().unwrap_or(DRAW_LEN),
-                }
+                    ty: repr.storage(),
+                    len: repr.draw_len().unwrap_or(DRAW_LEN),
+                })
             })
             .collect();
         let global_verify = plan.global.as_ref().map(|global| GlobalVerify {
@@ -566,7 +611,7 @@ fn load<'f>(
     stmts: &mut Vec<Stmt>,
 ) {
     for (v, repr, label) in fields {
-        let reason = format!("label:{}", label.origin.name());
+        let reason = label_reason(label.origin);
         let reason = (!label.secret).then_some(reason.as_str());
         let to = at.place(&[held, &field(&v.name)]);
         repr.decode(
@@ -577,6 +622,21 @@ fn load<'f>(
             stmts,
         );
     }
+}
+
+fn label_reason(origin: Origin) -> String {
+    format!("label:{}", origin.name())
+}
+
+fn take(at: At, repr: &Repr, reason: Option<&str>, to: Place, stmts: &mut Vec<Stmt>) {
+    let len = slots_len(repr.draw_len().unwrap_or(DRAW_LEN));
+    let taken = at.binary(BinOp::Add, at.path(&[TAKEN]), at.int(len, Bits::B64));
+    stmts.push(Stmt::Assert {
+        cond: at.binary(BinOp::Le, taken.clone(), at.path(&[SUPPLIED])),
+        span: at.0,
+    });
+    repr.decode(at, Source::Draw { reason }, &Offset::at(TAKEN), to, stmts);
+    stmts.push(at.set(at.place(&[TAKEN]), taken));
 }
 
 struct EntryItem<'a> {
@@ -611,8 +671,12 @@ impl EntryItem<'_> {
             params.push(at.param("msgs", bytes(entry.inbox_len)));
         }
         if !entry.draws.is_empty() {
-            let len = entry.draws.iter().map(|&id| self.slots_len(id)).sum();
+            let len = entry.draws.iter().map(|&id| self.slots_len(id));
+            let len = entry.on_demand.unwrap_or_else(|| len.sum());
             params.push(at.param("rand", secret(len)));
+        }
+        if entry.on_demand.is_some() {
+            params.push(at.param(GIVEN, bytes(GIVEN_LEN)));
         }
         let mut stmts = self.load(at);
         let out_name = format!("{}_Out", entry.symbol);
@@ -648,7 +712,18 @@ impl EntryItem<'_> {
             (Type::Named(out_name), &["out", "state"])
         };
         self.receive(&mut stmts);
-        self.draw(&mut stmts);
+        if entry.on_demand.is_some() {
+            let given = Source::State {
+                array: GIVEN,
+                reason: None,
+            };
+            stmts.push(at.declare(TAKEN, at.int(0, Bits::B64)));
+            stmts.push(at.declare(SUPPLIED, at.int(0, Bits::B64)));
+            let to = at.place(&[SUPPLIED]);
+            Repr::Uint(Bits::B64).decode(at, given, &0.into(), to, &mut stmts);
+        } else {
+            self.draw(&mut stmts);
+        }
         self.body(&mut stmts)?;
         if returns {
             let written = &self.transition.writes;
@@ -719,18 +794,25 @@ impl EntryItem<'_> {
         slots_len(self.draws[draw].len)
     }
 
+    fn bound_draw(&self, id: usize) -> Option<(At, &Repr, Option<String>, Place)> {
+        let binding = self.plan.sequence.draws[id].binding()?;
+        let (label, drawn) = (
+            &self.plan.flow.labels[binding],
+            &self.plan.sequence.bindings[binding],
+        );
+        let at = At(drawn.span);
+        let reason = (!label.secret).then(|| label_reason(label.origin));
+        let to = at.var_place(&drawn.name);
+        Some((at, &self.plan.reprs[binding], reason, to))
+    }
+
     fn draw(&self, stmts: &mut Vec<Stmt>) {
-        let s = &self.plan.sequence;
         let mut start = 0;
         for &id in &self.entry.draws {
-            let binding = s.draws[id];
-            let label = &self.plan.flow.labels[binding];
-            let at = At(s.bindings[binding].span);
-            let reason = format!("label:{}", label.origin.name());
-            let reason = (!label.secret).then_some(reason.as_str());
-            let to = at.var_place(&s.bindings[binding].name);
-            let from = Source::Draw { reason };
-            self.plan.reprs[binding].decode(at, from, &start.into(), to, stmts);
+            if let Some((at, repr, reason, to)) = self.bound_draw(id) {
+                let reason = reason.as_deref();
+                repr.decode(at, Source::Draw { reason }, &start.into(), to, stmts);
+            }
             start += self.slots_len(id);
         }
     }
@@ -740,6 +822,13 @@ impl EntryItem<'_> {
         let mut outbox = self.entry.outbox.iter();
         for action in &self.transition.body {
             match action {
+                Action::Draw(id) => {
+                    if self.entry.on_demand.is_some()
+                        && let Some((at, repr, reason, to)) = self.bound_draw(*id)
+                    {
+                        take(at, repr, reason.as_deref(), to, stmts);
+                    }
+                }
                 Action::Compute(id) => {
                     let lowering = Lowering {
                         program: self.program,

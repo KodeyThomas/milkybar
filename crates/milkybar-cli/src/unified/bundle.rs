@@ -324,6 +324,7 @@ impl Bundle {
                 })
                 .collect(),
             draw_lens: self.draws.clone(),
+            draw_sites: HashMap::new(),
             global_lines: global
                 .flat_map(|s| own_rejections(&s.manifest).map(|tag| s.reject_line(tag)))
                 .collect(),
@@ -880,6 +881,7 @@ impl Bundle {
             outbox,
             outbox_len,
             draws,
+            on_demand: None,
         })
     }
 }

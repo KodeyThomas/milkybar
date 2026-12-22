@@ -233,11 +233,13 @@ impl Tracker<'_> {
         self.released.clear();
         let (sequence, global) = (self.sequence, self.global);
         for t in &sequence.transitions {
-            for &id in &t.draws {
-                self.uniform[sequence.draws[id]] = true;
-            }
             for action in &t.body {
                 match *action {
+                    Action::Draw(id) => {
+                        if let Some(binding) = sequence.draws[id].binding() {
+                            self.uniform[binding] = true;
+                        }
+                    }
                     Action::Compute(id) => self.compute(t.role, id)?,
                     Action::Send(id) => self.send(id)?,
                 }

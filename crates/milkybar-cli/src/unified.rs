@@ -1015,6 +1015,7 @@ impl Compiler<'_> {
             schedule: direct.session(),
             entries: entries.collect(),
             draw_lens: direct.draws.iter().map(|d| d.len).collect(),
+            draw_sites: direct.draw_sites().collect(),
             global_lines: global.map(|tag| line(tag).to_string()).collect(),
         };
         let run = runnable.run(profile, seed);
@@ -1048,10 +1049,12 @@ impl Compiler<'_> {
     fn build_protocol(
         &self,
         report: &mut Report,
-        unlowered: Vec<Finding>,
+        mut unlowered: Vec<Finding>,
         profile: &Profile,
         out: &Path,
     ) {
+        let recordable = self.direct.map_or(Ok(()), Direct::recordable);
+        unlowered.extend(recordable.err().map(source_finding));
         let mut lowering = Lowering::new(&self.checked.program, profile, unlowered);
         let artifacts = self.protocol(&mut lowering);
         if !lowering.settle(report, self.sources) {

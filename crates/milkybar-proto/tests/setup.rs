@@ -1327,7 +1327,7 @@ fn sends_the_same(text: &str) -> Outcome {
     };
     let plan = program.plan().unwrap();
     let secret: Vec<_> = (plan.sequence.draws.iter())
-        .map(|&binding| plan.flow.labels[binding].secret)
+        .map(|drawn| plan.flow.labels[drawn.binding().unwrap()].secret)
         .collect();
     if !secret.contains(&true) {
         return Outcome::Sent;
@@ -1533,4 +1533,199 @@ fn e3_a_public_value_is_sent_beside_a_secret_of_the_same_type() {
         role B { knows A.x; } step s { A { let on = true; } } }";
     let (session, taken) = run(source);
     assert_eq!(session.sent[0].as_ref(), Some(&taken[0].1));
+}
+
+fn coins(after: &str) -> String {
+    format!(
+        "protocol P {{ role A {{ let base = random(u8); }} role B {{}} role C {{ let c = random(u8); }}
+            step s {{
+                A {{
+                    let first = random(bool);
+                    let mut total = 0u64;
+                    for i in 0..3 {{
+                        let coin = random(u8);
+                        if coin < 100 {{
+                            let extra = random(u16);
+                            total = total + extra as u64;
+                        }} else if coin == 255 {{
+                            let never = random(UInt<512>);
+                        }}
+                        {after}
+                        total = total + coin as u64;
+                    }}
+                    let last = random(u32);
+                }}
+                A -> B: total;
+                A -> B: last;
+            }}
+            step t {{ C {{ let d = random(u64); }} C -> B: d; }} }}"
+    )
+}
+
+#[test]
+fn c168_a_skipped_draw_takes_nothing_from_the_stream() {
+    let source = coins("");
+    let program = program(&source);
+    let direct = program.direct().unwrap().unwrap();
+    let vars: Vec<_> = direct.draws.iter().map(|d| (&*d.var, d.len)).collect();
+    let sites = [
+        ("base", 1),
+        ("c", 1),
+        ("first", 1),
+        ("coin", 1),
+        ("extra", 2),
+        ("never", 64),
+        ("last", 4),
+        ("d", 8),
+    ];
+    assert_eq!(vars, sites);
+    let [_, entry] = &direct.roles[0].entries[..] else {
+        panic!("{:?}", direct.roles[0].entries)
+    };
+    assert_eq!(entry.on_demand, Some(DRAW_LEN * (1 + 3 * 2 + 1)));
+
+    let (session, taken) = run(&source);
+    assert_eq!(session.aborted, [None, None, None]);
+    let mut stream = Sha256CtrDrbg::new(SEED);
+    let mut expected = Vec::new();
+    let mut next = |id: usize| {
+        let mut bytes = vec![0; sites[id].1];
+        stream.fill_bytes(&mut bytes);
+        expected.push((id, bytes.clone()));
+        bytes
+            .iter()
+            .fold(0, |value, &byte| value << 8 | u64::from(byte))
+    };
+    for id in 0..3 {
+        next(id);
+    }
+    let mut total = 0;
+    let mut extras = 0;
+    for _ in 0..3 {
+        let coin = next(3);
+        if coin < 100 {
+            extras += 1;
+            total += next(4);
+        }
+        total += coin;
+    }
+    let (last, d) = (next(6), next(7));
+    assert!((1..3).contains(&extras), "the seed takes both branches");
+    assert_eq!(taken, expected);
+    let sent = [
+        &total.to_be_bytes()[..],
+        &last.to_be_bytes()[4..],
+        &d.to_be_bytes(),
+    ];
+    assert_eq!(session.sent, sent.map(|bytes| Some(bytes.to_vec())));
+}
+
+#[test]
+fn c168_a_rejected_entry_keeps_only_the_draws_it_made() {
+    let (_, all) = run(&coins(""));
+    let (session, taken) = run(&coins("assert i != 1;"));
+    assert!(matches!(session.aborted[0], Some(Abort::Rejected(site))
+        if site.kind == milkybar_proto::AssertKind::Protocol));
+    assert_eq!(session.sent[0], None);
+    let ids: Vec<_> = taken.iter().map(|(id, _)| *id).collect();
+    let made = ids.len() - 1;
+    assert_eq!(ids.last(), Some(&7));
+    assert_eq!(ids[..made].iter().filter(|&&id| id == 3).count(), 2);
+    assert_eq!(taken[..made], all[..made]);
+    let bytes: Vec<u8> = taken.into_iter().flat_map(|(_, bytes)| bytes).collect();
+    let mut stream = vec![0; bytes.len()];
+    Sha256CtrDrbg::new(SEED).fill_bytes(&mut stream);
+    assert_eq!(bytes, stream);
+}
+
+#[test]
+fn an_empty_loop_draws_nothing_and_a_blocked_entry_neither() {
+    let source = "protocol P { role A {} role B {}
+        step s { A { for i in 3..3 { let x = random(u8); } let on = true; } A -> B: on;
+            B { if on { let y = random(u8); } } } }";
+    let program = program(source);
+    let (session, taken) = run_with(&program, &|_, bytes| Some(bytes.to_vec()));
+    assert_eq!(session.unwrap().aborted, [None, None]);
+    assert_eq!(taken.iter().map(|t| t.0).collect::<Vec<_>>(), [1]);
+    for delivered in [None, Some(vec![2])] {
+        let (session, taken) = run_with(&program, &move |_, _| delivered.clone());
+        assert!(session.unwrap().aborted[1].is_some());
+        assert!(taken.is_empty(), "{taken:?}");
+    }
+}
+
+#[test]
+fn a_draw_in_a_statement_has_the_value_of_one_in_a_binding() {
+    let wide = "116861031711507117942968879996637373555345612423250313509121155759695164604417
+        by { 2^240: 5, 3^2: 5, 7349: 2 }";
+    for (ty, zero) in [
+        ("bool", "false"),
+        ("u8", "0"),
+        ("u256", "0"),
+        ("i64", "0"),
+        ("UInt<512>", "0"),
+        ("Int<512>", "0"),
+        ("[u8; 5]", "[0; 5]"),
+        ("Small", "0"),
+        ("Wide", "0"),
+        ("Id", "Id(0)"),
+    ] {
+        let source = |body: &str| {
+            format!(
+                "field Small = 17; field Wide = {wide}; type Id = distinct u32;
+                 protocol P {{ role A {{}} role B {{}}
+                    step s {{ A {{ let mut v: {ty} = {zero}; {body} let after = random(u16); }}
+                        A -> B: v; A -> B: after; }} }}"
+            )
+        };
+        let drawn = format!("let x = random({ty}); v = x;");
+        let (plain, _) = run(&source(&drawn));
+        let (nested, _) = run(&source(&format!("if true {{ {drawn} }}")));
+        assert_eq!(nested.sent, plain.sent, "{ty}");
+        assert!(nested.sent.iter().all(Option::is_some), "{ty}");
+    }
+}
+
+#[test]
+fn e10_a_secret_never_decides_whether_a_statement_draws() {
+    leaks(
+        "protocol P { role A { secret k = random(bool); } role B {}
+            step s { A { if k { let x = random(u8); } } } }",
+    );
+}
+
+#[test]
+fn altered_draws_of_a_statement_fail_validation() {
+    use milkybar_proto::plan::{Drawn, Plan};
+    let program = program(&coins(""));
+    let plan = program.plan().unwrap();
+    let check = |plan: &Plan| plan.validate("setup.mb", program.checked());
+    assert!(check(plan).is_ok());
+    let entry = |p: &mut Plan| -> usize {
+        let found = p
+            .sequence
+            .transitions
+            .iter()
+            .position(|t| t.on_demand.is_some());
+        found.unwrap()
+    };
+    let cases: [fn(&mut Plan, usize); 5] = [
+        |p, entry| p.sequence.transitions[entry].on_demand = None,
+        |p, entry| p.sequence.transitions[entry].on_demand = Some(DRAW_LEN),
+        |p, entry| {
+            p.sequence.transitions[entry].draws.pop();
+        },
+        |p, _| p.sequence.draws.swap(3, 4),
+        |p, _| {
+            if let Drawn::Local { name, .. } = &mut p.sequence.draws[3] {
+                name.push('x');
+            }
+        },
+    ];
+    for (case, alter) in cases.into_iter().enumerate() {
+        let mut altered = plan.clone();
+        let entry = entry(&mut altered);
+        alter(&mut altered, entry);
+        assert!(check(&altered).is_err(), "{case}");
+    }
 }

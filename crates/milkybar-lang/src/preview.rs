@@ -23,7 +23,7 @@ use crate::ir::{Builtin, FieldFn};
 use crate::module::{canonical, names_in, relative};
 use crate::span::{Diagnostic, SourceMap, Span};
 use crate::wide::DEFAULT_INTEGER_BITS;
-use crate::{RESULT, USIZE, check as checker, codes, constant, ir};
+use crate::{RESULT, USIZE, check as checker, codes, constant, draws, ir};
 
 pub use group::GroupLine;
 pub use layout::{Unformatted, format};
@@ -970,7 +970,13 @@ impl<R: FnMut(&str) -> Option<String>> Loader<R> {
     ) {
         let outer = scope.locals.len();
         for stmt in &mut block.stmts {
+            let first = self.draws.len();
             self.link(stmt, scope, caller, ops);
+            if let Stmt::Let { value, .. } = stmt {
+                for draw in &mut self.draws[first..] {
+                    draw.site.get_or_insert(value.span());
+                }
+            }
         }
         scope.locals.truncate(outer);
     }
@@ -993,7 +999,11 @@ impl<R: FnMut(&str) -> Option<String>> Loader<R> {
                 if let Some(ty) = ty {
                     self.link_type(ty, *span, scope, false);
                 }
-                self.link_expr(value, scope, caller, ops);
+                if let Some((ty, at)) = draws::written_type(value) {
+                    self.link_type(ty, at, scope, false);
+                } else {
+                    self.link_expr(value, scope, caller, ops);
+                }
                 scope.locals.push(name.clone());
             }
             Stmt::Assign { place, value, .. } => {
@@ -1825,7 +1835,7 @@ impl<R: FnMut(&str) -> Option<String>> Loader<R> {
 
 fn cannot_draw(at: Span) -> Diagnostic {
     Diagnostic::error(codes::EFFECT, "`random` cannot draw here", at).with_help(
-        "a draw is the complete initializer of a binding in a role or in its part of a step",
+        "a draw is the complete initializer of a `let` in a step, or of a binding in a role",
     )
 }
 
