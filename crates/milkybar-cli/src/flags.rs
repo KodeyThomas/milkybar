@@ -271,13 +271,23 @@ const COMMANDS: &[Command] = &[
                 "evaluate the contracts of the functions called (with --unified)",
             ),
             opt(
+                "--events",
+                "FILE",
+                "replay the events in FILE on a protocol with handlers (with --unified)",
+            ),
+            opt(
+                "--event-limit",
+                "N",
+                "events to dispatch before the run is incomplete (with --events, default 10000)",
+            ),
+            opt(
                 "--project",
                 "FILE",
                 "take root and options from project FILE; the operand is a target (with --unified)",
             ),
         ],
         shared: &[],
-        notes: "Run the protocol's lowered roles on the VM, one session on concrete values, and check\nevery assert. Exits 1 if one fails or a role traps, 3 if the VM runs out of gas.\n\nWith --unified: make every check of `check --unified`, lower and verify the root's\nprotocol, then run one session. `test` blocks do not run. Given a directory written by\n`build --unified`, validate the selected build and run it without its sources; --trace then\nis not available. --tamper delivers another value of the same type. A name that no step\nsends is an error. --seed fixes the values the roles draw. Without it, a seed is taken and\nprinted to stderr only if they draw. With --contracts a false `requires` or `ensures` clause\nrejects the entry like a false assert; a build directory keeps the mode it was built with.\nA successful run is not a protocol verdict.",
+        notes: "Run the protocol's lowered roles on the VM, one session on concrete values, and check\nevery assert. Exits 1 if one fails or a role traps, 3 if the VM runs out of gas.\n\nWith --unified: make every check of `check --unified`, lower and verify the root's\nprotocol, then run one session. `test` blocks do not run. Given a directory written by\n`build --unified`, validate the selected build and run it without its sources; --trace then\nis not available. --tamper delivers another value of the same type. A name that no step\nsends is an error. --seed fixes the values the roles draw. Without it, a seed is taken and\nprinted to stderr only if they draw. With --contracts a false `requires` or `ensures` clause\nrejects the entry like a false assert; a build directory keeps the mode it was built with.\n\nA protocol with handlers needs --events. The events run by tick and then in the order of the\nfile. No message is delivered by itself: each one that a handler sends is only printed.\nVerification runs after the last event. Exits 1 if a role rejects it, if an event is\nrejected or has no handler, or if events are left at --event-limit. --tamper,\n--drop and --trace need a protocol with steps.\nA successful run is not a protocol verdict.",
     },
     Command {
         group: Group::Protocols,
