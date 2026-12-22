@@ -39,6 +39,7 @@ Assert what the case expects, on the interpreter and the VM if the program runs.
 | direct | [milkybar-proto/tests/direct.rs](../../crates/milkybar-proto/tests/direct.rs), every session on the interpreter and on the VM under two profiles |
 | typed | [milkybar-proto/tests/typed.rs](../../crates/milkybar-proto/tests/typed.rs), every test and session on the interpreter and on the VM |
 | setup | [milkybar-proto/tests/setup.rs](../../crates/milkybar-proto/tests/setup.rs) |
+| messages | [milkybar-proto/tests/variants.rs](../../crates/milkybar-proto/tests/variants.rs), every session on the interpreter and on the VM |
 | cli | [milkybar-cli/tests/unified_cli.rs](../../crates/milkybar-cli/tests/unified_cli.rs), the built command |
 | project | [milkybar-cli/tests/unified/project.rs](../../crates/milkybar-cli/tests/unified/project.rs), the built command |
 | roots | [milkybar-cli/tests/unified_roots.rs](../../crates/milkybar-cli/tests/unified_roots.rs), a converted protocol against its legacy plan |
@@ -106,6 +107,7 @@ Assert what the case expects, on the interpreter and the VM if the program runs.
 | C157 | project `d6_7_the_file_sets_its_options_and_the_command_the_others` | |
 | C158 | project `d6_8_every_selected_target_runs_after_a_failure` | |
 | C159 | project `d6_9_json_needs_one_target_and_gives_its_stream` | |
+| C160 | messages `c160_option_and_result_have_fixed_indices` | |
 
 C09 and C19 replace a delivery in process, because the preview `run` has no option to change one. The stream reader for C57 to C59 is the test suite's own, because no command reads a stream.
 

@@ -373,6 +373,32 @@ fn an_instance_and_an_imported_enum_cross_a_message_and_a_state() {
 }
 
 #[test]
+fn c160_option_and_result_have_fixed_indices() {
+    let program = program(
+        "protocol P { role A {} role B {}
+           step s { A { let none: Option<u8> = Option::None; let some = Option::Some(7u8);
+               let ok: Result<u8, u16> = Result::Ok(7); let err: Result<u8, u16> = Result::Err(258); }
+             A -> B: none; A -> B: some; A -> B: ok; A -> B: err; }
+           verify B { assert none == Option::None && some == Option::Some(7);
+             assert ok == Result::Ok(7) && err == Result::Err(258); } }",
+    );
+    let run = on_both(&program, &[]);
+    assert_eq!(run.session().accepted, [false, true]);
+    let sent: [&[u8]; 4] = [
+        &[0, 0, 0, 0],
+        &[0, 0, 0, 1, 7],
+        &[0, 0, 0, 0, 7],
+        &[0, 0, 0, 1, 1, 2],
+    ];
+    for (message, bytes) in sent.into_iter().enumerate() {
+        assert_eq!(run.sent(message), bytes);
+        let run = on_both(&program, &[(message, &[0, 0, 0, 2])]);
+        let site = blocked_or_rejected(&run, 1);
+        assert_eq!(site.kind, AssertKind::Decode(message));
+    }
+}
+
+#[test]
 fn t2_an_option_and_a_result_cross_a_message() {
     let program = program(
         "type OrderId = distinct u64;
