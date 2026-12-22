@@ -408,6 +408,9 @@ struct Checker<'a, N> {
     const_budget_words: u64,
     max_integer_bits: u64,
 
+    /// Those of the catalog that this program loads.
+    groups: Vec<group::Group>,
+    /// That of the `group` line, while the roles of the protocol are checked.
     group: Option<group::Group>,
     counter: Option<usize>,
 }
@@ -466,6 +469,7 @@ impl<'a, N: Size> Checker<'a, N> {
             top_names: HashSet::new(),
             call_edges: HashMap::new(),
             const_budget_words: MAX_CONST_WORDS,
+            groups: Vec::new(),
             group: None,
             counter: None,
         }
@@ -476,6 +480,7 @@ impl<'a, N: Size> Checker<'a, N> {
         protocols: &[Protocol<ast::Stmt, ast::Type>],
     ) -> Result<Mixed<N>, Vec<Diagnostic>> {
         self.declare_items();
+        self.find_groups();
         if self.unsettled {
             return Err(self.errors);
         }
@@ -913,7 +918,7 @@ impl<'a, N: Size> Checker<'a, N> {
     }
 
     fn type_mismatch(&mut self, expected: &Type<N>, actual: &Type<N>, span: Span) {
-        let has_point = self.is_point(expected) || self.is_point(actual);
+        let has_point = self.is_catalog_point(expected) || self.is_catalog_point(actual);
         let has_distinct = [expected, actual]
             .into_iter()
             .any(|ty| matches!(ty, Type::Struct(id) if self.structs[*id].distinct));
@@ -1446,7 +1451,7 @@ impl<'a, N: Size> Checker<'a, N> {
             }
             Resolved::Free(f) => {
                 arity(self, f.name(), if f == FieldFn::Pow { 2 } else { 1 })?;
-                let scalar = self.group.map(group::Group::scalar);
+                let scalar = self.module_scalar(span);
                 let wanted = self.unsuffixed_type(&args[0], scalar.as_ref(), scope);
                 let x = self.check_expr(&args[0], wanted, scope, edges)?;
                 if f == FieldFn::Inv {
@@ -2941,7 +2946,7 @@ impl<'a, N: Size> Checker<'a, N> {
                 op: UnOp::Neg,
                 operand,
                 span,
-            } if self.denotes_point(operand, scope) => {
+            } if self.point_group(operand, scope).is_some() => {
                 self.negated_point(operand, *span, ExprFlow { scope, edges })?
             }
             ast::Expr::Unary { op, operand, span } => {
@@ -3604,8 +3609,10 @@ impl<'a, N: Size> Checker<'a, N> {
         expected: Option<Type<N>>,
         flow: ExprFlow<'_, N>,
     ) -> Option<ir::Expr<N>> {
-        if self.denotes_point(lhs, flow.scope) || self.denotes_point(rhs, flow.scope) {
-            return self.point_operator(op, lhs, rhs, span, flow);
+        let group =
+            (self.point_group(lhs, flow.scope)).or_else(|| self.point_group(rhs, flow.scope));
+        if let Some(group) = group {
+            return self.point_operator(group, op, lhs, rhs, span, flow);
         }
         if self.denotes_counter(lhs, flow.scope) || self.denotes_counter(rhs, flow.scope) {
             return self.counter_operator(op, (lhs, rhs), span, flow);

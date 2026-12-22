@@ -368,6 +368,55 @@ fn m21_a_secp256k1_protocol_matches_the_legacy_protocol_and_the_oracle() {
     every_protocol_matches(over_secp256k1);
 }
 
+const ROUNDS: &str = "protocol P {
+    group G = Ristretto255;
+    role A { secret x = random(Scalar); public X = pk(x); }
+    role B { knows A.X; }
+    step s {
+        A { nonce k = random(Scalar); let R = pk(k); } A -> B: R;
+        B { let c = random(Scalar); } B -> A: c;
+        A { let s = respond(k, c, x); } A -> B: s;
+        B { let ok = accepts(s, R, c, X); assert ok; }
+    }
+    verify B { assert accepts(s, R, c, X); assert accepts(s + 1, R, c, X); }
+}
+fn pk(s: Scalar) -> Point { return s * G; }
+fn respond(k: Scalar, c: Scalar, x: Scalar) -> Scalar { let cx = c * x; return k + cx; }
+fn accepts(s: Scalar, R: Point, c: Scalar, X: Point) -> bool {
+    let left = pk(s);
+    return left == R + c * X;
+}";
+
+#[test]
+fn n4_a_role_that_calls_functions_runs_as_if_it_held_their_bodies() {
+    let inlined = [
+        ("pk(x)", "x * G"),
+        ("pk(k)", "k * G"),
+        ("respond(k, c, x)", "k + c * x"),
+        ("accepts(s, R, c, X)", "s * G == R + c * X"),
+        ("accepts(s + 1, R, c, X)", "(s + 1) * G == R + c * X"),
+    ];
+    let inlined = (inlined.iter()).fold(ROUNDS.to_string(), |source, (call, body)| {
+        assert!(source.contains(call), "{call}");
+        source.replace(call, body)
+    });
+    let sources = [ROUNDS.to_string(), inlined];
+    for over_curve in [str::to_string, over_secp256k1 as fn(&str) -> String] {
+        let programs = sources.clone().map(|source| program(&over_curve(&source)));
+        let [called, written] = [&programs[0], &programs[1]].map(|p| p.direct().unwrap().unwrap());
+        assert_eq!(called.roles, written.roles);
+        let ends = |session: &Session<Site>| -> Vec<bool> {
+            session.aborted.iter().map(Option::is_none).collect()
+        };
+        for script in [&[][..], &[(3, &[0; 32][..])]] {
+            let [a, b] = [&called, &written].map(|direct| run(direct, None, script).session());
+            assert_eq!((&a.states, &a.sent), (&b.states, &b.sent));
+            assert_eq!((&a.accepted, ends(&a)), (&b.accepted, ends(&b)));
+            assert_eq!(ends(&a), [true, false], "the last assertion fails");
+        }
+    }
+}
+
 #[test]
 fn m21_the_secp256k1_identity_rejects_its_sender_and_reaches_nobody() {
     let step = "protocol P { group G = Ristretto255; role A { let on = true; } role B {}

@@ -20,9 +20,9 @@ struct Two { a: bool, b: bool }
 struct Pair { x: u8 }
 impl algebra::Additive for Pair {
     fn zero() -> Self { return Pair { x: 0u8 }; }
-    fn add(a: Self, b: Self) -> Self { let c = a; return c; }
+    fn add(a: Self, b: Self) -> Self { let mut c = a; return c; }
 }
-impl algebra::AdditiveGroup for Pair { fn neg(a: Self) -> Self { let b = a; return b; } }
+impl algebra::AdditiveGroup for Pair { fn neg(a: Self) -> Self { let mut b = a; return b; } }
 enum Opt { Some(bool), None }
 const K: u64 = 4;
 const TAG: Bytes<2> = b"ab";
@@ -34,7 +34,8 @@ fn twice(b: bool) -> bool { return is(is(b)); }
 fn front(b: Bytes<4>) -> Bytes<2> { return b[0..2]; }
 fn released(b: bool) -> bool { return declassify(b, "a test"); }
 fn opposite(b: bool) -> bool { return !b; }
-fn kept(b: bool) -> bool { let c = b; return c; }
+fn kept(b: bool) -> bool { let mut c = b; return c; }
+fn bound(k: Scalar) -> Point { let twice = k + k; let P = twice * G; return P; }
 fn check(b: bool) { assert b; }
 fn hidden<T>(x: T) -> secret T { return x; }
 fn guarded(b: bool) -> bool requires b { return b; }
@@ -376,6 +377,7 @@ fn a_program_of_engine_constructs_has_no_unrepresented_one() {
         "let v = hash(\"t\", x, G, b\"ab\"); let w = hash_scalar(\"c\", v, v[0..2]); let u = w * G;",
         "let v = twice(on); let w = same(x) + 1; let u = same(G); is(on); assert is(v);",
         "let v = released(x == 1); let w = guarded(on);",
+        "let v = bound(3); let w = bound(x);",
         "secret s = x + 1; nonce k = random(Scalar); public Y = k * G; let Bool = s + k;",
     ] {
         let source = protocol("knows B.X;", block, "assert X != G;", "goal secrecy A.x;");
@@ -510,7 +512,7 @@ fn an_error_that_is_no_leak_stays_fatal_beside_one() {
             "Alice -> Bob: x; reveal Alice -> Bob: one;",
         );
     let expected = [
-        ("L0460", "same::<Scalar>(0)"),
+        ("M0405", "same::<Scalar>(0)"),
         ("M0501", "x"),
         ("M0509", "one"),
     ];

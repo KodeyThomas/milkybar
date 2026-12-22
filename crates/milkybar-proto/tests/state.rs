@@ -2,7 +2,7 @@ mod common;
 
 use std::collections::BTreeMap;
 
-use common::session::{load, on_both, program, sessions, text};
+use common::session::{End, load, on_both, program, replayed, sessions, text};
 use milkybar_lang::{Diagnostic, codes};
 use milkybar_proto::AssertKind;
 use milkybar_proto::drive::{Abort, Session};
@@ -391,4 +391,42 @@ fn a_secret_field_needs_a_release_to_be_sent() {
         let error = refused(&source);
         assert_eq!((error.code, text(&source, error.span)), ("M0501", name));
     }
+}
+
+#[test]
+fn a_field_set_through_a_function_over_scalars_is_judged_as_its_body() {
+    let source = |body: &str| {
+        format!(
+            "fn id(a: Scalar) -> Scalar {{ return a; }}
+            fn mask(a: Scalar, m: Scalar) -> Scalar {{ let twice = a * m; return twice + a; }}
+            fn next(a: Scalar, m: Scalar) -> Scalar {{
+                let n = product(a, m); return n; }}
+            fn product(a: Scalar, m: Scalar) -> Scalar {{ return a * m + m; }}
+            fn pk(a: Scalar) -> Point {{ return a * G; }}
+            fn lift(a: Scalar) -> Point {{ let P = a * G; return P; }}
+            protocol P {{ group G = Ristretto255;
+                role A {{ secret x = random(Scalar);
+                    state public P: Point = G; state secret key: Scalar = 3; }}
+                role B {{}}
+                step s {{ A {{ nonce k = random(Scalar); {body} }} }} }}"
+        )
+    };
+    for (body, code, site) in [
+        ("set key = id(k);", "M0502", "id(k)"),
+        ("set key = mask(k, x);", "M0502", "mask(k, x)"),
+        ("set P = lift(x);", codes::BAD_SET, "lift(x)"),
+    ] {
+        let source = source(body);
+        let errors = load(&source).expect_err(body).diagnostics;
+        assert_eq!(errors[0].code, code, "{body}: {errors:?}");
+        assert_eq!(text(&source, errors[0].span), site, "{body}");
+    }
+    let program = program(&source(
+        "set P = pk(x); set key = next(key, x); assert key == 3 * x + x; assert P == x * G;",
+    ));
+    let run = replayed(&program, &[], &[7; 128]);
+    let End::Finished(session) = run.end else {
+        panic!("{run:?}");
+    };
+    assert!(session.aborted.iter().all(Option::is_none), "{session:?}");
 }

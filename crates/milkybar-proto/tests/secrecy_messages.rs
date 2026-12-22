@@ -511,8 +511,10 @@ fn a_function_that_returns_a_commitment_is_judged_as_its_body() {
     }
     let two = "fn commit(x: Bytes<32>, k: Bytes<32>) -> Bytes<32> {
         let h = hash(\"t\", x, k); return h; }";
+    only_unified(&source(two, "commit(x, k)", "Alice -> Bob: h;"), true, &[]);
+    only_unified(&source(two, "commit(x, k)", sends), true, &[("M0508", "k")]);
     only_unified(
-        &source(two, "commit(x, k)", "Alice -> Bob: h;"),
+        &source(two, "commit(x, x)", "Alice -> Bob: h;"),
         false,
         &[("M0501", "h"), ("M0507", "h")],
     );
@@ -523,8 +525,8 @@ fn a_function_that_returns_a_commitment_is_judged_as_its_body() {
     );
     only_unified(
         &source(two, "commit(x, k)", "reveal Alice -> Bob: h;"),
-        false,
-        &[("M0503", "h"), ("M0507", "h")],
+        true,
+        &[("M0509", "h")],
     );
     let public = "commit(b\"01234567890123456789012345678901\", hash(\"p\", b\"a\"))";
     only_unified(&source(two, public, "Alice -> Bob: h;"), true, &[]);
@@ -544,6 +546,232 @@ fn c108_a_refused_value_is_refused_at_each_send() {
             Alice -> Bob: s; Alice -> Bob: t; Alice -> Carol: t;
             Bob { let u = t + 1; } Bob -> Carol: u; } }";
     both(source, false, &[("M0502", "t"), ("M0502", "t")]);
+
+    let source = "fn pk(s: Scalar) -> Point { return s * G; }
+        protocol P { group G = Ristretto255;
+            role Alice { secret x: Scalar = 5; secret y: Scalar = 6; let X = pk(x); let Y = pk(y); } }";
+    only_unified(source, true, &[("M0506", "s * G")]);
+}
+
+const ROUNDS: &str = "{FNS}protocol P {
+    group G = Ristretto255;
+    group H = Ristretto255;
+    {INNER}role Alice {
+        secret x = random(Scalar);
+        public X = pk(x);
+        let Y = commit(3, pk(pk_scalar(1)));
+    }
+    role Bob { knows Alice.X; }
+    step first {
+        Alice { nonce k = random(Scalar); let R = pk(k); }
+        Alice -> Bob: R;
+        Bob { let c = random(Scalar); }
+        Bob -> Alice: c;
+    }
+    step second {
+        Alice { let s = respond(k, c, x); }
+        Alice -> Bob: s;
+        Bob { assert accepts(s, R, c, X); let ok = accepts(s, R, c, X); }
+    }
+    verify Bob { assert ok; }
+}";
+
+const FUNCTIONS: [(&str, &str); 5] = [
+    ("fn pk(s: Scalar) -> Point {", "s * G"),
+    ("fn pk_scalar(s: Scalar) -> Scalar {", "-(s + 1)"),
+    (
+        "fn commit(m: Scalar, P: Point) -> Point { let a = m * H; let b = pk(m) - P;",
+        "a + b",
+    ),
+    (
+        "fn respond(k: Scalar, c: Scalar, x: Scalar) -> Scalar { let cx = c * x;",
+        "k + cx",
+    ),
+    (
+        "fn accepts(s: Scalar, R: Point, c: Scalar, X: Point) -> Bool {
+            let left = pk(s); let right = R + c * X;",
+        "left == right",
+    ),
+];
+
+#[test]
+fn the_engine_input_has_every_call_expanded_as_in_the_legacy_protocol() {
+    let functions = |form: fn(&str) -> String| -> String {
+        let text = FUNCTIONS.map(|(head, value)| format!("{head} {} }}\n", form(value)));
+        text.concat()
+    };
+    let old = ROUNDS.replace("{FNS}", "");
+    let old = old.replace("{INNER}", &functions(str::to_string));
+    let new = functions(|value| format!("return {value};")).replace("Bool", "bool");
+    let new = ROUNDS.replace("{INNER}", "").replace("{FNS}", &new);
+    let program = load(&new).unwrap_or_else(|d| panic!("{new}: {d:?}"));
+    let input = without_spans(&program.plan().unwrap().engine_input);
+    assert_eq!(input, without_spans(&parser::parse_str(&old).unwrap()));
+    assert_eq!(found(&new), (true, Vec::new()));
+}
+
+#[test]
+fn e3_the_result_of_several_expressions_is_public_only_if_every_argument_is() {
+    let functions = "
+        fn direct(k: Scalar) -> Point { return k * G; }
+        fn bound(k: Scalar) -> Point { let P = k * G; return P; }
+        fn nested(k: Scalar) -> Point { return bound(k) + G; }
+        fn first(a: Scalar, b: Scalar) -> Scalar { let c = a; return c; }
+        fn mask(k: Scalar, x: Scalar) -> Scalar { let twice = 2 * x; return k + twice; }";
+    let source =
+        |value: &str, send: &str| alice("", &format!("let v = {value};"), send) + functions;
+    let (send, reveal) = ("Alice -> Bob: v;", "reveal Alice -> Bob: v;");
+    for value in [
+        "direct(k)",
+        "direct(x)",
+        "bound(one)",
+        "nested(one)",
+        "first(one, 2)",
+    ] {
+        only_unified(&source(value, send), true, &[]);
+        only_unified(&source(value, reveal), true, &[("M0509", "v")]);
+    }
+    for value in ["bound(k)", "nested(k)", "first(one, k)"] {
+        only_unified(&source(value, send), false, &[("M0501", "v")]);
+        only_unified(&source(value, reveal), false, &[("M0503", "v")]);
+    }
+    for value in ["bound(x)", "nested(x)", "first(one, x)", "first(x, one)"] {
+        only_unified(&source(value, send), false, &[("M0501", "v")]);
+        only_unified(&source(value, reveal), true, &[]);
+    }
+    only_unified(&source("mask(k, x)", send), true, &[]);
+    only_unified(&source("mask(k, x)", reveal), true, &[("M0509", "v")]);
+    let twice = source(
+        "mask(k, x); let w = mask(k, 3 * x)",
+        "Alice -> Bob: v; Alice -> Bob: w;",
+    );
+    only_unified(&twice, false, &[("M0502", "w")]);
+}
+
+#[test]
+fn an_inverse_of_zero_through_a_call_is_refused_where_it_is_inverted() {
+    let program = |value: &str| {
+        alice("", &format!("let v = {value};"), "")
+            + "fn my_inv(a: Scalar) -> Scalar { return inv(a); }
+               fn through(a: Scalar) -> Scalar { let b = -a; return my_inv(b); }"
+    };
+    for value in ["my_inv(0)", "through(0)"] {
+        only_unified(&program(value), false, &[("M0405", "a")]);
+    }
+    only_unified(&program("through(one)"), true, &[]);
+}
+
+fn with_library(root: &str, library: &str) -> Result<Program, Vec<Diagnostic>> {
+    compile("main.mb", |path| match path {
+        "main.mb" => Some(format!("import \"lib.mb\" as lib; {root}")),
+        "lib.mb" => Some(library.to_string()),
+        _ => module::std_file(path),
+    })
+    .map_err(|rejected| rejected.diagnostics)
+}
+
+#[test]
+fn m21_the_generator_of_another_module_is_not_one_of_the_protocol() {
+    let library = "pub fn base(k: Scalar) -> Point { return k * G; }
+        pub fn blind(k: Scalar) -> Point { return k * H; }
+        pub fn shifted(k: Scalar) -> Point { return k * (G + H); }
+        pub fn over(k: Scalar, X: Point) -> Point { return k * X; }
+        protocol L { group G = Ristretto255; group K = Ristretto255; group H = Ristretto255;
+            role A {} }";
+    let root = |call: &str, send: &str| {
+        let source = alice("", &format!("let v = lib::{call}(x);"), send);
+        source.replace(
+            "group G = Ristretto255;",
+            "group G = Ristretto255; group H = Ristretto255;",
+        )
+    };
+    let program = with_library(&root("base", "Alice -> Bob: v;"), library).unwrap();
+    let input = format!("{:?}", program.plan().unwrap().engine_input);
+    assert!(!input.contains(milkybar_core::ast::OPAQUE), "{input}");
+
+    let program = with_library(&root("blind", "Alice -> Bob: v;"), library).unwrap();
+    let plan = program.plan().unwrap();
+    let input = format!("{:?}", plan.engine_input);
+    assert!(input.contains(milkybar_core::ast::OPAQUE), "{input}");
+    assert!(!plan.unrepresented.is_empty(), "no goal can be decided");
+
+    for source in [
+        root("shifted", "Alice -> Bob: v;"),
+        root("base", "Alice -> Bob: v;").replace("lib::base(x)", "lib::over(x, G + H)"),
+        root("base", "Alice -> Bob: v;").replace("lib::base(x)", "lib::over(x, B)"),
+    ] {
+        let errors = with_library(&source, library).unwrap_err();
+        let codes: Vec<_> = errors.iter().map(|d| d.code).collect();
+        assert_eq!(codes, ["M0501"], "{source}: {errors:?}");
+    }
+}
+
+const RISTRETTO255: &str = "group G = Ristretto255;";
+const SECP256K1: &str = "group G = Secp256k1 encoding sec1_compressed hash sha256;";
+
+const OVER_SECP256K1: &str = "import \"std/groups/secp256k1.mb\" as g;
+    pub struct Box { inner: g::Scalar }
+    pub opaque struct Sealed { inner: u8 }
+    pub fn key(x: u8) -> g::Scalar { return g::Scalar::reduce(x as u256); }
+    pub fn point(x: u8) -> g::Point { return key(x) * g::Point::generator(); }
+    pub fn boxed(x: u8) -> Box { return Box { inner: key(x) }; }
+    pub fn sealed(x: u8) -> Sealed { return Sealed { inner: x }; }
+    pub fn digest(x: u8) -> Bytes<32> { return hash(\"t\", key(x)); }";
+
+fn sending(line: &str, value: &str) -> Result<Program, Vec<Diagnostic>> {
+    let root = format!(
+        "protocol P {{ {line} role A {{ let c = random(u8); let v = {value}; }} role B {{}}
+        step s {{ A -> B: v; }} }}"
+    );
+    with_library(&root, OVER_SECP256K1)
+}
+
+#[test]
+fn m25_a_role_holds_and_sends_the_values_of_another_group_without_a_theory() {
+    for line in ["", RISTRETTO255] {
+        for value in ["lib::key(c)", "lib::point(c)", "lib::boxed(c)"] {
+            let program = sending(line, value).unwrap_or_else(|d| panic!("{line} {value}: {d:?}"));
+            assert!(program.direct().is_ok(), "{line} {value}");
+            let plan = program.plan().unwrap();
+            assert!(!plan.unrepresented.is_empty(), "no goal can be decided");
+            let input = format!("{:?}", plan.engine_input);
+            for name in ["Scalar", "Point"] {
+                assert!(!input.contains(name), "{line} {value}: {input}");
+            }
+        }
+        let errors = sending(line, "lib::sealed(c)").unwrap_err();
+        assert_eq!(errors[0].code, codes::MISSING_IMPL, "{errors:?}");
+    }
+    for line in ["", RISTRETTO255, SECP256K1] {
+        let nested = format!(
+            "import \"std/groups/secp256k1.mb\" as g; protocol P {{ {line} role A {{}} role B {{}}
+            step s {{ A {{ let on = true; if on {{ let v = random(g::Scalar); assert v == v; }} }}
+                A -> B: on; }} }}"
+        );
+        let program = with_library(&nested, OVER_SECP256K1);
+        let program = program.unwrap_or_else(|d| panic!("{nested}: {d:?}"));
+        assert!(program.direct().is_ok(), "{nested}");
+    }
+}
+
+#[test]
+fn m21_y2_the_values_of_another_group_are_neither_mixed_nor_hashed() {
+    for (value, code) in [
+        ("G + lib::point(c)", codes::TYPE_MISMATCH),
+        ("lib::key(c) * G", codes::FIELD_MISMATCH),
+        ("hash(\"t\", lib::key(c))", codes::HASH_ARGS),
+        ("hash(\"t\", lib::point(c))", codes::HASH_ARGS),
+        ("lib::digest(c)", codes::HASH_ARGS),
+    ] {
+        let errors = sending(RISTRETTO255, value).unwrap_err();
+        assert_eq!(errors[0].code, code, "{value}: {errors:?}");
+        if code == codes::HASH_ARGS {
+            let errors = sending("", value).unwrap_err();
+            assert_eq!(errors[0].code, code, "{value}: {errors:?}");
+        }
+        let program = sending(SECP256K1, value).unwrap_or_else(|d| panic!("{value}: {d:?}"));
+        assert!(program.direct().is_ok(), "{value}");
+    }
 }
 
 const SCREEN: &str = "protocol Screen {
@@ -1161,4 +1389,52 @@ fn random_protocols_are_judged_as_their_legacy_twins() {
 fn a_misplaced_draw_belongs_to_the_secrecy_stage() {
     assert!(codes::is_secrecy("M0501") && codes::is_secrecy("M0509"));
     assert!(!codes::is_secrecy("M0405") && !codes::is_secrecy("M0601"));
+}
+
+#[test]
+fn a_commitment_bound_inside_a_function_is_judged_as_in_the_legacy_language() {
+    let protocol = |module: &str, own: &str, call: &str, send: &str| {
+        format!(
+            "{module} protocol P {{ group G = Ristretto255; {own}
+                role Alice {{ secret x = random(Scalar); nonce k = random(Scalar); }}
+                role Bob {{}}
+                step s {{ Alice {{ let h = {call}; }} {send} }} }}"
+        )
+    };
+    let commit = "fn commit(m: Scalar, r: Scalar) ->";
+    let unified = format!("{commit} Bytes<32> {{ let h = hash(\"t\", m, r); return h; }}");
+    let old = format!("{commit} Bytes {{ let h = hash(\"t\", m, r); h }}");
+    for (call, send, accepted) in [
+        ("commit(x, k)", "Alice -> Bob: h;", true),
+        ("commit(x, x)", "Alice -> Bob: h;", false),
+        ("commit(x, k)", "reveal Alice -> Bob: h;", true),
+        ("commit(x, x)", "reveal Alice -> Bob: h;", true),
+    ] {
+        let (new, old) = (
+            protocol(&unified, "", call, send),
+            protocol("", &old, call, send),
+        );
+        let (now, before) = (found(&new), legacy(&old));
+        assert_eq!(now, before, "{new}");
+        assert_eq!(now.0, accepted, "{new}");
+    }
+}
+
+#[test]
+fn a_hash_of_a_public_product_inside_a_function_keeps_the_hash_warning() {
+    let source = |body: &str| {
+        format!(
+            "fn tag(s: Scalar) -> Bytes<32> {{ {body} }}
+            protocol P {{ group G = Ristretto255;
+                role Alice {{ secret x = random(Scalar); }}
+                role Bob {{}}
+                step s {{ Alice {{ let h = tag(x); }} Alice -> Bob: h; }} }}"
+        )
+    };
+    only_unified(&source("return hash(\"t\", s * G);"), true, &[]);
+    only_unified(
+        &source("let X = s * G; return hash(\"t\", X);"),
+        false,
+        &[("M0501", "h"), ("M0507", "h")],
+    );
 }

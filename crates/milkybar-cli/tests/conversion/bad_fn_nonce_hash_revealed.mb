@@ -1,0 +1,29 @@
+// Expected: REJECTED by static analyzer after expansion (B1: hashing a
+// previously revealed nonce through a `fn` must still reject).
+protocol BadFnNonceHashRevealed {
+    group G = Ristretto255 encoding ristretto255 hash sha256;
+
+    fn id(x: Scalar) -> Scalar {
+        x
+    }
+
+    role Alice {
+        secret dummy = random(Scalar);
+    }
+    role Bob {}
+
+    step s1 {
+        Alice {
+            nonce k1 = random(Scalar);
+            nonce blind = random(Scalar);
+        }
+        reveal Alice -> Bob: k1;
+    }
+
+    step s2 {
+        Alice {
+            let c = hash("t", id(k1), dummy, blind);
+        }
+        Alice -> Bob: c;
+    }
+}

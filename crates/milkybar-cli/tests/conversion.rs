@@ -303,6 +303,36 @@ fn a_changed_example_fails_at_the_stage_that_changed() {
         ),
         ("schnorr.mb", "scan", "k + c * x", "c * x + k"),
         (
+            "bad_fn_inv_zero_param.mb",
+            "check",
+            "my_inv(0)",
+            "my_inv(1)",
+        ),
+        (
+            "bad_fn_nonce_reuse.mb",
+            "secrecy",
+            "return n + cs",
+            "return cs",
+        ),
+        (
+            "fn_macro_assert_dlog.mb",
+            "secrecy",
+            "assert pubkey(x) == P",
+            "let same = pubkey(x) == P",
+        ),
+        (
+            "fn_macro_assert_dlog.mb",
+            "run",
+            "let P = 42 * G",
+            "let P = 43 * G",
+        ),
+        (
+            "fn_macro_assert_dlog.mb",
+            "scan",
+            "return a == b",
+            "return b == a",
+        ),
+        (
             "groups/schnorr_secp256k1.mb",
             "check",
             "Prover -> Verifier: s",

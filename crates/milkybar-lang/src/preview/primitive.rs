@@ -290,10 +290,15 @@ impl<R: FnMut(&str) -> Option<String>> Loader<R> {
         scope: &Scope,
     ) -> Vec<(String, PrimitiveKind)> {
         let mut declared: Vec<(String, PrimitiveKind)> = Vec::new();
+        let is_helper = |name: &str| {
+            let mut functions = scope.names.functions.keys();
+            functions.any(|f| f.rsplit_once('.').is_some_and(|(_, helper)| helper == name))
+        };
         for line in &protocol.primitives {
             let (name, at) = &line.name;
             let is_taken = declared.iter().any(|(other, _)| other == name)
-                || scope.hash.as_ref() == Some(name);
+                || scope.hash.as_ref() == Some(name)
+                || is_helper(name);
             if !self.claim_declared(name, *at, "a primitive", is_taken, protocol, scope) {
                 continue;
             }

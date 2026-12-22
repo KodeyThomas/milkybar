@@ -106,7 +106,7 @@ fn run_and_vm_run_match_on_trace_and_static_errors() {
     );
     assert_eq!(run_trace, vm_trace);
 
-    let bad = "examples/bad_fn_inv_zero_param.mb";
+    let bad = "crates/milkybar-cli/tests/conversion/bad_fn_inv_zero_param.mb";
     let run_err = milkybar(&["run", bad, "--seed", seed]);
     let vm_err = milkybar(&["vm-run", bad, "--profile", "default", "--seed", seed]);
     assert_eq!(code(&run_err), 1);
@@ -142,7 +142,7 @@ fn vm_run_exits_3_on_gas_exhaustion() {
 
 #[test]
 fn run_maps_an_inv_zero_trap_to_its_protocol_line() {
-    let file = "examples/bad_fn_inv_zero_param.mb";
+    let file = "crates/milkybar-cli/tests/conversion/bad_fn_inv_zero_param.mb";
     let vm_run = ["vm-run", file, "--unchecked", "--profile", "default"];
     for (engine, args) in [
         ("vm", &["run", file, "--unchecked", "--engine", "vm"][..]),

@@ -16,85 +16,7 @@ import \"std/groups/ristretto255.mb\" as r;
 import \"std/groups/secp256k1.mb\" as k;
 ";
 
-const SCHNORR: &str = "import \"std/algebra.mb\" as algebra;
-field P = 23u256;
-field Zq = 11u256;
-opaque struct Element { value: P }
-fn member(value: P) -> Option<Element> {
-    if pow(value, 11u256) == 1 {
-        return Option::Some(Element { value: value });
-    }
-    return Option::None;
-}
-impl algebra::Equal for Element {
-    fn equal(a: Self, b: Self) -> bool { return a.value == b.value; }
-}
-impl algebra::Additive for Element {
-    fn zero() -> Self { return Element { value: 1 }; }
-    fn add(a: Self, b: Self) -> Self { return Element { value: a.value * b.value }; }
-}
-impl algebra::AdditiveGroup for Element {
-    fn neg(a: Self) -> Self { return Element { value: pow(a.value, 10u256) }; }
-}
-impl algebra::Module for Element {
-    type Scalar = Zq;
-    fn scale(k: Self::Scalar, x: Self) -> Self {
-        return Element { value: pow(x.value, Zq::value(k)) };
-    }
-}
-impl algebra::Group for Element {
-    fn generator() -> Self { return Element { value: 2 }; }
-}
-impl algebra::Codec for Element {
-    const SIZE: usize = P::SIZE;
-    fn encode(value: Self) -> Option<[u8; Self::SIZE]> { return P::encode(value.value); }
-    fn decode(wire: [u8; Self::SIZE]) -> Option<Self> {
-        return match P::decode(wire) {
-            Option::Some(value) => member(value),
-            Option::None => Option::None,
-        };
-    }
-}
-fn accepts<T: algebra::Group>(key: T, nonce: T, c: T::Scalar, s: T::Scalar) -> bool {
-    return s * T::generator() == nonce + c * key;
-}
-protocol Schnorr {
-    role Prover {
-        secret x = random(Zq);
-        public X = x * Element::generator();
-    }
-    role Verifier { knows Prover.X; }
-    step commit {
-        Prover {
-            nonce k = random(Zq);
-            let R = k * Element::generator();
-        }
-        Prover -> Verifier: R;
-    }
-    step challenge {
-        Verifier { let c = random(Zq); }
-        Verifier -> Prover: c;
-    }
-    step respond {
-        Prover { let s = k + c * x; }
-        Prover -> Verifier: s;
-    }
-    verify Verifier { assert accepts(X, R, c, s); }
-}
-test \"fixed transcript\" {
-    let g = Element::generator();
-    let x: Zq = 7;
-    let k: Zq = 3;
-    let c: Zq = 5;
-    let key = x * g;
-    let nonce = k * g;
-    assert(key.value == 13 && nonce.value == 8 && k + c * x == 5);
-    assert((k + c * x) * g == Element { value: 9 } && nonce + c * key == Element { value: 9 });
-    assert(accepts(key, nonce, c, k + c * x));
-    assert(!accepts(key, nonce, c, k));
-    assert(Element::encode(nonce) == Option::Some([8u8]));
-    assert(Element::decode([5u8]) == Option::None);
-}";
+const SCHNORR: &str = include_str!("../../../examples/unified/schnorr.mb");
 
 const TOY: &str = "field Fp = 43u256;
 field Zr = 11u256;
@@ -165,7 +87,7 @@ fn rejects_decode(program: &Program, message: usize, payload: &[u8]) {
 #[test]
 fn every_library_test_of_a_group_agrees_on_the_interpreter_and_the_vm() {
     for (module, tests) in [
-        ("std/algebra.mb", 3),
+        ("std/algebra.mb", 4),
         ("std/binary.mb", 2),
         ("std/curve.mb", 4),
         ("std/groups/ristretto255.mb", 11),
@@ -204,7 +126,17 @@ fn c65_a_module_of_the_schnorr_program_needs_its_additive_group() {
 
 #[test]
 fn c68_the_schnorr_program_over_a_declared_group_runs() {
-    passes(SCHNORR, 1);
+    let values = "test \"the values of the transcript\" {
+    let g = Element::generator();
+    let x: Zq = 7;
+    let k: Zq = 3;
+    let c: Zq = 5;
+    let key = x * g;
+    let nonce = k * g;
+    assert(key.value == 13 && nonce.value == 8 && k + c * x == 5);
+    assert((k + c * x) * g == Element { value: 9 } && nonce + c * key == Element { value: 9 });
+}";
+    passes(&format!("{SCHNORR}{values}"), 2);
     let program = program(SCHNORR);
     let run = transcript(&program, &[]);
     assert_eq!(run.session().accepted, [false, true]);

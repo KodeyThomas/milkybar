@@ -6,7 +6,7 @@ pub fn visit_block(block: &Block, visit: &mut impl FnMut(&Expr)) {
     }
 }
 
-fn visit_stmt(stmt: &Stmt, visit: &mut impl FnMut(&Expr)) {
+pub fn visit_stmt(stmt: &Stmt, visit: &mut impl FnMut(&Expr)) {
     match stmt {
         Stmt::Let { value, .. } | Stmt::Call(value) | Stmt::Assert { cond: value, .. } => {
             visit_expr(value, visit);

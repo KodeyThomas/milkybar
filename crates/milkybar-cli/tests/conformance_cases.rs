@@ -10,15 +10,12 @@ use milkybar_proto::plan::compile;
 
 const PAGE: &str = "10a-conformance.md";
 
-const REFUSED: &[(&str, &str, &str, &str)] = &[
-    (
-        "Role families",
-        "protocol P { role A {} ",
-        "role Worker[2] = Counting(desk = A);",
-        " }",
-    ),
-    ("Helpers", "fn f(", "x: Scalar", ") {}"),
-];
+const REFUSED: &[(&str, &str, &str, &str)] = &[(
+    "Role families",
+    "protocol P { role A {} ",
+    "role Worker[2] = Counting(desk = A);",
+    " }",
+)];
 
 type Test = (String, String);
 

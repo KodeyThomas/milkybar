@@ -16,11 +16,11 @@ The compiler owns type identity, resource accounting, effects and layout validat
 2. Introduce a checked-in standard library manifest with logical paths and source locations. Generate the embedded list deterministically from that manifest at build time. Reject duplicate, escaping and nonexistent paths. Track all changed inputs in Cargo and preserve offline builds.
 3. Package the counting example through the manifest. Test a local file with a conflicting name and retain explicit `std/` resolution. Preserve root-only test selection and existing legacy bundles.
 4. Once generics ship, generalize the collection length. Add vector, matrix and encoding modules only against concrete examples with specified dimensions, resource bounds and malformed-input behaviour.
-5. Add the mathematics library modules below. Use the [three complete programs](SPEC.md#three-complete-programs) as their importing programs.
+5. Add the mathematics library modules below. Use the [three complete programs](SPEC.md#three-complete-programs) as their importing programs. They are roots of the project in `examples/unified`, and a test compares them with the specification.
 
 | Module | Contents | Rules | Stage |
 |---|---|---|---|
-| `std/algebra.mb` | Interfaces, `Codec`, `multiply`, `power` | [M13](SPEC.md#traits-and-associated-items), [M19](SPEC.md#groups-and-curves), [M25](SPEC.md#canonical-encodings) | Traits (A6), extended by groups and pairings (A13) and structured messages (B2) |
+| `std/algebra.mb` | Interfaces, `Codec`, `sum`, `multiply`, `power` | [M13](SPEC.md#traits-and-associated-items), [M19](SPEC.md#groups-and-curves), [M25](SPEC.md#canonical-encodings) | Traits (A6), extended by groups and pairings (A13) and structured messages (B2) |
 | `std/linear.mb` | `Vector<T, N>`, `Matrix<T, R, C>` | [M8](SPEC.md#vectors-and-matrices), [M16](SPEC.md#operators-on-user-types) | Vectors and matrices (A9) |
 | `std/rational.mb` | `SignedInteger`, `Rational<I>` | [M6](SPEC.md#rings-and-fractions) | Rational numbers (A8) |
 | `std/encoding.mb` | `BigEndian<F>`, `LittleEndian<F>`, `decode_bytes` | [M25](SPEC.md#canonical-encodings) | Collections and codecs (D3) |

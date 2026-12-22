@@ -17,7 +17,7 @@ pub enum Curve {
 }
 
 impl Curve {
-    const ALL: [Self; 2] = [Self::Ristretto255, Self::Secp256k1];
+    pub(crate) const ALL: [Self; 2] = [Self::Ristretto255, Self::Secp256k1];
 
     pub fn named(name: &str) -> Option<Self> {
         Self::ALL.into_iter().find(|curve| curve.name() == name)
@@ -129,7 +129,11 @@ pub fn member(name: &str) -> Option<&str> {
 
 pub fn without_module(text: &str) -> String {
     let text = text.replace(&format!("{}::", super::counter::MODULE), "");
-    (Curve::ALL.into_iter()).fold(text, |text, curve| text.replace(&curve.item(""), ""))
+    let modules = Curve::ALL.map(|curve| curve.item(""));
+    if modules.iter().all(|module| text.contains(module)) {
+        return text;
+    }
+    (modules.iter()).fold(text, |text, module| text.replace(module, ""))
 }
 
 pub(super) fn name_as_written(error: &mut Diagnostic) {
@@ -150,6 +154,10 @@ pub fn is_line(constant: &str) -> bool {
 
 pub fn is_generator(constant: &str) -> bool {
     member(constant) == Some("GENERATOR") || is_line(constant)
+}
+
+pub fn is_derived_in_root(constant: &str, name: &str) -> bool {
+    constant.strip_prefix(DERIVED) == Some(name)
 }
 
 pub(super) fn constant(curve: Curve, index: usize, name: &str) -> String {

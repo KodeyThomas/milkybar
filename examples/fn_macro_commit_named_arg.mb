@@ -1,19 +1,15 @@
 // Expected: ACCEPTED (a named derived macro result passed to a `fn` that hashes
 // it stays the revealed committed binding; no spurious A-2/B-11 warning).
+
+fn tweak(m: Scalar) -> Scalar { return m + 1; }
+
+fn commit_msg(m: Scalar, r: Scalar) -> Bytes<32> { return hash("c", m, r); }
+
 protocol FnMacroCommitNamedArg {
     group Ristretto255 encoding ristretto255 hash sha256;
 
-    fn tweak(m: Scalar) -> Scalar {
-        m + 1
-    }
+    role A { secret x = random(Scalar); }
 
-    fn commit_msg(m: Scalar, r: Scalar) -> Bytes {
-        hash("c", m, r)
-    }
-
-    role A {
-        secret x = random(Scalar);
-    }
     role B {}
 
     step commit {
@@ -26,6 +22,7 @@ protocol FnMacroCommitNamedArg {
     }
 
     step open {
-        reveal A -> B: y, r;
+        reveal A -> B: y;
+        reveal A -> B: r;
     }
 }

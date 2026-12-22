@@ -9,11 +9,11 @@ use super::{Loader, Scope, counter, is_reserved};
 use crate::ast;
 use crate::contract::each_in_block;
 use crate::ir::{
-    BinOp, Block, Bound, Builtin, Contract, Expr, FuncDef, Labels, Program, Stmt, StructDef, Type,
-    expr_type,
+    BinOp, Block, Bound, Builtin, Contract, Expr, FieldDef, FuncDef, Labels, Program, Stmt,
+    StructDef, Type, expr_type,
 };
 use crate::span::{Diagnostic, Span};
-use crate::visit::{visit_block, visit_expr};
+use crate::visit::{visit_block, visit_expr, visit_stmt};
 use crate::{CONTENT, codes};
 
 pub(super) const NAMES: [&str; 2] = ["hash", "hash_scalar"];
@@ -123,9 +123,19 @@ pub(super) fn joined(items: impl IntoIterator<Item = Expr>, span: Span) -> Expr 
     joined.expect("a hash or a message has an operand")
 }
 
+fn curve_of(ty: &Type, fields: &[FieldDef], structs: &[StructDef]) -> Option<Curve> {
+    let name = match ty {
+        Type::Field(id) => &fields[*id].name,
+        Type::Struct(id) => &structs[*id].name,
+        _ => return None,
+    };
+    group::split_item(name).map(|(curve, _)| curve)
+}
+
 pub(super) struct Expansion<'a> {
     pub(super) suite: Suite,
     pub(super) primitives: &'a [PrimitiveLine],
+    fields: &'a [FieldDef],
     pub(super) structs: &'a [StructDef],
     pub(super) returns: HashMap<String, Type>,
     encoded: BTreeMap<usize, FuncDef>,
@@ -153,6 +163,15 @@ impl Expansion<'_> {
         else {
             return;
         };
+        let curves = args
+            .iter()
+            .filter_map(|arg| curve_of(&expr_type(arg), self.fields, self.structs));
+        if curves
+            .into_iter()
+            .any(|curve| Some(curve) != self.suite.curve)
+        {
+            return;
+        }
         let (args, ty, span) = (std::mem::take(args), ty.clone(), *span);
         *e = match *builtin {
             Builtin::Primitive(primitive) => self.primitive(primitive, args, ty, span),
@@ -280,6 +299,7 @@ pub fn expand<S, T>(mut program: Program, protocol: &Protocol<S, T>) -> Expanded
     let mut expansion = Expansion {
         suite: Suite::of(protocol),
         primitives: &protocol.primitives,
+        fields: &program.fields,
         structs: &program.structs,
         returns: (returns.filter(|_| !protocol.primitives.is_empty()))
             .map(|f| (f.name.clone(), f.ret.clone()))
@@ -363,6 +383,63 @@ pub fn hashing_functions(program: &Program) -> HashSet<String> {
             return hashing;
         }
     }
+}
+
+#[derive(Default)]
+struct Reached {
+    functions: Vec<Arc<str>>,
+    /// What takes a value of another group, with that value and the code for it.
+    foreign: Option<(&'static str, &'static str, Span)>,
+}
+
+impl Reached {
+    fn note(&mut self, e: &Expr, program: &Program, suite: Suite) {
+        match e {
+            Expr::Call { name, .. } if !self.functions.contains(name) => {
+                self.functions.push(name.clone());
+            }
+            Expr::Builtin {
+                builtin: builtin @ (Builtin::Hash | Builtin::Primitive(_)),
+                args,
+                ..
+            } if self.foreign.is_none() => {
+                let code = match builtin {
+                    Builtin::Hash => codes::HASH_ARGS,
+                    _ => codes::PRIMITIVE_OPERAND,
+                };
+                let foreign = args.iter().find(|arg| {
+                    curve_of(&expr_type(arg), &program.fields, &program.structs)
+                        .is_some_and(|curve| Some(curve) != suite.curve)
+                });
+                self.foreign = foreign.map(|arg| (builtin.name(), code, arg.span()));
+            }
+            _ => {}
+        }
+    }
+}
+
+pub fn refuse_operand_of_another_group<'a>(
+    program: &Program,
+    suite: Suite,
+    computations: impl IntoIterator<Item = &'a Stmt>,
+) -> Result<(), Diagnostic> {
+    let mut reached = Reached::default();
+    for stmt in computations {
+        visit_stmt(stmt, &mut |e| reached.note(e, program, suite));
+    }
+    let mut next = 0;
+    while let Some(name) = reached.functions.get(next) {
+        if let Some(function) = program.function(name) {
+            visit_block(&function.body, &mut |e| reached.note(e, program, suite));
+        }
+        next += 1;
+    }
+    reached.foreign.map_or(Ok(()), |(does, code, at)| {
+        let message = format!(
+            "a protocol cannot {does} a value of a group that its `group` line does not name"
+        );
+        Err(Diagnostic::error(code, message, at))
+    })
 }
 
 pub(super) fn refuse_without_suite(program: &Program, properties: Range<usize>) -> Vec<Diagnostic> {
@@ -479,7 +556,7 @@ impl<R: FnMut(&str) -> Option<String>> Loader<R> {
             return false;
         }
         let is_scalar = function == NAMES[1];
-        let curve = scope.group.as_ref().map(|group| group.curve);
+        let curve = scope.curve();
         let error = |code, message, at| Diagnostic::error(code, message, at);
         let refused = match (declared, args.first()) {
             (Some(declared), _) if is_scalar => {
