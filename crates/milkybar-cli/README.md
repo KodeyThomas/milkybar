@@ -283,7 +283,8 @@ flag selects the frontend once; a rejected root is never retried as a legacy fil
 `check` and `run` without it are unchanged, and the other four need it.
 `examples/unified` holds a one-file and a two-file root, `transfer.mb`, which sends
 integers, `checkout.mb`, which sends structures and arrays, `shares.mb`, which computes
-in a prime field, and `small_cap.mb`, which states a property.
+in a prime field, `small_cap.mb`, which states a property, and `raffle.mb`, whose roles
+draw random values and import each other's public ones.
 
 ```sh
 milkybar check examples/unified/approval.mb --unified --all --profile default
@@ -334,6 +335,24 @@ and never reduced. An overflow, a zero divisor, an index out of bounds or a narr
 other type is `unsupported` and named at its site. The parameters and result of a
 `pub fn` that is built or checked with `--all` must also have an entry layout, which a
 field, a struct parameter and an array of anything but `u8` do not.
+
+The body of a role holds `let`, `secret`, `public` and `nonce` bindings and
+`knows Role.name;` imports, which run once before the steps. `random(T)` is the complete
+initializer of such a binding, there or in a role's part of a step, and draws a `bool`, an
+integer or 1 to 64 bytes. `run` seeds the draws as the legacy `run` does: `--seed HEX`, or
+a seed from the OS, printed to stderr as `seed: 0x...`. A protocol without draws prints a
+seed only if `--seed` gives one. The transcript lists the sends of the steps, not the
+imports.
+
+The secrecy of messages is not checked yet, so these are refused at the send with `L0460`:
+
+- a value that depends on a draw or a secret, however it was computed;
+- any later value of a role that has asserted over a draw or a secret, or computed
+  something from a draw that can trap.
+
+If a role has stopped, the draws of its later entries are skipped and consume nothing. The
+legacy `run` takes every draw before the session starts, so the two can
+differ after a rejection.
 
 | Command | Stages | Selects |
 |---|---|---|
