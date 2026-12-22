@@ -1,0 +1,34 @@
+// Ground truth (derived by hand):
+//   Alice keeps a, b, c secret and reveals r1 = b + c and r2 = a*(b + c).
+//   Expected verdict — secrecy Alice.a: VIOLATED. The attacker divides the two
+//     revealed values: a = r2 * inv(r1). Both r1 and r2 are on the wire, so a is
+//     a one-division derivation away.
+//   Why this fixture exists: the scalar knowledge closure forms sums, scaled
+//     copies and pairwise products of observed rows, but never a quotient of one
+//     observed row by another. A completeness claim of the form "single generator
+//     and no hashes implies the closure is the complete attacker" is therefore
+//     false even at degree 1 in the target, because division is not modelled.
+//     Found in review of the default-deny design (#22, MILK-27 round 2); the
+//     secrecy fragment needs a quotient/divisibility condition, not just a
+//     degree bound.
+//   Classification: class (b) engine bug (closure lacks division).
+// Expected milkybar: check accepts; secrecy VIOLATED (a = r2 / r1, by an exact quotient step).
+protocol RatioCompositeDivisor {
+    group G = Ristretto255;
+
+    role Alice {
+        secret a = random(Scalar);
+        secret b = random(Scalar);
+        secret c = random(Scalar);
+        let r1 = b + c;
+        let r2 = a * (b + c);
+    }
+
+    role Bob {}
+
+    step send {
+        reveal Alice -> Bob: r1, r2;
+    }
+
+    goal secrecy Alice.a;
+}

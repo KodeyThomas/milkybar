@@ -1,0 +1,31 @@
+// Soundness: a verifier that accepts anything (`assert true`) proves nothing,
+// so the engine refuses to extract a witness from it and reports VIOLATED.
+// (Blank comment line keeps the line numbers stable for the docs page.)
+protocol VacuousVerify {
+    group G = Ristretto255 encoding ristretto255 hash sha256;
+
+    role Prover {
+        secret x = random(Scalar);
+        public X = x * G;
+    }
+
+    role Verifier {
+        knows Prover.X;
+    }
+
+    step prove {
+        Prover {
+            nonce k = random(Scalar);
+            let R = k * G;
+            let c = hash_scalar("schnorr-fs", X, R);
+            let s = k + c * x;
+        }
+        Prover -> Verifier: R, s;
+    }
+
+    verify Verifier {
+        assert true;
+    }
+
+    goal soundness Verifier accepts => knows Prover.x;
+}

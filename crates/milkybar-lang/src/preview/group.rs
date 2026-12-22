@@ -1,7 +1,6 @@
 use std::sync::LazyLock;
 
 use crate::ast::Expr;
-use crate::ir::ByteOrder;
 use crate::module::{compile_root, std_file};
 use crate::span::{Diagnostic, Span};
 use crate::types::Type;
@@ -53,13 +52,6 @@ impl Curve {
 
     pub fn item(self, name: &str) -> String {
         format!("{}::{name}", self.module())
-    }
-
-    pub fn scalar_order(self) -> ByteOrder {
-        match self {
-            Self::Ristretto255 => ByteOrder::Little,
-            Self::Secp256k1 => ByteOrder::Big,
-        }
     }
 
     pub fn scalar_draw_len(self) -> usize {
@@ -131,9 +123,8 @@ pub fn member(name: &str) -> Option<&str> {
 }
 
 pub fn without_module(text: &str) -> String {
-    (Curve::ALL.into_iter()).fold(text.to_string(), |text, curve| {
-        text.replace(&curve.item(""), "")
-    })
+    let text = text.replace(&format!("{}::", super::counter::MODULE), "");
+    (Curve::ALL.into_iter()).fold(text, |text, curve| text.replace(&curve.item(""), ""))
 }
 
 pub(super) fn name_as_written(error: &mut Diagnostic) {

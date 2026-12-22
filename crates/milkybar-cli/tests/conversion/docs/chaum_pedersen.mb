@@ -1,0 +1,54 @@
+// Chaum-Pedersen DLEQ proof: proves X = x*G and Y = x*H share the same secret x.
+// Adapted from examples/corpus/chaum_pedersen.mb; protocol body unchanged.
+// Note: Milkybar maps both declared generators G and H to the same Ristretto255
+// basepoint, so concretely X == Y and R1 == R2.
+// Expected milkybar: check accepts; secrecy HOLDS, soundness HOLDS, agreement VIOLATED.
+protocol ChaumPedersen {
+    group G = Ristretto255 encoding ristretto255 hash sha256;
+    group H = Ristretto255 encoding ristretto255 hash sha256;
+
+    role Prover {
+        secret x = random(Scalar);
+        public X = x * G;
+        public Y = x * H;
+    }
+
+    role Verifier {
+        knows Prover.X;
+        knows Prover.Y;
+    }
+
+    step commit {
+        Prover {
+            nonce k = random(Scalar);
+            let R1 = k * G;
+            let R2 = k * H;
+        }
+        Prover -> Verifier: R1, R2;
+    }
+
+    step challenge {
+        Verifier {
+            let c = random(Scalar);
+        }
+        Verifier -> Prover: c;
+    }
+
+    step respond {
+        Prover {
+            let s = k + c * x;
+        }
+        Prover -> Verifier: s;
+    }
+
+    verify Verifier {
+        assert s * G == R1 + c * X;
+        assert s * H == R2 + c * Y;
+    }
+
+    threat { sessions Prover = 1, Verifier = 1; network active; }
+
+    goal secrecy Prover.x;
+    goal soundness Verifier accepts => knows Prover.x;
+    goal agreement Verifier accepts with Prover on { X, Y, R1, R2, c, s };
+}

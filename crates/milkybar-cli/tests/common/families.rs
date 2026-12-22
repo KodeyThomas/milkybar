@@ -4,7 +4,7 @@ use milkybar_core::ast as proto;
 use milkybar_lang::ast as lang;
 
 use crate::common::{discover, repo_root};
-use crate::frontend::{settle, waits_for_scan};
+use crate::frontend::settle;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
 pub enum Family {
@@ -445,7 +445,7 @@ pub fn legacy_roots() -> (Vec<Root>, Vec<Root>) {
         .collect();
     for path in discover(&repo_root()) {
         let source = std::fs::read_to_string(repo_root().join(&path)).expect("example");
-        if settle(&path, &source).is_ok() && !waits_for_scan(&source) {
+        if settle(&path, &source).is_ok() {
             continue;
         }
         if path.starts_with("examples/lang/") {

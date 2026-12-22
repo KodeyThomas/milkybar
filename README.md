@@ -115,7 +115,7 @@ Read every verdict together with its printed model, bounds, and reason.
 | Check, run, or inspect implementation code | `milkybar lang <check\|run\|ir> <file.mb> [--bundle NAME] [--secrecy]` |
 | Test implementation roots on the VM | `milkybar lang test <file.mb>... [--profile P [--gas N]] [--interpreter]` |
 | Audit secret flow and `declassify` sites | `milkybar lang audit <file.mb>... [--secret FN.PARAM]...` |
-| Try the [unified language preview](crates/milkybar-cli/README.md#unified-language-preview---unified) | `milkybar <check\|test\|build\|run\|audit\|inspect> <file.mb> --unified ...` |
+| Try the [unified language preview](crates/milkybar-cli/README.md#unified-language-preview---unified) | `milkybar <check\|test\|build\|run\|scan\|audit\|inspect> <file.mb> --unified ...` |
 | Compile, run, or time-check lowered functions | `milkybar lower <compile\|run\|exec\|ct\|run-tests> ...` |
 
 On a terminal, output is coloured and laid out for reading; piped output and `--json` stay plain and stable for scripts. `--color <auto|always|never>` and `NO_COLOR` control colour, and `--full-values` prints points and scalars in full.

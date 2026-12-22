@@ -66,6 +66,9 @@ pub const UNKNOWN_GOAL: &str = "M0106";
 pub const NO_GROUP_VALUE: &str = "M0201";
 pub const UNKNOWN_SCHEME: &str = "M0202";
 pub const ONE_HASH: &str = "M0204";
+pub const BAD_STATE: &str = "M0225";
+pub const BAD_SET: &str = "M0226";
+pub const COUNTER_OP: &str = "M0227";
 pub const UNKNOWN_HOLDER: &str = "M0304";
 pub const GOAL_TYPES: &str = "M0401";
 pub const HASH_ARGS: &str = "M0404";
@@ -158,6 +161,9 @@ pub const ALL: &[&str] = &[
     BAD_THREAT,
     UNKNOWN_GOAL,
     NO_GROUP_VALUE,
+    BAD_STATE,
+    BAD_SET,
+    COUNTER_OP,
     UNKNOWN_SCHEME,
     ONE_HASH,
     UNKNOWN_HOLDER,

@@ -9,8 +9,6 @@
 protocol NonceFold {
     group G = Ristretto255 encoding ristretto255 hash sha256;
 
-    threat { sessions B = 2; interleave; }
-
     role B {
         secret xb = random(Scalar);
         public XB = xb * G;
@@ -31,7 +29,7 @@ protocol NonceFold {
             let RB = kb * G;
             let sb = kb + hash_scalar("sig-b", XB, RB) * xb;
         }
-        B -> A: RB, sb;
+        B -> A: RB; B -> A: sb;
     }
 
     step fold {
@@ -47,5 +45,6 @@ protocol NonceFold {
         assert sb * G == RB + hash_scalar("sig-b", XB, RB) * XB;
     }
 
+    threat { sessions B = 2; interleave; }
     goal soundness A accepts => knows B.xb;
 }

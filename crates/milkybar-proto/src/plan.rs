@@ -5,6 +5,7 @@ mod engine;
 mod flow;
 pub mod legacy;
 mod sequence;
+mod updates;
 mod walk;
 
 use milkybar_core::ast;
@@ -20,6 +21,7 @@ use milkybar_lang::{Bits, Diagnostic, SourceMap, Span, Type, codes, pretty_type}
 use crate::encoding::MAX_LEN;
 use crate::{DRAW_LEN, EntryKind, Origin, Ty, slots_len};
 pub use direct::{Direct, Malformed, Oversized, Repr, Site};
+pub use engine::as_written;
 pub use flow::Flow;
 pub use sequence::{Action, Binding, Drawn, Global, Lifetime, Message, Sequence, Transition};
 use sequence::{Builder, Phase};
@@ -34,7 +36,20 @@ pub struct Plan {
     pub flow: Flow,
     /// What the analyzer of the protocol language reads, with every called function inlined.
     pub engine_input: ast::Protocol,
+    /// Each construct whose meaning `engine_input` does not hold exactly, by source position. The
+    /// attack engine decides nothing about a protocol that has one.
+    pub unrepresented: Vec<Unrepresented>,
+    /// The secrecy errors, which only [`Program::with_leaks`] keeps.
+    pub leaks: Vec<Diagnostic>,
     pub warnings: Vec<Diagnostic>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Unrepresented {
+    /// A noun phrase in the terms of the source, such as "`!`" or "a loop".
+    pub construct: String,
+    /// May lie in an imported module, for the body of a function that the protocol calls.
+    pub span: Span,
 }
 
 #[derive(Debug)]
@@ -66,15 +81,37 @@ pub fn compile(
 
 impl Program {
     pub fn new(root: &str, sources: SourceMap, checked: Checked) -> Result<Self, Rejected> {
-        let plan = (checked.protocol.as_ref())
-            .map(|protocol| Plan::new(protocol, &checked.program))
-            .transpose();
-        let plan = plan.and_then(|plan| {
-            if let Some(plan) = &plan {
-                (plan.validate(root, &checked)).map_err(|error| vec![error])?;
-            }
-            Ok(plan)
-        });
+        let plan = Self::planned(root, &checked, false);
+        Self::with_plan(sources, checked, plan)
+    }
+
+    /// Like [`Self::new`], but accepts a program whose only errors are [`Plan::leaks`].
+    pub fn with_leaks(root: &str, sources: SourceMap, checked: Checked) -> Result<Self, Rejected> {
+        let plan = Self::planned(root, &checked, true);
+        Self::with_plan(sources, checked, plan)
+    }
+
+    fn planned(
+        root: &str,
+        checked: &Checked,
+        may_leak: bool,
+    ) -> Result<Option<Plan>, Vec<Diagnostic>> {
+        let Some(protocol) = &checked.protocol else {
+            return Ok(None);
+        };
+        let plan = Plan::new(protocol, &checked.program)?;
+        if !may_leak && !plan.leaks.is_empty() {
+            return Err(engine::in_order(plan.leaks, plan.warnings));
+        }
+        plan.validate(root, checked).map_err(|error| vec![error])?;
+        Ok(Some(plan))
+    }
+
+    fn with_plan(
+        sources: SourceMap,
+        checked: Checked,
+        plan: Result<Option<Plan>, Vec<Diagnostic>>,
+    ) -> Result<Self, Rejected> {
         match plan {
             Ok(plan) => Ok(Self {
                 sources,
@@ -101,6 +138,16 @@ impl Program {
     }
 
     pub fn direct(&self) -> Result<Option<Direct<'_>>, Vec<Diagnostic>> {
+        let direct = self.role_code()?;
+        let leaks = direct.as_ref().map_or_else(Vec::new, Direct::leaks);
+        if leaks.is_empty() {
+            Ok(direct)
+        } else {
+            Err(leaks)
+        }
+    }
+
+    fn role_code(&self) -> Result<Option<Direct<'_>>, Vec<Diagnostic>> {
         (self.plan.as_ref())
             .map(|plan| Direct::new(plan, &self.checked, &self.sources))
             .transpose()
@@ -115,9 +162,13 @@ fn invalid<T>(reason: impl std::fmt::Display, span: Span) -> Result<T, Diagnosti
     ))
 }
 
+fn source_type(program: &ir::Program, ty: &Type) -> String {
+    group::without_module(&pretty_type(program, ty))
+}
+
 fn repr(program: &ir::Program, ty: &Type, span: Span) -> Result<Repr, Diagnostic> {
     Repr::of(ty, program).or_else(|reason| {
-        let ty = group::without_module(&pretty_type(program, ty));
+        let ty = source_type(program, ty);
         invalid(format!("type `{ty}` {reason}"), span)
     })
 }
@@ -172,8 +223,12 @@ impl Plan {
             &origins,
         )
         .map_err(|error| vec![error])?;
-        let engine::Checked { input, warnings } =
-            engine::check(protocol, program, &declared, &flow.assignments)?;
+        let engine::Checked {
+            input,
+            unrepresented,
+            leaks,
+            warnings,
+        } = engine::check(protocol, program, &declared, &flow.assignments)?;
         Ok(Self {
             types: reprs.iter().map(Repr::storage).collect(),
             sequence,
@@ -181,6 +236,8 @@ impl Plan {
             reprs,
             flow,
             engine_input: input,
+            unrepresented,
+            leaks,
             warnings,
         })
     }
@@ -224,7 +281,15 @@ impl Plan {
                                     declare(program, &mut builder, &mut reprs, role, declaration)?
                                 }
                                 preview::Local::Compute(stmt) => {
-                                    compute(program, &mut builder, &mut reprs, role, stmt)?;
+                                    let lifetime = builder.lifetime();
+                                    compute(
+                                        program,
+                                        &mut builder,
+                                        &mut reprs,
+                                        role,
+                                        stmt,
+                                        lifetime,
+                                    )?;
                                     Origin::Let
                                 }
                             };
@@ -256,10 +321,12 @@ impl Plan {
                 builder.entry(role.id, verify.extent);
             }
             for stmt in &verify.asserts {
-                compute(program, &mut builder, &mut reprs, role.id, stmt)?;
+                let lifetime = builder.lifetime();
+                compute(program, &mut builder, &mut reprs, role.id, stmt, lifetime)?;
             }
         }
         let mut sequence = builder.finish();
+        updates::check(program, &sequence)?;
         let on_demand = (sequence.transitions.iter())
             .map(|t| on_demand(program, &sequence, &reprs, t))
             .collect::<Result<Vec<_>, _>>()?;
@@ -288,7 +355,9 @@ impl Plan {
             root,
             checked,
             bound: vec![false; s.bindings.len()],
-            mutable: vec![false; s.bindings.len()],
+            mutable: (s.bindings.iter())
+                .map(|binding| binding.lifetime == Lifetime::Persistent)
+                .collect(),
             sent: vec![false; s.messages.len()],
             received: vec![false; s.messages.len()],
             drawn: vec![false; s.draws.len()],
@@ -403,6 +472,7 @@ fn compute(
     reprs: &mut Vec<Repr>,
     role: usize,
     stmt: &Stmt,
+    lifetime: Lifetime,
 ) -> Result<(), Diagnostic> {
     let span = stmt.span();
     let entry = builder.entry(role, span);
@@ -433,7 +503,7 @@ fn compute(
     })?;
     if let Stmt::Let { name, ty, .. } = stmt {
         reprs.push(repr(program, ty, span)?);
-        builder.bind(entry, name, builder.lifetime(), span);
+        builder.bind(entry, name, lifetime, span);
     }
     builder.compute(entry, stmt.clone());
     Ok(())
@@ -466,9 +536,14 @@ fn declare(
     role: usize,
     declaration: &Declaration,
 ) -> Result<Origin, Diagnostic> {
+    let lifetime = if declaration.is_persistent() {
+        Lifetime::Persistent
+    } else {
+        builder.lifetime()
+    };
     let kind = match declaration {
         Declaration::Value { kind, stmt, .. } => {
-            compute(program, builder, reprs, role, stmt)?;
+            compute(program, builder, reprs, role, stmt, lifetime)?;
             kind
         }
         Declaration::Draw {
@@ -480,7 +555,7 @@ fn declare(
         } => {
             reprs.push(repr(program, ty, *span)?);
             let entry = builder.entry(role, *span);
-            let binding = builder.bind(entry, name, builder.lifetime(), *span);
+            let binding = builder.bind(entry, name, lifetime, *span);
             builder.draw(entry, binding);
             kind
         }
@@ -680,7 +755,7 @@ impl Check<'_> {
         if self.plan.reprs[binding] != bound || self.plan.types[binding] != bound.storage() {
             return invalid(format!("`{name}` changes type"), *span);
         }
-        self.mutable[binding] = *mutable;
+        self.mutable[binding] |= *mutable;
         self.write(t, binding, writes)
     }
 

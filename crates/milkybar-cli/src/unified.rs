@@ -2,6 +2,7 @@ mod bundle;
 pub mod project;
 mod property;
 mod report;
+mod scan;
 mod session;
 
 use std::borrow::Cow;
@@ -31,7 +32,7 @@ use milkybar_proto::AssertKind;
 use milkybar_proto::artifact::Artifacts;
 use milkybar_proto::encoding::Encoding;
 use milkybar_proto::manifest::{artifact_path, direct_to_json};
-use milkybar_proto::plan::{Direct, Oversized, Program};
+use milkybar_proto::plan::{Direct, Oversized, Program, Rejected};
 use milkybar_source::Stage;
 use milkybar_vm::verifier::{ISA_VERSION, RejectReason};
 use milkybar_vm::{Outcome, Profile, VerifiedArtifact};
@@ -273,20 +274,11 @@ impl<'a> Request<'a> {
     }
 
     fn fulfil(&self) -> i32 {
-        let input = crate::root::read_input(self.path, self.stdin_filename);
-        let display = self.stdin_filename.unwrap_or(if self.path == "-" {
-            crate::root::STDIN_DISPLAY
-        } else {
-            self.path
-        });
-        let root = crate::root::logical_root(display.to_string());
-        let started = Instant::now();
-        let loaded = input.map(|(_, text)| {
-            preview::check_within(&root, self.action.max_integer_bits(), |path| {
-                crate::root::module_text(&root, &text, path)
-            })
-        });
-        phase("check", started);
+        let (root, loaded) = load(
+            self.path,
+            self.stdin_filename,
+            self.action.max_integer_bits(),
+        );
         let stages = self.action.stages(loaded.as_ref().ok());
         let mut report = Report::begin(self.command, &root, stages, self.json);
         match loaded {
@@ -300,7 +292,33 @@ impl<'a> Request<'a> {
     }
 }
 
+/// The name of the root and its checked modules, or why it cannot be read.
+fn load(
+    path: &str,
+    stdin_filename: Option<&str>,
+    max_integer_bits: u64,
+) -> (String, Result<Loaded, String>) {
+    let input = crate::root::read_input(path, stdin_filename);
+    let display = stdin_filename.unwrap_or(if path == "-" {
+        crate::root::STDIN_DISPLAY
+    } else {
+        path
+    });
+    let root = crate::root::logical_root(display.to_string());
+    let started = Instant::now();
+    let loaded = input.map(|(_, text)| {
+        preview::check_within(&root, max_integer_bits, |path| {
+            crate::root::module_text(&root, &text, path)
+        })
+    });
+    phase("check", started);
+    (root, loaded)
+}
+
 pub fn main(cmd: &str, args: &Args) -> ! {
+    if cmd == "scan" {
+        scan::main(args);
+    }
     if let Some(file) = args.value("--project") {
         project::main(cmd, args, file);
     }
@@ -351,7 +369,11 @@ fn planned(d: Diagnostic) -> (Stage, Finding) {
     (preview::stage_after_parsing(d.code), source_finding(d))
 }
 
-fn analyse(root: &str, loaded: Loaded) -> Result<(Program, Findings), (SourceMap, Findings)> {
+fn analyse(
+    root: &str,
+    loaded: Loaded,
+    plan: fn(&str, SourceMap, Checked) -> Result<Program, Rejected>,
+) -> Result<(Program, Findings), (SourceMap, Findings)> {
     let stage = |d: &Diagnostic| loaded.stage(d);
     let stages: Vec<_> = match &loaded.checked {
         Ok(checked) => checked.program.warnings.iter().map(stage).collect(),
@@ -363,10 +385,11 @@ fn analyse(root: &str, loaded: Loaded) -> Result<(Program, Findings), (SourceMap
             let mut findings: Findings = staged(checked.program.warnings.clone()).collect();
             let leaks = secrecy::check(&checked.audited()).into_iter();
             findings.extend(leaks.map(|d| (Stage::Secrecy, source_finding(d))));
-            match Program::new(root, loaded.sources, checked) {
+            match plan(root, loaded.sources, checked) {
                 Ok(program) => {
-                    let warnings = program.plan().map_or(&[][..], |plan| &plan.warnings);
-                    findings.extend(warnings.iter().cloned().map(planned));
+                    let found = program.plan().into_iter();
+                    let found = found.flat_map(|plan| plan.leaks.iter().chain(&plan.warnings));
+                    findings.extend(found.cloned().map(planned));
                     Ok((program, findings))
                 }
                 Err(rejected) => {
@@ -409,7 +432,7 @@ fn unchecked_entry(mut finding: Finding) -> (Stage, Finding) {
 /// Everything that a `check` without `--all` finds, with the program if it could be planned and
 /// its sources otherwise.
 pub fn plain_check(root: &str, loaded: Loaded) -> (Result<Program, SourceMap>, Findings) {
-    match analyse(root, loaded) {
+    match analyse(root, loaded, Program::new) {
         Ok((program, mut findings)) => {
             let (_, unlowered) = role_entries(&program, &mut findings);
             findings.extend(unlowered.into_iter().map(unchecked_entry));
@@ -560,7 +583,7 @@ fn perform(report: &mut Report, action: &Action, contracts: bool, root: &str, lo
         return check(report, root, loaded);
     }
     let started = Instant::now();
-    let (program, mut findings) = match analyse(root, loaded) {
+    let (program, mut findings) = match analyse(root, loaded, Program::new) {
         Ok(analysed) => analysed,
         Err((sources, findings)) => {
             settle_analysis(report, findings, &sources);

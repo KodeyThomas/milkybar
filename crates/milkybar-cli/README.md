@@ -290,8 +290,9 @@ flag selects the frontend once; a rejected root is never retried as a legacy fil
 `examples/unified` holds a one-file and a two-file root, `transfer.mb`, which sends
 integers, `checkout.mb`, which sends structures and arrays, `shares.mb`, which computes
 in a prime field, `small_cap.mb`, which states a property, `raffle.mb`, whose roles
-draw random values and import each other's public ones, and `quorum.mb`, whose role and
-test call a function of the standard library.
+draw random values and import each other's public ones, `quorum.mb`, whose role and
+test call a function of the standard library, and `quota.mb`, whose role keeps a count for
+later sessions.
 
 ```sh
 milkybar check examples/unified/approval.mb --unified --all --profile default
@@ -513,7 +514,18 @@ fn first_two(a: u8, b: u8) -> Vec<u8, 2> {
 `xs[i]` and `xs[i] = v;` trap from the length on. A `Vec` and its length have one label, so a
 secret one cannot be indexed (`L0403`) or passed to `push` or `get` (`L0402`). `len` takes no `Vec`.
 
-A role has no persistent fields yet. `state` and `set` are `unsupported`.
+`state public name: type = value;` or `state secret ..` in the body of a role declares a
+persistent field, which keeps its value for the next session. `set name = value;` changes it in a
+step, also inside an `if`, and `set name[i] = value;` changes one element. Later reads see the new
+value, and it commits when the entry ends. An entry that rejects changes nothing. One entry can
+`set` a field once on each path (`M0226`). A public field takes public values, another role cannot
+import a field with `knows` (`M0225`), and no field keeps a nonce (`M0502`). `run` runs one session.
+
+`Counter` is a number below 2^64 for such a field, and needs no `group` line. It has `c + 1`, which
+rejects the entry at the maximum, the comparisons with another `Counter` and `be_bytes(c)`, its
+eight bytes as a `Bytes<8>`. A literal beside a `Counter` is one, and any other operation is
+`M0227`. A module function takes no `Counter`. An order such as `c < d` over a `state secret` one
+is refused before it runs (`L0405`), because its time depends on the secret.
 
 `bytes` is a buffer of any length, for functions, tests and constants: `b"\x01ab"`, `b[i]`,
 `b[lo..hi]`, `a + b`, `len(b)`, `==` and `b[i] = v;`. An index or a slice out of bounds traps.
@@ -544,7 +556,7 @@ Any other type is `unsupported` and named at its site. The parameters and result
 `pub fn` that is built or checked with `--all` must also have an entry layout, which a field,
 a `bytes`, a struct or `Bytes<N>` parameter and an array of anything but `u8` do not.
 
-The body of a role holds `let`, `secret`, `public` and `nonce` bindings and
+The body of a role holds `let`, `secret`, `public`, `nonce` and `state` bindings and
 `knows Role.name;` imports, which run once before the steps. `random(T)` is the complete
 initializer of such a binding, there or in a role's part of a step, and draws a `bool`, an
 integer of at most 512 bits, a value of a `field`, a `Bytes<N>` or `[u8; N]` of 1 to 64 bytes or a distinct type of one of
@@ -633,7 +645,7 @@ of a secret that is not a draw. An `assert` may read a secret, since its outcome
 the protocol of the root file. Check a file that it imports on its own to judge a protocol there.
 
 After the verification blocks a protocol can state a threat model and goals
-([rules J1 to J7](../../docs/single-language/SPEC.md#threats-and-goals)):
+([rules J1 to J10](../../docs/single-language/SPEC.md#threats-and-goals)):
 
 ```text
 threat { sessions Prover = 2, Verifier = 2; network active; }
@@ -643,11 +655,25 @@ goal agreement Verifier accepts with Prover on { X, R, c, s };
 ```
 
 `check` reports an unknown name, a goal that cannot be checked (`M0802`), different session counts
-(`M0801`) and secrecy of a `public` value (`M0803`). It decides no goal, and `scan` does not read
-unified roots yet. Goals change no run. The session counts do count for a `nonce` that a role
+(`M0801`) and secrecy of a `public` value (`M0803`). It decides no goal; [`scan --unified`](#scan-a-unified-root)
+does. Goals change no run. The session counts do count for a `nonce` that a role
 declares outside a step (`M0502`). `build` records the block and the goals. It refuses `interleave`,
-`rom programmable` and `never`, which its manifest cannot hold. A compromise `after step` and the
-goals `forward` and `healing` are not available.
+`rom programmable` and `never`, which its manifest cannot hold.
+
+A compromise can also start at a step:
+
+```text
+threat { network passive; corrupt Bob after step exchange; leak Alice.x after step exchange; }
+
+goal secrecy Alice.k forward;
+goal secrecy Alice.k forward after step exchange;
+goal secrecy Alice.new healing after step exchange;
+```
+
+`forward` asks whether the value survives a later leak of everything declared in the roles, and
+`healing` whether a role recovers after its corruption. `check` reports an unknown step (`M0304`)
+and a `healing` goal for a value that the role already holds when the step ends (`M0802`). `build`
+records `forward` and a timed `leak`. It refuses a timed `corrupt` and a goal that names a step.
 
 `run --tamper VAR` changes each message that a step sends as `VAR`, and `--drop VAR` withholds
 it. Both can be repeated, and work on a build as well:
@@ -707,6 +733,27 @@ With `--json`, `check`, `run`, `test` and `build` write JSON Lines v2 to stdout
 ([rules O4 to O6](../../docs/single-language/SPEC.md#unified-diagnostic-stream)) and
 progress to stderr. A usage error writes no stream. All six take `-` with
 `--stdin-filename`; imports resolve relative to that name.
+
+### Scan a unified root
+
+`scan FILE --unified` decides the goals of the root protocol. The options, the text, the `--json`
+lines and the [exit codes](#milkybar-scan-exit-codes) are those of a legacy root. It takes no
+`--project`.
+
+The errors `M0501` to `M0505`, and other secret flows in the generated code, do not stop a scan: the
+header counts them, and the attack that they permit is found and replayed. After any other error
+of `check`, `scan` prints the diagnostics, gives no verdict and exits 1.
+
+The engines read scalars, points, `Bytes<N>`, `Counter`, `bool`, the operations on them, their hashes
+and persistent fields of these types. If the protocol uses anything else, such as an integer, `!`,
+`if` or a mutable variable, every goal is `UNSUPPORTED`
+and the reason names the first such construct
+([K2](../../docs/single-language/SPEC.md#codes-for-the-label-checks)):
+
+```text
+  line 19: secrecy Client.x  UNSUPPORTED
+      no analysis exists for `!` at line 11
+```
 
 ### Integers above 256 bits
 

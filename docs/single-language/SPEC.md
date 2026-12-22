@@ -605,6 +605,7 @@ The changes below apply to the Schnorr program in [M26](#three-complete-programs
 | | The initializer of a `public` binding is not public | Initializer |
 | M0502, error | A masked or committed value is sent, with or without `reveal`, and a nonce that hides it was revealed, masked another binding or blinds another commitment that was sent. In a commitment these are the nonces passed by name. | Sent name |
 | | The first masked value of a nonce is sent, the nonce is declared at role level, and the threat model gives that role more than one session | Sent name |
+| | A `set` stores a value that depends on a nonce and is not the result of `hash` or `hash_scalar`, or a `let` copy of one. The field would keep the nonce for later sessions. | Stored value, or the whole `set` inside another statement |
 | M0502, warning | One name is the nonce argument of two `enc` calls in one role block, or in one role declaration. Report it once for that name and block. | That argument in the second call |
 | M0503, error | `reveal` names a nonce that masked a value | Sent name |
 | | `reveal` names another value that needs a release and contains a nonce that is unused or masked a value | Sent name |

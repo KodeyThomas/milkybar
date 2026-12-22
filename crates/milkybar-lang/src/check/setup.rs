@@ -96,9 +96,15 @@ impl<N: Size> Checker<'_, N> {
         edges: &mut Vec<Arc<str>>,
     ) -> Option<TypedItem<N>> {
         match item {
-            SetupItem::Declare(declaration) => self
-                .check_declaration(declaration, &mut scopes[role], edges)
-                .map(SetupItem::Declare),
+            SetupItem::Declare(declaration) => {
+                if declaration.is_persistent()
+                    && let Some(name) = bound_name(item)
+                {
+                    scopes[role].persistent.insert(name.to_string());
+                }
+                self.check_declaration(declaration, &mut scopes[role], edges)
+                    .map(SetupItem::Declare)
+            }
             SetupItem::Import {
                 owner,
                 name,
@@ -129,6 +135,7 @@ impl<N: Size> Checker<'_, N> {
         match declaration {
             Declaration::Value {
                 kind,
+                persistent,
                 name_span,
                 annotation,
                 stmt,
@@ -136,6 +143,7 @@ impl<N: Size> Checker<'_, N> {
                 let stmt = self.check_stmt(stmt, &ir::Type::Unit, scope, edges)?;
                 Some(Declaration::Value {
                     kind: *kind,
+                    persistent: *persistent,
                     name_span: *name_span,
                     annotation: *annotation,
                     stmt,
@@ -143,6 +151,7 @@ impl<N: Size> Checker<'_, N> {
             }
             Declaration::Draw {
                 kind,
+                persistent,
                 name,
                 name_span,
                 annotation,
@@ -177,6 +186,7 @@ impl<N: Size> Checker<'_, N> {
                 self.declare_once(scope, name, ty.clone(), *span);
                 Some(Declaration::Draw {
                     kind: *kind,
+                    persistent: *persistent,
                     name: name.clone(),
                     name_span: *name_span,
                     annotation: (annotation.as_ref()).map(|(_, at)| (ty.clone(), *at)),
@@ -189,7 +199,11 @@ impl<N: Size> Checker<'_, N> {
     }
 
     pub(super) fn check_drawn(&mut self, ty: &ir::Type<N>, span: Span) {
-        if ty.has_bytes(&self.structs) {
+        if self.is_counter(ty) {
+            let message = "a `Counter` cannot be drawn";
+            let error = Diagnostic::error(codes::COUNTER_OP, message, span);
+            (self.errors).push(error.with_help("start it from a literal, as in `Counter = 0`"));
+        } else if ty.has_bytes(&self.structs) {
             self.unbounded(ty, "drawn", span);
         } else if draw_len(ty, &self.structs, &self.fields).is_none() {
             let error = Diagnostic::error(
@@ -227,7 +241,12 @@ impl<N: Size> Checker<'_, N> {
     }
 
     fn declare_once(&mut self, scope: &mut Scope<N>, name: &str, ty: ir::Type<N>, span: Span) {
-        if !scope.declare(name, LocalInfo { ty, mutable: false }) {
+        let info = LocalInfo {
+            ty,
+            mutable: false,
+            span,
+        };
+        if !scope.declare(name, info) {
             self.errors.push(Diagnostic::error(
                 codes::DUPLICATE,
                 format!("`{name}` is already defined in this scope"),
@@ -261,6 +280,16 @@ fn importable(
         Some((_, SetupItem::Import { .. })) => refuse(format!(
             "`{from}` imports `{name}` itself; import it from the role that declares it"
         )),
+        Some((_, SetupItem::Declare(declaration))) if declaration.is_persistent() => {
+            Err(Diagnostic::error(
+                codes::BAD_STATE,
+                format!(
+                    "`{name}` is a persistent field of `{from}`, which changes between sessions"
+                ),
+                span,
+            )
+            .with_help("send its value in a step"))
+        }
         Some((
             _,
             SetupItem::Declare(Declaration::Value { kind, .. } | Declaration::Draw { kind, .. }),

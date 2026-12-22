@@ -1,0 +1,28 @@
+// Ground truth (derived by hand):
+//   False-alarm trap: the same nonce k is used in two point encodings R1 = k*G and
+//   R2 = k*G (so R1 == R2). This looks like nonce reuse, but there is no response
+//   equation combining k with a secret; both outputs are DLP images of k.
+//   secrecy Alice.k: HOLDS. The wire carries only points k*G; k is not a linear
+//   combination of observed scalars (there are none) and DLP is out of model.
+//   Note: the static analyzer's nonce hygiene only tracks linear affinely-masked sends
+//   and generator multiplications do not consume the nonce, so check accepts.
+// Expected milkybar: check accepts; secrecy HOLDS.
+protocol TrapNoncePointReuse {
+    group G = Ristretto255;
+
+    role Alice {
+        nonce k = random(Scalar);
+    }
+
+    role Bob {}
+
+    step publish {
+        Alice {
+            let R1 = k * G;
+            let R2 = k * G;
+        }
+        Alice -> Bob: R1, R2;
+    }
+
+    goal secrecy Alice.k;
+}

@@ -1,5 +1,5 @@
 use milkybar_lang::ir::{self, Builtin, Expr, FieldFn, expr_type};
-use milkybar_lang::preview::group;
+use milkybar_lang::preview::{counter, group};
 use milkybar_lang::{Bits, TARGET_ISA, Type};
 
 fn returns(program: &ir::Program, ty: &Type, output: &Type, fallible: bool) -> bool {
@@ -33,9 +33,13 @@ fn is_hash(program: &ir::Program, args: &[Expr], ty: &Type) -> bool {
         matches!(ty, Type::Struct(id) if (program.structs.get(*id))
             .is_some_and(|def| group::member(&def.name) == Some("Point")))
     };
+    let is_counter = |ty: &Type| {
+        matches!(ty, Type::Struct(id) if (program.structs.get(*id))
+            .is_some_and(|def| def.name == counter::TYPE))
+    };
     let is_hashed = |operand: &Expr| {
         let ty = expr_type(operand);
-        width(&ty).is_some() || is_scalar(&ty) || is_point(&ty)
+        width(&ty).is_some() || is_scalar(&ty) || is_point(&ty) || is_counter(&ty)
     };
     let [Expr::Bytes { value: tag, .. }, operands @ ..] = args else {
         return false;

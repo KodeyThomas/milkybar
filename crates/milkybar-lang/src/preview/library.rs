@@ -9,6 +9,10 @@ use crate::u256::U256;
 
 const HERE: Span = Span { start: 0, end: 0 };
 
+pub(super) const LINEAR: &str = "std/linear.mb";
+
+pub(super) const UNUSED: &str = "unused";
+
 /// A type that every module can name without an import.
 #[derive(Clone, Copy)]
 pub(super) struct Item {
@@ -281,6 +285,7 @@ fn variant(ty: &str, variant: &str, payload: Option<Expr>) -> Expr {
 
 fn assign(place: Place, value: Expr) -> Stmt {
     Stmt::Assign {
+        set: false,
         place,
         value,
         span: HERE,
