@@ -6,6 +6,7 @@ use milkybar_core::drbg::Sha256CtrDrbg;
 use milkybar_lang::U256;
 use milkybar_lang::contract::source_name;
 use milkybar_lang::ir::Blame;
+use milkybar_lang::preview::encodes_operand;
 use milkybar_lang::value::Value;
 use milkybar_lower::{Manifest, RejectTag, source_trap};
 use milkybar_proto::drive::{Abort, Schedule, Session, Stop};
@@ -83,11 +84,13 @@ impl Cause {
         match self {
             Self::Rejected { symbol, tag } => {
                 let unencodable = runnable.unencodable.get(&(symbol.as_str(), tag.tag));
-                if let Some(&message) = unencodable.filter(|_| tag.function == *symbol) {
-                    let var = &schedule.messages[message].var;
+                let unencodable = unencodable.filter(|_| tag.function == *symbol);
+                let sent = unencodable.map(|&id| format!("`{}`", schedule.messages[id].var));
+                let hashed = || encodes_operand(&tag.function).then(|| "a hash input".into());
+                if let Some(what) = sent.or_else(hashed) {
                     let encoding = schedule.backend.profile.encoding.spec().name;
                     let message = format!(
-                        "`{symbol}` rejected: `{var}` is the identity point, which `{encoding}` \
+                        "`{symbol}` rejected: {what} is the identity point, which `{encoding}` \
                          cannot encode"
                     );
                     return (Status::Failed, codes::UNENCODABLE, message);

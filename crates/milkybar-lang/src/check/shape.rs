@@ -203,6 +203,7 @@ impl<N: Size> Checker<'_, N> {
                 self.reinterpreted(&from, None)?
             }
             Resolved::Join => self.join_type(args, scope)?,
+            Resolved::Hash(curve) => self.digest_type(curve, span)?,
             Resolved::Free(f) => match self.known_type(args.first()?, scope)? {
                 Type::Field(id) => self.field_result(id, f, span)?,
                 _ => return None,

@@ -246,6 +246,167 @@ fn c107_a_reveal_without_need_is_a_warning() {
     }
 }
 
+fn committed(block: &str, sends: &str) -> String {
+    let block = format!("secret y = random(Scalar); {block}");
+    alice("", &block, sends)
+}
+
+#[test]
+fn k1_a_commitment_is_opened_by_its_nonce() {
+    let h = "let h = hash(\"t\", x, k);";
+    let send = "Alice -> Bob: h;";
+    for (block, sends, accepted, expected) in [
+        (h, send, true, &[][..]),
+        ("let h = hash_scalar(\"t\", x, k);", send, true, &[]),
+        (
+            "let h = hash(\"t\", x * y, k); let g = h;",
+            "Alice -> Bob: g;",
+            true,
+            &[],
+        ),
+        (
+            h,
+            "Alice -> Bob: h; reveal Alice -> Bob: k;",
+            true,
+            &[("M0508", "k")],
+        ),
+        (
+            h,
+            "Alice -> Bob: h; reveal Alice -> Bob: x; reveal Alice -> Bob: k;",
+            true,
+            &[],
+        ),
+        (
+            "let h = hash(\"t\", x, k + 0);",
+            send,
+            false,
+            &[("M0501", "h"), ("M0507", "h")],
+        ),
+        (
+            "let c = k; let h = hash(\"t\", x, c);",
+            send,
+            false,
+            &[("M0501", "h"), ("M0507", "h")],
+        ),
+        (
+            h,
+            "reveal Alice -> Bob: k; Alice -> Bob: h;",
+            false,
+            &[("M0502", "h")],
+        ),
+        (h, "reveal Alice -> Bob: h;", true, &[("M0509", "h")]),
+        ("let h = hash(\"t\", x * G, B, one);", send, true, &[]),
+    ] {
+        both(&committed(block, sends), accepted, expected);
+    }
+}
+
+#[test]
+fn c102_a_nonce_blinds_one_commitment() {
+    let late = |block: &str, sends: &str, name| {
+        both(&committed(block, sends), false, &[("M0502", name)]);
+    };
+    let h = "let s = k + x; let h = hash(\"t\", x, k);";
+    late(h, "Alice -> Bob: s; Alice -> Bob: h;", "h");
+    late(h, "Alice -> Bob: h; Alice -> Bob: s;", "s");
+    late(
+        "let g = hash(\"t\", x, k); let h = hash_scalar(\"u\", y, k);",
+        "Alice -> Bob: g; Alice -> Bob: h;",
+        "h",
+    );
+    late(
+        "let h = hash(\"t\", x, k);",
+        "reveal Alice -> Bob: k; Alice -> Bob: h;",
+        "h",
+    );
+    let other = "let g = hash(\"t\", x, k); let h = hash(\"t\", x, j);";
+    let sends = "Alice -> Bob: g; Alice -> Bob: h; Alice -> Carol: h;";
+    both(&committed(other, sends), true, &[]);
+}
+
+#[test]
+fn c104_a_reveal_never_opens_another_nonce() {
+    both(
+        &committed("let h = hash(\"t\", k);", "reveal Alice -> Bob: h;"),
+        false,
+        &[("M0503", "h")],
+    );
+    both(
+        &committed(
+            "let h = hash(\"t\", x, k, j + 0);",
+            "Alice -> Bob: h; reveal Alice -> Bob: k;",
+        ),
+        false,
+        &[("M0503", "k")],
+    );
+}
+
+#[test]
+fn c107_a_hash_of_a_secret_is_a_warning() {
+    let h = "let h = hash(\"t\", x);";
+    both(
+        &committed(h, "reveal Alice -> Bob: h;"),
+        true,
+        &[("M0507", "h")],
+    );
+    both(
+        &committed(h, "Alice -> Bob: h;"),
+        false,
+        &[("M0501", "h"), ("M0507", "h")],
+    );
+    both(
+        &committed(
+            "let h = hash(\"t\", x, y, k);",
+            "Alice -> Bob: h; reveal Alice -> Bob: k; reveal Alice -> Bob: x;",
+        ),
+        true,
+        &[("M0508", "k")],
+    );
+}
+
+#[test]
+fn a_function_that_returns_a_commitment_is_judged_as_its_body() {
+    let source = |function: &str, call: &str, sends: &str| {
+        format!(
+            "{function} protocol P {{ hash H = sha256;
+                role Alice {{ secret x = random(Bytes<32>); nonce k = random(Bytes<32>); }}
+                role Bob {{}}
+                step s {{ Alice {{ let h = {call}; }} {sends} }} }}"
+        )
+    };
+    let one = "fn commit(x: Bytes<32>, k: Bytes<32>) -> Bytes<32> { return hash(\"t\", x, k); }";
+    let sends = "Alice -> Bob: h; reveal Alice -> Bob: k;";
+    let direct = "H.hash(\"t\", x, k)";
+    only_unified(&source(one, "commit(x, k)", "Alice -> Bob: h;"), true, &[]);
+    for call in ["commit(x, k)", direct] {
+        only_unified(&source(one, call, sends), true, &[("M0508", "k")]);
+    }
+    let two = "fn commit(x: Bytes<32>, k: Bytes<32>) -> Bytes<32> {
+        let h = hash(\"t\", x, k); return h; }";
+    only_unified(
+        &source(two, "commit(x, k)", "Alice -> Bob: h;"),
+        false,
+        &[("M0501", "h"), ("M0507", "h")],
+    );
+    only_unified(
+        &source(two, "commit(x, x)", "reveal Alice -> Bob: h;"),
+        true,
+        &[("M0507", "h")],
+    );
+    only_unified(
+        &source(two, "commit(x, k)", "reveal Alice -> Bob: h;"),
+        false,
+        &[("M0503", "h"), ("M0507", "h")],
+    );
+    let public = "commit(b\"01234567890123456789012345678901\", hash(\"p\", b\"a\"))";
+    only_unified(&source(two, public, "Alice -> Bob: h;"), true, &[]);
+    only_unified(
+        &source(one, "commit(x, x)", "Alice -> Bob: h;"),
+        false,
+        &[("M0501", "h"), ("M0507", "h")],
+    );
+}
+
 #[test]
 fn c108_a_refused_value_is_refused_at_each_send() {
     let source = "protocol P { group G = Ristretto255;
@@ -654,12 +815,12 @@ fn k2_a_name_of_the_engine_is_an_ordinary_name() {
         (names.iter()).fold(source, |source, (from, to)| source.replace(from, to))
     };
     for names in [
-        &[("secret x", "secret hash"), ("(x ==", "(hash ==")][..],
+        &[("secret x", "secret String"), ("(x ==", "(String ==")][..],
         &[("Client", "Counter")],
         &[("Client", "Counter"), ("report", "Counter")],
         &[("report", "Server")],
         &[("report", "String")],
-        &[("group G", "group be_bytes")],
+        &[("group G", "group Counter")],
     ] {
         let source = renamed(names);
         only_unified(&source, false, &[("M0501", "other")]);
@@ -667,14 +828,17 @@ fn k2_a_name_of_the_engine_is_an_ordinary_name() {
         assert!(!errors[0].message.contains('$'), "{errors:?}");
     }
     let source = SCREEN
-        .replace("x = random", "hash = random")
-        .replace("(x ==", "(hash ==");
-    let source = source.replace("let other", "let s = k + hash; let other");
-    let source = source.replace("reveal Client -> Server: other;", "Client -> Server: hash;");
+        .replace("x = random", "String = random")
+        .replace("(x ==", "(String ==");
+    let source = source.replace("let other", "let s = k + String; let other");
+    let source = source.replace(
+        "reveal Client -> Server: other;",
+        "Client -> Server: String;",
+    );
     let errors = load(&source.replace("assert other;", "")).unwrap_err();
     assert_eq!(
         errors[0].message,
-        "secret `hash` cannot be sent without `reveal`"
+        "secret `String` cannot be sent without `reveal`"
     );
 }
 

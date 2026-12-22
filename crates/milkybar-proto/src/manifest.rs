@@ -171,7 +171,7 @@ pub fn direct_to_json(direct: &Direct, a: &Artifacts, profile: &Profile) -> Resu
         libraries: String::new(),
         source: String::new(),
         source_map: Vec::new(),
-        bytes_capacity: 1,
+        bytes_capacity: direct.bytes_capacity,
         backend: direct.backend,
         curve,
         threat: None,

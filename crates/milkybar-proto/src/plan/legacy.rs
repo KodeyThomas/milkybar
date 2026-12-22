@@ -20,7 +20,6 @@ pub struct Legacy<'p> {
 pub fn translate(proto: &Protocol) -> Res<Legacy<'_>> {
     let declaration = (proto.prims.iter().map(|d| d.span))
         .chain(proto.psks.iter().map(|d| d.span))
-        .chain(proto.hashes.iter().map(|d| d.span))
         .next();
     if let Some(span) = declaration {
         return reject("a declared primitive has no protocol plan yet", span);

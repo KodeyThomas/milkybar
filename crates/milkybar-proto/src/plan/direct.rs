@@ -10,12 +10,15 @@ use milkybar_lang::ast::{
 };
 use milkybar_lang::integer::Integer;
 use milkybar_lang::ir::{Builtin, FieldFn};
-use milkybar_lang::preview::{Checked, Curve, GroupLine, group};
+use milkybar_lang::preview::{
+    Checked, Curve, GroupLine, Suite, encodes_operand, expand_hashes, group,
+};
 use milkybar_lang::wide::WideInt;
 use milkybar_lang::{
-    Bits, Diagnostic, IntType, Label, Severity, SourceMap, Span, codes, contract, ir, secrecy,
+    Bits, Diagnostic, HASH, HASH_SCALAR, IntType, Label, Severity, SourceMap, Span, codes,
+    contract, ir, secrecy,
 };
-use milkybar_lower::{EntryShape, LowerError, LoweredSet, Lowerer};
+use milkybar_lower::{EntryShape, LowerError, LoweredSet, Lowerer, ceil_words};
 use milkybar_vm::Profile;
 
 use super::{Action, Global, Plan, Transition, invalid};
@@ -54,6 +57,8 @@ pub struct Direct<'p> {
     variants: Vec<Option<Encoding>>,
     pub(crate) drawn: Vec<Repr>,
     pub(crate) secret_checks: Vec<Span>,
+    pub(crate) bytes_capacity: u64,
+    hashed_points: Vec<Span>,
     program: ir::Program,
     receives: Vec<Span>,
     sources: &'p SourceMap,
@@ -104,7 +109,10 @@ impl<'p> Direct<'p> {
         let groups = (checked.protocol.as_ref()).map_or_else(Vec::new, |p| p.groups.clone());
         let backend = Backend::of_curve(Curve::of(&groups));
         let layout = Layout::new(plan, backend);
-        let program = layout
+        let Executable {
+            program,
+            bytes_capacity,
+        } = layout
             .items(plan, &checked.program)
             .map_err(|error| vec![error])?
             .check(checked)?;
@@ -129,6 +137,11 @@ impl<'p> Direct<'p> {
                 .map(|&binding| plan.reprs[binding].underlying().clone())
                 .collect(),
             secret_checks: plan.flow.secret_checks.clone(),
+            bytes_capacity,
+            hashed_points: (program.funcs.iter())
+                .filter(|f| encodes_operand(&f.name))
+                .map(|f| f.span)
+                .collect(),
             variants: (wire.iter().map(Repr::encoding))
                 .map(|encoding| encoding.varies().then_some(encoding))
                 .collect(),
@@ -252,6 +265,7 @@ impl<'p> Direct<'p> {
         let kind = match message {
             Some(message) if sends(message) => AssertKind::Encode(Some(message)),
             Some(message) => AssertKind::Decode(message),
+            None if self.hashed_points.contains(&span) => AssertKind::Encode(None),
             None => AssertKind::Protocol,
         };
         Site { span, kind }
@@ -488,8 +502,14 @@ struct Items {
     funcs: Vec<FuncDef>,
 }
 
+#[derive(Debug)]
+struct Executable {
+    program: ir::Program,
+    bytes_capacity: u64,
+}
+
 impl Items {
-    fn check(self, checked: &Checked) -> Result<ir::Program, Vec<Diagnostic>> {
+    fn check(self, checked: &Checked) -> Result<Executable, Vec<Diagnostic>> {
         let consts = &checked.program.consts;
         let taken = |name: &str, span| {
             Err(vec![Diagnostic::error(
@@ -524,11 +544,24 @@ impl Items {
                 return taken(name, span);
             }
         }
-        let program = checked.with_items(self.structs, self.funcs)?;
+        let mut program = checked.with_items(self.structs, self.funcs)?;
+        let mut longest_input = 0;
+        if let Some(protocol) = &checked.protocol {
+            let suite = Suite::of(protocol);
+            let expanded = expand_hashes(program, suite);
+            program = expanded.program;
+            if expanded.longest_input_without_domain > 0 {
+                let domain = Backend::of_curve(suite.domain()).domain_len();
+                longest_input = domain + expanded.longest_input_without_domain;
+            }
+        }
         let mut leaks = secrecy::check(&program);
         leaks.retain(|d| d.severity == Severity::Error);
         if leaks.is_empty() {
-            Ok(program)
+            Ok(Executable {
+                program,
+                bytes_capacity: ceil_words(longest_input as u64).max(1),
+            })
         } else {
             Err(leaks)
         }
@@ -854,6 +887,23 @@ fn on_state(e: &ir::Expr, lowering: &Lowering, locals: &[&str]) -> Result<Expr, 
             args: args.iter().map(on_state).collect::<Result<_, _>>()?,
             span: *span,
         },
+        ir::Expr::Builtin {
+            builtin: Builtin::Hash,
+            args,
+            ty,
+            span,
+        } => {
+            let scalar = match ty {
+                ir::Type::Field(id) => group::split_item(&program.fields[*id].name),
+                _ => None,
+            };
+            Expr::Call {
+                name: scalar.map_or_else(|| HASH.into(), |(curve, _)| curve.item(HASH_SCALAR)),
+                type_args: Vec::new(),
+                args: args.iter().map(on_state).collect::<Result<_, _>>()?,
+                span: *span,
+            }
+        }
         ir::Expr::Builtin {
             builtin: Builtin::Slice,
             args,
@@ -1263,6 +1313,7 @@ mod tests {
             .items(lowered, typed)
             .unwrap()
             .check(program.checked())
+            .map(|executable| executable.program)
             .map_err(|errors| errors.iter().map(|e| e.code).collect())
     }
 
@@ -1617,7 +1668,7 @@ mod tests {
                 structs: structs().into(),
                 funcs: vec![copying(from, &order())],
             };
-            let program = items.check(source.checked()).unwrap();
+            let Executable { program, .. } = items.check(source.checked()).unwrap();
             let options = InterpOptions::default();
             let interpreted = interpret(&program, &options, "copy", &[buffer]);
             let profile = Profile::default_profile();

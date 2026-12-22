@@ -13,7 +13,7 @@ use milkybar_vm::{FuncMeta, Isa, asm};
 
 use crate::abi::{self, ArgLayout, EntryParamPlan, EntryPlan, EntryResultPlan, EntryShape};
 use crate::contract::Precompiles;
-use crate::error::{LowerError, LowerErrorKind};
+use crate::error::{HASH_WITHOUT_SUITE, LowerError, LowerErrorKind};
 use crate::layout::{
     Layout, MAX_LAYOUT_WORDS, WORD_BITS, WORD_BYTES, ceil_words, encode_int, pack_bytes,
 };
@@ -1199,6 +1199,29 @@ impl<'a> FuncEmitter<'a> {
                 }
                 self.int_builtin(*f, ty, *span)
             }
+            Expr::Builtin {
+                builtin: ir::Builtin::Reinterpret,
+                args,
+                ty: Type::Bytes,
+                span,
+            } => {
+                let len = self.stride(&ir::expr_type(&args[0]));
+                self.eval_expr(&args[0])?;
+                let elements = self.alloc_words(1, *span)?;
+                self.store_slot(elements);
+                let base = self.alloc_words(1 + ceil_words(len), *span)?;
+                self.push_u64(len);
+                self.store_slot(base);
+                let counter = self.alloc_words(1, *span)?;
+                self.pack_elements_to_bytes(elements, base + 1, len, counter);
+                self.push_u64(self.byte_offset(base));
+                Ok(())
+            }
+            Expr::Builtin {
+                builtin: ir::Builtin::Hash,
+                span,
+                ..
+            } => Err(unsupported(*span, HASH_WITHOUT_SUITE)),
             Expr::Builtin {
                 builtin: ir::Builtin::Reinterpret,
                 args,

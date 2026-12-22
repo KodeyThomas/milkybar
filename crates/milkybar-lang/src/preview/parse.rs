@@ -1,6 +1,7 @@
 mod builtin;
 mod field;
 mod group;
+mod hash;
 mod label;
 mod role;
 mod setup;
@@ -56,7 +57,8 @@ pub(super) struct Module {
     /// Where each item is, in source order.
     pub extents: Vec<Span>,
     pub unsupported: Vec<Diagnostic>,
-    pub redefined: Vec<Diagnostic>,
+    pub rejected: Vec<Diagnostic>,
+    pub hashes: bool,
     pub roles: Vec<TokenRole>,
 }
 
@@ -103,7 +105,8 @@ pub(super) fn parse(source: &str, base: usize) -> Result<Module, Vec<Diagnostic>
             protocol: None,
             extents: Vec::new(),
             unsupported: Vec::new(),
-            redefined: Vec::new(),
+            rejected: Vec::new(),
+            hashes: false,
             roles,
         },
     };
@@ -113,7 +116,7 @@ pub(super) fn parse(source: &str, base: usize) -> Result<Module, Vec<Diagnostic>
     if parser.errors.is_empty() {
         Ok(parser.module)
     } else {
-        let mut errors = parser.module.redefined;
+        let mut errors = parser.module.rejected;
         errors.append(&mut parser.errors);
         Err(errors)
     }
@@ -393,6 +396,9 @@ impl Parser<'_> {
                 at,
             ));
         }
+        if let Some(error) = self.reserved_in_protocol(name, at) {
+            return Err(error);
+        }
         let name = name.clone();
         self.pos += 1;
         Ok((name, at))
@@ -545,6 +551,11 @@ impl Parser<'_> {
         {
             return self.misplaced_draw(ty.span.start, at);
         }
+        if Self::is_tagged(&e)
+            && let ExprKind::Call { name, args, .. } = e.kind
+        {
+            return self.tagged_hash(&name, args, at);
+        }
         let mut boxed = |e: Box<scan::Expr>| self.expression(*e).map(Box::new);
         Ok(match e.kind {
             ExprKind::Bool(value) => Expr::Bool { value, span: at },
@@ -683,6 +694,11 @@ impl Parser<'_> {
     fn arm(&mut self, arm: scan::Arm) -> Result<Arm, Diagnostic> {
         let (ty, variant) = (arm.variant.rsplit_once("::")).expect("a pattern is qualified");
         let named = |(name, at)| (name, span(at));
+        for (name, at) in arm.bindings.iter().flatten() {
+            if let Some(error) = self.reserved_in_protocol(name, span(*at)) {
+                return Err(error);
+            }
+        }
         Ok(Arm {
             ty: ty.to_string(),
             variant: variant.to_string(),
@@ -954,7 +970,7 @@ impl Parser<'_> {
     fn type_item(&mut self, public: bool) -> Result<(), Diagnostic> {
         let (name, span) = self.item_name("a type name")?;
         if name == "bytes" || IntType::from_name(&name).is_some() {
-            self.module.redefined.push(builtin::redefined(&name, span));
+            self.module.rejected.push(builtin::redefined(&name, span));
         }
         if *self.kind() == TokenKind::Lt {
             return Err(unsupported("a parameter of a `type`", self.span()));
@@ -1267,7 +1283,7 @@ impl Parser<'_> {
         }
         self.expect(&TokenKind::LBrace, "`{`")?;
         self.in_protocol = true;
-        let groups = self.group_lines()?;
+        let (groups, hashes) = self.algorithms()?;
         let mut roles: Vec<Role> = Vec::new();
         let mut items = Vec::new();
         while self.word("role") {
@@ -1347,6 +1363,7 @@ impl Parser<'_> {
             name,
             span: at,
             groups,
+            hashes,
             roles,
             setup: vec![setup],
             steps,

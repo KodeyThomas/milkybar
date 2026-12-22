@@ -59,6 +59,10 @@ pub const DUPLICATE_MODULE: &str = "L0452";
 pub const UNSUPPORTED: &str = "L0460";
 pub const EFFECT: &str = "L0464";
 
+pub const NO_GROUP_VALUE: &str = "M0201";
+pub const UNKNOWN_SCHEME: &str = "M0202";
+pub const ONE_HASH: &str = "M0204";
+pub const HASH_ARGS: &str = "M0404";
 pub const INV_ZERO: &str = "M0405";
 pub const RANDOM_PLACEMENT: &str = "M0504";
 pub const GROUP_CONFLICT: &str = "M0702";
@@ -140,6 +144,10 @@ pub const ALL: &[&str] = &[
     CONST_CAST_OVERFLOW,
     SECRET_CHECKED,
     NEEDLESS_WRAP,
+    NO_GROUP_VALUE,
+    UNKNOWN_SCHEME,
+    ONE_HASH,
+    HASH_ARGS,
     INV_ZERO,
     RANDOM_PLACEMENT,
     GROUP_CONFLICT,

@@ -394,6 +394,7 @@ pub enum Builtin {
     Join,
     /// The bytes of a `Bytes<N>` from the second argument up to the third, two literals.
     Slice,
+    Hash,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -582,6 +583,7 @@ impl Builtin {
             Self::Int(f) => f.name(),
             Self::Join => crate::JOIN,
             Self::Slice => "[..]",
+            Self::Hash => "hash",
         }
     }
 }

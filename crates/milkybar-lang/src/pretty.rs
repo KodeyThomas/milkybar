@@ -462,6 +462,21 @@ impl Writer<'_> {
             ir::Expr::ArrayRepeat { element, count, .. } => {
                 format!("[{}; {}]", self.expr(element), count)
             }
+            ir::Expr::Builtin {
+                builtin: ir::Builtin::Hash,
+                args,
+                ty,
+                ..
+            } => {
+                let name = if ty.is_field() { "hash_scalar" } else { "hash" };
+                let args = args.iter().enumerate().map(|(i, arg)| match arg {
+                    ir::Expr::Bytes { value, .. } if i == 0 => {
+                        format!("{:?}", String::from_utf8_lossy(value))
+                    }
+                    _ => self.expr(arg),
+                });
+                format!("{name}({})", args.collect::<Vec<_>>().join(", "))
+            }
             ir::Expr::Builtin { builtin, args, .. } => {
                 let args: Vec<String> = args.iter().map(|a| self.expr(a)).collect();
                 let name = match builtin {
