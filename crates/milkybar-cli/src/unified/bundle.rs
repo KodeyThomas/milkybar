@@ -313,6 +313,7 @@ pub struct Bundle {
     backend: &'static Backend,
     roles: Vec<Role>,
     messages: Vec<Message>,
+    encodings: Vec<Encoding>,
     variants: Vec<Option<Encoding>>,
     calls: Vec<Call>,
     global_verify: Option<GlobalVerify>,
@@ -353,6 +354,10 @@ impl Bundle {
                 .collect(),
             sent: self.sent.clone(),
         }
+    }
+
+    pub fn message_encoding(&self, message: usize) -> Encoding {
+        self.encodings[message].clone()
     }
 
     fn root(&self) -> &str {
@@ -586,6 +591,7 @@ fn load_manifest(dir: &Path, manifest: &[u8]) -> Result<Bundle, Invalid> {
         backend: &NOGROUP,
         roles: Vec::new(),
         messages: Vec::new(),
+        encodings: Vec::new(),
         variants: Vec::new(),
         calls: Vec::new(),
         global_verify: None,
@@ -817,7 +823,8 @@ impl Bundle {
                 ty,
                 channel,
             });
-            self.variants.push(layout.varies().then_some(layout));
+            self.variants.push(layout.varies().then(|| layout.clone()));
+            self.encodings.push(layout);
         }
         for d in nested.get("draws")?.arr()? {
             let ty = text(d, "type")?;

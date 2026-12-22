@@ -125,6 +125,7 @@ fn parse_args(args: &crate::flags::Args) -> Parsed {
             "--secret-arg" => parsed.secret_args.push(value.to_string()),
             "--samples" => parsed.samples = Some(parse_positive_u64(action, flag, value) as usize),
             "--seed" => parsed.seed = Some(parse_u64(action, flag, value)),
+            "--unified" => {}
             _ => unreachable!("`flags` enforces per-action `lower` flags"),
         }
     }
@@ -421,6 +422,16 @@ pub fn lower_main(args: &crate::flags::Args) {
         return;
     }
 
+    if args.has("--unified") {
+        let program = crate::unified::functions(&parsed.path, profile.max_integer_bits());
+        lower_ct(
+            &parsed,
+            &program.checked().program,
+            program.sources(),
+            &profile,
+        );
+        return;
+    }
     let (program, sources) = crate::root::compile(&parsed.path, profile.max_integer_bits());
     enforce_secrecy(&sources, &program, false);
 
@@ -428,13 +439,20 @@ pub fn lower_main(args: &crate::flags::Args) {
         "compile" => lower_compile(&parsed, &sources, &program, &profile),
         "run" => lower_run(&parsed, &sources, &program, &profile),
         "run-tests" => lower_run_tests(&parsed, &sources, &program, &profile),
-        "ct" => {
-            let entry = parsed.entry.as_deref().expect("validated entry");
-            let lowered = run_lower(&program, &sources, entry, &parsed, &profile);
-            crate::ct::lower_ct(&parsed, &program, &sources, &lowered, &profile);
-        }
+        "ct" => lower_ct(&parsed, &program, &sources, &profile),
         _ => unreachable!(),
     }
+}
+
+fn lower_ct(
+    parsed: &Parsed,
+    program: &milkybar_lang::ir::Program,
+    sources: &SourceMap,
+    profile: &Profile,
+) {
+    let entry = parsed.entry.as_deref().expect("validated entry");
+    let lowered = run_lower(program, sources, entry, parsed, profile);
+    crate::ct::lower_ct(parsed, program, sources, &lowered, profile);
 }
 
 fn run_lower(

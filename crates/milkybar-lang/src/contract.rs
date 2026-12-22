@@ -279,9 +279,9 @@ impl Returns<'_> {
     }
 }
 
-type Visit<'v> = &'v mut dyn FnMut(&mut Expr);
+pub(crate) type Visit<'v> = &'v mut dyn FnMut(&mut Expr);
 
-fn each_in_block(block: &mut Block, visit: Visit) {
+pub(crate) fn each_in_block(block: &mut Block, visit: Visit) {
     for stmt in &mut block.stmts {
         each_in_statement(stmt, visit);
     }

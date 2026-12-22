@@ -68,7 +68,7 @@ impl Finding {
         }
     }
 
-    fn is_error(&self) -> bool {
+    pub fn is_error(&self) -> bool {
         self.diagnostic.severity == Severity::Error
     }
 
@@ -105,7 +105,7 @@ impl Finding {
         diagnostic_json_v2(sources.registry(), &self.shared(stage, sources))
     }
 
-    fn print(&self, sources: &SourceMap) {
+    pub fn print(&self, sources: &SourceMap) {
         if self.placed {
             eprint!("{}", crate::diag::render_lang(&self.traced(), sources));
         } else {
@@ -235,6 +235,25 @@ impl Report {
             eprintln!("{text}");
         } else {
             println!("{text}");
+        }
+    }
+
+    pub fn transcript(&self, text: &str, full_values: bool) {
+        if !self.json && crate::tty::stdout_is_tty() {
+            print!("{}", crate::run_view::render(text, full_values));
+        } else {
+            self.progress(text.trim_end());
+        }
+    }
+
+    /// Draws the gas of each test on a terminal, where the lines above only name it.
+    pub fn test_gas(&self, gas: &[(&str, u64)]) {
+        if self.json || gas.is_empty() || !crate::tty::stdout_is_tty() {
+            return;
+        }
+        println!("compiled gas:");
+        for bar in crate::tty::gas_bars(gas, None) {
+            println!("  {bar}");
         }
     }
 

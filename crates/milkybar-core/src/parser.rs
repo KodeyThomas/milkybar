@@ -1309,8 +1309,8 @@ mod tests {
 
     #[test]
     fn parses_commit_reveal_example() {
-        let src = include_str!("../../../examples/commit_reveal.mb");
-        let proto = parse_str(src).expect("commit_reveal.mb should parse cleanly");
+        let src = include_str!("../../../examples/corpus/commit_reveal.mb");
+        let proto = parse_str(src).expect("corpus/commit_reveal.mb should parse cleanly");
         assert_eq!(proto.name.name, "CommitReveal");
         let open_step = &proto.steps[1];
         match &open_step.items[0] {

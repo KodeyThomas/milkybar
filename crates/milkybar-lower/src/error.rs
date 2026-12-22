@@ -4,6 +4,8 @@ use milkybar_lang::span::Span;
 use milkybar_lang::types::Type;
 use milkybar_vm::verifier::RejectReason;
 
+pub(crate) const HASH_WITHOUT_SUITE: &str = "`hash` outside of a protocol, which has no suite";
+
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct LowerError {
     pub span: Span,
