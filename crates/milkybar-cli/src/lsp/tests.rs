@@ -651,6 +651,41 @@ fn caller() -> u8 { return (right(right(1u8))); }
 }
 
 #[test]
+fn an_operator_names_no_function() {
+    let text = "import \"std/algebra.mb\" as algebra;
+opaque struct Key { v: u8 }
+impl algebra::Additive for Key {
+    fn zero() -> Self { return Key { v: 0 }; }
+    fn add(a: Self, b: Self) -> Self { return Key { v: a.v ^ b.v }; }
+}
+fn key(v: u8) -> Key { return Key { v: v }; }
+fn sum(k: Key) -> Key { return key(1) + k; }
+fn twice(k: Key) -> Key { return k + k; }
+";
+    let uri = "file:///d8/operator.mb";
+    let (line, operand) = position(text, "k + k", Utf8);
+    let session = session(
+        Utf8,
+        [
+            open(uri, text),
+            at(1, DEFINITION, uri, position(text, "key(1)", Utf8)),
+            at(2, DEFINITION, uri, (line, operand)),
+            at(3, REFERENCES, uri, position(text, "add(a", Utf8)),
+        ],
+    );
+    assert!(session.shown(uri, 1).is_empty());
+    let range = session.answer(1).get("range").unwrap();
+    let line = range.get("start").unwrap().get("line");
+    assert_eq!(line, Ok(&6.into()));
+    assert_eq!(session.answer(2), &Json::Null);
+    let places = session.answer(3).arr().unwrap();
+    let places: Vec<_> = (places.iter())
+        .map(|place| selected(text, place.get("range").unwrap(), Utf8))
+        .collect();
+    assert_eq!(places, ["add"]);
+}
+
+#[test]
 fn a_root_is_checked_again_when_a_missing_import_appears_and_when_it_goes() {
     let (root, library) = ("file:///d8/a%20b/root.mb", "file:///d8/a%20b/lib.mb");
     let text = "import \"lib.mb\" as lib;\nfn f() -> bool { return lib::accepted(true); }\n";
