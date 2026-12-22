@@ -1936,7 +1936,8 @@ impl<'a, N: Size> Checker<'a, N> {
         let mut contract = self.check_contract(&f.contract, &ret, &mut scope, &mut edges);
         let mut body = self.check_block(&f.body, &ret, &mut scope, &mut edges);
         self.drop_repeated_unknown_names(errors);
-        if !ret.is_unit() && errors == self.errors.len() && !block_returns(&body) {
+        let is_complete = errors == self.errors.len() && !self.has_type_cycle;
+        if !ret.is_unit() && is_complete && !block_returns(&body) {
             self.errors.push(Diagnostic::error(
                 codes::MISSING_RETURN,
                 format!(

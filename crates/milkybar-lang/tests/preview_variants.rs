@@ -287,6 +287,21 @@ fn t4_construction_and_patterns_are_checked() {
 }
 
 #[test]
+fn a_recursive_type_is_reported_once_where_its_variants_are_built() {
+    for item in [
+        "fn f() -> A { return A { o: Option::None }; }",
+        "fn f() -> B { return B { r: Result::Ok(1) }; }",
+        "const X: Option<B> = Option::None;",
+    ] {
+        let source =
+            format!("struct A {{ o: Option<B> }} struct B {{ r: Result<u8, [A; 2]> }} {item}");
+        rejects(&[("main.mb", &source)], codes::RECURSION, "A");
+    }
+    let source = "enum A { More(A), None } fn f() -> A { return A::None; }";
+    rejects(&[("main.mb", source)], codes::RECURSION, "A");
+}
+
+#[test]
 fn t4_arms_agree_on_one_type_and_bind_only_their_payload() {
     passes(&[(
         "main.mb",

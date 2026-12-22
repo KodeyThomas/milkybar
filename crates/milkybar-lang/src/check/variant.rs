@@ -56,6 +56,9 @@ impl<'a, N: Size> Checker<'a, N> {
                 self.unknown_variant(ty, variant, at, span);
                 return None;
             };
+            if self.has_type_cycle {
+                return None;
+            }
             if let Some(id) = self.expected_instance(decl, expected) {
                 return Some(id);
             }
