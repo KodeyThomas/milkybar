@@ -537,7 +537,11 @@ The body of a role holds `let`, `secret`, `public` and `nonce` bindings and
 `knows Role.name;` imports, which run once before the steps. `random(T)` is the complete
 initializer of such a binding, there or in a role's part of a step, and draws a `bool`, an
 integer of at most 512 bits, a value of a `field`, a `Bytes<N>` or `[u8; N]` of 1 to 64 bytes or a distinct type of one of
-these. `run` seeds the draws as the legacy `run` does: `--seed HEX`, or a seed from the OS,
+these. A `let` inside an `if`, a `for` or a nested block of a step may draw as well. A draw that
+is not executed takes nothing from the stream, and a loop that draws needs constant bounds
+(`L0206`). `check --all` and `run` accept such a protocol, but `build` reports it as
+`unsupported`, because the manifest cannot record these draws yet. A send stands directly in its
+step, never inside a statement (`L0464`). `run` seeds the draws as the legacy `run` does: `--seed HEX`, or a seed from the OS,
 printed to stderr as `seed: 0x...`. A protocol without draws prints a seed only if `--seed` gives
 one. The transcript lists the sends of the steps, not the imports.
 

@@ -39,6 +39,7 @@ Assert what the case expects, on the interpreter and the VM if the program runs.
 | generics | [milkybar-lang/tests/generics.rs](../../crates/milkybar-lang/tests/generics.rs) |
 | traits | [milkybar-lang/tests/traits.rs](../../crates/milkybar-lang/tests/traits.rs) |
 | dispatch | [milkybar-proto/tests/traits.rs](../../crates/milkybar-proto/tests/traits.rs), every test and session on the interpreter and on the VM |
+| polynomial | [milkybar-proto/tests/polynomial.rs](../../crates/milkybar-proto/tests/polynomial.rs), every test and session on the interpreter and on the VM |
 | wide | [milkybar-lang/tests/wide.rs](../../crates/milkybar-lang/tests/wide.rs) |
 | wide_fields | [milkybar-lower/tests/wide_fields.rs](../../crates/milkybar-lower/tests/wide_fields.rs), every function on the interpreter and on the VM |
 | plan | [milkybar-proto/tests/plan.rs](../../crates/milkybar-proto/tests/plan.rs) |
@@ -82,6 +83,8 @@ Assert what the case expects, on the interpreter and the VM if the program runs.
 | C25 | typed `c25_a_structure_is_its_fields_in_declaration_order` | |
 | C27 | fields `c27_a_field_wraps_and_a_literal_must_be_canonical`, typed `c27_a_field_wraps_on_the_interpreter_and_the_vm` | |
 | C32 | dispatch `c13_c32_one_sum_serves_every_implementation` | |
+| C35 | polynomial `c35_a_polynomial_has_a_value_and_at_most_one_degree` | |
+| C36 | polynomial `c36_a_product_has_room_for_every_coefficient` | |
 | C37 | cli `c37_excluded_inputs_count_towards_the_case_limit` (both engines) | |
 | C38 | cli `c38_without_its_filter_the_property_traps_at_sixteen` (both engines) | |
 | C39 | cli `c39_an_interface_property_covers_every_value_of_a_field` (both engines) | |
@@ -100,14 +103,14 @@ Assert what the case expects, on the interpreter and the VM if the program runs.
 | C61 | cli `c61_a_changed_payload_is_rejected_before_execution` | |
 | C62 | cli `c62_an_unknown_or_inconsistent_build_never_runs` | |
 | C63 | statements `c63_an_array_length_outside_usize_is_rejected`, generics `c63_a_nat_is_exact_and_takes_the_type_of_its_context` | The reduction into a residue |
-| C64 | generics `c64_sizes_are_compared_at_the_definition`, generics `c64_sizes_beside_a_type_parameter_are_compared_at_the_definition` | |
+| C64 | generics `c64_sizes_are_compared_at_the_definition`, generics `c64_sizes_beside_a_type_parameter_are_compared_at_the_definition`, polynomial `c64_a_generic_product_is_compared_at_its_definition` | |
 | C65 | traits `c65_a_module_needs_the_group_that_its_trait_requires`, dispatch `c65_the_group_of_the_schnorr_program_works_by_named_calls` | The change to the whole program, which needs `Group` and `Codec` |
 | C66 | traits `c66_two_implementations_may_not_fit_one_type` | The `Residue` of the library instead of a local one |
 | C67 | traits `c67_growing_instances_stop_at_the_nesting_limit`, dispatch `c67_traits_nest_and_an_opaque_type_compares_through_equal` | |
 | C68 | traits `c68_an_operator_needs_its_interface_at_the_definition`, dispatch `c68_the_schnorr_program_checks_with_operators` | The whole program, whose `Group` and `Codec` come from the library |
 | C69 | traits `c69_an_opaque_type_has_no_equality_of_its_own` | |
 | C74 | wide `c74_a_named_field_may_have_a_modulus_above_256_bits`, wide `a_wide_modulus_needs_evidence_and_room` (the limit), cli `c45_the_profile_decides_the_widest_integer` (the limit), typed `c74_c77_a_wide_field_value_has_one_encoding` | The modulus 2²⁵⁶ + 1, which is composite and needs a residue |
-| C77 | typed `c77_a_field_value_has_one_encoding`, typed `c74_c77_a_wide_field_value_has_one_encoding` | The rows for residues, fractions and binary fields |
+| C77 | typed `c77_a_field_value_has_one_encoding`, typed `c74_c77_a_wide_field_value_has_one_encoding`, polynomial `c77_a_polynomial_is_its_coefficients_in_ascending_power` | The rows for residues, fractions and binary fields |
 | C83 | slots `c83_an_asserting_receiver_rejects_a_duplicate_and_a_tolerating_one_keeps_the_first` (two steps of a sequential role, with the member index in a message) | Handlers, the sender index of a role family, and persistent slots with the indexed `set` |
 | C90 | labels `c90_a_label_in_every_position_reaches_the_program`, labels `both_frontends_report_the_same_misplaced_labels_and_reasons` | |
 | C91 | labels `c91_every_sink_is_reported_directly_and_through_an_imported_function`, labels `c91_c94_labels_cross_an_import`, labels `e10_the_comparison_and_each_change_to_it`, variants `c91_the_subject_of_a_match_is_a_sink` | |
@@ -158,6 +161,8 @@ Assert what the case expects, on the interpreter and the VM if the program runs.
 | C159 | project `d6_9_json_needs_one_target_and_gives_its_stream` | |
 | C167 | lsp `a_target_is_checked_with_the_open_text_of_what_it_loads`, lsp `a_refused_project_file_is_shown_once_and_read_again`, lsp_cli `d8_1_every_target_of_a_project_shows_what_check_reports` | |
 | C161 | check `c161_a_carriage_return_needs_a_line_feed`, cli `c161_only_unified_commands_reject_a_lone_carriage_return` | |
+| C168 | placement `c168_a_statement_draws_under_constant_bounds`, setup `c168_a_skipped_draw_takes_nothing_from_the_stream`, setup `c168_a_rejected_entry_keeps_only_the_draws_it_made`, cli `c168_a_loop_draws_what_the_same_bindings_draw` | |
+| C169 | placement `c169_a_send_stands_directly_in_its_step` | |
 | C160 | messages `c160_option_and_result_have_fixed_indices` | |
 | C162 | vectors `c162_a_vector_grows_to_its_capacity_and_no_further`, vectors `c162_an_index_from_the_length_on_traps` | |
 | C163 | vectors `c163_a_vector_is_its_count_and_that_many_elements`, vectors `c163_a_wrong_count_rejects_before_the_receiver_computes` | |
@@ -175,7 +180,6 @@ A case is listed once, at the first thing it needs. The stages are those of the 
 | Residues | A7 | C28, C29, C63, C66, C74, C75, C77 |
 | Rational numbers | A8 | C30, C31 |
 | Vectors and matrices | A9 | C33, C34, C42 |
-| Polynomials | A10 | C35, C36 |
 | Quotient rings and binary fields | A12 | C70, C76, C79 |
 | Groups and pairings | A13 | C65, C68, C71–C73, C78 |
 | State and effects | B5, R1 State | C10, C17, C18, C20–C23, C26, C144, C145 |
