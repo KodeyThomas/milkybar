@@ -123,6 +123,9 @@ fn only_a_built_in_that_can_trap_stops_a_later_send_after_a_draw() {
         assert_eq!(errors.len(), 1, "{value}: {errors:?}");
         assert_eq!(errors[0].code, codes::UNSUPPORTED, "{value}: {errors:?}");
         let message = &errors[0].message;
-        assert!(message.starts_with("sending `on` after"), "{errors:?}");
+        assert!(
+            message.starts_with("sending `on`, which a check"),
+            "{errors:?}"
+        );
     }
 }

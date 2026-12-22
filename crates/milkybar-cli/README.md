@@ -354,8 +354,9 @@ imports.
 The secrecy of messages is not checked yet, so these are refused at the send with `L0460`:
 
 - a value that depends on a draw or a secret, however it was computed;
-- any later value of a role that has asserted over a draw or a secret, or computed
-  something from a draw that can trap.
+- any value, of any role, that is sent in or after an entry in which a draw or a secret can
+  stop a role or the run: through an assertion, a branch, a loop bound or an operation that
+  can trap.
 
 If a role has stopped, the draws of its later entries are skipped and consume nothing. The
 legacy `run` takes every draw before the session starts, so the two can
