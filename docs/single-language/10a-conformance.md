@@ -122,7 +122,7 @@ Assert what the case expects, on the interpreter and the VM if the program runs.
 | C75 | residue `c75_values_of_two_runtime_moduli_do_not_mix` | |
 | C76 | quotient `c76_bytes_of_gf_256_have_an_inverse_and_not_every_modulus_gives_a_field` | |
 | C77 | typed `c77_a_field_value_has_one_encoding`, typed `c74_c77_a_wide_field_value_has_one_encoding`, residue `c74_c77_a_residue_has_one_encoding`, linear `c77_a_message_holds_the_elements_in_row_major_order`, polynomial `c77_a_polynomial_is_its_coefficients_in_ascending_power`, quotient `c77_a_binary_element_is_its_stored_integer` | The row for fractions |
-| C79 | quotient `c79_ring_lwe_recovers_the_bits_and_sends_eight_bytes` | The call of `Ciphertext::encode`, which needs `Codec` |
+| C79 | quotient `c79_ring_lwe_recovers_the_bits_and_sends_eight_bytes` | The call of `Ciphertext::encode`, which needs a `Codec` for structures |
 | C83 | slots `c83_an_asserting_receiver_rejects_a_duplicate_and_a_tolerating_one_keeps_the_first` (two steps of a sequential role, with the member index in a message) | Handlers, the sender index of a role family, and persistent slots with the indexed `set` |
 | C90 | labels `c90_a_label_in_every_position_reaches_the_program`, labels `both_frontends_report_the_same_misplaced_labels_and_reasons` | |
 | C91 | labels `c91_every_sink_is_reported_directly_and_through_an_imported_function`, labels `c91_c94_labels_cross_an_import`, labels `e10_the_comparison_and_each_change_to_it`, variants `c91_the_subject_of_a_match_is_a_sink` | |

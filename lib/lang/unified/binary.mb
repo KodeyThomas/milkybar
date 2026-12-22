@@ -81,6 +81,27 @@ fn inverse<const F: nat, const B: usize, const W: usize, const K: usize>(a: UInt
     return Option::Some(t);
 }
 
+impl<const F: nat> algebra::Codec for Binary<F> {
+    const SIZE: usize = (bit_len(F) + 6) / 8;
+    fn encode(value: Self) -> Option<[u8; Self::SIZE]> {
+        let mut wire = [0u8; Self::SIZE];
+        for i in 0..Self::SIZE {
+            wire[i] = ((value.value >> 8 * (Self::SIZE - 1 - i)) & 255) as u8;
+        }
+        return Option::Some(wire);
+    }
+    fn decode(wire: [u8; Self::SIZE]) -> Option<Self> {
+        let mut x: UInt<256 * ((bit_len(F) + 254) / 256)> = 0;
+        for i in 0..Self::SIZE {
+            x = x << 8 | wire[i] as UInt<256 * ((bit_len(F) + 254) / 256)>;
+        }
+        if !is_below::<256 * ((bit_len(F) + 254) / 256), bit_len(F) - 1>(x) {
+            return Option::None;
+        }
+        return Option::Some(Binary { value: x });
+    }
+}
+
 impl<const F: nat> Binary<F> {
     pub fn new<const B: usize>(x: UInt<B>) -> Result<Self, algebra::ArithmeticError> {
         if !is_below::<B, bit_len(F) - 1>(x) {

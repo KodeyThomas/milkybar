@@ -7,14 +7,22 @@ use milkybar_proto::AssertKind;
 use milkybar_vm::Profile;
 
 const HEAD: &str = "import \"std/algebra.mb\" as algebra;
+import \"std/binary.mb\" as binary;
 import \"std/encoding.mb\" as encoding;
 import \"std/linear.mb\" as linear;
 import \"std/polynomial.mb\" as polynomial;
+import \"std/quotient.mb\" as quotient;
 import \"std/residue.mb\" as residue;
 field F = 17u256;
 field Q = 3329u256;
 field L = 3329u256 encoding little_endian;
 field P = 57896044618658097711785492504343953926634992332820282019728792003956564819949u256;
+struct Cube {}
+impl quotient::Modulus for Cube {
+    type Base = residue::Residue<257>;
+    const DEGREE: usize = 3;
+    fn tail() -> [Self::Base; Self::DEGREE] { return [residue::Residue::reduce(1u8); 3]; }
+}
 type Small = encoding::BigEndian<F>;
 type Big = encoding::BigEndian<Q>;
 type Little = encoding::LittleEndian<L>;
@@ -163,6 +171,28 @@ fn m25_a_value_has_one_encoding_and_other_payloads_are_refused() {
             "linear::Vector::from_array([residue::Residue::reduce(11u8), residue::Residue::reduce(12u8)])",
             &[11, 0],
             &[&[12, 0], &[11, 12]],
+        ),
+        codec(
+            "binary",
+            "binary::Binary<283>",
+            "binary::Binary::reduce(0x57u8)",
+            &[0x57],
+            &[&[], &[0, 0x57]],
+        ),
+        codec(
+            "binary of degree 9",
+            "binary::Binary<529>",
+            "binary::Binary::reduce(0x101u16)",
+            &[1, 1],
+            &[&[2, 0], &[1]],
+        ),
+        codec(
+            "quotient",
+            "quotient::Quotient<Cube>",
+            "quotient::Quotient::from_coeffs([residue::Residue::reduce(256u16), \
+             residue::Residue::reduce(2u8), residue::Residue::reduce(0u8)])",
+            &[1, 0, 0, 2, 0, 0],
+            &[&[1, 1, 0, 2, 0, 0], &[1, 0, 0, 2]],
         ),
         codec(
             "vector",
