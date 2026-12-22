@@ -40,12 +40,6 @@ D6, D7 and D9 can proceed in any order. In the decision tables of the four desig
 
 These designs add no rule to the specification. The project file is an interchange format like the build manifest, so the change that implements D6 adds its rules to [Outcomes](SPEC.md#outcomes). A stage that adds rules gives its cases the next free C numbers and lists them with their tests on the [conformance page](10a-conformance.md). Until then, names such as D6-1 are local to these documents.
 
-## A gap in the specification
+## Line breaks
 
-[L1](SPEC.md#source) ends a comment at "the next line ending", and [L2](SPEC.md#source) says only that CRLF is one line break. The scanner ends a comment at LF. A carriage return alone therefore does not end one, but the Language Server Protocol and some editors count it as a line break:
-
-```text
-// note␍fn g() -> bool { return x; }␊
-```
-
-Such an editor shows a function `g` on a line of its own. The compiler reads one comment, and the file passes `check`. The approved answer is to reject a carriage return without a line feed. That is a change to the language, so it lands on its own, with a rule and a case, and not as part of a tool.
+[L2](SPEC.md#source) rejects a carriage return that no line feed follows, so an editor that ends a line there cannot show code where the compiler reads a comment.
