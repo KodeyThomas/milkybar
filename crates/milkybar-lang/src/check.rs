@@ -1,6 +1,7 @@
 mod bytes;
 mod coherence;
 mod generic;
+mod goal;
 mod group;
 mod length;
 mod operator;
@@ -22,7 +23,9 @@ use crate::int::IntType;
 use crate::integer::Integer;
 use crate::ir::{self, Builtin, ConstValue, FieldFn, IntFn, Modulus};
 use crate::pretty::binop_str;
-use crate::preview::{Action, Local, Protocol, Role, RoleBlock, Send, SetupItem, Step, Verify};
+use crate::preview::{
+    Action, Claim, Local, Protocol, Role, RoleBlock, Send, SetupItem, Step, Verify,
+};
 use crate::secrecy::Audit;
 use crate::span::{Diagnostic, Severity, Span};
 use crate::types::{Bits, Label, Type, WordModulus};
@@ -2318,7 +2321,9 @@ impl<'a, N: Size> Checker<'a, N> {
                     .collect(),
             })
             .collect();
-        let mut all_roles = if protocol.verifies.iter().any(|v| v.role.is_none()) {
+        let reads_every_role = protocol.verifies.iter().any(|v| v.role.is_none())
+            || (protocol.goals.iter()).any(|goal| matches!(goal.claim, Claim::Never(_)));
+        let mut all_roles = if reads_every_role {
             Scope::of_all_roles(&protocol.roles, &scopes)
         } else {
             Scope::new()
@@ -2338,6 +2343,12 @@ impl<'a, N: Size> Checker<'a, N> {
                 }
             })
             .collect();
+        if let Some(threat) = &protocol.threat {
+            self.check_threat(protocol, threat, &scopes);
+        }
+        let goals = (protocol.goals.iter())
+            .filter_map(|goal| self.check_goal(protocol, goal, &scopes, &mut all_roles))
+            .collect();
         Protocol {
             name: protocol.name.clone(),
             span: protocol.span,
@@ -2346,6 +2357,8 @@ impl<'a, N: Size> Checker<'a, N> {
             setup,
             steps,
             verifies,
+            threat: protocol.threat.clone(),
+            goals,
             extent: protocol.extent,
         }
     }
