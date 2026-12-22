@@ -215,22 +215,21 @@ impl<N: Size> Checker<'_, N> {
         Some(())
     }
 
-    pub(super) fn refuse_coordinates(&mut self, ty: &Type<N>, span: Span) -> Option<()> {
-        if self.trusted {
-            return Some(());
-        }
+    /// Whether code at `span` uses the coordinates of a point, which only its module can.
+    fn opens_point(&self, ty: &Type<N>, span: Span) -> bool {
         let Type::Struct(id) = ty else {
-            return Some(());
+            return false;
         };
-        let name = if self.is_counter(ty) {
-            "Counter"
-        } else if self.is_catalog_point(ty) {
-            "Point"
-        } else {
-            return Some(());
-        };
-        let home = self.struct_declaration(*id).map(|def| def.span);
-        if home.is_none_or(|home| self.module_of(home) != self.module_of(span)) {
+        let home = self.struct_declaration(*id);
+        self.is_catalog_point(ty)
+            && !self.trusted
+            && home.is_none_or(|def| self.module_of(def.span) != self.module_of(span))
+    }
+
+    pub(super) fn refuse_coordinates(&mut self, ty: &Type<N>, span: Span) -> Option<()> {
+        let opens_counter = self.opens_counter(ty, span);
+        let name = if opens_counter { "Counter" } else { "Point" };
+        if self.opens_point(ty, span) || opens_counter {
             self.errors.push(Diagnostic::error(
                 codes::PRIVATE_ITEM,
                 format!("the fields of a `{name}` are private"),

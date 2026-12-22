@@ -1,4 +1,4 @@
-use milkybar_lang::preview::{Loaded, check};
+use milkybar_lang::preview::{Loaded, SymbolKind, check, format};
 use milkybar_lang::{codes, module};
 use milkybar_source::Stage;
 
@@ -188,4 +188,54 @@ fn c18_a_module_function_reads_no_field_of_a_role() {
         assert_eq!(errors.len(), 1, "{errors:?}");
         assert_eq!((errors[0].1, errors[0].2), (codes::UNKNOWN_NAME, site));
     }
+}
+
+const HELPERS: &str = "protocol Tickets {
+    role Desk {
+        state public n: Counter = 0;
+
+        fn next() -> Bytes<8> effects(state) {
+            n = n + 1;
+            return be_bytes(n);
+        }
+        fn seen() -> bool effects(state) { return n > 0; }
+    }
+
+    step issue {
+        Desk { let ticket = next(); }
+    }
+
+    verify Desk { assert seen(); }
+}
+";
+
+#[test]
+fn n5_a_role_lists_its_helpers_and_keeps_their_layout() {
+    let loaded = load(HELPERS);
+    assert!(loaded.checked.is_ok(), "{:?}", loaded.checked);
+    assert_eq!(format(HELPERS).as_deref().ok(), Some(HELPERS));
+    let role = &loaded.modules[0].items[0].children[0];
+    let helpers = role.children.iter().map(|helper| {
+        let text = &HELPERS[helper.extent.start..helper.extent.end];
+        (
+            helper.kind,
+            helper.name.as_str(),
+            text.lines().next().unwrap(),
+        )
+    });
+    assert_eq!(
+        helpers.collect::<Vec<_>>(),
+        [
+            (
+                SymbolKind::Function,
+                "next",
+                "fn next() -> Bytes<8> effects(state) {"
+            ),
+            (
+                SymbolKind::Function,
+                "seen",
+                "fn seen() -> bool effects(state) { return n > 0; }"
+            ),
+        ]
+    );
 }

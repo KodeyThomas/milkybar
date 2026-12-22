@@ -3,6 +3,7 @@ mod element;
 mod goal;
 pub mod group;
 mod hash;
+pub mod helper;
 mod layout;
 mod library;
 mod outline;
@@ -540,7 +541,7 @@ impl<R: FnMut(&str) -> Option<String>> Loader<R> {
             return None;
         };
         let base = self.sources.add(&path, &text);
-        let parsed = match parse::parse(&text, base) {
+        let mut parsed = match parse::parse(&text, base) {
             Ok(parsed) => parsed,
             Err(errors) => {
                 self.errors.extend(errors);
@@ -553,8 +554,17 @@ impl<R: FnMut(&str) -> Option<String>> Loader<R> {
             self.name_library(&parsed);
         }
         self.parsed.push(ParsedModule::new(&path, &parsed));
-        self.unsupported.extend(parsed.unsupported);
-        self.errors.extend(parsed.misnamed);
+        self.unsupported.append(&mut parsed.unsupported);
+        self.errors.append(&mut parsed.misnamed);
+        if let Some(protocol) = &mut parsed.protocol {
+            let funcs = &parsed.funcs;
+            let is_function = |name: &str| funcs.iter().any(|f| f.name == name);
+            let helpers = std::mem::take(&mut parsed.helpers);
+            let expanded = helper::expand(helpers, protocol, is_function);
+            self.errors.extend(expanded.errors);
+            parsed.funcs.extend(expanded.funcs);
+            parsed.structs.extend(expanded.structs);
+        }
         self.hashes |= parsed.hashes;
         self.stack.push(path.clone());
         let mut aliases = HashMap::new();
@@ -732,7 +742,9 @@ impl<R: FnMut(&str) -> Option<String>> Loader<R> {
             field.name = self.ir_name(&path, &field.name);
             self.program.fields.push(field);
         }
+        let counter = counter_module.filter(|_| !scope.declares(counter::NAME));
         for mut s in parsed.structs {
+            scope.counter = counter.filter(|_| helper::is_linked(&s.name));
             self.link_generics(&mut s.generics, scope, s.public && !is_root);
             for (_, ty, at) in &mut s.fields {
                 self.link_type(ty, *at, scope, s.public && !is_root);
@@ -753,6 +765,7 @@ impl<R: FnMut(&str) -> Option<String>> Loader<R> {
         }
         for mut f in parsed.funcs {
             let exported = f.public && !is_root;
+            scope.counter = counter.filter(|_| helper::is_linked(&f.name));
             self.link_generics(&mut f.generics, scope, exported);
             self.link_function(&mut f, scope, exported);
             f.name = self.ir_name(&path, &f.name);
@@ -786,7 +799,7 @@ impl<R: FnMut(&str) -> Option<String>> Loader<R> {
         }
         parsed_protocol = parsed_protocol.filter(|p| p.groups.is_empty() || group_module.is_some());
         if let Some(mut protocol) = parsed_protocol {
-            scope.counter = counter_module.filter(|_| !scope.declares(counter::NAME));
+            scope.counter = counter;
             let caller = is_root.then(|| Caller::Protocol(protocol.name.clone()));
             scope.roles = protocol.roles.iter().map(|r| r.name.clone()).collect();
             let mut bindings = vec![Vec::new(); protocol.roles.len()];

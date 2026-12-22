@@ -207,7 +207,7 @@ impl Parser<'_> {
                     return Err(self.syntax("`type`, `const`, `fn` or `}` in an `impl`"));
                 }
                 let (name, at) = self.name("a function name")?;
-                funcs.push(self.signature_and_body(public, name, at)?);
+                funcs.push(self.pure_function(public, name, at)?);
                 extents.push(start.merge(self.previous()));
             }
         }
