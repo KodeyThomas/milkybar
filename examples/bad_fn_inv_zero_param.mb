@@ -1,13 +1,10 @@
 // Expected: REJECTED by static analyzer after expansion (B2: `inv(0)` passed
 // through a `fn` parameter must still be rejected statically).
+
+fn my_inv(x: Scalar) -> Scalar { return inv(x); }
+
 protocol BadFnInvZeroParam {
     group Ristretto255 encoding ristretto255 hash sha256;
 
-    fn my_inv(x: Scalar) -> Scalar {
-        inv(x)
-    }
-
-    role Alice {
-        let y = my_inv(0);
-    }
+    role Alice { let y = my_inv(0); }
 }

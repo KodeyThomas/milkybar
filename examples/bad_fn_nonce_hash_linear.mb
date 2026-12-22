@@ -1,17 +1,17 @@
 // Expected: REJECTED by static analyzer after expansion (B1: a nonce passed
 // through a `fn` into `hash(...)` is still a direct nonce blinder, so hashing
 // it after it was linearly consumed is nonce reuse).
+
+fn id(x: Scalar) -> Scalar { return x; }
+
 protocol BadFnNonceHashLinear {
     group G = Ristretto255 encoding ristretto255 hash sha256;
-
-    fn id(x: Scalar) -> Scalar {
-        x
-    }
 
     role Alice {
         secret x = random(Scalar);
         secret dummy = random(Scalar);
     }
+
     role Bob {}
 
     step s1 {
@@ -24,9 +24,7 @@ protocol BadFnNonceHashLinear {
     }
 
     step s2 {
-        Alice {
-            let c = hash("t", id(k1), dummy, blind);
-        }
+        Alice { let c = hash("t", id(k1), dummy, blind); }
         Alice -> Bob: c;
     }
 }

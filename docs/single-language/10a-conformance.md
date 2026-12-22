@@ -61,6 +61,7 @@ Assert what the case expects, on the interpreter and the VM if the program runs.
 | engine | [milkybar-proto/tests/goals.rs](../../crates/milkybar-proto/tests/goals.rs), the engine on the input of a unified program |
 | messages | [milkybar-proto/tests/variants.rs](../../crates/milkybar-proto/tests/variants.rs), every session on the interpreter and on the VM |
 | events | [milkybar-proto/tests/events.rs](../../crates/milkybar-proto/tests/events.rs), every run twice on the interpreter and on the VM under two profiles |
+| families | [milkybar-proto/tests/families.rs](../../crates/milkybar-proto/tests/families.rs), most runs twice on the interpreter and on the VM under two profiles, the signed ones once on the VM |
 | slots | [milkybar-proto/tests/option_arrays.rs](../../crates/milkybar-proto/tests/option_arrays.rs), every session on the interpreter and on the VM |
 | vectors | [milkybar-proto/tests/vectors.rs](../../crates/milkybar-proto/tests/vectors.rs), every test and session on the interpreter and on the VM |
 | cli | [milkybar-cli/tests/unified_cli.rs](../../crates/milkybar-cli/tests/unified_cli.rs), the built command |
@@ -126,6 +127,10 @@ Assert what the case expects, on the interpreter and the VM if the program runs.
 | C44 | wide `c44_a_cast_keeps_the_value_or_traps`, typed `c44_a_wide_integer_is_its_twos_complement_in_messages_and_state`, cli `c43_c44_c46_wide_integers_pass_through_all_four_commands` | |
 | C45 | wide `c45_the_profile_limits_the_width`, cli `c45_the_profile_decides_the_widest_integer` | |
 | C46 | wide `c46_an_overflow_traps_and_an_explicit_wrap_does_not`, cli `c43_c44_c46_wide_integers_pass_through_all_four_commands` | |
+| C47 | families `c47_a_family_has_a_member` | |
+| C48 | families `c48_each_member_counts_for_itself` | |
+| C49 | families `c49_a_wildcard_and_an_explicit_handler_overlap` | |
+| C50 | families `c50_a_peer_is_a_member_that_exists` | |
 | C53 | cli `c53_uniform_v1_draws_the_specified_values` (both engines) | |
 | C54 | cli `c54_every_property_starts_the_stream_again` (both engines) | |
 | C55 | cli `c55_excluded_samples_are_counted_and_never_refilled` (both engines) | |
@@ -152,8 +157,15 @@ Assert what the case expects, on the interpreter and the VM if the program runs.
 | C77 | typed `c77_a_field_value_has_one_encoding`, typed `c74_c77_a_wide_field_value_has_one_encoding`, residue `c74_c77_a_residue_has_one_encoding`, linear `c77_a_message_holds_the_elements_in_row_major_order`, polynomial `c77_a_polynomial_is_its_coefficients_in_ascending_power`, quotient `c77_a_binary_element_is_its_stored_integer`, rational `c77_a_fraction_is_its_numerator_and_its_denominator` | |
 | C78 | curve `c78_an_opaque_value_is_read_by_its_module_and_written_back` | |
 | C79 | quotient `c79_ring_lwe_recovers_the_bits_and_sends_eight_bytes` | |
-| C83 | slots `c83_an_asserting_receiver_rejects_a_duplicate_and_a_tolerating_one_keeps_the_first` (two steps of a sequential role, with the member index in a message), state `c83_a_persistent_slot_is_set_by_its_index` (two sessions), events `c83_a_handler_sets_a_persistent_slot_by_its_index` (two dispatches of a handler) | The sender index of a role family |
+| C80 | families `c80_a_forged_share_opens_a_wrong_secret_or_takes_the_slot`, families `c80_a_signature_rejects_the_forged_share` | |
+| C81 | families `c81_a_send_to_a_family_leaves_out_the_sender` | The four dispatches of FIFO delivery |
+| C82 | families `c82_a_threshold_and_a_family_size_must_fit` | |
+| C83 | slots `c83_an_asserting_receiver_rejects_a_duplicate_and_a_tolerating_one_keeps_the_first` (two steps of a sequential role, with the member index in a message), state `c83_a_persistent_slot_is_set_by_its_index` (two sessions), events `c83_a_handler_sets_a_persistent_slot_by_its_index` (two dispatches of a handler), families `c83_a_slot_is_set_by_the_index_of_the_sender` | |
 | C84 | events `c84_a_rejected_handler_keeps_only_the_draws_it_made` | |
+| C85 | families `c85_only_the_party_that_ran_accepts` | FIFO delivery with limits 15 and 14 |
+| C86 | families `c86_a_protocol_with_steps_has_no_family` | |
+| C88 | families `c88_the_holders_open_the_secret_and_a_duplicate_stops_the_run` (the deliveries of the first run are supplied) | FIFO delivery from the three timeouts |
+| C89 | families `c89_an_early_or_wrong_opening_stops_the_replay` | FIFO delivery from the three timeouts |
 | C90 | labels `c90_a_label_in_every_position_reaches_the_program`, labels `both_frontends_report_the_same_misplaced_labels_and_reasons` | |
 | C91 | labels `c91_every_sink_is_reported_directly_and_through_an_imported_function`, labels `c91_c94_labels_cross_an_import`, labels `e10_the_comparison_and_each_change_to_it`, variants `c91_the_subject_of_a_match_is_a_sink` | |
 | C92 | labels `c92_labels_follow_fields_elements_and_loops`, labels `e9_each_position_enforces_its_label` (an inner block with the same name) | |
@@ -172,7 +184,7 @@ Assert what the case expects, on the interpreter and the VM if the program runs.
 | C105 | releases `c105_a_nonce_is_exactly_one_draw`, placement `c105_a_misplaced_draw_is_reported_at_the_site_k1_names`, scan `c105_a_misplaced_draw_is_analysed_where_it_is_written` | |
 | C106 | releases `c106_a_product_with_a_guessable_scalar_is_a_warning` | |
 | C107 | releases `c107_a_reveal_without_need_is_a_warning`, releases `c107_a_hash_of_a_secret_is_a_warning` | The AEAD nonce |
-| C108 | releases `c108_a_refused_value_is_refused_at_each_send` | The function `pk` |
+| C108 | releases `c108_a_refused_value_is_refused_at_each_send` | |
 | C109 | releases `c109_the_screen_protocol_and_its_changes`, cli `c109_the_screen_protocol_runs_with_its_release_only`, scan `c109_a_construct_without_an_engine_input_is_named_and_decides_no_goal` | |
 | C110 | releases `c110_a_release_in_a_function_permits_no_send`, placement `c110_a_label_inside_a_statement_is_unsupported`, cli `c110_a_release_in_a_function_and_a_nested_nonce` | |
 | C111 | cli `c111_diffie_hellman_passes_fails_and_does_not_run`, cli `c111_a_global_check_passes_fails_or_does_not_run`, direct `a_global_check_reads_every_type_and_secrets_on_both_engines` | |
@@ -244,6 +256,5 @@ A case is listed once, at the first thing it needs. The stages are those of the 
 
 | Waits for | Stage | Cases |
 |---|---|---|
-| Role families | B8, B9 | C47–C52, C80–C83, C85–C89 |
-| Helpers | R1 | C108 |
+| Scheduling | B9 | C51, C52, C81, C85, C87–C89 |
 | Symmetric | R1 | C107, C121, C132, C135–C140, C145 |

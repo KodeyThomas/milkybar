@@ -201,6 +201,44 @@ fn a_unified_root_that_cannot_be_fuzzed_says_why() {
     assert!(stdout(&o).contains("20 cases"), "{o:?}");
 }
 
+const INVERTS: &str = "fn inverse(x: Scalar) -> Scalar { return inv(x); }
+protocol Inverts {
+    group G = Ristretto255;
+    role A { let on = true; let v = VALUE; }
+    role B {}
+    step s { A -> B: on; }
+    verify B { assert on; }
+}";
+
+#[test]
+fn an_inverse_of_zero_stops_every_role_that_has_a_delivery() {
+    let fuzz = |name: &str, value: &str, args: &[&str]| {
+        let root = temporary(name, &INVERTS.replace("VALUE", value));
+        let o = run(&[&["fuzz", &root, "--unified"], args].concat());
+        std::fs::remove_file(&root).ok();
+        assert!(o.stdout.is_empty(), "{o:?}");
+        let stderr = String::from_utf8_lossy(&o.stderr).into_owned();
+        (o.status.code(), stderr)
+    };
+    let idle = "error: cannot fuzz: role A receives no wire message\n";
+    let unchecked = fuzz("called.mb", "inverse(0)", &["--role", "A", "--unchecked"]);
+    assert_eq!(unchecked, (Some(3), idle.to_string()));
+    for (value, args) in [
+        ("inverse(0)", &["--role", "A"][..]),
+        ("inverse(0)", &["--role", "B"]),
+        ("inverse(0)", &["--role", "B", "--unchecked"]),
+        ("inv(0)", &["--role", "A", "--unchecked"]),
+        ("inv(0)", &["--role", "B", "--unchecked"]),
+    ] {
+        let (code, stderr) = fuzz("refused.mb", value, args);
+        assert_eq!(code, Some(1), "{value} {args:?}: {stderr}");
+        assert!(
+            stderr.contains("error[M0405]"),
+            "{value} {args:?}: {stderr}"
+        );
+    }
+}
+
 const LEAK: &str = "protocol Leak {
     group G = Ristretto255;
     role A { secret a = random(Scalar); }

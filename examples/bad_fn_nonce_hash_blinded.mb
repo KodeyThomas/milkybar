@@ -1,16 +1,16 @@
 // Expected: REJECTED by static analyzer after expansion (B1: nonce blinded
 // through a `fn` inside `hash(...)` must still reject later linear use).
+
+fn id(x: Scalar) -> Scalar { return x; }
+
 protocol BadFnNonceHashBlinded {
     group G = Ristretto255 encoding ristretto255 hash sha256;
-
-    fn id(x: Scalar) -> Scalar {
-        x
-    }
 
     role Alice {
         secret x = random(Scalar);
         secret dummy = random(Scalar);
     }
+
     role Bob {}
 
     step s1 {
@@ -23,9 +23,7 @@ protocol BadFnNonceHashBlinded {
     }
 
     step s2 {
-        Alice {
-            let sig = k1 + x;
-        }
+        Alice { let sig = k1 + x; }
         Alice -> Bob: sig;
     }
 }

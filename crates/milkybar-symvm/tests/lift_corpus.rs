@@ -1,3 +1,6 @@
+#[path = "../../milkybar-cli/tests/common/old_text.rs"]
+mod old_text;
+
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 use std::thread;
@@ -141,7 +144,7 @@ fn intrinsics(set: &LoweredSet, group: &Group) -> Vec<Intrinsic> {
 }
 
 fn session(name: &Path) -> Option<Tally> {
-    let source = std::fs::read_to_string(name).unwrap();
+    let source = std::fs::read_to_string(old_text::legacy_form(name)).unwrap();
     let proto = milkybar_core::parser::parse_str(&source).ok()?;
     let g = milkybar_proto::generate(&proto).ok()?;
     let artifacts = milkybar_proto::artifact::lower(&g, &profile()).expect("lowers");

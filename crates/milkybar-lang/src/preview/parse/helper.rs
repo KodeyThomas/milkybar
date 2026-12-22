@@ -2,7 +2,7 @@ use milkybar_source::scan::TokenKind;
 
 use super::{Parser, builtin, unsupported};
 use crate::codes;
-use crate::preview::helper::{Helper, STATE, TIME};
+use crate::preview::helper::{Helper, Owner, STATE, TIME};
 use crate::span::{Diagnostic, Span};
 
 pub(super) struct Effects {
@@ -37,7 +37,7 @@ impl Parser<'_> {
         let refused = unsupported_part.map(|(part, at)| unsupported(part, at));
         self.module.unsupported.extend(refused);
         self.module.helpers.push(Helper {
-            role,
+            owner: Owner::Role(role),
             effects: effects.map_or_else(Vec::new, |effects| effects.names),
             function,
             extent: start.merge(self.previous()),

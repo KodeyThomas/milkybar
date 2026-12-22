@@ -696,7 +696,10 @@ fn builds_with_shared_role_names_coexist_in_separate_directories() {
     let macro_dir = temp_dir("shared_roles_macro");
     for (out_dir, source) in [
         (&schnorr, "examples/schnorr.mb"),
-        (&macro_dir, "examples/fn_macro.mb"),
+        (
+            &macro_dir,
+            "crates/milkybar-cli/tests/conversion/fn_macro.mb",
+        ),
     ] {
         let out = run(&[
             "compile",

@@ -1,118 +1,27 @@
-use milkybar_core::drbg::Sha256CtrDrbg;
-use milkybar_lang::{InterpOptions, Span};
+mod common;
+
+use milkybar_lang::{InterpOptions, Span, codes};
 use milkybar_proto::artifact::Vm;
 use milkybar_proto::drive::attempt;
-use milkybar_proto::events::{
-    Cause, DEFAULT_EVENT_LIMIT, End, Event, Input, Limits, Place, Run, Verdict,
-};
-use milkybar_proto::plan::{Events, Program, Rejected, compile};
+use milkybar_proto::events::{Cause, End, Event, Limits, Place, Run, Verdict};
+use milkybar_proto::plan::compile;
 use milkybar_vm::Profile;
-use rand_core::RngCore;
+
+use common::events::{
+    delivery, events, program, recorded, refusals, refused, replay, replay_with, seeded, state,
+    timeout,
+};
 
 const JOBS: &str = include_str!("../../../examples/unified/jobs.mb");
-const SEED: [u8; 32] = [0; 32];
-
-fn load(source: &str) -> Result<Program, Rejected> {
-    compile("events.mb", |path| {
-        (path == "events.mb")
-            .then(|| source.to_string())
-            .or_else(|| milkybar_lang::module::std_file(path))
-    })
-}
-
-fn program(source: &str) -> Program {
-    load(source).unwrap_or_else(|r| panic!("{source}: {:?}", r.diagnostics))
-}
-
-fn events(program: &Program) -> Events<'_> {
-    program.events().unwrap().expect("a protocol with handlers")
-}
-
-fn timeout(tick: u64, to: &str) -> Event {
-    Event {
-        tick,
-        to: to.into(),
-        input: Input::Timeout,
-    }
-}
-
-fn delivery(tick: u64, from: &str, to: &str, ty: &str, payload: &[u8]) -> Event {
-    Event {
-        tick,
-        to: to.into(),
-        input: Input::Delivery {
-            from: from.into(),
-            ty: ty.into(),
-            payload: payload.into(),
-        },
-    }
-}
 
 fn job(tick: u64, good: bool) -> Event {
     delivery(tick, "Coordinator", "Worker", "bool", &[good.into()])
-}
-
-fn seeded() -> impl FnMut(usize) -> Option<Vec<u8>> {
-    let mut stream = Sha256CtrDrbg::new(SEED);
-    move |slots| {
-        let mut bytes = vec![0; 64 * slots];
-        stream.fill_bytes(&mut bytes);
-        Some(bytes)
-    }
-}
-
-fn recorded(slots: usize) -> impl FnMut(usize) -> Option<Vec<u8>> {
-    let (mut stream, mut left) = (seeded(), slots);
-    move |slots| {
-        left = left.checked_sub(slots)?;
-        stream(slots)
-    }
-}
-
-/// Runs the events twice on the interpreter and on the VM under two profiles.
-fn replay_with(
-    source: &str,
-    list: &[Event],
-    limit: u64,
-    slots: impl Fn() -> Box<dyn FnMut(usize) -> Option<Vec<u8>>>,
-) -> Run<Span> {
-    let program = program(source);
-    let events = events(&program);
-    let options = InterpOptions {
-        fuel: u64::MAX / 2,
-        ..InterpOptions::default()
-    };
-    let interpret = || {
-        let mut execute =
-            |symbol: &str, args: &[&[u8]]| attempt(events.program(), &options, symbol, args);
-        (events.replay(list, limit, &mut execute, &mut *slots())).unwrap()
-    };
-    let run = interpret();
-    assert_eq!(interpret(), run);
-    for profile in [Profile::default_profile(), Profile::researcher(1 << 30)] {
-        let artifacts = events.lower(&profile).unwrap();
-        for _ in 0..2 {
-            let mut vm = Vm::new(&artifacts, profile.clone());
-            let mut execute = |symbol: &str, args: &[&[u8]]| vm.attempt(symbol, args);
-            let compiled = events.replay(list, limit, &mut execute, &mut *slots());
-            assert_eq!(compiled.unwrap(), run);
-        }
-    }
-    run
-}
-
-fn replay(source: &str, list: &[Event]) -> Run<Span> {
-    replay_with(source, list, DEFAULT_EVENT_LIMIT, || Box::new(seeded()))
 }
 
 fn sent(run: &Run<Span>) -> Vec<u64> {
     (run.messages.iter())
         .map(|m| u64::from_be_bytes(m.payload[..].try_into().unwrap()))
         .collect()
-}
-
-fn state(run: &Run<Span>, role: usize) -> &[u8] {
-    run.states[role].as_deref().expect("the setup finished")
 }
 
 #[test]
@@ -484,7 +393,10 @@ fn h16_a_trap_during_verification_stops_the_run() {
     assert!(matches!(
         run.end,
         End::Stopped {
-            at: Place::Verify(1),
+            at: Place::Verify {
+                block: 1,
+                instance: 0
+            },
             cause: Cause::Trapped(_)
         }
     ));
@@ -586,7 +498,7 @@ fn h12_sends_in_branches_and_loops_leave_in_execution_order() {
     );
     assert_eq!(run.end, End::Complete);
     let messages: Vec<_> = (run.messages.iter())
-        .map(|m| (m.from, m.to, m.ty.as_str(), &m.payload[..]))
+        .map(|m| (m.from, m.to, &*m.ty, &m.payload[..]))
         .collect();
     let expected: [(usize, usize, &str, &[u8]); 6] = [
         (0, 1, "Reply", &[0, 0, 0, 1]),
@@ -637,7 +549,7 @@ fn y5_a_handler_signs_and_verifies_and_a_scheme_without_an_implementation_is_ref
         role B { on receive(t: S.Sig) from A {} } }";
     let run = replay(source, &[timeout(1, "A")]);
     assert_eq!(run.end, End::Complete);
-    let mut signature = run.messages[0].payload.clone();
+    let mut signature = run.messages[0].payload.to_vec();
     assert_eq!(signature.len(), 64);
     let run = replay(source, &[delivery(1, "B", "A", "S.Sig", &signature)]);
     assert_eq!(run.end, End::Complete);
@@ -678,7 +590,7 @@ fn m25_a_handler_receives_and_sends_an_opaque_value_in_its_own_encoding() {
             role B { on receive(e: Even) from A {} } }";
     let run = replay(source, &[delivery(1, "B", "A", "Even", &[2, 255])]);
     assert_eq!(run.end, End::Complete);
-    assert_eq!(run.messages[0].payload, [4, 255]);
+    assert_eq!(run.messages[0].payload[..], [4, 255]);
     assert_eq!(state(&run, 0), [4]);
     for payload in [[3, 255], [2, 0], [4, 255]] {
         let run = replay(source, &[delivery(1, "B", "A", "Even", &payload)]);
@@ -696,24 +608,6 @@ fn m25_a_handler_receives_and_sends_an_opaque_value_in_its_own_encoding() {
         assert_eq!(state(&run, 0), [0]);
         assert!(run.messages.is_empty());
     }
-}
-
-fn refusals(source: &str) -> Vec<(&'static str, String)> {
-    let found = match load(source) {
-        Err(rejected) => rejected.diagnostics,
-        Ok(program) => match program.events() {
-            Err(errors) => errors,
-            Ok(_) => panic!("accepted: {source}"),
-        },
-    };
-    (found.into_iter())
-        .map(|d| (d.code, source[d.span.start..d.span.end].to_string()))
-        .collect()
-}
-
-#[track_caller]
-fn refused(source: &str, code: &'static str, at: &str) {
-    assert_eq!(refusals(source), [(code, at.to_string())], "{source}");
 }
 
 fn worker(fields: &str, body: &str) -> String {
@@ -737,6 +631,9 @@ fn e12_a_secret_leaves_a_handler_only_through_a_release() {
         ("let d = random(bool); if d { send m to D; }", "L0401", "d"),
         ("let v: secret u8 = m; send v to D;", "L0409", "v"),
     ];
+    let without_state = "protocol P { role A { on timeout { let d = random(u8); send d to B; } }
+        role B { on receive(x: u8) from A {} } }";
+    refused(without_state, "L0409", "d");
     for (body, code, at) in cases {
         refused(&worker(secret, body), code, at);
     }
@@ -834,7 +731,7 @@ fn e12_a_public_field_takes_no_secret_and_a_let_takes_the_label_of_its_value() {
         "send narrow(o) to D; set s = m;",
     );
     let run = replay(&public, &[delivery(1, "D", "W", "u8", &[9])]);
-    assert_eq!(run.messages[0].payload, [3]);
+    assert_eq!(run.messages[0].payload[..], [3]);
     assert_eq!(state(&run, 0)[8..], [3, 3, 9]);
 }
 
@@ -858,8 +755,8 @@ fn h1_a_protocol_has_steps_or_handlers() {
     );
     refused(
         "protocol P { role A { public x = 1u8; } role B { knows A.x; on timeout {} } }",
-        "L0460",
-        "knows",
+        "L0101",
+        ";",
     );
     refused(&worker("", "W -> D: m;"), "L0464", "W");
 }
@@ -1022,4 +919,68 @@ fn h18_an_entry_has_a_maximum_of_sends_and_draws() {
     let researcher = Profile::researcher(1);
     assert_eq!(Limits::of(&profile).max_entry_sends, 4_096);
     assert_eq!(Limits::of(&researcher), Limits::LARGEST);
+}
+
+#[test]
+fn a_handler_holds_a_value_of_another_group_but_neither_mixes_nor_hashes_it() {
+    let library = |curve: &str| {
+        format!(
+            "import \"std/groups/{curve}.mb\" as g;
+            pub fn one() -> g::Scalar {{ return 1; }}
+            pub fn tag() -> Bytes<32> {{ let k: g::Scalar = 5; return hash(\"t\", k); }}"
+        )
+    };
+    let refused_with = |curve: &str, field: &str, body: &str| -> Vec<&'static str> {
+        let root = format!(
+            "import \"lib.mb\" as lib; import \"std/groups/{curve}.mb\" as g;
+            protocol P {{ group G = Ristretto255;
+                role W {{ state public n: u64 = 0; {field} on receive(m: u8) from D {{ {body} }} }}
+                role D {{ on receive(x: u8) from W {{}} on timeout {{ send 1u8 to W; }} }} }}"
+        );
+        let compiled = compile("main.mb", |path| match path {
+            "main.mb" => Some(root.clone()),
+            "lib.mb" => Some(library(curve)),
+            _ => milkybar_lang::module::std_file(path),
+        });
+        let errors = compiled.err().map(|rejected| rejected.diagnostics);
+        errors.iter().flatten().map(|d| d.code).collect()
+    };
+    for (field, body, code) in [
+        ("let q = lib::one();", "", None),
+        ("on receive(k: g::Scalar) from D {}", "", None),
+        ("on receive(X: g::Point) from D {}", "", None),
+        (
+            "",
+            "let y = lib::one() * G; assert y == y;",
+            Some(codes::FIELD_MISMATCH),
+        ),
+        (
+            "",
+            "let h = lib::tag(); assert h == h;",
+            Some(codes::HASH_ARGS),
+        ),
+        ("let h = lib::tag();", "", Some(codes::HASH_ARGS)),
+    ] {
+        let expected: Vec<_> = code.into_iter().collect();
+        let found = refused_with("secp256k1", field, body);
+        assert_eq!(found, expected, "{field} {body}");
+        let found = refused_with("ristretto255", field, body);
+        assert!(found.is_empty(), "{field} {body}: {found:?}");
+    }
+}
+
+#[test]
+fn m25_a_handler_sends_a_scalar_of_another_group_in_its_own_encoding() {
+    let source = "import \"std/groups/secp256k1.mb\" as g;
+        protocol P { group G = Ristretto255;
+            role A { on receive(k: g::Scalar) from B { send k + k to B; } }
+            role B { on receive(k: g::Scalar) from A {} } }";
+    let scalar = |value: u8| {
+        let mut wire = [0; 32];
+        wire[31] = value;
+        wire
+    };
+    let run = replay(source, &[delivery(1, "B", "A", "Scalar", &scalar(5))]);
+    assert_eq!(run.end, End::Complete);
+    assert_eq!(run.messages[0].payload[..], scalar(10));
 }

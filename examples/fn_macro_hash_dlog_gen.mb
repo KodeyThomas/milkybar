@@ -1,27 +1,26 @@
 // Expected: ACCEPTED (B4: `x * gen()` returned by a `fn` is recognized as a
 // DLog carve-out, so `x` is not recorded as a committed secret).
+
+fn gen() -> Point { return G; }
+
 protocol FnMacroHashDlogGen {
     group G = Ristretto255 encoding ristretto255 hash sha256;
-
-    fn gen() -> Point {
-        G
-    }
 
     role Alice {
         secret x = random(Scalar);
         secret choice = random(Scalar);
         nonce r = random(Scalar);
     }
+
     role Bob {}
 
     step commit {
-        Alice {
-            let c = hash("c", x * gen(), choice, r);
-        }
+        Alice { let c = hash("c", x * gen(), choice, r); }
         Alice -> Bob: c;
     }
 
     step open {
-        reveal Alice -> Bob: choice, r;
+        reveal Alice -> Bob: choice;
+        reveal Alice -> Bob: r;
     }
 }

@@ -1,7 +1,8 @@
 mod common;
 
-use common::session::{Run, Script, blocked_or_rejected, program, replayed, text};
+use common::session::{Run, Script, blocked_or_rejected, load, program, replayed, text};
 use milkybar_core::parser::parse_str;
+use milkybar_lang::codes;
 use milkybar_proto::drive::Abort;
 use milkybar_proto::manifest::{direct_to_json, to_json};
 use milkybar_proto::{AssertKind, DRAW_LEN, artifact, generate};
@@ -217,6 +218,30 @@ fn y11_a_scheme_without_an_implementation_is_planned_and_not_lowered() {
         let scheme = &line[line.find('=').unwrap() + 2..line.len() - 1];
         assert_eq!(sites, [("M1001", scheme)], "{source}");
     }
+}
+
+#[test]
+fn y5_a_protocol_signs_only_the_points_of_its_own_group() {
+    let signed = |line: &str| {
+        let source = format!(
+            "import \"std/groups/ristretto255.mb\" as g;
+            protocol P {{
+                {line}
+                sig S = ed25519;
+                role A {{
+                    secret sk = random(S.Sk);
+                    let p = g::Point::generator();
+                    let t = S.sign(sk, p);
+                }}
+                role B {{}}
+                step s {{ A -> B: t; }}
+            }}"
+        );
+        let refused = load(&source).err().map_or_else(Vec::new, |r| r.diagnostics);
+        refused.iter().map(|d| d.code).collect::<Vec<_>>()
+    };
+    assert_eq!(signed(RISTRETTO255), [""; 0]);
+    assert_eq!(signed(""), [codes::PRIMITIVE_OPERAND]);
 }
 
 #[test]

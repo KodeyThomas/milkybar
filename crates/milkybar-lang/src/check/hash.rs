@@ -16,8 +16,8 @@ impl<N: Size> Checker<'_, N> {
         }
     }
 
-    fn is_hashable(&self, ty: &Type<N>) -> bool {
-        self.is_encoded(ty)
+    fn is_hashable(&self, ty: &Type<N>, span: Span) -> bool {
+        self.is_encoded(ty, span)
             || matches!(ty, Type::Struct(id) if self.structs[*id].name == counter::TYPE)
     }
 
@@ -32,7 +32,7 @@ impl<N: Size> Checker<'_, N> {
         for operand in operands {
             let operand = self.check_encoded(operand, ExprFlow { scope, edges })?;
             let ty = ir::expr_type(&operand);
-            if !self.is_hashable(&ty) {
+            if !self.is_hashable(&ty, operand.span()) {
                 let message = format!("a value of type `{}` cannot be hashed", self.type_str(&ty));
                 let error = Diagnostic::error(codes::HASH_ARGS, message, operand.span());
                 self.errors.push(error.with_help(

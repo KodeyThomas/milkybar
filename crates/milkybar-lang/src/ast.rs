@@ -2,6 +2,7 @@ use std::ops::Range;
 
 use crate::int::IntType;
 use crate::integer::Integer;
+use crate::preview::Curve;
 use crate::span::Span;
 use crate::types::{Bits, ByteOrder, Label, Variant};
 use crate::u256::U256;
@@ -347,12 +348,13 @@ pub struct ImplConst {
     pub span: Span,
 }
 
-/// The traits whose functions a module can call on a type by the name of the type.
 #[derive(Debug, Clone)]
-pub struct TraitScope {
+pub struct ModuleScope {
     /// Where the text of the module starts among the sources.
     pub start: usize,
+    /// The traits whose functions the module can call on a type by the name of the type.
     pub traits: Vec<usize>,
+    pub group_line: Option<Curve>,
 }
 
 #[derive(Debug, Clone)]
@@ -381,7 +383,7 @@ pub struct Program {
     pub traits: Vec<TraitDef>,
     pub impls: Vec<ImplDef>,
     /// The modules in the order of their text.
-    pub scopes: Vec<TraitScope>,
+    pub scopes: Vec<ModuleScope>,
 }
 
 impl Stmt {

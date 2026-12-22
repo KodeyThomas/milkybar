@@ -458,7 +458,9 @@ its last parameter, `events::NOW`. A call in a step or a handler first keeps the
 structure in a binding `increment@N`, then has a `set` for each field, and then uses the result.
 No source can write these names. The rest of the compiler sees functions and `set` statements only,
 so labels, both engines and the limit of one update on a path apply to a helper without a rule of
-their own.
+their own. `f` of a role template `T` becomes `role T.f`, because a role of the protocol can have the
+name of the template. It takes the sizes of the template, and the index is one of its fields that
+needs no permission (H10).
 
 `Counter` is the structure of that name in `std/counter.mb`, which the loader adds if the protocol
 mentions `Counter` or `be_bytes`. No source can construct one or read its field. A literal is a
@@ -2874,18 +2876,30 @@ goal is looked up when its step has been checked, since a scope then holds only 
 is checked as an assertion of a global `verify`. No verdict is given here.
 
 Groups. A `group` line (M21) loads `std/groups/ristretto255.mb` or `std/groups/secp256k1.mb`
-(`preview::Curve`), and only in that protocol do `Scalar` and `Point` name its two types. `Scalar` is a `field`, so its
+(`preview::Curve`), and in the module of that protocol `Scalar` and `Point` name its two types and
+the generators have their names, also in functions, tests and types. `Scalar` is a `field`, so its
 operators and literals are those of any field. `check/group.rs` turns each operator on a
 `Point` into a call of that module, so the typed program and everything after it has no new
-expression. Operands are recognised as points by their names before they are checked, because
-the literal in `2 * X` needs its type first. Two points are never compared as structures, and
+expression. That holds for the curve of the `group` line of the module around it
+(`ast::ModuleScope::group_line`), on which the literal in `inv(2)` depends too. Operators on points of
+any other group, and those in a module without a `group` line, are calls of the interfaces that the
+type implements. Operands are recognised by their types before they are checked, because the
+literal in `2 * X` needs its type first. Two points are never compared as structures, and
 a structure, an array or an `enum` that holds one has no `==`: many coordinates stand for one
-point. The fields of a `Point` are private (`L0445`), since it is opaque. A module that imports
-`std/groups/` names the same two types, and outside the protocol their operators are calls of the
-interfaces that the module implements with these functions. The first generator is a constant of the
+point. The fields of a `Point` are private (`L0445`), since it is opaque, and no property samples
+one. A module that imports `std/groups/` names the same two types. The first generator is a constant of the
 module. Each further one is a constant `generator::NAME` that the interpreter computes from
 its position among the lines with a name, as in the legacy language. A protocol and one that it
 imports can use different curves.
+
+Role families. A `role` item outside a protocol is a `preview::family::Template` (H5), linked with the
+names of its own module. It knows other roles only as peers, by position. `check/family.rs` checks each
+template once with its sizes left open, as a generic function, and again for every instance with
+the sizes given. `compose` follows the order of H13 and reports a fault inside a template at
+the instance, with a note at the place itself. The checked `Protocol` has the items and handlers of
+each instance under its role, so nothing after the checker sees a template. A family stays one
+role with a `size`. `Members` says which of its members an endpoint names, and `check/event.rs`
+compares routes by it without listing pairs of instances.
 
 Hashes. A `hash H = sha256;` line (Y1) stands among the `group` lines. An unknown scheme is
 `M0202`, a second line `M0204`, a wrong tag or operand `M0404` and `hash_scalar` without a group

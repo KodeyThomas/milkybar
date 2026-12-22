@@ -127,6 +127,9 @@ fn a_role_with_declared_primitives_can_have_a_helper_that_changes_its_state() {
     let helper = "state public n: u8 = 0;
         fn next(by: u8) -> u8 effects(state) { set n = n + by; return n; }";
     assert_eq!(found(&protocol(LINES, helper)), []);
+    let same_name = protocol(LINES, "fn Q(x: u8) -> u8 { return x; }");
+    let codes: Vec<_> = found(&same_name).iter().map(|(_, code, _)| *code).collect();
+    assert!(codes.contains(&codes::DUPLICATE), "{codes:?}");
 }
 
 #[test]

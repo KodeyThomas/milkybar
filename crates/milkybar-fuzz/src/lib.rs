@@ -125,6 +125,11 @@ pub struct Fuzzer<'a> {
     secret_checks: BTreeSet<usize>,
 }
 
+/// Why a role without a delivery cannot be fuzzed.
+pub fn no_wire_message(role: &str) -> String {
+    format!("role {role} receives no wire message")
+}
+
 impl<'a> Fuzzer<'a> {
     pub fn new(
         proto: &'a Protocol,
@@ -143,7 +148,7 @@ impl<'a> Fuzzer<'a> {
             })
             .collect();
         if targets.is_empty() {
-            return Err(format!("role {} receives no wire message", config.role));
+            return Err(no_wire_message(&config.role));
         }
         let verify = g.roles[role]
             .entries
