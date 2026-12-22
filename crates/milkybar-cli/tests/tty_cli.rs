@@ -8,7 +8,7 @@ const SEED: &str = "0x1111111111111111111111111111111111111111111111111111111111
 
 fn attack(env: &[(&str, &str)], extra: &[&str]) -> Output {
     let mut cmd = Command::new(env!("CARGO_BIN_EXE_milkybar"));
-    cmd.args(["attack", EXAMPLE, "--seed", SEED, "--no-confirm-vm"])
+    cmd.args(["scan", EXAMPLE, "--seed", SEED, "--no-confirm-vm"])
         .args(extra)
         .env_remove("NO_COLOR")
         .env_remove("TERM")
@@ -232,7 +232,7 @@ fn is_bar(line: &str, indent: &str, name: &str) -> bool {
 fn terminal_replay_gets_gas_bars() {
     let confirm = |env: &[(&str, &str)]| {
         let mut cmd = Command::new(env!("CARGO_BIN_EXE_milkybar"));
-        cmd.args(["attack", EXAMPLE, "--seed", SEED, "--gas-detail"])
+        cmd.args(["scan", EXAMPLE, "--seed", SEED, "--gas-detail"])
             .env_remove("NO_COLOR")
             .env("LC_ALL", "C");
         cmd.envs(env.iter().copied());
@@ -404,7 +404,7 @@ fn terminal_attack_is_laid_out_in_blocks() {
     );
     assert_eq!(
         rerun,
-        format!("  rerun     milkybar attack {EXAMPLE} --seed {SEED} --no-confirm-vm")
+        format!("  rerun     milkybar scan {EXAMPLE} --seed {SEED} --no-confirm-vm")
     );
     let color = text(&attack(&[TTY], &[]).stdout);
     assert!(color.contains("\x1b[32m1 holds\x1b[0m"), "{color}");
@@ -462,7 +462,7 @@ fn terminal_help_is_colored_and_piped_help_is_not() {
     let color = text(&milkybar(&["--help"], &[TTY]).stdout);
     assert!(color.contains("\x1b[1mProtocols:\x1b[0m"), "{color}");
     assert!(
-        color.contains("  \x1b[36mattack\x1b[0m \x1b[2m<file.mb>\x1b[0m"),
+        color.contains("  \x1b[36mscan\x1b[0m \x1b[2m<file.mb>\x1b[0m"),
         "{color}"
     );
     let strip = |s: &str| {
@@ -504,7 +504,7 @@ fn terminal_replay_gas_is_grouped_by_session() {
         "/../../examples/goals/schnorr.mb"
     );
     let run = |extra: &[&str]| {
-        let args = [&["attack", schnorr, "--seed", SEED][..], extra].concat();
+        let args = [&["scan", schnorr, "--seed", SEED][..], extra].concat();
         text(&milkybar(&args, &[TTY, ("NO_COLOR", "1")]).stdout)
     };
     let grouped = run(&[]);

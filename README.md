@@ -18,9 +18,9 @@ that compile to one deterministic, gas-metered stack VM.
 
 ---
 
-<p align="center"><img src="docs/attack.png" alt="milkybar attack finding and replaying a forgery against a Schnorr proof of knowledge" width="900"></p>
+<p align="center"><img src="docs/scan.png" alt="milkybar scan finding and replaying a forgery against a Schnorr proof of knowledge" width="900"></p>
 
-<p align="center"><sub>Real output of <code>milkybar attack examples/goals/schnorr.mb</code>: two goals hold, one is broken, and the forgery is replayed on the VM.</sub></p>
+<p align="center"><sub>Real output of <code>milkybar scan examples/goals/schnorr.mb</code>: two goals hold, one is broken, and the forgery is replayed on the VM.</sub></p>
 
 <table>
 <tr>
@@ -50,7 +50,7 @@ cargo build --release --locked -p milkybar-cli
 
 target/release/milkybar check  examples/goals/schnorr.mb   # static checks
 target/release/milkybar run    examples/goals/schnorr.mb   # one honest session on the VM
-target/release/milkybar attack examples/goals/schnorr.mb   # exit 2: one goal is attacked
+target/release/milkybar scan   examples/goals/schnorr.mb   # exit 2: one goal is attacked
 ```
 
 Run implementation code and its tests:
@@ -87,7 +87,7 @@ protocol Schnorr {
 
 | Kind | Contains | Commands |
 |---|---|---|
-| **Protocol** | Participants, messages, security goals. One protocol per file; no loops, conditionals, or imports. | `check` `run` `attack` `compile` `fuzz` |
+| **Protocol** | Participants, messages, security goals. One protocol per file; no loops, conditionals, or imports. | `check` `run` `scan` `compile` `fuzz` |
 | **Implementation** | Functions, `import "path" as alias;`, and `test` blocks (only those in the root file run). | `lang` `lower` |
 
 ## Verdicts
@@ -108,7 +108,7 @@ Read every verdict together with its printed model, bounds, and reason.
 |---|---|
 | Static protocol checks (or editor JSONL) | `milkybar check <file.mb\|-> [--stdin-filename PATH] [--json]` |
 | Execute one protocol session on the VM | `milkybar run <file.mb> [--profile P [--gas N]] [--tamper VAR] [--drop VAR] [--seed HEX] [--trace] [--full-values]` |
-| Search for protocol attacks | `milkybar attack <file.mb> [--engine ast\|vm\|both] [--budget N] [--seed HEX] [--json] [--no-confirm-vm] [--full-values] [--gas-detail]` |
+| Search for protocol attacks | `milkybar scan <file.mb> [--engine ast\|vm\|both] [--budget N] [--seed HEX] [--json] [--no-confirm-vm] [--full-values] [--gas-detail]` |
 | Lower protocol roles to VM artifacts | `milkybar compile <file.mb> (--profile <default\|researcher> [--gas N] [--legacy-sidecars] \| --emit-source-only) --out DIR` |
 | Fuzz a lowered protocol role | `milkybar fuzz <file.mb> --role R [--profile <default\|researcher>] [--iterations N] [--seed HEX]` |
 | Explain a diagnostic code | `milkybar explain <CODE>` |
@@ -147,7 +147,7 @@ On a terminal, output is coloured and laid out for reading; piped output and `--
 
 Milkybar is a bounded search tool, not a prover.
 
-- **Bounds.** Without a `threat` block, `attack` searches one session. Declare `threat { sessions A = N, B = N; }` for more.
+- **Bounds.** Without a `threat` block, `scan` searches one session. Declare `threat { sessions A = N, B = N; }` for more.
 - **Sessions.** Sequential by default. `interleave;` lets deliveries copy values across sessions; arbitrary concurrent schedules are not searched. Where sequential execution could hide ROS-style attacks, agreement and soundness `HOLDS` fall back to `UNKNOWN` unless the concurrency guard lifts.
 - **Cryptography.** One group per protocol (`Ristretto255` or `Secp256k1 encoding sec1_compressed hash sha256`) and a random-oracle hash; `hash` and `inv` are opaque atoms. Every delivery uses the group wire codec.
 - **Algebra.** Scalar knowledge covers linear spans, one round of pairwise products, inverses of derivable `inv(..)` values, and up to 16 exact quotients. Non-rational steps, unmodelled products of deliveries, and most hashed targets report `UNKNOWN`.

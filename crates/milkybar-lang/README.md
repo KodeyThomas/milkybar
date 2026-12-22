@@ -17,6 +17,55 @@ milkybar lang audit A.mb B.mb --secret FN.PARAM  # list every declassify and sec
 `check`, `run`, `ir` and the `milkybar lower` commands take a root file and
 load its imports (see "Modules (WS17 design)").
 
+## Array lengths
+
+The length in `[T; N]` and the count in `[value; N]` are integer constant
+expressions, in every place an array type or a repeat may appear: parameters,
+results, struct fields, `let`, `const` and `table` types, and nested arrays. A constant may come from another module.
+
+```text
+import "limits.mb" as limits;
+
+const N: u64 = 4u64;
+struct Frame { head: [u8; N], body: [u8; limits::BODY] }
+table ZEROS: [[u8; N]; N] = [[0; N]; N];
+fn widen(a: [u64; N]) -> [u64; N * 2u64 + 1u64] {
+    let mut out = [0u64; N * 2u64 + 1u64];
+    for i in 0..N { out[i] = a[i]; }
+    return out;
+}
+```
+
+- The checker evaluates a length with the constant evaluator, so checked
+  arithmetic applies, and keeps only the number. `[u64; N]` and `[u64; 4]` are
+  one type when `N` is 4, with the same ABI, and diagnostics print `[u64; 4]`.
+- The constant may have any unsigned type; its value must fit `u64`, as a
+  literal length must. Zero is allowed.
+- A struct or a function may use a constant declared after it. A `const` or
+  `table`, in its type as in its value, may use only constants declared before
+  it.
+- A private constant may size an array in a `pub` signature: the caller sees
+  only the number.
+- Evaluating a length does not use up the compile-time budget of the constants
+  (65,536 words); each length has a budget of that size to itself.
+
+A bad length is an error at the length expression, and stops the check before
+function bodies when it is in a declaration:
+
+| Code | Length |
+|---|---|
+| L0203 | names nothing |
+| L0204 | is not an integer |
+| L0205 | is negative, or does not fit `u64` |
+| L0206 | names a parameter, a local, a function or a type, calls a function, divides by zero, or is in a constant that precedes the one it names |
+| L0210 | depends on itself, directly or through other constants and structs; the note gives the chain |
+| L0420, L0421 | overflows in `+ - *` or in a narrowing `as` |
+
+The check settles constants on demand only for lengths written as expressions.
+It orders the constants and structs such a length needs with an iterative
+walk, which also finds the cycles, and evaluates everything else in source
+order, so a program with only literal lengths is checked as it always was.
+
 ## Secrets (WS14 design)
 
 Status: M1 (syntax), M2 (the checker, in `secrecy.rs`) and M3 (`milkybar
@@ -27,7 +76,7 @@ check`, every `milkybar lower` action that reads source and `milkybar
 compile` fail on it, while L0412 stays a warning that only `lang check
 --secrecy` turns into a failure. `scripts/check-lang-libs.sh` runs `lang check
 --secrecy` on every bundle of `lib/lang/bundles.txt`. The lowerings for
-analysis (`attack --confirm-vm`, `fuzz`, `vm-run`) do not run the check
+analysis (`scan --confirm-vm`, `fuzz`, `vm-run`) do not run the check
 (decision 10); until the generator emits qualifiers (M8), a generated program
 has no secret beyond the library entry annotations, which are clean. Since M6,
 `milkybar lower ct` takes its secret arguments from the entry's `secret`

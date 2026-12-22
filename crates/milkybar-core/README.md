@@ -1,7 +1,7 @@
 # milkybar-core
 
 The protocol language: lexer, parser, static analyzer (`milkybar check`),
-the bounded attack engine (`milkybar attack`), and the AST runtime (a test
+the bounded attack engine (`milkybar scan`), and the AST runtime (a test
 oracle re-exported via `milkybar-oracle`; `milkybar run` executes lowered roles
 on the VM via `milkybar-host`). The root README introduces the syntax. This
 file covers details the syntax leaves implicit.
@@ -18,7 +18,7 @@ The analyzer's errors come in two kinds (`Diagnostic::discipline`):
 - **discipline**: an unsafe flow in a well-formed protocol: a secret or nonce
   sent without `reveal`, nonce reuse, a bare `random(...)` inside an
   expression, a constant `inv(0)`. `check`, `run` and `compile` refuse it like
-  any error, but `attack` still compiles the protocol to replay its ATTACKs on
+  any error, but `scan` still compiles the protocol to replay its ATTACKs on
   the VM.
 
 `proto/tests/examples.rs` requires every example without an ill-formed error
@@ -48,7 +48,7 @@ let k = okm[0..32];                 // constant bounds, 0 <= i < j <= N
   draw slot is 64 bytes).
 - Not yet: byte strings in `fn` bodies (a `fn` takes only `Bytes`),
   `K.expand` into a width other than 32 (part a).
-- `attack` decides secrecy over the `bytes/1` theory (M2;
+- `scan` decides secrecy over the `bytes/1` theory (M2;
   `src/attack/README.md` §2.8): the attacker knows the byte ranges of the
   atoms it observes, and an atom all of whose bytes it holds. It is UNKNOWN
   for every goal of a protocol that builds byte strings and declares a
@@ -87,7 +87,7 @@ step send {
 - Codes: M0225 (`state` on anything but a role-level `secret` or `public`
   binding, or a `knows` import of one), M0226 (`set`), M0227 (`Counter`
   operations and `be_bytes`).
-- `attack` reports UNKNOWN for every goal of a protocol that uses any of
+- `scan` reports UNKNOWN for every goal of a protocol that uses any of
   these until the engine models state (M4). `examples/state/` holds a
   hash ratchet over a `state secret` chain key and a sequence-number
   protocol with and without the `seq > last` check;

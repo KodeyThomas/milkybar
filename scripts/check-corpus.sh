@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Compare check/run/attack on examples/corpus with expected-ground-truth.txt.
+# Compare check/run/scan on examples/corpus with expected-ground-truth.txt.
 # Prints every mismatch and exits 1 if any; ATTACK->HOLDS is labelled P0-FALSE-HOLDS.
 # With --soundness-only (CI), exits 1 only on a false HOLDS, a false ATTACK or an ATTACK the VM
 # does not reproduce (exit 4), and prints every other mismatch (UNKNOWN where truth is known,
@@ -90,7 +90,7 @@ while IFS= read -r file; do
     fi
 
     set +e
-    "$bin" attack "$path" >"$tmp/attack.out" 2>&1
+    "$bin" scan "$path" >"$tmp/attack.out" 2>&1
     attack_rc=$?
     set -e
     if [ "$attack_rc" -eq 4 ]; then
@@ -98,7 +98,7 @@ while IFS= read -r file; do
         continue
     fi
     if [ "$attack_rc" -eq 1 ] || [ "$attack_rc" -gt 3 ]; then
-        echo "MISMATCH $file: attack exited $attack_rc" >>"$tmp/report"
+        echo "MISMATCH $file: scan exited $attack_rc" >>"$tmp/report"
         continue
     fi
     attacks=$(grep -cE '^ +line [0-9]+: .*  ATTACK$' "$tmp/attack.out" || true)

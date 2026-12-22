@@ -71,7 +71,7 @@ fn measure(root: &Path, path: &Path) -> String {
         .filter(|d| d.severity == Severity::Error)
         .collect();
     let check_ms = ms(t);
-    // `milkybar attack` (and `--confirm-vm`) analyse a protocol that `check` rejects, so the
+    // `milkybar scan` (and `--confirm-vm`) analyse a protocol that `check` rejects, so the
     // pipeline goes on; the stage says whether `check` accepted it.
     let (ok, checked) = match errors.first() {
         Some(e) => ("unchecked", format!("check: {}", e.message)),

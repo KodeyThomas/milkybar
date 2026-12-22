@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Compare `milkybar attack` on examples/heldout with expected-ground-truth.txt.
+# Compare `milkybar scan` on examples/heldout with expected-ground-truth.txt.
 # False HOLDS/ATTACK, missing or unlisted goals, crashes and an ATTACK its VM replay does not
 # confirm fail; UNKNOWN is reported as open.
 set -euo pipefail
@@ -56,11 +56,11 @@ done < <(comm -13 "$tmp/files" "$tmp/listed")
 
 while IFS= read -r file; do
     set +e
-    "$bin" attack "$dir/$file" >"$tmp/attack.out" 2>&1
+    "$bin" scan "$dir/$file" >"$tmp/attack.out" 2>&1
     rc=$?
     set -e
     if [ "$rc" -eq 1 ] || [ "$rc" -gt 3 ]; then
-        echo "FAIL $file: attack exited $rc" >>"$tmp/report"
+        echo "FAIL $file: scan exited $rc" >>"$tmp/report"
         failures=$((failures + 1))
         continue
     fi

@@ -413,17 +413,7 @@ impl<'t> Parser<'t> {
                 self.pos += 1;
                 let elem = self.parse_type()?;
                 self.expect(&TokenKind::Semicolon)?;
-                let n = match self.peek() {
-                    TokenKind::Int { value, .. } if value.fits_u64() => {
-                        let v = value.as_u64();
-                        self.pos += 1;
-                        v
-                    }
-                    _ => {
-                        self.error_here("array length must be a non-negative integer literal");
-                        0
-                    }
-                };
+                let n = self.parse_length()?;
                 self.expect(&TokenKind::RBracket)?;
                 Some(Type::Array(Box::new(elem), n))
             }
@@ -432,6 +422,18 @@ impl<'t> Parser<'t> {
                 None
             }
         }
+    }
+
+    fn parse_length(&mut self) -> Option<Length> {
+        if let TokenKind::Int { value, .. } = self.peek()
+            && value.fits_u64()
+            && self.peek_nth(1) == &TokenKind::RBracket
+        {
+            let n = value.as_u64();
+            self.pos += 1;
+            return Some(Length::Literal(n));
+        }
+        self.parse_expr().map(|e| Length::Expr(Box::new(e)))
     }
 
     fn parse_block(&mut self) -> Option<Block> {
@@ -903,21 +905,11 @@ impl<'t> Parser<'t> {
         let first = self.parse_expr()?;
         if self.at(&TokenKind::Semicolon) {
             self.pos += 1;
-            let n = match self.peek() {
-                TokenKind::Int { value, .. } if value.fits_u64() => {
-                    let v = value.as_u64();
-                    self.pos += 1;
-                    v
-                }
-                _ => {
-                    self.error_here("array repeat count must be a non-negative integer literal");
-                    0
-                }
-            };
+            let count = self.parse_length()?;
             self.expect(&TokenKind::RBracket)?;
             return Some(Expr::ArrayRepeat {
                 element: Box::new(first),
-                count: n,
+                count,
                 span: self.span_from(start),
             });
         }
@@ -1058,9 +1050,9 @@ fn height(expr: &Expr) -> usize {
         Expr::Unary { operand: e, .. }
         | Expr::Field { base: e, .. }
         | Expr::Len { target: e, .. }
-        | Expr::Cast { value: e, .. }
-        | Expr::Declassify { value: e, .. }
-        | Expr::ArrayRepeat { element: e, .. } => height(e),
+        | Expr::Declassify { value: e, .. } => height(e),
+        Expr::Cast { value, ty, .. } => height(value).max(type_height(ty)),
+        Expr::ArrayRepeat { element, count, .. } => height(element).max(length_height(count)),
         Expr::Binary { lhs, rhs, .. }
         | Expr::Index {
             base: lhs,
@@ -1077,6 +1069,21 @@ fn height(expr: &Expr) -> usize {
         | Expr::Bytes { .. }
         | Expr::Unit { .. }
         | Expr::Local { .. } => 0,
+    }
+}
+
+fn type_height(ty: &Type) -> usize {
+    match ty {
+        Type::Array(elem, n) => 1 + type_height(elem).max(length_height(n)),
+        Type::Checked(inner) | Type::Qualified(_, inner) => 1 + type_height(inner),
+        Type::U(_) | Type::Bool | Type::Bytes | Type::Unit | Type::Named(_) => 0,
+    }
+}
+
+fn length_height(n: &Length) -> usize {
+    match n {
+        Length::Literal(_) => 0,
+        Length::Expr(e) => height(e),
     }
 }
 
@@ -1306,7 +1313,7 @@ mod tests {
             f.params[0].ty,
             Type::Qualified(Label::Secret, named("ed::EPoint"))
         );
-        assert_eq!(f.params[1].ty, Type::Array(named("a::b::T"), 2));
+        assert_eq!(f.params[1].ty, Type::Array(named("a::b::T"), 2.into()));
         let Stmt::Let {
             value: Expr::StructLit { name, fields, .. },
             ..

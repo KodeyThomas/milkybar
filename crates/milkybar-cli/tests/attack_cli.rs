@@ -14,7 +14,7 @@ fn milkybar(args: &[&str]) -> Output {
 }
 
 fn attack(args: &[&str]) -> Output {
-    milkybar(&[&["attack"], args].concat())
+    milkybar(&[&["scan"], args].concat())
 }
 
 fn schnorr_with_goals(name: &str, goals: &str) -> PathBuf {
@@ -66,7 +66,7 @@ fn a_seed_reproduces_the_output() {
     let seed = "0x000102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f";
     for args in [
         [
-            "attack",
+            "scan",
             "examples/goals/schnorr.mb",
             "--seed",
             seed,
@@ -153,7 +153,7 @@ fn every_subcommand_has_help() {
         &["check"],
         &["run"],
         &["vm-run"],
-        &["attack"],
+        &["scan"],
         &["explain"],
         &["lang"],
         &["lang", "check"],
@@ -185,12 +185,12 @@ fn every_subcommand_has_help() {
             "{name}"
         );
     }
-    let attack_help = String::from_utf8(milkybar(&["attack", "--help"]).stdout).unwrap();
+    let attack_help = String::from_utf8(milkybar(&["scan", "--help"]).stdout).unwrap();
     assert!(attack_help.contains("--engine"), "{attack_help}");
     let run_help = String::from_utf8(milkybar(&["run", "--help"]).stdout).unwrap();
     assert!(!run_help.contains("--engine"), "{run_help}");
     let all = String::from_utf8(milkybar(&["--help"]).stdout).unwrap();
-    assert!(all.contains("attack <file.mb>") && all.contains("lower ct <file.mb>"));
+    assert!(all.contains("scan <file.mb>") && all.contains("lower ct <file.mb>"));
     assert_eq!(code(&milkybar(&[])), 1);
 }
 

@@ -493,3 +493,45 @@ fn empty_literal() -> u64 {
     let lowered = lower_ok(&program, "empty_literal");
     check(&lowered, &program, "empty_literal", &[], &[]);
 }
+
+#[test]
+fn named_lengths_agree_with_literal_ones_on_both_backends() {
+    let source = r"
+fn mix(a: u8) -> u64 {
+    let mut grid: [[u64; N]; N + 1u64] = [[a as u64; N]; N + 1u64];
+    grid[N][1] = FILL[a as u64 & 1];
+    let s = Sums { total: [0; N] };
+    return sum(grid, s).total[N - 1u64];
+}
+struct Sums { total: [u64; N] }
+const N: u64 = 2u64;
+table FILL: [u64; N] = [40u64; N];
+fn sum(grid: [[u64; N]; N + 1u64], start: Sums) -> Sums {
+    let mut s = start;
+    for row in 0..len(grid) {
+        for i in 0..N {
+            s.total[i] = s.total[i] + grid[row][i];
+        }
+    }
+    return s;
+}
+fn at(i: u64) -> u64 {
+    let xs = [7u64; N];
+    return xs[i];
+}
+";
+    let literal = source
+        .replace("; N]", "; 2]")
+        .replace("; N + 1u64]", "; 3]");
+    let program = compile_ok(source);
+    let twin = compile_ok(&literal);
+    let mix = lower_ok(&program, "mix");
+    let at = lower_ok(&program, "at");
+    assert_eq!(mix.bytes, lower_ok(&twin, "mix").bytes);
+    assert_eq!(at.bytes, lower_ok(&twin, "at").bytes);
+    for a in [0u64, 1, 255] {
+        check(&mix, &program, "mix", &[narrow_arg(a, 8)], &[word(a)]);
+    }
+    check(&at, &program, "at", &[narrow_arg(1, 64)], &[word(1)]);
+    check_bounds_trap(&at, &program, "at", &[narrow_arg(2, 64)], &[word(2)]);
+}

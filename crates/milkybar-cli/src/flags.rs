@@ -246,7 +246,7 @@ const COMMANDS: &[Command] = &[
     },
     Command {
         group: Group::Protocols,
-        path: &["attack"],
+        path: &["scan"],
         summary: "Search for attacks on every goal",
         operands_syntax: "<file.mb>",
         operands: (1, 1),
@@ -1300,6 +1300,7 @@ mod tests {
     fn suggestions_are_unique_and_bounded() {
         assert_eq!(suggest_topic("chek").as_deref(), Some("check"));
         assert_eq!(suggest_topic("lower exc").as_deref(), Some("lower exec"));
+        assert_eq!(suggest_topic("scna").as_deref(), Some("scan"));
         assert_eq!(suggest_topic("frobnicate"), None);
         assert_eq!(
             suggest_action("lower", "exc").as_deref(),

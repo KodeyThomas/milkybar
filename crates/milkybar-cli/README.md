@@ -39,17 +39,17 @@ file, CI), the output is the plain format whatever `--color` says:
 
 ### Terminal output
 
-On a terminal, `attack` renders verdict badges, a stderr progress spinner, an
+On a terminal, `scan` renders verdict badges, a stderr progress spinner, an
 `ATTACK` message sequence chart, and per-call gas bars; color is controlled by
 `--color auto|always|never` and `NO_COLOR`. On a non-UTF-8 locale, terminal
 output and diagnostic messages fold to ASCII (`tests/ascii_cli.rs`). Piped
-stdout and stderr always emit plain, byte-stable text. Use `attack --json`
+stdout and stderr always emit plain, byte-stable text. Use `scan --json`
 when parsing results programmatically; its output is identical on a terminal or
 a pipe. (`MILKYBAR_TEST_FORCE_TTY` is a test-only hook.)
 
 ## Seeds
 
-`attack` and `run` draw every honest `random(...)` value from a SHA-256
+`scan` and `run` draw every honest `random(...)` value from a SHA-256
 counter-mode DRBG (`Sha256CtrDrbg` in `milkybar-record`). `--seed HEX` (`0x`
 plus 64 lowercase hex digits, the same format as `milkybar-record --seed`)
 fixes it, so two runs with one seed print the same output. Without `--seed`
@@ -69,9 +69,9 @@ maps to through the manifest `source_map` and exits 1; running out of gas
 exits 3. The AST runtime is a test oracle only, in `milkybar-oracle`
 (`crates/milkybar-host/tests/differential.rs` diffs the two outputs).
 
-## `milkybar attack` header
+## `milkybar scan` header
 
-Before the verdicts, `attack` prints the model it checked under, since that is
+Before the verdicts, `scan` prints the model it checked under, since that is
 what a `HOLDS` means:
 
 ```
@@ -95,7 +95,7 @@ one, becomes UNKNOWN, and an agreement whose peer runs fewer sessions than the
 largest count is never HOLDS. Secrecy and soundness HOLDS stand, since removing
 sessions only takes knowledge from the attacker.
 
-## `milkybar attack --json`
+## `milkybar scan --json`
 
 Prints one JSON object per goal and line, in goal order, on stdout; the seed,
 the header's `model` and `threat` lines and the notes go to stderr, each note as
@@ -160,7 +160,7 @@ has `engines`: `ast` and `vm`, each with that engine's `verdict` and `reason`,
 and `conflict` (`true` when one engine proves the goal and the other attacks
 it); `verdict` and `reason` are then the merged ones.
 
-## `milkybar attack --engine ast|vm|both`
+## `milkybar scan --engine ast|vm|both`
 
 Chooses the attack engine (symvm README §7). `ast`, the default, is
 the engine over the protocol's syntax. `vm` runs the same search over the
@@ -184,7 +184,7 @@ A goal whose verdicts differ gets an `engines differ: ast ..; vm ..` line
 (`engines CONFLICT:` for a conflict) under its verdict. A non-default engine
 is named on an `engine:` header line.
 
-## `milkybar attack` exit codes
+## `milkybar scan` exit codes
 
 | Code | Meaning |
 |---|---|
@@ -260,7 +260,7 @@ point is derived. The first `group` line is the group's standard generator.
 Each later one hashes its line's index, under `milkybar/generator/v1` for the
 legacy profile (frozen) and `milkybar/generator/v2` for the others, so moving a
 `group` line changes the points, and these lines make such a change visible.
-No diagnostic flags it, so `run`, `attack`, `compile` and `record` are
+No diagnostic flags it, so `run`, `scan`, `compile` and `record` are
 unaffected. Future work: a `milkybar/generator/v3` domain could derive each
 point from an explicit label instead of the index, leaving v1 and v2 frozen.
 
