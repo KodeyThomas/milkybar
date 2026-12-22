@@ -281,6 +281,10 @@ fn c105_a_misplaced_draw_is_reported_at_the_site_k1_names() {
         );
     }
     misplaced(&group("", "f(random(u8));", ""), &["random(u8)"]);
+    for (open, close) in [("{", "}"), ("if on {", "}"), ("for i in 0..2 {", "}")] {
+        let nested = format!("{open} let y = random(u8) + 1; {close}");
+        misplaced(&group("", &nested, ""), &["random(u8) + 1"]);
+    }
     misplaced(
         &group("", "if on { let y = f(random(u8)); }", ""),
         &["random(u8)"],
@@ -485,17 +489,143 @@ fn a_drawn_type_may_name_a_constant_length() {
 }
 
 #[test]
-fn a_draw_inside_a_statement_is_refused() {
+fn a_draw_that_binds_nothing_is_refused() {
     for body in [
         "let mut x = 1u8; x = random(u8);",
-        "if true { let x = random(u8); }",
-        "for i in 0..2 { let x = random(u8); }",
         "for i in 0..random(u8) { }",
         "if random(u8) == 1 { }",
-        "{ let x = random(u8) + 1; }",
+        "if true { random(u8); }",
         "random(u8);",
     ] {
         let source = format!("protocol P {{ role A {{}} step s {{ A {{ {body} }} }} }}");
         refused(&source, Stage::Effects, codes::EFFECT, "random(u8)");
     }
+}
+
+fn step(body: &str) -> String {
+    format!(
+        "const N: u64 = 3; const LOW: i8 = -2; field F = 17;
+         protocol P {{ role A {{ public n = random(u64); }} role B {{}}
+            step s {{ A {{ let on = true; let xs = [0u8; 4]; {body} }} A -> B: on; }} }}"
+    )
+}
+
+#[test]
+fn c168_a_statement_draws_under_constant_bounds() {
+    for body in [
+        "{ let x = random(u8); assert x == x; }",
+        "if on { let x: u16 = random(u16); } else if !on { let x = random(F); } else { let x = random([u8; N]); }",
+        "for i in 0..4 { for j in LOW..3 { let x = random(UInt<512>); } }",
+        "for i in 0..N * 2 - 1 { let x = random(bool); }",
+        "for i in N / 2..len(xs) % 3 { let x = random(bool); }",
+        "for i in 0..N as u8 { let x = random(bool); }",
+        "for i in 5..2 { let x = random(bool); }",
+        "for i in 0u512..2 { let x = random(bool); }",
+        "for i in 0..n { let x = i; } for i in 0..2 { let x = random(u8); }",
+    ] {
+        let source = step(&body.replace("0u512", "0 as UInt<512>"));
+        accepted(&source);
+    }
+    for (body, at) in [
+        ("for i in 0..n { let x = random(u8); }", "n"),
+        ("for i in n..9 { let x = random(u8); }", "n"),
+        (
+            "for i in 0..n + 1 { if on { { let x = random(u8); } } }",
+            "n + 1",
+        ),
+        (
+            "for i in 0..2 { for j in 0..i { let x = random(u8); } }",
+            "i",
+        ),
+        (
+            "for i in 0..n { for j in 0..0 { let x = random(u8); } }",
+            "n",
+        ),
+        ("let N = 2; for i in 0..N { let x = random(u8); }", "N"),
+    ] {
+        let source = step(body);
+        let errors = load(&source).expect_err(&source);
+        let [(stage, error)] = &errors[..] else {
+            panic!("{source}: {errors:?}")
+        };
+        assert_eq!((*stage, error.code), (Stage::Type, codes::NOT_CONSTANT));
+        assert_eq!(&source[error.span.start..error.span.end], at, "{source}");
+        assert!(source[..error.span.start].contains(body.split(at).next().unwrap()));
+    }
+}
+
+#[test]
+fn a_draw_in_a_statement_keeps_the_rules_of_a_binding() {
+    for (body, stage, code, at) in [
+        (
+            "if on { let x: u16 = random(u8); }",
+            Stage::Type,
+            codes::TYPE_MISMATCH,
+            "random(u8)",
+        ),
+        (
+            "if on { let x = random([u16; 2]); }",
+            Stage::Type,
+            codes::UNSUPPORTED,
+            "[u16; 2]",
+        ),
+        (
+            "if on { let x = random(Missing); }",
+            Stage::Resolve,
+            codes::UNKNOWN_NAME,
+            "Missing",
+        ),
+        (
+            "if on { let x = random(u8); } assert x == 1;",
+            Stage::Resolve,
+            codes::UNKNOWN_NAME,
+            "x",
+        ),
+        (
+            "if on { let mut x = random(u8); }",
+            Stage::Parse,
+            codes::UNSUPPORTED,
+            "mut",
+        ),
+        (
+            "if on { let x = random(u8); x = 1; }",
+            Stage::Type,
+            codes::IMMUTABLE,
+            "x",
+        ),
+    ] {
+        let source = step(body);
+        let errors = load(&source).expect_err(&source);
+        let [(found, error)] = &errors[..] else {
+            panic!("{source}: {errors:?}")
+        };
+        let text = &source[error.span.start..error.span.end];
+        assert_eq!((*found, error.code), (stage, code), "{source}: {error:?}");
+        assert!(text.starts_with(at), "{source}: {error:?}");
+    }
+    accepted(
+        "fn random(x: u8) -> u8 { return x; }
+         protocol P { role A {} step s { A { let y = 1u8; if true { let mut x = random(y); x = 2; } } } }",
+    );
+}
+
+#[test]
+fn c169_a_send_stands_directly_in_its_step() {
+    let step = |step: &str| {
+        format!(
+            "protocol P {{ role A {{}} role B {{}} step s {{ A {{ let x = true; }} {step} }} }}"
+        )
+    };
+    for (body, at) in [
+        ("A { if x { A -> B: x; } }", "A"),
+        ("A { for i in 0..2 { reveal A -> B: x; } }", "reveal"),
+        ("A { let y = x; A -> B: y; }", "A"),
+        ("if x { A -> B: x; }", "if"),
+        ("for i in 0..2 { A -> B: x; }", "for"),
+    ] {
+        refused(&step(body), Stage::Parse, codes::EFFECT, at);
+    }
+    accepted(
+        "protocol P { role if {} role for {} step s { if { let x = true; } if -> for: x; for { let y = x; } } }",
+    );
 }

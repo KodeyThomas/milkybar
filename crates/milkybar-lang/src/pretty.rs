@@ -1,5 +1,6 @@
 use std::fmt::Write;
 
+use crate::draws::drawn;
 use crate::ir::{self, BinOp, ConstValue, Modulus, UnOp};
 use crate::types::{Label, Type};
 use crate::u256::U256;
@@ -419,6 +420,7 @@ impl Writer<'_> {
             ir::Expr::Binary { op, lhs, rhs, .. } => {
                 format!("({} {} {})", self.expr(lhs), binop_str(*op), self.expr(rhs))
             }
+            ir::Expr::Call { ret, .. } if drawn(e).is_some() => format!("random({})", self.ty(ret)),
             ir::Expr::Call { name, args, .. } => {
                 let args: Vec<String> = args.iter().map(|a| self.expr(a)).collect();
                 format!("{name}({})", args.join(", "))

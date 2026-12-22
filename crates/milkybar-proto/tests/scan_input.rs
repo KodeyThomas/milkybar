@@ -130,6 +130,15 @@ fn k2_a_draw_that_the_engine_takes_for_bytes_is_named() {
 }
 
 #[test]
+fn k2_a_draw_inside_a_statement_is_named() {
+    let draw = ("a draw inside a statement", "random(Scalar)");
+    let block = "let r = random(Scalar); assert r != x;";
+    names(&protocol("", &format!("{{ {block} }}"), "", ""), &[draw]);
+    let choice = format!("if on {{ {block} }}");
+    names(&protocol("", &choice, "", ""), &[("`if`", &choice), draw]);
+}
+
+#[test]
 fn k2_each_construct_of_a_role_block_is_named_where_it_is_written() {
     let mutable = |of: &'static str| ("the mutable variable `n`", of);
     let label = "a declared `secret` label";

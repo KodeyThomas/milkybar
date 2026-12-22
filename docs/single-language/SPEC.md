@@ -1301,7 +1301,7 @@ test "field wrap" {
 
 ### Rings and fractions
 
-**M5. Target.** A residue's modulus is part of its type. The library declares `Residue<const M: nat>` with M ≥ 2, up to the profile limit in M22. `Residue::reduce` accepts an unsigned integer of any width and returns the canonical representative in `[0, M)`. `Residue::value` returns it as `UInt<word_bits(M)>`, which is `u256` for every M through 2²⁵⁶. `Residue::new` returns an error on a noncanonical input. The caller supplies the modulus through the expected type. A prime modulus does not give a residue type field operations.
+**M5. Target.** A residue's modulus is part of its type. The library declares `Residue<const M: nat>` with M ≥ 2, up to the profile limit in M22. `Residue::reduce` accepts an unsigned integer of any width and returns the canonical representative in `[0, M)`. `Residue::value` returns it as `UInt<word_bits(M)>`, which is `u256` for every M through 2²⁵⁶. `Residue::new` accepts the same integers and returns `Result<Residue<M>, ArithmeticError>`, with `NotCanonical` for M or more. The caller supplies the modulus through the expected type. A prime modulus does not give a residue type field operations.
 
 ```milkybar
 test "clock arithmetic" {
@@ -1313,6 +1313,8 @@ test "clock arithmetic" {
 ```
 
 `Residue<12>` and `Residue<24>` cannot be added. The library must return the mathematical residue even if the corresponding unchecked host addition would overflow. A profile unable to represent the operation must reject it explicitly.
+
+The module `std/residue.mb` declares `Residue` and the `Modular` of [M23](#runtime-moduli). `ArithmeticError` is an `enum` of `std/algebra.mb`.
 
 **M6. Target.** `Rational::new(n, d)` returns `Result<Rational<I>, ArithmeticError>`. Reduce to lowest terms, with a positive denominator and a unique zero `0/1`. A zero denominator returns `ZeroDenominator`. Arithmetic returns a result, including `DivisionByZero` for division by a zero rational and `OutOfRange` when the canonical answer cannot fit. Canonicalize before deciding that the result is out of range. Equality compares normalized values.
 
@@ -1386,6 +1388,8 @@ test "evaluate a quadratic" {
 ```
 
 This is 2 + 3x + x². Evaluate from the highest coefficient down with `acc = acc * x + coefficient`, starting at zero. Evaluate the multiplication before the addition, preserving checked arithmetic. A product accumulates each output coefficient in ascending left-index order. Evaluation and multiplication require `Semiring`. Equality compares all coefficients of equally typed values.
+
+The module `std/polynomial.mb` declares `Polynomial<T, N>` with the public field `coeffs` and the functions `from_coeffs`, `degree`, `evaluate` and `mul`. `degree` returns an `Option<u64>` and requires `Additive` and `Equal`. Addition, negation and scaling are the interfaces of M16. The capacity of a product of two polynomials differs from theirs, so `Polynomial` has no `*` on two polynomials.
 
 **M10. Target.** `usize` in these interfaces denotes a checked, target-independent compile-time size in the range 0 through 2⁶⁴ − 1. Compute shape expressions exactly before checking this range. Treat a size used as a runtime loop bound as `u64`. Validate element count, byte size and target capacity independently. A profile may limit storage without changing source-level arithmetic.
 
@@ -3226,6 +3230,8 @@ Use each case as a separate test. Unless stated otherwise each mutation starts f
 | C24 | Target · E7 | Call a time helper twice in a timeout handler at tick 7. Separately call an equivalent helper from a sequential step. | Both handler reads return 7. The step call is invalid. |
 | C25 | Target · R6 | Decode Receipt from `01 02 01` and then from `01 02 01 00` | First yields 258 and true. Second rejects trailing input. |
 | C26 | Target · E6 | Call increment twice on one path in one entry | Reject two writes to the same persistent field before execution |
+| C168 | Target · E7, H18 | In a role block of a step draw a `bool`, then in `for i in 0..3` a `u8` and, if it is below 100, a `u16`, then a `u32`. Let another role draw afterwards. Repeat with an assertion that fails in the second iteration. Then bound the loop by a drawn value. | Each executed draw takes the next bytes of the stream and a skipped one takes none. The other role continues after the last executed draw, also after the rejection. The last loop is rejected with L0206 at that bound. |
+| C169 | Target · R5 | Put a send in an `if` and in a `for`, inside a role block and directly in a step | Each is rejected with L0464, at the send or at the statement around it |
 
 ### Mathematical domains
 

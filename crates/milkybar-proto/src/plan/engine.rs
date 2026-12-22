@@ -19,7 +19,7 @@ use milkybar_lang::preview::{
     is_misplaced_draw,
 };
 use milkybar_lang::secrecy::Unreleased;
-use milkybar_lang::{Diagnostic, Severity, Span, Type, codes};
+use milkybar_lang::{Diagnostic, Severity, Span, Type, codes, draws};
 
 use super::flow::{Assignments, Root};
 use super::walk::{operands, operands_mut, root};
@@ -352,6 +352,7 @@ impl<'a> Translator<'a> {
                 }
                 _ => format!("`{}`", binop_str(*op)),
             },
+            Expr::Call { .. } if draws::drawn(e).is_some() => "a draw inside a statement".into(),
             Expr::Call {
                 name,
                 args,

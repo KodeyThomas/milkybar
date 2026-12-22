@@ -1,7 +1,7 @@
 use milkybar_lang::preview::{Checked, Claim, Goal as SourceGoal, Threat as SourceThreat};
 use milkybar_lang::{Diagnostic, Span, codes};
 
-use super::Plan;
+use super::{Drawn, Plan};
 use crate::generate;
 use crate::plan::as_written;
 use crate::{Goal, Threat};
@@ -40,6 +40,7 @@ impl Recorded {
         let declared = protocol.into_iter().flat_map(|p| &p.goals);
         let refused = (threats.flat_map(unrecorded_settings))
             .chain(declared.filter_map(unrecorded_goal))
+            .chain(plan.sequence.draws.iter().filter_map(unrecorded_draw))
             .map(|(what, at)| {
                 let message = format!("the manifest of a build cannot record {what}");
                 Diagnostic::error(codes::UNSUPPORTED, message, at)
@@ -50,6 +51,13 @@ impl Recorded {
             goals,
             refused,
         }
+    }
+}
+
+fn unrecorded_draw(drawn: &Drawn) -> Option<(&'static str, Span)> {
+    match drawn {
+        Drawn::Binding(_) => None,
+        Drawn::Local { span, .. } => Some(("a draw inside a statement", *span)),
     }
 }
 

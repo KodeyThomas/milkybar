@@ -76,19 +76,20 @@ fn c65_a_module_needs_the_group_that_its_trait_requires() {
     assert_eq!(error.notes[0].0, "in `<Element as std/algebra.mb::Module>`");
 }
 
-const SHOW: &str = "trait Show { fn show(x: Self) -> u64; }
-opaque struct Residue<const M: nat> { v: u256 }
-impl<const M: nat> Show for Residue<M> { fn show(x: Self) -> u64 { return 1; } }
+const SHOW: &str = "import \"std/residue.mb\" as residue;
+trait Show { fn show(x: Self) -> u64; }
+impl<const M: nat> Show for residue::Residue<M> { fn show(x: Self) -> u64 { return 1; } }
 ";
 
 #[test]
 fn c66_two_implementations_may_not_fit_one_type() {
     accepts(SHOW);
+    let twelve = "residue::Residue<12>";
     let source =
-        format!("{SHOW}impl Show for Residue<12> {{ fn show(x: Self) -> u64 {{ return 2; }} }}");
-    let error = rejects(&source, codes::IMPL_OVERLAP, "Residue<12>", "overlap");
+        format!("{SHOW}impl Show for {twelve} {{ fn show(x: Self) -> u64 {{ return 2; }} }}");
+    let error = rejects(&source, codes::IMPL_OVERLAP, twelve, "overlap");
     let (_, other) = &error.notes[0];
-    assert_eq!(text(&source, other.unwrap()), "Residue<M>");
+    assert_eq!(text(&source, other.unwrap()), "residue::Residue<M>");
     let source = "import \"std/algebra.mb\" as algebra;
 trait Show { fn show(x: Self) -> u64; }
 impl<T: algebra::Ring> Show for T { fn show(x: Self) -> u64 { return 1; } }";
@@ -758,7 +759,7 @@ protocol P {{ role A {{}} role B {{}} step s {{ A {{ let k = {held}; }} A -> B: 
         accepts("opaque struct Key { v: u64 }\nproperty p(k: Key) { assert k.v == k.v; }");
     let params = &sampled.properties[0].params;
     assert!(Sampler::new(&sampled.program, params).is_err());
-    assert!(Domain::new(params, &sampled.program.structs).is_err());
+    assert!(Domain::new(&sampled.program, params).is_err());
 }
 
 fn leaks(source: &str) -> Vec<(&'static str, String)> {

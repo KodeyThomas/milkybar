@@ -56,4 +56,6 @@ an example that was converted in place from
 
 `crates/milkybar-cli/tests/unified_roots.rs` gives the output for every other
 legacy root to the unified frontend. `conversion.rs` beside it compares each
-example that was converted in place with its old text.
+example that was converted in place with its old text. Both report every root
+and stage that differs. The stages are `check`, `secrecy`, `run` on the
+interpreter, `vm` and `scan`, which is the engine input.

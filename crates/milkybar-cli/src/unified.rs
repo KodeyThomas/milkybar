@@ -41,6 +41,7 @@ use crate::lower::{ReportSites, hex_of};
 use crate::timing::{phase, work_counts};
 use crate::vm_run::named_profile;
 use bundle::{BYTECODE, Draft, ENTRY_MANIFEST, Kind, PROTOCOL_MANIFEST, Payload, SOURCE_MAP};
+pub(crate) use bundle::{Invalid, unsupported};
 use property::{Cases, Engine, Sampling, evaluate};
 use report::{Finding, Report, Status};
 use session::{Cause, Runnable, describe_stop, own_rejections};
@@ -822,7 +823,7 @@ impl Compiler<'_> {
     }
 
     fn is_enumerable(&self, inputs: &[(String, ir::Type)]) -> bool {
-        Domain::new(inputs, &self.program.structs).is_ok()
+        Domain::new(self.program, inputs).is_ok()
     }
 
     fn is_sampled(&self, inputs: &[(String, ir::Type)]) -> bool {
@@ -1044,6 +1045,7 @@ impl Compiler<'_> {
             schedule: direct.session(),
             entries: entries.collect(),
             draw_lens: direct.draws.iter().map(|d| d.len).collect(),
+            draw_sites: direct.draw_sites().collect(),
             unencodable: unencodable.collect(),
             global_lines: global.map(|tag| line(tag).to_string()).collect(),
         };
@@ -1348,7 +1350,7 @@ fn run_build(dir: &Path, json: bool, seed: Option<[u8; 32]>) -> i32 {
     let nowhere = SourceMap::default();
     let opened = bundle::open(dir).and_then(|bundle| match bundle.kind {
         Kind::Protocol => Ok(bundle),
-        Kind::Function => Err(bundle::unsupported(format!(
+        Kind::Function => Err(unsupported(format!(
             "`{}` is a function build and has no session to run",
             bundle.entry
         ))),

@@ -319,10 +319,23 @@ property bounded_square(x: u8) where x <= 15u8 {
 ```
 
 `test` runs a property on its inputs one at a time, each in a fresh machine: integers
-upwards from the least value, `false` before `true`, variants in declaration order, and the last
-input fastest. A property takes any number of `bool` and integer inputs and of `enum` inputs whose
-variants have no payload; any other input type is `unsupported`. Every root
-property runs, even after a failed test.
+upwards from the least value, `field` values upwards from 0, `false` before `true`, variants in
+declaration order, and the last input fastest. A property takes any number of `bool`, integer and
+`field` inputs and of `enum` inputs whose variants have no payload; any other input type is
+`unsupported`. Every root property runs, even after a failed test.
+
+An `impl` of a trait asserts no law. State each law as a property of the type that implements it:
+
+```text
+import "std/algebra.mb" as algebra;
+field F = 17u256;
+property additive_identity(x: F) {
+    assert F::add(x, F::zero()) == x;
+}
+```
+
+This completes 17 cases. The result covers this implementation for `F`, not the trait, another
+field or another implementation.
 
 | Outcome | When | Property reads |
 |---|---|---|
@@ -405,7 +418,8 @@ elements, and a struct as its fields in declaration order. A value of `field F =
 shortest whole number of bytes that holds `M - 1`, big-endian unless the item ends in
 `encoding little_endian`. The build manifest records it as `field-0xM-be` or
 `field-0xM-le`. A delivery that holds a value of `M` or more, at any depth, is rejected
-and never reduced. Functions, tests and the steps of a role can use `const` and `table`
+and never reduced. A `Residue<M>` of `std/residue.mb` follows the same rules, always big-endian, and
+the manifest records it as `residue-0xM-be`. Functions, tests and the steps of a role can use `const` and `table`
 items, `let mut`, assignment, `if`, `for` and blocks. `return` is only for functions, and
 a `role` body cannot hold a `let mut`. An overflow, a zero divisor, an index out of bounds
 or a narrowing `as` that does not fit traps, and stops a `run` or fails a `test` at the
@@ -524,7 +538,11 @@ The body of a role holds `let`, `secret`, `public` and `nonce` bindings and
 `knows Role.name;` imports, which run once before the steps. `random(T)` is the complete
 initializer of such a binding, there or in a role's part of a step, and draws a `bool`, an
 integer of at most 512 bits, a value of a `field`, a `Bytes<N>` or `[u8; N]` of 1 to 64 bytes or a distinct type of one of
-these. `run` seeds the draws as the legacy `run` does: `--seed HEX`, or a seed from the OS,
+these. A `let` inside an `if`, a `for` or a nested block of a step may draw as well. A draw that
+is not executed takes nothing from the stream, and a loop that draws needs constant bounds
+(`L0206`). `check --all` and `run` accept such a protocol, but `build` reports it as
+`unsupported`, because the manifest cannot record these draws yet. A send stands directly in its
+step, never inside a statement (`L0464`). `run` seeds the draws as the legacy `run` does: `--seed HEX`, or a seed from the OS,
 printed to stderr as `seed: 0x...`. A protocol without draws prints a seed only if `--seed` gives
 one. The transcript lists the sends of the steps, not the imports.
 
@@ -841,8 +859,9 @@ selected build of another root or entry.
 checks the format, language, ISA and gas schedule versions, the profile, every
 digest, that no path is a symlink or leaves the directory, that both manifests agree,
 that each entry takes and returns as many bytes as the protocol manifest gives its state,
-messages and draws, and that each artifact passes the VM verifier. An unknown version is
-`unsupported`, never read as an older format. The nested manifests are those of `compile`
+messages and draws, and that each artifact passes the VM verifier. An unknown version,
+also of a nested manifest or a map, is `unsupported`, never read as an older format.
+The nested manifests are those of `compile`
 (`milkybar-lower-manifest-3` for an entry of a protocol, with one
 `milkybar-lower-map-1` per artifact), so `milkybar lower exec` runs a single entry of
 a build. A function build has one entry, which keeps its line table in its

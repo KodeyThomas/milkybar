@@ -10,6 +10,7 @@ use crate::ast::{
 };
 use crate::constant::{NormalForm, Size};
 use crate::ir::{self, FieldFn};
+use crate::preview::residue;
 use crate::span::{Diagnostic, Span};
 use crate::types::{Label, Type};
 use crate::{SELF, codes};
@@ -1460,15 +1461,23 @@ impl<'a, N: Size> Checker<'a, N> {
 
     /// Refuses a message that holds an opaque type, whose encoding its module would give.
     pub(super) fn refuse_opaque_message(&mut self, ty: &Type<N>, span: Span) {
-        let is_opaque = |ty: &Type<N>| matches!(ty, Type::Struct(id) if self.is_opaque(*id));
-        if ty.holds(&self.structs, &is_opaque) {
+        let is_unencoded = |ty: &Type<N>| {
+            let Type::Struct(id) = ty else {
+                return false;
+            };
+            self.struct_declaration(*id)
+                .is_some_and(|def| def.opaque && !residue::is_declaration(&def.name))
+        };
+        if ty.holds(&self.structs, &is_unencoded) {
             let message = format!(
                 "sending `{}`, which holds an opaque type, is not supported in the Preview subset",
                 self.type_str(ty)
             );
             self.errors.push(
-                Diagnostic::error(codes::UNSUPPORTED, message, span)
-                    .with_help("an opaque type has no encoding until `Codec` is supported"),
+                Diagnostic::error(codes::UNSUPPORTED, message, span).with_help(
+                    "of the opaque types only `Residue` has an encoding until `Codec` is \
+                         supported",
+                ),
             );
         }
     }

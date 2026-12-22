@@ -2,20 +2,31 @@
 
 [Plan](README.md) / [Commands](09d-cli.md) / [Outcomes](SPEC.md#outcomes)
 
-**Owner** — CLI and frontend. **Depends on** — the [preview commands](09d-cli.md) (P9, P10). **Status** — approved, not implemented.
+**Owner** — CLI and frontend. **Depends on** — the [preview commands](09d-cli.md) (P9, P10). **Status** — D6 to D9 are implemented. D4 and D5 are partly delivered, and the rest of both is proposed.
 
-Every unified command takes one file. An author with several roots repeats their options by hand, keeps the layout by eye and leaves the editor to see an error. These four designs cover that gap.
+At first every unified command took one file. An author with several roots repeated their options by hand, kept the layout by eye and left the editor to see an error. D6 to D9 cover that gap. D4 and D5 complete what the commands report when a program fails, from source and from a build.
 
 | Stage | Design | First observable result | Needs |
 |---|---|---|---|
+| D4 | [Diagnostics](11e-diagnostics.md) | A failure in an imported function names the calls that led to it | P3, P9 |
+| D5 | [Manifests](11f-manifests.md) | A failure in a build has the same site as in a run from source | P9. D4 for the calls |
 | D6 | [Project file](11a-project.md) | One command checks every root with the options it is built with | P9 |
 | D7 | [Formatter](11b-formatter.md) | `milkybar fmt` changes the layout of a file and none of its tokens | P4 |
 | D8 | [Language server (LSP)](11c-language-server.md) | An editor shows what `check` reports, before the file is saved | P3, P5. D6 and D7 for the parts that use them |
 | D9 | [Incremental builds](11d-incremental.md) | A program with 1,600 functions checks in 0.2 s instead of 1.6 s | R4 for the work counts |
 
-D6, D7 and D9 can proceed in any order. In the decision tables of the four designs, — marks a choice about the tool itself, which no rule of the specification governs.
+D6, D7 and D9 can proceed in any order. In the decision tables of the designs, — marks a choice about the tool itself, which no rule of the specification governs.
 
-## What all four share
+### Delivered before the design
+
+D4 and D5 had no design until most of their work was done by other stages. Each page lists the commits and tests for its part. In short:
+
+| Stage | Delivered | By | Open |
+|---|---|---|---|
+| D4 | Source sites, the JSONL v2 stream, registered codes, limits, property failures | P3, P9, C6, C7, A11 | Calls that led to a failure, and the declarations of mismatched types |
+| D5 | `build.json`, its validation and publication, shared source maps, contract mode, goals, the library manifest, `unsupported` for an unknown entry manifest or map | P9, R4, C3, R1 Goals, D1, D5 | Sites of failures in a build |
+
+## What all of them share
 
 | Decision | Rules |
 |---|---|
@@ -26,6 +37,8 @@ D6, D7 and D9 can proceed in any order. In the decision tables of the four desig
 | The legacy syntax gets none of them. During the preview each needs `--unified`. | [G2](SPEC.md#grammar) |
 
 ## Approved choices
+
+D4 and D5 are not in this table. Their open choices are on their own pages, for [diagnostics](11e-diagnostics.md#choice-to-approve) and [manifests](11f-manifests.md#choices-to-approve).
 
 | Stage | Question | Decision | Rejected alternative |
 |---|---|---|---|
@@ -38,7 +51,7 @@ D6, D7 and D9 can proceed in any order. In the decision tables of the four desig
 
 ## When a stage lands
 
-These designs add no rule to the specification. The project file is an interchange format like the build manifest, so the change that implements D6 adds its rules to [Outcomes](SPEC.md#outcomes). A stage that adds rules gives its cases the next free C numbers and lists them with their tests on the [conformance page](10a-conformance.md). Until then, names such as D6-1 are local to these documents.
+These designs add no rule to the specification. The project file is an interchange format like the build manifest, so the change that implemented D6 added its rules to [Outcomes](SPEC.md#outcomes). D4 needs no new rule. D5 changes the formats that [O9](SPEC.md#persistent-artifact-compatibility) names, so its change updates that rule. A stage that adds rules or cases gives the cases the next free C numbers and lists them with their tests on the [conformance page](10a-conformance.md). Until then, names such as D6-1 are local to these documents.
 
 ## Line breaks
 

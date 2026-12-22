@@ -15,7 +15,7 @@ use families::{
     legacy_roots, protocol_needs,
 };
 use frontend::{Settled, settle};
-use meaning::{compare, judge_all, schedule};
+use meaning::{Difference, Legacy, compare, judge_all, schedule};
 use milkybar_core::span::Severity;
 use milkybar_core::{analyzer, lexer, parser};
 use milkybar_lang::Diagnostic;
@@ -29,8 +29,14 @@ fn unified(path: &str, legacy: &str) -> Result<(String, Settled), Diagnostic> {
 
 fn same_meaning(path: &str, legacy: &str) -> Settled {
     let (text, settled) = unified(path, legacy).unwrap_or_else(|d| panic!("{path}: {d:?}"));
-    compare(path, legacy, &text, &settled).unwrap_or_else(|difference| panic!("{difference}"));
+    let differences = compare(path, &Legacy::new(legacy.into()), &text, &settled);
+    assert!(differences.is_empty(), "{}", listed(&differences));
     settled
+}
+
+fn listed(differences: &[Difference]) -> String {
+    let lines: Vec<_> = differences.iter().map(Difference::to_string).collect();
+    lines.join("\n")
 }
 
 fn accepted(path: &str, legacy: &str) -> Program {
@@ -165,7 +171,7 @@ fn every_legacy_root_is_accepted_rejected_alike_or_waits_for_a_family() {
     let (roots, _) = legacy_roots();
     let needed: Needs = roots.iter().flat_map(|r| &r.needs).copied().collect();
     let landed = landed(&needed);
-    let missing = |root: &Root| -> Option<Needs> {
+    let judge = |root: &Root| -> Result<Vec<Difference>, Needs> {
         let source = std::fs::read_to_string(repo_root().join(&root.path)).expect("example");
         let missing: Needs = root.needs.difference(&landed).copied().collect();
         match unified(&root.path, &source) {
@@ -176,9 +182,7 @@ fn every_legacy_root_is_accepted_rejected_alike_or_waits_for_a_family() {
                     root.path
                 );
                 assert_eq!(root.accepted, settled.is_ok(), "{}", root.path);
-                compare(&root.path, &source, &text, &settled)
-                    .unwrap_or_else(|difference| panic!("{difference}"));
-                None
+                Ok(compare(&root.path, &Legacy::new(source), &text, &settled))
             }
             Err(error) => {
                 assert!(
@@ -187,18 +191,28 @@ fn every_legacy_root_is_accepted_rejected_alike_or_waits_for_a_family() {
                     root.path,
                     error.message
                 );
-                Some(missing)
+                Err(missing)
             }
         }
     };
+    let (mut compared, mut differences) = (0, Vec::new());
     let mut waiting: BTreeMap<Needs, usize> = BTreeMap::new();
-    for missing in judge_all(&roots, missing) {
-        *waiting.entry(missing).or_default() += 1;
+    for judged in judge_all(&roots, judge) {
+        match judged {
+            Ok(found) => {
+                compared += 1;
+                differences.extend(found);
+            }
+            Err(missing) => *waiting.entry(missing).or_default() += 1,
+        }
     }
     println!("landed: {landed:?}");
+    println!("{compared} roots compared");
     for (missing, count) in waiting {
         println!("{count} roots wait for {missing:?}");
     }
+    differences.sort_by_key(Difference::to_string);
+    assert!(differences.is_empty(), "{}", listed(&differences));
 }
 
 const RELAY: &str = "protocol Relay {

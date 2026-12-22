@@ -13,7 +13,7 @@ use std::path::PathBuf;
 use common::{protocol_files, repo_root, run_at_repo_root};
 use frontend::settle;
 use json::Json;
-use meaning::{compare, judge_all};
+use meaning::{Difference, Legacy, compare, judge_all};
 use milkybar_core::{lexer, parser};
 
 const NEVER_LEGACY_PROTOCOLS: [&str; 2] = ["lang/", "unified/"];
@@ -28,14 +28,14 @@ fn read(path: PathBuf) -> String {
     std::fs::read_to_string(&path).unwrap_or_else(|e| panic!("{}: {e}", path.display()))
 }
 
-fn pair(name: &str) -> (String, String) {
+fn pair(name: &str) -> (Legacy, String) {
     let new = repo_root().join("examples").join(name);
-    (read(old_texts().join(name)), read(new))
+    (Legacy::new(read(old_texts().join(name))), read(new))
 }
 
-fn check(name: &str, old: &str, new: &str) -> Result<(), String> {
+fn check(name: &str, old: &Legacy, new: &str) -> Vec<Difference> {
     let path = format!("examples/{name}");
-    let settled = settle(&path, new).map_err(|d| format!("{path}: check: {}", d.message))?;
+    let settled = settle(&path, new).unwrap_or_else(|d| panic!("{path}: {}", d.message));
     compare(&path, old, new, &settled)
 }
 
@@ -66,10 +66,12 @@ fn every_example_that_the_unified_frontend_reads_has_its_old_text() {
 
 #[test]
 fn a_converted_example_keeps_its_meaning() {
-    let failures = judge_all(&protocol_files(&old_texts()), |name| {
+    let differences = judge_all(&protocol_files(&old_texts()), |name| {
         let (old, new) = pair(name);
-        check(name, &old, &new).err()
+        check(name, &old, &new)
     });
+    let differences = differences.iter().flatten();
+    let failures: Vec<_> = differences.map(Difference::to_string).collect();
     assert!(failures.is_empty(), "{}", failures.join("\n"));
 }
 
@@ -136,6 +138,7 @@ fn a_converted_example_keeps_its_verdicts() {
         });
         (compared.err()).map(|difference| format!("examples/{name}: scan: {difference}"))
     });
+    let failures: Vec<_> = failures.into_iter().flatten().collect();
     assert!(failures.is_empty(), "{}", failures.join("\n"));
 }
 
@@ -265,10 +268,15 @@ fn a_changed_example_fails_at_the_stage_that_changed() {
     let missed = judge_all(&changes, |&(name, stage, from, to)| {
         let (old, new) = pair(name);
         let once = new.matches(from).count() == 1;
-        let result = check(name, &old, &new.replace(from, to));
-        let place = format!("examples/{name}: {stage}: ");
-        let found = once && (result.as_ref()).is_err_and(|failure| failure.starts_with(&place));
-        (!found).then(|| format!("{name}: `{from}` to `{to}`: {result:?}"))
+        let differences = check(name, &old, &new.replace(from, to));
+        let stages: Vec<_> = differences.iter().map(|d| d.stage).collect();
+        let first = match stage {
+            "run" => &["run", "vm"][..],
+            _ => &[stage],
+        };
+        let found = once && stages.starts_with(first);
+        (!found).then(|| format!("{name}: `{from}` to `{to}`: {differences:?}"))
     });
+    let missed: Vec<_> = missed.into_iter().flatten().collect();
     assert!(missed.is_empty(), "{}", missed.join("\n"));
 }
