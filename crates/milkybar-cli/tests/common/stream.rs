@@ -115,11 +115,19 @@ pub struct Site {
 }
 
 #[derive(Debug)]
+pub struct Property {
+    pub outcome: String,
+    pub attempted: u64,
+    pub completed: u64,
+}
+
+#[derive(Debug)]
 pub struct Stream {
     pub command: String,
     pub root: String,
     pub stages: Vec<(String, String)>,
     pub diagnostics: Vec<Diagnostic>,
+    pub properties: Vec<Property>,
     pub ok: bool,
 }
 
@@ -150,6 +158,25 @@ fn site(json: &Json) -> Site {
     }
 }
 
+fn property(record: &Json) -> Result<Property, String> {
+    let text = |key| record.get(key).and_then(Json::str).map(str::to_string);
+    let count = |key| text(key)?.parse::<u64>().map_err(|e| e.to_string());
+    let (attempted, excluded, completed) =
+        (count("attempted")?, count("excluded")?, count("completed")?);
+    let property = Property {
+        outcome: text("outcome")?,
+        attempted,
+        completed,
+    };
+    if excluded + completed > attempted {
+        return Err(format!("inconsistent counts: {property:?}"));
+    }
+    if property.outcome == "failed" && record.get("failure_attempt").is_err() {
+        return Err(format!("no failing attempt: {property:?}"));
+    }
+    Ok(property)
+}
+
 pub fn read(text: &str) -> Result<Stream, String> {
     let schema = Json::parse(RECORD).unwrap();
     let mut records = Vec::new();
@@ -178,6 +205,7 @@ pub fn read(text: &str) -> Result<Stream, String> {
         root: string(begin, "root"),
         stages: Vec::new(),
         diagnostics: Vec::new(),
+        properties: Vec::new(),
         ok: *summary.get("ok")? == Json::Bool(true),
     };
     let (mut errors, mut warnings) = (0, 0);
@@ -203,8 +231,22 @@ pub fn read(text: &str) -> Result<Stream, String> {
                     related: record.get("related")?.arr()?.iter().map(site).collect(),
                 });
             }
+            "property" => {
+                if !pending.iter().any(|stage| stage == "property") {
+                    return Err("a property outside a pending `property` stage".into());
+                }
+                stream.properties.push(property(record)?);
+            }
             "stage" => {
                 let stage = string(record, "stage");
+                let succeeded =
+                    |p: &Property| matches!(p.outcome.as_str(), "exhaustive" | "sampled");
+                if stage == "property"
+                    && string(record, "status") == "passed"
+                    && !stream.properties.iter().all(succeeded)
+                {
+                    return Err("`property` passed without every property succeeding".into());
+                }
                 if pending.first() != Some(&stage) {
                     return Err(format!("`{stage}` is out of order"));
                 }

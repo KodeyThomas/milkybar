@@ -493,7 +493,7 @@ const COMMANDS: &[Command] = &[
             ),
         ],
         shared: &[],
-        notes: "Make every check of `check --unified`, lower and verify the root's tests, then run them in\nsource order. Tests of imported modules and the protocol do not run. Exits 1 if a check or\na test fails, or if the root has no tests.",
+        notes: "Make every check of `check --unified`, lower and verify the root's tests, then run them in\nsource order. Tests of imported modules and the protocol do not run. Exits 1 if a check or\na test fails, or if the root has no tests or properties. A root `property` cannot be\nevaluated yet: it is reported as unchecked, which also exits 1.",
     },
     Command {
         group: Group::Unified,

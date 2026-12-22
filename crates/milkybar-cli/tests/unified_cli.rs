@@ -546,6 +546,102 @@ pub fn shown(x: bool) -> bool { return rules::accepted(x) && hidden(); }
     assert_eq!(ws.passes("run o/Approval --unified"), TRANSCRIPT);
 }
 
+const SMALL_CAP: &str = "pub fn cap(x: u8) -> u8 {
+    let over = (x > 10u8) as u8;
+    return x * (1u8 - over) + 10u8 * over;
+}
+
+property small_cap(x: u8) {
+    assert cap(x) <= 10u8;
+}
+";
+const CAP_PROTOCOL: &str = "
+protocol P {
+    role A {}
+    role B {}
+    step s { A { let x = cap(12); } A -> B: x; }
+    verify B { assert x == 10; }
+}
+";
+const CAP_TEST: &str = "test \"zero\" { assert cap(0) == 0; }\n";
+
+#[test]
+fn a_declared_property_is_unchecked_and_never_passes() {
+    let ws = Workspace::new("unchecked");
+    ws.write("cap.mb", &format!("{SMALL_CAP}{CAP_TEST}{CAP_PROTOCOL}"));
+    for command in ["check cap.mb", "build cap.mb --out o", "run cap.mb"] {
+        let out = ws.run(&format!("{command} --unified"));
+        assert!(out.status.success(), "{command}: {}", text(&out));
+        let stdout = String::from_utf8(out.stdout).unwrap();
+        let unchecked = "unchecked: property small_cap";
+        assert!(stdout.lines().any(|l| l == unchecked), "{stdout}");
+        assert_eq!(
+            ws.stream(&format!("{command} --unified"))
+                .status("property"),
+            "absent"
+        );
+    }
+    let out = ws.run("inspect cap.mb --unified --ir");
+    let ir = String::from_utf8(out.stdout).unwrap();
+    for line in [
+        "  called by property \"small_cap\" at cap.mb:7:12",
+        "property small_cap(x: u8) at cap.mb:6:10",
+        "  assert (cap(x) <= 0xa) at cap.mb:7:5",
+    ] {
+        assert!(ir.lines().any(|l| l == line), "{line}\n{ir}");
+    }
+    for engine in ["", " --interpreter"] {
+        let command = format!("test cap.mb{engine}");
+        let stream = ws.stream(&format!("{command} --unified"));
+        assert_eq!(stream.status("test"), "passed");
+        assert_eq!(stream.status("property"), "unsupported");
+        assert_eq!(stream.sites(), [("property", "L0460", 6, 10)]);
+        let [property] = &stream.properties[..] else {
+            panic!("{stream:?}")
+        };
+        assert_eq!(property.outcome, "unchecked");
+        assert_eq!((property.attempted, property.completed), (0, 0));
+        let out = ws.run(&format!("{command} --unified"));
+        assert_eq!(out.status.code(), Some(1));
+        let stdout = String::from_utf8(out.stdout).unwrap();
+        let summary = "summary: 1 test(s) passed, 0 failed; 1 property(s) unchecked\n";
+        assert!(stdout.ends_with(summary), "{stdout}");
+        assert!(!stdout.contains("ok: small_cap"), "{stdout}");
+    }
+}
+
+#[test]
+fn the_selected_stages_follow_the_items_of_the_root() {
+    let ws = Workspace::new("selection");
+    ws.write("cap.mb", SMALL_CAP);
+    let stream = ws.stream("test cap.mb --unified");
+    assert_eq!(
+        (stream.status("test"), stream.properties.len()),
+        ("absent", 1)
+    );
+
+    let import = "import \"cap.mb\" as lib;\n";
+    ws.write(
+        "root.mb",
+        &format!("{import}test \"t\" {{ assert lib::cap(11) == 10; }}\n"),
+    );
+    let stream = ws.stream("test root.mb --unified");
+    assert!(stream.ok && stream.properties.is_empty(), "{stream:?}");
+    assert_eq!(stream.status("property"), "absent");
+    let out = ws.run("check root.mb --unified");
+    assert!(!String::from_utf8(out.stdout).unwrap().contains("unchecked"));
+
+    ws.write(
+        "effect.mb",
+        "property p(x: u8) { assert random(u8) == x; }\n",
+    );
+    let stream = ws.stream("test effect.mb --unified");
+    assert_eq!(stream.status("type"), "passed");
+    assert_eq!(stream.status("effects"), "failed");
+    assert_eq!(stream.status("property"), "skipped");
+    assert_eq!(stream.sites(), [("effects", "L0464", 1, 28)]);
+}
+
 #[test]
 fn a_build_records_its_inputs_and_repeats_exactly() {
     let ws = Workspace::new("manifest");
