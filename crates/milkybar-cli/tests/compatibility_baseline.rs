@@ -1607,6 +1607,15 @@ static PROTOCOL_EXPECTED: &[ProtocolExpect] = &[
         compile: CompileExpect::Rejected(("M0101", 1, 1)),
         run: RunExpect::Rejected(("M0101", 1, 1)),
     },
+    ProtocolExpect {
+        path: "examples/unified/transfer.mb",
+        check: CheckExpect::Rejected {
+            errors: &[("M0004", 2, 44)],
+            warnings: &[],
+        },
+        compile: CompileExpect::Rejected(("M0004", 2, 44)),
+        run: RunExpect::Rejected(("M0004", 2, 44)),
+    },
 ];
 
 static LANG_EXPECTED: &[LangExpect] = &[

@@ -1,3 +1,5 @@
+mod repr;
+
 use std::collections::HashSet;
 
 use milkybar_lang::ast::{BinOp, Block, Expr, FuncDef, Param, Place, Stmt, StructDef, Type};
@@ -14,6 +16,9 @@ use crate::{
     AssertKind, Backend, Call, Channel, Entry, EntryKind, Message, NOGROUP, Origin, Role, Slot, Var,
 };
 
+pub use repr::Repr;
+use repr::Source;
+
 const BACKEND: &Backend = &NOGROUP;
 
 #[derive(Debug)]
@@ -22,6 +27,8 @@ pub struct Direct<'p> {
     pub roles: Vec<Role>,
     pub messages: Vec<Message>,
     pub schedule: Vec<Call>,
+    pub(crate) state: Vec<Vec<Repr>>,
+    pub(crate) wire: Vec<Repr>,
     program: ir::Program,
     receives: Vec<Span>,
     sources: &'p SourceMap,
@@ -52,6 +59,10 @@ impl<'p> Direct<'p> {
             roles: layout.roles,
             messages: layout.messages,
             schedule: layout.schedule,
+            state: layout.state,
+            wire: (plan.sequence.messages.iter())
+                .map(|m| plan.reprs[m.source].clone())
+                .collect(),
             program,
             receives: plan.sequence.messages.iter().map(|m| m.span).collect(),
             sources,
@@ -117,6 +128,7 @@ impl<'p> Direct<'p> {
 
 struct Layout {
     roles: Vec<Role>,
+    state: Vec<Vec<Repr>>,
     messages: Vec<Message>,
     schedule: Vec<Call>,
 }
@@ -133,6 +145,10 @@ impl Layout {
                 entries: Vec::new(),
             })
             .collect();
+        let mut state = vec![Vec::new(); roles.len()];
+        for (binding, repr) in s.bindings.iter().zip(&plan.reprs) {
+            state[binding.role].push(repr.clone());
+        }
         for (id, (binding, &ty)) in s.bindings.iter().zip(&plan.types).enumerate() {
             let role = &mut roles[binding.role];
             role.state.push(Var {
@@ -205,6 +221,7 @@ impl Layout {
         }
         Self {
             roles,
+            state,
             messages,
             schedule,
         }
@@ -212,7 +229,7 @@ impl Layout {
 
     fn items(&self, plan: &Plan) -> Result<Items, Diagnostic> {
         let mut items = Items::default();
-        for (id, role) in self.roles.iter().enumerate() {
+        for (id, (role, reprs)) in self.roles.iter().zip(&self.state).enumerate() {
             let transitions = || plan.sequence.transitions.iter().filter(|t| t.role == id);
             let Some(first) = transitions().next() else {
                 continue;
@@ -221,8 +238,8 @@ impl Layout {
                 items.structs.push(StructDef {
                     public: false,
                     name: state_name(role),
-                    fields: (role.state.iter())
-                        .map(|v| (field(&v.name), Type::Bool, first.span))
+                    fields: (role.state.iter().zip(reprs))
+                        .map(|(v, repr)| (field(&v.name), repr.ty(), first.span))
                         .collect(),
                     span: first.span,
                 });
@@ -231,6 +248,7 @@ impl Layout {
                 EntryItem {
                     plan,
                     role,
+                    reprs,
                     transition,
                     entry,
                 }
@@ -284,6 +302,7 @@ fn state_name(role: &Role) -> String {
 struct EntryItem<'a> {
     plan: &'a Plan,
     role: &'a Role,
+    reprs: &'a [Repr],
     transition: &'a Transition,
     entry: &'a Entry,
 }
@@ -341,10 +360,9 @@ impl EntryItem<'_> {
         self.receive(&mut stmts);
         self.body(&mut stmts)?;
         if returns {
-            stmts.extend(
-                (self.fields(&self.transition.writes, !entry.takes_state))
-                    .map(|(v, _)| at.set(at.byte_place(state, v.offset), at.byte(at.var(&v.name)))),
-            );
+            for (v, repr, _) in self.fields(&self.transition.writes, !entry.takes_state) {
+                repr.encode(at, at.var(&v.name), state, v.offset, &mut stmts);
+            }
             stmts.push(Stmt::Return {
                 value: Some(at.path(&["out"])),
                 span: at.0,
@@ -361,37 +379,39 @@ impl EntryItem<'_> {
         Ok(())
     }
 
-    fn fields(&self, touched: &[usize], all: bool) -> impl Iterator<Item = (&Var, &crate::Label)> {
+    fn fields(
+        &self,
+        touched: &[usize],
+        all: bool,
+    ) -> impl Iterator<Item = (&Var, &Repr, &crate::Label)> {
         let bindings = &self.plan.sequence.bindings;
-        (self.role.state.iter().zip(&self.role.labels))
-            .filter(move |(v, _)| all || touched.iter().any(|&id| bindings[id].name == v.name))
+        (self
+            .role
+            .state
+            .iter()
+            .zip(self.reprs)
+            .zip(&self.role.labels))
+        .map(|((v, repr), label)| (v, repr, label))
+        .filter(move |(v, ..)| all || touched.iter().any(|&id| bindings[id].name == v.name))
     }
 
     fn load(&self, at: At) -> Vec<Stmt> {
         if self.role.state_len == 0 {
             return Vec::new();
         }
-        let zero = |v: &Var| {
-            let value = Expr::Bool {
-                value: false,
-                span: at.0,
-            };
-            (field(&v.name), value)
-        };
         let empty = Expr::StructLit {
             name: state_name(self.role),
-            fields: self.role.state.iter().map(zero).collect(),
+            fields: (self.role.state.iter().zip(self.reprs))
+                .map(|(v, repr)| (field(&v.name), repr.zero(at)))
+                .collect(),
             span: at.0,
         };
         let mut stmts = vec![at.declare("st", empty)];
         if self.entry.takes_state {
-            for (v, label) in self.fields(&self.transition.reads, false) {
-                let value = Expr::Declassify {
-                    value: Box::new(at.is_one("state", v.offset)),
-                    reason: format!("label:{}", label.origin.name()),
-                    span: at.0,
-                };
-                stmts.push(at.set(at.var_place(&v.name), value));
+            for (v, repr, label) in self.fields(&self.transition.reads, false) {
+                let reason = &format!("label:{}", label.origin.name());
+                let from = Source::State { reason };
+                repr.decode(at, from, v.offset, at.var_place(&v.name), &mut stmts);
             }
         }
         stmts
@@ -402,31 +422,17 @@ impl EntryItem<'_> {
         for slot in &self.entry.inbox {
             let message = &s.messages[slot.message];
             let at = At(message.span);
-            let raw = format!("r{}", slot.message);
-            let offset = at.int(slot.offset, Bits::B64);
-            stmts.push(at.declare(&raw, at.zeros(1)));
-            stmts.push(Stmt::For {
-                var: "i".into(),
-                start: at.int(0, Bits::B64),
-                end: at.int(1, Bits::B64),
-                body: Block {
-                    stmts: vec![at.set(
-                        at.element(&[&raw], at.path(&["i"])),
-                        at.index("msgs", at.binary(BinOp::Add, offset, at.path(&["i"]))),
-                    )],
-                    span: at.0,
-                },
-                span: at.0,
-            });
-            let byte = at.index("msgs", at.int(slot.offset, Bits::B64));
-            stmts.push(Stmt::Assert {
-                cond: at.binary(BinOp::Le, byte, at.int(1, Bits::B8)),
-                span: at.0,
-            });
-            stmts.push(at.set(
-                at.var_place(&s.bindings[message.target].name),
-                at.is_one("msgs", slot.offset),
-            ));
+            let repr = &self.plan.reprs[message.target];
+            if *repr == Repr::Bool {
+                let raw = format!("r{}", slot.message);
+                stmts.push(at.declare(&raw, at.zeros(1)));
+                stmts.push(at.bytes_loop(1, |i| {
+                    let from = at.binary(BinOp::Add, at.int(slot.offset, Bits::B64), i.clone());
+                    at.set(at.element(&[&raw], i), at.index("msgs", from))
+                }));
+            }
+            let to = at.var_place(&s.bindings[message.target].name);
+            repr.decode(at, Source::Message, slot.offset, to, stmts);
         }
     }
 
@@ -434,15 +440,15 @@ impl EntryItem<'_> {
         let s = &self.plan.sequence;
         let mut outbox = self.entry.outbox.iter();
         for action in &self.transition.body {
-            stmts.push(match action {
+            match action {
                 Action::Compute(id) => match &s.computations[*id] {
                     ir::Stmt::Let {
                         name, value, span, ..
-                    } => At(*span).set(At(*span).var_place(name), on_state(value)?),
-                    ir::Stmt::Assert { cond, span } => Stmt::Assert {
+                    } => stmts.push(At(*span).set(At(*span).var_place(name), on_state(value)?)),
+                    ir::Stmt::Assert { cond, span } => stmts.push(Stmt::Assert {
                         cond: on_state(cond)?,
                         span: *span,
-                    },
+                    }),
                     other => return invalid("this statement has no lowering", other.span()),
                 },
                 Action::Send(id) => {
@@ -451,10 +457,11 @@ impl EntryItem<'_> {
                         return invalid("a send has no slot", message.span);
                     };
                     let at = At(message.span);
-                    let value = at.byte(at.var(&s.bindings[message.source].name));
-                    at.set(at.byte_place(&["out", "outbox"], slot.offset), value)
+                    let value = at.var(&s.bindings[message.source].name);
+                    let repr = &self.plan.reprs[message.source];
+                    repr.encode(at, value, &["out", "outbox"], slot.offset, stmts);
                 }
-            });
+            }
         }
         Ok(())
     }
@@ -462,6 +469,21 @@ impl EntryItem<'_> {
 
 fn on_state(e: &ir::Expr) -> Result<Expr, Diagnostic> {
     Ok(match e {
+        ir::Expr::Int {
+            value,
+            ty: ir::Type::U(bits),
+            span,
+        } => Expr::Int {
+            value: *value,
+            ty: Some(Type::U(*bits)),
+            span: *span,
+        },
+        ir::Expr::Cast {
+            value,
+            ty: ir::Type::U(bits),
+            span,
+            ..
+        } => At(*span).cast(on_state(value)?, *bits),
         ir::Expr::Bool { value, span } => Expr::Bool {
             value: *value,
             span: *span,
@@ -557,15 +579,23 @@ impl At {
         }
     }
 
-    fn is_one(self, array: &str, offset: usize) -> Expr {
-        let byte = self.index(array, self.int(offset, Bits::B64));
-        self.binary(BinOp::Eq, byte, self.int(1, Bits::B8))
-    }
-
-    fn byte(self, value: Expr) -> Expr {
+    fn cast(self, value: Expr, bits: Bits) -> Expr {
         Expr::Cast {
             value: Box::new(value),
-            ty: Type::U(Bits::B8),
+            ty: Type::U(bits),
+            span: self.0,
+        }
+    }
+
+    fn bytes_loop(self, len: usize, body: impl FnOnce(Expr) -> Stmt) -> Stmt {
+        Stmt::For {
+            var: "i".into(),
+            start: self.int(0, Bits::B64),
+            end: self.int(len, Bits::B64),
+            body: Block {
+                stmts: vec![body(self.path(&["i"]))],
+                span: self.0,
+            },
             span: self.0,
         }
     }
@@ -642,7 +672,7 @@ mod tests {
         type Break = fn(&mut Items);
         let cases: [(&str, Break); 7] = [
             (codes::OUT_OF_RANGE, |items| {
-                let value = AT.byte(AT.var("x"));
+                let value = AT.cast(AT.var("x"), Bits::B8);
                 entry(items, "A_step_s_0")
                     .insert(2, AT.set(AT.byte_place(&["out", "outbox"], 1), value));
             }),
@@ -665,8 +695,9 @@ mod tests {
                 entry(items, "A_step_s_0").insert(0, AT.declare("again", call));
             }),
             (codes::SECRET_ASSERT, |items| {
+                let byte = AT.index("state", AT.int(0, Bits::B64));
                 entry(items, "B_verify").push(Stmt::Assert {
-                    cond: AT.is_one("state", 0),
+                    cond: AT.binary(BinOp::Eq, byte, AT.int(1, Bits::B8)),
                     span: AT.0,
                 });
             }),

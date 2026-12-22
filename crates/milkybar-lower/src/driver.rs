@@ -8,10 +8,7 @@ use milkybar_lang::{
 use milkybar_vm::outcome::TrapKind as VmTrapKind;
 use milkybar_vm::{Isa, Outcome as VmOutcome, Profile};
 
-use crate::{
-    EntryShape, LowerError, Lowered, RejectTag, TRAP_ARITHMETIC_OVERFLOW, TRAP_DIVISION_BY_ZERO,
-    TRAP_INDEX_OUT_OF_BOUNDS, TRAP_SLICE_OUT_OF_BOUNDS, fold, lower_resolved,
-};
+use crate::{EntryShape, LowerError, Lowered, RejectTag, fold, lower_resolved, source_trap};
 
 pub const TEST_DRIVER_PREFIX: &str = "<test driver ";
 
@@ -364,14 +361,7 @@ fn judge(
                 span: Some(vm_span),
                 ..
             },
-        ) if matches!(
-            (kind, *reason),
-            (InterpTrapKind::IndexOutOfBounds, TRAP_INDEX_OUT_OF_BOUNDS)
-                | (InterpTrapKind::SliceOutOfBounds, TRAP_SLICE_OUT_OF_BOUNDS)
-                | (InterpTrapKind::DivisionByZero, TRAP_DIVISION_BY_ZERO)
-                | (InterpTrapKind::ArithmeticOverflow, TRAP_ARITHMETIC_OVERFLOW)
-        ) =>
-        {
+        ) if source_trap(*reason) == Some(*kind) => {
             if vm_span == span {
                 Ok(())
             } else {

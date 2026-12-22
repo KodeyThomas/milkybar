@@ -5,10 +5,10 @@ mod sequence;
 
 use milkybar_lang::ir::{self, BinOp, Expr, Stmt, UnOp, expr_type};
 use milkybar_lang::preview::{self, Checked, Protocol};
-use milkybar_lang::{Diagnostic, SourceMap, Span, Type, codes};
+use milkybar_lang::{Diagnostic, SourceMap, Span, Type, U256, codes};
 
 use crate::{EntryKind, Ty};
-pub use direct::{Direct, Site};
+pub use direct::{Direct, Repr, Site};
 pub use sequence::{Action, Binding, Lifetime, Message, Sequence, Transition};
 use sequence::{Builder, Phase};
 
@@ -16,6 +16,7 @@ use sequence::{Builder, Phase};
 pub struct Plan {
     pub sequence: Sequence<Stmt>,
     pub types: Vec<Ty>,
+    pub reprs: Vec<Repr>,
 }
 
 #[derive(Debug)]
@@ -94,11 +95,11 @@ fn invalid<T>(reason: impl std::fmt::Display, span: Span) -> Result<T, Diagnosti
     ))
 }
 
-fn wire_type(ty: &Type, span: Span) -> Result<Ty, Diagnostic> {
-    match ty {
-        Type::Bool => Ok(Ty::Bool),
-        other => invalid(format!("type `{other}` has no message layout"), span),
-    }
+fn repr(ty: &Type, span: Span) -> Result<Repr, Diagnostic> {
+    Repr::of(ty).map_or_else(
+        || invalid(format!("type `{ty}` has no message layout"), span),
+        Ok,
+    )
 }
 
 fn walk(
@@ -106,18 +107,9 @@ fn walk(
     visit: &mut impl FnMut(&Expr) -> Result<(), Diagnostic>,
 ) -> Result<(), Diagnostic> {
     match e {
-        Expr::Bool { .. } | Expr::Local { .. } => {}
-        Expr::Unary {
-            op: UnOp::Not,
-            operand,
-            ..
-        } => walk(operand, visit)?,
-        Expr::Binary {
-            op: BinOp::And | BinOp::Or | BinOp::Eq | BinOp::Ne,
-            lhs,
-            rhs,
-            ..
-        } => {
+        Expr::Bool { .. } | Expr::Int { .. } | Expr::Local { .. } => {}
+        Expr::Unary { operand: e, .. } | Expr::Cast { value: e, .. } => walk(e, visit)?,
+        Expr::Binary { lhs, rhs, .. } => {
             walk(lhs, visit)?;
             walk(rhs, visit)?;
         }
@@ -135,13 +127,13 @@ impl Plan {
     fn new(protocol: &Protocol) -> Result<Self, Diagnostic> {
         let roles = protocol.roles.iter().map(|r| r.name.clone()).collect();
         let mut builder = Builder::new(roles);
-        let mut types = Vec::new();
+        let mut reprs = Vec::new();
         for step in &protocol.steps {
             builder.begin(Phase::Step(&step.name));
             for action in &step.actions {
                 match action {
                     preview::Action::Local { role, stmt } => {
-                        compute(&mut builder, &mut types, *role, stmt)?;
+                        compute(&mut builder, &mut reprs, *role, stmt)?;
                     }
                     preview::Action::Send {
                         from,
@@ -153,7 +145,7 @@ impl Plan {
                             return invalid(format!("`{name}` is not bound by its sender"), *span);
                         };
                         builder.send(source, *to, false, *span);
-                        types.push(types[source]);
+                        reprs.push(reprs[source].clone());
                     }
                 }
             }
@@ -161,12 +153,13 @@ impl Plan {
         builder.begin(Phase::Verify);
         for verify in &protocol.verifies {
             for stmt in &verify.asserts {
-                compute(&mut builder, &mut types, verify.role, stmt)?;
+                compute(&mut builder, &mut reprs, verify.role, stmt)?;
             }
         }
         Ok(Self {
             sequence: builder.finish(),
-            types,
+            types: reprs.iter().map(Repr::storage).collect(),
+            reprs,
         })
     }
 
@@ -182,7 +175,7 @@ impl Plan {
             computed: vec![false; s.computations.len()],
         };
         let start = Span::new(0, 0);
-        if self.types.len() != s.bindings.len() || !s.draws.is_empty() {
+        if [self.types.len(), self.reprs.len()] != [s.bindings.len(); 2] || !s.draws.is_empty() {
             return invalid("the layout does not match the bindings", start);
         }
         let mut last = vec![None; s.roles.len()];
@@ -212,7 +205,7 @@ impl Plan {
 
 fn compute(
     builder: &mut Builder<Stmt>,
-    types: &mut Vec<Ty>,
+    reprs: &mut Vec<Repr>,
     role: usize,
     stmt: &Stmt,
 ) -> Result<(), Diagnostic> {
@@ -233,7 +226,7 @@ fn compute(
         Ok(())
     })?;
     if let Stmt::Let { name, ty, .. } = stmt {
-        types.push(wire_type(ty, span)?);
+        reprs.push(repr(ty, span)?);
         builder.bind(entry, name, Lifetime::Session, span);
     }
     builder.compute(entry, stmt.clone());
@@ -283,7 +276,10 @@ impl Check<'_> {
                     once(&mut self.sent, id, "send of message", t.span)?;
                     let message = &s.messages[id];
                     self.read(t, message.source, message.span, &mut reads, &writes)?;
-                    if self.plan.types.get(message.target) != self.plan.types.get(message.source) {
+                    let (source, target) = (message.source, message.target);
+                    if self.plan.types.get(target) != self.plan.types.get(source)
+                        || self.plan.reprs.get(target) != self.plan.reprs.get(source)
+                    {
                         return invalid("a message changes type in transit", message.span);
                     }
                 }
@@ -359,12 +355,15 @@ impl Check<'_> {
             _ => return invalid("this statement is outside the Preview subset", span),
         };
         walk(value, &mut |e| self.expression(t, e, reads, writes))?;
-        let result = wire_type(&expr_type(value), value.span())?;
+        let result = repr(&expr_type(value), value.span())?;
         if let Stmt::Let { name, ty, .. } = stmt {
             let Some(binding) = self.plan.sequence.binding(t.role, name) else {
                 return invalid(format!("`{name}` has no binding"), span);
             };
-            if wire_type(ty, span)? != result || self.plan.types[binding] != result {
+            if repr(ty, span)? != result
+                || self.plan.reprs[binding] != result
+                || self.plan.types[binding] != result.storage()
+            {
                 return invalid(format!("`{name}` changes type"), span);
             }
             self.write(t, binding, writes)?;
@@ -379,17 +378,45 @@ impl Check<'_> {
         reads: &mut Vec<usize>,
         writes: &[usize],
     ) -> Result<(), Diagnostic> {
-        let boolean = |e: &Expr| expr_type(e) == Type::Bool;
         let typed = match e {
+            Expr::Int { value, ty, .. } => {
+                (ty.int_bits()).is_some_and(|bits| *value <= U256::mask(bits))
+            }
             Expr::Local { name, ty, span } => {
                 let Some(binding) = self.plan.sequence.binding(t.role, name) else {
                     return invalid(format!("`{name}` is not bound by this role"), *span);
                 };
                 self.read(t, binding, *span, reads, writes)?;
-                wire_type(ty, *span)? == self.plan.types[binding]
+                repr(ty, *span)? == self.plan.reprs[binding]
             }
-            Expr::Unary { operand, ty, .. } => boolean(operand) && *ty == Type::Bool,
-            Expr::Binary { lhs, rhs, ty, .. } => boolean(lhs) && boolean(rhs) && *ty == Type::Bool,
+            Expr::Unary {
+                op, operand, ty, ..
+            } => {
+                expr_type(operand) == *ty
+                    && match op {
+                        UnOp::Not => *ty == Type::Bool,
+                        UnOp::BitNot => ty.is_int(),
+                        UnOp::Neg => false,
+                    }
+            }
+            Expr::Binary {
+                op, lhs, rhs, ty, ..
+            } => {
+                let (l, r) = (expr_type(lhs), expr_type(rhs));
+                match op {
+                    BinOp::And | BinOp::Or => [&l, &r, ty] == [&Type::Bool; 3],
+                    BinOp::Eq | BinOp::Ne => l == r && *ty == Type::Bool,
+                    BinOp::Lt | BinOp::Le | BinOp::Gt | BinOp::Ge => {
+                        l == r && l.is_int() && *ty == Type::Bool
+                    }
+                    BinOp::Shl | BinOp::Shr => l.is_int() && r.is_int() && *ty == l,
+                    _ => l == r && l.is_int() && *ty == l,
+                }
+            }
+            Expr::Cast { value, ty, .. } => {
+                let from = expr_type(value);
+                (from.is_int() || from == Type::Bool) && ty.is_int()
+            }
             Expr::Call {
                 name,
                 args,

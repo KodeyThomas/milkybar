@@ -6,9 +6,9 @@ mod error;
 mod fold;
 mod validate;
 
-use milkybar_lang::ir;
 use milkybar_lang::span::Span;
 use milkybar_lang::types::{Bits, StructDef, Type};
+use milkybar_lang::{TrapKind, ir};
 use milkybar_vm::precompile::{
     EC_ADD, EC_DBL, EC_EQ, EC_MSM, EC_MSM_VT, EC_NEG, EC_ON_CURVE, EC_SMUL, EC_SMUL_VT,
     EC_TO_AFFINE, F_ADD, F_INV, F_MUL, F_NEG, F_POW, F_SQR, F_SQRT, F_SUB, FIELD_256, KECCAK_F1600,
@@ -37,6 +37,17 @@ pub const TRAP_SLICE_OUT_OF_BOUNDS: u8 = 0x04;
 pub const TRAP_DIVISION_BY_ZERO: u8 = 0x05;
 
 pub const TRAP_ARITHMETIC_OVERFLOW: u8 = 0x06;
+
+/// The interpreter's name for a lowered trap, if a source program can cause it.
+pub fn source_trap(reason: u8) -> Option<TrapKind> {
+    Some(match reason {
+        TRAP_INDEX_OUT_OF_BOUNDS => TrapKind::IndexOutOfBounds,
+        TRAP_SLICE_OUT_OF_BOUNDS => TrapKind::SliceOutOfBounds,
+        TRAP_DIVISION_BY_ZERO => TrapKind::DivisionByZero,
+        TRAP_ARITHMETIC_OVERFLOW => TrapKind::ArithmeticOverflow,
+        _ => return None,
+    })
+}
 
 pub const PRIMS: [(&str, u8, u8); 31] = [
     ("prim_fadd", F_ADD, FIELD_256),

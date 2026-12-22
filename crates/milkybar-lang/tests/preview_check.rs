@@ -75,7 +75,7 @@ fn each_diagnostic_belongs_to_the_stage_that_found_it() {
             vec![(codes::RECURSION, Stage::Resolve)],
         ),
         (
-            "fn f(x: u8) -> bool { return true; }",
+            "fn f(x: bytes) -> bool { return true; }",
             "",
             vec![(codes::UNSUPPORTED, Stage::Type)],
         ),
@@ -239,21 +239,141 @@ fn a_rejection_summary_keeps_its_imported_assertion_site() {
 
 #[test]
 fn a_non_preview_parameter_type_fails_both_callers() {
-    let source = with("enabled: bool", "enabled: u8");
-    let errors = errors(&source);
-    assert_eq!(errors[0].code, codes::UNSUPPORTED);
-    let arguments: Vec<_> = errors
-        .iter()
-        .filter(|e| e.code == codes::TYPE_MISMATCH && !e.notes.is_empty())
-        .map(|e| e.span.start)
-        .collect();
-    assert_eq!(
-        arguments,
-        [
-            source.find("true));").expect("test argument"),
-            source.find("enabled); }").expect("role argument"),
-        ]
+    for (ty, first) in [("u8", codes::TYPE_MISMATCH), ("bytes", codes::UNSUPPORTED)] {
+        let source = with("enabled: bool", &format!("enabled: {ty}"));
+        let errors = errors(&source);
+        assert_eq!(errors[0].code, first);
+        let arguments: Vec<_> = errors
+            .iter()
+            .filter(|e| e.code == codes::TYPE_MISMATCH && !e.notes.is_empty())
+            .map(|e| e.span.start)
+            .collect();
+        assert_eq!(
+            arguments,
+            [
+                source.find("true));").expect("test argument"),
+                source.find("enabled); }").expect("role argument"),
+            ]
+        );
+    }
+}
+
+fn accepts(source: &str) {
+    if let Err(errors) = single(source).checked {
+        panic!("{source}: {errors:?}");
+    }
+}
+
+#[test]
+fn integers_use_the_expected_type_and_default_to_u64() {
+    for bits in ["u8", "u16", "u32", "u64", "u128", "u256"] {
+        accepts(&format!(
+            "fn f(x: {bits}) -> {bits} {{ let y: {bits} = 7; return (x + y) *% 2 - 0x1{bits}; }}"
+        ));
+    }
+    accepts("fn f() -> u64 { let x = 1_000; return x; }");
+    accepts("fn f(x: u64) -> bool { return x as u8 < 5 && 0b101 < x && ~x >> 3u8 != x; }");
+    for (source, code, site) in [
+        (
+            "fn f(x: u8, y: u64) -> bool { return x == y; }",
+            codes::TYPE_MISMATCH,
+            "y; }",
+        ),
+        (
+            "fn f() -> u64 { return 1u8 + 1u64; }",
+            codes::TYPE_MISMATCH,
+            "1u8 +",
+        ),
+        ("fn f() -> bool { return 1; }", codes::TYPE_MISMATCH, "1; }"),
+        (
+            "fn f() -> bool { return true < false; }",
+            codes::TYPE_MISMATCH,
+            "true <",
+        ),
+        ("test \"t\" { assert 1u8; }", codes::TYPE_MISMATCH, "1u8; }"),
+        (
+            "fn f() -> u8 { return 256; }",
+            codes::OUT_OF_RANGE,
+            "256; }",
+        ),
+        (
+            "fn f() -> u8 { return 0x100u8; }",
+            codes::OUT_OF_RANGE,
+            "0x100u8",
+        ),
+        (
+            "fn f() -> u8 { return 1u512; }",
+            codes::BAD_INT_LITERAL,
+            "u512",
+        ),
+    ] {
+        let errors = errors(source);
+        assert_eq!(errors.len(), 1, "{source}: {errors:?}");
+        assert_eq!(errors[0].code, code, "{source}");
+        assert_eq!(Some(errors[0].span.start), source.find(site), "{source}");
+    }
+}
+
+#[test]
+fn a_hexadecimal_literal_needs_a_suffix() {
+    for (literal, bytes) in [("0x41", "\\x41"), ("0xABC", "\\x0a\\xbc")] {
+        let source = format!("fn f(x: u8) -> bool {{ return x == ({literal}); }}");
+        let errors = errors(&source);
+        assert_eq!(errors.len(), 1, "{errors:?}");
+        assert_eq!(errors[0].code, codes::BAD_INT_LITERAL);
+        let start = source.find(literal).unwrap();
+        assert_eq!(
+            (errors[0].span.start, errors[0].span.end),
+            (start, start + literal.len())
+        );
+        let help = errors[0].help.as_deref().expect("a suggestion");
+        for form in [format!("`{literal}u64`"), format!("`b\"{bytes}\"`")] {
+            assert!(help.contains(&form), "{help}");
+        }
+    }
+}
+
+#[test]
+fn an_unsupported_type_is_named_at_its_site() {
+    for ty in [
+        "bytes",
+        "()",
+        "[u8; 4]",
+        "[[u64; 2]; 0x3u8]",
+        "secret u8",
+        "Checked<u8>",
+    ] {
+        for source in [
+            format!("fn f(x: {ty}) -> bool {{ return true; }}"),
+            format!("fn f() -> {ty} {{ let x: bool = true; return x; }}"),
+            format!("test \"t\" {{ let x: {ty} = true; assert true; }}"),
+        ] {
+            let errors = errors(&source);
+            assert_eq!(errors[0].code, codes::UNSUPPORTED, "{source}: {errors:?}");
+            assert!(errors[0].message.contains(&format!("type `{ty}`")));
+            let span = errors[0].span;
+            assert_eq!(&source[span.start..span.end], ty, "{source}");
+        }
+    }
+    let cast = errors("test \"t\" { assert (true as [u8; 4]) == true; }");
+    assert_eq!(cast[0].code, codes::UNSUPPORTED);
+    assert_eq!(cast[0].span, milkybar_lang::Span::new(27, 34));
+    for (source, site) in [
+        ("fn f(x: ) -> bool { return true; }", ") ->"),
+        ("fn f(x: [u8; 4) -> bool { return true; }", ") ->"),
+        ("fn f(x: [u8]) -> bool { return true; }", "]) ->"),
+    ] {
+        let errors = errors(source);
+        assert_eq!(errors.len(), 1, "{errors:?}");
+        assert_eq!(errors[0].code, codes::SYNTAX);
+        assert!(!errors[0].message.contains("end of file"), "{errors:?}");
+        assert_eq!(Some(errors[0].span.start), source.find(site));
+    }
+    let deep = format!(
+        "fn f(x: {}u8) -> bool {{ return true; }}",
+        "[".repeat(100_000)
     );
+    assert_eq!(codes_of(&deep), [codes::TOO_DEEP]);
 }
 
 #[test]
@@ -331,8 +451,8 @@ fn call_arity_recursion_and_annotations_are_checked() {
 #[test]
 fn constructs_outside_the_preview_are_unsupported_not_accepted() {
     for source in [
-        "fn f() -> bool { return 1; }",
-        "fn f() -> bool { return true < false; }",
+        "fn f(x: u8) -> u8 { return x ++ x; }",
+        "fn f() -> bool { let x = b\"a\"; return true; }",
         "fn f() -> bool { let mut a = true; return a; }",
         "const A: bool = true;",
         "protocol P { role A { state x = 1; } step s { A { let x = true; } } }",

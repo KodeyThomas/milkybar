@@ -282,10 +282,17 @@ never a program. The secrecy check then runs as it does for `milkybar compile`.
 - `Direct::run(exec, network)` drives one session through the scheduler that
   `drive::run` uses. `exec` is `drive::interpret` or `Vm::execute`. A rejection is
   a `Site`: the failed `assert`, in the function that holds it, or the sent name
-  with `AssertKind::Decode(message)` for a byte other than `00` or `01` or a
-  delivery of any other length.
+  with `AssertKind::Decode(message)` for an invalid `bool` byte or a delivery of
+  any other length.
 
-An entry repeats the generated one statement for statement, including the
+`plan::Repr` is how a role value is stored and sent. It keeps the source type's
+name for manifests and dumps, and owns the entry code that reads and writes it.
+State and messages use the same bytes, those of SPEC R6: `bool` is `00` or `01`,
+and `uN` is `N / 8` bytes, big-endian. `Ty` only gives the storage of such a
+value (`Bytes(N / 8)` for an integer), because the layouts are shared with the
+generator, which has no integer type.
+
+A boolean entry repeats the generated one statement for statement, including the
 buffers it never reads (`rN`), so that the bytecode, gas and pc
 attribution of a protocol both paths accept are equal. `tests/direct.rs` compares
 them on both executors, over honest, changed, invalid and dropped deliveries.

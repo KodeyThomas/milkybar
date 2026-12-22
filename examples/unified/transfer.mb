@@ -1,0 +1,33 @@
+fn with_fee(amount: u64, rate: u16) -> u64 {
+    return amount + amount * (rate as u64) / 10_000;
+}
+
+protocol Transfer {
+    role Payer {}
+    role Bank {}
+
+    step quote {
+        Bank { let rate: u16 = 258; }
+        Bank -> Payer: rate;
+    }
+
+    step pay {
+        Payer {
+            let amount: u64 = 1_000_000;
+            let total = with_fee(amount, rate);
+        }
+        Payer -> Bank: total;
+        Bank {
+            let balance: u64 = 2_000_000;
+            let left = balance - total;
+        }
+    }
+
+    verify Bank { assert left == 974_200; }
+    verify Payer { assert total > amount; }
+}
+
+test "the fee is taken from the amount" {
+    assert with_fee(1_000_000, 258) == 1_025_800;
+    assert with_fee(1, 258) == 1;
+}
