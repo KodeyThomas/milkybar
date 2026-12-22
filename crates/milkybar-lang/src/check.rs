@@ -8,7 +8,7 @@ use crate::codes;
 use crate::field;
 use crate::ir::{self, Builtin, ConstValue, FieldFn, IntFn};
 use crate::pretty::binop_str;
-use crate::preview::{Action, Protocol, Step, Verify};
+use crate::preview::{Action, Local, Protocol, RoleBlock, Send, Step, Verify};
 use crate::span::{Diagnostic, Span};
 use crate::types::{Bits, Label, Type};
 use crate::u256::U256;
@@ -1596,6 +1596,8 @@ impl<'a> Checker<'a> {
         let steps = (protocol.steps.iter())
             .map(|step| Step {
                 name: step.name.clone(),
+                span: step.span,
+                extent: step.extent,
                 actions: (step.actions.iter())
                     .filter_map(|action| self.check_action(action, &mut scopes, &mut edges))
                     .collect(),
@@ -1604,9 +1606,10 @@ impl<'a> Checker<'a> {
         let verifies = (protocol.verifies.iter())
             .map(|verify| Verify {
                 role: verify.role,
+                extent: verify.extent,
                 asserts: (verify.asserts.iter())
                     .filter_map(|stmt| {
-                        self.check_stmt(stmt, &Type::Unit, &mut scopes[verify.role], &mut edges)
+                        self.check_stmt(stmt, &Type::Unit, &mut scopes[verify.role.id], &mut edges)
                     })
                     .collect(),
             })
@@ -1618,6 +1621,7 @@ impl<'a> Checker<'a> {
             setup,
             steps,
             verifies,
+            extent: protocol.extent,
         }
     }
 
@@ -1628,47 +1632,51 @@ impl<'a> Checker<'a> {
         edges: &mut Vec<String>,
     ) -> Option<Action> {
         match action {
-            Action::Declare { role, declaration } => {
-                let declaration = self.check_declaration(declaration, &mut scopes[*role], edges)?;
-                Some(Action::Declare {
-                    role: *role,
-                    declaration,
-                })
+            Action::Block(block) => {
+                let scope = &mut scopes[block.role.id];
+                let body = (block.body.iter())
+                    .filter_map(|local| match local {
+                        Local::Declare(declaration) => self
+                            .check_declaration(declaration, scope, edges)
+                            .map(Local::Declare),
+                        Local::Compute(stmt) => self
+                            .check_stmt(stmt, &Type::Unit, scope, edges)
+                            .map(Local::Compute),
+                    })
+                    .collect();
+                Some(Action::Block(RoleBlock {
+                    role: block.role,
+                    body,
+                    extent: block.extent,
+                }))
             }
-            Action::Local { role, stmt } => {
-                let stmt = self.check_stmt(stmt, &Type::Unit, &mut scopes[*role], edges)?;
-                Some(Action::Local { role: *role, stmt })
-            }
-            Action::Send {
-                from,
-                to,
-                name,
-                span,
-            } => {
-                let Some(ty) = scopes[*from].lookup(name).map(|info| info.ty.clone()) else {
-                    if !scopes[*from].failed.contains(name) {
+            Action::Send(send) => {
+                let Send {
+                    from,
+                    to,
+                    name,
+                    span,
+                    ..
+                } = send;
+                let Some(ty) = scopes[from.id].lookup(name).map(|info| info.ty.clone()) else {
+                    if !scopes[from.id].failed.contains(name) {
                         self.errors.push(Diagnostic::error(
                             codes::UNKNOWN_NAME,
                             format!("unknown variable `{name}`"),
                             *span,
                         ));
                     }
-                    scopes[*to].failed.insert(name.clone());
+                    scopes[to.id].failed.insert(name.clone());
                     return None;
                 };
-                if !scopes[*to].declare(name, LocalInfo { ty, mutable: false }) {
+                if !scopes[to.id].declare(name, LocalInfo { ty, mutable: false }) {
                     self.errors.push(Diagnostic::error(
                         codes::DUPLICATE,
                         format!("`{name}` is already defined in this scope"),
                         *span,
                     ));
                 }
-                Some(Action::Send {
-                    from: *from,
-                    to: *to,
-                    name: name.clone(),
-                    span: *span,
-                })
+                Some(Action::Send(send.clone()))
             }
         }
     }

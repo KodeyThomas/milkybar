@@ -1,4 +1,5 @@
 mod parse;
+mod protocol;
 mod setup;
 
 use std::borrow::Cow;
@@ -15,6 +16,9 @@ use crate::module::{canonical, named, relative};
 use crate::span::{Diagnostic, SourceMap, Span};
 use crate::{check as checker, codes, ir};
 
+pub use protocol::{
+    Action, Block as RoleBlock, Local, Protocol, Role, RoleRef, Send, Step, Verify,
+};
 pub use setup::{BindingKind, Declaration, SetupItem, draw_len};
 
 const LEGACY_TYPES: [&str; 3] = ["Scalar", "Point", "Bytes"];
@@ -45,53 +49,6 @@ pub struct CallEdge {
     pub caller: Caller,
     pub target: FunctionId,
     pub span: Span,
-}
-
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct Role {
-    pub name: String,
-    pub span: Span,
-}
-
-#[derive(Debug, Clone)]
-pub enum Action<S = ir::Stmt, T = ir::Type> {
-    Local {
-        role: usize,
-        stmt: S,
-    },
-    Declare {
-        role: usize,
-        declaration: Declaration<S, T>,
-    },
-    Send {
-        from: usize,
-        to: usize,
-        name: String,
-        span: Span,
-    },
-}
-
-#[derive(Debug, Clone)]
-pub struct Step<S = ir::Stmt, T = ir::Type> {
-    pub name: String,
-    pub actions: Vec<Action<S, T>>,
-}
-
-#[derive(Debug, Clone)]
-pub struct Verify<S> {
-    pub role: usize,
-    pub asserts: Vec<S>,
-}
-
-#[derive(Debug, Clone)]
-pub struct Protocol<S = ir::Stmt, T = ir::Type> {
-    pub name: String,
-    pub span: Span,
-    pub roles: Vec<Role>,
-    /// The role items in the order they run, with a new pass where a role waited for another.
-    pub setup: Vec<Vec<(usize, SetupItem<S, T>)>>,
-    pub steps: Vec<Step<S, T>>,
-    pub verifies: Vec<Verify<S>>,
 }
 
 #[derive(Debug)]
@@ -419,21 +376,25 @@ impl<R: FnMut(&str) -> Option<String>> Loader<R> {
             }
             for action in protocol.steps.iter_mut().flat_map(|s| &mut s.actions) {
                 match action {
-                    Action::Local { role, stmt } => {
-                        std::mem::swap(&mut scope.locals, &mut bindings[*role]);
-                        self.link(stmt, scope, caller.as_ref(), &mut Vec::new());
-                        std::mem::swap(&mut scope.locals, &mut bindings[*role]);
+                    Action::Block(block) => {
+                        std::mem::swap(&mut scope.locals, &mut bindings[block.role.id]);
+                        for local in &mut block.body {
+                            match local {
+                                Local::Declare(declaration) => {
+                                    self.link_declaration(declaration, scope, caller.as_ref());
+                                }
+                                Local::Compute(stmt) => {
+                                    self.link(stmt, scope, caller.as_ref(), &mut Vec::new());
+                                }
+                            }
+                        }
+                        std::mem::swap(&mut scope.locals, &mut bindings[block.role.id]);
                     }
-                    Action::Declare { role, declaration } => {
-                        std::mem::swap(&mut scope.locals, &mut bindings[*role]);
-                        self.link_declaration(declaration, scope, caller.as_ref());
-                        std::mem::swap(&mut scope.locals, &mut bindings[*role]);
-                    }
-                    Action::Send { to, name, .. } => bindings[*to].push(name.clone()),
+                    Action::Send(send) => bindings[send.to.id].push(send.name.clone()),
                 }
             }
             for verify in &mut protocol.verifies {
-                scope.locals.clone_from(&bindings[verify.role]);
+                scope.locals.clone_from(&bindings[verify.role.id]);
                 for stmt in &mut verify.asserts {
                     self.link(stmt, scope, caller.as_ref(), &mut Vec::new());
                 }
@@ -466,13 +427,13 @@ impl<R: FnMut(&str) -> Option<String>> Loader<R> {
             Declaration::Value { stmt, .. } => self.link(stmt, scope, caller, &mut Vec::new()),
             Declaration::Draw {
                 name,
-                declared,
+                annotation,
                 ty,
                 ty_span,
                 span,
                 ..
             } => {
-                if let Some(declared) = declared {
+                if let Some((declared, _)) = annotation {
                     self.link_type(declared, *span, scope, false);
                 }
                 self.link_type(ty, *ty_span, scope, false);

@@ -11,7 +11,7 @@ use crate::ast::{
     BinOp, Block, ConstDef, Expr, FieldDecl, FuncDef, Import, Length, Param, Stmt, StructDef,
     TestDef, Type, UnOp,
 };
-use crate::preview::{Action, Protocol, Role, Step, Verify};
+use crate::preview::{Action, Protocol, Role, RoleBlock, RoleRef, Send, Step, Verify};
 use crate::span::{Diagnostic, Span};
 use crate::types::Bits;
 use crate::u256::U256;
@@ -770,6 +770,7 @@ impl Parser<'_> {
     }
 
     fn protocol(&mut self) -> Result<(), Diagnostic> {
+        let start = self.previous();
         let (name, at) = self.item_name("a protocol name")?;
         if self.module.protocol.is_some() {
             self.errors.push(Diagnostic::error(
@@ -782,6 +783,7 @@ impl Parser<'_> {
         let mut roles: Vec<Role> = Vec::new();
         let mut items = Vec::new();
         while self.word("role") {
+            let start = self.previous();
             let (name, span) = self.name("a role name")?;
             if roles.iter().any(|r| r.name == name) {
                 return Err(Diagnostic::error(
@@ -790,8 +792,12 @@ impl Parser<'_> {
                     span,
                 ));
             }
-            roles.push(Role { name, span });
-            self.role_body(roles.len() - 1, &mut items)?;
+            self.role_body(roles.len(), &mut items)?;
+            roles.push(Role {
+                name,
+                span,
+                extent: start.merge(self.previous()),
+            });
         }
         if roles.is_empty() {
             return Err(self.syntax("`role`"));
@@ -801,6 +807,7 @@ impl Parser<'_> {
             .collect::<Result<_, Diagnostic>>()?;
         let mut steps: Vec<Step<Stmt, Type>> = Vec::new();
         while self.word("step") {
+            let start = self.previous();
             let (name, at) = self.name("a step name")?;
             if steps.iter().any(|s| s.name == name) {
                 return Err(Diagnostic::error(
@@ -812,18 +819,24 @@ impl Parser<'_> {
             self.expect(&TokenKind::LBrace, "`{`")?;
             let mut actions = Vec::new();
             loop {
-                self.action(&roles, &mut actions)?;
+                actions.push(self.action(&roles)?);
                 if self.eat(&TokenKind::RBrace) {
                     break;
                 }
             }
-            steps.push(Step { name, actions });
+            steps.push(Step {
+                name,
+                span: at,
+                actions,
+                extent: start.merge(self.previous()),
+            });
         }
         if steps.is_empty() {
             return Err(self.syntax("`step`"));
         }
         let mut verifies = Vec::new();
         while self.word("verify") {
+            let start = self.previous();
             let role = self.role(&roles)?;
             self.expect(&TokenKind::LBrace, "`{`")?;
             let mut asserts = Vec::new();
@@ -836,7 +849,11 @@ impl Parser<'_> {
                     break;
                 }
             }
-            verifies.push(Verify { role, asserts });
+            verifies.push(Verify {
+                role,
+                asserts,
+                extent: start.merge(self.previous()),
+            });
         }
         self.expect(&TokenKind::RBrace, "`}` after the protocol")?;
         self.module.protocol = Some(Protocol {
@@ -846,42 +863,57 @@ impl Parser<'_> {
             setup: vec![setup],
             steps,
             verifies,
+            extent: start.merge(self.previous()),
         });
         Ok(())
     }
 
-    fn role(&mut self, roles: &[Role]) -> Result<usize, Diagnostic> {
-        let (name, at) = self.name("a role name")?;
-        roles.iter().position(|r| r.name == name).ok_or_else(|| {
-            Diagnostic::error(codes::UNKNOWN_NAME, format!("unknown role `{name}`"), at)
-        })
+    fn role(&mut self, roles: &[Role]) -> Result<RoleRef, Diagnostic> {
+        let (name, span) = self.name("a role name")?;
+        match roles.iter().position(|r| r.name == name) {
+            Some(id) => Ok(RoleRef { id, span }),
+            None => Err(Diagnostic::error(
+                codes::UNKNOWN_NAME,
+                format!("unknown role `{name}`"),
+                span,
+            )),
+        }
     }
 
-    fn action(
-        &mut self,
-        roles: &[Role],
-        actions: &mut Vec<Action<Stmt, Type>>,
-    ) -> Result<(), Diagnostic> {
+    fn action(&mut self, roles: &[Role]) -> Result<Action<Stmt, Type>, Diagnostic> {
+        let start = self.span();
+        let reveal = self.reveals();
+        self.pos += usize::from(reveal);
         let role = self.role(roles)?;
-        if self.eat(&TokenKind::Arrow) {
+        if reveal || *self.kind() == TokenKind::Arrow {
+            self.expect(&TokenKind::Arrow, "`->`")?;
             let to = self.role(roles)?;
             self.expect(&TokenKind::Colon, "`:`")?;
             let (name, span) = self.name("a binding to send")?;
             self.expect(&TokenKind::Semicolon, "`;`")?;
-            actions.push(Action::Send {
+            let extent = start.merge(self.previous());
+            if reveal {
+                self.module.unsupported.push(unsupported("`reveal`", start));
+            }
+            return Ok(Action::Send(Send {
+                reveal,
                 from: role,
                 to,
                 name,
                 span,
-            });
-            return Ok(());
+                extent,
+            }));
         }
         self.expect(&TokenKind::LBrace, "`{` or `->`")?;
+        let mut body = Vec::new();
         loop {
-            let action = self.local(role)?;
-            actions.push(action);
+            body.push(self.local()?);
             if self.eat(&TokenKind::RBrace) {
-                return Ok(());
+                return Ok(Action::Block(RoleBlock {
+                    role,
+                    body,
+                    extent: start.merge(self.previous()),
+                }));
             }
         }
     }
