@@ -512,8 +512,7 @@ impl Parser<'_> {
         }
     }
 
-    fn function(&mut self, public: bool) -> Result<(), Diagnostic> {
-        let (name, at) = self.item_name("a function name")?;
+    fn params(&mut self) -> Result<Vec<Param>, Diagnostic> {
         self.expect(&TokenKind::LParen, "`(`")?;
         let mut params = Vec::new();
         if !self.eat(&TokenKind::RParen) {
@@ -528,6 +527,12 @@ impl Parser<'_> {
             }
             self.expect(&TokenKind::RParen, "`)`")?;
         }
+        Ok(params)
+    }
+
+    fn function(&mut self, public: bool) -> Result<(), Diagnostic> {
+        let (name, at) = self.item_name("a function name")?;
+        let params = self.params()?;
         self.expect(&TokenKind::Arrow, "`->`")?;
         let ret = self.ty()?;
         let open = self.span();
@@ -557,8 +562,7 @@ impl Parser<'_> {
         Ok(())
     }
 
-    fn test(&mut self, at: Span) -> Result<(), Diagnostic> {
-        let name = self.string("a test name")?;
+    fn checks(&mut self, item: &str) -> Result<Block, Diagnostic> {
         let open = self.span();
         self.expect(&TokenKind::LBrace, "`{`")?;
         let mut stmts = Vec::new();
@@ -566,13 +570,19 @@ impl Parser<'_> {
             stmts.push(self.statement()?);
         }
         if !stmts.iter().any(|s| matches!(s, Stmt::Assert { .. })) {
-            return Err(self.syntax("an `assert` in the test"));
+            return Err(self.syntax(&format!("an `assert` in the {item}")));
         }
         let span = open.merge(self.span());
         self.pos += 1;
+        Ok(Block { stmts, span })
+    }
+
+    fn test(&mut self, at: Span) -> Result<(), Diagnostic> {
+        let name = self.string("a test name")?;
+        let body = self.checks("test")?;
         self.module.tests.push(TestDef {
             name,
-            body: Block { stmts, span },
+            body,
             span: at,
         });
         Ok(())
