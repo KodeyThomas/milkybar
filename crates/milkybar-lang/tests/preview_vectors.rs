@@ -256,7 +256,7 @@ fn f3_a_property_has_no_vectors_as_inputs() {
          property q(row: Row) { assert row == row; }",
     );
     for property in &checked.properties {
-        assert!(Domain::new(&property.params, &checked.program.structs).is_err());
+        assert!(Domain::new(&checked.program, &property.params).is_err());
         assert!(Sampler::new(&checked.program, &property.params).is_err());
     }
 }
