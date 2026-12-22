@@ -34,7 +34,7 @@ The implementation checker, interpreter and lowering already handle everything h
 
 | Family | Adds | Needs | Main risk | Rules |
 |---|---|---|---|---|
-| Setup | Role bodies: `secret`, `public`, `nonce`, `let`, `random(T)` and `knows` | Types | Draw order. Until Secrecy lands, refuse to send any value that depends on a draw or a secret. | R3, R4, E7 |
+| Setup | Role bodies: `secret`, `public`, `nonce`, `let`, `random(T)` and `knows` | Types | Available in unified files for `bool`, integers and `[u8; N]`. Draw order. Until Secrecy lands, sending any value that depends on a draw or a secret is refused. | R3, R4, E7 |
 | Group | The `group` line, `Scalar`, `Point`, their operators and `inv`, for Ristretto255 | Setup and all module families, since the arithmetic is in `std/` | Invalid encodings and `inv(0)` must still reject | M16, M19, M21, M25 |
 | Secrecy | `reveal`, and the errors and warnings M0501–M0509 for leaked secrets, reused nonces and unsafe masks | Setup, Group | The highest in this list: a missed flow is a lost check. Build the [engine input](#scan) here and run the existing analyzer on it. Do not write a second set of rules. Keep the `$fn_` names of inlined bindings, since the analyzer uses them to see that a nonce was passed to `hash` by name. | [E3](SPEC.md#labels-in-sequential-protocols), K1, K2 |
 | Goals | `threat` and `goal`: parse, resolve, type-check | Secrecy | A declaration that is parsed and then ignored | **Spec first.** G3 and S2 mention them. No rule gives their syntax or meaning. |
@@ -48,7 +48,7 @@ The implementation checker, interpreter and lowering already handle everything h
 | Asymmetric | `sig`, then `kem` | Bytes, Hash | ML-KEM and ECDSA must stay unavailable on the VM, not fail | Y5, Y9–Y11, O1 |
 | State | `state`, `set`, `Counter`, `be_bytes` | Hash | A rejected entry must not commit | R4, E5, E6, T3, V1, Y12 |
 | Timed | `after step`, `forward`, `healing` | Goals, Scan | Corruption at the wrong step | **Spec first**, together with Goals |
-| Tools | `run` with `--seed`, `--trace`, `--tamper` and `--drop`, gas reports for tests, `fuzz` and `lower ct` on unified roots | Scan | Scripts silently test less | O1. No example waits for it, but the [deletions](#what-can-be-deleted) do. |
+| Tools | `run` with `--trace`, `--tamper` and `--drop`, gas reports for tests, `fuzz` and `lower ct` on unified roots | Scan | Scripts silently test less | O1. No example waits for it, but the [deletions](#what-can-be-deleted) do. |
 
 Groups do not have to wait for the generic `Group` trait. M21 fixes what the `group` line means, and its types can implement the trait once traits exist.
 
@@ -153,7 +153,7 @@ While the old parser exists, the first part has an exact test. A converted root 
 
 Splitting the sends leaves the output of `run` and `scan` unchanged on every example that has such a send.
 
-No legacy root can be converted today, since every protocol needs Setup and every module needs Statements. There is therefore no conversion check yet. The first change that converts a root adds it, as a test in `milkybar-cli`:
+No legacy root can be converted today. Every protocol needs a family besides Setup, and every module needs Statements. There is therefore no conversion check yet. The first change that converts a root adds it, as a test in `milkybar-cli`:
 
 1. Replace the example in place, and keep the old text under `crates/milkybar-cli/tests/conversion/` with the same relative path. The test pairs the two files and fails if either is missing.
 2. **Check.** Both are accepted, or both are rejected with the same code at the corresponding statement. Where the two frontends use different codes for one error, list the pair with a reason.
