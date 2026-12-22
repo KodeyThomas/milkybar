@@ -306,6 +306,16 @@ Every command type-checks them, and only `test` evaluates them. `check`, `build`
 print `unchecked: property small_cap`. Properties of an imported module are type-checked
 and never run.
 
+A `where` filter restricts the inputs. It is a pure `bool` expression over them, evaluated
+before the body, and a false one excludes the input:
+
+```text
+property bounded_square(x: u8) where x <= 15u8 {
+    let y = x * x;
+    assert y <= 225u8;
+}
+```
+
 `test` runs a property on its inputs one at a time, each in a fresh machine: integers
 upwards from the least value, `false` before `true`, and the last input fastest. A property takes any
 number of `bool` and integer inputs; any other input type is `unsupported`. Every root
@@ -313,15 +323,17 @@ property runs, even after a failed test.
 
 | Outcome | When | Property reads |
 |---|---|---|
-| `exhaustive` | every input completed | `ok: small_cap (all 256 case(s))` |
-| `failed` | an assertion was false or an operation trapped | the input, the counts and the site; later inputs do not run |
+| `exhaustive` | every input completed or was excluded, and at least one completed | `ok: small_cap (all 256 case(s))` or `ok: bounded_square (all 16 admissible case(s), 240 excluded)` |
+| `empty_domain` | the filter excluded every input | the number of excluded inputs |
+| `failed` | an assertion was false or an operation trapped, in the filter or the body | the input, the counts and the site; later inputs do not run |
 | `incomplete` | the case limit, or a gas, memory, stack or call-depth limit, ended the run | the counts, such as 255 of 256 |
 
 Only `exhaustive` passes. `--max-cases N` sets the case limit of each property, 65536 by
-default, which covers a `u16` or two `u8` inputs. A larger domain runs up to the limit and
-is `incomplete`; inputs are never sampled. The JSON `property` record gives the counts of
-attempted and completed cases, the reason, and `failure_attempt`, the position of the
-failing input counted from 1. The VM and `--interpreter` report the same outcome.
+default, which covers a `u16` or two `u8` inputs. Excluded inputs count towards it. A
+larger domain runs up to the limit and is `incomplete`, even if every input so far was
+excluded; inputs are never sampled. The JSON `property` record gives the counts of
+attempted, excluded and completed cases, the reason, and `failure_attempt`, the position
+of the failing input counted from 1. The VM and `--interpreter` report the same outcome.
 
 Functions, role computations and messages take `bool`, the integers `u8`, `u16`,
 `u32`, `u64`, `u128` and `u256`, their signed counterparts `i8` to `i256`, arrays
@@ -377,10 +389,10 @@ differ after a rejection.
 generated, a plain `check` and `test` warn that it is unchecked, and the commands that
 need it stop at `lower`. A stage is `passed`, `failed`,
 `unsupported` (valid, but not available here), `limited` (over a profile limit),
-`incomplete` (a property without a failure whose inputs did not all run) or `skipped`
-after an earlier stage stopped. The exit code is 0 only when every stage
-passed, 3 when `run` exhausts a limit while executing, and 1 otherwise. No stage
-gives a protocol verdict.
+`incomplete` (a property without a failure whose inputs did not all run, or whose filter
+admits none) or `skipped` after an earlier stage stopped. The exit code is 0 only when
+every stage passed, 3 when `run` exhausts a limit while executing, and 1 otherwise. No
+stage gives a protocol verdict.
 
 With `--json`, `check`, `run`, `test` and `build` write JSON Lines v2 to stdout
 ([rules O4 to O6](../../docs/single-language/SPEC.md#unified-diagnostic-stream)) and

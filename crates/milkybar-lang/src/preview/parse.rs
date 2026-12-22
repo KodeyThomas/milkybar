@@ -250,6 +250,25 @@ fn integer(token: &Token<'_>) -> Result<(U256, Option<IntType>), Diagnostic> {
     Ok((value, suffix))
 }
 
+fn admitted(filter: Expr, mut body: Block) -> Block {
+    let (at, span) = (filter.span(), body.span);
+    let result = |value| Stmt::Return {
+        value: Some(Expr::Bool { value, span: at }),
+        span: at,
+    };
+    body.stmts.push(result(true));
+    let guarded = Stmt::If {
+        cond: filter,
+        then: body,
+        els: None,
+        span: at,
+    };
+    Block {
+        stmts: vec![guarded, result(false)],
+        span,
+    }
+}
+
 struct Parser<'s> {
     source: &'s str,
     base: usize,
@@ -702,33 +721,55 @@ impl Parser<'_> {
     fn property(&mut self) -> Result<(), Diagnostic> {
         let (name, span) = self.item_name("a property name")?;
         let params = self.params()?;
-        self.refuse_clause(&["where", "requires", "ensures", "effects"])?;
-        let end = self.block_end();
+        let filtered = self.word("where");
+        let open = if filtered {
+            self.filter_end()
+        } else {
+            self.pos
+        };
+        let end = self.block_end(open);
         let effects = self.forbidden_effects(self.pos..end, &params);
-        let body = if effects.is_empty() {
-            self.checks("property")?
+        let (ret, body) = if effects.is_empty() {
+            let filter = filtered.then(|| self.expr_before(false)).transpose()?;
+            self.refuse_clause(&["requires", "ensures", "effects"])?;
+            let body = self.checks("property")?;
+            match filter {
+                Some(filter) => (Type::Bool, admitted(filter, body)),
+                None => (Type::Unit, body),
+            }
         } else {
             self.module.unsupported.extend(effects);
             self.pos = end + 1;
-            Block {
-                stmts: Vec::new(),
-                span,
-            }
+            let stmts = Vec::new();
+            (Type::Unit, Block { stmts, span })
         };
         self.module.properties.push(FuncDef {
             public: false,
             name,
             params,
-            ret: Type::Unit,
+            ret,
             body,
             span,
         });
         Ok(())
     }
 
-    fn block_end(&self) -> usize {
+    fn filter_end(&self) -> usize {
         let mut depth = 0usize;
         for (at, token) in self.tokens.iter().enumerate().skip(self.pos) {
+            match token.kind {
+                TokenKind::LParen | TokenKind::LBracket => depth += 1,
+                TokenKind::RParen | TokenKind::RBracket => depth = depth.saturating_sub(1),
+                TokenKind::LBrace | TokenKind::Semicolon if depth == 0 => return at,
+                _ => {}
+            }
+        }
+        self.pos
+    }
+
+    fn block_end(&self, open: usize) -> usize {
+        let mut depth = 0usize;
+        for (at, token) in self.tokens.iter().enumerate().skip(open) {
             match token.kind {
                 TokenKind::LBrace => depth += 1,
                 TokenKind::RBrace if depth == 1 => return at,
@@ -737,7 +778,7 @@ impl Parser<'_> {
                 _ => {}
             }
         }
-        self.pos
+        open
     }
 
     fn declares(&self, word: &str, name: &str) -> bool {

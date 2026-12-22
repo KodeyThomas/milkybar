@@ -1,5 +1,5 @@
-use milkybar_lang::codes;
 use milkybar_lang::preview::{Caller, Loaded, check};
+use milkybar_lang::{Type, codes, secrecy};
 use milkybar_source::Stage;
 
 const CAP: &str = "fn cap(x: u8) -> u8 {
@@ -147,6 +147,42 @@ fn a_property_body_follows_the_ordinary_rules() {
             "assert x",
         ),
         (
+            "property p(x: u8) where cap(x) { assert x == x; }",
+            codes::TYPE_MISMATCH,
+            Stage::Type,
+            "cap(x)",
+        ),
+        (
+            "property p(x: u8) where y < 9 { let y = x; assert y == x; }",
+            codes::UNKNOWN_NAME,
+            Stage::Resolve,
+            "y < 9",
+        ),
+        (
+            "property p(x: u8) where { assert x == x; }",
+            codes::SYNTAX,
+            Stage::Parse,
+            "{ assert",
+        ),
+        (
+            "property p(x: u8) where x < 9 where x > 1 { assert x == x; }",
+            codes::SYNTAX,
+            Stage::Parse,
+            "where x > 1",
+        ),
+        (
+            "property p(x: u8) where x < 9; fn f(a: u8) -> u8 { return a; }",
+            codes::SYNTAX,
+            Stage::Parse,
+            "; fn",
+        ),
+        (
+            "property p(x: u8) where x < 9 { let y = x; }",
+            codes::SYNTAX,
+            Stage::Parse,
+            "}",
+        ),
+        (
             "property p { assert true; }",
             codes::SYNTAX,
             Stage::Parse,
@@ -196,13 +232,64 @@ fn each_effect_is_rejected_at_its_site() {
         let expected = [(codes::EFFECT, Stage::Effects, start)];
         assert_eq!(rejected(&source), expected, "{body}");
     }
-    let two = "property p(x: u8) { let y = random(u8); assert now() == 0; }";
-    assert_eq!(rejected(two).len(), 2);
+    for (filter, site) in [
+        ("random(u8) == x", "random"),
+        ("x == 1 && now() == 0", "now"),
+        ("(A.used == x)", "A.used"),
+    ] {
+        let source = format!("{protocol}property p(x: u8) where {filter} {{ assert true; }}");
+        let start = source.rfind(site).unwrap();
+        let expected = [(codes::EFFECT, Stage::Effects, start)];
+        assert_eq!(rejected(&source), expected, "{filter}");
+    }
+    for two in [
+        "property p(x: u8) { let y = random(u8); assert now() == 0; }",
+        "property p(x: u8) where random(u8) == x { assert now() == 0; }",
+    ] {
+        assert_eq!(rejected(two).len(), 2, "{two}");
+    }
     let through_a_function = "fn f() -> u64 { return now(); } property p() { assert f() == 0; }";
     let site = through_a_function.find("now").unwrap();
     assert_eq!(
         rejected(through_a_function),
         [(codes::UNKNOWN_NAME, Stage::Resolve, site)]
+    );
+}
+
+#[test]
+fn a_filter_is_an_ordinary_expression_over_the_inputs() {
+    let source = "const LIMIT: u8 = 9;
+struct S { a: u8 }
+fn first(s: S) -> u8 { return s.a; }
+property named(ok: bool) where ok { assert ok; }
+property nested(x: u8) where (first(S { a: x }) < LIMIT) && [x; 2][0] > 1 { let x = 0u8; assert x == 0; }
+property plain(where: u8) { assert where == where; }";
+    let checked = load(&[("main.mb", source)]).checked.expect("checks");
+    let returned: Vec<_> = (checked.properties.iter())
+        .map(|p| (p.name.as_str(), p.ret.clone()))
+        .collect();
+    assert_eq!(
+        returned,
+        [
+            ("named", Type::Bool),
+            ("nested", Type::Bool),
+            ("plain", Type::Unit)
+        ]
+    );
+    let callers: Vec<_> = checked.calls.iter().map(|c| &c.caller).collect();
+    assert_eq!(callers, [&Caller::Property("nested".into())]);
+}
+
+#[test]
+fn a_secret_cannot_decide_which_inputs_are_admitted() {
+    let source = "property p(x: u8) where hidden(x) == 1 { assert x == x; }
+fn hidden(x: u8) -> secret u8 { return x; }";
+    let checked = load(&[("main.mb", source)]).checked.expect("checks");
+    let leaks = secrecy::check(&checked.audited());
+    let found: Vec<_> = leaks.iter().map(|d| (d.code, d.span.start)).collect();
+    assert_eq!(
+        found,
+        [(codes::SECRET_BRANCH, source.find("hidden").unwrap())]
     );
 }
 
@@ -217,9 +304,12 @@ fn now(set: u8) -> u8 { let send = set; return send; }";
 #[test]
 fn clauses_of_later_stages_are_unsupported() {
     for (source, clause) in [
-        ("property p(x: u8) where x < 9 { assert x < 9; }", "where"),
         (
             "property p(x: u8) requires true { assert true; }",
+            "requires",
+        ),
+        (
+            "property p(x: u8) where x < 9 requires true { assert true; }",
             "requires",
         ),
         ("property p(x: u8) ensures true { assert true; }", "ensures"),
