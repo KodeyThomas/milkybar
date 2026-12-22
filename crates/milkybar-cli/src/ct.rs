@@ -5,7 +5,7 @@ use milkybar_lang::ir::{Expr, Label, Program, Stmt, UnOp};
 use milkybar_lang::span::Span;
 use milkybar_lang::value::Value;
 use milkybar_lang::{SourceMap, Type, U256};
-use milkybar_lower::{ArgLayout, ArgSpec, Lowered};
+use milkybar_lower::{ArgLayout, ArgSpec, Lowered, WORD_BYTES};
 use milkybar_vm::{Event, Observer, Outcome, Profile, U256 as Word};
 
 use crate::lower::{Parsed, function_at, hex_of, parse_arg};
@@ -205,7 +205,7 @@ fn sample(spec: &ArgSpec, index: usize, rng: &mut Rng) -> Value {
                 .map(|b| Value::Int(U256::from_u64(b.into())))
                 .collect(),
         ),
-        ArgLayout::Bytes { message_words } => Value::Bytes(bytes(message_words * 32)),
+        ArgLayout::Bytes { message_words } => Value::Bytes(bytes(message_words * WORD_BYTES)),
     }
 }
 

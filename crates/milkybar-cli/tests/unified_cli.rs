@@ -438,6 +438,52 @@ fn integers_pass_through_all_four_commands() {
     }
 }
 
+const CHECKOUT: &str = "protocol Checkout
+  [buy] Customer -> Shop send order: 000001f4000000fa0000007d010201
+  [buy] Shop -> Customer send stamped: 010301
+  verify Customer: PASS
+  verify Shop: PASS
+";
+
+#[test]
+fn arrays_and_structures_pass_through_all_four_commands() {
+    let ws = Workspace::new("aggregates");
+    ws.write("checkout.mb", &example("checkout.mb"));
+    let checked = ws.passes("check checkout.mb --unified --all");
+    assert!(checked.ends_with("lower: passed\nverify: passed\n"));
+    for engine in ["", " --interpreter"] {
+        let tested = ws.passes(&format!("test checkout.mb --unified{engine}"));
+        assert!(tested.ends_with("1 test(s) passed, 0 failed\n"));
+    }
+    assert_eq!(ws.passes("run checkout.mb --unified"), CHECKOUT);
+    ws.passes("build checkout.mb --unified --out o");
+    assert_eq!(ws.passes("run o/Checkout --unified"), CHECKOUT);
+    let nested = ws.selected("o/Checkout").join("Checkout.manifest.json");
+    let nested = fs::read_to_string(nested).unwrap();
+    let layout = "\"type\": \"Order\", \"encoding\": \"{items: [u32-be; 3], \
+                  receipt: {number: u16-be, paid: bool-u8}}\", \"len\": 15";
+    assert!(nested.contains(layout), "{nested}");
+
+    ws.change("checkout.mb", "[500, 250, 125]", "[500, 250, 126 +% 500]");
+    let stream = ws.stream("run checkout.mb --unified");
+    assert_eq!(
+        stream.sites(),
+        [("execute", "V0002", 32, 9), ("execute", "V0002", 29, 19)]
+    );
+
+    ws.write(
+        "entry.mb",
+        "struct S { a: [u8; 2] }\npub fn f(s: [S; 3]) -> u8 { return s[0].a[1]; }\n",
+    );
+    assert!(ws.stream("check entry.mb --unified").ok);
+    let stream = ws.stream("check entry.mb --unified --all");
+    assert_eq!(stream.status("lower"), "unsupported");
+    assert_eq!(
+        stream.diagnostics[0].message,
+        "unsupported parameter type `[S; 3]`"
+    );
+}
+
 #[test]
 fn an_overflow_is_reported_with_its_cause_and_site() {
     let ws = Workspace::new("overflow");
@@ -544,6 +590,102 @@ pub fn shown(x: bool) -> bool { return rules::accepted(x) && hidden(); }
 
     ws.passes("build approval.mb --unified --out o --entry Approval");
     assert_eq!(ws.passes("run o/Approval --unified"), TRANSCRIPT);
+}
+
+const SMALL_CAP: &str = "pub fn cap(x: u8) -> u8 {
+    let over = (x > 10u8) as u8;
+    return x * (1u8 - over) + 10u8 * over;
+}
+
+property small_cap(x: u8) {
+    assert cap(x) <= 10u8;
+}
+";
+const CAP_PROTOCOL: &str = "
+protocol P {
+    role A {}
+    role B {}
+    step s { A { let x = cap(12); } A -> B: x; }
+    verify B { assert x == 10; }
+}
+";
+const CAP_TEST: &str = "test \"zero\" { assert cap(0) == 0; }\n";
+
+#[test]
+fn a_declared_property_is_unchecked_and_never_passes() {
+    let ws = Workspace::new("unchecked");
+    ws.write("cap.mb", &format!("{SMALL_CAP}{CAP_TEST}{CAP_PROTOCOL}"));
+    for command in ["check cap.mb", "build cap.mb --out o", "run cap.mb"] {
+        let out = ws.run(&format!("{command} --unified"));
+        assert!(out.status.success(), "{command}: {}", text(&out));
+        let stdout = String::from_utf8(out.stdout).unwrap();
+        let unchecked = "unchecked: property small_cap";
+        assert!(stdout.lines().any(|l| l == unchecked), "{stdout}");
+        assert_eq!(
+            ws.stream(&format!("{command} --unified"))
+                .status("property"),
+            "absent"
+        );
+    }
+    let out = ws.run("inspect cap.mb --unified --ir");
+    let ir = String::from_utf8(out.stdout).unwrap();
+    for line in [
+        "  called by property \"small_cap\" at cap.mb:7:12",
+        "property small_cap(x: u8) at cap.mb:6:10",
+        "  assert (cap(x) <= 0xa) at cap.mb:7:5",
+    ] {
+        assert!(ir.lines().any(|l| l == line), "{line}\n{ir}");
+    }
+    for engine in ["", " --interpreter"] {
+        let command = format!("test cap.mb{engine}");
+        let stream = ws.stream(&format!("{command} --unified"));
+        assert_eq!(stream.status("test"), "passed");
+        assert_eq!(stream.status("property"), "unsupported");
+        assert_eq!(stream.sites(), [("property", "L0460", 6, 10)]);
+        let [property] = &stream.properties[..] else {
+            panic!("{stream:?}")
+        };
+        assert_eq!(property.outcome, "unchecked");
+        assert_eq!((property.attempted, property.completed), (0, 0));
+        let out = ws.run(&format!("{command} --unified"));
+        assert_eq!(out.status.code(), Some(1));
+        let stdout = String::from_utf8(out.stdout).unwrap();
+        let summary = "summary: 1 test(s) passed, 0 failed; 1 property(s) unchecked\n";
+        assert!(stdout.ends_with(summary), "{stdout}");
+        assert!(!stdout.contains("ok: small_cap"), "{stdout}");
+    }
+}
+
+#[test]
+fn the_selected_stages_follow_the_items_of_the_root() {
+    let ws = Workspace::new("selection");
+    ws.write("cap.mb", SMALL_CAP);
+    let stream = ws.stream("test cap.mb --unified");
+    assert_eq!(
+        (stream.status("test"), stream.properties.len()),
+        ("absent", 1)
+    );
+
+    let import = "import \"cap.mb\" as lib;\n";
+    ws.write(
+        "root.mb",
+        &format!("{import}test \"t\" {{ assert lib::cap(11) == 10; }}\n"),
+    );
+    let stream = ws.stream("test root.mb --unified");
+    assert!(stream.ok && stream.properties.is_empty(), "{stream:?}");
+    assert_eq!(stream.status("property"), "absent");
+    let out = ws.run("check root.mb --unified");
+    assert!(!String::from_utf8(out.stdout).unwrap().contains("unchecked"));
+
+    ws.write(
+        "effect.mb",
+        "property p(x: u8) { assert random(u8) == x; }\n",
+    );
+    let stream = ws.stream("test effect.mb --unified");
+    assert_eq!(stream.status("type"), "passed");
+    assert_eq!(stream.status("effects"), "failed");
+    assert_eq!(stream.status("property"), "skipped");
+    assert_eq!(stream.sites(), [("effects", "L0464", 1, 28)]);
 }
 
 #[test]

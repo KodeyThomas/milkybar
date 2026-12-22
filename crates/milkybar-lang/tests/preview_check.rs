@@ -338,8 +338,8 @@ fn an_unsupported_type_is_named_at_its_site() {
     for ty in [
         "bytes",
         "()",
-        "[u8; 4]",
-        "[[u64; 2]; 0x3u8]",
+        "[bytes; 4]",
+        "[u8; 2 + 2]",
         "secret u8",
         "Checked<u8>",
     ] {
@@ -355,9 +355,9 @@ fn an_unsupported_type_is_named_at_its_site() {
             assert_eq!(&source[span.start..span.end], ty, "{source}");
         }
     }
-    let cast = errors("test \"t\" { assert (true as [u8; 4]) == true; }");
+    let cast = errors("test \"t\" { assert (true as bytes) == true; }");
     assert_eq!(cast[0].code, codes::UNSUPPORTED);
-    assert_eq!(cast[0].span, milkybar_lang::Span::new(27, 34));
+    assert_eq!(cast[0].span, milkybar_lang::Span::new(27, 32));
     for (source, site) in [
         ("fn f(x: ) -> bool { return true; }", ") ->"),
         ("fn f(x: [u8; 4) -> bool { return true; }", ") ->"),
@@ -453,12 +453,114 @@ fn constructs_outside_the_preview_are_unsupported_not_accepted() {
     for source in [
         "fn f(x: u8) -> u8 { return x ++ x; }",
         "fn f() -> bool { let x = b\"a\"; return true; }",
+        "fn f(x: [u8; 4]) -> bool { let y = x[0..2]; return true; }",
+        "fn f() -> bool { let x = (); return true; }",
         "fn f() -> bool { let mut a = true; return a; }",
         "const A: bool = true;",
         "protocol P { role A { state x = 1; } step s { A { let x = true; } } }",
     ] {
         assert_eq!(codes_of(source), [codes::UNSUPPORTED], "{source}");
     }
+}
+
+const SHAPES: &str = "pub struct Point { x: u8, y: [u16; 2] }
+pub fn origin() -> Point { return Point { x: 0, y: [0; 2] }; }
+struct Hidden { v: u8 }
+fn len(h: Hidden) -> bool { return h.v == 0; }
+test \"t\" { assert len(Hidden { v: 0 }); }";
+
+#[test]
+fn arrays_and_structures_are_shared_between_modules() {
+    let root = "import \"shapes.mb\" as shapes;
+struct Point { x: u8, y: [u16; 2] }
+struct Path { ends: [shapes::Point; 2], tag: Point, }
+fn path(tag: Point) -> Path { return Path { tag: tag, ends: [shapes::origin(); 2] }; }
+test \"nested\" {
+    let p = path(Point { y: [1, 2], x: 3 });
+    assert p.tag.y[1] == 2 && p.ends[1] == shapes::Point { x: 0, y: [0, 0] };
+    assert len(p.ends) == 2 && len(p.tag.y) == 2;
+}
+test \"index\" { let i = 2; assert path(Point { x: 0, y: [0; 2] }).tag.y[i] == 0; }";
+    let files = [("main.mb", root), ("shapes.mb", SHAPES)];
+    let checked = load(&files).checked.expect("checks");
+    let names: Vec<_> = (checked.program.structs.iter())
+        .map(|s| s.name.as_str())
+        .collect();
+    assert_eq!(
+        names,
+        ["shapes.mb::Point", "shapes.mb::Hidden", "Point", "Path"]
+    );
+    assert_eq!(
+        outcomes(load(&files)),
+        [("nested".to_string(), true), ("index".to_string(), false)]
+    );
+    for (from, to, code, site) in [
+        (
+            "(tag: Point)",
+            "(tag: shapes::Point)",
+            codes::TYPE_MISMATCH,
+            "tag, ends",
+        ),
+        (
+            "shapes::Point;",
+            "shapes::Hidden;",
+            codes::PRIVATE_ITEM,
+            "ends: [",
+        ),
+        ("shapes::Point;", "Hidden;", codes::UNKNOWN_NAME, "ends: ["),
+        (
+            "shapes::Point {",
+            "shapes::Hidden {",
+            codes::PRIVATE_ITEM,
+            "shapes::Hidden {",
+        ),
+        ("x: 3 }", "x: 300 }", codes::OUT_OF_RANGE, "300"),
+        (
+            ", x: 3 }",
+            " }",
+            codes::MISSING_FIELDS,
+            "Point { y: [1, 2] }",
+        ),
+        ("p.tag.y[1]", "p.tag.z[1]", codes::UNKNOWN_NAME, "p.tag.z"),
+        ("p.tag.y[1]", "p.tag.y[2]", codes::OUT_OF_RANGE, "2] =="),
+        (
+            "[1, 2], x",
+            "[1, 2, 3], x",
+            codes::TYPE_MISMATCH,
+            "[1, 2, 3]",
+        ),
+        (
+            "struct Path {",
+            "struct Path { ends: u8,",
+            codes::DUPLICATE,
+            "ends: [",
+        ),
+        (
+            "struct Path {",
+            "struct path {",
+            codes::DUPLICATE,
+            "path(tag",
+        ),
+    ] {
+        assert!(root.contains(from), "{from}");
+        let changed = root.replacen(from, to, 1);
+        let errors = load(&[("main.mb", &changed), ("shapes.mb", SHAPES)])
+            .checked
+            .expect_err(to);
+        let found = errors.iter().find(|e| e.code == code);
+        let found = found.unwrap_or_else(|| panic!("{to}: {errors:?}"));
+        assert_eq!(
+            Some(found.span.start),
+            changed.find(site),
+            "{to}: {errors:?}"
+        );
+    }
+    let private = SHAPES.replacen("pub struct Point", "struct Point", 1);
+    let loaded = load(&[("main.mb", root), ("shapes.mb", &private)]);
+    let errors = loaded.checked.expect_err("private");
+    let codes_found: Vec<_> = errors.iter().map(|e| e.code).collect();
+    assert_eq!(codes_found[0], codes::PRIVATE_IN_PUBLIC);
+    assert_eq!(codes_found[1..], [codes::PRIVATE_ITEM; 2]);
 }
 
 #[test]
@@ -470,6 +572,8 @@ fn malformed_modules_are_rejected() {
         "fn f() -> bool { assert true; }",
         "fn f() -> bool { return true; } import \"a.mb\" as a;",
         "fn let() -> bool { return true; }",
+        "struct S { a: u8 b: u8 }",
+        "struct { a: u8 }",
     ] {
         assert_eq!(codes_of(source), [codes::SYNTAX], "{source}");
     }

@@ -17,6 +17,23 @@ milkybar lang audit A.mb B.mb --secret FN.PARAM  # list every declassify and sec
 `check`, `run`, `ir` and the `milkybar lower` commands take a root file and
 load its imports (see "Modules (WS17 design)").
 
+## Standard library table
+
+`stdlib::FILES` holds the text of every `std/` module. The build script
+(`build/main.rs`) generates it from `lib/lang/manifest.txt`, so adding a module
+needs no Rust edit; `lib/lang/README.md` gives the steps.
+
+`build/manifest.rs` parses and validates the manifest, and holds no build-script
+code, so `tests/stdlib_manifest.rs` includes the same file and checks its errors
+without a failing build. The table is sorted by import path and names sources
+relative to `CARGO_MANIFEST_DIR`, so it is the same text for any manifest order
+and checkout.
+
+The build script watches the manifest and the files it lists, not the directory:
+watching the directory would rebuild the crate when a README or a gas list there
+changes. A new `.mb` file that is not in the manifest is therefore reported by
+the `stdlib_manifest` test and not by the build.
+
 ## Array lengths
 
 The length in `[T; N]` and the count in `[value; N]` are integer constant
@@ -2092,6 +2109,8 @@ Each decision has a recommendation.
     `milkybar_lang::stdlib`, with a test that it lists exactly `lib/lang/*.mb`.
     A `build.rs` glob would avoid the list, but it adds a build script to a
     crate that has none.
+    Since replaced by a manifest and a build script; see "Standard library
+    table".
 12. **The manifest's lifetime.** Recommended: `lib/lang/bundles.txt` drives
     the migration and is deleted in M8, once every bundle is one root, so
     that no second list can drift from the imports. The alternative keeps it
@@ -2339,7 +2358,7 @@ functions, tests and role statements become `ast` nodes and go through
 recursion rules. `Loaded::checked` is `Err` if any diagnostic was produced.
 `Loaded::stage` names the unified stage of a diagnostic: `parse` for anything in a
 file that did not parse, otherwise `resolve` for names and imports and `type` for
-the rest. No Preview program can fail `effects`.
+the rest. Only a property can fail `effects`.
 
 Names. Calls are resolved to a `FunctionId` before checking, which also
 indexes `program.funcs`. Imported functions are named `path.mb::name` in the
@@ -2359,16 +2378,32 @@ those entries, given as `ast` nodes, together with the module's functions.
 Effects. `Function::rejects` is the first assertion that evaluating the
 function can reach in source order, directly or through calls, whether or not
 a branch of `&&` or `||` would skip it. Integer operations can also trap, which
-E1 allows in a pure function. Preview has no state, time or draw, so no call is
-forbidden.
+E1 allows in a pure function. Preview has no state, time or draw, so a function
+cannot name one: `now()` is an unresolved function there.
+
+Properties. `property name(x: T, ..) { .. }` takes the parameters of a function and the
+body of a test, with at least one `assert`, and is checked as a function that returns
+`()`. It shares the module's item names, but nothing can call it. The root's properties
+are in `Checked::properties`, apart from `program.funcs`, so no other consumer meets
+them; `Checked::with_properties` adds them back as functions for the secrecy check and
+for evaluation. Those of imported modules are checked and dropped, as tests are.
+
+A property body is scanned for effects (E4) before it is parsed, because `set x = 1;`
+and `A -> B: x;` are not statements of a pure body and `random(u8)` is not an ordinary
+call. Each one is `L0464` at its own token, in stage `effects`. `random` and `now` are
+ordinary names if the module declares a function with that name. The clauses `where`,
+`requires`, `ensures` and `effects` are `L0460`.
 
 The shared scanner accepts legacy spellings that G1, L1 and L3 do not: block
 comments, a trailing comma in a call, and string escapes other than `\"` and
 `\\`. The Preview parser rejects them. A module that fails to parse is reported
 once, and calls through an import that failed add no further diagnostics.
 
-Types and literals. `bool` and the integers `u8` to `u256` are supported, with
-every operator, cast and bound that `check.rs` gives them. Expressions come from
+Types and literals. `bool`, the integers `u8` to `u256`, arrays `[T; N]` and
+`struct` items are supported, with every operator, cast and bound that `check.rs`
+gives them. `N` is a literal, because a module cannot declare constants yet. A
+struct belongs to its module like a function does: `alias::Name` needs `pub`, and an
+imported module may not expose a private struct in a `pub` item. Expressions come from
 the shared parser; types are read by `parser.rs` and number spellings by
 `lexer.rs`, so neither has a second grammar. A hexadecimal literal needs a type
 suffix (L3): `0x41` alone could also mean a byte.

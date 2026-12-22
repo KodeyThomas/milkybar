@@ -17,7 +17,7 @@ use crate::{
 };
 
 pub use repr::Repr;
-use repr::Source;
+use repr::{Offset, Source};
 
 const BACKEND: &Backend = &NOGROUP;
 
@@ -234,7 +234,7 @@ impl Layout {
             let Some(first) = transitions().next() else {
                 continue;
             };
-            if role.state_len > 0 {
+            if !role.state.is_empty() {
                 items.structs.push(StructDef {
                     public: false,
                     name: state_name(role),
@@ -267,8 +267,9 @@ struct Items {
 
 impl Items {
     fn check(self, checked: &Checked) -> Result<ir::Program, Vec<Diagnostic>> {
-        let mut names: HashSet<&str> = (checked.program.funcs.iter())
-            .map(|f| f.name.as_str())
+        let mut names: HashSet<&str> = (checked.program.funcs.iter().map(|f| &f.name))
+            .chain(checked.program.structs.iter().map(|s| &s.name))
+            .map(String::as_str)
             .collect();
         let items = (self.structs.iter().map(|s| (&s.name, s.span)))
             .chain(self.funcs.iter().map(|f| (&f.name, f.span)));
@@ -278,7 +279,7 @@ impl Items {
                     codes::UNSUPPORTED,
                     format!(
                         "no direct lowering: the name `{name}` is needed for a role's entry but is \
-                         already defined; rename the role, the step or the function"
+                         already defined; rename the role, the step or that item"
                     ),
                     span,
                 )]);
@@ -361,7 +362,7 @@ impl EntryItem<'_> {
         self.body(&mut stmts)?;
         if returns {
             for (v, repr, _) in self.fields(&self.transition.writes, !entry.takes_state) {
-                repr.encode(at, at.var(&v.name), state, v.offset, &mut stmts);
+                repr.encode(at, at.var(&v.name), state, &v.offset.into(), &mut stmts);
             }
             stmts.push(Stmt::Return {
                 value: Some(at.path(&["out"])),
@@ -396,7 +397,7 @@ impl EntryItem<'_> {
     }
 
     fn load(&self, at: At) -> Vec<Stmt> {
-        if self.role.state_len == 0 {
+        if self.role.state.is_empty() {
             return Vec::new();
         }
         let empty = Expr::StructLit {
@@ -411,7 +412,8 @@ impl EntryItem<'_> {
             for (v, repr, label) in self.fields(&self.transition.reads, false) {
                 let reason = &format!("label:{}", label.origin.name());
                 let from = Source::State { reason };
-                repr.decode(at, from, v.offset, at.var_place(&v.name), &mut stmts);
+                let to = at.var_place(&v.name);
+                repr.decode(at, from, &v.offset.into(), to, &mut stmts);
             }
         }
         stmts
@@ -426,13 +428,13 @@ impl EntryItem<'_> {
             if *repr == Repr::Bool {
                 let raw = format!("r{}", slot.message);
                 stmts.push(at.declare(&raw, at.zeros(1)));
-                stmts.push(at.bytes_loop(1, |i| {
-                    let from = at.binary(BinOp::Add, at.int(slot.offset, Bits::B64), i.clone());
-                    at.set(at.element(&[&raw], i), at.index("msgs", from))
-                }));
+                let i = at.path(&["i"]);
+                let from = at.binary(BinOp::Add, at.int(slot.offset, Bits::B64), i.clone());
+                let copy = at.set(at.element(&[&raw], i), at.index("msgs", from));
+                stmts.push(at.each("i", 1, vec![copy]));
             }
             let to = at.var_place(&s.bindings[message.target].name);
-            repr.decode(at, Source::Message, slot.offset, to, stmts);
+            repr.decode(at, Source::Message, &slot.offset.into(), to, stmts);
         }
     }
 
@@ -459,7 +461,8 @@ impl EntryItem<'_> {
                     let at = At(message.span);
                     let value = at.var(&s.bindings[message.source].name);
                     let repr = &self.plan.reprs[message.source];
-                    repr.encode(at, value, &["out", "outbox"], slot.offset, stmts);
+                    let offset = Offset::from(slot.offset);
+                    repr.encode(at, value, &["out", "outbox"], &offset, stmts);
                 }
             }
         }
@@ -504,6 +507,50 @@ fn on_state(e: &ir::Expr) -> Result<Expr, Diagnostic> {
         } => Expr::Call {
             name: name.clone(),
             args: args.iter().map(on_state).collect::<Result<_, _>>()?,
+            span: *span,
+        },
+        ir::Expr::Field {
+            base,
+            field_name,
+            span,
+            ..
+        } => Expr::Field {
+            base: Box::new(on_state(base)?),
+            field: field_name.clone(),
+            span: *span,
+        },
+        ir::Expr::Index {
+            base, index, span, ..
+        } => Expr::Index {
+            base: Box::new(on_state(base)?),
+            index: Box::new(on_state(index)?),
+            span: *span,
+        },
+        ir::Expr::Len { target, span } => Expr::Len {
+            target: Box::new(on_state(target)?),
+            span: *span,
+        },
+        ir::Expr::ArrayLit { elements, span, .. } => Expr::ArrayLit {
+            elements: elements.iter().map(on_state).collect::<Result<_, _>>()?,
+            span: *span,
+        },
+        ir::Expr::ArrayRepeat {
+            element,
+            count,
+            span,
+            ..
+        } => Expr::ArrayRepeat {
+            element: Box::new(on_state(element)?),
+            count: (*count).into(),
+            span: *span,
+        },
+        ir::Expr::StructLit {
+            name, fields, span, ..
+        } => Expr::StructLit {
+            name: name.clone(),
+            fields: (fields.iter())
+                .map(|(_, field, value)| Ok((field.clone(), on_state(value)?)))
+                .collect::<Result<_, _>>()?,
             span: *span,
         },
         other => return invalid("this expression has no lowering", other.span()),
@@ -587,13 +634,13 @@ impl At {
         }
     }
 
-    fn bytes_loop(self, len: usize, body: impl FnOnce(Expr) -> Stmt) -> Stmt {
+    fn each(self, index: &str, len: usize, stmts: Vec<Stmt>) -> Stmt {
         Stmt::For {
-            var: "i".into(),
+            var: index.into(),
             start: self.int(0, Bits::B64),
             end: self.int(len, Bits::B64),
             body: Block {
-                stmts: vec![body(self.path(&["i"]))],
+                stmts,
                 span: self.0,
             },
             span: self.0,
@@ -622,10 +669,6 @@ impl At {
             index,
             span: self.0,
         }
-    }
-
-    fn byte_place(self, names: &[&str], offset: usize) -> Place {
-        self.element(names, self.int(offset, Bits::B64))
     }
 
     fn declare(self, name: &str, value: Expr) -> Stmt {
@@ -673,8 +716,10 @@ mod tests {
         let cases: [(&str, Break); 7] = [
             (codes::OUT_OF_RANGE, |items| {
                 let value = AT.cast(AT.var("x"), Bits::B8);
-                entry(items, "A_step_s_0")
-                    .insert(2, AT.set(AT.byte_place(&["out", "outbox"], 1), value));
+                entry(items, "A_step_s_0").insert(
+                    2,
+                    AT.set(AT.element(&["out", "outbox"], AT.int(1, Bits::B64)), value),
+                );
             }),
             (codes::TYPE_MISMATCH, |items| {
                 let value = AT.int(1, Bits::B8);
@@ -704,8 +749,10 @@ mod tests {
             (codes::SECRET_TO_PUBLIC, |items| {
                 let raw = AT.index("state", AT.int(0, Bits::B64));
                 let at = entry(items, "A_step_s_1").len() - 1;
-                entry(items, "A_step_s_1")
-                    .insert(at, AT.set(AT.byte_place(&["out", "outbox"], 0), raw));
+                entry(items, "A_step_s_1").insert(
+                    at,
+                    AT.set(AT.element(&["out", "outbox"], AT.int(0, Bits::B64)), raw),
+                );
             }),
         ];
         for (code, corrupt) in cases {

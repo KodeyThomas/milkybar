@@ -9,7 +9,7 @@ use milkybar_lang::types::{Bits, Type};
 use crate::abi::{EntryShape, entry_plan};
 use crate::contract::Precompiles;
 use crate::error::{LowerError, LowerErrorKind};
-use crate::{aggregate_words, is_scalar};
+use crate::layout::{aggregate_words, is_scalar};
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum ExprPosition {

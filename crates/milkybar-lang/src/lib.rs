@@ -27,7 +27,7 @@ pub use interpret::{
     CallFailure, InterpOptions, Outcome, TestOutcome, TrapKind, call_function, run_tests,
 };
 pub use module::{Loaded, compile_bundle, compile_root};
-pub use pretty::{pretty_expr, pretty_program};
+pub use pretty::{pretty_expr, pretty_program, pretty_type};
 pub use span::{Diagnostic, Severity, SourceMap, Span};
 pub use types::{Bits, Label, Type};
 pub use u256::U256;

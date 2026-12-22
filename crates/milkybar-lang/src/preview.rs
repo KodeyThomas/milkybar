@@ -1,11 +1,12 @@
 mod parse;
 
+use std::borrow::Cow;
 use std::collections::{HashMap, HashSet};
 
 use milkybar_source::{SourceId, Stage};
 
-use crate::ast::{Expr, FuncDef, Program, Stmt, StructDef};
-use crate::module::{canonical, relative};
+use crate::ast::{Expr, FuncDef, Program, Stmt, StructDef, Type};
+use crate::module::{canonical, named, relative};
 use crate::span::{Diagnostic, SourceMap, Span};
 use crate::{check as checker, codes, ir};
 
@@ -26,6 +27,7 @@ pub struct Function {
 pub enum Caller {
     Function(String),
     Test(String),
+    Property(String),
     Protocol(String),
 }
 
@@ -83,11 +85,22 @@ pub struct Checked {
     pub calls: Vec<CallEdge>,
     pub protocol: Option<Protocol>,
     pub program: ir::Program,
-    declared: Vec<FuncDef>,
+    pub properties: Vec<ir::FuncDef>,
+    structs: Vec<StructDef>,
+    funcs: Vec<FuncDef>,
 }
 
 impl Checked {
-    /// Type-checks `structs` and `funcs` as if the module declared them after its own functions.
+    /// The program with each root property as a further function of its inputs.
+    pub fn with_properties(&self) -> Cow<'_, ir::Program> {
+        let mut program = Cow::Borrowed(&self.program);
+        if !self.properties.is_empty() {
+            (program.to_mut().funcs).extend_from_slice(&self.properties);
+        }
+        program
+    }
+
+    /// Type-checks `structs` and `funcs` as if the module declared them after its own items.
     pub fn with_items(
         &self,
         structs: Vec<StructDef>,
@@ -96,9 +109,9 @@ impl Checked {
         checker::check(&Program {
             fields: Vec::new(),
             imports: Vec::new(),
-            structs,
+            structs: self.structs.iter().cloned().chain(structs).collect(),
             consts: Vec::new(),
-            funcs: self.declared.iter().cloned().chain(funcs).collect(),
+            funcs: self.funcs.iter().cloned().chain(funcs).collect(),
             tests: Vec::new(),
         })
     }
@@ -108,6 +121,10 @@ impl Checked {
 pub struct Loaded {
     pub sources: SourceMap,
     pub checked: Result<Checked, Vec<Diagnostic>>,
+    /// How many tests the root declares, or none if it does not parse.
+    pub root_tests: usize,
+    /// How many properties the root declares, or none if it does not parse.
+    pub root_properties: usize,
     unparsed: HashSet<SourceId>,
 }
 
@@ -124,7 +141,9 @@ impl Loaded {
             | codes::IMPORT_NOT_FOUND
             | codes::IMPORT_CYCLE
             | codes::IMPORT_PATH
-            | codes::PRIVATE_ITEM => Stage::Resolve,
+            | codes::PRIVATE_ITEM
+            | codes::PRIVATE_IN_PUBLIC => Stage::Resolve,
+            codes::EFFECT => Stage::Effects,
             _ => Stage::Type,
         }
     }
@@ -136,17 +155,38 @@ enum Op {
     Call(FunctionId),
 }
 
+#[derive(Default)]
+struct Names {
+    functions: HashMap<String, FunctionId>,
+    structs: HashMap<String, usize>,
+}
+
+struct Scope<'a> {
+    names: &'a Names,
+    aliases: &'a HashMap<String, Option<usize>>,
+}
+
+struct Struct {
+    name: String,
+    ir_name: String,
+    public: bool,
+    span: Span,
+}
+
 struct Loader<R> {
     root: String,
     resolve: R,
     sources: SourceMap,
-    modules: Vec<HashMap<String, FunctionId>>,
+    modules: Vec<Names>,
+    structs: Vec<Struct>,
     functions: Vec<Function>,
     ops: Vec<Vec<Op>>,
     calls: Vec<CallEdge>,
     program: Program,
+    properties: Vec<FuncDef>,
     protocols: Vec<Protocol<Stmt>>,
     root_tests: usize,
+    root_properties: usize,
     root_protocol: bool,
     done: HashMap<String, Option<usize>>,
     stack: Vec<String>,
@@ -161,6 +201,7 @@ pub fn check(root: &str, source: impl FnMut(&str) -> Option<String>) -> Loaded {
         resolve: source,
         sources: SourceMap::default(),
         modules: Vec::new(),
+        structs: Vec::new(),
         functions: Vec::new(),
         ops: Vec::new(),
         calls: Vec::new(),
@@ -172,8 +213,10 @@ pub fn check(root: &str, source: impl FnMut(&str) -> Option<String>) -> Loaded {
             funcs: Vec::new(),
             tests: Vec::new(),
         },
+        properties: Vec::new(),
         protocols: Vec::new(),
         root_tests: 0,
+        root_properties: 0,
         root_protocol: false,
         done: HashMap::new(),
         stack: Vec::new(),
@@ -233,11 +276,19 @@ impl<R: FnMut(&str) -> Option<String>> Loader<R> {
         self.stack.pop();
         let is_root = self.stack.is_empty();
 
-        let first = self.functions.len();
-        let mut functions = HashMap::new();
+        let mut names = Names::default();
+        for s in &parsed.structs {
+            names.structs.insert(s.name.clone(), self.structs.len());
+            self.structs.push(Struct {
+                name: s.name.clone(),
+                ir_name: self.ir_name(&path, &s.name),
+                public: s.public,
+                span: s.span,
+            });
+        }
         for f in &parsed.funcs {
             let id = FunctionId(self.functions.len());
-            functions.insert(f.name.clone(), id);
+            names.functions.insert(f.name.clone(), id);
             self.functions.push(Function {
                 id,
                 module: path.clone(),
@@ -248,23 +299,51 @@ impl<R: FnMut(&str) -> Option<String>> Loader<R> {
             });
         }
 
-        for (mut f, id) in parsed.funcs.into_iter().zip(first..) {
+        let scope = &Scope {
+            names: &names,
+            aliases: &aliases,
+        };
+        for mut s in parsed.structs {
+            for (_, ty, at) in &mut s.fields {
+                self.link_type(ty, *at, scope, s.public && !is_root);
+            }
+            s.name = self.ir_name(&path, &s.name);
+            self.program.structs.push(s);
+        }
+        for mut f in parsed.funcs {
             let caller = Caller::Function(f.name.clone());
+            let exported = f.public && !is_root;
+            for p in &mut f.params {
+                self.link_type(&mut p.ty, p.span, scope, exported);
+            }
+            self.link_type(&mut f.ret, f.span, scope, exported);
             let mut ops = Vec::new();
             for stmt in &mut f.body.stmts {
-                self.link(stmt, &functions, &aliases, Some(&caller), &mut ops);
+                self.link(stmt, scope, Some(&caller), &mut ops);
             }
             self.ops.push(ops);
-            f.name = self.ir_name(id);
+            f.name = self.ir_name(&path, &f.name);
             self.program.funcs.push(f);
         }
         if is_root {
             self.root_tests = parsed.tests.len();
+            self.root_properties = parsed.properties.len();
+        }
+        for mut property in parsed.properties {
+            let caller = is_root.then(|| Caller::Property(property.name.clone()));
+            for p in &mut property.params {
+                self.link_type(&mut p.ty, p.span, scope, false);
+            }
+            for stmt in &mut property.body.stmts {
+                self.link(stmt, scope, caller.as_ref(), &mut Vec::new());
+            }
+            property.name = self.ir_name(&path, &property.name);
+            self.properties.push(property);
         }
         for mut test in parsed.tests {
             let caller = is_root.then(|| Caller::Test(test.name.clone()));
             for stmt in &mut test.body.stmts {
-                self.link(stmt, &functions, &aliases, caller.as_ref(), &mut Vec::new());
+                self.link(stmt, scope, caller.as_ref(), &mut Vec::new());
             }
             self.program.tests.push(test);
         }
@@ -276,33 +355,33 @@ impl<R: FnMut(&str) -> Option<String>> Loader<R> {
                 Action::Send { .. } => None,
             });
             for stmt in local.chain(protocol.verifies.iter_mut().flat_map(|v| &mut v.asserts)) {
-                self.link(stmt, &functions, &aliases, caller.as_ref(), &mut Vec::new());
+                self.link(stmt, scope, caller.as_ref(), &mut Vec::new());
             }
             self.root_protocol = is_root;
             self.protocols.push(protocol);
         }
 
         let id = self.modules.len();
-        self.modules.push(functions);
+        self.modules.push(names);
         self.done.insert(path, Some(id));
         Some(id)
     }
 
-    fn link(
-        &mut self,
-        stmt: &mut Stmt,
-        local: &HashMap<String, FunctionId>,
-        aliases: &HashMap<String, Option<usize>>,
-        caller: Option<&Caller>,
-        ops: &mut Vec<Op>,
-    ) {
+    fn link(&mut self, stmt: &mut Stmt, scope: &Scope, caller: Option<&Caller>, ops: &mut Vec<Op>) {
         match stmt {
-            Stmt::Let { value, .. }
-            | Stmt::Return {
+            Stmt::Let {
+                ty, value, span, ..
+            } => {
+                if let Some(ty) = ty {
+                    self.link_type(ty, *span, scope, false);
+                }
+                self.link_expr(value, scope, caller, ops);
+            }
+            Stmt::Return {
                 value: Some(value), ..
-            } => self.link_expr(value, local, aliases, caller, ops),
+            } => self.link_expr(value, scope, caller, ops),
             Stmt::Assert { cond, span } => {
-                self.link_expr(cond, local, aliases, caller, ops);
+                self.link_expr(cond, scope, caller, ops);
                 ops.push(Op::Assert(*span));
             }
             _ => {}
@@ -312,24 +391,55 @@ impl<R: FnMut(&str) -> Option<String>> Loader<R> {
     fn link_expr(
         &mut self,
         expr: &mut Expr,
-        local: &HashMap<String, FunctionId>,
-        aliases: &HashMap<String, Option<usize>>,
+        scope: &Scope,
         caller: Option<&Caller>,
         ops: &mut Vec<Op>,
     ) {
         match expr {
-            Expr::Unary { operand: e, .. } | Expr::Cast { value: e, .. } => {
-                self.link_expr(e, local, aliases, caller, ops);
+            Expr::Cast { value, ty, span } => {
+                self.link_expr(value, scope, caller, ops);
+                self.link_type(ty, *span, scope, false);
             }
-            Expr::Binary { lhs, rhs, .. } => {
-                self.link_expr(lhs, local, aliases, caller, ops);
-                self.link_expr(rhs, local, aliases, caller, ops);
+            Expr::Unary { operand: e, .. }
+            | Expr::Field { base: e, .. }
+            | Expr::ArrayRepeat { element: e, .. } => self.link_expr(e, scope, caller, ops),
+            Expr::Binary { lhs, rhs, .. }
+            | Expr::Index {
+                base: lhs,
+                index: rhs,
+                ..
+            } => {
+                self.link_expr(lhs, scope, caller, ops);
+                self.link_expr(rhs, scope, caller, ops);
+            }
+            Expr::ArrayLit { elements, .. } => {
+                for element in elements {
+                    self.link_expr(element, scope, caller, ops);
+                }
+            }
+            Expr::StructLit { name, fields, span } => {
+                for (_, value) in fields {
+                    self.link_expr(value, scope, caller, ops);
+                }
+                self.link_struct(name, *span, scope);
+            }
+            Expr::Call { name, args, span }
+                if name == "len"
+                    && args.len() == 1
+                    && !scope.names.functions.contains_key(name) =>
+            {
+                let mut target = args.remove(0);
+                self.link_expr(&mut target, scope, caller, ops);
+                *expr = Expr::Len {
+                    target: Box::new(target),
+                    span: *span,
+                };
             }
             Expr::Call { name, args, span } => {
                 for arg in args {
-                    self.link_expr(arg, local, aliases, caller, ops);
+                    self.link_expr(arg, scope, caller, ops);
                 }
-                let Some(target) = self.target(name, local, aliases, *span) else {
+                let Some(target) = self.target(name, scope, *span) else {
                     return;
                 };
                 ops.push(Op::Call(target));
@@ -340,53 +450,86 @@ impl<R: FnMut(&str) -> Option<String>> Loader<R> {
                         span: *span,
                     });
                 }
-                *name = self.ir_name(target.0);
+                let Function {
+                    module, name: item, ..
+                } = &self.functions[target.0];
+                *name = self.ir_name(module, item);
             }
             _ => {}
         }
     }
 
-    fn target(
+    fn find<T: Copy>(
         &mut self,
         name: &str,
-        local: &HashMap<String, FunctionId>,
-        aliases: &HashMap<String, Option<usize>>,
+        scope: &Scope,
+        items: impl Fn(&Names) -> &HashMap<String, T>,
+        unknown: &str,
         at: Span,
-    ) -> Option<FunctionId> {
+    ) -> Option<T> {
         let found = match name.split_once("::") {
-            Some((alias, member)) => match aliases.get(alias) {
-                Some(&module) => self.modules[module?].get(member).copied(),
+            Some((alias, member)) => match scope.aliases.get(alias) {
+                Some(&module) => items(&self.modules[module?]).get(member),
                 None => None,
             },
-            None => local.get(name).copied(),
+            None => items(scope.names).get(name),
         };
-        let Some(id) = found else {
-            self.errors.push(Diagnostic::error(
-                codes::UNKNOWN_NAME,
-                format!("unresolved function `{name}`"),
-                at,
-            ));
-            return None;
-        };
+        if let Some(&item) = found {
+            return Some(item);
+        }
+        self.errors.push(Diagnostic::error(
+            codes::UNKNOWN_NAME,
+            format!("{unknown} `{name}`"),
+            at,
+        ));
+        None
+    }
+
+    fn target(&mut self, name: &str, scope: &Scope, at: Span) -> Option<FunctionId> {
+        let id = self.find(name, scope, |n| &n.functions, "unresolved function", at)?;
         let function = &self.functions[id.0];
         if name.contains("::") && !function.public {
-            self.errors.push(
-                Diagnostic::error(
-                    codes::PRIVATE_ITEM,
-                    format!("`{}` is private", function.name),
-                    at,
-                )
-                .with_note("defined here", Some(function.span)),
-            );
+            self.errors.push(private(&function.name, function.span, at));
             return None;
         }
         Some(id)
     }
 
-    fn ir_name(&self, id: usize) -> String {
-        let Function { module, name, .. } = &self.functions[id];
-        if *module == self.root {
-            name.clone()
+    fn link_struct(&mut self, name: &mut String, at: Span, scope: &Scope) {
+        let Some(id) = self.find(name, scope, |n| &n.structs, "unknown type", at) else {
+            return;
+        };
+        let item = &self.structs[id];
+        if name.contains("::") && !item.public {
+            self.errors.push(private(&item.name, item.span, at));
+            return;
+        }
+        name.clone_from(&item.ir_name);
+    }
+
+    fn link_type(&mut self, ty: &mut Type, at: Span, scope: &Scope, exported: bool) {
+        if exported
+            && let Some(name) = named(ty)
+            && let Some(&id) = scope.names.structs.get(name)
+            && !self.structs[id].public
+        {
+            let error = Diagnostic::error(
+                codes::PRIVATE_IN_PUBLIC,
+                format!("private type `{name}` in a `pub` signature"),
+                at,
+            );
+            (self.errors).push(error.with_help(format!("mark `{name}` `pub`")));
+        }
+        match ty {
+            Type::Named(name) => self.link_struct(name, at, scope),
+            Type::Array(elem, _) => self.link_type(elem, at, scope, false),
+            _ => {}
+        }
+    }
+
+    fn ir_name(&self, module: &str, name: &str) -> String {
+        if module == self.root {
+            name.to_string()
         } else {
             format!("{}::{name}", relative(&self.root, module))
         }
@@ -395,6 +538,8 @@ impl<R: FnMut(&str) -> Option<String>> Loader<R> {
     fn finish(mut self) -> Loaded {
         let mut errors = self.errors;
         let mut typed = None;
+        let functions = self.program.funcs.len();
+        self.program.funcs.append(&mut self.properties);
         if errors.is_empty() {
             match checker::check_mixed(&self.program, &self.protocols) {
                 Ok(checked) => typed = Some(checked),
@@ -420,6 +565,9 @@ impl<R: FnMut(&str) -> Option<String>> Loader<R> {
         let checked = match typed {
             Some((mut program, mut protocols)) if errors.is_empty() => {
                 program.tests.drain(..program.tests.len() - self.root_tests);
+                let mut properties = program.funcs.split_off(functions);
+                properties.drain(..properties.len() - self.root_properties);
+                self.program.funcs.truncate(functions);
                 let mut summaries = vec![None; self.functions.len()];
                 for function in &mut self.functions {
                     function.rejects = rejects(function.id, &self.ops, &mut summaries);
@@ -429,7 +577,9 @@ impl<R: FnMut(&str) -> Option<String>> Loader<R> {
                     calls: self.calls,
                     protocol: protocols.pop().filter(|_| self.root_protocol),
                     program,
-                    declared: self.program.funcs,
+                    properties,
+                    structs: self.program.structs,
+                    funcs: self.program.funcs,
                 })
             }
             _ => Err(errors),
@@ -437,9 +587,16 @@ impl<R: FnMut(&str) -> Option<String>> Loader<R> {
         Loaded {
             sources: self.sources,
             checked,
+            root_tests: self.root_tests,
+            root_properties: self.root_properties,
             unparsed: self.unparsed,
         }
     }
+}
+
+fn private(name: &str, defined: Span, at: Span) -> Diagnostic {
+    Diagnostic::error(codes::PRIVATE_ITEM, format!("`{name}` is private"), at)
+        .with_note("defined here", Some(defined))
 }
 
 fn rejects(id: FunctionId, ops: &[Vec<Op>], known: &mut [Option<Option<Span>>]) -> Option<Span> {

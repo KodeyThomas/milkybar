@@ -11,6 +11,7 @@ use crate::preview::{Action, Protocol, Step, Verify};
 use crate::span::{Diagnostic, Span};
 use crate::types::{Bits, Label, Type};
 use crate::u256::U256;
+use crate::value::bytes_words;
 
 use length::Item;
 
@@ -64,7 +65,7 @@ fn unresolved_import(i: &ast::Import) -> Diagnostic {
 fn const_words(v: &ConstValue) -> u64 {
     match v {
         ConstValue::Int(..) | ConstValue::Field(..) | ConstValue::Bool(_) | ConstValue::Unit => 1,
-        ConstValue::Bytes(b) => 1 + b.len().div_ceil(32) as u64,
+        ConstValue::Bytes(b) => bytes_words(b.len()),
         ConstValue::Array(items) => 1 + items.iter().map(const_words).sum::<u64>(),
         ConstValue::Struct(items) => 1 + items.iter().map(const_words).sum::<u64>(),
     }
@@ -884,8 +885,7 @@ impl<'a> Checker<'a> {
                     self.type_mismatch(ty, &Type::U(*bits), span);
                     return None;
                 }
-                let max = U256::mask(b.width());
-                if *x > max {
+                if !b.contains(*x) {
                     self.errors.push(Diagnostic::error(
                         codes::OUT_OF_RANGE,
                         format!(
@@ -978,7 +978,7 @@ impl<'a> Checker<'a> {
                         .filter(super::types::Type::is_int)
                         .unwrap_or(Type::U(Bits::B64)),
                 };
-                let Some(bits) = width.int_bits().and_then(Bits::from_width) else {
+                let Type::U(bits) = width else {
                     self.errors.push(Diagnostic::error(
                         codes::TYPE_MISMATCH,
                         "integer literal used where an integer type is required",
@@ -986,7 +986,7 @@ impl<'a> Checker<'a> {
                     ));
                     return None;
                 };
-                if *value > U256::mask(bits.width()) {
+                if !bits.contains(*value) {
                     self.errors.push(Diagnostic::error(
                         codes::OUT_OF_RANGE,
                         format!(
@@ -1006,8 +1006,7 @@ impl<'a> Checker<'a> {
                 Some(ConstValue::Bool(*value))
             }
             ast::Expr::Bytes { value, span } => {
-                let words = 1 + value.len().div_ceil(32) as u64;
-                self.charge_const_size(words, *span)?;
+                self.charge_const_size(bytes_words(value.len()), *span)?;
                 Some(ConstValue::Bytes(value.clone()))
             }
             ast::Expr::Unit { span } => {
@@ -1071,9 +1070,9 @@ impl<'a> Checker<'a> {
             ast::Expr::Cast { value, ty, span } => {
                 let v = self.eval_const(value, None)?;
                 let t = self.resolve_type(ty, *span)?;
-                match (v, t.int_bits().and_then(Bits::from_width)) {
-                    (ConstValue::Int(x, from), Some(bits)) => {
-                        if x > U256::mask(bits.width()) {
+                match (v, t) {
+                    (ConstValue::Int(x, from), Type::U(bits)) => {
+                        if !bits.contains(x) {
                             self.errors.push(
                                 Diagnostic::error(codes::CONST_CAST_OVERFLOW, format!(
                                         "`{x} as {}` does not fit: a constant narrowing `as` must not truncate",
@@ -1092,7 +1091,7 @@ impl<'a> Checker<'a> {
                         self.charge_const_size(1, *span)?;
                         Some(ConstValue::Int(x, bits))
                     }
-                    (ConstValue::Bool(b), Some(bits)) => {
+                    (ConstValue::Bool(b), Type::U(bits)) => {
                         self.charge_const_size(1, *span)?;
                         Some(ConstValue::Int(U256::from_u64(b.into()), bits))
                     }
@@ -1441,7 +1440,7 @@ impl<'a> Checker<'a> {
         }
         if let (BinOp::Add, Bytes(a), Bytes(b)) = (op, &l, &r) {
             let c = [a.as_slice(), b.as_slice()].concat();
-            self.charge_const_size(1 + c.len().div_ceil(32) as u64, span)?;
+            self.charge_const_size(bytes_words(c.len()), span)?;
             return Some(Bytes(c));
         }
         let invalid = match (op, &l, &r) {
@@ -2472,7 +2471,7 @@ impl<'a> Checker<'a> {
                 _ => Type::U(Bits::B64),
             }
         };
-        let Some(bits) = ty.int_bits() else {
+        let Type::U(bits) = ty else {
             self.errors.push(Diagnostic::error(
                 codes::TYPE_MISMATCH,
                 "integer literal used where an integer type is required",
@@ -2480,8 +2479,7 @@ impl<'a> Checker<'a> {
             ));
             return None;
         };
-        let max = U256::mask(bits);
-        if value > max {
+        if !bits.contains(value) {
             self.errors.push(
                 Diagnostic::error(
                     codes::OUT_OF_RANGE,

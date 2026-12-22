@@ -1,0 +1,152 @@
+use super::Verdict;
+use super::tests::{run_src, verdict};
+
+const BASE: &str = r#"protocol A { group G = Ristretto255 encoding ristretto255 hash sha256; role A { secret b = random(Bytes<1>); secret x = hash_scalar("k", b); public X = x * G; } role B { knows A.X; } step x { A { let r = random(Scalar); } A -> B: r; } verify B { assert r == r; } goal secrecy A.x; }"#;
+
+fn unknown_with(src: &str, goal: &str, name: &str, width: &str) {
+    let r = run_src(src);
+    assert!(
+        matches!(verdict(&r, goal), Verdict::Unknown(why) if why.contains(name) && why.contains(width)),
+        "{:?}",
+        r.results
+    );
+}
+
+fn holds(src: &str, goal: &str) {
+    let r = run_src(src);
+    assert!(
+        matches!(verdict(&r, goal), Verdict::Holds(why) if why.contains("uniform and unguessable")),
+        "{:?}",
+        r.results
+    );
+}
+
+#[test]
+fn short_draw_hash_scalar_is_not_a_secrecy_proof() {
+    unknown_with(BASE, "secrecy", "A.b", "8 bits");
+}
+
+#[test]
+fn slices_helpers_and_derived_values_keep_the_source_width() {
+    let slice = BASE.replace(
+        "secret b = random(Bytes<1>);",
+        "secret wide = random(Bytes<32>); secret b = wide[0..1];",
+    );
+    unknown_with(&slice, "secrecy", "A.wide", "8 bits");
+    let helper = BASE
+        .replace(
+            "secret x = hash_scalar(\"k\", b);",
+            "secret x = hash_scalar(\"k\", narrow(b));",
+        )
+        .replace("role A {", "fn narrow(v: Bytes) -> Bytes { v } role A {");
+    unknown_with(&helper, "secrecy", "A.b", "8 bits");
+    let derived = BASE.replace(
+        "secret x = hash_scalar(\"k\", b);",
+        "secret x = hash_scalar(\"k\", hash(\"h\", b));",
+    );
+    unknown_with(&derived, "secrecy", "A.b", "8 bits");
+}
+
+#[test]
+fn short_kdf_output_has_eight_bits_even_from_a_wide_input() {
+    let src = BASE.replace("role A {", "kdf K = hkdf_sha256; role A {")
+        .replace("secret b = random(Bytes<1>); secret x = hash_scalar(\"k\", b);", "secret b = random(Bytes<32>); secret short = K.expand(b, \"k\")[0..1]; secret x = hash_scalar(\"k\", short);");
+    let report = run_src(&src);
+    assert!(
+        matches!(verdict(&report, "secrecy"), Verdict::Unknown(why) if why.contains("bytes/1"))
+    );
+    let proto = crate::parser::parse_str(&src).unwrap();
+    assert!(
+        super::low_entropy::reason(&proto, &proto.goals[0].kind)
+            .is_some_and(|why| why.contains("A.b") && why.contains("8 bits"))
+    );
+}
+
+#[test]
+fn unrelated_narrow_draw_and_wide_source_keep_holds() {
+    holds(&BASE.replace("Bytes<1>", "Bytes<32>"), "secrecy");
+    let unrelated = BASE.replace(
+        "secret b = random(Bytes<1>);",
+        "secret tiny = random(Bytes<1>); secret b = random(Bytes<32>);",
+    );
+    holds(&unrelated, "secrecy");
+}
+
+#[test]
+fn independent_parts_add_but_reuse_does_not() {
+    let independent = BASE.replace(
+        "secret b = random(Bytes<1>);",
+        "secret left = random(Bytes<8>); secret right = random(Bytes<8>); secret b = left ++ right;",
+    );
+    holds(&independent, "secrecy");
+    let repeated = BASE.replace(
+        "secret b = random(Bytes<1>);",
+        "secret left = random(Bytes<8>); secret b = left ++ left;",
+    );
+    unknown_with(&repeated, "secrecy", "A.left", "64 bits");
+}
+
+#[test]
+fn state_and_knows_preserve_narrow_provenance() {
+    let state = BASE.replace(
+        "secret b = random(Bytes<1>);",
+        "state secret b = random(Bytes<1>);",
+    );
+    let r = run_src(&state);
+    assert!(
+        matches!(verdict(&r, "secrecy"), Verdict::Unknown(why) if why.contains("persistent state"))
+    );
+    let proto = crate::parser::parse_str(&state).unwrap();
+    assert!(
+        super::low_entropy::reason(&proto, &proto.goals[0].kind)
+            .is_some_and(|why| why.contains("A.b") && why.contains("8 bits"))
+    );
+    let knows = BASE
+        .replace("role B { knows A.X; }", "role B { knows A.X; knows A.b; }")
+        .replace("goal secrecy A.x;", "goal secrecy B.b;");
+    unknown_with(&knows, "secrecy", "A.b", "8 bits");
+}
+
+#[test]
+fn soundness_and_agreement_depend_on_the_short_key() {
+    holds(
+        include_str!("../../../../examples/goals/schnorr_fiat_shamir.mb"),
+        "soundness",
+    );
+    holds(
+        include_str!("../../../../examples/corpus/dh_mac_hash.mb"),
+        "agreement Alice",
+    );
+    let src = include_str!("../../../../examples/goals/schnorr_fiat_shamir.mb").replace(
+        "secret x = random(Scalar);",
+        "secret b = random(Bytes<1>); secret x = hash_scalar(\"k\", b);",
+    );
+    let report = run_src(&src);
+    assert!(
+        matches!(verdict(&report, "soundness"), Verdict::Unknown(why) if why.contains("soundness declined"))
+    );
+    let proto = crate::parser::parse_str(&src).unwrap();
+    assert!(
+        super::low_entropy::reason(&proto, &proto.goals[1].kind)
+            .is_some_and(|why| why.contains("Prover.b") && why.contains("8 bits"))
+    );
+    let agreement = include_str!("../../../../examples/corpus/dh_mac_hash.mb").replace(
+        "secret a = random(Scalar);",
+        "secret seed = random(Bytes<1>); secret a = hash_scalar(\"k\", seed);",
+    );
+    unknown_with(&agreement, "agreement Alice", "Alice.seed", "8 bits");
+    unknown_with(&agreement, "agreement Bob", "Alice.seed", "8 bits");
+}
+
+#[test]
+fn timed_healing_depends_on_the_short_fresh_value() {
+    holds(
+        include_str!("../../../../examples/timed/healing.mb"),
+        "secrecy Alice.k_new",
+    );
+    let src = include_str!("../../../../examples/timed/healing.mb").replace(
+        "let x2 = random(Scalar);",
+        "let b = random(Bytes<1>); let x2 = hash_scalar(\"k\", b);",
+    );
+    unknown_with(&src, "secrecy Alice.k_new", "Alice.b", "8 bits");
+}

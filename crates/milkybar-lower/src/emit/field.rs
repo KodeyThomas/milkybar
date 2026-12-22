@@ -1,3 +1,4 @@
+use milkybar_lang::field::byte_len;
 use milkybar_lang::ir::{self, Builtin, Expr, FieldFn};
 use milkybar_lang::span::Span;
 use milkybar_vm::opcode;
@@ -5,8 +6,9 @@ use milkybar_vm::precompile::{F_ADD, F_INV, F_MUL, F_NEG, F_POW, F_SQR, F_SQRT, 
 use milkybar_vm::u256::U256 as VmU256;
 
 use super::{FuncEmitter, Item, SWAP2};
+use crate::TRAP_DIVISION_BY_ZERO;
 use crate::error::{LowerError, LowerErrorKind};
-use crate::{TRAP_DIVISION_BY_ZERO, is_scalar};
+use crate::layout::is_scalar;
 
 impl FuncEmitter<'_> {
     fn modulus(&self, id: usize, span: Span) -> Result<VmU256, LowerError> {
@@ -75,7 +77,7 @@ impl FuncEmitter<'_> {
             })
         };
         let m = self.modulus(id, span)?;
-        let k = u64::from(m.bit_len().div_ceil(8));
+        let k = byte_len(self.program().fields[id].modulus);
         match f {
             FieldFn::Inv => {
                 let a = self.word_operand(arg(0)?, span)?;

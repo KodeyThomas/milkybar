@@ -8,7 +8,7 @@
 
 The compiler owns type identity, resource accounting, effects and layout validation. Use ordinary exported functions and data types for reusable operations. The first test of extensibility is adding a small module without editing compiler source.
 
-[stdlib.rs](../../crates/milkybar-lang/src/stdlib.rs) currently embeds a hand-written file list. The [loader](../../crates/milkybar-lang/src/module.rs) resolves `std/` paths and [library tests](../../crates/milkybar-lang/tests/audit_libs.rs) check existing bundles. Preserve current paths, pinned inputs and import visibility.
+[stdlib.rs](../../crates/milkybar-lang/src/stdlib.rs) embeds the modules listed in the [library manifest](../../lib/lang/manifest.txt); [adding a module](../../lib/lang/README.md#adding-a-module) needs no Rust edit. The [loader](../../crates/milkybar-lang/src/module.rs) resolves `std/` paths and [library tests](../../crates/milkybar-lang/tests/audit_libs.rs) check existing bundles. Preserve current paths, pinned inputs and import visibility.
 
 ## Pull requests
 

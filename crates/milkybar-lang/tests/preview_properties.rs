@@ -1,0 +1,246 @@
+use milkybar_lang::codes;
+use milkybar_lang::preview::{Caller, Loaded, check};
+use milkybar_source::Stage;
+
+const CAP: &str = "fn cap(x: u8) -> u8 {
+    let over = (x > 10u8) as u8;
+    return x * (1u8 - over) + 10u8 * over;
+}
+";
+
+fn load(files: &[(&str, &str)]) -> Loaded {
+    check("main.mb", |path| {
+        let (_, text) = files.iter().find(|(p, _)| *p == path)?;
+        Some(text.to_string())
+    })
+}
+
+fn rejected(source: &str) -> Vec<(&'static str, Stage, usize)> {
+    let loaded = load(&[("main.mb", source)]);
+    let errors = loaded.checked.as_ref().expect_err(source);
+    (errors.iter())
+        .map(|d| (d.code, loaded.stage(d), d.span.start))
+        .collect()
+}
+
+#[test]
+fn a_property_shares_the_functions_of_its_module_and_imports() {
+    let lib = format!("pub {CAP}property inner(y: bool) {{ assert y || !y; }}");
+    let root = "import \"lib.mb\" as lib;
+fn below(x: u8, limit: u8) -> bool { return x <= limit; }
+property small_cap(x: u8) { let y = lib::cap(x); assert below(y, 10u8); }
+property ordered(a: bool, n: u16) { assert a == a && n >= 0; }
+test \"zero\" { assert lib::cap(0) == 0; }
+";
+    let loaded = load(&[("main.mb", root), ("lib.mb", &lib)]);
+    assert_eq!((loaded.root_tests, loaded.root_properties), (1, 2));
+    let checked = loaded.checked.expect("checks");
+    let names = |funcs: &[milkybar_lang::ir::FuncDef]| -> Vec<String> {
+        funcs.iter().map(|f| f.name.clone()).collect()
+    };
+    assert_eq!(names(&checked.properties), ["small_cap", "ordered"]);
+    assert_eq!(names(&checked.program.funcs), ["lib.mb::cap", "below"]);
+    assert_eq!(
+        names(&checked.with_properties().funcs),
+        ["lib.mb::cap", "below", "small_cap", "ordered"]
+    );
+    let callers: Vec<_> = (checked.calls.iter())
+        .filter(|c| c.caller == Caller::Property("small_cap".into()))
+        .map(|c| c.target.0)
+        .collect();
+    assert_eq!(callers, [0, 1]);
+}
+
+#[test]
+fn a_property_input_resolves_structures_like_a_function_parameter() {
+    let lib = "pub struct Pair { a: u8, b: u8 }
+struct Hidden { a: u8 }
+pub fn sum(p: Pair) -> u8 { return p.a; }";
+    let root = |ty: &str| {
+        format!(
+            "import \"lib.mb\" as lib;
+struct Pair {{ a: u8, b: u8 }}
+fn first(p: Pair) -> u8 {{ return p.a; }}
+property p(x: {ty}, n: [u8; 2]) {{ assert n[0] == n[0] && lib::sum(x) == x.a; }}"
+        )
+    };
+    let load = |ty: &str| load(&[("main.mb", &root(ty)), ("lib.mb", lib)]);
+    let checked = load("lib::Pair").checked.expect("checks");
+    assert_eq!(checked.properties[0].params.len(), 2);
+    for (ty, code) in [
+        ("Pair", codes::TYPE_MISMATCH),
+        ("lib::Hidden", codes::PRIVATE_ITEM),
+        ("Missing", codes::UNKNOWN_NAME),
+    ] {
+        let errors = load(ty).checked.expect_err(ty);
+        assert_eq!(errors[0].code, code, "{ty}");
+    }
+}
+
+#[test]
+fn a_property_body_follows_the_ordinary_rules() {
+    for (property, code, stage, site) in [
+        (
+            "property p(x: u8) { assert missing(x); }",
+            codes::UNKNOWN_NAME,
+            Stage::Resolve,
+            "missing",
+        ),
+        (
+            "property p(x: u8) { assert cap(x) == y; }",
+            codes::UNKNOWN_NAME,
+            Stage::Resolve,
+            "y; }",
+        ),
+        (
+            "property p(x: u16) { assert cap(x) == 0; }",
+            codes::TYPE_MISMATCH,
+            Stage::Type,
+            "x) ==",
+        ),
+        (
+            "property p(x: u8) { assert cap(x); }",
+            codes::TYPE_MISMATCH,
+            Stage::Type,
+            "cap(x); }",
+        ),
+        (
+            "property p(x: u8, x: u8) { assert x == x; }",
+            codes::DUPLICATE,
+            Stage::Resolve,
+            "x: u8) { a",
+        ),
+        (
+            "property cap(x: u8) { assert x == x; }",
+            codes::DUPLICATE,
+            Stage::Parse,
+            "cap(x: u8) { a",
+        ),
+        (
+            "property p(x: u8) { assert x == x; } test \"t\" { assert p(1); }",
+            codes::UNKNOWN_NAME,
+            Stage::Resolve,
+            "p(1)",
+        ),
+        (
+            "property p(x: bytes) { assert true; }",
+            codes::UNSUPPORTED,
+            Stage::Type,
+            "bytes",
+        ),
+        (
+            "property p(x: u8) { let y = x; }",
+            codes::SYNTAX,
+            Stage::Parse,
+            "}",
+        ),
+        (
+            "property p(x: u8) { assert true; return; }",
+            codes::SYNTAX,
+            Stage::Parse,
+            "return; }",
+        ),
+        (
+            "property p(x: u8) assert x == x; fn f(a: u8) -> u8 { return a; }",
+            codes::SYNTAX,
+            Stage::Parse,
+            "assert x",
+        ),
+        (
+            "property p { assert true; }",
+            codes::SYNTAX,
+            Stage::Parse,
+            "{ assert true",
+        ),
+        (
+            "pub property p(x: u8) { assert x == x; }",
+            codes::PUB_MISPLACED,
+            Stage::Parse,
+            "pub",
+        ),
+    ] {
+        let source = format!("{CAP}{property}");
+        let start = CAP.len() + property.rfind(site).expect(site);
+        assert_eq!(rejected(&source), [(code, stage, start)], "{property}");
+    }
+}
+
+#[test]
+fn an_imported_property_is_checked_and_not_selected() {
+    let root = "import \"lib.mb\" as lib; test \"t\" { assert lib::f(); }";
+    let lib = "pub fn f() -> bool { return true; } property p(x: u8) { assert x; }";
+    let errors = (load(&[("main.mb", root), ("lib.mb", lib)]).checked).expect_err("ill-typed");
+    assert_eq!(errors.len(), 1);
+    assert_eq!(errors[0].code, codes::TYPE_MISMATCH);
+
+    let lib = lib.replace("assert x;", "assert x == x;");
+    let loaded = load(&[("main.mb", root), ("lib.mb", &lib)]);
+    assert_eq!(loaded.root_properties, 0);
+    assert!(loaded.checked.expect("checks").properties.is_empty());
+}
+
+#[test]
+fn each_effect_is_rejected_at_its_site() {
+    let protocol = "protocol P { role A {} role B {} step s { A { let x = true; } A -> B: x; } }\n";
+    for (body, site) in [
+        ("let y = random(u8); assert y == x;", "random"),
+        ("let y = random(Bytes<32>); assert true;", "random"),
+        ("assert now() >= 0u64;", "now"),
+        ("set used = x; assert true;", "set"),
+        ("assert A.used == x;", "A.used"),
+        ("send x to B; assert true;", "send"),
+        ("A -> B: x; assert true;", "A ->"),
+    ] {
+        let source = format!("{protocol}property p(x: u8) {{ {body} }}");
+        let start = source.rfind(site).unwrap();
+        let expected = [(codes::EFFECT, Stage::Effects, start)];
+        assert_eq!(rejected(&source), expected, "{body}");
+    }
+    let two = "property p(x: u8) { let y = random(u8); assert now() == 0; }";
+    assert_eq!(rejected(two).len(), 2);
+    let through_a_function = "fn f() -> u64 { return now(); } property p() { assert f() == 0; }";
+    let site = through_a_function.find("now").unwrap();
+    assert_eq!(
+        rejected(through_a_function),
+        [(codes::UNKNOWN_NAME, Stage::Resolve, site)]
+    );
+}
+
+#[test]
+fn a_function_may_have_the_name_of_an_effect() {
+    let source = "property p(x: u8) { assert random(x) == now(x); }
+fn random(x: u8) -> u8 { return x; }
+fn now(set: u8) -> u8 { let send = set; return send; }";
+    assert!(load(&[("main.mb", source)]).checked.is_ok());
+}
+
+#[test]
+fn clauses_of_later_stages_are_unsupported() {
+    for (source, clause) in [
+        ("property p(x: u8) where x < 9 { assert x < 9; }", "where"),
+        (
+            "property p(x: u8) requires true { assert true; }",
+            "requires",
+        ),
+        ("property p(x: u8) ensures true { assert true; }", "ensures"),
+        (
+            "property p(x: u8) effects(state) { assert true; }",
+            "effects",
+        ),
+        ("fn f(x: u8) -> u8 requires x < 9 { return x; }", "requires"),
+        (
+            "fn f(x: u8) -> u8 ensures result < 9 { return x; }",
+            "ensures",
+        ),
+    ] {
+        let expected = [(
+            codes::UNSUPPORTED,
+            Stage::Parse,
+            source.find(clause).unwrap(),
+        )];
+        assert_eq!(rejected(source), expected, "{source}");
+        let errors = (load(&[("main.mb", source)]).checked).unwrap_err();
+        let expected = format!("the `{clause}` clause is not supported in the Preview subset");
+        assert_eq!(errors[0].message, expected);
+    }
+}

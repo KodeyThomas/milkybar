@@ -114,6 +114,7 @@ form, such as `Scalar(<hex>)`. A goal object has:
 | `line` | number | its line in the file |
 | `verdict` | string | `HOLDS`, `ATTACK`, `UNKNOWN`, `UNSUPPORTED` or `VACUOUS` |
 | `reason` | string | the text printed under the verdict |
+| `assumption` | string | `HOLDS` only: independent random draws of at least 128 bits are uniform and unguessable |
 | `derivation` | array of strings | `ATTACK` only: how the attacker derives the claim |
 | `attack_trace` | object | `ATTACK` only, below |
 | `vm_replay` | object | `ATTACK` only, below |
@@ -280,8 +281,8 @@ tests, or fails a test. `lang run` remains permissive on empty files.
 [unified language](../../docs/single-language/SPEC.md) when given `--unified`. The
 flag selects the frontend once; a rejected root is never retried as a legacy file.
 `check` and `run` without it are unchanged, and the other four need it.
-`examples/unified` holds a one-file and a two-file root, and `transfer.mb`, which
-sends integers.
+`examples/unified` holds a one-file and a two-file root, `transfer.mb`, which sends
+integers, and `checkout.mb`, which sends structures and arrays.
 
 ```sh
 milkybar check examples/unified/approval.mb --unified --all --profile default
@@ -291,17 +292,33 @@ milkybar run   examples/unified/approval.mb --unified
 milkybar run   DIR/Approval --unified                 # the build, without its sources
 ```
 
-Functions, role computations and messages take `bool` and the integers `u8`, `u16`,
-`u32`, `u64`, `u128` and `u256`. An integer is sent as exactly its width, big-endian.
-An overflow, a zero divisor or a narrowing `as` that does not fit traps, and stops a
-`run` or fails a `test` at the operation. Any other type is `unsupported` and named at
-its site.
+A root can declare properties of its functions next to its tests:
+
+```text
+property small_cap(x: u8) {
+    assert cap(x) <= 10u8;
+}
+```
+
+Every command type-checks them, but none evaluates them yet. `check`, `build` and `run`
+print `unchecked: property small_cap`. `test` also ends its `property` stage as
+`unsupported` and exits 1, so an unevaluated property never reads as a pass. Properties of
+an imported module are type-checked and otherwise ignored.
+
+Functions, role computations and messages take `bool`, the integers `u8`, `u16`,
+`u32`, `u64`, `u128` and `u256`, arrays `[T; N]` and `struct` items. An integer is sent
+as exactly its width, big-endian, an array as its elements, and a struct as its fields
+in declaration order. An overflow, a zero divisor, an index out of bounds or a narrowing
+`as` that does not fit traps, and stops a `run` or fails a `test` at the operation. Any
+other type is `unsupported` and named at its site. The parameters and result of a
+`pub fn` that is built or checked with `--all` must also have an entry layout, which a
+struct parameter and an array of anything but `u8` do not.
 
 | Command | Stages | Selects |
 |---|---|---|
 | `check` | `parse` `resolve` `type` `effects` `secrecy` | the whole root |
 | `check --all` | the same, `lower` `verify` | the protocol, every `pub fn` and every `test` of the root |
-| `test` | the same, `lower` `verify` `test` (`--interpreter`: only `test`) | the root's tests, in source order |
+| `test` | the same, `lower` `verify` `test` (`--interpreter`: only `test`), then `property` if the root declares one | the root's tests, in source order, and its properties |
 | `build --out DIR [--entry NAME]` | the same, `lower` `verify` `publish` | the protocol, or the root's `pub fn NAME` |
 | `run FILE` | the same, `lower` `verify` `execute` | the protocol, one session with ordinary delivery |
 | `run BUILD` | `verify` `execute` | the protocol of a build directory |

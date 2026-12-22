@@ -5,7 +5,7 @@ use crate::ir::{self, BinOp, Builtin, FieldFn, IntFn, UnOp};
 use crate::span::Span;
 use crate::types::Type;
 use crate::u256::U256;
-use crate::value::{Value, const_to_value};
+use crate::value::{Value, bytes_words, const_to_value};
 
 #[derive(Debug, Clone, Copy)]
 pub struct InterpOptions {
@@ -651,8 +651,7 @@ impl<'p> Machine<'p> {
             }
             ir::Expr::Bool { value, .. } => Ok(Value::Bool(*value)),
             ir::Expr::Bytes { value, span, .. } => {
-                let words = 1 + value.len().div_ceil(32) as u64;
-                self.alloc(words, *span)?;
+                self.alloc(bytes_words(value.len()), *span)?;
                 Ok(Value::Bytes(value.clone()))
             }
             ir::Expr::Unit { .. } => Ok(Value::Unit),
@@ -856,7 +855,7 @@ impl<'p> Machine<'p> {
                 }
                 let (l, h) = (l as usize, h as usize);
                 let out = b[l..h].to_vec();
-                self.alloc(1 + out.len().div_ceil(32) as u64, *span)?;
+                self.alloc(bytes_words(out.len()), *span)?;
                 Ok(Value::Bytes(out))
             }
         }
@@ -893,7 +892,7 @@ impl<'p> Machine<'p> {
             (BinOp::Ne, l, r) => Ok(Value::Bool(l != r)),
             (BinOp::Add, Value::Bytes(mut a), Value::Bytes(b)) => {
                 a.extend(b);
-                self.alloc(1 + a.len().div_ceil(32) as u64, Span::new(0, 0))?;
+                self.alloc(bytes_words(a.len()), Span::new(0, 0))?;
                 Ok(Value::Bytes(a))
             }
             (BinOp::And, Value::Bool(a), Value::Bool(b)) => Ok(Value::Bool(a && b)),
@@ -925,8 +924,9 @@ impl<'p> Machine<'p> {
         let (v, ok) = f.eval(a, b, bits);
         Ok(match (f.saturating, ok) {
             (false, _) => {
-                self.alloc(3, span)?;
-                Value::Struct(vec![Value::Bool(ok), Value::Int(v)])
+                let checked = Value::Struct(vec![Value::Bool(ok), Value::Int(v)]);
+                self.alloc(checked.words(), span)?;
+                checked
             }
             (true, true) => Value::Int(v),
             (true, false) if f.op == BinOp::Sub => Value::Int(U256::default()),
