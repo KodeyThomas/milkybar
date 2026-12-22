@@ -85,8 +85,6 @@ pub struct Host<'a> {
     pub profile: Profile,
     pub sessions: usize,
     entries: HashMap<&'a str, (&'a LoweredSet, &'a Manifest)>,
-    assert_entry: HashMap<usize, &'a str>,
-    draw_lines: HashMap<&'a str, Vec<Option<usize>>>,
     memo: Option<Memo>,
 }
 
@@ -100,22 +98,12 @@ impl<'a> Host<'a> {
                     .map(move |m| (m.symbol.as_str(), (set, m)))
             })
             .collect();
-        let assert_entry = artifacts
-            .all()
-            .flat_map(|set| &set.rejection_tags)
-            .filter_map(|t| {
-                let site = g.assert_at(milkybar_proto::program_line(&artifacts.source, t.span))?;
-                Some((site.line, t.function.as_str()))
-            })
-            .collect();
         Host {
             g,
             artifacts,
             profile,
             sessions: 1,
             entries,
-            assert_entry,
-            draw_lines: draw_lines(g),
             memo: None,
         }
     }
@@ -123,10 +111,6 @@ impl<'a> Host<'a> {
     pub fn memoized(mut self) -> Self {
         self.memo = Some(Mutex::default());
         self
-    }
-
-    pub fn entry_of(&self, site: &AssertSite) -> Option<&'a str> {
-        self.assert_entry.get(&site.line).copied()
     }
 
     pub fn run(&self, draws: &mut dyn Draws, net: &mut dyn Network) -> Result<Run, Unknown> {
@@ -224,8 +208,8 @@ impl<'a> Host<'a> {
         let args: Vec<&[u8]> = args.iter().filter(|a| a.0).map(|a| a.1).collect();
         let step = self.execute(session, Some(call.role), &e.symbol, &args)?;
         if let Some((k, reason)) = missing {
-            let read = self.draw_lines.get(e.symbol.as_str()).and_then(|l| l[k]);
-            let stopped_before = |site: &AssertSite| read.is_some_and(|line| site.line < line);
+            let read = self.g.draws[e.draws[k]].span.start;
+            let stopped_before = |site: &AssertSite| site.span.start < read;
             if !step.rejected.as_ref().is_some_and(stopped_before) {
                 return Err(self.unknown(&step, reason));
             }
@@ -350,10 +334,7 @@ impl<'a> Host<'a> {
             Outcome::Revert { output, origin, .. } => {
                 let site = manifest
                     .rejection_tag_from_output(*origin, output)
-                    .and_then(|t| {
-                        self.g
-                            .assert_at(milkybar_proto::program_line(source, t.span))
-                    });
+                    .and_then(|t| self.g.rejected(symbol, t));
                 step.rejected = Some(site.cloned().ok_or_else(|| {
                     self.unknown(&step, "REVERT without a protocol assert".into())
                 })?);
@@ -436,36 +417,6 @@ impl Rand<'_> {
         }
         (draws.iter().flat_map(|&i| self.slots[i]).collect(), missing)
     }
-}
-
-fn draw_lines(g: &Generated) -> HashMap<&str, Vec<Option<usize>>> {
-    let lines: Vec<&str> = g.source.lines().collect();
-    let reads = |line: &str, name: &str| {
-        !line.contains("let mut rnd_")
-            && !line.contains("= rand[")
-            && line
-                .match_indices(name)
-                .any(|(at, _)| !line[at + name.len()..].starts_with(|c: char| c.is_ascii_digit()))
-    };
-    let entries = g.roles.iter().flat_map(|r| &r.entries);
-    entries
-        .map(|e| {
-            let head = format!("fn {}(", e.symbol);
-            let start = lines.iter().position(|l| l.starts_with(&head));
-            let first_read = |k: usize| {
-                let name = format!("rnd_{k}");
-                let at = lines[start? + 1..]
-                    .iter()
-                    .take_while(|l| !l.starts_with('}'))
-                    .position(|l| reads(l, &name))?;
-                Some(start? + 2 + at)
-            };
-            (
-                e.symbol.as_str(),
-                (0..e.draws.len()).map(first_read).collect(),
-            )
-        })
-        .collect()
 }
 
 fn span_at(set: &LoweredSet, pc: u32) -> Option<milkybar_lang::Span> {

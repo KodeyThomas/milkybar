@@ -19,7 +19,7 @@ use milkybar_lang::{
 use milkybar_lower::{EntryShape, LowerError, LoweredSet, Lowerer};
 use milkybar_vm::Profile;
 
-use super::{Action, Global, Plan, Transition, invalid};
+use super::{Action, Global, Plan, Transition, engine, invalid};
 use crate::artifact::Artifacts;
 use crate::drive::{Draws, Network, Schedule, Session, Stop};
 use crate::encoding::{Defect, Encoding};
@@ -376,6 +376,7 @@ impl Layout {
                     step,
                     ty: plan.types[binding],
                     len: plan.reprs[binding].draw_len().unwrap_or(DRAW_LEN),
+                    span: engine::at(s.bindings[binding].span),
                 }
             })
             .collect();

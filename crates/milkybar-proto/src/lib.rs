@@ -15,6 +15,7 @@ use milkybar_core::group::Profile;
 use milkybar_core::span::Span;
 use milkybar_lang::U256;
 use milkybar_lang::preview;
+use milkybar_lower::RejectTag;
 
 pub use generate::generate;
 pub use labels::{Label, Origin};
@@ -298,6 +299,7 @@ pub struct Draw {
     pub step: Option<String>,
     pub ty: Ty,
     pub len: usize,
+    pub span: Span,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -331,6 +333,7 @@ pub enum AssertKind {
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct AssertSite {
+    pub entry: String,
     pub line: usize,
     pub span: Span,
     pub kind: AssertKind,
@@ -436,6 +439,19 @@ impl Generated {
 
     pub fn preamble_len(&self) -> usize {
         self.imports.len() + self.libraries.len()
+    }
+
+    /// The assertions of an entry, or of the global check, in the order in which it makes them.
+    pub fn asserts_of(&self, entry: &str) -> impl Iterator<Item = &AssertSite> {
+        self.asserts.iter().filter(move |a| a.entry == entry)
+    }
+
+    /// The assertion at which `entry` stopped with this tag, which counts them from one.
+    pub fn rejected(&self, entry: &str, tag: &RejectTag) -> Option<&AssertSite> {
+        let nth = usize::try_from(tag.tag).ok()?.checked_sub(1)?;
+        (tag.function == entry)
+            .then(|| self.asserts_of(entry).nth(nth))
+            .flatten()
     }
 
     pub fn assert_at(&self, program_line: usize) -> Option<&AssertSite> {

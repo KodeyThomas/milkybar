@@ -263,7 +263,7 @@ impl<'a> Resolve<'a> {
                 return Err(fail(&format!("sends something other than `{}`", m.var)));
             }
         }
-        let sites = self.sites();
+        let sites: Vec<_> = self.g.asserts_of(symbol).collect();
         let folded = self.lift.constraints.is_empty();
         if !folded && sites.len() != self.lift.constraints.len() {
             return Err(fail(&format!(
@@ -298,22 +298,6 @@ impl<'a> Resolve<'a> {
             constraints,
             guards,
         })
-    }
-
-    fn sites(&self) -> Vec<&'a milkybar_proto::AssertSite> {
-        let head = format!("fn {}(", self.entry.symbol);
-        let lines: Vec<&str> = self.g.source.lines().collect();
-        let Some(start) = lines.iter().position(|l| l.starts_with(&head)) else {
-            return Vec::new();
-        };
-        let end = (start + 1..lines.len())
-            .find(|&i| lines[i].starts_with("fn "))
-            .unwrap_or(lines.len());
-        let mut sites: Vec<_> = (self.g.asserts.iter())
-            .filter(|a| (start + 1..=end).contains(&a.line))
-            .collect();
-        sites.sort_by_key(|a| a.line);
-        sites
     }
 
     fn intern(&mut self, t: Term) -> TermId {

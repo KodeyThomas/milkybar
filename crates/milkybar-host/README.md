@@ -95,8 +95,8 @@ source follows its own:
   the draw's reduction gives it back (the front of the slot for little-endian
   Ristretto255, the end of the 48 bytes for big-endian secp256k1). An entry gets all its
   draws as an argument before it runs, so a missing draw reads as zeros. That
-  is accepted only if the entry then stops at an `assert` on a line before the
-  one that first reads the draw. Otherwise the run is `Unknown`. A present
+  is accepted only if the entry then stops at an `assert` that the source has
+  before the binding of the draw. Otherwise the run is `Unknown`. A present
   draw is taken even if the entry stops before reading it, which matters only
   if a role binds the same name twice in one session.
 

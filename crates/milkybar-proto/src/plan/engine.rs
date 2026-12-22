@@ -68,7 +68,7 @@ pub(super) fn check(
     }
 }
 
-fn at(span: Span) -> span::Span {
+pub(super) fn at(span: Span) -> span::Span {
     span::Span::new(span.start, span.end)
 }
 

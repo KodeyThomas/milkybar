@@ -106,6 +106,7 @@ struct Site<'a> {
     var: &'a str,
     step: Option<&'a str>,
     kind: BindingKind,
+    span: Span,
 }
 
 enum Scope<'a> {
@@ -703,6 +704,7 @@ impl Gen<'_> {
             var: &b.name.name,
             step,
             kind: b.kind,
+            span: b.span,
         };
         if let ExprKind::Call { callee, args } = &b.value.kind
             && let Some((d, "dec")) = self.proto.prim_item(&callee.name)
@@ -1066,12 +1068,10 @@ impl Gen<'_> {
                     (t, _) if t.contains('.') => self.random_declared(t, span)?,
                     _ => return reject("random expects `Scalar` or `Bytes<N>`, N <= 64", span),
                 };
-                let Scope::Role(r, Some(site)) = scope else {
+                let Scope::Role(role, Some(site)) = scope else {
                     return reject("`random` is only supported in a binding", span);
                 };
-                let (r, entry, var, step) = (*r, site.entry, site.var, site.step);
-                let public = site.kind == BindingKind::Let;
-                Ok((self.draw((r, entry), var, step, ty, public), ty))
+                Ok((self.draw(*role, site, ty), ty))
             }
             ("be_bytes", [a]) => match self.expr(scope, a)? {
                 (c, Ty::Counter) => {
