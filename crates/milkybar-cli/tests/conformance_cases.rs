@@ -20,12 +20,6 @@ const REFUSED: &[(&str, &str, &str, &str)] = &[
         ") {}",
     ),
     (
-        "Quotient rings and binary fields",
-        "",
-        "import \"std/quotient.mb\" as quotient;",
-        "",
-    ),
-    (
         "Groups and pairings",
         "",
         "import \"std/curve.mb\" as curve;",
