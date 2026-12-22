@@ -180,7 +180,7 @@ Assert what the case expects, on the interpreter and the VM if the program runs.
 | C142 | keys `c142_both_ends_derive_the_key_of_the_specification`, keys `c142_a_zero_ciphertext_or_key_rejects_the_entry_at_the_operation` | |
 | C143 | cli `c143_a_scheme_without_an_implementation_passes_only_check` | `scan`, in which no ECDSA goal is `HOLDS` |
 | C144 | counters `c144_a_counter_has_few_operations_and_needs_no_group`, state `c144_a_counter_is_eight_bytes_with_its_own_tag_in_a_hash` | |
-| C145 | state `c145_a_counter_at_its_maximum_rejects_the_entry`, state `c145_a_forged_message_leaves_the_counter_for_a_genuine_one` (a signed message, not a ciphertext) | The forged `ct` of the `aead` |
+| C145 | state `c145_a_counter_at_its_maximum_rejects_the_entry`, state `c145_a_forged_message_leaves_the_counter_for_a_genuine_one`, state `c145_a_forged_ciphertext_leaves_the_counter_for_a_genuine_one` | |
 | C146 | typed `c146_every_signed_width_has_the_same_edges_in_constants_and_at_run_time` | |
 | C147 | typed `c147_a_signed_integer_is_its_twos_complement_in_messages_and_state`, typed `c147_every_payload_of_the_right_length_is_a_signed_value`, setup `a_signed_draw_is_the_signed_value_of_its_bytes`, cli `c147_signed_integers_pass_through_all_four_commands` | |
 | C148 | typed `c148_a_field_draw_reduces_sixteen_more_bytes_than_its_encoding`, draws `c148_a_seeded_run_gives_each_draw_the_next_bytes_that_it_reads` | |

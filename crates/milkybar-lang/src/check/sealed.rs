@@ -127,7 +127,7 @@ impl<N: Size> Checker<'_, N> {
             Some(name) if call.operation == Operation::Expand => DRAWN.contains(&name),
             Some(name) => !name.starts_with("Ct<"),
             None if call.operation == Operation::Expand => self.is_fixed_bytes(&ty),
-            None => self.is_encoded(&ty),
+            None => self.is_sealable(&ty),
         };
         let error = if !is_produced {
             let message = format!("`{name}` cannot produce a `{written}`");

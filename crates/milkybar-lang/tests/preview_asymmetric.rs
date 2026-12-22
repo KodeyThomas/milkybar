@@ -43,7 +43,7 @@ fn y5_a_declared_type_has_no_conversion() {
         "let x: S.Pk = v; let same = v == S.pk(s); let two = [v, v];",
         "let k: Q.Key = Q.key(e, r); let c: Q.Ct = Q.encaps(e, r); let g: Q.Key = Q.decaps(d, c);",
         "let h = hash(\"t\", v, m, e);",
-        "let n: Counter = 1; let x = S.sign(s, be_bytes(n));",
+        "let n: Counter = 1; let x = S.sign(s, n, be_bytes(n));",
         "let ok = S.verify(v, \"m\", b\"m\", b[0..3] ++ b, v, e, m);",
     ] {
         assert_eq!(found(&protocol(LINES, body)), [], "{body}");
@@ -67,11 +67,6 @@ fn y5_a_declared_type_has_no_conversion() {
             "let x = S.sign(\"s\", \"m\");",
             codes::PRIMITIVE_OPERAND,
             "\"s\"",
-        ),
-        (
-            "let n: Counter = 1; let x = S.sign(s, n);",
-            codes::PRIMITIVE_OPERAND,
-            "n",
         ),
         ("let x: Bytes<32> = v;", codes::TYPE_MISMATCH, "v"),
         (

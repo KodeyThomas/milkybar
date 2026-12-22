@@ -3,7 +3,7 @@ use crate::ast::Expr;
 use crate::codes;
 use crate::constant::Size;
 use crate::ir::{self, Builtin};
-use crate::preview::{Linked, Operation, Primitive, group, text};
+use crate::preview::{Linked, Operation, Primitive, counter, group, text};
 use crate::span::{Diagnostic, Span};
 use crate::types::Type;
 
@@ -17,13 +17,15 @@ enum Operand {
     Item,
     /// An item or a string literal.
     Text,
+    /// An item that decryption can give back.
+    Plain,
     /// Bytes without a frame, or a string literal.
     Salt,
 }
 
 /// The operands of a call with `count` of them, or none if the operation takes another number.
 fn operands(operation: Operation, count: usize) -> Option<Vec<Operand>> {
-    use Operand::{Item, Own, Salt, Text};
+    use Operand::{Item, Own, Plain, Salt, Text};
     let mut operands = match operation {
         Operation::Pk | Operation::Sign => vec![Own("Sk")],
         Operation::Verify | Operation::Encaps | Operation::Key => vec![Own("Pk")],
@@ -60,7 +62,7 @@ fn operands(operation: Operation, count: usize) -> Option<Vec<Operand>> {
             2..=2
         }
         Operation::Enc => {
-            operands.extend([Own("Nonce"), Text, Item]);
+            operands.extend([Own("Nonce"), Text, Plain]);
             4..=4
         }
         Operation::Dec => {
@@ -111,10 +113,15 @@ impl<N: Size> Checker<'_, N> {
             Type::Field(id) => is(&self.fields[*id].name, "Scalar"),
             Type::Struct(id) => {
                 let def = &self.structs[*id];
-                def.fixed_bytes().is_some() || is(&def.name, "Point")
+                def.fixed_bytes().is_some() || def.name == counter::TYPE || is(&def.name, "Point")
             }
             _ => false,
         }
+    }
+
+    /// Whether a ciphertext can hold a value of type `ty` (Y8).
+    pub(super) fn is_sealable(&self, ty: &Type<N>) -> bool {
+        self.is_encoded(ty) && !self.is_counter(ty)
     }
 
     pub(super) fn check_encoded(
@@ -163,6 +170,7 @@ impl<N: Size> Checker<'_, N> {
                         Operand::Own(own) => Some(&ty) == self.declared_type(call, own).as_ref(),
                         Operand::Salt => ty.fixed_bytes(&self.structs).is_some(),
                         Operand::Item | Operand::Text => self.is_encoded(&ty),
+                        Operand::Plain => self.is_sealable(&ty),
                     };
                     if fits {
                         checked.push(value);
@@ -173,9 +181,12 @@ impl<N: Size> Checker<'_, N> {
             };
             let wanted = match operand {
                 Operand::Own(own) => format!("`{}`", call.item(own)),
-                Operand::Item => "`Scalar`, `Point`, `Bytes<N>` or a declared type".into(),
+                Operand::Plain => "`Scalar`, `Point`, `Bytes<N>` or a declared type".into(),
+                Operand::Item => {
+                    "`Scalar`, `Point`, `Bytes<N>`, `Counter` or a declared type".into()
+                }
                 Operand::Text => {
-                    "`Scalar`, `Point`, `Bytes<N>` or a declared type, or a string literal".into()
+                    "`Scalar`, `Point`, `Bytes<N>`, `Counter` or a declared type, or a string literal".into()
                 }
                 Operand::Salt => "`Bytes<N>` or a declared type, or a string literal".into(),
             };

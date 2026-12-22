@@ -151,6 +151,41 @@ fn c145_a_forged_message_leaves_the_counter_for_a_genuine_one() {
 }
 
 #[test]
+fn c145_a_forged_ciphertext_leaves_the_counter_for_a_genuine_one() {
+    let source = r#"protocol P {
+        aead E = chacha20_poly1305;
+        psk key: E.Key shared Sender, Receiver;
+        role Sender {}
+        role Receiver { state public seen: Counter = 0; }
+        step open {
+            Sender { nonce n = random(E.Nonce); let ct = E.enc(key, n, "msg", b"0123456789abcdef0123456789abcdef"); }
+            Sender -> Receiver: n; Sender -> Receiver: ct;
+            Receiver { set seen = seen + 1; let text: Bytes<32> = E.dec(key, n, "msg", ct); }
+            Receiver -> Sender: seen;
+        }
+    }"#;
+    let program = program(source);
+    let forged = |session: usize, message: usize, sent: &[u8]| {
+        let mut bytes = sent.to_vec();
+        if session == 0 && message == 1 {
+            bytes[0] ^= 1;
+        }
+        bytes
+    };
+    let ran = sessions(&program, 2, &forged);
+    assert_eq!(field(&program, &ran[0], "Receiver", "seen"), [0; 8]);
+    assert_eq!(ran[0].sent[2], None);
+    let Some(Abort::Rejected(site)) = &ran[0].aborted[1] else {
+        panic!("{:?}", ran[0])
+    };
+    assert_eq!(site.kind, AssertKind::Decrypt);
+    assert_eq!(text(source, site.span), r#"E.dec(key, n, "msg", ct)"#);
+    let one = 1u64.to_be_bytes();
+    assert_eq!(field(&program, &ran[1], "Receiver", "seen"), one);
+    assert_eq!(ran[1].sent[2].as_deref(), Some(&one[..]));
+}
+
+#[test]
 fn c144_a_counter_is_eight_bytes_with_its_own_tag_in_a_hash() {
     let program = program(
         "protocol P { group G = Ristretto255; role A { state public n: Counter = 257; } role B {}

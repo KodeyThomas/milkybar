@@ -29,21 +29,16 @@ fn is_encoded(program: &ir::Program, ty: &Type) -> bool {
         Type::Field(id) => (program.fields.get(*id))
             .is_some_and(|field| group::member(&field.name) == Some("Scalar")),
         Type::Struct(id) => (program.structs.get(*id)).is_some_and(|def| {
-            def.fixed_bytes().is_some() || group::member(&def.name) == Some("Point")
+            def.fixed_bytes().is_some()
+                || def.name == counter::TYPE
+                || group::member(&def.name) == Some("Point")
         }),
         _ => false,
     }
 }
 
 fn is_hash(program: &ir::Program, args: &[Expr], ty: &Type) -> bool {
-    let is_counter = |ty: &Type| {
-        matches!(ty, Type::Struct(id) if (program.structs.get(*id))
-            .is_some_and(|def| def.name == counter::TYPE))
-    };
-    let is_hashed = |operand: &Expr| {
-        let ty = expr_type(operand);
-        is_encoded(program, &ty) || is_counter(&ty)
-    };
+    let is_hashed = |operand: &Expr| is_encoded(program, &expr_type(operand));
     let [Expr::Bytes { value: tag, .. }, operands @ ..] = args else {
         return false;
     };
@@ -72,14 +67,12 @@ fn is_operation(program: &ir::Program, primitive: Primitive, args: &[Expr], ty: 
     };
     let width = |ty: &Type| ty.fixed_bytes(&program.structs).copied();
     let sealed = |ty: &Type| {
-        let point_len = || match ty {
-            Type::Struct(id) => group::split_item(&program.structs[*id].name),
-            _ => None,
-        };
-        let len = match (width(ty), point_len()) {
+        let len = match (width(ty), ty) {
             (Some(len), _) => len,
-            (None, Some((curve, _))) => curve.point_len(),
-            (None, None) => 32,
+            (None, Type::Struct(id)) => {
+                group::split_item(&program.structs[*id].name)?.0.point_len()
+            }
+            (None, _) => 32,
         };
         is_encoded(program, ty).then_some(len + SEALED_WITH)
     };
@@ -106,7 +99,9 @@ fn is_operation(program: &ir::Program, primitive: Primitive, args: &[Expr], ty: 
             operand(key, "Key") && are_items(items) && is(ty, "Tag")
         }
         (Operation::Extract, [salt, items @ ..]) => {
-            are_items(std::slice::from_ref(salt)) && are_items(items) && is(ty, "Prk")
+            (matches!(salt, Expr::Bytes { .. }) || width(&expr_type(salt)).is_some())
+                && are_items(items)
+                && is(ty, "Prk")
         }
         (Operation::Expand, [prk, info]) => {
             operand(prk, "Prk") && are_items(std::slice::from_ref(info)) && width(ty).is_some()

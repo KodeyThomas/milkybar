@@ -199,6 +199,11 @@ fn y8_a_decryption_is_the_initializer_of_an_annotated_binding() {
             codes::PRIMITIVE_PLACEMENT,
             "E.Nonce",
         ),
+        (
+            "let p: Counter = DEC;",
+            codes::PRIMITIVE_PLACEMENT,
+            "Counter",
+        ),
         ("let p: Bytes<16> = DEC;", codes::UNSUPPORTED, "Bytes<16>"),
     ] {
         let source = alice(&body.replace("DEC", dec));
@@ -224,6 +229,11 @@ fn y7_a_wrong_call_is_an_error_at_the_part_at_fault() {
             "let p = K.extract(b, \"a\");",
             codes::PRIMITIVE_OPERAND,
             "\"a\"",
+        ),
+        (
+            "let tick: Counter = 1; let t = E.enc(ek, n, \"ad\", tick);",
+            codes::PRIMITIVE_OPERAND,
+            "tick",
         ),
         (
             "let t = M.mac(key, true);",
