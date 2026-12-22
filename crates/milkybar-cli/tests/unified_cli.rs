@@ -3297,24 +3297,25 @@ pub fn totals<const R: usize, const C: usize>(
                    found `std/linear.mb::Vector<u64, 2>`";
     let declared = "`a` is a `std/linear.mb::Matrix<u64, 2, 3>`, declared here";
     let argument = "this argument is a `std/linear.mb::Matrix<u64, 2, 3>`";
+    let vector = ("std/linear.mb", 3, 12);
     for (call, column, note, related) in [
         (
             "linear::Matrix::apply(a, x)",
             38,
             declared,
-            vec![("p.mb", 4, 5)],
+            vec![vector, ("p.mb", 4, 5)],
         ),
         (
             "linear::Matrix::apply(t::weights(), x)",
             49,
             argument,
-            vec![("p.mb", 6, 35)],
+            vec![vector, ("p.mb", 6, 35)],
         ),
         (
             "t::totals(a, x)",
             26,
             declared,
-            vec![("p.mb", 4, 5), ("totals.mb", 6, 8)],
+            vec![vector, ("p.mb", 4, 5), ("totals.mb", 6, 8)],
         ),
     ] {
         ws.write(
