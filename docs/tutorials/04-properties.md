@@ -52,7 +52,7 @@ Multiply in a wider type:
 ```console
 $ milkybar test fee.mb --unified
 ok: three percent (gas …)
-ok: fee_is_smaller (all 65536 case(s))
+ok: fee_is_smaller (all 65536 case(s) of `amount: u16`)
 summary: 1 test(s) passed, 0 failed; 1 of 1 property(s) exhaustive
 ```
 
@@ -73,8 +73,8 @@ A `where` filter limits a property to the inputs it is about. For example, a fee
 ```console
 $ milkybar test fee.mb --unified
 ok: three percent (gas …)
-ok: fee_is_smaller (all 65536 case(s))
-ok: fee_is_charged (all 65502 admissible case(s), 34 excluded)
+ok: fee_is_smaller (all 65536 case(s) of `amount: u16`)
+ok: fee_is_charged (all 65502 admissible case(s) of `amount: u16`, 34 excluded)
 summary: 1 test(s) passed, 0 failed; 2 of 2 property(s) exhaustive
 ```
 

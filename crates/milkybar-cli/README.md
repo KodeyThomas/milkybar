@@ -500,7 +500,8 @@ DIR/Approval/builds/<sha256>/        one immutable build, named by its build.jso
     Approval.manifest.json           milkybar-proto-manifest-5
     Client.mbvm                      one artifact per acting role
     Client.mbvm.<entry>.manifest.json
-    Approval.verify_global.mbvm      with its sidecar, for `verify { .. }` without a role
+    Client.mbvm.map.json             the line table its entries share
+    Approval.verify_global.mbvm      with its sidecar and map, for `verify { .. }` without a role
 ```
 
 A build is staged in `DIR/Approval`, loaded and verified there, renamed into
@@ -513,8 +514,11 @@ selected build of another root or entry.
 checks the format, language, ISA and gas schedule versions, the profile, every
 digest, that no path is a symlink or leaves the directory, that both manifests agree
 and that each artifact passes the VM verifier. An unknown version is `unsupported`,
-never read as an older format. The nested manifests are the legacy ones
-(`milkybar-lower-manifest-2` for an entry, with its own line table), so
-`milkybar lower exec` runs a single entry of a build. They record only root line
+never read as an older format. The nested manifests are those of `compile`
+(`milkybar-lower-manifest-3` for an entry of a protocol, with one
+`milkybar-lower-map-1` per artifact), so `milkybar lower exec` runs a single entry of
+a build. A function build has one entry, which keeps its line table in its
+`milkybar-lower-manifest-2`. `run` also reads protocol builds that use that format for
+every entry. The manifests record only root line
 numbers: a failure in a build has no source span, and one in an imported function
 names the function without a line.
