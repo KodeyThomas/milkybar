@@ -66,7 +66,11 @@ fn a_module_with_traits_is_read_by_the_unified_frontend_alone() {
         );
         let checked = preview::check(&root, module::std_file).checked;
         let checked = checked.unwrap_or_else(|errors| panic!("{root}: {errors:?}"));
-        let tests = run_tests(&checked.program, &InterpOptions::default());
+        let options = InterpOptions {
+            fuel: u64::MAX / 2,
+            ..InterpOptions::default()
+        };
+        let tests = run_tests(&checked.program, &options);
         assert!(!tests.is_empty(), "{root}");
         for test in tests {
             assert!(

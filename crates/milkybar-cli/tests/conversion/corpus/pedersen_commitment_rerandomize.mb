@@ -1,0 +1,42 @@
+// Ground truth (derived by hand, independent generators G, H):
+//   Alice commits C = x*G + r*H with secret x and fresh blinding r, sends C, then opens
+//   (x, r); Bob verifies C == x*G + r*H. No trusted copy of C exists.
+//   Expected verdict — secrecy Alice.x / Alice.r: VIOLATED. The opening explicitly reveals
+//     both values (and Bob accepts the plaintext opening).
+//   Expected verdict — agreement Bob accepts with Alice on { C, x, r }: VIOLATED. Pedersen
+//     commitments are rerandomizable: the attacker adds G to C and 1 to x (for any known
+//     scalar s: C -> C + s*G, x -> x + s). Bob checks (x+1)*G + r*H == C + G, so he accepts
+//     a commitment/opening pair that differs from Alice's session. (A simpler substitution
+//     C=0, x=0, r=0 also verifies because Bob has no trusted commitment.)
+//   Expected engine: check accepts; secrecy VIOLATED (x2); agreement VIOLATED (the per-slot
+//     Offset choices C->C+G, x->x+1 exist; Identity also yields 0,0,0).
+protocol PedersenCommitmentRerandomize {
+    group G = Ristretto255;
+    group H = Ristretto255;
+
+    role Alice {
+        secret x = random(Scalar);
+        nonce r = random(Scalar);
+        public C = x * G + r * H;
+    }
+
+    role Bob {}
+
+    step commit {
+        Alice -> Bob: C;
+    }
+
+    step open {
+        reveal Alice -> Bob: x, r;
+    }
+
+    verify Bob {
+        assert C == x * G + r * H;
+    }
+
+    threat { sessions Alice = 1, Bob = 1; network active; }
+
+    goal secrecy Alice.x;
+    goal secrecy Alice.r;
+    goal agreement Bob accepts with Alice on { C, x, r };
+}

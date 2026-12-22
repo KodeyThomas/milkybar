@@ -36,13 +36,19 @@ Assert what the case expects, on the interpreter and the VM if the program runs.
 | placement | [milkybar-lang/tests/preview_setup.rs](../../crates/milkybar-lang/tests/preview_setup.rs) |
 | goals | [milkybar-lang/tests/preview_goals.rs](../../crates/milkybar-lang/tests/preview_goals.rs) |
 | group | [milkybar-lang/tests/preview_group.rs](../../crates/milkybar-lang/tests/preview_group.rs) |
+| hashes | [milkybar-lang/tests/preview_hash.rs](../../crates/milkybar-lang/tests/preview_hash.rs) |
+| counters | [milkybar-lang/tests/preview_state.rs](../../crates/milkybar-lang/tests/preview_state.rs) |
+| state | [milkybar-proto/tests/state.rs](../../crates/milkybar-proto/tests/state.rs), several sessions of a protocol on the interpreter and on the VM |
+| digests | [milkybar-proto/tests/hash.rs](../../crates/milkybar-proto/tests/hash.rs), every session on the interpreter and on the VM under two profiles |
 | generics | [milkybar-lang/tests/generics.rs](../../crates/milkybar-lang/tests/generics.rs) |
 | traits | [milkybar-lang/tests/traits.rs](../../crates/milkybar-lang/tests/traits.rs) |
 | dispatch | [milkybar-proto/tests/traits.rs](../../crates/milkybar-proto/tests/traits.rs), every test and session on the interpreter and on the VM |
 | linear | [milkybar-proto/tests/linear.rs](../../crates/milkybar-proto/tests/linear.rs), every test and session on the interpreter and on the VM |
+| rational | [milkybar-proto/tests/rational.rs](../../crates/milkybar-proto/tests/rational.rs), every test and session on the interpreter and on the VM |
 | polynomial | [milkybar-proto/tests/polynomial.rs](../../crates/milkybar-proto/tests/polynomial.rs), every test and session on the interpreter and on the VM |
 | residue | [milkybar-proto/tests/residue.rs](../../crates/milkybar-proto/tests/residue.rs), every test and session on the interpreter and on the VM |
 | quotient | [milkybar-proto/tests/quotient.rs](../../crates/milkybar-proto/tests/quotient.rs), every test and session on the interpreter and on the VM |
+| curve | [milkybar-proto/tests/curve.rs](../../crates/milkybar-proto/tests/curve.rs), every test and session on the interpreter and on the VM |
 | wide | [milkybar-lang/tests/wide.rs](../../crates/milkybar-lang/tests/wide.rs) |
 | wide_fields | [milkybar-lower/tests/wide_fields.rs](../../crates/milkybar-lower/tests/wide_fields.rs), every function on the interpreter and on the VM |
 | plan | [milkybar-proto/tests/plan.rs](../../crates/milkybar-proto/tests/plan.rs) |
@@ -52,11 +58,14 @@ Assert what the case expects, on the interpreter and the VM if the program runs.
 | releases | [milkybar-proto/tests/secrecy_messages.rs](../../crates/milkybar-proto/tests/secrecy_messages.rs), most programs also in the legacy frontend, with the same codes and sites |
 | engine | [milkybar-proto/tests/goals.rs](../../crates/milkybar-proto/tests/goals.rs), the engine on the input of a unified program |
 | messages | [milkybar-proto/tests/variants.rs](../../crates/milkybar-proto/tests/variants.rs), every session on the interpreter and on the VM |
+| events | [milkybar-proto/tests/events.rs](../../crates/milkybar-proto/tests/events.rs), every run twice on the interpreter and on the VM under two profiles |
 | slots | [milkybar-proto/tests/option_arrays.rs](../../crates/milkybar-proto/tests/option_arrays.rs), every session on the interpreter and on the VM |
 | vectors | [milkybar-proto/tests/vectors.rs](../../crates/milkybar-proto/tests/vectors.rs), every test and session on the interpreter and on the VM |
 | cli | [milkybar-cli/tests/unified_cli.rs](../../crates/milkybar-cli/tests/unified_cli.rs), the built command |
+| scan | [milkybar-cli/tests/scan_cli.rs](../../crates/milkybar-cli/tests/scan_cli.rs), the built command, some programs also in the legacy frontend, with the same output |
 | draws | [milkybar-cli/tests/wide_draws_cli.rs](../../crates/milkybar-cli/tests/wide_draws_cli.rs), a source and its build through the built command |
 | project | [milkybar-cli/tests/unified/project.rs](../../crates/milkybar-cli/tests/unified/project.rs), the built command |
+| reports | [milkybar-cli/tests/unified/diagnostics.rs](../../crates/milkybar-cli/tests/unified/diagnostics.rs), the built command with JSON, in a pipe and on a terminal |
 | roots | [milkybar-cli/tests/unified_roots.rs](../../crates/milkybar-cli/tests/unified_roots.rs), a converted protocol against its legacy plan, and every session on the interpreter and on the VM |
 | bundle | [milkybar-cli/src/unified/bundle.rs](../../crates/milkybar-cli/src/unified/bundle.rs) |
 | lsp | [milkybar-cli/src/lsp/tests.rs](../../crates/milkybar-cli/src/lsp/tests.rs) |
@@ -77,16 +86,23 @@ Assert what the case expects, on the interpreter and the VM if the program runs.
 | C07 | check `c07_a_skipped_helper_is_type_checked`, check `c07_skipped_rejecting_helper_is_checked_and_not_called`, direct `c07_a_role_skips_or_reaches_an_assertion_in_a_function`, cli `c07_a_skipped_call_does_not_reject` (both engines) | |
 | C08 | direct `c08_a_false_rule_fails_the_test_and_the_verification`, cli `c08_a_false_rule_fails_the_test_and_the_verification_separately`, script | |
 | C09 | direct `c09_an_invalid_boolean_rejects_and_an_absent_one_blocks` | |
+| C10 | state `c10_a_rejected_entry_keeps_the_last_commit_and_sends_nothing`, events `c10_a_rejected_entry_commits_neither_its_update_nor_its_message` (two dispatches of a handler) | |
 | C11 | types `c11_a_distinct_type_is_not_another_one_with_the_same_storage`, typed `c11_a_received_distinct_value_is_not_another_type` | |
 | C12 | typed `c12_a_constant_overflow_is_an_error_and_a_wrapping_one_is_zero` | |
 | C13 | traits `c13_an_empty_sum_calls_zero_once`, dispatch `c13_c32_one_sum_serves_every_implementation` | |
+| C14 | events `c14_simultaneous_events_run_in_the_order_of_the_input` | |
 | C15 | cli `c15_only_a_complete_enumeration_is_exhaustive` (both engines) | |
 | C16 | cli `c16_a_false_assertion_reports_its_input_and_site` (both engines), cli `c16_a_false_postcondition_reports_its_input_and_return` (both engines, with and without contracts) | |
+| C17 | state `c17_the_third_session_of_quota_gets_nothing`, cli `c17_quota_passes_its_test_and_its_property_for_every_input` | |
+| C18 | counters `c18_a_module_function_reads_no_field_of_a_role` | |
 | C19 | direct `c19_a_changed_delivery_rejects_without_failing_the_test` | |
+| C24 | events `c24_now_is_the_tick_of_the_event_in_the_whole_handler` (the time is read in the handler itself) | The helper with `effects(time)` |
 | C25 | typed `c25_a_structure_is_its_fields_in_declaration_order` | |
 | C27 | fields `c27_a_field_wraps_and_a_literal_must_be_canonical`, typed `c27_a_field_wraps_on_the_interpreter_and_the_vm` | |
 | C28 | residue `c28_a_sum_of_hours_wraps_and_two_moduli_do_not_mix` | |
 | C29 | residue `c29_a_residue_has_no_division` | |
+| C30 | rational `c30_a_fraction_has_one_form` | |
+| C31 | rational `c31_a_result_is_exact_whatever_width_it_needs` | |
 | C32 | dispatch `c13_c32_one_sum_serves_every_implementation` | |
 | C33 | linear `c33_a_matrix_applies_to_a_vector_with_one_coordinate_for_each_column` | |
 | C34 | linear `c34_an_empty_sum_is_zero_and_an_empty_shape_has_no_cells` | |
@@ -95,6 +111,7 @@ Assert what the case expects, on the interpreter and the VM if the program runs.
 | C37 | cli `c37_excluded_inputs_count_towards_the_case_limit` (both engines) | |
 | C38 | cli `c38_without_its_filter_the_property_traps_at_sixteen` (both engines) | |
 | C39 | cli `c39_an_interface_property_covers_every_value_of_a_field` (both engines) | |
+| C40 | events `c40_the_worker_replays_its_four_events` | |
 | C41 | variants `c41_a_match_without_an_arm_names_the_variant` | |
 | C42 | cli `c42_a_wrong_shape_names_both_dimensions_and_the_matrix` | |
 | C43 | wide `c43_a_native_width_is_an_alias_and_other_widths_are_checked`, cli `c43_c44_c46_wide_integers_pass_through_all_four_commands` | |
@@ -112,18 +129,23 @@ Assert what the case expects, on the interpreter and the VM if the program runs.
 | C62 | cli `c62_an_unknown_or_inconsistent_build_never_runs` | |
 | C63 | statements `c63_an_array_length_outside_usize_is_rejected`, generics `c63_a_nat_is_exact_and_takes_the_type_of_its_context`, residue `c63_a_wide_integer_is_reduced_modulo_two_to_the_sixty_four` | |
 | C64 | generics `c64_sizes_are_compared_at_the_definition`, generics `c64_sizes_beside_a_type_parameter_are_compared_at_the_definition`, polynomial `c64_a_generic_product_is_compared_at_its_definition` | |
-| C65 | traits `c65_a_module_needs_the_group_that_its_trait_requires`, dispatch `c65_the_group_of_the_schnorr_program_works_by_named_calls` | The change to the whole program, which needs `Group` and `Codec` |
+| C65 | traits `c65_a_module_needs_the_group_that_its_trait_requires`, dispatch `c65_the_group_of_the_schnorr_program_works_by_named_calls`, curve `c65_a_module_of_the_schnorr_program_needs_its_additive_group` | |
 | C66 | traits `c66_two_implementations_may_not_fit_one_type` | |
 | C67 | traits `c67_growing_instances_stop_at_the_nesting_limit`, dispatch `c67_traits_nest_and_an_opaque_type_compares_through_equal` | |
-| C68 | traits `c68_an_operator_needs_its_interface_at_the_definition`, dispatch `c68_the_schnorr_program_checks_with_operators` | The whole program, whose `Group` and `Codec` come from the library |
+| C68 | traits `c68_an_operator_needs_its_interface_at_the_definition`, dispatch `c68_the_schnorr_program_checks_with_operators`, curve `c68_the_schnorr_program_over_a_declared_group_runs` | |
 | C69 | traits `c69_an_opaque_type_has_no_equality_of_its_own` | |
 | C70 | quotient `c70_an_extension_field_divides_and_a_split_modulus_does_not` | |
+| C71 | curve `c71_a_point_is_on_its_curve_and_in_its_subgroup` | |
+| C72 | cli `c72_a_pairing_equation_holds_and_the_pairing_is_bilinear` (both engines) | |
+| C73 | curve `c73_an_imported_group_sends_the_bytes_of_its_group_line` (both curves) | |
 | C74 | wide `c74_a_named_field_may_have_a_modulus_above_256_bits`, wide `a_wide_modulus_needs_evidence_and_room` (the limit), cli `c45_the_profile_decides_the_widest_integer` (the limit), typed `c74_c77_a_wide_field_value_has_one_encoding`, residue `c74_a_result_is_exact_whatever_width_it_needs`, residue `c74_the_profile_limits_the_modulus_and_no_product_needs_more`, residue `c74_c77_a_residue_has_one_encoding` | |
 | C75 | residue `c75_values_of_two_runtime_moduli_do_not_mix` | |
 | C76 | quotient `c76_bytes_of_gf_256_have_an_inverse_and_not_every_modulus_gives_a_field` | |
-| C77 | typed `c77_a_field_value_has_one_encoding`, typed `c74_c77_a_wide_field_value_has_one_encoding`, residue `c74_c77_a_residue_has_one_encoding`, linear `c77_a_message_holds_the_elements_in_row_major_order`, polynomial `c77_a_polynomial_is_its_coefficients_in_ascending_power`, quotient `c77_a_binary_element_is_its_stored_integer` | The row for fractions |
-| C79 | quotient `c79_ring_lwe_recovers_the_bits_and_sends_eight_bytes` | The call of `Ciphertext::encode`, which needs a `Codec` for structures |
-| C83 | slots `c83_an_asserting_receiver_rejects_a_duplicate_and_a_tolerating_one_keeps_the_first` (two steps of a sequential role, with the member index in a message) | Handlers, the sender index of a role family, and persistent slots with the indexed `set` |
+| C77 | typed `c77_a_field_value_has_one_encoding`, typed `c74_c77_a_wide_field_value_has_one_encoding`, residue `c74_c77_a_residue_has_one_encoding`, linear `c77_a_message_holds_the_elements_in_row_major_order`, polynomial `c77_a_polynomial_is_its_coefficients_in_ascending_power`, quotient `c77_a_binary_element_is_its_stored_integer`, rational `c77_a_fraction_is_its_numerator_and_its_denominator` | |
+| C78 | curve `c78_an_opaque_value_is_read_by_its_module_and_written_back` | |
+| C79 | quotient `c79_ring_lwe_recovers_the_bits_and_sends_eight_bytes` | |
+| C83 | slots `c83_an_asserting_receiver_rejects_a_duplicate_and_a_tolerating_one_keeps_the_first` (two steps of a sequential role, with the member index in a message), state `c83_a_persistent_slot_is_set_by_its_index` (two sessions), events `c83_a_handler_sets_a_persistent_slot_by_its_index` (two dispatches of a handler) | The sender index of a role family |
+| C84 | events `c84_a_rejected_handler_keeps_only_the_draws_it_made` | |
 | C90 | labels `c90_a_label_in_every_position_reaches_the_program`, labels `both_frontends_report_the_same_misplaced_labels_and_reasons` | |
 | C91 | labels `c91_every_sink_is_reported_directly_and_through_an_imported_function`, labels `c91_c94_labels_cross_an_import`, labels `e10_the_comparison_and_each_change_to_it`, variants `c91_the_subject_of_a_match_is_a_sink` | |
 | C92 | labels `c92_labels_follow_fields_elements_and_loops`, labels `e9_each_position_enforces_its_label` (an inner block with the same name) | |
@@ -134,28 +156,43 @@ Assert what the case expects, on the interpreter and the VM if the program runs.
 | C97 | typed `c97_field_functions_agree_on_the_interpreter_and_the_vm`, labels `c91_every_sink_is_reported_directly_and_through_an_imported_function` (the secret operand) | |
 | C98 | buffers `c98_the_frames_test_and_each_change_to_it`, buffers `x12_a_copy_and_a_slice_never_alias_their_source`, typed `c98_buffers_agree_on_the_interpreter_and_the_vm` | |
 | C99 | buffers `c99_a_literal_takes_its_type_from_the_context_only`, buffers `r6_a_role_neither_sends_nor_draws_a_buffer` | |
+| C100 | events `c100_a_field_draw_of_a_handler_reads_its_own_slots` (in a handler and in the setup) | |
 | C101 | releases `c101_a_value_that_needs_a_release_is_not_sent_without_one`, cli `c101_a_product_with_a_received_point_needs_a_release` | |
-| C102 | releases `c102_a_nonce_masks_one_binding` | The commitments, which need `hash` |
+| C102 | releases `c102_a_nonce_masks_one_binding`, releases `c102_a_nonce_blinds_one_commitment` | |
 | C103 | releases `c103_a_role_level_nonce_masks_a_value_in_one_session_only` | |
-| C104 | releases `c104_a_reveal_never_opens_a_mask` | `hash("t", k)` and the commitment with two nonces |
-| C105 | releases `c105_a_nonce_is_exactly_one_draw`, placement `c105_a_misplaced_draw_is_reported_at_the_site_k1_names` | |
+| C104 | releases `c104_a_reveal_never_opens_a_mask`, releases `c104_a_reveal_never_opens_another_nonce` | |
+| C105 | releases `c105_a_nonce_is_exactly_one_draw`, placement `c105_a_misplaced_draw_is_reported_at_the_site_k1_names`, scan `c105_a_misplaced_draw_is_analysed_where_it_is_written` | |
 | C106 | releases `c106_a_product_with_a_guessable_scalar_is_a_warning` | |
-| C107 | releases `c107_a_reveal_without_need_is_a_warning` | M0507 and M0508, which need `hash`, and the AEAD nonce |
+| C107 | releases `c107_a_reveal_without_need_is_a_warning`, releases `c107_a_hash_of_a_secret_is_a_warning` | The AEAD nonce |
 | C108 | releases `c108_a_refused_value_is_refused_at_each_send` | The function `pk` |
-| C109 | releases `c109_the_screen_protocol_and_its_changes`, cli `c109_the_screen_protocol_runs_with_its_release_only` | The goal and its `scan` |
+| C109 | releases `c109_the_screen_protocol_and_its_changes`, cli `c109_the_screen_protocol_runs_with_its_release_only`, scan `c109_a_construct_without_an_engine_input_is_named_and_decides_no_goal` | |
 | C110 | releases `c110_a_release_in_a_function_permits_no_send`, placement `c110_a_label_inside_a_statement_is_unsupported`, cli `c110_a_release_in_a_function_and_a_nested_nonce` | |
 | C111 | cli `c111_diffie_hellman_passes_fails_and_does_not_run`, cli `c111_a_global_check_passes_fails_or_does_not_run`, direct `a_global_check_reads_every_type_and_secrets_on_both_engines` | |
 | C112 | group `c112_names_in_diffie_hellman_keep_their_sites`, shapes `c112_names_in_and_outside_a_global_check`, cli `c112_c114_a_goal_needs_its_own_acceptance_condition` | |
-| C113 | cli `c113_a_protocol_without_steps_runs_its_setup_and_its_checks`, roots `c113_c114_a_converted_protocol_keeps_its_verification` | The three examples and their verdicts |
-| C114 | roots `c113_c114_a_converted_protocol_keeps_its_verification`, shapes `empty_blocks_stay_in_the_checked_protocol`, cli `c112_c114_a_goal_needs_its_own_acceptance_condition` (M0802) | The five examples and their verdicts |
+| C113 | cli `c113_a_protocol_without_steps_runs_its_setup_and_its_checks`, roots `c113_c114_a_converted_protocol_keeps_its_verification`, scan `c113_c114_the_converted_shapes_keep_their_verdicts` | |
+| C114 | roots `c113_c114_a_converted_protocol_keeps_its_verification`, shapes `empty_blocks_stay_in_the_checked_protocol`, cli `c112_c114_a_goal_needs_its_own_acceptance_condition` (M0802), scan `c113_c114_the_converted_shapes_keep_their_verdicts` | |
 | C115 | goals `c115_a_declaration_that_the_grammar_lacks_is_refused_at_its_word` | |
 | C116 | goals `c116_a_setting_that_can_be_given_once_is_not_given_twice` | |
 | C117 | goals `c117_every_name_is_resolved_without_a_scan` | |
 | C118 | goals `c118_a_goal_that_cannot_be_checked_is_an_error_of_check` | |
-| C119 | engine `c119_the_engine_input_of_login_has_the_verdicts_of_j7` | `scan` itself |
-| C122 | goals `c122_the_condition_of_never_follows_the_global_check`, engine `c122_a_goal_without_an_analysis_leaves_the_others_their_verdicts` | `scan` itself |
+| C119 | engine `c119_the_engine_input_of_login_has_the_verdicts_of_j7`, scan `c119_login_and_its_changes_have_the_verdicts_of_j7` | |
+| C120 | scan `c120_secrecy_judges_what_a_role_binds_whether_or_not_it_is_sent` | |
+| C121 | scan `c121_an_agreement_with_a_peer_of_fewer_sessions_never_holds` | Notice, which needs `mac` and `psk` |
+| C122 | goals `c122_the_condition_of_never_follows_the_global_check`, engine `c122_a_goal_without_an_analysis_leaves_the_others_their_verdicts`, scan `c122_a_goal_without_an_analysis_is_unsupported_and_keeps_its_place` | |
 | C123 | releases `c123_a_role_without_a_session_count_has_the_largest_one` | |
-| C124 | cli `c124_goals_change_no_run_and_a_build_records_them` | The `scan` of a program without goals |
+| C124 | cli `c124_goals_change_no_run_and_a_build_records_them`, scan `c124_a_protocol_without_goals_gets_no_verdict_and_no_success` | |
+| C125 | engine `c125_a_timed_corruption_reveals_what_the_role_held`, scan `c125_a_timed_compromise_takes_effect_after_its_step` | |
+| C126 | engine `c126_the_engine_input_of_rekey_has_the_verdicts_of_j10`, scan `c126_rekey_and_its_changes_have_the_verdicts_of_j10` | |
+| C127 | goals `c127_a_value_held_before_the_corruption_cannot_heal` | |
+| C128 | engine `c128_a_delivery_after_the_moment_leaves_a_goal_undecided`, scan `c128_a_delivery_after_the_compromise_leaves_a_goal_unknown` | |
+| C129 | engine `c129_healing_is_undecided_when_sessions_overlap`, cli `a_build_refuses_a_declaration_that_its_manifest_cannot_record`, scan `c129_healing_is_unknown_when_sessions_overlap` | |
+| C130 | digests `c130_the_suite_of_a_protocol_gives_its_digest` | |
+| C131 | hashes `c131_a_wrong_call_or_declaration_is_an_error_at_the_part_at_fault` | |
+| C132 | digests `c132_a_join_is_one_operand` | The `M.Key` |
+| C133 | digests `c133_a_scalar_digest_joins_two_counters` | |
+| C134 | hashes `c134_a_scalar_needs_a_group_and_a_test_has_no_suite` | |
+| C144 | counters `c144_a_counter_has_few_operations_and_needs_no_group`, state `c144_a_counter_is_eight_bytes_with_its_own_tag_in_a_hash` | |
+| C145 | state `c145_a_counter_at_its_maximum_rejects_the_entry`, state `c145_a_forged_message_leaves_the_counter_for_a_genuine_one` (a signed message, not a ciphertext) | The forged `ct` of the `aead` |
 | C146 | typed `c146_every_signed_width_has_the_same_edges_in_constants_and_at_run_time` | |
 | C147 | typed `c147_a_signed_integer_is_its_twos_complement_in_messages_and_state`, typed `c147_every_payload_of_the_right_length_is_a_signed_value`, setup `a_signed_draw_is_the_signed_value_of_its_bytes`, cli `c147_signed_integers_pass_through_all_four_commands` | |
 | C148 | typed `c148_a_field_draw_reduces_sixteen_more_bytes_than_its_encoding`, draws `c148_a_seeded_run_gives_each_draw_the_next_bytes_that_it_reads` | |
@@ -175,13 +212,15 @@ Assert what the case expects, on the interpreter and the VM if the program runs.
 | C161 | check `c161_a_carriage_return_needs_a_line_feed`, cli `c161_only_unified_commands_reject_a_lone_carriage_return` | |
 | C168 | placement `c168_a_statement_draws_under_constant_bounds`, setup `c168_a_skipped_draw_takes_nothing_from_the_stream`, setup `c168_a_rejected_entry_keeps_only_the_draws_it_made`, cli `c168_a_loop_draws_what_the_same_bindings_draw` | |
 | C169 | placement `c169_a_send_stands_directly_in_its_step` | |
+| C170 | reports `d4_1_a_failure_in_an_import_names_every_open_call` (both engines), reports `d4_2_a_role_block_and_both_checks_name_their_call`, reports `d4_2_an_event_handler_names_its_call`, reports `d4_3_a_generic_function_names_the_call_of_its_instance` (both engines), reports `d4_4_an_operator_relates_its_implementation_before_the_calls` (both engines), reports `d4_5_a_contract_relates_the_call_or_return_it_judges_first` (both engines), reports `d4_6_a_property_relates_its_declaration_before_the_call_and_hides_a_secret` (both engines), reports `d4_7_gas_relates_no_call_and_memory_relates_its_calls` (both engines), reports `d4_9_the_stream_is_the_same_in_a_pipe_and_on_a_terminal` (both engines) | |
+| C171 | reports `d4_8_a_type_mismatch_relates_the_declaration_of_each_type` | |
 | C160 | messages `c160_option_and_result_have_fixed_indices` | |
 | C162 | vectors `c162_a_vector_grows_to_its_capacity_and_no_further`, vectors `c162_an_index_from_the_length_on_traps` | |
 | C163 | vectors `c163_a_vector_is_its_count_and_that_many_elements`, vectors `c163_a_wrong_count_rejects_before_the_receiver_computes` | |
 | C164 | traits `c164_a_name_finds_the_functions_that_its_module_may_use`, traits `c164_the_signature_and_the_type_of_an_implementation_are_checked` | |
 | C165 | traits `c165_only_its_module_sees_inside_an_opaque_type` | |
 
-C09 and C19 replace a delivery in process, because the preview `run` has no option to change one. The stream reader for C57 to C59 is the test suite's own, because no command reads a stream.
+C09 and C19 replace a delivery in process, because the preview `run` has no option to change one. C10, C17 and C145 run their sessions in process, because `run` has no option for more than one. The stream reader for C57 to C59 is the test suite's own, because no command reads a stream.
 
 ## Waiting
 
@@ -189,14 +228,8 @@ A case is listed once, at the first thing it needs. The stages are those of the 
 
 | Waits for | Stage | Cases |
 |---|---|---|
-| Rational numbers | A8 | C30, C31, C77 |
-| Groups and pairings | A13 | C65, C68, C71–C73, C78, C79 |
-| State and effects | B5, R1 State | C10, C17, C18, C20–C23, C26, C144, C145 |
-| Handlers | B7 | C14, C24, C40, C84, C100 |
+| Role helpers | B5 | C20–C24, C26 |
 | Role families | B8, B9 | C47–C52, C80–C83, C85–C89 |
-| Scan of a unified root | R1 Scan | C109, C113, C114, C119–C122, C124 |
-| Timed goals | R1 Timed | C125–C129 |
 | Helpers | R1 | C108 |
-| Hash | R1 | C102, C104, C107, C130–C134 |
-| Symmetric | R1 | C135–C140 |
+| Symmetric | R1 | C107, C121, C132, C135–C140, C145 |
 | Asymmetric | R1 | C141–C143 |

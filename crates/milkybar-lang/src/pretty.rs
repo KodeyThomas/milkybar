@@ -464,6 +464,21 @@ impl Writer<'_> {
             ir::Expr::ArrayRepeat { element, count, .. } => {
                 format!("[{}; {}]", self.expr(element), count)
             }
+            ir::Expr::Builtin {
+                builtin: ir::Builtin::Hash,
+                args,
+                ty,
+                ..
+            } => {
+                let name = if ty.is_field() { "hash_scalar" } else { "hash" };
+                let args = args.iter().enumerate().map(|(i, arg)| match arg {
+                    ir::Expr::Bytes { value, .. } if i == 0 => {
+                        format!("{:?}", String::from_utf8_lossy(value))
+                    }
+                    _ => self.expr(arg),
+                });
+                format!("{name}({})", args.collect::<Vec<_>>().join(", "))
+            }
             ir::Expr::Builtin { builtin, args, .. } => {
                 let args: Vec<String> = args.iter().map(|a| self.expr(a)).collect();
                 let name = match builtin {
@@ -514,7 +529,7 @@ impl Writer<'_> {
     }
 }
 
-fn unop_str(op: UnOp) -> &'static str {
+pub fn unop_str(op: UnOp) -> &'static str {
     match op {
         UnOp::Not => "!",
         UnOp::BitNot => "~",
@@ -522,7 +537,7 @@ fn unop_str(op: UnOp) -> &'static str {
     }
 }
 
-pub(crate) fn binop_str(op: BinOp) -> &'static str {
+pub fn binop_str(op: BinOp) -> &'static str {
     match op {
         BinOp::Add => "+",
         BinOp::Sub => "-",

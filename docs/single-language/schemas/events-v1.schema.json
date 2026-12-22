@@ -1,0 +1,52 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "Milkybar event list v1",
+  "type": "object",
+  "required": ["format", "events"],
+  "properties": {
+    "format": { "const": "milkybar-events-1" },
+    "events": {
+      "type": "array",
+      "items": {
+        "oneOf": [
+          { "$ref": "#/$defs/timeout" },
+          { "$ref": "#/$defs/delivery" }
+        ]
+      }
+    }
+  },
+  "additionalProperties": false,
+  "$defs": {
+    "tick": {
+      "type": "integer",
+      "minimum": 0,
+      "maximum": 18446744073709551615
+    },
+    "timeout": {
+      "type": "object",
+      "required": ["tick", "to", "on"],
+      "properties": {
+        "tick": { "$ref": "#/$defs/tick" },
+        "to": { "type": "string" },
+        "on": { "const": "timeout" }
+      },
+      "additionalProperties": false
+    },
+    "delivery": {
+      "type": "object",
+      "required": ["tick", "to", "on", "from", "type", "payload"],
+      "properties": {
+        "tick": { "$ref": "#/$defs/tick" },
+        "to": { "type": "string" },
+        "on": { "const": "receive" },
+        "from": { "type": "string" },
+        "type": { "type": "string" },
+        "payload": {
+          "type": "string",
+          "pattern": "^([0-9A-Fa-f]{2})*$"
+        }
+      },
+      "additionalProperties": false
+    }
+  }
+}

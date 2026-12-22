@@ -2,12 +2,6 @@ pub trait Equal {
     fn equal(a: Self, b: Self) -> bool;
 }
 
-pub trait Codec {
-    const SIZE: usize;
-    fn encode(value: Self) -> Option<[u8; Self::SIZE]>;
-    fn decode(wire: [u8; Self::SIZE]) -> Option<Self>;
-}
-
 pub trait Additive {
     fn zero() -> Self;
     fn add(a: Self, b: Self) -> Self;
@@ -38,11 +32,32 @@ pub trait Module: AdditiveGroup {
     fn scale(k: Self::Scalar, x: Self) -> Self;
 }
 
+pub trait Group: Module<Scalar: PrimeField> + Equal {
+    fn generator() -> Self;
+}
+
+pub trait Pairing {
+    type Scalar: PrimeField;
+    type G1: Group<Scalar = Self::Scalar>;
+    type G2: Group<Scalar = Self::Scalar>;
+    type GT: Group<Scalar = Self::Scalar>;
+    fn pair(p: Self::G1, q: Self::G2) -> Self::GT;
+}
+
+pub trait Codec {
+    const SIZE: usize;
+    fn encode(value: Self) -> Option<[u8; Self::SIZE]>;
+    fn decode(wire: [u8; Self::SIZE]) -> Option<Self>;
+}
+
 pub enum ArithmeticError {
     InvalidModulus,
     NotCanonical,
     ModulusMismatch,
-    NotInvertible
+    NotInvertible,
+    ZeroDenominator,
+    DivisionByZero,
+    OutOfRange
 }
 
 impl<const B: usize> Additive for UInt<B> {
@@ -130,6 +145,12 @@ impl PrimeField for field {
     }
 }
 
+trait ByteOrder {
+    const LITTLE_ENDIAN: usize;
+}
+
+impl ByteOrder for field {}
+
 impl Codec for bool {
     const SIZE: usize = 1;
     fn encode(value: Self) -> Option<[u8; Self::SIZE]> {
@@ -146,43 +167,146 @@ impl Codec for bool {
 impl<const B: usize> Codec for UInt<B> {
     const SIZE: usize = B / 8;
     fn encode(value: Self) -> Option<[u8; Self::SIZE]> {
-        let mut wire = [0u8; Self::SIZE];
-        for i in 0..Self::SIZE {
-            wire[i] = ((value >> 8 * (Self::SIZE - 1 - i)) & 255) as u8;
-        }
-        return Option::Some(wire);
+        return Option::Some(bytes_of::<B, B / 8>(value));
     }
     fn decode(wire: [u8; Self::SIZE]) -> Option<Self> {
-        let mut value: Self = 0;
-        for i in 0..Self::SIZE {
-            value = value << 8 | wire[i] as Self;
-        }
-        return Option::Some(value);
+        return Option::Some(integer_of::<B, B / 8>(wire));
     }
 }
 
 impl<const B: usize> Codec for Int<B> {
     const SIZE: usize = B / 8;
     fn encode(value: Self) -> Option<[u8; Self::SIZE]> {
-        if value < 0 {
-            return Codec::encode(~(-(value + 1) as UInt<B>));
+        let mut least: Int<B> = 1;
+        for i in 1..B {
+            least = least +% least;
         }
-        return Codec::encode(value as UInt<B>);
+        let mut bits = (value < 0) as UInt<B>;
+        let mut rest = value +% ((value < 0) as Int<B>) *% least;
+        let mut place = least / -2;
+        for i in 1..B {
+            bits = (bits << 1) | ((rest >= place) as UInt<B>);
+            rest = rest -% ((rest >= place) as Int<B>) *% place;
+            place = place / 2;
+        }
+        return Option::Some(bytes_of::<B, B / 8>(bits));
     }
     fn decode(wire: [u8; Self::SIZE]) -> Option<Self> {
-        let bits: Option<UInt<B>> = Codec::decode(wire);
-        return match bits {
-            Option::Some(bits) => Option::Some(signed(bits)),
-            Option::None => Option::None,
-        };
+        let bits = integer_of::<B, B / 8>(wire);
+        let mut value: Int<B> = 0;
+        for i in 0..B {
+            value = value +% value +% (((bits >> (B - 1 - i)) & 1 == 1) as Int<B>);
+        }
+        return Option::Some(value);
     }
 }
 
-fn signed<const B: usize>(bits: UInt<B>) -> Int<B> {
-    if bits >> (B - 1) == 1 {
-        return -(~bits as Int<B>) - 1;
+impl Codec for field {
+    const SIZE: usize = (bit_len(Self::MODULUS - 1) + 7) / 8;
+    fn encode(value: Self) -> Option<[u8; Self::SIZE]> {
+        if Self::LITTLE_ENDIAN == 1 {
+            return Option::Some(to_le_bytes(value));
+        }
+        return Option::Some(to_be_bytes(value));
     }
-    return bits as Int<B>;
+    fn decode(wire: [u8; Self::SIZE]) -> Option<Self> {
+        let mut read = Self::from_be_bytes(wire);
+        if Self::LITTLE_ENDIAN == 1 {
+            read = Self::from_le_bytes(wire);
+        }
+        if read.ok {
+            return Option::Some(read.v);
+        }
+        return Option::None;
+    }
+}
+
+impl<const N: usize> Codec for Bytes<N> {
+    const SIZE: usize = N;
+    fn encode(value: Self) -> Option<[u8; Self::SIZE]> {
+        return Option::Some(content(value));
+    }
+    fn decode(wire: [u8; Self::SIZE]) -> Option<Self> {
+        return Option::Some(Bytes(wire));
+    }
+}
+
+struct Encoded<const N: usize> {
+    ok: bool,
+    v: [u8; N]
+}
+
+struct Decoded<T> {
+    ok: bool,
+    v: T
+}
+
+fn encoded<T: Codec>(value: T) -> Encoded<T::SIZE> {
+    let wire = T::encode(value);
+    return Encoded {
+        ok: match wire {
+            Option::Some(bytes) => true,
+            Option::None => false,
+        },
+        v: match wire {
+            Option::Some(bytes) => bytes,
+            Option::None => [0; T::SIZE],
+        }
+    };
+}
+
+fn decoded<T: Codec>(wire: [u8; T::SIZE], otherwise: T) -> Decoded<T> {
+    let read = T::decode(wire);
+    return Decoded {
+        ok: match read {
+            Option::Some(value) => T::encode(value) == Option::Some(wire),
+            Option::None => false,
+        },
+        v: match read {
+            Option::Some(value) => value,
+            Option::None => otherwise,
+        }
+    };
+}
+
+pub fn bytes_of<const B: usize, const N: usize>(x: UInt<B>) -> [u8; N] {
+    let mut bytes = [0u8; N];
+    for i in 0..N {
+        bytes[i] = ((x >> (8 * (N - 1 - i))) & 255) as u8;
+    }
+    return bytes;
+}
+
+pub fn integer_of<const B: usize, const N: usize>(bytes: [u8; N]) -> UInt<B> {
+    let mut x: UInt<B> = 0;
+    for i in 0..N {
+        x = x | ((bytes[i] as UInt<B>) << (8 * (N - 1 - i)));
+    }
+    return x;
+}
+
+pub fn multiply<T: Additive, const B: usize>(k: UInt<B>, x: T) -> T {
+    let mut acc = T::zero();
+    for i in 0..B {
+        acc = acc + acc;
+        let next = acc + x;
+        if (k >> (B - 1 - i)) & 1 == 1 {
+            acc = next;
+        }
+    }
+    return acc;
+}
+
+pub fn power<T: Semiring, const B: usize>(x: T, k: UInt<B>) -> T {
+    let mut acc = T::one();
+    for i in 0..B {
+        acc = acc * acc;
+        let next = acc * x;
+        if (k >> (B - 1 - i)) & 1 == 1 {
+            acc = next;
+        }
+    }
+    return acc;
 }
 
 fn scale_left<T: Module>(x: T, k: T::Scalar) -> T {
@@ -213,10 +337,15 @@ test "integers are checked semirings" {
     assert(i16::neg(7) == -7);
 }
 
-test "integers have the encodings of messages" {
-    assert(u16::encode(258) == Option::Some([1, 2]));
-    assert(u16::decode([1, 2]) == Option::Some(258));
-    assert(i16::encode(-2) == Option::Some([255, 254]));
-    assert(i16::decode([128, 0]) == Option::Some(-32768));
-    assert(bool::decode([2]) == Option::None);
+test "a multiple and a power take one step for each bit" {
+    assert(multiply(10u8, 7u32) == 70);
+    assert(power(3u64, 5u8) == 243);
+    assert(multiply(0u8, 7u32) == 0 && power(3u64, 0u8) == 1);
+}
+
+test "a value is read back from its bytes" {
+    assert(i16::encode(-2) == Option::Some([255u8, 254]));
+    assert(i16::decode([128u8, 1]) == Option::Some(-32767));
+    assert(u32::encode(258) == Option::Some([0u8, 0, 1, 2]));
+    assert(bool::decode([2u8]) == Option::None);
 }

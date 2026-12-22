@@ -8,11 +8,6 @@ pub struct Matrix<T, const R: usize, const C: usize> {
     rows: [[T; C]; R]
 }
 
-fn unset<T, const N: usize>() -> [T; N] {
-    let none: Vec<[T; N], 1> = Vec::empty();
-    return none.unused[0];
-}
-
 impl<T, const N: usize> Vector<T, N> {
     pub fn from_array(coords: [T; N]) -> Self {
         return Vector { coords: coords };
@@ -69,7 +64,8 @@ impl<T, const R: usize, const C: usize> Matrix<T, R, C> {
     }
 
     pub fn transpose(a: Self) -> Matrix<T, C, R> {
-        let mut rows = unset::<[T; R], C>();
+        let none: Vec<[[T; R]; C], 1> = Vec::empty();
+        let mut rows = none.unused[0];
         for i in 0..C {
             for j in 0..R {
                 rows[i][j] = a.rows[j][i];
@@ -143,91 +139,9 @@ impl<T: algebra::Ring, const R: usize, const C: usize> algebra::Module for Matri
     }
 }
 
-impl<T: algebra::Codec, const N: usize> algebra::Codec for Vector<T, N> {
-    const SIZE: usize = N * T::SIZE;
-    fn encode(value: Self) -> Option<[u8; Self::SIZE]> {
-        let mut wire = [0u8; Self::SIZE];
-        for i in 0..N {
-            let encoded = T::encode(value.coords[i]);
-            if encoded == Option::None {
-                return Option::None;
-            }
-            let part = match encoded {
-                Option::Some(part) => part,
-                Option::None => [0; T::SIZE]
-            };
-            for j in 0..T::SIZE {
-                wire[i * T::SIZE + j] = part[j];
-            }
-        }
-        return Option::Some(wire);
-    }
-    fn decode(wire: [u8; Self::SIZE]) -> Option<Self> {
-        let mut coords = unset::<T, N>();
-        for i in 0..N {
-            let mut part = [0u8; T::SIZE];
-            for j in 0..T::SIZE {
-                part[j] = wire[i * T::SIZE + j];
-            }
-            let found = T::decode(part);
-            let canonical = match found {
-                Option::Some(coord) => T::encode(coord) == Option::Some(part),
-                Option::None => false
-            };
-            if !canonical {
-                return Option::None;
-            }
-            coords[i] = match found {
-                Option::Some(coord) => coord,
-                Option::None => coords[i]
-            };
-        }
-        return Option::Some(Vector { coords: coords });
-    }
-}
-
-impl<T: algebra::Codec, const R: usize, const C: usize> algebra::Codec for Matrix<T, R, C> {
-    const SIZE: usize = R * C * T::SIZE;
-    fn encode(value: Self) -> Option<[u8; Self::SIZE]> {
-        let mut cells = unset::<T, R * C>();
-        for i in 0..R {
-            for j in 0..C {
-                cells[i * C + j] = value.rows[i][j];
-            }
-        }
-        return Vector::encode(Vector { coords: cells });
-    }
-    fn decode(wire: [u8; Self::SIZE]) -> Option<Self> {
-        let found: Option<Vector<T, R * C>> = Vector::decode(wire);
-        let blank: Vector<T, R * C> = Vector { coords: unset::<T, R * C>() };
-        let cells = match found {
-            Option::Some(cells) => cells,
-            Option::None => blank
-        };
-        let mut rows = unset::<[T; C], R>();
-        for i in 0..R {
-            for j in 0..C {
-                rows[i][j] = cells.coords[i * C + j];
-            }
-        }
-        return match found {
-            Option::Some(cells) => Option::Some(Matrix { rows: rows }),
-            Option::None => Option::None
-        };
-    }
-}
-
 test "two totals" {
     let a: Matrix<u64, 2, 3> = Matrix::from_rows([[1, 2, 3], [4, 5, 6]]);
     let x: Vector<u64, 3> = Vector::from_array([1, 0, 2]);
     let expected: Vector<u64, 2> = Vector::from_array([7, 16]);
     assert(Matrix::apply(a, x) == expected);
-}
-
-test "a payload holds the cells row by row" {
-    let a: Matrix<u16, 2, 2> = Matrix::from_rows([[1, 2], [3, 258]]);
-    assert(Matrix::encode(a) == Option::Some([0, 1, 0, 2, 0, 3, 1, 2]));
-    assert(Matrix::decode([0, 1, 0, 2, 0, 3, 1, 2]) == Option::Some(a));
-    let flags: Option<Vector<bool, 2>> = Vector::decode([1, 2]);
-    assert(flags == Option::None);
 }

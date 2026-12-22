@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Lower every lib/lang library outside unified/ and every examples/lang program, and run its `test` blocks on the
-# interpreter and on the VM (`milkybar lower run-tests`). Then run `milkybar lower ct` on every
+# interpreter and on the VM (`milkybar test --unified`). Then run `milkybar lower ct` on every
 # lib/lang function with a `secret` parameter (WS14 M6), its secrets taken from the qualifiers.
 # Exit 1 on any disagreement, lowering error, failing test, or a leak or unknown result in a
 # well-typed entry. Every library imports what it uses (WS17 M7) and runs as a root.
@@ -38,18 +38,19 @@ fi
 work=$(mktemp -d)
 trap 'rm -rf "$work"' EXIT
 # Signature tests need far more than the default budgets; neither run is a performance claim.
-budget=(--profile researcher --gas 1000000000000 --fuel 20000000000 --interp-mem 2147483648)
+budget=(--profile researcher --gas 1000000000000)
+interpreter=(--interpreter --fuel 20000000000 --mem 2147483648)
 
 failures=0
 check() {
-    local label=$1 file=$2 out
-    shift 2
-    if out=$("$bin" lower run-tests "$file" "$@" "${budget[@]}" 2>&1); then
-        echo "ok $label: $(grep '^differential:' <<<"$out")"
-        sed -nE "s|^ok: (.*) \(class .*; compiled gas ([0-9]+)\)$|$label: \1: \2|p" <<<"$out" >>"$work/gas"
+    local label=$1 file=$2 vm interpreted
+    if vm=$("$bin" test "$file" --unified "${budget[@]}" 2>&1) &&
+        interpreted=$("$bin" test "$file" --unified "${interpreter[@]}" 2>&1); then
+        echo "ok $label: VM $(tail -n 1 <<<"$vm"); interpreter $(tail -n 1 <<<"$interpreted")"
+        sed -nE "s|^ok: (.*) \(gas ([0-9]+)\)$|$label: \1: \2|p" <<<"$vm" >>"$work/gas"
     else
         echo "FAIL $label"
-        grep -vE '^(ok|profile|interpreter profile):' <<<"$out" || true
+        grep -v '^ok:' <<<"$vm${interpreted:+$'\n'$interpreted}" || true
         failures=$((failures + 1))
     fi
 }
@@ -114,7 +115,7 @@ while IFS='|' read -r flags wrapper; do
     entry=$(sed -E 's/.*fn (ct_[a-z_0-9]+)\(.*/\1/' <<<"$wrapper")
     printf '%s\n' "$wrapper" >"$work/$entry.mb"
     read -ra extra <<<"$flags"
-    if out=$("$bin" lower ct "$work/$entry.mb" --entry "$entry" "${budget[@]:0:4}" ${extra[@]+"${extra[@]}"} 2>&1); then
+    if out=$("$bin" lower ct "$work/$entry.mb" --unified --entry "$entry" "${budget[@]}" ${extra[@]+"${extra[@]}"} 2>&1); then
         classes=$(sed -nE 's/^declassified branches split the samples into ([0-9]+) classes.*/; \1 declassification classes/p' <<<"$out")
         echo "ok ct ${entry#ct_}: $(tail -n 1 <<<"$out")$classes"
     else
@@ -135,7 +136,7 @@ if [ "$gas_report" = 1 ]; then
     message=0x$(printf '61%.0s' {1..64})
     for run in "emul $work/emul.mb emul_x $scalar" "sha256-64-bytes $work/sha.mb digest $message --bytes-arg m=2"; do
         read -ra args <<<"$run"
-        gas=$("$bin" lower run "${args[1]}" --entry "${args[2]}" "${budget[@]:0:4}" --arg "${args[3]}" "${args[@]:4}" | awk '/^gas_used:/ { print $2 }')
+        gas=$("$bin" lower run "${args[1]}" --entry "${args[2]}" "${budget[@]}" --arg "${args[3]}" "${args[@]:4}" | awk '/^gas_used:/ { print $2 }')
         echo "gas ${args[0]}: ${gas:?no gas reported}"
     done
 fi

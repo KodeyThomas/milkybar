@@ -2,7 +2,6 @@ use std::env;
 use std::fs;
 use std::process;
 
-use milkybar_core::drbg::{Sha256CtrDrbg, parse_seed_arg};
 use milkybar_lang::wide::DEFAULT_INTEGER_BITS;
 use rand_core::RngCore;
 
@@ -25,6 +24,7 @@ mod lower;
 mod lsp;
 mod root;
 mod run_view;
+mod scan;
 mod style;
 mod timing;
 mod tty;
@@ -43,6 +43,9 @@ fn main() {
         }
         lsp::main();
     }
+    if cmd == "lower" {
+        return lower::lower_main(&args);
+    }
     if unified::requested(cmd, &args) {
         unified::main(cmd, &args);
     }
@@ -60,11 +63,6 @@ fn main() {
     if cmd == "explain" {
         return diag::explain_main(path);
     }
-    if cmd == "lower" {
-        lower::lower_main(&args);
-        return;
-    }
-
     if cmd == "lang" && args.operands[0] == "audit" {
         return lang_audit::audit_main(&args);
     }
@@ -76,7 +74,7 @@ fn main() {
         return vm_run::run_main(path, &args);
     }
     if cmd == "scan" {
-        return attack_cmd(path, &args);
+        scan::main(path, &args);
     }
     if cmd == "check" {
         return check_cmd(path, &args);
@@ -254,241 +252,6 @@ pub(crate) fn resolve_seed(seed: Option<[u8; 32]>) -> [u8; 32] {
     let hex: String = seed.iter().map(|b| format!("{b:02x}")).collect();
     eprintln!("seed: 0x{hex}");
     seed
-}
-
-fn attack_cmd(path: &str, args: &flags::Args) {
-    use milkybar_core::attack::{AttackOptions, Verdict};
-
-    let usage = |m: &str| -> ! { flags::usage("scan", m) };
-    let started = std::time::Instant::now();
-    let mut options = AttackOptions::default();
-    let mut vm = confirm_vm::ConfirmVm::from_flags(args);
-    if let Some(v) = args.value("--budget") {
-        options.budget = v
-            .parse()
-            .ok()
-            .filter(|&n| n > 0)
-            .unwrap_or_else(|| usage("--budget needs a positive integer"));
-    }
-    let seed = args.value("--seed").map(|v| {
-        parse_seed_arg(v).unwrap_or_else(|_| usage("--seed needs 0x plus 64 lowercase hex digits"))
-    });
-    let json = args.has("--json");
-    let engine = args.value("--engine").map_or(engine::Engine::Ast, |v| {
-        engine::Engine::parse(v).unwrap_or_else(|| usage("--engine needs ast, vm or both"))
-    });
-    let source = &read_source(path);
-    let ast = parse_or_exit(path, source);
-    if !ast.prims.is_empty() || !ast.psks.is_empty() {
-        match milkybar_proto::schemes::LangSchemes::new() {
-            Ok(s) => options.schemes = Some(std::sync::Arc::new(s)),
-            Err(e) => eprintln!("warning: the lib/lang schemes do not compile ({e})"),
-        }
-    }
-
-    let errors: Vec<_> = milkybar_core::analyzer::analyze(&ast)
-        .into_iter()
-        .filter(|d| d.severity == milkybar_core::span::Severity::Error)
-        .collect();
-    let static_errors = errors.len();
-    if let Some(vm) = vm.as_mut() {
-        let ill_formed: Vec<_> = errors.iter().filter(|d| !d.discipline).cloned().collect();
-        vm.ill_formed(&ill_formed);
-    }
-
-    let vm_profile = vm
-        .as_ref()
-        .map_or_else(milkybar_vm::Profile::default_profile, |vm| {
-            vm.profile().clone()
-        });
-    let seed = resolve_seed(seed);
-    let rng = || Sha256CtrDrbg::new(seed);
-    let searched = {
-        let goals = ast.goals.len();
-        let _progress = tty::Progress::start(format!(
-            "searching {goals} goal(s), budget {}",
-            options.budget
-        ));
-        match engine {
-            engine::Engine::Vm => engine::vm_report(&ast, &vm_profile, &options, &mut rng()),
-            _ => milkybar_core::attack::attack(&ast, &options, &mut rng()),
-        }
-    };
-    let report = match searched {
-        Ok(r) => r,
-        Err(_) if static_errors > 0 => exit_with(&errors, path, source),
-        Err(d) => {
-            eprint!("{}", diag::render(&d, path, source));
-            process::exit(1);
-        }
-    };
-    let (mut report, disagreements) = if engine == engine::Engine::Both {
-        let other = engine::vm_report(&ast, &vm_profile, &options, &mut rng());
-        match other {
-            Ok(other) if engine::same_goals(&report.results, &other.results) => {
-                engine::merge(report, &other)
-            }
-            Ok(_) => {
-                eprintln!("error: the engines report different goals");
-                process::exit(1);
-            }
-            Err(d) => {
-                eprint!("{}", diag::render(&d, path, source));
-                process::exit(1);
-            }
-        }
-    } else {
-        let none = report.results.iter().map(|_| None).collect();
-        (report, none)
-    };
-    let conflicts = engine::conflicts(&disagreements);
-
-    let replays: Vec<Option<(confirm_vm::Replay, u16)>> = report
-        .results
-        .iter()
-        .map(|r| match (&r.verdict, vm.as_mut()) {
-            (Verdict::Violated { attack_trace, .. }, Some(vm)) => {
-                Some((vm.confirm(&ast, source, attack_trace), vm.isa()))
-            }
-            _ => None,
-        })
-        .collect();
-    if report.replay_required {
-        for (r, replay) in report.results.iter_mut().zip(&replays) {
-            confirm_vm::require_replay(&mut r.verdict, replay.as_ref());
-        }
-    }
-    let header = attack_header::lines(&ast, report.sessions);
-    if json {
-        for h in &header {
-            eprintln!("note: {h}");
-        }
-        if static_errors > 0 {
-            eprintln!("note: the static analyzer reports {static_errors} error(s)");
-        }
-        for n in &report.notes {
-            eprintln!("note: {n}");
-        }
-        for ((r, replay), d) in (report.results.iter().zip(&replays)).zip(&disagreements) {
-            let line = r.span.line_col(source).0;
-            let goal = attack_json::goal(line, r, replay.as_ref());
-            println!("{}", attack_json::with_engine(goal, engine, d.as_ref()));
-        }
-    } else if tty::stdout_is_tty() {
-        let mut fields = attack_header::fields(&ast, report.sessions);
-        if engine != engine::Engine::Ast {
-            fields.push(("engine", engine.name().to_string()));
-        }
-        let analyzer = (static_errors > 0).then(|| {
-            format!(
-                "the static analyzer reports {static_errors} error(s); run `milkybar check` for details"
-            )
-        });
-        let mut rerun: Vec<String> = env::args().skip(1).collect();
-        if args.value("--seed").is_none() {
-            let hex: String = seed.iter().map(|b| format!("{b:02x}")).collect();
-            rerun.push(format!("--seed 0x{hex}"));
-        }
-        let rerun = format!("milkybar {}", rerun.join(" "));
-        let rows: Vec<attack_view::Row<'_>> = (report.results.iter().zip(&replays))
-            .zip(&disagreements)
-            .map(|((r, replay), d)| (r, replay.as_ref(), d.as_ref()))
-            .collect();
-        attack_view::View {
-            name: &ast.name.name,
-            fields,
-            notes: analyzer.into_iter().chain(report.notes.clone()).collect(),
-            source,
-            full_values: args.has("--full-values"),
-            elapsed: started.elapsed(),
-            path,
-            rerun: &rerun,
-            gas_detail: args.has("--gas-detail"),
-        }
-        .print(&rows);
-    } else {
-        println!("protocol {}", ast.name.name);
-        for h in &header {
-            println!("  {h}");
-        }
-        if engine != engine::Engine::Ast {
-            println!("  engine: {}", engine.name());
-        }
-        if static_errors > 0 {
-            println!(
-                "  note: the static analyzer reports {static_errors} error(s); run `milkybar check` for details"
-            );
-        }
-        for n in &report.notes {
-            println!("  note: {n}");
-        }
-        for ((r, replay), d) in (report.results.iter().zip(&replays)).zip(&disagreements) {
-            let (line, _) = r.span.line_col(source);
-            let differ = d.as_ref().map(|d| {
-                let (a, v) = (engine::kind(&d.ast), engine::kind(&d.vm));
-                let what = if d.conflict { "CONFLICT" } else { "differ" };
-                format!(
-                    "\n      engines {what}: ast {a} ({}); vm {v} ({})",
-                    engine::reason(&d.ast),
-                    engine::reason(&d.vm)
-                )
-            });
-            let differ = differ.unwrap_or_default();
-            let (label, reason) = match &r.verdict {
-                Verdict::Holds(m) => ("HOLDS", m),
-                Verdict::Violated { summary, .. } => ("VIOLATED", summary),
-                Verdict::Unknown(m) => ("UNKNOWN", m),
-                Verdict::Unsupported(m) => ("UNSUPPORTED", m),
-                Verdict::Vacuous(m) => ("VACUOUS", m),
-            };
-            println!("  line {line}: {}  {label}\n      {reason}{differ}", r.goal);
-            if let Verdict::Violated {
-                trace, derivation, ..
-            } = &r.verdict
-            {
-                if let Some((replay, isa)) = replay {
-                    println!("      vm: {}", replay.line(*isa));
-                }
-                for d in derivation {
-                    println!("        attacker derivation: {d}");
-                }
-                for t in trace {
-                    println!("        {t}");
-                }
-            }
-        }
-    }
-    if let Some(vm) = &vm {
-        vm.exit_if_not_reproduced();
-    }
-    engine_exit(conflicts);
-    attack_exit(&report);
-}
-
-fn engine_exit(conflicts: usize) {
-    if conflicts > 0 {
-        eprintln!(
-            "error: the AST and VM engines conflict on {conflicts} goal(s): one proves what the other attacks"
-        );
-        process::exit(ENGINE_CONFLICT);
-    }
-}
-
-const ENGINE_CONFLICT: i32 = 5;
-
-fn attack_exit(report: &milkybar_core::attack::AttackReport) -> ! {
-    use milkybar_core::attack::Verdict;
-
-    let undecided = report.results.is_empty()
-        || report
-            .results
-            .iter()
-            .any(|r| matches!(r.verdict, Verdict::Unknown(_) | Verdict::Unsupported(_)));
-    process::exit(match (report.has_attack(), undecided) {
-        (true, _) => 2,
-        (false, true) => 3,
-        (false, false) => 0,
-    })
 }
 
 fn lang_main(args: &flags::Args) {

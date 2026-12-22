@@ -1,0 +1,23 @@
+// A 64-byte secret split into a public label and a key (WS20 part b, M2):
+// the attacker sees bytes 32..48 and a MAC under the key, which tell it nothing
+// about bytes 0..32, so the key and the whole secret stay secret, HOLDS.
+protocol HalfKey {
+    role Alice {
+        secret s: Bytes<32> = random(Bytes<32>);
+        secret okm = hash("okm1", s) ++ hash("okm2", s);
+    }
+
+    role Bob {}
+
+    step label {
+        Alice {
+            secret id = okm[32..48];
+            secret k = okm[0..32];
+            secret mac = hash("mac", k, id);
+        }
+        reveal Alice -> Bob: id, mac;
+    }
+
+    goal secrecy Alice.k;
+    goal secrecy Alice.okm;
+}

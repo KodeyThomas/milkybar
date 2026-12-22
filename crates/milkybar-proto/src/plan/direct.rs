@@ -1,4 +1,6 @@
+mod event;
 mod recorded;
+mod replay;
 mod repr;
 mod size;
 mod stmt;
@@ -11,24 +13,30 @@ use milkybar_lang::ast::{
 };
 use milkybar_lang::integer::Integer;
 use milkybar_lang::ir::{Builtin, FieldFn};
-use milkybar_lang::preview::{Checked, Curve, GroupLine, group};
+use milkybar_lang::preview::{
+    Checked, Curve, DECODED, GroupLine, Suite, encodes_operand, expand_hashes, group,
+};
+use milkybar_lang::value::Value;
 use milkybar_lang::wide::WideInt;
 use milkybar_lang::{
-    Bits, Diagnostic, IntType, Label, Severity, SourceMap, Span, codes, contract, ir, secrecy,
+    Bits, Diagnostic, HASH, HASH_SCALAR, IntType, InterpOptions, Label, Severity, SourceMap, Span,
+    U256, call_function, codes, contract, ir, secrecy,
 };
-use milkybar_lower::{EntryShape, LowerError, LoweredSet, Lowerer};
+use milkybar_lower::{EntryShape, LowerError, LoweredSet, Lowerer, ceil_words};
 use milkybar_vm::Profile;
+use milkybar_vm::verifier::ISA_VERSION;
 
-use super::{Action, Drawn, Global, Plan, Transition, invalid};
+use super::{Action, Drawn, Global, Lifetime, Plan, Transition, Types, engine, invalid};
 use crate::artifact::Artifacts;
-use crate::drive::{Draws, Network, Schedule, Session, Stop};
+use crate::drive::{Draws, Network, Schedule, Session, SessionNetwork, Stop, interpret};
 use crate::encoding::{Defect, Encoding};
 use crate::generate::field;
 use crate::{
     AssertKind, Backend, Call, Channel, DRAW_LEN, Draw, Entry, EntryKind, GlobalVerify, Message,
-    Origin, Role, Slot, Var, slots_len,
+    NOGROUP, Origin, Role, Slot, Var, slots_len,
 };
 
+pub use event::Events;
 use recorded::Recorded;
 pub use repr::Repr;
 use repr::{Offset, Source, Target};
@@ -43,6 +51,13 @@ const GIVEN: &str = "given";
 const GIVEN_LEN: usize = 8;
 const SUPPLIED: &str = "supplied";
 const TAKEN: &str = "taken";
+
+const UNLIMITED: InterpOptions = InterpOptions {
+    fuel: u64::MAX,
+    mem_bytes: u64::MAX,
+    call_depth: 256,
+    isa: ISA_VERSION,
+};
 
 #[derive(Debug)]
 pub struct Direct<'p> {
@@ -61,6 +76,8 @@ pub struct Direct<'p> {
     pub(crate) drawn: Vec<Repr>,
     pub(crate) secret_checks: Vec<Span>,
     pub(crate) recorded: Recorded,
+    pub(crate) bytes_capacity: u64,
+    hashed_points: Vec<Span>,
     program: ir::Program,
     receives: Vec<Span>,
     draw_spans: Vec<Span>,
@@ -113,8 +130,12 @@ impl<'p> Direct<'p> {
         let groups = (checked.protocol.as_ref()).map_or_else(Vec::new, |p| p.groups.clone());
         let backend = Backend::of_curve(Curve::of(&groups));
         let layout = Layout::new(plan, backend);
-        let program = layout
-            .items(plan, &checked.program)
+        let types = Types::new(checked.protocol.as_ref(), &checked.program);
+        let Executable {
+            program,
+            bytes_capacity,
+        } = layout
+            .items(plan, types)
             .map_err(|error| vec![error])?
             .check(checked)?;
         let wire: Vec<_> = (plan.sequence.messages.iter())
@@ -139,6 +160,11 @@ impl<'p> Direct<'p> {
                 .collect(),
             secret_checks: plan.flow.secret_checks.clone(),
             recorded: Recorded::new(plan, checked),
+            bytes_capacity,
+            hashed_points: (program.funcs.iter())
+                .filter(|f| encodes_operand(&f.name))
+                .map(|f| f.span)
+                .collect(),
             variants: (wire.iter().map(Repr::encoding))
                 .map(|encoding| encoding.varies().then_some(encoding))
                 .collect(),
@@ -164,6 +190,10 @@ impl<'p> Direct<'p> {
             program: contract::enforce(self.program),
             ..self
         }
+    }
+
+    pub(super) fn leaks(&self) -> Vec<Diagnostic> {
+        leaks(&self.program)
     }
 
     pub fn program(&self) -> &ir::Program {
@@ -219,10 +249,23 @@ impl<'p> Direct<'p> {
     /// bytes, and the run ends if it gives any other number.
     pub fn run_with<B: AsRef<[u8]>>(
         &self,
-        mut exec: impl FnMut(&str, &[&[u8]]) -> Result<Vec<u8>, Stop<Span>>,
+        exec: impl FnMut(&str, &[&[u8]]) -> Result<Vec<u8>, Stop<Span>>,
         draws: &mut Draws<B>,
         network: &mut Network,
     ) -> Result<Session<Site>, String> {
+        let mut deliver = |_, message, sent: &[u8]| network(message, sent);
+        let mut ran = self.run_sessions(1, exec, draws, &mut deliver)?;
+        Ok(ran.pop().unwrap_or_default())
+    }
+
+    /// Runs several sessions after one setup, as `run_with` runs one.
+    pub fn run_sessions<B: AsRef<[u8]>>(
+        &self,
+        sessions: usize,
+        mut exec: impl FnMut(&str, &[&[u8]]) -> Result<Vec<u8>, Stop<Span>>,
+        draws: &mut Draws<B>,
+        network: &mut SessionNetwork,
+    ) -> Result<Vec<Session<Site>>, String> {
         let mut call = |symbol: &str, args: &[&[u8]]| {
             exec(symbol, args).map_err(|stop| stop.map(|span| self.site(symbol, span)))
         };
@@ -245,15 +288,17 @@ impl<'p> Direct<'p> {
             AssertKind::Draw(draw) => Some(draw),
             _ => None,
         };
-        self.session()
-            .run(&mut call, &malformed, &wanted, &mut slots, network)
+        self.session().run_sessions(
+            sessions, &mut call, &malformed, &wanted, &mut slots, network,
+        )
     }
 
     /// What makes the receiver of `message` reject these bytes, or none if they are a value of
     /// its type.
     pub fn malformed(&self, message: usize, delivered: &[u8]) -> Option<Malformed> {
         let repr = &self.wire[message];
-        let (path, defect) = repr.encoding().defect(delivered)?;
+        let decodes = |ty: &str, bytes: &[u8]| self.decodes(ty, bytes);
+        let (path, defect) = repr.encoding().defect(delivered, &decodes)?;
         let Message { from, to, var, .. } = &self.messages[message];
         Some(Malformed {
             from: from.clone(),
@@ -263,6 +308,45 @@ impl<'p> Direct<'p> {
             component: format!("{var}{path}"),
             defect,
         })
+    }
+
+    /// Whether the module of the opaque `ty` reads a value from these bytes and writes them back.
+    fn decodes(&self, ty: &str, bytes: &[u8]) -> bool {
+        let read = format!("{DECODED}<{ty}>");
+        let byte = |&byte: &u8| Value::Int(U256::from_u64(byte.into()));
+        let args = vec![Value::Array(bytes.iter().map(byte).collect()), Value::Unit];
+        let result = call_function(&self.program, &read, args, &UNLIMITED);
+        matches!(result, Ok(Value::Struct(fields)) if fields[0] == Value::Bool(true))
+    }
+
+    pub fn message_encoding(&self, message: usize) -> Encoding {
+        self.wire[message].encoding()
+    }
+
+    /// The name of each binding of a role with its value in `state`, in the bytes that a message
+    /// would have, or what the value is if it has none.
+    pub fn bindings(
+        &self,
+        role: usize,
+        state: &[u8],
+    ) -> Vec<(&str, Result<Vec<u8>, &'static str>)> {
+        const UNENCODED: &str = "a value without an encoding";
+        let (role, reprs) = (&self.roles[role], &self.state[role]);
+        (role.state.iter().zip(reprs))
+            .map(|(var, repr)| {
+                let raw = &state[var.offset..][..self.backend.state_len(var.ty)];
+                let bytes = match repr {
+                    Repr::Point(curve) => curve.encode_stored(raw).ok_or("the identity point"),
+                    _ if repr.holds_codec() => {
+                        let name = conversion_name(role, var);
+                        let converted = interpret(&self.program, &UNLIMITED, &name, &[raw]).ok();
+                        (converted.and_then(|wire| repr.encoding().pack(&wire))).ok_or(UNENCODED)
+                    }
+                    _ => repr.encoding().pack(raw).ok_or(UNENCODED),
+                };
+                (var.name.as_str(), bytes)
+            })
+            .collect()
     }
 
     pub fn message_span(&self, message: usize) -> Span {
@@ -284,6 +368,7 @@ impl<'p> Direct<'p> {
             (Some(message), _) if sends(message) => AssertKind::Encode(Some(message)),
             (Some(message), _) => AssertKind::Decode(message),
             (None, Some(draw)) => AssertKind::Draw(draw),
+            (None, None) if self.hashed_points.contains(&span) => AssertKind::Encode(None),
             (None, None) => AssertKind::Protocol,
         };
         Site { span, kind }
@@ -325,11 +410,14 @@ impl Layout {
                 name: binding.name.clone(),
                 ty,
                 offset: role.state_len,
-                persistent: false,
+                persistent: binding.lifetime == Lifetime::Persistent,
             });
             role.state_len += backend.state_len(ty);
             role.labels.push(label);
         }
+        let wire: Vec<_> = (plan.reprs.iter().map(Repr::encoding))
+            .map(|encoding| encoding.storage())
+            .collect();
         let mut wires = 0..;
         let messages = (s.messages.iter())
             .map(|m| {
@@ -346,7 +434,7 @@ impl Layout {
                     from: s.roles[source.role].clone(),
                     to: s.roles[s.bindings[m.target].role].clone(),
                     var: source.name.clone(),
-                    ty: plan.types[m.source],
+                    ty: wire[m.source],
                     channel,
                 }
             })
@@ -356,7 +444,7 @@ impl Layout {
             let slots = ids
                 .map(|message| {
                     let offset = len;
-                    len += backend.wire_len(plan.types[s.messages[message].source]);
+                    len += backend.wire_len(wire[s.messages[message].source]);
                     Slot { message, offset }
                 })
                 .collect();
@@ -405,6 +493,10 @@ impl Layout {
                     step,
                     ty: repr.storage(),
                     len: repr.draw_len().unwrap_or(DRAW_LEN),
+                    span: engine::at(match drawn {
+                        Drawn::Binding(binding) => s.bindings[*binding].span,
+                        Drawn::Local { span, .. } => *span,
+                    }),
                 })
             })
             .collect();
@@ -423,7 +515,7 @@ impl Layout {
         }
     }
 
-    fn items(&self, plan: &Plan, program: &ir::Program) -> Result<Items, Diagnostic> {
+    fn items(&self, plan: &Plan, types: Types) -> Result<Items, Diagnostic> {
         let mut items = Items::default();
         for (id, (role, reprs)) in self.roles.iter().zip(&self.state).enumerate() {
             let transitions = || plan.sequence.transitions.iter().filter(|t| t.role == id);
@@ -451,10 +543,15 @@ impl Layout {
                     span: first.span,
                 });
             }
+            let held = role.state.iter().zip(reprs);
+            for (var, repr) in held.filter(|(_, repr)| repr.holds_codec()) {
+                let name = conversion_name(role, var);
+                items.funcs.push(conversion(name, repr, first.span));
+            }
             for (transition, entry) in transitions().zip(&role.entries) {
                 EntryItem {
                     plan,
-                    program,
+                    types,
                     draws: &self.draws,
                     role,
                     reprs,
@@ -467,7 +564,7 @@ impl Layout {
         if let Some((global, verify)) = plan.global.as_ref().zip(self.global_verify.as_ref()) {
             items
                 .funcs
-                .push(self.global_entry(plan, program, global, verify)?);
+                .push(self.global_entry(plan, types, global, verify)?);
         }
         Ok(items)
     }
@@ -475,7 +572,7 @@ impl Layout {
     fn global_entry(
         &self,
         plan: &Plan,
-        program: &ir::Program,
+        types: Types,
         global: &Global<ir::Stmt>,
         verify: &GlobalVerify,
     ) -> Result<FuncDef, Diagnostic> {
@@ -499,8 +596,9 @@ impl Layout {
             load(at, &array, &held, fields, &mut stmts);
         }
         let lowering = Lowering {
-            program,
+            types,
             flow: &plan.flow,
+            outbox: None,
         };
         for stmt in &global.asserts {
             stmts.push(lowering.computation(stmt)?);
@@ -525,8 +623,20 @@ struct Items {
     funcs: Vec<FuncDef>,
 }
 
+fn leaks(program: &ir::Program) -> Vec<Diagnostic> {
+    let mut leaks = secrecy::check(program);
+    leaks.retain(|d| d.severity == Severity::Error);
+    leaks
+}
+
+#[derive(Debug)]
+struct Executable {
+    program: ir::Program,
+    bytes_capacity: u64,
+}
+
 impl Items {
-    fn check(self, checked: &Checked) -> Result<ir::Program, Vec<Diagnostic>> {
+    fn check(self, checked: &Checked) -> Result<Executable, Vec<Diagnostic>> {
         let consts = &checked.program.consts;
         let taken = |name: &str, span| {
             Err(vec![Diagnostic::error(
@@ -561,14 +671,62 @@ impl Items {
                 return taken(name, span);
             }
         }
-        let program = checked.with_items(self.structs, self.funcs)?;
-        let mut leaks = secrecy::check(&program);
-        leaks.retain(|d| d.severity == Severity::Error);
-        if leaks.is_empty() {
-            Ok(program)
-        } else {
-            Err(leaks)
+        let mut program = checked.with_items(self.structs, self.funcs)?;
+        let mut longest_input = 0;
+        if let Some(protocol) = &checked.protocol {
+            let suite = Suite::of(protocol);
+            let expanded = expand_hashes(program, suite);
+            program = expanded.program;
+            if expanded.longest_input_without_domain > 0 {
+                let domain = Backend::of_curve(suite.domain()).domain_len();
+                longest_input = domain + expanded.longest_input_without_domain;
+            }
         }
+        Ok(Executable {
+            program,
+            bytes_capacity: ceil_words(longest_input as u64).max(1),
+        })
+    }
+}
+
+fn conversion_name(role: &Role, var: &Var) -> String {
+    format!("message::{}::{}", role.name, var.name)
+}
+
+/// A function from the bytes of a value in a state to those in a buffer of a message.
+fn conversion(name: String, repr: &Repr, span: Span) -> FuncDef {
+    const STATE: &str = "state";
+    let at = At(span);
+    let (stored, sent) = (repr.storage(), repr.encoding().storage());
+    let len = |ty| NOGROUP.wire_len(ty);
+    let mut stmts = vec![
+        at.declare("v", repr.zero(at)),
+        at.declare("out", at.zeros(len(sent))),
+    ];
+    let from = Source::State {
+        array: STATE,
+        reason: None,
+    };
+    let to = Target::Wire {
+        path: &["out"],
+        reason: None,
+    };
+    repr.decode(at, from, &0.into(), at.place(&["v"]), &mut stmts);
+    repr.encode(at, at.path(&["v"]), to, &0.into(), &mut stmts);
+    stmts.push(Stmt::Return {
+        value: Some(at.path(&["out"])),
+        span,
+    });
+    FuncDef {
+        public: false,
+        name,
+        owner: None,
+        generics: Generics::default(),
+        params: vec![at.param(STATE, bytes(len(stored)))],
+        ret: bytes(len(sent)),
+        contract: Contract::default(),
+        body: Block { stmts, span },
+        span,
     }
 }
 
@@ -641,7 +799,7 @@ fn take(at: At, repr: &Repr, reason: Option<&str>, to: Place, stmts: &mut Vec<St
 
 struct EntryItem<'a> {
     plan: &'a Plan,
-    program: &'a ir::Program,
+    types: Types<'a>,
     draws: &'a [Draw],
     role: &'a Role,
     reprs: &'a [Repr],
@@ -831,8 +989,9 @@ impl EntryItem<'_> {
                 }
                 Action::Compute(id) => {
                     let lowering = Lowering {
-                        program: self.program,
+                        types: self.types,
                         flow: &self.plan.flow,
+                        outbox: None,
                     };
                     stmts.push(lowering.computation(&s.computations[*id])?);
                 }
@@ -846,7 +1005,7 @@ impl EntryItem<'_> {
                     let repr = &self.plan.reprs[message.source];
                     let offset = Offset::from(slot.offset);
                     let secret = self.plan.flow.labels[message.source].secret
-                        || repr.declares_secret(self.program);
+                        || repr.declares_secret(self.types.program);
                     let to = Target::Wire {
                         path: &["out", "outbox"],
                         reason: secret.then_some(if message.reveal {
@@ -864,13 +1023,13 @@ impl EntryItem<'_> {
 }
 
 fn on_state(e: &ir::Expr, lowering: &Lowering, locals: &[&str]) -> Result<Expr, Diagnostic> {
-    let program = lowering.program;
+    let program = lowering.types.program;
     let on_state = |e| on_state(e, lowering, locals);
     let released = lowering.flow.released.contains(&e.span());
     Ok(match e {
         ir::Expr::Call {
             name, args, span, ..
-        } if released && group::generator_scalar(e).is_some() => {
+        } if released => {
             let product = Expr::Call {
                 name: name.to_string(),
                 type_args: Vec::new(),
@@ -935,6 +1094,23 @@ fn on_state(e: &ir::Expr, lowering: &Lowering, locals: &[&str]) -> Result<Expr, 
             args: args.iter().map(on_state).collect::<Result<_, _>>()?,
             span: *span,
         },
+        ir::Expr::Builtin {
+            builtin: Builtin::Hash,
+            args,
+            ty,
+            span,
+        } => {
+            let scalar = match ty {
+                ir::Type::Field(id) => group::split_item(&program.fields[*id].name),
+                _ => None,
+            };
+            Expr::Call {
+                name: scalar.map_or_else(|| HASH.into(), |(curve, _)| curve.item(HASH_SCALAR)),
+                type_args: Vec::new(),
+                args: args.iter().map(on_state).collect::<Result<_, _>>()?,
+                span: *span,
+            }
+        }
         ir::Expr::Builtin {
             builtin: Builtin::Slice,
             args,
@@ -1077,6 +1253,11 @@ fn on_state(e: &ir::Expr, lowering: &Lowering, locals: &[&str]) -> Result<Expr, 
                 span: *span,
             }
         }
+        ir::Expr::Declassify {
+            value,
+            reason,
+            span,
+        } => At(*span).declassify(on_state(value)?, reason),
         other => return invalid("this expression has no lowering", other.span()),
     })
 }
@@ -1253,6 +1434,32 @@ impl At {
         }
     }
 
+    fn each_below(self, index: &str, len: usize, count: Option<Expr>, stmts: Vec<Stmt>) -> Stmt {
+        let Some(count) = count else {
+            return self.each(index, len, stmts);
+        };
+        let count = self.cast(count, IntType::unsigned(Bits::B64));
+        let is_used = self.binary(BinOp::Lt, self.path(&[index]), count);
+        self.each(index, len, vec![self.when(is_used, stmts)])
+    }
+
+    fn when_variant(self, index: Expr, variant: usize, stmts: Vec<Stmt>) -> Stmt {
+        let is_held = self.binary(BinOp::Eq, index, self.int(variant, Bits::B32));
+        self.when(is_held, stmts)
+    }
+
+    fn when(self, cond: Expr, stmts: Vec<Stmt>) -> Stmt {
+        Stmt::If {
+            cond,
+            then: Block {
+                stmts,
+                span: self.0,
+            },
+            els: None,
+            span: self.0,
+        }
+    }
+
     fn place(self, names: &[&str]) -> Place {
         let local = Place::Local {
             name: generated(names[0]),
@@ -1289,6 +1496,7 @@ impl At {
 
     fn set(self, place: Place, value: Expr) -> Stmt {
         Stmt::Assign {
+            set: false,
             place,
             value,
             span: self.0,
@@ -1302,7 +1510,6 @@ mod tests {
     use milkybar_lang::ir::Variant;
 
     use super::*;
-    use crate::NOGROUP;
     use crate::artifact::Vm;
     use crate::drive::interpret;
     use crate::plan::{Flow, compile};
@@ -1324,6 +1531,19 @@ mod tests {
         .unwrap_or_else(|rejected| panic!("{source}: {:?}", rejected.diagnostics))
     }
 
+    fn settle(
+        items: Items,
+        program: &crate::plan::Program,
+    ) -> Result<ir::Program, Vec<Diagnostic>> {
+        let Executable { program, .. } = items.check(program.checked())?;
+        let leaks = leaks(&program);
+        if leaks.is_empty() {
+            Ok(program)
+        } else {
+            Err(leaks)
+        }
+    }
+
     fn checked(
         program: &crate::plan::Program,
         labelled: &Plan,
@@ -1340,11 +1560,9 @@ mod tests {
     ) -> Result<ir::Program, Vec<&'static str>> {
         let protocol = program.checked().protocol.as_ref().unwrap();
         let backend = Backend::of_curve(Curve::of(&protocol.groups));
-        Layout::new(labelled, backend)
-            .items(lowered, typed)
-            .unwrap()
-            .check(program.checked())
-            .map_err(|errors| errors.iter().map(|e| e.code).collect())
+        let items =
+            Layout::new(labelled, backend).items(lowered, Types::new(Some(protocol), typed));
+        settle(items.unwrap(), program).map_err(|errors| errors.iter().map(|e| e.code).collect())
     }
 
     fn reasons(program: &ir::Program) -> HashSet<String> {
@@ -1531,10 +1749,10 @@ mod tests {
         let plan = program.plan().unwrap();
         let items = || {
             Layout::new(plan, &NOGROUP)
-                .items(plan, &program.checked().program)
+                .items(plan, Types::new(None, &program.checked().program))
                 .unwrap()
         };
-        assert!(items().check(program.checked()).is_ok());
+        assert!(settle(items(), &program).is_ok());
 
         const AT: At = At(Span { start: 0, end: 0 });
         type Break = fn(&mut Items);
@@ -1584,12 +1802,13 @@ mod tests {
         for (code, corrupt) in cases {
             let mut broken = items();
             corrupt(&mut broken);
-            let errors = broken.check(program.checked()).expect_err(code);
+            let errors = settle(broken, &program).expect_err(code);
             assert!(errors.iter().any(|e| e.code == code), "{code}: {errors:?}");
         }
     }
     fn declared(name: &str, variants: Vec<Variant>, fields: Vec<(String, Repr)>) -> Repr {
         Repr::Struct {
+            codec: None,
             is_vector: false,
             name: name.into(),
             distinct: false,
@@ -1698,7 +1917,7 @@ mod tests {
                 structs: structs().into(),
                 funcs: vec![copying(from, &order())],
             };
-            let program = items.check(source.checked()).unwrap();
+            let program = settle(items, &source).unwrap();
             let options = InterpOptions::default();
             let interpreted = interpret(&program, &options, "copy", &[buffer]);
             let profile = Profile::default_profile();
@@ -1805,8 +2024,12 @@ mod tests {
             vec![arm(0, &["x"], inner), arm(1, &[], At(at(4)).var("x"))],
         );
         let lowering = Lowering {
-            program: &program,
+            types: Types {
+                program: &program,
+                curve: None,
+            },
             flow: &Flow::default(),
+            outbox: None,
         };
         assert_eq!(on_state(&outer, &lowering, &[]).unwrap(), expected);
     }

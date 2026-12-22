@@ -1,17 +1,14 @@
 use std::sync::LazyLock;
 
 use crate::ast::Expr;
-use crate::ir::ByteOrder;
-use crate::module::{compile_root, std_file};
+use crate::module::std_file;
 use crate::span::{Diagnostic, Span};
 use crate::types::Type;
 use crate::value::Value;
 use crate::{InterpOptions, U256, call_function, codes, ir};
 
-pub(super) const DIRECTORY: &str = "std/groups/";
-
 const DERIVED: &str = "generator::";
-const HASH: &str = "sha256";
+pub(super) const HASH: &str = "sha256";
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Curve {
@@ -55,18 +52,37 @@ impl Curve {
         format!("{}::{name}", self.module())
     }
 
-    pub fn scalar_order(self) -> ByteOrder {
-        match self {
-            Self::Ristretto255 => ByteOrder::Little,
-            Self::Secp256k1 => ByteOrder::Big,
-        }
-    }
-
     pub fn scalar_draw_len(self) -> usize {
         match self {
             Self::Ristretto255 => 64,
             Self::Secp256k1 => 48,
         }
+    }
+
+    /// The encoding of a point from the bytes in which a role holds it, or none for an identity
+    /// that has no encoding.
+    pub fn encode_stored(self, stored: &[u8]) -> Option<Vec<u8>> {
+        let library = self.library();
+        let options = InterpOptions {
+            fuel: u64::MAX,
+            ..InterpOptions::default()
+        };
+        let call = |name, arg| {
+            call_function(library, name, vec![arg], &options)
+                .unwrap_or_else(|e| panic!("`{name}` is total on a stored point: {e:?}"))
+        };
+        let byte = |&b: &u8| Value::Int(U256::from_u64(u64::from(b)));
+        let point = call("load", Value::Array(stored.iter().map(byte).collect()));
+        let encodable = library.function("encodable").is_none()
+            || call("encodable", point.clone()) == Value::Bool(true);
+        let Value::Array(encoded) = encodable.then(|| call("encode", point))? else {
+            unreachable!("an encoding is an array of bytes")
+        };
+        let byte = |value: &Value| match value {
+            Value::Int(byte) => byte.as_u64() as u8,
+            _ => unreachable!("an encoding is an array of bytes"),
+        };
+        Some(encoded.iter().map(byte).collect())
     }
 
     fn library(self) -> &'static ir::Program {
@@ -78,8 +94,8 @@ impl Curve {
     }
 
     fn compile(self) -> ir::Program {
-        let loaded = compile_root(self.module(), std_file);
-        loaded.program.expect("the embedded module checks")
+        let loaded = super::check(self.module(), std_file);
+        loaded.checked.expect("the embedded module checks").program
     }
 }
 
@@ -105,9 +121,8 @@ pub fn member(name: &str) -> Option<&str> {
 }
 
 pub fn without_module(text: &str) -> String {
-    (Curve::ALL.into_iter()).fold(text.to_string(), |text, curve| {
-        text.replace(&curve.item(""), "")
-    })
+    let text = text.replace(&format!("{}::", super::counter::MODULE), "");
+    (Curve::ALL.into_iter()).fold(text, |text, curve| text.replace(&curve.item(""), ""))
 }
 
 pub(super) fn name_as_written(error: &mut Diagnostic) {
@@ -121,17 +136,13 @@ pub(super) fn name_as_written(error: &mut Diagnostic) {
     }
 }
 
-pub fn is_generator(constant: &str) -> bool {
-    member(constant) == Some("GENERATOR") || constant.starts_with(DERIVED)
+/// Whether a `group` line gives `constant` its value.
+pub fn is_line(constant: &str) -> bool {
+    constant.starts_with(DERIVED)
 }
-pub fn generator_scalar(e: &ir::Expr) -> Option<&ir::Expr> {
-    match e {
-        ir::Expr::Call { name, args, .. } if member(name) == Some("scale") => match &args[..] {
-            [k, ir::Expr::Const { name, .. }] if is_generator(name) => Some(k),
-            _ => None,
-        },
-        _ => None,
-    }
+
+pub fn is_generator(constant: &str) -> bool {
+    member(constant) == Some("GENERATOR") || is_line(constant)
 }
 
 pub(super) fn constant(curve: Curve, index: usize, name: &str) -> String {

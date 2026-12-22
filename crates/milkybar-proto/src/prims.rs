@@ -1,7 +1,7 @@
 use milkybar_core::ast::{BindingKind, BindingStmt, Expr, ExprKind, Ident, PrimKind, PskDecl};
 use milkybar_core::span::Span;
 
-use super::{Gen, Helper, Op, Res, Scope, bytes_literal, field, reads, reject};
+use super::{Gen, Helper, Op, Res, Scope, Site, bytes_literal, field, reads, reject};
 use crate::{AssertKind, Channel, Draw, EntryKind, Message, Primitive, Psk, Ty};
 
 pub(crate) fn import(kind: PrimKind, name: &str, scheme: &str) -> (String, String) {
@@ -434,7 +434,14 @@ impl Gen<'_> {
                 let n = self.roles[h].entries.len();
                 *opened[h].insert(self.open(h, EntryKind::Setup(n), (0, 0, 0, false)))
             };
-            let code = self.draw((h, e), name, None, ty, false);
+            let site = Site {
+                entry: e,
+                var: name,
+                step: None,
+                kind: BindingKind::Secret,
+                span: p.span,
+            };
+            let code = self.draw(h, &site, ty);
             let op = Op::Bind {
                 var: name.clone(),
                 code: format!("st.{} = {code};", field(name)),
@@ -474,31 +481,26 @@ impl Gen<'_> {
         Ok(())
     }
 
-    pub(super) fn draw(
-        &mut self,
-        (role, e): (usize, usize),
-        var: &str,
-        step: Option<&str>,
-        ty: Ty,
-        public: bool,
-    ) -> String {
+    pub(super) fn draw(&mut self, role: usize, site: &Site, ty: Ty) -> String {
         let len = match ty {
             Ty::Bytes(n) => n,
             _ => self.backend.profile.group.spec().wide_len,
         };
         self.draws.push(Draw {
             role: self.roles[role].name.clone(),
-            var: var.to_string(),
-            step: step.map(str::to_string),
+            var: site.var.to_string(),
+            step: site.step.map(str::to_string),
             ty,
             len,
+            span: site.span,
         });
-        let draws = &mut self.roles[role].entries[e].entry.draws;
+        let draws = &mut self.roles[role].entries[site.entry].entry.draws;
         draws.push(self.draws.len() - 1);
         let k = draws.len() - 1;
-        let rnd = match public {
-            true => format!("declassify(rnd_{k}, \"label:let\")"),
-            false => format!("rnd_{k}"),
+        let rnd = if site.kind == BindingKind::Let {
+            format!("declassify(rnd_{k}, \"label:let\")")
+        } else {
+            format!("rnd_{k}")
         };
         match ty {
             Ty::Scalar => format!("g::mb_scalar_from_wide({rnd})"),

@@ -753,7 +753,7 @@ fn c165_only_its_module_sees_inside_an_opaque_type() {
             "opaque struct Key {{ v: u64 }}
 protocol P {{ role A {{}} role B {{}} step s {{ A {{ let k = {held}; }} A -> B: k; }} }}"
         );
-        rejects(&source, codes::UNSUPPORTED, "k", "opaque");
+        rejects(&source, codes::MISSING_IMPL, "k", "opaque");
     }
     let sampled =
         accepts("opaque struct Key { v: u64 }\nproperty p(k: Key) { assert k.v == k.v; }");

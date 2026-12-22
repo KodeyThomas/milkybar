@@ -271,13 +271,23 @@ const COMMANDS: &[Command] = &[
                 "evaluate the contracts of the functions called (with --unified)",
             ),
             opt(
+                "--events",
+                "FILE",
+                "replay the events in FILE on a protocol with handlers (with --unified)",
+            ),
+            opt(
+                "--event-limit",
+                "N",
+                "events to dispatch before the run is incomplete (with --events, default 10000)",
+            ),
+            opt(
                 "--project",
                 "FILE",
                 "take root and options from project FILE; the operand is a target (with --unified)",
             ),
         ],
         shared: &[],
-        notes: "Run the protocol's lowered roles on the VM, one session on concrete values, and check\nevery assert. Exits 1 if one fails or a role traps, 3 if the VM runs out of gas.\n\nWith --unified: make every check of `check --unified`, lower and verify the root's\nprotocol, then run one session with ordinary delivery. `test` blocks do not run. Given a\ndirectory written by `build --unified`, validate the selected build and run it without its\nsources. --seed fixes the values the roles draw. Without it, a seed is taken and printed to\nstderr only if they draw. With --contracts a false `requires` or `ensures` clause rejects the\nentry like a false assert; a build directory keeps the mode it was built with.\nA successful run is not a protocol verdict.",
+        notes: "Run the protocol's lowered roles on the VM, one session on concrete values, and check\nevery assert. Exits 1 if one fails or a role traps, 3 if the VM runs out of gas.\n\nWith --unified: make every check of `check --unified`, lower and verify the root's\nprotocol, then run one session. `test` blocks do not run. Given a directory written by\n`build --unified`, validate the selected build and run it without its sources; --trace then\nis not available. --tamper delivers another value of the same type. A name that no step\nsends is an error. --seed fixes the values the roles draw. Without it, a seed is taken and\nprinted to stderr only if they draw. With --contracts a false `requires` or `ensures` clause\nrejects the entry like a false assert; a build directory keeps the mode it was built with.\n\nA protocol with handlers needs --events. The events run by tick and then in the order of the\nfile. No message is delivered by itself: each one that a handler sends is only printed.\nVerification runs after the last event. Exits 1 if a role rejects it, if an event is\nrejected or has no handler, or if events are left at --event-limit. --tamper,\n--drop and --trace need a protocol with steps.\nA successful run is not a protocol verdict.",
     },
     Command {
         group: Group::Protocols,
@@ -318,6 +328,10 @@ const COMMANDS: &[Command] = &[
                 "show replay gas per entry, not per session, on a terminal",
             ),
             hidden_switch("--confirm-vm", "replay attacks on the VM (default, no-op)"),
+            switch(
+                "--unified",
+                "scan the protocol of a unified language root (preview)",
+            ),
             opt("--profile", "P", "replay VM profile: default or researcher"),
             opt(
                 "--gas",
@@ -326,7 +340,7 @@ const COMMANDS: &[Command] = &[
             ),
         ],
         shared: &[],
-        notes: "Search for an attack on every goal. Exits 0 if every goal HOLDS or is VACUOUS, 1 on an\nerror, 2 on any VIOLATED, 3 otherwise (UNKNOWN, UNSUPPORTED or no goals), 4 when the VM\ncannot reproduce an attack, and 5 when --engine both finds conflicting verdicts.\nEach VIOLATED is replayed on the lowered roles; a protocol that does not compile keeps its\nverdict, marked unconfirmed.",
+        notes: "Search for an attack on every goal. Exits 0 if every goal HOLDS or is VACUOUS, 1 on an\nerror, 2 on any VIOLATED, 3 otherwise (UNKNOWN, UNSUPPORTED or no goals), 4 when the VM\ncannot reproduce an attack, and 5 when --engine both finds conflicting verdicts.\nEach VIOLATED is replayed on the lowered roles; a protocol that does not compile keeps its\nverdict, marked unconfirmed.\n\nWith --unified: resolve and type-check the root first, and exit 1 without a verdict if that\nfails. A secrecy error of `check --unified` does not stop the scan. If the protocol uses a\nconstruct that the engine cannot read, such as an integer or `if`, every goal is UNSUPPORTED\nand names it.",
     },
     Command {
         group: Group::Protocols,
@@ -528,6 +542,17 @@ const COMMANDS: &[Command] = &[
                 "--interpreter",
                 "run on the reference interpreter instead of the VM",
             ),
+            opt("--fuel", "N", "interpreter fuel limit (with --interpreter)"),
+            opt(
+                "--mem",
+                "N",
+                "interpreter memory limit in bytes (with --interpreter)",
+            ),
+            opt(
+                "--depth",
+                "N",
+                "interpreter call-depth limit (with --interpreter)",
+            ),
             opt(
                 "--max-cases",
                 "N",
@@ -710,6 +735,10 @@ const COMMANDS: &[Command] = &[
             rep_opt("--arg", "NAME=VALUE", "pin a public parameter value"),
             opt("--samples", "N", "number of samples"),
             opt("--seed", "N", "PRNG seed"),
+            switch(
+                "--unified",
+                "read the file as the unified language (preview)",
+            ),
             rep_opt(
                 "--bytes-arg",
                 "NAME=K",

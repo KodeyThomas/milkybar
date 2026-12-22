@@ -1,5 +1,4 @@
 import "algebra.mb" as algebra;
-import "linear.mb" as linear;
 
 pub trait Modulus {
     type Base: algebra::Ring + algebra::Equal;
@@ -81,20 +80,6 @@ impl<P: Modulus> algebra::Semiring for Quotient<P> {
 }
 
 impl<P: Modulus> algebra::Ring for Quotient<P> {}
-
-impl<P: Modulus<Base: algebra::Codec>> algebra::Codec for Quotient<P> {
-    const SIZE: usize = P::DEGREE * P::Base::SIZE;
-    fn encode(value: Self) -> Option<[u8; Self::SIZE]> {
-        return algebra::Codec::encode(linear::Vector::from_array(value.coeffs));
-    }
-    fn decode(wire: [u8; Self::SIZE]) -> Option<Self> {
-        let found: Option<linear::Vector<P::Base, P::DEGREE>> = algebra::Codec::decode(wire);
-        return match found {
-            Option::Some(vector) => Option::Some(Quotient { coeffs: vector.coords }),
-            Option::None => Option::None
-        };
-    }
-}
 
 impl<P: Modulus> algebra::Module for Quotient<P> {
     type Scalar = P::Base;

@@ -3,7 +3,10 @@ use std::path::{Path, PathBuf};
 use std::thread;
 
 use milkybar_core::group::{self, twin};
+use milkybar_lang::module::std_file;
 use milkybar_lower::LoweredSet;
+use milkybar_proto::artifact::{self, Artifacts};
+use milkybar_proto::plan;
 use milkybar_symvm::pin::{BindError, Group, Meaning, PINS, Pin, bind};
 use milkybar_vm::Profile;
 
@@ -22,7 +25,46 @@ fn walk(dir: &Path, out: &mut Vec<PathBuf>) {
     }
 }
 
-fn protocols() -> Vec<(String, Group, milkybar_proto::artifact::Artifacts)> {
+fn pin_group(name: &str, profile: group::Profile) -> Group {
+    match profile {
+        group::Profile::LEGACY | group::Profile::NONE => Group::Ristretto255,
+        group::Profile::SECP256K1 => Group::Secp256k1,
+        other => panic!("{name}: no pin group for {other}"),
+    }
+}
+
+fn generated(name: &str, text: &str) -> Option<(Group, Artifacts)> {
+    let proto = milkybar_core::parser::parse_str(text).ok()?;
+    let g = milkybar_proto::generate(&proto).ok()?;
+    let artifacts = artifact::lower(&g, &Profile::default_profile())
+        .unwrap_or_else(|e| panic!("{name}: generates but does not lower: {e}"));
+    Some((pin_group(name, g.backend.profile), artifacts))
+}
+
+fn direct(name: &str, text: &str) -> Option<(Group, Artifacts)> {
+    let source = |path: &str| {
+        if path == "main.mb" {
+            Some(text.to_string())
+        } else {
+            std_file(path)
+        }
+    };
+    let program = plan::compile("main.mb", source).ok()?;
+    program.plan()?;
+    let (g, artifacts) = program
+        .for_replay(&Profile::default_profile())
+        .unwrap_or_else(|e| panic!("{name}: compiles but does not lower: {e}"));
+    Some((pin_group(name, g.backend.profile), artifacts))
+}
+
+struct Lowered {
+    name: String,
+    group: Group,
+    is_direct: bool,
+    artifacts: Artifacts,
+}
+
+fn protocols() -> Vec<Lowered> {
     let mut files = Vec::new();
     walk(&root().join("examples"), &mut files);
     files.sort();
@@ -40,25 +82,24 @@ fn protocols() -> Vec<(String, Group, milkybar_proto::artifact::Artifacts)> {
             .iter()
             .map(|(name, text)| {
                 s.spawn(move || {
-                    let proto = milkybar_core::parser::parse_str(text).ok()?;
-                    let g = milkybar_proto::generate(&proto).ok()?;
-                    let group = match g.backend.profile {
-                        group::Profile::LEGACY | group::Profile::NONE => Group::Ristretto255,
-                        group::Profile::SECP256K1 => Group::Secp256k1,
-                        other => panic!("{name}: no pin group for {other}"),
-                    };
-                    let artifacts =
-                        milkybar_proto::artifact::lower(&g, &Profile::default_profile())
-                            .unwrap_or_else(|e| {
-                                panic!("{name}: generates but does not lower: {e}")
-                            });
-                    Some((name.clone(), group, artifacts))
+                    let lowered = [generated(name, text), direct(name, text)];
+                    (lowered.into_iter().zip([false, true]))
+                        .filter_map(|(lowered, is_direct)| {
+                            let (group, artifacts) = lowered?;
+                            Some(Lowered {
+                                name: name.clone(),
+                                group,
+                                is_direct,
+                                artifacts,
+                            })
+                        })
+                        .collect::<Vec<_>>()
                 })
             })
             .collect();
         handles
             .into_iter()
-            .filter_map(|h| h.join().unwrap())
+            .flat_map(|h| h.join().unwrap())
             .collect()
     })
 }
@@ -70,18 +111,26 @@ fn find(set: &LoweredSet, pin: &Pin) -> Option<usize> {
 
 fn observed() -> Vec<(BTreeSet<[u8; 32]>, Option<String>)> {
     let protocols = protocols();
-    assert!(protocols.len() >= 100, "only {} protocols", protocols.len());
+    let count = |is_direct, group| {
+        let matching = |p: &&Lowered| p.is_direct == is_direct && p.group == group;
+        protocols.iter().filter(matching).count()
+    };
+    for group in [Group::Ristretto255, Group::Secp256k1] {
+        let (generated, direct) = (count(false, group), count(true, group));
+        assert!(generated >= 100, "{group:?}: only {generated} generated");
+        assert!(direct >= 15, "{group:?}: only {direct} direct");
+    }
     let mut seen = vec![(BTreeSet::new(), None); PINS.len()];
-    for (name, group, artifacts) in &protocols {
-        for set in artifacts.all() {
+    for p in &protocols {
+        for set in p.artifacts.all() {
             for (pin, (hashes, at)) in PINS.iter().zip(&mut seen) {
-                if pin.group != *group {
+                if pin.group != p.group {
                     continue;
                 }
                 if let Some(i) = find(set, pin) {
                     let hash = set.artifact.function_hash(i);
                     hashes.insert(hash);
-                    at.get_or_insert_with(|| name.clone());
+                    at.get_or_insert_with(|| p.name.clone());
                 }
             }
         }
@@ -165,8 +214,9 @@ fn rows_are_unique() {
 fn artifact_with(pin: &Pin) -> (LoweredSet, usize) {
     protocols()
         .into_iter()
-        .filter(|(_, group, _)| *group == pin.group)
-        .find_map(|(_, _, a)| {
+        .filter(|p| p.group == pin.group)
+        .find_map(|p| {
+            let a = p.artifacts;
             let sets = a.roles.into_iter().flatten().chain(a.global_verify);
             sets.into_iter()
                 .find_map(|set| Some((find(&set, pin)?, set)))

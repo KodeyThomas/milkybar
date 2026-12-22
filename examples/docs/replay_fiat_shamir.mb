@@ -21,7 +21,7 @@ protocol ReplayFiatShamir {
             let c = hash_scalar("auth-fs-login-corpus", X, R);
             let s = k + c * x;
         }
-        Prover -> Verifier: R, s;
+        Prover -> Verifier: R; Prover -> Verifier: s;
     }
 
     verify Verifier {

@@ -1,4 +1,4 @@
-use std::collections::HashSet;
+use std::collections::{BTreeMap, HashSet};
 use std::sync::Arc;
 
 use crate::int::IntType;
@@ -23,6 +23,8 @@ pub struct Program<N = u64> {
     /// The releases and warnings of the generic definitions, which their instances repeat.
     pub generic: Audit,
     pub operator_calls: HashSet<Span>,
+    /// The opaque structures in messages, with the lengths that their modules give them.
+    pub encodings: BTreeMap<usize, u64>,
 }
 
 impl<N> Program<N> {
@@ -396,6 +398,7 @@ pub enum Builtin {
     Join,
     /// The bytes of a `Bytes<N>` from the second argument up to the third, two literals.
     Slice,
+    Hash,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -584,6 +587,7 @@ impl Builtin {
             Self::Int(f) => f.name(),
             Self::Join => crate::JOIN,
             Self::Slice => "[..]",
+            Self::Hash => "hash",
         }
     }
 }

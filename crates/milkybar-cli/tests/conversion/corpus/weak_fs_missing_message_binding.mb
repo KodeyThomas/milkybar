@@ -1,0 +1,46 @@
+// Ground truth (derived by hand):
+//   Signature-like Schnorr transcript (m, R, s) intended to authenticate a message m, but
+//   challenge c = hash_scalar("weak-fs-message", R) omits m and the verifier assertion
+//   never references m. A proof is valid independently of m.
+//   Expected verdict — secrecy Prover.x: HOLDS. s = k + c*x is masked by fresh k and c is
+//     public.
+//   Expected verdict — soundness Verifier accepts => knows Prover.x: HOLDS. c binds R, so
+//     standard Schnorr rewinding extracts x from two different challenges.
+//   Expected verdict — agreement Verifier accepts with Prover on { m, R, s }: VIOLATED.
+//     An active attacker replaces m on the wire (e.g., m -> m+1) while leaving (R, s)
+//     untouched; verification still passes and the verifier accepts a message value no
+//     signer session encoded.
+//   Expected engine: check accepts; secrecy HOLDS; soundness HOLDS; agreement VIOLATED.
+protocol WeakFSMissingMessageBinding {
+    group G = Ristretto255;
+
+    role Prover {
+        secret x = random(Scalar);
+        public X = x * G;
+    }
+
+    role Verifier {
+        knows Prover.X;
+    }
+
+    step prove {
+        Prover {
+            nonce k = random(Scalar);
+            let R = k * G;
+            let m = random(Scalar);
+            let c = hash_scalar("weak-fs-message", R);
+            let s = k + c * x;
+        }
+        Prover -> Verifier: m, R, s;
+    }
+
+    verify Verifier {
+        assert s * G == R + hash_scalar("weak-fs-message", R) * X;
+    }
+
+    threat { sessions Prover = 1, Verifier = 1; network active; }
+
+    goal secrecy Prover.x;
+    goal soundness Verifier accepts => knows Prover.x;
+    goal agreement Verifier accepts with Prover on { m, R, s };
+}

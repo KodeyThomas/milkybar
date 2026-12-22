@@ -1,0 +1,42 @@
+// The summed-responses shape with no ROS precondition. S answers two
+// challenges under one key with two nonces, and V adds the two responses, so
+// `s` sums the responses of S to different nonces: the shape the concurrency
+// guard refuses (attack README §4.7). S runs two interleaved sessions, but each
+// of its challenges hashes only its key and its own nonce point, so none
+// depends on a value the attacker picks after seeing a nonce, which a
+// ROS-style forgery needs (§4.5), and the interleaved menu here is exhaustive,
+// so the guard lifts and V's acceptance keeps its special-soundness HOLDS.
+protocol ResponseSum {
+    group G = Ristretto255 encoding ristretto255 hash sha256;
+
+    threat { sessions S = 2; interleave; }
+
+    role S {
+        secret x = random(Scalar);
+        public X = x * G;
+    }
+
+    role V {
+        knows S.X;
+    }
+
+    step sign {
+        S {
+            nonce k1 = random(Scalar);
+            nonce k2 = random(Scalar);
+            let R1 = k1 * G;
+            let s1 = k1 + hash_scalar("sum-1", X, R1) * x;
+            let s2 = k2 + hash_scalar("sum-2", X, k2 * G) * x;
+        }
+        S -> V: R1, s1, s2;
+        V {
+            let s = s1 + s2;
+        }
+    }
+
+    verify V {
+        assert s1 * G == R1 + hash_scalar("sum-1", X, R1) * X;
+    }
+
+    goal soundness V accepts => knows S.x;
+}

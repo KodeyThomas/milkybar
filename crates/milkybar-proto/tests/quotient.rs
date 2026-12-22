@@ -49,8 +49,8 @@ fn ends(tests: &str) -> Vec<Option<Trap>> {
             assert_eq!(test.verdict, DifferentialVerdict::Agree, "{test:?}");
             match &test.interpreter {
                 Some(InterpTestOutcome::Ok { .. }) => None,
-                Some(InterpTestOutcome::Trap { kind, operator, .. }) => {
-                    let operator = operator.expect("an operator of the root");
+                Some(InterpTestOutcome::Trap { kind, open, .. }) => {
+                    let operator = open.operator.expect("an operator of the root");
                     Some((*kind, text(&source, operator).to_string()))
                 }
                 other => panic!("{}: {other:?}", test.name),
@@ -639,6 +639,7 @@ test \"encrypt and decrypt\" {{
     assert(sent.u == Rq::from_coeffs([64, 70, 73, 49]));
     assert(sent.v == Rq::from_coeffs([16, 48, 7, 89]));
     assert((sent.v - sent.u * s).coeffs == [46, 2, 47, 46]);
+    assert(Ciphertext::encode(sent) == Option::Some([64u8, 70, 73, 49, 16, 48, 7, 89]));
     assert(decrypt(s, sent) == [true, false, true, true]);
 }}"
     );

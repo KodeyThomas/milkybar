@@ -1,7 +1,8 @@
 use milkybar_lang::value::Value;
-use milkybar_lang::{CallFailure, InterpOptions, Outcome, Span, U256, ir};
+use milkybar_lang::{CallFailure, InterpOptions, Outcome, Span, TrapKind, U256, ir};
 
 use crate::encoding::Encoding;
+use crate::events::Halt;
 use crate::{
     AssertSite, Backend, Call, DRAW_LEN, EntryKind, Generated, GlobalVerify, Message, Role,
 };
@@ -26,6 +27,9 @@ impl<S> Stop<S> {
 pub type Draws<'a, B = [u8; DRAW_LEN]> = dyn FnMut(usize) -> Result<B, String> + 'a;
 
 pub type Network<'a> = dyn FnMut(usize, &[u8]) -> Option<Vec<u8>> + 'a;
+
+/// A `Network` that knows the session of each message, or 0 for one of the setup.
+pub type SessionNetwork<'a> = dyn FnMut(usize, usize, &[u8]) -> Option<Vec<u8>> + 'a;
 
 pub trait Executor {
     fn call(&mut self, symbol: &str, args: &[&[u8]]) -> Result<Vec<u8>, Stop>;
@@ -63,17 +67,54 @@ pub fn interpret(
     symbol: &str,
     args: &[&[u8]],
 ) -> Result<Vec<u8>, Stop<Span>> {
-    let byte = |b: &u8| Value::Int(U256::from_u64(*b as u64));
-    let args = args
-        .iter()
-        .map(|a| Value::Array(a.iter().map(byte).collect()))
-        .collect();
-    match milkybar_lang::call_function(program, symbol, args, options) {
-        Ok(Value::Unit) => Ok(Vec::new()),
-        Ok(v) => bytes(&v).ok_or_else(|| Stop::Fault(format!("unexpected result {v:?}"))),
+    match milkybar_lang::call_function(program, symbol, byte_arrays(args), options) {
+        Ok(v) => returned(&v).map_err(Stop::Fault),
         Err(CallFailure::Exit(Outcome::Reject { span, .. })) => Err(Stop::Reject(span)),
         Err(e) => Err(Stop::Fault(format!("{symbol}: {e:?}"))),
     }
+}
+
+/// As `interpret`, and tells a trap from an exhausted resource.
+pub fn attempt(
+    program: &ir::Program,
+    options: &InterpOptions,
+    symbol: &str,
+    args: &[&[u8]],
+) -> Result<Vec<u8>, Halt<Span>> {
+    let failure = match milkybar_lang::call_function(program, symbol, byte_arrays(args), options) {
+        Ok(v) => return returned(&v).map_err(Halt::Fault),
+        Err(failure) => failure,
+    };
+    let CallFailure::Exit(outcome) = failure else {
+        return Err(Halt::Fault(format!("{symbol}: {failure:?}")));
+    };
+    Err(match outcome {
+        Outcome::Reject { span, .. } => Halt::Rejected(span),
+        Outcome::Trap {
+            kind: TrapKind::CallDepth | TrapKind::MemoryLimit,
+            span,
+            ..
+        } => Halt::Exhausted(span),
+        Outcome::Trap { span, .. } => Halt::Trapped(span),
+        Outcome::OutOfGas { .. } => Halt::Exhausted(
+            (program.function(symbol)).map_or_else(|| Span::new(0, 0), |function| function.span),
+        ),
+        Outcome::Ok { .. } => Halt::Fault(format!("{symbol}: {outcome:?}")),
+    })
+}
+
+pub(crate) fn byte_arrays(args: &[&[u8]]) -> Vec<Value> {
+    let byte = |b: &u8| Value::Int(U256::from_u64(u64::from(*b)));
+    (args.iter())
+        .map(|a| Value::Array(a.iter().map(byte).collect()))
+        .collect()
+}
+
+fn returned(v: &Value) -> Result<Vec<u8>, String> {
+    if *v == Value::Unit {
+        return Ok(Vec::new());
+    }
+    bytes(v).ok_or_else(|| format!("unexpected result {v:?}"))
 }
 
 fn bytes(v: &Value) -> Option<Vec<u8>> {
@@ -173,6 +214,13 @@ pub fn run(
 
 pub type Invoke<'a, S> = dyn FnMut(&str, &[&[u8]]) -> Result<Vec<u8>, Stop<S>> + 'a;
 
+struct Host<'h, 'e, 'd, S, B> {
+    exec: &'h mut Invoke<'e, S>,
+    malformed: &'h dyn Fn(usize) -> Stop<S>,
+    wanted: &'h dyn Fn(&S) -> Option<usize>,
+    draws: &'h mut Draws<'d, B>,
+}
+
 pub struct Schedule<'a> {
     pub roles: &'a [Role],
     pub messages: &'a [Message],
@@ -195,7 +243,7 @@ impl Schedule<'_> {
         })
     }
 
-    pub fn run<S, B: AsRef<[u8]>>(
+    pub fn run<S: Clone, B: AsRef<[u8]>>(
         &self,
         exec: &mut Invoke<S>,
         malformed: &dyn Fn(usize) -> Stop<S>,
@@ -203,10 +251,24 @@ impl Schedule<'_> {
         draws: &mut Draws<B>,
         network: &mut Network,
     ) -> Result<Session<S>, String> {
+        let mut deliver = |_, message, sent: &[u8]| network(message, sent);
+        let mut ran = self.run_sessions(1, exec, malformed, wanted, draws, &mut deliver)?;
+        Ok(ran.pop().unwrap_or_default())
+    }
+
+    /// Runs the setup once and then the steps and the verification of each session. A session
+    /// starts from the setup, with the persistent fields that the entries before it left.
+    pub fn run_sessions<S: Clone, B: AsRef<[u8]>>(
+        &self,
+        sessions: usize,
+        exec: &mut Invoke<S>,
+        malformed: &dyn Fn(usize) -> Stop<S>,
+        wanted: &dyn Fn(&S) -> Option<usize>,
+        draws: &mut Draws<B>,
+        network: &mut SessionNetwork,
+    ) -> Result<Vec<Session<S>>, String> {
         let n = self.roles.len();
-        let wire_len = |message: usize| self.backend.wire_len(self.messages[message].ty);
-        let variants = |message: usize| self.variants.get(message).and_then(Option::as_ref);
-        let mut s = Session {
+        let mut setup = Session {
             states: vec![None; n],
             sent: vec![None; self.messages.len()],
             delivered: vec![None; self.messages.len()],
@@ -214,8 +276,71 @@ impl Schedule<'_> {
             accepted: vec![false; n],
             global: None,
         };
+        let is_setup = |call: &Call| {
+            matches!(
+                self.roles[call.role].entries[call.entry].kind,
+                EntryKind::Setup(_)
+            )
+        };
+        let steps =
+            (self.calls.iter().position(|call| !is_setup(call))).unwrap_or(self.calls.len());
+        let (before, steps) = self.calls.split_at(steps);
         let mut drawn = Vec::new();
-        for call in self.calls {
+        let mut known = |message, sent: &[u8]| network(0, message, sent);
+        let mut host = Host {
+            exec,
+            malformed,
+            wanted,
+            draws,
+        };
+        self.play(before, &mut setup, &mut drawn, &mut host, &mut known)?;
+        let after_setup = drawn.len();
+        let mut ran: Vec<Session<S>> = Vec::with_capacity(sessions);
+        for id in 0..sessions {
+            let mut session = setup.clone();
+            if let Some(last) = ran.last() {
+                self.carry(last, &mut session);
+            }
+            drawn.truncate(after_setup);
+            let mut deliver = |message, sent: &[u8]| network(id, message, sent);
+            self.play(steps, &mut session, &mut drawn, &mut host, &mut deliver)?;
+            self.verify_all(&mut session, host.exec)?;
+            ran.push(session);
+        }
+        Ok(ran)
+    }
+
+    /// Copies the persistent fields of every role from the end of one session to the next one.
+    fn carry<S>(&self, from: &Session<S>, to: &mut Session<S>) {
+        let states = from.states.iter().zip(&mut to.states);
+        for (role, states) in self.roles.iter().zip(states) {
+            let (Some(from), Some(to)) = states else {
+                continue;
+            };
+            for field in role.state.iter().filter(|field| field.persistent) {
+                let bytes = field.offset..field.offset + self.backend.state_len(field.ty);
+                to[bytes.clone()].copy_from_slice(&from[bytes]);
+            }
+        }
+    }
+
+    fn play<S, B: AsRef<[u8]>>(
+        &self,
+        calls: &[Call],
+        s: &mut Session<S>,
+        drawn: &mut Vec<Option<B>>,
+        host: &mut Host<S, B>,
+        network: &mut Network,
+    ) -> Result<(), String> {
+        let Host {
+            exec,
+            malformed,
+            wanted,
+            draws,
+        } = host;
+        let wire_len = |message: usize| self.backend.wire_len(self.messages[message].ty);
+        let variants = |message: usize| self.variants.get(message).and_then(Option::as_ref);
+        for call in calls {
             let role = &self.roles[call.role];
             let e = &role.entries[call.entry];
             if s.aborted[call.role].is_some() {
@@ -252,7 +377,7 @@ impl Schedule<'_> {
                     None => e.draws.last().map(|last| last + 1),
                 };
                 for draw in drawn.len()..ready.unwrap_or(0) {
-                    drawn.push(if self.skips(&s, draw) {
+                    drawn.push(if self.skips(s, draw) {
                         None
                     } else {
                         Some(draws(draw)?)
@@ -324,6 +449,10 @@ impl Schedule<'_> {
                 Err(Stop::Fault(f)) => return Err(f),
             }
         }
+        Ok(())
+    }
+
+    fn verify_all<S>(&self, s: &mut Session<S>, exec: &mut Invoke<S>) -> Result<(), String> {
         if let Some(gv) = self.global_verify {
             let states: Option<Vec<&[u8]>> = gv
                 .roles
@@ -343,7 +472,7 @@ impl Schedule<'_> {
                 });
             }
         }
-        Ok(s)
+        Ok(())
     }
 }
 

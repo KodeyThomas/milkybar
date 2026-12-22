@@ -263,7 +263,7 @@ impl<'a> Resolve<'a> {
                 return Err(fail(&format!("sends something other than `{}`", m.var)));
             }
         }
-        let sites = self.sites();
+        let sites: Vec<_> = self.g.asserts_of(symbol).collect();
         let folded = self.lift.constraints.is_empty();
         if !folded && sites.len() != self.lift.constraints.len() {
             return Err(fail(&format!(
@@ -299,22 +299,6 @@ impl<'a> Resolve<'a> {
             constraints,
             guards,
         })
-    }
-
-    fn sites(&self) -> Vec<&'a milkybar_proto::AssertSite> {
-        let head = format!("fn {}(", self.entry.symbol);
-        let lines: Vec<&str> = self.g.source.lines().collect();
-        let Some(start) = lines.iter().position(|l| l.starts_with(&head)) else {
-            return Vec::new();
-        };
-        let end = (start + 1..lines.len())
-            .find(|&i| lines[i].starts_with("fn "))
-            .unwrap_or(lines.len());
-        let mut sites: Vec<_> = (self.g.asserts.iter())
-            .filter(|a| (start + 1..=end).contains(&a.line))
-            .collect();
-        sites.sort_by_key(|a| a.line);
-        sites
     }
 
     fn intern(&mut self, t: Term) -> TermId {
@@ -454,29 +438,23 @@ impl<'a> Resolve<'a> {
                 _ => Err("a scalar field that is no scalar encoding".into()),
             },
             Ty::Bytes(_) => self.bytes_parts(tags),
-            Ty::Point if tags.len() == 65 => {
-                let mut coords = Vec::with_capacity(2);
-                for k in 0..2 {
-                    match self.whole(&tags[32 * k..32 * k + 32]).map(|e| self.node(e)) {
+            Ty::Point if matches!(tags.len(), 65 | 128) => {
+                let (words, flag) = tags.as_chunks::<32>();
+                let flag = flag.first().filter(|t| t.word != Tag::Clear);
+                let mut coords = Vec::with_capacity(4);
+                for word in words {
+                    match self.whole(word).map(|e| self.node(e)) {
                         Some(&Node::Encode(Codec::Word(_), m, c)) => coords.push((m, c)),
                         _ => return Err("a point field that is no coordinate words".into()),
                     }
                 }
-                if tags[64].word != Tag::Clear {
-                    return Err("a point field with a non-clear infinity flag".into());
-                }
+                let foreign = || Err("a point field with the infinity flag of no point".into());
                 let (p, _) = coords[0];
                 if (0..).zip(&coords).all(|(k, &(m, c))| m == p && c == k) {
-                    return self.term(p);
-                }
-                let read = |(k, &(m, _)): (usize, &(NodeId, u8))| match self.node(m) {
-                    Node::Decode(Codec::Word(_), s) => {
-                        self.bytes_ref(*s) == Some((Arg::State, offset + 32 * k, 32))
+                    if flag.is_some_and(|&flag| !self.is_identity_flag(flag, p)) {
+                        return foreign();
                     }
-                    _ => false,
-                };
-                if coords.iter().enumerate().all(read) {
-                    return Ok(self.field(offset, 65).expect("the field itself"));
+                    return self.term(p);
                 }
                 let from = |(k, &(m, _)): (usize, &(NodeId, u8))| match self.node(m) {
                     Node::Decode(Codec::Word(_), s) => match self.bytes_ref(*s) {
@@ -485,52 +463,42 @@ impl<'a> Resolve<'a> {
                     },
                     _ => None,
                 };
-                let offs: Vec<_> = coords.iter().enumerate().map(from).collect();
-                match offs[0] {
-                    Some(off) if offs.iter().all(|&o| o == Some(off)) => self
-                        .field(off, 65)
-                        .ok_or_else(|| "a point copied from no field".into()),
-                    _ => Err("a point field mixing coordinates".into()),
-                }
-            }
-            Ty::Point if tags.len() == 128 => {
-                let mut coords = Vec::new();
-                for k in 0..4 {
-                    match self.whole(&tags[32 * k..32 * k + 32]).map(|e| self.node(e)) {
-                        Some(&Node::Encode(Codec::Word(_), m, c)) => coords.push((m, c)),
-                        _ => return Err("a point field that is no coordinate words".into()),
+                let mut offs = coords.iter().enumerate().map(from);
+                match offs.next().flatten() {
+                    Some(off) if offs.all(|o| o == Some(off)) => {
+                        if flag.is_some_and(|&flag| !self.is_stored_flag(flag, off + 64)) {
+                            return foreign();
+                        }
+                        self.field(off, tags.len())
+                            .ok_or_else(|| "a point copied from no field".into())
                     }
-                }
-                let (p, _) = coords[0];
-                if (0..).zip(&coords).all(|(k, &(m, c))| m == p && c == k) {
-                    return self.term(p);
-                }
-                let read = |(k, &(m, _)): (usize, &(NodeId, u8))| match self.node(m) {
-                    Node::Decode(Codec::Word(_), s) => {
-                        self.bytes_ref(*s) == Some((Arg::State, offset + 32 * k, 32))
-                    }
-                    _ => false,
-                };
-                if coords.iter().enumerate().all(read) {
-                    return Ok(self.field(offset, 128).expect("the field itself"));
-                }
-                let from = |(k, &(m, _)): (usize, &(NodeId, u8))| match self.node(m) {
-                    Node::Decode(Codec::Word(_), s) => match self.bytes_ref(*s) {
-                        Some((Arg::State, off, 32)) => off.checked_sub(32 * k),
-                        _ => None,
-                    },
-                    _ => None,
-                };
-                let offs: Vec<_> = coords.iter().enumerate().map(from).collect();
-                match offs[0] {
-                    Some(off) if offs.iter().all(|&o| o == Some(off)) => self
-                        .field(off, 128)
-                        .ok_or_else(|| "a point copied from no field".into()),
                     _ => Err("a point field mixing coordinates".into()),
                 }
             }
             _ => Err(format!("a {} field this summary cannot hold", ty.name())),
         }
+    }
+
+    fn flag_sides(&self, flag: crate::ByteTag) -> Option<[(NodeId, NodeId); 2]> {
+        match (flag.word, flag.byte) {
+            (Tag::Whole(n), 31) => match *self.node(n) {
+                Node::Eq(a, b) => Some([(a, b), (b, a)]),
+                _ => None,
+            },
+            _ => None,
+        }
+    }
+
+    fn is_identity_flag(&self, flag: crate::ByteTag, point: NodeId) -> bool {
+        (self.flag_sides(flag).into_iter().flatten())
+            .any(|(a, b)| a == point && matches!(self.node(b), Node::Identity))
+    }
+
+    fn is_stored_flag(&self, flag: crate::ByteTag, offset: usize) -> bool {
+        (self.flag_sides(flag).into_iter().flatten()).any(|(a, b)| {
+            self.bytes_ref(a) == Some((Arg::State, offset, 1))
+                && matches!(self.node(b), Node::Bytes(one) if one[..] == [1])
+        })
     }
 
     fn sent(&mut self, ty: Ty, at: usize, tags: &[crate::ByteTag]) -> Result<TermId, String> {

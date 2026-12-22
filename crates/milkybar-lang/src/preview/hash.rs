@@ -1,0 +1,458 @@
+use std::collections::{BTreeMap, HashSet};
+use std::ops::Range;
+use std::sync::Arc;
+
+use super::group::{self, Curve, HASH, Name};
+use super::protocol::Protocol;
+use super::{Loader, Scope, counter, is_reserved};
+use crate::ast;
+use crate::contract::each_in_block;
+use crate::ir::{
+    BinOp, Block, Bound, Builtin, Contract, Expr, FuncDef, Labels, Program, Stmt, StructDef, Type,
+    expr_type,
+};
+use crate::span::{Diagnostic, Span};
+use crate::visit::{visit_block, visit_expr};
+use crate::{CONTENT, codes};
+
+pub(super) const NAMES: [&str; 2] = ["hash", "hash_scalar"];
+
+pub(super) const RESERVED: [&str; 3] = [NAMES[0], NAMES[1], counter::BYTES];
+
+pub(super) const WITHOUT_GROUP: &str = "std/groups/none.mb";
+
+const FRAMED_BYTES: &str = "std/mb_wire.mb::mb_item_bytes";
+const ENCODED: &str = "$encoded_";
+const IDENTITY: &str = "the identity is k = 0 mod N, which every protocol rejects";
+const FRAME_LEN: usize = 5;
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct HashLine {
+    pub name: Name,
+    pub scheme: Name,
+    pub span: Span,
+}
+
+pub(super) fn check(lines: &[HashLine]) -> Vec<Diagnostic> {
+    let schemes = lines.iter().map(|line| &line.scheme);
+    let mut errors: Vec<_> = schemes
+        .filter(|(scheme, _)| scheme != HASH)
+        .map(|(scheme, at)| {
+            let message = format!("`{scheme}` is not a scheme for `hash`");
+            Diagnostic::error(codes::UNKNOWN_SCHEME, message, *at)
+                .with_help(format!("the only scheme is `{HASH}`"))
+        })
+        .collect();
+    if let Some(extra) = lines.get(1) {
+        let message = "a protocol has one `hash` line";
+        errors.push(Diagnostic::error(codes::ONE_HASH, message, extra.span));
+    }
+    errors
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Suite {
+    curve: Option<Curve>,
+    declared: bool,
+}
+
+impl Suite {
+    pub fn of<S, T>(protocol: &Protocol<S, T>) -> Self {
+        Self {
+            curve: Curve::of(&protocol.groups),
+            declared: !protocol.hashes.is_empty(),
+        }
+    }
+
+    pub fn domain(self) -> Option<Curve> {
+        let default = (!self.declared).then_some(Curve::Ristretto255);
+        self.curve.or(default)
+    }
+
+    fn function(self, name: &str) -> Arc<str> {
+        match self.curve {
+            Some(curve) => curve.item(name).into(),
+            None if self.declared => format!("{WITHOUT_GROUP}::{name}").into(),
+            None => format!("{WITHOUT_GROUP}::default_{name}").into(),
+        }
+    }
+}
+
+fn call(name: Arc<str>, args: Vec<Expr>, ret: Type, span: Span) -> Expr {
+    Expr::Call {
+        name,
+        args,
+        ret,
+        span,
+    }
+}
+
+struct Expansion<'a> {
+    suite: Suite,
+    structs: &'a [StructDef],
+    encoded: BTreeMap<usize, FuncDef>,
+    incremented: BTreeMap<(usize, usize), Span>,
+    longest: usize,
+}
+
+impl Expansion<'_> {
+    fn expand(&mut self, e: &mut Expr) {
+        if let Expr::Call { name, span, .. } = e
+            && **name == *counter::NEXT
+        {
+            *name = counter::sited(*span);
+            self.incremented.insert((span.start, span.end), *span);
+            return;
+        }
+        let Expr::Builtin {
+            builtin: Builtin::Hash,
+            args,
+            ty,
+            span,
+        } = e
+        else {
+            return;
+        };
+        let (span, ty) = (*span, ty.clone());
+        let mut args = std::mem::take(args).into_iter();
+        let tag = args.next().expect("a hash has a tag");
+        let mut len = FRAME_LEN;
+        if let Expr::Bytes { value, .. } = &tag {
+            len += value.len();
+        }
+        let items = args.map(|operand| {
+            let (item, item_len) = self.item(operand);
+            len += FRAME_LEN + item_len;
+            item
+        });
+        let payload = items
+            .reduce(|lhs, rhs| Expr::Binary {
+                op: BinOp::Add,
+                lhs: Box::new(lhs),
+                rhs: Box::new(rhs),
+                ty: Type::Bytes,
+                bound: Bound::UNKNOWN,
+                span,
+            })
+            .expect("a hash has an operand");
+        self.longest = self.longest.max(len);
+        *e = if let Type::Struct(id) = ty {
+            let def = &self.structs[id];
+            let name = self.suite.function("digest");
+            let content = call(name, vec![tag, payload], def.fields[0].1.clone(), span);
+            Expr::StructLit {
+                name: def.name.clone(),
+                id,
+                fields: vec![(0, CONTENT.to_string(), content)],
+                span,
+            }
+        } else {
+            let name = self.suite.function("digest_scalar");
+            call(name, vec![tag, payload], ty, span)
+        };
+    }
+
+    fn item(&mut self, operand: Expr) -> (Expr, usize) {
+        let (ty, span) = (expr_type(&operand), operand.span());
+        let framed = |name, operand| call(name, vec![operand], Type::Bytes, span);
+        if let Some(width) = ty.fixed_bytes(self.structs) {
+            let content = Expr::Builtin {
+                builtin: Builtin::Reinterpret,
+                args: vec![operand],
+                ty: Type::Bytes,
+                span,
+            };
+            return (framed(FRAMED_BYTES.into(), content), *width as usize);
+        }
+        if matches!(ty, Type::Struct(id) if self.structs[id].name == counter::TYPE) {
+            return (
+                call(counter::ITEM.into(), vec![operand], Type::Bytes, span),
+                8,
+            );
+        }
+        match (&ty, self.suite.curve) {
+            (Type::Struct(_), Some(Curve::Secp256k1)) => {
+                let name = self.encoded(ty, span);
+                (framed(name, operand), 33)
+            }
+            (Type::Struct(_), _) => (framed(self.suite.function("point_item"), operand), 32),
+            _ => (framed(self.suite.function("scalar_item"), operand), 32),
+        }
+    }
+
+    fn encoded(&mut self, point: Type, span: Span) -> Arc<str> {
+        let name = format!("{ENCODED}{}", span.start);
+        let suite = self.suite;
+        self.encoded.entry(span.start).or_insert_with(|| {
+            let read = Expr::Local {
+                name: "p".into(),
+                ty: point.clone(),
+                span,
+            };
+            let encodable = call(
+                suite.function("encodable"),
+                vec![read.clone()],
+                Type::Bool,
+                span,
+            );
+            let checked = Stmt::Assert {
+                cond: Expr::Declassify {
+                    value: Box::new(encodable),
+                    reason: IDENTITY.into(),
+                    span,
+                },
+                blame: None,
+                span,
+            };
+            let item = Stmt::Return {
+                value: Some(call(
+                    suite.function("point_item"),
+                    vec![read],
+                    Type::Bytes,
+                    span,
+                )),
+                span,
+            };
+            FuncDef {
+                name: name.clone(),
+                args_at: None,
+                params: vec![("p".into(), point)],
+                ret: Type::Bytes,
+                labels: Labels::default(),
+                contract: Contract::default(),
+                body: Block {
+                    stmts: vec![checked, item],
+                    span,
+                },
+                span,
+            }
+        });
+        name.into()
+    }
+}
+
+pub struct Expanded {
+    pub program: Program,
+    pub longest_input_without_domain: usize,
+}
+
+pub fn expand(mut program: Program, suite: Suite) -> Expanded {
+    let mut expansion = Expansion {
+        suite,
+        structs: &program.structs,
+        encoded: BTreeMap::new(),
+        incremented: BTreeMap::new(),
+        longest: 0,
+    };
+    for function in &mut program.funcs {
+        each_in_block(&mut function.body, &mut |e| expansion.expand(e));
+    }
+    let Expansion {
+        encoded,
+        incremented,
+        longest,
+        ..
+    } = expansion;
+    let increments = incremented.into_values();
+    let increments: Vec<_> = increments
+        .map(|at| counter::increment(&program, at))
+        .collect();
+    program
+        .funcs
+        .extend(encoded.into_values().chain(increments));
+    Expanded {
+        program,
+        longest_input_without_domain: longest,
+    }
+}
+
+pub fn encodes_operand(name: &str) -> bool {
+    name.starts_with(ENCODED)
+}
+
+struct Calls(Vec<(Option<Arc<str>>, Span)>);
+
+impl Calls {
+    fn among(visit: impl FnOnce(&mut dyn FnMut(&Expr))) -> Self {
+        let mut calls = Vec::new();
+        visit(&mut |e| match e {
+            Expr::Builtin {
+                builtin: Builtin::Hash,
+                span,
+                ..
+            } => calls.push((None, *span)),
+            Expr::Call { name, span, .. } => calls.push((Some(name.clone()), *span)),
+            _ => {}
+        });
+        Self(calls)
+    }
+
+    fn of(block: &Block) -> Self {
+        Self::among(|mut note| visit_block(block, &mut note))
+    }
+
+    fn reaching<'c>(&'c self, hashing: &'c HashSet<String>) -> impl Iterator<Item = Span> + 'c {
+        (self.0.iter())
+            .filter(|(name, _)| (name.as_ref()).is_none_or(|name| hashing.contains(&**name)))
+            .map(|(_, at)| *at)
+    }
+}
+
+pub fn hashing_functions(program: &Program) -> HashSet<String> {
+    let calls = program.funcs.iter().map(|f| (&f.name, Calls::of(&f.body)));
+    let mut calls: Vec<_> = calls.collect();
+    let mut hashing = HashSet::new();
+    loop {
+        let known = hashing.len();
+        calls.retain(|(name, calls)| {
+            let hashes = calls.reaching(&hashing).next().is_some();
+            if hashes {
+                hashing.insert((*name).clone());
+            }
+            !hashes
+        });
+        if hashing.len() == known {
+            return hashing;
+        }
+    }
+}
+
+pub(super) fn refuse_without_suite(program: &Program, properties: Range<usize>) -> Vec<Diagnostic> {
+    let hashing = hashing_functions(program);
+    let contracts = program.funcs.iter().map(|f| {
+        let clauses = f.contract.requires.iter().chain(&f.contract.ensures);
+        let calls = Calls::among(|mut note| {
+            for clause in clauses {
+                visit_expr(&clause.cond, &mut note);
+            }
+        });
+        ("contract", calls)
+    });
+    let properties = program.funcs[properties].iter();
+    let properties = properties.map(|f| ("property", Calls::of(&f.body)));
+    let tests = program.tests.iter().map(|t| ("test", Calls::of(&t.body)));
+    let mut seen = HashSet::new();
+    let mut errors = Vec::new();
+    for (what, calls) in contracts.chain(properties).chain(tests) {
+        for at in calls.reaching(&hashing).filter(|at| seen.insert(*at)) {
+            let message =
+                format!("a {what} cannot reach `hash`, which has the suite of a protocol");
+            errors.push(
+                Diagnostic::error(codes::EFFECT, message, at)
+                    .with_help("call it from a role or a `verify` block"),
+            );
+        }
+    }
+    errors
+}
+
+pub(crate) fn linked(name: &str) -> Option<Option<Curve>> {
+    if name == crate::HASH {
+        return Some(None);
+    }
+    let (curve, member) = group::split_item(name)?;
+    (member == crate::HASH_SCALAR).then_some(Some(curve))
+}
+
+impl<R: FnMut(&str) -> Option<String>> Loader<R> {
+    pub(super) fn refuse_hash_functions(&mut self, funcs: &[ast::FuncDef]) {
+        let reserved = funcs.iter().filter(|f| RESERVED.contains(&&*f.name));
+        self.errors.extend(reserved.map(|f| {
+            let message = format!("`{}` is reserved in a module with a protocol", f.name);
+            Diagnostic::error(codes::BUILTIN_REDEFINED, message, f.span)
+        }));
+    }
+
+    pub(super) fn declared_hash(
+        &mut self,
+        protocol: &Protocol<ast::Stmt, ast::Type>,
+        scope: &Scope,
+    ) -> Option<String> {
+        let (name, at) = &protocol.hashes.first()?.name;
+        if is_reserved(name) {
+            self.errors.push(Diagnostic::error(
+                codes::BUILTIN_REDEFINED,
+                format!("`{name}` is a built-in and cannot name a hash"),
+                *at,
+            ));
+        } else if scope.declares(name) || scope.generator(name).is_some() || protocol.declares(name)
+        {
+            self.errors.push(Diagnostic::error(
+                codes::DUPLICATE,
+                format!("`{name}` is already defined"),
+                *at,
+            ));
+        }
+        Some(name.clone())
+    }
+
+    pub(super) fn link_hash(
+        &mut self,
+        name: &mut String,
+        args: &[ast::Expr],
+        scope: &Scope,
+        at: Span,
+    ) -> bool {
+        let start = name.rfind('.').map_or(0, |dot| dot + 1);
+        let (declared, written) = name.split_at(start);
+        let tagged = written.strip_prefix('$');
+        let function = tagged.unwrap_or(written);
+        let Some(&function) = NAMES.iter().find(|known| **known == function) else {
+            return false;
+        };
+        let declared = declared.strip_suffix('.');
+        if declared.is_none() && scope.names.functions.contains_key(function) {
+            if let (Some(_), Some(tag)) = (tagged, args.first()) {
+                let message = "a string value is not supported in the Preview subset";
+                (self.errors).push(Diagnostic::error(codes::UNSUPPORTED, message, tag.span()));
+            }
+            *name = function.to_string();
+            return false;
+        }
+        if let Some(declared) = declared
+            && (scope.hash.as_deref() != Some(declared)
+                || scope.locals.iter().any(|local| local == declared))
+        {
+            *name = format!("{declared}.{function}");
+            return false;
+        }
+        let is_scalar = function == NAMES[1];
+        let curve = scope.group.as_ref().map(|group| group.curve);
+        let error = |code, message, at| Diagnostic::error(code, message, at);
+        let refused = match (declared, args.first()) {
+            (Some(declared), _) if is_scalar => {
+                let message = format!("the hash `{declared}` has no function `{function}`");
+                let error = error(codes::UNKNOWN_NAME, message, at);
+                Some(error.with_help(format!("call `{function}(..)`")))
+            }
+            _ if is_scalar && scope.roles.is_empty() => {
+                let message = format!("only a protocol can call `{function}`");
+                let help = "call it in a role and pass the scalar on, or use `hash`";
+                Some(error(codes::EFFECT, message, at).with_help(help))
+            }
+            _ if is_scalar && curve.is_none() => {
+                let message = format!("`{function}` needs a `group` line, which defines `Scalar`");
+                let help = "start the protocol with `group G = Ristretto255;`";
+                Some(error(codes::NO_GROUP_VALUE, message, at).with_help(help))
+            }
+            (_, first) if tagged.is_none() => {
+                let message =
+                    format!("the first argument of `{function}` is its tag, a string literal");
+                let at = first.map_or(at, ast::Expr::span);
+                let help = format!("write `{function}(\"tag\", ..)`");
+                Some(error(codes::HASH_ARGS, message, at).with_help(help))
+            }
+            _ if args.len() < 2 => {
+                let message = format!("`{function}` needs a value to hash after its tag");
+                Some(error(codes::HASH_ARGS, message, at))
+            }
+            _ => None,
+        };
+        self.errors.extend(refused);
+        *name = match curve.filter(|_| is_scalar) {
+            Some(curve) => curve.item(crate::HASH_SCALAR),
+            None => crate::HASH.to_string(),
+        };
+        true
+    }
+}

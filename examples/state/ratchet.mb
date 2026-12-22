@@ -6,7 +6,7 @@ protocol Ratchet {
     group G = Ristretto255;
 
     role Alice {
-        secret seed = random(Bytes);
+        secret seed = random(Bytes<32>);
         state secret ck = hash("ck", seed);
         state public n: Counter = 0;
     }

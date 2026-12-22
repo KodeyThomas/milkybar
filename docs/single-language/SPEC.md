@@ -14,7 +14,7 @@ This is the reference for implementing the unified language. It defines what a p
 | Role helpers and communication | [Effect vocabulary](#effect-vocabulary), [stateful helpers](#stateful-helpers), [messages](#message-and-storage-lifetimes) | C19–C26 |
 | Labels, built-ins and buffers | [Secrecy labels](#secrecy-labels), [built-in functions](#built-in-functions), [byte buffers](#byte-buffers) | C90–C99 |
 | Mathematical libraries | [Supported domains](#supported-mathematical-domains), [rings and fractions](#rings-and-fractions), [linear algebra](#vectors-and-matrices), [polynomials](#polynomials) | C27–C36 |
-| Property coverage and composition | [Claims](#choose-the-scope-of-a-claim), [dispatch](#one-event-at-a-time), [diagnostics](#required-diagnostics) | C37–C42, C160, C162, C163 |
+| Property coverage and composition | [Claims](#choose-the-scope-of-a-claim), [dispatch](#one-event-at-a-time), [diagnostics](#required-diagnostics) | C37–C42, C160, C162, C163, C170, C171 |
 | Widths, role families, sampling and formats | [Draft 0.3 decisions](#draft-03-decisions) | C43–C62, C150 |
 | Generics, operators, groups and encodings | [Constant parameters](#constant-parameters) to [canonical encodings](#canonical-encodings) | C63–C79, C148, C149, C166 and [the three complete programs](#three-complete-programs) |
 | Secrecy codes | [Sequential labels](#labels-in-sequential-protocols), [codes](#codes-for-the-label-checks) | C101–C110 |
@@ -605,6 +605,7 @@ The changes below apply to the Schnorr program in [M26](#three-complete-programs
 | | The initializer of a `public` binding is not public | Initializer |
 | M0502, error | A masked or committed value is sent, with or without `reveal`, and a nonce that hides it was revealed, masked another binding or blinds another commitment that was sent. In a commitment these are the nonces passed by name. | Sent name |
 | | The first masked value of a nonce is sent, the nonce is declared at role level, and the threat model gives that role more than one session | Sent name |
+| | A `set` stores a value that depends on a nonce and is not the result of `hash` or `hash_scalar`, or a `let` copy of one. The field would keep the nonce for later sessions. | Stored value, or the whole `set` inside another statement |
 | M0502, warning | One name is the nonce argument of two `enc` calls in one role block, or in one role declaration. Report it once for that name and block. | That argument in the second call |
 | M0503, error | `reveal` names a nonce that masked a value | Sent name |
 | | `reveal` names another value that needs a release and contains a nonce that is unused or masked a value | Sent name |
@@ -1326,6 +1327,8 @@ The module `std/residue.mb` declares `Residue` and the `Modular` of [M23](#runti
 | 100/3 plus 100/3 | `OutOfRange` because the numerator 200 exceeds 127 |
 | 100/3 times 3/100 | Success with 1/1, regardless of temporary width |
 
+The module `std/rational.mb` declares `Rational<I>` and the operations `new`, `add`, `sub`, `mul`, `div`, `neg`, `numerator` and `denominator`. `neg` also returns a result, because the smallest numerator has no negation. `ArithmeticError` is an `enum` of `std/algebra.mb`. The bound `I: SignedInteger` of `std/rational.mb` states that I is a bounded signed integer. That trait has no items, the library implements it for every `Int<B>`, and the operations belong to `Rational<Int<B>>`. A generic function therefore takes the width as its parameter. `add` and `sub` compute in `Int<2 * B>`, so a profile rejects them for a width above half its `max_integer_bits`.
+
 ### Which laws may a generic function assume?
 
 **M7. Target.** Interfaces describe callable operations. Mathematical laws are separate properties. Use the narrowest bound required by the implementation. Require pure methods in mathematical interfaces. Keep law names out of optimizer assumptions. In particular, checked integer addition can trap, so reassociating a sum can change its outcome.
@@ -1831,7 +1834,7 @@ pub trait Codec {
 }
 ```
 
-The language supplies `Codec` for every other type whose encoding has one fixed length: `bool`, integers, named fields, `Bytes<N>`, and arrays, distinct types and transparent structures whose components all have a `Codec`. `Bytes<N>` is its N bytes. The supplied `encode` returns the R6 bytes, or `None` if a component does. The supplied `decode` applies the same checks as a delivery. User code cannot replace it. A variant or `Vec` has no `Codec` but remains a valid message under R6. One type has one encoding. For a second format declare a wrapper type.
+The language supplies `Codec` for every other type whose encoding has one fixed length: `bool`, integers, named fields, `Bytes<N>`, and arrays, distinct types and transparent structures whose components all have a `Codec`. `Bytes<N>` is its N bytes. The supplied `encode` returns the R6 bytes, or `None` if a component does. The supplied `decode` applies the same checks as a delivery. User code cannot replace it. If another trait that the type implements supplies the same name, `Type::name` means that one, and a call of `Codec::encode` or `Codec::decode` means the supplied one. A variant or `Vec` has no `Codec` but remains a valid message under R6. One type has one encoding. For a second format declare a wrapper type.
 
 **Send.** Encode the snapshot at the send position. If any component's `encode` returns `None`, reject the entry at the send site under V1. Nothing is delivered. The identity of `curve::Point` has no encoding, as with the legacy Secp256k1 point.
 
@@ -2442,7 +2445,7 @@ protocol Pool {
 
 ### Delivery policies
 
-**H8. Target.** Select one policy before execution. Record it with the initial event list and positive event limit. The default limit is 10,000 dispatches. Both policies run the same handler bodies. Never choose a policy from the presence or absence of a supplied reply.
+**H8. Target.** Select one policy before execution. Record it with the initial event list and positive event limit. The [event list](schemas/events-v1.schema.json) is a JSON file. The default limit is 10,000 dispatches. Both policies run the same handler bodies. Never choose a policy from the presence or absence of a supplied reply.
 
 | Policy | Initial input | Committed send |
 |---|---|---|
@@ -3183,7 +3186,7 @@ Example **single property record** for four attempts in the `small_cap` example.
 
 **O8.** Sort inventories by logical UTF-8 path. Hash exact file bytes with SHA-256 and encode as 64 lowercase hex digits. `sources` includes the root, imports and embedded modules used. Source digests record provenance. Executing a complete bundle does not require the source tree. `files` covers all published payloads except `build.json`. Output paths are normalized relative paths within the bundle with no symlinks, absolute paths or parent traversal. `manifest` names exactly one inventoried protocol or entry manifest matching `kind`. Every referenced binary and sidecar must be present and verified. Reject conflicting inner and outer metadata. Validate artifacts using the existing VM verifier before execution.
 
-**O9.** Retain current nested manifest formats only where they can represent all required semantics. No information may be discarded to squeeze an event plan into a sequential format. For an unrepresentable feature, report unsupported artifact export until a separately versioned nested format is implemented. The Events stage (B7) adds the nested format for event protocols. It records the entry limits of H18. An entry manifest that shares the source map of its artifact uses `milkybar-lower-manifest-3`, and the map uses `milkybar-lower-map-1`. The build lists the map as a `source_map` file. Reject a missing or mismatched map. Schema changes to the closed build envelope require a new manifest version. Publication follows the [safe output plan](01a-outputs.md). A rejected build cannot change the active build.
+**O9.** Retain current nested manifest formats only where they can represent all required semantics. No information may be discarded to squeeze an event plan into a sequential format. For an unrepresentable feature, report unsupported artifact export until a separately versioned nested format is implemented. An event protocol uses the nested format `milkybar-event-manifest-1`, which records the entry limits of H18. It has no field for a threat or a goal. An entry manifest that shares the source map of its artifact uses `milkybar-lower-manifest-3`, and the map uses `milkybar-lower-map-1`. The build lists the map as a `source_map` file. Reject a missing or mismatched map. Schema changes to the closed build envelope require a new manifest version. Publication follows the [safe output plan](01a-outputs.md). A rejected build cannot change the active build.
 
 ### Project files
 
@@ -3304,6 +3307,8 @@ Use each case as a separate test. Unless stated otherwise each mutation starts f
 | C40 | Target · H4 | Replay the four Worker events in order | Outputs 1, 1, 2, then rejection with count 2 |
 | C41 | Target · T4 | Remove the Declined match arm | Non-exhaustive match naming the missing variant |
 | C42 | Target · O3 | Pass a two-coordinate argument to the three-column example across a module boundary | Primary argument site, related matrix declaration, both dimensions |
+| C170 | Target · O3, V2, V3, F2 | Through a function of the root, call an imported function that traps, that rejects, that breaks a contract, that runs out of memory and that runs out of gas. Do it in a test, a property, a step and both kinds of `verify`. | The site in the imported function relates every call that was open, innermost first, on the interpreter and the VM. Sites that were related before come first and no site is listed twice. Out of gas has the site of the test or entry and no call. |
+| C171 | Target · O3, T2 | Across a module boundary use a value of one field, structure, array of a field and `Option` of a field as another. Then pass a `u64` for a `u8`. | Each of the first four relates both declarations once, in their own file. A built-in type relates none. |
 | C160 | Target · T2, R6 | Send `None` and `Some(7)` as `Option<u8>`, then `Ok(7)` and `Err(258)` as `Result<u8, u16>`. Deliver the index 2 for each type. | `00 00 00 00`, `00 00 00 01 07`, `00 00 00 00 07` and `00 00 00 01 01 02`. Index 2 rejects. |
 | C162 | Target · T5 | Push two values to an empty `Vec<T, 2>`, then a third. Call `get` and index at the last element and at the length. Push to a `Vec<T, 0>`. | The third push gives `Err(CapacityError::Full)` and its input is unchanged. `get` gives the last element, then `None`. Indexing gives the last element, then traps. The last push gives the same error. |
 | C163 | Target · T5, R6 | Send an empty `Vec<u16, 3>` and one with 258 and 7. Then deliver a count of 4, a count of 2 with one and a half elements, and a byte after the last element. | `00 00 00 00` and `00 00 00 02 01 02 00 07`. The other three reject before the receiver computes. |

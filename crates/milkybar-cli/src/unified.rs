@@ -1,7 +1,9 @@
 mod bundle;
+mod events;
 pub mod project;
 mod property;
 mod report;
+mod scan;
 mod session;
 
 use std::borrow::Cow;
@@ -20,30 +22,33 @@ use milkybar_lang::property::{Domain, Sampler, UNIFORM_V1};
 use milkybar_lang::value::Value;
 use milkybar_lang::wide::DEFAULT_INTEGER_BITS;
 use milkybar_lang::{
-    Diagnostic, InterpOptions, Severity, SourceMap, Span, audit, contract, ir, pretty_type, secrecy,
+    Diagnostic, InterpOptions, OpenCalls, Severity, SourceMap, Span, audit, contract, ir,
+    pretty_type, secrecy,
 };
 use milkybar_lower::{
     LowerError, LowerErrorKind, Lowered, LoweredSet, LoweredTestDriver, Lowerer, RejectTag,
     flat_entry,
 };
-use milkybar_proto::AssertKind;
 use milkybar_proto::artifact::Artifacts;
-use milkybar_proto::manifest::{artifact_path, direct_to_json};
-use milkybar_proto::plan::{Direct, Oversized, Program};
+use milkybar_proto::encoding::Encoding;
+use milkybar_proto::manifest::{artifact_path, direct_to_json, events_to_json};
+use milkybar_proto::plan::{Direct, Events, Oversized, Program, Rejected};
+use milkybar_proto::{AssertKind, Backend};
 use milkybar_source::Stage;
-use milkybar_vm::verifier::RejectReason;
+use milkybar_vm::verifier::{ISA_VERSION, RejectReason};
 use milkybar_vm::{Outcome, Profile, VerifiedArtifact};
 
 use crate::exec::{ArtifactSidecar, map_path, sidecar_json, sidecar_path};
 use crate::flags::{Args, usage};
 use crate::lower::{ReportSites, hex_of};
 use crate::timing::{phase, work_counts};
-use crate::vm_run::named_profile;
+use crate::vm_run::{faults, named_profile, print_gas};
 use bundle::{BYTECODE, Draft, ENTRY_MANIFEST, Kind, PROTOCOL_MANIFEST, Payload, SOURCE_MAP};
 pub(crate) use bundle::{Invalid, unsupported};
+use events::{Supply, Trouble};
 use property::{Cases, Engine, Sampling, evaluate};
 use report::{Finding, Report, Status};
-use session::{Cause, Runnable, describe_stop, own_rejections};
+use session::{Cause, Entries, Faults, Runnable, describe_stop, own_rejections};
 
 const ANALYSIS: [Stage; 5] = [
     Stage::Parse,
@@ -59,6 +64,7 @@ enum Action<'a> {
     Check(Option<Profile>),
     Test {
         profile: Option<Profile>,
+        interpreter: InterpOptions,
         max_cases: u64,
         samples: Option<Samples>,
     },
@@ -69,7 +75,8 @@ enum Action<'a> {
     },
     Run {
         profile: Profile,
-        seed: Option<[u8; 32]>,
+        session: session::Request,
+        supply: Option<Supply>,
     },
     Audit,
     Inspect,
@@ -118,18 +125,18 @@ pub fn requested(cmd: &str, args: &Args) -> bool {
             "needs --unified",
         ),
         ("run", false) => (
-            &["--json", "--stdin-filename", "--contracts", "--project"],
+            &[
+                "--json",
+                "--stdin-filename",
+                "--contracts",
+                "--project",
+                "--events",
+                "--event-limit",
+            ],
             "needs --unified",
         ),
         ("run", true) => (
-            &[
-                "--tamper",
-                "--drop",
-                "--unchecked",
-                "--trace",
-                "--full-values",
-                "--engine",
-            ],
+            &["--unchecked", "--engine"],
             "is not available with --unified",
         ),
         ("test" | "build" | "audit" | "inspect", false) => {
@@ -150,6 +157,33 @@ fn refuse_profile(cmd: &str, args: &Args, why: &str) {
     if args.has("--profile") || args.has("--gas") {
         usage(cmd, &format!("`--profile` and `--gas` {why}"));
     }
+}
+
+fn positive(cmd: &str, args: &Args, flag: &str) -> Option<u64> {
+    args.value(flag).map(|raw| {
+        let count = raw.parse().ok().filter(|n| *n > 0);
+        count.unwrap_or_else(|| {
+            usage(
+                cmd,
+                &format!("{flag} needs a positive integer, got `{raw}`"),
+            )
+        })
+    })
+}
+
+fn supply(cmd: &str, args: &Args) -> Option<Supply> {
+    let limit = positive(cmd, args, "--event-limit");
+    let Some(file) = args.value("--events") else {
+        if limit.is_some() {
+            usage(cmd, "`--event-limit` needs --events");
+        }
+        return None;
+    };
+    let stepped = ["--tamper", "--drop", "--trace"];
+    if let Some((flag, _)) = args.flags().find(|(flag, _)| stepped.contains(flag)) {
+        usage(cmd, &format!("`{flag}` cannot be used with --events"));
+    }
+    Some(Supply::load(file, limit).unwrap_or_else(|e| usage(cmd, &e)))
 }
 
 struct Request<'a> {
@@ -197,17 +231,7 @@ impl<'a> Request<'a> {
                 Action::Check(None)
             }
             "test" => {
-                let count = |flag: &str| {
-                    args.value(flag).map(|raw| {
-                        let count = raw.parse().ok().filter(|n| *n > 0);
-                        count.unwrap_or_else(|| {
-                            usage(
-                                cmd,
-                                &format!("{flag} needs a positive integer, got `{raw}`"),
-                            )
-                        })
-                    })
-                };
+                let count = |flag| positive(cmd, args, flag);
                 let (max_cases, samples) = (count("--max-cases"), count("--samples"));
                 let sampler = args.value("--sampler");
                 if let Some(unknown) = sampler.filter(|id| *id != UNIFORM_V1) {
@@ -225,11 +249,24 @@ impl<'a> Request<'a> {
                     );
                 }
                 let interpreter = args.has("--interpreter");
+                let limits = ["--fuel", "--mem", "--depth"];
                 if interpreter {
                     refuse_profile(cmd, args, "cannot be used with --interpreter");
+                } else if let Some(limit) = limits.into_iter().find(|flag| args.has(flag)) {
+                    usage(cmd, &format!("`{limit}` needs --interpreter"));
                 }
+                let [fuel, mem, depth] = limits.map(count);
+                let defaults = InterpOptions::default();
                 Action::Test {
                     profile: (!interpreter).then(profile),
+                    interpreter: InterpOptions {
+                        fuel: fuel.unwrap_or(defaults.fuel),
+                        mem_bytes: mem.unwrap_or(defaults.mem_bytes),
+                        call_depth: depth.map_or(defaults.call_depth, |depth| {
+                            u32::try_from(depth).unwrap_or(u32::MAX)
+                        }),
+                        isa: ISA_VERSION,
+                    },
                     max_cases: max_cases.unwrap_or(MAX_CASES),
                     samples: samples.map(|requested| Samples { requested, seed }),
                 }
@@ -241,7 +278,13 @@ impl<'a> Request<'a> {
             },
             "run" => Action::Run {
                 profile: profile(),
-                seed,
+                session: session::Request {
+                    seed,
+                    faults: faults(args),
+                    trace: args.has("--trace"),
+                    full_values: args.has("--full-values"),
+                },
+                supply: supply(cmd, args),
             },
             "audit" => Action::Audit,
             "inspect" if args.has("--ir") => Action::Inspect,
@@ -259,20 +302,11 @@ impl<'a> Request<'a> {
     }
 
     fn fulfil(&self) -> i32 {
-        let input = crate::root::read_input(self.path, self.stdin_filename);
-        let display = self.stdin_filename.unwrap_or(if self.path == "-" {
-            crate::root::STDIN_DISPLAY
-        } else {
-            self.path
-        });
-        let root = crate::root::logical_root(display.to_string());
-        let started = Instant::now();
-        let loaded = input.map(|(_, text)| {
-            preview::check_within(&root, self.action.max_integer_bits(), |path| {
-                crate::root::module_text(&root, &text, path)
-            })
-        });
-        phase("check", started);
+        let (root, loaded) = load(
+            self.path,
+            self.stdin_filename,
+            self.action.max_integer_bits(),
+        );
         let stages = self.action.stages(loaded.as_ref().ok());
         let mut report = Report::begin(self.command, &root, stages, self.json);
         match loaded {
@@ -286,14 +320,42 @@ impl<'a> Request<'a> {
     }
 }
 
+/// The name of the root and its checked modules, or why it cannot be read.
+fn load(
+    path: &str,
+    stdin_filename: Option<&str>,
+    max_integer_bits: u64,
+) -> (String, Result<Loaded, String>) {
+    let input = crate::root::read_input(path, stdin_filename);
+    let display = stdin_filename.unwrap_or(if path == "-" {
+        crate::root::STDIN_DISPLAY
+    } else {
+        path
+    });
+    let root = crate::root::logical_root(display.to_string());
+    let started = Instant::now();
+    let loaded = input.map(|(_, text)| {
+        preview::check_within(&root, max_integer_bits, |path| {
+            crate::root::module_text(&root, &text, path)
+        })
+    });
+    phase("check", started);
+    (root, loaded)
+}
+
 pub fn main(cmd: &str, args: &Args) -> ! {
+    if cmd == "scan" {
+        scan::main(args);
+    }
     if let Some(file) = args.value("--project") {
         project::main(cmd, args, file);
     }
     let request = Request::from_flags(cmd, args);
     let path = Path::new(request.path);
-    let status = match request.action {
-        Action::Run { seed, .. } if path.is_dir() => {
+    let status = match &request.action {
+        Action::Run {
+            session, supply, ..
+        } if path.is_dir() => {
             refuse_profile(
                 cmd,
                 args,
@@ -305,7 +367,13 @@ pub fn main(cmd: &str, args: &Args) -> ! {
                     "`--contracts` cannot change a finished build, which records its own mode",
                 );
             }
-            run_build(path, request.json, seed)
+            if session.trace {
+                usage(
+                    cmd,
+                    "`--trace` needs the source, since a build does not record the types that a role holds",
+                );
+            }
+            run_build(path, request.json, session, supply.as_ref())
         }
         _ => request.fulfil(),
     };
@@ -331,7 +399,11 @@ fn planned(d: Diagnostic) -> (Stage, Finding) {
     (preview::stage_after_parsing(d.code), source_finding(d))
 }
 
-fn analyse(root: &str, loaded: Loaded) -> Result<(Program, Findings), (SourceMap, Findings)> {
+fn analyse(
+    root: &str,
+    loaded: Loaded,
+    plan: fn(&str, SourceMap, Checked) -> Result<Program, Rejected>,
+) -> Result<(Program, Findings), (SourceMap, Findings)> {
     let stage = |d: &Diagnostic| loaded.stage(d);
     let stages: Vec<_> = match &loaded.checked {
         Ok(checked) => checked.program.warnings.iter().map(stage).collect(),
@@ -343,10 +415,11 @@ fn analyse(root: &str, loaded: Loaded) -> Result<(Program, Findings), (SourceMap
             let mut findings: Findings = staged(checked.program.warnings.clone()).collect();
             let leaks = secrecy::check(&checked.audited()).into_iter();
             findings.extend(leaks.map(|d| (Stage::Secrecy, source_finding(d))));
-            match Program::new(root, loaded.sources, checked) {
+            match plan(root, loaded.sources, checked) {
                 Ok(program) => {
-                    let warnings = program.plan().map_or(&[][..], |plan| &plan.warnings);
-                    findings.extend(warnings.iter().cloned().map(planned));
+                    let found = program.plan().into_iter();
+                    let found = found.flat_map(|plan| plan.leaks.iter().chain(&plan.warnings));
+                    findings.extend(found.cloned().map(planned));
                     Ok((program, findings))
                 }
                 Err(rejected) => {
@@ -360,20 +433,100 @@ fn analyse(root: &str, loaded: Loaded) -> Result<(Program, Findings), (SourceMap
     }
 }
 
+/// The code generated for the roles of a protocol.
+enum Roles<'a> {
+    Steps(Box<Direct<'a>>),
+    Handlers(Box<Events<'a>>),
+}
+
+impl<'a> Roles<'a> {
+    fn of(program: &'a Program) -> Result<Option<Self>, Vec<Diagnostic>> {
+        Ok(match program.events()? {
+            Some(events) => Some(Self::Handlers(events.into())),
+            None => program.direct()?.map(|direct| Self::Steps(direct.into())),
+        })
+    }
+
+    fn with_contracts(self) -> Self {
+        match self {
+            Self::Steps(direct) => Self::Steps(direct.with_contracts().into()),
+            Self::Handlers(events) => Self::Handlers(events.with_contracts().into()),
+        }
+    }
+
+    fn program(&self) -> &ir::Program {
+        match self {
+            Self::Steps(direct) => direct.program(),
+            Self::Handlers(events) => events.program(),
+        }
+    }
+
+    fn unrecorded(&self) -> &[Diagnostic] {
+        match self {
+            Self::Steps(direct) => direct.unrecorded(),
+            Self::Handlers(events) => events.unrecorded(),
+        }
+    }
+
+    fn names(&self) -> Vec<&str> {
+        match self {
+            Self::Steps(direct) => direct.roles.iter().map(|r| r.name.as_str()).collect(),
+            Self::Handlers(events) => (events.machine.roles.iter())
+                .map(|r| r.name.as_str())
+                .collect(),
+        }
+    }
+
+    fn over_limit(&self, profile: &Profile) -> Vec<Diagnostic> {
+        match self {
+            Self::Steps(_) => Vec::new(),
+            Self::Handlers(events) => events.over_limit(profile),
+        }
+    }
+
+    fn lower(&self, profile: &Profile) -> Result<Artifacts, Vec<LowerError>> {
+        match self {
+            Self::Steps(direct) => direct.lower(profile),
+            Self::Handlers(events) => events.lower(profile),
+        }
+    }
+
+    fn oversized(&self, error: &LowerError) -> Option<Oversized> {
+        match self {
+            Self::Steps(direct) => direct.oversized(error),
+            Self::Handlers(_) => None,
+        }
+    }
+
+    fn manifest(&self, artifacts: &Artifacts, profile: &Profile) -> Result<String, String> {
+        match self {
+            Self::Steps(direct) => direct_to_json(direct, artifacts, profile),
+            Self::Handlers(events) => events_to_json(events, artifacts, profile),
+        }
+    }
+}
+
 /// The code generated for the role entries, if there is a protocol and it can be generated, and
 /// why it cannot. What that code leaks is added to `findings`.
 fn role_entries<'a>(
     program: &'a Program,
     findings: &mut Findings,
-) -> (Option<Direct<'a>>, Vec<Finding>) {
-    let (direct, refused) = match program.direct() {
+) -> (Option<Roles<'a>>, Vec<Finding>) {
+    let (direct, refused) = match Roles::of(program) {
         Ok(direct) => (direct, Vec::new()),
         Err(errors) => (None, errors),
     };
     let (leaks, unlowered): (Vec<_>, Vec<_>) =
         (refused.into_iter()).partition(|d| milkybar_lang::codes::is_secrecy(d.code));
+    if let Some(Roles::Handlers(events)) = &direct {
+        let warnings = events.warnings().iter().cloned();
+        findings.extend(warnings.map(|d| (Stage::Secrecy, source_finding(d))));
+    }
+    let has_steps = program.plan().is_some();
     findings.extend(leaks.into_iter().map(|mut d| {
-        d.message += " (in the code generated for a role entry)";
+        if has_steps {
+            d.message += " (in the code generated for a role entry)";
+        }
         (Stage::Secrecy, source_finding(d))
     }));
     (direct, unlowered.into_iter().map(source_finding).collect())
@@ -389,13 +542,41 @@ fn unchecked_entry(mut finding: Finding) -> (Stage, Finding) {
 /// Everything that a `check` without `--all` finds, with the program if it could be planned and
 /// its sources otherwise.
 pub fn plain_check(root: &str, loaded: Loaded) -> (Result<Program, SourceMap>, Findings) {
-    match analyse(root, loaded) {
+    match analyse(root, loaded, Program::new) {
         Ok((program, mut findings)) => {
             let (_, unlowered) = role_entries(&program, &mut findings);
             findings.extend(unlowered.into_iter().map(unchecked_entry));
             (Ok(program), findings)
         }
         Err((sources, findings)) => (Err(sources), findings),
+    }
+}
+
+/// The program of a root whose functions a tool runs one at a time, after every check that a
+/// `check` without `--all` makes.
+pub fn functions(path: &str, max_integer_bits: u64) -> Program {
+    let (display, text) = crate::root::read_input(path, None).unwrap_or_else(|message| {
+        eprintln!("error: {message}");
+        process::exit(1)
+    });
+    let root = crate::root::logical_root(display);
+    let loaded = preview::check_within(&root, max_integer_bits, |path| {
+        crate::root::module_text(&root, &text, path)
+    });
+    let (program, findings) = plain_check(&root, loaded);
+    let sources = program
+        .as_ref()
+        .map_or_else(|sources| sources, Program::sources);
+    for (_, finding) in &findings {
+        finding.print(sources);
+    }
+    let errors = findings.iter().filter(|(_, f)| f.is_error()).count();
+    match program {
+        Ok(program) if errors == 0 => program,
+        _ => {
+            eprintln!("\n{errors} error(s)");
+            process::exit(1)
+        }
     }
 }
 
@@ -451,6 +632,13 @@ fn select<'a>(action: &Action<'a>, checked: &Checked) -> Result<Target<'a>, Find
     };
     let protocol = checked.protocol.as_ref().map(|p| p.name.as_str());
     let nothing = |message| Finding::unplaced(Status::Failed, codes::NO_SELECTION, message);
+    if let (Action::Run { supply, .. }, Some(protocol)) = (action, &checked.protocol) {
+        takes_events(
+            &protocol.name,
+            !protocol.handlers.is_empty(),
+            supply.as_ref(),
+        )?;
+    }
     match (entry, protocol) {
         (None, Some(_)) => Ok(Target::Protocol),
         (None, None) if matches!(action, Action::Run { .. }) => {
@@ -489,6 +677,24 @@ fn select<'a>(action: &Action<'a>, checked: &Checked) -> Result<Target<'a>, Find
     }
 }
 
+/// Refuses events for a protocol with steps, and a protocol with handlers without events.
+fn takes_events(name: &str, has_handlers: bool, supply: Option<&Supply>) -> Result<(), Finding> {
+    let message = match (has_handlers, supply) {
+        (true, None) => {
+            format!("the protocol `{name}` has handlers; supply its events with `--events FILE`")
+        }
+        (false, Some(_)) => {
+            format!("the protocol `{name}` has no handlers, so it takes no `--events`")
+        }
+        _ => return Ok(()),
+    };
+    Err(Finding::unplaced(
+        Status::Failed,
+        codes::NO_SELECTION,
+        message,
+    ))
+}
+
 fn leave_unchecked(report: &Report, checked: &Checked) {
     for property in &checked.properties {
         report.progress(format!("unchecked: property {}", property.name));
@@ -512,7 +718,7 @@ fn perform(report: &mut Report, action: &Action, contracts: bool, root: &str, lo
         return check(report, root, loaded);
     }
     let started = Instant::now();
-    let (program, mut findings) = match analyse(root, loaded) {
+    let (program, mut findings) = match analyse(root, loaded, Program::new) {
         Ok(analysed) => analysed,
         Err((sources, findings)) => {
             settle_analysis(report, findings, &sources);
@@ -535,9 +741,9 @@ fn perform(report: &mut Report, action: &Action, contracts: bool, root: &str, lo
         findings.extend(unlowered.drain(..).map(unchecked_entry));
     }
     let audited = checked.audited();
-    let print_audit = |direct: Option<&Direct>| {
+    let print_audit = |direct: Option<&Roles>| {
         let mut programs = vec![&*audited];
-        programs.extend(direct.map(Direct::program));
+        programs.extend(direct.map(Roles::program));
         print!("{}", audit::report(sources, &programs, &[]));
     };
     if !settle_analysis(report, findings, sources) {
@@ -563,7 +769,7 @@ fn perform(report: &mut Report, action: &Action, contracts: bool, root: &str, lo
     }
     let (executed, direct) = if contracts {
         let enforced = contract::enforce(checked.with_properties().into_owned());
-        (Cow::Owned(enforced), direct.map(Direct::with_contracts))
+        (Cow::Owned(enforced), direct.map(Roles::with_contracts))
     } else {
         (checked.with_properties(), direct)
     };
@@ -579,14 +785,22 @@ fn perform(report: &mut Report, action: &Action, contracts: bool, root: &str, lo
         Action::Check(Some(profile)) => compiler.check(report, unlowered, profile),
         Action::Test {
             profile,
+            interpreter,
             max_cases,
             samples,
-        } => compiler.test(report, profile.as_ref(), *max_cases, samples.as_ref()),
+        } => {
+            let samples = samples.as_ref();
+            compiler.test(report, profile.as_ref(), interpreter, *max_cases, samples);
+        }
         Action::Build { out, profile, .. } => match target {
             Target::Protocol => compiler.build_protocol(report, unlowered, profile, out),
             Target::Function(name) => compiler.build_function(report, name, profile, out),
         },
-        Action::Run { profile, seed } => compiler.run(report, unlowered, profile, *seed),
+        Action::Run {
+            profile,
+            session,
+            supply,
+        } => compiler.run(report, unlowered, profile, session, supply.as_ref()),
         Action::Audit => {
             if !report.settle(Stage::Lower, &unlowered, sources) {
                 return;
@@ -751,13 +965,20 @@ struct Compiler<'a> {
     program: &'a ir::Program,
     contracts: bool,
     sources: &'a SourceMap,
-    direct: Option<&'a Direct<'a>>,
+    direct: Option<&'a Roles<'a>>,
 }
 
 impl Compiler<'_> {
     fn protocol(&self, lowering: &mut Lowering) -> Option<Artifacts> {
         let protocol = self.checked.protocol.as_ref()?;
         let direct = self.direct?;
+        let over_limit = direct.over_limit(lowering.profile);
+        if !over_limit.is_empty() {
+            lowering
+                .lower
+                .extend(over_limit.into_iter().map(source_finding));
+            return None;
+        }
         let artifacts = match direct.lower(lowering.profile) {
             Ok(artifacts) => artifacts,
             Err(errors) => {
@@ -865,6 +1086,7 @@ impl Compiler<'_> {
         &self,
         report: &mut Report,
         profile: Option<&Profile>,
+        interpreter: &InterpOptions,
         max_cases: u64,
         samples: Option<&Samples>,
     ) {
@@ -884,8 +1106,12 @@ impl Compiler<'_> {
             report.settle(Stage::Test, &[nothing], self.sources);
             return;
         }
+        let mut gas = Vec::new();
         let (results, engine) = match profile {
-            None => (self.interpret_tests(), Engine::Interpreter(program)),
+            None => (
+                self.interpret_tests(interpreter),
+                Engine::Interpreter(program, interpreter),
+            ),
             Some(profile) => {
                 let mut lowering = Lowering::new(&self.checked.program, profile, Vec::new());
                 let sampling = samples.is_some();
@@ -909,7 +1135,10 @@ impl Compiler<'_> {
                 let results = (tests.iter())
                     .map(|(test, driver)| {
                         let outcome = execute("the test", test.span, driver, &[], profile);
-                        let note = outcome.map(|run| format!("gas {}", run.gas_used));
+                        let note = outcome.map(|run| {
+                            gas.push((test.name.clone(), run.gas_used));
+                            format!("gas {}", run.gas_used)
+                        });
                         (test.name.clone(), note)
                     })
                     .collect();
@@ -933,6 +1162,11 @@ impl Compiler<'_> {
                 }
             }
         }
+        let gas: Vec<_> = gas
+            .iter()
+            .map(|(name, gas)| (name.as_str(), *gas))
+            .collect();
+        report.test_gas(&gas);
         if selects_tests {
             report.settle(Stage::Test, &failures, self.sources);
         }
@@ -978,9 +1212,9 @@ impl Compiler<'_> {
         report.progress(summary);
     }
 
-    fn interpret_tests(&self) -> Vec<(String, Result<String, Finding>)> {
+    fn interpret_tests(&self, options: &InterpOptions) -> Vec<(String, Result<String, Finding>)> {
         let program = self.program;
-        let results = milkybar_lang::run_tests(program, &InterpOptions::default());
+        let results = milkybar_lang::run_tests(program, options);
         (program.tests.iter().zip(results))
             .map(|(test, result)| {
                 let outcome = interpreted("the test", test.span, &result.outcome);
@@ -994,19 +1228,43 @@ impl Compiler<'_> {
         report: &mut Report,
         unlowered: Vec<Finding>,
         profile: &Profile,
-        seed: Option<[u8; 32]>,
+        session: &session::Request,
+        supply: Option<&Supply>,
     ) {
         let mut lowering = Lowering::new(&self.checked.program, profile, unlowered);
         let artifacts = self.protocol(&mut lowering);
         if !lowering.settle(report, self.sources) {
             return;
         }
-        let (Some(direct), Some(artifacts)) = (self.direct, artifacts) else {
+        let (Some(roles), Some(artifacts)) = (self.direct, artifacts) else {
             unreachable!("a selected protocol that passes `lower` has artifacts")
         };
-        let entries = artifacts
-            .all()
-            .flat_map(|set| (set.entries.iter()).map(|m| (m.symbol.as_str(), (&set.artifact, m))));
+        let findings = match (roles, supply) {
+            (Roles::Steps(direct), _) => {
+                let ran = self.run_steps(report, direct, &artifacts, profile, session);
+                let Some(findings) = ran else {
+                    return;
+                };
+                findings
+            }
+            (Roles::Handlers(events), Some(supply)) => {
+                run_events(report, events, &artifacts, profile, session, supply)
+            }
+            (Roles::Handlers(_), None) => {
+                unreachable!("a protocol with handlers is selected with its events")
+            }
+        };
+        report.settle(Stage::Execute, &findings, self.sources);
+    }
+
+    fn run_steps(
+        &self,
+        report: &mut Report,
+        direct: &Direct,
+        artifacts: &Artifacts,
+        profile: &Profile,
+        session: &session::Request,
+    ) -> Option<Vec<Finding>> {
         let global = (direct.global_verify.iter())
             .filter_map(|v| artifacts.get(&v.symbol))
             .flat_map(|(_, manifest)| own_rejections(manifest));
@@ -1020,46 +1278,26 @@ impl Compiler<'_> {
         let runnable = Runnable {
             protocol: &direct.protocol,
             schedule: direct.session(),
-            entries: entries.collect(),
+            entries: entries(artifacts),
             draw_lens: direct.draws.iter().map(|d| d.len).collect(),
             draw_sites: direct.draw_sites().collect(),
             unencodable: unencodable.collect(),
             global_lines: global.map(|tag| line(tag).to_string()).collect(),
         };
-        let run = runnable.run(profile, seed);
-        report.progress(run.transcript.trim_end());
-        let place = |cause: &Cause| match cause {
-            Cause::Rejected { tag, .. } => Some(tag.span),
-            Cause::Blocked { message, .. } => Some(direct.message_span(*message)),
-            Cause::Stopped { call, outcome } => {
-                let (set, _) = artifacts.get(&call.symbol)?;
-                let trapped = match outcome {
-                    Outcome::Trap { pc, .. } => set.span_at(*pc),
-                    _ => None,
-                };
-                trapped.or_else(|| direct.program().function(&call.symbol).map(|f| f.span))
-            }
-            Cause::Fault(_) => None,
-        };
-        let operator = |cause: &Cause| {
-            let (Cause::Rejected { call, .. } | Cause::Stopped { call, .. }) = cause else {
-                return None;
-            };
-            let (set, manifest) = artifacts.get(&call.symbol)?;
-            set.stopped_operator(manifest.function_index, &call.args, profile)
-        };
-        let findings: Vec<_> = (run.troubles.iter())
+        let encoding = |message| direct.message_encoding(message);
+        let run = run_session(report, &runnable, profile, session, encoding, Some(direct))?;
+        let findings = (run.troubles.iter())
             .map(|cause| {
                 let (status, code, message) = cause.describe(&runnable, profile);
-                let mut finding = Finding::placed_if(status, code, message, place(cause));
-                if let Cause::Rejected { tag, .. } = cause {
-                    finding.diagnostic.notes.extend(blamed(tag.blame));
-                }
-                blame_operator(&mut finding.diagnostic, operator(cause));
-                finding
+                let span = match cause {
+                    Cause::Blocked { message, .. } => Some(direct.message_span(*message)),
+                    _ => stopped_at(artifacts, direct.program(), cause),
+                };
+                let finding = Finding::placed_if(status, code, message, span);
+                explained(finding, artifacts, cause, profile)
             })
             .collect();
-        report.settle(Stage::Execute, &findings, self.sources);
+        Some(findings)
     }
 
     fn build_protocol(
@@ -1079,13 +1317,17 @@ impl Compiler<'_> {
         let (Some(direct), Some(artifacts)) = (self.direct, artifacts) else {
             unreachable!("a selected protocol that passes `lower` has artifacts")
         };
+        let Some(protocol) = &self.checked.protocol else {
+            unreachable!("a protocol with artifacts is declared")
+        };
+        let protocol = protocol.name.as_str();
         let started = Instant::now();
         let mut files = Vec::new();
-        let roles = direct.roles.iter().map(|role| Some(role.name.as_str()));
+        let roles = direct.names().into_iter().map(Some);
         let sets = roles.zip(&artifacts.roles);
         for (role, set) in sets.chain([(None, &artifacts.global_verify)]) {
             let Some(set) = set else { continue };
-            let path = artifact_path(&direct.protocol, role);
+            let path = artifact_path(protocol, role);
             let (shared, map) = ArtifactSidecar::with_shared_map(
                 self.sources,
                 &set.artifact,
@@ -1110,15 +1352,15 @@ impl Compiler<'_> {
                 bytes: set.bytes.clone(),
             });
         }
-        let manifest = format!("{}.manifest.json", direct.protocol);
-        let published = direct_to_json(direct, &artifacts, profile).and_then(|json| {
+        let manifest = format!("{protocol}.manifest.json");
+        let published = direct.manifest(&artifacts, profile).and_then(|json| {
             files.push(Payload {
                 path: manifest.clone(),
                 kind: PROTOCOL_MANIFEST,
                 bytes: json.into_bytes(),
             });
             let draft = Draft {
-                entry: &direct.protocol,
+                entry: protocol,
                 kind: Kind::Protocol,
                 profile,
                 contracts: self.contracts,
@@ -1201,6 +1443,95 @@ impl Compiler<'_> {
     }
 }
 
+fn entries(artifacts: &Artifacts) -> Entries<'_> {
+    (artifacts.all())
+        .flat_map(|set| (set.entries.iter()).map(|m| (m.symbol.as_str(), (&set.artifact, m))))
+        .collect()
+}
+
+/// Where an entry stopped.
+fn stopped_at(artifacts: &Artifacts, program: &ir::Program, cause: &Cause) -> Option<Span> {
+    match cause {
+        Cause::Rejected { tag, .. } => Some(tag.span),
+        Cause::Stopped { call, outcome } => {
+            let (set, _) = artifacts.get(&call.symbol)?;
+            let trapped = match outcome {
+                Outcome::Trap { pc, .. } => set.span_at(*pc),
+                _ => None,
+            };
+            trapped.or_else(|| program.function(&call.symbol).map(|f| f.span))
+        }
+        Cause::Blocked { .. } | Cause::Fault(_) => None,
+    }
+}
+
+/// Adds the calls that led to where an entry stopped, and the operator that answers for it.
+fn explained(
+    mut finding: Finding,
+    artifacts: &Artifacts,
+    cause: &Cause,
+    profile: &Profile,
+) -> Finding {
+    if let Cause::Rejected { tag, .. } = cause {
+        finding.diagnostic.notes.extend(blamed(tag.blame));
+    }
+    let call = match cause {
+        Cause::Stopped { call, outcome } if has_open_calls(outcome) => call,
+        Cause::Rejected { call, .. } => call,
+        _ => return finding,
+    };
+    match artifacts.get(&call.symbol) {
+        Some((set, manifest)) => {
+            let open = set.open_calls(manifest.function_index, &call.args, profile);
+            called_from(finding, open)
+        }
+        None => finding,
+    }
+}
+
+fn run_events(
+    report: &Report,
+    events: &Events,
+    artifacts: &Artifacts,
+    profile: &Profile,
+    session: &session::Request,
+    supply: &Supply,
+) -> Vec<Finding> {
+    let manifests = artifacts.all().flat_map(|set| &set.entries);
+    let draws = manifests.flat_map(|m| {
+        own_rejections(m).filter_map(|tag| {
+            let (_, slots) = events.draw_at(tag.span)?;
+            Some(((m.symbol.as_str(), tag.tag), slots))
+        })
+    });
+    let runnable = events::Runnable {
+        machine: &events.machine,
+        entries: entries(artifacts),
+        draws: draws.collect(),
+        backend: Backend::of_curve(events.curve()),
+    };
+    let run = runnable.run(profile, session.seed, supply);
+    report.transcript(&run.transcript, session.full_values);
+    (run.troubles.into_iter())
+        .map(|trouble| {
+            let Trouble {
+                status,
+                code,
+                message,
+                cause,
+                receiver,
+            } = trouble;
+            let Some(cause) = cause else {
+                let handler = receiver.and_then(|symbol| events.declared_at(&symbol));
+                return Finding::placed_if(status, code, message, handler);
+            };
+            let span = stopped_at(artifacts, events.program(), &cause);
+            let finding = Finding::placed_if(status, code, message, span);
+            explained(finding, artifacts, &cause, profile)
+        })
+        .collect()
+}
+
 fn publish(report: &Report, draft: &Draft, out: &Path) -> Result<(), String> {
     let build = draft.publish(out)?;
     report.progress(format!("built {}: {}", draft.entry, build.display()));
@@ -1215,10 +1546,20 @@ fn blamed(blame: Option<Blame>) -> Option<(String, Option<Span>)> {
     Some((what.to_string(), Some(at)))
 }
 
-fn blame_operator(error: &mut Diagnostic, operator: Option<Span>) {
-    let Some(operator) = operator else {
-        return;
-    };
+/// Whether the calls that were open tell where `outcome` was reached. The whole run spends gas.
+fn has_open_calls(outcome: &Outcome) -> bool {
+    matches!(outcome, Outcome::Trap { .. } | Outcome::Revert { .. })
+}
+
+fn called_from(mut finding: Finding, open: OpenCalls) -> Finding {
+    if let Some(operator) = open.operator {
+        blame_operator(&mut finding.diagnostic, operator);
+    }
+    finding.calls = open.sites;
+    finding
+}
+
+fn blame_operator(error: &mut Diagnostic, operator: Span) {
     let stopped = std::mem::replace(&mut error.span, operator);
     error.notes.retain(|(_, at)| *at != Some(operator));
     if stopped != operator && stopped.start < stopped.end {
@@ -1227,13 +1568,12 @@ fn blame_operator(error: &mut Diagnostic, operator: Option<Span>) {
     }
 }
 
-fn false_assertion(span: Span, blame: Option<Blame>, operator: Option<Span>) -> Finding {
+fn false_assertion(span: Span, blame: Option<Blame>, open: OpenCalls) -> Finding {
     let clause = blame.map_or("assertion", Blame::clause);
     let message = format!("the {clause} is false");
     let mut error = Diagnostic::error(codes::ENTRY_REJECTED, message, span);
     error.notes.extend(blamed(blame));
-    blame_operator(&mut error, operator);
-    Finding::at(Status::Failed, error)
+    called_from(Finding::at(Status::Failed, error), open)
 }
 
 fn interpreted(
@@ -1243,35 +1583,28 @@ fn interpreted(
 ) -> Result<String, Finding> {
     use milkybar_lang::{Outcome, TrapKind};
 
-    let (status, message, span, operator) = match outcome {
+    let (status, message, span, open) = match outcome {
         Outcome::Ok { fuel_used, .. } => return Ok(format!("fuel {fuel_used}")),
         Outcome::Reject {
-            span,
-            blame,
-            operator,
-            ..
-        } => return Err(false_assertion(*span, *blame, *operator)),
+            span, blame, open, ..
+        } => return Err(false_assertion(*span, *blame, open.clone())),
         Outcome::Trap {
-            kind,
-            span,
-            operator,
-            ..
+            kind, span, open, ..
         } => {
             let status = match kind {
                 TrapKind::CallDepth | TrapKind::MemoryLimit => Status::Limited,
                 _ => Status::Failed,
             };
             let message = format!("{what} trapped: {}", kind.name());
-            (status, message, *span, *operator)
+            (status, message, *span, open.clone())
         }
         Outcome::OutOfGas { fuel_used, .. } => {
             let message = format!("{what} ran out of fuel after {fuel_used}");
-            (Status::Limited, message, declared, None)
+            (Status::Limited, message, declared, OpenCalls::default())
         }
     };
-    let mut error = Diagnostic::error(codes::VM_STOPPED, message, span);
-    blame_operator(&mut error, operator);
-    Err(Finding::at(status, error))
+    let error = Diagnostic::error(codes::VM_STOPPED, message, span);
+    Err(called_from(Finding::at(status, error), open))
 }
 
 struct Execution {
@@ -1304,8 +1637,8 @@ fn execute(
             return Err(tag.map_or_else(
                 || fault(format!("{what} reverted without a rejection tag")),
                 |tag| {
-                    let operator = lowered.stopped_operator(&words, profile);
-                    false_assertion(tag.span, tag.blame, operator)
+                    let open = lowered.open_calls(&words, profile);
+                    false_assertion(tag.span, tag.blame, open)
                 },
             ));
         }
@@ -1314,14 +1647,45 @@ fn execute(
     };
     let (status, message) = describe_stop(what, &outcome, profile);
     let span = trapped.unwrap_or(declared);
-    let mut error = Diagnostic::error(codes::VM_STOPPED, message, span);
-    if matches!(outcome, Outcome::Trap { .. }) {
-        blame_operator(&mut error, lowered.stopped_operator(&words, profile));
-    }
-    Err(Finding::at(status, error))
+    let stopped = Finding::at(status, Diagnostic::error(codes::VM_STOPPED, message, span));
+    Err(if has_open_calls(&outcome) {
+        called_from(stopped, lowered.open_calls(&words, profile))
+    } else {
+        stopped
+    })
 }
 
-fn run_build(dir: &Path, json: bool, seed: Option<[u8; 32]>) -> i32 {
+/// Runs a session and prints its transcript and trace. Without a run, the `execute` stage has
+/// failed because a fault that the user asked for has nothing to change.
+fn run_session(
+    report: &mut Report,
+    runnable: &Runnable,
+    profile: &Profile,
+    session: &session::Request,
+    encoding: impl Fn(usize) -> Encoding,
+    traced: Option<&Direct>,
+) -> Option<session::Run> {
+    let faults = match Faults::new(&session.faults, &runnable.schedule, encoding) {
+        Ok(faults) => faults,
+        Err(message) => {
+            let nothing = Finding::unplaced(Status::Failed, codes::NO_SELECTION, message);
+            report.settle(Stage::Execute, &[nothing], &SourceMap::default());
+            return None;
+        }
+    };
+    let traced = traced.filter(|_| session.trace);
+    let run = runnable.run(profile, session.seed, &faults, traced);
+    report.transcript(&run.transcript, session.full_values);
+    if session.trace {
+        let gas: Vec<_> = (run.gas.iter())
+            .map(|(symbol, gas)| (symbol.as_str(), *gas))
+            .collect();
+        print_gas(&gas);
+    }
+    Some(run)
+}
+
+fn run_build(dir: &Path, json: bool, session: &session::Request, supply: Option<&Supply>) -> i32 {
     let stages = vec![Stage::Verify, Stage::Execute];
     let mut report = Report::begin("run", &dir.to_string_lossy(), stages, json);
     let nowhere = SourceMap::default();
@@ -1341,25 +1705,52 @@ fn run_build(dir: &Path, json: bool, seed: Option<[u8; 32]>) -> i32 {
         }
     };
     report.settle(Stage::Verify, &[], &nowhere);
-    let runnable = bundle.runnable();
-    let run = runnable.run(&bundle.profile, seed);
-    report.progress(run.transcript.trim_end());
-    let findings: Vec<_> = (run.troubles.iter())
-        .map(|cause| {
-            let (status, code, message) = cause.describe(&runnable, &bundle.profile);
-            let line = match cause {
-                Cause::Rejected { call, tag } => bundle
-                    .sidecar(&call.symbol)
-                    .map(|sidecar| sidecar.reject_line(tag)),
-                _ => None,
-            };
-            let message = match line.filter(|line| line != "0") {
-                Some(line) => format!("{message} (`{}` line {line})", bundle.root),
-                None => message,
-            };
-            Finding::unplaced(status, code, message)
-        })
-        .collect();
+    let has_handlers = bundle.events().is_some();
+    if let Err(refused) = takes_events(&bundle.entry, has_handlers, supply) {
+        report.settle(Stage::Execute, &[refused], &nowhere);
+        return report.finish();
+    }
+    let line = |cause: &Cause| match cause {
+        Cause::Rejected { call, tag } => {
+            let line = bundle.sidecar(&call.symbol)?.reject_line(tag);
+            Some(line).filter(|line| line != "0")
+        }
+        _ => None,
+    };
+    let placed = |status, code, message: String, cause: Option<&Cause>| {
+        let message = match cause.and_then(line) {
+            Some(line) => format!("{message} (`{}` line {line})", bundle.root),
+            None => message,
+        };
+        Finding::unplaced(status, code, message)
+    };
+    let findings: Vec<_> = if let Some((runnable, supply)) = bundle.events().zip(supply) {
+        let run = runnable.run(&bundle.profile, session.seed, supply);
+        report.transcript(&run.transcript, session.full_values);
+        (run.troubles.into_iter())
+            .map(|t| placed(t.status, t.code, t.message, t.cause.as_ref()))
+            .collect()
+    } else {
+        let runnable = bundle.runnable();
+        let encoding = |message| bundle.message_encoding(message);
+        let run = run_session(
+            &mut report,
+            &runnable,
+            &bundle.profile,
+            session,
+            encoding,
+            None,
+        );
+        let Some(run) = run else {
+            return report.finish();
+        };
+        (run.troubles.iter())
+            .map(|cause| {
+                let (status, code, message) = cause.describe(&runnable, &bundle.profile);
+                placed(status, code, message, Some(cause))
+            })
+            .collect()
+    };
     report.settle(Stage::Execute, &findings, &nowhere);
     report.finish()
 }

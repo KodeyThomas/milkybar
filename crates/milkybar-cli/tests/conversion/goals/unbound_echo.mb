@@ -1,0 +1,20 @@
+// The verifier accepts any message, so nothing ties its view to the sender's.
+protocol Echo {
+    group Ristretto255 encoding ristretto255 hash sha256;
+
+    role Alice {
+        let m = random(Scalar);
+    }
+
+    role Bob {}
+
+    step send {
+        Alice -> Bob: m;
+    }
+
+    verify Bob {
+        assert m == m;
+    }
+
+    goal agreement Bob accepts with Alice on { m };
+}

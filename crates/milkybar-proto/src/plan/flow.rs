@@ -3,12 +3,13 @@ use std::collections::{BTreeMap, BTreeSet, HashMap};
 
 use milkybar_lang::ast::UnOp;
 use milkybar_lang::ir::{self, Block, Builtin, Expr, FieldFn, Place, Stmt};
-use milkybar_lang::preview::{Curve, group};
+use milkybar_lang::preview::Curve;
 use milkybar_lang::secrecy::{Reached, Unreleased};
 use milkybar_lang::{Diagnostic, Span, Type};
 
+use super::algebra::Algebra;
 use super::walk::{Bound, operands, operands_mut};
-use super::{Action, Global, Sequence, invalid, returned};
+use super::{Action, Global, Lifetime, Sequence, invalid, returned};
 use crate::{Label, Origin};
 
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
@@ -170,6 +171,7 @@ impl<'a> Used<'a> {
 }
 
 struct Tracker<'a> {
+    algebra: &'a Algebra,
     used: Used<'a>,
     sequence: &'a Sequence<Stmt>,
     global: Option<&'a Global<Stmt>>,
@@ -189,6 +191,7 @@ struct Tracker<'a> {
 pub(super) fn track(
     program: &ir::Program,
     curve: Option<Curve>,
+    algebra: &Algebra,
     declared: &Unreleased<'_>,
     sequence: &Sequence<Stmt>,
     global: Option<&Global<Stmt>>,
@@ -197,6 +200,7 @@ pub(super) fn track(
     let scalar = curve.map(|curve| curve.item("Scalar"));
     let scalar = scalar.and_then(|name| program.fields.iter().position(|f| f.name == name));
     let mut tracker = Tracker {
+        algebra,
         used: Used::new(program)?,
         sequence,
         global,
@@ -238,7 +242,7 @@ impl Tracker<'_> {
                 match *action {
                     Action::Draw(id) => {
                         if let Some(binding) = sequence.draws[id].binding() {
-                            self.uniform[binding] = true;
+                            self.uniform[binding] = !self.is_persistent(binding);
                         }
                     }
                     Action::Compute(id) => self.compute(t.role, id)?,
@@ -309,6 +313,10 @@ impl Tracker<'_> {
         Ok(secret)
     }
 
+    fn is_persistent(&self, binding: usize) -> bool {
+        self.sequence.bindings[binding].lifetime == Lifetime::Persistent
+    }
+
     fn is_scalar(&self, ty: &Type) -> bool {
         self.scalar.as_ref() == Some(ty)
     }
@@ -370,13 +378,11 @@ impl Tracker<'_> {
             self.settle(reader, operand, locals)?;
             locals.arms.truncate(outer);
         }
-        if let Some(k) = group::generator_scalar(e) {
+        if let Some(k) = self.algebra.generator_scalar(e) {
             if !self.read(reader, k, locals)?.is_empty() {
                 self.release(e.span());
             }
-            if let Expr::Call { args, .. } = e {
-                *e = args.swap_remove(1);
-            }
+            self.algebra.without_scalar(e);
         } else if let Some(k) = self.inverted(e)
             && self.is_uniform(reader, k, locals)
             && !self.read(reader, k, locals)?.is_empty()
@@ -393,7 +399,7 @@ impl Tracker<'_> {
         locals: &mut Locals<'_>,
     ) -> Result<Roots, Diagnostic> {
         let mut value = Cow::Borrowed(value);
-        if self.scalar.is_some() {
+        if self.scalar.is_some() || self.algebra.has_groups() {
             self.settle(reader, value.to_mut(), locals)?;
         }
         self.read(reader, &value, locals)
@@ -420,7 +426,9 @@ impl Tracker<'_> {
                 self.store(*span, *span, &secret);
             }
             self.secret[binding].extend(secret);
-            self.uniform[binding] = !mutable && self.is_uniform(Some(role), value, &locals);
+            self.uniform[binding] = !mutable
+                && !self.is_persistent(binding)
+                && self.is_uniform(Some(role), value, &locals);
             return Ok(());
         }
         loop {

@@ -80,6 +80,7 @@ error[V0001]: `Customer_step_bill_0` trapped: ArithmeticOverflow
    |
  4 |     return prices[0] + prices[1];
    |            ^^^^^^^^^^^^^^^^^^^^^
+   = note: called here (purchase.mb:16:34)
 execute failed
 ```
 

@@ -125,6 +125,22 @@ impl<N: Size> Checker<'_, N> {
         self.fixed_bytes(width.into(), span)
     }
 
+    /// The `Bytes<N>` that a literal without a width makes from its bytes.
+    pub(super) fn bytes_of_content(
+        &mut self,
+        fields: &[(String, Expr)],
+        scope: &Scope<N>,
+        span: Span,
+    ) -> Option<usize> {
+        let [(_, content)] = fields else {
+            return None;
+        };
+        match self.known_type(content, scope)? {
+            Type::Array(_, width) => self.fixed_bytes(width, span),
+            _ => None,
+        }
+    }
+
     fn wrapped(&self, id: usize, value: ir::Expr<N>, span: Span) -> ir::Expr<N> {
         ir::Expr::StructLit {
             name: self.structs[id].name.clone(),
@@ -164,14 +180,15 @@ impl<N: Size> Checker<'_, N> {
                 {
                     return Some(self.wrapped(*id, byte_array(value, span), span));
                 }
-                self.errors.push(Diagnostic::error(
+                let error = Diagnostic::error(
                     codes::TYPE_MISMATCH,
                     format!(
                         "type mismatch: expected `{}`, found a byte literal of length {len}",
                         self.type_str(ty)
                     ),
                     span,
-                ));
+                );
+                self.errors.push(self.with_declarations(error, &[ty]));
                 None
             }
             None if self.is_mixed() => {
@@ -209,7 +226,7 @@ impl<N: Size> Checker<'_, N> {
         Some(literal)
     }
 
-    fn within_limits<T>(&mut self, result: Result<T, Failure>, span: Span) -> Option<T> {
+    pub(super) fn within_limits<T>(&mut self, result: Result<T, Failure>, span: Span) -> Option<T> {
         result
             .map_err(|failure| (self.errors).push(Fault { failure, span }.diagnostic()))
             .ok()

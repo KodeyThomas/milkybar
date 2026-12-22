@@ -1,7 +1,9 @@
 mod builtin;
+mod event;
 mod field;
 mod goal;
 mod group;
+mod hash;
 mod label;
 mod role;
 mod setup;
@@ -20,6 +22,7 @@ use crate::ast::{
 };
 use crate::int::IntType;
 use crate::integer::Integer;
+use crate::preview::counter;
 use crate::preview::{Action, Protocol, Role, RoleBlock, RoleRef, Send, Step, TokenRole, Verify};
 use crate::span::{Diagnostic, Span};
 use crate::types::{Bits, Variant};
@@ -58,6 +61,8 @@ pub(super) struct Module {
     pub extents: Vec<Span>,
     pub unsupported: Vec<Diagnostic>,
     pub misnamed: Vec<Diagnostic>,
+    pub hashes: bool,
+    pub counters: bool,
     pub roles: Vec<TokenRole>,
 }
 
@@ -90,6 +95,8 @@ pub(super) fn parse(source: &str, base: usize) -> Result<Module, Vec<Diagnostic>
         depth: 0,
         returns: false,
         in_protocol: false,
+        event_driven: false,
+        in_handler: false,
         module: Module {
             imports: Vec::new(),
             fields: Vec::new(),
@@ -105,6 +112,8 @@ pub(super) fn parse(source: &str, base: usize) -> Result<Module, Vec<Diagnostic>
             extents: Vec::new(),
             unsupported: Vec::new(),
             misnamed: Vec::new(),
+            hashes: false,
+            counters: false,
             roles,
         },
     };
@@ -152,8 +161,18 @@ fn span(s: scan::Span) -> Span {
     Span::new(s.start, s.end)
 }
 
-const PERSISTENT: &str =
-    "a role has no persistent field yet, whose value `set` would keep for the next session";
+fn steps_and_handlers(step: Span, handler: Span) -> Diagnostic {
+    let message = "a protocol declares steps or handlers, not both";
+    Diagnostic::error(codes::EFFECT, message, step)
+        .with_note("the first handler is here", Some(handler))
+        .with_help("write the exchange of this step as handlers that send and receive")
+}
+
+fn global_check_of_events(at: Span) -> Diagnostic {
+    let message = "a protocol with handlers has no check over every role";
+    Diagnostic::error(codes::EFFECT, message, at)
+        .with_help("write `verify Role { .. }`, which reads the state of that role")
+}
 
 fn unsupported(what: &str, at: Span) -> Diagnostic {
     Diagnostic::error(
@@ -339,6 +358,9 @@ struct Parser<'s> {
     depth: usize,
     returns: bool,
     in_protocol: bool,
+    /// Whether a role of this protocol has a handler.
+    event_driven: bool,
+    in_handler: bool,
     module: Module,
 }
 
@@ -393,6 +415,9 @@ impl Parser<'_> {
                 format!("`{name}` is a reserved word"),
                 at,
             ));
+        }
+        if let Some(error) = self.reserved_in_protocol(name, at) {
+            return Err(error);
         }
         let name = name.clone();
         self.pos += 1;
@@ -546,6 +571,11 @@ impl Parser<'_> {
         {
             return self.misplaced_draw(ty.span.start, at);
         }
+        if Self::is_tagged(&e)
+            && let ExprKind::Call { name, args, .. } = e.kind
+        {
+            return self.tagged_hash(&name, args, at);
+        }
         let mut boxed = |e: Box<scan::Expr>| self.expression(*e).map(Box::new);
         Ok(match e.kind {
             ExprKind::Bool(value) => Expr::Bool { value, span: at },
@@ -684,6 +714,11 @@ impl Parser<'_> {
     fn arm(&mut self, arm: scan::Arm) -> Result<Arm, Diagnostic> {
         let (ty, variant) = (arm.variant.rsplit_once("::")).expect("a pattern is qualified");
         let named = |(name, at)| (name, span(at));
+        for (name, at) in arm.bindings.iter().flatten() {
+            if let Some(error) = self.reserved_in_protocol(name, span(*at)) {
+                return Err(error);
+            }
+        }
         Ok(Arm {
             ty: ty.to_string(),
             variant: variant.to_string(),
@@ -1257,7 +1292,7 @@ impl Parser<'_> {
     }
 
     fn protocol(&mut self) -> Result<(), Diagnostic> {
-        let start = self.previous();
+        let (start, first) = (self.previous(), self.pos);
         let (name, at) = self.item_name("a protocol name")?;
         if self.module.protocol.is_some() {
             self.errors.push(Diagnostic::error(
@@ -1268,9 +1303,11 @@ impl Parser<'_> {
         }
         self.expect(&TokenKind::LBrace, "`{`")?;
         self.in_protocol = true;
-        let groups = self.group_lines()?;
+        self.event_driven = self.declares_handlers();
+        let (groups, hashes) = self.algorithms()?;
         let mut roles: Vec<Role> = Vec::new();
         let mut items = Vec::new();
+        let mut handlers = Vec::new();
         while self.word("role") {
             let start = self.previous();
             let (name, span) = self.name("a role name")?;
@@ -1281,7 +1318,7 @@ impl Parser<'_> {
                     span,
                 ));
             }
-            self.role_body(roles.len(), &mut items)?;
+            self.role_body(roles.len(), &mut items, &mut handlers)?;
             roles.push(Role {
                 name,
                 span,
@@ -1294,9 +1331,15 @@ impl Parser<'_> {
         let setup = (items.into_iter())
             .map(|(role, item)| Ok((role, item.resolve(&roles)?)))
             .collect::<Result<_, Diagnostic>>()?;
+        let handlers = (handlers.into_iter())
+            .map(|handler| handler.resolve(&roles))
+            .collect::<Result<Vec<_>, _>>()?;
         let mut steps: Vec<Step<Stmt, Type>> = Vec::new();
         while self.word("step") {
             let start = self.previous();
+            if let Some(handler) = handlers.first() {
+                return Err(steps_and_handlers(start, handler.span));
+            }
             let (name, at) = self.name("a step name")?;
             if steps.iter().any(|s| s.name == name) {
                 return Err(Diagnostic::error(
@@ -1324,6 +1367,9 @@ impl Parser<'_> {
         while self.word("verify") {
             let start = self.previous();
             let role = if *self.kind() == TokenKind::LBrace {
+                if self.event_driven {
+                    return Err(global_check_of_events(start));
+                }
                 None
             } else {
                 Some(self.role(&roles)?)
@@ -1342,16 +1388,21 @@ impl Parser<'_> {
                 extent: start.merge(self.previous()),
             });
         }
-        let (threat, goals) = self.threat_and_goals(&steps)?;
+        let (threat, goals) = self.threat_and_goals()?;
         self.expect(&TokenKind::RBrace, "`}` after the protocol")?;
+        self.module.counters |= (self.tokens[first..self.pos].iter())
+            .any(|token| [counter::NAME, counter::BYTES].contains(&token.text));
         self.in_protocol = false;
+        self.event_driven = false;
         self.module.protocol = Some(Protocol {
             name,
             span: at,
             groups,
+            hashes,
             roles,
             setup: vec![setup],
             steps,
+            handlers,
             verifies,
             threat,
             goals,

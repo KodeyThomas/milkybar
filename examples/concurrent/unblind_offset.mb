@@ -8,8 +8,6 @@
 protocol OffsetUnblind {
     group G = Ristretto255 encoding ristretto255 hash sha256;
 
-    threat { sessions S = 2; interleave; }
-
     role S {
         secret x = random(Scalar);
         public X = x * G;
@@ -33,7 +31,7 @@ protocol OffsetUnblind {
             let R = k * G;
             let s = k + hash_scalar("offset", X, R) * x;
         }
-        S -> U: R, s;
+        S -> U: R; S -> U: s;
     }
 
     step unblind {
@@ -46,5 +44,6 @@ protocol OffsetUnblind {
         assert s * G == R + hash_scalar("offset", X, R) * X;
     }
 
+    threat { sessions S = 2; interleave; }
     goal soundness U accepts => knows S.x;
 }

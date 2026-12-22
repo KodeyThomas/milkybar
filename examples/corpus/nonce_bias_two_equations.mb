@@ -26,7 +26,7 @@ protocol NonceBiasTwoEquations {
             let R = k * G;
             let R2 = (2 * k + 1) * G;
         }
-        Prover -> Verifier: R, R2;
+        Prover -> Verifier: R; Prover -> Verifier: R2;
     }
 
     step challenge {
@@ -41,7 +41,7 @@ protocol NonceBiasTwoEquations {
             let s1 = k + c * x;
             let s2 = 2 * k + 1 + c * x;
         }
-        Prover -> Verifier: s1, s2;
+        Prover -> Verifier: s1; Prover -> Verifier: s2;
     }
 
     verify Verifier {

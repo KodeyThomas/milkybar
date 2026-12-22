@@ -37,7 +37,7 @@ protocol ReplayFSVerifierNonceOk {
             let c = hash_scalar("fs-verifier-nonce", X, R, n);
             let s = k + c * x;
         }
-        Prover -> Verifier: R, s;
+        Prover -> Verifier: R; Prover -> Verifier: s;
     }
 
     verify Verifier {

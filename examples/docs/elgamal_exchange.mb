@@ -23,7 +23,7 @@ protocol ElGamalExchange {
             let C1 = r * G;
             let C2 = M + r * B;
         }
-        Alice -> Bob: C1, C2;
+        Alice -> Bob: C1; Alice -> Bob: C2;
     }
 
     step decrypt {

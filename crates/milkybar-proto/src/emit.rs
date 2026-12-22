@@ -18,6 +18,7 @@ struct Out {
     tmp: usize,
     span: Option<Span>,
     source_map: Vec<SourceRange>,
+    entry: String,
 }
 
 impl Out {
@@ -53,7 +54,12 @@ impl Out {
             _ => format!("    assert({cond});"),
         };
         self.spanned(span, |out| out.line(line));
+        let before = self.asserts.last().filter(|site| site.entry == self.entry);
+        let tag = before.map_or(1, |site| site.tag + 1);
         self.asserts.push(AssertSite {
+            entry: self.entry.clone(),
+            function: self.entry.clone(),
+            tag,
             line: self.lines,
             span,
             kind,
@@ -258,6 +264,7 @@ impl Gen<'_> {
                 })
                 .collect();
             out.line("");
+            out.entry.clone_from(&symbol);
             out.line(format!("fn {symbol}({}) -> () {{", params.join(", ")));
             for &r in &self.referenced {
                 let (n, state) = (&roles[r].name, &roles[r].state);
@@ -483,6 +490,7 @@ impl Gen<'_> {
                 (format!("{sym}_Out"), "out.state", "out.outbox")
             }
         };
+        out.entry.clone_from(sym);
         out.line(format!("fn {sym}({}) -> {ret} {{", params.join(", ")));
         let (loads, stores) = self.loads_and_stores(ops);
         out.load(

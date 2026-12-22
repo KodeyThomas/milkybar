@@ -1,0 +1,26 @@
+// Ground truth (derived by hand):
+//   False-alarm trap: sending commitment = H("trap-commit", choice, salt) looks like the
+//   bad unblinded deterministic hash of a secret, but salt is a fresh nonce included in
+//   the hash and never revealed. Without salt, brute-forcing choice is blocked in the
+//   random-oracle model; neither choice nor salt is derivable from the hash value.
+//   secrecy Alice.choice / Alice.salt: HOLDS. The attacker sees only the opaque hash
+//   H("trap-commit", choice, salt) whose payload is not derivable.
+// Expected milkybar: check accepts; secrecy HOLDS, secrecy HOLDS.
+protocol TrapSaltedCommit {
+    role Alice {
+        secret choice = random(Scalar);
+        nonce salt = random(Scalar);
+    }
+
+    role Bob {}
+
+    step commit {
+        Alice {
+            let com = hash("trap-commit", choice, salt);
+        }
+        Alice -> Bob: com;
+    }
+
+    goal secrecy Alice.choice;
+    goal secrecy Alice.salt;
+}

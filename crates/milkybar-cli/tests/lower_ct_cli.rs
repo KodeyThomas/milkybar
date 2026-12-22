@@ -5,16 +5,27 @@ use milkybar_lang::integer::Integer;
 
 const P256: &str = "0xFFFFFFFF00000001000000000000000000000000FFFFFFFFFFFFFFFFFFFFFFFF";
 
-fn ct(args: &[&str]) -> (i32, String) {
+fn frontend(args: &[&str], unified: bool) -> (i32, String, String) {
     let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
     let out = Command::new(env!("CARGO_BIN_EXE_milkybar"))
         .current_dir(root)
         .args(["lower", "ct"])
         .args(args)
+        .args(unified.then_some("--unified"))
         .output()
         .expect("run milkybar");
-    let text = String::from_utf8_lossy(&out.stdout) + String::from_utf8_lossy(&out.stderr);
-    (out.status.code().expect("exit code"), text.into_owned())
+    let read = |bytes: &[u8]| String::from_utf8_lossy(bytes).into_owned();
+    let code = out.status.code().expect("exit code");
+    (code, read(&out.stdout), read(&out.stderr))
+}
+
+/// The result of the legacy frontend, which that of the unified one has to equal.
+fn ct(args: &[&str]) -> (i32, String) {
+    let (code, stdout, stderr) = frontend(args, false);
+    let (unified, report, errors) = frontend(args, true);
+    assert_eq!((code, &stdout), (unified, &report), "{args:?}: {errors}");
+    assert_eq!(stderr.is_empty(), errors.is_empty(), "{args:?}: {errors}");
+    (code, stdout + &stderr)
 }
 
 fn source(name: &str, source: &str) -> PathBuf {
@@ -216,6 +227,34 @@ fn a_compile_error_exits_1_not_the_leak_code() {
     let (code, out) = ct_source(&path, &[]);
     assert_eq!(code, 1, "{out}");
     assert!(out.contains("error") && !out.contains("LEAK"), "{out}");
+}
+
+#[test]
+fn a_leak_that_the_labels_show_stops_a_unified_root() {
+    let path = source(
+        "labelled_leak",
+        "fn f(s: secret u64) -> u64 {\n    if s == 0u64 { return 1u64; }\n    return 2u64;\n}\n",
+    );
+    let file = path.to_str().unwrap();
+    let args = [file, "--entry", "f", "--profile", "default"];
+    let (code, out) = ct(&args);
+    std::fs::remove_file(&path).ok();
+    assert_eq!(code, 1, "{out}");
+    assert!(out.contains("L0401") && !out.contains("LEAK"), "{out}");
+}
+
+#[test]
+fn a_function_of_a_unified_root_with_a_protocol_is_sampled() {
+    let path = source(
+        "protocol",
+        "fn mask(s: secret u64, p: u64) -> u64 { return s ^ p; }\nprotocol P { role A { let x = true; } }\n",
+    );
+    let file = path.to_str().unwrap();
+    let args = [file, "--entry", "mask", "--profile", "default"];
+    let (code, out, errors) = frontend(&args, true);
+    std::fs::remove_file(&path).ok();
+    assert_eq!(code, 0, "{out}{errors}");
+    assert!(out.contains("NO LEAK OBSERVED"), "{out}");
 }
 
 #[test]

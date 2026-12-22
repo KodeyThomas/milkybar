@@ -16,7 +16,7 @@ use crate::wide::Wide;
 pub(crate) const EMPTY: &str = "empty";
 
 /// The most parts, counting each array element type once, that the payloads of an enum may have.
-const MAX_PARTS: usize = 1 << 12;
+pub(super) const MAX_PARTS: usize = 1 << 12;
 
 fn tag<N>(variant: usize, span: Span) -> ir::Expr<N> {
     ir::Expr::Int {
@@ -178,7 +178,7 @@ impl<'a, N: Size> Checker<'a, N> {
         self.variant_value(id, at, checked, *span)
     }
 
-    fn variant_value(
+    pub(super) fn variant_value(
         &mut self,
         id: usize,
         variant: usize,
@@ -210,7 +210,7 @@ impl<'a, N: Size> Checker<'a, N> {
         })
     }
 
-    fn too_many_parts<T>(&mut self, id: usize, span: Span) -> Option<T> {
+    pub(super) fn too_many_parts<T>(&mut self, id: usize, span: Span) -> Option<T> {
         self.errors.push(Diagnostic::error(
             codes::LIMIT,
             format!(
@@ -222,7 +222,7 @@ impl<'a, N: Size> Checker<'a, N> {
         None
     }
 
-    fn zero(&self, ty: &Type<N>, span: Span, parts: &mut usize) -> Option<ir::Expr<N>> {
+    pub(super) fn zero(&self, ty: &Type<N>, span: Span, parts: &mut usize) -> Option<ir::Expr<N>> {
         *parts = parts.checked_sub(1)?;
         let is_wide = match ty {
             Type::Wide(_) => true,
@@ -364,6 +364,14 @@ impl<'a, N: Size> Checker<'a, N> {
         })
     }
 
+    fn enum_declared_at(&self, name: &str) -> Option<Span> {
+        if let Some(&decl) = self.generic_structs.get(name) {
+            let span = self.ast.structs[decl].span;
+            return (span.start < span.end).then_some(span);
+        }
+        self.declared_at(*self.struct_ids.get(name)?)
+    }
+
     fn names_enum(&mut self, ty: &str, id: usize, span: Span) -> bool {
         if let Some(&decl) = self.generic_structs.get(ty) {
             self.is_instance_of(id, decl)
@@ -490,14 +498,20 @@ impl<'a, N: Size> Checker<'a, N> {
         let mut covered = Vec::with_capacity(arms.len());
         for arm in arms {
             if !self.names_enum(&arm.ty, id, arm.span) {
-                self.errors.push(Diagnostic::error(
+                let error = Diagnostic::error(
                     codes::TYPE_MISMATCH,
                     format!(
                         "expected a variant of `{}`, found `{}::{}`",
                         self.structs[id].name, arm.ty, arm.variant
                     ),
                     arm.span,
-                ));
+                );
+                let error = self.with_declarations(error, &[&Type::Struct(id)]);
+                let found = self.enum_declared_at(&arm.ty);
+                self.errors.push(match found {
+                    Some(at) => error.with_note(format!("`{}` is declared here", arm.ty), Some(at)),
+                    None => error,
+                });
                 continue;
             }
             let Some(variant) = self.variant_index(id, &arm.variant) else {

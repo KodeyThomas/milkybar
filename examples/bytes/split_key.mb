@@ -18,13 +18,13 @@ protocol SplitKey {
     step hello {
         Alice {
             let n: Bytes<16> = random(Bytes<16>);
-            let hdr = b"MB01" ++ n ++ 0x00ff;
+            let hdr = b"MB01" ++ n ++ b"\x00\xff";
             let id = hash("id", pa, hdr);
             secret okm = hash("k1", a * pb, n) ++ hash("k2", a * pb, n);
             secret k_enc = okm[0..32];
             secret k_mac = okm[32..64];
         }
-        Alice -> Bob: hdr, id;
+        Alice -> Bob: hdr; Alice -> Bob: id;
         Bob {
             secret okm = hash("k1", b * pa, hdr[4..20]) ++ hash("k2", b * pa, hdr[4..20]);
             secret k_enc = okm[0..32];
@@ -33,7 +33,7 @@ protocol SplitKey {
 
     verify Bob {
         assert hdr[0..4] == b"MB01";
-        assert hdr[20..22] == 0x00ff;
+        assert hdr[20..22] == b"\x00\xff";
         assert hash("id", pa, hdr) == id;
     }
 

@@ -105,21 +105,13 @@ impl<const M: nat> algebra::Ring for Residue<M> {}
 impl<const M: nat> algebra::Codec for Residue<M> {
     const SIZE: usize = (bit_len(M - 1) + 7) / 8;
     fn encode(value: Self) -> Option<[u8; Self::SIZE]> {
-        let mut wire = [0u8; Self::SIZE];
-        for i in 0..Self::SIZE {
-            wire[i] = ((value.value >> 8 * (Self::SIZE - 1 - i)) & 255) as u8;
-        }
-        return Option::Some(wire);
+        return Option::Some(algebra::bytes_of(value.value));
     }
     fn decode(wire: [u8; Self::SIZE]) -> Option<Self> {
-        let mut x: UInt<word_bits(M)> = 0;
-        for i in 0..Self::SIZE {
-            x = x << 8 | wire[i] as UInt<word_bits(M)>;
-        }
-        if x > largest::<M>() {
-            return Option::None;
-        }
-        return Option::Some(Residue { value: x });
+        return match Self::new(algebra::integer_of::<word_bits(M), (bit_len(M - 1) + 7) / 8>(wire)) {
+            Result::Ok(value) => Option::Some(value),
+            Result::Err(error) => Option::None,
+        };
     }
 }
 

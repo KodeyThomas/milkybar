@@ -17,7 +17,7 @@ protocol NoChallenge {
             let R = k * G;
             let s = k + 7 * x;
         }
-        Prover -> Verifier: R, s;
+        Prover -> Verifier: R; Prover -> Verifier: s;
     }
 
     verify Verifier {

@@ -1,14 +1,13 @@
 use std::collections::{BTreeMap, BTreeSet};
 
-use milkybar_host::Host;
 use milkybar_proto::Generated;
 
 use crate::{Case, Class, Finding, Fuzzer, Trial};
 
-pub(crate) fn secret_lines(g: &Generated, host: &Host, verify: Option<&str>) -> BTreeSet<usize> {
+pub(crate) fn secret_lines(g: &Generated, verify: Option<&str>) -> BTreeSet<usize> {
     g.asserts
         .iter()
-        .filter(|a| a.secret && verify.is_some() && host.entry_of(a) == verify)
+        .filter(|a| a.secret && verify == Some(&a.entry))
         .map(|a| g.program_line(a.line))
         .collect()
 }

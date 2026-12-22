@@ -1,6 +1,8 @@
+pub mod counter;
 mod element;
 mod goal;
 pub mod group;
+mod hash;
 mod layout;
 mod library;
 mod outline;
@@ -21,24 +23,33 @@ use crate::ast::{
     ImplDef, Import, Length, ParamKind, Place, Program, Stmt, StructDef, TraitDef, TraitScope,
     Type, TypeArg, starts_with_param,
 };
+use crate::int::IntType;
 use crate::ir::{BinOp, Builtin, FieldFn, UnOp};
 use crate::module::{canonical, names_in, relative};
 use crate::span::{Diagnostic, SourceMap, Span};
+use crate::types::Bits;
 use crate::wide::DEFAULT_INTEGER_BITS;
-use crate::{RESULT, USIZE, check as checker, codes, constant, draws, ir};
+use crate::{RESULT, USIZE, check as checker, codes, constant, draws, events, ir};
 
 pub use element::Element;
-pub use goal::{Claim, Goal, HeldValue, Leak, MAX_SESSIONS, Name, Network, Threat};
+pub use goal::{
+    Claim, Compromise, Corrupt, Goal, HeldValue, Leak, MAX_SESSIONS, Name, Network, Threat,
+};
 pub use group::{Curve, GroupLine};
+pub(crate) use hash::linked as linked_hash;
+pub use hash::{HashLine, Suite, encodes_operand, expand as expand_hashes, hashing_functions};
 pub use layout::{Unformatted, format};
 pub use outline::{ParsedModule, Symbol, SymbolKind};
 pub use protocol::{
-    Action, Block as RoleBlock, Local, Protocol, Role, RoleRef, Send, Step, Verify,
+    Action, Block as RoleBlock, Handler, Local, Protocol, Role, RoleRef, Send, Step, Trigger,
+    Verify,
 };
 pub use role::TokenRole;
 pub use setup::{BindingKind, Declaration, FIELD_DRAW_EXCESS, SetupItem, draw_len};
+pub use traits::{DECODED, ENCODED};
 
 const LEGACY_TYPES: [&str; 3] = ["Scalar", "Point", "Bytes"];
+const TIME: &str = "now";
 const GROUP_TYPES: [&str; 2] = ["Scalar", "Point"];
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
@@ -113,6 +124,20 @@ impl Checked {
         library::Function::ALL.iter().any(|f| f.name() == item) || name.starts_with('<')
     }
 
+    /// The interface of `std/algebra.mb` and its item that each function implements, by the name of
+    /// its declaration.
+    pub fn interfaces(&self) -> HashMap<&str, (&str, &str)> {
+        let implemented = self.funcs.iter().filter_map(|f| {
+            let (interface, _) = self.impls[f.owner?].of.as_ref()?;
+            let interface = interface
+                .strip_prefix(traits::ALGEBRA)?
+                .strip_prefix("::")?;
+            let (_, item) = f.name.rsplit_once("::")?;
+            Some((f.name.as_str(), (interface, item)))
+        });
+        implemented.collect()
+    }
+
     /// The names of the generic items, which the typed program has only as instances.
     pub fn generic_items(&self) -> impl Iterator<Item = &str> {
         let structs = self.structs.iter().map(|s| (&s.name, &s.generics));
@@ -176,6 +201,10 @@ impl Checked {
 pub struct Loaded {
     pub sources: SourceMap,
     pub checked: Result<Checked, Vec<Diagnostic>>,
+    /// The program, if `checked` only fails because `random` is part of a larger expression. Each
+    /// such draw is a `let` of its own that [`is_misplaced_draw`] recognises by its name. In a step
+    /// it stands before the item that contains it, and elsewhere before every other item.
+    pub with_misplaced_draws: Option<Checked>,
     /// How many tests the root declares, or none if it does not parse.
     pub root_tests: usize,
     /// How many properties the root declares, or none if it does not parse.
@@ -194,12 +223,15 @@ impl Loaded {
     /// The functions and the calls to them, or none if a module did not parse or an import, an
     /// item or a call did not resolve. A type error does not hide them.
     pub fn resolved(&self) -> Option<(&[Function], &[CallEdge])> {
-        match &self.checked {
-            Ok(checked) => Some((&checked.functions, &checked.calls)),
-            Err(_) => {
-                (self.resolved.as_ref()).map(|(functions, calls)| (&functions[..], &calls[..]))
-            }
+        if let Some(checked) = self
+            .checked
+            .as_ref()
+            .ok()
+            .or(self.with_misplaced_draws.as_ref())
+        {
+            return Some((&checked.functions, &checked.calls));
         }
+        (self.resolved.as_ref()).map(|(functions, calls)| (&functions[..], &calls[..]))
     }
 
     pub fn stage(&self, diagnostic: &Diagnostic) -> Stage {
@@ -224,11 +256,13 @@ pub fn stage_after_parsing(code: &str) -> Stage {
         | codes::PRIVATE_IN_PUBLIC
         | codes::GROUP_CONFLICT
         | codes::GROUP_DECL
+        | codes::UNKNOWN_SCHEME
+        | codes::ONE_HASH
         | codes::UNKNOWN_HOLDER
         | codes::SESSION_COUNTS
         | codes::GOAL_UNCHECKABLE
         | codes::SECRECY_OF_PUBLIC => Stage::Resolve,
-        codes::EFFECT => Stage::Effects,
+        codes::EFFECT | codes::BAD_STATE | codes::BAD_SET => Stage::Effects,
         codes::QUALIFIER | codes::DECLASSIFY_REASON => Stage::Type,
         code if codes::is_secrecy(code) => Stage::Secrecy,
         _ => Stage::Type,
@@ -249,9 +283,12 @@ struct Names {
     types: HashMap<String, usize>,
     consts: HashMap<String, usize>,
     traits: HashMap<String, usize>,
+    /// Whether this module or one that it imports has a trait or an implementation.
+    has_members: bool,
 }
 
 struct Group {
+    curve: Curve,
     module: usize,
     generators: HashMap<String, String>,
 }
@@ -261,12 +298,16 @@ struct Scope<'a> {
     names: &'a Names,
     aliases: &'a HashMap<String, Option<usize>>,
     group: Option<Group>,
+    hash: Option<String>,
+    /// The module of `Counter`, if that name means its type here.
+    counter: Option<usize>,
     locals: Vec<String>,
     type_params: Vec<String>,
     /// Why the clause being linked cannot name `result`, if it cannot.
     no_result: Option<&'static str>,
     roles: Vec<String>,
     global: bool,
+    in_handler: bool,
 }
 
 impl Scope<'_> {
@@ -285,6 +326,13 @@ impl Scope<'_> {
 
     fn names_group_type(&self, name: &str) -> bool {
         self.group.is_some() && GROUP_TYPES.contains(&name)
+    }
+
+    fn declares(&self, name: &str) -> bool {
+        self.names.functions.contains_key(name)
+            || self.names.types.contains_key(name)
+            || self.names.consts.contains_key(name)
+            || self.aliases.contains_key(name)
     }
 
     fn generator(&self, name: &str) -> Option<&String> {
@@ -324,6 +372,12 @@ struct Item {
     span: Span,
 }
 
+const MISPLACED_DRAW: &str = "random@";
+
+pub fn is_misplaced_draw(name: &str) -> bool {
+    name.starts_with(MISPLACED_DRAW)
+}
+
 struct MisplacedDraw {
     name: String,
     ty: Type,
@@ -344,8 +398,6 @@ struct Loader<R> {
     traits: Vec<Item>,
     /// The variants of each enum.
     variants: HashMap<usize, Vec<String>>,
-    /// Whether a module so far has a trait or an implementation.
-    has_members: bool,
     /// The calls that the checker resolves by a type.
     members: Vec<(Option<Caller>, Span)>,
     functions: Vec<Function>,
@@ -369,8 +421,9 @@ struct Loader<R> {
     errors: Vec<Diagnostic>,
     unsupported: Vec<Diagnostic>,
     draws: Vec<MisplacedDraw>,
-    hoisted: Vec<(usize, SetupItem<Stmt, Type>)>,
+    hoisted: Vec<(usize, Declaration<Stmt, Type>)>,
     misplaced: Vec<Diagnostic>,
+    hashes: bool,
 }
 
 /// The role of every token of one module, whose imports are not read. The scanner numbers the
@@ -408,7 +461,6 @@ pub fn check_within(
             .map(|item| item.variant_names())
             .enumerate()
             .collect(),
-        has_members: false,
         members: Vec::new(),
         functions: Vec::new(),
         library_used: [false; library::ITEMS.len()],
@@ -444,6 +496,7 @@ pub fn check_within(
         draws: Vec::new(),
         hoisted: Vec::new(),
         misplaced: Vec::new(),
+        hashes: false,
     };
     loader.load(root.to_string(), Span::new(0, 0));
     loader.finish()
@@ -486,20 +539,24 @@ impl<R: FnMut(&str) -> Option<String>> Loader<R> {
         self.parsed.push(ParsedModule::new(&path, &parsed));
         self.unsupported.extend(parsed.unsupported);
         self.errors.extend(parsed.misnamed);
+        self.hashes |= parsed.hashes;
         self.stack.push(path.clone());
         let mut aliases = HashMap::new();
         for import in parsed.imports {
             let module = match canonical(&path, &import.path) {
-                Ok(target) if target.starts_with(group::DIRECTORY) && !path.starts_with("std/") => {
+                Ok(target)
+                    if [counter::MODULE, hash::WITHOUT_GROUP].contains(&target.as_str())
+                        && !path.starts_with("std/") =>
+                {
+                    let message =
+                        format!("an import of `{target}` is not supported in the Preview subset");
+                    let help = if target == counter::MODULE {
+                        "a protocol uses the type `Counter` without an import"
+                    } else {
+                        "a protocol calls `hash` without an import"
+                    };
                     self.errors.push(
-                        Diagnostic::error(
-                            codes::UNSUPPORTED,
-                            format!(
-                                "an import of `{target}` is not supported in the Preview subset"
-                            ),
-                            import.span,
-                        )
-                        .with_help("a protocol names the types of a group with a `group` line"),
+                        Diagnostic::error(codes::UNSUPPORTED, message, import.span).with_help(help),
                     );
                     None
                 }
@@ -526,6 +583,17 @@ impl<R: FnMut(&str) -> Option<String>> Loader<R> {
             },
             None => None,
         };
+        let counter_module = parsed_protocol
+            .as_ref()
+            .filter(|_| parsed.counters)
+            .and_then(|protocol| self.load(counter::MODULE.to_string(), protocol.span));
+        if let Some(protocol) = &parsed_protocol {
+            self.errors.extend(hash::check(&protocol.hashes));
+            self.refuse_hash_functions(&parsed.funcs);
+            if protocol.groups.is_empty() && self.hashes && self.stack.len() == 1 {
+                self.load(hash::WITHOUT_GROUP.to_string(), protocol.span);
+            }
+        }
         self.stack.pop();
         let is_root = self.stack.is_empty();
 
@@ -573,7 +641,9 @@ impl<R: FnMut(&str) -> Option<String>> Loader<R> {
                 span: c.span,
             });
         }
-        self.has_members |= !parsed.traits.is_empty() || !parsed.impls.is_empty();
+        names.has_members = !parsed.traits.is_empty()
+            || !parsed.impls.is_empty()
+            || (aliases.values().flatten()).any(|&module| self.modules[module].has_members);
         self.declare_traits(&path, base, &parsed.traits, &mut names, &aliases);
         for f in &parsed.funcs {
             let id = FunctionId(self.functions.len());
@@ -601,11 +671,14 @@ impl<R: FnMut(&str) -> Option<String>> Loader<R> {
             names: &names,
             aliases: &aliases,
             group: None,
+            hash: None,
+            counter: None,
             locals: Vec::new(),
             type_params: Vec::new(),
             no_result: None,
             roles: Vec::new(),
             global: false,
+            in_handler: false,
         };
         for alias in &parsed.aliases {
             let id = names.types[&alias.name];
@@ -688,6 +761,8 @@ impl<R: FnMut(&str) -> Option<String>> Loader<R> {
         parsed_protocol = parsed_protocol.filter(|p| p.groups.is_empty() || group_module.is_some());
         if let Some(mut protocol) = parsed_protocol {
             scope.group = group_module.map(|found| self.group(found, &protocol, scope));
+            scope.hash = self.declared_hash(&protocol, scope);
+            scope.counter = counter_module.filter(|_| !scope.declares(counter::NAME));
             let caller = is_root.then(|| Caller::Protocol(protocol.name.clone()));
             scope.roles = protocol.roles.iter().map(|r| r.name.clone()).collect();
             let mut bindings = vec![Vec::new(); protocol.roles.len()];
@@ -704,13 +779,14 @@ impl<R: FnMut(&str) -> Option<String>> Loader<R> {
                     }
                 }
             }
+            let mut hoisted = std::mem::take(&mut self.hoisted);
             for action in protocol.steps.iter_mut().flat_map(|s| &mut s.actions) {
                 match action {
                     Action::Block(block) => {
                         let role = block.role.id;
                         std::mem::swap(&mut scope.locals, &mut bindings[role]);
-                        for local in &mut block.body {
-                            match local {
+                        for mut local in std::mem::take(&mut block.body) {
+                            match &mut local {
                                 Local::Declare(declaration) => {
                                     self.link_declaration(
                                         declaration,
@@ -723,6 +799,9 @@ impl<R: FnMut(&str) -> Option<String>> Loader<R> {
                                     self.link_computation(stmt, role, scope, caller.as_ref());
                                 }
                             }
+                            let draws = self.hoisted.drain(..);
+                            (block.body).extend(draws.map(|(_, draw)| Local::Declare(draw)));
+                            block.body.push(local);
                         }
                         std::mem::swap(&mut scope.locals, &mut bindings[role]);
                     }
@@ -741,6 +820,21 @@ impl<R: FnMut(&str) -> Option<String>> Loader<R> {
                     }
                 }
             }
+            scope.in_handler = true;
+            for handler in &mut protocol.handlers {
+                scope.locals.clone_from(&bindings[handler.role]);
+                if let Trigger::Receive {
+                    name, ty, ty_span, ..
+                } = &mut handler.trigger
+                {
+                    self.link_type(ty, *ty_span, scope, false);
+                    scope.locals.push(name.clone());
+                }
+                for stmt in &mut handler.body {
+                    self.link_computation(stmt, handler.role, scope, caller.as_ref());
+                }
+            }
+            scope.in_handler = false;
             for verify in &mut protocol.verifies {
                 scope.global = verify.role.is_none();
                 if let Some(role) = verify.role {
@@ -760,7 +854,12 @@ impl<R: FnMut(&str) -> Option<String>> Loader<R> {
                     self.link_computation(stmt, 0, scope, caller.as_ref());
                 }
             }
-            protocol.setup.insert(0, std::mem::take(&mut self.hoisted));
+            hoisted.append(&mut self.hoisted);
+            let hoisted = hoisted.into_iter();
+            (protocol.setup).insert(
+                0,
+                (hoisted.map(|(role, draw)| (role, SetupItem::Declare(draw)))).collect(),
+            );
             self.root_protocol = is_root;
             self.protocols.push(protocol);
         }
@@ -778,13 +877,7 @@ impl<R: FnMut(&str) -> Option<String>> Loader<R> {
         protocol: &Protocol<Stmt, Type>,
         scope: &Scope,
     ) -> Group {
-        let taken = |name: &str| {
-            scope.names.functions.contains_key(name)
-                || scope.names.types.contains_key(name)
-                || scope.names.consts.contains_key(name)
-                || scope.aliases.contains_key(name)
-        };
-        for name in GROUP_TYPES.into_iter().filter(|name| taken(name)) {
+        for name in GROUP_TYPES.into_iter().filter(|name| scope.declares(name)) {
             self.errors.push(
                 Diagnostic::error(
                     codes::DUPLICATE,
@@ -799,7 +892,7 @@ impl<R: FnMut(&str) -> Option<String>> Loader<R> {
         let mut generators = HashMap::new();
         let named = protocol.groups.iter().filter_map(|g| g.generator.as_ref());
         for (index, (name, at)) in named.enumerate() {
-            if LEGACY_TYPES.contains(&name.as_str()) || name == "random" || Builtin::is_item(name) {
+            if is_reserved(name) {
                 self.errors.push(Diagnostic::error(
                     codes::BUILTIN_REDEFINED,
                     format!("`{name}` is a built-in and cannot name a generator"),
@@ -808,9 +901,8 @@ impl<R: FnMut(&str) -> Option<String>> Loader<R> {
                 continue;
             }
             let constant = group::constant(curve, index, &self.ir_name(scope.path, name));
-            let used = taken(name)
-                || protocol.roles.iter().any(|r| r.name == *name)
-                || protocol.steps.iter().any(|s| s.name == *name)
+            let used = scope.declares(name)
+                || protocol.declares(name)
                 || generators.insert(name.clone(), constant.clone()).is_some();
             if used {
                 self.errors.push(Diagnostic::error(
@@ -828,17 +920,23 @@ impl<R: FnMut(&str) -> Option<String>> Loader<R> {
                 });
             }
         }
-        Group { module, generators }
+        Group {
+            curve,
+            module,
+            generators,
+        }
     }
 
     fn keep_generator(&mut self, name: &str, at: Span, scope: &Scope) {
-        if scope.generator(name).is_some() {
-            self.errors.push(Diagnostic::error(
-                codes::DUPLICATE,
-                format!("`{name}` is a generator of the protocol"),
-                at,
-            ));
-        }
+        let taken = if scope.generator(name).is_some() {
+            "a generator"
+        } else if scope.hash.as_deref() == Some(name) {
+            "the hash"
+        } else {
+            return;
+        };
+        let message = format!("`{name}` is {taken} of the protocol");
+        (self.errors).push(Diagnostic::error(codes::DUPLICATE, message, at));
     }
 
     fn link_generics(&mut self, generics: &mut Generics, scope: &mut Scope, exported: bool) {
@@ -980,6 +1078,7 @@ impl<R: FnMut(&str) -> Option<String>> Loader<R> {
             }
             let declaration = Declaration::Draw {
                 kind: BindingKind::Let,
+                persistent: false,
                 name: draw.name,
                 name_span: draw.span,
                 annotation: None,
@@ -987,7 +1086,7 @@ impl<R: FnMut(&str) -> Option<String>> Loader<R> {
                 ty_span: draw.ty_span,
                 span: draw.span,
             };
-            (self.hoisted).push((role, SetupItem::Declare(declaration)));
+            self.hoisted.push((role, declaration));
         }
     }
 
@@ -1036,9 +1135,19 @@ impl<R: FnMut(&str) -> Option<String>> Loader<R> {
                 }
                 scope.locals.push(name.clone());
             }
-            Stmt::Assign { place, value, .. } => {
+            Stmt::Assign {
+                set, place, value, ..
+            } => {
+                let first = self.draws.len();
                 self.link_place(place, scope, caller, ops);
                 self.link_expr(value, scope, caller, ops);
+                for draw in self.draws[first..].iter_mut().filter(|_| *set) {
+                    draw.site.get_or_insert(draw.span);
+                }
+            }
+            Stmt::Expr(Expr::Call { name, args, .. }) if name == events::SEND => {
+                self.link_expr(&mut args[0], scope, caller, ops);
+                self.link_role(&mut args[1], scope);
             }
             Stmt::Expr(value) => {
                 if let Expr::Call { name, span, .. } = value
@@ -1091,8 +1200,31 @@ impl<R: FnMut(&str) -> Option<String>> Loader<R> {
         }
     }
 
-    fn link_operator(&mut self, span: Span, caller: Option<&Caller>, ops: &mut Vec<Op>) {
-        if self.has_members {
+    /// Replaces the name of a role by its index.
+    fn link_role(&mut self, role: &mut Expr, scope: &Scope) {
+        let Expr::Local { name, span } = role else {
+            return;
+        };
+        let Some(id) = scope.roles.iter().position(|role| role == name) else {
+            let message = format!("unknown role `{name}`");
+            (self.errors).push(Diagnostic::error(codes::UNKNOWN_NAME, message, *span));
+            return;
+        };
+        *role = Expr::Int {
+            value: (id as u64).into(),
+            ty: Some(IntType::unsigned(Bits::B64)),
+            span: *span,
+        };
+    }
+
+    fn link_operator(
+        &mut self,
+        span: Span,
+        scope: &Scope,
+        caller: Option<&Caller>,
+        ops: &mut Vec<Op>,
+    ) {
+        if scope.names.has_members {
             ops.push(Op::Member(span));
             self.members.push((caller.cloned(), span));
         }
@@ -1166,7 +1298,7 @@ impl<R: FnMut(&str) -> Option<String>> Loader<R> {
             Expr::Unary { op, operand, span } => {
                 self.link_expr(operand, scope, caller, ops);
                 if *op == UnOp::Neg {
-                    self.link_operator(*span, caller, ops);
+                    self.link_operator(*span, scope, caller, ops);
                 }
             }
             Expr::Binary { op, lhs, rhs, span } => {
@@ -1176,7 +1308,7 @@ impl<R: FnMut(&str) -> Option<String>> Loader<R> {
                     op,
                     BinOp::Add | BinOp::Sub | BinOp::Mul | BinOp::Div | BinOp::Eq | BinOp::Ne
                 ) {
-                    self.link_operator(*span, caller, ops);
+                    self.link_operator(*span, scope, caller, ops);
                 }
             }
             Expr::ArrayRepeat { element, count, .. } => {
@@ -1291,6 +1423,22 @@ impl<R: FnMut(&str) -> Option<String>> Loader<R> {
                 type_args,
                 args,
                 span,
+            } if name == TIME
+                && scope.in_handler
+                && type_args.is_empty()
+                && args.is_empty()
+                && !scope.names.functions.contains_key(name) =>
+            {
+                *expr = Expr::Local {
+                    name: events::NOW.to_string(),
+                    span: *span,
+                };
+            }
+            Expr::Call {
+                name,
+                type_args,
+                args,
+                span,
             } => {
                 let library = self.library_function(name, scope);
                 let item = match self.lookup(name, scope, |n| &n.functions) {
@@ -1298,6 +1446,7 @@ impl<R: FnMut(&str) -> Option<String>> Loader<R> {
                     _ => library.clone().unwrap_or_else(|| name.clone()),
                 };
                 self.link_type_args(&item, type_args, scope, false);
+                let hashes = self.link_hash(name, args, scope, *span);
                 if name == crate::LEN && type_args.is_empty() {
                     self.errors.push(Diagnostic::error(
                         codes::ARITY,
@@ -1309,7 +1458,13 @@ impl<R: FnMut(&str) -> Option<String>> Loader<R> {
                 for arg in &mut *args {
                     self.link_expr(arg, scope, caller, ops);
                 }
-                if Builtin::is_item(name) {
+                if hashes || self.link_be_bytes(name, scope, *span) || Builtin::is_item(name) {
+                    return;
+                }
+                if scope.path == traits::ALGEBRA
+                    && let Some(converted) = traits::converted_bytes(name, args, *span)
+                {
+                    *expr = converted;
                     return;
                 }
                 if (starts_with_param(&scope.type_params, name) && name.contains("::"))
@@ -1343,7 +1498,7 @@ impl<R: FnMut(&str) -> Option<String>> Loader<R> {
                 ] = &mut args[..]
                     && matches!(**value, Expr::Unit { .. })
                 {
-                    let name = format!("random@{}", span.start);
+                    let name = format!("{MISPLACED_DRAW}{}", span.start);
                     let used = if scope.global {
                         format!("{}.{name}", scope.roles[0])
                     } else {
@@ -1406,9 +1561,9 @@ impl<R: FnMut(&str) -> Option<String>> Loader<R> {
             return None;
         }
         match self.kind(ty, scope)? {
-            ItemKind::Enum if !self.has_members || self.has_variant(ty, variant, scope) => {}
+            ItemKind::Enum if !scope.names.has_members || self.has_variant(ty, variant, scope) => {}
             ItemKind::Vector if variant == checker::EMPTY => {}
-            ItemKind::Vector if !self.has_members => {
+            ItemKind::Vector if !scope.names.has_members => {
                 let error = Diagnostic::error(
                     codes::UNKNOWN_NAME,
                     format!("`{ty}` has no function `{variant}`"),
@@ -1626,6 +1781,9 @@ impl<R: FnMut(&str) -> Option<String>> Loader<R> {
                 let group = scope.group.as_ref();
                 group.and_then(|group| items(&self.modules[group.module]).get(name))
             }
+            None if name == counter::NAME && scope.counter.is_some() => {
+                (scope.counter).and_then(|module| items(&self.modules[module]).get(name))
+            }
             None => items(scope.names).get(name),
         };
         found.map_or(Lookup::Unknown, |&item| Lookup::Found(item))
@@ -1654,6 +1812,16 @@ impl<R: FnMut(&str) -> Option<String>> Loader<R> {
     fn target(&mut self, name: &str, scope: &Scope, at: Span) -> Option<FunctionId> {
         if name == "random" && !scope.names.functions.contains_key(name) {
             self.errors.push(cannot_draw(at));
+            return None;
+        }
+        if name == TIME && !scope.roles.is_empty() && !scope.names.functions.contains_key(name) {
+            let error = if scope.in_handler {
+                Diagnostic::error(codes::ARITY, "`now` takes no arguments", at)
+            } else {
+                Diagnostic::error(codes::EFFECT, "`now` cannot read a time here", at)
+                    .with_help("only a handler runs at a time; pass the time on as an argument")
+            };
+            self.errors.push(error);
             return None;
         }
         let id = self.find(name, scope, |n| &n.functions, "unresolved function", at)?;
@@ -1800,29 +1968,38 @@ impl<R: FnMut(&str) -> Option<String>> Loader<R> {
             self.program.funcs.push(declaration);
         }
         let mut errors = std::mem::take(&mut self.errors);
+        let properties = {
+            let declared = self.functions.iter().filter(|f| !f.generic).count();
+            declared..declared + self.properties.len()
+        };
         let names_resolved = self.unparsed.is_empty()
             && (errors.iter()).all(|e| stage_after_parsing(e.code) != Stage::Resolve);
         let mut typed = None;
         let mut resolved = None;
         let functions = self.program.funcs.len();
         let unresolved_members = !self.members.is_empty();
-        let declared = self.functions.iter().filter(|f| !f.generic).count();
-        let checked_first = declared + self.properties.len();
         self.program.funcs.append(&mut self.properties);
         if errors.is_empty() {
             match checker::check_mixed(&self.program, &self.protocols, self.max_integer_bits) {
-                Ok(checked) => typed = Some(checked),
+                Ok(checked) => {
+                    if self.hashes {
+                        errors = hash::refuse_without_suite(&checked.program, properties.clone());
+                    }
+                    typed = Some(checked);
+                }
                 Err(found) => errors = found,
             }
         }
         for error in &mut errors {
             group::name_as_written(error);
-            if matches!(error.code, codes::TYPE_MISMATCH | codes::ARITY)
-                && let Some(call) = self
-                    .calls
-                    .iter()
-                    .filter(|c| c.span.start <= error.span.start && error.span.end <= c.span.end)
-                    .min_by_key(|c| c.span.end - c.span.start)
+            if matches!(
+                error.code,
+                codes::TYPE_MISMATCH | codes::FIELD_MISMATCH | codes::ARITY
+            ) && let Some(call) = self
+                .calls
+                .iter()
+                .filter(|c| c.span.start <= error.span.start && error.span.end <= c.span.end)
+                .min_by_key(|c| c.span.end - c.span.start)
             {
                 let function = &self.functions[call.target.0];
                 error.notes.push((
@@ -1832,10 +2009,8 @@ impl<R: FnMut(&str) -> Option<String>> Loader<R> {
             }
         }
         errors.splice(0..0, std::mem::take(&mut self.unsupported));
-        if errors.is_empty() {
-            errors = std::mem::take(&mut self.misplaced);
-        }
-        let checked = match typed {
+        let misplaced = std::mem::take(&mut self.misplaced);
+        let mut checked = match typed {
             Some(checker::Mixed {
                 mut program,
                 mut protocols,
@@ -1851,8 +2026,8 @@ impl<R: FnMut(&str) -> Option<String>> Loader<R> {
                 }
                 let imported = program.tests.len() - self.root_tests;
                 let imported_tests = program.tests.drain(..imported).collect();
-                let instantiated = program.funcs.split_off(checked_first);
-                let mut properties = program.funcs.split_off(declared);
+                let instantiated = program.funcs.split_off(properties.end);
+                let mut properties = program.funcs.split_off(properties.start);
                 program.funcs.extend(instantiated);
                 let imported = properties.len() - self.root_properties;
                 let imported_properties = properties.drain(..imported).collect();
@@ -1889,9 +2064,14 @@ impl<R: FnMut(&str) -> Option<String>> Loader<R> {
                 Err(errors)
             }
         };
+        let mut with_misplaced_draws = None;
+        if !misplaced.is_empty() && checked.is_ok() {
+            with_misplaced_draws = std::mem::replace(&mut checked, Err(misplaced)).ok();
+        }
         Loaded {
             sources: self.sources,
             checked,
+            with_misplaced_draws,
             root_tests: self.root_tests,
             root_properties: self.root_properties,
             modules: self.parsed,
@@ -1900,6 +2080,10 @@ impl<R: FnMut(&str) -> Option<String>> Loader<R> {
             unparsed: self.unparsed,
         }
     }
+}
+
+fn is_reserved(name: &str) -> bool {
+    LEGACY_TYPES.contains(&name) || name == "random" || Builtin::is_item(name)
 }
 
 fn cannot_draw(at: Span) -> Diagnostic {

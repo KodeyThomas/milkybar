@@ -16,7 +16,7 @@ use std::sync::atomic::Ordering;
 
 use milkybar_lang::span::Span;
 use milkybar_lang::types::Type;
-use milkybar_lang::{TrapKind, ir};
+use milkybar_lang::{OpenCalls, TrapKind, ir};
 use milkybar_vm::precompile::{
     EC_ADD, EC_DBL, EC_EQ, EC_MSM, EC_MSM_VT, EC_NEG, EC_ON_CURVE, EC_SMUL, EC_SMUL_VT,
     EC_TO_AFFINE, F_ADD, F_INV, F_MUL, F_NEG, F_POW, F_SQR, F_SQRT, F_SUB, FIELD_256, KECCAK_F1600,
@@ -37,7 +37,6 @@ pub use driver::{
 pub use error::{LowerError, LowerErrorKind};
 pub use flat::{flat_args, flat_entry};
 pub use layout::{MAX_LAYOUT_WORDS, WORD_BYTES, ceil_words};
-pub use runtime::expr_children;
 
 pub const TRAP_MISSING_RETURN: u8 = 0x01;
 
@@ -144,9 +143,11 @@ impl LoweredSet {
         span_at(&self.artifact, &self.functions, &self.source_map, pc)
     }
 
-    pub fn stopped_operator(&self, entry: usize, args: &[U256], profile: &Profile) -> Option<Span> {
-        let sites = open_calls(&self.artifact, &self.operator_calls, (entry, args), profile);
-        operator_at(&self.operator_calls, sites, |pc| self.span_at(pc))
+    /// The open calls of an execution that stopped, which this repeats with an observer.
+    pub fn open_calls(&self, entry: usize, args: &[U256], profile: &Profile) -> OpenCalls {
+        let calls = stopped_frames(&self.artifact, (entry, args), profile);
+        let sites = call_sites(&self.functions, &calls, |pc| self.span_at(pc));
+        OpenCalls::new(sites, &self.operator_calls)
     }
 }
 
@@ -194,59 +195,64 @@ impl Lowered {
         span_at(&self.artifact, &self.functions, &self.source_map, pc)
     }
 
-    pub fn stopped_operator(&self, args: &[U256], profile: &Profile) -> Option<Span> {
-        let sites = open_calls(
-            &self.artifact,
-            &self.operator_calls,
-            (self.entry, args),
-            profile,
-        );
-        operator_at(&self.operator_calls, sites, |pc| self.span_at(pc))
+    /// The open calls of an execution that stopped, which this repeats with an observer.
+    pub fn open_calls(&self, args: &[U256], profile: &Profile) -> OpenCalls {
+        let calls = stopped_frames(&self.artifact, (self.entry, args), profile);
+        let sites = call_sites(&self.functions, &calls, |pc| self.span_at(pc));
+        OpenCalls::new(sites, &self.operator_calls)
     }
 }
 
-#[derive(Default)]
-struct OpenCalls {
+struct FrameCall {
+    caller: usize,
     pc: u32,
-    sites: Vec<u32>,
+    target: usize,
 }
 
-impl Observer for OpenCalls {
+#[derive(Default)]
+struct Frames {
+    current: (usize, u32),
+    calls: Vec<FrameCall>,
+}
+
+impl Observer for Frames {
     fn event(&mut self, event: Event) {
         match event {
-            Event::Step { pc, .. } => self.pc = pc,
-            Event::Call { .. } => self.sites.push(self.pc),
+            Event::Step { func, pc, .. } => self.current = (func, pc),
+            Event::Call { target } => {
+                let (caller, pc) = self.current;
+                self.calls.push(FrameCall { caller, pc, target });
+            }
             Event::Ret => {
-                self.sites.pop();
+                self.calls.pop();
             }
             _ => {}
         }
     }
 }
 
-fn open_calls(
+fn stopped_frames(
     artifact: &VerifiedArtifact,
-    operators: &HashSet<Span>,
     (entry, args): (usize, &[U256]),
     profile: &Profile,
-) -> Vec<u32> {
-    let mut calls = OpenCalls::default();
-    if operators.is_empty()
-        || (artifact.execute_observed(entry, args, profile, &mut calls)).is_err()
-    {
-        return Vec::new();
-    }
-    calls.sites
+) -> Vec<FrameCall> {
+    let mut frames = Frames::default();
+    let repeated = artifact.execute_observed(entry, args, profile, &mut frames);
+    repeated.map_or_else(|_| Vec::new(), |_| frames.calls)
 }
 
-fn operator_at(
-    operators: &HashSet<Span>,
-    sites: Vec<u32>,
+/// The sites of the calls that the source makes, innermost first.
+fn call_sites(
+    functions: &[LoweredFunction],
+    calls: &[FrameCall],
     span_at: impl Fn(u32) -> Option<Span>,
-) -> Option<Span> {
-    (sites.into_iter())
-        .filter_map(span_at)
-        .find(|span| operators.contains(span))
+) -> Vec<Span> {
+    let is_written = |call: &&FrameCall| {
+        !functions[call.caller].is_wrapper && !runtime::is_runtime(&functions[call.target].name)
+    };
+    (calls.iter().rev().filter(is_written))
+        .filter_map(|call| span_at(call.pc))
+        .collect()
 }
 
 fn span_at(
