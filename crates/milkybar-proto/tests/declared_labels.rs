@@ -174,7 +174,7 @@ fn a_release_inside_a_function_does_not_permit_a_later_send() {
         };
         assert_eq!(error.code, codes::UNSUPPORTED, "{source}: {error:?}");
         assert!(
-            error.message.starts_with("sending `on` after"),
+            error.message.starts_with("sending `on`, which a check"),
             "{source}: {error:?}"
         );
     }
@@ -233,7 +233,7 @@ fn after(source: &str) {
     assert_eq!(error.code, codes::UNSUPPORTED, "{source}: {error:?}");
     let message = &error.message;
     assert!(
-        message.starts_with("sending `on` after"),
+        message.starts_with("sending `on`, which a check"),
         "{source}: {message}"
     );
 }
@@ -317,6 +317,7 @@ fn a_condition_on_a_declared_secret_marks_what_it_decides() {
         for body in [
             "if VALUE == 7 { let t = 1 / zero; }",
             "if VALUE == 7 { assert on; }",
+            "if VALUE == 7 { w = 1; }",
             "let t = VALUE == 7 && 1 / zero == 1;",
         ] {
             after(&statement(&body.replace("VALUE", value), "on"));
@@ -365,7 +366,6 @@ fn a_function_steered_by_a_nested_secret_stops_later_sends() {
 fn a_public_value_is_sent_beside_a_declared_secret_in_a_statement() {
     for body in [
         "w = s::made();",
-        "if s::released() == 7 { w = 1; }",
         "for i in 0u8..4 { xs[i] = s::made(); v = i; }",
         "{ let k = s::made(); w = s::tag(k, 1); }",
         "{ let on = s::made(); w = on; }",
