@@ -177,6 +177,35 @@ protocol P {
 }
 
 #[test]
+fn a_handler_reports_a_full_counter_and_an_identity_that_it_hashes() {
+    let ws = workspace("events-causes");
+    ws.write(
+        "causes.mb",
+        "protocol P { group G = Secp256k1 encoding sec1_compressed hash sha256;
+            role A { state public n: Counter = 18446744073709551615;
+                on timeout { set n = n + 1; }
+                on receive(x: bool) from B { let h = hash(\"t\", G - G); assert h == h; } }
+            role B { on timeout { send true to A; } } }",
+    );
+    ws.passes("build causes.mb --unified --out out");
+    let delivered = r#"{ "tick": 1, "to": "A", "on": "receive", "from": "B", "type": "bool", "payload": "01" }"#;
+    for (event, code, reason) in [
+        (timeout(1, "A"), "V0002", "a `Counter` is at its maximum"),
+        (
+            delivered.to_string(),
+            "M0903",
+            "a hash input is the identity point, which `sec1_compressed` cannot encode",
+        ),
+    ] {
+        ws.write("causes.json", &list(&[event]));
+        for root in ["causes.mb", "out/P"] {
+            let errors = ws.fails(&format!("run {root} --unified --events causes.json"), 1);
+            assert!(errors.contains(code) && errors.contains(reason), "{errors}");
+        }
+    }
+}
+
+#[test]
 fn an_event_list_is_validated_before_the_root_is_read() {
     let ws = workspace("events-invalid");
     let event =

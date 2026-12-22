@@ -183,6 +183,14 @@ impl Encoding {
         }
     }
 
+    /// Whether a manifest can give a message with this encoding the type `ty`.
+    pub fn is_of_type(&self, ty: &str) -> bool {
+        self.type_name().is_none_or(|name| {
+            let counts = *self == Self::Int(IntType::unsigned(Bits::B64));
+            name == ty || counts && ty == Ty::Counter.name()
+        })
+    }
+
     /// The encoding with this text in the manifest of a protocol over `curve`, or none if it is
     /// the text of no encoding there.
     pub fn parse(text: &str, curve: Option<Curve>) -> Option<Self> {

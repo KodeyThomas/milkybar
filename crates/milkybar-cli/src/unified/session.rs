@@ -7,14 +7,14 @@ use milkybar_core::runtime::Fault;
 use milkybar_host::report::wire_line;
 use milkybar_lang::contract::source_name;
 use milkybar_lang::ir::Blame;
-use milkybar_lang::preview::encodes_operand;
+use milkybar_lang::preview::{counter::is_increment, encodes_operand};
 use milkybar_lang::value::Value;
 use milkybar_lang::{Span, U256};
 use milkybar_lower::{Manifest, RejectTag, source_trap};
 use milkybar_proto::drive::{Abort, Schedule, Session, Stop};
 use milkybar_proto::encoding::Encoding;
 use milkybar_proto::plan::Direct;
-use milkybar_proto::{Channel, EntryKind, slots_len};
+use milkybar_proto::{Backend, Channel, EntryKind, slots_len};
 use milkybar_vm::outcome::TrapKind;
 use milkybar_vm::{Outcome, Profile, VerifiedArtifact};
 use rand_core::RngCore;
@@ -164,31 +164,36 @@ impl Cause {
                 let unencodable = runnable.unencodable.get(&(symbol.as_str(), tag.tag));
                 let unencodable = unencodable.filter(|_| tag.function == *symbol);
                 let sent = unencodable.map(|&id| format!("`{}`", schedule.messages[id].var));
-                let hashed = || encodes_operand(&tag.function).then(|| "a hash input".into());
-                if let Some(what) = sent.or_else(hashed) {
-                    let encoding = schedule.backend.profile.encoding.spec().name;
-                    let message = format!(
-                        "`{symbol}` rejected: {what} is the identity point, which `{encoding}` \
-                         cannot encode"
-                    );
-                    return (Status::Failed, codes::UNENCODABLE, message);
+                if let Some(what) = sent {
+                    return unencodable_point(symbol, &what, schedule.backend);
                 }
-                self.describe_entry(profile)
+                self.describe_entry(schedule.backend, profile)
             }
             Self::Blocked { role, message } => {
                 let var = &schedule.messages[*message].var;
                 let message = format!("role `{role}` is blocked: `{var}` was never delivered");
                 (Status::Failed, codes::ROLE_BLOCKED, message)
             }
-            Self::Stopped { .. } | Self::Fault(_) => self.describe_entry(profile),
+            Self::Stopped { .. } | Self::Fault(_) => self.describe_entry(schedule.backend, profile),
         }
     }
 
     /// Describes what one entry did, without the schedule around it.
-    pub fn describe_entry(&self, profile: &Profile) -> (Status, &'static str, String) {
+    pub fn describe_entry(
+        &self,
+        backend: &Backend,
+        profile: &Profile,
+    ) -> (Status, &'static str, String) {
         match self {
             Self::Rejected { call, tag } => {
                 let symbol = &call.symbol;
+                if encodes_operand(&tag.function) {
+                    return unencodable_point(symbol, "a hash input", backend);
+                }
+                if is_increment(&tag.function) {
+                    let message = format!("`{symbol}` rejected: a `Counter` is at its maximum");
+                    return (Status::Failed, codes::ENTRY_REJECTED, message);
+                }
                 let function = source_name(&tag.function);
                 let what = match tag.blame.map(Blame::clause) {
                     Some(clause) => format!("{clause} of `{function}`"),
@@ -210,6 +215,18 @@ impl Cause {
             Self::Fault(message) => (Status::Failed, codes::VM_STOPPED, message.clone()),
         }
     }
+}
+
+fn unencodable_point(
+    symbol: &str,
+    what: &str,
+    backend: &Backend,
+) -> (Status, &'static str, String) {
+    let encoding = backend.profile.encoding.spec().name;
+    let message = format!(
+        "`{symbol}` rejected: {what} is the identity point, which `{encoding}` cannot encode"
+    );
+    (Status::Failed, codes::UNENCODABLE, message)
 }
 
 pub fn is_exhausted(outcome: &Outcome) -> bool {

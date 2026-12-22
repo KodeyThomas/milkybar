@@ -1,7 +1,7 @@
 use milkybar_source::scan::TokenKind;
 
 use super::event::HandlerItem;
-use super::{PERSISTENT, Parser, builtin, unsupported};
+use super::{Parser, builtin, unsupported};
 use crate::ast::{Expr, Stmt, Type};
 use crate::codes;
 use crate::preview::{BindingKind, Declaration, Local, Role, RoleRef, SetupItem};
@@ -78,7 +78,14 @@ impl Parser<'_> {
         if self.event_driven {
             self.refuse_sequential_item()?;
         }
-        if let Some(declaration) = self.declaration()? {
+        let persistent = self.at_word("state")
+            && self.follows(|next| matches!(next, TokenKind::Ident(_)))
+            && self.word("state");
+        if persistent && !["secret", "public"].iter().any(|word| self.at_word(word)) {
+            let error = self.syntax("`secret` or `public` after `state`");
+            return Err(error.with_help("write `state public name: type = value;`"));
+        }
+        if let Some(declaration) = self.declaration(persistent, at)? {
             return Ok(RoleItem::Declare(Box::new(declaration)));
         }
         if self.word("knows") {
@@ -102,20 +109,14 @@ impl Parser<'_> {
             return Err(error);
         }
         if let TokenKind::Ident(word) = self.kind()
-            && matches!(word.as_str(), "state" | "fn")
+            && word == "fn"
         {
-            let error = unsupported(&format!("a `{word}` declaration in a role"), at);
-            return Err(if word == "state" {
-                (error.with_note(PERSISTENT, None))
-                    .with_help("bind the value with `let mut` in a step to keep it for one session")
-            } else {
-                error
-            });
+            return Err(unsupported("a `fn` declaration in a role", at));
         }
         Err(self.syntax(if self.event_driven {
             "`state`, `let`, `secret`, `public` or `on`"
         } else {
-            "`let`, `secret`, `public`, `nonce` or `knows`"
+            "`let`, `secret`, `public`, `nonce`, `state` or `knows`"
         }))
     }
 
@@ -124,15 +125,25 @@ impl Parser<'_> {
     }
 
     pub(super) fn local(&mut self) -> Result<Local<Stmt, Type>, Diagnostic> {
-        Ok(match self.declaration()? {
+        let at = self.span();
+        if self.at_word("state")
+            && self.follows(|next| matches!(next, TokenKind::Ident(word) if word == "secret" || word == "public"))
+        {
+            let message = "a persistent field is declared in the body of its role";
+            let error = Diagnostic::error(codes::BAD_STATE, message, at);
+            return Err(error.with_help("a step changes it with `set name = value;`"));
+        }
+        Ok(match self.declaration(false, at)? {
             Some(declaration) => Local::Declare(declaration),
             None => Local::Compute(self.statement()?),
         })
     }
 
-    fn declaration(&mut self) -> Result<Option<Declaration<Stmt, Type>>, Diagnostic> {
-        let at = self.span();
-        let persistent = self.event_driven && self.persistent()?;
+    fn declaration(
+        &mut self,
+        persistent: bool,
+        at: Span,
+    ) -> Result<Option<Declaration<Stmt, Type>>, Diagnostic> {
         let TokenKind::Ident(word) = self.kind() else {
             return Ok(None);
         };

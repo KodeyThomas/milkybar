@@ -72,7 +72,11 @@ pub fn most_of<N: Size>(
         Stmt::For {
             start, end, body, ..
         } if any(&body.stmts, &|stmt| cost(stmt).is_some()) => {
-            let count = iterations(consts, start, end)?;
+            let count = iterations(consts, start, end);
+            let count = count.ok_or_else(|| {
+                let start_is_known = constant(consts, start).is_some();
+                if start_is_known { end } else { start }.span()
+            })?;
             Ok(count.saturating_mul(block(body)?))
         }
         Stmt::For { .. } => Ok(0),
@@ -100,16 +104,10 @@ fn any<N>(stmts: &[Stmt<N>], wanted: &impl Fn(&Stmt<N>) -> bool) -> bool {
     })
 }
 
-/// How often a loop runs, or its first bound that is not constant.
-pub(crate) fn iterations<N: Size>(
-    consts: &[ConstDef<N>],
-    start: &Expr<N>,
-    end: &Expr<N>,
-) -> Result<u64, Span> {
-    let bound = |e| constant(consts, e).ok_or_else(|| Expr::span(e));
-    let (start, end) = (bound(start)?, bound(end)?);
-    let count = &end - &start;
-    Ok(if count.is_negative() {
+/// How often a loop over `start..end` runs, or none if its bounds are not constant.
+pub fn iterations<N: Size>(consts: &[ConstDef<N>], start: &Expr<N>, end: &Expr<N>) -> Option<u64> {
+    let count = &constant(consts, end)? - &constant(consts, start)?;
+    Some(if count.is_negative() {
         0
     } else {
         count.to_u64().unwrap_or(u64::MAX)

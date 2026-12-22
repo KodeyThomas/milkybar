@@ -1,9 +1,9 @@
 use milkybar_lang::preview::Curve;
-use milkybar_proto::DRAW_LEN;
 use milkybar_proto::encoding::Encoding;
 use milkybar_proto::events::{
     Draw, Entry, Field, Handler, Limits, Machine, POLICY, Role, Route, Trigger,
 };
+use milkybar_proto::{Backend, DRAW_LEN};
 
 use super::{Bundle, Files, Invalid, arg_lens, closed, flag, index, result_len, text, unsupported};
 use crate::exec::sidecar_path;
@@ -106,6 +106,7 @@ impl Bundle {
                 ))
             })?),
         };
+        self.backend = Backend::of_curve(curve);
         let declared = nested.get("roles")?.arr()?;
         let names = (declared.iter())
             .map(|role| text(role, "name"))

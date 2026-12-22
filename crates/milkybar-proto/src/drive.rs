@@ -28,6 +28,9 @@ pub type Draws<'a, B = [u8; DRAW_LEN]> = dyn FnMut(usize) -> Result<B, String> +
 
 pub type Network<'a> = dyn FnMut(usize, &[u8]) -> Option<Vec<u8>> + 'a;
 
+/// A `Network` that knows the session of each message, or 0 for one of the setup.
+pub type SessionNetwork<'a> = dyn FnMut(usize, usize, &[u8]) -> Option<Vec<u8>> + 'a;
+
 pub trait Executor {
     fn call(&mut self, symbol: &str, args: &[&[u8]]) -> Result<Vec<u8>, Stop>;
 }
@@ -211,6 +214,13 @@ pub fn run(
 
 pub type Invoke<'a, S> = dyn FnMut(&str, &[&[u8]]) -> Result<Vec<u8>, Stop<S>> + 'a;
 
+struct Host<'h, 'e, 'd, S, B> {
+    exec: &'h mut Invoke<'e, S>,
+    malformed: &'h dyn Fn(usize) -> Stop<S>,
+    wanted: &'h dyn Fn(&S) -> Option<usize>,
+    draws: &'h mut Draws<'d, B>,
+}
+
 pub struct Schedule<'a> {
     pub roles: &'a [Role],
     pub messages: &'a [Message],
@@ -233,7 +243,7 @@ impl Schedule<'_> {
         })
     }
 
-    pub fn run<S, B: AsRef<[u8]>>(
+    pub fn run<S: Clone, B: AsRef<[u8]>>(
         &self,
         exec: &mut Invoke<S>,
         malformed: &dyn Fn(usize) -> Stop<S>,
@@ -241,10 +251,24 @@ impl Schedule<'_> {
         draws: &mut Draws<B>,
         network: &mut Network,
     ) -> Result<Session<S>, String> {
+        let mut deliver = |_, message, sent: &[u8]| network(message, sent);
+        let mut ran = self.run_sessions(1, exec, malformed, wanted, draws, &mut deliver)?;
+        Ok(ran.pop().unwrap_or_default())
+    }
+
+    /// Runs the setup once and then the steps and the verification of each session. A session
+    /// starts from the setup, with the persistent fields that the entries before it left.
+    pub fn run_sessions<S: Clone, B: AsRef<[u8]>>(
+        &self,
+        sessions: usize,
+        exec: &mut Invoke<S>,
+        malformed: &dyn Fn(usize) -> Stop<S>,
+        wanted: &dyn Fn(&S) -> Option<usize>,
+        draws: &mut Draws<B>,
+        network: &mut SessionNetwork,
+    ) -> Result<Vec<Session<S>>, String> {
         let n = self.roles.len();
-        let wire_len = |message: usize| self.backend.wire_len(self.messages[message].ty);
-        let variants = |message: usize| self.variants.get(message).and_then(Option::as_ref);
-        let mut s = Session {
+        let mut setup = Session {
             states: vec![None; n],
             sent: vec![None; self.messages.len()],
             delivered: vec![None; self.messages.len()],
@@ -252,8 +276,71 @@ impl Schedule<'_> {
             accepted: vec![false; n],
             global: None,
         };
+        let is_setup = |call: &Call| {
+            matches!(
+                self.roles[call.role].entries[call.entry].kind,
+                EntryKind::Setup(_)
+            )
+        };
+        let steps =
+            (self.calls.iter().position(|call| !is_setup(call))).unwrap_or(self.calls.len());
+        let (before, steps) = self.calls.split_at(steps);
         let mut drawn = Vec::new();
-        for call in self.calls {
+        let mut known = |message, sent: &[u8]| network(0, message, sent);
+        let mut host = Host {
+            exec,
+            malformed,
+            wanted,
+            draws,
+        };
+        self.play(before, &mut setup, &mut drawn, &mut host, &mut known)?;
+        let after_setup = drawn.len();
+        let mut ran: Vec<Session<S>> = Vec::with_capacity(sessions);
+        for id in 0..sessions {
+            let mut session = setup.clone();
+            if let Some(last) = ran.last() {
+                self.carry(last, &mut session);
+            }
+            drawn.truncate(after_setup);
+            let mut deliver = |message, sent: &[u8]| network(id, message, sent);
+            self.play(steps, &mut session, &mut drawn, &mut host, &mut deliver)?;
+            self.verify_all(&mut session, host.exec)?;
+            ran.push(session);
+        }
+        Ok(ran)
+    }
+
+    /// Copies the persistent fields of every role from the end of one session to the next one.
+    fn carry<S>(&self, from: &Session<S>, to: &mut Session<S>) {
+        let states = from.states.iter().zip(&mut to.states);
+        for (role, states) in self.roles.iter().zip(states) {
+            let (Some(from), Some(to)) = states else {
+                continue;
+            };
+            for field in role.state.iter().filter(|field| field.persistent) {
+                let bytes = field.offset..field.offset + self.backend.state_len(field.ty);
+                to[bytes.clone()].copy_from_slice(&from[bytes]);
+            }
+        }
+    }
+
+    fn play<S, B: AsRef<[u8]>>(
+        &self,
+        calls: &[Call],
+        s: &mut Session<S>,
+        drawn: &mut Vec<Option<B>>,
+        host: &mut Host<S, B>,
+        network: &mut Network,
+    ) -> Result<(), String> {
+        let Host {
+            exec,
+            malformed,
+            wanted,
+            draws,
+        } = host;
+        let wire_len = |message: usize| self.backend.wire_len(self.messages[message].ty);
+        let variants = |message: usize| self.variants.get(message).and_then(Option::as_ref);
+        for call in calls {
             let role = &self.roles[call.role];
             let e = &role.entries[call.entry];
             if s.aborted[call.role].is_some() {
@@ -290,7 +377,7 @@ impl Schedule<'_> {
                     None => e.draws.last().map(|last| last + 1),
                 };
                 for draw in drawn.len()..ready.unwrap_or(0) {
-                    drawn.push(if self.skips(&s, draw) {
+                    drawn.push(if self.skips(s, draw) {
                         None
                     } else {
                         Some(draws(draw)?)
@@ -362,6 +449,10 @@ impl Schedule<'_> {
                 Err(Stop::Fault(f)) => return Err(f),
             }
         }
+        Ok(())
+    }
+
+    fn verify_all<S>(&self, s: &mut Session<S>, exec: &mut Invoke<S>) -> Result<(), String> {
         if let Some(gv) = self.global_verify {
             let states: Option<Vec<&[u8]>> = gv
                 .roles
@@ -381,7 +472,7 @@ impl Schedule<'_> {
                 });
             }
         }
-        Ok(s)
+        Ok(())
     }
 }
 

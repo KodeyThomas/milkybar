@@ -96,9 +96,15 @@ impl<N: Size> Checker<'_, N> {
         edges: &mut Vec<Arc<str>>,
     ) -> Option<TypedItem<N>> {
         match item {
-            SetupItem::Declare(declaration) => self
-                .check_declaration(declaration, &mut scopes[role], edges)
-                .map(SetupItem::Declare),
+            SetupItem::Declare(declaration) => {
+                if declaration.is_persistent()
+                    && let Some(name) = bound_name(item)
+                {
+                    scopes[role].persistent.insert(name.to_string());
+                }
+                self.check_declaration(declaration, &mut scopes[role], edges)
+                    .map(SetupItem::Declare)
+            }
             SetupItem::Import {
                 owner,
                 name,
@@ -191,7 +197,11 @@ impl<N: Size> Checker<'_, N> {
     }
 
     pub(super) fn check_drawn(&mut self, ty: &ir::Type<N>, span: Span) {
-        if ty.has_bytes(&self.structs) {
+        if self.is_counter(ty) {
+            let message = "a `Counter` cannot be drawn";
+            let error = Diagnostic::error(codes::COUNTER_OP, message, span);
+            (self.errors).push(error.with_help("start it from a literal, as in `Counter = 0`"));
+        } else if ty.has_bytes(&self.structs) {
             self.unbounded(ty, "drawn", span);
         } else if draw_len(ty, &self.structs, &self.fields).is_none() {
             let error = Diagnostic::error(
@@ -269,6 +279,16 @@ fn importable(
         Some((_, SetupItem::Import { .. })) => refuse(format!(
             "`{from}` imports `{name}` itself; import it from the role that declares it"
         )),
+        Some((_, SetupItem::Declare(declaration))) if declaration.is_persistent() => {
+            Err(Diagnostic::error(
+                codes::BAD_STATE,
+                format!(
+                    "`{name}` is a persistent field of `{from}`, which changes between sessions"
+                ),
+                span,
+            )
+            .with_help("send its value in a step"))
+        }
         Some((
             _,
             SetupItem::Declare(Declaration::Value { kind, .. } | Declaration::Draw { kind, .. }),

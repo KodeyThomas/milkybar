@@ -708,11 +708,6 @@ fn h1_a_protocol_has_steps_or_handlers() {
         "L0460",
         "knows",
     );
-    refused(
-        "protocol P { role A { state public x: u8 = 1; } role B {} }",
-        "L0460",
-        "state",
-    );
     refused(&worker("", "W -> D: m;"), "L0464", "W");
 }
 
@@ -770,7 +765,7 @@ fn e6_a_handler_updates_a_field_once() {
     ];
     for body in twice {
         let found = refusals(&worker("", body));
-        assert!(matches!(&found[..], [("L0464", _)]), "{body}: {found:?}");
+        assert!(matches!(&found[..], [("M0226", _)]), "{body}: {found:?}");
     }
     let once = "if m == 1 { set n = 1; } else if m == 2 { set n = 2; } else { for i in 0..1 { set n = 3; } }";
     for (payload, n) in [(1, 1), (2, 2), (7, 3)] {
@@ -780,17 +775,62 @@ fn e6_a_handler_updates_a_field_once() {
         );
         assert_eq!(state(&run, 0), u64::to_be_bytes(n));
     }
-    refused(&worker("", "n = 1;"), "L0211", "n");
+    refused(&worker("", "n = 1;"), "M0226", "n");
     refused(
         &worker("let fixed = 1u8;", "set fixed = 2;"),
-        "L0211",
+        "M0226",
         "fixed",
     );
-    refused(&worker("", "set m = 2;"), "L0211", "m");
-    refused(&worker("", "set missing = 2;"), "L0203", "missing");
+    refused(&worker("", "set m = 2;"), "M0226", "m");
+    refused(&worker("", "set missing = 2;"), "M0226", "missing");
     refused(&worker("", "let n = 1u8;"), "L0201", "let n = 1u8;");
-    refused(&worker("", "{ let n = 1u8; }"), "L0201", "let n = 1u8;");
+    let inner = "{ let mut n = m; n = 9; } for n in 0..2 { assert n < 2; } set n = 4;";
+    let run = replay(&worker("", inner), &[delivery(1, "D", "W", "u8", &[1])]);
+    assert_eq!(state(&run, 0), 4u64.to_be_bytes());
     refused(&worker("", "return;"), "L0101", "return");
+}
+
+#[test]
+fn c83_a_handler_sets_a_persistent_slot_by_its_index() {
+    let source = |guard: &str| {
+        format!(
+            "struct Vote {{ at: u64, value: u8 }}
+             protocol P {{ role A {{ state public slots: [Option<u8>; 3] = [Option::None; 3];
+                on receive(vote: Vote) from B {{
+                    let empty = match slots[vote.at] {{ Option::None => true, Option::Some(v) => false }};
+                    {guard} }} }}
+             role B {{ on timeout {{ send Vote {{ at: 1, value: 7 }} to A; }} }} }}"
+        )
+    };
+    let vote = |tick, at: u64, value| {
+        let payload = [&at.to_be_bytes()[..], &[value]].concat();
+        delivery(tick, "B", "A", "Vote", &payload)
+    };
+    let twice = [vote(1, 1, 7), vote(2, 1, 9)];
+    let once = [0, 0, 0, 0, 0, 0, 0, 0, 1, 7, 0, 0, 0, 0, 0];
+    let set = "set slots[vote.at] = Option::Some(vote.value);";
+    let asserted = replay(&source(&format!("assert empty; {set}")), &twice);
+    assert!(matches!(
+        asserted.end,
+        End::Stopped {
+            at: Place::Dispatch(1),
+            cause: Cause::Rejected(_)
+        }
+    ));
+    assert_eq!(state(&asserted, 0), once);
+    let tolerated = replay(&source(&format!("if empty {{ {set} }}")), &twice);
+    assert_eq!(tolerated.end, End::Complete);
+    assert_eq!(state(&tolerated, 0), once);
+    let outside = replay(&source(set), &[vote(1, 3, 7)]);
+    assert!(matches!(
+        outside.end,
+        End::Stopped {
+            at: Place::Dispatch(0),
+            cause: Cause::Trapped(_)
+        }
+    ));
+    let two = source(&format!("{set} set slots[0] = Option::None;"));
+    refused(&two, "M0226", "set slots[0] = Option::None;");
 }
 
 #[test]

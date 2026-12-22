@@ -27,11 +27,11 @@ use milkybar_lower::{
     LowerError, LowerErrorKind, Lowered, LoweredSet, LoweredTestDriver, Lowerer, RejectTag,
     flat_entry,
 };
-use milkybar_proto::AssertKind;
 use milkybar_proto::artifact::Artifacts;
 use milkybar_proto::encoding::Encoding;
 use milkybar_proto::manifest::{artifact_path, direct_to_json, events_to_json};
 use milkybar_proto::plan::{Direct, Events, Oversized, Program};
+use milkybar_proto::{AssertKind, Backend};
 use milkybar_source::Stage;
 use milkybar_vm::verifier::{ISA_VERSION, RejectReason};
 use milkybar_vm::{Outcome, Profile, VerifiedArtifact};
@@ -1479,6 +1479,7 @@ fn run_events(
         machine: &events.machine,
         entries: entries(artifacts),
         draws: draws.collect(),
+        backend: Backend::of_curve(events.curve()),
     };
     let run = runnable.run(profile, session.seed, supply);
     report.transcript(&run.transcript, session.full_values);

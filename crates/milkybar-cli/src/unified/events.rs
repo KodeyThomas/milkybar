@@ -4,10 +4,10 @@ use std::fs;
 
 use milkybar_core::codes;
 use milkybar_core::drbg::Sha256CtrDrbg;
-use milkybar_proto::DRAW_LEN;
 use milkybar_proto::events::{
     self, DEFAULT_EVENT_LIMIT, End, Event, Halt, Host, Input, Machine, POLICY, Place, Verdict,
 };
+use milkybar_proto::{Backend, DRAW_LEN};
 use milkybar_vm::Profile;
 use rand_core::RngCore;
 
@@ -92,6 +92,7 @@ pub struct Runnable<'a> {
     pub entries: Entries<'a>,
     /// The slots of the draw that rejects an entry with this tag for want of them.
     pub draws: HashMap<(&'a str, u64), usize>,
+    pub backend: &'static Backend,
 }
 
 pub struct Trouble {
@@ -276,7 +277,9 @@ impl Runnable<'_> {
                     }
                     events::Cause::Rejected(cause)
                     | events::Cause::Trapped(cause)
-                    | events::Cause::Exhausted(cause) => failed(&place, cause, profile),
+                    | events::Cause::Exhausted(cause) => {
+                        failed(&place, cause, self.backend, profile)
+                    }
                     events::Cause::NoSlots { needed } => {
                         let message = format!("{place}: a draw needs {needed} more slot(s)");
                         trouble(Status::Limited, codes::VM_STOPPED, message)
@@ -290,14 +293,14 @@ impl Runnable<'_> {
                     return None;
                 };
                 let place = format!("verification of `{}`", role.name);
-                Some(failed(&place, cause, profile))
+                Some(failed(&place, cause, self.backend, profile))
             });
         stopped.into_iter().chain(rejected).collect()
     }
 }
 
-fn failed(place: &str, cause: Cause, profile: &Profile) -> Trouble {
-    let (status, code, message) = cause.describe_entry(profile);
+fn failed(place: &str, cause: Cause, backend: &Backend, profile: &Profile) -> Trouble {
+    let (status, code, message) = cause.describe_entry(backend, profile);
     Trouble {
         status,
         code,

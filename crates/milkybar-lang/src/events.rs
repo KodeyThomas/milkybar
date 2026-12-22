@@ -5,25 +5,12 @@ use crate::span::Span;
 /// The binding of a handler that holds what `now()` reads.
 pub const NOW: &str = "$now";
 pub(crate) const SEND: &str = "$send";
-pub(crate) const SET: &str = "$set";
 
-pub(crate) fn send(value: ast::Expr, to: (String, Span), span: Span) -> ast::Stmt {
-    statement(SEND, [value, name(to)], span)
-}
-
-pub(crate) fn set(field: (String, Span), value: ast::Expr, span: Span) -> ast::Stmt {
-    statement(SET, [name(field), value], span)
-}
-
-fn name((name, span): (String, Span)) -> ast::Expr {
-    ast::Expr::Local { name, span }
-}
-
-fn statement(name: &str, args: [ast::Expr; 2], span: Span) -> ast::Stmt {
+pub(crate) fn send(value: ast::Expr, (name, at): (String, Span), span: Span) -> ast::Stmt {
     ast::Stmt::Expr(ast::Expr::Call {
-        name: name.to_string(),
+        name: SEND.to_string(),
         type_args: Vec::new(),
-        args: args.into(),
+        args: vec![value, ast::Expr::Local { name, span: at }],
         span,
     })
 }

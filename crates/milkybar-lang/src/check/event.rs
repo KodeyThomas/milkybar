@@ -1,14 +1,13 @@
-use std::collections::{BTreeMap, HashSet};
 use std::sync::Arc;
 
 use super::{Checker, LocalInfo, Scope};
 use crate::ast;
 use crate::codes;
 use crate::constant::Size;
-use crate::draws::{iterations, most_of};
-use crate::events::{NOW, SEND, SET, sends, sent};
-use crate::ir::{self, ConstDef, Expr, Place, Stmt};
-use crate::preview::{Declaration, Handler, Protocol, Role, SetupItem, Trigger};
+use crate::draws::most_of;
+use crate::events::{NOW, SEND, sends, sent};
+use crate::ir::{self, Expr, Stmt};
+use crate::preview::{Handler, Protocol, Role, Trigger};
 use crate::span::{Diagnostic, Span};
 use crate::types::{Bits, Type};
 
@@ -24,13 +23,7 @@ impl<N: Size> Checker<'_, N> {
     ) -> Vec<Checked<N>> {
         let before = self.errors.len();
         let handlers: Vec<_> = (protocol.handlers.iter())
-            .map(|handler| {
-                let mut scope = scopes[handler.role].clone();
-                scope.fields = (protocol.role_items(handler.role))
-                    .filter_map(persistent_name)
-                    .collect();
-                self.check_handler(handler, scope, edges)
-            })
+            .map(|handler| self.check_handler(handler, scopes[handler.role].clone(), edges))
             .collect();
         if self.errors.len() > before {
             return Vec::new();
@@ -83,15 +76,6 @@ impl<N: Size> Checker<'_, N> {
                 body.push(stmt);
             }
         }
-        let mut updates = Updates {
-            consts: &self.consts,
-            fields: &scope.fields,
-            locals: Vec::new(),
-            repeated: Vec::new(),
-        };
-        updates.block(&body, &mut BTreeMap::new());
-        let repeated = updates.repeated;
-        self.errors.extend(repeated);
         Some(Handler {
             role: handler.role,
             trigger,
@@ -112,64 +96,22 @@ impl<N: Size> Checker<'_, N> {
         }
     }
 
-    /// A `set` or a `send`, which the parser accepts only in a handler, or none for another call.
+    /// A `send`, which the parser accepts only in a handler, or none for another call.
     pub(super) fn check_event_statement(
         &mut self,
         call: &ast::Expr,
         scope: &mut Scope<N>,
         edges: &mut Vec<Arc<str>>,
     ) -> Option<Option<Stmt<N>>> {
-        let ast::Expr::Call {
-            name, args, span, ..
-        } = call
-        else {
-            return None;
-        };
-        match (name.as_str(), &args[..]) {
-            (SET, [ast::Expr::Local { name, span: at }, value]) => {
-                Some(self.check_set((name, *at), value, *span, scope, edges))
+        match call {
+            ast::Expr::Call {
+                name, args, span, ..
+            } if name == SEND => {
+                let [value, to] = &args[..] else { return None };
+                Some(self.check_send(value, to, *span, scope, edges))
             }
-            (SEND, [value, to]) => Some(self.check_send(value, to, *span, scope, edges)),
             _ => None,
         }
-    }
-
-    fn check_set(
-        &mut self,
-        (name, at): (&str, Span),
-        value: &ast::Expr,
-        span: Span,
-        scope: &mut Scope<N>,
-        edges: &mut Vec<Arc<str>>,
-    ) -> Option<Stmt<N>> {
-        if !scope.fields.contains(name) {
-            let found = scope.lookup(name).is_some();
-            if !scope.failed.contains(name) {
-                let (code, message) = if found {
-                    (
-                        codes::IMMUTABLE,
-                        format!("`{name}` is not a persistent field"),
-                    )
-                } else {
-                    (
-                        codes::UNKNOWN_NAME,
-                        format!("unknown persistent field `{name}`"),
-                    )
-                };
-                let help = format!("declare `state public {name}: T = value;` in the role");
-                (self.errors).push(Diagnostic::error(code, message, at).with_help(help));
-            }
-            return None;
-        }
-        let ty = scope.frames[0].get(name)?.ty.clone();
-        let value = self.check_expr(value, Some(ty), scope, edges)?;
-        Some(Stmt::Assign {
-            place: Place::Local {
-                name: name.to_string(),
-            },
-            value,
-            span,
-        })
     }
 
     fn check_send(
@@ -193,14 +135,6 @@ impl<N: Size> Checker<'_, N> {
             ret: Type::Unit,
             span,
         }))
-    }
-
-    /// Refuses a local name that hides a persistent field from the rest of its block.
-    pub(super) fn refuse_hidden_field(&mut self, name: &str, scope: &Scope<N>, span: Span) {
-        if scope.fields.contains(name) {
-            let message = format!("`{name}` is already the name of a persistent field");
-            (self.errors).push(Diagnostic::error(codes::DUPLICATE, message, span));
-        }
     }
 
     fn check_routes(&mut self, roles: &[Role], handlers: &[Checked<N>]) {
@@ -292,98 +226,4 @@ fn own_message(what: &str, at: Span) -> Diagnostic {
     let message = format!("a role cannot {what} itself");
     Diagnostic::error(codes::EFFECT, message, at)
         .with_help("keep the value in a persistent field, which later handlers read")
-}
-
-fn persistent_name(item: &SetupItem<ast::Stmt, ast::Type>) -> Option<String> {
-    match item {
-        SetupItem::Declare(Declaration::Value {
-            persistent: true,
-            stmt: ast::Stmt::Let { name, .. },
-            ..
-        })
-        | SetupItem::Declare(Declaration::Draw {
-            persistent: true,
-            name,
-            ..
-        }) => Some(name.clone()),
-        _ => None,
-    }
-}
-
-/// Finds the fields that one path through a handler can update twice.
-struct Updates<'a, N> {
-    consts: &'a [ConstDef<N>],
-    fields: &'a HashSet<String>,
-    locals: Vec<String>,
-    repeated: Vec<Diagnostic>,
-}
-
-type Updated = BTreeMap<String, Span>;
-
-impl<N: Size> Updates<'_, N> {
-    fn field<'s>(&self, stmt: &'s Stmt<N>) -> Option<(&'s str, Span)> {
-        match stmt {
-            Stmt::Assign {
-                place: Place::Local { name },
-                span,
-                ..
-            } if self.fields.contains(name) && !self.locals.contains(name) => Some((name, *span)),
-            _ => None,
-        }
-    }
-
-    fn block(&mut self, stmts: &[Stmt<N>], updated: &mut Updated) {
-        let outer = self.locals.len();
-        for stmt in stmts {
-            self.statement(stmt, updated);
-        }
-        self.locals.truncate(outer);
-    }
-
-    fn statement(&mut self, stmt: &Stmt<N>, updated: &mut Updated) {
-        if let Some((name, at)) = self.field(stmt) {
-            if let Some(first) = updated.insert(name.to_string(), at) {
-                let message = format!("a handler can update `{name}` only once");
-                let error = Diagnostic::error(codes::EFFECT, message, at)
-                    .with_note("the first update is here", Some(first))
-                    .with_help(
-                        "compute the value in a `let mut` first, then `set` the field to it",
-                    );
-                self.repeated.push(error);
-            }
-            return;
-        }
-        match stmt {
-            Stmt::Let { name, .. } => self.locals.push(name.clone()),
-            Stmt::Block(body) => self.block(&body.stmts, updated),
-            Stmt::If { then, els, .. } => {
-                let mut other = updated.clone();
-                self.block(&then.stmts, updated);
-                if let Some(els) = els {
-                    self.statement(els, &mut other);
-                }
-                updated.append(&mut other);
-            }
-            Stmt::For {
-                start, end, body, ..
-            } => {
-                let before = updated.clone();
-                self.block(&body.stmts, updated);
-                if iterations(self.consts, start, end).is_ok_and(|count| count <= 1) {
-                    return;
-                }
-                for (name, &at) in updated.iter() {
-                    if before.get(name) == Some(&at) {
-                        continue;
-                    }
-                    let message = format!("a loop can update `{name}` more than once");
-                    let error = Diagnostic::error(codes::EFFECT, message, at);
-                    self.repeated.push(error.with_help(
-                        "compute the value in a `let mut` first, then `set` the field after the loop",
-                    ));
-                }
-            }
-            _ => {}
-        }
-    }
 }

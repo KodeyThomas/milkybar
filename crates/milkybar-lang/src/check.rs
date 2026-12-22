@@ -1,5 +1,6 @@
 mod bytes;
 mod coherence;
+mod counter;
 mod event;
 mod generic;
 mod goal;
@@ -230,19 +231,19 @@ struct LocalInfo<N> {
 #[derive(Debug, Clone)]
 struct Scope<N> {
     frames: Vec<HashMap<String, LocalInfo<N>>>,
+    /// The persistent fields in the outermost frame, which only a `set` changes.
+    persistent: HashSet<String>,
     failed: HashSet<String>,
     global: bool,
-    /// The persistent fields of the role whose handler this is.
-    fields: HashSet<String>,
 }
 
 impl<N> Scope<N> {
     fn new() -> Self {
         Self {
             frames: vec![HashMap::new()],
+            persistent: HashSet::new(),
             failed: HashSet::new(),
             global: false,
-            fields: HashSet::new(),
         }
     }
 
@@ -322,6 +323,11 @@ impl<N> Scope<N> {
     fn lookup(&self, name: &str) -> Option<&LocalInfo<N>> {
         self.frames.iter().rev().find_map(|f| f.get(name))
     }
+
+    fn is_persistent(&self, name: &str) -> bool {
+        self.persistent.contains(name)
+            && self.frames.iter().rposition(|f| f.contains_key(name)) == Some(0)
+    }
 }
 
 struct ExprFlow<'s, N> {
@@ -394,6 +400,7 @@ struct Checker<'a, N> {
     max_integer_bits: u64,
 
     group: Option<group::Group>,
+    counter: Option<usize>,
 }
 
 impl<'a, N: Size> Checker<'a, N> {
@@ -449,6 +456,7 @@ impl<'a, N: Size> Checker<'a, N> {
             call_edges: HashMap::new(),
             const_budget_words: MAX_CONST_WORDS,
             group: None,
+            counter: None,
         }
     }
 
@@ -1174,6 +1182,9 @@ impl<'a, N: Size> Checker<'a, N> {
         if name == crate::JOIN {
             return Some(Resolved::Join);
         }
+        if name == crate::BE_BYTES {
+            return Some(Resolved::BeBytes);
+        }
         if let Some(curve) = linked_hash(name) {
             return Some(Resolved::Hash(curve));
         }
@@ -1335,6 +1346,9 @@ impl<'a, N: Size> Checker<'a, N> {
             Resolved::Join => {
                 let (joined, ty) = self.check_join(args, span, ExprFlow { scope, edges })?;
                 (Builtin::Join, joined, ty)
+            }
+            Resolved::BeBytes => {
+                return self.check_be_bytes(args, span, ExprFlow { scope, edges });
             }
             Resolved::Hash(curve) => {
                 let hashed = self.check_hash(args, ExprFlow { scope, edges })?;
@@ -2320,6 +2334,7 @@ impl<'a, N: Size> Checker<'a, N> {
 
     fn check_protocol(&mut self, protocol: &Protocol<ast::Stmt, ast::Type>) -> Typed<N> {
         self.enter_group(&protocol.groups);
+        self.enter_counter();
         let mut scopes: Vec<Scope<N>> = protocol.roles.iter().map(|_| Scope::new()).collect();
         let mut edges = Vec::new();
         let setup = self.check_setup(protocol, &mut scopes, &mut edges);
@@ -2507,9 +2522,6 @@ impl<'a, N: Size> Checker<'a, N> {
                 };
                 let vty = ir::expr_type(&value);
                 let final_ty = declared.unwrap_or(vty);
-                if scope.frames.len() > 1 {
-                    self.refuse_hidden_field(name, scope, *span);
-                }
                 if !scope.declare(
                     name,
                     LocalInfo {
@@ -2532,7 +2544,13 @@ impl<'a, N: Size> Checker<'a, N> {
                     span: *span,
                 })
             }
-            ast::Stmt::Assign { place, value, span } => {
+            ast::Stmt::Assign {
+                set,
+                place,
+                value,
+                span,
+            } => {
+                self.check_update(*set, place, scope)?;
                 let (place, pty) = self.check_place(place, scope, edges)?;
                 let value = self.check_expr(value, Some(pty), scope, edges)?;
                 Some(ir::Stmt::Assign {
@@ -2619,7 +2637,6 @@ impl<'a, N: Size> Checker<'a, N> {
                         (start, end)
                     };
                 let st = ir::expr_type(&start);
-                self.refuse_hidden_field(var, scope, *span);
                 scope.push();
                 scope.declare(
                     var,
@@ -2686,7 +2703,7 @@ impl<'a, N: Size> Checker<'a, N> {
                     }
                     return None;
                 };
-                if !info.mutable {
+                if !(info.mutable || scope.is_persistent(name)) {
                     self.errors.push(Diagnostic::error(
                         codes::IMMUTABLE,
                         format!(
@@ -2770,6 +2787,13 @@ impl<'a, N: Size> Checker<'a, N> {
     ) -> Option<ir::Expr<N>> {
         let negated = negated_literal(e, expected.as_ref());
         let node = match e {
+            ast::Expr::Int {
+                value,
+                ty: None,
+                span,
+            } if expected.as_ref().is_some_and(|ty| self.is_counter(ty)) => {
+                self.counter_literal(value, *span)?
+            }
             ast::Expr::Unary { span, .. } if negated.is_some() => {
                 let (value, ty) = negated?;
                 self.int_literal(&ty, &value, *span)?
@@ -3475,6 +3499,9 @@ impl<'a, N: Size> Checker<'a, N> {
         if self.denotes_point(lhs, flow.scope) || self.denotes_point(rhs, flow.scope) {
             return self.point_operator(op, lhs, rhs, span, flow);
         }
+        if self.denotes_counter(lhs, flow.scope) || self.denotes_counter(rhs, flow.scope) {
+            return self.counter_operator(op, (lhs, rhs), span, flow);
+        }
         let scope = flow.scope;
         let edges = flow.edges;
         let declared = ExprFlow {
@@ -3833,6 +3860,7 @@ enum Resolved {
     Select,
     Reinterpret,
     Join,
+    BeBytes,
     Hash(Option<Curve>),
     Int(IntFn),
     Free(FieldFn),

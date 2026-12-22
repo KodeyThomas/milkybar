@@ -83,19 +83,6 @@ impl Parser<'_> {
         false
     }
 
-    /// Takes the word `state` before a persistent field.
-    pub(super) fn persistent(&mut self) -> Result<bool, Diagnostic> {
-        if !(self.at_word("state") && self.follows(|next| matches!(next, TokenKind::Ident(_)))) {
-            return Ok(false);
-        }
-        self.word("state");
-        if self.at_word("public") || self.at_word("secret") {
-            Ok(true)
-        } else {
-            Err(self.syntax("`public` or `secret` after `state`"))
-        }
-    }
-
     pub(super) fn refuse_sequential_item(&self) -> Result<(), Diagnostic> {
         if !self.follows(|next| matches!(next, TokenKind::Ident(_))) {
             return Ok(());
@@ -176,34 +163,15 @@ impl Parser<'_> {
         Ok(role)
     }
 
-    /// A `set` or a `send`, if the statement at `at` is one.
-    pub(super) fn event_statement(&mut self, at: Span) -> Result<Option<Stmt>, Diagnostic> {
-        if self.at_word("set") && self.follows(|next| matches!(next, TokenKind::Ident(_))) {
-            self.word("set");
-            let field = self.name("a persistent field")?;
-            if *self.kind() == TokenKind::LBracket {
-                let error = unsupported("`set` of one element", self.span());
-                return Err(
-                    error.with_help("change a copy of the array, then `set` the field to it")
-                );
-            }
-            self.expect(&TokenKind::Assign, "`=`")?;
-            let value = self.expr()?;
-            let span = at.merge(value.span());
-            self.expect(&TokenKind::Semicolon, "`;`")?;
-            return Ok(Some(events::set(field, value, span)));
+    pub(super) fn send(&mut self, at: Span) -> Result<Stmt, Diagnostic> {
+        self.word("send");
+        let value = self.expr()?;
+        if !self.word("to") {
+            return Err(self.syntax("`to` and the receiving role"));
         }
-        if self.begins("send") {
-            self.word("send");
-            let value = self.expr()?;
-            if !self.word("to") {
-                return Err(self.syntax("`to` and the receiving role"));
-            }
-            let to = self.endpoint()?;
-            let span = at.merge(self.previous());
-            self.expect(&TokenKind::Semicolon, "`;`")?;
-            return Ok(Some(events::send(value, to, span)));
-        }
-        Ok(None)
+        let to = self.endpoint()?;
+        let span = at.merge(self.previous());
+        self.expect(&TokenKind::Semicolon, "`;`")?;
+        Ok(events::send(value, to, span))
     }
 }

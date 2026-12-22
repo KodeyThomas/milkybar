@@ -289,8 +289,8 @@ flag selects the frontend once; a rejected root is never retried as a legacy fil
 integers, `checkout.mb`, which sends structures and arrays, `shares.mb`, which computes
 in a prime field, `small_cap.mb`, which states a property, `raffle.mb`, whose roles
 draw random values and import each other's public ones, `quorum.mb`, whose role and
-test call a function of the standard library, and `jobs.mb`, whose roles have
-[handlers](#handlers-and-events).
+test call a function of the standard library, `quota.mb`, whose role keeps a count for
+later sessions, and `jobs.mb`, whose roles have [handlers](#handlers-and-events).
 
 ```sh
 milkybar check examples/unified/approval.mb --unified --all --profile default
@@ -512,7 +512,18 @@ fn first_two(a: u8, b: u8) -> Vec<u8, 2> {
 `xs[i]` and `xs[i] = v;` trap from the length on. A `Vec` and its length have one label, so a
 secret one cannot be indexed (`L0403`) or passed to `push` or `get` (`L0402`). `len` takes no `Vec`.
 
-A role has no persistent fields yet. `state` and `set` are `unsupported`.
+`state public name: type = value;` or `state secret ..` in the body of a role declares a
+persistent field, which keeps its value for the next session. `set name = value;` changes it in a
+step, also inside an `if`, and `set name[i] = value;` changes one element. Later reads see the new
+value, and it commits when the entry ends. An entry that rejects changes nothing. One entry can
+`set` a field once on each path (`M0226`). A public field takes public values, another role cannot
+import a field with `knows` (`M0225`), and no field keeps a nonce (`M0502`). `run` runs one session.
+
+`Counter` is a number below 2^64 for such a field, and needs no `group` line. It has `c + 1`, which
+rejects the entry at the maximum, the comparisons with another `Counter` and `be_bytes(c)`, its
+eight bytes as a `Bytes<8>`. A literal beside a `Counter` is one, and any other operation is
+`M0227`. A module function takes no `Counter`. An order such as `c < d` over a `state secret` one
+is refused before it runs (`L0405`), because its time depends on the secret.
 
 `bytes` is a buffer of any length, for functions, tests and constants: `b"\x01ab"`, `b[i]`,
 `b[lo..hi]`, `a + b`, `len(b)`, `==` and `b[i] = v;`. An index or a slice out of bounds traps.
@@ -543,7 +554,7 @@ Any other type is `unsupported` and named at its site. The parameters and result
 `pub fn` that is built or checked with `--all` must also have an entry layout, which a field,
 a `bytes`, a struct or `Bytes<N>` parameter and an array of anything but `u8` do not.
 
-The body of a role holds `let`, `secret`, `public` and `nonce` bindings and
+The body of a role holds `let`, `secret`, `public`, `nonce` and `state` bindings and
 `knows Role.name;` imports, which run once before the steps. `random(T)` is the complete
 initializer of such a binding, there or in a role's part of a step, and draws a `bool`, an
 integer of at most 512 bits, a value of a `field`, a `Bytes<N>` or `[u8; N]` of 1 to 64 bytes or a distinct type of one of
@@ -729,7 +740,7 @@ role Worker {
 ```
 
 - A `state public` or `state secret` field keeps its value between the entries of its role. `set`
-  updates it, at most once on each path through a handler.
+  updates it, at most once on each path through a handler (`M0226`).
 - `now()` is the tick of the event. `send`, and a draw as the initializer of a `let`, may stand
   in an `if` or in a `for` with constant bounds. The profile limits the messages and the 64-byte
   draw slots of one entry to 4,096 and 256, or 262,144 and 4,096 under `researcher` (`L0214`).
@@ -739,8 +750,8 @@ role Worker {
   public, or be released there with `declassify(value, "reason")`.
 - `verify Role { .. }` reads the committed state of the role after the last event.
 
-Role families, imports, helpers in a role, `nonce` and `set` of one array element are not
-available with handlers yet. `threat` and `goal` are checked but no command decides them.
+Role families, imports, helpers in a role and `nonce` are not available with handlers yet.
+`threat` and `goal` are checked but no command decides them.
 
 `run` needs the events, in the shape of
 [a closed schema](../../docs/single-language/schemas/events-v1.schema.json):
