@@ -60,7 +60,7 @@ Structured messages can start with named fields. The named-field row of M25, the
 
 The `Residue` row landed with residues (A7) and the `Binary` row with binary fields (A12), as encodings that the compiler gives to these library types. The trait `Codec` and other opaque types in messages still wait for their stages.
 
-`Rational<I>` still needs a way to state that I is a bounded signed integer. No interface in M13 says so. Settle this in the rational numbers stage before writing the library type.
+`std/rational.mb` states that I is a bounded signed integer with a trait of its own, `SignedInteger`, as [M6](SPEC.md#rings-and-fractions) describes. The `Rational` row of M25 is still open.
 
 ## Acceptance
 

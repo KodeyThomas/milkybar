@@ -598,6 +598,48 @@ fn e12_a_secret_leaves_a_handler_only_through_a_release() {
 }
 
 #[test]
+fn y3_a_handler_hashes_under_the_suite_of_its_protocol() {
+    use milkybar_core::group::Profile as Suite;
+    use milkybar_core::term::{Value, hash};
+    let source = "protocol P { LINES
+        role A {
+            state public last: Bytes<32> = hash(\"start\", b\"a\");
+            on receive(m: Bytes<2>) from B {
+                set last = hash(\"next\", last, m);
+                send hash(\"sent\", last) to B;
+            }
+        }
+        role B {
+            on receive(d: Bytes<32>) from A { assert true; }
+            on timeout { send b\"xy\" to A; }
+        }
+    }";
+    let list = [
+        delivery(1, "B", "A", "Bytes<2>", b"xy"),
+        delivery(2, "B", "A", "Bytes<2>", b"zw"),
+    ];
+    for (lines, suite) in [("hash H = sha256;", Suite::NONE), ("", Suite::LEGACY)] {
+        let digest = |tag: &str, items: &[&[u8]]| {
+            let items: Vec<_> = items.iter().map(|b| Value::Bytes(b.to_vec())).collect();
+            match hash(suite, false, tag, &items) {
+                Some(Value::Bytes(digest)) => digest,
+                other => panic!("{other:?}"),
+            }
+        };
+        let run = replay(&source.replace("LINES", lines), &list);
+        assert_eq!(run.end, End::Complete);
+        let first = digest("next", &[&digest("start", &[b"a"]), b"xy"]);
+        let second = digest("next", &[&first, b"zw"]);
+        assert_eq!(state(&run, 0), second);
+        let sent: Vec<_> = run.messages.iter().map(|m| &m.payload[..]).collect();
+        assert_eq!(
+            sent,
+            [digest("sent", &[&first]), digest("sent", &[&second])]
+        );
+    }
+}
+
+#[test]
 fn e11_a_release_of_a_public_value_is_a_warning() {
     let warnings = |body: &str| {
         let source = worker("state secret k: u8 = 7;", body);

@@ -1,7 +1,7 @@
 mod goal;
 
 use std::borrow::Cow;
-use std::collections::{BTreeMap, HashMap};
+use std::collections::{BTreeMap, HashMap, HashSet};
 
 use milkybar_core::analyzer::{self, RESERVED_NAMES};
 use milkybar_core::ast::{
@@ -14,6 +14,7 @@ use milkybar_lang::ast::{BinOp, UnOp};
 use milkybar_lang::ir::{self, Arm, Builtin, Expr, FieldFn, Place, Stmt, expr_type};
 use milkybar_lang::preview::{
     self, BindingKind, Declaration, GroupLine, Protocol, RoleRef, SetupItem, draw_len, group,
+    hashing_functions,
 };
 use milkybar_lang::secrecy::Unreleased;
 use milkybar_lang::{Diagnostic, Severity, Span, Type, codes};
@@ -170,6 +171,7 @@ struct Translator<'a> {
     stand_ins: Vec<BTreeMap<String, ast::BindingKind>>,
     before: Vec<BindingStmt>,
     inlines: bool,
+    hashing: Option<HashSet<String>>,
     names: usize,
     evaluations: usize,
     nodes: usize,
@@ -196,6 +198,7 @@ impl<'a> Translator<'a> {
             stand_ins: vec![BTreeMap::new(); roles],
             before: Vec::new(),
             inlines: true,
+            hashing: None,
             names: 0,
             evaluations: 0,
             nodes: 0,
@@ -277,7 +280,13 @@ impl<'a> Translator<'a> {
             group_spec: self.protocol.groups.iter().find_map(unnamed),
             prims: Vec::new(),
             psks: Vec::new(),
-            hashes: Vec::new(),
+            hashes: (self.protocol.hashes.iter())
+                .map(|line| ast::HashDecl {
+                    name: ident(&line.name.0, line.name.1),
+                    scheme: ident(&line.scheme.0, line.scheme.1),
+                    span: at(line.span),
+                })
+                .collect(),
             fns: Vec::new(),
             roles,
             steps,
@@ -848,6 +857,31 @@ impl<'a> Translator<'a> {
                     return engine(slice, ty);
                 }
             }
+            Expr::Builtin {
+                builtin: Builtin::Hash,
+                args,
+                ty,
+                ..
+            } => {
+                if let ([Expr::Bytes { value, span: at }, operands @ ..], Some(ty)) =
+                    (&args[..], self.engine_type(ty))
+                {
+                    let tag = String::from_utf8_lossy(value).into_owned();
+                    let mut args = vec![node(ExprKind::String(tag), *at)];
+                    for operand in operands {
+                        args.push(self.expr(operand, scope)?.expr);
+                    }
+                    let name = if ty == Ty::Scalar {
+                        "hash_scalar"
+                    } else {
+                        "hash"
+                    };
+                    return Ok(Term {
+                        expr: call(name, args, span),
+                        ty: Some(ty),
+                    });
+                }
+            }
             Expr::Bool { value, .. } => return engine(ExprKind::Bool(*value), Ty::Bool),
             Expr::Declassify { value, .. } => return self.expr(value, scope),
             Expr::Match {
@@ -965,6 +999,14 @@ impl<'a> Translator<'a> {
             parts.push(self.value(operand, scope)?.expr);
             Ok(())
         })?;
+        if let Expr::Call { name, .. } = e
+            && !parts.is_empty()
+            && self.hashes(name)
+        {
+            let hashed = Term::opaque(Some(Ty::BYTES), parts, span);
+            let tag = node(ExprKind::String(name.to_string()), span);
+            parts = vec![call("hash", vec![tag, hashed.expr], span)];
+        }
         Ok(Term::opaque(self.engine_type(&expr_type(e)), parts, span))
     }
 
@@ -1030,6 +1072,14 @@ impl<'a> Translator<'a> {
             self.expr(left, scope)?.expr,
             self.expr(right, scope)?.expr,
         ))
+    }
+
+    fn hashes(&mut self, function: &str) -> bool {
+        let program = self.program;
+        (self
+            .hashing
+            .get_or_insert_with(|| hashing_functions(program)))
+        .contains(function)
     }
 
     fn inlined(&self, name: &str, scope: Scope) -> Option<&'a Expr> {

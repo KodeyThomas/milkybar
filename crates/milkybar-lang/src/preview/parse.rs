@@ -3,6 +3,7 @@ mod event;
 mod field;
 mod goal;
 mod group;
+mod hash;
 mod label;
 mod role;
 mod setup;
@@ -59,6 +60,7 @@ pub(super) struct Module {
     pub extents: Vec<Span>,
     pub unsupported: Vec<Diagnostic>,
     pub misnamed: Vec<Diagnostic>,
+    pub hashes: bool,
     pub roles: Vec<TokenRole>,
 }
 
@@ -108,6 +110,7 @@ pub(super) fn parse(source: &str, base: usize) -> Result<Module, Vec<Diagnostic>
             extents: Vec::new(),
             unsupported: Vec::new(),
             misnamed: Vec::new(),
+            hashes: false,
             roles,
         },
     };
@@ -413,6 +416,9 @@ impl Parser<'_> {
                 at,
             ));
         }
+        if let Some(error) = self.reserved_in_protocol(name, at) {
+            return Err(error);
+        }
         let name = name.clone();
         self.pos += 1;
         Ok((name, at))
@@ -565,6 +571,11 @@ impl Parser<'_> {
         {
             return self.misplaced_draw(ty.span.start, at);
         }
+        if Self::is_tagged(&e)
+            && let ExprKind::Call { name, args, .. } = e.kind
+        {
+            return self.tagged_hash(&name, args, at);
+        }
         let mut boxed = |e: Box<scan::Expr>| self.expression(*e).map(Box::new);
         Ok(match e.kind {
             ExprKind::Bool(value) => Expr::Bool { value, span: at },
@@ -703,6 +714,11 @@ impl Parser<'_> {
     fn arm(&mut self, arm: scan::Arm) -> Result<Arm, Diagnostic> {
         let (ty, variant) = (arm.variant.rsplit_once("::")).expect("a pattern is qualified");
         let named = |(name, at)| (name, span(at));
+        for (name, at) in arm.bindings.iter().flatten() {
+            if let Some(error) = self.reserved_in_protocol(name, span(*at)) {
+                return Err(error);
+            }
+        }
         Ok(Arm {
             ty: ty.to_string(),
             variant: variant.to_string(),
@@ -1288,7 +1304,7 @@ impl Parser<'_> {
         self.expect(&TokenKind::LBrace, "`{`")?;
         self.in_protocol = true;
         self.event_driven = self.declares_handlers();
-        let groups = self.group_lines()?;
+        let (groups, hashes) = self.algorithms()?;
         let mut roles: Vec<Role> = Vec::new();
         let mut items = Vec::new();
         let mut handlers = Vec::new();
@@ -1380,6 +1396,7 @@ impl Parser<'_> {
             name,
             span: at,
             groups,
+            hashes,
             roles,
             setup: vec![setup],
             steps,

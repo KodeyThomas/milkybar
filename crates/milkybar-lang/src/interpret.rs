@@ -1075,6 +1075,18 @@ impl<'p> Machine<'p> {
                 return Ok(if c { a } else { b });
             }
             Builtin::Reinterpret => {
+                if *ty == Type::Bytes {
+                    let [bytes] = <[Value; 1]>::try_from(args).map_err(|_| bad())?;
+                    let byte = |item: &Value| match item {
+                        Value::Int(value) => Some(value.as_u64() as u8),
+                        _ => None,
+                    };
+                    let content = content(bytes).ok_or_else(bad)?;
+                    let bytes = content.iter().map(byte).collect::<Option<Vec<_>>>();
+                    let value = Value::Bytes(bytes.ok_or_else(bad)?);
+                    self.alloc(value.words(), span)?;
+                    return Ok(value);
+                }
                 return match (args.as_slice(), ty.int()) {
                     ([Value::Int(x)], Some(int)) => Ok(Value::Int(int.wrap(*x))),
                     ([x], _) => self.wide_reinterpret(x, ty, span),
@@ -1107,6 +1119,7 @@ impl<'p> Machine<'p> {
                 taken.drain(..lo.as_u64() as usize);
                 return self.fixed_bytes(taken, span);
             }
+            Builtin::Hash => return Err(bad()),
         };
         let def = &self.program.fields[id];
         let Modulus::Word(WordModulus { m, z, .. }) = def.modulus else {

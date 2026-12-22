@@ -1326,6 +1326,8 @@ The module `std/residue.mb` declares `Residue` and the `Modular` of [M23](#runti
 | 100/3 plus 100/3 | `OutOfRange` because the numerator 200 exceeds 127 |
 | 100/3 times 3/100 | Success with 1/1, regardless of temporary width |
 
+The module `std/rational.mb` declares `Rational<I>` and the operations `new`, `add`, `sub`, `mul`, `div`, `neg`, `numerator` and `denominator`. `neg` also returns a result, because the smallest numerator has no negation. `ArithmeticError` is an `enum` of `std/algebra.mb`. The bound `I: SignedInteger` of `std/rational.mb` states that I is a bounded signed integer. That trait has no items, the library implements it for every `Int<B>`, and the operations belong to `Rational<Int<B>>`. A generic function therefore takes the width as its parameter. `add` and `sub` compute in `Int<2 * B>`, so a profile rejects them for a width above half its `max_integer_bits`.
+
 ### Which laws may a generic function assume?
 
 **M7. Target.** Interfaces describe callable operations. Mathematical laws are separate properties. Use the narrowest bound required by the implementation. Require pure methods in mathematical interfaces. Keep law names out of optimizer assumptions. In particular, checked integer addition can trap, so reassociating a sum can change its outcome.

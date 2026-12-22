@@ -1,4 +1,4 @@
-use super::{Declaration, Goal, GroupLine, SetupItem, Threat};
+use super::{Declaration, Goal, GroupLine, HashLine, SetupItem, Threat};
 use crate::ir;
 use crate::span::Span;
 
@@ -90,6 +90,7 @@ pub struct Protocol<S = ir::Stmt, T = ir::Type> {
     pub name: String,
     pub span: Span,
     pub groups: Vec<GroupLine>,
+    pub hashes: Vec<HashLine>,
     pub roles: Vec<Role>,
     /// The role items in the order they run, with a new pass where a role waited for another.
     pub setup: Vec<Vec<(usize, SetupItem<S, T>)>>,
@@ -108,5 +109,10 @@ impl<S, T> Protocol<S, T> {
     pub fn role_items(&self, role: usize) -> impl Iterator<Item = &SetupItem<S, T>> {
         let items = self.setup.iter().flatten();
         items.filter_map(move |(owner, item)| (*owner == role).then_some(item))
+    }
+
+    pub(super) fn declares(&self, name: &str) -> bool {
+        self.roles.iter().any(|role| role.name == name)
+            || self.steps.iter().any(|step| step.name == name)
     }
 }

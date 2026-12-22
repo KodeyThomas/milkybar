@@ -1,0 +1,27 @@
+// `hash` in a unified protocol without a `group` line: Y1 and Y3 of
+// docs/single-language/SPEC.md. `payload` is the framed operands in order.
+
+import "../mb_wire.mb" as wire;
+import "../sha256.mb" as sha256;
+
+fn framed(domain: bytes, tag: bytes, payload: bytes) -> [u8; 32] {
+    return sha256::sha256_msg(domain + wire::mb_item(0u8, tag) + payload);
+}
+
+// The protocol has a `hash` line.
+pub fn digest(tag: bytes, payload: bytes) -> [u8; 32] {
+    return framed(b"milkybar-v2" + wire::mb_id(b"none") + wire::mb_id(b"none") + wire::mb_id(b"sha256"), tag, payload);
+}
+
+// The protocol has no declaration at all, which means the domain of Ristretto255.
+pub fn default_digest(tag: bytes, payload: bytes) -> [u8; 32] {
+    return framed(b"milkybar-v1", tag, payload);
+}
+
+// ---- self-tests ----
+
+test "each domain gives the digest of the specification" {
+    let payload = wire::mb_item_bytes(b"abc") + wire::mb_item_bytes(b"\x01\x02");
+    assert(wire::mb_bytes32(digest(b"vector-v1", payload)) == b"\x27\x77\x12\xcf\xbd\xba\x79\xf3\x7a\x49\x64\xb0\xff\xf4\xe0\xd8\x2d\xbc\xc4\x6d\xd2\xc9\xb8\x76\x5a\x79\x07\x1c\x8b\x07\xc8\xe3");
+    assert(wire::mb_bytes32(default_digest(b"vector-v1", payload)) == b"\xc0\x5d\xc9\xb0\x91\x65\x35\x2e\x57\x8d\x3a\x78\xf5\x96\x27\x68\x32\x05\x70\xdc\x9c\xd5\x80\xe6\x17\x39\xd5\x1d\xb2\x90\x33\x13");
+}

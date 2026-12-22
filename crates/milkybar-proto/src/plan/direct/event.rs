@@ -15,8 +15,8 @@ use milkybar_vm::Profile;
 use super::repr::{Offset, Repr, Source, Target};
 use super::stmt::{Destination, Lowering, Outbox, USED};
 use super::{
-    At, Contract, FuncDef, GIVEN, GIVEN_LEN, Generics, Items, SUPPLIED, StructDef, TAKEN, bytes,
-    field, held_state, invalid, labeled, load, nested, state_name, take, unset,
+    At, Contract, Executable, FuncDef, GIVEN, GIVEN_LEN, Generics, Items, SUPPLIED, StructDef,
+    TAKEN, bytes, field, held_state, invalid, labeled, load, nested, state_name, take, unset,
 };
 use crate::artifact::Artifacts;
 use crate::encoding::MAX_LEN;
@@ -63,7 +63,7 @@ impl<'p> Events<'p> {
                 ..
             } = builder;
             let program = match items.check(checked) {
-                Ok(program) => program,
+                Ok(Executable { program, .. }) => program,
                 Err(errors) => {
                     let inferred = roles.iter_mut().flat_map(RoleLayout::inferred);
                     let mut changed = false;

@@ -26,6 +26,7 @@ pub mod token;
 pub mod types;
 pub mod u256;
 pub mod value;
+pub mod visit;
 pub mod wide;
 
 pub use check::check;
@@ -54,6 +55,10 @@ pub const CHECKED: &str = "Checked";
 
 /// The operator that joins two `Bytes<N>`, which the checker reads as a call of this name.
 pub const JOIN: &str = "++";
+
+pub const HASH: &str = "$hash";
+
+pub const HASH_SCALAR: &str = "$hash_scalar";
 
 /// The field of a `Bytes<N>` that holds its bytes, which no source can name.
 pub const CONTENT: &str = "<bytes>";

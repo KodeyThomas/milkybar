@@ -657,6 +657,48 @@ test "header" { assert header(b"ab")[2..6] == b"01ab"; }
     }
 }
 
+const COMMIT: &str = r#"fn commit(x: Bytes<32>, b: Bytes<32>) -> Bytes<32> { return hash("commit", x, b); }
+protocol Commit {
+  group G = Secp256k1 encoding sec1_compressed hash sha256;
+  hash H = sha256;
+  role A { secret x = random(Bytes<32>); nonce b = random(Bytes<32>); let P = 2 * G; }
+  role B {}
+  step s { A { let c = commit(x, b); } A -> B: c; A -> B: P; reveal A -> B: x; reveal A -> B: b; }
+  step t { B { let k = hash_scalar("k", P - G, c); } B -> A: k; }
+  verify B { assert c == H.hash("commit", x, b); }
+  verify { assert A.k == hash_scalar("k", G, B.c); }
+}
+"#;
+
+#[test]
+fn hashes_pass_through_all_four_commands_and_never_take_the_identity() {
+    let ws = Workspace::new("hash");
+    let seed = format!("--seed 0x{}", "5a".repeat(32));
+    ws.write("commit.mb", COMMIT);
+    let checked = ws.passes("check commit.mb --unified --all");
+    assert!(checked.ends_with("lower: passed\nverify: passed\n"));
+    ws.passes("build commit.mb --unified --out o");
+    let honest = ws.passes(&format!("run commit.mb --unified {seed}"));
+    assert!(honest.ends_with("  verify B: PASS\n  verify: PASS\n"));
+    assert_eq!(ws.passes(&format!("run o/Commit --unified {seed}")), honest);
+
+    ws.write("commit.mb", &COMMIT.replace("P - G", "P - 2 * G"));
+    ws.passes("build commit.mb --unified --out p");
+    let reason = "a hash input is the identity point, which `sec1_compressed` cannot encode";
+    let rejected = format!("`B_step_t_0` rejected: {reason}");
+    for (root, at) in [
+        ("commit.mb", "--> commit.mb:8:41\n"),
+        ("p/Commit", "(`commit.mb` line 8)\n"),
+    ] {
+        let out = ws.run(&format!("run {root} --unified {seed}"));
+        assert_eq!(out.status.code(), Some(1), "{root}: {}", text(&out));
+        let errors = String::from_utf8(out.stderr).unwrap();
+        for text in ["M0903", &rejected, at] {
+            assert!(errors.contains(text), "{root}: {text}: {errors}");
+        }
+    }
+}
+
 #[test]
 fn a_sampled_input_of_fixed_width_is_shown_as_a_literal() {
     let ws = Workspace::new("sampled-bytes");
@@ -1839,7 +1881,7 @@ const GOALS: &str = "
 
     goal secrecy Prover.x;
     goal soundness Verifier accepts => knows Prover.x;
-    goal agreement Verifier accepts with Prover on { X, R, c, hash };
+    goal agreement Verifier accepts with Prover on { X, R, c, Bool };
 }
 ";
 
@@ -1848,9 +1890,9 @@ fn schnorr_with_goals() -> String {
         .strip_suffix("}\n")
         .expect("the end of the protocol");
     let body = body
-        .replace("let s =", "let hash =")
-        .replace("Verifier: s;", "Verifier: hash;")
-        .replace("assert s *", "assert hash *");
+        .replace("let s =", "let Bool =")
+        .replace("Verifier: s;", "Verifier: Bool;")
+        .replace("assert s *", "assert Bool *");
     format!("{body}{GOALS}")
 }
 
@@ -1878,7 +1920,7 @@ fn c124_goals_change_no_run_and_a_build_records_them() {
     for recorded in [
         "\"kind\": \"secrecy\", \"roles\": [\"Prover\"], \"vars\": [\"x\"]",
         "\"kind\": \"soundness\", \"roles\": [\"Verifier\", \"Prover\"], \"vars\": [\"x\"]",
-        "\"vars\": [\"X\", \"R\", \"c\", \"hash\"], \"injective\": true",
+        "\"vars\": [\"X\", \"R\", \"c\", \"Bool\"], \"injective\": true",
         "\"role\": \"Verifier\", \"sessions\": 2",
         "\"network\": \"active\", \"passive\": false",
         "\"owner\": \"Prover\", \"var\": \"X\", \"after_step\": null",

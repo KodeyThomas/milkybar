@@ -25,6 +25,9 @@ const MODULAR: &str = "fn parts<const B: usize>(
             algebra::ArithmeticError::NotCanonical => [2, 0],
             algebra::ArithmeticError::ModulusMismatch => [3, 0],
             algebra::ArithmeticError::NotInvertible => [4, 0],
+            algebra::ArithmeticError::ZeroDenominator => [5, 0],
+            algebra::ArithmeticError::DivisionByZero => [6, 0],
+            algebra::ArithmeticError::OutOfRange => [7, 0],
         },
     };
 }

@@ -36,9 +36,12 @@ Assert what the case expects, on the interpreter and the VM if the program runs.
 | placement | [milkybar-lang/tests/preview_setup.rs](../../crates/milkybar-lang/tests/preview_setup.rs) |
 | goals | [milkybar-lang/tests/preview_goals.rs](../../crates/milkybar-lang/tests/preview_goals.rs) |
 | group | [milkybar-lang/tests/preview_group.rs](../../crates/milkybar-lang/tests/preview_group.rs) |
+| hashes | [milkybar-lang/tests/preview_hash.rs](../../crates/milkybar-lang/tests/preview_hash.rs) |
+| digests | [milkybar-proto/tests/hash.rs](../../crates/milkybar-proto/tests/hash.rs), every session on the interpreter and on the VM under two profiles |
 | generics | [milkybar-lang/tests/generics.rs](../../crates/milkybar-lang/tests/generics.rs) |
 | traits | [milkybar-lang/tests/traits.rs](../../crates/milkybar-lang/tests/traits.rs) |
 | dispatch | [milkybar-proto/tests/traits.rs](../../crates/milkybar-proto/tests/traits.rs), every test and session on the interpreter and on the VM |
+| rational | [milkybar-proto/tests/rational.rs](../../crates/milkybar-proto/tests/rational.rs), every test on the interpreter and on the VM |
 | polynomial | [milkybar-proto/tests/polynomial.rs](../../crates/milkybar-proto/tests/polynomial.rs), every test and session on the interpreter and on the VM |
 | residue | [milkybar-proto/tests/residue.rs](../../crates/milkybar-proto/tests/residue.rs), every test and session on the interpreter and on the VM |
 | quotient | [milkybar-proto/tests/quotient.rs](../../crates/milkybar-proto/tests/quotient.rs), every test and session on the interpreter and on the VM |
@@ -90,6 +93,8 @@ Assert what the case expects, on the interpreter and the VM if the program runs.
 | C27 | fields `c27_a_field_wraps_and_a_literal_must_be_canonical`, typed `c27_a_field_wraps_on_the_interpreter_and_the_vm` | |
 | C28 | residue `c28_a_sum_of_hours_wraps_and_two_moduli_do_not_mix` | |
 | C29 | residue `c29_a_residue_has_no_division` | |
+| C30 | rational `c30_a_fraction_has_one_form` | |
+| C31 | rational `c31_a_result_is_exact_whatever_width_it_needs` | |
 | C32 | dispatch `c13_c32_one_sum_serves_every_implementation` | |
 | C35 | polynomial `c35_a_polynomial_has_a_value_and_at_most_one_degree` | |
 | C36 | polynomial `c36_a_product_has_room_for_every_coefficient` | |
@@ -138,12 +143,12 @@ Assert what the case expects, on the interpreter and the VM if the program runs.
 | C99 | buffers `c99_a_literal_takes_its_type_from_the_context_only`, buffers `r6_a_role_neither_sends_nor_draws_a_buffer` | |
 | C100 | events `c100_a_field_draw_of_a_handler_reads_its_own_slots` (in a handler and in the setup) | |
 | C101 | releases `c101_a_value_that_needs_a_release_is_not_sent_without_one`, cli `c101_a_product_with_a_received_point_needs_a_release` | |
-| C102 | releases `c102_a_nonce_masks_one_binding` | The commitments, which need `hash` |
+| C102 | releases `c102_a_nonce_masks_one_binding`, releases `c102_a_nonce_blinds_one_commitment` | |
 | C103 | releases `c103_a_role_level_nonce_masks_a_value_in_one_session_only` | |
-| C104 | releases `c104_a_reveal_never_opens_a_mask` | `hash("t", k)` and the commitment with two nonces |
+| C104 | releases `c104_a_reveal_never_opens_a_mask`, releases `c104_a_reveal_never_opens_another_nonce` | |
 | C105 | releases `c105_a_nonce_is_exactly_one_draw`, placement `c105_a_misplaced_draw_is_reported_at_the_site_k1_names` | |
 | C106 | releases `c106_a_product_with_a_guessable_scalar_is_a_warning` | |
-| C107 | releases `c107_a_reveal_without_need_is_a_warning` | M0507 and M0508, which need `hash`, and the AEAD nonce |
+| C107 | releases `c107_a_reveal_without_need_is_a_warning`, releases `c107_a_hash_of_a_secret_is_a_warning` | The AEAD nonce |
 | C108 | releases `c108_a_refused_value_is_refused_at_each_send` | The function `pk` |
 | C109 | releases `c109_the_screen_protocol_and_its_changes`, cli `c109_the_screen_protocol_runs_with_its_release_only` | The goal and its `scan` |
 | C110 | releases `c110_a_release_in_a_function_permits_no_send`, placement `c110_a_label_inside_a_statement_is_unsupported`, cli `c110_a_release_in_a_function_and_a_nested_nonce` | |
@@ -159,6 +164,11 @@ Assert what the case expects, on the interpreter and the VM if the program runs.
 | C122 | goals `c122_the_condition_of_never_follows_the_global_check`, engine `c122_a_goal_without_an_analysis_leaves_the_others_their_verdicts` | `scan` itself |
 | C123 | releases `c123_a_role_without_a_session_count_has_the_largest_one` | |
 | C124 | cli `c124_goals_change_no_run_and_a_build_records_them` | The `scan` of a program without goals |
+| C130 | digests `c130_the_suite_of_a_protocol_gives_its_digest` | |
+| C131 | hashes `c131_a_wrong_call_or_declaration_is_an_error_at_the_part_at_fault` | |
+| C132 | digests `c132_a_join_is_one_operand` | The `M.Key` |
+| C133 | digests `c133_a_scalar_digest_joins_two_counters` | |
+| C134 | hashes `c134_a_scalar_needs_a_group_and_a_test_has_no_suite` | |
 | C146 | typed `c146_every_signed_width_has_the_same_edges_in_constants_and_at_run_time` | |
 | C147 | typed `c147_a_signed_integer_is_its_twos_complement_in_messages_and_state`, typed `c147_every_payload_of_the_right_length_is_a_signed_value`, setup `a_signed_draw_is_the_signed_value_of_its_bytes`, cli `c147_signed_integers_pass_through_all_four_commands` | |
 | C148 | typed `c148_a_field_draw_reduces_sixteen_more_bytes_than_its_encoding`, draws `c148_a_seeded_run_gives_each_draw_the_next_bytes_that_it_reads` | |
@@ -192,7 +202,7 @@ A case is listed once, at the first thing it needs. The stages are those of the 
 
 | Waits for | Stage | Cases |
 |---|---|---|
-| Rational numbers | A8 | C30, C31, C77 |
+| Rational numbers | A8 | C77 |
 | Vectors and matrices | A9 | C33, C34, C42 |
 | Groups and pairings | A13 | C65, C68, C71–C73, C78, C79 |
 | State and effects | B5, R1 State | C17, C18, C20–C24, C26, C144, C145 |
@@ -200,6 +210,5 @@ A case is listed once, at the first thing it needs. The stages are those of the 
 | Scan of a unified root | R1 Scan | C109, C113, C114, C119–C122, C124 |
 | Timed goals | R1 Timed | C125–C129 |
 | Helpers | R1 | C108 |
-| Hash | R1 | C102, C104, C107, C130–C134 |
-| Symmetric | R1 | C135–C140 |
+| Symmetric | R1 | C107, C132, C135–C140 |
 | Asymmetric | R1 | C141–C143 |
