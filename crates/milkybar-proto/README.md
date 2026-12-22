@@ -258,6 +258,12 @@ draw can cause, has made its progress depend on one. State fields that hold a se
 `secret` in the generated entries, so the secrecy check of the lowered code is a second,
 separate barrier.
 
+A label of a function or a structure makes a role value secret as well (E12), wherever the
+expression stands. `secrecy::Unreleased` answers for each expression, as if no function
+released anything: whether its value is secret, and whether a secret reaches a branch, a
+trap or another sink of E10 in it or in a function it calls. The second also makes the
+value secret and stops the later sends of the role.
+
 An assignment never lowers what a variable depends on. It adds the value, each index used
 and every enclosing condition and loop bound, and a statement with a loop is followed until
 nothing changes. A trap or assertion depends on the conditions around it, the left operand

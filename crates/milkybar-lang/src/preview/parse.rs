@@ -1,5 +1,6 @@
 mod builtin;
 mod field;
+mod label;
 mod setup;
 mod stmt;
 
@@ -62,6 +63,7 @@ pub(super) fn parse(source: &str, base: usize) -> Result<Module, Vec<Diagnostic>
         errors: Vec::new(),
         depth: 0,
         returns: false,
+        in_protocol: false,
         module: Module {
             imports: Vec::new(),
             fields: Vec::new(),
@@ -132,7 +134,8 @@ fn supported(ty: &Type) -> bool {
         Type::Bool | Type::U(_) | Type::Named(_) => true,
         Type::Array(elem, _) => supported(elem),
         Type::Checked(inner) => supported(inner),
-        Type::Bytes | Type::Unit | Type::Qualified(..) => false,
+        Type::Qualified(_, inner) => **inner == Type::Unit || supported(inner),
+        Type::Bytes | Type::Unit => false,
     }
 }
 
@@ -201,6 +204,24 @@ fn type_token(token: &Token<'_>) -> Result<Option<token::Token>, Diagnostic> {
     Ok(Some(token::Token::new(kind, at)))
 }
 
+fn unescaped(token: &Token<'_>) -> Result<(), Diagnostic> {
+    let mut chars = token.text.char_indices();
+    while let Some((at, c)) = chars.next() {
+        if c == '\\'
+            && let Some((_, escaped)) = chars.next()
+            && !matches!(escaped, '"' | '\\')
+        {
+            let start = token.span.start + at;
+            return Err(Diagnostic::error(
+                codes::BAD_ESCAPE,
+                format!("invalid escape `\\{escaped}`"),
+                Span::new(start, start + 1 + escaped.len_utf8()),
+            ));
+        }
+    }
+    Ok(())
+}
+
 fn integer(token: &Token<'_>) -> Result<(U256, Option<Bits>), Diagnostic> {
     let (value, suffix) = lexer::integer(token.text).map_err(|errors| {
         let mut error = errors.into_iter().next().expect("a literal has an error");
@@ -238,6 +259,7 @@ struct Parser<'s> {
     errors: Vec<Diagnostic>,
     depth: usize,
     returns: bool,
+    in_protocol: bool,
     module: Module,
 }
 
@@ -352,8 +374,9 @@ impl Parser<'_> {
             }
             error
         })?;
+        let at = tokens[0].span.merge(tokens[len - 1].span);
+        self.refuse_role_label(&ty, at);
         if !supported(&ty) {
-            let at = tokens[0].span.merge(tokens[len - 1].span);
             let text = &self.source[at.start - self.base..at.end - self.base];
             self.module
                 .unsupported
@@ -409,6 +432,9 @@ impl Parser<'_> {
                     ty,
                     span: at,
                 }
+            }
+            ExprKind::Call { name, args } if name == crate::DECLASSIFY => {
+                return self.release(args, at);
             }
             ExprKind::Call { name, args } => Expr::Call {
                 name,
@@ -489,20 +515,7 @@ impl Parser<'_> {
         let TokenKind::Str(value) = &token.kind else {
             return Err(self.syntax(what));
         };
-        let mut chars = token.text.char_indices();
-        while let Some((at, c)) = chars.next() {
-            if c == '\\'
-                && let Some((_, escaped)) = chars.next()
-                && !matches!(escaped, '"' | '\\')
-            {
-                let start = token.span.start + at;
-                return Err(Diagnostic::error(
-                    codes::BAD_ESCAPE,
-                    format!("invalid escape `\\{escaped}`"),
-                    Span::new(start, start + 1 + escaped.len_utf8()),
-                ));
-            }
-        }
+        unescaped(token)?;
         let value = value.clone();
         self.pos += 1;
         Ok(value)
@@ -789,6 +802,7 @@ impl Parser<'_> {
             ));
         }
         self.expect(&TokenKind::LBrace, "`{`")?;
+        self.in_protocol = true;
         let mut roles: Vec<Role> = Vec::new();
         let mut items = Vec::new();
         while self.word("role") {
@@ -865,6 +879,7 @@ impl Parser<'_> {
             });
         }
         self.expect(&TokenKind::RBrace, "`}` after the protocol")?;
+        self.in_protocol = false;
         self.module.protocol = Some(Protocol {
             name,
             span: at,

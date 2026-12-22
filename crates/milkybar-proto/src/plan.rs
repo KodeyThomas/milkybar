@@ -157,7 +157,7 @@ impl Plan {
     fn new(protocol: &Protocol, program: &ir::Program) -> Result<Self, Vec<Diagnostic>> {
         let (sequence, reprs, origins) =
             Self::arrange(protocol, program).map_err(|error| vec![error])?;
-        let flow = flow::track(&sequence, &origins)?;
+        let flow = flow::track(program, &sequence, &origins)?;
         Ok(Self {
             types: reprs.iter().map(Repr::storage).collect(),
             sequence,
@@ -279,7 +279,7 @@ impl Plan {
             return invalid("an action of the protocol is missing", start);
         }
         let origins: Vec<_> = self.flow.labels.iter().map(|l| l.origin).collect();
-        match flow::track(s, &origins) {
+        match flow::track(&checked.program, s, &origins) {
             Ok(flow) if flow == self.flow => Ok(()),
             Ok(_) => invalid("the labels do not match the bindings", start),
             Err(mut refused) => Err(refused.remove(0)),

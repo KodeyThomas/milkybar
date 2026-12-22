@@ -335,7 +335,13 @@ fn a_hexadecimal_literal_needs_a_suffix() {
 
 #[test]
 fn an_unsupported_type_is_named_at_its_site() {
-    for ty in ["bytes", "()", "[bytes; 4]", "secret u8", "Checked<bytes>"] {
+    for ty in [
+        "bytes",
+        "()",
+        "[bytes; 4]",
+        "secret bytes",
+        "Checked<bytes>",
+    ] {
         for source in [
             format!("fn f(x: {ty}) -> bool {{ return true; }}"),
             format!("fn f() -> {ty} {{ let x: bool = true; return x; }}"),

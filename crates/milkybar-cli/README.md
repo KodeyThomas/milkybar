@@ -335,7 +335,10 @@ items, `let mut`, assignment, `if`, `for` and blocks. `return` is only for funct
 a `role` body cannot hold a `let mut`. An overflow, a zero divisor, an index out of bounds
 or a narrowing `as` that does not fit traps, and stops a `run` or fails a `test` at the
 operation. `Checked<T>`, the type of a `checked_add`, is for functions and tests; a role
-reads its `.ok` and `.v`. Any other type is `unsupported` and named at its site. The
+reads its `.ok` and `.v`. `secret T`, `public T` and `declassify(e, "reason")` belong to
+functions, tests, properties and structures, not to roles. `secrecy` checks them in every
+module, and `build --entry` refuses a function whose result may be secret, because the
+manifest cannot say so. Any other type is `unsupported` and named at its site. The
 parameters and result of a `pub fn` that is built or checked with `--all` must also have
 an entry layout, which a field, a struct parameter and an array of anything but `u8` do
 not.
