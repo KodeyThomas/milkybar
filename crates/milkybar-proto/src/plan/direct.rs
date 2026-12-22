@@ -270,6 +270,25 @@ impl<'p> Direct<'p> {
         })
     }
 
+    pub fn message_encoding(&self, message: usize) -> Encoding {
+        self.wire[message].encoding()
+    }
+
+    /// The name of each binding of a role with its value in `state`, in the bytes that a message
+    /// would have. The identity of a group without an encoding for it has no bytes.
+    pub fn bindings(&self, role: usize, state: &[u8]) -> Vec<(&str, Option<Vec<u8>>)> {
+        (self.roles[role].state.iter().zip(&self.state[role]))
+            .map(|(var, repr)| {
+                let raw = &state[var.offset..][..self.backend.state_len(var.ty)];
+                let bytes = match repr {
+                    Repr::Point(curve) => curve.encode_stored(raw),
+                    _ => repr.encoding().pack(raw),
+                };
+                (var.name.as_str(), bytes)
+            })
+            .collect()
+    }
+
     pub fn message_span(&self, message: usize) -> Span {
         self.receives[message]
     }
