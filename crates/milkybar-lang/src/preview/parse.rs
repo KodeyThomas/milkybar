@@ -1,4 +1,5 @@
 use std::collections::HashSet;
+use std::ops::Range;
 
 use milkybar_source::scan::{self, ExprKind, ScanDiagnostic, Token, TokenKind};
 
@@ -16,6 +17,7 @@ const RESERVED: &[&str] = &[
 pub(super) struct Module {
     pub imports: Vec<Import>,
     pub funcs: Vec<FuncDef>,
+    pub properties: Vec<FuncDef>,
     pub tests: Vec<TestDef>,
     pub protocol: Option<Protocol<Stmt>>,
     pub unsupported: Vec<Diagnostic>,
@@ -49,6 +51,7 @@ pub(super) fn parse(source: &str, base: usize) -> Result<Module, Vec<Diagnostic>
         module: Module {
             imports: Vec::new(),
             funcs: Vec::new(),
+            properties: Vec::new(),
             tests: Vec::new(),
             protocol: None,
             unsupported: Vec::new(),
@@ -420,6 +423,8 @@ impl Parser<'_> {
                 ));
             } else if self.word("test") {
                 self.test(at)?;
+            } else if self.word("property") {
+                self.property()?;
             } else if self.word("protocol") {
                 self.protocol()?;
             } else if self.at_word("import") {
@@ -431,15 +436,7 @@ impl Parser<'_> {
             } else if let TokenKind::Ident(word) = self.kind()
                 && matches!(
                     word.as_str(),
-                    "const"
-                        | "table"
-                        | "field"
-                        | "struct"
-                        | "type"
-                        | "enum"
-                        | "trait"
-                        | "impl"
-                        | "property"
+                    "const" | "table" | "field" | "struct" | "type" | "enum" | "trait" | "impl"
                 )
             {
                 return Err(unsupported(&format!("a `{word}` item"), at));
@@ -535,6 +532,7 @@ impl Parser<'_> {
         let params = self.params()?;
         self.expect(&TokenKind::Arrow, "`->`")?;
         let ret = self.ty()?;
+        self.refuse_clause(&["requires", "ensures"])?;
         let open = self.span();
         self.expect(&TokenKind::LBrace, "`{`")?;
         let mut stmts = Vec::new();
@@ -586,6 +584,98 @@ impl Parser<'_> {
             span: at,
         });
         Ok(())
+    }
+
+    fn refuse_clause(&self, clauses: &[&str]) -> Result<(), Diagnostic> {
+        match clauses.iter().find(|word| self.at_word(word)) {
+            Some(word) => Err(unsupported(&format!("the `{word}` clause"), self.span())),
+            None => Ok(()),
+        }
+    }
+
+    fn property(&mut self) -> Result<(), Diagnostic> {
+        let (name, span) = self.item_name("a property name")?;
+        let params = self.params()?;
+        self.refuse_clause(&["where", "requires", "ensures", "effects"])?;
+        let end = self.block_end();
+        let effects = self.forbidden_effects(self.pos..end, &params);
+        let body = if effects.is_empty() {
+            self.checks("property")?
+        } else {
+            self.module.unsupported.extend(effects);
+            self.pos = end + 1;
+            Block {
+                stmts: Vec::new(),
+                span,
+            }
+        };
+        self.module.properties.push(FuncDef {
+            public: false,
+            name,
+            params,
+            ret: Type::Unit,
+            body,
+            span,
+        });
+        Ok(())
+    }
+
+    fn block_end(&self) -> usize {
+        let mut depth = 0usize;
+        for (at, token) in self.tokens.iter().enumerate().skip(self.pos) {
+            match token.kind {
+                TokenKind::LBrace => depth += 1,
+                TokenKind::RBrace if depth == 1 => return at,
+                TokenKind::RBrace if depth > 1 => depth -= 1,
+                _ if depth == 0 => break,
+                _ => {}
+            }
+        }
+        self.pos
+    }
+
+    fn forbidden_effects(&self, body: Range<usize>, params: &[Param]) -> Vec<Diagnostic> {
+        let ident = |at: usize| match &self.tokens[at].kind {
+            TokenKind::Ident(name) => Some(name.as_str()),
+            _ => None,
+        };
+        let declared = |word: &str, name: &str| {
+            (1..self.tokens.len()).any(|at| ident(at - 1) == Some(word) && ident(at) == Some(name))
+        };
+        let effect = |at: usize| {
+            let name = ident(at)?;
+            let (before, after) = (&self.tokens[at - 1].kind, &self.tokens[at + 1].kind);
+            let begins = matches!(
+                before,
+                TokenKind::LBrace | TokenKind::RBrace | TokenKind::Semicolon
+            );
+            let calls = *after == TokenKind::LParen
+                && *before != TokenKind::ColonColon
+                && !declared("fn", name);
+            let is_role = || {
+                declared("role", name)
+                    && !declared("let", name)
+                    && params.iter().all(|p| p.name != name)
+            };
+            Some(match name {
+                "random" if calls => "draw randomness",
+                "now" if calls => "read the time",
+                "set" if begins && ident(at + 1).is_some() => "change the state of a role",
+                "send" if begins && ident(at + 1).is_some() => "send a message",
+                _ if *after == TokenKind::Arrow => "send a message",
+                _ if *after == TokenKind::Dot && is_role() => "read the state of a role",
+                _ => return None,
+            })
+        };
+        body.filter_map(|at| {
+            let error = Diagnostic::error(
+                codes::EFFECT,
+                format!("a property cannot {}", effect(at)?),
+                span(self.tokens[at].span),
+            );
+            Some(error.with_help("a property only computes and asserts over its inputs"))
+        })
+        .collect()
     }
 
     fn protocol(&mut self) -> Result<(), Diagnostic> {
