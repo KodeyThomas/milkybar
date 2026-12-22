@@ -48,7 +48,7 @@ impl View<'_> {
         for &(r, replay, differ) in rows {
             let (label, slot) = match &r.verdict {
                 Verdict::Holds(_) => ("HOLDS", 0),
-                Verdict::Attack { .. } => ("ATTACK", 1),
+                Verdict::Violated { .. } => ("ATTACK", 1),
                 Verdict::Unknown(_) => ("UNKNOWN", 2),
                 Verdict::Unsupported(_) => ("UNSUPPORTED", 3),
                 Verdict::Vacuous(_) => ("VACUOUS", 4),
@@ -71,7 +71,7 @@ impl View<'_> {
                 | Verdict::Unknown(m)
                 | Verdict::Unsupported(m)
                 | Verdict::Vacuous(m) => self.reason(st, ink, m),
-                Verdict::Attack { summary, .. } => self.reason(st, ink, summary),
+                Verdict::Violated { summary, .. } => self.reason(st, ink, summary),
             }
             if let Some(d) = differ {
                 let what = if d.conflict { "CONFLICT" } else { "differ" };
@@ -84,7 +84,7 @@ impl View<'_> {
                 );
                 self.reason(st, if d.conflict { RED } else { AMBER }, &text);
             }
-            if let Verdict::Attack {
+            if let Verdict::Violated {
                 derivation,
                 attack_trace,
                 ..

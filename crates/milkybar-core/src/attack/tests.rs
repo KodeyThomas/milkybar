@@ -33,7 +33,7 @@ pub(super) fn verdict<'a>(r: &'a AttackReport, prefix: &str) -> &'a Verdict {
 }
 
 pub(super) fn is_attack(v: &Verdict) -> bool {
-    matches!(v, Verdict::Attack { .. })
+    matches!(v, Verdict::Violated { .. })
 }
 
 pub(super) fn is_holds(v: &Verdict) -> bool {
@@ -55,7 +55,7 @@ fn schnorr_secrecy_and_soundness_hold() {
 #[test]
 fn schnorr_transcript_is_malleable() {
     let r = run_example("schnorr");
-    let Verdict::Attack { trace, .. } = verdict(&r, "agreement") else {
+    let Verdict::Violated { trace, .. } = verdict(&r, "agreement") else {
         panic!("expected attack")
     };
     assert!(trace.iter().any(|l| l.contains("TAMPERED")));
@@ -64,7 +64,7 @@ fn schnorr_transcript_is_malleable() {
 #[test]
 fn nonce_reuse_leaks_key() {
     let r = run_example("bad_nonce_reuse");
-    let Verdict::Attack { summary, .. } = verdict(&r, "secrecy") else {
+    let Verdict::Violated { summary, .. } = verdict(&r, "secrecy") else {
         panic!("expected attack")
     };
     assert!(
@@ -96,7 +96,7 @@ fn dh_shared_point_leak_found_but_key_is_safe() {
 fn unauthenticated_dh_is_broken_by_active_attacker() {
     let r = run_example("diffie_hellman");
     let v = verdict(&r, "secrecy Alice.shared_a");
-    let Verdict::Attack { trace, .. } = v else {
+    let Verdict::Violated { trace, .. } = v else {
         panic!("expected attack")
     };
     assert!(trace.iter().any(|l| l.contains("ATTACKER-CHOSEN")));
@@ -164,7 +164,7 @@ fn agreement_needs_a_verify_block() {
 #[test]
 fn schnorr_agreement_attack_names_a_derivation() {
     let r = run_example("schnorr");
-    let Verdict::Attack { derivation, .. } = verdict(&r, "agreement") else {
+    let Verdict::Violated { derivation, .. } = verdict(&r, "agreement") else {
         panic!("expected attack")
     };
     let joined = derivation.join(", ");
@@ -197,7 +197,7 @@ fn a_commitment_outside_the_menu_is_derived() {
     }";
     let proto = crate::parser::parse_str(src).expect("parse");
     let r = attack(&proto, &AttackOptions::default(), &mut OsRng).expect("attack");
-    let Verdict::Attack {
+    let Verdict::Violated {
         derivation, trace, ..
     } = verdict(&r, "agreement")
     else {
@@ -242,7 +242,7 @@ fn derivations_satisfy_several_asserts_together() {
     }";
     let proto = crate::parser::parse_str(src).expect("parse");
     let r = attack(&proto, &AttackOptions::default(), &mut OsRng).expect("attack");
-    let Verdict::Attack { derivation, .. } = verdict(&r, "agreement") else {
+    let Verdict::Violated { derivation, .. } = verdict(&r, "agreement") else {
         panic!("expected attack")
     };
     assert!(
@@ -349,7 +349,7 @@ fn an_observed_inverse_is_inverted() {
           step one { A { let s = inv(x); } A -> B: s; }
           threat { network active; } goal secrecy A.x; }",
     );
-    let Verdict::Attack { summary, .. } = verdict(&r, "secrecy A.x") else {
+    let Verdict::Violated { summary, .. } = verdict(&r, "secrecy A.x") else {
         panic!("expected attack: {:?}", r.results)
     };
     assert!(
@@ -498,7 +498,7 @@ fn inv_free_corpus_secrecy_verdicts_are_unchanged() {
             }
             let got = match got {
                 Verdict::Holds(_) => "HOLDS",
-                Verdict::Attack { .. } => "ATTACK",
+                Verdict::Violated { .. } => "ATTACK",
                 Verdict::Unknown(_) => "UNKNOWN",
                 Verdict::Unsupported(_) => "UNSUPPORTED",
                 Verdict::Vacuous(_) => "VACUOUS",

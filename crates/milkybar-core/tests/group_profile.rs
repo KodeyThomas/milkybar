@@ -85,7 +85,7 @@ fn retag(src: &str) -> String {
 fn kind(v: &Verdict) -> &'static str {
     match v {
         Verdict::Holds(_) => "HOLDS",
-        Verdict::Attack { .. } => "ATTACK",
+        Verdict::Violated { .. } => "ATTACK",
         Verdict::Unknown(_) => "UNKNOWN",
         Verdict::Unsupported(_) => "UNSUPPORTED",
         Verdict::Vacuous(_) => "VACUOUS",

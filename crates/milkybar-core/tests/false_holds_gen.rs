@@ -1103,7 +1103,7 @@ fn verdict(src: &str, seed: [u8; 32]) -> &'static str {
     assert_eq!(report.results.len(), 1, "one goal per protocol\n{src}");
     match report.results[0].verdict {
         Verdict::Holds(_) => "HOLDS",
-        Verdict::Attack { .. } => "ATTACK",
+        Verdict::Violated { .. } => "ATTACK",
         Verdict::Unknown(_) => "UNKNOWN",
         Verdict::Unsupported(_) => "UNSUPPORTED",
         Verdict::Vacuous(_) => "VACUOUS",

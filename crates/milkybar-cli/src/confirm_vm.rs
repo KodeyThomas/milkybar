@@ -48,7 +48,7 @@ impl Replay {
 }
 
 pub fn require_replay(verdict: &mut Verdict, replay: Option<&(Replay, u16)>) {
-    let Verdict::Attack { summary, .. } = &*verdict else {
+    let Verdict::Violated { summary, .. } = &*verdict else {
         return;
     };
     let why = match replay {

@@ -96,7 +96,7 @@ pub const ASYM_SCHEMES: &[&str] = &["ed25519", "bip340", "dhkem_x25519_hkdf_sha2
 #[derive(Debug, Clone)]
 pub enum Verdict {
     Holds(String),
-    Attack {
+    Violated {
         summary: String,
         trace: Vec<String>,
         derivation: Vec<String>,
@@ -189,7 +189,7 @@ impl AttackReport {
     pub fn has_attack(&self) -> bool {
         self.results
             .iter()
-            .any(|r| matches!(r.verdict, Verdict::Attack { .. }))
+            .any(|r| matches!(r.verdict, Verdict::Violated { .. }))
     }
 }
 

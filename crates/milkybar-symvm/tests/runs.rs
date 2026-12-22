@@ -152,7 +152,7 @@ fn ast_and_vm_runs_agree_where_both_build() {
 fn kind(v: &Verdict) -> &'static str {
     match v {
         Verdict::Holds(_) => "HOLDS",
-        Verdict::Attack { .. } => "ATTACK",
+        Verdict::Violated { .. } => "ATTACK",
         Verdict::Unknown(_) => "UNKNOWN",
         Verdict::Unsupported(_) => "UNSUPPORTED",
         Verdict::Vacuous(_) => "VACUOUS",
@@ -692,7 +692,7 @@ fn summary_oracle_forges_recomputed_tags() {
             .find(|r| r.rule == "oracle_slots")
             .unwrap();
         assert!(slots.vm.as_ref().is_some_and(|s| !s.is_empty()) && slots.vm == slots.ast);
-        let Verdict::Attack { derivation, .. } = agreement(&proto, &summary) else {
+        let Verdict::Violated { derivation, .. } = agreement(&proto, &summary) else {
             panic!("{}: expected an attack", path.display());
         };
         let derived = |l: &String| l.contains("derives before that slot");
@@ -713,7 +713,7 @@ fn summary_declared_counts() {
     let options = AttackOptions::default();
     let replayed = vm_attack(&proto, &summary, &options).unwrap();
     let v = verdict_of(&replayed, "agreement");
-    assert!(matches!(v, Verdict::Attack { .. }), "{v:?}");
+    assert!(matches!(v, Verdict::Violated { .. }), "{v:?}");
     let unreplayed = attack_with_summary(&proto, &summary, None, &options, &mut OsRng).unwrap();
     let v = verdict_of(&unreplayed, "agreement");
     assert!(matches!(v, Verdict::Unknown(_)), "{v:?}");
@@ -740,7 +740,7 @@ fn summary_declared_counts() {
         let (proto, summary) = summarized_src(&src);
         let r = vm_attack(&proto, &summary, &options).unwrap();
         let v = verdict_of(&r, "secrecy");
-        assert_eq!(matches!(v, Verdict::Attack { .. }), attack, "{v:?}");
+        assert_eq!(matches!(v, Verdict::Violated { .. }), attack, "{v:?}");
         if let Verdict::Unknown(why) = v {
             assert!(why.contains("beyond a declared count"), "{why}");
         }

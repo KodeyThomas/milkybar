@@ -600,7 +600,7 @@ pub(super) fn attack_in<R: RngCore + CryptoRng, F: Field, S: RunSource<F>>(
                 }
                 _ => None,
             };
-            if let (Some(d), Some(Verdict::Attack { attack_trace, .. })) = (&declared, &found)
+            if let (Some(d), Some(Verdict::Violated { attack_trace, .. })) = (&declared, &found)
                 && d.check(src, &g.kind, attack_trace).is_err()
             {
                 rejected[i] = rejected[i].take().or(found);
@@ -700,14 +700,14 @@ pub(super) fn attack_in<R: RngCore + CryptoRng, F: Field, S: RunSource<F>>(
                         }
                         if let Some(found) = found {
                             match found {
-                                Verdict::Attack {
+                                Verdict::Violated {
                                     summary,
                                     trace,
                                     attack_trace,
                                     ..
                                 } => {
                                     let how = d.describe();
-                                    results[i] = Some(Verdict::Attack {
+                                    results[i] = Some(Verdict::Violated {
                                         summary: format!("{summary}; attacker delivered {how}"),
                                         trace,
                                         derivation: vec![how],
@@ -784,14 +784,14 @@ pub(super) fn attack_in<R: RngCore + CryptoRng, F: Field, S: RunSource<F>>(
                     fragment_cut[i] = gap;
                 }
                 results[i] = found.map(|v| match v {
-                    Verdict::Attack {
+                    Verdict::Violated {
                         summary,
                         trace,
                         attack_trace,
                         ..
                     } => {
                         let how: Vec<String> = c.iter().map(|(_, d)| d.describe()).collect();
-                        Verdict::Attack {
+                        Verdict::Violated {
                             summary: format!("{summary}; attacker delivered {}", how.join(", ")),
                             trace,
                             derivation: how,
@@ -936,14 +936,14 @@ pub(super) fn attack_in<R: RngCore + CryptoRng, F: Field, S: RunSource<F>>(
                         peer.name
                     );
                     results[i] = Some(
-                        if let Some(Verdict::Attack {
+                        if let Some(Verdict::Violated {
                             summary: old,
                             trace,
                             attack_trace,
                             ..
                         }) = results[i].take()
                         {
-                            Verdict::Attack {
+                            Verdict::Violated {
                                 summary: format!(
                                     "{old}; a derivation search independently confirmed a forgery for the same goal: {}",
                                     text.join(", ")
@@ -965,7 +965,7 @@ pub(super) fn attack_in<R: RngCore + CryptoRng, F: Field, S: RunSource<F>>(
                                 injective: *injective,
                                 values,
                             };
-                            Verdict::Attack {
+                            Verdict::Violated {
                                 summary,
                                 trace: trace_of(&run),
                                 derivation: text,
@@ -1141,7 +1141,7 @@ pub(super) fn attack_in<R: RngCore + CryptoRng, F: Field, S: RunSource<F>>(
                 product_bounds()
             ))
         } else {
-            Verdict::Attack {
+            Verdict::Violated {
                 summary: format!(
                     "no extractor: two accepting transcripts that share {}'s nonces but differ in its challenge do not determine {}.{}",
                     owner.name, owner.name, var.name
@@ -1425,7 +1425,7 @@ pub(super) fn attack_in<R: RngCore + CryptoRng, F: Field, S: RunSource<F>>(
         if !labels.is_empty() {
             let l = labels.join("; ");
             match &mut r.verdict {
-                Verdict::Attack { summary, .. } => summary.push_str(&format!(" ({l})")),
+                Verdict::Violated { summary, .. } => summary.push_str(&format!(" ({l})")),
                 Verdict::Holds(m) | Verdict::Unknown(m) => m.push_str(&format!("; timed: {l}")),
                 _ => {}
             }

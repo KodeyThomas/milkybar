@@ -128,13 +128,13 @@ fn measure(root: &Path, path: &Path) -> String {
         for r in &report.results {
             let i = match &r.verdict {
                 Verdict::Holds(_) => 0,
-                Verdict::Attack { .. } => 1,
+                Verdict::Violated { .. } => 1,
                 Verdict::Unknown(_) => 2,
                 Verdict::Unsupported(_) => 3,
                 Verdict::Vacuous(_) => 4,
             };
             verdicts[i] += 1;
-            let Verdict::Attack { attack_trace, .. } = &r.verdict else {
+            let Verdict::Violated { attack_trace, .. } = &r.verdict else {
                 continue;
             };
             if matches!(attack_trace.claim, AttackClaim::NoExtractor { .. }) {

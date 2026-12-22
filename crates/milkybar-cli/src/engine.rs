@@ -71,7 +71,7 @@ pub fn vm_report<R: RngCore + CryptoRng>(
 pub fn kind(v: &Verdict) -> &'static str {
     match v {
         Verdict::Holds(_) => "HOLDS",
-        Verdict::Attack { .. } => "ATTACK",
+        Verdict::Violated { .. } => "ATTACK",
         Verdict::Unknown(_) => "UNKNOWN",
         Verdict::Unsupported(_) => "UNSUPPORTED",
         Verdict::Vacuous(_) => "VACUOUS",
@@ -83,7 +83,7 @@ pub fn reason(v: &Verdict) -> &str {
         Verdict::Holds(m) | Verdict::Unknown(m) | Verdict::Unsupported(m) | Verdict::Vacuous(m) => {
             m
         }
-        Verdict::Attack { summary, .. } => summary,
+        Verdict::Violated { summary, .. } => summary,
     }
 }
 
@@ -173,7 +173,7 @@ mod tests {
     }
 
     fn attack() -> Verdict {
-        Verdict::Attack {
+        Verdict::Violated {
             summary: "found".into(),
             trace: Vec::new(),
             derivation: Vec::new(),

@@ -35,7 +35,7 @@ pub(crate) fn goal(line: usize, r: &GoalResult, replay: Option<&(Replay, u16)>) 
         map.insert("assumption".into(), HOLDS_ASSUMPTION.into());
     }
     if let (
-        Verdict::Attack {
+        Verdict::Violated {
             derivation,
             attack_trace,
             ..
