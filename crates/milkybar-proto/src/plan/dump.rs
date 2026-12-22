@@ -168,7 +168,7 @@ impl Program {
             }
             Stmt::Call(call) => match events::sent(stmt).zip(self.checked.protocol.as_ref()) {
                 Some((sent, protocol)) => {
-                    let to = sent.members.map(&expr).of(&protocol.roles[sent.role].name);
+                    let to = sent.members.map(expr).of(&protocol.roles[sent.role].name);
                     format!("send {} to {to}", expr(sent.value))
                 }
                 None => expr(call),
