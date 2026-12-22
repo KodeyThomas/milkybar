@@ -1,8 +1,9 @@
 use crate::span::{Diagnostic, Span};
+use crate::types::Bits;
 use crate::u256::U256;
 
 pub use crate::ast::{BinOp, UnOp};
-pub use crate::types::{FieldDef, Label, StructDef, Type};
+pub use crate::types::{ByteOrder, FieldDef, Label, StructDef, Type};
 
 #[derive(Debug, Clone)]
 pub struct Program {
@@ -380,6 +381,36 @@ impl FieldFn {
 
     pub fn is_associated(self) -> bool {
         Self::ASSOCIATED.contains(&self)
+    }
+
+    /// The parameter types for the field `id`, whose values encode as `len` bytes.
+    pub fn params(self, id: usize, len: u64) -> Vec<Type> {
+        let u256 = Type::U(Bits::B256);
+        match self {
+            Self::Pow => vec![Type::Field(id), u256],
+            Self::FromU256 | Self::Reduce => vec![u256],
+            Self::ReduceWide => vec![u256.clone(), u256],
+            Self::FromLeBytes | Self::FromBeBytes => vec![Type::bytes(len)],
+            Self::ReduceLeBytes | Self::ReduceBeBytes => vec![Type::bytes(2 * len)],
+            _ => vec![Type::Field(id)],
+        }
+    }
+
+    /// The result type, inside `Checked` if the function is fallible.
+    pub fn output(self, id: usize, len: u64) -> Type {
+        match self {
+            Self::ToU256 => Type::U(Bits::B256),
+            Self::ToLeBytes | Self::ToBeBytes => Type::bytes(len),
+            _ => Type::Field(id),
+        }
+    }
+
+    /// Whether the result is a `Checked` value.
+    pub fn is_fallible(self) -> bool {
+        matches!(
+            self,
+            Self::TryInv | Self::Sqrt | Self::FromU256 | Self::FromLeBytes | Self::FromBeBytes
+        )
     }
 }
 

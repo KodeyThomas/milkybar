@@ -2382,14 +2382,23 @@ comments, a trailing comma in a call, and string escapes other than `\"` and
 `\\`. The Preview parser rejects them. A module that fails to parse is reported
 once, and calls through an import that failed add no further diagnostics.
 
-Types and literals. `bool`, the integers `u8` to `u256`, arrays `[T; N]` and
-`struct` items are supported, with every operator, cast and bound that `check.rs`
+Types and literals. `bool`, the integers `u8` to `u256`, arrays `[T; N]`, `struct` and
+`field` items are supported, with every operator, cast and bound that `check.rs`
 gives them. `N` is a literal, because a module cannot declare constants yet. A
 struct belongs to its module like a function does: `alias::Name` needs `pub`, and an
 imported module may not expose a private struct in a `pub` item. Expressions come from
 the shared parser; types are read by `parser.rs` and number spellings by
 `lexer.rs`, so neither has a second grammar. A hexadecimal literal needs a type
 suffix (L3): `0x41` alone could also mean a byte.
+
+Fields. `field F = M;` takes the forms of [§4.1](#41-declaration), certificates included,
+and then an optional `encoding big_endian` or `encoding little_endian` (M22), which only
+sets the byte order of a value in a message. A field is a type of its module, like a
+struct, so two fields with one modulus stay distinct, also across modules. The operators
+and functions of §4.2 and §4.3 apply. `F::reduce` is resolved through the field, as is
+`alias::F::reduce`. The free ones, such as `inv` and `to_u256`, give way to a function
+of that name in an imported module, and the root cannot define one (L0202). `F::new` and
+`F::value` of M22 are `L0460`, as is a written `Checked<F>`.
 
 Any other type reports `L0460` at its own site and is still checked, so callers
 of a `bytes` parameter also see their mismatches. Other constructs outside the

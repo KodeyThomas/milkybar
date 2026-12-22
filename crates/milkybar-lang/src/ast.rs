@@ -1,5 +1,5 @@
 use crate::span::Span;
-use crate::types::{Bits, Label};
+use crate::types::{Bits, ByteOrder, Label};
 use crate::u256::U256;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -40,6 +40,7 @@ pub struct FieldDecl {
     pub public: bool,
     pub modulus: Expr,
     pub cert: Option<Vec<CertFactor>>,
+    pub encoding: ByteOrder,
     pub span: Span,
 }
 

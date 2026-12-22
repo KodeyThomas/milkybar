@@ -594,3 +594,334 @@ fn a_message_without_a_bounded_layout_is_refused() {
         assert!(errors[0].message.contains(message), "{errors:?}");
     }
 }
+
+const M25: &str = "field F = 17u256;
+    field Q = 3329u256;
+    field L = 3329u256 encoding little_endian;
+    struct Reply { s: Q, ok: bool }
+    protocol P { role A {} role B {}
+      step s { A {
+          let f: F = 16; let q: Q = 3328; let l: L = 3328; let fs: [F; 2] = [16, 2];
+          let r = Reply { s: 258, ok: true };
+        }
+        A -> B: f; A -> B: q; A -> B: l; A -> B: fs; A -> B: r;
+        B { let sum = f + fs[1]; let wide = q + r.s; let small = l * 2; } }
+      verify B {
+        assert sum == 1 && wide == 257 && small == -2 && to_u256(l) == to_u256(q);
+      } }";
+
+#[test]
+fn c77_a_field_value_has_one_encoding() {
+    let program = program(M25);
+    let run = on_both(&program, &[]);
+    let encodings: [&[u8]; 5] = [&[16], &[13, 0], &[0, 13], &[16, 2], &[1, 2, 1]];
+    for (message, bytes) in encodings.iter().enumerate() {
+        assert_eq!(run.sent(message), *bytes);
+    }
+    assert_eq!(run.session().accepted, [false, true]);
+    assert_eq!(
+        run.session().states[0].as_deref(),
+        Some(encodings.concat().as_slice())
+    );
+    let rejected: [(usize, &[&[u8]]); 5] = [
+        (0, &[&[17], &[255], &[0, 16], &[]]),
+        (1, &[&[13, 1], &[255, 255], &[0], &[0, 13, 0], &[]]),
+        (2, &[&[1, 13], &[255, 255], &[13], &[0, 13, 0]]),
+        (3, &[&[16, 17], &[17, 2], &[255, 0], &[16], &[16, 2, 0]]),
+        (4, &[&[13, 1, 1], &[1, 2, 2], &[1, 2], &[1, 2, 1, 0]]),
+    ];
+    for (message, payloads) in rejected {
+        for payload in payloads {
+            let run = on_both(&program, &[(message, payload)]);
+            let site = blocked_or_rejected(&run, 1);
+            assert_eq!(site.kind, AssertKind::Decode(message), "{payload:?}");
+            assert_eq!(run.session().states[1], None);
+            assert_eq!(run.session().accepted, [false, false]);
+        }
+    }
+}
+
+#[test]
+fn a_field_of_any_size_rejects_every_noncanonical_payload() {
+    let moduli = [
+        (U256::from_u64(3), 1),
+        (U256::from_u64(251), 1),
+        (U256::from_u64(257), 2),
+        (U256::from_u64(65537), 3),
+        (U256::from_u64(18446744073709551557), 8),
+        (
+            U256::ZERO
+                .wrapping_sub(U256::from_u64(19))
+                .and_bits(U256::mask(255)),
+            32,
+        ),
+        (U256::ZERO.wrapping_sub(U256::from_u64(0x1000003d1)), 32),
+    ];
+    for (modulus, len) in moduli {
+        for order in ["big", "little"] {
+            let source = format!(
+                "field F = {}u256 encoding {order}_endian;
+                 protocol P {{ role A {{}} role B {{}}
+                   step s {{ A {{ let x: F = -1; }} A -> B: x; B {{ let y = x + 2; }} B -> A: y; }}
+                   step t {{ A {{ let z = x * y; }} }}
+                   verify A {{ assert z == -1; }} verify B {{ assert y - x == 2; }} }}",
+                modulus.to_hex()
+            );
+            let encoded = |value: U256| {
+                let mut bytes = big_endian(value, Bits::B256).split_off(32 - len);
+                if order == "little" {
+                    bytes.reverse();
+                }
+                bytes
+            };
+            let program = program(&source);
+            let max = encoded(modulus.wrapping_sub(U256::from_u64(1)));
+            let run = on_both(&program, &[]);
+            assert_eq!(run.sent(0), max, "{source}");
+            assert_eq!(run.sent(1), encoded(U256::from_u64(1)), "{source}");
+            assert_eq!(run.session().accepted, [true, true], "{source}");
+            let zero = on_both(&program, &[(0, &vec![0; len])]);
+            assert_eq!(zero.session().accepted, [false, true]);
+            assert_eq!(zero.sent(1), encoded(U256::from_u64(2)));
+            for payload in [
+                encoded(modulus),
+                vec![0xff; len],
+                vec![0; len - 1],
+                vec![0; len + 1],
+                [max.clone(), vec![0]].concat(),
+                vec![],
+            ] {
+                let run = on_both(&program, &[(0, &payload)]);
+                let site = blocked_or_rejected(&run, 1);
+                assert_eq!(site.kind, AssertKind::Decode(0), "{source}: {payload:?}");
+                assert_eq!(text(&source, site.span), "x");
+                assert_eq!(run.session().states[1], None);
+                assert_eq!(run.session().sent[1], None);
+            }
+        }
+    }
+}
+
+const NESTED_FIELDS: &str = "field Q = 3329u256;
+    field L = 65537u256 encoding little_endian;
+    struct Cell { tag: u8, at: [Q; 2], l: L }
+    struct Grid { cells: [[Cell; 2]; 2], last: L, on: bool }
+    fn cell(tag: u8, q: Q, l: L) -> Cell { return Cell { tag: tag, at: [q, q + 1], l: l }; }
+    fn flip(g: Grid) -> Grid {
+        return Grid { cells: [g.cells[1], g.cells[0]], last: g.cells[1][1].l * g.last, on: !g.on };
+    }
+    protocol P { role A {} role B {}
+      step s { A { let g = Grid {
+            cells: [[cell(1, 256, 1), cell(2, 512, 2)], [cell(3, 768, 3), cell(4, 3328, 65536)]],
+            last: 256, on: true }; }
+        A -> B: g; B { let h = flip(g); let xs = [g.cells[0][1].at, h.cells[0][1].at]; }
+        B -> A: h; B -> A: xs; }
+      step t { A { let back = flip(h); } }
+      verify A { assert back.cells == g.cells && back.on; assert xs[0][1] == 513 && xs[1][1] == 0; }
+      verify B { assert h.last == -256; } }";
+
+#[test]
+fn nested_fields_are_checked_at_every_position() {
+    let program = program(NESTED_FIELDS);
+    let run = on_both(&program, &[]);
+    assert_eq!(run.session().accepted, [true, true]);
+    let sent = [
+        1, 1, 0, 1, 1, 1, 0, 0, 2, 2, 0, 2, 1, 2, 0, 0, 3, 3, 0, 3, 1, 3, 0, 0, 4, 13, 0, 0, 0, 0,
+        0, 1, 0, 1, 0, 1,
+    ];
+    assert_eq!(run.sent(0), sent);
+    assert_eq!(run.sent(2), [2, 0, 2, 1, 13, 0, 0, 0]);
+    let swapped = [&sent[16..32], &sent[..16], &[1, 255, 0], &[0]].concat();
+    assert_eq!(run.sent(1), swapped);
+
+    let cells = (0..4).flat_map(|cell| [(8 * cell + 1, 2), (8 * cell + 3, 2), (8 * cell + 5, 3)]);
+    for (at, len) in cells.chain([(32, 3)]) {
+        let modulus: &[u8] = if len == 2 { &[13, 1] } else { &[1, 0, 1] };
+        for noncanonical in [modulus, &[0xff; 3][..len]] {
+            let mut bytes = sent;
+            bytes[at..at + len].copy_from_slice(noncanonical);
+            let run = on_both(&program, &[(0, &bytes)]);
+            let site = blocked_or_rejected(&run, 1);
+            assert_eq!(site.kind, AssertKind::Decode(0), "{noncanonical:?} at {at}");
+            assert_eq!(run.session().states[1], None);
+            assert_eq!(run.session().sent[1..], [None, None]);
+        }
+        let mut short = sent.to_vec();
+        short.remove(at);
+        let mut long = sent.to_vec();
+        long.insert(at, 0);
+        for bytes in [short, long] {
+            let run = on_both(&program, &[(0, &bytes)]);
+            assert_eq!(blocked_or_rejected(&run, 1).kind, AssertKind::Decode(0));
+        }
+    }
+}
+
+#[test]
+fn a_field_division_by_zero_traps_at_the_division() {
+    for (operation, body) in [
+        ("1 / x", "B { let y = over(x); }"),
+        ("x / x", "B { let y = x / x; }"),
+        ("inv(x)", "B { let y = inv(x); }"),
+    ] {
+        let source = format!(
+            "field F = 97u256; fn over(x: F) -> F {{ return 1 / x; }}
+             protocol P {{ role A {{}} role B {{}}
+               step s {{ A {{ let x: F = 1; }} A -> B: x; {body} }}
+               verify B {{ assert y == 1; }} }}"
+        );
+        let program = program(&source);
+        assert_eq!(on_both(&program, &[]).session().accepted, [false, true]);
+        let run = on_both(&program, &[(0, &[0])]);
+        let End::Trapped { kind, span, .. } = run.end else {
+            panic!("{run:?}");
+        };
+        assert_eq!(
+            (kind, text(&source, span)),
+            (TrapKind::DivisionByZero, operation)
+        );
+    }
+}
+
+#[test]
+fn field_functions_run_in_a_role() {
+    let source = "field F = 3329u256; field L = 3329u256 encoding little_endian;
+        protocol P { role A {} role B {}
+          step s { A { let raw = 3330u256; let x = F::reduce(raw); let y = pow(x + 1, 3); }
+            A -> B: raw; A -> B: y;
+            B { let ok = F::from_u256(raw).ok; let l = L::from_le_bytes(to_le_bytes(y)).v;
+                let back = F::reduce_wide(0, 1); let root = try_inv(y).v * y; let n = -y; } }
+          verify B {
+            assert !ok && to_u256(l) == 8 && root == 1 && n + y == 0;
+            assert to_u256(back) == to_u256(pow(l / 4, 256));
+          } }";
+    let run = on_both(&program(source), &[]);
+    assert_eq!(run.session().accepted, [false, true]);
+    assert_eq!(run.sent(1), [0, 8]);
+}
+
+#[test]
+fn fields_of_two_modules_stay_distinct_in_messages() {
+    let library = "pub field F = 17u256 encoding little_endian;
+        pub struct Pair { a: F, b: F }
+        pub fn pair(a: F) -> Pair { return Pair { a: a, b: a * a }; }";
+    let root = "import \"lib.mb\" as lib; field F = 17u256;
+        protocol P { role A {} role B {}
+          step s { A { let mine: F = 5; let theirs = lib::pair(6); }
+            A -> B: mine; A -> B: theirs; B { let c = theirs.b + 1; let d = mine + 1; } }
+          verify B { assert to_u256(c) == 3 && d == 6; } }";
+    let load = |root: &str| {
+        compile("dir/typed.mb", |path| match path {
+            "dir/typed.mb" => Some(root.to_string()),
+            "dir/lib.mb" => Some(library.to_string()),
+            _ => None,
+        })
+    };
+    let program = load(root).unwrap_or_else(|r| panic!("{:?}", r.diagnostics));
+    let run = on_both(&program, &[]);
+    assert_eq!(run.session().accepted, [false, true]);
+    assert_eq!((run.sent(0), run.sent(1)), (&[5][..], &[6, 2][..]));
+    let direct = program.direct().unwrap().unwrap();
+    assert_eq!(direct.program().fields.len(), 2);
+    let mixed = load(&root.replace("mine + 1", "mine + theirs.a")).unwrap_err();
+    assert_eq!(mixed.diagnostics[0].code, codes::FIELD_MISMATCH);
+}
+
+#[test]
+fn a_checked_value_cannot_be_bound_by_a_role() {
+    let source = "field F = 17u256;
+        protocol P { role A {} step s { A { let r = F::from_u256(3); let ok = r.ok; } } }";
+    let errors = load(source).unwrap_err().diagnostics;
+    assert_eq!(errors.len(), 1, "{errors:?}");
+    assert_eq!(errors[0].code, codes::UNSUPPORTED);
+    let message = "no protocol plan: type `Checked<F>` has no message layout";
+    assert_eq!(errors[0].message, message);
+    assert_eq!(text(source, errors[0].span), "let r = F::from_u256(3);");
+}
+
+#[test]
+fn malformed_field_plans_fail_validation() {
+    use milkybar_lang::Type;
+    use milkybar_lang::ir::{BinOp, Builtin, ByteOrder, Expr, FieldFn, Stmt};
+    use milkybar_proto::plan::Repr;
+
+    let program = program(
+        "field F = 17u256; field G = 17u256;
+         protocol P { role A {} role B {} step s { A {
+           let x: F = 5; let y = x + 1; let n = to_u256(x); let ok = F::from_u256(n).ok;
+           let m = -x; } A -> B: x; } }",
+    );
+    let plan = program.plan().unwrap();
+    assert!(plan.validate("typed.mb", program.checked()).is_ok());
+    type Break = fn(&mut Expr);
+    let cases: [(usize, Break); 9] = [
+        (0, |e| match e {
+            Expr::Int { value, .. } => *value = U256::from_u64(17),
+            other => panic!("{other:?}"),
+        }),
+        (0, |e| match e {
+            Expr::Int { ty, .. } => *ty = Type::Field(9),
+            other => panic!("{other:?}"),
+        }),
+        (1, |e| match e {
+            Expr::Binary { op, .. } => *op = BinOp::WrapAdd,
+            other => panic!("{other:?}"),
+        }),
+        (1, |e| match e {
+            Expr::Binary { rhs, .. } => match &mut **rhs {
+                Expr::Int { ty, .. } => *ty = Type::Field(1),
+                other => panic!("{other:?}"),
+            },
+            other => panic!("{other:?}"),
+        }),
+        (2, |e| match e {
+            Expr::Builtin { builtin, .. } => *builtin = Builtin::Field(1, FieldFn::ToU256),
+            other => panic!("{other:?}"),
+        }),
+        (2, |e| match e {
+            Expr::Builtin { args, .. } => args.clear(),
+            other => panic!("{other:?}"),
+        }),
+        (2, |e| match e {
+            Expr::Builtin { ty, .. } => *ty = Type::Field(0),
+            other => panic!("{other:?}"),
+        }),
+        (3, |e| match e {
+            Expr::Field { base, .. } => match &mut **base {
+                Expr::Builtin { builtin, .. } => {
+                    *builtin = Builtin::Field(0, FieldFn::Reduce);
+                }
+                other => panic!("{other:?}"),
+            },
+            other => panic!("{other:?}"),
+        }),
+        (4, |e| match e {
+            Expr::Unary { operand, .. } => match &mut **operand {
+                Expr::Local { ty, .. } => *ty = Type::Field(1),
+                other => panic!("{other:?}"),
+            },
+            other => panic!("{other:?}"),
+        }),
+    ];
+    for (id, corrupt) in cases {
+        let mut broken = plan.clone();
+        let Stmt::Let { value, .. } = &mut broken.sequence.computations[id] else {
+            panic!("computation {id} is a binding");
+        };
+        corrupt(value);
+        let error = broken.validate("typed.mb", program.checked());
+        let error = error.expect_err(&format!("{:?}", broken.sequence.computations[id]));
+        assert!(error.message.contains("not well typed"), "{error:?}");
+    }
+    let mut broken = plan.clone();
+    let received = broken.reprs.last_mut().unwrap();
+    let Repr::Field { order, .. } = received else {
+        panic!("{received:?}");
+    };
+    *order = ByteOrder::Little;
+    let error = broken.validate("typed.mb", program.checked()).unwrap_err();
+    assert!(
+        error.message.contains("changes type in transit"),
+        "{error:?}"
+    );
+}

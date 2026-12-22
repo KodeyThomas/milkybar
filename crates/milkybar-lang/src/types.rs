@@ -96,6 +96,11 @@ pub enum Type {
 }
 
 impl Type {
+    /// A fixed array of `len` bytes.
+    pub fn bytes(len: u64) -> Self {
+        Self::Array(Box::new(Self::U(Bits::B8)), len)
+    }
+
     pub fn is_int(&self) -> bool {
         matches!(self, Self::U(_))
     }
@@ -146,9 +151,21 @@ pub struct StructDef {
 }
 
 impl StructDef {
+    /// Whether this is the built-in `Checked<T>`, which no module can declare or construct.
+    pub fn is_checked(&self) -> bool {
+        self.name.starts_with("Checked<")
+    }
+
     pub fn field(&self, name: &str) -> Option<usize> {
         self.fields.iter().position(|(n, _)| n == name)
     }
+}
+
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub enum ByteOrder {
+    #[default]
+    Big,
+    Little,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -159,4 +176,6 @@ pub struct FieldDef {
     pub n0: u64,
     pub r: U256,
     pub r2: U256,
+    /// The byte order of a value in a message.
+    pub encoding: ByteOrder,
 }
