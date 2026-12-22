@@ -35,6 +35,8 @@ pub struct Plan {
     /// Each construct whose meaning `engine_input` does not hold exactly, by source position. The
     /// attack engine decides nothing about a protocol that has one.
     pub unrepresented: Vec<Unrepresented>,
+    /// The secrecy errors, which only [`Program::with_leaks`] keeps.
+    pub leaks: Vec<Diagnostic>,
     pub warnings: Vec<Diagnostic>,
 }
 
@@ -75,15 +77,37 @@ pub fn compile(
 
 impl Program {
     pub fn new(root: &str, sources: SourceMap, checked: Checked) -> Result<Self, Rejected> {
-        let plan = (checked.protocol.as_ref())
-            .map(|protocol| Plan::new(protocol, &checked.program))
-            .transpose();
-        let plan = plan.and_then(|plan| {
-            if let Some(plan) = &plan {
-                (plan.validate(root, &checked)).map_err(|error| vec![error])?;
-            }
-            Ok(plan)
-        });
+        let plan = Self::planned(root, &checked, false);
+        Self::with_plan(sources, checked, plan)
+    }
+
+    /// Like [`Self::new`], but accepts a program whose only errors are [`Plan::leaks`].
+    pub fn with_leaks(root: &str, sources: SourceMap, checked: Checked) -> Result<Self, Rejected> {
+        let plan = Self::planned(root, &checked, true);
+        Self::with_plan(sources, checked, plan)
+    }
+
+    fn planned(
+        root: &str,
+        checked: &Checked,
+        may_leak: bool,
+    ) -> Result<Option<Plan>, Vec<Diagnostic>> {
+        let Some(protocol) = &checked.protocol else {
+            return Ok(None);
+        };
+        let plan = Plan::new(protocol, &checked.program)?;
+        if !may_leak && !plan.leaks.is_empty() {
+            return Err(engine::in_order(plan.leaks, plan.warnings));
+        }
+        plan.validate(root, checked).map_err(|error| vec![error])?;
+        Ok(Some(plan))
+    }
+
+    fn with_plan(
+        sources: SourceMap,
+        checked: Checked,
+        plan: Result<Option<Plan>, Vec<Diagnostic>>,
+    ) -> Result<Self, Rejected> {
         match plan {
             Ok(plan) => Ok(Self {
                 sources,
@@ -188,6 +212,7 @@ impl Plan {
         let engine::Checked {
             input,
             unrepresented,
+            leaks,
             warnings,
         } = engine::check(protocol, program, &declared, &flow.assignments)?;
         Ok(Self {
@@ -198,6 +223,7 @@ impl Plan {
             flow,
             engine_input: input,
             unrepresented,
+            leaks,
             warnings,
         })
     }

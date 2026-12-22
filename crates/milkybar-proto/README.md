@@ -288,9 +288,10 @@ whose body is one `return` depends only on the arguments that the body reads, as
 
 The analyzer of `milkybar-core` decides which messages need a `reveal` and which nonces are used
 up (E3, K1), as it does for a legacy protocol. `plan/engine.rs` translates the checked protocol
-into the syntax tree that the analyzer reads, `Plan::engine_input`. An error `M0501` to `M0505`
-means that there is no plan, and `Plan::warnings` keeps the warnings. Only a misplaced `random` is
-found earlier, by `milkybar_lang::preview`. The translation differs from the source in these
+into the syntax tree that the analyzer reads, `Plan::engine_input`. `compile` and `Program::new`
+reject a program with an error `M0501` to `M0505`. `Program::with_leaks` accepts it and keeps these
+errors in `Plan::leaks`, so that `scan` can show the attack (E3). `Plan::warnings` keeps the
+warnings. Only a misplaced `random` is found earlier, by `milkybar_lang::preview`. The translation differs from the source in these
 ways (K2):
 
 - A computation that the tree has no form for is a call of `ast::OPAQUE` on all its operands. It

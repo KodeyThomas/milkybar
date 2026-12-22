@@ -1,7 +1,10 @@
 mod common;
 
+use milkybar_core::ast::{self, GoalDecl};
+use milkybar_core::attack::{AttackOptions, Verdict, attack};
+use milkybar_core::drbg::Sha256CtrDrbg;
 use milkybar_core::expand::MAX_EXPAND_DEPTH;
-use milkybar_lang::module;
+use milkybar_lang::{Diagnostic, module, preview};
 use milkybar_proto::plan::{Plan, Program, Rejected, compile};
 
 const LIBRARY: &str = "pub type Id = distinct u64;
@@ -51,6 +54,12 @@ fn load(source: &str) -> Result<Program, Rejected> {
 
 fn accepted(source: &str) -> Program {
     load(source).unwrap_or_else(|r| panic!("{source}: {:?}", r.diagnostics))
+}
+
+fn leaking(source: &str) -> Result<Program, Rejected> {
+    let loaded = preview::check("main.mb", |path| read(source, path));
+    let checked = (loaded.checked).unwrap_or_else(|errors| panic!("{source}: {errors:?}"));
+    Program::with_leaks("main.mb", loaded.sources, checked)
 }
 
 fn plan(program: &Program) -> &Plan {
@@ -365,4 +374,116 @@ fn every_example_with_a_goal_is_fully_represented() {
         }
     }
     assert!(scanned >= 20, "{scanned}");
+}
+
+const LEAKS: &str = "protocol P {
+    group G = Ristretto255;
+    role Alice { secret x = random(Scalar); nonce k = random(Scalar); }
+    role Bob {}
+    step s { Alice { BLOCK } SENDS }
+    goal secrecy Alice.x;
+}";
+
+fn leaks(block: &str, sends: &str) -> String {
+    LEAKS.replace("BLOCK", block).replace("SENDS", sends)
+}
+
+fn sites<'s>(source: &'s str, diagnostics: &[Diagnostic]) -> Vec<(&'static str, &'s str)> {
+    (diagnostics.iter())
+        .map(|d| (d.code, &source[d.span.start..d.span.end]))
+        .collect()
+}
+
+fn verdict(goals: &[GoalDecl], input: &ast::Protocol) -> bool {
+    assert_eq!(goals.len(), 1);
+    let mut rng = Sha256CtrDrbg::new([0x5a; 32]);
+    let report = attack(input, &AttackOptions::default(), &mut rng).expect("a report");
+    matches!(report.results[0].verdict, Verdict::Violated { .. })
+}
+
+#[test]
+fn e3_a_leaking_program_keeps_its_plan_and_shows_the_attack() {
+    for (block, sends, errors, warnings, violated) in [
+        (
+            "let a = k + x; let b = k + 2 * x;",
+            "reveal Alice -> Bob: a; Alice -> Bob: b;",
+            &[("M0502", "b")][..],
+            &[("M0509", "a")][..],
+            true,
+        ),
+        (
+            "let v = x;",
+            "Alice -> Bob: v; Alice -> Bob: x;",
+            &[("M0501", "v"), ("M0501", "x")],
+            &[],
+            true,
+        ),
+        (
+            "let v = x * k; let one = true;",
+            "reveal Alice -> Bob: v; reveal Alice -> Bob: one;",
+            &[("M0503", "v")],
+            &[("M0509", "one")],
+            false,
+        ),
+        (
+            "public y = x;",
+            "Alice -> Bob: y;",
+            &[("M0501", "x")],
+            &[],
+            true,
+        ),
+    ] {
+        let source = leaks(block, sends);
+        let program = leaking(&source).unwrap_or_else(|r| panic!("{:?}", r.diagnostics));
+        let plan = plan(&program);
+        assert_eq!(sites(&source, &plan.leaks), errors, "{source}");
+        assert_eq!(sites(&source, &plan.warnings), warnings, "{source}");
+        assert_eq!(named(&program), [], "{source}");
+        assert_eq!(
+            verdict(&plan.engine_input.goals, &plan.engine_input),
+            violated,
+            "{source}"
+        );
+
+        let direct = program.direct();
+        let direct = direct.unwrap_or_else(|errors| panic!("{source}: {errors:?}"));
+        let direct = direct.expect("a protocol has entries");
+        assert_eq!(
+            direct.schedule.len(),
+            plan.sequence.transitions.len(),
+            "{source}"
+        );
+        assert_eq!(direct.messages.len(), plan.sequence.messages.len());
+
+        let mut merged = [&plan.leaks[..], &plan.warnings].concat();
+        merged.sort_by_key(|d| (d.span.start, d.span.end));
+        assert_eq!(load(&source).unwrap_err().diagnostics, merged, "{source}");
+    }
+}
+
+#[test]
+fn a_program_without_a_leak_is_the_same_either_way() {
+    for source in [leaks("let v = k + x;", "Alice -> Bob: v;"), String::new()] {
+        let program = leaking(&source).unwrap_or_else(|r| panic!("{:?}", r.diagnostics));
+        assert_eq!(program.to_string(), accepted(&source).to_string());
+        assert!(program.plan().is_none_or(|plan| plan.leaks.is_empty()));
+    }
+}
+
+#[test]
+fn an_error_that_is_no_leak_stays_fatal_beside_one() {
+    let source = "fn same<T>(x: T) -> T { return x; }\n".to_string()
+        + &leaks(
+            "let one = true; let v = inv(same::<Scalar>(0));",
+            "Alice -> Bob: x; reveal Alice -> Bob: one;",
+        );
+    let expected = [
+        ("L0460", "same::<Scalar>(0)"),
+        ("M0501", "x"),
+        ("M0509", "one"),
+    ];
+    for rejected in [load(&source), leaking(&source)] {
+        let diagnostics = rejected.unwrap_err().diagnostics;
+        assert_eq!(sites(&source, &diagnostics), expected);
+    }
 }

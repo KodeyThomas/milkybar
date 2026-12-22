@@ -30,6 +30,7 @@ const DECLARED: &str = "$declared";
 pub(super) struct Checked {
     pub input: ast::Protocol,
     pub unrepresented: Vec<Unrepresented>,
+    pub leaks: Vec<Diagnostic>,
     pub warnings: Vec<Diagnostic>,
 }
 
@@ -68,16 +69,15 @@ pub(super) fn check(
             )),
         }
     }
-    if errors.is_empty() {
+    if errors.iter().all(|error| codes::is_secrecy(error.code)) {
         Ok(Checked {
             input,
             unrepresented,
+            leaks: errors,
             warnings,
         })
     } else {
-        errors.extend(warnings);
-        errors.sort_by_key(|d| (d.span.start, d.span.end, d.severity == Severity::Warning));
-        Err(errors)
+        Err(in_order(errors, warnings))
     }
 }
 
@@ -1303,6 +1303,12 @@ fn stand_in(name: String, kind: ast::BindingKind, span: Span) -> RoleItem {
 
 fn item(name: &str) -> &str {
     name.rsplit("::").next().unwrap_or(name)
+}
+
+pub(super) fn in_order(mut errors: Vec<Diagnostic>, warnings: Vec<Diagnostic>) -> Vec<Diagnostic> {
+    errors.extend(warnings);
+    errors.sort_by_key(|d| (d.span.start, d.span.end, d.severity == Severity::Warning));
+    errors
 }
 
 fn opaque_value(input: &ast::Protocol) -> Option<span::Span> {
