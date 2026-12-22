@@ -9,7 +9,7 @@ use milkybar_proto::plan::compile;
 
 const PAGE: &str = "10a-conformance.md";
 
-const REFUSED: [(&str, &str, &str, &str); 22] = [
+const REFUSED: [(&str, &str, &str, &str); 21] = [
     (
         "Traits and operators",
         "",
@@ -74,12 +74,6 @@ const REFUSED: [(&str, &str, &str, &str); 22] = [
         "protocol P { role A {} role B {} step s { A { let x = true; } ",
         "reveal A -> B: x;",
         " } }",
-    ),
-    (
-        "Group",
-        "protocol P { ",
-        "group G = Ristretto255;",
-        " role A {} }",
     ),
     (
         "Goals",

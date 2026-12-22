@@ -1,3 +1,4 @@
+pub mod group;
 mod parse;
 mod protocol;
 mod setup;
@@ -16,12 +17,14 @@ use crate::module::{canonical, named, relative};
 use crate::span::{Diagnostic, SourceMap, Span};
 use crate::{USIZE, check as checker, codes, constant, ir};
 
+pub use group::GroupLine;
 pub use protocol::{
     Action, Block as RoleBlock, Local, Protocol, Role, RoleRef, Send, Step, Verify,
 };
 pub use setup::{BindingKind, Declaration, SetupItem, draw_len};
 
 const LEGACY_TYPES: [&str; 3] = ["Scalar", "Point", "Bytes"];
+const GROUP_TYPES: [&str; 2] = ["Scalar", "Point"];
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub struct FunctionId(pub usize);
@@ -141,7 +144,9 @@ impl Loaded {
             | codes::IMPORT_CYCLE
             | codes::IMPORT_PATH
             | codes::PRIVATE_ITEM
-            | codes::PRIVATE_IN_PUBLIC => Stage::Resolve,
+            | codes::PRIVATE_IN_PUBLIC
+            | codes::GROUP_CONFLICT
+            | codes::GROUP_DECL => Stage::Resolve,
             codes::EFFECT => Stage::Effects,
             codes::QUALIFIER | codes::DECLASSIFY_REASON => Stage::Type,
             code if codes::is_secrecy(code) => Stage::Secrecy,
@@ -163,10 +168,16 @@ struct Names {
     consts: HashMap<String, usize>,
 }
 
+struct Group {
+    module: usize,
+    generators: HashMap<String, String>,
+}
+
 struct Scope<'a> {
     path: &'a str,
     names: &'a Names,
     aliases: &'a HashMap<String, Option<usize>>,
+    group: Option<Group>,
     locals: Vec<String>,
     roles: Vec<String>,
     global: bool,
@@ -179,6 +190,14 @@ impl Scope<'_> {
         };
         let hidden = || self.locals.contains(name) || self.names.consts.contains_key(name);
         (self.roles.contains(name) && (self.global || !hidden())).then(|| format!("{name}.{value}"))
+    }
+
+    fn names_group_type(&self, name: &str) -> bool {
+        self.group.is_some() && GROUP_TYPES.contains(&name)
+    }
+
+    fn generator(&self, name: &str) -> Option<&String> {
+        self.group.as_ref()?.generators.get(name)
     }
 }
 
@@ -290,6 +309,19 @@ impl<R: FnMut(&str) -> Option<String>> Loader<R> {
         let mut aliases = HashMap::new();
         for import in parsed.imports {
             let module = match canonical(&path, &import.path) {
+                Ok(target) if target.starts_with(group::DIRECTORY) && !path.starts_with("std/") => {
+                    self.errors.push(
+                        Diagnostic::error(
+                            codes::UNSUPPORTED,
+                            format!(
+                                "an import of `{target}` is not supported in the Preview subset"
+                            ),
+                            import.span,
+                        )
+                        .with_help("a protocol names the types of a group with a `group` line"),
+                    );
+                    None
+                }
                 Ok(target) => self.load(target, import.span),
                 Err(reason) => {
                     self.errors
@@ -299,6 +331,17 @@ impl<R: FnMut(&str) -> Option<String>> Loader<R> {
             };
             aliases.insert(import.alias, module);
         }
+        let mut parsed_protocol = parsed.protocol;
+        let group_module = match &parsed_protocol {
+            Some(Protocol { groups, .. }) if !groups.is_empty() => match group::check(groups) {
+                Ok(()) => self.load(group::MODULE.to_string(), groups[0].span),
+                Err(error) => {
+                    self.errors.push(error);
+                    None
+                }
+            },
+            _ => None,
+        };
         self.stack.pop();
         let is_root = self.stack.is_empty();
 
@@ -346,6 +389,7 @@ impl<R: FnMut(&str) -> Option<String>> Loader<R> {
             path: &path,
             names: &names,
             aliases: &aliases,
+            group: None,
             locals: Vec::new(),
             roles: Vec::new(),
             global: false,
@@ -411,7 +455,9 @@ impl<R: FnMut(&str) -> Option<String>> Loader<R> {
             self.link_block(&mut test.body, scope, caller.as_ref(), &mut Vec::new());
             self.program.tests.push(test);
         }
-        if let Some(mut protocol) = parsed.protocol {
+        parsed_protocol = parsed_protocol.filter(|p| p.groups.is_empty() || group_module.is_some());
+        if let Some(mut protocol) = parsed_protocol {
+            scope.group = group_module.map(|module| self.group(module, &protocol, scope));
             let caller = is_root.then(|| Caller::Protocol(protocol.name.clone()));
             scope.roles = protocol.roles.iter().map(|r| r.name.clone()).collect();
             let mut bindings = vec![Vec::new(); protocol.roles.len()];
@@ -422,7 +468,10 @@ impl<R: FnMut(&str) -> Option<String>> Loader<R> {
                         self.link_declaration(declaration, scope, caller.as_ref());
                         std::mem::swap(&mut scope.locals, &mut bindings[*role]);
                     }
-                    SetupItem::Import { name, .. } => bindings[*role].push(name.clone()),
+                    SetupItem::Import { name, span, .. } => {
+                        self.keep_generator(name, *span, scope);
+                        bindings[*role].push(name.clone());
+                    }
                 }
             }
             for action in protocol.steps.iter_mut().flat_map(|s| &mut s.actions) {
@@ -441,7 +490,19 @@ impl<R: FnMut(&str) -> Option<String>> Loader<R> {
                         }
                         std::mem::swap(&mut scope.locals, &mut bindings[block.role.id]);
                     }
-                    Action::Send(send) => bindings[send.to.id].push(send.name.clone()),
+                    Action::Send(send) => {
+                        if scope.generator(&send.name).is_some() {
+                            self.errors.push(
+                                Diagnostic::error(
+                                    codes::EFFECT,
+                                    format!("the generator `{}` cannot be sent", send.name),
+                                    send.span,
+                                )
+                                .with_help("every role knows the generators of the protocol"),
+                            );
+                        }
+                        bindings[send.to.id].push(send.name.clone());
+                    }
                 }
             }
             for verify in &mut protocol.verifies {
@@ -463,6 +524,70 @@ impl<R: FnMut(&str) -> Option<String>> Loader<R> {
         self.modules.push(names);
         self.done.insert(path, Some(id));
         Some(id)
+    }
+
+    fn group(&mut self, module: usize, protocol: &Protocol<Stmt, Type>, scope: &Scope) -> Group {
+        let taken = |name: &str| {
+            scope.names.functions.contains_key(name)
+                || scope.names.types.contains_key(name)
+                || scope.names.consts.contains_key(name)
+                || scope.aliases.contains_key(name)
+        };
+        for name in GROUP_TYPES.into_iter().filter(|name| taken(name)) {
+            self.errors.push(
+                Diagnostic::error(
+                    codes::DUPLICATE,
+                    format!("`{name}` is already defined in this module"),
+                    protocol.groups[0].span,
+                )
+                .with_help(format!(
+                    "a `group` line gives the protocol the type `{name}`"
+                )),
+            );
+        }
+        let mut generators = HashMap::new();
+        let named = protocol.groups.iter().filter_map(|g| g.generator.as_ref());
+        for (index, (name, at)) in named.enumerate() {
+            if LEGACY_TYPES.contains(&name.as_str()) || name == "random" || Builtin::is_item(name) {
+                self.errors.push(Diagnostic::error(
+                    codes::BUILTIN_REDEFINED,
+                    format!("`{name}` is a built-in and cannot name a generator"),
+                    *at,
+                ));
+                continue;
+            }
+            let constant = group::constant(index, name);
+            let used = taken(name)
+                || protocol.roles.iter().any(|r| r.name == *name)
+                || protocol.steps.iter().any(|s| s.name == *name)
+                || generators.insert(name.clone(), constant.clone()).is_some();
+            if used {
+                self.errors.push(Diagnostic::error(
+                    codes::DUPLICATE,
+                    format!("`{name}` is already defined"),
+                    *at,
+                ));
+            } else if index > 0 {
+                self.program.consts.push(ConstDef {
+                    public: false,
+                    name: constant,
+                    ty: Type::Named(group::item("Point")),
+                    value: group::derived(index, name, *at),
+                    span: *at,
+                });
+            }
+        }
+        Group { module, generators }
+    }
+
+    fn keep_generator(&mut self, name: &str, at: Span, scope: &Scope) {
+        if scope.generator(name).is_some() {
+            self.errors.push(Diagnostic::error(
+                codes::DUPLICATE,
+                format!("`{name}` is a generator of the protocol"),
+                at,
+            ));
+        }
     }
 
     fn link_generics(&mut self, generics: &mut Generics, scope: &mut Scope) {
@@ -488,15 +613,24 @@ impl<R: FnMut(&str) -> Option<String>> Loader<R> {
         caller: Option<&Caller>,
     ) {
         match declaration {
-            Declaration::Value { stmt, .. } => self.link(stmt, scope, caller, &mut Vec::new()),
+            Declaration::Value {
+                stmt, name_span, ..
+            } => {
+                if let Stmt::Let { name, .. } = stmt {
+                    self.keep_generator(name, *name_span, scope);
+                }
+                self.link(stmt, scope, caller, &mut Vec::new());
+            }
             Declaration::Draw {
                 name,
+                name_span,
                 annotation,
                 ty,
                 ty_span,
                 span,
                 ..
             } => {
+                self.keep_generator(name, *name_span, scope);
                 if let Some((declared, _)) = annotation {
                     self.link_type(declared, *span, scope, false);
                 }
@@ -745,6 +879,10 @@ impl<R: FnMut(&str) -> Option<String>> Loader<R> {
         if scope.locals.contains(name) {
             return;
         }
+        if let Some(generator) = scope.generator(name) {
+            name.clone_from(generator);
+            return;
+        }
         if !name.contains("::") && !scope.names.consts.contains_key(name) {
             *name = self.ir_name(scope.path, name);
             return;
@@ -808,6 +946,10 @@ impl<R: FnMut(&str) -> Option<String>> Loader<R> {
                 Some(None) => return Lookup::FailedImport,
                 None => None,
             },
+            None if scope.names_group_type(name) => {
+                let group = scope.group.as_ref();
+                group.and_then(|group| items(&self.modules[group.module]).get(name))
+            }
             None => items(scope.names).get(name),
         };
         found.map_or(Lookup::Unknown, |&item| Lookup::Found(item))
@@ -852,12 +994,23 @@ impl<R: FnMut(&str) -> Option<String>> Loader<R> {
     }
 
     fn link_name(&mut self, name: &mut String, at: Span, scope: &Scope) {
-        if LEGACY_TYPES.contains(&name.as_str()) && !scope.names.types.contains_key(name) {
-            self.errors.push(Diagnostic::error(
+        if LEGACY_TYPES.contains(&name.as_str())
+            && !scope.names.types.contains_key(name)
+            && !scope.names_group_type(name)
+        {
+            let error = Diagnostic::error(
                 codes::UNSUPPORTED,
                 format!("type `{name}` is not supported in the Preview subset"),
                 at,
-            ));
+            );
+            let needs_line = !scope.roles.is_empty() && GROUP_TYPES.contains(&name.as_str());
+            self.errors.push(if needs_line {
+                error.with_help(
+                    "start the protocol with `group G = Ristretto255;`, which defines `Scalar` and `Point`",
+                )
+            } else {
+                error
+            });
             return;
         }
         let Some(id) = self.find(name, scope, |n| &n.types, "unknown type", at) else {
@@ -920,6 +1073,7 @@ impl<R: FnMut(&str) -> Option<String>> Loader<R> {
             }
         }
         for error in &mut errors {
+            group::name_as_written(error);
             if matches!(error.code, codes::TYPE_MISMATCH | codes::ARITY)
                 && let Some(call) = self
                     .calls
@@ -941,6 +1095,11 @@ impl<R: FnMut(&str) -> Option<String>> Loader<R> {
                 mut protocols,
                 instances,
             }) if errors.is_empty() => {
+                if !self.root.starts_with("std/") {
+                    let sources = &self.sources;
+                    (program.warnings)
+                        .retain(|w| !sources.file(w.span.start).1.starts_with("std/"));
+                }
                 let imported = program.tests.len() - self.root_tests;
                 let imported_tests = program.tests.drain(..imported).collect();
                 let instantiated = program.funcs.split_off(checked_first);

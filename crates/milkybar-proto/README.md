@@ -274,6 +274,16 @@ released anything: whether its value is secret, and whether a secret reaches a b
 trap or another sink of E10 in it or in a function it calls. The second also makes the
 value secret and sets that mark.
 
+The product of a generator with a scalar is public for every scalar (E3), and `inv` stops the run
+only for zero. `Flow` uses both facts only for a scalar that is a draw, or a copy, negation or
+inverse of one, which is zero with probability 2^-252. It follows an expression as if such a
+product were the generator and each `inv` its operand. The product with any other secret is
+`L0460` outside an assertion, because K1 wants the warning M0506 there and the family Secrecy
+brings it. An `inv` of any other value that depends on a draw or a secret sets the mark. A local
+of a nested block counts as such a value. `Flow::released` lists the products and inverses of a
+secret, and the entry releases exactly these: the product itself, and the operand of `inv`, whose
+result `conceal` makes secret again.
+
 An assignment never lowers what a variable depends on. It adds the value, each index used
 and every enclosing condition and loop bound, and a statement with a loop is followed until
 nothing changes. A branch sets the mark by its condition alone, the left operand of `&&` or
@@ -341,7 +351,11 @@ its elements and a struct is its fields in declaration order, without padding. A
 of SPEC M25: its canonical integer in `field::byte_len` bytes, in the byte order of the
 declaration. Every `bool` and field value inside a delivery is checked before the
 receiver computes; the canonical check is the checker's own `F::from_be_bytes` or
-`F::from_le_bytes`. An `iN` is read and written as the `uN` with the same bits. The entry code converts
+`F::from_le_bytes`. A `Scalar` and a `Point` of a `group` line have the wire and state bytes of
+"Values" above and a 64-byte draw. The functions `encode`, `decode`, `store` and `load` of
+`std/groups/ristretto255.mb` convert a point. An array of them has no layout. Secret and public
+bytes are converted in variables of two names, `kept` and `raw`, since the secrecy check gives
+all variables of a function with one name one label. An `iN` is read and written as the `uN` with the same bits. The entry code converts
 with `$reinterpret`, a built-in whose name no source can spell: `as` would trap on a
 negative value, and a secret in a role's state may reach no trap. A role cannot bind a
 `Checked<T>`, which has no message layout, but
@@ -363,7 +377,7 @@ of the whole send. Remove the unread buffers only with the generator's.
 
 `manifest::direct_to_json` writes the same `milkybar-proto-manifest-5` as
 `milkybar compile` for a direct program. `source_map` is empty, because there is no
-generated source to map, the group is `none`, and `files` lists the root and its
+generated source to map, the group is that of the `group` lines or `none`, and `files` lists the root and its
 imports. `tests/direct.rs` compares every other field with the generated manifest.
 
 Two cases differ from the generator. A role that acts but binds nothing runs

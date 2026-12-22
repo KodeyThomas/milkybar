@@ -192,6 +192,14 @@ impl Program {
         let s = &plan.sequence;
         let at = self.locate(protocol.span);
         writeln!(f, "protocol {} at {at}", protocol.name)?;
+        for line in &protocol.groups {
+            let name = line
+                .generator
+                .as_ref()
+                .map(|(name, _)| format!("{name} = "));
+            let (name, curve) = (name.unwrap_or_default(), &line.curve.0);
+            writeln!(f, "group {name}{curve} at {}", self.locate(line.span))?;
+        }
         for (id, role) in protocol.roles.iter().enumerate() {
             writeln!(f, "role {id} {} at {}", role.name, self.locate(role.span))?;
         }

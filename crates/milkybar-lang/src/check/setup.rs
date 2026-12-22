@@ -171,7 +171,7 @@ impl<N: Size> Checker<'_, N> {
                 }
                 if ty.has_bytes(&self.structs) {
                     self.unbounded(&ty, "drawn", *ty_span);
-                } else if draw_len(&ty).is_none() {
+                } else if draw_len(&ty).is_none() && !self.is_scalar(&ty) {
                     let error = Diagnostic::error(
                         codes::UNSUPPORTED,
                         format!("a draw of type `{}` is not supported", self.type_str(&ty)),
