@@ -292,7 +292,8 @@ integers, `checkout.mb`, which sends structures and arrays, `shares.mb`, which c
 in a prime field, `small_cap.mb`, which states a property, `raffle.mb`, whose roles
 draw random values and import each other's public ones, `quorum.mb`, whose role and
 test call a function of the standard library, `quota.mb`, whose role keeps a count for
-later sessions, and `jobs.mb`, whose roles have [handlers](#handlers-and-events).
+later sessions, `jobs.mb`, whose roles have [handlers](#handlers-and-events), and
+`packed.mb`, which sends field values in a byte order of its own.
 
 ```sh
 milkybar check examples/unified/approval.mb --unified --all --profile default
@@ -721,6 +722,9 @@ it, not the decoder. The first component that has another value changes:
 
 The legacy `run` changes its types in the same way. A fault that would change nothing is an error
 at `execute`, not a passing run: a name that no step sends, a type with a single value, or one whose only parts are opaque.
+
+[`fuzz --unified`](../milkybar-fuzz/README.md) delivers many such values, malformed ones included,
+to one role and compares its decisions with those of the reference runtime.
 
 `--trace` also prints the value of each binding at the end of its role, secrets included, in the
 bytes of a message, and lists the gas of each entry on stderr. A binding that the role has not

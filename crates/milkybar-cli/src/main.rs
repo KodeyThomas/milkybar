@@ -46,6 +46,9 @@ fn main() {
     if cmd == "lower" {
         return lower::lower_main(&args);
     }
+    if cmd == "fuzz" {
+        return fuzz::fuzz_main(&args);
+    }
     if unified::requested(cmd, &args) {
         unified::main(cmd, &args);
     }
@@ -53,9 +56,6 @@ fn main() {
 
     if cmd == "vm-run" {
         return vm_run::vm_run_main(&args);
-    }
-    if cmd == "fuzz" {
-        return fuzz::fuzz_main(&args);
     }
     if cmd == "compile" {
         return compile::compile_main(&args);
