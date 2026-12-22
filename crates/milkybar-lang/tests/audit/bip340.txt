@@ -1,5 +1,5 @@
 audit: prims.mb secp256k1.mb sha256.mb bip340.mb --secret bip340_sign.sk --secret bip340_sign.aux --secret bip340_key.sk
-declassify secp256k1.mb:856:8 in `encode`: "the identity is k = 0 mod N, which every protocol rejects"
+declassify secp256k1.mb:855:8 in `encode`: "the identity is k = 0 mod N, which every protocol rejects"
 declassify bip340.mb:78:8 in `bip340_prepare`: "an invalid key is rejected once, after a branch-free check"
 declassify bip340.mb:83:28 in `bip340_prepare`: "the x-only public key is published"
 declassify bip340.mb:142:8 in `bip340_sign`: "k' = 0 has probability < 2^-128"
