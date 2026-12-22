@@ -1,6 +1,8 @@
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
+use milkybar_lang::integer::Integer;
+
 const P256: &str = "0xFFFFFFFF00000001000000000000000000000000FFFFFFFFFFFFFFFFFFFFFFFF";
 
 fn ct(args: &[&str]) -> (i32, String) {
@@ -147,6 +149,36 @@ fn secret_arguments_come_from_the_qualifiers() {
     );
     assert_eq!(code, 1, "{out}");
     assert!(out.contains("`f` has no `secret` parameter"), "{out}");
+}
+
+#[test]
+fn wide_samples_are_written_in_decimal() {
+    let text = "fn f(s: secret UInt<512>, p: Int<1024>) -> UInt<512> {\n    return s ^ ((p % 2 + 1) as UInt<512>);\n}\n";
+    for (given, shown) in [("-0x11", "-17"), ("0x11", "17"), ("-1", "-1")] {
+        let arg = format!("p={given}");
+        let (code, out) = ct_text("wide", text, &["--arg", &arg, "--samples", "8"]);
+        assert_eq!(code, 0, "{out}");
+        assert!(out.contains(&format!("public p = {shown}\n")), "{out}");
+        assert!(out.contains("NO LEAK OBSERVED over 8 samples"), "{out}");
+    }
+    let (code, out) = ct_text("wide-digit", text, &["--arg", "p=-"]);
+    assert_eq!(code, 1, "{out}");
+    assert!(out.contains("argument `p`: `-` is not a valid"), "{out}");
+
+    let leak =
+        "fn f(s: UInt<512>) -> bool {\n    if s == 0 { return true; }\n    return false;\n}\n";
+    let (code, out) = ct_text("wide-leak", leak, &["--secret-arg", "s"]);
+    assert_eq!(code, 2, "{out}");
+    let most = &Integer::power_of_two(512) - &1.into();
+    let samples = format!("secret s = 0 (sample 0) vs {most} (sample 1)");
+    assert!(out.contains(&samples), "{out}");
+    assert!(out.contains("in f at line 2: if s == 0"), "{out}");
+
+    let order = "fn f(s: UInt<512>, p: UInt<512>) -> bool {\n    return s < p;\n}\n";
+    let args = ["--secret-arg", "s", "--arg", "p=7"];
+    let (code, out) = ct_text("wide-order", order, &args);
+    assert_eq!(code, 2, "{out}");
+    assert!(out.contains("in std/runtime/uint2.mb::less\n"), "{out}");
 }
 
 #[test]

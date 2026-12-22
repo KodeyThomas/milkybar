@@ -6,6 +6,7 @@ mod error;
 mod flat;
 mod fold;
 mod layout;
+mod runtime;
 mod validate;
 
 use milkybar_lang::span::Span;
@@ -26,10 +27,10 @@ pub use driver::{
     TEST_DRIVER_PREFIX, TestDifferentialReport, TestDifferentialRun, lower_test_drivers,
     run_tests_differential,
 };
-pub use emit::expr_children;
 pub use error::{LowerError, LowerErrorKind};
 pub use flat::{flat_args, flat_entry};
 pub use layout::{MAX_LAYOUT_WORDS, WORD_BYTES, ceil_words};
+pub use runtime::expr_children;
 
 pub const TRAP_MISSING_RETURN: u8 = 0x01;
 
@@ -223,7 +224,9 @@ pub fn lower_entries(
     profile: &Profile,
 ) -> Result<LoweredSet, Vec<LowerError>> {
     let folded = fold::resolve(program, Isa::V2);
-    lower_resolved(folded.as_ref().unwrap_or(program), entries, profile)
+    let program = folded.as_ref().unwrap_or(program);
+    let linked = runtime::link(program);
+    lower_resolved(linked.as_ref().unwrap_or(program), entries, profile)
 }
 
 fn lower_resolved(

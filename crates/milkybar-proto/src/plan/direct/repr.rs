@@ -1,26 +1,29 @@
 use std::borrow::Cow;
 
 use milkybar_lang::ast::{BinOp, Expr, Place, Stmt};
-use milkybar_lang::field::byte_len;
+use milkybar_lang::integer::Integer;
 use milkybar_lang::ir::{ByteOrder, FieldFn, Variant};
-use milkybar_lang::preview::group;
-use milkybar_lang::{Bits, IntType, Label, REINTERPRET, U256, ast, ir};
+use milkybar_lang::preview::{FIELD_DRAW_EXCESS, group};
+use milkybar_lang::wide::WideInt;
+use milkybar_lang::{Bits, IntType, Label, REINTERPRET, ast, ir};
 
-use super::At;
+use super::{At, sized};
 use crate::encoding::{Encoding, MAX_DEPTH, MAX_LEN, MAX_PARTS};
 use crate::{DRAW_LEN, Ty};
 
 const RAW: &str = "raw";
 const KEPT: &str = "kept";
+const WORD_LEN: usize = 32;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Repr {
     Bool,
     Uint(Bits),
     Int(Bits),
+    Wide(WideInt),
     Field {
         name: String,
-        modulus: U256,
+        modulus: Integer,
         order: ByteOrder,
     },
     Scalar,
@@ -174,6 +177,8 @@ impl From<IntType> for Repr {
 }
 
 impl Repr {
+    const WORD: Self = Self::Uint(Bits::B256);
+
     pub(crate) fn of(ty: &ir::Type, program: &ir::Program) -> Result<Self, String> {
         let mut parts = MAX_PARTS;
         Self::build(ty, program, &mut parts, MAX_DEPTH)
@@ -197,6 +202,7 @@ impl Repr {
             ir::Type::Bool => Self::Bool,
             ir::Type::U(bits) => Self::Uint(*bits),
             ir::Type::I(bits) => Self::Int(*bits),
+            ir::Type::Wide(int) => Self::Wide(*int),
             ir::Type::Field(id) => {
                 let def = program.fields.get(*id).ok_or("is not declared")?;
                 if group::member(&def.name) == Some("Scalar") {
@@ -204,7 +210,7 @@ impl Repr {
                 }
                 Self::Field {
                     name: def.name.clone(),
-                    modulus: def.modulus,
+                    modulus: def.modulus(),
                     order: def.encoding,
                 }
             }
@@ -250,7 +256,8 @@ impl Repr {
         let len = match self {
             Self::Bool => 1,
             Self::Uint(bits) | Self::Int(bits) => bits.width() as usize / 8,
-            Self::Field { modulus, .. } => byte_len(*modulus) as usize,
+            Self::Wide(int) => WORD_LEN * int.words() as usize,
+            Self::Field { modulus, .. } => modulus.bit_len().div_ceil(8) as usize,
             Self::Scalar => 32,
             Self::Point => 128,
             Self::Array(elem, len) => elem.checked_len()?.checked_mul(*len)?,
@@ -289,22 +296,37 @@ impl Repr {
         }
     }
 
+    /// The bytes a draw of this type takes from the random stream, or none if it cannot be drawn.
     pub fn draw_len(&self) -> Option<usize> {
         match self.underlying() {
             Self::Array(elem, 1..=DRAW_LEN) if **elem == Self::Uint(Bits::B8) => Some(self.len()),
             Self::Bool | Self::Uint(_) | Self::Int(_) => Some(self.len()),
+            Self::Wide(_) => Some(self.len()).filter(|&len| len <= DRAW_LEN),
+            Self::Field { .. } => Some(self.len() + FIELD_DRAW_EXCESS),
             Self::Scalar => Some(DRAW_LEN),
-            Self::Point | Self::Field { .. } | Self::Array(..) | Self::Struct { .. } => None,
+            Self::Point | Self::Array(..) | Self::Struct { .. } => None,
         }
     }
 
-    /// The bytes a draw takes from the random stream, from the type a manifest gives it.
-    pub fn recorded_draw(name: &str) -> Option<usize> {
+    fn integer(name: &str) -> Option<Self> {
+        IntType::from_name(name)
+            .map(Self::from)
+            .or_else(|| WideInt::from_name(name).map(Self::Wide))
+    }
+
+    /// The bytes a draw takes from the random stream, from the type a manifest gives it. The
+    /// manifest gives a draw of a field its encoding and length too.
+    pub fn recorded_draw(name: &str, field: Option<(&str, usize)>) -> Option<usize> {
+        if let Some((encoding, len)) = field {
+            let value = Encoding::parse(encoding)
+                .filter(|encoding| matches!(encoding, Encoding::Field { .. }))?;
+            return Some(value.len() + FIELD_DRAW_EXCESS).filter(|&drawn| drawn == len);
+        }
         let bytes = (name.strip_prefix("[u8; ")).and_then(|rest| rest.strip_suffix(']'));
-        let repr = match (name, IntType::from_name(name), bytes) {
+        let repr = match (name, Self::integer(name), bytes) {
             ("Bool", ..) => Self::Bool,
             ("Scalar", ..) => Self::Scalar,
-            (_, Some(int), _) => int.into(),
+            (_, Some(int), _) => int,
             (_, _, Some(len)) => Self::Array(Box::new(Self::Uint(Bits::B8)), len.parse().ok()?),
             _ => return None,
         };
@@ -333,6 +355,7 @@ impl Repr {
             Self::Scalar | Self::Point => self.storage().name(),
             Self::Uint(bits) => bits.name().into(),
             Self::Int(bits) => IntType::signed(*bits).name().into(),
+            Self::Wide(int) => int.to_string().into(),
             Self::Array(elem, len) => format!("[{}; {len}]", elem.source_name()).into(),
             Self::Field { name, .. } | Self::Struct { name, .. } => name.into(),
         }
@@ -345,8 +368,9 @@ impl Repr {
             Self::Point => Encoding::Point,
             Self::Uint(bits) => Encoding::Int(IntType::unsigned(*bits)),
             Self::Int(bits) => Encoding::Int(IntType::signed(*bits)),
+            Self::Wide(int) => Encoding::Wide(*int),
             Self::Field { modulus, order, .. } => Encoding::Field {
-                modulus: *modulus,
+                modulus: modulus.clone(),
                 order: *order,
             },
             Self::Array(elem, len) => Encoding::Array(Box::new(elem.encoding()), *len),
@@ -376,6 +400,7 @@ impl Repr {
             Self::Bool => ast::Type::Bool,
             Self::Uint(bits) => ast::Type::U(*bits),
             Self::Int(bits) => ast::Type::I(*bits),
+            Self::Wide(int) => sized(*int),
             Self::Array(elem, len) => ast::Type::Array(Box::new(elem.ty()), (*len as u64).into()),
             Self::Field { name, .. } | Self::Struct { name, .. } => ast::Type::Named(name.clone()),
             Self::Scalar | Self::Point => ast::Type::Named(group::item(&self.name())),
@@ -390,7 +415,7 @@ impl Repr {
             },
             Self::Uint(bits) => at.int(0, *bits),
             Self::Int(bits) => Expr::Int {
-                value: U256::ZERO,
+                value: Integer::ZERO,
                 ty: Some(IntType::signed(*bits)),
                 span: at.0,
             },
@@ -398,8 +423,8 @@ impl Repr {
                 name: group::item("IDENTITY"),
                 span: at.0,
             },
-            Self::Field { .. } | Self::Scalar => Expr::Int {
-                value: U256::ZERO,
+            Self::Field { .. } | Self::Scalar | Self::Wide(_) => Expr::Int {
+                value: Integer::ZERO,
                 ty: None,
                 span: at.0,
             },
@@ -460,6 +485,22 @@ impl Repr {
                 body.push(at.set(to, at.call(REINTERPRET.into(), at.path(&[name]))));
                 stmts.push(at.block(body));
             }
+            Self::Wide(int) => {
+                let raw = from.scratch();
+                let (w, offset) = offset.each(WORD_LEN);
+                let word = at.element(&[raw], word_index(at, *int, &w));
+                let mut words = Vec::new();
+                Self::WORD.decode(at, from, &offset, word, &mut words);
+                let zeros = Self::Array(Box::new(Self::WORD), int.words() as usize).zero(at);
+                stmts.push(at.block(vec![
+                    at.declare(raw, zeros),
+                    at.each(&w, int.words() as usize, words),
+                    at.set(to, at.call(REINTERPRET.into(), at.path(&[raw]))),
+                ]));
+            }
+            Self::Field { name, order, .. } if matches!(from, Source::Draw { .. }) => {
+                stmts.push(self.reduce(at, from, offset, name, *order, to));
+            }
             Self::Field { name, order, .. } => {
                 let decode = match order {
                     ByteOrder::Big => FieldFn::FromBeBytes,
@@ -515,6 +556,52 @@ impl Repr {
         }
     }
 
+    fn reduce(
+        &self,
+        at: At,
+        from: Source,
+        offset: &Offset,
+        name: &str,
+        order: ByteOrder,
+        to: Place,
+    ) -> Stmt {
+        let size = self.len();
+        let len = size + FIELD_DRAW_EXCESS;
+        let (i, offset) = offset.each(1);
+        let byte = from.release(at, from.byte(at, offset.expr(at)));
+        let raw = from.scratch();
+        let i_th = at.path(&[&i]);
+        let count = |n| at.int(n, Bits::B64);
+        let (zero, step, reduce) = if len <= WORD_LEN {
+            let above = match order {
+                ByteOrder::Big => at.binary(BinOp::Sub, count(len - 1), i_th),
+                ByteOrder::Little => i_th,
+            };
+            let shift = at.binary(BinOp::Mul, count(8), above);
+            let byte = at.cast(byte, IntType::unsigned(Bits::B256));
+            let shifted = at.binary(BinOp::Shl, byte, shift);
+            let sum = at.binary(BinOp::BitOr, at.path(&[raw]), shifted);
+            let step = at.set(at.place(&[raw]), sum);
+            (Self::WORD.zero(at), step, FieldFn::Reduce)
+        } else {
+            let (index, reduce) = match order {
+                ByteOrder::Big => {
+                    let zeros = count(2 * size - len);
+                    (at.binary(BinOp::Add, zeros, i_th), FieldFn::ReduceBeBytes)
+                }
+                ByteOrder::Little => (i_th, FieldFn::ReduceLeBytes),
+            };
+            let step = at.set(at.element(&[raw], index), byte);
+            (at.zeros(2 * size), step, reduce)
+        };
+        let reduced = at.call(format!("{name}::{}", reduce.name()), at.path(&[raw]));
+        at.block(vec![
+            at.declare(raw, zero),
+            at.each(&i, len, vec![step]),
+            at.set(to, reduced),
+        ])
+    }
+
     pub(super) fn encode(
         &self,
         at: At,
@@ -553,6 +640,17 @@ impl Repr {
                 let mut body = vec![at.declare(name, at.call(REINTERPRET.into(), value))];
                 Self::Uint(*bits).encode(at, at.path(&[name]), to.released(), offset, &mut body);
                 stmts.push(at.block(body));
+            }
+            Self::Wide(int) => {
+                let raw = to.scratch();
+                let (w, offset) = offset.each(WORD_LEN);
+                let word = at.index(raw, word_index(at, *int, &w));
+                let mut words = Vec::new();
+                Self::WORD.encode(at, word, to.released(), &offset, &mut words);
+                stmts.push(at.block(vec![
+                    at.declare(raw, at.call(REINTERPRET.into(), value)),
+                    at.each(&w, int.words() as usize, words),
+                ]));
             }
             Self::Field { order, .. } => {
                 let encode = match order {
@@ -600,6 +698,11 @@ impl Repr {
             }
         }
     }
+}
+
+fn word_index(at: At, int: WideInt, w: &str) -> Expr {
+    let last = at.int(int.words() as usize - 1, Bits::B64);
+    at.binary(BinOp::Sub, last, at.path(&[w]))
 }
 
 fn decode_buffer(

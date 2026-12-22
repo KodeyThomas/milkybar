@@ -28,13 +28,13 @@ The implementation checker, interpreter and lowering already handle everything h
 | Statements | `const`, `table`, `let mut`, assignment, `if`, `for`, functions without a result | Types | Early `return` and scoping differ from the current single-`return` body | G3, X4–X6, E1 |
 | Buffers | `bytes`, `b"..."`, slices, `len`, joining | Statements | Confusing `bytes` with `[u8; N]`. A byte literal without an expected type is a `Bytes<N>`, which is refused until Bytes lands. A role can compute with a buffer inside a block, but not bind or send one. | T2, L3, L4, X2, X10–X12 |
 | Labels | `secret` and `public` types, `declassify` | Statements | A dropped label hides a leak. A role cannot write a label in a type or a `declassify`. It can bind a value with a label from a function or a structure, and sends it with `reveal`. | E3, E9–E12 |
-| Builtins | The compiler's own functions, such as `checked_add` and `select` | Types | A user function shadowing one. A role cannot bind a `Checked<T>`. `F::new` and `F::value` are refused until a later family needs them. | X7–X9, M22 |
+| Builtins | The compiler's own functions, such as `checked_add` and `select` | Types | A user function shadowing one. A role cannot bind a `Checked<T>`. `F::new` is refused until variants land. | X7–X9, M22 |
 
 ### Protocols
 
 | Family | Adds | Needs | Main risk | Rules |
 |---|---|---|---|---|
-| Setup | Role bodies: `secret`, `public`, `nonce`, `let`, `random(T)` and `knows` | Types | Available in unified files for `bool`, integers and `[u8; N]`. Draw order. | R3, R4, E7 |
+| Setup | Role bodies: `secret`, `public`, `nonce`, `let`, `random(T)` and `knows` | Types | Available in unified files for `bool`, integers of at most 512 bits, field values and `[u8; N]`. Draw order. | R3, R4, E7 |
 | Group | The `group` line, `Scalar`, `Point`, their operators and `inv`, for Ristretto255 | Setup and all module families, since the arithmetic is in `std/` | Available in unified files, first in the protocol. The library module of M21 cannot be imported yet, and an array cannot hold a scalar or a point in a role. A product with a generator can be sent whatever its scalar is. `inv` of a secret is refused unless the secret is a draw, or a copy, negation or inverse of one. Invalid encodings and `inv(0)` must still reject | M16, M19, M21, M25 |
 | Secrecy | `reveal`, and the errors and warnings M0501–M0509 for leaked secrets, reused nonces and unsafe masks | Setup, Group | Available in unified files. The highest in this list: a missed flow is a lost check. The existing analyzer runs on the [engine input](#scan). Do not write a second set of rules. Commitments, M0507 and M0508 wait for Hash, the session counts in M0502 for Goals, and its warning about AEAD nonces for Symmetric. Helpers must keep the `$fn_` names of inlined bindings, since the analyzer uses them to see that a nonce was passed to `hash` by name. | [E3](SPEC.md#labels-in-sequential-protocols), K1, K2 |
 | Goals | `threat` and `goal`: parse, resolve, type-check | Secrecy | A declaration that is parsed and then ignored | [J1–J7](SPEC.md#threats-and-goals), C115–C124 |

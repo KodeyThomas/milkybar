@@ -1,4 +1,3 @@
-use milkybar_lang::field::byte_len;
 use milkybar_lang::ir::{self, Builtin, Expr, expr_type};
 use milkybar_lang::{Bits, TARGET_ISA, Type};
 
@@ -15,16 +14,21 @@ pub(super) fn is_typed(program: &ir::Program, builtin: Builtin, args: &[Expr], t
     let types: Vec<_> = args.iter().map(expr_type).collect();
     match (builtin, types.as_slice()) {
         (Builtin::Select, [Type::Bool, a, b]) => {
-            a == b && a == ty && matches!(a, Type::U(_) | Type::Bool | Type::Field(_))
+            a == b && a == ty && (a.is_unsigned() || matches!(a, Type::Bool | Type::Field(_)))
         }
         (Builtin::Int(function), [a, b]) => {
             a == b && a.is_unsigned() && returns(program, ty, a, !function.saturating)
         }
         (Builtin::Field(id, function), types) => (program.fields.get(id)).is_some_and(|field| {
-            let len = byte_len(field.modulus);
-            let output = function.output(id, len);
+            let output = function.output(id, field);
+            let params = function.params(id, field);
+            let is_param = |(ty, param): (&Type, &Type)| {
+                ty == param || function.takes_any_width() && param.is_int() && ty.is_unsigned()
+            };
             returns(program, ty, &output, function.is_fallible())
-                && types == function.params(id, len)
+                && !(function.needs_word() && field.is_wide())
+                && types.len() == params.len()
+                && types.iter().zip(&params).all(is_param)
         }),
         _ => false,
     }

@@ -654,9 +654,18 @@ fn a_field_value_carries_the_draw_or_secret_it_came_from() {
         assert_eq!(session.accepted, [true, false], "{label}");
         assert_eq!(taken.len(), 1);
     }
-    let found = refusals(&source("let", "let f = random(F);", ""));
-    assert_eq!(found.len(), 1, "{found:?}");
-    assert_eq!(found[0].0, codes::UNSUPPORTED, "{found:?}");
+    let (session, taken) = run(&source("let", "let f = random(F);", ""));
+    assert_eq!(session.accepted, [true, false]);
+    let drawn = taken[1]
+        .1
+        .iter()
+        .fold(0, |x, b| (256 * x + u32::from(*b)) % 97);
+    let state = session.states[0].as_ref().unwrap();
+    assert_eq!(state.last().copied().map(u32::from), Some(drawn));
+    for send in ["A -> B: f;", "A -> B: t;"] {
+        let text = source("let", "let f = random(F); let t = 1 / f;", send);
+        assert!(run(&text).0.sent[0].is_some(), "{text}");
+    }
 }
 
 #[test]
@@ -1499,4 +1508,29 @@ fn v1_accepted_roles_send_the_same_messages_for_every_secret_draw() {
     let [drawn, [sent, refused, leaks]] = outcomes;
     assert_eq!(drawn, [3000, 0, 0]);
     assert!(sent > 100 && refused == 0 && leaks > 100, "{outcomes:?}");
+}
+
+#[test]
+fn e3_a_public_value_is_sent_beside_a_secret_of_the_same_type() {
+    for (ty, value, sent) in [("i16", "-5", [255, 251]), ("F", "258", [1, 2])] {
+        let source = format!(
+            "field F = 3329u256;
+             protocol P {{
+                 role A {{ secret k: {ty} = {value}; public p: {ty} = {value}; }}
+                 role B {{}}
+                 step s {{ A {{ let on = true; }} A -> B: on; }}
+                 step t {{ A {{ let kept = k; }} A -> B: p; B {{ let same = p; }} }}
+                 verify B {{ assert same == {value}; }}
+             }}"
+        );
+        let (session, _) = run(&source);
+        assert_eq!(session.accepted, [false, true], "{source}");
+        assert_eq!(session.sent[1].as_deref(), Some(&sent[..]), "{source}");
+        let leak = source.replace("A -> B: p;", "A -> B: k;");
+        assert!(load(&leak).is_err(), "{leak}");
+    }
+    let source = "protocol P { role A { public x = random(i16); secret k = random(i16); }
+        role B { knows A.x; } step s { A { let on = true; } } }";
+    let (session, taken) = run(source);
+    assert_eq!(session.sent[0].as_ref(), Some(&taken[0].1));
 }

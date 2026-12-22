@@ -2,7 +2,7 @@ use milkybar_lang::preview::{Checked, Loaded, check};
 use milkybar_lang::{Diagnostic, InterpOptions, Outcome, codes, run_tests};
 use milkybar_source::Stage;
 
-const NAMES: [&str; 18] = [
+const NAMES: [&str; 20] = [
     "select",
     "checked_add",
     "checked_sub",
@@ -21,6 +21,8 @@ const NAMES: [&str; 18] = [
     "to_u256",
     "to_le_bytes",
     "to_be_bytes",
+    "UInt",
+    "Int",
 ];
 
 fn load(files: &[(&str, &str)]) -> Loaded {

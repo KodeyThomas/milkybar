@@ -2,7 +2,7 @@ mod common;
 
 use common::session::{End, blocked_or_rejected, load, on_both, program, text};
 use milkybar_core::codes::SECRET_SENT;
-use milkybar_lang::{TrapKind, U256, codes};
+use milkybar_lang::{TrapKind, codes};
 use milkybar_proto::AssertKind;
 use milkybar_proto::encoding::Defect;
 use milkybar_proto::manifest::direct_to_json;
@@ -133,12 +133,7 @@ fn m25_a_field_value_inside_a_variant_is_canonical() {
     let direct = program.direct().unwrap().unwrap();
     let malformed = direct.malformed(0, &[0, 0, 0, 0, 16, 17, 9]).unwrap();
     assert_eq!(malformed.component, "e.Pair.0[1]");
-    assert_eq!(
-        malformed.defect,
-        Defect::Field {
-            modulus: U256::from_u64(17)
-        }
-    );
+    assert_eq!(malformed.defect, Defect::Field { modulus: 17.into() });
     let run = on_both(&program, &[(0, &[0, 0, 0, 0, 16, 17, 9])]);
     assert_eq!(blocked_or_rejected(&run, 1).kind, AssertKind::Decode(0));
 }

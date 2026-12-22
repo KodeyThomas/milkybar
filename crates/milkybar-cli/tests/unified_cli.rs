@@ -14,7 +14,10 @@ use std::path::{Path, PathBuf};
 use std::process::{Command, Output, Stdio};
 
 use common::{repo_root, run_in, temp_path, text};
+use milkybar_lang::integer::Integer;
+use milkybar_lang::wide::{DEFAULT_INTEGER_BITS, MAX_INTEGER_BITS};
 use milkybar_proto::manifest::sha256_hex;
+use milkybar_vm::Profile;
 use stream::{Property, Sampling, Stream, assert_build_manifest};
 
 const TRANSCRIPT: &str =
@@ -776,6 +779,39 @@ fn o3_an_oversized_entry_is_reported_at_its_largest_value() {
             "`big` of type `[u8; 32704]` takes 1022",
         ),
         (
+            "field F = 1983167906370745796855745924098313119485214048892843657853946385823217373708934037475567631319145854542773636075070074912769 by { 2^408: 11 };
+protocol P {
+ role A {
+  let big = [0u8; 32576]; }
+ step s { A { let x = random(F); } }
+}
+"
+            .into(),
+            "verify",
+            "V0004",
+            (4, 3),
+            "`A_step_s_0` needs 1025 stack words",
+            "`big` of type `[u8; 32576]` takes 1018",
+        ),
+        (
+            "enum E { All([UInt<4096>; 40]), None }
+protocol P {
+ role A {} role B {}
+ step s {
+  A { let e = E::None; }
+  A -> B: e;
+  B { let r = match e { E::All(xs) => xs[0] == 1, E::None => true }; }
+ }
+}
+"
+            .into(),
+            "verify",
+            "V0004",
+            (5, 7),
+            "`A_step_s_0` needs 1281 stack words",
+            "`e` of type `E` takes 641",
+        ),
+        (
             sent(60000),
             "verify",
             "V0004",
@@ -939,6 +975,39 @@ protocol P {
     }
 }
 
+#[test]
+fn a_build_packs_wide_payloads_like_a_run() {
+    let ws = Workspace::new("wide-variants");
+    ws.write(
+        "main.mb",
+        "field Q = 3329;
+enum Offer { None, Bid(UInt<512>, u8), Low(Int<768>), Share(Q) }
+protocol P {
+ role A { let k = random(UInt<512>); } role B {}
+ step s {
+  A { let bid = Offer::Bid(258, 7); let held = Offer::Bid(k, 7); let low: Result<Offer, Q> = Result::Ok(Offer::Low(-2)); }
+  A -> B: bid; A -> B: low;
+  B { let next = match bid { Offer::Bid(x, n) => Option::Some(x * x), Offer::None => Option::None,
+        Offer::Low(x) => Option::None, Offer::Share(q) => Option::None }; }
+  B -> A: next;
+ }
+ verify A { assert next == Option::Some(66564) && held == Offer::Bid(k, 7); }
+}
+",
+    );
+    let run = ws.passes("run main.mb --unified");
+    let sent = [
+        format!("bid: 00000001{:0>128}07", "102"),
+        format!("low: 0000000000000002{}e", "f".repeat(191)),
+        format!("next: 00000001{:0>128}", "10404"),
+    ];
+    for line in sent {
+        assert!(run.contains(&line), "{line}\n{run}");
+    }
+    ws.passes("build main.mb --unified --out o");
+    assert_eq!(ws.passes("run o/P --unified"), run);
+}
+
 const DRIFT: &str = "protocol Drift
   [report] Sensor -> Log send reading: fffeee90
   [report] Sensor -> Log send pair: 80ff
@@ -1002,6 +1071,230 @@ test \"seats\" { assert seat(SeatId(3)) == 3; }
     for command in ["check", "test", "run"] {
         let stream = ws.stream(&format!("{command} wrong.mb --unified"));
         assert_eq!(stream.sites(), [("type", "L0204", 10, 28)], "{command}");
+    }
+}
+
+const LEDGER: &str = "fn accumulate(total: UInt<512>, delta: u64) -> UInt<512> {
+    return total + (delta as UInt<512>);
+}
+fn square<const B: usize>(x: UInt<B>) -> UInt<B> { return x * x; }
+fn top() -> UInt<512> { let zero: UInt<512> = 0; return zero -% 1; }
+fn fits(delta: u64) -> bool { return accumulate(top() - 1000, delta) >= top() - 1000; }
+pub fn scale(x: Int<1024>, y: Int<8>) -> Int<1024> { return x * (y as Int<1024>); }
+pub fn same(x: UInt<256>) -> u256 { return x; }
+test \"alias\" { let x: u256 = 7; assert same(x) == 7u256; }
+test \"widths\" {
+    let x: UInt<512> = 3;
+    assert square(x) == 9 && square(x as UInt<1024>) == 9 && square(3u8) == 9;
+}
+test \"wraps\" { assert top() +% 1 == 0 && scale(-1, -128) == 128; }
+protocol Ledger {
+    role Client {}
+    role Bank {}
+    step credit {
+        Client { let delta: u64 = 1000; }
+        Client -> Bank: delta;
+        Bank { let ok = fits(delta); }
+        Bank -> Client: ok;
+    }
+    verify Client { assert ok; }
+}
+";
+
+const CREDIT: &str = "protocol Ledger
+  [credit] Client -> Bank send delta: 00000000000003e8
+  [credit] Bank -> Client send ok: 01
+  verify Client: PASS
+";
+
+#[test]
+fn c43_c44_c46_wide_integers_pass_through_all_four_commands() {
+    let ws = Workspace::new("wide");
+    ws.write("ledger.mb", LEDGER);
+    let checked = ws.passes("check ledger.mb --unified --all");
+    assert!(checked.ends_with("lower: passed\nverify: passed\n"));
+    for engine in ["", " --interpreter"] {
+        let tested = ws.passes(&format!("test ledger.mb --unified{engine}"));
+        assert!(tested.ends_with("3 test(s) passed, 0 failed\n"), "{tested}");
+    }
+    assert_eq!(ws.passes("run ledger.mb --unified"), CREDIT);
+    ws.passes("build ledger.mb --unified --out o");
+    assert_eq!(ws.passes("run o/Ledger --unified"), CREDIT);
+
+    ws.write("over.mb", &LEDGER.replace("= 1000;", "= 1001;"));
+    let stream = ws.stream("run over.mb --unified");
+    assert_eq!(stream.sites(), [("execute", "V0001", 2, 12)]);
+    let message = "`Bank_step_credit_0` trapped: ArithmeticOverflow";
+    assert_eq!(stream.diagnostics[0].message, message);
+    ws.write(
+        "cast.mb",
+        "test \"cast\" {\n    let x: Int<1024> = -1;\n    assert x as UInt<1024> == 0;\n}\n",
+    );
+    for engine in ["", " --interpreter"] {
+        let stream = ws.stream(&format!("test cast.mb --unified{engine}"));
+        assert_eq!(stream.sites(), [("test", "V0001", 3, 12)], "{engine}");
+        let message = "the test trapped: ArithmeticOverflow";
+        assert_eq!(stream.diagnostics[0].message, message);
+    }
+
+    ws.passes("build ledger.mb --unified --entry scale --out o");
+    let artifact = ws.selected("o/scale").join("scale.mbvm");
+    let artifact = artifact.to_str().unwrap();
+    let ran = ws.passes(&format!(
+        "lower exec {artifact} --profile default --arg -0x10 --arg 5"
+    ));
+    assert!(ran.contains("\nresult: -80\n"), "{ran}");
+}
+
+#[test]
+fn a_wide_input_is_shown_in_decimal_and_its_domain_never_ends() {
+    let ws = Workspace::new("wide-property");
+    let least = (-Integer::power_of_two(511)).to_string();
+    for (property, options, counted, shown) in [
+        (
+            "p(x: UInt<512>) { assert x < 3; }",
+            "",
+            ("failed", 4, 3, Some(4)),
+            "for x = 3, the assertion is false",
+        ),
+        (
+            "p(x: Int<512>) { assert x > 0; }",
+            "",
+            ("failed", 1, 0, Some(1)),
+            &format!("for x = {least}, the assertion is false"),
+        ),
+        (
+            "p(b: bool, x: Int<512>) { assert x < 0; }",
+            " --max-cases 50",
+            ("incomplete", 50, 50, None),
+            "the case limit was reached; 50 of at least 2^128 case(s) completed",
+        ),
+        (
+            "p(x: UInt<512>) { assert x < 3; }",
+            &samples(4),
+            ("failed", 1, 0, Some(1)),
+            "for x = 2315270229450666576701523224621745904674577654351638470459378538250361565447845456898199416211970423352228296932461374444965662603485634495863293795984614, ",
+        ),
+        (
+            "p(x: P) { assert x - x == 1; }",
+            &samples(4),
+            ("failed", 1, 0, Some(1)),
+            "for x = 23884445302892890767761554325368897143752855278624528888577022636979869838088, ",
+        ),
+    ] {
+        ws.write(
+            "p.mb",
+            &format!(
+                "field P = 116861031711507117942968879996637373555345612423250313509121155759695164604417
+    by {{ 2^240: 5, 3^2: 5, 7349: 2 }};\nproperty {property}\n"
+            ),
+        );
+        let (_, found) = ws.property(options);
+        assert_eq!(counts(&found), counted, "{property}{options}");
+        let reason = found.reason.unwrap();
+        assert!(reason.starts_with(shown), "{property}{options}: {reason}");
+    }
+}
+
+const RESEARCHER: &str = "--profile researcher --gas 1000000000";
+
+#[test]
+fn c45_the_profile_decides_the_widest_integer() {
+    assert_eq!(
+        Profile::default_profile().max_integer_bits(),
+        DEFAULT_INTEGER_BITS
+    );
+    assert_eq!(Profile::researcher(1).max_integer_bits(), MAX_INTEGER_BITS);
+    let ws = Workspace::new("widest");
+    let modulus = &(&Integer::from(1099) * &Integer::power_of_two(4086)) + &1.into();
+    let field = format!(
+        "field F = {modulus} by {{ 2^4086: 3 }};\n\
+         test \"t\" {{ let x: F = 2; let y = x - 3; assert y * y == 1; }}\n"
+    );
+    for (source, message, (start, end)) in [
+        (
+            "fn f(x: UInt<4352>) -> UInt<4352> { return x * x; }\ntest \"t\" { assert f(3) == 9; }\n",
+            "`UInt<4352>` needs 4352 bits, over the limit of 4096 bits",
+            (13, 17),
+        ),
+        (
+            &field,
+            "the modulus of `F` needs 4097 bits, over the limit of 4096 bits",
+            (10, 10 + modulus.to_string().len()),
+        ),
+    ] {
+        ws.write("w.mb", source);
+        for command in [
+            "check w.mb --unified",
+            "check w.mb --unified --all",
+            "test w.mb --unified",
+            "test w.mb --unified --interpreter",
+            "build w.mb --unified --out o",
+            "run w.mb --unified",
+            "audit w.mb --unified",
+        ] {
+            let error = ws.fails(command, 1);
+            assert!(
+                error.contains(&format!("error[L0214]: {message}\n")),
+                "{command}: {error}"
+            );
+            if command.starts_with("audit") {
+                continue;
+            }
+            let stream = ws.stream(command);
+            assert_eq!(stream.status("type"), "limited", "{command}");
+            assert_eq!(stream.diagnostics[0].message, message, "{command}");
+            let site = stream.diagnostics[0].site.as_ref().unwrap();
+            assert_eq!((site.start, site.end), (start, end), "{command}");
+        }
+        ws.passes(&format!("check w.mb --unified --all {RESEARCHER}"));
+        ws.passes(&format!("test w.mb --unified {RESEARCHER}"));
+    }
+
+    let property =
+        "property squares(x: u8) { assert square(x as UInt<4352>) >= x as UInt<4352>; }\n";
+    let ledger = LEDGER.replace("<1024>", "<4352>") + property;
+    ws.write("ledger.mb", &ledger);
+    ws.fails("run ledger.mb --unified", 1);
+    ws.passes(&format!("check ledger.mb --unified --all {RESEARCHER}"));
+    let tested = ws.passes(&format!("test ledger.mb --unified {RESEARCHER}"));
+    let summary = "3 test(s) passed, 0 failed; 1 of 1 property(s) exhaustive\n";
+    assert!(tested.ends_with(summary), "{tested}");
+    let ran = ws.passes(&format!("run ledger.mb --unified {RESEARCHER}"));
+    assert!(ran.ends_with(CREDIT), "{ran}");
+    ws.passes(&format!("build ledger.mb --unified --out o {RESEARCHER}"));
+    assert_eq!(ws.passes("run o/Ledger --unified"), CREDIT);
+
+    ws.write("w.mb", "fn f(x: UInt<257>) -> bool { return true; }\n");
+    for profile in ["", RESEARCHER] {
+        let command = format!("check w.mb --unified --all {profile}");
+        let stream = ws.stream(command.trim_end());
+        assert_eq!(stream.status("type"), "failed", "{profile}");
+        assert_eq!(stream.sites(), [("type", "L0205", 1, 14)], "{profile}");
+    }
+}
+
+#[test]
+fn a_limit_is_reported_as_one_unless_the_program_also_has_an_error() {
+    let ws = Workspace::new("type-limits");
+    let mut nested = String::from("struct S1<const N: usize> { a: [u8; N] }\n");
+    for level in 2..=65 {
+        let inner = level - 1;
+        nested += &format!("struct S{level}<const N: usize> {{ a: S{inner}<N> }}\n");
+    }
+    nested += "fn f(x: S65<3>) -> u64 { return 0; }\n";
+    let wide = "fn f() -> bool { let x: UInt<4352> = 1; return true; }\n";
+    let wrong = format!("{wide}fn g() -> bool {{ return 1u8; }}\n");
+    for (source, status, codes) in [
+        (nested.as_str(), "limited", &["L0214"][..]),
+        (wide, "limited", &["L0214"]),
+        (&wrong, "failed", &["L0214", "L0204"]),
+    ] {
+        ws.write("l.mb", source);
+        let stream = ws.stream("check l.mb --unified");
+        assert_eq!(stream.status("type"), status, "{stream:?}");
+        let found: Vec<_> = stream.sites().iter().map(|site| site.1).collect();
+        assert_eq!(found, codes);
     }
 }
 
@@ -1823,6 +2116,36 @@ test \"other\" { assert K::X != K::Y; }
             panic!("{engine}: {stream:?}");
         };
         assert!(failed.message.contains("K::Z"), "{}", failed.message);
+    }
+}
+
+#[test]
+fn a_property_makes_wide_payloads_from_every_variant() {
+    let ws = Workspace::new("wide-enum-property");
+    ws.write(
+        "p.mb",
+        "enum Side { Low, High }
+fn made(s: Side, x: UInt<512>) -> Result<UInt<512>, Int<768>> {
+    return match s { Side::Low => Result::Ok(x), Side::High => Result::Err(-1 - (x as Int<768>)) };
+}
+property kept(s: Side, x: UInt<512>) {
+    assert match made(s, x) {
+        Result::Ok(y) => s == Side::Low && y == x,
+        Result::Err(y) => s == Side::High && y + 1 == -(x as Int<768>),
+    };
+}
+",
+    );
+    ws.passes("check p.mb --unified --all");
+    for engine in ["", " --interpreter"] {
+        let out = ws.run(&format!("test p.mb --unified --samples 40{engine}"));
+        let stdout = String::from_utf8(out.stdout).unwrap();
+        assert!(
+            stdout.contains("ok: kept (40 sample(s) passed)"),
+            "{stdout}"
+        );
+        let stream = ws.stream(&format!("test p.mb --unified --max-cases 9{engine}"));
+        assert_eq!(stream.status("property"), "incomplete", "{stream:?}");
     }
 }
 

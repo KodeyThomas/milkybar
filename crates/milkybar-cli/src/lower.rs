@@ -1,8 +1,9 @@
 use std::fs;
 use std::process;
 
+use milkybar_lang::integer::Integer;
 use milkybar_lang::value::Value;
-use milkybar_lang::{IntType, InterpOptions, SourceMap, Type, U256};
+use milkybar_lang::{IntType, InterpOptions, SourceMap, Type, U256, Wide};
 use milkybar_lower::{
     ArgLayout, ArgSpec, CompiledTestOutcome, DifferentialVerdict, EntryShape, InterpTestOutcome,
     LowerError, LowerErrorKind, Lowered, Manifest, RejectTag, ResultLayout, ceil_words,
@@ -223,24 +224,27 @@ fn parse_hex_bytes(raw: &str, what: &str) -> Result<Vec<u8>, String> {
     Ok(out)
 }
 
-fn parse_signed(raw: &str, int: IntType, what: &str) -> Result<U256, String> {
+fn parse_integer(raw: &str, what: &str) -> Result<Integer, String> {
     let negated = raw.strip_prefix('-');
     let magnitude = parse_magnitude(negated.unwrap_or(raw)).ok_or_else(|| {
         format!("{what}: `{raw}` is not a valid integer (decimal or 0x hex after an optional `-`)")
     })?;
-    int.literal(negated.is_some(), magnitude)
-        .ok_or_else(|| format!("{what}: value does not fit `{int}`"))
+    Ok(if negated.is_some() {
+        -magnitude
+    } else {
+        magnitude
+    })
 }
 
-fn parse_magnitude(raw: &str) -> Option<U256> {
+fn parse_magnitude(raw: &str) -> Option<Integer> {
     match raw.strip_prefix("0x").or_else(|| raw.strip_prefix("0X")) {
-        Some(hex) => U256::parse(hex, 16),
-        None => U256::parse(raw, 10),
+        Some(hex) => Integer::parse(hex, 16),
+        None => Integer::parse(raw, 10),
     }
 }
 
 fn parse_int(raw: &str, what: &str) -> Result<U256, String> {
-    parse_magnitude(raw).ok_or_else(|| {
+    (parse_magnitude(raw).and_then(|value| value.to_u256())).ok_or_else(|| {
         format!(
             "{what}: `{raw}` is not a valid unsigned integer (decimal or 0x hex, at most 256 bits)"
         )
@@ -254,6 +258,7 @@ pub(crate) fn hex_of(bytes: &[u8]) -> String {
 
 pub(crate) fn parse_arg(spec: &ArgSpec, raw: &str) -> Result<Value, String> {
     let what = format!("argument `{}`", spec.name);
+    let does_not_fit = |ty: &Type| format!("{what}: value does not fit `{ty}`");
     match &spec.layout {
         ArgLayout::Scalar { ty } => match ty {
             Type::Bool => match raw {
@@ -261,16 +266,26 @@ pub(crate) fn parse_arg(spec: &ArgSpec, raw: &str) -> Result<Value, String> {
                 "false" => Ok(Value::Bool(false)),
                 other => Err(format!("{what}: expected `true` or `false`, got `{other}`")),
             },
-            Type::I(bits) => parse_signed(raw, IntType::signed(*bits), &what).map(Value::Int),
+            Type::I(bits) => (IntType::signed(*bits).word(&parse_integer(raw, &what)?))
+                .map(Value::Int)
+                .ok_or_else(|| does_not_fit(ty)),
             Type::U(bits) => {
                 let value = parse_int(raw, &what)?;
                 if !bits.contains(value) {
-                    return Err(format!("{what}: value does not fit `{}`", bits.name()));
+                    return Err(does_not_fit(ty));
                 }
                 Ok(Value::Int(value))
             }
             other => Err(format!("{what}: unsupported scalar type `{other}`")),
         },
+        ArgLayout::Wide { int } => {
+            let value = parse_integer(raw, &what)?;
+            if !int.contains(&value) {
+                return Err(does_not_fit(&spec.ty));
+            }
+            let words = int.words();
+            Ok(Value::Wide(Wide { value, words }))
+        }
         ArgLayout::FixedBytes { len, .. } => {
             let bytes = parse_hex_bytes(raw, &what)?;
             if bytes.len() as u64 != *len {
@@ -336,6 +351,7 @@ fn format_value(layout: &ResultLayout, value: &Value) -> String {
             IntType::signed(*bits).value(*v).to_string()
         }
         (_, Value::Int(v)) => v.to_string(),
+        (_, Value::Wide(wide)) => wide.value.to_string(),
         (_, Value::Bool(b)) => b.to_string(),
         (_, Value::Bytes(bytes)) => hex_of(bytes),
         (ResultLayout::ByteStruct { name, fields, .. }, Value::Struct(items)) => {
@@ -413,7 +429,7 @@ pub fn lower_main(args: &crate::flags::Args) {
         return;
     }
 
-    let (program, sources) = crate::root::compile(&parsed.path);
+    let (program, sources) = crate::root::compile(&parsed.path, profile.max_integer_bits());
     enforce_secrecy(&sources, &program, false);
 
     match parsed.action.as_str() {

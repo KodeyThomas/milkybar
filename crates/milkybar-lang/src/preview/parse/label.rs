@@ -12,6 +12,7 @@ pub(super) fn labelled(ty: &Type) -> bool {
         Type::Bool
         | Type::U(_)
         | Type::I(_)
+        | Type::Sized { .. }
         | Type::Named(_)
         | Type::Instance(..)
         | Type::Bytes

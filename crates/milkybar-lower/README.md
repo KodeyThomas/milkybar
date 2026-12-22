@@ -88,9 +88,8 @@ A width belongs to the source type and storage belongs to this crate:
 - `src/layout.rs` owns the word size, which types are one stack word
   (`is_scalar`), how many words any other flat type takes, struct field
   offsets, and how an integer or packed bytes become words.
-- `src/abi.rs` decides which layouts an entry accepts. A scalar entry type
-  must be one stack word, so a type with another layout is rejected there
-  until its entry ABI is defined.
+- `src/abi.rs` decides which layouts an entry accepts: one stack word, the
+  words of a wide integer, or bytes. A type with another layout is rejected.
 
 An `iN` value is its two's complement sign-extended to the whole word, in the
 interpreter's `Value::Int` as on the stack. Equality, storage and widening then need no
@@ -102,6 +101,54 @@ code, and `SLT`, `SDIV` and `SMOD` apply directly. `src/emit/signed.rs` holds th
   is not one of the opcodes that the secrecy check trusts to take equal time.
 - `SDIV` returns the minimum for the minimum over `-1`, so a divisor that may be `-1`
   is checked first.
+
+### Values of several words
+
+A `UInt<B>` or `Int<B>` above 256 bits takes `B / 256` words, and a value of a
+field whose modulus is above 256 bits takes as many words as the modulus. In
+memory and in internal calls the least significant word comes first. An `Int<B>`
+is in two's complement and a field value is canonical, so equal values have
+equal words and `==` is the comparison of aggregates.
+
+An entry takes and returns wide integers with the most significant word first:
+`arg_0` is the top word, and the result is `B / 8` big-endian bytes in two's
+complement. A field is not an entry type at any width: pass `F::value(x)`.
+
+Bit operators, casts and `select` are emitted in place. The other operators call
+the functions of `src/runtime`, which are written in the implementation language:
+
+| Module | Linked for each | Contents |
+|---|---|---|
+| `uint.mb` | number of words | arithmetic, comparison and shifts |
+| `field.mb` | wide field | Montgomery arithmetic, inverse, square root, powers and reduction |
+| `word.mb` | program with one of the others | `mul_hi`, which is emitted as `MULHI` |
+
+`src/runtime.rs` puts the constants of a width or a modulus into the module text,
+compiles it and adds its functions to the program before lowering. Only the
+functions that an entry reaches are emitted. A program without these types is
+lowered as it is, with the same bytes.
+
+A runtime function never traps for its caller. One that can fail returns
+`[ok, words...]`, and `src/emit/wide.rs` tests `ok` after the call and traps at
+the span of the operator. A result that cannot be wrong, such as that of a
+proven addition or of `+%`, leaves `ok` unread, and a product then uses
+`mul_low`, which has no such word. For `checked_*` and `try_inv` the array is
+already the layout of the `Checked` result. The zero test of a divisor comes
+before the call.
+
+A narrowing cast traps unless the words that it drops only repeat the sign of the
+rest. A reduction starts from the top words of its operand, one fewer than the modulus
+has, which are reduced already, and shifts in the others one at a time. A power with an
+exponent of several words also takes the most significant one first.
+
+Runtime functions have no entries in the source map, because their positions are
+in a text that the user has not written. A `pc` inside one, for instance where the
+gas ran out, resolves to no span.
+
+Operands that may be secret are `secret` parameters of these functions, and a unit
+test runs the secrecy check on the compiled modules. Division, comparison and the
+checked signed product take public operands only, which is what the check requires of
+the operators.
 
 The interpreter's memory budget also counts words (`Value::words` in
 `milkybar-lang`). That is its own cost model, not this layout.

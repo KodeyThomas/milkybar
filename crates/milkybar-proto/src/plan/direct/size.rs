@@ -4,7 +4,7 @@ use milkybar_lower::{LowerError, LowerErrorKind, ceil_words};
 use milkybar_vm::verifier::RejectReason;
 
 use super::{Direct, Repr};
-use crate::{DRAW_LEN, Entry, EntryKind, Role, Slot};
+use crate::{Entry, EntryKind, Role, Slot, slots_len};
 
 /// An entry over a limit on stack words, and the binding or message that takes the most of them.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -74,7 +74,7 @@ impl Direct<'_> {
         let drawn = entry.draws.iter().filter_map(|&draw| {
             let drawn = self.held(role).find(|v| v.name == self.draws[draw].var)?;
             Some(Stored {
-                len: DRAW_LEN,
+                len: slots_len(self.draws[draw].len),
                 ..drawn
             })
         });

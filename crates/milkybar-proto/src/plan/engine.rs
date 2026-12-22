@@ -19,6 +19,7 @@ use milkybar_lang::{Diagnostic, Severity, Span, Type, codes};
 use super::flow::{Assignments, Root};
 use super::walk::{operands, operands_mut};
 use super::{invalid, returned};
+use crate::DRAW_LEN;
 
 const SCALAR: &str = "Scalar";
 const POINT: &str = "Point";
@@ -365,8 +366,8 @@ impl<'a> Translator<'a> {
                 let engine = self.engine_type(ty).filter(|ty| *ty == SCALAR);
                 let drawn = match engine {
                     Some(scalar) => scalar.into(),
-                    None => match draw_len(ty, &self.program.structs) {
-                        Some(len) => ast::bytes_type(len as u64),
+                    None => match draw_len(ty, &self.program.structs, &self.program.fields) {
+                        Some(len) => ast::bytes_type(len.min(DRAW_LEN) as u64),
                         None => return invalid("this type cannot be drawn", *ty_span),
                     },
                 };

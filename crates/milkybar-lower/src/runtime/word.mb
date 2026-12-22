@@ -1,0 +1,11 @@
+const LOW: u256 = 0xffffffffffffffffffffffffffffffff;
+
+pub fn mul_hi(a: secret u256, b: secret u256) -> secret u256 {
+    let a0 = a & LOW;
+    let a1 = a >> 128;
+    let b0 = b & LOW;
+    let b1 = b >> 128;
+    let low = a1 *% b0 +% ((a0 *% b0) >> 128);
+    let high = a0 *% b1 +% (low & LOW);
+    return a1 *% b1 +% (low >> 128) +% (high >> 128);
+}

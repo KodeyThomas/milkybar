@@ -8,7 +8,9 @@ use milkybar_lang::{
 use milkybar_vm::outcome::TrapKind as VmTrapKind;
 use milkybar_vm::{Isa, Outcome as VmOutcome, Profile};
 
-use crate::{EntryShape, LowerError, Lowered, RejectTag, fold, lower_resolved, source_trap};
+use crate::{
+    EntryShape, LowerError, Lowered, RejectTag, fold, lower_resolved, runtime, source_trap,
+};
 
 pub const TEST_DRIVER_PREFIX: &str = "<test driver ";
 
@@ -36,7 +38,9 @@ fn driver_name(program: &ir::Program, index: usize) -> String {
 }
 
 pub fn lower_test_drivers(program: &ir::Program, profile: &Profile) -> Vec<LoweredTestDriver> {
-    let mut shared = fold::resolve(program, Isa::V2).unwrap_or_else(|| program.clone());
+    let folded = fold::resolve(program, Isa::V2);
+    let resolved = folded.as_ref().unwrap_or(program);
+    let mut shared = runtime::link(resolved).unwrap_or_else(|| resolved.clone());
     std::mem::take(&mut shared.tests)
         .into_iter()
         .enumerate()

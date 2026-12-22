@@ -4,6 +4,9 @@ use milkybar_lang::preview::{
 use milkybar_lang::{Diagnostic, codes, module};
 use milkybar_source::Stage;
 
+const P257: &str = "116861031711507117942968879996637373555345612423250313509121155759695164604417
+    by { 2^240: 5, 3^2: 5, 7349: 2 }";
+
 fn load(source: &str) -> Result<Checked, Vec<(Stage, Diagnostic)>> {
     let loaded = check("main.mb", |path| match path {
         "main.mb" => Some(source.to_string()),
@@ -23,13 +26,16 @@ fn accepted(source: &str) -> Checked {
 
 fn order(source: &str) -> Vec<Vec<String>> {
     let checked = accepted(source);
-    let structs = &checked.program.structs;
+    let program = &checked.program;
     let protocol = checked.protocol.unwrap();
     let name = |(role, item): &(usize, SetupItem)| {
         let role = &protocol.roles[*role].name;
         match item {
             SetupItem::Declare(Declaration::Draw { name, ty, .. }) => {
-                format!("{role}.{name}/{}", draw_len(ty, structs).unwrap())
+                format!(
+                    "{role}.{name}/{}",
+                    draw_len(ty, &program.structs, &program.fields).unwrap()
+                )
             }
             SetupItem::Declare(Declaration::Value { stmt, .. }) => match stmt {
                 milkybar_lang::ir::Stmt::Let { name, .. } => format!("{role}.{name}"),
@@ -86,6 +92,13 @@ fn items_run_in_declaration_order_and_wait_for_the_binding_they_import() {
             "public x = 1u8; knows A.y; let z = x + y;",
         )),
         [vec!["B.x"], vec!["A<B.x", "A.y", "B<A.y", "B.z"]]
+    );
+    let (small, wide) = ("field Small = 17;", format!("field Wide = {P257};"));
+    let draws = "let i = random(UInt<512>); let j = random(Int<512>);
+        let s = random(Small); let w = random(Wide);";
+    assert_eq!(
+        order(&format!("{small} {wide} {}", roles(draws, ""))),
+        [["A.i/64", "A.j/64", "A.s/17", "A.w/49"]]
     );
 }
 
@@ -378,6 +391,7 @@ fn only_a_supported_type_is_drawn() {
         "[bool; 4]",
         "[[u8; 2]; 2]",
         "Pair",
+        "UInt<768>",
         "Wrapped",
     ] {
         let source = format!(
