@@ -11,7 +11,7 @@ const PAGE: &str = "10a-conformance.md";
 
 const SCAN: &str = "Scan of a unified root";
 
-const REFUSED: [(&str, &str, &str, &str); 12] = [
+const REFUSED: [(&str, &str, &str, &str); 11] = [
     ("Residues", "fn f(", "x: Residue<12>", ") {}"),
     ("Rational numbers", "fn f(", "x: Rational<i8>", ") {}"),
     (
@@ -61,12 +61,6 @@ const REFUSED: [(&str, &str, &str, &str); 12] = [
         "Symmetric",
         "protocol P { ",
         "mac M = hmac_sha256;",
-        " role A {} role B {} }",
-    ),
-    (
-        "Asymmetric",
-        "protocol P { ",
-        "kem K = ml_kem_768;",
         " role A {} role B {} }",
     ),
 ];

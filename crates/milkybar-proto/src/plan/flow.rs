@@ -17,6 +17,8 @@ pub struct Flow {
     /// The assertions over a secret, nested ones included.
     pub secret_checks: Vec<Span>,
     pub released: Vec<Span>,
+    /// The secret operands of the signature checks, whose time depends on them.
+    pub verified: Vec<Span>,
     pub(super) assignments: Assignments,
 }
 
@@ -180,6 +182,7 @@ struct Tracker<'a> {
     stored: HashMap<Span, BTreeMap<usize, Roots>>,
     secret_checks: Vec<Span>,
     released: Vec<Span>,
+    verified: Vec<Span>,
     scalar: Option<Type>,
     releases: bool,
     uniform: Vec<bool>,
@@ -217,6 +220,7 @@ pub(super) fn track(
         stored: HashMap::new(),
         secret_checks: Vec::new(),
         released: Vec::new(),
+        verified: Vec::new(),
         releases: scalar.is_some() || program.structs.iter().any(|def| def.declared().is_some()),
         scalar: scalar.map(Type::Field),
         uniform: vec![false; sequence.bindings.len()],
@@ -234,6 +238,7 @@ impl Tracker<'_> {
         self.relabelled = false;
         self.secret_checks.clear();
         self.released.clear();
+        self.verified.clear();
         let (sequence, global) = (self.sequence, self.global);
         for t in &sequence.transitions {
             for action in &t.body {
@@ -265,6 +270,7 @@ impl Tracker<'_> {
             labels,
             secret_checks: self.secret_checks,
             released: self.released,
+            verified: self.verified,
             assignments: Assignments::new(self.stored),
         }
     }
@@ -409,6 +415,15 @@ impl Tracker<'_> {
         let mut secret = Vec::with_capacity(args.len());
         for arg in &*args {
             secret.push(!self.read(reader, arg, locals)?.is_empty());
+        }
+        if primitive.operation == Operation::Verify {
+            for (arg, _) in args.iter().zip(secret).filter(|(_, secret)| *secret) {
+                if !self.verified.contains(&arg.span()) {
+                    self.verified.push(arg.span());
+                }
+            }
+            args.clear();
+            return Ok(());
         }
         let is_public = match primitive.operation {
             Operation::Sign => !secret[1..].contains(&true),

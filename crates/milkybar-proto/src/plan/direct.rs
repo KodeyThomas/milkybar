@@ -12,8 +12,8 @@ use milkybar_lang::ast::{
 use milkybar_lang::integer::Integer;
 use milkybar_lang::ir::{Builtin, FieldFn};
 use milkybar_lang::preview::{
-    Checked, Curve, GroupLine, PrimitiveLine, Suite, encodes_operand, expand, failing_operation,
-    group, text_operand,
+    Checked, Curve, GroupLine, Operation, PrimitiveLine, Suite, encodes_operand, expand,
+    failing_operation, group, text_operand,
 };
 use milkybar_lang::wide::WideInt;
 use milkybar_lang::{
@@ -42,6 +42,7 @@ use stmt::Lowering;
 const PRODUCT: &str = "the product of a generator with a scalar is public";
 const INVERSE: &str = "`inv` shows only whether its operand is zero";
 const OPERATION: &str = "this operation of a declared primitive releases its result";
+const VERIFIED: &str = "the time to check a signature depends on what was signed";
 const PARAMS: [&str; 3] = ["state", "msgs", "rand"];
 const ROLE_STATE: &str = "state_";
 const GIVEN: &str = "given";
@@ -1009,8 +1010,11 @@ fn on_state(e: &ir::Expr, lowering: &Lowering, locals: &[&str]) -> Result<Expr, 
             span,
             ..
         } => {
+            let verifies = primitive.operation == Operation::Verify;
+            let verified = |e: &ir::Expr| verifies && lowering.flow.verified.contains(&e.span());
             let operand = |e| match e {
                 &ir::Expr::Bytes { ref value, span } => Ok(text_operand(value.clone(), span)),
+                e if verified(e) => Ok(At(e.span()).declassify(on_state(e)?, VERIFIED)),
                 e => on_state(e),
             };
             let result = Expr::Call {

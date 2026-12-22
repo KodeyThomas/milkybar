@@ -38,6 +38,7 @@ Assert what the case expects, on the interpreter and the VM if the program runs.
 | group | [milkybar-lang/tests/preview_group.rs](../../crates/milkybar-lang/tests/preview_group.rs) |
 | hashes | [milkybar-lang/tests/preview_hash.rs](../../crates/milkybar-lang/tests/preview_hash.rs) |
 | digests | [milkybar-proto/tests/hash.rs](../../crates/milkybar-proto/tests/hash.rs), every session on the interpreter and on the VM under two profiles |
+| keys | [milkybar-proto/tests/asymmetric.rs](../../crates/milkybar-proto/tests/asymmetric.rs), every session on the interpreter and on the VM under two profiles |
 | generics | [milkybar-lang/tests/generics.rs](../../crates/milkybar-lang/tests/generics.rs) |
 | traits | [milkybar-lang/tests/traits.rs](../../crates/milkybar-lang/tests/traits.rs) |
 | dispatch | [milkybar-proto/tests/traits.rs](../../crates/milkybar-proto/tests/traits.rs), every test and session on the interpreter and on the VM |
@@ -151,6 +152,9 @@ Assert what the case expects, on the interpreter and the VM if the program runs.
 | C132 | digests `c132_a_join_is_one_operand` | The `M.Key` |
 | C133 | digests `c133_a_scalar_digest_joins_two_counters` | |
 | C134 | hashes `c134_a_scalar_needs_a_group_and_a_test_has_no_suite` | |
+| C141 | keys `c141_both_schemes_sign_the_message_of_the_specification` | |
+| C142 | keys `c142_both_ends_derive_the_key_of_the_specification`, keys `c142_a_zero_ciphertext_or_key_rejects_the_entry_at_the_operation` | |
+| C143 | cli `c143_a_scheme_without_an_implementation_passes_only_check` | `scan`, in which no ECDSA goal is `HOLDS` |
 | C146 | typed `c146_every_signed_width_has_the_same_edges_in_constants_and_at_run_time` | |
 | C147 | typed `c147_a_signed_integer_is_its_twos_complement_in_messages_and_state`, typed `c147_every_payload_of_the_right_length_is_a_signed_value`, setup `a_signed_draw_is_the_signed_value_of_its_bytes`, cli `c147_signed_integers_pass_through_all_four_commands` | |
 | C148 | typed `c148_a_field_draw_reduces_sixteen_more_bytes_than_its_encoding`, draws `c148_a_seeded_run_gives_each_draw_the_next_bytes_that_it_reads` | |
@@ -192,8 +196,7 @@ A case is listed once, at the first thing it needs. The stages are those of the 
 | State and effects | B5, R1 State | C10, C17, C18, C20–C23, C26, C144, C145 |
 | Handlers | B7 | C14, C24, C40, C84, C100 |
 | Role families | B8, B9 | C47–C52, C80–C83, C85–C89 |
-| Scan of a unified root | R1 Scan | C109, C113, C114, C119–C122, C124 |
+| Scan of a unified root | R1 Scan | C109, C113, C114, C119–C122, C124, C143 |
 | Timed goals | R1 Timed | C125–C129 |
 | Helpers | R1 | C108 |
 | Symmetric | R1 | C107, C132, C135–C140 |
-| Asymmetric | R1 | C141–C143 |

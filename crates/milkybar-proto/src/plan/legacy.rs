@@ -18,11 +18,8 @@ pub struct Legacy<'p> {
 }
 
 pub fn translate(proto: &Protocol) -> Res<Legacy<'_>> {
-    let declaration = (proto.prims.iter().map(|d| d.span))
-        .chain(proto.psks.iter().map(|d| d.span))
-        .next();
-    if let Some(span) = declaration {
-        return reject("a declared primitive has no protocol plan yet", span);
+    if let Some(psk) = proto.psks.first() {
+        return reject("a `psk` has no protocol plan yet", psk.span);
     }
     let roles = proto.roles.iter().map(|r| r.name.name.clone()).collect();
     let mut translator = Translator {

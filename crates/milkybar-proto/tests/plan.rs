@@ -266,8 +266,9 @@ fn preview_entry_boundaries_match_the_generator() {
     }
 }
 
-fn declares(proto: &Protocol) -> bool {
-    !(proto.prims.is_empty() && proto.psks.is_empty())
+fn declares_only_schemes_of_the_vm(proto: &Protocol) -> bool {
+    let absent = ["ecdsa_secp256k1", "ml_kem_512", "ml_kem_768", "ml_kem_1024"];
+    (proto.prims.iter()).all(|prim| !absent.contains(&prim.scheme.name.as_str()))
 }
 
 #[test]
@@ -277,14 +278,20 @@ fn legacy_plans_match_the_generator_or_are_unsupported() {
         let plan = match translate(proto) {
             Ok(plan) => plan,
             Err(d) => {
-                assert!(declares(proto), "{name}: {}", d.message);
+                assert!(!proto.psks.is_empty(), "{name}: {}", d.message);
                 assert_eq!(d.code, milkybar_core::codes::NOT_COMPILABLE);
                 continue;
             }
         };
-        assert!(!declares(proto), "{name}");
+        assert!(proto.psks.is_empty(), "{name}");
+        let generation = generate(proto);
+        if !declares_only_schemes_of_the_vm(proto) {
+            let refused = generation.expect_err(name);
+            assert_eq!(refused.code, milkybar_core::codes::NOT_COMPILABLE);
+            continue;
+        }
         translated += 1;
-        let g = generate(proto).unwrap_or_else(|d| panic!("{name}: {}", d.message));
+        let g = generation.unwrap_or_else(|d| panic!("{name}: {}", d.message));
         assert_eq!(planned(&plan.sequence), generated(&g), "{name}");
         assert_eq!(plan.goals.len(), g.goals.len(), "{name}");
         assert_eq!(plan.threat.is_some(), g.threat.is_some(), "{name}");
