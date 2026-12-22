@@ -218,15 +218,17 @@ fn a_unified_scan_prints_what_a_legacy_scan_prints() {
 #[test]
 fn c120_secrecy_judges_what_a_role_binds_whether_or_not_it_is_sent() {
     let source = "protocol P {
-    role A {}
+    role A { secret x = random(Bytes<32>); }
     role B {}
     step s { A { public p = random(Bytes<32>); let q = random(Bytes<32>); } }
     goal secrecy A.p;
     goal secrecy A.q;
+    goal secrecy A.x forward;
 }
 ";
     let scan = Scan::unified(source, &[]);
-    assert_eq!(scan.kinds(), ["VIOLATED", "HOLDS"], "{}", scan.stdout);
+    let expected = ["VIOLATED", "HOLDS", "VIOLATED"];
+    assert_eq!(scan.kinds(), expected, "{}", scan.stdout);
     assert_eq!(scan.code, Some(2));
     let path = temp_path("scan", "secrecy.mb");
     std::fs::write(&path, source).unwrap();
@@ -476,4 +478,116 @@ fn c113_c114_the_converted_shapes_keep_their_verdicts() {
     let scan = Scan::unified(&without, &[]);
     assert_eq!((scan.code, &scan.stdout[..]), (Some(1), ""));
     assert!(scan.stderr.starts_with("error[M0802]"), "{}", scan.stderr);
+}
+
+fn example(name: &str, expected: &[&str], exit: i32) {
+    let scan = Scan::of(&[&format!("examples/{name}.mb"), "--unified"]);
+    assert_eq!(scan.kinds(), expected, "{name}: {}", scan.stderr);
+    assert_eq!(scan.code, Some(exit), "{name}");
+}
+
+#[test]
+fn c125_a_timed_compromise_takes_effect_after_its_step() {
+    let verdicts = ["VIOLATED", "HOLDS", "HOLDS", "VACUOUS"];
+    example("timed/corrupt_after", &verdicts, 2);
+    for (setting, expected) in [
+        ("corrupt B after step s;", "HOLDS"),
+        ("leak B.z after step s;", "VIOLATED"),
+    ] {
+        let source = format!(
+            "protocol Later {{
+    group G = Ristretto255;
+    role A {{}}
+    role B {{}}
+    step s {{ B {{ let y = random(Scalar); }} B -> A: y; }}
+    step t {{ B {{ let z = random(Scalar); }} }}
+    threat {{ sessions A = 2, B = 2; network passive; {setting} }}
+    goal secrecy B.z;
+}}
+"
+        );
+        let scan = Scan::unified(&source, &[]);
+        assert_eq!(scan.kinds(), [expected], "{setting}: {}", scan.stdout);
+    }
+}
+
+const REKEY: &str = r#"protocol Rekey {
+    group G = Ristretto255;
+
+    role Alice { knows Bob.B; }
+    role Bob {
+        secret b = random(Scalar);
+        public B = b * G;
+    }
+
+    step first {
+        Bob { secret y = random(Scalar); let Y = y * G; }
+        Bob -> Alice: Y;
+        Alice { secret x1 = random(Scalar); let X1 = x1 * G; }
+        Alice -> Bob: X1;
+    }
+    step second {
+        Alice {
+            secret x2 = random(Scalar);
+            let X2 = x2 * G;
+            let old = hash("old", x1 * Y);
+            let new = hash("new", x2 * Y);
+            let fixed = hash("fixed", x2 * B);
+        }
+        Alice -> Bob: X2;
+    }
+
+    threat { network passive; }
+
+    goal secrecy Alice.new;
+    goal secrecy Alice.new forward;
+    goal secrecy Alice.fixed forward;
+    goal secrecy Alice.new forward after step first;
+    goal secrecy Alice.new healing after step first;
+    goal secrecy Alice.old healing after step first;
+}
+"#;
+
+#[test]
+fn c126_rekey_and_its_changes_have_the_verdicts_of_j10() {
+    let expected = ["HOLDS", "HOLDS", "VIOLATED", "HOLDS", "HOLDS", "VIOLATED"];
+    let scan = Scan::unified(REKEY, &[]);
+    assert_eq!(scan.kinds(), expected, "{}", scan.stdout);
+    for (settings, expected) in [
+        ("network active;", "VIOLATED"),
+        ("network passive; corrupt Bob after step first;", "VIOLATED"),
+        ("network passive; corrupt Alice;", "VACUOUS"),
+    ] {
+        let scan = Scan::unified(&REKEY.replace("network passive;", settings), &[]);
+        assert_eq!(scan.kinds(), [expected; 6], "{settings}: {}", scan.stdout);
+    }
+    example("timed/forward_secrecy", &["HOLDS", "HOLDS", "VIOLATED"], 2);
+    example("timed/healing", &["HOLDS", "VIOLATED"], 2);
+}
+
+#[test]
+fn c128_a_delivery_after_the_compromise_leaves_a_goal_unknown() {
+    let source = "protocol Sends {
+    group G = Ristretto255;
+    role A {}
+    role B {}
+    step s0 { A { let t = random(Scalar); let u = random(Scalar); } A -> B: u; }
+    step s1 { A { let v = random(Scalar); } A -> B: v; }
+    threat { network active; }
+    goal secrecy A.t forward;
+    goal secrecy A.t forward after step s0;
+    goal secrecy A.t forward after step s1;
+}
+";
+    let scan = Scan::unified(source, &[]);
+    assert_eq!(scan.kinds(), ["HOLDS", "UNKNOWN", "HOLDS"]);
+    let passive = Scan::unified(&source.replace("active", "passive"), &[]);
+    assert_eq!(passive.kinds(), ["HOLDS"; 3]);
+}
+
+#[test]
+fn c129_healing_is_unknown_when_sessions_overlap() {
+    let settings = "sessions Alice = 2, Bob = 2; network active; interleave;";
+    let scan = Scan::unified(&REKEY.replace("network passive;", settings), &[]);
+    assert_eq!(scan.kinds()[4..], ["UNKNOWN"; 2], "{}", scan.stdout);
 }

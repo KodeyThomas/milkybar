@@ -1,0 +1,58 @@
+// Ground truth (derived by hand):
+//   Alice and Bob hold long-term keys sa, sb (public SA, SB, imported through
+//   `knows`) and draw ephemeral keys x, y in step `exchange`, the only step
+//   that sends. Both derive two keys in step `derive`:
+//     k_eph    = H("eph", x*Y)   = H("eph", x*y*G)
+//     k_static = H("static", sa*SB) = H("static", sa*sb*G)
+//   The network is passive, so the attacker sees X = x*G and Y = y*G only.
+//   secrecy Alice.k_eph: HOLDS, x*y*G is not derivable from X, Y.
+//   secrecy Alice.k_eph forward after step exchange: HOLDS. Every long-term
+//     key (sa, sb) is revealed once `exchange` has run; the ephemerals x, y
+//     are not long-term, so x*y*G stays underivable.
+//   secrecy Alice.k_static forward after step exchange: VIOLATED. With sa
+//     revealed, sa*SB is computable, so the key is recomputable.
+// Expected milkybar: HOLDS, HOLDS, VIOLATED.
+protocol ForwardSecrecy {
+    group G = Ristretto255;
+
+    role Alice {
+        secret sa = random(Scalar);
+        public SA = sa * G;
+        knows Bob.SB;
+    }
+
+    role Bob {
+        secret sb = random(Scalar);
+        public SB = sb * G;
+        knows Alice.SA;
+    }
+
+    step exchange {
+        Alice { let x = random(Scalar); let X = x * G; }
+        Bob { let y = random(Scalar); let Y = y * G; }
+        Alice -> Bob: X;
+        Bob -> Alice: Y;
+    }
+
+    step derive {
+        Alice {
+            let k_eph = hash("eph", x * Y);
+            let k_static = hash("static", sa * SB);
+        }
+        Bob {
+            let k_eph_b = hash("eph", y * X);
+            let k_static_b = hash("static", sb * SA);
+        }
+    }
+
+    verify {
+        assert Alice.k_eph == Bob.k_eph_b;
+        assert Alice.k_static == Bob.k_static_b;
+    }
+
+    threat { network passive; }
+
+    goal secrecy Alice.k_eph;
+    goal secrecy Alice.k_eph forward after step exchange;
+    goal secrecy Alice.k_static forward after step exchange;
+}

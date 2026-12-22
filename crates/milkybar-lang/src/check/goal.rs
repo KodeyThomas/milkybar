@@ -1,6 +1,6 @@
 use super::{Checker, Scope};
 use crate::constant::Size;
-use crate::preview::{Claim, Goal, HeldValue, Name, Protocol, Threat};
+use crate::preview::{Claim, Compromise, Goal, HeldValue, Name, Protocol, Step, Threat};
 use crate::span::Diagnostic;
 use crate::types::Type;
 use crate::{ast, codes, ir};
@@ -20,11 +20,45 @@ impl<N: Size> Checker<'_, N> {
         for role in threat.sessions.iter().map(|(role, _)| role) {
             self.role_id(protocol, role);
         }
-        for role in &threat.corrupt {
-            self.role_id(protocol, role);
+        for corrupt in &threat.corrupt {
+            for role in &corrupt.roles {
+                self.role_id(protocol, role);
+            }
+            self.check_step_name(protocol, corrupt.after_step.as_ref());
         }
         for leak in &threat.leaks {
             self.check_held(protocol, &leak.value, scopes);
+            self.check_step_name(protocol, leak.after_step.as_ref());
+        }
+    }
+
+    pub(super) fn check_healing_after(
+        &mut self,
+        protocol: &Source,
+        step: &Step<ast::Stmt, ast::Type>,
+        scopes: &[Scope<N>],
+    ) {
+        for goal in &protocol.goals {
+            let Claim::Secrecy {
+                value: HeldValue { role, value },
+                compromise: Some(Compromise::Healing { after_step }),
+            } = &goal.claim
+            else {
+                continue;
+            };
+            let mut holders = protocol.roles.iter().zip(scopes);
+            if after_step.text == step.name
+                && holders
+                    .any(|(r, scope)| r.name == role.text && scope.lookup(&value.text).is_some())
+            {
+                let message = format!(
+                    "`{}` already holds `{}` when step `{}` ends, so the corruption reveals it",
+                    role.text, value.text, step.name
+                );
+                let help = "a `healing` goal is about a value bound only after its step";
+                self.errors
+                    .push(uncheckable(message, value).with_help(help));
+            }
         }
     }
 
@@ -36,9 +70,14 @@ impl<N: Size> Checker<'_, N> {
         all_roles: &mut Scope<N>,
     ) -> Option<Goal<ir::Stmt<N>>> {
         let claim = match &goal.claim {
-            Claim::Secrecy(value) => {
+            Claim::Secrecy { value, compromise } => {
                 self.check_held(protocol, value, scopes);
-                Claim::Secrecy(value.clone())
+                let after_step = compromise.as_ref().and_then(Compromise::after_step);
+                self.check_step_name(protocol, after_step);
+                Claim::Secrecy {
+                    value: value.clone(),
+                    compromise: compromise.clone(),
+                }
             }
             Claim::ZeroKnowledge(value) => {
                 self.check_held(protocol, value, scopes);
@@ -102,6 +141,15 @@ impl<N: Size> Checker<'_, N> {
             self.errors.push(unknown(message, role));
         }
         id
+    }
+
+    fn check_step_name(&mut self, protocol: &Source, step: Option<&Name>) {
+        if let Some(step) = step
+            && protocol.steps.iter().all(|s| s.name != step.text)
+        {
+            let message = format!("unknown step `{}`", step.text);
+            self.errors.push(unknown(message, step));
+        }
     }
 
     fn check_accepting(&mut self, protocol: &Source, role: &Name) -> Option<usize> {

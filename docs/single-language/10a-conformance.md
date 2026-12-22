@@ -43,6 +43,7 @@ Assert what the case expects, on the interpreter and the VM if the program runs.
 | generics | [milkybar-lang/tests/generics.rs](../../crates/milkybar-lang/tests/generics.rs) |
 | traits | [milkybar-lang/tests/traits.rs](../../crates/milkybar-lang/tests/traits.rs) |
 | dispatch | [milkybar-proto/tests/traits.rs](../../crates/milkybar-proto/tests/traits.rs), every test and session on the interpreter and on the VM |
+| linear | [milkybar-proto/tests/linear.rs](../../crates/milkybar-proto/tests/linear.rs), every test and session on the interpreter and on the VM |
 | rational | [milkybar-proto/tests/rational.rs](../../crates/milkybar-proto/tests/rational.rs), every test on the interpreter and on the VM |
 | polynomial | [milkybar-proto/tests/polynomial.rs](../../crates/milkybar-proto/tests/polynomial.rs), every test and session on the interpreter and on the VM |
 | residue | [milkybar-proto/tests/residue.rs](../../crates/milkybar-proto/tests/residue.rs), every test and session on the interpreter and on the VM |
@@ -98,12 +99,15 @@ Assert what the case expects, on the interpreter and the VM if the program runs.
 | C30 | rational `c30_a_fraction_has_one_form` | |
 | C31 | rational `c31_a_result_is_exact_whatever_width_it_needs` | |
 | C32 | dispatch `c13_c32_one_sum_serves_every_implementation` | |
+| C33 | linear `c33_a_matrix_applies_to_a_vector_with_one_coordinate_for_each_column` | |
+| C34 | linear `c34_an_empty_sum_is_zero_and_an_empty_shape_has_no_cells` | |
 | C35 | polynomial `c35_a_polynomial_has_a_value_and_at_most_one_degree` | |
 | C36 | polynomial `c36_a_product_has_room_for_every_coefficient` | |
 | C37 | cli `c37_excluded_inputs_count_towards_the_case_limit` (both engines) | |
 | C38 | cli `c38_without_its_filter_the_property_traps_at_sixteen` (both engines) | |
 | C39 | cli `c39_an_interface_property_covers_every_value_of_a_field` (both engines) | |
 | C41 | variants `c41_a_match_without_an_arm_names_the_variant` | |
+| C42 | cli `c42_a_wrong_shape_names_both_dimensions_and_the_matrix` | |
 | C43 | wide `c43_a_native_width_is_an_alias_and_other_widths_are_checked`, cli `c43_c44_c46_wide_integers_pass_through_all_four_commands` | |
 | C44 | wide `c44_a_cast_keeps_the_value_or_traps`, typed `c44_a_wide_integer_is_its_twos_complement_in_messages_and_state`, cli `c43_c44_c46_wide_integers_pass_through_all_four_commands` | |
 | C45 | wide `c45_the_profile_limits_the_width`, cli `c45_the_profile_decides_the_widest_integer` | |
@@ -128,7 +132,7 @@ Assert what the case expects, on the interpreter and the VM if the program runs.
 | C74 | wide `c74_a_named_field_may_have_a_modulus_above_256_bits`, wide `a_wide_modulus_needs_evidence_and_room` (the limit), cli `c45_the_profile_decides_the_widest_integer` (the limit), typed `c74_c77_a_wide_field_value_has_one_encoding`, residue `c74_a_result_is_exact_whatever_width_it_needs`, residue `c74_the_profile_limits_the_modulus_and_no_product_needs_more`, residue `c74_c77_a_residue_has_one_encoding` | |
 | C75 | residue `c75_values_of_two_runtime_moduli_do_not_mix` | |
 | C76 | quotient `c76_bytes_of_gf_256_have_an_inverse_and_not_every_modulus_gives_a_field` | |
-| C77 | typed `c77_a_field_value_has_one_encoding`, typed `c74_c77_a_wide_field_value_has_one_encoding`, residue `c74_c77_a_residue_has_one_encoding`, polynomial `c77_a_polynomial_is_its_coefficients_in_ascending_power`, quotient `c77_a_binary_element_is_its_stored_integer` | The row for fractions |
+| C77 | typed `c77_a_field_value_has_one_encoding`, typed `c74_c77_a_wide_field_value_has_one_encoding`, residue `c74_c77_a_residue_has_one_encoding`, linear `c77_a_message_holds_the_elements_in_row_major_order`, polynomial `c77_a_polynomial_is_its_coefficients_in_ascending_power`, quotient `c77_a_binary_element_is_its_stored_integer` | The row for fractions |
 | C79 | quotient `c79_ring_lwe_recovers_the_bits_and_sends_eight_bytes` | The call of `Ciphertext::encode`, which needs `Codec` |
 | C83 | slots `c83_an_asserting_receiver_rejects_a_duplicate_and_a_tolerating_one_keeps_the_first` (two steps of a sequential role, with the member index in a message), state `c83_a_persistent_slot_is_set_by_its_index` (two sessions) | Handlers and the sender index of a role family |
 | C90 | labels `c90_a_label_in_every_position_reaches_the_program`, labels `both_frontends_report_the_same_misplaced_labels_and_reasons` | |
@@ -160,11 +164,16 @@ Assert what the case expects, on the interpreter and the VM if the program runs.
 | C117 | goals `c117_every_name_is_resolved_without_a_scan` | |
 | C118 | goals `c118_a_goal_that_cannot_be_checked_is_an_error_of_check` | |
 | C119 | engine `c119_the_engine_input_of_login_has_the_verdicts_of_j7`, scan `c119_login_and_its_changes_have_the_verdicts_of_j7` | |
-| C120 | scan `c120_secrecy_judges_what_a_role_binds_whether_or_not_it_is_sent` | `forward` |
+| C120 | scan `c120_secrecy_judges_what_a_role_binds_whether_or_not_it_is_sent` | |
 | C121 | scan `c121_an_agreement_with_a_peer_of_fewer_sessions_never_holds` | Notice, which needs `mac` and `psk` |
 | C122 | goals `c122_the_condition_of_never_follows_the_global_check`, engine `c122_a_goal_without_an_analysis_leaves_the_others_their_verdicts`, scan `c122_a_goal_without_an_analysis_is_unsupported_and_keeps_its_place` | |
 | C123 | releases `c123_a_role_without_a_session_count_has_the_largest_one` | |
 | C124 | cli `c124_goals_change_no_run_and_a_build_records_them`, scan `c124_a_protocol_without_goals_gets_no_verdict_and_no_success` | |
+| C125 | engine `c125_a_timed_corruption_reveals_what_the_role_held`, scan `c125_a_timed_compromise_takes_effect_after_its_step` | |
+| C126 | engine `c126_the_engine_input_of_rekey_has_the_verdicts_of_j10`, scan `c126_rekey_and_its_changes_have_the_verdicts_of_j10` | |
+| C127 | goals `c127_a_value_held_before_the_corruption_cannot_heal` | |
+| C128 | engine `c128_a_delivery_after_the_moment_leaves_a_goal_undecided`, scan `c128_a_delivery_after_the_compromise_leaves_a_goal_unknown` | |
+| C129 | engine `c129_healing_is_undecided_when_sessions_overlap`, cli `a_build_refuses_a_declaration_that_its_manifest_cannot_record`, scan `c129_healing_is_unknown_when_sessions_overlap` | |
 | C130 | digests `c130_the_suite_of_a_protocol_gives_its_digest` | |
 | C131 | hashes `c131_a_wrong_call_or_declaration_is_an_error_at_the_part_at_fault` | |
 | C132 | digests `c132_a_join_is_one_operand` | The `M.Key` |
@@ -206,12 +215,10 @@ A case is listed once, at the first thing it needs. The stages are those of the 
 | Waits for | Stage | Cases |
 |---|---|---|
 | Rational numbers | A8 | C77 |
-| Vectors and matrices | A9 | C33, C34, C42 |
 | Groups and pairings | A13 | C65, C68, C71–C73, C78, C79 |
 | Role helpers | B5 | C20–C23, C26 |
 | Handlers | B7 | C14, C24, C40, C84, C100 |
 | Role families | B8, B9 | C47–C52, C80–C83, C85–C89 |
-| Timed goals | R1 Timed | C120, C125–C129 |
 | Helpers | R1 | C108 |
 | Symmetric | R1 | C107, C121, C132, C135–C140, C145 |
 | Asymmetric | R1 | C141–C143 |
