@@ -531,6 +531,7 @@ impl Gen<'_> {
                 outbox: Vec::new(),
                 outbox_len: 0,
                 draws: Vec::new(),
+                on_demand: None,
             },
             ops: Vec::new(),
             sealed: false,

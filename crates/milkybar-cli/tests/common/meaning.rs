@@ -44,7 +44,9 @@ pub fn schedule<C>(sequence: &Sequence<C>) -> Schedule {
         messages: (sequence.messages.iter())
             .map(|m| (m.step.clone(), m.reveal, ends(m.source), ends(m.target)))
             .collect(),
-        draws: sequence.draws.iter().map(|&draw| ends(draw)).collect(),
+        draws: (sequence.draws.iter())
+            .map(|drawn| ends(drawn.binding().unwrap()))
+            .collect(),
     }
 }
 

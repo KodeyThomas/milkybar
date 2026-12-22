@@ -18,6 +18,7 @@ use std::sync::Arc;
 use crate::ast::{self, BinOp, UnOp};
 use crate::codes;
 use crate::constant::{NormalForm, Size};
+use crate::draws;
 use crate::field;
 use crate::int::IntType;
 use crate::integer::Integer;
@@ -150,7 +151,7 @@ fn const_operand_type<N: From<u64>>(v: &ConstValue) -> Option<Type<N>> {
     }
 }
 
-fn const_integer<N: From<u64>>(v: &ConstValue) -> Option<(Integer, Type<N>)> {
+pub(crate) fn const_integer<N: From<u64>>(v: &ConstValue) -> Option<(Integer, Type<N>)> {
     match v {
         ConstValue::Int(x, int) => Some((int.value(*x), (*int).into())),
         ConstValue::Wide(wide, int) => {
@@ -2377,9 +2378,11 @@ impl<'a, N: Size> Checker<'a, N> {
                         Local::Declare(declaration) => self
                             .check_declaration(declaration, scope, edges)
                             .map(Local::Declare),
-                        Local::Compute(stmt) => self
-                            .check_stmt(stmt, &Type::Unit, scope, edges)
-                            .map(Local::Compute),
+                        Local::Compute(stmt) => {
+                            let stmt = self.check_stmt(stmt, &Type::Unit, scope, edges)?;
+                            self.check_draw_bounds(&stmt);
+                            Some(Local::Compute(stmt))
+                        }
                     })
                     .collect();
                 Some(Action::Block(RoleBlock {
@@ -2904,6 +2907,21 @@ impl<'a, N: Size> Checker<'a, N> {
                 let error = no_arguments(&format!("`{name}`"), type_args, *span);
                 self.errors.push(error);
                 return None;
+            }
+            ast::Expr::Call {
+                name, args, span, ..
+            } if name == draws::RANDOM => {
+                let [ast::Expr::Cast { ty, span: at, .. }] = &args[..] else {
+                    return None;
+                };
+                let (ret, _) = self.resolve_declared(ty, *at)?;
+                self.check_drawn(&ret, *at);
+                ir::Expr::Call {
+                    name: name.as_str().into(),
+                    args: Vec::new(),
+                    ret,
+                    span: *span,
+                }
             }
             ast::Expr::Call {
                 name, args, span, ..

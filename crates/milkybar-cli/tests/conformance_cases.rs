@@ -13,7 +13,7 @@ const PAGE: &str = "10a-conformance.md";
 
 const SCAN: &str = "Scan of a unified root";
 
-const REFUSED: [(&str, &str, &str, &str); 14] = [
+const REFUSED: [(&str, &str, &str, &str); 13] = [
     (
         "Properties over a field",
         "field F = 17u256; ",
@@ -22,7 +22,6 @@ const REFUSED: [(&str, &str, &str, &str); 14] = [
     ),
     ("Residues", "fn f(", "x: Residue<12>", ") {}"),
     ("Rational numbers", "fn f(", "x: Rational<i8>", ") {}"),
-    ("Polynomials", "fn f(", "x: Polynomial<u64, 3>", ") {}"),
     (
         "Quotient rings and binary fields",
         "",
