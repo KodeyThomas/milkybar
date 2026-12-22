@@ -15,6 +15,8 @@ This is the reference for implementing the unified language. It defines what a p
 | Mathematical libraries | [Supported domains](#supported-mathematical-domains), [rings and fractions](#rings-and-fractions), [linear algebra](#vectors-and-matrices), [polynomials](#polynomials) | C27–C36 |
 | Property coverage and composition | [Claims](#choose-the-scope-of-a-claim), [dispatch](#one-event-at-a-time), [diagnostics](#required-diagnostics) | C37–C42 |
 | Widths, role families, sampling and formats | [Draft 0.3 decisions](#draft-03-decisions) | C43–C62 |
+| Generics, operators, groups and encodings | [Constant parameters](#constant-parameters) to [canonical encodings](#canonical-encodings) | C63–C79 and [the three complete programs](#three-complete-programs) |
+| Participant indices and many-party protocols | [Identity](#which-participant-is-this) to [bounds](#bounds) | C80–C89 and both worked programs |
 
 ## Status
 
@@ -674,7 +676,7 @@ Avoid assuming that an array of bytes, a vector of numbers and a polynomial with
 
 ### Constant parameters
 
-**M12. Target.** A constant parameter has kind `usize` or `nat`. `usize` is the size of M10. `nat` is an exact nonnegative compile-time integer for moduli and similar numbers, of at most `max_integer_bits` bits under T8. Neither kind has storage or an encoding. In an ordinary expression a `usize` parameter has type `u64`. A `nat` parameter acts as an unsuffixed literal and requires an expected integer type.
+**M12. Target.** A constant parameter has kind `usize` or `nat`. `usize` is the size of M10. `nat` is an exact nonnegative compile-time integer for moduli and similar numbers, of at most `max_integer_bits` bits under T8. Neither kind has storage or an encoding. In an ordinary expression a `usize` constant has type `u64`. A `nat` constant acts as an unsuffixed literal and requires an expected integer type.
 
 ```ebnf
 generics  = "<", generic, { ",", generic }, ">" ;
@@ -692,7 +694,7 @@ constAtom = integer | path | ( "bit_len" | "word_bits" ), "(", constSum, ")"
 path      = id, { "::", id } ;
 ```
 
-M13 defines `bounds`. A path in a constant expression names a constant parameter, an associated constant or a module constant of unsigned integer type. The kind of the parameter decides whether a bare path is a type or a constant. Inside a type argument list, split `>>` and `>=` where a list closes. `bit_len(n)` is the number of bits needed to write n, with `bit_len(0) = 0`. `word_bits(n)` abbreviates `256 * ((bit_len(n - 1) + 255) / 256)`, the storage width for values below n.
+M13 defines `bounds`. A path in a constant expression names a constant parameter, an associated constant or a module constant of `usize` or unsigned integer type. The kind of the parameter decides whether a bare path is a type or a constant. Inside a type argument list, split `>>` and `>=` where a list closes. `bit_len(n)` is the number of bits needed to write n, with `bit_len(0) = 0`. `word_bits(n)` abbreviates `256 * ((bit_len(n - 1) + 255) / 256)`, the storage width for values below n.
 
 **Evaluate** over the exact integers. An intermediate result may be negative or larger than its kind allows. Only the final value is checked against the kind of the parameter or array length it supplies. The operands of `/`, `%` and `bit_len` must be nonnegative and a divisor must be nonzero.
 
@@ -950,7 +952,7 @@ pub trait Pairing {
 
 These belong to `std/algebra.mb`. The module also exports `multiply<T: Additive, const B: usize>(k: UInt<B>, x: T) -> T` and `power<T: Semiring, const B: usize>(x: T, k: UInt<B>) -> T`. They give the k-fold sum and product by B steps from the most significant bit. Each step doubles or squares the accumulator, combines it with x, then keeps the combination if the bit is one. They start at `zero` and `one`. The sequence of calls does not depend on k.
 
-Declare a group type `opaque` and check membership in every constructor. The language does not establish that the operations form a group, that its order is the scalar modulus or that the generator generates it. These are laws to test under M7. Implementing `Group` never extends the symbolic theory of `attack`. For a group outside the catalog in M21, report `UNSUPPORTED` under O2.
+Declare a group type `opaque` and check membership in every constructor. The language does not establish that the operations form a group, that its order is the scalar modulus or that the generator generates it. These are laws to test under M7. Implementing `Group` never extends the symbolic theory of `scan`. For a group outside the catalog in M21, report `UNSUPPORTED` under O2.
 
 The module `std/curve.mb` supplies short Weierstrass curves y² = x³ + ax + b over a field of characteristic other than 2 or 3.
 
@@ -1018,7 +1020,7 @@ field = [ "pub" ], "field", id, "=", constSum, [ "by", certificate ],
         [ "encoding", ( "big_endian" | "little_endian" ) ], ";" ;
 ```
 
-`certificate` is the existing braced form. A suffixed literal such as `17u256` is also accepted as the modulus. The `encoding` clause sets the byte order in M25 and defaults to big-endian. For an integer of any unsigned width, `F::new` returns `Option<F>` and rejects a noncanonical value, and `F::reduce` reduces it. `F::value` returns the canonical representative as `UInt<word_bits(F::MODULUS)>`. The existing built-in `pow` accepts an unsigned exponent of any width. At a role draw site outside M21, `random(F)` reads `SIZE + 16` bytes, where `SIZE` is given in M25. It interprets them in the byte order of the field and reduces modulo m.
+`certificate` is the existing braced form. A suffixed literal such as `17u256` is also accepted as the modulus. The `encoding` clause sets the byte order in M25 and defaults to big-endian. For an integer of any unsigned width, `F::new` returns `Option<F>` and rejects a noncanonical value, and `F::reduce` reduces it. `F::value` returns the canonical representative as `UInt<word_bits(F::MODULUS)>`. The existing built-in `pow` accepts an unsigned exponent of any width. At a role draw site outside M21, `random(F)` reads `SIZE + 16` bytes, where `SIZE` is given in M25. It interprets them in the byte order of the field and reduces modulo m. Since m is at most 2 to the power 8 · `SIZE`, the statistical distance from uniform is below 2⁻¹²⁸. This holds in sequential and event protocols. H15 says which bytes a draw gets in an event protocol.
 
 ```milkybar
 const M: UInt<512> = 115792089237316195423570985008687907853269984665640564039457584007913129639937;
@@ -1527,7 +1529,7 @@ With one Desk timeout at tick 7, replay emits one boolean and leaves both counte
 
 ### Which participant is this?
 
-**H10. Target.** A template may declare one formal `index name`. It is a constant `u64` holding the instance's position in its family, from zero. A singleton has index zero. It is readable in field initializers, handlers and role helpers without an effect. A handler written `from F[*] as name` binds the member index of the envelope's source as an immutable `u64` for that handler. Reject either name if it collides with a field, peer, import, parameter or visible module value.
+**H10. Target.** A template may declare one formal `index name`. It is an immutable `u64` holding the instance's position in its family, from zero. A singleton has index zero. It is readable in field initializers, handlers and role helpers without an effect. A handler written `from F[*] as name` binds the member index of the envelope's source as an immutable `u64` for that handler. Reject either name if it collides with a field, peer, import, parameter or visible module value.
 
 **The sender index is a claim, not an identity.** It is the source written on the envelope. For a supplied event the host or the adversary wrote it. Matching a route proves only that the named member exists. Neither H7 validation nor FIFO delivery authenticates a supplied event. H11 says what an author must add.
 
@@ -1657,7 +1659,7 @@ protocol Notice {
 
 ### Family sizes and thresholds
 
-**H13. Target.** A template is general in its `const` size parameters. It states their constraints in one `where` clause, a pure boolean constant expression over those parameters and module constants. `where` is part of composition. Evaluate it for every instance declaration in every build and execution mode, unlike a runtime contract under F2. A protocol fixes each size with a constant expression in the source. No invocation option changes it. Compare sizes as `usize` in a `where` clause or a type. Elsewhere in a role or verification body a size constant is a `u64` value, as M10 does for loop bounds.
+**H13. Target.** A template is general in its `const` size parameters. It states their constraints in one `where` clause, a pure boolean constant expression over those parameters and module constants. `where` is part of composition. Evaluate it for every instance declaration in every build and execution mode, unlike a runtime contract under F2. A protocol fixes each size with a constant expression in the source. No invocation option changes it. In a `where` clause or a type, sizes are exact integers under M12. Elsewhere in a role or verification body a size constant is a `u64` value, as M10 does for loop bounds.
 
 Check a composition in this order. Any failure is a source or profile error that allocates no state, consumes no draw and dispatches nothing.
 
@@ -1693,24 +1695,24 @@ A slot is empty exactly when it is `Option::None`. Assignment to a full slot is 
 
 ### Draws in handlers
 
-**H15. Target.** `random(T)` is legal as the complete initializer of a role-level binding or of a local binding in a handler body. It is invalid in a helper, an assertion, a larger expression, a verification block or a `where` clause. The drawn value is secret. Releasing it follows E3.
+**H15. Target.** In an event protocol `random(T)` is legal as the complete initializer of a role-level binding or of a local binding in a handler body. It is invalid in a helper, an assertion, a larger expression, a verification block or a `where` clause. The drawn value is secret. Releasing it follows E3.
 
-A run has one ordered stream of 64-byte draw slots. Each executed draw consumes the next whole slot, whatever its type, and derives its value from that slot alone. Setup draws come first, in the expansion order of H6 and then declaration order. Handler draws follow in dispatch order, then evaluation order within the entry. There is no stream per instance and no discarded candidate.
+A run has one ordered stream of 64-byte draw slots. Each executed draw consumes the next whole slots, only as many as hold the bytes its type needs, and derives its value from those slots alone. Setup draws come first, in the expansion order of H6 and then declaration order. Handler draws follow in dispatch order, then evaluation order within the entry. There is no stream per instance and no discarded candidate.
 
-| Type | Value taken from the slot |
+| Type | Value taken from the draw's slots |
 |---|---|
 | `bool` | Low bit of the first byte |
 | Fixed integer of B ≤ 512 bits | First B/8 bytes, decoded as in R6 |
 | `Bytes<N>` or `[u8; N]`, 1 ≤ N ≤ 64 | First N bytes |
-| Named field | All 64 bytes as an unsigned big-endian integer, reduced modulo the field's modulus |
+| Named field | First `SIZE + 16` bytes, converted as in M22 |
 | Distinct wrapper | The value for its underlying type |
 | Existing group and primitive types | Their established derivation from the start of the slot |
 
-Any other type is unsupported before execution. Draw its components separately. The field reduction differs from uniform by less than 2⁻²⁵⁶ because a modulus is below 2²⁵⁶.
+Any other type is unsupported before execution. Draw its components separately. Every draw takes one slot, except that a field with `SIZE` above 48, or a distinct wrapper of one, takes more. With `SIZE` 66 it takes two slots and uses their first 82 bytes.
 
-A seeded run starts one fresh `sha256-ctr-drbg-v1` stream (F7), separate from any property's. Slot k is its bytes 64k through 64k + 63. The replay record holds the generator ID and seed, or the consumed slots in order. It reveals every secret the run drew, so treat it as secret. Replaying with too few recorded slots stops the run as an exhausted resource. Never substitute a default.
+A seeded run starts one fresh `sha256-ctr-drbg-v1` stream (F7), separate from any property's. Slot k is its bytes 64k through 64k + 63. The replay record holds the generator ID and seed, or the consumed slots in order. It reveals every secret the run drew, so treat it as secret. A draw with too few recorded slots left consumes none and stops the run as an exhausted resource. Never substitute a default.
 
-A handler that later rejects or traps keeps the slots of the draws it executed consumed. Its drawn values are discarded with its pending state and never published. Draws after the failing point were not executed and consume nothing. An unmatched event or invalid payload consumes nothing. Interpreter and VM must report the same consumed count for every entry, including failed ones.
+A handler that later rejects or traps keeps the slots of the draws it executed consumed. Its drawn values are discarded with its pending state and never published. Draws after the failing point were not executed and consume nothing. An unmatched event or invalid payload consumes nothing. Interpreter and VM must report the same number of consumed slots for every entry, including failed ones.
 
 ```milkybar
 role Sampler {
@@ -1729,7 +1731,7 @@ role Sampler {
 }
 ```
 
-For the all-zero seed the first bytes of slots 0 through 4 are 44, 151, 147, 21 and 183. As other types slot 0 is `false`, 11,316 as a `u16` and 9 in the 17-element field.
+For the all-zero seed the first bytes of slots 0 through 4 are 44, 151, 147, 21 and 183. As other types slot 0 is `false`, 11,316 as a `u16` and 12 in the 17-element field. In the fields `Q` and `L` of M25, which differ only in byte order, it is 1,262 and 1,117.
 
 | Payloads in order | Slots consumed by each entry | Final state |
 |---|---|---|
@@ -1773,11 +1775,11 @@ For example, `role Worker[2] = CounterWorker(desk = Desk);` in a protocol that a
 | Per-sender slots | N options in each instance that declares them, within the profile's layout limits |
 | Setup imports | One value per member of the named family, copied once |
 | Messages staged by one entry | Static maximum, at most `max_entry_sends`. A send to `[*]` counts each destination |
-| Draws in one entry | Static maximum, at most `max_entry_draws`, 64 bytes each |
+| Draw slots in one entry | Static maximum, at most `max_entry_draws`, 64 bytes each. A draw counts every slot it takes under H15 |
 | Dispatches | The event limit L (H8) |
 | Recorded messages | At most L × the largest static send count |
 | Pending deliveries in FIFO | At most the supplied events plus the recorded messages |
-| Draw slots in a run | Setup draws plus L × the largest static draw count |
+| Draw slots in a run | Setup slots plus L × the largest static slot count |
 | Verification entries | Verification blocks × members of the named role |
 
 | Limit | Default | Researcher | Custom profile |
@@ -2376,5 +2378,7 @@ Use each case as a separate test. Unless stated otherwise each mutation starts f
 | Role composition | Static families, named peers, replay by default and opt-in FIFO | [H5–H9](#role-families-and-composition) | C47–C52 |
 | Sampling | Explicit uniform sampling with replacement, versioned replay and counted exclusions | [F6–F8](#reproducible-sampling) | C53–C56 |
 | Interchange | JSONL v2 for unified commands, build manifest v1 for new bundles, legacy readers retained | [O4–O6](#unified-diagnostic-stream) and [O7–O9](#persistent-artifact-compatibility) | C57–C62 |
+| Algebra | Constant parameters compared by normal form, traits with static dispatch, operators through interfaces, one canonical encoding per type | [M12–M26](#constant-parameters) | C63–C79 |
+| Many-party protocols | Own and sender indices, sends to a family, sizes fixed in the source, ordered draw slots and acceptance by `verify` | [H10–H18](#which-participant-is-this) | C80–C89 |
 
 These decisions define the proposed language and formats. The [implementation plan](README.md) tracks delivery separately.
