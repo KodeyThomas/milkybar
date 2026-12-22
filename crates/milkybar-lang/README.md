@@ -2366,14 +2366,39 @@ IR, with the path relative to the root's directory (`module::relative`), so the
 IR is the same in every checkout. Every module's tests are checked, but
 `program.tests` keeps the root's.
 Parameters form the scope outside the function body, so a body `let` may
-shadow one.
+shadow one. The linker follows every block, branch and loop with the names bound so
+far, because an IR name is all the checker sees: a local shadows a constant of its module
+(N3), and an unbound name of an imported module gets that module's prefix, so it cannot
+reach a constant of the root.
+
+Constants. `const` and `table` are visible throughout their module (N2) and, with `pub`,
+as `alias::NAME`. The checker therefore evaluates the constants of a mixed module in
+dependency order, where a legacy module may only use earlier ones, and a cycle is
+`L0210`.
+
+Statements. Functions, tests, properties and role blocks share `preview/parse/stmt.rs`:
+`let mut`, assignment to a variable, element or field, `if`, `for`, blocks and calls.
+`return` belongs to functions, where it may end any path; a function without a result
+returns `()`. Tests, properties and role blocks refuse it, since it would skip the
+assertions after it. `if`, `for`, `match`, `while` and `set` are not reserved words
+(L1), so `set = 1;` is an assignment. A name before `{` in a condition or a loop bound is
+a value; parenthesize a struct literal there.
 
 Role scopes. Each role has one session scope shared by its step blocks and
 `verify` blocks. A send copies the sender's type into a new binding in the
 receiver's scope; a second binding under the same name is an error.
 `Checked::protocol` is the root's protocol with typed statements, in source
-order; `milkybar_proto::plan` turns it into entries. `Checked::with_items` checks
+order; `milkybar_proto::plan` turns it into entries. Only a `let` directly in a role
+block joins the session scope, and only its role can assign to it. `Checked::with_items` checks
 those entries, given as `ast` nodes, together with the module's functions.
+
+Role bodies. `Protocol::setup` holds the items of all role bodies in the order they run.
+They are taken in declaration order. A `knows` whose owner has not yet bound the name
+holds back the rest of its role until the next pass, as in the legacy language. A
+pass without progress is a circular setup. `secret`, `public`, `nonce` and `knows` are
+words only before a name in a role; elsewhere they are ordinary names. `random(T)` is
+parsed as a draw where it is the complete initializer of a binding and is `L0464`
+anywhere else, unless the module declares a function `random`.
 
 Effects. `Function::rejects` is the first assertion that evaluating the
 function can reach in source order, directly or through calls, whether or not
@@ -2385,8 +2410,9 @@ Properties. `property name(x: T, ..) { .. }` takes the parameters of a function 
 body of a test, with at least one `assert`, and is checked as a function that returns
 `()`. It shares the module's item names, but nothing can call it. The root's properties
 are in `Checked::properties`, apart from `program.funcs`, so no other consumer meets
-them; `Checked::with_properties` adds them back as functions for the secrecy check and
-for evaluation. Those of imported modules are checked and dropped, as tests are.
+them; `Checked::with_properties` adds them back as functions for evaluation.
+`Checked::audited` also adds the tests and properties of imported modules, which nothing
+runs, for the secrecy check and the audit (E10, E11).
 
 `property::Domain` orders the inputs of a property (F3) and `Domain::enumerate` runs a
 callback on them, so the interpreter and the VM share the order, the counts and the case
@@ -2408,7 +2434,7 @@ once, and calls through an import that failed add no further diagnostics.
 
 Types and literals. `bool`, the integers `u8` to `u256`, arrays `[T; N]`, `struct` and
 `field` items are supported, with every operator, cast and bound that `check.rs`
-gives them. `N` is a literal, because a module cannot declare constants yet. A
+gives them. `N` is a constant expression. A
 struct belongs to its module like a function does: `alias::Name` needs `pub`, and an
 imported module may not expose a private struct in a `pub` item. Expressions come from
 the shared parser; types are read by `parser.rs` and number spellings by
@@ -2420,9 +2446,24 @@ and then an optional `encoding big_endian` or `encoding little_endian` (M22), wh
 sets the byte order of a value in a message. A field is a type of its module, like a
 struct, so two fields with one modulus stay distinct, also across modules. The operators
 and functions of §4.2 and §4.3 apply. `F::reduce` is resolved through the field, as is
-`alias::F::reduce`. The free ones, such as `inv` and `to_u256`, give way to a function
-of that name in an imported module, and the root cannot define one (L0202). `F::new` and
-`F::value` of M22 are `L0460`, as is a written `Checked<F>`.
+`alias::F::reduce`. `F::new` and `F::value` of M22 are `L0460`.
+
+Built-ins. The free functions of a field, `select`, `len`, `target_isa`, `declassify` and the
+`checked_*` and `saturating_*` functions are items of every module (X8), as is the type
+`Checked<T>`. A call by such a name is always the built-in. `preview/parse/builtin.rs`
+refuses (L0202) a function, constant, table, type, property, import alias or role helper
+with one of these names, in imported modules too, where the legacy language keeps an
+imported `len` or `inv`. Locals, parameters and structure fields may have the names.
+`random` and `reduce` are ordinary names. `len` is the only built-in allowed in a constant.
+
+Labels. `secret T`, `public T` and `declassify(e, "reason")` become the same `ast` nodes
+as in [the legacy language](#secrets-ws14-design), so `check.rs` places the labels and
+`secrecy.rs` follows them, over imports as inside one module. In a protocol a label in a type
+and a `declassify` are `L0460`: role bindings have their own `secret` and `public`
+declarations, and a role releases a value by calling a function. `secrecy::Unreleased`
+tells the protocol planner which expressions of a role hold a secret that a called function
+or a structure declares, and which ones a secret can steer. It ignores every `declassify`,
+because a release inside a function does not permit a send (E12).
 
 Any other type reports `L0460` at its own site and is still checked, so callers
 of a `bytes` parameter also see their mismatches. Other constructs outside the

@@ -252,6 +252,18 @@ struct Summary {
     leaves: Vec<Leaf>,
     sinks: Vec<BTreeMap<Site, Vec<String>>>,
     ret: Tree,
+    steered: bool,
+}
+
+impl Summary {
+    fn new(leaves: Vec<Leaf>, ret: Tree) -> Self {
+        Self {
+            leaves,
+            sinks: vec![BTreeMap::new(); BITS],
+            ret,
+            steered: false,
+        }
+    }
 }
 
 fn leaves_of(prog: &Program, ty: &Type, leaf: Leaf, out: &mut Vec<Leaf>) -> Tree {
@@ -284,13 +296,16 @@ struct Report {
     path: Vec<String>,
 }
 
+type Env = HashMap<String, Tree>;
+
 struct Cx<'a> {
     prog: &'a Program,
     sums: &'a [Summary],
     index: &'a HashMap<&'a str, usize>,
+    keep_released: bool,
     func: usize,
     hot: Mask,
-    env: HashMap<String, Tree>,
+    env: Env,
     types: HashMap<String, Type>,
     public: HashSet<String>,
     sum: Summary,
@@ -302,6 +317,7 @@ struct Cx<'a> {
 
 impl Cx<'_> {
     fn sink(&mut self, m: Mask, kind: Kind, at: Span) {
+        self.sum.steered |= m & SECRET != 0 && kind != Kind::Public;
         let site = Site {
             stmt: self.stmt,
             kind,
@@ -322,6 +338,7 @@ impl Cx<'_> {
 
     fn call(&mut self, name: &str, args: &[Tree], span: Span) -> Tree {
         let sums = self.sums;
+        self.sum.steered |= self.index.get(name).is_some_and(|&f| sums[f].steered);
         let all = args.iter().fold(0, |a, t| a | t.flat());
         if name == crate::TARGET_ISA {
             return Tree::Leaf(0);
@@ -353,6 +370,7 @@ impl Cx<'_> {
         for leaf in &callee.leaves {
             let m = map[leaf.bit];
             for (site, path) in &callee.sinks[leaf.bit] {
+                self.sum.steered |= m & SECRET != 0 && site.kind != Kind::Public;
                 let path: Vec<String> = std::iter::once(format!("{name}({})", leaf.name))
                     .chain(path.iter().cloned())
                     .collect();
@@ -500,7 +518,8 @@ impl Cx<'_> {
                         *span,
                     ));
                 }
-                shape(self.prog, &expr_type(value), t.map(&|_| 0))
+                let released = if self.keep_released { t } else { t.map(&|_| 0) };
+                shape(self.prog, &expr_type(value), released)
             }
         }
     }
@@ -641,9 +660,47 @@ struct Analysis<'a> {
     prog: &'a Program,
     sums: Vec<Summary>,
     index: HashMap<&'a str, usize>,
+    keep_released: bool,
 }
 
-impl Analysis<'_> {
+impl<'a> Analysis<'a> {
+    fn new(prog: &'a Program, keep_released: bool) -> Self {
+        let empty = Summary::new(Vec::new(), Tree::Leaf(0));
+        let functions = prog.funcs.iter().enumerate();
+        let mut analysis = Self {
+            prog,
+            sums: vec![empty; prog.funcs.len()],
+            index: functions.map(|(i, f)| (f.name.as_str(), i)).collect(),
+            keep_released,
+        };
+        loop {
+            let next: Vec<Summary> = (0..prog.funcs.len()).map(|f| analysis.run(f).sum).collect();
+            if next == analysis.sums {
+                return analysis;
+            }
+            analysis.sums = next;
+        }
+    }
+
+    fn cx(&self, func: usize, stmt: Pos, hot: Mask, env: Env, sum: Summary) -> Cx<'_> {
+        Cx {
+            prog: self.prog,
+            sums: &self.sums,
+            index: &self.index,
+            keep_released: self.keep_released,
+            func,
+            hot,
+            env,
+            types: HashMap::new(),
+            public: HashSet::new(),
+            sum,
+            stmt,
+            reports: Vec::new(),
+            warnings: Vec::new(),
+            declassified: Vec::new(),
+        }
+    }
+
     fn run(&self, func: usize) -> Cx<'_> {
         let prog = self.prog;
         let (params, body, labels, ret, span) = if let Some(f) = prog.funcs.get(func) {
@@ -679,27 +736,10 @@ impl Analysis<'_> {
         } else {
             0
         };
-        let blank = Summary {
-            leaves,
-            sinks: vec![BTreeMap::new(); BITS],
-            ret: shape(prog, &ret, Tree::Leaf(ret_secret)),
-        };
+        let blank = Summary::new(leaves, shape(prog, &ret, Tree::Leaf(ret_secret)));
         loop {
-            let mut cx = Cx {
-                prog,
-                sums: &self.sums,
-                index: &self.index,
-                func,
-                hot,
-                env: env.clone(),
-                types: types.clone(),
-                public: HashSet::new(),
-                sum: blank.clone(),
-                stmt: pos(span),
-                reports: Vec::new(),
-                warnings: Vec::new(),
-                declassified: Vec::new(),
-            };
+            let mut cx = self.cx(func, pos(span), hot, env.clone(), blank.clone());
+            cx.types.clone_from(&types);
             for &b in &public {
                 cx.sink(1 << b, Kind::Public, span);
             }
@@ -708,6 +748,36 @@ impl Analysis<'_> {
                 return cx;
             }
             env = cx.env;
+        }
+    }
+}
+
+/// Follows secrets through the expressions of a role as if no function released any.
+pub struct Unreleased<'a>(Analysis<'a>);
+
+/// What a secret reaches in an expression.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Reached {
+    pub value: bool,
+    /// Whether it reaches a branch, a trap or another sink, also inside a called function.
+    pub control: bool,
+}
+
+impl<'a> Unreleased<'a> {
+    pub fn new(prog: &'a Program) -> Self {
+        Self(Analysis::new(prog, true))
+    }
+
+    /// The reach of the variables `secret` and of every secret that a label in a type declares.
+    pub fn reach(&self, e: &Expr, secret: impl IntoIterator<Item = String>) -> Reached {
+        let secret = secret.into_iter();
+        let env = secret.map(|name| (name, Tree::Leaf(SECRET))).collect();
+        let sum = Summary::new(Vec::new(), Tree::Leaf(0));
+        let mut cx = (self.0).cx(usize::MAX, pos(e.span()), SECRET, env, sum);
+        let value = cx.expr(e).flat() & SECRET != 0;
+        Reached {
+            value,
+            control: cx.sum.steered,
         }
     }
 }
@@ -724,35 +794,21 @@ pub struct Audit {
     pub declassified: Vec<Declassified>,
 }
 
+/// Whether the result of `func` may be secret in a call whose unlabelled arguments are public.
+pub fn returns_secret(prog: &Program, func: &str) -> bool {
+    let analysis = Analysis::new(prog, false);
+    (analysis.index.get(func)).is_some_and(|&func| {
+        let cx = analysis.run(func);
+        cx.sum.ret.flat() & cx.hot != 0
+    })
+}
+
 pub fn check(prog: &Program) -> Vec<Diagnostic> {
     audit(prog).diagnostics
 }
 
 pub fn audit(prog: &Program) -> Audit {
-    let index: HashMap<&str, usize> = prog
-        .funcs
-        .iter()
-        .enumerate()
-        .map(|(i, f)| (f.name.as_str(), i))
-        .collect();
-    let mut a = Analysis {
-        prog,
-        sums: Vec::new(),
-        index,
-    };
-    let empty = Summary {
-        leaves: Vec::new(),
-        sinks: vec![BTreeMap::new(); BITS],
-        ret: Tree::Leaf(0),
-    };
-    a.sums = vec![empty; prog.funcs.len()];
-    loop {
-        let next: Vec<Summary> = (0..prog.funcs.len()).map(|f| a.run(f).sum).collect();
-        if next == a.sums {
-            break;
-        }
-        a.sums = next;
-    }
+    let a = Analysis::new(prog, false);
     let mut reports: BTreeMap<Pos, Report> = BTreeMap::new();
     let mut warnings = Vec::new();
     let mut declassified = Vec::new();

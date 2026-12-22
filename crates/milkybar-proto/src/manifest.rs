@@ -146,7 +146,7 @@ pub fn direct_to_json(direct: &Direct, a: &Artifacts, profile: &Profile) -> Resu
         protocol: direct.protocol.clone(),
         roles: direct.roles.clone(),
         messages: direct.messages.clone(),
-        draws: Vec::new(),
+        draws: direct.draws.clone(),
         schedule: direct.schedule.clone(),
         global_verify: None,
         asserts: Vec::new(),
@@ -167,7 +167,7 @@ pub fn direct_to_json(direct: &Direct, a: &Artifacts, profile: &Profile) -> Resu
         Some(Rejection {
             span: Span::new(site.span.start, site.span.end),
             kind: site.kind,
-            secret: false,
+            secret: direct.secret_checks.contains(&span),
         })
     };
     let root = direct.sources().paths().next().unwrap_or_default();
@@ -339,12 +339,16 @@ fn render(
             ("decode", m.ty.decode().into()),
         ])
     });
-    let draws = g.draws.iter().map(|d| {
+    let draws = g.draws.iter().enumerate().map(|(id, d)| {
+        let drawn = match direct {
+            Some(direct) => J::from(direct.drawn[id].name().as_ref()),
+            None => ty(d.ty),
+        };
         J::Obj(vec![
             ("role", d.role.as_str().into()),
             ("var", d.var.as_str().into()),
             ("step", d.step.as_deref().into()),
-            ("type", ty(d.ty)),
+            ("type", drawn),
         ])
     });
     let schedule = g

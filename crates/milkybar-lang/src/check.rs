@@ -1,4 +1,5 @@
 mod length;
+mod setup;
 
 use std::collections::{HashMap, HashSet};
 
@@ -7,7 +8,7 @@ use crate::codes;
 use crate::field;
 use crate::ir::{self, Builtin, ConstValue, FieldFn, IntFn};
 use crate::pretty::binop_str;
-use crate::preview::{Action, Protocol, Step, Verify};
+use crate::preview::{Action, Local, Protocol, RoleBlock, Send, Step, Verify};
 use crate::span::{Diagnostic, Span};
 use crate::types::{Bits, Label, Type};
 use crate::u256::U256;
@@ -37,10 +38,9 @@ pub fn check(ast: &ast::Program) -> Result<ir::Program, Vec<Diagnostic>> {
 
 pub(crate) fn check_mixed(
     ast: &ast::Program,
-    field_slots: &[usize],
-    protocols: &[Protocol<ast::Stmt>],
+    protocols: &[Protocol<ast::Stmt, ast::Type>],
 ) -> Result<(ir::Program, Vec<Protocol>), Vec<Diagnostic>> {
-    Checker::new(ast, field_slots).run(protocols)
+    Checker::new(ast, None).run(protocols)
 }
 
 pub(crate) fn check_ordered(
@@ -50,7 +50,7 @@ pub(crate) fn check_ordered(
     if !ast.imports.is_empty() {
         return Err(ast.imports.iter().map(unresolved_import).collect());
     }
-    let (program, _) = Checker::new(ast, slots).run(&[])?;
+    let (program, _) = Checker::new(ast, Some(slots)).run(&[])?;
     Ok(program)
 }
 
@@ -128,7 +128,7 @@ struct ExprFlow<'s> {
 
 struct Checker<'a> {
     ast: &'a ast::Program,
-    field_slots: &'a [usize],
+    field_slots: Option<&'a [usize]>,
     errors: Vec<Diagnostic>,
     warnings: Vec<Diagnostic>,
 
@@ -146,7 +146,7 @@ struct Checker<'a> {
     visible_consts: usize,
 
     settled: HashSet<Item>,
-    bad_length: bool,
+    unsettled: bool,
 
     fn_sigs: HashMap<String, (Vec<Type>, Type)>,
     fn_labels: HashMap<String, ir::Labels>,
@@ -161,7 +161,7 @@ struct Checker<'a> {
 }
 
 impl<'a> Checker<'a> {
-    fn new(ast: &'a ast::Program, field_slots: &'a [usize]) -> Self {
+    fn new(ast: &'a ast::Program, field_slots: Option<&'a [usize]>) -> Self {
         Self {
             ast,
             field_slots,
@@ -178,7 +178,7 @@ impl<'a> Checker<'a> {
             const_ids: HashMap::new(),
             visible_consts: usize::MAX,
             settled: HashSet::new(),
-            bad_length: false,
+            unsettled: false,
             fn_sigs: HashMap::new(),
             fn_labels: HashMap::new(),
             fn_spans: HashMap::new(),
@@ -191,15 +191,20 @@ impl<'a> Checker<'a> {
 
     fn run(
         mut self,
-        protocols: &[Protocol<ast::Stmt>],
+        protocols: &[Protocol<ast::Stmt, ast::Type>],
     ) -> Result<(ir::Program, Vec<Protocol>), Vec<Diagnostic>> {
         self.declare_items();
-        if self.bad_length {
+        if self.unsettled {
             return Err(self.errors);
         }
         self.check_struct_cycles();
-        self.eval_consts();
-        if self.bad_length {
+        match self.field_slots {
+            Some(slots) => self.eval_consts(slots),
+            None => self.eval_consts_by_need(),
+        }
+        let ids = &self.const_ids;
+        self.consts.sort_by_key(|c| ids.get(&c.name).copied());
+        if self.unsettled {
             return Err(self.errors);
         }
         let funcs = self.check_functions();
@@ -259,7 +264,7 @@ impl<'a> Checker<'a> {
             self.const_ids.entry(c.name.clone()).or_insert(k);
         }
         self.settle_lengths();
-        if self.bad_length {
+        if self.unsettled {
             return;
         }
         for id in 0..self.struct_decls.len() {
@@ -821,8 +826,8 @@ impl<'a> Checker<'a> {
         })
     }
 
-    fn eval_consts(&mut self) {
-        let mut fields = self.field_slots.iter().enumerate().peekable();
+    fn eval_consts(&mut self, slots: &[usize]) {
+        let mut fields = slots.iter().enumerate().peekable();
         for k in 0..self.ast.consts.len() {
             while let Some((f, _)) = fields.next_if(|&(_, &slot)| slot <= k) {
                 self.settle(Item::Field(f));
@@ -832,8 +837,6 @@ impl<'a> Checker<'a> {
         for (f, _) in fields {
             self.settle(Item::Field(f));
         }
-        let ids = &self.const_ids;
-        self.consts.sort_by_key(|c| ids.get(&c.name).copied());
     }
 
     fn eval_const_decl(&mut self, c: &ast::ConstDef) {
@@ -1010,6 +1013,9 @@ impl<'a> Checker<'a> {
             }
             ast::Expr::Local { name, span } => {
                 let Some(value) = self.constant(name).map(|c| c.value.clone()) else {
+                    if self.field_slots.is_none() && self.const_ids.contains_key(name) {
+                        return None;
+                    }
                     self.errors.push(Diagnostic::error(codes::NOT_CONSTANT,
                         format!(
                             "`{name}` is not a constant in scope here (constants may only reference constants declared earlier)"
@@ -1595,7 +1601,7 @@ impl<'a> Checker<'a> {
         out
     }
 
-    fn check_protocol(&mut self, protocol: &Protocol<ast::Stmt>) -> Protocol {
+    fn check_protocol(&mut self, protocol: &Protocol<ast::Stmt, ast::Type>) -> Protocol {
         let mut scopes: Vec<Scope> = (protocol.roles.iter())
             .map(|_| {
                 let mut scope = Scope::default();
@@ -1604,9 +1610,12 @@ impl<'a> Checker<'a> {
             })
             .collect();
         let mut edges = Vec::new();
+        let setup = self.check_setup(protocol, &mut scopes, &mut edges);
         let steps = (protocol.steps.iter())
             .map(|step| Step {
                 name: step.name.clone(),
+                span: step.span,
+                extent: step.extent,
                 actions: (step.actions.iter())
                     .filter_map(|action| self.check_action(action, &mut scopes, &mut edges))
                     .collect(),
@@ -1615,9 +1624,10 @@ impl<'a> Checker<'a> {
         let verifies = (protocol.verifies.iter())
             .map(|verify| Verify {
                 role: verify.role,
+                extent: verify.extent,
                 asserts: (verify.asserts.iter())
                     .filter_map(|stmt| {
-                        self.check_stmt(stmt, &Type::Unit, &mut scopes[verify.role], &mut edges)
+                        self.check_stmt(stmt, &Type::Unit, &mut scopes[verify.role.id], &mut edges)
                     })
                     .collect(),
             })
@@ -1626,52 +1636,65 @@ impl<'a> Checker<'a> {
             name: protocol.name.clone(),
             span: protocol.span,
             roles: protocol.roles.clone(),
+            setup,
             steps,
             verifies,
+            extent: protocol.extent,
         }
     }
 
     fn check_action(
         &mut self,
-        action: &Action<ast::Stmt>,
+        action: &Action<ast::Stmt, ast::Type>,
         scopes: &mut [Scope],
         edges: &mut Vec<String>,
-    ) -> Option<Action<ir::Stmt>> {
+    ) -> Option<Action> {
         match action {
-            Action::Local { role, stmt } => {
-                let stmt = self.check_stmt(stmt, &Type::Unit, &mut scopes[*role], edges)?;
-                Some(Action::Local { role: *role, stmt })
+            Action::Block(block) => {
+                let scope = &mut scopes[block.role.id];
+                let body = (block.body.iter())
+                    .filter_map(|local| match local {
+                        Local::Declare(declaration) => self
+                            .check_declaration(declaration, scope, edges)
+                            .map(Local::Declare),
+                        Local::Compute(stmt) => self
+                            .check_stmt(stmt, &Type::Unit, scope, edges)
+                            .map(Local::Compute),
+                    })
+                    .collect();
+                Some(Action::Block(RoleBlock {
+                    role: block.role,
+                    body,
+                    extent: block.extent,
+                }))
             }
-            Action::Send {
-                from,
-                to,
-                name,
-                span,
-            } => {
-                let Some(ty) = scopes[*from].lookup(name).map(|info| info.ty.clone()) else {
-                    if !scopes[*from].failed.contains(name) {
+            Action::Send(send) => {
+                let Send {
+                    from,
+                    to,
+                    name,
+                    span,
+                    ..
+                } = send;
+                let Some(ty) = scopes[from.id].lookup(name).map(|info| info.ty.clone()) else {
+                    if !scopes[from.id].failed.contains(name) {
                         self.errors.push(Diagnostic::error(
                             codes::UNKNOWN_NAME,
                             format!("unknown variable `{name}`"),
                             *span,
                         ));
                     }
-                    scopes[*to].failed.insert(name.clone());
+                    scopes[to.id].failed.insert(name.clone());
                     return None;
                 };
-                if !scopes[*to].declare(name, LocalInfo { ty, mutable: false }) {
+                if !scopes[to.id].declare(name, LocalInfo { ty, mutable: false }) {
                     self.errors.push(Diagnostic::error(
                         codes::DUPLICATE,
                         format!("`{name}` is already defined in this scope"),
                         *span,
                     ));
                 }
-                Some(Action::Send {
-                    from: *from,
-                    to: *to,
-                    name: name.clone(),
-                    span: *span,
-                })
+                Some(Action::Send(send.clone()))
             }
         }
     }

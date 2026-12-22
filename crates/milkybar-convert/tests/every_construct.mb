@@ -1,0 +1,68 @@
+// What the file shows.
+// - a list
+
+protocol Every {
+    fn pub_key(s: Scalar, on: Bool) -> Point {
+        // An offset.
+        let one = 1;
+        let t: Scalar = s + one;
+        t * G // of the group
+    }
+
+    goal secrecy A.k;
+    group G = Ristretto255 encoding ristretto255 hash sha256;
+    // The second generator.
+    group H = Ristretto255 encoding ristretto255 hash sha256;
+    aead E = chacha20_poly1305;
+    hash D = sha256;
+    psk key: E.Key shared A, B;
+
+    fn whole(b: Bytes) -> Bytes { b }
+
+    verify { assert A.k == B.s; }
+
+    role A {
+        knows B.Y;
+        state public n: Counter = 0;
+        secret k = -(2 + 3) * 4;
+        nonce r = random(Bytes);
+        public pad = 0x00ff ++ 0x6869;
+    }
+
+    role B { public Y = pub_key(5, true); secret s = random(Scalar); }
+
+    threat {
+        // Both run twice.
+        sessions A = 2, B = 2;
+        network passive;
+        corrupt A, B;
+        corrupt B after step one;
+        leak A.k;
+        leak A.k after step one;
+        interleave;
+        rom programmable;
+    }
+
+    step one {
+        A {
+            let c = D.hash("a\"b", (r ++ pad)[0..36][1..2], n);
+            let z: E.Nonce = random(E.Nonce);
+            set n = n + 1;
+            assert (Y == Y) == true;
+        }
+        // Two values.
+        reveal A -> B: c, z;
+        A -> B: n, pad;
+        // Nothing else.
+    }
+
+    goal secrecy B.s forward;
+    goal secrecy B.s forward after step one;
+    goal secrecy B.s healing after step one;
+    goal agreement B accepts with A on { c, z } non_injective;
+    goal soundness B accepts => knows A.k;
+    goal zero_knowledge A.k;
+    goal never { A.k * (G + H) - H == Y - (Y - H) };
+    verify B { }
+}
+// The end.

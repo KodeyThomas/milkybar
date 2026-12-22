@@ -1,0 +1,57 @@
+use super::RoleRef;
+use crate::ir;
+use crate::span::Span;
+use crate::types::Type;
+
+const MAX_DRAW_BYTES: u64 = 64;
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum BindingKind {
+    Let,
+    Secret,
+    Nonce,
+    Public,
+}
+
+#[derive(Debug, Clone)]
+pub enum Declaration<S = ir::Stmt, T = Type> {
+    Value {
+        kind: BindingKind,
+        name_span: Span,
+        /// Where the type is written, if it is. The statement holds the type itself.
+        annotation: Option<Span>,
+        stmt: S,
+    },
+    Draw {
+        kind: BindingKind,
+        name: String,
+        name_span: Span,
+        annotation: Option<(T, Span)>,
+        ty: T,
+        ty_span: Span,
+        span: Span,
+    },
+}
+
+#[derive(Debug, Clone)]
+pub enum SetupItem<S = ir::Stmt, T = Type> {
+    Declare(Declaration<S, T>),
+    Import {
+        owner: RoleRef,
+        name: String,
+        span: Span,
+        extent: Span,
+    },
+}
+
+/// How many bytes `random(ty)` takes from the random stream, or none if `ty` cannot be drawn.
+pub fn draw_len(ty: &Type) -> Option<usize> {
+    match ty {
+        Type::Bool => Some(1),
+        Type::U(bits) => Some(bits.width() as usize / 8),
+        Type::Array(elem, len) if **elem == Type::U(crate::Bits::B8) => {
+            (1..=MAX_DRAW_BYTES).contains(len).then_some(*len as usize)
+        }
+        _ => None,
+    }
+}
