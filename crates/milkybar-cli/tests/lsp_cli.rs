@@ -263,7 +263,11 @@ fn assert_same_findings(roots: &[String]) -> usize {
 #[test]
 fn d8_1_every_tracked_root_shows_what_check_reports() {
     let root = repo_root();
-    let directories = ["lib/lang", "lib/lang/collections", "lib/lang/groups"];
+    let directories = [
+        "lib/lang",
+        "lib/lang/collections",
+        "lib/lang/unified/groups",
+    ];
     let library = directories.map(|directory| fs::read_dir(root.join(directory)).unwrap());
     let library = (library.into_iter().flatten()).map(|entry| entry.unwrap().path());
     let library = library.filter(|path| path.extension().is_some_and(|ext| ext == "mb"));
