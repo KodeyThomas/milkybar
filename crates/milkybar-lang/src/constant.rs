@@ -103,6 +103,17 @@ impl NormalForm {
         }
     }
 
+    /// The name of a form that is one parameter alone.
+    pub fn as_parameter(&self) -> Option<&str> {
+        match self.terms.first_key_value() {
+            Some((symbols, n)) if self.terms.len() == 1 && *n == 1.into() => match &symbols[..] {
+                [Symbol::Parameter(name)] => Some(name),
+                _ => None,
+            },
+            _ => None,
+        }
+    }
+
     /// The value of a form without parameters.
     pub fn number(&self) -> Option<Integer> {
         match self.terms.len() {

@@ -6,6 +6,7 @@ mod label;
 mod role;
 mod setup;
 mod stmt;
+mod traits;
 
 use std::collections::HashSet;
 use std::ops::Range;
@@ -15,7 +16,7 @@ use milkybar_source::scan::{self, ExprKind, ScanDiagnostic, Token, TokenKind};
 use crate::ast::{
     AliasDef, Arm, BinOp, Block, Clause, ConstDef, ConstKind, Contract, Expr, FieldDecl, FuncDef,
     GenericParam, Generics, Import, Length, Param, ParamKind, Predicate, Stmt, StructDef, TestDef,
-    Type, TypeArg, UnOp,
+    TraitDef, Type, TypeArg, UnOp,
 };
 use crate::int::IntType;
 use crate::integer::Integer;
@@ -24,8 +25,21 @@ use crate::span::{Diagnostic, Span};
 use crate::types::{Bits, Variant};
 use crate::{codes, constant, lexer, parser, token};
 
+pub(super) use traits::Impl;
+
 const RESERVED: &[&str] = &[
-    "import", "as", "pub", "fn", "bool", "return", "test", "let", "assert", "true", "false",
+    "import",
+    "as",
+    "pub",
+    "fn",
+    "bool",
+    "return",
+    "test",
+    "let",
+    "assert",
+    "true",
+    "false",
+    crate::SELF,
 ];
 
 pub(super) struct Module {
@@ -35,6 +49,8 @@ pub(super) struct Module {
     pub structs: Vec<StructDef>,
     pub consts: Vec<ConstDef>,
     pub funcs: Vec<FuncDef>,
+    pub traits: Vec<TraitDef>,
+    pub impls: Vec<Impl>,
     pub properties: Vec<FuncDef>,
     pub tests: Vec<TestDef>,
     pub protocol: Option<Protocol<Stmt, Type>>,
@@ -81,6 +97,8 @@ pub(super) fn parse(source: &str, base: usize) -> Result<Module, Vec<Diagnostic>
             structs: Vec::new(),
             consts: Vec::new(),
             funcs: Vec::new(),
+            traits: Vec::new(),
+            impls: Vec::new(),
             properties: Vec::new(),
             tests: Vec::new(),
             protocol: None,
@@ -450,15 +468,7 @@ impl Parser<'_> {
         let mut at = tokens[0].span.merge(tokens[len - 1].span);
         self.mark_type(start, start + len);
         if splits {
-            self.mark(start + len, TokenRole::Angle);
-            let rest = &mut self.tokens[start + len];
-            rest.kind = match rest.kind {
-                TokenKind::Ge => TokenKind::Assign,
-                _ => TokenKind::Gt,
-            };
-            rest.span.start += 1;
-            rest.text = &rest.text[1..];
-            at.end = rest.span.start;
+            at.end = self.split_angle(start + len);
         }
         self.refuse_role_label(&ty, at);
         if !supported(&ty) {
@@ -468,6 +478,29 @@ impl Parser<'_> {
                 .push(unsupported(&format!("type `{text}`"), at));
         }
         Ok((ty, start + len))
+    }
+
+    /// Takes the `>` off the token `at`, which is `>>` or `>=`, and gives where the rest starts.
+    fn split_angle(&mut self, at: usize) -> usize {
+        self.mark(at, TokenRole::Angle);
+        let rest = &mut self.tokens[at];
+        rest.kind = match rest.kind {
+            TokenKind::Ge => TokenKind::Assign,
+            _ => TokenKind::Gt,
+        };
+        rest.span.start += 1;
+        rest.text = &rest.text[1..];
+        rest.span.start
+    }
+
+    fn close_angle(&mut self) -> Result<(), Diagnostic> {
+        if matches!(self.kind(), TokenKind::Shr | TokenKind::Ge) {
+            self.split_angle(self.pos);
+            return Ok(());
+        }
+        self.expect(&TokenKind::Gt, "`>`")?;
+        self.mark_previous(TokenRole::Angle);
+        Ok(())
     }
 
     fn type_arg(&mut self, arg: scan::TypeArg) -> Result<TypeArg, Diagnostic> {
@@ -713,7 +746,13 @@ impl Parser<'_> {
             if self.word("fn") {
                 self.function(public)?;
             } else if self.word("struct") {
-                self.structure(public)?;
+                self.structure(public, false)?;
+            } else if self.at_opaque() {
+                self.word("opaque");
+                self.word("struct");
+                self.structure(public, true)?;
+            } else if self.word("trait") {
+                self.trait_item(public)?;
             } else if self.word("enum") {
                 self.enumeration(public)?;
             } else if self.word("type") {
@@ -725,7 +764,7 @@ impl Parser<'_> {
             } else if public {
                 return Err(Diagnostic::error(
                     codes::PUB_MISPLACED,
-                    "only a function, a type, a struct, an enum, a field or a constant can be `pub`",
+                    "only a function, a type, a struct, an enum, a trait, a field or a constant can be `pub`",
                     at,
                 ));
             } else if self.word("test") {
@@ -740,10 +779,8 @@ impl Parser<'_> {
                     "`import` after an item",
                     at,
                 ));
-            } else if let TokenKind::Ident(word) = self.kind()
-                && matches!(word.as_str(), "trait" | "impl")
-            {
-                return Err(unsupported(&format!("a `{word}` item"), at));
+            } else if self.word("impl") {
+                self.implementation()?;
             } else {
                 return Err(self.syntax("a mixed module item"));
             }
@@ -789,27 +826,33 @@ impl Parser<'_> {
             } else {
                 "a type parameter or `const`"
             })?;
-            let kind = if is_const {
-                self.expect(&TokenKind::Colon, "`:`")?;
-                let kind = match self.kind() {
-                    TokenKind::Ident(kind) => ConstKind::from_name(kind),
-                    _ => None,
-                };
-                let kind = kind.ok_or_else(|| self.syntax("`usize` or `nat`"))?;
-                self.pos += 1;
-                ParamKind::Const(kind)
-            } else if *self.kind() == TokenKind::Colon {
-                return Err(unsupported(parser::BOUND, self.span()).with_help(parser::BOUND_HELP));
+            let (kind, bounds) = if is_const {
+                (ParamKind::Const(self.const_kind()?), Vec::new())
             } else {
-                ParamKind::Type
+                (ParamKind::Type, self.bounds()?)
             };
-            params.push(GenericParam { name, kind, span });
+            params.push(GenericParam {
+                name,
+                kind,
+                bounds,
+                span,
+            });
             if !self.eat(&TokenKind::Comma) {
-                self.expect(&TokenKind::Gt, "`>`")?;
-                self.mark_previous(TokenRole::Angle);
+                self.close_angle()?;
                 return Ok(params);
             }
         }
+    }
+
+    fn const_kind(&mut self) -> Result<ConstKind, Diagnostic> {
+        self.expect(&TokenKind::Colon, "`:`")?;
+        let kind = match self.kind() {
+            TokenKind::Ident(kind) => ConstKind::from_name(kind),
+            _ => None,
+        };
+        let kind = kind.ok_or_else(|| self.syntax("`usize` or `nat`"))?;
+        self.pos += 1;
+        Ok(kind)
     }
 
     fn predicates(&mut self) -> Result<Vec<Predicate>, Diagnostic> {
@@ -873,6 +916,7 @@ impl Parser<'_> {
         self.expect(&TokenKind::RBrace, "`}`")?;
         self.module.structs.push(StructDef {
             public,
+            opaque: false,
             distinct: false,
             variants,
             name,
@@ -883,7 +927,7 @@ impl Parser<'_> {
         Ok(())
     }
 
-    fn structure(&mut self, public: bool) -> Result<(), Diagnostic> {
+    fn structure(&mut self, public: bool, opaque: bool) -> Result<(), Diagnostic> {
         let (name, span) = self.item_name("a struct name")?;
         let generics = self.generics()?;
         self.expect(&TokenKind::LBrace, "`{`")?;
@@ -900,6 +944,7 @@ impl Parser<'_> {
         self.expect(&TokenKind::RBrace, "`}`")?;
         self.module.structs.push(StructDef {
             public,
+            opaque,
             distinct: false,
             variants: Vec::new(),
             name,
@@ -934,6 +979,7 @@ impl Parser<'_> {
         if distinct {
             self.module.structs.push(StructDef {
                 public,
+                opaque: false,
                 distinct,
                 variants: Vec::new(),
                 name,
@@ -990,6 +1036,17 @@ impl Parser<'_> {
 
     fn function(&mut self, public: bool) -> Result<(), Diagnostic> {
         let (name, at) = self.item_name("a function name")?;
+        let function = self.signature_and_body(public, name, at)?;
+        self.module.funcs.push(function);
+        Ok(())
+    }
+
+    fn signature_and_body(
+        &mut self,
+        public: bool,
+        name: String,
+        at: Span,
+    ) -> Result<FuncDef, Diagnostic> {
         let generic_params = self.generic_params()?;
         let params = self.params()?;
         let ret = if self.eat(&TokenKind::Arrow) {
@@ -1004,9 +1061,10 @@ impl Parser<'_> {
         self.returns = true;
         let body = self.block()?;
         self.returns = false;
-        self.module.funcs.push(FuncDef {
+        Ok(FuncDef {
             public,
             name,
+            owner: None,
             generics: Generics {
                 params: generic_params,
                 predicates,
@@ -1016,8 +1074,7 @@ impl Parser<'_> {
             contract,
             body,
             span: at,
-        });
-        Ok(())
+        })
     }
 
     fn contract(&mut self) -> Result<Contract, Diagnostic> {
@@ -1113,6 +1170,7 @@ impl Parser<'_> {
         self.module.properties.push(FuncDef {
             public: false,
             name,
+            owner: None,
             generics: Generics::default(),
             params,
             ret,

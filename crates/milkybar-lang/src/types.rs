@@ -242,6 +242,8 @@ pub struct StructDef<N = u64> {
     pub name: String,
     /// Whether this is a `distinct` type, whose one field is `value`.
     pub distinct: bool,
+    /// Whether only its module may read the fields or construct it.
+    pub opaque: bool,
     /// The variants of an `enum`, or none for any other type. The first field of an `enum` is the
     /// `u32` index of the variant. The fields of every other variant hold zeros.
     pub variants: Vec<Variant>,

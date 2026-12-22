@@ -56,6 +56,9 @@ pub(crate) const UINT: &str = "UInt";
 
 pub(crate) const INT: &str = "Int";
 
+/// The implementing type inside a `trait` or an `impl`.
+pub(crate) const SELF: &str = "Self";
+
 pub(crate) const RESULT: &str = "result";
 
 pub(crate) const VALUE: &str = "value";

@@ -329,6 +329,32 @@ fn every_construct_has_its_layout() {
 }
 
 #[test]
+fn traits_and_implementations_are_laid_out_like_blocks() {
+    lays_out(
+        "pub   trait A :b::Ring+Equal{type  X:Module< Scalar:Field >+Y<Z=u8> ; const N:usize ;
+fn f( a:Self )->[ u8;Self::N ] ;}
+pub  opaque   struct  S< T :Module<Scalar:Field>>{ x:T }
+impl  < T : Module < Scalar : Field >,const N:usize>  A  for  S < T >where N>=1{ type X=T ;
+const N:usize=2*3 ; pub fn f( a:Self )->[ u8;Self::N ]{ return [ 0;Self::N ] ; } }
+impl S<u8>{}
+",
+        "pub trait A: b::Ring + Equal {
+    type X: Module<Scalar: Field> + Y<Z = u8>;
+    const N: usize;
+    fn f(a: Self) -> [u8; Self::N];
+}
+pub opaque struct S<T: Module<Scalar: Field>> { x: T }
+impl<T: Module<Scalar: Field>, const N: usize> A for S<T> where N >= 1 {
+    type X = T;
+    const N: usize = 2 * 3;
+    pub fn f(a: Self) -> [u8; Self::N] { return [0; Self::N]; }
+}
+impl S<u8> {}
+",
+    );
+}
+
+#[test]
 fn a_release_is_laid_out_as_a_send() {
     lays_out(
         "protocol P{role A{secret x=random(u8);let reveal=1u8;}role B{}

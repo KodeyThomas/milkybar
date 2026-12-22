@@ -1,4 +1,9 @@
-use milkybar_lang::{compile_root, module, pretty_program, preview, stdlib};
+use milkybar_lang::{
+    InterpOptions, Outcome, codes, compile_root, module, pretty_program, preview, run_tests, stdlib,
+};
+
+/// The modules with traits, which only the unified frontend reads.
+const UNIFIED: [&str; 1] = ["algebra.mb"];
 
 const EXAMPLES: [&str; 4] = ["keccak_f", "keccak_flat", "modmul256", "modmul256_ct"];
 
@@ -12,7 +17,9 @@ fn without_spans(program: &str) -> String {
 
 #[test]
 fn every_module_is_the_same_program_in_both_frontends() {
-    let library = stdlib::FILES.iter().map(|(name, _)| format!("std/{name}"));
+    let library = (stdlib::FILES.iter().map(|(name, _)| *name))
+        .filter(|name| !UNIFIED.contains(name))
+        .map(|name| format!("std/{name}"));
     let examples = EXAMPLES.map(|name| format!("examples/lang/{name}.mb"));
     for root in library.chain(examples) {
         let source = |path: &str| {
@@ -33,5 +40,30 @@ fn every_module_is_the_same_program_in_both_frontends() {
             assert_eq!(old, new, "{root}");
         }
         assert_eq!(legacy.lines().count(), unified.lines().count(), "{root}");
+    }
+}
+
+#[test]
+fn a_module_with_traits_is_read_by_the_unified_frontend_alone() {
+    for name in UNIFIED {
+        let root = format!("std/{name}");
+        let errors = compile_root(&root, module::std_file).program.unwrap_err();
+        assert_eq!(errors[0].code, codes::SYNTAX, "{root}");
+        assert!(
+            errors[0]
+                .help
+                .as_ref()
+                .is_some_and(|help| help.contains("unified"))
+        );
+        let checked = preview::check(&root, module::std_file).checked;
+        let checked = checked.unwrap_or_else(|errors| panic!("{root}: {errors:?}"));
+        let tests = run_tests(&checked.program, &InterpOptions::default());
+        assert!(!tests.is_empty(), "{root}");
+        for test in tests {
+            assert!(
+                matches!(test.outcome, Outcome::Ok { .. }),
+                "{root}: {test:?}"
+            );
+        }
     }
 }

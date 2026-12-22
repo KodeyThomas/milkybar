@@ -63,6 +63,7 @@ fn generics(params: &[(&str, ParamKind)]) -> Generics {
     let param = |&(name, kind): &(&str, ParamKind)| GenericParam {
         name: name.to_string(),
         kind,
+        bounds: Vec::new(),
         span: HERE,
     };
     Generics {
@@ -72,6 +73,13 @@ fn generics(params: &[(&str, ParamKind)]) -> Generics {
 }
 
 impl Item {
+    pub fn variant_names(self) -> Vec<String> {
+        match self.body {
+            Body::Enum(variants) => variants.iter().map(|(name, _)| name.to_string()).collect(),
+            Body::Vector => Vec::new(),
+        }
+    }
+
     pub fn kinds(self) -> impl Iterator<Item = ParamKind> {
         self.params.iter().map(|(_, kind)| *kind)
     }
@@ -95,6 +103,7 @@ impl Item {
         };
         StructDef {
             public: true,
+            opaque: false,
             distinct: false,
             variants,
             name,
@@ -218,6 +227,7 @@ impl Function {
         FuncDef {
             public: true,
             name,
+            owner: None,
             generics: generics(&[T, N]),
             params: params.into(),
             ret,

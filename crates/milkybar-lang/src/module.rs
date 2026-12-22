@@ -421,6 +421,9 @@ fn flatten(modules: &[Module]) -> Result<(Program, Vec<usize>, Vec<Diagnostic>),
         consts: Vec::new(),
         funcs: Vec::new(),
         tests: Vec::new(),
+        traits: Vec::new(),
+        impls: Vec::new(),
+        scopes: Vec::new(),
     };
     let mut slots = Vec::new();
     let mut errors = Vec::new();

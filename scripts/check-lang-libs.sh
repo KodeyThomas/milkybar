@@ -394,10 +394,10 @@ if [ "$negative" -eq 1 ]; then
     fi
 fi
 
-# WS14 M5: every library must pass `lang check --secrecy`, which fails on any secrecy diagnostic.
+# WS14 M5: every library but the unified ones, which only `check --unified` reads, must pass `lang check --secrecy`, which fails on any secrecy diagnostic.
 secrecy_libs=0
 secrecy_failed=0
-for lib in $(find lib/lang -name '*.mb' | sort); do
+for lib in $(find lib/lang -name '*.mb' -not -path 'lib/lang/unified/*' | sort); do
     name=${lib#lib/lang/}
     name=${name%.mb}
     log="$out/secrecy-${name//\//_}.out"
