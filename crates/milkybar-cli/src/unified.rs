@@ -1,5 +1,6 @@
 mod bundle;
 mod events;
+mod fuzz;
 pub mod project;
 mod property;
 mod report;
@@ -43,6 +44,8 @@ use crate::flags::{Args, usage};
 use crate::lower::hex_of;
 use crate::timing::{phase, work_counts};
 use crate::vm_run::{faults, named_profile, print_gas};
+pub use fuzz::fuzz;
+
 use bundle::{BYTECODE, Draft, ENTRY_MANIFEST, Kind, PROTOCOL_MANIFEST, Payload, SOURCE_MAP};
 pub(crate) use bundle::{Invalid, unsupported};
 use events::Supply;
@@ -545,6 +548,13 @@ fn role_entries<'a>(
     (direct, unlowered.into_iter().map(source_finding).collect())
 }
 
+/// Reports why a tool that is no command of the unified stream does not take a root.
+fn refuse(tool: &str, root: &str, findings: Findings, sources: &SourceMap) -> ! {
+    let mut report = Report::begin(tool, root, ANALYSIS.to_vec(), false);
+    settle_analysis(&mut report, findings, sources);
+    process::exit(report.finish())
+}
+
 fn unchecked_entry(mut finding: Finding) -> (Stage, Finding) {
     finding.diagnostic.severity = Severity::Warning;
     let message = &mut finding.diagnostic.message;
@@ -568,28 +578,20 @@ pub fn plain_check(root: &str, loaded: Loaded) -> (Result<Program, SourceMap>, F
 /// The program of a root whose functions a tool runs one at a time, after every check that a
 /// `check` without `--all` makes.
 pub fn functions(path: &str, max_integer_bits: u64) -> Program {
-    let (display, text) = crate::root::read_input(path, None).unwrap_or_else(|message| {
-        eprintln!("error: {message}");
-        process::exit(1)
+    let (root, loaded) = load(path, None, max_integer_bits);
+    let loaded = loaded.unwrap_or_else(|message| {
+        let unread = vec![(Stage::Parse, unread(message))];
+        refuse("lower ct", &root, unread, &SourceMap::default())
     });
-    let root = crate::root::logical_root(display);
-    let loaded = preview::check_within(&root, max_integer_bits, |path| {
-        crate::root::module_text(&root, &text, path)
-    });
-    let (program, findings) = plain_check(&root, loaded);
-    let sources = program
-        .as_ref()
-        .map_or_else(|sources| sources, Program::sources);
-    for (_, finding) in &findings {
-        finding.print(sources);
-    }
-    let errors = findings.iter().filter(|(_, f)| f.is_error()).count();
-    match program {
-        Ok(program) if errors == 0 => program,
-        _ => {
-            eprintln!("\n{errors} error(s)");
-            process::exit(1)
+    match plain_check(&root, loaded) {
+        (Ok(program), findings) if findings.iter().all(|(_, f)| !f.is_error()) => {
+            for (_, finding) in &findings {
+                finding.print(program.sources());
+            }
+            program
         }
+        (Ok(program), findings) => refuse("lower ct", &root, findings, program.sources()),
+        (Err(sources), findings) => refuse("lower ct", &root, findings, &sources),
     }
 }
 

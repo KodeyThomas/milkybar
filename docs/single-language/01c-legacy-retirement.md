@@ -48,7 +48,7 @@ The implementation checker, interpreter and lowering already handle everything h
 | Asymmetric | `sig`, then `kem` | Bytes, Hash | ML-KEM and ECDSA must stay unavailable on the VM, not fail | Y5, Y9–Y11, O1 |
 | State | `state`, `set`, `Counter`, `be_bytes` | Hash | Available in unified files, for fields of every type that a role can bind, also inside a conditional. A role helper with `effects(state)` waits for B5. A rejected entry must not commit. A nonce kept by a `set` is refused (K1), which the legacy frontend missed. | R4, E5, E6, T3, V1, Y12 |
 | Timed | `after step`, `forward`, `healing` | Goals, Scan | Available in unified files. Corruption at the wrong step. The five roots wait for Scan. | [J8–J10](SPEC.md#compromise-after-a-step), C125–C129 |
-| Tools | `run` with `--trace`, `--tamper` and `--drop`, gas reports for tests, `fuzz` and `lower ct` on unified roots | Scan | Available on unified roots, except `fuzz`, which waits for the replay of Scan. Scripts silently test less, so a fault that changes nothing is an error. | O1. No example waits for it, but the [deletions](#what-can-be-deleted) do. |
+| Tools | `run` with `--trace`, `--tamper` and `--drop`, gas reports for tests, `fuzz` and `lower ct` on unified roots | Scan | Available on unified roots. Scripts silently test less, so a fault that changes nothing is an error, and `fuzz` refuses a protocol that its reference runtime cannot run. | O1. No example waits for it, but the [deletions](#what-can-be-deleted) do. |
 
 Groups do not have to wait for the generic `Group` trait. M21 fixes what the `group` line means, and its types can implement the trait once traits exist.
 

@@ -150,6 +150,31 @@ impl<const B: usize> algebra::Equal for Rational<Int<B>> {
     }
 }
 
+fn from_terms<const B: usize>(terms: [Int<B>; 2]) -> Option<Rational<Int<B>>> {
+    let lowest = match Rational::new(terms[0], terms[1]) {
+        Result::Ok(q) => q.numerator == terms[0] && q.denominator == terms[1],
+        Result::Err(e) => false
+    };
+    if !lowest {
+        return Option::None;
+    }
+    return Option::Some(Rational { numerator: terms[0], denominator: terms[1] });
+}
+
+impl<const B: usize> algebra::Codec for Rational<Int<B>> {
+    const SIZE: usize = 2 * (B / 8);
+    fn encode(value: Self) -> Option<[u8; Self::SIZE]> {
+        return algebra::Codec::encode([value.numerator, value.denominator]);
+    }
+    fn decode(wire: [u8; Self::SIZE]) -> Option<Self> {
+        let terms: Option<[Int<B>; 2]> = algebra::Codec::decode(wire);
+        return match terms {
+            Option::Some(terms) => from_terms(terms),
+            Option::None => Option::None
+        };
+    }
+}
+
 fn holds(q: Result<Rational<i8>, algebra::ArithmeticError>, n: i8, d: i8) -> bool {
     return match q {
         Result::Ok(q) => q.numerator == n && q.denominator == d,
