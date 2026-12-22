@@ -438,7 +438,7 @@ fn is_known_threat(threat: &Json) -> Result<bool, String> {
         text(leak, "owner")?;
         text(leak, "var")?;
         if *leak.get("after_step")? != Json::Null {
-            return Ok(false);
+            text(leak, "after_step")?;
         }
     }
     let passive = flag(threat, "passive")?;
@@ -451,13 +451,15 @@ fn is_known_threat(threat: &Json) -> Result<bool, String> {
 fn is_known_goal(goal: &Json) -> Result<bool, String> {
     let count = |key| Ok::<_, String>(goal.get(key)?.arr()?.len());
     let (roles, vars) = (count("roles")?, count("vars")?);
-    let is_complete = match goal.get("kind")?.str()? {
+    let kind = goal.get("kind")?.str()?;
+    let is_complete = match kind {
         "secrecy" | "zero_knowledge" => (roles, vars) == (1, 1),
         "soundness" => (roles, vars) == (2, 1),
         "agreement" => roles == 2 && vars > 0,
         _ => false,
     };
-    Ok(is_complete && !flag(goal, "forward")?)
+    let forward = flag(goal, "forward")?;
+    Ok(is_complete && (kind == "secrecy" || !forward))
 }
 
 fn inventory<'a>(
