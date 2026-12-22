@@ -21,6 +21,7 @@ The compiler owns type identity, resource accounting, effects and layout validat
 | Module | Contents | Rules | Stage |
 |---|---|---|---|
 | `std/algebra.mb` | Interfaces, `Codec`, `multiply`, `power` | [M13](SPEC.md#traits-and-associated-items), [M19](SPEC.md#groups-and-curves), [M25](SPEC.md#canonical-encodings) | Traits (A6), extended by groups and pairings (A13) and structured messages (B2) |
+| `std/rational.mb` | `SignedInteger`, `Rational<I>` | [M6](SPEC.md#rings-and-fractions) | Rational numbers (A8) |
 | `std/quotient.mb` | `Modulus`, `Quotient<P>` | [M18](SPEC.md#quotient-rings-and-extension-fields) | Quotient rings and binary fields (A12) |
 | `std/curve.mb` | `Curve`, `Coordinates<T>`, `Point<C>` | [M19](SPEC.md#groups-and-curves) | Groups and pairings (A13) |
 | `std/groups/ristretto255.mb`, `std/groups/secp256k1.mb` | The catalog types behind the legacy `group` clause | [M21](SPEC.md#legacy-group-declarations) | Groups and pairings (A13) |

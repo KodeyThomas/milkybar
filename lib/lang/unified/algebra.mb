@@ -32,6 +32,12 @@ pub trait Module: AdditiveGroup {
     fn scale(k: Self::Scalar, x: Self) -> Self;
 }
 
+pub enum ArithmeticError {
+    ZeroDenominator,
+    DivisionByZero,
+    OutOfRange
+}
+
 impl<const B: usize> Additive for UInt<B> {
     fn zero() -> Self {
         return 0;

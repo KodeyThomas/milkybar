@@ -11,7 +11,7 @@ use milkybar_proto::plan::compile;
 
 const PAGE: &str = "10a-conformance.md";
 
-const REFUSED: [(&str, &str, &str, &str); 17] = [
+const REFUSED: [(&str, &str, &str, &str); 16] = [
     (
         "Operators",
         "struct Pair { x: u8, y: u8 } fn twice(p: Pair) -> Pair { return ",
@@ -25,7 +25,6 @@ const REFUSED: [(&str, &str, &str, &str); 17] = [
         "",
     ),
     ("Residues", "fn f(", "x: Residue<12>", ") {}"),
-    ("Rational numbers", "fn f(", "x: Rational<i8>", ") {}"),
     (
         "Vectors and matrices",
         "fn f(",
