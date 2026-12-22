@@ -1,6 +1,7 @@
 mod common;
 
 use common::{APPROVAL, RULES, imported};
+use milkybar_core::ast::Protocol;
 use milkybar_core::parser::parse_str;
 use milkybar_lang::codes;
 use milkybar_lang::ir::Stmt;
@@ -265,6 +266,10 @@ fn preview_entry_boundaries_match_the_generator() {
     }
 }
 
+fn declares(proto: &Protocol) -> bool {
+    !(proto.prims.is_empty() && proto.psks.is_empty())
+}
+
 #[test]
 fn legacy_plans_match_the_generator_or_are_unsupported() {
     let mut translated = 0;
@@ -272,12 +277,12 @@ fn legacy_plans_match_the_generator_or_are_unsupported() {
         let plan = match translate(proto) {
             Ok(plan) => plan,
             Err(d) => {
-                assert!(proto.has_ws20_decls(), "{name}: {}", d.message);
+                assert!(declares(proto), "{name}: {}", d.message);
                 assert_eq!(d.code, milkybar_core::codes::NOT_COMPILABLE);
                 continue;
             }
         };
-        assert!(!proto.has_ws20_decls(), "{name}");
+        assert!(!declares(proto), "{name}");
         translated += 1;
         let g = generate(proto).unwrap_or_else(|d| panic!("{name}: {}", d.message));
         assert_eq!(planned(&plan.sequence), generated(&g), "{name}");

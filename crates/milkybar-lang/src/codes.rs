@@ -63,8 +63,12 @@ pub const GOAL_SYNTAX: &str = "M0101";
 pub const DUPLICATE_THREAT: &str = "M0104";
 pub const BAD_THREAT: &str = "M0105";
 pub const UNKNOWN_GOAL: &str = "M0106";
+pub const NO_GROUP_VALUE: &str = "M0201";
+pub const UNKNOWN_SCHEME: &str = "M0202";
+pub const ONE_HASH: &str = "M0204";
 pub const UNKNOWN_HOLDER: &str = "M0304";
 pub const GOAL_TYPES: &str = "M0401";
+pub const HASH_ARGS: &str = "M0404";
 pub const INV_ZERO: &str = "M0405";
 pub const RANDOM_PLACEMENT: &str = "M0504";
 pub const GROUP_CONFLICT: &str = "M0702";
@@ -153,8 +157,12 @@ pub const ALL: &[&str] = &[
     DUPLICATE_THREAT,
     BAD_THREAT,
     UNKNOWN_GOAL,
+    NO_GROUP_VALUE,
+    UNKNOWN_SCHEME,
+    ONE_HASH,
     UNKNOWN_HOLDER,
     GOAL_TYPES,
+    HASH_ARGS,
     INV_ZERO,
     RANDOM_PLACEMENT,
     GROUP_CONFLICT,

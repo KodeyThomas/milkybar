@@ -3,13 +3,13 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicUsize, Ordering};
 
 use milkybar_lang::TARGET_ISA;
-use milkybar_lang::ir::{self, BinOp, Expr, Place, Stmt};
+use milkybar_lang::ir::{self, BinOp, Builtin, Expr, Place, Stmt};
 use milkybar_lang::span::Span;
 use milkybar_lang::types::{Bits, Type};
 
 use crate::abi::{EntryShape, entry_plan};
 use crate::contract::Precompiles;
-use crate::error::{LowerError, LowerErrorKind};
+use crate::error::{HASH_WITHOUT_SUITE, LowerError, LowerErrorKind};
 use crate::layout::Layout;
 use crate::runtime;
 
@@ -407,8 +407,20 @@ fn check_expr(
                 check_expr(cx, &arm.value, mode, position, calls, errors);
             }
         }
-        Expr::Builtin { args, ty, span, .. } => {
-            if mode_of(cx, ty).filter(|m| *m != ValueMode::Bytes) != Some(mode) {
+        Expr::Builtin {
+            builtin,
+            args,
+            ty,
+            span,
+        } => {
+            if *builtin == Builtin::Hash {
+                errors.push(LowerError {
+                    span: *span,
+                    kind: LowerErrorKind::UnsupportedExpression(HASH_WITHOUT_SUITE),
+                });
+            }
+            let is_buffer = *builtin == Builtin::Reinterpret;
+            if mode_of(cx, ty).filter(|m| is_buffer || *m != ValueMode::Bytes) != Some(mode) {
                 errors.push(LowerError {
                     span: *span,
                     kind: LowerErrorKind::UnsupportedType {
