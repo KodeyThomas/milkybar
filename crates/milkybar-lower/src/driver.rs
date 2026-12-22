@@ -3,7 +3,7 @@ use milkybar_lang::span::Span;
 use milkybar_lang::types::Type;
 use milkybar_lang::value::Value;
 use milkybar_lang::{
-    InterpOptions, Outcome as InterpRawOutcome, TrapKind as InterpTrapKind, run_tests,
+    InterpOptions, OpenCalls, Outcome as InterpRawOutcome, TrapKind as InterpTrapKind, run_tests,
 };
 use milkybar_vm::outcome::TrapKind as VmTrapKind;
 use milkybar_vm::{Outcome as VmOutcome, Profile};
@@ -84,14 +84,14 @@ pub enum InterpTestOutcome {
     Reject {
         span: Span,
         blame: Option<ir::Blame>,
-        operator: Option<Span>,
+        open: OpenCalls,
         fuel_used: u64,
         mem_used: u64,
     },
     Trap {
         kind: InterpTrapKind,
         span: Span,
-        operator: Option<Span>,
+        open: OpenCalls,
         fuel_used: u64,
         mem_used: u64,
     },
@@ -114,26 +114,26 @@ impl InterpTestOutcome {
             InterpRawOutcome::Reject {
                 span,
                 blame,
-                operator,
+                open,
                 fuel_used,
                 mem_used,
             } => Self::Reject {
                 span: *span,
                 blame: *blame,
-                operator: *operator,
+                open: open.clone(),
                 fuel_used: *fuel_used,
                 mem_used: *mem_used,
             },
             InterpRawOutcome::Trap {
                 kind,
                 span,
-                operator,
+                open,
                 fuel_used,
                 mem_used,
             } => Self::Trap {
                 kind: *kind,
                 span: *span,
-                operator: *operator,
+                open: open.clone(),
                 fuel_used: *fuel_used,
                 mem_used: *mem_used,
             },
@@ -175,14 +175,14 @@ pub enum CompiledTestOutcome {
     Return,
     Reject {
         tag: Option<RejectTag>,
-        operator: Option<Span>,
+        open: OpenCalls,
         output: Vec<u8>,
     },
     Trap {
         kind: VmTrapKind,
         pc: u32,
         span: Option<Span>,
-        operator: Option<Span>,
+        open: OpenCalls,
         exhaustion: bool,
     },
     OutOfGas,
@@ -292,14 +292,14 @@ fn run_driver(driver: &LoweredTestDriver, profile: &Profile) -> (CompiledTestOut
                         .manifest
                         .rejection_tag_from_output(origin, &output)
                         .cloned(),
-                    operator: lowered.stopped_operator(&[], profile),
+                    open: lowered.open_calls(&[], profile),
                     output,
                 },
                 VmOutcome::Trap { kind, pc, .. } => CompiledTestOutcome::Trap {
                     kind,
                     pc,
                     span: lowered.span_at(pc),
-                    operator: lowered.stopped_operator(&[], profile),
+                    open: lowered.open_calls(&[], profile),
                     exhaustion: kind.is_exhaustion(),
                 },
                 VmOutcome::OutOfGas { .. } => CompiledTestOutcome::OutOfGas,
@@ -348,12 +348,12 @@ fn describe_interp(outcome: &InterpTestOutcome) -> String {
     }
 }
 
-fn same_operator(interpreter: Option<Span>, compiled: Option<Span>) -> Result<(), String> {
+fn same_calls(interpreter: &OpenCalls, compiled: &OpenCalls) -> Result<(), String> {
     if interpreter == compiled {
         return Ok(());
     }
     Err(format!(
-        "operators differ: interpreter {interpreter:?}, compiled {compiled:?}"
+        "open calls differ: interpreter {interpreter:?}, compiled {compiled:?}"
     ))
 }
 
@@ -370,14 +370,11 @@ fn judge(
         (InterpTestOutcome::Ok { .. }, CompiledTestOutcome::Return) => Ok(()),
         (
             InterpTestOutcome::Reject {
-                span,
-                blame,
-                operator,
-                ..
+                span, blame, open, ..
             },
             CompiledTestOutcome::Reject {
                 tag: Some(tag),
-                operator: compiled,
+                open: compiled,
                 ..
             },
         ) => {
@@ -387,7 +384,7 @@ fn judge(
                     tag.blame
                 ))
             } else if tag.span == *span {
-                same_operator(*operator, *compiled)
+                same_calls(open, compiled)
             } else {
                 Err(format!(
                     "reject sites differ: interpreter bytes {}..{}, compiled bytes {}..{}",
@@ -400,20 +397,17 @@ fn judge(
         }
         (
             InterpTestOutcome::Trap {
-                kind,
-                span,
-                operator,
-                ..
+                kind, span, open, ..
             },
             CompiledTestOutcome::Trap {
                 kind: VmTrapKind::User(reason),
                 span: Some(vm_span),
-                operator: compiled,
+                open: compiled,
                 ..
             },
         ) if source_trap(*reason) == Some(*kind) => {
             if vm_span == span {
-                same_operator(*operator, *compiled)
+                same_calls(open, compiled)
             } else {
                 Err(format!(
                     "trap sites differ: interpreter bytes {}..{}, compiled bytes {}..{}",

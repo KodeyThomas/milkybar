@@ -1665,20 +1665,21 @@ fn pair(p: V<u8, 2>) -> V<u8, 2> {{ return p; }}
 fn f(p: V<u8, 2>, q: V<u8, 3>, r: V<u16, 2>) -> bool {{ let on = true; return {call}; }}"
         )
     };
-    let declared = "`p` is a `V<u8, 2>`, declared here";
-    let argument = "this argument is a `V<u8, 2>`";
+    let ty = ("`V` is declared here", "V");
+    let declared = ("`p` is a `V<u8, 2>`, declared here", "p");
+    let argument = ("this argument is a `V<u8, 2>`", "pair(p)");
     for (call, site, related) in [
-        ("dot(on, p, q)", "q", Some((declared, "p"))),
-        ("dot(on, p, r)", "r", Some((declared, "p"))),
-        ("dot(on, pair(p), q)", "q", Some((argument, "pair(p)"))),
-        ("dot(on, p, 3)", "3", None),
-        ("dot::<u8, 3>(on, p, q)", "p", None),
-        ("dot(1, p, p)", "1", None),
+        ("dot(on, p, q)", "q", &[ty, declared][..]),
+        ("dot(on, p, r)", "r", &[ty, declared]),
+        ("dot(on, pair(p), q)", "q", &[ty, argument]),
+        ("dot(on, p, 3)", "3", &[ty]),
+        ("dot::<u8, 3>(on, p, q)", "p", &[ty]),
+        ("dot(1, p, p)", "1", &[]),
     ] {
         let source = source(call);
         let error = rejects(&source, codes::TYPE_MISMATCH, site, "type mismatch");
-        let mut wanted: Vec<_> = (related.into_iter())
-            .map(|(note, at)| (note.to_string(), at))
+        let mut wanted: Vec<_> = (related.iter())
+            .map(|&(note, at)| (note.to_string(), at))
             .collect();
         wanted.push(("`dot` is defined here".to_string(), "dot"));
         assert_eq!(notes(&source, &error), wanted, "{call}");
