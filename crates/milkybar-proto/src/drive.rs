@@ -1,6 +1,7 @@
 use milkybar_lang::value::Value;
 use milkybar_lang::{CallFailure, InterpOptions, Outcome, Span, U256, ir};
 
+use crate::encoding::Encoding;
 use crate::{
     AssertSite, Backend, Call, DRAW_LEN, EntryKind, Generated, GlobalVerify, Message, Role,
 };
@@ -145,6 +146,7 @@ pub fn run(
         calls: &g.schedule,
         global_verify: g.global_verify.as_ref(),
         backend: g.backend,
+        variants: &[],
     };
     let mut call = |symbol: &str, args: &[&[u8]]| {
         exec.call(symbol, args).map_err(|stop| match stop {
@@ -171,6 +173,9 @@ pub struct Schedule<'a> {
     pub calls: &'a [Call],
     pub global_verify: Option<&'a GlobalVerify>,
     pub backend: &'static Backend,
+    /// For each message, its encoding if that has variants. The network carries such a message
+    /// as its encoding says, and every other one as the bytes in the buffers of the entries.
+    pub variants: &'a [Option<Encoding>],
 }
 
 impl Schedule<'_> {
@@ -189,6 +194,7 @@ impl Schedule<'_> {
     ) -> Result<Session<S>, String> {
         let n = self.roles.len();
         let wire_len = |message: usize| self.backend.wire_len(self.messages[message].ty);
+        let variants = |message: usize| self.variants.get(message).and_then(Option::as_ref);
         let mut s = Session {
             states: vec![None; n],
             sent: vec![None; self.messages.len()],
@@ -205,12 +211,23 @@ impl Schedule<'_> {
                 continue;
             }
             let mut inbox = Vec::with_capacity(e.inbox_len);
-            let mut wrong_length = None;
+            let mut unreadable = None;
             let mut missing = None;
             for slot in &e.inbox {
                 match &s.delivered[slot.message] {
-                    Some(bytes) if bytes.len() == wire_len(slot.message) => inbox.extend(bytes),
-                    Some(_) => wrong_length = wrong_length.or(Some(slot.message)),
+                    Some(bytes) => {
+                        let read = match variants(slot.message) {
+                            Some(encoding) => encoding.unpack(bytes, &mut inbox).is_some(),
+                            None if bytes.len() == wire_len(slot.message) => {
+                                inbox.extend(bytes);
+                                true
+                            }
+                            None => false,
+                        };
+                        if !read {
+                            unreadable = unreadable.or(Some(slot.message));
+                        }
+                    }
                     None => missing = missing.or(Some(slot.message)),
                 }
             }
@@ -218,7 +235,7 @@ impl Schedule<'_> {
                 s.aborted[call.role] = Some(Abort::Blocked(message));
                 continue;
             }
-            if wrong_length.is_none()
+            if unreadable.is_none()
                 && let Some(&last) = e.draws.last()
             {
                 for draw in drawn.len()..=last {
@@ -242,7 +259,7 @@ impl Schedule<'_> {
             if !rand.is_empty() {
                 args.push(&rand);
             }
-            let result = match wrong_length {
+            let result = match unreadable {
                 Some(message) => Err(malformed(message)),
                 None => exec(&e.symbol, &args),
             };
@@ -255,8 +272,17 @@ impl Schedule<'_> {
                     for slot in &e.outbox {
                         let at = role.state_len + slot.offset;
                         let bytes = &out[at..at + wire_len(slot.message)];
-                        s.sent[slot.message] = Some(bytes.to_vec());
-                        s.delivered[slot.message] = network(slot.message, bytes);
+                        let bytes = match variants(slot.message) {
+                            Some(encoding) => encoding.pack(bytes).ok_or_else(|| {
+                                format!(
+                                    "{}: message {} has an unknown variant",
+                                    e.symbol, slot.message
+                                )
+                            })?,
+                            None => bytes.to_vec(),
+                        };
+                        s.delivered[slot.message] = network(slot.message, &bytes);
+                        s.sent[slot.message] = Some(bytes);
                     }
                     s.states[call.role] = Some(out[..role.state_len].to_vec());
                 }
@@ -284,5 +310,118 @@ impl Schedule<'_> {
             }
         }
         Ok(s)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::{Channel, Entry, NOGROUP, Slot, Ty};
+
+    const BUFFER: usize = 7;
+
+    fn role(name: &str, state_len: usize, inbox: Vec<Slot>, outbox: Vec<Slot>) -> Role {
+        let entry = Entry {
+            symbol: name.into(),
+            kind: EntryKind::Setup(0),
+            takes_state: false,
+            inbox_len: BUFFER * inbox.len(),
+            inbox,
+            outbox_len: BUFFER * outbox.len(),
+            outbox,
+            draws: Vec::new(),
+        };
+        Role {
+            name: name.into(),
+            state: Vec::new(),
+            state_len,
+            labels: Vec::new(),
+            entries: vec![entry],
+        }
+    }
+
+    #[test]
+    fn a_variant_is_packed_for_the_network_and_unpacked_for_its_receiver() {
+        let slots = || {
+            [0, 1].map(|message| Slot {
+                message,
+                offset: BUFFER * message,
+            })
+        };
+        let roles = [
+            role("A", 1, Vec::new(), slots().into()),
+            role("B", 2 * BUFFER, slots().into(), Vec::new()),
+        ];
+        let message = |var: &str| Message {
+            from: "A".into(),
+            to: "B".into(),
+            var: var.into(),
+            ty: Ty::Bytes(BUFFER),
+            channel: Channel::Known,
+        };
+        let schedule = Schedule {
+            roles: &roles,
+            messages: &[message("plain"), message("choice")],
+            calls: &[0, 1].map(|role| Call { role, entry: 0 }),
+            global_verify: None,
+            backend: &NOGROUP,
+            variants: &[None, Encoding::parse("enum(A: u16-be, B, C: u8)")],
+        };
+        let plain = [9; BUFFER];
+        let run = |choice: [u8; BUFFER], change: Option<&[u8]>| {
+            let mut received = None;
+            let session = schedule.run(
+                &mut |symbol, args| {
+                    if symbol == "A" {
+                        return Ok([&[1], &plain[..], &choice].concat());
+                    }
+                    received = Some(args[0].to_vec());
+                    Ok(args[0].to_vec())
+                },
+                &Stop::Reject,
+                &mut |_| Err::<[u8; 0], _>("no draws".into()),
+                &mut |message, sent| {
+                    let changed = change.filter(|_| message == 1);
+                    Some(changed.unwrap_or(sent).to_vec())
+                },
+            );
+            (session, received)
+        };
+        let sent: [([u8; BUFFER], &[u8]); 3] = [
+            ([0, 0, 0, 0, 1, 2, 0], &[0, 0, 0, 0, 1, 2]),
+            ([0, 0, 0, 1, 0, 0, 0], &[0, 0, 0, 1]),
+            ([0, 0, 0, 2, 0, 0, 5], &[0, 0, 0, 2, 5]),
+        ];
+        for (buffer, wire) in sent {
+            let (session, received) = run(buffer, None);
+            let session = session.unwrap();
+            assert_eq!(session.sent, [Some(plain.to_vec()), Some(wire.to_vec())]);
+            assert_eq!(session.delivered, session.sent);
+            assert_eq!(received, Some([plain, buffer].concat()));
+
+            let (session, received) = run(sent[0].0, Some(wire));
+            assert_eq!(session.unwrap().delivered[1].as_deref(), Some(wire));
+            assert_eq!(received, Some([plain, buffer].concat()));
+        }
+        let malformed: [&[u8]; 6] = [
+            &[],
+            &[0, 0, 0, 3],
+            &[1, 0, 0, 1],
+            &[0, 0, 0, 0, 1],
+            &[0, 0, 0, 1, 0],
+            &[0, 0, 0, 2, 5, 0, 0],
+        ];
+        for wire in malformed {
+            let (session, received) = run(sent[0].0, Some(wire));
+            let session = session.unwrap();
+            assert_eq!(
+                session.aborted,
+                [None, Some(Abort::Rejected(1))],
+                "{wire:?}"
+            );
+            assert_eq!(session.states[1], None);
+            assert_eq!(received, None);
+        }
+        assert!(run([0, 0, 0, 3, 0, 0, 0], None).0.is_err());
     }
 }

@@ -62,6 +62,8 @@ unchanged and runs through the compiled acceptance arm.
   generator point, `[[u8; 2]; 2]`, ...) folded by the front end. An aggregate
   constant seen as a value is materialized on read, so assigning it to a
   mutable local does not alias the constant.
+- Variants whose payloads are flat, and `match` on them with scalar, aggregate or
+  `bytes` arms (see "Aggregates").
 
 Everything else is rejected with a span before any bytecode is emitted:
 aggregates containing `bytes`, `len` of unsupported types, and unit-valued expressions other than a unit-returning call used as a discarded
@@ -243,6 +245,19 @@ which compare word by word (every scalar word is stored masked, so equal values
 have equal words). An assignment evaluates the value, then the place's index
 expressions from the outermost in, and bounds-checks innermost first, matching
 the interpreter.
+
+An `enum` is laid out as the structure that represents it (`milkybar-lang`'s README,
+"Variants in the typed IR"): the index of the variant, then the payloads of all
+variants. The zeros in the unused payloads make word-by-word equality right. A
+payload that contains `bytes` has no flat layout and is rejected by type.
+
+`match` copies its subject to a region of its own and compares the first word with
+the variant of each arm but the last, which is the default. A binding is a local at
+its payload's offset in that copy. Each arm leaves one word, the scalar or
+the address of the aggregate or `bytes` block, and arms never share a temporary.
+The dispatch branches are recorded at the span of the subject and the code after the
+arms at the span of the `match`, so that `lower ct` accepts a branch on a
+`declassify` subject without also accepting later branches on the result.
 
 ## Internal calling convention
 
@@ -637,7 +652,7 @@ or runs out of gas makes the result `UNKNOWN` (exit 3). Channels are hashed in
 divergence is located by re-running the two inputs and capturing only the first
 differing block. A sample is compared with the first sample of its class:
 samples whose control flow first parts at a branch on `declassify(..)` or
-`!declassify(..)` agree on different declassified values, which the secrecy
+`!declassify(..)`, or at a `match` on `declassify(..)`, agree on different declassified values, which the secrecy
 guarantee does not cover, so they form separate classes (reported when there
 is more than one) unless a memory access differed before that branch.
 `scripts/check-lower-libs.sh` runs `lower ct` on every `secret`-annotated
@@ -700,6 +715,8 @@ capacity traps, `bytes` literal `len`/index traps, missing shapes, and entry
 fixed-byte arrays over `u16::MAX` elements with packed words plus the
 `EntryWordsTooLarge` guard. Unit tests in `abi.rs` and `emit.rs` exercise the
 exact `u16::MAX` stack-word boundary for entry and internal signatures.
+`tests/variants.rs` differential-checks `match` with every result shape, nested, in
+loops and beside other operands, and the traps of selected and skipped arms.
 `tests/differential.rs` covers the scalar slice, `tests/rejections.rs` every
 unsupported class and the layout guard, `tests/artifact.rs` determinism,
 function-list/source-map coherence, the wrapper shape and re-verification of

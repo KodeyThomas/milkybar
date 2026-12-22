@@ -11,7 +11,7 @@ use crate::u256::U256;
 use crate::wide::{Wide, WideInt, compared};
 use crate::{codes, field};
 
-fn wide_value(value: Integer, int: WideInt) -> ConstValue {
+pub(super) fn wide_value(value: Integer, int: WideInt) -> ConstValue {
     let words = int.words();
     ConstValue::Wide(Wide { value, words }, int)
 }

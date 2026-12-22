@@ -567,6 +567,7 @@ fn open<A, B>(p: Proof<A, B>) -> A {{ return p.commitment; }}
         "let p = Proof { commitment: x * G, response: x }; let a: Point = open(p);",
         "let p: Proof<Point, Scalar> = Proof { commitment: Y, response: 1 };",
         "let n = Nest { inner: X }; let a = n.inner == X;",
+        "let a = Nest { inner: x } == Nest { inner: 5 };",
     ] {
         let source = source(body);
         assert_eq!(found(&source), [], "{source}");
@@ -581,6 +582,21 @@ fn open<A, B>(p: Proof<A, B>) -> A {{ return p.commitment; }}
             "let a = Nest { inner: X }.inner.x;",
             codes::PRIVATE_ITEM,
             "Nest { inner: X }.inner.x",
+        ),
+        (
+            "let a = Nest { inner: X } == Nest { inner: Y };",
+            codes::TYPE_MISMATCH,
+            "Nest { inner: X } == Nest { inner: Y }",
+        ),
+        (
+            "let a = [Nest { inner: [X] }] != [Nest { inner: [Y] }];",
+            codes::TYPE_MISMATCH,
+            "[Nest { inner: [X] }] != [Nest { inner: [Y] }]",
+        ),
+        (
+            "let a = Option::Some(X) == Option::None;",
+            codes::TYPE_MISMATCH,
+            "Option::Some(X) == Option::None",
         ),
     ] {
         let source = source(body);

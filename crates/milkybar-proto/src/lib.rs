@@ -1,6 +1,7 @@
 pub mod artifact;
 pub mod drive;
 mod emit;
+pub mod encoding;
 pub mod gaps;
 mod generate;
 mod labels;

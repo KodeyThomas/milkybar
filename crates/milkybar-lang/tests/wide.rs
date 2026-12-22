@@ -924,7 +924,7 @@ fn a_property_draws_and_shows_wide_inputs() {
     assert_eq!((coverage.attempted, &coverage.end), (50, &End::Sampled));
 
     let ints = &params[..2];
-    let domain = Domain::new(ints).unwrap();
+    let domain = Domain::new(ints, &program.structs).unwrap();
     assert_eq!(domain.size(), None);
     let mut seen = Vec::new();
     let coverage = domain.enumerate(3, |input| {

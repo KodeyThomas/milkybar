@@ -1,18 +1,19 @@
-use milkybar_lang::integer::Integer;
-use milkybar_lang::value::Value;
-use milkybar_lang::wide::WideInt;
-use milkybar_lang::{
-    Bits, CallFailure, IntType, InterpOptions, Outcome, Span, TrapKind, U256, codes,
+mod common;
+
+use common::session::{
+    End, Script, blocked_or_rejected, drive, engines, load, on_both, program, replayed, text,
 };
-use milkybar_lower::{DifferentialVerdict, InterpTestOutcome, run_tests_differential, source_trap};
+use milkybar_lang::integer::Integer;
+use milkybar_lang::wide::WideInt;
+use milkybar_lang::{Bits, IntType, InterpOptions, Span, TrapKind, U256, codes};
+use milkybar_lower::{DifferentialVerdict, InterpTestOutcome, run_tests_differential};
 use milkybar_proto::AssertKind;
-use milkybar_proto::artifact::{Artifacts, Vm};
-use milkybar_proto::drive::{Abort, Session, Stop, interpret};
+use milkybar_proto::artifact::Vm;
+use milkybar_proto::drive::Abort;
+use milkybar_proto::encoding::{Defect, Encoding};
 use milkybar_proto::manifest::direct_to_json;
-use milkybar_proto::plan::{Direct, Plan, Program, Rejected, Repr, Site, Unrecorded, compile};
-use milkybar_proto::slots_len;
-use milkybar_vm::outcome::TrapKind as VmTrapKind;
-use milkybar_vm::{Outcome as VmOutcome, Profile};
+use milkybar_proto::plan::{Plan, Repr, compile};
+use milkybar_vm::Profile;
 
 const WIDTHS: [Bits; 6] = [
     Bits::B8,
@@ -22,153 +23,6 @@ const WIDTHS: [Bits; 6] = [
     Bits::B128,
     Bits::B256,
 ];
-
-type Script<'a> = &'a [(usize, &'a [u8])];
-
-type Entry = (String, Vec<Vec<u8>>, Result<Vec<u8>, Site>);
-
-#[derive(Debug, PartialEq, Eq)]
-enum End {
-    Finished(Session<Site>),
-    Trapped {
-        symbol: String,
-        kind: TrapKind,
-        span: Span,
-    },
-    Stopped(String),
-}
-
-#[derive(Debug, PartialEq, Eq)]
-struct Run {
-    entries: Vec<Entry>,
-    drawn: usize,
-    end: End,
-}
-
-impl Run {
-    fn session(&self) -> &Session<Site> {
-        match &self.end {
-            End::Finished(session) => session,
-            other => panic!("{other:?}"),
-        }
-    }
-
-    fn sent(&self, message: usize) -> &[u8] {
-        self.session().sent[message].as_deref().expect("sent")
-    }
-}
-
-fn drive(
-    direct: &Direct,
-    script: Script,
-    record: &[u8],
-    mut exec: impl FnMut(&str, &[&[u8]]) -> Result<Vec<u8>, Stop<Span>>,
-    trap: impl Fn(&str, Vec<Value>) -> (TrapKind, Span),
-) -> Run {
-    let mut entries = Vec::new();
-    let mut trapped = None;
-    let mut drawn = 0;
-    let finished = direct.run_with(
-        |symbol, args| {
-            let result = exec(symbol, args);
-            let outcome = match &result {
-                Ok(out) => Ok(out.clone()),
-                Err(Stop::Reject(span)) => Err(direct.site(*span)),
-                Err(Stop::Fault(_)) => {
-                    let (kind, span) = trap(symbol, args.iter().map(|a| byte_array(a)).collect());
-                    let symbol = symbol.to_string();
-                    trapped = Some(End::Trapped { symbol, kind, span });
-                    return result;
-                }
-            };
-            let args = args.iter().map(|a| a.to_vec()).collect();
-            entries.push((symbol.to_string(), args, outcome));
-            result
-        },
-        &mut |draw| {
-            let end = drawn + slots_len(direct.draws[draw].len);
-            let slots = (record.get(drawn..end))
-                .ok_or_else(|| format!("draw {draw} has too few recorded slots"))?;
-            drawn = end;
-            Ok(slots)
-        },
-        &mut |message, sent| {
-            let changed = script.iter().find(|(m, _)| *m == message);
-            Some(changed.map_or(sent, |(_, bytes)| bytes).to_vec())
-        },
-    );
-    let end = match finished {
-        Ok(session) => End::Finished(session),
-        Err(reason) => trapped.unwrap_or(End::Stopped(reason)),
-    };
-    Run {
-        entries,
-        drawn,
-        end,
-    }
-}
-
-fn byte_array(bytes: &[u8]) -> Value {
-    let byte = |&b: &u8| Value::Int(U256::from_u64(b.into()));
-    Value::Array(bytes.iter().map(byte).collect())
-}
-
-fn vm_trap(artifacts: &Artifacts, profile: &Profile, symbol: &str, args: &[Value]) -> (u8, Span) {
-    let (set, manifest) = artifacts.get(symbol).unwrap();
-    let words = manifest.encode_args(args).unwrap();
-    let outcome = (set.artifact)
-        .execute(manifest.function_index, &words, profile)
-        .unwrap();
-    match outcome {
-        VmOutcome::Trap {
-            kind: VmTrapKind::User(reason),
-            pc,
-            ..
-        } => (reason, set.span_at(pc).expect("a trap has a source site")),
-        other => panic!("{symbol}: {other:?}"),
-    }
-}
-
-fn on_both(program: &Program, script: Script) -> Run {
-    let run = replayed(program, script, &[]);
-    assert!(!matches!(run.end, End::Stopped(_)), "{run:?}");
-    run
-}
-
-fn replayed(program: &Program, script: Script, record: &[u8]) -> Run {
-    engines(&program.direct().unwrap().unwrap(), script, record)
-}
-
-fn engines(direct: &Direct, script: Script, record: &[u8]) -> Run {
-    let options = InterpOptions::default();
-    let interpreted = drive(
-        direct,
-        script,
-        record,
-        |symbol, args| interpret(direct.program(), &options, symbol, args),
-        |symbol, args| match milkybar_lang::call_function(direct.program(), symbol, args, &options)
-        {
-            Err(CallFailure::Exit(Outcome::Trap { kind, span, .. })) => (kind, span),
-            other => panic!("{symbol}: {other:?}"),
-        },
-    );
-    for profile in [Profile::default_profile(), Profile::researcher(1 << 30)] {
-        let artifacts = direct.lower(&profile).unwrap();
-        let mut vm = Vm::new(&artifacts, profile.clone());
-        let compiled = drive(
-            direct,
-            script,
-            record,
-            |symbol, args| vm.execute(symbol, args),
-            |symbol, args| {
-                let (reason, span) = vm_trap(&artifacts, &profile, symbol, &args);
-                (source_trap(reason).expect("a source trap"), span)
-            },
-        );
-        assert_eq!(compiled, interpreted, "{script:?}");
-    }
-    interpreted
-}
 
 fn test_ends(source: &str) -> Vec<(Option<TrapKind>, &str)> {
     let report = run_tests_differential(
@@ -189,20 +43,6 @@ fn test_ends(source: &str) -> Vec<(Option<TrapKind>, &str)> {
             }
         })
         .collect()
-}
-
-fn load(source: &str) -> Result<Program, Rejected> {
-    compile("typed.mb", |path| {
-        (path == "typed.mb").then(|| source.to_string())
-    })
-}
-
-fn program(source: &str) -> Program {
-    load(source).unwrap_or_else(|r| panic!("{source}: {:?}", r.diagnostics))
-}
-
-fn text(source: &str, span: Span) -> &str {
-    &source[span.start..span.end]
 }
 
 fn big_endian(value: U256, bits: Bits) -> Vec<u8> {
@@ -607,13 +447,6 @@ fn malformed_integer_plans_fail_validation() {
     }
 }
 
-fn blocked_or_rejected(run: &Run, role: usize) -> Site {
-    match &run.session().aborted[role] {
-        Some(Abort::Rejected(site)) => *site,
-        other => panic!("role {role}: {other:?}"),
-    }
-}
-
 const RECEIPT: &str = "struct Receipt { number: u16, paid: bool }
     protocol P { role Shop {} role Customer {}
       step s { Shop { let receipt = Receipt { number: 258, paid: true }; }
@@ -833,6 +666,17 @@ fn a_message_without_a_bounded_layout_is_refused() {
             codes::UNSUPPORTED,
             "has more than 4096 parts",
         ),
+        (
+            format!(
+                "protocol P {{ role A {{}} step s {{ A {{ let x: {}u8{} = {}1{}; }} }} }}",
+                "[".repeat(129),
+                "; 1]".repeat(129),
+                "[".repeat(129),
+                "]".repeat(129)
+            ),
+            codes::UNSUPPORTED,
+            "nests more than 128 levels",
+        ),
     ];
     for (source, code, message) in cases {
         let errors = load(&source).expect_err(message).diagnostics;
@@ -886,6 +730,109 @@ fn c77_a_field_value_has_one_encoding() {
             assert_eq!(run.session().accepted, [false, false]);
         }
     }
+}
+
+#[test]
+fn m25_a_malformed_delivery_is_described_by_its_first_malformed_component() {
+    let length = |expected, found| Defect::Length { expected, found };
+    let field = |modulus: u64| Defect::Field {
+        modulus: modulus.into(),
+    };
+    let nested = NESTED.replace("g.marks != h.cells_on", "g.marks == h.marks");
+    let grid = |at: usize, byte| {
+        let mut bytes = [1, 1, 2, 0, 3, 4, 1, 5, 6, 0, 7, 8, 1, 2, 3, 4, 1, 0, 1];
+        bytes[at] = byte;
+        bytes.to_vec()
+    };
+    let fields = |changed: &[(usize, u8)]| {
+        let mut bytes = vec![0; 36];
+        for &(at, byte) in changed {
+            bytes[at] = byte;
+        }
+        bytes
+    };
+    let cases: [(&str, usize, Vec<u8>, &str, Defect); 23] = [
+        (RECEIPT, 0, vec![1, 2, 2], "receipt.paid", Defect::Bool(2)),
+        (RECEIPT, 0, vec![1, 2, 1, 0], "receipt", length(3, 4)),
+        (RECEIPT, 0, vec![1, 2], "receipt", length(3, 2)),
+        (RECEIPT, 0, vec![], "receipt", length(3, 0)),
+        (M25, 0, vec![17], "f", field(17)),
+        (M25, 0, vec![0, 16], "f", length(1, 2)),
+        (M25, 1, vec![13, 1], "q", field(3329)),
+        (M25, 2, vec![1, 13], "l", field(3329)),
+        (M25, 3, vec![16, 17], "fs[1]", field(17)),
+        (M25, 3, vec![17, 255], "fs[0]", field(17)),
+        (M25, 4, vec![13, 1, 2], "r.s", field(3329)),
+        (M25, 4, vec![1, 2, 2], "r.ok", Defect::Bool(2)),
+        (M25, 4, vec![1, 2, 2, 0], "r", length(3, 4)),
+        (
+            ORDERS,
+            1,
+            vec![1, 3, 2, 7, 8, 17, 0, 3],
+            "order.paid.value",
+            Defect::Bool(2),
+        ),
+        (
+            ORDERS,
+            1,
+            vec![1, 3, 1, 7, 8, 17, 0, 3],
+            "order.key.value",
+            field(17),
+        ),
+        (&nested, 0, vec![255], "first", Defect::Bool(255)),
+        (&nested, 1, grid(6, 9), "g.cells[1][0].on", Defect::Bool(9)),
+        (&nested, 1, grid(18, 128), "g.marks[2]", Defect::Bool(128)),
+        (&nested, 1, grid(0, 1)[1..].to_vec(), "g", length(19, 18)),
+        (
+            NESTED_FIELDS,
+            0,
+            fields(&[(11, 13), (12, 1), (35, 2)]),
+            "g.cells[0][1].at[1]",
+            field(3329),
+        ),
+        (
+            NESTED_FIELDS,
+            0,
+            fields(&[(29, 1), (31, 1)]),
+            "g.cells[1][1].l",
+            field(65537),
+        ),
+        (
+            NESTED_FIELDS,
+            0,
+            fields(&[(32, 1), (34, 1), (35, 2)]),
+            "g.last",
+            field(65537),
+        ),
+        (
+            NESTED_FIELDS,
+            0,
+            fields(&[(35, 2)]),
+            "g.on",
+            Defect::Bool(2),
+        ),
+    ];
+    for (source, message, bytes, component, defect) in cases {
+        let program = program(source);
+        let direct = program.direct().unwrap().unwrap();
+        let malformed = direct.malformed(message, &bytes).expect(component);
+        assert_eq!(
+            (malformed.component.as_str(), &malformed.defect),
+            (component, &defect),
+            "{bytes:?}"
+        );
+        let run = on_both(&program, &[(message, &bytes)]);
+        let site = blocked_or_rejected(&run, 1);
+        assert_eq!(site.kind, AssertKind::Decode(message), "{bytes:?}");
+    }
+    let program = program(RECEIPT);
+    let direct = program.direct().unwrap().unwrap();
+    assert_eq!(direct.malformed(0, &[255, 255, 1]), None);
+    assert_eq!(
+        direct.malformed(0, &[1, 2, 2]).unwrap().to_string(),
+        "`Customer` rejects `receipt: Receipt` from `Shop`: `receipt.paid` is malformed: \
+         a `bool` is the byte 00 or 01, found 02"
+    );
 }
 
 #[test]
@@ -2101,7 +2048,9 @@ fn a_secret_wide_value_costs_the_same_whatever_was_drawn() {
             "field F = {field} encoding {order}_endian;
              protocol P {{ role A {{ secret x = random(F); secret w = random(UInt<512>);
                  secret n = random(Int<512>); }}
-               step s {{ A {{ let y = x * x + x; let v = w ^ w; let m = n; }} }} }}"
+               step s {{ A {{ let y = x * x + x; let v = w ^ w; let m = n;
+                 let held: Result<UInt<512>, F> = Result::Ok(w); let other = held;
+                 let same = held == Result::Err(x); }} }} }}"
         ));
         let direct = program.direct().unwrap().unwrap();
         let profile = Profile::default_profile();
@@ -2215,18 +2164,19 @@ fn a_manifest_gives_the_length_of_every_draw() {
         assert_eq!(Repr::recorded_draw(name, field), len, "{name} {field:?}");
     }
     for (name, len) in [("UInt<512>", 64), ("Int<1024>", 128)] {
-        let stored = Repr::recorded(name, &format!("{name}-be"), len);
-        assert_eq!(stored, Ok(milkybar_proto::Ty::Bytes(len)));
+        let stored = Encoding::parse(&format!("{name}-be")).unwrap();
+        assert_eq!(stored.type_name().as_deref(), Some(name));
+        assert_eq!(stored.wire_len(), len..=len);
     }
-    for (name, encoding, len, error) in [
-        ("UInt<513>", "UInt<513>-be", 64, Unrecorded::Type),
-        ("UInt<512>", "UInt<512>-le", 64, Unrecorded::Encoding),
-        ("Int<512>", "UInt<512>-be", 64, Unrecorded::Encoding),
-        ("i16", "u16-be", 2, Unrecorded::Encoding),
-        ("Bool", "u8", 1, Unrecorded::Encoding),
+    for (name, encoding) in [
+        ("UInt<513>", "UInt<513>-be"),
+        ("UInt<512>", "UInt<512>-le"),
+        ("Int<512>", "UInt<512>-be"),
+        ("i16", "u16-be"),
+        ("Bool", "u8"),
     ] {
-        let found = Repr::recorded(name, encoding, len);
-        assert_eq!(found, Err(error), "{name} {encoding}");
+        let stored = Encoding::parse(encoding).and_then(|encoding| encoding.type_name());
+        assert_ne!(stored.as_deref(), Some(name), "{encoding}");
     }
 }
 
@@ -2501,5 +2451,283 @@ fn a_generic_item_cannot_take_the_name_of_an_entry() {
         let error = program(&source).direct().err().unwrap();
         let message = format!("the name `{name}` is needed for an entry");
         assert!(format!("{error:?}").contains(&message), "{error:?}");
+    }
+}
+
+#[test]
+fn malformed_match_plans_fail_validation() {
+    use milkybar_lang::Type;
+    use milkybar_lang::ir::{Arm, Expr, Stmt, Variant};
+    use milkybar_lang::preview;
+    use milkybar_proto::plan::Program;
+
+    let source = "struct Choice { index: u32, some: u8 }
+        protocol P { role A {} step s { A { let c = Choice { index: 0, some: 1 }; let x = 7u8; let y = 0u8; } } }";
+    let loaded = preview::check("typed.mb", |_| Some(source.to_string()));
+    let mut checked = loaded.checked.unwrap();
+    checked.program.structs[0].variants = [("Some", 1..2), ("None", 2..2)]
+        .map(|(name, fields)| Variant {
+            name: name.into(),
+            fields,
+        })
+        .into();
+    let program = Program::new("typed.mb", loaded.sources, checked).unwrap();
+    let at = Span::new(0, 0);
+    let byte = || Type::U(Bits::B8);
+    let read = |name: &str, ty| Expr::Local {
+        name: name.into(),
+        ty,
+        span: at,
+    };
+    let arms = vec![
+        Arm {
+            variant: 1,
+            bindings: Vec::new(),
+            value: read("x", byte()),
+            span: at,
+        },
+        Arm {
+            variant: 0,
+            bindings: vec![("v".into(), byte())],
+            value: read("v", byte()),
+            span: at,
+        },
+    ];
+    let choice = read("c", Type::Struct(0));
+    type Break = fn(&mut Expr, &mut Vec<Arm>, &mut Type);
+    let cases: [Break; 8] = [
+        |_, arms, _| arms.truncate(1),
+        |_, arms, _| arms[1] = arms[0].clone(),
+        |_, arms, _| arms.push(arms[0].clone()),
+        |_, arms, _| arms[0].variant = 2,
+        |_, arms, _| arms[1].bindings[0].1 = Type::U(Bits::B16),
+        |_, arms, _| arms[0].bindings.push(("w".into(), Type::U(Bits::B8))),
+        |_, _, ty| *ty = Type::Bool,
+        |subject, _, _| {
+            *subject = Expr::Bool {
+                value: true,
+                span: Span::new(0, 0),
+            };
+        },
+    ];
+    for (id, corrupt) in cases.into_iter().enumerate() {
+        let (mut subject, mut arms, mut ty) = (choice.clone(), arms.clone(), byte());
+        corrupt(&mut subject, &mut arms, &mut ty);
+        let mut broken = program.plan().unwrap().clone();
+        let Stmt::Let { value, .. } = &mut broken.sequence.computations[2] else {
+            panic!("a binding");
+        };
+        *value = Expr::Match {
+            subject: Box::new(subject),
+            arms,
+            ty,
+            span: at,
+        };
+        let error = broken.validate("typed.mb", program.checked());
+        let error = error.expect_err(&format!("case {id}"));
+        assert!(error.message.contains("not well typed"), "{id}: {error:?}");
+    }
+}
+
+#[test]
+fn wide_payloads_of_variants_agree_on_both_engines() {
+    let source = format!(
+        "field F = {P257};
+         enum Amount {{ None, Small(u16), Big(UInt<512>), Pair(Int<768>, F), All([UInt<512>; 2]) }}
+         enum Num<const B: usize> {{ Zero, Wide(UInt<B>), Signed(Int<B>) }}
+         struct Two {{ a: UInt<512>, b: UInt<512> }}
+         const BIG: Amount = Amount::Big(1 << 511u32);
+         const SOME: [Option<F>; 2] = [Option::Some(-5), Option::None];
+         fn total(a: Amount) -> UInt<1024> {{
+             return match a {{
+                 Amount::Pair(i, f) => ((i + 5) as UInt<1024>) + (F::value(f) as UInt<1024>),
+                 Amount::Small(x) => x as UInt<1024>,
+                 Amount::Big(x) => (x as UInt<1024>) * (x as UInt<1024>),
+                 Amount::All(xs) => (xs[0] - xs[1]) as UInt<1024>,
+                 Amount::None => 0,
+             }};
+         }}
+         fn number<const B: usize>(x: UInt<B>) -> Num<B> {{
+             if x == 0 {{ return Num::Zero; }}
+             return Num::Wide(x);
+         }}
+         fn widened<const B: usize>(n: Num<B>) -> UInt<B> {{
+             return match n {{ Num::Zero => 0, Num::Wide(x) => x, Num::Signed(x) => x as UInt<B> }};
+         }}
+         fn swapped(p: Two, o: Option<UInt<512>>) -> Two {{
+             let mut q = p;
+             q = match o {{ Option::Some(x) => Two {{ a: q.b + x, b: q.a }}, Option::None => q }};
+             return q;
+         }}
+         fn doubled(o: Option<UInt<512>>) -> Option<UInt<512>> {{
+             return match o {{ Option::Some(x) => Option::Some(x + x), Option::None => o }};
+         }}
+         fn divided(a: UInt<512>, b: UInt<512>) -> Result<UInt<512>, Int<512>> {{
+             if b == 0 {{ return Result::Err(-1); }}
+             return Result::Ok(a / b);
+         }}
+         test \"values\" {{
+             assert total(BIG) == 1 << 1022u32 && total(Amount::None) == 0;
+             assert total(Amount::Pair(-2, 7)) == 10 && total(Amount::Small(9)) == 9;
+             assert total(Amount::All([1 << 300u32, 1])) == (1 << 300u32) - 1;
+             assert match SOME[0] {{ Option::Some(f) => f * f == 25, Option::None => false }};
+             assert SOME[1] == Option::None && SOME[1] != Option::Some(0);
+         }}
+         test \"equality\" {{
+             assert BIG == Amount::Big(1 << 511u32) && BIG != Amount::Big(1 << 510u32);
+             assert Amount::Big(0) != Amount::None && Amount::Pair(-1, 2) == Amount::Pair(-1, 2);
+             assert divided(100, 7) == Result::Ok(14) && divided(100, 0) == Result::Err(-1);
+         }}
+         test \"generics\" {{
+             assert widened(number::<512>(1 << 511u32)) == 1 << 511u32;
+             assert widened(number::<768>(0)) == 0 && widened(number::<64>(7)) == 7;
+             assert number::<256>(7) == Num::Wide(7);
+         }}
+         test \"copies\" {{
+             let p = swapped(Two {{ a: 1, b: 2 << 300u32 }}, Option::Some(3));
+             assert p == Two {{ a: (2 << 300u32) + 3, b: 1 }} && swapped(p, Option::None) == p;
+             let mut kept: Option<UInt<512>> = Option::Some(1);
+             let mut sum: UInt<512> = 0;
+             for i in 0..300 {{
+                 sum = match kept {{ Option::Some(x) => sum ^ x, Option::None => sum }};
+                 kept = match kept {{ Option::Some(x) => doubled(Option::Some(x)), Option::None => kept }};
+             }}
+             assert sum == (1 << 300u32) - 1 && kept == Option::Some(1 << 300u32);
+         }}
+         test \"overflow\" {{ assert doubled(Option::Some(1 << 511u32)) == Option::None; }}
+         test \"cast\" {{ assert total(Amount::Pair(-6, 0)) == 0; }}
+         test \"unsigned\" {{ assert total(Amount::All([1, 2])) == 0; }}"
+    );
+    let overflow = |at| (Some(TrapKind::ArithmeticOverflow), at);
+    let mut expected = vec![(None, ""); 4];
+    expected.extend(["x + x", "((i + 5) as UInt<1024>)", "(xs[0] - xs[1])"].map(overflow));
+    assert_eq!(test_ends(&source), expected);
+}
+
+#[test]
+fn a_wide_type_that_only_an_arm_computes_with_is_linked() {
+    let source = "fn third(o: Option<Int<768>>) -> bool {
+             return match o { Option::Some(x) => x / 3 == -2, Option::None => false };
+         }
+         fn held(o: Option<UInt<512>>) -> bool {
+             return match o { Option::Some(x) => true, Option::None => false };
+         }
+         test \"t\" { assert third(Option::Some(-7)) && held(Option::Some(1)); }";
+    assert_eq!(test_ends(source), [(None, "")]);
+}
+
+#[test]
+fn the_zeros_of_other_variants_use_the_budget_of_a_constant() {
+    let source = |bits| {
+        format!(
+            "enum Table {{ All([UInt<{bits}>; 4096]), Key(u8) }} const KEY: Table = Table::Key(1);
+             test \"t\" {{ assert KEY == KEY; }}"
+        )
+    };
+    assert!(load(&source(2048)).is_ok());
+    let errors = load(&source(4096)).unwrap_err().diagnostics;
+    assert_eq!(errors.len(), 1, "{errors:?}");
+    let message = "constant is too large to fold (needs 65537 words";
+    assert!(errors[0].message.starts_with(message), "{errors:?}");
+}
+
+#[test]
+fn wide_variants_cross_messages_and_stay_in_state() {
+    let source = format!(
+        "field F = {P257} encoding little_endian;
+         enum Offer {{ None, Bid(UInt<512>, u8), Pair([F; 2]) }}
+         protocol P {{ role A {{ public x = random(F); public n = random(UInt<512>); }} role B {{}}
+           step s {{ A {{ let pair = Offer::Pair([-1, 5]); let done: Result<Int<512>, F> = Result::Err(7);
+               let kept = Offer::Bid(n, 9); let share: Option<F> = Option::Some(x); }}
+             A -> B: pair; A -> B: done;
+             B {{ let big: UInt<512> = match pair {{
+                   Offer::Pair(p) => F::value(p[0] * p[1]), Offer::Bid(a, b) => a, Offer::None => 0 }};
+                  let echo = Offer::Bid(big, 3); }}
+             B -> A: echo; }}
+           verify A {{ assert share == Option::Some(x) && echo != kept && match echo {{
+               Offer::Bid(a, b) => a > 5 && b == 3, Offer::Pair(p) => false, Offer::None => false }}; }}
+           verify B {{ assert match done {{ Result::Err(f) => f != 0, Result::Ok(i) => i == -2 }}; }} }}"
+    );
+    let program = program(&source);
+    let record = unhex(ZERO_SEED_SLOTS);
+    let run = replayed(&program, &[], &record[..128]);
+    assert_eq!(run.session().accepted, [true, true]);
+
+    let m = modulus(P257);
+    let little = |x: &Integer| {
+        let mut bytes = x.to_be_bytes(33);
+        bytes.reverse();
+        bytes
+    };
+    let [less_one, five] = [&m - &1.into(), 5.into()].map(|x: Integer| little(&x));
+    let echoed = (&m - &5.into()).to_be_bytes(64);
+    let pair = [&[0, 0, 0, 2][..], &less_one, &five].concat();
+    let done = [&[0, 0, 0, 1][..], &little(&7.into())].concat();
+    let echo = [&[0, 0, 0, 1][..], &echoed, &[3]].concat();
+    for (message, bytes) in [&pair, &done, &echo].into_iter().enumerate() {
+        assert_eq!(run.sent(message), bytes, "{message}");
+    }
+    let state = [
+        [&[0, 0, 0, 2][..], &[0; 65], &less_one, &five].concat(),
+        [&[0, 0, 0, 1][..], &[0; 64], &little(&7.into())].concat(),
+        echoed,
+        [&echo[..], &[0; 66]].concat(),
+    ]
+    .concat();
+    assert_eq!(run.session().states[1], Some(state));
+    let a = run.session().states[0].as_ref().unwrap();
+    let (x, n) = (&a[..33], &a[33..97]);
+    assert_ne!(x, [0; 33]);
+    let kept = [&[0, 0, 0, 1][..], n, &[9], &[0; 66]].concat();
+    let share = [&[0, 0, 0, 1][..], x].concat();
+    assert!(a.ends_with(&[&kept[..], &share, &echo, &[0; 66]].concat()));
+
+    let ok = [&[0; 4][..], &[0xff; 63], &[0xfe]].concat();
+    let script: [(usize, &[u8]); 1] = [(1, &ok)];
+    let run = replayed(&program, &script, &record[..128]);
+    assert_eq!(run.session().accepted, [true, true]);
+
+    let not_canonical = [&[0, 0, 0, 2][..], &five, &little(&m)].concat();
+    let unknown = [&[0, 0, 0, 3][..], &[0; 66]].concat();
+    let direct = program.direct().unwrap().unwrap();
+    for (message, payload, component) in [
+        (0, &not_canonical[..], "pair.Pair.0[1]"),
+        (0, &unknown, "pair"),
+        (0, &pair[..69], "pair.Pair.0[1]"),
+        (1, &ok[..67], "done.Ok.0"),
+        (1, &[&ok[..], &[0]].concat(), "done"),
+    ] {
+        let run = replayed(&program, &[(message, payload)], &record[..128]);
+        let site = blocked_or_rejected(&run, 1);
+        assert_eq!(site.kind, AssertKind::Decode(message), "{payload:?}");
+        let malformed = direct.malformed(message, payload).unwrap();
+        assert_eq!(malformed.component, component, "{payload:?}");
+    }
+    let run = replayed(&program, &[(0, &not_canonical)], &record[..128]);
+    assert_eq!(run.session().states[1], None);
+}
+
+#[test]
+fn e10_a_match_on_a_variant_with_a_secret_wide_payload_is_refused() {
+    for ty in ["UInt<512>", "F"] {
+        let protocol = |compute: &str| {
+            program(&format!(
+                "field F = {P257};
+                 protocol P {{ role A {{ secret x = random({ty}); let o: Option<{ty}> = Option::Some(x); }}
+                   step s {{ A {{ let on = true; {compute} }} }} }}"
+            ))
+        };
+        let kept = protocol("let copy = o; let same = copy == o;");
+        let direct = kept.direct().unwrap().unwrap();
+        assert!(direct.lower(&Profile::default_profile()).is_ok(), "{ty}");
+        for compute in [
+            "let y = match o { Option::Some(v) => 1u8, Option::None => 2 };",
+            "if o == Option::None { let z = 1u8; }",
+        ] {
+            let program = protocol(compute);
+            let errors = program.direct().unwrap_err();
+            let codes: Vec<_> = errors.iter().map(|error| error.code).collect();
+            assert_eq!(codes, [codes::SECRET_BRANCH], "{compute}: {errors:?}");
+        }
     }
 }

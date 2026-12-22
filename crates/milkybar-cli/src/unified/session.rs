@@ -125,7 +125,7 @@ impl Runnable<'_> {
                     }
                 })
         };
-        let malformed = |message| Stop::Fault(format!("message {message} has the wrong length"));
+        let malformed = |message| Stop::Fault(format!("message {message} is malformed"));
         let deliver = &mut |_, sent: &[u8]| Some(sent.to_vec());
         let ran = (self.schedule).run(&mut call, &malformed, &mut draws, deliver);
         match ran {

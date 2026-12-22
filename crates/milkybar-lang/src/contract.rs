@@ -149,14 +149,21 @@ fn check_returns(f: &mut FuncDef, mut ensures: Vec<Clause>) {
         .cloned()
         .collect();
     let mut kept = HashSet::new();
+    let renamed = |name: &str| name == RESULT || hidden.iter().any(|(param, _)| param == name);
     for clause in &mut ensures {
-        each(&mut clause.cond, &mut |e| {
-            if let Expr::Local { name, .. } = e
-                && (name == RESULT || hidden.iter().any(|(param, _)| param == name))
-            {
+        each(&mut clause.cond, &mut |e| match e {
+            Expr::Local { name, .. } if renamed(name) => {
                 kept.insert(name.clone());
                 name.push(MARK);
             }
+            Expr::Match { arms, .. } => {
+                for (name, _) in arms.iter_mut().flat_map(|arm| &mut arm.bindings) {
+                    if renamed(name) {
+                        name.push(MARK);
+                    }
+                }
+            }
+            _ => {}
         });
     }
     let returns = Returns {
@@ -366,6 +373,12 @@ fn each(e: &mut Expr, visit: Visit) {
         Expr::StructLit { fields, .. } => {
             for (_, _, value) in fields {
                 each(value, visit);
+            }
+        }
+        Expr::Match { subject, arms, .. } => {
+            each(subject, visit);
+            for arm in arms {
+                each(&mut arm.value, visit);
             }
         }
     }

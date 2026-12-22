@@ -281,12 +281,12 @@ fn visit_place(place: &Place, visit: &mut impl FnMut(&Expr)) {
 
 fn visit_expr(e: &Expr, visit: &mut impl FnMut(&Expr)) {
     visit(e);
-    for child in children(e) {
+    for child in expr_children(e) {
         visit_expr(child, visit);
     }
 }
 
-pub(crate) fn children(expr: &Expr) -> Vec<&Expr> {
+pub fn expr_children(expr: &Expr) -> Vec<&Expr> {
     match expr {
         Expr::Int { .. }
         | Expr::Wide { .. }
@@ -307,6 +307,9 @@ pub(crate) fn children(expr: &Expr) -> Vec<&Expr> {
         Expr::Call { args, .. } | Expr::Builtin { args, .. } => args.iter().collect(),
         Expr::ArrayLit { elements, .. } => elements.iter().collect(),
         Expr::StructLit { fields, .. } => fields.iter().map(|(_, _, e)| e).collect(),
+        Expr::Match { subject, arms, .. } => std::iter::once(&**subject)
+            .chain(arms.iter().map(|arm| &arm.value))
+            .collect(),
     }
 }
 

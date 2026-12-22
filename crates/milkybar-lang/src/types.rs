@@ -1,4 +1,5 @@
 use std::fmt;
+use std::ops::Range;
 
 use crate::int::IntType;
 use crate::integer::Integer;
@@ -179,22 +180,25 @@ impl<N> Type<N> {
 
     /// Whether a value of this type holds a `bytes` at any depth.
     pub fn has_bytes(&self, structs: &[StructDef<N>]) -> bool {
-        self.holds(structs, |ty| matches!(ty, Self::Bytes))
+        self.holds(structs, &|ty| matches!(ty, Self::Bytes))
     }
 
     /// Whether `==` compares two values of this type. Nothing says how to compare the values of a
     /// type parameter.
     pub fn is_equatable(&self, structs: &[StructDef<N>]) -> bool {
-        !self.holds(structs, |ty| matches!(ty, Self::Param(_)))
+        !self.holds(structs, &|ty| matches!(ty, Self::Param(_)))
     }
 
-    fn holds(&self, structs: &[StructDef<N>], wanted: fn(&Self) -> bool) -> bool {
+    pub(crate) fn holds(&self, structs: &[StructDef<N>], wanted: &dyn Fn(&Self) -> bool) -> bool {
         fn reaches<N>(
             ty: &Type<N>,
             structs: &[StructDef<N>],
-            wanted: fn(&Type<N>) -> bool,
+            wanted: &dyn Fn(&Type<N>) -> bool,
             seen: &mut Vec<usize>,
         ) -> bool {
+            if wanted(ty) {
+                return true;
+            }
             match ty {
                 Type::Array(elem, _) => reaches(elem, structs, wanted, seen),
                 Type::Struct(id) if !seen.contains(id) => {
@@ -202,7 +206,7 @@ impl<N> Type<N> {
                     let mut fields = structs[*id].fields.iter();
                     fields.any(|(_, field)| reaches(field, structs, wanted, seen))
                 }
-                _ => wanted(ty),
+                _ => false,
             }
         }
         reaches(self, structs, wanted, &mut Vec::new())
@@ -226,16 +230,30 @@ impl<N: fmt::Display> fmt::Display for Type<N> {
     }
 }
 
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Variant {
+    pub name: String,
+    /// The fields of the structure that hold its payload.
+    pub fields: Range<usize>,
+}
+
 #[derive(Debug, Clone)]
 pub struct StructDef<N = u64> {
     pub name: String,
     /// Whether this is a `distinct` type, whose one field is `value`.
     pub distinct: bool,
+    /// The variants of an `enum`, or none for any other type. The first field of an `enum` is the
+    /// `u32` index of the variant. The fields of every other variant hold zeros.
+    pub variants: Vec<Variant>,
     pub fields: Vec<(String, Type<N>)>,
     pub labels: Vec<Option<Label>>,
 }
 
 impl<N> StructDef<N> {
+    pub fn is_enum(&self) -> bool {
+        !self.variants.is_empty()
+    }
+
     /// Whether this is the built-in `Checked<T>`, which no module can declare or construct.
     pub fn is_checked(&self) -> bool {
         self.name.starts_with("Checked<")

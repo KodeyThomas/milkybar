@@ -1,10 +1,12 @@
 mod repr;
+mod size;
 mod stmt;
 
 use std::collections::HashSet;
+use std::fmt;
 
 use milkybar_lang::ast::{
-    BinOp, Block, Contract, Expr, FuncDef, Generics, Param, Place, Stmt, StructDef, Type, UnOp,
+    Arm, BinOp, Block, Contract, Expr, FuncDef, Generics, Param, Place, Stmt, StructDef, Type, UnOp,
 };
 use milkybar_lang::integer::Integer;
 use milkybar_lang::ir::{Builtin, FieldFn};
@@ -19,14 +21,16 @@ use milkybar_vm::Profile;
 use super::{Action, Global, Plan, Transition, invalid};
 use crate::artifact::Artifacts;
 use crate::drive::{Draws, Network, Schedule, Session, Stop};
+use crate::encoding::{Defect, Encoding};
 use crate::generate::field;
 use crate::{
     AssertKind, Backend, Call, Channel, DRAW_LEN, Draw, Entry, EntryKind, GlobalVerify, Message,
     NOGROUP, RISTRETTO255, Role, Slot, Var, slots_len,
 };
 
+pub use repr::Repr;
 use repr::{Offset, Source, Target};
-pub use repr::{Repr, Unrecorded};
+pub use size::Oversized;
 use stmt::Lowering;
 
 const PRODUCT: &str = "the product of a generator with a drawn scalar is public";
@@ -45,7 +49,9 @@ pub struct Direct<'p> {
     pub(crate) groups: Vec<GroupLine>,
     pub(crate) backend: &'static Backend,
     pub(crate) state: Vec<Vec<Repr>>,
+    bound: Vec<Vec<Span>>,
     pub(crate) wire: Vec<Repr>,
+    variants: Vec<Option<Encoding>>,
     pub(crate) drawn: Vec<Repr>,
     pub(crate) secret_checks: Vec<Span>,
     program: ir::Program,
@@ -57,6 +63,36 @@ pub struct Direct<'p> {
 pub struct Site {
     pub span: Span,
     pub kind: AssertKind,
+}
+
+/// Why a receiver rejects a delivery before it computes.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Malformed {
+    pub from: String,
+    pub to: String,
+    pub binding: String,
+    /// The type of the message.
+    pub ty: String,
+    /// The first malformed component, from the binding on, as in `receipt.paid`.
+    pub component: String,
+    pub defect: Defect,
+}
+
+impl fmt::Display for Malformed {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        let Self {
+            from,
+            to,
+            binding,
+            ty,
+            component,
+            defect,
+        } = self;
+        write!(
+            f,
+            "`{to}` rejects `{binding}: {ty}` from `{from}`: `{component}` is malformed: {defect}"
+        )
+    }
 }
 
 impl<'p> Direct<'p> {
@@ -76,6 +112,9 @@ impl<'p> Direct<'p> {
             .items(plan, &checked.program)
             .map_err(|error| vec![error])?
             .check(checked)?;
+        let wire: Vec<_> = (plan.sequence.messages.iter())
+            .map(|m| plan.reprs[m.source].clone())
+            .collect();
         Ok(Self {
             protocol: checked
                 .protocol
@@ -89,13 +128,15 @@ impl<'p> Direct<'p> {
             groups,
             backend,
             state: layout.state,
+            bound: layout.bound,
             drawn: (plan.sequence.draws.iter())
                 .map(|&binding| plan.reprs[binding].underlying().clone())
                 .collect(),
             secret_checks: plan.flow.secret_checks.clone(),
-            wire: (plan.sequence.messages.iter())
-                .map(|m| plan.reprs[m.source].clone())
+            variants: (wire.iter().map(Repr::encoding))
+                .map(|encoding| encoding.has_variants().then_some(encoding))
                 .collect(),
+            wire,
             program,
             receives: plan.sequence.messages.iter().map(|m| m.span).collect(),
             sources,
@@ -125,6 +166,7 @@ impl<'p> Direct<'p> {
             calls: &self.schedule,
             global_verify: self.global_verify.as_ref(),
             backend: self.backend,
+            variants: &self.variants,
         }
     }
 
@@ -178,6 +220,22 @@ impl<'p> Direct<'p> {
             .run(&mut call, &malformed, &mut slots, network)
     }
 
+    /// What makes the receiver of `message` reject these bytes, or none if they are a value of
+    /// its type.
+    pub fn malformed(&self, message: usize, delivered: &[u8]) -> Option<Malformed> {
+        let repr = &self.wire[message];
+        let (path, defect) = repr.encoding().defect(delivered)?;
+        let Message { from, to, var, .. } = &self.messages[message];
+        Some(Malformed {
+            from: from.clone(),
+            to: to.clone(),
+            binding: var.clone(),
+            ty: group::without_module(&repr.source_name()),
+            component: format!("{var}{path}"),
+            defect,
+        })
+    }
+
     pub fn message_span(&self, message: usize) -> Span {
         self.receives[message]
     }
@@ -194,6 +252,7 @@ impl<'p> Direct<'p> {
 struct Layout {
     roles: Vec<Role>,
     state: Vec<Vec<Repr>>,
+    bound: Vec<Vec<Span>>,
     messages: Vec<Message>,
     schedule: Vec<Call>,
     global_verify: Option<GlobalVerify>,
@@ -213,8 +272,10 @@ impl Layout {
             })
             .collect();
         let mut state = vec![Vec::new(); roles.len()];
+        let mut bound = vec![Vec::new(); roles.len()];
         for (binding, repr) in s.bindings.iter().zip(&plan.reprs) {
             state[binding.role].push(repr.clone());
+            bound[binding.role].push(binding.span);
         }
         let stored = s.bindings.iter().zip(&plan.types).zip(&plan.flow.labels);
         for ((binding, &ty), &label) in stored {
@@ -308,6 +369,7 @@ impl Layout {
         Self {
             roles,
             state,
+            bound,
             messages,
             schedule,
             global_verify,
@@ -326,6 +388,7 @@ impl Layout {
                 items.structs.push(StructDef {
                     public: false,
                     distinct: false,
+                    variants: Vec::new(),
                     name: state_name(role),
                     generics: Generics::default(),
                     fields: (role.state.iter().zip(reprs).zip(&role.labels))
@@ -560,6 +623,7 @@ impl EntryItem<'_> {
             items.structs.push(StructDef {
                 public: false,
                 distinct: false,
+                variants: Vec::new(),
                 name: out_name.clone(),
                 generics: Generics::default(),
                 fields: vec![
@@ -873,6 +937,24 @@ fn on_state(e: &ir::Expr, lowering: &Lowering, locals: &[&str]) -> Result<Expr, 
                 .collect::<Result<_, _>>()?,
             span: *span,
         },
+        ir::Expr::Match {
+            subject,
+            arms,
+            span,
+            ..
+        } => {
+            let ir::Type::Struct(id) = ir::expr_type(subject) else {
+                return invalid("a `match` is over no `enum`", *span);
+            };
+            let def = &program.structs[id];
+            Expr::Match {
+                subject: Box::new(on_state(subject)?),
+                arms: (arms.iter())
+                    .map(|arm| self::arm(def, arm, lowering, locals))
+                    .collect::<Result<_, _>>()?,
+                span: *span,
+            }
+        }
         other => return invalid("this expression has no lowering", other.span()),
     })
 }
@@ -882,6 +964,24 @@ fn sized(int: WideInt) -> Type {
         signed: int.signed,
         bits: int.bits.into(),
     }
+}
+
+fn arm(
+    def: &ir::StructDef,
+    arm: &ir::Arm,
+    lowering: &Lowering,
+    locals: &[&str],
+) -> Result<Arm, Diagnostic> {
+    let names = arm.bindings.iter().map(|(name, _)| name.as_str());
+    let visible: Vec<_> = locals.iter().copied().chain(names.clone()).collect();
+    let bindings: Vec<_> = names.map(|name| (nested(name), arm.span)).collect();
+    Ok(Arm {
+        ty: def.name.clone(),
+        variant: def.variants[arm.variant].name.clone(),
+        bindings: (!bindings.is_empty()).then_some(bindings),
+        value: on_state(&arm.value, lowering, &visible)?,
+        span: arm.span,
+    })
 }
 
 fn literal(value: Integer, int: Option<IntType>, span: Span) -> Expr {
@@ -1076,8 +1176,13 @@ impl At {
 
 #[cfg(test)]
 mod tests {
+    use milkybar_lang::InterpOptions;
+    use milkybar_lang::ir::Variant;
+
     use super::*;
-    use crate::plan::compile;
+    use crate::artifact::Vm;
+    use crate::drive::interpret;
+    use crate::plan::{Flow, compile};
 
     const PING: &str = "protocol Ping { role A {} role B {} step s {
         A { let x = true; } A -> B: x; B { let y = !x; } B -> A: y; A { let z = x != y; }
@@ -1150,5 +1255,221 @@ mod tests {
             let errors = broken.check(program.checked()).expect_err(code);
             assert!(errors.iter().any(|e| e.code == code), "{code}: {errors:?}");
         }
+    }
+    fn declared(name: &str, variants: Vec<Variant>, fields: Vec<(String, Repr)>) -> Repr {
+        Repr::Struct {
+            name: name.into(),
+            distinct: false,
+            variants,
+            fields,
+        }
+    }
+
+    fn decision() -> Repr {
+        let variant = |name: &str, fields| Variant {
+            name: name.into(),
+            fields,
+        };
+        declared(
+            "Decision",
+            vec![
+                variant("Accepted", 1..3),
+                variant("Declined", 3..3),
+                variant("Later", 3..4),
+            ],
+            vec![
+                ("<variant>".into(), Repr::Uint(Bits::B32)),
+                ("Accepted.0".into(), Repr::Int(Bits::B16)),
+                ("Accepted.1".into(), Repr::Bool),
+                ("Later.0".into(), Repr::Uint(Bits::B8)),
+            ],
+        )
+    }
+
+    fn order() -> Repr {
+        let fields = vec![
+            ("number".into(), Repr::Uint(Bits::B8)),
+            ("all".into(), Repr::Array(Box::new(decision()), 2)),
+        ];
+        declared("Order", Vec::new(), fields)
+    }
+
+    fn copying(from: Source, repr: &Repr) -> FuncDef {
+        const AT: At = At(Span { start: 0, end: 0 });
+        let len = NOGROUP.wire_len(repr.storage());
+        let array = match from {
+            Source::Message => "msgs",
+            _ => "state",
+        };
+        let mut stmts = vec![
+            AT.declare("v", repr.zero(AT)),
+            AT.declare("out", AT.zeros(len)),
+        ];
+        repr.decode(AT, from, &0.into(), AT.place(&["v"]), &mut stmts);
+        repr.encode(
+            AT,
+            AT.path(&["v"]),
+            Target::State(&["out"]),
+            &0.into(),
+            &mut stmts,
+        );
+        stmts.push(Stmt::Return {
+            value: Some(AT.path(&["out"])),
+            span: AT.0,
+        });
+        FuncDef {
+            public: false,
+            name: "copy".into(),
+            generics: Generics::default(),
+            params: vec![AT.param(array, bytes(len))],
+            ret: bytes(len),
+            contract: Contract::default(),
+            body: Block { stmts, span: AT.0 },
+            span: AT.0,
+        }
+    }
+
+    #[test]
+    fn an_enum_is_checked_in_a_delivery_and_copied_from_a_state() {
+        let source = compile("ping.mb", |_| Some(PING.into())).unwrap();
+        let structs = || {
+            [decision(), order()].map(|repr| {
+                let Repr::Struct {
+                    name,
+                    distinct,
+                    variants,
+                    fields,
+                } = repr
+                else {
+                    unreachable!()
+                };
+                let span = Span::new(0, 0);
+                StructDef {
+                    public: false,
+                    distinct,
+                    variants,
+                    name,
+                    generics: Generics::default(),
+                    fields: (fields.into_iter())
+                        .map(|(name, field)| (name, field.ty(), span))
+                        .collect(),
+                    span,
+                }
+            })
+        };
+        let run = |from, buffer: &[u8]| {
+            let items = Items {
+                structs: structs().into(),
+                funcs: vec![copying(from, &order())],
+            };
+            let program = items.check(source.checked()).unwrap();
+            let options = InterpOptions::default();
+            let interpreted = interpret(&program, &options, "copy", &[buffer]);
+            let profile = Profile::default_profile();
+            let set = lower_entries(&program, &[("copy", EntryShape::new())], &profile).unwrap();
+            let artifacts = Artifacts::direct(source.sources().clone(), vec![Some(set)], None);
+            let compiled = Vm::new(&artifacts, profile).execute("copy", &[buffer]);
+            assert_eq!(compiled, interpreted, "{buffer:?}");
+            interpreted
+        };
+        let state = Source::State {
+            array: "state",
+            reason: None,
+        };
+        let valid = [7, 0, 0, 0, 0, 255, 254, 1, 0, 0, 0, 0, 2, 0, 0, 0, 9];
+        for from in [Source::Message, state] {
+            assert_eq!(run(from, &valid), Ok(valid.to_vec()));
+        }
+        for (at, byte) in [(4, 3), (1, 1), (12, 255), (7, 2), (15, 2)] {
+            let mut buffer = valid;
+            buffer[at] = byte;
+            let rejected = Err(Stop::Reject(Span::new(0, 0)));
+            assert_eq!(run(Source::Message, &buffer), rejected, "{at}");
+        }
+        let encoding = order().encoding();
+        assert_eq!(
+            encoding.to_string(),
+            "{number: u8, all: [enum(Accepted: (i16-be, bool-u8), Declined, Later: u8); 2]}"
+        );
+        let wire = [7, 0, 0, 0, 0, 255, 254, 1, 0, 0, 0, 2, 9];
+        assert_eq!(encoding.pack(&valid).as_deref(), Some(&wire[..]));
+        assert_eq!(NOGROUP.wire_len(order().storage()), valid.len());
+        assert_eq!(encoding.storage(), order().storage());
+    }
+    #[test]
+    fn a_match_becomes_a_match_over_nested_locals() {
+        let source = "struct Choice { index: u32, some: u8 } protocol P { role A {} }";
+        let program = compile("choice.mb", |_| Some(source.into())).unwrap();
+        let mut program = program.checked().program.clone();
+        program.structs[0].variants = vec![
+            Variant {
+                name: "Some".into(),
+                fields: 1..2,
+            },
+            Variant {
+                name: "None".into(),
+                fields: 2..2,
+            },
+        ];
+        let at = |start| Span::new(start, start + 1);
+        let read = |name: &str, start| ir::Expr::Local {
+            name: name.into(),
+            ty: ir::Type::U(Bits::B8),
+            span: at(start),
+        };
+        let arm = |variant, names: &[&str], value| ir::Arm {
+            variant,
+            bindings: (names.iter())
+                .map(|&name| (name.into(), ir::Type::U(Bits::B8)))
+                .collect(),
+            value,
+            span: at(variant),
+        };
+        let matched = |arms| ir::Expr::Match {
+            subject: Box::new(ir::Expr::Local {
+                name: "x".into(),
+                ty: ir::Type::Struct(0),
+                span: at(7),
+            }),
+            arms,
+            ty: ir::Type::U(Bits::B8),
+            span: at(8),
+        };
+        let inner = matched(vec![
+            arm(1, &[], read("x", 5)),
+            arm(0, &["y"], read("y", 6)),
+        ]);
+        let outer = matched(vec![arm(0, &["x"], inner), arm(1, &[], read("x", 4))]);
+
+        let local = |name: &str, start| Expr::Local {
+            name: nested(name),
+            span: at(start),
+        };
+        let arm = |variant: usize, names: &[&str], value| Arm {
+            ty: "Choice".into(),
+            variant: ["Some", "None"][variant].into(),
+            bindings: (!names.is_empty())
+                .then(|| (names.iter().map(|name| (nested(name), at(variant)))).collect()),
+            value,
+            span: at(variant),
+        };
+        let matched = |subject, arms| Expr::Match {
+            subject: Box::new(subject),
+            arms,
+            span: at(8),
+        };
+        let inner = matched(
+            local("x", 7),
+            vec![arm(1, &[], local("x", 5)), arm(0, &["y"], local("y", 6))],
+        );
+        let expected = matched(
+            At(at(7)).var("x"),
+            vec![arm(0, &["x"], inner), arm(1, &[], At(at(4)).var("x"))],
+        );
+        let lowering = Lowering {
+            program: &program,
+            flow: &Flow::default(),
+        };
+        assert_eq!(on_state(&outer, &lowering, &[]).unwrap(), expected);
     }
 }

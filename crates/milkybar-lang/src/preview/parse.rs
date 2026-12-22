@@ -11,7 +11,7 @@ use std::ops::Range;
 use milkybar_source::scan::{self, ExprKind, ScanDiagnostic, Token, TokenKind};
 
 use crate::ast::{
-    AliasDef, BinOp, Block, Clause, ConstDef, ConstKind, Contract, Expr, FieldDecl, FuncDef,
+    AliasDef, Arm, BinOp, Block, Clause, ConstDef, ConstKind, Contract, Expr, FieldDecl, FuncDef,
     GenericParam, Generics, Import, Length, Param, ParamKind, Predicate, Stmt, StructDef, TestDef,
     Type, TypeArg, UnOp,
 };
@@ -19,6 +19,7 @@ use crate::int::IntType;
 use crate::integer::Integer;
 use crate::preview::{Action, Protocol, Role, RoleBlock, RoleRef, Send, Step, Verify};
 use crate::span::{Diagnostic, Span};
+use crate::types::{Bits, Variant};
 use crate::{codes, constant, lexer, parser, token};
 
 const RESERVED: &[&str] = &[
@@ -586,6 +587,13 @@ impl Parser<'_> {
                     .collect::<Result<_, _>>()?,
                 span: at,
             },
+            ExprKind::Match { subject, arms } => Expr::Match {
+                subject: boxed(subject)?,
+                arms: (arms.into_iter())
+                    .map(|arm| self.arm(arm))
+                    .collect::<Result<_, _>>()?,
+                span: at,
+            },
             ExprKind::Slice {
                 base,
                 lo: Some(lo),
@@ -610,6 +618,18 @@ impl Parser<'_> {
             }
             ExprKind::Str(_) => return Err(unsupported("a string value", at)),
             ExprKind::Unit => return Err(unsupported("the value `()`", at)),
+        })
+    }
+
+    fn arm(&mut self, arm: scan::Arm) -> Result<Arm, Diagnostic> {
+        let (ty, variant) = (arm.variant.rsplit_once("::")).expect("a pattern is qualified");
+        let named = |(name, at)| (name, span(at));
+        Ok(Arm {
+            ty: ty.to_string(),
+            variant: variant.to_string(),
+            bindings: (arm.bindings).map(|names| names.into_iter().map(named).collect()),
+            value: self.expression(arm.value)?,
+            span: span(arm.span),
         })
     }
 
@@ -664,6 +684,8 @@ impl Parser<'_> {
                 self.function(public)?;
             } else if self.word("struct") {
                 self.structure(public)?;
+            } else if self.word("enum") {
+                self.enumeration(public)?;
             } else if self.word("type") {
                 self.type_item(public)?;
             } else if self.word("field") {
@@ -673,7 +695,7 @@ impl Parser<'_> {
             } else if public {
                 return Err(Diagnostic::error(
                     codes::PUB_MISPLACED,
-                    "only a function, a type, a struct, a field or a constant can be `pub`",
+                    "only a function, a type, a struct, an enum, a field or a constant can be `pub`",
                     at,
                 ));
             } else if self.word("test") {
@@ -689,7 +711,7 @@ impl Parser<'_> {
                     at,
                 ));
             } else if let TokenKind::Ident(word) = self.kind()
-                && matches!(word.as_str(), "enum" | "trait" | "impl")
+                && matches!(word.as_str(), "trait" | "impl")
             {
                 return Err(unsupported(&format!("a `{word}` item"), at));
             } else {
@@ -772,12 +794,65 @@ impl Parser<'_> {
         Ok(predicates)
     }
 
-    fn structure(&mut self, public: bool) -> Result<(), Diagnostic> {
-        let (name, span) = self.item_name("a struct name")?;
-        let generics = Generics {
+    fn generics(&mut self) -> Result<Generics, Diagnostic> {
+        Ok(Generics {
             params: self.generic_params()?,
             predicates: self.predicates()?,
-        };
+        })
+    }
+
+    fn enumeration(&mut self, public: bool) -> Result<(), Diagnostic> {
+        let (name, span) = self.item_name("an enum name")?;
+        let generics = self.generics()?;
+        self.expect(&TokenKind::LBrace, "`{`")?;
+        let mut variants: Vec<Variant> = Vec::new();
+        let mut fields = vec![(crate::VARIANT.to_string(), Type::U(Bits::B32), span)];
+        loop {
+            let (variant, at) = self.name("a variant name")?;
+            if variants.iter().any(|v| v.name == variant) {
+                self.errors.push(Diagnostic::error(
+                    codes::DUPLICATE,
+                    format!("duplicate variant `{variant}` in enum `{name}`"),
+                    at,
+                ));
+            }
+            let first = fields.len();
+            if self.eat(&TokenKind::LParen) {
+                loop {
+                    let start = self.span();
+                    let ty = self.ty()?;
+                    let field = format!("{variant}.{}", fields.len() - first);
+                    fields.push((field, ty, start.merge(self.previous())));
+                    if !self.eat(&TokenKind::Comma) {
+                        break;
+                    }
+                }
+                self.expect(&TokenKind::RParen, "`)` after the payload")?;
+            }
+            variants.push(Variant {
+                name: variant,
+                fields: first..fields.len(),
+            });
+            if !self.eat(&TokenKind::Comma) || *self.kind() == TokenKind::RBrace {
+                break;
+            }
+        }
+        self.expect(&TokenKind::RBrace, "`}`")?;
+        self.module.structs.push(StructDef {
+            public,
+            distinct: false,
+            variants,
+            name,
+            generics,
+            fields,
+            span,
+        });
+        Ok(())
+    }
+
+    fn structure(&mut self, public: bool) -> Result<(), Diagnostic> {
+        let (name, span) = self.item_name("a struct name")?;
+        let generics = self.generics()?;
         self.expect(&TokenKind::LBrace, "`{`")?;
         let mut fields = Vec::new();
         while *self.kind() != TokenKind::RBrace {
@@ -792,6 +867,7 @@ impl Parser<'_> {
         self.module.structs.push(StructDef {
             public,
             distinct: false,
+            variants: Vec::new(),
             name,
             generics,
             fields,
@@ -823,6 +899,7 @@ impl Parser<'_> {
             self.module.structs.push(StructDef {
                 public,
                 distinct,
+                variants: Vec::new(),
                 name,
                 generics: Generics::default(),
                 fields: vec![(crate::VALUE.to_string(), ty, ty_span)],

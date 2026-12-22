@@ -793,6 +793,28 @@ impl<'a, N: Size> Checker<'a, N> {
         self.struct_instance(decl, bound, span).map(Type::Struct)
     }
 
+    pub(super) fn expected_instance(
+        &self,
+        decl: usize,
+        expected: Option<&Type<N>>,
+    ) -> Option<usize> {
+        match expected {
+            Some(Type::Struct(id)) if self.is_instance_of(*id, decl) => Some(*id),
+            _ => None,
+        }
+    }
+
+    pub(super) fn is_instance_of(&self, id: usize, decl: usize) -> bool {
+        (self.struct_instances.get(&id)).is_some_and(|instance| instance.decl == decl)
+    }
+
+    pub(super) fn struct_declaration(&self, id: usize) -> Option<&'a StructDef> {
+        match self.struct_instances.get(&id) {
+            Some(instance) => Some(&self.ast.structs[instance.decl]),
+            None => self.struct_decls.get(id).copied(),
+        }
+    }
+
     pub(super) fn struct_literal(
         &mut self,
         decl: usize,
@@ -801,20 +823,17 @@ impl<'a, N: Size> Checker<'a, N> {
         scope: &Scope<N>,
         span: Span,
     ) -> Option<usize> {
-        if let Some(Type::Struct(id)) = expected
-            && (self.struct_instances.get(id)).is_some_and(|expected| expected.decl == decl)
-        {
-            return Some(*id);
+        if let Some(id) = self.expected_instance(decl, expected) {
+            return Some(id);
         }
         let StructDef {
             name,
-            generics,
             fields: declared,
             ..
         } = &self.ast.structs[decl];
-        let mut found = vec![None; generics.params.len()];
+        let mut values = Vec::with_capacity(fields.len());
         for (field, value) in fields {
-            let Some((_, pattern, _)) = declared.iter().find(|(name, ..)| name == field) else {
+            let Some(at) = declared.iter().position(|(name, ..)| name == field) else {
                 self.errors.push(Diagnostic::error(
                     codes::UNKNOWN_NAME,
                     format!("no field `{field}` on struct `{name}`"),
@@ -822,8 +841,29 @@ impl<'a, N: Size> Checker<'a, N> {
                 ));
                 return None;
             };
+            values.push((at, value));
+        }
+        self.inferred_struct(decl, &values, scope, span)
+    }
+
+    /// The instance that a value with these fields belongs to.
+    pub(super) fn inferred_struct(
+        &mut self,
+        decl: usize,
+        values: &[(usize, &Expr)],
+        scope: &Scope<N>,
+        span: Span,
+    ) -> Option<usize> {
+        let StructDef {
+            name,
+            generics,
+            fields,
+            ..
+        } = &self.ast.structs[decl];
+        let mut found = vec![None; generics.params.len()];
+        for &(field, value) in values {
             let actual = self.shape(value, scope);
-            self.match_shape(generics, pattern, &actual, &mut found);
+            self.match_shape(generics, &fields[field].1, &actual, &mut found);
         }
         let help = "give the value a type, as in `let NAME: TYPE = ..;`";
         let bound = self.inferred(name, generics, found, help, span)?;

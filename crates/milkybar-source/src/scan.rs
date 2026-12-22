@@ -85,6 +85,7 @@ pub enum TokenKind {
     AndAnd,
     OrOr,
     Arrow,
+    FatArrow,
     Eof,
 }
 
@@ -250,6 +251,7 @@ impl<'src> Scanner<'src> {
             b'%' => self.single(TokenKind::Percent, start),
             b'~' => self.single(TokenKind::Not, start),
             b'=' if self.peek_next() == Some(b'=') => self.double(TokenKind::Eq, start),
+            b'=' if self.peek_next() == Some(b'>') => self.double(TokenKind::FatArrow, start),
             b'=' => self.single(TokenKind::Assign, start),
             b'!' if self.peek_next() == Some(b'=') => self.double(TokenKind::Ne, start),
             b'!' => self.single(TokenKind::Bang, start),
@@ -594,6 +596,21 @@ pub enum ExprKind {
         name: String,
         fields: Vec<(String, Expr)>,
     },
+    Match {
+        subject: Box<Expr>,
+        arms: Vec<Arm>,
+    },
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Arm {
+    /// The qualified name of the variant.
+    pub variant: String,
+    /// The names of the payload, or none for a pattern without parentheses.
+    pub bindings: Option<Vec<(String, Span)>>,
+    pub value: Expr,
+    /// The pattern.
+    pub span: Span,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -710,6 +727,7 @@ fn symbol(kind: &TokenKind) -> &'static str {
         TokenKind::AndAnd => "&&",
         TokenKind::OrOr => "||",
         TokenKind::Arrow => "->",
+        TokenKind::FatArrow => "=>",
         _ => "?",
     }
 }
@@ -1022,6 +1040,88 @@ impl<'t> Parser<'t> {
         Ok(expr)
     }
 
+    fn parse_path(&mut self, first: String) -> Result<String, ScanDiagnostic> {
+        self.pos += 1;
+        let mut path = first;
+        while !self.at_type_args() && self.eat(&TokenKind::ColonColon) {
+            let segment = self.expect_ident("a name after `::`")?;
+            path.push_str("::");
+            path.push_str(&segment);
+        }
+        Ok(path)
+    }
+
+    /// Whether `match` starts an expression here, and is no name.
+    fn starts_match(&self) -> bool {
+        let rest = &self.tokens[self.pos + 1..];
+        match rest.first().map(|token| &token.kind) {
+            Some(TokenKind::Ident(next)) => next != "as",
+            Some(TokenKind::Int { .. } | TokenKind::Hex { .. } | TokenKind::Bytes(_)) => true,
+            Some(TokenKind::LParen) => body_after(rest).is_some_and(starts_arms),
+            _ => false,
+        }
+    }
+
+    fn parse_match(&mut self) -> Result<Expr, ScanDiagnostic> {
+        let start = self.peek().span;
+        self.pos += 1;
+        let struct_literals = std::mem::replace(&mut self.struct_literals, false);
+        let subject = self.parse_expr();
+        self.struct_literals = struct_literals;
+        let subject = Box::new(subject?);
+        self.expect(&TokenKind::LBrace, "`{` before the arms of a `match`")?;
+        let mut arms = Vec::new();
+        while !self.at(&TokenKind::RBrace) {
+            arms.push(self.parse_arm()?);
+            if !self.eat(&TokenKind::Comma) {
+                break;
+            }
+        }
+        let close = self.expect(&TokenKind::RBrace, "`,` or `}` after an arm")?;
+        self.fits(Expr {
+            kind: ExprKind::Match { subject, arms },
+            span: start.merge(close),
+        })
+    }
+
+    fn parse_arm(&mut self) -> Result<Arm, ScanDiagnostic> {
+        const PATTERN: &str = "a variant, as in `Type::Variant`";
+        let start = self.peek().span;
+        let TokenKind::Ident(name) = &self.peek().kind else {
+            return Err(self.error("SYNTAX", format!("expected {PATTERN}")));
+        };
+        let variant = self.parse_path(name.clone())?;
+        if !variant.contains("::") {
+            return Err(ScanDiagnostic::error(
+                "SYNTAX",
+                format!("expected {PATTERN}, found `{variant}`"),
+                start,
+            ));
+        }
+        let bindings = if self.eat(&TokenKind::LParen) {
+            let mut names = Vec::new();
+            while !self.at(&TokenKind::RParen) {
+                let name = self.expect_ident("a name for the payload")?;
+                names.push((name, self.prev_span()));
+                if !self.eat(&TokenKind::Comma) {
+                    break;
+                }
+            }
+            self.expect(&TokenKind::RParen, "`)` after the names of the payload")?;
+            Some(names)
+        } else {
+            None
+        };
+        let span = self.span_from(start);
+        self.expect(&TokenKind::FatArrow, "`=>` after the pattern")?;
+        Ok(Arm {
+            variant,
+            bindings,
+            value: self.parse_delimited_expr()?,
+            span,
+        })
+    }
+
     fn at_type_args(&self) -> bool {
         self.at(&TokenKind::ColonColon) && self.kind_at(1) == Some(&TokenKind::Lt)
     }
@@ -1183,14 +1283,11 @@ impl<'t> Parser<'t> {
                         span,
                     });
                 }
-                let start = self.peek().span;
-                self.pos += 1;
-                let mut path = name;
-                while !self.at_type_args() && self.eat(&TokenKind::ColonColon) {
-                    let segment = self.expect_ident("a name after `::`")?;
-                    path.push_str("::");
-                    path.push_str(&segment);
+                if name == "match" && self.starts_match() {
+                    return self.parse_match();
                 }
+                let start = self.peek().span;
+                let path = self.parse_path(name)?;
                 if self.eat(&TokenKind::ColonColon) {
                     let type_args = self.parse_type_args()?;
                     let args = self.parse_args()?;
@@ -1291,6 +1388,39 @@ impl<'t> Parser<'t> {
     }
 }
 
+/// The tokens after the first `{` outside every delimiter, if the statement has one.
+fn body_after<'a, 't>(tokens: &'a [Token<'t>]) -> Option<&'a [Token<'t>]> {
+    let mut depth = 0usize;
+    for (at, token) in tokens.iter().enumerate() {
+        match token.kind {
+            TokenKind::LParen | TokenKind::LBracket => depth += 1,
+            TokenKind::RParen | TokenKind::RBracket => depth = depth.checked_sub(1)?,
+            TokenKind::LBrace if depth == 0 => return Some(&tokens[at + 1..]),
+            TokenKind::Comma | TokenKind::Semicolon | TokenKind::RBrace if depth == 0 => {
+                return None;
+            }
+            _ => {}
+        }
+    }
+    None
+}
+
+/// Whether a pattern and `=>` come first.
+fn starts_arms(tokens: &[Token<'_>]) -> bool {
+    let pattern = (tokens.iter()).take_while(|t| {
+        matches!(
+            t.kind,
+            TokenKind::Ident(_)
+                | TokenKind::ColonColon
+                | TokenKind::LParen
+                | TokenKind::RParen
+                | TokenKind::Comma
+        )
+    });
+    let next = pattern.count();
+    next > 0 && (tokens.get(next)).is_some_and(|t| t.kind == TokenKind::FatArrow)
+}
+
 fn too_deep(span: Span) -> ScanDiagnostic {
     ScanDiagnostic::error(
         "TOO_DEEP",
@@ -1329,6 +1459,10 @@ fn height(expr: &Expr) -> usize {
         ExprKind::ArrayLit { elements } => elements.iter().map(height).max().unwrap_or(0),
         ExprKind::StructLit { fields, .. } => {
             fields.iter().map(|(_, e)| height(e)).max().unwrap_or(0)
+        }
+        ExprKind::Match { subject, arms } => {
+            let arms = arms.iter().map(|arm| height(&arm.value));
+            arms.chain([height(subject)]).max().unwrap_or(0)
         }
         ExprKind::Int { .. }
         | ExprKind::Hex { .. }
@@ -1442,6 +1576,18 @@ mod tests {
                     .collect();
                 format!("struct:{name}{{{}}}", fields.join(", "))
             }
+            ExprKind::Match { subject, arms } => {
+                let arms: Vec<_> = (arms.iter())
+                    .map(|arm| {
+                        let names = arm.bindings.as_ref().map_or_else(String::new, |names| {
+                            let names: Vec<_> = names.iter().map(|(name, _)| &name[..]).collect();
+                            format!("({})", names.join(", "))
+                        });
+                        format!("{}{names} => {}", arm.variant, show(&arm.value))
+                    })
+                    .collect();
+                format!("match:{}{{{}}}", show(subject), arms.join(", "))
+            }
         }
     }
 
@@ -1465,6 +1611,37 @@ mod tests {
         let tokens = scan("a").unwrap();
         assert!(parse_expression_within(&tokens, 0, MAX_DEPTH - 1, true).is_ok());
         assert!(parse_expression_within(&tokens, 0, MAX_DEPTH, true).is_err());
+    }
+
+    #[test]
+    fn t4_match_is_a_word_only_before_a_subject() {
+        assert_eq!(
+            parse("match f(x) { E::A(a, b) => a + 1, m::E::B => match b { E::C => 0 }, }"),
+            "match:call:f(name:x){E::A(a, b) => (+ name:a int:10:1), \
+             m::E::B => match:name:b{E::C => int:10:0}}"
+        );
+        assert_eq!(
+            parse("match (s { x: 1 }) { E::A => S { x: 2 } } == y"),
+            "(== match:struct:s{x: int:10:1}{E::A => struct:S{x: int:10:2}} name:y)"
+        );
+        assert_eq!(parse("match x {}"), "match:name:x{}");
+        for name in ["match + 1", "match[0]", "match.x", "match(x)", "match"] {
+            assert!(!parse(name).contains("match:"), "{name}");
+        }
+        let tokens = scan("match(x) { m::f(x); }").unwrap();
+        let (call, end) = parse_expression_within(&tokens, 0, 0, false).unwrap();
+        assert_eq!((show(&call).as_str(), end), ("call:match(name:x)", 4));
+        for (source, expected) in [
+            ("match x { A => 1 }", "as in `Type::Variant`"),
+            ("match x { _ => 1 }", "as in `Type::Variant`"),
+            ("match x { E::A(E::B) => 1 }", "after the names"),
+            ("match x { E::A = 1 }", "`=>` after the pattern"),
+            ("match x { E::A => 1 E::B => 2 }", "after an arm"),
+            ("match x", "before the arms"),
+        ] {
+            let error = parse_expression(source).unwrap_err();
+            assert!(error.message.contains(expected), "{source}: {error:?}");
+        }
     }
 
     #[test]

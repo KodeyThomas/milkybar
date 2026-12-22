@@ -1,4 +1,5 @@
 pub mod group;
+mod library;
 mod outline;
 mod parse;
 mod protocol;
@@ -270,6 +271,7 @@ enum ItemKind {
     Constant,
     Field,
     Struct,
+    Enum,
     Distinct,
     Alias(Option<Target>),
 }
@@ -291,6 +293,7 @@ struct Loader<R> {
     types: Vec<Item>,
     consts: Vec<Item>,
     functions: Vec<Function>,
+    library_used: [bool; library::ITEMS.len()],
     generics: HashMap<String, Rc<[ParamKind]>>,
     mentions: HashMap<usize, Vec<usize>>,
     ops: Vec<Vec<Op>>,
@@ -326,9 +329,10 @@ pub fn check_within(
         resolve: source,
         sources: SourceMap::default(),
         modules: Vec::new(),
-        types: Vec::new(),
+        types: library::ITEMS.map(library_type).into(),
         consts: Vec::new(),
         functions: Vec::new(),
+        library_used: [false; library::ITEMS.len()],
         generics: HashMap::new(),
         mentions: HashMap::new(),
         ops: Vec::new(),
@@ -390,6 +394,9 @@ impl<R: FnMut(&str) -> Option<String>> Loader<R> {
                 return None;
             }
         };
+        if self.stack.is_empty() {
+            self.name_library(&parsed);
+        }
         self.parsed.push(ParsedModule::new(&path, &parsed));
         self.unsupported.extend(parsed.unsupported);
         self.errors.extend(parsed.redefined);
@@ -434,11 +441,15 @@ impl<R: FnMut(&str) -> Option<String>> Loader<R> {
         let is_root = self.stack.is_empty();
 
         let mut names = Names::default();
+        let library = library::ITEMS.iter().enumerate();
+        (names.types).extend(library.map(|(id, item)| (item.name.to_string(), id)));
         let fields = parsed.fields.iter();
         let fields = fields.map(|f| (&f.name, f.public, ItemKind::Field, f.span));
         let structs = parsed.structs.iter().map(|s| {
             let kind = if s.distinct {
                 ItemKind::Distinct
+            } else if !s.variants.is_empty() {
+                ItemKind::Enum
             } else {
                 ItemKind::Struct
             };
@@ -646,6 +657,7 @@ impl<R: FnMut(&str) -> Option<String>> Loader<R> {
         }
 
         let id = self.modules.len();
+        names.types.retain(|_, id| *id >= library::ITEMS.len());
         self.modules.push(names);
         self.done.insert(path, Some(id));
         Some(id)
@@ -746,13 +758,13 @@ impl<R: FnMut(&str) -> Option<String>> Loader<R> {
         scope.no_result = None;
     }
 
-    fn link_clauses(&mut self, clauses: &mut [Clause], scope: &Scope, caller: &Caller) {
+    fn link_clauses(&mut self, clauses: &mut [Clause], scope: &mut Scope, caller: &Caller) {
         for clause in clauses {
             self.link_expr(&mut clause.cond, scope, Some(caller), &mut Vec::new());
         }
     }
 
-    fn link_certificate(&mut self, cert: &mut Option<Vec<CertFactor>>, scope: &Scope) {
+    fn link_certificate(&mut self, cert: &mut Option<Vec<CertFactor>>, scope: &mut Scope) {
         for factor in cert.iter_mut().flatten() {
             self.link_expr(&mut factor.prime, scope, None, &mut Vec::new());
             self.link_expr(&mut factor.witness, scope, None, &mut Vec::new());
@@ -883,7 +895,7 @@ impl<R: FnMut(&str) -> Option<String>> Loader<R> {
     fn link_place(
         &mut self,
         place: &mut Place,
-        scope: &Scope,
+        scope: &mut Scope,
         caller: Option<&Caller>,
         ops: &mut Vec<Op>,
     ) {
@@ -900,10 +912,33 @@ impl<R: FnMut(&str) -> Option<String>> Loader<R> {
     fn link_expr(
         &mut self,
         expr: &mut Expr,
-        scope: &Scope,
+        scope: &mut Scope,
         caller: Option<&Caller>,
         ops: &mut Vec<Op>,
     ) {
+        if let Expr::Local { name, span } | Expr::Call { name, span, .. } = &*expr
+            && let Some((ty, variant)) = self.variant(name, *span, scope)
+        {
+            let span = *span;
+            let args = match expr {
+                Expr::Call {
+                    type_args, args, ..
+                } => {
+                    if !type_args.is_empty() {
+                        let item = format!("variant `{variant}`");
+                        (self.errors).push(checker::no_arguments(&item, type_args, span));
+                    }
+                    Some(std::mem::take(args))
+                }
+                _ => None,
+            };
+            *expr = Expr::Variant {
+                ty,
+                variant,
+                args,
+                span,
+            };
+        }
         match expr {
             Expr::Cast { value, ty, span } => {
                 self.link_expr(value, scope, caller, ops);
@@ -931,6 +966,22 @@ impl<R: FnMut(&str) -> Option<String>> Loader<R> {
                 }
             }
             Expr::Len { target, .. } => self.link_expr(target, scope, caller, ops),
+            Expr::Variant { args, .. } => {
+                for arg in args.iter_mut().flatten() {
+                    self.link_expr(arg, scope, caller, ops);
+                }
+            }
+            Expr::Match { subject, arms, .. } => {
+                self.link_expr(subject, scope, caller, ops);
+                for arm in arms {
+                    self.link_name(&mut arm.ty, arm.span, scope);
+                    let outer = scope.locals.len();
+                    let names = arm.bindings.iter().flatten();
+                    scope.locals.extend(names.map(|(name, _)| name.clone()));
+                    self.link_expr(&mut arm.value, scope, caller, ops);
+                    scope.locals.truncate(outer);
+                }
+            }
             Expr::Binary { lhs, rhs, .. }
             | Expr::Index {
                 base: lhs,
@@ -956,6 +1007,14 @@ impl<R: FnMut(&str) -> Option<String>> Loader<R> {
                         *span,
                     );
                     (self.errors).push(error.with_help(format!("construct it as `{name}(..)`")));
+                } else if matches!(self.kind(name, scope), Some(ItemKind::Enum)) {
+                    let error = Diagnostic::error(
+                        codes::UNKNOWN_NAME,
+                        format!("`{name}` is an enum, not a struct"),
+                        *span,
+                    );
+                    let help = format!("construct it from a variant, as in `{name}::Variant(..)`");
+                    self.errors.push(error.with_help(help));
                 }
                 self.link_name(name, *span, scope);
             }
@@ -1049,13 +1108,24 @@ impl<R: FnMut(&str) -> Option<String>> Loader<R> {
         }
     }
 
-    fn link_length(&mut self, length: &mut Length, scope: &Scope) {
+    /// Splits a name that starts with an enum into the linked type and the variant.
+    fn variant(&mut self, name: &str, at: Span, scope: &Scope) -> Option<(String, String)> {
+        let (ty, variant) = name.rsplit_once("::")?;
+        if !matches!(self.kind(ty, scope), Some(ItemKind::Enum)) {
+            return None;
+        }
+        let mut ty = ty.to_string();
+        self.link_name(&mut ty, at, scope);
+        Some((ty, variant.to_string()))
+    }
+
+    fn link_length(&mut self, length: &mut Length, scope: &mut Scope) {
         if let Length::Expr(e) = length {
             self.link_constant(e, scope);
         }
     }
 
-    fn link_constant(&mut self, e: &mut Expr, scope: &Scope) {
+    fn link_constant(&mut self, e: &mut Expr, scope: &mut Scope) {
         match e {
             Expr::Binary { op, lhs, rhs, .. } if constant::is_operator(*op) => {
                 self.link_constant(lhs, scope);
@@ -1073,7 +1143,13 @@ impl<R: FnMut(&str) -> Option<String>> Loader<R> {
         }
     }
 
-    fn link_type_args(&mut self, item: &str, args: &mut [TypeArg], scope: &Scope, exported: bool) {
+    fn link_type_args(
+        &mut self,
+        item: &str,
+        args: &mut [TypeArg],
+        scope: &mut Scope,
+        exported: bool,
+    ) {
         let kinds = self.generics.get(item).cloned();
         for (i, arg) in args.iter_mut().enumerate() {
             let is_type = match kinds.as_ref().and_then(|kinds| kinds.get(i)) {
@@ -1172,8 +1248,9 @@ impl<R: FnMut(&str) -> Option<String>> Loader<R> {
             ty = inner;
             exact = false;
         }
-        let (Type::Named(name) | Type::Instance(name, _)) = ty else {
-            return None;
+        let name = match ty {
+            Type::Named(name) | Type::Instance(name, _) => name,
+            _ => return None,
         };
         match self.lookup(name, scope, |n| &n.types) {
             Lookup::Found(id) => Some(Target { id, exact }),
@@ -1213,14 +1290,18 @@ impl<R: FnMut(&str) -> Option<String>> Loader<R> {
         }
     }
 
-    fn is_distinct(&self, name: &str, scope: &Scope) -> bool {
+    fn kind(&self, name: &str, scope: &Scope) -> Option<ItemKind> {
         if starts_with_param(&scope.type_params, name) {
-            return false;
+            return None;
         }
         let Lookup::Found(id) = self.lookup(name, scope, |n| &n.types) else {
-            return false;
+            return None;
         };
-        (self.declaration(id)).is_some_and(|item| matches!(item.kind, ItemKind::Distinct))
+        self.declaration(id).map(|item| item.kind)
+    }
+
+    fn is_distinct(&self, name: &str, scope: &Scope) -> bool {
+        matches!(self.kind(name, scope), Some(ItemKind::Distinct))
     }
 
     fn lookup<T: Copy>(
@@ -1308,10 +1389,13 @@ impl<R: FnMut(&str) -> Option<String>> Loader<R> {
         let Some(id) = self.find(name, scope, |n| &n.types, "unknown type", at) else {
             return;
         };
+        if let Some(used) = self.library_used.get_mut(id) {
+            *used = true;
+        }
         self.link_item(name, id, |l| &l.types, at);
     }
 
-    fn link_type(&mut self, ty: &mut Type, at: Span, scope: &Scope, exported: bool) {
+    fn link_type(&mut self, ty: &mut Type, at: Span, scope: &mut Scope, exported: bool) {
         if exported
             && let Type::Named(name) | Type::Instance(name, _) = ty
             && !scope.type_params.contains(name)
@@ -1352,7 +1436,29 @@ impl<R: FnMut(&str) -> Option<String>> Loader<R> {
         }
     }
 
+    /// Names the library enums in the typed program, apart from what the root declares.
+    fn name_library(&mut self, root: &parse::Module) {
+        let taken = |name: &str| {
+            root.fields.iter().any(|f| f.name == name)
+                || root.structs.iter().any(|s| s.name == name)
+                || root.aliases.iter().any(|a| a.name == name)
+                || root.consts.iter().any(|c| c.name == name)
+                || root.funcs.iter().any(|f| f.name == name)
+        };
+        for (item, named) in library::ITEMS.into_iter().zip(&mut self.types) {
+            if taken(item.name) {
+                named.ir_name = format!("std::{}", item.name);
+            }
+            (self.generics).insert(named.ir_name.clone(), item.kinds().collect());
+        }
+    }
+
     fn finish(mut self) -> Loaded {
+        let library = library::ITEMS.into_iter().zip(&self.types);
+        for ((item, named), _) in library.zip(self.library_used).filter(|(_, used)| *used) {
+            let declaration = item.declaration(named.ir_name.clone());
+            self.program.structs.push(declaration);
+        }
         let mut errors = self.errors;
         let names_resolved = self.unparsed.is_empty()
             && (errors.iter()).all(|e| stage_after_parsing(e.code) != Stage::Resolve);
@@ -1440,6 +1546,16 @@ impl<R: FnMut(&str) -> Option<String>> Loader<R> {
             resolved,
             unparsed: self.unparsed,
         }
+    }
+}
+
+fn library_type(item: library::Item) -> Item {
+    Item {
+        name: item.name.to_string(),
+        ir_name: item.name.to_string(),
+        public: true,
+        kind: ItemKind::Enum,
+        span: Span::new(0, 0),
     }
 }
 

@@ -362,6 +362,19 @@ impl Module<'_> {
                 self.needs.insert(Labels);
                 self.expr(value);
             }
+            Expr::Variant { args, .. } => {
+                self.needs.insert(Types);
+                for arg in args.iter().flatten() {
+                    self.expr(arg);
+                }
+            }
+            Expr::Match { subject, arms, .. } => {
+                self.needs.insert(Types);
+                self.expr(subject);
+                for arm in arms {
+                    self.expr(&arm.value);
+                }
+            }
             Expr::Bool { .. } | Expr::Unit { .. } | Expr::Local { .. } => {}
         }
     }

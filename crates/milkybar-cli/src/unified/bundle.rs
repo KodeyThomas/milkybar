@@ -3,12 +3,13 @@ use std::fs;
 use std::io::Write;
 use std::path::{Path, PathBuf};
 
-use milkybar_lang::SourceMap;
 use milkybar_lang::module::relative;
+use milkybar_lang::{SourceMap, Type};
 use milkybar_lower::{ArgLayout, Manifest, ResultLayout};
 use milkybar_proto::drive::Schedule;
+use milkybar_proto::encoding::Encoding;
 use milkybar_proto::manifest::sha256_hex;
-use milkybar_proto::plan::{Repr, Unrecorded};
+use milkybar_proto::plan::Repr;
 use milkybar_proto::{
     Call, Channel, Entry, EntryKind, GlobalVerify, Message, NOGROUP, Role, Slot, slots_len,
 };
@@ -293,6 +294,7 @@ pub struct Bundle {
     pub profile: Profile,
     roles: Vec<Role>,
     messages: Vec<Message>,
+    variants: Vec<Option<Encoding>>,
     calls: Vec<Call>,
     global_verify: Option<GlobalVerify>,
     draws: Vec<usize>,
@@ -310,6 +312,7 @@ impl Bundle {
                 calls: &self.calls,
                 global_verify: self.global_verify.as_ref(),
                 backend: &NOGROUP,
+                variants: &self.variants,
             },
             entries: (self.parts.iter())
                 .map(|(symbol, (artifact, sidecar))| {
@@ -515,6 +518,7 @@ fn load_manifest(dir: &Path, manifest: &[u8]) -> Result<Bundle, Invalid> {
         profile,
         roles: Vec::new(),
         messages: Vec::new(),
+        variants: Vec::new(),
         calls: Vec::new(),
         global_verify: None,
         draws: Vec::new(),
@@ -660,15 +664,19 @@ impl Bundle {
             let (encoding, len) = (m.get("encoding")?.str()?, index(m, "len")?);
             let unknown = || {
                 unsupported(format!(
-                    "a `{channel}` message of type `{ty}` is not supported in a unified build"
+                    "a `{channel}` message of type `{ty}` with the encoding `{encoding}` is not \
+                     supported in a unified build"
                 ))
             };
-            let stored = Repr::recorded(ty, encoding, len).map_err(|error| match error {
-                Unrecorded::Type => unknown(),
-                Unrecorded::Encoding => {
-                    format!("a message of type `{ty}` is not sent as `{encoding}`").into()
-                }
-            })?;
+            let layout = Encoding::parse(encoding).ok_or_else(unknown)?;
+            if layout.type_name().is_some_and(|name| name != ty) {
+                let known = ty == "Bool" || Type::integer(ty).is_some();
+                return Err(if known {
+                    format!("a message of type `{ty}` is not encoded as `{encoding}`").into()
+                } else {
+                    unknown()
+                });
+            }
             let channel = match channel {
                 "wire" => {
                     let wire = wires;
@@ -682,16 +690,18 @@ impl Bundle {
                 "knows" => Channel::Known,
                 _ => return Err(unknown()),
             };
-            if NOGROUP.wire_len(stored) != len {
-                return Err(format!("a message of type `{ty}` does not take {len} bytes").into());
+            let ty = layout.storage();
+            if NOGROUP.wire_len(ty) != len {
+                return Err(format!("a message `{encoding}` does not take {len} bytes").into());
             }
             self.messages.push(Message {
                 from: text(m, "from")?.to_string(),
                 to: text(m, "to")?.to_string(),
                 var: text(m, "var")?.to_string(),
-                ty: stored,
+                ty,
                 channel,
             });
+            self.variants.push(layout.has_variants().then_some(layout));
         }
         for d in nested.get("draws")?.arr()? {
             let ty = text(d, "type")?;

@@ -56,7 +56,7 @@ impl<N: Size> Checker<'_, N> {
         matches!(self.shape(e, scope), Shape::Known(_))
     }
 
-    fn known_type(&mut self, e: &Expr, scope: &Scope<N>) -> Option<Type<N>> {
+    pub(super) fn known_type(&mut self, e: &Expr, scope: &Scope<N>) -> Option<Type<N>> {
         self.shape(e, scope).known()
     }
 
@@ -105,6 +105,20 @@ impl<N: Size> Checker<'_, N> {
                     }
                     None => self.named_struct(name, *span)?,
                 })
+            }
+            Expr::Variant {
+                ty,
+                variant,
+                args,
+                span,
+            } => {
+                let args = args.as_deref().unwrap_or_default();
+                Type::Struct(
+                    self.quietly(|this| this.variant_type(ty, variant, args, None, scope, *span))?,
+                )
+            }
+            Expr::Match { subject, arms, .. } => {
+                self.quietly(|this| this.match_type_of(subject, arms, scope))?
             }
             Expr::Call {
                 name,

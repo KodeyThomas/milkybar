@@ -333,8 +333,8 @@ fn render(
     });
     let messages = g.messages.iter().enumerate().map(|(id, m)| {
         let encoding = match direct {
-            Some(direct) => direct.wire[id].encoding(),
-            None => g.backend.encoding(m.ty),
+            Some(direct) => direct.wire[id].encoding().to_string(),
+            None => g.backend.encoding(m.ty).into_owned(),
         };
         let (channel, step, reveal, wire) = match &m.channel {
             Channel::Wire { step, reveal, wire } => {
@@ -347,7 +347,7 @@ fn render(
             ("to", m.to.as_str().into()),
             ("var", m.var.as_str().into()),
             ("type", message_ty(id)),
-            ("encoding", encoding.as_ref().into()),
+            ("encoding", J::Str(encoding)),
             ("len", g.backend.wire_len(m.ty).into()),
             ("channel", channel.into()),
             ("step", step.into()),
@@ -371,7 +371,7 @@ fn render(
         if let Some(field) = direct.map(|direct| &direct.drawn[id])
             && matches!(field, Repr::Field { .. })
         {
-            fields.push(("encoding", field.encoding().as_ref().into()));
+            fields.push(("encoding", J::Str(field.encoding().to_string())));
             fields.push(("len", d.len.into()));
         }
         J::Obj(fields)
