@@ -16,7 +16,7 @@ use super::report::{Bounds, Finding, PropertyResult, Report, Status};
 use super::{execute, interpreted, source_finding};
 
 pub enum Engine<'a> {
-    Interpreter(&'a ir::Program),
+    Interpreter(&'a ir::Program, &'a InterpOptions),
     Vm {
         lowered: HashMap<&'a str, Lowered>,
         structs: &'a [ir::StructDef],
@@ -27,9 +27,8 @@ pub enum Engine<'a> {
 impl Engine<'_> {
     pub fn run(&self, property: &ir::FuncDef, input: &[Value]) -> Result<Case, Finding> {
         let result = match self {
-            Self::Interpreter(program) => {
-                let options = InterpOptions::default();
-                match call_function(program, &property.name, input.to_vec(), &options) {
+            Self::Interpreter(program, options) => {
+                match call_function(program, &property.name, input.to_vec(), options) {
                     Ok(result) => result,
                     Err(CallFailure::Exit(outcome)) => {
                         let stopped = interpreted("it", property.span, &outcome);
