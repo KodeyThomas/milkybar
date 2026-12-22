@@ -2,7 +2,7 @@
 
 [Plan](README.md) / [Tools](11-tools.md)
 
-**Stage** — D7. **Owner** — frontend. **Depends on** — the [shared scanner](03-grammar.md) (P4). **Status** — approved, not implemented.
+**Stage** — D7. **Owner** — frontend. **Depends on** — the [shared scanner](03-grammar.md) (P4). **Status** — implemented.
 
 ## Approach
 
@@ -28,6 +28,10 @@ The formatter therefore does not print the syntax tree. The tree has already los
 | Lists | If `(`, `[` or a literal's `{` ends its line, the lines inside have four more spaces, and the closing bracket returns to the indentation of the line that opened it. |
 | Blocks | `{` ends the line of its header. If the header itself continues over lines, as with `requires`, `{` has its own line. An empty block is `{}`. |
 | One-line blocks | A block that the author wrote on one line stays there if it has no comment and the line has at most 100 characters. |
+| Structure and enum declarations | A block whose fields or variants are laid out like statements, one after each `,`. |
+| Traits and implementations | A block whose items are laid out like statements. Bounds follow the rules for spaces, as in `T: Ring + Equal` and `Module<Scalar = F>`. |
+| Contracts and constraints | `where`, `requires` and `ensures` are part of the header and keep the author's line breaks. |
+| Certificates | The `{` of a `by { }` is laid out like that of a literal. The `^` before an exponent has no spaces, as in `2^32: 5`. |
 | Match arms | Each arm starts a line, unless the `match` is a one-line block. |
 | Blank lines | At most one in a row. None after `{`, before `}` or at the start of the file. The formatter adds none. |
 | Spaces | One around a binary operator, `=`, `->`, `=>` and `as`, after `,` and `:`, and inside the braces of a literal or a one-line block. None inside `()` and `[]`, around `::`, `.` and `..`, after a unary operator, or between a name and `(`, `[` or the `<` of a type or constant argument. |

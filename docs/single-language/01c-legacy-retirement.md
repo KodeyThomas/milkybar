@@ -28,7 +28,7 @@ The implementation checker, interpreter and lowering already handle everything h
 | Statements | `const`, `table`, `let mut`, assignment, `if`, `for`, functions without a result | Types | Early `return` and scoping differ from the current single-`return` body | G3, X4–X6, E1 |
 | Buffers | `bytes`, `b"..."`, slices, `len`, joining | Statements | Confusing `bytes` with `[u8; N]`. A byte literal without an expected type is a `Bytes<N>`, which is refused until Bytes lands. A role can compute with a buffer inside a block, but not bind or send one. | T2, L3, L4, X2, X10–X12 |
 | Labels | `secret` and `public` types, `declassify` | Statements | A dropped label hides a leak. A role cannot write a label in a type or a `declassify`. It can bind, but not send, a value with a label from a function or a structure. | E3, E9–E12 |
-| Builtins | The compiler's own functions, such as `checked_add` and `select` | Types | A user function shadowing one. A role cannot bind a `Checked<T>`. `F::new` is refused until variants land. | X7–X9, M22 |
+| Builtins | The compiler's own functions, such as `checked_add` and `select` | Types | A user function shadowing one. A role cannot bind a `Checked<T>`. | X7–X9, M22 |
 
 ### Protocols
 

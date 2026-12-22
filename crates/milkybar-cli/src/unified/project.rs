@@ -216,7 +216,11 @@ fn listed(targets: &[Target]) -> String {
     names.join(", ")
 }
 
-fn select<'t>(cmd: &str, args: &Args, targets: &'t [Target]) -> Result<Vec<&'t Target>, String> {
+pub fn select<'t>(
+    cmd: &str,
+    args: &Args,
+    targets: &'t [Target],
+) -> Result<Vec<&'t Target>, String> {
     let names = &args.operands;
     let missing = |name: &&String| targets.iter().all(|t| t.name != **name);
     if let Some(name) = names.iter().find(missing) {

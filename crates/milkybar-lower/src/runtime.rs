@@ -106,7 +106,9 @@ pub(crate) fn callees(program: &ir::Program, e: &Expr) -> Vec<String> {
                 FieldFn::Reduce | FieldFn::ReduceLeBytes | FieldFn::ReduceBeBytes => {
                     of_field(*id, &["shift_in"])
                 }
-                FieldFn::FromLeBytes | FieldFn::FromBeBytes => of_field(*id, &["canonical"]),
+                FieldFn::New | FieldFn::FromLeBytes | FieldFn::FromBeBytes => {
+                    of_field(*id, &["canonical"])
+                }
                 _ => Vec::new(),
             };
         }

@@ -6,7 +6,7 @@ use milkybar_lang::{SourceMap, Span, Type};
 use milkybar_lower::{
     ArgLayout, EntryShape, LoweredFunction, Manifest, RejectTag, ResultLayout, SourcePos,
 };
-use milkybar_vm::{Profile, VerifiedArtifact};
+use milkybar_vm::{Profile, RejectReason, VerifiedArtifact};
 
 use crate::json::Json;
 use crate::lower::{Parsed, ReportSites, encode_cli_args, hex_of, report_outcome};
@@ -178,16 +178,19 @@ pub(crate) struct Sidecar {
     lines: Vec<(u64, usize)>,
 }
 
+fn unverified(reason: RejectReason) -> String {
+    format!("the declared profile cannot verify the artifact: {reason}")
+}
+
+pub(crate) fn verify_artifact(bytes: &[u8], profile: &Profile) -> Result<VerifiedArtifact, String> {
+    milkybar_vm::verify(bytes, profile, None).map_err(unverified)
+}
+
 impl Sidecar {
-    pub(crate) fn verify(
-        &self,
-        bytes: &[u8],
-        profile: &Profile,
-    ) -> Result<VerifiedArtifact, String> {
+    pub(crate) fn check(&self, artifact: &VerifiedArtifact) -> Result<(), String> {
         let manifest = &self.manifest;
         let entry = manifest.function_index;
-        let artifact = milkybar_vm::verify(bytes, profile, Some(entry))
-            .map_err(|e| format!("the declared profile cannot verify the artifact: {e}"))?;
+        artifact.check_top_entry(entry).map_err(unverified)?;
         if artifact.artifact_hash() != manifest.artifact_hash {
             return Err(format!(
                 "artifact sha256={} does not match manifest artifact_sha256={}",
@@ -202,7 +205,7 @@ impl Sidecar {
                 artifact.funcs()[entry].nargs
             ));
         }
-        Ok(artifact)
+        Ok(())
     }
 }
 
@@ -417,8 +420,8 @@ pub(crate) fn lower_exec(parsed: &Parsed, profile: &Profile) {
         ));
     }
     let entry = manifest.function_index;
-    let artifact = sidecar
-        .verify(&bytes, profile)
+    let artifact = verify_artifact(&bytes, profile)
+        .and_then(|artifact| sidecar.check(&artifact).map(|()| artifact))
         .unwrap_or_else(|reason| fail(reason));
     let args = encode_cli_args(manifest, &manifest.symbol, &parsed.values);
     println!("profile: {}", profile.record());

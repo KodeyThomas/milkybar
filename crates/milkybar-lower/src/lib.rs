@@ -9,6 +9,10 @@ mod layout;
 mod runtime;
 mod validate;
 
+use std::borrow::Cow;
+use std::cell::OnceCell;
+use std::sync::atomic::Ordering;
+
 use milkybar_lang::span::Span;
 use milkybar_lang::types::Type;
 use milkybar_lang::{TrapKind, ir};
@@ -18,6 +22,8 @@ use milkybar_vm::precompile::{
     SHA256_BLOCK, SHA512_BLOCK, SW_256, TE_256,
 };
 use milkybar_vm::{Isa, Profile, RevertOrigin, U256, VerifiedArtifact};
+
+use contract::Precompiles;
 
 pub use abi::{
     ArgLayout, ArgSpec, DecodeError, EncodeError, EntryShape, Manifest, ResultLayout, ResultSpec,
@@ -215,7 +221,11 @@ pub fn lower_program_with_shape(
 }
 
 pub fn reachability_traversals() -> usize {
-    validate::TRAVERSALS.load(std::sync::atomic::Ordering::Relaxed)
+    validate::TRAVERSALS.load(Ordering::Relaxed)
+}
+
+pub fn primitive_scans() -> usize {
+    contract::SCANS.load(Ordering::Relaxed)
 }
 
 pub fn lower_entries(
@@ -223,18 +233,53 @@ pub fn lower_entries(
     entries: &[(&str, EntryShape)],
     profile: &Profile,
 ) -> Result<LoweredSet, Vec<LowerError>> {
-    let folded = fold::resolve(program, Isa::V2);
-    let program = folded.as_ref().unwrap_or(program);
-    let linked = runtime::link(program);
-    lower_resolved(linked.as_ref().unwrap_or(program), entries, profile)
+    Lowerer::new(program).entries(entries, profile)
+}
+
+/// Lowers entries of one program and does the work they share once.
+pub struct Lowerer<'a> {
+    program: Cow<'a, ir::Program>,
+    prims: OnceCell<Precompiles>,
+}
+
+impl<'a> Lowerer<'a> {
+    pub fn new(program: &'a ir::Program) -> Self {
+        let program = fold::resolve(program, Isa::V2).map_or(Cow::Borrowed(program), Cow::Owned);
+        let linked = runtime::link(&program);
+        Self {
+            program: linked.map_or(program, Cow::Owned),
+            prims: OnceCell::new(),
+        }
+    }
+
+    pub fn program(&self) -> &ir::Program {
+        &self.program
+    }
+
+    fn prims(&self) -> Precompiles {
+        *self.prims.get_or_init(|| Precompiles::of(&self.program))
+    }
+
+    pub fn entries(
+        &self,
+        entries: &[(&str, EntryShape)],
+        profile: &Profile,
+    ) -> Result<LoweredSet, Vec<LowerError>> {
+        lower_resolved(&self.program, self.prims(), entries, profile)
+    }
+
+    pub fn function(&self, name: &str, profile: &Profile) -> Result<Lowered, Vec<LowerError>> {
+        self.entries(&[(name, EntryShape::default())], profile)
+            .map(Lowered::from)
+    }
 }
 
 fn lower_resolved(
     program: &ir::Program,
+    prims: Precompiles,
     entries: &[(&str, EntryShape)],
     profile: &Profile,
 ) -> Result<LoweredSet, Vec<LowerError>> {
-    let prims = contract::Precompiles::of(program);
     let at_start = |kind| LowerError {
         span: Span::new(0, 0),
         kind,

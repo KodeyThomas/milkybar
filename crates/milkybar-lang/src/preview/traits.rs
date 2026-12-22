@@ -240,5 +240,5 @@ impl<R: FnMut(&str) -> Option<String>> Loader<R> {
 
 fn is_field_function(rest: &str) -> bool {
     let name = rest.trim_start_matches("::");
-    name == "new" || (crate::ir::FieldFn::ASSOCIATED.iter()).any(|f| f.name() == name)
+    (crate::ir::FieldFn::ASSOCIATED.iter()).any(|f| f.name() == name)
 }

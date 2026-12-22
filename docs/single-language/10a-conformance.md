@@ -38,6 +38,7 @@ Assert what the case expects, on the interpreter and the VM if the program runs.
 | traits | [milkybar-lang/tests/traits.rs](../../crates/milkybar-lang/tests/traits.rs) |
 | dispatch | [milkybar-proto/tests/traits.rs](../../crates/milkybar-proto/tests/traits.rs), every test and session on the interpreter and on the VM |
 | wide | [milkybar-lang/tests/wide.rs](../../crates/milkybar-lang/tests/wide.rs) |
+| wide_fields | [milkybar-lower/tests/wide_fields.rs](../../crates/milkybar-lower/tests/wide_fields.rs), every function on the interpreter and on the VM |
 | plan | [milkybar-proto/tests/plan.rs](../../crates/milkybar-proto/tests/plan.rs) |
 | direct | [milkybar-proto/tests/direct.rs](../../crates/milkybar-proto/tests/direct.rs), every session on the interpreter and on the VM under two profiles |
 | typed | [milkybar-proto/tests/typed.rs](../../crates/milkybar-proto/tests/typed.rs), every test and session on the interpreter and on the VM |
@@ -115,6 +116,7 @@ Assert what the case expects, on the interpreter and the VM if the program runs.
 | C147 | typed `c147_a_signed_integer_is_its_twos_complement_in_messages_and_state`, typed `c147_every_payload_of_the_right_length_is_a_signed_value`, setup `a_signed_draw_is_the_signed_value_of_its_bytes`, cli `c147_signed_integers_pass_through_all_four_commands` | |
 | C148 | typed `c148_a_field_draw_reduces_sixteen_more_bytes_than_its_encoding`, draws `c148_a_seeded_run_gives_each_draw_the_next_bytes_that_it_reads` | |
 | C149 | typed `c149_field_functions_take_and_return_wide_integers`, wide `a_wide_field_has_roots_bytes_and_values`, wide `a_function_of_u256_does_not_take_a_wide_field`, wide `a_wide_modulus_needs_evidence_and_room` (the errors) | |
+| C166 | wide_fields `c166_a_new_value_is_canonical_at_any_unsigned_width`, wide_fields `e10_a_new_value_of_a_secret_runs_one_trace`, fields `m22_new_gives_some_canonical_value_or_none`, fields `e10_a_match_on_whether_a_secret_is_canonical_is_refused` | |
 | C150 | builtins `c96_every_declaration_with_a_built_in_name_is_rejected_at_the_name`, wide `a_width_is_a_public_constant_expression` | |
 | C151 | project `d6_1_a_command_on_a_file_never_reads_a_project_file` | |
 | C152 | project `d6_2_a_target_publishes_the_build_of_its_explicit_command` | |

@@ -1,8 +1,10 @@
 pub mod group;
+mod layout;
 mod library;
 mod outline;
 mod parse;
 mod protocol;
+mod role;
 mod setup;
 mod traits;
 
@@ -14,20 +16,22 @@ use milkybar_source::{SourceId, Stage};
 
 use crate::ast::{
     AliasDef, Block, CertFactor, Clause, ConstDef, Expr, FieldDecl, FuncDef, Generics, ImplDef,
-    Length, ParamKind, Place, Program, Stmt, StructDef, TraitDef, TraitScope, Type, TypeArg,
-    starts_with_param,
+    Import, Length, ParamKind, Place, Program, Stmt, StructDef, TraitDef, TraitScope, Type,
+    TypeArg, starts_with_param,
 };
-use crate::ir::Builtin;
+use crate::ir::{Builtin, FieldFn};
 use crate::module::{canonical, names_in, relative};
 use crate::span::{Diagnostic, SourceMap, Span};
 use crate::wide::DEFAULT_INTEGER_BITS;
 use crate::{RESULT, USIZE, check as checker, codes, constant, ir};
 
 pub use group::GroupLine;
+pub use layout::{Unformatted, format};
 pub use outline::{ParsedModule, Symbol, SymbolKind};
 pub use protocol::{
     Action, Block as RoleBlock, Local, Protocol, Role, RoleRef, Send, Step, Verify,
 };
+pub use role::TokenRole;
 pub use setup::{BindingKind, Declaration, FIELD_DRAW_EXCESS, SetupItem, draw_len};
 
 const LEGACY_TYPES: [&str; 3] = ["Scalar", "Point", "Bytes"];
@@ -330,6 +334,17 @@ struct Loader<R> {
     unparsed: HashSet<SourceId>,
     errors: Vec<Diagnostic>,
     unsupported: Vec<Diagnostic>,
+}
+
+/// The role of every token of one module, whose imports are not read. The scanner numbers the
+/// tokens, and the end of the file is the last one.
+pub fn token_roles(source: &str) -> Result<Vec<TokenRole>, Vec<Diagnostic>> {
+    parse::parse(source, 0).map(|module| module.roles)
+}
+
+/// The imports of one module in source order. None of them is read.
+pub fn imports(source: &str) -> Result<Vec<Import>, Vec<Diagnostic>> {
+    parse::parse(source, 0).map(|module| module.imports)
 }
 
 pub fn check(root: &str, source: impl FnMut(&str) -> Option<String>) -> Loaded {
@@ -1142,6 +1157,9 @@ impl<R: FnMut(&str) -> Option<String>> Loader<R> {
                 if (starts_with_param(&scope.type_params, name) && name.contains("::"))
                     || self.link_member(name, scope, *span)
                 {
+                    if name.ends_with("::new") {
+                        self.library_used[library::OPTION] = true;
+                    }
                     ops.push(Op::Member(*span));
                     self.members.push((caller.cloned(), *span));
                     return;
@@ -1301,14 +1319,10 @@ impl<R: FnMut(&str) -> Option<String>> Loader<R> {
         let named = &self.types[id];
         if ty.contains("::") && !named.public {
             self.errors.push(private(&named.name, named.span, at));
-        } else if function == "new" {
-            self.errors.push(Diagnostic::error(
-                codes::UNSUPPORTED,
-                format!("`{function}` of a field is not supported in the Preview subset"),
-                at,
-            ));
         } else {
+            let is_optional = function == FieldFn::New.name();
             *name = format!("{}::{function}", field.ir_name);
+            self.library_used[library::OPTION] |= is_optional;
         }
         true
     }

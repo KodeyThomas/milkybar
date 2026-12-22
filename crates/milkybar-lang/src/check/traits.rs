@@ -1290,7 +1290,7 @@ impl<'a, N: Size> Checker<'a, N> {
         span: Span,
     ) -> Option<Type<N>> {
         match self.target(name, args, None, scope, span)? {
-            Target::Field(id, f) => Some(self.field_result(id, f)),
+            Target::Field(id, f) => self.field_result(id, f, span),
             Target::Equality(_) => Some(Type::Bool),
             Target::Abstract(of, at, ty) => {
                 (self.abstract_signature(of, at, ty)).map(|(signature, _)| signature.ret)

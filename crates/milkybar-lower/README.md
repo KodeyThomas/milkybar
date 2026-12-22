@@ -368,8 +368,9 @@ A field element, a struct or an array of anything but `u8` cannot be an entry pa
 `flat_entry` gives a function with such parameters an equivalent entry: each one is taken
 apart into scalars and byte arrays, and the entry first puts it together again, a field
 element with `F::reduce`, which keeps a canonical value. `flat_args` takes the arguments
-apart in the same way. Sampled properties run on the VM through these; the entry ABI itself
-is unchanged.
+apart in the same way. Properties run on the VM through these. The caller says which parameters
+to take apart, so that an error names only an input that has no cases. The entry ABI itself is
+unchanged.
 
 `Manifest::encode_args(&[Value])` validates typed values against the declared
 types (widths, `bool`, array element counts, `u8` elements, `bytes`), packs
@@ -426,6 +427,10 @@ largest any entry needs). An entry reachable from another entry is rejected
 (`EntryCalled`), since it would need both calling conventions, and so is an
 entry listed twice. `lower_program_with_shape` is the one-entry case and
 produces the same bytes as before.
+
+`Lowerer::new(program)` lowers any number of artifacts and test drivers of one
+program. It resolves the target ISA, links the runtime and looks for primitives
+once, where each call of a free function does all of it again.
 
 ## Rejections and source map
 

@@ -10,9 +10,10 @@ use agree::agree;
 use common::compile_ok;
 use milkybar_lang::integer::Integer;
 use milkybar_lang::ir::Program;
+use milkybar_lang::preview;
 use milkybar_lang::value::Value;
 use milkybar_lang::wide::Wide;
-use milkybar_lang::{TrapKind, Type, U256, secrecy};
+use milkybar_lang::{TrapKind, Type, U256, codes, secrecy};
 use milkybar_lower::{Lowered, flat_entry, lower_program};
 use milkybar_vm::Profile;
 use trace::trace;
@@ -69,6 +70,20 @@ impl Field {
     }
 }
 
+fn unified(source: &str) -> Program {
+    let checked = preview::check("main.mb", |_| Some(source.to_string())).checked;
+    checked
+        .unwrap_or_else(|errors| panic!("{source}: {errors:?}"))
+        .program
+}
+
+fn argument(ty: &Type, value: &Integer) -> Option<Value> {
+    match ty {
+        Type::Wide(int) if int.contains(value) => Some(wide(value.clone(), int.words())),
+        ty => Some(Value::Int(ty.int()?.word(value)?)),
+    }
+}
+
 fn wide(value: Integer, words: u64) -> Value {
     Value::Wide(Wide { value, words })
 }
@@ -77,7 +92,7 @@ fn lowered(program: &mut Program, function: &str) -> Lowered {
     let at = (program.funcs.iter())
         .position(|f| f.name == function)
         .unwrap();
-    if let Some(flat) = flat_entry(&program.funcs[at], program) {
+    if let Some(flat) = flat_entry(&program.funcs[at], program, |_| true) {
         program.funcs[at] = flat;
     }
     lower_program(program, function, &Profile::default_profile())
@@ -243,17 +258,96 @@ fn a_reduction_or_an_exponent_may_have_any_unsigned_width() {
                         Integer::power_of_two(exponent),
                         &Integer::power_of_two(exponent) - &1.into(),
                     ] {
-                        let arg = match &param {
-                            Type::Wide(int) if int.contains(&x) => wide(x, int.words()),
-                            ty => match ty.int().and_then(|int| int.word(&x)) {
-                                Some(word) => Value::Int(word),
-                                None => continue,
-                            },
+                        let Some(arg) = argument(&param, &x) else {
+                            continue;
                         };
                         agree(&program, &lowered, &[arg], &profile).unwrap();
                     }
                 }
             }
+        }
+    }
+}
+
+const NARROW: [&str; 3] = [
+    "17u256",
+    "0xffffffff00000001000000000000000000000000ffffffffffffffffffffffffu256",
+    "0xfffffffffffffffffffffffffffffffffffffffffffffffffffffffefffffc2fu256",
+];
+
+#[test]
+fn c166_a_new_value_is_canonical_at_any_unsigned_width() {
+    let profile = Profile::default_profile();
+    for field in NARROW.into_iter().chain(FIELDS.map(|f| f.declared)) {
+        for ty in ["u8", "u256", "UInt<512>", "UInt<768>", "UInt<1024>"] {
+            let mut program = unified(&format!(
+                "field F = {field};
+                 fn f(x: {ty}) -> UInt<1024> {{
+                     return match F::new(x) {{
+                         Option::Some(v) => F::value(v) as UInt<1024>,
+                         Option::None => (1 << 1023) + ((F::new(x) != Option::None) as UInt<1024>),
+                     }};
+                 }}"
+            ));
+            let m = program.fields[0].modulus();
+            let param = program.funcs[0].params[0].1.clone();
+            let lowered = lowered(&mut program, "f");
+            let one = Integer::from(1);
+            let power = Integer::power_of_two;
+            let mut values = vec![Integer::ZERO, one.clone(), &m - &one, m.clone(), &m + &one];
+            for bits in [8, 256, 512, 768, 1024] {
+                values.extend([&power(bits) - &one, power(bits), &power(bits) + &one]);
+                values.push(&power(bits) + &(&m - &one));
+            }
+            for x in values {
+                let Some(arg) = argument(&param, &x) else {
+                    continue;
+                };
+                let expected = if x < m { x.clone() } else { power(1023) };
+                let end = agree(&program, &lowered, &[arg], &profile);
+                assert_eq!(end, Ok(wide(expected, 4)), "{field} {ty} {x}");
+            }
+        }
+    }
+}
+
+#[test]
+fn e10_a_new_value_of_a_secret_runs_one_trace() {
+    let profile = Profile::default_profile();
+    for field in [NARROW[0], NARROW[2], FIELDS[0].declared, FIELDS[3].declared] {
+        for ty in ["u256", "UInt<1024>"] {
+            let source = |result: &str| {
+                format!(
+                    "field F = {field};
+                     fn f(x: secret {ty}, y: secret {ty}) -> bool {{ return {result}; }}"
+                )
+            };
+            let mut program = unified(&source(
+                "((F::new(x) == F::new(y)) != (F::new(x) == Option::None)) != (F::new(y) == Option::Some(1))",
+            ));
+            let found = secrecy::check(&program);
+            assert!(found.is_empty(), "{found:?}");
+            let param = program.funcs[0].params[0].1.clone();
+            let m = program.fields[0].modulus();
+            let lowered = lowered(&mut program, "f");
+            let top = &Integer::power_of_two(if ty == "u256" { 256 } else { 1024 }) - &1.into();
+            let values: Vec<_> = [0.into(), 1.into(), &m - &1.into(), m, top]
+                .iter()
+                .filter_map(|x| argument(&param, x))
+                .collect();
+            let mut traces = BTreeSet::new();
+            for x in &values {
+                for y in &values {
+                    let args = [x.clone(), y.clone()];
+                    agree(&program, &lowered, &args, &profile).unwrap();
+                    traces.insert(trace(&lowered, &args, &profile));
+                }
+            }
+            assert_eq!(traces.len(), 1, "{field} {ty}");
+
+            let leak = "match F::new(x) { Option::Some(v) => true, Option::None => false }";
+            let found = secrecy::check(&unified(&source(leak)));
+            assert_eq!(found[0].code, codes::SECRET_BRANCH, "{found:?}");
         }
     }
 }

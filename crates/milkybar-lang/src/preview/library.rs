@@ -10,9 +10,11 @@ pub(super) struct Item {
     variants: &'static [(&'static str, Option<&'static str>)],
 }
 
+pub(super) const OPTION: usize = 0;
+
 pub(super) const ITEMS: [Item; 2] = [
     Item {
-        name: "Option",
+        name: crate::OPTION,
         params: &["T"],
         variants: &[("None", None), ("Some", Some("T"))],
     },

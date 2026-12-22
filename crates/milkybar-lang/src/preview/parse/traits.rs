@@ -5,6 +5,7 @@ use crate::ast::{
     Bound, FuncDef, Generics, ImplConst, ImplDef, ImplType, ItemBound, ItemRule, TraitConst,
     TraitDef, TraitFn, TraitType, Type,
 };
+use crate::preview::TokenRole;
 use crate::span::{Diagnostic, Span};
 use crate::{codes, constant};
 
@@ -51,6 +52,7 @@ impl Parser<'_> {
             let (name, span) = self.path("a trait")?;
             let mut items = Vec::new();
             if self.eat(&TokenKind::Lt) {
+                self.mark_previous(TokenRole::Angle);
                 loop {
                     let (name, span) = self.name("an associated type")?;
                     let rule = if self.eat(&TokenKind::Assign) {
@@ -155,7 +157,7 @@ impl Parser<'_> {
         let params = self.generic_params()?;
         let of = if self.at_trait_path() {
             let path = self.path("a trait")?;
-            self.pos += 1;
+            self.word("for");
             Some(path)
         } else {
             None

@@ -296,18 +296,13 @@ pub(crate) fn lower(
         replay(items, assembler.func(func.nargs, func.nrets).flags(fflags));
     }
     let top_entry = (entries.len() == 1).then_some(reachable.len());
-    let artifact = assembler.build(profile, top_entry).map_err(|reason| {
+    let built = assembler.build_with_bytes(profile, top_entry);
+    let (bytes, artifact) = built.map_err(|reason| {
         vec![LowerError {
             span: Span::new(0, 0),
             kind: LowerErrorKind::Verification(reason),
         }]
     })?;
-    let declared: Vec<u32> = artifact
-        .funcs()
-        .iter()
-        .map(|func| func.declared_max_stack)
-        .collect();
-    let bytes = assembler.assemble_with_declared(&declared);
 
     let mut source_map = Vec::with_capacity(state.map.len());
     for (function, local_pc, span) in state.map {
