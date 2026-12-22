@@ -15,6 +15,22 @@ pub(crate) fn add(a: &mut [u64], b: &[u64]) -> bool {
 }
 
 #[inline]
+pub(crate) fn sub(a: &mut [u64], b: &[u64]) -> bool {
+    let mut borrow = false;
+    let (low, high) = a.split_at_mut(b.len());
+    for (a, b) in low.iter_mut().zip(b) {
+        let (diff, b1) = a.overflowing_sub(*b);
+        let (diff, b2) = diff.overflowing_sub(u64::from(borrow));
+        *a = diff;
+        borrow = b1 | b2;
+    }
+    for a in high {
+        (*a, borrow) = a.overflowing_sub(u64::from(borrow));
+    }
+    borrow
+}
+
+#[inline]
 pub(crate) fn mul(a: &[u64], b: &[u64], out: &mut [u64]) {
     out.fill(0);
     for (i, a) in a.iter().enumerate() {
@@ -38,6 +54,16 @@ pub(crate) fn shl(a: &[u64], shift: u32, out: &mut [u64]) {
     }
     if let Some(top) = out.get_mut(a.len()) {
         *top = carry;
+    }
+}
+
+#[inline]
+pub(crate) fn shr(a: &mut [u64], shift: u32) {
+    let mut carry = 0;
+    for a in a.iter_mut().rev() {
+        let wide = u128::from(*a) << 64 >> shift;
+        *a = (wide >> 64) as u64 | carry;
+        carry = wide as u64;
     }
 }
 

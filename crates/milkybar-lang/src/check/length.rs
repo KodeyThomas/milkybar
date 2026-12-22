@@ -3,8 +3,11 @@ use std::collections::HashMap;
 use super::{Checker, MAX_CONST_WORDS, Scope};
 use crate::ast::{CertFactor, Expr, FuncDef, Length, Type, UnOp};
 use crate::codes;
+use crate::constant::{self, Fault, NormalForm};
+use crate::integer::Integer;
 use crate::ir::{self, ConstValue};
 use crate::span::{Diagnostic, Span};
+use crate::u256::U256;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub(super) enum Item {
@@ -357,6 +360,10 @@ impl Checker<'_> {
         for (name, span) in names {
             self.length_name(name, span)?;
         }
+        const WHAT: &str = "array length";
+        if matches!(e, Expr::Int { ty: None, .. }) || constant::uses_size_function(e) {
+            return self.exact_size(e, WHAT);
+        }
         if matches!(e, Expr::Unary { op: UnOp::Neg, .. }) {
             self.errors.push(Diagnostic::error(
                 codes::OUT_OF_RANGE,
@@ -365,6 +372,11 @@ impl Checker<'_> {
             ));
             return None;
         }
+        let n = self.integer(e, WHAT)?;
+        self.size(&n.into(), WHAT, e.span())
+    }
+
+    fn integer(&mut self, e: &Expr, what: &str) -> Option<U256> {
         let budget = std::mem::replace(&mut self.const_budget_words, MAX_CONST_WORDS);
         let value = self.eval_const(e, None);
         self.const_budget_words = budget;
@@ -372,22 +384,43 @@ impl Checker<'_> {
         let ConstValue::Int(n, _) = value else {
             self.errors.push(Diagnostic::error(
                 codes::TYPE_MISMATCH,
-                format!(
-                    "array length must be an integer, found {}",
-                    describe(&value)
-                ),
+                format!("{what} must be an integer, found {}", describe(&value)),
                 e.span(),
             ));
             return None;
         };
-        if !n.fits_u64() {
-            self.errors.push(Diagnostic::error(
-                codes::OUT_OF_RANGE,
-                format!("array length {n} does not fit `u64`"),
-                e.span(),
-            ));
+        Some(n)
+    }
+
+    pub(super) fn exact_size(&mut self, e: &Expr, what: &str) -> Option<u64> {
+        let form = constant::normalize(e, &mut |leaf| match leaf {
+            Expr::Int {
+                value, ty: None, ..
+            } => Ok((*value).into()),
+            _ => self.integer(leaf, what).map(NormalForm::from).ok_or(None),
+        });
+        match form {
+            Ok(form) => self.size(&form.number()?, what, e.span()),
+            Err(fault) => {
+                self.errors.extend(fault.as_ref().map(Fault::diagnostic));
+                None
+            }
         }
-        n.to_u64()
+    }
+
+    fn size(&mut self, n: &Integer, what: &str, span: Span) -> Option<u64> {
+        let size = n.to_u64();
+        if size.is_none() {
+            self.errors.push(
+                Diagnostic::error(
+                    codes::OUT_OF_RANGE,
+                    format!("{what} {n} does not fit `u64`"),
+                    span,
+                )
+                .with_help(format!("a `usize` is from 0 to {}", u64::MAX)),
+            );
+        }
+        size
     }
 
     fn length_name(&mut self, name: &str, span: Span) -> Option<()> {

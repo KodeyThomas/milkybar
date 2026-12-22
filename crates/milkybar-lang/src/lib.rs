@@ -3,7 +3,9 @@ pub mod audit;
 pub mod bounds;
 pub mod check;
 pub mod codes;
+pub mod constant;
 pub mod field;
+pub mod integer;
 pub mod interpret;
 pub mod ir;
 pub mod lexer;
@@ -33,6 +35,8 @@ pub use u256::U256;
 pub const TARGET_ISA: &str = "target_isa";
 
 pub const DECLASSIFY: &str = "declassify";
+
+pub(crate) const USIZE: &str = "usize";
 
 pub fn compile(source: &str) -> Result<ir::Program, Vec<Diagnostic>> {
     compile_root(module::SOURCE, |path| match path {
