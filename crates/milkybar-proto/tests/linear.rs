@@ -267,23 +267,27 @@ fn c77_a_message_holds_the_elements_in_row_major_order() {
 
     let direct = program.direct().unwrap().unwrap();
     let length = |expected, found| Defect::Length { expected, found };
-    let cases: [(usize, &[u8], Option<&str>, Option<Defect>); 5] = [
-        (0, &[1, 2, 0], None, Some(length(4, 3))),
-        (0, &[1, 2, 0, 3, 0], None, Some(length(4, 5))),
-        (1, &[1, 2, 3, 4, 5], None, Some(length(6, 5))),
-        (1, &[1, 2, 3, 17, 5, 16], Some("m.rows[1][0]"), None),
-        (2, &[0], None, Some(length(0, 1))),
+    let modulus = 17u64.into();
+    let cases: [(usize, &[u8], &str, Defect); 5] = [
+        (0, &[1, 2, 0], "v", length(4, 3)),
+        (0, &[1, 2, 0, 3, 0], "v", length(4, 5)),
+        (1, &[1, 2, 3, 4, 5], "m", length(6, 5)),
+        (
+            1,
+            &[1, 2, 3, 17, 5, 16],
+            "m.rows[1][0]",
+            Defect::Field { modulus },
+        ),
+        (2, &[0], "e", length(0, 1)),
     ];
     for (message, bytes, component, defect) in cases {
         let run = on_both(&program, &[(message, bytes)]);
         let site = blocked_or_rejected(&run, 1);
         assert_eq!(site.kind, AssertKind::Decode(message), "{bytes:?}");
-        let malformed = direct.malformed(message, bytes).expect("malformed");
-        if let Some(component) = component {
-            assert_eq!(malformed.component, component);
-        }
-        if let Some(defect) = defect {
-            assert_eq!(malformed.defect, defect);
-        }
+        let malformed = direct.malformed(message, bytes).expect(component);
+        assert_eq!(
+            (malformed.component.as_str(), malformed.defect),
+            (component, defect)
+        );
     }
 }
