@@ -6,8 +6,12 @@ use crate::ast::{BinOp, Expr, Predicate, TypeArg};
 use crate::codes;
 use crate::integer::Integer;
 use crate::span::{Diagnostic, Span};
+use crate::wide::MAX_INTEGER_BITS;
 
 pub const MAX_TERMS: usize = 1024;
+
+/// The most bits that the coefficients of a normal form have in total.
+pub const MAX_FORM_BITS: u64 = 4 * MAX_INTEGER_BITS;
 
 const BIT_LEN: &str = "bit_len";
 const WORD_BITS: &str = "word_bits";
@@ -17,6 +21,7 @@ pub enum Failure {
     NegativeOperand(&'static str, Integer),
     ZeroDivisor,
     TooManyTerms,
+    TooManyBits,
 }
 
 /// A failure and the expression that caused it.
@@ -31,7 +36,7 @@ impl Fault {
         let code = match self.failure {
             Failure::NegativeOperand(..) => codes::OUT_OF_RANGE,
             Failure::ZeroDivisor => codes::NOT_CONSTANT,
-            Failure::TooManyTerms => codes::LIMIT,
+            Failure::TooManyTerms | Failure::TooManyBits => codes::LIMIT,
         };
         Diagnostic::error(code, self.failure.to_string(), self.span)
     }
@@ -51,6 +56,12 @@ impl fmt::Display for Failure {
                 write!(
                     f,
                     "a constant expression expands to more than {MAX_TERMS} terms"
+                )
+            }
+            Self::TooManyBits => {
+                write!(
+                    f,
+                    "the numbers in a constant expression need more than {MAX_FORM_BITS} bits"
                 )
             }
         }
@@ -122,6 +133,9 @@ impl NormalForm {
     fn limited(self) -> Result<Self, Failure> {
         if self.terms.len() > MAX_TERMS {
             return Err(Failure::TooManyTerms);
+        }
+        if self.terms.values().map(Integer::bit_len).sum::<u64>() > MAX_FORM_BITS {
+            return Err(Failure::TooManyBits);
         }
         Ok(self)
     }
@@ -450,7 +464,7 @@ mod tests {
     fn with(src: &str, values: &[(&str, u64)]) -> Result<NormalForm, Failure> {
         normalize(&expression(src), &mut |e| {
             Ok(match e {
-                Expr::Int { value, .. } => (*value).into(),
+                Expr::Int { value, .. } => value.clone().into(),
                 Expr::Local { name, .. } => (values.iter())
                     .find(|(n, _)| n == name)
                     .map_or_else(|| NormalForm::parameter(name), |(_, v)| (*v).into()),
@@ -548,6 +562,20 @@ mod tests {
             with(&format!("{} + N", product(32)), &[]),
             Err(Failure::TooManyTerms)
         );
+    }
+
+    #[test]
+    fn a_form_has_a_limited_size() {
+        let widest = &Integer::power_of_two(MAX_INTEGER_BITS) - &1.into();
+        let power = |n: usize| vec![widest.to_string(); n].join(" * ");
+        assert_eq!(form(&power(4)).number().unwrap().bit_len(), MAX_FORM_BITS);
+        for src in [
+            power(5),
+            format!("{} / {widest} / {widest}", power(5)),
+            format!("{} * (N + M + 1)", power(2)),
+        ] {
+            assert_eq!(with(&src, &[]), Err(Failure::TooManyBits));
+        }
     }
 
     #[test]

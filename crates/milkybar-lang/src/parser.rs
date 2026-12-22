@@ -261,20 +261,19 @@ impl<'t> Parser<'t> {
             let start = self.peek_span();
             let prime = self.parse_postfix()?;
             let exp = if self.eat(&TokenKind::Xor) {
-                match self.peek() {
+                let exponent = match self.peek() {
                     TokenKind::Int {
                         value,
                         suffix: None,
-                    } if value.as_u64() > 0 && value.bit_len() <= 32 => {
-                        let e = value.as_u64() as u32;
-                        self.pos += 1;
-                        e
-                    }
-                    _ => {
-                        self.error_here("expected a positive exponent after `^`");
-                        return None;
-                    }
-                }
+                    } => value.to_u64().and_then(|e| u32::try_from(e).ok()),
+                    _ => None,
+                };
+                let Some(exponent) = exponent.filter(|e| *e > 0) else {
+                    self.error_here("expected a positive exponent after `^`");
+                    return None;
+                };
+                self.pos += 1;
+                exponent
             } else {
                 1
             };
@@ -572,6 +571,11 @@ impl<'t> Parser<'t> {
                 {
                     return Some(scalar);
                 }
+                if self.at(&TokenKind::Lt) && (s == crate::UINT || s == crate::INT) {
+                    let bits = self.parse_width(&s)?;
+                    let signed = s == crate::INT;
+                    return Some(Type::Sized { signed, bits });
+                }
                 let name = self.parse_path(s)?;
                 Some(if self.at(&TokenKind::Lt) {
                     Type::Instance(name, self.parse_type_args()?.into())
@@ -607,12 +611,30 @@ impl<'t> Parser<'t> {
         }
     }
 
+    fn parse_width(&mut self, name: &str) -> Option<Length> {
+        let start = self.peek_span();
+        let args = self.parse_type_args()?;
+        let found = args.len();
+        let error = match <[TypeArg; 1]>::try_from(args) {
+            Ok([TypeArg::Const(bits)]) => return Some(Length::Expr(Box::new(bits))),
+            Ok([TypeArg::Type(_, at)]) => {
+                let message = format!("the width of `{name}` is a constant, found a type");
+                Diagnostic::error(codes::TYPE_MISMATCH, message, at)
+            }
+            Err(_) => {
+                let message = format!("`{name}` expects 1 constant argument(s), found {found}");
+                Diagnostic::error(codes::ARITY, message, self.span_from(start))
+            }
+        };
+        self.error(error);
+        None
+    }
+
     fn parse_length(&mut self) -> Option<Length> {
         if let TokenKind::Int { value, .. } = self.peek()
-            && value.fits_u64()
+            && let Some(n) = value.to_u64()
             && self.peek_nth(1) == &TokenKind::RBracket
         {
-            let n = value.as_u64();
             self.pos += 1;
             return Some(Length::Literal(n));
         }
@@ -1268,6 +1290,7 @@ fn tallest_arg(args: &[TypeArg]) -> usize {
 fn type_height(ty: &Type) -> usize {
     match ty {
         Type::Instance(_, args) => 1 + tallest_arg(args),
+        Type::Sized { bits, .. } => 1 + length_height(bits),
         Type::Array(elem, n) => 1 + type_height(elem).max(length_height(n)),
         Type::Checked(inner) | Type::Qualified(_, inner) => 1 + type_height(inner),
         Type::U(_) | Type::I(_) | Type::Bool | Type::Bytes | Type::Unit | Type::Named(_) => 0,

@@ -41,7 +41,7 @@ fn f(t: Tree, k: u64, empty: [F; 0]) -> u256 {
         .map(|args| call_function(&program, "f", args.to_vec(), &options).unwrap());
     assert_eq!(expected, [int(12_013), int(0)]);
 
-    let flat = flat_entry(&func, &program.structs, |_| true).unwrap();
+    let flat = flat_entry(&func, &program, |_| true).unwrap();
     assert_eq!(flat.params.len(), 7);
     program.funcs[0] = flat;
     let profile = Profile::researcher(1_000_000);
@@ -68,7 +68,7 @@ fn f(t: Tree, k: u64, empty: [F; 0]) -> u256 {
 fn an_entry_that_is_already_flat_is_unchanged() {
     let program = compile_ok("fn f(a: u8, on: bool, key: [u8; 32]) -> u8 { return a; }");
     let func = &program.funcs[0];
-    assert!(flat_entry(func, &program.structs, |_| true).is_none());
+    assert!(flat_entry(func, &program, |_| true).is_none());
     let args = [int(1), Value::Bool(true), Value::Array(vec![int(0); 32])];
     let flat = flat_args(&func.params, &program.structs, &args);
     assert!(matches!(flat, Cow::Borrowed(_)));

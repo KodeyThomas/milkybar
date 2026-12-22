@@ -4,6 +4,7 @@ use std::process::Output;
 mod common;
 
 use common::{run_at_repo_root as run, text};
+use milkybar_lang::integer::Integer;
 
 const SECP_P: &str = "0xfffffffffffffffffffffffffffffffffffffffffffffffffffffffefffffc2f";
 const ALL_ONES: &str = "0xffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff";
@@ -252,6 +253,107 @@ fn a_signed_argument_and_result_are_written_with_their_sign() {
     }
     cleanup(&artifact);
     let _ = std::fs::remove_file(path);
+}
+
+#[test]
+fn a_wide_artifact_runs_from_its_manifest_without_the_source() {
+    let path = temp_path("wide.mb");
+    let source = "fn scale(x: Int<1024>, y: UInt<512>) -> Int<1024> { return x * (y as Int<1024>); }\n\
+                  fn half(x: UInt<512>) -> UInt<512> { return x / 2; }\n";
+    std::fs::write(&path, source).expect("write source");
+    let source = path.to_str().expect("utf8");
+    let [scale, half] = ["scale", "half"].map(|entry| {
+        let artifact = temp_path(&format!("{entry}.mbvm"));
+        compile(source, entry, &artifact);
+        artifact
+    });
+    let least = -Integer::power_of_two(1023);
+    let end = Integer::power_of_two(512);
+    let most = &end - &1.into();
+    let half_of_most = &Integer::power_of_two(511) - &1.into();
+    let (least_hex, most_hex) = (format!("-0x8{}", "0".repeat(255)), "f".repeat(128));
+    for args in [
+        ["-5", "0x10"],
+        [&least_hex, "1"],
+        [&least_hex, "2"],
+        ["-0", &most.to_string()],
+    ] {
+        assert_exec_matches_run(source, "scale", &scale, &args);
+    }
+    std::fs::remove_file(&path).expect("remove source");
+
+    let sidecar =
+        std::fs::read_to_string(format!("{}.manifest.json", scale.display())).expect("sidecar");
+    let params = r#""params":[["x","Int<1024>",null],["y","UInt<512>",null]]"#;
+    assert!(sidecar.contains(params), "{sidecar}");
+    assert!(sidecar.contains(r#""ret":"Int<1024>""#), "{sidecar}");
+
+    let exec = |artifact: &Path, args: &[&str]| {
+        let mut command = vec![
+            "lower",
+            "exec",
+            artifact.to_str().expect("utf8"),
+            "--profile",
+            "default",
+        ];
+        command.extend(args.iter().flat_map(|arg| ["--arg", arg]));
+        run(&command)
+    };
+    for (artifact, args, result) in [
+        (&scale, &["-5", "0x10"][..], "-80".to_string()),
+        (&scale, &[&least_hex, "1"], least.to_string()),
+        (&scale, &[&least.to_string(), "1"], least.to_string()),
+        (&half, &[&format!("0x{most_hex}")], half_of_most.to_string()),
+        (&half, &[&most.to_string()], half_of_most.to_string()),
+        (&half, &["1"], "0".to_string()),
+    ] {
+        let out = exec(artifact, args);
+        assert!(out.status.success(), "{args:?}: {}", text(&out));
+        let line = format!("result: {result}\n");
+        assert!(text(&out).contains(&line), "{args:?}: {}", text(&out));
+    }
+    let trapped = text(&exec(&scale, &[&least_hex, "2"]));
+    assert!(
+        trapped.contains("outcome: TRAP User(6)") && trapped.contains("trap_site: scale line 1\n"),
+        "{trapped}"
+    );
+
+    let above = Integer::power_of_two(1023).to_string();
+    let below = (&least - &1.into()).to_string();
+    for (artifact, args, message) in [
+        (
+            &scale,
+            &[above.as_str(), "1"][..],
+            "`x`: value does not fit `Int<1024>`",
+        ),
+        (
+            &scale,
+            &[&below, "1"],
+            "`x`: value does not fit `Int<1024>`",
+        ),
+        (
+            &half,
+            &[&end.to_string()],
+            "`x`: value does not fit `UInt<512>`",
+        ),
+        (&half, &["-1"], "`x`: value does not fit `UInt<512>`"),
+        (&half, &[""], "`x`: `` is not a valid integer"),
+        (&half, &["-"], "`x`: `-` is not a valid integer"),
+        (&half, &["0x"], "`x`: `0x` is not a valid integer"),
+        (&half, &["ff"], "`x`: `ff` is not a valid integer"),
+        (
+            &scale,
+            &["1"],
+            "takes 2 argument(s) [x: Int<1024>, y: UInt<512>], got 1",
+        ),
+    ] {
+        let out = exec(artifact, args);
+        assert_eq!(out.status.code(), Some(1), "{args:?}: {}", text(&out));
+        assert!(text(&out).contains(message), "{args:?}: {}", text(&out));
+        assert!(!text(&out).contains("outcome:"), "{args:?}");
+    }
+    cleanup(&scale);
+    cleanup(&half);
 }
 
 #[test]

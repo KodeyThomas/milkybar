@@ -335,6 +335,7 @@ fn each_in_place(place: &mut Place, visit: Visit) {
 fn each(e: &mut Expr, visit: Visit) {
     match e {
         Expr::Int { .. }
+        | Expr::Wide { .. }
         | Expr::Bool { .. }
         | Expr::Bytes { .. }
         | Expr::Unit { .. }

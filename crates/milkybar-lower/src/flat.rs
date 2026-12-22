@@ -1,8 +1,8 @@
 use std::borrow::Cow;
 
-use milkybar_lang::ir::{Block, Builtin, Contract, Expr, FieldFn, FuncDef, Labels, Stmt};
+use milkybar_lang::ir::{Block, Builtin, Contract, Expr, FieldFn, FuncDef, Labels, Program, Stmt};
 use milkybar_lang::span::Span;
-use milkybar_lang::types::{Bits, StructDef, Type};
+use milkybar_lang::types::{StructDef, Type};
 use milkybar_lang::value::Value;
 
 use crate::abi::is_entry_scalar;
@@ -11,7 +11,7 @@ use crate::layout::fixed_byte_array_len;
 type Params = [(String, Type)];
 
 fn is_entry_type(ty: &Type) -> bool {
-    is_entry_scalar(ty) || fixed_byte_array_len(ty).is_some()
+    is_entry_scalar(ty) || matches!(ty, Type::Wide(_)) || fixed_byte_array_len(ty).is_some()
 }
 
 fn is_flat(params: &Params) -> bool {
@@ -23,7 +23,7 @@ fn is_flat(params: &Params) -> bool {
 /// take apart.
 pub fn flat_entry(
     func: &FuncDef,
-    structs: &[StructDef],
+    program: &Program,
     is_taken: impl Fn(&(String, Type)) -> bool,
 ) -> Option<FuncDef> {
     let is_kept = |param: &(String, Type)| is_entry_type(&param.1) || !is_taken(param);
@@ -31,7 +31,7 @@ pub fn flat_entry(
         return None;
     }
     let mut flat = Flat {
-        structs,
+        program,
         span: func.span,
         params: Vec::with_capacity(func.params.len()),
     };
@@ -67,7 +67,7 @@ pub fn flat_entry(
 }
 
 struct Flat<'a> {
-    structs: &'a [StructDef],
+    program: &'a Program,
     span: Span,
     params: Vec<(String, Type)>,
 }
@@ -88,7 +88,7 @@ impl Flat<'_> {
         match ty {
             Type::Field(id) => Expr::Builtin {
                 builtin: Builtin::Field(*id, FieldFn::Reduce),
-                args: vec![self.part(name, Type::U(Bits::B256))],
+                args: vec![self.part(name, self.program.fields[*id].value_type())],
                 ty: ty.clone(),
                 span,
             },
@@ -99,7 +99,7 @@ impl Flat<'_> {
                 span,
             },
             Type::Struct(id) => {
-                let def = &self.structs[*id];
+                let def = &self.program.structs[*id];
                 let fields = (def.fields.iter().enumerate())
                     .map(|(at, (field, ty))| (at, field.clone(), self.rebuild(name, ty)))
                     .collect();

@@ -1,8 +1,6 @@
 use milkybar_lang::ir::ByteOrder;
 use milkybar_lang::preview::{Checked, Loaded, check};
-use milkybar_lang::{
-    Diagnostic, InterpOptions, Outcome, TrapKind, U256, codes, pretty_type, run_tests,
-};
+use milkybar_lang::{Diagnostic, InterpOptions, Outcome, TrapKind, codes, pretty_type, run_tests};
 use milkybar_source::Stage;
 
 const WRAP: &str = "field F = 17u256;
@@ -75,6 +73,7 @@ fn a_field_has_its_own_operations_and_no_integer_ones() {
             let x: F = 5;
             assert x * inv(x) == 1 && pow(x, 16) == 1 && to_u256(x) == 5u256;
             assert F::reduce(39) == x && F::reduce_wide(0, 1) == F::reduce(1);
+            assert F::reduce(39u8) == x && F::value(x) == 5u256;
             assert to_be_bytes(x) == [5u8] && F::reduce_le_bytes([5, 0]) == x;
         }
         test \"checked\" {
@@ -115,7 +114,7 @@ fn a_field_has_its_own_operations_and_no_integer_ones() {
         ("f(o) == 1", codes::FIELD_MISMATCH),
         ("x == o", codes::FIELD_MISMATCH),
         ("x + o == 1", codes::FIELD_MISMATCH),
-        ("F::reduce(1u8) == x", codes::TYPE_MISMATCH),
+        ("F::reduce(1i8) == x", codes::TYPE_MISMATCH),
         ("Other::reduce(1) == x", codes::FIELD_MISMATCH),
         ("inv(1u8) == 1", codes::TYPE_MISMATCH),
         ("F::reduce() == 1", codes::ARITY),
@@ -416,18 +415,10 @@ fn a_failed_import_adds_no_errors_for_its_fields() {
 
 #[test]
 fn field_features_outside_the_preview_are_unsupported() {
-    for (source, site) in [
-        ("fn f(x: u256) -> F { return F::new(x); }", "F::new(x)"),
-        (
-            "fn f(x: F) -> bool { return F::value(x) == 1; }",
-            "F::value(x)",
-        ),
-    ] {
-        let source = format!("field F = 17u256; {source}");
-        let error = one_error(&source);
-        assert_eq!(error.code, codes::UNSUPPORTED, "{source}");
-        assert_eq!(&source[error.span.start..error.span.end], site);
-    }
+    let source = "field F = 17u256; fn f(x: u256) -> F { return F::new(x); }";
+    let error = one_error(source);
+    assert_eq!(error.code, codes::UNSUPPORTED);
+    assert_eq!(&source[error.span.start..error.span.end], "F::new(x)");
 }
 
 #[test]
@@ -438,7 +429,8 @@ fn entries_checked_later_see_the_fields() {
     ]);
     let program = checked.with_items(Vec::new(), Vec::new()).unwrap();
     assert_eq!(program.fields, checked.program.fields);
-    assert_eq!(program.fields[2].modulus, U256::from_u64(97));
+    assert_eq!(program.fields[2].modulus(), 97.into());
+    assert!(!program.fields[2].is_wide());
 }
 
 #[test]

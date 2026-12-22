@@ -95,6 +95,7 @@ fn place(at: &mut Place, structs: &[StructDef]) {
 fn expr(e: &mut Expr, structs: &[StructDef]) {
     match e {
         Expr::Int { .. }
+        | Expr::Wide { .. }
         | Expr::Bool { .. }
         | Expr::Bytes { .. }
         | Expr::Unit { .. }
