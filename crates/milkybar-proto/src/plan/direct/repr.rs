@@ -52,6 +52,13 @@ impl Source<'_> {
         at.index(array, index)
     }
 
+    fn is_secret(self) -> bool {
+        matches!(
+            self,
+            Self::State { reason: None, .. } | Self::Draw { reason: None }
+        )
+    }
+
     fn release(self, at: At, value: Expr) -> Expr {
         match self {
             Self::State {
@@ -63,6 +70,24 @@ impl Source<'_> {
             } => at.declassify(value, reason),
             Self::Message | Self::State { reason: None, .. } | Self::Draw { reason: None } => value,
         }
+    }
+}
+
+/// The locals that hold the bytes of a value and what they decode to. A secret has its own, because
+/// the secrecy check gives every local of one name the same label.
+pub(super) struct Buffers {
+    raw: &'static str,
+    read: &'static str,
+}
+
+impl Buffers {
+    pub(super) fn of(secret: bool) -> Self {
+        let (raw, read) = if secret {
+            ("secret_raw", "secret_read")
+        } else {
+            ("raw", "read")
+        };
+        Self { raw, read }
     }
 }
 
@@ -321,6 +346,7 @@ impl Repr {
         to: Place,
         stmts: &mut Vec<Stmt>,
     ) {
+        let Buffers { raw, read } = Buffers::of(from.is_secret());
         match self {
             Self::Bool => {
                 let mut byte = from.byte(at, offset.expr(at));
@@ -349,33 +375,33 @@ impl Repr {
                 stmts.push(at.each(&i, self.len(), vec![at.set(to, value)]));
             }
             Self::Int(bits) => {
-                let raw = Self::Uint(*bits);
-                let mut body = vec![at.declare("raw", raw.zero(at))];
-                raw.decode(at, from, offset, at.place(&["raw"]), &mut body);
-                body.push(at.set(to, at.call(REINTERPRET.into(), at.path(&["raw"]))));
+                let bits = Self::Uint(*bits);
+                let mut body = vec![at.declare(raw, bits.zero(at))];
+                bits.decode(at, from, offset, at.place(&[raw]), &mut body);
+                body.push(at.set(to, at.call(REINTERPRET.into(), at.path(&[raw]))));
                 stmts.push(at.block(body));
             }
             Self::Field { name, order, .. } => {
                 let (i, offset) = offset.each(1);
                 let byte = from.release(at, from.byte(at, offset.expr(at)));
-                let raw = at.element(&["raw"], at.path(&[&i]));
+                let element = at.element(&[raw], at.path(&[&i]));
                 let decode = match order {
                     ByteOrder::Big => FieldFn::FromBeBytes,
                     ByteOrder::Little => FieldFn::FromLeBytes,
                 };
-                let read = at.call(format!("{name}::{}", decode.name()), at.path(&["raw"]));
+                let decoded = at.call(format!("{name}::{}", decode.name()), at.path(&[raw]));
                 let mut body = vec![
-                    at.declare("raw", at.zeros(self.len())),
-                    at.each(&i, self.len(), vec![at.set(raw, byte)]),
-                    at.declare("read", read),
+                    at.declare(raw, at.zeros(self.len())),
+                    at.each(&i, self.len(), vec![at.set(element, byte)]),
+                    at.declare(read, decoded),
                 ];
                 if matches!(from, Source::Message) {
                     body.push(Stmt::Assert {
-                        cond: at.path(&["read", "ok"]),
+                        cond: at.path(&[read, "ok"]),
                         span: at.0,
                     });
                 }
-                body.push(at.set(to, at.path(&["read", "v"])));
+                body.push(at.set(to, at.path(&[read, "v"])));
                 stmts.push(at.block(body));
             }
             Self::Array(elem, len) if self.len() > 0 => {
@@ -409,10 +435,12 @@ impl Repr {
         &self,
         at: At,
         value: Expr,
+        secret: bool,
         to: &[&str],
         offset: &Offset,
         stmts: &mut Vec<Stmt>,
     ) {
+        let raw = Buffers::of(secret).raw;
         match self {
             Self::Bool => {
                 let byte = at.cast(value, IntType::unsigned(Bits::B8));
@@ -435,8 +463,8 @@ impl Repr {
                 stmts.push(at.each(&i, self.len(), vec![set]));
             }
             Self::Int(bits) => {
-                let mut body = vec![at.declare("raw", at.call(REINTERPRET.into(), value))];
-                Self::Uint(*bits).encode(at, at.path(&["raw"]), to, offset, &mut body);
+                let mut body = vec![at.declare(raw, at.call(REINTERPRET.into(), value))];
+                Self::Uint(*bits).encode(at, at.path(&[raw]), secret, to, offset, &mut body);
                 stmts.push(at.block(body));
             }
             Self::Field { order, .. } => {
@@ -445,10 +473,10 @@ impl Repr {
                     ByteOrder::Big => FieldFn::ToBeBytes,
                     ByteOrder::Little => FieldFn::ToLeBytes,
                 };
-                let byte = at.index("raw", at.path(&[&i]));
+                let byte = at.index(raw, at.path(&[&i]));
                 let set = at.set(at.element(to, offset.expr(at)), byte);
                 stmts.push(at.block(vec![
-                    at.declare("raw", at.call(encode.name().into(), value)),
+                    at.declare(raw, at.call(encode.name().into(), value)),
                     at.each(&i, self.len(), vec![set]),
                 ]));
             }
@@ -460,7 +488,7 @@ impl Repr {
                     span: at.0,
                 };
                 let mut body = Vec::new();
-                elem.encode(at, value, to, &offset, &mut body);
+                elem.encode(at, value, secret, to, &offset, &mut body);
                 stmts.push(at.each(&i, *len, body));
             }
             Self::Array(..) => {}
@@ -472,7 +500,7 @@ impl Repr {
                         field: name.clone(),
                         span: at.0,
                     };
-                    field.encode(at, value, to, &offset.after(start), stmts);
+                    field.encode(at, value, secret, to, &offset.after(start), stmts);
                     start += field.len();
                 }
             }

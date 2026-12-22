@@ -545,8 +545,9 @@ impl EntryItem<'_> {
         self.body(&mut stmts)?;
         if returns {
             let written = &self.transition.writes;
-            for (v, repr, _) in self.fields(written, !entry.takes_state) {
-                repr.encode(at, at.var(&v.name), state, &v.offset.into(), &mut stmts);
+            for (v, repr, label) in self.fields(written, !entry.takes_state) {
+                let (value, offset) = (at.var(&v.name), v.offset.into());
+                repr.encode(at, value, label.secret, state, &offset, &mut stmts);
             }
             stmts.push(Stmt::Return {
                 value: Some(at.path(&["out"])),
@@ -640,7 +641,7 @@ impl EntryItem<'_> {
                     let value = at.var(&s.bindings[message.source].name);
                     let repr = &self.plan.reprs[message.source];
                     let offset = Offset::from(slot.offset);
-                    repr.encode(at, value, &["out", "outbox"], &offset, stmts);
+                    repr.encode(at, value, false, &["out", "outbox"], &offset, stmts);
                 }
             }
         }

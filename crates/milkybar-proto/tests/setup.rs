@@ -1455,3 +1455,28 @@ fn v1_accepted_roles_send_the_same_messages_for_every_draw() {
     let enough = accepted.iter().chain(&refused).all(|&n| n > 100);
     assert!(enough, "{accepted:?} {refused:?}");
 }
+
+#[test]
+fn e3_a_public_value_is_sent_beside_a_secret_of_the_same_type() {
+    for (ty, value, sent) in [("i16", "-5", [255, 251]), ("F", "258", [1, 2])] {
+        let source = format!(
+            "field F = 3329u256;
+             protocol P {{
+                 role A {{ secret k: {ty} = {value}; public p: {ty} = {value}; }}
+                 role B {{}}
+                 step s {{ A {{ let on = true; }} A -> B: on; }}
+                 step t {{ A {{ let kept = k; }} A -> B: p; B {{ let same = p; }} }}
+                 verify B {{ assert same == {value}; }}
+             }}"
+        );
+        let (session, _) = run(&source);
+        assert_eq!(session.accepted, [false, true], "{source}");
+        assert_eq!(session.sent[1].as_deref(), Some(&sent[..]), "{source}");
+        let leak = source.replace("A -> B: p;", "A -> B: k;");
+        assert!(load(&leak).is_err(), "{leak}");
+    }
+    let source = "protocol P { role A { public x = random(i16); secret k = random(i16); }
+        role B { knows A.x; } step s { A { let on = true; } } }";
+    let (session, taken) = run(source);
+    assert_eq!(session.sent[0].as_ref(), Some(&taken[0].1));
+}
