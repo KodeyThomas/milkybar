@@ -1515,9 +1515,14 @@ pub(super) fn attack_in<R: RngCore + CryptoRng, F: Field, S: RunSource<F>>(
             }
         }
     }
+    let narrow = std::cell::OnceCell::new();
     for (result, goal) in results.iter_mut().zip(&proto.goals) {
         if let Verdict::Holds(why) = &mut result.verdict {
-            if let Some(reason) = super::low_entropy::reason(proto, &goal.kind) {
+            if let Some(reason) = super::low_entropy::reason(proto, &goal.kind).or_else(|| {
+                narrow
+                    .get_or_init(|| super::low_entropy::narrow_value(proto))
+                    .clone()
+            }) {
                 result.verdict = Verdict::Unknown(reason);
             } else {
                 why.push_str(&format!("; {}", super::low_entropy::HOLDS_ASSUMPTION));

@@ -161,6 +161,18 @@ const UNIFIED_CONTRACTS_FLAG: Flag = switch(
     "evaluate the `requires` and `ensures` clauses of every function that is called",
 );
 
+const PROJECT_FLAG: Flag = opt(
+    "--project",
+    "FILE",
+    "take roots and options from project FILE; operands are targets (default: all)",
+);
+
+const PROJECT_TARGET_FLAG: Flag = opt(
+    "--project",
+    "FILE",
+    "take root and options from project FILE; the operand is a target (default: the only one)",
+);
+
 const LOWER_PROFILE_FLAGS: &[Flag] = &[
     opt("--profile", "P", "required: default, researcher, or custom"),
     opt("--gas", "N", "gas limit (researcher, custom)"),
@@ -204,6 +216,11 @@ const COMMANDS: &[Command] = &[
                 "--gas",
                 "N",
                 "gas limit (required with --profile researcher)",
+            ),
+            opt(
+                "--project",
+                "FILE",
+                "take roots and options from project FILE; operands are targets (with --unified)",
             ),
         ],
         shared: &[],
@@ -252,6 +269,11 @@ const COMMANDS: &[Command] = &[
             switch(
                 "--contracts",
                 "evaluate the contracts of the functions called (with --unified)",
+            ),
+            opt(
+                "--project",
+                "FILE",
+                "take root and options from project FILE; the operand is a target (with --unified)",
             ),
         ],
         shared: &[],
@@ -496,6 +518,7 @@ const COMMANDS: &[Command] = &[
         operands: (1, 1),
         flags: &[
             UNIFIED_FLAG,
+            PROJECT_FLAG,
             UNIFIED_JSON_FLAG,
             STDIN_FILENAME_FLAG,
             UNIFIED_PROFILE_FLAG,
@@ -537,7 +560,12 @@ const COMMANDS: &[Command] = &[
         operands: (1, 1),
         flags: &[
             UNIFIED_FLAG,
-            opt("--out", "DIR", "output directory (required)"),
+            PROJECT_FLAG,
+            opt(
+                "--out",
+                "DIR",
+                "output directory (required without --project)",
+            ),
             opt(
                 "--entry",
                 "NAME",
@@ -558,7 +586,7 @@ const COMMANDS: &[Command] = &[
         summary: "List secret flows and explicit releases",
         operands_syntax: "<file.mb>",
         operands: (1, 1),
-        flags: &[UNIFIED_FLAG, STDIN_FILENAME_FLAG],
+        flags: &[UNIFIED_FLAG, PROJECT_TARGET_FLAG, STDIN_FILENAME_FLAG],
         shared: &[],
         notes: "Make every check of `check --unified`, then list each release of role state and each sink a\nsecret reaches in the functions and role entries.",
     },
@@ -570,6 +598,7 @@ const COMMANDS: &[Command] = &[
         operands: (1, 1),
         flags: &[
             UNIFIED_FLAG,
+            PROJECT_TARGET_FLAG,
             switch("--ir", "print the typed program and plan (required)"),
             STDIN_FILENAME_FLAG,
         ],
@@ -1011,7 +1040,11 @@ fn parse_for_command(
     }
     let user_operands = usize::from(prefix_action.is_some());
     let count = operands.len() - user_operands;
-    let (min, max) = cmd.operands;
+    let (min, max) = if flags.iter().any(|(flag, _)| *flag == "--project") {
+        (0, usize::MAX)
+    } else {
+        cmd.operands
+    };
     if count < min {
         return Err(CliError {
             message: "missing operand".to_string(),

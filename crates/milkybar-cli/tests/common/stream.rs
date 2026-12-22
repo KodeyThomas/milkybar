@@ -5,6 +5,8 @@ use crate::json::Json;
 const RECORD: &str =
     include_str!("../../../../docs/single-language/schemas/unified-jsonl-v2.schema.json");
 const BUILD: &str = include_str!("../../../../docs/single-language/schemas/build-v1.schema.json");
+const PROJECT: &str =
+    include_str!("../../../../docs/single-language/schemas/project-v1.schema.json");
 
 pub fn assert_build_manifest(text: &str) -> Json {
     let schema = Json::parse(BUILD).unwrap();
@@ -13,9 +15,15 @@ pub fn assert_build_manifest(text: &str) -> Json {
     value
 }
 
+pub fn is_project_file(text: &str) -> bool {
+    let schema = Json::parse(PROJECT).unwrap();
+    Json::parse(text).is_ok_and(|value| conforms(&schema, &value, &schema))
+}
+
 fn matches_pattern(pattern: &str, text: &str) -> bool {
     let digits = |s: &str| s.bytes().all(|b| b.is_ascii_digit());
     let hex = |s: &str| s.bytes().all(|b| matches!(b, b'0'..=b'9' | b'a'..=b'f'));
+    let word = |b: u8| b.is_ascii_alphanumeric() || b == b'_';
     let positive = !text.is_empty() && !text.starts_with('0') && digits(text);
     match pattern {
         "^[1-9][0-9]*$" => positive,
@@ -24,6 +32,14 @@ fn matches_pattern(pattern: &str, text: &str) -> bool {
             .strip_prefix("0x")
             .is_some_and(|d| d.len() == 64 && hex(d)),
         "^[a-f0-9]{64}$" => text.len() == 64 && hex(text),
+        "^[A-Za-z0-9_-]+$" => !text.is_empty() && text.bytes().all(|b| word(b) || b == b'-'),
+        "^[A-Za-z_][A-Za-z0-9_]*$" => {
+            !text.is_empty() && !digits(&text[..1]) && text.bytes().all(word)
+        }
+        r"^(?!\.{1,2}(/|$))[^/\\:]+(/(?!\.{1,2}(/|$))[^/\\:]+)*$" => {
+            let ordinary = |part| !["", ".", ".."].contains(&part);
+            !text.contains(['\\', ':']) && text.split('/').all(ordinary)
+        }
         other => panic!("unknown pattern {other}"),
     }
 }

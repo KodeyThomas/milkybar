@@ -222,3 +222,71 @@ fn a_decrypted_value_has_the_plaintexts_entropy_not_the_keys() {
     let wide = crate::parser::parse_str(&src.replace("Bytes<1>", "Bytes<32>")).unwrap();
     assert_eq!(super::low_entropy::reason(&wide, &wide.goals[0].kind), None);
 }
+
+const ONE_BYTE_CHALLENGES: &str = r#"protocol T { group G = Ristretto255; role Alice {} role Bob { secret x = random(Scalar); } step answer { Bob { secret r = random(Scalar); let d1 = random(Bytes<1>); let d2 = random(Bytes<1>); let s1 = r + hash_scalar("c", d1) * x; let s2 = r + hash_scalar("c", d2) * x; } Bob -> Alice: d1; Bob -> Alice: d2; reveal Bob -> Alice: s1; reveal Bob -> Alice: s2; } threat { sessions Alice = 1, Bob = 1; network passive; } goal secrecy Bob.x; }"#;
+
+fn run_seeded(src: &str, seed: u64) -> super::AttackReport {
+    let mut master = [0_u8; 32];
+    master[24..].copy_from_slice(&seed.to_be_bytes());
+    let proto = crate::parser::parse_str(src).expect("parse");
+    super::attack(
+        &proto,
+        &super::AttackOptions::default(),
+        &mut crate::drbg::Sha256CtrDrbg::new(master),
+    )
+    .expect("attack")
+}
+
+fn unknown_at(src: &str, seed: u64, name: &str, width: &str) {
+    let r = run_seeded(src, seed);
+    assert!(
+        matches!(verdict(&r, "secrecy Bob.x"), Verdict::Unknown(why) if why.contains(name) && why.contains(width)),
+        "{:?}",
+        r.results
+    );
+}
+
+#[test]
+fn equal_one_byte_challenges_under_a_shared_tape_are_not_holds() {
+    let src = r#"protocol T { group G = Ristretto255; aead E = chacha20_poly1305; role Alice {} role Bob { secret x = random(Scalar); } step answer { Bob { let key = random(E.Key); nonce n1 = random(E.Nonce); nonce n2 = random(E.Nonce); secret r = random(Scalar); let d1 = random(Bytes<1>); let d2 = random(Bytes<1>); let c1 = E.enc(key, n1, "s", r + hash_scalar("c", d1) * x); let c2 = E.enc(key, n2, "s", r + hash_scalar("c", d2) * x); } reveal Bob -> Alice: key; Bob -> Alice: n1; Bob -> Alice: n2; Bob -> Alice: d1; Bob -> Alice: d2; reveal Bob -> Alice: c1; reveal Bob -> Alice: c2; } threat { sessions Alice = 1, Bob = 1; network active; } goal secrecy Bob.x; }"#;
+    unknown_at(src, 171, "Bob.d1", "8 bits");
+}
+
+#[test]
+fn equal_one_byte_challenges_on_a_passive_network_are_not_holds() {
+    unknown_at(ONE_BYTE_CHALLENGES, 269, "Bob.d1", "8 bits");
+}
+
+#[test]
+fn one_byte_slices_of_wide_draws_and_hashes_are_not_holds() {
+    let draw = ONE_BYTE_CHALLENGES
+        .replace("Bytes<1>", "Bytes<32>")
+        .replace("hash_scalar(\"c\", d1)", "hash_scalar(\"c\", d1[0..1])")
+        .replace("hash_scalar(\"c\", d2)", "hash_scalar(\"c\", d2[0..1])");
+    unknown_at(&draw, 163, "Bob.d1", "8 bits");
+    let hash = ONE_BYTE_CHALLENGES
+        .replace(
+            "let d1 = random(Bytes<1>);",
+            "let e1 = random(Bytes<32>); let d1 = hash(\"h\", e1)[0..1];",
+        )
+        .replace(
+            "let d2 = random(Bytes<1>);",
+            "let e2 = random(Bytes<32>); let d2 = hash(\"h\", e2)[0..1];",
+        );
+    unknown_at(&hash, 449, "Bob.e1", "8 bits");
+}
+
+#[test]
+fn an_aead_nonce_keeps_holds() {
+    let r = run_seeded(
+        include_str!("../../../../examples/primitives/psk_channel.mb"),
+        1,
+    );
+    for goal in ["secrecy Client.m", "secrecy Client.k", "secrecy Server.m"] {
+        assert!(
+            matches!(verdict(&r, goal), Verdict::Holds(why) if why.contains("uniform and unguessable")),
+            "{goal}: {:?}",
+            r.results
+        );
+    }
+}
