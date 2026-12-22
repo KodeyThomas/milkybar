@@ -4,6 +4,7 @@ use milkybar_lang::TARGET_ISA;
 use milkybar_lang::ir::{self, BinOp, Expr, Place, Stmt, UnOp};
 use milkybar_lang::span::Span;
 use milkybar_lang::types::{Bits, Type};
+use milkybar_lang::visit::expr_children;
 use milkybar_vm::opcode;
 use milkybar_vm::precompile;
 use milkybar_vm::profile::Profile;
@@ -16,7 +17,7 @@ use crate::error::{LowerError, LowerErrorKind};
 use crate::layout::{
     Layout, MAX_LAYOUT_WORDS, WORD_BITS, WORD_BYTES, ceil_words, encode_int, pack_bytes,
 };
-use crate::runtime::{self, expr_children};
+use crate::runtime;
 use crate::{
     LoweredFunction, LoweredSet, RejectTag, SourcePos, TRAP_ARITHMETIC_OVERFLOW,
     TRAP_DIVISION_BY_ZERO, TRAP_ENTRY_BYTES_OVERFLOW, TRAP_INDEX_OUT_OF_BOUNDS,

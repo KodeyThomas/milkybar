@@ -24,6 +24,7 @@ pub mod token;
 pub mod types;
 pub mod u256;
 pub mod value;
+pub mod visit;
 pub mod wide;
 
 pub use check::check;

@@ -36,7 +36,6 @@ pub use driver::{
 pub use error::{LowerError, LowerErrorKind};
 pub use flat::{flat_args, flat_entry};
 pub use layout::{MAX_LAYOUT_WORDS, WORD_BYTES, ceil_words};
-pub use runtime::expr_children;
 
 pub const TRAP_MISSING_RETURN: u8 = 0x01;
 
