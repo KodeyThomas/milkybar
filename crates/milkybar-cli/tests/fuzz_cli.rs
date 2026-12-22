@@ -210,6 +210,23 @@ const LEAK: &str = "protocol Leak {
 }";
 
 #[test]
+fn a_scheme_without_an_implementation_is_refused_as_in_the_old_text() {
+    let refused = |args: &[&str]| {
+        let o = run(&[&["fuzz"][..], args, &["--role", "Server"]].concat());
+        assert_eq!(o.status.code(), Some(1), "{args:?}: {o:?}");
+        assert_eq!(stdout(&o), "", "{args:?}");
+        let errors = String::from_utf8_lossy(&o.stderr);
+        assert!(errors.starts_with("error[M1001]: "), "{args:?}: {errors}");
+    };
+    for root in ["kem_static_mlkem", "signed_kem_ecdsa"] {
+        refused(&[&format!(
+            "crates/milkybar-cli/tests/conversion/primitives/{root}.mb"
+        )]);
+        refused(&[&format!("examples/primitives/{root}.mb"), "--unified"]);
+    }
+}
+
+#[test]
 fn a_finding_exits_2() {
     let path = std::env::temp_dir().join(format!("milkybar-fuzz-{}.mb", std::process::id()));
     let src = "protocol Timing {

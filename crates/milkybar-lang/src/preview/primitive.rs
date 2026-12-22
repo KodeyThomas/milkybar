@@ -327,6 +327,7 @@ impl<R: FnMut(&str) -> Option<String>> Loader<R> {
             return false;
         };
         let refused = match scope.primitive(declared) {
+            None if scope.names.types.contains_key(name) => return false,
             None => format!("unknown type `{name}`"),
             Some(kind) if kind.has_type(ty) => {
                 *name = self.ir_name(scope.path, name);

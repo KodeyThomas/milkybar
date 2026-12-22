@@ -123,6 +123,13 @@ fn y5_no_library_encodes_a_declared_type_and_no_scheme_signs_a_point_of_another_
 }
 
 #[test]
+fn a_role_with_declared_primitives_can_have_a_helper_that_changes_its_state() {
+    let helper = "state public n: u8 = 0;
+        fn next(by: u8) -> u8 effects(state) { set n = n + by; return n; }";
+    assert_eq!(found(&protocol(LINES, helper)), []);
+}
+
+#[test]
 fn y5_only_the_secret_inputs_of_a_primitive_can_be_drawn() {
     for ty in ["S.Sk", "Q.Sk", "Q.Coins", "Q.Key"] {
         let source = protocol(LINES, &format!("let x = random({ty});"));
