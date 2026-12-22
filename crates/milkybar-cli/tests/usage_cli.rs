@@ -20,7 +20,7 @@ const COMMANDS: [&[&str]; 14] = [
     &["check", "missing.mb"],
     &["run", "missing.mb"],
     &["vm-run", "missing.mb"],
-    &["attack", "missing.mb"],
+    &["scan", "missing.mb"],
     &["explain", "M0004"],
     &["lang", "check", "missing.mb"],
     &["lang", "test", "missing.mb"],
@@ -62,8 +62,8 @@ fn a_flag_without_its_value_and_a_missing_operand_are_usage_errors() {
 fn flag_values_are_checked_before_any_file_is_read() {
     let seed = "--seed needs 0x plus 64 lowercase hex digits";
     assert_usage_error(&["run", "missing.mb", "--seed", "5"], seed);
-    assert_usage_error(&["attack", "missing.mb", "--seed", "5"], seed);
-    assert_usage_error(&["attack", "missing.mb", "--budget", "0"], "--budget needs");
+    assert_usage_error(&["scan", "missing.mb", "--seed", "5"], seed);
+    assert_usage_error(&["scan", "missing.mb", "--budget", "0"], "--budget needs");
     assert_usage_error(
         &["lang", "ir", "missing.mb", "--fuel", "5"],
         "`--fuel` can only apply to `lang run`, `lang test`",

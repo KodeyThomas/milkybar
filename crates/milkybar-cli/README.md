@@ -71,9 +71,6 @@ exits 3. The AST runtime is a test oracle only, in `milkybar-oracle`
 
 ## `milkybar scan` header
 
-`milkybar attack` is an alias of `milkybar scan`: the same flags, output and exit
-codes. Usage and `rerun` lines name the command as it was typed.
-
 Before the verdicts, `scan` prints the model it checked under, since that is
 what a `HOLDS` means:
 
@@ -283,7 +280,8 @@ tests, or fails a test. `lang run` remains permissive on empty files.
 [unified language](../../docs/single-language/SPEC.md) when given `--unified`. The
 flag selects the frontend once; a rejected root is never retried as a legacy file.
 `check` and `run` without it are unchanged, and the other four need it.
-`examples/unified` holds a one-file and a two-file root.
+`examples/unified` holds a one-file and a two-file root, and `transfer.mb`, which
+sends integers.
 
 ```sh
 milkybar check examples/unified/approval.mb --unified --all --profile default
@@ -292,6 +290,12 @@ milkybar build examples/unified/approval.mb --unified --out DIR
 milkybar run   examples/unified/approval.mb --unified
 milkybar run   DIR/Approval --unified                 # the build, without its sources
 ```
+
+Functions, role computations and messages take `bool` and the integers `u8`, `u16`,
+`u32`, `u64`, `u128` and `u256`. An integer is sent as exactly its width, big-endian.
+An overflow, a zero divisor or a narrowing `as` that does not fit traps, and stops a
+`run` or fails a `test` at the operation. Any other type is `unsupported` and named at
+its site.
 
 | Command | Stages | Selects |
 |---|---|---|

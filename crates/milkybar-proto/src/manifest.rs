@@ -138,7 +138,7 @@ pub fn to_json(
             secret: site.secret,
         })
     };
-    render(g, a, profile, &[(0, path, source)], &rejection)
+    render(g, None, a, profile, &[(0, path, source)], &rejection)
 }
 
 pub fn direct_to_json(direct: &Direct, a: &Artifacts, profile: &Profile) -> Result<String, String> {
@@ -177,11 +177,12 @@ pub fn direct_to_json(direct: &Direct, a: &Artifacts, profile: &Profile) -> Resu
     let files: Vec<_> = (files.iter())
         .map(|(start, path, text)| (*start, path.as_str(), *text))
         .collect();
-    Ok(render(&g, a, profile, &files, &rejection))
+    Ok(render(&g, Some(direct), a, profile, &files, &rejection))
 }
 
 fn render(
     g: &Generated,
+    direct: Option<&Direct>,
     a: &Artifacts,
     profile: &Profile,
     files: &[(usize, &str, &str)],
@@ -191,12 +192,16 @@ fn render(
     let line = |span: Span| span.line_col(source).0;
     let group = g.backend.profile;
     let ty = |t: Ty| J::from(t.name().as_ref());
+    let message_ty = |id: usize| match direct {
+        Some(direct) => J::from(direct.wire[id].name().as_ref()),
+        None => ty(g.messages[id].ty),
+    };
     let slot = |s: &crate::Slot| {
         let m = &g.messages[s.message];
         J::Obj(vec![
             ("message", s.message.into()),
             ("var", m.var.as_str().into()),
-            ("type", ty(m.ty)),
+            ("type", message_ty(s.message)),
             ("offset", s.offset.into()),
             ("len", g.backend.wire_len(m.ty).into()),
         ])
@@ -280,11 +285,15 @@ fn render(
         fields.extend(lowered(&e.symbol));
         J::Obj(fields)
     };
-    let roles = g.roles.iter().zip(&a.roles).map(|(r, set)| {
-        let state = r.state.iter().zip(&r.labels).map(|(v, l)| {
+    let roles = (g.roles.iter().zip(&a.roles).enumerate()).map(|(role, (r, set))| {
+        let state = (r.state.iter().zip(&r.labels).enumerate()).map(|(id, (v, l))| {
+            let state_ty = match direct {
+                Some(direct) => J::from(direct.state[role][id].name().as_ref()),
+                None => ty(v.ty),
+            };
             let mut fields = vec![
                 ("var", v.name.as_str().into()),
-                ("type", ty(v.ty)),
+                ("type", state_ty),
                 ("offset", v.offset.into()),
                 ("len", g.backend.state_len(v.ty).into()),
                 ("label", l.origin.name().into()),
@@ -304,7 +313,11 @@ fn render(
         fields.push(("entries", J::Arr(r.entries.iter().map(entry).collect())));
         J::Obj(fields)
     });
-    let messages = g.messages.iter().map(|m| {
+    let messages = g.messages.iter().enumerate().map(|(id, m)| {
+        let encoding = match direct {
+            Some(direct) => direct.wire[id].encoding(),
+            None => g.backend.encoding(m.ty),
+        };
         let (channel, step, reveal, wire) = match &m.channel {
             Channel::Wire { step, reveal, wire } => {
                 ("wire", Some(step.as_str()), *reveal, Some(*wire))
@@ -315,8 +328,8 @@ fn render(
             ("from", m.from.as_str().into()),
             ("to", m.to.as_str().into()),
             ("var", m.var.as_str().into()),
-            ("type", ty(m.ty)),
-            ("encoding", g.backend.encoding(m.ty).as_ref().into()),
+            ("type", message_ty(id)),
+            ("encoding", encoding.as_ref().into()),
             ("len", g.backend.wire_len(m.ty).into()),
             ("channel", channel.into()),
             ("step", step.into()),

@@ -76,7 +76,7 @@ check`, every `milkybar lower` action that reads source and `milkybar
 compile` fail on it, while L0412 stays a warning that only `lang check
 --secrecy` turns into a failure. `scripts/check-lang-libs.sh` runs `lang check
 --secrecy` on every bundle of `lib/lang/bundles.txt`. The lowerings for
-analysis (`attack --confirm-vm`, `fuzz`, `vm-run`) do not run the check
+analysis (`scan --confirm-vm`, `fuzz`, `vm-run`) do not run the check
 (decision 10); until the generator emits qualifiers (M8), a generated program
 has no secret beyond the library entry annotations, which are clean. Since M6,
 `milkybar lower ct` takes its secret arguments from the entry's `secret`
@@ -2308,8 +2308,8 @@ Each decision has a recommendation.
 
 ## Preview checker (unified language P5 to P7)
 
-`preview::check` loads a mixed module and its imports, parses the closed
-SPEC G1 grammar and type-checks it. It has no type checker of its own:
+`preview::check` loads a mixed module and its imports, parses the SPEC G1 grammar
+with the types listed below and type-checks it. It has no type checker of its own:
 functions, tests and role statements become `ast` nodes and go through
 `check.rs`, so the Preview and legacy paths share scoping, typing, arity and
 recursion rules. `Loaded::checked` is `Err` if any diagnostic was produced.
@@ -2334,14 +2334,21 @@ those entries, given as `ast` nodes, together with the module's functions.
 
 Effects. `Function::rejects` is the first assertion that evaluating the
 function can reach in source order, directly or through calls, whether or not
-a branch of `&&` or `||` would skip it. Preview has no state, time, draw or
-trapping operation, so no call is forbidden.
+a branch of `&&` or `||` would skip it. Integer operations can also trap, which
+E1 allows in a pure function. Preview has no state, time or draw, so no call is
+forbidden.
 
 The shared scanner accepts legacy spellings that G1, L1 and L3 do not: block
 comments, a trailing comma in a call, and string escapes other than `\"` and
 `\\`. The Preview parser rejects them. A module that fails to parse is reported
 once, and calls through an import that failed add no further diagnostics.
 
-Integer types report `L0460` and are still checked, so callers of a `u8`
-parameter also see their mismatches. Other constructs outside the subset stop
-at the first one. The legacy `Bool` spelling is an unknown type here.
+Types and literals. `bool` and the integers `u8` to `u256` are supported, with
+every operator, cast and bound that `check.rs` gives them. Expressions come from
+the shared parser; types are read by `parser.rs` and number spellings by
+`lexer.rs`, so neither has a second grammar. A hexadecimal literal needs a type
+suffix (L3): `0x41` alone could also mean a byte.
+
+Any other type reports `L0460` at its own site and is still checked, so callers
+of a `bytes` parameter also see their mismatches. Other constructs outside the
+subset stop at the first one. The legacy `Bool` spelling is an unknown type here.

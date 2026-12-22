@@ -8,6 +8,14 @@ pub fn parse(tokens: &[Token]) -> Result<Program, Vec<Diagnostic>> {
     Parser::new(tokens).parse_program()
 }
 
+pub(crate) fn parse_type_prefix(tokens: &[Token]) -> Result<(Type, usize), Vec<Diagnostic>> {
+    let mut parser = Parser::new(tokens);
+    match parser.parse_type() {
+        Some(ty) if parser.errors.is_empty() => Ok((ty, parser.pos)),
+        _ => Err(parser.errors),
+    }
+}
+
 pub const MAX_DEPTH: usize = 256;
 
 struct Parser<'t> {

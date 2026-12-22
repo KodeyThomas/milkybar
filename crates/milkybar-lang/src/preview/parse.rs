@@ -3,10 +3,11 @@ use std::collections::HashSet;
 use milkybar_source::scan::{self, ExprKind, ScanDiagnostic, Token, TokenKind};
 
 use crate::ast::{BinOp, Block, Expr, FuncDef, Import, Param, Stmt, TestDef, Type, UnOp};
-use crate::codes;
 use crate::preview::{Action, Protocol, Role, Step, Verify};
 use crate::span::{Diagnostic, Span};
 use crate::types::Bits;
+use crate::u256::U256;
+use crate::{codes, lexer, parser, token};
 
 const RESERVED: &[&str] = &[
     "import", "as", "pub", "fn", "bool", "return", "test", "let", "assert", "true", "false",
@@ -39,6 +40,8 @@ pub(super) fn parse(source: &str, base: usize) -> Result<Module, Vec<Diagnostic>
         token.span = shift(token.span);
     }
     let mut parser = Parser {
+        source,
+        base,
         tokens,
         pos: 0,
         names: HashSet::new(),
@@ -101,46 +104,87 @@ fn unsupported(what: &str, at: Span) -> Diagnostic {
     )
 }
 
-fn expression(e: scan::Expr) -> Result<Expr, Diagnostic> {
-    let at = span(e.span);
-    Ok(match e.kind {
-        ExprKind::Bool(value) => Expr::Bool { value, span: at },
-        ExprKind::Name(name) => Expr::Local { name, span: at },
-        ExprKind::Unary {
-            op: scan::UnOp::Not,
-            operand,
-        } => Expr::Unary {
-            op: UnOp::Not,
-            operand: Box::new(expression(*operand)?),
-            span: at,
-        },
-        ExprKind::Binary { op, left, right } => {
-            let op = match op {
-                scan::BinOp::And => BinOp::And,
-                scan::BinOp::Or => BinOp::Or,
-                scan::BinOp::Eq => BinOp::Eq,
-                scan::BinOp::Ne => BinOp::Ne,
-                other => {
-                    return Err(unsupported(&format!("operator `{}`", other.symbol()), at));
-                }
-            };
-            Expr::Binary {
-                op,
-                lhs: Box::new(expression(*left)?),
-                rhs: Box::new(expression(*right)?),
-                span: at,
-            }
-        }
-        ExprKind::Call { name, args } => Expr::Call {
-            name,
-            args: args.into_iter().map(expression).collect::<Result<_, _>>()?,
-            span: at,
-        },
-        _ => return Err(unsupported("this expression", at)),
+fn binary_operator(op: scan::BinOp) -> Option<BinOp> {
+    Some(match op {
+        scan::BinOp::Add => BinOp::Add,
+        scan::BinOp::Sub => BinOp::Sub,
+        scan::BinOp::Mul => BinOp::Mul,
+        scan::BinOp::WrapAdd => BinOp::WrapAdd,
+        scan::BinOp::WrapSub => BinOp::WrapSub,
+        scan::BinOp::WrapMul => BinOp::WrapMul,
+        scan::BinOp::Div => BinOp::Div,
+        scan::BinOp::Rem => BinOp::Rem,
+        scan::BinOp::Shl => BinOp::Shl,
+        scan::BinOp::Shr => BinOp::Shr,
+        scan::BinOp::BitAnd => BinOp::BitAnd,
+        scan::BinOp::BitOr => BinOp::BitOr,
+        scan::BinOp::BitXor => BinOp::BitXor,
+        scan::BinOp::And => BinOp::And,
+        scan::BinOp::Or => BinOp::Or,
+        scan::BinOp::Eq => BinOp::Eq,
+        scan::BinOp::Ne => BinOp::Ne,
+        scan::BinOp::Lt => BinOp::Lt,
+        scan::BinOp::Le => BinOp::Le,
+        scan::BinOp::Gt => BinOp::Gt,
+        scan::BinOp::Ge => BinOp::Ge,
+        scan::BinOp::Concat => return None,
     })
 }
 
+fn type_token(token: &Token<'_>) -> Result<Option<token::Token>, Diagnostic> {
+    use token::TokenKind as Kind;
+
+    let at = span(token.span);
+    let kind = match &token.kind {
+        TokenKind::Ident(name) => Kind::Ident(name.clone()),
+        TokenKind::Int { .. } | TokenKind::Hex { .. } => {
+            let (value, suffix) = integer(token)?;
+            Kind::Int { value, suffix }
+        }
+        TokenKind::LParen => Kind::LParen,
+        TokenKind::RParen => Kind::RParen,
+        TokenKind::LBracket => Kind::LBracket,
+        TokenKind::RBracket => Kind::RBracket,
+        TokenKind::Lt => Kind::Lt,
+        TokenKind::Gt => Kind::Gt,
+        TokenKind::ColonColon => Kind::ColonColon,
+        TokenKind::Semicolon => Kind::Semicolon,
+        _ => return Ok(None),
+    };
+    Ok(Some(token::Token::new(kind, at)))
+}
+
+fn integer(token: &Token<'_>) -> Result<(U256, Option<Bits>), Diagnostic> {
+    let (value, suffix) = lexer::integer(token.text).map_err(|errors| {
+        let mut error = errors.into_iter().next().expect("a literal has an error");
+        let start = token.span.start;
+        error.span = Span::new(start + error.span.start, start + error.span.end);
+        error
+    })?;
+    if suffix.is_none()
+        && let TokenKind::Hex { digits } = &token.kind
+    {
+        let digits = digits.to_ascii_lowercase();
+        let padded = format!("{}{digits}", "0".repeat(digits.len() % 2));
+        let bytes: String = (padded.as_bytes().chunks(2))
+            .map(|pair| format!("\\x{}", String::from_utf8_lossy(pair)))
+            .collect();
+        return Err(Diagnostic::error(
+            codes::BAD_INT_LITERAL,
+            format!("`{}` could be an integer or bytes", token.text),
+            span(token.span),
+        )
+        .with_help(format!(
+            "write `{}u64` for an integer, with the suffix of its type, or `b\"{bytes}\"` for bytes",
+            token.text
+        )));
+    }
+    Ok((value, suffix))
+}
+
 struct Parser<'s> {
+    source: &'s str,
+    base: usize,
     tokens: Vec<Token<'s>>,
     pos: usize,
     names: HashSet<String>,
@@ -219,22 +263,104 @@ impl Parser<'_> {
     }
 
     fn ty(&mut self) -> Result<Type, Diagnostic> {
-        let at = self.span();
-        let TokenKind::Ident(name) = self.kind() else {
-            return Err(self.syntax("a type"));
-        };
-        let ty = if name == "bool" {
-            Type::Bool
-        } else if let Some(bits) = Bits::from_name(name) {
+        let (ty, next) = self.type_at(self.pos)?;
+        self.pos = next;
+        Ok(ty)
+    }
+
+    fn type_at(&mut self, start: usize) -> Result<(Type, usize), Diagnostic> {
+        let mut tokens = Vec::new();
+        let mut depth = 0usize;
+        for token in &self.tokens[start..] {
+            match token.kind {
+                TokenKind::LBracket | TokenKind::LParen => depth += 1,
+                TokenKind::RBracket | TokenKind::RParen | TokenKind::Semicolon if depth == 0 => {
+                    break;
+                }
+                TokenKind::RBracket | TokenKind::RParen => depth -= 1,
+                _ => {}
+            }
+            let Some(token) = type_token(token)? else {
+                break;
+            };
+            tokens.push(token);
+        }
+        let end = &self.tokens[(start + tokens.len()).min(self.tokens.len() - 1)];
+        tokens.push(token::Token::new(token::TokenKind::Eof, span(end.span)));
+        let (ty, len) = parser::parse_type_prefix(&tokens).map_err(|errors| {
+            let mut error = errors.into_iter().next().expect("a type has an error");
+            if let Some(expected) = error.message.strip_suffix(", found end of file") {
+                error.message = expected.to_string();
+            }
+            error
+        })?;
+        if !matches!(ty, Type::Bool | Type::U(_) | Type::Named(_)) {
+            let at = tokens[0].span.merge(tokens[len - 1].span);
+            let text = &self.source[at.start - self.base..at.end - self.base];
             self.module
                 .unsupported
-                .push(unsupported(&format!("type `{bits}`"), at));
-            Type::U(bits)
-        } else {
-            Type::Named(name.clone())
-        };
-        self.pos += 1;
-        Ok(ty)
+                .push(unsupported(&format!("type `{text}`"), at));
+        }
+        Ok((ty, start + len))
+    }
+
+    fn expression(&mut self, e: scan::Expr) -> Result<Expr, Diagnostic> {
+        let at = span(e.span);
+        let mut boxed = |e: Box<scan::Expr>| self.expression(*e).map(Box::new);
+        Ok(match e.kind {
+            ExprKind::Bool(value) => Expr::Bool { value, span: at },
+            ExprKind::Int { .. } | ExprKind::Hex { .. } => {
+                let first = self.tokens.partition_point(|t| t.span.start < at.start);
+                let literal = (self.tokens[first..].iter())
+                    .find(|t| t.kind != TokenKind::LParen)
+                    .expect("a literal has a token");
+                let (value, suffix) = integer(literal)?;
+                Expr::Int {
+                    value,
+                    ty: suffix.map(Type::U),
+                    span: at,
+                }
+            }
+            ExprKind::Name(name) => Expr::Local { name, span: at },
+            ExprKind::Unary { op, operand } => Expr::Unary {
+                op: match op {
+                    scan::UnOp::Not => UnOp::Not,
+                    scan::UnOp::BitNot => UnOp::BitNot,
+                    scan::UnOp::Neg => UnOp::Neg,
+                },
+                operand: boxed(operand)?,
+                span: at,
+            },
+            ExprKind::Binary { op, left, right } => {
+                let Some(op) = binary_operator(op) else {
+                    return Err(unsupported(&format!("operator `{}`", op.symbol()), at));
+                };
+                Expr::Binary {
+                    op,
+                    lhs: boxed(left)?,
+                    rhs: boxed(right)?,
+                    span: at,
+                }
+            }
+            ExprKind::Cast { value, .. } => {
+                let word = (self.tokens).partition_point(|t| t.span.start < value.span.end);
+                let value = Box::new(self.expression(*value)?);
+                let (ty, _) = self.type_at(word + 1)?;
+                Expr::Cast {
+                    value,
+                    ty,
+                    span: at,
+                }
+            }
+            ExprKind::Call { name, args } => Expr::Call {
+                name,
+                args: (args.into_iter())
+                    .map(|arg| self.expression(arg))
+                    .collect::<Result<_, _>>()?,
+                span: at,
+            },
+            _ => return Err(unsupported("this expression", at)),
+        })
     }
 
     fn expr(&mut self) -> Result<Expr, Diagnostic> {
@@ -250,7 +376,7 @@ impl Parser<'_> {
                 span(pair[1].span),
             ));
         }
-        expression(expr)
+        self.expression(expr)
     }
 
     fn string(&mut self, what: &str) -> Result<String, Diagnostic> {

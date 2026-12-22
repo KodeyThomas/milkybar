@@ -7,7 +7,8 @@ use milkybar_lang::SourceMap;
 use milkybar_lang::module::relative;
 use milkybar_proto::drive::Schedule;
 use milkybar_proto::manifest::sha256_hex;
-use milkybar_proto::{Call, Channel, Entry, EntryKind, Message, NOGROUP, Role, Slot, Ty};
+use milkybar_proto::plan::Repr;
+use milkybar_proto::{Call, Channel, Entry, EntryKind, Message, NOGROUP, Role, Slot};
 use milkybar_vm::profile::ProfileName;
 use milkybar_vm::{Profile, VerifiedArtifact};
 
@@ -626,16 +627,16 @@ impl Bundle {
     fn add_protocol(&mut self, nested: &Json, files: &Files) -> Result<(), Invalid> {
         for (wire, m) in nested.get("messages")?.arr()?.iter().enumerate() {
             let (ty, channel) = (m.get("type")?.str()?, m.get("channel")?.str()?);
-            if ty != Ty::Bool.name() || channel != "wire" {
+            let Some(repr) = Repr::from_name(ty).filter(|_| channel == "wire") else {
                 return Err(unsupported(format!(
                     "a `{channel}` message of type `{ty}` is not supported in a unified build"
                 )));
-            }
+            };
             self.messages.push(Message {
                 from: text(m, "from")?.to_string(),
                 to: text(m, "to")?.to_string(),
                 var: text(m, "var")?.to_string(),
-                ty: Ty::Bool,
+                ty: repr.storage(),
                 channel: Channel::Wire {
                     step: text(m, "step")?.to_string(),
                     reveal: flag(m, "reveal")?,
@@ -686,25 +687,26 @@ impl Bundle {
     fn entry(&self, e: &Json, role: &str) -> Result<Entry, String> {
         let symbol = text(e, "symbol")?;
         let slots = |key: &str, len: &str, owner: fn(&Message) -> &str| {
-            let slots = (e.get(key)?.arr()?.iter().enumerate())
-                .map(|(at, slot)| {
+            let mut total = 0;
+            let slots = (e.get(key)?.arr()?.iter())
+                .map(|slot| {
                     let (message, offset) = (index(slot, "message")?, index(slot, "offset")?);
-                    let owned = (self.messages.get(message)).is_some_and(|m| owner(m) == role);
-                    if owned && offset == at {
-                        Ok(Slot { message, offset })
-                    } else {
-                        Err(format!("`{symbol}` has a bad `{key}`"))
-                    }
+                    let owned = (self.messages.get(message)).filter(|m| owner(m) == role);
+                    let (Some(owned), true) = (owned, offset == total) else {
+                        return Err(format!("`{symbol}` has a bad `{key}`"));
+                    };
+                    total += NOGROUP.wire_len(owned.ty);
+                    Ok(Slot { message, offset })
                 })
                 .collect::<Result<Vec<_>, String>>()?;
-            if index(e, len)? == slots.len() {
-                Ok(slots)
+            if index(e, len)? == total {
+                Ok((slots, total))
             } else {
                 Err(format!("`{symbol}` has a bad `{len}`"))
             }
         };
-        let inbox = slots("inbox", "inbox_len", |m| &m.to)?;
-        let outbox = slots("outbox", "outbox_len", |m| &m.from)?;
+        let (inbox, inbox_len) = slots("inbox", "inbox_len", |m| &m.to)?;
+        let (outbox, outbox_len) = slots("outbox", "outbox_len", |m| &m.from)?;
         let kind = match e.get("kind")?.str()? {
             "step" => EntryKind::Step {
                 step: text(e, "step")?.to_string(),
@@ -720,10 +722,10 @@ impl Bundle {
             symbol: symbol.to_string(),
             kind,
             takes_state: flag(e, "takes_state")?,
-            inbox_len: inbox.len(),
             inbox,
-            outbox_len: outbox.len(),
+            inbox_len,
             outbox,
+            outbox_len,
             draws: Vec::new(),
         })
     }

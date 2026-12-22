@@ -10,7 +10,7 @@ fn attack(path: &Path, flags: &[&str]) -> (String, Option<i32>) {
 
 fn attack_env(path: &Path, flags: &[&str], mismatch: bool) -> (String, String, Option<i32>) {
     let mut cmd = Command::new(env!("CARGO_BIN_EXE_milkybar"));
-    cmd.arg("attack").arg(path).args(flags);
+    cmd.arg("scan").arg(path).args(flags);
     if mismatch {
         cmd.env("MILKYBAR_TEST_FORCE_VM_MISMATCH", "1");
     }

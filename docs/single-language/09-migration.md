@@ -20,6 +20,7 @@ Open P1 and P2 independently. P1 captures the current behaviour before touching 
 | P8 | Lowering | P7 | [Direct lowering](09c-lowering.md) for the first fixture, VM and interpreter agree |
 | P9 | CLI | P2, P8 | [Preview commands](09d-cli.md) check, test, build and run both versions of Approval |
 | P10 | Integration | P9 | [Preview gate](10-release.md) passes on a fresh checkout with legacy commands unchanged |
+| P11 | Types and lowering | P9 | [Existing language types](07-types.md) in functions, roles and messages, one family per change: integers, then arrays and structures, then fields. [Wire bytes](SPEC.md#message-and-storage-lifetimes), rejections and traps agree on the VM and interpreter, legacy output unchanged. Fields in messages need an approved encoding first |
 
 ## Parallel work and later releases
 
@@ -27,9 +28,9 @@ Open P1 and P2 independently. P1 captures the current behaviour before touching 
 |---|---|---|
 | Performance | P1 | [Compiler work counts](01b-scaling.md) and reproducible benchmark report |
 | Compatibility | P8 | Translate remaining legacy forms one family per change. Compare every covered root before routing it through the new frontend. |
-| Mathematics | P10 | [Static generics](02-algebra.md), then [library extensions](08-library.md). Develop [numeric layout](02a-numbers.md) independently. |
-| Specifications | P10 | [Bounded functional properties](02b-properties.md) report precise coverage and failures |
-| Protocol authoring | P10 | [Structured messages](07-types.md), then [events and composition](06-transitions.md) |
+| Mathematics | P10, P11 | [Static generics](02-algebra.md), then [library extensions](08-library.md). Develop [numeric layout](02a-numbers.md) independently. |
+| Specifications | P10, P11 | [Bounded functional properties](02b-properties.md) report precise coverage and failures |
+| Protocol authoring | P10, P11 | [Distinct types and variants](07-types.md), then [events and composition](06-transitions.md) |
 | Default switch | Preview plus full compatibility and performance gates | [Release checklist](10-release.md) signed off with a tested fallback |
 
 ## How to back out
