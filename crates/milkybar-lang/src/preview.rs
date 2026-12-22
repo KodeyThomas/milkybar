@@ -44,8 +44,8 @@ pub use hash::{HashLine, Suite, encodes_operand, expand as expand_hashes, hashin
 pub use layout::{Unformatted, format};
 pub use outline::{ParsedModule, Symbol, SymbolKind};
 pub use protocol::{
-    Action, Block as RoleBlock, Handler, Local, Members, Protocol, Role, RoleRef, Send, Step,
-    Trigger, Verify,
+    Action, Block as RoleBlock, Handler, Local, Members, Protocol, Role, RoleRef, Send, SetupPass,
+    Step, Trigger, Verify,
 };
 pub use role::TokenRole;
 pub use setup::{BindingKind, Declaration, FIELD_DRAW_EXCESS, SetupItem, draw_len};

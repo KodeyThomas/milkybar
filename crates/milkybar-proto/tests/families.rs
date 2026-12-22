@@ -78,7 +78,7 @@ fn number(value: u64) -> [u8; 8] {
 /// The sender, the receiver and the big-endian number of each message.
 fn messages(run: &Run<Span>) -> Vec<(usize, usize, u64)> {
     let number =
-        |payload: &[u8]| (payload.iter()).fold(0, |number, byte| number << 8 | u64::from(*byte));
+        |payload: &[u8]| (payload.iter()).fold(0, |number, byte| (number << 8) | u64::from(*byte));
     (run.messages.iter())
         .map(|m| (m.from, m.to, number(&m.payload)))
         .collect()

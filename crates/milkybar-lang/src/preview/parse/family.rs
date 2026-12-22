@@ -42,6 +42,12 @@ pub(super) fn steps_and_family(role: &Role, step: Span) -> Diagnostic {
         )
 }
 
+#[derive(Default)]
+struct Formals {
+    index: Option<(String, Span)>,
+    peers: Vec<Peer>,
+}
+
 fn duplicate(name: &str, at: Span) -> Diagnostic {
     let message = format!("`{name}` is already a parameter of this role");
     Diagnostic::error(codes::DUPLICATE, message, at)
@@ -156,7 +162,7 @@ impl Parser<'_> {
             let error = Diagnostic::error(codes::SYNTAX, message, param.span);
             return Err(error.with_help(format!("write `const {}: usize`", param.name)));
         }
-        let (index, peers) = self.formals()?;
+        let Formals { index, peers } = self.formals()?;
         let names = (params.iter().map(|p| (&p.name, p.span)))
             .chain(index.iter().map(|(name, at)| (name, *at)))
             .chain(peers.iter().map(|p| (&p.name, p.span)));
@@ -203,21 +209,21 @@ impl Parser<'_> {
         Ok(())
     }
 
-    fn formals(&mut self) -> Result<(Option<(String, Span)>, Vec<Peer>), Diagnostic> {
-        let (mut index, mut peers) = (None, Vec::new());
+    fn formals(&mut self) -> Result<Formals, Diagnostic> {
+        let mut formals = Formals::default();
         self.expect(&TokenKind::LParen, "`(` and the peers of the role")?;
         if self.eat(&TokenKind::RParen) {
-            return Ok((index, peers));
+            return Ok(formals);
         }
         loop {
             let at = self.span();
             if self.word("peer") {
                 let (name, span) = self.name("the name of a peer")?;
                 let size = self.size()?;
-                peers.push(Peer { name, span, size });
+                formals.peers.push(Peer { name, span, size });
             } else if self.word("index") {
                 let name = self.name("the name of the index")?;
-                if index.replace(name).is_some() {
+                if formals.index.replace(name).is_some() {
                     let message = "a role has one index";
                     return Err(Diagnostic::error(codes::DUPLICATE, message, at));
                 }
@@ -226,7 +232,7 @@ impl Parser<'_> {
             }
             if !self.eat(&TokenKind::Comma) {
                 self.expect(&TokenKind::RParen, "`)`")?;
-                return Ok((index, peers));
+                return Ok(formals);
             }
         }
     }

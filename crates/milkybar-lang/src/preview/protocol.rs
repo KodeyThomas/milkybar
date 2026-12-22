@@ -131,6 +131,9 @@ pub struct Verify<S> {
     pub extent: Span,
 }
 
+/// Items of roles in the order they run, each with its role.
+pub type SetupPass<S = ir::Stmt, T = ir::Type, I = u64> = Vec<(usize, SetupItem<S, T, I>)>;
+
 /// `span` is where a name is written, and `extent` covers the whole construct.
 #[derive(Debug, Clone)]
 pub struct Protocol<S = ir::Stmt, T = ir::Type, I = u64> {
@@ -143,7 +146,7 @@ pub struct Protocol<S = ir::Stmt, T = ir::Type, I = u64> {
     /// `handlers`, so a checked protocol has none.
     pub instances: Vec<Instance>,
     /// The role items in the order they run, with a new pass where a role waited for another.
-    pub setup: Vec<Vec<(usize, SetupItem<S, T, I>)>>,
+    pub setup: Vec<SetupPass<S, T, I>>,
     pub steps: Vec<Step<S, T>>,
     /// Whether its roles have handlers instead of steps.
     pub event_driven: bool,
