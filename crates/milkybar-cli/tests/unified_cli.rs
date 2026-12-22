@@ -332,7 +332,7 @@ fn an_unsupported_type_is_reported_with_the_errors_it_causes() {
     }
     assert_eq!(statuses(&stream)[..3], ["passed", "passed", "failed"]);
 
-    ws.write("loop.mb", "test \"t\" { if true { assert true; } }\n");
+    ws.write("loop.mb", "test \"t\" { while true { assert true; } }\n");
     let stream = ws.stream("test loop.mb --unified");
     assert_eq!(stream.status("parse"), "unsupported");
     assert_eq!(stream.status("test"), "skipped");
@@ -716,6 +716,69 @@ fn a_property_over_a_field_is_unchecked() {
     assert_eq!(stream.status("property"), "unsupported");
     let message = "property `zero` is unchecked: inputs like `x: F` cannot be enumerated";
     assert_eq!(stream.diagnostics[0].message, message);
+}
+
+const COUNTER: &str = "import \"limits.mb\" as limits;
+
+pub fn capped(x: u64) -> u64 {
+    let mut out = x;
+    if out > limits::MAX {
+        out = limits::MAX;
+    }
+    return out;
+}
+
+protocol Counter {
+    role Client {}
+    role Server {}
+
+    step first {
+        Client { let start = 40u64; }
+        Client -> Server: start;
+        Server {
+            let mut total = start;
+            for i in 0..3 { total = total + limits::STEPS[i]; }
+        }
+    }
+    step second {
+        Server { if total > limits::MAX { total = capped(total); } }
+        Server -> Client: total;
+    }
+
+    verify Client { assert total == limits::MAX; }
+}
+
+test \"capping\" {
+    let mut x = 48u64;
+    for i in 0..4 { x = x + 1; assert capped(x) == x || x > limits::MAX; }
+}
+";
+
+const LIMITS: &str = "pub const MAX: u64 = LOW + 10;
+const LOW: u64 = 40;
+pub table STEPS: [u64; 3] = [1, 2, 30];
+";
+
+#[test]
+fn statements_and_constants_pass_through_all_four_commands() {
+    let w = Workspace::new("statements");
+    w.write("counter.mb", COUNTER);
+    w.write("limits.mb", LIMITS);
+    w.passes("check counter.mb --unified --all --profile default");
+    w.passes("test counter.mb --unified");
+    w.passes("test counter.mb --unified --interpreter");
+    let transcript = w.passes("run counter.mb --unified");
+    assert!(
+        transcript.contains("[second] Server -> Client send total: 0000000000000032\n"),
+        "{transcript}"
+    );
+    assert!(transcript.contains("verify Client: PASS"), "{transcript}");
+    w.passes("build counter.mb --unified --out built");
+    assert_eq!(w.passes("run built/Counter --unified"), transcript);
+    w.passes("build counter.mb --unified --out built --entry capped");
+    w.change("limits.mb", "30]", "3]");
+    let failure = w.fails("run counter.mb --unified", 1);
+    assert!(failure.contains("total == limits::MAX"), "{failure}");
 }
 
 #[test]
@@ -1548,4 +1611,105 @@ fn help_says_which_checks_each_command_makes() {
             assert!(help.contains(needle), "{command}: {needle}\n{help}");
         }
     }
+}
+
+const VAULT: &str = "pub struct Key { bytes: secret [u8; 4], id: u8 }
+pub fn derive(seed: secret u8) -> Key {
+    return Key { bytes: [seed, seed ^ 1, seed ^ 2, seed ^ 3], id: 7 };
+}
+pub fn same(a: secret [u8; 4], b: [u8; 4]) -> public bool {
+    let mut diff = 0u8;
+    for i in 0..4 { diff = diff | (a[i] ^ b[i]); }
+    return declassify(diff == 0, \"the comparison is reported\");
+}
+fn unused(x: secret u8) -> u8 { return declassify(x, \"never called\"); }
+pub fn branch(x: u8) -> u8 { if x == 1 { return 2; } return x; }
+test \"vault\" { assert declassify(derive(4).bytes == [4u8, 5, 6, 7], \"a known answer\"); }
+";
+
+const OPENS: &str = "import \"vault.mb\" as vault;
+pub fn opens(seed: secret u8, tag: [u8; 4]) -> public bool {
+    return vault::same(vault::derive(seed).bytes, tag);
+}
+pub fn raw(seed: secret u8) -> u8 { return vault::derive(seed).bytes[0]; }
+test \"opens\" { assert opens(4, [4, 5, 6, 7]) && !opens(5, [4, 5, 6, 7]); }
+";
+
+#[test]
+fn labels_pass_through_all_commands() {
+    let ws = Workspace::new("labels");
+    ws.write("vault.mb", VAULT);
+    ws.write("opens.mb", OPENS);
+    ws.passes("check opens.mb --unified --all --profile default");
+    for options in ["", " --interpreter"] {
+        ws.passes(&format!("test opens.mb --unified{options}"));
+    }
+    ws.passes("build opens.mb --unified --entry opens --out out");
+    let ir = ws.passes("inspect opens.mb --unified --ir");
+    for line in [
+        "struct vault.mb::Key { bytes: secret [u8; 4], id: u8 }",
+        "pub vault.mb::same(a: secret [u8; 4], b: [u8; 4]) -> public bool at vault.mb:5:8",
+    ] {
+        assert!(ir.contains(line), "{line}\n{ir}");
+    }
+    assert_eq!(
+        ws.passes("audit opens.mb --unified"),
+        "audit: opens.mb vault.mb
+declassify vault.mb:8:12 in `vault.mb::same`: \"the comparison is reported\"
+declassify vault.mb:10:40 in `vault.mb::unused`: \"never called\"
+declassify vault.mb:12:23 in test \"vault\": \"a known answer\"
+3 declassification(s), 0 secrecy error(s), 0 warning(s)
+"
+    );
+}
+
+#[test]
+fn a_leak_stops_every_command_at_the_secrecy_stage() {
+    let ws = Workspace::new("leak");
+    ws.write("vault.mb", VAULT);
+    ws.write("opens.mb", OPENS);
+    ws.change(
+        "opens.mb",
+        "return vault::derive(seed).bytes[0];",
+        "return vault::branch(seed);",
+    );
+    for command in [
+        "check opens.mb",
+        "test opens.mb",
+        "build opens.mb --entry opens --out out",
+    ] {
+        let stream = ws.stream(&format!("{command} --unified"));
+        assert_eq!(stream.sites(), [("secrecy", "L0402", 5, 44)], "{command}");
+    }
+    assert!(!ws.0.join("out").exists());
+    let out = ws.run("audit opens.mb --unified");
+    assert_eq!(out.status.code(), Some(1));
+    let audit = String::from_utf8(out.stdout).unwrap();
+    for line in [
+        "error[L0402] opens.mb:5:44 in `raw`: a secret argument reaches the `if` condition in `vault.mb::branch`",
+        "3 declassification(s), 1 secrecy error(s), 0 warning(s)",
+    ] {
+        assert!(audit.lines().any(|l| l == line), "{line}\n{audit}");
+    }
+
+    ws.write("opens.mb", OPENS);
+    ws.change(
+        "vault.mb",
+        "test \"vault\" {",
+        "test \"vault\" { let made: secret u8 = 1; if made == 1 { }",
+    );
+    let stream = ws.stream("check opens.mb --unified");
+    assert_eq!(stream.sites(), [("secrecy", "L0401", 12, 44)]);
+}
+
+#[test]
+fn a_build_refuses_a_result_that_may_be_secret() {
+    let ws = Workspace::new("secret_result");
+    ws.write("vault.mb", VAULT);
+    ws.write("opens.mb", OPENS);
+    let stream = ws.stream("build opens.mb --unified --entry raw --out out");
+    assert_eq!(stream.sites(), [("lower", "L0460", 5, 8)]);
+    assert_eq!(stream.status("publish"), "skipped");
+    assert!(!ws.0.join("out").exists());
+    ws.passes("check opens.mb --unified --all");
 }
