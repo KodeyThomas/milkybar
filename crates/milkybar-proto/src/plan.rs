@@ -11,7 +11,7 @@ use milkybar_lang::preview::{self, BindingKind, Checked, Declaration, Protocol, 
 use milkybar_lang::{Bits, Diagnostic, SourceMap, Span, Type, codes, pretty_type};
 
 use crate::{EntryKind, Origin, Ty};
-pub use direct::{Direct, Repr, Site};
+pub use direct::{Direct, Malformed, Repr, Site};
 pub use flow::Flow;
 pub use sequence::{Action, Binding, Global, Lifetime, Message, Sequence, Transition};
 use sequence::{Builder, Phase};

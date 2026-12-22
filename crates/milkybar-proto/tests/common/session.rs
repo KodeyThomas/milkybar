@@ -1,6 +1,7 @@
 use milkybar_lang::value::Value;
 use milkybar_lang::{CallFailure, InterpOptions, Outcome, Span, TrapKind, U256};
 use milkybar_lower::source_trap;
+use milkybar_proto::AssertKind;
 use milkybar_proto::artifact::{Artifacts, Vm};
 use milkybar_proto::drive::{Abort, Session, Stop, interpret};
 use milkybar_proto::plan::{Direct, Program, Rejected, Site, compile};
@@ -125,7 +126,28 @@ pub fn on_both(program: &Program, script: Script) -> Run {
         );
         assert_eq!(compiled, interpreted, "{script:?}");
     }
+    if let End::Finished(session) = &interpreted.end {
+        agrees_on_malformed(direct, session);
+    }
     interpreted
+}
+
+pub fn agrees_on_malformed(direct: &Direct, session: &Session<Site>) {
+    for (message, delivered) in session.delivered.iter().enumerate() {
+        let Some(delivered) = delivered else { continue };
+        let malformed = direct.malformed(message, delivered);
+        let receiver = &direct.messages[message].to;
+        let receiver = direct.roles.iter().position(|r| r.name == *receiver);
+        let ended = &session.aborted[receiver.expect("a declared role")];
+        let decode = AssertKind::Decode(message);
+        match ended {
+            Some(Abort::Rejected(site)) if site.kind == decode => {
+                assert!(malformed.is_some(), "{message}: {delivered:?}");
+            }
+            Some(_) => {}
+            None => assert_eq!(malformed, None, "{message}: {delivered:?}"),
+        }
+    }
 }
 
 pub fn load(source: &str) -> Result<Program, Rejected> {

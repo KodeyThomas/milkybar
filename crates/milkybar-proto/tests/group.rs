@@ -1,3 +1,6 @@
+mod common;
+
+use common::session::agrees_on_malformed;
 use milkybar_core::drbg::Sha256CtrDrbg;
 use milkybar_core::group::{Elem, GroupId};
 use milkybar_core::parser::parse_str;
@@ -7,6 +10,7 @@ use milkybar_lang::module::std_file;
 use milkybar_lang::{InterpOptions, Span, codes};
 use milkybar_proto::artifact::{self, Vm};
 use milkybar_proto::drive::{self, Abort, Executor, Interp, Session, interpret};
+use milkybar_proto::encoding::Defect;
 use milkybar_proto::plan::{Direct, Program, Rejected, Site, compile};
 use milkybar_proto::{AssertKind, Channel, DRAW_LEN, Generated, Ty, generate, manifest};
 use milkybar_vm::Profile;
@@ -109,6 +113,9 @@ fn run(direct: &Direct, fill: Option<u8>, script: Script) -> Run {
         &mut |id| Ok(stream.draw(direct.draws[id].len)),
         &mut |id, bytes| deliver(script, id, bytes),
     );
+    if let Ok(session) = &interpreted {
+        agrees_on_malformed(direct, session);
+    }
     let compiled = [Profile::default_profile(), Profile::researcher(1 << 30)].map(|profile| {
         let artifacts = direct.lower(&profile).unwrap();
         let mut vm = Vm::new(&artifacts, profile);
@@ -322,7 +329,12 @@ const ONE_G: &str = "e2f2ae0a6abc4e71a884a961c500515f58e30b6aa582dd8db6a65945e08
 const TWO_G: &str = "6a493210f7499cd17fecb510ae0cea23a110e8d5b901f8acadd3095c73a3b919";
 const ORDER_LESS_ONE: &str = "ecd3f55c1a631258d69cf7a2def9de1400000000000000000000000000000010";
 
-fn check_deliveries(source: &str, refused: &[Vec<u8>], accepted: &[(Vec<u8>, Vec<u8>)]) {
+fn check_deliveries(
+    source: &str,
+    invalid: &Defect,
+    refused: &[Vec<u8>],
+    accepted: &[(Vec<u8>, Vec<u8>)],
+) {
     let program = program(source);
     let direct = program.direct().unwrap().unwrap();
     let honest = run(&direct, None, &[]).session();
@@ -339,6 +351,15 @@ fn check_deliveries(source: &str, refused: &[Vec<u8>], accepted: &[(Vec<u8>, Vec
         assert_eq!(session.sent, [honest.sent[0].clone(), None], "{sent:02x?}");
         assert_eq!(session.aborted[0], Some(Abort::Blocked(1)), "{sent:02x?}");
         assert_eq!(session.accepted, [false, false], "{sent:02x?}");
+        let malformed = direct.malformed(0, sent).unwrap();
+        let (expected, found) = (32, sent.len());
+        let defect = if expected == found {
+            invalid.clone()
+        } else {
+            Defect::Length { expected, found }
+        };
+        assert_eq!(malformed.defect, defect, "{sent:02x?}");
+        assert_eq!(malformed.component, "V", "{sent:02x?}");
     }
     for (sent, reply) in accepted {
         let session = run(&direct, None, &[(0, sent)]).session();
@@ -369,7 +390,7 @@ fn an_invalid_point_rejects_the_receiver_and_any_other_is_a_value() {
     }
     let refused = [invalid.to_vec(), vec![vec![0; 31], vec![0; 33], vec![]]].concat();
     let accepted = [(vec![0; 32], bytes(ONE_G)), (bytes(ONE_G), bytes(TWO_G))];
-    check_deliveries(source, &refused, &accepted);
+    check_deliveries(source, &Defect::Point, &refused, &accepted);
 }
 
 #[test]
@@ -385,7 +406,41 @@ fn a_scalar_message_is_canonical() {
     };
     let refused = [above(1), above(2), vec![0xff; 32], vec![0; 31], vec![0; 33]];
     let accepted = [(top.clone(), vec![0; 32]), (vec![0; 32], edges(1, 0, 0))];
-    check_deliveries(source, &refused, &accepted);
+    check_deliveries(source, &Defect::Scalar, &refused, &accepted);
+}
+
+#[test]
+fn a_malformed_group_value_inside_a_generic_structure_is_named() {
+    let source = "struct Pair<T> { on: bool, a: T, b: T }
+        protocol P { group G = Ristretto255; role A {} role B {}
+        step s { A { let x: Scalar = 5; let X = 2 * G; let p = Pair { on: true, a: x, b: 7 };
+            let all = [p, p]; let q = Pair { on: true, a: X, b: G }; }
+          A -> B: p; A -> B: all; A -> B: q; B { let sum = p.a + p.b; } B -> A: sum; }
+        verify A { assert sum == 12; } verify B { assert q.a == q.b + G; } }";
+    let program = program(source);
+    let direct = program.direct().unwrap().unwrap();
+    let honest = run(&direct, None, &[]).session();
+    assert_eq!(honest.accepted, [true, true]);
+    for (message, at, component, ty, defect) in [
+        (0, 1, "p.a", "Pair<Scalar>", Defect::Scalar),
+        (0, 33, "p.b", "Pair<Scalar>", Defect::Scalar),
+        (0, 0, "p.on", "Pair<Scalar>", Defect::Bool(255)),
+        (1, 98, "all[1].b", "[Pair<Scalar>; 2]", Defect::Scalar),
+        (2, 1, "q.a", "Pair<Point>", Defect::Point),
+        (2, 129, "q.b", "Pair<Point>", Defect::Point),
+    ] {
+        let mut sent = honest.sent[message].clone().unwrap();
+        let len = if component == "p.on" { 1 } else { 32 };
+        sent[at..at + len].fill(0xff);
+        let session = run(&direct, None, &[(message, &sent)]).session();
+        let Some(Abort::Rejected(site)) = &session.aborted[1] else {
+            panic!("{component}: {:?}", session.aborted);
+        };
+        assert_eq!(site.kind, AssertKind::Decode(message), "{component}");
+        let malformed = direct.malformed(message, &sent).unwrap();
+        assert_eq!(malformed.component, component);
+        assert_eq!((malformed.ty.as_str(), malformed.defect), (ty, defect));
+    }
 }
 
 #[test]

@@ -2,6 +2,7 @@ mod repr;
 mod stmt;
 
 use std::collections::HashSet;
+use std::fmt;
 
 use milkybar_lang::ast::{
     BinOp, Block, Contract, Expr, FuncDef, Generics, Param, Place, Stmt, StructDef, Type, UnOp,
@@ -17,6 +18,7 @@ use milkybar_vm::Profile;
 use super::{Action, Global, Plan, Transition, invalid};
 use crate::artifact::Artifacts;
 use crate::drive::{Draws, Network, Schedule, Session, Stop};
+use crate::encoding::Defect;
 use crate::generate::field;
 use crate::{
     AssertKind, Backend, Call, Channel, DRAW_LEN, Draw, Entry, EntryKind, GlobalVerify, Message,
@@ -55,6 +57,36 @@ pub struct Direct<'p> {
 pub struct Site {
     pub span: Span,
     pub kind: AssertKind,
+}
+
+/// Why a receiver rejects a delivery before it computes.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Malformed {
+    pub from: String,
+    pub to: String,
+    pub binding: String,
+    /// The type of the message.
+    pub ty: String,
+    /// The first malformed component, from the binding on, as in `receipt.paid`.
+    pub component: String,
+    pub defect: Defect,
+}
+
+impl fmt::Display for Malformed {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        let Self {
+            from,
+            to,
+            binding,
+            ty,
+            component,
+            defect,
+        } = self;
+        write!(
+            f,
+            "`{to}` rejects `{binding}: {ty}` from `{from}`: `{component}` is malformed: {defect}"
+        )
+    }
 }
 
 impl<'p> Direct<'p> {
@@ -161,6 +193,22 @@ impl<'p> Direct<'p> {
         };
         let malformed = |message| Stop::Reject(self.site(self.receives[message]));
         self.session().run(&mut call, &malformed, draws, network)
+    }
+
+    /// What makes the receiver of `message` reject these bytes, or none if they are a value of
+    /// its type.
+    pub fn malformed(&self, message: usize, delivered: &[u8]) -> Option<Malformed> {
+        let repr = &self.wire[message];
+        let (path, defect) = repr.encoding().defect(delivered)?;
+        let Message { from, to, var, .. } = &self.messages[message];
+        Some(Malformed {
+            from: from.clone(),
+            to: to.clone(),
+            binding: var.clone(),
+            ty: group::without_module(&repr.source_name()),
+            component: format!("{var}{path}"),
+            defect,
+        })
     }
 
     pub fn message_span(&self, message: usize) -> Span {

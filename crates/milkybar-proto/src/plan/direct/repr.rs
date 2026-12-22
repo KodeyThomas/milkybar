@@ -293,7 +293,7 @@ impl Repr {
         }
     }
 
-    fn source_name(&self) -> Cow<'_, str> {
+    pub(super) fn source_name(&self) -> Cow<'_, str> {
         match self {
             Self::Bool => "bool".into(),
             Self::Scalar | Self::Point => self.storage().name(),

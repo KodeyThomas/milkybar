@@ -344,6 +344,13 @@ never a program. The secrecy check then runs as it does for `milkybar compile`.
   a `Site`: the failed `assert`, in the function that holds it, or the sent name
   with `AssertKind::Decode(message)` for an invalid `bool` byte, a field value that
   is not canonical or a delivery of any other length.
+- `Direct::malformed(message, delivered)` says why such a delivery was rejected: the sender, the
+  receiver, the binding, its type, and the first malformed component as a path
+  (`g.cells[1][0].on`) with its `encoding::Defect`. It is computed on the host from the
+  delivered bytes, so an entry carries no code for it. The length comes first, then the
+  components in the order of their bytes. It is `None` exactly for the payloads that both
+  executors accept. The canonical checks of a `Scalar` and a `Point` are those of
+  `milkybar_core::group`.
 
 `plan::Repr` is how a role value is stored and sent. It keeps the source type's
 name for manifests and dumps, and owns the entry code that reads and writes it.
@@ -355,7 +362,8 @@ declaration. Every `bool` and field value inside a delivery is checked before th
 receiver computes; the canonical check is the checker's own `F::from_be_bytes` or
 `F::from_le_bytes`. A `Scalar` and a `Point` of a `group` line have the wire and state bytes of
 "Values" above and a 64-byte draw. The functions `encode`, `decode`, `store` and `load` of
-`std/groups/ristretto255.mb` convert a point. An array of them has no layout. Secret and public
+`std/groups/ristretto255.mb` convert a point. An array of them has no layout. A point inside a
+structure takes 128 bytes in a message as well, its encoding and 96 bytes that no check reads. Secret and public
 bytes are converted in variables of two names, `kept` and `raw`, since the secrecy check gives
 all variables of a function with one name one label. An `iN` is read and written as the `uN` with the same bits. The entry code converts
 with `$reinterpret`, a built-in whose name no source can spell: `as` would trap on a

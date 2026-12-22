@@ -6,6 +6,7 @@ use milkybar_lower::{DifferentialVerdict, InterpTestOutcome, run_tests_different
 use milkybar_proto::AssertKind;
 use milkybar_proto::artifact::Vm;
 use milkybar_proto::drive::Abort;
+use milkybar_proto::encoding::Defect;
 use milkybar_proto::plan::{Plan, compile};
 use milkybar_vm::Profile;
 
@@ -713,6 +714,109 @@ fn c77_a_field_value_has_one_encoding() {
             assert_eq!(run.session().accepted, [false, false]);
         }
     }
+}
+
+#[test]
+fn m25_a_malformed_delivery_is_described_by_its_first_malformed_component() {
+    let length = |expected, found| Defect::Length { expected, found };
+    let field = |modulus| Defect::Field {
+        modulus: U256::from_u64(modulus),
+    };
+    let nested = NESTED.replace("g.marks != h.cells_on", "g.marks == h.marks");
+    let grid = |at: usize, byte| {
+        let mut bytes = [1, 1, 2, 0, 3, 4, 1, 5, 6, 0, 7, 8, 1, 2, 3, 4, 1, 0, 1];
+        bytes[at] = byte;
+        bytes.to_vec()
+    };
+    let fields = |changed: &[(usize, u8)]| {
+        let mut bytes = vec![0; 36];
+        for &(at, byte) in changed {
+            bytes[at] = byte;
+        }
+        bytes
+    };
+    let cases: [(&str, usize, Vec<u8>, &str, Defect); 23] = [
+        (RECEIPT, 0, vec![1, 2, 2], "receipt.paid", Defect::Bool(2)),
+        (RECEIPT, 0, vec![1, 2, 1, 0], "receipt", length(3, 4)),
+        (RECEIPT, 0, vec![1, 2], "receipt", length(3, 2)),
+        (RECEIPT, 0, vec![], "receipt", length(3, 0)),
+        (M25, 0, vec![17], "f", field(17)),
+        (M25, 0, vec![0, 16], "f", length(1, 2)),
+        (M25, 1, vec![13, 1], "q", field(3329)),
+        (M25, 2, vec![1, 13], "l", field(3329)),
+        (M25, 3, vec![16, 17], "fs[1]", field(17)),
+        (M25, 3, vec![17, 255], "fs[0]", field(17)),
+        (M25, 4, vec![13, 1, 2], "r.s", field(3329)),
+        (M25, 4, vec![1, 2, 2], "r.ok", Defect::Bool(2)),
+        (M25, 4, vec![1, 2, 2, 0], "r", length(3, 4)),
+        (
+            ORDERS,
+            1,
+            vec![1, 3, 2, 7, 8, 17, 0, 3],
+            "order.paid.value",
+            Defect::Bool(2),
+        ),
+        (
+            ORDERS,
+            1,
+            vec![1, 3, 1, 7, 8, 17, 0, 3],
+            "order.key.value",
+            field(17),
+        ),
+        (&nested, 0, vec![255], "first", Defect::Bool(255)),
+        (&nested, 1, grid(6, 9), "g.cells[1][0].on", Defect::Bool(9)),
+        (&nested, 1, grid(18, 128), "g.marks[2]", Defect::Bool(128)),
+        (&nested, 1, grid(0, 1)[1..].to_vec(), "g", length(19, 18)),
+        (
+            NESTED_FIELDS,
+            0,
+            fields(&[(11, 13), (12, 1), (35, 2)]),
+            "g.cells[0][1].at[1]",
+            field(3329),
+        ),
+        (
+            NESTED_FIELDS,
+            0,
+            fields(&[(29, 1), (31, 1)]),
+            "g.cells[1][1].l",
+            field(65537),
+        ),
+        (
+            NESTED_FIELDS,
+            0,
+            fields(&[(32, 1), (34, 1), (35, 2)]),
+            "g.last",
+            field(65537),
+        ),
+        (
+            NESTED_FIELDS,
+            0,
+            fields(&[(35, 2)]),
+            "g.on",
+            Defect::Bool(2),
+        ),
+    ];
+    for (source, message, bytes, component, defect) in cases {
+        let program = program(source);
+        let direct = program.direct().unwrap().unwrap();
+        let malformed = direct.malformed(message, &bytes).expect(component);
+        assert_eq!(
+            (malformed.component.as_str(), &malformed.defect),
+            (component, &defect),
+            "{bytes:?}"
+        );
+        let run = on_both(&program, &[(message, &bytes)]);
+        let site = blocked_or_rejected(&run, 1);
+        assert_eq!(site.kind, AssertKind::Decode(message), "{bytes:?}");
+    }
+    let program = program(RECEIPT);
+    let direct = program.direct().unwrap().unwrap();
+    assert_eq!(direct.malformed(0, &[255, 255, 1]), None);
+    assert_eq!(
+        direct.malformed(0, &[1, 2, 2]).unwrap().to_string(),
+        "`Customer` rejects `receipt: Receipt` from `Shop`: `receipt.paid` is malformed: \
+         a `bool` is the byte 00 or 01, found 02"
+    );
 }
 
 #[test]
