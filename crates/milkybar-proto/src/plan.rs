@@ -1,14 +1,17 @@
 mod builtin;
 mod direct;
 mod dump;
+mod engine;
 mod flow;
 pub mod legacy;
 mod sequence;
 mod walk;
 
+use milkybar_core::ast;
 use milkybar_lang::integer::Integer;
 use milkybar_lang::ir::{self, BinOp, Expr, Place, Stmt, UnOp, expr_type};
 use milkybar_lang::preview::{self, BindingKind, Checked, Declaration, Protocol, SetupItem, group};
+use milkybar_lang::secrecy::Unreleased;
 use milkybar_lang::{Bits, Diagnostic, SourceMap, Span, Type, codes, pretty_type};
 
 use crate::{EntryKind, Origin, Ty};
@@ -25,6 +28,9 @@ pub struct Plan {
     pub types: Vec<Ty>,
     pub reprs: Vec<Repr>,
     pub flow: Flow,
+    /// What the analyzer of the protocol language reads, with every called function inlined.
+    pub engine_input: ast::Protocol,
+    pub warnings: Vec<Diagnostic>,
 }
 
 #[derive(Debug)]
@@ -135,6 +141,14 @@ impl Held {
     }
 }
 
+/// The value of a function that does nothing but return it.
+fn returned(function: &ir::FuncDef) -> Option<&Expr> {
+    match &function.body.stmts[..] {
+        [Stmt::Return { value, .. }] => value.as_ref(),
+        _ => None,
+    }
+}
+
 impl Plan {
     fn new(protocol: &Protocol, program: &ir::Program) -> Result<Self, Vec<Diagnostic>> {
         let Arranged {
@@ -143,13 +157,19 @@ impl Plan {
             reprs,
             origins,
         } = Self::arrange(protocol, program).map_err(|error| vec![error])?;
-        let flow = flow::track(program, &sequence, global.as_ref(), &reprs, &origins)?;
+        let declared = Unreleased::new(program);
+        let flow = flow::track(program, &declared, &sequence, global.as_ref(), &origins)
+            .map_err(|error| vec![error])?;
+        let engine::Checked { input, warnings } =
+            engine::check(protocol, program, &declared, &flow.assignments)?;
         Ok(Self {
             types: reprs.iter().map(Repr::storage).collect(),
             sequence,
             global,
             reprs,
             flow,
+            engine_input: input,
+            warnings,
         })
     }
 
@@ -291,12 +311,12 @@ impl Plan {
             return invalid("an action of the protocol is missing", start);
         }
         let origins: Vec<_> = self.flow.labels.iter().map(|l| l.origin).collect();
-        let global = self.global.as_ref();
-        match flow::track(&checked.program, s, global, &self.reprs, &origins) {
-            Ok(flow) if flow == self.flow => Ok(()),
-            Ok(_) => invalid("the labels do not match the bindings", start),
-            Err(mut refused) => Err(refused.remove(0)),
+        let program = &checked.program;
+        let declared = Unreleased::new(program);
+        if flow::track(program, &declared, s, self.global.as_ref(), &origins)? != self.flow {
+            return invalid("the labels do not match the bindings", start);
         }
+        Ok(())
     }
 }
 

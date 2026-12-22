@@ -5,7 +5,7 @@ use milkybar_lang::integer::Integer;
 use milkybar_lang::ir::{ByteOrder, FieldFn, Variant};
 use milkybar_lang::preview::{FIELD_DRAW_EXCESS, group};
 use milkybar_lang::wide::WideInt;
-use milkybar_lang::{Bits, IntType, REINTERPRET, ast, ir};
+use milkybar_lang::{Bits, IntType, Label, REINTERPRET, ast, ir};
 
 use super::{At, sized};
 use crate::encoding::{Encoding, MAX_DEPTH, MAX_LEN, MAX_PARTS};
@@ -85,19 +85,39 @@ impl Source<'_> {
 #[derive(Clone, Copy)]
 pub(super) enum Target<'a> {
     State(&'a [&'a str]),
-    Wire(&'a [&'a str]),
+    Wire {
+        path: &'a [&'a str],
+        reason: Option<&'a str>,
+    },
 }
 
 impl Target<'_> {
     fn element(self, at: At, index: Expr) -> Place {
-        let (Self::State(path) | Self::Wire(path)) = self;
+        let (Self::State(path) | Self::Wire { path, .. }) = self;
         at.element(path, index)
     }
 
     fn scratch(self) -> &'static str {
         match self {
             Self::State(_) => KEPT,
-            Self::Wire(_) => RAW,
+            Self::Wire { .. } => RAW,
+        }
+    }
+
+    fn release(self, at: At, value: Expr) -> Expr {
+        match self {
+            Self::Wire {
+                reason: Some(reason),
+                ..
+            } => at.declassify(value, reason),
+            Self::State(_) | Self::Wire { reason: None, .. } => value,
+        }
+    }
+
+    fn released(self) -> Self {
+        match self {
+            Self::State(_) => self,
+            Self::Wire { path, .. } => Self::Wire { path, reason: None },
         }
     }
 }
@@ -284,21 +304,6 @@ impl Repr {
         }
     }
 
-    pub(crate) fn has_length_at(&self, place: &ir::Place) -> bool {
-        self.part(place).is_some_and(|repr| repr.vector().is_some())
-    }
-
-    fn part(&self, place: &ir::Place) -> Option<&Self> {
-        match place {
-            ir::Place::Local { .. } => Some(self),
-            ir::Place::Index { base, .. } => self.part(base)?.element(),
-            ir::Place::Field { base, field, .. } => match self.part(base)? {
-                Self::Struct { fields, .. } => fields.get(*field).map(|(_, field)| field),
-                _ => None,
-            },
-        }
-    }
-
     pub(super) fn underlying(&self) -> &Self {
         match self {
             Self::Struct {
@@ -307,6 +312,18 @@ impl Repr {
                 ..
             } => fields[0].1.underlying(),
             _ => self,
+        }
+    }
+
+    pub(super) fn declares_secret(&self, program: &ir::Program) -> bool {
+        match self {
+            Self::Array(elem, _) => elem.declares_secret(program),
+            Self::Struct { name, fields, .. } => {
+                (program.structs.iter())
+                    .any(|def| def.name == *name && def.labels.contains(&Some(Label::Secret)))
+                    || (fields.iter()).any(|(_, field)| field.declares_secret(program))
+            }
+            _ => false,
         }
     }
 
@@ -641,6 +658,10 @@ impl Repr {
         offset: &Offset,
         stmts: &mut Vec<Stmt>,
     ) {
+        let value = match self {
+            Self::Array(..) | Self::Struct { .. } => value,
+            _ => to.release(at, value),
+        };
         match self {
             Self::Bool => {
                 let byte = at.cast(value, IntType::unsigned(Bits::B8));
@@ -665,7 +686,7 @@ impl Repr {
             Self::Int(bits) => {
                 let name = to.scratch();
                 let mut body = vec![at.declare(name, at.call(REINTERPRET.into(), value))];
-                Self::Uint(*bits).encode(at, at.path(&[name]), to, offset, &mut body);
+                Self::Uint(*bits).encode(at, at.path(&[name]), to.released(), offset, &mut body);
                 stmts.push(at.block(body));
             }
             Self::Wide(int) => {
@@ -673,7 +694,7 @@ impl Repr {
                 let (w, offset) = offset.each(WORD_LEN);
                 let word = at.index(raw, word_index(at, *int, &w));
                 let mut words = Vec::new();
-                Self::WORD.encode(at, word, to, &offset, &mut words);
+                Self::WORD.encode(at, word, to.released(), &offset, &mut words);
                 stmts.push(at.block(vec![
                     at.declare(raw, at.call(REINTERPRET.into(), value)),
                     at.each(&w, int.words() as usize, words),
@@ -694,7 +715,7 @@ impl Repr {
             Self::Point => {
                 let (len, encode) = match to {
                     Target::State(_) => (128, "store"),
-                    Target::Wire(_) => (32, "encode"),
+                    Target::Wire { .. } => (32, "encode"),
                 };
                 let bytes = at.call(group::item(encode), value);
                 stmts.push(encode_buffer(at, bytes, len, to, offset));

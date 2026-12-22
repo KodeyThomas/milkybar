@@ -1,6 +1,7 @@
 mod common;
 
 use common::session::{End, blocked_or_rejected, load, on_both, program, text};
+use milkybar_core::codes::SECRET_SENT;
 use milkybar_lang::module::std_file;
 use milkybar_lang::{InterpOptions, TrapKind, codes};
 use milkybar_lower::{DifferentialVerdict, InterpTestOutcome, run_tests_differential};
@@ -213,63 +214,188 @@ fn c163_a_wrong_count_rejects_before_the_receiver_computes() {
     }
 }
 
+fn secret_protocol(setup: &str, compute: &str, sends: &str) -> String {
+    format!(
+        "{HELPERS} protocol P {{ role A {{ {setup} public on: u8 = 5; }} role B {{}}
+           step s {{ A {{ let ok = true; let mut open: Vec<u8, 2> = with(Vec::empty(), on);
+               let mut slots: [Option<u8>; 2] = [Option::None; 2]; }} }}
+           step t {{ A {{ {compute} }} {sends} }} verify A {{ assert ok; }} }}"
+    )
+}
+
+fn found(source: &str) -> Vec<(&'static str, &str)> {
+    let errors = match load(source) {
+        Ok(program) => match program.direct() {
+            Ok(_) => Vec::new(),
+            Err(errors) => errors,
+        },
+        Err(rejected) => rejected.diagnostics,
+    };
+    (errors.iter())
+        .map(|d| (d.code, text(source, d.span)))
+        .collect()
+}
+
 #[test]
 fn e10_a_secret_vector_is_kept_and_neither_sent_nor_read_by_its_length() {
-    let protocol = |setup: &str, compute: &str, sent: &str| {
-        format!(
-            "{HELPERS} protocol P {{ role A {{ {setup} public on: u8 = 5; }} role B {{}}
-               step s {{ A {{ let ok = true; let mut open: Vec<u8, 2> = with(Vec::empty(), on); }} }}
-               step t {{ A {{ {compute} }} {sent} }} verify A {{ assert ok; }} }}"
-        )
-    };
-    let made = "let r = push(open, x);";
-    let kept = program(&protocol("secret x = random(u8);", made, ""));
-    let direct = kept.direct().unwrap().unwrap();
-    assert!(direct.lower(&Profile::default_profile()).is_ok());
-    for (compute, code) in [
-        ("open[0] = x;", codes::SECRET_INDEX),
-        ("open[x as u64] = 1;", codes::SECRET_INDEX),
-        ("let v = open[x as u64];", codes::SECRET_INDEX),
-        ("let v = get(open, x as u64);", codes::SECRET_IN_CALLEE),
-        ("let r = with(open, x);", codes::SECRET_IN_CALLEE),
-    ] {
-        let program = program(&protocol("secret x = random(u8);", compute, ""));
-        let errors = program.direct().map(|_| ()).expect_err(compute);
-        assert_eq!(errors[0].code, code, "{compute}: {errors:?}");
-    }
-    let stops = "which a check, a branch or a possible trap that depends on";
-    for (setup, source) in [
-        ("let x = random(u8);", "a draw"),
-        ("secret x = random(u8);", "a secret"),
-    ] {
-        for (compute, sent, reason) in [
-            (made, "r", "which depends on"),
-            ("let r = with(open, x);", "r", "which depends on"),
-            ("open[0] = x;", "open", "which depends on"),
-            ("open[0] = x; open[0] = 1; ", "ok", stops),
-            ("open[0] = x; let v = open[0];", "ok", stops),
-            ("open[x as u64] = 1;", "ok", stops),
-            ("let v = with(open, x);", "ok", stops),
-            ("let v = get(open, x as u64);", "ok", stops),
+    let draws = ["secret x = random(u8);", "nonce x = random(u8);"];
+    for setup in draws {
+        let kept = secret_protocol(setup, "let r = push(open, x);", "A -> B: ok;");
+        let kept = program(&kept);
+        let direct = kept.direct().unwrap().unwrap();
+        assert!(direct.lower(&Profile::default_profile()).is_ok());
+        for (compute, sent, refused) in [
+            ("open[0] = x;", "open", &[(codes::SECRET_INDEX, "0")][..]),
+            (
+                "open[0] = x; open[0] = 1;",
+                "open",
+                &[(codes::SECRET_INDEX, "0"); 2],
+            ),
+            (
+                "open[0] = x; let v = open[0];",
+                "v",
+                &[(codes::SECRET_INDEX, "0"), (codes::SECRET_INDEX, "open")],
+            ),
+            (
+                "open[x as u64] = 1;",
+                "open",
+                &[(codes::SECRET_INDEX, "x as u64")],
+            ),
+            (
+                "let v = open[x as u64];",
+                "v",
+                &[(codes::SECRET_INDEX, "x as u64")],
+            ),
+            (
+                "let v = get(open, x as u64);",
+                "v",
+                &[(codes::SECRET_IN_CALLEE, "get(open, x as u64)")],
+            ),
+            (
+                "let v = with(open, x);",
+                "v",
+                &[(codes::SECRET_IN_CALLEE, "with(open, x)")],
+            ),
         ] {
-            let source_text = protocol(setup, compute, &format!("A -> B: {sent};"));
-            let errors = load(&source_text).expect_err(compute).diagnostics;
-            assert_eq!(errors[0].code, codes::UNSUPPORTED, "{compute}: {errors:?}");
-            let message = format!("sending `{sent}`, {reason} {source}");
-            assert!(
-                errors[0].message.starts_with(&message),
-                "{compute}: {errors:?}"
-            );
+            let source = secret_protocol(setup, compute, "A -> B: ok;");
+            assert_eq!(found(&source), refused, "{source}");
+            let source = secret_protocol(setup, compute, &format!("A -> B: {sent};"));
+            assert_eq!(found(&source), [(SECRET_SENT, sent)], "{source}");
+            let source = secret_protocol(setup, compute, &format!("reveal A -> B: {sent};"));
+            if setup.starts_with("secret") {
+                assert_eq!(found(&source), refused, "{source}");
+            }
         }
     }
-    let public = program(&protocol(
-        "",
-        "open[0] = 6; let v = open[0];",
-        "A -> B: open; A -> B: v;",
-    ));
-    let run = on_both(&public, &[]);
-    assert_eq!(run.sent(0), [0, 0, 0, 1, 6]);
-    assert_eq!(run.sent(1), [6]);
+    for (setup, compute) in [
+        ("", "open[0] = 6; let v = open[0];"),
+        ("let x = random(u8);", "open[0] = x; let v = open[0];"),
+    ] {
+        let public = program(&secret_protocol(setup, compute, "A -> B: open; A -> B: v;"));
+        if setup.is_empty() {
+            let run = on_both(&public, &[]);
+            assert_eq!(run.sent(0), [0, 0, 0, 1, 6]);
+            assert_eq!(run.sent(1), [6]);
+        }
+        assert!(public.direct().is_ok(), "{setup}");
+    }
+}
+
+#[test]
+fn e3_a_secret_length_and_a_secret_presence_need_a_release() {
+    let setup = "secret x: u8 = 7; secret hidden: Vec<u8, 2> = with(Vec::empty(), 7);
+        secret slot: Option<u8> = Option::None;";
+    for (compute, value, wire) in [
+        ("let same = on;", "hidden", &[0, 0, 0, 1, 7][..]),
+        ("let same = on;", "slot", &[0; 4]),
+        (
+            "let r = push(open, x);",
+            "r",
+            &[0, 0, 0, 0, 0, 0, 0, 2, 5, 7],
+        ),
+        ("let none = hidden == Vec::empty();", "none", &[0]),
+        ("let empty = slot == Option::None;", "empty", &[1]),
+        (
+            "slots[1] = Option::Some(x);",
+            "slots",
+            &[0, 0, 0, 0, 0, 0, 0, 1, 7],
+        ),
+        (
+            "slots[1] = Option::Some(x); let first = slots[0];",
+            "first",
+            &[0; 4],
+        ),
+        ("slots[1] = slot;", "slots", &[0; 8]),
+        (
+            "let rows = [open, hidden];",
+            "rows",
+            &[0, 0, 0, 1, 5, 0, 0, 0, 1, 7],
+        ),
+        (
+            "let some = Option::Some(hidden);",
+            "some",
+            &[0, 0, 0, 1, 0, 0, 0, 1, 7],
+        ),
+    ] {
+        let source = secret_protocol(setup, compute, &format!("A -> B: {value};"));
+        assert_eq!(found(&source), [(SECRET_SENT, value)], "{source}");
+        let source = secret_protocol(setup, compute, &format!("reveal A -> B: {value};"));
+        assert_eq!(on_both(&program(&source), &[]).sent(0), wire, "{source}");
+    }
+    for (compute, value, refused) in [
+        (
+            "let v = hidden[0];",
+            "v",
+            &[(codes::SECRET_INDEX, "hidden")][..],
+        ),
+        (
+            "let v = get(hidden, 0);",
+            "v",
+            &[(codes::SECRET_IN_CALLEE, "get(hidden, 0)")][..],
+        ),
+        (
+            "let v = push(hidden, 1);",
+            "v",
+            &[(codes::SECRET_IN_CALLEE, "push(hidden, 1)")][..],
+        ),
+        (
+            "let v = count(hidden);",
+            "v",
+            &[(codes::SECRET_IN_CALLEE, "count(hidden)")][..],
+        ),
+        (
+            "let v = match slot { Option::Some(n) => 1u8, Option::None => 0 };",
+            "v",
+            &[(codes::SECRET_BRANCH, "slot")][..],
+        ),
+        (
+            "let v = match push(open, x) { Result::Ok(ys) => 1u8, Result::Err(full) => 0 };",
+            "v",
+            &[(codes::SECRET_BRANCH, "push(open, x)")][..],
+        ),
+        (
+            "if slot == Option::None { slots[0] = Option::Some(1); }",
+            "slots",
+            &[(codes::SECRET_BRANCH, "slot == Option::None")][..],
+        ),
+        (
+            "if slot == Option::None { open = with(open, 1); }",
+            "open",
+            &[
+                (codes::SECRET_BRANCH, "slot == Option::None"),
+                (codes::SECRET_IN_CALLEE, "with(open, 1)"),
+            ][..],
+        ),
+    ] {
+        let source = secret_protocol(setup, compute, &format!("A -> B: {value};"));
+        assert_eq!(found(&source), [(SECRET_SENT, value)], "{source}");
+        for sends in ["A -> B: ok;", &format!("reveal A -> B: {value};")] {
+            let source = secret_protocol(setup, compute, sends);
+            let mut found = found(&source);
+            found.dedup();
+            assert_eq!(found, refused, "{source}");
+        }
+    }
 }
 
 #[test]

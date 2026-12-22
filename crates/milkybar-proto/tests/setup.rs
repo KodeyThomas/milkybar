@@ -268,9 +268,7 @@ fn h15_a_distinct_type_is_drawn_as_what_it_holds() {
 
     let sent = "type Id = distinct u16; protocol P { role A { secret id = random(Id); } role B {}
         step s { A { let on = true; } A -> B: id; } }";
-    let found = refusals(sent);
-    assert_eq!(found.len(), 1, "{found:?}");
-    assert!(found[0].1.starts_with("sending `id`"), "{found:?}");
+    refused(sent, "id");
 }
 
 #[test]
@@ -406,8 +404,38 @@ fn refusals(source: &str) -> Vec<(&'static str, String, Span)> {
         .collect()
 }
 
+const NEEDS_RELEASE: &str = "M0501";
+
+fn refused(source: &str, at: &str) {
+    let found = refusals(source);
+    let [(code, message, span)] = found.as_slice() else {
+        panic!("{source}: {found:?}");
+    };
+    assert_eq!(*code, NEEDS_RELEASE, "{source}: {message}");
+    assert_eq!(&source[span.start..span.end], at, "{source}: {message}");
+}
+
+fn leaks(source: &str) {
+    let found = program(source).direct().expect_err(source);
+    assert!(
+        found.iter().all(|d| codes::is_secrecy(d.code)),
+        "{source}: {found:?}"
+    );
+}
+
+fn sending(source: &str) -> Vec<u8> {
+    let program = program(source);
+    let direct = program.direct();
+    let direct = direct
+        .unwrap_or_else(|r| panic!("{source}: {r:?}"))
+        .unwrap();
+    (BYTES.into_iter())
+        .filter(|&byte| !transcript(&program, &direct, None, |_| byte).is_empty())
+        .collect()
+}
+
 #[test]
-fn a_value_that_depends_on_a_draw_or_a_secret_is_never_sent() {
+fn e3_a_value_that_depends_on_a_secret_needs_a_release_and_a_draw_is_sent() {
     let functions = "struct Pair { a: u8, b: bool } struct Deep { p: Pair, q: [u8; 2] }
         type Id = distinct u8;
         fn id(x: u8) -> u8 { return x; } fn first(x: u8, y: u8) -> u8 { return x; }
@@ -437,16 +465,16 @@ fn a_value_that_depends_on_a_draw_or_a_secret_is_never_sent() {
         ("", "let v = k as u16;"),
     ];
     let sources = [
-        "secret k = random(u8);",
-        "nonce k = random(u8);",
-        "let k = random(u8);",
-        "public k = random(u8);",
-        "secret k = 7u8;",
+        ("secret k = random(u8);", true),
+        ("nonce k = random(u8);", true),
+        ("let k = random(u8);", false),
+        ("public k = random(u8);", false),
+        ("secret k = 7u8;", true),
     ];
-    for source in sources {
+    for (source, secret) in sources {
         for (setup, step) in flows {
             for in_step in [false, true] {
-                let (body, step) = if in_step {
+                let (body, block) = if in_step {
                     if !setup.is_empty() {
                         continue;
                     }
@@ -456,25 +484,22 @@ fn a_value_that_depends_on_a_draw_or_a_secret_is_never_sent() {
                 };
                 let text = format!(
                     "{functions} protocol P {{ role A {{ {body} }} role B {{ }}
-                        step s {{ A {{ let on = true; {step} }} A -> B: v; }} }}"
+                        step s {{ A {{ let on = true; {block} }} A -> B: v; }} }}"
                 );
-                let found = refusals(&text);
-                let [(code, message, span)] = found.as_slice() else {
-                    panic!("{text}: {found:?}");
-                };
-                assert_eq!(*code, codes::UNSUPPORTED, "{text}: {message}");
-                assert!(message.starts_with("sending `v`"), "{message}");
-                assert!(
-                    span.start >= text.find("A -> B").unwrap(),
-                    "{text}: {span:?}"
-                );
+                let constant = ["let v = first(1, k);", "let v = zero(k);"].contains(&step);
+                if secret && !constant {
+                    refused(&text, "v");
+                } else {
+                    let (session, _) = run(&text);
+                    assert!(session.sent[0].is_some(), "{text}");
+                }
             }
         }
     }
 }
 
 #[test]
-fn an_imported_draw_is_not_sent_on() {
+fn an_imported_draw_is_sent_on() {
     for (owner, value) in [
         ("public x = random(u8);", "x"),
         ("let d = random(u8); public x = d;", "x"),
@@ -484,57 +509,61 @@ fn an_imported_draw_is_not_sent_on() {
             "protocol P {{ role A {{ {owner} }} role B {{ knows A.x; }}
                 step s {{ B {{ let v = {value}; }} B -> A: v; }} }}"
         );
-        let found = refusals(&source);
-        assert_eq!(found.len(), 1, "{source}: {found:?}");
-        assert_eq!(found[0].0, codes::UNSUPPORTED, "{found:?}");
+        let (session, _) = run(&source);
+        let [Some(imported), Some(sent)] = &session.sent[..] else {
+            panic!("{source}: {:?}", session.sent);
+        };
+        let changed = u8::from(value != "x");
+        assert_eq!(sent[..], [imported[0] ^ changed], "{source}");
     }
 }
 
 #[test]
-fn a_send_after_a_check_of_a_draw_or_a_secret_is_refused() {
-    for (setup, step) in [
-        ("secret k = random(u8);", "assert k == 1;"),
-        ("let k = random(u8);", "assert k == 1;"),
-        ("let k = random(u8);", "let t = 200u8 + k;"),
-        ("let k = random(u8);", "let t = [1u8, 2][k & 1];"),
-        ("let k = random(u8); let t = 1 / k;", ""),
-        ("let k = random(u16);", "let t = k as u8;"),
-        ("let k = random(i16);", "let t = -k;"),
-        ("let k = random(i16);", "let t = k / -1;"),
-        ("let k = random(i8);", "let t = k as u256;"),
+fn e3_a_check_of_a_draw_or_a_secret_permits_a_later_send() {
+    for (setup, step, passes) in [
+        ("secret k = random(u8);", "assert k == 1;", &[1][..]),
+        ("let k = random(u8);", "assert k == 1;", &[1]),
+        ("let k = random(u8);", "let t = 200u8 + k;", &SMALL),
+        ("let k = random(u8);", "let t = [1u8, 2][k & 1];", &BYTES),
+        ("let k = random(u8); let t = 1 / k;", "", &BYTES[1..]),
+        ("let k = random(u16);", "let t = k as u8;", &[0]),
+        ("let k = random(i16);", "let t = -k;", &BYTES),
+        ("let k = random(i16);", "let t = k / -1;", &BYTES),
+        ("let k = random(i8);", "let t = k as u256;", &SMALL),
         (
             "let k = random(u8); secret s = random(u8);",
             "let t = (200u8 + k) ^ s;",
+            &SMALL,
         ),
-        ("secret k = 1u8;", "let t = true || k == 1; assert t;"),
+        (
+            "secret k = 1u8;",
+            "let t = true || k == 1; assert t;",
+            &BYTES,
+        ),
     ] {
         let source = format!(
             "protocol P {{ role A {{ {setup} }} role B {{ }}
                 step s {{ A {{ let on = true; {step} }} A -> B: on; }} }}"
         );
-        let found = refusals(&source);
-        assert_eq!(found.len(), 1, "{source}: {found:?}");
-        assert_eq!(found[0].0, codes::UNSUPPORTED, "{source}: {found:?}");
-        assert!(
-            found[0].1.starts_with("sending `on`, which a check"),
-            "{found:?}"
-        );
+        assert_eq!(sending(&source), passes, "{source}");
     }
 }
 
 #[test]
 fn a_public_binding_never_holds_a_secret() {
-    for (setup, step) in [
-        ("secret k = random(u8); public p = k;", ""),
-        ("nonce k = random(u8); let m = k; public p = m == 1;", ""),
-        ("secret k = 1u8;", "public p = [k, 2];"),
+    for (setup, step, value) in [
+        ("secret k = random(u8); public p = k;", "", "k"),
+        (
+            "nonce k = random(u8); let m = k; public p = m == 1;",
+            "",
+            "m == 1",
+        ),
+        ("secret k = 1u8;", "public p = [k, 2];", "[k, 2]"),
     ] {
         let source = format!(
             "protocol P {{ role A {{ {setup} }} role B {{ }} step s {{ A {{ let on = true; {step} }} }} }}"
         );
-        let found = refusals(&source);
-        assert_eq!(found.len(), 1, "{source}: {found:?}");
-        assert_eq!(found[0].0, codes::SECRET_TO_PUBLIC, "{found:?}");
+        refused(&source, value);
     }
 }
 
@@ -597,7 +626,7 @@ fn a_field_value_carries_the_draw_or_secret_it_came_from() {
                verify A {{ assert x * x == pow(x, 2); }} }}"
         )
     };
-    for label in ["let", "secret"] {
+    for (label, secret) in [("let", false), ("secret", true)] {
         for step in [
             "let v = x;",
             "let v = -x;",
@@ -606,28 +635,19 @@ fn a_field_value_carries_the_draw_or_secret_it_came_from() {
             "let v = F::from_u256(k).ok;",
             "let v = pow(F::reduce(3), k);",
         ] {
-            let found = refusals(&source(label, step, "A -> B: v;"));
-            assert_eq!(found.len(), 1, "{label} {step}: {found:?}");
-            assert_eq!(found[0].0, codes::UNSUPPORTED, "{label} {step}: {found:?}");
-            assert!(found[0].1.starts_with("sending `v`"), "{found:?}");
+            let text = source(label, step, "A -> B: v;");
+            if secret {
+                refused(&text, "v");
+            } else {
+                assert!(run(&text).0.sent[0].is_some(), "{text}");
+            }
         }
         for step in ["let t = inv(x);", "let t = 1 / x;"] {
-            match load(&source(label, step, "A -> B: on;")) {
-                Err(rejected) => {
-                    let [found] = rejected.diagnostics.as_slice() else {
-                        panic!("{label} {step}: {:?}", rejected.diagnostics);
-                    };
-                    assert_eq!(found.code, codes::UNSUPPORTED, "{found:?}");
-                    assert!(
-                        found.message.starts_with("sending `on`, which a check"),
-                        "{found:?}"
-                    );
-                }
-                Ok(program) => {
-                    assert_eq!(label, "secret", "{step}");
-                    let found = program.direct().expect_err(step);
-                    assert!(found.iter().all(|d| codes::is_secrecy(d.code)), "{found:?}");
-                }
+            let text = source(label, step, "A -> B: on;");
+            if secret {
+                leaks(&text);
+            } else {
+                assert_eq!(sending(&text), BYTES[1..], "{text}");
             }
         }
         let (session, taken) = run(&source(label, "let y = x + 1;", "A -> B: on;"));
@@ -642,12 +662,9 @@ fn a_field_value_carries_the_draw_or_secret_it_came_from() {
         .fold(0, |x, b| (256 * x + u32::from(*b)) % 97);
     let state = session.states[0].as_ref().unwrap();
     assert_eq!(state.last().copied().map(u32::from), Some(drawn));
-    for send in ["A -> B: f;", "A -> B: on;"] {
-        let step = "let f = random(F); let t = 1 / f;";
-        let found = refusals(&source("let", step, send));
-        assert_eq!(found.len(), 1, "{found:?}");
-        assert_eq!(found[0].0, codes::UNSUPPORTED, "{found:?}");
-        assert!(found[0].1.starts_with("sending `"), "{found:?}");
+    for send in ["A -> B: f;", "A -> B: t;"] {
+        let text = source("let", "let f = random(F); let t = 1 / f;", send);
+        assert!(run(&text).0.sent[0].is_some(), "{text}");
     }
 }
 
@@ -712,7 +729,7 @@ fn step(holder: &str, body: &str, sent: &str) -> String {
 }
 
 #[test]
-fn x4_an_assigned_draw_or_secret_is_never_sent() {
+fn x4_an_assigned_secret_needs_a_release_and_an_assigned_draw_is_sent() {
     let mut nested = "v = w; w = k;".to_string();
     for _ in 0..60 {
         nested = format!("for i in 0..1 {{ {nested} }}");
@@ -756,66 +773,58 @@ fn x4_an_assigned_draw_or_secret_is_never_sent() {
     for holder in HOLDERS {
         for (body, sent) in flows {
             let text = step(holder, body, sent);
-            let found = refusals(&text);
-            let [(code, message, span)] = found.as_slice() else {
-                panic!("{text}: {found:?}");
-            };
-            assert_eq!(*code, codes::UNSUPPORTED, "{text}: {message}");
-            assert!(
-                message.starts_with(&format!("sending `{sent}`, which depends on")),
-                "{message}"
-            );
-            assert_eq!(&text[span.start..span.end], sent, "{text}");
+            if holder == HOLDERS[1] {
+                refused(&text, sent);
+            } else {
+                assert!(run(&text).0.sent[0].is_some(), "{text}");
+            }
         }
     }
 }
 
 #[test]
-fn e1_a_nested_check_or_trap_that_depends_on_a_draw_or_a_secret_stops_later_sends() {
-    for holder in HOLDERS {
-        for body in [
-            "{ assert k == 1; }",
-            "if on { assert k == 1; }",
-            "for i in 0..2u8 { assert k == i; }",
-            "for i in 0..2 { assert w == 0; w = k; }",
-            "if k == 1 { assert on; }",
-            "if k == 1 { check(3); }",
-            "if k == 1 { let t = 1 / zero; }",
-            "if k == 1 { let t = zero - 1; }",
-            "if k == 1 { let t = xs[zero]; }",
-            "if k == 1 { xs[zero] = 1; }",
-            "if k == 1 { for i in 0..2 { w = 1; } }",
-            "if k == 1 && 1 / zero == 1 {}",
-            "let t = k == 1 || 1 / zero == 1;",
-            "for i in 0..k {}",
-            "if k == 1 { w = 1; }",
-            "if k == 1 { let mut t = w; t = 2; w = t ^ 1; }",
-            "if on && k == 1 {}",
-            "let t = k == 1 && on;",
-        ] {
+fn e1_a_nested_check_or_trap_withholds_only_the_sends_it_prevents() {
+    let not_one = &[0, 2, 3, 7, 0x80, 0xff];
+    for (body, passes) in [
+        ("{ assert k == 1; }", &[1][..]),
+        ("if on { assert k == 1; }", &[1]),
+        ("for i in 0..2u8 { assert k == i; }", &[]),
+        ("for i in 0..2 { assert w == 0; w = k; }", &[0]),
+    ] {
+        for holder in HOLDERS {
             let text = step(holder, body, "on");
-            let found = refusals(&text);
-            assert_eq!(found.len(), 1, "{text}: {found:?}");
-            assert_eq!(found[0].0, codes::UNSUPPORTED, "{text}: {found:?}");
-            assert!(
-                found[0].1.starts_with("sending `on`, which a check"),
-                "{text}: {found:?}"
-            );
+            assert_eq!(sending(&text), passes, "{text}");
         }
     }
-    for body in [
-        "{ let t = 200 + k; }",
-        "if on { let t = 1 / k; }",
-        "xs[k] = 1;",
-        "for i in 0..2 { w = 200 + w; w = k; }",
-        "check(k);",
+    for (body, passes) in [
+        ("if k == 1 { assert on; }", &BYTES[..]),
+        ("if k == 1 { check(3); }", &BYTES),
+        ("if k == 1 { let t = 1 / zero; }", not_one),
+        ("if k == 1 { let t = zero - 1; }", not_one),
+        ("if k == 1 { let t = xs[zero]; }", &BYTES),
+        ("if k == 1 { xs[zero] = 1; }", &BYTES),
+        ("if k == 1 { for i in 0..2 { w = 1; } }", &BYTES),
+        ("if k == 1 && 1 / zero == 1 {}", not_one),
+        ("let t = k == 1 || 1 / zero == 1;", &[1]),
+        ("for i in 0..k {}", &BYTES),
+        ("if k == 1 { w = 1; }", &BYTES),
+        ("if k == 1 { let mut t = w; t = 2; w = t ^ 1; }", &BYTES),
+        ("if on && k == 1 {}", &BYTES),
+        ("let t = k == 1 && on;", &BYTES),
     ] {
-        let found = refusals(&step(HOLDERS[0], body, "on"));
-        assert_eq!(found.len(), 1, "{body}: {found:?}");
-        assert!(
-            found[0].1.starts_with("sending `on`, which a check"),
-            "{body}: {found:?}"
-        );
+        let text = step(HOLDERS[0], body, "on");
+        assert_eq!(sending(&text), passes, "{text}");
+        leaks(&step(HOLDERS[1], body, "on"));
+    }
+    for (body, passes) in [
+        ("{ let t = 200 + k; }", &SMALL[..]),
+        ("if on { let t = 1 / k; }", &BYTES[1..]),
+        ("xs[k] = 1;", &[0, 1, 2, 3]),
+        ("for i in 0..2 { w = 200 + w; w = k; }", &SMALL),
+        ("check(k);", &SMALL),
+    ] {
+        let text = step(HOLDERS[0], body, "on");
+        assert_eq!(sending(&text), passes, "{text}");
     }
 }
 
@@ -934,15 +943,7 @@ fn r4_a_label_applies_to_every_entry_of_the_session() {
     }
     let sent = source(HOLDERS[0], "A -> B: x;");
     assert_eq!(run(&sent).0.accepted, [true, false]);
-    let found = refusals(&source(HOLDERS[1], "A -> B: x;"));
-    assert_eq!(found.len(), 1, "{found:?}");
-    assert_eq!(found[0].0, codes::UNSUPPORTED);
-    assert!(
-        found[0]
-            .1
-            .starts_with("sending `x`, which depends on a secret"),
-        "{found:?}"
-    );
+    refused(&source(HOLDERS[1], "A -> B: x;"), "x");
 }
 
 const LIBRARY: &str = "struct Pair { a: u8, b: u8 }
@@ -951,20 +952,6 @@ const LIBRARY: &str = "struct Pair { a: u8, b: u8 }
 
 fn session(body: &str) -> String {
     format!("{LIBRARY} protocol P {{ {body} }}")
-}
-
-fn prevented(body: &str) {
-    let text = session(body);
-    let found = refusals(&text);
-    let [(code, message, span)] = found.as_slice() else {
-        panic!("{text}: {found:?}");
-    };
-    assert_eq!(*code, codes::UNSUPPORTED, "{text}: {message}");
-    assert!(
-        message.starts_with("sending `x`, which a check, a branch or a possible trap"),
-        "{text}: {message}"
-    );
-    assert_eq!(&text[span.start..span.end], "x", "{text}");
 }
 
 fn sends_x(body: &str) {
@@ -989,19 +976,25 @@ fn v1_a_check_or_trap_later_in_the_entry_withholds_its_sends() {
         )
     };
     for holder in HOLDERS {
-        for body in [
-            "assert k & 1 == 0;",
-            "if k == 1 { assert one == 1; }",
-            "let t = even(k);",
+        for (body, passes) in [
+            ("assert k & 1 == 0;", &EVEN[..]),
+            ("if k == 1 { assert one == 1; }", &BYTES),
+            ("let t = even(k);", &EVEN),
         ] {
-            prevented(&late(holder, body, ""));
+            let text = session(&late(holder, body, ""));
+            if holder == HOLDERS[0] || body.starts_with("assert") {
+                assert_eq!(sending(&text), passes, "{text}");
+            } else {
+                leaks(&text);
+            }
         }
         sends_x(&late(holder, "assert k & 1 == 0;", "} step t {"));
         for body in ["assert one == 1;", "let t = 10 / one;", "let t = k ^ one;"] {
             sends_x(&late(holder, body, ""));
         }
     }
-    prevented(&late(HOLDERS[0], "let t = 10 / (k & 1);", ""));
+    let divides = session(&late(HOLDERS[0], "let t = 10 / (k & 1);", ""));
+    assert_eq!(sending(&divides), ODD);
     for body in [
         "let t = 10 / (k & 1);",
         "if k == 1 { assert one == 1; }",
@@ -1023,7 +1016,7 @@ fn v1_a_failed_public_check_withholds_the_sends_of_its_entry() {
 }
 
 #[test]
-fn v4_a_role_that_may_stop_the_run_withholds_the_sends_of_every_role() {
+fn v4_a_role_that_stops_the_run_withholds_the_sends_of_every_role() {
     let other = |holder: &str, body: &str| {
         let roles = format!("role A {{ {holder} }} role B {{ }} role C {{ }}");
         let check = format!("A {{ let zero = 0u8; {body} }}");
@@ -1035,24 +1028,34 @@ fn v4_a_role_that_may_stop_the_run_withholds_the_sends_of_every_role() {
         )
     };
     for holder in HOLDERS {
-        for body in [
-            "assert k & 1 == 0; let y = 10 / zero;",
-            "assert k & 1 == 0; { let t = [0u8; 4000000]; }",
-            "assert k & 1 == 0;",
-            "if k == 1 { let y = 10 / zero; }",
-            "let y = even(k);",
+        for (body, passes) in [
+            ("assert k & 1 == 0; let y = 10 / zero;", &ODD[..]),
+            ("assert k & 1 == 0; { let t = [0u8; 4000000]; }", &ODD),
+            ("assert k & 1 == 0;", &BYTES),
+            (
+                "if k == 1 { let y = 10 / zero; }",
+                &[0, 2, 3, 7, 0x80, 0xff],
+            ),
+            ("let y = even(k);", &BYTES),
         ] {
             let (same_step, later, earlier) = other(holder, body);
-            prevented(&same_step);
-            prevented(&later);
+            let checked = [same_step, later].map(|body| session(&body));
             if holder == HOLDERS[0] || body.starts_with("assert") {
+                for text in checked {
+                    assert_eq!(sending(&text), passes, "{text}");
+                }
                 sends_x(&earlier);
+            } else {
+                for text in checked {
+                    leaks(&text);
+                }
             }
         }
         sends_x(&other(holder, "let y = 10 / (zero | 1);").1);
         sends_x(&other(holder, "assert zero == 0; let t = k ^ 1;").1);
     }
-    prevented(&other(HOLDERS[0], "let y = 10 / (k & 1);").1);
+    let divides = session(&other(HOLDERS[0], "let y = 10 / (k & 1);").1);
+    assert_eq!(sending(&divides), ODD);
 }
 
 #[test]
@@ -1064,8 +1067,16 @@ fn v4_a_blocked_import_withholds_the_sends_of_the_importer() {
              step s {{ B -> C: x; }}"
         )
     };
+    let blocks = |holder: &str, body: &str| {
+        let text = session(body);
+        if holder == HOLDERS[0] {
+            assert_eq!(sending(&text), EVEN, "{text}");
+        } else {
+            leaks(&text);
+        }
+    };
     for holder in HOLDERS {
-        prevented(&import(holder, "let ok = even(k);"));
+        blocks(holder, &import(holder, "let ok = even(k);"));
         sends_x(&import(holder, "let ok = even(100);"));
         let forwards = |check: &str| {
             format!(
@@ -1075,7 +1086,7 @@ fn v4_a_blocked_import_withholds_the_sends_of_the_importer() {
                  step s {{ C -> A: x; }}"
             )
         };
-        prevented(&forwards("let ok = even(k);"));
+        blocks(holder, &forwards("let ok = even(k);"));
         sends_x(&forwards(""));
     }
 }
@@ -1088,16 +1099,28 @@ fn e10_a_draw_stored_beside_a_secret_still_decides_a_trap() {
              role B {{ }} step s {{ A {{ let x = 7u8; let r64 = 1u64; {body} }} A -> B: x; }}"
         )
     };
-    for body in [
-        "{ let p = Pair { a: r, b: k }; let y = even(p.a); }",
-        "let p = Pair { a: r, b: k }; let y = 10 / (p.a & 1);",
-        "{ let p = Pair { a: r & 1, b: k }; let mut a = [0u8; 1]; a[p.a] = 1; }",
-        "{ let n = r & (len(ks) as u8); let y = 10 / n; }",
-        "{ let y = 10 / (r & 1); }",
-        "{ let y = 10 / (r & (len(ks) as u8)); }",
+    for (body, passes) in [
+        (
+            "{ let p = Pair { a: r, b: k }; let y = even(p.a); }",
+            &EVEN[..],
+        ),
+        (
+            "{ let p = Pair { a: r & 1, b: k }; let mut a = [0u8; 1]; a[p.a] = 1; }",
+            &EVEN,
+        ),
+        (
+            "{ let n = r & (len(ks) as u8); let y = 10 / n; }",
+            &[7, 0xff],
+        ),
+        ("{ let y = 10 / (r & 1); }", &ODD),
+        ("{ let y = 10 / (r & (len(ks) as u8)); }", &[7, 0xff]),
     ] {
-        prevented(&beside(body));
+        let text = session(&beside(body));
+        assert_eq!(sending(&text), passes, "{text}");
     }
+    leaks(&session(&beside(
+        "let p = Pair { a: r, b: k }; let y = 10 / (p.a & 1);",
+    )));
     for body in [
         "let p = Pair { a: r, b: k }; let y = p.a ^ 1;",
         "let p = Pair { a: 2, b: k }; let y = p.b ^ r;",
@@ -1108,7 +1131,7 @@ fn e10_a_draw_stored_beside_a_secret_still_decides_a_trap() {
 }
 
 #[test]
-fn v2_a_branch_that_spends_gas_withholds_later_sends() {
+fn v2_a_branch_on_a_draw_permits_later_sends_and_one_on_a_secret_leaks() {
     let branch = |holder: &str, body: &str| {
         format!(
             "role A {{ {holder} }} role B {{ }} step s {{ A {{ let x = 7u8; let on = true;
@@ -1121,7 +1144,11 @@ fn v2_a_branch_that_spends_gas_withholds_later_sends() {
             "if k == 1 {}",
             "let t = k == 1 || on;",
         ] {
-            prevented(&branch(holder, body));
+            if holder == HOLDERS[0] {
+                sends_x(&branch(holder, body));
+            } else {
+                leaks(&session(&branch(holder, body)));
+            }
         }
         for body in [
             "for i in 0u64..9 { if on { w = w ^ k; } }",
@@ -1241,15 +1268,23 @@ fn transcript(
 }
 
 const BYTES: [u8; 7] = [0, 1, 2, 3, 7, 0x80, 0xff];
+const SMALL: [u8; 5] = [0, 1, 2, 3, 7];
+const EVEN: [u8; 3] = [0, 2, 0x80];
+const ODD: [u8; 4] = [1, 3, 7, 0xff];
+
+enum Outcome {
+    Sent,
+    Refused,
+    Leaks,
+}
 
 #[test]
-fn an_accepted_protocol_sends_the_same_bytes_for_every_draw() {
+fn an_accepted_protocol_sends_the_same_bytes_for_every_secret_draw() {
     let mut source = Source {
         rng: Sha256CtrDrbg::new(SEED),
         traps: false,
     };
-    let mut accepted = [0; 2];
-    let mut refused = [0; 2];
+    let mut outcomes = [[0; 3]; 2];
     for _ in 0..2000 {
         source.traps = !source.traps;
         let text = format!(
@@ -1263,47 +1298,57 @@ fn an_accepted_protocol_sends_the_same_bytes_for_every_draw() {
             source.statements(1),
         );
         for (kind, holder) in HOLDERS.iter().enumerate() {
-            match sends_the_same(&text.replace("HOLDER", holder), kind == 1) {
-                Some(true) => accepted[kind] += 1,
-                Some(false) => refused[kind] += 1,
-                None => {}
-            }
+            let outcome = sends_the_same(&text.replace("HOLDER", holder));
+            outcomes[kind][outcome as usize] += 1;
         }
     }
-    let enough = accepted.iter().chain(&refused).all(|&n| n > 100);
-    assert!(enough, "{accepted:?} {refused:?}");
+    let [drawn, [sent, refused, _]] = outcomes;
+    assert_eq!(drawn, [2000, 0, 0]);
+    assert!(sent > 100 && refused > 100, "{outcomes:?}");
 }
 
-fn sends_the_same(text: &str, secrets: bool) -> Option<bool> {
+fn sends_the_same(text: &str) -> Outcome {
     let program = match load(text) {
         Ok(program) => program,
         Err(rejected) => {
             for found in &rejected.diagnostics {
-                assert_eq!(found.code, codes::UNSUPPORTED, "{text}: {found:?}");
+                assert_eq!(found.code, NEEDS_RELEASE, "{text}: {found:?}");
             }
-            return Some(false);
+            return Outcome::Refused;
         }
     };
     let direct = match program.direct() {
         Ok(direct) => direct.unwrap(),
         Err(rejected) => {
-            assert!(secrets, "{text}: {rejected:?}");
             let secrecy = rejected.iter().all(|d| codes::is_secrecy(d.code));
             assert!(secrecy, "{text}: {rejected:?}");
-            return None;
+            return Outcome::Leaks;
         }
     };
+    let plan = program.plan().unwrap();
+    let secret: Vec<_> = (plan.sequence.draws.iter())
+        .map(|&binding| plan.flow.labels[binding].secret)
+        .collect();
+    if !secret.contains(&true) {
+        return Outcome::Sent;
+    }
     for fuel in [None, Some(60), Some(120), Some(240)] {
-        let expected = transcript(&program, &direct, fuel, |_| 0);
-        for a in BYTES {
-            for b in [0, 1, 0xff] {
-                let byte = |draw| if draw == 0 { a } else { b };
-                let found = transcript(&program, &direct, fuel, byte);
-                assert_eq!(found, expected, "{fuel:?} {a} {b}: {text}");
+        for open in [0, 1, 0xff] {
+            let sent = |hidden: u8| {
+                let byte = |draw: usize| if secret[draw] { hidden } else { open };
+                transcript(&program, &direct, fuel, byte)
+            };
+            let expected = sent(0);
+            for hidden in BYTES {
+                for (id, bytes) in sent(hidden) {
+                    if let Some((_, other)) = expected.iter().find(|(other, _)| *other == id) {
+                        assert_eq!(bytes, *other, "{fuel:?} {open} {hidden} {id}: {text}");
+                    }
+                }
             }
         }
     }
-    Some(true)
+    Outcome::Sent
 }
 
 impl Source {
@@ -1447,25 +1492,22 @@ impl Source {
 }
 
 #[test]
-fn v1_accepted_roles_send_the_same_messages_for_every_draw() {
+fn v1_accepted_roles_send_the_same_messages_for_every_secret_draw() {
     let mut source = Source {
         rng: Sha256CtrDrbg::new([0x17; 32]),
         traps: true,
     };
-    let mut accepted = [0; 2];
-    let mut refused = [0; 2];
+    let mut outcomes = [[0; 3]; 2];
     for _ in 0..3000 {
         let text = source.session();
         for (kind, holder) in HOLDERS.iter().enumerate() {
-            match sends_the_same(&text.replace("HOLDER", holder), kind == 1) {
-                Some(true) => accepted[kind] += 1,
-                Some(false) => refused[kind] += 1,
-                None => {}
-            }
+            let outcome = sends_the_same(&text.replace("HOLDER", holder));
+            outcomes[kind][outcome as usize] += 1;
         }
     }
-    let enough = accepted.iter().chain(&refused).all(|&n| n > 100);
-    assert!(enough, "{accepted:?} {refused:?}");
+    let [drawn, [sent, refused, leaks]] = outcomes;
+    assert_eq!(drawn, [3000, 0, 0]);
+    assert!(sent > 100 && refused == 0 && leaks > 100, "{outcomes:?}");
 }
 
 #[test]

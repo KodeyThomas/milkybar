@@ -505,6 +505,19 @@ impl Parser<'_> {
     fn expression(&mut self, e: scan::Expr) -> Result<Expr, Diagnostic> {
         let at = span(e.span);
         self.mark_expression(&e);
+        if self.in_protocol
+            && let ExprKind::Call {
+                name,
+                type_args,
+                args,
+            } = &e.kind
+            && name == "random"
+            && type_args.is_empty()
+            && let [ty] = &args[..]
+            && !self.declares("fn", "random")
+        {
+            return self.misplaced_draw(ty.span.start, at);
+        }
         let mut boxed = |e: Box<scan::Expr>| self.expression(*e).map(Box::new);
         Ok(match e.kind {
             ExprKind::Bool(value) => Expr::Bool { value, span: at },
@@ -1302,8 +1315,7 @@ impl Parser<'_> {
 
     fn action(&mut self, roles: &[Role]) -> Result<Action<Stmt, Type>, Diagnostic> {
         let start = self.span();
-        let reveal = self.reveals();
-        self.pos += usize::from(reveal);
+        let reveal = self.reveals() && self.word("reveal");
         let role = self.role(roles)?;
         if reveal || *self.kind() == TokenKind::Arrow {
             self.expect(&TokenKind::Arrow, "`->`")?;
@@ -1312,9 +1324,6 @@ impl Parser<'_> {
             let (name, span) = self.name("a binding to send")?;
             self.expect(&TokenKind::Semicolon, "`;`")?;
             let extent = start.merge(self.previous());
-            if reveal {
-                self.module.unsupported.push(unsupported("`reveal`", start));
-            }
             return Ok(Action::Send(Send {
                 reveal,
                 from: role,

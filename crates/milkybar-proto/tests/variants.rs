@@ -1,6 +1,7 @@
 mod common;
 
 use common::session::{End, blocked_or_rejected, load, on_both, program, text};
+use milkybar_core::codes::SECRET_SENT;
 use milkybar_lang::{TrapKind, codes};
 use milkybar_proto::AssertKind;
 use milkybar_proto::encoding::Defect;
@@ -218,74 +219,50 @@ fn nested_matches_keep_their_own_bindings() {
 }
 
 #[test]
-fn e10_a_match_on_a_draw_or_a_secret_is_refused_like_an_if() {
+fn e10_a_match_on_a_secret_is_refused_like_an_if_and_one_on_a_draw_is_not() {
     let protocol = |setup: &str, body: &str, sent: &str| {
         format!(
             "enum Opt {{ Some(u8), None }}
              protocol P {{ role A {{ {setup} public y: u8 = 5; }} role B {{}}
-               step s {{ A {{ let ok = true; let on = Opt::Some(y); {body} }} A -> B: {sent}; }} }}"
+               step s {{ A {{ let ok = true; let on = Opt::Some(y); let d = Opt::Some(x); {body} }}
+                 {sent}; }} }}"
         )
     };
     let draw = "let x = random(u8);";
-    let secret = "secret x = random(u8);";
-    let made = "let d = Opt::Some(x);";
-    let stops = "which a check, a branch or a possible trap that depends on";
-    for (setup, source) in [(draw, "a draw"), (secret, "a secret")] {
-        load(&protocol(setup, made, "ok")).unwrap();
-        load(&protocol(
-            setup,
-            "let r = match on { Opt::Some(n) => n, Opt::None => 1 };",
-            "r",
-        ))
-        .unwrap();
-        for (body, sent, reason, site) in [
-            (
-                "let r = match d { Opt::Some(n) => 1u8, Opt::None => 2 };",
-                "ok",
-                stops,
-                Some("d"),
-            ),
-            (
-                "if d == Opt::None { let r = 1u8; }",
-                "ok",
-                stops,
-                Some("d == Opt::None"),
-            ),
-            (
-                "let r = match on { Opt::Some(n) => n / x, Opt::None => 2 };",
-                "ok",
-                stops,
-                Some("n / x"),
-            ),
-            (
-                "let r = match on { Opt::Some(n) => n, Opt::None => x };",
-                "r",
-                "which depends on",
-                None,
-            ),
-            (
-                "let r = match d { Opt::Some(n) => 1u8, Opt::None => 2 };",
-                "r",
-                "which depends on",
-                None,
-            ),
-            (
-                "let r = match d { Opt::Some(n) => n, Opt::None => 2 };",
-                "r",
-                "which depends on",
-                None,
-            ),
+    let of_d = "let r = match d { Opt::Some(n) => 1u8, Opt::None => 2 };";
+    let payload = "let r = match d { Opt::Some(n) => n, Opt::None => 2 };";
+    let arm = "let r = match on { Opt::Some(n) => n, Opt::None => x };";
+    let clean = "let r = match on { Opt::Some(n) => n, Opt::None => 1 };";
+    let test = "if d == Opt::None { let r = 1u8; }";
+    let division = "let r = match on { Opt::Some(n) => n / x, Opt::None => 2 };";
+    let direct = |source: &str| load(source).expect(source).direct().map(|_| ());
+    for body in [of_d, payload, arm, clean, division] {
+        assert_eq!(direct(&protocol(draw, body, "A -> B: r")), Ok(()), "{body}");
+    }
+    assert_eq!(direct(&protocol(draw, test, "A -> B: ok")), Ok(()));
+    for setup in ["secret x = random(u8);", "nonce x = random(u8);"] {
+        assert_eq!(direct(&protocol(setup, clean, "A -> B: r")), Ok(()));
+        assert_eq!(direct(&protocol(setup, arm, "A -> B: ok")), Ok(()));
+        for (body, code, site) in [
+            (of_d, codes::SECRET_BRANCH, "d"),
+            (payload, codes::SECRET_BRANCH, "d"),
+            (test, codes::SECRET_BRANCH, "d == Opt::None"),
+            (division, codes::SECRET_DIVISION, "x"),
         ] {
-            let program = protocol(setup, &format!("{made} {body}"), sent);
-            let errors = load(&program).expect_err(body).diagnostics;
-            assert_eq!(errors.len(), 1, "{body}: {errors:?}");
-            assert_eq!(errors[0].code, codes::UNSUPPORTED, "{body}");
-            let message = format!("sending `{sent}`, {reason} {source}");
-            assert!(errors[0].message.starts_with(&message), "{errors:?}");
-            if let Some(site) = site {
-                let (_, at) = &errors[0].notes[0];
-                assert_eq!(text(&program, at.unwrap()), site, "{body}");
-            }
+            let source = protocol(setup, body, "A -> B: ok");
+            let errors = direct(&source).expect_err(body);
+            let found: Vec<_> = (errors.iter())
+                .map(|d| (d.code, text(&source, d.span)))
+                .collect();
+            assert_eq!(found, [(code, site)], "{source}");
+        }
+        for body in [of_d, payload, arm, division] {
+            let source = protocol(setup, body, "A -> B: r");
+            let errors = load(&source).expect_err(body).diagnostics;
+            let found: Vec<_> = (errors.iter())
+                .map(|d| (d.code, text(&source, d.span)))
+                .collect();
+            assert_eq!(found, [(SECRET_SENT, "r")], "{source}");
         }
     }
 }

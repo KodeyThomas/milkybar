@@ -56,12 +56,6 @@ const REFUSED: [(&str, &str, &str, &str); 17] = [
         " }",
     ),
     (
-        "Secrecy",
-        "protocol P { role A {} role B {} step s { A { let x = true; } ",
-        "reveal A -> B: x;",
-        " } }",
-    ),
-    (
         "Goals",
         "protocol P { role A {} role B {} step s { A { let x = true; } A -> B: x; } ",
         "goal secrecy A.x;",
@@ -74,6 +68,7 @@ const REFUSED: [(&str, &str, &str, &str); 17] = [
         " }",
     ),
     ("Bytes", "fn f(x: ", "Bytes<3>", ") {}"),
+    ("Helpers", "fn f(", "x: Scalar", ") {}"),
     (
         "Hash",
         "protocol P { ",

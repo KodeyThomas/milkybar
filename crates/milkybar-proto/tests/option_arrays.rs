@@ -1,6 +1,7 @@
 mod common;
 
 use common::session::{End, Run, blocked_or_rejected, load, on_both, program, text};
+use milkybar_core::codes::SECRET_SENT;
 use milkybar_lang::{TrapKind, codes};
 use milkybar_proto::AssertKind;
 
@@ -135,20 +136,27 @@ fn e10_a_secret_reaches_neither_the_index_of_a_slot_nor_a_test_for_it() {
         let errors = direct(compute).expect_err(compute);
         assert_eq!(errors[0].code, code, "{compute}: {errors:?}");
     }
-    for compute in [
-        "let v = random(u8); slots[v as u64] = Option::Some(1);",
-        "let v = random(u8); slots[1] = Option::Some(v);",
-        "secret v = random(u8); slots[1] = Option::Some(v);",
-    ] {
-        let (draw, assign) = compute.split_once("; ").expect("two statements");
-        let source = format!(
-            "protocol P {{ role A {{ {draw}; }} role B {{}}
+    let sent = |draw: &str, assign: &str| {
+        format!(
+            "protocol P {{ role A {{ {draw} }} role B {{}}
                step s {{ A {{ let mut slots: [Option<u8>; 3] = [Option::None; 3]; {assign}
                    let other = slots[0]; }} A -> B: other; }} }}"
+        )
+    };
+    for assign in [
+        "slots[1] = Option::Some(v);",
+        "slots[v as u64] = Option::Some(1);",
+    ] {
+        let source = sent("secret v = random(u8);", assign);
+        let errors = load(&source).expect_err(assign).diagnostics;
+        assert_eq!(errors.len(), 1, "{errors:?}");
+        assert_eq!(errors[0].code, SECRET_SENT, "{errors:?}");
+        assert_eq!(text(&source, errors[0].span), "other");
+        assert!(
+            program(&sent("let v = random(u8);", assign))
+                .direct()
+                .is_ok()
         );
-        let errors = load(&source).expect_err(compute).diagnostics;
-        assert_eq!(errors[0].code, codes::UNSUPPORTED, "{errors:?}");
-        assert!(errors[0].message.starts_with("sending `other`"));
     }
 }
 

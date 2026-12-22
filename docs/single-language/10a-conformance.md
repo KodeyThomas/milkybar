@@ -33,6 +33,7 @@ Assert what the case expects, on the interpreter and the VM if the program runs.
 | variants | [milkybar-lang/tests/preview_variants.rs](../../crates/milkybar-lang/tests/preview_variants.rs) |
 | buffers | [milkybar-lang/tests/preview_buffers.rs](../../crates/milkybar-lang/tests/preview_buffers.rs) |
 | shapes | [milkybar-lang/tests/preview_shapes.rs](../../crates/milkybar-lang/tests/preview_shapes.rs) |
+| placement | [milkybar-lang/tests/preview_setup.rs](../../crates/milkybar-lang/tests/preview_setup.rs) |
 | group | [milkybar-lang/tests/preview_group.rs](../../crates/milkybar-lang/tests/preview_group.rs) |
 | generics | [milkybar-lang/tests/generics.rs](../../crates/milkybar-lang/tests/generics.rs) |
 | wide | [milkybar-lang/tests/wide.rs](../../crates/milkybar-lang/tests/wide.rs) |
@@ -41,6 +42,7 @@ Assert what the case expects, on the interpreter and the VM if the program runs.
 | direct | [milkybar-proto/tests/direct.rs](../../crates/milkybar-proto/tests/direct.rs), every session on the interpreter and on the VM under two profiles |
 | typed | [milkybar-proto/tests/typed.rs](../../crates/milkybar-proto/tests/typed.rs), every test and session on the interpreter and on the VM |
 | setup | [milkybar-proto/tests/setup.rs](../../crates/milkybar-proto/tests/setup.rs) |
+| releases | [milkybar-proto/tests/secrecy_messages.rs](../../crates/milkybar-proto/tests/secrecy_messages.rs), most programs also in the legacy frontend, with the same codes and sites |
 | messages | [milkybar-proto/tests/variants.rs](../../crates/milkybar-proto/tests/variants.rs), every session on the interpreter and on the VM |
 | slots | [milkybar-proto/tests/option_arrays.rs](../../crates/milkybar-proto/tests/option_arrays.rs), every session on the interpreter and on the VM |
 | vectors | [milkybar-proto/tests/vectors.rs](../../crates/milkybar-proto/tests/vectors.rs), every test and session on the interpreter and on the VM |
@@ -103,6 +105,15 @@ Assert what the case expects, on the interpreter and the VM if the program runs.
 | C97 | typed `c97_field_functions_agree_on_the_interpreter_and_the_vm`, labels `c91_every_sink_is_reported_directly_and_through_an_imported_function` (the secret operand) | |
 | C98 | buffers `c98_the_frames_test_and_each_change_to_it`, buffers `x12_a_copy_and_a_slice_never_alias_their_source`, typed `c98_buffers_agree_on_the_interpreter_and_the_vm` | |
 | C99 | buffers `c99_a_literal_takes_its_type_from_the_context_only`, buffers `r6_a_role_neither_sends_nor_draws_a_buffer` | The literal as a `Bytes<3>` |
+| C101 | releases `c101_a_value_that_needs_a_release_is_not_sent_without_one`, cli `c101_a_product_with_a_received_point_needs_a_release` | |
+| C102 | releases `c102_a_nonce_masks_one_binding` | The commitments, which need `hash` |
+| C104 | releases `c104_a_reveal_never_opens_a_mask` | `hash("t", k)` and the commitment with two nonces |
+| C105 | releases `c105_a_nonce_is_exactly_one_draw`, placement `c105_a_misplaced_draw_is_reported_at_the_site_k1_names` | |
+| C106 | releases `c106_a_product_with_a_guessable_scalar_is_a_warning` | |
+| C107 | releases `c107_a_reveal_without_need_is_a_warning` | M0507 and M0508, which need `hash`, and the AEAD nonce |
+| C108 | releases `c108_a_refused_value_is_refused_at_each_send` | The function `pk` |
+| C109 | releases `c109_the_screen_protocol_and_its_changes`, cli `c109_the_screen_protocol_runs_with_its_release_only` | The goal and its `scan` |
+| C110 | releases `c110_a_release_in_a_function_permits_no_send`, placement `c110_a_label_inside_a_statement_is_unsupported`, cli `c110_a_release_in_a_function_and_a_nested_nonce` | |
 | C111 | cli `c111_diffie_hellman_passes_fails_and_does_not_run`, cli `c111_a_global_check_passes_fails_or_does_not_run`, direct `a_global_check_reads_every_type_and_secrets_on_both_engines` | |
 | C112 | group `c112_names_in_diffie_hellman_keep_their_sites`, shapes `c112_names_in_and_outside_a_global_check` | M0802 for the goal |
 | C113 | cli `c113_a_protocol_without_steps_runs_its_setup_and_its_checks`, roots `c113_c114_a_converted_protocol_keeps_its_verification` | The three examples and their verdicts |
@@ -145,10 +156,10 @@ A case is listed once, at the first thing it needs. The stages are those of the 
 | State and effects | B5, R1 State | C10, C17, C18, C20–C23, C26, C144, C145 |
 | Handlers | B7 | C14, C24, C40, C84, C100 |
 | Role families | B8, B9 | C47–C52, C80–C83, C85–C89 |
-| Secrecy | R1 | C101–C110 |
-| Goals | R1 Goals, Scan | C112–C124 |
+| Goals | R1 Goals, Scan | C103, C109, C112–C124 |
 | Timed goals | R1 Timed | C125–C129 |
 | Bytes | R1 | C99 |
-| Hash | R1 | C130–C134 |
+| Helpers | R1 | C108 |
+| Hash | R1 | C102, C104, C107, C130–C134 |
 | Symmetric | R1 | C135–C140 |
 | Asymmetric | R1 | C141–C143 |

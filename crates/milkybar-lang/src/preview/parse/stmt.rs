@@ -111,6 +111,13 @@ impl Parser<'_> {
             if matches!(word.as_str(), "match" | "while") && self.begins(word) {
                 return Err(unsupported(&format!("a `{word}` statement"), at));
             }
+            if self.in_protocol
+                && matches!(word.as_str(), "nonce" | "secret" | "public")
+                && self.follows(|next| matches!(next, TokenKind::Ident(_)))
+            {
+                let error = unsupported(&format!("a `{word}` inside a statement"), at);
+                return Err(error.with_help("declare it directly in the role block"));
+            }
             if !RESERVED.contains(&word.as_str()) {
                 return self.assignment_or_call();
             }
