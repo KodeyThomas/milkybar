@@ -18,7 +18,7 @@ use milkybar_lang::integer::Integer;
 use milkybar_lang::wide::{DEFAULT_INTEGER_BITS, MAX_INTEGER_BITS};
 use milkybar_proto::manifest::sha256_hex;
 use milkybar_vm::Profile;
-use stream::{Property, Sampling, Stream, assert_build_manifest};
+use stream::{Diagnostic, Property, Sampling, Stream, assert_build_manifest};
 
 const TRANSCRIPT: &str =
     "protocol Approval\n  [submit] Client -> Server send enabled: 01\n  verify Server: PASS\n";
@@ -731,6 +731,49 @@ protocol P { group G = Ristretto255; role A {} role B {}
         );
         let stream = ws.stream("run copy --unified");
         assert_eq!(statuses(&stream), [status, "skipped"], "{to}: {stream:?}");
+    }
+}
+
+#[test]
+fn an_operator_answers_for_its_implementation() {
+    let ws = Workspace::new("operator");
+    let source = "import \"std/algebra.mb\" as algebra;
+opaque struct Small { v: u8 }
+impl algebra::Additive for Small {
+    fn zero() -> Self { return Small { v: 0 }; }
+    fn add(a: Self, b: Self) -> Self {
+        assert a.v < 200;
+        return Small { v: a.v + b.v };
+    }
+}
+fn sum(a: u8, b: u8) -> u8 {
+    let c = Small { v: a } + Small { v: b };
+    return c.v;
+}
+test \"sum\" { assert sum(START, 100) == 101; }
+property total() { assert sum(START, 100) == 101; }
+protocol Add {
+    role Alice { let a: u8 = START; let b: u8 = 100; }
+    role Bob {}
+    step s { Alice { let c = Small { v: a } + Small { v: b }; let d = c.v; } Alice -> Bob: d; }
+}
+";
+    for (start, code, inside) in [("156", "V0001", (7, 27)), ("200", "V0002", (6, 9))] {
+        ws.write("p.mb", &source.replace("START", start));
+        let related = |stream: &Stream| {
+            let first = |d: &Diagnostic| (d.related[0].line, d.related[0].column);
+            stream.diagnostics.iter().map(first).collect::<Vec<_>>()
+        };
+        for engine in ["", " --interpreter"] {
+            let stream = ws.stream(&format!("test p.mb --unified{engine}"));
+            let sites = [("test", code, 11, 13), ("property", code, 11, 13)];
+            assert_eq!(stream.sites(), sites, "{stream:?}");
+            assert_eq!(related(&stream), [inside; 2], "{stream:?}");
+        }
+        let stream = ws.stream("run p.mb --unified");
+        assert_eq!(stream.sites()[0], ("execute", code, 19, 30), "{stream:?}");
+        let first = &stream.diagnostics[0].related[0];
+        assert_eq!((first.line, first.column), inside, "{stream:?}");
     }
 }
 
@@ -1749,6 +1792,133 @@ fn e3_each_change_to_schnorr_is_rejected_at_the_sent_name() {
         let expected = [("secrecy", code, line, column)];
         assert_eq!(stream.sites(), expected, "{changes:?}");
     }
+}
+
+const GOALS: &str = "
+    threat { sessions Prover = 2, Verifier = 2; network active; leak Prover.X; }
+
+    goal secrecy Prover.x;
+    goal soundness Verifier accepts => knows Prover.x;
+    goal agreement Verifier accepts with Prover on { X, R, c, Bool };
+}
+";
+
+fn schnorr_with_goals() -> String {
+    let body = SCHNORR
+        .strip_suffix("}\n")
+        .expect("the end of the protocol");
+    let body = body
+        .replace("let s =", "let Bool =")
+        .replace("Verifier: s;", "Verifier: Bool;")
+        .replace("assert s *", "assert Bool *");
+    format!("{body}{GOALS}")
+}
+
+#[test]
+fn c124_goals_change_no_run_and_a_build_records_them() {
+    let ws = Workspace::new("goals");
+    let seed = format!("--seed 0x{}", "00".repeat(32));
+    let source = schnorr_with_goals();
+    ws.write("goals.mb", &source);
+    ws.write("plain.mb", &source.replace(GOALS, "}\n"));
+    let run = |root: &str| ws.passes(&format!("run {root} --unified {seed}"));
+    let expected = run("plain.mb");
+    assert!(
+        expected.ends_with("  verify Verifier: PASS\n"),
+        "{expected}"
+    );
+    assert_eq!(run("goals.mb"), expected);
+
+    ws.passes("build goals.mb --unified --out o");
+    assert_eq!(run("o/Schnorr"), expected);
+    let copy = ws.copy_selected("o/Schnorr", "copy");
+    let manifest = fs::read_to_string(copy.join("build.json")).unwrap();
+    let nested = fs::read_to_string(copy.join("Schnorr.manifest.json")).unwrap();
+    let words = nested.split_whitespace().collect::<Vec<_>>().join(" ");
+    for recorded in [
+        "\"kind\": \"secrecy\", \"roles\": [\"Prover\"], \"vars\": [\"x\"]",
+        "\"kind\": \"soundness\", \"roles\": [\"Verifier\", \"Prover\"], \"vars\": [\"x\"]",
+        "\"vars\": [\"X\", \"R\", \"c\", \"Bool\"], \"injective\": true",
+        "\"role\": \"Verifier\", \"sessions\": 2",
+        "\"network\": \"active\", \"passive\": false",
+        "\"owner\": \"Prover\", \"var\": \"X\", \"after_step\": null",
+    ] {
+        assert!(words.contains(recorded), "{recorded}\n{words}");
+    }
+    let digest = |text: &str| sha256_hex(text.as_bytes());
+    for (from, to) in [
+        ("\"kind\": \"secrecy\"", "\"kind\": \"never\""),
+        ("\"kind\": \"secrecy\"", "\"kind\": \"privacy\""),
+        ("\"kind\": \"secrecy\"", "\"kind\": \"agreement\""),
+        ("\"forward\": false", "\"forward\": true"),
+        ("\"after_step\": null", "\"after_step\": \"commit\""),
+        ("\"passive\": false", "\"passive\": true"),
+        ("\"sessions\": 2", "\"sessions\": 9"),
+    ] {
+        let changed = nested.replacen(from, to, 1);
+        assert_ne!(changed, nested, "{from}");
+        ws.write("copy/Schnorr.manifest.json", &changed);
+        ws.write(
+            "copy/build.json",
+            &manifest.replace(&digest(&nested), &digest(&changed)),
+        );
+        let stream = ws.stream("run copy --unified");
+        assert_eq!(statuses(&stream), ["unsupported", "skipped"], "{to}");
+    }
+}
+
+#[test]
+fn a_build_refuses_a_declaration_that_its_manifest_cannot_record() {
+    let ws = Workspace::new("unrecorded");
+    let source = schnorr_with_goals();
+    let secrecy = "goal secrecy Prover.x;";
+    for (from, to, line, column) in [
+        ("network active;", "interleave;", 30, 49),
+        ("network active;", "rom programmable;", 30, 49),
+        (secrecy, "goal never { Prover.x == Verifier.c };", 32, 5),
+    ] {
+        ws.write("goals.mb", &source.replace(from, to));
+        ws.passes("check goals.mb --unified --all");
+        ws.passes("run goals.mb --unified");
+        let stream = ws.stream("build goals.mb --unified --out o");
+        assert_eq!(stream.sites(), [("lower", "L0460", line, column)], "{to}");
+        assert_eq!(stream.status("lower"), "unsupported", "{to}");
+        assert_eq!(stream.status("publish"), "skipped", "{to}");
+        assert!(!ws.0.join("o").exists(), "{to}");
+    }
+}
+
+#[test]
+fn a_warning_about_goals_belongs_to_resolve_and_stops_nothing() {
+    let ws = Workspace::new("goal-warnings");
+    let source = schnorr_with_goals()
+        .replace("Verifier = 2;", "Verifier = 1;")
+        .replace("goal secrecy Prover.x;", "goal secrecy Verifier.X;");
+    ws.write("goals.mb", &source);
+    let warnings = [("resolve", "M0801", 30, 5), ("resolve", "M0803", 32, 27)];
+    let stream = ws.stream("check goals.mb --unified");
+    assert_eq!(stream.sites(), warnings);
+    assert_eq!(stream.status("resolve"), "passed");
+    ws.passes("build goals.mb --unified --out o");
+
+    ws.change("goals.mb", "k + c * x", "c * x");
+    let stream = ws.stream("check goals.mb --unified");
+    let leak = ("secrecy", "M0501", 25, 29);
+    assert_eq!(stream.sites(), [warnings[0], warnings[1], leak]);
+    assert_eq!(stream.status("resolve"), "passed");
+}
+
+#[test]
+fn c112_c114_a_goal_needs_its_own_acceptance_condition() {
+    let ws = Workspace::new("acceptance");
+    let goal = "    goal agreement Alice accepts with Bob on { B };\n}\n";
+    let body = DIFFIE_HELLMAN.strip_suffix("}\n").unwrap();
+    ws.write("dh.mb", &format!("{body}{goal}"));
+    let stream = ws.stream("check dh.mb --unified");
+    assert_eq!(stream.sites(), [("resolve", "M0802", 20, 20)]);
+    assert_eq!(stream.status("resolve"), "failed");
+    ws.change("dh.mb", "    goal", "    verify Alice {}\n    goal");
+    assert_eq!(ws.stream("check dh.mb --unified").sites(), []);
 }
 
 const LOGIN: &str = "protocol Login {

@@ -69,11 +69,11 @@ impl Parser<'_> {
                     format!("`{function}` cannot take a string after its tag"),
                     written,
                 );
-                (self.module.rejected)
+                (self.module.misnamed)
                     .push(error.with_help("write bytes as `b\"..\"`, or put the text in the tag"));
             } else if text.is_empty() {
                 let error = bad_argument(format!("the tag of `{function}` is empty"), written);
-                self.module.rejected.push(error);
+                self.module.misnamed.push(error);
             }
             operands.push(Expr::Bytes {
                 value: text.into_bytes(),

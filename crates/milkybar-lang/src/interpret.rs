@@ -63,12 +63,14 @@ pub enum Outcome {
     Reject {
         span: Span,
         blame: Option<Blame>,
+        operator: Option<Span>,
         fuel_used: u64,
         mem_used: u64,
     },
     Trap {
         kind: TrapKind,
         span: Span,
+        operator: Option<Span>,
         fuel_used: u64,
         mem_used: u64,
     },
@@ -306,6 +308,7 @@ struct Machine<'p> {
     call_depth: u32,
     max_call_depth: u32,
     isa: u16,
+    operator: Option<Span>,
 }
 
 impl<'p> Machine<'p> {
@@ -331,6 +334,7 @@ impl<'p> Machine<'p> {
             call_depth: 1,
             max_call_depth: opts.call_depth,
             isa: opts.isa,
+            operator: None,
         }
     }
 
@@ -350,12 +354,14 @@ impl<'p> Machine<'p> {
             Err(Control::Reject(span, blame)) => Outcome::Reject {
                 span,
                 blame,
+                operator: self.operator,
                 fuel_used: self.used_fuel,
                 mem_used: self.used_mem,
             },
             Err(Control::Trap(kind, span)) => Outcome::Trap {
                 kind,
                 span,
+                operator: self.operator,
                 fuel_used: self.used_fuel,
                 mem_used: self.used_mem,
             },
@@ -1253,7 +1259,12 @@ impl<'p> Machine<'p> {
                     Err(Control::Trap(TrapKind::CallDepth, span))
                 }
             }
-            Err(c) => Err(c),
+            Err(c) => {
+                if self.program.operator_calls.contains(&span) {
+                    self.operator = Some(span);
+                }
+                Err(c)
+            }
         }
     }
 }

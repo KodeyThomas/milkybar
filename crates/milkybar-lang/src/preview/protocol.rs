@@ -1,4 +1,4 @@
-use super::{Declaration, GroupLine, HashLine, SetupItem};
+use super::{Declaration, Goal, GroupLine, HashLine, SetupItem, Threat};
 use crate::ir;
 use crate::span::Span;
 
@@ -73,6 +73,8 @@ pub struct Protocol<S = ir::Stmt, T = ir::Type> {
     pub setup: Vec<Vec<(usize, SetupItem<S, T>)>>,
     pub steps: Vec<Step<S, T>>,
     pub verifies: Vec<Verify<S>>,
+    pub threat: Option<Threat>,
+    pub goals: Vec<Goal<S>>,
     pub extent: Span,
 }
 

@@ -7,12 +7,14 @@ mod frontend;
 mod meaning;
 
 use std::collections::BTreeMap;
+use std::num::NonZero;
+use std::thread;
 
 use common::repo_root;
 use families::{
-    Asymmetric, Buffers, Builtins, Bytes, Family, Goals, Group, Hash, Helpers, Labels, Needs, Scan,
-    Secp256k1, Secrecy, Setup, Shapes, State, Statements, Symmetric, Timed, Types, legacy_roots,
-    protocol_needs,
+    Asymmetric, Buffers, Builtins, Bytes, Family, Goals, Group, Hash, Helpers, Labels, Needs, Root,
+    Scan, Secp256k1, Secrecy, Setup, Shapes, State, Statements, Symmetric, Timed, Types,
+    legacy_roots, protocol_needs,
 };
 use frontend::{Settled, settle};
 use meaning::{compare, schedule};
@@ -170,8 +172,7 @@ fn every_legacy_root_is_accepted_rejected_alike_or_waits_for_a_family() {
     let (roots, _) = legacy_roots();
     let needed: Needs = roots.iter().flat_map(|r| frontend(&r.needs)).collect();
     let landed = landed(&needed);
-    let mut waiting: BTreeMap<Needs, usize> = BTreeMap::new();
-    for root in &roots {
+    let missing = |root: &Root| -> Option<Needs> {
         let source = std::fs::read_to_string(repo_root().join(&root.path)).expect("example");
         let missing: Needs = frontend(&root.needs).difference(&landed).copied().collect();
         match unified(&root.path, &source) {
@@ -184,6 +185,7 @@ fn every_legacy_root_is_accepted_rejected_alike_or_waits_for_a_family() {
                 assert_eq!(root.accepted, settled.is_ok(), "{}", root.path);
                 compare(&root.path, &source, &text, &settled)
                     .unwrap_or_else(|difference| panic!("{difference}"));
+                None
             }
             Err(error) => {
                 assert!(
@@ -192,10 +194,29 @@ fn every_legacy_root_is_accepted_rejected_alike_or_waits_for_a_family() {
                     root.path,
                     error.message
                 );
+                Some(missing)
+            }
+        }
+    };
+    let workers = thread::available_parallelism().map_or(1, NonZero::get);
+    let mut waiting: BTreeMap<Needs, usize> = BTreeMap::new();
+    thread::scope(|scope| {
+        let judge = |worker| {
+            let share = roots.iter().skip(worker).step_by(workers);
+            share.filter_map(&missing).collect::<Vec<_>>()
+        };
+        let running: Vec<_> = (0..workers)
+            .map(|worker| scope.spawn(move || judge(worker)))
+            .collect();
+        for worker in running {
+            for missing in worker
+                .join()
+                .expect("every root of the worker keeps its meaning")
+            {
                 *waiting.entry(missing).or_default() += 1;
             }
         }
-    }
+    });
     println!("landed: {landed:?}");
     for (missing, count) in waiting {
         println!("{count} roots wait for {missing:?}");
@@ -348,5 +369,25 @@ fn a_probe_is_a_legacy_protocol_that_needs_its_family() {
         let tokens = lexer::lex(source).unwrap();
         let needs = protocol_needs(&parser::parse_raw(&tokens).unwrap());
         assert!(needs.contains(&family), "{family:?}: {needs:?}");
+    }
+}
+
+#[test]
+fn a_changed_threat_or_goal_is_another_engine_input() {
+    let path = "examples/goals/schnorr.mb";
+    let legacy = std::fs::read_to_string(repo_root().join(path)).expect("example");
+    let text = milkybar_convert::convert(&legacy).expect("a converted example");
+    for (from, to) in [
+        ("network active;", "network passive;"),
+        ("network active;", "network active; interleave;"),
+        ("goal secrecy Prover.x;", "goal secrecy Prover.k;"),
+        ("goal secrecy Prover.x;", ""),
+        (" };\n}", " } non_injective;\n}"),
+    ] {
+        assert_eq!(text.matches(from).count(), 1, "{from}: {text}");
+        let changed = text.replace(from, to);
+        let settled = settle(path, &changed).expect("every family of this root has landed");
+        let failure = compare(path, &legacy, &changed, &settled).expect_err(to);
+        assert!(failure.starts_with(&format!("{path}: scan: ")), "{failure}");
     }
 }

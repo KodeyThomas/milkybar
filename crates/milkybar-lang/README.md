@@ -316,12 +316,31 @@ each named field: the checker instantiates it on use and supplies `MODULUS`. `Eq
 type with a built-in `==`; a call of `equal` on one is that `==`.
 
 **Opaque structures.** Only the module that declares one constructs it or uses its fields
-(L0445). It has no `==`, no message encoding, no entry layout and no sampled inputs, and neither has a
-type that holds one. `Checked::with_items` skips these rules, because the generated entries store and
-load the fields of checked programs.
+(L0445). It has no message encoding, no entry layout and no sampled inputs, and neither has a type
+that holds one. It has `==` only through an implementation of `Equal`. `Checked::with_items` skips
+these rules, because the generated entries store and load the fields of checked programs.
 
-Refused until their stages: operators on types that are not built in, which include `==` where `Equal` would supply
-it (A11), `Codec` and messages with an opaque type, and `Group` and `Pairing` (A13).
+**Operators** (`check/operator.rs`, M16). An operator on a parameter or a declared type becomes calls of the
+functions of its interface, so the typed IR has no operator that is not built in.
+
+- The types of the operands decide, before their contents are checked. An operand without a type of
+  its own takes that of the other one, and a literal beside a value takes `Module::Scalar`.
+- The first pass records what each operator of a generic definition means, by its span
+  (`Operations`), and the second pass repeats it in every instance. This is observable. `a - b` on a
+  `T` is `add(a, neg(b))`, which overflows for the `i8` −128, and `k * x` stays `scale` where the
+  scalar of the argument is its own type.
+- `x * k` and `a / b` call `scale_left` and `divide`, private functions of `std/algebra.mb`. The
+  first keeps the operands in source order and the second traps where `inverse` returns `None`.
+- `==` on a type that holds an opaque one calls a generated function `<[Key; 2] as Equal>::equal`. It
+  compares in the order of the parts, with `select` instead of an early exit. It skips the payload
+  of other variants and the elements past the length of a `Vec`, whose zeros need not be valid values.
+- `ir::Program::operator_calls` holds the spans of the operators that call a function. A run that stops
+  inside one reports the outermost such operator and relates the place. The interpreter notes it on
+  the way out. For compiled code `stopped_operator` repeats the run with an observer that keeps the
+  open calls, so the VM and its outcomes are unchanged. A stored build has no spans of operators and
+  reports the inner line.
+
+Refused until their stages: `Codec` and messages with an opaque type, and `Group` and `Pairing` (A13).
 
 ## Variants in the typed IR
 
@@ -2779,6 +2798,13 @@ is `L0464`. The other checks of K1 need the whole protocol and run on its
 initialized without a draw, as `Declaration::Value`, and records `reveal A -> B: x;` in
 `Send::reveal`. Only the protocol of the root module is planned. One in an imported module is
 type-checked, but the messages it sends are judged only where it is the root.
+
+Threats and goals. `preview/parse/goal.rs` reads the `threat` block and the goals, and `Protocol`
+keeps them in source order (J1). Their words are contextual. A mistake in the grammar is one of
+`M0101` and `M0104` to `M0106`, and `after step`, `forward` and `healing` are `L0460`. An unknown step
+is reported while its name is at hand. `check/goal.rs` resolves every other name in the final scope
+of its role (J3): `M0304`, `M0802` and, for a value of two types, `M0401`. The expression of `never`
+is checked as an assertion of a global `verify`. No verdict is given here.
 
 Groups. A `group` line (M21) loads `std/groups/ristretto255.mb` or `std/groups/secp256k1.mb`
 (`preview::Curve`), and only in that protocol do `Scalar` and `Point` name its two types. `Scalar` is a `field`, so its

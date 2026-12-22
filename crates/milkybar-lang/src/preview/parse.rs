@@ -1,5 +1,6 @@
 mod builtin;
 mod field;
+mod goal;
 mod group;
 mod hash;
 mod label;
@@ -57,7 +58,7 @@ pub(super) struct Module {
     /// Where each item is, in source order.
     pub extents: Vec<Span>,
     pub unsupported: Vec<Diagnostic>,
-    pub rejected: Vec<Diagnostic>,
+    pub misnamed: Vec<Diagnostic>,
     pub hashes: bool,
     pub roles: Vec<TokenRole>,
 }
@@ -105,7 +106,7 @@ pub(super) fn parse(source: &str, base: usize) -> Result<Module, Vec<Diagnostic>
             protocol: None,
             extents: Vec::new(),
             unsupported: Vec::new(),
-            rejected: Vec::new(),
+            misnamed: Vec::new(),
             hashes: false,
             roles,
         },
@@ -116,7 +117,7 @@ pub(super) fn parse(source: &str, base: usize) -> Result<Module, Vec<Diagnostic>
     if parser.errors.is_empty() {
         Ok(parser.module)
     } else {
-        let mut errors = parser.module.rejected;
+        let mut errors = parser.module.misnamed;
         errors.append(&mut parser.errors);
         Err(errors)
     }
@@ -970,7 +971,7 @@ impl Parser<'_> {
     fn type_item(&mut self, public: bool) -> Result<(), Diagnostic> {
         let (name, span) = self.item_name("a type name")?;
         if name == "bytes" || IntType::from_name(&name).is_some() {
-            self.module.rejected.push(builtin::redefined(&name, span));
+            self.module.misnamed.push(builtin::redefined(&name, span));
         }
         if *self.kind() == TokenKind::Lt {
             return Err(unsupported("a parameter of a `type`", self.span()));
@@ -1357,6 +1358,7 @@ impl Parser<'_> {
                 extent: start.merge(self.previous()),
             });
         }
+        let (threat, goals) = self.threat_and_goals(&steps)?;
         self.expect(&TokenKind::RBrace, "`}` after the protocol")?;
         self.in_protocol = false;
         self.module.protocol = Some(Protocol {
@@ -1368,6 +1370,8 @@ impl Parser<'_> {
             setup: vec![setup],
             steps,
             verifies,
+            threat,
+            goals,
             extent: start.merge(self.previous()),
         });
         Ok(())

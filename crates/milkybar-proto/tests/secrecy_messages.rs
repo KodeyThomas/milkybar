@@ -165,6 +165,45 @@ fn c102_a_nonce_masks_one_binding() {
 }
 
 #[test]
+fn c103_a_role_level_nonce_masks_a_value_in_one_session_only() {
+    let source = |sessions: &str, role: &str, step: &str| {
+        format!(
+            "protocol P {{ group G = Ristretto255;
+                role A {{ secret x = random(Scalar); {role} }}
+                role B {{}}
+                step s {{ A {{ {step} let s = k + x; }} A -> B: s; }}
+                verify B {{ assert s * G != G; }}
+                threat {{ {sessions} }} }}"
+        )
+    };
+    let nonce = "nonce k = random(Scalar);";
+    let shared = &[("M0502", "s")];
+    both(&source("sessions A = 2, B = 2;", nonce, ""), false, shared);
+    both(&source("sessions A = 1, B = 1;", nonce, ""), true, &[]);
+    both(&source("sessions A = 2, B = 2;", "", nonce), true, &[]);
+}
+
+#[test]
+fn c123_a_role_without_a_session_count_has_the_largest_one() {
+    let source = |threat: &str| {
+        format!(
+            "protocol T {{ group G = Ristretto255;
+                role P {{ secret x = random(Scalar); nonce k = random(Scalar); }}
+                role V {{}}
+                step s {{ P {{ let s = k + x; }} P -> V: s; }} {threat} }}"
+        )
+    };
+    let listed = source("threat { sessions V = 2; }");
+    both(&listed, false, &[("M0502", "s")]);
+    for threat in ["", "threat {}", "threat { sessions V = 1; }"] {
+        both(&source(threat), true, &[]);
+    }
+    let own = source("threat { sessions V = 2, P = 1; }");
+    let differ = ("M0801", "threat { sessions V = 2, P = 1; }");
+    both(&own, true, &[differ]);
+}
+
+#[test]
 fn c104_a_reveal_never_opens_a_mask() {
     let after = "Alice -> Bob: s; reveal Alice -> Bob: k;";
     both(

@@ -1,4 +1,4 @@
-use super::{Checker, Resolved, Scope};
+use super::{Checker, Choice, Resolved, Scope};
 use crate::ast::{BinOp, Expr, UnOp};
 use crate::constant::Size;
 use crate::span::Span;
@@ -90,11 +90,19 @@ impl<N: Size> Checker<'_, N> {
                 self.point_type()?
             }
             Expr::Unary { operand, .. } => self.known_type(operand, scope)?,
-            Expr::Binary { op, lhs, rhs, .. } => match op {
+            Expr::Binary { op, lhs, rhs, span } => match op {
                 BinOp::And | BinOp::Or => Type::Bool,
                 _ if op.is_comparison() => Type::Bool,
                 BinOp::Add if self.joins_literal(lhs, rhs) => Type::Bytes,
                 BinOp::Shl | BinOp::Shr => self.known_type(lhs, scope)?,
+                _ if self.has_interfaces() => {
+                    match self.choose(*op, (lhs, rhs), None, scope, *span) {
+                        Choice::Interface(_, ty) => ty,
+                        Choice::BuiltIn(_, right) if self.is_unsuffixed(lhs, scope) => right?,
+                        Choice::BuiltIn(left, _) => left?,
+                        Choice::Refused(..) => return None,
+                    }
+                }
                 _ if self.is_unsuffixed(lhs, scope) => self.known_type(rhs, scope)?,
                 _ => self.known_type(lhs, scope)?,
             },

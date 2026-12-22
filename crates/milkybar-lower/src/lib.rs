@@ -11,6 +11,7 @@ mod validate;
 
 use std::borrow::Cow;
 use std::cell::OnceCell;
+use std::collections::HashSet;
 use std::sync::atomic::Ordering;
 
 use milkybar_lang::span::Span;
@@ -21,7 +22,7 @@ use milkybar_vm::precompile::{
     EC_TO_AFFINE, F_ADD, F_INV, F_MUL, F_NEG, F_POW, F_SQR, F_SQRT, F_SUB, FIELD_256, KECCAK_F1600,
     SHA256_BLOCK, SHA512_BLOCK, SW_256, TE_256,
 };
-use milkybar_vm::{Isa, Profile, RevertOrigin, U256, VerifiedArtifact};
+use milkybar_vm::{Event, Isa, Observer, Profile, RevertOrigin, U256, VerifiedArtifact};
 
 use contract::Precompiles;
 
@@ -133,12 +134,18 @@ pub struct LoweredSet {
     pub functions: Vec<LoweredFunction>,
     pub rejection_tags: Vec<RejectTag>,
     pub source_map: Vec<SourcePos>,
+    pub operator_calls: HashSet<Span>,
     pub entries: Vec<Manifest>,
 }
 
 impl LoweredSet {
     pub fn span_at(&self, pc: u32) -> Option<Span> {
         span_at(&self.artifact, &self.functions, &self.source_map, pc)
+    }
+
+    pub fn stopped_operator(&self, entry: usize, args: &[U256], profile: &Profile) -> Option<Span> {
+        let sites = open_calls(&self.artifact, &self.operator_calls, (entry, args), profile);
+        operator_at(&self.operator_calls, sites, |pc| self.span_at(pc))
     }
 }
 
@@ -153,6 +160,7 @@ impl From<LoweredSet> for Lowered {
             functions: set.functions,
             rejection_tags: set.rejection_tags,
             source_map: set.source_map,
+            operator_calls: set.operator_calls,
             manifest,
         }
     }
@@ -167,6 +175,7 @@ pub struct Lowered {
     pub functions: Vec<LoweredFunction>,
     pub rejection_tags: Vec<RejectTag>,
     pub source_map: Vec<SourcePos>,
+    pub operator_calls: HashSet<Span>,
     pub manifest: Manifest,
 }
 
@@ -183,6 +192,60 @@ impl Lowered {
     pub fn span_at(&self, pc: u32) -> Option<Span> {
         span_at(&self.artifact, &self.functions, &self.source_map, pc)
     }
+
+    pub fn stopped_operator(&self, args: &[U256], profile: &Profile) -> Option<Span> {
+        let sites = open_calls(
+            &self.artifact,
+            &self.operator_calls,
+            (self.entry, args),
+            profile,
+        );
+        operator_at(&self.operator_calls, sites, |pc| self.span_at(pc))
+    }
+}
+
+#[derive(Default)]
+struct OpenCalls {
+    pc: u32,
+    sites: Vec<u32>,
+}
+
+impl Observer for OpenCalls {
+    fn event(&mut self, event: Event) {
+        match event {
+            Event::Step { pc, .. } => self.pc = pc,
+            Event::Call { .. } => self.sites.push(self.pc),
+            Event::Ret => {
+                self.sites.pop();
+            }
+            _ => {}
+        }
+    }
+}
+
+fn open_calls(
+    artifact: &VerifiedArtifact,
+    operators: &HashSet<Span>,
+    (entry, args): (usize, &[U256]),
+    profile: &Profile,
+) -> Vec<u32> {
+    let mut calls = OpenCalls::default();
+    if operators.is_empty()
+        || (artifact.execute_observed(entry, args, profile, &mut calls)).is_err()
+    {
+        return Vec::new();
+    }
+    calls.sites
+}
+
+fn operator_at(
+    operators: &HashSet<Span>,
+    sites: Vec<u32>,
+    span_at: impl Fn(u32) -> Option<Span>,
+) -> Option<Span> {
+    (sites.into_iter())
+        .filter_map(span_at)
+        .find(|span| operators.contains(span))
 }
 
 fn span_at(

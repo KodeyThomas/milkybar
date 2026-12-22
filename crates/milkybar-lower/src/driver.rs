@@ -84,12 +84,14 @@ pub enum InterpTestOutcome {
     Reject {
         span: Span,
         blame: Option<ir::Blame>,
+        operator: Option<Span>,
         fuel_used: u64,
         mem_used: u64,
     },
     Trap {
         kind: InterpTrapKind,
         span: Span,
+        operator: Option<Span>,
         fuel_used: u64,
         mem_used: u64,
     },
@@ -112,22 +114,26 @@ impl InterpTestOutcome {
             InterpRawOutcome::Reject {
                 span,
                 blame,
+                operator,
                 fuel_used,
                 mem_used,
             } => Self::Reject {
                 span: *span,
                 blame: *blame,
+                operator: *operator,
                 fuel_used: *fuel_used,
                 mem_used: *mem_used,
             },
             InterpRawOutcome::Trap {
                 kind,
                 span,
+                operator,
                 fuel_used,
                 mem_used,
             } => Self::Trap {
                 kind: *kind,
                 span: *span,
+                operator: *operator,
                 fuel_used: *fuel_used,
                 mem_used: *mem_used,
             },
@@ -169,12 +175,14 @@ pub enum CompiledTestOutcome {
     Return,
     Reject {
         tag: Option<RejectTag>,
+        operator: Option<Span>,
         output: Vec<u8>,
     },
     Trap {
         kind: VmTrapKind,
         pc: u32,
         span: Option<Span>,
+        operator: Option<Span>,
         exhaustion: bool,
     },
     OutOfGas,
@@ -284,12 +292,14 @@ fn run_driver(driver: &LoweredTestDriver, profile: &Profile) -> (CompiledTestOut
                         .manifest
                         .rejection_tag_from_output(origin, &output)
                         .cloned(),
+                    operator: lowered.stopped_operator(&[], profile),
                     output,
                 },
                 VmOutcome::Trap { kind, pc, .. } => CompiledTestOutcome::Trap {
                     kind,
                     pc,
                     span: lowered.span_at(pc),
+                    operator: lowered.stopped_operator(&[], profile),
                     exhaustion: kind.is_exhaustion(),
                 },
                 VmOutcome::OutOfGas { .. } => CompiledTestOutcome::OutOfGas,
@@ -302,7 +312,7 @@ fn run_driver(driver: &LoweredTestDriver, profile: &Profile) -> (CompiledTestOut
 fn describe_compiled(outcome: &CompiledTestOutcome) -> String {
     match outcome {
         CompiledTestOutcome::Return => "RETURN".to_string(),
-        CompiledTestOutcome::Reject { tag, output } => match tag {
+        CompiledTestOutcome::Reject { tag, output, .. } => match tag {
             Some(tag) => format!(
                 "REVERT (tag {} at bytes {}..{})",
                 tag.tag, tag.span.start, tag.span.end
@@ -338,6 +348,15 @@ fn describe_interp(outcome: &InterpTestOutcome) -> String {
     }
 }
 
+fn same_operator(interpreter: Option<Span>, compiled: Option<Span>) -> Result<(), String> {
+    if interpreter == compiled {
+        return Ok(());
+    }
+    Err(format!(
+        "operators differ: interpreter {interpreter:?}, compiled {compiled:?}"
+    ))
+}
+
 fn judge(
     interpreter: Option<&InterpTestOutcome>,
     compiled: &CompiledTestOutcome,
@@ -350,20 +369,25 @@ fn judge(
     let agree = match (interpreter, compiled) {
         (InterpTestOutcome::Ok { .. }, CompiledTestOutcome::Return) => Ok(()),
         (
-            InterpTestOutcome::Reject { span, blame, .. },
+            InterpTestOutcome::Reject {
+                span,
+                blame,
+                operator,
+                ..
+            },
             CompiledTestOutcome::Reject {
                 tag: Some(tag),
-                output,
+                operator: compiled,
+                ..
             },
         ) => {
-            let _ = output;
             if tag.blame != *blame {
                 Err(format!(
                     "blame differs: interpreter {blame:?}, compiled {:?}",
                     tag.blame
                 ))
             } else if tag.span == *span {
-                Ok(())
+                same_operator(*operator, *compiled)
             } else {
                 Err(format!(
                     "reject sites differ: interpreter bytes {}..{}, compiled bytes {}..{}",
@@ -375,15 +399,21 @@ fn judge(
             Err("compiled REVERT did not carry a resolvable rejection tag".to_string())
         }
         (
-            InterpTestOutcome::Trap { kind, span, .. },
+            InterpTestOutcome::Trap {
+                kind,
+                span,
+                operator,
+                ..
+            },
             CompiledTestOutcome::Trap {
                 kind: VmTrapKind::User(reason),
                 span: Some(vm_span),
+                operator: compiled,
                 ..
             },
         ) if source_trap(*reason) == Some(*kind) => {
             if vm_span == span {
-                Ok(())
+                same_operator(*operator, *compiled)
             } else {
                 Err(format!(
                     "trap sites differ: interpreter bytes {}..{}, compiled bytes {}..{}",

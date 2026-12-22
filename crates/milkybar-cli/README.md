@@ -604,6 +604,23 @@ a branch, an index or a trap that depends on a secret is an error too, such as `
 of a secret that is not a draw. An `assert` may read a secret, since its outcome is public. This covers
 the protocol of the root file. Check a file that it imports on its own to judge a protocol there.
 
+After the verification blocks a protocol can state a threat model and goals
+([rules J1 to J7](../../docs/single-language/SPEC.md#threats-and-goals)):
+
+```text
+threat { sessions Prover = 2, Verifier = 2; network active; }
+
+goal secrecy Prover.x;
+goal agreement Verifier accepts with Prover on { X, R, c, s };
+```
+
+`check` reports an unknown name, a goal that cannot be checked (`M0802`), different session counts
+(`M0801`) and secrecy of a `public` value (`M0803`). It decides no goal, and `scan` does not read
+unified roots yet. Goals change no run. The session counts do count for a `nonce` that a role
+declares outside a step (`M0502`). `build` records the block and the goals. It refuses `interleave`,
+`rom programmable` and `never`, which its manifest cannot hold. A compromise `after step` and the
+goals `forward` and `healing` are not available.
+
 If a role has stopped, the draws of its later entries are skipped and consume nothing. The
 legacy `run` takes every draw before the session starts, so the two can
 differ after a rejection.

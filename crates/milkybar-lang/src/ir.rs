@@ -1,3 +1,4 @@
+use std::collections::HashSet;
 use std::sync::Arc;
 
 use crate::int::IntType;
@@ -21,6 +22,7 @@ pub struct Program<N = u64> {
     pub warnings: Vec<Diagnostic>,
     /// The releases and warnings of the generic definitions, which their instances repeat.
     pub generic: Audit,
+    pub operator_calls: HashSet<Span>,
 }
 
 impl<N> Program<N> {

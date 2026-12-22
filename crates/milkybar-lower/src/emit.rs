@@ -344,6 +344,7 @@ pub(crate) fn lower(
         functions,
         rejection_tags: state.tags,
         source_map,
+        operator_calls: program.operator_calls.clone(),
         entries: manifests,
     })
 }
