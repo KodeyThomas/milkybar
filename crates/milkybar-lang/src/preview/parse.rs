@@ -5,6 +5,7 @@ mod group;
 mod hash;
 mod label;
 mod primitive;
+mod psk;
 mod role;
 mod setup;
 mod stmt;
@@ -1303,6 +1304,7 @@ impl Parser<'_> {
             groups,
             hashes,
             primitives,
+            psks,
         } = self.algorithms()?;
         let mut roles: Vec<Role> = Vec::new();
         let mut items = Vec::new();
@@ -1326,6 +1328,9 @@ impl Parser<'_> {
         if roles.is_empty() {
             return Err(self.syntax("`role`"));
         }
+        let psks = (psks.into_iter())
+            .map(|line| line.resolve(&roles))
+            .collect::<Result<_, _>>()?;
         let setup = (items.into_iter())
             .map(|(role, item)| Ok((role, item.resolve(&roles)?)))
             .collect::<Result<_, Diagnostic>>()?;
@@ -1386,6 +1391,7 @@ impl Parser<'_> {
             groups,
             hashes,
             primitives,
+            psks,
             roles,
             setup: vec![setup],
             steps,

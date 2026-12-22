@@ -7,6 +7,8 @@ mod hash;
 mod length;
 mod operator;
 mod primitive;
+mod psk;
+mod sealed;
 mod setup;
 mod shape;
 mod traits;
@@ -334,6 +336,8 @@ struct Checker<'a, N> {
 
     structs: Vec<ir::StructDef<N>>,
     struct_ids: HashMap<String, usize>,
+    /// Where the type of the binding being checked is written.
+    annotation: Option<Span>,
     struct_decls: Vec<&'a ast::StructDef>,
     checked: Vec<(Type<N>, usize)>,
     fixed_bytes: Vec<(N, usize)>,
@@ -403,6 +407,7 @@ impl<'a, N: Size> Checker<'a, N> {
             warnings: Vec::new(),
             structs: Vec::new(),
             struct_ids: HashMap::new(),
+            annotation: None,
             struct_decls: Vec::new(),
             checked: Vec::new(),
             fixed_bytes: Vec::new(),
@@ -798,6 +803,13 @@ impl<'a, N: Size> Checker<'a, N> {
                 }
                 None if self.generic_structs.contains_key(name.as_str()) => {
                     self.struct_type(name, &[], span)
+                }
+                None if self.ciphertext_of(t).is_some() => {
+                    let message =
+                        format!("only a ciphertext of `enc` has the type `{name}` and a width");
+                    let error = Diagnostic::error(codes::PRIMITIVE_TYPE, message, span);
+                    self.errors.push(error);
+                    None
                 }
                 None => {
                     let error = Diagnostic::error(
@@ -1342,7 +1354,7 @@ impl<'a, N: Size> Checker<'a, N> {
             }
             Resolved::Primitive(name) => {
                 let call = linked_primitive(&name)?;
-                self.check_primitive(&call, args, span, ExprFlow { scope, edges })?
+                self.check_primitive(&call, args, (span, expected), ExprFlow { scope, edges })?
             }
             Resolved::Int(f) => {
                 arity(self, f.name(), 2)?;
@@ -2326,6 +2338,7 @@ impl<'a, N: Size> Checker<'a, N> {
         self.enter_group(&protocol.groups);
         let mut scopes: Vec<Scope<N>> = protocol.roles.iter().map(|_| Scope::new()).collect();
         let mut edges = Vec::new();
+        let psks = self.check_psks(&protocol.psks, &mut scopes);
         let setup = self.check_setup(protocol, &mut scopes, &mut edges);
         let steps = (protocol.steps.iter())
             .map(|step| Step {
@@ -2371,6 +2384,7 @@ impl<'a, N: Size> Checker<'a, N> {
             groups: protocol.groups.clone(),
             hashes: protocol.hashes.clone(),
             primitives: protocol.primitives.clone(),
+            psks,
             roles: protocol.roles.clone(),
             setup,
             steps,
@@ -2479,7 +2493,8 @@ impl<'a, N: Size> Checker<'a, N> {
                 value,
                 span,
             } => {
-                let (declared, label) = match ty {
+                let sealed_by = ty.as_ref().and_then(|ty| self.ciphertext_of(ty));
+                let (declared, label) = match ty.as_ref().filter(|_| sealed_by.is_none()) {
                     Some(t) => {
                         if let Some((t, label)) = self
                             .constant_lengths(length::names_in_type(t), scope)
@@ -2508,6 +2523,12 @@ impl<'a, N: Size> Checker<'a, N> {
                     }
                     return None;
                 };
+                if let Some(declaration) = sealed_by
+                    && self.check_ciphertext(declaration, &value).is_none()
+                {
+                    scope.failed.insert(name.clone());
+                    return None;
+                }
                 let vty = ir::expr_type(&value);
                 let final_ty = declared.unwrap_or(vty);
                 if !scope.declare(

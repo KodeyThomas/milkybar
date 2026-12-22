@@ -70,7 +70,7 @@ impl Suite {
         self.curve.or(default)
     }
 
-    fn function(self, name: &str) -> Arc<str> {
+    pub(super) fn function(self, name: &str) -> Arc<str> {
         match self.curve {
             Some(curve) => curve.item(name).into(),
             None if self.declared => format!("{WITHOUT_GROUP}::{name}").into(),
@@ -100,6 +100,17 @@ pub(super) fn wrapped(value: Expr, ty: &Type, structs: &[StructDef], span: Span)
     }
 }
 
+/// The bytes of a `Bytes<N>` or a declared type as `bytes`.
+pub(super) fn buffer(value: Expr) -> Expr {
+    let span = value.span();
+    Expr::Builtin {
+        builtin: Builtin::Reinterpret,
+        args: vec![value],
+        ty: Type::Bytes,
+        span,
+    }
+}
+
 pub(super) fn joined(items: impl IntoIterator<Item = Expr>, span: Span) -> Expr {
     let joined = items.into_iter().reduce(|lhs, rhs| Expr::Binary {
         op: BinOp::Add,
@@ -113,7 +124,7 @@ pub(super) fn joined(items: impl IntoIterator<Item = Expr>, span: Span) -> Expr 
 }
 
 pub(super) struct Expansion<'a> {
-    suite: Suite,
+    pub(super) suite: Suite,
     pub(super) primitives: &'a [PrimitiveLine],
     pub(super) structs: &'a [StructDef],
     pub(super) returns: HashMap<String, Type>,
@@ -173,13 +184,7 @@ impl Expansion<'_> {
         let (ty, span) = (expr_type(&operand), operand.span());
         let framed = |name, operand| call(name, vec![operand], Type::Bytes, span);
         if let Some(width) = ty.fixed_bytes(self.structs) {
-            let content = Expr::Builtin {
-                builtin: Builtin::Reinterpret,
-                args: vec![operand],
-                ty: Type::Bytes,
-                span,
-            };
-            let item = framed(FRAMED_BYTES.into(), content);
+            let item = framed(FRAMED_BYTES.into(), buffer(operand));
             return (item, FRAME_LEN + *width as usize);
         }
         match (&ty, self.suite.curve) {

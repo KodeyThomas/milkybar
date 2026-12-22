@@ -7,7 +7,7 @@ use crate::preview::{Linked, Operation, Primitive, group, text};
 use crate::span::{Diagnostic, Span};
 use crate::types::Type;
 
-const DRAWN: [&str; 5] = ["Key", "Nonce", "Prk", "Sk", "Coins"];
+pub(super) const DRAWN: [&str; 5] = ["Key", "Nonce", "Prk", "Sk", "Coins"];
 
 #[derive(Clone, Copy)]
 enum Operand {
@@ -17,18 +17,20 @@ enum Operand {
     Item,
     /// An item or a string literal.
     Text,
+    /// Bytes without a frame, or a string literal.
+    Salt,
 }
 
 /// The operands of a call with `count` of them, or none if the operation takes another number.
 fn operands(operation: Operation, count: usize) -> Option<Vec<Operand>> {
-    use Operand::{Item, Own, Text};
+    use Operand::{Item, Own, Salt, Text};
     let mut operands = match operation {
         Operation::Pk | Operation::Sign => vec![Own("Sk")],
         Operation::Verify | Operation::Encaps | Operation::Key => vec![Own("Pk")],
         Operation::Decaps => vec![Own("Sk")],
         Operation::Mac | Operation::Enc | Operation::Dec => vec![Own("Key")],
         Operation::Expand => vec![Own("Prk")],
-        Operation::Extract => vec![Text],
+        Operation::Extract => vec![Salt],
     };
     let takes = match operation {
         Operation::Pk => 1..=1,
@@ -80,8 +82,11 @@ fn arity(operation: Operation) -> &'static str {
 }
 
 impl<N: Size> Checker<'_, N> {
-    fn declared_type(&self, call: &Linked, ty: &str) -> Type<N> {
-        Type::Struct(self.struct_ids[&call.item(ty)])
+    fn declared_type(&self, call: &Linked, ty: &str) -> Option<Type<N>> {
+        self.struct_ids
+            .get(&call.item(ty))
+            .copied()
+            .map(Type::Struct)
     }
 
     /// The type of the result, if the operation alone fixes it.
@@ -96,7 +101,7 @@ impl<N: Size> Checker<'_, N> {
             Operation::Encaps => "Ct",
             Operation::Key | Operation::Decaps => "Key",
         };
-        Some(self.declared_type(call, ty))
+        self.declared_type(call, ty)
     }
 
     /// Whether Y3 encodes a value of type `ty`.
@@ -126,7 +131,7 @@ impl<N: Size> Checker<'_, N> {
         &mut self,
         call: &Linked,
         args: &[Expr],
-        span: Span,
+        (span, annotation): (Span, Option<Type<N>>),
         flow: ExprFlow<'_, N>,
     ) -> Option<(Builtin, Vec<ir::Expr<N>>, Type<N>)> {
         let name = call.item(call.operation.name());
@@ -138,7 +143,7 @@ impl<N: Size> Checker<'_, N> {
         };
         let mut checked = Vec::with_capacity(args.len());
         for (at, (arg, operand)) in args.iter().zip(operands).enumerate() {
-            let is_text = matches!(operand, Operand::Text);
+            let is_text = matches!(operand, Operand::Text | Operand::Salt);
             let found = match text(arg) {
                 Some(value) if is_text => {
                     let (value, span) = (value.to_vec(), arg.span());
@@ -154,7 +159,9 @@ impl<N: Size> Checker<'_, N> {
                     let value = self.check_encoded(arg, flow)?;
                     let ty = ir::expr_type(&value);
                     let fits = match operand {
-                        Operand::Own(own) => ty == self.declared_type(call, own),
+                        Operand::Own("Ct") if self.is_sealed_by(&ty, call) => true,
+                        Operand::Own(own) => Some(&ty) == self.declared_type(call, own).as_ref(),
+                        Operand::Salt => ty.fixed_bytes(&self.structs).is_some(),
                         Operand::Item | Operand::Text => self.is_encoded(&ty),
                     };
                     if fits {
@@ -170,6 +177,7 @@ impl<N: Size> Checker<'_, N> {
                 Operand::Text => {
                     "`Scalar`, `Point`, `Bytes<N>` or a declared type, or a string literal".into()
                 }
+                Operand::Salt => "`Bytes<N>` or a declared type, or a string literal".into(),
             };
             let at = at + 1;
             let message = format!("operand {at} of `{name}` has the type {wanted}, not {found}");
@@ -183,7 +191,10 @@ impl<N: Size> Checker<'_, N> {
             operation: call.operation,
             declaration: self.struct_ids[&call.item(first)],
         };
-        let ty = self.primitive_type(call)?;
+        let ty = match self.primitive_type(call) {
+            Some(ty) => ty,
+            None => self.produced_type(call, &checked, annotation, span)?,
+        };
         Some((Builtin::Primitive(primitive), checked, ty))
     }
 

@@ -240,6 +240,7 @@ impl Program {
                 Origin::Nonce => ", nonce",
                 Origin::Public => ", public",
                 Origin::Knows => ", knows",
+                Origin::Psk => ", psk",
             };
             writeln!(
                 f,

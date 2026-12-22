@@ -72,6 +72,7 @@ pub const PRIMITIVE_OPERAND: &str = "M0209";
 pub const PRIMITIVE_PLACEMENT: &str = "M0210";
 pub const UNKNOWN_HOLDER: &str = "M0304";
 pub const GOAL_TYPES: &str = "M0401";
+pub const PSK_DECL: &str = "M0205";
 pub const HASH_ARGS: &str = "M0404";
 pub const INV_ZERO: &str = "M0405";
 pub const RANDOM_PLACEMENT: &str = "M0504";
@@ -165,6 +166,7 @@ pub const ALL: &[&str] = &[
     NO_GROUP_VALUE,
     UNKNOWN_SCHEME,
     ONE_HASH,
+    PSK_DECL,
     UNKNOWN_HOLDER,
     GOAL_TYPES,
     PRIMITIVE_TYPE,

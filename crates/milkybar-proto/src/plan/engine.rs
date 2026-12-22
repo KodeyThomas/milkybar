@@ -230,6 +230,7 @@ impl<'a> Translator<'a> {
     }
 
     fn protocol(mut self) -> Result<ast::Protocol, Diagnostic> {
+        let psks = self.psks()?;
         let mut items = vec![Vec::new(); self.roles.len()];
         for (role, item) in self.protocol.setup.iter().flatten() {
             self.setup(*role, item, &mut items[*role])?;
@@ -310,7 +311,7 @@ impl<'a> Translator<'a> {
                     span: at(line.span),
                 })
                 .collect(),
-            psks: Vec::new(),
+            psks,
             hashes: (self.protocol.hashes.iter())
                 .map(|line| ast::HashDecl {
                     name: ident(&line.name.0, line.name.1),
@@ -328,6 +329,30 @@ impl<'a> Translator<'a> {
         })
     }
 
+    fn psks(&mut self) -> Result<Vec<ast::PskDecl>, Diagnostic> {
+        let mut psks = Vec::with_capacity(self.protocol.psks.len());
+        for psk in &self.protocol.psks {
+            let (name, at_name) = &psk.name;
+            let Some(ty) = self.engine_type(&psk.ty) else {
+                return invalid(format!("`{name}` has no type of a key"), psk.ty_span);
+            };
+            let held = Held::Fixed {
+                name: engine_name(name),
+                ty: Some(ty),
+            };
+            for holder in &psk.holders {
+                self.roles[holder.id].insert(name.clone(), held.clone());
+            }
+            psks.push(ast::PskDecl {
+                name: ident(engine_name(name), *at_name),
+                ty: ident(ty.name(), psk.ty_span),
+                roles: psk.holders.iter().map(|&role| self.role(role)).collect(),
+                span: at(psk.extent),
+            });
+        }
+        Ok(psks)
+    }
+
     fn role(&self, role: RoleRef) -> Ident {
         ident(&self.role_names[role.id], role.span)
     }
@@ -342,7 +367,8 @@ impl<'a> Translator<'a> {
             Type::Struct(id) => {
                 let def = &self.program.structs[*id];
                 if def.declared().is_some() {
-                    return Some(Ty::Declared(&def.name));
+                    let (name, _) = def.name.split_once('<').unwrap_or((&def.name, ""));
+                    return Some(Ty::Declared(name));
                 }
                 match def.fixed_bytes() {
                     Some(width) => Some(Ty::Bytes(*width as usize)),
@@ -712,7 +738,9 @@ impl<'a> Translator<'a> {
     fn evaluation(&mut self, value: Term<'a>, span: Span) -> String {
         let name = format!("$in_{}", self.evaluations);
         self.evaluations += 1;
-        self.bind(name.clone(), value, false, span);
+        let is_operation = matches!(&value.expr.kind, ExprKind::Call { callee, .. }
+            if callee.name.contains('.'));
+        self.bind(name.clone(), value, is_operation, span);
         name
     }
 
@@ -816,8 +844,8 @@ impl<'a> Translator<'a> {
     fn value(&mut self, e: &Expr, scope: Scope<'_, 'a>) -> Result<Term<'a>, Diagnostic> {
         let term = self.expr(e, scope)?;
         let mut read = Cow::Borrowed(e);
-        if !self.protocol.groups.is_empty() {
-            without_products(read.to_mut());
+        if !(self.protocol.groups.is_empty() && self.protocol.primitives.is_empty()) {
+            without_judged(read.to_mut());
         }
         let reached = self.declared.reach(&read);
         if !(reached.value || reached.control) {
@@ -932,7 +960,7 @@ impl<'a> Translator<'a> {
                             let text = String::from_utf8_lossy(value).into_owned();
                             node(ExprKind::String(text), *span)
                         }
-                        arg => self.expr(arg, scope)?.expr,
+                        arg => self.value(arg, scope)?.expr,
                     });
                 }
                 return Ok(Term {
@@ -1217,14 +1245,23 @@ fn binary(op: BinaryOp, left: ast::Expr, right: ast::Expr) -> ExprKind {
     }
 }
 
-fn without_products(e: &mut Expr) {
-    if group::generator_scalar(e).is_some()
+/// Drops the products with a generator, which are public, and the operations of a declared
+/// primitive, whose operands are judged one by one.
+fn without_judged(e: &mut Expr) {
+    if let Expr::Builtin {
+        builtin: Builtin::Primitive(_),
+        args,
+        ..
+    } = e
+    {
+        args.clear();
+    } else if group::generator_scalar(e).is_some()
         && let Expr::Call { args, .. } = e
     {
         *e = args.swap_remove(1);
     } else {
         for (operand, _) in operands_mut(e) {
-            without_products(operand);
+            without_judged(operand);
         }
     }
 }

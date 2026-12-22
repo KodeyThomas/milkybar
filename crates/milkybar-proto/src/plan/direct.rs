@@ -30,7 +30,7 @@ use crate::encoding::{Defect, Encoding};
 use crate::generate::field;
 use crate::{
     AssertKind, Backend, Call, Channel, DRAW_LEN, Draw, Entry, EntryKind, GlobalVerify, Message,
-    Origin, Role, Slot, Var, slots_len,
+    Origin, Psk, Role, Slot, Ty, Var, slots_len,
 };
 
 use recorded::Recorded;
@@ -59,6 +59,7 @@ pub struct Direct<'p> {
     pub draws: Vec<Draw>,
     pub(crate) groups: Vec<GroupLine>,
     pub(crate) primitives: Vec<PrimitiveLine>,
+    pub(crate) psks: Vec<Psk>,
     pub(crate) backend: &'static Backend,
     pub(crate) state: Vec<Vec<Repr>>,
     bound: Vec<Vec<Span>>,
@@ -128,6 +129,15 @@ impl<'p> Direct<'p> {
         if !unavailable.is_empty() {
             return Err(unavailable);
         }
+        let psks = (protocol.iter().flat_map(|p| &p.psks))
+            .map(|psk| Psk {
+                name: psk.name.0.clone(),
+                ty: Ty::BYTES,
+                roles: (psk.holders.iter())
+                    .map(|holder| plan.sequence.roles[holder.id].clone())
+                    .collect(),
+            })
+            .collect();
         let backend = Backend::of_curve(Curve::of(&groups));
         let layout = Layout::new(plan, backend);
         let Executable {
@@ -152,6 +162,7 @@ impl<'p> Direct<'p> {
             draws: layout.draws,
             groups,
             primitives,
+            psks,
             backend,
             state: layout.state,
             bound: layout.bound,
@@ -902,6 +913,8 @@ impl EntryItem<'_> {
                         path: &["out", "outbox"],
                         reason: secret.then_some(if message.reveal {
                             "reveal"
+                        } else if message.step.is_none() {
+                            "setup shares a `psk`"
                         } else {
                             "protocol send"
                         }),

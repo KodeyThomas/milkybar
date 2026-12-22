@@ -266,25 +266,25 @@ fn preview_entry_boundaries_match_the_generator() {
     }
 }
 
-fn declares(proto: &Protocol) -> bool {
-    !(proto.prims.is_empty() && proto.psks.is_empty())
+fn runs(proto: &Protocol) -> bool {
+    let schemes = ["ecdsa_secp256k1", "ml_kem_512", "ml_kem_768", "ml_kem_1024"];
+    (proto.prims.iter()).all(|prim| !schemes.contains(&&*prim.scheme.name))
 }
 
 #[test]
-fn legacy_plans_match_the_generator_or_are_unsupported() {
+fn legacy_plans_match_the_generator() {
     let mut translated = 0;
     for (name, _, proto) in &common::checked() {
-        let plan = match translate(proto) {
-            Ok(plan) => plan,
+        let plan = translate(proto).unwrap_or_else(|d| panic!("{name}: {}", d.message));
+        translated += 1;
+        let g = match generate(proto) {
+            Ok(g) => g,
             Err(d) => {
-                assert!(declares(proto), "{name}: {}", d.message);
-                assert_eq!(d.code, milkybar_core::codes::NOT_COMPILABLE);
+                assert!(!runs(proto), "{name}: {}", d.message);
                 continue;
             }
         };
-        assert!(!declares(proto), "{name}");
-        translated += 1;
-        let g = generate(proto).unwrap_or_else(|d| panic!("{name}: {}", d.message));
+        assert!(runs(proto), "{name}");
         assert_eq!(planned(&plan.sequence), generated(&g), "{name}");
         assert_eq!(plan.goals.len(), g.goals.len(), "{name}");
         assert_eq!(plan.threat.is_some(), g.threat.is_some(), "{name}");

@@ -189,7 +189,7 @@ pub fn direct_to_json(direct: &Direct, a: &Artifacts, profile: &Profile) -> Resu
                 })
             })
             .collect(),
-        psks: Vec::new(),
+        psks: direct.psks.clone(),
     };
     let rejection = |symbol: &str, span| {
         let site = direct.site(symbol, span);

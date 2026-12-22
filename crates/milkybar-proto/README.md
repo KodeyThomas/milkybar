@@ -346,8 +346,7 @@ root's directory, so two checkouts give the same text.
 without the generator, so that `tests/plan.rs` can compare the two over
 `examples/`: entries, schedule, messages, draws and state fields. Its
 computations are source spans, not typed statements, and it keeps the goals and
-the threat block by reference. A protocol that declares a primitive or a `psk`
-is refused as not compilable. No command routes a legacy file through it.
+the threat block by reference. No command routes a legacy file through it.
 
 `Plan::global` corresponds to `Legacy::global`, which holds the spans of the assertions.
 

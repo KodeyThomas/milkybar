@@ -7,6 +7,7 @@ mod outline;
 mod parse;
 mod primitive;
 mod protocol;
+mod psk;
 mod role;
 mod setup;
 mod traits;
@@ -36,11 +37,13 @@ pub use layout::{Unformatted, format};
 pub use outline::{ParsedModule, Symbol, SymbolKind};
 pub(crate) use primitive::{Linked, linked as linked_primitive, text};
 pub use primitive::{
-    Operation, Primitive, PrimitiveKind, PrimitiveLine, failing_operation, text_operand,
+    Operation, Primitive, PrimitiveKind, PrimitiveLine, SEALED_WITH, failing_operation,
+    text_operand,
 };
 pub use protocol::{
     Action, Block as RoleBlock, Local, Protocol, Role, RoleRef, Send, Step, Verify,
 };
+pub use psk::Psk;
 pub use role::TokenRole;
 pub use setup::{BindingKind, Declaration, FIELD_DRAW_EXCESS, SetupItem, draw_len};
 
@@ -233,6 +236,7 @@ pub fn stage_after_parsing(code: &str) -> Stage {
         | codes::UNKNOWN_SCHEME
         | codes::ONE_HASH
         | codes::PRIMITIVE_TYPE
+        | codes::PSK_DECL
         | codes::UNKNOWN_HOLDER
         | codes::SESSION_COUNTS
         | codes::GOAL_UNCHECKABLE
@@ -734,6 +738,14 @@ impl<R: FnMut(&str) -> Option<String>> Loader<R> {
             let caller = is_root.then(|| Caller::Protocol(protocol.name.clone()));
             scope.roles = protocol.roles.iter().map(|r| r.name.clone()).collect();
             let mut bindings = vec![Vec::new(); protocol.roles.len()];
+            for psk in &mut protocol.psks {
+                let (name, at) = &psk.name;
+                self.keep_generator(name, *at, scope);
+                self.link_type(&mut psk.ty, psk.ty_span, scope, false);
+                for holder in &psk.holders {
+                    bindings[holder.id].push(name.clone());
+                }
+            }
             for (role, item) in protocol.setup.iter_mut().flatten() {
                 match item {
                     SetupItem::Declare(declaration) => {

@@ -16,12 +16,13 @@ pub enum Origin {
     Let,
     Received,
     Knows,
+    Psk,
 }
 
 impl Origin {
     pub fn name(self) -> &'static str {
         match self {
-            Self::Secret => "secret",
+            Self::Secret | Self::Psk => "secret",
             Self::Nonce => "nonce",
             Self::Public => "public",
             Self::Let => "let",

@@ -98,7 +98,7 @@ fn summarize_entries(
         .flat_map(|r| r.state.iter().zip(&r.labels).map(move |(v, l)| (r, v, l)))
         .map(|(r, v, l)| {
             let origin = match l.origin {
-                Origin::Secret => SOrigin::Secret,
+                Origin::Secret | Origin::Psk => SOrigin::Secret,
                 Origin::Nonce => SOrigin::Nonce,
                 Origin::Public => SOrigin::Public,
                 Origin::Let => SOrigin::Let,
