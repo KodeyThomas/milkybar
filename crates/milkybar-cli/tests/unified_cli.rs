@@ -1927,9 +1927,11 @@ fn a_build_records_its_inputs_and_repeats_exactly() {
                 "Approval.manifest.json",
                 "Client.mbvm",
                 "Client.mbvm.Client_step_submit_0.manifest.json",
+                "Client.mbvm.map.json",
                 "Server.mbvm",
                 "Server.mbvm.Server_step_submit_0.manifest.json",
                 "Server.mbvm.Server_verify.manifest.json",
+                "Server.mbvm.map.json",
             ]
         )
     );
@@ -2182,6 +2184,100 @@ fn c62_an_unknown_or_inconsistent_build_never_runs() {
         let stream = ws.stream("run copy --unified");
         assert_eq!(statuses(&stream), [status, "skipped"], "{to}: {stream:?}");
     }
+}
+
+#[test]
+fn a_build_shares_one_source_map_per_artifact_and_reads_older_ones() {
+    const ENTRIES: [(&str, &str); 3] = [
+        ("Client", "Client_step_submit_0"),
+        ("Server", "Server_step_submit_0"),
+        ("Server", "Server_verify"),
+    ];
+    let ws = Workspace::new("maps");
+    ws.passes("build approval.mb --unified --out o");
+    ws.copy_selected("o/Approval", "copy");
+    let read = |file: &str| fs::read_to_string(ws.0.join("copy").join(file)).unwrap();
+    let sidecar = |(role, entry): (&str, &str)| format!("{role}.mbvm.{entry}.manifest.json");
+    let map = |role: &str| format!("{role}.mbvm.map.json");
+    let digest = |text: &str| sha256_hex(text.as_bytes());
+    let build = read("build.json");
+    let originals: Vec<_> = (ENTRIES.map(sidecar).into_iter())
+        .chain(["Client", "Server"].map(map))
+        .map(|file| (read(&file), file))
+        .collect();
+    for (role, entry) in ENTRIES {
+        let recorded = json::Json::parse(&read(&sidecar((role, entry)))).unwrap();
+        let shared = recorded.get("map_sha256").unwrap().str().unwrap();
+        assert_eq!(shared, digest(&read(&map(role))));
+        assert!(recorded.get("lines").is_err(), "{entry}");
+    }
+    let replace = |changes: &[(String, String)]| {
+        let mut inventory = build.clone();
+        for (original, file) in &originals {
+            let change = changes.iter().find(|(changed, _)| changed == file);
+            let text = change.map_or(original, |(_, text)| text);
+            inventory = inventory.replace(&digest(original), &digest(text));
+            ws.write(&format!("copy/{file}"), text);
+        }
+        ws.write("copy/build.json", &inventory);
+    };
+
+    let (client, server) = (read(&map("Client")), read(&map("Server")));
+    let verify = sidecar(ENTRIES[2]);
+    let relinked = read(&verify).replace(&digest(&server), &digest(&client));
+    let stale = server.replace("\"lines\":[[", "\"lines\":[ [");
+    assert_ne!(stale, server);
+    let unknown = server.replace("lower-map-1", "lower-map-2");
+    let follow = |text: &str| {
+        let mut changes = vec![(map("Server"), text.to_string())];
+        for entry in &ENTRIES[1..] {
+            let file = sidecar(*entry);
+            let changed = read(&file).replace(&digest(&server), &digest(text));
+            changes.push((file, changed));
+        }
+        changes
+    };
+    for (changes, reason) in [
+        (vec![(verify, relinked)], "does not match manifest"),
+        (vec![(map("Server"), stale)], "does not match manifest"),
+        (follow(&client), "artifact_sha256 does not match"),
+        (follow(&unknown), "unsupported source map format"),
+    ] {
+        replace(&changes);
+        let err = ws.fails("run copy --unified", 1);
+        assert!(err.contains(reason), "{reason}: {err}");
+        replace(&[]);
+    }
+    let item = format!(
+        "{{\"kind\":\"source_map\",\"path\":\"Server.mbvm.map.json\",\"sha256\":\"{}\"}}",
+        digest(&server)
+    );
+    let unlisted = build.replace(&format!(",{item}"), "");
+    assert_ne!(unlisted, build);
+    ws.write("copy/build.json", &unlisted);
+    let err = ws.fails("run copy --unified", 1);
+    assert!(
+        err.contains("`Server.mbvm.map.json` is not in `files`"),
+        "{err}"
+    );
+
+    let inline: Vec<_> = (ENTRIES.into_iter())
+        .map(|entry| {
+            let shared = json::Json::parse(&read(&sidecar(entry))).unwrap();
+            let tables = json::Json::parse(&read(&map(entry.0))).unwrap();
+            let json::Json::Obj(mut fields) = shared else {
+                panic!("a sidecar is an object")
+            };
+            fields.remove("map_sha256").unwrap();
+            fields.insert("format".into(), "milkybar-lower-manifest-2".into());
+            for key in ["functions", "lines"] {
+                fields.insert(key.into(), tables.get(key).unwrap().clone());
+            }
+            (sidecar(entry), format!("{}\n", json::Json::Obj(fields)))
+        })
+        .collect();
+    replace(&inline);
+    assert_eq!(ws.passes("run copy --unified"), TRANSCRIPT);
 }
 
 #[cfg(unix)]

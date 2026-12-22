@@ -314,14 +314,17 @@ fn load_sidecar(artifact: &str, manifest_path: &str) -> Result<Sidecar, String> 
     parse_sidecar(&manifest, &map).map_err(malformed)
 }
 
-pub(crate) fn parse_inline_sidecar(text: &str) -> Result<Sidecar, String> {
+pub(crate) fn parse_bundled_sidecar<'a>(
+    text: &str,
+    map: impl FnOnce() -> Result<&'a [u8], String>,
+) -> Result<Sidecar, String> {
     let manifest = Json::parse(text)?;
-    match shared_map_sha256(&manifest)? {
-        None => parse_sidecar(&manifest, &manifest),
-        Some(_) => Err(format!(
-            "unsupported manifest format (expected {INLINE_FORMAT})"
-        )),
-    }
+    let Some(map_sha256) = shared_map_sha256(&manifest)? else {
+        return parse_sidecar(&manifest, &manifest);
+    };
+    let map = parse_map(map()?, map_sha256, &manifest)
+        .map_err(|err| format!("invalid source map: {err}"))?;
+    parse_sidecar(&manifest, &map)
 }
 
 fn parse_sidecar(json: &Json, tables: &Json) -> Result<Sidecar, String> {
