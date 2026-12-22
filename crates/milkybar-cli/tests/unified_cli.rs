@@ -114,6 +114,38 @@ impl Workspace {
         }
         copy
     }
+
+    fn change_payload(&self, build: &str, file: &str, from: &str, to: &str) {
+        let path = format!("{build}/{file}");
+        let before = fs::read_to_string(self.0.join(&path)).unwrap();
+        self.change(&path, from, to);
+        let digest = |text: &str| sha256_hex(text.as_bytes());
+        let recorded = digest(&before);
+        let changed = digest(&before.replace(from, to));
+        for path in self.files(build).into_keys() {
+            let name = path.file_name().unwrap().to_str().unwrap();
+            if name.ends_with(".json") && fs::read_to_string(&path).unwrap().contains(&recorded) {
+                self.change_payload(build, name, &recorded, &changed);
+            }
+        }
+    }
+
+    fn assert_unsupported_build(&self, build: &str, reason: &str) {
+        let command = format!("run {build} --unified");
+        let out = self.run(&command);
+        let err = String::from_utf8(out.stderr).unwrap();
+        assert_eq!(out.status.code(), Some(1), "{err}");
+        assert!(out.stdout.is_empty(), "nothing ran");
+        assert!(err.starts_with("error[V0004]: "), "{err}");
+        assert!(err.contains(reason), "{err}");
+        assert!(err.ends_with("\nverify unsupported\n"), "{err}");
+
+        let stream = self.stream(&command);
+        assert_eq!(statuses(&stream), ["unsupported", "skipped"], "{stream:?}");
+        assert_eq!(stream.diagnostics.len(), 1, "{stream:?}");
+        assert_eq!(stream.diagnostics[0].code, "V0004");
+        assert!(stream.diagnostics[0].message.contains(reason), "{stream:?}");
+    }
 }
 
 fn statuses(stream: &Stream) -> Vec<&str> {
@@ -2344,6 +2376,46 @@ fn fields_pass_through_all_four_commands() {
 }
 
 #[test]
+fn residues_pass_through_all_four_commands() {
+    let ws = Workspace::new("residues");
+    ws.write(
+        "clock.mb",
+        "import \"std/residue.mb\" as residue;
+type Hour = residue::Residue<12>;
+struct Shift { hours: [Hour; 2], late: bool }
+protocol Clock {
+    role Desk { let now: Hour = residue::Residue::reduce(11u8); }
+    role Wall {}
+    step tell {
+        Desk {
+            let shift = Shift { hours: [now, now + residue::Residue::reduce(3u8)], late: true };
+        }
+        Desk -> Wall: shift;
+    }
+    verify Wall { assert residue::Residue::value(shift.hours[1]) == 2; }
+}
+test \"wrap\" {
+    let hour: Hour = residue::Residue::reduce(23u8);
+    assert(residue::Residue::value(hour * hour) == 1);
+}
+",
+    );
+    ws.passes("check clock.mb --unified --all");
+    for engine in ["", " --interpreter"] {
+        let tested = ws.passes(&format!("test clock.mb --unified{engine}"));
+        assert!(tested.ends_with("1 test(s) passed, 0 failed\n"));
+    }
+    let transcript = ws.passes("run clock.mb --unified");
+    assert!(transcript.contains("Desk -> Wall send shift: 0b0201\n"));
+    ws.passes("build clock.mb --unified --out o");
+    assert_eq!(ws.passes("run o/Clock --unified"), transcript);
+    let nested = ws.selected("o/Clock").join("Clock.manifest.json");
+    let nested = fs::read_to_string(nested).unwrap();
+    let layout = "\"encoding\": \"{hours: [residue-0xc-be; 2], late: bool-u8}\", \"len\": 3";
+    assert!(nested.contains(layout), "{nested}");
+}
+
+#[test]
 fn a_build_reads_messages_of_an_imported_field_and_a_field_named_bool() {
     let ws = Workspace::new("field-names");
     ws.write(
@@ -4325,6 +4397,54 @@ fn c62_an_unknown_or_inconsistent_build_never_runs() {
         let stream = ws.stream("run copy --unified");
         assert_eq!(statuses(&stream), [status, "skipped"], "{to}: {stream:?}");
     }
+}
+
+#[test]
+fn d5_5_an_unknown_entry_manifest_format_is_unsupported() {
+    let ws = Workspace::new("entry-format");
+    ws.passes("build approval.mb --unified --out o");
+    ws.copy_selected("o/Approval", "protocol");
+    assert_eq!(ws.passes("run protocol --unified"), TRANSCRIPT);
+    ws.change_payload(
+        "protocol",
+        "Server.mbvm.Server_verify.manifest.json",
+        "milkybar-lower-manifest-3",
+        "milkybar-lower-manifest-5",
+    );
+    let reason = "unsupported manifest format `milkybar-lower-manifest-5`";
+    ws.assert_unsupported_build("protocol", reason);
+
+    ws.write("inc.mb", "pub fn inc(x: u64) -> u64 { return x + 1u64; }\n");
+    ws.passes("build inc.mb --unified --entry inc --out o");
+    ws.copy_selected("o/inc", "function");
+    ws.assert_unsupported_build("function", "is a function build");
+    ws.change_payload(
+        "function",
+        "inc.mbvm.manifest.json",
+        "milkybar-lower-manifest-2",
+        "milkybar-lower-manifest-5",
+    );
+    ws.assert_unsupported_build("function", reason);
+}
+
+#[test]
+fn d5_5_an_unknown_source_map_format_is_unsupported() {
+    let ws = Workspace::new("map-format");
+    ws.passes("build approval.mb --unified --out o");
+    ws.copy_selected("o/Approval", "copy");
+    assert_eq!(ws.passes("run copy --unified"), TRANSCRIPT);
+    let map = "Server.mbvm.map.json";
+    let formats = ["milkybar-lower-map-1", "milkybar-lower-map-3"];
+    ws.change(&format!("copy/{map}"), formats[0], formats[1]);
+    let stream = ws.stream("run copy --unified");
+    assert_eq!(statuses(&stream), ["failed", "skipped"], "{stream:?}");
+
+    ws.copy_selected("o/Approval", "copy");
+    ws.change_payload("copy", map, formats[0], formats[1]);
+    ws.assert_unsupported_build(
+        "copy",
+        "unsupported source map format `milkybar-lower-map-3`",
+    );
 }
 
 #[test]
