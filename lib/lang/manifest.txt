@@ -20,6 +20,7 @@ std/mb_secp256k1.mb               mb_secp256k1.mb
 std/mb_wire.mb                    mb_wire.mb
 std/mbs_bip340.mb                 mbs_bip340.mb
 std/mbs_ed25519.mb                mbs_ed25519.mb
+std/polynomial.mb                 unified/polynomial.mb
 std/prims.mb                      prims.mb
 std/rational.mb                   unified/rational.mb
 std/ristretto255.mb               ristretto255.mb
