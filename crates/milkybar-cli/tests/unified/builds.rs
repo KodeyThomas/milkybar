@@ -57,7 +57,7 @@ fn d5_1_a_build_fails_like_a_run_from_source() {
     let point = |a: &str| {
         protocol(&format!(
             "group G = Secp256k1 encoding sec1_compressed hash sha256;
-role A {{ let a = random(); let X = {a}; }} role B {{}}
+role A {{ secret a = random(Scalar); let X = {a}; }} role B {{}}
 step s {{ A -> B: X; }} verify {{ assert A.X == B.X; }}"
         ))
     };
@@ -92,7 +92,7 @@ step s {{ A -> B: n; {step} }}
         ),
         (
             point("G - G"),
-            &[("M0903", &["p.mb:4:10"]), ("V0003", &["p.mb:4:10"])],
+            &[("M0903", &["p.mb:4:18"]), ("V0003", &["p.mb:4:18"])],
         ),
         (point("a * G"), &[]),
     ] {
