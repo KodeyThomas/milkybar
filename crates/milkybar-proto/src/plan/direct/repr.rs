@@ -4,18 +4,18 @@ use milkybar_core::ast::bytes_width;
 use milkybar_lang::ast::{BinOp, Expr, Place, Stmt};
 use milkybar_lang::integer::Integer;
 use milkybar_lang::ir::{ByteOrder, FieldFn, Variant};
-use milkybar_lang::preview::{Curve, FIELD_DRAW_EXCESS, group, residue};
+use milkybar_lang::preview::{Curve, Element, FIELD_DRAW_EXCESS, group};
 use milkybar_lang::wide::WideInt;
 use milkybar_lang::{Bits, CONTENT, IntType, Label, REINTERPRET, STD_BYTES, ast, ir};
 
 use super::{At, sized};
-use crate::encoding::{Encoding, MAX_DEPTH, MAX_LEN, MAX_PARTS, residue_len};
+use crate::encoding::{Encoding, MAX_DEPTH, MAX_LEN, MAX_PARTS};
 use crate::{Backend, DRAW_LEN, Ty};
 
 const RAW: &str = "raw";
 const KEPT: &str = "kept";
 const WORD_LEN: usize = 32;
-const RESIDUE_VALUE: &str = "value";
+const ELEMENT_VALUE: &str = "value";
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Repr {
@@ -28,9 +28,9 @@ pub enum Repr {
         modulus: Integer,
         order: ByteOrder,
     },
-    Residue {
+    Element {
         name: String,
-        modulus: Integer,
+        element: Element,
     },
     Scalar(Curve),
     Point(Curve),
@@ -252,9 +252,9 @@ impl Repr {
                     let width = usize::try_from(*width).map_err(|_| too_long())?;
                     return Ok(Self::Bytes(width));
                 }
-                if let Some(modulus) = residue::modulus(&def.name) {
+                if let Some(element) = Element::of_type(&def.name) {
                     let name = def.name.clone();
-                    return Ok(Self::Residue { name, modulus });
+                    return Ok(Self::Element { name, element });
                 }
                 let fields = (def.fields.iter())
                     .map(|(name, ty)| match inside(ty, parts)? {
@@ -291,7 +291,7 @@ impl Repr {
             Self::Uint(bits) | Self::Int(bits) => bits.width() as usize / 8,
             Self::Wide(int) => WORD_LEN * int.words() as usize,
             Self::Field { modulus, .. } => modulus.bit_len().div_ceil(8) as usize,
-            Self::Residue { modulus, .. } => residue_len(modulus),
+            Self::Element { element, .. } => element.encoded_len(),
             Self::Scalar(curve) | Self::Point(curve) => {
                 Backend::of_curve(Some(*curve)).state_len(self.storage())
             }
@@ -362,7 +362,7 @@ impl Repr {
             Self::Wide(_) => Some(self.len()).filter(|&len| len <= DRAW_LEN),
             Self::Field { .. } => Some(self.len() + FIELD_DRAW_EXCESS),
             Self::Scalar(curve) => Some(curve.scalar_draw_len()),
-            Self::Point(_) | Self::Residue { .. } | Self::Array(..) | Self::Struct { .. } => None,
+            Self::Point(_) | Self::Element { .. } | Self::Array(..) | Self::Struct { .. } => None,
         }
     }
 
@@ -424,7 +424,7 @@ impl Repr {
             Self::Int(bits) => IntType::signed(*bits).name().into(),
             Self::Wide(int) => int.to_string().into(),
             Self::Array(elem, len) => format!("[{}; {len}]", elem.source_name()).into(),
-            Self::Field { name, .. } | Self::Residue { name, .. } | Self::Struct { name, .. } => {
+            Self::Field { name, .. } | Self::Element { name, .. } | Self::Struct { name, .. } => {
                 name.into()
             }
         }
@@ -446,9 +446,7 @@ impl Repr {
                 modulus: modulus.clone(),
                 order: *order,
             },
-            Self::Residue { modulus, .. } => Encoding::Residue {
-                modulus: modulus.clone(),
-            },
+            Self::Element { element, .. } => Encoding::Element(element.clone()),
             Self::Array(elem, len) => Encoding::Array(Box::new(elem.encoding()), *len),
             Self::Struct {
                 variants, fields, ..
@@ -478,7 +476,7 @@ impl Repr {
             Self::Int(bits) => ast::Type::I(*bits),
             Self::Wide(int) => sized(*int),
             Self::Array(elem, len) => ast::Type::Array(Box::new(elem.ty()), (*len as u64).into()),
-            Self::Field { name, .. } | Self::Residue { name, .. } | Self::Struct { name, .. } => {
+            Self::Field { name, .. } | Self::Element { name, .. } | Self::Struct { name, .. } => {
                 ast::Type::Named(name.clone())
             }
             Self::Scalar(curve) | Self::Point(curve) => ast::Type::Named(curve.item(&self.name())),
@@ -503,7 +501,7 @@ impl Repr {
                 span: at.0,
             },
             Self::Field { .. } | Self::Scalar(_) | Self::Wide(_) => literal(at, Integer::ZERO),
-            Self::Residue { name, .. } => residue_of(at, name, literal(at, Integer::ZERO)),
+            Self::Element { name, .. } => element_of(at, name, literal(at, Integer::ZERO)),
             Self::Bytes(len) => Expr::StructLit {
                 name: typed_name(*len),
                 fields: vec![(CONTENT.to_string(), at.zeros(*len))],
@@ -586,7 +584,7 @@ impl Repr {
                 let read = format!("{name}::{}", from_bytes(*order).name());
                 stmts.push(decode_buffer(at, from, offset, to, self.len(), read, true));
             }
-            Self::Residue { name, modulus } => {
+            Self::Element { name, element } => {
                 let words = self.len().div_ceil(WORD_LEN);
                 let raw = from.scratch();
                 let result = format!("{raw}_value");
@@ -606,12 +604,12 @@ impl Repr {
                 let mut body = vec![
                     at.declare(raw, zeros),
                     at.each(&i, self.len(), vec![set]),
-                    at.declare(&result, residue_of(at, name, whole)),
+                    at.declare(&result, element_of(at, name, whole)),
                 ];
                 if matches!(from, Source::Message) {
-                    let largest = literal(at, modulus - &1.into());
+                    let largest = literal(at, element.largest_value());
                     body.push(Stmt::Assert {
-                        cond: at.binary(BinOp::Le, at.path(&[&result, RESIDUE_VALUE]), largest),
+                        cond: at.binary(BinOp::Le, at.path(&[&result, ELEMENT_VALUE]), largest),
                         span: at.0,
                     });
                 }
@@ -749,7 +747,7 @@ impl Repr {
         stmts: &mut Vec<Stmt>,
     ) {
         let value = match self {
-            Self::Array(..) | Self::Struct { .. } | Self::Residue { .. } | Self::Bytes(_) => value,
+            Self::Array(..) | Self::Struct { .. } | Self::Element { .. } | Self::Bytes(_) => value,
             _ => to.release(at, value),
         };
         match self {
@@ -794,11 +792,11 @@ impl Repr {
                 let bytes = at.call(to_bytes(*order).name().into(), value);
                 stmts.push(encode_buffer(at, bytes, self.len(), to, offset));
             }
-            Self::Residue { .. } => {
+            Self::Element { .. } => {
                 let raw = to.scratch();
                 let value = Expr::Field {
                     base: Box::new(value),
-                    field: RESIDUE_VALUE.to_string(),
+                    field: ELEMENT_VALUE.to_string(),
                     span: at.0,
                 };
                 let value = to.release(at, value);
@@ -890,10 +888,10 @@ fn literal(at: At, value: Integer) -> Expr {
     }
 }
 
-fn residue_of(at: At, name: &str, value: Expr) -> Expr {
+fn element_of(at: At, name: &str, value: Expr) -> Expr {
     Expr::StructLit {
         name: name.to_string(),
-        fields: vec![(RESIDUE_VALUE.to_string(), value)],
+        fields: vec![(ELEMENT_VALUE.to_string(), value)],
         span: at.0,
     }
 }

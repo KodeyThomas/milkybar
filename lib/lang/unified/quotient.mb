@@ -1,0 +1,181 @@
+import "algebra.mb" as algebra;
+
+pub trait Modulus {
+    type Base: algebra::Ring + algebra::Equal;
+    const DEGREE: usize;
+    fn tail() -> [Self::Base; Self::DEGREE];
+}
+
+pub struct Quotient<P: Modulus> where P::DEGREE >= 1 {
+    coeffs: [P::Base; P::DEGREE]
+}
+
+fn cancel<T: algebra::Ring, const N: usize>(a: [T; N], b: [T; N], top: T, low: T, gap: u64) -> [T; N] {
+    let mut rest = a;
+    for i in 0..N {
+        rest[i] = low * a[i];
+        if i >= gap {
+            rest[i] = rest[i] - top * b[i - gap];
+        }
+    }
+    return rest;
+}
+
+impl<P: Modulus> Quotient<P> {
+    pub fn from_coeffs(coeffs: [P::Base; P::DEGREE]) -> Self {
+        return Quotient { coeffs: coeffs };
+    }
+}
+
+impl<P: Modulus> algebra::Additive for Quotient<P> {
+    fn zero() -> Self {
+        return Quotient { coeffs: [P::Base::zero(); P::DEGREE] };
+    }
+    fn add(a: Self, b: Self) -> Self {
+        let mut coeffs = a.coeffs;
+        for i in 0..P::DEGREE {
+            coeffs[i] = a.coeffs[i] + b.coeffs[i];
+        }
+        return Quotient { coeffs: coeffs };
+    }
+}
+
+impl<P: Modulus> algebra::AdditiveGroup for Quotient<P> {
+    fn neg(a: Self) -> Self {
+        let mut coeffs = a.coeffs;
+        for i in 0..P::DEGREE {
+            coeffs[i] = -a.coeffs[i];
+        }
+        return Quotient { coeffs: coeffs };
+    }
+}
+
+impl<P: Modulus> algebra::Semiring for Quotient<P> {
+    fn one() -> Self {
+        let mut coeffs = [P::Base::zero(); P::DEGREE];
+        coeffs[0] = P::Base::one();
+        return Quotient { coeffs: coeffs };
+    }
+    fn mul(a: Self, b: Self) -> Self {
+        let mut product = [P::Base::zero(); 2 * P::DEGREE - 1];
+        for i in 0..P::DEGREE {
+            for j in 0..P::DEGREE {
+                product[i + j] = product[i + j] + a.coeffs[i] * b.coeffs[j];
+            }
+        }
+        let tail = P::tail();
+        for above in 1..P::DEGREE {
+            let shift = P::DEGREE - 1 - above;
+            let c = product[shift + P::DEGREE];
+            for i in 0..P::DEGREE {
+                product[shift + i] = product[shift + i] + -c * tail[i];
+            }
+        }
+        let mut coeffs = a.coeffs;
+        for i in 0..P::DEGREE {
+            coeffs[i] = product[i];
+        }
+        return Quotient { coeffs: coeffs };
+    }
+}
+
+impl<P: Modulus> algebra::Ring for Quotient<P> {}
+
+impl<P: Modulus> algebra::Module for Quotient<P> {
+    type Scalar = P::Base;
+    fn scale(k: Self::Scalar, x: Self) -> Self {
+        let mut coeffs = x.coeffs;
+        for i in 0..P::DEGREE {
+            coeffs[i] = k * x.coeffs[i];
+        }
+        return Quotient { coeffs: coeffs };
+    }
+}
+
+impl<P: Modulus<Base: algebra::Field>> algebra::Field for Quotient<P> {
+    fn inverse(a: Self) -> Option<Self> {
+        let tail = P::tail();
+        let mut r = [P::Base::one(); P::DEGREE + 1];
+        let mut next_r = [P::Base::zero(); P::DEGREE + 1];
+        for i in 0..P::DEGREE {
+            r[i] = tail[i];
+            next_r[i] = a.coeffs[i];
+        }
+        let mut t = [P::Base::zero(); P::DEGREE];
+        let mut next_t = [P::Base::zero(); P::DEGREE];
+        next_t[0] = P::Base::one();
+        let mut degree: u64 = P::DEGREE;
+        let mut next_degree: u64 = P::DEGREE - 1;
+        for step in 1..2 * P::DEGREE {
+            if degree > 0 {
+                let top = r[degree];
+                let low = next_r[next_degree];
+                if low == P::Base::zero() {
+                    if next_degree > 0 {
+                        next_degree = next_degree - 1;
+                    }
+                } else {
+                    if next_degree > degree {
+                        let gap = next_degree - degree;
+                        next_r = cancel(next_r, r, low, top, gap);
+                        next_t = cancel(next_t, t, low, top, gap);
+                        next_degree = next_degree - 1;
+                    } else {
+                        let gap = degree - next_degree;
+                        let rest = cancel(r, next_r, top, low, gap);
+                        let after = cancel(t, next_t, top, low, gap);
+                        r = next_r;
+                        t = next_t;
+                        next_r = rest;
+                        next_t = after;
+                        let above = degree - 1;
+                        degree = next_degree;
+                        next_degree = above;
+                    }
+                }
+            }
+        }
+        if degree > 0 {
+            return Option::None;
+        }
+        return match P::Base::inverse(r[0]) {
+            Option::Some(k) => Option::Some(Quotient::scale(k, Quotient { coeffs: t })),
+            Option::None => Option::None,
+        };
+    }
+}
+
+field F = 17u256;
+struct RootOfThree {}
+struct Split {}
+
+impl Modulus for RootOfThree {
+    type Base = F;
+    const DEGREE: usize = 2;
+    fn tail() -> [Self::Base; Self::DEGREE] {
+        return [-3, 0];
+    }
+}
+
+impl Modulus for Split {
+    type Base = F;
+    const DEGREE: usize = 2;
+    fn tail() -> [Self::Base; Self::DEGREE] {
+        return [1, 0];
+    }
+}
+
+type F289 = Quotient<RootOfThree>;
+type NotAField = Quotient<Split>;
+
+test "extension arithmetic" {
+    let x = F289::from_coeffs([0, 1]);
+    assert(F289::from_coeffs([2, 1]) * F289::from_coeffs([5, 1]) == F289::from_coeffs([13, 7]));
+    assert(F289::one() / x == F289::from_coeffs([0, 6]));
+    assert(3 * x - x == x + x);
+}
+
+test "an element that shares a factor with the modulus has no inverse" {
+    assert(NotAField::inverse(NotAField::from_coeffs([-4, 1])) == Option::None);
+    assert(NotAField::inverse(NotAField::zero()) == Option::None);
+}
