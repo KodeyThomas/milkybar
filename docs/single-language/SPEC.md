@@ -2445,7 +2445,7 @@ protocol Pool {
 
 ### Delivery policies
 
-**H8. Target.** Select one policy before execution. Record it with the initial event list and positive event limit. The default limit is 10,000 dispatches. Both policies run the same handler bodies. Never choose a policy from the presence or absence of a supplied reply.
+**H8. Target.** Select one policy before execution. Record it with the initial event list and positive event limit. The [event list](schemas/events-v1.schema.json) is a JSON file. The default limit is 10,000 dispatches. Both policies run the same handler bodies. Never choose a policy from the presence or absence of a supplied reply.
 
 | Policy | Initial input | Committed send |
 |---|---|---|
@@ -3186,7 +3186,7 @@ Example **single property record** for four attempts in the `small_cap` example.
 
 **O8.** Sort inventories by logical UTF-8 path. Hash exact file bytes with SHA-256 and encode as 64 lowercase hex digits. `sources` includes the root, imports and embedded modules used. Source digests record provenance. Executing a complete bundle does not require the source tree. `files` covers all published payloads except `build.json`. Output paths are normalized relative paths within the bundle with no symlinks, absolute paths or parent traversal. `manifest` names exactly one inventoried protocol or entry manifest matching `kind`. Every referenced binary and sidecar must be present and verified. Reject conflicting inner and outer metadata. Validate artifacts using the existing VM verifier before execution.
 
-**O9.** Retain current nested manifest formats only where they can represent all required semantics. No information may be discarded to squeeze an event plan into a sequential format. For an unrepresentable feature, report unsupported artifact export until a separately versioned nested format is implemented. The Events stage (B7) adds the nested format for event protocols. It records the entry limits of H18. An entry manifest that shares the source map of its artifact uses `milkybar-lower-manifest-3`, and the map uses `milkybar-lower-map-1`. The build lists the map as a `source_map` file. Reject a missing or mismatched map. Schema changes to the closed build envelope require a new manifest version. Publication follows the [safe output plan](01a-outputs.md). A rejected build cannot change the active build.
+**O9.** Retain current nested manifest formats only where they can represent all required semantics. No information may be discarded to squeeze an event plan into a sequential format. For an unrepresentable feature, report unsupported artifact export until a separately versioned nested format is implemented. An event protocol uses the nested format `milkybar-event-manifest-1`, which records the entry limits of H18. It has no field for a declared primitive, a threat or a goal. An entry manifest that shares the source map of its artifact uses `milkybar-lower-manifest-3`, and the map uses `milkybar-lower-map-1`. The build lists the map as a `source_map` file. Reject a missing or mismatched map. Schema changes to the closed build envelope require a new manifest version. Publication follows the [safe output plan](01a-outputs.md). A rejected build cannot change the active build.
 
 ### Project files
 

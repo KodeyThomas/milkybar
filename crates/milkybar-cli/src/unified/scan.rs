@@ -3,7 +3,7 @@ use std::process;
 use milkybar_core::{codes, span};
 use milkybar_lang::codes::is_secrecy;
 use milkybar_lang::wide::DEFAULT_INTEGER_BITS;
-use milkybar_lang::{Severity, SourceMap};
+use milkybar_lang::{Diagnostic, Severity, SourceMap};
 use milkybar_proto::plan::{Plan, Program, as_written};
 use milkybar_source::Stage;
 
@@ -35,13 +35,23 @@ pub fn main(args: &Args) -> ! {
         Err((sources, findings)) => refuse(findings, &sources),
     };
     let sources = program.sources();
+    role_entries(&program, &mut findings);
     let Some(plan) = program.plan() else {
-        let message = "the root module has no protocol to scan";
-        let nothing = Finding::unplaced(Status::Failed, codes::NO_SELECTION, message);
-        findings.push((Stage::Resolve, nothing));
+        let protocol = program.checked().protocol.as_ref();
+        findings.push(match protocol.and_then(|p| p.handlers.first()) {
+            Some(handler) => {
+                let message = "no analysis exists for a protocol with handlers";
+                let error = Diagnostic::error(codes::LANG_UNSUPPORTED, message, handler.span);
+                (Stage::Effects, Finding::at(Status::Unsupported, error))
+            }
+            None => {
+                let message = "the root module has no protocol to scan";
+                let nothing = Finding::unplaced(Status::Failed, codes::NO_SELECTION, message);
+                (Stage::Resolve, nothing)
+            }
+        });
         refuse(findings, sources)
     };
-    role_entries(&program, &mut findings);
     let errors = || {
         let found = findings.iter().map(|(_, finding)| &finding.diagnostic);
         found.filter(|d| d.severity == Severity::Error)

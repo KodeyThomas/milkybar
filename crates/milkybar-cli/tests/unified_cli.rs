@@ -1,4 +1,6 @@
 mod common;
+#[path = "unified/events.rs"]
+mod events;
 #[path = "../src/json.rs"]
 #[allow(dead_code)]
 mod json;
