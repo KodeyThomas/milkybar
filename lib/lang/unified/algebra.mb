@@ -123,8 +123,25 @@ impl PrimeField for field {
     }
 }
 
+fn scale_left<T: Module>(x: T, k: T::Scalar) -> T {
+    return T::scale(k, x);
+}
+
+fn divide<T: Field>(a: T, b: T) -> T {
+    let inverse = T::inverse(b);
+    let found = match inverse {
+        Option::Some(i) => 1,
+        Option::None => 0,
+    };
+    let checked = 1 / found;
+    return match inverse {
+        Option::Some(i) => T::mul(a, i),
+        Option::None => a,
+    };
+}
+
 fn double<T: Additive>(x: T) -> T {
-    return T::add(x, x);
+    return x + x;
 }
 
 test "integers are checked semirings" {

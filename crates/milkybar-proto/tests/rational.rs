@@ -205,6 +205,9 @@ test \"equal\" {
     assert(same(rational::Rational::new(1i8, -2), rational::Rational::new(-50, 100)));
     assert(!same(rational::Rational::new(1i8, 2), rational::Rational::new(1, 3)));
     assert(!same(rational::Rational::new(1i8, 2), rational::Rational::new(3, 2)));
+    assert(rational::Rational::new(1i8, -2) == rational::Rational::new(-50, 100));
+    assert(rational::Rational::new(1i8, 2) != rational::Rational::new(1, 3));
+    assert(rational::Rational::new(1i8, 0) != rational::Rational::new(1, 3));
 }",
     );
 }
@@ -226,6 +229,10 @@ fn a_component_is_a_signed_integer_that_leaves_room_for_a_sum() {
         message,
         "`u8` does not implement `std/rational.mb::SignedInteger`"
     );
+    let sum = "fn f(x: rational::Rational<i8>) -> rational::Rational<i8> { return x + x; }";
+    let (code, site, message) = refused(sum);
+    assert_eq!((code, site.as_str()), (codes::TYPE_MISMATCH, "x + x"));
+    assert!(message.contains("Additive"), "{message}");
     let widest = "type Q = rational::Rational<Int<4096>>;
 fn f(x: Q) -> [Int<4096>; 3] { return parts(";
     program(&format!("{HEAD}{widest}Q::mul(x, x)); }}"));
