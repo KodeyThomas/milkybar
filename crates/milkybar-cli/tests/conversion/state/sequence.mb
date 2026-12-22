@@ -1,0 +1,40 @@
+// A sequence number against replay (WS20 part b, M3): the client signs each
+// message with its counter, and the server accepts a counter only above the
+// last one it accepted, which it keeps across sessions. Replaying session 0's
+// message to the server's second session is rejected; `sequence_unchecked.mb`
+// accepts it. The engine leaves both UNKNOWN until it analyses state (M4);
+// crates/milkybar-host/tests/state.rs decides them on the runtime and the VM.
+protocol Sequence {
+    group G = Ristretto255;
+
+    role Client {
+        secret x = random(Scalar);
+        public X = x * G;
+        state public seq: Counter = 0;
+    }
+
+    role Server {
+        knows Client.X;
+        state public last: Counter = 0;
+    }
+
+    step send {
+        Client {
+            set seq = seq + 1;
+            nonce r = random(Scalar);
+            let R = r * G;
+            let s = r + hash_scalar("seq", X, R, seq) * x;
+        }
+        Client -> Server: seq, R, s;
+        Server {
+            assert s * G == R + hash_scalar("seq", X, R, seq) * X;
+            assert seq > last;
+            set last = seq;
+        }
+    }
+
+    verify Server { assert last == seq; }
+
+    threat { sessions Client = 1, Server = 2; network active; }
+    goal agreement Server accepts with Client on { seq };
+}
