@@ -31,6 +31,20 @@ pub(super) fn is_typed(program: &ir::Program, builtin: Builtin, args: &[Expr], t
         (Builtin::Int(function), [a, b]) => {
             a == b && a.is_unsigned() && returns(program, ty, a, !function.saturating)
         }
+        (Builtin::Join, [a, b]) => {
+            let width = |ty: &Type| ty.fixed_bytes(&program.structs).copied();
+            (width(a).zip(width(b))).is_some_and(|(a, b)| width(ty) == Some(a + b))
+        }
+        (Builtin::Slice, [target, _, _]) => {
+            let width = |ty: &Type| ty.fixed_bytes(&program.structs).copied();
+            let [_, Expr::Int { value: lo, .. }, Expr::Int { value: hi, .. }] = args else {
+                return false;
+            };
+            let (Some(lo), Some(hi)) = (lo.to_u64(), hi.to_u64()) else {
+                return false;
+            };
+            width(target).is_some_and(|n| lo < hi && hi <= n) && width(ty) == Some(hi - lo)
+        }
         (Builtin::Field(id, function), types) => (program.fields.get(id)).is_some_and(|field| {
             let output = function.output(id, field);
             let params = function.params(id, field);

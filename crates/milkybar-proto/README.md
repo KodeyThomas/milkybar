@@ -290,7 +290,7 @@ The analyzer of `milkybar-core` decides which messages need a `reveal` and which
 up (E3, K1), as it does for a legacy protocol. `plan/engine.rs` translates the checked protocol
 into the syntax tree that the analyzer reads, `Plan::engine_input`. An error `M0501` to `M0505`
 means that there is no plan, and `Plan::warnings` keeps the warnings. Only a misplaced `random` is
-found earlier, by `milkybar_lang::preview`. The translation differs from the source in five
+found earlier, by `milkybar_lang::preview`. The translation differs from the source in these
 ways (K2):
 
 - A computation that the tree has no form for is a call of `ast::OPAQUE` on all its operands. It
@@ -298,7 +298,9 @@ ways (K2):
   masked. If the engine has no such type either, the value stands there as a `Bool`.
   A `match` is such a call on its subject and every arm, and what an arm binds is one on the
   subject, which is evaluated once.
-- A draw of any type but `Scalar` is one of `Bytes<N>`, where N is the bytes it reads but at most 64,
+- `Bytes<N>`, its literals and constants, `++` and slices are those of the tree. Any other
+  value of bytes, such as a `[u8; N]`, is opaque.
+- A draw of any other type but `Scalar` is one of `Bytes<N>`, where N is the bytes it reads but at most 64,
   the limit of the analyzer.
 - Each value stored in a mutable variable is a binding `$in_N`, which also depends on the
   indices and conditions around the assignment. A read depends on every value stored so far
@@ -426,6 +428,10 @@ before the entry starts, as one of the wrong length is. The entry checks every o
 component, and the index again. It does not check that the other payloads are zero: the host
 writes those zeros, and another caller of an entry must do the same, since `==` compares them.
 A message without an `enum` or a `Vec` is passed on as it is.
+
+A `Bytes<N>` is its N bytes in a state, in a buffer and on the wire. The manifest gives it the type
+and the encoding of the legacy language, `Bytes<22>` and `bytes22`, or `Bytes` and `bytes32` for 32
+bytes. The host and the entry's parameter fix the length, so an entry has nothing to check.
 
 A `Vec<T, N>` has the same two forms: a four-byte big-endian count and N elements, with zeros from
 the count on, or on the wire only as many elements as the count says. The host rejects a count
@@ -681,7 +687,7 @@ same, big-endian), `point-ristretto255` (the 32-byte Ristretto encoding),
 `Bytes`) or `bool-u8` (one
 byte, `0` or `1`). In a direct program it is the text of an `encoding::Encoding`, which also reads
 it back when a saved build runs and refuses any other text: `bool-u8`, `u8`, `i8`, `uN-be`,
-`iN-be`, `UInt<B>-be`, `Int<B>-be`, `field-0xM-be` or `field-0xM-le`, `[E; n]`,
+`iN-be`, `UInt<B>-be`, `Int<B>-be`, `field-0xM-be` or `field-0xM-le`, `bytesN`, `[E; n]`,
 `{name: E, ..}` and, for an `enum`,
 `enum(Accepted: u64-be, Pair: (u8, bool-u8), Declined)`, and for a `Vec<E, n>` `vec(E; n)`, each nested freely. The `len` of a
 message is its length in the entry's buffers, which is also the length on the wire

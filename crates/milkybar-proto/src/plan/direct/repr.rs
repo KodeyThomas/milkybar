@@ -1,11 +1,12 @@
 use std::borrow::Cow;
 
+use milkybar_core::ast::bytes_width;
 use milkybar_lang::ast::{BinOp, Expr, Place, Stmt};
 use milkybar_lang::integer::Integer;
 use milkybar_lang::ir::{ByteOrder, FieldFn, Variant};
 use milkybar_lang::preview::{FIELD_DRAW_EXCESS, group};
 use milkybar_lang::wide::WideInt;
-use milkybar_lang::{Bits, IntType, Label, REINTERPRET, ast, ir};
+use milkybar_lang::{Bits, CONTENT, IntType, Label, REINTERPRET, STD_BYTES, ast, ir};
 
 use super::{At, sized};
 use crate::encoding::{Encoding, MAX_DEPTH, MAX_LEN, MAX_PARTS};
@@ -28,6 +29,8 @@ pub enum Repr {
     },
     Scalar,
     Point,
+    /// A `Bytes<N>` of this width.
+    Bytes(usize),
     Array(Box<Self>, usize),
     /// A structure, an `enum` if it has variants or a `Vec`, with the fields of `ir::StructDef`.
     Struct {
@@ -233,6 +236,10 @@ impl Repr {
                 if group::member(&def.name) == Some("Point") {
                     return Ok(Self::Point);
                 }
+                if let Some(width) = def.fixed_bytes() {
+                    let width = usize::try_from(*width).map_err(|_| too_long())?;
+                    return Ok(Self::Bytes(width));
+                }
                 let fields = (def.fields.iter())
                     .map(|(name, ty)| match inside(ty, parts)? {
                         Self::Point => Err(
@@ -270,6 +277,7 @@ impl Repr {
             Self::Field { modulus, .. } => modulus.bit_len().div_ceil(8) as usize,
             Self::Scalar => 32,
             Self::Point => 128,
+            Self::Bytes(len) => *len,
             Self::Array(elem, len) => elem.checked_len()?.checked_mul(*len)?,
             Self::Struct { fields, .. } => (fields.iter())
                 .try_fold(0usize, |sum, (_, field)| {
@@ -331,6 +339,7 @@ impl Repr {
     pub fn draw_len(&self) -> Option<usize> {
         match self.underlying() {
             Self::Array(elem, 1..=DRAW_LEN) if **elem == Self::Uint(Bits::B8) => Some(self.len()),
+            Self::Bytes(len) => Some(*len).filter(|&len| len <= DRAW_LEN),
             Self::Bool | Self::Uint(_) | Self::Int(_) => Some(self.len()),
             Self::Wide(_) => Some(self.len()).filter(|&len| len <= DRAW_LEN),
             Self::Field { .. } => Some(self.len() + FIELD_DRAW_EXCESS),
@@ -354,6 +363,10 @@ impl Repr {
             return Some(value.len() + FIELD_DRAW_EXCESS).filter(|&drawn| drawn == len);
         }
         let bytes = (name.strip_prefix("[u8; ")).and_then(|rest| rest.strip_suffix(']'));
+        if let Some(width) = bytes_width(name) {
+            let repr = Self::Bytes(width as usize);
+            return (repr.name() == name).then(|| repr.draw_len())?;
+        }
         let repr = match (name, Self::integer(name), bytes) {
             ("Bool", ..) => Self::Bool,
             ("Scalar", ..) => Self::Scalar,
@@ -375,7 +388,7 @@ impl Repr {
 
     pub fn name(&self) -> Cow<'_, str> {
         match self {
-            Self::Bool | Self::Scalar | Self::Point => self.storage().name(),
+            Self::Bool | Self::Scalar | Self::Point | Self::Bytes(_) => self.storage().name(),
             _ => self.source_name(),
         }
     }
@@ -384,6 +397,7 @@ impl Repr {
         match self {
             Self::Bool => "bool".into(),
             Self::Scalar | Self::Point => self.storage().name(),
+            Self::Bytes(len) => format!("Bytes<{len}>").into(),
             Self::Uint(bits) => bits.name().into(),
             Self::Int(bits) => IntType::signed(*bits).name().into(),
             Self::Wide(int) => int.to_string().into(),
@@ -400,6 +414,7 @@ impl Repr {
             Self::Bool => Encoding::Bool,
             Self::Scalar => Encoding::Scalar,
             Self::Point => Encoding::Point,
+            Self::Bytes(len) => Encoding::Bytes(*len),
             Self::Uint(bits) => Encoding::Int(IntType::unsigned(*bits)),
             Self::Int(bits) => Encoding::Int(IntType::signed(*bits)),
             Self::Wide(int) => Encoding::Wide(*int),
@@ -438,6 +453,7 @@ impl Repr {
             Self::Array(elem, len) => ast::Type::Array(Box::new(elem.ty()), (*len as u64).into()),
             Self::Field { name, .. } | Self::Struct { name, .. } => ast::Type::Named(name.clone()),
             Self::Scalar | Self::Point => ast::Type::Named(group::item(&self.name())),
+            Self::Bytes(len) => ast::Type::Named(typed_name(*len)),
         }
     }
 
@@ -460,6 +476,11 @@ impl Repr {
             Self::Field { .. } | Self::Scalar | Self::Wide(_) => Expr::Int {
                 value: Integer::ZERO,
                 ty: None,
+                span: at.0,
+            },
+            Self::Bytes(len) => Expr::StructLit {
+                name: typed_name(*len),
+                fields: vec![(CONTENT.to_string(), at.zeros(*len))],
                 span: at.0,
             },
             Self::Array(elem, len) => Expr::ArrayRepeat {
@@ -552,6 +573,14 @@ impl Repr {
                 };
                 let read = group::item(read);
                 stmts.push(decode_buffer(at, from, offset, to, len, read, fallible));
+            }
+            Self::Bytes(len) => {
+                let content = Place::Field {
+                    base: Box::new(to),
+                    field: CONTENT.to_string(),
+                    span: at.0,
+                };
+                byte_array(*len).decode(at, from, offset, content, stmts);
             }
             Self::Array(elem, len) if self.len() > 0 => {
                 let (i, offset) = offset.each(elem.len());
@@ -657,7 +686,7 @@ impl Repr {
         stmts: &mut Vec<Stmt>,
     ) {
         let value = match self {
-            Self::Array(..) | Self::Struct { .. } => value,
+            Self::Array(..) | Self::Struct { .. } | Self::Bytes(_) => value,
             _ => to.release(at, value),
         };
         match self {
@@ -718,6 +747,14 @@ impl Repr {
                 let bytes = at.call(group::item(encode), value);
                 stmts.push(encode_buffer(at, bytes, len, to, offset));
             }
+            Self::Bytes(len) => {
+                let content = Expr::Field {
+                    base: Box::new(value),
+                    field: CONTENT.to_string(),
+                    span: at.0,
+                };
+                byte_array(*len).encode(at, content, to, offset, stmts);
+            }
             Self::Array(elem, len) if self.len() > 0 => {
                 let (i, offset) = offset.each(elem.len());
                 let value = Expr::Index {
@@ -744,6 +781,15 @@ impl Repr {
             }
         }
     }
+}
+
+/// The name of `Bytes<N>` in a typed program, whatever types its modules declare.
+fn typed_name(len: usize) -> String {
+    format!("{STD_BYTES}<{len}>")
+}
+
+fn byte_array(len: usize) -> Repr {
+    Repr::Array(Box::new(Repr::Uint(Bits::B8)), len)
 }
 
 fn word_index(at: At, int: WideInt, w: &str) -> Expr {
