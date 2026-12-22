@@ -1,6 +1,7 @@
 use super::{Checker, Resolved, Scope};
 use crate::ast::{BinOp, Expr, UnOp};
 use crate::constant::Size;
+use crate::span::Span;
 use crate::types::{Bits, Type};
 
 /// What is known of the type of an operand before its context gives it one.
@@ -137,7 +138,9 @@ impl<N: Size> Checker<'_, N> {
                     return Some(Type::U(Bits::B16));
                 }
                 match self.builtin(name) {
-                    Some(builtin) => self.builtin_type(builtin, args, scope)?,
+                    Some(builtin) => {
+                        self.quietly(|this| this.builtin_type(builtin, args, scope, *span))?
+                    }
                     None => self.fn_sigs.get(name)?.ret.clone(),
                 }
             }
@@ -153,6 +156,7 @@ impl<N: Size> Checker<'_, N> {
         builtin: Resolved,
         args: &[Expr],
         scope: &Scope<N>,
+        span: Span,
     ) -> Option<Type<N>> {
         Some(match builtin {
             Resolved::Select => self.pair_type(args.get(1..3)?, scope)?,
@@ -173,10 +177,10 @@ impl<N: Size> Checker<'_, N> {
                 self.reinterpreted(&from, None)?
             }
             Resolved::Free(f) => match self.known_type(args.first()?, scope)? {
-                Type::Field(id) => self.field_result(id, f),
+                Type::Field(id) => self.field_result(id, f, span)?,
                 _ => return None,
             },
-            Resolved::Associated(id, f) => self.field_result(id, f.ok()?),
+            Resolved::Associated(id, f) => self.field_result(id, f.ok()?, span)?,
         })
     }
 

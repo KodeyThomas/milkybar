@@ -2,7 +2,7 @@ use std::collections::HashMap;
 
 use milkybar_lang::value::Value;
 use milkybar_lang::{SourceMap, Span, U256, module};
-use milkybar_lower::{EntryShape, LoweredSet, Manifest, lower_entries};
+use milkybar_lower::{EntryShape, LoweredSet, Lowerer, Manifest};
 use milkybar_vm::{Outcome, Profile};
 
 use crate::drive::{Executor, Stop};
@@ -83,9 +83,10 @@ impl Prepared<'_> {
 
     pub fn lower(self, profile: &Profile) -> Result<Artifacts, String> {
         let shape = EntryShape::new();
+        let lowerer = Lowerer::new(&self.program);
         let lower = |symbols: Vec<&str>| {
             let entries: Vec<_> = symbols.iter().map(|&s| (s, shape.clone())).collect();
-            lower_entries(&self.program, &entries, profile).map_err(|errors| {
+            lowerer.entries(&entries, profile).map_err(|errors| {
                 let e = &errors[0];
                 let line = e.span.line_col(&self.source).0;
                 format!("{}: {} (line {line})", symbols.join(", "), e.kind)
@@ -115,7 +116,8 @@ impl Prepared<'_> {
         let point_wire = has_point
             .then(|| {
                 let pw_profile = Profile::default_profile();
-                lower_entries(&self.program, &[("mbp_point_wire", shape)], &pw_profile)
+                lowerer
+                    .entries(&[("mbp_point_wire", shape)], &pw_profile)
                     .map(|set| (set, pw_profile))
                     .map_err(|errors| {
                         let e = &errors[0];

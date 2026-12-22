@@ -9,6 +9,7 @@ use std::collections::HashMap;
 use std::fmt::Write;
 use std::path::Path;
 use std::process;
+use std::slice;
 use std::time::Instant;
 
 use milkybar_core::codes;
@@ -22,8 +23,8 @@ use milkybar_lang::{
     Diagnostic, InterpOptions, Severity, SourceMap, Span, audit, contract, ir, pretty_type, secrecy,
 };
 use milkybar_lower::{
-    LowerError, LowerErrorKind, Lowered, LoweredSet, LoweredTestDriver, RejectTag, flat_entry,
-    lower_program, lower_test_drivers,
+    LowerError, LowerErrorKind, Lowered, LoweredSet, LoweredTestDriver, Lowerer, RejectTag,
+    flat_entry,
 };
 use milkybar_proto::artifact::Artifacts;
 use milkybar_proto::manifest::{artifact_path, direct_to_json};
@@ -698,29 +699,36 @@ impl<'a> Lowering<'a> {
         Finding::placed_if(status, codes::INVALID_ARTIFACT, message, span)
     }
 
-    fn verify(&mut self, bytes: &[u8], artifact: &VerifiedArtifact, entry: usize) {
-        match milkybar_vm::verify(bytes, self.profile, Some(entry)) {
-            Ok(verified) if verified.artifact_hash() == artifact.artifact_hash() => {}
-            Ok(_) => self.verify.push(Finding::unplaced(
-                Status::Failed,
-                codes::INVALID_ARTIFACT,
-                "the re-verified artifact differs from the lowered one",
-            )),
-            Err(reason) => {
-                let finding = self.unverified(&reason, None);
-                self.verify.push(finding);
-            }
+    fn verify(
+        &mut self,
+        bytes: &[u8],
+        artifact: &VerifiedArtifact,
+        entries: impl IntoIterator<Item = usize>,
+    ) {
+        let verified = milkybar_vm::verify(bytes, self.profile, None);
+        for entry in entries {
+            let checked = (verified.as_ref().map_err(Clone::clone))
+                .and_then(|verified| verified.check_top_entry(entry).map(|()| verified));
+            let finding = match checked {
+                Ok(verified) if verified.artifact_hash() == artifact.artifact_hash() => continue,
+                Ok(_) => Finding::unplaced(
+                    Status::Failed,
+                    codes::INVALID_ARTIFACT,
+                    "the re-verified artifact differs from the lowered one",
+                ),
+                Err(reason) => self.unverified(&reason, None),
+            };
+            self.verify.push(finding);
         }
     }
 
     fn verify_set(&mut self, set: &LoweredSet) {
-        for entry in &set.entries {
-            self.verify(&set.bytes, &set.artifact, entry.function_index);
-        }
+        let entries = set.entries.iter().map(|entry| entry.function_index);
+        self.verify(&set.bytes, &set.artifact, entries);
     }
 
     fn verify_one(&mut self, lowered: &Lowered) {
-        self.verify(&lowered.bytes, &lowered.artifact, lowered.entry);
+        self.verify(&lowered.bytes, &lowered.artifact, [lowered.entry]);
     }
 
     fn settle(self, report: &mut Report, sources: &SourceMap) -> bool {
@@ -769,14 +777,9 @@ impl Compiler<'_> {
         Some(artifacts)
     }
 
-    fn function(
-        &self,
-        lowering: &mut Lowering,
-        program: &ir::Program,
-        name: &str,
-    ) -> Option<Lowered> {
-        let span = program.function(name)?.span;
-        let lowered = lower_program(program, name, lowering.profile);
+    fn function(&self, lowering: &mut Lowering, lowerer: &Lowerer, name: &str) -> Option<Lowered> {
+        let span = lowerer.program().function(name)?.span;
+        let lowered = lowerer.function(name, lowering.profile);
         let lowered = lowering.accept(lowered, span)?;
         lowering.verify_one(&lowered);
         Some(lowered)
@@ -790,49 +793,46 @@ impl Compiler<'_> {
         &self.program.funcs[self.first_property()..][..self.checked.properties.len()]
     }
 
+    fn is_enumerable(&self, inputs: &[(String, ir::Type)]) -> bool {
+        Domain::new(inputs, &self.program.structs).is_ok()
+    }
+
+    fn is_sampled(&self, inputs: &[(String, ir::Type)]) -> bool {
+        Sampler::new(self.program, inputs).is_ok()
+    }
+
     fn with_flat_properties(
         &self,
-        has_cases: impl Fn(&ir::FuncDef) -> bool,
+        has_cases: impl Fn(&[(String, ir::Type)]) -> bool,
     ) -> Cow<'_, ir::Program> {
         let mut program = Cow::Borrowed(self.program);
         for (at, property) in (self.first_property()..).zip(self.property_functions()) {
-            if has_cases(property)
-                && let Some(flat) = flat_entry(property, self.program)
-            {
+            let is_taken = |input: &_| has_cases(slice::from_ref(input));
+            if let Some(flat) = flat_entry(property, self.program, is_taken) {
                 program.to_mut().funcs[at] = flat;
             }
         }
         program
     }
 
-    fn properties(&self, lowering: &mut Lowering) -> HashMap<&str, Lowered> {
-        let structs = &self.program.structs;
-        let program =
-            self.with_flat_properties(|property| Domain::new(&property.params, structs).is_ok());
+    fn properties(
+        &self,
+        lowering: &mut Lowering,
+        lowerer: &Lowerer,
+        selected: impl Fn(&ir::FuncDef) -> bool,
+    ) -> HashMap<&str, Lowered> {
         (self.property_functions().iter())
+            .filter(|property| selected(property))
             .filter_map(|property| {
-                let lowered = self.function(lowering, &program, &property.name)?;
+                let lowered = self.function(lowering, lowerer, &property.name)?;
                 Some((property.name.as_str(), lowered))
             })
             .collect()
     }
 
-    fn sampled_properties(&self, lowering: &mut Lowering) -> HashMap<&str, Lowered> {
-        let has_samples =
-            |property: &ir::FuncDef| Sampler::new(self.program, &property.params).is_ok();
-        let program = self.with_flat_properties(has_samples);
-        (self.property_functions().iter())
-            .filter(|property| has_samples(property))
-            .filter_map(|property| {
-                let lowered = self.function(lowering, &program, &property.name)?;
-                Some((property.name.as_str(), lowered))
-            })
-            .collect()
-    }
-
-    fn tests(&self, lowering: &mut Lowering) -> Vec<(LoweredTestDriver, Lowered)> {
+    fn tests(lowering: &mut Lowering, lowerer: &Lowerer) -> Vec<(LoweredTestDriver, Lowered)> {
         let mut lowered = Vec::new();
-        for mut test in lower_test_drivers(self.program, lowering.profile) {
+        for mut test in lowerer.test_drivers(lowering.profile) {
             let driver = std::mem::replace(&mut test.driver, Err(Vec::new()));
             if let Some(driver) = lowering.accept(driver, test.span) {
                 lowering.verify_one(&driver);
@@ -845,11 +845,13 @@ impl Compiler<'_> {
     fn check(&self, report: &mut Report, unlowered: Vec<Finding>, profile: &Profile) {
         let mut lowering = Lowering::new(&self.checked.program, profile, unlowered);
         self.protocol(&mut lowering);
+        let program = self.with_flat_properties(|inputs| self.is_enumerable(inputs));
+        let lowerer = Lowerer::new(&program);
         for name in exported(self.checked) {
-            self.function(&mut lowering, self.program, name);
+            self.function(&mut lowering, &lowerer, name);
         }
-        self.tests(&mut lowering);
-        self.properties(&mut lowering);
+        Self::tests(&mut lowering, &lowerer);
+        self.properties(&mut lowering, &lowerer, |_| true);
         lowering.settle(report, self.sources);
     }
 
@@ -880,12 +882,19 @@ impl Compiler<'_> {
             None => (self.interpret_tests(), Engine::Interpreter(program)),
             Some(profile) => {
                 let mut lowering = Lowering::new(&self.checked.program, profile, Vec::new());
-                let tests = self.tests(&mut lowering);
-                let lowered = if samples.is_some() {
-                    self.sampled_properties(&mut lowering)
-                } else {
-                    self.properties(&mut lowering)
-                };
+                let sampling = samples.is_some();
+                let flat = self.with_flat_properties(|inputs| {
+                    if sampling {
+                        self.is_sampled(inputs)
+                    } else {
+                        self.is_enumerable(inputs)
+                    }
+                });
+                let lowerer = Lowerer::new(&flat);
+                let tests = Self::tests(&mut lowering, &lowerer);
+                let lowered = self.properties(&mut lowering, &lowerer, |property| {
+                    !sampling || self.is_sampled(&property.params)
+                });
                 if !lowering.settle(report, self.sources) {
                     leave_unchecked(report, self.checked);
                     return;
@@ -1115,7 +1124,7 @@ impl Compiler<'_> {
             )
         });
         let mut lowering = Lowering::new(checked, profile, unplaced.into_iter().collect());
-        let lowered = self.function(&mut lowering, self.program, name);
+        let lowered = self.function(&mut lowering, &Lowerer::new(self.program), name);
         if !lowering.settle(report, self.sources) {
             return;
         }
@@ -1302,4 +1311,57 @@ fn run_build(dir: &Path, json: bool, seed: Option<[u8; 32]>) -> i32 {
         .collect();
     report.settle(Stage::Execute, &findings, &nowhere);
     report.finish()
+}
+
+#[cfg(test)]
+mod tests {
+    use milkybar_lower::{EntryShape, Manifest};
+
+    use super::*;
+
+    const ENTRIES: &str = "fn flip(x: bool) -> bool { return !x; }
+fn width(data: bytes) -> u64 { return len(data); }
+fn first(x: bool) -> bool { return flip(x); }
+fn second(x: bool) -> bool { return width(b\"ab\") == 2u64 && flip(x); }";
+
+    #[test]
+    fn every_entry_of_a_set_is_verified_as_it_would_be_alone() {
+        let program = milkybar_lang::compile(ENTRIES).unwrap();
+        let profile = Profile::default_profile();
+        let entries = ["first", "second"].map(|name| (name, EntryShape::new()));
+        let mut set = Lowerer::new(&program).entries(&entries, &profile).unwrap();
+        let messages = |set: &LoweredSet| -> Vec<String> {
+            let mut lowering = Lowering::new(&program, &profile, Vec::new());
+            lowering.verify_set(set);
+            (lowering.verify.iter())
+                .map(|finding| finding.diagnostic.message.clone())
+                .collect()
+        };
+        assert_eq!(messages(&set), Vec::<String>::new());
+
+        let index = |name: &str| (set.functions.iter()).position(|f| f.name == name).unwrap();
+        let functions = [
+            index("flip"),
+            index("width"),
+            set.functions.len(),
+            set.entries[0].function_index,
+        ];
+        let template = set.entries[0].clone();
+        set.entries = (functions.iter())
+            .map(|&function_index| Manifest {
+                function_index,
+                ..template.clone()
+            })
+            .collect();
+        let alone: Vec<String> = (functions.iter())
+            .filter_map(|&entry| milkybar_vm::verify(&set.bytes, &profile, Some(entry)).err())
+            .map(|reason| reason.to_string())
+            .collect();
+        assert_eq!(alone.len(), 3, "{alone:?}");
+        assert_eq!(messages(&set), alone);
+
+        set.bytes[0] ^= 1;
+        let damaged = RejectReason::BadMagic.to_string();
+        assert_eq!(messages(&set), vec![damaged; functions.len()]);
+    }
 }

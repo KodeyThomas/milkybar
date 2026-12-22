@@ -1079,6 +1079,7 @@ impl<'a, N: Size> Checker<'a, N> {
         let f = FieldFn::ASSOCIATED
             .into_iter()
             .find(|f| f.name() == member)
+            .filter(|&f| f != FieldFn::New || self.library_option().is_some())
             .ok_or_else(|| member.to_string());
         Some(Resolved::Associated(id, f))
     }
@@ -1157,12 +1158,14 @@ impl<'a, N: Size> Checker<'a, N> {
         }
     }
 
-    fn field_result(&mut self, id: usize, f: FieldFn) -> Type<N> {
+    fn field_result(&mut self, id: usize, f: FieldFn, span: Span) -> Option<Type<N>> {
         let output = f.output(id, &self.fields[id]);
-        if f.is_fallible() {
-            self.checked_type(output)
+        if f == FieldFn::New {
+            self.option_of(output, span)
+        } else if f.is_fallible() {
+            Some(self.checked_type(output))
         } else {
-            output
+            Some(output)
         }
     }
 
@@ -1269,7 +1272,7 @@ impl<'a, N: Size> Checker<'a, N> {
                 if f == FieldFn::Pow {
                     checked.push(self.unsigned_argument(&args[1], scope, edges)?);
                 }
-                let ty = self.field_result(id, f);
+                let ty = self.field_result(id, f, span)?;
                 (Builtin::Field(id, f), checked, ty)
             }
             Resolved::Associated(id, Err(member)) => {
@@ -1293,7 +1296,7 @@ impl<'a, N: Size> Checker<'a, N> {
                         self.check_expr(a, Some(p), scope, edges)?
                     });
                 }
-                let ty = self.field_result(id, f);
+                let ty = self.field_result(id, f, span)?;
                 (Builtin::Field(id, f), checked, ty)
             }
         };

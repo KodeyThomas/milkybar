@@ -20,19 +20,21 @@ The first three values are medians of seven runs on macOS arm64. The last is one
 ## Reproduce
 
 Build with `cargo build --release --locked -p milkybar-cli`, then run
-[measure-scaling.sh](../../scripts/measure-scaling.sh). It runs two fixtures on both frontends
-with the default profile:
+[measure-scaling.sh](../../scripts/measure-scaling.sh). It runs three fixtures with the default
+profile:
 
 | Fixture | Sizes | Legacy command | Unified command |
 |---|---|---|---|
-| The protocol above | 5, 10, 20 and 40 steps | `compile` | `build --unified` |
+| The protocol above | 5, 10, 20, 40 and 80 steps | `compile` | `build --unified` |
 | One constant assertion per test | 100, 400 and 1,600 tests | `lang test` | `test --unified` |
+| Exported functions with a test each | 100, 400 and 1,600 functions | — | `check --unified --all` |
 
 The unified protocol sends the literal `97u8`, the same byte, and leaves out the `hash` and `threat`
 lines. Unified files accept none of the three legacy forms yet. The report gives the median of five
 runs after one warm-up run, peak memory, output sizes, and the phase times and work counts that
-`MILKYBAR_TIMING=1` prints. Use `--steps`, `--assertions`, `--runs` and `--warmup` for focused
-comparisons, and `--bin` to measure another build.
+`MILKYBAR_TIMING=1` prints. The counts are line tables, reachability traversals, scans of a program
+for primitives, and passes over a whole artifact to check it. Use `--steps`, `--assertions`,
+`--functions`, `--runs` and `--warmup` for focused comparisons, and `--bin` to measure another build.
 
 ## Gate
 
@@ -41,12 +43,15 @@ CI runs `scripts/measure-scaling.sh --check`. It runs every fixture twice and fa
 - the two runs differ in a work count or an output byte
 - a protocol of N steps does not build two line tables, perform 2N reachability traversals and write
   2N entry sidecars and one source map per role
-- N tests do not perform N reachability traversals
+- N tests do not perform N reachability traversals, or N functions with a test each 2N
+- a program is scanned for primitives more than once
+- the passes over an artifact are not two to lower it, one more to verify it in a unified command and
+  one more to publish it with `build --unified`
 - a work count or an output size differs from [scaling-baseline.txt](../../scripts/scaling-baseline.txt)
 
 An improvement fails too, so that a later regression cannot hide behind an old figure. Record an
 intended change with `--bless` and explain the new figures in the review. `--bless` refuses to record
-a failure of the first three kinds. Wall time and memory are for investigation and never fail the gate.
+a failure of any kind but the last. Wall time and memory are for investigation and never fail the gate.
 
 The legacy rows are the pre-switch figures for the [default switch](10-release.md#default-switch).
 When the legacy commands go, move their last rows into that review.

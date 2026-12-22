@@ -11,6 +11,11 @@ rejection. An `Observer` sees every step, branch, memory access, call,
 precompile, and dynamic gas charge without changing the outcome. The crate has
 no dependencies.
 
+`asm::Program::build_with_bytes` finds the stack height of every function in one
+pass and gives the finished bytes to `verify`, which alone decides whether they
+are valid. `VerifiedArtifact::check_top_entry` makes the entry checks of `verify`
+for another entry of the same bytes.
+
 `crates/milkybar-precompile-oracle` checks the precompile ops against
 reference crates (`crypto-bigint`, `dalek`, `k256`, `sha2`, `sha3`).
 `lib/lang/prims.mb` and `milkybar lower`

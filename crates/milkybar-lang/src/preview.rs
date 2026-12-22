@@ -17,7 +17,7 @@ use crate::ast::{
     AliasDef, Block, CertFactor, Clause, ConstDef, Expr, FieldDecl, FuncDef, Generics, Import,
     Length, ParamKind, Place, Program, Stmt, StructDef, Type, TypeArg, starts_with_param,
 };
-use crate::ir::Builtin;
+use crate::ir::{Builtin, FieldFn};
 use crate::module::{canonical, names_in, relative};
 use crate::span::{Diagnostic, SourceMap, Span};
 use crate::wide::DEFAULT_INTEGER_BITS;
@@ -1296,14 +1296,10 @@ impl<R: FnMut(&str) -> Option<String>> Loader<R> {
         let named = &self.types[id];
         if ty.contains("::") && !named.public {
             self.errors.push(private(&named.name, named.span, at));
-        } else if function == "new" {
-            self.errors.push(Diagnostic::error(
-                codes::UNSUPPORTED,
-                format!("`{function}` of a field is not supported in the Preview subset"),
-                at,
-            ));
         } else {
+            let is_optional = function == FieldFn::New.name();
             *name = format!("{}::{function}", field.ir_name);
+            self.library_used[library::OPTION] |= is_optional;
         }
         true
     }

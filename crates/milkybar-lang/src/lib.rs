@@ -66,6 +66,10 @@ pub(crate) const LENGTH: &str = "<length>";
 
 pub(crate) const ITEMS: &str = "<items>";
 
+pub(crate) const OPTION: &str = "Option";
+
+pub(crate) const STD_OPTION: &str = "std::Option";
+
 pub fn compile(source: &str) -> Result<ir::Program, Vec<Diagnostic>> {
     compile_root(module::SOURCE, |path| match path {
         module::SOURCE => Some(source.to_string()),

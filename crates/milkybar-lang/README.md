@@ -1362,7 +1362,7 @@ fn canonical(x: P384) -> UInt<512> { return P384::value(x); }
   bytes in its encoding. The 384-bit field above has 2 words and 48 bytes.
 - `F::value(x)` is a `UInt<word_bits(m)>`, which is `u256` for a modulus of at most
   256 bits.
-- `F::reduce(x)` and the exponent of `pow(a, e)` take any unsigned type, for a field
+- `F::reduce(x)`, `F::new(x)` and the exponent of `pow(a, e)` take any unsigned type, for a field
   of any size. An unsuffixed literal there is a `u256`.
 - `to_u256`, `F::from_u256` and `F::reduce_wide` name `u256` and are L0424 for a
   larger modulus. Use `F::value`, `F::reduce` and the byte functions instead.
@@ -2775,8 +2775,11 @@ and then an optional `encoding big_endian` or `encoding little_endian` (M22), wh
 sets the byte order of a value in a message. A field is a type of its module, like a
 struct, so two fields with one modulus stay distinct, also across modules. The operators
 and functions of §4.2 and §4.3 apply, and [§4.6](#46-moduli-above-256-bits) for a wide
-modulus. `F::reduce` is resolved through the field, as is `alias::F::reduce`. `F::new` of
-M22 is not implemented yet and is `L0460`.
+modulus. `F::reduce` is resolved through the field, as is `alias::F::reduce`. `F::new(x)`
+of M22 takes any unsigned type and gives `Option::Some` of the value if `x < m`, otherwise
+`Option::None`. It compares without a branch, so `x` may be secret, but a `match` on the result
+then is L0401. The loader adds the library's `Option` to a program that calls `F::new`. A
+legacy module has no `Option` and no `F::new`.
 
 Built-ins. The free functions of a field, `select`, `len`, `target_isa`, `declassify` and the
 `checked_*` and `saturating_*` functions are items of every module (X8), as are the types

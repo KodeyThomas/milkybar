@@ -244,6 +244,11 @@ fn is_path(mut e: &ir::Expr) -> bool {
     }
 }
 
+fn optional(is_some: bool, value: Value) -> Value {
+    let index = Value::Int(U256::from_u64(is_some.into()));
+    Value::Struct(vec![index, value])
+}
+
 #[inline]
 fn checked(int: IntType, op: BinOp, a: U256, b: U256, e: &ir::Expr) -> Result<Value, Control> {
     match int.overflowing(op, a, b) {
@@ -1093,6 +1098,7 @@ impl<'p> Machine<'p> {
                 Value::Int(v.unwrap_or_default()),
             ])
         };
+        let option = |v: Option<U256>| optional(v.is_some(), Value::Int(v.unwrap_or_default()));
         let canonical = |x: U256| (x < m).then_some(x);
         let x = args.first().and_then(int);
         let v = match (f, x) {
@@ -1121,6 +1127,14 @@ impl<'p> Machine<'p> {
                 Value::Array(bytes)
             }
             (FieldFn::FromU256, Some(a)) => checked(canonical(a)),
+            (FieldFn::New, Some(a)) => option(canonical(a)),
+            (FieldFn::New, None) => {
+                let Some(Value::Wide(x)) = args.first() else {
+                    return Err(bad());
+                };
+                self.charge(x.words)?;
+                option(x.value.to_u256().and_then(canonical))
+            }
             (FieldFn::Reduce, Some(a)) => Value::Int(field::reduce_wide(a, U256::ZERO, m)),
             (FieldFn::Reduce, None) => {
                 let Some(Value::Wide(x)) = args.first() else {

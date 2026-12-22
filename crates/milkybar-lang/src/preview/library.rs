@@ -27,14 +27,14 @@ const T: (&str, ParamKind) = ("T", ParamKind::Type);
 const E: (&str, ParamKind) = ("E", ParamKind::Type);
 const N: (&str, ParamKind) = ("N", ParamKind::Const(ConstKind::Usize));
 
-const OPTION: usize = 0;
+pub(super) const OPTION: usize = 0;
 const RESULT: usize = 1;
 const CAPACITY_ERROR: usize = 2;
 const VEC: usize = 3;
 
 pub(super) const ITEMS: [Item; 4] = [
     Item {
-        name: "Option",
+        name: crate::OPTION,
         params: &[T],
         body: Body::Enum(&[("None", None), ("Some", Some("T"))]),
     },

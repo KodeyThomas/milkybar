@@ -19,7 +19,7 @@ use milkybar_vm::{Profile, VerifiedArtifact};
 use super::report::Status;
 use super::session::{Runnable, own_rejections};
 use crate::compile::{same_file, staging_directory};
-use crate::exec::{Sidecar, map_path, parse_bundled_sidecar, sidecar_path};
+use crate::exec::{Sidecar, map_path, parse_bundled_sidecar, sidecar_path, verify_artifact};
 use crate::json::Json;
 use crate::lower::ReportSites;
 
@@ -298,7 +298,8 @@ pub struct Bundle {
     calls: Vec<Call>,
     global_verify: Option<GlobalVerify>,
     draws: Vec<usize>,
-    parts: HashMap<String, (VerifiedArtifact, Sidecar)>,
+    artifacts: HashMap<String, VerifiedArtifact>,
+    parts: HashMap<String, (String, Sidecar)>,
 }
 
 impl Bundle {
@@ -316,7 +317,10 @@ impl Bundle {
             },
             entries: (self.parts.iter())
                 .map(|(symbol, (artifact, sidecar))| {
-                    (symbol.as_str(), (artifact, &sidecar.manifest))
+                    (
+                        symbol.as_str(),
+                        (&self.artifacts[artifact], &sidecar.manifest),
+                    )
                 })
                 .collect(),
             draw_lens: self.draws.clone(),
@@ -522,6 +526,7 @@ fn load_manifest(dir: &Path, manifest: &[u8]) -> Result<Bundle, Invalid> {
         calls: Vec::new(),
         global_verify: None,
         draws: Vec::new(),
+        artifacts: HashMap::new(),
         parts: HashMap::new(),
     };
     let path = text(&json, "manifest")?;
@@ -591,11 +596,15 @@ impl Bundle {
         if sidecar.source_path != self.root {
             return Err(format!("`{sidecar_file}` names another root"));
         }
-        let verified = sidecar
-            .verify(files.bytes(artifact, BYTECODE)?, &self.profile)
-            .map_err(|e| format!("`{artifact}`: {e}"))?;
+        let invalid = |e| format!("`{artifact}`: {e}");
+        if !self.artifacts.contains_key(artifact) {
+            let bytes = files.bytes(artifact, BYTECODE)?;
+            let verified = verify_artifact(bytes, &self.profile).map_err(invalid)?;
+            self.artifacts.insert(artifact.to_string(), verified);
+        }
+        (sidecar.check(&self.artifacts[artifact])).map_err(invalid)?;
         if (self.parts)
-            .insert(symbol.to_string(), (verified, sidecar))
+            .insert(symbol.to_string(), (artifact.to_string(), sidecar))
             .is_some()
         {
             return Err(format!("the entry `{symbol}` is listed twice"));

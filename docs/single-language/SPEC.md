@@ -16,7 +16,7 @@ This is the reference for implementing the unified language. It defines what a p
 | Mathematical libraries | [Supported domains](#supported-mathematical-domains), [rings and fractions](#rings-and-fractions), [linear algebra](#vectors-and-matrices), [polynomials](#polynomials) | C27–C36 |
 | Property coverage and composition | [Claims](#choose-the-scope-of-a-claim), [dispatch](#one-event-at-a-time), [diagnostics](#required-diagnostics) | C37–C42, C160, C162, C163 |
 | Widths, role families, sampling and formats | [Draft 0.3 decisions](#draft-03-decisions) | C43–C62, C150 |
-| Generics, operators, groups and encodings | [Constant parameters](#constant-parameters) to [canonical encodings](#canonical-encodings) | C63–C79, C148, C149 and [the three complete programs](#three-complete-programs) |
+| Generics, operators, groups and encodings | [Constant parameters](#constant-parameters) to [canonical encodings](#canonical-encodings) | C63–C79, C148, C149, C166 and [the three complete programs](#three-complete-programs) |
 | Secrecy codes | [Sequential labels](#labels-in-sequential-protocols), [codes](#codes-for-the-label-checks) | C101–C110 |
 | Hashes, declared primitives and counters | [Primitives](#primitives) | C130–C145 |
 | Protocols without steps, global and empty verification | [Verification across roles](#verification-across-roles) | C111–C114 |
@@ -3260,6 +3260,7 @@ Use each case as a separate test. Unless stated otherwise each mutation starts f
 | C147 | Target · R6, H15 | For each width of `iN` send −2, the minimum and the maximum, alone and inside a structure and an array. Then deliver the minimum, −1, 0 and the maximum, and a payload one byte short and one byte long. Separately draw `random(iN)`. | Two's complement of N/8 bytes, big-endian. Each payload of the right length yields its value, the others reject. The draw is the value of its first N/8 bytes. |
 | C148 | Target · M22 | In a sequential protocol make one draw per fresh run with the all-zero seed, from the 17-element field, from `Q` and `L` of M25 and from a field modulo 2⁵²¹ − 1 | 12, 1,262 and 1,117, one slot each. The last value ends in hexadecimal `9e1a72004db61f12` and takes two slots. C100 asks the same of an event protocol. |
 | C149 | Target · M22 | For the 17-element field and for one with a modulus above 256 bits evaluate `F::value`, `F::reduce` of a `u8`, a `u256` and a `UInt<1024>`, and `pow` with a `UInt<512>` exponent. Separately call `to_u256`, `F::from_u256` and `F::reduce_wide` for the wide field, and declare its modulus without a certificate. | Exact values in the interpreter and the VM. The three calls and the declaration are rejected. |
+| C166 | Target · M22, E10 | For the 17-element field and for one with a modulus m above 256 bits, evaluate `F::new` of 0, m − 1, m and 2 to the power 512 plus m − 1, as every unsigned type that holds the value. Then match on `F::new` of a secret. | `Some(0)`, `Some(m − 1)`, `None` and `None` on both engines. The match is L0401. |
 | C150 | Target · T6, X8 | Declare a function, a structure and a constant named `UInt`, then `Int`. Separately write `UInt` without a width as a type. | Every declaration is rejected with L0202 at the name. Then an unknown type. |
 
 ### Primitives
@@ -3425,7 +3426,7 @@ Verdicts are those of `scan`. Where a case expects `UNKNOWN`, a better analysis 
 | Role composition | Static families, named peers, replay by default and opt-in FIFO | [H5–H9](#role-families-and-composition) | C47–C52 |
 | Sampling | Explicit uniform sampling with replacement, versioned replay and counted exclusions | [F6–F8](#reproducible-sampling) | C53–C56 |
 | Interchange | JSONL v2 for unified commands, build manifest v1 for new bundles, legacy readers retained | [O4–O6](#unified-diagnostic-stream) and [O7–O9](#persistent-artifact-compatibility) | C57–C62 |
-| Algebra | Constant parameters compared by normal form, traits with static dispatch, operators through interfaces, one canonical encoding per type | [M12–M26](#constant-parameters) | C63–C79, C148, C149 |
+| Algebra | Constant parameters compared by normal form, traits with static dispatch, operators through interfaces, one canonical encoding per type | [M12–M26](#constant-parameters) | C63–C79, C148, C149, C166 |
 | Many-party protocols | Own and sender indices, sends to a family, sizes fixed in the source, ordered draw slots and acceptance by `verify` | [H10–H18](#which-participant-is-this) | C80–C89, C100 |
 
 These decisions define the proposed language and formats. The [implementation plan](README.md) tracks delivery separately.
