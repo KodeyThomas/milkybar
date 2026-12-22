@@ -1,5 +1,6 @@
 use std::collections::{BTreeMap, BTreeSet, HashSet};
 use std::io::{self, Read, Write};
+use std::path::Path;
 
 use milkybar_lang::module;
 use milkybar_lang::preview::{Symbol, SymbolKind};
@@ -10,6 +11,8 @@ use super::root::{Root, is_embedded, severity};
 use super::uri::{path_of, uri_of};
 use super::wire::{Incoming, send};
 use crate::json::Json;
+use crate::root::read_input;
+use crate::unified::project;
 
 const PARSE_ERROR: i32 = -32700;
 const INVALID_REQUEST: i32 = -32600;
@@ -17,6 +20,8 @@ const METHOD_NOT_FOUND: i32 = -32601;
 const INVALID_PARAMS: i32 = -32602;
 const NOT_INITIALIZED: i32 = -32002;
 const CANCELLED: i32 = -32800;
+
+const PROJECT_FILE: &str = "milkybar.json";
 
 const MALFORMED_INPUT: i32 = 2;
 
@@ -141,7 +146,13 @@ struct Server<W> {
     nested_symbols: bool,
     documents: BTreeMap<String, Document>,
     roots: BTreeMap<String, Root>,
-    /// The open documents to check before the next answer.
+    /// The project files of the workspace folders, whether they exist or not.
+    projects: Vec<String>,
+    /// Why project files were refused, as last shown.
+    refused: Vec<String>,
+    /// Whether anything changed since the roots were last checked.
+    unsettled: bool,
+    /// The roots to check again, if they are still roots.
     stale: BTreeSet<String>,
     /// The files whose diagnostics may differ from those published.
     touched: BTreeSet<String>,
@@ -157,6 +168,9 @@ pub fn serve(input: impl Read, output: impl Write) -> i32 {
         nested_symbols: false,
         documents: BTreeMap::new(),
         roots: BTreeMap::new(),
+        projects: Vec::new(),
+        refused: Vec::new(),
+        unsettled: false,
         stale: BTreeSet::new(),
         touched: BTreeSet::new(),
         published: BTreeMap::new(),
@@ -259,6 +273,8 @@ impl<W: Write> Server<W> {
 
     fn initialize(&mut self, params: &Json) -> Json {
         self.phase = Phase::Running;
+        self.projects = project_files(params);
+        self.unsettled = true;
         let capability = |path: &[&str]| {
             let start = params.get("capabilities").ok();
             path.iter().fold(start, |at, key| at?.get(key).ok())
@@ -337,25 +353,37 @@ impl<W: Write> Server<W> {
     fn changed(&mut self, path: String) {
         let affected = (self.roots.iter()).filter(|(_, r)| r.incomplete || r.loads(&path));
         self.stale.extend(affected.map(|(root, _)| root.clone()));
+        self.touched.insert(path.clone());
         self.stale.insert(path);
+        self.unsettled = true;
     }
 
     /// Checks the roots that a change affects and publishes what differs.
     fn settle(&mut self) -> io::Result<()> {
-        for path in std::mem::take(&mut self.stale) {
-            let checked = self.documents.contains_key(&path).then(|| {
-                Root::check(&path, |file| match self.documents.get(file) {
-                    Some(document) => Some(document.text.clone()),
-                    None if is_embedded(file) => module::std_file(file),
-                    None if file.starts_with('/') => std::fs::read_to_string(file).ok(),
-                    None => None,
-                })
-            });
-            for root in self.roots.remove(&path).iter().chain(&checked) {
-                self.touched.extend(root.files().map(str::to_string));
+        if !std::mem::take(&mut self.unsettled) {
+            return Ok(());
+        }
+        let targets = self.targets()?;
+        let stale = std::mem::take(&mut self.stale);
+        let gone = |root: &&String| !targets.contains(*root) && !self.documents.contains_key(*root);
+        let gone: Vec<_> = self.roots.keys().filter(gone).cloned().collect();
+        for root in gone {
+            self.replace(root, None);
+        }
+        for target in &targets {
+            if stale.contains(target) || !self.roots.contains_key(target) {
+                self.check(target);
             }
-            if let Some(root) = checked {
-                self.roots.insert(path, root);
+        }
+        let documents = self
+            .documents
+            .keys()
+            .filter(|path| !targets.contains(*path));
+        for path in documents.cloned().collect::<Vec<_>>() {
+            if (targets.iter()).any(|target| self.roots[target].loads(&path)) {
+                self.replace(path, None);
+            } else if stale.contains(&path) || !self.roots.contains_key(&path) {
+                self.check(&path);
             }
         }
         for path in std::mem::take(&mut self.touched) {
@@ -364,6 +392,47 @@ impl<W: Write> Server<W> {
             }
         }
         Ok(())
+    }
+
+    /// The roots that the project files of the workspace list. Each file is read again, because
+    /// no message says that it changed.
+    fn targets(&mut self) -> io::Result<BTreeSet<String>> {
+        let mut roots = BTreeSet::new();
+        let mut refused = Vec::new();
+        for file in self.projects.iter().filter(|file| Path::new(file).exists()) {
+            match project::load(file) {
+                Ok(targets) => roots.extend(targets.into_iter().map(|target| target.root)),
+                Err(message) => refused.push(message),
+            }
+        }
+        if refused != self.refused {
+            for message in &refused {
+                let params = [("type", 1.into()), ("message", message.as_str().into())];
+                self.notify("window/showMessage", Json::obj(params))?;
+            }
+            self.refused = refused;
+        }
+        Ok(roots)
+    }
+
+    fn check(&mut self, path: &str) {
+        let root = Root::check(path, |file| match self.documents.get(file) {
+            Some(document) => Ok(document.text.clone()),
+            None if is_embedded(file) => module::std_file(file).ok_or_else(String::new),
+            None if file.starts_with('/') => read_input(file, None).map(|(_, text)| text),
+            None => Err(String::new()),
+        });
+        self.replace(path.to_string(), Some(root));
+    }
+
+    fn replace(&mut self, path: String, root: Option<Root>) {
+        for root in self.roots.remove(&path).iter().chain(&root) {
+            self.touched.extend(root.files().map(str::to_string));
+        }
+        self.touched.insert(path.clone());
+        if let Some(root) = root {
+            self.roots.insert(path, root);
+        }
     }
 
     fn publish(&mut self, path: String) -> io::Result<()> {
@@ -387,9 +456,9 @@ impl<W: Write> Server<W> {
             _ => {}
         }
         if let Some(old) = renamed {
-            self.notify(&old, &Json::Null, &[])?;
+            self.show(&old, &Json::Null, &[])?;
         }
-        self.notify(&uri, &version, &diagnostics)?;
+        self.show(&uri, &version, &diagnostics)?;
         if is_open || !diagnostics.is_empty() {
             let published = Published {
                 uri,
@@ -403,16 +472,21 @@ impl<W: Write> Server<W> {
         Ok(())
     }
 
-    fn notify(&mut self, uri: &str, version: &Json, diagnostics: &[Json]) -> io::Result<()> {
+    fn show(&mut self, uri: &str, version: &Json, diagnostics: &[Json]) -> io::Result<()> {
         let version = (*version != Json::Null).then(|| ("version", version.clone()));
         let params = [
             ("uri", uri.into()),
             ("diagnostics", diagnostics.iter().cloned().collect()),
         ];
+        let params = Json::obj(params.into_iter().chain(version));
+        self.notify("textDocument/publishDiagnostics", params)
+    }
+
+    fn notify(&mut self, method: &str, params: Json) -> io::Result<()> {
         let notification = Json::obj([
             ("jsonrpc", "2.0".into()),
-            ("method", "textDocument/publishDiagnostics".into()),
-            ("params", Json::obj(params.into_iter().chain(version))),
+            ("method", method.into()),
+            ("params", params),
         ]);
         send(&mut self.output, &notification)
     }
@@ -549,6 +623,19 @@ impl<W: Write> Server<W> {
         }
         Ok(places.into_values().collect())
     }
+}
+
+fn project_files(params: &Json) -> Vec<String> {
+    let uri = |object: &Json, key| Some(object.get(key).ok()?.str().ok()?.to_string());
+    let folders = params.get("workspaceFolders").and_then(Json::arr);
+    let uris: Vec<_> = match folders {
+        Ok(folders) => folders.iter().filter_map(|f| uri(f, "uri")).collect(),
+        Err(_) => uri(params, "rootUri").into_iter().collect(),
+    };
+    let folders = uris.iter().map(|uri| path_of(uri));
+    (folders.filter(|folder| folder.starts_with('/')))
+        .map(|folder| format!("{folder}/{PROJECT_FILE}"))
+        .collect()
 }
 
 fn take(object: &mut Json, key: &str) -> Option<Json> {

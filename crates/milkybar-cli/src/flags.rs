@@ -616,7 +616,7 @@ const COMMANDS: &[Command] = &[
             "read the open files as the unified language preview (required)",
         )],
         shared: &[],
-        notes: "Speak the Language Server Protocol 3.17 on standard input and output. The editor starts\nthis command. For the text on screen it shows what `check --unified` reports, and it finds\ndocument symbols, definitions of functions and their calls. No test, property or session\nruns, no file is written, and no protocol verdict is given. Exits 0 after `shutdown` and\n`exit`, 1 without `shutdown`, and 2 if a message header is malformed.",
+        notes: "Speak the Language Server Protocol 3.17 on standard input and output. The editor starts\nthis command. For the text on screen it shows what `check --unified` reports, and it finds\ndocument symbols, definitions of functions and their calls. It checks the open files and the\ntargets of `milkybar.json` in the folder that the editor opens. No test, property or session\nruns, no file is written, and no protocol verdict is given. Exits 0 after `shutdown` and\n`exit`, 1 without `shutdown`, and 2 if a message header is malformed.",
     },
     Command {
         group: Group::VmTools,

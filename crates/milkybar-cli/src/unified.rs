@@ -1,5 +1,5 @@
 mod bundle;
-mod project;
+pub mod project;
 mod property;
 mod report;
 mod session;
@@ -263,8 +263,7 @@ impl<'a> Request<'a> {
         match loaded {
             Ok(loaded) => perform(&mut report, &self.action, self.contracts, &root, loaded),
             Err(message) => {
-                let unread = Finding::unplaced(Status::Failed, codes::UNREADABLE_ROOT, message);
-                report.settle(Stage::Parse, &[unread], &SourceMap::default());
+                report.settle(Stage::Parse, &[unread(message)], &SourceMap::default());
             }
         }
         work_counts();
@@ -296,6 +295,10 @@ pub fn main(cmd: &str, args: &Args) -> ! {
         _ => request.fulfil(),
     };
     process::exit(status)
+}
+
+pub fn unread(message: String) -> Finding {
+    Finding::unplaced(Status::Failed, codes::UNREADABLE_ROOT, message)
 }
 
 fn source_finding(d: Diagnostic) -> Finding {

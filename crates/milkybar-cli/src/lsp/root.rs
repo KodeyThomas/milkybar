@@ -1,30 +1,26 @@
 use std::fmt::Write;
 
-use milkybar_lang::preview::{self, ParsedModule, Symbol};
+use milkybar_lang::preview::{self, FunctionId, ParsedModule, Symbol};
 use milkybar_lang::{SourceMap, Span};
 use milkybar_proto::plan::Program;
 use milkybar_source::scan::{TokenKind, scan};
-use milkybar_source::{Column, Diagnostic, FileSpan, Severity, SourceId, line_col};
+use milkybar_source::{Column, Diagnostic, FileSpan, Severity, SourceId, Stage, line_col};
 
 use super::position::{Encoding, Lines};
 use crate::json::Json;
-use crate::unified::plain_check;
+use crate::unified::{plain_check, unread};
 
 /// What `check` finds in one root, and the names that it resolves there.
 pub struct Root {
+    path: String,
     program: Result<Program, SourceMap>,
     lines: Vec<Lines>,
     pub findings: Vec<Diagnostic>,
-    /// Whether an import was not found.
+    /// Whether the root or an import was not found.
     pub incomplete: bool,
     modules: Vec<ParsedModule>,
     declarations: Vec<Span>,
-    calls: Vec<Call>,
-}
-
-struct Call {
-    span: Span,
-    target: usize,
+    calls: Vec<(FunctionId, Span)>,
 }
 
 pub fn is_embedded(path: &str) -> bool {
@@ -32,27 +28,38 @@ pub fn is_embedded(path: &str) -> bool {
 }
 
 impl Root {
-    pub fn check(path: &str, mut source: impl FnMut(&str) -> Option<String>) -> Self {
+    pub fn check(path: &str, mut source: impl FnMut(&str) -> Result<String, String>) -> Self {
         let mut incomplete = false;
-        let mut loaded = preview::check(path, |path| {
-            let text = source(path);
-            incomplete |= text.is_none();
-            text
+        let mut unreadable = None;
+        let mut loaded = preview::check(path, |file| match source(file) {
+            Ok(text) => Some(text),
+            Err(message) => {
+                incomplete = true;
+                if file == path {
+                    unreadable = Some(message);
+                }
+                None
+            }
         });
         let modules = std::mem::take(&mut loaded.modules);
         let (functions, calls) = loaded.resolved().unwrap_or_default();
         let declarations = functions.iter().map(|f| f.span).collect();
-        let calls = calls.iter().map(|call| Call {
-            span: call.span,
-            target: call.target.0,
-        });
-        let calls = calls.collect();
-        let (program, findings) = plain_check(path, loaded);
+        let mut calls: Vec<_> = (calls.iter().map(|call| (call.target, call.span)))
+            .chain(loaded.other_calls.iter().copied())
+            .collect();
+        if loaded.resolved().is_none() {
+            calls.clear();
+        }
+        let (program, findings) = match unreadable {
+            Some(message) => (Err(loaded.sources), vec![(Stage::Parse, unread(message))]),
+            None => plain_check(path, loaded),
+        };
         let sources = program
             .as_ref()
             .map_or_else(|sources| sources, Program::sources);
         let findings = findings.iter().map(|(stage, f)| f.shared(*stage, sources));
         Self {
+            path: path.to_string(),
             findings: findings.collect(),
             lines: (sources.files())
                 .map(|(_, _, text)| Lines::new(text))
@@ -74,7 +81,7 @@ impl Root {
     }
 
     pub fn loads(&self, path: &str) -> bool {
-        self.files().any(|file| file == path)
+        path == self.path || self.files().any(|file| file == path)
     }
 
     fn file(&self, id: SourceId) -> Option<(&str, &str, &Lines)> {
@@ -98,7 +105,8 @@ impl Root {
         message += &finding.message;
         let start = FileSpan::new(SourceId(0), 0, 0);
         let place = (self.place(finding.span, encoding)).or_else(|| self.place(start, encoding));
-        let (path, range) = place.expect("a root has a file");
+        let nowhere = || Lines::new("").range("", 0..0, encoding);
+        let (path, range) = place.unwrap_or_else(|| (&self.path, nowhere()));
         for related in &finding.related {
             if let Some(site) = self.embedded(related.span) {
                 let _ = write!(message, "\nnote: {} ({site})", related.message);
@@ -135,9 +143,11 @@ impl Root {
 
     /// The function that the call at `offset` names.
     pub fn called_at(&self, offset: usize) -> Option<usize> {
-        let calls = self.calls.iter().filter(|call| touches(call.span, offset));
-        let mut named = calls.filter_map(|call| Some((call, self.callee(call)?)));
-        named.find_map(|(call, (path, _))| touches(path, offset).then_some(call.target))
+        let mut calls = self.calls.iter().filter(|(_, call)| touches(*call, offset));
+        calls.find_map(|(target, call)| {
+            let (path, _) = self.callee(*call)?;
+            touches(path, offset).then_some(target.0)
+        })
     }
 
     pub fn declared_at(&self, offset: usize) -> Option<usize> {
@@ -162,34 +172,31 @@ impl Root {
 
     /// Where the calls of `function` write its name.
     pub fn calls_of(&self, function: usize) -> impl Iterator<Item = FileSpan> {
-        let calls = self
-            .calls
-            .iter()
-            .filter(move |call| call.target == function);
-        calls.filter_map(|call| self.sources().to_file_span(self.callee(call)?.1))
+        let calls = (self.calls.iter()).filter(move |(target, _)| target.0 == function);
+        calls.filter_map(|(_, call)| self.sources().to_file_span(self.callee(*call)?.1))
     }
 
     /// The path that a call names, and the last name in it. The span of a call can start with
     /// parentheses.
-    fn callee(&self, call: &Call) -> Option<(Span, Span)> {
-        let (base, _, text) = self.sources().file(call.span.start);
-        let tokens = scan(&text[call.span.start - base..call.span.end - base]).ok()?;
+    fn callee(&self, call: Span) -> Option<(Span, Span)> {
+        let (base, _, text) = self.sources().file(call.start);
+        let tokens = scan(&text[call.start - base..call.end - base]).ok()?;
         let first = (tokens.iter()).position(|token| token.kind != TokenKind::LParen)?;
-        let span = |at: usize| {
-            let token = &tokens[at];
-            let from = call.span.start;
-            matches!(token.kind, TokenKind::Ident(_))
-                .then(|| Span::new(from + token.span.start, from + token.span.end))
+        let name = |at: usize| {
+            let token = tokens.get(at)?;
+            let span = Span::new(call.start + token.span.start, call.start + token.span.end);
+            matches!(token.kind, TokenKind::Ident(_)).then_some(span)
+        };
+        let is_path = |at: usize| {
+            tokens
+                .get(at)
+                .is_some_and(|t| t.kind == TokenKind::ColonColon)
         };
         let mut last = first;
-        while tokens
-            .get(last + 1)
-            .is_some_and(|t| t.kind == TokenKind::ColonColon)
-            && span(last + 2).is_some()
-        {
+        while is_path(last + 1) && name(last + 2).is_some() {
             last += 2;
         }
-        Some((span(first)?.merge(span(last)?), span(last)?))
+        Some((name(first)?.merge(name(last)?), name(last)?))
     }
 }
 

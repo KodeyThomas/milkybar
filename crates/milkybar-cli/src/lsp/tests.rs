@@ -41,6 +41,11 @@ fn request(id: u64, method: &str, params: Json) -> Json {
     Json::Obj(fields)
 }
 
+fn initialize_in(folder: &str) -> Json {
+    let params = format!(r#"{{"workspaceFolders":[{{"uri":"{folder}","name":"w"}}]}}"#);
+    request(0, "initialize", Json::parse_any(&params).unwrap())
+}
+
 fn initialize(encoding: Encoding) -> Json {
     let offered = match encoding {
         Utf8 => r#"["utf-32","utf-8","utf-16"]"#,
@@ -204,6 +209,10 @@ impl Workspace {
         let path = std::env::temp_dir().join(format!("milkybar-lsp {name}-{id}"));
         fs::create_dir_all(&path).unwrap();
         Self(path)
+    }
+
+    fn uri(&self) -> String {
+        uri_of(self.0.to_str().unwrap())
     }
 
     fn write(&self, name: &str, text: &str) -> String {
@@ -632,6 +641,110 @@ fn f(p: lib::Pair) -> u8 { return lib::first(p); }
         assert!(session.shown(root, id).is_empty());
     }
     assert!(session.shown(library, 4).is_empty());
+}
+
+/// Input that arrives one step after the other, each once the server has nothing left to do.
+struct Steps<'a>(std::vec::IntoIter<&'a dyn Fn() -> Vec<Json>>);
+
+impl Read for Steps<'_> {
+    fn read(&mut self, into: &mut [u8]) -> io::Result<usize> {
+        let step = self.0.next().map_or_else(Vec::new, |step| step());
+        let bytes: Vec<u8> = step.into_iter().flat_map(framed).collect();
+        into[..bytes.len()].copy_from_slice(&bytes);
+        Ok(bytes.len())
+    }
+}
+
+fn in_steps(steps: Vec<&dyn Fn() -> Vec<Json>>) -> Session {
+    let mut output = Vec::new();
+    assert_eq!(serve(Steps(steps.into_iter()), &mut output), 1);
+    Session(frames(&output))
+}
+
+fn project(roots: &[&str]) -> String {
+    let targets = roots.iter().enumerate();
+    let targets = targets.map(|(at, root)| format!(r#"{{"name":"t{at}","root":"{root}"}}"#));
+    let targets = targets.collect::<Vec<_>>().join(",");
+    format!(r#"{{"format":"milkybar-project-1","language":"unified-0.3","targets":[{targets}]}}"#)
+}
+
+#[test]
+fn a_target_is_checked_with_the_open_text_of_what_it_loads() {
+    let disk = Workspace::new("project");
+    fs::create_dir_all(disk.0.join("src")).unwrap();
+    disk.write(
+        "milkybar.json",
+        &project(&["src/approval.mb", "src/none.mb"]),
+    );
+    let approval = &disk.write("src/approval.mb", APPROVAL);
+    let private = &RULES.replacen("pub fn", "fn", 1);
+    let rules = &disk.write("src/rules.mb", private);
+    let loose = &disk.write("loose.mb", "");
+    let missing = &format!("{}/src/none.mb", disk.uri());
+    let call = position(RULES, "accepted(true)", Utf16);
+    let session = in_steps(vec![
+        &|| vec![initialize_in(&disk.uri())],
+        &|| vec![symbols(1, approval)],
+        &|| vec![open(rules, RULES), at(2, DEFINITION, rules, call)],
+        &|| vec![open(loose, "test \"t\" { assert x; }"), symbols(3, loose)],
+        &|| vec![at(4, REFERENCES, rules, call)],
+        &|| vec![about("textDocument/didClose", rules), symbols(5, rules)],
+        &|| vec![open(missing, RULES), symbols(6, missing)],
+    ]);
+    let codes = |uri: &str, id| {
+        let shown = session.shown(uri, id).iter();
+        shown.map(|d| text_of(d, "code")).collect::<Vec<_>>()
+    };
+    assert_eq!(codes(approval, 1), ["L0445"; 2]);
+    let [unread] = session.shown(missing, 1) else {
+        panic!("one finding")
+    };
+    assert_eq!(text_of(unread, "code"), "L0463");
+    let message = text_of(unread, "message");
+    assert!(message.starts_with("failed to read "), "{message}");
+
+    assert!(codes(approval, 2).is_empty());
+    assert_eq!(text_of(session.answer(2), "uri"), rules);
+    assert_eq!(codes(loose, 3), ["L0203"]);
+    let places = session.answer(4).arr().unwrap();
+    let mut places: Vec<_> = places.iter().map(|p| text_of(p, "uri")).collect();
+    places.sort_unstable();
+    assert_eq!(places, [approval, approval, rules, rules]);
+    assert_eq!(codes(approval, 5), ["L0445"; 2]);
+    assert!(codes(missing, 6).is_empty());
+}
+
+#[test]
+fn a_refused_project_file_is_shown_once_and_read_again() {
+    let disk = Workspace::new("refused");
+    let wrong = "test \"t\" { assert x; }";
+    let target = &disk.write("target.mb", wrong);
+    let loose = &disk.write("loose.mb", RULES);
+    disk.write("milkybar.json", &project(&["../target.mb"]));
+    let session = in_steps(vec![
+        &|| vec![initialize_in(&disk.uri())],
+        &|| vec![open(loose, RULES), symbols(1, loose)],
+        &|| {
+            disk.write("milkybar.json", &project(&["target.mb"]));
+            vec![about("textDocument/didSave", loose), symbols(2, loose)]
+        },
+        &|| {
+            fs::remove_file(disk.0.join("milkybar.json")).unwrap();
+            vec![about("textDocument/didSave", loose), symbols(3, loose)]
+        },
+    ]);
+    let is_message = |m: &&Json| m.get("method") == Ok(&"window/showMessage".into());
+    let messages: Vec<_> = session.0.iter().filter(is_message).collect();
+    let [message] = messages[..] else {
+        panic!("one message")
+    };
+    let text = text_of(message.get("params").unwrap(), "message");
+    assert!(text.starts_with("invalid project file "), "{text}");
+    assert!(text.contains("`targets[0].root` needs"), "{text}");
+    assert!(session.shown(target, 1).is_empty());
+    assert_eq!(session.answer(1).arr().unwrap().len(), 2);
+    assert_eq!(session.shown(target, 2).len(), 1);
+    assert!(session.shown(target, 3).is_empty());
 }
 
 #[test]

@@ -20,7 +20,7 @@ struct Server {
 }
 
 impl Server {
-    fn start() -> Self {
+    fn start(folder: Option<&str>) -> Self {
         let mut process = Command::new(env!("CARGO_BIN_EXE_milkybar"))
             .args(["lsp", "--unified"])
             .stdin(Stdio::piped())
@@ -34,8 +34,10 @@ impl Server {
             shown: BTreeMap::new(),
             requests: 0,
         };
-        let params = r#"{"capabilities":{"general":{"positionEncodings":["utf-8"]}}}"#;
-        server.request("initialize", params);
+        let folder = folder.map_or(Json::Null, |folder| uri(folder).into());
+        let encodings = r#"{"general":{"positionEncodings":["utf-8"]}}"#;
+        let params = format!(r#"{{"rootUri":{folder},"capabilities":{encodings}}}"#);
+        server.request("initialize", &params);
         server.notify("initialized", "{}");
         server
     }
@@ -230,17 +232,21 @@ fn copies(changed: impl Fn(&str) -> String) -> (Workspace, Vec<String>) {
     for entry in fs::read_dir(examples).unwrap() {
         let path = entry.unwrap().path();
         let name = path.file_name().unwrap().to_str().unwrap();
-        let text = changed(&fs::read_to_string(&path).unwrap());
+        let text = fs::read_to_string(&path).unwrap();
         let to = copy.0.join(name);
-        fs::write(&to, text).unwrap();
-        roots.push(to.to_str().unwrap().to_string());
+        if name.ends_with(".mb") {
+            fs::write(&to, changed(&text)).unwrap();
+            roots.push(to.to_str().unwrap().to_string());
+        } else {
+            fs::write(&to, text).unwrap();
+        }
     }
     roots.sort();
     (copy, roots)
 }
 
 fn assert_same_findings(roots: &[String]) -> usize {
-    let mut server = Server::start();
+    let mut server = Server::start(None);
     let mut findings = 0;
     for root in roots {
         server.open(root);
@@ -292,6 +298,26 @@ fn d8_1_every_unified_root_with_an_error_shows_what_check_reports() {
         let findings = assert_same_findings(&roots);
         assert!(findings >= least, "change {at} gives {findings} finding(s)");
     }
+}
+
+#[test]
+fn d8_1_every_target_of_a_project_shows_what_check_reports() {
+    let (copy, roots) = copies(|text| text.replace("bool", "u8"));
+    let folder = copy.0.to_str().unwrap();
+    let mut server = Server::start(Some(folder));
+    server.request(
+        "textDocument/documentSymbol",
+        r#"{"textDocument":{"uri":"untitled:none"}}"#,
+    );
+    let mut expected: Vec<_> = (roots.iter())
+        .filter(|root| !root.ends_with("/rules.mb"))
+        .flat_map(|root| checked(root))
+        .collect();
+    expected.sort();
+    expected.dedup();
+    assert!(expected.len() >= 3);
+    assert_eq!(shown(&server), expected);
+    server.stop();
 }
 
 #[test]

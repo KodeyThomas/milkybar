@@ -557,7 +557,8 @@ directory. `out` defaults to `build`, `profile` to `default`, and `entry` to the
 root. The file follows a [closed schema](../../docs/single-language/schemas/project-v1.schema.json)
 and is validated before any root is read. An invalid file is a usage error that
 says what is wrong, and another `format` or `language` is reported as unsupported. No command looks for a
-project file by itself. The rules are
+project file by itself. The [language server](#language-server) reads the one in the folder
+that the editor names. The rules are
 [O10 to O12](../../docs/single-language/SPEC.md#project-files).
 
 ### Language server
@@ -595,12 +596,17 @@ An editor that adds an argument of its own, such as `--stdio`, has to be told no
 | open, change, save, close | the diagnostics of the files that the change affects |
 | `textDocument/documentSymbol` | the items of the module, and the roles and steps of its protocol |
 | `textDocument/definition` | the declaration of the function that a call names, or nothing if it is in `std/`, which has no file |
-| `textDocument/references` | the calls of a function in the roots that are open |
+| `textDocument/references` | the calls of a function in the roots that are checked |
 
-- Each open document is a root of its own. A change checks again the roots that load the file
-  and those with an import that was not found. An imported file that is not open is read from
-  disk, again at each check. The server does not watch files, so save or edit an open document
-  after a change that another program made.
+- The roots are the targets of the [project file](#project-files) `milkybar.json` in each
+  workspace folder, and each open document that no target loads. The editor names the folders,
+  so the server searches for nothing. A target needs no open document. Its entry and profile
+  play no part, because a plain `check` uses neither.
+- A change checks again the roots that load the file and those with an import that was not
+  found. A file that is not open is read from disk, again at each check, and so is the project
+  file. The server does not watch files, so save or edit an open document after a change that
+  another program made.
+- A project file that `--project` would refuse gives no targets, and the editor shows why.
 - A finding that several roots share is shown once. A type of an imported module is named with
   the path from the root, so two messages that differ only in such paths count as one.
 - The protocol has no field for help, so it ends the message after `help:`. A related site in
