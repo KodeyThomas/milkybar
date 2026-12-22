@@ -2,7 +2,9 @@ mod common;
 
 use common::session::{Run, blocked_or_rejected, on_both, program, replayed, text};
 use milkybar_core::parser::parse_str;
+use milkybar_lang::{codes, module};
 use milkybar_proto::manifest::{direct_to_json, to_json};
+use milkybar_proto::plan::compile;
 use milkybar_proto::{AssertKind, artifact, generate};
 use milkybar_vm::Profile;
 
@@ -242,4 +244,58 @@ fn the_manifest_has_the_capacity_of_the_longest_digest_input() {
     let direct = program.direct().unwrap().unwrap();
     let new = direct_to_json(&direct, &direct.lower(&profile).unwrap(), &profile).unwrap();
     assert_eq!(capacity(&new), 1);
+}
+
+#[test]
+fn a_function_hashes_only_the_group_of_the_calling_protocol() {
+    let library = |curve: &str| {
+        format!(
+            "import \"std/groups/{curve}.mb\" as g;
+            pub fn tag(X: g::Point, k: g::Scalar) -> Bytes<32> {{ return hash(\"t\", X, k); }}
+            pub fn five() -> Bytes<32> {{ let k: g::Scalar = 5; return hash(\"t\", k); }}
+            pub fn deep() -> Bytes<32> {{ return five(); }}
+            pub fn plain(x: Bytes<2>) -> Bytes<32> {{ return hash(\"t\", x); }}"
+        )
+    };
+    let compiled = |curve: &str, line: &str, body: &str, send: &str| {
+        let root = format!(
+            "import \"lib.mb\" as lib; protocol P {{ {line} role A {{ {body} }} role B {{}}
+                step s {{ {send} }} }}"
+        );
+        compile("main.mb", |path| match path {
+            "main.mb" => Some(root.clone()),
+            "lib.mb" => Some(library(curve)),
+            _ => module::std_file(path),
+        })
+        .map_err(|rejected| rejected.diagnostics)
+    };
+    for (curve, line) in [("ristretto255", RISTRETTO255), ("secp256k1", SECP256K1)] {
+        let body = "let k: Scalar = 5; let f = lib::deep(); let own = hash(\"t\", k);
+            let t = lib::tag(k * G, k); let same = hash(\"t\", k * G, k);";
+        let send = "A -> B: f; A -> B: own; A -> B: t; A -> B: same;";
+        let run = on_both(&compiled(curve, line, body, send).unwrap(), &[]);
+        assert_eq!(run.sent(0), run.sent(1), "{line}");
+        assert_eq!(run.sent(2), run.sent(3), "{line}");
+        assert_ne!(run.sent(0), run.sent(2), "{line}");
+    }
+    for (curve, line) in [
+        ("ristretto255", SECP256K1),
+        ("secp256k1", RISTRETTO255),
+        ("secp256k1", HASH),
+        ("ristretto255", ""),
+    ] {
+        for (body, send) in [
+            ("let h = lib::five();", "A -> B: h;"),
+            ("let h = lib::deep();", "A -> B: h;"),
+            ("let h = lib::deep() == lib::deep();", "A -> B: h;"),
+        ] {
+            let Err(errors) = compiled(curve, line, body, send) else {
+                panic!("{line} {body}")
+            };
+            let codes: Vec<_> = errors.iter().map(|d| d.code).collect();
+            assert_eq!(codes, [codes::HASH_ARGS], "{line} {body}");
+        }
+        let body = "let h = lib::plain(b\"ab\");";
+        assert!(compiled(curve, line, body, "A -> B: h;").is_ok(), "{line}");
+    }
 }

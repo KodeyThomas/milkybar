@@ -70,9 +70,11 @@ fn parts(stdout: &str) -> (Vec<String>, BTreeMap<String, String>) {
     (lines, verified)
 }
 
-/// A block without an assertion has a result in a unified transcript only.
+/// A block without an assertion has a result in a unified transcript only, and the arguments and
+/// the result of an inlined function have a generated name in a legacy one only.
 fn same_session(what: &str, old: &str, new: &str) {
-    let ((lines, verified), (new_lines, mut new_verified)) = (parts(old), parts(new));
+    let ((mut lines, verified), (new_lines, mut new_verified)) = (parts(old), parts(new));
+    lines.retain(|line| !line.trim_start().starts_with("$fn_"));
     assert_eq!(lines, new_lines, "{what}");
     new_verified.retain(|block, result| verified.contains_key(block) || result == "FAIL");
     assert_eq!(verified, new_verified, "{what}");

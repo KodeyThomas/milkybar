@@ -1,3 +1,6 @@
+#[path = "../../milkybar-cli/tests/common/old_text.rs"]
+mod old_text;
+
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicUsize, Ordering};
@@ -53,7 +56,7 @@ struct Subject {
 }
 
 fn subject(path: &Path) -> Option<Subject> {
-    let source = std::fs::read_to_string(path).unwrap();
+    let source = std::fs::read_to_string(old_text::legacy_form(path)).unwrap();
     let proto = milkybar_core::parser::parse_str(&source).ok()?;
     let generated = milkybar_proto::generate(&proto).ok()?;
     let artifacts = milkybar_proto::artifact::lower(&generated, &profile()).expect("lowers");

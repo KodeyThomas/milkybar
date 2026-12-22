@@ -3,7 +3,8 @@ use std::collections::HashMap;
 use milkybar_lang::events::{NOW, sends, sent};
 use milkybar_lang::ir::Stmt as Typed;
 use milkybar_lang::preview::{
-    BindingKind, Checked, Curve, Declaration, Handler, Protocol, SetupItem, Trigger, Verify, group,
+    BindingKind, Checked, Curve, Declaration, Handler, Protocol, SetupItem, Suite, Trigger, Verify,
+    group, refuse_operand_of_another_group,
 };
 use milkybar_lang::{
     Bits, Diagnostic, Label, Severity, SourceMap, Span, ast, codes, contract, draws, ir, secrecy,
@@ -120,6 +121,15 @@ impl<'p> Events<'p> {
         program: &ir::Program,
     ) -> Result<(), Diagnostic> {
         let roles = layouts(protocol, program)?;
+        let items = protocol.setup.iter().flatten();
+        let setup = items.filter_map(|(_, item)| match item {
+            SetupItem::Declare(Declaration::Value { stmt, .. }) => Some(stmt),
+            SetupItem::Declare(Declaration::Draw { .. }) | SetupItem::Import { .. } => None,
+        });
+        let handled = protocol.handlers.iter().flat_map(|handler| &handler.body);
+        let verified = protocol.verifies.iter().flat_map(|verify| &verify.asserts);
+        let computations = setup.chain(handled).chain(verified);
+        refuse_operand_of_another_group(program, Suite::of(protocol), computations)?;
         Builder::new(protocol, program, &roles).machine().map(drop)
     }
 

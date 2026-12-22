@@ -83,6 +83,10 @@ pub(crate) struct Request {
 }
 
 impl Request {
+    pub fn role(&self) -> &str {
+        &self.role
+    }
+
     /// Fuzzes the lowered roles of `proto`, whose names `as_written` gives the spelling of the
     /// source.
     pub fn fulfil(

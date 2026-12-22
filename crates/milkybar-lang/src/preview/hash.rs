@@ -8,11 +8,11 @@ use super::{Loader, Scope, counter, is_reserved};
 use crate::ast;
 use crate::contract::each_in_block;
 use crate::ir::{
-    BinOp, Block, Bound, Builtin, Contract, Expr, FuncDef, Labels, Program, Stmt, StructDef, Type,
-    expr_type,
+    BinOp, Block, Bound, Builtin, Contract, Expr, FieldDef, FuncDef, Labels, Program, Stmt,
+    StructDef, Type, expr_type,
 };
 use crate::span::{Diagnostic, Span};
-use crate::visit::{visit_block, visit_expr};
+use crate::visit::{visit_block, visit_expr, visit_stmt};
 use crate::{CONTENT, codes};
 
 pub(super) const NAMES: [&str; 2] = ["hash", "hash_scalar"];
@@ -87,8 +87,18 @@ fn call(name: Arc<str>, args: Vec<Expr>, ret: Type, span: Span) -> Expr {
     }
 }
 
+fn curve_of(ty: &Type, fields: &[FieldDef], structs: &[StructDef]) -> Option<Curve> {
+    let name = match ty {
+        Type::Field(id) => &fields[*id].name,
+        Type::Struct(id) => &structs[*id].name,
+        _ => return None,
+    };
+    group::split_item(name).map(|(curve, _)| curve)
+}
+
 struct Expansion<'a> {
     suite: Suite,
+    fields: &'a [FieldDef],
     structs: &'a [StructDef],
     encoded: BTreeMap<usize, FuncDef>,
     incremented: BTreeMap<(usize, usize), Span>,
@@ -113,6 +123,15 @@ impl Expansion<'_> {
         else {
             return;
         };
+        let curves = args
+            .iter()
+            .filter_map(|arg| curve_of(&expr_type(arg), self.fields, self.structs));
+        if curves
+            .into_iter()
+            .any(|curve| Some(curve) != self.suite.curve)
+        {
+            return;
+        }
         let (span, ty) = (*span, ty.clone());
         let mut args = std::mem::take(args).into_iter();
         let tag = args.next().expect("a hash has a tag");
@@ -239,6 +258,7 @@ pub struct Expanded {
 pub fn expand(mut program: Program, suite: Suite) -> Expanded {
     let mut expansion = Expansion {
         suite,
+        fields: &program.fields,
         structs: &program.structs,
         encoded: BTreeMap::new(),
         incremented: BTreeMap::new(),
@@ -315,6 +335,57 @@ pub fn hashing_functions(program: &Program) -> HashSet<String> {
             return hashing;
         }
     }
+}
+
+#[derive(Default)]
+struct Reached {
+    functions: Vec<Arc<str>>,
+    foreign: Option<Span>,
+}
+
+impl Reached {
+    fn note(&mut self, e: &Expr, program: &Program, suite: Suite) {
+        match e {
+            Expr::Call { name, .. } if !self.functions.contains(name) => {
+                self.functions.push(name.clone());
+            }
+            Expr::Builtin {
+                builtin: Builtin::Hash,
+                args,
+                ..
+            } if self.foreign.is_none() => {
+                let foreign = args.iter().find(|arg| {
+                    curve_of(&expr_type(arg), &program.fields, &program.structs)
+                        .is_some_and(|curve| Some(curve) != suite.curve)
+                });
+                self.foreign = foreign.map(Expr::span);
+            }
+            _ => {}
+        }
+    }
+}
+
+pub fn refuse_operand_of_another_group<'a>(
+    program: &Program,
+    suite: Suite,
+    computations: impl IntoIterator<Item = &'a Stmt>,
+) -> Result<(), Diagnostic> {
+    let mut reached = Reached::default();
+    for stmt in computations {
+        visit_stmt(stmt, &mut |e| reached.note(e, program, suite));
+    }
+    let mut next = 0;
+    while let Some(name) = reached.functions.get(next) {
+        if let Some(function) = program.function(name) {
+            visit_block(&function.body, &mut |e| reached.note(e, program, suite));
+        }
+        next += 1;
+    }
+    reached.foreign.map_or(Ok(()), |at| {
+        let message =
+            "a protocol cannot hash a value of a group that its `group` line does not name";
+        Err(Diagnostic::error(codes::HASH_ARGS, message, at))
+    })
 }
 
 pub(super) fn refuse_without_suite(program: &Program, properties: Range<usize>) -> Vec<Diagnostic> {
@@ -417,7 +488,7 @@ impl<R: FnMut(&str) -> Option<String>> Loader<R> {
             return false;
         }
         let is_scalar = function == NAMES[1];
-        let curve = scope.group.as_ref().map(|group| group.curve);
+        let curve = scope.curve();
         let error = |code, message, at| Diagnostic::error(code, message, at);
         let refused = match (declared, args.first()) {
             (Some(declared), _) if is_scalar => {

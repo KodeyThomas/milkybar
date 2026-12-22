@@ -17,7 +17,6 @@ const REFUSED: &[(&str, &str, &str, &str)] = &[
         "role Worker[2] = Counting(desk = A);",
         " }",
     ),
-    ("Helpers", "fn f(", "x: Scalar", ") {}"),
     (
         "Symmetric",
         "protocol P { ",

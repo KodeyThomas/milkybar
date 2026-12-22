@@ -21,7 +21,7 @@ use milkybar_source::{SourceId, Stage};
 
 use crate::ast::{
     AliasDef, Block, CertFactor, Clause, ConstDef, ConstKind, Expr, FieldDecl, FuncDef, Generics,
-    ImplDef, Import, Length, ParamKind, Place, Program, Stmt, StructDef, TraitDef, TraitScope,
+    ImplDef, Import, Length, ModuleScope, ParamKind, Place, Program, Stmt, StructDef, TraitDef,
     Type, TypeArg, starts_with_param,
 };
 use crate::int::IntType;
@@ -38,7 +38,10 @@ pub use goal::{
 };
 pub use group::{Curve, GroupLine};
 pub(crate) use hash::linked as linked_hash;
-pub use hash::{HashLine, Suite, encodes_operand, expand as expand_hashes, hashing_functions};
+pub use hash::{
+    HashLine, Suite, encodes_operand, expand as expand_hashes, hashing_functions,
+    refuse_operand_of_another_group,
+};
 pub use layout::{Unformatted, format};
 pub use outline::{ParsedModule, Symbol, SymbolKind};
 pub use protocol::{
@@ -101,7 +104,7 @@ pub struct Checked {
     funcs: Vec<FuncDef>,
     traits: Vec<TraitDef>,
     impls: Vec<ImplDef>,
-    scopes: Vec<TraitScope>,
+    scopes: Vec<ModuleScope>,
     instances: Vec<checker::NamedInstance>,
     operations: checker::Operations,
     max_integer_bits: u64,
@@ -288,10 +291,13 @@ struct Names {
     has_members: bool,
 }
 
-struct Group {
-    curve: Curve,
-    module: usize,
-    generators: HashMap<String, String>,
+enum Group {
+    Declared {
+        curve: Curve,
+        module: usize,
+        generators: HashMap<String, String>,
+    },
+    Failed,
 }
 
 struct Scope<'a> {
@@ -325,8 +331,8 @@ impl Scope<'_> {
         (self.roles.contains(name) && (self.global || !hidden())).then(|| format!("{name}.{value}"))
     }
 
-    fn names_group_type(&self, name: &str) -> bool {
-        self.group.is_some() && GROUP_TYPES.contains(&name)
+    fn group_types(&self, name: &str) -> Option<&Group> {
+        self.group.as_ref().filter(|_| GROUP_TYPES.contains(&name))
     }
 
     fn declares(&self, name: &str) -> bool {
@@ -336,8 +342,18 @@ impl Scope<'_> {
             || self.aliases.contains_key(name)
     }
 
+    fn curve(&self) -> Option<Curve> {
+        match self.group.as_ref()? {
+            Group::Declared { curve, .. } => Some(*curve),
+            Group::Failed => None,
+        }
+    }
+
     fn generator(&self, name: &str) -> Option<&String> {
-        self.group.as_ref()?.generators.get(name)
+        match self.group.as_ref()? {
+            Group::Declared { generators, .. } => generators.get(name),
+            Group::Failed => None,
+        }
     }
 }
 
@@ -654,7 +670,8 @@ impl<R: FnMut(&str) -> Option<String>> Loader<R> {
         names.has_members = !parsed.traits.is_empty()
             || !parsed.impls.is_empty()
             || (aliases.values().flatten()).any(|&module| self.modules[module].has_members);
-        self.declare_traits(&path, base, &parsed.traits, &mut names, &aliases);
+        let curve = group_module.map(|(curve, _)| curve);
+        self.declare_traits(&path, (base, curve), &parsed.traits, &mut names, &aliases);
         for f in &parsed.funcs {
             let id = FunctionId(self.functions.len());
             names.functions.insert(f.name.clone(), id);
@@ -690,6 +707,15 @@ impl<R: FnMut(&str) -> Option<String>> Loader<R> {
             global: false,
             in_handler: false,
         };
+        if let Some(protocol) = &parsed_protocol {
+            if !protocol.groups.is_empty() {
+                scope.group = Some(match group_module {
+                    Some(found) => self.group(found, protocol, scope),
+                    None => Group::Failed,
+                });
+            }
+            scope.hash = self.declared_hash(protocol, scope);
+        }
         for alias in &parsed.aliases {
             let id = names.types[&alias.name];
             self.types[id].kind = ItemKind::Alias(self.alias_target(&alias.ty, scope));
@@ -773,8 +799,6 @@ impl<R: FnMut(&str) -> Option<String>> Loader<R> {
         }
         parsed_protocol = parsed_protocol.filter(|p| p.groups.is_empty() || group_module.is_some());
         if let Some(mut protocol) = parsed_protocol {
-            scope.group = group_module.map(|found| self.group(found, &protocol, scope));
-            scope.hash = self.declared_hash(&protocol, scope);
             scope.counter = counter;
             let caller = is_root.then(|| Caller::Protocol(protocol.name.clone()));
             scope.roles = protocol.roles.iter().map(|r| r.name.clone()).collect();
@@ -933,7 +957,7 @@ impl<R: FnMut(&str) -> Option<String>> Loader<R> {
                 });
             }
         }
-        Group {
+        Group::Declared {
             curve,
             module,
             generators,
@@ -1790,14 +1814,14 @@ impl<R: FnMut(&str) -> Option<String>> Loader<R> {
                 Some(None) => return Lookup::FailedImport,
                 None => None,
             },
-            None if scope.names_group_type(name) => {
-                let group = scope.group.as_ref();
-                group.and_then(|group| items(&self.modules[group.module]).get(name))
-            }
             None if name == counter::NAME && scope.counter.is_some() => {
                 (scope.counter).and_then(|module| items(&self.modules[module]).get(name))
             }
-            None => items(scope.names).get(name),
+            None => match scope.group_types(name) {
+                Some(Group::Declared { module, .. }) => items(&self.modules[*module]).get(name),
+                Some(Group::Failed) => return Lookup::FailedImport,
+                None => items(scope.names).get(name),
+            },
         };
         found.map_or(Lookup::Unknown, |&item| Lookup::Found(item))
     }
@@ -1862,20 +1886,19 @@ impl<R: FnMut(&str) -> Option<String>> Loader<R> {
         }
         if GROUP_TYPES.contains(&name.as_str())
             && !scope.names.types.contains_key(name)
-            && !scope.names_group_type(name)
+            && scope.group.is_none()
         {
             let error = Diagnostic::error(
                 codes::UNSUPPORTED,
                 format!("type `{name}` is not supported in the Preview subset"),
                 at,
             );
-            self.errors.push(if scope.roles.is_empty() {
-                error
+            self.errors.push(error.with_help(if scope.roles.is_empty() {
+                "a `group` line of a protocol in this module defines `Scalar` and `Point`; elsewhere \
+                 `import \"std/groups/ristretto255.mb\" as g;` and write `g::Scalar`"
             } else {
-                error.with_help(
-                    "start the protocol with `group G = Ristretto255;`, which defines `Scalar` and `Point`",
-                )
-            });
+                "start the protocol with `group G = Ristretto255;`, which defines `Scalar` and `Point`"
+            }));
             return;
         }
         if matches!(self.lookup(name, scope, |n| &n.types), Lookup::Unknown)

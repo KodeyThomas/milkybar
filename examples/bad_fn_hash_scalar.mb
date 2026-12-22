@@ -1,10 +1,9 @@
 // Expected: REJECTED at declaration (`hash_scalar` is forbidden inside a `fn` body in S1).
+
+fn challenge(X: Point, R: Point) -> Scalar { return hash_scalar("fs-v1", X, R); }
+
 protocol BadFnHashScalar {
     group G = Ristretto255 encoding ristretto255 hash sha256;
-
-    fn challenge(X: Point, R: Point) -> Scalar {
-        hash_scalar("fs-v1", X, R)
-    }
 
     role Alice {
         secret x = random(Scalar);

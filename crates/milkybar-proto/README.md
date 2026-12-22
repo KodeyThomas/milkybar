@@ -286,6 +286,9 @@ label holds for the whole session. An assertion over a secret is declassified at
 assertion, never at the statement around it. A secret that is sent is declassified as it is
 encoded, with the reason `reveal` or `protocol send`, as in generated source. A call of a function
 whose body is one `return` depends only on the arguments that the body reads, as in the engine input.
+If it reads every secret argument only in products with a generator, as `pk(k)` does in
+`return k * G;`, the call is one of `Flow::released`. Any other call depends on all its arguments.
+`inv` of a parameter is `L0427` for a secret argument, even for a draw.
 
 ### Secrecy of messages
 
@@ -324,9 +327,16 @@ The translation differs from the source in these ways (K2):
   latter also stands for a secret that a label declares.
 - A name that is reserved in the engine, or that a role or step shares there with another
   declaration, ends in `$`. Messages leave out the `$`.
-- A function whose body is one `return` is inlined under names `$fn_N`, as `expand.rs` of the
-  core does, within its limits of depth and size. A call beyond these limits, in a `verify` block
-  or of any other function is an opaque value that depends on every argument.
+- A function whose body is `let` bindings and one `return` is inlined under names `$fn_N`, as
+  `expand.rs` of the core does, within its limits of depth and size. A call beyond these limits, in a
+  `verify` block or of any other function is an opaque value that depends on every argument.
+- If such a body has a binding, E3 makes the result public only if every argument is. The analyzer
+  itself says which bindings are public (`analyze_with_public_expansions`). If a result is public although an
+  argument is not, the analysis runs again on a copy of the tree with an opaque value of all
+  arguments in its place. `Plan::engine_input` keeps the body, which is what the program computes.
+- A generator that the `group` lines of another module declare is no generator of the protocol, even
+  under the same name, because its position among the lines can differ. A product with it is public
+  (E3), and it is an opaque point in the tree that the engine reads.
 
 The rules of E3 are the same for every group and every named field, but the engine knows the theory of the
 catalog groups alone (M19). So the analyzer reads a second tree if a protocol computes with other groups or

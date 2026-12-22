@@ -1,5 +1,5 @@
 use milkybar_core::drbg::Sha256CtrDrbg;
-use milkybar_lang::{InterpOptions, Span};
+use milkybar_lang::{InterpOptions, Span, codes};
 use milkybar_proto::artifact::Vm;
 use milkybar_proto::drive::attempt;
 use milkybar_proto::events::{
@@ -990,4 +990,68 @@ fn h18_an_entry_has_a_maximum_of_sends_and_draws() {
     let researcher = Profile::researcher(1);
     assert_eq!(Limits::of(&profile).max_entry_sends, 4_096);
     assert_eq!(Limits::of(&researcher), Limits::LARGEST);
+}
+
+#[test]
+fn a_handler_holds_a_value_of_another_group_but_neither_mixes_nor_hashes_it() {
+    let library = |curve: &str| {
+        format!(
+            "import \"std/groups/{curve}.mb\" as g;
+            pub fn one() -> g::Scalar {{ return 1; }}
+            pub fn tag() -> Bytes<32> {{ let k: g::Scalar = 5; return hash(\"t\", k); }}"
+        )
+    };
+    let refused_with = |curve: &str, field: &str, body: &str| -> Vec<&'static str> {
+        let root = format!(
+            "import \"lib.mb\" as lib; import \"std/groups/{curve}.mb\" as g;
+            protocol P {{ group G = Ristretto255;
+                role W {{ state public n: u64 = 0; {field} on receive(m: u8) from D {{ {body} }} }}
+                role D {{ on receive(x: u8) from W {{}} on timeout {{ send 1u8 to W; }} }} }}"
+        );
+        let compiled = compile("main.mb", |path| match path {
+            "main.mb" => Some(root.clone()),
+            "lib.mb" => Some(library(curve)),
+            _ => milkybar_lang::module::std_file(path),
+        });
+        let errors = compiled.err().map(|rejected| rejected.diagnostics);
+        errors.iter().flatten().map(|d| d.code).collect()
+    };
+    for (field, body, code) in [
+        ("let q = lib::one();", "", None),
+        ("on receive(k: g::Scalar) from D {}", "", None),
+        ("on receive(X: g::Point) from D {}", "", None),
+        (
+            "",
+            "let y = lib::one() * G; assert y == y;",
+            Some(codes::FIELD_MISMATCH),
+        ),
+        (
+            "",
+            "let h = lib::tag(); assert h == h;",
+            Some(codes::HASH_ARGS),
+        ),
+        ("let h = lib::tag();", "", Some(codes::HASH_ARGS)),
+    ] {
+        let expected: Vec<_> = code.into_iter().collect();
+        let found = refused_with("secp256k1", field, body);
+        assert_eq!(found, expected, "{field} {body}");
+        let found = refused_with("ristretto255", field, body);
+        assert!(found.is_empty(), "{field} {body}: {found:?}");
+    }
+}
+
+#[test]
+fn m25_a_handler_sends_a_scalar_of_another_group_in_its_own_encoding() {
+    let source = "import \"std/groups/secp256k1.mb\" as g;
+        protocol P { group G = Ristretto255;
+            role A { on receive(k: g::Scalar) from B { send k + k to B; } }
+            role B { on receive(k: g::Scalar) from A {} } }";
+    let scalar = |value: u8| {
+        let mut wire = [0; 32];
+        wire[31] = value;
+        wire
+    };
+    let run = replay(source, &[delivery(1, "B", "A", "Scalar", &scalar(5))]);
+    assert_eq!(run.end, End::Complete);
+    assert_eq!(run.messages[0].payload, scalar(10));
 }

@@ -1734,7 +1734,7 @@ For scalars a and b, `E::pair(a * p, b * q)` should equal `(a * b) * E::pair(p, 
 
 | Legacy form | Meaning |
 |---|---|
-| `group G = C encoding E hash H;` | Select the library module for the pair (C, E). In this protocol `Scalar` and `Point` name its two types and `G` is `Point::generator()`. |
+| `group G = C encoding E hash H;` | Select the library module for the pair (C, E). In the module of this protocol `Scalar` and `Point` name its two types and `G` is `Point::generator()`. |
 | `group G = Ristretto255;` | The same with `encoding ristretto255 hash sha256` |
 | A later `group` line with another name | A further generator, derived from its line index and name exactly as today. Its curve, encoding and hash must match. |
 | `group C encoding E hash H;` | The two types, with no generator name |
@@ -1745,6 +1745,8 @@ For scalars a and b, `E::pair(a * p, b * q)` should equal `(a * b) * E::pair(p, 
 |---|---|---|---|
 | `Ristretto255`, `ristretto255` | `std/groups/ristretto255.mb` | 32 bytes, little-endian | 32 bytes. The identity is 32 zero bytes. |
 | `Secp256k1`, `sec1_compressed` | `std/groups/secp256k1.mb` | 32 bytes, big-endian | 33 bytes, `02` or `03` then x. The identity has no encoding. |
+
+A module without such a protocol imports the library module, as in `import "std/groups/ristretto255.mb" as g;`, and writes `g::Scalar` and `g::Point`. A function over these types takes values of any protocol with the same pair.
 
 The clause accepts only catalog names. Use a user-defined group by naming its type and leaving the clause out. A protocol cannot give `Scalar` or `Point` a second meaning beside a `group` line. In a protocol with a `group` line, `random(Scalar)` keeps its legacy draw of 64 bytes for Ristretto255 and 48 for Secp256k1. A new curve becomes available to the clause only when the catalog, its codec and its symbolic theory all support it.
 

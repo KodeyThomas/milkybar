@@ -387,3 +387,23 @@ fn a_helper_gives_no_permission_to_send_a_secret() {
     let revealed = source.replace("A -> B: m", "reveal A -> B: m");
     sessions(&program(&revealed), 1, &honest);
 }
+
+#[test]
+fn a_helper_takes_group_values_and_a_secret_through_it_stays_one() {
+    let source = |call: &str| {
+        format!(
+            "protocol P {{ group G = Ristretto255; role A {{ secret a = random(Scalar);
+                fn pk(s: Scalar) -> Point {{ return s * G; }}
+                fn same(s: Scalar) -> Scalar {{ return s; }} }}
+              role B {{}} step s {{ A {{ let m = {call}; }} A -> B: m; }} }}"
+        )
+    };
+    let ran = sessions(&program(&source("pk(a)")), 1, &honest);
+    assert!(ran[0].sent[0].is_some());
+    let leaking = source("same(a)");
+    let found = errors(&leaking);
+    assert_eq!(
+        (found[0].code, text(&leaking, found[0].span)),
+        ("M0501", "m")
+    );
+}
