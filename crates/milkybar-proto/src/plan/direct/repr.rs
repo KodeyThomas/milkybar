@@ -576,29 +576,27 @@ impl Repr {
                     field: name.clone(),
                     span: at.0,
                 };
+                let highest = match &fields[..] {
+                    _ if !matches!(from, Source::Message) => None,
+                    [_, (_, Self::Array(_, capacity))] if *is_vector => Some(*capacity),
+                    _ => variants.len().checked_sub(1),
+                };
                 let mut start = 0;
-                for (name, field) in fields {
-                    field.decode(at, from, &offset.after(start), part(name), stmts);
+                for (at_field, (name, field)) in fields.iter().enumerate() {
+                    let offset = offset.after(start);
                     start += field.len();
-                }
-                if matches!(from, Source::Message) && !variants.is_empty() {
-                    let index = value_of(&part(&fields[0].0));
-                    let count = at.int(variants.len(), Bits::B32);
-                    stmts.push(Stmt::Assert {
-                        cond: at.binary(BinOp::Lt, index, count),
+                    let Some(highest) = highest.filter(|_| at_field == 0) else {
+                        field.decode(at, from, &offset, part(name), stmts);
+                        continue;
+                    };
+                    let mut body = vec![at.declare(RAW, field.zero(at))];
+                    field.decode(at, from, &offset, at.place(&[RAW]), &mut body);
+                    body.push(Stmt::Assert {
+                        cond: at.binary(BinOp::Le, at.path(&[RAW]), at.int(highest, Bits::B32)),
                         span: at.0,
                     });
-                }
-                if matches!(from, Source::Message)
-                    && *is_vector
-                    && let Self::Array(_, capacity) = &fields[1].1
-                {
-                    let count = value_of(&part(&fields[0].0));
-                    let capacity = at.int(*capacity, Bits::B32);
-                    stmts.push(Stmt::Assert {
-                        cond: at.binary(BinOp::Le, count, capacity),
-                        span: at.0,
-                    });
+                    body.push(at.set(part(name), at.path(&[RAW])));
+                    stmts.push(at.block(body));
                 }
             }
         }

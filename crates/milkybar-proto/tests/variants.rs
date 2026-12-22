@@ -474,3 +474,15 @@ fn m22_a_role_makes_a_field_value_from_an_integer_it_received() {
         assert_eq!(run.sent(2)[len - 1], 2);
     }
 }
+
+#[test]
+fn e9_a_received_variant_with_a_secret_field_is_checked_before_it_is_kept() {
+    let source = "struct Key { k: secret u8, id: u8 } enum Held { None, One(Key) }
+        protocol P { role A { let h = Held::One(Key { k: 7, id: 1 }); } role B {}
+          step s { reveal A -> B: h; B { let back = h; } reveal B -> A: back; } }";
+    let program = program(source);
+    let run = on_both(&program, &[]);
+    assert_eq!(run.sent(1), [0, 0, 0, 1, 7, 1]);
+    let run = on_both(&program, &[(0, &[0, 0, 0, 2])]);
+    assert_eq!(blocked_or_rejected(&run, 1).kind, AssertKind::Decode(0));
+}

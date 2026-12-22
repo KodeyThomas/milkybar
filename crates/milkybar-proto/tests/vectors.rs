@@ -399,6 +399,31 @@ fn e3_a_secret_length_and_a_secret_presence_need_a_release() {
 }
 
 #[test]
+fn e9_a_vector_of_elements_with_a_secret_field_needs_a_release() {
+    let source = |sent: &str| {
+        format!(
+            "struct Key {{ k: secret u8, id: u8 }}
+             fn one() -> Vec<Key, 2> {{
+                 let none: Vec<Key, 2> = Vec::empty();
+                 return none;
+             }}
+             protocol P {{ role A {{ let keys = one(); }} role B {{}}
+               step s {{ {sent} A -> B: keys; B {{ let back = keys; }} {sent} B -> A: back; }} }}"
+        )
+    };
+    let unreleased = source("");
+    assert_eq!(found(&unreleased), [(SECRET_SENT, "keys")]);
+    let program = program(&source("reveal"));
+    let run = on_both(&program, &[]);
+    assert_eq!([run.sent(0), run.sent(1)], [[0; 4]; 2]);
+    let two = [0, 0, 0, 2, 7, 1, 8, 2];
+    let run = on_both(&program, &[(0, &two)]);
+    assert_eq!(run.sent(1), two);
+    let run = on_both(&program, &[(0, &[0, 0, 0, 3, 7, 1, 8, 2, 9, 3])]);
+    assert_eq!(blocked_or_rejected(&run, 1).kind, AssertKind::Decode(0));
+}
+
+#[test]
 fn t3_a_capacity_that_no_count_can_give_is_refused() {
     let source = "protocol P { role A {} role B {}
         step s { A { let xs: Vec<[u8; 0], 4294967296> = Vec::empty(); } A -> B: xs; } }";
