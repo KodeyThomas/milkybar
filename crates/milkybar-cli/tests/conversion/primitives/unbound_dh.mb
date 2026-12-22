@@ -1,0 +1,43 @@
+// Ground truth (derived by hand):
+//   As signed_dh.mb, but Server's signature covers only the label "dh", not E.
+//   secrecy Client.k: VIOLATED. The attacker replaces E with its own x*G and
+//     forwards Server's signature, which still verifies; Client keys to x*G,
+//     so k = ec*x*G = x*C, which the attacker computes from Client's C.
+//   secrecy Server.ssk: HOLDS, ssk is on no wire.
+// Expected milkybar: VIOLATED (the forwarded signature replays on the VM), UNKNOWN
+// (as signed_dh.mb, the search does not cover Client's key).
+protocol UnboundDh {
+    group G = Ristretto255;
+    sig S = ed25519;
+
+    role Server {
+        secret ssk = random(S.Sk);
+        public vk = S.pk(ssk);
+    }
+    role Client { knows Server.vk; }
+
+    step offer {
+        Server {
+            secret es = random(Scalar);
+            let e = es * G;
+            let t = S.sign(ssk, "dh");
+        }
+        Server -> Client: e;
+        Server -> Client: t;
+    }
+
+    step answer {
+        Client {
+            assert S.verify(vk, "dh", t);
+            secret ec = random(Scalar);
+            let c = ec * G;
+            secret k = ec * e;
+        }
+        Client -> Server: c;
+    }
+
+    threat { sessions Client = 1, Server = 1; network active; }
+
+    goal secrecy Client.k;
+    goal secrecy Server.ssk;
+}

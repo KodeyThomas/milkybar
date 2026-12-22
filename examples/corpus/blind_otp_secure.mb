@@ -10,6 +10,8 @@
 //     the attacker sees only blinded = x + r and cannot separate the two unknowns.
 //   Expected engine: check accepts; secrecy HOLDS (x2).
 protocol BlindOtpSecure {
+    group G = Ristretto255;
+
     role Alice {
         secret x = random(Scalar);
         nonce r = random(Scalar);

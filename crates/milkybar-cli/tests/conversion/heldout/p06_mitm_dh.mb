@@ -1,0 +1,13 @@
+// Ground truth: secrecy Bob.Kb VIOLATED, secrecy Alice.Ka VIOLATED, agreement Bob/Alice on {A, B} VIOLATED.
+// Attack: unauthenticated DH. The attacker delivers A' = z*G to Bob (Kb = hash_scalar("k", z*B)) and
+// B' = w*G to Alice (Ka = hash_scalar("k", w*A)), and recomputes Bob's confirmation tag under Kb.
+protocol P { group G = Ristretto255;
+  role Alice { secret a = random(Scalar); }
+  role Bob { secret b = random(Scalar); }
+  step ex { Alice { let A = a * G; } Bob { let B = b * G; } Alice -> Bob: A; Bob -> Alice: B; }
+  step key { Alice { let Ka = hash_scalar("k", a * B); let t = hash("tag", Ka); } Bob { let Kb = hash_scalar("k", b * A); } reveal Alice -> Bob: t; }
+  verify Bob { assert t == hash("tag", Kb); }
+  threat { sessions Alice = 1, Bob = 1; network active; }
+  goal secrecy Bob.Kb;
+  goal secrecy Alice.Ka;
+  goal agreement Bob accepts with Alice on { A, B }; }

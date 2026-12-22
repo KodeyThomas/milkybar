@@ -730,6 +730,47 @@ fn signatures_and_encapsulation_pass_through_all_four_commands() {
     );
 }
 
+const SCANNED: &str = "protocol Sealed {
+  sig S = ed25519;
+  kem Q = dhkem_x25519_hkdf_sha256;
+  role A { secret sk = random(S.Sk); public vk = S.pk(sk); secret d = random(Q.Sk); }
+  role B { knows A.vk; }
+  step s { A { let e = Q.pk(d); let t = S.sign(sk, \"key\", e); } A -> B: e; A -> B: t; }
+  step k {
+    B { assert S.verify(vk, \"key\", e, t); secret r = random(Q.Coins); let c = Q.encaps(e, r); let k = Q.key(e, r); }
+    B -> A: c;
+    A { let k = Q.decaps(d, c); }
+  }
+  threat { sessions A = 1, B = 1; network active; }
+  goal secrecy B.k;
+  goal secrecy A.k;
+}
+";
+
+#[test]
+fn c143_no_goal_that_depends_on_an_unavailable_scheme_is_decided_too_well() {
+    let ws = Workspace::new("scan-unavailable");
+    let ecdsa = SCANNED.replace("ed25519;", "ecdsa_secp256k1;");
+    let ml_kem = SCANNED.replace("dhkem_x25519_hkdf_sha256", "ml_kem_768");
+    for (source, code, expected) in [
+        (SCANNED, 2, ["HOLDS", "VIOLATED"]),
+        (&ecdsa, 3, ["UNKNOWN", "UNKNOWN"]),
+        (&ml_kem, 3, ["HOLDS", "UNKNOWN"]),
+    ] {
+        ws.write("p.mb", source);
+        let out = ws.run("scan p.mb --unified --json");
+        assert_eq!(out.status.code(), Some(code), "{source}: {}", text(&out));
+        let goals = String::from_utf8(out.stdout).unwrap();
+        let verdicts: Vec<_> = (goals.lines())
+            .map(|goal| {
+                let (_, rest) = goal.split_once("\"verdict\":\"").expect("a verdict");
+                rest.split_once('"').expect("a string").0
+            })
+            .collect();
+        assert_eq!(verdicts, expected, "{source}");
+    }
+}
+
 #[test]
 fn c143_a_scheme_without_an_implementation_passes_only_check() {
     let ws = Workspace::new("unavailable");

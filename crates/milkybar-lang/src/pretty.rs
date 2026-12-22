@@ -533,7 +533,7 @@ impl Writer<'_> {
     }
 }
 
-fn unop_str(op: UnOp) -> &'static str {
+pub fn unop_str(op: UnOp) -> &'static str {
     match op {
         UnOp::Not => "!",
         UnOp::BitNot => "~",
@@ -541,7 +541,7 @@ fn unop_str(op: UnOp) -> &'static str {
     }
 }
 
-pub(crate) fn binop_str(op: BinOp) -> &'static str {
+pub fn binop_str(op: BinOp) -> &'static str {
     match op {
         BinOp::Add => "+",
         BinOp::Sub => "-",

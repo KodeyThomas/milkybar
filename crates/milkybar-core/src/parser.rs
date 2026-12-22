@@ -1309,7 +1309,7 @@ mod tests {
 
     #[test]
     fn parses_commit_reveal_example() {
-        let src = include_str!("../../../examples/corpus/commit_reveal.mb");
+        let src = include_str!("../../milkybar-cli/tests/conversion/corpus/commit_reveal.mb");
         let proto = parse_str(src).expect("corpus/commit_reveal.mb should parse cleanly");
         assert_eq!(proto.name.name, "CommitReveal");
         let open_step = &proto.steps[1];

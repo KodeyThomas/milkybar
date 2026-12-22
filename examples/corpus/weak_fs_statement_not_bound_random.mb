@@ -26,7 +26,7 @@ protocol WeakFsStatementNotBoundRandom {
             let c = hash_scalar("snbr", R) + r;
             let s = k + c * x;
         }
-        Prover -> Verifier: X, R, s, r;
+        Prover -> Verifier: X; Prover -> Verifier: R; Prover -> Verifier: s; Prover -> Verifier: r;
     }
 
     verify Verifier {

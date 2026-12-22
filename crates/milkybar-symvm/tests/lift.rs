@@ -164,6 +164,12 @@ fn bytes_eq(a: [u8; 4], b: [u8; 4]) -> u256 {
     return 7u256;
 }
 
+fn stored_check(b: [u8; 4]) -> [u8; 4] {
+    let mut a = b;
+    a[1] = (a[2] == 3u8) as u8;
+    return a;
+}
+
 fn bytes_eq_window(a: [u8; 8], b: [u8; 4]) -> u256 {
     let mut w: [u8; 4] = [0u8; 4];
     for i in 0..4u64 { w[i] = a[4u64 + i]; }
@@ -335,6 +341,23 @@ fn branch_rules() {
         reason("bytes_eq_reversed", &g, &[long(), b()]),
         Reason::BranchOnUnmodelled
     );
+}
+
+#[test]
+fn a_stored_comparison_with_a_constant_is_its_node() {
+    for (byte, holds) in [(3, true), (4, false)] {
+        let input = Input::Bytes(vec![1, 2, byte, 4]);
+        let l = run("stored_check", &ed(), &[input]).unwrap();
+        assert_eq!(success(&l), [1, holds.into(), byte, 4]);
+        assert!(matches!(l.output[0].word, Tag::Byte(_, 0)));
+        let Node::Eq(window, three) = *node_of(&l, l.output[1].word) else {
+            panic!("{:?}", l.output[1])
+        };
+        assert_eq!(l.output[1].byte, 31);
+        assert!(matches!(l.nodes[window as usize].0, Node::Slice(_, 2, 1)));
+        assert_eq!(l.nodes[three as usize].0, Node::Bytes(vec![3]));
+        assert!(l.guards.is_empty() && l.constraints.is_empty());
+    }
 }
 
 #[test]

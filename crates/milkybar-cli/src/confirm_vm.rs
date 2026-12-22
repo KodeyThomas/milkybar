@@ -37,6 +37,12 @@ impl Replay {
         }
     }
 
+    pub fn rename(&mut self, rename: impl Fn(&mut String)) {
+        if let Self::NotReproduced(why) | Self::Unknown(why) | Self::Skipped(why) = self {
+            rename(why);
+        }
+    }
+
     pub fn status(&self) -> &'static str {
         match self {
             Self::Confirmed { .. } => "confirmed",
@@ -98,7 +104,7 @@ impl ConfirmVm {
         milkybar_vm::verifier::ISA_VERSION
     }
 
-    pub fn ill_formed(&mut self, errors: &[milkybar_core::span::Diagnostic]) {
+    pub fn ill_formed(&mut self, errors: &[&milkybar_core::span::Diagnostic]) {
         if let Some(first) = errors.first() {
             let why = format!(
                 "{} ill-formed error(s), first: {}",
@@ -109,12 +115,12 @@ impl ConfirmVm {
         }
     }
 
-    pub fn confirm(&mut self, proto: &Protocol, source: &str, trace: &AttackTrace) -> Replay {
+    pub fn confirm(&mut self, compile: &Compile, source: &str, trace: &AttackTrace) -> Replay {
         let _progress = crate::tty::Progress::start("replaying the attack on the VM");
         let profile = &self.profile;
         let replay = match self
             .lowered
-            .get_or_insert_with(|| Lowered::new(proto, source, profile))
+            .get_or_insert_with(|| Lowered::new(compile, source, profile))
         {
             Ok(lowered) => lowered.replay(profile, trace),
             Err(e) => Replay::Skipped(e.clone()),
@@ -139,6 +145,22 @@ impl ConfirmVm {
     }
 }
 
+pub type Compiled = (Generated, Artifacts);
+
+pub type Compile<'a> = dyn Fn(&Profile) -> Result<Compiled, NotCompiled> + 'a;
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum NotCompiled {
+    Generated(String),
+    Lowered(String),
+}
+
+pub fn generated(proto: &Protocol, profile: &Profile) -> Result<Compiled, NotCompiled> {
+    let g = milkybar_proto::generate(proto).map_err(|d| NotCompiled::Generated(d.message))?;
+    let artifacts = milkybar_proto::artifact::lower(&g, profile).map_err(NotCompiled::Lowered)?;
+    Ok((g, artifacts))
+}
+
 pub struct Lowered {
     source: String,
     g: Generated,
@@ -156,15 +178,11 @@ fn show(ty: Ty, bytes: Option<&[u8]>) -> String {
 }
 
 impl Lowered {
-    pub fn new(proto: &Protocol, source: &str, profile: &Profile) -> Result<Self, String> {
-        milkybar_proto::generate(proto)
-            .map_err(|d| format!("generation: {}", d.message))
-            .and_then(|g| Self::from_generated(source, g, profile))
-    }
-
-    pub fn from_generated(source: &str, g: Generated, profile: &Profile) -> Result<Self, String> {
-        let artifacts = milkybar_proto::artifact::lower(&g, profile)
-            .map_err(|e| format!("lowering failed: {e}"))?;
+    pub fn new(compile: &Compile, source: &str, profile: &Profile) -> Result<Self, String> {
+        let (g, artifacts) = compile(profile).map_err(|refused| match refused {
+            NotCompiled::Generated(why) => format!("generation: {why}"),
+            NotCompiled::Lowered(why) => format!("lowering failed: {why}"),
+        })?;
         Ok(Self {
             source: source.to_string(),
             g,
@@ -181,9 +199,9 @@ impl Lowered {
                 .run(&mut TraceDraws::new(trace), &mut net)
                 .map_err(|u| Replay::Unknown(u.to_string()))?;
             if let Some(d) = net.finish().first() {
-                return Err(Replay::NotReproduced(self.divergence(&host, &run, d)));
+                return Err(Replay::NotReproduced(self.divergence(&run, d)));
             }
-            let role = self.check(&host, &run, &trace.claim)?;
+            let role = self.check(&run, &trace.claim)?;
             let set = self.artifacts.roles[role].as_ref().ok_or_else(|| {
                 Replay::Unknown(format!("role {} has no artifact", self.g.roles[role].name))
             })?;
@@ -203,7 +221,7 @@ impl Lowered {
         run().unwrap_or_else(|r| r)
     }
 
-    fn divergence(&self, host: &Host, run: &Run, d: &Divergence) -> String {
+    fn divergence(&self, run: &Run, d: &Divergence) -> String {
         let m = &self.g.messages[d.message];
         let Channel::Wire { step, .. } = &m.channel else {
             unreachable!("the network only sees wire messages")
@@ -221,21 +239,16 @@ impl Lowered {
         if d.got.is_none()
             && let Some(abort) = abort
         {
-            s += &format!(" ({} {})", m.from, self.abort(host, abort));
+            s += &format!(" ({} {})", m.from, self.abort(abort));
         }
         s
     }
 
-    fn abort(&self, host: &Host, abort: &Abort) -> String {
+    fn abort(&self, abort: &Abort) -> String {
         match abort {
             Abort::Rejected(site) => {
-                let entry = host.entry_of(site).and_then(|sym| {
-                    self.g
-                        .roles
-                        .iter()
-                        .flat_map(|r| &r.entries)
-                        .find(|e| e.symbol == sym)
-                });
+                let mut entries = self.g.roles.iter().flat_map(|r| &r.entries);
+                let entry = entries.find(|e| e.symbol == site.entry);
                 let at = match entry.map(|e| &e.kind) {
                     Some(EntryKind::Step { step, .. }) => format!("step {step}"),
                     Some(EntryKind::Verify) => "verify".into(),
@@ -299,7 +312,7 @@ impl Lowered {
         Ok(None)
     }
 
-    fn accepts(&self, host: &Host, run: &Run, role: usize, s: usize) -> Result<(), Replay> {
+    fn accepts(&self, run: &Run, role: usize, s: usize) -> Result<(), Replay> {
         let session = self.session(run, s)?;
         if session.accepted[role] {
             return Ok(());
@@ -307,15 +320,13 @@ impl Lowered {
         let name = &self.g.roles[role].name;
         let why = session.aborted[role]
             .as_ref()
-            .map_or("its verify entry did not run".into(), |a| {
-                self.abort(host, a)
-            });
+            .map_or_else(|| "its verify entry did not run".into(), |a| self.abort(a));
         Err(Replay::NotReproduced(format!(
             "role {name}, step verify, session {s}: expected acceptance, got {why}"
         )))
     }
 
-    fn check(&self, host: &Host, run: &Run, claim: &AttackClaim) -> Result<usize, Replay> {
+    fn check(&self, run: &Run, claim: &AttackClaim) -> Result<usize, Replay> {
         match claim {
             AttackClaim::SecrecyDerived {
                 owner,
@@ -343,7 +354,7 @@ impl Lowered {
                 values,
             } => {
                 let (v, p) = (self.role(verifier)?, self.role(peer)?);
-                self.accepts(host, run, v, *session)?;
+                self.accepts(run, v, *session)?;
                 if let Some(m) = self.mismatch(self.session(run, *session)?, v, values)? {
                     return Err(Replay::NotReproduced(format!(
                         "role {verifier}, session {session} state, {m}"
@@ -373,7 +384,7 @@ impl Lowered {
             }
             AttackClaim::SoundnessForged { verifier, session } => {
                 let v = self.role(verifier)?;
-                self.accepts(host, run, v, *session)?;
+                self.accepts(run, v, *session)?;
                 Ok(v)
             }
             AttackClaim::NoExtractor { .. } => Err(Replay::Unknown(

@@ -17,7 +17,7 @@ protocol CommitReveal {
     }
 
     step open {
-        reveal Alice -> Bob: choice, blind;
+        reveal Alice -> Bob: choice; reveal Alice -> Bob: blind;
     }
 
     verify Bob {

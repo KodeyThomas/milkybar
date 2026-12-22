@@ -17,6 +17,11 @@ pub struct Decoded {
     v: Point,
 }
 
+pub struct DecodedScalar {
+    ok: bool,
+    v: Scalar,
+}
+
 pub const GENERATOR: Point = Point { at: ed::B };
 pub const IDENTITY: Point = Point { at: ed::EPoint { x: 0u256, y: 1u256, z: 1u256, t: 0u256 } };
 
@@ -87,6 +92,26 @@ pub fn load(b: [u8; 128]) -> Point {
     };
 }
 
+// The scalar of a draw: all 64 bytes, little-endian, modulo the order of the group.
+pub fn draw(b: [u8; 64]) -> Scalar {
+    return Scalar::reduce_le_bytes(b);
+}
+
+// The canonical encoding of a scalar, 32 bytes little-endian.
+pub fn store_scalar(k: Scalar) -> [u8; 32] {
+    return to_le_bytes(k);
+}
+
+// The scalar that `store_scalar` wrote.
+pub fn load_scalar(b: [u8; 32]) -> Scalar {
+    return Scalar::from_le_bytes(b).v;
+}
+
+pub fn decode_scalar(b: [u8; 32]) -> DecodedScalar {
+    let r = Scalar::from_le_bytes(b);
+    return DecodedScalar { ok: r.ok, v: r.v };
+}
+
 // The framed operands of `hash` and `hash_scalar`, which `payload` joins in order.
 pub fn scalar_item(k: Scalar) -> bytes {
     return g::mb_item_scalar(to_u256(k));
@@ -134,6 +159,22 @@ test "an invalid encoding is not a point" {
     let mut one: [u8; 32] = [0u8; 32];
     one[0] = 1u8;
     assert(!decode(one).ok);
+}
+
+test "a scalar survives a message and the state" {
+    let read = decode_scalar(store_scalar(-1));
+    assert(read.ok && read.v == -1);
+    assert(load_scalar(store_scalar(-1)) == -1);
+    assert(store_scalar(258)[0] == 2u8);
+    assert(!decode_scalar(ed::to_le32(ed::L)).ok);
+}
+
+test "a draw is reduced from all 64 bytes" {
+    let mut b: [u8; 64] = [0u8; 64];
+    b[0] = 5u8;
+    assert(draw(b) == 5);
+    b[63] = 1u8;
+    assert(draw(b) == 5 + pow(Scalar::from_u256(2u256).v, 504u256));
 }
 
 test "a further generator depends on its line and its name" {

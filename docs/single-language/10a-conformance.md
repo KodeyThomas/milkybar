@@ -60,6 +60,7 @@ Assert what the case expects, on the interpreter and the VM if the program runs.
 | slots | [milkybar-proto/tests/option_arrays.rs](../../crates/milkybar-proto/tests/option_arrays.rs), every session on the interpreter and on the VM |
 | vectors | [milkybar-proto/tests/vectors.rs](../../crates/milkybar-proto/tests/vectors.rs), every test and session on the interpreter and on the VM |
 | cli | [milkybar-cli/tests/unified_cli.rs](../../crates/milkybar-cli/tests/unified_cli.rs), the built command |
+| scan | [milkybar-cli/tests/scan_cli.rs](../../crates/milkybar-cli/tests/scan_cli.rs), the built command, some programs also in the legacy frontend, with the same output |
 | draws | [milkybar-cli/tests/wide_draws_cli.rs](../../crates/milkybar-cli/tests/wide_draws_cli.rs), a source and its build through the built command |
 | project | [milkybar-cli/tests/unified/project.rs](../../crates/milkybar-cli/tests/unified/project.rs), the built command |
 | roots | [milkybar-cli/tests/unified_roots.rs](../../crates/milkybar-cli/tests/unified_roots.rs), a converted protocol against its legacy plan, and every session on the interpreter and on the VM |
@@ -145,24 +146,26 @@ Assert what the case expects, on the interpreter and the VM if the program runs.
 | C102 | releases `c102_a_nonce_masks_one_binding`, releases `c102_a_nonce_blinds_one_commitment` | |
 | C103 | releases `c103_a_role_level_nonce_masks_a_value_in_one_session_only` | |
 | C104 | releases `c104_a_reveal_never_opens_a_mask`, releases `c104_a_reveal_never_opens_another_nonce` | |
-| C105 | releases `c105_a_nonce_is_exactly_one_draw`, placement `c105_a_misplaced_draw_is_reported_at_the_site_k1_names` | |
+| C105 | releases `c105_a_nonce_is_exactly_one_draw`, placement `c105_a_misplaced_draw_is_reported_at_the_site_k1_names`, scan `c105_a_misplaced_draw_is_analysed_where_it_is_written` | |
 | C106 | releases `c106_a_product_with_a_guessable_scalar_is_a_warning` | |
 | C107 | releases `c107_a_reveal_without_need_is_a_warning`, releases `c107_a_hash_of_a_secret_is_a_warning` | The AEAD nonce |
 | C108 | releases `c108_a_refused_value_is_refused_at_each_send` | The function `pk` |
-| C109 | releases `c109_the_screen_protocol_and_its_changes`, cli `c109_the_screen_protocol_runs_with_its_release_only` | The goal and its `scan` |
+| C109 | releases `c109_the_screen_protocol_and_its_changes`, cli `c109_the_screen_protocol_runs_with_its_release_only`, scan `c109_a_construct_without_an_engine_input_is_named_and_decides_no_goal` | |
 | C110 | releases `c110_a_release_in_a_function_permits_no_send`, placement `c110_a_label_inside_a_statement_is_unsupported`, cli `c110_a_release_in_a_function_and_a_nested_nonce` | |
 | C111 | cli `c111_diffie_hellman_passes_fails_and_does_not_run`, cli `c111_a_global_check_passes_fails_or_does_not_run`, direct `a_global_check_reads_every_type_and_secrets_on_both_engines` | |
 | C112 | group `c112_names_in_diffie_hellman_keep_their_sites`, shapes `c112_names_in_and_outside_a_global_check`, cli `c112_c114_a_goal_needs_its_own_acceptance_condition` | |
-| C113 | cli `c113_a_protocol_without_steps_runs_its_setup_and_its_checks`, roots `c113_c114_a_converted_protocol_keeps_its_verification` | The three examples and their verdicts |
-| C114 | roots `c113_c114_a_converted_protocol_keeps_its_verification`, shapes `empty_blocks_stay_in_the_checked_protocol`, cli `c112_c114_a_goal_needs_its_own_acceptance_condition` (M0802) | The five examples and their verdicts |
+| C113 | cli `c113_a_protocol_without_steps_runs_its_setup_and_its_checks`, roots `c113_c114_a_converted_protocol_keeps_its_verification`, scan `c113_c114_the_converted_shapes_keep_their_verdicts` | |
+| C114 | roots `c113_c114_a_converted_protocol_keeps_its_verification`, shapes `empty_blocks_stay_in_the_checked_protocol`, cli `c112_c114_a_goal_needs_its_own_acceptance_condition` (M0802), scan `c113_c114_the_converted_shapes_keep_their_verdicts` | |
 | C115 | goals `c115_a_declaration_that_the_grammar_lacks_is_refused_at_its_word` | |
 | C116 | goals `c116_a_setting_that_can_be_given_once_is_not_given_twice` | |
 | C117 | goals `c117_every_name_is_resolved_without_a_scan` | |
 | C118 | goals `c118_a_goal_that_cannot_be_checked_is_an_error_of_check` | |
-| C119 | engine `c119_the_engine_input_of_login_has_the_verdicts_of_j7` | `scan` itself |
-| C122 | goals `c122_the_condition_of_never_follows_the_global_check`, engine `c122_a_goal_without_an_analysis_leaves_the_others_their_verdicts` | `scan` itself |
+| C119 | engine `c119_the_engine_input_of_login_has_the_verdicts_of_j7`, scan `c119_login_and_its_changes_have_the_verdicts_of_j7` | |
+| C120 | scan `c120_secrecy_judges_what_a_role_binds_whether_or_not_it_is_sent` | `forward` |
+| C121 | scan `c121_an_agreement_with_a_peer_of_fewer_sessions_never_holds` | Notice, which needs `mac` and `psk` |
+| C122 | goals `c122_the_condition_of_never_follows_the_global_check`, engine `c122_a_goal_without_an_analysis_leaves_the_others_their_verdicts`, scan `c122_a_goal_without_an_analysis_is_unsupported_and_keeps_its_place` | |
 | C123 | releases `c123_a_role_without_a_session_count_has_the_largest_one` | |
-| C124 | cli `c124_goals_change_no_run_and_a_build_records_them` | The `scan` of a program without goals |
+| C124 | cli `c124_goals_change_no_run_and_a_build_records_them`, scan `c124_a_protocol_without_goals_gets_no_verdict_and_no_success` | |
 | C130 | digests `c130_the_suite_of_a_protocol_gives_its_digest` | |
 | C131 | hashes `c131_a_wrong_call_or_declaration_is_an_error_at_the_part_at_fault` | |
 | C132 | digests `c132_a_join_is_one_operand` | The `M.Key` |
@@ -170,7 +173,7 @@ Assert what the case expects, on the interpreter and the VM if the program runs.
 | C134 | hashes `c134_a_scalar_needs_a_group_and_a_test_has_no_suite` | |
 | C141 | keys `c141_both_schemes_sign_the_message_of_the_specification` | |
 | C142 | keys `c142_both_ends_derive_the_key_of_the_specification`, keys `c142_a_zero_ciphertext_or_key_rejects_the_entry_at_the_operation` | |
-| C143 | cli `c143_a_scheme_without_an_implementation_passes_only_check` | `scan`, in which no ECDSA goal is `HOLDS` |
+| C143 | cli `c143_a_scheme_without_an_implementation_passes_only_check`, cli `c143_no_goal_that_depends_on_an_unavailable_scheme_is_decided_too_well` | |
 | C144 | counters `c144_a_counter_has_few_operations_and_needs_no_group`, state `c144_a_counter_is_eight_bytes_with_its_own_tag_in_a_hash` | |
 | C145 | state `c145_a_counter_at_its_maximum_rejects_the_entry`, state `c145_a_forged_message_leaves_the_counter_for_a_genuine_one` (a signed message, not a ciphertext) | The forged `ct` of the `aead` |
 | C146 | typed `c146_every_signed_width_has_the_same_edges_in_constants_and_at_run_time` | |
@@ -212,7 +215,6 @@ A case is listed once, at the first thing it needs. The stages are those of the 
 | Role helpers | B5 | C20–C23, C26 |
 | Handlers | B7 | C14, C24, C40, C84, C100 |
 | Role families | B8, B9 | C47–C52, C80–C83, C85–C89 |
-| Scan of a unified root | R1 Scan | C109, C113, C114, C119–C122, C124, C143 |
-| Timed goals | R1 Timed | C125–C129 |
+| Timed goals | R1 Timed | C120, C125–C129 |
 | Helpers | R1 | C108 |
-| Symmetric | R1 | C107, C132, C135–C140, C145 |
+| Symmetric | R1 | C107, C121, C132, C135–C140, C145 |

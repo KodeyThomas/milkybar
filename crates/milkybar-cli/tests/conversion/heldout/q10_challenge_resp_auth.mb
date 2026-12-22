@@ -1,0 +1,8 @@
+// Ground truth: secrecy A.x HOLDS, agreement B accepts with A on {n} HOLDS.
+// B sends a fresh n and A answers with a Schnorr signature binding X, R and n; changing n breaks the
+// signature and forging one needs x.
+protocol P { group G = Ristretto255; role A { secret x = random(Scalar); public X = x * G; } role B { knows A.X; }
+  step ch { B { let n = random(Scalar); } B -> A: n; }
+  step sign { A { nonce k = random(Scalar); let R = k * G; let c = hash_scalar("sig", X, R, n); let s = k + c * x; } A -> B: R; A -> B: s; }
+  verify B { assert s * G == R + hash_scalar("sig", X, R, n) * X; }
+  threat { sessions A = 1, B = 1; network active; } goal secrecy A.x; goal agreement B accepts with A on { n }; }
