@@ -759,7 +759,7 @@ protocol P {{ role A {{}} role B {{}} step s {{ A {{ let k = {held}; }} A -> B: 
         accepts("opaque struct Key { v: u64 }\nproperty p(k: Key) { assert k.v == k.v; }");
     let params = &sampled.properties[0].params;
     assert!(Sampler::new(&sampled.program, params).is_err());
-    assert!(Domain::new(params, &sampled.program.structs).is_err());
+    assert!(Domain::new(&sampled.program, params).is_err());
 }
 
 fn leaks(source: &str) -> Vec<(&'static str, String)> {

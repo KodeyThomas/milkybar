@@ -12,8 +12,8 @@ use crate::wide::Wide;
 /// The input tuples of a property, ordered with the last input varying fastest.
 #[derive(Debug)]
 pub struct Domain<'p> {
+    program: &'p ir::Program,
     params: &'p [(String, Type)],
-    structs: &'p [StructDef],
     first: Vec<Value>,
 }
 
@@ -74,21 +74,31 @@ pub enum End<E> {
 impl<'p> Domain<'p> {
     /// Fails with the first parameter whose type has no enumeration.
     pub fn new(
+        program: &'p ir::Program,
         params: &'p [(String, Type)],
-        structs: &'p [StructDef],
     ) -> Result<Self, &'p (String, Type)> {
         let first = |param: &'p (String, Type)| match param.1 {
             Type::Bool => Ok(Value::Bool(false)),
+            Type::Field(id) => {
+                let field = &program.fields[id];
+                Ok(match field.modulus {
+                    Modulus::Word(_) => Value::Int(U256::ZERO),
+                    Modulus::Wide { .. } => Value::Wide(Wide {
+                        value: Integer::from(0),
+                        words: field.words(),
+                    }),
+                })
+            }
             Type::Wide(int) => Ok(Value::Wide(Wide {
                 value: int.min(),
                 words: int.words(),
             })),
-            _ if alternatives(&param.1, structs).is_some() => Ok(alternative(U256::ZERO)),
+            _ if alternatives(&param.1, &program.structs).is_some() => Ok(alternative(U256::ZERO)),
             _ => (param.1.int()).map_or(Err(param), |int| Ok(Value::Int(int.min()))),
         };
         Ok(Self {
+            program,
             params,
-            structs,
             first: params.iter().map(first).collect::<Result<_, _>>()?,
         })
     }
@@ -96,9 +106,13 @@ impl<'p> Domain<'p> {
     /// The number of input tuples, if it is below 2^128.
     pub fn size(&self) -> Option<u128> {
         self.params.iter().try_fold(1u128, |size, (_, ty)| {
-            size.checked_mul(match (alternatives(ty, self.structs), ty) {
+            size.checked_mul(match (alternatives(ty, &self.program.structs), ty) {
                 (Some(count), _) => count as u128,
                 (None, Type::Wide(_)) => return None,
+                (None, Type::Field(id)) => {
+                    let modulus = self.program.fields[*id].modulus();
+                    modulus.to_u256()?.to_u128()?
+                }
                 (None, _) => 1u128.checked_shl(ty.int().map_or(1, IntType::width))?,
             })
         })
@@ -108,8 +122,12 @@ impl<'p> Domain<'p> {
     pub fn bounds(&self) -> impl Iterator<Item = [String; 2]> {
         self.params.iter().map(|(_, ty)| match (ty, ty.int()) {
             (_, Some(int)) => [int.min(), int.max()].map(|end| int.value(end).to_string()),
+            (Type::Field(id), _) => {
+                let modulus = self.program.fields[*id].modulus();
+                [Integer::from(0), &modulus - &Integer::from(1)].map(|end| end.to_string())
+            }
             (Type::Struct(id), _) => {
-                let def = &self.structs[*id];
+                let def = &self.program.structs[*id];
                 [0, def.variants.len() - 1]
                     .map(|end| format!("{}::{}", def.name, def.variants[end].name))
             }
@@ -153,7 +171,7 @@ impl<'p> Domain<'p> {
 
     fn advance(&self, input: &mut [Value]) -> bool {
         (input.iter_mut().zip(self.params).rev())
-            .any(|(value, (_, ty))| advance(value, ty, self.structs))
+            .any(|(value, (_, ty))| advance(value, ty, self.program))
     }
 }
 
@@ -397,7 +415,28 @@ fn draw_wide(last: &Integer, fill: &mut impl FnMut(&mut [u8])) -> Integer {
     }
 }
 
-fn advance(value: &mut Value, ty: &Type, structs: &[StructDef]) -> bool {
+fn advance_field(value: &mut Value, modulus: &Modulus) -> bool {
+    match (value, modulus) {
+        (Value::Int(x), Modulus::Word(word)) => {
+            let next = x.wrapping_add(U256::ONE);
+            let is_last = next == word.m;
+            *x = if is_last { U256::ZERO } else { next };
+            !is_last
+        }
+        (Value::Wide(x), Modulus::Wide { m, .. }) => {
+            let next = &x.value + &Integer::from(1);
+            let is_last = next == *m;
+            x.value = if is_last { Integer::from(0) } else { next };
+            !is_last
+        }
+        _ => false,
+    }
+}
+
+fn advance(value: &mut Value, ty: &Type, program: &ir::Program) -> bool {
+    if let Type::Field(id) = ty {
+        return advance_field(value, &program.fields[*id].modulus);
+    }
     if let (Value::Wide(x), &Type::Wide(int)) = (&mut *value, ty) {
         let next = &x.value + &Integer::from(1);
         let is_last = !int.contains(&next);
@@ -407,7 +446,7 @@ fn advance(value: &mut Value, ty: &Type, structs: &[StructDef]) -> bool {
     match (value, ty.int()) {
         (Value::Struct(fields), _) => {
             let (Some(Value::Int(tag)), Some(count)) =
-                (fields.first_mut(), alternatives(ty, structs))
+                (fields.first_mut(), alternatives(ty, &program.structs))
             else {
                 return false;
             };
