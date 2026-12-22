@@ -10,6 +10,7 @@ use milkybar_vm::{Profile, RejectReason, VerifiedArtifact};
 
 use crate::json::Json;
 use crate::lower::{Parsed, ReportSites, encode_cli_args, hex_of, report_outcome};
+use crate::unified::{Invalid, unsupported};
 
 const INLINE_FORMAT: &str = "milkybar-lower-manifest-2";
 const SHARED_FORMAT: &str = "milkybar-lower-manifest-3";
@@ -265,29 +266,30 @@ fn tuples<'a, const N: usize>(json: &'a Json, key: &str) -> Result<Vec<&'a [Json
         .collect()
 }
 
-fn shared_map_sha256(manifest: &Json) -> Result<Option<&str>, String> {
+fn shared_map_sha256(manifest: &Json) -> Result<Option<&str>, Invalid> {
     match manifest.get("format")?.str()? {
         INLINE_FORMAT => Ok(None),
-        SHARED_FORMAT => manifest.get("map_sha256")?.str().map(Some),
-        _ => Err(format!(
-            "unsupported manifest format (expected {INLINE_FORMAT} or {SHARED_FORMAT})"
-        )),
+        SHARED_FORMAT => Ok(Some(manifest.get("map_sha256")?.str()?)),
+        format => Err(unsupported(format!(
+            "unsupported manifest format `{format}` (expected `{INLINE_FORMAT}` or `{SHARED_FORMAT}`)"
+        ))),
     }
 }
 
-fn parse_map(bytes: &[u8], map_sha256: &str, manifest: &Json) -> Result<Json, String> {
+fn parse_map(bytes: &[u8], map_sha256: &str, manifest: &Json) -> Result<Json, Invalid> {
     let actual = sha256_hex(&milkybar_vm::sha256(bytes));
     if actual != map_sha256 {
-        return Err(format!(
-            "sha256={actual} does not match manifest map_sha256={map_sha256}"
-        ));
+        return Err(
+            format!("sha256={actual} does not match manifest map_sha256={map_sha256}").into(),
+        );
     }
     let text = std::str::from_utf8(bytes).map_err(|_| "invalid UTF-8")?;
     let map = Json::parse(text)?;
-    if map.get("format")?.str()? != MAP_FORMAT {
-        return Err(format!(
-            "unsupported source map format (expected {MAP_FORMAT})"
-        ));
+    let format = map.get("format")?.str()?;
+    if format != MAP_FORMAT {
+        return Err(unsupported(format!(
+            "unsupported source map format `{format}` (expected `{MAP_FORMAT}`)"
+        )));
     }
     if map.get("artifact_sha256")? != manifest.get("artifact_sha256")? {
         return Err("artifact_sha256 does not match the manifest".into());
@@ -303,7 +305,9 @@ fn load_sidecar(artifact: &str, manifest_path: &str) -> Result<Sidecar, String> 
     })?;
     let malformed = |err| format!("malformed manifest {manifest_path}: {err}");
     let manifest = Json::parse(&text).map_err(malformed)?;
-    let Some(map_sha256) = shared_map_sha256(&manifest).map_err(malformed)? else {
+    let Some(map_sha256) = shared_map_sha256(&manifest)
+        .map_err(|err| format!("invalid manifest {manifest_path}: {}", err.message))?
+    else {
         return parse_sidecar(&manifest, &manifest).map_err(malformed);
     };
     let path = map_path(artifact);
@@ -313,21 +317,21 @@ fn load_sidecar(artifact: &str, manifest_path: &str) -> Result<Sidecar, String> 
         )
     })?;
     let map = parse_map(&bytes, map_sha256, &manifest)
-        .map_err(|err| format!("invalid source map {path}: {err}"))?;
+        .map_err(|err| format!("invalid source map {path}: {}", err.message))?;
     parse_sidecar(&manifest, &map).map_err(malformed)
 }
 
 pub(crate) fn parse_bundled_sidecar<'a>(
     text: &str,
     map: impl FnOnce() -> Result<&'a [u8], String>,
-) -> Result<Sidecar, String> {
+) -> Result<Sidecar, Invalid> {
     let manifest = Json::parse(text)?;
     let Some(map_sha256) = shared_map_sha256(&manifest)? else {
-        return parse_sidecar(&manifest, &manifest);
+        return Ok(parse_sidecar(&manifest, &manifest)?);
     };
-    let map = parse_map(map()?, map_sha256, &manifest)
-        .map_err(|err| format!("invalid source map: {err}"))?;
-    parse_sidecar(&manifest, &map)
+    let map =
+        parse_map(map()?, map_sha256, &manifest).map_err(|err| err.within("invalid source map"))?;
+    Ok(parse_sidecar(&manifest, &map)?)
 }
 
 fn parse_sidecar(json: &Json, tables: &Json) -> Result<Sidecar, String> {
@@ -520,31 +524,57 @@ mod tests {
         };
         let good = map(MAP_FORMAT, "aa");
         assert!(parse(&good).is_ok());
-        for (text, expected) in [
-            (map("milkybar-lower-map-2", "aa"), "unsupported source map"),
-            (map(SHARED_FORMAT, "aa"), "unsupported source map"),
-            (map(MAP_FORMAT, "bb"), "does not match the manifest"),
-            ("{".to_string(), "expected a string"),
+        for (text, status, expected) in [
+            (
+                map("milkybar-lower-map-2", "aa"),
+                "unsupported",
+                "unsupported source map format `milkybar-lower-map-2`",
+            ),
+            (
+                map(SHARED_FORMAT, "aa"),
+                "unsupported",
+                "unsupported source map",
+            ),
+            (
+                map(MAP_FORMAT, "bb"),
+                "failed",
+                "does not match the manifest",
+            ),
+            ("{".to_string(), "failed", "expected a string"),
         ] {
             let error = parse(&text).expect_err(&text);
-            assert!(error.contains(expected), "{text}: {error}");
+            assert_eq!(error.status.as_str(), status, "{text}");
+            assert!(error.message.contains(expected), "{text}: {error:?}");
         }
         let stale = parse_map(good.as_bytes(), "00", &manifest).expect_err("digest");
-        assert!(stale.contains("manifest map_sha256=00"), "{stale}");
+        assert_eq!(stale.status.as_str(), "failed");
+        assert!(
+            stale.message.contains("manifest map_sha256=00"),
+            "{stale:?}"
+        );
     }
 
     #[test]
     fn manifest_formats_are_closed() {
         let format = |name: &str| Json::obj([("format", name.into())]);
         assert_eq!(shared_map_sha256(&format(INLINE_FORMAT)), Ok(None));
-        for (name, expected) in [
-            (SHARED_FORMAT, "missing field `map_sha256`"),
-            ("milkybar-lower-manifest-1", "unsupported manifest format"),
-            ("milkybar-lower-manifest-4", "unsupported manifest format"),
+        for (name, status, expected) in [
+            (SHARED_FORMAT, "failed", "missing field `map_sha256`"),
+            (
+                "milkybar-lower-manifest-1",
+                "unsupported",
+                "unsupported manifest format `milkybar-lower-manifest-1`",
+            ),
+            (
+                "milkybar-lower-manifest-4",
+                "unsupported",
+                "unsupported manifest format `milkybar-lower-manifest-4`",
+            ),
         ] {
             let manifest = format(name);
             let error = shared_map_sha256(&manifest).expect_err(name);
-            assert!(error.contains(expected), "{name}: {error}");
+            assert_eq!(error.status.as_str(), status, "{name}");
+            assert!(error.message.contains(expected), "{name}: {error:?}");
         }
     }
 
