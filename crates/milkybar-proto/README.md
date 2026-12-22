@@ -406,7 +406,8 @@ bytes. Every `bool` and field value inside a delivery is checked before the rece
 the canonical check is the checker's own `F::from_be_bytes` or `F::from_le_bytes`. A `Scalar`
 and a `Point` of a `group` line have the wire and state bytes of
 "Values" above and a draw of 64 bytes for Ristretto255 or 48 for Secp256k1. The functions
-`encode`, `decode`, `store` and `load` of the curve's module in `std/groups/` convert a point.
+`encode`, `decode`, `store` and `load` of the curve's module in `std/groups/` convert a point,
+and `decode_scalar`, `store_scalar`, `load_scalar` and `draw` a scalar.
 Before a Secp256k1 point is encoded for a message, the entry asserts `encodable` at the send, so
 the identity rejects the sender. That site is `AssertKind::Encode`, and `Direct::site` needs the
 entry's symbol to tell it from the decoding of the same message. An array of them has no layout. A structure
