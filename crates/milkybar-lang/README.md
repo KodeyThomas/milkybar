@@ -78,6 +78,8 @@ function bodies when it is in a declaration:
 | L0210 | depends on itself, directly or through other constants and structs; the note gives the chain |
 | L0420, L0421 | overflows in `+ - *` or in a narrowing `as` |
 
+A constant of a signed type is no length, even if it is positive (M12).
+
 A constant may have the type `usize`, and `bit_len(n)` and `word_bits(n)` give
 the bits needed to write n and the storage width for values below n:
 
@@ -954,12 +956,15 @@ operation cannot overflow:
 | `x as uM` | `bits(x)` |
 | `declassify(x, ..)` | `bits(x)` (M4: it is the identity, so qualifiers leave the bytecode unchanged) |
 | any `bool` expression | 1 |
+| `iN` expression that may be negative | 256 |
 | local | the join over every `let`, every assignment and, for a loop variable, the end bound; iterated to a fixpoint per function |
 | anything else (`-`, `~`, calls, fields, indices) | the type width |
 
 Every result is capped at the type width. `a + b` needs no check when
 `max(bits) < N`, `a * b` when `bits(a) + bits(b) <= N`, and `x as uM` when
-`bits(x) <= M`. `-` is never elided by bit lengths. The analysis is
+`bits(x) <= M`. `-` is never elided by bit lengths. For signed types only a cast
+is elided: `x as iM` when `bits(x) < M`, and `iN as iM` when `N <= M`. A bound of
+256 on an `iN` means the sign is unknown, so `iN as u256` keeps its check. The analysis is
 flow-insensitive per function. It is about 150 lines in the prototype, and it
 is sound because every rule is an upper bound. The rules are normative (decision
 5) because WS14 depends on them (§3): an operation the bounds prove is
@@ -2414,6 +2419,12 @@ them; `Checked::with_properties` adds them back as functions for evaluation.
 `Checked::audited` also adds the tests and properties of imported modules, which nothing
 runs, for the secrecy check and the audit (E10, E11).
 
+A `where` filter (F4) becomes part of that function, which then returns `bool`:
+`if filter { body; return true; } return false;`. So `false` means excluded, the filter
+is evaluated once before the body in the same call, a trap or false assertion in it stops
+the case like one in the body, and a secret that decides it is `L0401`. `inspect --ir`
+prints that form.
+
 `property::Domain` orders the inputs of a property (F3) and `Domain::enumerate` runs a
 callback on them, so the interpreter and the VM share the order, the counts and the case
 limit. It steps through the tuples in place rather than indexing them, since a domain can
@@ -2424,15 +2435,15 @@ enumeration.
 A property body is scanned for effects (E4) before it is parsed, because `set x = 1;`
 and `A -> B: x;` are not statements of a pure body and `random(u8)` is not an ordinary
 call. Each one is `L0464` at its own token, in stage `effects`. `random` and `now` are
-ordinary names if the module declares a function with that name. The clauses `where`,
-`requires`, `ensures` and `effects` are `L0460`.
+ordinary names if the module declares a function with that name. The filter is scanned
+with the body. The clauses `requires`, `ensures` and `effects` are `L0460`.
 
 The shared scanner accepts legacy spellings that G1, L1 and L3 do not: block
 comments, a trailing comma in a call, and string escapes other than `\"` and
 `\\`. The Preview parser rejects them. A module that fails to parse is reported
 once, and calls through an import that failed add no further diagnostics.
 
-Types and literals. `bool`, the integers `u8` to `u256`, arrays `[T; N]`, `struct` and
+Types and literals. `bool`, the integers `u8` to `u256` and `i8` to `i256`, arrays `[T; N]`, `struct` and
 `field` items are supported, with every operator, cast and bound that `check.rs`
 gives them. `N` is a constant expression. A
 struct belongs to its module like a function does: `alias::Name` needs `pub`, and an

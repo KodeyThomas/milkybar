@@ -5,6 +5,7 @@ pub mod check;
 pub mod codes;
 pub mod constant;
 pub mod field;
+pub mod int;
 pub mod integer;
 pub mod interpret;
 pub mod ir;
@@ -24,6 +25,7 @@ pub mod u256;
 pub mod value;
 
 pub use check::check;
+pub use int::IntType;
 pub use interpret::{
     CallFailure, InterpOptions, Outcome, TestOutcome, TrapKind, call_function, run_tests,
 };
@@ -36,6 +38,8 @@ pub use u256::U256;
 pub const TARGET_ISA: &str = "target_isa";
 
 pub const DECLASSIFY: &str = "declassify";
+
+pub const REINTERPRET: &str = "$reinterpret";
 
 pub const LEN: &str = "len";
 

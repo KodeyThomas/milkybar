@@ -48,7 +48,7 @@ pub enum SetupItem<S = ir::Stmt, T = Type> {
 pub fn draw_len(ty: &Type) -> Option<usize> {
     match ty {
         Type::Bool => Some(1),
-        Type::U(bits) => Some(bits.width() as usize / 8),
+        Type::U(bits) | Type::I(bits) => Some(bits.width() as usize / 8),
         Type::Array(elem, len) if **elem == Type::U(crate::Bits::B8) => {
             (1..=MAX_DRAW_BYTES).contains(len).then_some(*len as usize)
         }

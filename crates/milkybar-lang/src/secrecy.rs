@@ -388,7 +388,15 @@ impl Cx<'_> {
             }
             Expr::Const { ty, .. } => shape(self.prog, ty, Tree::Leaf(0)),
             Expr::Local { name, .. } => self.env.get(name).cloned().unwrap_or(Tree::Leaf(0)),
-            Expr::Unary { operand: v, .. } => Tree::Leaf(self.expr(v).flat()),
+            Expr::Unary {
+                operand, ty, span, ..
+            } => {
+                let v = self.expr(operand).flat();
+                if ty.is_signed() {
+                    self.sink(v, Kind::Checked, *span);
+                }
+                Tree::Leaf(v)
+            }
             Expr::Cast {
                 value, bound, span, ..
             } => {

@@ -15,8 +15,8 @@ unchanged and runs through the compiled acceptance arm.
 
 ## Supported slice
 
-- Parameters and results of `u8`, `u16`, `u32`, `u64`, `u128`, `u256` or
-  `bool`; a result may also be `()`.
+- Parameters and results of `u8`, `u16`, `u32`, `u64`, `u128`, `u256`, their
+  signed counterparts `i8` to `i256` or `bool`; a result may also be `()`.
 - Non-entry functions may take and return flat aggregates and `bytes`, using
   the internal calling convention described below. Entry functions use scalars
   plus the manifest ABI types: `bytes` and fixed byte arrays `[u8; N]`, and as
@@ -49,7 +49,7 @@ unchanged and runs through the compiled acceptance arm.
   slices `b[lo..hi]`, and `==`/`!=`. Initialization, assignment and every
   operation copy into the destination's static slot, so `bytes` values have
   value semantics.
-- Integer `+ - * +% -% *% / % << >> & | ^ ~`, casts, unsigned comparisons,
+- Integer `+ - * +% -% *% / % << >> & | ^ ~`, casts, comparisons,
   equality, and short-circuit `&&`/`||`. A `/` or `%` whose divisor is not a
   nonzero constant first checks it and, for zero, executes the sticky
   `TRAP TRAP_DIVISION_BY_ZERO` (reason `5`) at the operator, as the
@@ -79,8 +79,8 @@ either.
 
 A width belongs to the source type and storage belongs to this crate:
 
-- `milkybar_lang::Bits` owns an integer type's width and range (`width`,
-  `contains`). `milkybar_lang::bounds` decides whether a cast or an operation
+- `milkybar_lang::IntType` owns an integer type's sign, width and range, and its
+  arithmetic. `milkybar_lang::bounds` decides whether a cast or an operation
   can leave that range; lowering emits a check exactly when the bound is not
   proved.
 - `src/layout.rs` owns the word size, which types are one stack word
@@ -89,6 +89,17 @@ A width belongs to the source type and storage belongs to this crate:
 - `src/abi.rs` decides which layouts an entry accepts. A scalar entry type
   must be one stack word, so a type with another layout is rejected there
   until its entry ABI is defined.
+
+An `iN` value is its two's complement sign-extended to the whole word, in the
+interpreter's `Value::Int` as on the stack. Equality, storage and widening then need no
+code, and `SLT`, `SDIV` and `SMOD` apply directly. `src/emit/signed.rs` holds the rest:
+
+- Below 256 bits `+ - *` cannot leave the word, so one range check follows. At 256 bits
+  the check compares signs, or divides the product by both factors.
+- `+% -% *%` sign-extend with `AND`, `XOR` and `SUB`, since a secret may reach them. `SAR`
+  is not one of the opcodes that the secrecy check trusts to take equal time.
+- `SDIV` returns the minimum for the minimum over `-1`, so a divisor that may be `-1`
+  is checked first.
 
 The interpreter's memory budget also counts words (`Value::words` in
 `milkybar-lang`). That is its own cost model, not this layout.
@@ -257,7 +268,8 @@ tags:
 
 Argument encoding in initial stack words, `arg_0` deepest, in parameter order:
 
-- scalar (`u8..u256`, `bool`): one word.
+- scalar (`u8..u256`, `i8..i256`, `bool`): one word, sign-extended for `iN`.
+  `encode_args` and `decode_result` refuse a word that is not a value of the type.
 - fixed byte array `[u8; N]`: `ceil(N / 32)` packed words in memory order,
   each a 32-byte big-endian word, zero padded in the final word's low bytes.
 - `bytes`: `ceil(len / 32)` packed message words in memory order, followed by

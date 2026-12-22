@@ -33,6 +33,10 @@ impl U256 {
         self.limbs == [0; 4]
     }
 
+    pub fn top_bit(self) -> bool {
+        self.limbs[3] >> 63 == 1
+    }
+
     pub fn fits_u64(self) -> bool {
         self.limbs[1] == 0 && self.limbs[2] == 0 && self.limbs[3] == 0
     }
@@ -101,6 +105,10 @@ impl U256 {
 
     pub fn wrapping_sub(self, o: Self) -> Self {
         self.wrapping_add(o.complement()).wrapping_add(Self::ONE)
+    }
+
+    pub fn wrapping_neg(self) -> Self {
+        Self::ZERO.wrapping_sub(self)
     }
 
     pub(crate) fn mul_wide(self, o: Self) -> (Self, Self) {

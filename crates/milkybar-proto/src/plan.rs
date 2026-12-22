@@ -8,7 +8,7 @@ mod walk;
 
 use milkybar_lang::ir::{self, BinOp, Expr, Place, Stmt, UnOp, expr_type};
 use milkybar_lang::preview::{self, BindingKind, Checked, Declaration, Protocol, SetupItem};
-use milkybar_lang::{Bits, Diagnostic, SourceMap, Span, Type, U256, codes, pretty_type};
+use milkybar_lang::{Bits, Diagnostic, SourceMap, Span, Type, codes, pretty_type};
 
 use crate::{EntryKind, Origin, Ty};
 pub use direct::{Direct, Repr, Site};
@@ -610,7 +610,7 @@ impl Check<'_> {
                 Some(local) => Held::of(program, local.ty, span)?,
                 None => Held::Fixed(self.plan.reprs[self.binding(t, name, span)?].clone()),
             }),
-            Place::Index { index, .. } if !expr_type(index).is_int() => None,
+            Place::Index { index, .. } if !expr_type(index).is_unsigned() => None,
             Place::Index { base, .. } => match self.place(t, base, locals, span)? {
                 Some(Held::Fixed(Repr::Array(elem, _))) => Some(Held::Fixed(*elem)),
                 Some(Held::Buffer) => Some(Held::Fixed(Repr::Uint(Bits::B8))),
@@ -644,9 +644,8 @@ impl Check<'_> {
         let program = &self.checked.program;
         let typed = match e {
             Expr::Int { value, ty, .. } => match ty {
-                Type::U(bits) => *value <= U256::mask(bits.width()),
                 Type::Field(id) => (program.fields.get(*id)).is_some_and(|f| *value < f.modulus),
-                _ => false,
+                _ => ty.int().is_some_and(|int| int.contains(*value)),
             },
             Expr::Const { name, ty, .. } => {
                 (program.consts.iter()).any(|c| c.name == *name && c.ty == *ty)
@@ -666,8 +665,8 @@ impl Check<'_> {
                 expr_type(operand) == *ty
                     && match op {
                         UnOp::Not => *ty == Type::Bool,
-                        UnOp::BitNot => ty.is_int(),
-                        UnOp::Neg => ty.is_field(),
+                        UnOp::BitNot => ty.is_unsigned(),
+                        UnOp::Neg => ty.is_field() || ty.is_signed(),
                     }
             }
             Expr::Binary {
@@ -680,7 +679,10 @@ impl Check<'_> {
                     BinOp::Lt | BinOp::Le | BinOp::Gt | BinOp::Ge => {
                         l == r && l.is_int() && *ty == Type::Bool
                     }
-                    BinOp::Shl | BinOp::Shr => l.is_int() && r.is_int() && *ty == l,
+                    BinOp::Shl | BinOp::Shr => l.is_unsigned() && r.is_unsigned() && *ty == l,
+                    BinOp::BitAnd | BinOp::BitOr | BinOp::BitXor => {
+                        l == r && l.is_unsigned() && *ty == l
+                    }
                     BinOp::Add | BinOp::Sub | BinOp::Mul | BinOp::Div if l.is_field() => {
                         l == r && *ty == l
                     }
@@ -706,7 +708,7 @@ impl Check<'_> {
             Expr::Index {
                 base, index, ty, ..
             } => {
-                expr_type(index).is_int()
+                expr_type(index).is_unsigned()
                     && match expr_type(base) {
                         Type::Array(elem, _) => *elem == *ty,
                         Type::Bytes => *ty == Type::U(Bits::B8),
@@ -714,7 +716,9 @@ impl Check<'_> {
                     }
             }
             Expr::Slice { target, lo, hi, .. } => {
-                expr_type(target) == Type::Bytes && expr_type(lo).is_int() && expr_type(hi).is_int()
+                expr_type(target) == Type::Bytes
+                    && expr_type(lo).is_unsigned()
+                    && expr_type(hi).is_unsigned()
             }
             Expr::Len { target, .. } => {
                 matches!(expr_type(target), Type::Array(..) | Type::Bytes)

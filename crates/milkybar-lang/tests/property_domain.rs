@@ -1,4 +1,4 @@
-use milkybar_lang::property::{Domain, End, Enumeration};
+use milkybar_lang::property::{Case, Domain, End, Enumeration};
 use milkybar_lang::value::Value;
 use milkybar_lang::{Bits, Type, U256};
 
@@ -15,7 +15,7 @@ fn order(types: &[Type], max_cases: u64) -> (Vec<String>, End<()>) {
     let mut seen = Vec::new();
     let run = domain.enumerate(max_cases, |input| {
         seen.push(domain.describe(input));
-        Ok(())
+        Ok(Case::Completed)
     });
     assert_eq!(
         (run.attempted, run.completed),
@@ -62,11 +62,12 @@ fn only_the_last_completed_input_makes_a_run_exhaustive() {
         if input[0] == last {
             Err("late")
         } else {
-            Ok(())
+            Ok(Case::Completed)
         }
     });
     let expected = Enumeration {
         attempted: 256,
+        excluded: 0,
         completed: 255,
         end: End::Stopped {
             input: vec![last.clone()],
@@ -74,6 +75,39 @@ fn only_the_last_completed_input_makes_a_run_exhaustive() {
         },
     };
     assert_eq!(run, expected);
+}
+
+#[test]
+fn excluded_inputs_use_the_case_limit_and_never_make_a_run_exhaustive() {
+    let params = params(&[Type::U(Bits::B8)]);
+    let domain = Domain::new(&params).unwrap();
+    let run = |max_cases, admits: fn(u64) -> bool| {
+        let run = domain.enumerate(max_cases, |input| {
+            let Value::Int(x) = &input[0] else {
+                unreachable!()
+            };
+            Ok::<_, ()>(if admits(x.as_u64()) {
+                Case::Completed
+            } else {
+                Case::Excluded
+            })
+        });
+        (run.attempted, run.excluded, run.completed, run.end)
+    };
+    for (max_cases, admits, expected) in [
+        (
+            16,
+            (|x| x < 16) as fn(u64) -> bool,
+            (16, 0, 16, End::CaseLimit),
+        ),
+        (256, |x| x < 16, (256, 240, 16, End::Exhaustive)),
+        (255, |x| x == 255, (255, 255, 0, End::CaseLimit)),
+        (256, |x| x == 255, (256, 255, 1, End::Exhaustive)),
+        (255, |_| false, (255, 255, 0, End::CaseLimit)),
+        (256, |_| false, (256, 256, 0, End::Empty)),
+    ] {
+        assert_eq!(run(max_cases, admits), expected);
+    }
 }
 
 #[test]

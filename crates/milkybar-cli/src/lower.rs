@@ -2,7 +2,7 @@ use std::fs;
 use std::process;
 
 use milkybar_lang::value::Value;
-use milkybar_lang::{InterpOptions, SourceMap, Type, U256};
+use milkybar_lang::{IntType, InterpOptions, SourceMap, Type, U256};
 use milkybar_lower::{
     ArgLayout, ArgSpec, CompiledTestOutcome, DifferentialVerdict, EntryShape, InterpTestOutcome,
     LowerError, LowerErrorKind, Lowered, Manifest, RejectTag, ResultLayout, ceil_words,
@@ -223,12 +223,24 @@ fn parse_hex_bytes(raw: &str, what: &str) -> Result<Vec<u8>, String> {
     Ok(out)
 }
 
+fn parse_signed(raw: &str, int: IntType, what: &str) -> Result<U256, String> {
+    let negated = raw.strip_prefix('-');
+    let magnitude = parse_magnitude(negated.unwrap_or(raw)).ok_or_else(|| {
+        format!("{what}: `{raw}` is not a valid integer (decimal or 0x hex after an optional `-`)")
+    })?;
+    int.literal(negated.is_some(), magnitude)
+        .ok_or_else(|| format!("{what}: value does not fit `{int}`"))
+}
+
+fn parse_magnitude(raw: &str) -> Option<U256> {
+    match raw.strip_prefix("0x").or_else(|| raw.strip_prefix("0X")) {
+        Some(hex) => U256::parse(hex, 16),
+        None => U256::parse(raw, 10),
+    }
+}
+
 fn parse_int(raw: &str, what: &str) -> Result<U256, String> {
-    let (digits, radix) = match raw.strip_prefix("0x").or_else(|| raw.strip_prefix("0X")) {
-        Some(hex) => (hex, 16),
-        None => (raw, 10),
-    };
-    U256::parse(digits, radix).ok_or_else(|| {
+    parse_magnitude(raw).ok_or_else(|| {
         format!(
             "{what}: `{raw}` is not a valid unsigned integer (decimal or 0x hex, at most 256 bits)"
         )
@@ -249,6 +261,7 @@ pub(crate) fn parse_arg(spec: &ArgSpec, raw: &str) -> Result<Value, String> {
                 "false" => Ok(Value::Bool(false)),
                 other => Err(format!("{what}: expected `true` or `false`, got `{other}`")),
             },
+            Type::I(bits) => parse_signed(raw, IntType::signed(*bits), &what).map(Value::Int),
             Type::U(bits) => {
                 let value = parse_int(raw, &what)?;
                 if !bits.contains(value) {
@@ -319,6 +332,9 @@ fn report_lower_errors(errors: &[LowerError], sources: &SourceMap) -> ! {
 fn format_value(layout: &ResultLayout, value: &Value) -> String {
     match (layout, value) {
         (ResultLayout::Unit, _) => "()".to_string(),
+        (ResultLayout::Scalar { ty: Type::I(bits) }, Value::Int(v)) => {
+            IntType::signed(*bits).value(*v).to_string()
+        }
         (_, Value::Int(v)) => v.to_string(),
         (_, Value::Bool(b)) => b.to_string(),
         (_, Value::Bytes(bytes)) => hex_of(bytes),

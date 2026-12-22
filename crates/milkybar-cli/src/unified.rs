@@ -597,7 +597,8 @@ impl Compiler<'_> {
                 let results = (tests.iter())
                     .map(|(test, driver)| {
                         let outcome = execute("the test", test.span, driver, &[], profile);
-                        (test.name.clone(), outcome)
+                        let note = outcome.map(|run| format!("gas {}", run.gas_used));
+                        (test.name.clone(), note)
                     })
                     .collect();
                 (results, Engine::Vm(lowered, profile))
@@ -864,20 +865,31 @@ fn interpreted(
     ))
 }
 
+struct Execution {
+    gas_used: u64,
+    result: Value,
+}
+
 fn execute(
     what: &str,
     declared: Span,
     lowered: &Lowered,
     input: &[Value],
     profile: &Profile,
-) -> Result<String, Finding> {
+) -> Result<Execution, Finding> {
     let fault = |message: String| Finding::unplaced(Status::Failed, codes::VM_STOPPED, message);
     let words = (lowered.manifest.encode_args(input)).map_err(|e| fault(e.to_string()))?;
     let outcome = (lowered.artifact)
         .execute(lowered.entry, &words, profile)
         .map_err(|e| fault(e.to_string()))?;
     let trapped = match &outcome {
-        Outcome::Success { gas_used, .. } => return Ok(format!("gas {gas_used}")),
+        Outcome::Success { output, gas_used } => {
+            let result = lowered.manifest.decode_result(output);
+            return Ok(Execution {
+                gas_used: *gas_used,
+                result: result.map_err(|e| fault(e.to_string()))?,
+            });
+        }
         Outcome::Revert { output, origin, .. } => {
             let tag = lowered.manifest.rejection_tag_from_output(*origin, output);
             return Err(tag.map_or_else(

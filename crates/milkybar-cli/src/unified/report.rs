@@ -94,6 +94,7 @@ pub struct PropertyResult<'a> {
     pub name: &'a str,
     pub outcome: &'static str,
     pub attempted: u64,
+    pub excluded: u64,
     pub completed: u64,
     pub reason: Option<&'a str>,
 }
@@ -216,6 +217,7 @@ impl Report {
             name,
             outcome,
             attempted,
+            excluded,
             completed,
             reason,
         } = result;
@@ -228,7 +230,7 @@ impl Report {
                 ("mode", "enumerate".into()),
                 ("outcome", outcome.into()),
                 ("attempted", attempted.to_string().into()),
-                ("excluded", "0".into()),
+                ("excluded", excluded.to_string().into()),
                 ("completed", completed.to_string().into()),
                 ("contracts", Json::Bool(false)),
                 ("reason", reason.map_or(Json::Null, Json::from)),
@@ -238,7 +240,13 @@ impl Report {
         }
         let note = reason.unwrap_or_default();
         match outcome {
-            "exhaustive" => self.test(name, true, &format!("all {completed} case(s)")),
+            "exhaustive" if excluded == 0 => {
+                self.test(name, true, &format!("all {completed} case(s)"));
+            }
+            "exhaustive" => {
+                let note = format!("all {completed} admissible case(s), {excluded} excluded");
+                self.test(name, true, &note);
+            }
             "failed" => self.test(name, false, note),
             _ => self.progress(format!("{outcome}: property {name} ({note})")),
         }

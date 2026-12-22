@@ -33,7 +33,7 @@ impl Value {
 
 pub fn const_to_value(cv: &ConstValue, ty: &Type, structs: &[StructDef]) -> Value {
     match (cv, ty) {
-        (ConstValue::Int(x, _), Type::U(b)) => Value::Int(x.truncate(b.width())),
+        (ConstValue::Int(x, _), Type::U(_) | Type::I(_)) => Value::Int(*x),
         (ConstValue::Field(x, _), Type::Field(_)) => Value::Int(*x),
         (ConstValue::Bool(b), Type::Bool) => Value::Bool(*b),
         (ConstValue::Bytes(b), Type::Bytes) => Value::Bytes(b.clone()),

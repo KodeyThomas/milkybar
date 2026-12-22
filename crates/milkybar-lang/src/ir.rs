@@ -1,3 +1,4 @@
+use crate::int::IntType;
 use crate::span::{Diagnostic, Span};
 use crate::types::Bits;
 use crate::u256::U256;
@@ -35,7 +36,7 @@ pub struct ConstDef {
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum ConstValue {
-    Int(U256, crate::types::Bits),
+    Int(U256, IntType),
     Bool(bool),
     Bytes(Vec<u8>),
     Unit,
@@ -280,6 +281,7 @@ pub enum Expr {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Builtin {
     Select,
+    Reinterpret,
     Field(usize, FieldFn),
     Int(IntFn),
 }
@@ -429,6 +431,7 @@ impl Builtin {
     pub fn name(self) -> &'static str {
         match self {
             Self::Select => "select",
+            Self::Reinterpret => crate::REINTERPRET,
             Self::Field(_, f) => f.name(),
             Self::Int(f) => f.name(),
         }

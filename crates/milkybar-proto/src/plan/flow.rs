@@ -516,6 +516,7 @@ impl Tracker<'_> {
 
 fn can_trap(e: &Expr) -> bool {
     match e {
+        Expr::Unary { ty, .. } => ty.is_signed(),
         Expr::Binary { op, ty, .. } if ty.is_field() => *op == BinOp::Div,
         Expr::Binary { op, .. } => !matches!(
             op,
@@ -542,7 +543,7 @@ fn can_trap(e: &Expr) -> bool {
             ..
         } => *function == FieldFn::Inv,
         Expr::Builtin {
-            builtin: Builtin::Select | Builtin::Int(_),
+            builtin: Builtin::Select | Builtin::Reinterpret | Builtin::Int(_),
             ..
         } => false,
         Expr::Call { .. } | Expr::Cast { .. } | Expr::Slice { .. } => true,

@@ -1,5 +1,7 @@
+use std::fmt::Write;
+
 use milkybar_core::codes;
-use milkybar_lang::property::{Domain, End, Enumeration};
+use milkybar_lang::property::{Case, Domain, End, Enumeration};
 use milkybar_lang::value::Value;
 use milkybar_lang::{CallFailure, Diagnostic, InterpOptions, call_function, ir, pretty_type};
 use milkybar_lower::Lowered;
@@ -19,21 +21,24 @@ impl Engine<'_> {
         index: usize,
         property: &ir::FuncDef,
         input: &[Value],
-    ) -> Result<(), Finding> {
+    ) -> Result<Case, Finding> {
         let result = match self {
             Self::Interpreter(program) => {
                 let options = InterpOptions::default();
                 match call_function(program, &property.name, input.to_vec(), &options) {
-                    Ok(_) => return Ok(()),
-                    Err(CallFailure::Exit(outcome)) => interpreted("it", property.span, &outcome),
+                    Ok(result) => result,
+                    Err(CallFailure::Exit(outcome)) => {
+                        let stopped = interpreted("it", property.span, &outcome);
+                        return Err(stopped.expect_err("an exit is no result"));
+                    }
                     Err(other) => unreachable!("a checked property is callable: {other:?}"),
                 }
             }
             Self::Vm(lowered, profile) => {
-                execute("it", property.span, &lowered[index], input, profile)
+                execute("it", property.span, &lowered[index], input, profile)?.result
             }
         };
-        result.map(drop)
+        Ok(Case::from_result(&result).expect("a property returns `()` or a `bool`"))
     }
 }
 
@@ -42,12 +47,13 @@ pub fn evaluate(
     program: &ir::Program,
     property: &ir::FuncDef,
     max_cases: u64,
-    run: &mut dyn FnMut(&[Value]) -> Result<(), Finding>,
+    run: &mut dyn FnMut(&[Value]) -> Result<Case, Finding>,
 ) -> Result<(), Finding> {
     let mut result = PropertyResult {
         name: &property.name,
         outcome: "exhaustive",
         attempted: 0,
+        excluded: 0,
         completed: 0,
         reason: None,
     };
@@ -68,16 +74,31 @@ pub fn evaluate(
     };
     let Enumeration {
         attempted,
+        excluded,
         completed,
         end,
     } = domain.enumerate(max_cases, run);
-    (result.attempted, result.completed) = (attempted, completed);
+    (result.attempted, result.excluded, result.completed) = (attempted, excluded, completed);
     let size = domain.size();
     let total = size.map_or_else(|| "at least 2^128".to_string(), |size| size.to_string());
+    let mut counts = format!("{completed} of {total} case(s) completed");
+    if excluded > 0 {
+        let _ = write!(counts, ", {excluded} excluded");
+    }
     let (reason, mut finding) = match end {
         End::Exhaustive => {
             report.property(&result);
             return Ok(());
+        }
+        End::Empty => {
+            let reason = format!("the filter excluded all {excluded} case(s)");
+            result.outcome = "empty_domain";
+            result.reason = Some(&reason);
+            report.property(&result);
+            let message = format!("property `{}` has an empty domain: {reason}", property.name);
+            let error = Diagnostic::error(codes::PROPERTY_EMPTY, message, property.span)
+                .with_help("nothing was checked; widen the `where` filter or the input types");
+            return Err(Finding::at(Status::Incomplete, error));
         }
         End::CaseLimit => {
             let error = Diagnostic::error(codes::PROPERTY_INCOMPLETE, "", property.span);
@@ -101,7 +122,7 @@ pub fn evaluate(
     if finding.status == Status::Limited {
         finding.status = Status::Incomplete;
     }
-    let reason = format!("{reason}; {completed} of {total} case(s) completed");
+    let reason = format!("{reason}; {counts}");
     result.outcome = finding.status.as_str();
     result.reason = Some(&reason);
     report.property(&result);

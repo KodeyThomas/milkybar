@@ -438,6 +438,34 @@ fn integers_pass_through_all_four_commands() {
     }
 }
 
+const DRIFT: &str = "protocol Drift
+  [report] Sensor -> Log send reading: fffeee90
+  [report] Sensor -> Log send pair: 80ff
+  verify Log: PASS
+";
+
+#[test]
+fn c147_signed_integers_pass_through_all_four_commands() {
+    let ws = Workspace::new("signed");
+    let source = "test \"signs\" { assert -7i8 / 2 == -3; }
+        protocol Drift {
+          role Sensor {} role Log {}
+          step report {
+            Sensor { let reading: i32 = -70000; let pair = [-128i8, -1]; }
+            Sensor -> Log: reading; Sensor -> Log: pair;
+            Log { let scaled = reading / 7; }
+          }
+          verify Log { assert scaled == -10000 && pair[1u8] == -1; } }\n";
+    ws.write("drift.mb", source);
+    let checked = ws.passes("check drift.mb --unified --all");
+    assert!(checked.ends_with("lower: passed\nverify: passed\n"));
+    let tested = ws.passes("test drift.mb --unified");
+    assert!(tested.ends_with("1 test(s) passed, 0 failed\n"), "{tested}");
+    assert_eq!(ws.passes("run drift.mb --unified"), DRIFT);
+    ws.passes("build drift.mb --unified --out o");
+    assert_eq!(ws.passes("run o/Drift --unified"), DRIFT);
+}
+
 const RAFFLE: &str = "protocol Raffle
   [enter] Player -> Host send fits: 01
   verify Host: PASS
@@ -1065,6 +1093,115 @@ fn c16_a_false_assertion_reports_its_input_and_site() {
     assert!(err.contains("for x = 11, the assertion is false"), "{err}");
 }
 
+const BOUNDED_SQUARE: &str = "property bounded_square(x: u8) where x <= 15u8 {
+    let y = x * x;
+    assert y <= 225u8;
+}
+";
+
+#[test]
+fn c37_excluded_inputs_count_towards_the_case_limit() {
+    let ws = Workspace::new("c37");
+    ws.write("p.mb", BOUNDED_SQUARE);
+    let (stream, property) = ws.property(" --max-cases 256");
+    assert!(stream.ok, "{stream:?}");
+    assert_eq!(counts(&property), ("exhaustive", 256, 16, None));
+    assert_eq!((property.excluded, property.reason), (240, None));
+
+    let (stream, property) = ws.property(" --max-cases 16");
+    assert_eq!(counts(&property), ("incomplete", 16, 16, None));
+    let reason = "the case limit was reached; 16 of 256 case(s) completed";
+    assert_eq!(property.reason.as_deref(), Some(reason));
+    assert_eq!(stream.sites(), [("property", "V0006", 1, 10)]);
+
+    let (_, property) = ws.property(" --max-cases 17");
+    let reason = "the case limit was reached; 16 of 256 case(s) completed, 1 excluded";
+    assert_eq!(property.reason.as_deref(), Some(reason));
+    for engine in ["", " --interpreter"] {
+        let passed = ws.passes(&format!("test p.mb --unified{engine}"));
+        let line = "ok: bounded_square (all 16 admissible case(s), 240 excluded)\n";
+        assert!(passed.contains(line), "{passed}");
+    }
+    ws.passes("check p.mb --unified --all --profile default");
+}
+
+#[test]
+fn c38_without_its_filter_the_property_traps_at_sixteen() {
+    let ws = Workspace::new("c38");
+    ws.write("p.mb", &BOUNDED_SQUARE.replace(" where x <= 15u8", ""));
+    let (stream, property) = ws.property("");
+    assert_eq!(counts(&property), ("failed", 17, 16, Some(17)));
+    let reason = property.reason.unwrap();
+    assert!(reason.starts_with("for x = 16, it trapped: "), "{reason}");
+    assert_eq!(stream.sites(), [("property", "V0001", 2, 13)]);
+}
+
+#[test]
+fn a_filter_that_admits_nothing_is_an_empty_domain_only_after_every_input() {
+    let ws = Workspace::new("empty");
+    ws.write("p.mb", &BOUNDED_SQUARE.replace("x <= 15u8", "false"));
+    let (stream, property) = ws.property("");
+    assert_eq!(counts(&property), ("empty_domain", 256, 0, None));
+    assert_eq!(property.excluded, 256);
+    let reason = "the filter excluded all 256 case(s)";
+    assert_eq!(property.reason.as_deref(), Some(reason));
+    assert_eq!(stream.status("property"), "incomplete");
+    assert_eq!(stream.sites(), [("property", "V0007", 1, 10)]);
+    let out = ws.run("test p.mb --unified");
+    assert_eq!(out.status.code(), Some(1));
+    let stdout = String::from_utf8(out.stdout).unwrap();
+    let line = format!("empty_domain: property bounded_square ({reason})\n");
+    assert!(stdout.contains(&line), "{stdout}");
+    assert!(stdout.contains("0 of 1 property(s) exhaustive"), "{stdout}");
+
+    let (stream, property) = ws.property(" --max-cases 255");
+    assert_eq!(counts(&property), ("incomplete", 255, 0, None));
+    let reason = "the case limit was reached; 0 of 256 case(s) completed, 255 excluded";
+    assert_eq!(property.reason.as_deref(), Some(reason));
+    assert_eq!(stream.sites(), [("property", "V0006", 1, 10)]);
+}
+
+#[test]
+fn a_filter_that_stops_is_a_failure_and_not_an_exclusion() {
+    let ws = Workspace::new("filter_stops");
+    let small = "fn small(x: u8) -> bool {\n    assert x < 20;\n    return x > 2;\n}\n";
+    for (filter, attempt, excluded, site) in [
+        ("x * x > 8", 17, 3, ("property", "V0001", 5, 25)),
+        ("small(x)", 21, 3, ("property", "V0002", 2, 5)),
+    ] {
+        ws.write(
+            "p.mb",
+            &format!("{small}property p(x: u8) where {filter} {{ assert x > 2; }}\n"),
+        );
+        let (stream, property) = ws.property("");
+        let completed = attempt - 1 - excluded;
+        assert_eq!(
+            counts(&property),
+            ("failed", attempt, completed, Some(attempt)),
+            "{filter}"
+        );
+        assert_eq!(property.excluded, excluded);
+        assert_eq!(stream.status("property"), "failed");
+        assert_eq!(stream.sites(), [site], "{filter}");
+        let reason = property.reason.unwrap();
+        assert!(
+            reason.starts_with(&format!("for x = {}, ", attempt - 1)),
+            "{reason}"
+        );
+        assert!(reason.ends_with(", 3 excluded"), "{reason}");
+    }
+
+    ws.write(
+        "p.mb",
+        "property p(a: bool, b: u8) where a != (b < 254) { assert !a || b != 255; }\n",
+    );
+    let (_, property) = ws.property("");
+    assert_eq!(counts(&property), ("failed", 512, 255, Some(512)));
+    assert_eq!(property.excluded, 256);
+    let reason = property.reason.unwrap();
+    assert!(reason.starts_with("for a = true, b = 255, "), "{reason}");
+}
+
 #[test]
 fn a_property_over_a_structure_is_never_a_pass() {
     let ws = Workspace::new("aggregate_property");
@@ -1110,6 +1247,12 @@ fn a_property_stops_at_the_first_failure_in_order() {
             "p(x: u256, y: u16) { assert y != 300; }",
             "x = 0, y = 300",
             301,
+        ),
+        ("p(x: i8) { assert -x != x; }", "x = -128", 1),
+        (
+            "p(x: i8, y: i8) { assert x < -127 || y < 0; }",
+            "x = -127, y = 0",
+            385,
         ),
     ] {
         ws.write("p.mb", &format!("property {property}\n"));

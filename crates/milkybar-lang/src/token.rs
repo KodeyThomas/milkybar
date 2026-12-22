@@ -1,11 +1,14 @@
+use crate::int::IntType;
 use crate::span::Span;
-use crate::types::Bits;
 use crate::u256::U256;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum TokenKind {
     Ident(String),
-    Int { value: U256, suffix: Option<Bits> },
+    Int {
+        value: U256,
+        suffix: Option<IntType>,
+    },
     Bytes(Vec<u8>),
     Str(String),
 

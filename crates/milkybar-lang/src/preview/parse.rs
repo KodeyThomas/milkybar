@@ -13,9 +13,9 @@ use crate::ast::{
     BinOp, Block, ConstDef, Expr, FieldDecl, FuncDef, Import, Length, Param, Stmt, StructDef,
     TestDef, Type, UnOp,
 };
+use crate::int::IntType;
 use crate::preview::{Action, Protocol, Role, RoleBlock, RoleRef, Send, Step, Verify};
 use crate::span::{Diagnostic, Span};
-use crate::types::Bits;
 use crate::u256::U256;
 use crate::{codes, lexer, parser, token};
 
@@ -131,7 +131,7 @@ fn unsupported(what: &str, at: Span) -> Diagnostic {
 
 fn supported(ty: &Type) -> bool {
     match ty {
-        Type::Bool | Type::U(_) | Type::Bytes | Type::Named(_) => true,
+        Type::Bool | Type::U(_) | Type::I(_) | Type::Bytes | Type::Named(_) => true,
         Type::Array(elem, _) => supported(elem),
         Type::Checked(inner) => supported(inner),
         Type::Qualified(_, inner) => **inner == Type::Unit || supported(inner),
@@ -232,7 +232,7 @@ fn unescaped(token: &Token<'_>) -> Result<(), Diagnostic> {
     Ok(())
 }
 
-fn integer(token: &Token<'_>) -> Result<(U256, Option<Bits>), Diagnostic> {
+fn integer(token: &Token<'_>) -> Result<(U256, Option<IntType>), Diagnostic> {
     let (value, suffix) = lexer::integer(token.text).map_err(|errors| {
         let mut error = errors.into_iter().next().expect("a literal has an error");
         let start = token.span.start;
@@ -258,6 +258,25 @@ fn integer(token: &Token<'_>) -> Result<(U256, Option<Bits>), Diagnostic> {
         )));
     }
     Ok((value, suffix))
+}
+
+fn admitted(filter: Expr, mut body: Block) -> Block {
+    let (at, span) = (filter.span(), body.span);
+    let result = |value| Stmt::Return {
+        value: Some(Expr::Bool { value, span: at }),
+        span: at,
+    };
+    body.stmts.push(result(true));
+    let guarded = Stmt::If {
+        cond: filter,
+        then: body,
+        els: None,
+        span: at,
+    };
+    Block {
+        stmts: vec![guarded, result(false)],
+        span,
+    }
 }
 
 struct Parser<'s> {
@@ -411,7 +430,7 @@ impl Parser<'_> {
                 let (value, suffix) = integer(self.literal(at))?;
                 Expr::Int {
                     value,
-                    ty: suffix.map(Type::U),
+                    ty: suffix,
                     span: at,
                 }
             }
@@ -735,33 +754,55 @@ impl Parser<'_> {
     fn property(&mut self) -> Result<(), Diagnostic> {
         let (name, span) = self.item_name("a property name")?;
         let params = self.params()?;
-        self.refuse_clause(&["where", "requires", "ensures", "effects"])?;
-        let end = self.block_end();
+        let filtered = self.word("where");
+        let open = if filtered {
+            self.filter_end()
+        } else {
+            self.pos
+        };
+        let end = self.block_end(open);
         let effects = self.forbidden_effects(self.pos..end, &params);
-        let body = if effects.is_empty() {
-            self.checks("property")?
+        let (ret, body) = if effects.is_empty() {
+            let filter = filtered.then(|| self.expr_before(false)).transpose()?;
+            self.refuse_clause(&["requires", "ensures", "effects"])?;
+            let body = self.checks("property")?;
+            match filter {
+                Some(filter) => (Type::Bool, admitted(filter, body)),
+                None => (Type::Unit, body),
+            }
         } else {
             self.module.unsupported.extend(effects);
             self.pos = end + 1;
-            Block {
-                stmts: Vec::new(),
-                span,
-            }
+            let stmts = Vec::new();
+            (Type::Unit, Block { stmts, span })
         };
         self.module.properties.push(FuncDef {
             public: false,
             name,
             params,
-            ret: Type::Unit,
+            ret,
             body,
             span,
         });
         Ok(())
     }
 
-    fn block_end(&self) -> usize {
+    fn filter_end(&self) -> usize {
         let mut depth = 0usize;
         for (at, token) in self.tokens.iter().enumerate().skip(self.pos) {
+            match token.kind {
+                TokenKind::LParen | TokenKind::LBracket => depth += 1,
+                TokenKind::RParen | TokenKind::RBracket => depth = depth.saturating_sub(1),
+                TokenKind::LBrace | TokenKind::Semicolon if depth == 0 => return at,
+                _ => {}
+            }
+        }
+        self.pos
+    }
+
+    fn block_end(&self, open: usize) -> usize {
+        let mut depth = 0usize;
+        for (at, token) in self.tokens.iter().enumerate().skip(open) {
             match token.kind {
                 TokenKind::LBrace => depth += 1,
                 TokenKind::RBrace if depth == 1 => return at,
@@ -770,7 +811,7 @@ impl Parser<'_> {
                 _ => {}
             }
         }
-        self.pos
+        open
     }
 
     fn declares(&self, word: &str, name: &str) -> bool {

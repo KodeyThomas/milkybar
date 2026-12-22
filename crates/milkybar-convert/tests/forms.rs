@@ -144,6 +144,11 @@ fn a_construct_without_a_unified_form_is_an_error_that_names_it() {
             "u64",
         ),
         (
+            role("let x: i64 = 5;"),
+            "the undeclared legacy type `i64`",
+            "i64",
+        ),
+        (
             role("let x = random(bytes);"),
             "the undeclared legacy type `bytes`",
             "bytes",
