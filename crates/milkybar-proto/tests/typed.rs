@@ -1,14 +1,13 @@
-use milkybar_lang::value::Value;
-use milkybar_lang::{
-    Bits, CallFailure, IntType, InterpOptions, Outcome, Span, TrapKind, U256, codes,
-};
-use milkybar_lower::{DifferentialVerdict, InterpTestOutcome, run_tests_differential, source_trap};
+mod common;
+
+use common::session::{End, Script, blocked_or_rejected, load, on_both, program, text};
+use milkybar_lang::{Bits, IntType, InterpOptions, Span, TrapKind, U256, codes};
+use milkybar_lower::{DifferentialVerdict, InterpTestOutcome, run_tests_differential};
 use milkybar_proto::AssertKind;
-use milkybar_proto::artifact::{Artifacts, Vm};
-use milkybar_proto::drive::{Abort, Session, Stop, interpret};
-use milkybar_proto::plan::{Direct, Plan, Program, Rejected, Site, compile};
-use milkybar_vm::outcome::TrapKind as VmTrapKind;
-use milkybar_vm::{Outcome as VmOutcome, Profile};
+use milkybar_proto::artifact::Vm;
+use milkybar_proto::drive::Abort;
+use milkybar_proto::plan::{Plan, compile};
+use milkybar_vm::Profile;
 
 const WIDTHS: [Bits; 6] = [
     Bits::B8,
@@ -18,127 +17,6 @@ const WIDTHS: [Bits; 6] = [
     Bits::B128,
     Bits::B256,
 ];
-
-type Script<'a> = &'a [(usize, &'a [u8])];
-
-type Entry = (String, Vec<Vec<u8>>, Result<Vec<u8>, Site>);
-
-#[derive(Debug, PartialEq, Eq)]
-enum End {
-    Finished(Session<Site>),
-    Trapped {
-        symbol: String,
-        kind: TrapKind,
-        span: Span,
-    },
-}
-
-#[derive(Debug, PartialEq, Eq)]
-struct Run {
-    entries: Vec<Entry>,
-    end: End,
-}
-
-impl Run {
-    fn session(&self) -> &Session<Site> {
-        match &self.end {
-            End::Finished(session) => session,
-            trapped => panic!("{trapped:?}"),
-        }
-    }
-
-    fn sent(&self, message: usize) -> &[u8] {
-        self.session().sent[message].as_deref().expect("sent")
-    }
-}
-
-fn drive(
-    direct: &Direct,
-    script: Script,
-    mut exec: impl FnMut(&str, &[&[u8]]) -> Result<Vec<u8>, Stop<Span>>,
-    trap: impl Fn(&str, Vec<Value>) -> (TrapKind, Span),
-) -> Run {
-    let mut entries = Vec::new();
-    let mut trapped = None;
-    let finished = direct.run(
-        |symbol, args| {
-            let result = exec(symbol, args);
-            let outcome = match &result {
-                Ok(out) => Ok(out.clone()),
-                Err(Stop::Reject(span)) => Err(direct.site(*span)),
-                Err(Stop::Fault(_)) => {
-                    let (kind, span) = trap(symbol, args.iter().map(|a| byte_array(a)).collect());
-                    let symbol = symbol.to_string();
-                    trapped = Some(End::Trapped { symbol, kind, span });
-                    return result;
-                }
-            };
-            let args = args.iter().map(|a| a.to_vec()).collect();
-            entries.push((symbol.to_string(), args, outcome));
-            result
-        },
-        &mut |message, sent| {
-            let changed = script.iter().find(|(m, _)| *m == message);
-            Some(changed.map_or(sent, |(_, bytes)| bytes).to_vec())
-        },
-    );
-    let end = match finished {
-        Ok(session) => End::Finished(session),
-        Err(reason) => trapped.unwrap_or_else(|| panic!("{reason}")),
-    };
-    Run { entries, end }
-}
-
-fn byte_array(bytes: &[u8]) -> Value {
-    let byte = |&b: &u8| Value::Int(U256::from_u64(b.into()));
-    Value::Array(bytes.iter().map(byte).collect())
-}
-
-fn vm_trap(artifacts: &Artifacts, profile: &Profile, symbol: &str, args: &[Value]) -> (u8, Span) {
-    let (set, manifest) = artifacts.get(symbol).unwrap();
-    let words = manifest.encode_args(args).unwrap();
-    let outcome = (set.artifact)
-        .execute(manifest.function_index, &words, profile)
-        .unwrap();
-    match outcome {
-        VmOutcome::Trap {
-            kind: VmTrapKind::User(reason),
-            pc,
-            ..
-        } => (reason, set.span_at(pc).expect("a trap has a source site")),
-        other => panic!("{symbol}: {other:?}"),
-    }
-}
-
-fn on_both(program: &Program, script: Script) -> Run {
-    let direct = &program.direct().unwrap().unwrap();
-    let options = InterpOptions::default();
-    let interpreted = drive(
-        direct,
-        script,
-        |symbol, args| interpret(direct.program(), &options, symbol, args),
-        |symbol, args| match milkybar_lang::call_function(direct.program(), symbol, args, &options)
-        {
-            Err(CallFailure::Exit(Outcome::Trap { kind, span, .. })) => (kind, span),
-            other => panic!("{symbol}: {other:?}"),
-        },
-    );
-    for profile in [Profile::default_profile(), Profile::researcher(1 << 30)] {
-        let artifacts = direct.lower(&profile).unwrap();
-        let mut vm = Vm::new(&artifacts, profile.clone());
-        let compiled = drive(
-            direct,
-            script,
-            |symbol, args| vm.execute(symbol, args),
-            |symbol, args| {
-                let (reason, span) = vm_trap(&artifacts, &profile, symbol, &args);
-                (source_trap(reason).expect("a source trap"), span)
-            },
-        );
-        assert_eq!(compiled, interpreted, "{script:?}");
-    }
-    interpreted
-}
 
 fn test_ends(source: &str) -> Vec<(Option<TrapKind>, &str)> {
     let report = run_tests_differential(
@@ -159,20 +37,6 @@ fn test_ends(source: &str) -> Vec<(Option<TrapKind>, &str)> {
             }
         })
         .collect()
-}
-
-fn load(source: &str) -> Result<Program, Rejected> {
-    compile("typed.mb", |path| {
-        (path == "typed.mb").then(|| source.to_string())
-    })
-}
-
-fn program(source: &str) -> Program {
-    load(source).unwrap_or_else(|r| panic!("{source}: {:?}", r.diagnostics))
-}
-
-fn text(source: &str, span: Span) -> &str {
-    &source[span.start..span.end]
 }
 
 fn big_endian(value: U256, bits: Bits) -> Vec<u8> {
@@ -574,13 +438,6 @@ fn malformed_integer_plans_fail_validation() {
         let error = check(&broken).expect_err(reason);
         assert_eq!(error.code, codes::UNSUPPORTED);
         assert!(error.message.contains(reason), "{reason}: {error:?}");
-    }
-}
-
-fn blocked_or_rejected(run: &Run, role: usize) -> Site {
-    match &run.session().aborted[role] {
-        Some(Abort::Rejected(site)) => *site,
-        other => panic!("role {role}: {other:?}"),
     }
 }
 
