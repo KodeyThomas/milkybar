@@ -197,6 +197,7 @@ impl<'t> Parser<'t> {
             Ok(Program {
                 fields,
                 imports,
+                aliases: Vec::new(),
                 structs,
                 consts,
                 funcs,
@@ -317,6 +318,7 @@ impl<'t> Parser<'t> {
         self.expect(&TokenKind::RBrace)?;
         Some(StructDef {
             public,
+            distinct: false,
             name,
             generics,
             fields,

@@ -2,7 +2,7 @@ use super::RoleRef;
 use crate::constant::Size;
 use crate::ir;
 use crate::span::Span;
-use crate::types::Type;
+use crate::types::{StructDef, Type};
 
 const MAX_DRAW_BYTES: u64 = 64;
 
@@ -49,8 +49,12 @@ pub enum SetupItem<S = ir::Stmt, T = Type> {
 }
 
 /// How many bytes `random(ty)` takes from the random stream, or none if `ty` cannot be drawn.
-pub fn draw_len<N: Size>(ty: &Type<N>, fields: &[ir::FieldDef]) -> Option<usize> {
-    match ty {
+pub fn draw_len<N: Size>(
+    ty: &Type<N>,
+    structs: &[StructDef<N>],
+    fields: &[ir::FieldDef],
+) -> Option<usize> {
+    match ty.underlying(structs) {
         Type::Bool => Some(1),
         Type::U(bits) | Type::I(bits) => Some(bits.width() as usize / 8),
         Type::Wide(int) => {

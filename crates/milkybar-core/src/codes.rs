@@ -448,7 +448,7 @@ pub const REGISTRY: &[Code] = &[
     Code {
         code: LANG_EFFECT,
         title: "effect not allowed here",
-        explanation: "A `property` only computes and asserts over its inputs. It cannot draw randomness, read the time, read or change the state of a role, or send a message. Take the value as an input of the property.",
+        explanation: "A `property` only computes and asserts over its inputs. It cannot draw randomness, read the time, read or change the state of a role, or send a message. Take the value as an input of the property. In a protocol, `random` only initializes a binding, `knows` only imports a `public` binding of another role, and only a `verify` block without a role reads `Role.name`.",
     },
     Code {
         code: INT_OVERFLOW,

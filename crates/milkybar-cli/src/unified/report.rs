@@ -1,4 +1,4 @@
-use std::fmt::Display;
+use std::fmt::{Display, Write};
 
 use milkybar_lang::property::UNIFORM_V1;
 use milkybar_lang::{Diagnostic, Severity, SourceMap, Span};
@@ -93,9 +93,17 @@ impl Finding {
     }
 }
 
+pub struct Bounds<'a> {
+    pub name: &'a str,
+    pub ty: String,
+    pub first: String,
+    pub last: String,
+}
+
 pub struct PropertyResult<'a> {
     pub name: &'a str,
     pub outcome: &'static str,
+    pub domain: Option<Vec<Bounds<'a>>>,
     pub sampling: Option<&'a Sampling>,
     pub attempted: u64,
     pub excluded: u64,
@@ -220,6 +228,7 @@ impl Report {
         let &PropertyResult {
             name,
             outcome,
+            ref domain,
             sampling,
             attempted,
             excluded,
@@ -238,6 +247,17 @@ impl Report {
                 ]);
                 ("sampling", replay)
             });
+            let domain = domain.as_ref().map(|inputs| {
+                let inputs = inputs.iter().map(|input| {
+                    Json::obj([
+                        ("name", input.name.into()),
+                        ("type", input.ty.as_str().into()),
+                        ("first", input.first.as_str().into()),
+                        ("last", input.last.as_str().into()),
+                    ])
+                });
+                ("domain", inputs.collect())
+            });
             let fields = [
                 ("v", 2.into()),
                 ("kind", "property".into()),
@@ -250,16 +270,22 @@ impl Report {
                 ("contracts", Json::Bool(false)),
                 ("reason", reason.map_or(Json::Null, Json::from)),
             ];
-            let fields = fields.into_iter().chain(failure).chain(sampling);
-            println!("{}", Json::obj(fields));
+            let fields = fields.into_iter().chain(failure);
+            println!("{}", Json::obj(fields.chain(domain).chain(sampling)));
         }
         let note = reason.unwrap_or_default();
         match outcome {
-            "exhaustive" if excluded == 0 => {
-                self.test(name, true, &format!("all {completed} case(s)"));
-            }
             "exhaustive" => {
-                let note = format!("all {completed} admissible case(s), {excluded} excluded");
+                let admissible = if excluded > 0 { "admissible " } else { "" };
+                let mut note = format!("all {completed} {admissible}case(s)");
+                let inputs = domain.iter().flatten();
+                let inputs: Vec<_> = inputs.map(|i| format!("{}: {}", i.name, i.ty)).collect();
+                if !inputs.is_empty() {
+                    let _ = write!(note, " of `{}`", inputs.join(", "));
+                }
+                if excluded > 0 {
+                    let _ = write!(note, ", {excluded} excluded");
+                }
                 self.test(name, true, &note);
             }
             "sampled" if excluded == 0 => {

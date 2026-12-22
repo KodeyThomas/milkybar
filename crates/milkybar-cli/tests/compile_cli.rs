@@ -279,7 +279,7 @@ fn single_prep_matches_prepare_and_lower_artifacts() {
     assert_eq!(expected.source, expected_src);
     for (role, set) in g.roles.iter().zip(&expected.roles) {
         if let Some(set) = set {
-            let file = milkybar_proto::manifest::artifact_path(&g, Some(&role.name));
+            let file = milkybar_proto::manifest::artifact_path(&g.protocol, Some(&role.name));
             assert_eq!(std::fs::read(dir.join(&file)).unwrap(), set.bytes, "{file}");
             for m in &set.entries {
                 let sidecar = format!("{file}.{}.manifest.json", m.symbol);

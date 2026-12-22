@@ -15,6 +15,7 @@ const INTEGER_WIDTH: &str = "integer width";
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub(super) enum Item {
+    Alias(usize),
     Struct(usize),
     Generic(usize),
     Const(usize),
@@ -183,7 +184,7 @@ fn describe(value: &ConstValue) -> &'static str {
         ConstValue::Bytes(_) => "`bytes`",
         ConstValue::Unit => "`()`",
         ConstValue::Array(_) => "an array",
-        ConstValue::Struct(_) => "a struct",
+        ConstValue::Struct(..) => "a struct",
         ConstValue::Field(..) | ConstValue::WideField(..) => "a field value",
     }
 }
@@ -213,7 +214,7 @@ impl<'a, N: Size> Checker<'a, N> {
             });
         }
         let mut order = Order::default();
-        if !self.arrange_generic_structs(&mut order) {
+        if !self.arrange_types(&mut order) {
             self.unsettled = true;
             return;
         }
@@ -237,6 +238,10 @@ impl<'a, N: Size> Checker<'a, N> {
         }
         let ast = self.ast;
         match item {
+            Item::Alias(k) => {
+                let alias = &ast.aliases[k];
+                self.alias_types[k] = self.resolve_type(&alias.ty, alias.ty_span);
+            }
             Item::Struct(id) => self.resolve_struct(id),
             Item::Generic(decl) => {
                 if N::SYMBOLIC {
@@ -309,7 +314,11 @@ impl<'a, N: Size> Checker<'a, N> {
                     let cycle: Vec<Item> = (stack.iter().map(|(item, _)| *item))
                         .skip_while(|item| *item != next)
                         .collect();
-                    let unbounded = |item: &Item| matches!(item, Item::Const(_) | Item::Generic(_));
+                    let unbounded = |item: &Item| match *item {
+                        Item::Alias(_) | Item::Const(_) | Item::Generic(_) => true,
+                        Item::Struct(id) => self.struct_decls[id].distinct,
+                        Item::Field(_) => false,
+                    };
                     if cycle.iter().any(unbounded) {
                         return Some(cycle);
                     }
@@ -329,6 +338,8 @@ impl<'a, N: Size> Checker<'a, N> {
             Reference::Type(name) => {
                 if let Some(&id) = self.struct_ids.get(name) {
                     out.push(Item::Struct(id));
+                } else if let Some(&k) = self.aliases.get(name) {
+                    out.push(Item::Alias(k));
                 } else if let Some(&decl) = self.generic_structs.get(name) {
                     out.push(Item::Generic(decl));
                 } else if let Some(f) = self.ast.fields.iter().position(|f| f.name == name)
@@ -343,6 +354,7 @@ impl<'a, N: Size> Checker<'a, N> {
             }
         };
         match item {
+            Item::Alias(k) => visit_type(&self.ast.aliases[k].ty, &mut visit),
             Item::Struct(id) => {
                 let s = self.struct_decls[id];
                 visit_generic(
@@ -377,6 +389,7 @@ impl<'a, N: Size> Checker<'a, N> {
 
     pub(super) fn declared(&self, item: Item) -> (&'a str, Span) {
         match item {
+            Item::Alias(k) => (&self.ast.aliases[k].name, self.ast.aliases[k].span),
             Item::Generic(decl) => (&self.ast.structs[decl].name, self.ast.structs[decl].span),
             Item::Struct(id) => (&self.struct_decls[id].name, self.struct_decls[id].span),
             Item::Const(k) => (&self.ast.consts[k].name, self.ast.consts[k].span),
@@ -638,7 +651,10 @@ impl<'a, N: Size> Checker<'a, N> {
             "a function"
         } else if self.struct_ids.contains_key(name) || self.generic_structs.contains_key(name) {
             "a struct"
-        } else if name == "bool" || crate::IntType::from_name(name).is_some() {
+        } else if name == "bool"
+            || crate::IntType::from_name(name).is_some()
+            || self.aliases.contains_key(name)
+        {
             "a type"
         } else if self.field_ids.contains_key(name) {
             "a field type"

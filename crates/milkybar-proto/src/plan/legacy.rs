@@ -4,7 +4,7 @@ use milkybar_core::ast::{
 use milkybar_core::span::{Diagnostic, Span};
 
 use super::sequence::{Builder, Phase};
-use super::{Lifetime, Sequence};
+use super::{Global, Lifetime, Sequence};
 use crate::generate::reject;
 
 type Res<T> = Result<T, Diagnostic>;
@@ -12,15 +12,9 @@ type Res<T> = Result<T, Diagnostic>;
 #[derive(Debug)]
 pub struct Legacy<'p> {
     pub sequence: Sequence<Span>,
-    pub global: Option<Global>,
+    pub global: Option<Global<Span>>,
     pub goals: &'p [GoalDecl],
     pub threat: Option<&'p ThreatDecl>,
-}
-
-#[derive(Debug, Default)]
-pub struct Global {
-    pub reads: Vec<usize>,
-    pub asserts: Vec<Span>,
 }
 
 pub fn translate(proto: &Protocol) -> Res<Legacy<'_>> {
@@ -259,9 +253,9 @@ impl<'p> Translator<'p> {
         }
     }
 
-    fn verify(&mut self) -> Res<Option<Global>> {
+    fn verify(&mut self) -> Res<Option<Global<Span>>> {
         self.builder.begin(Phase::Verify);
-        let mut global: Option<Global> = None;
+        let mut global: Option<Global<Span>> = None;
         for verify in &self.proto.verifies {
             if let Some(role) = &verify.role {
                 let role = self.role(role)?;
@@ -284,9 +278,7 @@ impl<'p> Translator<'p> {
                     let Some(binding) = binding else {
                         return reject("this name is not bound in a global `verify`", span);
                     };
-                    if !block.reads.contains(&binding) {
-                        block.reads.push(binding);
-                    }
+                    block.read(binding);
                     Ok(())
                 })?;
                 block.asserts.push(a.span);

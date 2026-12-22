@@ -8,8 +8,8 @@ use std::collections::{HashMap, HashSet};
 use milkybar_source::{SourceId, Stage};
 
 use crate::ast::{
-    Block, CertFactor, ConstDef, Expr, FieldDecl, FuncDef, Generics, Length, Place, Program, Stmt,
-    StructDef, Type,
+    AliasDef, Block, CertFactor, ConstDef, Expr, FieldDecl, FuncDef, Generics, Length, Place,
+    Program, Stmt, StructDef, Type,
 };
 use crate::ir::Builtin;
 use crate::module::{canonical, named, relative};
@@ -66,6 +66,7 @@ pub struct Checked {
     imported_tests: Vec<ir::TestDef>,
     imported_properties: Vec<ir::FuncDef>,
     fields: Vec<FieldDecl>,
+    aliases: Vec<AliasDef>,
     structs: Vec<StructDef>,
     consts: Vec<ConstDef>,
     funcs: Vec<FuncDef>,
@@ -108,6 +109,7 @@ impl Checked {
         let program = Program {
             fields: self.fields.clone(),
             imports: Vec::new(),
+            aliases: self.aliases.clone(),
             structs: self.structs.iter().cloned().chain(structs).collect(),
             consts: self.consts.clone(),
             funcs: self.funcs.iter().cloned().chain(funcs).collect(),
@@ -170,6 +172,18 @@ struct Scope<'a> {
     names: &'a Names,
     aliases: &'a HashMap<String, Option<usize>>,
     locals: Vec<String>,
+    roles: Vec<String>,
+    global: bool,
+}
+
+impl Scope<'_> {
+    fn role_value(&self, base: &Expr, value: &str) -> Option<String> {
+        let Expr::Local { name, .. } = base else {
+            return None;
+        };
+        let hidden = || self.locals.contains(name) || self.names.consts.contains_key(name);
+        (self.roles.contains(name) && (self.global || !hidden())).then(|| format!("{name}.{value}"))
+    }
 }
 
 enum Lookup<T> {
@@ -178,11 +192,26 @@ enum Lookup<T> {
     Unknown,
 }
 
+#[derive(Clone, Copy)]
+struct Target {
+    id: usize,
+    exact: bool,
+}
+
+#[derive(Clone, Copy)]
+enum ItemKind {
+    Constant,
+    Field,
+    Struct,
+    Distinct,
+    Alias(Option<Target>),
+}
+
 struct Item {
     name: String,
     ir_name: String,
     public: bool,
-    is_field: bool,
+    kind: ItemKind,
     span: Span,
 }
 
@@ -234,6 +263,7 @@ pub fn check_within(
         program: Program {
             fields: Vec::new(),
             imports: Vec::new(),
+            aliases: Vec::new(),
             structs: Vec::new(),
             consts: Vec::new(),
             funcs: Vec::new(),
@@ -305,16 +335,24 @@ impl<R: FnMut(&str) -> Option<String>> Loader<R> {
 
         let mut names = Names::default();
         let fields = parsed.fields.iter();
-        let fields = fields.map(|f| (&f.name, f.public, true, f.span));
-        let structs = parsed.structs.iter();
-        let structs = structs.map(|s| (&s.name, s.public, false, s.span));
-        for (name, public, is_field, span) in fields.chain(structs) {
+        let fields = fields.map(|f| (&f.name, f.public, ItemKind::Field, f.span));
+        let structs = parsed.structs.iter().map(|s| {
+            let kind = if s.distinct {
+                ItemKind::Distinct
+            } else {
+                ItemKind::Struct
+            };
+            (&s.name, s.public, kind, s.span)
+        });
+        let named = parsed.aliases.iter();
+        let named = named.map(|a| (&a.name, a.public, ItemKind::Alias(None), a.span));
+        for (name, public, kind, span) in fields.chain(structs).chain(named) {
             names.types.insert(name.clone(), self.types.len());
             self.types.push(Item {
                 name: name.clone(),
                 ir_name: self.ir_name(&path, name),
                 public,
-                is_field,
+                kind,
                 span,
             });
         }
@@ -324,7 +362,7 @@ impl<R: FnMut(&str) -> Option<String>> Loader<R> {
                 name: c.name.clone(),
                 ir_name: self.ir_name(&path, &c.name),
                 public: c.public,
-                is_field: false,
+                kind: ItemKind::Constant,
                 span: c.span,
             });
         }
@@ -348,7 +386,19 @@ impl<R: FnMut(&str) -> Option<String>> Loader<R> {
             names: &names,
             aliases: &aliases,
             locals: Vec::new(),
+            roles: Vec::new(),
+            global: false,
         };
+        for alias in &parsed.aliases {
+            self.types[names.types[&alias.name]].kind =
+                ItemKind::Alias(self.alias_target(&alias.ty, scope));
+        }
+        for mut alias in parsed.aliases {
+            let exported = alias.public && !is_root;
+            self.link_type(&mut alias.ty, alias.ty_span, scope, exported);
+            alias.name = self.ir_name(&path, &alias.name);
+            self.program.aliases.push(alias);
+        }
         for mut field in parsed.fields {
             self.link_expr(&mut field.modulus, scope, None, &mut Vec::new());
             self.link_certificate(&mut field.cert, scope);
@@ -412,6 +462,7 @@ impl<R: FnMut(&str) -> Option<String>> Loader<R> {
         }
         if let Some(mut protocol) = parsed.protocol {
             let caller = is_root.then(|| Caller::Protocol(protocol.name.clone()));
+            scope.roles = protocol.roles.iter().map(|r| r.name.clone()).collect();
             let mut bindings = vec![Vec::new(); protocol.roles.len()];
             for (role, item) in protocol.setup.iter_mut().flatten() {
                 match item {
@@ -443,7 +494,12 @@ impl<R: FnMut(&str) -> Option<String>> Loader<R> {
                 }
             }
             for verify in &mut protocol.verifies {
-                scope.locals.clone_from(&bindings[verify.role.id]);
+                scope.global = verify.role.is_none();
+                if let Some(role) = verify.role {
+                    scope.locals.clone_from(&bindings[role.id]);
+                } else {
+                    scope.locals.clear();
+                }
                 for stmt in &mut verify.asserts {
                     self.link(stmt, scope, caller.as_ref(), &mut Vec::new());
                 }
@@ -616,9 +672,16 @@ impl<R: FnMut(&str) -> Option<String>> Loader<R> {
             }
             Expr::Int { .. } | Expr::Bool { .. } | Expr::Bytes { .. } | Expr::Unit { .. } => {}
             Expr::Local { name, span } => self.link_value(name, *span, scope),
-            Expr::Unary { operand: e, .. }
-            | Expr::Field { base: e, .. }
-            | Expr::Declassify { value: e, .. } => self.link_expr(e, scope, caller, ops),
+            Expr::Field { base, field, span } => {
+                if let Some(name) = scope.role_value(base, field) {
+                    *expr = Expr::Local { name, span: *span };
+                } else {
+                    self.link_expr(base, scope, caller, ops);
+                }
+            }
+            Expr::Unary { operand: e, .. } | Expr::Declassify { value: e, .. } => {
+                self.link_expr(e, scope, caller, ops);
+            }
             Expr::ArrayRepeat { element, count, .. } => {
                 self.link_expr(element, scope, caller, ops);
                 self.link_length(count, scope);
@@ -647,7 +710,47 @@ impl<R: FnMut(&str) -> Option<String>> Loader<R> {
                 for (_, value) in fields {
                     self.link_expr(value, scope, caller, ops);
                 }
+                if self.is_distinct(name, scope) {
+                    let error = Diagnostic::error(
+                        codes::UNKNOWN_NAME,
+                        format!("`{name}` is a distinct type, not a struct"),
+                        *span,
+                    );
+                    (self.errors).push(error.with_help(format!("construct it as `{name}(..)`")));
+                }
                 self.link_name(name, *span, scope);
+            }
+            Expr::Call {
+                name,
+                const_args,
+                args,
+                span,
+            } if self.is_distinct(name, scope) => {
+                for arg in &mut *args {
+                    self.link_expr(arg, scope, caller, ops);
+                }
+                if !const_args.is_empty() {
+                    self.errors.push(Diagnostic::error(
+                        codes::ARITY,
+                        format!("type `{name}` takes no constant arguments"),
+                        *span,
+                    ));
+                }
+                if args.len() != 1 {
+                    self.errors.push(Diagnostic::error(
+                        codes::ARITY,
+                        format!("`{name}` expects 1 argument(s), found {}", args.len()),
+                        *span,
+                    ));
+                }
+                self.link_name(name, *span, scope);
+                *expr = Expr::StructLit {
+                    name: std::mem::take(name),
+                    fields: (args.drain(..))
+                        .map(|value| (crate::VALUE.to_string(), value))
+                        .collect(),
+                    span: *span,
+                };
             }
             Expr::Call {
                 name,
@@ -764,12 +867,15 @@ impl<R: FnMut(&str) -> Option<String>> Loader<R> {
         let Lookup::Found(id) = self.lookup(ty, scope, |n| &n.types) else {
             return false;
         };
-        let field = &self.types[id];
-        if !field.is_field {
+        let Some(field) = self.declaration(id) else {
+            return false;
+        };
+        if !matches!(field.kind, ItemKind::Field) {
             return false;
         }
-        if ty.contains("::") && !field.public {
-            self.errors.push(private(&field.name, field.span, at));
+        let named = &self.types[id];
+        if ty.contains("::") && !named.public {
+            self.errors.push(private(&named.name, named.span, at));
         } else if function == "new" {
             self.errors.push(Diagnostic::error(
                 codes::UNSUPPORTED,
@@ -780,6 +886,48 @@ impl<R: FnMut(&str) -> Option<String>> Loader<R> {
             *name = format!("{}::{function}", field.ir_name);
         }
         true
+    }
+
+    fn alias_target(&self, mut ty: &Type, scope: &Scope) -> Option<Target> {
+        let mut exact = true;
+        while let Type::Array(inner, _) | Type::Checked(inner) | Type::Qualified(_, inner) = ty {
+            ty = inner;
+            exact = false;
+        }
+        let (Type::Named(name) | Type::Instance(name, _)) = ty else {
+            return None;
+        };
+        match self.lookup(name, scope, |n| &n.types) {
+            Lookup::Found(id) => Some(Target { id, exact }),
+            Lookup::FailedImport | Lookup::Unknown => None,
+        }
+    }
+
+    fn expanded(&self, id: usize) -> Option<Target> {
+        let mut found = Target { id, exact: true };
+        for _ in 0..=self.types.len() {
+            let ItemKind::Alias(target) = self.types[found.id].kind else {
+                return Some(found);
+            };
+            let Target { id, exact } = target?;
+            found = Target {
+                id,
+                exact: found.exact && exact,
+            };
+        }
+        None
+    }
+
+    fn declaration(&self, id: usize) -> Option<&Item> {
+        let target = self.expanded(id).filter(|target| target.exact)?;
+        Some(&self.types[target.id])
+    }
+
+    fn is_distinct(&self, name: &str, scope: &Scope) -> bool {
+        let Lookup::Found(id) = self.lookup(name, scope, |n| &n.types) else {
+            return false;
+        };
+        (self.declaration(id)).is_some_and(|item| matches!(item.kind, ItemKind::Distinct))
     }
 
     fn lookup<T: Copy>(
@@ -856,8 +1004,10 @@ impl<R: FnMut(&str) -> Option<String>> Loader<R> {
         if exported
             && let Some(name) = named(ty)
             && let Some(&id) = scope.names.types.get(name)
+            && let Some(Target { id, .. }) = self.expanded(id)
             && !self.types[id].public
         {
+            let name = &self.types[id].name;
             let error = Diagnostic::error(
                 codes::PRIVATE_IN_PUBLIC,
                 format!("private type `{name}` in a `pub` signature"),
@@ -949,6 +1099,7 @@ impl<R: FnMut(&str) -> Option<String>> Loader<R> {
                     imported_tests,
                     imported_properties,
                     fields: self.program.fields,
+                    aliases: self.program.aliases,
                     structs: self.program.structs,
                     consts: self.program.consts,
                     funcs: self.program.funcs,

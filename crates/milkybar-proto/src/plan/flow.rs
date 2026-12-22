@@ -5,7 +5,7 @@ use milkybar_lang::ir::{self, Block, Builtin, Expr, FieldFn, Place, Stmt, expr_t
 use milkybar_lang::secrecy::{Reached, Unreleased};
 use milkybar_lang::{Diagnostic, Span, Type, codes};
 
-use super::{Action, Sequence, invalid, walk};
+use super::{Action, Global, Sequence, invalid, walk};
 use crate::{Label, Origin};
 
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
@@ -109,6 +109,7 @@ impl<'s> Locals<'s> {
 
 struct Tracker<'a> {
     sequence: &'a Sequence<Stmt>,
+    global: Option<&'a Global<Stmt>>,
     declared: &'a Unreleased<'a>,
     origins: &'a [Origin],
     secret: Vec<bool>,
@@ -123,6 +124,7 @@ struct Tracker<'a> {
 pub(super) fn track(
     program: &ir::Program,
     sequence: &Sequence<Stmt>,
+    global: Option<&Global<Stmt>>,
     origins: &[Origin],
 ) -> Result<Flow, Vec<Diagnostic>> {
     let declared = Unreleased::new(program);
@@ -132,6 +134,7 @@ pub(super) fn track(
     loop {
         let mut tracker = Tracker {
             sequence,
+            global,
             declared: &declared,
             origins,
             secret,
@@ -155,7 +158,7 @@ pub(super) fn track(
 
 impl Tracker<'_> {
     fn follow(&mut self) -> Vec<Diagnostic> {
-        let sequence = self.sequence;
+        let (sequence, global) = (self.sequence, self.global);
         let mut refused = Vec::new();
         for t in &sequence.transitions {
             for &id in &t.receives {
@@ -177,6 +180,10 @@ impl Tracker<'_> {
                     refused.extend(self.publish(id).err());
                 }
             }
+        }
+        for stmt in global.iter().flat_map(|global| &global.asserts) {
+            let checked = self.statement(None, stmt, Taint::CLEAN, &mut Locals::default());
+            refused.extend(checked.err());
         }
         refused
     }
@@ -204,7 +211,7 @@ impl Tracker<'_> {
 
     fn variable(
         &self,
-        role: usize,
+        reader: Option<usize>,
         name: &str,
         locals: &Locals<'_>,
         span: Span,
@@ -212,33 +219,38 @@ impl Tracker<'_> {
         if let Some((id, _)) = locals.find(name) {
             return Ok(Variable::Local(id));
         }
-        self.sequence.binding(role, name).map_or_else(
+        self.sequence.resolve(reader, name).map_or_else(
             || invalid(format!("`{name}` is not bound by this role"), span),
             |binding| Ok(Variable::Binding(binding)),
         )
     }
 
-    fn read(&self, role: usize, value: &Expr, locals: &Locals<'_>) -> Result<Taint, Diagnostic> {
+    fn read(
+        &self,
+        reader: Option<usize>,
+        value: &Expr,
+        locals: &Locals<'_>,
+    ) -> Result<Taint, Diagnostic> {
         let mut taint = Taint::CLEAN;
         walk(value, &mut |e| {
             if let Expr::Local { name, span, .. } = e {
-                taint |= self.held(role, name, locals, *span)?;
+                taint |= self.held(reader, name, locals, *span)?;
             }
             Ok(())
         })?;
-        let Reached { value, control } = self.reached(role, value, locals)?;
+        let Reached { value, control } = self.reached(reader, value, locals)?;
         taint.secret |= value || control;
         Ok(taint)
     }
 
     fn held(
         &self,
-        role: usize,
+        reader: Option<usize>,
         name: &str,
         locals: &Locals<'_>,
         span: Span,
     ) -> Result<Taint, Diagnostic> {
-        Ok(match self.variable(role, name, locals, span)? {
+        Ok(match self.variable(reader, name, locals, span)? {
             Variable::Local(id) => locals.taint[id],
             Variable::Binding(id) => self.taint[id],
         })
@@ -246,14 +258,14 @@ impl Tracker<'_> {
 
     fn reached(
         &self,
-        role: usize,
+        reader: Option<usize>,
         value: &Expr,
         locals: &Locals<'_>,
     ) -> Result<Reached, Diagnostic> {
         let mut secret = Vec::new();
         walk(value, &mut |e| {
             if let Expr::Local { name, span, .. } = e
-                && self.held(role, name, locals, *span)?.secret
+                && self.held(reader, name, locals, *span)?.secret
             {
                 secret.push(name.clone());
             }
@@ -264,11 +276,11 @@ impl Tracker<'_> {
 
     fn evaluate(
         &mut self,
-        role: usize,
+        reader: Option<usize>,
         value: &Expr,
         locals: &Locals<'_>,
     ) -> Result<Taint, Diagnostic> {
-        let taint = self.read(role, value, locals)?;
+        let taint = self.read(reader, value, locals)?;
         if taint.is_clean() {
             return Ok(taint);
         }
@@ -285,13 +297,13 @@ impl Tracker<'_> {
                 _ if can_trap(e) => e,
                 _ => return Ok(()),
             };
-            let drawn = self.read(role, cause, locals)?.drawn;
+            let drawn = self.read(reader, cause, locals)?.drawn;
             let secret =
-                !matches!(e, Expr::Call { .. }) && self.reached(role, cause, locals)?.value;
+                !matches!(e, Expr::Call { .. }) && self.reached(reader, cause, locals)?.value;
             self.stop(Taint { drawn, secret }, e.span());
             Ok(())
         })?;
-        if self.reached(role, value, locals)?.control {
+        if self.reached(reader, value, locals)?.control {
             self.stop(Taint::SECRET, value.span());
         }
         Ok(taint)
@@ -315,7 +327,7 @@ impl Tracker<'_> {
             let Some(binding) = sequence.binding(role, name) else {
                 return invalid(format!("`{name}` has no binding"), *span);
             };
-            let taint = self.evaluate(role, value, &locals)?;
+            let taint = self.evaluate(Some(role), value, &locals)?;
             self.may_hold(binding, taint, value.span())?;
             self.taint[binding] = self.labelled(binding, taint);
             return Ok(());
@@ -323,7 +335,7 @@ impl Tracker<'_> {
         loop {
             self.changed = false;
             locals.restart();
-            self.statement(role, stmt, Taint::CLEAN, &mut locals)?;
+            self.statement(Some(role), stmt, Taint::CLEAN, &mut locals)?;
             if !(locals.in_loop && self.changed) {
                 return Ok(());
             }
@@ -344,7 +356,7 @@ impl Tracker<'_> {
 
     fn statement<'s>(
         &mut self,
-        role: usize,
+        reader: Option<usize>,
         stmt: &'s Stmt,
         path: Taint,
         locals: &mut Locals<'s>,
@@ -353,13 +365,13 @@ impl Tracker<'_> {
             Stmt::Let {
                 name, ty, value, ..
             } => {
-                let taint = self.evaluate(role, value, locals)?;
+                let taint = self.evaluate(reader, value, locals)?;
                 self.declare(name, ty, taint, locals);
             }
             Stmt::Assign { place, value, span } => {
-                let mut taint = path | self.evaluate(role, value, locals)?;
-                let name = self.place(role, place, locals, &mut taint)?;
-                match self.variable(role, name, locals, *span)? {
+                let mut taint = path | self.evaluate(reader, value, locals)?;
+                let name = self.place(reader, place, locals, &mut taint)?;
+                match self.variable(reader, name, locals, *span)? {
                     Variable::Local(id) => self.changed |= locals.taint[id].raise(taint),
                     Variable::Binding(id) => {
                         self.may_hold(id, taint, value.span())?;
@@ -374,26 +386,26 @@ impl Tracker<'_> {
                 }
             }
             Stmt::Call(e) => {
-                self.evaluate(role, e, locals)?;
+                self.evaluate(reader, e, locals)?;
             }
             Stmt::Assert { cond, span } => {
-                let taint = self.evaluate(role, cond, locals)?;
+                let taint = self.evaluate(reader, cond, locals)?;
                 self.stop(taint, *span);
                 if taint.secret && !self.secret_checks.contains(span) {
                     self.secret_checks.push(*span);
                 }
             }
-            Stmt::Block(block) => self.block(role, block, path, locals)?,
+            Stmt::Block(block) => self.block(reader, block, path, locals)?,
             Stmt::If {
                 cond, then, els, ..
             } => {
-                let taint = self.evaluate(role, cond, locals)?;
+                let taint = self.evaluate(reader, cond, locals)?;
                 self.stop(taint, cond.span());
                 let path = path | taint;
-                self.block(role, then, path, locals)?;
+                self.block(reader, then, path, locals)?;
                 if let Some(els) = els {
                     let outer = locals.visible.len();
-                    self.statement(role, els, path, locals)?;
+                    self.statement(reader, els, path, locals)?;
                     locals.visible.truncate(outer);
                 }
             }
@@ -406,15 +418,15 @@ impl Tracker<'_> {
                 span,
                 ..
             } => {
-                let start = self.evaluate(role, start, locals)?;
-                let end = self.evaluate(role, end, locals)?;
+                let start = self.evaluate(reader, start, locals)?;
+                let end = self.evaluate(reader, end, locals)?;
                 let bounds = start | end;
                 self.stop(bounds, *span);
                 let path = path | bounds;
                 locals.in_loop = true;
                 let outer = locals.visible.len();
                 self.declare(var, ty, path, locals);
-                self.block(role, body, path, locals)?;
+                self.block(reader, body, path, locals)?;
                 locals.visible.truncate(outer);
             }
             Stmt::Return { span, .. } => {
@@ -426,14 +438,14 @@ impl Tracker<'_> {
 
     fn block<'s>(
         &mut self,
-        role: usize,
+        reader: Option<usize>,
         block: &'s Block,
         path: Taint,
         locals: &mut Locals<'s>,
     ) -> Result<(), Diagnostic> {
         let outer = locals.visible.len();
         for stmt in &block.stmts {
-            self.statement(role, stmt, path, locals)?;
+            self.statement(reader, stmt, path, locals)?;
         }
         locals.visible.truncate(outer);
         Ok(())
@@ -451,7 +463,7 @@ impl Tracker<'_> {
 
     fn place<'p>(
         &mut self,
-        role: usize,
+        reader: Option<usize>,
         place: &'p Place,
         locals: &Locals<'_>,
         taint: &mut Taint,
@@ -459,16 +471,16 @@ impl Tracker<'_> {
         match place {
             Place::Local { name } => Ok(name),
             Place::Index { base, index } => {
-                let chosen = self.evaluate(role, index, locals)?;
+                let chosen = self.evaluate(reader, index, locals)?;
                 *taint |= chosen;
                 if let Some(id) = locals.buffer(base) {
                     self.stop(chosen | locals.taint[id], index.span());
                 } else if !matches!(index, Expr::Int { .. }) {
                     self.stop(chosen, index.span());
                 }
-                self.place(role, base, locals, taint)
+                self.place(reader, base, locals, taint)
             }
-            Place::Field { base, .. } => self.place(role, base, locals, taint),
+            Place::Field { base, .. } => self.place(reader, base, locals, taint),
         }
     }
 

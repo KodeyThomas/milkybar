@@ -739,7 +739,7 @@ fn a_property_draws_and_shows_wide_inputs() {
     assert_eq!(domain.size(), None);
     let mut seen = Vec::new();
     let coverage = domain.enumerate(3, |input| {
-        seen.push(describe(ints, &program.structs, input));
+        seen.push(describe(ints, &[], &program.structs, input));
         Ok::<_, ()>(Case::Completed)
     });
     assert_eq!(coverage.end, End::CaseLimit);

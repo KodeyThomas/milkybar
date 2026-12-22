@@ -13,10 +13,10 @@ use crate::{AssertKind, Channel, DRAW_LEN, Entry, EntryKind, Generated, NOGROUP,
 
 pub const FORMAT: &str = "milkybar-proto-manifest-5";
 
-pub fn artifact_path(g: &Generated, role: Option<&str>) -> String {
+pub fn artifact_path(protocol: &str, role: Option<&str>) -> String {
     match role {
         Some(role) => format!("{role}.mbvm"),
-        None => format!("{}.verify_global.mbvm", g.protocol),
+        None => format!("{protocol}.verify_global.mbvm"),
     }
 }
 
@@ -148,7 +148,7 @@ pub fn direct_to_json(direct: &Direct, a: &Artifacts, profile: &Profile) -> Resu
         messages: direct.messages.clone(),
         draws: direct.draws.clone(),
         schedule: direct.schedule.clone(),
-        global_verify: None,
+        global_verify: direct.global_verify.clone(),
         asserts: Vec::new(),
         imports: String::new(),
         libraries: String::new(),
@@ -216,7 +216,7 @@ fn render(
             ])
         });
         vec![
-            ("artifact", J::Str(artifact_path(g, role))),
+            ("artifact", J::Str(artifact_path(&g.protocol, role))),
             (
                 "artifact_sha256",
                 J::Str(hex(&set.artifact.artifact_hash())),

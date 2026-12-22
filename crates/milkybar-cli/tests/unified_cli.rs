@@ -363,6 +363,138 @@ fn a_blocked_role_does_not_verify() {
     );
 }
 
+const AGREE: &str = "protocol Agree {
+    role Alice { secret k = 7u64; public p = 3u8; }
+    role Bob { secret k = 7u64; knows Alice.p; }
+    role Carol {}
+    step derive {
+        Alice { let left = k ^ 1u64; }
+        Bob { let right = 1u64 ^ k; assert p == 3u8; }
+        Carol { let ok = true; }
+    }
+    verify { assert Alice.left == Bob.right; }
+    verify Alice {}
+    verify Carol { assert ok; }
+    verify {
+        assert Bob.p == 3u8;
+    }
+}
+";
+
+#[test]
+fn c111_a_global_check_passes_fails_or_does_not_run() {
+    let ws = Workspace::new("global");
+    let roles = "  verify Alice: PASS\n  verify Carol: PASS\n";
+    let not_run = "  verify line 10: NOT RUN\n  verify line 14: NOT RUN\n";
+    let cases = [
+        ("", "", format!("{roles}  verify: PASS\n"), None),
+        (
+            "left == Bob",
+            "left != Bob",
+            format!("{roles}  verify: FAIL\n"),
+            Some(("verify_global", 10, 14)),
+        ),
+        (
+            "assert Bob.p == 3u8",
+            "assert Bob.p == 4u8",
+            format!("{roles}  verify: FAIL\n"),
+            Some(("verify_global", 14, 9)),
+        ),
+        (
+            "assert p == 3u8",
+            "assert p == 4u8",
+            format!("{roles}{not_run}"),
+            Some(("Bob_step_derive_0", 7, 37)),
+        ),
+        (
+            "verify Alice {}",
+            "verify Alice { assert p == 4u8; }",
+            format!("  verify Alice: FAIL\n  verify Carol: PASS\n{not_run}"),
+            Some(("Alice_verify", 11, 20)),
+        ),
+        (
+            "assert ok;",
+            "assert !ok;",
+            "  verify Alice: PASS\n  verify Carol: FAIL\n  verify: PASS\n".into(),
+            Some(("Carol_verify", 12, 20)),
+        ),
+    ];
+    for (from, to, expected, site) in cases {
+        ws.write("agree.mb", &AGREE.replace(from, to));
+        let status = i32::from(site.is_some());
+        let stream = ws.stream("run agree.mb --unified");
+        let sites = site.map(|(_, line, column)| ("execute", "V0002", line, column));
+        assert_eq!(stream.sites(), Vec::from_iter(sites), "{to}");
+
+        let _ = fs::remove_dir_all(ws.0.join("o"));
+        ws.passes("build agree.mb --unified --out o");
+        for root in ["agree.mb", "o/Agree"] {
+            let out = ws.run(&format!("run {root} --unified"));
+            assert_eq!(out.status.code(), Some(status), "{to}: {}", text(&out));
+            let transcript = String::from_utf8(out.stdout).unwrap();
+            assert_eq!(transcript, format!("protocol Agree\n{expected}"), "{to}");
+            let errors = String::from_utf8(out.stderr).unwrap();
+            let symbols = errors.matches("rejected").count();
+            assert_eq!(symbols, status as usize, "{to}: {errors}");
+            if let Some((symbol, ..)) = site {
+                assert!(errors.contains(&format!("`{symbol}` rejected")), "{errors}");
+            }
+        }
+    }
+}
+
+#[test]
+fn c113_a_protocol_without_steps_runs_its_setup_and_its_checks() {
+    let ws = Workspace::new("stepless");
+    for (body, expected) in [
+        ("", ""),
+        ("verify A {}", "  verify A: PASS\n"),
+        ("verify { assert A.x == 1u8; }", "  verify: PASS\n"),
+        ("verify {}", ""),
+        ("verify { assert len(B.none) == 0u64; }", "  verify: PASS\n"),
+    ] {
+        ws.write(
+            "still.mb",
+            &format!("protocol Still {{ role A {{ let x = 1u8; }} role B {{ let none = [0u8; 0]; }} {body} }}"),
+        );
+        ws.passes("check still.mb --unified --all");
+        ws.passes("build still.mb --unified --out o");
+        for root in ["still.mb", "o/Still"] {
+            let transcript = ws.passes(&format!("run {root} --unified"));
+            assert_eq!(transcript, format!("protocol Still\n{expected}"));
+        }
+    }
+}
+
+#[test]
+fn a_build_with_an_inconsistent_global_check_never_runs() {
+    let ws = Workspace::new("global-manifest");
+    ws.write("agree.mb", AGREE);
+    ws.passes("build agree.mb --unified --out o");
+    let copy = ws.copy_selected("o/Agree", "copy");
+    let manifest = fs::read_to_string(copy.join("build.json")).unwrap();
+    let nested = fs::read_to_string(copy.join("Agree.manifest.json")).unwrap();
+    let digest = |text: &str| sha256_hex(text.as_bytes());
+    let both = "\"roles\": [\"Alice\", \"Bob\"]";
+    for changed in [
+        "\"roles\": [\"Alice\"]",
+        "\"roles\": [\"Bob\", \"Alice\"]",
+        "\"roles\": [\"Alice\", \"Alice\"]",
+        "\"roles\": [\"Alice\", \"Carol\"]",
+        "\"roles\": [\"Alice\", \"Dave\"]",
+    ] {
+        assert!(nested.contains(both), "{nested}");
+        let changed = nested.replace(both, changed);
+        ws.write("copy/Agree.manifest.json", &changed);
+        ws.write(
+            "copy/build.json",
+            &manifest.replace(&digest(&nested), &digest(&changed)),
+        );
+        let stream = ws.stream("run copy --unified");
+        assert_eq!(statuses(&stream), ["failed", "skipped"], "{stream:?}");
+    }
+}
+
 #[test]
 fn exhausted_limits_are_not_failures_of_the_program() {
     let ws = Workspace::new("limits");
@@ -464,6 +596,44 @@ fn c147_signed_integers_pass_through_all_four_commands() {
     assert_eq!(ws.passes("run drift.mb --unified"), DRIFT);
     ws.passes("build drift.mb --unified --out o");
     assert_eq!(ws.passes("run o/Drift --unified"), DRIFT);
+}
+
+const TICKETS: &str = "protocol Tickets
+  [issue] Desk -> Guest send first: 0007
+  verify Guest: PASS
+";
+
+#[test]
+fn t2_distinct_types_pass_through_all_four_commands() {
+    let ws = Workspace::new("distinct");
+    let source = "type TicketId = distinct u16;
+type SeatId = distinct u16;
+fn seat(id: SeatId) -> u16 { return id.value; }
+protocol Tickets {
+  role Desk { let first = TicketId(7); secret spare = random(TicketId); }
+  role Guest {}
+  step issue { Desk -> Guest: first; Guest { let seen = seat(SeatId(first.value)); } }
+  verify Guest { assert seen == 7; }
+}
+test \"seats\" { assert seat(SeatId(3)) == 3; }
+";
+    ws.write("tickets.mb", source);
+    let checked = ws.passes("check tickets.mb --unified --all");
+    assert!(checked.ends_with("lower: passed\nverify: passed\n"));
+    let tested = ws.passes("test tickets.mb --unified");
+    assert!(tested.ends_with("1 test(s) passed, 0 failed\n"), "{tested}");
+    assert_eq!(ws.passes("run tickets.mb --unified"), TICKETS);
+    ws.passes("build tickets.mb --unified --out o");
+    assert_eq!(ws.passes("run o/Tickets --unified"), TICKETS);
+
+    ws.write(
+        "wrong.mb",
+        &source.replace("seat(SeatId(3))", "seat(TicketId(3))"),
+    );
+    for command in ["check", "test", "run"] {
+        let stream = ws.stream(&format!("{command} wrong.mb --unified"));
+        assert_eq!(stream.sites(), [("type", "L0204", 10, 28)], "{command}");
+    }
 }
 
 const RAFFLE: &str = "protocol Raffle
@@ -1203,16 +1373,18 @@ fn c15_only_a_complete_enumeration_is_exhaustive() {
         assert_eq!(property.name, "small_cap");
         assert_eq!(counts(&property), ("exhaustive", 256, 256, None));
         assert_eq!(property.reason, None);
+        assert_eq!(property.domain.unwrap(), ["x: u8 from 0 to 255"]);
     }
     let (stream, property) = ws.property(" --max-cases 255");
     assert_eq!(counts(&property), ("incomplete", 255, 255, None));
+    assert_eq!(property.domain.unwrap(), ["x: u8 from 0 to 255"]);
     let reason = "the case limit was reached; 255 of 256 case(s) completed";
     assert_eq!(property.reason.as_deref(), Some(reason));
     assert_eq!(stream.status("property"), "incomplete");
     assert_eq!(stream.sites(), [("property", "V0006", 6, 10)]);
     for engine in ["", " --interpreter"] {
         let passed = ws.passes(&format!("test p.mb --unified{engine}"));
-        assert!(passed.contains("ok: small_cap (all 256 case(s))\n"));
+        assert!(passed.contains("ok: small_cap (all 256 case(s) of `x: u8`)\n"));
         let summary = "summary: 1 test(s) passed, 0 failed; 1 of 1 property(s) exhaustive\n";
         assert!(passed.ends_with(summary), "{passed}");
         let out = ws.run(&format!("test p.mb --unified --max-cases 255{engine}"));
@@ -1273,7 +1445,7 @@ fn c37_excluded_inputs_count_towards_the_case_limit() {
     assert_eq!(property.reason.as_deref(), Some(reason));
     for engine in ["", " --interpreter"] {
         let passed = ws.passes(&format!("test p.mb --unified{engine}"));
-        let line = "ok: bounded_square (all 16 admissible case(s), 240 excluded)\n";
+        let line = "ok: bounded_square (all 16 admissible case(s) of `x: u8`, 240 excluded)\n";
         assert!(passed.contains(line), "{passed}");
     }
     ws.passes("check p.mb --unified --all --profile default");
@@ -1313,6 +1485,101 @@ fn a_filter_that_admits_nothing_is_an_empty_domain_only_after_every_input() {
     let reason = "the case limit was reached; 0 of 256 case(s) completed, 255 excluded";
     assert_eq!(property.reason.as_deref(), Some(reason));
     assert_eq!(stream.sites(), [("property", "V0006", 1, 10)]);
+}
+
+#[test]
+fn f3_an_enumeration_records_its_exact_bounds() {
+    let ws = Workspace::new("bounds");
+    ws.write(
+        "p.mb",
+        "field F = 17u256;
+property two(x: i8, b: bool) where b { assert x == x; }
+property none() { assert 1 < 2; }
+property wide(x: u256) { assert x == x; }
+property over(x: F) { assert x == x; }
+",
+    );
+    let signed = ["x: i8 from -128 to 127", "b: bool from false to true"];
+    let last = "115792089237316195423570985008687907853269984665640564039457584007913129639935";
+    let wide = [format!("x: u256 from 0 to {last}")];
+    let stream = ws.stream("test p.mb --unified --interpreter --max-cases 512");
+    let [two, none, unfinished, unchecked] = &stream.properties[..] else {
+        panic!("{stream:?}")
+    };
+    assert_eq!(counts(two), ("exhaustive", 512, 256, None));
+    assert_eq!(two.domain.as_ref().unwrap(), &signed);
+    assert_eq!(counts(none), ("exhaustive", 1, 1, None));
+    assert_eq!(none.domain.as_deref(), Some(&[][..]));
+    assert_eq!(counts(unfinished), ("incomplete", 512, 512, None));
+    assert_eq!(unfinished.domain.as_ref().unwrap(), &wide);
+    assert_eq!(counts(unchecked), ("unchecked", 0, 0, None));
+    assert_eq!(unchecked.domain, None);
+    let out = ws.run("test p.mb --unified --interpreter --max-cases 512");
+    let stdout = String::from_utf8(out.stdout).unwrap();
+    let passed = "ok: two (all 256 admissible case(s) of `x: i8, b: bool`, 256 excluded)
+ok: none (all 1 case(s))
+incomplete: property wide";
+    assert!(stdout.starts_with(passed), "{stdout}");
+
+    let stream = ws.stream(&format!("test p.mb --unified{}", samples(4)));
+    assert!(stream.ok, "{stream:?}");
+    assert!(stream.properties.iter().all(|p| p.domain.is_none()));
+}
+
+#[test]
+fn o3_a_failure_never_shows_the_value_of_a_secret_input() {
+    let ws = Workspace::new("secret_input");
+    let items = "struct Key { k: secret u8, id: u8 }
+fn is(x: secret u8, y: u8) -> bool { return declassify(x == y, \"the test may tell\"); }
+";
+    for (property, options, failed, reason) in [
+        (
+            "p(b: bool, x: secret u8) { assert b || !is(x, 11); }",
+            String::new(),
+            ("failed", 12, 11, Some(12)),
+            "for b = false, x = <secret>, the assertion is false; 11 of 512 case(s) completed",
+        ),
+        (
+            "p(x: Key, y: public u8) { assert !is(x.k, 44); }",
+            samples(4),
+            ("failed", 1, 0, Some(1)),
+            "for x = Key { k: <secret>, id: 52 }, y = 206, the assertion is false; \
+             0 of 4 case(s) completed",
+        ),
+    ] {
+        ws.write("p.mb", &format!("{items}property {property}\n"));
+        let (stream, result) = ws.property(&options);
+        assert_eq!(counts(&result), failed);
+        assert_eq!(result.reason.as_deref(), Some(reason));
+        let expected = format!("property `p` failed: {reason}");
+        assert_eq!(stream.diagnostics[0].message, expected);
+        if let Some(domain) = result.domain {
+            let bounds = ["b: bool from false to true", "x: secret u8 from 0 to 255"];
+            assert_eq!(domain, bounds);
+        }
+    }
+}
+
+#[test]
+fn o6_a_reader_rejects_counts_that_contradict_the_outcome() {
+    let ws = Workspace::new("counts");
+    ws.write("p.mb", BOUNDED_SQUARE);
+    let valid = ws.passes("test p.mb --unified --json");
+    assert!(stream::read(&valid).unwrap().ok);
+    for (from, to) in [
+        ("\"attempted\":\"256\"", "\"attempted\":\"257\""),
+        ("\"attempted\":\"256\"", "\"attempted\":\"0256\""),
+        ("\"completed\":\"16\"", "\"completed\":\"15\""),
+        ("\"excluded\":\"240\"", "\"excluded\":\"241\""),
+        ("\"outcome\":\"exhaustive\"", "\"outcome\":\"empty_domain\""),
+        ("\"outcome\":\"exhaustive\"", "\"outcome\":\"failed\""),
+        ("\"outcome\":\"exhaustive\"", "\"outcome\":\"proved\""),
+        ("\"last\":\"255\"", "\"last\":255"),
+    ] {
+        let changed = valid.replacen(from, to, 1);
+        assert_ne!(changed, valid, "{from}");
+        assert!(stream::read(&changed).is_err(), "{from} -> {to}");
+    }
 }
 
 #[test]
@@ -1795,9 +2062,11 @@ fn a_build_records_its_inputs_and_repeats_exactly() {
                 "Approval.manifest.json",
                 "Client.mbvm",
                 "Client.mbvm.Client_step_submit_0.manifest.json",
+                "Client.mbvm.map.json",
                 "Server.mbvm",
                 "Server.mbvm.Server_step_submit_0.manifest.json",
                 "Server.mbvm.Server_verify.manifest.json",
+                "Server.mbvm.map.json",
             ]
         )
     );
@@ -1822,6 +2091,48 @@ fn a_build_records_its_inputs_and_repeats_exactly() {
             assert_eq!(after.get(path), Some(bytes), "{}", path.display());
         }
     }
+}
+
+#[test]
+fn timing_reports_phases_and_work_counts_only_when_requested() {
+    let ws = Workspace::new("timing");
+    let reported = |command: &str, value: &str| -> Vec<String> {
+        let out = Command::new(env!("CARGO_BIN_EXE_milkybar"))
+            .current_dir(&ws.0)
+            .args(command.split(' '))
+            .env("MILKYBAR_TIMING", value)
+            .output()
+            .unwrap();
+        let stderr = String::from_utf8(out.stderr).unwrap();
+        let lines = stderr.lines();
+        lines
+            .filter(|line| line.starts_with("timing ") || line.starts_with("count "))
+            .map(|line| match line.strip_prefix("timing ") {
+                Some(phase) => phase.split(' ').next().unwrap().to_string(),
+                None => line.to_string(),
+            })
+            .collect()
+    };
+    let build = "build approval.mb --unified --out out";
+    let counts = ["count line-tables 2", "count reachability-traversals 3"];
+    assert_eq!(
+        reported(build, "1"),
+        [&["check", "analyse", "lower", "emit"][..], &counts].concat()
+    );
+    assert_eq!(reported(build, "0"), Vec::<String>::new());
+
+    let counts = ["count line-tables 0", "count reachability-traversals 1"];
+    assert_eq!(
+        reported("test approval.mb --unified", "1"),
+        [&["check", "analyse", "lower", "execute"][..], &counts].concat()
+    );
+
+    ws.write("broken.mb", "fn");
+    let counts = ["count line-tables 0", "count reachability-traversals 0"];
+    assert_eq!(
+        reported("build broken.mb --unified --out broken", "1"),
+        [&["check"][..], &counts].concat()
+    );
 }
 
 #[test]
@@ -2008,6 +2319,100 @@ fn c62_an_unknown_or_inconsistent_build_never_runs() {
         let stream = ws.stream("run copy --unified");
         assert_eq!(statuses(&stream), [status, "skipped"], "{to}: {stream:?}");
     }
+}
+
+#[test]
+fn a_build_shares_one_source_map_per_artifact_and_reads_older_ones() {
+    const ENTRIES: [(&str, &str); 3] = [
+        ("Client", "Client_step_submit_0"),
+        ("Server", "Server_step_submit_0"),
+        ("Server", "Server_verify"),
+    ];
+    let ws = Workspace::new("maps");
+    ws.passes("build approval.mb --unified --out o");
+    ws.copy_selected("o/Approval", "copy");
+    let read = |file: &str| fs::read_to_string(ws.0.join("copy").join(file)).unwrap();
+    let sidecar = |(role, entry): (&str, &str)| format!("{role}.mbvm.{entry}.manifest.json");
+    let map = |role: &str| format!("{role}.mbvm.map.json");
+    let digest = |text: &str| sha256_hex(text.as_bytes());
+    let build = read("build.json");
+    let originals: Vec<_> = (ENTRIES.map(sidecar).into_iter())
+        .chain(["Client", "Server"].map(map))
+        .map(|file| (read(&file), file))
+        .collect();
+    for (role, entry) in ENTRIES {
+        let recorded = json::Json::parse(&read(&sidecar((role, entry)))).unwrap();
+        let shared = recorded.get("map_sha256").unwrap().str().unwrap();
+        assert_eq!(shared, digest(&read(&map(role))));
+        assert!(recorded.get("lines").is_err(), "{entry}");
+    }
+    let replace = |changes: &[(String, String)]| {
+        let mut inventory = build.clone();
+        for (original, file) in &originals {
+            let change = changes.iter().find(|(changed, _)| changed == file);
+            let text = change.map_or(original, |(_, text)| text);
+            inventory = inventory.replace(&digest(original), &digest(text));
+            ws.write(&format!("copy/{file}"), text);
+        }
+        ws.write("copy/build.json", &inventory);
+    };
+
+    let (client, server) = (read(&map("Client")), read(&map("Server")));
+    let verify = sidecar(ENTRIES[2]);
+    let relinked = read(&verify).replace(&digest(&server), &digest(&client));
+    let stale = server.replace("\"lines\":[[", "\"lines\":[ [");
+    assert_ne!(stale, server);
+    let unknown = server.replace("lower-map-1", "lower-map-2");
+    let follow = |text: &str| {
+        let mut changes = vec![(map("Server"), text.to_string())];
+        for entry in &ENTRIES[1..] {
+            let file = sidecar(*entry);
+            let changed = read(&file).replace(&digest(&server), &digest(text));
+            changes.push((file, changed));
+        }
+        changes
+    };
+    for (changes, reason) in [
+        (vec![(verify, relinked)], "does not match manifest"),
+        (vec![(map("Server"), stale)], "does not match manifest"),
+        (follow(&client), "artifact_sha256 does not match"),
+        (follow(&unknown), "unsupported source map format"),
+    ] {
+        replace(&changes);
+        let err = ws.fails("run copy --unified", 1);
+        assert!(err.contains(reason), "{reason}: {err}");
+        replace(&[]);
+    }
+    let item = format!(
+        "{{\"kind\":\"source_map\",\"path\":\"Server.mbvm.map.json\",\"sha256\":\"{}\"}}",
+        digest(&server)
+    );
+    let unlisted = build.replace(&format!(",{item}"), "");
+    assert_ne!(unlisted, build);
+    ws.write("copy/build.json", &unlisted);
+    let err = ws.fails("run copy --unified", 1);
+    assert!(
+        err.contains("`Server.mbvm.map.json` is not in `files`"),
+        "{err}"
+    );
+
+    let inline: Vec<_> = (ENTRIES.into_iter())
+        .map(|entry| {
+            let shared = json::Json::parse(&read(&sidecar(entry))).unwrap();
+            let tables = json::Json::parse(&read(&map(entry.0))).unwrap();
+            let json::Json::Obj(mut fields) = shared else {
+                panic!("a sidecar is an object")
+            };
+            fields.remove("map_sha256").unwrap();
+            fields.insert("format".into(), "milkybar-lower-manifest-2".into());
+            for key in ["functions", "lines"] {
+                fields.insert(key.into(), tables.get(key).unwrap().clone());
+            }
+            (sidecar(entry), format!("{}\n", json::Json::Obj(fields)))
+        })
+        .collect();
+    replace(&inline);
+    assert_eq!(ws.passes("run copy --unified"), TRANSCRIPT);
 }
 
 #[cfg(unix)]

@@ -9,26 +9,23 @@ use milkybar_proto::plan::compile;
 
 const PAGE: &str = "10a-conformance.md";
 
-const WITHOUT_A_CONSTRUCT: &str = "Sampling";
-
-const REFUSED: [(&str, &str, &str, &str); 23] = [
-    ("Constant parameters", "fn f", "<const N: usize>", "() {}"),
+const REFUSED: [(&str, &str, &str, &str); 21] = [
     (
         "Traits and operators",
         "",
         "trait Zero { fn zero() -> Self; }",
         "",
     ),
-    ("Wide integers", "fn f(x: ", "UInt<512>", ") {}"),
-    ("Residues", "fn f(x: ", "Residue<12>", ") {}"),
-    ("Rational numbers", "fn f(x: ", "Rational<i8>", ") {}"),
+    ("Wide integers", "fn f(", "x: UInt<512>", ") {}"),
+    ("Residues", "fn f(", "x: Residue<12>", ") {}"),
+    ("Rational numbers", "fn f(", "x: Rational<i8>", ") {}"),
     (
         "Vectors and matrices",
-        "fn f(x: ",
-        "Matrix<u64, 2, 3>",
+        "fn f(",
+        "x: Matrix<u64, 2, 3>",
         ") {}",
     ),
-    ("Polynomials", "fn f(x: ", "Polynomial<u64, 3>", ") {}"),
+    ("Polynomials", "fn f(", "x: Polynomial<u64, 3>", ") {}"),
     (
         "Quotient rings and binary fields",
         "",
@@ -41,7 +38,6 @@ const REFUSED: [(&str, &str, &str, &str); 23] = [
         "import \"std/curve.mb\" as curve;",
         "",
     ),
-    ("Distinct types", "", "type OrderId = distinct u64;", ""),
     (
         "Variants and matching",
         "",
@@ -79,10 +75,10 @@ const REFUSED: [(&str, &str, &str, &str); 23] = [
         " } }",
     ),
     (
-        "Shapes",
-        "protocol P { role A {} role B {} step s { A { let x = true; } A -> B: x; } ",
-        "verify { assert A.x; }",
-        " }",
+        "Group",
+        "protocol P { ",
+        "group G = Ristretto255;",
+        " role A {} }",
     ),
     (
         "Goals",
@@ -271,8 +267,7 @@ fn every_listed_test_exists_and_every_named_test_is_listed() {
 fn what_a_case_waits_for_is_still_refused() {
     let page = page(PAGE);
     let waiting: BTreeSet<_> = table(&page, "Waiting").map(|row| row[0]).collect();
-    let sampled = REFUSED.iter().map(|(name, ..)| *name);
-    let known: BTreeSet<_> = sampled.chain([WITHOUT_A_CONSTRUCT]).collect();
+    let known: BTreeSet<_> = REFUSED.iter().map(|(name, ..)| *name).collect();
     assert_eq!(waiting, known);
     for (name, before, construct, after) in REFUSED {
         let source = format!("{before}{construct}{after}");

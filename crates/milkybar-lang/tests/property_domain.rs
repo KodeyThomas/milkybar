@@ -1,6 +1,6 @@
 use milkybar_lang::property::{Case, Coverage, Domain, End, Sampler, describe};
 use milkybar_lang::value::Value;
-use milkybar_lang::{Bits, Type, U256, compile};
+use milkybar_lang::{Bits, Label, Type, U256, compile};
 
 fn params(types: &[Type]) -> Vec<(String, Type)> {
     let names = ["a", "b", "c"];
@@ -14,7 +14,7 @@ fn order(types: &[Type], max_cases: u64) -> (Vec<String>, End<()>) {
     let domain = Domain::new(&params).unwrap();
     let mut seen = Vec::new();
     let run = domain.enumerate(max_cases, |input| {
-        seen.push(describe(&params, &[], input));
+        seen.push(describe(&params, &[], &[], input));
         Ok(Case::Completed)
     });
     assert_eq!(
@@ -123,6 +123,52 @@ fn a_domain_knows_its_size_below_two_to_the_128() {
 }
 
 #[test]
+fn the_bounds_are_the_first_and_the_last_input_of_an_enumeration() {
+    let types = [Type::U(Bits::B8), Type::Bool, Type::I(Bits::B8)];
+    let names = params(&types);
+    let bounds: Vec<_> = Domain::new(&names).unwrap().bounds().collect();
+    assert_eq!(bounds, [["0", "255"], ["false", "true"], ["-128", "127"]]);
+    for (ty, [first, last]) in types.into_iter().zip(bounds) {
+        let (seen, end) = order(&[ty], 256);
+        assert_eq!(end, End::Exhaustive);
+        assert_eq!(seen[0], format!("a = {first}"));
+        assert_eq!(seen[seen.len() - 1], format!("a = {last}"));
+    }
+    assert_eq!(Domain::new(&[]).unwrap().bounds().count(), 0);
+}
+
+#[test]
+fn a_description_replaces_every_secret_value() {
+    let program = compile(
+        "struct Key { k: secret u8, id: u8 }
+struct Ring { keys: [Key; 2], pins: [secret u8; 2], n: public u8 }
+fn f(ring: Ring) -> bool { return true; }",
+    )
+    .unwrap();
+    let int = |x| Value::Int(U256::from_u64(x));
+    let key = |k, id| Value::Struct(vec![int(k), int(id)]);
+    let ring = Value::Struct(vec![
+        Value::Array(vec![key(91, 1), key(92, 2)]),
+        Value::Array(vec![int(93), int(94)]),
+        int(3),
+    ]);
+    let shown = |label: Option<Label>| {
+        let params = &program.funcs[0].params;
+        describe(
+            params,
+            &[label],
+            &program.structs,
+            std::slice::from_ref(&ring),
+        )
+    };
+    let fields = "ring = Ring { keys: [Key { k: <secret>, id: 1 }, Key { k: <secret>, id: 2 }], \
+                  pins: <secret>, n: 3 }";
+    assert_eq!(shown(None), fields);
+    assert_eq!(shown(Some(Label::Public)), fields);
+    assert_eq!(shown(Some(Label::Secret)), "ring = <secret>");
+}
+
+#[test]
 fn a_type_without_an_enumeration_is_refused() {
     for ty in [Type::Bytes, Type::Array(Box::new(Type::Bool), 2)] {
         let params = params(&[Type::Bool, ty]);
@@ -150,7 +196,7 @@ fn sampled(param: usize, requested: u64, bytes: &[u8]) -> (Vec<String>, usize) {
             read += out.len();
         },
         |input| {
-            seen.push(describe(params, &program.structs, input));
+            seen.push(describe(params, &[], &program.structs, input));
             Ok::<_, ()>(Case::Completed)
         },
     );

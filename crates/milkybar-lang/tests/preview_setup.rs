@@ -23,13 +23,16 @@ fn accepted(source: &str) -> Checked {
 
 fn order(source: &str) -> Vec<Vec<String>> {
     let checked = accepted(source);
-    let fields = &checked.program.fields;
+    let program = &checked.program;
     let protocol = checked.protocol.unwrap();
     let name = |(role, item): &(usize, SetupItem)| {
         let role = &protocol.roles[*role].name;
         match item {
             SetupItem::Declare(Declaration::Draw { name, ty, .. }) => {
-                format!("{role}.{name}/{}", draw_len(ty, fields).unwrap())
+                format!(
+                    "{role}.{name}/{}",
+                    draw_len(ty, &program.structs, &program.fields).unwrap()
+                )
             }
             SetupItem::Declare(Declaration::Value { stmt, .. }) => match stmt {
                 milkybar_lang::ir::Stmt::Let { name, .. } => format!("{role}.{name}"),
@@ -223,9 +226,10 @@ fn only_a_supported_type_is_drawn() {
         "[[u8; 2]; 2]",
         "Pair",
         "UInt<768>",
+        "Wrapped",
     ] {
         let source = format!(
-            "struct Pair {{ a: u8 }} {}",
+            "struct Pair {{ a: u8 }} type Wrapped = distinct Pair; {}",
             roles(&format!("secret x = random({ty});"), "")
         );
         let errors = load(&source).expect_err(&source);

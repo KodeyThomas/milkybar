@@ -2143,7 +2143,7 @@ impl<'a> FuncEmitter<'a> {
                     self.store_const(item, elem, dst + i as u64 * stride, span)?;
                 }
             }
-            (ir::ConstValue::Struct(items), Type::Struct(id)) => {
+            (ir::ConstValue::Struct(_, items), Type::Struct(id)) => {
                 for (field, item) in items.iter().enumerate() {
                     let Some((offset, ty)) = self.layout().field(*id, field) else {
                         return Err(unsupported(span, "constant struct"));

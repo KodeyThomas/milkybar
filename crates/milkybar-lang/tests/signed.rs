@@ -318,7 +318,7 @@ fn a_property_runs_from_the_least_value_to_the_greatest() {
     assert_eq!(domain.size(), Some(512));
     let mut seen = Vec::new();
     let run = domain.enumerate(512, |input| -> Result<Case, ()> {
-        seen.push(describe(&params, &[], input));
+        seen.push(describe(&params, &[], &[], input));
         Ok(Case::Completed)
     });
     assert_eq!((run.completed, run.end), (512, End::Exhaustive));
