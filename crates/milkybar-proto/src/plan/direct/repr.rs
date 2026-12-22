@@ -6,10 +6,18 @@ use milkybar_lang::{Bits, ast, ir};
 use super::At;
 use crate::Ty;
 
+const MAX_LEN: usize = u32::MAX as usize;
+const MAX_PARTS: usize = 1 << 12;
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Repr {
     Bool,
     Uint(Bits),
+    Array(Box<Self>, usize),
+    Struct {
+        name: String,
+        fields: Vec<(String, Self)>,
+    },
 }
 
 #[derive(Clone, Copy)]
@@ -38,33 +46,128 @@ impl Source<'_> {
     }
 }
 
-impl Repr {
-    pub fn of(ty: &ir::Type) -> Option<Self> {
-        match ty {
-            ir::Type::Bool => Some(Self::Bool),
-            ir::Type::U(bits) => Some(Self::Uint(*bits)),
-            _ => None,
+/// The byte `start`, plus an index times a stride for each loop around it.
+#[derive(Clone)]
+pub(super) struct Offset {
+    start: usize,
+    loops: Vec<(String, usize)>,
+}
+
+impl From<usize> for Offset {
+    fn from(start: usize) -> Self {
+        Self {
+            start,
+            loops: Vec::new(),
+        }
+    }
+}
+
+impl Offset {
+    fn after(&self, len: usize) -> Self {
+        Self {
+            start: self.start + len,
+            loops: self.loops.clone(),
         }
     }
 
-    pub fn from_name(name: &str) -> Option<Self> {
-        match name {
-            "Bool" => Some(Self::Bool),
-            _ => Bits::from_name(name).map(Self::Uint),
+    fn each(&self, stride: usize) -> (String, Self) {
+        let mut inner = self.clone();
+        let index = format!("i{}", self.loops.len());
+        inner.loops.push((index.clone(), stride));
+        (index, inner)
+    }
+
+    fn expr(&self, at: At) -> Expr {
+        let start = at.int(self.start, Bits::B64);
+        self.loops.iter().fold(start, |sum, (index, stride)| {
+            let index = at.path(&[index]);
+            let step = if *stride == 1 {
+                index
+            } else {
+                at.binary(BinOp::Mul, index, at.int(*stride, Bits::B64))
+            };
+            at.binary(BinOp::Add, sum, step)
+        })
+    }
+}
+
+impl Repr {
+    pub(crate) fn of(ty: &ir::Type, structs: &[ir::StructDef]) -> Result<Self, String> {
+        let mut parts = MAX_PARTS;
+        Self::build(ty, structs, &mut parts)
+    }
+
+    fn build(ty: &ir::Type, structs: &[ir::StructDef], parts: &mut usize) -> Result<Self, String> {
+        *parts = (parts.checked_sub(1))
+            .ok_or_else(|| format!("has more than {MAX_PARTS} parts, the most a value can have"))?;
+        let repr = match ty {
+            ir::Type::Bool => Self::Bool,
+            ir::Type::U(bits) => Self::Uint(*bits),
+            ir::Type::Array(elem, len) => {
+                let len = usize::try_from(*len).map_err(|_| too_long())?;
+                Self::Array(Box::new(Self::build(elem, structs, parts)?), len)
+            }
+            ir::Type::Struct(id) => {
+                let def = structs.get(*id).ok_or("is not declared")?;
+                let fields = (def.fields.iter())
+                    .map(|(name, ty)| Ok((name.clone(), Self::build(ty, structs, parts)?)))
+                    .collect::<Result<_, String>>()?;
+                Self::Struct {
+                    name: def.name.clone(),
+                    fields,
+                }
+            }
+            _ => return Err("has no message layout".into()),
+        };
+        repr.checked_len().map(|_| repr).ok_or_else(too_long)
+    }
+
+    fn checked_len(&self) -> Option<usize> {
+        let len = match self {
+            Self::Bool => 1,
+            Self::Uint(bits) => bits.width() as usize / 8,
+            Self::Array(elem, len) => elem.checked_len()?.checked_mul(*len)?,
+            Self::Struct { fields, .. } => (fields.iter())
+                .try_fold(0usize, |sum, (_, field)| {
+                    sum.checked_add(field.checked_len()?)
+                })?,
+        };
+        (len <= MAX_LEN).then_some(len)
+    }
+
+    fn len(&self) -> usize {
+        self.checked_len().expect("bounded when built")
+    }
+
+    /// The storage of a message that a manifest describes.
+    pub fn recorded(name: &str, encoding: &str, len: usize) -> Option<Ty> {
+        match (name, Bits::from_name(name)) {
+            ("Bool", _) => Some(Self::Bool.storage()),
+            (_, Some(bits)) => Some(Self::Uint(bits).storage()),
+            _ => encoding.starts_with(['[', '{']).then_some(Ty::Bytes(len)),
         }
     }
 
     pub fn storage(&self) -> Ty {
         match self {
             Self::Bool => Ty::Bool,
-            Self::Uint(bits) => Ty::Bytes(byte_len(*bits)),
+            _ => Ty::Bytes(self.len()),
         }
     }
 
     pub fn name(&self) -> Cow<'_, str> {
         match self {
             Self::Bool => self.storage().name(),
+            _ => self.source_name(),
+        }
+    }
+
+    fn source_name(&self) -> Cow<'_, str> {
+        match self {
+            Self::Bool => "bool".into(),
             Self::Uint(bits) => bits.name().into(),
+            Self::Array(elem, len) => format!("[{}; {len}]", elem.source_name()).into(),
+            Self::Struct { name, .. } => name.into(),
         }
     }
 
@@ -73,6 +176,13 @@ impl Repr {
             Self::Bool => "bool-u8".into(),
             Self::Uint(Bits::B8) => "u8".into(),
             Self::Uint(bits) => format!("{bits}-be").into(),
+            Self::Array(elem, len) => format!("[{}; {len}]", elem.encoding()).into(),
+            Self::Struct { fields, .. } => {
+                let fields: Vec<_> = (fields.iter())
+                    .map(|(name, field)| format!("{name}: {}", field.encoding()))
+                    .collect();
+                format!("{{{}}}", fields.join(", ")).into()
+            }
         }
     }
 
@@ -80,6 +190,8 @@ impl Repr {
         match self {
             Self::Bool => ast::Type::Bool,
             Self::Uint(bits) => ast::Type::U(*bits),
+            Self::Array(elem, len) => ast::Type::Array(Box::new(elem.ty()), (*len as u64).into()),
+            Self::Struct { name, .. } => ast::Type::Named(name.clone()),
         }
     }
 
@@ -90,6 +202,18 @@ impl Repr {
                 span: at.0,
             },
             Self::Uint(bits) => at.int(0, *bits),
+            Self::Array(elem, len) => Expr::ArrayRepeat {
+                element: Box::new(elem.zero(at)),
+                count: (*len as u64).into(),
+                span: at.0,
+            },
+            Self::Struct { name, fields } => Expr::StructLit {
+                name: name.clone(),
+                fields: (fields.iter())
+                    .map(|(name, field)| (name.clone(), field.zero(at)))
+                    .collect(),
+                span: at.0,
+            },
         }
     }
 
@@ -97,14 +221,13 @@ impl Repr {
         &self,
         at: At,
         from: Source,
-        offset: usize,
+        offset: &Offset,
         to: Place,
         stmts: &mut Vec<Stmt>,
     ) {
-        let start = at.int(offset, Bits::B64);
         match self {
             Self::Bool => {
-                let byte = from.byte(at, start);
+                let byte = from.byte(at, offset.expr(at));
                 if matches!(from, Source::Message) {
                     stmts.push(Stmt::Assert {
                         cond: at.binary(BinOp::Le, byte.clone(), at.int(1, Bits::B8)),
@@ -115,14 +238,40 @@ impl Repr {
                 stmts.push(at.set(to, from.release(at, value)));
             }
             Self::Uint(Bits::B8) => {
-                stmts.push(at.set(to, from.release(at, from.byte(at, start))));
+                let byte = from.byte(at, offset.expr(at));
+                stmts.push(at.set(to, from.release(at, byte)));
             }
-            Self::Uint(bits) => stmts.push(at.bytes_loop(byte_len(*bits), |i| {
-                let byte = from.byte(at, at.binary(BinOp::Add, start, i));
-                let low = at.cast(from.release(at, byte), *bits);
+            Self::Uint(bits) => {
+                let (i, offset) = offset.each(1);
+                let byte = from.release(at, from.byte(at, offset.expr(at)));
                 let high = at.binary(BinOp::Shl, value_of(&to), at.int(8, Bits::B64));
-                at.set(to, at.binary(BinOp::BitOr, high, low))
-            })),
+                let value = at.binary(BinOp::BitOr, high, at.cast(byte, *bits));
+                stmts.push(at.each(&i, self.len(), vec![at.set(to, value)]));
+            }
+            Self::Array(elem, len) if self.len() > 0 => {
+                let (i, offset) = offset.each(elem.len());
+                let to = Place::Index {
+                    base: Box::new(to),
+                    index: at.path(&[&i]),
+                    span: at.0,
+                };
+                let mut body = Vec::new();
+                elem.decode(at, from, &offset, to, &mut body);
+                stmts.push(at.each(&i, *len, body));
+            }
+            Self::Array(..) => {}
+            Self::Struct { fields, .. } => {
+                let mut start = 0;
+                for (name, field) in fields {
+                    let to = Place::Field {
+                        base: Box::new(to.clone()),
+                        field: name.clone(),
+                        span: at.0,
+                    };
+                    field.decode(at, from, &offset.after(start), to, stmts);
+                    start += field.len();
+                }
+            }
         }
     }
 
@@ -131,32 +280,57 @@ impl Repr {
         at: At,
         value: Expr,
         to: &[&str],
-        offset: usize,
+        offset: &Offset,
         stmts: &mut Vec<Stmt>,
     ) {
         match self {
             Self::Bool => {
                 let byte = at.cast(value, Bits::B8);
-                stmts.push(at.set(at.byte_place(to, offset), byte));
+                stmts.push(at.set(at.element(to, offset.expr(at)), byte));
             }
-            Self::Uint(Bits::B8) => stmts.push(at.set(at.byte_place(to, offset), value)),
+            Self::Uint(Bits::B8) => {
+                stmts.push(at.set(at.element(to, offset.expr(at)), value));
+            }
             Self::Uint(bits) => {
-                let len = byte_len(*bits);
-                stmts.push(at.bytes_loop(len, |i| {
-                    let after = at.binary(BinOp::Sub, at.int(len - 1, Bits::B64), i.clone());
-                    let shift = at.binary(BinOp::Mul, at.int(8, Bits::B64), after);
-                    let high = at.binary(BinOp::Shr, value, shift);
-                    let byte = at.binary(BinOp::BitAnd, high, at.int(0xff, *bits));
-                    let index = at.binary(BinOp::Add, at.int(offset, Bits::B64), i);
-                    at.set(at.element(to, index), at.cast(byte, Bits::B8))
-                }));
+                let (i, offset) = offset.each(1);
+                let last = at.int(self.len() - 1, Bits::B64);
+                let after = at.binary(BinOp::Sub, last, at.path(&[&i]));
+                let shift = at.binary(BinOp::Mul, at.int(8, Bits::B64), after);
+                let high = at.binary(BinOp::Shr, value, shift);
+                let byte = at.binary(BinOp::BitAnd, high, at.int(0xff, *bits));
+                let set = at.set(at.element(to, offset.expr(at)), at.cast(byte, Bits::B8));
+                stmts.push(at.each(&i, self.len(), vec![set]));
+            }
+            Self::Array(elem, len) if self.len() > 0 => {
+                let (i, offset) = offset.each(elem.len());
+                let value = Expr::Index {
+                    base: Box::new(value),
+                    index: Box::new(at.path(&[&i])),
+                    span: at.0,
+                };
+                let mut body = Vec::new();
+                elem.encode(at, value, to, &offset, &mut body);
+                stmts.push(at.each(&i, *len, body));
+            }
+            Self::Array(..) => {}
+            Self::Struct { fields, .. } => {
+                let mut start = 0;
+                for (name, field) in fields {
+                    let value = Expr::Field {
+                        base: Box::new(value.clone()),
+                        field: name.clone(),
+                        span: at.0,
+                    };
+                    field.encode(at, value, to, &offset.after(start), stmts);
+                    start += field.len();
+                }
             }
         }
     }
 }
 
-fn byte_len(bits: Bits) -> usize {
-    bits.width() as usize / 8
+fn too_long() -> String {
+    format!("takes more than {MAX_LEN} bytes, the most a value can take")
 }
 
 fn value_of(place: &Place) -> Expr {

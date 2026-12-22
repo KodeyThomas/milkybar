@@ -3,25 +3,30 @@ use std::fmt::{self, Write};
 use milkybar_lang::ir::{Block, Stmt};
 use milkybar_lang::module::relative;
 use milkybar_lang::preview::{Caller, Protocol};
-use milkybar_lang::{Span, pretty_expr};
+use milkybar_lang::{Span, Type, pretty_expr, pretty_type};
 
 use super::{Action, Lifetime, Plan, Program};
 use crate::NOGROUP;
 
 impl fmt::Display for Program {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        let named = |(name, ty): &(String, Type)| {
+            format!("{name}: {}", pretty_type(&self.checked.program, ty))
+        };
+        for def in &self.checked.program.structs {
+            let fields: Vec<_> = def.fields.iter().map(named).collect();
+            writeln!(f, "struct {} {{ {} }}", def.name, fields.join(", "))?;
+        }
         for (id, function) in self.checked.functions.iter().enumerate() {
             let typed = &self.checked.program.funcs[id];
-            let params: Vec<_> = (typed.params.iter())
-                .map(|(name, ty)| format!("{name}: {ty}"))
-                .collect();
+            let params: Vec<_> = typed.params.iter().map(named).collect();
             writeln!(
                 f,
                 "function {id} {}{}({}) -> {} at {}",
                 if function.public { "pub " } else { "" },
                 typed.name,
                 params.join(", "),
-                typed.ret,
+                pretty_type(&self.checked.program, &typed.ret),
                 self.locate(function.span)
             )?;
             self.block(f, &typed.body)?;
@@ -69,7 +74,11 @@ impl Program {
         let text = match stmt {
             Stmt::Let {
                 name, ty, value, ..
-            } => format!("let {name}: {ty} = {}", expr(value)),
+            } => format!(
+                "let {name}: {} = {}",
+                pretty_type(&self.checked.program, ty),
+                expr(value)
+            ),
             Stmt::Assert { cond, .. } => format!("assert {}", expr(cond)),
             Stmt::Return {
                 value: Some(value), ..
