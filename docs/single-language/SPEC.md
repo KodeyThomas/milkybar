@@ -15,6 +15,8 @@ This is the reference for implementing the unified language. It defines what a p
 | Mathematical libraries | [Supported domains](#supported-mathematical-domains), [rings and fractions](#rings-and-fractions), [linear algebra](#vectors-and-matrices), [polynomials](#polynomials) | C27–C36 |
 | Property coverage and composition | [Claims](#choose-the-scope-of-a-claim), [dispatch](#one-event-at-a-time), [diagnostics](#required-diagnostics) | C37–C42 |
 | Widths, role families, sampling and formats | [Draft 0.3 decisions](#draft-03-decisions) | C43–C62 |
+| Generics, operators, groups and encodings | [Constant parameters](#constant-parameters) to [canonical encodings](#canonical-encodings) | C63–C79 and [the three complete programs](#three-complete-programs) |
+| Participant indices and many-party protocols | [Identity](#which-participant-is-this) to [bounds](#bounds) | C80–C89 and both worked programs |
 
 ## Status
 
@@ -2376,5 +2378,7 @@ Use each case as a separate test. Unless stated otherwise each mutation starts f
 | Role composition | Static families, named peers, replay by default and opt-in FIFO | [H5–H9](#role-families-and-composition) | C47–C52 |
 | Sampling | Explicit uniform sampling with replacement, versioned replay and counted exclusions | [F6–F8](#reproducible-sampling) | C53–C56 |
 | Interchange | JSONL v2 for unified commands, build manifest v1 for new bundles, legacy readers retained | [O4–O6](#unified-diagnostic-stream) and [O7–O9](#persistent-artifact-compatibility) | C57–C62 |
+| Algebra | Constant parameters compared by normal form, traits with static dispatch, operators through interfaces, one canonical encoding per type | [M12–M26](#constant-parameters) | C63–C79 |
+| Many-party protocols | Own and sender indices, sends to a family, sizes fixed in the source, ordered draw slots and acceptance by `verify` | [H10–H18](#which-participant-is-this) | C80–C89 |
 
 These decisions define the proposed language and formats. The [implementation plan](README.md) tracks delivery separately.
