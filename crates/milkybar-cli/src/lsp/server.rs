@@ -3,10 +3,10 @@ use std::io::{self, Read, Write};
 use std::path::Path;
 
 use milkybar_lang::module;
-use milkybar_lang::preview::{Symbol, SymbolKind};
+use milkybar_lang::preview::{self, Symbol, SymbolKind, Unformatted};
 use milkybar_source::{Diagnostic, FileSpan};
 
-use super::position::Encoding;
+use super::position::{Encoding, Lines};
 use super::root::{Root, is_embedded, severity};
 use super::uri::{path_of, uri_of};
 use super::wire::{Incoming, send};
@@ -20,6 +20,7 @@ const METHOD_NOT_FOUND: i32 = -32601;
 const INVALID_PARAMS: i32 = -32602;
 const NOT_INITIALIZED: i32 = -32002;
 const CANCELLED: i32 = -32800;
+const INTERNAL_ERROR: i32 = -32603;
 
 const PROJECT_FILE: &str = "milkybar.json";
 
@@ -258,6 +259,10 @@ impl<W: Write> Server<W> {
             }
             (Phase::Running, _) => {}
         }
+        if method == "textDocument/formatting" {
+            self.settle()?;
+            return Ok(self.formatting(params));
+        }
         let answer = match method {
             "textDocument/documentSymbol" => Self::symbols,
             "textDocument/definition" => Self::definition,
@@ -301,6 +306,7 @@ impl<W: Write> Server<W> {
             ("documentSymbolProvider", Json::Bool(true)),
             ("definitionProvider", Json::Bool(true)),
             ("referencesProvider", Json::Bool(true)),
+            ("documentFormattingProvider", Json::Bool(true)),
         ]);
         let server = Json::obj([
             ("name", "milkybar".into()),
@@ -549,6 +555,29 @@ impl<W: Write> Server<W> {
     fn location(&self, root: &Root, span: FileSpan) -> Option<Json> {
         let (path, range) = root.place(span, self.encoding)?;
         Some(location(self.uri(path), range))
+    }
+
+    /// One edit that replaces the whole open document by its layout, or none if the layout is
+    /// the same or the document does not parse.
+    fn formatting(&self, params: &Json) -> Result<Json, Failure> {
+        let uri = params.get("textDocument")?.get("uri")?.str()?;
+        let Some(document) = self.documents.get(&path_of(uri)) else {
+            return Ok(Json::Arr(Vec::new()));
+        };
+        let text = &document.text;
+        match preview::format(text) {
+            Ok(formatted) if formatted == *text => Ok(Json::Arr(Vec::new())),
+            Ok(formatted) => {
+                let range = Lines::new(text).range(text, 0..text.len(), self.encoding);
+                let edit = Json::obj([("range", range), ("newText", formatted.into())]);
+                Ok(Json::Arr(vec![edit]))
+            }
+            Err(Unformatted::Unparsed(_)) => Ok(Json::Arr(Vec::new())),
+            Err(Unformatted::Altered) => Err(Failure::new(
+                INTERNAL_ERROR,
+                "the formatter would change a token or a comment, so it changes nothing",
+            )),
+        }
     }
 
     fn symbols(&self, params: &Json) -> Result<Json, String> {

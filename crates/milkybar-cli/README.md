@@ -686,6 +686,7 @@ An editor that adds an argument of its own, such as `--stdio`, has to be told no
 | `textDocument/documentSymbol` | the items of the module, and the roles and steps of its protocol |
 | `textDocument/definition` | the declaration of the function that a call names, or nothing if it is in `std/`, which has no file |
 | `textDocument/references` | the calls of a function in the roots that are checked |
+| `textDocument/formatting` | one edit that gives the open document the layout of [`fmt`](#milkybar-fmt), or none if the layout is the same or the document does not parse |
 
 - The roots are the targets of the [project file](#project-files) `milkybar.json` in each
   workspace folder, and each open document that no target loads. The editor names the folders,
@@ -700,7 +701,9 @@ An editor that adds an argument of its own, such as `--stdio`, has to be told no
   the path from the root, so two messages that differ only in such paths count as one.
 - The protocol has no field for help, so it ends the message after `help:`. A related site in
   `std/` ends it after `note:`.
-- A document that does not parse has no symbols. While a module of a root does not parse or a
+- Formatting takes the text on screen, ignores the editor's tab size, because the layout has no
+  options, and returns the edit for the editor to apply.
+- A document that does not parse has no symbols and no formatting edit. While a module of a root does not parse or a
   name does not resolve, that root gives no definitions. A type error hides none.
 - One thread reads every message that has arrived, then answers them in order, each from the
   text at that point. A burst of changes is therefore checked once. A change that arrives during
