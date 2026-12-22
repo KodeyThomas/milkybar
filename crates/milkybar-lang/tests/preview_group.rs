@@ -568,6 +568,8 @@ fn open<A, B>(p: Proof<A, B>) -> A {{ return p.commitment; }}
         "let p: Proof<Point, Scalar> = Proof { commitment: Y, response: 1 };",
         "let n = Nest { inner: X }; let a = n.inner == X;",
         "let a = Nest { inner: x } == Nest { inner: 5 };",
+        "let ps: Vec<Point, 2> = Vec::empty(); let a: Point = ps[0] + X;",
+        "let xs: Vec<Scalar, 2> = Vec::empty(); let a: Point = xs[0] * G; let b = xs == xs;",
     ] {
         let source = source(body);
         assert_eq!(found(&source), [], "{source}");
@@ -592,6 +594,11 @@ fn open<A, B>(p: Proof<A, B>) -> A {{ return p.commitment; }}
             "let a = [Nest { inner: [X] }] != [Nest { inner: [Y] }];",
             codes::TYPE_MISMATCH,
             "[Nest { inner: [X] }] != [Nest { inner: [Y] }]",
+        ),
+        (
+            "let ps: Vec<Point, 2> = Vec::empty(); let a = ps == ps;",
+            codes::TYPE_MISMATCH,
+            "ps == ps",
         ),
         (
             "let a = Option::Some(X) == Option::None;",

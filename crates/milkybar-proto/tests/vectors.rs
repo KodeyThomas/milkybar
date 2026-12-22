@@ -1,11 +1,13 @@
 mod common;
 
 use common::session::{End, blocked_or_rejected, load, on_both, program, text};
+use milkybar_lang::module::std_file;
 use milkybar_lang::{InterpOptions, TrapKind, codes};
 use milkybar_lower::{DifferentialVerdict, InterpTestOutcome, run_tests_differential};
 use milkybar_proto::AssertKind;
 use milkybar_proto::encoding::Defect;
 use milkybar_proto::manifest::direct_to_json;
+use milkybar_proto::plan::compile;
 use milkybar_vm::Profile;
 
 const HELPERS: &str = "fn or<T, const N: usize>(r: Result<Vec<T, N>, CapacityError>, xs: Vec<T, N>) -> Vec<T, N> {
@@ -276,6 +278,32 @@ fn t3_a_capacity_that_no_count_can_give_is_refused() {
     let errors = load(source).unwrap_err().diagnostics;
     assert!(
         errors[0].message.contains("has a capacity over 4294967295"),
+        "{errors:?}"
+    );
+}
+
+#[test]
+fn m25_a_vector_in_a_role_holds_no_values_of_a_group() {
+    let load = |compute: &str| {
+        let source = format!(
+            "{HELPERS} protocol P {{ group G = Ristretto255; role A {{}} role B {{}}
+               step s {{ A {{ {compute} let ok = true; }} A -> B: ok; }} verify A {{ assert ok; }} }}"
+        );
+        compile("typed.mb", |path| match path {
+            "typed.mb" => Some(source.clone()),
+            _ => std_file(path),
+        })
+    };
+    let scalars = "let none: Vec<Scalar, 2> = Vec::empty();";
+    let errors = load(scalars).unwrap_err().diagnostics;
+    assert!(
+        errors[0].message.contains("holds values of a group"),
+        "{errors:?}"
+    );
+    let points = "let none: Vec<Point, 2> = Vec::empty();";
+    let errors = load(points).unwrap_err().diagnostics;
+    assert!(
+        errors[0].message.contains("holds values of a group"),
         "{errors:?}"
     );
 }
