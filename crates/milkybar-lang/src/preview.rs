@@ -1,3 +1,4 @@
+mod goal;
 pub mod group;
 mod layout;
 mod library;
@@ -25,6 +26,7 @@ use crate::span::{Diagnostic, SourceMap, Span};
 use crate::wide::DEFAULT_INTEGER_BITS;
 use crate::{RESULT, USIZE, check as checker, codes, constant, ir};
 
+pub use goal::{Claim, Goal, HeldValue, Leak, MAX_SESSIONS, Name, Network, Threat};
 pub use group::{Curve, GroupLine};
 pub use layout::{Unformatted, format};
 pub use outline::{ParsedModule, Symbol, SymbolKind};
@@ -207,7 +209,7 @@ impl Loaded {
     }
 }
 
-fn stage_after_parsing(code: &str) -> Stage {
+pub fn stage_after_parsing(code: &str) -> Stage {
     match code {
         codes::DUPLICATE
         | codes::BUILTIN_REDEFINED
@@ -219,7 +221,11 @@ fn stage_after_parsing(code: &str) -> Stage {
         | codes::PRIVATE_ITEM
         | codes::PRIVATE_IN_PUBLIC
         | codes::GROUP_CONFLICT
-        | codes::GROUP_DECL => Stage::Resolve,
+        | codes::GROUP_DECL
+        | codes::UNKNOWN_HOLDER
+        | codes::SESSION_COUNTS
+        | codes::GOAL_UNCHECKABLE
+        | codes::SECRECY_OF_PUBLIC => Stage::Resolve,
         codes::EFFECT => Stage::Effects,
         codes::QUALIFIER | codes::DECLASSIFY_REASON => Stage::Type,
         code if codes::is_secrecy(code) => Stage::Secrecy,
@@ -477,7 +483,7 @@ impl<R: FnMut(&str) -> Option<String>> Loader<R> {
         }
         self.parsed.push(ParsedModule::new(&path, &parsed));
         self.unsupported.extend(parsed.unsupported);
-        self.errors.extend(parsed.redefined);
+        self.errors.extend(parsed.misnamed);
         self.stack.push(path.clone());
         let mut aliases = HashMap::new();
         for import in parsed.imports {
@@ -743,6 +749,13 @@ impl<R: FnMut(&str) -> Option<String>> Loader<R> {
                 let role = verify.role.map_or(0, |role| role.id);
                 for stmt in &mut verify.asserts {
                     self.link_computation(stmt, role, scope, caller.as_ref());
+                }
+            }
+            scope.global = true;
+            scope.locals.clear();
+            for goal in &mut protocol.goals {
+                if let Claim::Never(stmt) = &mut goal.claim {
+                    self.link_computation(stmt, 0, scope, caller.as_ref());
                 }
             }
             protocol.setup.insert(0, std::mem::take(&mut self.hoisted));

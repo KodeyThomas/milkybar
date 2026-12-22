@@ -34,6 +34,7 @@ Assert what the case expects, on the interpreter and the VM if the program runs.
 | buffers | [milkybar-lang/tests/preview_buffers.rs](../../crates/milkybar-lang/tests/preview_buffers.rs) |
 | shapes | [milkybar-lang/tests/preview_shapes.rs](../../crates/milkybar-lang/tests/preview_shapes.rs) |
 | placement | [milkybar-lang/tests/preview_setup.rs](../../crates/milkybar-lang/tests/preview_setup.rs) |
+| goals | [milkybar-lang/tests/preview_goals.rs](../../crates/milkybar-lang/tests/preview_goals.rs) |
 | group | [milkybar-lang/tests/preview_group.rs](../../crates/milkybar-lang/tests/preview_group.rs) |
 | generics | [milkybar-lang/tests/generics.rs](../../crates/milkybar-lang/tests/generics.rs) |
 | traits | [milkybar-lang/tests/traits.rs](../../crates/milkybar-lang/tests/traits.rs) |
@@ -46,6 +47,7 @@ Assert what the case expects, on the interpreter and the VM if the program runs.
 | typed | [milkybar-proto/tests/typed.rs](../../crates/milkybar-proto/tests/typed.rs), every test and session on the interpreter and on the VM |
 | setup | [milkybar-proto/tests/setup.rs](../../crates/milkybar-proto/tests/setup.rs) |
 | releases | [milkybar-proto/tests/secrecy_messages.rs](../../crates/milkybar-proto/tests/secrecy_messages.rs), most programs also in the legacy frontend, with the same codes and sites |
+| engine | [milkybar-proto/tests/goals.rs](../../crates/milkybar-proto/tests/goals.rs), the engine on the input of a unified program |
 | messages | [milkybar-proto/tests/variants.rs](../../crates/milkybar-proto/tests/variants.rs), every session on the interpreter and on the VM |
 | slots | [milkybar-proto/tests/option_arrays.rs](../../crates/milkybar-proto/tests/option_arrays.rs), every session on the interpreter and on the VM |
 | vectors | [milkybar-proto/tests/vectors.rs](../../crates/milkybar-proto/tests/vectors.rs), every test and session on the interpreter and on the VM |
@@ -121,6 +123,7 @@ Assert what the case expects, on the interpreter and the VM if the program runs.
 | C99 | buffers `c99_a_literal_takes_its_type_from_the_context_only`, buffers `r6_a_role_neither_sends_nor_draws_a_buffer` | |
 | C101 | releases `c101_a_value_that_needs_a_release_is_not_sent_without_one`, cli `c101_a_product_with_a_received_point_needs_a_release` | |
 | C102 | releases `c102_a_nonce_masks_one_binding` | The commitments, which need `hash` |
+| C103 | releases `c103_a_role_level_nonce_masks_a_value_in_one_session_only` | |
 | C104 | releases `c104_a_reveal_never_opens_a_mask` | `hash("t", k)` and the commitment with two nonces |
 | C105 | releases `c105_a_nonce_is_exactly_one_draw`, placement `c105_a_misplaced_draw_is_reported_at_the_site_k1_names` | |
 | C106 | releases `c106_a_product_with_a_guessable_scalar_is_a_warning` | |
@@ -129,9 +132,17 @@ Assert what the case expects, on the interpreter and the VM if the program runs.
 | C109 | releases `c109_the_screen_protocol_and_its_changes`, cli `c109_the_screen_protocol_runs_with_its_release_only` | The goal and its `scan` |
 | C110 | releases `c110_a_release_in_a_function_permits_no_send`, placement `c110_a_label_inside_a_statement_is_unsupported`, cli `c110_a_release_in_a_function_and_a_nested_nonce` | |
 | C111 | cli `c111_diffie_hellman_passes_fails_and_does_not_run`, cli `c111_a_global_check_passes_fails_or_does_not_run`, direct `a_global_check_reads_every_type_and_secrets_on_both_engines` | |
-| C112 | group `c112_names_in_diffie_hellman_keep_their_sites`, shapes `c112_names_in_and_outside_a_global_check` | M0802 for the goal |
+| C112 | group `c112_names_in_diffie_hellman_keep_their_sites`, shapes `c112_names_in_and_outside_a_global_check`, cli `c112_c114_a_goal_needs_its_own_acceptance_condition` | |
 | C113 | cli `c113_a_protocol_without_steps_runs_its_setup_and_its_checks`, roots `c113_c114_a_converted_protocol_keeps_its_verification` | The three examples and their verdicts |
-| C114 | roots `c113_c114_a_converted_protocol_keeps_its_verification`, shapes `empty_blocks_stay_in_the_checked_protocol` | The five examples, their verdicts and M0802 |
+| C114 | roots `c113_c114_a_converted_protocol_keeps_its_verification`, shapes `empty_blocks_stay_in_the_checked_protocol`, cli `c112_c114_a_goal_needs_its_own_acceptance_condition` (M0802) | The five examples and their verdicts |
+| C115 | goals `c115_a_declaration_that_the_grammar_lacks_is_refused_at_its_word` | |
+| C116 | goals `c116_a_setting_that_can_be_given_once_is_not_given_twice` | |
+| C117 | goals `c117_every_name_is_resolved_without_a_scan` | |
+| C118 | goals `c118_a_goal_that_cannot_be_checked_is_an_error_of_check` | |
+| C119 | engine `c119_the_engine_input_of_login_has_the_verdicts_of_j7` | `scan` itself |
+| C122 | goals `c122_the_condition_of_never_follows_the_global_check`, engine `c122_a_goal_without_an_analysis_leaves_the_others_their_verdicts` | `scan` itself |
+| C123 | releases `c123_a_role_without_a_session_count_has_the_largest_one` | |
+| C124 | cli `c124_goals_change_no_run_and_a_build_records_them` | The `scan` of a program without goals |
 | C146 | typed `c146_every_signed_width_has_the_same_edges_in_constants_and_at_run_time` | |
 | C147 | typed `c147_a_signed_integer_is_its_twos_complement_in_messages_and_state`, typed `c147_every_payload_of_the_right_length_is_a_signed_value`, setup `a_signed_draw_is_the_signed_value_of_its_bytes`, cli `c147_signed_integers_pass_through_all_four_commands` | |
 | C148 | typed `c148_a_field_draw_reduces_sixteen_more_bytes_than_its_encoding`, draws `c148_a_seeded_run_gives_each_draw_the_next_bytes_that_it_reads` | |
@@ -172,7 +183,7 @@ A case is listed once, at the first thing it needs. The stages are those of the 
 | State and effects | B5, R1 State | C10, C17, C18, C20–C23, C26, C144, C145 |
 | Handlers | B7 | C14, C24, C40, C84, C100 |
 | Role families | B8, B9 | C47–C52, C80–C83, C85–C89 |
-| Goals | R1 Goals, Scan | C103, C109, C112–C124 |
+| Scan of a unified root | R1 Scan | C109, C113, C114, C119–C122, C124 |
 | Timed goals | R1 Timed | C125–C129 |
 | Helpers | R1 | C108 |
 | Hash | R1 | C102, C104, C107, C130–C134 |
