@@ -150,3 +150,18 @@ fn timed_healing_depends_on_the_short_fresh_value() {
     );
     unknown_with(&src, "secrecy Alice.k_new", "Alice.b", "8 bits");
 }
+
+#[test]
+fn a_doubling_chain_is_resolved_once_per_binding() {
+    let chain: String = (1..48)
+        .map(|i| format!("secret x{i} = x{} + x{};", i - 1, i - 1))
+        .collect();
+    let src = format!(
+        "protocol T {{ group G = Ristretto255 encoding ristretto255 hash sha256; role A {{ secret x0 = random(Scalar); {chain} }} role B {{}} step x {{ A {{ let R = x47 * G; }} A -> B: R; }} goal secrecy A.x47; }}"
+    );
+    let proto = crate::parser::parse_str(&src).unwrap();
+    assert_eq!(
+        super::low_entropy::reason(&proto, &proto.goals[0].kind),
+        None
+    );
+}
