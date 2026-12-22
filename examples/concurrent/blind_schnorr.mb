@@ -5,8 +5,6 @@
 protocol BlindSchnorr {
     group G = Ristretto255 encoding ristretto255 hash sha256;
 
-    threat { sessions Signer = 2; interleave; rom programmable; }
-
     role Signer {
         secret x = random(Scalar);
         public X = x * G;
@@ -49,13 +47,14 @@ protocol BlindSchnorr {
         User {
             let s2 = s + alpha;
         }
-        User -> Verifier: R2, s2;
+        User -> Verifier: R2; User -> Verifier: s2;
     }
 
     verify Verifier {
         assert s2 * G == R2 + hash_scalar("blind", X, R2) * X;
     }
 
+    threat { sessions Signer = 2; interleave; rom programmable; }
     goal secrecy Signer.x;
     goal soundness Verifier accepts => knows Signer.x;
     goal agreement Verifier accepts with User on { R2, s2 };

@@ -655,6 +655,48 @@ test "header" { assert header(b"ab")[2..6] == b"01ab"; }
     }
 }
 
+const COMMIT: &str = r#"fn commit(x: Bytes<32>, b: Bytes<32>) -> Bytes<32> { return hash("commit", x, b); }
+protocol Commit {
+  group G = Secp256k1 encoding sec1_compressed hash sha256;
+  hash H = sha256;
+  role A { secret x = random(Bytes<32>); nonce b = random(Bytes<32>); let P = 2 * G; }
+  role B {}
+  step s { A { let c = commit(x, b); } A -> B: c; A -> B: P; reveal A -> B: x; reveal A -> B: b; }
+  step t { B { let k = hash_scalar("k", P - G, c); } B -> A: k; }
+  verify B { assert c == H.hash("commit", x, b); }
+  verify { assert A.k == hash_scalar("k", G, B.c); }
+}
+"#;
+
+#[test]
+fn hashes_pass_through_all_four_commands_and_never_take_the_identity() {
+    let ws = Workspace::new("hash");
+    let seed = format!("--seed 0x{}", "5a".repeat(32));
+    ws.write("commit.mb", COMMIT);
+    let checked = ws.passes("check commit.mb --unified --all");
+    assert!(checked.ends_with("lower: passed\nverify: passed\n"));
+    ws.passes("build commit.mb --unified --out o");
+    let honest = ws.passes(&format!("run commit.mb --unified {seed}"));
+    assert!(honest.ends_with("  verify B: PASS\n  verify: PASS\n"));
+    assert_eq!(ws.passes(&format!("run o/Commit --unified {seed}")), honest);
+
+    ws.write("commit.mb", &COMMIT.replace("P - G", "P - 2 * G"));
+    ws.passes("build commit.mb --unified --out p");
+    let reason = "a hash input is the identity point, which `sec1_compressed` cannot encode";
+    let rejected = format!("`B_step_t_0` rejected: {reason}");
+    for (root, at) in [
+        ("commit.mb", "--> commit.mb:8:41\n"),
+        ("p/Commit", "(`commit.mb` line 8)\n"),
+    ] {
+        let out = ws.run(&format!("run {root} --unified {seed}"));
+        assert_eq!(out.status.code(), Some(1), "{root}: {}", text(&out));
+        let errors = String::from_utf8(out.stderr).unwrap();
+        for text in ["M0903", &rejected, at] {
+            assert!(errors.contains(text), "{root}: {text}: {errors}");
+        }
+    }
+}
+
 #[test]
 fn a_sampled_input_of_fixed_width_is_shown_as_a_literal() {
     let ws = Workspace::new("sampled-bytes");
@@ -1837,7 +1879,7 @@ const GOALS: &str = "
 
     goal secrecy Prover.x;
     goal soundness Verifier accepts => knows Prover.x;
-    goal agreement Verifier accepts with Prover on { X, R, c, hash };
+    goal agreement Verifier accepts with Prover on { X, R, c, Bool };
 }
 ";
 
@@ -1846,9 +1888,9 @@ fn schnorr_with_goals() -> String {
         .strip_suffix("}\n")
         .expect("the end of the protocol");
     let body = body
-        .replace("let s =", "let hash =")
-        .replace("Verifier: s;", "Verifier: hash;")
-        .replace("assert s *", "assert hash *");
+        .replace("let s =", "let Bool =")
+        .replace("Verifier: s;", "Verifier: Bool;")
+        .replace("assert s *", "assert Bool *");
     format!("{body}{GOALS}")
 }
 
@@ -1876,7 +1918,7 @@ fn c124_goals_change_no_run_and_a_build_records_them() {
     for recorded in [
         "\"kind\": \"secrecy\", \"roles\": [\"Prover\"], \"vars\": [\"x\"]",
         "\"kind\": \"soundness\", \"roles\": [\"Verifier\", \"Prover\"], \"vars\": [\"x\"]",
-        "\"vars\": [\"X\", \"R\", \"c\", \"hash\"], \"injective\": true",
+        "\"vars\": [\"X\", \"R\", \"c\", \"Bool\"], \"injective\": true",
         "\"role\": \"Verifier\", \"sessions\": 2",
         "\"network\": \"active\", \"passive\": false",
         "\"owner\": \"Prover\", \"var\": \"X\", \"after_step\": null",
@@ -3128,6 +3170,56 @@ fn c15_only_a_complete_enumeration_is_exhaustive() {
         assert!(stdout.contains(&format!("incomplete: property small_cap ({reason})\n")));
         assert!(!stdout.contains("ok: small_cap"), "{stdout}");
     }
+}
+
+#[test]
+fn c17_quota_passes_its_test_and_its_property_for_every_input() {
+    let ws = Workspace::new("c17");
+    let source = example("quota.mb");
+    ws.write("q.mb", &source);
+    let transcript =
+        "protocol Quota\n  [request] Desk -> Client send granted: 01\n  verify Client: PASS\n";
+    let ran = ws.passes("run q.mb --unified");
+    assert!(ran.ends_with(transcript), "{ran}");
+    ws.passes("build q.mb --unified --out built");
+    assert_eq!(ws.passes("run built/Quota --unified"), transcript);
+    let summary = "summary: 1 test(s) passed, 0 failed; 1 of 1 property(s) exhaustive";
+    for engine in ["", " --interpreter"] {
+        let passed = ws.passes(&format!("test q.mb --unified --contracts{engine}"));
+        assert!(passed.contains("ok: last available slot"), "{passed}");
+        assert!(passed.contains("ok: limit (all 256 case(s) of `used: u8`)\n"));
+        assert!(passed.contains(summary), "{passed}");
+    }
+    ws.write("q.mb", &source.replace("return used < 2;", "return true;"));
+    for contracts in ["", " --contracts"] {
+        let failed = ws.run(&format!("test q.mb --unified{contracts}"));
+        assert_eq!(failed.status.code(), Some(1));
+        let stdout = String::from_utf8(failed.stdout).unwrap();
+        assert!(stdout.contains("for used = 2,"), "{stdout}");
+    }
+}
+
+#[test]
+fn y12_a_run_names_the_counter_that_is_at_its_maximum() {
+    let ws = Workspace::new("counter");
+    let source = |first: &str| {
+        format!(
+            "protocol P {{\n    role A {{\n        state public n: Counter = {first};\n    }}\n    role B {{}}\n\
+             \n    step s {{\n        A {{\n            set n = n + 1;\n        }}\n        A -> B: n;\n    }}\n}}\n"
+        )
+    };
+    ws.write("p.mb", &source("257"));
+    let transcript = "protocol P\n  [s] A -> B send n: 0000000000000102\n";
+    assert_eq!(ws.passes("run p.mb --unified"), transcript);
+    ws.passes("build p.mb --unified --out built");
+    assert_eq!(ws.passes("run built/P --unified"), transcript);
+    ws.write("p.mb", &source("18446744073709551615"));
+    let failure = ws.fails("run p.mb --unified", 1);
+    assert!(
+        failure.contains("`A_step_s_0` rejected: a `Counter` is at its maximum"),
+        "{failure}"
+    );
+    assert!(failure.contains("p.mb:9:21"), "{failure}");
 }
 
 #[test]

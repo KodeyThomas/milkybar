@@ -7,6 +7,7 @@ use milkybar_core::runtime::Fault;
 use milkybar_host::report::wire_line;
 use milkybar_lang::contract::source_name;
 use milkybar_lang::ir::Blame;
+use milkybar_lang::preview::{counter::is_increment, encodes_operand};
 use milkybar_lang::value::Value;
 use milkybar_lang::{Span, U256};
 use milkybar_lower::{Manifest, RejectTag, source_trap};
@@ -161,14 +162,20 @@ impl Cause {
             Self::Rejected { call, tag } => {
                 let symbol = &call.symbol;
                 let unencodable = runnable.unencodable.get(&(symbol.as_str(), tag.tag));
-                if let Some(&message) = unencodable.filter(|_| tag.function == *symbol) {
-                    let var = &schedule.messages[message].var;
+                let unencodable = unencodable.filter(|_| tag.function == *symbol);
+                let sent = unencodable.map(|&id| format!("`{}`", schedule.messages[id].var));
+                let hashed = || encodes_operand(&tag.function).then(|| "a hash input".into());
+                if let Some(what) = sent.or_else(hashed) {
                     let encoding = schedule.backend.profile.encoding.spec().name;
                     let message = format!(
-                        "`{symbol}` rejected: `{var}` is the identity point, which `{encoding}` \
+                        "`{symbol}` rejected: {what} is the identity point, which `{encoding}` \
                          cannot encode"
                     );
                     return (Status::Failed, codes::UNENCODABLE, message);
+                }
+                if is_increment(&tag.function) {
+                    let message = format!("`{symbol}` rejected: a `Counter` is at its maximum");
+                    return (Status::Failed, codes::ENTRY_REJECTED, message);
                 }
                 let function = source_name(&tag.function);
                 let what = match tag.blame.map(Blame::clause) {

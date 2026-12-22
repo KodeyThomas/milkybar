@@ -431,14 +431,14 @@ fn a_root_that_does_not_check_gets_no_verdict() {
 
 #[test]
 fn a_reserved_name_is_printed_as_it_is_written() {
-    let source = login("let R =", "let hash =")
-        .replace("Verifier: R;", "Verifier: hash;")
-        .replace("== R +", "== hash +")
-        .replace("{ X, R, c, s }", "{ X, hash, c, s }");
+    let source = login("let R =", "let Bool =")
+        .replace("Verifier: R;", "Verifier: Bool;")
+        .replace("== R +", "== Bool +")
+        .replace("{ X, R, c, s }", "{ X, Bool, c, s }");
     for extra in [&[][..], &["--json"], &["--engine", "both"]] {
         let scan = Scan::unified(&source, extra);
         assert_eq!(scan.code, Some(2), "{extra:?}: {}", scan.stderr);
-        assert!(scan.stdout.contains("{X, hash, c, s}"), "{}", scan.stdout);
+        assert!(scan.stdout.contains("{X, Bool, c, s}"), "{}", scan.stdout);
         assert!(!scan.stdout.contains('$'), "{}", scan.stdout);
     }
 }
@@ -450,6 +450,13 @@ fn c113_c114_the_converted_shapes_keep_their_verdicts() {
         ("docs/corrupt_goal.mb", &["VACUOUS"], 0),
         ("docs/unsupported_goals.mb", &["UNSUPPORTED"; 2], 3),
         ("corpus/vacuous_empty_verify.mb", &["VIOLATED"], 2),
+        ("corpus/vacuous_verify_tautology.mb", &["VIOLATED"], 2),
+        (
+            "corpus/vacuous_verify_commuted_tautology.mb",
+            &["VIOLATED"],
+            2,
+        ),
+        ("docs/vacuous_verify.mb", &["VIOLATED"], 2),
         ("corpus/vacuous_corrupt_goal.mb", &["VACUOUS"; 2], 0),
     ] {
         let file = format!("examples/{file}");

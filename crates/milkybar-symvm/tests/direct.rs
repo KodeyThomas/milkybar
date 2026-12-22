@@ -16,7 +16,9 @@ use milkybar_proto::plan::{self, Program};
 use milkybar_symvm::summary::summarize;
 use milkybar_vm::Profile;
 
-const DIRECTORIES: [&str; 6] = ["goals", "corpus", "docs", "heldout", "bytes", "checks"];
+const DIRECTORIES: [&str; 7] = [
+    "goals", "corpus", "docs", "heldout", "bytes", "checks", "state",
+];
 
 const SECP256K1: &str = r#"protocol Secp {
   group G = Secp256k1 encoding sec1_compressed hash sha256;
@@ -191,8 +193,8 @@ fn a_unified_program_decides_what_its_generated_text_decides() {
             .count()
     };
     let (lifted, run) = (without(|l| &l.gap), without(|l| &l.run_gap));
-    assert!(lifted >= 40, "only {lifted} summaries without a gap");
-    assert!(run >= 35, "only {run} protocols whose runs have no gap");
+    assert!(lifted >= 170, "only {lifted} summaries without a gap");
+    assert!(run >= 155, "only {run} protocols whose runs have no gap");
     let secp = subjects.iter().find(|s| s.name == "secp256k1").unwrap();
     assert_eq!(secp.direct.run_gap, None);
 }

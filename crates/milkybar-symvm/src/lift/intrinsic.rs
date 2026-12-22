@@ -52,7 +52,7 @@ impl Rule {
             ("hash.mbg_item_point", _) => Self::Item(2),
             ("hash.mb_item_bytes", _) => Self::Item(3),
             ("hash.mb_hash_bytes", _) => Self::Hash { scalar: false },
-            ("hash.mb_hash_scalar", _) => Self::Hash { scalar: true },
+            ("hash.mb_hash_scalar" | "hash.digest_scalar", _) => Self::Hash { scalar: true },
             ("hash.sha256_msg", _) => Self::Digest,
             ("draw.mb_scalar_from_wide" | "draw.draw", _) => Self::Wide,
             ("group.mbg_eq", _) => Self::PointEq,

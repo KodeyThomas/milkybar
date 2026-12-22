@@ -1,8 +1,13 @@
+use std::collections::HashMap;
+
 use milkybar_core::ast::{GroupDecl, Ident};
 use milkybar_lang::ast::{Block, Contract, FuncDef, Generics, Stmt};
-use milkybar_lang::preview::{Action, Curve, Declaration, Local, SetupItem, is_misplaced_draw};
+use milkybar_lang::preview::{
+    Action, Curve, Declaration, Local, SetupItem, encodes_operand, is_misplaced_draw,
+};
+use milkybar_lang::visit::expr_children;
 use milkybar_lang::{Span, ir};
-use milkybar_lower::{EntryShape, LowerError, Lowerer};
+use milkybar_lower::{EntryShape, LowerError, Lowerer, Manifest};
 use milkybar_vm::Profile;
 
 use super::{At, Direct, bytes};
@@ -34,21 +39,10 @@ impl Direct<'_> {
                 })
             })
             .collect();
-        let asserts = (artifacts.all().flat_map(|set| &set.entries))
-            .flat_map(|entry| {
-                let own = entry.rejection_tags.iter();
-                own.filter(|tag| tag.function == entry.symbol).map(|tag| {
-                    let site = self.site(&entry.symbol, tag.span);
-                    AssertSite {
-                        entry: entry.symbol.clone(),
-                        line: 0,
-                        span: at(site.span),
-                        kind: site.kind,
-                        secret: self.secret_checks.contains(&tag.span),
-                    }
-                })
-            })
-            .collect();
+        let mut asserts = Vec::new();
+        for entry in artifacts.all().flat_map(|set| &set.entries) {
+            asserts.extend(self.asserts(entry)?);
+        }
         Ok(Generated {
             protocol: self.protocol.clone(),
             roles: self.roles.clone(),
@@ -61,7 +55,7 @@ impl Direct<'_> {
             libraries: String::new(),
             source: String::new(),
             source_map: Vec::new(),
-            bytes_capacity: 1,
+            bytes_capacity: self.bytes_capacity,
             backend: self.backend,
             curve: declared_curve(self.backend, &groups).map_err(|d| d.message)?,
             threat: self.recorded.threat.clone(),
@@ -69,6 +63,84 @@ impl Direct<'_> {
             primitives: Vec::new(),
             psks: Vec::new(),
         })
+    }
+}
+
+/// The functions whose assertions a statement of `entry` evaluates, in that order.
+fn rejecting<'a>(stmt: &'a ir::Stmt, entry: &'a str, found: &mut Vec<&'a str>) {
+    match stmt {
+        ir::Stmt::Let { value, .. }
+        | ir::Stmt::Assign { value, .. }
+        | ir::Stmt::Call(value)
+        | ir::Stmt::Return {
+            value: Some(value), ..
+        } => encoding(value, found),
+        ir::Stmt::Assert { cond, .. } => {
+            encoding(cond, found);
+            found.push(entry);
+        }
+        ir::Stmt::Block(block) | ir::Stmt::For { body: block, .. } => {
+            for stmt in &block.stmts {
+                rejecting(stmt, entry, found);
+            }
+        }
+        ir::Stmt::If {
+            cond, then, els, ..
+        } => {
+            encoding(cond, found);
+            for stmt in then.stmts.iter().chain(els.as_deref()) {
+                rejecting(stmt, entry, found);
+            }
+        }
+        ir::Stmt::Return { value: None, .. } => {}
+    }
+}
+
+fn encoding<'a>(e: &'a ir::Expr, found: &mut Vec<&'a str>) {
+    for operand in expr_children(e) {
+        encoding(operand, found);
+    }
+    if let ir::Expr::Call { name, .. } = e
+        && encodes_operand(name)
+    {
+        found.push(name);
+    }
+}
+
+impl Direct<'_> {
+    fn asserts(&self, entry: &Manifest) -> Result<Vec<AssertSite>, String> {
+        let symbol = &entry.symbol;
+        let function = self.program.function(symbol).ok_or("an entry is missing")?;
+        let mut rejecting_functions = Vec::new();
+        for stmt in &function.body.stmts {
+            rejecting(stmt, symbol, &mut rejecting_functions);
+        }
+        let mut used = HashMap::new();
+        let sites = rejecting_functions.into_iter().map(|function| {
+            let nth = used.entry(function).or_insert(0);
+            let mut tags = (entry.rejection_tags.iter()).filter(|tag| tag.function == function);
+            let tag = tags.nth(*nth).ok_or("an assertion has no tag")?;
+            *nth += 1;
+            let site = self.site(symbol, tag.span);
+            Ok(AssertSite {
+                entry: symbol.clone(),
+                function: function.to_string(),
+                tag: tag.tag,
+                line: 0,
+                span: at(site.span),
+                kind: site.kind,
+                secret: self.secret_checks.contains(&tag.span),
+            })
+        });
+        let sites = sites.collect::<Result<Vec<_>, String>>()?;
+        let of_the_entry = |function: &str| function == symbol;
+        let tags = (entry.rejection_tags.iter()).filter(|tag| of_the_entry(&tag.function));
+        let own = sites.iter().filter(|site| of_the_entry(&site.function));
+        if own.count() == tags.count() {
+            Ok(sites)
+        } else {
+            Err("a tag has no assertion".into())
+        }
     }
 }
 

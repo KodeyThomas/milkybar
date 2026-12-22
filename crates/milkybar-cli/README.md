@@ -288,8 +288,9 @@ flag selects the frontend once; a rejected root is never retried as a legacy fil
 `examples/unified` holds a one-file and a two-file root, `transfer.mb`, which sends
 integers, `checkout.mb`, which sends structures and arrays, `shares.mb`, which computes
 in a prime field, `small_cap.mb`, which states a property, `raffle.mb`, whose roles
-draw random values and import each other's public ones, and `quorum.mb`, whose role and
-test call a function of the standard library.
+draw random values and import each other's public ones, `quorum.mb`, whose role and
+test call a function of the standard library, and `quota.mb`, whose role keeps a count for
+later sessions.
 
 ```sh
 milkybar check examples/unified/approval.mb --unified --all --profile default
@@ -511,7 +512,18 @@ fn first_two(a: u8, b: u8) -> Vec<u8, 2> {
 `xs[i]` and `xs[i] = v;` trap from the length on. A `Vec` and its length have one label, so a
 secret one cannot be indexed (`L0403`) or passed to `push` or `get` (`L0402`). `len` takes no `Vec`.
 
-A role has no persistent fields yet. `state` and `set` are `unsupported`.
+`state public name: type = value;` or `state secret ..` in the body of a role declares a
+persistent field, which keeps its value for the next session. `set name = value;` changes it in a
+step, also inside an `if`, and `set name[i] = value;` changes one element. Later reads see the new
+value, and it commits when the entry ends. An entry that rejects changes nothing. One entry can
+`set` a field once on each path (`M0226`). A public field takes public values, another role cannot
+import a field with `knows` (`M0225`), and no field keeps a nonce (`M0502`). `run` runs one session.
+
+`Counter` is a number below 2^64 for such a field, and needs no `group` line. It has `c + 1`, which
+rejects the entry at the maximum, the comparisons with another `Counter` and `be_bytes(c)`, its
+eight bytes as a `Bytes<8>`. A literal beside a `Counter` is one, and any other operation is
+`M0227`. A module function takes no `Counter`. An order such as `c < d` over a `state secret` one
+is refused before it runs (`L0405`), because its time depends on the secret.
 
 `bytes` is a buffer of any length, for functions, tests and constants: `b"\x01ab"`, `b[i]`,
 `b[lo..hi]`, `a + b`, `len(b)`, `==` and `b[i] = v;`. An index or a slice out of bounds traps.
@@ -542,7 +554,7 @@ Any other type is `unsupported` and named at its site. The parameters and result
 `pub fn` that is built or checked with `--all` must also have an entry layout, which a field,
 a `bytes`, a struct or `Bytes<N>` parameter and an array of anything but `u8` do not.
 
-The body of a role holds `let`, `secret`, `public` and `nonce` bindings and
+The body of a role holds `let`, `secret`, `public`, `nonce` and `state` bindings and
 `knows Role.name;` imports, which run once before the steps. `random(T)` is the complete
 initializer of such a binding, there or in a role's part of a step, and draws a `bool`, an
 integer of at most 512 bits, a value of a `field`, a `Bytes<N>` or `[u8; N]` of 1 to 64 bytes or a distinct type of one of
@@ -580,7 +592,23 @@ encoding and the hash are required. All lines of a protocol name the same curve.
 | `Secp256k1` | 48 bytes | 32 bytes, big-endian | 33 bytes, `02` or `03` then x |
 
 The identity of `Secp256k1` has no encoding. A role that would send it is rejected at the send
-with `M0903`, and none of the messages in that entry is sent.
+with `M0903`, and none of the messages in that entry is sent. Hashing it is rejected the same way,
+at the operand.
+
+`hash` gives a `Bytes<32>` and `hash_scalar` a `Scalar`:
+
+```text
+let c = hash("commit-v1", choice, blind);
+let e = hash_scalar("challenge", R, X, m);
+```
+
+The first argument is the tag, a string that is not empty. The others are values of type `Scalar`,
+`Point` or `Bytes<N>`. Anything else is `M0404`: convert a value of another type first. The digest
+is SHA-256 over the tag and the framed operands, as in the legacy language, and depends on the
+`group` line. A protocol without a group writes `hash H = sha256;` in its place and has no
+`hash_scalar` (`M0201`). With that line `H.hash(..)` is the same as `hash(..)`. A function can call
+`hash` and uses the suite of the protocol that calls it. A test, a property or a contract that
+reaches such a function is `L0464`, and a `pub fn` that does cannot be built by itself.
 
 Steps are optional, and `verify Role {}` accepts whenever the role reaches it. A `verify`
 block without a role checks the final values of several roles, secrets included, after every
@@ -603,10 +631,12 @@ reveal Alice -> Bob: a;
 `secrecy` decides for every sent value whether it needs that word, by
 [rules E3, K1 and K2](../../docs/single-language/SPEC.md#labels-in-sequential-protocols). The
 product of a scalar with a generator does not, and neither does the sum of a secret scalar and a
-`nonce`. A nonce is one draw and hides one value. Any other value depends on everything it was
+`nonce`, or a hash of a secret that also has a `nonce` as an operand, by its name. A nonce is one
+draw and hides one value. Any other value depends on everything it was
 computed from, the conditions around an assignment included. A leaked secret, a second use of a
 nonce, a `reveal` that opens a hidden value and a misplaced draw are the errors `M0501` to
-`M0504`. A product with a secret scalar that is not a draw (`M0506`) and a needless `reveal`
+`M0504`. A product with a secret scalar that is not a draw (`M0506`), a hash of a secret without a
+nonce (`M0507`), a commitment opened without its secret (`M0508`) and a needless `reveal`
 (`M0509`) are warnings and stop nothing. `milkybar explain CODE` describes each one. In a role,
 a branch, an index or a trap that depends on a secret is an error too, such as `L0427` for `inv`
 of a secret that is not a draw. An `assert` may read a secret, since its outcome is public. This covers
@@ -701,8 +731,9 @@ The errors `M0501` to `M0505`, and other secret flows in the generated code, do 
 header counts them, and the attack that they permit is found and replayed. After any other error
 of `check`, `scan` prints the diagnostics, gives no verdict and exits 1.
 
-The engines read scalars, points, `Bytes<N>`, `bool` and the operations on them. If the protocol
-uses anything else, such as an integer, `!`, `if` or a mutable variable, every goal is `UNSUPPORTED`
+The engines read scalars, points, `Bytes<N>`, `Counter`, `bool`, the operations on them, their hashes
+and persistent fields of these types. If the protocol uses anything else, such as an integer, `!`,
+`if` or a mutable variable, every goal is `UNSUPPORTED`
 and the reason names the first such construct
 ([K2](../../docs/single-language/SPEC.md#codes-for-the-label-checks)):
 

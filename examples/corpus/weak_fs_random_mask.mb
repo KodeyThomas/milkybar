@@ -27,7 +27,7 @@ protocol WeakFsRandomMask {
             let c = hash_scalar("hpr", X) + r;
             let s = k + c * x;
         }
-        Prover -> Verifier: R, s, r;
+        Prover -> Verifier: R; Prover -> Verifier: s; Prover -> Verifier: r;
     }
 
     verify Verifier {

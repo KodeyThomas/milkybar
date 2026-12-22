@@ -18,6 +18,9 @@ is its serialisation); `Artifacts` holds the lowered roles. For a unified
 program both come from `Program::for_replay`, which lowers its roles directly.
 Its record has no generated text, and its names are those of the engine input,
 so that a trace of the attack engine finds its draws, messages and values.
+`Generated::asserts` lists the assertions of an entry in the order in which it
+evaluates them. A hashed point of Secp256k1 is checked in a function of its own,
+so each site names the function and the tag with which it rejects.
 
 ## Sessions
 

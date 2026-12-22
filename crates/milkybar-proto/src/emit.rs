@@ -54,8 +54,12 @@ impl Out {
             _ => format!("    assert({cond});"),
         };
         self.spanned(span, |out| out.line(line));
+        let before = self.asserts.last().filter(|site| site.entry == self.entry);
+        let tag = before.map_or(1, |site| site.tag + 1);
         self.asserts.push(AssertSite {
             entry: self.entry.clone(),
+            function: self.entry.clone(),
+            tag,
             line: self.lines,
             span,
             kind,

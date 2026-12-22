@@ -3,6 +3,7 @@
 
 import "../ed25519.mb" as ed;
 import "../mb_ristretto255.mb" as g;
+import "../mb_wire.mb" as wire;
 import "../prims.mb" as prims;
 
 pub field Scalar = 0x1000000000000000000000000000000014DEF9DEA2F79CD65812631A5CF5D3EDu256;
@@ -111,6 +112,23 @@ pub fn decode_scalar(b: [u8; 32]) -> DecodedScalar {
     return DecodedScalar { ok: r.ok, v: r.v };
 }
 
+// The framed operands of `hash` and `hash_scalar`, which `payload` joins in order.
+pub fn scalar_item(k: Scalar) -> bytes {
+    return g::mb_item_scalar(to_u256(k));
+}
+
+pub fn point_item(p: Point) -> bytes {
+    return g::mbg_item_point(p.at);
+}
+
+pub fn digest(tag: bytes, payload: bytes) -> [u8; 32] {
+    return g::mb_hash_bytes(tag, payload);
+}
+
+pub fn digest_scalar(tag: bytes, payload: bytes) -> Scalar {
+    return Scalar::reduce(g::mb_hash_scalar(tag, payload));
+}
+
 // ---- self-tests ----
 
 test "the group laws hold on small multiples" {
@@ -163,4 +181,10 @@ test "a further generator depends on its line and its name" {
     assert(equal(derive(0u64, b"G"), GENERATOR));
     assert(!equal(derive(1u64, b"H"), derive(2u64, b"H")));
     assert(!equal(derive(1u64, b"H"), derive(1u64, b"K")));
+}
+
+test "a digest frames its operands under the domain of the group" {
+    let payload = scalar_item(1) + point_item(GENERATOR);
+    assert(wire::mb_bytes32(digest(b"vector-v1", payload)) == b"\x89\x0f\xb3\x81\x4d\x34\x68\x26\xae\x4b\x66\x84\x0c\x42\xd4\x74\xd8\x9a\x3f\x42\xb5\x99\xa4\xe0\xa7\x19\x63\xce\x1e\x38\x17\x71");
+    assert(wire::mb_bytes32(g::mbg_scalar_encode(to_u256(digest_scalar(b"vector-v1", payload)))) == b"\xc3\xcd\x7e\xe9\xea\xd1\xd0\xb0\xe1\xa3\xad\xd6\x49\xff\x2e\xed\x91\xf8\x0b\xe5\x7e\xdf\x47\x1b\x74\x71\x0d\x53\x4a\x0a\x54\x03");
 }

@@ -444,7 +444,7 @@ fn summary_overwritable_imports_are_not_pinned() {
     let src = std::fs::read_to_string(path).unwrap();
     let (proto, summary) = summarized_src(&src);
     assert!(tag_rule(&proto, &summary).vm.is_some());
-    let overwritten = src.replace("choice, blind;", "choice, blind, commitment;");
+    let overwritten = src.replace("Bob: blind;", "Bob: blind; Alice -> Bob: commitment;");
     assert_ne!(overwritten, src);
     let (proto, summary) = summarized_src(&overwritten);
     let r = tag_rule(&proto, &summary);

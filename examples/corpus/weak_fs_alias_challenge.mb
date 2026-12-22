@@ -27,7 +27,7 @@ protocol WeakFsAliasChallenge {
             let c = c0;
             let s = k + c * x;
         }
-        Prover -> Verifier: R, s;
+        Prover -> Verifier: R; Prover -> Verifier: s;
     }
 
     verify Verifier {

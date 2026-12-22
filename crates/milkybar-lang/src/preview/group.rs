@@ -10,7 +10,7 @@ use crate::{InterpOptions, U256, call_function, codes, ir};
 pub(super) const DIRECTORY: &str = "std/groups/";
 
 const DERIVED: &str = "generator::";
-const HASH: &str = "sha256";
+pub(super) const HASH: &str = "sha256";
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Curve {
@@ -123,9 +123,8 @@ pub fn member(name: &str) -> Option<&str> {
 }
 
 pub fn without_module(text: &str) -> String {
-    (Curve::ALL.into_iter()).fold(text.to_string(), |text, curve| {
-        text.replace(&curve.item(""), "")
-    })
+    let text = text.replace(&format!("{}::", super::counter::MODULE), "");
+    (Curve::ALL.into_iter()).fold(text, |text, curve| text.replace(&curve.item(""), ""))
 }
 
 pub(super) fn name_as_written(error: &mut Diagnostic) {

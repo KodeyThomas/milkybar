@@ -5,8 +5,9 @@ use milkybar_lang::integer::Integer;
 use milkybar_lang::ir::{Expr, Label, Place, Program, Stmt, UnOp};
 use milkybar_lang::span::Span;
 use milkybar_lang::value::Value;
+use milkybar_lang::visit::expr_children;
 use milkybar_lang::{SourceMap, Type, U256, Wide};
-use milkybar_lower::{ArgLayout, ArgSpec, Lowered, WORD_BYTES, expr_children};
+use milkybar_lower::{ArgLayout, ArgSpec, Lowered, WORD_BYTES};
 use milkybar_vm::{Event, Observer, Outcome, Profile, U256 as Word};
 
 use crate::lower::{Parsed, function_at, hex_of, parse_arg};

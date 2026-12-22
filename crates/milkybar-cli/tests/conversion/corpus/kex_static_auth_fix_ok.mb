@@ -1,0 +1,98 @@
+// Ground truth (derived by hand):
+//   Authenticated key exchange fixing unauthenticated ephemeral DH and unknown-key-share:
+//   static long-term keys A = a*G, B = b*G are pre-distributed via knows; static-static
+//   DH gives authenticated base key K_a = Hscalar("ak-key", a*B) = K_b = Hscalar("ak-key",
+//   b*A); fresh ephemerals EA = ea*G, EB = eb*G are exchanged.
+//   Key confirmation tags are role/domain separated and bind both ephemerals and the
+//   authenticated static key:
+//   tag_a = H("ak-from-alice", EA, EB, K_a) (Alice->Bob), Bob checks it; then
+//   tag_b = H("ak-from-bob", EA, EB, tag_a, K_b) (Bob->Alice), Alice checks it.
+//   Finally the session key S = Hscalar("ak-session", ea*EB, K_a) = Hscalar("ak-session",
+//   eb*EA, K_b) combines fresh ephemeral DH with the authenticated static key.
+//   Expected verdict — secrecy a, b, K_a, K_b, S_a, S_b: HOLDS. Scalar secrets are never
+//     sent; points and keyed hashes do not expose DH products, static keys, or session keys
+//     in the generic group + random-oracle model.
+//   Expected verdict — agreement Alice accepts with Bob on { EA, EB, tag_a, tag_b }: HOLDS.
+//     Alice checks tag_b against K_a bound to EA, EB, tag_a; tampering EA/EB/tag_a/tag_b
+//     fails an assert and tags cannot be forged without K.
+//   Expected verdict — agreement Bob accepts with Alice on { EA, EB, tag_a }: HOLDS. Bob
+//     checks tag_a against K_b bound to EA, EB; any tamper fails an assert (tag_b is
+//     deliberately excluded from Bob's goal because it is Bob's own final message).
+//   Threat: single active session; 4^4 = 256 configurations exhaustive.
+// Expected engine: check accepts (reveal warnings allowed); secrecy HOLDS (x6);
+//   both agreements HOLDS.
+protocol KexStaticAuthFix {
+    group G = Ristretto255;
+
+    role Alice {
+        secret a = random(Scalar);
+        public A = a * G;
+        knows Bob.B;
+    }
+
+    role Bob {
+        secret b = random(Scalar);
+        public B = b * G;
+        knows Alice.A;
+    }
+
+    step exchange {
+        Alice {
+            nonce ea = random(Scalar);
+            let EA = ea * G;
+        }
+        Bob {
+            nonce eb = random(Scalar);
+            let EB = eb * G;
+        }
+        Alice -> Bob: EA;
+        Bob -> Alice: EB;
+    }
+
+    step static_key {
+        Alice { let K_a = hash_scalar("ak-key", a * B); }
+        Bob { let K_b = hash_scalar("ak-key", b * A); }
+    }
+
+    step mac_a {
+        Alice { let tag_a = hash("ak-from-alice", EA, EB, K_a); }
+        reveal Alice -> Bob: tag_a;
+    }
+
+    step mac_b {
+        Bob {
+            assert tag_a == hash("ak-from-alice", EA, EB, K_b);
+            let tag_b = hash("ak-from-bob", EA, EB, tag_a, K_b);
+        }
+        reveal Bob -> Alice: tag_b;
+    }
+
+    step finish {
+        Alice {
+            assert tag_b == hash("ak-from-bob", EA, EB, tag_a, K_a);
+            let S_a = hash_scalar("ak-session", ea * EB, K_a);
+        }
+        Bob {
+            let S_b = hash_scalar("ak-session", eb * EA, K_b);
+        }
+    }
+
+    verify Alice {
+        assert tag_b == hash("ak-from-bob", EA, EB, tag_a, K_a);
+    }
+
+    verify Bob {
+        assert tag_a == hash("ak-from-alice", EA, EB, K_b);
+    }
+
+    threat { sessions Alice = 1, Bob = 1; network active; }
+
+    goal secrecy Alice.a;
+    goal secrecy Bob.b;
+    goal secrecy Alice.K_a;
+    goal secrecy Bob.K_b;
+    goal secrecy Alice.S_a;
+    goal secrecy Bob.S_b;
+    goal agreement Alice accepts with Bob on { EA, EB, tag_a, tag_b };
+    goal agreement Bob accepts with Alice on { EA, EB, tag_a };
+}

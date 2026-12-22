@@ -130,6 +130,28 @@ fn k2_a_draw_that_the_engine_takes_for_bytes_is_named() {
 }
 
 #[test]
+fn k2_a_persistent_field_is_named_unless_the_engine_holds_it() {
+    let source = |block: &str| {
+        let field = "state public n: Counter = 0; state public s: Scalar = 1;";
+        protocol(field, block, "", "goal secrecy A.x;")
+    };
+    let exact = "set n = n + 1; let b = be_bytes(n); let c = n < 3; let d = hash(\"t\", n);";
+    names(&source(exact), &[]);
+    names(&source("{ set s = s + 1; }"), &[]);
+    let set = "set n = n + 1";
+    let choice = format!("if on {{ {set}; }}");
+    names(
+        &source(&choice),
+        &[("`if`", &choice), ("this `set` of `n`", set)],
+    );
+    let byte = "state public u: u8 = 1";
+    names(
+        &protocol(&format!("{byte};"), "", "", ""),
+        &[("the persistent field `u`", byte), ("an integer", "1")],
+    );
+}
+
+#[test]
 fn k2_a_draw_inside_a_statement_is_named() {
     let draw = ("a draw inside a statement", "random(Scalar)");
     let block = "let r = random(Scalar); assert r != x;";
@@ -351,9 +373,10 @@ fn a_program_of_engine_constructs_has_no_unrepresented_one() {
         "let v = x == 1; let w = v != on; let u = true == false; assert u == w;",
         "let v = b\"abcd\"; let w = v[0..2] ++ TAG; assert w != v; let u = front(v) == TAG;",
         "{ let v = x; { let v = v + 1; assert v != x; } assert v == x; } assert on;",
+        "let v = hash(\"t\", x, G, b\"ab\"); let w = hash_scalar(\"c\", v, v[0..2]); let u = w * G;",
         "let v = twice(on); let w = same(x) + 1; let u = same(G); is(on); assert is(v);",
         "let v = released(x == 1); let w = guarded(on);",
-        "secret s = x + 1; nonce k = random(Scalar); public Y = k * G; let hash = s + k;",
+        "secret s = x + 1; nonce k = random(Scalar); public Y = k * G; let Bool = s + k;",
     ] {
         let source = protocol("knows B.X;", block, "assert X != G;", "goal secrecy A.x;");
         names(&source, &[]);

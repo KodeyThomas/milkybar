@@ -21,6 +21,8 @@ pub enum BindingKind {
 pub enum Declaration<S = ir::Stmt, T = Type> {
     Value {
         kind: BindingKind,
+        /// Whether it is a `state` field, whose value the next session starts with.
+        persistent: bool,
         name_span: Span,
         /// Where the type is written, if it is. The statement holds the type itself.
         annotation: Option<Span>,
@@ -28,6 +30,7 @@ pub enum Declaration<S = ir::Stmt, T = Type> {
     },
     Draw {
         kind: BindingKind,
+        persistent: bool,
         name: String,
         name_span: Span,
         annotation: Option<(T, Span)>,
@@ -46,6 +49,14 @@ pub enum SetupItem<S = ir::Stmt, T = Type> {
         span: Span,
         extent: Span,
     },
+}
+
+impl<S, T> Declaration<S, T> {
+    pub fn is_persistent(&self) -> bool {
+        match self {
+            Self::Value { persistent, .. } | Self::Draw { persistent, .. } => *persistent,
+        }
+    }
 }
 
 /// How many bytes `random(ty)` takes from the random stream, or none if `ty` cannot be drawn.

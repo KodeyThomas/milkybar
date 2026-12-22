@@ -5,12 +5,19 @@ use std::fs;
 use std::path::Path;
 
 use common::repo_root;
+use milkybar_lang::module::std_file;
 use milkybar_proto::plan::compile;
 
 const PAGE: &str = "10a-conformance.md";
 
 const REFUSED: &[(&str, &str, &str, &str)] = &[
-    ("Rational numbers", "fn f(", "x: Rational<i8>", ") {}"),
+    (
+        "Rational numbers",
+        "import \"std/rational.mb\" as rational; protocol P { \
+         role A { let x = rational::Rational::new(1i8, 2); } role B {} step s { ",
+        "A -> B: x;",
+        " } }",
+    ),
     (
         "Vectors and matrices",
         "fn f(",
@@ -24,9 +31,9 @@ const REFUSED: &[(&str, &str, &str, &str)] = &[
         "",
     ),
     (
-        "State and effects",
+        "Role helpers",
         "protocol P { role A { ",
-        "state public count: u64 = 0;",
+        "fn next() -> u64 effects(state) { return 1; }",
         " } role B {} }",
     ),
     (
@@ -48,12 +55,6 @@ const REFUSED: &[(&str, &str, &str, &str)] = &[
         " }",
     ),
     ("Helpers", "fn f(", "x: Scalar", ") {}"),
-    (
-        "Hash",
-        "protocol P { ",
-        "hash H = sha256;",
-        " role A {} role B {} }",
-    ),
     (
         "Symmetric",
         "protocol P { ",
@@ -227,7 +228,9 @@ fn what_a_case_waits_for_is_still_refused() {
     for &(name, before, construct, after) in REFUSED {
         let source = format!("{before}{construct}{after}");
         let result = compile("main.mb", |path| {
-            (path == "main.mb").then(|| source.clone())
+            (path == "main.mb")
+                .then(|| source.clone())
+                .or_else(|| std_file(path))
         });
         let Err(rejected) = result else {
             panic!("{name} is accepted; cover its cases as {PAGE} describes: {source}")

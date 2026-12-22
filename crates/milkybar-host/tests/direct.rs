@@ -74,18 +74,18 @@ fn an_attack_on_a_unified_example_replays_on_its_own_roles() {
 }
 
 const ECHO: &str = "protocol Echo {
-    group hash = Ristretto255;
-    role String { secret x = random(Scalar); public random = x * hash; }
+    group Bool = Ristretto255;
+    role String { secret x = random(Scalar); public random = x * Bool; }
     role B { knows String.random; }
-    step B { String { nonce k = random(Scalar); let Counter = k * hash; } String -> B: Counter; }
+    step B { String { nonce k = random(Scalar); let Counter = k * Bool; } String -> B: Counter; }
     step inv {
-        B { assert Counter != random; let be_bytes = random(Scalar); }
-        B -> String: be_bytes;
+        B { assert Counter != random; let Point = random(Scalar); }
+        B -> String: Point;
     }
-    step last { String { let s = k + be_bytes * x; } String -> B: s; }
-    verify B { assert s * hash == Counter + be_bytes * random; }
+    step last { String { let s = k + Point * x; } String -> B: s; }
+    verify B { assert s * Bool == Counter + Point * random; }
     threat { sessions String = 2, B = 2; }
-    goal agreement B accepts with String on { Counter, be_bytes, s };
+    goal agreement B accepts with String on { Counter, Point, s };
 }";
 
 #[test]
@@ -148,6 +148,35 @@ fn a_rejection_names_its_entry_and_its_place() {
     assert_eq!(site.entry, "B_step_s_0");
     let text = &REJECTING[site.span.start..site.span.end];
     assert_eq!(text, "assert on == off");
+}
+
+#[test]
+fn a_hashed_identity_rejects_at_the_operand_between_the_assertions() {
+    let source = r#"protocol Hashed {
+        group G = Secp256k1 encoding sec1_compressed hash sha256;
+        role A { let on = true; }
+        role B { let x: Scalar = 2; }
+        step s {
+            A -> B: on;
+            B { assert on; let Z = x * G - x * G; assert hash("t", G, Z) == hash("t", Z); }
+        }
+    }"#;
+    let (g, run) = undrawn(source);
+    let sites: Vec<_> = g.asserts_of("B_step_s_0").collect();
+    let kinds: Vec<_> = sites.iter().map(|site| site.kind).collect();
+    let encoded = [AssertKind::Encode(None); 3];
+    let first = [AssertKind::Decode(0), AssertKind::Protocol];
+    assert_eq!(
+        kinds,
+        [&first[..], &encoded, &[AssertKind::Protocol]].concat()
+    );
+
+    let run = run.unwrap_or_else(|unknown| panic!("{unknown}"));
+    let Some(Abort::Rejected(site)) = &run.sessions[0].aborted[1] else {
+        panic!("{:?}", run.sessions[0].aborted)
+    };
+    assert_eq!(site, sites[3]);
+    assert_eq!(&source[site.span.start..site.span.end], "Z");
 }
 
 #[test]
