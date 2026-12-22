@@ -1,4 +1,5 @@
 mod bundle;
+mod property;
 mod report;
 mod session;
 
@@ -8,7 +9,8 @@ use std::process;
 
 use milkybar_core::codes;
 use milkybar_lang::preview::{self, Checked, Loaded};
-use milkybar_lang::{Diagnostic, InterpOptions, Severity, SourceMap, Span, audit, secrecy};
+use milkybar_lang::value::Value;
+use milkybar_lang::{Diagnostic, InterpOptions, Severity, SourceMap, Span, audit, ir, secrecy};
 use milkybar_lower::{
     LowerError, LowerErrorKind, Lowered, LoweredSet, LoweredTestDriver, lower_program,
     lower_test_drivers,
@@ -25,6 +27,7 @@ use crate::flags::{Args, usage};
 use crate::lower::ReportSites;
 use crate::vm_run::named_profile;
 use bundle::{BYTECODE, Draft, ENTRY_MANIFEST, Kind, PROTOCOL_MANIFEST, Payload};
+use property::{Engine, evaluate};
 use report::{Finding, Report, Status};
 use session::{Cause, Runnable, describe_stop};
 
@@ -36,9 +39,14 @@ const ANALYSIS: [Stage; 5] = [
     Stage::Secrecy,
 ];
 
+const MAX_CASES: u64 = 65_536;
+
 enum Action<'a> {
     Check(Option<Profile>),
-    Test(Option<Profile>),
+    Test {
+        profile: Option<Profile>,
+        max_cases: u64,
+    },
     Build {
         entry: Option<&'a str>,
         out: &'a Path,
@@ -56,13 +64,13 @@ impl Action<'_> {
             Self::Check(None) | Self::Inspect => &[],
             Self::Audit => &[Stage::Lower],
             Self::Check(Some(_)) => &[Stage::Lower, Stage::Verify],
-            Self::Test(None) => &[],
-            Self::Test(Some(_)) => &[Stage::Lower, Stage::Verify],
+            Self::Test { profile: None, .. } => &[],
+            Self::Test { .. } => &[Stage::Lower, Stage::Verify],
             Self::Build { .. } => &[Stage::Lower, Stage::Verify, Stage::Publish],
             Self::Run(_) => &[Stage::Lower, Stage::Verify, Stage::Execute],
         };
         let mut stages = [&ANALYSIS, after].concat();
-        if matches!(self, Self::Test(_)) {
+        if matches!(self, Self::Test { .. }) {
             stages.extend((tests > 0 || properties == 0).then_some(Stage::Test));
             stages.extend((properties > 0).then_some(Stage::Property));
         }
@@ -120,11 +128,25 @@ pub fn main(cmd: &str, args: &Args) -> ! {
             refuse_profile("need --all");
             Action::Check(None)
         }
-        "test" if args.has("--interpreter") => {
-            refuse_profile("cannot be used with --interpreter");
-            Action::Test(None)
+        "test" => {
+            let max_cases = args.value("--max-cases").map_or(MAX_CASES, |raw| {
+                let max_cases = raw.parse().ok().filter(|n| *n > 0);
+                max_cases.unwrap_or_else(|| {
+                    usage(
+                        cmd,
+                        &format!("--max-cases needs a positive integer, got `{raw}`"),
+                    )
+                })
+            });
+            let interpreter = args.has("--interpreter");
+            if interpreter {
+                refuse_profile("cannot be used with --interpreter");
+            }
+            Action::Test {
+                profile: (!interpreter).then(profile),
+                max_cases,
+            }
         }
-        "test" => Action::Test(Some(profile())),
         "build" => Action::Build {
             entry: args.value("--entry"),
             out: args
@@ -156,7 +178,7 @@ pub fn main(cmd: &str, args: &Args) -> ! {
     let stages = action.stages(loaded.as_ref().ok());
     let mut report = Report::begin(cmd, &root, stages, json);
     match loaded {
-        Ok(loaded) => execute(&mut report, &action, &root, loaded),
+        Ok(loaded) => perform(&mut report, &action, &root, loaded),
         Err(message) => {
             let unread = Finding::unplaced(Status::Failed, codes::UNREADABLE_ROOT, message);
             report.settle(Stage::Parse, &[unread], &SourceMap::default());
@@ -274,7 +296,13 @@ fn select<'a>(action: &Action<'a>, checked: &Checked) -> Result<Target<'a>, Find
     }
 }
 
-fn execute(report: &mut Report, action: &Action, root: &str, loaded: Loaded) {
+fn leave_unchecked(report: &Report, checked: &Checked) {
+    for property in &checked.properties {
+        report.progress(format!("unchecked: property {}", property.name));
+    }
+}
+
+fn perform(report: &mut Report, action: &Action, root: &str, loaded: Loaded) {
     let (program, mut findings) = match analyse(root, loaded) {
         Ok(analysed) => analysed,
         Err((sources, findings)) => {
@@ -301,7 +329,7 @@ fn execute(report: &mut Report, action: &Action, root: &str, loaded: Loaded) {
         Action::Check(profile) => profile.is_some(),
         Action::Build { .. } => matches!(target, Target::Protocol),
         Action::Run(_) | Action::Audit => true,
-        Action::Test(_) | Action::Inspect => false,
+        Action::Test { .. } | Action::Inspect => false,
     };
     let mut unlowered: Vec<_> = unlowered.into_iter().map(source_finding).collect();
     if !needs_entries {
@@ -319,9 +347,7 @@ fn execute(report: &mut Report, action: &Action, root: &str, loaded: Loaded) {
         action,
         Action::Check(_) | Action::Build { .. } | Action::Run(_)
     ) {
-        for property in &checked.properties {
-            report.progress(format!("unchecked: property {}", property.name));
-        }
+        leave_unchecked(report, checked);
     }
     let compiler = Compiler {
         checked,
@@ -331,7 +357,7 @@ fn execute(report: &mut Report, action: &Action, root: &str, loaded: Loaded) {
     match action {
         Action::Check(None) => {}
         Action::Check(Some(profile)) => compiler.check(report, unlowered, profile),
-        Action::Test(profile) => compiler.test(report, profile.as_ref()),
+        Action::Test { profile, max_cases } => compiler.test(report, profile.as_ref(), *max_cases),
         Action::Build { out, profile, .. } => match target {
             Target::Protocol => compiler.build_protocol(report, unlowered, profile, out),
             Target::Function(name) => compiler.build_function(report, name, profile, out),
@@ -466,13 +492,23 @@ impl Compiler<'_> {
         Some(artifacts)
     }
 
-    fn function(&self, lowering: &mut Lowering, name: &str) -> Option<Lowered> {
-        let program = &self.checked.program;
+    fn function(
+        &self,
+        lowering: &mut Lowering,
+        program: &ir::Program,
+        name: &str,
+    ) -> Option<Lowered> {
         let span = program.function(name)?.span;
         let lowered = lower_program(program, name, lowering.profile);
         let lowered = lowering.accept(lowered, span)?;
         lowering.verify_one(&lowered);
         Some(lowered)
+    }
+
+    fn properties(&self, lowering: &mut Lowering, program: &ir::Program) -> Vec<Lowered> {
+        (self.checked.properties.iter())
+            .filter_map(|property| self.function(lowering, program, &property.name))
+            .collect()
     }
 
     fn tests(&self, lowering: &mut Lowering) -> Vec<(LoweredTestDriver, Lowered)> {
@@ -491,13 +527,14 @@ impl Compiler<'_> {
         let mut lowering = Lowering::new(profile, unlowered);
         self.protocol(&mut lowering);
         for name in exported(self.checked) {
-            self.function(&mut lowering, name);
+            self.function(&mut lowering, &self.checked.program, name);
         }
         self.tests(&mut lowering);
+        self.properties(&mut lowering, &self.checked.with_properties());
         lowering.settle(report, self.sources);
     }
 
-    fn test(&self, report: &mut Report, profile: Option<&Profile>) {
+    fn test(&self, report: &mut Report, profile: Option<&Profile>, max_cases: u64) {
         let selects_tests = !self.checked.program.tests.is_empty();
         let properties = &self.checked.properties;
         if !selects_tests && properties.is_empty() {
@@ -513,20 +550,24 @@ impl Compiler<'_> {
             report.settle(Stage::Test, &[nothing], self.sources);
             return;
         }
-        let results = match profile {
-            None => self.interpret_tests(),
+        let program = self.checked.with_properties();
+        let (results, engine) = match profile {
+            None => (self.interpret_tests(), Engine::Interpreter(&program)),
             Some(profile) => {
                 let mut lowering = Lowering::new(profile, Vec::new());
                 let tests = self.tests(&mut lowering);
+                let lowered = self.properties(&mut lowering, &program);
                 if !lowering.settle(report, self.sources) {
+                    leave_unchecked(report, self.checked);
                     return;
                 }
-                (tests.iter())
+                let results = (tests.iter())
                     .map(|(test, driver)| {
-                        let outcome = execute_test(test, driver, profile);
+                        let outcome = execute("the test", test.span, driver, &[], profile);
                         (test.name.clone(), outcome)
                     })
-                    .collect()
+                    .collect();
+                (results, Engine::Vm(lowered, profile))
             }
         };
         let total = results.len();
@@ -549,54 +590,29 @@ impl Compiler<'_> {
             total - failed
         );
         if !properties.is_empty() {
-            self.leave_unchecked(report);
-            let _ = write!(summary, "; {} property(s) unchecked", properties.len());
+            let findings: Vec<_> = (properties.iter().enumerate())
+                .filter_map(|(index, property)| {
+                    let mut run = |input: &[Value]| engine.run(index, property, input);
+                    evaluate(report, property, max_cases, &mut run).err()
+                })
+                .collect();
+            report.settle(Stage::Property, &findings, self.sources);
+            let selected = properties.len();
+            let _ = write!(
+                summary,
+                "; {} of {selected} property(s) exhaustive",
+                selected - findings.len()
+            );
         }
         report.progress(summary);
     }
 
-    fn leave_unchecked(&self, report: &mut Report) {
-        let reason = "evaluating a property is not supported yet";
-        let findings: Vec<_> = (self.checked.properties.iter())
-            .map(|property| {
-                report.unchecked(&property.name, reason);
-                source_finding(Diagnostic::error(
-                    codes::LANG_UNSUPPORTED,
-                    format!("property `{}` is unchecked: {reason}", property.name),
-                    property.span,
-                ))
-            })
-            .collect();
-        report.settle(Stage::Property, &findings, self.sources);
-    }
-
     fn interpret_tests(&self) -> Vec<(String, Result<String, Finding>)> {
-        use milkybar_lang::Outcome;
-
         let program = &self.checked.program;
         let results = milkybar_lang::run_tests(program, &InterpOptions::default());
         (program.tests.iter().zip(results))
             .map(|(test, result)| {
-                let outcome = match result.outcome {
-                    Outcome::Ok { fuel_used, .. } => Ok(format!("fuel {fuel_used}")),
-                    Outcome::Reject { span, .. } => Err(false_assertion(span)),
-                    Outcome::Trap { kind, span, .. } => Err(Finding::at(
-                        Status::Failed,
-                        Diagnostic::error(
-                            codes::VM_STOPPED,
-                            format!("the test trapped: {}", kind.name()),
-                            span,
-                        ),
-                    )),
-                    Outcome::OutOfGas { fuel_used, .. } => Err(Finding::at(
-                        Status::Limited,
-                        Diagnostic::error(
-                            codes::VM_STOPPED,
-                            format!("the test ran out of fuel after {fuel_used}"),
-                            test.span,
-                        ),
-                    )),
-                };
+                let outcome = interpreted("the test", test.span, &result.outcome);
                 (result.name, outcome)
             })
             .collect()
@@ -703,7 +719,7 @@ impl Compiler<'_> {
 
     fn build_function(&self, report: &mut Report, name: &str, profile: &Profile, out: &Path) {
         let mut lowering = Lowering::new(profile, Vec::new());
-        let lowered = self.function(&mut lowering, name);
+        let lowered = self.function(&mut lowering, &self.checked.program, name);
         if !lowering.settle(report, self.sources) {
             return;
         }
@@ -766,29 +782,60 @@ fn false_assertion(span: Span) -> Finding {
     )
 }
 
-fn execute_test(
-    test: &LoweredTestDriver,
+fn interpreted(
+    what: &str,
+    declared: Span,
+    outcome: &milkybar_lang::Outcome,
+) -> Result<String, Finding> {
+    use milkybar_lang::{Outcome, TrapKind};
+
+    let (status, message, span) = match outcome {
+        Outcome::Ok { fuel_used, .. } => return Ok(format!("fuel {fuel_used}")),
+        Outcome::Reject { span, .. } => return Err(false_assertion(*span)),
+        Outcome::Trap { kind, span, .. } => {
+            let status = match kind {
+                TrapKind::CallDepth | TrapKind::MemoryLimit => Status::Limited,
+                _ => Status::Failed,
+            };
+            (status, format!("{what} trapped: {}", kind.name()), *span)
+        }
+        Outcome::OutOfGas { fuel_used, .. } => {
+            let message = format!("{what} ran out of fuel after {fuel_used}");
+            (Status::Limited, message, declared)
+        }
+    };
+    Err(Finding::at(
+        status,
+        Diagnostic::error(codes::VM_STOPPED, message, span),
+    ))
+}
+
+fn execute(
+    what: &str,
+    declared: Span,
     lowered: &Lowered,
+    input: &[Value],
     profile: &Profile,
 ) -> Result<String, Finding> {
     let fault = |message: String| Finding::unplaced(Status::Failed, codes::VM_STOPPED, message);
+    let words = (lowered.manifest.encode_args(input)).map_err(|e| fault(e.to_string()))?;
     let outcome = (lowered.artifact)
-        .execute(lowered.entry, &[], profile)
+        .execute(lowered.entry, &words, profile)
         .map_err(|e| fault(e.to_string()))?;
     let trapped = match &outcome {
         Outcome::Success { gas_used, .. } => return Ok(format!("gas {gas_used}")),
         Outcome::Revert { output, origin, .. } => {
             let tag = lowered.manifest.rejection_tag_from_output(*origin, output);
             return Err(tag.map_or_else(
-                || fault("the test reverted without a rejection tag".into()),
+                || fault(format!("{what} reverted without a rejection tag")),
                 |tag| false_assertion(tag.span),
             ));
         }
         Outcome::Trap { pc, .. } => lowered.span_at(*pc),
         Outcome::OutOfGas { .. } => None,
     };
-    let (status, message) = describe_stop("the test", &outcome, profile);
-    let span = trapped.unwrap_or(test.span);
+    let (status, message) = describe_stop(what, &outcome, profile);
+    let span = trapped.unwrap_or(declared);
     Err(Finding::at(
         status,
         Diagnostic::error(codes::VM_STOPPED, message, span),
