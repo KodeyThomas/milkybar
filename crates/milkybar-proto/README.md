@@ -465,16 +465,22 @@ search can therefore count on it as a fresh value.
 
 A protocol with handlers has no `Plan`. `Program::events` lowers it to `plan::Events`, whose
 `events::Machine` describes the entries without source text, so that a build can carry it. A role
-has one entry for its declarations, one for each handler and one for each `verify` block.
+has one entry for its declarations, one for each handler and one for each `verify` block. The
+members of a family share the entries of their role, and `Machine` numbers the instances by role and
+then by member.
 
-An entry takes, each only if it needs it, the state of the role, the payload, the tick as eight
-big-endian bytes, and `rand` with `given` as an entry that draws on demand does. `rand` is as long
+An entry takes, each only if it needs it, the state of the instance, the payload, the tick, the
+index of the instance and that of the sender, each as eight big-endian bytes, and `rand` with `given` as an entry that draws on demand does. `rand` is as long
 as the static maximum of draw slots. The count of consumed slots is therefore exact on both
 executors, also for an entry that rejects or traps, and is not inferred from a source line.
 
 It returns the state and an outbox. The outbox starts with its length in use, eight big-endian
-bytes, and then holds each executed `send` in order: four bytes for the index of the receiver and
-type in `Entry::sends`, and the value as in any other buffer. Its size is the static maximum of
+bytes, and then holds each executed `send` in order: four bytes for the index of the route in
+`Entry::sends`, and the value as in any other buffer. A route is a receiver and a type. A `send` to a
+whole family is one record, from which `Machine` makes a message for each other member. A route to a
+member that the entry computes has the index of the member, as eight big-endian bytes, before the
+value. The entry itself traps if that member does not exist or is the sender, so nothing after such a
+`send` runs. Its size is the static maximum of
 SPEC H18.
 
 The struct that holds the state labels each field `public` or `secret`, and the outbox is
@@ -482,7 +488,8 @@ The struct that holds the state labels each field `public` or `secret`, and the 
 `set`, `send` and `assert`. A role-level `let` has the label of its value: it is generated as
 public, and as secret if that is refused. A draw is secret.
 
-`Machine::replay` runs every setup in declaration order, then the events sorted by tick and input
+`Machine::replay` runs the setup of every instance in order, copies the imports from state to state
+without running code, then takes the events sorted by tick and input
 position, and verification only if none is left and none failed. It checks a payload with
 `Encoding::defect` before the entry starts. It selects a handler by receiver, kind, sender and
 declared type and never by what decodes. The entry itself rejects bytes from which the module of
@@ -492,11 +499,13 @@ messages of each dispatch, the committed states, why the run ended and the resul
 
 `manifest::events_to_json` writes `milkybar-event-manifest-1`: the profile, the `limits` of SPEC
 H18, the delivery `policies`, the `group`, and for each role its `state`, `artifact`, `setup` and
-`handlers`, then `verifies` in declaration order and the source `files`. An entry has its
-`symbol`, `function_index`, `takes_state`, `takes_now`, `sends` (`to`, `type`, `encoding`),
+`handlers`, then `verifies` in declaration order and the source `files`. `size` is the number of
+members of a family, or `null`, and `imports` lists each field (`var`) that is copied `from` the field
+`source` of another role. An entry has its `symbol`, `function_index`, `takes_state`, `takes_now`,
+`takes_index`, `takes_sender`, `sends` (`to`, `member`, `type`, `encoding`),
 `max_sends`, `outbox_len`, `draws` (`var`, `type`, `slots`, and the rejection `tag` with which it
-asks for them) and `max_draws`. A handler adds `on` and, for a message, `from`, `var`, `type` and
-`encoding`. The arguments, results and assertions of an entry stand in its own sidecar.
+asks for them) and `max_draws`. A handler adds `on` and, for a message, `from`, `member`, `var`,
+`type` and `encoding`. A `member` is `null` for a single role, an index, `every`, or `computed`. The arguments, results and assertions of an entry stand in its own sidecar.
 The format has no field for a declared primitive, a threat or a goal, so a build refuses them (O9).
 
 `plan::Repr` is how a role value is stored and sent. It keeps the source type's

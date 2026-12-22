@@ -1,6 +1,6 @@
 use milkybar_source::scan::TokenKind;
 
-use super::event::HandlerItem;
+use super::event::{Endpoint, HandlerItem};
 use super::{Parser, unsupported};
 use crate::ast::{Expr, Stmt, Type};
 use crate::codes;
@@ -16,10 +16,21 @@ pub(super) enum RoleItem {
         span: Span,
         extent: Span,
     },
+    Copy(Box<Copied>),
+}
+
+pub(super) struct Copied {
+    from: Endpoint,
+    value: (String, Span),
+    name: String,
+    name_span: Span,
+    ty: Type,
+    ty_span: Span,
+    extent: Span,
 }
 
 impl RoleItem {
-    pub(super) fn resolve(self, roles: &[Role]) -> Result<SetupItem<Stmt, Type>, Diagnostic> {
+    pub(super) fn resolve(self, roles: &[Role]) -> Result<SetupItem<Stmt, Type, Expr>, Diagnostic> {
         match self {
             Self::Declare(declaration) => Ok(SetupItem::Declare(*declaration)),
             Self::Knows {
@@ -44,6 +55,16 @@ impl RoleItem {
                     owner_span,
                 )),
             },
+            Self::Copy(copied) => Ok(SetupItem::Copy {
+                owner: copied.from.resolve(roles)?,
+                members: copied.from.members,
+                value: copied.value,
+                name: copied.name,
+                name_span: copied.name_span,
+                ty: copied.ty,
+                ty_span: copied.ty_span,
+                extent: copied.extent,
+            }),
         }
     }
 }
@@ -92,6 +113,9 @@ impl Parser<'_> {
         if let Some(declaration) = self.declaration(persistent, at)? {
             return Ok(RoleItem::Declare(Box::new(declaration)));
         }
+        if self.event_driven && self.word("knows") {
+            return self.copied(at);
+        }
         if self.word("knows") {
             let (owner, owner_span) = self.name("a role name")?;
             self.expect(&TokenKind::Dot, "`.`")?;
@@ -106,10 +130,36 @@ impl Parser<'_> {
             });
         }
         Err(self.syntax(if self.event_driven {
-            "`state`, `let`, `secret`, `public`, `fn` or `on`"
+            "`state`, `let`, `secret`, `public`, `knows`, `fn` or `on`"
         } else {
             "`let`, `secret`, `public`, `nonce`, `state`, `knows` or `fn`"
         }))
+    }
+
+    /// `knows Role[*].value as name: type;` after its first word.
+    fn copied(&mut self, at: Span) -> Result<RoleItem, Diagnostic> {
+        let from = self.fixed_endpoint()?;
+        self.expect(&TokenKind::Dot, "`.`")?;
+        let value = self.name("a binding to import")?;
+        if !self.word("as") {
+            let error = self.syntax("`as` and a name for the import");
+            return Err(error.with_help("write `knows Role.value as name: type;`"));
+        }
+        let (name, name_span) = self.name("a name for the import")?;
+        self.expect(&TokenKind::Colon, "`:`")?;
+        let start = self.span();
+        let ty = self.ty()?;
+        let ty_span = start.merge(self.previous());
+        self.expect(&TokenKind::Semicolon, "`;`")?;
+        Ok(RoleItem::Copy(Box::new(Copied {
+            from,
+            value,
+            name,
+            name_span,
+            ty,
+            ty_span,
+            extent: at.merge(self.previous()),
+        })))
     }
 
     pub(super) fn reveals(&self) -> bool {

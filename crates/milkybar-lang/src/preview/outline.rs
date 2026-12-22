@@ -1,4 +1,4 @@
-use super::helper::Helper;
+use super::helper::{Helper, Owner};
 use super::parse;
 use crate::span::Span;
 
@@ -62,8 +62,21 @@ impl ParsedModule {
         names.extend((module.impls.iter()).map(|i| (Kind::Impl, i.header.as_str(), i.def.span)));
         names.extend((module.properties.iter()).map(|p| (Kind::Property, p.name.as_str(), p.span)));
         names.extend((module.tests.iter()).map(|t| (Kind::Test, t.name.as_str(), t.span)));
+        names.extend((module.templates.iter()).map(|t| (Kind::Role, t.name.as_str(), t.span)));
         names.extend((module.protocol.iter()).map(|p| (Kind::Protocol, p.name.as_str(), p.span)));
         names.sort_unstable_by_key(|(_, _, span)| span.start);
+        let helpers = |owner: Owner| -> Vec<Symbol> {
+            let declared = module.helpers.iter().filter(|helper| helper.owner == owner);
+            declared
+                .map(
+                    |Helper {
+                         function: f,
+                         extent,
+                         ..
+                     }| Symbol::new(Kind::Function, &f.name, f.span, *extent),
+                )
+                .collect()
+        };
         let items = (names.into_iter().zip(&module.extents)).map(|((kind, name, span), extent)| {
             let mut item = Symbol::new(kind, name, span, *extent);
             if let (Kind::Protocol, Some(protocol)) = (kind, &module.protocol) {
@@ -72,23 +85,16 @@ impl ParsedModule {
                 item.children = roles
                     .enumerate()
                     .map(|(id, r)| {
-                        let helpers = module.helpers.iter().filter(|helper| helper.role == id);
                         let mut role = Symbol::new(Kind::Role, &r.name, r.span, r.extent);
-                        role.children = helpers
-                            .map(
-                                |Helper {
-                                     function: f,
-                                     extent,
-                                     ..
-                                 }| {
-                                    Symbol::new(Kind::Function, &f.name, f.span, *extent)
-                                },
-                            )
-                            .collect();
+                        role.children = helpers(Owner::Role(id));
                         role
                     })
                     .chain(steps.map(|s| Symbol::new(Kind::Step, &s.name, s.span, s.extent)))
                     .collect();
+            }
+            if let Kind::Role = kind {
+                let template = module.templates.iter().position(|t| t.span == span);
+                item.children = template.map_or_else(Vec::new, |id| helpers(Owner::Template(id)));
             }
             if let Some(imp) =
                 (module.impls.iter()).find(|imp| matches!(kind, Kind::Impl) && imp.def.span == span)

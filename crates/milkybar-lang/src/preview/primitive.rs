@@ -277,7 +277,7 @@ impl<R: FnMut(&str) -> Option<String>> Loader<R> {
     /// Declares the types of the primitives, whose names it returns.
     pub(super) fn declared_primitives(
         &mut self,
-        protocol: &Protocol<ast::Stmt, ast::Type>,
+        protocol: &Protocol<ast::Stmt, ast::Type, ast::Expr>,
         scope: &Scope,
     ) -> Vec<(String, PrimitiveKind)> {
         let mut declared: Vec<(String, PrimitiveKind)> = Vec::new();

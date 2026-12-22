@@ -1,5 +1,6 @@
 #![allow(dead_code)]
 
+pub mod events;
 #[path = "../../../milkybar-cli/tests/common/old_text.rs"]
 mod old_text;
 pub mod session;

@@ -1,0 +1,11 @@
+{
+  "format": "milkybar-events-1",
+  "events": [
+    { "tick": 1, "to": "Holder[0]", "on": "timeout" },
+    { "tick": 1, "to": "Combiner", "on": "receive", "from": "Holder[0]", "type": "u256", "payload": "000000000000000000000000000000000000000000000000000000000000000e" },
+    { "tick": 2, "to": "Holder[2]", "on": "timeout" },
+    { "tick": 2, "to": "Combiner", "on": "receive", "from": "Holder[2]", "type": "u256", "payload": "000000000000000000000000000000000000000000000000000000000000000b" },
+    { "tick": 3, "to": "Holder[4]", "on": "timeout" },
+    { "tick": 3, "to": "Combiner", "on": "receive", "from": "Holder[4]", "type": "u256", "payload": "0000000000000000000000000000000000000000000000000000000000000010" }
+  ]
+}

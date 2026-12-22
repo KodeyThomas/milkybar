@@ -5,7 +5,7 @@ use crate::span::Diagnostic;
 use crate::types::Type;
 use crate::{ast, codes, ir};
 
-type Source = Protocol<ast::Stmt, ast::Type>;
+type Source = Protocol<ast::Stmt, ast::Type, ast::Expr>;
 
 fn unknown(message: String, name: &Name) -> Diagnostic {
     Diagnostic::error(codes::UNKNOWN_HOLDER, message, name.span)
