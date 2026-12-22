@@ -2862,15 +2862,18 @@ goal is looked up when its step has been checked, since a scope then holds only 
 is checked as an assertion of a global `verify`. No verdict is given here.
 
 Groups. A `group` line (M21) loads `std/groups/ristretto255.mb` or `std/groups/secp256k1.mb`
-(`preview::Curve`), and only in that protocol do `Scalar` and `Point` name its two types. `Scalar` is a `field`, so its
+(`preview::Curve`), and in the module of that protocol `Scalar` and `Point` name its two types and
+the generators have their names, also in functions, tests and types. `Scalar` is a `field`, so its
 operators and literals are those of any field. `check/group.rs` turns each operator on a
 `Point` into a call of that module, so the typed program and everything after it has no new
-expression. Operands are recognised as points by their names before they are checked, because
-the literal in `2 * X` needs its type first. Two points are never compared as structures, and
+expression. That holds for the curve of the `group` line of the module around it
+(`ast::ModuleScope::group_line`), on which the literal in `inv(2)` depends too. Operators on points of
+any other group, and those in a module without a `group` line, are calls of the interfaces that the
+type implements. Operands are recognised by their types before they are checked, because the
+literal in `2 * X` needs its type first. Two points are never compared as structures, and
 a structure, an array or an `enum` that holds one has no `==`: many coordinates stand for one
-point. The fields of a `Point` are private (`L0445`), since it is opaque. A module that imports
-`std/groups/` names the same two types, and outside the protocol their operators are calls of the
-interfaces that the module implements with these functions. The first generator is a constant of the
+point. The fields of a `Point` are private (`L0445`), since it is opaque, and no property samples
+one. A module that imports `std/groups/` names the same two types. The first generator is a constant of the
 module. Each further one is a constant `generator::NAME` that the interpreter computes from
 its position among the lines with a name, as in the legacy language. A protocol and one that it
 imports can use different curves.

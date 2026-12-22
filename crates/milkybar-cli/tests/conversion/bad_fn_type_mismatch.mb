@@ -1,0 +1,13 @@
+// Expected: REJECTED by static analyzer after expansion (argument type mismatch).
+protocol BadFnTypeMismatch {
+    group G = Ristretto255 encoding ristretto255 hash sha256;
+
+    fn pubkey(s: Scalar) -> Point {
+        s * G
+    }
+
+    role Alice {
+        // Passes a Point (`G`) where `Scalar` is required.
+        let bad = pubkey(G);
+    }
+}

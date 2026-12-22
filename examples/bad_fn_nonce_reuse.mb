@@ -1,21 +1,20 @@
 // Expected: REJECTED by static analyzer after expansion (nonce passed through
 // a `fn` argument and reused across two outputs).
+
+fn mask(n: Scalar, c: Scalar, s: Scalar) -> Scalar {
+    let cs = c * s;
+    return n + cs;
+}
+
 protocol BadFnNonceReuse {
     group G = Ristretto255 encoding ristretto255 hash sha256;
-
-    fn mask(n: Scalar, c: Scalar, s: Scalar) -> Scalar {
-        let cs = c * s;
-        n + cs
-    }
 
     role Prover {
         secret x = random(Scalar);
         public X = x * G;
     }
 
-    role Verifier {
-        knows Prover.X;
-    }
+    role Verifier { knows Prover.X; }
 
     step round1 {
         Prover {
@@ -27,7 +26,8 @@ protocol BadFnNonceReuse {
             let c1 = random(Scalar);
             let c2 = random(Scalar);
         }
-        Verifier -> Prover: c1, c2;
+        Verifier -> Prover: c1;
+        Verifier -> Prover: c2;
     }
 
     step respond {
@@ -35,6 +35,7 @@ protocol BadFnNonceReuse {
             let s1 = mask(k, c1, x);
             let s2 = mask(k, c2, x);
         }
-        Prover -> Verifier: s1, s2;
+        Prover -> Verifier: s1;
+        Prover -> Verifier: s2;
     }
 }

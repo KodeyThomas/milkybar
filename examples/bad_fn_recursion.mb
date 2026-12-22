@@ -1,16 +1,11 @@
 // Expected: REJECTED at expansion (mutual recursion cycle).
+
+fn ping(x: Scalar) -> Scalar { return pong(x + 1); }
+
+fn pong(y: Scalar) -> Scalar { return ping(y + 1); }
+
 protocol BadFnRecursion {
     group G = Ristretto255 encoding ristretto255 hash sha256;
 
-    fn ping(x: Scalar) -> Scalar {
-        pong(x + 1)
-    }
-
-    fn pong(y: Scalar) -> Scalar {
-        ping(y + 1)
-    }
-
-    role Alice {
-        public a = ping(1);
-    }
+    role Alice { public a = ping(1); }
 }

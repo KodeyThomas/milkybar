@@ -25,7 +25,7 @@ use milkybar_lang::{Diagnostic, Severity, Span, Type, codes, draws};
 use super::algebra::{Algebra, Operation};
 use super::flow::{Assignments, Root};
 use super::walk::{operands, operands_mut};
-use super::{Unrepresented, invalid, returned, source_type};
+use super::{Unrepresented, bindings_and_result, invalid, source_type};
 use crate::{DRAW_LEN, Ty};
 
 const DECLARED: &str = "$declared";
@@ -43,6 +43,7 @@ struct Translated {
     unrepresented: Vec<Unrepresented>,
     /// Whether only `Reading::Labels` gives some values these types.
     is_extended: bool,
+    calls: Vec<Inlined>,
 }
 
 /// Which values the translation gives a type of the engine.
@@ -66,7 +67,7 @@ pub(super) fn check(
             .protocol()
             .map_err(|error| vec![error])
     };
-    let labels = translated(Reading::Labels)?;
+    let mut labels = translated(Reading::Labels)?;
     let theory = if labels.is_extended {
         Some(translated(Reading::Theory)?)
     } else {
@@ -79,9 +80,25 @@ pub(super) fn check(
         let at = Span::new(found.start, found.end);
         return invalid("the engine input does not hold this value", at).map_err(|e| vec![e]);
     }
+    let mut calls = std::mem::take(&mut labels.calls);
+    let mut judged = Cow::Borrowed(&labels.input);
+    let found = loop {
+        let (found, public) = analyzer::analyze_with_public_expansions(&judged);
+        let (exposed, kept): (Vec<_>, Vec<_>) =
+            (calls.into_iter()).partition(|call| call.exposes(&public));
+        if exposed.is_empty() {
+            break found;
+        }
+        calls = kept;
+        for binding in bindings_mut(judged.to_mut()) {
+            if let Some(call) = (exposed.iter()).find(|call| call.result == binding.name.name) {
+                binding.value = call.opaque();
+            }
+        }
+    };
     let mut warnings = Vec::new();
     let mut errors = Vec::new();
-    for found in analyzer::analyze(&labels.input) {
+    for found in found {
         let at = Span::new(found.span.start, found.span.end);
         let message = found.message.replace('$', "");
         match (found.code, found.severity) {
@@ -89,7 +106,9 @@ pub(super) fn check(
             (code, span::Severity::Warning) => {
                 warnings.push(Diagnostic::warning(code, message, at));
             }
-            (code, span::Severity::Error) if codes::is_secrecy(code) => {
+            (code, span::Severity::Error)
+                if codes::is_secrecy(code) || code == engine_codes::INV_ZERO =>
+            {
                 errors.push(Diagnostic::error(code, message, at));
             }
             (engine_codes::BAD_SET, span::Severity::Error) => {
@@ -162,6 +181,20 @@ impl Term {
         }
     }
 
+    fn opaque_call(
+        ty: Option<Ty>,
+        mut args: Vec<ast::Expr>,
+        hashing: Option<&str>,
+        span: Span,
+    ) -> Self {
+        if let Some(function) = hashing.filter(|_| !args.is_empty()) {
+            let hashed = Self::opaque(Some(Ty::BYTES), args, span);
+            let tag = node(ExprKind::String(function.to_string()), span);
+            args = vec![call("hash", vec![tag, hashed.expr], span)];
+        }
+        Self::opaque(ty, args, span)
+    }
+
     fn known(self) -> ast::Expr {
         if self.ty == Some(Ty::Bool) {
             return self.expr;
@@ -169,6 +202,44 @@ impl Term {
         let at = Span::new(self.expr.span.start, self.expr.span.end);
         Self::opaque(Some(Ty::Bool), vec![self.expr], at).expr
     }
+}
+
+struct Inlined {
+    result: String,
+    args: Vec<String>,
+    ty: Option<Ty>,
+    hashing: Option<String>,
+    span: Span,
+}
+
+impl Inlined {
+    fn exposes(&self, public: &HashSet<String>) -> bool {
+        public.contains(&self.result) && self.args.iter().any(|arg| !public.contains(arg))
+    }
+
+    fn opaque(&self) -> ast::Expr {
+        let args = self.args.iter();
+        let args = args.map(|arg| node(ExprKind::Ident(arg.clone()), self.span));
+        Term::opaque_call(self.ty, args.collect(), self.hashing.as_deref(), self.span).expr
+    }
+}
+
+fn bindings_mut(protocol: &mut ast::Protocol) -> impl Iterator<Item = &mut BindingStmt> {
+    let items = protocol.roles.iter_mut().flat_map(|role| &mut role.items);
+    let own = items.filter_map(|item| match item {
+        RoleItem::Binding(binding) => Some(binding),
+        RoleItem::Knows(_) => None,
+    });
+    let items = protocol.steps.iter_mut().flat_map(|step| &mut step.items);
+    let blocks = items.filter_map(|item| match item {
+        StepItem::RoleBlock(block) => Some(&mut block.stmts),
+        StepItem::Send(_) => None,
+    });
+    let local = blocks.flatten().filter_map(|stmt| match stmt {
+        LocalStmt::Binding(binding) => Some(binding),
+        LocalStmt::Assert(_) | LocalStmt::Set(_) => None,
+    });
+    own.chain(local)
 }
 
 #[derive(Clone)]
@@ -231,6 +302,7 @@ struct Translator<'a> {
     variables: Vec<Variable>,
     stand_ins: Vec<BTreeMap<String, ast::BindingKind>>,
     before: Vec<BindingStmt>,
+    calls: Vec<Inlined>,
     unrepresented: Vec<Unrepresented>,
     inlines: bool,
     hashing: Option<HashSet<String>>,
@@ -266,6 +338,7 @@ impl<'a> Translator<'a> {
             variables: Vec::new(),
             stand_ins: vec![BTreeMap::new(); roles],
             before: Vec::new(),
+            calls: Vec::new(),
             unrepresented: Vec::new(),
             inlines: true,
             hashing: None,
@@ -375,6 +448,7 @@ impl<'a> Translator<'a> {
             input,
             unrepresented,
             is_extended: self.is_extended.get(),
+            calls: self.calls,
         })
     }
 
@@ -1323,11 +1397,11 @@ impl<'a> Translator<'a> {
                         }
                         _ => {}
                     }
-                } else if let Some((function, body)) = self.inlined(name, scope) {
+                } else if let Some((function, lets, value)) = self.inlined(name, scope) {
                     if function.span.start == function.span.end {
                         self.report(self.construct(e), span);
                     }
-                    return self.inline(name, body, args, scope, span);
+                    return self.inline(function, lets, value, args, scope, span);
                 }
             }
             _ => {}
@@ -1338,15 +1412,12 @@ impl<'a> Translator<'a> {
             parts.push(self.value(operand, scope)?.expr);
             Ok(())
         })?;
-        if let Expr::Call { name, .. } = e
-            && !parts.is_empty()
-            && self.hashes(name)
-        {
-            let hashed = Term::opaque(Some(Ty::BYTES), parts, span);
-            let tag = node(ExprKind::String(name.to_string()), span);
-            parts = vec![call("hash", vec![tag, hashed.expr], span)];
-        }
-        Ok(Term::opaque(self.engine_type(&expr_type(e)), parts, span))
+        let hashing = match e {
+            Expr::Call { name, .. } if self.hashes(name) => Some(&**name),
+            _ => None,
+        };
+        let ty = self.engine_type(&expr_type(e));
+        Ok(Term::opaque_call(ty, parts, hashing, span))
     }
 
     /// The `Counter` whose number `e` reads, which only a comparison of counters does.
@@ -1397,9 +1468,10 @@ impl<'a> Translator<'a> {
         };
         if self.is_declared(&self.program.structs[*id].name, "Point") {
             let mut names = self.protocol.groups.iter().flat_map(|g| &g.generator);
-            let found = match constant.rsplit("::").next() {
-                Some(name) if group::is_line(constant) => names.find(|(n, _)| n == name),
-                _ => names.next(),
+            let found = if group::is_line(constant) {
+                names.find(|(name, _)| group::is_derived_in_root(constant, name))
+            } else {
+                names.next()
             };
             if let Some((name, _)) = found {
                 return Some(engine_name(name));
@@ -1445,19 +1517,18 @@ impl<'a> Translator<'a> {
         .contains(function)
     }
 
-    fn inlined(&self, name: &str, scope: Scope) -> Option<(&'a ir::FuncDef, &'a Expr)> {
+    fn inlined(&self, name: &str, scope: Scope) -> Option<(&'a ir::FuncDef, &'a [Stmt], &'a Expr)> {
         let fits = scope.depth < MAX_EXPAND_DEPTH && self.nodes < MAX_EXPAND_NODES;
-        let function = self
-            .program
-            .function(name)
-            .filter(|_| self.inlines && fits)?;
-        Some((function, returned(function)?))
+        let function = (self.program.function(name)).filter(|_| self.inlines && fits)?;
+        let (lets, value) = bindings_and_result(function)?;
+        Some((function, lets, value))
     }
 
     fn inline(
         &mut self,
-        name: &str,
-        body: &Expr,
+        function: &ir::FuncDef,
+        lets: &[Stmt],
+        value: &Expr,
         args: &[Expr],
         scope: Scope,
         span: Span,
@@ -1469,17 +1540,38 @@ impl<'a> Translator<'a> {
         let values = (args.iter())
             .map(|arg| self.value(arg, inner))
             .collect::<Result<Vec<_>, _>>()?;
-        let function = self.program.function(name);
-        let params = function.iter().flat_map(|f| &f.params);
-        let mut locals = Vec::with_capacity(args.len());
-        for (((param, _), value), arg) in params.zip(values).zip(args) {
+        let mut locals = Vec::with_capacity(args.len() + lets.len());
+        let mut names = Vec::with_capacity(args.len());
+        for (((param, _), value), arg) in function.params.iter().zip(values).zip(args) {
             let ty = value.ty;
             let name = self.fresh();
             self.bind(name.clone(), value, true, arg.span());
+            names.push(name.clone());
             locals.push((param.clone(), Held::Fixed { name, ty }));
         }
+        for stmt in lets {
+            let Stmt::Let {
+                name: local,
+                value,
+                span,
+                ..
+            } = stmt
+            else {
+                return invalid("this statement binds nothing", stmt.span());
+            };
+            let scope = Scope {
+                locals: &locals,
+                ..inner
+            };
+            let value = self.expr(value, scope)?;
+            let ty = value.ty;
+            let name = self.fresh();
+            self.nodes += 1;
+            self.bind(name.clone(), value, false, *span);
+            locals.push((local.clone(), Held::Fixed { name, ty }));
+        }
         let result = self.expr(
-            body,
+            value,
             Scope {
                 locals: &locals,
                 ..inner
@@ -1487,6 +1579,16 @@ impl<'a> Translator<'a> {
         )?;
         let (name, ty) = (self.fresh(), result.ty);
         self.bind(name.clone(), result, true, span);
+        if !lets.is_empty() {
+            let hashing = self.hashes(&function.name).then(|| function.name.clone());
+            self.calls.push(Inlined {
+                result: name.clone(),
+                args: names,
+                ty,
+                hashing,
+                span,
+            });
+        }
         Ok(Term {
             expr: node(ExprKind::Ident(name), span),
             ty,

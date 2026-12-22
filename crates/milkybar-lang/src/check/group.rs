@@ -5,6 +5,7 @@ use crate::preview::{Curve, GroupLine};
 use crate::span::{Diagnostic, Span};
 use crate::types::Type;
 use crate::{codes, ir};
+
 #[derive(Clone, Copy)]
 pub(super) struct Group {
     curve: Curve,
@@ -23,24 +24,53 @@ impl Group {
 }
 
 impl<N: Size> Checker<'_, N> {
-    pub(super) fn enter_group(&mut self, lines: &[GroupLine]) {
-        self.group = Curve::of(lines).map(|curve| Group {
-            curve,
-            scalar: self.field_ids[&curve.item("Scalar")],
-            point: self.struct_ids[&curve.item("Point")],
+    pub(super) fn find_groups(&mut self) {
+        if !self.is_mixed() {
+            return;
+        }
+        let known = Curve::ALL.into_iter().filter_map(|curve| {
+            Some(Group {
+                curve,
+                scalar: *self.field_ids.get(&curve.item("Scalar"))?,
+                point: *self.struct_ids.get(&curve.item("Point"))?,
+            })
         });
+        self.groups = known.collect();
     }
 
-    pub(super) fn point_type(&self) -> Option<Type<N>> {
-        self.group.map(Group::point)
+    pub(super) fn enter_group(&mut self, lines: &[GroupLine]) {
+        let curve = Curve::of(lines);
+        let mut groups = self.groups.iter().copied();
+        self.group = groups.find(|group| Some(group.curve) == curve);
     }
 
-    pub(super) fn is_scalar(&self, ty: &Type<N>) -> bool {
-        self.group.is_some_and(|group| *ty == group.scalar())
+    fn line_group(&self, span: Span) -> Option<Group> {
+        let module = self.module_of(span).checked_sub(1)?;
+        let curve = self.ast.scopes[module].group_line?;
+        (self.groups.iter().copied()).find(|group| group.curve == curve)
+    }
+
+    pub(super) fn module_scalar(&self, span: Span) -> Option<Type<N>> {
+        self.line_group(span).map(Group::scalar)
+    }
+
+    pub(super) fn is_group_value(&self, ty: &Type<N>, span: Span) -> bool {
+        let line = self.line_group(span);
+        (self.groups.iter())
+            .filter(|group| line.is_none_or(|line| line.curve == group.curve))
+            .any(|group| *ty == group.scalar() || *ty == group.point())
+    }
+
+    fn is_scalar(&self, ty: &Type<N>) -> bool {
+        self.groups.iter().any(|group| *ty == group.scalar())
     }
 
     pub(super) fn is_point(&self, ty: &Type<N>) -> bool {
         self.group.is_some_and(|group| *ty == group.point())
+    }
+
+    pub(super) fn is_catalog_point(&self, ty: &Type<N>) -> bool {
+        self.groups.iter().any(|group| *ty == group.point())
     }
 
     pub(super) fn is_equatable(&self, ty: &Type<N>) -> bool {
@@ -48,39 +78,28 @@ impl<N: Size> Checker<'_, N> {
         ty.is_equatable(&self.structs)
             && !ty.holds(&self.structs, &|ty| self.is_point(ty) || is_opaque(ty))
     }
-    pub(super) fn denotes_point(&self, e: &Expr, scope: &Scope<N>) -> bool {
-        self.group.is_some()
-            && match e {
-                Expr::Local { name, .. } => match scope.lookup(name) {
-                    Some(info) => self.is_point(&info.ty),
-                    None => (self.consts.iter()).any(|c| c.name == *name && self.is_point(&c.ty)),
-                },
-                Expr::Unary {
-                    op: UnOp::Neg,
-                    operand,
-                    ..
-                } => self.denotes_point(operand, scope),
-                Expr::Binary {
-                    op: BinOp::Add | BinOp::Sub | BinOp::Mul,
-                    lhs,
-                    rhs,
-                    ..
-                } => self.denotes_point(lhs, scope) || self.denotes_point(rhs, scope),
-                Expr::Index { base, .. } => self.denotes_points(base, scope),
-                _ => false,
-            }
+
+    /// The group of the `group` line of the module around `e`, if `e` is a point of it.
+    pub(super) fn point_group(&mut self, e: &Expr, scope: &Scope<N>) -> Option<Group> {
+        let group = self.line_group(e.span())?;
+        self.denotes_point(group, e, scope).then_some(group)
     }
 
-    fn denotes_points(&self, array: &Expr, scope: &Scope<N>) -> bool {
-        match array {
-            Expr::ArrayLit { elements, .. } => {
-                (elements.iter()).any(|element| self.denotes_point(element, scope))
-            }
-            Expr::ArrayRepeat { element, .. } => self.denotes_point(element, scope),
-            Expr::Local { name, .. } => (scope.lookup(name))
-                .and_then(|info| self.element(&info.ty))
-                .is_some_and(|element| self.is_point(&element)),
-            _ => false,
+    fn denotes_point(&mut self, group: Group, e: &Expr, scope: &Scope<N>) -> bool {
+        match e {
+            Expr::Unary {
+                op: UnOp::Neg,
+                operand,
+                ..
+            } => self.denotes_point(group, operand, scope),
+            Expr::Binary {
+                op: BinOp::Add | BinOp::Sub | BinOp::Mul,
+                lhs,
+                rhs,
+                ..
+            } => self.denotes_point(group, lhs, scope) || self.denotes_point(group, rhs, scope),
+            Expr::Unary { .. } | Expr::Binary { .. } => false,
+            _ => (self.known_type(e, scope)).is_some_and(|ty| ty == group.point()),
         }
     }
 
@@ -90,21 +109,21 @@ impl<N: Size> Checker<'_, N> {
         span: Span,
         flow: ExprFlow<'_, N>,
     ) -> Option<ir::Expr<N>> {
-        let point = self.group?.point();
-        let operand = self.check_expr(operand, Some(point), flow.scope, flow.edges)?;
-        self.operation("neg", vec![operand], span)
+        let group = self.point_group(operand, flow.scope)?;
+        let operand = self.check_expr(operand, Some(group.point()), flow.scope, flow.edges)?;
+        self.operation(group, "neg", vec![operand], span)
     }
 
     pub(super) fn point_operator(
         &mut self,
+        group: Group,
         op: BinOp,
         lhs: &Expr,
         rhs: &Expr,
         span: Span,
         flow: ExprFlow<'_, N>,
     ) -> Option<ir::Expr<N>> {
-        let group = self.group?;
-        let points = [lhs, rhs].map(|e| self.denotes_point(e, flow.scope));
+        let points = [lhs, rhs].map(|e| self.point_group(e, flow.scope).is_some());
         let refused = |message: String, help: &str| {
             Diagnostic::error(codes::TYPE_MISMATCH, message, span).with_help(help)
         };
@@ -134,15 +153,15 @@ impl<N: Size> Checker<'_, N> {
         let l = operand(lhs, points[0])?;
         let r = operand(rhs, points[1])?;
         match op {
-            BinOp::Mul if points[0] => self.operation("scale", vec![r, l], span),
-            BinOp::Mul => self.operation("scale", vec![l, r], span),
-            BinOp::Add => self.operation("add", vec![l, r], span),
+            BinOp::Mul if points[0] => self.operation(group, "scale", vec![r, l], span),
+            BinOp::Mul => self.operation(group, "scale", vec![l, r], span),
+            BinOp::Add => self.operation(group, "add", vec![l, r], span),
             BinOp::Sub => {
-                let negated = self.operation("neg", vec![r], span)?;
-                self.operation("add", vec![l, negated], span)
+                let negated = self.operation(group, "neg", vec![r], span)?;
+                self.operation(group, "add", vec![l, negated], span)
             }
             _ => {
-                let equal = self.operation("equal", vec![l, r], span)?;
+                let equal = self.operation(group, "equal", vec![l, r], span)?;
                 Some(if op == BinOp::Eq {
                     equal
                 } else {
@@ -157,8 +176,14 @@ impl<N: Size> Checker<'_, N> {
         }
     }
 
-    fn operation(&mut self, name: &str, args: Vec<ir::Expr<N>>, span: Span) -> Option<ir::Expr<N>> {
-        let name = self.group?.curve.item(name);
+    fn operation(
+        &self,
+        group: Group,
+        name: &str,
+        args: Vec<ir::Expr<N>>,
+        span: Span,
+    ) -> Option<ir::Expr<N>> {
+        let name = group.curve.item(name);
         let ret = self.fn_sigs.get(&name)?.ret.clone();
         Some(ir::Expr::Call {
             name: name.into(),
@@ -190,10 +215,21 @@ impl<N: Size> Checker<'_, N> {
         Some(())
     }
 
+    /// Whether code at `span` uses the coordinates of a point, which only its module can.
+    fn opens_point(&self, ty: &Type<N>, span: Span) -> bool {
+        let Type::Struct(id) = ty else {
+            return false;
+        };
+        let home = self.struct_declaration(*id);
+        self.is_catalog_point(ty)
+            && !self.trusted
+            && home.is_none_or(|def| self.module_of(def.span) != self.module_of(span))
+    }
+
     pub(super) fn refuse_coordinates(&mut self, ty: &Type<N>, span: Span) -> Option<()> {
         let opens_counter = self.opens_counter(ty, span);
         let name = if opens_counter { "Counter" } else { "Point" };
-        if self.is_point(ty) || opens_counter {
+        if self.opens_point(ty, span) || opens_counter {
             self.errors.push(Diagnostic::error(
                 codes::PRIVATE_ITEM,
                 format!("the fields of a `{name}` are private"),

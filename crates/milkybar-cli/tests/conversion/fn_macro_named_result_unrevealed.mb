@@ -1,0 +1,28 @@
+// Expected: ACCEPTED with one A-2/B-11 warning (committing the named derived
+// result `y = tweak(x)` and revealing only `x` leaves `y` unrevealed, matching
+// hand-expanded `let y = x + 1;`).
+protocol FnMacroNamedResultUnrevealed {
+    group Ristretto255 encoding ristretto255 hash sha256;
+
+    fn tweak(m: Scalar) -> Scalar {
+        m + 1
+    }
+
+    role A {
+        secret x = random(Scalar);
+    }
+    role B {}
+
+    step commit {
+        A {
+            nonce r = random(Scalar);
+            let y = tweak(x);
+            let cm = hash("c", y, r);
+        }
+        A -> B: cm;
+    }
+
+    step open {
+        reveal A -> B: x, r;
+    }
+}

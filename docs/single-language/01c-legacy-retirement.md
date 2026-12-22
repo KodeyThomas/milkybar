@@ -42,7 +42,7 @@ The implementation checker, interpreter and lowering already handle everything h
 | Bytes | `Bytes<N>`, `++`, slices of fixed width | Buffers, Setup | Available in unified files. Wrong width accepted at a delivery. The conversions to and from `[u8; N]` are `Codec` functions of M25 | T2, L3, L4, X2, X3, R6, M25 |
 | Hash | `hash`, `hash_scalar`, the `hash` line | Bytes, Group | Available in unified files. A changed tag or framing changes every digest. Operands of a declared primitive wait for Symmetric and Asymmetric, a `Counter` for State. | Y1–Y4, M21 |
 | Shapes | `verify { ... }` over all roles, `Role.name` inside it, a protocol with no steps, an empty `verify` | Setup | Available in unified files. Losing the vacuous-verdict examples by padding them. | R3, R7–R9 |
-| Helpers | Functions over `Scalar`, `Point` and `Bytes`, called from roles | Group, Bytes | The engine must see the inlined expression, as it does today | N3–N5, M21. A module function names the two group types through an import of `std/groups/`. |
+| Helpers | Functions over `Scalar`, `Point` and `Bytes`, called from roles | Group, Bytes | Available in unified files. The engine must see the inlined expression, as it does today. A function with a `let` whose result is public only through products with a generator, such as `let P = k * G; return P;`, needs a release if `k` is secret (E3), where the legacy frontend needs none. No tracked root depends on it. | N3, N4, M21. The `group` line names the two types in its module, and any other module imports them. Functions inside a role (N5) came with [state and effects](05-effects.md). |
 | Secp256k1 | The second curve | Group | Available in unified files. The identity has no encoding, so sending or hashing it rejects the role (M0903). | M21, M25, V1 |
 | Symmetric | `mac`, `kdf`, `aead`, `psk` | Bytes, Hash | A failed decryption must abort the role | Y5–Y8, V1 |
 | Asymmetric | `sig`, then `kem` | Bytes, Hash | ML-KEM and ECDSA must stay unavailable on the VM, not fail | Y5, Y9–Y11, O1 |
@@ -82,7 +82,7 @@ MILKYBAR_BLESS=1 cargo test --release --locked -p milkybar-cli --test legacy_fam
 
 <!-- figures: begin -->
 
-35 protocol roots (23 accepted, 12 rejected on purpose) and 0 modules.
+14 protocol roots (14 accepted, 0 rejected on purpose) and 0 modules.
 
 | Family | Protocols that need it | Unlocked in order | Modules that need it | Unlocked in order |
 |---|---:|---:|---:|---:|
@@ -91,15 +91,15 @@ MILKYBAR_BLESS=1 cargo test --release --locked -p milkybar-cli --test legacy_fam
 | Buffers | 0 | 0 | 0 | 0 |
 | Labels | 0 | 0 | 0 | 0 |
 | Builtins | 0 | 0 | 0 | 0 |
-| Setup | 35 | 0 | 0 | 0 |
-| Group | 35 | 0 | 0 | 0 |
-| Secrecy | 33 | 0 | 0 | 0 |
+| Setup | 14 | 0 | 0 | 0 |
+| Group | 14 | 0 | 0 | 0 |
+| Secrecy | 14 | 0 | 0 | 0 |
 | Goals | 14 | 0 | 0 | 0 |
 | Scan | 14 | 0 | 0 | 0 |
-| Bytes | 18 | 0 | 0 | 0 |
-| Hash | 13 | 0 | 0 | 0 |
-| Shapes | 7 | 0 | 0 | 0 |
-| Helpers | 21 | 21 | 0 | 0 |
+| Bytes | 5 | 0 | 0 | 0 |
+| Hash | 0 | 0 | 0 | 0 |
+| Shapes | 0 | 0 | 0 | 0 |
+| Helpers | 0 | 0 | 0 | 0 |
 | Secp256k1 | 2 | 0 | 0 | 0 |
 | Symmetric | 5 | 5 | 0 | 0 |
 | Asymmetric | 9 | 9 | 0 | 0 |
@@ -110,11 +110,6 @@ MILKYBAR_BLESS=1 cargo test --release --locked -p milkybar-cli --test legacy_fam
 
 | Families | Roots |
 |---|---|
-| Setup, Group, Secrecy, Bytes, Hash, Shapes, Helpers | `examples/`: bad_fn_hash_scalar |
-| Setup, Group, Secrecy, Bytes, Hash, Helpers | `examples/`: bad_fn_nonce_hash_blinded, bad_fn_nonce_hash_double, bad_fn_nonce_hash_linear, bad_fn_nonce_hash_revealed, fn_macro, fn_macro_combine_alias, fn_macro_commit_named_arg, fn_macro_hash_dlog_gen, fn_macro_hash_secret_tweak, fn_macro_named_result_reveal, fn_macro_named_result_unrevealed, fn_macro_nonce_hash_blind |
-| Setup, Group, Secrecy, Shapes, Helpers | `examples/`: bad_fn_arity, bad_fn_capture, bad_fn_random, bad_fn_recursion |
-| Setup, Group, Secrecy, Helpers | `examples/`: bad_fn_nonce_reuse, fn_macro_assert_dlog |
-| Setup, Group, Shapes, Helpers | `examples/`: bad_fn_inv_zero_param, bad_fn_type_mismatch |
 | Setup, Group, Secrecy, Goals, Scan, Bytes, Symmetric | `examples/primitives/`: kdf_confusion, kdf_labels, nonce_reuse, psk_channel, psk_corrupt |
 | Setup, Group, Secrecy, Goals, Scan, Secp256k1, Asymmetric | `examples/primitives/`: signed_dh_bip340, unbound_dh_bip340 |
 | Setup, Group, Secrecy, Goals, Scan, Asymmetric | `examples/primitives/`: kem_static, kem_static_mlkem, kem_unsigned, signed_dh, signed_kem, signed_kem_ecdsa, unbound_dh |
@@ -148,7 +143,7 @@ Splitting the sends leaves the output of `run` and `scan` unchanged on every exa
 
 Every module in `lib/lang` and `examples/lang` is converted in place. The text is valid in both languages, because generated code and the `lang` commands still read it with the old parser. [`preview_library.rs`](../../crates/milkybar-lang/tests/preview_library.rs) requires the same typed program from both frontends. The only changes were `let x: bytes = b"..";` where the type was left out, and another name for a local called `pub`.
 
-A protocol root is converted in place by the change that lands the last family it needs. The 142 that need none of Helpers, Symmetric and Asymmetric are converted. 73 of them needed no change. For the roots that still wait, `unified_roots.rs` in `milkybar-cli` converts each one in memory. The unified frontend must accept it, reject it with a paired code, or lack a family that the root needs. A small protocol for each family shows whether the frontend has it, so no root stays skipped after its families land. A root that no longer waits gets checks 2 to 5 below.
+A protocol root is converted in place by the change that lands the last family it needs. The 142 that need none of Helpers, Symmetric and Asymmetric are converted. 73 of them needed no change. The 21 that need Helpers are converted too. The legacy parser cannot read a function outside a protocol, so the tests and scripts of the legacy tools read the old text of these. For the roots that still wait, `unified_roots.rs` in `milkybar-cli` converts each one in memory. The unified frontend must accept it, reject it with a paired code, or lack a family that the root needs. A small protocol for each family shows whether the frontend has it, so no root stays skipped after its families land. A root that no longer waits gets checks 2 to 5 below.
 
 `conversion.rs` in `milkybar-cli` checks every root that is converted in place:
 

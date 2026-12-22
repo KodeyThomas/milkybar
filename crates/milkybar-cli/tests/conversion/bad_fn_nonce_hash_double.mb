@@ -1,0 +1,37 @@
+// Expected: REJECTED by static analyzer after expansion (B1: reusing a nonce
+// passed through a `fn` in a second commitment and then revealing it).
+protocol BadFnNonceHashDouble {
+    group G = Ristretto255 encoding ristretto255 hash sha256;
+
+    fn id(x: Scalar) -> Scalar {
+        x
+    }
+
+    role Alice {
+        secret s1 = random(Scalar);
+        secret s2 = random(Scalar);
+    }
+    role Bob {}
+
+    step s1 {
+        Alice {
+            nonce k1 = random(Scalar);
+            nonce blind = random(Scalar);
+        }
+        Alice {
+            let c1 = hash("t", id(k1), s1, blind);
+        }
+        Alice -> Bob: c1;
+    }
+
+    step s2 {
+        Alice {
+            let c2 = hash("t", s2, k1);
+        }
+        Alice -> Bob: c2;
+    }
+
+    step s3 {
+        reveal Alice -> Bob: s2, k1;
+    }
+}

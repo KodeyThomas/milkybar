@@ -1,3 +1,6 @@
+#[path = "../../milkybar-cli/tests/common/old_text.rs"]
+mod old_text;
+
 use std::collections::BTreeSet;
 use std::path::{Path, PathBuf};
 use std::thread;
@@ -70,7 +73,7 @@ fn protocols() -> Vec<Lowered> {
     files.sort();
     let mut sources = Vec::new();
     for path in files {
-        let text = std::fs::read_to_string(&path).unwrap();
+        let text = std::fs::read_to_string(old_text::legacy_form(&path)).unwrap();
         let name = path.strip_prefix(root()).unwrap().display().to_string();
         if let Some(t) = twin(&text, group::Profile::SECP256K1).filter(|t| *t != text) {
             sources.push((format!("{name}@secp256k1"), t));

@@ -769,6 +769,81 @@ protocol P { group G = Ristretto255; role A {} role B {}
 }
 
 #[test]
+fn a_role_and_a_test_call_the_same_functions_over_a_group() {
+    let ws = Workspace::new("group-functions");
+    let library = "import \"std/groups/ristretto255.mb\" as g;
+pub fn respond(k: g::Scalar, c: g::Scalar, x: g::Scalar) -> g::Scalar {
+    let cx = c * x;
+    return k + cx;
+}
+";
+    let roles = |pk: &str, respond: &str, accepts: &str| {
+        format!(
+            "protocol Schnorr {{
+    group G = Ristretto255;
+    role Prover {{ secret x = random(Scalar); public X = {}; }}
+    role Verifier {{ knows Prover.X; }}
+    step commit {{
+        Prover {{ nonce k = random(Scalar); let R = {}; }}
+        Prover -> Verifier: R;
+        Verifier {{ let c = random(Scalar); }}
+        Verifier -> Prover: c;
+    }}
+    step respond {{ Prover {{ let s = {respond}; }} Prover -> Verifier: s; }}
+    verify Verifier {{ assert {accepts}; }}
+}}
+",
+            pk.replace('S', "x"),
+            pk.replace('S', "k")
+        )
+    };
+    let functions = "import \"helpers.mb\" as h;
+fn pk(s: Scalar) -> Point { return s * G; }
+fn accepts(s: Scalar, R: Point, c: Scalar, X: Point) -> bool { return pk(s) == R + c * X; }
+test \"a response verifies\" { assert accepts(h::respond(5, 7, 3), pk(5), 7, pk(3)); }
+";
+    let root = roles("pk(S)", "h::respond(k, c, x)", "accepts(s, R, c, X)");
+    ws.write("helpers.mb", library);
+    ws.write("main.mb", &format!("{functions}{root}"));
+    ws.write(
+        "inlined.mb",
+        &roles("S * G", "k + c * x", "s * G == R + c * X"),
+    );
+
+    let checked = ws.passes("check main.mb --unified --all");
+    assert!(
+        checked.ends_with("lower: passed\nverify: passed\n"),
+        "{checked}"
+    );
+    ws.passes("test main.mb --unified");
+    let seed = format!("--seed 0x{}", "5a".repeat(32));
+    let transcript = ws.passes(&format!("run main.mb --unified {seed}"));
+    assert_eq!(
+        transcript,
+        ws.passes(&format!("run inlined.mb --unified {seed}"))
+    );
+    ws.passes("build main.mb --unified --out o");
+    assert_eq!(
+        transcript,
+        ws.passes(&format!("run o/Schnorr --unified {seed}"))
+    );
+
+    ws.write("helpers.mb", &library.replace("k + cx", "k - cx"));
+    ws.fails("test main.mb --unified", 1);
+    ws.fails(&format!("run main.mb --unified {seed}"), 1);
+    ws.write("helpers.mb", &library.replace("k + cx", "cx"));
+    let leaked = ws.fails("check main.mb --unified", 1);
+    assert!(leaked.contains("error[M0501]"), "{leaked}");
+
+    ws.write("helpers.mb", library);
+    let refused = ws.fails("check helpers.mb --unified --all", 1);
+    assert!(
+        refused.contains("unsupported parameter type `Scalar`"),
+        "{refused}"
+    );
+}
+
+#[test]
 fn an_operator_answers_for_its_implementation() {
     let ws = Workspace::new("operator");
     let source = "import \"std/algebra.mb\" as algebra;

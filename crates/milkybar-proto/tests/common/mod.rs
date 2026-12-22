@@ -1,6 +1,8 @@
 #![allow(dead_code)]
 
 pub mod events;
+#[path = "../../../milkybar-cli/tests/common/old_text.rs"]
+mod old_text;
 pub mod session;
 
 use std::path::{Path, PathBuf};
@@ -66,7 +68,7 @@ pub fn sources() -> Vec<(String, String)> {
     files
         .into_iter()
         .map(|path| {
-            let source = std::fs::read_to_string(&path).unwrap();
+            let source = std::fs::read_to_string(old_text::legacy_form(&path)).unwrap();
             let name = path.strip_prefix(root).unwrap().display().to_string();
             (name, source)
         })

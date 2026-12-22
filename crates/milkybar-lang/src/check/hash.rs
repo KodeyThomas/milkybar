@@ -1,4 +1,4 @@
-use super::{Checker, ExprFlow, group::Group};
+use super::{Checker, ExprFlow};
 use crate::ast::Expr;
 use crate::constant::Size;
 use crate::preview::{Curve, counter, group};
@@ -16,8 +16,8 @@ impl<N: Size> Checker<'_, N> {
         }
     }
 
-    fn is_hashable(&self, ty: &Type<N>) -> bool {
-        if self.is_scalar(ty) || self.is_point(ty) {
+    fn is_hashable(&self, ty: &Type<N>, span: Span) -> bool {
+        if self.is_group_value(ty, span) {
             return true;
         }
         let is = |name: &str, member| self.trusted && group::member(name) == Some(member);
@@ -39,12 +39,12 @@ impl<N: Size> Checker<'_, N> {
     ) -> Option<Vec<ir::Expr<N>>> {
         let (tag, operands) = args.split_first()?;
         let mut checked = vec![self.check_expr(tag, Some(Type::Bytes), flow.scope, flow.edges)?];
-        let scalar = self.group.map(Group::scalar);
+        let scalar = self.module_scalar(tag.span());
         for operand in operands {
             let wanted = self.unsuffixed_type(operand, scalar.as_ref(), flow.scope);
             let operand = self.check_expr(operand, wanted, flow.scope, flow.edges)?;
             let ty = ir::expr_type(&operand);
-            if !self.is_hashable(&ty) {
+            if !self.is_hashable(&ty, operand.span()) {
                 let message = format!("a value of type `{}` cannot be hashed", self.type_str(&ty));
                 let error = Diagnostic::error(codes::HASH_ARGS, message, operand.span());
                 self.errors.push(error.with_help(

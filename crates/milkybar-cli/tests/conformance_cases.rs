@@ -13,7 +13,6 @@ const PAGE: &str = "10a-conformance.md";
 const SCHEDULING: &str = "Scheduling";
 
 const REFUSED: &[(&str, &str, &str, &str)] = &[
-    ("Helpers", "fn f(", "x: Scalar", ") {}"),
     (
         "Symmetric",
         "protocol P { ",

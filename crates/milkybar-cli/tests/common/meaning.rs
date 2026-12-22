@@ -30,7 +30,7 @@ struct Pair {
     reason: &'static str,
 }
 
-const PAIRED: [Pair; 2] = [
+const PAIRED: [Pair; 6] = [
     Pair {
         legacy: "M0304",
         unified: codes::UNKNOWN_NAME,
@@ -40,6 +40,26 @@ const PAIRED: [Pair; 2] = [
         legacy: "M0302",
         unified: codes::DUPLICATE,
         reason: "a role body declares its names as a function body does",
+    },
+    Pair {
+        legacy: "M0107",
+        unified: codes::EFFECT,
+        reason: "a function draws nothing in either language, and the unified one calls a draw an effect",
+    },
+    Pair {
+        legacy: "M0305",
+        unified: codes::RECURSION,
+        reason: "a helper is a function of the module, whose calls the language checks for cycles",
+    },
+    Pair {
+        legacy: "M0401",
+        unified: codes::TYPE_MISMATCH,
+        reason: "an argument of a helper is checked as one of any function",
+    },
+    Pair {
+        legacy: "M0403",
+        unified: codes::ARITY,
+        reason: "the arguments of a helper are counted as those of any function",
     },
 ];
 
@@ -118,6 +138,12 @@ fn printed(text: &str) -> String {
 /// The blocks around `at`, and the number of the statement in the innermost one. Each name that a
 /// legacy send lists counts as a statement.
 fn statement(source: &str, at: usize) -> String {
+    let (before, rest) = source.split_at(at.min(source.len()));
+    let declared = (rest.strip_prefix("fn ")).or_else(|| before.ends_with("fn ").then_some(rest));
+    if let Some(header) = declared {
+        let name = header.split('(').next().unwrap_or_default();
+        return format!("function {name}");
+    }
     let tokens = scan(source).unwrap_or_else(|d| panic!("{d:?}: {source}"));
     let mut seen: Vec<String> = Vec::new();
     let mut open = vec![("file".to_string(), 1)];
@@ -126,7 +152,10 @@ fn statement(source: &str, at: usize) -> String {
         let (block, count) = open.last_mut().expect("the file is open");
         match token.text {
             "{" => {
-                let path = format!("{block} / {}", words.join(" "));
+                let path = match words[..] {
+                    ["fn", name, ..] => format!("function {name}"),
+                    _ => format!("{block} / {}", words.join(" ")),
+                };
                 let nth = seen.iter().filter(|p| **p == path).count();
                 open.push((format!("{path} #{}", nth + 1), 1));
                 seen.push(path);

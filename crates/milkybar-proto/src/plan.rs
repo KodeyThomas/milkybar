@@ -14,7 +14,8 @@ use milkybar_lang::draws;
 use milkybar_lang::integer::Integer;
 use milkybar_lang::ir::{self, BinOp, Expr, Place, Stmt, UnOp, expr_type};
 use milkybar_lang::preview::{
-    self, BindingKind, Checked, Curve, Declaration, Protocol, SetupItem, group,
+    self, BindingKind, Checked, Curve, Declaration, Protocol, SetupItem, Suite, group,
+    refuse_operand_of_another_group,
 };
 use milkybar_lang::secrecy::Unreleased;
 use milkybar_lang::{Bits, Diagnostic, SourceMap, Span, Type, codes, pretty_type};
@@ -229,12 +230,17 @@ impl Held {
     }
 }
 
-/// The value of a function that does nothing but return it.
-fn returned(function: &ir::FuncDef) -> Option<&Expr> {
-    match &function.body.stmts[..] {
-        [Stmt::Return { value, .. }] => value.as_ref(),
-        _ => None,
-    }
+fn bindings_and_result(function: &ir::FuncDef) -> Option<(&[Stmt], &Expr)> {
+    let (last, lets) = function.body.stmts.split_last()?;
+    let Stmt::Return {
+        value: Some(value), ..
+    } = last
+    else {
+        return None;
+    };
+    (lets.iter())
+        .all(|stmt| matches!(stmt, Stmt::Let { mutable: false, .. }))
+        .then_some((lets, value))
 }
 
 impl Plan {
@@ -358,6 +364,9 @@ impl Plan {
             }
         }
         let mut sequence = builder.finish();
+        let whole = global.iter().flat_map(|global| &global.asserts);
+        let computations = sequence.computations.iter().chain(whole);
+        refuse_operand_of_another_group(types.program, Suite::of(protocol), computations)?;
         updates::check(types.program, &sequence)?;
         let on_demand = (sequence.transitions.iter())
             .map(|t| on_demand(types, &sequence, &reprs, t))
