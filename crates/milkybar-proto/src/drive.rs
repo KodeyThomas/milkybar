@@ -20,9 +20,9 @@ impl<S> Stop<S> {
     }
 }
 
-/// Yields the slot of a draw. It is asked once for each draw an entry takes, in the order of the
+/// Yields the slots of a draw. It is asked once for each draw an entry takes, in the order of the
 /// draws in the source.
-pub type Draws<'a> = dyn FnMut(usize) -> Result<[u8; DRAW_LEN], String> + 'a;
+pub type Draws<'a, B = [u8; DRAW_LEN]> = dyn FnMut(usize) -> Result<B, String> + 'a;
 
 pub type Network<'a> = dyn FnMut(usize, &[u8]) -> Option<Vec<u8>> + 'a;
 
@@ -180,11 +180,11 @@ impl Schedule<'_> {
         owner.is_none_or(|role| session.aborted[role].is_some())
     }
 
-    pub fn run<S>(
+    pub fn run<S, B: AsRef<[u8]>>(
         &self,
         exec: &mut Invoke<S>,
         malformed: &dyn Fn(usize) -> Stop<S>,
-        draws: &mut Draws,
+        draws: &mut Draws<B>,
         network: &mut Network,
     ) -> Result<Session<S>, String> {
         let n = self.roles.len();
@@ -229,11 +229,8 @@ impl Schedule<'_> {
                     });
                 }
             }
-            let slots = e
-                .draws
-                .iter()
-                .filter_map(|&d| drawn.get(d).copied().flatten());
-            let rand: Vec<u8> = slots.flatten().collect();
+            let slots = (e.draws.iter()).filter_map(|&d| drawn.get(d)?.as_ref().map(B::as_ref));
+            let rand = slots.collect::<Vec<_>>().concat();
             let state = s.states[call.role].as_deref().unwrap_or_default();
             let mut args: Vec<&[u8]> = Vec::new();
             if e.takes_state {

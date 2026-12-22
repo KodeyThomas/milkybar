@@ -8,7 +8,9 @@ use milkybar_lower::{DifferentialVerdict, InterpTestOutcome, run_tests_different
 use milkybar_proto::AssertKind;
 use milkybar_proto::artifact::{Artifacts, Vm};
 use milkybar_proto::drive::{Abort, Session, Stop, interpret};
-use milkybar_proto::plan::{Direct, Plan, Program, Rejected, Site, compile};
+use milkybar_proto::manifest::direct_to_json;
+use milkybar_proto::plan::{Direct, Plan, Program, Rejected, Repr, Site, compile};
+use milkybar_proto::slots_len;
 use milkybar_vm::outcome::TrapKind as VmTrapKind;
 use milkybar_vm::{Outcome as VmOutcome, Profile};
 
@@ -33,11 +35,13 @@ enum End {
         kind: TrapKind,
         span: Span,
     },
+    Stopped(String),
 }
 
 #[derive(Debug, PartialEq, Eq)]
 struct Run {
     entries: Vec<Entry>,
+    drawn: usize,
     end: End,
 }
 
@@ -45,7 +49,7 @@ impl Run {
     fn session(&self) -> &Session<Site> {
         match &self.end {
             End::Finished(session) => session,
-            trapped => panic!("{trapped:?}"),
+            other => panic!("{other:?}"),
         }
     }
 
@@ -57,12 +61,14 @@ impl Run {
 fn drive(
     direct: &Direct,
     script: Script,
+    record: &[u8],
     mut exec: impl FnMut(&str, &[&[u8]]) -> Result<Vec<u8>, Stop<Span>>,
     trap: impl Fn(&str, Vec<Value>) -> (TrapKind, Span),
 ) -> Run {
     let mut entries = Vec::new();
     let mut trapped = None;
-    let finished = direct.run(
+    let mut drawn = 0;
+    let finished = direct.run_with(
         |symbol, args| {
             let result = exec(symbol, args);
             let outcome = match &result {
@@ -79,6 +85,13 @@ fn drive(
             entries.push((symbol.to_string(), args, outcome));
             result
         },
+        &mut |draw| {
+            let end = drawn + slots_len(direct.draws[draw].len);
+            let slots = (record.get(drawn..end))
+                .ok_or_else(|| format!("draw {draw} has too few recorded slots"))?;
+            drawn = end;
+            Ok(slots)
+        },
         &mut |message, sent| {
             let changed = script.iter().find(|(m, _)| *m == message);
             Some(changed.map_or(sent, |(_, bytes)| bytes).to_vec())
@@ -86,9 +99,13 @@ fn drive(
     );
     let end = match finished {
         Ok(session) => End::Finished(session),
-        Err(reason) => trapped.unwrap_or_else(|| panic!("{reason}")),
+        Err(reason) => trapped.unwrap_or(End::Stopped(reason)),
     };
-    Run { entries, end }
+    Run {
+        entries,
+        drawn,
+        end,
+    }
 }
 
 fn byte_array(bytes: &[u8]) -> Value {
@@ -113,11 +130,18 @@ fn vm_trap(artifacts: &Artifacts, profile: &Profile, symbol: &str, args: &[Value
 }
 
 fn on_both(program: &Program, script: Script) -> Run {
+    let run = replayed(program, script, &[]);
+    assert!(!matches!(run.end, End::Stopped(_)), "{run:?}");
+    run
+}
+
+fn replayed(program: &Program, script: Script, record: &[u8]) -> Run {
     let direct = &program.direct().unwrap().unwrap();
     let options = InterpOptions::default();
     let interpreted = drive(
         direct,
         script,
+        record,
         |symbol, args| interpret(direct.program(), &options, symbol, args),
         |symbol, args| match milkybar_lang::call_function(direct.program(), symbol, args, &options)
         {
@@ -131,6 +155,7 @@ fn on_both(program: &Program, script: Script) -> Run {
         let compiled = drive(
             direct,
             script,
+            record,
             |symbol, args| vm.execute(symbol, args),
             |symbol, args| {
                 let (reason, span) = vm_trap(&artifacts, &profile, symbol, &args);
@@ -1803,11 +1828,28 @@ fn an_instance_of_a_generic_structure_crosses_a_message_and_state() {
     blocked_or_rejected(&refused, 1);
 }
 
+const ZERO_SEED_SLOTS: &str = "2c34ce1df23b838c5abf2a7f6437cca3d3067ed509ff25f11df6b11b582b51eb08e00266fff0aacc64974f22a53622a7\
+    dc458ac1b5fd446ae7c99a4a99a564e6975674ca076421782e993e85324e31cfcd295f0cabbff7a0ec07845f23c5e9d8\
+    20b73cd81b2b70717ee51e3a5495875788627ef3e93cea4f85ef71d7d9c32ef4931bdc251f50d6b221cc5ebeab4bd5a1\
+    82efc261862abe7c1ccb30f9775536d5fd4cd62fb63711aad1add14792c61c29646539c60dc8e07b33ae56eed66231fd\
+    15d0f6d06e1e549a8cc4ba4d12d3ddc0b925f67ddcf8df1d5a5ad1ee8505dbb35069b1eb90236acbcbb75e6a7f704475\
+    747b8f58997bfcb02aada5028f3c7826b7e0348c449b97f826179071e9615307f08c334a9d066a8fb4b0695d86521661\
+    b4ab4596a1c0c2f93fa8999789720d043ebbe79665cc7eef9811300096316de1f491ff289f7a4829cdf61765bc2cf70c\
+    8fab038101609c100b4a07d3a2e06194de01b1c7e220e1496d7e6b1ce423e18fc045a797f56ea40633a142e0a57dfc56";
 const P257: &str = "116861031711507117942968879996637373555345612423250313509121155759695164604417 by { 2^240: 5, 3^2: 5, 7349: 2 }";
 const P381: &str = "2462933046352998322920293528217155265968069918817997406649830992882628330100865676919485385499095632250511432876033 by { 2^360: 5, 3^4: 2, 11^2: 2, 107: 2 }";
+const P521: &str = "6864797660130609714981900799081393217269435300143305409394463459185543183397656052122559640661454554977296311391480858037121987999716643812574028291115057151
+    by { 145295143558111: 3, 108140989558681: 3, 65427463921: 3, 2400573761: 3, 308761441: 3, 34110701: 3, 7623851: 3, 5746001: 3, 858001: 3 }";
+
 fn modulus(field: &str) -> Integer {
     let digits = field.split_whitespace().next().unwrap();
     Integer::parse(digits, 10).unwrap()
+}
+
+fn unhex(hex: &str) -> Vec<u8> {
+    (0..hex.len() / 2)
+        .map(|at| u8::from_str_radix(&hex[2 * at..2 * at + 2], 16).unwrap())
+        .collect()
 }
 
 #[test]
@@ -1927,6 +1969,158 @@ fn c74_c77_a_wide_field_value_has_one_encoding() {
 }
 
 #[test]
+fn c148_a_field_draw_reduces_sixteen_more_bytes_than_its_encoding() {
+    let record = unhex(ZERO_SEED_SLOTS);
+    let small = "17";
+    let q = "3329";
+    let p128 = "170141183460469254458076002526051696641 by { 2^68: 3 }";
+    let p136 = "43556142965880123630265771137793269956609 by { 2^72: 3 }";
+    let p392 = "5043456793138493339171717132818382567050206626619577173826803854816545393237745187190964414142320815748720913996054529 by { 2^200: 11 }";
+    for (field, order, slots, expected) in [
+        (small, "big", 1, "0c"),
+        (small, "little", 1, "0c"),
+        (q, "big", 1, "04ee"),
+        (q, "little", 1, "5d04"),
+        (p128, "big", 1, "717215055933cd3b60f81c93894007e0"),
+        (p128, "little", 1, "1497e993f39db98450e192abbc87e152"),
+        (p136, "big", 1, "0b9171730a9737623226d41cc36753d580"),
+        (p136, "little", 1, "7cf14386f95f9f5f77ab04b493761bb76d"),
+        (
+            P257,
+            "big",
+            1,
+            "00f64cd509ff25f11df6b11b582b51eadd12b870d870812280588cf428da3b3602",
+        ),
+        (
+            P257,
+            "little",
+            1,
+            "c204c813c9041f5b60028ef633e45b01f9057ed509ff25f11df6b11b582bcfdd00",
+        ),
+        (
+            P381,
+            "big",
+            1,
+            "02c6dad509ff25f11df6b11b582b51eb08e00266fff0aacc64974f22a53622a5190f472edb87684a3622a0db7066bc5a",
+        ),
+        (
+            P381,
+            "little",
+            1,
+            "941b703c7654d33f1278bf6a8bbff73dc5067ed509ff25f11df6b11b582b51eb08e00266fff0aacc64974f22a56e8c00",
+        ),
+        (
+            p392,
+            "big",
+            2,
+            "53067ed509ff25aa5164952564daa321b2b5f2607e92ecf164974f22a53622a7dbed21257a18cd63cf141bf59adcf54d50",
+        ),
+        (
+            p392,
+            "little",
+            2,
+            "a11f4bb2f6b1aebdc689954c196eff73d2067ed509ff25f11da73e2440d6d2b868831bea7db979cf1da44e22a53622a75c",
+        ),
+        (
+            P521,
+            "big",
+            2,
+            "01067ed509ff25f11df6b11b582b51eb08e00266fff0aacc64974f22a53622a7dc458ac1b5fd446ae7c99a4a99a564e6976c8f31165d3f39f4c69e1a72004db61f12",
+        ),
+        (
+            P521,
+            "little",
+            2,
+            "576eb321a44cbf23a75e6d980bd0b38ae8067ed509ff25f11df6b11b582b51eb08e00266fff0aacc64974f22a53622a7dc458ac1b5fd446ae7c99a4a99a564e69700",
+        ),
+    ] {
+        for label in ["public", "secret"] {
+            let source = format!(
+                "field F = {field} encoding {order}_endian;
+                 protocol P {{ role A {{ {label} x = random(F); }} step s {{ A {{ let on = true; }} }} }}"
+            );
+            let program = program(&source);
+            let run = replayed(&program, &[], &record);
+            assert_eq!(run.drawn, 64 * slots, "{source}");
+            let state = run.session().states[0].as_ref().unwrap();
+            assert_eq!(state[..state.len() - 1], unhex(expected), "{source}");
+        }
+    }
+}
+
+const TWO_SLOTS: &str = "protocol P {
+    role A { public a = random(u8); public x = random(F); nonce b = random(u16);
+      public w = random(UInt<512>); }
+    role B { knows A.a; knows A.x; knows A.w; }
+    step s { A { let on = true; } A -> B: on; B { let y = x + 1; let c = random(u8); } }
+    verify B { assert y - x == 1 && w == w; } }";
+
+#[test]
+fn a_draw_after_a_two_slot_draw_reads_the_next_slot() {
+    let record = unhex(ZERO_SEED_SLOTS);
+    let program = program(&format!("field F = {P521};\n{TWO_SLOTS}"));
+    let direct = program.direct().unwrap().unwrap();
+    let lens: Vec<_> = direct.draws.iter().map(|d| d.len).collect();
+    assert_eq!(lens, [1, 82, 2, 64, 1]);
+    let run = replayed(&program, &[], &record);
+    assert_eq!(run.drawn, record.len());
+    assert_eq!(run.session().accepted, [false, true]);
+    let x = "01295f0cabbff7a0ec07845f23c5e9d820b73cd81b2b70717ee51e3a5495875788627ef3e93cea4f85ef71d7d9c32ef49367875f845488c2dde3ab5dede4fcba6ad5";
+    let slot = |n: usize| &record[64 * n..64 * (n + 1)];
+    let a = [&slot(0)[..1], &unhex(x), &slot(3)[..2], slot(4), &[1]].concat();
+    assert_eq!(run.session().states[0], Some(a));
+    let b = run.session().states[1].as_ref().unwrap();
+    assert_eq!(b.last(), Some(&slot(5)[0]));
+
+    assert_eq!(replayed(&program, &[], &record), run);
+    for (slots, draw) in [(0, 0), (1, 1), (2, 1), (3, 2), (5, 4)] {
+        let short = replayed(&program, &[], &record[..64 * slots]);
+        let stopped = format!("draw {draw} has too few recorded slots");
+        assert_eq!(short.end, End::Stopped(stopped), "{slots}");
+    }
+    let mut taken = 0;
+    let unequal = direct.run_with(
+        |_, _| panic!("no entry has its draws"),
+        &mut |_| {
+            taken += 1;
+            Ok([0; 64])
+        },
+        &mut |_, sent| Some(sent.to_vec()),
+    );
+    assert_eq!(unequal, Err("draw 1 takes 128 bytes, not 64".into()));
+    assert_eq!(taken, 2);
+}
+
+#[test]
+fn a_secret_wide_value_costs_the_same_whatever_was_drawn() {
+    for (field, order) in [("17", "big"), (P381, "little"), (P521, "big")] {
+        let program = program(&format!(
+            "field F = {field} encoding {order}_endian;
+             protocol P {{ role A {{ secret x = random(F); secret w = random(UInt<512>);
+                 secret n = random(Int<512>); }}
+               step s {{ A {{ let y = x * x + x; let v = w ^ w; let m = n; }} }} }}"
+        ));
+        let direct = program.direct().unwrap().unwrap();
+        let profile = Profile::default_profile();
+        let artifacts = direct.lower(&profile).unwrap();
+        let spent = [vec![0; 256], vec![0xff; 256], unhex(ZERO_SEED_SLOTS)].map(|record| {
+            let mut vm = Vm::new(&artifacts, profile.clone());
+            let run = drive(
+                &direct,
+                &[],
+                &record,
+                |symbol, args| vm.execute(symbol, args),
+                |symbol, _| panic!("{symbol} trapped"),
+            );
+            assert_eq!(run.entries.len(), 2);
+            vm.gas
+        });
+        assert_eq!(spent[0], spent[1], "{field}");
+        assert_eq!(spent[0], spent[2], "{field}");
+    }
+}
+
+#[test]
 fn c149_field_functions_take_and_return_wide_integers() {
     let word = "57896044618658097711785492504343953926634992332820282019728792003956564832313";
     let large = "10715086071862673209484250490600018105614048117055336074437503883703510511249361224931983788156958581275946729175531468251871452856923140435984577574698574803934567774824230985421074605062371141877954182153046474983581941267398767559165543946077062914571196477686542167660429831652624386837206655723697";
@@ -1966,6 +2160,62 @@ fn c149_field_functions_take_and_return_wide_integers() {
         state.extend(expected.map(|x| integer(x).to_be_bytes(len)).concat());
         assert_eq!(run.session().states[0], Some(state), "{source}");
     }
+}
+
+#[test]
+fn a_draw_of_an_integer_above_512_bits_is_refused() {
+    let source = "protocol P { role A { let x = random(UInt<768>); } step s { A { let y = x; } } }";
+    let errors = load(source).unwrap_err().diagnostics;
+    assert_eq!(errors.len(), 1, "{errors:?}");
+    assert_eq!(text(source, errors[0].span), "UInt<768>");
+}
+
+#[test]
+fn a_manifest_gives_the_length_of_every_draw() {
+    let program = program(&format!("field F = {P521};\n{TWO_SLOTS}"));
+    let direct = program.direct().unwrap().unwrap();
+    let profile = Profile::default_profile();
+    let artifacts = direct.lower(&profile).unwrap();
+    let json = direct_to_json(&direct, &artifacts, &profile).unwrap();
+    let encoding = format!("field-{}-be", modulus(P521).to_hex());
+    for line in [
+        "\"rand_len\": 320,",
+        "\"rand_len\": 64,",
+        "\"type\": \"UInt<512>\", \"encoding\": \"UInt<512>-be\", \"len\": 64,",
+        "{ \"role\": \"A\", \"var\": \"w\", \"step\": null, \"type\": \"UInt<512>\" }",
+        &format!("\"type\": \"F\", \"encoding\": \"{encoding}\", \"len\": 82 }}"),
+    ] {
+        assert!(json.contains(line), "{line}\n{json}");
+    }
+
+    let q = "field-0xd01-le";
+    for (name, field, len) in [
+        ("UInt<512>", None, Some(64)),
+        ("Int<512>", None, Some(64)),
+        ("UInt<768>", None, None),
+        ("UInt<0512>", None, None),
+        ("i16", None, Some(2)),
+        ("[u8; 64]", None, Some(64)),
+        ("[u8; 65]", None, None),
+        ("F", None, None),
+        ("F", Some((&*encoding, 82)), Some(82)),
+        ("F", Some((&encoding, 66)), None),
+        ("F", Some((&encoding, 128)), None),
+        ("Bool", Some((q, 18)), Some(18)),
+        ("Q", Some((q, 17)), None),
+        ("Q", Some(("field-0xd01", 18)), None),
+        ("Q", Some(("field-0xd01-me", 18)), None),
+        ("Q", Some(("field-0x0d01-le", 18)), None),
+        ("Q", Some(("field-d01-le", 18)), None),
+        ("u16", Some(("u16-be", 2)), None),
+    ] {
+        assert_eq!(Repr::recorded_draw(name, field), len, "{name} {field:?}");
+    }
+    for (name, len) in [("UInt<512>", 64), ("Int<1024>", 128)] {
+        let stored = Repr::recorded(name, &format!("{name}-be"), len);
+        assert_eq!(stored, Some(milkybar_proto::Ty::Bytes(len)));
+    }
+    assert_eq!(Repr::recorded("UInt<513>", "UInt<513>-be", 64), None);
 }
 
 #[test]
@@ -2011,5 +2261,101 @@ fn malformed_wide_plans_fail_validation() {
         let error = broken.validate("typed.mb", program.checked());
         let error = error.expect_err(&format!("{:?}", broken.sequence.computations[id]));
         assert!(error.message.contains("not well typed"), "{error:?}");
+    }
+}
+
+#[test]
+fn h15_a_distinct_type_draws_sends_and_stores_the_value_inside_it() {
+    let source = format!(
+        "field F = {P521};
+         type Key = distinct F; type Outer = distinct Key; type Tag = distinct UInt<512>;
+         struct Held {{ key: Key, tags: [Tag; 2] }}
+         protocol P {{
+           role A {{ public a = random(Key); secret b = random(Outer); public c = random(Tag); }}
+           role B {{ knows A.a; knows A.c; }}
+           step s {{ A {{ let key = Key(-1); let held = Held {{ key: key, tags: [Tag(7), Tag(8)] }}; }}
+             A -> B: key; A -> B: held;
+             B {{ let sum = held.key.value + 2; let same = held.key == key; }} }}
+           verify B {{ assert same && sum == 1 && held.tags[1].value == 8; }} }}"
+    );
+    let program = program(&source);
+    let direct = program.direct().unwrap().unwrap();
+    let lens: Vec<_> = direct.draws.iter().map(|d| d.len).collect();
+    assert_eq!(lens, [82, 82, 64]);
+    let record = unhex(ZERO_SEED_SLOTS);
+    let run = replayed(&program, &[], &record);
+    assert_eq!(run.drawn, 320);
+    assert_eq!(run.session().accepted, [false, true]);
+
+    let modulus = modulus(P521);
+    let reduced = |bytes: &[u8]| {
+        let (_, rest) = Integer::from_be_bytes(bytes).div_rem(&modulus).unwrap();
+        rest.to_be_bytes(66)
+    };
+    let drawn = [reduced(&record[..82]), reduced(&record[128..210])];
+    let last = (&modulus - &1.into()).to_be_bytes(66);
+    let number = |n: u64| Integer::from(n).to_be_bytes(64);
+    let held = [&last[..], &number(7), &number(8)].concat();
+    let tag = &record[256..320];
+    for (message, bytes) in [&drawn[0][..], tag, &last, &held].into_iter().enumerate() {
+        assert_eq!(run.sent(message), bytes, "{message}");
+    }
+    let state = [&drawn[0][..], &drawn[1], tag, &last, &held].concat();
+    assert_eq!(run.session().states[0], Some(state));
+    for message in [2, 3] {
+        let mut payload = run.sent(message).to_vec();
+        payload[..66].copy_from_slice(&modulus.to_be_bytes(66));
+        let run = replayed(&program, &[(message, &payload)], &record);
+        assert_eq!(
+            blocked_or_rejected(&run, 1).kind,
+            AssertKind::Decode(message)
+        );
+    }
+
+    let profile = Profile::default_profile();
+    let artifacts = direct.lower(&profile).unwrap();
+    let json = direct_to_json(&direct, &artifacts, &profile).unwrap();
+    let field = format!(
+        "\"F\", \"encoding\": \"field-{}-be\", \"len\": 82",
+        modulus.to_hex()
+    );
+    for (name, ty) in [("a", &*field), ("b", &field), ("c", "\"UInt<512>\"")] {
+        let draw = format!("\"var\": \"{name}\", \"step\": null, \"type\": {ty} }}");
+        assert!(json.contains(&draw), "{draw}\n{json}");
+    }
+}
+
+#[test]
+fn r7_a_check_of_the_whole_protocol_reads_wide_state() {
+    let source = |check: &str| {
+        format!(
+            "field F = {P257}; field L = {P381} encoding little_endian;
+             protocol P {{
+               role A {{ secret k = random(F); secret n: Int<512> = -9; public l: L = 258; }}
+               role B {{ knows A.l; }}
+               step s {{ A {{ let x: F = -1; let w: UInt<1024> = 5; }} A -> B: x; A -> B: w;
+                 B {{ let y = x * x; let v = w + 1; }} }}
+               verify {{ {check} }} }}"
+        )
+    };
+    let record = unhex(ZERO_SEED_SLOTS);
+    let holds = source(
+        "assert A.x == B.x && B.y == 1; assert A.w + 1 == B.v && A.l == B.l;
+         assert A.n == -9; assert A.k - A.k + 1 == B.y;",
+    );
+    let checked = program(&holds);
+    let run = replayed(&checked, &[], &record);
+    assert_eq!(run.session().global, Some(Ok(())));
+    let two = [&[0; 32][..], &[2]].concat();
+    let run = replayed(&checked, &[(1, &two)], &record);
+    let Some(Err(site)) = &run.session().global else {
+        panic!("{run:?}");
+    };
+    assert_eq!(text(&holds, site.span), "assert A.x == B.x && B.y == 1");
+    let run = replayed(&checked, &[(1, &[0xff; 33])], &record);
+    assert_eq!(run.session().global, None);
+    for check in ["assert A.n == 9;", "assert A.k == 0;", "assert B.v == 5;"] {
+        let run = replayed(&program(&source(check)), &[], &record);
+        assert!(matches!(run.session().global, Some(Err(_))), "{check}");
     }
 }

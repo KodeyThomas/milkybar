@@ -13,6 +13,8 @@ const MAX_LEN: usize = u32::MAX as usize;
 const MAX_PARTS: usize = 1 << 12;
 const FIELD_ENCODING: &str = "field-";
 const WORD_LEN: usize = 32;
+/// How many bytes a draw of a field value takes beyond those of the value (SPEC M22).
+const EXCESS_LEN: usize = 16;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Repr {
@@ -232,7 +234,8 @@ impl Repr {
             Self::Array(elem, 1..=DRAW_LEN) if **elem == Self::Uint(Bits::B8) => Some(self.len()),
             Self::Bool | Self::Uint(_) | Self::Int(_) => Some(self.len()),
             Self::Wide(_) => Some(self.len()).filter(|&len| len <= DRAW_LEN),
-            Self::Field { .. } | Self::Array(..) | Self::Struct { .. } => None,
+            Self::Field { .. } => Some(self.len() + EXCESS_LEN),
+            Self::Array(..) | Self::Struct { .. } => None,
         }
     }
 
@@ -242,8 +245,14 @@ impl Repr {
             .or_else(|| WideInt::from_name(name).map(Self::Wide))
     }
 
-    /// The bytes a draw takes from the random stream, from the type a manifest gives it.
-    pub fn recorded_draw(name: &str) -> Option<usize> {
+    /// The bytes a draw takes from the random stream, from the type a manifest gives it. The
+    /// manifest gives a draw of a field its encoding and length too.
+    pub fn recorded_draw(name: &str, field: Option<(&str, usize)>) -> Option<usize> {
+        if let Some((encoding, len)) = field {
+            return Self::recorded_field(name, encoding)?
+                .draw_len()
+                .filter(|&drawn| drawn == len);
+        }
         let bytes = (name.strip_prefix("[u8; ")).and_then(|rest| rest.strip_suffix(']'));
         let repr = match (name, Self::integer(name), bytes) {
             ("Bool", ..) => Self::Bool,
@@ -252,6 +261,20 @@ impl Repr {
             _ => return None,
         };
         (repr.name() == name).then(|| repr.draw_len())?
+    }
+
+    fn recorded_field(name: &str, encoding: &str) -> Option<Self> {
+        let (modulus, order) = encoding.strip_prefix(FIELD_ENCODING)?.rsplit_once('-')?;
+        let repr = Self::Field {
+            name: name.into(),
+            modulus: Integer::parse(modulus.strip_prefix("0x")?, 16)?,
+            order: if order == "le" {
+                ByteOrder::Little
+            } else {
+                ByteOrder::Big
+            },
+        };
+        (repr.encoding() == encoding).then_some(repr)
     }
 
     /// The storage of a message that a manifest describes.
@@ -411,6 +434,9 @@ impl Repr {
                     at.set(to, at.call(REINTERPRET.into(), at.path(&[raw]))),
                 ]));
             }
+            Self::Field { name, order, .. } if matches!(from, Source::Draw { .. }) => {
+                stmts.push(self.reduce(at, from, offset, name, *order, to));
+            }
             Self::Field { name, order, .. } => {
                 let (i, offset) = offset.each(1);
                 let byte = from.release(at, from.byte(at, offset.expr(at)));
@@ -459,6 +485,53 @@ impl Repr {
                 }
             }
         }
+    }
+
+    /// Sets `to` to the integer in the first `draw_len` bytes, reduced to a value of the field.
+    fn reduce(
+        &self,
+        at: At,
+        from: Source,
+        offset: &Offset,
+        name: &str,
+        order: ByteOrder,
+        to: Place,
+    ) -> Stmt {
+        let size = self.len();
+        let len = size + EXCESS_LEN;
+        let (i, offset) = offset.each(1);
+        let byte = from.release(at, from.byte(at, offset.expr(at)));
+        let raw = Buffers::of(from.is_secret()).raw;
+        let i_th = at.path(&[&i]);
+        let count = |n| at.int(n, Bits::B64);
+        let (zero, step, reduce) = if len <= WORD_LEN {
+            let above = match order {
+                ByteOrder::Big => at.binary(BinOp::Sub, count(len - 1), i_th),
+                ByteOrder::Little => i_th,
+            };
+            let shift = at.binary(BinOp::Mul, count(8), above);
+            let byte = at.cast(byte, IntType::unsigned(Bits::B256));
+            let shifted = at.binary(BinOp::Shl, byte, shift);
+            let sum = at.binary(BinOp::BitOr, at.path(&[raw]), shifted);
+            let step = at.set(at.place(&[raw]), sum);
+            (Self::WORD.zero(at), step, FieldFn::Reduce)
+        } else {
+            let (index, reduce) = match order {
+                ByteOrder::Big => {
+                    let zeros = count(2 * size - len);
+                    (at.binary(BinOp::Add, zeros, i_th), FieldFn::ReduceBeBytes)
+                }
+                ByteOrder::Little => (i_th, FieldFn::ReduceLeBytes),
+            };
+            let step = at.set(at.element(&[raw], index), byte);
+            (at.zeros(2 * size), step, reduce)
+        };
+        let reduced = at.call(format!("{name}::{}", reduce.name()), at.path(&[raw]));
+        at.block(vec![
+            at.declare(raw, zero),
+            at.each(&i, len, vec![step]),
+            at.set(to, reduced),
+        ])
     }
 
     pub(super) fn encode(

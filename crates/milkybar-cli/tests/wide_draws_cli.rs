@@ -1,0 +1,107 @@
+mod common;
+
+use std::fs;
+use std::path::{Path, PathBuf};
+use std::process::Output;
+
+use common::{run_in, temp_path, text};
+use milkybar_proto::manifest::sha256_hex;
+
+const SOURCE: &str = "field F = 6864797660130609714981900799081393217269435300143305409394463459185543183397656052122559640661454554977296311391480858037121987999716643812574028291115057151
+    by { 145295143558111: 3, 108140989558681: 3, 65427463921: 3, 2400573761: 3, 308761441: 3,
+         34110701: 3, 7623851: 3, 5746001: 3, 858001: 3 };
+field Bool = 3329u256 encoding little_endian;
+type Key = distinct F;
+struct Quote { price: Int<512>, share: F, count: UInt<1024> }
+protocol Wide {
+    role A { let odd = random(Bool); public x = random(F); secret s = random(Key); secret k = random(UInt<512>); }
+    role B { knows A.x; }
+    step s {
+        A { let quote = Quote { price: -5, share: 258, count: 7 }; let same = odd - odd + 1; }
+        A -> B: quote;
+        B { let paid = quote.price * 2; let next = quote.share + x - x; }
+        B -> A: paid;
+    }
+    verify A { assert paid == -10 && same == 1; }
+    verify B { assert next == 258 && quote.count == 7; }
+    verify { assert A.quote.share == B.quote.share && A.x == B.x; assert A.k == A.k; }
+}
+";
+
+struct Workspace(PathBuf);
+
+impl Drop for Workspace {
+    fn drop(&mut self) {
+        let _ = fs::remove_dir_all(&self.0);
+    }
+}
+
+fn milkybar(dir: &Path, command: &str) -> Output {
+    run_in(dir, &command.split(' ').collect::<Vec<_>>())
+}
+
+#[test]
+fn a_build_knows_the_length_of_each_field_draw() {
+    let dir = Workspace(temp_path("wide-draws", "bundle"));
+    let dir = dir.0.as_path();
+    fs::create_dir_all(dir).unwrap();
+    fs::write(dir.join("wide.mb"), SOURCE).unwrap();
+    let out = milkybar(dir, "check wide.mb --unified --all");
+    assert!(out.status.success(), "{}", text(&out));
+    let out = milkybar(dir, "build wide.mb --unified --out o");
+    assert!(out.status.success(), "{}", text(&out));
+
+    let sent = |byte: u8, last: &str| format!("{}{last}", format!("{byte:02x}").repeat(63));
+    let transcript = format!(
+        "protocol Wide\n  [s] A -> B send quote: {}{}0102{}07\n  [s] B -> A send paid: {}\n  verify A: PASS\n  verify B: PASS\n  verify: PASS\n",
+        sent(0xff, "fb"),
+        "00".repeat(64),
+        "00".repeat(127),
+        sent(0xff, "f6"),
+    );
+    let seed = format!("--unified --seed 0x{}", "00".repeat(32));
+    for root in ["wide.mb", "o/Wide"] {
+        let out = milkybar(dir, &format!("run {root} {seed}"));
+        assert!(out.status.success(), "{root}: {}", text(&out));
+        assert_eq!(String::from_utf8(out.stdout).unwrap(), transcript, "{root}");
+    }
+
+    let id = fs::read_to_string(dir.join("o/Wide/current")).unwrap();
+    let build = dir.join("o/Wide/builds").join(id.trim_end());
+    let read = |name: &str| fs::read_to_string(build.join(name)).unwrap();
+    let (manifest, nested) = (read("build.json"), read("Wide.manifest.json"));
+    let copy = dir.join("copy");
+    fs::create_dir(&copy).unwrap();
+    for entry in fs::read_dir(&build).unwrap() {
+        let path = entry.unwrap().path();
+        fs::copy(&path, copy.join(path.file_name().unwrap())).unwrap();
+    }
+    for (from, to, reason) in [
+        ("\"len\": 82 }", "\"len\": 66 }", "a draw of type `F`"),
+        ("\"len\": 82 }", "\"len\": 64 }", "a draw of type `F`"),
+        ("\"len\": 82 }", "\"length\": 82 }", "missing field `len`"),
+        ("\"len\": 18 }", "\"len\": 2 }", "a draw of type `Bool`"),
+        (
+            "\"type\": \"Bool\", \"encoding\": \"field-0xd01-le\", \"len\": 18",
+            "\"type\": \"Bool\", \"encoding\": \"bool-u8\", \"len\": 1",
+            "a draw of type `Bool`",
+        ),
+        (
+            "\"step\": null, \"type\": \"UInt<512>\"",
+            "\"step\": null, \"type\": \"UInt<768>\"",
+            "a draw of type `UInt<768>`",
+        ),
+        ("\"rand_len\": 384", "\"rand_len\": 320", "has bad `draws`"),
+    ] {
+        let changed = nested.replacen(from, to, 1);
+        assert_ne!(changed, nested, "{from}\n{nested}");
+        fs::write(copy.join("Wide.manifest.json"), &changed).unwrap();
+        let digest = |text: &str| sha256_hex(text.as_bytes());
+        let outer = manifest.replace(&digest(&nested), &digest(&changed));
+        fs::write(copy.join("build.json"), outer).unwrap();
+        let out = milkybar(dir, "run copy --unified");
+        assert!(!out.status.success(), "{to}");
+        assert!(out.stdout.is_empty(), "{to}: {}", text(&out));
+        assert!(text(&out).contains(reason), "{to}: {}", text(&out));
+    }
+}

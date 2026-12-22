@@ -10,7 +10,7 @@ use milkybar_proto::drive::Schedule;
 use milkybar_proto::manifest::sha256_hex;
 use milkybar_proto::plan::Repr;
 use milkybar_proto::{
-    Call, Channel, DRAW_LEN, Entry, EntryKind, GlobalVerify, Message, NOGROUP, Role, Slot,
+    Call, Channel, Entry, EntryKind, GlobalVerify, Message, NOGROUP, Role, Slot, slots_len,
 };
 use milkybar_vm::profile::ProfileName;
 use milkybar_vm::{Profile, VerifiedArtifact};
@@ -676,11 +676,16 @@ impl Bundle {
         }
         for d in nested.get("draws")?.arr()? {
             let ty = text(d, "type")?;
-            self.draws.push(Repr::recorded_draw(ty).ok_or_else(|| {
-                unsupported(format!(
-                    "a draw of type `{ty}` is not supported in a unified build"
-                ))
-            })?);
+            let field = match d.get("encoding") {
+                Ok(encoding) => Some((encoding.str()?, index(d, "len")?)),
+                Err(_) => None,
+            };
+            self.draws
+                .push(Repr::recorded_draw(ty, field).ok_or_else(|| {
+                    unsupported(format!(
+                        "a draw of type `{ty}` is not supported in a unified build"
+                    ))
+                })?);
         }
         for r in nested.get("roles")?.arr()? {
             let name = text(r, "name")?;
@@ -794,7 +799,10 @@ impl Bundle {
         let draws = (e.get("draws")?.arr()?.iter())
             .map(|draw| usize::try_from(draw.num()?).map_err(|e| e.to_string()))
             .collect::<Result<Vec<_>, String>>()?;
-        if index(e, "rand_len")? != DRAW_LEN * draws.len() || !draws.is_sorted() {
+        let rand_len = (draws.iter())
+            .map(|&draw| self.draws.get(draw).copied().map(slots_len))
+            .sum::<Option<usize>>();
+        if Some(index(e, "rand_len")?) != rand_len || !draws.is_sorted() {
             return Err(format!("`{symbol}` has bad `draws`"));
         }
         let kind = match e.get("kind")?.str()? {

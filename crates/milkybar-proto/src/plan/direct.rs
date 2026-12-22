@@ -22,7 +22,7 @@ use crate::drive::{Draws, Network, Schedule, Session, Stop};
 use crate::generate::field;
 use crate::{
     AssertKind, Backend, Call, Channel, DRAW_LEN, Draw, Entry, EntryKind, GlobalVerify, Message,
-    NOGROUP, Role, Slot, Var,
+    NOGROUP, Role, Slot, Var, slots_len,
 };
 
 pub use repr::Repr;
@@ -129,21 +129,34 @@ impl<'p> Direct<'p> {
         exec: impl FnMut(&str, &[&[u8]]) -> Result<Vec<u8>, Stop<Span>>,
         network: &mut Network,
     ) -> Result<Session<Site>, String> {
-        let no_source = &mut |draw| Err(format!("draw {draw} has no random source"));
+        let no_source =
+            &mut |draw| -> Result<[u8; 0], _> { Err(format!("draw {draw} has no random source")) };
         self.run_with(exec, no_source, network)
     }
 
-    pub fn run_with(
+    /// Runs a session. `draws` gives each draw all of its slots, `slots_len` of its `Draw::len`
+    /// bytes, and the run ends if it gives any other number.
+    pub fn run_with<B: AsRef<[u8]>>(
         &self,
         mut exec: impl FnMut(&str, &[&[u8]]) -> Result<Vec<u8>, Stop<Span>>,
-        draws: &mut Draws,
+        draws: &mut Draws<B>,
         network: &mut Network,
     ) -> Result<Session<Site>, String> {
         let mut call = |symbol: &str, args: &[&[u8]]| {
             exec(symbol, args).map_err(|stop| stop.map(|span| self.site(span)))
         };
         let malformed = |message| Stop::Reject(self.site(self.receives[message]));
-        self.session().run(&mut call, &malformed, draws, network)
+        let mut slots = |draw: usize| {
+            let slots = draws(draw)?;
+            let (found, len) = (slots.as_ref().len(), slots_len(self.draws[draw].len));
+            if found == len {
+                Ok(slots)
+            } else {
+                Err(format!("draw {draw} takes {len} bytes, not {found}"))
+            }
+        };
+        self.session()
+            .run(&mut call, &malformed, &mut slots, network)
     }
 
     pub fn message_span(&self, message: usize) -> Span {
@@ -313,6 +326,7 @@ impl Layout {
                 EntryItem {
                     plan,
                     program,
+                    draws: &self.draws,
                     role,
                     reprs,
                     transition,
@@ -481,6 +495,7 @@ fn load<'f>(
 struct EntryItem<'a> {
     plan: &'a Plan,
     program: &'a ir::Program,
+    draws: &'a [Draw],
     role: &'a Role,
     reprs: &'a [Repr],
     transition: &'a Transition,
@@ -509,7 +524,8 @@ impl EntryItem<'_> {
             params.push(at.param("msgs", bytes(entry.inbox_len)));
         }
         if !entry.draws.is_empty() {
-            params.push(at.param("rand", secret(DRAW_LEN * entry.draws.len())));
+            let len = entry.draws.iter().map(|&id| self.slots_len(id)).sum();
+            params.push(at.param("rand", secret(len)));
         }
         let mut stmts = self.load(at);
         let out_name = format!("{}_Out", entry.symbol);
@@ -608,17 +624,23 @@ impl EntryItem<'_> {
         }
     }
 
+    fn slots_len(&self, draw: usize) -> usize {
+        slots_len(self.draws[draw].len)
+    }
+
     fn draw(&self, stmts: &mut Vec<Stmt>) {
         let s = &self.plan.sequence;
-        for (slot, &id) in self.entry.draws.iter().enumerate() {
+        let mut start = 0;
+        for &id in &self.entry.draws {
             let binding = s.draws[id];
             let label = &self.plan.flow.labels[binding];
             let at = At(s.bindings[binding].span);
             let reason = format!("label:{}", label.origin.name());
             let reason = (!label.secret).then_some(reason.as_str());
             let to = at.var_place(&s.bindings[binding].name);
-            let offset = Offset::from(DRAW_LEN * slot);
-            self.plan.reprs[binding].decode(at, Source::Draw { reason }, &offset, to, stmts);
+            let from = Source::Draw { reason };
+            self.plan.reprs[binding].decode(at, from, &start.into(), to, stmts);
+            start += self.slots_len(id);
         }
     }
 

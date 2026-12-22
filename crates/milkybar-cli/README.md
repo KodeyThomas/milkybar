@@ -413,10 +413,10 @@ a `bytes`, a struct parameter and an array of anything but `u8` do not.
 The body of a role holds `let`, `secret`, `public` and `nonce` bindings and
 `knows Role.name;` imports, which run once before the steps. `random(T)` is the complete
 initializer of such a binding, there or in a role's part of a step, and draws a `bool`, an
-integer of at most 512 bits, a value of a `field` or 1 to 64 bytes. `run` seeds the draws as the legacy `run` does: `--seed HEX`, or
-a seed from the OS, printed to stderr as `seed: 0x...`. A protocol without draws prints a
-seed only if `--seed` gives one. The transcript lists the sends of the steps, not the
-imports.
+integer of at most 512 bits, a value of a `field`, 1 to 64 bytes or a distinct type of one of
+these. `run` seeds the draws as the legacy `run` does: `--seed HEX`, or a seed from the OS,
+printed to stderr as `seed: 0x...`. A protocol without draws prints a seed only if `--seed` gives
+one. The transcript lists the sends of the steps, not the imports.
 
 Steps are optional, and `verify Role {}` accepts whenever the role reaches it. A `verify`
 block without a role checks the final values of several roles, secrets included, after every

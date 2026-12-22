@@ -634,9 +634,21 @@ fn a_field_value_carries_the_draw_or_secret_it_came_from() {
         assert_eq!(session.accepted, [true, false], "{label}");
         assert_eq!(taken.len(), 1);
     }
-    let found = refusals(&source("let", "let f = random(F);", ""));
-    assert_eq!(found.len(), 1, "{found:?}");
-    assert_eq!(found[0].0, codes::UNSUPPORTED, "{found:?}");
+    let (session, taken) = run(&source("let", "let f = random(F);", ""));
+    assert_eq!(session.accepted, [true, false]);
+    let drawn = taken[1]
+        .1
+        .iter()
+        .fold(0, |x, b| (256 * x + u32::from(*b)) % 97);
+    let state = session.states[0].as_ref().unwrap();
+    assert_eq!(state.last().copied().map(u32::from), Some(drawn));
+    for send in ["A -> B: f;", "A -> B: on;"] {
+        let step = "let f = random(F); let t = 1 / f;";
+        let found = refusals(&source("let", step, send));
+        assert_eq!(found.len(), 1, "{found:?}");
+        assert_eq!(found[0].0, codes::UNSUPPORTED, "{found:?}");
+        assert!(found[0].1.starts_with("sending `"), "{found:?}");
+    }
 }
 
 #[test]

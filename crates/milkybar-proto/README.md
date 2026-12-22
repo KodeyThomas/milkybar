@@ -326,7 +326,8 @@ never a program. The secrecy check then runs as it does for `milkybar compile`.
   for a draw when an entry that takes it or a later one starts, so the order is that of the
   source, and never for a draw of a role that has stopped. An entry takes all its draws when it starts
   and a rejection returns none of them (SPEC E7). E7 also skips a draw that follows the
-  failed assertion in the same entry; that draw is consumed here.
+  failed assertion in the same entry; that draw is consumed here. Each draw gets its whole slots,
+  `slots_len(Draw::len)` bytes, and a source that gives any other number ends the run.
 - `Direct::run(exec, network)` drives one session through the scheduler that
   `drive::run` uses. `exec` is `drive::interpret` or `Vm::execute`. A rejection is
   a `Site`: the failed `assert`, in the function that holds it, or the sent name
@@ -396,7 +397,17 @@ start (SPEC M22 and H15):
 | a named field with an encoding of `SIZE` bytes | `SIZE + 16` | the integer in the byte order of the field, reduced modulo m |
 
 Only a field with a `SIZE` above 48 takes more than one slot. For a modulus of 521 bits `SIZE`
-is 66, so a draw reads 82 bytes and takes two slots. No other type can be drawn.
+is 66, so a draw reads 82 bytes and takes two slots. A distinct type is drawn as the type inside
+it. No other type can be drawn.
+
+The entry code reduces a field draw with `F::reduce` if it reads at most 32 bytes. Otherwise it
+pads the bytes with zeros to `2 * SIZE` and calls `F::reduce_be_bytes` or `F::reduce_le_bytes`,
+which take a modulus of any size.
+
+These slots are the layout of an entry's `rand`. A seeded `run` of a sequential protocol takes only
+the bytes a draw reads from its stream, one draw after another, and leaves the rest of the slots
+zero. After a first draw of 82 bytes the next one reads the stream from byte 82 and stands in
+`rand` at byte 128.
 
 `Generated::draws` lists every draw in the runtime's
 evaluation order (role-level resolution, then steps, left to right within an
@@ -555,8 +566,8 @@ protocol manifest `DIR/<Protocol>.manifest.json`
   `authenticated` (true for `knows`), `decode`, the adapter function that
   decodes it, or `null` for raw `Bytes` and inline-checked `Bool`),
   `draws`
-  (`role`, `var`, `step`, `type`, and for a named field its `encoding` and the `len` in bytes
-  that the draw reads), `schedule` (entry symbols) and
+  (`role`, `var`, `step`, `type`, which for a distinct type is the type inside it, and for a named
+  field its `encoding` and the `len` in bytes that the draw reads), `schedule` (entry symbols) and
   `global_verify` (`symbol`, `roles`, its artifact, `functions` and entry
   fields);
 - `goals` (`kind` `secrecy`, `agreement`, `soundness`, `zero_knowledge` or
