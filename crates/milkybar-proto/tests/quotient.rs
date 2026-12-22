@@ -639,6 +639,7 @@ test \"encrypt and decrypt\" {{
     assert(sent.u == Rq::from_coeffs([64, 70, 73, 49]));
     assert(sent.v == Rq::from_coeffs([16, 48, 7, 89]));
     assert((sent.v - sent.u * s).coeffs == [46, 2, 47, 46]);
+    assert(Ciphertext::encode(sent) == Option::Some([64u8, 70, 73, 49, 16, 48, 7, 89]));
     assert(decrypt(s, sent) == [true, false, true, true]);
 }}"
     );

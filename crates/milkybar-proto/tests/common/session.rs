@@ -6,6 +6,7 @@ use milkybar_proto::drive::{Abort, Session, Stop, interpret};
 use milkybar_proto::plan::{Direct, Program, Rejected, Site, compile};
 use milkybar_proto::{AssertKind, slots_len};
 use milkybar_vm::outcome::TrapKind as VmTrapKind;
+use milkybar_vm::verifier::ISA_VERSION;
 use milkybar_vm::{Outcome as VmOutcome, Profile};
 
 pub type Script<'a> = &'a [(usize, &'a [u8])];
@@ -125,7 +126,12 @@ pub fn replayed(program: &Program, script: Script, record: &[u8]) -> Run {
 }
 
 pub fn engines(direct: &Direct, script: Script, record: &[u8]) -> Run {
-    let options = InterpOptions::default();
+    let options = InterpOptions {
+        fuel: u64::MAX / 2,
+        mem_bytes: 1 << 32,
+        isa: ISA_VERSION,
+        ..InterpOptions::default()
+    };
     let interpreted = drive(
         direct,
         script,

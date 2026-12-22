@@ -1,7 +1,7 @@
 use super::Checker;
 use super::generic::{Argument, related};
 use super::length::{names_in_type, type_names};
-use super::traits::{EQUAL, MODULUS, Need, PRIME_FIELD, member};
+use super::traits::{CODEC, EQUAL, Need, OF_FIELDS, PRIME_FIELD, member};
 use crate::ast::{Bound, FuncDef, Generics, ImplDef, ItemRule};
 use crate::constant::{NormalForm, Size};
 use crate::span::{Diagnostic, Span};
@@ -210,7 +210,7 @@ impl<'a, N: Size> Checker<'a, N> {
             .chain(def.funcs.iter().map(|f| (Need::Function, &f.name, f.span)));
         for (need, item, span) in declared {
             let is_supplied = supplied.iter().any(|(n, i, _)| *n == need && *i == item);
-            if !is_supplied && !(imp.all_fields && item == MODULUS) {
+            if !is_supplied && !(imp.all_fields && OF_FIELDS.contains(&item.as_str())) {
                 let noun = need.noun();
                 let message = format!("the {noun} `{item}` of `{name}` is missing");
                 self.item_error(codes::IMPL_ITEMS, message, *at, span);
@@ -315,6 +315,13 @@ impl<'a, N: Size> Checker<'a, N> {
             if self.is_library_trait(of, EQUAL) && !is_opaque {
                 let message =
                     format!("the language already compares `{shown}`, which is not opaque");
+                self.errors
+                    .push(Diagnostic::error(codes::IMPL_OVERLAP, message, *span));
+                return None;
+            }
+            if self.is_library_trait(of, CODEC) && !owns_trait && !is_opaque {
+                let message =
+                    format!("the language already encodes `{shown}`, which is not opaque");
                 self.errors
                     .push(Diagnostic::error(codes::IMPL_OVERLAP, message, *span));
                 return None;

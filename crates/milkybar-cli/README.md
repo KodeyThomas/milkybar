@@ -420,7 +420,10 @@ shortest whole number of bytes that holds `M - 1`, big-endian unless the item en
 `field-0xM-le`. A delivery that holds a value of `M` or more, at any depth, is rejected
 and never reduced. A `Residue<M>` of `std/residue.mb` follows the same rules, always big-endian, and
 the manifest records it as `residue-0xM-be`. A `Binary<F>` of `std/binary.mb` is an integer below 2ᵏ for
-a polynomial F of degree k, and the manifest records it as `binary-0xF-be`. Functions, tests and the steps of a role can use `const` and `table`
+a polynomial F of degree k, and the manifest records it as `binary-0xF-be`.
+Any other opaque structure needs an implementation of `Codec` from `std/algebra.mb` in its module, whose
+bytes the manifest records as `codecN`, N being their number. A delivery is rejected if `decode` returns
+`None` or if `encode` does not give the same bytes back. Functions, tests and the steps of a role can use `const` and `table`
 items, `let mut`, assignment, `if`, `for` and blocks. `return` is only for functions, and
 a `role` body cannot hold a `let mut`. An overflow, a zero divisor, an index out of bounds
 or a narrowing `as` that does not fit traps, and stops a `run` or fails a `test` at the

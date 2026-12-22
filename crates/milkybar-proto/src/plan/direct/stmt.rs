@@ -4,10 +4,10 @@ use milkybar_lang::{Diagnostic, Span, ir};
 use super::{At, label_reason, nested, on_state, take};
 use crate::Origin;
 use crate::emit::CHECKED;
-use crate::plan::{Flow, Held, draws, invalid, repr};
+use crate::plan::{Flow, Held, Types, draws, invalid, repr};
 
 pub(super) struct Lowering<'a> {
-    pub program: &'a ir::Program,
+    pub types: Types<'a>,
     pub flow: &'a Flow,
 }
 
@@ -29,7 +29,6 @@ impl Lowering<'_> {
         stmt: &'s ir::Stmt,
         locals: &mut Vec<&'s str>,
     ) -> Result<Stmt, Diagnostic> {
-        let program = self.program;
         Ok(match stmt {
             ir::Stmt::Let {
                 name,
@@ -44,7 +43,7 @@ impl Lowering<'_> {
                 Stmt::Let {
                     name: nested(name),
                     mutable: *mutable,
-                    ty: Some(match Held::of(program, ty, *span)? {
+                    ty: Some(match Held::of(self.types, ty, *span)? {
                         Held::Fixed(repr) => repr.ty(),
                         Held::Buffer => Type::Bytes,
                     }),
@@ -123,7 +122,7 @@ impl Lowering<'_> {
                     span,
                     ..
                 } if draws::drawn(value).is_some() => {
-                    let (at, repr) = (At(*span), repr(self.program, ty, *span)?);
+                    let (at, repr) = (At(*span), repr(self.types, ty, *span)?);
                     stmts.push(Stmt::Let {
                         name: nested(name),
                         mutable: true,

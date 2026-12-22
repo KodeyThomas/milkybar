@@ -3,21 +3,26 @@ use std::sync::Arc;
 
 use super::generic::{Argument, Binding, Found, MAX_NESTING, bindings, symbolic};
 use super::length::{Item, Order};
+use super::operator::Purpose;
 use super::{Checker, ExprFlow, Resolved, Scope, Signature};
 use crate::ast::{
     self, Bound, ConstKind, Expr, FuncDef, GenericParam, Generics, ImplDef, ItemBound, ItemRule,
     Length, ParamKind, TraitDef, TypeArg,
 };
 use crate::constant::{NormalForm, Size};
-use crate::ir::{self, FieldFn};
-use crate::preview::Element;
+use crate::ir::{self, ByteOrder, FieldFn};
 use crate::span::{Diagnostic, Span};
 use crate::types::{Label, Type};
 use crate::{SELF, codes};
 
 pub(super) const EQUAL: &str = "Equal";
 pub(super) const PRIME_FIELD: &str = "PrimeField";
-pub(super) const MODULUS: &str = "MODULUS";
+pub(super) const CODEC: &str = "Codec";
+const MODULUS: &str = "MODULUS";
+const LITTLE_ENDIAN: &str = "LITTLE_ENDIAN";
+
+/// The constants that the language supplies for each named field.
+pub(super) const OF_FIELDS: [&str; 2] = [MODULUS, LITTLE_ENDIAN];
 
 /// What `Self` stands for.
 #[derive(Debug, Clone)]
@@ -69,6 +74,8 @@ pub(super) enum Evidence<'a, N> {
     Assumed,
     /// The language compares the values.
     Equality,
+    /// The language encodes the parts one after another.
+    Encoding,
     Impl(usize, Vec<Binding<'a, N>>),
 }
 
@@ -118,6 +125,7 @@ enum Target<'a, N> {
     Field(usize, FieldFn),
     Abstract(usize, usize, Type<N>),
     Equality(Type<N>),
+    Encoding(Type<N>, Purpose),
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -582,7 +590,7 @@ impl<'a, N: Size> Checker<'a, N> {
         None
     }
 
-    fn missing<T>(&mut self, ty: &Type<N>, of: usize, span: Span) -> Option<T> {
+    pub(super) fn missing<T>(&mut self, ty: &Type<N>, of: usize, span: Span) -> Option<T> {
         let message = format!(
             "`{}` does not implement `{}`",
             self.type_str(ty),
@@ -626,7 +634,12 @@ impl<'a, N: Size> Checker<'a, N> {
     }
 
     /// How `ty` implements the trait `of`. Reports what is missing.
-    fn implementation(&mut self, ty: &Type<N>, of: usize, span: Span) -> Option<Evidence<'a, N>> {
+    pub(super) fn implementation(
+        &mut self,
+        ty: &Type<N>,
+        of: usize,
+        span: Span,
+    ) -> Option<Evidence<'a, N>> {
         if matches!(ty, Type::Param(_)) {
             let assumed = self.assumed(ty, of);
             return assumed.or_else(|| self.missing(ty, of, span));
@@ -639,6 +652,9 @@ impl<'a, N: Size> Checker<'a, N> {
             let is_opaque = matches!(ty, Type::Struct(id) if self.is_opaque(*id));
             if self.is_library_trait(of, EQUAL) && !is_opaque && self.has_equality(ty, of) {
                 return Some(Evidence::Equality);
+            }
+            if self.is_library_trait(of, CODEC) && self.has_parts_with_codec(ty, of) {
+                return Some(Evidence::Encoding);
             }
             return self.missing(ty, of, span);
         };
@@ -767,10 +783,16 @@ impl<'a, N: Size> Checker<'a, N> {
         if let Type::Param(path) = ty {
             return Some(NormalForm::parameter(&format!("{path}::{item}")));
         }
-        let Evidence::Impl(at, bound) = self.implementation(ty, of, span)? else {
-            return None;
+        let (at, bound) = match self.implementation(ty, of, span)? {
+            Evidence::Impl(at, bound) => (at, bound),
+            Evidence::Encoding => return self.encoded_size(ty, of, span),
+            Evidence::Assumed | Evidence::Equality => return None,
         };
         let imp = &self.ast.impls[at];
+        if let (Type::Field(id), true) = (ty, imp.all_fields && item == LITTLE_ENDIAN) {
+            let is_little = self.fields[*id].encoding == ByteOrder::Little;
+            return Some(u64::from(is_little).into());
+        }
         if let (Type::Field(id), true) = (ty, imp.all_fields && item == MODULUS) {
             let name = self.fields[*id].name.clone();
             let decl = self.ast.fields.iter().position(|f| f.name == name)?;
@@ -916,12 +938,17 @@ impl<'a, N: Size> Checker<'a, N> {
         candidates.retain(|&id| {
             self.fitting(ty, id).is_some()
                 || self.is_library_trait(id, EQUAL) && self.has_equality(ty, id)
+                || self.is_library_trait(id, CODEC) && self.has_parts_with_codec(ty, id)
         });
         if candidates.is_empty() {
             return match declares {
                 Some(of) => self.missing(ty, of, span),
                 None => self.no_item(prefix, item, need, span),
             };
+        }
+        let is_opaque = matches!(ty, Type::Struct(id) if self.is_opaque(*id));
+        if candidates.len() > 1 && !is_opaque {
+            candidates.retain(|&id| !self.is_library_trait(id, CODEC));
         }
         self.only(prefix, item, need, &candidates, span)
     }
@@ -1070,6 +1097,11 @@ impl<'a, N: Size> Checker<'a, N> {
                 Target::Abstract(of, at, ty)
             }
             Evidence::Equality => Target::Equality(ty),
+            Evidence::Encoding if N::SYMBOLIC => {
+                let funcs = &self.trait_def(of).funcs;
+                Target::Abstract(of, funcs.iter().position(|f| f.name == item)?, ty)
+            }
+            Evidence::Encoding => Target::Encoding(ty, Purpose::of_codec(item)?),
             Evidence::Impl(at, bound) => {
                 let mut funcs = ast.funcs[ast.impls[at].funcs.clone()].iter();
                 let f = funcs.find(|f| member(f) == item)?;
@@ -1293,6 +1325,12 @@ impl<'a, N: Size> Checker<'a, N> {
                 let rhs = self.check_expr(&args[1], Some(ty.clone()), scope, edges)?;
                 return self.equality(&ty, lhs, rhs, span, edges);
             }
+            Target::Encoding(ty, purpose) => {
+                self.refuse_arguments(name, type_args, span)?;
+                let callee = self.supplied_function(&ty, purpose, span)?;
+                let signature = self.fn_sigs.get(&*callee)?.clone();
+                (callee, signature)
+            }
             Target::Abstract(of, at, ty) => {
                 self.refuse_arguments(name, type_args, span)?;
                 let (signature, _) = self.abstract_signature(of, at, ty)?;
@@ -1344,6 +1382,11 @@ impl<'a, N: Size> Checker<'a, N> {
                     self.function_instance(f, bound, span)?
                 }
             }
+            Target::Encoding(ty, purpose) => {
+                let callee = self.supplied_function(&ty, purpose, span)?;
+                let signature = self.fn_sigs.get(&*callee)?.clone();
+                (callee, signature)
+            }
             Target::Field(..) | Target::Equality(_) => {
                 unreachable!("an operator calls an implementation or a bound")
             }
@@ -1367,6 +1410,10 @@ impl<'a, N: Size> Checker<'a, N> {
         match self.target(name, args, None, scope, span)? {
             Target::Field(id, f) => self.field_result(id, f, span),
             Target::Equality(_) => Some(Type::Bool),
+            Target::Encoding(ty, purpose) => {
+                let callee = self.supplied_function(&ty, purpose, span)?;
+                Some(self.fn_sigs.get(&*callee)?.ret.clone())
+            }
             Target::Abstract(of, at, ty) => {
                 (self.abstract_signature(of, at, ty)).map(|(signature, _)| signature.ret)
             }
@@ -1457,28 +1504,5 @@ impl<'a, N: Size> Checker<'a, N> {
         self.errors
             .push(error.with_note("declared here", Some(def.span)));
         None
-    }
-
-    /// Refuses a message that holds an opaque type, whose encoding its module would give.
-    pub(super) fn refuse_opaque_message(&mut self, ty: &Type<N>, span: Span) {
-        let is_unencoded = |ty: &Type<N>| {
-            let Type::Struct(id) = ty else {
-                return false;
-            };
-            self.struct_declaration(*id)
-                .is_some_and(|def| def.opaque && !Element::is_declaration(&def.name))
-        };
-        if ty.holds(&self.structs, &is_unencoded) {
-            let message = format!(
-                "sending `{}`, which holds an opaque type, is not supported in the Preview subset",
-                self.type_str(ty)
-            );
-            self.errors.push(
-                Diagnostic::error(codes::UNSUPPORTED, message, span).with_help(
-                    "of the opaque types only `Residue` and `Binary` have an encoding until \
-                         `Codec` is supported",
-                ),
-            );
-        }
     }
 }

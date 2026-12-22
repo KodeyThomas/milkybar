@@ -522,5 +522,5 @@ fn m23_a_runtime_modulus_has_no_operators_and_no_encoding() {
     A -> B: a;
 } }",
     );
-    assert_eq!(error.code, codes::UNSUPPORTED, "{site}");
+    assert_eq!(error.code, codes::MISSING_IMPL, "{site}");
 }
