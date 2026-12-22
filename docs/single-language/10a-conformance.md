@@ -117,6 +117,7 @@ Assert what the case expects, on the interpreter and the VM if the program runs.
 | C157 | project `d6_7_the_file_sets_its_options_and_the_command_the_others` | |
 | C158 | project `d6_8_every_selected_target_runs_after_a_failure` | |
 | C159 | project `d6_9_json_needs_one_target_and_gives_its_stream` | |
+| C167 | lsp `a_target_is_checked_with_the_open_text_of_what_it_loads`, lsp `a_refused_project_file_is_shown_once_and_read_again`, lsp_cli `d8_1_every_target_of_a_project_shows_what_check_reports` | |
 | C161 | check `c161_a_carriage_return_needs_a_line_feed`, cli `c161_only_unified_commands_reject_a_lone_carriage_return` | |
 | C160 | messages `c160_option_and_result_have_fixed_indices` | |
 

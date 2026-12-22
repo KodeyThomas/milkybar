@@ -21,7 +21,7 @@ This is the reference for implementing the unified language. It defines what a p
 | Hashes, declared primitives and counters | [Primitives](#primitives) | C130–C145 |
 | Protocols without steps, global and empty verification | [Verification across roles](#verification-across-roles) | C111–C114 |
 | Threat models, goals and timed compromise | [Threats and goals](#threats-and-goals) | C115–C129 |
-| Project files | [Project files](#project-files) | C151–C159 |
+| Project files | [Project files](#project-files) | C151–C159, C167 |
 | Participant indices and many-party protocols | [Identity](#which-participant-is-this) to [bounds](#bounds) | C80–C89, C100 and both worked programs |
 
 ## Status
@@ -3175,7 +3175,7 @@ Example **single property record** for four attempts in the `small_cap` example.
 
 ### Project files
 
-**O10.** A project file is JSON that conforms to [milkybar-project-1](schemas/project-v1.schema.json). It lists targets, each with a root and the entry and profile it is built with. Only `--project` selects one. A command that names a source file never looks for a project file. Validate the whole file before reading any root. Reject a missing or unknown field, a duplicate key, a wrong type, a gas limit without the researcher profile and an empty list of targets as an invalid request under O4. Report another format or language revision as unsupported. A new field requires a new format version.
+**O10.** A project file is JSON that conforms to [milkybar-project-1](schemas/project-v1.schema.json). It lists targets, each with a root and the entry and profile it is built with. Only `--project` selects one for a command, and a command that names a source file never looks for a project file. The language server reads `milkybar.json` in each workspace folder that the editor names, and no other. Its targets are roots, and an open document that no target loads is a root of its own. A file that the server would refuse under this rule gives no targets. Validate the whole file before reading any root. Reject a missing or unknown field, a duplicate key, a wrong type, a gas limit without the researcher profile and an empty list of targets as an invalid request under O4. Report another format or language revision as unsupported. A new field requires a new format version.
 
 **O11.** `root` and `out` are relative to the directory of the project file, with forward slashes and without `.`, `..`, an empty part, a backslash or a colon. Imports of a root follow N1. A target name consists of ASCII letters, digits, `-` and `_`, and two names differ in more than case. A target is the same request as the explicit command with its root, entry and profile and the output directory `<out>/<name>`. It publishes the same build, which does not record the project.
 
@@ -3308,6 +3308,7 @@ Use each case as a separate test. Unless stated otherwise each mutation starts f
 | C157 | Preview · O12 | Give a project command `--profile`, then a sampling request | Usage error. Then every target samples with that seed. |
 | C158 | Preview · O12, O5 | Put a type error in the first of three targets. Then test a target without tests. | The other two complete and the exit status is 1. The `test` stage fails. |
 | C159 | Preview · O12, O4 | Pass `--json` with two selected targets, then with one | Usage error without a stream. Then the stream of the explicit command. |
+| C167 | Preview · O10 | Start the language server in a folder whose `milkybar.json` lists a target that is not open. Then make the file invalid, then remove it. | The target shows the findings of `check`. Then the refusal is shown and no target is checked. Then only open documents are roots. |
 
 ### Labels, built-ins and buffers
 
