@@ -544,7 +544,9 @@ impl Cx<'_> {
     }
 
     fn block(&mut self, b: &Block) {
+        let outer = (self.types.clone(), self.public.clone());
         b.stmts.iter().for_each(|s| self.stmt(s));
+        (self.types, self.public) = outer;
     }
 
     fn stmt(&mut self, s: &Stmt) {
@@ -605,8 +607,10 @@ impl Cx<'_> {
                     let b = self.expr(bound).flat();
                     self.sink(b, Kind::Loop, bound.span());
                 }
+                let outer = self.types.clone();
                 self.bind(var, ty, Tree::Leaf(0));
                 self.block(body);
+                self.types = outer;
             }
             Stmt::Return { value, .. } => {
                 if let Some(v) = value {
