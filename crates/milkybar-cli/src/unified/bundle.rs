@@ -5,7 +5,7 @@ use std::path::{Path, PathBuf};
 
 use milkybar_lang::SourceMap;
 use milkybar_lang::module::relative;
-use milkybar_lower::ArgLayout;
+use milkybar_lower::{ArgLayout, Manifest, ResultLayout};
 use milkybar_proto::drive::Schedule;
 use milkybar_proto::manifest::sha256_hex;
 use milkybar_proto::plan::Repr;
@@ -539,6 +539,22 @@ fn load_manifest(dir: &Path, manifest: &[u8]) -> Result<Bundle, Invalid> {
     Ok(bundle)
 }
 
+/// The length of each argument, or none for one that is not an array of bytes.
+fn arg_lens(manifest: &Manifest) -> impl Iterator<Item = Option<u64>> {
+    manifest.args.iter().map(|arg| match arg.layout {
+        ArgLayout::FixedBytes { len, .. } => Some(len),
+        ArgLayout::Scalar { .. } | ArgLayout::Wide { .. } | ArgLayout::Bytes { .. } => None,
+    })
+}
+
+fn result_len(manifest: &Manifest) -> Option<u64> {
+    match manifest.result.layout {
+        ResultLayout::Unit => Some(0),
+        ResultLayout::FixedBytes { len, .. } => Some(len),
+        _ => None,
+    }
+}
+
 struct Files<'a>(HashMap<&'a str, (&'a str, Vec<u8>)>);
 
 impl Files<'_> {
@@ -704,7 +720,7 @@ impl Bundle {
                     &sidecar_path(artifact, Some(symbol)),
                     symbol,
                 )?;
-                role.entries.push(self.entry(e, name)?);
+                role.entries.push(self.entry(e, &role)?);
             }
             self.roles.push(role);
         }
@@ -756,11 +772,7 @@ impl Bundle {
             })
             .collect::<Result<Vec<_>, String>>()?;
         let states = roles.iter().map(|&role| self.roles[role].state_len as u64);
-        let takes_states = (manifest.args.iter().map(|arg| match arg.layout {
-            ArgLayout::FixedBytes { len, .. } => Some(len),
-            ArgLayout::Scalar { .. } | ArgLayout::Wide { .. } | ArgLayout::Bytes { .. } => None,
-        }))
-        .eq(states.map(Some));
+        let takes_states = arg_lens(manifest).eq(states.map(Some));
         if !roles.is_sorted_by(|a, b| a < b) || !takes_states {
             return Err(format!("`{symbol}` has bad `roles`"));
         }
@@ -771,14 +783,14 @@ impl Bundle {
         Ok(())
     }
 
-    fn entry(&self, e: &Json, role: &str) -> Result<Entry, String> {
+    fn entry(&self, e: &Json, role: &Role) -> Result<Entry, String> {
         let symbol = text(e, "symbol")?;
         let slots = |key: &str, len: &str, owner: fn(&Message) -> &str| {
             let mut total = 0usize;
             let slots = (e.get(key)?.arr()?.iter())
                 .map(|slot| {
                     let (message, offset) = (index(slot, "message")?, index(slot, "offset")?);
-                    let owned = (self.messages.get(message)).filter(|m| owner(m) == role);
+                    let owned = (self.messages.get(message)).filter(|m| owner(m) == role.name);
                     let (Some(owned), true) = (owned, offset == total) else {
                         return Err(format!("`{symbol}` has a bad `{key}`"));
                     };
@@ -798,10 +810,11 @@ impl Bundle {
         let draws = (e.get("draws")?.arr()?.iter())
             .map(|draw| usize::try_from(draw.num()?).map_err(|e| e.to_string()))
             .collect::<Result<Vec<_>, String>>()?;
-        let rand_len = (draws.iter())
+        let rand_len = index(e, "rand_len")?;
+        let slots = (draws.iter())
             .map(|&draw| self.draws.get(draw).copied().map(slots_len))
             .sum::<Option<usize>>();
-        if Some(index(e, "rand_len")?) != rand_len || !draws.is_sorted() {
+        if Some(rand_len) != slots || !draws.is_sorted() {
             return Err(format!("`{symbol}` has bad `draws`"));
         }
         let kind = match e.get("kind")?.str()? {
@@ -813,13 +826,32 @@ impl Bundle {
             "verify" => EntryKind::Verify,
             other => return Err(format!("`{symbol}` has the unsupported kind `{other}`")),
         };
-        if index(e, "function_index")? != self.parts[symbol].1.manifest.function_index {
+        let manifest = &self.parts[symbol].1.manifest;
+        if index(e, "function_index")? != manifest.function_index {
             return Err(format!("the manifests of `{symbol}` disagree"));
+        }
+        let takes_state = flag(e, "takes_state")?;
+        let taken = [
+            takes_state.then_some(role.state_len),
+            Some(inbox_len).filter(|&len| len > 0),
+            Some(rand_len).filter(|&len| len > 0),
+        ];
+        let returned = if kind == EntryKind::Verify {
+            Some(0)
+        } else {
+            role.state_len.checked_add(outbox_len)
+        };
+        if !arg_lens(manifest).eq(taken.into_iter().flatten().map(|len| Some(len as u64)))
+            || result_len(manifest) != returned.map(|len| len as u64)
+        {
+            return Err(format!(
+                "the manifests of `{symbol}` disagree on the bytes it takes or returns"
+            ));
         }
         Ok(Entry {
             symbol: symbol.to_string(),
             kind,
-            takes_state: flag(e, "takes_state")?,
+            takes_state,
             inbox,
             inbox_len,
             outbox,

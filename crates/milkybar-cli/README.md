@@ -554,9 +554,10 @@ selected build of another root or entry.
 
 `run` accepts `DIR/Approval` or one build directory. Before executing anything it
 checks the format, language, ISA and gas schedule versions, the profile, every
-digest, that no path is a symlink or leaves the directory, that both manifests agree
-and that each artifact passes the VM verifier. An unknown version is `unsupported`,
-never read as an older format. The nested manifests are those of `compile`
+digest, that no path is a symlink or leaves the directory, that both manifests agree,
+that each entry takes and returns as many bytes as the protocol manifest gives its state,
+messages and draws, and that each artifact passes the VM verifier. An unknown version is
+`unsupported`, never read as an older format. The nested manifests are those of `compile`
 (`milkybar-lower-manifest-3` for an entry of a protocol, with one
 `milkybar-lower-map-1` per artifact), so `milkybar lower exec` runs a single entry of
 a build. A function build has one entry, which keeps its line table in its

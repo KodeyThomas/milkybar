@@ -76,6 +76,20 @@ fn a_build_knows_the_length_of_each_field_draw() {
         let path = entry.unwrap().path();
         fs::copy(&path, copy.join(path.file_name().unwrap())).unwrap();
     }
+    let refused = |edits: &[(&str, &str)], reason: &str| {
+        let changed = edits.iter().fold(nested.clone(), |text, (from, to)| {
+            assert!(text.contains(from), "{from}\n{nested}");
+            text.replacen(from, to, 1)
+        });
+        fs::write(copy.join("Wide.manifest.json"), &changed).unwrap();
+        let digest = |text: &str| sha256_hex(text.as_bytes());
+        let outer = manifest.replace(&digest(&nested), &digest(&changed));
+        fs::write(copy.join("build.json"), outer).unwrap();
+        let out = milkybar(dir, "run copy --unified");
+        assert!(!out.status.success(), "{edits:?}");
+        assert!(out.stdout.is_empty(), "{edits:?}: {}", text(&out));
+        assert!(text(&out).contains(reason), "{edits:?}: {}", text(&out));
+    };
     for (from, to, reason) in [
         ("\"len\": 82 }", "\"len\": 66 }", "a draw of type `F`"),
         ("\"len\": 82 }", "\"len\": 64 }", "a draw of type `F`"),
@@ -93,15 +107,43 @@ fn a_build_knows_the_length_of_each_field_draw() {
         ),
         ("\"rand_len\": 384", "\"rand_len\": 320", "has bad `draws`"),
     ] {
-        let changed = nested.replacen(from, to, 1);
-        assert_ne!(changed, nested, "{from}\n{nested}");
-        fs::write(copy.join("Wide.manifest.json"), &changed).unwrap();
-        let digest = |text: &str| sha256_hex(text.as_bytes());
-        let outer = manifest.replace(&digest(&nested), &digest(&changed));
-        fs::write(copy.join("build.json"), outer).unwrap();
-        let out = milkybar(dir, "run copy --unified");
-        assert!(!out.status.success(), "{to}");
-        assert!(out.stdout.is_empty(), "{to}: {}", text(&out));
-        assert!(text(&out).contains(reason), "{to}: {}", text(&out));
+        refused(&[(from, to)], reason);
+    }
+
+    let wide_draw = format!(
+        "\"encoding\": \"field-0x1{}-be\", \"len\": 82 }}",
+        "f".repeat(130)
+    );
+    let short_draw = format!(
+        "\"encoding\": \"field-0x{}-be\", \"len\": 64 }}",
+        "f".repeat(96)
+    );
+    for (edits, entry) in [
+        (
+            &[
+                (&*wide_draw, &*short_draw),
+                ("\"rand_len\": 384", "\"rand_len\": 320"),
+            ][..],
+            "A_setup",
+        ),
+        (
+            &[
+                (
+                    "\"type\": \"Int<512>\", \"encoding\": \"Int<512>-be\", \"len\": 64",
+                    "\"type\": \"Int<768>\", \"encoding\": \"Int<768>-be\", \"len\": 96",
+                ),
+                ("\"outbox_len\": 64", "\"outbox_len\": 96"),
+                ("\"inbox_len\": 64", "\"inbox_len\": 96"),
+            ],
+            "A_step_s_1",
+        ),
+        (
+            &[("\"takes_state\": true", "\"takes_state\": false")],
+            "A_step_s_0",
+        ),
+    ] {
+        let reason =
+            format!("the manifests of `{entry}` disagree on the bytes it takes or returns");
+        refused(edits, &reason);
     }
 }
