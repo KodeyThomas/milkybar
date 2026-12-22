@@ -7,6 +7,7 @@ pub mod field;
 pub mod interpret;
 pub mod ir;
 pub mod lexer;
+mod limbs;
 pub mod module;
 pub mod parser;
 pub mod pretty;
