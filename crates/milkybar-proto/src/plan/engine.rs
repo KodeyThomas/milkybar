@@ -1,3 +1,5 @@
+mod goal;
+
 use std::borrow::Cow;
 use std::collections::{BTreeMap, HashMap};
 
@@ -137,7 +139,7 @@ struct Variable {
     last: String,
     stored: usize,
     declaration: Span,
-    sent: bool,
+    is_bound: bool,
 }
 
 #[derive(Clone, Copy)]
@@ -230,9 +232,16 @@ impl<'a> Translator<'a> {
                 span: at(step.extent),
             });
         }
+        self.bind_named_variables(&mut steps)?;
         self.inlines = false;
         let verifies = (self.protocol.verifies.iter())
             .map(|verify| self.verify(verify))
+            .collect::<Result<_, _>>()?;
+        let threat = (self.protocol.threat.as_ref())
+            .map(|threat| self.threat(threat))
+            .transpose()?;
+        let goals = (self.protocol.goals.iter())
+            .map(|goal| self.goal(goal))
             .collect::<Result<_, _>>()?;
         let roles = (self.protocol.roles.iter().zip(items))
             .zip(&self.role_names)
@@ -273,8 +282,8 @@ impl<'a> Translator<'a> {
             roles,
             steps,
             verifies,
-            threat: None,
-            goals: Vec::new(),
+            threat,
+            goals,
             span: at(self.protocol.extent),
         })
     }
@@ -448,22 +457,9 @@ impl<'a> Translator<'a> {
         let ty = match held {
             Held::Fixed { ty, .. } | Held::Payload { ty, .. } => ty,
             Held::Assigned(id) => {
-                if !std::mem::replace(&mut self.variables[id].sent, true) {
-                    let value = self.assigned(id, Some(send.from.id), send.span)?;
-                    let binding = BindingStmt {
-                        kind: ast::BindingKind::Let,
-                        state: false,
-                        name: ident(&name, send.span),
-                        ty: None,
-                        value: value.expr,
-                        span: at(send.span),
-                    };
-                    actions.push(StepItem::RoleBlock(RoleBlock {
-                        role: self.role(send.from),
-                        stmts: vec![LocalStmt::Binding(binding)],
-                        span: at(send.extent),
-                    }));
-                }
+                let block =
+                    self.bind_variable(id, send.from, &send.name, send.span, send.extent)?;
+                actions.extend(block);
                 self.variables[id].ty
             }
         };
@@ -476,6 +472,32 @@ impl<'a> Translator<'a> {
         }));
         self.roles[send.to.id].insert(send.name.clone(), Held::Fixed { name, ty });
         Ok(())
+    }
+
+    fn bind_variable(
+        &mut self,
+        id: usize,
+        role: RoleRef,
+        name: &str,
+        span: Span,
+        extent: Span,
+    ) -> Result<Option<StepItem>, Diagnostic> {
+        if std::mem::replace(&mut self.variables[id].is_bound, true) {
+            return Ok(None);
+        }
+        let binding = BindingStmt {
+            kind: ast::BindingKind::Let,
+            state: false,
+            name: ident(engine_name(name), span),
+            ty: None,
+            value: self.assigned(id, Some(role.id), span)?.expr,
+            span: at(span),
+        };
+        Ok(Some(StepItem::RoleBlock(RoleBlock {
+            role: self.role(role),
+            stmts: vec![LocalStmt::Binding(binding)],
+            span: at(extent),
+        })))
     }
 
     fn verify(&mut self, verify: &preview::Verify<Stmt>) -> Result<ast::VerifyDecl, Diagnostic> {
@@ -663,7 +685,7 @@ impl<'a> Translator<'a> {
             last,
             stored: 1,
             declaration: span,
-            sent: false,
+            is_bound: false,
         });
         Held::Assigned(self.variables.len() - 1)
     }
