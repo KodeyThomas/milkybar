@@ -272,6 +272,7 @@ trap or another sink of E10 in it or in a function it calls. Either one makes th
 
 The product of a generator with a scalar is public for every scalar (E3), and `inv` stops the run
 only for zero. A draw, or a copy, negation or inverse of one, is zero with probability 2^-252.
+The generator may be `T::generator()` of any type that implements `Group` (`plan/algebra.rs`).
 `Flow` follows an expression as if such a product were the generator and each `inv` its operand.
 `Flow::released` lists the products and the inverses of a draw that depend on a secret, and the
 entry releases exactly these: the product itself, and the operand of `inv`, whose result
@@ -290,10 +291,19 @@ whose body is one `return` depends only on the arguments that the body reads, as
 
 The analyzer of `milkybar-core` decides which messages need a `reveal` and which nonces are used
 up (E3, K1), as it does for a legacy protocol. `plan/engine.rs` translates the checked protocol
-into the syntax tree that the analyzer reads, `Plan::engine_input`. An error `M0501` to `M0505`
-means that there is no plan, and `Plan::warnings` keeps the warnings. Only a misplaced `random` is
-found earlier, by `milkybar_lang::preview`. The translation differs from the source in these
-ways (K2):
+into the syntax tree that the analyzer reads, `Plan::engine_input`. `compile` and `Program::new`
+reject a program with an error `M0501` to `M0505`. `Program::with_leaks` accepts it and keeps these
+errors in `Plan::leaks`, so that `scan` can show the attack (E3). `Plan::warnings` keeps the
+warnings. Only a misplaced `random` is found earlier, by `milkybar_lang::preview`, which keeps the
+program in `Loaded::with_misplaced_draws`. The tree has such a draw where the source has it, so that
+each session draws again.
+
+`Program::for_replay` lowers the roles for a replay of what the engine found. Unlike
+`Program::direct`, it does not check that the generated code keeps its secrets: the code of a leaking
+program must run too, and none of it is published. The record has the names of the tree, and a
+misplaced draw has the name of the binding that contains it, as in the trace of the engine.
+
+The translation differs from the source in these ways (K2):
 
 - A computation that the tree has no form for is a call of `ast::OPAQUE` on all its operands. It
   is public if they all are. Otherwise it needs a release, contains their nonces and is never
@@ -317,6 +327,23 @@ ways (K2):
 - A function whose body is one `return` is inlined under names `$fn_N`, as `expand.rs` of the
   core does, within its limits of depth and size. A call beyond these limits, in a `verify` block
   or of any other function is an opaque value that depends on every argument.
+
+The rules of E3 are the same for every group and every named field, but the engine knows the theory of the
+catalog groups alone (M19). So the analyzer reads a second tree if a protocol computes with other groups or
+fields. In it (`Reading::Labels`) their values have the types `Scalar` and `Point`, and the generator of each such
+group is `$generator_N`. `Plan::engine_input` (`Reading::Theory`) leaves them opaque.
+The constructs that this tree does not hold are those of `Reading::Theory`, so `scan` reports a goal of a
+protocol over another group as `UNSUPPORTED`.
+
+The attack engine does not know `ast::OPAQUE`, and two differences leave no such call in the tree: a
+draw of another type looks like one of `Bytes<N>`, and an assertion inside an `if` or a loop looks
+unconditional. `Plan::unrepresented` therefore names every construct whose meaning the tree does not
+hold exactly, by source position and with the outermost one first. The engine may read the tree only
+if this list is empty. A construct in an inlined function is named where the function has it, which
+can be in an imported module. Code that the language supplies, such as `==` on a structure, is named
+where it is used. Contracts are not listed, since a program runs without them unless they are
+enabled (F2). An opaque value in the tree without an entry in the list refuses the program with
+`L0460`. `tests/scan_input.rs` covers each construct.
 
 The tree also holds the `threat` block and every goal, in source order (`plan/engine/goal.rs`).
 Each struct is taken apart field by field, so a new setting cannot be left out unnoticed. A mutable
@@ -420,6 +447,43 @@ the draws an entry takes and cannot say that a run decides about them, so
 In the input of the analyzer such a draw is a call to `$opaque`, never `random`. No proof or
 search can therefore count on it as a fresh value.
 
+### Handlers
+
+A protocol with handlers has no `Plan`. `Program::events` lowers it to `plan::Events`, whose
+`events::Machine` describes the entries without source text, so that a build can carry it. A role
+has one entry for its declarations, one for each handler and one for each `verify` block.
+
+An entry takes, each only if it needs it, the state of the role, the payload, the tick as eight
+big-endian bytes, and `rand` with `given` as an entry that draws on demand does. `rand` is as long
+as the static maximum of draw slots. The count of consumed slots is therefore exact on both
+executors, also for an entry that rejects or traps, and is not inferred from a source line.
+
+It returns the state and an outbox. The outbox starts with its length in use, eight big-endian
+bytes, and then holds each executed `send` in order: four bytes for the index of the receiver and
+type in `Entry::sends`, and the value as in any other buffer. Its size is the static maximum of
+SPEC H18.
+
+The struct that holds the state labels each field `public` or `secret`, and the outbox is
+`public`, so the secrecy check of the generated entries enforces SPEC E12 at the source of each
+`set`, `send` and `assert`. A role-level `let` has the label of its value: it is generated as
+public, and as secret if that is refused. A draw is secret.
+
+`Machine::replay` runs every setup in declaration order, then the events sorted by tick and input
+position, and verification only if none is left and none failed. It checks a payload with
+`Encoding::defect` before the entry starts. It selects a handler by receiver, kind, sender and
+declared type and never by what decodes. The entry itself rejects bytes from which the module of
+an opaque type reads no value. `Run` holds the selected handler, consumed slots and
+messages of each dispatch, the committed states, why the run ended and the result of each role.
+`drive::attempt` and `Vm::attempt` execute an entry and tell a trap from an exhausted resource.
+
+`manifest::events_to_json` writes `milkybar-event-manifest-1`: the profile, the `limits` of SPEC
+H18, the delivery `policies`, the `group`, and for each role its `state`, `artifact`, `setup` and
+`handlers`, then `verifies` in declaration order and the source `files`. An entry has its
+`symbol`, `function_index`, `takes_state`, `takes_now`, `sends` (`to`, `type`, `encoding`),
+`max_sends`, `outbox_len`, `draws` (`var`, `type`, `slots`, and the rejection `tag` with which it
+asks for them) and `max_draws`. A handler adds `on` and, for a message, `from`, `var`, `type` and
+`encoding`. The arguments, results and assertions of an entry stand in its own sidecar.
+
 `plan::Repr` is how a role value is stored and sent. It keeps the source type's
 name for manifests and dumps, and owns the entry code that reads and writes it.
 State and messages use the same bytes, those of SPEC R6: `bool` is `00` or `01`,
@@ -429,10 +493,16 @@ its elements and a struct is its fields in declaration order, without padding. `
 of SPEC M25: its canonical integer in `FieldDef::byte_len` bytes, in the byte order of the
 declaration. That length follows the modulus and not the storage, so a 257-bit modulus gives 33
 bytes. Every `bool` and field value inside a delivery is checked before the receiver computes;
-the canonical check is the checker's own `F::from_be_bytes` or `F::from_le_bytes`. A `Scalar`
+the canonical check is the checker's own `F::from_be_bytes` or `F::from_le_bytes`. An opaque structure is its fields in a state. On the wire it is the
+`Codec::SIZE` bytes of its module, `codecN`, so the two lengths differ (`Side`). The entry encodes with `encoded` of
+`std/algebra.mb`, which has no bytes for `None`, and decodes with `decoded`, which also compares the bytes that `encode`
+gives for the value (M25, step 3). An element past the count of a `Vec` and the payload of another variant are zeros
+in a buffer and need be no value, so the entry skips them. A manifest has only the length, so a saved build rejects
+such a delivery without naming the component. `Direct::malformed` runs `decoded` to name it. A `Scalar`
 and a `Point` of a `group` line have the wire and state bytes of
 "Values" above and a draw of 64 bytes for Ristretto255 or 48 for Secp256k1. The functions
-`encode`, `decode`, `store` and `load` of the curve's module in `std/groups/` convert a point.
+`encode`, `decode`, `store` and `load` of the curve's module in `std/groups/` convert a point,
+and `decode_scalar`, `store_scalar`, `load_scalar` and `draw` a scalar.
 Before a Secp256k1 point is encoded for a message, the entry asserts `encodable` at the send, so
 the identity rejects the sender. That site is `AssertKind::Encode`, and `Direct::site` needs the
 entry's symbol to tell it from the decoding of the same message. An array of them has no layout. A structure
@@ -469,6 +539,19 @@ A message without an `enum` or a `Vec` is passed on as it is.
 A `Bytes<N>` is its N bytes in a state, in a buffer and on the wire. The manifest gives it the type
 and the encoding of the legacy language, `Bytes<22>` and `bytes22`, or `Bytes` and `bytes32` for 32
 bytes. The host and the entry's parameter fix the length, so an entry has nothing to check.
+
+A `Counter` is eight big-endian bytes in a state, in a buffer and on the wire, with the type
+`Counter` and the encoding `u64-be` of the legacy manifest.
+
+A `state` binding has `Lifetime::Persistent`, and `Var::persistent` in the layout. An entry returns
+its whole new state only when it succeeds, so a rejected one changes no field. `Schedule::run_sessions`
+runs the setup once and copies the persistent fields from the end of each session into the start of
+the next one, as `milkybar-host` does for a generated protocol. `plan/updates.rs` refuses an entry
+that can `set` a field twice on one path.
+
+In the engine input a `set` is a `LocalStmt::Set`. Inside a conditional or a loop its value is an
+opaque one that also depends on the conditions and on the old value. A field whose type the engine
+does not have is an opaque `Bool`, like any other such value. `Plan::unrepresented` names both.
 
 A hash stays a `Builtin::Hash` in the plan. `Items::check` turns every one in the entries and in the
 functions they call into calls of the library, for the suite of the root's protocol, before the
@@ -698,8 +781,8 @@ protocol manifest `DIR/<Protocol>.manifest.json`
   `never`, the `roles` and `vars` it names, `injective`, `forward`, protocol
   `line`) and `threat` (`null` without a block; `sessions` per `role`,
   `network`, `passive`, `corrupt`, `leaks` with `owner`, `var`,
-  `after_step`). For a unified root, `interleave`, `rom programmable` and `never` have no field
-  that holds them, so `Direct::unrecorded` lists them and there is no manifest (O9);
+  `after_step`). For a unified root, `interleave`, `rom programmable`, `never`, a `corrupt`
+  after a step and the step of a goal have no field that holds them, so `Direct::unrecorded` lists them and there is no manifest (O9);
 - `files`: each source file's `path` (its file name), its range `start`..`end`
   in WS17's global offset space and its `sha256`: the root file at 0, then the
   imports of a mixed module in load order;
@@ -732,7 +815,7 @@ same, big-endian), `point-ristretto255` (the 32-byte Ristretto encoding),
 byte, `0` or `1`). In a direct program it is the text of an `encoding::Encoding`, which also reads
 it back when a saved build runs and refuses any other text, including the encoding of another
 curve than the manifest's `group`: `bool-u8`, `u8`, `i8`, `uN-be`,
-`iN-be`, `UInt<B>-be`, `Int<B>-be`, `field-0xM-be` or `field-0xM-le`, `residue-0xM-be`, `binary-0xF-be`, `rational(E)` where E is the encoding of a signed integer, `bytesN`, `[E; n]`,
+`iN-be`, `UInt<B>-be`, `Int<B>-be`, `field-0xM-be` or `field-0xM-le`, `residue-0xM-be`, `binary-0xF-be`, `codecN`, `bytesN`, `[E; n]`,
 `{name: E, ..}` and, for an `enum`,
 `enum(Accepted: u64-be, Pair: (u8, bool-u8), Declined)`, and for a `Vec<E, n>` `vec(E; n)`, each nested freely. The `len` of a
 message is its length in the entry's buffers, which is also the length on the wire

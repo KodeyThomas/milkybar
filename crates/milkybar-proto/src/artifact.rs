@@ -5,7 +5,8 @@ use milkybar_lang::{SourceMap, Span, U256, module};
 use milkybar_lower::{EntryShape, LoweredSet, Lowerer, Manifest};
 use milkybar_vm::{Outcome, Profile};
 
-use crate::drive::{Executor, Stop};
+use crate::drive::{Executor, Stop, byte_arrays};
+use crate::events::Halt;
 use crate::{Generated, Ty};
 
 pub struct Artifacts {
@@ -31,6 +32,14 @@ impl Artifacts {
         }
     }
 
+    /// These artifacts with the function that encodes a point held in a state.
+    pub(crate) fn with_point_wire(self, encoder: LoweredSet, profile: Profile) -> Self {
+        Self {
+            point_wire: Some((encoder, profile)),
+            ..self
+        }
+    }
+
     pub fn all(&self) -> impl Iterator<Item = &LoweredSet> {
         self.roles.iter().flatten().chain(&self.global_verify)
     }
@@ -44,23 +53,20 @@ impl Artifacts {
         let (set, profile) = self
             .point_wire
             .as_ref()
-            .ok_or_else(|| "no mbp_point_wire artifact for this protocol".to_string())?;
-        let manifest = set
-            .entries
-            .iter()
-            .find(|m| m.symbol == "mbp_point_wire")
-            .ok_or_else(|| "mbp_point_wire entry missing from helper artifact".to_string())?;
+            .ok_or("no function encodes a point of this protocol")?;
+        let manifest = &set.entries[0];
+        let symbol = &manifest.symbol;
         let byte = |&b: &u8| Value::Int(U256::from_u64(u64::from(b)));
         let words = manifest
             .encode_args(&[Value::Array(raw.iter().map(byte).collect())])
-            .map_err(|e| format!("mbp_point_wire encode_args: {e:?}"))?;
+            .map_err(|e| format!("{symbol} encode_args: {e:?}"))?;
         let outcome = set
             .artifact
             .execute(manifest.function_index, &words, profile)
-            .map_err(|e| format!("mbp_point_wire execute: {e:?}"))?;
+            .map_err(|e| format!("{symbol} execute: {e:?}"))?;
         match outcome {
             Outcome::Success { output, .. } => Ok(output),
-            other => Err(format!("mbp_point_wire: {other:?}")),
+            other => Err(format!("{symbol}: {other:?}")),
         }
     }
 }
@@ -164,6 +170,8 @@ pub struct Vm<'a> {
     pub gas: Vec<(String, u64)>,
 }
 
+type Executed<'a> = (&'a LoweredSet, &'a Manifest, Outcome);
+
 impl<'a> Vm<'a> {
     pub fn new(artifacts: &'a Artifacts, profile: Profile) -> Self {
         let entries = artifacts
@@ -190,26 +198,10 @@ impl Executor for Vm<'_> {
     }
 }
 
-impl Vm<'_> {
+impl<'a> Vm<'a> {
     pub fn execute(&mut self, symbol: &str, args: &[&[u8]]) -> Result<Vec<u8>, Stop<Span>> {
         let fault = |m: String| Stop::Fault(format!("{symbol}: {m}"));
-        let (set, manifest) = *self
-            .entries
-            .get(symbol)
-            .ok_or_else(|| fault("no artifact".into()))?;
-        let byte = |b: &u8| Value::Int(U256::from_u64(*b as u64));
-        let values: Vec<Value> = args
-            .iter()
-            .map(|a| Value::Array(a.iter().map(byte).collect()))
-            .collect();
-        let words = manifest
-            .encode_args(&values)
-            .map_err(|e| fault(format!("{e:?}")))?;
-        let outcome = set
-            .artifact
-            .execute(manifest.function_index, &words, &self.profile)
-            .map_err(|e| fault(format!("{e:?}")))?;
-        self.gas.push((symbol.to_string(), outcome.gas_used()));
+        let (_, manifest, outcome) = self.outcome(symbol, args).map_err(fault)?;
         match outcome {
             Outcome::Success { output, .. } => Ok(output),
             Outcome::Revert { output, origin, .. } => {
@@ -220,5 +212,46 @@ impl Vm<'_> {
             }
             other => Err(fault(format!("{other:?}"))),
         }
+    }
+
+    /// As `execute`, and tells a trap from an exhausted resource.
+    pub fn attempt(&mut self, symbol: &str, args: &[&[u8]]) -> Result<Vec<u8>, Halt<Span>> {
+        let fault = |m: String| Halt::Fault(format!("{symbol}: {m}"));
+        let (set, manifest, outcome) = self.outcome(symbol, args).map_err(fault)?;
+        let start = || {
+            let entry = set.functions.iter().find(|f| f.name == symbol);
+            entry.map_or_else(|| Span::new(0, 0), |f| f.span)
+        };
+        match outcome {
+            Outcome::Success { output, .. } => Ok(output),
+            Outcome::Revert { output, origin, .. } => {
+                Err(match manifest.rejection_tag_from_output(origin, &output) {
+                    Some(tag) => Halt::Rejected(tag.span),
+                    None => fault("REVERT without a rejection tag".into()),
+                })
+            }
+            Outcome::Trap { kind, pc, .. } => {
+                let at = set.span_at(pc).unwrap_or_else(start);
+                Err(if kind.is_exhaustion() {
+                    Halt::Exhausted(at)
+                } else {
+                    Halt::Trapped(at)
+                })
+            }
+            Outcome::OutOfGas { .. } => Err(Halt::Exhausted(start())),
+        }
+    }
+
+    fn outcome(&mut self, symbol: &str, args: &[&[u8]]) -> Result<Executed<'a>, String> {
+        let (set, manifest) = *self.entries.get(symbol).ok_or("no artifact")?;
+        let words = manifest
+            .encode_args(&byte_arrays(args))
+            .map_err(|e| format!("{e:?}"))?;
+        let outcome = set
+            .artifact
+            .execute(manifest.function_index, &words, &self.profile)
+            .map_err(|e| format!("{e:?}"))?;
+        self.gas.push((symbol.to_string(), outcome.gas_used()));
+        Ok((set, manifest, outcome))
     }
 }

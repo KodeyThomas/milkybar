@@ -1,8 +1,9 @@
 use rand_core::{CryptoRng, RngCore};
 
 use super::sim::{Opt, RunData};
-use super::{AttackClaim, AttackTrace, Verdict, WireAction, WireEvent};
-use crate::ast::{GoalDecl, GoalKind};
+use super::source::sessions;
+use super::{AttackClaim, AttackReport, AttackTrace, GoalResult, Verdict, WireAction, WireEvent};
+use crate::ast::{GoalDecl, GoalKind, Protocol};
 use crate::group::Field;
 use crate::term::Value;
 
@@ -12,6 +13,83 @@ impl Verdict {
             Self::Holds(m) => Self::Holds(format!("{m}; bounds: {bounds}")),
             Self::Unknown(m) => Self::Unknown(format!("{m}; bounds: {bounds}")),
             v => v,
+        }
+    }
+
+    /// Changes the text of the verdict and every name in its trace.
+    pub fn rename(&mut self, rename: impl Fn(&mut String)) {
+        let (summary, trace, derivation, attack) = match self {
+            Self::Holds(m) | Self::Unknown(m) | Self::Unsupported(m) | Self::Vacuous(m) => {
+                return rename(m);
+            }
+            Self::Violated {
+                summary,
+                trace,
+                derivation,
+                attack_trace,
+            } => (summary, trace, derivation, attack_trace),
+        };
+        rename(summary);
+        for text in trace.iter_mut().chain(derivation) {
+            rename(text);
+        }
+        for (name, _) in &mut attack.draws {
+            rename(name);
+        }
+        for wire in &mut attack.wires {
+            for name in [&mut wire.step, &mut wire.from, &mut wire.to, &mut wire.var] {
+                rename(name);
+            }
+            if let WireAction::Derived { description } = &mut wire.action {
+                rename(description);
+            }
+        }
+        match &mut attack.claim {
+            AttackClaim::SecrecyDerived { owner, var, .. } => {
+                rename(owner);
+                rename(var);
+            }
+            AttackClaim::AgreementViolated {
+                verifier,
+                peer,
+                values,
+                ..
+            } => {
+                rename(verifier);
+                rename(peer);
+                for (name, _) in values {
+                    rename(name);
+                }
+            }
+            AttackClaim::SoundnessForged { verifier, .. } => rename(verifier),
+            AttackClaim::NoExtractor {
+                verifier,
+                owner,
+                var,
+            } => {
+                rename(verifier);
+                rename(owner);
+                rename(var);
+            }
+        }
+    }
+}
+
+impl AttackReport {
+    /// One verdict on every goal of a protocol that no search has run on.
+    pub fn unsearched(proto: &Protocol, verdict: &Verdict) -> Self {
+        let result = |goal: &GoalDecl| GoalResult {
+            goal: describe(goal),
+            span: goal.span,
+            verdict: verdict.clone(),
+        };
+        Self {
+            results: proto.goals.iter().map(result).collect(),
+            configs: 0,
+            exhaustive: false,
+            sessions: sessions(proto),
+            notes: Vec::new(),
+            replay_required: false,
         }
     }
 }

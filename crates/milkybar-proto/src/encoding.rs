@@ -28,8 +28,8 @@ pub enum Encoding {
         order: ByteOrder,
     },
     Element(Element),
-    /// A numerator and a denominator of this type in lowest terms.
-    Rational(Box<Self>),
+    /// An opaque value, whose module encodes it.
+    Codec(Codec),
     Scalar(Curve),
     Point(Curve),
     /// A `Bytes<N>`, which is its N bytes.
@@ -44,6 +44,13 @@ pub enum Encoding {
     Vector(Box<Self>, usize),
 }
 
+/// The encoding that a module gives its opaque type. A manifest has only the length.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Codec {
+    pub ty: Option<String>,
+    pub len: usize,
+}
+
 /// What is wrong with a component of a delivery.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Defect {
@@ -51,7 +58,7 @@ pub enum Defect {
     Bool(u8),
     Field { modulus: Integer },
     Element(Element),
-    Rational,
+    Codec(String),
     Scalar,
     Point,
     Variant { index: u32, variants: usize },
@@ -75,6 +82,16 @@ struct Text<'t> {
 struct Delivery<'a> {
     rest: &'a [u8],
     path: Vec<Step<'a>>,
+    decodes: &'a dyn Fn(&str, &[u8]) -> bool,
+}
+
+impl Codec {
+    pub(crate) fn of_type(ty: &str, len: usize) -> Self {
+        Self {
+            ty: Some(ty.to_string()),
+            len,
+        }
+    }
 }
 
 impl fmt::Display for Encoding {
@@ -92,7 +109,7 @@ impl fmt::Display for Encoding {
                 write!(f, "field-{}-{order}", modulus.to_hex())
             }
             Self::Element(element) => write!(f, "{element}-be"),
-            Self::Rational(part) => write!(f, "rational({part})"),
+            Self::Codec(codec) => write!(f, "codec{}", codec.len),
             Self::Scalar(curve) | Self::Point(curve) => {
                 f.write_str(&Backend::of_curve(Some(*curve)).encoding(self.storage()))
             }
@@ -137,7 +154,7 @@ impl fmt::Display for Defect {
                 let plural = if *expected == 1 { "" } else { "s" };
                 write!(f, "expected {expected} byte{plural}, found {found}")
             }
-            Self::Bool(byte) => write!(f, "a `bool` is the byte 00 or 01, found {byte:02x}"),
+            Self::Bool(_) => f.write_str("a `bool` is the byte 00 or 01"),
             Self::Field { modulus } => {
                 write!(f, "a field value is below {}", modulus.to_hex())
             }
@@ -148,16 +165,12 @@ impl fmt::Display for Defect {
                     element.largest_value().to_hex()
                 )
             }
-            Self::Rational => {
-                f.write_str("a fraction is in lowest terms with a denominator above zero")
-            }
+            Self::Codec(ty) => write!(f, "these bytes are the encoding of no `{ty}`"),
             Self::Scalar => f.write_str("a `Scalar` is below the order of its group"),
             Self::Point => f.write_str("these bytes are the encoding of no `Point`"),
-            Self::Variant { index, variants } => {
-                write!(f, "a variant index is below {variants}, found {index}")
-            }
-            Self::Count { count, capacity } => {
-                write!(f, "a `Vec` has at most {capacity} elements, found {count}")
+            Self::Variant { variants, .. } => write!(f, "a variant index is below {variants}"),
+            Self::Count { capacity, .. } => {
+                write!(f, "a `Vec` has at most {capacity} elements")
             }
         }
     }
@@ -185,12 +198,20 @@ impl Encoding {
             Self::Bytes(len) => Some(Ty::Bytes(*len).name()),
             Self::Field { .. }
             | Self::Element(_)
-            | Self::Rational(_)
+            | Self::Codec(_)
             | Self::Array(..)
             | Self::Struct(_)
             | Self::Enum(_)
             | Self::Vector(..) => None,
         }
+    }
+
+    /// Whether a manifest can give a message with this encoding the type `ty`.
+    pub fn is_of_type(&self, ty: &str) -> bool {
+        self.type_name().is_none_or(|name| {
+            let counts = *self == Self::Int(IntType::unsigned(Bits::B64));
+            name == ty || counts && ty == Ty::Counter.name()
+        })
     }
 
     /// The encoding with this text in the manifest of a protocol over `curve`, or none if it is
@@ -214,7 +235,7 @@ impl Encoding {
             Self::Wide(int) => int.bits as usize / 8,
             Self::Field { modulus, .. } => modulus.bit_len().div_ceil(8) as usize,
             Self::Element(element) => element.encoded_len(),
-            Self::Rational(part) => part.checked_len()?.checked_mul(2)?,
+            Self::Codec(codec) => codec.len,
             Self::Scalar(curve) | Self::Point(curve) => {
                 Backend::of_curve(Some(*curve)).wire_len(self.storage())
             }
@@ -236,6 +257,11 @@ impl Encoding {
         self.checked_len().expect("bounded when built")
     }
 
+    /// The bytes of a value in the buffers of an entry.
+    pub fn storage_len(&self) -> usize {
+        self.len()
+    }
+
     pub fn storage(&self) -> Ty {
         match self {
             Self::Bool => Ty::Bool,
@@ -253,7 +279,7 @@ impl Encoding {
             | Self::Wide(_)
             | Self::Field { .. }
             | Self::Element(_)
-            | Self::Rational(_)
+            | Self::Codec(_)
             | Self::Scalar(_)
             | Self::Point(_)
             | Self::Bytes(_) => false,
@@ -275,7 +301,7 @@ impl Encoding {
             | Self::Wide(_)
             | Self::Field { .. }
             | Self::Element(_)
-            | Self::Rational(_)
+            | Self::Codec(_)
             | Self::Scalar(_)
             | Self::Point(_)
             | Self::Bytes(_) => (self.len(), self.len()),
@@ -395,7 +421,32 @@ impl Encoding {
 
     /// Whether [`Self::tampered`] has another value for every value of this type.
     pub fn can_be_tampered(&self) -> bool {
-        self.tampered(&self.example()).is_some()
+        match self {
+            Self::Codec(_) => false,
+            Self::Array(elem, len) => *len > 0 && elem.can_be_tampered(),
+            Self::Struct(fields) => fields.iter().any(|(_, field)| field.can_be_tampered()),
+            Self::Enum(variants) => (0..variants.len()).all(|index| {
+                variants[index].1.iter().any(Self::can_be_tampered)
+                    || next_variant(variants, index).is_some()
+            }),
+            Self::Vector(elem, capacity) => {
+                *capacity > 0 && (elem.can_be_tampered() || elem.example().is_some())
+            }
+            _ => true,
+        }
+    }
+
+    /// Whether a part is a value of an opaque type, which only its module knows.
+    pub fn holds_codec(&self) -> bool {
+        match self {
+            Self::Codec(_) => true,
+            Self::Array(elem, _) | Self::Vector(elem, _) => elem.holds_codec(),
+            Self::Struct(fields) => fields.iter().any(|(_, field)| field.holds_codec()),
+            Self::Enum(variants) => {
+                (variants.iter().flat_map(|(_, payload)| payload)).any(Self::holds_codec)
+            }
+            _ => false,
+        }
     }
 
     /// Moves a value from `sent` to `wire` up to the component that it changes. None if `sent` is
@@ -420,16 +471,9 @@ impl Encoding {
                 let sent = sent.split_off(..self.len())?;
                 wire.extend(plus_one(sent, &element.largest_value(), ByteOrder::Big));
             }
-            Self::Rational(part) => {
-                let (n, d) = fraction(sent.split_off(..self.len())?);
-                let next = &n + &d;
-                let fits = next.bit_len() < 8 * part.len() as u64;
-                let (n, d) = if fits {
-                    (next, d)
-                } else {
-                    (Integer::ZERO, 1.into())
-                };
-                wire.extend([n, d].iter().flat_map(|side| side.to_be_bytes(part.len())));
+            Self::Codec(codec) => {
+                wire.extend(sent.split_off(..codec.len)?);
+                return Some(false);
             }
             Self::Scalar(curve) => {
                 let group = group_id(*curve);
@@ -469,56 +513,57 @@ impl Encoding {
                         return Some(true);
                     }
                 }
-                if variants.len() == 1 {
+                let Some((next, payload)) = next_variant(variants, position(index)) else {
                     return Some(false);
-                }
-                let next = (position(index) + 1) % variants.len();
+                };
                 wire.truncate(start);
                 wire.extend((next as u32).to_be_bytes());
-                wire.extend(variants[next].1.iter().flat_map(Self::example));
+                wire.extend(payload);
             }
             Self::Vector(elem, capacity) => {
                 let count = sent.split_off(..COUNT_LEN)?;
                 wire.extend(count);
                 let count = position(count);
+                let mut last = wire.len();
                 if elem.len() > 0 {
                     for _ in 0..count {
+                        last = wire.len();
                         if elem.change(sent, wire)? {
                             return Some(true);
                         }
                     }
                 }
-                if *capacity == 0 {
-                    return Some(false);
+                let shorter = count.checked_sub(1);
+                if shorter.is_some() {
+                    wire.truncate(last);
+                } else {
+                    match elem.example() {
+                        Some(example) if *capacity > 0 => wire.extend(example),
+                        _ => return Some(false),
+                    }
                 }
-                let count = count.checked_sub(1).unwrap_or(1);
-                wire.truncate(start);
-                wire.extend((count as u32).to_be_bytes());
-                wire.extend(elem.example().repeat(count));
+                let count = shorter.unwrap_or(1) as u32;
+                wire[start..start + COUNT_LEN].copy_from_slice(&count.to_be_bytes());
             }
         }
         Some(true)
     }
 
-    /// The bytes of some value on the wire.
-    fn example(&self) -> Vec<u8> {
-        match self {
+    /// The bytes of some value on the wire. None if only a module knows the values of a part.
+    fn example(&self) -> Option<Vec<u8>> {
+        Some(match self {
+            Self::Codec(_) => return None,
             Self::Point(curve) => {
                 (Elem::generator(group_id(*curve)).encode()).expect("a generator has an encoding")
             }
-            Self::Rational(part) => {
-                let mut zero = vec![0; 2 * part.len()];
-                zero[2 * part.len() - 1] = 1;
-                zero
+            Self::Array(_, 0) => Vec::new(),
+            Self::Array(elem, len) => elem.example()?.repeat(*len),
+            Self::Struct(fields) => examples(fields.iter().map(|(_, field)| field))?,
+            Self::Enum(variants) => {
+                let (index, payload) = next_variant(variants, variants.len() - 1)
+                    .or_else(|| Some((0, examples(variants[0].1.iter())?)))?;
+                [&(index as u32).to_be_bytes()[..], &payload].concat()
             }
-            Self::Array(elem, len) => elem.example().repeat(*len),
-            Self::Struct(fields) => (fields.iter())
-                .flat_map(|(_, field)| field.example())
-                .collect(),
-            Self::Enum(variants) => (variants[0].1.iter())
-                .fold(vec![0; INDEX_LEN], |wire, part| {
-                    [wire, part.example()].concat()
-                }),
             Self::Vector(..) => vec![0; COUNT_LEN],
             Self::Bool
             | Self::Int(_)
@@ -527,11 +572,16 @@ impl Encoding {
             | Self::Element(_)
             | Self::Scalar(_)
             | Self::Bytes(_) => vec![0; self.len()],
-        }
+        })
     }
 
-    /// The first malformed component of a delivery, as its path below the message.
-    pub fn defect(&self, delivered: &[u8]) -> Option<(String, Defect)> {
+    /// The first malformed component of a delivery, as its path below the message. `decodes` says
+    /// whether bytes are the encoding of a value of an opaque type.
+    pub fn defect(
+        &self,
+        delivered: &[u8],
+        decodes: &dyn Fn(&str, &[u8]) -> bool,
+    ) -> Option<(String, Defect)> {
         let found = delivered.len();
         if !self.varies() && found != self.len() {
             let expected = self.len();
@@ -540,6 +590,7 @@ impl Encoding {
         let mut delivery = Delivery {
             rest: delivered,
             path: Vec::new(),
+            decodes,
         };
         let Err(defect) = self.check(&mut delivery) else {
             let expected = found - delivery.rest.len();
@@ -577,12 +628,11 @@ impl Encoding {
                     Err(Defect::Element(element.clone()))
                 }
             }
-            Self::Rational(_) => {
-                let (n, d) = fraction(delivery.take(self.len())?);
-                if is_lowest(n, d) {
-                    Ok(())
-                } else {
-                    Err(Defect::Rational)
+            Self::Codec(Codec { ty, len }) => {
+                let bytes = delivery.take(*len)?;
+                match ty {
+                    Some(ty) if !(delivery.decodes)(ty, bytes) => Err(Defect::Codec(ty.clone())),
+                    _ => Ok(()),
                 }
             }
             Self::Scalar(curve) => {
@@ -648,31 +698,16 @@ fn plus_one(value: &[u8], largest: &Integer, order: ByteOrder) -> Vec<u8> {
     bytes
 }
 
-/// The numerator and the denominator in the two halves of `bytes`.
-fn fraction(bytes: &[u8]) -> (Integer, Integer) {
-    let signed = |bytes: &[u8]| {
-        let value = Integer::from_be_bytes(bytes);
-        if bytes[0] >> 7 == 0 {
-            value
-        } else {
-            &value - &Integer::power_of_two(8 * bytes.len() as u64)
-        }
-    };
-    let (n, d) = bytes.split_at(bytes.len() / 2);
-    (signed(n), signed(d))
+fn examples<'e>(parts: impl Iterator<Item = &'e Encoding>) -> Option<Vec<u8>> {
+    let parts = parts.map(Encoding::example).collect::<Option<Vec<_>>>()?;
+    Some(parts.concat())
 }
 
-fn is_lowest(n: Integer, d: Integer) -> bool {
-    if d <= Integer::ZERO {
-        return false;
-    }
-    let mut a = if n.is_negative() { -n } else { n };
-    let mut b = d;
-    while let Some((_, rest)) = a.div_rem(&b) {
-        a = b;
-        b = rest;
-    }
-    a == 1.into()
+/// The first other variant after `index` with a known payload, and that payload.
+fn next_variant(variants: &[(String, Vec<Encoding>)], index: usize) -> Option<(usize, Vec<u8>)> {
+    (1..variants.len())
+        .map(|step| (index + step) % variants.len())
+        .find_map(|next| Some((next, examples(variants[next].1.iter())?)))
 }
 
 fn group_id(curve: Curve) -> GroupId {
@@ -743,16 +778,6 @@ impl<'t> Text<'t> {
             self.eat("]")?;
             return Some(Encoding::Array(Box::new(elem), len));
         }
-        if self.eat("rational(").is_some() {
-            let part = self.encoding()?;
-            self.eat(")")?;
-            let is_signed = match &part {
-                Encoding::Int(int) => int.signed,
-                Encoding::Wide(int) => int.signed,
-                _ => false,
-            };
-            return is_signed.then(|| Encoding::Rational(Box::new(part)));
-        }
         if self.eat("vec(").is_some() {
             let elem = self.part()?;
             self.eat("; ")?;
@@ -804,6 +829,10 @@ fn basic(word: &str, curve: Option<Curve>) -> Option<Encoding> {
             .ok()
             .filter(|len| (1..=MAX_BYTES).contains(len))?;
         return Some(Encoding::Bytes(len));
+    }
+    if let Some(len) = word.strip_prefix("codec") {
+        let len = len.parse().ok()?;
+        return Some(Encoding::Codec(Codec { ty: None, len }));
     }
     if let Some(element) = word.strip_suffix("-be").and_then(Element::parse) {
         return Some(Encoding::Element(element));
@@ -858,8 +887,6 @@ mod tests {
             "field-0xd01-le",
             "field-0x11-be",
             "residue-0x2-be",
-            "rational(i8)",
-            "enum(Half: rational(Int<512>-be), None: [rational(i16-be); 2])",
             "binary-0x2-be",
             "[binary-0x11b-be; 2]",
             "[residue-0x10000000000000000000000000000000000000000000000000000000000000001-be; 2]",
@@ -867,6 +894,8 @@ mod tests {
             "point-ristretto255",
             "bytes1",
             "bytes65536",
+            "codec0",
+            "{at: [codec33; 2], on: bool-u8}",
             "{tag: bytes4, rows: [bytes16; 2]}",
             "{on: bool-u8, a: scalar-le32}",
             "[u8; 0]",
@@ -901,10 +930,6 @@ mod tests {
             ("residue-0xc-be", &[11], &[0]),
             ("binary-0x11b-be", &[254], &[255]),
             ("binary-0x11b-be", &[255], &[0]),
-            ("rational(i8)", &[0xfd, 4], &[1, 4]),
-            ("rational(i8)", &[0, 1], &[1, 1]),
-            ("rational(i8)", &[127, 2], &[0, 1]),
-            ("rational(i16-be)", &[0, 127, 0, 2], &[0, 129, 0, 2]),
             ("[u8; 3]", &[1, 2, 3], &[0, 2, 3]),
             ("{none: {}, on: bool-u8, id: u8}", &[0, 9], &[1, 9]),
             ("enum(A: u8, B)", &[0, 0, 0, 0, 5], &[0, 0, 0, 0, 4]),
@@ -913,27 +938,39 @@ mod tests {
             ("vec(u8; 2)", &[0, 0, 0, 0], &[0, 0, 0, 1, 0]),
             ("vec(u8; 2)", &[0, 0, 0, 2, 8, 9], &[0, 0, 0, 2, 9, 9]),
             ("vec({}; 2)", &[0, 0, 0, 2], &[0, 0, 0, 1]),
+            ("{at: codec2, on: bool-u8}", &[5, 6, 1], &[5, 6, 0]),
+            ("enum(A: codec1, B, C: u8)", &[0, 0, 0, 0, 5], &[0, 0, 0, 1]),
+            ("enum(A: codec1, B, C)", &[0, 0, 0, 2], &[0, 0, 0, 1]),
         ] {
             let encoding = Encoding::parse(text, None).expect(text);
-            assert_eq!(encoding.defect(sent), None, "{text}");
+            assert_eq!(encoding.defect(sent, &|_, _| true), None, "{text}");
             assert_eq!(encoding.tampered(sent).as_deref(), Some(tampered), "{text}");
-            assert_eq!(encoding.defect(tampered), None, "{text}");
+            assert_eq!(encoding.defect(tampered, &|_, _| true), None, "{text}");
             assert!(encoding.can_be_tampered(), "{text}");
         }
         for curve in [Curve::Ristretto255, Curve::Secp256k1] {
             let minus_generator =
                 Elem::identity(group_id(curve)) - Elem::generator(group_id(curve));
             let point = Encoding::Point(curve);
-            for sent in [point.example(), minus_generator.encode().unwrap()] {
+            for sent in [point.example().unwrap(), minus_generator.encode().unwrap()] {
                 let tampered = point.tampered(&sent).expect("another point");
                 assert_ne!(tampered, sent);
-                assert_eq!(point.defect(&tampered), None);
+                assert_eq!(point.defect(&tampered, &|_, _| true), None);
             }
             let scalar = Encoding::Scalar(curve);
-            let one = scalar.tampered(&scalar.example()).unwrap();
+            let one = scalar.tampered(&scalar.example().unwrap()).unwrap();
             assert_eq!(one, Fq::one(group_id(curve)).to_bytes());
         }
-        for text in ["{}", "[u8; 0]", "enum(Only: {})", "vec(u8; 0)", "[{}; 2]"] {
+        for text in [
+            "{}",
+            "[u8; 0]",
+            "enum(Only: {})",
+            "vec(u8; 0)",
+            "[{}; 2]",
+            "codec1",
+            "enum(A: codec1, B)",
+            "vec(codec1; 2)",
+        ] {
             let encoding = Encoding::parse(text, None).expect(text);
             assert!(!encoding.can_be_tampered(), "{text}");
         }
@@ -981,6 +1018,10 @@ mod tests {
             "bytes0",
             "bytes032",
             "bytes65537",
+            "codec",
+            "codec01",
+            "codec1-be",
+            "codec4294967296",
             "bytes32-be",
             "[bytes32",
             "scalar-be32",
@@ -1015,14 +1056,6 @@ mod tests {
             "residue-0x1-be",
             "residue-0x0-be",
             "residue-12-be",
-            "rational",
-            "rational()",
-            "rational(u8)",
-            "rational(i16)",
-            "rational(UInt<512>-be)",
-            "rational(bool-u8)",
-            "rational(rational(i8))",
-            "rational(i8",
             "binary-0x11b",
             "binary-0x11b-le",
             "binary-0x11B-be",
@@ -1144,10 +1177,13 @@ mod tests {
             assert!(encoding.wire_len().contains(&wire.len()), "{text}");
             assert_eq!(encoding.pack(buffer).as_deref(), Some(wire), "{text}");
             assert_eq!(unpacked(&encoding, wire).as_deref(), Some(buffer), "{text}");
-            assert_eq!(encoding.defect(wire), None, "{text}");
+            assert_eq!(encoding.defect(wire, &|_, _| true), None, "{text}");
             for len in 0..wire.len() {
                 assert_eq!(unpacked(&encoding, &wire[..len]), None, "{text} {len}");
-                assert!(encoding.defect(&wire[..len]).is_some(), "{text} {len}");
+                assert!(
+                    encoding.defect(&wire[..len], &|_, _| true).is_some(),
+                    "{text} {len}"
+                );
             }
             assert_eq!(unpacked(&encoding, &[wire, &[0]].concat()), None, "{text}");
         }
@@ -1166,7 +1202,9 @@ mod tests {
         let mut accepted = 0;
         let mut wires = vec![Vec::new()];
         while let Some(wire) = wires.pop() {
-            let defect = encoding.defect(&wire).map(|(_, defect)| defect);
+            let defect = encoding
+                .defect(&wire, &|_, _| true)
+                .map(|(_, defect)| defect);
             let buffer = unpacked(&encoding, &wire);
             match (&defect, &buffer) {
                 (None, Some(buffer)) => {
@@ -1212,7 +1250,7 @@ mod tests {
         ];
         for (wire, path, defect) in cases {
             assert_eq!(
-                encoding.defect(wire),
+                encoding.defect(wire, &|_, _| true),
                 Some((path.into(), defect)),
                 "{wire:?}"
             );

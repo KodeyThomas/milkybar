@@ -38,7 +38,7 @@ fn sum<T: Additive, const N: usize>(xs: [T; N]) -> T {
 
 ## Rules and stages
 
-The maintainer has approved constant generics, generic functions and traits. Traits needed structured messages and variants (B2, B3) and wide integers (A3), because `Field` returns an `Option` and `PrimeField` returns a `UInt`. The [checker design](../../crates/milkybar-lang/README.md#traits-and-implementations) records how A6 resolves them. `std/algebra.mb` has the interfaces of M13. `Group`, `Pairing`, `multiply` and `power` come with A13, and `Codec` with the encodings of M25. The same design note covers operators (A11), which include `==` through `Equal`. Two stages are new: quotient rings and binary fields (A12), and groups and pairings (A13).
+The maintainer has approved constant generics, generic functions and traits. Traits needed structured messages and variants (B2, B3) and wide integers (A3), because `Field` returns an `Option` and `PrimeField` returns a `UInt`. The [checker design](../../crates/milkybar-lang/README.md#traits-and-implementations) records how A6 resolves them. `std/algebra.mb` has the interfaces of M13, `Group` and `Pairing` of M19, `Codec` of M25, and `multiply` and `power`. The same design note covers operators (A11), which include `==` through `Equal`. Two stages are new: quotient rings and binary fields (A12), and groups and pairings (A13).
 
 | Rule | Subject | Stage | Needs first | Cases |
 |---|---|---|---|---|
@@ -58,9 +58,9 @@ The maintainer has approved constant generics, generic functions and traits. Tra
 
 Structured messages can start with named fields. The named-field row of M25, the receive steps and the composition with arrays and structures need no generics or traits. The `encoding` clause may land with them. The remaining rows and `Codec` follow the types they describe. The first change should pass the named-field, array and structure lines of the M25 table.
 
-The `Residue` row landed with residues (A7), the `Binary` row with binary fields (A12) and the `Rational` row with rational numbers (A8), as encodings that the compiler gives to these library types. The trait `Codec` and other opaque types in messages still wait for their stages.
+The `Residue` row landed with residues (A7) and the `Binary` row with binary fields (A12), as encodings that the compiler gives to these library types. The trait `Codec` and every other opaque type in a message landed with groups and pairings (A13).
 
-`std/rational.mb` states that I is a bounded signed integer with a trait of its own, `SignedInteger`, as [M6](SPEC.md#rings-and-fractions) describes.
+`std/rational.mb` states that I is a bounded signed integer with a trait of its own, `SignedInteger`, as [M6](SPEC.md#rings-and-fractions) describes. It implements `Codec` for the `Rational` row of M25.
 
 ## Acceptance
 

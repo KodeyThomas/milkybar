@@ -19,7 +19,7 @@ protocol ProductRowsUnknownFactor {
             let r1 = a * b;
             let r2 = c * b;
         }
-        reveal Alice -> Bob: r1, r2;
+        reveal Alice -> Bob: r1; reveal Alice -> Bob: r2;
     }
 
     goal secrecy Alice.a;

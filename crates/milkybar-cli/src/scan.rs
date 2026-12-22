@@ -1,0 +1,350 @@
+use std::env;
+use std::process;
+use std::sync::Arc;
+use std::time::Instant;
+
+use milkybar_core::ast::Protocol;
+use milkybar_core::attack::{self, AttackOptions, AttackReport, GoalResult, Verdict};
+use milkybar_core::drbg::{Sha256CtrDrbg, parse_seed_arg};
+use milkybar_core::span::{Diagnostic, Severity};
+use milkybar_proto::schemes::LangSchemes;
+
+use crate::confirm_vm::{self, Compiled, ConfirmVm, NotCompiled, Replay};
+use crate::engine::{self, Disagreement, Engine};
+use crate::flags::{Args, usage};
+use crate::{attack_header, attack_json, attack_view, tty};
+
+const ENGINE_CONFLICT: i32 = 5;
+
+pub struct Request<'a> {
+    args: &'a Args,
+    started: Instant,
+    vm: Option<ConfirmVm>,
+    budget: Option<usize>,
+    seed: Option<[u8; 32]>,
+    engine: Engine,
+}
+
+impl<'a> Request<'a> {
+    pub fn from_flags(args: &'a Args) -> Self {
+        let usage = |m: &str| -> ! { usage("scan", m) };
+        let started = Instant::now();
+        let vm = ConfirmVm::from_flags(args);
+        let budget = args.value("--budget").map(|v| {
+            let budget = v.parse().ok().filter(|&n| n > 0);
+            budget.unwrap_or_else(|| usage("--budget needs a positive integer"))
+        });
+        let seed = args.value("--seed").map(|v| {
+            parse_seed_arg(v)
+                .unwrap_or_else(|_| usage("--seed needs 0x plus 64 lowercase hex digits"))
+        });
+        let engine = args.value("--engine").map_or(Engine::Ast, |v| {
+            Engine::parse(v).unwrap_or_else(|| usage("--engine needs ast, vm or both"))
+        });
+        Self {
+            args,
+            started,
+            vm,
+            budget,
+            seed,
+            engine,
+        }
+    }
+}
+
+/// A protocol to scan, and what its frontend knows about it.
+pub struct Subject<'a> {
+    pub path: &'a str,
+    pub source: &'a str,
+    pub protocol: &'a Protocol,
+    /// The errors of the static checks, none of which stops a scan.
+    pub errors: Vec<Diagnostic>,
+    pub check: &'a str,
+    /// Why the engine cannot read this protocol.
+    pub unsupported: Option<String>,
+    /// Gives the names of `protocol` in a text the spelling of `source`.
+    pub as_written: fn(&mut String),
+    pub compile: &'a dyn Fn(&milkybar_vm::Profile) -> Result<Compiled, NotCompiled>,
+}
+
+pub fn main(path: &str, args: &Args) -> ! {
+    let request = Request::from_flags(args);
+    let source = crate::read_source(path);
+    let protocol = crate::parse_or_exit(path, &source);
+    let errors = (milkybar_core::analyzer::analyze(&protocol).into_iter())
+        .filter(|d| d.severity == Severity::Error)
+        .collect();
+    let subject = Subject {
+        path,
+        source: &source,
+        protocol: &protocol,
+        errors,
+        check: "milkybar check",
+        unsupported: None,
+        as_written: |_| {},
+        compile: &|profile| confirm_vm::generated(&protocol, profile),
+    };
+    request.fulfil(&subject)
+}
+
+struct Row<'a> {
+    result: &'a GoalResult,
+    replay: Option<&'a (Replay, u16)>,
+    differ: Option<&'a Disagreement>,
+}
+
+impl Request<'_> {
+    pub fn fulfil(mut self, subject: &Subject) -> ! {
+        let (protocol, engine) = (subject.protocol, self.engine);
+        let mut options = AttackOptions::default();
+        if let Some(budget) = self.budget {
+            options.budget = budget;
+        }
+        if !protocol.prims.is_empty() || !protocol.psks.is_empty() {
+            match LangSchemes::new() {
+                Ok(s) => options.schemes = Some(Arc::new(s)),
+                Err(e) => eprintln!("warning: the lib/lang schemes do not compile ({e})"),
+            }
+        }
+        if let Some(vm) = &mut self.vm {
+            let ill_formed: Vec<_> = subject.errors.iter().filter(|d| !d.discipline).collect();
+            vm.ill_formed(&ill_formed);
+        }
+        let seed = crate::resolve_seed(self.seed);
+        let (mut report, mut disagreements) = if let Some(why) = &subject.unsupported {
+            let verdict = Verdict::Unsupported(why.clone());
+            let report = AttackReport::unsearched(protocol, &verdict);
+            let none = report.results.iter().map(|_| None).collect();
+            (report, none)
+        } else {
+            self.search(subject, &options, seed)
+        };
+        let conflicts = engine::conflicts(&disagreements);
+
+        let vm = &mut self.vm;
+        let mut replays: Vec<_> = (report.results.iter())
+            .map(|r| match (&r.verdict, vm.as_mut()) {
+                (Verdict::Violated { attack_trace, .. }, Some(vm)) => {
+                    let replay = vm.confirm(subject.compile, subject.source, attack_trace);
+                    Some((replay, vm.isa()))
+                }
+                _ => None,
+            })
+            .collect();
+        if report.replay_required {
+            for (r, replay) in report.results.iter_mut().zip(&replays) {
+                confirm_vm::require_replay(&mut r.verdict, replay.as_ref());
+            }
+        }
+        let as_written = subject.as_written;
+        report.notes.iter_mut().for_each(as_written);
+        for result in &mut report.results {
+            as_written(&mut result.goal);
+            result.verdict.rename(as_written);
+        }
+        for (replay, _) in replays.iter_mut().flatten() {
+            replay.rename(as_written);
+        }
+        for differ in disagreements.iter_mut().flatten() {
+            differ.ast.rename(as_written);
+            differ.vm.rename(as_written);
+        }
+        let rows: Vec<_> = (report.results.iter().zip(&replays))
+            .zip(&disagreements)
+            .map(|((result, replay), differ)| Row {
+                result,
+                replay: replay.as_ref(),
+                differ: differ.as_ref(),
+            })
+            .collect();
+        if self.args.has("--json") {
+            print_json(subject, &report, &rows, engine);
+        } else if tty::stdout_is_tty() {
+            self.print_view(subject, &report, &rows, seed);
+        } else {
+            print_text(subject, &report, &rows, engine);
+        }
+        if let Some(vm) = &self.vm {
+            vm.exit_if_not_reproduced();
+        }
+        if conflicts > 0 {
+            eprintln!(
+                "error: the AST and VM engines conflict on {conflicts} goal(s): one proves what the other attacks"
+            );
+            process::exit(ENGINE_CONFLICT);
+        }
+        process::exit(exit_code(&report))
+    }
+
+    fn search(
+        &self,
+        subject: &Subject,
+        options: &AttackOptions,
+        seed: [u8; 32],
+    ) -> (AttackReport, Vec<Option<Disagreement>>) {
+        let (protocol, engine) = (subject.protocol, self.engine);
+        let profile = (self.vm.as_ref()).map_or_else(milkybar_vm::Profile::default_profile, |vm| {
+            vm.profile().clone()
+        });
+        let rng = || Sha256CtrDrbg::new(seed);
+        let on_vm = || engine::vm_report(protocol, subject.compile, &profile, options, &mut rng());
+        let refuse =
+            |errors: &[Diagnostic]| -> ! { crate::exit_with(errors, subject.path, subject.source) };
+        let searched = {
+            let goals = protocol.goals.len();
+            let _progress = tty::Progress::start(format!(
+                "searching {goals} goal(s), budget {}",
+                options.budget
+            ));
+            if engine == Engine::Vm {
+                on_vm()
+            } else {
+                attack::attack(protocol, options, &mut rng())
+            }
+        };
+        let report = match searched {
+            Ok(report) => report,
+            Err(_) if !subject.errors.is_empty() => refuse(&subject.errors),
+            Err(d) => refuse(&[d]),
+        };
+        if engine != Engine::Both {
+            let none = report.results.iter().map(|_| None).collect();
+            return (report, none);
+        }
+        match on_vm() {
+            Ok(other) if engine::same_goals(&report.results, &other.results) => {
+                engine::merge(report, &other)
+            }
+            Ok(_) => {
+                eprintln!("error: the engines report different goals");
+                process::exit(1);
+            }
+            Err(d) => refuse(&[d]),
+        }
+    }
+
+    fn print_view(&self, subject: &Subject, report: &AttackReport, rows: &[Row], seed: [u8; 32]) {
+        let mut fields = attack_header::fields(subject.protocol, report.sessions);
+        for (_, field) in &mut fields {
+            (subject.as_written)(field);
+        }
+        if self.engine != Engine::Ast {
+            fields.push(("engine", self.engine.name().to_string()));
+        }
+        let mut rerun: Vec<String> = env::args().skip(1).collect();
+        if self.seed.is_none() {
+            let hex: String = seed.iter().map(|b| format!("{b:02x}")).collect();
+            rerun.push(format!("--seed 0x{hex}"));
+        }
+        let rows: Vec<attack_view::Row<'_>> = (rows.iter())
+            .map(|row| (row.result, row.replay, row.differ))
+            .collect();
+        attack_view::View {
+            name: &subject.protocol.name.name,
+            fields,
+            notes: (static_errors(subject).into_iter())
+                .chain(report.notes.iter().cloned())
+                .collect(),
+            source: subject.source,
+            full_values: self.args.has("--full-values"),
+            elapsed: self.started.elapsed(),
+            path: subject.path,
+            rerun: &format!("milkybar {}", rerun.join(" ")),
+            gas_detail: self.args.has("--gas-detail"),
+        }
+        .print(&rows);
+    }
+}
+
+fn static_errors(subject: &Subject) -> Option<String> {
+    let count = subject.errors.len();
+    (count > 0).then(|| {
+        format!(
+            "the static analyzer reports {count} error(s); run `{}` for details",
+            subject.check
+        )
+    })
+}
+
+fn header(subject: &Subject, report: &AttackReport) -> [String; 2] {
+    let mut lines = attack_header::lines(subject.protocol, report.sessions);
+    lines.iter_mut().for_each(subject.as_written);
+    lines
+}
+
+fn print_json(subject: &Subject, report: &AttackReport, rows: &[Row], engine: Engine) {
+    for h in header(subject, report) {
+        eprintln!("note: {h}");
+    }
+    if !subject.errors.is_empty() {
+        let count = subject.errors.len();
+        eprintln!("note: the static analyzer reports {count} error(s)");
+    }
+    for n in &report.notes {
+        eprintln!("note: {n}");
+    }
+    for row in rows {
+        let line = row.result.span.line_col(subject.source).0;
+        let goal = attack_json::goal(line, row.result, row.replay);
+        println!("{}", attack_json::with_engine(goal, engine, row.differ));
+    }
+}
+
+fn print_text(subject: &Subject, report: &AttackReport, rows: &[Row], engine: Engine) {
+    println!("protocol {}", subject.protocol.name.name);
+    for h in header(subject, report) {
+        println!("  {h}");
+    }
+    if engine != Engine::Ast {
+        println!("  engine: {}", engine.name());
+    }
+    for n in static_errors(subject).iter().chain(&report.notes) {
+        println!("  note: {n}");
+    }
+    for row in rows {
+        let r = row.result;
+        let (line, _) = r.span.line_col(subject.source);
+        let differ = row.differ.map(|d| {
+            let what = if d.conflict { "CONFLICT" } else { "differ" };
+            format!(
+                "\n      engines {what}: ast {} ({}); vm {} ({})",
+                engine::kind(&d.ast),
+                engine::reason(&d.ast),
+                engine::kind(&d.vm),
+                engine::reason(&d.vm)
+            )
+        });
+        println!(
+            "  line {line}: {}  {}\n      {}{}",
+            r.goal,
+            engine::kind(&r.verdict),
+            engine::reason(&r.verdict),
+            differ.unwrap_or_default()
+        );
+        if let Verdict::Violated {
+            trace, derivation, ..
+        } = &r.verdict
+        {
+            if let Some((replay, isa)) = row.replay {
+                println!("      vm: {}", replay.line(*isa));
+            }
+            for d in derivation {
+                println!("        attacker derivation: {d}");
+            }
+            for t in trace {
+                println!("        {t}");
+            }
+        }
+    }
+}
+
+fn exit_code(report: &AttackReport) -> i32 {
+    let open = |r: &GoalResult| matches!(r.verdict, Verdict::Unknown(_) | Verdict::Unsupported(_));
+    if report.has_attack() {
+        2
+    } else if report.results.is_empty() || report.results.iter().any(open) {
+        3
+    } else {
+        0
+    }
+}

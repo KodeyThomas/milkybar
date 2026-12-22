@@ -1,0 +1,12 @@
+// A corrupted secrecy owner makes the goal vacuous.
+protocol CorruptGoal {
+    group Ristretto255 encoding ristretto255 hash sha256;
+
+    role Alice {
+        secret x = random(Scalar);
+    }
+
+    goal secrecy Alice.x;
+
+    threat { corrupt Alice; }
+}

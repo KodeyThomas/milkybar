@@ -11,6 +11,7 @@
 //   secrecy VIOLATED, secrecy VIOLATED, agreement HOLDS (engine cannot synthesize the
 //   attacker's replacement commitment hash; ground truth VIOLATED, mismatch in RESULTS.md).
 protocol CommitReveal {
+    group G = Ristretto255;
     role Alice {
         secret choice = random(Scalar);
         nonce blind = random(Scalar);
@@ -26,7 +27,7 @@ protocol CommitReveal {
     }
 
     step open {
-        reveal Alice -> Bob: choice, blind;
+        reveal Alice -> Bob: choice; reveal Alice -> Bob: blind;
     }
 
     verify Bob {

@@ -249,7 +249,6 @@ fn f(x: Q) -> [Int<4096>; 3] { return parts(";
 }
 
 const MESSAGES: &str = "type Q = rational::Rational<i8>;
-type Wide = rational::Rational<Int<512>>;
 struct Offer { all: [Q; 2], best: Option<Q>, more: Vec<Q, 2>, ok: bool }
 fn some<const B: usize>(n: Int<B>, d: Int<B>) -> rational::Rational<Int<B>> {
     let none: Vec<rational::Rational<Int<B>>, 1> = Vec::empty();
@@ -267,12 +266,10 @@ protocol P {
     role B {}
     step s {
         A {
-            let w: Wide = some(-6, 4);
             let x = offer(Option::Some(a), 1);
             let y = offer(Option::None, 0);
         }
         A -> B: a;
-        A -> B: w;
         A -> B: x;
         A -> B: y;
         B { let z = a; }
@@ -280,7 +277,7 @@ protocol P {
     }
     verify A { assert z == a; }
     verify B {
-        assert w == some(-3, 2) && x.best == Option::Some(a) && y.best == Option::None;
+        assert x.best == Option::Some(a) && y.best == Option::None;
         assert x == offer(Option::Some(some(-3, 4)), 1) && y == offer(Option::None, 0);
     }
 }";
@@ -290,29 +287,20 @@ fn c77_a_fraction_is_its_numerator_and_denominator() {
     let program = program(&format!("{HEAD}{MESSAGES}"));
     let run = on_both(&program, &[]);
     assert_eq!(run.session().accepted, [true, true]);
-    let mut wide = vec![0xff; 64];
-    wide[63] = 0xfd;
-    wide.extend([0; 63]);
-    wide.push(2);
     let all = [0, 1, 0x80, 0x7f];
     let full = [&all[..], &[0, 0, 0, 1, 0xfd, 4, 0, 0, 0, 1, 1, 2, 1]].concat();
     let empty = [&all[..], &[0, 0, 0, 0, 0, 0, 0, 0, 1]].concat();
     assert_eq!(run.sent(0), [0xfd, 4]);
-    assert_eq!(run.sent(1), wide);
-    assert_eq!(run.sent(2), full);
-    assert_eq!(run.sent(3), empty);
-    assert_eq!(run.sent(4), [0xfd, 4]);
+    assert_eq!(run.sent(1), full);
+    assert_eq!(run.sent(2), empty);
+    assert_eq!(run.sent(3), [0xfd, 4]);
 
     let with = |bytes: &[u8], at: usize, part: [u8; 2]| {
         let mut bytes = bytes.to_vec();
         bytes[at..at + 2].copy_from_slice(&part);
         bytes
     };
-    let mut wide_multiple = wide.clone();
-    (wide_multiple[63], wide_multiple[127]) = (0xfa, 4);
-    let mut wide_negative = vec![0xff; 128];
-    wide_negative[63] = 3;
-    let rejected: [(usize, Vec<Vec<u8>>); 4] = [
+    let rejected: [(usize, Vec<Vec<u8>>); 3] = [
         (
             0,
             [
@@ -331,9 +319,8 @@ fn c77_a_fraction_is_its_numerator_and_denominator() {
             .map(<[u8]>::to_vec)
             .into(),
         ),
-        (1, vec![wide_multiple, wide_negative, vec![0; 128]]),
         (
-            2,
+            1,
             vec![
                 with(&full, 0, [0, 0]),
                 with(&full, 2, [2, 2]),
@@ -341,19 +328,19 @@ fn c77_a_fraction_is_its_numerator_and_denominator() {
                 with(&full, 14, [2, 4]),
             ],
         ),
-        (3, vec![with(&empty, 2, [0, 3])]),
+        (2, vec![with(&empty, 2, [0, 3])]),
     ];
     for (message, payloads) in rejected {
         for payload in payloads {
             let run = on_both(&program, &[(message, &payload)]);
             let site = blocked_or_rejected(&run, 1);
             assert_eq!(site.kind, AssertKind::Decode(message), "{payload:?}");
-            assert_eq!(run.session().sent[4], None);
+            assert_eq!(run.session().sent[3], None);
         }
     }
     for payload in [[0, 1], [1, 1], [0x80, 1], [0x80, 127], [127, 126]] {
         let run = on_both(&program, &[(0, &payload)]);
-        assert_eq!(run.sent(4), payload);
+        assert_eq!(run.sent(3), payload);
     }
 
     let direct = program.direct().unwrap().unwrap();
@@ -362,9 +349,46 @@ fn c77_a_fraction_is_its_numerator_and_denominator() {
         (8, [0, 0], "x.best.Some.0"),
         (14, [2, 4], "x.more[0]"),
     ] {
-        let malformed = direct.malformed(2, &with(&full, at, part)).unwrap();
+        let malformed = direct.malformed(1, &with(&full, at, part)).unwrap();
         assert_eq!(malformed.component, component);
-        assert_eq!(malformed.defect, Defect::Rational);
+        let ty = "std/rational.mb::Rational<i8>".to_string();
+        assert_eq!(malformed.defect, Defect::Codec(ty));
+    }
+}
+
+#[test]
+fn a_wide_fraction_has_the_bytes_of_its_wide_parts() {
+    let source = format!(
+        "{HEAD}type Wide = rational::Rational<Int<512>>;
+fn some(n: Int<512>, d: Int<512>) -> Wide {{
+    let none: Vec<Wide, 1> = Vec::empty();
+    return match Wide::new(n, d) {{ Result::Ok(q) => q, Result::Err(e) => none[0] }};
+}}
+protocol P {{
+    role A {{ let w = some(-6, 4); }}
+    role B {{}}
+    step s {{ A -> B: w; }}
+    verify B {{ assert w == some(-3, 2); }}
+}}"
+    );
+    let program = program(&source);
+    let wire = |n: [u8; 2], d: [u8; 2]| {
+        let mut bytes = vec![n[0]; 64];
+        bytes.extend([d[0]; 64]);
+        (bytes[63], bytes[127]) = (n[1], d[1]);
+        bytes
+    };
+    let run = on_both(&program, &[]);
+    assert_eq!(run.session().accepted, [false, true]);
+    assert_eq!(run.sent(0), wire([0xff, 0xfd], [0, 2]));
+    for payload in [
+        wire([0xff, 0xfa], [0, 4]),
+        wire([0, 3], [0xff, 0xfe]),
+        vec![0; 128],
+    ] {
+        let run = on_both(&program, &[(0, &payload)]);
+        let site = blocked_or_rejected(&run, 1);
+        assert_eq!(site.kind, AssertKind::Decode(0), "{payload:?}");
     }
 }
 

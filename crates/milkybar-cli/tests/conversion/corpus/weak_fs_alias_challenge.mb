@@ -1,0 +1,38 @@
+// Ground truth (derived by hand):
+//   The challenge is bound by name twice: `let c0 = hash_scalar("fs-alias", X); let c =
+//   c0;`. The hash covers only the statement X, so the challenge is predictable before the
+//   commitment, but the alias hides that from a gate that resolves one binding only.
+//   Expected verdict — soundness Verifier accepts => knows Prover.x: VIOLATED. The alias
+//     does not change the challenge, and a forger picks R' = -c*X with s' = 0.
+//   Expected engine: check accepts; soundness VIOLATED. An alias chain must be resolved
+//     before the soundness gate decides anything; reporting HOLDS through the alias is a
+//     false HOLDS.
+protocol WeakFsAliasChallenge {
+    group G = Ristretto255;
+
+    role Prover {
+        secret x = random(Scalar);
+        public X = x * G;
+    }
+
+    role Verifier {
+        knows Prover.X;
+    }
+
+    step prove {
+        Prover {
+            nonce k = random(Scalar);
+            let R = k * G;
+            let c0 = hash_scalar("fs-alias", X);
+            let c = c0;
+            let s = k + c * x;
+        }
+        Prover -> Verifier: R, s;
+    }
+
+    verify Verifier {
+        assert s * G == R + hash_scalar("fs-alias", X) * X;
+    }
+
+    goal soundness Verifier accepts => knows Prover.x;
+}

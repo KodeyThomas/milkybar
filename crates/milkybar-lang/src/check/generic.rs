@@ -2,6 +2,7 @@ use std::fmt::Display;
 use std::sync::Arc;
 
 use super::length::{Item, Order, names_in_arg};
+use super::operator::Purpose;
 use super::shape::Shape;
 use super::traits::Definition;
 use super::{Checker, Scope, Signature, is_untyped_int_literal, literal};
@@ -18,8 +19,6 @@ use crate::types::{Bits, Type};
 const MAX_INSTANCES: usize = 4096;
 pub(super) const MAX_NESTING: usize = 64;
 const MAX_TYPE_LEN: usize = 1 << 14;
-
-const EQUALITY: &str = "==";
 
 #[derive(Debug, Clone)]
 pub(crate) struct NamedInstance {
@@ -642,6 +641,52 @@ impl<'a, N: Size> Checker<'a, N> {
         self.inferred(&f.name, generics, found, &help, span)
     }
 
+    fn fixed_by(&mut self, f: &'a FuncDef, at: usize, actual: &Shape<N>) -> Found<N> {
+        let mut found = vec![None; f.generics.params.len()];
+        self.pattern = f.owner.map(|owner| &self.ast.impls[owner].ty);
+        self.match_shape(&f.generics, &f.params[at].ty, actual, &mut found);
+        self.pattern = None;
+        found
+    }
+
+    pub(super) fn relate_inference(
+        &mut self,
+        f: &'a FuncDef,
+        args: &[Expr],
+        checked: &[ir::Expr<N>],
+        scope: &Scope<N>,
+    ) {
+        let wrong = &args[checked.len()];
+        let is_mismatch = |e: &Diagnostic| e.code == codes::TYPE_MISMATCH && e.span == wrong.span();
+        if !self.errors.last().is_some_and(is_mismatch) {
+            return;
+        }
+        let actual = self.shape(wrong, scope);
+        let wanted = self.fixed_by(f, checked.len(), &actual);
+        for (at, (arg, value)) in args.iter().zip(checked).enumerate() {
+            let ty = ir::expr_type(value);
+            let written = self.type_str(&ty);
+            let fixed = self.fixed_by(f, at, &Shape::Known(ty));
+            let differs = (fixed.iter().zip(&wanted))
+                .any(|pair| matches!(pair, (Some(fixed), Some(wanted)) if fixed != wanted));
+            if !differs {
+                continue;
+            }
+            let declared = match arg {
+                Expr::Local { name, .. } => scope.lookup(name).map(|info| (name, info.span)),
+                _ => None,
+            };
+            let (note, site) = match declared {
+                Some((name, site)) => (format!("`{name}` is a `{written}`, declared here"), site),
+                None => (format!("this argument is a `{written}`"), arg.span()),
+            };
+            if let Some(error) = self.errors.last_mut() {
+                error.notes.push((note, Some(site)));
+            }
+            return;
+        }
+    }
+
     pub(super) fn or_operand_error<'e, T>(
         &mut self,
         operands: impl IntoIterator<Item = &'e Expr>,
@@ -905,6 +950,21 @@ impl<'a, N: Size> Checker<'a, N> {
         (self.struct_instances.get(&id)).is_some_and(|instance| instance.decl == decl)
     }
 
+    /// The types that the name of a structure has as arguments, also that of a `Checked`.
+    pub(super) fn type_arguments(&self, id: usize) -> impl Iterator<Item = &Type<N>> {
+        let checked = self
+            .checked
+            .iter()
+            .filter(move |(_, checked)| *checked == id);
+        let instance = self.struct_instances.get(&id);
+        let args = instance.into_iter().flat_map(|instance| &instance.args);
+        let types = args.filter_map(|arg| match arg {
+            Argument::Type(ty) => Some(ty),
+            Argument::Const(_) => None,
+        });
+        checked.map(|(inner, _)| inner).chain(types)
+    }
+
     pub(super) fn struct_declaration(&self, id: usize) -> Option<&'a StructDef> {
         match self.struct_instances.get(&id) {
             Some(instance) => Some(&self.ast.structs[instance.decl]),
@@ -1080,8 +1140,9 @@ impl<'a, N: Size> Checker<'a, N> {
             return Some(signature.clone());
         }
         let (item, args) = self.known_instance(name)?;
-        if let (EQUALITY, [(Argument::Type(ty), at)]) = (item, &args[..]) {
-            let name = self.equality_function(ty, *at)?;
+        let purpose = Purpose::ALL.into_iter().find(|p| p.instance_item() == item);
+        if let (Some(purpose), [(Argument::Type(ty), at)]) = (purpose, &args[..]) {
+            let name = self.supplied_function(ty, purpose, *at)?;
             return self.fn_sigs.get(&*name).cloned();
         }
         let &f = self.generic_fns.get(item)?;
@@ -1144,14 +1205,19 @@ impl<'a, N: Size> Checker<'a, N> {
             args: named(&mut i.bound.iter().map(|b| &b.value)),
         });
         (structs.chain(functions))
-            .chain(self.named_equalities())
+            .chain(self.named_supplies())
             .collect()
     }
 
-    pub(super) fn named_equality(&self, ty: &Type<N>, name: String) -> Option<NamedInstance> {
+    pub(super) fn named_supply(
+        &self,
+        ty: &Type<N>,
+        item: &str,
+        name: String,
+    ) -> Option<NamedInstance> {
         Some(NamedInstance {
             name,
-            item: EQUALITY.to_string(),
+            item: item.to_string(),
             args: vec![NamedArgument::Type(self.named_type(ty)?)],
         })
     }

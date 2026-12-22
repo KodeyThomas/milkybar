@@ -1,20 +1,27 @@
 mod common;
 #[path = "common/frontend.rs"]
 mod frontend;
+#[allow(dead_code)]
+#[path = "../src/json.rs"]
+mod json;
 #[path = "common/meaning.rs"]
 mod meaning;
 
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::BTreeSet;
 use std::path::PathBuf;
 
-use common::{protocol_files, repo_root};
-use frontend::{settle, waits_for_scan};
-use meaning::{Difference, Legacy, compare};
+use common::{protocol_files, repo_root, run_at_repo_root};
+use frontend::settle;
+use json::Json;
+use meaning::{Difference, Legacy, compare, judge_all};
+use milkybar_core::{lexer, parser};
 
 const NEVER_LEGACY_PROTOCOLS: [&str; 2] = ["lang/", "unified/"];
+const OLD_TEXTS: &str = "crates/milkybar-cli/tests/conversion";
+const SEED: &str = "0x5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a";
 
 fn old_texts() -> PathBuf {
-    repo_root().join("crates/milkybar-cli/tests/conversion")
+    repo_root().join(OLD_TEXTS)
 }
 
 fn read(path: PathBuf) -> String {
@@ -43,7 +50,7 @@ fn every_example_that_the_unified_frontend_reads_has_its_old_text() {
         })
         .filter(|name| {
             let text = read(repo_root().join("examples").join(name));
-            !waits_for_scan(&text) && settle(&format!("examples/{name}"), &text).is_ok()
+            settle(&format!("examples/{name}"), &text).is_ok()
         })
         .collect();
     let kept: BTreeSet<String> = protocol_files(&old_texts()).into_iter().collect();
@@ -59,20 +66,120 @@ fn every_example_that_the_unified_frontend_reads_has_its_old_text() {
 
 #[test]
 fn a_converted_example_keeps_its_meaning() {
-    let failures: Vec<String> = (protocol_files(&old_texts()).iter())
-        .flat_map(|name| {
-            let (old, new) = pair(name);
-            check(name, &old, &new)
+    let differences = judge_all(&protocol_files(&old_texts()), |name| {
+        let (old, new) = pair(name);
+        check(name, &old, &new)
+    });
+    let differences = differences.iter().flatten();
+    let failures: Vec<_> = differences.map(Difference::to_string).collect();
+    assert!(failures.is_empty(), "{}", failures.join("\n"));
+}
+
+struct Report {
+    exit: Option<i32>,
+    goals: String,
+}
+
+fn scan(file: &str, options: &[&str]) -> Result<Report, String> {
+    let output = run_at_repo_root(&[&["scan", file, "--json", "--seed", SEED], options].concat());
+    let exit = output.status.code();
+    if exit == Some(1) {
+        let errors = String::from_utf8_lossy(&output.stderr);
+        return Err(format!("{file} was not scanned: {errors}"));
+    }
+    let goals = String::from_utf8(output.stdout).map_err(|e| format!("{file}: {e}"))?;
+    Ok(Report { exit, goals })
+}
+
+/// A goal without its line, and without the gas and the identity of the program that replayed it.
+fn verdict(goal: &str) -> Result<Json, String> {
+    let mut goal = Json::parse(goal)?;
+    if let Json::Obj(fields) = &mut goal {
+        fields.remove("line");
+        if let Some(Json::Obj(replay)) = fields.get_mut("vm_replay") {
+            replay.remove("artifact_sha256");
+            replay.remove("gas");
+        }
+    }
+    Ok(goal)
+}
+
+fn same_verdicts(old: &Report, new: &Report) -> Result<(), String> {
+    let (before, after) = (old.goals.lines().count(), new.goals.lines().count());
+    if before != after {
+        return Err(format!("{before} goals were reported and {after} are"));
+    }
+    for (before, after) in old.goals.lines().zip(new.goals.lines()) {
+        let (before, after) = (verdict(before)?, verdict(after)?);
+        if before != after {
+            return Err(format!("a goal was {before} and is {after}"));
+        }
+    }
+    if old.exit != new.exit {
+        return Err(format!("the exit was {:?} and is {:?}", old.exit, new.exit));
+    }
+    Ok(())
+}
+
+#[test]
+fn a_converted_example_keeps_its_verdicts() {
+    let scanned: Vec<String> = (protocol_files(&old_texts()).into_iter())
+        .filter(|name| {
+            let old = lexer::lex(&read(old_texts().join(name))).expect("an old text");
+            let old = parser::parse_raw(&old).expect("an old text");
+            old.threat.is_some() || !old.goals.is_empty()
         })
-        .map(|difference| difference.to_string())
         .collect();
+    assert!(!scanned.is_empty());
+    let failures = judge_all(&scanned, |name| {
+        let compared = scan(&format!("{OLD_TEXTS}/{name}"), &[]).and_then(|old| {
+            let new = scan(&format!("examples/{name}"), &["--unified"])?;
+            same_verdicts(&old, &new)
+        });
+        (compared.err()).map(|difference| format!("examples/{name}: scan: {difference}"))
+    });
+    let failures: Vec<_> = failures.into_iter().flatten().collect();
     assert!(failures.is_empty(), "{}", failures.join("\n"));
 }
 
 #[test]
+fn only_a_position_and_the_replayed_program_may_change_in_a_verdict() {
+    let holds = r#"{"goal":"secrecy A.x","line":4,"reason":"masked","verdict":"HOLDS"}"#;
+    let violated = r#"{"goal":"secrecy A.y","line":5,"verdict":"VIOLATED","vm_replay":{"artifact_sha256":"ab","gas":7,"isa":"vm-isa-2","status":"confirmed"}}"#;
+    let report = |exit, goals: String| Report {
+        exit: Some(exit),
+        goals,
+    };
+    let goals = format!("{holds}\n{violated}\n");
+    let old = report(2, goals.clone());
+    for (from, to, same) in [
+        (r#""line":4"#, r#""line":6"#, true),
+        (r#""gas":7"#, r#""gas":8"#, true),
+        (r#""ab""#, r#""cd""#, true),
+        ("HOLDS", "UNKNOWN", false),
+        ("VIOLATED", "UNKNOWN", false),
+        ("masked", "bounded", false),
+        ("confirmed", "skipped", false),
+        ("vm-isa-2", "vm-isa-1", false),
+        ("secrecy A.x", "secrecy A.y", false),
+    ] {
+        assert_eq!(goals.matches(from).count(), 1, "{from}");
+        let new = report(2, goals.replace(from, to));
+        assert_eq!(same_verdicts(&old, &new).is_ok(), same, "{to}");
+    }
+    for new in [
+        report(3, goals),
+        report(2, format!("{violated}\n{holds}\n")),
+        report(2, format!("{violated}\n")),
+        report(2, format!("{holds}\n{violated}\n{violated}\n")),
+    ] {
+        assert!(same_verdicts(&old, &new).is_err(), "{}", new.goals);
+    }
+}
+
+#[test]
 fn a_changed_example_fails_at_the_stage_that_changed() {
-    let mut pairs = BTreeMap::new();
-    for (name, stage, from, to) in [
+    let changes = [
         (
             "bad_secret_leak.mb",
             "check",
@@ -160,15 +267,46 @@ fn a_changed_example_fails_at_the_stage_that_changed() {
             "let R = k * G",
             "let R = k * G + G",
         ),
-    ] {
-        let (old, new) = pairs.entry(name).or_insert_with(|| pair(name));
-        assert_eq!(new.matches(from).count(), 1, "{name}: {from}");
-        let differences = check(name, old, &new.replace(from, to));
+        (
+            "goals/schnorr.mb",
+            "scan",
+            "network active;",
+            "network passive;",
+        ),
+        (
+            "goals/schnorr.mb",
+            "scan",
+            "network active;",
+            "network active; interleave;",
+        ),
+        (
+            "goals/schnorr.mb",
+            "scan",
+            "goal secrecy Prover.x;",
+            "goal secrecy Prover.k;",
+        ),
+        ("goals/schnorr.mb", "scan", "goal secrecy Prover.x;", ""),
+        ("goals/schnorr.mb", "scan", " };\n}", " } non_injective;\n}"),
+        ("docs/corrupt_goal.mb", "scan", "corrupt Alice; ", ""),
+        (
+            "corpus/okamoto.mb",
+            "scan",
+            "{ X, R, c, s1, s2 }",
+            "{ X, R, c, s1 }",
+        ),
+    ];
+    let missed = judge_all(&changes, |&(name, stage, from, to)| {
+        let (old, new) = pair(name);
+        let once = new.matches(from).count() == 1;
+        let differences = check(name, &old, &new.replace(from, to));
         let stages: Vec<_> = differences.iter().map(|d| d.stage).collect();
         let first = match stage {
-            "run" => vec!["run", "vm"],
-            _ => vec![stage],
+            "run" => &["run", "vm"][..],
+            _ => &[stage],
         };
-        assert!(stages.starts_with(&first), "{to}: {differences:?}");
-    }
+        let found = once && stages.starts_with(first);
+        (!found).then(|| format!("{name}: `{from}` to `{to}`: {differences:?}"))
+    });
+    let missed: Vec<_> = missed.into_iter().flatten().collect();
+    assert!(missed.is_empty(), "{}", missed.join("\n"));
 }

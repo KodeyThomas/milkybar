@@ -1,4 +1,8 @@
 mod common;
+#[path = "unified/diagnostics.rs"]
+mod diagnostics;
+#[path = "unified/events.rs"]
+mod events;
 #[path = "../src/json.rs"]
 #[allow(dead_code)]
 mod json;
@@ -1898,9 +1902,15 @@ fn schnorr_with_goals() -> String {
 fn c124_goals_change_no_run_and_a_build_records_them() {
     let ws = Workspace::new("goals");
     let seed = format!("--seed 0x{}", "00".repeat(32));
-    let source = schnorr_with_goals();
+    let plain = schnorr_with_goals().replace(GOALS, "}\n");
+    let source = schnorr_with_goals()
+        .replace(
+            "leak Prover.X;",
+            "leak Prover.X; leak Prover.x after step commit;",
+        )
+        .replace("goal secrecy Prover.x;", "goal secrecy Prover.x forward;");
     ws.write("goals.mb", &source);
-    ws.write("plain.mb", &source.replace(GOALS, "}\n"));
+    ws.write("plain.mb", &plain);
     let run = |root: &str| ws.passes(&format!("run {root} --unified {seed}"));
     let expected = run("plain.mb");
     assert!(
@@ -1916,12 +1926,13 @@ fn c124_goals_change_no_run_and_a_build_records_them() {
     let nested = fs::read_to_string(copy.join("Schnorr.manifest.json")).unwrap();
     let words = nested.split_whitespace().collect::<Vec<_>>().join(" ");
     for recorded in [
-        "\"kind\": \"secrecy\", \"roles\": [\"Prover\"], \"vars\": [\"x\"]",
+        "\"kind\": \"secrecy\", \"roles\": [\"Prover\"], \"vars\": [\"x\"], \"injective\": false, \"forward\": true",
         "\"kind\": \"soundness\", \"roles\": [\"Verifier\", \"Prover\"], \"vars\": [\"x\"]",
         "\"vars\": [\"X\", \"R\", \"c\", \"Bool\"], \"injective\": true",
         "\"role\": \"Verifier\", \"sessions\": 2",
         "\"network\": \"active\", \"passive\": false",
         "\"owner\": \"Prover\", \"var\": \"X\", \"after_step\": null",
+        "\"owner\": \"Prover\", \"var\": \"x\", \"after_step\": \"commit\"",
     ] {
         assert!(words.contains(recorded), "{recorded}\n{words}");
     }
@@ -1931,7 +1942,9 @@ fn c124_goals_change_no_run_and_a_build_records_them() {
         ("\"kind\": \"secrecy\"", "\"kind\": \"privacy\""),
         ("\"kind\": \"secrecy\"", "\"kind\": \"agreement\""),
         ("\"forward\": false", "\"forward\": true"),
-        ("\"after_step\": null", "\"after_step\": \"commit\""),
+        ("\"forward\": true", "\"forward\": \"first\""),
+        ("\"after_step\": \"commit\"", "\"after_step\": \"\""),
+        ("\"after_step\": null", "\"after_step\": 1"),
         ("\"passive\": false", "\"passive\": true"),
         ("\"sessions\": 2", "\"sessions\": 9"),
     ] {
@@ -1955,7 +1968,25 @@ fn a_build_refuses_a_declaration_that_its_manifest_cannot_record() {
     for (from, to, line, column) in [
         ("network active;", "interleave;", 30, 49),
         ("network active;", "rom programmable;", 30, 49),
+        (
+            "network active;",
+            "corrupt Prover, Verifier after step commit;",
+            30,
+            49,
+        ),
         (secrecy, "goal never { Prover.x == Verifier.c };", 32, 5),
+        (
+            secrecy,
+            "goal secrecy Prover.x forward after step commit;",
+            32,
+            5,
+        ),
+        (
+            secrecy,
+            "goal secrecy Prover.Bool healing after step commit;",
+            32,
+            5,
+        ),
     ] {
         ws.write("goals.mb", &source.replace(from, to));
         ws.passes("check goals.mb --unified --all");
@@ -2735,6 +2766,188 @@ fn c39_an_interface_property_covers_every_value_of_a_field() {
     assert_eq!(stream.sites(), [("property", "V0002", 11, 5)]);
 }
 
+const PAIRING: &str = "import \"std/algebra.mb\" as algebra;
+import \"std/curve.mb\" as curve;
+import \"std/quotient.mb\" as quotient;
+
+field Fp = 43u256;
+field Zr = 11u256;
+struct RootOfMinusOne {}
+struct Toy {}
+
+type Fp2 = quotient::Quotient<RootOfMinusOne>;
+type Point = curve::Point<Toy>;
+type Affine = curve::Coordinates<Fp>;
+
+impl quotient::Modulus for RootOfMinusOne {
+    type Base = Fp;
+    const DEGREE: usize = 2;
+    fn tail() -> [Self::Base; Self::DEGREE] { return [1, 0]; }
+}
+
+impl curve::Curve for Toy {
+    type Base = Fp;
+    type Scalar = Zr;
+    const COFACTOR: nat = 4;
+    fn a() -> Self::Base { return 1; }
+    fn b() -> Self::Base { return 0; }
+    fn generator() -> curve::Coordinates<Self::Base> {
+        return curve::Coordinates { x: 4, y: 5 };
+    }
+}
+
+opaque struct Target { value: Fp2 }
+
+impl algebra::Equal for Target {
+    fn equal(a: Self, b: Self) -> bool { return a.value == b.value; }
+}
+impl algebra::Additive for Target {
+    fn zero() -> Self { return Target { value: Fp2::one() }; }
+    fn add(a: Self, b: Self) -> Self { return Target { value: a.value * b.value }; }
+}
+impl algebra::AdditiveGroup for Target {
+    fn neg(a: Self) -> Self { return Target { value: algebra::power(a.value, 10u256) }; }
+}
+impl algebra::Module for Target {
+    type Scalar = Zr;
+    fn scale(k: Self::Scalar, x: Self) -> Self {
+        return Target { value: algebra::power(x.value, Zr::value(k)) };
+    }
+}
+impl algebra::Group for Target {
+    fn generator() -> Self { return Toy::pair(Point::generator(), Point::generator()); }
+}
+
+fn affine(p: Point) -> Affine {
+    return match curve::Point::coordinates(p) {
+        Option::Some(c) => c,
+        Option::None => curve::Coordinates { x: 0, y: 0 },
+    };
+}
+
+fn line(s: Point, t: Point, at: Affine) -> Fp2 {
+    let a = affine(s);
+    let b = affine(t);
+    let mut slope: Fp = 0;
+    if a.x != b.x {
+        slope = (b.y - a.y) / (b.x - a.x);
+    } else {
+        if a.y != b.y { return Fp2::one(); }
+        slope = (3 * a.x * a.x + 1) / (2 * a.y);
+    }
+    return Fp2::from_coeffs([slope * (at.x + a.x) - a.y, at.y]);
+}
+
+fn miller(p: Point, q: Point) -> Fp2 {
+    if p == Point::zero() || q == Point::zero() { return Fp2::one(); }
+    let at = affine(q);
+    let bits = [false, true, true];
+    let mut f = Fp2::one();
+    let mut t = p;
+    for i in 0..3 {
+        f = f * f * line(t, t, at);
+        t = t + t;
+        if bits[i] {
+            f = f * line(t, p, at);
+            t = t + p;
+        }
+    }
+    return algebra::power(f, 168u256);
+}
+
+impl algebra::Pairing for Toy {
+    type Scalar = Zr;
+    type G1 = Point;
+    type G2 = Point;
+    type GT = Target;
+    fn pair(p: Self::G1, q: Self::G2) -> Self::GT { return Target { value: miller(p, q) }; }
+}
+
+fn verified<E: algebra::Pairing>(key: E::G2, hash: E::G1, signature: E::G1) -> bool {
+    return E::pair(signature, E::G2::generator()) == E::pair(hash, key);
+}
+
+test \"signature equation\" {
+    let g = Point::generator();
+    let x: Zr = 7;
+    let hash = 3 * g;
+    let key = x * g;
+    let signature = x * hash;
+    assert(verified::<Toy>(key, hash, signature));
+    assert(!verified::<Toy>(key, hash, hash));
+    assert(Toy::pair(hash, key) == 10 * Toy::pair(g, g));
+    assert(Toy::pair(hash, key) == Target { value: Fp2::from_coeffs([26, 23]) });
+}
+
+property bilinear(a: Zr, b: Zr) {
+    let g = Point::generator();
+    assert Toy::pair(a * g, b * g) == a * b * Toy::pair(g, g);
+}
+";
+
+#[test]
+fn c72_a_pairing_equation_holds_and_the_pairing_is_bilinear() {
+    let ws = Workspace::new("c72");
+    ws.write("p.mb", PAIRING);
+    ws.passes("check p.mb --unified --all --profile default");
+    for engine in ["", " --interpreter"] {
+        let passed = ws.passes(&format!("test p.mb --unified{engine}"));
+        for line in [
+            "ok: signature equation",
+            "ok: bilinear (all 121 case(s) of `a: Zr, b: Zr`)\n",
+        ] {
+            assert!(passed.contains(line), "{passed}");
+        }
+    }
+    ws.change("p.mb", "f = f * line(t, p, at);", "f = f * f;");
+    let failed = ws.stream("test p.mb --unified");
+    assert!(!failed.ok, "{failed:?}");
+    assert_eq!(failed.status("property"), "failed", "{failed:?}");
+}
+
+#[test]
+fn m25_an_opaque_message_passes_through_every_command() {
+    let start = PAIRING.find("opaque struct Target").unwrap();
+    let ws = Workspace::new("opaque");
+    let source = format!(
+        "{}protocol P {{
+    role A {{ let p = 3 * Point::generator(); }}
+    role B {{}}
+    step s {{ A -> B: p; B {{ let q = p + p; let z = 10 * q + q; }} B -> A: q; }}
+    step t {{ B -> A: z; }}
+    verify A {{ assert q == p + p; }}
+}}
+",
+        &PAIRING[..start]
+    );
+    ws.write("p.mb", &source);
+    ws.passes("check p.mb --unified --all --profile default");
+    ws.passes("build p.mb --unified --out out");
+    for run in ["run p.mb --unified --trace", "run out/P --unified"] {
+        let out = ws.run(run);
+        assert!(!out.status.success(), "{run}");
+        let stdout = String::from_utf8(out.stdout).unwrap();
+        for line in [
+            "A -> B send p: 040e24",
+            "B -> A send q: ",
+            "B -> A send z: NOT SENT",
+        ] {
+            assert!(stdout.contains(line), "{stdout}");
+        }
+        let traced = "    p = 040e24\n";
+        assert_eq!(stdout.contains(traced), run.contains("trace"), "{stdout}");
+        let stderr = String::from_utf8(out.stderr).unwrap();
+        let reason = "`z` holds an opaque value that its module does not encode";
+        assert!(
+            stderr.contains("M0903") && stderr.contains(reason),
+            "{stderr}"
+        );
+    }
+    let out = ws.run("run p.mb --unified --tamper p");
+    let stderr = String::from_utf8(out.stderr).unwrap();
+    assert!(stderr.contains("`p` cannot be tampered with"), "{stderr}");
+}
+
 #[test]
 fn f5_a_complete_property_says_nothing_about_another_implementation() {
     let ws = Workspace::new("implementations");
@@ -3173,6 +3386,56 @@ fn c15_only_a_complete_enumeration_is_exhaustive() {
 }
 
 #[test]
+fn c17_quota_passes_its_test_and_its_property_for_every_input() {
+    let ws = Workspace::new("c17");
+    let source = example("quota.mb");
+    ws.write("q.mb", &source);
+    let transcript =
+        "protocol Quota\n  [request] Desk -> Client send granted: 01\n  verify Client: PASS\n";
+    let ran = ws.passes("run q.mb --unified");
+    assert!(ran.ends_with(transcript), "{ran}");
+    ws.passes("build q.mb --unified --out built");
+    assert_eq!(ws.passes("run built/Quota --unified"), transcript);
+    let summary = "summary: 1 test(s) passed, 0 failed; 1 of 1 property(s) exhaustive";
+    for engine in ["", " --interpreter"] {
+        let passed = ws.passes(&format!("test q.mb --unified --contracts{engine}"));
+        assert!(passed.contains("ok: last available slot"), "{passed}");
+        assert!(passed.contains("ok: limit (all 256 case(s) of `used: u8`)\n"));
+        assert!(passed.contains(summary), "{passed}");
+    }
+    ws.write("q.mb", &source.replace("return used < 2;", "return true;"));
+    for contracts in ["", " --contracts"] {
+        let failed = ws.run(&format!("test q.mb --unified{contracts}"));
+        assert_eq!(failed.status.code(), Some(1));
+        let stdout = String::from_utf8(failed.stdout).unwrap();
+        assert!(stdout.contains("for used = 2,"), "{stdout}");
+    }
+}
+
+#[test]
+fn y12_a_run_names_the_counter_that_is_at_its_maximum() {
+    let ws = Workspace::new("counter");
+    let source = |first: &str| {
+        format!(
+            "protocol P {{\n    role A {{\n        state public n: Counter = {first};\n    }}\n    role B {{}}\n\
+             \n    step s {{\n        A {{\n            set n = n + 1;\n        }}\n        A -> B: n;\n    }}\n}}\n"
+        )
+    };
+    ws.write("p.mb", &source("257"));
+    let transcript = "protocol P\n  [s] A -> B send n: 0000000000000102\n";
+    assert_eq!(ws.passes("run p.mb --unified"), transcript);
+    ws.passes("build p.mb --unified --out built");
+    assert_eq!(ws.passes("run built/P --unified"), transcript);
+    ws.write("p.mb", &source("18446744073709551615"));
+    let failure = ws.fails("run p.mb --unified", 1);
+    assert!(
+        failure.contains("`A_step_s_0` rejected: a `Counter` is at its maximum"),
+        "{failure}"
+    );
+    assert!(failure.contains("p.mb:9:21"), "{failure}");
+}
+
+#[test]
 fn c16_a_false_assertion_reports_its_input_and_site() {
     let ws = Workspace::new("c16");
     let source = example("small_cap.mb");
@@ -3194,6 +3457,76 @@ fn c16_a_false_assertion_reports_its_input_and_site() {
     assert_eq!((declared.line, declared.column), (6, 10));
     let err = ws.fails("test p.mb --unified", 1);
     assert!(err.contains("for x = 11, the assertion is false"), "{err}");
+}
+
+#[test]
+fn c42_a_wrong_shape_names_both_dimensions_and_the_matrix() {
+    let ws = Workspace::new("c42");
+    ws.write(
+        "totals.mb",
+        "import \"std/linear.mb\" as linear;
+pub type Weights = linear::Matrix<u64, 2, 3>;
+pub fn weights() -> Weights {
+    return linear::Matrix::from_rows([[1, 2, 3], [4, 5, 6]]);
+}
+pub fn totals<const R: usize, const C: usize>(
+    a: linear::Matrix<u64, R, C>,
+    x: linear::Vector<u64, C>
+) -> linear::Vector<u64, R> {
+    return linear::Matrix::apply(a, x);
+}
+",
+    );
+    let message = "type mismatch: expected `std/linear.mb::Vector<u64, 3>`, \
+                   found `std/linear.mb::Vector<u64, 2>`";
+    let declared = "`a` is a `std/linear.mb::Matrix<u64, 2, 3>`, declared here";
+    let argument = "this argument is a `std/linear.mb::Matrix<u64, 2, 3>`";
+    let vector = ("std/linear.mb", 3, 12);
+    for (call, column, note, related) in [
+        (
+            "linear::Matrix::apply(a, x)",
+            38,
+            declared,
+            vec![vector, ("p.mb", 4, 5)],
+        ),
+        (
+            "linear::Matrix::apply(t::weights(), x)",
+            49,
+            argument,
+            vec![vector, ("p.mb", 6, 35)],
+        ),
+        (
+            "t::totals(a, x)",
+            26,
+            declared,
+            vec![vector, ("p.mb", 4, 5), ("totals.mb", 6, 8)],
+        ),
+    ] {
+        ws.write(
+            "p.mb",
+            &format!(
+                "import \"std/linear.mb\" as linear;
+import \"totals.mb\" as t;
+test \"two totals\" {{
+    let a: t::Weights = t::weights();
+    let x: linear::Vector<u64, 2> = linear::Vector::from_array([1, 0]);
+    let y = {call};
+    assert(y == y);
+}}
+"
+            ),
+        );
+        let stream = ws.stream("check p.mb --unified");
+        assert_eq!(stream.sites(), [("type", "L0204", 6, column)], "{call}");
+        let diagnostic = &stream.diagnostics[0];
+        assert_eq!(diagnostic.message, message);
+        let found: Vec<_> = (diagnostic.related.iter())
+            .map(|r| (r.path.as_str(), r.line, r.column))
+            .collect();
+        assert_eq!(found, related, "{call}");
+        let human = ws.fails("check p.mb --unified", 1);
+        assert!(human.contains(note), "{human}");
+    }
 }
 
 const CONTRACT_CAP: &str = "fn cap(x: u8) -> u8
@@ -3221,7 +3554,11 @@ fn c16_a_false_postcondition_reports_its_input_and_return() {
     ws.change("p.mb", "x > 10u8", "x > 11u8");
     for (options, clause, sites) in [
         ("", "assertion", &[(11, 5), (10, 10)][..]),
-        (" --contracts", "postcondition", &[(2, 5), (7, 5), (10, 10)]),
+        (
+            " --contracts",
+            "postcondition",
+            &[(2, 5), (7, 5), (10, 10), (11, 12)],
+        ),
     ] {
         let (_, property) = ws.property(options);
         assert_eq!(property.contracts, !options.is_empty());

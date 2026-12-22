@@ -3,9 +3,13 @@ use milkybar_lang::{
 };
 
 /// The modules with traits, which only the unified frontend reads.
-const UNIFIED: [&str; 6] = [
+const UNIFIED: [&str; 10] = [
     "algebra.mb",
     "binary.mb",
+    "curve.mb",
+    "groups/ristretto255.mb",
+    "groups/secp256k1.mb",
+    "linear.mb",
     "polynomial.mb",
     "quotient.mb",
     "rational.mb",
@@ -64,7 +68,11 @@ fn a_module_with_traits_is_read_by_the_unified_frontend_alone() {
         );
         let checked = preview::check(&root, module::std_file).checked;
         let checked = checked.unwrap_or_else(|errors| panic!("{root}: {errors:?}"));
-        let tests = run_tests(&checked.program, &InterpOptions::default());
+        let options = InterpOptions {
+            fuel: u64::MAX / 2,
+            ..InterpOptions::default()
+        };
+        let tests = run_tests(&checked.program, &options);
         assert!(!tests.is_empty(), "{root}");
         for test in tests {
             assert!(

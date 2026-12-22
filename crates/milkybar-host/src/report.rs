@@ -157,9 +157,8 @@ pub fn host_output(
             })?;
         used[i] = true;
         let site = &g.asserts[i];
-        let step = host
-            .entry_of(site)
-            .and_then(|e| run.step(Some(0), e).or_else(|| run.step(None, e)));
+        let entry = &site.entry;
+        let step = (run.step(Some(0), entry)).or_else(|| run.step(None, entry));
         let status = match step.map(|st| &st.rejected) {
             None => "NOT RUN",
             Some(None) => "PASS",

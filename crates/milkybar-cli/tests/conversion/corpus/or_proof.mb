@@ -1,0 +1,56 @@
+// Ground truth (derived by hand):
+//   Prover proves the OR statement (knows x0 for X0 = x0*G OR knows x1 for X1 = x1*G)
+//   by proving branch 1 with real nonce k and simulating branch 0 with random (c0, s0):
+//   R0 = s0*G - c0*X0, c = H(X0, X1, R0, R1), c1 = c - c0, s1 = k + c1*x1.
+//   secrecy Prover.x1: HOLDS. The real response is masked by fresh k; c, c0 are public.
+//   secrecy Other.x0: HOLDS. x0 appears only in X0 = x0*G and the simulated equation.
+//   OR soundness is disjunctive: Verifier accepts => knows x0 OR knows x1. The
+//     single-secret claim "soundness Verifier accepts => knows Prover.x1" is FALSE as a
+//     cryptographic property: a prover knowing only x0 can simulate branch 1 (pick
+//     random c1, s1, set R1 = s1*G - c1*X1) and complete an accepting OR transcript
+//     without x1. Milkybar's goal syntax cannot express disjunction, and its soundness
+//     checker rewinds the given Prover code (which always uses x1), so the expected
+//     engine verdict for that single-secret goal is HOLDS; documented limit (RESULTS.md).
+// Expected milkybar: check accepts; secrecy HOLDS, secrecy HOLDS, soundness HOLDS (limit).
+protocol ORProof {
+    group G = Ristretto255;
+
+    role Other {
+        secret x0 = random(Scalar);
+        public X0 = x0 * G;
+    }
+
+    role Prover {
+        secret x1 = random(Scalar);
+        public X1 = x1 * G;
+        knows Other.X0;
+    }
+
+    role Verifier {
+        knows Other.X0;
+        knows Prover.X1;
+    }
+
+    step prove {
+        Prover {
+            nonce k = random(Scalar);
+            let R1 = k * G;
+            let c0 = random(Scalar);
+            let s0 = random(Scalar);
+            let R0 = s0 * G - c0 * X0;
+            let c = hash_scalar("or-fs-corpus", X0, X1, R0, R1);
+            let c1 = c - c0;
+            let s1 = k + c1 * x1;
+        }
+        Prover -> Verifier: R0, R1, c0, s0, s1;
+    }
+
+    verify Verifier {
+        assert s0 * G == R0 + c0 * X0;
+        assert s1 * G == R1 + (hash_scalar("or-fs-corpus", X0, X1, R0, R1) - c0) * X1;
+    }
+
+    goal secrecy Prover.x1;
+    goal secrecy Other.x0;
+    goal soundness Verifier accepts => knows Prover.x1;
+}

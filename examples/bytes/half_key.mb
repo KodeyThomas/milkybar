@@ -15,7 +15,7 @@ protocol HalfKey {
             secret k = okm[0..32];
             secret mac = hash("mac", k, id);
         }
-        reveal Alice -> Bob: id, mac;
+        reveal Alice -> Bob: id; reveal Alice -> Bob: mac;
     }
 
     goal secrecy Alice.k;

@@ -82,8 +82,15 @@ fn sum<const B: usize>(
     return from_lowest(total < 0, n as UInt<B>, checked_mul(b / shared, d / common));
 }
 
-fn is_lowest<const B: usize>(a: Rational<Int<B>>) -> bool {
-    return a.denominator > 0 && gcd(magnitude(a.numerator), a.denominator as UInt<B>) == 1;
+fn in_lowest_terms<const B: usize>(sides: [Int<B>; 2]) -> Option<Rational<Int<B>>> {
+    if sides[1] > 0 && gcd(magnitude(sides[0]), sides[1] as UInt<B>) == 1 {
+        return Option::Some(Rational { numerator: sides[0], denominator: sides[1] });
+    }
+    return Option::None;
+}
+
+fn sides_of<const B: usize>(wire: [u8; 2 * (B / 8)]) -> Option<[Int<B>; 2]> {
+    return algebra::Codec::decode(wire);
 }
 
 impl<const B: usize> Rational<Int<B>> {
@@ -148,6 +155,19 @@ impl<const B: usize> Rational<Int<B>> {
     }
 }
 
+impl<const B: usize> algebra::Codec for Rational<Int<B>> {
+    const SIZE: usize = 2 * (B / 8);
+    fn encode(value: Self) -> Option<[u8; Self::SIZE]> {
+        return algebra::Codec::encode([value.numerator, value.denominator]);
+    }
+    fn decode(wire: [u8; Self::SIZE]) -> Option<Self> {
+        return match sides_of::<B>(wire) {
+            Option::Some(sides) => in_lowest_terms(sides),
+            Option::None => Option::None,
+        };
+    }
+}
+
 impl<const B: usize> algebra::Equal for Rational<Int<B>> {
     fn equal(a: Self, b: Self) -> bool {
         return a.numerator == b.numerator && a.denominator == b.denominator;
@@ -177,13 +197,17 @@ test "a fraction is stored in lowest terms" {
     assert(holds(Rational::new(-128, -128), 1, 1));
 }
 
-test "only the parts of a fraction are in lowest terms" {
-    assert(is_lowest(Rational { numerator: -128i8, denominator: 127 }));
-    assert(is_lowest(Rational { numerator: 0i8, denominator: 1 }));
-    assert(!is_lowest(Rational { numerator: 0i8, denominator: 2 }));
-    assert(!is_lowest(Rational { numerator: 0i8, denominator: 0 }));
-    assert(!is_lowest(Rational { numerator: 3i8, denominator: -4 }));
-    assert(!is_lowest(Rational { numerator: -6i8, denominator: 8 }));
+fn reads(wire: [u8; 2]) -> bool {
+    let read: Option<Rational<i8>> = algebra::Codec::decode(wire);
+    return match read {
+        Option::Some(q) => holds(Result::Ok(q), wire[0] as i8, wire[1] as i8),
+        Option::None => false,
+    };
+}
+
+test "a fraction is read back only from lowest terms" {
+    assert(reads([3, 4]) && reads([0, 1]) && reads([127, 126]));
+    assert(!reads([6, 8]) && !reads([0, 2]) && !reads([0, 0]) && !reads([1, 0]));
 }
 
 test "a fraction outside its type is refused" {

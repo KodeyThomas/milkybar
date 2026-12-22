@@ -1,5 +1,5 @@
 use milkybar_lang::preview::{
-    Action, BindingKind, Checked, Declaration, Local, SetupItem, check, draw_len,
+    Action, BindingKind, Checked, Declaration, Local, SetupItem, check, draw_len, is_misplaced_draw,
 };
 use milkybar_lang::{Diagnostic, codes, module};
 use milkybar_source::Stage;
@@ -292,6 +292,34 @@ fn c105_a_misplaced_draw_is_reported_at_the_site_k1_names() {
 }
 
 #[test]
+fn only_a_program_without_another_error_is_kept_with_its_misplaced_draws() {
+    let kept = |stmt: &str| {
+        let source = roles(stmt, "");
+        let loaded = check("main.mb", |_| Some(source.clone()));
+        let kept = loaded.with_misplaced_draws?;
+        assert!(loaded.checked.is_err(), "{stmt}");
+        let draws = kept.protocol.unwrap().setup.into_iter().flatten();
+        let names = draws.filter_map(|(_, item)| match item {
+            SetupItem::Declare(Declaration::Draw { name, .. }) => Some(is_misplaced_draw(&name)),
+            _ => None,
+        });
+        Some(names.collect::<Vec<_>>())
+    };
+    assert_eq!(kept("let y = random(u8) + 1;"), Some(vec![true]));
+    assert_eq!(
+        kept("let n = random(u8); let y = random(u8) + n;"),
+        Some(vec![true, false])
+    );
+    for stmt in [
+        "let y = random(u8);",
+        "let y = random(u8) + 1u16;",
+        "let y = random(u8) + z;",
+    ] {
+        assert_eq!(kept(stmt), None, "{stmt}");
+    }
+}
+
+#[test]
 fn an_earlier_error_hides_a_misplaced_draw() {
     for (stmt, stage, code, at) in [
         (
@@ -421,7 +449,6 @@ fn only_a_supported_type_is_drawn() {
 #[test]
 fn other_role_items_are_unsupported() {
     for (item, at) in [
-        ("state n: u8 = 1;", "state"),
         ("fn f() -> u8 { return 1; }", "fn"),
         ("let mut x = 1u8;", "mut"),
         ("secret mut x = 1u8;", "mut"),

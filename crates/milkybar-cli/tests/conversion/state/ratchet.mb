@@ -1,0 +1,28 @@
+// A hash ratchet (WS20 part b, M3): Alice's chain key is `state secret`, and
+// each session derives a message key from it and moves it forward, so session
+// s uses the s-th key of the chain. The engine leaves the goal UNKNOWN until it
+// analyses state (M4).
+protocol Ratchet {
+    group G = Ristretto255;
+
+    role Alice {
+        secret seed = random(Bytes);
+        state secret ck = hash("ck", seed);
+        state public n: Counter = 0;
+    }
+
+    role Bob {}
+
+    step send {
+        Alice {
+            secret mk = hash("mk", ck, n);
+            set ck = hash("next", ck);
+            set n = n + 1;
+            secret tag = hash("tag", mk);
+        }
+        Alice -> Bob: n;
+        reveal Alice -> Bob: tag;
+    }
+
+    goal secrecy Alice.ck;
+}

@@ -1654,3 +1654,34 @@ fn a_parameter_is_not_an_item_of_the_root() {
     let message = "no field `outer` on struct `Nest`";
     rejects(&source, codes::UNKNOWN_NAME, "Nest { outer: 1u8 }", message);
 }
+
+#[test]
+fn o3_a_mismatch_relates_the_argument_that_fixed_the_parameter() {
+    let source = |call: &str| {
+        format!(
+            "struct V<T, const N: usize> {{ v: [T; N] }}
+fn dot<T, const N: usize>(on: bool, a: V<T, N>, b: V<T, N>) -> bool {{ return on; }}
+fn pair(p: V<u8, 2>) -> V<u8, 2> {{ return p; }}
+fn f(p: V<u8, 2>, q: V<u8, 3>, r: V<u16, 2>) -> bool {{ let on = true; return {call}; }}"
+        )
+    };
+    let ty = ("`V` is declared here", "V");
+    let declared = ("`p` is a `V<u8, 2>`, declared here", "p");
+    let argument = ("this argument is a `V<u8, 2>`", "pair(p)");
+    for (call, site, related) in [
+        ("dot(on, p, q)", "q", &[ty, declared][..]),
+        ("dot(on, p, r)", "r", &[ty, declared]),
+        ("dot(on, pair(p), q)", "q", &[ty, argument]),
+        ("dot(on, p, 3)", "3", &[ty]),
+        ("dot::<u8, 3>(on, p, q)", "p", &[ty]),
+        ("dot(1, p, p)", "1", &[]),
+    ] {
+        let source = source(call);
+        let error = rejects(&source, codes::TYPE_MISMATCH, site, "type mismatch");
+        let mut wanted: Vec<_> = (related.iter())
+            .map(|&(note, at)| (note.to_string(), at))
+            .collect();
+        wanted.push(("`dot` is defined here".to_string(), "dot"));
+        assert_eq!(notes(&source, &error), wanted, "{call}");
+    }
+}

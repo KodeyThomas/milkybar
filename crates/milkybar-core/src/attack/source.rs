@@ -23,7 +23,7 @@ use super::soundness::{
 };
 use super::special::{special_soundness, summary_special_soundness};
 use super::summary::{Prepared, Summary, VmRun};
-use super::{AttackOptions, AttackReport, AttackTrace, GoalResult, Verdict};
+use super::{AttackOptions, AttackReport, AttackTrace, Verdict};
 use crate::ast::{GoalKind, Protocol};
 use crate::group::{Field, GroupId};
 use crate::span::Diagnostic;
@@ -282,25 +282,15 @@ fn attack_with_summary_erased(
     };
     let gap = vm.gap.borrow().clone();
     match (report, gap) {
-        (Err(_), Some(gap)) => Ok(AttackReport {
-            results: (proto.goals.iter())
-                .map(|g| GoalResult {
-                    goal: describe(g),
-                    span: g.span,
-                    verdict: Verdict::Unknown(format!("the VM source built no run: {gap}")),
-                })
-                .collect(),
-            configs: 0,
-            exhaustive: false,
-            sessions: sessions(proto),
-            notes: Vec::new(),
-            replay_required: false,
-        }),
+        (Err(_), Some(gap)) => {
+            let verdict = Verdict::Unknown(format!("the VM source built no run: {gap}"));
+            Ok(AttackReport::unsearched(proto, &verdict))
+        }
         (report, _) => report,
     }
 }
 
-fn sessions(proto: &Protocol) -> usize {
+pub(super) fn sessions(proto: &Protocol) -> usize {
     (proto.threat.iter())
         .flat_map(|t| t.sessions.iter().map(|(_, n)| *n as usize))
         .max()

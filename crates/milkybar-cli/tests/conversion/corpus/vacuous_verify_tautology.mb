@@ -1,0 +1,36 @@
+// Ground truth (derived by hand):
+//   The verify block asserts `R + G == R + G`, a tautology: it mentions the commitment
+//   but never the response, so it accepts a transcript in which s is unrelated to x.
+//   Expected verdict — soundness Verifier accepts => knows Prover.x: VIOLATED. The
+//     verification equation constrains nothing, so the attacker sends the owner's
+//     commitment and an identity response and the verifier accepts without any witness.
+//   Expected engine: check accepts; soundness VIOLATED. A verify block that does not read
+//     both the commitment and the response is vacuous; reporting HOLDS is a false HOLDS.
+protocol VacuousVerifyTautology {
+    group G = Ristretto255;
+
+    role Prover {
+        secret x = random(Scalar);
+        public X = x * G;
+    }
+
+    role Verifier {
+        knows Prover.X;
+    }
+
+    step prove {
+        Prover {
+            nonce k = random(Scalar);
+            let R = k * G;
+            let c = hash_scalar("tv", X, R);
+            let s = k + c * x;
+        }
+        Prover -> Verifier: R, s;
+    }
+
+    verify Verifier {
+        assert R + G == R + G;
+    }
+
+    goal soundness Verifier accepts => knows Prover.x;
+}

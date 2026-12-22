@@ -287,6 +287,11 @@ a number by the time the IR is built. Instances count towards the same limits.
 The traits that supply `T::name` come from the bounds as written, in both passes. The second pass
 finds the same trait and only then the implementation for the concrete type.
 
+**Mismatched arguments.** The first argument that fixes a parameter decides the types of the later
+ones. If a later one disagrees, L0204 is reported there and relates the argument that fixed the
+parameter: the declaration of a local, otherwise the argument itself. For `Matrix::apply(a, x)` that
+is the place that says how many columns `a` has (O3).
+
 **Selection** (`check/traits.rs`). An `impl` is selected by matching its type, without its bounds.
 Then its `where` clause and its bounds are checked, and a failure there is an error, never a reason to try
 another block. A question that needs its own answer is L0210.
@@ -312,15 +317,24 @@ an associated type only to types declared before it, so replacing such types end
 
 **The language's own implementations.** `std/algebra.mb` writes them out. `impl Additive for UInt<B>`
 fits every unsigned width. `impl Additive for field`, which only that file may write, stands for
-each named field: the checker instantiates it on use and supplies `MODULUS`. `Equal` has no block for a
+each named field: the checker instantiates it on use and supplies `MODULUS` and `LITTLE_ENDIAN`.
+In that file alone `content(x)` is the array of a `Bytes<N>` and `Bytes(x)` its inverse. `Equal` has no block for a
 type with a built-in `==`; a call of `equal` on one is that `==`.
 
+**Encodings** (`check/codec.rs`, M25). `std/algebra.mb` implements `Codec` for the built-in types. For an array, a
+distinct type or a transparent structure whose parts all have a `Codec` the checker supplies `SIZE`, the sum of theirs,
+and generates `<Reply as Codec>::encode` and `decode`, which go through the parts in order and stop at the first
+`None`. Both branch on it, so a secret needs a release first. An `impl` of `Codec` for any type that is not opaque
+is L0218, or L0219 outside its module. If the source gives a type another trait with an item `SIZE`, `encode` or `decode`, that one is
+`Type::SIZE`.
+
 **Opaque structures.** Only the module that declares one constructs it or uses its fields
-(L0445). It has no message encoding, no entry layout and no sampled inputs, and neither has a type
-that holds one. The exceptions are the `Residue<M>` of `std/residue.mb` and the `Binary<F>` of
-`std/binary.mb`, which a message may hold (`preview/element.rs`). M25 encodes each as the integer that its
-one field stores. A message may also hold the `Rational<I>` of `std/rational.mb` (`preview/rational.rs`), as
-its numerator and its denominator. An opaque structure has `==` only through an implementation of `Equal`. `Checked::with_items` skips
+(L0445). It has no entry layout and no sampled inputs, and neither has a type
+that holds one. A message may hold one if its module implements `Codec`, and is L0217 otherwise.
+`ir::Program::encodings` has the length of each one in a message. The entries encode the `Residue<M>` of
+`std/residue.mb` and the `Binary<F>` of `std/binary.mb` directly as the integer that the one field stores
+(`preview/element.rs`), with the bytes of their `Codec`. A type with a field labelled `secret` cannot be sent, because the
+entry branches on whether it has an encoding. An opaque structure has `==` only through an implementation of `Equal`. `Checked::with_items` skips
 these rules, because the generated entries store and load the fields of checked programs.
 
 **Operators** (`check/operator.rs`, M16). An operator on a parameter or a declared type becomes calls of the
@@ -338,12 +352,11 @@ functions of its interface, so the typed IR has no operator that is not built in
   compares in the order of the parts, with `select` instead of an early exit. It skips the payload
   of other variants and the elements past the length of a `Vec`, whose zeros need not be valid values.
 - `ir::Program::operator_calls` holds the spans of the operators that call a function. A run that stops
-  inside one reports the outermost such operator and relates the place. The interpreter notes it on
-  the way out. For compiled code `stopped_operator` repeats the run with an observer that keeps the
-  open calls, so the VM and its outcomes are unchanged. A stored build has no spans of operators and
-  reports the inner line.
-
-Refused until their stages: `Codec` and messages with any other opaque type, and `Group` and `Pairing` (A13).
+  inside one reports the outermost such operator and relates the place. `OpenCalls` finds it among the
+  calls that were open. The interpreter collects them on the way out. For compiled code
+  `Lowered::open_calls` repeats the run with an observer, so the VM and its outcomes are unchanged. It
+  leaves out the wrapper of an entry and the runtime of wide types, which the source does not call. A
+  stored build has no spans of operators and reports the inner line.
 
 ## Variants in the typed IR
 
@@ -371,6 +384,11 @@ uses it. The variants are `None`, `Some(T)` and `Ok(T)`, `Err(E)`, in this order
 numbers them in a message. The names are not reserved (X8): in a module that declares its own
 `Option`, the name means that declaration. If the root is such a module, the typed program calls
 the library's one `std::Option`.
+
+`Matrix::transpose` works for every element type and for a matrix without rows or columns, so it has
+no element to fill its result with first. In `std/linear.mb`, and nowhere else, the field `unused` of a
+`Vec` is the storage behind it, which holds zeros in `Vec::empty()`. A zero need not be a valid value
+of the element type, so `transpose` overwrites every cell before it returns.
 
 ## Fixed bytes in the typed IR
 
@@ -410,6 +428,19 @@ the module declares keeps the name. `H.hash` is `hash` for the name `H` of the `
 
 A test, a property and a contract have no suite. Once the program is typed, `preview/hash.rs`
 follows the calls and refuses (`L0464`) each one by which any of them reaches a hash.
+
+## Persistent fields and counters in the typed IR
+
+`state` is `Declaration::is_persistent`, and a `set` is a `Stmt::Assign` whose target is such a
+field. Only the syntax tree tells a `set` from another assignment (`ast::Stmt::Assign::set`), so
+that the checker can refuse one for the other (`M0226`). A role has several entries, so
+`milkybar-proto` checks that none sets a field twice.
+
+`Counter` is the structure of that name in `std/counter.mb`, which the loader adds if the protocol
+mentions `Counter` or `be_bytes`. No source can construct one or read its field. A literal is a
+`StructLit`, a comparison compares the two fields, and `c + 1` and `be_bytes(c)` call `next` and
+`be_bytes` of the module. `preview::expand_hashes` gives each `c + 1` a copy of `next`, `$next_N_M`,
+whose assertion has the span of the expression, so a rejection at the maximum names it.
 
 ## Bounded collections in the typed IR
 
@@ -2799,7 +2830,9 @@ it: the value of that `let` is a call to a name that no source can spell, which
 make (H18): it adds along a path, takes the larger branch and multiplies by the iterations of a
 loop. A loop with a draw therefore needs bounds made of literals, constants, lengths of arrays,
 `+`, `-`, `*`, `/`, `%` and casts, and any other bound is `L0206`. A send inside a statement is
-`L0464` (R5). To type the rest of the
+`L0464` (R5). A handler may send in a statement (H12). Its `send` is a call to a name that no
+source can spell, which `events::sent` recognises, `set` becomes an assignment to the field, and
+`now()` reads a binding `events::NOW`. `draws::most_of` bounds the sends as it does the draws. To type the rest of the
 program, the linker binds each such draw to a name that no source can spell, and reports
 `M0504` only if nothing else is wrong, because `secrecy` runs last (O5). The other codes of
 that stage are reported once the draws are in place. Anywhere else a draw
@@ -2811,9 +2844,9 @@ type-checked, but the messages it sends are judged only where it is the root.
 
 Threats and goals. `preview/parse/goal.rs` reads the `threat` block and the goals, and `Protocol`
 keeps them in source order (J1). Their words are contextual. A mistake in the grammar is one of
-`M0101` and `M0104` to `M0106`, and `after step`, `forward` and `healing` are `L0460`. An unknown step
-is reported while its name is at hand. `check/goal.rs` resolves every other name in the final scope
-of its role (J3): `M0304`, `M0802` and, for a value of two types, `M0401`. The expression of `never`
+`M0101` and `M0104` to `M0106`. `check/goal.rs` resolves every name in the final scope
+of its role (J3): `M0304`, `M0802` and, for a value of two types, `M0401`. The value of a `healing`
+goal is looked up when its step has been checked, since a scope then holds only what is bound so far. The expression of `never`
 is checked as an assertion of a global `verify`. No verdict is given here.
 
 Groups. A `group` line (M21) loads `std/groups/ristretto255.mb` or `std/groups/secp256k1.mb`
@@ -2823,9 +2856,9 @@ operators and literals are those of any field. `check/group.rs` turns each opera
 expression. Operands are recognised as points by their names before they are checked, because
 the literal in `2 * X` needs its type first. Two points are never compared as structures, and
 a structure, an array or an `enum` that holds one has no `==`: many coordinates stand for one
-point. The fields of a `Point` are private (`L0445`) although the
-module declares a plain `struct`, which an implementation file can read too. For the same
-reason only the library may import `std/groups/`. The first generator is a constant of the
+point. The fields of a `Point` are private (`L0445`), since it is opaque. A module that imports
+`std/groups/` names the same two types, and outside the protocol their operators are calls of the
+interfaces that the module implements with these functions. The first generator is a constant of the
 module. Each further one is a constant `generator::NAME` that the interpreter computes from
 its position among the lines with a name, as in the legacy language. A protocol and one that it
 imports can use different curves.

@@ -1,5 +1,8 @@
 mod bytes;
+mod codec;
 mod coherence;
+mod counter;
+mod event;
 mod generic;
 mod goal;
 mod group;
@@ -25,6 +28,7 @@ use crate::int::IntType;
 use crate::integer::Integer;
 use crate::ir::{self, Builtin, ConstValue, FieldFn, IntFn, Modulus};
 use crate::pretty::binop_str;
+use crate::preview::group::member;
 use crate::preview::{
     Action, Claim, Curve, Local, Protocol, Role, RoleBlock, Send, SetupItem, Step, Verify,
     linked_hash,
@@ -40,7 +44,7 @@ use generic::{Argument, Binding, Instance, StructInstance};
 pub(crate) use generic::{NamedInstance, no_arguments};
 use length::Item;
 pub(crate) use operator::Operations;
-use operator::{Choice, Equality};
+use operator::{Choice, Purpose, Supplied};
 use traits::{Definition, This, Traits};
 pub(crate) use variant::EMPTY;
 
@@ -224,11 +228,14 @@ struct Signature<N> {
 struct LocalInfo<N> {
     ty: Type<N>,
     mutable: bool,
+    span: Span,
 }
 
 #[derive(Debug, Clone)]
 struct Scope<N> {
     frames: Vec<HashMap<String, LocalInfo<N>>>,
+    /// The persistent fields in the outermost frame, which only a `set` changes.
+    persistent: HashSet<String>,
     failed: HashSet<String>,
     global: bool,
 }
@@ -237,6 +244,7 @@ impl<N> Scope<N> {
     fn new() -> Self {
         Self {
             frames: vec![HashMap::new()],
+            persistent: HashSet::new(),
             failed: HashSet::new(),
             global: false,
         }
@@ -318,6 +326,11 @@ impl<N> Scope<N> {
     fn lookup(&self, name: &str) -> Option<&LocalInfo<N>> {
         self.frames.iter().rev().find_map(|f| f.get(name))
     }
+
+    fn is_persistent(&self, name: &str) -> bool {
+        self.persistent.contains(name)
+            && self.frames.iter().rposition(|f| f.contains_key(name)) == Some(0)
+    }
 }
 
 struct ExprFlow<'s, N> {
@@ -351,8 +364,9 @@ struct Checker<'a, N> {
     traits: Traits<'a, N>,
     operations: Operations,
     operator_calls: HashSet<Span>,
-    equalities: BTreeMap<Type<N>, Equality>,
+    supplied: BTreeMap<(Type<N>, Purpose), Supplied>,
     supplied_functions: Vec<ir::FuncDef<N>>,
+    encodings: BTreeMap<usize, u64>,
     /// Whether the source of these items was checked before.
     trusted: bool,
     /// By declaration, arguments and the definition whose bounds they depend on.
@@ -390,6 +404,7 @@ struct Checker<'a, N> {
     max_integer_bits: u64,
 
     group: Option<group::Group>,
+    counter: Option<usize>,
 }
 
 impl<'a, N: Size> Checker<'a, N> {
@@ -417,7 +432,8 @@ impl<'a, N: Size> Checker<'a, N> {
             traits: Traits::default(),
             operations: Operations::new(),
             operator_calls: HashSet::new(),
-            equalities: BTreeMap::new(),
+            supplied: BTreeMap::new(),
+            encodings: BTreeMap::new(),
             supplied_functions: Vec::new(),
             trusted: false,
             instance_ids: BTreeMap::new(),
@@ -445,6 +461,7 @@ impl<'a, N: Size> Checker<'a, N> {
             call_edges: HashMap::new(),
             const_budget_words: MAX_CONST_WORDS,
             group: None,
+            counter: None,
         }
     }
 
@@ -496,6 +513,7 @@ impl<'a, N: Size> Checker<'a, N> {
                 warnings: self.warnings,
                 generic: Audit::default(),
                 operator_calls: self.operator_calls,
+                encodings: self.encodings,
             };
             Ok(Mixed {
                 program,
@@ -882,15 +900,10 @@ impl<'a, N: Size> Checker<'a, N> {
 
     fn type_mismatch(&mut self, expected: &Type<N>, actual: &Type<N>, span: Span) {
         let has_point = self.is_point(expected) || self.is_point(actual);
-        let distinct: Vec<_> = [expected, actual]
+        let has_distinct = [expected, actual]
             .into_iter()
-            .filter_map(|ty| match ty {
-                Type::Struct(id) if self.structs[*id].distinct => Some(self.struct_decls[*id]),
-                _ => None,
-            })
-            .collect();
-        let is_plain = distinct.is_empty() && !has_point;
-        if is_plain && (expected.is_field() || actual.is_field()) {
+            .any(|ty| matches!(ty, Type::Struct(id) if self.structs[*id].distinct));
+        if !has_distinct && !has_point && (expected.is_field() || actual.is_field()) {
             return self.field_mismatch(expected, actual, span);
         }
         let mut error = Diagnostic::error(
@@ -902,15 +915,57 @@ impl<'a, N: Size> Checker<'a, N> {
             ),
             span,
         );
-        if !distinct.is_empty() {
+        if has_distinct {
             error = error.with_help(
                 "`T(x)` constructs a value of a distinct type `T`, and `x.value` reads what is inside",
             );
         }
-        for decl in distinct {
-            error = error.with_note(format!("`{}` is declared here", decl.name), Some(decl.span));
+        self.errors
+            .push(self.with_declarations(error, &[expected, actual]));
+    }
+
+    /// `error` with the declaration of every type of `named`, or of a part of one, that has one.
+    fn with_declarations(&self, mut error: Diagnostic, named: &[&Type<N>]) -> Diagnostic {
+        if !self.is_mixed() {
+            return error;
         }
-        self.errors.push(error);
+        let mut found = Vec::new();
+        for ty in named {
+            self.list_declarations(ty, &mut found);
+        }
+        for (name, span) in found {
+            error = error.with_note(format!("`{name}` is declared here"), Some(span));
+        }
+        error
+    }
+
+    fn list_declarations(&self, ty: &Type<N>, found: &mut Vec<(&'a str, Span)>) {
+        let declared = match ty {
+            Type::Array(elem, _) => return self.list_declarations(elem, found),
+            Type::Field(id) => {
+                let name = &self.fields[*id].name;
+                let decl = self.ast.fields.iter().find(|f| f.name == *name);
+                decl.map(|f| (f.name.as_str(), f.span))
+            }
+            Type::Struct(id) => {
+                let decl = self.struct_declaration(*id);
+                decl.map(|s| (s.name.as_str(), s.span))
+            }
+            _ => None,
+        };
+        let is_built_in =
+            |(name, span): (&str, Span)| span.start == span.end || member(name).is_some();
+        if let Some(declared) = declared
+            && !is_built_in(declared)
+            && !found.contains(&declared)
+        {
+            found.push(declared);
+        }
+        if let Type::Struct(id) = ty {
+            for ty in self.type_arguments(*id) {
+                self.list_declarations(ty, found);
+            }
+        }
     }
 
     fn field_mismatch(&mut self, expected: &Type<N>, actual: &Type<N>, span: Span) {
@@ -924,14 +979,13 @@ impl<'a, N: Size> Checker<'a, N> {
             ),
             _ => "convert a field value with `to_u256(..)`".to_string(),
         };
-        self.errors.push(
-            Diagnostic::error(
-                codes::FIELD_MISMATCH,
-                format!("mismatched types: `{e}` and `{a}`"),
-                span,
-            )
-            .with_help(help),
+        let error = Diagnostic::error(
+            codes::FIELD_MISMATCH,
+            format!("mismatched types: `{e}` and `{a}`"),
+            span,
         );
+        self.errors
+            .push(self.with_declarations(error.with_help(help), &[expected, actual]));
     }
 
     fn field_operator(&mut self, what: &str, span: Span) {
@@ -1170,6 +1224,9 @@ impl<'a, N: Size> Checker<'a, N> {
         if name == crate::JOIN {
             return Some(Resolved::Join);
         }
+        if name == crate::BE_BYTES {
+            return Some(Resolved::BeBytes);
+        }
         if let Some(curve) = linked_hash(name) {
             return Some(Resolved::Hash(curve));
         }
@@ -1332,6 +1389,9 @@ impl<'a, N: Size> Checker<'a, N> {
                 let (joined, ty) = self.check_join(args, span, ExprFlow { scope, edges })?;
                 (Builtin::Join, joined, ty)
             }
+            Resolved::BeBytes => {
+                return self.check_be_bytes(args, span, ExprFlow { scope, edges });
+            }
             Resolved::Hash(curve) => {
                 let hashed = self.check_hash(args, ExprFlow { scope, edges })?;
                 (Builtin::Hash, hashed, self.digest_type(curve, span)?)
@@ -1444,10 +1504,17 @@ impl<'a, N: Size> Checker<'a, N> {
                     span: c.span,
                 });
             }
-        } else if let Some(ty) = self.resolve_type(&c.ty, c.span)
-            && let Some(v) = self.eval_const(&c.value, Some(&ty))
-            && let Some(v) = self.validate_const(v, &ty, &c.name, c.span)
-        {
+            return;
+        }
+        let trusted = self.trusted;
+        self.trusted |= crate::preview::group::is_line(&c.name);
+        let value = (self.resolve_type(&c.ty, c.span)).and_then(|ty| {
+            let value = self.eval_const(&c.value, Some(&ty))?;
+            let value = self.validate_const(value, &ty, &c.name, c.span)?;
+            Some((ty, value))
+        });
+        self.trusted = trusted;
+        if let Some((ty, v)) = value {
             self.consts.push(ir::ConstDef {
                 name: c.name.clone(),
                 ty,
@@ -1550,14 +1617,15 @@ impl<'a, N: Size> Checker<'a, N> {
     }
 
     fn const_mismatch(&mut self, name: &str, ty: &Type<N>, span: Span) {
-        self.errors.push(Diagnostic::error(
+        let error = Diagnostic::error(
             codes::TYPE_MISMATCH,
             format!(
                 "constant `{name}` does not match its declared type `{}`",
                 self.type_str(ty)
             ),
             span,
-        ));
+        );
+        self.errors.push(self.with_declarations(error, &[ty]));
     }
 
     fn eval_const(&mut self, e: &ast::Expr, expected: Option<&Type<N>>) -> Option<ConstValue> {
@@ -2208,6 +2276,7 @@ impl<'a, N: Size> Checker<'a, N> {
             let info = LocalInfo {
                 ty: t.clone(),
                 mutable: false,
+                span: p.span,
             };
             if f.generics.position(&p.name).is_some() || !scope.declare(&p.name, info) {
                 self.duplicate_parameter(&p.name, p.span);
@@ -2215,7 +2284,12 @@ impl<'a, N: Size> Checker<'a, N> {
         }
         let mut edges = Vec::new();
         let errors = self.errors.len();
-        let mut contract = self.check_contract(&f.contract, &ret, &mut scope, &mut edges);
+        let result = LocalInfo {
+            ty: ret.clone(),
+            mutable: false,
+            span: f.span,
+        };
+        let mut contract = self.check_contract(&f.contract, result, &mut scope, &mut edges);
         let mut body = self.check_block(&f.body, &ret, &mut scope, &mut edges);
         self.drop_repeated_unknown_names(errors);
         let is_complete = errors == self.errors.len() && !self.has_type_cycle;
@@ -2256,16 +2330,12 @@ impl<'a, N: Size> Checker<'a, N> {
     fn check_contract(
         &mut self,
         contract: &ast::Contract,
-        ret: &Type<N>,
+        result: LocalInfo<N>,
         scope: &mut Scope<N>,
         edges: &mut Vec<Arc<str>>,
     ) -> ir::Contract<N> {
         let requires = self.check_clauses(&contract.requires, scope, edges);
         scope.push();
-        let result = LocalInfo {
-            ty: ret.clone(),
-            mutable: false,
-        };
         scope.declare(crate::RESULT, result);
         let ensures = self.check_clauses(&contract.ensures, scope, edges);
         scope.pop();
@@ -2316,19 +2386,25 @@ impl<'a, N: Size> Checker<'a, N> {
 
     fn check_protocol(&mut self, protocol: &Protocol<ast::Stmt, ast::Type>) -> Typed<N> {
         self.enter_group(&protocol.groups);
+        self.enter_counter();
         let mut scopes: Vec<Scope<N>> = protocol.roles.iter().map(|_| Scope::new()).collect();
         let mut edges = Vec::new();
         let setup = self.check_setup(protocol, &mut scopes, &mut edges);
         let steps = (protocol.steps.iter())
-            .map(|step| Step {
-                name: step.name.clone(),
-                span: step.span,
-                extent: step.extent,
-                actions: (step.actions.iter())
+            .map(|step| {
+                let actions = (step.actions.iter())
                     .filter_map(|action| self.check_action(action, &mut scopes, &mut edges))
-                    .collect(),
+                    .collect();
+                self.check_healing_after(protocol, step, &scopes);
+                Step {
+                    name: step.name.clone(),
+                    span: step.span,
+                    extent: step.extent,
+                    actions,
+                }
             })
             .collect();
+        let handlers = self.check_handlers(protocol, &scopes, &mut edges);
         let reads_every_role = protocol.verifies.iter().any(|v| v.role.is_none())
             || (protocol.goals.iter()).any(|goal| matches!(goal.claim, Claim::Never(_)));
         let mut all_roles = if reads_every_role {
@@ -2365,6 +2441,7 @@ impl<'a, N: Size> Checker<'a, N> {
             roles: protocol.roles.clone(),
             setup,
             steps,
+            handlers,
             verifies,
             threat: protocol.threat.clone(),
             goals,
@@ -2421,8 +2498,13 @@ impl<'a, N: Size> Checker<'a, N> {
                 if ty.has_bytes(&self.structs) {
                     self.unbounded(&ty, "sent", *span);
                 }
-                self.refuse_opaque_message(&ty, *span);
-                if !scopes[to.id].declare(name, LocalInfo { ty, mutable: false }) {
+                self.check_encodings(&ty, *span);
+                let info = LocalInfo {
+                    ty,
+                    mutable: false,
+                    span: *span,
+                };
+                if !scopes[to.id].declare(name, info) {
                     self.errors.push(Diagnostic::error(
                         codes::DUPLICATE,
                         format!("`{name}` is already defined in this scope"),
@@ -2489,8 +2571,12 @@ impl<'a, N: Size> Checker<'a, N> {
                 let Some(value) = self.check_expr(value, declared.clone(), scope, edges) else {
                     match declared {
                         Some(ty) => {
-                            let mutable = *mutable;
-                            scope.declare(name, LocalInfo { ty, mutable });
+                            let info = LocalInfo {
+                                ty,
+                                mutable: *mutable,
+                                span: *span,
+                            };
+                            scope.declare(name, info);
                         }
                         None if !self.errors.is_empty() => {
                             scope.failed.insert(name.clone());
@@ -2506,6 +2592,7 @@ impl<'a, N: Size> Checker<'a, N> {
                     LocalInfo {
                         ty: final_ty.clone(),
                         mutable: *mutable,
+                        span: *span,
                     },
                 ) {
                     self.errors.push(Diagnostic::error(
@@ -2523,7 +2610,13 @@ impl<'a, N: Size> Checker<'a, N> {
                     span: *span,
                 })
             }
-            ast::Stmt::Assign { place, value, span } => {
+            ast::Stmt::Assign {
+                set,
+                place,
+                value,
+                span,
+            } => {
+                self.check_update(*set, place, scope)?;
                 let (place, pty) = self.check_place(place, scope, edges)?;
                 let value = self.check_expr(value, Some(pty), scope, edges)?;
                 Some(ir::Stmt::Assign {
@@ -2533,6 +2626,9 @@ impl<'a, N: Size> Checker<'a, N> {
                 })
             }
             ast::Stmt::Expr(e) => {
+                if let Some(stmt) = self.check_event_statement(e, scope, edges) {
+                    return stmt;
+                }
                 let checked = self.check_expr(e, None, scope, edges)?;
                 if matches!(
                     (e, &checked),
@@ -2613,6 +2709,7 @@ impl<'a, N: Size> Checker<'a, N> {
                     LocalInfo {
                         ty: st.clone(),
                         mutable: false,
+                        span: *span,
                     },
                 );
                 let body = self.check_block(body, ret_ty, scope, edges);
@@ -2673,7 +2770,7 @@ impl<'a, N: Size> Checker<'a, N> {
                     }
                     return None;
                 };
-                if !info.mutable {
+                if !(info.mutable || scope.is_persistent(name)) {
                     self.errors.push(Diagnostic::error(
                         codes::IMMUTABLE,
                         format!(
@@ -2757,6 +2854,13 @@ impl<'a, N: Size> Checker<'a, N> {
     ) -> Option<ir::Expr<N>> {
         let negated = negated_literal(e, expected.as_ref());
         let node = match e {
+            ast::Expr::Int {
+                value,
+                ty: None,
+                span,
+            } if expected.as_ref().is_some_and(|ty| self.is_counter(ty)) => {
+                self.counter_literal(value, *span)?
+            }
             ast::Expr::Unary { span, .. } if negated.is_some() => {
                 let (value, ty) = negated?;
                 self.int_literal(&ty, &value, *span)?
@@ -2951,7 +3055,8 @@ impl<'a, N: Size> Checker<'a, N> {
                 args,
                 span,
             } => {
-                let (name, signature) = if let Some(&f) = self.generic_fns.get(name.as_str()) {
+                let generic = self.generic_fns.get(name.as_str()).copied();
+                let (name, signature) = if let Some(f) = generic {
                     self.call_generic(f, type_args, args, expected.as_ref(), scope, *span)?
                 } else {
                     let Some(signature) = self.named_function(name, *span) else {
@@ -2965,7 +3070,8 @@ impl<'a, N: Size> Checker<'a, N> {
                     self.check_arity(name, signature.params.len(), args.len(), *span)?;
                     (name.as_str().into(), signature)
                 };
-                self.finish_call(name, signature, args, *span, ExprFlow { scope, edges })?
+                let flow = ExprFlow { scope, edges };
+                self.finish_call((name, generic), signature, args, *span, flow)?
             }
             ast::Expr::Field { base, field, span } => {
                 let base = self.check_expr(base, None, scope, edges)?;
@@ -3094,6 +3200,8 @@ impl<'a, N: Size> Checker<'a, N> {
                     self.or_operand_error(operands, scope, |this| {
                         this.struct_literal(decl, fields, expected.as_ref(), scope, *span)
                     })?
+                } else if name == crate::STD_BYTES {
+                    self.bytes_of_content(fields, scope, *span)?
                 } else if let Some(id) = self.named_struct(name, *span) {
                     id
                 } else {
@@ -3288,7 +3396,7 @@ impl<'a, N: Size> Checker<'a, N> {
 
     fn finish_call(
         &mut self,
-        name: Arc<str>,
+        (name, generic): (Arc<str>, Option<&'a ast::FuncDef>),
         signature: Signature<N>,
         args: &[ast::Expr],
         span: Span,
@@ -3296,7 +3404,14 @@ impl<'a, N: Size> Checker<'a, N> {
     ) -> Option<ir::Expr<N>> {
         let mut checked = Vec::with_capacity(args.len());
         for (a, p) in args.iter().zip(signature.params) {
-            checked.push(self.check_expr(a, Some(p), flow.scope, flow.edges)?);
+            let errors = self.errors.len();
+            let value = self.check_expr(a, Some(p), flow.scope, flow.edges);
+            if self.errors.len() > errors
+                && let Some(f) = generic
+            {
+                self.relate_inference(f, args, &checked, flow.scope);
+            }
+            checked.push(value?);
         }
         flow.edges.push(name.clone());
         Some(ir::Expr::Call {
@@ -3462,6 +3577,9 @@ impl<'a, N: Size> Checker<'a, N> {
         if self.denotes_point(lhs, flow.scope) || self.denotes_point(rhs, flow.scope) {
             return self.point_operator(op, lhs, rhs, span, flow);
         }
+        if self.denotes_counter(lhs, flow.scope) || self.denotes_counter(rhs, flow.scope) {
+            return self.counter_operator(op, (lhs, rhs), span, flow);
+        }
         let scope = flow.scope;
         let edges = flow.edges;
         let declared = ExprFlow {
@@ -3559,19 +3677,18 @@ impl<'a, N: Size> Checker<'a, N> {
                     return None;
                 }
                 if rt != lt {
-                    self.errors.push(
-                        Diagnostic::error(
-                            codes::TYPE_MISMATCH,
-                            format!(
-                                "type mismatch: `{}` operands are `{}` and `{}`",
-                                binop_str(op),
-                                self.type_str(&lt),
-                                self.type_str(&rt)
-                            ),
-                            span,
-                        )
-                        .with_help("convert one operand with `as`"),
-                    );
+                    let error = Diagnostic::error(
+                        codes::TYPE_MISMATCH,
+                        format!(
+                            "type mismatch: `{}` operands are `{}` and `{}`",
+                            binop_str(op),
+                            self.type_str(&lt),
+                            self.type_str(&rt)
+                        ),
+                        span,
+                    )
+                    .with_help("convert one operand with `as`");
+                    self.errors.push(self.with_declarations(error, &[&lt, &rt]));
                     return None;
                 }
                 Some(ir::Expr::Binary {
@@ -3820,6 +3937,7 @@ enum Resolved {
     Select,
     Reinterpret,
     Join,
+    BeBytes,
     Hash(Option<Curve>),
     Int(IntFn),
     Free(FieldFn),

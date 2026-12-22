@@ -248,7 +248,9 @@ records of the [unified JSONL v2 schema](../../docs/single-language/schemas/unif
 `start`/`end` are 0-based half-open UTF-8 byte offsets within the named file
 and `column` is a 1-based character column; each `related` entry is a site
 with a `message`, and the list is empty if there are none, so a site in an
-imported file is reported under that file, never mapped to the root. The v1
+imported file is reported under that file, never mapped to the root. A trap or a
+false assertion relates every call that was open, innermost first, and a type
+mismatch relates the declaration of each type that it names. The v1
 `--json` output above is unchanged, including its per-dialect column
 conventions.
 
@@ -288,8 +290,9 @@ flag selects the frontend once; a rejected root is never retried as a legacy fil
 `examples/unified` holds a one-file and a two-file root, `transfer.mb`, which sends
 integers, `checkout.mb`, which sends structures and arrays, `shares.mb`, which computes
 in a prime field, `small_cap.mb`, which states a property, `raffle.mb`, whose roles
-draw random values and import each other's public ones, and `quorum.mb`, whose role and
-test call a function of the standard library.
+draw random values and import each other's public ones, `quorum.mb`, whose role and
+test call a function of the standard library, `quota.mb`, whose role keeps a count for
+later sessions, and `jobs.mb`, whose roles have [handlers](#handlers-and-events).
 
 ```sh
 milkybar check examples/unified/approval.mb --unified --all --profile default
@@ -406,9 +409,9 @@ them by default: `check`, `test`, `build` and `run` print `unchecked: contract o
 With `--contracts`, `test`, `run` and `build` evaluate them in every function that is
 called, imported ones included. Preconditions run in order before the body, postconditions
 in order at each return. A false one is a failure like a false assertion, never an excluded
-input, and rejects a role entry. The site is the clause, and the related site is the call
-that broke a precondition or the return that broke a postcondition. Evaluating a contract
-costs gas and call depth.
+input, and rejects a role entry. The site is the clause, and the first related site is the
+call that broke a precondition or the return that broke a postcondition. Evaluating a
+contract costs gas and call depth.
 
 The JSON `property` record and `build.json` give the mode as `contracts`. A build evaluates
 its contracts whenever it runs, so `run DIR` does not take the flag. Its manifests have no
@@ -427,9 +430,10 @@ shortest whole number of bytes that holds `M - 1`, big-endian unless the item en
 `field-0xM-le`. A delivery that holds a value of `M` or more, at any depth, is rejected
 and never reduced. A `Residue<M>` of `std/residue.mb` follows the same rules, always big-endian, and
 the manifest records it as `residue-0xM-be`. A `Binary<F>` of `std/binary.mb` is an integer below 2ᵏ for
-a polynomial F of degree k, and the manifest records it as `binary-0xF-be`. A `Rational<I>` of
-`std/rational.mb` is its numerator, then its denominator, and the manifest records it as `rational(E)` for the
-encoding E of I. A delivery that is not in lowest terms with a denominator above zero is rejected. Functions, tests and the steps of a role can use `const` and `table`
+a polynomial F of degree k, and the manifest records it as `binary-0xF-be`.
+Any other opaque structure needs an implementation of `Codec` from `std/algebra.mb` in its module, whose
+bytes the manifest records as `codecN`, N being their number. A delivery is rejected if `decode` returns
+`None` or if `encode` does not give the same bytes back. Functions, tests and the steps of a role can use `const` and `table`
 items, `let mut`, assignment, `if`, `for` and blocks. `return` is only for functions, and
 a `role` body cannot hold a `let mut`. An overflow, a zero divisor, an index out of bounds
 or a narrowing `as` that does not fit traps, and stops a `run` or fails a `test` at the
@@ -513,7 +517,18 @@ fn first_two(a: u8, b: u8) -> Vec<u8, 2> {
 `xs[i]` and `xs[i] = v;` trap from the length on. A `Vec` and its length have one label, so a
 secret one cannot be indexed (`L0403`) or passed to `push` or `get` (`L0402`). `len` takes no `Vec`.
 
-A role has no persistent fields yet. `state` and `set` are `unsupported`.
+`state public name: type = value;` or `state secret ..` in the body of a role declares a
+persistent field, which keeps its value for the next session. `set name = value;` changes it in a
+step, also inside an `if`, and `set name[i] = value;` changes one element. Later reads see the new
+value, and it commits when the entry ends. An entry that rejects changes nothing. One entry can
+`set` a field once on each path (`M0226`). A public field takes public values, another role cannot
+import a field with `knows` (`M0225`), and no field keeps a nonce (`M0502`). `run` runs one session.
+
+`Counter` is a number below 2^64 for such a field, and needs no `group` line. It has `c + 1`, which
+rejects the entry at the maximum, the comparisons with another `Counter` and `be_bytes(c)`, its
+eight bytes as a `Bytes<8>`. A literal beside a `Counter` is one, and any other operation is
+`M0227`. A module function takes no `Counter`. An order such as `c < d` over a `state secret` one
+is refused before it runs (`L0405`), because its time depends on the secret.
 
 `bytes` is a buffer of any length, for functions, tests and constants: `b"\x01ab"`, `b[i]`,
 `b[lo..hi]`, `a + b`, `len(b)`, `==` and `b[i] = v;`. An index or a slice out of bounds traps.
@@ -544,7 +559,7 @@ Any other type is `unsupported` and named at its site. The parameters and result
 `pub fn` that is built or checked with `--all` must also have an entry layout, which a field,
 a `bytes`, a struct or `Bytes<N>` parameter and an array of anything but `u8` do not.
 
-The body of a role holds `let`, `secret`, `public` and `nonce` bindings and
+The body of a role holds `let`, `secret`, `public`, `nonce` and `state` bindings and
 `knows Role.name;` imports, which run once before the steps. `random(T)` is the complete
 initializer of such a binding, there or in a role's part of a step, and draws a `bool`, an
 integer of at most 512 bits, a value of a `field`, a `Bytes<N>` or `[u8; N]` of 1 to 64 bytes or a distinct type of one of
@@ -633,7 +648,7 @@ of a secret that is not a draw. An `assert` may read a secret, since its outcome
 the protocol of the root file. Check a file that it imports on its own to judge a protocol there.
 
 After the verification blocks a protocol can state a threat model and goals
-([rules J1 to J7](../../docs/single-language/SPEC.md#threats-and-goals)):
+([rules J1 to J10](../../docs/single-language/SPEC.md#threats-and-goals)):
 
 ```text
 threat { sessions Prover = 2, Verifier = 2; network active; }
@@ -643,11 +658,25 @@ goal agreement Verifier accepts with Prover on { X, R, c, s };
 ```
 
 `check` reports an unknown name, a goal that cannot be checked (`M0802`), different session counts
-(`M0801`) and secrecy of a `public` value (`M0803`). It decides no goal, and `scan` does not read
-unified roots yet. Goals change no run. The session counts do count for a `nonce` that a role
+(`M0801`) and secrecy of a `public` value (`M0803`). It decides no goal; [`scan --unified`](#scan-a-unified-root)
+does. Goals change no run. The session counts do count for a `nonce` that a role
 declares outside a step (`M0502`). `build` records the block and the goals. It refuses `interleave`,
-`rom programmable` and `never`, which its manifest cannot hold. A compromise `after step` and the
-goals `forward` and `healing` are not available.
+`rom programmable` and `never`, which its manifest cannot hold.
+
+A compromise can also start at a step:
+
+```text
+threat { network passive; corrupt Bob after step exchange; leak Alice.x after step exchange; }
+
+goal secrecy Alice.k forward;
+goal secrecy Alice.k forward after step exchange;
+goal secrecy Alice.new healing after step exchange;
+```
+
+`forward` asks whether the value survives a later leak of everything declared in the roles, and
+`healing` whether a role recovers after its corruption. `check` reports an unknown step (`M0304`)
+and a `healing` goal for a value that the role already holds when the step ends (`M0802`). `build`
+records `forward` and a timed `leak`. It refuses a timed `corrupt` and a goal that names a step.
 
 `run --tamper VAR` changes each message that a step sends as `VAR`, and `--drop VAR` withholds
 it. Both can be repeated, and work on a build as well:
@@ -666,14 +695,14 @@ it, not the decoder. The first component that has another value changes:
 | `bool`, an integer | the other value; the lowest bit flipped |
 | `Bytes<N>` | the lowest bit of the first byte flipped |
 | `Scalar`, a `field`, a `Residue<M>`, a `Binary<F>` | the number that is sent plus one, or zero after the last |
-| `Rational<I>` | the fraction that is sent plus one, or zero if that does not fit |
 | `Point` | the sum with the standard generator |
 | an array, a structure | the same with its first component changed |
 | an `enum` | a changed payload, or the next variant if the payload has no other value |
 | `Vec<T, N>` | a changed element, or another length if no element has another value |
+| another opaque type | nothing, since only its module knows its values |
 
 The legacy `run` changes its types in the same way. A fault that would change nothing is an error
-at `execute`, not a passing run: a name that no step sends, or a type with a single value.
+at `execute`, not a passing run: a name that no step sends, a type with a single value, or one whose only parts are opaque.
 
 `--trace` also prints the value of each binding at the end of its role, secrets included, in the
 bytes of a message, and lists the gas of each entry on stderr. A binding that the role has not
@@ -708,6 +737,101 @@ With `--json`, `check`, `run`, `test` and `build` write JSON Lines v2 to stdout
 ([rules O4 to O6](../../docs/single-language/SPEC.md#unified-diagnostic-stream)) and
 progress to stderr. A usage error writes no stream. All six take `-` with
 `--stdin-filename`; imports resolve relative to that name.
+
+### Handlers and events
+
+A protocol declares steps or handlers, not both (`L0464`). A handler runs when its role receives
+a message or a timeout:
+
+```text
+role Worker {
+    state public completed: u64 = 0u64;
+
+    on receive(job: bool) from Coordinator {
+        assert job;
+        set completed = completed + 1u64;
+        send completed to Coordinator;
+    }
+
+    on timeout {
+        send completed to Coordinator;
+    }
+}
+```
+
+- A `state public` or `state secret` field keeps its value between the entries of its role. `set`
+  updates it, at most once on each path through a handler (`M0226`).
+- `now()` is the tick of the event. `send`, and a draw as the initializer of a `let`, may stand
+  in an `if` or in a `for` with constant bounds. The profile limits the messages and the 64-byte
+  draw slots of one entry to 4,096 and 256, or 262,144 and 4,096 under `researcher` (`L0214`).
+- Each sent message needs a handler at its receiver with the same sender and type. Two handlers of
+  one role cannot be for the same event (`L0201`).
+- Every draw is secret. A sent value, a `public` field and the condition of an assertion must be
+  public, or be released there with `declassify(value, "reason")`.
+- `verify Role { .. }` reads the committed state of the role after the last event.
+
+Role families, imports, helpers in a role and `nonce` are not available with handlers yet.
+`threat` and `goal` are checked but no command decides them, and `scan` refuses the protocol (`L0460`).
+
+`run` needs the events, in the shape of
+[a closed schema](../../docs/single-language/schemas/events-v1.schema.json):
+
+```sh
+milkybar run examples/unified/jobs.mb --unified --events examples/unified/jobs.events.json
+```
+
+```json
+{
+  "format": "milkybar-events-1",
+  "events": [
+    { "tick": 7, "to": "Worker", "on": "receive", "from": "Coordinator", "type": "bool", "payload": "01" },
+    { "tick": 7, "to": "Worker", "on": "timeout" }
+  ]
+}
+```
+
+`format` names the version of the format. `run` refuses any other version and any unknown field.
+`type` is the type as the handler writes it, with aliases expanded, and `payload` is its message
+encoding in hexadecimal. Events run by tick, and at one tick in the order of the file. This is the
+policy `replay-v1`: a sent message is printed and never delivered. The transcript lists every
+dispatch with its messages, the committed public state, and the result of each role with a
+`verify` block.
+
+| Run | `execute` | Code |
+|---|---|---|
+| Every event succeeded, and every verified role accepts or none is declared | `passed` | |
+| Every event succeeded, and a role rejects | `failed` | `V0002` |
+| Events are left at `--event-limit N`, 10,000 by default | `incomplete` | `V0009` |
+| An event has no handler | `failed` | `V0008` |
+| A payload is malformed, or an entry rejects or traps | `failed` | `V0002`, `V0001` |
+| An entry runs out of gas, memory or stack | `limited` | `V0001` |
+
+Only the first two runs are verified. Every run keeps what the entries before the failure
+committed. With `--seed` a run repeats byte for byte. Slot k of its draws is bytes 64k to
+64k + 63 of the stream, and a rejected entry gives none back. `--tamper`, `--drop` and `--trace` act on
+the steps of a protocol, so `--events` refuses them. To test a changed or lost message, change the
+event list.
+
+### Scan a unified root
+
+`scan FILE --unified` decides the goals of the root protocol. The options, the text, the `--json`
+lines and the [exit codes](#milkybar-scan-exit-codes) are those of a legacy root. It takes no
+`--project`.
+
+The errors `M0501` to `M0505`, and other secret flows in the generated code, do not stop a scan: the
+header counts them, and the attack that they permit is found and replayed. After any other error
+of `check`, `scan` prints the diagnostics, gives no verdict and exits 1.
+
+The engines read scalars, points, `Bytes<N>`, `Counter`, `bool`, the operations on them, their hashes
+and persistent fields of these types. If the protocol uses anything else, such as an integer, `!`,
+`if` or a mutable variable, every goal is `UNSUPPORTED`
+and the reason names the first such construct
+([K2](../../docs/single-language/SPEC.md#codes-for-the-label-checks)):
+
+```text
+  line 19: secrecy Client.x  UNSUPPORTED
+      no analysis exists for `!` at line 11
+```
 
 ### Integers above 256 bits
 
@@ -887,6 +1011,10 @@ DIR/Approval/builds/<sha256>/        one immutable build, named by its build.jso
     Client.mbvm.map.json             the line table its entries share
     Approval.verify_global.mbvm      with its sidecar and map, for `verify { .. }` without a role
 ```
+
+The protocol manifest of a protocol with [handlers](#handlers-and-events) is
+`milkybar-event-manifest-1`, and `run` then needs `--events`. `build` refuses such a protocol with
+a `threat` or a `goal`, because that format cannot record them.
 
 A build is staged in `DIR/Approval`, loaded and verified there, renamed into
 `builds` and then selected by renaming a new `current` over the old one. Any failure

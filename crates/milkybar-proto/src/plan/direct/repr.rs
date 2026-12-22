@@ -1,22 +1,21 @@
 use std::borrow::Cow;
 
 use milkybar_core::ast::bytes_width;
-use milkybar_lang::ast::{BinOp, Block, Expr, Place, Stmt};
+use milkybar_lang::ast::{BinOp, Expr, Place, Stmt, TypeArg};
 use milkybar_lang::integer::Integer;
 use milkybar_lang::ir::{ByteOrder, FieldFn, Variant};
-use milkybar_lang::preview::{Curve, Element, FIELD_DRAW_EXCESS, group, rational};
+use milkybar_lang::preview::{Curve, DECODED, ENCODED, Element, FIELD_DRAW_EXCESS, counter, group};
 use milkybar_lang::wide::WideInt;
-use milkybar_lang::{Bits, CONTENT, IntType, Label, REINTERPRET, STD_BYTES, ast, ir};
+use milkybar_lang::{Bits, CONTENT, IntType, Label, REINTERPRET, STD_BYTES, VALUE, ast, ir};
 
 use super::{At, sized};
-use crate::encoding::{Encoding, MAX_DEPTH, MAX_LEN, MAX_PARTS};
+use crate::encoding::{Codec, Encoding, MAX_DEPTH, MAX_LEN, MAX_PARTS};
 use crate::{Backend, DRAW_LEN, Ty};
 
 const RAW: &str = "raw";
 const KEPT: &str = "kept";
 const WORD_LEN: usize = 32;
 const ELEMENT_VALUE: &str = "value";
-const FRACTION: [&str; 2] = ["numerator", "denominator"];
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Repr {
@@ -33,13 +32,9 @@ pub enum Repr {
         name: String,
         element: Element,
     },
-    /// A fraction, whose numerator and denominator are of the type `part`.
-    Rational {
-        name: String,
-        part: Box<Self>,
-    },
     Scalar(Curve),
     Point(Curve),
+    Counter,
     /// A `Bytes<N>` of this width.
     Bytes(usize),
     Array(Box<Self>, usize),
@@ -48,9 +43,17 @@ pub enum Repr {
         name: String,
         distinct: bool,
         is_vector: bool,
+        /// The length on the wire of an opaque structure, whose module encodes it.
+        codec: Option<usize>,
         variants: Vec<Variant>,
         fields: Vec<(String, Self)>,
     },
+}
+
+#[derive(Clone, Copy)]
+enum Side {
+    State,
+    Wire,
 }
 
 #[derive(Clone, Copy)]
@@ -66,6 +69,13 @@ pub(super) enum Source<'a> {
 }
 
 impl Source<'_> {
+    fn side(self) -> Side {
+        match self {
+            Self::Message => Side::Wire,
+            Self::State { .. } | Self::Draw { .. } => Side::State,
+        }
+    }
+
     fn byte(self, at: At, index: Expr) -> Expr {
         let array = match self {
             Self::Message => "msgs",
@@ -106,6 +116,13 @@ pub(super) enum Target<'a> {
 }
 
 impl Target<'_> {
+    fn side(self) -> Side {
+        match self {
+            Self::State(_) => Side::State,
+            Self::Wire { .. } => Side::Wire,
+        }
+    }
+
     fn element(self, at: At, index: Expr) -> Place {
         let (Self::State(path) | Self::Wire { path, .. }) = self;
         at.element(path, index)
@@ -160,7 +177,7 @@ impl Offset {
         }
     }
 
-    fn after(&self, len: usize) -> Self {
+    pub(super) fn after(&self, len: usize) -> Self {
         Self {
             start: self.start + len,
             loops: self.loops.clone(),
@@ -200,23 +217,30 @@ impl From<IntType> for Repr {
 
 impl Repr {
     const WORD: Self = Self::Uint(Bits::B256);
+    const COUNT: Self = Self::Uint(Bits::B64);
 
-    pub(crate) fn of(ty: &ir::Type, program: &ir::Program) -> Result<Self, String> {
+    /// The layout of `ty` in a protocol whose `group` lines name `curve`.
+    pub(crate) fn of(
+        ty: &ir::Type,
+        program: &ir::Program,
+        curve: Option<Curve>,
+    ) -> Result<Self, String> {
         let mut parts = MAX_PARTS;
-        Self::build(ty, program, &mut parts, MAX_DEPTH)
+        Self::build(ty, (program, curve), &mut parts, MAX_DEPTH)
     }
 
     fn build(
         ty: &ir::Type,
-        program: &ir::Program,
+        (program, curve): (&ir::Program, Option<Curve>),
         parts: &mut usize,
         depth: usize,
     ) -> Result<Self, String> {
+        let grouped = |name| group::split_item(name).filter(|(of, _)| Some(*of) == curve);
         let inside = |ty: &ir::Type, parts: &mut usize| {
             let depth = depth.checked_sub(1).ok_or_else(|| {
                 format!("nests more than {MAX_DEPTH} levels, the most a value can have")
             })?;
-            Self::build(ty, program, parts, depth)
+            Self::build(ty, (program, curve), parts, depth)
         };
         *parts = (parts.checked_sub(1))
             .ok_or_else(|| format!("has more than {MAX_PARTS} parts, the most a value can have"))?;
@@ -227,7 +251,7 @@ impl Repr {
             ir::Type::Wide(int) => Self::Wide(*int),
             ir::Type::Field(id) => {
                 let def = program.fields.get(*id).ok_or("is not declared")?;
-                if let Some((curve, "Scalar")) = group::split_item(&def.name) {
+                if let Some((curve, "Scalar")) = grouped(&def.name) {
                     return Ok(Self::Scalar(curve));
                 }
                 Self::Field {
@@ -251,8 +275,11 @@ impl Repr {
                 if def.is_checked() {
                     return Err("has no message layout".into());
                 }
-                if let Some((curve, "Point")) = group::split_item(&def.name) {
+                if let Some((curve, "Point")) = grouped(&def.name) {
                     return Ok(Self::Point(curve));
+                }
+                if def.name == counter::TYPE {
+                    return Ok(Self::Counter);
                 }
                 if let Some(width) = def.fixed_bytes() {
                     let width = usize::try_from(*width).map_err(|_| too_long())?;
@@ -261,12 +288,6 @@ impl Repr {
                 if let Some(element) = Element::of_type(&def.name) {
                     let name = def.name.clone();
                     return Ok(Self::Element { name, element });
-                }
-                if rational::is_instance(&def.name) {
-                    let part = Box::new(inside(&def.fields[0].1, parts)?);
-                    let name = def.name.clone();
-                    let repr = Self::Rational { name, part };
-                    return repr.checked_len().map(|_| repr).ok_or_else(too_long);
                 }
                 let fields = (def.fields.iter())
                     .map(|(name, ty)| match inside(ty, parts)? {
@@ -284,7 +305,11 @@ impl Repr {
                         u32::MAX
                     ));
                 }
+                let codec = (program.encodings.get(id))
+                    .map(|&len| usize::try_from(len).map_err(|_| too_long()))
+                    .transpose()?;
                 Self::Struct {
+                    codec,
                     is_vector: def.vector().is_some(),
                     name: def.name.clone(),
                     distinct: def.distinct,
@@ -294,32 +319,47 @@ impl Repr {
             }
             _ => return Err("has no message layout".into()),
         };
-        repr.checked_len().map(|_| repr).ok_or_else(too_long)
+        let lengths = [Side::State, Side::Wire].map(|side| repr.checked_len(side));
+        if lengths.contains(&None) {
+            return Err(too_long());
+        }
+        Ok(repr)
     }
 
-    fn checked_len(&self) -> Option<usize> {
+    fn checked_len(&self, side: Side) -> Option<usize> {
         let len = match self {
             Self::Bool => 1,
             Self::Uint(bits) | Self::Int(bits) => bits.width() as usize / 8,
             Self::Wide(int) => WORD_LEN * int.words() as usize,
             Self::Field { modulus, .. } => modulus.bit_len().div_ceil(8) as usize,
             Self::Element { element, .. } => element.encoded_len(),
-            Self::Rational { part, .. } => part.checked_len()?.checked_mul(2)?,
             Self::Scalar(curve) | Self::Point(curve) => {
-                Backend::of_curve(Some(*curve)).state_len(self.storage())
+                let backend = Backend::of_curve(Some(*curve));
+                match side {
+                    Side::State => backend.state_len(self.storage()),
+                    Side::Wire => backend.wire_len(self.storage()),
+                }
             }
+            Self::Counter => Self::COUNT.checked_len(side)?,
             Self::Bytes(len) => *len,
-            Self::Array(elem, len) => elem.checked_len()?.checked_mul(*len)?,
+            Self::Array(elem, len) => elem.checked_len(side)?.checked_mul(*len)?,
+            Self::Struct {
+                codec: Some(len), ..
+            } if matches!(side, Side::Wire) => *len,
             Self::Struct { fields, .. } => (fields.iter())
                 .try_fold(0usize, |sum, (_, field)| {
-                    sum.checked_add(field.checked_len()?)
+                    sum.checked_add(field.checked_len(side)?)
                 })?,
         };
         (len <= MAX_LEN).then_some(len)
     }
 
+    fn len_on(&self, side: Side) -> usize {
+        self.checked_len(side).expect("bounded when built")
+    }
+
     fn len(&self) -> usize {
-        self.checked_len().expect("bounded when built")
+        self.len_on(Side::State)
     }
 
     fn vector(&self) -> Option<(&Self, usize)> {
@@ -332,6 +372,29 @@ impl Repr {
                 Self::Array(elem, capacity) => Some((elem, *capacity)),
                 _ => None,
             },
+            _ => None,
+        }
+    }
+
+    /// Whether a part has an encoding of its module, which need not read zeros as a value.
+    pub(super) fn holds_codec(&self) -> bool {
+        match self {
+            Self::Array(elem, _) => elem.holds_codec(),
+            Self::Struct { codec, fields, .. } => {
+                codec.is_some() || fields.iter().any(|(_, field)| field.holds_codec())
+            }
+            _ => false,
+        }
+    }
+
+    /// The variant whose payload `field` belongs to, if its zeros may be no value on the wire.
+    fn conditional_variant(&self, field: usize) -> Option<usize> {
+        match self {
+            Self::Struct {
+                variants, fields, ..
+            } if fields[field].1.holds_codec() => {
+                variants.iter().position(|v| v.fields.contains(&field))
+            }
             _ => None,
         }
     }
@@ -376,8 +439,8 @@ impl Repr {
             Self::Field { .. } => Some(self.len() + FIELD_DRAW_EXCESS),
             Self::Scalar(curve) => Some(curve.scalar_draw_len()),
             Self::Point(_)
+            | Self::Counter
             | Self::Element { .. }
-            | Self::Rational { .. }
             | Self::Array(..)
             | Self::Struct { .. } => None,
         }
@@ -421,13 +484,16 @@ impl Repr {
             Self::Bool => Ty::Bool,
             Self::Scalar(_) => Ty::Scalar,
             Self::Point(_) => Ty::Point,
+            Self::Counter => Ty::Counter,
             _ => Ty::Bytes(self.len()),
         }
     }
 
     pub fn name(&self) -> Cow<'_, str> {
         match self {
-            Self::Bool | Self::Scalar(_) | Self::Point(_) | Self::Bytes(_) => self.storage().name(),
+            Self::Bool | Self::Scalar(_) | Self::Point(_) | Self::Counter | Self::Bytes(_) => {
+                self.storage().name()
+            }
             _ => self.source_name(),
         }
     }
@@ -435,16 +501,15 @@ impl Repr {
     pub(super) fn source_name(&self) -> Cow<'_, str> {
         match self {
             Self::Bool => "bool".into(),
-            Self::Scalar(_) | Self::Point(_) => self.storage().name(),
+            Self::Scalar(_) | Self::Point(_) | Self::Counter => self.storage().name(),
             Self::Bytes(len) => format!("Bytes<{len}>").into(),
             Self::Uint(bits) => bits.name().into(),
             Self::Int(bits) => IntType::signed(*bits).name().into(),
             Self::Wide(int) => int.to_string().into(),
             Self::Array(elem, len) => format!("[{}; {len}]", elem.source_name()).into(),
-            Self::Field { name, .. }
-            | Self::Element { name, .. }
-            | Self::Rational { name, .. }
-            | Self::Struct { name, .. } => name.into(),
+            Self::Field { name, .. } | Self::Element { name, .. } | Self::Struct { name, .. } => {
+                name.into()
+            }
         }
     }
 
@@ -456,6 +521,7 @@ impl Repr {
             Self::Bool => Encoding::Bool,
             Self::Scalar(curve) => Encoding::Scalar(*curve),
             Self::Point(curve) => Encoding::Point(*curve),
+            Self::Counter => Self::COUNT.encoding(),
             Self::Bytes(len) => Encoding::Bytes(*len),
             Self::Uint(bits) => Encoding::Int(IntType::unsigned(*bits)),
             Self::Int(bits) => Encoding::Int(IntType::signed(*bits)),
@@ -465,7 +531,6 @@ impl Repr {
                 order: *order,
             },
             Self::Element { element, .. } => Encoding::Element(element.clone()),
-            Self::Rational { part, .. } => Encoding::Rational(Box::new(part.encoding())),
             Self::Array(elem, len) => Encoding::Array(Box::new(elem.encoding()), *len),
             Self::Struct {
                 variants, fields, ..
@@ -480,6 +545,11 @@ impl Repr {
                         .collect(),
                 )
             }
+            Self::Struct {
+                codec: Some(len),
+                name,
+                ..
+            } => Encoding::Codec(Codec::of_type(name, *len)),
             Self::Struct { fields, .. } => Encoding::Struct(
                 (fields.iter())
                     .map(|(name, field)| (name.clone(), field.encoding()))
@@ -495,11 +565,11 @@ impl Repr {
             Self::Int(bits) => ast::Type::I(*bits),
             Self::Wide(int) => sized(*int),
             Self::Array(elem, len) => ast::Type::Array(Box::new(elem.ty()), (*len as u64).into()),
-            Self::Field { name, .. }
-            | Self::Element { name, .. }
-            | Self::Rational { name, .. }
-            | Self::Struct { name, .. } => ast::Type::Named(name.clone()),
+            Self::Field { name, .. } | Self::Element { name, .. } | Self::Struct { name, .. } => {
+                ast::Type::Named(name.clone())
+            }
             Self::Scalar(curve) | Self::Point(curve) => ast::Type::Named(curve.item(&self.name())),
+            Self::Counter => ast::Type::Named(counter::TYPE.into()),
             Self::Bytes(len) => ast::Type::Named(typed_name(*len)),
         }
     }
@@ -522,11 +592,9 @@ impl Repr {
             },
             Self::Field { .. } | Self::Scalar(_) | Self::Wide(_) => literal(at, Integer::ZERO),
             Self::Element { name, .. } => element_of(at, name, literal(at, Integer::ZERO)),
-            Self::Rational { name, part } => Expr::StructLit {
-                name: name.clone(),
-                fields: FRACTION
-                    .map(|side| (side.to_string(), part.zero(at)))
-                    .into(),
+            Self::Counter => Expr::StructLit {
+                name: counter::TYPE.into(),
+                fields: vec![(VALUE.into(), Self::COUNT.zero(at))],
                 span: at.0,
             },
             Self::Bytes(len) => Expr::StructLit {
@@ -608,7 +676,7 @@ impl Repr {
                 stmts.push(self.reduce(at, from, offset, name, *order, to));
             }
             Self::Field { name, order, .. } => {
-                let read = format!("{name}::{}", from_bytes(*order).name());
+                let read = |bytes| at.call(format!("{name}::{}", from_bytes(*order).name()), bytes);
                 stmts.push(decode_buffer(at, from, offset, to, self.len(), read, true));
             }
             Self::Element { name, element } => {
@@ -643,41 +711,32 @@ impl Repr {
                 body.push(at.set(to, at.path(&[&result])));
                 stmts.push(at.block(body));
             }
-            Self::Rational { part, .. } => {
-                for (i, side) in FRACTION.into_iter().enumerate() {
-                    let to = Place::Field {
-                        base: Box::new(to.clone()),
-                        field: side.to_string(),
-                        span: at.0,
-                    };
-                    part.decode(at, from, &offset.after(i * part.len()), to, stmts);
-                }
-            }
             Self::Scalar(curve) => {
-                let (name, order) = (curve.item("Scalar"), curve.scalar_order());
-                stmts.push(match from {
-                    Source::Draw { .. } if curve.scalar_draw_len() < DRAW_LEN => {
-                        self.reduce(at, from, offset, &name, order, to)
-                    }
-                    Source::Draw { .. } => {
-                        let read = format!("{name}::{}", FieldFn::ReduceLeBytes.name());
-                        decode_buffer(at, from, offset, to, DRAW_LEN, read, false)
-                    }
-                    Source::Message | Source::State { .. } => {
-                        let read = format!("{name}::{}", from_bytes(order).name());
-                        decode_buffer(at, from, offset, to, self.len(), read, true)
-                    }
-                });
+                let (len, read, fallible) = match from {
+                    Source::Draw { .. } => (DRAW_LEN, "draw", false),
+                    Source::State { .. } => (self.len(), "load_scalar", false),
+                    Source::Message => (self.len(), "decode_scalar", true),
+                };
+                let read = |bytes| at.call(curve.item(read), bytes);
+                stmts.push(decode_buffer(at, from, offset, to, len, read, fallible));
             }
             Self::Point(curve) => {
                 let (len, read, fallible) = match from {
                     Source::State { .. } => (self.len(), "load", false),
                     Source::Message | Source::Draw { .. } => {
-                        (self.encoding().len(), "decode", true)
+                        (self.len_on(Side::Wire), "decode", true)
                     }
                 };
-                let read = curve.item(read);
+                let read = |bytes| at.call(curve.item(read), bytes);
                 stmts.push(decode_buffer(at, from, offset, to, len, read, fallible));
+            }
+            Self::Counter => {
+                let value = Place::Field {
+                    base: Box::new(to),
+                    field: VALUE.into(),
+                    span: at.0,
+                };
+                Self::COUNT.decode(at, from, offset, value, stmts);
             }
             Self::Bytes(len) => {
                 let content = Place::Field {
@@ -688,17 +747,15 @@ impl Repr {
                 byte_array(*len).decode(at, from, offset, content, stmts);
             }
             Self::Array(elem, len) if self.len() > 0 => {
-                let (i, offset) = offset.each(elem.len());
-                let to = Place::Index {
-                    base: Box::new(to),
-                    index: at.path(&[&i]),
-                    span: at.0,
-                };
-                let mut body = Vec::new();
-                elem.decode(at, from, &offset, to, &mut body);
-                stmts.push(at.each(&i, *len, body));
+                stmts.push(elem.decode_each(at, from, offset, to, *len, None));
             }
             Self::Array(..) => {}
+            Self::Struct {
+                codec: Some(len), ..
+            } if matches!(from, Source::Message) => {
+                let read = |bytes| self.convert(at, DECODED, vec![bytes, self.zero(at)]);
+                stmts.push(decode_buffer(at, from, offset, to, *len, read, true));
+            }
             Self::Struct {
                 variants,
                 fields,
@@ -718,9 +775,30 @@ impl Repr {
                 let mut start = 0;
                 for (at_field, (name, field)) in fields.iter().enumerate() {
                     let offset = offset.after(start);
-                    start += field.len();
+                    start += field.len_on(from.side());
                     let Some(highest) = highest.filter(|_| at_field == 0) else {
-                        field.decode(at, from, &offset, part(name), stmts);
+                        let tag = || value_of(&part(&fields[0].0));
+                        match (from, field, self.conditional_variant(at_field)) {
+                            (Source::Message, Self::Array(elem, len), _)
+                                if *is_vector && elem.holds_codec() =>
+                            {
+                                let to = part(name);
+                                stmts.push(elem.decode_each(
+                                    at,
+                                    from,
+                                    &offset,
+                                    to,
+                                    *len,
+                                    Some(tag()),
+                                ));
+                            }
+                            (Source::Message, _, Some(variant)) => {
+                                let mut body = Vec::new();
+                                field.decode(at, from, &offset, part(name), &mut body);
+                                stmts.push(at.when_variant(tag(), variant, body));
+                            }
+                            _ => field.decode(at, from, &offset, part(name), stmts),
+                        }
                         continue;
                     };
                     let mut body = vec![at.declare(RAW, field.zero(at))];
@@ -733,78 +811,6 @@ impl Repr {
                     stmts.push(at.block(body));
                 }
             }
-        }
-    }
-
-    /// Asserts that each fraction in the decoded `value` is one, in `depth` loops. The zeros of
-    /// a variant or an element that is absent are none.
-    pub(super) fn fractions(&self, at: At, value: Expr, depth: usize) -> Vec<Stmt> {
-        let when = |cond, stmts: Vec<Stmt>| {
-            (!stmts.is_empty()).then_some(Stmt::If {
-                cond,
-                then: Block { stmts, span: at.0 },
-                els: None,
-                span: at.0,
-            })
-        };
-        let i = format!("i{depth}");
-        let elements = |elem: &Self, items| {
-            let element = Expr::Index {
-                base: Box::new(items),
-                index: Box::new(at.path(&[&i])),
-                span: at.0,
-            };
-            elem.fractions(at, element, depth + 1)
-        };
-        match self {
-            Self::Rational { .. } => vec![Stmt::Assert {
-                cond: at.call(rational::IS_LOWEST.into(), value),
-                span: at.0,
-            }],
-            Self::Array(elem, len) => {
-                let stmts = elements(elem, value);
-                if stmts.is_empty() {
-                    return stmts;
-                }
-                vec![at.each(&i, *len, stmts)]
-            }
-            Self::Struct {
-                is_vector: true,
-                fields,
-                ..
-            } => {
-                let [(length, _), (items, Self::Array(elem, capacity))] = &fields[..] else {
-                    return Vec::new();
-                };
-                let stmts = elements(elem, at.field(value.clone(), items));
-                let count = at.cast(at.field(value, length), IntType::unsigned(Bits::B64));
-                let present = when(at.binary(BinOp::Lt, at.path(&[&i]), count), stmts);
-                (present.into_iter())
-                    .map(|stmt| at.each(&i, *capacity, vec![stmt]))
-                    .collect()
-            }
-            Self::Struct {
-                variants, fields, ..
-            } => {
-                let inside = |fields: &[(String, Self)]| -> Vec<Stmt> {
-                    (fields.iter())
-                        .flat_map(|(name, field)| {
-                            field.fractions(at, at.field(value.clone(), name), depth)
-                        })
-                        .collect()
-                };
-                if variants.is_empty() {
-                    return inside(fields);
-                }
-                (variants.iter().enumerate())
-                    .filter_map(|(index, variant)| {
-                        let chosen = at.field(value.clone(), &fields[0].0);
-                        let chosen = at.binary(BinOp::Eq, chosen, at.int(index, Bits::B32));
-                        when(chosen, inside(&fields[variant.fields.clone()]))
-                    })
-                    .collect()
-            }
-            _ => Vec::new(),
         }
     }
 
@@ -866,7 +872,7 @@ impl Repr {
             Self::Array(..)
             | Self::Struct { .. }
             | Self::Element { .. }
-            | Self::Rational { .. }
+            | Self::Counter
             | Self::Bytes(_) => value,
             _ => to.release(at, value),
         };
@@ -939,14 +945,8 @@ impl Repr {
                     at.each(&i, self.len(), vec![set]),
                 ]));
             }
-            Self::Rational { part, .. } => {
-                for (i, side) in FRACTION.into_iter().enumerate() {
-                    let value = at.field(value.clone(), side);
-                    part.encode(at, value, to, &offset.after(i * part.len()), stmts);
-                }
-            }
             Self::Scalar(curve) => {
-                let bytes = at.call(to_bytes(curve.scalar_order()).name().into(), value);
+                let bytes = at.call(curve.item("store_scalar"), value);
                 stmts.push(encode_buffer(at, bytes, self.len(), to, offset));
             }
             Self::Point(curve) => {
@@ -959,11 +959,19 @@ impl Repr {
                                 span: at.0,
                             });
                         }
-                        (self.encoding().len(), "encode")
+                        (self.len_on(Side::Wire), "encode")
                     }
                 };
                 let bytes = at.call(curve.item(encode), value);
                 stmts.push(encode_buffer(at, bytes, len, to, offset));
+            }
+            Self::Counter => {
+                let count = Expr::Field {
+                    base: Box::new(value),
+                    field: VALUE.into(),
+                    span: at.0,
+                };
+                Self::COUNT.encode(at, count, to, offset, stmts);
             }
             Self::Bytes(len) => {
                 let content = Expr::Field {
@@ -974,29 +982,110 @@ impl Repr {
                 byte_array(*len).encode(at, content, to, offset, stmts);
             }
             Self::Array(elem, len) if self.len() > 0 => {
-                let (i, offset) = offset.each(elem.len());
-                let value = Expr::Index {
-                    base: Box::new(value),
+                stmts.push(elem.encode_each(at, value, to, offset, *len, None));
+            }
+            Self::Array(..) => {}
+            Self::Struct {
+                codec: Some(len), ..
+            } if matches!(to, Target::Wire { .. }) => {
+                let value = to.release(at, value);
+                let (i, offset) = offset.each(1);
+                let byte = Expr::Index {
+                    base: Box::new(at.path(&[RAW, "v"])),
                     index: Box::new(at.path(&[&i])),
                     span: at.0,
                 };
-                let mut body = Vec::new();
-                elem.encode(at, value, to, &offset, &mut body);
-                stmts.push(at.each(&i, *len, body));
-            }
-            Self::Array(..) => {}
-            Self::Struct { fields, .. } => {
-                let mut start = 0;
-                for (name, field) in fields {
-                    let value = Expr::Field {
-                        base: Box::new(value.clone()),
-                        field: name.clone(),
+                let set = at.set(to.element(at, offset.expr(at)), byte);
+                stmts.push(at.block(vec![
+                    at.declare(RAW, self.convert(at, ENCODED, vec![value])),
+                    Stmt::Assert {
+                        cond: at.path(&[RAW, "ok"]),
                         span: at.0,
-                    };
-                    field.encode(at, value, to, &offset.after(start), stmts);
-                    start += field.len();
+                    },
+                    at.each(&i, *len, vec![set]),
+                ]));
+            }
+            Self::Struct {
+                fields, is_vector, ..
+            } => {
+                let part = |name: &String| Expr::Field {
+                    base: Box::new(value.clone()),
+                    field: name.clone(),
+                    span: at.0,
+                };
+                let mut start = 0;
+                for (at_field, (name, field)) in fields.iter().enumerate() {
+                    let offset = offset.after(start);
+                    start += field.len_on(to.side());
+                    let tag = || to.release(at, part(&fields[0].0));
+                    match (to, field, self.conditional_variant(at_field)) {
+                        (Target::Wire { .. }, Self::Array(elem, len), _)
+                            if *is_vector && elem.holds_codec() =>
+                        {
+                            let count = Some(tag());
+                            stmts.push(elem.encode_each(at, part(name), to, &offset, *len, count));
+                        }
+                        (Target::Wire { .. }, _, Some(variant)) => {
+                            let mut body = Vec::new();
+                            field.encode(at, part(name), to, &offset, &mut body);
+                            stmts.push(at.when_variant(tag(), variant, body));
+                        }
+                        _ => field.encode(at, part(name), to, &offset, stmts),
+                    }
                 }
             }
+        }
+    }
+
+    /// Decodes `len` elements, or those below `count`.
+    fn decode_each(
+        &self,
+        at: At,
+        from: Source,
+        offset: &Offset,
+        to: Place,
+        len: usize,
+        count: Option<Expr>,
+    ) -> Stmt {
+        let (i, offset) = offset.each(self.len_on(from.side()));
+        let to = Place::Index {
+            base: Box::new(to),
+            index: at.path(&[&i]),
+            span: at.0,
+        };
+        let mut body = Vec::new();
+        self.decode(at, from, &offset, to, &mut body);
+        at.each_below(&i, len, count, body)
+    }
+
+    /// Encodes `len` elements, or those below `count`.
+    fn encode_each(
+        &self,
+        at: At,
+        value: Expr,
+        to: Target,
+        offset: &Offset,
+        len: usize,
+        count: Option<Expr>,
+    ) -> Stmt {
+        let (i, offset) = offset.each(self.len_on(to.side()));
+        let value = Expr::Index {
+            base: Box::new(value),
+            index: Box::new(at.path(&[&i])),
+            span: at.0,
+        };
+        let mut body = Vec::new();
+        self.encode(at, value, to, &offset, &mut body);
+        at.each_below(&i, len, count, body)
+    }
+
+    /// Calls a library function on an opaque value of this type or its bytes.
+    fn convert(&self, at: At, function: &str, args: Vec<Expr>) -> Expr {
+        Expr::Call {
+            name: function.to_string(),
+            type_args: vec![TypeArg::Type(self.ty(), at.0)],
+            args,
+            span: at.0,
         }
     }
 }
@@ -1059,7 +1148,7 @@ fn decode_buffer(
     offset: &Offset,
     to: Place,
     len: usize,
-    read: String,
+    read: impl FnOnce(Expr) -> Expr,
     fallible: bool,
 ) -> Stmt {
     let name = from.scratch();
@@ -1070,7 +1159,7 @@ fn decode_buffer(
     let mut body = vec![
         at.declare(name, at.zeros(len)),
         at.each(&i, len, vec![at.set(raw, byte)]),
-        at.declare(&result, at.call(read, at.path(&[name]))),
+        at.declare(&result, read(at.path(&[name]))),
     ];
     if fallible && matches!(from, Source::Message) {
         body.push(Stmt::Assert {

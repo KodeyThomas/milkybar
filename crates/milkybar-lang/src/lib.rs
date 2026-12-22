@@ -6,6 +6,7 @@ pub mod codes;
 pub mod constant;
 pub mod contract;
 pub mod draws;
+pub mod events;
 pub mod field;
 pub mod int;
 pub mod integer;
@@ -31,7 +32,7 @@ pub mod wide;
 pub use check::check;
 pub use int::IntType;
 pub use interpret::{
-    CallFailure, InterpOptions, Outcome, TestOutcome, TrapKind, call_function, run_tests,
+    CallFailure, InterpOptions, OpenCalls, Outcome, TestOutcome, TrapKind, call_function, run_tests,
 };
 pub use module::{Loaded, compile_bundle, compile_root, compile_within};
 pub use pretty::{
@@ -59,6 +60,8 @@ pub const HASH: &str = "$hash";
 
 pub const HASH_SCALAR: &str = "$hash_scalar";
 
+pub const BE_BYTES: &str = "$be_bytes";
+
 /// The field of a `Bytes<N>` that holds its bytes, which no source can name.
 pub const CONTENT: &str = "<bytes>";
 
@@ -78,7 +81,7 @@ pub(crate) const SELF: &str = "Self";
 
 pub(crate) const RESULT: &str = "result";
 
-pub(crate) const VALUE: &str = "value";
+pub const VALUE: &str = "value";
 
 pub(crate) const VARIANT: &str = "<variant>";
 
