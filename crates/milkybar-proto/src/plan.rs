@@ -178,8 +178,10 @@ impl Plan {
                     SetupItem::Declare(declaration) => {
                         declare(program, &mut builder, &mut reprs, *role, declaration)?
                     }
-                    SetupItem::Import { owner, name, span } => {
-                        let source = builder.sequence.binding(*owner, name);
+                    SetupItem::Import {
+                        owner, name, span, ..
+                    } => {
+                        let source = builder.sequence.binding(owner.id, name);
                         let Some(source) = source.filter(|&s| builder.import(s, *role, *span))
                         else {
                             return invalid(format!("`{name}` is not bound by its owner"), *span);
@@ -194,35 +196,38 @@ impl Plan {
         for step in &protocol.steps {
             builder.begin(Phase::Step(&step.name));
             for action in &step.actions {
-                let origin = match action {
-                    preview::Action::Local { role, stmt } => {
-                        compute(program, &mut builder, &mut reprs, *role, stmt)?;
-                        Origin::Let
+                match action {
+                    preview::Action::Block(block) => {
+                        let role = block.role.id;
+                        for local in &block.body {
+                            let origin = match local {
+                                preview::Local::Declare(declaration) => {
+                                    declare(program, &mut builder, &mut reprs, role, declaration)?
+                                }
+                                preview::Local::Compute(stmt) => {
+                                    compute(program, &mut builder, &mut reprs, role, stmt)?;
+                                    Origin::Let
+                                }
+                            };
+                            origins.resize(builder.sequence.bindings.len(), origin);
+                        }
                     }
-                    preview::Action::Declare { role, declaration } => {
-                        declare(program, &mut builder, &mut reprs, *role, declaration)?
-                    }
-                    preview::Action::Send {
-                        from,
-                        to,
-                        name,
-                        span,
-                    } => {
-                        let Some(source) = builder.sequence.binding(*from, name) else {
-                            return invalid(format!("`{name}` is not bound by its sender"), *span);
+                    preview::Action::Send(send) => {
+                        let (name, span) = (&send.name, send.span);
+                        let Some(source) = builder.sequence.binding(send.from.id, name) else {
+                            return invalid(format!("`{name}` is not bound by its sender"), span);
                         };
-                        builder.send(source, *to, false, *span);
+                        builder.send(source, send.to.id, send.reveal, span);
                         reprs.push(reprs[source].clone());
-                        Origin::Received
+                        origins.resize(builder.sequence.bindings.len(), Origin::Received);
                     }
-                };
-                origins.resize(builder.sequence.bindings.len(), origin);
+                }
             }
         }
         builder.begin(Phase::Verify);
         for verify in &protocol.verifies {
             for stmt in &verify.asserts {
-                compute(program, &mut builder, &mut reprs, verify.role, stmt)?;
+                compute(program, &mut builder, &mut reprs, verify.role.id, stmt)?;
             }
         }
         Ok((builder.finish(), reprs, origins))
@@ -329,7 +334,7 @@ fn declare(
     declaration: &Declaration,
 ) -> Result<Origin, Diagnostic> {
     let kind = match declaration {
-        Declaration::Value { kind, stmt } => {
+        Declaration::Value { kind, stmt, .. } => {
             compute(program, builder, reprs, role, stmt)?;
             kind
         }

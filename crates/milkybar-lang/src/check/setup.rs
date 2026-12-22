@@ -27,8 +27,10 @@ impl Checker<'_> {
         let items: Vec<_> = protocol.setup.iter().flatten().collect();
         let mut pending = Vec::new();
         for &(role, item) in &items {
-            if let SetupItem::Import { owner, name, span } = item
-                && let Err(error) = importable(protocol, &items, *role, *owner, name, *span)
+            if let SetupItem::Import {
+                owner, name, span, ..
+            } = item
+                && let Err(error) = importable(protocol, &items, *role, owner.id, name, *span)
             {
                 self.errors.push(error);
                 scopes[*role].failed.insert(name.clone());
@@ -45,7 +47,7 @@ impl Checker<'_> {
             for (role, item) in pending {
                 blocked[role] |= match item {
                     SetupItem::Import { owner, name, .. } => {
-                        let owner = &scopes[*owner];
+                        let owner = &scopes[owner.id];
                         owner.lookup(name).is_none() && !owner.failed.contains(name)
                     }
                     SetupItem::Declare(_) => false,
@@ -57,12 +59,15 @@ impl Checker<'_> {
                 }
             }
             if waiting.len() == before {
-                if let SetupItem::Import { owner, name, span } = waiting[0].1 {
+                if let SetupItem::Import {
+                    owner, name, span, ..
+                } = waiting[0].1
+                {
                     self.errors.push(Diagnostic::error(
                         codes::RECURSION,
                         format!(
                             "circular setup: `{}` declares `{name}` only after an import that waits for this role",
-                            protocol.roles[*owner].name
+                            protocol.roles[owner.id].name
                         ),
                         *span,
                     ));
@@ -91,8 +96,13 @@ impl Checker<'_> {
             SetupItem::Declare(declaration) => self
                 .check_declaration(declaration, &mut scopes[role], edges)
                 .map(SetupItem::Declare),
-            SetupItem::Import { owner, name, span } => {
-                let Some(info) = scopes[*owner].lookup(name).cloned() else {
+            SetupItem::Import {
+                owner,
+                name,
+                span,
+                extent,
+            } => {
+                let Some(info) = scopes[owner.id].lookup(name).cloned() else {
                     scopes[role].failed.insert(name.clone());
                     return None;
                 };
@@ -101,6 +111,7 @@ impl Checker<'_> {
                     owner: *owner,
                     name: name.clone(),
                     span: *span,
+                    extent: *extent,
                 })
             }
         }
@@ -113,22 +124,33 @@ impl Checker<'_> {
         edges: &mut Vec<String>,
     ) -> Option<Declaration> {
         match declaration {
-            Declaration::Value { kind, stmt } => {
+            Declaration::Value {
+                kind,
+                name_span,
+                annotation,
+                stmt,
+            } => {
                 let stmt = self.check_stmt(stmt, &ir::Type::Unit, scope, edges)?;
-                Some(Declaration::Value { kind: *kind, stmt })
+                Some(Declaration::Value {
+                    kind: *kind,
+                    name_span: *name_span,
+                    annotation: *annotation,
+                    stmt,
+                })
             }
             Declaration::Draw {
                 kind,
                 name,
-                declared,
+                name_span,
+                annotation,
                 ty,
                 ty_span,
                 span,
             } => {
                 let drawn = self.resolve_declared(ty, *ty_span);
-                let wanted = declared
+                let wanted = annotation
                     .as_ref()
-                    .map(|declared| self.resolve_declared(declared, *span));
+                    .map(|(declared, _)| self.resolve_declared(declared, *span));
                 let (Some((ty, _)), None | Some(Some(_))) = (drawn, &wanted) else {
                     scope.failed.insert(name.clone());
                     return None;
@@ -160,7 +182,8 @@ impl Checker<'_> {
                 Some(Declaration::Draw {
                     kind: *kind,
                     name: name.clone(),
-                    declared: None,
+                    name_span: *name_span,
+                    annotation: (annotation.as_ref()).map(|(_, at)| (ty.clone(), *at)),
                     ty,
                     ty_span: *ty_span,
                     span: *span,
