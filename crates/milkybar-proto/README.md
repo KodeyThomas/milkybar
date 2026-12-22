@@ -258,6 +258,14 @@ draw can cause, has made its progress depend on one. State fields that hold a se
 `secret` in the generated entries, so the secrecy check of the lowered code is a second,
 separate barrier.
 
+An assignment never lowers what a variable depends on. It adds the value, each index used
+and every enclosing condition and loop bound, and a statement with a loop is followed until
+nothing changes. A trap or assertion depends on the conditions around it, the left operand
+of `&&` or `||` included, and every loop counts as a possible trap because it can run out of
+gas. A binding that receives a secret in any entry is secret from its first one, since a
+label holds for the whole session. An assertion over a secret is declassified at that
+assertion, never at the statement around it.
+
 `Plan::validate` checks a plan against its program without trusting the builder:
 indices, owners, initialisation order, one send and one delivery per message,
 declared reads and writes, types, assignments to mutable bindings only, message

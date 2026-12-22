@@ -1,6 +1,6 @@
 use milkybar_lang::ast::BinOp;
-use milkybar_lang::ir::{Builtin, Expr, FieldFn, Stmt};
-use milkybar_lang::{Diagnostic, Span, codes};
+use milkybar_lang::ir::{Block, Builtin, Expr, FieldFn, Place, Stmt, expr_type};
+use milkybar_lang::{Diagnostic, Span, Type, codes};
 
 use super::{Action, Sequence, invalid, walk};
 use crate::{Label, Origin};
@@ -25,146 +25,378 @@ impl Taint {
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct Flow {
     pub labels: Vec<Label>,
-    /// The computations that are assertions over a secret.
-    pub secret_checks: Vec<usize>,
+    /// The assertions over a secret, nested ones included.
+    pub secret_checks: Vec<Span>,
+}
+
+#[derive(Clone, Copy)]
+enum Variable {
+    Local(usize),
+    Binding(usize),
+}
+
+#[derive(Default)]
+struct Locals<'s> {
+    visible: Vec<(&'s str, usize)>,
+    declared: usize,
+    taint: Vec<Taint>,
+    in_loop: bool,
+}
+
+impl<'s> Locals<'s> {
+    fn restart(&mut self) {
+        self.visible.clear();
+        self.declared = 0;
+    }
+
+    fn find(&self, name: &str) -> Option<usize> {
+        (self.visible.iter().rev())
+            .find(|(visible, _)| *visible == name)
+            .map(|&(_, id)| id)
+    }
 }
 
 struct Tracker<'a> {
     sequence: &'a Sequence<Stmt>,
     origins: &'a [Origin],
+    secret: Vec<bool>,
     taint: Vec<Taint>,
+    carried: Vec<Taint>,
     decided: Vec<Taint>,
-    secret_checks: Vec<usize>,
+    secret_checks: Vec<Span>,
+    changed: bool,
+    relabelled: bool,
 }
 
 pub(super) fn track(
     sequence: &Sequence<Stmt>,
     origins: &[Origin],
 ) -> Result<Flow, Vec<Diagnostic>> {
-    let mut tracker = Tracker {
-        sequence,
-        origins,
-        taint: vec![Taint::Clean; sequence.bindings.len()],
-        decided: vec![Taint::Clean; sequence.roles.len()],
-        secret_checks: Vec::new(),
-    };
-    let mut refused = Vec::new();
-    for t in &sequence.transitions {
-        for &id in &t.receives {
-            let message = &sequence.messages[id];
-            tracker.taint[message.target] = tracker.taint[message.source];
-        }
-        for &id in &t.draws {
-            let binding = sequence.draws[id];
-            tracker.taint[binding] = tracker.declared(binding, Taint::Drawn);
-        }
-        for action in &t.body {
-            let followed = match *action {
-                Action::Compute(id) => tracker.compute(t.role, id),
-                Action::Send(id) => tracker.send(t.role, id),
-            };
-            refused.extend(followed.err());
+    let mut secret: Vec<_> = (origins.iter())
+        .map(|origin| matches!(origin, Origin::Secret | Origin::Nonce))
+        .collect();
+    loop {
+        let mut tracker = Tracker {
+            sequence,
+            origins,
+            secret,
+            taint: vec![Taint::Clean; sequence.bindings.len()],
+            carried: vec![Taint::Secret; sequence.messages.len()],
+            decided: vec![Taint::Clean; sequence.roles.len()],
+            secret_checks: Vec::new(),
+            changed: false,
+            relabelled: false,
+        };
+        let refused = tracker.follow();
+        if tracker.relabelled {
+            secret = tracker.secret;
+        } else if refused.is_empty() {
+            return Ok(tracker.finish());
+        } else {
+            return Err(refused);
         }
     }
-    if refused.is_empty() {
-        let labels = (origins.iter().zip(&tracker.taint))
+}
+
+impl Tracker<'_> {
+    fn follow(&mut self) -> Vec<Diagnostic> {
+        let sequence = self.sequence;
+        let mut refused = Vec::new();
+        for t in &sequence.transitions {
+            for &id in &t.receives {
+                self.taint[sequence.messages[id].target] = self.carried[id];
+            }
+            for &id in &t.draws {
+                let binding = sequence.draws[id];
+                self.taint[binding] = self.labelled(binding, Taint::Drawn);
+            }
+            for action in &t.body {
+                let followed = match *action {
+                    Action::Compute(id) => self.compute(t.role, id),
+                    Action::Send(id) => self.send(t.role, id),
+                };
+                refused.extend(followed.err());
+            }
+        }
+        refused
+    }
+
+    fn finish(self) -> Flow {
+        let labels = (self.origins.iter().zip(&self.taint))
             .map(|(&origin, &taint)| Label {
                 origin,
                 secret: taint == Taint::Secret,
             })
             .collect();
-        Ok(Flow {
+        Flow {
             labels,
-            secret_checks: tracker.secret_checks,
-        })
-    } else {
-        Err(refused)
-    }
-}
-
-impl Tracker<'_> {
-    fn declared(&self, binding: usize, value: Taint) -> Taint {
-        match self.origins[binding] {
-            Origin::Secret | Origin::Nonce => Taint::Secret,
-            _ => value,
+            secret_checks: self.secret_checks,
         }
     }
 
-    fn read(&self, role: usize, value: &Expr) -> Result<Taint, Diagnostic> {
+    fn labelled(&self, binding: usize, value: Taint) -> Taint {
+        if self.secret[binding] {
+            Taint::Secret
+        } else {
+            value
+        }
+    }
+
+    fn variable(
+        &self,
+        role: usize,
+        name: &str,
+        locals: &Locals<'_>,
+        span: Span,
+    ) -> Result<Variable, Diagnostic> {
+        if let Some(id) = locals.find(name) {
+            return Ok(Variable::Local(id));
+        }
+        self.sequence.binding(role, name).map_or_else(
+            || invalid(format!("`{name}` is not bound by this role"), span),
+            |binding| Ok(Variable::Binding(binding)),
+        )
+    }
+
+    fn read(&self, role: usize, value: &Expr, locals: &Locals<'_>) -> Result<Taint, Diagnostic> {
         let mut taint = Taint::Clean;
         walk(value, &mut |e| {
             if let Expr::Local { name, span, .. } = e {
-                let Some(binding) = self.sequence.binding(role, name) else {
-                    return invalid(format!("`{name}` is not bound by this role"), *span);
-                };
-                taint = taint.max(self.taint[binding]);
+                taint = taint.max(match self.variable(role, name, locals, *span)? {
+                    Variable::Local(id) => locals.taint[id],
+                    Variable::Binding(id) => self.taint[id],
+                });
             }
             Ok(())
         })?;
         Ok(taint)
     }
 
-    fn traps_on_draw(&self, role: usize, value: &Expr) -> Result<bool, Diagnostic> {
+    fn reads_draw(
+        &self,
+        role: usize,
+        value: &Expr,
+        locals: &Locals<'_>,
+    ) -> Result<bool, Diagnostic> {
         let mut found = false;
         walk(value, &mut |e| {
-            if can_trap(e) {
-                walk(e, &mut |part| {
-                    found |= matches!(part, Expr::Local { .. })
-                        && self.read(role, part)? == Taint::Drawn;
-                    Ok(())
-                })?;
-            }
+            found |= matches!(e, Expr::Local { .. }) && self.read(role, e, locals)? == Taint::Drawn;
             Ok(())
         })?;
         Ok(found)
     }
 
-    fn compute(&mut self, role: usize, id: usize) -> Result<(), Diagnostic> {
-        match &self.sequence.computations[id] {
-            Stmt::Let {
-                name, value, span, ..
-            } => {
-                let Some(binding) = self.sequence.binding(role, name) else {
-                    return invalid(format!("`{name}` has no binding"), *span);
+    fn evaluate(
+        &mut self,
+        role: usize,
+        value: &Expr,
+        path: Taint,
+        locals: &Locals<'_>,
+    ) -> Result<Taint, Diagnostic> {
+        let mut decided = Taint::Clean;
+        walk(value, &mut |e| {
+            if can_trap(e) {
+                decided = decided.max(path);
+                let cause = match e {
+                    Expr::Index { base, index, .. }
+                        if matches!(expr_type(base), Type::Array(..)) =>
+                    {
+                        index
+                    }
+                    _ => e,
                 };
-                let taint = self.read(role, value)?;
-                if self.origins[binding] == Origin::Public && taint == Taint::Secret {
-                    return Err(Diagnostic::error(
-                        codes::SECRET_TO_PUBLIC,
-                        format!("`{name}` is `public` but its value depends on a secret"),
-                        value.span(),
-                    ));
-                }
-                if self.traps_on_draw(role, value)? {
-                    self.decided[role] = self.decided[role].max(Taint::Drawn);
-                }
-                self.taint[binding] = self.declared(binding, taint);
-            }
-            Stmt::Assert { cond, .. } => {
-                let taint = self.read(role, cond)?;
-                self.decided[role] = self.decided[role].max(taint);
-                if taint == Taint::Secret {
-                    self.secret_checks.push(id);
+                if self.reads_draw(role, cause, locals)? {
+                    decided = decided.max(Taint::Drawn);
                 }
             }
-            other => {
-                let held = (self.sequence.bindings.iter().zip(&self.taint))
-                    .any(|(b, &taint)| b.role == role && taint != Taint::Clean);
-                if held {
-                    return invalid(
-                        "this statement is not supported in a role that holds a draw or a secret",
-                        other.span(),
-                    );
+            if let Expr::Binary {
+                op: BinOp::And | BinOp::Or,
+                lhs,
+                rhs,
+                ..
+            } = e
+                && contains_trap(rhs)?
+            {
+                decided = decided.max(self.read(role, lhs, locals)?);
+            }
+            Ok(())
+        })?;
+        self.decide(role, decided);
+        self.read(role, value, locals)
+    }
+
+    fn decide(&mut self, role: usize, taint: Taint) {
+        self.decided[role] = self.decided[role].max(taint);
+    }
+
+    fn compute(&mut self, role: usize, id: usize) -> Result<(), Diagnostic> {
+        let sequence = self.sequence;
+        let stmt = &sequence.computations[id];
+        let mut locals = Locals::default();
+        if let Stmt::Let {
+            name, value, span, ..
+        } = stmt
+        {
+            let Some(binding) = sequence.binding(role, name) else {
+                return invalid(format!("`{name}` has no binding"), *span);
+            };
+            let taint = self.evaluate(role, value, Taint::Clean, &locals)?;
+            self.may_hold(binding, taint, value.span())?;
+            self.taint[binding] = self.labelled(binding, taint);
+            return Ok(());
+        }
+        loop {
+            self.changed = false;
+            locals.restart();
+            self.statement(role, stmt, Taint::Clean, &mut locals)?;
+            if !(locals.in_loop && self.changed) {
+                return Ok(());
+            }
+        }
+    }
+
+    fn may_hold(&self, binding: usize, taint: Taint, value: Span) -> Result<(), Diagnostic> {
+        if self.origins[binding] == Origin::Public && taint == Taint::Secret {
+            let name = &self.sequence.bindings[binding].name;
+            return Err(Diagnostic::error(
+                codes::SECRET_TO_PUBLIC,
+                format!("`{name}` is `public` but its value depends on a secret"),
+                value,
+            ));
+        }
+        Ok(())
+    }
+
+    fn statement<'s>(
+        &mut self,
+        role: usize,
+        stmt: &'s Stmt,
+        path: Taint,
+        locals: &mut Locals<'s>,
+    ) -> Result<(), Diagnostic> {
+        match stmt {
+            Stmt::Let { name, value, .. } => {
+                let taint = self.evaluate(role, value, path, locals)?;
+                self.declare(name, taint, locals);
+            }
+            Stmt::Assign { place, value, span } => {
+                let mut taint = path.max(self.evaluate(role, value, path, locals)?);
+                let name = self.place(role, place, path, locals, &mut taint)?;
+                match self.variable(role, name, locals, *span)? {
+                    Variable::Local(id) => self.changed |= raise(&mut locals.taint[id], taint),
+                    Variable::Binding(id) => {
+                        self.may_hold(id, taint, value.span())?;
+                        if raise(&mut self.taint[id], taint) {
+                            self.changed = true;
+                            if taint == Taint::Secret {
+                                self.secret[id] = true;
+                                self.relabelled = true;
+                            }
+                        }
+                    }
                 }
+            }
+            Stmt::Call(e) => {
+                self.evaluate(role, e, path, locals)?;
+            }
+            Stmt::Assert { cond, span } => {
+                let taint = self.evaluate(role, cond, path, locals)?;
+                self.decide(role, path.max(taint));
+                if taint == Taint::Secret && !self.secret_checks.contains(span) {
+                    self.secret_checks.push(*span);
+                }
+            }
+            Stmt::Block(block) => self.block(role, block, path, locals)?,
+            Stmt::If {
+                cond, then, els, ..
+            } => {
+                let path = path.max(self.evaluate(role, cond, path, locals)?);
+                self.block(role, then, path, locals)?;
+                if let Some(els) = els {
+                    let outer = locals.visible.len();
+                    self.statement(role, els, path, locals)?;
+                    locals.visible.truncate(outer);
+                }
+            }
+            Stmt::For {
+                var,
+                start,
+                end,
+                body,
+                ..
+            } => {
+                let start = self.evaluate(role, start, path, locals)?;
+                let end = self.evaluate(role, end, path, locals)?;
+                let path = path.max(start).max(end);
+                self.decide(role, path);
+                locals.in_loop = true;
+                let outer = locals.visible.len();
+                self.declare(var, path, locals);
+                self.block(role, body, path, locals)?;
+                locals.visible.truncate(outer);
+            }
+            Stmt::Return { span, .. } => {
+                return invalid("a role computation cannot return", *span);
             }
         }
         Ok(())
     }
 
-    fn send(&self, role: usize, id: usize) -> Result<(), Diagnostic> {
+    fn block<'s>(
+        &mut self,
+        role: usize,
+        block: &'s Block,
+        path: Taint,
+        locals: &mut Locals<'s>,
+    ) -> Result<(), Diagnostic> {
+        let outer = locals.visible.len();
+        for stmt in &block.stmts {
+            self.statement(role, stmt, path, locals)?;
+        }
+        locals.visible.truncate(outer);
+        Ok(())
+    }
+
+    fn declare<'s>(&mut self, name: &'s str, taint: Taint, locals: &mut Locals<'s>) {
+        let id = locals.declared;
+        locals.declared += 1;
+        if id == locals.taint.len() {
+            locals.taint.push(Taint::Clean);
+        }
+        self.changed |= raise(&mut locals.taint[id], taint);
+        locals.visible.push((name, id));
+    }
+
+    fn place<'p>(
+        &mut self,
+        role: usize,
+        place: &'p Place,
+        path: Taint,
+        locals: &Locals<'_>,
+        taint: &mut Taint,
+    ) -> Result<&'p str, Diagnostic> {
+        match place {
+            Place::Local { name } => Ok(name),
+            Place::Index { base, index } => {
+                let chosen = self.evaluate(role, index, path, locals)?;
+                *taint = (*taint).max(chosen);
+                if !matches!(index, Expr::Int { .. }) {
+                    self.decide(role, path);
+                    if self.reads_draw(role, index, locals)? {
+                        self.decide(role, Taint::Drawn);
+                    }
+                }
+                self.place(role, base, path, locals, taint)
+            }
+            Place::Field { base, .. } => self.place(role, base, path, locals, taint),
+        }
+    }
+
+    fn send(&mut self, role: usize, id: usize) -> Result<(), Diagnostic> {
         let message = &self.sequence.messages[id];
         let source = &self.sequence.bindings[message.source];
         let taint = self.taint[message.source];
+        self.carried[id] = taint;
         if message.step.is_none() {
             return if self.origins[message.source] == Origin::Public {
                 Ok(())
@@ -187,6 +419,23 @@ impl Tracker<'_> {
         Err(unchecked(&reason, message.span)
             .with_note(format!("`{name}` is bound here"), Some(source.span)))
     }
+}
+
+fn raise(taint: &mut Taint, to: Taint) -> bool {
+    let raised = to > *taint;
+    if raised {
+        *taint = to;
+    }
+    raised
+}
+
+fn contains_trap(value: &Expr) -> Result<bool, Diagnostic> {
+    let mut found = false;
+    walk(value, &mut |e| {
+        found |= can_trap(e);
+        Ok(())
+    })?;
+    Ok(found)
 }
 
 fn can_trap(e: &Expr) -> bool {
