@@ -11,7 +11,7 @@ use milkybar_lang::preview::{Checked, GroupLine, group};
 use milkybar_lang::{
     Bits, Diagnostic, IntType, Label, Severity, SourceMap, Span, U256, codes, contract, ir, secrecy,
 };
-use milkybar_lower::{EntryShape, LowerError, LoweredSet, lower_entries};
+use milkybar_lower::{EntryShape, LowerError, LoweredSet, Lowerer};
 use milkybar_vm::Profile;
 
 use super::{Action, Global, Plan, Transition, invalid};
@@ -127,10 +127,11 @@ impl<'p> Direct<'p> {
     }
 
     pub fn lower(&self, profile: &Profile) -> Result<Artifacts, Vec<LowerError>> {
+        let lowerer = Lowerer::new(&self.program);
         let lower = |symbols: &mut dyn Iterator<Item = &str>| {
             let entries: Vec<_> = symbols.map(|symbol| (symbol, EntryShape::new())).collect();
             (!entries.is_empty())
-                .then(|| lower_entries(&self.program, &entries, profile))
+                .then(|| lowerer.entries(&entries, profile))
                 .transpose()
         };
         let roles: Vec<Option<LoweredSet>> = (self.roles.iter())

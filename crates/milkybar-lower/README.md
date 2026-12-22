@@ -365,6 +365,10 @@ largest any entry needs). An entry reachable from another entry is rejected
 entry listed twice. `lower_program_with_shape` is the one-entry case and
 produces the same bytes as before.
 
+`Lowerer::new(program)` lowers any number of artifacts and test drivers of one
+program. It resolves the target ISA and looks for primitives once, where each
+call of a free function does both again.
+
 ## Rejections and source map
 
 `assert` lowers to `REVERT` with a 32-byte tag, never `TRAP`.

@@ -45,6 +45,7 @@ CI runs `scripts/measure-scaling.sh --check`. It runs every fixture twice and fa
 - a protocol of N steps does not build two line tables, perform 2N reachability traversals and write
   2N entry sidecars and one source map per role
 - N tests do not perform N reachability traversals, or N functions with a test each 2N
+- a program is scanned for primitives more than once
 - a work count or an output size differs from [scaling-baseline.txt](../../scripts/scaling-baseline.txt)
 
 An improvement fails too, so that a later regression cannot hide behind an old figure. Record an

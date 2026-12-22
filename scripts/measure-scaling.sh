@@ -233,19 +233,20 @@ class Run:
 
 
 def broken_invariants(fixture, n, run):
-    tables, traversals = run.figures[:2]
+    tables, traversals, scans = run.figures[:3]
     found = {
         "line tables": tables,
         "reachability traversals": traversals,
+        "primitive scans": scans,
         "sidecars": run.sidecars,
         "source maps": run.maps,
     }
     if fixture == "steps":
-        want = [2, 2 * n, 2 * n, 2]
+        want = [2, 2 * n, 1, 2 * n, 2]
     elif fixture == "assertions":
-        want = [0, n, 0, 0]
+        want = [0, n, 1, 0, 0]
     else:
-        want = [0, 2 * n, 0, 0]
+        want = [0, 2 * n, 1, 0, 0]
     for (what, count), expected in zip(found.items(), want):
         if count != expected:
             yield f"{count} {what}, want {expected}"

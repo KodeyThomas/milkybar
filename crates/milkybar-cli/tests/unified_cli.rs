@@ -2549,7 +2549,7 @@ fn timing_reports_phases_and_work_counts_only_when_requested() {
     let counts = [
         "count line-tables 2",
         "count reachability-traversals 3",
-        "count primitive-scans 2",
+        "count primitive-scans 1",
         "count artifact-passes 15",
     ];
     assert_eq!(
