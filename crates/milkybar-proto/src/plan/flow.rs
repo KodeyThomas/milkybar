@@ -388,7 +388,7 @@ impl Tracker<'_> {
             Stmt::Call(e) => {
                 self.evaluate(reader, e, locals)?;
             }
-            Stmt::Assert { cond, span } => {
+            Stmt::Assert { cond, span, .. } => {
                 let taint = self.evaluate(reader, cond, locals)?;
                 self.stop(taint, *span);
                 if taint.secret && !self.secret_checks.contains(span) {

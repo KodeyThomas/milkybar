@@ -3,18 +3,21 @@ mod property;
 mod report;
 mod session;
 
+use std::borrow::Cow;
 use std::collections::HashMap;
 use std::fmt::Write;
 use std::path::Path;
 use std::process;
+use std::time::Instant;
 
 use milkybar_core::codes;
 use milkybar_core::drbg::parse_seed_arg;
+use milkybar_lang::ir::Blame;
 use milkybar_lang::preview::{self, Checked, Loaded};
 use milkybar_lang::property::{Sampler, UNIFORM_V1};
 use milkybar_lang::value::Value;
 use milkybar_lang::{
-    Diagnostic, InterpOptions, Severity, SourceMap, Span, audit, ir, pretty_type, secrecy,
+    Diagnostic, InterpOptions, Severity, SourceMap, Span, audit, contract, ir, pretty_type, secrecy,
 };
 use milkybar_lower::{
     LowerError, LowerErrorKind, Lowered, LoweredSet, LoweredTestDriver, RejectTag, flat_entry,
@@ -27,11 +30,12 @@ use milkybar_source::Stage;
 use milkybar_vm::verifier::RejectReason;
 use milkybar_vm::{Outcome, Profile, VerifiedArtifact};
 
-use crate::exec::{ArtifactSidecar, sidecar_json, sidecar_path};
+use crate::exec::{ArtifactSidecar, map_path, sidecar_json, sidecar_path};
 use crate::flags::{Args, usage};
 use crate::lower::{ReportSites, hex_of};
+use crate::timing::{phase, work_counts};
 use crate::vm_run::named_profile;
-use bundle::{BYTECODE, Draft, ENTRY_MANIFEST, Kind, PROTOCOL_MANIFEST, Payload};
+use bundle::{BYTECODE, Draft, ENTRY_MANIFEST, Kind, PROTOCOL_MANIFEST, Payload, SOURCE_MAP};
 use property::{Cases, Engine, Sampling, evaluate};
 use report::{Finding, Report, Status};
 use session::{Cause, Runnable, describe_stop, own_rejections};
@@ -95,8 +99,14 @@ impl Action<'_> {
 pub fn requested(cmd: &str, args: &Args) -> bool {
     let unified = args.has("--unified");
     let (misplaced, why): (&[&str], _) = match (cmd, unified) {
-        ("check", false) => (&["--all", "--profile", "--gas"], "needs --unified"),
-        ("run", false) => (&["--json", "--stdin-filename"], "needs --unified"),
+        ("check", false) => (
+            &["--all", "--profile", "--gas", "--contracts"],
+            "needs --unified",
+        ),
+        ("run", false) => (
+            &["--json", "--stdin-filename", "--contracts"],
+            "needs --unified",
+        ),
         ("run", true) => (
             &[
                 "--tamper",
@@ -139,10 +149,14 @@ pub fn main(cmd: &str, args: &Args) -> ! {
         parse_seed_arg(raw)
             .unwrap_or_else(|_| usage(cmd, "--seed needs 0x plus 64 lowercase hex digits"))
     });
+    let contracts = args.has("--contracts");
     let action = match cmd {
         "check" if args.has("--all") => Action::Check(Some(profile())),
         "check" => {
             refuse_profile("need --all");
+            if contracts {
+                usage(cmd, "`--contracts` needs --all");
+            }
             Action::Check(None)
         }
         "test" => {
@@ -201,6 +215,12 @@ pub fn main(cmd: &str, args: &Args) -> ! {
     let json = args.has("--json");
     if matches!(action, Action::Run { .. }) && Path::new(path).is_dir() {
         refuse_profile("cannot change a finished build, which records its own profile");
+        if contracts {
+            usage(
+                cmd,
+                "`--contracts` cannot change a finished build, which records its own mode",
+            );
+        }
         process::exit(run_build(Path::new(path), json, seed));
     }
     let input = crate::root::read_input(path, stdin_filename);
@@ -210,18 +230,21 @@ pub fn main(cmd: &str, args: &Args) -> ! {
         path
     });
     let root = crate::root::logical_root(display.to_string());
+    let started = Instant::now();
     let loaded = input.map(|(_, text)| {
         preview::check(&root, |path| crate::root::module_text(&root, &text, path))
     });
+    phase("check", started);
     let stages = action.stages(loaded.as_ref().ok());
     let mut report = Report::begin(cmd, &root, stages, json);
     match loaded {
-        Ok(loaded) => perform(&mut report, &action, &root, loaded),
+        Ok(loaded) => perform(&mut report, &action, contracts, &root, loaded),
         Err(message) => {
             let unread = Finding::unplaced(Status::Failed, codes::UNREADABLE_ROOT, message);
             report.settle(Stage::Parse, &[unread], &SourceMap::default());
         }
     }
+    work_counts();
     process::exit(report.finish())
 }
 
@@ -345,7 +368,20 @@ fn leave_unchecked(report: &Report, checked: &Checked) {
     }
 }
 
-fn perform(report: &mut Report, action: &Action, root: &str, loaded: Loaded) {
+fn leave_contracts_unchecked(report: &Report, checked: &Checked) {
+    let mut names: Vec<_> = (checked.program.funcs.iter())
+        .filter(|f| !f.contract.is_empty())
+        .map(ir::FuncDef::declared_name)
+        .collect();
+    names.sort_unstable();
+    names.dedup();
+    for name in names {
+        report.progress(format!("unchecked: contract of {name}"));
+    }
+}
+
+fn perform(report: &mut Report, action: &Action, contracts: bool, root: &str, loaded: Loaded) {
+    let started = Instant::now();
     let (program, mut findings) = match analyse(root, loaded) {
         Ok(analysed) => analysed,
         Err((sources, findings)) => {
@@ -384,22 +420,42 @@ fn perform(report: &mut Report, action: &Action, root: &str, loaded: Loaded) {
         }));
     }
     let audited = checked.audited();
-    let mut programs = vec![&*audited];
-    programs.extend(direct.as_ref().map(Direct::program));
+    let print_audit = |direct: Option<&Direct>| {
+        let mut programs = vec![&*audited];
+        programs.extend(direct.map(Direct::program));
+        print!("{}", audit::report(sources, &programs, &[]));
+    };
     if !settle_analysis(report, findings, sources) {
         if matches!(action, Action::Audit) {
-            print!("{}", audit::report(sources, &programs, &[]));
+            print_audit(direct.as_ref());
         }
         return;
     }
+    phase("analyse", started);
     if matches!(
         action,
         Action::Check(_) | Action::Build { .. } | Action::Run { .. }
     ) {
         leave_unchecked(report, checked);
     }
+    let evaluates = match action {
+        Action::Check(_) => false,
+        Action::Test { .. } | Action::Build { .. } | Action::Run { .. } => contracts,
+        Action::Audit | Action::Inspect => true,
+    };
+    if !evaluates {
+        leave_contracts_unchecked(report, checked);
+    }
+    let (executed, direct) = if contracts {
+        let enforced = contract::enforce(checked.with_properties().into_owned());
+        (Cow::Owned(enforced), direct.map(Direct::with_contracts))
+    } else {
+        (checked.with_properties(), direct)
+    };
     let compiler = Compiler {
         checked,
+        program: &executed,
+        contracts,
         sources,
         direct: direct.as_ref(),
     };
@@ -420,13 +476,14 @@ fn perform(report: &mut Report, action: &Action, root: &str, loaded: Loaded) {
             if !report.settle(Stage::Lower, &unlowered, sources) {
                 return;
             }
-            print!("{}", audit::report(sources, &programs, &[]));
+            print_audit(direct.as_ref());
         }
         Action::Inspect => print!("{program}"),
     }
 }
 
 struct Lowering<'a> {
+    started: Instant,
     program: &'a ir::Program,
     profile: &'a Profile,
     lower: Vec<Finding>,
@@ -436,6 +493,7 @@ struct Lowering<'a> {
 impl<'a> Lowering<'a> {
     fn new(program: &'a ir::Program, profile: &'a Profile, lower: Vec<Finding>) -> Self {
         Self {
+            started: Instant::now(),
             program,
             profile,
             lower,
@@ -535,6 +593,7 @@ impl<'a> Lowering<'a> {
     }
 
     fn settle(self, report: &mut Report, sources: &SourceMap) -> bool {
+        phase("lower", self.started);
         let lowered = report.settle(Stage::Lower, &self.lower, sources);
         report.settle(Stage::Verify, &self.verify, sources) && lowered
     }
@@ -542,6 +601,10 @@ impl<'a> Lowering<'a> {
 
 struct Compiler<'a> {
     checked: &'a Checked,
+    /// The functions, tests and properties to run, which evaluate their contracts if
+    /// `contracts` is set.
+    program: &'a ir::Program,
+    contracts: bool,
     sources: &'a SourceMap,
     direct: Option<&'a Direct<'a>>,
 }
@@ -569,24 +632,31 @@ impl Compiler<'_> {
         Some(lowered)
     }
 
-    fn properties(&self, lowering: &mut Lowering, program: &ir::Program) -> HashMap<&str, Lowered> {
-        (self.checked.properties.iter())
+    fn first_property(&self) -> usize {
+        self.checked.program.funcs.len()
+    }
+
+    fn property_functions(&self) -> &[ir::FuncDef] {
+        &self.program.funcs[self.first_property()..][..self.checked.properties.len()]
+    }
+
+    fn properties(&self, lowering: &mut Lowering) -> HashMap<&str, Lowered> {
+        (self.property_functions().iter())
             .filter_map(|property| {
-                let lowered = self.function(lowering, program, &property.name)?;
+                let lowered = self.function(lowering, self.program, &property.name)?;
                 Some((property.name.as_str(), lowered))
             })
             .collect()
     }
 
     fn sampled_properties(&self, lowering: &mut Lowering) -> HashMap<&str, Lowered> {
-        let mut program = self.checked.with_properties().into_owned();
-        let first = program.funcs.len() - self.checked.properties.len();
+        let mut program = self.program.clone();
         let mut lowered = HashMap::new();
-        for (at, property) in (first..).zip(&self.checked.properties) {
-            if Sampler::new(&self.checked.program, &property.params).is_err() {
+        for (at, property) in (self.first_property()..).zip(self.property_functions()) {
+            if Sampler::new(self.program, &property.params).is_err() {
                 continue;
             }
-            if let Some(flat) = flat_entry(property, &self.checked.program.structs) {
+            if let Some(flat) = flat_entry(property, &self.program.structs) {
                 program.funcs[at] = flat;
             }
             if let Some(entry) = self.function(lowering, &program, &property.name) {
@@ -598,7 +668,7 @@ impl Compiler<'_> {
 
     fn tests(&self, lowering: &mut Lowering) -> Vec<(LoweredTestDriver, Lowered)> {
         let mut lowered = Vec::new();
-        for mut test in lower_test_drivers(&self.checked.program, lowering.profile) {
+        for mut test in lower_test_drivers(self.program, lowering.profile) {
             let driver = std::mem::replace(&mut test.driver, Err(Vec::new()));
             if let Some(driver) = lowering.accept(driver, test.span) {
                 lowering.verify_one(&driver);
@@ -612,10 +682,10 @@ impl Compiler<'_> {
         let mut lowering = Lowering::new(&self.checked.program, profile, unlowered);
         self.protocol(&mut lowering);
         for name in exported(self.checked) {
-            self.function(&mut lowering, &self.checked.program, name);
+            self.function(&mut lowering, self.program, name);
         }
         self.tests(&mut lowering);
-        self.properties(&mut lowering, &self.checked.with_properties());
+        self.properties(&mut lowering);
         lowering.settle(report, self.sources);
     }
 
@@ -626,8 +696,9 @@ impl Compiler<'_> {
         max_cases: u64,
         samples: Option<&Samples>,
     ) {
-        let selects_tests = !self.checked.program.tests.is_empty();
-        let properties = &self.checked.properties;
+        let program = self.program;
+        let selects_tests = !program.tests.is_empty();
+        let properties = self.property_functions();
         if !selects_tests && properties.is_empty() {
             if profile.is_some() {
                 report.skip(Stage::Lower, "the root module has no tests or properties");
@@ -641,21 +712,21 @@ impl Compiler<'_> {
             report.settle(Stage::Test, &[nothing], self.sources);
             return;
         }
-        let program = self.checked.with_properties();
         let (results, engine) = match profile {
-            None => (self.interpret_tests(), Engine::Interpreter(&program)),
+            None => (self.interpret_tests(), Engine::Interpreter(program)),
             Some(profile) => {
                 let mut lowering = Lowering::new(&self.checked.program, profile, Vec::new());
                 let tests = self.tests(&mut lowering);
                 let lowered = if samples.is_some() {
                     self.sampled_properties(&mut lowering)
                 } else {
-                    self.properties(&mut lowering, &program)
+                    self.properties(&mut lowering)
                 };
                 if !lowering.settle(report, self.sources) {
                     leave_unchecked(report, self.checked);
                     return;
                 }
+                let started = Instant::now();
                 let results = (tests.iter())
                     .map(|(test, driver)| {
                         let outcome = execute("the test", test.span, driver, &[], profile);
@@ -663,6 +734,7 @@ impl Compiler<'_> {
                         (test.name.clone(), note)
                     })
                     .collect();
+                phase("execute", started);
                 let engine = Engine::Vm {
                     lowered,
                     structs: &program.structs,
@@ -701,7 +773,7 @@ impl Compiler<'_> {
             let findings: Vec<_> = (properties.iter())
                 .filter_map(|property| {
                     let mut run = |input: &[Value]| engine.run(property, input);
-                    evaluate(report, &program, property, &cases, &mut run).err()
+                    evaluate(report, program, property, &cases, self.contracts, &mut run).err()
                 })
                 .collect();
             report.settle(Stage::Property, &findings, self.sources);
@@ -721,11 +793,14 @@ impl Compiler<'_> {
                 ),
             };
         }
+        if self.contracts {
+            summary.push_str("; contracts evaluated");
+        }
         report.progress(summary);
     }
 
     fn interpret_tests(&self) -> Vec<(String, Result<String, Finding>)> {
-        let program = &self.checked.program;
+        let program = self.program;
         let results = milkybar_lang::run_tests(program, &InterpOptions::default());
         (program.tests.iter().zip(results))
             .map(|(test, result)| {
@@ -782,7 +857,11 @@ impl Compiler<'_> {
         let findings: Vec<_> = (run.troubles.iter())
             .map(|cause| {
                 let (status, code, message) = cause.describe(&runnable.schedule, profile);
-                Finding::placed_if(status, code, message, place(cause))
+                let mut finding = Finding::placed_if(status, code, message, place(cause));
+                if let Cause::Rejected { tag, .. } = cause {
+                    finding.diagnostic.notes.extend(blamed(tag.blame));
+                }
+                finding
             })
             .collect();
         report.settle(Stage::Execute, &findings, self.sources);
@@ -803,18 +882,24 @@ impl Compiler<'_> {
         let (Some(direct), Some(artifacts)) = (self.direct, artifacts) else {
             unreachable!("a selected protocol that passes `lower` has artifacts")
         };
+        let started = Instant::now();
         let mut files = Vec::new();
         let roles = direct.roles.iter().map(|role| Some(role.name.as_str()));
         let sets = roles.zip(&artifacts.roles);
         for (role, set) in sets.chain([(None, &artifacts.global_verify)]) {
             let Some(set) = set else { continue };
             let path = artifact_path(&direct.protocol, role);
-            let shared = ArtifactSidecar::inline(
+            let (shared, map) = ArtifactSidecar::with_shared_map(
                 self.sources,
                 &set.artifact,
                 &set.functions,
                 &set.source_map,
             );
+            files.push(Payload {
+                path: map_path(&path),
+                kind: SOURCE_MAP,
+                bytes: map.into_bytes(),
+            });
             for m in &set.entries {
                 files.push(Payload {
                     path: sidecar_path(&path, Some(&m.symbol)),
@@ -839,20 +924,22 @@ impl Compiler<'_> {
                 entry: &direct.protocol,
                 kind: Kind::Protocol,
                 profile,
+                contracts: self.contracts,
                 sources: self.sources,
                 files,
                 manifest,
             };
             publish(report, &draft, out)
         });
+        phase("emit", started);
         self.settle_publication(report, published);
     }
 
     fn build_function(&self, report: &mut Report, name: &str, profile: &Profile, out: &Path) {
-        let program = &self.checked.program;
-        let secret = program
+        let checked = &self.checked.program;
+        let secret = checked
             .function(name)
-            .filter(|_| secrecy::returns_secret(program, name));
+            .filter(|_| secrecy::returns_secret(checked, name));
         let unplaced = secret.map(|f| {
             source_finding(
                 Diagnostic::error(
@@ -863,11 +950,12 @@ impl Compiler<'_> {
                 .with_help("release the result with `declassify`, or build a function that does"),
             )
         });
-        let mut lowering = Lowering::new(program, profile, unplaced.into_iter().collect());
-        let lowered = self.function(&mut lowering, program, name);
+        let mut lowering = Lowering::new(checked, profile, unplaced.into_iter().collect());
+        let lowered = self.function(&mut lowering, self.program, name);
         if !lowering.settle(report, self.sources) {
             return;
         }
+        let started = Instant::now();
         let lowered = lowered.expect("a function that passes `lower` has an artifact");
         let path = format!("{name}.mbvm");
         let manifest = sidecar_path(&path, None);
@@ -882,6 +970,7 @@ impl Compiler<'_> {
             entry: name,
             kind: Kind::Function,
             profile,
+            contracts: self.contracts,
             sources: self.sources,
             files: vec![
                 Payload {
@@ -898,6 +987,7 @@ impl Compiler<'_> {
             manifest,
         };
         let published = publish(report, &draft, out);
+        phase("emit", started);
         self.settle_publication(report, published);
     }
 
@@ -920,11 +1010,20 @@ fn publish(report: &Report, draft: &Draft, out: &Path) -> Result<(), String> {
     Ok(())
 }
 
-fn false_assertion(span: Span) -> Finding {
-    Finding::at(
-        Status::Failed,
-        Diagnostic::error(codes::ENTRY_REJECTED, "the assertion is false", span),
-    )
+fn blamed(blame: Option<Blame>) -> Option<(String, Option<Span>)> {
+    let (what, at) = match blame? {
+        Blame::Call(at) => ("called here", at?),
+        Blame::Return(at) => ("returned here", at),
+    };
+    Some((what.to_string(), Some(at)))
+}
+
+fn false_assertion(span: Span, blame: Option<Blame>) -> Finding {
+    let clause = blame.map_or("assertion", Blame::clause);
+    let message = format!("the {clause} is false");
+    let mut error = Diagnostic::error(codes::ENTRY_REJECTED, message, span);
+    error.notes.extend(blamed(blame));
+    Finding::at(Status::Failed, error)
 }
 
 fn interpreted(
@@ -936,7 +1035,7 @@ fn interpreted(
 
     let (status, message, span) = match outcome {
         Outcome::Ok { fuel_used, .. } => return Ok(format!("fuel {fuel_used}")),
-        Outcome::Reject { span, .. } => return Err(false_assertion(*span)),
+        Outcome::Reject { span, blame, .. } => return Err(false_assertion(*span, *blame)),
         Outcome::Trap { kind, span, .. } => {
             let status = match kind {
                 TrapKind::CallDepth | TrapKind::MemoryLimit => Status::Limited,
@@ -984,7 +1083,7 @@ fn execute(
             let tag = lowered.manifest.rejection_tag_from_output(*origin, output);
             return Err(tag.map_or_else(
                 || fault(format!("{what} reverted without a rejection tag")),
-                |tag| false_assertion(tag.span),
+                |tag| false_assertion(tag.span, tag.blame),
             ));
         }
         Outcome::Trap { pc, .. } => lowered.span_at(*pc),

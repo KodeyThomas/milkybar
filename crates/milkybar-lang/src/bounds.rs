@@ -1,6 +1,8 @@
 use std::collections::HashMap;
 
-use crate::ir::{BinOp, Block, Bound, ConstDef, Expr, Place, Stmt, Type, const_int, expr_type};
+use crate::ir::{
+    BinOp, Block, Bound, ConstDef, Contract, Expr, Place, Stmt, Type, const_int, expr_type,
+};
 use crate::span::Span;
 use crate::u256::U256;
 
@@ -9,19 +11,23 @@ pub fn annotate<N: Clone>(
     params: &[(String, Type<N>)],
     body: &mut Block<N>,
 ) -> Vec<Span> {
-    let mut analysis = Analysis {
-        consts,
-        locals: params
-            .iter()
-            .map(|(name, ty)| (name.clone(), width(ty)))
-            .collect(),
-        changed: true,
-        needless_wraps: Vec::new(),
-    };
+    let mut analysis = Analysis::new(consts, params);
     while analysis.changed {
         analysis.changed = false;
         analysis.needless_wraps.clear();
         analysis.block(body);
+    }
+    analysis.needless_wraps
+}
+
+pub fn annotate_contract<N: Clone>(
+    consts: &[ConstDef<N>],
+    params: &[(String, Type<N>)],
+    contract: &mut Contract<N>,
+) -> Vec<Span> {
+    let mut analysis = Analysis::new(consts, params);
+    for clause in contract.requires.iter_mut().chain(&mut contract.ensures) {
+        analysis.expr(&mut clause.cond);
     }
     analysis.needless_wraps
 }
@@ -82,7 +88,19 @@ struct Analysis<'a, N> {
     needless_wraps: Vec<Span>,
 }
 
-impl<N: Clone> Analysis<'_, N> {
+impl<'a, N: Clone> Analysis<'a, N> {
+    fn new(consts: &'a [ConstDef<N>], params: &[(String, Type<N>)]) -> Self {
+        Self {
+            consts,
+            locals: params
+                .iter()
+                .map(|(name, ty)| (name.clone(), width(ty)))
+                .collect(),
+            changed: true,
+            needless_wraps: Vec::new(),
+        }
+    }
+
     fn join(&mut self, name: &str, bits: u32) {
         let b = self.locals.entry(name.to_owned()).or_insert(0);
         if bits > *b {

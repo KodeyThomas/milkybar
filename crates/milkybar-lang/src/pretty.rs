@@ -60,13 +60,20 @@ pub fn pretty_program(p: &ir::Program) -> String {
                 format!("{n}: {}", w.labeled(label, t))
             })
             .collect();
-        let _ = writeln!(
+        let _ = write!(
             w.out,
-            "fn {}({}) -> {} {{",
+            "fn {}({}) -> {}",
             f.name,
             params.join(", "),
             w.labeled(f.labels.ret, &f.ret)
         );
+        for clause in &f.contract.requires {
+            let _ = write!(w.out, " requires {}", w.expr(&clause.cond));
+        }
+        for clause in &f.contract.ensures {
+            let _ = write!(w.out, " ensures {}", w.expr(&clause.cond));
+        }
+        w.out.push_str(" {\n");
         w.indent += 1;
         w.block(&f.body);
         w.indent -= 1;
@@ -312,7 +319,7 @@ impl Writer<'_> {
                     let _ = writeln!(self.out, "return;{}", self.span(span));
                 }
             },
-            ir::Stmt::Assert { cond, span } => {
+            ir::Stmt::Assert { cond, span, .. } => {
                 let _ = writeln!(self.out, "assert({});{}", self.expr(cond), self.span(span));
             }
         }

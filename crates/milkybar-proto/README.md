@@ -322,6 +322,8 @@ never a program. The secrecy check then runs as it does for `milkybar compile`.
   the user's files. The whole check is `verify_global`, in an artifact of its own, with one
   state parameter `state_ROLE` for each role it reads. It loads only the bindings it reads,
   runs after every other entry and is left out if one of those roles has stopped.
+- `Direct::with_contracts()` gives the same protocol with the contracts of the functions its
+  entries call turned into assertions, by `milkybar_lang::contract::enforce`.
 - `Direct::run_with(exec, draws, network)` also takes the source of the draws. It is asked
   for a draw when an entry that takes it or a later one starts, so the order is that of the
   source, and never for a draw of a role that has stopped. An entry takes all its draws when it starts

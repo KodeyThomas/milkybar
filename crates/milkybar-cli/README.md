@@ -365,6 +365,33 @@ if the filter excludes all of them, the property is `incomplete` with the reason
 values, cannot be sampled and is `unsupported`. The JSON record has mode `sample` and a `sampling`
 object with the sampler, the seed and `N`. `--max-cases` cannot be combined with `--samples`.
 
+A function can state what it needs and what it returns. Every `requires` clause goes before
+every `ensures` clause, and only the latter can name `result`:
+
+```text
+fn square(x: u64) -> u64
+    requires x <= 100u64
+    ensures result <= 10000u64
+{
+    return x * x;
+}
+```
+
+Every command type-checks these contracts and checks their secrecy, but nothing evaluates
+them by default: `check`, `test`, `build` and `run` print `unchecked: contract of square`.
+With `--contracts`, `test`, `run` and `build` evaluate them in every function that is
+called, imported ones included. Preconditions run in order before the body, postconditions
+in order at each return. A false one is a failure like a false assertion, never an excluded
+input, and rejects a role entry. The site is the clause, and the related site is the call
+that broke a precondition or the return that broke a postcondition. Evaluating a contract
+costs gas and call depth.
+
+The JSON `property` record and `build.json` give the mode as `contracts`. A build evaluates
+its contracts whenever it runs, so `run DIR` does not take the flag. Its manifests have no
+place for the kind of a clause, so a false one is reported there as an assertion, with the
+line of the clause. `check --all --contracts` lowers and verifies the program that way
+without running it.
+
 Functions, role computations and messages take `bool`, the integers `u8`, `u16`,
 `u32`, `u64`, `u128` and `u256`, their signed counterparts `i8` to `i256`, arrays
 `[T; N]`, `struct` items and the types of `field` items. An integer is sent as exactly its
@@ -473,7 +500,8 @@ DIR/Approval/builds/<sha256>/        one immutable build, named by its build.jso
     Approval.manifest.json           milkybar-proto-manifest-5
     Client.mbvm                      one artifact per acting role
     Client.mbvm.<entry>.manifest.json
-    Approval.verify_global.mbvm      with its sidecar, for `verify { .. }` without a role
+    Client.mbvm.map.json             the line table its entries share
+    Approval.verify_global.mbvm      with its sidecar and map, for `verify { .. }` without a role
 ```
 
 A build is staged in `DIR/Approval`, loaded and verified there, renamed into
@@ -486,8 +514,11 @@ selected build of another root or entry.
 checks the format, language, ISA and gas schedule versions, the profile, every
 digest, that no path is a symlink or leaves the directory, that both manifests agree
 and that each artifact passes the VM verifier. An unknown version is `unsupported`,
-never read as an older format. The nested manifests are the legacy ones
-(`milkybar-lower-manifest-2` for an entry, with its own line table), so
-`milkybar lower exec` runs a single entry of a build. They record only root line
+never read as an older format. The nested manifests are those of `compile`
+(`milkybar-lower-manifest-3` for an entry of a protocol, with one
+`milkybar-lower-map-1` per artifact), so `milkybar lower exec` runs a single entry of
+a build. A function build has one entry, which keeps its line table in its
+`milkybar-lower-manifest-2`. `run` also reads protocol builds that use that format for
+every entry. The manifests record only root line
 numbers: a failure in a build has no source span, and one in an imported function
 names the function without a line.

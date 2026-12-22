@@ -59,7 +59,7 @@ Assert what the case expects, on the interpreter and the VM if the program runs.
 | C11 | types `c11_a_distinct_type_is_not_another_one_with_the_same_storage`, typed `c11_a_received_distinct_value_is_not_another_type` | |
 | C12 | typed `c12_a_constant_overflow_is_an_error_and_a_wrapping_one_is_zero` | |
 | C15 | cli `c15_only_a_complete_enumeration_is_exhaustive` (both engines) | |
-| C16 | cli `c16_a_false_assertion_reports_its_input_and_site` (both engines) | The postcondition in contract mode |
+| C16 | cli `c16_a_false_assertion_reports_its_input_and_site` (both engines), cli `c16_a_false_postcondition_reports_its_input_and_return` (both engines, with and without contracts) | |
 | C19 | direct `c19_a_changed_delivery_rejects_without_failing_the_test` | |
 | C25 | typed `c25_a_structure_is_its_fields_in_declaration_order` | |
 | C27 | fields `c27_a_field_wraps_and_a_literal_must_be_canonical`, typed `c27_a_field_wraps_on_the_interpreter_and_the_vm` | |
@@ -114,7 +114,6 @@ A case is listed once, at the first thing it needs. The stages are those of the 
 | State and effects | B5, R1 State | C10, C17, C18, C20–C23, C26, C144, C145 |
 | Handlers | B7 | C14, C24, C40, C84, C100 |
 | Role families | B8, B9 | C47–C52, C80–C83, C85–C89 |
-| Contracts | C3 | C16 |
 | Secrecy | R1 | C101–C110 |
 | Group | R1 | C111–C114 |
 | Goals | R1 Goals, Scan | C115–C124 |

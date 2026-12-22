@@ -18,7 +18,7 @@ use milkybar_vm::{Profile, VerifiedArtifact};
 use super::report::Status;
 use super::session::{Runnable, own_rejections};
 use crate::compile::{same_file, staging_directory};
-use crate::exec::{Sidecar, parse_inline_sidecar, sidecar_path};
+use crate::exec::{Sidecar, map_path, parse_bundled_sidecar, sidecar_path};
 use crate::json::Json;
 use crate::lower::ReportSites;
 
@@ -33,12 +33,13 @@ const FILE_KINDS: [&str; 5] = [
     BYTECODE,
     PROTOCOL_MANIFEST,
     ENTRY_MANIFEST,
-    "source_map",
+    SOURCE_MAP,
     "generated_source",
 ];
 pub const BYTECODE: &str = "bytecode";
 pub const PROTOCOL_MANIFEST: &str = "protocol_manifest";
 pub const ENTRY_MANIFEST: &str = "entry_manifest";
+pub const SOURCE_MAP: &str = "source_map";
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Kind {
@@ -72,6 +73,7 @@ pub struct Draft<'a> {
     pub entry: &'a str,
     pub kind: Kind,
     pub profile: &'a Profile,
+    pub contracts: bool,
     pub sources: &'a SourceMap,
     pub files: Vec<Payload>,
     pub manifest: String,
@@ -131,7 +133,7 @@ impl Draft<'_> {
             ("isa", ISA.into()),
             ("gas_schedule", GAS_SCHEDULE.into()),
             ("profile", profile_json(self.profile)),
-            ("contracts", Json::Bool(false)),
+            ("contracts", Json::Bool(self.contracts)),
             ("sources", Json::Arr(sources.collect())),
             ("files", Json::Arr(files.collect())),
             ("manifest", self.manifest.as_str().into()),
@@ -479,9 +481,7 @@ fn load_manifest(dir: &Path, manifest: &[u8]) -> Result<Bundle, Invalid> {
         ],
     )?;
     text(&json, "compiler")?;
-    if flag(&json, "contracts")? {
-        return Err(unsupported("contract mode is not supported".into()));
-    }
+    flag(&json, "contracts")?;
     let kind = match json.get("kind")?.str()? {
         "protocol" => Kind::Protocol,
         "function" => Kind::Function,
@@ -563,7 +563,8 @@ impl Bundle {
         sidecar_file: &str,
         symbol: &str,
     ) -> Result<(), String> {
-        let sidecar = parse_inline_sidecar(files.text(sidecar_file, ENTRY_MANIFEST)?)
+        let map = || files.bytes(&map_path(artifact), SOURCE_MAP);
+        let sidecar = parse_bundled_sidecar(files.text(sidecar_file, ENTRY_MANIFEST)?, map)
             .map_err(|e| format!("`{sidecar_file}`: {e}"))?;
         if sidecar.manifest.symbol != symbol {
             return Err(format!("`{sidecar_file}` is not for the entry `{symbol}`"));
@@ -845,6 +846,7 @@ mod tests {
             entry: "f",
             kind: Kind::Function,
             profile,
+            contracts: false,
             sources,
             files: vec![
                 payload("f.mbvm", BYTECODE, lowered.bytes),

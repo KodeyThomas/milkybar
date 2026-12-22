@@ -93,7 +93,7 @@ impl Lowering<'_> {
                     span: *span,
                 }
             }
-            ir::Stmt::Assert { cond, span } => {
+            ir::Stmt::Assert { cond, span, .. } => {
                 let mut cond = on_state(cond, program, locals)?;
                 if self.secret_checks.contains(span) {
                     cond = At(*span).declassify(cond, CHECKED);

@@ -3,7 +3,7 @@ use std::collections::HashMap;
 
 use crate::field;
 use crate::int::IntType;
-use crate::ir::{self, BinOp, Builtin, FieldFn, IntFn, UnOp};
+use crate::ir::{self, BinOp, Blame, Builtin, FieldFn, IntFn, UnOp};
 use crate::span::Span;
 use crate::types::Type;
 use crate::u256::U256;
@@ -59,6 +59,7 @@ pub enum Outcome {
     },
     Reject {
         span: Span,
+        blame: Option<Blame>,
         fuel_used: u64,
         mem_used: u64,
     },
@@ -255,7 +256,7 @@ fn copied_words(v: &Value) -> Option<u64> {
 
 #[derive(Debug)]
 enum Control {
-    Reject(Span),
+    Reject(Span, Option<Blame>),
     Trap(TrapKind, Span),
     OutOfGas,
 }
@@ -319,8 +320,9 @@ impl<'p> Machine<'p> {
                 fuel_used: self.used_fuel,
                 mem_used: self.used_mem,
             },
-            Err(Control::Reject(span)) => Outcome::Reject {
+            Err(Control::Reject(span, blame)) => Outcome::Reject {
                 span,
+                blame,
                 fuel_used: self.used_fuel,
                 mem_used: self.used_mem,
             },
@@ -548,11 +550,11 @@ impl<'p> Machine<'p> {
                 };
                 Ok(Flow::Returned(v))
             }
-            ir::Stmt::Assert { cond, span } => {
+            ir::Stmt::Assert { cond, blame, span } => {
                 let c = self.eval_expr(cond)?;
                 match c {
                     Value::Bool(true) => Ok(Flow::Next),
-                    Value::Bool(false) => Err(Control::Reject(*span)),
+                    Value::Bool(false) => Err(Control::Reject(*span, *blame)),
                     _ => Err(Control::Trap(TrapKind::IndexOutOfBounds, *span)),
                 }
             }
