@@ -190,3 +190,9 @@ fn field_arithmetic_with_a_wide_secret_does_not_hide_a_narrow_one() {
             .is_some_and(|why| why.contains("A.b") && why.contains("8 bits"))
     );
 }
+
+#[test]
+fn a_received_value_keeps_its_senders_narrow_provenance() {
+    let masked = r#"protocol T { group G = Ristretto255 encoding ristretto255 hash sha256; role A { secret a = random(Scalar); public PA = a * G; knows B.PB; secret s = random(Bytes<1>); secret m = hash_scalar("m", s); } role B { secret b = random(Scalar); public PB = b * G; knows A.PA; } step x { A { let c = m + hash_scalar("k", a * PB); } reveal A -> B: c; B { secret v = c - hash_scalar("k", b * PA); let V = v * G; } B -> A: V; } goal secrecy B.v; }"#;
+    unknown_with(masked, "secrecy", "A.s", "8 bits");
+}

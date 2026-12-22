@@ -75,7 +75,7 @@ struct Analyzer<'a> {
     proto: &'a Protocol,
     bindings: BTreeMap<String, &'a Expr>,
     knows: BTreeMap<String, String>,
-    received: BTreeSet<String>,
+    received: BTreeMap<String, Vec<String>>,
     public: BTreeSet<String>,
     exposed: BTreeMap<String, u64>,
     resolved: RefCell<BTreeMap<String, Entropy>>,
@@ -85,7 +85,7 @@ impl<'a> Analyzer<'a> {
     fn new(proto: &'a Protocol) -> Self {
         let mut bindings = BTreeMap::new();
         let mut knows = BTreeMap::new();
-        let mut received = BTreeSet::new();
+        let mut received: BTreeMap<String, Vec<String>> = BTreeMap::new();
         let mut public = BTreeSet::new();
         let mut ranges: BTreeMap<String, Vec<(u64, u64)>> = BTreeMap::new();
         for role in &proto.roles {
@@ -111,8 +111,12 @@ impl<'a> Analyzer<'a> {
             for item in &step.items {
                 if let StepItem::Send(send) = item {
                     for var in &send.vars {
-                        received.insert(format!("{}.{}", send.to.name, var.name));
-                        public.insert(format!("{}.{}", send.from.name, var.name));
+                        let from = format!("{}.{}", send.from.name, var.name);
+                        received
+                            .entry(format!("{}.{}", send.to.name, var.name))
+                            .or_default()
+                            .push(from.clone());
+                        public.insert(from);
                     }
                 }
                 if let StepItem::RoleBlock(block) = item {
@@ -197,8 +201,12 @@ impl<'a> Analyzer<'a> {
             self.expr(expr, role, &BTreeMap::new(), seen, key)
         } else if let Some(target) = self.knows.get(key) {
             self.name(target, seen)
-        } else if self.received.contains(key) {
-            Entropy::default()
+        } else if let Some(senders) = self.received.get(key) {
+            senders
+                .iter()
+                .map(|from| self.public_entropy(from, seen))
+                .find(|entropy| entropy.reason().is_some())
+                .unwrap_or_default()
         } else if let Some((role, name)) = key.split_once('.')
             && self
                 .proto
