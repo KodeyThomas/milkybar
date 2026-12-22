@@ -16,7 +16,9 @@ hex and defaults to 0.
 
 With `--unified` it reads a root of the unified language and fuzzes the roles as direct lowering
 gives them. The cases, scripts, oracles and exit codes are the same, and a line is one of the
-root, not of generated text. `--unchecked` allows a root whose messages leak, but no other error.
+root, not of generated text. `--unchecked` allows a root whose messages leak, but no other error. If
+the root also inverts zero behind a call (`M0405`), a role without a delivery exits 3 as in the legacy
+language, and any other role is refused.
 The reference runtime reads the [engine input](../milkybar-proto/README.md), so a protocol with
 a construct that this input does not hold, such as an operator on `u64` or a handler, exits 3 with the
 construct and its line. The fuzzer never runs without its reference.
