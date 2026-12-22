@@ -18,6 +18,7 @@ pub const IMMUTABLE: &str = "L0211";
 pub const NO_EFFECT: &str = "L0212";
 pub const CANNOT_INFER: &str = "L0213";
 pub const LIMIT: &str = "L0214";
+pub const UNSATISFIED: &str = "L0215";
 pub const SECRET_BRANCH: &str = "L0401";
 pub const SECRET_IN_CALLEE: &str = "L0402";
 pub const SECRET_INDEX: &str = "L0403";
@@ -82,6 +83,7 @@ pub const ALL: &[&str] = &[
     NO_EFFECT,
     CANNOT_INFER,
     LIMIT,
+    UNSATISFIED,
     SECRET_BRANCH,
     SECRET_IN_CALLEE,
     SECRET_INDEX,

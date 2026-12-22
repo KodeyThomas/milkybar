@@ -1,6 +1,6 @@
 use std::collections::{HashMap, HashSet};
 
-use crate::ast::{Block, Expr, Length, Place, Program, Stmt, Type};
+use crate::ast::{Block, Expr, Generics, Length, Place, Program, Stmt, Type};
 use crate::span::{Diagnostic, SourceMap, Span};
 use crate::{USIZE, codes, constant, ir, lexer, parser, stdlib};
 
@@ -414,9 +414,11 @@ fn flatten(modules: &[Module]) -> Result<(Program, Vec<usize>, Vec<Diagnostic>),
             let mut s = s.clone();
             let name = s.name.clone();
             s.name = r.ir_name(m, &s.name);
+            r.generics(&mut s.generics);
             for (_, ty, span) in &mut s.fields {
                 r.ty(ty, *span);
             }
+            r.locals.clear();
             out.structs.push(s);
             uses.insert((m, name), r.take_uses());
         }
@@ -437,12 +439,12 @@ fn flatten(modules: &[Module]) -> Result<(Program, Vec<usize>, Vec<Diagnostic>),
             let mut f = f.clone();
             let name = f.name.clone();
             f.name = r.ir_name(m, &f.name);
-            r.locals.clear();
+            r.generics(&mut f.generics);
             for p in &mut f.params {
                 r.ty(&mut p.ty, p.span);
             }
             r.ty(&mut f.ret, f.span);
-            r.locals = f.params.iter().map(|p| p.name.clone()).collect();
+            r.locals.extend(f.params.iter().map(|p| p.name.clone()));
             r.block(&mut f.body);
             out.funcs.push(f);
             uses.insert((m, name), r.take_uses());
@@ -686,9 +688,21 @@ impl Resolver<'_> {
         }
     }
 
+    fn generics(&mut self, generics: &mut Generics) {
+        self.locals = generics.params.iter().map(|p| p.name.clone()).collect();
+        for predicate in &mut generics.predicates {
+            self.constant(&mut predicate.lhs);
+            self.constant(&mut predicate.rhs);
+        }
+    }
+
     fn ty(&mut self, ty: &mut Type, span: Span) {
         match ty {
             Type::Named(name) => *name = self.resolve(name, span),
+            Type::Instance(name, args) => {
+                *name = self.resolve(name, span);
+                args.iter_mut().for_each(|a| self.constant(a));
+            }
             Type::Array(t, n) => {
                 self.ty(t, span);
                 self.length(n);
@@ -710,7 +724,12 @@ impl Resolver<'_> {
                 self.constant(lhs);
                 self.constant(rhs);
             }
-            Expr::Call { name, args, .. } if constant::is_size_function(name, args) => {
+            Expr::Call {
+                name,
+                const_args,
+                args,
+                ..
+            } if constant::is_size_function(name, const_args, args) => {
                 args.iter_mut().for_each(|a| self.constant(a));
             }
             _ => self.expr(e),
@@ -789,8 +808,14 @@ impl Resolver<'_> {
                     *name = self.resolve(name, *span);
                 }
             }
-            Expr::Call { name, args, span } => {
+            Expr::Call {
+                name,
+                const_args,
+                args,
+                span,
+            } => {
                 *name = self.resolve(name, *span);
+                const_args.iter_mut().for_each(|a| self.constant(a));
                 args.iter_mut().for_each(|a| self.expr(a));
             }
             Expr::StructLit { name, fields, span } => {
@@ -831,7 +856,7 @@ pub(crate) fn named(mut ty: &Type) -> Option<&str> {
         ty = t;
     }
     match ty {
-        Type::Named(n) if !n.contains("::") => Some(n),
+        Type::Named(n) | Type::Instance(n, _) if !n.contains("::") => Some(n),
         _ => None,
     }
 }

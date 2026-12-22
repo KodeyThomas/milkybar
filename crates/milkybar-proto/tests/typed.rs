@@ -1569,3 +1569,27 @@ fn malformed_signed_plans_fail_validation() {
         assert!(error.message.contains(message), "{}", error.message);
     }
 }
+
+#[test]
+fn an_instance_of_a_generic_structure_crosses_a_message_and_state() {
+    let program = program(
+        "struct Poly<const N: usize> where N >= 1 { coeffs: [u16; N] }
+         fn grow<const N: usize>(p: Poly<N>) -> Poly<N + 1> {
+           let mut coeffs = [0u16; N + 1];
+           for i in 0..N { coeffs[i] = p.coeffs[i]; }
+           return Poly { coeffs: coeffs };
+         }
+         fn last<const N: usize>(p: Poly<N>) -> u16 { return p.coeffs[N - 1]; }
+         protocol P { role A { let base: Poly<2> = Poly { coeffs: [1, 2] }; } role B {}
+           step s { A { let p = grow(base); } A -> B: p; }
+           step t { B { let q = grow(p); let end = last(p) + last(q); } B -> A: q; }
+           verify A { assert q.coeffs == [1, 2, 0, 0]; } verify B { assert end == 0; } }",
+    );
+    let run = on_both(&program, &[]);
+    assert_eq!(run.sent(0), [0, 1, 0, 2, 0, 0]);
+    assert_eq!(run.sent(1), [0, 1, 0, 2, 0, 0, 0, 0]);
+    assert_eq!(run.session().accepted, [true, true]);
+    let short: Script = &[(0, &[0, 1, 0, 2])];
+    let refused = on_both(&program, short);
+    blocked_or_rejected(&refused, 1);
+}

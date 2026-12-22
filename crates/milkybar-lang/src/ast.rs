@@ -12,6 +12,8 @@ pub enum Type {
     Unit,
     Array(Box<Self>, Length),
     Named(String),
+    /// A generic structure with its constant arguments.
+    Instance(String, Box<[Expr]>),
     Checked(Box<Self>),
     Qualified(Label, Box<Self>),
 }
@@ -44,10 +46,61 @@ impl From<u64> for Length {
     }
 }
 
+#[derive(Debug, Clone, Default)]
+pub struct Generics {
+    pub params: Vec<ConstParam>,
+    pub predicates: Vec<Predicate>,
+}
+
+impl Generics {
+    pub fn is_empty(&self) -> bool {
+        self.params.is_empty()
+    }
+
+    pub(crate) fn position(&self, name: &str) -> Option<usize> {
+        self.params.iter().position(|p| p.name == name)
+    }
+}
+
+#[derive(Debug, Clone)]
+pub struct ConstParam {
+    pub name: String,
+    pub kind: ConstKind,
+    pub span: Span,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ConstKind {
+    /// A size from 0 to 2^64 - 1.
+    Usize,
+    /// An exact number that is not negative.
+    Nat,
+}
+
+impl ConstKind {
+    pub(crate) fn from_name(name: &str) -> Option<Self> {
+        match name {
+            crate::USIZE => Some(Self::Usize),
+            "nat" => Some(Self::Nat),
+            _ => None,
+        }
+    }
+}
+
+/// A comparison of two constant expressions in a `where` clause.
+#[derive(Debug, Clone)]
+pub struct Predicate {
+    pub op: BinOp,
+    pub lhs: Expr,
+    pub rhs: Expr,
+    pub span: Span,
+}
+
 #[derive(Debug, Clone)]
 pub struct StructDef {
     pub public: bool,
     pub name: String,
+    pub generics: Generics,
     pub fields: Vec<(String, Type, Span)>,
     pub span: Span,
 }
@@ -91,6 +144,7 @@ pub struct Param {
 pub struct FuncDef {
     pub public: bool,
     pub name: String,
+    pub generics: Generics,
     pub params: Vec<Param>,
     pub ret: Type,
     pub body: Block,
@@ -249,6 +303,10 @@ impl BinOp {
         }
     }
 
+    pub(crate) fn is_comparison(self) -> bool {
+        self.compare(&(), &()).is_some()
+    }
+
     pub(crate) fn compare<T: Ord>(self, a: &T, b: &T) -> Option<bool> {
         Some(match self {
             Self::Eq => a == b,
@@ -297,6 +355,7 @@ pub enum Expr {
     },
     Call {
         name: String,
+        const_args: Vec<Self>,
         args: Vec<Self>,
         span: Span,
     },

@@ -1,18 +1,28 @@
 use crate::ast::*;
-use crate::codes;
 use crate::int::IntType;
 use crate::span::{Diagnostic, Span};
 use crate::token::{Token, TokenKind};
 use crate::types::{ByteOrder, Label};
+use crate::{codes, constant};
 
 pub fn parse(tokens: &[Token]) -> Result<Program, Vec<Diagnostic>> {
     Parser::new(tokens).parse_program()
 }
 
-pub(crate) fn parse_type_prefix(tokens: &[Token]) -> Result<(Type, usize), Vec<Diagnostic>> {
+pub(crate) struct TypePrefix {
+    pub ty: Type,
+    pub len: usize,
+    pub splits: bool,
+}
+
+pub(crate) fn parse_type_prefix(tokens: &[Token]) -> Result<TypePrefix, Vec<Diagnostic>> {
     let mut parser = Parser::new(tokens);
     match parser.parse_type() {
-        Some(ty) if parser.errors.is_empty() => Ok((ty, parser.pos)),
+        Some(ty) if parser.errors.is_empty() => Ok(TypePrefix {
+            ty,
+            len: parser.pos,
+            splits: parser.is_split(),
+        }),
         _ => Err(parser.errors),
     }
 }
@@ -47,6 +57,7 @@ struct Parser<'t> {
     no_struct_lit: bool,
     depth: usize,
     too_deep: bool,
+    split_at: Option<usize>,
 }
 
 impl<'t> Parser<'t> {
@@ -58,6 +69,7 @@ impl<'t> Parser<'t> {
             no_struct_lit: false,
             depth: 0,
             too_deep: false,
+            split_at: None,
         }
     }
 
@@ -283,6 +295,10 @@ impl<'t> Parser<'t> {
     fn parse_struct(&mut self, public: bool) -> Option<StructDef> {
         let start = self.expect(&TokenKind::Struct)?;
         let name = self.expect_ident("expected struct name")?;
+        let generics = Generics {
+            params: self.parse_const_params()?,
+            predicates: self.parse_where()?,
+        };
         self.expect(&TokenKind::LBrace)?;
         let mut fields = Vec::new();
         while !self.at(&TokenKind::RBrace) {
@@ -303,6 +319,7 @@ impl<'t> Parser<'t> {
         Some(StructDef {
             public,
             name,
+            generics,
             fields,
             span: self.span_from(start),
         })
@@ -328,6 +345,7 @@ impl<'t> Parser<'t> {
     fn parse_fn(&mut self, public: bool) -> Option<FuncDef> {
         let start = self.expect(&TokenKind::Fn)?;
         let name = self.expect_ident("expected function name")?;
+        let const_params = self.parse_const_params()?;
         self.expect(&TokenKind::LParen)?;
         let mut params = Vec::new();
         while !self.at(&TokenKind::RParen) {
@@ -351,15 +369,105 @@ impl<'t> Parser<'t> {
         self.expect(&TokenKind::RParen)?;
         self.expect(&TokenKind::Arrow)?;
         let ret = self.parse_type()?;
+        let predicates = self.parse_where()?;
         let body = self.parse_block()?;
         Some(FuncDef {
             public,
             name,
+            generics: Generics {
+                params: const_params,
+                predicates,
+            },
             params,
             ret,
             body,
             span: self.span_from(start),
         })
+    }
+
+    fn parse_const_params(&mut self) -> Option<Vec<ConstParam>> {
+        let mut params = Vec::new();
+        if !self.eat(&TokenKind::Lt) {
+            return Some(params);
+        }
+        loop {
+            if !self.eat(&TokenKind::Const) {
+                let message = format!("expected `const`, found {}", display_kind(self.peek()));
+                let error = Diagnostic::error(codes::SYNTAX, message, self.peek_span());
+                self.error(error.with_help(
+                    "a parameter in `<..>` is `const NAME: usize` or `const NAME: nat`",
+                ));
+                return None;
+            }
+            let name = self.expect_ident("expected a constant parameter name")?;
+            let span = self.prev_span();
+            self.expect(&TokenKind::Colon)?;
+            let kind = match self.peek() {
+                TokenKind::Ident(kind) => ConstKind::from_name(kind),
+                _ => None,
+            };
+            let Some(kind) = kind else {
+                self.error_here("a constant parameter has kind `usize` or `nat`");
+                return None;
+            };
+            self.pos += 1;
+            params.push(ConstParam { name, kind, span });
+            if !self.eat(&TokenKind::Comma) {
+                self.expect(&TokenKind::Gt)?;
+                return Some(params);
+            }
+        }
+    }
+
+    fn parse_where(&mut self) -> Option<Vec<Predicate>> {
+        let mut predicates = Vec::new();
+        if !self.at_ident("where") {
+            return Some(predicates);
+        }
+        self.pos += 1;
+        loop {
+            let e = self.parse_expr_no_struct()?;
+            match constant::predicate(e) {
+                Ok(predicate) => predicates.push(predicate),
+                Err(error) => {
+                    self.error(error);
+                    return None;
+                }
+            }
+            if !self.eat(&TokenKind::Comma) {
+                return Some(predicates);
+            }
+        }
+    }
+
+    fn parse_const_args(&mut self) -> Option<Vec<Expr>> {
+        self.expect(&TokenKind::Lt)?;
+        let mut args = Vec::new();
+        loop {
+            let arg = self.parse_binary(SUM_LEVEL)?;
+            if let Err(error) = constant::check_grammar(&arg) {
+                self.error(error);
+                return None;
+            }
+            args.push(arg);
+            if !self.eat(&TokenKind::Comma) {
+                break;
+            }
+        }
+        self.close_angle()?;
+        Some(args)
+    }
+
+    fn close_angle(&mut self) -> Option<()> {
+        if !self.is_split() && matches!(self.peek(), TokenKind::Shr | TokenKind::Ge) {
+            self.split_at = Some(self.pos);
+            return Some(());
+        }
+        self.expect(&TokenKind::Gt).map(|_| ())
+    }
+
+    fn is_split(&self) -> bool {
+        self.split_at == Some(self.pos)
     }
 
     fn parse_test(&mut self) -> Option<TestDef> {
@@ -401,23 +509,26 @@ impl<'t> Parser<'t> {
             TokenKind::Ident(s) if s == "Checked" && self.peek_nth(1) == &TokenKind::Lt => {
                 self.pos += 2;
                 let inner = self.parse_type()?;
-                self.expect(&TokenKind::Gt)?;
+                self.close_angle()?;
                 Some(Type::Checked(Box::new(inner)))
-            }
-            TokenKind::Ident(s) if self.peek_nth(1) == &TokenKind::ColonColon => {
-                self.pos += 1;
-                Some(Type::Named(self.parse_path(s)?))
             }
             TokenKind::Ident(s) => {
                 self.pos += 1;
-                match s.as_str() {
+                let scalar = match s.as_str() {
+                    _ if self.at(&TokenKind::ColonColon) => None,
                     "bool" => Some(Type::Bool),
                     "bytes" => Some(Type::Bytes),
-                    other => Some(
-                        IntType::from_name(other)
-                            .map_or_else(|| Type::Named(other.to_string()), Type::from),
-                    ),
+                    other => IntType::from_name(other).map(Type::from),
+                };
+                if scalar.is_some() {
+                    return scalar;
                 }
+                let name = self.parse_path(s)?;
+                Some(if self.at(&TokenKind::Lt) {
+                    Type::Instance(name, self.parse_const_args()?.into())
+                } else {
+                    Type::Named(name)
+                })
             }
             TokenKind::LParen => {
                 self.pos += 1;
@@ -786,6 +897,10 @@ impl<'t> Parser<'t> {
                 self.pos += 1;
                 let name = self.parse_path(name)?;
                 let span = self.span_from(start);
+                if self.eat(&TokenKind::ColonColon) {
+                    let const_args = self.parse_const_args()?;
+                    return self.parse_call(name, const_args, span);
+                }
                 match name.as_str() {
                     crate::DECLASSIFY if self.at(&TokenKind::LParen) => self.parse_declassify(span),
                     "len" if self.at(&TokenKind::LParen) => {
@@ -797,26 +912,7 @@ impl<'t> Parser<'t> {
                             span: span.merge(self.prev_span()),
                         })
                     }
-                    _ if self.at(&TokenKind::LParen) => {
-                        self.pos += 1;
-                        let mut args = Vec::new();
-                        while !self.at(&TokenKind::RParen) {
-                            if self.at(&TokenKind::Eof) {
-                                self.error_here("unexpected end of file in argument list");
-                                break;
-                            }
-                            args.push(self.parse_expr()?);
-                            if !self.eat(&TokenKind::Comma) {
-                                break;
-                            }
-                        }
-                        self.expect(&TokenKind::RParen)?;
-                        Some(Expr::Call {
-                            name,
-                            args,
-                            span: span.merge(self.prev_span()),
-                        })
-                    }
+                    _ if self.at(&TokenKind::LParen) => self.parse_call(name, Vec::new(), span),
                     _ if !self.no_struct_lit && self.at(&TokenKind::LBrace) => {
                         self.parse_struct_lit(name, span)
                     }
@@ -834,8 +930,30 @@ impl<'t> Parser<'t> {
         }
     }
 
+    fn parse_call(&mut self, name: String, const_args: Vec<Expr>, start: Span) -> Option<Expr> {
+        self.expect(&TokenKind::LParen)?;
+        let mut args = Vec::new();
+        while !self.at(&TokenKind::RParen) {
+            if self.at(&TokenKind::Eof) {
+                self.error_here("unexpected end of file in argument list");
+                break;
+            }
+            args.push(self.parse_expr()?);
+            if !self.eat(&TokenKind::Comma) {
+                break;
+            }
+        }
+        self.expect(&TokenKind::RParen)?;
+        Some(Expr::Call {
+            name,
+            const_args,
+            args,
+            span: start.merge(self.prev_span()),
+        })
+    }
+
     fn parse_path(&mut self, mut path: String) -> Option<String> {
-        while self.eat(&TokenKind::ColonColon) {
+        while self.peek_nth(1) != &TokenKind::Lt && self.eat(&TokenKind::ColonColon) {
             let segment = self.expect_ident("expected a name after `::`")?;
             path.push_str("::");
             path.push_str(&segment);
@@ -938,6 +1056,12 @@ impl<'t> Parser<'t> {
     }
 
     fn peek_nth(&self, n: usize) -> &TokenKind {
+        if n == 0 && self.is_split() {
+            return match self.tokens[self.pos].kind {
+                TokenKind::Ge => &TokenKind::Assign,
+                _ => &TokenKind::Gt,
+            };
+        }
         &self.tokens[(self.pos + n).min(self.tokens.len() - 1)].kind
     }
 
@@ -1062,9 +1186,10 @@ fn height(expr: &Expr) -> usize {
             ..
         } => height(lhs).max(height(rhs)),
         Expr::Slice { target, lo, hi, .. } => height(target).max(height(lo)).max(height(hi)),
-        Expr::Call { args, .. } | Expr::ArrayLit { elements: args, .. } => {
-            args.iter().map(height).max().unwrap_or(0)
-        }
+        Expr::Call {
+            const_args, args, ..
+        } => tallest(const_args).max(tallest(args)),
+        Expr::ArrayLit { elements, .. } => tallest(elements),
         Expr::StructLit { fields, .. } => fields.iter().map(|(_, e)| height(e)).max().unwrap_or(0),
         Expr::Int { .. }
         | Expr::Bool { .. }
@@ -1074,8 +1199,13 @@ fn height(expr: &Expr) -> usize {
     }
 }
 
+fn tallest(exprs: &[Expr]) -> usize {
+    exprs.iter().map(height).max().unwrap_or(0)
+}
+
 fn type_height(ty: &Type) -> usize {
     match ty {
+        Type::Instance(_, args) => 1 + tallest(args),
         Type::Array(elem, n) => 1 + type_height(elem).max(length_height(n)),
         Type::Checked(inner) | Type::Qualified(_, inner) => 1 + type_height(inner),
         Type::U(_) | Type::I(_) | Type::Bool | Type::Bytes | Type::Unit | Type::Named(_) => 0,
@@ -1088,6 +1218,8 @@ fn length_height(n: &Length) -> usize {
         Length::Expr(e) => height(e),
     }
 }
+
+const SUM_LEVEL: usize = 8;
 
 fn binop(kind: &TokenKind) -> Option<(usize, BinOp)> {
     use TokenKind as T;
@@ -1105,10 +1237,10 @@ fn binop(kind: &TokenKind) -> Option<(usize, BinOp)> {
         T::And => (6, BinOp::BitAnd),
         T::Shl => (7, BinOp::Shl),
         T::Shr => (7, BinOp::Shr),
-        T::Plus => (8, BinOp::Add),
-        T::Minus => (8, BinOp::Sub),
-        T::PlusPercent => (8, BinOp::WrapAdd),
-        T::MinusPercent => (8, BinOp::WrapSub),
+        T::Plus => (SUM_LEVEL, BinOp::Add),
+        T::Minus => (SUM_LEVEL, BinOp::Sub),
+        T::PlusPercent => (SUM_LEVEL, BinOp::WrapAdd),
+        T::MinusPercent => (SUM_LEVEL, BinOp::WrapSub),
         T::Star => (9, BinOp::Mul),
         T::StarPercent => (9, BinOp::WrapMul),
         T::Slash => (9, BinOp::Div),
@@ -1324,7 +1456,10 @@ mod tests {
             panic!("{:?}", f.body.stmts[0]);
         };
         assert_eq!(name, "ed::EPoint");
-        let Expr::Call { name, args, span } = &fields[0].1 else {
+        let Expr::Call {
+            name, args, span, ..
+        } = &fields[0].1
+        else {
             panic!("{fields:?}");
         };
         assert_eq!(name, "ed::fe_mul");

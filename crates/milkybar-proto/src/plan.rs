@@ -845,14 +845,14 @@ impl Check<'_> {
     }
 
     fn callee(&self, name: &str, span: Span) -> Result<&ir::FuncDef, Diagnostic> {
-        let program = &self.checked.program;
-        let Some(id) = program.funcs.iter().position(|f| f.name == name) else {
+        let typed = self.checked.program.function(name);
+        let declared = typed.and_then(|f| self.checked.declaration(f));
+        let Some((typed, declared)) = typed.zip(declared) else {
             return invalid(format!("function `{name}` does not exist"), span);
         };
-        let function = &self.checked.functions[id];
-        if !function.public && function.module != self.root {
+        if !declared.public && declared.module != self.root {
             return invalid(format!("function `{name}` is private"), span);
         }
-        Ok(&program.funcs[id])
+        Ok(typed)
     }
 }

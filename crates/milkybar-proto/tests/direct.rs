@@ -470,6 +470,7 @@ struct Pair { n: i16, on: bool }
 const LEAST: i16 = -3;
 fn small(x: u64) -> bool { assert x < 100; return true; }
 fn text() -> bytes { return b\"ab\"; }
+fn last<const L: usize>(xs: [u16; L]) -> u16 where L >= 1 { return xs[L - 1]; }
 protocol P {
     role A { secret k: u64 = 7; public p = Pair { n: LEAST, on: true }; let f: F = 250; }
     role B { secret k: u64 = 7; knows A.p; let xs: [u16; 2] = [1, 513]; let f: F = 1; }
@@ -479,7 +480,7 @@ protocol P {
     verify {
         assert A.k == B.k;
         assert small(A.x) && B.p.n == LEAST && A.p.on;
-        assert B.xs[1] == 513 && A.f + B.f == 0;
+        assert last(B.xs) == 513 && A.f + B.f == 0;
         assert text()[A.x - 9] == 97 && len(text()[1..2] + text()) == 3;
     }
 }";
@@ -507,7 +508,7 @@ fn a_global_check_reads_every_type_and_secrets_on_both_engines() {
         (
             "A.f + B.f == 0",
             "A.f == B.f",
-            "assert B.xs[1] == 513 && A.f == B.f",
+            "assert last(B.xs) == 513 && A.f == B.f",
         ),
     ] {
         let changed = SHAPES.replace(from, to);

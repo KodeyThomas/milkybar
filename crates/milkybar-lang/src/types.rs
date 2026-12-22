@@ -86,18 +86,18 @@ impl fmt::Display for Label {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub enum Type {
+pub enum Type<N = u64> {
     U(Bits),
     I(Bits),
     Bool,
     Bytes,
     Unit,
-    Array(Box<Self>, u64),
+    Array(Box<Self>, N),
     Struct(usize),
     Field(usize),
 }
 
-impl From<IntType> for Type {
+impl<N> From<IntType> for Type<N> {
     fn from(int: IntType) -> Self {
         if int.signed {
             Self::I(int.bits)
@@ -107,10 +107,13 @@ impl From<IntType> for Type {
     }
 }
 
-impl Type {
+impl<N> Type<N> {
     /// A fixed array of `len` bytes.
-    pub fn bytes(len: u64) -> Self {
-        Self::Array(Box::new(Self::U(Bits::B8)), len)
+    pub fn bytes(len: u64) -> Self
+    where
+        N: From<u64>,
+    {
+        Self::Array(Box::new(Self::U(Bits::B8)), len.into())
     }
 
     pub fn int(&self) -> Option<IntType> {
@@ -142,8 +145,8 @@ impl Type {
     }
 
     /// Whether a value of this type holds a `bytes` at any depth.
-    pub fn has_bytes(&self, structs: &[StructDef]) -> bool {
-        fn reaches(ty: &Type, structs: &[StructDef], seen: &mut Vec<usize>) -> bool {
+    pub fn has_bytes(&self, structs: &[StructDef<N>]) -> bool {
+        fn reaches<N>(ty: &Type<N>, structs: &[StructDef<N>], seen: &mut Vec<usize>) -> bool {
             match ty {
                 Type::Bytes => true,
                 Type::Array(elem, _) => reaches(elem, structs, seen),
@@ -168,7 +171,7 @@ impl Type {
     }
 }
 
-impl fmt::Display for Type {
+impl<N: fmt::Display> fmt::Display for Type<N> {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
             Self::U(b) => write!(f, "{b}"),
@@ -184,13 +187,13 @@ impl fmt::Display for Type {
 }
 
 #[derive(Debug, Clone)]
-pub struct StructDef {
+pub struct StructDef<N = u64> {
     pub name: String,
-    pub fields: Vec<(String, Type)>,
+    pub fields: Vec<(String, Type<N>)>,
     pub labels: Vec<Option<Label>>,
 }
 
-impl StructDef {
+impl<N> StructDef<N> {
     /// Whether this is the built-in `Checked<T>`, which no module can declare or construct.
     pub fn is_checked(&self) -> bool {
         self.name.starts_with("Checked<")

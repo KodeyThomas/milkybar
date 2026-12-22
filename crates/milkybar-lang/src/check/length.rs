@@ -1,9 +1,9 @@
 use std::collections::HashMap;
 
 use super::{Checker, MAX_CONST_WORDS, Scope};
-use crate::ast::{CertFactor, Expr, FuncDef, Length, Type, UnOp};
+use crate::ast::{CertFactor, Expr, FuncDef, Generics, Length, Type, UnOp};
 use crate::codes;
-use crate::constant::{self, Fault, NormalForm};
+use crate::constant::{self, Fault, NormalForm, Size};
 use crate::integer::Integer;
 use crate::ir::{self, ConstValue};
 use crate::span::{Diagnostic, Span};
@@ -12,6 +12,7 @@ use crate::u256::U256;
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub(super) enum Item {
     Struct(usize),
+    Generic(usize),
     Const(usize),
     Field(usize),
 }
@@ -23,7 +24,7 @@ enum Mark {
 }
 
 #[derive(Default)]
-struct Order {
+pub(super) struct Order {
     marks: HashMap<Item, Mark>,
     items: Vec<Item>,
 }
@@ -49,6 +50,12 @@ fn visit_type<'a>(ty: &'a Type, visit: Visit<'_, 'a>) {
         }
         Type::Checked(inner) | Type::Qualified(_, inner) => visit_type(inner, visit),
         Type::Named(name) => visit(Reference::Type(name)),
+        Type::Instance(name, args) => {
+            visit(Reference::Type(name));
+            for arg in args {
+                visit_expr(arg, visit);
+            }
+        }
         Type::U(_) | Type::I(_) | Type::Bool | Type::Bytes | Type::Unit => {}
     }
 }
@@ -81,11 +88,15 @@ fn visit_expr<'a>(e: &'a Expr, visit: Visit<'_, 'a>) {
             visit_expr(element, visit);
             visit_length(count, visit);
         }
-        Expr::Call { args: parts, .. }
-        | Expr::ArrayLit {
-            elements: parts, ..
+        Expr::Call {
+            const_args, args, ..
         } => {
-            for part in parts {
+            for part in const_args.iter().chain(args) {
+                visit_expr(part, visit);
+            }
+        }
+        Expr::ArrayLit { elements, .. } => {
+            for part in elements {
                 visit_expr(part, visit);
             }
         }
@@ -95,6 +106,24 @@ fn visit_expr<'a>(e: &'a Expr, visit: Visit<'_, 'a>) {
                 visit_expr(value, visit);
             }
         }
+    }
+}
+
+fn visit_generic<'a>(
+    generics: &'a Generics,
+    types: impl Iterator<Item = &'a Type>,
+    visit: Visit<'_, 'a>,
+) {
+    let mut visit = |reference: Reference<'a>| match reference {
+        Reference::Value(name, _) if generics.position(name).is_some() => {}
+        reference => visit(reference),
+    };
+    for predicate in &generics.predicates {
+        visit_expr(&predicate.lhs, &mut visit);
+        visit_expr(&predicate.rhs, &mut visit);
+    }
+    for ty in types {
+        visit_type(ty, &mut visit);
     }
 }
 
@@ -122,6 +151,12 @@ pub(super) fn names_in(length: &Length) -> Names<'_> {
     names
 }
 
+pub(super) fn names_in_expr(e: &Expr) -> Names<'_> {
+    let mut names = Names::new();
+    visit_expr(e, &mut |r| push_value(&mut names, r));
+    names
+}
+
 pub(super) fn names_in_type(ty: &Type) -> Names<'_> {
     let mut names = Names::new();
     visit_type(ty, &mut |r| push_value(&mut names, r));
@@ -130,6 +165,10 @@ pub(super) fn names_in_type(ty: &Type) -> Names<'_> {
 
 fn signature(f: &FuncDef) -> impl Iterator<Item = &Type> {
     f.params.iter().map(|p| &p.ty).chain([&f.ret])
+}
+
+fn article(noun: &str) -> &'static str {
+    if noun.starts_with('a') { "an" } else { "a" }
 }
 
 fn describe(value: &ConstValue) -> &'static str {
@@ -144,8 +183,8 @@ fn describe(value: &ConstValue) -> &'static str {
     }
 }
 
-impl Checker<'_> {
-    pub(super) fn constant(&self, name: &str) -> Option<&ir::ConstDef> {
+impl<'a, N: Size> Checker<'a, N> {
+    pub(super) fn constant(&self, name: &str) -> Option<&ir::ConstDef<N>> {
         if self
             .const_ids
             .get(name)
@@ -158,14 +197,21 @@ impl Checker<'_> {
 
     pub(super) fn settle_lengths(&mut self) {
         let ast = self.ast;
-        let fields = (self.struct_decls.iter())
-            .flat_map(|s| &s.fields)
-            .map(|(_, ty, _)| ty);
-        let lengths: Names = fields
-            .chain(ast.funcs.iter().flat_map(signature))
-            .flat_map(names_in_type)
-            .collect();
+        let mut lengths = Names::new();
+        for s in &self.struct_decls {
+            let types = s.fields.iter().map(|(_, ty, _)| ty);
+            visit_generic(&s.generics, types, &mut |r| push_value(&mut lengths, r));
+        }
+        for f in &ast.funcs {
+            visit_generic(&f.generics, signature(f), &mut |r| {
+                push_value(&mut lengths, r);
+            });
+        }
         let mut order = Order::default();
+        if !self.arrange_generic_structs(&mut order) {
+            self.unsettled = true;
+            return;
+        }
         for (name, span) in lengths {
             if let Some(&k) = self.const_ids.get(name)
                 && let Some(cycle) = self.arrange(Item::Const(k), &mut order)
@@ -187,6 +233,11 @@ impl Checker<'_> {
         let ast = self.ast;
         match item {
             Item::Struct(id) => self.resolve_struct(id),
+            Item::Generic(decl) => {
+                if N::SYMBOLIC {
+                    self.define_struct(decl);
+                }
+            }
             Item::Const(k) => {
                 if self.field_slots.is_some() {
                     self.visible_consts = k;
@@ -231,7 +282,7 @@ impl Checker<'_> {
         }
     }
 
-    fn arrange(&self, start: Item, order: &mut Order) -> Option<Vec<Item>> {
+    pub(super) fn arrange(&self, start: Item, order: &mut Order) -> Option<Vec<Item>> {
         if order.marks.contains_key(&start) {
             return None;
         }
@@ -253,7 +304,8 @@ impl Checker<'_> {
                     let cycle: Vec<Item> = (stack.iter().map(|(item, _)| *item))
                         .skip_while(|item| *item != next)
                         .collect();
-                    if cycle.iter().any(|item| matches!(item, Item::Const(_))) {
+                    let unbounded = |item: &Item| matches!(item, Item::Const(_) | Item::Generic(_));
+                    if cycle.iter().any(unbounded) {
                         return Some(cycle);
                     }
                 }
@@ -272,6 +324,8 @@ impl Checker<'_> {
             Reference::Type(name) => {
                 if let Some(&id) = self.struct_ids.get(name) {
                     out.push(Item::Struct(id));
+                } else if let Some(&decl) = self.generic_structs.get(name) {
+                    out.push(Item::Generic(decl));
                 } else if let Some(f) = self.ast.fields.iter().position(|f| f.name == name)
                     && match (self.field_slots, item) {
                         (None, _) => true,
@@ -285,9 +339,20 @@ impl Checker<'_> {
         };
         match item {
             Item::Struct(id) => {
-                for (_, ty, _) in &self.struct_decls[id].fields {
-                    visit_type(ty, &mut visit);
-                }
+                let s = self.struct_decls[id];
+                visit_generic(
+                    &s.generics,
+                    s.fields.iter().map(|(_, ty, _)| ty),
+                    &mut visit,
+                );
+            }
+            Item::Generic(decl) => {
+                let s = &self.ast.structs[decl];
+                visit_generic(
+                    &s.generics,
+                    s.fields.iter().map(|(_, ty, _)| ty),
+                    &mut visit,
+                );
             }
             Item::Const(k) => {
                 let c = &self.ast.consts[k];
@@ -305,8 +370,9 @@ impl Checker<'_> {
         out
     }
 
-    fn declared(&self, item: Item) -> (&str, Span) {
+    pub(super) fn declared(&self, item: Item) -> (&'a str, Span) {
         match item {
+            Item::Generic(decl) => (&self.ast.structs[decl].name, self.ast.structs[decl].span),
             Item::Struct(id) => (&self.struct_decls[id].name, self.struct_decls[id].span),
             Item::Const(k) => (&self.ast.consts[k].name, self.ast.consts[k].span),
             Item::Field(f) => (&self.ast.fields[f].name, self.ast.fields[f].span),
@@ -318,7 +384,7 @@ impl Checker<'_> {
         self.cyclic(message, cycle, span);
     }
 
-    fn cyclic(&mut self, message: String, cycle: &[Item], span: Span) {
+    pub(super) fn cyclic(&mut self, message: String, cycle: &[Item], span: Span) {
         let (first, at) = self.declared(cycle[0]);
         let mut chain: String = (cycle.iter())
             .flat_map(|item| [self.declared(*item).0, " -> "])
@@ -345,7 +411,10 @@ impl Checker<'_> {
     pub(super) fn parameter_length(&mut self, f: &FuncDef) -> bool {
         for (name, span) in signature(f).flat_map(names_in_type) {
             let item = name.rsplit("::").next().unwrap_or(name);
-            if !self.const_ids.contains_key(name) && f.params.iter().any(|p| p.name == item) {
+            if !self.const_ids.contains_key(name)
+                && f.generics.position(name).is_none()
+                && f.params.iter().any(|p| p.name == item)
+            {
                 self.not_a_constant(name, "a parameter", span);
                 self.unsettled = true;
                 return true;
@@ -354,7 +423,7 @@ impl Checker<'_> {
         false
     }
 
-    pub(super) fn constant_lengths(&mut self, names: Names<'_>, scope: &Scope) -> Option<()> {
+    pub(super) fn constant_lengths(&mut self, names: Names<'_>, scope: &Scope<N>) -> Option<()> {
         for (name, span) in names {
             if let Some(frame) = scope.frames.iter().rposition(|f| f.contains_key(name)) {
                 let kind = if frame == 0 {
@@ -372,9 +441,16 @@ impl Checker<'_> {
         Some(())
     }
 
-    pub(super) fn length(&mut self, length: &Length) -> Option<u64> {
+    pub(super) fn constant_form(&mut self, e: &Expr, what: &str) -> Option<NormalForm> {
+        for (name, span) in names_in_expr(e) {
+            self.length_name(name, what, span)?;
+        }
+        self.exact_form(e, what)
+    }
+
+    pub(super) fn length(&mut self, length: &Length) -> Option<N> {
         let e = match length {
-            Length::Literal(n) => return Some(*n),
+            Length::Literal(n) => return Some((*n).into()),
             Length::Expr(e) => e,
         };
         let n = self.eval_length(e, names_in(length));
@@ -391,13 +467,20 @@ impl Checker<'_> {
         n
     }
 
-    fn eval_length(&mut self, e: &Expr, names: Names<'_>) -> Option<u64> {
-        for (name, span) in names {
-            self.length_name(name, span)?;
-        }
+    fn eval_length(&mut self, e: &Expr, names: Names<'_>) -> Option<N> {
         const WHAT: &str = "array length";
-        if matches!(e, Expr::Int { ty: None, .. }) || constant::uses_size_function(e) {
-            return self.exact_size(e, WHAT);
+        let mut is_generic = false;
+        for (name, span) in names {
+            self.length_name(name, WHAT, span)?;
+            is_generic |= self.binding(name).is_some();
+        }
+        if is_generic || matches!(e, Expr::Int { ty: None, .. }) || constant::uses_size_function(e)
+        {
+            let form = self.exact_form(e, WHAT)?;
+            return match form.number() {
+                Some(n) => self.size(&n, WHAT, e.span()).map(N::from),
+                None => N::from_form(form),
+            };
         }
         if matches!(e, Expr::Unary { op: UnOp::Neg, .. }) {
             self.errors.push(Diagnostic::error(
@@ -408,7 +491,7 @@ impl Checker<'_> {
             return None;
         }
         let n = self.integer(e, WHAT)?;
-        self.size(&n.into(), WHAT, e.span())
+        self.size(&n.into(), WHAT, e.span()).map(N::from)
     }
 
     fn integer(&mut self, e: &Expr, what: &str) -> Option<U256> {
@@ -428,22 +511,25 @@ impl Checker<'_> {
     }
 
     pub(super) fn exact_size(&mut self, e: &Expr, what: &str) -> Option<u64> {
-        let form = constant::normalize(e, &mut |leaf| match leaf {
+        let n = self.exact_form(e, what)?.number()?;
+        self.size(&n, what, e.span())
+    }
+
+    fn exact_form(&mut self, e: &Expr, what: &str) -> Option<NormalForm> {
+        constant::normalize(e, &mut |leaf| match leaf {
             Expr::Int {
                 value, ty: None, ..
             } => Ok((*value).into()),
-            _ => self.integer(leaf, what).map(NormalForm::from).ok_or(None),
-        });
-        match form {
-            Ok(form) => self.size(&form.number()?, what, e.span()),
-            Err(fault) => {
-                self.errors.extend(fault.as_ref().map(Fault::diagnostic));
-                None
+            Expr::Local { name, .. } if self.binding(name).is_some() => {
+                self.binding_form(name).ok_or(None)
             }
-        }
+            _ => self.integer(leaf, what).map(NormalForm::from).ok_or(None),
+        })
+        .map_err(|fault| self.errors.extend(fault.as_ref().map(Fault::diagnostic)))
+        .ok()
     }
 
-    fn size(&mut self, n: &Integer, what: &str, span: Span) -> Option<u64> {
+    pub(super) fn size(&mut self, n: &Integer, what: &str, span: Span) -> Option<u64> {
         let size = n.to_u64();
         if size.is_none() {
             self.errors.push(
@@ -458,8 +544,8 @@ impl Checker<'_> {
         size
     }
 
-    fn length_name(&mut self, name: &str, span: Span) -> Option<()> {
-        if self.constant(name).is_some() {
+    fn length_name(&mut self, name: &str, what: &str, span: Span) -> Option<()> {
+        if self.binding(name).is_some() || self.constant(name).is_some() {
             return Some(());
         }
         if let Some(&k) = self.const_ids.get(name) {
@@ -471,14 +557,16 @@ impl Checker<'_> {
         }
         let kind = if self.ast.funcs.iter().any(|f| f.name == name) {
             "a function"
-        } else if self.struct_ids.contains_key(name) {
+        } else if self.struct_ids.contains_key(name) || self.generic_structs.contains_key(name) {
             "a struct"
+        } else if name == "bool" || crate::IntType::from_name(name).is_some() {
+            "a type"
         } else if self.field_ids.contains_key(name) {
             "a field type"
         } else {
             self.errors.push(Diagnostic::error(
                 codes::UNKNOWN_NAME,
-                format!("unknown constant `{name}` in an array length"),
+                format!("unknown constant `{name}` in {} {what}", article(what)),
                 span,
             ));
             return None;
