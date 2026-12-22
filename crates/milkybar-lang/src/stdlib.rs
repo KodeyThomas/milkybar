@@ -2,68 +2,7 @@ use std::ops::Range;
 
 use crate::token::TokenKind;
 
-pub const FILES: &[(&str, &str)] = &[
-    ("bip340.mb", include_str!("../../../lib/lang/bip340.mb")),
-    (
-        "chacha20_poly1305.mb",
-        include_str!("../../../lib/lang/chacha20_poly1305.mb"),
-    ),
-    (
-        "dhkem_x25519_hkdf_sha256.mb",
-        include_str!("../../../lib/lang/dhkem_x25519_hkdf_sha256.mb"),
-    ),
-    (
-        "ecdh_secp256k1.mb",
-        include_str!("../../../lib/lang/ecdh_secp256k1.mb"),
-    ),
-    (
-        "ecdsa_secp256k1.mb",
-        include_str!("../../../lib/lang/ecdsa_secp256k1.mb"),
-    ),
-    ("ed25519.mb", include_str!("../../../lib/lang/ed25519.mb")),
-    (
-        "ed25519_sig.mb",
-        include_str!("../../../lib/lang/ed25519_sig.mb"),
-    ),
-    (
-        "hkdf_sha256.mb",
-        include_str!("../../../lib/lang/hkdf_sha256.mb"),
-    ),
-    (
-        "hmac_sha256.mb",
-        include_str!("../../../lib/lang/hmac_sha256.mb"),
-    ),
-    ("keccak.mb", include_str!("../../../lib/lang/keccak.mb")),
-    (
-        "mb_ristretto255.mb",
-        include_str!("../../../lib/lang/mb_ristretto255.mb"),
-    ),
-    (
-        "mb_secp256k1.mb",
-        include_str!("../../../lib/lang/mb_secp256k1.mb"),
-    ),
-    ("mb_wire.mb", include_str!("../../../lib/lang/mb_wire.mb")),
-    (
-        "mbs_bip340.mb",
-        include_str!("../../../lib/lang/mbs_bip340.mb"),
-    ),
-    (
-        "mbs_ed25519.mb",
-        include_str!("../../../lib/lang/mbs_ed25519.mb"),
-    ),
-    ("prims.mb", include_str!("../../../lib/lang/prims.mb")),
-    (
-        "ristretto255.mb",
-        include_str!("../../../lib/lang/ristretto255.mb"),
-    ),
-    (
-        "secp256k1.mb",
-        include_str!("../../../lib/lang/secp256k1.mb"),
-    ),
-    ("sha256.mb", include_str!("../../../lib/lang/sha256.mb")),
-    ("sha512.mb", include_str!("../../../lib/lang/sha512.mb")),
-    ("x25519.mb", include_str!("../../../lib/lang/x25519.mb")),
-];
+pub const FILES: &[(&str, &str)] = include!(concat!(env!("OUT_DIR"), "/stdlib.rs"));
 
 pub fn file(name: &str) -> Option<&'static str> {
     FILES
@@ -151,19 +90,6 @@ fn qualifiers(text: &str) -> Vec<Range<usize>> {
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    #[test]
-    fn table_lists_every_library() {
-        let dir = concat!(env!("CARGO_MANIFEST_DIR"), "/../../lib/lang");
-        let mut on_disk: Vec<String> = std::fs::read_dir(dir)
-            .unwrap()
-            .map(|e| e.unwrap().file_name().into_string().unwrap())
-            .filter(|f| f.ends_with(".mb"))
-            .collect();
-        on_disk.sort();
-        let listed: Vec<&str> = FILES.iter().map(|(n, _)| *n).collect();
-        assert_eq!(on_disk, listed);
-    }
 
     #[test]
     fn import_closure_and_unimported() {

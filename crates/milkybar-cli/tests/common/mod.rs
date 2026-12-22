@@ -11,6 +11,35 @@ pub fn repo_root() -> PathBuf {
 }
 
 #[allow(dead_code)]
+pub fn discover(root: &Path) -> Vec<String> {
+    let mut found = Vec::new();
+    let mut stack = vec![root.join("examples")];
+    while let Some(dir) = stack.pop() {
+        let mut entries: Vec<PathBuf> = std::fs::read_dir(&dir)
+            .expect("read example directory")
+            .map(|entry| entry.expect("read example directory entry").path())
+            .collect();
+        entries.sort();
+        for path in entries {
+            if path.is_dir() {
+                stack.push(path);
+            } else if path.extension().is_some_and(|ext| ext == "mb") {
+                let relative = path.strip_prefix(root).expect("example under root");
+                found.push(
+                    relative
+                        .components()
+                        .map(|part| part.as_os_str().to_string_lossy().into_owned())
+                        .collect::<Vec<_>>()
+                        .join("/"),
+                );
+            }
+        }
+    }
+    found.sort();
+    found
+}
+
+#[allow(dead_code)]
 pub fn run_in(dir: &Path, args: &[&str]) -> Output {
     Command::new(env!("CARGO_BIN_EXE_milkybar"))
         .current_dir(dir)

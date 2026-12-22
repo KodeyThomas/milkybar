@@ -2,7 +2,7 @@
 
 Library code in the implementation subset. Every library imports what it uses (WS17 M7(b)–(d)): `ed25519.mb` and `secp256k1.mb` import `prims.mb`, whose field and curve precompiles they call, `ristretto255.mb` imports `ed25519.mb`, `ed25519_sig.mb` imports `ed25519.mb` and `sha512.mb`, `ecdsa_secp256k1.mb` and `bip340.mb` import `secp256k1.mb` and `sha256.mb`, `ecdh_secp256k1.mb` imports `secp256k1.mb`, and the protocol adapters import their curve library, the hashes they use and `mb_wire.mb` (`mb_ristretto255.mb` also `ristretto255.mb`). A program uses them the same way, `import "std/ed25519.mb" as ed;` and `ed::emul(k, ed::B)`. The hashes, `prims.mb` and `mb_wire.mb` import nothing. Every item that another file, generated protocol code or a vector suite uses is `pub` (WS17 M7(a), `crates/milkybar-lang/README.md`); the rest is private to its file. `pub` changes nothing in a bundle, and it lets a root import the file.
 
-`milkybar_lang::stdlib` embeds every `.mb` file here (a test checks that its table lists exactly this directory). Generated protocol code imports its group's adapter as `g` and its curve library (`crates/milkybar-proto/README.md`).
+`milkybar_lang::stdlib` embeds the modules listed in `manifest.txt` (a test checks that it lists every `.mb` file here); "Adding a module" below explains how to extend it. Generated protocol code imports its group's adapter as `g` and its curve library (`crates/milkybar-proto/README.md`).
 
 The adapters `mb_ristretto255.mb` (the legacy `milkybar-v1` profile) and `mb_secp256k1.mb` (`Secp256k1 encoding sec1_compressed hash sha256`, the `milkybar-v2` domain) reproduce the protocol runtime byte for byte, and define the same names: `mb_hash_bytes`/`mb_hash_scalar` (`hash`/`hash_scalar`; the payload is the concatenation of `mb_item_scalar`/`mbg_item_point` and `mb_wire.mb`'s `mb_item_bytes` in argument order), `mb_scalar_from_wide` (`random(Scalar)`) and `mb_scalar_decode` (canonical scalars), over the group-specific names below. `mb_wire.mb` holds the group-independent framing (`mb_le`, `mb_bytes32`, `mb_item`, `mb_id`, `mb_item_bytes`); WS17 M7(d) split it from `mb_protocol.mb`, whose cycle with the adapters had kept them in one bundle. The group-specific names:
 
@@ -30,6 +30,22 @@ The hash libraries need no `prims.mb`: each names its own compression as a prim,
 Fallible operations return a struct with an `ok` flag. Each file has standalone self-tests (`milkybar lang run lib/lang/sha256.mb`; signature files need raised `--fuel`/`--mem`).
 
 `scripts/check-lang-libs.sh [--public] [--tier-a] [--negative]` checks `keccak`, `secp256k1`, `ed25519`, `ristretto255` and both protocol adapters (the `mb_protocol` suites) against the conformance vectors (RFC 9496 appendix A included; the `mb_protocol` and `mb_protocol_secp256k1` vectors come from running the protocol runtime); `scripts/check-lang-signatures.py [--tier-b]` checks the signature libraries. `scripts/check-lower-libs.sh` runs every library through the bytecode compiler against the interpreter.
+
+## Adding a module
+
+No Rust file changes.
+
+1. Write the source file in this directory or a subdirectory. Mark what other files use `pub`, and import other library modules relative to the import path from step 2 (`"../sha256.mb"` from `std/collections/count.mb`).
+2. Add a line to `manifest.txt`: the path programs import, then the source file relative to this directory.
+
+   ```text
+   std/collections/count.mb          collections/count.mb
+   ```
+
+   Both paths use `/`, end in `.mb` and contain no `.` or `..` segment. The build fails, naming the line, if an import path is listed twice, a path leaves this directory or the source file does not exist. Moving a file changes only the second column, so its imports keep working.
+3. Document the module in this file: its exported signatures, what it rejects and any resource limits.
+4. Put `test` blocks in the source file, covering accepted and rejected inputs, and run them with `milkybar lang run lib/lang/FILE.mb`. For a file directly in this directory, `scripts/check-lower-libs.sh` also compares the interpreter with the VM and pins each test's gas in `test-gas-isa2.txt`; add the new lines with `MILKYBAR_BLESS=1`.
+5. Run `cargo test -p milkybar-lang --test stdlib_manifest`. It fails if a `.mb` file here is missing from the manifest.
 
 ## Integer semantics
 

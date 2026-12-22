@@ -20,13 +20,13 @@ This is the reference for implementing the unified language. It defines what a p
 
 ## Status
 
-**S1.** A rule identifier such as **N3** is stable within this draft series. A requirement applies to conforming implementations of its scope. Examples illustrate rules. If a planning document and this draft disagree about future language behaviour, follow the numbered rule and flag the discrepancy. Existing compatibility tests continue to govern legacy behaviour. Do not change them to match a proposal.
+**S1.** A rule identifier such as **N3** is stable within this draft series. A requirement applies to conforming implementations of its scope. Examples illustrate rules. If a planning document and this draft disagree about future language behaviour, follow the numbered rule and flag the discrepancy. Until a legacy root is converted, its existing tests govern its behaviour. Do not change them to match a proposal. A converted root keeps its meaning, as defined in the Legacy row.
 
 | Scope | Contract |
 |---|---|
 | **Preview** | Minimum interoperable subset for P10. The grammar and Approval cases below define the required surface. |
 | **Target** | Additional semantics of the future language. A preview may report these features as unsupported. |
-| **Legacy** | Existing protocol-only and implementation-only programs retain their accepted forms, diagnostics, observable behaviour and limitations on their existing paths. |
+| **Legacy** | Existing protocol-only and implementation-only syntax, accepted only until its roots are [converted](01c-legacy-retirement.md). Its accepted forms, output bytes, gas and artifact identities are not guaranteed. A converted root is accepted or rejected for the same reason, with the same secrecy result, run outcome, delivered values and verdicts. |
 | **Excluded** | Outside this language version. Do not silently substitute an approximation or a backend-specific extension. |
 
 **S2.** Unmarked rules apply to Preview and Target wherever the construct exists. Feature availability is separate from program validity. An implementation must distinguish invalid source, unsupported features, profile limits and an incomplete check. It must never silently discard an item, property, role, effect or goal.

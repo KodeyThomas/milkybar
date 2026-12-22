@@ -1,0 +1,40 @@
+struct Receipt { number: u16, paid: bool }
+struct Order { items: [u32; 3], receipt: Receipt }
+
+fn total(items: [u32; 3]) -> u32 {
+    return items[0] + items[1] + items[2];
+}
+
+fn settled(order: Order, limit: u32) -> bool {
+    return order.receipt.paid && total(order.items) <= limit;
+}
+
+protocol Checkout {
+    role Customer {}
+    role Shop {}
+
+    step buy {
+        Customer {
+            let receipt = Receipt { number: 258, paid: true };
+            let order = Order { items: [500, 250, 125], receipt: receipt };
+        }
+        Customer -> Shop: order;
+        Shop {
+            let ok = settled(order, 1000);
+            let stamped = Receipt { number: order.receipt.number + 1, paid: ok };
+        }
+        Shop -> Customer: stamped;
+    }
+
+    verify Shop { assert ok; }
+    verify Customer {
+        assert stamped.number == receipt.number + 1;
+        assert stamped.paid;
+    }
+}
+
+test "an order is settled within its limit" {
+    let order = Order { items: [1, 2, 3], receipt: Receipt { number: 7, paid: true } };
+    assert settled(order, 6);
+    assert !settled(order, 5);
+}

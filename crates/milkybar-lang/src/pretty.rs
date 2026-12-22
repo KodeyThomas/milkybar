@@ -98,6 +98,15 @@ pub fn pretty_expr(p: &ir::Program, e: &ir::Expr) -> String {
     .expr(e)
 }
 
+pub fn pretty_type(p: &ir::Program, t: &Type) -> String {
+    match t {
+        Type::Struct(id) => p.structs[*id].name.clone(),
+        Type::Field(id) => p.fields[*id].name.clone(),
+        Type::Array(elem, n) => format!("[{}; {n}]", pretty_type(p, elem)),
+        other => other.to_string(),
+    }
+}
+
 fn const_str(v: &ConstValue, ty: &Type, structs: &[ir::StructDef]) -> String {
     match (v, ty) {
         (ConstValue::Int(x, _) | ConstValue::Field(x, _), _) => x.to_hex(),

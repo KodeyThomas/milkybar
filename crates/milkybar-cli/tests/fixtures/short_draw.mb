@@ -1,0 +1,12 @@
+protocol A {
+    group G = Ristretto255 encoding ristretto255 hash sha256;
+    role A {
+        secret b = random(Bytes<1>);
+        secret x = hash_scalar("k", b);
+        public X = x * G;
+    }
+    role B { knows A.X; }
+    step x { A { let r = random(Scalar); } A -> B: r; }
+    verify B { assert r == r; }
+    goal secrecy A.x;
+}

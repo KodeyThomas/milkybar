@@ -5,7 +5,8 @@ use milkybar_lang::value::Value;
 use milkybar_lang::{InterpOptions, SourceMap, Type, U256};
 use milkybar_lower::{
     ArgLayout, ArgSpec, CompiledTestOutcome, DifferentialVerdict, EntryShape, InterpTestOutcome,
-    LowerError, LowerErrorKind, Lowered, Manifest, RejectTag, ResultLayout, run_tests_differential,
+    LowerError, LowerErrorKind, Lowered, Manifest, RejectTag, ResultLayout, ceil_words,
+    run_tests_differential,
 };
 use milkybar_vm::outcome::TrapKind as VmTrapKind;
 use milkybar_vm::{Outcome as VmOutcome, Profile};
@@ -250,7 +251,7 @@ pub(crate) fn parse_arg(spec: &ArgSpec, raw: &str) -> Result<Value, String> {
             },
             Type::U(bits) => {
                 let value = parse_int(raw, &what)?;
-                if value.truncate(bits.width()) != value {
+                if !bits.contains(value) {
                     return Err(format!("{what}: value does not fit `{}`", bits.name()));
                 }
                 Ok(Value::Int(value))
@@ -274,7 +275,7 @@ pub(crate) fn parse_arg(spec: &ArgSpec, raw: &str) -> Result<Value, String> {
         }
         ArgLayout::Bytes { message_words } => {
             let bytes = parse_hex_bytes(raw, &what)?;
-            let words = bytes.len().div_ceil(32) as u64;
+            let words = ceil_words(bytes.len() as u64);
             if words != *message_words {
                 return Err(format!(
                     "{what}: {} byte(s) need {words} message word(s), but the declared shape has {message_words}",

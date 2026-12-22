@@ -20,24 +20,24 @@ Open P1 and P2 independently. P1 captures the current behaviour before touching 
 | P8 | Lowering | P7 | [Direct lowering](09c-lowering.md) for the first fixture, VM and interpreter agree |
 | P9 | CLI | P2, P8 | [Preview commands](09d-cli.md) check, test, build and run both versions of Approval |
 | P10 | Integration | P9 | [Preview gate](10-release.md) passes on a fresh checkout with legacy commands unchanged |
-| P11 | Types and lowering | P9 | [Existing language types](07-types.md) in functions, roles and messages, one family per change: integers, then arrays and structures, then fields. [Wire bytes](SPEC.md#message-and-storage-lifetimes), rejections and traps agree on the VM and interpreter, legacy output unchanged. Fields in messages need an approved encoding first |
+| P11 | Types and lowering | P9 | [Existing language types](07-types.md) in functions, roles and messages, one family per change: integers, then arrays and structures, then fields in their canonical encoding. [Wire bytes](SPEC.md#message-and-storage-lifetimes), rejections and traps agree on the VM and interpreter, legacy output unchanged |
 
 ## Parallel work and later releases
 
 | Track | Start after | Finish condition |
 |---|---|---|
 | Performance | P1 | [Compiler work counts](01b-scaling.md) and reproducible benchmark report |
-| Compatibility | P8 | Translate remaining legacy forms one family per change. Compare every covered root before routing it through the new frontend. |
+| Legacy retirement | P11 | [One feature family per change](01c-legacy-retirement.md). Convert the examples each family unlocks, keep their meaning and verdicts, then delete the old frontends. |
 | Mathematics | P10, P11 | [Static generics](02-algebra.md), then [library extensions](08-library.md). Develop [numeric layout](02a-numbers.md) independently. |
 | Specifications | P10, P11 | [Bounded functional properties](02b-properties.md) report precise coverage and failures |
 | Protocol authoring | P10, P11 | [Distinct types and variants](07-types.md), then [events and composition](06-transitions.md) |
-| Default switch | Preview plus full compatibility and performance gates | [Release checklist](10-release.md) signed off with a tested fallback |
+| Default switch | Legacy retirement and performance gates | [Release checklist](10-release.md) signed off |
 
 ## How to back out
 
-During development, keep the new frontend selectable in the integration harness. Compare it with the old path on the same inputs and report mismatches. Never retry rejected input through a less strict path. Select the frontend once per invocation.
+Until the default switch, `--unified` selects the new frontend once per invocation. Never retry rejected input through the other one. A converted example is [compared](01c-legacy-retirement.md#convert-an-example) with its old version for as long as the old frontend exists.
 
-At preview, retain an explicit opt-in for new commands or mixed roots. If a regression appears, revert the routing change for legacy roots, keep new syntax explicitly unavailable where necessary and preserve the failing fixture. Leave previously written artifacts readable. Remove legacy internals only in a subsequent change after callers have migrated.
+If a converted example loses its meaning or a verdict gets weaker, revert its conversion, keep the failing pair as a test and report the construct as unsupported until it is fixed. Delete old internals in a separate change, after everything that uses them has moved, so that a revert restores them whole. After the switch, the way back is to revert the change. No old path is kept as a fallback.
 
 ## Review discipline
 

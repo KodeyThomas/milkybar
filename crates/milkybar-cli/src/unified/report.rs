@@ -206,6 +206,27 @@ impl Report {
         }
     }
 
+    pub fn unchecked(&self, property: &str, reason: &str) {
+        if self.json {
+            println!(
+                "{}",
+                Json::obj([
+                    ("v", 2.into()),
+                    ("kind", "property".into()),
+                    ("name", property.into()),
+                    ("mode", "enumerate".into()),
+                    ("outcome", "unchecked".into()),
+                    ("attempted", "0".into()),
+                    ("excluded", "0".into()),
+                    ("completed", "0".into()),
+                    ("contracts", Json::Bool(false)),
+                    ("reason", reason.into()),
+                ])
+            );
+        }
+        self.progress(format!("unchecked: property {property} ({reason})"));
+    }
+
     pub fn finish(mut self) -> i32 {
         if let Some((stopped, _)) = self.stopped {
             while let Some(&stage) = self.stages.as_slice().first() {

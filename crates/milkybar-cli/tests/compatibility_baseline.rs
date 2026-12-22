@@ -10,7 +10,7 @@ use std::process::{Command, Output};
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::mpsc;
 
-use common::{repo_root, temp_path};
+use common::{discover, repo_root, temp_path};
 use json::Json;
 
 const SEED: &str = "0x000102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f";
@@ -1599,6 +1599,15 @@ static PROTOCOL_EXPECTED: &[ProtocolExpect] = &[
         run: RunExpect::Rejected(("M0101", 1, 1)),
     },
     ProtocolExpect {
+        path: "examples/unified/checkout.mb",
+        check: CheckExpect::Rejected {
+            errors: &[("M0004", 9, 31), ("M0004", 9, 32), ("M0004", 39, 12)],
+            warnings: &[],
+        },
+        compile: CompileExpect::Rejected(("M0004", 9, 31)),
+        run: RunExpect::Rejected(("M0004", 9, 31)),
+    },
+    ProtocolExpect {
         path: "examples/unified/rules.mb",
         check: CheckExpect::Rejected {
             errors: &[("M0101", 1, 1)],
@@ -1922,34 +1931,6 @@ fn observe_lang(path: &str) -> LangObserved {
         check: observe_check(&["lang", "check", path, "--json"]),
         test: observe_lang_test(path),
     }
-}
-
-fn discover(root: &Path) -> Vec<String> {
-    let mut found = Vec::new();
-    let mut stack = vec![root.join("examples")];
-    while let Some(dir) = stack.pop() {
-        let mut entries: Vec<PathBuf> = fs::read_dir(&dir)
-            .expect("read example directory")
-            .map(|entry| entry.expect("read example directory entry").path())
-            .collect();
-        entries.sort();
-        for path in entries {
-            if path.is_dir() {
-                stack.push(path);
-            } else if path.extension().is_some_and(|ext| ext == "mb") {
-                let relative = path.strip_prefix(root).expect("example under root");
-                found.push(
-                    relative
-                        .components()
-                        .map(|part| part.as_os_str().to_string_lossy().into_owned())
-                        .collect::<Vec<_>>()
-                        .join("/"),
-                );
-            }
-        }
-    }
-    found.sort();
-    found
 }
 
 fn inventory_mismatches(discovered: &[String], expected: &[&str]) -> Vec<String> {

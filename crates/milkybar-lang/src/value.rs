@@ -12,11 +12,15 @@ pub enum Value {
     Struct(Vec<Self>),
 }
 
+pub(crate) fn bytes_words(len: usize) -> u64 {
+    1 + len.div_ceil(32) as u64
+}
+
 impl Value {
     pub fn words(&self) -> u64 {
         match self {
             Self::Int(_) | Self::Bool(_) | Self::Unit => 1,
-            Self::Bytes(b) => 1 + b.len().div_ceil(32) as u64,
+            Self::Bytes(b) => bytes_words(b.len()),
             Self::Array(items) => 1 + items.iter().map(Self::words).sum::<u64>(),
             Self::Struct(fields) => 1 + fields.iter().map(Self::words).sum::<u64>(),
         }
