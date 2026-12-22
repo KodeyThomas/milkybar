@@ -303,11 +303,11 @@ impl Checker<'_> {
     }
 
     fn describe(&self, obs: Obs) -> String {
+        let func = function_at(self.lowered, obs.pc()).unwrap_or("<unknown>");
         let Some(span) = self.lowered.span_at(obs.pc()) else {
-            return format!("{obs:?}");
+            return format!("{obs:?} in {func}");
         };
         let site = crate::root::site(self.sources, span);
-        let func = function_at(self.lowered, obs.pc()).unwrap_or("<unknown>");
         format!(
             "{obs:?} in {func} at line {}: {}",
             site.line(),

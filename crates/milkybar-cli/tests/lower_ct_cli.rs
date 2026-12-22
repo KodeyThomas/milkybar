@@ -173,6 +173,12 @@ fn wide_samples_are_written_in_decimal() {
     let samples = format!("secret s = 0 (sample 0) vs {most} (sample 1)");
     assert!(out.contains(&samples), "{out}");
     assert!(out.contains("in f at line 2: if s == 0"), "{out}");
+
+    let order = "fn f(s: UInt<512>, p: UInt<512>) -> bool {\n    return s < p;\n}\n";
+    let args = ["--secret-arg", "s", "--arg", "p=7"];
+    let (code, out) = ct_text("wide-order", order, &args);
+    assert_eq!(code, 2, "{out}");
+    assert!(out.contains("in std/runtime/uint2.mb::less\n"), "{out}");
 }
 
 #[test]
