@@ -1,15 +1,20 @@
-fixture     frontend  size  line-tables  reachability-traversals  files  generated-bytes  sidecar-bytes  map-bytes  artifact-bytes  total-bytes
-steps       legacy    5     2            10                       16     6562             3871           2911       7037            35055
-steps       legacy    10    2            20                       26     13849            7849           5813       16074           71281
-steps       legacy    20    2            40                       46     33824            15789          12155      38464           154192
-steps       legacy    40    2            80                       86     94297            31669          25143      102116          359824
-steps       unified   5     2            10                       17     0                3811           1792       3549            25045
-steps       unified   10    2            20                       27     0                7729           3422       7898            48137
-steps       unified   20    2            40                       47     0                15549          6721       17908           95847
-steps       unified   40    2            80                       87     0                31189          14315      44800           199133
-assertions  legacy    100   0            100                      0      0                0              0          0               0
-assertions  legacy    400   0            400                      0      0                0              0          0               0
-assertions  legacy    1600  0            1600                     0      0                0              0          0               0
-assertions  unified   100   0            100                      0      0                0              0          0               0
-assertions  unified   400   0            400                      0      0                0              0          0               0
-assertions  unified   1600  0            1600                     0      0                0              0          0               0
+fixture     frontend  size  line-tables  reachability-traversals  primitive-scans  artifact-passes  files  generated-bytes  sidecar-bytes  map-bytes  artifact-bytes  total-bytes
+steps       legacy    5     2            10                       2                22               16     6562             3871           2911       7037            35055
+steps       legacy    10    2            20                       2                42               26     13849            7849           5813       16074           71281
+steps       legacy    20    2            40                       2                82               46     33824            15789          12155      38464           154192
+steps       legacy    40    2            80                       2                162              86     94297            31669          25143      102116          359824
+steps       legacy    80    2            160                      2                322              166    296857           63549          53706      302308          928656
+steps       unified   5     2            10                       2                42               17     0                3811           1792       3549            25045
+steps       unified   10    2            20                       2                82               27     0                7729           3422       7898            48137
+steps       unified   20    2            40                       2                162              47     0                15549          6721       17908           95847
+steps       unified   40    2            80                       2                322              87     0                31189          14315      44800           199133
+steps       unified   80    2            160                      2                642              167    0                62589          29365      123472          430815
+assertions  legacy    100   0            100                      100              200              0      0                0              0          0               0
+assertions  legacy    400   0            400                      400              800              0      0                0              0          0               0
+assertions  legacy    1600  0            1600                     1600             3200             0      0                0              0          0               0
+assertions  unified   100   0            100                      100              300              0      0                0              0          0               0
+assertions  unified   400   0            400                      400              1200             0      0                0              0          0               0
+assertions  unified   1600  0            1600                     1600             4800             0      0                0              0          0               0
+functions   unified   100   0            200                      200              800              0      0                0              0          0               0
+functions   unified   400   0            800                      800              3200             0      0                0              0          0               0
+functions   unified   1600  0            3200                     3200             12800            0      0                0              0          0               0

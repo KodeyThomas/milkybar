@@ -2546,21 +2546,36 @@ fn timing_reports_phases_and_work_counts_only_when_requested() {
             .collect()
     };
     let build = "build approval.mb --unified --out out";
-    let counts = ["count line-tables 2", "count reachability-traversals 3"];
+    let counts = [
+        "count line-tables 2",
+        "count reachability-traversals 3",
+        "count primitive-scans 2",
+        "count artifact-passes 15",
+    ];
     assert_eq!(
         reported(build, "1"),
         [&["check", "analyse", "lower", "emit"][..], &counts].concat()
     );
     assert_eq!(reported(build, "0"), Vec::<String>::new());
 
-    let counts = ["count line-tables 0", "count reachability-traversals 1"];
+    let counts = [
+        "count line-tables 0",
+        "count reachability-traversals 1",
+        "count primitive-scans 1",
+        "count artifact-passes 4",
+    ];
     assert_eq!(
         reported("test approval.mb --unified", "1"),
         [&["check", "analyse", "lower", "execute"][..], &counts].concat()
     );
 
     ws.write("broken.mb", "fn");
-    let counts = ["count line-tables 0", "count reachability-traversals 0"];
+    let counts = [
+        "count line-tables 0",
+        "count reachability-traversals 0",
+        "count primitive-scans 0",
+        "count artifact-passes 0",
+    ];
     assert_eq!(
         reported("build broken.mb --unified --out broken", "1"),
         [&["check"][..], &counts].concat()

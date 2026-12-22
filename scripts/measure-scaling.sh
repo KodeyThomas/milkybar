@@ -5,8 +5,8 @@
 # requires repeated runs to agree byte for byte, and exits 1 on any difference. --bless records the
 # current figures instead; explain the change in its review.
 #
-# Usage: scripts/measure-scaling.sh [--steps "5 10 20 40"] [--assertions "100 400 1600"]
-#        [--runs 5] [--warmup 1] [--bin PATH] [--out FILE]
+# Usage: scripts/measure-scaling.sh [--steps "5 10 20 40 80"] [--assertions "100 400 1600"]
+#        [--functions "100 400 1600"] [--runs 5] [--warmup 1] [--bin PATH] [--out FILE]
 #        | [--bin PATH] [--baseline FILE] --check | --bless
 # Environment: MILKYBAR_BIN, MILKYBAR_SCALING_STEPS, MILKYBAR_SCALING_RUNS,
 # MILKYBAR_SCALING_WARMUP. Builds nothing; run cargo build --release first.
@@ -16,10 +16,11 @@ export LC_ALL=C
 cd "$(dirname "${BASH_SOURCE[0]}")/.."
 
 bin=${MILKYBAR_BIN:-target/release/milkybar}
-steps=${MILKYBAR_SCALING_STEPS:-"5 10 20 40"}
+steps=${MILKYBAR_SCALING_STEPS:-"5 10 20 40 80"}
 runs=${MILKYBAR_SCALING_RUNS:-5}
 warmup=${MILKYBAR_SCALING_WARMUP:-1}
 assertions="100 400 1600"
+functions="100 400 1600"
 baseline=scripts/scaling-baseline.txt
 out_file=
 mode=report
@@ -34,6 +35,11 @@ while [ $# -gt 0 ]; do
     --assertions)
         [ $# -ge 2 ] || { echo "usage: --assertions needs a list" >&2; exit 2; }
         assertions=$2
+        shift 2
+        ;;
+    --functions)
+        [ $# -ge 2 ] || { echo "usage: --functions needs a list" >&2; exit 2; }
+        functions=$2
         shift 2
         ;;
     --baseline)
@@ -66,7 +72,7 @@ while [ $# -gt 0 ]; do
         shift
         ;;
     *)
-        echo "usage: $0 [--steps ...] [--assertions ...] [--runs N] [--warmup N] [--bin PATH] [--out FILE] | [--baseline FILE] --check | --bless" >&2
+        echo "usage: $0 [--steps ...] [--assertions ...] [--functions ...] [--runs N] [--warmup N] [--bin PATH] [--out FILE] | [--baseline FILE] --check | --bless" >&2
         exit 2
         ;;
     esac
@@ -91,7 +97,7 @@ fi
 tmp=$(mktemp -d)
 trap 'rm -rf "$tmp"' EXIT
 
-python3 - "$bin" "$tmp" "$mode" "$baseline" "$steps" "$assertions" "$runs" "$warmup" >"$tmp/report" <<'PY'
+python3 - "$bin" "$tmp" "$mode" "$baseline" "$steps" "$assertions" "$functions" "$runs" "$warmup" >"$tmp/report" <<'PY'
 import hashlib
 import os
 import platform
@@ -102,8 +108,8 @@ import sys
 import time
 
 bin_path, tmp, mode, baseline_path = sys.argv[1:5]
-steps, assertions = ([int(n) for n in sizes.split()] for sizes in sys.argv[5:7])
-runs, warmup = int(sys.argv[7]), int(sys.argv[8])
+steps, assertions, functions = ([int(n) for n in sizes.split()] for sizes in sys.argv[5:8])
+runs, warmup = int(sys.argv[8]), int(sys.argv[9])
 bin_path = os.path.abspath(bin_path)
 baseline_path = os.path.abspath(baseline_path)
 revision = subprocess.run(
@@ -112,9 +118,13 @@ revision = subprocess.run(
 # Legacy sidecars record the output path, so a relative one keeps their size independent of $TMPDIR.
 os.chdir(tmp)
 
-COLUMNS = [
+WORK = [
     "line-tables",
     "reachability-traversals",
+    "primitive-scans",
+    "artifact-passes",
+]
+SIZES = [
     "files",
     "generated-bytes",
     "sidecar-bytes",
@@ -122,8 +132,12 @@ COLUMNS = [
     "artifact-bytes",
     "total-bytes",
 ]
-GATED_STEPS = [5, 10, 20, 40]
-GATED_ASSERTIONS = [100, 400, 1600]
+COLUMNS = WORK + SIZES
+GATED = {
+    "steps": [5, 10, 20, 40, 80],
+    "assertions": [100, 400, 1600],
+    "functions": [100, 400, 1600],
+}
 
 
 def protocol(n, header, value, footer):
@@ -152,11 +166,20 @@ def constant_assertions(n):
     return "".join(f'test "t{i}" {{ assert({n} == {n}); }}\n' for i in range(n))
 
 
+def tested_functions(n):
+    return "".join(
+        f"pub fn f{i}(x: u64) -> u64 {{ return x + {i}u64; }}\n"
+        f'test "t{i}" {{ assert(f{i}(1u64) == {i + 1}u64); }}\n'
+        for i in range(n)
+    )
+
+
 CASES = {
     ("steps", "legacy"): (legacy_steps, ["compile"], ["--profile", "default", "--out", "out"]),
     ("steps", "unified"): (unified_steps, ["build"], ["--unified", "--out", "out"]),
     ("assertions", "legacy"): (constant_assertions, ["lang", "test"], []),
     ("assertions", "unified"): (constant_assertions, ["test"], ["--unified"]),
+    ("functions", "unified"): (tested_functions, ["check"], ["--unified", "--all"]),
 }
 
 
@@ -186,7 +209,7 @@ class Run:
                 self.phases[words[1]] = int(words[2])
             elif len(words) == 3 and words[0] == "count":
                 counts[words[1]] = int(words[2])
-        self.files, sizes = {}, dict.fromkeys(COLUMNS[2:], 0)
+        self.files, sizes = {}, dict.fromkeys(SIZES, 0)
         self.sidecars = self.maps = 0
         for root, _dirs, names in os.walk("out"):
             for name in names:
@@ -206,7 +229,7 @@ class Run:
                     sizes["artifact-bytes"] += len(content)
                 elif name.endswith(".mb"):
                     sizes["generated-bytes"] += len(content)
-        self.figures = [counts.get(name, -1) for name in COLUMNS[:2]] + list(sizes.values())
+        self.figures = [counts.get(name, -1) for name in WORK] + list(sizes.values())
 
 
 def broken_invariants(fixture, n, run):
@@ -219,8 +242,10 @@ def broken_invariants(fixture, n, run):
     }
     if fixture == "steps":
         want = [2, 2 * n, 2 * n, 2]
-    else:
+    elif fixture == "assertions":
         want = [0, n, 0, 0]
+    else:
+        want = [0, 2 * n, 0, 0]
     for (what, count), expected in zip(found.items(), want):
         if count != expected:
             yield f"{count} {what}, want {expected}"
@@ -240,7 +265,7 @@ def read_baseline():
 def gate():
     failures, measured = [], {}
     for fixture, frontend in CASES:
-        for n in GATED_STEPS if fixture == "steps" else GATED_ASSERTIONS:
+        for n in GATED[fixture]:
             label = f"{fixture} {frontend} {n}"
             first, second = (Run(fixture, frontend, n) for _ in range(2))
             measured[fixture, frontend, n] = first.figures
@@ -287,14 +312,18 @@ def report():
     print(f"binary: {bin_path}")
     print(f"warmup runs excluded: {warmup}; measured runs per size: {runs}")
     phase_lines = []
-    for fixture, sizes in (("steps", steps), ("assertions", assertions)):
-        titles = [name for name in COLUMNS if fixture == "steps" or name in COLUMNS[:2]]
+    for fixture, sizes in (
+        ("steps", steps),
+        ("assertions", assertions),
+        ("functions", functions),
+    ):
+        titles = [name for name in COLUMNS if fixture == "steps" or name in WORK]
         print()
         print(f"| {fixture.capitalize()} | Frontend | Median | Min | Max | Peak RSS |", end="")
         print("".join(f" {title} |" for title in titles))
         print("|---:|---|" + "---:|" * (4 + len(titles)))
         for n in sizes:
-            for frontend in ("legacy", "unified"):
+            for frontend in (frontend for kind, frontend in CASES if kind == fixture):
                 for _ in range(warmup):
                     Run(fixture, frontend, n)
                 measured = [Run(fixture, frontend, n) for _ in range(runs)]

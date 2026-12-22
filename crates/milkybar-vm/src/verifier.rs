@@ -1,3 +1,5 @@
+use std::sync::atomic::{AtomicUsize, Ordering};
+
 use crate::opcode::{self, Isa, is_terminal};
 use crate::precompile;
 use crate::profile::{MAX_ARTIFACT_BYTES, MAX_CODE_BYTES, MAX_FUNC_COUNT, Profile};
@@ -506,11 +508,19 @@ fn function_hashes(
     hashes
 }
 
+static PASSES: AtomicUsize = AtomicUsize::new(0);
+
+/// How often this process has read a whole artifact to check it.
+pub fn artifact_passes() -> usize {
+    PASSES.load(Ordering::Relaxed)
+}
+
 pub fn verify(
     bytes: &[u8],
     profile: &Profile,
     top_entry: Option<usize>,
 ) -> Result<VerifiedArtifact, RejectReason> {
+    PASSES.fetch_add(1, Ordering::Relaxed);
     if bytes.len() < HEADER_BYTES {
         return Err(RejectReason::ArtifactTooShort);
     }

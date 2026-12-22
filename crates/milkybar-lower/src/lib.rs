@@ -8,6 +8,8 @@ mod fold;
 mod layout;
 mod validate;
 
+use std::sync::atomic::Ordering;
+
 use milkybar_lang::span::Span;
 use milkybar_lang::types::Type;
 use milkybar_lang::{TrapKind, ir};
@@ -213,7 +215,11 @@ pub fn lower_program_with_shape(
 }
 
 pub fn reachability_traversals() -> usize {
-    validate::TRAVERSALS.load(std::sync::atomic::Ordering::Relaxed)
+    validate::TRAVERSALS.load(Ordering::Relaxed)
+}
+
+pub fn primitive_scans() -> usize {
+    contract::SCANS.load(Ordering::Relaxed)
 }
 
 pub fn lower_entries(
