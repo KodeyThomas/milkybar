@@ -6,7 +6,7 @@
 
 ## Current constraint
 
-[Bits and Type](../../crates/milkybar-lang/src/types.rs) model unsigned and signed integers through 256 bits, and [WideInt](../../crates/milkybar-lang/src/wide.rs) those of every larger multiple of 256 that the profile allows. A named field may have a modulus of the same size. The [lowering ABI](../../crates/milkybar-lower/src/abi.rs) describes their physical layout. `F::new` returns an `Option` and waits for [variants](07-types.md) (B3). Fractions, residues and runtime moduli are still to come.
+[Bits and Type](../../crates/milkybar-lang/src/types.rs) model unsigned and signed integers through 256 bits, and [WideInt](../../crates/milkybar-lang/src/wide.rs) those of every larger multiple of 256 that the profile allows. A named field may have a modulus of the same size. The [lowering ABI](../../crates/milkybar-lower/src/abi.rs) describes their physical layout. Fractions, residues and runtime moduli are still to come.
 
 ## Delivery order
 

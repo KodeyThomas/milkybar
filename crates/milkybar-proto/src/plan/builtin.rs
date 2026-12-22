@@ -1,4 +1,4 @@
-use milkybar_lang::ir::{self, Builtin, Expr, expr_type};
+use milkybar_lang::ir::{self, Builtin, Expr, FieldFn, expr_type};
 use milkybar_lang::{Bits, TARGET_ISA, Type};
 
 fn returns(program: &ir::Program, ty: &Type, output: &Type, fallible: bool) -> bool {
@@ -8,6 +8,18 @@ fn returns(program: &ir::Program, ty: &Type, output: &Type, fallible: bool) -> b
         }),
         _ => !fallible && ty == output,
     }
+}
+
+fn is_option(program: &ir::Program, ty: &Type, some: &Type) -> bool {
+    let Type::Struct(id) = ty else { return false };
+    (program.structs.get(*id)).is_some_and(|def| {
+        def.variants
+            .iter()
+            .map(|v| v.name.as_str())
+            .eq(["None", "Some"])
+            && def.fields.len() == 2
+            && def.fields[1].1 == *some
+    })
 }
 
 pub(super) fn is_typed(program: &ir::Program, builtin: Builtin, args: &[Expr], ty: &Type) -> bool {
@@ -25,7 +37,12 @@ pub(super) fn is_typed(program: &ir::Program, builtin: Builtin, args: &[Expr], t
             let is_param = |(ty, param): (&Type, &Type)| {
                 ty == param || function.takes_any_width() && param.is_int() && ty.is_unsigned()
             };
-            returns(program, ty, &output, function.is_fallible())
+            let returns = if function == FieldFn::New {
+                is_option(program, ty, &output)
+            } else {
+                returns(program, ty, &output, function.is_fallible())
+            };
+            returns
                 && !(function.needs_word() && field.is_wide())
                 && types.len() == params.len()
                 && types.iter().zip(&params).all(is_param)

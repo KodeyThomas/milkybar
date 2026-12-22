@@ -1,6 +1,8 @@
 use milkybar_lang::ir::ByteOrder;
 use milkybar_lang::preview::{Checked, Loaded, check};
-use milkybar_lang::{Diagnostic, InterpOptions, Outcome, TrapKind, codes, pretty_type, run_tests};
+use milkybar_lang::{
+    Diagnostic, InterpOptions, Outcome, TrapKind, codes, pretty_type, run_tests, secrecy,
+};
 use milkybar_source::Stage;
 
 const WRAP: &str = "field F = 17u256;
@@ -414,11 +416,72 @@ fn a_failed_import_adds_no_errors_for_its_fields() {
 }
 
 #[test]
-fn field_features_outside_the_preview_are_unsupported() {
-    let source = "field F = 17u256; fn f(x: u256) -> F { return F::new(x); }";
-    let error = one_error(source);
-    assert_eq!(error.code, codes::UNSUPPORTED);
-    assert_eq!(&source[error.span.start..error.span.end], "F::new(x)");
+fn m22_new_gives_some_canonical_value_or_none() {
+    let generic = "field F = 17u256;
+        type Same = F;
+        fn or<V>(slot: Option<V>, other: V) -> V {
+            return match slot { Option::Some(v) => v, Option::None => other };
+        }
+        fn first<const N: usize>(xs: [u8; N]) -> Option<F> { return F::new(xs[0]); }
+        test \"canonical\" {
+            assert F::new(0) == Option::Some(0) && F::new(16u8) == Option::Some(16);
+            assert F::new(17u8) == Option::None && F::new(17) == Option::None;
+            let wide: UInt<512> = 1 << 256;
+            assert F::new(wide - 1) == Option::None && F::new(wide) == Option::None;
+            assert F::new(wide + 5) == Option::None && F::new(wide >> 254) == Option::Some(4);
+        }
+        test \"inferred\" {
+            assert or(F::new(9u16), 1) == 9 && or(F::new(99u16), 1) == 1;
+            let all = [F::new(3u8), first([17]), first([2, 200])];
+            assert all[0] != all[1] && or(all[2], 0) == 2 && Same::new(18u8) == all[1];
+        }";
+    assert_passes(&[("main.mb", generic)]);
+    let own = "import \"group.mb\" as g;
+        struct Option { some: g::F }
+        test \"another option\" {
+            let own = Option { some: 3 };
+            assert g::is(g::F::new(3u8), own.some) && !g::is(g::F::new(20u8), own.some);
+        }";
+    let group = "pub field F = 17u256;
+        pub fn is(slot: Option<F>, x: F) -> bool { return slot == Option::Some(x); }";
+    assert_passes(&[("main.mb", own), ("group.mb", group)]);
+}
+
+#[test]
+fn m22_new_takes_one_unsigned_integer_and_its_result_is_matched() {
+    for (body, code, site) in [
+        ("let x: F = F::new(1);", codes::FIELD_MISMATCH, "F::new(1)"),
+        ("let x = F::new(1i8);", codes::TYPE_MISMATCH, "1i8"),
+        ("let x = F::new(ONE);", codes::FIELD_MISMATCH, "ONE"),
+        ("let x = F::new(1, 2);", codes::ARITY, "F::new(1, 2)"),
+        (
+            "let x: Option<G> = F::new(1);",
+            codes::TYPE_MISMATCH,
+            "F::new(1)",
+        ),
+    ] {
+        let source = format!(
+            "field F = 17u256; field G = 17u256; const ONE: F = 1; test \"t\" {{ {body} assert true; }}"
+        );
+        let error = one_error(&source);
+        assert_eq!(error.code, code, "{body}: {error:?}");
+        assert_eq!(&source[error.span.start..error.span.end], site, "{body}");
+    }
+    let legacy = "field F = 17; fn f(x: u256) -> bool { let y = F::new(x); return true; }";
+    let errors = milkybar_lang::compile(legacy).unwrap_err();
+    assert_eq!(errors[0].code, codes::UNKNOWN_NAME, "{errors:?}");
+}
+
+#[test]
+fn e10_a_match_on_whether_a_secret_is_canonical_is_refused() {
+    let source = |body: &str| {
+        format!("field F = 17u256; fn f(x: secret u256) -> secret F {{ return {body}; }}")
+    };
+    let leaks = |body: &str| secrecy::check(&single(&source(body)).program);
+    let found = leaks("match F::new(x) { Option::Some(v) => v, Option::None => 0 }");
+    assert_eq!(found.len(), 1, "{found:?}");
+    assert_eq!(found[0].code, codes::SECRET_BRANCH);
+    assert!(leaks("select(F::new(x) == Option::None, 0, F::reduce(x))").is_empty());
 }
 
 #[test]

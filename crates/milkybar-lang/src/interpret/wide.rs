@@ -1,4 +1,4 @@
-use super::{Control, Flow, Machine, TrapKind, checked};
+use super::{Control, Flow, Machine, TrapKind, checked, optional};
 use crate::field;
 use crate::integer::Integer;
 use crate::ir::{self, BinOp, FieldDef, FieldFn, IntFn, Modulus, UnOp};
@@ -296,7 +296,7 @@ impl<'p> Machine<'p> {
                 return Ok(array);
             }
             FieldFn::Value => Some(x),
-            FieldFn::FromLeBytes | FieldFn::FromBeBytes => (x < *m).then_some(x),
+            FieldFn::New | FieldFn::FromLeBytes | FieldFn::FromBeBytes => (x < *m).then_some(x),
             FieldFn::Reduce | FieldFn::ReduceLeBytes | FieldFn::ReduceBeBytes => {
                 Some(field::reduce(&x, m))
             }
@@ -304,6 +304,11 @@ impl<'p> Machine<'p> {
         };
         let ok = value.is_some();
         let value = self.made(value.unwrap_or(Integer::ZERO), words, 0, at)?;
+        if f == FieldFn::New {
+            let option = optional(ok, value);
+            self.alloc(option.words(), at)?;
+            return Ok(option);
+        }
         if f.is_fallible() {
             return self.checked_wide(value, ok, at);
         }
