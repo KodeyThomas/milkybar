@@ -1,18 +1,26 @@
 use std::borrow::Cow;
 
 use milkybar_lang::ast::{BinOp, Expr, Place, Stmt};
-use milkybar_lang::{Bits, ast, ir};
+use milkybar_lang::field::byte_len;
+use milkybar_lang::ir::{ByteOrder, FieldFn};
+use milkybar_lang::{Bits, U256, ast, ir};
 
 use super::At;
-use crate::Ty;
+use crate::{DRAW_LEN, Ty};
 
 const MAX_LEN: usize = u32::MAX as usize;
 const MAX_PARTS: usize = 1 << 12;
+const FIELD_ENCODING: &str = "field-";
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Repr {
     Bool,
     Uint(Bits),
+    Field {
+        name: String,
+        modulus: U256,
+        order: ByteOrder,
+    },
     Array(Box<Self>, usize),
     Struct {
         name: String,
@@ -23,25 +31,29 @@ pub enum Repr {
 #[derive(Clone, Copy)]
 pub(super) enum Source<'a> {
     Message,
-    State { reason: &'a str },
+    State { reason: Option<&'a str> },
+    Draw { reason: Option<&'a str> },
 }
 
 impl Source<'_> {
     fn byte(self, at: At, index: Expr) -> Expr {
-        match self {
-            Self::Message => at.index("msgs", index),
-            Self::State { .. } => at.index("state", index),
-        }
+        let array = match self {
+            Self::Message => "msgs",
+            Self::State { .. } => "state",
+            Self::Draw { .. } => "rand",
+        };
+        at.index(array, index)
     }
 
     fn release(self, at: At, value: Expr) -> Expr {
         match self {
-            Self::Message => value,
-            Self::State { reason } => Expr::Declassify {
-                value: Box::new(value),
-                reason: reason.to_string(),
-                span: at.0,
-            },
+            Self::State {
+                reason: Some(reason),
+            }
+            | Self::Draw {
+                reason: Some(reason),
+            } => at.declassify(value, reason),
+            Self::Message | Self::State { reason: None } | Self::Draw { reason: None } => value,
         }
     }
 }
@@ -92,25 +104,36 @@ impl Offset {
 }
 
 impl Repr {
-    pub(crate) fn of(ty: &ir::Type, structs: &[ir::StructDef]) -> Result<Self, String> {
+    pub(crate) fn of(ty: &ir::Type, program: &ir::Program) -> Result<Self, String> {
         let mut parts = MAX_PARTS;
-        Self::build(ty, structs, &mut parts)
+        Self::build(ty, program, &mut parts)
     }
 
-    fn build(ty: &ir::Type, structs: &[ir::StructDef], parts: &mut usize) -> Result<Self, String> {
+    fn build(ty: &ir::Type, program: &ir::Program, parts: &mut usize) -> Result<Self, String> {
         *parts = (parts.checked_sub(1))
             .ok_or_else(|| format!("has more than {MAX_PARTS} parts, the most a value can have"))?;
         let repr = match ty {
             ir::Type::Bool => Self::Bool,
             ir::Type::U(bits) => Self::Uint(*bits),
+            ir::Type::Field(id) => {
+                let def = program.fields.get(*id).ok_or("is not declared")?;
+                Self::Field {
+                    name: def.name.clone(),
+                    modulus: def.modulus,
+                    order: def.encoding,
+                }
+            }
             ir::Type::Array(elem, len) => {
                 let len = usize::try_from(*len).map_err(|_| too_long())?;
-                Self::Array(Box::new(Self::build(elem, structs, parts)?), len)
+                Self::Array(Box::new(Self::build(elem, program, parts)?), len)
             }
             ir::Type::Struct(id) => {
-                let def = structs.get(*id).ok_or("is not declared")?;
+                let def = program.structs.get(*id).ok_or("is not declared")?;
+                if def.is_checked() {
+                    return Err("has no message layout".into());
+                }
                 let fields = (def.fields.iter())
-                    .map(|(name, ty)| Ok((name.clone(), Self::build(ty, structs, parts)?)))
+                    .map(|(name, ty)| Ok((name.clone(), Self::build(ty, program, parts)?)))
                     .collect::<Result<_, String>>()?;
                 Self::Struct {
                     name: def.name.clone(),
@@ -126,6 +149,7 @@ impl Repr {
         let len = match self {
             Self::Bool => 1,
             Self::Uint(bits) => bits.width() as usize / 8,
+            Self::Field { modulus, .. } => byte_len(*modulus) as usize,
             Self::Array(elem, len) => elem.checked_len()?.checked_mul(*len)?,
             Self::Struct { fields, .. } => (fields.iter())
                 .try_fold(0usize, |sum, (_, field)| {
@@ -139,12 +163,34 @@ impl Repr {
         self.checked_len().expect("bounded when built")
     }
 
+    pub fn draw_len(&self) -> Option<usize> {
+        match self {
+            Self::Array(elem, 1..=DRAW_LEN) if **elem == Self::Uint(Bits::B8) => Some(self.len()),
+            Self::Bool | Self::Uint(_) => Some(self.len()),
+            Self::Field { .. } | Self::Array(..) | Self::Struct { .. } => None,
+        }
+    }
+
+    /// The bytes a draw takes from the random stream, from the type a manifest gives it.
+    pub fn recorded_draw(name: &str) -> Option<usize> {
+        let bytes = (name.strip_prefix("[u8; ")).and_then(|rest| rest.strip_suffix(']'));
+        let repr = match (name, Bits::from_name(name), bytes) {
+            ("Bool", ..) => Self::Bool,
+            (_, Some(bits), _) => Self::Uint(bits),
+            (_, _, Some(len)) => Self::Array(Box::new(Self::Uint(Bits::B8)), len.parse().ok()?),
+            _ => return None,
+        };
+        (repr.name() == name).then(|| repr.draw_len())?
+    }
+
     /// The storage of a message that a manifest describes.
     pub fn recorded(name: &str, encoding: &str, len: usize) -> Option<Ty> {
+        let is_named = encoding.starts_with(['[', '{']) || encoding.starts_with(FIELD_ENCODING);
         match (name, Bits::from_name(name)) {
+            _ if is_named => Some(Ty::Bytes(len)),
             ("Bool", _) => Some(Self::Bool.storage()),
             (_, Some(bits)) => Some(Self::Uint(bits).storage()),
-            _ => encoding.starts_with(['[', '{']).then_some(Ty::Bytes(len)),
+            _ => None,
         }
     }
 
@@ -167,7 +213,7 @@ impl Repr {
             Self::Bool => "bool".into(),
             Self::Uint(bits) => bits.name().into(),
             Self::Array(elem, len) => format!("[{}; {len}]", elem.source_name()).into(),
-            Self::Struct { name, .. } => name.into(),
+            Self::Field { name, .. } | Self::Struct { name, .. } => name.into(),
         }
     }
 
@@ -176,6 +222,13 @@ impl Repr {
             Self::Bool => "bool-u8".into(),
             Self::Uint(Bits::B8) => "u8".into(),
             Self::Uint(bits) => format!("{bits}-be").into(),
+            Self::Field { modulus, order, .. } => {
+                let order = match order {
+                    ByteOrder::Big => "be",
+                    ByteOrder::Little => "le",
+                };
+                format!("{FIELD_ENCODING}{}-{order}", modulus.to_hex()).into()
+            }
             Self::Array(elem, len) => format!("[{}; {len}]", elem.encoding()).into(),
             Self::Struct { fields, .. } => {
                 let fields: Vec<_> = (fields.iter())
@@ -191,7 +244,7 @@ impl Repr {
             Self::Bool => ast::Type::Bool,
             Self::Uint(bits) => ast::Type::U(*bits),
             Self::Array(elem, len) => ast::Type::Array(Box::new(elem.ty()), (*len as u64).into()),
-            Self::Struct { name, .. } => ast::Type::Named(name.clone()),
+            Self::Field { name, .. } | Self::Struct { name, .. } => ast::Type::Named(name.clone()),
         }
     }
 
@@ -202,6 +255,11 @@ impl Repr {
                 span: at.0,
             },
             Self::Uint(bits) => at.int(0, *bits),
+            Self::Field { .. } => Expr::Int {
+                value: U256::ZERO,
+                ty: None,
+                span: at.0,
+            },
             Self::Array(elem, len) => Expr::ArrayRepeat {
                 element: Box::new(elem.zero(at)),
                 count: (*len as u64).into(),
@@ -227,12 +285,16 @@ impl Repr {
     ) {
         match self {
             Self::Bool => {
-                let byte = from.byte(at, offset.expr(at));
-                if matches!(from, Source::Message) {
-                    stmts.push(Stmt::Assert {
+                let mut byte = from.byte(at, offset.expr(at));
+                match from {
+                    Source::Message => stmts.push(Stmt::Assert {
                         cond: at.binary(BinOp::Le, byte.clone(), at.int(1, Bits::B8)),
                         span: at.0,
-                    });
+                    }),
+                    Source::Draw { .. } => {
+                        byte = at.binary(BinOp::BitAnd, byte, at.int(1, Bits::B8));
+                    }
+                    Source::State { .. } => {}
                 }
                 let value = at.binary(BinOp::Eq, byte, at.int(1, Bits::B8));
                 stmts.push(at.set(to, from.release(at, value)));
@@ -247,6 +309,29 @@ impl Repr {
                 let high = at.binary(BinOp::Shl, value_of(&to), at.int(8, Bits::B64));
                 let value = at.binary(BinOp::BitOr, high, at.cast(byte, *bits));
                 stmts.push(at.each(&i, self.len(), vec![at.set(to, value)]));
+            }
+            Self::Field { name, order, .. } => {
+                let (i, offset) = offset.each(1);
+                let byte = from.release(at, from.byte(at, offset.expr(at)));
+                let raw = at.element(&["raw"], at.path(&[&i]));
+                let decode = match order {
+                    ByteOrder::Big => FieldFn::FromBeBytes,
+                    ByteOrder::Little => FieldFn::FromLeBytes,
+                };
+                let read = at.call(format!("{name}::{}", decode.name()), at.path(&["raw"]));
+                let mut body = vec![
+                    at.declare("raw", at.zeros(self.len())),
+                    at.each(&i, self.len(), vec![at.set(raw, byte)]),
+                    at.declare("read", read),
+                ];
+                if matches!(from, Source::Message) {
+                    body.push(Stmt::Assert {
+                        cond: at.path(&["read", "ok"]),
+                        span: at.0,
+                    });
+                }
+                body.push(at.set(to, at.path(&["read", "v"])));
+                stmts.push(at.block(body));
             }
             Self::Array(elem, len) if self.len() > 0 => {
                 let (i, offset) = offset.each(elem.len());
@@ -300,6 +385,19 @@ impl Repr {
                 let byte = at.binary(BinOp::BitAnd, high, at.int(0xff, *bits));
                 let set = at.set(at.element(to, offset.expr(at)), at.cast(byte, Bits::B8));
                 stmts.push(at.each(&i, self.len(), vec![set]));
+            }
+            Self::Field { order, .. } => {
+                let (i, offset) = offset.each(1);
+                let encode = match order {
+                    ByteOrder::Big => FieldFn::ToBeBytes,
+                    ByteOrder::Little => FieldFn::ToLeBytes,
+                };
+                let byte = at.index("raw", at.path(&[&i]));
+                let set = at.set(at.element(to, offset.expr(at)), byte);
+                stmts.push(at.block(vec![
+                    at.declare("raw", at.call(encode.name().into(), value)),
+                    at.each(&i, self.len(), vec![set]),
+                ]));
             }
             Self::Array(elem, len) if self.len() > 0 => {
                 let (i, offset) = offset.each(elem.len());

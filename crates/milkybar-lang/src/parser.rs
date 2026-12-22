@@ -2,7 +2,7 @@ use crate::ast::*;
 use crate::codes;
 use crate::span::{Diagnostic, Span};
 use crate::token::{Token, TokenKind};
-use crate::types::{Bits, Label};
+use crate::types::{Bits, ByteOrder, Label};
 
 pub fn parse(tokens: &[Token]) -> Result<Program, Vec<Diagnostic>> {
     Parser::new(tokens).parse_program()
@@ -13,6 +13,27 @@ pub(crate) fn parse_type_prefix(tokens: &[Token]) -> Result<(Type, usize), Vec<D
     match parser.parse_type() {
         Some(ty) if parser.errors.is_empty() => Ok((ty, parser.pos)),
         _ => Err(parser.errors),
+    }
+}
+
+pub(crate) fn place(target: Expr) -> Result<Place, Diagnostic> {
+    match target {
+        Expr::Local { name, span } => Ok(Place::Local { name, span }),
+        Expr::Field { base, field, span } => Ok(Place::Field {
+            base: Box::new(place(*base)?),
+            field,
+            span,
+        }),
+        Expr::Index { base, index, span } => Ok(Place::Index {
+            base: Box::new(place(*base)?),
+            index: *index,
+            span,
+        }),
+        other => Err(Diagnostic::error(
+            codes::SYNTAX,
+            "invalid assignment target (expected a variable, field, or index)",
+            other.span(),
+        )),
     }
 }
 
@@ -189,6 +210,7 @@ impl<'t> Parser<'t> {
             public,
             modulus,
             cert,
+            encoding: ByteOrder::default(),
             span: self.span_from(start),
         })
     }
@@ -570,7 +592,13 @@ impl<'t> Parser<'t> {
     fn parse_assign_or_expr(&mut self) -> Option<Stmt> {
         let expr = self.parse_expr()?;
         if self.at(&TokenKind::Assign) {
-            let place = self.expr_to_place(expr)?;
+            let place = match place(expr) {
+                Ok(place) => place,
+                Err(error) => {
+                    self.error(error);
+                    return None;
+                }
+            };
             let span_start = match &place {
                 Place::Local { span, .. } => *span,
                 Place::Index { span, .. } => *span,
@@ -584,36 +612,6 @@ impl<'t> Parser<'t> {
         } else {
             self.expect(&TokenKind::Semicolon)?;
             Some(Stmt::Expr(expr))
-        }
-    }
-
-    fn expr_to_place(&mut self, expr: Expr) -> Option<Place> {
-        match expr {
-            Expr::Local { name, span } => Some(Place::Local { name, span }),
-            Expr::Field { base, field, span } => {
-                let base = self.expr_to_place(*base)?;
-                Some(Place::Field {
-                    base: Box::new(base),
-                    field,
-                    span,
-                })
-            }
-            Expr::Index { base, index, span } => {
-                let base = self.expr_to_place(*base)?;
-                Some(Place::Index {
-                    base: Box::new(base),
-                    index: *index,
-                    span,
-                })
-            }
-            other => {
-                self.error(Diagnostic::error(
-                    codes::SYNTAX,
-                    "invalid assignment target (expected a variable, field, or index)",
-                    other.span(),
-                ));
-                None
-            }
         }
     }
 

@@ -1,14 +1,27 @@
 mod parse;
+mod protocol;
+mod setup;
 
 use std::borrow::Cow;
 use std::collections::{HashMap, HashSet};
 
 use milkybar_source::{SourceId, Stage};
 
-use crate::ast::{Expr, FuncDef, Program, Stmt, StructDef, Type};
+use crate::ast::{
+    Block, CertFactor, ConstDef, Expr, FieldDecl, FuncDef, Length, Place, Program, Stmt, StructDef,
+    Type,
+};
+use crate::ir::Builtin;
 use crate::module::{canonical, named, relative};
 use crate::span::{Diagnostic, SourceMap, Span};
 use crate::{check as checker, codes, ir};
+
+pub use protocol::{
+    Action, Block as RoleBlock, Local, Protocol, Role, RoleRef, Send, Step, Verify,
+};
+pub use setup::{BindingKind, Declaration, SetupItem, draw_len};
+
+const LEGACY_TYPES: [&str; 3] = ["Scalar", "Point", "Bytes"];
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub struct FunctionId(pub usize);
@@ -38,47 +51,6 @@ pub struct CallEdge {
     pub span: Span,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct Role {
-    pub name: String,
-    pub span: Span,
-}
-
-#[derive(Debug, Clone)]
-pub enum Action<S> {
-    Local {
-        role: usize,
-        stmt: S,
-    },
-    Send {
-        from: usize,
-        to: usize,
-        name: String,
-        span: Span,
-    },
-}
-
-#[derive(Debug, Clone)]
-pub struct Step<S> {
-    pub name: String,
-    pub actions: Vec<Action<S>>,
-}
-
-#[derive(Debug, Clone)]
-pub struct Verify<S> {
-    pub role: usize,
-    pub asserts: Vec<S>,
-}
-
-#[derive(Debug, Clone)]
-pub struct Protocol<S = ir::Stmt> {
-    pub name: String,
-    pub span: Span,
-    pub roles: Vec<Role>,
-    pub steps: Vec<Step<S>>,
-    pub verifies: Vec<Verify<S>>,
-}
-
 #[derive(Debug)]
 pub struct Checked {
     pub functions: Vec<Function>,
@@ -86,7 +58,11 @@ pub struct Checked {
     pub protocol: Option<Protocol>,
     pub program: ir::Program,
     pub properties: Vec<ir::FuncDef>,
+    imported_tests: Vec<ir::TestDef>,
+    imported_properties: Vec<ir::FuncDef>,
+    fields: Vec<FieldDecl>,
     structs: Vec<StructDef>,
+    consts: Vec<ConstDef>,
     funcs: Vec<FuncDef>,
 }
 
@@ -100,20 +76,32 @@ impl Checked {
         program
     }
 
+    /// The program with the tests and properties of every module, for checks that run nothing.
+    pub fn audited(&self) -> Cow<'_, ir::Program> {
+        let mut program = self.with_properties();
+        if !self.imported_properties.is_empty() || !self.imported_tests.is_empty() {
+            let all = program.to_mut();
+            all.funcs.extend_from_slice(&self.imported_properties);
+            all.tests.extend_from_slice(&self.imported_tests);
+        }
+        program
+    }
+
     /// Type-checks `structs` and `funcs` as if the module declared them after its own items.
     pub fn with_items(
         &self,
         structs: Vec<StructDef>,
         funcs: Vec<FuncDef>,
     ) -> Result<ir::Program, Vec<Diagnostic>> {
-        checker::check(&Program {
-            fields: Vec::new(),
+        let program = Program {
+            fields: self.fields.clone(),
             imports: Vec::new(),
             structs: self.structs.iter().cloned().chain(structs).collect(),
-            consts: Vec::new(),
+            consts: self.consts.clone(),
             funcs: self.funcs.iter().cloned().chain(funcs).collect(),
             tests: Vec::new(),
-        })
+        };
+        checker::check_mixed(&program, &[]).map(|(program, _)| program)
     }
 }
 
@@ -136,6 +124,7 @@ impl Loaded {
         }
         match diagnostic.code {
             codes::DUPLICATE
+            | codes::BUILTIN_REDEFINED
             | codes::UNKNOWN_NAME
             | codes::RECURSION
             | codes::IMPORT_NOT_FOUND
@@ -158,18 +147,28 @@ enum Op {
 #[derive(Default)]
 struct Names {
     functions: HashMap<String, FunctionId>,
-    structs: HashMap<String, usize>,
+    types: HashMap<String, usize>,
+    consts: HashMap<String, usize>,
 }
 
 struct Scope<'a> {
+    path: &'a str,
     names: &'a Names,
     aliases: &'a HashMap<String, Option<usize>>,
+    locals: Vec<String>,
 }
 
-struct Struct {
+enum Lookup<T> {
+    Found(T),
+    FailedImport,
+    Unknown,
+}
+
+struct Item {
     name: String,
     ir_name: String,
     public: bool,
+    is_field: bool,
     span: Span,
 }
 
@@ -178,13 +177,14 @@ struct Loader<R> {
     resolve: R,
     sources: SourceMap,
     modules: Vec<Names>,
-    structs: Vec<Struct>,
+    types: Vec<Item>,
+    consts: Vec<Item>,
     functions: Vec<Function>,
     ops: Vec<Vec<Op>>,
     calls: Vec<CallEdge>,
     program: Program,
     properties: Vec<FuncDef>,
-    protocols: Vec<Protocol<Stmt>>,
+    protocols: Vec<Protocol<Stmt, Type>>,
     root_tests: usize,
     root_properties: usize,
     root_protocol: bool,
@@ -201,7 +201,8 @@ pub fn check(root: &str, source: impl FnMut(&str) -> Option<String>) -> Loaded {
         resolve: source,
         sources: SourceMap::default(),
         modules: Vec::new(),
-        structs: Vec::new(),
+        types: Vec::new(),
+        consts: Vec::new(),
         functions: Vec::new(),
         ops: Vec::new(),
         calls: Vec::new(),
@@ -260,6 +261,7 @@ impl<R: FnMut(&str) -> Option<String>> Loader<R> {
             }
         };
         self.unsupported.extend(parsed.unsupported);
+        self.errors.extend(parsed.redefined);
         self.stack.push(path.clone());
         let mut aliases = HashMap::new();
         for import in parsed.imports {
@@ -277,13 +279,28 @@ impl<R: FnMut(&str) -> Option<String>> Loader<R> {
         let is_root = self.stack.is_empty();
 
         let mut names = Names::default();
-        for s in &parsed.structs {
-            names.structs.insert(s.name.clone(), self.structs.len());
-            self.structs.push(Struct {
-                name: s.name.clone(),
-                ir_name: self.ir_name(&path, &s.name),
-                public: s.public,
-                span: s.span,
+        let fields = parsed.fields.iter();
+        let fields = fields.map(|f| (&f.name, f.public, true, f.span));
+        let structs = parsed.structs.iter();
+        let structs = structs.map(|s| (&s.name, s.public, false, s.span));
+        for (name, public, is_field, span) in fields.chain(structs) {
+            names.types.insert(name.clone(), self.types.len());
+            self.types.push(Item {
+                name: name.clone(),
+                ir_name: self.ir_name(&path, name),
+                public,
+                is_field,
+                span,
+            });
+        }
+        for c in &parsed.consts {
+            names.consts.insert(c.name.clone(), self.consts.len());
+            self.consts.push(Item {
+                name: c.name.clone(),
+                ir_name: self.ir_name(&path, &c.name),
+                public: c.public,
+                is_field: false,
+                span: c.span,
             });
         }
         for f in &parsed.funcs {
@@ -299,16 +316,30 @@ impl<R: FnMut(&str) -> Option<String>> Loader<R> {
             });
         }
 
-        let scope = &Scope {
+        let scope = &mut Scope {
+            path: &path,
             names: &names,
             aliases: &aliases,
+            locals: Vec::new(),
         };
+        for mut field in parsed.fields {
+            self.link_expr(&mut field.modulus, scope, None, &mut Vec::new());
+            self.link_certificate(&mut field.cert, scope);
+            field.name = self.ir_name(&path, &field.name);
+            self.program.fields.push(field);
+        }
         for mut s in parsed.structs {
             for (_, ty, at) in &mut s.fields {
                 self.link_type(ty, *at, scope, s.public && !is_root);
             }
             s.name = self.ir_name(&path, &s.name);
             self.program.structs.push(s);
+        }
+        for mut c in parsed.consts {
+            self.link_type(&mut c.ty, c.span, scope, c.public && !is_root);
+            self.link_expr(&mut c.value, scope, None, &mut Vec::new());
+            c.name = self.ir_name(&path, &c.name);
+            self.program.consts.push(c);
         }
         for mut f in parsed.funcs {
             let caller = Caller::Function(f.name.clone());
@@ -318,9 +349,9 @@ impl<R: FnMut(&str) -> Option<String>> Loader<R> {
             }
             self.link_type(&mut f.ret, f.span, scope, exported);
             let mut ops = Vec::new();
-            for stmt in &mut f.body.stmts {
-                self.link(stmt, scope, Some(&caller), &mut ops);
-            }
+            scope.locals = f.params.iter().map(|p| p.name.clone()).collect();
+            self.link_block(&mut f.body, scope, Some(&caller), &mut ops);
+            scope.locals.clear();
             self.ops.push(ops);
             f.name = self.ir_name(&path, &f.name);
             self.program.funcs.push(f);
@@ -334,28 +365,54 @@ impl<R: FnMut(&str) -> Option<String>> Loader<R> {
             for p in &mut property.params {
                 self.link_type(&mut p.ty, p.span, scope, false);
             }
-            for stmt in &mut property.body.stmts {
-                self.link(stmt, scope, caller.as_ref(), &mut Vec::new());
-            }
+            scope.locals = property.params.iter().map(|p| p.name.clone()).collect();
+            self.link_block(&mut property.body, scope, caller.as_ref(), &mut Vec::new());
+            scope.locals.clear();
             property.name = self.ir_name(&path, &property.name);
             self.properties.push(property);
         }
         for mut test in parsed.tests {
             let caller = is_root.then(|| Caller::Test(test.name.clone()));
-            for stmt in &mut test.body.stmts {
-                self.link(stmt, scope, caller.as_ref(), &mut Vec::new());
-            }
+            self.link_block(&mut test.body, scope, caller.as_ref(), &mut Vec::new());
             self.program.tests.push(test);
         }
         if let Some(mut protocol) = parsed.protocol {
             let caller = is_root.then(|| Caller::Protocol(protocol.name.clone()));
-            let steps = protocol.steps.iter_mut().flat_map(|s| &mut s.actions);
-            let local = steps.filter_map(|action| match action {
-                Action::Local { stmt, .. } => Some(stmt),
-                Action::Send { .. } => None,
-            });
-            for stmt in local.chain(protocol.verifies.iter_mut().flat_map(|v| &mut v.asserts)) {
-                self.link(stmt, scope, caller.as_ref(), &mut Vec::new());
+            let mut bindings = vec![Vec::new(); protocol.roles.len()];
+            for (role, item) in protocol.setup.iter_mut().flatten() {
+                match item {
+                    SetupItem::Declare(declaration) => {
+                        std::mem::swap(&mut scope.locals, &mut bindings[*role]);
+                        self.link_declaration(declaration, scope, caller.as_ref());
+                        std::mem::swap(&mut scope.locals, &mut bindings[*role]);
+                    }
+                    SetupItem::Import { name, .. } => bindings[*role].push(name.clone()),
+                }
+            }
+            for action in protocol.steps.iter_mut().flat_map(|s| &mut s.actions) {
+                match action {
+                    Action::Block(block) => {
+                        std::mem::swap(&mut scope.locals, &mut bindings[block.role.id]);
+                        for local in &mut block.body {
+                            match local {
+                                Local::Declare(declaration) => {
+                                    self.link_declaration(declaration, scope, caller.as_ref());
+                                }
+                                Local::Compute(stmt) => {
+                                    self.link(stmt, scope, caller.as_ref(), &mut Vec::new());
+                                }
+                            }
+                        }
+                        std::mem::swap(&mut scope.locals, &mut bindings[block.role.id]);
+                    }
+                    Action::Send(send) => bindings[send.to.id].push(send.name.clone()),
+                }
+            }
+            for verify in &mut protocol.verifies {
+                scope.locals.clone_from(&bindings[verify.role.id]);
+                for stmt in &mut verify.asserts {
+                    self.link(stmt, scope, caller.as_ref(), &mut Vec::new());
+                }
             }
             self.root_protocol = is_root;
             self.protocols.push(protocol);
@@ -367,24 +424,139 @@ impl<R: FnMut(&str) -> Option<String>> Loader<R> {
         Some(id)
     }
 
-    fn link(&mut self, stmt: &mut Stmt, scope: &Scope, caller: Option<&Caller>, ops: &mut Vec<Op>) {
+    fn link_certificate(&mut self, cert: &mut Option<Vec<CertFactor>>, scope: &Scope) {
+        for factor in cert.iter_mut().flatten() {
+            self.link_expr(&mut factor.prime, scope, None, &mut Vec::new());
+            self.link_expr(&mut factor.witness, scope, None, &mut Vec::new());
+            self.link_certificate(&mut factor.cert, scope);
+        }
+    }
+
+    fn link_declaration(
+        &mut self,
+        declaration: &mut Declaration<Stmt, Type>,
+        scope: &mut Scope,
+        caller: Option<&Caller>,
+    ) {
+        match declaration {
+            Declaration::Value { stmt, .. } => self.link(stmt, scope, caller, &mut Vec::new()),
+            Declaration::Draw {
+                name,
+                annotation,
+                ty,
+                ty_span,
+                span,
+                ..
+            } => {
+                if let Some((declared, _)) = annotation {
+                    self.link_type(declared, *span, scope, false);
+                }
+                self.link_type(ty, *ty_span, scope, false);
+                scope.locals.push(name.clone());
+            }
+        }
+    }
+
+    fn link_block(
+        &mut self,
+        block: &mut Block,
+        scope: &mut Scope,
+        caller: Option<&Caller>,
+        ops: &mut Vec<Op>,
+    ) {
+        let outer = scope.locals.len();
+        for stmt in &mut block.stmts {
+            self.link(stmt, scope, caller, ops);
+        }
+        scope.locals.truncate(outer);
+    }
+
+    fn link(
+        &mut self,
+        stmt: &mut Stmt,
+        scope: &mut Scope,
+        caller: Option<&Caller>,
+        ops: &mut Vec<Op>,
+    ) {
         match stmt {
             Stmt::Let {
-                ty, value, span, ..
+                name,
+                ty,
+                value,
+                span,
+                ..
             } => {
                 if let Some(ty) = ty {
                     self.link_type(ty, *span, scope, false);
                 }
                 self.link_expr(value, scope, caller, ops);
+                scope.locals.push(name.clone());
             }
-            Stmt::Return {
-                value: Some(value), ..
-            } => self.link_expr(value, scope, caller, ops),
+            Stmt::Assign { place, value, .. } => {
+                self.link_place(place, scope, caller, ops);
+                self.link_expr(value, scope, caller, ops);
+            }
+            Stmt::Expr(value) => {
+                if let Expr::Call { name, span, .. } = value
+                    && name == crate::TARGET_ISA
+                {
+                    self.errors.push(Diagnostic::error(
+                        codes::NO_EFFECT,
+                        "a call to a built-in has no effect as a statement",
+                        *span,
+                    ));
+                }
+                self.link_expr(value, scope, caller, ops);
+            }
+            Stmt::Block(block) => self.link_block(block, scope, caller, ops),
+            Stmt::If {
+                cond, then, els, ..
+            } => {
+                self.link_expr(cond, scope, caller, ops);
+                self.link_block(then, scope, caller, ops);
+                if let Some(els) = els {
+                    self.link(els, scope, caller, ops);
+                }
+            }
+            Stmt::For {
+                var,
+                start,
+                end,
+                body,
+                ..
+            } => {
+                self.link_expr(start, scope, caller, ops);
+                self.link_expr(end, scope, caller, ops);
+                scope.locals.push(var.clone());
+                self.link_block(body, scope, caller, ops);
+                scope.locals.pop();
+            }
+            Stmt::Return { value, .. } => {
+                if let Some(value) = value {
+                    self.link_expr(value, scope, caller, ops);
+                }
+            }
             Stmt::Assert { cond, span } => {
                 self.link_expr(cond, scope, caller, ops);
                 ops.push(Op::Assert(*span));
             }
-            _ => {}
+        }
+    }
+
+    fn link_place(
+        &mut self,
+        place: &mut Place,
+        scope: &Scope,
+        caller: Option<&Caller>,
+        ops: &mut Vec<Op>,
+    ) {
+        match place {
+            Place::Local { .. } => {}
+            Place::Index { base, index, .. } => {
+                self.link_place(base, scope, caller, ops);
+                self.link_expr(index, scope, caller, ops);
+            }
+            Place::Field { base, .. } => self.link_place(base, scope, caller, ops),
         }
     }
 
@@ -400,9 +572,21 @@ impl<R: FnMut(&str) -> Option<String>> Loader<R> {
                 self.link_expr(value, scope, caller, ops);
                 self.link_type(ty, *span, scope, false);
             }
+            Expr::Int { .. } | Expr::Bool { .. } | Expr::Bytes { .. } | Expr::Unit { .. } => {}
+            Expr::Local { name, span } => self.link_value(name, *span, scope),
             Expr::Unary { operand: e, .. }
             | Expr::Field { base: e, .. }
-            | Expr::ArrayRepeat { element: e, .. } => self.link_expr(e, scope, caller, ops),
+            | Expr::Declassify { value: e, .. } => self.link_expr(e, scope, caller, ops),
+            Expr::ArrayRepeat { element, count, .. } => {
+                self.link_expr(element, scope, caller, ops);
+                self.link_length(count, scope);
+            }
+            Expr::Slice { target, lo, hi, .. } => {
+                for part in [target, lo, hi] {
+                    self.link_expr(part, scope, caller, ops);
+                }
+            }
+            Expr::Len { target, .. } => self.link_expr(target, scope, caller, ops),
             Expr::Binary { lhs, rhs, .. }
             | Expr::Index {
                 base: lhs,
@@ -421,13 +605,9 @@ impl<R: FnMut(&str) -> Option<String>> Loader<R> {
                 for (_, value) in fields {
                     self.link_expr(value, scope, caller, ops);
                 }
-                self.link_struct(name, *span, scope);
+                self.link_name(name, *span, scope);
             }
-            Expr::Call { name, args, span }
-                if name == "len"
-                    && args.len() == 1
-                    && !scope.names.functions.contains_key(name) =>
-            {
+            Expr::Call { name, args, span } if name == crate::LEN && args.len() == 1 => {
                 let mut target = args.remove(0);
                 self.link_expr(&mut target, scope, caller, ops);
                 *expr = Expr::Len {
@@ -436,8 +616,18 @@ impl<R: FnMut(&str) -> Option<String>> Loader<R> {
                 };
             }
             Expr::Call { name, args, span } => {
+                if name == crate::LEN {
+                    self.errors.push(Diagnostic::error(
+                        codes::ARITY,
+                        format!("`{name}` expects 1 argument(s), found {}", args.len()),
+                        *span,
+                    ));
+                }
                 for arg in args {
                     self.link_expr(arg, scope, caller, ops);
+                }
+                if Builtin::is_item(name) || self.link_field_function(name, scope, *span) {
+                    return;
                 }
                 let Some(target) = self.target(name, scope, *span) else {
                     return;
@@ -455,8 +645,85 @@ impl<R: FnMut(&str) -> Option<String>> Loader<R> {
                 } = &self.functions[target.0];
                 *name = self.ir_name(module, item);
             }
-            _ => {}
         }
+    }
+
+    fn link_length(&mut self, length: &mut Length, scope: &Scope) {
+        if let Length::Expr(e) = length {
+            self.link_expr(e, scope, None, &mut Vec::new());
+        }
+    }
+
+    fn link_value(&mut self, name: &mut String, at: Span, scope: &Scope) {
+        if scope.locals.contains(name) {
+            return;
+        }
+        if !name.contains("::") && !scope.names.consts.contains_key(name) {
+            *name = self.ir_name(scope.path, name);
+            return;
+        }
+        let Some(id) = self.find(name, scope, |n| &n.consts, "unresolved constant", at) else {
+            return;
+        };
+        self.link_item(name, id, |l| &l.consts, at);
+    }
+
+    fn link_item(
+        &mut self,
+        name: &mut String,
+        id: usize,
+        items: impl Fn(&Self) -> &[Item],
+        at: Span,
+    ) {
+        let item = &items(self)[id];
+        if name.contains("::") && !item.public {
+            let error = private(&item.name, item.span, at);
+            self.errors.push(error);
+        } else {
+            name.clone_from(&item.ir_name);
+        }
+    }
+
+    fn link_field_function(&mut self, name: &mut String, scope: &Scope, at: Span) -> bool {
+        let Some((ty, function)) = name.rsplit_once("::") else {
+            return false;
+        };
+        let Lookup::Found(id) = self.lookup(ty, scope, |n| &n.types) else {
+            return false;
+        };
+        let field = &self.types[id];
+        if !field.is_field {
+            return false;
+        }
+        if ty.contains("::") && !field.public {
+            self.errors.push(private(&field.name, field.span, at));
+        } else if matches!(function, "new" | "value") {
+            self.errors.push(Diagnostic::error(
+                codes::UNSUPPORTED,
+                format!("`{function}` of a field is not supported in the Preview subset"),
+                at,
+            ));
+        } else {
+            *name = format!("{}::{function}", field.ir_name);
+        }
+        true
+    }
+
+    fn lookup<T: Copy>(
+        &self,
+        name: &str,
+        scope: &Scope,
+        items: impl Fn(&Names) -> &HashMap<String, T>,
+    ) -> Lookup<T> {
+        let found = match name.split_once("::") {
+            Some((alias, member)) => match scope.aliases.get(alias) {
+                Some(Some(module)) => items(&self.modules[*module]).get(member),
+                Some(None) => return Lookup::FailedImport,
+                None => None,
+            },
+            None => items(scope.names).get(name),
+        };
+        found.map_or(Lookup::Unknown, |&item| Lookup::Found(item))
     }
 
     fn find<T: Copy>(
@@ -467,25 +734,27 @@ impl<R: FnMut(&str) -> Option<String>> Loader<R> {
         unknown: &str,
         at: Span,
     ) -> Option<T> {
-        let found = match name.split_once("::") {
-            Some((alias, member)) => match scope.aliases.get(alias) {
-                Some(&module) => items(&self.modules[module?]).get(member),
-                None => None,
-            },
-            None => items(scope.names).get(name),
-        };
-        if let Some(&item) = found {
-            return Some(item);
+        match self.lookup(name, scope, items) {
+            Lookup::Found(item) => return Some(item),
+            Lookup::FailedImport => {}
+            Lookup::Unknown => self.errors.push(Diagnostic::error(
+                codes::UNKNOWN_NAME,
+                format!("{unknown} `{name}`"),
+                at,
+            )),
         }
-        self.errors.push(Diagnostic::error(
-            codes::UNKNOWN_NAME,
-            format!("{unknown} `{name}`"),
-            at,
-        ));
         None
     }
 
     fn target(&mut self, name: &str, scope: &Scope, at: Span) -> Option<FunctionId> {
+        if name == "random" && !scope.names.functions.contains_key(name) {
+            self.errors.push(
+                Diagnostic::error(codes::EFFECT, "`random` cannot draw here", at).with_help(
+                    "a draw is the complete initializer of a binding in a role or in its part of a step",
+                ),
+            );
+            return None;
+        }
         let id = self.find(name, scope, |n| &n.functions, "unresolved function", at)?;
         let function = &self.functions[id.0];
         if name.contains("::") && !function.public {
@@ -495,23 +764,26 @@ impl<R: FnMut(&str) -> Option<String>> Loader<R> {
         Some(id)
     }
 
-    fn link_struct(&mut self, name: &mut String, at: Span, scope: &Scope) {
-        let Some(id) = self.find(name, scope, |n| &n.structs, "unknown type", at) else {
-            return;
-        };
-        let item = &self.structs[id];
-        if name.contains("::") && !item.public {
-            self.errors.push(private(&item.name, item.span, at));
+    fn link_name(&mut self, name: &mut String, at: Span, scope: &Scope) {
+        if LEGACY_TYPES.contains(&name.as_str()) && !scope.names.types.contains_key(name) {
+            self.errors.push(Diagnostic::error(
+                codes::UNSUPPORTED,
+                format!("type `{name}` is not supported in the Preview subset"),
+                at,
+            ));
             return;
         }
-        name.clone_from(&item.ir_name);
+        let Some(id) = self.find(name, scope, |n| &n.types, "unknown type", at) else {
+            return;
+        };
+        self.link_item(name, id, |l| &l.types, at);
     }
 
     fn link_type(&mut self, ty: &mut Type, at: Span, scope: &Scope, exported: bool) {
         if exported
             && let Some(name) = named(ty)
-            && let Some(&id) = scope.names.structs.get(name)
-            && !self.structs[id].public
+            && let Some(&id) = scope.names.types.get(name)
+            && !self.types[id].public
         {
             let error = Diagnostic::error(
                 codes::PRIVATE_IN_PUBLIC,
@@ -521,9 +793,15 @@ impl<R: FnMut(&str) -> Option<String>> Loader<R> {
             (self.errors).push(error.with_help(format!("mark `{name}` `pub`")));
         }
         match ty {
-            Type::Named(name) => self.link_struct(name, at, scope),
-            Type::Array(elem, _) => self.link_type(elem, at, scope, false),
-            _ => {}
+            Type::Named(name) => self.link_name(name, at, scope),
+            Type::Array(elem, length) => {
+                self.link_type(elem, at, scope, false);
+                self.link_length(length, scope);
+            }
+            Type::Checked(inner) | Type::Qualified(_, inner) => {
+                self.link_type(inner, at, scope, false);
+            }
+            Type::U(_) | Type::Bool | Type::Bytes | Type::Unit => {}
         }
     }
 
@@ -564,9 +842,11 @@ impl<R: FnMut(&str) -> Option<String>> Loader<R> {
         errors.splice(0..0, self.unsupported);
         let checked = match typed {
             Some((mut program, mut protocols)) if errors.is_empty() => {
-                program.tests.drain(..program.tests.len() - self.root_tests);
+                let imported = program.tests.len() - self.root_tests;
+                let imported_tests = program.tests.drain(..imported).collect();
                 let mut properties = program.funcs.split_off(functions);
-                properties.drain(..properties.len() - self.root_properties);
+                let imported = properties.len() - self.root_properties;
+                let imported_properties = properties.drain(..imported).collect();
                 self.program.funcs.truncate(functions);
                 let mut summaries = vec![None; self.functions.len()];
                 for function in &mut self.functions {
@@ -578,7 +858,11 @@ impl<R: FnMut(&str) -> Option<String>> Loader<R> {
                     protocol: protocols.pop().filter(|_| self.root_protocol),
                     program,
                     properties,
+                    imported_tests,
+                    imported_properties,
+                    fields: self.program.fields,
                     structs: self.program.structs,
+                    consts: self.program.consts,
                     funcs: self.program.funcs,
                 })
             }

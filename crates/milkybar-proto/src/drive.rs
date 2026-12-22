@@ -1,7 +1,9 @@
 use milkybar_lang::value::Value;
 use milkybar_lang::{CallFailure, InterpOptions, Outcome, Span, U256, ir};
 
-use crate::{AssertSite, Backend, Call, EntryKind, Generated, GlobalVerify, Message, Role};
+use crate::{
+    AssertSite, Backend, Call, DRAW_LEN, EntryKind, Generated, GlobalVerify, Message, Role,
+};
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Stop<S = usize> {
@@ -17,6 +19,10 @@ impl<S> Stop<S> {
         }
     }
 }
+
+/// Yields the slot of a draw. It is asked once for each draw an entry takes, in the order of the
+/// draws in the source.
+pub type Draws<'a> = dyn FnMut(usize) -> Result<[u8; DRAW_LEN], String> + 'a;
 
 pub type Network<'a> = dyn FnMut(usize, &[u8]) -> Option<Vec<u8>> + 'a;
 
@@ -154,7 +160,7 @@ pub fn run(
         })
     };
     let malformed = |message| Stop::Fault(format!("message {message} has the wrong length"));
-    schedule.run(&mut call, &malformed, draws, network)
+    schedule.run(&mut call, &malformed, &mut |draw| Ok(draws[draw]), network)
 }
 
 pub type Invoke<'a, S> = dyn FnMut(&str, &[&[u8]]) -> Result<Vec<u8>, Stop<S>> + 'a;
@@ -168,11 +174,17 @@ pub struct Schedule<'a> {
 }
 
 impl Schedule<'_> {
+    fn stopped<S>(&self, session: &Session<S>, draw: usize) -> bool {
+        let owner =
+            (self.roles.iter()).position(|r| r.entries.iter().any(|e| e.draws.contains(&draw)));
+        owner.is_none_or(|role| session.aborted[role].is_some())
+    }
+
     pub fn run<S>(
         &self,
         exec: &mut Invoke<S>,
         malformed: &dyn Fn(usize) -> Stop<S>,
-        draws: &[[u8; 64]],
+        draws: &mut Draws,
         network: &mut Network,
     ) -> Result<Session<S>, String> {
         let n = self.roles.len();
@@ -185,6 +197,7 @@ impl Schedule<'_> {
             accepted: vec![false; n],
             global: None,
         };
+        let mut drawn = Vec::new();
         for call in self.calls {
             let role = &self.roles[call.role];
             let e = &role.entries[call.entry];
@@ -205,7 +218,22 @@ impl Schedule<'_> {
                 s.aborted[call.role] = Some(Abort::Blocked(message));
                 continue;
             }
-            let rand: Vec<u8> = e.draws.iter().flat_map(|&d| draws[d]).collect();
+            if wrong_length.is_none()
+                && let Some(&last) = e.draws.last()
+            {
+                for draw in drawn.len()..=last {
+                    drawn.push(if self.stopped(&s, draw) {
+                        None
+                    } else {
+                        Some(draws(draw)?)
+                    });
+                }
+            }
+            let slots = e
+                .draws
+                .iter()
+                .filter_map(|&d| drawn.get(d).copied().flatten());
+            let rand: Vec<u8> = slots.flatten().collect();
             let state = s.states[call.role].as_deref().unwrap_or_default();
             let mut args: Vec<&[u8]> = Vec::new();
             if e.takes_state {

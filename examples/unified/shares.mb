@@ -1,0 +1,40 @@
+field F = 257u256;
+
+struct Share { x: F, y: F }
+
+fn share(secret: F, slope: F, x: F) -> Share {
+    return Share { x: x, y: secret + slope * x };
+}
+
+fn recover(a: Share, b: Share) -> F {
+    return (a.y * b.x - b.y * a.x) / (b.x - a.x);
+}
+
+protocol Recovery {
+    role Dealer {}
+    role Holder {}
+    role Collector {}
+
+    step deal {
+        Dealer {
+            let secret: F = 42;
+            let first = share(secret, 200, 1);
+            let second = share(secret, 200, 2);
+        }
+        Dealer -> Holder: first;
+        Dealer -> Collector: second;
+    }
+
+    step open {
+        Holder -> Collector: first;
+        Collector { let opened = recover(first, second); }
+        Collector -> Dealer: opened;
+    }
+
+    verify Dealer { assert opened == secret; }
+}
+
+test "two shares give the secret" {
+    let slope = F::reduce(1000);
+    assert recover(share(256, slope, 3), share(256, slope, 5)) == -1;
+}

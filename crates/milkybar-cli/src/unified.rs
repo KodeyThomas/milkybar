@@ -8,6 +8,7 @@ use std::path::Path;
 use std::process;
 
 use milkybar_core::codes;
+use milkybar_core::drbg::parse_seed_arg;
 use milkybar_lang::preview::{self, Checked, Loaded};
 use milkybar_lang::value::Value;
 use milkybar_lang::{
@@ -54,7 +55,10 @@ enum Action<'a> {
         out: &'a Path,
         profile: Profile,
     },
-    Run(Profile),
+    Run {
+        profile: Profile,
+        seed: Option<[u8; 32]>,
+    },
     Audit,
     Inspect,
 }
@@ -69,7 +73,7 @@ impl Action<'_> {
             Self::Test { profile: None, .. } => &[],
             Self::Test { .. } => &[Stage::Lower, Stage::Verify],
             Self::Build { .. } => &[Stage::Lower, Stage::Verify, Stage::Publish],
-            Self::Run(_) => &[Stage::Lower, Stage::Verify, Stage::Execute],
+            Self::Run { .. } => &[Stage::Lower, Stage::Verify, Stage::Execute],
         };
         let mut stages = [&ANALYSIS, after].concat();
         if matches!(self, Self::Test { .. }) {
@@ -92,7 +96,6 @@ pub fn requested(cmd: &str, args: &Args) -> bool {
                 "--unchecked",
                 "--trace",
                 "--full-values",
-                "--seed",
                 "--engine",
             ],
             "is not available with --unified",
@@ -124,6 +127,10 @@ pub fn main(cmd: &str, args: &Args) -> ! {
             usage(cmd, &format!("`--profile` and `--gas` {why}"));
         }
     };
+    let seed = args.value("--seed").map(|raw| {
+        parse_seed_arg(raw)
+            .unwrap_or_else(|_| usage(cmd, "--seed needs 0x plus 64 lowercase hex digits"))
+    });
     let action = match cmd {
         "check" if args.has("--all") => Action::Check(Some(profile())),
         "check" => {
@@ -156,16 +163,19 @@ pub fn main(cmd: &str, args: &Args) -> ! {
                 .map_or_else(|| usage(cmd, "missing --out DIR"), Path::new),
             profile: profile(),
         },
-        "run" => Action::Run(profile()),
+        "run" => Action::Run {
+            profile: profile(),
+            seed,
+        },
         "audit" => Action::Audit,
         "inspect" if args.has("--ir") => Action::Inspect,
         "inspect" => usage(cmd, "missing --ir"),
         _ => unreachable!("`requested` knows every unified command"),
     };
     let json = args.has("--json");
-    if matches!(action, Action::Run(_)) && Path::new(path).is_dir() {
+    if matches!(action, Action::Run { .. }) && Path::new(path).is_dir() {
         refuse_profile("cannot change a finished build, which records its own profile");
-        process::exit(run_build(Path::new(path), json));
+        process::exit(run_build(Path::new(path), json, seed));
     }
     let input = crate::root::read_input(path, stdin_filename);
     let display = stdin_filename.unwrap_or(if path == "-" {
@@ -210,13 +220,17 @@ fn analyse(root: &str, loaded: Loaded) -> Result<(Program, Findings), (SourceMap
     match loaded.checked {
         Ok(checked) => {
             let mut findings: Findings = staged(checked.program.warnings.clone()).collect();
-            let leaks = secrecy::check(&checked.with_properties()).into_iter();
+            let leaks = secrecy::check(&checked.audited()).into_iter();
             findings.extend(leaks.map(|d| (Stage::Secrecy, source_finding(d))));
             match Program::new(root, loaded.sources, checked) {
                 Ok(program) => Ok((program, findings)),
                 Err(rejected) => {
                     let errors = rejected.diagnostics.into_iter();
-                    findings.extend(errors.map(|d| (Stage::Type, source_finding(d))));
+                    findings.extend(errors.map(|d| {
+                        let secrecy = milkybar_lang::codes::is_secrecy(d.code);
+                        let stage = if secrecy { Stage::Secrecy } else { Stage::Type };
+                        (stage, source_finding(d))
+                    }));
                     Err((rejected.sources, findings))
                 }
             }
@@ -258,14 +272,14 @@ fn is_imported(checked: &Checked, f: &preview::Function) -> bool {
 fn select<'a>(action: &Action<'a>, checked: &Checked) -> Result<Target<'a>, Finding> {
     let entry = match action {
         Action::Build { entry, .. } => *entry,
-        Action::Run(_) => None,
+        Action::Run { .. } => None,
         _ => return Ok(Target::Protocol),
     };
     let protocol = checked.protocol.as_ref().map(|p| p.name.as_str());
     let nothing = |message| Finding::unplaced(Status::Failed, codes::NO_SELECTION, message);
     match (entry, protocol) {
         (None, Some(_)) => Ok(Target::Protocol),
-        (None, None) if matches!(action, Action::Run(_)) => {
+        (None, None) if matches!(action, Action::Run { .. }) => {
             Err(nothing("the root module has no protocol to run".into()))
         }
         (None, None) => {
@@ -330,7 +344,7 @@ fn perform(report: &mut Report, action: &Action, root: &str, loaded: Loaded) {
     let needs_entries = match action {
         Action::Check(profile) => profile.is_some(),
         Action::Build { .. } => matches!(target, Target::Protocol),
-        Action::Run(_) | Action::Audit => true,
+        Action::Run { .. } | Action::Audit => true,
         Action::Test { .. } | Action::Inspect => false,
     };
     let mut unlowered: Vec<_> = unlowered.into_iter().map(source_finding).collect();
@@ -342,12 +356,18 @@ fn perform(report: &mut Report, action: &Action, root: &str, loaded: Loaded) {
             (Stage::Secrecy, finding)
         }));
     }
+    let audited = checked.audited();
+    let mut programs = vec![&*audited];
+    programs.extend(direct.as_ref().map(Direct::program));
     if !settle_analysis(report, findings, sources) {
+        if matches!(action, Action::Audit) {
+            print!("{}", audit::report(sources, &programs, &[]));
+        }
         return;
     }
     if matches!(
         action,
-        Action::Check(_) | Action::Build { .. } | Action::Run(_)
+        Action::Check(_) | Action::Build { .. } | Action::Run { .. }
     ) {
         leave_unchecked(report, checked);
     }
@@ -364,13 +384,12 @@ fn perform(report: &mut Report, action: &Action, root: &str, loaded: Loaded) {
             Target::Protocol => compiler.build_protocol(report, unlowered, profile, out),
             Target::Function(name) => compiler.build_function(report, name, profile, out),
         },
-        Action::Run(profile) => compiler.run(report, unlowered, profile),
+        Action::Run { profile, seed } => compiler.run(report, unlowered, profile, *seed),
         Action::Audit => {
             if !report.settle(Stage::Lower, &unlowered, sources) {
                 return;
             }
-            let entries = direct.as_ref().map_or(&checked.program, Direct::program);
-            print!("{}", audit::report(sources, entries, &[]));
+            print!("{}", audit::report(sources, &programs, &[]));
         }
         Action::Inspect => print!("{program}"),
     }
@@ -628,7 +647,13 @@ impl Compiler<'_> {
             .collect()
     }
 
-    fn run(&self, report: &mut Report, unlowered: Vec<Finding>, profile: &Profile) {
+    fn run(
+        &self,
+        report: &mut Report,
+        unlowered: Vec<Finding>,
+        profile: &Profile,
+        seed: Option<[u8; 32]>,
+    ) {
         let mut lowering = Lowering::new(&self.checked.program, profile, unlowered);
         let artifacts = self.protocol(&mut lowering);
         if !lowering.settle(report, self.sources) {
@@ -644,8 +669,9 @@ impl Compiler<'_> {
             protocol: &direct.protocol,
             schedule: direct.session(),
             entries: entries.collect(),
+            draw_lens: direct.draws.iter().map(|d| d.len).collect(),
         };
-        let run = runnable.run(profile);
+        let run = runnable.run(profile, seed);
         report.progress(run.transcript.trim_end());
         let place = |cause: &Cause| match cause {
             Cause::Rejected { tag, .. } => Some(tag.span),
@@ -728,8 +754,22 @@ impl Compiler<'_> {
     }
 
     fn build_function(&self, report: &mut Report, name: &str, profile: &Profile, out: &Path) {
-        let mut lowering = Lowering::new(&self.checked.program, profile, Vec::new());
-        let lowered = self.function(&mut lowering, &self.checked.program, name);
+        let program = &self.checked.program;
+        let secret = program
+            .function(name)
+            .filter(|_| secrecy::returns_secret(program, name));
+        let unplaced = secret.map(|f| {
+            source_finding(
+                Diagnostic::error(
+                    codes::LANG_UNSUPPORTED,
+                    format!("the result of `{name}` may be secret, and a build cannot record that"),
+                    f.span,
+                )
+                .with_help("release the result with `declassify`, or build a function that does"),
+            )
+        });
+        let mut lowering = Lowering::new(program, profile, unplaced.into_iter().collect());
+        let lowered = self.function(&mut lowering, program, name);
         if !lowering.settle(report, self.sources) {
             return;
         }
@@ -852,7 +892,7 @@ fn execute(
     ))
 }
 
-fn run_build(dir: &Path, json: bool) -> i32 {
+fn run_build(dir: &Path, json: bool, seed: Option<[u8; 32]>) -> i32 {
     let stages = vec![Stage::Verify, Stage::Execute];
     let mut report = Report::begin("run", &dir.to_string_lossy(), stages, json);
     let nowhere = SourceMap::default();
@@ -873,7 +913,7 @@ fn run_build(dir: &Path, json: bool) -> i32 {
     };
     report.settle(Stage::Verify, &[], &nowhere);
     let runnable = bundle.runnable();
-    let run = runnable.run(&bundle.profile);
+    let run = runnable.run(&bundle.profile, seed);
     report.progress(run.transcript.trim_end());
     let findings: Vec<_> = (run.troubles.iter())
         .map(|cause| {
