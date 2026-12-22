@@ -3,7 +3,9 @@ use std::ops::Range;
 
 use milkybar_source::scan::{self, ExprKind, ScanDiagnostic, Token, TokenKind};
 
-use crate::ast::{BinOp, Block, Expr, FuncDef, Import, Param, Stmt, TestDef, Type, UnOp};
+use crate::ast::{
+    BinOp, Block, Expr, FuncDef, Import, Length, Param, Stmt, StructDef, TestDef, Type, UnOp,
+};
 use crate::preview::{Action, Protocol, Role, Step, Verify};
 use crate::span::{Diagnostic, Span};
 use crate::types::Bits;
@@ -16,6 +18,7 @@ const RESERVED: &[&str] = &[
 
 pub(super) struct Module {
     pub imports: Vec<Import>,
+    pub structs: Vec<StructDef>,
     pub funcs: Vec<FuncDef>,
     pub properties: Vec<FuncDef>,
     pub tests: Vec<TestDef>,
@@ -50,6 +53,7 @@ pub(super) fn parse(source: &str, base: usize) -> Result<Module, Vec<Diagnostic>
         errors: Vec::new(),
         module: Module {
             imports: Vec::new(),
+            structs: Vec::new(),
             funcs: Vec::new(),
             properties: Vec::new(),
             tests: Vec::new(),
@@ -107,6 +111,18 @@ fn unsupported(what: &str, at: Span) -> Diagnostic {
     )
 }
 
+fn supported(ty: &Type) -> bool {
+    match ty {
+        Type::Bool | Type::U(_) | Type::Named(_) => true,
+        Type::Array(elem, Length::Literal(_)) => supported(elem),
+        Type::Array(_, Length::Expr(_))
+        | Type::Bytes
+        | Type::Unit
+        | Type::Checked(_)
+        | Type::Qualified(..) => false,
+    }
+}
+
 fn binary_operator(op: scan::BinOp) -> Option<BinOp> {
     Some(match op {
         scan::BinOp::Add => BinOp::Add,
@@ -152,6 +168,11 @@ fn type_token(token: &Token<'_>) -> Result<Option<token::Token>, Diagnostic> {
         TokenKind::Gt => Kind::Gt,
         TokenKind::ColonColon => Kind::ColonColon,
         TokenKind::Semicolon => Kind::Semicolon,
+        TokenKind::Plus => Kind::Plus,
+        TokenKind::Minus => Kind::Minus,
+        TokenKind::Star => Kind::Star,
+        TokenKind::Slash => Kind::Slash,
+        TokenKind::Percent => Kind::Percent,
         _ => return Ok(None),
     };
     Ok(Some(token::Token::new(kind, at)))
@@ -297,7 +318,7 @@ impl Parser<'_> {
             }
             error
         })?;
-        if !matches!(ty, Type::Bool | Type::U(_) | Type::Named(_)) {
+        if !supported(&ty) {
             let at = tokens[0].span.merge(tokens[len - 1].span);
             let text = &self.source[at.start - self.base..at.end - self.base];
             self.module
@@ -362,7 +383,38 @@ impl Parser<'_> {
                     .collect::<Result<_, _>>()?,
                 span: at,
             },
-            _ => return Err(unsupported("this expression", at)),
+            ExprKind::Field { base, field } => Expr::Field {
+                base: boxed(base)?,
+                field,
+                span: at,
+            },
+            ExprKind::Index { base, index } => Expr::Index {
+                base: boxed(base)?,
+                index: boxed(index)?,
+                span: at,
+            },
+            ExprKind::ArrayLit { elements } => Expr::ArrayLit {
+                elements: (elements.into_iter())
+                    .map(|e| self.expression(e))
+                    .collect::<Result<_, _>>()?,
+                span: at,
+            },
+            ExprKind::ArrayRepeat { element, count } => Expr::ArrayRepeat {
+                element: boxed(element)?,
+                count: count.into(),
+                span: at,
+            },
+            ExprKind::StructLit { name, fields } => Expr::StructLit {
+                name,
+                fields: (fields.into_iter())
+                    .map(|(field, value)| Ok((field, self.expression(value)?)))
+                    .collect::<Result<_, _>>()?,
+                span: at,
+            },
+            ExprKind::Slice { .. } => return Err(unsupported("a slice", at)),
+            ExprKind::Bytes(_) => return Err(unsupported("a byte literal", at)),
+            ExprKind::Str(_) => return Err(unsupported("a string value", at)),
+            ExprKind::Unit => return Err(unsupported("the value `()`", at)),
         })
     }
 
@@ -415,10 +467,12 @@ impl Parser<'_> {
             let public = self.word("pub");
             if self.word("fn") {
                 self.function(public)?;
+            } else if self.word("struct") {
+                self.structure(public)?;
             } else if public {
                 return Err(Diagnostic::error(
                     codes::PUB_MISPLACED,
-                    "only a function can be `pub`",
+                    "only a function or a struct can be `pub`",
                     at,
                 ));
             } else if self.word("test") {
@@ -436,7 +490,7 @@ impl Parser<'_> {
             } else if let TokenKind::Ident(word) = self.kind()
                 && matches!(
                     word.as_str(),
-                    "const" | "table" | "field" | "struct" | "type" | "enum" | "trait" | "impl"
+                    "const" | "table" | "field" | "type" | "enum" | "trait" | "impl"
                 )
             {
                 return Err(unsupported(&format!("a `{word}` item"), at));
@@ -507,6 +561,28 @@ impl Parser<'_> {
         } else {
             Err(self.syntax("`let` or `assert`"))
         }
+    }
+
+    fn structure(&mut self, public: bool) -> Result<(), Diagnostic> {
+        let (name, span) = self.item_name("a struct name")?;
+        self.expect(&TokenKind::LBrace, "`{`")?;
+        let mut fields = Vec::new();
+        while *self.kind() != TokenKind::RBrace {
+            let (field, at) = self.name("a field name")?;
+            self.expect(&TokenKind::Colon, "`:`")?;
+            fields.push((field, self.ty()?, at));
+            if !self.eat(&TokenKind::Comma) {
+                break;
+            }
+        }
+        self.expect(&TokenKind::RBrace, "`}`")?;
+        self.module.structs.push(StructDef {
+            public,
+            name,
+            fields,
+            span,
+        });
+        Ok(())
     }
 
     fn params(&mut self) -> Result<Vec<Param>, Diagnostic> {

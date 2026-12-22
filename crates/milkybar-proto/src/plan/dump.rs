@@ -1,24 +1,33 @@
 use std::fmt::{self, Write};
 
-use milkybar_lang::ir::{Block, FuncDef, Stmt};
+use milkybar_lang::ir::{self, Block, Stmt};
 use milkybar_lang::module::relative;
 use milkybar_lang::preview::{Caller, Protocol};
-use milkybar_lang::{Span, pretty_expr};
+use milkybar_lang::{Span, Type, pretty_expr, pretty_type};
 
 use super::{Action, Lifetime, Plan, Program};
 use crate::NOGROUP;
 
 impl fmt::Display for Program {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        let program = &self.checked.program;
+        for def in &program.structs {
+            writeln!(
+                f,
+                "struct {} {{ {} }}",
+                def.name,
+                named(program, &def.fields)
+            )?;
+        }
         for (id, function) in self.checked.functions.iter().enumerate() {
-            let typed = &self.checked.program.funcs[id];
+            let typed = &program.funcs[id];
             writeln!(
                 f,
                 "function {id} {}{}({}) -> {} at {}",
                 if function.public { "pub " } else { "" },
                 typed.name,
-                params(typed),
-                typed.ret,
+                named(program, &typed.params),
+                pretty_type(program, &typed.ret),
                 self.locate(function.span)
             )?;
             self.block(f, &typed.body)?;
@@ -49,7 +58,7 @@ impl fmt::Display for Program {
                 f,
                 "property {}({}) at {at}",
                 property.name,
-                params(property)
+                named(program, &property.params)
             )?;
             self.block(f, &property.body)?;
         }
@@ -60,11 +69,11 @@ impl fmt::Display for Program {
     }
 }
 
-fn params(function: &FuncDef) -> String {
-    let params: Vec<_> = (function.params.iter())
-        .map(|(name, ty)| format!("{name}: {ty}"))
+fn named(program: &ir::Program, typed: &[(String, Type)]) -> String {
+    let typed: Vec<_> = (typed.iter())
+        .map(|(name, ty)| format!("{name}: {}", pretty_type(program, ty)))
         .collect();
-    params.join(", ")
+    typed.join(", ")
 }
 
 impl Program {
@@ -84,7 +93,11 @@ impl Program {
         let text = match stmt {
             Stmt::Let {
                 name, ty, value, ..
-            } => format!("let {name}: {ty} = {}", expr(value)),
+            } => format!(
+                "let {name}: {} = {}",
+                pretty_type(&self.checked.program, ty),
+                expr(value)
+            ),
             Stmt::Assert { cond, .. } => format!("assert {}", expr(cond)),
             Stmt::Return {
                 value: Some(value), ..

@@ -627,16 +627,21 @@ impl Bundle {
     fn add_protocol(&mut self, nested: &Json, files: &Files) -> Result<(), Invalid> {
         for (wire, m) in nested.get("messages")?.arr()?.iter().enumerate() {
             let (ty, channel) = (m.get("type")?.str()?, m.get("channel")?.str()?);
-            let Some(repr) = Repr::from_name(ty).filter(|_| channel == "wire") else {
-                return Err(unsupported(format!(
+            let (encoding, len) = (m.get("encoding")?.str()?, index(m, "len")?);
+            let stored = Repr::recorded(ty, encoding, len).filter(|_| channel == "wire");
+            let stored = stored.ok_or_else(|| {
+                unsupported(format!(
                     "a `{channel}` message of type `{ty}` is not supported in a unified build"
-                )));
-            };
+                ))
+            })?;
+            if NOGROUP.wire_len(stored) != len {
+                return Err(format!("a message of type `{ty}` does not take {len} bytes").into());
+            }
             self.messages.push(Message {
                 from: text(m, "from")?.to_string(),
                 to: text(m, "to")?.to_string(),
                 var: text(m, "var")?.to_string(),
-                ty: repr.storage(),
+                ty: stored,
                 channel: Channel::Wire {
                     step: text(m, "step")?.to_string(),
                     reveal: flag(m, "reveal")?,
@@ -687,7 +692,7 @@ impl Bundle {
     fn entry(&self, e: &Json, role: &str) -> Result<Entry, String> {
         let symbol = text(e, "symbol")?;
         let slots = |key: &str, len: &str, owner: fn(&Message) -> &str| {
-            let mut total = 0;
+            let mut total = 0usize;
             let slots = (e.get(key)?.arr()?.iter())
                 .map(|slot| {
                     let (message, offset) = (index(slot, "message")?, index(slot, "offset")?);
@@ -695,7 +700,8 @@ impl Bundle {
                     let (Some(owned), true) = (owned, offset == total) else {
                         return Err(format!("`{symbol}` has a bad `{key}`"));
                     };
-                    total += NOGROUP.wire_len(owned.ty);
+                    total = (total.checked_add(NOGROUP.wire_len(owned.ty)))
+                        .ok_or_else(|| format!("`{symbol}` has a bad `{len}`"))?;
                     Ok(Slot { message, offset })
                 })
                 .collect::<Result<Vec<_>, String>>()?;

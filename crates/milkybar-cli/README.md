@@ -281,8 +281,8 @@ tests, or fails a test. `lang run` remains permissive on empty files.
 [unified language](../../docs/single-language/SPEC.md) when given `--unified`. The
 flag selects the frontend once; a rejected root is never retried as a legacy file.
 `check` and `run` without it are unchanged, and the other four need it.
-`examples/unified` holds a one-file and a two-file root, and `transfer.mb`, which
-sends integers.
+`examples/unified` holds a one-file and a two-file root, `transfer.mb`, which sends
+integers, and `checkout.mb`, which sends structures and arrays.
 
 ```sh
 milkybar check examples/unified/approval.mb --unified --all --profile default
@@ -305,11 +305,14 @@ print `unchecked: property small_cap`. `test` also ends its `property` stage as
 `unsupported` and exits 1, so an unevaluated property never reads as a pass. Properties of
 an imported module are type-checked and otherwise ignored.
 
-Functions, role computations and messages take `bool` and the integers `u8`, `u16`,
-`u32`, `u64`, `u128` and `u256`. An integer is sent as exactly its width, big-endian.
-An overflow, a zero divisor or a narrowing `as` that does not fit traps, and stops a
-`run` or fails a `test` at the operation. Any other type is `unsupported` and named at
-its site.
+Functions, role computations and messages take `bool`, the integers `u8`, `u16`,
+`u32`, `u64`, `u128` and `u256`, arrays `[T; N]` and `struct` items. An integer is sent
+as exactly its width, big-endian, an array as its elements, and a struct as its fields
+in declaration order. An overflow, a zero divisor, an index out of bounds or a narrowing
+`as` that does not fit traps, and stops a `run` or fails a `test` at the operation. Any
+other type is `unsupported` and named at its site. The parameters and result of a
+`pub fn` that is built or checked with `--all` must also have an entry layout, which a
+struct parameter and an array of anything but `u8` do not.
 
 | Command | Stages | Selects |
 |---|---|---|

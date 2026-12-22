@@ -814,7 +814,7 @@ impl Resolver<'_> {
     }
 }
 
-fn named(mut ty: &Type) -> Option<&str> {
+pub(crate) fn named(mut ty: &Type) -> Option<&str> {
     while let Type::Array(t, _) | Type::Checked(t) | Type::Qualified(_, t) = ty {
         ty = t;
     }

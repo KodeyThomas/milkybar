@@ -2375,8 +2375,11 @@ comments, a trailing comma in a call, and string escapes other than `\"` and
 `\\`. The Preview parser rejects them. A module that fails to parse is reported
 once, and calls through an import that failed add no further diagnostics.
 
-Types and literals. `bool` and the integers `u8` to `u256` are supported, with
-every operator, cast and bound that `check.rs` gives them. Expressions come from
+Types and literals. `bool`, the integers `u8` to `u256`, arrays `[T; N]` and
+`struct` items are supported, with every operator, cast and bound that `check.rs`
+gives them. `N` is a literal, because a module cannot declare constants yet. A
+struct belongs to its module like a function does: `alias::Name` needs `pub`, and an
+imported module may not expose a private struct in a `pub` item. Expressions come from
 the shared parser; types are read by `parser.rs` and number spellings by
 `lexer.rs`, so neither has a second grammar. A hexadecimal literal needs a type
 suffix (L3): `0x41` alone could also mean a byte.

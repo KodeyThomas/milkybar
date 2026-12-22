@@ -288,9 +288,13 @@ never a program. The secrecy check then runs as it does for `milkybar compile`.
 `plan::Repr` is how a role value is stored and sent. It keeps the source type's
 name for manifests and dumps, and owns the entry code that reads and writes it.
 State and messages use the same bytes, those of SPEC R6: `bool` is `00` or `01`,
-and `uN` is `N / 8` bytes, big-endian. `Ty` only gives the storage of such a
-value (`Bytes(N / 8)` for an integer), because the layouts are shared with the
-generator, which has no integer type.
+`uN` is `N / 8` bytes, big-endian, an array is its elements and a struct is its
+fields in declaration order, without padding. Every `bool` inside a delivery is
+checked. A value has at most 4,096 parts, counting each array element type once, and
+takes at most `u32::MAX` bytes; the VM's own limits are lower and are reported when
+lowering. `Ty` only gives the storage of such a value (`Bytes(n)` for anything but
+`bool`), because the layouts are shared with the generator, which has none of these
+types.
 
 A boolean entry repeats the generated one statement for statement, including the
 buffers it never reads (`rN`), so that the bytecode, gas and pc

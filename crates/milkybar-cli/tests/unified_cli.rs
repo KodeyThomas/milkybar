@@ -438,6 +438,52 @@ fn integers_pass_through_all_four_commands() {
     }
 }
 
+const CHECKOUT: &str = "protocol Checkout
+  [buy] Customer -> Shop send order: 000001f4000000fa0000007d010201
+  [buy] Shop -> Customer send stamped: 010301
+  verify Customer: PASS
+  verify Shop: PASS
+";
+
+#[test]
+fn arrays_and_structures_pass_through_all_four_commands() {
+    let ws = Workspace::new("aggregates");
+    ws.write("checkout.mb", &example("checkout.mb"));
+    let checked = ws.passes("check checkout.mb --unified --all");
+    assert!(checked.ends_with("lower: passed\nverify: passed\n"));
+    for engine in ["", " --interpreter"] {
+        let tested = ws.passes(&format!("test checkout.mb --unified{engine}"));
+        assert!(tested.ends_with("1 test(s) passed, 0 failed\n"));
+    }
+    assert_eq!(ws.passes("run checkout.mb --unified"), CHECKOUT);
+    ws.passes("build checkout.mb --unified --out o");
+    assert_eq!(ws.passes("run o/Checkout --unified"), CHECKOUT);
+    let nested = ws.selected("o/Checkout").join("Checkout.manifest.json");
+    let nested = fs::read_to_string(nested).unwrap();
+    let layout = "\"type\": \"Order\", \"encoding\": \"{items: [u32-be; 3], \
+                  receipt: {number: u16-be, paid: bool-u8}}\", \"len\": 15";
+    assert!(nested.contains(layout), "{nested}");
+
+    ws.change("checkout.mb", "[500, 250, 125]", "[500, 250, 126 +% 500]");
+    let stream = ws.stream("run checkout.mb --unified");
+    assert_eq!(
+        stream.sites(),
+        [("execute", "V0002", 32, 9), ("execute", "V0002", 29, 19)]
+    );
+
+    ws.write(
+        "entry.mb",
+        "struct S { a: [u8; 2] }\npub fn f(s: [S; 3]) -> u8 { return s[0].a[1]; }\n",
+    );
+    assert!(ws.stream("check entry.mb --unified").ok);
+    let stream = ws.stream("check entry.mb --unified --all");
+    assert_eq!(stream.status("lower"), "unsupported");
+    assert_eq!(
+        stream.diagnostics[0].message,
+        "unsupported parameter type `[S; 3]`"
+    );
+}
+
 #[test]
 fn an_overflow_is_reported_with_its_cause_and_site() {
     let ws = Workspace::new("overflow");

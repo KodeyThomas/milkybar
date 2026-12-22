@@ -52,6 +52,32 @@ test \"zero\" { assert lib::cap(0) == 0; }
 }
 
 #[test]
+fn a_property_input_resolves_structures_like_a_function_parameter() {
+    let lib = "pub struct Pair { a: u8, b: u8 }
+struct Hidden { a: u8 }
+pub fn sum(p: Pair) -> u8 { return p.a; }";
+    let root = |ty: &str| {
+        format!(
+            "import \"lib.mb\" as lib;
+struct Pair {{ a: u8, b: u8 }}
+fn first(p: Pair) -> u8 {{ return p.a; }}
+property p(x: {ty}, n: [u8; 2]) {{ assert n[0] == n[0] && lib::sum(x) == x.a; }}"
+        )
+    };
+    let load = |ty: &str| load(&[("main.mb", &root(ty)), ("lib.mb", lib)]);
+    let checked = load("lib::Pair").checked.expect("checks");
+    assert_eq!(checked.properties[0].params.len(), 2);
+    for (ty, code) in [
+        ("Pair", codes::TYPE_MISMATCH),
+        ("lib::Hidden", codes::PRIVATE_ITEM),
+        ("Missing", codes::UNKNOWN_NAME),
+    ] {
+        let errors = load(ty).checked.expect_err(ty);
+        assert_eq!(errors[0].code, code, "{ty}");
+    }
+}
+
+#[test]
 fn a_property_body_follows_the_ordinary_rules() {
     for (property, code, stage, site) in [
         (

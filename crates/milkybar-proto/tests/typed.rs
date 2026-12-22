@@ -359,3 +359,238 @@ fn malformed_integer_plans_fail_validation() {
         assert!(error.message.contains(reason), "{reason}: {error:?}");
     }
 }
+
+fn blocked_or_rejected(run: &Run, role: usize) -> Site {
+    match &run.session().aborted[role] {
+        Some(Abort::Rejected(site)) => *site,
+        other => panic!("role {role}: {other:?}"),
+    }
+}
+
+const RECEIPT: &str = "struct Receipt { number: u16, paid: bool }
+    protocol P { role Shop {} role Customer {}
+      step s { Shop { let receipt = Receipt { number: 258, paid: true }; }
+        Shop -> Customer: receipt;
+        Customer { let number = receipt.number; } }
+      step t { Customer { let same = receipt == Receipt { paid: true, number: number }; } }
+      verify Customer { assert receipt.paid && same; assert number == 258; } }";
+
+#[test]
+fn c25_a_structure_is_its_fields_in_declaration_order() {
+    let program = program(RECEIPT);
+    let run = on_both(&program, &[]);
+    assert_eq!(run.sent(0), [1, 2, 1]);
+    assert_eq!(run.session().accepted, [false, true]);
+    let malformed: [&[u8]; 6] = [&[1, 2, 1, 0], &[1, 2, 2], &[1, 2, 255], &[1, 2], &[1], &[]];
+    for bytes in malformed {
+        let run = on_both(&program, &[(0, bytes)]);
+        let site = blocked_or_rejected(&run, 1);
+        assert_eq!(site.kind, AssertKind::Decode(0), "{bytes:?}");
+        assert_eq!(text(RECEIPT, site.span), "receipt");
+        assert_eq!(run.session().states[1], None);
+        assert_eq!(run.session().accepted, [false, false]);
+    }
+    let run = on_both(&program, &[(0, &[255, 255, 1])]);
+    assert_eq!(
+        text(RECEIPT, blocked_or_rejected(&run, 1).span),
+        "assert number == 258"
+    );
+    assert_eq!(
+        run.session().states[1],
+        Some(vec![255, 255, 1, 255, 255, 1])
+    );
+}
+
+const NESTED: &str = "struct Cell { on: bool, at: [u8; 2] }
+    struct Grid { cells: [[Cell; 2]; 2], total: u32, marks: [bool; 3] }
+    fn corner(g: Grid) -> Cell { return g.cells[1][0]; }
+    fn moved(g: Grid, by: u8) -> Grid {
+        let c = Cell { on: !g.cells[0][1].on, at: [g.cells[0][1].at[1], g.cells[0][1].at[0] + by] };
+        return Grid { cells: [g.cells[1], [c; 2]], total: g.total + len(g.marks) as u32, marks: g.marks };
+    }
+    protocol P { role A {} role B {}
+      step s { A { let first = true; let g = Grid {
+            cells: [[Cell { on: true, at: [1, 2] }, Cell { on: false, at: [3, 4] }],
+                    [Cell { on: true, at: [5, 6] }, Cell { on: false, at: [7, 8] }]],
+            total: 0x01020304u32, marks: [true, false, true] }; }
+        A -> B: first; A -> B: g; B { let c = corner(g); let h = moved(g, 9); }
+        B -> A: c; B -> A: h; }
+      step t { A { let back = moved(g, 9) == h; let at = c.at; } }
+      verify A { assert back && at == [5, 6]; }
+      verify B { assert first && g.marks != h.cells_on; } }";
+
+#[test]
+fn nested_aggregates_keep_their_layout_and_value_across_entries() {
+    let source = NESTED.replace("g.marks != h.cells_on", "g.marks == h.marks");
+    let program = program(&source);
+    let run = on_both(&program, &[]);
+    assert_eq!(run.session().accepted, [true, true]);
+    let sent = [1, 1, 2, 0, 3, 4, 1, 5, 6, 0, 7, 8, 1, 2, 3, 4, 1, 0, 1];
+    assert_eq!(run.sent(1), sent);
+    assert_eq!(run.sent(2), [1, 5, 6]);
+    let moved = [1, 5, 6, 0, 7, 8, 1, 4, 12, 1, 4, 12, 1, 2, 3, 7, 1, 0, 1];
+    assert_eq!(run.sent(3), moved);
+
+    for (at, byte) in [(0, 2), (3, 9), (9, 2), (16, 2), (18, 128)] {
+        let mut bytes = sent;
+        bytes[at] = byte;
+        let run = on_both(&program, &[(1, &bytes)]);
+        let site = blocked_or_rejected(&run, 1);
+        assert_eq!(
+            (site.kind, text(&source, site.span)),
+            (AssertKind::Decode(1), "g")
+        );
+        assert_eq!(run.session().states[1], None);
+        assert_eq!(run.session().sent[2..], [None, None]);
+    }
+    for len in [0, 18, 20] {
+        let run = on_both(&program, &[(1, &vec![0; len])]);
+        assert_eq!(blocked_or_rejected(&run, 1).kind, AssertKind::Decode(1));
+    }
+    let mut full = sent;
+    full[5] = 250;
+    full[4] = 250;
+    let run = on_both(&program, &[(1, &full)]);
+    let End::Trapped { kind, span, .. } = run.end else {
+        panic!("{run:?}");
+    };
+    assert_eq!(kind, TrapKind::ArithmeticOverflow);
+    assert_eq!(text(&source, span), "g.cells[0][1].at[0] + by");
+}
+
+#[test]
+fn an_index_outside_an_array_traps_at_the_index() {
+    let source = "fn at(xs: [u16; 3], i: u8) -> u16 { return xs[i]; }
+        protocol P { role A {} role B {}
+          step s { A { let i = 2u8; } A -> B: i; B { let xs = [1u16, 2, 3]; let x = at(xs, i); } }
+          verify B { assert x == 3; } }";
+    let program = program(source);
+    assert_eq!(on_both(&program, &[]).session().accepted, [false, true]);
+    for index in [3, 255] {
+        let run = on_both(&program, &[(0, &[index])]);
+        let End::Trapped { kind, span, .. } = run.end else {
+            panic!("{run:?}");
+        };
+        assert_eq!(
+            (kind, text(source, span)),
+            (TrapKind::IndexOutOfBounds, "xs[i]")
+        );
+    }
+}
+
+#[test]
+fn values_without_bytes_are_sent_and_received() {
+    let source = "struct E {}
+        protocol P { role A {} role B {}
+          step s { A { let e = E {}; let z: [u8; 0] = []; let m: [[u16; 0]; 9] = [[]; 9]; }
+            A -> B: e; A -> B: z; A -> B: m; }
+          step t { B { let ok = e == E {} && len(z) == 0 && len(m) == 9; } }
+          verify B { assert ok; } }";
+    let program = program(source);
+    let run = on_both(&program, &[]);
+    assert_eq!(
+        run.session().sent,
+        [Some(vec![]), Some(vec![]), Some(vec![])]
+    );
+    assert_eq!(run.session().accepted, [false, true]);
+    let run = on_both(&program, &[(1, &[0])]);
+    assert_eq!(blocked_or_rejected(&run, 1).kind, AssertKind::Decode(1));
+}
+
+#[test]
+fn malformed_aggregate_plans_fail_validation() {
+    use milkybar_lang::Type;
+    use milkybar_lang::ir::{Expr, Stmt};
+
+    let program = program(
+        "struct S { a: u8, b: u8 } struct T { a: u8, b: u8 }
+         protocol P { role A {} step s { A {
+           let s = S { a: 1, b: 2 }; let xs = [1u8, 2]; let ys = [0u8; 2];
+           let a = s.a; let x = xs[a]; } } }",
+    );
+    let plan = program.plan().unwrap();
+    type Break = fn(&mut Expr);
+    let cases: [(usize, Break); 9] = [
+        (0, |e| match e {
+            Expr::StructLit { fields, .. } => fields[1].0 = 0,
+            other => panic!("{other:?}"),
+        }),
+        (0, |e| match e {
+            Expr::StructLit { fields, .. } => fields.truncate(1),
+            other => panic!("{other:?}"),
+        }),
+        (0, |e| match e {
+            Expr::StructLit { name, .. } => *name = "T".into(),
+            other => panic!("{other:?}"),
+        }),
+        (1, |e| match e {
+            Expr::ArrayLit { elements, .. } => elements.truncate(1),
+            other => panic!("{other:?}"),
+        }),
+        (1, |e| match e {
+            Expr::ArrayLit { elem_ty, .. } => *elem_ty = Type::Bool,
+            other => panic!("{other:?}"),
+        }),
+        (2, |e| match e {
+            Expr::ArrayRepeat { elem_ty, .. } => *elem_ty = Type::Bool,
+            other => panic!("{other:?}"),
+        }),
+        (3, |e| match e {
+            Expr::Field { field, .. } => *field = 1,
+            other => panic!("{other:?}"),
+        }),
+        (3, |e| match e {
+            Expr::Field { field, .. } => *field = 7,
+            other => panic!("{other:?}"),
+        }),
+        (4, |e| match e {
+            Expr::Index { ty, .. } => *ty = Type::Bool,
+            other => panic!("{other:?}"),
+        }),
+    ];
+    for (id, corrupt) in cases {
+        let mut broken = plan.clone();
+        let Stmt::Let { value, .. } = &mut broken.sequence.computations[id] else {
+            panic!("computation {id} is a binding");
+        };
+        corrupt(value);
+        let error = broken.validate("typed.mb", program.checked());
+        let error = error.expect_err(&format!("{:?}", broken.sequence.computations[id]));
+        assert!(error.message.contains("not well typed"), "{error:?}");
+    }
+}
+
+#[test]
+fn a_message_without_a_bounded_layout_is_refused() {
+    let doubling: String = (1..14)
+        .map(|i| format!("struct S{i} {{ a: S{0}, b: S{0} }}\n", i - 1))
+        .collect();
+    let values: String = (1..14)
+        .map(|i| format!("let x{i} = S{i} {{ a: x{0}, b: x{0} }}; ", i - 1))
+        .collect();
+    let cases = [
+        (
+            "struct Node { next: [Node; 2] } fn f(n: Node) -> bool { return true; }".to_string(),
+            codes::RECURSION,
+            "Node",
+        ),
+        (
+            "protocol P { role A {} step s { A { let x = [0u32; 1073741824]; } } }".to_string(),
+            codes::UNSUPPORTED,
+            "type `[u32; 1073741824]` takes more than 4294967295 bytes",
+        ),
+        (
+            format!(
+                "struct S0 {{ v: u8 }}\n{doubling}protocol P {{ role A {{}} step s {{ A {{ let x0 = S0 {{ v: 1 }}; {values} }} }} }}"
+            ),
+            codes::UNSUPPORTED,
+            "has more than 4096 parts",
+        ),
+    ];
+    for (source, code, message) in cases {
+        let errors = load(&source).expect_err(message).diagnostics;
+        assert_eq!(errors.len(), 1, "{errors:?}");
+        assert_eq!(errors[0].code, code);
+        assert!(errors[0].message.contains(message), "{errors:?}");
+    }
+}

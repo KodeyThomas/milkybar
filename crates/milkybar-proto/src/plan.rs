@@ -5,7 +5,7 @@ mod sequence;
 
 use milkybar_lang::ir::{self, BinOp, Expr, Stmt, UnOp, expr_type};
 use milkybar_lang::preview::{self, Checked, Protocol};
-use milkybar_lang::{Diagnostic, SourceMap, Span, Type, U256, codes};
+use milkybar_lang::{Diagnostic, SourceMap, Span, Type, U256, codes, pretty_type};
 
 use crate::{EntryKind, Ty};
 pub use direct::{Direct, Repr, Site};
@@ -48,7 +48,9 @@ pub fn compile(
 
 impl Program {
     pub fn new(root: &str, sources: SourceMap, checked: Checked) -> Result<Self, Rejected> {
-        let plan = checked.protocol.as_ref().map(Plan::new).transpose();
+        let plan = (checked.protocol.as_ref())
+            .map(|protocol| Plan::new(protocol, &checked.program))
+            .transpose();
         let plan = plan.and_then(|plan| {
             if let Some(plan) = &plan {
                 plan.validate(root, &checked)?;
@@ -95,11 +97,13 @@ fn invalid<T>(reason: impl std::fmt::Display, span: Span) -> Result<T, Diagnosti
     ))
 }
 
-fn repr(ty: &Type, span: Span) -> Result<Repr, Diagnostic> {
-    Repr::of(ty).map_or_else(
-        || invalid(format!("type `{ty}` has no message layout"), span),
-        Ok,
-    )
+fn repr(program: &ir::Program, ty: &Type, span: Span) -> Result<Repr, Diagnostic> {
+    Repr::of(ty, &program.structs).or_else(|reason| {
+        invalid(
+            format!("type `{}` {reason}", pretty_type(program, ty)),
+            span,
+        )
+    })
 }
 
 fn walk(
@@ -108,14 +112,31 @@ fn walk(
 ) -> Result<(), Diagnostic> {
     match e {
         Expr::Bool { .. } | Expr::Int { .. } | Expr::Local { .. } => {}
-        Expr::Unary { operand: e, .. } | Expr::Cast { value: e, .. } => walk(e, visit)?,
-        Expr::Binary { lhs, rhs, .. } => {
+        Expr::Unary { operand: e, .. }
+        | Expr::Cast { value: e, .. }
+        | Expr::Field { base: e, .. }
+        | Expr::Len { target: e, .. }
+        | Expr::ArrayRepeat { element: e, .. } => walk(e, visit)?,
+        Expr::Binary { lhs, rhs, .. }
+        | Expr::Index {
+            base: lhs,
+            index: rhs,
+            ..
+        } => {
             walk(lhs, visit)?;
             walk(rhs, visit)?;
         }
-        Expr::Call { args, .. } => {
-            for arg in args {
-                walk(arg, visit)?;
+        Expr::Call { args: values, .. }
+        | Expr::ArrayLit {
+            elements: values, ..
+        } => {
+            for value in values {
+                walk(value, visit)?;
+            }
+        }
+        Expr::StructLit { fields, .. } => {
+            for (_, _, value) in fields {
+                walk(value, visit)?;
             }
         }
         _ => return invalid("this expression is outside the Preview subset", e.span()),
@@ -124,7 +145,7 @@ fn walk(
 }
 
 impl Plan {
-    fn new(protocol: &Protocol) -> Result<Self, Diagnostic> {
+    fn new(protocol: &Protocol, program: &ir::Program) -> Result<Self, Diagnostic> {
         let roles = protocol.roles.iter().map(|r| r.name.clone()).collect();
         let mut builder = Builder::new(roles);
         let mut reprs = Vec::new();
@@ -133,7 +154,7 @@ impl Plan {
             for action in &step.actions {
                 match action {
                     preview::Action::Local { role, stmt } => {
-                        compute(&mut builder, &mut reprs, *role, stmt)?;
+                        compute(program, &mut builder, &mut reprs, *role, stmt)?;
                     }
                     preview::Action::Send {
                         from,
@@ -153,7 +174,7 @@ impl Plan {
         builder.begin(Phase::Verify);
         for verify in &protocol.verifies {
             for stmt in &verify.asserts {
-                compute(&mut builder, &mut reprs, verify.role, stmt)?;
+                compute(program, &mut builder, &mut reprs, verify.role, stmt)?;
             }
         }
         Ok(Self {
@@ -204,6 +225,7 @@ impl Plan {
 }
 
 fn compute(
+    program: &ir::Program,
     builder: &mut Builder<Stmt>,
     reprs: &mut Vec<Repr>,
     role: usize,
@@ -226,7 +248,7 @@ fn compute(
         Ok(())
     })?;
     if let Stmt::Let { name, ty, .. } = stmt {
-        reprs.push(repr(ty, span)?);
+        reprs.push(repr(program, ty, span)?);
         builder.bind(entry, name, Lifetime::Session, span);
     }
     builder.compute(entry, stmt.clone());
@@ -355,12 +377,13 @@ impl Check<'_> {
             _ => return invalid("this statement is outside the Preview subset", span),
         };
         walk(value, &mut |e| self.expression(t, e, reads, writes))?;
-        let result = repr(&expr_type(value), value.span())?;
+        let program = &self.checked.program;
+        let result = repr(program, &expr_type(value), value.span())?;
         if let Stmt::Let { name, ty, .. } = stmt {
             let Some(binding) = self.plan.sequence.binding(t.role, name) else {
                 return invalid(format!("`{name}` has no binding"), span);
             };
-            if repr(ty, span)? != result
+            if repr(program, ty, span)? != result
                 || self.plan.reprs[binding] != result
                 || self.plan.types[binding] != result.storage()
             {
@@ -378,6 +401,7 @@ impl Check<'_> {
         reads: &mut Vec<usize>,
         writes: &[usize],
     ) -> Result<(), Diagnostic> {
+        let program = &self.checked.program;
         let typed = match e {
             Expr::Int { value, ty, .. } => {
                 (ty.int_bits()).is_some_and(|bits| *value <= U256::mask(bits))
@@ -387,7 +411,7 @@ impl Check<'_> {
                     return invalid(format!("`{name}` is not bound by this role"), *span);
                 };
                 self.read(t, binding, *span, reads, writes)?;
-                repr(ty, *span)? == self.plan.reprs[binding]
+                repr(program, ty, *span)? == self.plan.reprs[binding]
             }
             Expr::Unary {
                 op, operand, ty, ..
@@ -417,6 +441,44 @@ impl Check<'_> {
                 let from = expr_type(value);
                 (from.is_int() || from == Type::Bool) && ty.is_int()
             }
+            Expr::Field {
+                base,
+                field,
+                field_name,
+                ty,
+                ..
+            } => match expr_type(base) {
+                Type::Struct(id) => (program.structs[id].fields.get(*field))
+                    .is_some_and(|(name, field)| name == field_name && field == ty),
+                _ => false,
+            },
+            Expr::Index {
+                base, index, ty, ..
+            } => {
+                expr_type(index).is_int()
+                    && matches!(expr_type(base), Type::Array(elem, _) if *elem == *ty)
+            }
+            Expr::Len { target, .. } => matches!(expr_type(target), Type::Array(..)),
+            Expr::ArrayLit {
+                elements,
+                elem_ty,
+                len,
+                ..
+            } => elements.len() as u64 == *len && elements.iter().all(|e| expr_type(e) == *elem_ty),
+            Expr::ArrayRepeat {
+                element, elem_ty, ..
+            } => expr_type(element) == *elem_ty,
+            Expr::StructLit {
+                name, id, fields, ..
+            } => (program.structs.get(*id)).is_some_and(|def| {
+                let mut given: Vec<_> = fields.iter().map(|(field, ..)| *field).collect();
+                given.sort_unstable();
+                def.name == *name
+                    && given.into_iter().eq(0..def.fields.len())
+                    && (fields.iter()).all(|(field, name, value)| {
+                        def.fields[*field] == (name.clone(), expr_type(value))
+                    })
+            }),
             Expr::Call {
                 name,
                 args,

@@ -1,3 +1,4 @@
+use std::collections::btree_map::Entry;
 use std::collections::{BTreeMap, BTreeSet};
 
 use crate::ast::{
@@ -116,11 +117,11 @@ impl<'a> Analyzer<'a> {
                         match stmt {
                             LocalStmt::Binding(b) => {
                                 let key = format!("{}.{}", block.role.name, b.name.name);
-                                if !bindings.contains_key(&key) {
+                                if let Entry::Vacant(slot) = bindings.entry(key) {
                                     if b.kind == BindingKind::Public {
-                                        public.insert(key.clone());
+                                        public.insert(slot.key().clone());
                                     }
-                                    bindings.insert(key, &b.value);
+                                    slot.insert(&b.value);
                                 }
                             }
                             LocalStmt::Set(s) => {
