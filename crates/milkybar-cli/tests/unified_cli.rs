@@ -1528,6 +1528,48 @@ fn a_build_records_its_inputs_and_repeats_exactly() {
 }
 
 #[test]
+fn timing_reports_phases_and_work_counts_only_when_requested() {
+    let ws = Workspace::new("timing");
+    let reported = |command: &str, value: &str| -> Vec<String> {
+        let out = Command::new(env!("CARGO_BIN_EXE_milkybar"))
+            .current_dir(&ws.0)
+            .args(command.split(' '))
+            .env("MILKYBAR_TIMING", value)
+            .output()
+            .unwrap();
+        let stderr = String::from_utf8(out.stderr).unwrap();
+        let lines = stderr.lines();
+        lines
+            .filter(|line| line.starts_with("timing ") || line.starts_with("count "))
+            .map(|line| match line.strip_prefix("timing ") {
+                Some(phase) => phase.split(' ').next().unwrap().to_string(),
+                None => line.to_string(),
+            })
+            .collect()
+    };
+    let build = "build approval.mb --unified --out out";
+    let counts = ["count line-tables 2", "count reachability-traversals 3"];
+    assert_eq!(
+        reported(build, "1"),
+        [&["check", "analyse", "lower", "emit"][..], &counts].concat()
+    );
+    assert_eq!(reported(build, "0"), Vec::<String>::new());
+
+    let counts = ["count line-tables 0", "count reachability-traversals 1"];
+    assert_eq!(
+        reported("test approval.mb --unified", "1"),
+        [&["check", "analyse", "lower", "execute"][..], &counts].concat()
+    );
+
+    ws.write("broken.mb", "fn");
+    let counts = ["count line-tables 0", "count reachability-traversals 0"];
+    assert_eq!(
+        reported("build broken.mb --unified --out broken", "1"),
+        [&["check"][..], &counts].concat()
+    );
+}
+
+#[test]
 fn a_failed_build_leaves_the_previous_build_usable() {
     let ws = Workspace::new("failed");
     ws.passes("build approval_imported.mb --unified --out o");

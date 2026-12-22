@@ -6,7 +6,8 @@ use std::time::Instant;
 
 use milkybar_lower::LoweredSet;
 
-use crate::exec::{ArtifactSidecar, line_tables_built, map_path, sidecar_json, sidecar_path};
+use crate::exec::{ArtifactSidecar, map_path, sidecar_json, sidecar_path};
+use crate::timing::{phase, work_counts};
 use crate::vm_run::{CheckPolicy, fail, load_protocol, named_profile};
 
 fn usage(message: &str) -> ! {
@@ -62,16 +63,6 @@ fn check_plan(input: &Path, plan: &[Planned]) {
             ),
             Err(_) => {}
         }
-    }
-}
-
-fn timing_enabled() -> bool {
-    std::env::var_os("MILKYBAR_TIMING").is_some_and(|v| v != "0")
-}
-
-fn phase(label: &str, started: Instant) {
-    if timing_enabled() {
-        eprintln!("timing {label} {} ms", started.elapsed().as_millis());
     }
 }
 
@@ -299,11 +290,5 @@ pub fn compile_main(args: &crate::flags::Args) {
     }
     println!("  manifest {}", manifest_path.display());
     phase("emit", started);
-    if timing_enabled() {
-        eprintln!("count line-tables {}", line_tables_built());
-        eprintln!(
-            "count reachability-traversals {}",
-            milkybar_lower::reachability_traversals()
-        );
-    }
+    work_counts();
 }

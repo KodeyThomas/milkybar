@@ -6,6 +6,7 @@ mod session;
 use std::fmt::Write;
 use std::path::Path;
 use std::process;
+use std::time::Instant;
 
 use milkybar_core::codes;
 use milkybar_core::drbg::parse_seed_arg;
@@ -28,6 +29,7 @@ use milkybar_vm::{Outcome, Profile, VerifiedArtifact};
 use crate::exec::{ArtifactSidecar, sidecar_json, sidecar_path};
 use crate::flags::{Args, usage};
 use crate::lower::ReportSites;
+use crate::timing::{phase, work_counts};
 use crate::vm_run::named_profile;
 use bundle::{BYTECODE, Draft, ENTRY_MANIFEST, Kind, PROTOCOL_MANIFEST, Payload};
 use property::{Engine, evaluate};
@@ -184,9 +186,11 @@ pub fn main(cmd: &str, args: &Args) -> ! {
         path
     });
     let root = crate::root::logical_root(display.to_string());
+    let started = Instant::now();
     let loaded = input.map(|(_, text)| {
         preview::check(&root, |path| crate::root::module_text(&root, &text, path))
     });
+    phase("check", started);
     let stages = action.stages(loaded.as_ref().ok());
     let mut report = Report::begin(cmd, &root, stages, json);
     match loaded {
@@ -196,6 +200,7 @@ pub fn main(cmd: &str, args: &Args) -> ! {
             report.settle(Stage::Parse, &[unread], &SourceMap::default());
         }
     }
+    work_counts();
     process::exit(report.finish())
 }
 
@@ -319,6 +324,7 @@ fn leave_unchecked(report: &Report, checked: &Checked) {
 }
 
 fn perform(report: &mut Report, action: &Action, root: &str, loaded: Loaded) {
+    let started = Instant::now();
     let (program, mut findings) = match analyse(root, loaded) {
         Ok(analysed) => analysed,
         Err((sources, findings)) => {
@@ -365,6 +371,7 @@ fn perform(report: &mut Report, action: &Action, root: &str, loaded: Loaded) {
         }
         return;
     }
+    phase("analyse", started);
     if matches!(
         action,
         Action::Check(_) | Action::Build { .. } | Action::Run { .. }
@@ -396,6 +403,7 @@ fn perform(report: &mut Report, action: &Action, root: &str, loaded: Loaded) {
 }
 
 struct Lowering<'a> {
+    started: Instant,
     program: &'a ir::Program,
     profile: &'a Profile,
     lower: Vec<Finding>,
@@ -405,6 +413,7 @@ struct Lowering<'a> {
 impl<'a> Lowering<'a> {
     fn new(program: &'a ir::Program, profile: &'a Profile, lower: Vec<Finding>) -> Self {
         Self {
+            started: Instant::now(),
             program,
             profile,
             lower,
@@ -504,6 +513,7 @@ impl<'a> Lowering<'a> {
     }
 
     fn settle(self, report: &mut Report, sources: &SourceMap) -> bool {
+        phase("lower", self.started);
         let lowered = report.settle(Stage::Lower, &self.lower, sources);
         report.settle(Stage::Verify, &self.verify, sources) && lowered
     }
@@ -594,6 +604,7 @@ impl Compiler<'_> {
                     leave_unchecked(report, self.checked);
                     return;
                 }
+                let started = Instant::now();
                 let results = (tests.iter())
                     .map(|(test, driver)| {
                         let outcome = execute("the test", test.span, driver, &[], profile);
@@ -601,6 +612,7 @@ impl Compiler<'_> {
                         (test.name.clone(), note)
                     })
                     .collect();
+                phase("execute", started);
                 (results, Engine::Vm(lowered, profile))
             }
         };
@@ -715,6 +727,7 @@ impl Compiler<'_> {
         let (Some(direct), Some(artifacts)) = (self.direct, artifacts) else {
             unreachable!("a selected protocol that passes `lower` has artifacts")
         };
+        let started = Instant::now();
         let mut files = Vec::new();
         for (role, set) in direct.roles.iter().zip(&artifacts.roles) {
             let Some(set) = set else { continue };
@@ -755,6 +768,7 @@ impl Compiler<'_> {
             };
             publish(report, &draft, out)
         });
+        phase("emit", started);
         self.settle_publication(report, published);
     }
 
@@ -778,6 +792,7 @@ impl Compiler<'_> {
         if !lowering.settle(report, self.sources) {
             return;
         }
+        let started = Instant::now();
         let lowered = lowered.expect("a function that passes `lower` has an artifact");
         let path = format!("{name}.mbvm");
         let manifest = sidecar_path(&path, None);
@@ -808,6 +823,7 @@ impl Compiler<'_> {
             manifest,
         };
         let published = publish(report, &draft, out);
+        phase("emit", started);
         self.settle_publication(report, published);
     }
 
