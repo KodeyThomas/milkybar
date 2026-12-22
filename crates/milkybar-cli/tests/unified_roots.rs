@@ -338,6 +338,56 @@ fn a_converted_protocol_over_hashes_keeps_its_meaning() {
     accepted("chain.mb", &source.replace("Ristretto255;", curve));
 }
 
+const SEALED: &str = r#"protocol Sealed {
+    group G = Ristretto255;
+    sig S = ed25519;
+    sig T = bip340;
+    kem Q = dhkem_x25519_hkdf_sha256;
+    role A { secret sk = random(S.Sk); public vk = S.pk(sk); secret x = random(Scalar); }
+    role B { knows A.vk; secret d = random(Q.Sk); public e = Q.pk(d); }
+    step s {
+        B { secret tk = random(T.Sk); let tv = T.pk(tk); let own = T.sign(tk, e, vk); }
+        B -> A: e, tv, own;
+        A {
+            assert T.verify(tv, e, vk, own);
+            secret r = random(Q.Coins);
+            let c = Q.encaps(e, r);
+            let k = Q.key(e, r);
+            let t = S.sign(sk, "a\"\\é", c, x * G, 7, 0x0102);
+            let hidden = S.sign(sk, x);
+            let ok = S.verify(vk, x, hidden);
+            let h = hash("t", vk, t, c);
+        }
+        A -> B: c, t, ok, h;
+        reveal A -> B: hidden;
+        B { let k = Q.decaps(d, c); let same = h == hash("t", vk, t, c); }
+    }
+    verify B { assert same; assert ok; assert S.verify(vk, "t", c, t) == false; }
+    verify A { assert S.verify(vk, "a\"\\é", c, x * G, 7, 0x0102, t); }
+    threat { sessions A = 1, B = 1; network active; }
+    goal secrecy A.k;
+    goal agreement A accepts with B on { e };
+}"#;
+
+#[test]
+fn a_converted_protocol_over_signatures_and_encapsulation_keeps_its_meaning() {
+    accepted("sealed.mb", SEALED);
+    let curve = "Secp256k1 encoding sec1_compressed hash sha256;";
+    accepted("sealed.mb", &SEALED.replace("Ristretto255;", curve));
+    for (from, to, is_accepted) in [
+        ("reveal A -> B: hidden;", "A -> B: hidden;", false),
+        ("ok, h;", "ok, h, k;", false),
+        ("ok, h;", "ok, h; reveal A -> B: sk;", true),
+        ("c, x * G, 7, 0x0102);", "c, x, 7, 0x0102);", false),
+        ("hash(\"t\", vk, t, c);", "hash(\"t\", k);", false),
+    ] {
+        let changed = SEALED.replacen(from, to, 1);
+        assert_ne!(changed, SEALED, "{from}");
+        let settled = same_meaning("sealed.mb", &changed);
+        assert_eq!(settled.is_ok(), is_accepted, "{to}");
+    }
+}
+
 #[test]
 fn a_converted_protocol_over_shared_keys_keeps_its_meaning() {
     let source = r#"protocol Keys {

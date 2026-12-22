@@ -582,12 +582,40 @@ let e = hash_scalar("challenge", R, X, m);
 ```
 
 The first argument is the tag, a string that is not empty. The others are values of type `Scalar`,
-`Point` or `Bytes<N>`. Anything else is `M0404`: convert a value of another type first. The digest
+`Point` or `Bytes<N>`, or of a declared primitive. Anything else is `M0404`: convert a value of another type first. The digest
 is SHA-256 over the tag and the framed operands, as in the legacy language, and depends on the
 `group` line. A protocol without a group writes `hash H = sha256;` in its place and has no
 `hash_scalar` (`M0201`). With that line `H.hash(..)` is the same as `hash(..)`. A function can call
 `hash` and uses the suite of the protocol that calls it. A test, a property or a contract that
 reaches such a function is `L0464`, and a `pub fn` that does cannot be built by itself.
+
+A `sig` or `kem` line declares a signature scheme or a key encapsulation, with its own types:
+
+```text
+sig S = ed25519;
+kem Q = dhkem_x25519_hkdf_sha256;
+role Server { secret sk = random(S.Sk); public vk = S.pk(sk); secret d = random(Q.Sk); }
+```
+
+| Line | Schemes | Types | Operations |
+|---|---|---|---|
+| `sig` | `ed25519`, `bip340`, `ecdsa_secp256k1` | `Sk`, `Pk`, `Sig` | `S.pk(sk)`, `S.sign(sk, x, ..)`, `S.verify(pk, x, .., sig)` |
+| `kem` | `dhkem_x25519_hkdf_sha256`, `ml_kem_512`, `ml_kem_768`, `ml_kem_1024` | `Sk`, `Pk`, `Coins`, `Ct`, `Key` | `Q.pk(sk)`, `Q.encaps(pk, r)`, `Q.key(pk, r)`, `Q.decaps(sk, c)` |
+
+These types are not `Bytes<N>`, and those of two declarations differ. A wrong type is `M0206`, a
+wrong operation or number of operands `M0208` and a wrong operand `M0209`. A signed value is
+anything that `hash` takes or a string literal, and `"dh"` is another message than `b"dh"`.
+`S.verify` returns false for a bad signature, so write `assert S.verify(..)`. `Q.key` and
+`Q.decaps` are each the whole right side of a binding (`M0210`) and reject the role for a public key
+or a ciphertext that gives no shared key. Only a role computes with a primitive, not a function or
+a check over all roles.
+
+Public keys, ciphertexts and the results of `S.verify` need no `reveal`. A signature needs one only
+if something that it signs is secret. The time of `S.verify` depends on its operands, also when one
+is secret, and `audit` lists each such operand.
+
+The VM has no ECDSA and no ML-KEM. A protocol that declares one passes `check`. `check --all`,
+`run` and `build` stop at the scheme with `M1001` and `lower` is `unsupported`.
 
 A protocol can declare a MAC, a key derivation and authenticated encryption, and keys that its
 roles share from the start:

@@ -11,7 +11,7 @@ const PAGE: &str = "10a-conformance.md";
 
 const SCAN: &str = "Scan of a unified root";
 
-const REFUSED: [(&str, &str, &str, &str); 11] = [
+const REFUSED: [(&str, &str, &str, &str); 10] = [
     ("Residues", "fn f(", "x: Residue<12>", ") {}"),
     ("Rational numbers", "fn f(", "x: Rational<i8>", ") {}"),
     (
@@ -57,12 +57,6 @@ const REFUSED: [(&str, &str, &str, &str); 11] = [
         " }",
     ),
     ("Helpers", "fn f(", "x: Scalar", ") {}"),
-    (
-        "Asymmetric",
-        "protocol P { ",
-        "kem K = ml_kem_768;",
-        " role A {} role B {} }",
-    ),
 ];
 
 type Test = (String, String);

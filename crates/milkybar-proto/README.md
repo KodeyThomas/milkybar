@@ -305,6 +305,8 @@ ways (K2):
 - `H.hash(..)` is `hash(..)`, as the legacy parser leaves it. A call that is not inlined, of a
   function that reaches a `hash`, is an opaque value over a hash of its arguments, so it gets
   `M0507` as K2 requires.
+- `S.sign(..)` and the other operations of a declared primitive are the calls of the tree, and its
+  types keep their names, such as `S.Sk`.
 - A draw of any other type but `Scalar` is one of `Bytes<N>`, where N is the bytes it reads but at most 64,
   the limit of the analyzer.
 - Each value stored in a mutable variable is a binding `$in_N`, which also depends on the
@@ -474,6 +476,14 @@ functions they call into calls of the library, for the suite of the root's proto
 secrecy check. A Secp256k1 identity among the operands rejects the entry there, and that site is
 `AssertKind::Encode(None)`. `bytes_capacity_words` of the manifest is the longest digest input, as
 in a generated one.
+
+An operation of a declared primitive becomes calls of the library in the same place. Y5 makes the
+results of `pk`, `encaps` and `verify` public, and that of `sign` unless it signs a secret. `Flow`
+drops the operands of such a call and records its span in `released`, where the entry declassifies
+the result. A signature check is variable-time, so the entry declassifies its secret operands
+instead (`Flow::verified`). A failed `key` or `decaps` is a site of kind `AssertKind::Decrypt`. A scheme
+without a library module is `M1001`, before anything is generated. `primitives` and `psks` in the
+manifest are those of a generated one.
 
 A `psk` is a draw of its first holder and an import by each other one, in new entries before those of
 the role bodies, one pass per `psk`. Its origin is `Origin::Psk`, a secret that such an import may

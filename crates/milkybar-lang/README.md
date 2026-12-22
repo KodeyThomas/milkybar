@@ -395,7 +395,7 @@ infers its arguments (M15): `f(b"ab")` fixes no parameter of `f`.
 `hash("tag", x, ..)` and `hash_scalar("tag", x, ..)` (Y2 of the unified language specification) are
 `Builtin::Hash`, with the tag as the first argument and the result type telling them apart. A
 function does not know the suite of the protocol that will call it, so the checked program keeps
-this form, which only `preview::expand_hashes` makes executable. It turns each one into calls of
+this form, which only `preview::expand` makes executable. It turns each one into calls of
 `std/groups/` for a `Suite`, and frames a `Bytes<N>` after `Builtin::Reinterpret` made it a
 `bytes`. A Secp256k1 point gets a function of its own, `$encoded_N`, whose assertion has the span of
 the operand, so a rejection of the identity names it. Without that step the interpreter stops at a
@@ -407,6 +407,20 @@ the module declares keeps the name. `H.hash` is `hash` for the name `H` of the `
 
 A test, a property and a contract have no suite. Once the program is typed, `preview/hash.rs`
 follows the calls and refuses (`L0464`) each one by which any of them reaches a hash.
+
+## Declared primitives in the typed IR
+
+A line such as `sig S = ed25519;` (Y5) gives the program one structure for each type of the
+declaration, called `S.Sk`. Its one field is that of a `Bytes<N>`, so messages, the state, draws and
+hashes treat both alike. `StructDef::declared` tells them apart, and the checker takes no such type
+for a `Bytes<N>` in a literal, a join, a slice or a generic argument.
+
+`S.sign(sk, "dh", x)` is a `Builtin::Primitive`, which names the operation and the first type of the
+declaration. A string literal stays an operand of type `bytes`, which no other operand can have.
+The linker writes the call as `$sig:S.sign` and the literal as a call of `$text`, so that a program
+can be checked again without its protocol. `preview::expand` replaces each operation with a call to
+the library and frames the signed values as those of a hash. `Q.key` and `Q.decaps` get a function
+of their own, `$fails_decaps_N`, whose assertion has the span of the call.
 
 ## Symmetric primitives in the typed IR
 
@@ -2846,6 +2860,11 @@ Hashes. A `hash H = sha256;` line (Y1) stands among the `group` lines. An unknow
 `M0201`, as in the legacy language. The names `hash`, `hash_scalar` and `be_bytes` are `L0202` for
 anything that a protocol declares and for the functions of its module.
 [The typed IR](#hashes-in-the-typed-ir) describes what a call becomes.
+
+Primitives. A `sig` or `kem` line stands there too. Its codes are `M0202` for the scheme, `M0206` for
+a type, `M0208` for an operation or its number of operands, `M0209` for an operand and `M0210` for a
+call that has to be a complete initializer. `mac`, `kdf` and `aead` are `L0460`. A scheme that the
+VM cannot run has no library module (`PrimitiveLine::module`), and only a build refuses it (`M1001`).
 
 Warnings in the embedded library are dropped unless the root belongs to it, because a user can
 neither see nor change that text.

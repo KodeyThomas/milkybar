@@ -45,7 +45,7 @@ The implementation checker, interpreter and lowering already handle everything h
 | Helpers | Functions over `Scalar`, `Point` and `Bytes`, called from roles | Group, Bytes | The engine must see the inlined expression, as it does today | N3–N5, M21. A module function needs an importable name for the two group types. |
 | Secp256k1 | The second curve | Group | Available in unified files. The identity has no encoding, so sending or hashing it rejects the role (M0903). | M21, M25, V1 |
 | Symmetric | `mac`, `kdf`, `aead`, `psk` | Bytes, Hash | Available in unified files. `expand` and `dec` give no `Bytes<N>` but the one of 32 bytes, since the engine has no other. A failed decryption must abort the role | Y5–Y8, V1 |
-| Asymmetric | `sig`, then `kem` | Bytes, Hash | ML-KEM and ECDSA must stay unavailable on the VM, not fail | Y5, Y9–Y11, O1 |
+| Asymmetric | `sig`, then `kem` | Bytes, Hash | Available in unified files. ML-KEM and ECDSA must stay unavailable on the VM, not fail: they pass `check`, and a build or a run reports M1001. | Y5, Y9–Y11, O1 |
 | State | `state`, `set`, `Counter`, `be_bytes` | Hash | A rejected entry must not commit | R4, E5, E6, T3, V1, Y12 |
 | Timed | `after step`, `forward`, `healing` | Goals, Scan | Corruption at the wrong step | [J8–J10](SPEC.md#compromise-after-a-step), C125–C129 |
 | Tools | `run` with `--trace`, `--tamper` and `--drop`, gas reports for tests, `fuzz` and `lower ct` on unified roots | Scan | Scripts silently test less | O1. No example waits for it, but the [deletions](#what-can-be-deleted) do. |

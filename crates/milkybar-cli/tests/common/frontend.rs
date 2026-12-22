@@ -28,8 +28,12 @@ pub fn settle(path: &str, text: &str) -> Result<Settled, Diagnostic> {
             None => Ok(Err(errors.clone())),
         };
     }
-    let settled = (plan::compile(path, source).map_err(|rejected| rejected.diagnostics))
-        .and_then(|program| program.direct().map(drop).map(|()| program));
+    let settled = (plan::compile(path, source).map_err(|rejected| rejected.diagnostics)).and_then(
+        |program| match program.direct().map(drop) {
+            Err(errors) if unavailable(&program).is_none() => Err(errors),
+            _ => Ok(program),
+        },
+    );
     match settled {
         Err(errors) if errors.iter().any(|d| lacks(d, Stage::Lower)) => {
             let missing = errors.into_iter().find(|d| lacks(d, Stage::Lower));
@@ -37,4 +41,12 @@ pub fn settle(path: &str, text: &str) -> Result<Settled, Diagnostic> {
         }
         settled => Ok(settled),
     }
+}
+
+/// The scheme without an implementation for the VM that keeps a valid protocol from being built.
+pub fn unavailable(program: &Program) -> Option<Diagnostic> {
+    let refused = program.direct().err()?;
+    refused
+        .into_iter()
+        .find(|d| d.code == codes::NOT_COMPILABLE)
 }

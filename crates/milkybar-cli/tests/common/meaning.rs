@@ -18,7 +18,7 @@ use milkybar_vm::Profile;
 use milkybar_vm::verifier::ISA_VERSION;
 use rand_core::RngCore;
 
-use crate::frontend::Settled;
+use crate::frontend::{Settled, unavailable};
 
 const SEED: [u8; 32] = [0x5a; 32];
 
@@ -331,6 +331,16 @@ struct Recorded {
     sessions: Vec<Recording>,
 }
 
+/// Both languages refuse to run a protocol whose scheme has no implementation for the VM.
+fn same_refusal(protocol: &Protocol, new: &str, missing: &Diagnostic) -> Result<(), String> {
+    let scheme = &new[missing.span.start..missing.span.end];
+    match generate(protocol) {
+        Err(d) if d.code == missing.code && d.message.contains(scheme) => Ok(()),
+        Err(d) => Err(format!("`{scheme}` was refused with: {}", d.message)),
+        Ok(_) => Err(format!("`{scheme}` was run and is refused")),
+    }
+}
+
 /// Runs the legacy protocol with an honest network, and for each message with one that changes its
 /// first bit and one that withholds it.
 fn record(old: &str, protocol: &Protocol) -> Result<Recorded, String> {
@@ -517,12 +527,16 @@ pub fn compare(root: &str, old: &Legacy, new: &str, settled: &Settled) -> Vec<Di
         ("secrecy", same_secrecy(&old.findings, &after)),
     ];
     if let (Some(protocol), Ok(program)) = (old.accepted(), settled) {
-        match (old.recorded).get_or_init(|| record(&old.source, protocol)) {
-            Ok(recorded) => stages.extend([
-                ("run", same_run(recorded, new, program)),
-                ("vm", same_vm_run(recorded, new, program)),
-            ]),
-            Err(reason) => stages.push(("run", Err(reason.clone()))),
+        if let Some(missing) = unavailable(program) {
+            stages.push(("run", same_refusal(protocol, new, &missing)));
+        } else {
+            match (old.recorded).get_or_init(|| record(&old.source, protocol)) {
+                Ok(recorded) => stages.extend([
+                    ("run", same_run(recorded, new, program)),
+                    ("vm", same_vm_run(recorded, new, program)),
+                ]),
+                Err(reason) => stages.push(("run", Err(reason.clone()))),
+            }
         }
         stages.push(("scan", same_engine_input(protocol, program)));
     }
