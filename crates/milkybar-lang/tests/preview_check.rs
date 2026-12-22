@@ -335,7 +335,13 @@ fn a_hexadecimal_literal_needs_a_suffix() {
 
 #[test]
 fn an_unsupported_type_is_named_at_its_site() {
-    for ty in ["bytes", "()", "[bytes; 4]", "secret u8", "Checked<u8>"] {
+    for ty in [
+        "bytes",
+        "()",
+        "[bytes; 4]",
+        "secret bytes",
+        "Checked<bytes>",
+    ] {
         for source in [
             format!("fn f(x: {ty}) -> bool {{ return true; }}"),
             format!("fn f() -> {ty} {{ let x: bool = true; return x; }}"),
@@ -461,8 +467,8 @@ fn constructs_outside_the_preview_are_unsupported_not_accepted() {
 const SHAPES: &str = "pub struct Point { x: u8, y: [u16; 2] }
 pub fn origin() -> Point { return Point { x: 0, y: [0; 2] }; }
 struct Hidden { v: u8 }
-fn len(h: Hidden) -> bool { return h.v == 0; }
-test \"t\" { assert len(Hidden { v: 0 }); }";
+fn empty(h: Hidden) -> bool { return h.v == 0; }
+test \"t\" { assert empty(Hidden { v: 0 }); }";
 
 #[test]
 fn arrays_and_structures_are_shared_between_modules() {

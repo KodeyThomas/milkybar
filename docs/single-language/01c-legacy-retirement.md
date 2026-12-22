@@ -20,15 +20,15 @@ A family is one or two reviewable changes. They are listed in the recommended or
 
 ### Modules
 
-The implementation checker, interpreter and lowering already handle everything here. The work is to parse these forms in a unified file and to resolve them across imports. Statements has landed.
+The implementation checker, interpreter and lowering already handle everything here. The work is to parse these forms in a unified file and to resolve them across imports. Statements, Labels and Builtins have landed.
 
 | Family | Adds | Needs | Main risk | Rules |
 |---|---|---|---|---|
 | Types | Integers, arrays, structures and fields. This is P11. | — | See P11 | T1–T4, X1–X6, R6 |
 | Statements | `const`, `table`, `let mut`, assignment, `if`, `for`, functions without a result | Types | Early `return` and scoping differ from the current single-`return` body | G3, X4–X6, E1 |
 | Buffers | `bytes`, `b"..."`, slices, `len`, joining | Statements | Confusing `bytes` with `[u8; N]` | T2, L3, L4, X2, X10–X12 |
-| Labels | `secret` and `public` types, `declassify` | Statements | A dropped label hides a leak | E3, E9–E12 |
-| Builtins | The compiler's own functions, such as `checked_add` and `select` | Types | A user function shadowing one | X7–X9, M22 |
+| Labels | `secret` and `public` types, `declassify` | Statements | A dropped label hides a leak. A role cannot write a label in a type or a `declassify`. It can bind, but not send, a value with a label from a function or a structure. | E3, E9–E12 |
+| Builtins | The compiler's own functions, such as `checked_add` and `select` | Types | A user function shadowing one. A role cannot bind a `Checked<T>`. `F::new` and `F::value` are refused until a later family needs them. | X7–X9, M22 |
 
 ### Protocols
 

@@ -220,7 +220,7 @@ fn analyse(root: &str, loaded: Loaded) -> Result<(Program, Findings), (SourceMap
     match loaded.checked {
         Ok(checked) => {
             let mut findings: Findings = staged(checked.program.warnings.clone()).collect();
-            let leaks = secrecy::check(&checked.with_properties()).into_iter();
+            let leaks = secrecy::check(&checked.audited()).into_iter();
             findings.extend(leaks.map(|d| (Stage::Secrecy, source_finding(d))));
             match Program::new(root, loaded.sources, checked) {
                 Ok(program) => Ok((program, findings)),
@@ -356,7 +356,13 @@ fn perform(report: &mut Report, action: &Action, root: &str, loaded: Loaded) {
             (Stage::Secrecy, finding)
         }));
     }
+    let audited = checked.audited();
+    let mut programs = vec![&*audited];
+    programs.extend(direct.as_ref().map(Direct::program));
     if !settle_analysis(report, findings, sources) {
+        if matches!(action, Action::Audit) {
+            print!("{}", audit::report(sources, &programs, &[]));
+        }
         return;
     }
     if matches!(
@@ -383,8 +389,7 @@ fn perform(report: &mut Report, action: &Action, root: &str, loaded: Loaded) {
             if !report.settle(Stage::Lower, &unlowered, sources) {
                 return;
             }
-            let entries = direct.as_ref().map_or(&checked.program, Direct::program);
-            print!("{}", audit::report(sources, entries, &[]));
+            print!("{}", audit::report(sources, &programs, &[]));
         }
         Action::Inspect => print!("{program}"),
     }
@@ -749,8 +754,22 @@ impl Compiler<'_> {
     }
 
     fn build_function(&self, report: &mut Report, name: &str, profile: &Profile, out: &Path) {
-        let mut lowering = Lowering::new(&self.checked.program, profile, Vec::new());
-        let lowered = self.function(&mut lowering, &self.checked.program, name);
+        let program = &self.checked.program;
+        let secret = program
+            .function(name)
+            .filter(|_| secrecy::returns_secret(program, name));
+        let unplaced = secret.map(|f| {
+            source_finding(
+                Diagnostic::error(
+                    codes::LANG_UNSUPPORTED,
+                    format!("the result of `{name}` may be secret, and a build cannot record that"),
+                    f.span,
+                )
+                .with_help("release the result with `declassify`, or build a function that does"),
+            )
+        });
+        let mut lowering = Lowering::new(program, profile, unplaced.into_iter().collect());
+        let lowered = self.function(&mut lowering, program, name);
         if !lowering.settle(report, self.sources) {
             return;
         }

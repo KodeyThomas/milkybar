@@ -1,6 +1,6 @@
 use milkybar_source::scan::TokenKind;
 
-use super::{Parser, unsupported};
+use super::{Parser, builtin, unsupported};
 use crate::ast::{Stmt, Type};
 use crate::codes;
 use crate::preview::{BindingKind, Declaration, Local, Role, RoleRef, SetupItem};
@@ -84,6 +84,13 @@ impl Parser<'_> {
                 span,
                 extent: at.merge(self.previous()),
             });
+        }
+        if self.at_word("fn")
+            && let TokenKind::Ident(name) = &self.tokens[self.pos + 1].kind
+            && let Some(error) =
+                builtin::redefinition(name, super::span(self.tokens[self.pos + 1].span))
+        {
+            return Err(error);
         }
         if let TokenKind::Ident(word) = self.kind()
             && matches!(word.as_str(), "state" | "fn")

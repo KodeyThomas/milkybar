@@ -582,6 +582,16 @@ fn on_state(e: &ir::Expr, program: &ir::Program, locals: &[&str]) -> Result<Expr
             args: args.iter().map(on_state).collect::<Result<_, _>>()?,
             span: *span,
         },
+        ir::Expr::Builtin {
+            builtin: builtin @ (Builtin::Select | Builtin::Int(_)),
+            args,
+            span,
+            ..
+        } => Expr::Call {
+            name: builtin.name().into(),
+            args: args.iter().map(on_state).collect::<Result<_, _>>()?,
+            span: *span,
+        },
         ir::Expr::Cast {
             value,
             ty: ir::Type::U(bits),
