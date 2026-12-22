@@ -31,7 +31,7 @@ use milkybar_proto::artifact::Artifacts;
 use milkybar_proto::manifest::{artifact_path, direct_to_json};
 use milkybar_proto::plan::{Direct, Oversized, Program};
 use milkybar_source::Stage;
-use milkybar_vm::verifier::RejectReason;
+use milkybar_vm::verifier::{ISA_VERSION, RejectReason};
 use milkybar_vm::{Outcome, Profile, VerifiedArtifact};
 
 use crate::exec::{ArtifactSidecar, map_path, sidecar_json, sidecar_path};
@@ -58,6 +58,7 @@ enum Action<'a> {
     Check(Option<Profile>),
     Test {
         profile: Option<Profile>,
+        interpreter: InterpOptions,
         max_cases: u64,
         samples: Option<Samples>,
     },
@@ -224,11 +225,24 @@ impl<'a> Request<'a> {
                     );
                 }
                 let interpreter = args.has("--interpreter");
+                let limits = ["--fuel", "--mem", "--depth"];
                 if interpreter {
                     refuse_profile(cmd, args, "cannot be used with --interpreter");
+                } else if let Some(limit) = limits.into_iter().find(|flag| args.has(flag)) {
+                    usage(cmd, &format!("`{limit}` needs --interpreter"));
                 }
+                let [fuel, mem, depth] = limits.map(count);
+                let defaults = InterpOptions::default();
                 Action::Test {
                     profile: (!interpreter).then(profile),
+                    interpreter: InterpOptions {
+                        fuel: fuel.unwrap_or(defaults.fuel),
+                        mem_bytes: mem.unwrap_or(defaults.mem_bytes),
+                        call_depth: depth.map_or(defaults.call_depth, |depth| {
+                            u32::try_from(depth).unwrap_or(u32::MAX)
+                        }),
+                        isa: ISA_VERSION,
+                    },
                     max_cases: max_cases.unwrap_or(MAX_CASES),
                     samples: samples.map(|requested| Samples { requested, seed }),
                 }
@@ -606,9 +620,13 @@ fn perform(report: &mut Report, action: &Action, contracts: bool, root: &str, lo
         Action::Check(Some(profile)) => compiler.check(report, unlowered, profile),
         Action::Test {
             profile,
+            interpreter,
             max_cases,
             samples,
-        } => compiler.test(report, profile.as_ref(), *max_cases, samples.as_ref()),
+        } => {
+            let samples = samples.as_ref();
+            compiler.test(report, profile.as_ref(), interpreter, *max_cases, samples);
+        }
         Action::Build { out, profile, .. } => match target {
             Target::Protocol => compiler.build_protocol(report, unlowered, profile, out),
             Target::Function(name) => compiler.build_function(report, name, profile, out),
@@ -892,6 +910,7 @@ impl Compiler<'_> {
         &self,
         report: &mut Report,
         profile: Option<&Profile>,
+        interpreter: &InterpOptions,
         max_cases: u64,
         samples: Option<&Samples>,
     ) {
@@ -911,8 +930,12 @@ impl Compiler<'_> {
             report.settle(Stage::Test, &[nothing], self.sources);
             return;
         }
+        let mut gas = Vec::new();
         let (results, engine) = match profile {
-            None => (self.interpret_tests(), Engine::Interpreter(program)),
+            None => (
+                self.interpret_tests(interpreter),
+                Engine::Interpreter(program, interpreter),
+            ),
             Some(profile) => {
                 let mut lowering = Lowering::new(&self.checked.program, profile, Vec::new());
                 let sampling = samples.is_some();
@@ -936,7 +959,10 @@ impl Compiler<'_> {
                 let results = (tests.iter())
                     .map(|(test, driver)| {
                         let outcome = execute("the test", test.span, driver, &[], profile);
-                        let note = outcome.map(|run| format!("gas {}", run.gas_used));
+                        let note = outcome.map(|run| {
+                            gas.push((test.name.clone(), run.gas_used));
+                            format!("gas {}", run.gas_used)
+                        });
                         (test.name.clone(), note)
                     })
                     .collect();
@@ -960,6 +986,11 @@ impl Compiler<'_> {
                 }
             }
         }
+        let gas: Vec<_> = gas
+            .iter()
+            .map(|(name, gas)| (name.as_str(), *gas))
+            .collect();
+        report.test_gas(&gas);
         if selects_tests {
             report.settle(Stage::Test, &failures, self.sources);
         }
@@ -1005,9 +1036,9 @@ impl Compiler<'_> {
         report.progress(summary);
     }
 
-    fn interpret_tests(&self) -> Vec<(String, Result<String, Finding>)> {
+    fn interpret_tests(&self, options: &InterpOptions) -> Vec<(String, Result<String, Finding>)> {
         let program = self.program;
-        let results = milkybar_lang::run_tests(program, &InterpOptions::default());
+        let results = milkybar_lang::run_tests(program, options);
         (program.tests.iter().zip(results))
             .map(|(test, result)| {
                 let outcome = interpreted("the test", test.span, &result.outcome);

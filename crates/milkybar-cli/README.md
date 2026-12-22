@@ -311,6 +311,10 @@ Every command type-checks them, and only `test` evaluates them. `check`, `build`
 print `unchecked: property small_cap`. Properties of an imported module are type-checked
 and never run.
 
+A passing test shows its gas, which a terminal also draws as bars. `--interpreter` shows its fuel
+instead and runs with the limits of `--fuel`, `--mem` and `--depth`, by default 10,000,000 units,
+64 MiB and 256 calls. It takes the code for `vm-isa-2`, as the VM does.
+
 A `where` filter restricts the inputs. It is a pure `bool` expression over them, evaluated
 before the body, and a false one excludes the input:
 

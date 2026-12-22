@@ -220,6 +220,25 @@ impl Report {
         }
     }
 
+    pub fn transcript(&self, text: &str, full_values: bool) {
+        if !self.json && crate::tty::stdout_is_tty() {
+            print!("{}", crate::run_view::render(text, full_values));
+        } else {
+            self.progress(text.trim_end());
+        }
+    }
+
+    /// Draws the gas of each test on a terminal, where the lines above only name it.
+    pub fn test_gas(&self, gas: &[(&str, u64)]) {
+        if self.json || gas.is_empty() || !crate::tty::stdout_is_tty() {
+            return;
+        }
+        println!("compiled gas:");
+        for bar in crate::tty::gas_bars(gas, None) {
+            println!("  {bar}");
+        }
+    }
+
     pub fn test(&self, name: &str, passed: bool, note: &str) {
         match (self.json, passed) {
             (false, true) => crate::tty::pass(name, note),

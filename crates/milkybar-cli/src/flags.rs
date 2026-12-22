@@ -528,6 +528,17 @@ const COMMANDS: &[Command] = &[
                 "--interpreter",
                 "run on the reference interpreter instead of the VM",
             ),
+            opt("--fuel", "N", "interpreter fuel limit (with --interpreter)"),
+            opt(
+                "--mem",
+                "N",
+                "interpreter memory limit in bytes (with --interpreter)",
+            ),
+            opt(
+                "--depth",
+                "N",
+                "interpreter call-depth limit (with --interpreter)",
+            ),
             opt(
                 "--max-cases",
                 "N",
