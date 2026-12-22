@@ -297,7 +297,7 @@ fn j8_j9_every_timed_compromise_is_kept_as_it_is_written() {
     );
 }
 
-const REKEY: &str = "protocol Rekey {
+const REKEY: &str = r#"protocol Rekey {
     group G = Ristretto255;
 
     role Alice { knows Bob.B; }
@@ -316,14 +316,14 @@ const REKEY: &str = "protocol Rekey {
         Alice {
             secret x2 = random(Scalar);
             let X2 = x2 * G;
-            let new = x2 * Y;
+            let new = hash("new", x2 * Y);
         }
         Alice -> Bob: X2;
     }
 
     goal secrecy Alice.new healing after step first;
 }
-";
+"#;
 
 #[test]
 fn c127_a_value_held_before_the_corruption_cannot_heal() {

@@ -4,6 +4,7 @@ use milkybar_lang::TARGET_ISA;
 use milkybar_lang::ir::{self, BinOp, Expr, Place, Stmt, UnOp};
 use milkybar_lang::span::Span;
 use milkybar_lang::types::{Bits, Type};
+use milkybar_lang::visit::expr_children;
 use milkybar_vm::opcode;
 use milkybar_vm::precompile;
 use milkybar_vm::profile::Profile;
@@ -12,11 +13,11 @@ use milkybar_vm::{FuncMeta, Isa, asm};
 
 use crate::abi::{self, ArgLayout, EntryParamPlan, EntryPlan, EntryResultPlan, EntryShape};
 use crate::contract::Precompiles;
-use crate::error::{LowerError, LowerErrorKind};
+use crate::error::{HASH_WITHOUT_SUITE, LowerError, LowerErrorKind};
 use crate::layout::{
     Layout, MAX_LAYOUT_WORDS, WORD_BITS, WORD_BYTES, ceil_words, encode_int, pack_bytes,
 };
-use crate::runtime::{self, expr_children};
+use crate::runtime;
 use crate::{
     LoweredFunction, LoweredSet, RejectTag, SourcePos, TRAP_ARITHMETIC_OVERFLOW,
     TRAP_DIVISION_BY_ZERO, TRAP_ENTRY_BYTES_OVERFLOW, TRAP_INDEX_OUT_OF_BOUNDS,
@@ -1199,6 +1200,29 @@ impl<'a> FuncEmitter<'a> {
                 }
                 self.int_builtin(*f, ty, *span)
             }
+            Expr::Builtin {
+                builtin: ir::Builtin::Reinterpret,
+                args,
+                ty: Type::Bytes,
+                span,
+            } => {
+                let len = self.stride(&ir::expr_type(&args[0]));
+                self.eval_expr(&args[0])?;
+                let elements = self.alloc_words(1, *span)?;
+                self.store_slot(elements);
+                let base = self.alloc_words(1 + ceil_words(len), *span)?;
+                self.push_u64(len);
+                self.store_slot(base);
+                let counter = self.alloc_words(1, *span)?;
+                self.pack_elements_to_bytes(elements, base + 1, len, counter);
+                self.push_u64(self.byte_offset(base));
+                Ok(())
+            }
+            Expr::Builtin {
+                builtin: ir::Builtin::Hash,
+                span,
+                ..
+            } => Err(unsupported(*span, HASH_WITHOUT_SUITE)),
             Expr::Builtin {
                 builtin: ir::Builtin::Reinterpret,
                 args,

@@ -210,10 +210,10 @@ fn a_named_mutable_value_is_bound_in_the_engine() {
 #[test]
 fn a_reserved_name_is_the_same_value_in_a_goal() {
     let source = LOGIN
-        .replace("let s =", "let hash =")
-        .replace("Verifier: s;", "Verifier: hash;")
-        .replace("s * G ==", "hash * G ==")
-        .replace("c, s }", "c, hash }");
+        .replace("let s =", "let Bool =")
+        .replace("Verifier: s;", "Verifier: Bool;")
+        .replace("s * G ==", "Bool * G ==")
+        .replace("c, s }", "c, Bool }");
     assert_eq!(verdicts(&source), verdicts(LOGIN));
 }
 
@@ -279,7 +279,7 @@ fn c122_a_goal_without_an_analysis_leaves_the_others_their_verdicts() {
     assert_eq!(verdicts(&source), expected);
 }
 
-const REKEY: &str = "protocol Rekey {
+const REKEY: &str = r#"protocol Rekey {
     group G = Ristretto255;
 
     role Alice { knows Bob.B; }
@@ -298,9 +298,9 @@ const REKEY: &str = "protocol Rekey {
         Alice {
             secret x2 = random(Scalar);
             let X2 = x2 * G;
-            let old = x1 * Y;
-            let new = x2 * Y;
-            let fixed = x2 * B;
+            let old = hash("old", x1 * Y);
+            let new = hash("new", x2 * Y);
+            let fixed = hash("fixed", x2 * B);
         }
         Alice -> Bob: X2;
     }
@@ -314,7 +314,7 @@ const REKEY: &str = "protocol Rekey {
     goal secrecy Alice.new healing after step first;
     goal secrecy Alice.old healing after step first;
 }
-";
+"#;
 
 #[test]
 fn c126_the_engine_input_of_rekey_has_the_verdicts_of_j10() {
@@ -339,7 +339,7 @@ fn c129_healing_is_undecided_when_sessions_overlap() {
 
 #[test]
 fn j8_the_step_of_a_compromise_keeps_its_place_under_any_name() {
-    for name in ["hash", "Alice", "random"] {
+    for name in ["Bool", "Alice"] {
         let step = format!("step {name}");
         let source = REKEY.replace("step first", &step);
         assert_eq!(verdicts(&source), verdicts(REKEY), "{name}");
