@@ -3,11 +3,11 @@ use milkybar_lang::{Diagnostic, Span, ir};
 
 use super::{At, nested, on_state};
 use crate::emit::CHECKED;
-use crate::plan::{Held, invalid};
+use crate::plan::{Flow, Held, invalid};
 
 pub(super) struct Lowering<'a> {
     pub program: &'a ir::Program,
-    pub secret_checks: &'a [Span],
+    pub flow: &'a Flow,
 }
 
 impl Lowering<'_> {
@@ -17,7 +17,7 @@ impl Lowering<'_> {
                 name, value, span, ..
             } => {
                 let at = At(*span);
-                Ok(at.set(at.var_place(name), on_state(value, self.program, &[])?))
+                Ok(at.set(at.var_place(name), on_state(value, self, &[])?))
             }
             _ => self.statement(stmt, &mut Vec::new()),
         }
@@ -38,7 +38,7 @@ impl Lowering<'_> {
                 span,
                 ..
             } => {
-                let value = on_state(value, program, locals)?;
+                let value = on_state(value, self, locals)?;
                 locals.push(name);
                 Stmt::Let {
                     name: nested(name),
@@ -52,11 +52,11 @@ impl Lowering<'_> {
                 }
             }
             ir::Stmt::Assign { place, value, span } => Stmt::Assign {
-                place: assigned(place, program, locals, *span)?,
-                value: on_state(value, program, locals)?,
+                place: assigned(place, self, locals, *span)?,
+                value: on_state(value, self, locals)?,
                 span: *span,
             },
-            ir::Stmt::Call(e) => Stmt::Expr(on_state(e, program, locals)?),
+            ir::Stmt::Call(e) => Stmt::Expr(on_state(e, self, locals)?),
             ir::Stmt::Block(body) => Stmt::Block(self.block(body, locals)?),
             ir::Stmt::If {
                 cond,
@@ -64,7 +64,7 @@ impl Lowering<'_> {
                 els,
                 span,
             } => Stmt::If {
-                cond: on_state(cond, program, locals)?,
+                cond: on_state(cond, self, locals)?,
                 then: self.block(then, locals)?,
                 els: match els {
                     Some(els) => Some(Box::new(self.statement(els, locals)?)),
@@ -80,8 +80,8 @@ impl Lowering<'_> {
                 span,
                 ..
             } => {
-                let start = on_state(start, program, locals)?;
-                let end = on_state(end, program, locals)?;
+                let start = on_state(start, self, locals)?;
+                let end = on_state(end, self, locals)?;
                 locals.push(var);
                 let body = self.block(body, locals)?;
                 locals.pop();
@@ -94,8 +94,8 @@ impl Lowering<'_> {
                 }
             }
             ir::Stmt::Assert { cond, span, .. } => {
-                let mut cond = on_state(cond, program, locals)?;
-                if self.secret_checks.contains(span) {
+                let mut cond = on_state(cond, self, locals)?;
+                if self.flow.secret_checks.contains(span) {
                     cond = At(*span).declassify(cond, CHECKED);
                 }
                 Stmt::Assert { cond, span: *span }
@@ -125,7 +125,7 @@ impl Lowering<'_> {
 
 fn assigned(
     place: &ir::Place,
-    program: &ir::Program,
+    lowering: &Lowering,
     locals: &[&str],
     span: Span,
 ) -> Result<Place, Diagnostic> {
@@ -136,14 +136,14 @@ fn assigned(
         },
         ir::Place::Local { name } => At(span).var_place(name),
         ir::Place::Index { base, index } => Place::Index {
-            base: Box::new(assigned(base, program, locals, span)?),
-            index: on_state(index, program, locals)?,
+            base: Box::new(assigned(base, lowering, locals, span)?),
+            index: on_state(index, lowering, locals)?,
             span,
         },
         ir::Place::Field {
             base, field_name, ..
         } => Place::Field {
-            base: Box::new(assigned(base, program, locals, span)?),
+            base: Box::new(assigned(base, lowering, locals, span)?),
             field: field_name.clone(),
             span,
         },

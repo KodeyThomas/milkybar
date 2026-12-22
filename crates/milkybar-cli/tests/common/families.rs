@@ -430,7 +430,7 @@ fn converted(path: &str) -> bool {
     };
     let loaded = milkybar_lang::preview::check(path, source);
     match &loaded.checked {
-        Ok(_) => true,
+        Ok(_) => milkybar_proto::plan::compile(path, source).is_ok_and(|p| p.direct().is_ok()),
         Err(diagnostics) => diagnostics.iter().all(|d| {
             loaded.stage(d) != milkybar_source::Stage::Parse
                 && d.code != milkybar_lang::codes::UNSUPPORTED

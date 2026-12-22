@@ -1,4 +1,5 @@
 mod generic;
+mod group;
 mod length;
 mod setup;
 
@@ -289,6 +290,8 @@ struct Checker<'a, N> {
     call_edges: HashMap<String, Vec<String>>,
 
     const_budget_words: u64,
+
+    group: Option<group::Group>,
 }
 
 impl<'a, N: Size> Checker<'a, N> {
@@ -327,6 +330,7 @@ impl<'a, N: Size> Checker<'a, N> {
             top_names: HashSet::new(),
             call_edges: HashMap::new(),
             const_budget_words: MAX_CONST_WORDS,
+            group: None,
         }
     }
 
@@ -698,6 +702,7 @@ impl<'a, N: Size> Checker<'a, N> {
     }
 
     fn type_mismatch(&mut self, expected: &Type<N>, actual: &Type<N>, span: Span) {
+        let has_point = self.is_point(expected) || self.is_point(actual);
         let distinct: Vec<_> = [expected, actual]
             .into_iter()
             .filter_map(|ty| match ty {
@@ -705,7 +710,8 @@ impl<'a, N: Size> Checker<'a, N> {
                 _ => None,
             })
             .collect();
-        if distinct.is_empty() && (expected.is_field() || actual.is_field()) {
+        let is_plain = distinct.is_empty() && !has_point;
+        if is_plain && (expected.is_field() || actual.is_field()) {
             return self.field_mismatch(expected, actual, span);
         }
         let mut error = Diagnostic::error(
@@ -1084,7 +1090,12 @@ impl<'a, N: Size> Checker<'a, N> {
             }
             Resolved::Free(f) => {
                 arity(self, f.name(), if f == FieldFn::Pow { 2 } else { 1 })?;
-                let x = self.check_expr(&args[0], None, scope, edges)?;
+                let scalar = self.group.map(group::Group::scalar);
+                let wanted = self.unsuffixed_type(&args[0], scalar.as_ref(), scope);
+                let x = self.check_expr(&args[0], wanted, scope, edges)?;
+                if f == FieldFn::Inv {
+                    self.refuse_zero_inverse(&x)?;
+                }
                 let Type::Field(id) = ir::expr_type(&x) else {
                     let found = self.type_str(&ir::expr_type(&x));
                     self.errors.push(Diagnostic::error(
@@ -1990,6 +2001,7 @@ impl<'a, N: Size> Checker<'a, N> {
     }
 
     fn check_protocol(&mut self, protocol: &Protocol<ast::Stmt, ast::Type>) -> Typed<N> {
+        self.enter_group(&protocol.groups);
         let mut scopes: Vec<Scope<N>> = protocol.roles.iter().map(|_| Scope::new()).collect();
         let mut edges = Vec::new();
         let setup = self.check_setup(protocol, &mut scopes, &mut edges);
@@ -2026,6 +2038,7 @@ impl<'a, N: Size> Checker<'a, N> {
         Protocol {
             name: protocol.name.clone(),
             span: protocol.span,
+            groups: protocol.groups.clone(),
             roles: protocol.roles.clone(),
             setup,
             steps,
@@ -2193,7 +2206,10 @@ impl<'a, N: Size> Checker<'a, N> {
             }
             ast::Stmt::Expr(e) => {
                 let checked = self.check_expr(e, None, scope, edges)?;
-                if matches!(checked, ir::Expr::Call { .. }) {
+                if matches!(
+                    (e, &checked),
+                    (ast::Expr::Call { .. }, ir::Expr::Call { .. })
+                ) {
                     Some(ir::Stmt::Call(checked))
                 } else {
                     self.errors.push(Diagnostic::error(
@@ -2459,6 +2475,13 @@ impl<'a, N: Size> Checker<'a, N> {
                     return None;
                 }
             }
+            ast::Expr::Unary {
+                op: UnOp::Neg,
+                operand,
+                span,
+            } if self.denotes_point(operand, scope) => {
+                self.negated_point(operand, *span, ExprFlow { scope, edges })?
+            }
             ast::Expr::Unary { op, operand, span } => {
                 let operand = self.check_expr(operand, expected.clone(), scope, edges)?;
                 let oty = ir::expr_type(&operand);
@@ -2600,6 +2623,7 @@ impl<'a, N: Size> Checker<'a, N> {
             ast::Expr::Field { base, field, span } => {
                 let base = self.check_expr(base, None, scope, edges)?;
                 let bty = ir::expr_type(&base);
+                self.refuse_coordinates(&bty, *span)?;
                 let Type::Struct(id) = &bty else {
                     self.errors.push(Diagnostic::error(
                         codes::TYPE_MISMATCH,
@@ -2728,6 +2752,7 @@ impl<'a, N: Size> Checker<'a, N> {
                     ));
                     return None;
                 };
+                self.refuse_coordinates(&Type::Struct(id), *span)?;
                 let sdef = self.structs[id].clone();
                 let mut seen = HashSet::new();
                 for (fname, _) in fields {
@@ -3078,6 +3103,9 @@ impl<'a, N: Size> Checker<'a, N> {
         expected: Option<Type<N>>,
         flow: ExprFlow<'_, N>,
     ) -> Option<ir::Expr<N>> {
+        if self.denotes_point(lhs, flow.scope) || self.denotes_point(rhs, flow.scope) {
+            return self.point_operator(op, lhs, rhs, span, flow);
+        }
         let scope = flow.scope;
         let edges = flow.edges;
         match op {
@@ -3246,7 +3274,7 @@ impl<'a, N: Size> Checker<'a, N> {
                 if self.is_nat(lhs, scope) || self.follows_other_operand(lhs, rhs) {
                     let r = self.check_expr(rhs, None, scope, edges)?;
                     let rt = ir::expr_type(&r);
-                    if !rt.is_equatable() {
+                    if !self.is_equatable(&rt) {
                         self.errors.push(Diagnostic::error(
                             codes::TYPE_MISMATCH,
                             format!("`{}` does not support equality", self.type_str(&rt)),
@@ -3266,7 +3294,7 @@ impl<'a, N: Size> Checker<'a, N> {
                 } else {
                     let l = self.check_expr(lhs, None, scope, edges)?;
                     let lt = ir::expr_type(&l);
-                    if !lt.is_equatable() {
+                    if !self.is_equatable(&lt) {
                         self.errors.push(Diagnostic::error(
                             codes::TYPE_MISMATCH,
                             format!("`{}` does not support equality", self.type_str(&lt)),
