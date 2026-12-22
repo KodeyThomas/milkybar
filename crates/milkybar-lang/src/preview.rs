@@ -12,8 +12,8 @@ use std::rc::Rc;
 use milkybar_source::{SourceId, Stage};
 
 use crate::ast::{
-    AliasDef, Block, CertFactor, Clause, ConstDef, Expr, FieldDecl, FuncDef, Generics, Length,
-    ParamKind, Place, Program, Stmt, StructDef, Type, TypeArg, starts_with_param,
+    AliasDef, Block, CertFactor, Clause, ConstDef, Expr, FieldDecl, FuncDef, Generics, Import,
+    Length, ParamKind, Place, Program, Stmt, StructDef, Type, TypeArg, starts_with_param,
 };
 use crate::ir::Builtin;
 use crate::module::{canonical, names_in, relative};
@@ -284,6 +284,11 @@ struct Loader<R> {
 /// tokens, and the end of the file is the last one.
 pub fn token_roles(source: &str) -> Result<Vec<TokenRole>, Vec<Diagnostic>> {
     parse::parse(source, 0).map(|module| module.roles)
+}
+
+/// The imports of one module in source order. None of them is read.
+pub fn imports(source: &str) -> Result<Vec<Import>, Vec<Diagnostic>> {
+    parse::parse(source, 0).map(|module| module.imports)
 }
 
 pub fn check(root: &str, source: impl FnMut(&str) -> Option<String>) -> Loaded {

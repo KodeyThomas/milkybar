@@ -1,5 +1,5 @@
 mod bundle;
-mod project;
+pub mod project;
 mod property;
 mod report;
 mod session;

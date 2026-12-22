@@ -264,3 +264,84 @@ fn standard_input_is_formatted_to_standard_output() {
     assert_eq!(run(&["--check"], TIDY), (Some(0), String::new()));
     assert_eq!(run(&[], "fn f("), (Some(1), String::new()));
 }
+
+const PROJECT: &str = r#"{
+  "format": "milkybar-project-1",
+  "language": "unified-0.3",
+  "targets": [
+    { "name": "one", "root": "src/one.mb" },
+    { "name": "two", "root": "src/two.mb" }
+  ]
+}"#;
+
+fn project(name: &str) -> Directory {
+    let dir = Directory::new(name);
+    fs::create_dir_all(dir.0.join("app/src")).unwrap();
+    fs::create_dir(dir.0.join("app/lib")).unwrap();
+    dir.write("app/milkybar.json", PROJECT);
+    dir.write(
+        "app/src/one.mb",
+        "import  \"std/collections/count.mb\" as count;
+import  \"../lib/local.mb\" as local;
+import  \"../../shared.mb\" as shared;",
+    );
+    dir.write("app/src/two.mb", "import  \"../lib/local.mb\" as local;");
+    dir.write("app/lib/local.mb", "import  \"deep.mb\" as deep;");
+    for other in ["app/lib/deep.mb", "app/lib/unused.mb", "shared.mb"] {
+        dir.write(other, UNTIDY);
+    }
+    dir
+}
+
+#[test]
+fn d7_6_a_project_formats_its_roots_and_their_modules_in_its_directory() {
+    let dir = project("project");
+    let command = "fmt --project app/milkybar.json --unified";
+    let out = dir.run(&format!("{command} --check"));
+    assert_eq!(out.status.code(), Some(1));
+    let listed = "app/src/one.mb\napp/src/two.mb\napp/lib/local.mb\napp/lib/deep.mb\n";
+    assert_eq!(text(&out), listed);
+    let one = "app/src/one.mb\napp/lib/local.mb\napp/lib/deep.mb\n";
+    let selected = "fmt one --project app/milkybar.json --check --unified";
+    assert_eq!(text(&dir.run(selected)), one);
+
+    assert_eq!(dir.passes(command), "");
+    for other in ["app/lib/unused.mb", "shared.mb"] {
+        assert_eq!(dir.read(other), UNTIDY, "{other}");
+    }
+    assert_eq!(dir.read("app/lib/deep.mb"), TIDY);
+    assert_eq!(
+        dir.read("app/lib/local.mb"),
+        "import \"deep.mb\" as deep;\n"
+    );
+    let inside = |args: &str| {
+        let args: Vec<_> = args.split(' ').collect();
+        run_in(&dir.0.join("app"), &args)
+    };
+    let again = inside("fmt --project milkybar.json --check --unified");
+    assert_eq!(
+        (again.status.code(), text(&again)),
+        (Some(0), String::new())
+    );
+
+    let unknown = inside("fmt three --project milkybar.json --unified");
+    assert_eq!(unknown.status.code(), Some(1));
+    assert!(stderr(&unknown).starts_with("error: the project has no target `three`"));
+}
+
+#[cfg(unix)]
+#[test]
+fn d7_6_a_link_out_of_the_project_is_reported_and_not_written() {
+    let dir = project("project-link");
+    fs::remove_file(dir.0.join("app/lib/deep.mb")).unwrap();
+    std::os::unix::fs::symlink("../../shared.mb", dir.0.join("app/lib/deep.mb")).unwrap();
+    let out = dir.run("fmt --project app/milkybar.json --unified");
+    assert_eq!(out.status.code(), Some(1));
+    let report = "app/lib/deep.mb leads out of the project directory, so it stays unchanged";
+    assert_eq!(text(&out), format!("error: {report}\n"));
+    assert_eq!(dir.read("shared.mb"), UNTIDY);
+    assert_eq!(
+        dir.read("app/src/two.mb"),
+        "import \"../lib/local.mb\" as local;\n"
+    );
+}

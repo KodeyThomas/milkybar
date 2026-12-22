@@ -1,40 +1,95 @@
+use std::collections::{HashSet, VecDeque};
+use std::fmt::Display;
 use std::io::Write as _;
 use std::path::{Path, PathBuf};
 use std::{fs, io, process};
 
-use milkybar_lang::SourceMap;
-use milkybar_lang::codes;
 use milkybar_lang::preview::{self, Unformatted};
+use milkybar_lang::{SourceMap, codes, module};
 
 use crate::flags::{Args, usage};
 use crate::root::{logical_root, read_input};
+use crate::unified::project;
 
 pub fn main(args: &Args) -> ! {
     if !args.has("--unified") {
         usage("fmt", "`fmt` is a preview command and needs --unified");
     }
-    let paths = &args.operands;
-    if paths.len() > 1 && paths.iter().any(|path| path == "-") {
-        usage("fmt", "`-` cannot be used with other files");
-    }
     let check = args.has("--check");
-    let mut succeeded = true;
-    for path in paths {
-        succeeded &= format(path, check).unwrap_or_else(|message| {
-            eprintln!("{message}");
-            false
-        });
-    }
+    let succeeded = match args.value("--project") {
+        Some(file) => format_project(args, file, check),
+        None => format_files(&args.operands, check),
+    };
     process::exit(i32::from(!succeeded))
 }
 
-fn format(path: &str, check: bool) -> Result<bool, String> {
-    let error = |message: String| format!("error: {message}");
-    let (display, text) = read_input(path, None).map_err(error)?;
-    let formatted = preview::format(&text).map_err(|failure| match failure {
+fn error(message: impl Display) -> String {
+    format!("error: {message}")
+}
+
+fn settled(result: Result<bool, String>) -> bool {
+    result.unwrap_or_else(|message| {
+        eprintln!("{message}");
+        false
+    })
+}
+
+fn format_files(paths: &[String], check: bool) -> bool {
+    if paths.len() > 1 && paths.iter().any(|path| path == "-") {
+        usage("fmt", "`-` cannot be used with other files");
+    }
+    let mut succeeded = true;
+    for path in paths {
+        let input = read_input(path, None).map_err(error);
+        succeeded &=
+            settled(input.and_then(|(display, text)| format(path, &display, &text, check)));
+    }
+    succeeded
+}
+
+fn format_project(args: &Args, file: &str, check: bool) -> bool {
+    let targets = project::load(file).unwrap_or_else(|e| usage("fmt", &e));
+    let selected = project::select("fmt", args, &targets).unwrap_or_else(|e| usage("fmt", &e));
+    let home = Path::new(file).parent().unwrap_or(Path::new("")).join(".");
+    let home = fs::canonicalize(home)
+        .unwrap_or_else(|e| usage("fmt", &format!("failed to read {file}: {e}")));
+    let mut pending: VecDeque<_> = (selected.iter())
+        .map(|target| logical_root(target.root.clone()))
+        .collect();
+    let mut seen = HashSet::new();
+    let mut succeeded = true;
+    while let Some(path) = pending.pop_front() {
+        let real = fs::canonicalize(&path);
+        let leaves = (real.as_ref()).is_ok_and(|real| !real.starts_with(&home));
+        if !seen.insert(real.unwrap_or_else(|_| PathBuf::from(&path))) {
+            continue;
+        }
+        let input = if leaves {
+            Err(error(format!(
+                "{path} leads out of the project directory, so it stays unchanged"
+            )))
+        } else {
+            read_input(&path, None).map_err(error)
+        };
+        succeeded &= settled(input.and_then(|(_, text)| {
+            let imports = preview::imports(&text).into_iter().flatten();
+            let modules = imports.filter_map(|import| module::canonical(&path, &import.path).ok());
+            pending.extend(modules.filter(|module| belongs(file, module)));
+            format(&path, &path, &text, check)
+        }));
+    }
+    succeeded
+}
+
+fn belongs(project: &str, module: &str) -> bool {
+    !module.starts_with("std/") && !module::relative(project, module).starts_with("../")
+}
+
+fn format(path: &str, display: &str, text: &str, check: bool) -> Result<bool, String> {
+    let formatted = preview::format(text).map_err(|failure| match failure {
         Unformatted::Unparsed(errors) => {
             let mut sources = SourceMap::default();
-            sources.add(logical_root(display.clone()), text.as_str());
+            sources.add(logical_root(display.to_string()), text);
             for d in &errors {
                 eprint!("{}", crate::diag::render_lang(d, &sources));
             }

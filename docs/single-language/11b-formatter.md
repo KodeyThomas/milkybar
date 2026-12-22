@@ -2,7 +2,7 @@
 
 [Plan](README.md) / [Tools](11-tools.md)
 
-**Stage** — D7. **Owner** — frontend. **Depends on** — the [shared scanner](03-grammar.md) (P4). **Status** — implemented, except `--project`, which needs [D6](11a-project.md).
+**Stage** — D7. **Owner** — frontend. **Depends on** — the [shared scanner](03-grammar.md) (P4). **Status** — implemented.
 
 ## Approach
 
