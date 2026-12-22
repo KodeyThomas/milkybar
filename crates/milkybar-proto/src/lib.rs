@@ -2,6 +2,7 @@ pub mod artifact;
 pub mod drive;
 mod emit;
 pub mod encoding;
+pub mod events;
 pub mod gaps;
 mod generate;
 mod labels;

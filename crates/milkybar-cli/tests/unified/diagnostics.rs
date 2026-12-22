@@ -152,6 +152,29 @@ protocol P {{
 }
 
 #[test]
+fn d4_2_an_event_handler_names_its_call() {
+    let ws = Workspace::new("d4_2_events");
+    ws.write("rates.mb", RATES);
+    let source = r#"import "rates.mb" as rates;
+fn share(heads: u64) -> u64 {
+    return rates::per_head(100, heads);
+}
+protocol P {
+    role A { on timeout { let x = share(0); } }
+    role B {}
+}
+"#;
+    ws.write("p.mb", source);
+    let event = r#"{ "tick": 1, "to": "A", "on": "timeout" }"#;
+    let events = format!(r#"{{ "format": "milkybar-events-1", "events": [{event}] }}"#);
+    ws.write("events.json", &events);
+    assert_eq!(
+        reports(&ws, "run p.mb --unified --events events.json"),
+        expected(&[("V0001", &["rates.mb:2:12", "p.mb:3:12", "p.mb:6:35"])])
+    );
+}
+
+#[test]
 fn d4_3_a_generic_function_names_the_call_of_its_instance() {
     let ws = Workspace::new("d4_3");
     let source = r#"fn first<const N: usize>(xs: [u8; N], i: u64) -> u8 {

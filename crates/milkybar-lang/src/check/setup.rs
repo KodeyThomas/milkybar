@@ -240,7 +240,13 @@ impl<N: Size> Checker<'_, N> {
             .push(error.with_help("copy the bytes into an array `[u8; N]`"));
     }
 
-    fn declare_once(&mut self, scope: &mut Scope<N>, name: &str, ty: ir::Type<N>, span: Span) {
+    pub(super) fn declare_once(
+        &mut self,
+        scope: &mut Scope<N>,
+        name: &str,
+        ty: ir::Type<N>,
+        span: Span,
+    ) {
         let info = LocalInfo {
             ty,
             mutable: false,

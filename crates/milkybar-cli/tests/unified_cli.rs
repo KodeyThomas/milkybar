@@ -1,6 +1,8 @@
 mod common;
 #[path = "unified/diagnostics.rs"]
 mod diagnostics;
+#[path = "unified/events.rs"]
+mod events;
 #[path = "../src/json.rs"]
 #[allow(dead_code)]
 mod json;

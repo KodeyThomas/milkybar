@@ -146,6 +146,7 @@ pub(super) fn operands<'s>(
         | Expr::Cast { value: e, .. }
         | Expr::Field { base: e, .. }
         | Expr::Len { target: e, .. }
+        | Expr::Declassify { value: e, .. }
         | Expr::ArrayRepeat { element: e, .. } => visit(e, &[]),
         Expr::Binary { lhs, rhs, .. }
         | Expr::Index {
@@ -171,9 +172,7 @@ pub(super) fn operands<'s>(
             visit(subject, &[])?;
             (arms.iter()).try_for_each(|arm| visit(&arm.value, &arm.bindings))
         }
-        Expr::Unit { .. } | Expr::Declassify { .. } => {
-            invalid("this expression is outside the Preview subset", e.span())
-        }
+        Expr::Unit { .. } => invalid("this expression is outside the Preview subset", e.span()),
     }
 }
 
