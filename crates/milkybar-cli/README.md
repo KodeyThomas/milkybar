@@ -245,7 +245,9 @@ records of the [unified JSONL v2 schema](../../docs/single-language/schemas/unif
 `start`/`end` are 0-based half-open UTF-8 byte offsets within the named file
 and `column` is a 1-based character column; each `related` entry is a site
 with a `message`, and the list is empty if there are none, so a site in an
-imported file is reported under that file, never mapped to the root. The v1
+imported file is reported under that file, never mapped to the root. A trap or a
+false assertion relates every call that was open, innermost first, and a type
+mismatch relates the declaration of each type that it names. The v1
 `--json` output above is unchanged, including its per-dialect column
 conventions.
 
@@ -386,9 +388,9 @@ them by default: `check`, `test`, `build` and `run` print `unchecked: contract o
 With `--contracts`, `test`, `run` and `build` evaluate them in every function that is
 called, imported ones included. Preconditions run in order before the body, postconditions
 in order at each return. A false one is a failure like a false assertion, never an excluded
-input, and rejects a role entry. The site is the clause, and the related site is the call
-that broke a precondition or the return that broke a postcondition. Evaluating a contract
-costs gas and call depth.
+input, and rejects a role entry. The site is the clause, and the first related site is the
+call that broke a precondition or the return that broke a postcondition. Evaluating a
+contract costs gas and call depth.
 
 The JSON `property` record and `build.json` give the mode as `contracts`. A build evaluates
 its contracts whenever it runs, so `run DIR` does not take the flag. Its manifests have no

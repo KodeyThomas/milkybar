@@ -1,7 +1,7 @@
 mod wide;
 
 use std::cmp::Ordering;
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 
 use crate::field;
 use crate::int::IntType;
@@ -54,6 +54,23 @@ impl TrapKind {
     }
 }
 
+/// The calls in the source that were open when a run stopped.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct OpenCalls {
+    /// Innermost first.
+    pub sites: Vec<Span>,
+    /// The outermost operator among them, which answers for its implementation.
+    pub operator: Option<Span>,
+}
+
+impl OpenCalls {
+    pub fn new(mut sites: Vec<Span>, operators: &HashSet<Span>) -> Self {
+        sites.retain(|site| site.start < site.end);
+        let operator = sites.iter().rfind(|site| operators.contains(site)).copied();
+        Self { sites, operator }
+    }
+}
+
 #[derive(Debug, Clone)]
 pub enum Outcome {
     Ok {
@@ -63,14 +80,14 @@ pub enum Outcome {
     Reject {
         span: Span,
         blame: Option<Blame>,
-        operator: Option<Span>,
+        open: OpenCalls,
         fuel_used: u64,
         mem_used: u64,
     },
     Trap {
         kind: TrapKind,
         span: Span,
-        operator: Option<Span>,
+        open: OpenCalls,
         fuel_used: u64,
         mem_used: u64,
     },
@@ -308,7 +325,7 @@ struct Machine<'p> {
     call_depth: u32,
     max_call_depth: u32,
     isa: u16,
-    operator: Option<Span>,
+    open_calls: Vec<Span>,
 }
 
 impl<'p> Machine<'p> {
@@ -334,7 +351,7 @@ impl<'p> Machine<'p> {
             call_depth: 1,
             max_call_depth: opts.call_depth,
             isa: opts.isa,
-            operator: None,
+            open_calls: Vec::new(),
         }
     }
 
@@ -345,7 +362,9 @@ impl<'p> Machine<'p> {
         self.finish(result)
     }
 
-    fn finish(&self, result: Result<Flow, Control>) -> Outcome {
+    fn finish(&mut self, result: Result<Flow, Control>) -> Outcome {
+        let open_calls = std::mem::take(&mut self.open_calls);
+        let open = || OpenCalls::new(open_calls, &self.program.operator_calls);
         match result {
             Ok(_) => Outcome::Ok {
                 fuel_used: self.used_fuel,
@@ -354,14 +373,14 @@ impl<'p> Machine<'p> {
             Err(Control::Reject(span, blame)) => Outcome::Reject {
                 span,
                 blame,
-                operator: self.operator,
+                open: open(),
                 fuel_used: self.used_fuel,
                 mem_used: self.used_mem,
             },
             Err(Control::Trap(kind, span)) => Outcome::Trap {
                 kind,
                 span,
-                operator: self.operator,
+                open: open(),
                 fuel_used: self.used_fuel,
                 mem_used: self.used_mem,
             },
@@ -1247,9 +1266,7 @@ impl<'p> Machine<'p> {
                 }
             }
             Err(c) => {
-                if self.program.operator_calls.contains(&span) {
-                    self.operator = Some(span);
-                }
+                self.open_calls.push(span);
                 Err(c)
             }
         }

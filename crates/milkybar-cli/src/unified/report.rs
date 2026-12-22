@@ -1,3 +1,4 @@
+use std::borrow::Cow;
 use std::fmt::{Display, Write};
 
 use milkybar_lang::property::UNIFORM_V1;
@@ -30,7 +31,9 @@ impl Status {
 #[derive(Debug)]
 pub struct Finding {
     pub status: Status,
-    pub diagnostic: Diagnostic,
+    pub diagnostic: Box<Diagnostic>,
+    /// The calls that led to it, innermost first.
+    pub calls: Vec<Span>,
     placed: bool,
 }
 
@@ -38,7 +41,8 @@ impl Finding {
     pub fn at(status: Status, diagnostic: Diagnostic) -> Self {
         Self {
             status,
-            diagnostic,
+            diagnostic: Box::new(diagnostic),
+            calls: Vec::new(),
             placed: true,
         }
     }
@@ -46,7 +50,8 @@ impl Finding {
     pub fn unplaced(status: Status, code: &'static str, message: impl Into<String>) -> Self {
         Self {
             status,
-            diagnostic: Diagnostic::error(code, message, Span::new(0, 0)),
+            diagnostic: Box::new(Diagnostic::error(code, message, Span::new(0, 0))),
+            calls: Vec::new(),
             placed: false,
         }
     }
@@ -67,10 +72,23 @@ impl Finding {
         self.diagnostic.severity == Severity::Error
     }
 
+    /// The diagnostic with each call that it does not relate yet.
+    fn traced(&self) -> Cow<'_, Diagnostic> {
+        let mut traced = Cow::Borrowed(&*self.diagnostic);
+        for &call in &self.calls {
+            let is_related = traced.notes.iter().any(|(_, at)| *at == Some(call));
+            if call != traced.span && !is_related {
+                let notes = &mut traced.to_mut().notes;
+                notes.push(("called here".to_string(), Some(call)));
+            }
+        }
+        traced
+    }
+
     /// The record that `--json` prints. Without a place, its file is not in `sources`.
     pub fn shared(&self, stage: Stage, sources: &SourceMap) -> milkybar_source::Diagnostic {
         (self.placed)
-            .then(|| self.diagnostic.into_shared(sources, stage))
+            .then(|| self.traced().into_shared(sources, stage))
             .flatten()
             .unwrap_or_else(|| {
                 let nowhere = FileSpan::new(SourceId(u32::MAX), 0, 0);
@@ -89,9 +107,9 @@ impl Finding {
 
     fn print(&self, sources: &SourceMap) {
         if self.placed {
-            eprint!("{}", crate::diag::render_lang(&self.diagnostic, sources));
+            eprint!("{}", crate::diag::render_lang(&self.traced(), sources));
         } else {
-            let Diagnostic { code, message, .. } = &self.diagnostic;
+            let Diagnostic { code, message, .. } = &*self.diagnostic;
             eprintln!("error[{code}]: {message}");
         }
     }
