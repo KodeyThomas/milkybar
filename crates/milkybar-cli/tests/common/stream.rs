@@ -123,6 +123,13 @@ pub struct Property {
     pub completed: u64,
     pub failure_attempt: Option<u64>,
     pub reason: Option<String>,
+    pub sampling: Option<Sampling>,
+}
+
+#[derive(Debug, PartialEq, Eq)]
+pub struct Sampling {
+    pub seed: String,
+    pub requested: u64,
 }
 
 #[derive(Debug)]
@@ -164,7 +171,15 @@ fn site(json: &Json) -> Site {
 
 fn property(record: &Json) -> Result<Property, String> {
     let text = |key| record.get(key).and_then(Json::str).map(str::to_string);
-    let count = |key| text(key)?.parse::<u64>().map_err(|e| e.to_string());
+    let number = |text: String| text.parse::<u64>().map_err(|e| e.to_string());
+    let count = |key| number(text(key)?);
+    let sampling = match record.get("sampling") {
+        Err(_) => None,
+        Ok(replay) => Some(Sampling {
+            seed: replay.get("seed")?.str()?.to_string(),
+            requested: number(replay.get("requested")?.str()?.to_string())?,
+        }),
+    };
     let (attempted, excluded, completed) =
         (count("attempted")?, count("excluded")?, count("completed")?);
     let property = Property {
@@ -175,7 +190,14 @@ fn property(record: &Json) -> Result<Property, String> {
         completed,
         failure_attempt: count("failure_attempt").ok(),
         reason: text("reason").ok(),
+        sampling,
     };
+    if let Some(Sampling { requested, .. }) = property.sampling {
+        let finished = attempted == requested && completed > 0;
+        if attempted > requested || (property.outcome == "sampled" && !finished) {
+            return Err(format!("inconsistent samples: {property:?}"));
+        }
+    }
     if excluded + completed > attempted {
         return Err(format!("inconsistent counts: {property:?}"));
     }

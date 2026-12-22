@@ -1,5 +1,9 @@
+use std::fmt::Write;
+
 use crate::int::IntType;
-use crate::types::Type;
+use crate::integer::Integer;
+use crate::ir;
+use crate::types::{StructDef, Type};
 use crate::u256::U256;
 use crate::value::Value;
 
@@ -28,7 +32,7 @@ impl Case {
 }
 
 #[derive(Debug, PartialEq, Eq)]
-pub struct Enumeration<E> {
+pub struct Coverage<E> {
     pub attempted: u64,
     pub excluded: u64,
     pub completed: u64,
@@ -41,6 +45,10 @@ pub enum End<E> {
     /// No input is left and every one was excluded.
     Empty,
     CaseLimit,
+    /// Every requested sample was attempted and at least one was admissible.
+    Sampled,
+    /// Every requested sample was excluded, which says nothing about the inputs not drawn.
+    NoAdmissibleSample,
     Stopped {
         input: Vec<Value>,
         error: E,
@@ -73,7 +81,7 @@ impl<'p> Domain<'p> {
         &self,
         max_cases: u64,
         mut run: impl FnMut(&[Value]) -> Result<Case, E>,
-    ) -> Enumeration<E> {
+    ) -> Coverage<E> {
         let mut input = self.first.clone();
         let (mut attempted, mut excluded, mut completed) = (0, 0, 0);
         let end = loop {
@@ -94,7 +102,7 @@ impl<'p> Domain<'p> {
                 };
             }
         };
-        Enumeration {
+        Coverage {
             attempted,
             excluded,
             completed,
@@ -105,16 +113,158 @@ impl<'p> Domain<'p> {
     fn advance(&self, input: &mut [Value]) -> bool {
         (input.iter_mut().zip(self.params).rev()).any(|(value, (_, ty))| advance(value, ty))
     }
+}
 
-    pub fn describe(&self, input: &[Value]) -> String {
-        let values: Vec<_> = (self.params.iter().zip(input))
-            .map(|((name, ty), value)| match (value, ty.int()) {
-                (Value::Int(x), Some(int)) => format!("{name} = {}", int.value(*x)),
-                (Value::Bool(b), _) => format!("{name} = {b}"),
-                (other, _) => format!("{name} = {other:?}"),
-            })
-            .collect();
-        values.join(", ")
+/// Names each input with its value, as in `x = 11, b = true`.
+pub fn describe(params: &[(String, Type)], structs: &[StructDef], input: &[Value]) -> String {
+    let mut out = String::new();
+    for (at, ((name, ty), value)) in params.iter().zip(input).enumerate() {
+        out.push_str(if at > 0 { ", " } else { "" });
+        out.push_str(name);
+        out.push_str(" = ");
+        show(&mut out, ty, structs, value);
+    }
+    out
+}
+
+fn show(out: &mut String, ty: &Type, structs: &[StructDef], value: &Value) {
+    let _ = match (value, ty) {
+        (Value::Int(x), _) => {
+            let number = ty
+                .int()
+                .map_or_else(|| Integer::from(*x), |int| int.value(*x));
+            write!(out, "{number}")
+        }
+        (Value::Bool(b), _) => write!(out, "{b}"),
+        (Value::Array(items), Type::Array(elem, _)) => {
+            out.push('[');
+            for (at, item) in items.iter().enumerate() {
+                out.push_str(if at > 0 { ", " } else { "" });
+                show(out, elem, structs, item);
+            }
+            write!(out, "]")
+        }
+        (Value::Struct(values), Type::Struct(id)) => {
+            let def = &structs[*id];
+            let _ = write!(out, "{} {{", def.name);
+            for (at, ((name, ty), value)) in def.fields.iter().zip(values).enumerate() {
+                let _ = write!(out, "{} {name}: ", if at > 0 { "," } else { "" });
+                show(out, ty, structs, value);
+            }
+            write!(out, " }}")
+        }
+        (other, _) => write!(out, "{other:?}"),
+    };
+}
+
+/// The identifier of the choice of inputs that `Sampler` makes from a byte stream.
+pub const UNIFORM_V1: &str = "uniform-v1";
+
+const MAX_INPUT_WORDS: u64 = 1 << 16;
+
+/// Independent uniform choices of the inputs of a property, with replacement.
+#[derive(Debug)]
+pub struct Sampler<'p> {
+    program: &'p ir::Program,
+    params: &'p [(String, Type)],
+}
+
+impl<'p> Sampler<'p> {
+    /// Fails with the first parameter whose type has no uniform choice or is too large to draw.
+    pub fn new(
+        program: &'p ir::Program,
+        params: &'p [(String, Type)],
+    ) -> Result<Self, &'p (String, Type)> {
+        let refused = (params.iter()).find(|(_, ty)| sampled_words(ty, &program.structs).is_none());
+        refused.map_or(Ok(Self { program, params }), Err)
+    }
+
+    /// Attempts `requested` tuples made from the bytes that `fill` gives, until one fails.
+    pub fn sample<E>(
+        &self,
+        requested: u64,
+        mut fill: impl FnMut(&mut [u8]),
+        mut run: impl FnMut(&[Value]) -> Result<Case, E>,
+    ) -> Coverage<E> {
+        let (mut attempted, mut excluded, mut completed) = (0, 0, 0);
+        let end = loop {
+            if attempted == requested {
+                break if completed == 0 {
+                    End::NoAdmissibleSample
+                } else {
+                    End::Sampled
+                };
+            }
+            let input: Vec<_> = (self.params.iter())
+                .map(|(_, ty)| self.draw(ty, &mut fill))
+                .collect();
+            attempted += 1;
+            match run(&input) {
+                Ok(Case::Completed) => completed += 1,
+                Ok(Case::Excluded) => excluded += 1,
+                Err(error) => break End::Stopped { input, error },
+            }
+        };
+        Coverage {
+            attempted,
+            excluded,
+            completed,
+            end,
+        }
+    }
+
+    fn draw(&self, ty: &Type, fill: &mut impl FnMut(&mut [u8])) -> Value {
+        match ty {
+            Type::U(bits) | Type::I(bits) => {
+                let int = ty.int().expect("an integer type");
+                let index = draw_index(U256::mask(bits.width()), fill);
+                Value::Int(int.wrap(int.min().wrapping_add(index)))
+            }
+            Type::Bool => Value::Bool(!draw_index(U256::ONE, fill).is_zero()),
+            Type::Field(id) => {
+                let last = self.program.fields[*id].modulus.wrapping_sub(U256::ONE);
+                Value::Int(draw_index(last, fill))
+            }
+            Type::Array(elem, len) => {
+                Value::Array((0..*len).map(|_| self.draw(elem, fill)).collect())
+            }
+            Type::Struct(id) => {
+                let fields = &self.program.structs[*id].fields;
+                Value::Struct(fields.iter().map(|(_, ty)| self.draw(ty, fill)).collect())
+            }
+            Type::Bytes | Type::Unit => unreachable!("`Sampler::new` refuses `{ty}`"),
+        }
+    }
+}
+
+fn sampled_words(ty: &Type, structs: &[StructDef]) -> Option<u64> {
+    let words = match ty {
+        Type::U(_) | Type::I(_) | Type::Bool | Type::Field(_) => 1,
+        Type::Array(elem, len) => (sampled_words(elem, structs)?.checked_mul(*len)?).max(1),
+        Type::Struct(id) if !structs[*id].is_checked() => {
+            (structs[*id].fields.iter()).try_fold(1, |sum, (_, ty)| {
+                let sum = sum + sampled_words(ty, structs)?;
+                (sum <= MAX_INPUT_WORDS).then_some(sum)
+            })?
+        }
+        Type::Struct(_) | Type::Bytes | Type::Unit => return None,
+    };
+    (words <= MAX_INPUT_WORDS).then_some(words)
+}
+
+fn draw_index(last: U256, fill: &mut impl FnMut(&mut [u8])) -> U256 {
+    let bits = last.bit_len();
+    let mut buffer = [0; 32];
+    let bytes = &mut buffer[..bits.div_ceil(8) as usize];
+    loop {
+        fill(bytes);
+        let drawn = (bytes.iter()).fold(U256::ZERO, |high, byte| {
+            high.wrapping_shl(8).or_bits(U256::from_u64((*byte).into()))
+        });
+        let index = drawn.truncate(bits);
+        if index <= last {
+            return index;
+        }
     }
 }
 

@@ -2496,6 +2496,15 @@ have more inputs than fit an integer. `End::Exhaustive` is reached only by compl
 last tuple; it is not derived from a count. `Domain::new` refuses an input type without an
 enumeration.
 
+`property::Sampler` makes the inputs of `uniform-v1` (F6-F8) from a byte stream that the
+caller supplies, so this crate needs no generator. Each scalar reads the fewest whole bytes
+that hold the last index of its domain, keeps the low bits and reads again if the index is
+too large; a domain of one value reads nothing. A tuple is drawn whole before the filter
+runs, and an excluded one is not replaced. Any change to the values drawn from a stream needs
+a new sampler identifier. `Sampler::new` refuses `bytes`, `Checked<T>`, which no program can
+construct, and types of more than 65536 values, which would be allocated before any engine
+limit applies.
+
 A property body is scanned for effects (E4) before it is parsed, because `set x = 1;`
 and `A -> B: x;` are not statements of a pure body and `random(u8)` is not an ordinary
 call. Each one is `L0464` at its own token, in stage `effects`. `random` and `now` are

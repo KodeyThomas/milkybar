@@ -1,9 +1,12 @@
 use std::fmt::Display;
 
+use milkybar_lang::property::UNIFORM_V1;
 use milkybar_lang::{Diagnostic, Severity, SourceMap, Span};
 use milkybar_source::{FileSpan, SourceId, Stage, diagnostic_json_v2};
 
+use super::property::Sampling;
 use crate::json::Json;
+use crate::lower::hex_of;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Status {
@@ -93,6 +96,7 @@ impl Finding {
 pub struct PropertyResult<'a> {
     pub name: &'a str,
     pub outcome: &'static str,
+    pub sampling: Option<&'a Sampling>,
     pub attempted: u64,
     pub excluded: u64,
     pub completed: u64,
@@ -216,18 +220,29 @@ impl Report {
         let &PropertyResult {
             name,
             outcome,
+            sampling,
             attempted,
             excluded,
             completed,
             reason,
         } = result;
         if self.json {
-            let failure = (outcome == "failed").then(|| attempted.to_string().into());
+            let failure =
+                (outcome == "failed").then(|| ("failure_attempt", attempted.to_string().into()));
+            let mode = sampling.map_or("enumerate", |_| "sample");
+            let sampling = sampling.map(|sampling| {
+                let replay = Json::obj([
+                    ("id", UNIFORM_V1.into()),
+                    ("seed", hex_of(&sampling.seed).into()),
+                    ("requested", sampling.requested.to_string().into()),
+                ]);
+                ("sampling", replay)
+            });
             let fields = [
                 ("v", 2.into()),
                 ("kind", "property".into()),
                 ("name", name.into()),
-                ("mode", "enumerate".into()),
+                ("mode", mode.into()),
                 ("outcome", outcome.into()),
                 ("attempted", attempted.to_string().into()),
                 ("excluded", excluded.to_string().into()),
@@ -235,8 +250,8 @@ impl Report {
                 ("contracts", Json::Bool(false)),
                 ("reason", reason.map_or(Json::Null, Json::from)),
             ];
-            let failure = failure.map(|attempt| ("failure_attempt", attempt));
-            println!("{}", Json::obj(fields.into_iter().chain(failure)));
+            let fields = fields.into_iter().chain(failure).chain(sampling);
+            println!("{}", Json::obj(fields));
         }
         let note = reason.unwrap_or_default();
         match outcome {
@@ -245,6 +260,13 @@ impl Report {
             }
             "exhaustive" => {
                 let note = format!("all {completed} admissible case(s), {excluded} excluded");
+                self.test(name, true, &note);
+            }
+            "sampled" if excluded == 0 => {
+                self.test(name, true, &format!("{completed} sample(s) passed"));
+            }
+            "sampled" => {
+                let note = format!("{completed} sample(s) passed, {excluded} excluded");
                 self.test(name, true, &note);
             }
             "failed" => self.test(name, false, note),

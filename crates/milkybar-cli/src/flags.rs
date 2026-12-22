@@ -496,9 +496,24 @@ const COMMANDS: &[Command] = &[
                 "N",
                 "cases to run per property before it is incomplete (default 65536)",
             ),
+            opt(
+                "--samples",
+                "N",
+                "draw N inputs per property at random instead of running every input",
+            ),
+            opt(
+                "--sampler",
+                "ID",
+                "how --samples draws (default and only choice: uniform-v1)",
+            ),
+            opt(
+                "--seed",
+                "HEX",
+                "0x plus 64 lowercase hex digits; makes --samples repeatable (default: random)",
+            ),
         ],
         shared: &[],
-        notes: "Make every check of `check --unified`, lower and verify the root's tests and properties,\nthen run them in source order, tests first. A property runs on every input in order until\none fails or --max-cases have run; it passes only if every input completes, and is never\nsampled. Tests and properties of imported modules and the protocol do not run. Exits 1 if a\ncheck or a test fails, if a property fails or is incomplete, or if the root has neither.",
+        notes: "Make every check of `check --unified`, lower and verify the root's tests and properties,\nthen run them in source order, tests first. A property runs on every input in order until\none fails or --max-cases have run, and passes only if every input completes. With --samples\nit runs on N drawn inputs instead, and passes as sampled if one is admissible and none fails.\nTests and properties of imported modules and the protocol do not run. Exits 1 if a\ncheck or a test fails, if a property fails or is incomplete, or if the root has neither.",
     },
     Command {
         group: Group::Unified,
