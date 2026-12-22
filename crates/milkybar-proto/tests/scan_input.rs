@@ -351,9 +351,10 @@ fn a_program_of_engine_constructs_has_no_unrepresented_one() {
         "let v = x == 1; let w = v != on; let u = true == false; assert u == w;",
         "let v = b\"abcd\"; let w = v[0..2] ++ TAG; assert w != v; let u = front(v) == TAG;",
         "{ let v = x; { let v = v + 1; assert v != x; } assert v == x; } assert on;",
+        "let v = hash(\"t\", x, G, b\"ab\"); let w = hash_scalar(\"c\", v, v[0..2]); let u = w * G;",
         "let v = twice(on); let w = same(x) + 1; let u = same(G); is(on); assert is(v);",
         "let v = released(x == 1); let w = guarded(on);",
-        "secret s = x + 1; nonce k = random(Scalar); public Y = k * G; let hash = s + k;",
+        "secret s = x + 1; nonce k = random(Scalar); public Y = k * G; let Bool = s + k;",
     ] {
         let source = protocol("knows B.X;", block, "assert X != G;", "goal secrecy A.x;");
         names(&source, &[]);

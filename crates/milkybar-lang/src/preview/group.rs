@@ -10,7 +10,7 @@ use crate::{InterpOptions, U256, call_function, codes, ir};
 pub(super) const DIRECTORY: &str = "std/groups/";
 
 const DERIVED: &str = "generator::";
-const HASH: &str = "sha256";
+pub(super) const HASH: &str = "sha256";
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Curve {

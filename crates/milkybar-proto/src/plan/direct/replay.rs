@@ -61,7 +61,7 @@ impl Direct<'_> {
             libraries: String::new(),
             source: String::new(),
             source_map: Vec::new(),
-            bytes_capacity: 1,
+            bytes_capacity: self.bytes_capacity,
             backend: self.backend,
             curve: declared_curve(self.backend, &groups).map_err(|d| d.message)?,
             threat: self.recorded.threat.clone(),

@@ -49,12 +49,6 @@ const REFUSED: &[(&str, &str, &str, &str)] = &[
     ),
     ("Helpers", "fn f(", "x: Scalar", ") {}"),
     (
-        "Hash",
-        "protocol P { ",
-        "hash H = sha256;",
-        " role A {} role B {} }",
-    ),
-    (
         "Symmetric",
         "protocol P { ",
         "mac M = hmac_sha256;",
