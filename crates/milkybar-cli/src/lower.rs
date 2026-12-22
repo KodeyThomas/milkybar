@@ -3,10 +3,10 @@ use std::process;
 
 use milkybar_lang::integer::Integer;
 use milkybar_lang::value::Value;
-use milkybar_lang::{IntType, InterpOptions, SourceMap, Type, U256, Wide};
+use milkybar_lang::{IntType, InterpOptions, SourceMap, Span, Type, U256, Wide};
 use milkybar_lower::{
     ArgLayout, ArgSpec, CompiledTestOutcome, DifferentialVerdict, EntryShape, InterpTestOutcome,
-    LowerError, LowerErrorKind, Lowered, Manifest, RejectTag, ResultLayout, ceil_words,
+    LowerError, LowerErrorKind, Lowered, Manifest, ResultLayout, Sites, ceil_words,
     run_tests_differential,
 };
 use milkybar_vm::outcome::TrapKind as VmTrapKind;
@@ -380,14 +380,6 @@ fn format_value(layout: &ResultLayout, value: &Value) -> String {
     }
 }
 
-pub(crate) fn function_at(lowered: &Lowered, pc: u32) -> Option<&str> {
-    lowered.functions.iter().find_map(|func| {
-        let start = lowered.artifact.funcs()[func.vm_index].entry_pc;
-        let end = lowered.artifact.region_end(func.vm_index);
-        (pc >= start && pc < end).then_some(func.name.as_str())
-    })
-}
-
 pub(crate) fn check_secrecy(
     sources: &milkybar_lang::SourceMap,
     program: &milkybar_lang::ir::Program,
@@ -509,13 +501,8 @@ fn lower_compile(
         process::exit(1);
     }
     let manifest_path = crate::exec::sidecar_path(out, None);
-    let shared = crate::exec::ArtifactSidecar::inline(
-        sources,
-        &lowered.artifact,
-        &lowered.functions,
-        &lowered.source_map,
-    );
-    let manifest = crate::exec::sidecar_json(&shared, &lowered.manifest, &parsed.path);
+    let shared = crate::exec::ArtifactSidecar::inline(sources, lowered.sites());
+    let manifest = crate::exec::sidecar_json(&shared, &lowered.manifest, &parsed.path, &[]);
     if let Err(err) = fs::write(&manifest_path, manifest) {
         eprintln!("error: failed to write manifest {manifest_path}: {err}");
         process::exit(1);
@@ -553,8 +540,8 @@ fn lower_run(
             process::exit(1);
         }
     };
-    let sites = LoweredSites {
-        lowered: &lowered,
+    let sites = ReportSites {
+        code: lowered.sites(),
         sources,
     };
     let code = report_outcome(outcome, &lowered.manifest, &sites, profile);
@@ -601,32 +588,26 @@ pub(crate) fn encode_cli_args(
     }
 }
 
-pub(crate) trait ReportSites {
-    fn reject_line(&self, tag: &RejectTag) -> String;
-    fn trap_site(&self, pc: u32) -> Option<(String, String)>;
+pub(crate) struct ReportSites<'a> {
+    pub(crate) code: Sites<'a>,
+    pub(crate) sources: &'a SourceMap,
 }
 
-struct LoweredSites<'a> {
-    lowered: &'a Lowered,
-    sources: &'a SourceMap,
-}
-
-impl ReportSites for LoweredSites<'_> {
-    fn reject_line(&self, tag: &RejectTag) -> String {
-        crate::root::site(self.sources, tag.span).line()
+impl<'a> ReportSites<'a> {
+    fn line(&self, span: Span) -> String {
+        crate::root::site(self.sources, span).line()
     }
 
-    fn trap_site(&self, pc: u32) -> Option<(String, String)> {
-        let line = crate::root::site(self.sources, self.lowered.span_at(pc)?).line();
-        let site = function_at(self.lowered, pc).unwrap_or("<unknown>");
-        Some((site.to_string(), line))
+    pub(crate) fn trap_site(&self, pc: u32) -> Option<(&'a str, String)> {
+        let line = self.line(self.code.span_at(pc)?);
+        Some((&self.code.function_at(pc)?.name, line))
     }
 }
 
 pub(crate) fn report_outcome(
     outcome: VmOutcome,
     manifest: &Manifest,
-    sites: &dyn ReportSites,
+    sites: &ReportSites<'_>,
     profile: &Profile,
 ) -> i32 {
     let gas_used = outcome.gas_used();
@@ -649,7 +630,7 @@ pub(crate) fn report_outcome(
             println!("class: REJECTION");
             match manifest.rejection_tag_from_output(origin, &output) {
                 Some(tag) => {
-                    let line = sites.reject_line(tag);
+                    let line = sites.line(tag.span);
                     println!(
                         "rejection: assert in {} at line {line} (tag {})",
                         tag.function, tag.tag

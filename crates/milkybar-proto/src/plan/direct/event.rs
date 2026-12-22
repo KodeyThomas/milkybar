@@ -25,7 +25,7 @@ use crate::events::{
     self, Entry, Event, Execute, Host, Limits, Machine, ROUTE_LEN, Route, Run, USED_LEN,
 };
 use crate::plan::walk::{Local, Part, local, root, walk_stmt};
-use crate::plan::{Flow, repr};
+use crate::plan::{Flow, Types, repr};
 use crate::{Backend, DRAW_LEN, Origin, Role, Var, slots_len};
 
 const TICK: &str = "now";
@@ -152,11 +152,6 @@ impl<'p> Events<'p> {
         &self.unrecorded
     }
 
-    /// Where the source declares what the entry `symbol` runs.
-    pub fn declared_at(&self, symbol: &str) -> Option<Span> {
-        self.entries.get(symbol).copied()
-    }
-
     /// The index in its entry of the draw at `site`, and the slots it takes.
     pub fn draw_at(&self, site: Span) -> Option<(usize, usize)> {
         self.draws.get(&site).copied()
@@ -257,8 +252,9 @@ fn unrecorded(protocol: &Protocol) -> Vec<Diagnostic> {
 
 fn layouts(protocol: &Protocol, program: &ir::Program) -> Result<Vec<RoleLayout>, Diagnostic> {
     let backend = Backend::of_curve(Curve::of(&protocol.groups));
+    let types = Types::new(Some(protocol), program);
     (0..protocol.roles.len())
-        .map(|id| RoleLayout::new(protocol, id, program, backend))
+        .map(|id| RoleLayout::new(protocol, id, types, backend))
         .collect()
 }
 
@@ -274,7 +270,7 @@ impl RoleLayout {
     fn new(
         protocol: &Protocol,
         id: usize,
-        program: &ir::Program,
+        types: Types,
         backend: &Backend,
     ) -> Result<Self, Diagnostic> {
         let mut layout = Self {
@@ -312,7 +308,7 @@ impl RoleLayout {
                     return invalid("a role with handlers has an import", *span);
                 }
             };
-            let repr = repr(program, ty, *span)?;
+            let repr = repr(types, ty, *span)?;
             let (origin, secret) = match kind {
                 BindingKind::Secret => (Origin::Secret, true),
                 BindingKind::Public => (Origin::Public, false),
@@ -331,7 +327,7 @@ impl RoleLayout {
             role.state_len += backend.state_len(repr.storage());
             role.labels.push(crate::Label { origin, secret });
             layout.reprs.push(repr);
-            layout.types.push(type_name(program, ty));
+            layout.types.push(type_name(types.program, ty));
             layout
                 .inferred
                 .push((*kind == BindingKind::Let).then_some(*span));
@@ -386,7 +382,7 @@ fn type_name(program: &ir::Program, ty: &ir::Type) -> String {
 }
 
 struct Builder<'a> {
-    program: &'a ir::Program,
+    types: Types<'a>,
     protocol: &'a Protocol,
     roles: &'a [RoleLayout],
     items: Items,
@@ -410,7 +406,7 @@ struct Drawn<'a> {
 impl<'a> Builder<'a> {
     fn new(protocol: &'a Protocol, program: &'a ir::Program, roles: &'a [RoleLayout]) -> Self {
         Self {
-            program,
+            types: Types::new(Some(protocol), program),
             protocol,
             roles,
             items: Items::default(),
@@ -447,8 +443,8 @@ impl<'a> Builder<'a> {
                             name: payload.clone(),
                             from: Route {
                                 role: from.id,
-                                ty: type_name(self.program, ty),
-                                encoding: repr(self.program, ty, *ty_span)?.encoding(),
+                                ty: type_name(self.types.program, ty),
+                                encoding: repr(self.types, ty, *ty_span)?.encoding(),
                             },
                         };
                         let index = received.next().unwrap_or(0u32);
@@ -510,14 +506,16 @@ impl<'a> Builder<'a> {
         cost: impl Fn(&Typed) -> Option<u64>,
     ) -> Result<u64, Diagnostic> {
         body.iter().try_fold(0u64, |sum, stmt| {
-            let most = draws::most_of(&self.program.consts, stmt, &cost)
+            let most = draws::most_of(&self.types.program.consts, stmt, &cost)
                 .or_else(|at| invalid("a loop that sends or draws has no constant bounds", at))?;
             Ok(sum.saturating_add(most))
         })
     }
 
     fn slots(&self, ty: &ir::Type) -> Option<usize> {
-        let len = Repr::of(ty, self.program).ok()?.draw_len()?;
+        let len = Repr::of(ty, self.types.program, self.types.curve)
+            .ok()?
+            .draw_len()?;
         Some(slots_len(len) / DRAW_LEN)
     }
 
@@ -549,7 +547,7 @@ impl<'a> Builder<'a> {
                 } = &handler.trigger
                 {
                     locals.push(bound(name, ty));
-                    payload = Some((name, repr(self.program, ty, *ty_span)?, At(*ty_span)));
+                    payload = Some((name, repr(self.types, ty, *ty_span)?, At(*ty_span)));
                 }
                 &handler.body
             }
@@ -576,7 +574,7 @@ impl<'a> Builder<'a> {
             self.draws.insert(draw.span, (index, slots));
             entry_draws.push(events::Draw {
                 var: draw.name.to_string(),
-                ty: type_name(self.program, draw.ty),
+                ty: type_name(self.types.program, draw.ty),
                 slots,
             });
         }
@@ -585,7 +583,7 @@ impl<'a> Builder<'a> {
             let ty = ir::expr_type(value);
             let route = Destination {
                 role: to,
-                repr: repr(self.program, &ty, value.span())?,
+                repr: repr(self.types, &ty, value.span())?,
                 ty,
             };
             if !routes.contains(&route) {
@@ -637,7 +635,7 @@ impl<'a> Builder<'a> {
             sends: (routes.iter())
                 .map(|route| Route {
                     role: route.role,
-                    ty: type_name(self.program, &route.ty),
+                    ty: type_name(self.types.program, &route.ty),
                     encoding: route.repr.encoding(),
                 })
                 .collect(),
@@ -747,7 +745,7 @@ impl<'a> Builder<'a> {
         }
         let flow = Flow::default();
         let lowering = Lowering {
-            program: self.program,
+            types: self.types,
             flow: &flow,
             outbox: Some(Outbox {
                 path: outbox_path,

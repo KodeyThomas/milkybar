@@ -16,7 +16,7 @@ use crate::wide::Wide;
 pub(crate) const EMPTY: &str = "empty";
 
 /// The most parts, counting each array element type once, that the payloads of an enum may have.
-const MAX_PARTS: usize = 1 << 12;
+pub(super) const MAX_PARTS: usize = 1 << 12;
 
 fn tag<N>(variant: usize, span: Span) -> ir::Expr<N> {
     ir::Expr::Int {
@@ -178,7 +178,7 @@ impl<'a, N: Size> Checker<'a, N> {
         self.variant_value(id, at, checked, *span)
     }
 
-    fn variant_value(
+    pub(super) fn variant_value(
         &mut self,
         id: usize,
         variant: usize,
@@ -210,7 +210,7 @@ impl<'a, N: Size> Checker<'a, N> {
         })
     }
 
-    fn too_many_parts<T>(&mut self, id: usize, span: Span) -> Option<T> {
+    pub(super) fn too_many_parts<T>(&mut self, id: usize, span: Span) -> Option<T> {
         self.errors.push(Diagnostic::error(
             codes::LIMIT,
             format!(
@@ -222,7 +222,7 @@ impl<'a, N: Size> Checker<'a, N> {
         None
     }
 
-    fn zero(&self, ty: &Type<N>, span: Span, parts: &mut usize) -> Option<ir::Expr<N>> {
+    pub(super) fn zero(&self, ty: &Type<N>, span: Span, parts: &mut usize) -> Option<ir::Expr<N>> {
         *parts = parts.checked_sub(1)?;
         let is_wide = match ty {
             Type::Wide(_) => true,

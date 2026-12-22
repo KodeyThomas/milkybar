@@ -166,7 +166,7 @@ impl NormalForm {
         }
     }
 
-    fn multiply(&self, other: &Self) -> Result<Self, Failure> {
+    pub(crate) fn multiply(&self, other: &Self) -> Result<Self, Failure> {
         let mut out = Self::default();
         for (a, x) in &self.terms {
             for (b, y) in &other.terms {

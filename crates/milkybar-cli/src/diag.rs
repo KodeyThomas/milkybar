@@ -2,7 +2,7 @@ use std::borrow::Cow;
 use std::process;
 use std::sync::OnceLock;
 
-use annotate_snippets::{AnnotationKind, Level, Renderer, Snippet};
+use annotate_snippets::{AnnotationKind, Level, Origin, Renderer, Snippet};
 use milkybar_core::codes;
 use milkybar_core::span::{Diagnostic, Severity};
 
@@ -76,11 +76,17 @@ pub fn render_lang(d: &milkybar_lang::Diagnostic, sources: &milkybar_lang::Sourc
         .collect();
     let help = d.help.as_deref().map(text);
     let explain = format!("`milkybar explain {}` says more", d.code);
-    let mut group = level.primary_title(message.as_str()).id(d.code).element(
-        Snippet::source(source)
-            .path(path)
-            .annotation(AnnotationKind::Primary.span(start..end.max(start))),
-    );
+    let title = level.primary_title(message.as_str()).id(d.code);
+    let mut group = if sources.has_text(d.span.start) {
+        title.element(
+            Snippet::source(source)
+                .path(path)
+                .annotation(AnnotationKind::Primary.span(start..end.max(start))),
+        )
+    } else {
+        let (line, column) = sources.line_col(d.span.start);
+        title.element(Origin::path(path).line(line).char_column(column))
+    };
     for note in &notes {
         group = group.element(Level::NOTE.message(note.as_str()));
     }

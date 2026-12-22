@@ -94,6 +94,35 @@ fn y5_a_declared_type_has_no_conversion() {
 }
 
 #[test]
+fn y5_no_library_encodes_a_declared_type_and_no_scheme_signs_a_point_of_another_group() {
+    let generic = |operand: &str| {
+        let body = format!("let known = has({operand});");
+        format!(
+            "import \"std/algebra.mb\" as algebra;
+             fn has<T: algebra::Codec>(x: T) -> bool {{ return true; }} {}",
+            protocol(LINES, &body)
+        )
+    };
+    assert_eq!(found(&generic("b")), []);
+    let source = generic("v");
+    let codes: Vec<_> = found(&source).iter().map(|(_, code, _)| *code).collect();
+    assert_eq!(codes, [codes::MISSING_IMPL]);
+
+    let signs = |operand: &str| {
+        let body = format!("let p = g::Point::generator(); let x = S.sign(s, {operand});");
+        let lines = format!("group G = Ristretto255; {LINES}");
+        format!(
+            "import \"std/groups/secp256k1.mb\" as g; {}",
+            protocol(&lines, &body)
+        )
+    };
+    assert_eq!(found(&signs("G")), []);
+    let other = signs("p");
+    let expected = [(Stage::Type, codes::PRIMITIVE_OPERAND, "p")];
+    assert_eq!(found(&other), expected);
+}
+
+#[test]
 fn y5_only_the_secret_inputs_of_a_primitive_can_be_drawn() {
     for ty in ["S.Sk", "Q.Sk", "Q.Coins", "Q.Key"] {
         let source = protocol(LINES, &format!("let x = random({ty});"));
