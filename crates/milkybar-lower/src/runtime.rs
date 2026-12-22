@@ -148,7 +148,6 @@ pub(crate) fn link(program: &ir::Program) -> Option<ir::Program> {
     Some(linked)
 }
 
-/// The functions for integers of each number of words and for each field `(id, words, m, z)`.
 fn compiled(widths: &BTreeSet<u64>, fields: &[(usize, u64, &Integer, &Integer)]) -> ir::Program {
     let mut modules = vec![(format!("{PREFIX}word.mb"), WORD.to_string())];
     for words in widths {
@@ -175,7 +174,6 @@ fn compiled(widths: &BTreeSet<u64>, fields: &[(usize, u64, &Integer, &Integer)])
     .unwrap_or_else(|errors| panic!("the runtime does not compile: {errors:?}"))
 }
 
-/// A module with constants after its one import.
 fn with_header(module: &str, header: &str) -> String {
     let (import, items) = module.split_once('\n').expect("a module has an import");
     format!("{import}\n{header}{items}")
@@ -220,7 +218,6 @@ pub(crate) fn word_slots(value: &Integer, words: u64) -> Vec<U256> {
         .collect()
 }
 
-/// `-1 / m` modulo 2^256, by doubling the number of correct bits of an inverse.
 fn negated_inverse(m: &Integer) -> U256 {
     let m = word_slots(m, 1)[0];
     let mut inverse = m;

@@ -134,6 +134,11 @@ proven addition or of `+%`, leaves `ok` unread, and a product then uses
 already the layout of the `Checked` result. The zero test of a divisor comes
 before the call.
 
+A narrowing cast traps unless the words that it drops only repeat the sign of the
+rest. A reduction starts from the top words of its operand, one fewer than the modulus
+has, which are reduced already, and shifts in the others one at a time. A power with an
+exponent of several words also takes the most significant one first.
+
 Runtime functions have no entries in the source map, because their positions are
 in a text that the user has not written. A `pc` inside one, for instance where the
 gas ran out, resolves to no span.

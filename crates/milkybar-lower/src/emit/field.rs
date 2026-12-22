@@ -162,7 +162,6 @@ impl<'a> FuncEmitter<'a> {
         Ok(())
     }
 
-    /// Raises the operand at `a` to an exponent of several words, from its most significant word.
     fn pow_words(&mut self, id: usize, a: u64, e: &Expr, span: Span) -> Result<(), LowerError> {
         let (e, len, _) = self.unsigned_operand(e, span)?;
         let all_ones = self.const_operand(VmU256::MAX, span)?;

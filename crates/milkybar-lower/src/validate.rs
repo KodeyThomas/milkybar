@@ -41,7 +41,6 @@ fn mode_of(cx: &Cx, ty: &Type) -> Option<ValueMode> {
     }
 }
 
-/// The mode of an operand that is a number, which takes several words if its type is wide.
 fn number_mode(cx: &Cx, e: &Expr) -> ValueMode {
     match cx.layout.wide_words(&ir::expr_type(e)) {
         Some(_) => ValueMode::Aggregate,

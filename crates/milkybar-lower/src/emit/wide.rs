@@ -150,7 +150,6 @@ impl FuncEmitter<'_> {
         Ok(ret)
     }
 
-    /// Calls a runtime function on the words on the stack and returns the first slot of its result.
     fn runtime_slots(&mut self, name: &str, span: Span) -> Result<u64, LowerError> {
         let RetConv::Flat { words } = self.call_runtime(name, span)? else {
             return Err(internal("a runtime function returned a scalar", span));
@@ -310,7 +309,6 @@ impl FuncEmitter<'_> {
         self.op(opcode::SUB);
     }
 
-    /// Traps unless `words` words, which a cast drops, only repeat the sign of what is left.
     fn trap_if_dropped(
         &mut self,
         (dropped, words): (u64, u64),
@@ -645,7 +643,6 @@ impl FuncEmitter<'_> {
         Ok((slot, 1, bits.into()))
     }
 
-    /// Reduces the number in `x_words` slots. Fewer words than the modulus has are reduced already.
     fn wide_reduce(
         &mut self,
         id: usize,
