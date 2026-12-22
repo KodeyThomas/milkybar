@@ -16,7 +16,6 @@ const REFUSED: [(&str, &str, &str, &str); 21] = [
         "trait Zero { fn zero() -> Self; }",
         "",
     ),
-    ("Wide integers", "fn f(", "x: UInt<512>", ") {}"),
     ("Residues", "fn f(", "x: Residue<12>", ") {}"),
     ("Rational numbers", "fn f(", "x: Rational<i8>", ") {}"),
     (

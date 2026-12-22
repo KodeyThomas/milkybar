@@ -33,6 +33,7 @@ Assert what the case expects, on the interpreter and the VM if the program runs.
 | buffers | [milkybar-lang/tests/preview_buffers.rs](../../crates/milkybar-lang/tests/preview_buffers.rs) |
 | shapes | [milkybar-lang/tests/preview_shapes.rs](../../crates/milkybar-lang/tests/preview_shapes.rs) |
 | generics | [milkybar-lang/tests/generics.rs](../../crates/milkybar-lang/tests/generics.rs) |
+| wide | [milkybar-lang/tests/wide.rs](../../crates/milkybar-lang/tests/wide.rs) |
 | plan | [milkybar-proto/tests/plan.rs](../../crates/milkybar-proto/tests/plan.rs) |
 | direct | [milkybar-proto/tests/direct.rs](../../crates/milkybar-proto/tests/direct.rs), every session on the interpreter and on the VM under two profiles |
 | typed | [milkybar-proto/tests/typed.rs](../../crates/milkybar-proto/tests/typed.rs), every test and session on the interpreter and on the VM |
@@ -65,6 +66,10 @@ Assert what the case expects, on the interpreter and the VM if the program runs.
 | C27 | fields `c27_a_field_wraps_and_a_literal_must_be_canonical`, typed `c27_a_field_wraps_on_the_interpreter_and_the_vm` | |
 | C37 | cli `c37_excluded_inputs_count_towards_the_case_limit` (both engines) | |
 | C38 | cli `c38_without_its_filter_the_property_traps_at_sixteen` (both engines) | |
+| C43 | wide `c43_a_native_width_is_an_alias_and_other_widths_are_checked`, cli `c43_c44_c46_wide_integers_pass_through_all_four_commands` | |
+| C44 | wide `c44_a_cast_keeps_the_value_or_traps`, cli `c43_c44_c46_wide_integers_pass_through_all_four_commands` | |
+| C45 | wide `c45_the_profile_limits_the_width`, cli `c45_the_profile_decides_the_widest_integer` | |
+| C46 | wide `c46_an_overflow_traps_and_an_explicit_wrap_does_not`, cli `c43_c44_c46_wide_integers_pass_through_all_four_commands` | |
 | C53 | cli `c53_uniform_v1_draws_the_specified_values` (both engines) | |
 | C54 | cli `c54_every_property_starts_the_stream_again` (both engines) | |
 | C55 | cli `c55_excluded_samples_are_counted_and_never_refilled` (both engines) | |
@@ -76,6 +81,7 @@ Assert what the case expects, on the interpreter and the VM if the program runs.
 | C62 | cli `c62_an_unknown_or_inconsistent_build_never_runs` | |
 | C63 | statements `c63_an_array_length_outside_usize_is_rejected`, generics `c63_a_nat_is_exact_and_takes_the_type_of_its_context` | The reduction into a residue |
 | C64 | generics `c64_sizes_are_compared_at_the_definition` | The type parameter of `Polynomial<T, N>` |
+| C74 | wide `c74_a_named_field_may_have_a_modulus_above_256_bits`, cli `c45_the_profile_decides_the_widest_integer` (the limit) | The same moduli in a residue |
 | C77 | typed `c77_a_field_value_has_one_encoding` | The rows for residues, fractions and binary fields |
 | C90 | labels `c90_a_label_in_every_position_reaches_the_program`, labels `both_frontends_report_the_same_misplaced_labels_and_reasons` | |
 | C91 | labels `c91_every_sink_is_reported_directly_and_through_an_imported_function`, labels `c91_c94_labels_cross_an_import`, labels `e10_the_comparison_and_each_change_to_it` | The subject of a `match` |
@@ -103,7 +109,6 @@ A case is listed once, at the first thing it needs. The stages are those of the 
 | Waits for | Stage | Cases |
 |---|---|---|
 | Traits and operators | A5, A6, A11 | C13, C32, C39, C64–C69 |
-| Wide integers | A3 | C43–C46 |
 | Residues | A7 | C28, C29, C63, C74, C75, C77 |
 | Rational numbers | A8 | C30, C31 |
 | Vectors and matrices | A9 | C33, C34, C42 |
