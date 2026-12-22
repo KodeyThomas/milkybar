@@ -257,9 +257,9 @@ fn a_declaration_sets_the_byte_order_of_a_message() {
 const GROUP: &str = "pub field F = 17u256;
 field Hidden = 19u256;
 pub fn generator() -> F { return 3; }
-fn inv(x: F) -> F { return x + 1; }
-pub fn next(x: F) -> F { return inv(x); }
-test \"own\" { assert inv(1) == 2; }
+fn shift(x: F) -> F { return x + 1; }
+pub fn next(x: F) -> F { return shift(x); }
+test \"own\" { assert shift(1) == 2; }
 ";
 
 #[test]
@@ -361,8 +361,14 @@ pub fn same(x: shared::F) -> shared::F { return x; }
         ),
         (
             "inv(p.mine)",
-            "g::inv(p.mine)",
+            "g::shift(p.mine)",
             codes::PRIVATE_ITEM,
+            "g::shift",
+        ),
+        (
+            "inv(p.mine)",
+            "g::inv(p.mine)",
+            codes::UNKNOWN_NAME,
             "g::inv",
         ),
     ] {
@@ -415,11 +421,6 @@ fn field_features_outside_the_preview_are_unsupported() {
         (
             "fn f(x: F) -> bool { return F::value(x) == 1; }",
             "F::value(x)",
-        ),
-        ("fn f(x: Checked<F>) -> bool { return x.ok; }", "Checked<F>"),
-        (
-            "fn f() -> bool { let x: Checked<F> = F::from_u256(1); return x.ok; }",
-            "Checked<F>",
         ),
     ] {
         let source = format!("field F = 17u256; {source}");

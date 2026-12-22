@@ -1,3 +1,4 @@
+use super::RoleRef;
 use crate::ir;
 use crate::span::Span;
 use crate::types::Type;
@@ -16,12 +17,16 @@ pub enum BindingKind {
 pub enum Declaration<S = ir::Stmt, T = Type> {
     Value {
         kind: BindingKind,
+        name_span: Span,
+        /// Where the type is written, if it is. The statement holds the type itself.
+        annotation: Option<Span>,
         stmt: S,
     },
     Draw {
         kind: BindingKind,
         name: String,
-        declared: Option<T>,
+        name_span: Span,
+        annotation: Option<(T, Span)>,
         ty: T,
         ty_span: Span,
         span: Span,
@@ -32,9 +37,10 @@ pub enum Declaration<S = ir::Stmt, T = Type> {
 pub enum SetupItem<S = ir::Stmt, T = Type> {
     Declare(Declaration<S, T>),
     Import {
-        owner: usize,
+        owner: RoleRef,
         name: String,
         span: Span,
+        extent: Span,
     },
 }
 
