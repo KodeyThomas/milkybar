@@ -618,6 +618,97 @@ protocol P { group G = Ristretto255; role A {} role B {}
 }
 
 #[test]
+fn a_secp256k1_session_has_the_legacy_bytes_and_never_sends_the_identity() {
+    let ws = Workspace::new("secp256k1");
+    let seed = format!("--seed 0x{}", "5a".repeat(32));
+    let curve = "Secp256k1 encoding sec1_compressed hash sha256";
+    let source = DIFFIE_HELLMAN.replace("Ristretto255", curve);
+    ws.write("dh.mb", &source);
+    let checked = ws.passes("check dh.mb --unified --all");
+    assert!(checked.ends_with("lower: passed\nverify: passed\n"));
+    let legacy = ws.passes(&format!("run dh.mb {seed}"));
+    let legacy = legacy.replace("Point(", "").replace(')', "");
+    let (messages, verdict) = legacy.split_once("  verify").unwrap();
+    assert_eq!(verdict, " line 19: PASS\n");
+    ws.passes("build dh.mb --unified --out o");
+    for root in ["dh.mb", "o/DiffieHellman"] {
+        let transcript = ws.passes(&format!("run {root} --unified {seed}"));
+        assert_eq!(transcript, format!("{messages}  verify: PASS\n"), "{root}");
+    }
+
+    let identity = source.replace("let A = a * G;", "let A = G - G;");
+    ws.write("dh.mb", &identity);
+    ws.passes("build dh.mb --unified --out p");
+    let legacy = ws.run(&format!("run dh.mb {seed}"));
+    let legacy = String::from_utf8(legacy.stdout).unwrap();
+    let (messages, _) = legacy.split_once("  verify").unwrap();
+    assert_eq!(messages.matches(": NOT SENT\n").count(), 2, "{messages}");
+    let reason = "`A` is the identity point, which `sec1_compressed` cannot encode";
+    let rejected = format!("`Alice_step_exchange_0` rejected: {reason}");
+    for (root, at) in [
+        ("dh.mb", "--> dh.mb:10:23\n"),
+        ("p/DiffieHellman", "(`dh.mb` line 10)\n"),
+    ] {
+        let out = ws.run(&format!("run {root} --unified {seed}"));
+        assert_eq!(out.status.code(), Some(1), "{root}: {}", text(&out));
+        let transcript = String::from_utf8(out.stdout).unwrap();
+        let expected = format!("{messages}  verify line 19: NOT RUN\n");
+        assert_eq!(transcript, expected, "{root}");
+        let errors = String::from_utf8(out.stderr).unwrap();
+        for text in ["M0903", &rejected, at] {
+            assert!(errors.contains(text), "{root}: {text}: {errors}");
+        }
+    }
+
+    ws.copy_selected("p/DiffieHellman", "copy");
+    let manifest = fs::read_to_string(ws.0.join("copy/build.json")).unwrap();
+    let nested = fs::read_to_string(ws.0.join("copy/DiffieHellman.manifest.json")).unwrap();
+    for (from, to, status) in [
+        (
+            "\"group\": \"Secp256k1\"",
+            "\"group\": \"P256\"",
+            "unsupported",
+        ),
+        (
+            "\"group\": \"Secp256k1\"",
+            "\"group\": \"Ristretto255\"",
+            "unsupported",
+        ),
+        (
+            "\"group\": \"Secp256k1\"",
+            "\"group\": \"none\"",
+            "unsupported",
+        ),
+        (
+            "\"point-sec1-compressed\"",
+            "\"point-ristretto255\"",
+            "unsupported",
+        ),
+        (
+            "\"point-sec1-compressed\", \"len\": 33",
+            "\"point-sec1-compressed\", \"len\": 32",
+            "failed",
+        ),
+        (
+            "\"kind\": \"encode\", \"line\": 10, \"message\": 0",
+            "\"kind\": \"encode\", \"line\": 10, \"message\": 1",
+            "failed",
+        ),
+    ] {
+        let changed = nested.replacen(from, to, 1);
+        assert_ne!(changed, nested, "{from}");
+        let digest = |text: &str| sha256_hex(text.as_bytes());
+        ws.write("copy/DiffieHellman.manifest.json", &changed);
+        ws.write(
+            "copy/build.json",
+            &manifest.replace(&digest(&nested), &digest(&changed)),
+        );
+        let stream = ws.stream("run copy --unified");
+        assert_eq!(statuses(&stream), [status, "skipped"], "{to}: {stream:?}");
+    }
+}
+
+#[test]
 fn the_inverse_of_a_received_zero_traps_at_the_call() {
     let ws = Workspace::new("inverse");
     let source = "protocol Inverse {

@@ -726,7 +726,15 @@ impl Repr {
             Self::Point(curve) => {
                 let (len, encode) = match to {
                     Target::State(_) => (self.len(), "store"),
-                    Target::Wire { .. } => (self.encoding().len(), "encode"),
+                    Target::Wire { .. } => {
+                        if !Backend::of_curve(Some(*curve)).encodes_identity {
+                            stmts.push(Stmt::Assert {
+                                cond: at.call(curve.item("encodable"), value.clone()),
+                                span: at.0,
+                            });
+                        }
+                        (self.encoding().len(), "encode")
+                    }
                 };
                 let bytes = at.call(curve.item(encode), value);
                 stmts.push(encode_buffer(at, bytes, len, to, offset));

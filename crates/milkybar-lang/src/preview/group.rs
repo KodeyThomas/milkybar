@@ -168,17 +168,7 @@ pub(super) fn check(lines: &[GroupLine]) -> Result<(), Diagnostic> {
             ));
         }
     }
-    match lines.iter().find(|line| line.curve.0 != "Ristretto255") {
-        Some(line) => Err(Diagnostic::error(
-            codes::UNSUPPORTED,
-            format!(
-                "group `{}` is not supported in the Preview subset",
-                line.curve.0
-            ),
-            line.curve.1,
-        )),
-        None => Ok(()),
-    }
+    Ok(())
 }
 
 fn resolve(line: &GroupLine) -> Result<Curve, Diagnostic> {

@@ -201,9 +201,14 @@ impl<'p> Direct<'p> {
         network: &mut Network,
     ) -> Result<Session<Site>, String> {
         let mut call = |symbol: &str, args: &[&[u8]]| {
-            exec(symbol, args).map_err(|stop| stop.map(|span| self.site(span)))
+            exec(symbol, args).map_err(|stop| stop.map(|span| self.site(symbol, span)))
         };
-        let malformed = |message| Stop::Reject(self.site(self.receives[message]));
+        let malformed = |message| {
+            Stop::Reject(Site {
+                span: self.receives[message],
+                kind: AssertKind::Decode(message),
+            })
+        };
         let mut slots = |draw: usize| {
             let slots = draws(draw)?;
             let (found, len) = (slots.as_ref().len(), slots_len(self.draws[draw].len));
@@ -237,12 +242,19 @@ impl<'p> Direct<'p> {
         self.receives[message]
     }
 
-    pub fn site(&self, span: Span) -> Site {
+    pub fn site(&self, symbol: &str, span: Span) -> Site {
         let message = self.receives.iter().position(|&at| at == span);
-        Site {
-            span,
-            kind: message.map_or(AssertKind::Protocol, AssertKind::Decode),
-        }
+        let sends = |message| {
+            (self.roles.iter().flat_map(|role| &role.entries))
+                .filter(|entry| entry.symbol == symbol)
+                .any(|entry| entry.outbox.iter().any(|slot| slot.message == message))
+        };
+        let kind = match message {
+            Some(message) if sends(message) => AssertKind::Encode(Some(message)),
+            Some(message) => AssertKind::Decode(message),
+            None => AssertKind::Protocol,
+        };
+        Site { span, kind }
     }
 }
 

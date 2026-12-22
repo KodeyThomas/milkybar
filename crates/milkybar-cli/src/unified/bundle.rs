@@ -300,6 +300,7 @@ pub struct Bundle {
     calls: Vec<Call>,
     global_verify: Option<GlobalVerify>,
     draws: Vec<usize>,
+    unencodable: HashMap<(String, u64), usize>,
     artifacts: HashMap<String, VerifiedArtifact>,
     parts: HashMap<String, (String, Sidecar)>,
 }
@@ -326,6 +327,9 @@ impl Bundle {
                 })
                 .collect(),
             draw_lens: self.draws.clone(),
+            unencodable: (self.unencodable.iter())
+                .map(|((symbol, tag), &message)| ((symbol.as_str(), *tag), message))
+                .collect(),
             global_lines: global
                 .flat_map(|s| own_rejections(&s.manifest).map(|tag| s.reject_line(tag)))
                 .collect(),
@@ -529,6 +533,7 @@ fn load_manifest(dir: &Path, manifest: &[u8]) -> Result<Bundle, Invalid> {
         calls: Vec::new(),
         global_verify: None,
         draws: Vec::new(),
+        unencodable: HashMap::new(),
         artifacts: HashMap::new(),
         parts: HashMap::new(),
     };
@@ -755,7 +760,19 @@ impl Bundle {
                     &sidecar_path(artifact, Some(symbol)),
                     symbol,
                 )?;
-                role.entries.push(self.entry(e, &role)?);
+                let entry = self.entry(e, &role)?;
+                for rejection in e.get("rejections")?.arr()? {
+                    if rejection.get("kind")?.str()? != "encode" {
+                        continue;
+                    }
+                    let message = index(rejection, "message")?;
+                    if !entry.outbox.iter().any(|slot| slot.message == message) {
+                        return Err(format!("`{symbol}` has bad `rejections`").into());
+                    }
+                    let tag = rejection.get("tag")?.num()?;
+                    self.unencodable.insert((symbol.to_string(), tag), message);
+                }
+                role.entries.push(entry);
             }
             self.roles.push(role);
         }

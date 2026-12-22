@@ -58,7 +58,7 @@ pub fn drive(
             let result = exec(symbol, args);
             let outcome = match &result {
                 Ok(out) => Ok(out.clone()),
-                Err(Stop::Reject(span)) => Err(direct.site(*span)),
+                Err(Stop::Reject(span)) => Err(direct.site(symbol, *span)),
                 Err(Stop::Fault(_)) => {
                     let (kind, span) = trap(symbol, args.iter().map(|a| byte_array(a)).collect());
                     let symbol = symbol.to_string();
