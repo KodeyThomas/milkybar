@@ -13,7 +13,7 @@ const PAGE: &str = "10a-conformance.md";
 
 const SCAN: &str = "Scan of a unified root";
 
-const REFUSED: [(&str, &str, &str, &str); 17] = [
+const REFUSED: [(&str, &str, &str, &str); 16] = [
     (
         "Operators",
         "struct Pair { x: u8, y: u8 } fn twice(p: Pair) -> Pair { return ",
@@ -71,7 +71,6 @@ const REFUSED: [(&str, &str, &str, &str); 17] = [
         "threat { corrupt B after step s; }",
         " }",
     ),
-    ("Bytes", "fn f(x: ", "Bytes<3>", ") {}"),
     ("Helpers", "fn f(", "x: Scalar", ") {}"),
     (
         "Hash",

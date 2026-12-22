@@ -13,6 +13,7 @@ use crate::{Backend, Ty};
 pub(crate) const MAX_LEN: usize = u32::MAX as usize;
 pub(crate) const MAX_PARTS: usize = 1 << 12;
 pub(crate) const MAX_DEPTH: usize = 128;
+const MAX_BYTES: usize = milkybar_core::ast::MAX_BYTES as usize;
 const INDEX_LEN: usize = 4;
 const COUNT_LEN: usize = 4;
 
@@ -28,6 +29,8 @@ pub enum Encoding {
     },
     Scalar(Curve),
     Point(Curve),
+    /// A `Bytes<N>`, which is its N bytes.
+    Bytes(usize),
     Array(Box<Self>, usize),
     Struct(Vec<(String, Self)>),
     /// The variants with their payloads. The wire has the payload of one variant, a buffer or a
@@ -86,6 +89,7 @@ impl fmt::Display for Encoding {
             Self::Scalar(curve) | Self::Point(curve) => {
                 f.write_str(&Backend::of_curve(Some(*curve)).encoding(self.storage()))
             }
+            Self::Bytes(_) => f.write_str(&Backend::of_curve(None).encoding(self.storage())),
             Self::Array(elem, len) => write!(f, "[{elem}; {len}]"),
             Self::Vector(elem, capacity) => write!(f, "vec({elem}; {capacity})"),
             Self::Struct(fields) => {
@@ -161,6 +165,7 @@ impl Encoding {
             Self::Wide(int) => Some(int.to_string().into()),
             Self::Scalar(_) => Some("Scalar".into()),
             Self::Point(_) => Some("Point".into()),
+            Self::Bytes(len) => Some(Ty::Bytes(*len).name()),
             Self::Field { .. }
             | Self::Array(..)
             | Self::Struct(_)
@@ -192,6 +197,7 @@ impl Encoding {
             Self::Scalar(curve) | Self::Point(curve) => {
                 Backend::of_curve(Some(*curve)).wire_len(self.storage())
             }
+            Self::Bytes(len) => *len,
             Self::Array(elem, len) => elem.checked_len()?.checked_mul(*len)?,
             Self::Vector(elem, capacity) if *capacity <= MAX_LEN => {
                 (elem.checked_len()?.checked_mul(*capacity)?).checked_add(COUNT_LEN)?
@@ -226,7 +232,8 @@ impl Encoding {
             | Self::Wide(_)
             | Self::Field { .. }
             | Self::Scalar(_)
-            | Self::Point(_) => false,
+            | Self::Point(_)
+            | Self::Bytes(_) => false,
             Self::Array(elem, _) => elem.varies(),
             Self::Struct(fields) => fields.iter().any(|(_, field)| field.varies()),
             Self::Enum(_) | Self::Vector(..) => true,
@@ -245,7 +252,8 @@ impl Encoding {
             | Self::Wide(_)
             | Self::Field { .. }
             | Self::Scalar(_)
-            | Self::Point(_) => (self.len(), self.len()),
+            | Self::Point(_)
+            | Self::Bytes(_) => (self.len(), self.len()),
             Self::Array(elem, len) => {
                 let elem = elem.wire_len();
                 (elem.start() * len, elem.end() * len)
@@ -376,7 +384,7 @@ impl Encoding {
                 0 | 1 => Ok(()),
                 byte => Err(Defect::Bool(byte)),
             },
-            Self::Int(_) | Self::Wide(_) => delivery.take(self.len()).map(drop),
+            Self::Int(_) | Self::Wide(_) | Self::Bytes(_) => delivery.take(self.len()).map(drop),
             Self::Field { modulus, order } => {
                 let mut bytes = delivery.take(self.len())?.to_vec();
                 if *order == ByteOrder::Little {
@@ -546,6 +554,13 @@ fn basic(word: &str, curve: Option<Curve>) -> Option<Encoding> {
     if let Some(encoding) = named.find(|e| e.to_string() == word) {
         return Some(encoding);
     }
+    if let Some(len) = word.strip_prefix("bytes") {
+        let len = len
+            .parse()
+            .ok()
+            .filter(|len| (1..=MAX_BYTES).contains(len))?;
+        return Some(Encoding::Bytes(len));
+    }
     let Some(field) = word.strip_prefix("field-0x") else {
         let int = word.strip_suffix("-be").unwrap_or(word);
         return IntType::from_name(int).map(Encoding::Int);
@@ -597,6 +612,9 @@ mod tests {
             "field-0x11-be",
             "scalar-le32",
             "point-ristretto255",
+            "bytes1",
+            "bytes65536",
+            "{tag: bytes4, rows: [bytes16; 2]}",
             "{on: bool-u8, a: scalar-le32}",
             "[u8; 0]",
             "[[bool-u8; 2]; 3]",
@@ -654,7 +672,12 @@ mod tests {
             " bool-u8",
             "bool",
             "bool-u8 ",
-            "bytes32",
+            "bytes",
+            "bytes0",
+            "bytes032",
+            "bytes65537",
+            "bytes32-be",
+            "[bytes32",
             "scalar-be32",
             "point-sec1-compressed",
             "{a: point-ristretto255}",

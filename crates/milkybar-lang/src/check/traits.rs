@@ -421,6 +421,15 @@ impl<'a, N: Size> Checker<'a, N> {
                     _ => false,
                 }
             }
+            (ast::Type::Instance(name, args), _) if name == crate::STD_BYTES => {
+                let width = self.width_of(actual).map(Size::form);
+                match (&args[..], width) {
+                    ([TypeArg::Const(e)], Some(width)) => {
+                        self.matches_constant(generics, e, &width, found)
+                    }
+                    _ => false,
+                }
+            }
             (ast::Type::Instance(name, args), Type::Struct(id)) => {
                 let Some((decl, actual)) = self.instance_parts(*id) else {
                     return false;

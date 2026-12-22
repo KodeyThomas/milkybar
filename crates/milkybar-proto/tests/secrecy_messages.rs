@@ -763,6 +763,60 @@ fn the_engine_input_is_the_legacy_protocol() {
     }
 }
 
+#[test]
+fn a_part_of_a_byte_string_is_judged_as_in_the_legacy_protocol() {
+    let bytes = |block: &str, sends: &str| {
+        format!(
+            r#"protocol P {{
+                role A {{ secret s: Bytes<32> = random(Bytes<32>); nonce n = random(Bytes<16>); let r = random(Bytes<4>); }}
+                role B {{}}
+                step s {{ A {{ let on = true; {block} }} {sends} }}
+            }}"#
+        )
+    };
+    let secret = &[("M0501", "x")][..];
+    let nonce = &[("M0503", "x")][..];
+    for (block, sends, accepted, expected) in [
+        ("let x = s[0..1];", "A -> B: x;", false, secret),
+        ("let x = s[0..1];", "reveal A -> B: x;", true, &[]),
+        ("let x = b\"ab\" ++ s;", "A -> B: x;", false, secret),
+        ("let x = (b\"ab\" ++ s)[0..2];", "A -> B: x;", false, secret),
+        ("let x = s == s;", "A -> B: x;", false, secret),
+        (
+            "let y = b\"ab\" ++ r; let x = y[2..4];",
+            "A -> B: x;",
+            true,
+            &[],
+        ),
+        (
+            "let y = b\"ab\"; let x = y ++ y;",
+            "reveal A -> B: x;",
+            true,
+            &[("M0509", "x")],
+        ),
+        ("let x = n ++ r;", "A -> B: x;", false, secret),
+        ("let x = n ++ r;", "reveal A -> B: x;", false, nonce),
+        ("let x = n[0..8];", "reveal A -> B: x;", false, nonce),
+    ] {
+        let source = bytes(block, sends);
+        both(&source, accepted, expected);
+        if let Ok(program) = load(&source) {
+            let input = &program.plan().unwrap().engine_input;
+            let legacy = parser::parse_str(&source).unwrap();
+            assert_eq!(without_spans(input), without_spans(&legacy), "{source}");
+        }
+    }
+    only_unified(
+        &(bytes(
+            "let x = tag(s); let y = tag(b\"abcd\");",
+            "A -> B: y; A -> B: x;",
+        ) + "fn tag(x: Bytes<4>) -> Bytes<2> { return x[0..2]; }")
+            .replace("Bytes<32>", "Bytes<4>"),
+        false,
+        secret,
+    );
+}
+
 struct Generator(Sha256CtrDrbg);
 
 impl Generator {

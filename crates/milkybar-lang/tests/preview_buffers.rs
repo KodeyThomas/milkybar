@@ -220,10 +220,12 @@ fn c99_a_literal_takes_its_type_from_the_context_only() {
         test \"contexts\" {
             let a: [u8; 3] = b\"abc\";
             let b: bytes = b\"abc\";
+            let c: Bytes<3> = b\"abc\";
+            let d = b\"abc\";
             let none: [u8; 0] = b\"\";
             let t = Tagged { tag: b\"abc\", body: b\"abc\" };
             let pair: [bytes; 2] = [b\"a\", b\"bc\"];
-            assert a == b\"abc\" && b\"abc\" == a && len(none) == 0;
+            assert a == b\"abc\" && b\"abc\" == a && c == b\"abc\" && c == d && len(none) == 0;
             assert first(b\"abc\") == 97 && array() == a && whole() == b;
             assert t.tag == a && t.body == b && pair[0] + pair[1] == b;
             assert F::from_be_bytes(b\"\\x01\\x02\").v == F::reduce(258);
@@ -233,6 +235,7 @@ fn c99_a_literal_takes_its_type_from_the_context_only() {
     for (source, site) in [
         ("let y: [u8; 2] = b\"abc\";", "b\"abc\""),
         ("let y: [u8; 4] = b\"abc\";", "b\"abc\""),
+        ("let y: Bytes<2> = b\"abc\";", "b\"abc\""),
         ("let y: [u16; 3] = b\"abc\";", "b\"abc\""),
         ("let y: [u8; 1] = b\"\";", "b\"\""),
         ("let y: u8 = b\"a\";", "b\"a\""),
@@ -257,21 +260,6 @@ fn c99_a_literal_takes_its_type_from_the_context_only() {
         let span = errors[0].span;
         assert_eq!(&source[span.start..span.end], site, "{source}");
     }
-    for (source, site) in [
-        ("let y: Bytes<3> = b\"abc\";", "Bytes"),
-        ("let y = b\"abc\";", "b\"abc\""),
-        ("let y = len(b\"abc\");", "b\"abc\""),
-        ("let y = b\"abc\"[0..2];", "b\"abc\""),
-        ("assert b\"a\" == b\"a\";", "b\"a\""),
-        ("let y = b ++ b;", "b ++ b"),
-    ] {
-        rejects(&body(source), codes::UNSUPPORTED, site);
-    }
-    assert!(
-        errors(&body("let y = b\"abc\";"))[0]
-            .message
-            .contains("Bytes<3>")
-    );
 }
 
 #[test]
@@ -320,7 +308,7 @@ fn x11_constants_join_slice_and_measure_buffers() {
             codes::NOT_CONSTANT,
             "A[0..(1u256 << 64)]",
         ),
-        ("u64 = len(b\"abc\")", codes::UNSUPPORTED, "b\"abc\""),
+        ("u64 = len(b\"abc\")", codes::NOT_CONSTANT, "len(b\"abc\")"),
         ("[u8; 2] = b\"abc\"", codes::TYPE_MISMATCH, "X"),
         ("[u8; 3] = A", codes::TYPE_MISMATCH, "X"),
         ("u8 = b\"a\"", codes::TYPE_MISMATCH, "X"),

@@ -350,6 +350,27 @@ numbers them in a message. The names are not reserved (X8): in a module that dec
 `Option`, the name means that declaration. If the root is such a module, the typed program calls
 the library's one `std::Option`.
 
+## Fixed bytes in the typed IR
+
+`Bytes<N>` (X10 of the unified language specification) is a structure whose one field, `<bytes>`,
+is a `[u8; N]` (`StructDef::fixed_bytes`). No source can name the field, so nothing reads it as an
+array, and equality, copies, layouts and labels need no rule of their own. No module declares the
+structure. `check/bytes.rs` adds one for each width a program uses, as it adds a `Checked`, so a
+program with a `Bytes<N>` is not a generic one and is still checked once. The width is a size, so
+it may name a parameter (`Bytes<N + M>`).
+
+The linker rewrites `Bytes<N>` to `std::Bytes<N>` unless the module declares a type of that name.
+The typed program calls the structure `Bytes<16>`, or `std::Bytes<16>` if the root has a generic
+`Bytes`.
+
+`x ++ y` is `Builtin::Join` and a slice is `Builtin::Slice`. The syntax tree holds a join as a call
+of `++`, which no source can write. A slice has its two bounds as literals, already checked against
+the width, so neither operation can trap. The lowering copies the operands of a join next to each
+other. A slice is an address inside its operand, as a field is.
+
+A byte literal without a context is a `Bytes<N>` (L4), but it has no type of its own when a call
+infers its arguments (M15): `f(b"ab")` fixes no parameter of `f`.
+
 ## Bounded collections in the typed IR
 
 `Vec<T, N>` is a structure of the same library with two fields, which no source can name: the
@@ -2892,8 +2913,8 @@ because a release inside a function does not permit a send (E12).
 Buffers. `bytes`, `b".."`, `b[lo..hi]`, `len` and `+` are those of the legacy language, with
 three differences. A byte literal takes its type from its context (L4): `bytes`, or `[u8; N]`
 of its exact length. The other operand of `==` is such a context, and a literal operand of `+`
-is a `bytes`. Without a context it is a `Bytes<N>`, which is `L0460`, so write
-`let b: bytes = b"..";`. An empty literal without a context is `L0213`. A literal holds
+is a `bytes`. Without a context it is a [`Bytes<N>`](#fixed-bytes-in-the-typed-ir), so write
+`let b: bytes = b"..";` for a buffer. An empty literal without a context is `L0213`. A literal holds
 printable ASCII and the escapes `\"`, `\\`, `\n`, `\t` and `\xNN` (L3), not `\r` or `\0`. A
 value that contains a `bytes` cannot be sent or drawn (`L0204`, R6 and X10).
 `tests/preview_library.rs` checks that every library module is the same typed program in both

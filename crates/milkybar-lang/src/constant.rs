@@ -151,14 +151,14 @@ impl NormalForm {
         Ok(self)
     }
 
-    fn add(mut self, other: Self) -> Result<Self, Failure> {
+    pub(crate) fn add(mut self, other: Self) -> Result<Self, Failure> {
         for (symbols, coefficient) in other.terms {
             self.collect(symbols, coefficient);
         }
         self.limited()
     }
 
-    fn negate(self) -> Self {
+    pub(crate) fn negate(self) -> Self {
         Self {
             terms: (self.terms.into_iter())
                 .map(|(symbols, coefficient)| (symbols, -coefficient))

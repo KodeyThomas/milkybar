@@ -288,6 +288,27 @@ fn c113_c114_a_converted_protocol_keeps_its_verification() {
 }
 
 #[test]
+fn a_converted_protocol_over_byte_strings_keeps_its_meaning() {
+    for path in ["examples/bytes/halves.mb", "examples/bytes/short_nonce.mb"] {
+        let source = std::fs::read_to_string(repo_root().join(path)).expect("example");
+        let (goals, kept): (Vec<_>, Vec<_>) =
+            (source.lines()).partition(|line| line.trim_start().starts_with("goal "));
+        assert!(!goals.is_empty(), "{path}: convert the root instead");
+        accepted(path, &kept.join("\n"));
+    }
+    accepted(
+        "frames.mb",
+        r#"protocol Frames {
+            role A { public id: Bytes = random(Bytes); let tag = 0x0102 ++ b"x\"\\"; }
+            role B { knows A.id; }
+            step s { A { let head = tag[1..4] ++ id; } A -> B: head, tag; }
+            verify B { assert head[3..35] == id; assert tag == 0x010278225c; }
+            verify { assert A.head == B.head; }
+        }"#,
+    );
+}
+
+#[test]
 fn a_converted_error_is_rejected_with_the_paired_code() {
     for to in ["let again = onn;", "let again = on; let again = on;"] {
         let source = RELAY.replace("let again = on;", to);
