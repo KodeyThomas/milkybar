@@ -10,17 +10,18 @@ use milkybar_vm::profile::Profile;
 use milkybar_vm::u256::U256 as VmU256;
 use milkybar_vm::{FuncMeta, Isa, asm};
 
-use crate::abi::{
-    self, ArgLayout, EntryParamPlan, EntryPlan, EntryResultPlan, EntryShape, ceil_words,
-};
+use crate::abi::{self, ArgLayout, EntryParamPlan, EntryPlan, EntryResultPlan, EntryShape};
 use crate::contract::Precompiles;
 use crate::error::{LowerError, LowerErrorKind};
+use crate::layout::{
+    MAX_LAYOUT_WORDS, WORD_BITS, WORD_BYTES, aggregate_words, ceil_words, encode_int, field_layout,
+    is_scalar, pack_bytes,
+};
 use crate::{
     LoweredFunction, LoweredSet, RejectTag, SourcePos, TRAP_ARITHMETIC_OVERFLOW,
     TRAP_DIVISION_BY_ZERO, TRAP_ENTRY_BYTES_OVERFLOW, TRAP_INDEX_OUT_OF_BOUNDS,
     TRAP_MISSING_RETURN, TRAP_SLICE_OUT_OF_BOUNDS,
 };
-use crate::{aggregate_words, field_layout, is_scalar};
 
 mod field;
 
@@ -42,16 +43,6 @@ pub(crate) enum RetConv {
 }
 
 impl RetConv {
-    fn nrets(&self) -> u64 {
-        match self {
-            Self::Unit | Self::Buffer => 0,
-            Self::Scalar => 1,
-            Self::Flat { words } => *words,
-            Self::EntryFixedBytes { packed_words, .. } => *packed_words,
-            Self::Bytes { capacity } => capacity.saturating_add(1),
-        }
-    }
-
     fn entry_ret(result: &EntryResultPlan) -> Self {
         match result {
             EntryResultPlan::Unit => Self::Unit,
@@ -137,21 +128,20 @@ impl FunctionSig {
             }
             params.push(conv);
         }
-        let ret = if func.ret.is_unit() {
-            RetConv::Unit
+        let (ret, nrets) = if func.ret.is_unit() {
+            (RetConv::Unit, 0)
         } else if is_scalar(&func.ret) {
-            RetConv::Scalar
+            (RetConv::Scalar, 1)
         } else if let Some(words) = aggregate_words(&func.ret, structs) {
-            RetConv::Flat { words }
+            (RetConv::Flat { words }, words)
         } else if func.ret == Type::Bytes {
-            RetConv::Buffer
+            (RetConv::Buffer, 0)
         } else {
             return Err(LowerError {
                 span: func.span,
                 kind: LowerErrorKind::Internal("unsupported return type reached planning"),
             });
         };
-        let nrets = ret.nrets();
         if nrets > u64::from(u16::MAX) {
             return Err(LowerError {
                 span: func.span,
@@ -246,7 +236,7 @@ pub(crate) fn lower(
         let (nargs, nrets, items) = match (entry_plan(source_index), &signatures[vm_index]) {
             (Some(plan), _) => (
                 plan.nargs,
-                RetConv::entry_ret(&plan.result).nrets() as u16,
+                plan.result.stack_words() as u16,
                 lower_entry_function(&ctx, func, vm_index, &mut state, plan),
             ),
             (None, Some(sig)) => (
@@ -1020,7 +1010,7 @@ impl<'a> FuncEmitter<'a> {
                 };
                 match self.words(&ty) {
                     Some(words) => {
-                        self.push_u64(words * 32);
+                        self.push_u64(self.byte_offset(words));
                         self.op(SWAP2);
                         self.op(opcode::SWAP1);
                         self.op(opcode::MCOPY);
@@ -1200,7 +1190,7 @@ impl<'a> FuncEmitter<'a> {
                         kind: LowerErrorKind::Internal("non-integer literal in the IR"),
                     });
                 };
-                self.push_u256(VmU256(value.truncate(bits.width()).limbs));
+                self.push_u256(encode_int(*bits, *value));
                 Ok(())
             }
             Expr::Bool { value, .. } => {
@@ -1304,8 +1294,7 @@ impl<'a> FuncEmitter<'a> {
                         kind: LowerErrorKind::Internal("non-integer cast target in the IR"),
                     });
                 };
-                let from = ir::expr_type(value).int_bits().unwrap_or(256);
-                if ir::expr_type(value) != Type::Bool && from > to.width() && !bound.fits {
+                if !bound.fits {
                     self.trap_if_high(to.width(), *span);
                 }
                 Ok(())
@@ -1333,7 +1322,7 @@ impl<'a> FuncEmitter<'a> {
                     self.eval_expr(base)?;
                     self.eval_expr(index)?;
                     self.bounds_check_read(*len, *span);
-                    self.push_u64(32 * self.stride(elem));
+                    self.push_u64(self.byte_offset(self.stride(elem)));
                     self.op(opcode::MUL);
                     self.op(opcode::ADD);
                     if is_scalar(ty) {
@@ -1449,10 +1438,10 @@ impl<'a> FuncEmitter<'a> {
                     self.op(opcode::LT);
                     self.op(opcode::ISZERO);
                     self.jumpi(&done);
-                    self.push_u64(32 * stride);
+                    self.push_u64(self.byte_offset(stride));
                     self.push_u64(self.byte_offset(base));
                     self.load_slot(counter);
-                    self.push_u64(32 * stride);
+                    self.push_u64(self.byte_offset(stride));
                     self.op(opcode::MUL);
                     self.push_u64(self.byte_offset(base));
                     self.op(opcode::ADD);
@@ -1524,7 +1513,7 @@ impl<'a> FuncEmitter<'a> {
                 for j in 0..words {
                     for _ in 0..2 {
                         self.op(DUP3);
-                        self.push_u64(32 * j);
+                        self.push_u64(self.byte_offset(j));
                         self.op(opcode::ADD);
                         self.op(opcode::MLOAD);
                     }
@@ -1890,7 +1879,7 @@ impl<'a> FuncEmitter<'a> {
         self.op(opcode::MSTORE);
         for j in 0..len {
             self.load_slot(ptr_slot);
-            self.push_u64(32 * j);
+            self.push_u64(self.byte_offset(j));
             self.op(opcode::ADD);
             self.op(opcode::MLOAD);
         }
@@ -1913,7 +1902,7 @@ impl<'a> FuncEmitter<'a> {
                 self.op(opcode::MSTORE);
                 for j in 0..*words {
                     self.load_slot(ptr_slot);
-                    self.push_u64(32 * j);
+                    self.push_u64(self.byte_offset(j));
                     self.op(opcode::ADD);
                     self.op(opcode::MLOAD);
                 }
@@ -1990,7 +1979,7 @@ impl<'a> FuncEmitter<'a> {
     ) -> Result<(), LowerError> {
         match (value, ty) {
             (ir::ConstValue::Int(value, _), Type::U(bits)) => {
-                self.push_u256(VmU256(value.truncate(bits.width()).limbs));
+                self.push_u256(encode_int(*bits, *value));
                 Ok(())
             }
             (ir::ConstValue::Bool(value), Type::Bool) => {
@@ -2010,11 +1999,15 @@ impl<'a> FuncEmitter<'a> {
 
     fn mask(&mut self, ty: &Type) {
         if let Type::U(bits) = ty {
-            let width = bits.width();
-            if width < 256 {
-                self.push_u256(VmU256::MAX.shift_right(256 - width));
-                self.op(opcode::AND);
-            }
+            self.mask_int(*bits);
+        }
+    }
+
+    fn mask_int(&mut self, bits: Bits) {
+        let width = bits.width();
+        if width < WORD_BITS {
+            self.push_u256(VmU256::MAX.shift_right(WORD_BITS - width));
+            self.op(opcode::AND);
         }
     }
 
@@ -2118,7 +2111,7 @@ impl<'a> FuncEmitter<'a> {
                 match base_ty {
                     Slot::Value(Type::Array(elem, len)) => {
                         self.bounds_check_write(len, index.span());
-                        self.push_u64(32 * self.stride(&elem));
+                        self.push_u64(self.byte_offset(self.stride(&elem)));
                         self.op(opcode::MUL);
                         self.op(opcode::ADD);
                         Ok(Slot::Value(*elem))
@@ -2141,10 +2134,8 @@ impl<'a> FuncEmitter<'a> {
         let base = self.alloc_words(1 + ceil_words(len), span)?;
         self.push_u256(VmU256::from_u64(len));
         self.store_slot(base);
-        for (j, chunk) in value.chunks(32).enumerate() {
-            let mut buf = [0u8; 32];
-            buf[..chunk.len()].copy_from_slice(chunk);
-            self.push_u256(VmU256::from_be_slice(&buf));
+        for (j, word) in pack_bytes(value).enumerate() {
+            self.push_u256(word);
             self.store_slot(base + 1 + j as u64);
         }
         self.push_u64(self.byte_offset(base));
@@ -2692,7 +2683,7 @@ impl<'a> FuncEmitter<'a> {
                 kind: LowerErrorKind::LayoutTooLarge { words: u64::MAX },
             });
         };
-        if next > crate::MAX_LAYOUT_WORDS {
+        if next > MAX_LAYOUT_WORDS {
             return Err(LowerError {
                 span,
                 kind: LowerErrorKind::LayoutTooLarge { words: next },
@@ -2703,11 +2694,11 @@ impl<'a> FuncEmitter<'a> {
     }
 
     fn byte_offset(&self, word: u64) -> u64 {
-        word * 32
+        word * WORD_BYTES
     }
 
     fn copy_words(&mut self, dst_base: u64, words: u64) {
-        self.push_u64(words * 32);
+        self.push_u64(self.byte_offset(words));
         self.op(opcode::SWAP1);
         self.push_u64(self.byte_offset(dst_base));
         self.op(opcode::MCOPY);
@@ -2738,16 +2729,16 @@ impl<'a> FuncEmitter<'a> {
     fn checked_arith(&mut self, op: BinOp, width: u32, span: Span) {
         let ops = |e: &mut Self, ops: &[u8]| ops.iter().for_each(|&o| e.op(o));
         match (op, width) {
-            (BinOp::Add, 256) => {
+            (BinOp::Add, WORD_BITS) => {
                 ops(self, &[DUP2, opcode::ADD, opcode::SWAP1, DUP2, opcode::LT]);
                 self.trap_if_overflow(span);
             }
-            (BinOp::Sub, 256) => {
+            (BinOp::Sub, WORD_BITS) => {
                 ops(self, &[DUP2, DUP2, opcode::GT]);
                 self.trap_if_overflow(span);
                 ops(self, &[opcode::SWAP1, opcode::SUB]);
             }
-            (BinOp::Mul, 256) => {
+            (BinOp::Mul, WORD_BITS) => {
                 ops(self, &[DUP2, DUP2, opcode::MUL]);
                 self.push_u256(VmU256::MAX);
                 self.push_u64(0);
@@ -2784,13 +2775,13 @@ impl<'a> FuncEmitter<'a> {
             Some(id) => field_layout(structs, id, 1).map(|(_, t)| t.clone()),
             None => Some(ty.clone()),
         };
-        let Some(v_ty @ Type::U(_)) = v_ty else {
+        let Some(Type::U(bits)) = v_ty else {
             return Err(LowerError {
                 span,
                 kind: LowerErrorKind::Internal("integer built-in on a non-integer type"),
             });
         };
-        self.overflowing_arith(f.op, &v_ty);
+        self.overflowing_arith(f.op, bits);
         match (id, f.op) {
             (Some(id), _) => {
                 let base = self.alloc_words(self.words(ty).unwrap_or(0), span)?;
@@ -2800,7 +2791,7 @@ impl<'a> FuncEmitter<'a> {
                     return Err(unsupported(span, "`Checked` struct"));
                 };
                 self.store_value(base + ok, &Type::Bool);
-                self.store_value(base + v, &v_ty);
+                self.store_value(base + v, &Type::U(bits));
                 self.push_u64(self.byte_offset(base));
             }
             (None, BinOp::Sub) => {
@@ -2810,25 +2801,25 @@ impl<'a> FuncEmitter<'a> {
             (None, _) => {
                 self.push_u64(1);
                 ops(self, &[opcode::SWAP1, opcode::SUB, opcode::OR]);
-                self.mask(&v_ty);
+                self.mask_int(bits);
             }
         }
         Ok(())
     }
 
-    fn overflowing_arith(&mut self, op: BinOp, ty: &Type) {
+    fn overflowing_arith(&mut self, op: BinOp, bits: Bits) {
         let ops = |e: &mut Self, ops: &[u8]| ops.iter().for_each(|&o| e.op(o));
-        let width = ty.int_bits().unwrap_or(256);
+        let width = bits.width();
         match (op, width) {
-            (BinOp::Add, 256) => {
+            (BinOp::Add, WORD_BITS) => {
                 ops(self, &[DUP2, opcode::ADD, opcode::SWAP1, DUP2, opcode::LT]);
                 self.op(opcode::ISZERO);
             }
-            (BinOp::Sub, 256) => {
+            (BinOp::Sub, WORD_BITS) => {
                 ops(self, &[DUP2, DUP2, opcode::GT, opcode::ISZERO]);
                 ops(self, &[SWAP2, opcode::SUB, opcode::SWAP1]);
             }
-            (BinOp::Mul, 256) => {
+            (BinOp::Mul, WORD_BITS) => {
                 ops(self, &[DUP2, DUP2, opcode::MUL]);
                 self.push_u256(VmU256::MAX);
                 self.push_u64(0);
@@ -2846,7 +2837,7 @@ impl<'a> FuncEmitter<'a> {
                 self.op(opcode::DUP1);
                 self.push_u64(width.into());
                 ops(self, &[opcode::SHR, opcode::ISZERO, opcode::SWAP1]);
-                self.mask(ty);
+                self.mask_int(bits);
                 self.op(opcode::SWAP1);
             }
         }

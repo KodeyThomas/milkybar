@@ -8,12 +8,11 @@ use milkybar_lang::value::Value;
 use milkybar_vm::RevertOrigin;
 use milkybar_vm::u256::U256 as VmU256;
 
+use crate::RejectTag;
 use crate::error::{LowerError, LowerErrorKind};
-use crate::{RejectTag, fixed_byte_array_len};
-
-pub(crate) fn ceil_words(len: u64) -> u64 {
-    len.div_ceil(32)
-}
+use crate::layout::{
+    WORD_BYTES, ceil_words, decode_int, encode_int, fixed_byte_array_len, is_scalar, pack_bytes,
+};
 
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct EntryShape {
@@ -124,7 +123,7 @@ impl Manifest {
         origin: RevertOrigin,
         output: &[u8],
     ) -> Option<&RejectTag> {
-        if output.len() != 32 {
+        if output.len() as u64 != WORD_BYTES {
             return None;
         }
         self.rejection_tag(origin, VmU256::from_be_slice(output))
@@ -193,9 +192,9 @@ impl Manifest {
                 }
             }
             ResultLayout::Scalar { ty } => {
-                if output.len() != 32 {
+                if output.len() as u64 != WORD_BYTES {
                     return Err(DecodeError::OutputLength {
-                        expected: 32,
+                        expected: WORD_BYTES,
                         found: output.len(),
                     });
                 }
@@ -226,7 +225,7 @@ impl Manifest {
                 Ok(Value::Struct(fields.collect()))
             }
             ResultLayout::Bytes { capacity_words } => {
-                let max_bytes = capacity_words.saturating_mul(32);
+                let max_bytes = capacity_words.saturating_mul(WORD_BYTES);
                 if output.len() as u64 > max_bytes {
                     return Err(DecodeError::OutputTooLong {
                         max_bytes,
@@ -248,17 +247,6 @@ fn byte_array(bytes: &[u8]) -> Value {
     )
 }
 
-fn pack_bytes(bytes: &[u8]) -> Vec<VmU256> {
-    bytes
-        .chunks(32)
-        .map(|chunk| {
-            let mut buf = [0u8; 32];
-            buf[..chunk.len()].copy_from_slice(chunk);
-            VmU256::from_be_slice(&buf)
-        })
-        .collect()
-}
-
 fn value_kind(value: &Value) -> &'static str {
     match value {
         Value::Int(_) => "int",
@@ -278,15 +266,14 @@ fn encode_scalar(
 ) -> Result<VmU256, EncodeError> {
     match (ty, value) {
         (Type::U(bits), Value::Int(v)) => {
-            let checked = v.truncate(bits.width());
-            if checked != *v {
+            if !bits.contains(*v) {
                 return Err(EncodeError::OutOfRange {
                     index,
                     name: name.to_string(),
                     ty: ty.clone(),
                 });
             }
-            Ok(VmU256(v.limbs))
+            Ok(encode_int(*bits, *v))
         }
         (Type::Bool, Value::Bool(b)) => Ok(VmU256::from_u64(u64::from(*b))),
         _ => Err(EncodeError::ArgumentType {
@@ -330,7 +317,7 @@ fn fixed_bytes_from_value(
                 found: value_kind(item),
             });
         };
-        if v.truncate(8) != *v {
+        if !milkybar_lang::Bits::B8.contains(*v) {
             return Err(EncodeError::OutOfRange {
                 index,
                 name: name.to_string(),
@@ -344,13 +331,9 @@ fn fixed_bytes_from_value(
 
 fn decode_scalar(ty: &Type, word: VmU256) -> Result<Value, DecodeError> {
     match ty {
-        Type::U(bits) => {
-            let value = LangU256 { limbs: word.0 };
-            if value.truncate(bits.width()) != value {
-                return Err(DecodeError::OutOfRange { ty: ty.clone() });
-            }
-            Ok(Value::Int(value))
-        }
+        Type::U(bits) => decode_int(*bits, word)
+            .map(Value::Int)
+            .ok_or_else(|| DecodeError::OutOfRange { ty: ty.clone() }),
         Type::Bool => {
             if word == VmU256::from_u64(0) {
                 Ok(Value::Bool(false))
@@ -599,7 +582,7 @@ impl EntryPlan {
 }
 
 fn is_entry_scalar(ty: &Type) -> bool {
-    matches!(ty, Type::U(_) | Type::Bool)
+    is_scalar(ty) && !ty.is_field()
 }
 
 fn byte_struct(ty: &Type, structs: &[StructDef]) -> Option<(String, Vec<(String, u64)>)> {

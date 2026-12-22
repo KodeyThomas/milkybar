@@ -4,11 +4,12 @@ mod driver;
 mod emit;
 mod error;
 mod fold;
+mod layout;
 mod validate;
 
 use milkybar_lang::ir;
 use milkybar_lang::span::Span;
-use milkybar_lang::types::{Bits, StructDef, Type};
+use milkybar_lang::types::Type;
 use milkybar_vm::precompile::{
     EC_ADD, EC_DBL, EC_EQ, EC_MSM, EC_MSM_VT, EC_NEG, EC_ON_CURVE, EC_SMUL, EC_SMUL_VT,
     EC_TO_AFFINE, F_ADD, F_INV, F_MUL, F_NEG, F_POW, F_SQR, F_SQRT, F_SUB, FIELD_256, KECCAK_F1600,
@@ -25,6 +26,7 @@ pub use driver::{
     run_tests_differential,
 };
 pub use error::{LowerError, LowerErrorKind};
+pub use layout::{MAX_LAYOUT_WORDS, WORD_BYTES, ceil_words};
 
 pub const TRAP_MISSING_RETURN: u8 = 0x01;
 
@@ -71,8 +73,6 @@ pub const PRIMS: [(&str, u8, u8); 31] = [
     ("prim_sha512_block", SHA512_BLOCK, 0),
     ("prim_keccak_f1600", KECCAK_F1600, 0),
 ];
-
-pub const MAX_LAYOUT_WORDS: u64 = u64::MAX / 32;
 
 #[derive(Clone, Debug)]
 pub struct LoweredFunction {
@@ -273,42 +273,4 @@ pub fn entry_manifest(
         span,
     };
     Ok(abi::entry_plan(&signature, &[], shape)?.manifest(symbol, 0, 0, Vec::new(), [0; 32]))
-}
-
-pub(crate) fn is_scalar(ty: &Type) -> bool {
-    matches!(ty, Type::U(_) | Type::Bool | Type::Field(_))
-}
-
-pub(crate) fn fixed_byte_array_len(ty: &Type) -> Option<u64> {
-    match ty {
-        Type::Array(elem, len) if **elem == Type::U(Bits::B8) => Some(*len),
-        _ => None,
-    }
-}
-
-fn flat_words(ty: &Type, structs: &[StructDef]) -> Option<u64> {
-    match ty {
-        Type::Struct(id) => (structs.get(*id)?.fields.iter()).try_fold(0u64, |sum, (_, field)| {
-            sum.checked_add(flat_words(field, structs)?)
-        }),
-        Type::Array(elem, len) => flat_words(elem, structs)?.checked_mul(*len),
-        _ if is_scalar(ty) => Some(1),
-        _ => None,
-    }
-}
-
-pub(crate) fn aggregate_words(ty: &Type, structs: &[StructDef]) -> Option<u64> {
-    if is_scalar(ty) {
-        None
-    } else {
-        flat_words(ty, structs)
-    }
-}
-
-pub(crate) fn field_layout(structs: &[StructDef], id: usize, field: usize) -> Option<(u64, &Type)> {
-    let fields = &structs.get(id)?.fields;
-    let offset = fields[..field].iter().try_fold(0u64, |sum, (_, ty)| {
-        sum.checked_add(flat_words(ty, structs)?)
-    })?;
-    Some((offset, &fields.get(field)?.1))
 }
