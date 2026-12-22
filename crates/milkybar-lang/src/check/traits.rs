@@ -5,8 +5,8 @@ use super::generic::{Argument, Binding, Found, MAX_NESTING, bindings, symbolic};
 use super::length::{Item, Order};
 use super::{Checker, ExprFlow, Resolved, Scope, Signature};
 use crate::ast::{
-    self, BinOp, Bound, ConstKind, Expr, FuncDef, GenericParam, Generics, ImplDef, ItemBound,
-    ItemRule, Length, ParamKind, TraitDef, TypeArg,
+    self, Bound, ConstKind, Expr, FuncDef, GenericParam, Generics, ImplDef, ItemBound, ItemRule,
+    Length, ParamKind, TraitDef, TypeArg,
 };
 use crate::constant::{NormalForm, Size};
 use crate::ir::{self, FieldFn};
@@ -421,6 +421,15 @@ impl<'a, N: Size> Checker<'a, N> {
                     _ => false,
                 }
             }
+            (ast::Type::Instance(name, args), _) if name == crate::STD_BYTES => {
+                let width = self.width_of(actual).map(Size::form);
+                match (&args[..], width) {
+                    ([TypeArg::Const(e)], Some(width)) => {
+                        self.matches_constant(generics, e, &width, found)
+                    }
+                    _ => false,
+                }
+            }
             (ast::Type::Instance(name, args), Type::Struct(id)) => {
                 let Some((decl, actual)) = self.instance_parts(*id) else {
                     return false;
@@ -516,6 +525,13 @@ impl<'a, N: Size> Checker<'a, N> {
         self.struct_declaration(id).is_some_and(|def| def.opaque)
     }
 
+    pub(super) fn is_candidate(&mut self, ty: &Type<N>, of: usize) -> bool {
+        match ty {
+            Type::Param(_) => self.assumed(ty, of).is_some(),
+            _ => self.fitting(ty, of).is_some(),
+        }
+    }
+
     /// Whether every part of `ty` has an equality, which may be an implementation of `Equal`.
     fn has_equality(&mut self, ty: &Type<N>, equal: usize) -> bool {
         self.parts_have_equality(ty, equal, &mut Vec::new())
@@ -542,26 +558,16 @@ impl<'a, N: Size> Checker<'a, N> {
         }
     }
 
-    pub(super) fn refuse_equality(&mut self, ty: &Type<N>, span: Span) {
+    pub(super) fn require_equality(&mut self, ty: &Type<N>, span: Span) -> Option<()> {
+        if self.is_equatable(ty) {
+            return Some(());
+        }
+        let equal = (0..self.ast.traits.len()).find(|&id| self.is_library_trait(id, EQUAL));
+        if equal.is_some_and(|equal| self.has_equality(ty, equal)) {
+            return Some(());
+        }
         let shown = self.type_str(ty);
         let is_opaque = matches!(ty, Type::Struct(id) if self.is_opaque(*id));
-        let equal = (0..self.ast.traits.len()).find(|&id| self.is_library_trait(id, EQUAL));
-        if let Some(equal) = equal
-            && self.has_equality(ty, equal)
-        {
-            let part = if matches!(ty, Type::Array(..) | Type::Struct(_)) && !is_opaque {
-                " on the parts"
-            } else {
-                ""
-            };
-            let message = format!(
-                "comparing `{shown}`, whose equality comes from `{EQUAL}`, is not supported here yet"
-            );
-            let error = Diagnostic::error(codes::UNSUPPORTED, message, span);
-            self.errors
-                .push(error.with_help(format!("call `{EQUAL}::equal(a, b)`{part}")));
-            return;
-        }
         let message = format!("`{shown}` does not support equality");
         let error = Diagnostic::error(codes::TYPE_MISMATCH, message, span);
         self.errors.push(if is_opaque {
@@ -572,6 +578,7 @@ impl<'a, N: Size> Checker<'a, N> {
         } else {
             error
         });
+        None
     }
 
     fn missing<T>(&mut self, ty: &Type<N>, of: usize, span: Span) -> Option<T> {
@@ -629,14 +636,8 @@ impl<'a, N: Size> Checker<'a, N> {
         }
         let Some((at, found)) = self.fitting(ty, of) else {
             let is_opaque = matches!(ty, Type::Struct(id) if self.is_opaque(*id));
-            if self.is_library_trait(of, EQUAL) && !is_opaque {
-                if self.is_equatable(ty) {
-                    return Some(Evidence::Equality);
-                }
-                if self.has_equality(ty, of) {
-                    self.refuse_equality(ty, span);
-                    return None;
-                }
+            if self.is_library_trait(of, EQUAL) && !is_opaque && self.has_equality(ty, of) {
+                return Some(Evidence::Equality);
             }
             return self.missing(ty, of, span);
         };
@@ -1288,15 +1289,8 @@ impl<'a, N: Size> Checker<'a, N> {
                 self.refuse_arguments(name, type_args, span)?;
                 self.check_arity(name, 2, args.len(), span)?;
                 let lhs = self.check_expr(&args[0], Some(ty.clone()), scope, edges)?;
-                let rhs = self.check_expr(&args[1], Some(ty), scope, edges)?;
-                return Some(ir::Expr::Binary {
-                    op: BinOp::Eq,
-                    lhs: Box::new(lhs),
-                    rhs: Box::new(rhs),
-                    ty: Type::Bool,
-                    bound: ir::Bound::UNKNOWN,
-                    span,
-                });
+                let rhs = self.check_expr(&args[1], Some(ty.clone()), scope, edges)?;
+                return self.equality(&ty, lhs, rhs, span, edges);
             }
             Target::Abstract(of, at, ty) => {
                 self.refuse_arguments(name, type_args, span)?;
@@ -1322,6 +1316,44 @@ impl<'a, N: Size> Checker<'a, N> {
         };
         self.check_arity(name, signature.params.len(), args.len(), span)?;
         self.finish_call(callee, signature, args, span, ExprFlow { scope, edges })
+    }
+
+    pub(super) fn interface_call(
+        &mut self,
+        (of, item): (usize, &str),
+        ty: Type<N>,
+        args: Vec<ir::Expr<N>>,
+        span: Span,
+        edges: &mut Vec<Arc<str>>,
+    ) -> Option<ir::Expr<N>> {
+        let (name, signature) = match self.dispatch(ty, of, item, span)? {
+            Target::Abstract(of, at, ty) => {
+                let (signature, _) = self.abstract_signature(of, at, ty)?;
+                (Arc::from(self.abstract_name(of, at)), signature)
+            }
+            Target::Function(f, found) => {
+                if !N::SYMBOLIC {
+                    self.traits.reached.push((span, f.name.clone()));
+                }
+                if f.generics.is_empty() {
+                    let signature = self.fn_sigs.get(&f.name)?.clone();
+                    (Arc::from(f.name.as_str()), signature)
+                } else {
+                    let bound = bindings(&f.generics, found.into_iter().flatten());
+                    self.function_instance(f, bound, span)?
+                }
+            }
+            Target::Field(..) | Target::Equality(_) => {
+                unreachable!("an operator calls an implementation or a bound")
+            }
+        };
+        edges.push(name.clone());
+        Some(ir::Expr::Call {
+            name,
+            args,
+            ret: signature.ret,
+            span,
+        })
     }
 
     /// The result type of a call through a type or a trait, from its operands alone.

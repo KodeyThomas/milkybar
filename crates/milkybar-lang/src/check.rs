@@ -1,7 +1,9 @@
+mod bytes;
 mod coherence;
 mod generic;
 mod group;
 mod length;
+mod operator;
 mod setup;
 mod shape;
 mod traits;
@@ -32,6 +34,8 @@ use crate::wide::{DEFAULT_INTEGER_BITS, Wide, WideInt};
 use generic::{Argument, Binding, Instance, StructInstance};
 pub(crate) use generic::{NamedInstance, no_arguments};
 use length::Item;
+pub(crate) use operator::Operations;
+use operator::{Choice, Equality};
 use traits::{Definition, This, Traits};
 pub(crate) use variant::EMPTY;
 
@@ -58,11 +62,13 @@ pub(crate) fn check_mixed(
 pub(crate) fn check_again(
     ast: &ast::Program,
     known_instances: &[NamedInstance],
+    operations: Operations,
     proven_fields: &[ir::FieldDef],
     max_integer_bits: u64,
 ) -> Result<ir::Program, Vec<Diagnostic>> {
     let mut checker = Checker::<u64>::new(ast, None, max_integer_bits);
     checker.known_instances = known_instances;
+    checker.operations = operations;
     checker.proven_fields = proven_fields;
     checker.trusted = true;
     checker.run(&[]).map(|checked| checked.program)
@@ -81,9 +87,11 @@ fn check_program(
     if !is_generic {
         return Checker::<u64>::new(ast, field_slots, max_integer_bits).run(protocols);
     }
-    let definitions = Checker::<NormalForm>::new(ast, field_slots, max_integer_bits)
-        .run(protocols)?
-        .program;
+    let Mixed {
+        program: definitions,
+        operations,
+        ..
+    } = Checker::<NormalForm>::new(ast, field_slots, max_integer_bits).run(protocols)?;
     let generic: HashSet<&str> = (ast.funcs.iter().filter(|f| !f.generics.is_empty()))
         .map(|f| f.name.as_str())
         .collect();
@@ -97,6 +105,7 @@ fn check_program(
     }
     let mut checker = Checker::<u64>::new(ast, field_slots, max_integer_bits);
     checker.proven_fields = &definitions.fields;
+    checker.operations = operations;
     let mut checked = checker.run(protocols)?;
     checked.program.warnings = definitions.warnings;
     checked.program.generic = audit;
@@ -197,6 +206,7 @@ pub(crate) struct Mixed<N = u64> {
     /// The function that each call through a type or a trait reaches, by the name of its
     /// declaration.
     pub members: Vec<(Span, String)>,
+    pub operations: Operations,
 }
 
 #[derive(Debug, Clone)]
@@ -320,6 +330,7 @@ struct Checker<'a, N> {
     struct_ids: HashMap<String, usize>,
     struct_decls: Vec<&'a ast::StructDef>,
     checked: Vec<(Type<N>, usize)>,
+    fixed_bytes: Vec<(N, usize)>,
     has_type_cycle: bool,
 
     aliases: HashMap<&'a str, usize>,
@@ -333,6 +344,10 @@ struct Checker<'a, N> {
     /// What `Self` is written for while the operands of a call are matched.
     pattern: Option<&'a ast::Type>,
     traits: Traits<'a, N>,
+    operations: Operations,
+    operator_calls: HashSet<Span>,
+    equalities: BTreeMap<Type<N>, Equality>,
+    supplied_functions: Vec<ir::FuncDef<N>>,
     /// Whether the source of these items was checked before.
     trusted: bool,
     /// By declaration, arguments and the definition whose bounds they depend on.
@@ -384,6 +399,7 @@ impl<'a, N: Size> Checker<'a, N> {
             struct_ids: HashMap::new(),
             struct_decls: Vec::new(),
             checked: Vec::new(),
+            fixed_bytes: Vec::new(),
             has_type_cycle: false,
             aliases: HashMap::new(),
             alias_types: vec![None; ast.aliases.len()],
@@ -394,6 +410,10 @@ impl<'a, N: Size> Checker<'a, N> {
             definition: Definition::default(),
             pattern: None,
             traits: Traits::default(),
+            operations: Operations::new(),
+            operator_calls: HashSet::new(),
+            equalities: BTreeMap::new(),
+            supplied_functions: Vec::new(),
             trusted: false,
             instance_ids: BTreeMap::new(),
             struct_instances: HashMap::new(),
@@ -447,6 +467,7 @@ impl<'a, N: Size> Checker<'a, N> {
         let protocols = protocols.iter().map(|p| self.check_protocol(p)).collect();
         if self.errors.is_empty() {
             funcs.extend(self.check_instances());
+            funcs.append(&mut self.supplied_functions);
             if self.has_members() && self.errors.is_empty() {
                 self.check_recursion();
             }
@@ -469,12 +490,14 @@ impl<'a, N: Size> Checker<'a, N> {
                 tests,
                 warnings: self.warnings,
                 generic: Audit::default(),
+                operator_calls: self.operator_calls,
             };
             Ok(Mixed {
                 program,
                 protocols,
                 instances,
                 members: self.traits.reached,
+                operations: self.operations,
             })
         } else {
             Err(self.errors)
@@ -757,6 +780,9 @@ impl<'a, N: Size> Checker<'a, N> {
             ast::Type::Checked(inner) => {
                 let inner = self.resolve_type(inner, span)?;
                 Some(self.checked_type(inner))
+            }
+            ast::Type::Instance(name, args) if name == crate::STD_BYTES => {
+                self.written_bytes(args, span)
             }
             ast::Type::Instance(name, args) => self.struct_type(name, args, span),
             ast::Type::Named(name) => match self.named_struct(name, span) {
@@ -1136,6 +1162,9 @@ impl<'a, N: Size> Checker<'a, N> {
         if name == crate::REINTERPRET {
             return Some(Resolved::Reinterpret);
         }
+        if name == crate::JOIN {
+            return Some(Resolved::Join);
+        }
         if let Some(f) = FieldFn::FREE.into_iter().find(|f| f.name() == name) {
             return Some(Resolved::Free(f));
         }
@@ -1290,6 +1319,10 @@ impl<'a, N: Size> Checker<'a, N> {
                     return None;
                 };
                 (Builtin::Reinterpret, vec![x], ty)
+            }
+            Resolved::Join => {
+                let (joined, ty) = self.check_join(args, span, ExprFlow { scope, edges })?;
+                (Builtin::Join, joined, ty)
             }
             Resolved::Int(f) => {
                 arity(self, f.name(), 2)?;
@@ -1539,23 +1572,7 @@ impl<'a, N: Size> Checker<'a, N> {
                 self.charge_const_size(1, *span)?;
                 Some(ConstValue::Bool(*value))
             }
-            ast::Expr::Bytes { value, span } => {
-                let literal = match expected {
-                    None if self.is_mixed() => return self.untyped_bytes(value, *span),
-                    Some(ty) if self.is_mixed() && *ty == Type::bytes(value.len() as u64) => {
-                        let byte = |b: &u8| {
-                            ConstValue::Int(
-                                U256::from_u64((*b).into()),
-                                IntType::unsigned(Bits::B8),
-                            )
-                        };
-                        ConstValue::Array(value.iter().map(byte).collect())
-                    }
-                    _ => ConstValue::Bytes(value.clone()),
-                };
-                self.charge_const_size(const_words(&literal), *span)?;
-                Some(literal)
-            }
+            ast::Expr::Bytes { value, span } => self.eval_const_bytes(value, expected, *span),
             ast::Expr::Unit { span } => {
                 self.charge_const_size(1, *span)?;
                 Some(ConstValue::Unit)
@@ -1846,6 +1863,9 @@ impl<'a, N: Size> Checker<'a, N> {
                 span,
             } => {
                 let t = self.eval_const(target, None)?;
+                if let Some(slice) = self.eval_const_slice(&t, lo, hi, *span) {
+                    return slice;
+                }
                 let l = self.eval_const(lo, None)?;
                 let h = self.eval_const(hi, None)?;
                 let (Some(l), Some(h), ConstValue::Bytes(b)) =
@@ -1881,6 +1901,9 @@ impl<'a, N: Size> Checker<'a, N> {
                 ));
                 None
             }
+            ast::Expr::Call {
+                name, args, span, ..
+            } if name == crate::JOIN => self.eval_const_join(args, *span),
             ast::Expr::Call { name, span, .. } => {
                 self.errors.push(Diagnostic::error(
                     codes::NOT_CONSTANT,
@@ -2765,6 +2788,9 @@ impl<'a, N: Size> Checker<'a, N> {
             }
             ast::Expr::Unary { op, operand, span } => {
                 let operand = self.check_expr(operand, expected.clone(), scope, edges)?;
+                if *op == UnOp::Neg && self.negates_declared(&operand, *span) {
+                    return self.declared_negation(operand, *span, edges);
+                }
                 let oty = ir::expr_type(&operand);
                 let ty = match (op, &oty) {
                     (UnOp::Not, Type::Bool) => Type::Bool,
@@ -3196,29 +3222,33 @@ impl<'a, N: Size> Checker<'a, N> {
             } => {
                 let target = self.check_expr(target, None, scope, edges)?;
                 let tty = ir::expr_type(&target);
-                if tty != Type::Bytes {
-                    self.errors.push(Diagnostic::error(
-                        codes::TYPE_MISMATCH,
-                        format!("slicing requires `bytes`, found `{}`", self.type_str(&tty)),
-                        *span,
-                    ));
-                }
-                let lo = self.check_expr(lo, None, scope, edges)?;
-                let hi = self.check_expr(hi, None, scope, edges)?;
-                for b in [&lo, &hi] {
-                    if !ir::expr_type(b).is_unsigned() {
+                if self.is_fixed_bytes(&tty) {
+                    self.check_fixed_slice(target, [lo, hi], scope, *span)?
+                } else {
+                    if tty != Type::Bytes {
                         self.errors.push(Diagnostic::error(
                             codes::TYPE_MISMATCH,
-                            "slice bounds must be unsigned integers",
-                            b.span(),
+                            format!("slicing requires `bytes`, found `{}`", self.type_str(&tty)),
+                            *span,
                         ));
                     }
-                }
-                ir::Expr::Slice {
-                    target: Box::new(target),
-                    lo: Box::new(lo),
-                    hi: Box::new(hi),
-                    span: *span,
+                    let lo = self.check_expr(lo, None, scope, edges)?;
+                    let hi = self.check_expr(hi, None, scope, edges)?;
+                    for b in [&lo, &hi] {
+                        if !ir::expr_type(b).is_unsigned() {
+                            self.errors.push(Diagnostic::error(
+                                codes::TYPE_MISMATCH,
+                                "slice bounds must be unsigned integers",
+                                b.span(),
+                            ));
+                        }
+                    }
+                    ir::Expr::Slice {
+                        target: Box::new(target),
+                        lo: Box::new(lo),
+                        hi: Box::new(hi),
+                        span: *span,
+                    }
                 }
             }
         };
@@ -3310,68 +3340,6 @@ impl<'a, N: Size> Checker<'a, N> {
 
     fn follows_other_operand(&self, lhs: &ast::Expr, rhs: &ast::Expr) -> bool {
         is_untyped_int_literal(lhs) || self.is_byte_literal(lhs) && !self.is_byte_literal(rhs)
-    }
-
-    fn untyped_bytes<T>(&mut self, value: &[u8], span: Span) -> Option<T> {
-        self.errors.push(if value.is_empty() {
-            Diagnostic::error(
-                codes::CANNOT_INFER,
-                "cannot infer the type of an empty byte literal",
-                span,
-            )
-            .with_help("annotate it as `bytes`")
-        } else {
-            Diagnostic::error(
-                codes::UNSUPPORTED,
-                format!(
-                    "type `Bytes<{}>`, which this byte literal has here, is not supported in the \
-                     Preview subset",
-                    value.len()
-                ),
-                span,
-            )
-            .with_help("give it an expected type, as in `let b: bytes = b\"..\";`")
-        });
-        None
-    }
-
-    fn check_bytes(
-        &mut self,
-        value: &[u8],
-        expected: Option<&Type<N>>,
-        span: Span,
-    ) -> Option<ir::Expr<N>> {
-        let len = value.len() as u64;
-        match expected {
-            None if self.is_mixed() => self.untyped_bytes(value, span),
-            Some(ty) if self.is_mixed() && *ty == Type::bytes(len) => Some(ir::Expr::ArrayLit {
-                elements: (value.iter())
-                    .map(|b| ir::Expr::Int {
-                        value: U256::from_u64((*b).into()),
-                        ty: Type::U(Bits::B8),
-                        span,
-                    })
-                    .collect(),
-                elem_ty: Type::U(Bits::B8),
-                len: len.into(),
-                span,
-            }),
-            Some(ty) if self.is_mixed() && *ty != Type::Bytes => {
-                self.errors.push(Diagnostic::error(
-                    codes::TYPE_MISMATCH,
-                    format!(
-                        "type mismatch: expected `{}`, found a byte literal of length {len}",
-                        self.type_str(ty)
-                    ),
-                    span,
-                ));
-                None
-            }
-            _ => Some(ir::Expr::Bytes {
-                value: value.to_vec(),
-                span,
-            }),
-        }
     }
 
     fn check_int(
@@ -3472,6 +3440,15 @@ impl<'a, N: Size> Checker<'a, N> {
         }
         let scope = flow.scope;
         let edges = flow.edges;
+        let declared = ExprFlow {
+            scope,
+            edges: &mut *edges,
+        };
+        if let Some(call) =
+            self.declared_operator(op, (lhs, rhs), span, expected.as_ref(), declared)
+        {
+            return call;
+        }
         match op {
             BinOp::Add
             | BinOp::Sub
@@ -3640,36 +3617,16 @@ impl<'a, N: Size> Checker<'a, N> {
                     || !self.has_own_type(lhs, scope) && self.has_own_type(rhs, scope)
                 {
                     let r = self.check_expr(rhs, None, scope, edges)?;
-                    let rt = ir::expr_type(&r);
-                    if !self.is_equatable(&rt) {
-                        self.refuse_equality(&rt, span);
-                        return None;
-                    }
-                    let l = self.check_expr(lhs, Some(rt), scope, edges)?;
-                    Some(ir::Expr::Binary {
-                        op,
-                        lhs: Box::new(l),
-                        rhs: Box::new(r),
-                        ty: Type::Bool,
-                        bound: ir::Bound::UNKNOWN,
-                        span,
-                    })
+                    let ty = ir::expr_type(&r);
+                    self.require_equality(&ty, span)?;
+                    let l = self.check_expr(lhs, Some(ty.clone()), scope, edges)?;
+                    self.equality_operator(op, &ty, (l, r), span, edges)
                 } else {
                     let l = self.check_expr(lhs, None, scope, edges)?;
-                    let lt = ir::expr_type(&l);
-                    if !self.is_equatable(&lt) {
-                        self.refuse_equality(&lt, span);
-                        return None;
-                    }
-                    let r = self.check_expr(rhs, Some(lt), scope, edges)?;
-                    Some(ir::Expr::Binary {
-                        op,
-                        lhs: Box::new(l),
-                        rhs: Box::new(r),
-                        ty: Type::Bool,
-                        bound: ir::Bound::UNKNOWN,
-                        span,
-                    })
+                    let ty = ir::expr_type(&l);
+                    self.require_equality(&ty, span)?;
+                    let r = self.check_expr(rhs, Some(ty.clone()), scope, edges)?;
+                    self.equality_operator(op, &ty, (l, r), span, edges)
                 }
             }
             BinOp::Lt | BinOp::Le | BinOp::Gt | BinOp::Ge => {
@@ -3838,6 +3795,7 @@ fn stmt_returns<N>(s: &ir::Stmt<N>) -> bool {
 enum Resolved {
     Select,
     Reinterpret,
+    Join,
     Int(IntFn),
     Free(FieldFn),
     Associated(usize, Result<FieldFn, String>),

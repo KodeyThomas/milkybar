@@ -1,3 +1,4 @@
+use std::collections::HashSet;
 use std::sync::Arc;
 
 use crate::int::IntType;
@@ -21,6 +22,7 @@ pub struct Program<N = u64> {
     pub warnings: Vec<Diagnostic>,
     /// The releases and warnings of the generic definitions, which their instances repeat.
     pub generic: Audit,
+    pub operator_calls: HashSet<Span>,
 }
 
 impl<N> Program<N> {
@@ -52,6 +54,24 @@ pub enum ConstValue {
     Field(U256, usize),
     Wide(Wide, WideInt),
     WideField(Wide, usize),
+}
+
+impl ConstValue {
+    /// The bytes in this constant, if it is a `Bytes<N>`.
+    pub fn fixed_bytes<N>(&self, structs: &[StructDef<N>]) -> Option<Vec<u8>> {
+        let Self::Struct(id, fields) = self else {
+            return None;
+        };
+        structs[*id].fixed_bytes()?;
+        let Some(Self::Array(items)) = fields.first() else {
+            return None;
+        };
+        let byte = |item: &Self| match item {
+            Self::Int(value, _) => Some(value.as_u64() as u8),
+            _ => None,
+        };
+        items.iter().map(byte).collect()
+    }
 }
 
 pub fn const_int<N>(consts: &[ConstDef<N>], e: &Expr<N>) -> Option<U256> {
@@ -372,6 +392,10 @@ pub enum Builtin {
     Reinterpret,
     Field(usize, FieldFn),
     Int(IntFn),
+    /// Joins two `Bytes<N>`.
+    Join,
+    /// The bytes of a `Bytes<N>` from the second argument up to the third, two literals.
+    Slice,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -549,7 +573,7 @@ impl Builtin {
 
     /// Whether `name` is an item that every unified module has without declaring it.
     pub fn is_item(name: &str) -> bool {
-        Self::reserved(name) || matches!(name, crate::LEN | crate::CHECKED)
+        Self::reserved(name) || matches!(name, crate::LEN | crate::CHECKED | crate::JOIN)
     }
 
     pub fn name(self) -> &'static str {
@@ -558,11 +582,29 @@ impl Builtin {
             Self::Reinterpret => crate::REINTERPRET,
             Self::Field(_, f) => f.name(),
             Self::Int(f) => f.name(),
+            Self::Join => crate::JOIN,
+            Self::Slice => "[..]",
         }
     }
 }
 
 impl<N> Expr<N> {
+    /// The bytes in this literal, if it is a `Bytes<N>`.
+    pub fn fixed_bytes(&self, structs: &[StructDef<N>]) -> Option<Vec<u8>> {
+        let Self::StructLit { id, fields, .. } = self else {
+            return None;
+        };
+        structs[*id].fixed_bytes()?;
+        let Some((.., Self::ArrayLit { elements, .. })) = fields.first() else {
+            return None;
+        };
+        let byte = |element: &Self| match element {
+            Self::Int { value, .. } => Some(value.as_u64() as u8),
+            _ => None,
+        };
+        elements.iter().map(byte).collect()
+    }
+
     pub fn span(&self) -> Span {
         match self {
             Self::Int { span, .. }

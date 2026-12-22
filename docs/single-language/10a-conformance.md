@@ -98,9 +98,10 @@ Assert what the case expects, on the interpreter and the VM if the program runs.
 | C62 | cli `c62_an_unknown_or_inconsistent_build_never_runs` | |
 | C63 | statements `c63_an_array_length_outside_usize_is_rejected`, generics `c63_a_nat_is_exact_and_takes_the_type_of_its_context` | The reduction into a residue |
 | C64 | generics `c64_sizes_are_compared_at_the_definition`, generics `c64_sizes_beside_a_type_parameter_are_compared_at_the_definition` | |
-| C65 | traits `c65_a_module_needs_the_group_that_its_trait_requires`, dispatch `c65_the_group_of_the_schnorr_program_works_by_named_calls` | The change to the whole program, which needs operators, `Group` and `Codec` |
+| C65 | traits `c65_a_module_needs_the_group_that_its_trait_requires`, dispatch `c65_the_group_of_the_schnorr_program_works_by_named_calls` | The change to the whole program, which needs `Group` and `Codec` |
 | C66 | traits `c66_two_implementations_may_not_fit_one_type` | The `Residue` of the library instead of a local one |
 | C67 | traits `c67_growing_instances_stop_at_the_nesting_limit`, dispatch `c67_traits_nest_and_an_opaque_type_compares_through_equal` | |
+| C68 | traits `c68_an_operator_needs_its_interface_at_the_definition`, dispatch `c68_the_schnorr_program_checks_with_operators` | The whole program, whose `Group` and `Codec` come from the library |
 | C69 | traits `c69_an_opaque_type_has_no_equality_of_its_own` | |
 | C74 | wide `c74_a_named_field_may_have_a_modulus_above_256_bits`, wide `a_wide_modulus_needs_evidence_and_room` (the limit), cli `c45_the_profile_decides_the_widest_integer` (the limit), typed `c74_c77_a_wide_field_value_has_one_encoding` | The modulus 2²⁵⁶ + 1, which is composite and needs a residue |
 | C77 | typed `c77_a_field_value_has_one_encoding`, typed `c74_c77_a_wide_field_value_has_one_encoding` | The rows for residues, fractions and binary fields |
@@ -114,7 +115,7 @@ Assert what the case expects, on the interpreter and the VM if the program runs.
 | C96 | builtins `c96_every_declaration_with_a_built_in_name_is_rejected_at_the_name`, builtins `x8_a_call_always_means_the_built_in`, typed `c95_c96_built_in_results_agree_on_the_interpreter_and_the_vm` | |
 | C97 | typed `c97_field_functions_agree_on_the_interpreter_and_the_vm`, labels `c91_every_sink_is_reported_directly_and_through_an_imported_function` (the secret operand) | |
 | C98 | buffers `c98_the_frames_test_and_each_change_to_it`, buffers `x12_a_copy_and_a_slice_never_alias_their_source`, typed `c98_buffers_agree_on_the_interpreter_and_the_vm` | |
-| C99 | buffers `c99_a_literal_takes_its_type_from_the_context_only`, buffers `r6_a_role_neither_sends_nor_draws_a_buffer` | The literal as a `Bytes<3>` |
+| C99 | buffers `c99_a_literal_takes_its_type_from_the_context_only`, buffers `r6_a_role_neither_sends_nor_draws_a_buffer` | |
 | C101 | releases `c101_a_value_that_needs_a_release_is_not_sent_without_one`, cli `c101_a_product_with_a_received_point_needs_a_release` | |
 | C102 | releases `c102_a_nonce_masks_one_binding` | The commitments, which need `hash` |
 | C104 | releases `c104_a_reveal_never_opens_a_mask` | `hash("t", k)` and the commitment with two nonces |
@@ -161,20 +162,18 @@ A case is listed once, at the first thing it needs. The stages are those of the 
 
 | Waits for | Stage | Cases |
 |---|---|---|
-| Operators | A11 | C65, C68 |
 | Properties over a field | C | C39 |
 | Residues | A7 | C28, C29, C63, C66, C74, C75, C77 |
 | Rational numbers | A8 | C30, C31 |
 | Vectors and matrices | A9 | C33, C34, C42 |
 | Polynomials | A10 | C35, C36 |
 | Quotient rings and binary fields | A12 | C70, C76, C79 |
-| Groups and pairings | A13 | C71–C73, C78 |
+| Groups and pairings | A13 | C65, C68, C71–C73, C78 |
 | State and effects | B5, R1 State | C10, C17, C18, C20–C23, C26, C144, C145 |
 | Handlers | B7 | C14, C24, C40, C84, C100 |
 | Role families | B8, B9 | C47–C52, C80–C83, C85–C89 |
 | Goals | R1 Goals, Scan | C103, C109, C112–C124 |
 | Timed goals | R1 Timed | C125–C129 |
-| Bytes | R1 | C99 |
 | Helpers | R1 | C108 |
 | Hash | R1 | C102, C104, C107, C130–C134 |
 | Symmetric | R1 | C135–C140 |

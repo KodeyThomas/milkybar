@@ -316,12 +316,31 @@ each named field: the checker instantiates it on use and supplies `MODULUS`. `Eq
 type with a built-in `==`; a call of `equal` on one is that `==`.
 
 **Opaque structures.** Only the module that declares one constructs it or uses its fields
-(L0445). It has no `==`, no message encoding, no entry layout and no sampled inputs, and neither has a
-type that holds one. `Checked::with_items` skips these rules, because the generated entries store and
-load the fields of checked programs.
+(L0445). It has no message encoding, no entry layout and no sampled inputs, and neither has a type
+that holds one. It has `==` only through an implementation of `Equal`. `Checked::with_items` skips
+these rules, because the generated entries store and load the fields of checked programs.
 
-Refused until their stages: operators on types that are not built in, which include `==` where `Equal` would supply
-it (A11), `Codec` and messages with an opaque type, and `Group` and `Pairing` (A13).
+**Operators** (`check/operator.rs`, M16). An operator on a parameter or a declared type becomes calls of the
+functions of its interface, so the typed IR has no operator that is not built in.
+
+- The types of the operands decide, before their contents are checked. An operand without a type of
+  its own takes that of the other one, and a literal beside a value takes `Module::Scalar`.
+- The first pass records what each operator of a generic definition means, by its span
+  (`Operations`), and the second pass repeats it in every instance. This is observable. `a - b` on a
+  `T` is `add(a, neg(b))`, which overflows for the `i8` −128, and `k * x` stays `scale` where the
+  scalar of the argument is its own type.
+- `x * k` and `a / b` call `scale_left` and `divide`, private functions of `std/algebra.mb`. The
+  first keeps the operands in source order and the second traps where `inverse` returns `None`.
+- `==` on a type that holds an opaque one calls a generated function `<[Key; 2] as Equal>::equal`. It
+  compares in the order of the parts, with `select` instead of an early exit. It skips the payload
+  of other variants and the elements past the length of a `Vec`, whose zeros need not be valid values.
+- `ir::Program::operator_calls` holds the spans of the operators that call a function. A run that stops
+  inside one reports the outermost such operator and relates the place. The interpreter notes it on
+  the way out. For compiled code `stopped_operator` repeats the run with an observer that keeps the
+  open calls, so the VM and its outcomes are unchanged. A stored build has no spans of operators and
+  reports the inner line.
+
+Refused until their stages: `Codec` and messages with an opaque type, and `Group` and `Pairing` (A13).
 
 ## Variants in the typed IR
 
@@ -349,6 +368,27 @@ uses it. The variants are `None`, `Some(T)` and `Ok(T)`, `Err(E)`, in this order
 numbers them in a message. The names are not reserved (X8): in a module that declares its own
 `Option`, the name means that declaration. If the root is such a module, the typed program calls
 the library's one `std::Option`.
+
+## Fixed bytes in the typed IR
+
+`Bytes<N>` (X10 of the unified language specification) is a structure whose one field, `<bytes>`,
+is a `[u8; N]` (`StructDef::fixed_bytes`). No source can name the field, so nothing reads it as an
+array, and equality, copies, layouts and labels need no rule of their own. No module declares the
+structure. `check/bytes.rs` adds one for each width a program uses, as it adds a `Checked`, so a
+program with a `Bytes<N>` is not a generic one and is still checked once. The width is a size, so
+it may name a parameter (`Bytes<N + M>`).
+
+The linker rewrites `Bytes<N>` to `std::Bytes<N>` unless the module declares a type of that name.
+The typed program calls the structure `Bytes<16>`, or `std::Bytes<16>` if the root has a generic
+`Bytes`.
+
+`x ++ y` is `Builtin::Join` and a slice is `Builtin::Slice`. The syntax tree holds a join as a call
+of `++`, which no source can write. A slice has its two bounds as literals, already checked against
+the width, so neither operation can trap. The lowering copies the operands of a join next to each
+other. A slice is an address inside its operand, as a field is.
+
+A byte literal without a context is a `Bytes<N>` (L4), but it has no type of its own when a call
+infers its arguments (M15): `f(b"ab")` fixes no parameter of `f`.
 
 ## Bounded collections in the typed IR
 
@@ -2892,8 +2932,8 @@ because a release inside a function does not permit a send (E12).
 Buffers. `bytes`, `b".."`, `b[lo..hi]`, `len` and `+` are those of the legacy language, with
 three differences. A byte literal takes its type from its context (L4): `bytes`, or `[u8; N]`
 of its exact length. The other operand of `==` is such a context, and a literal operand of `+`
-is a `bytes`. Without a context it is a `Bytes<N>`, which is `L0460`, so write
-`let b: bytes = b"..";`. An empty literal without a context is `L0213`. A literal holds
+is a `bytes`. Without a context it is a [`Bytes<N>`](#fixed-bytes-in-the-typed-ir), so write
+`let b: bytes = b"..";` for a buffer. An empty literal without a context is `L0213`. A literal holds
 printable ASCII and the escapes `\"`, `\\`, `\n`, `\t` and `\xNN` (L3), not `\r` or `\0`. A
 value that contains a `bytes` cannot be sent or drawn (`L0204`, R6 and X10).
 `tests/preview_library.rs` checks that every library module is the same typed program in both

@@ -424,12 +424,6 @@ impl Parser<'_> {
     }
 
     fn type_at(&mut self, start: usize) -> Result<(Type, usize), Diagnostic> {
-        if let [first, second, ..] = &self.tokens[start..]
-            && matches!(&first.kind, TokenKind::Ident(name) if name == "Bytes")
-            && second.kind == TokenKind::Lt
-        {
-            return Err(unsupported("type `Bytes<N>`", span(first.span)));
-        }
         let mut tokens = Vec::new();
         let mut depth = 0usize;
         let mut angles = 0usize;
@@ -572,17 +566,20 @@ impl Parser<'_> {
                 operand: boxed(operand)?,
                 span: at,
             },
-            ExprKind::Binary { op, left, right } => {
-                let Some(op) = binary_operator(op) else {
-                    return Err(unsupported(&format!("operator `{}`", op.symbol()), at));
-                };
-                Expr::Binary {
+            ExprKind::Binary { op, left, right } => match binary_operator(op) {
+                Some(op) => Expr::Binary {
                     op,
                     lhs: boxed(left)?,
                     rhs: boxed(right)?,
                     span: at,
-                }
-            }
+                },
+                None => Expr::Call {
+                    name: crate::JOIN.to_string(),
+                    type_args: Vec::new(),
+                    args: vec![self.expression(*left)?, self.expression(*right)?],
+                    span: at,
+                },
+            },
             ExprKind::Cast { value, .. } => {
                 let word = (self.tokens).partition_point(|t| t.span.start < value.span.end);
                 let value = Box::new(self.expression(*value)?);

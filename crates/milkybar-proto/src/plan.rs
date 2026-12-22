@@ -954,15 +954,15 @@ impl Check<'_> {
         let Some(typed) = self.checked.program.function(name) else {
             return invalid(format!("function `{name}` does not exist"), span);
         };
+        if self.checked.is_supplied(typed) {
+            return Ok(typed);
+        }
         match self.checked.declaration(typed) {
             Some(declared) if !declared.public && declared.module != self.root => {
-                return invalid(format!("function `{name}` is private"), span);
+                invalid(format!("function `{name}` is private"), span)
             }
-            None if !self.checked.is_library(typed) => {
-                return invalid(format!("function `{name}` has no declaration"), span);
-            }
-            _ => {}
+            Some(_) => Ok(typed),
+            None => invalid(format!("function `{name}` has no declaration"), span),
         }
-        Ok(typed)
     }
 }

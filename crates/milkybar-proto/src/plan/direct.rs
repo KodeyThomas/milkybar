@@ -930,7 +930,7 @@ fn on_state(e: &ir::Expr, lowering: &Lowering, locals: &[&str]) -> Result<Expr, 
             span: *span,
         },
         ir::Expr::Builtin {
-            builtin: builtin @ (Builtin::Select | Builtin::Int(_)),
+            builtin: builtin @ (Builtin::Select | Builtin::Int(_) | Builtin::Join),
             args,
             span,
             ..
@@ -940,6 +940,22 @@ fn on_state(e: &ir::Expr, lowering: &Lowering, locals: &[&str]) -> Result<Expr, 
             args: args.iter().map(on_state).collect::<Result<_, _>>()?,
             span: *span,
         },
+        ir::Expr::Builtin {
+            builtin: Builtin::Slice,
+            args,
+            span,
+            ..
+        } => {
+            let [target, lo, hi] = &args[..] else {
+                return invalid("a slice has two bounds", *span);
+            };
+            Expr::Slice {
+                target: Box::new(on_state(target)?),
+                lo: Box::new(on_state(lo)?),
+                hi: Box::new(on_state(hi)?),
+                span: *span,
+            }
+        }
         ir::Expr::Cast {
             value,
             ty: ir::Type::Wide(int),

@@ -1,4 +1,4 @@
-use super::{Checker, Resolved, Scope};
+use super::{Checker, Choice, Resolved, Scope};
 use crate::ast::{BinOp, Expr, UnOp};
 use crate::constant::Size;
 use crate::span::Span;
@@ -66,7 +66,16 @@ impl<N: Size> Checker<'_, N> {
             Expr::Bool { .. } => Type::Bool,
             Expr::Unit { .. } => Type::Unit,
             Expr::Bytes { .. } if self.is_mixed() => return None,
-            Expr::Bytes { .. } | Expr::Slice { .. } => Type::Bytes,
+            Expr::Bytes { .. } => Type::Bytes,
+            Expr::Slice {
+                target,
+                lo,
+                hi,
+                span,
+            } => match self.slice_type(target, [lo, hi], scope, *span) {
+                Some(fixed) => fixed?,
+                None => Type::Bytes,
+            },
             Expr::Len { .. } => Type::U(Bits::B64),
             Expr::Local { name, .. } => match scope.lookup(name) {
                 Some(info) => info.ty.clone(),
@@ -81,11 +90,19 @@ impl<N: Size> Checker<'_, N> {
                 self.point_type()?
             }
             Expr::Unary { operand, .. } => self.known_type(operand, scope)?,
-            Expr::Binary { op, lhs, rhs, .. } => match op {
+            Expr::Binary { op, lhs, rhs, span } => match op {
                 BinOp::And | BinOp::Or => Type::Bool,
                 _ if op.is_comparison() => Type::Bool,
                 BinOp::Add if self.joins_literal(lhs, rhs) => Type::Bytes,
                 BinOp::Shl | BinOp::Shr => self.known_type(lhs, scope)?,
+                _ if self.has_interfaces() => {
+                    match self.choose(*op, (lhs, rhs), None, scope, *span) {
+                        Choice::Interface(_, ty) => ty,
+                        Choice::BuiltIn(_, right) if self.is_unsuffixed(lhs, scope) => right?,
+                        Choice::BuiltIn(left, _) => left?,
+                        Choice::Refused(..) => return None,
+                    }
+                }
                 _ if self.is_unsuffixed(lhs, scope) => self.known_type(rhs, scope)?,
                 _ => self.known_type(lhs, scope)?,
             },
@@ -193,6 +210,7 @@ impl<N: Size> Checker<'_, N> {
                 let from = self.known_type(args.first()?, scope)?;
                 self.reinterpreted(&from, None)?
             }
+            Resolved::Join => self.join_type(args, scope)?,
             Resolved::Free(f) => match self.known_type(args.first()?, scope)? {
                 Type::Field(id) => self.field_result(id, f, span)?,
                 _ => return None,

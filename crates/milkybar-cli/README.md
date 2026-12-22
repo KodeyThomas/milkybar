@@ -494,18 +494,36 @@ A role has no persistent fields yet. `state` and `set` are `unsupported`.
 `bytes` is a buffer of any length, for functions, tests and constants: `b"\x01ab"`, `b[i]`,
 `b[lo..hi]`, `a + b`, `len(b)`, `==` and `b[i] = v;`. An index or a slice out of bounds traps.
 Write the type of a buffer that starts from a literal, `let b: bytes = b"ab";`, because a
-literal can also be an array `[u8; 2]`. A role can use buffers in an expression or in a nested
+literal can also be an array `[u8; 2]` and is a `Bytes<2>` where nothing says which. A role can use buffers in an expression or in a nested
 block, but cannot bind one for later, send it or draw it. On the VM a structure or an array
 cannot contain one.
 
+`Bytes<N>` is a value of N bytes, from 1 to 65536, for functions and for roles, which can bind,
+draw, send and store it:
+
+```text
+const MAGIC: Bytes<4> = b"MB01";
+fn header(n: Bytes<16>) -> Bytes<20> { return MAGIC ++ n; }
+step hello {
+    A { let hdr = header(n); }
+    A -> B: hdr;
+    B { let back = hdr[4..20]; }
+}
+```
+
+`x ++ y` joins two of any widths. The bounds of `x[lo..hi]` are constants, and an empty slice or
+one that ends after N is an error before execution (`L0205`). `==` needs equal widths. There is no
+index, no `len` and no conversion to or from `bytes` or `[u8; N]`. A message is its N bytes, and a
+delivery of any other length is rejected. The old `Bytes` is written `Bytes<32>`.
+
 Any other type is `unsupported` and named at its site. The parameters and result of a
 `pub fn` that is built or checked with `--all` must also have an entry layout, which a field,
-a `bytes`, a struct parameter and an array of anything but `u8` do not.
+a `bytes`, a struct or `Bytes<N>` parameter and an array of anything but `u8` do not.
 
 The body of a role holds `let`, `secret`, `public` and `nonce` bindings and
 `knows Role.name;` imports, which run once before the steps. `random(T)` is the complete
 initializer of such a binding, there or in a role's part of a step, and draws a `bool`, an
-integer of at most 512 bits, a value of a `field`, 1 to 64 bytes or a distinct type of one of
+integer of at most 512 bits, a value of a `field`, a `Bytes<N>` or `[u8; N]` of 1 to 64 bytes or a distinct type of one of
 these. A `let` inside an `if`, a `for` or a nested block of a step may draw as well. A draw that
 is not executed takes nothing from the stream, and a loop that draws needs constant bounds
 (`L0206`). `check --all` and `run` accept such a protocol, but `build` reports it as
