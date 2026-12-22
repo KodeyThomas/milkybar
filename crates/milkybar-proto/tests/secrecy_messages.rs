@@ -1,0 +1,818 @@
+use std::fmt::Write;
+
+use milkybar_core::ast::Protocol;
+use milkybar_core::drbg::Sha256CtrDrbg;
+use milkybar_core::{analyzer, parser, span};
+use milkybar_lang::{Diagnostic, Severity, codes, module};
+use milkybar_proto::plan::{Program, compile};
+use rand_core::RngCore;
+
+type Found<'s> = (&'static str, &'s str);
+
+fn load(source: &str) -> Result<Program, Vec<Diagnostic>> {
+    compile("main.mb", |path| match path.strip_prefix("std/") {
+        Some(_) => module::std_file(path),
+        None => (path == "main.mb").then(|| source.to_string()),
+    })
+    .map_err(|rejected| rejected.diagnostics)
+}
+
+fn found(source: &str) -> (bool, Vec<Found<'_>>) {
+    let (accepted, diagnostics) = match load(source) {
+        Ok(program) => {
+            let direct = program.direct();
+            assert!(direct.is_ok(), "{source}: {:?}", direct.err());
+            (true, program.plan().unwrap().warnings.clone())
+        }
+        Err(errors) => (false, errors),
+    };
+    let errors = (diagnostics.iter()).any(|d| d.severity == Severity::Error);
+    assert_eq!(accepted, !errors, "{source}: {diagnostics:?}");
+    (accepted, sites(source, &diagnostics))
+}
+
+fn text(source: &str, start: usize, end: usize) -> &str {
+    source[start..end].trim_end_matches(';')
+}
+
+fn sites<'s>(source: &'s str, diagnostics: &[Diagnostic]) -> Vec<Found<'s>> {
+    (diagnostics.iter())
+        .map(|d| (d.code, text(source, d.span.start, d.span.end)))
+        .collect()
+}
+
+fn legacy(source: &str) -> (bool, Vec<Found<'_>>) {
+    let protocol = parser::parse_str(source).unwrap_or_else(|d| panic!("{source}: {d:?}"));
+    let diagnostics = analyzer::analyze(&protocol);
+    let accepted = diagnostics
+        .iter()
+        .all(|d| d.severity != span::Severity::Error);
+    let found = (diagnostics.iter())
+        .map(|d| (d.code, text(source, d.span.start, d.span.end)))
+        .collect();
+    (accepted, found)
+}
+
+fn both(source: &str, accepted: bool, expected: &[Found]) {
+    assert_eq!(found(source), (accepted, expected.to_vec()), "{source}");
+    assert_eq!(legacy(source), (accepted, expected.to_vec()), "{source}");
+}
+
+fn only_unified(source: &str, accepted: bool, expected: &[Found]) {
+    assert_eq!(found(source), (accepted, expected.to_vec()), "{source}");
+}
+
+fn alice(setup: &str, block: &str, sends: &str) -> String {
+    format!(
+        "protocol P {{ group G = Ristretto255;
+            role Alice {{ knows Bob.B; secret x = random(Scalar); nonce k = random(Scalar);
+                nonce j = random(Scalar); {setup} }}
+            role Bob {{ public B = 7 * G; }}
+            role Carol {{}}
+            step s {{ Alice {{ let one: Scalar = 1; {block} }} {sends} }} }}"
+    )
+}
+
+#[test]
+fn the_examples_of_k1_have_the_listed_result() {
+    for (block, sends, accepted, expected) in [
+        ("let s = k + x;", "Alice -> Bob: s;", true, &[][..]),
+        (
+            "let s = k + x;",
+            "reveal Alice -> Bob: s;",
+            true,
+            &[("M0509", "s")],
+        ),
+        (
+            "let s = k + x; let t = s;",
+            "Alice -> Bob: s; Alice -> Bob: t;",
+            false,
+            &[("M0502", "t")],
+        ),
+        (
+            "let p = x * k;",
+            "reveal Alice -> Bob: p;",
+            false,
+            &[("M0503", "p")],
+        ),
+    ] {
+        both(&alice("", block, sends), accepted, expected);
+    }
+}
+
+#[test]
+fn c101_a_value_that_needs_a_release_is_not_sent_without_one() {
+    for value in [
+        "x",
+        "x * B",
+        "k + x - (k + 0)",
+        "2 * k + x",
+        "k + 2 * j",
+        "k",
+        "inv(x)",
+        "k * G + x * B",
+    ] {
+        let block = format!("let v = {value};");
+        both(
+            &alice("", &block, "Alice -> Bob: v;"),
+            false,
+            &[("M0501", "v")],
+        );
+    }
+    both(&alice("public y = x;", "", ""), false, &[("M0501", "x")]);
+    both(
+        &alice("", "public y = x + k;", ""),
+        false,
+        &[("M0501", "x + k")],
+    );
+    both(
+        &alice("", "secret t = k + x;", "Alice -> Bob: t;"),
+        false,
+        &[("M0501", "t")],
+    );
+    for value in ["x * G", "G * k", "(x * G) + B", "one + 2", "B - G"] {
+        let block = format!("let v = {value};");
+        both(&alice("", &block, "Alice -> Bob: v;"), true, &[]);
+    }
+    for value in ["k + x", "x - k", "-(x + 3 * one) + k", "k + one * x"] {
+        let block = format!("let v = {value}; let w = v;");
+        both(
+            &alice("", &block, "Alice -> Bob: w; Alice -> Carol: w;"),
+            true,
+            &[],
+        );
+    }
+}
+
+#[test]
+fn c102_a_nonce_masks_one_binding() {
+    let sends = "Alice -> Bob: s; Alice -> Bob: t;";
+    for value in ["s", "k + 2 * x", "x - k"] {
+        let block = format!("let s = k + x; let t = {value};");
+        both(&alice("", &block, sends), false, &[("M0502", "t")]);
+    }
+    both(
+        &alice("", "let s = k + x; let t = j + x;", sends),
+        true,
+        &[],
+    );
+    let after = "reveal Alice -> Bob: k; Alice -> Bob: s;";
+    both(
+        &alice("", "let s = k + x;", after),
+        false,
+        &[("M0502", "s")],
+    );
+}
+
+#[test]
+fn c104_a_reveal_never_opens_a_mask() {
+    let after = "Alice -> Bob: s; reveal Alice -> Bob: k;";
+    both(
+        &alice("", "let s = k + x;", after),
+        false,
+        &[("M0503", "k")],
+    );
+    for value in ["x * k", "k == x", "2 * k + x"] {
+        let block = format!("let v = {value};");
+        both(
+            &alice("", &block, "reveal Alice -> Bob: v;"),
+            false,
+            &[("M0503", "v")],
+        );
+    }
+    for (value, sends) in [
+        ("x", "reveal Alice -> Bob: v; reveal Alice -> Carol: v;"),
+        ("k", "reveal Alice -> Bob: v;"),
+        ("x == one", "reveal Alice -> Bob: v;"),
+        ("x * B", "reveal Alice -> Bob: v;"),
+    ] {
+        both(&alice("", &format!("let v = {value};"), sends), true, &[]);
+    }
+}
+
+#[test]
+fn c105_a_nonce_is_exactly_one_draw() {
+    both(
+        &alice("nonce n: Scalar = 5;", "", ""),
+        false,
+        &[("M0504", "nonce n: Scalar = 5")],
+    );
+    both(
+        &alice("", "nonce n = x;", ""),
+        false,
+        &[("M0504", "nonce n = x")],
+    );
+    let source = alice("", "nonce n = true && one == x;", "");
+    only_unified(&source, false, &[("M0504", "nonce n = true && one == x")]);
+}
+
+#[test]
+fn c106_a_product_with_a_guessable_scalar_is_a_warning() {
+    let product = |setup: &str, scalar: &str| alice(setup, &format!("let P = {scalar} * G;"), "");
+    let known = "secret y: Scalar = 5;";
+    both(&product(known, "y"), true, &[("M0506", "y * G")]);
+    both(&product(known, "-y"), true, &[("M0506", "-y * G")]);
+    both(&product("", "(x + 1)"), true, &[("M0506", "(x + 1) * G")]);
+    both(&product("", "(k + 1)"), true, &[("M0506", "(k + 1) * G")]);
+    for scalar in ["x", "-x", "inv(x)", "k", "one"] {
+        both(&product("", scalar), true, &[]);
+    }
+    both(&product("let c = x;", "c"), true, &[]);
+    both(&alice(known, "assert y * G == 5 * G;", ""), true, &[]);
+    let source = alice("", "if one == 1 { let y = x + 1; let P = y * G; }", "");
+    only_unified(&source, true, &[("M0506", "y * G")]);
+    let source = alice(
+        "",
+        "{ let y = x; let P = y * G; assert (x + 1) * G != P; }",
+        "",
+    );
+    only_unified(&source, true, &[]);
+    let source = alice("", "let mut y = x; let P = y * G;", "");
+    only_unified(&source, true, &[("M0506", "y * G")]);
+}
+
+#[test]
+fn c107_a_reveal_without_need_is_a_warning() {
+    for (value, sends) in [
+        ("k + x", "reveal Alice -> Bob: v;"),
+        ("x * G", "reveal Alice -> Bob: v;"),
+        ("one", "reveal Alice -> Bob: v;"),
+    ] {
+        both(
+            &alice("", &format!("let v = {value};"), sends),
+            true,
+            &[("M0509", "v")],
+        );
+    }
+}
+
+#[test]
+fn c108_a_refused_value_is_refused_at_each_send() {
+    let source = "protocol P { group G = Ristretto255;
+        role Alice { secret x = random(Scalar); nonce k = random(Scalar); }
+        role Bob {} role Carol {}
+        step s { Alice { let s = k + x; let t = k + 2 * x; }
+            Alice -> Bob: s; Alice -> Bob: t; Alice -> Carol: t;
+            Bob { let u = t + 1; } Bob -> Carol: u; } }";
+    both(source, false, &[("M0502", "t"), ("M0502", "t")]);
+}
+
+const SCREEN: &str = "protocol Screen {
+    group G = Ristretto255;
+
+    role Client {
+        secret x = random(Scalar);
+        nonce k = random(Scalar);
+        public limit = random(Scalar);
+    }
+    role Server {}
+
+    step report {
+        Client { let other = !(x == limit); }
+        reveal Client -> Server: other;
+    }
+
+    verify Server { assert other; }
+}";
+
+#[test]
+fn c109_the_screen_protocol_and_its_changes() {
+    only_unified(SCREEN, true, &[]);
+    let flags = (
+        "!(x == limit);",
+        "!(x == limit); let flags = [true, other];",
+    );
+    let first = (
+        flags.0,
+        "!(x == limit); let flags = [true, other]; let first = flags[0];",
+    );
+    let send = "reveal Client -> Server: other;";
+    for (changes, accepted, expected) in [
+        (
+            vec![(send, "Client -> Server: other;")],
+            false,
+            ("M0501", "other"),
+        ),
+        (
+            vec![("x == limit", "k == limit")],
+            false,
+            ("M0503", "other"),
+        ),
+        (
+            vec![("x == limit", "limit == limit")],
+            true,
+            ("M0509", "other"),
+        ),
+        (
+            vec![
+                flags,
+                (
+                    send,
+                    "reveal Client -> Server: other; Client -> Server: flags;",
+                ),
+            ],
+            false,
+            ("M0501", "flags"),
+        ),
+        (
+            vec![
+                first,
+                (
+                    send,
+                    "reveal Client -> Server: other; Client -> Server: first;",
+                ),
+            ],
+            false,
+            ("M0501", "first"),
+        ),
+    ] {
+        let mut source = SCREEN.to_string();
+        for (from, to) in changes {
+            assert_eq!(source.matches(from).count(), 1, "{from}");
+            source = source.replace(from, to);
+        }
+        only_unified(&source, accepted, &[expected]);
+    }
+}
+
+#[test]
+fn c110_a_release_in_a_function_permits_no_send() {
+    let source = SCREEN
+        .replace("!(x == limit)", "pick(x == limit)")
+        .replace("reveal ", "")
+        .replace("assert other;", "assert other == 0;")
+        + "fn pick(flag: bool) -> u64 {
+            let mut n = 0u64; if declassify(flag, \"test\") { n = 1u64; } return n; }";
+    only_unified(&source, false, &[("M0501", "other")]);
+    only_unified(&source.replace("x == limit", "limit == limit"), true, &[]);
+}
+
+fn mixed(body: &str, sends: &str) -> String {
+    format!(
+        "struct Pair {{ a: u8, b: u8 }}
+        enum Opt {{ Some(u8), None }}
+        fn open(o: Opt) -> u8 {{ return match o {{ Opt::Some(x) => x, Opt::None => 0 }}; }}
+        fn or(o: Opt, d: u8) -> u8 {{
+            return match o {{ Opt::Some(x) => first(1, x), Opt::None => d }};
+        }}
+        fn id(x: u8) -> u8 {{ return x; }}
+        fn first(x: u8, y: u8) -> u8 {{ return x; }}
+        fn twice(x: u8, y: u8) -> u8 {{ return first(first(x, y), y); }}
+        fn shown(x: u8) -> u8 {{ return declassify(x, \"no release of a message\"); }}
+        fn long(x: u8, y: u8) -> u8 {{ let z = x; return z; }}
+        fn hidden(x: u8) -> secret u8 {{ return x; }}
+        struct Key {{ bytes: secret [u8; 2], id: u8 }}
+        fn key() -> Key {{ return Key {{ bytes: [7; 2], id: 3 }}; }}
+        fn name(key: Key) -> u8 {{ return key.id; }}
+        protocol P {{ role A {{ secret k = random(u8); nonce n = random(u8); let c = random(u8); }}
+            role B {{}} role C {{}}
+            step s {{ A {{ let on = true; let mut v = 0u8; let mut w = 0u8; let mut xs = [0u8; 4];
+                let mut p = Pair {{ a: 0, b: 0 }}; {body} }} {sends} }}
+            step t {{ A {{ let done = true; }} }} }}"
+    )
+}
+
+#[test]
+fn k2_a_value_depends_on_all_its_operands() {
+    let unmasked = [
+        "K ^ K",
+        "K == 1",
+        "!(K == 1)",
+        "on || K == 1",
+        "~K",
+        "[K, 1]",
+        "[K; 3]",
+        "[K, 1][1]",
+        "Pair { a: K, b: 1 }",
+        "Pair { a: K, b: 1 }.b",
+        "long(1, K)",
+        "select(K == 1, 1u8, 2u8)",
+        "K as u16",
+        "len([K; 3])",
+        "Opt::Some(K)",
+        "match Opt::Some(c) { Opt::Some(x) => K, Opt::None => 0u8 }",
+        "match Opt::Some(c) { Opt::Some(k) => k, Opt::None => K }",
+        "or(Opt::Some(c), K)",
+    ];
+    let copies = ["K", "id(K)", "first(K, 1)", "twice(K, 1)", "shown(K)"];
+    let declared = [
+        "hidden(1)",
+        "hidden(c) ^ 1",
+        "key()",
+        "key().id",
+        "name(key())",
+        "[key().id, 1]",
+    ];
+    for value in unmasked.into_iter().chain(copies).chain(declared) {
+        let binding = |of: &str| format!("let r = {};", value.replace('K', of));
+        let (secret, nonce) = (binding("k"), binding("n"));
+        only_unified(&mixed(&secret, "A -> B: r;"), false, &[("M0501", "r")]);
+        only_unified(&mixed(&secret, "reveal A -> B: r;"), true, &[]);
+        only_unified(&mixed(&nonce, "A -> B: r;"), false, &[("M0501", "r")]);
+        let revealed = mixed(&nonce, "reveal A -> B: r;");
+        if unmasked.contains(&value) {
+            only_unified(&revealed, false, &[("M0503", "r")]);
+        } else {
+            only_unified(&revealed, true, &[]);
+        }
+    }
+    for value in [
+        "c",
+        "c ^ 1",
+        "[c, 1]",
+        "first(1, k)",
+        "twice(c, k)",
+        "long(1, c)",
+        "c == 1",
+        "match Opt::Some(c) { Opt::Some(k) => k ^ 1, Opt::None => 0u8 }",
+        "match Opt::Some(c) { Opt::Some(n) => id(n), Opt::None => c }",
+        "open(Opt::Some(c))",
+        "or(Opt::Some(c), 2)",
+    ] {
+        only_unified(
+            &mixed(&format!("let r = {value};"), "A -> B: r;"),
+            true,
+            &[],
+        );
+    }
+}
+
+#[test]
+fn e9_a_computation_on_a_received_secret_field_needs_a_release() {
+    let program = |body: &str, send: &str| {
+        format!(
+            "struct Key {{ bytes: secret [u8; 2], id: u8 }}
+            fn name(key: Key) -> u8 {{ return key.id; }}
+            fn same(a: Key, b: Key) -> bool {{ return a == b; }}
+            protocol P {{ role A {{ secret x = random([u8; 2]); }} role B {{}} role C {{}}
+                step s {{ A {{ let v = Key {{ bytes: x, id: 3 }};
+                        let u = Key {{ bytes: [1, 2], id: 3 }}; }}
+                    reveal A -> B: v; reveal A -> B: u; B {{ {body} }} {send} }} }}"
+        )
+    };
+    for body in [
+        "let mut z = v; z.id = select(v == u, 1u8, 2u8);",
+        "let mut z = v; z.id = v.bytes[0];",
+        "let mut z = [u, u]; z[0] = v; z[1].id = select(z[0] == u, 1u8, 2u8);",
+        "let z = v == v;",
+        "let z = same(v, u);",
+        "let z = v.bytes;",
+        "let z = [v, u];",
+    ] {
+        only_unified(&program(body, "B -> C: z;"), false, &[("M0501", "z")]);
+        only_unified(&program(body, "reveal B -> C: z;"), true, &[]);
+    }
+    for body in [
+        "let z = v;",
+        "let mut z = v; z = u;",
+        "let z = v.id;",
+        "let z = name(v);",
+    ] {
+        only_unified(&program(body, "B -> C: z;"), true, &[]);
+    }
+    only_unified(&program("assert v == u;", "B -> C: v;"), true, &[]);
+}
+
+#[test]
+fn k2_a_match_depends_on_its_subject_and_every_arm() {
+    let codes = |source: &str| match load(source) {
+        Ok(program) => {
+            let refused = program.direct().expect_err(source);
+            assert!(
+                refused.iter().all(|d| codes::is_secrecy(d.code)),
+                "{source}: {refused:?}"
+            );
+            Vec::new()
+        }
+        Err(errors) => (errors.iter()).map(|d| d.code).collect(),
+    };
+    let program = |body: &str, send: &str| {
+        mixed(body, send)
+            .replace("protocol P {", "protocol P { group G = Ristretto255;")
+            .replace("role A {", "role A { secret q = random(Scalar);")
+    };
+    for (body, value) in [
+        (
+            "let r = match Opt::Some(K) { Opt::Some(x) => x, Opt::None => 0u8 };",
+            "r",
+        ),
+        (
+            "let r = match Opt::Some(K) { Opt::Some(x) => 1u8, Opt::None => 0u8 };",
+            "r",
+        ),
+        ("let r = open(Opt::Some(K));", "r"),
+        (
+            "let r = match Opt::Some(K) { Opt::Some(x) => match Opt::Some(x) {
+            Opt::Some(y) => id(y), Opt::None => 0u8 }, Opt::None => 0u8 };",
+            "r",
+        ),
+        (
+            "v = match Opt::Some(K) { Opt::Some(x) => x, Opt::None => 0u8 };",
+            "v",
+        ),
+        (
+            "xs[match Opt::Some(K) { Opt::Some(x) => 1u64, Opt::None => 0u64 }] = 1;",
+            "xs",
+        ),
+        (
+            "if on { let o = Opt::Some(K); w = match o { Opt::Some(x) => 1u8, Opt::None => 0u8 }; }",
+            "w",
+        ),
+    ] {
+        let send = format!("A -> B: {value};");
+        for (of, released) in [("k", None), ("n", Some("M0503"))] {
+            let body = body.replace('K', of);
+            assert_eq!(codes(&program(&body, &send)), ["M0501"], "{body}");
+            let revealed = codes(&program(&body, &format!("reveal {send}")));
+            assert_eq!(revealed, Vec::from_iter(released), "{body}");
+        }
+    }
+    for (arm, expected) in [
+        ("x * G == G", &["M0506", "M0501"][..]),
+        ("x == 1", &["M0501"]),
+        ("true", &["M0501"]),
+    ] {
+        let body = format!(
+            "let r = match Option::Some(q) {{ Option::Some(x) => {arm}, Option::None => true }};"
+        );
+        assert_eq!(codes(&program(&body, "A -> B: r;")), expected, "{body}");
+    }
+    let body =
+        "let r = match Option::Some(c) { Option::Some(x) => q * G == G, Option::None => true };";
+    only_unified(&program(body, "A -> B: r;"), true, &[]);
+}
+
+#[test]
+fn e3_a_product_with_a_labelled_scalar_is_public() {
+    for block in [
+        "let P = select(hidden(), one, 2 * one) * G;",
+        "let q = select(hidden(), one, 2 * one); let P = q * G;",
+        "let P = B + select(hidden(), one, 2 * one) * G;",
+    ] {
+        let source =
+            alice("", block, "Alice -> Bob: P;") + "fn hidden() -> secret bool { return true; }";
+        let (accepted, found) = found(&source);
+        let codes: Vec<_> = found.iter().map(|(code, _)| *code).collect();
+        assert_eq!((accepted, codes), (true, vec!["M0506"]), "{source}");
+    }
+}
+
+#[test]
+fn k2_an_instance_of_a_generic_function_is_judged_as_its_body() {
+    let program = |value: &str, send: &str| {
+        format!(
+            "struct Two<T> {{ a: T, b: T }}
+            fn left<T>(p: Two<T>) -> T {{ return p.a; }}
+            fn same<T>(x: T) -> T {{ return x; }}
+            fn pad<T, const N: nat>(x: T) -> [T; N] {{ return [x; N]; }}
+            protocol P {{ role A {{ secret k = random(u8); nonce n = random(u8);
+                let c = random(u8); }} role B {{}}
+                step s {{ A {{ let r = {value}; }} {send} }} }}"
+        )
+    };
+    for (value, revealed) in [
+        ("same(k)", None),
+        ("same(n)", None),
+        ("left(Two { a: 1u8, b: k })", None),
+        ("pad::<u8, 3>(k)", None),
+        ("pad::<u8, 3>(n)", Some(("M0503", "r"))),
+    ] {
+        only_unified(&program(value, "A -> B: r;"), false, &[("M0501", "r")]);
+        let source = program(value, "reveal A -> B: r;");
+        only_unified(&source, revealed.is_none(), revealed.as_slice());
+    }
+    for value in ["same(c)", "pad::<u8, 3>(c)"] {
+        only_unified(&program(value, "A -> B: r;"), true, &[]);
+    }
+}
+
+#[test]
+fn k2_a_variable_depends_on_everything_it_is_ever_assigned() {
+    for (body, sent) in [
+        ("v = k;", "v"),
+        ("v = k; v = 0;", "v"),
+        ("w = k; v = w;", "v"),
+        ("xs[1] = k;", "xs"),
+        ("xs[1] = k; v = xs[0];", "v"),
+        ("p.b = k; v = p.a;", "v"),
+        ("{ let mut t = 1u8; t = k; let u = t; v = u; }", "v"),
+        ("{ let k = k; v = k; }", "v"),
+        ("for i in 0..4 { v = w; w = k; }", "v"),
+        ("for i in 0..4 { v = w; w = xs[0]; xs[1] = k; }", "v"),
+        (
+            "for i in 0..2 { let mut a = 0u8; for j in 0..2 { v = a; a = k; } }",
+            "v",
+        ),
+        ("let r = v; v = k;", "r"),
+    ] {
+        only_unified(
+            &mixed(body, &format!("A -> B: {sent};")),
+            false,
+            &[("M0501", sent)],
+        );
+        only_unified(&mixed(body, &format!("reveal A -> B: {sent};")), true, &[]);
+        let nonce = body.replace("= k;", "= n;");
+        let source = mixed(&nonce, &format!("reveal A -> B: {sent};"));
+        only_unified(&source, false, &[("M0503", sent)]);
+    }
+    for body in [
+        "v = v ^ first(1, k);",
+        "v = v ^ twice(c, n); for i in 0..2 { v = first(v, k); }",
+        "w = k; v = 7;",
+        "p.b = k; { let k = 3u8; v = k; }",
+        "if on { w = k; } v = c;",
+    ] {
+        only_unified(&mixed(body, "A -> B: v;"), true, &[]);
+    }
+}
+
+#[test]
+fn k2_a_later_assignment_counts_before_it_happens() {
+    let later = |value: &str, send: &str| mixed("", &format!("{send} A {{ {value} }}"));
+    let send = "A -> B: v;";
+    only_unified(&later("v = k;", send), false, &[("M0501", "v")]);
+    only_unified(
+        &later("secret y = random(u8); v = y;", send),
+        false,
+        &[("M0501", "v")],
+    );
+    only_unified(&later("v = hidden(1);", send), false, &[("M0501", "v")]);
+    only_unified(&later("let y = random(u8); v = y;", send), true, &[]);
+    let reveal = "reveal A -> B: v;";
+    only_unified(&later("secret y = random(u8); v = y;", reveal), true, &[]);
+    only_unified(
+        &later("nonce y = random(u8); v = y;", reveal),
+        false,
+        &[("M0503", "v")],
+    );
+}
+
+#[test]
+fn k2_a_name_of_the_engine_is_an_ordinary_name() {
+    let renamed = |names: &[(&str, &str)]| {
+        let source = SCREEN.replace("reveal ", "");
+        (names.iter()).fold(source, |source, (from, to)| source.replace(from, to))
+    };
+    for names in [
+        &[("secret x", "secret hash"), ("(x ==", "(hash ==")][..],
+        &[("Client", "Counter")],
+        &[("Client", "Counter"), ("report", "Counter")],
+        &[("report", "Server")],
+        &[("report", "String")],
+        &[("group G", "group be_bytes")],
+    ] {
+        let source = renamed(names);
+        only_unified(&source, false, &[("M0501", "other")]);
+        let errors = load(&source).unwrap_err();
+        assert!(!errors[0].message.contains('$'), "{errors:?}");
+    }
+    let source = SCREEN
+        .replace("x = random", "hash = random")
+        .replace("(x ==", "(hash ==");
+    let source = source.replace("let other", "let s = k + hash; let other");
+    let source = source.replace("reveal Client -> Server: other;", "Client -> Server: hash;");
+    let errors = load(&source.replace("assert other;", "")).unwrap_err();
+    assert_eq!(
+        errors[0].message,
+        "secret `hash` cannot be sent without `reveal`"
+    );
+}
+
+fn without_spans(protocol: &Protocol) -> String {
+    let text = format!("{protocol:#?}");
+    let mut kept = String::new();
+    let mut lines = text.lines();
+    while let Some(line) = lines.next() {
+        if line.ends_with("Span {") {
+            lines.by_ref().take(3).for_each(drop);
+        } else {
+            kept.push_str(line);
+            kept.push('\n');
+        }
+    }
+    kept
+}
+
+#[test]
+fn the_engine_input_is_the_legacy_protocol() {
+    let sources = [
+        alice(
+            "let c = x;",
+            "let s = k + x; let p = -B - G * x + 2 * B; let same = p != B; let d = inv(-x);
+                assert p == p; assert same == true; let Q = B * (x + -one); secret z = s - 0;",
+            "Alice -> Bob: s; Bob { let P = s * G; } reveal Alice -> Carol: x;",
+        ),
+        "protocol P {
+            group G = Ristretto255 encoding ristretto255 hash sha256;
+            group Ristretto255 encoding ristretto255 hash sha256;
+            group H = Ristretto255 encoding ristretto255 hash sha256;
+            role A { knows B.Y; secret x = random(Scalar); public X: Point = x * H; }
+            role B { public Y = 3 * G; knows A.X; }
+            step s { A { nonce k: Scalar = random(Scalar); let r = k + x; } A -> B: r; }
+            step t { B { let ok = r * H == X; } B -> A: ok; }
+            verify A { assert ok; assert X != Y; }
+            verify B {}
+            verify { assert A.x * H == B.X; assert B.ok; }
+        }"
+        .to_string(),
+    ];
+    for source in sources {
+        let program = load(&source).unwrap_or_else(|d| panic!("{source}: {d:?}"));
+        let input = &program.plan().unwrap().engine_input;
+        let legacy = parser::parse_str(&source).unwrap();
+        assert_eq!(without_spans(input), without_spans(&legacy), "{source}");
+    }
+}
+
+struct Generator(Sha256CtrDrbg);
+
+impl Generator {
+    fn pick<'a>(&mut self, options: &[&'a str]) -> &'a str {
+        options[self.0.next_u32() as usize % options.len()]
+    }
+
+    fn scalar(&mut self, bound: &[String], depth: usize) -> String {
+        if depth == 0 {
+            let known = ["x", "k", "j", "c", "one", "(k + x)", "(x - j)"];
+            let own = bound.iter().map(String::as_str);
+            return self
+                .pick(&known.into_iter().chain(own).collect::<Vec<_>>())
+                .into();
+        }
+        let (a, b) = (self.scalar(bound, depth - 1), self.scalar(bound, 0));
+        match self.0.next_u32() % 7 {
+            0 | 1 => format!("({a} + {b})"),
+            2 | 3 => format!("({b} - {a})"),
+            4 => format!("({a} * {b})"),
+            5 => format!("-({a})"),
+            _ => a,
+        }
+    }
+
+    fn block(&mut self) -> String {
+        let mut bound = Vec::new();
+        let mut block = String::new();
+        for id in 0..3 + self.0.next_u32() % 4 {
+            let depth = self.0.next_u32() as usize % 5 / 2;
+            let value = self.scalar(&bound, depth);
+            match self.0.next_u32() % 9 {
+                0 => write!(block, "let v{id} = {value} * G;"),
+                1 => write!(block, "let v{id} = {value} * B - G * one;"),
+                2 => write!(block, "let v{id} = {value} == one * 1;"),
+                3 => write!(block, "secret v{id} = {value} + 0 * one;"),
+                4 => write!(block, "assert {value} * G != {value} * B;"),
+                5 | 6 => write!(block, "let v{id} = k + c * x;"),
+                _ => {
+                    bound.push(format!("v{id}"));
+                    write!(block, "let v{id} = {value} + 0 * one;")
+                }
+            }
+            .unwrap();
+        }
+        let names: Vec<_> = (0..7).map(|id| format!("v{id}")).collect();
+        let held = |name: &&String| block.contains(&format!(" {name} = "));
+        let mut sends: Vec<_> = names.iter().filter(held).map(String::as_str).collect();
+        sends.push("k");
+        let mut actions = String::new();
+        for name in sends {
+            for role in ["Bob", "Carol"] {
+                let reveal = self.pick(&["", "", "", "reveal "]);
+                if self.0.next_u32().is_multiple_of(3) {
+                    write!(actions, "{reveal}Alice -> {role}: {name};").unwrap();
+                }
+            }
+        }
+        alice("", &format!("let c = random(Scalar); {block}"), &actions)
+    }
+}
+
+#[test]
+fn random_protocols_are_judged_as_their_legacy_twins() {
+    let mut generator = Generator(Sha256CtrDrbg::new([0x31; 32]));
+    let mut seen = std::collections::BTreeMap::new();
+    for _ in 0..100 {
+        let source = generator.block();
+        let (accepted, expected) = legacy(&source);
+        let judged = match load(&source) {
+            Ok(program) => program.plan().unwrap().warnings.clone(),
+            Err(errors) => errors,
+        };
+        assert_eq!(sites(&source, &judged), expected, "{source}");
+        for code in expected
+            .iter()
+            .map(|(code, _)| *code)
+            .chain(accepted.then_some("none"))
+        {
+            *seen.entry(code).or_insert(0) += 1;
+        }
+    }
+    for code in ["M0501", "M0502", "M0503", "M0506", "M0509", "none"] {
+        assert!(seen.get(code).is_some_and(|&n| n > 3), "{code}: {seen:?}");
+    }
+}
+
+#[test]
+fn a_misplaced_draw_belongs_to_the_secrecy_stage() {
+    assert!(codes::is_secrecy("M0501") && codes::is_secrecy("M0509"));
+    assert!(!codes::is_secrecy("M0405") && !codes::is_secrecy("M0601"));
+}

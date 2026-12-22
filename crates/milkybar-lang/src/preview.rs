@@ -300,6 +300,15 @@ struct Item {
     span: Span,
 }
 
+struct MisplacedDraw {
+    name: String,
+    ty: Type,
+    ty_span: Span,
+    span: Span,
+    /// Where K1 reports it, if that is not the initializer around it.
+    site: Option<Span>,
+}
+
 struct Loader<R> {
     root: String,
     max_integer_bits: u64,
@@ -334,6 +343,9 @@ struct Loader<R> {
     unparsed: HashSet<SourceId>,
     errors: Vec<Diagnostic>,
     unsupported: Vec<Diagnostic>,
+    draws: Vec<MisplacedDraw>,
+    hoisted: Vec<(usize, SetupItem<Stmt, Type>)>,
+    misplaced: Vec<Diagnostic>,
 }
 
 /// The role of every token of one module, whose imports are not read. The scanner numbers the
@@ -403,6 +415,9 @@ pub fn check_within(
         unparsed: HashSet::new(),
         errors: Vec::new(),
         unsupported: Vec::new(),
+        draws: Vec::new(),
+        hoisted: Vec::new(),
+        misplaced: Vec::new(),
     };
     loader.load(root.to_string(), Span::new(0, 0));
     loader.finish()
@@ -653,7 +668,7 @@ impl<R: FnMut(&str) -> Option<String>> Loader<R> {
                 match item {
                     SetupItem::Declare(declaration) => {
                         std::mem::swap(&mut scope.locals, &mut bindings[*role]);
-                        self.link_declaration(declaration, scope, caller.as_ref());
+                        self.link_declaration(declaration, *role, scope, caller.as_ref());
                         std::mem::swap(&mut scope.locals, &mut bindings[*role]);
                     }
                     SetupItem::Import { name, span, .. } => {
@@ -665,18 +680,24 @@ impl<R: FnMut(&str) -> Option<String>> Loader<R> {
             for action in protocol.steps.iter_mut().flat_map(|s| &mut s.actions) {
                 match action {
                     Action::Block(block) => {
-                        std::mem::swap(&mut scope.locals, &mut bindings[block.role.id]);
+                        let role = block.role.id;
+                        std::mem::swap(&mut scope.locals, &mut bindings[role]);
                         for local in &mut block.body {
                             match local {
                                 Local::Declare(declaration) => {
-                                    self.link_declaration(declaration, scope, caller.as_ref());
+                                    self.link_declaration(
+                                        declaration,
+                                        role,
+                                        scope,
+                                        caller.as_ref(),
+                                    );
                                 }
                                 Local::Compute(stmt) => {
-                                    self.link(stmt, scope, caller.as_ref(), &mut Vec::new());
+                                    self.link_computation(stmt, role, scope, caller.as_ref());
                                 }
                             }
                         }
-                        std::mem::swap(&mut scope.locals, &mut bindings[block.role.id]);
+                        std::mem::swap(&mut scope.locals, &mut bindings[role]);
                     }
                     Action::Send(send) => {
                         if scope.generator(&send.name).is_some() {
@@ -700,10 +721,12 @@ impl<R: FnMut(&str) -> Option<String>> Loader<R> {
                 } else {
                     scope.locals.clear();
                 }
+                let role = verify.role.map_or(0, |role| role.id);
                 for stmt in &mut verify.asserts {
-                    self.link(stmt, scope, caller.as_ref(), &mut Vec::new());
+                    self.link_computation(stmt, role, scope, caller.as_ref());
                 }
             }
+            protocol.setup.insert(0, std::mem::take(&mut self.hoisted));
             self.root_protocol = is_root;
             self.protocols.push(protocol);
         }
@@ -845,17 +868,31 @@ impl<R: FnMut(&str) -> Option<String>> Loader<R> {
     fn link_declaration(
         &mut self,
         declaration: &mut Declaration<Stmt, Type>,
+        role: usize,
         scope: &mut Scope,
         caller: Option<&Caller>,
     ) {
         match declaration {
             Declaration::Value {
-                stmt, name_span, ..
+                kind,
+                stmt,
+                name_span,
+                ..
             } => {
-                if let Stmt::Let { name, .. } = stmt {
+                let mut site = None;
+                if let Stmt::Let {
+                    name, value, span, ..
+                } = stmt
+                {
                     self.keep_generator(name, *name_span, scope);
+                    site = Some(if *kind == BindingKind::Nonce {
+                        *span
+                    } else {
+                        value.span()
+                    });
                 }
                 self.link(stmt, scope, caller, &mut Vec::new());
+                self.refuse_draws(role, site);
             }
             Declaration::Draw {
                 name,
@@ -871,8 +908,47 @@ impl<R: FnMut(&str) -> Option<String>> Loader<R> {
                     self.link_type(declared, *span, scope, false);
                 }
                 self.link_type(ty, *ty_span, scope, false);
+                self.refuse_draws(role, None);
                 scope.locals.push(name.clone());
             }
+        }
+    }
+
+    fn link_computation(
+        &mut self,
+        stmt: &mut Stmt,
+        role: usize,
+        scope: &mut Scope,
+        caller: Option<&Caller>,
+    ) {
+        self.link(stmt, scope, caller, &mut Vec::new());
+        self.refuse_draws(role, None);
+    }
+
+    fn refuse_draws(&mut self, role: usize, site: Option<Span>) {
+        for draw in self.draws.drain(..) {
+            let Some(at) = draw.site.or(site) else {
+                self.errors.push(cannot_draw(draw.span));
+                continue;
+            };
+            if self.misplaced.iter().all(|d| d.span != at) {
+                let error = Diagnostic::error(
+                    codes::RANDOM_PLACEMENT,
+                    "`random(T)` must be the complete initializer of a binding",
+                    at,
+                );
+                (self.misplaced).push(error.with_help("bind the draw first, then compute with it"));
+            }
+            let declaration = Declaration::Draw {
+                kind: BindingKind::Let,
+                name: draw.name,
+                name_span: draw.span,
+                annotation: None,
+                ty: draw.ty,
+                ty_span: draw.ty_span,
+                span: draw.span,
+            };
+            (self.hoisted).push((role, SetupItem::Declare(declaration)));
         }
     }
 
@@ -956,7 +1032,11 @@ impl<R: FnMut(&str) -> Option<String>> Loader<R> {
                 }
             }
             Stmt::Assert { cond, span } => {
+                let first = self.draws.len();
                 self.link_expr(cond, scope, caller, ops);
+                for draw in &mut self.draws[first..] {
+                    draw.site.get_or_insert(cond.span());
+                }
                 ops.push(Op::Assert(*span));
             }
         }
@@ -1148,7 +1228,8 @@ impl<R: FnMut(&str) -> Option<String>> Loader<R> {
                         *span,
                     ));
                 }
-                for arg in args {
+                let first = self.draws.len();
+                for arg in &mut *args {
                     self.link_expr(arg, scope, caller, ops);
                 }
                 if Builtin::is_item(name) {
@@ -1160,6 +1241,9 @@ impl<R: FnMut(&str) -> Option<String>> Loader<R> {
                     if name.ends_with("::new") {
                         self.library_used[library::OPTION] = true;
                     }
+                    for draw in &mut self.draws[first..] {
+                        draw.site = Some(draw.span);
+                    }
                     ops.push(Op::Member(*span));
                     self.members.push((caller.cloned(), *span));
                     return;
@@ -1169,9 +1253,40 @@ impl<R: FnMut(&str) -> Option<String>> Loader<R> {
                 {
                     return;
                 }
+                if let [
+                    Expr::Cast {
+                        value,
+                        ty,
+                        span: ty_span,
+                    },
+                ] = &mut args[..]
+                    && matches!(**value, Expr::Unit { .. })
+                {
+                    let name = format!("random@{}", span.start);
+                    let used = if scope.global {
+                        format!("{}.{name}", scope.roles[0])
+                    } else {
+                        name.clone()
+                    };
+                    self.draws.push(MisplacedDraw {
+                        name,
+                        ty: std::mem::replace(ty, Type::Unit),
+                        ty_span: *ty_span,
+                        span: *span,
+                        site: None,
+                    });
+                    *expr = Expr::Local {
+                        name: used,
+                        span: *span,
+                    };
+                    return;
+                }
                 let Some(target) = self.target(name, scope, *span) else {
                     return;
                 };
+                for draw in &mut self.draws[first..] {
+                    draw.site = Some(draw.span);
+                }
                 ops.push(Op::Call(target));
                 if let Some(caller) = caller {
                     self.calls.push(CallEdge {
@@ -1432,11 +1547,7 @@ impl<R: FnMut(&str) -> Option<String>> Loader<R> {
 
     fn target(&mut self, name: &str, scope: &Scope, at: Span) -> Option<FunctionId> {
         if name == "random" && !scope.names.functions.contains_key(name) {
-            self.errors.push(
-                Diagnostic::error(codes::EFFECT, "`random` cannot draw here", at).with_help(
-                    "a draw is the complete initializer of a binding in a role or in its part of a step",
-                ),
-            );
+            self.errors.push(cannot_draw(at));
             return None;
         }
         let id = self.find(name, scope, |n| &n.functions, "unresolved function", at)?;
@@ -1582,6 +1693,9 @@ impl<R: FnMut(&str) -> Option<String>> Loader<R> {
             }
         }
         errors.splice(0..0, std::mem::take(&mut self.unsupported));
+        if errors.is_empty() {
+            errors = std::mem::take(&mut self.misplaced);
+        }
         let checked = match typed {
             Some(checker::Mixed {
                 mut program,
@@ -1645,6 +1759,12 @@ impl<R: FnMut(&str) -> Option<String>> Loader<R> {
             unparsed: self.unparsed,
         }
     }
+}
+
+fn cannot_draw(at: Span) -> Diagnostic {
+    Diagnostic::error(codes::EFFECT, "`random` cannot draw here", at).with_help(
+        "a draw is the complete initializer of a binding in a role or in its part of a step",
+    )
 }
 
 fn library_type(item: library::Item) -> Item {

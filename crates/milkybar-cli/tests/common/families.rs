@@ -4,6 +4,7 @@ use milkybar_core::ast as proto;
 use milkybar_lang::ast as lang;
 
 use crate::common::{discover, repo_root};
+use crate::frontend::settle;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
 pub enum Family {
@@ -436,32 +437,17 @@ fn module(path: String, source: &str) -> Root {
     }
 }
 
-fn converted(path: &str) -> bool {
-    let source = |p: &str| match p.strip_prefix("std/") {
-        Some(_) => milkybar_lang::module::std_file(p),
-        None => std::fs::read_to_string(repo_root().join(p)).ok(),
-    };
-    let loaded = milkybar_lang::preview::check(path, source);
-    match &loaded.checked {
-        Ok(_) => milkybar_proto::plan::compile(path, source).is_ok_and(|p| p.direct().is_ok()),
-        Err(diagnostics) => diagnostics.iter().all(|d| {
-            loaded.stage(d) != milkybar_source::Stage::Parse
-                && d.code != milkybar_lang::codes::UNSUPPORTED
-        }),
-    }
-}
-
 pub fn legacy_roots() -> (Vec<Root>, Vec<Root>) {
     let mut protocols = Vec::new();
     let mut modules: Vec<Root> = (milkybar_lang::stdlib::FILES.iter())
-        .filter(|(name, _)| !converted(&format!("std/{name}")))
+        .filter(|(name, source)| settle(&format!("std/{name}"), source).is_err())
         .map(|(name, source)| module(format!("lib/lang/{name}"), source))
         .collect();
     for path in discover(&repo_root()) {
-        if converted(&path) {
+        let source = std::fs::read_to_string(repo_root().join(&path)).expect("example");
+        if settle(&path, &source).is_ok() {
             continue;
         }
-        let source = std::fs::read_to_string(repo_root().join(&path)).expect("example");
         if path.starts_with("examples/lang/") {
             modules.push(module(path, &source));
         } else {

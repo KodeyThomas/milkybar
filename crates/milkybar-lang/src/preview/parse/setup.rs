@@ -1,7 +1,7 @@
 use milkybar_source::scan::TokenKind;
 
 use super::{Parser, builtin, unsupported};
-use crate::ast::{Stmt, Type};
+use crate::ast::{Expr, Stmt, Type};
 use crate::codes;
 use crate::preview::{BindingKind, Declaration, Local, Role, RoleRef, SetupItem};
 use crate::span::{Diagnostic, Span};
@@ -146,7 +146,10 @@ impl Parser<'_> {
         };
         self.expect(&TokenKind::Assign, "`=`")?;
         if draws {
-            let (ty, ty_span, span) = self.draw(at)?;
+            self.pos += 2;
+            let (ty, ty_span) = self.drawn_type()?;
+            let span = at.merge(self.span());
+            self.expect(&TokenKind::Semicolon, "`;`")?;
             return Ok(Some(Declaration::Draw {
                 kind,
                 name,
@@ -160,13 +163,6 @@ impl Parser<'_> {
         let value = self.expr()?;
         let span = at.merge(self.span());
         self.expect(&TokenKind::Semicolon, "`;`")?;
-        if kind == BindingKind::Nonce {
-            self.module.unsupported.push(Diagnostic::error(
-                codes::EFFECT,
-                "a `nonce` is initialized by `random(T)` alone",
-                value.span(),
-            ));
-        }
         let (ty, annotation) = annotation.unzip();
         Ok(Some(Declaration::Value {
             kind,
@@ -188,35 +184,46 @@ impl Parser<'_> {
         let assign = (rest.iter())
             .take_while(|t| !ends.contains(&t.kind))
             .position(|t| t.kind == TokenKind::Assign);
-        assign.is_some_and(|at| {
-            matches!(&rest[at + 1].kind, TokenKind::Ident(name) if name == "random")
-                && rest[at + 2].kind == TokenKind::LParen
-                && !self.declares("fn", "random")
-        })
+        let Some(at) = assign else {
+            return false;
+        };
+        let call = &rest[at + 2..];
+        let mut depth = 0usize;
+        let close = call.iter().position(|t| {
+            match t.kind {
+                TokenKind::LParen => depth += 1,
+                TokenKind::RParen => depth = depth.saturating_sub(1),
+                _ => {}
+            }
+            depth == 0
+        });
+        matches!(&rest[at + 1].kind, TokenKind::Ident(name) if name == "random")
+            && close.is_some_and(|at| at > 0 && call[at + 1].kind == TokenKind::Semicolon)
+            && !self.declares("fn", "random")
     }
 
-    fn draw(&mut self, at: Span) -> Result<(Type, Span, Span), Diagnostic> {
-        let site = self.span();
-        self.pos += 2;
-        let ty_span = self.span();
+    fn drawn_type(&mut self) -> Result<(Type, Span), Diagnostic> {
+        let start = self.span();
         let ty = self.ty()?;
-        let ty_span = ty_span.merge(self.previous());
+        let span = start.merge(self.previous());
         self.expect(&TokenKind::RParen, "`)` after the type to draw")?;
-        if *self.kind() != TokenKind::Semicolon {
-            let error = Diagnostic::error(
-                codes::EFFECT,
-                "`random(T)` must be the complete initializer of a binding",
-                site.merge(self.previous()),
-            );
-            (self.module.unsupported)
-                .push(error.with_help("bind the draw first, then compute with it"));
-            let ends = [TokenKind::Semicolon, TokenKind::RBrace, TokenKind::Eof];
-            while !ends.contains(self.kind()) {
-                self.pos += 1;
-            }
-        }
-        let span = at.merge(self.span());
-        self.expect(&TokenKind::Semicolon, "`;`")?;
-        Ok((ty, ty_span, span))
+        Ok((ty, span))
+    }
+
+    pub(super) fn misplaced_draw(&mut self, ty: usize, at: Span) -> Result<Expr, Diagnostic> {
+        let first = self.tokens.partition_point(|t| t.span.start < ty);
+        let end = std::mem::replace(&mut self.pos, first);
+        let (ty, span) = self.drawn_type()?;
+        self.pos = end;
+        Ok(Expr::Call {
+            name: "random".to_string(),
+            type_args: Vec::new(),
+            args: vec![Expr::Cast {
+                value: Box::new(Expr::Unit { span }),
+                ty,
+                span,
+            }],
+            span: at,
+        })
     }
 }

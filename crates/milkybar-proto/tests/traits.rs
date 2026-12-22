@@ -1,6 +1,6 @@
 mod common;
 
-use common::session::{on_both, program};
+use common::session::{load, on_both, program, text};
 use milkybar_lang::{InterpOptions, TrapKind};
 use milkybar_lower::{DifferentialVerdict, InterpTestOutcome, run_tests_differential};
 use milkybar_vm::Profile;
@@ -272,4 +272,67 @@ impl Pairing for Toy {
 }
 test \"bilinear\" { assert(bilinear::<Toy>(3, Line { x: 5 }, Line { x: 7 })); }";
     assert_eq!(ends(source), [None]);
+}
+
+#[test]
+fn a_secret_that_passes_through_a_trait_still_needs_a_release() {
+    let source = |value: &str, reveal: &str| {
+        format!(
+            "import \"std/algebra.mb\" as algebra;
+trait Same {{ fn same(x: Self) -> Self; }}
+struct Held {{ v: u64 }}
+impl Same for Held {{ fn same(x: Self) -> Self {{ return x; }} }}
+impl Same for u64 {{ fn same(x: Self) -> Self {{ return x; }} }}
+fn plain(x: u64) -> u64 {{ return x; }}
+fn through<T: Same>(x: T) -> T {{ return T::same(x); }}
+fn doubled<T: algebra::Additive>(x: T) -> T {{ return T::add(x, x); }}
+protocol P {{
+    role A {{ secret x = 5u64; let open = 5u64; }}
+    role B {{}}
+    step s {{ A {{ let v = {value}; }} {reveal}A -> B: v; }}
+}}"
+        )
+    };
+    for call in [
+        "plain(x)",
+        "Same::same(x)",
+        "u64::same(x)",
+        "through(x)",
+        "through(Held { v: x }).v",
+        "doubled(x & 1)",
+    ] {
+        let hidden = source(call, "");
+        let rejected = load(&hidden).expect_err(&hidden);
+        let found: Vec<_> = (rejected.diagnostics.iter())
+            .map(|d| (d.code, text(&hidden, d.span)))
+            .collect();
+        assert_eq!(found, [("M0501", "v")], "{call}");
+        program(&source(call, "reveal "));
+        program(&source(&call.replace('x', "open"), ""));
+    }
+}
+
+#[test]
+fn a_sum_through_a_trait_masks_a_secret_once() {
+    let source = |value: &str, again: &str| {
+        format!(
+            "import \"std/algebra.mb\" as algebra;
+protocol P {{
+    group G = Ristretto255;
+    role A {{ secret x = random(Scalar); nonce k = random(Scalar); }}
+    role B {{}}
+    step s {{ A {{ let v = {value}; let t = v; }} A -> B: v; {again} }}
+}}"
+        )
+    };
+    let codes = |source: &str| match load(source) {
+        Ok(_) => Vec::new(),
+        Err(rejected) => rejected.diagnostics.iter().map(|d| d.code).collect(),
+    };
+    for value in ["k + x", "Scalar::add(k, x)", "algebra::Additive::add(k, x)"] {
+        assert_eq!(codes(&source(value, "")), [""; 0], "{value}");
+        let twice = source(value, "A -> B: t;");
+        assert_eq!(codes(&twice), ["M0502"], "{value}");
+    }
+    assert_eq!(codes(&source("Scalar::add(x, x)", "")), ["M0501"]);
 }

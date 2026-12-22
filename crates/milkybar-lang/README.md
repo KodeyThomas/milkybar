@@ -2710,9 +2710,21 @@ Role bodies. `Protocol::setup` holds the items of all role bodies in the order t
 They are taken in declaration order. A `knows` whose owner has not yet bound the name
 holds back the rest of its role until the next pass, as in the legacy language. A
 pass without progress is a circular setup. `secret`, `public`, `nonce` and `knows` are
-words only before a name in a role; elsewhere they are ordinary names. `random(T)` is
-parsed as a draw where it is the complete initializer of a binding and is `L0464`
-anywhere else, unless the module declares a function `random`.
+words only before a name in a role; elsewhere they are ordinary names. Before a name inside
+an `if`, a `for` or a nested block, `secret`, `public` and `nonce` are `L0460` (K2).
+
+Draws. `random(T)` is parsed as a draw where it is the complete initializer of a binding,
+unless the module declares a function `random`. In a protocol it is `M0504` in a larger
+initializer, in an assertion and in an
+argument of a call to a declared function, at the site that K1 names. To type the rest of the
+program, the linker binds each such draw to a name that no source can spell, and reports
+`M0504` only if nothing else is wrong, because `secrecy` runs last (O5). The other codes of
+that stage are reported once the draws are in place. Anywhere else a draw
+is `L0464`. The other checks of K1 need the whole protocol and run on its
+[plan](../milkybar-proto/README.md#secrecy-of-messages). For them this crate accepts a `nonce`
+initialized without a draw, as `Declaration::Value`, and records `reveal A -> B: x;` in
+`Send::reveal`. Only the protocol of the root module is planned. One in an imported module is
+type-checked, but the messages it sends are judged only where it is the root.
 
 Groups. A `group` line (M21) loads `std/groups/ristretto255.mb` (`preview/group.rs`), and only
 in that protocol do `Scalar` and `Point` name its two types. `Scalar` is a `field`, so its

@@ -338,7 +338,12 @@ fn analyse(root: &str, loaded: Loaded) -> Result<(Program, Findings), (SourceMap
             let leaks = secrecy::check(&checked.audited()).into_iter();
             findings.extend(leaks.map(|d| (Stage::Secrecy, source_finding(d))));
             match Program::new(root, loaded.sources, checked) {
-                Ok(program) => Ok((program, findings)),
+                Ok(program) => {
+                    let warnings = program.plan().map_or(&[][..], |plan| &plan.warnings);
+                    let warnings = warnings.iter().cloned().map(source_finding);
+                    findings.extend(warnings.map(|finding| (Stage::Secrecy, finding)));
+                    Ok((program, findings))
+                }
                 Err(rejected) => {
                     let errors = rejected.diagnostics.into_iter();
                     findings.extend(errors.map(|d| {

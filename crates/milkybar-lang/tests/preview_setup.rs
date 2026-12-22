@@ -1,13 +1,16 @@
-use milkybar_lang::preview::{Checked, Declaration, SetupItem, check, draw_len};
-use milkybar_lang::{Diagnostic, codes};
+use milkybar_lang::preview::{
+    Action, BindingKind, Checked, Declaration, Local, SetupItem, check, draw_len,
+};
+use milkybar_lang::{Diagnostic, codes, module};
 use milkybar_source::Stage;
 
 const P257: &str = "116861031711507117942968879996637373555345612423250313509121155759695164604417
     by { 2^240: 5, 3^2: 5, 7349: 2 }";
 
 fn load(source: &str) -> Result<Checked, Vec<(Stage, Diagnostic)>> {
-    let loaded = check("main.mb", |path| {
-        (path == "main.mb").then(|| source.to_string())
+    let loaded = check("main.mb", |path| match path {
+        "main.mb" => Some(source.to_string()),
+        _ => module::std_file(path),
     });
     match &loaded.checked {
         Ok(_) => Ok(loaded.checked.unwrap()),
@@ -48,17 +51,17 @@ fn order(source: &str) -> Vec<Vec<String>> {
         .collect()
 }
 
-fn refused(source: &str, stage: Stage, code: &str, at: &str) {
+fn refused_at(source: &str, stage: Stage, code: &str, sites: &[&str]) {
     let errors = load(source).expect_err(source);
-    let [(found, error)] = errors.as_slice() else {
-        panic!("{source}: {errors:?}");
-    };
-    assert_eq!((*found, error.code), (stage, code), "{source}: {error:?}");
-    assert_eq!(
-        &source[error.span.start..error.span.end],
-        at,
-        "{source}: {error:?}"
-    );
+    let found: Vec<_> = (errors.iter())
+        .map(|(stage, d)| (*stage, d.code, &source[d.span.start..d.span.end]))
+        .collect();
+    let expected: Vec<_> = sites.iter().map(|at| (stage, code, *at)).collect();
+    assert_eq!(found, expected, "{source}: {errors:?}");
+}
+
+fn refused(source: &str, stage: Stage, code: &str, at: &str) {
+    refused_at(source, stage, code, &[at]);
 }
 
 fn roles(a: &str, b: &str) -> String {
@@ -197,21 +200,184 @@ fn a_circular_setup_is_refused_once() {
 }
 
 #[test]
-fn a_draw_is_the_complete_initializer_of_a_binding() {
-    let misplaced = |source: &str, at: &str| refused(source, Stage::Effects, codes::EFFECT, at);
-    let step = |stmt: &str| {
-        format!("protocol P {{ role A {{}} step s {{ A {{ let x = 1u8; {stmt} }} }} }}")
+fn c105_a_misplaced_draw_is_reported_at_the_site_k1_names() {
+    let group = |role: &str, step: &str, verify: &str| {
+        format!(
+            "const N: u64 = 4; type Tag = distinct [u8; N];
+             fn f(x: u8) -> u8 {{ return x; }}
+             fn zero(s: [u8; 4]) -> bool {{ return s[0] == 0; }}
+             protocol P {{ group G = Ristretto255;
+                role A {{ let x = 1u8; let b = [0u8; 4]; {role} }} role B {{}}
+                step s {{ A {{ let on = true; {step} }} A -> B: x; }} {verify} }}"
+        )
     };
-    misplaced(&roles("let x = random(u8) + 1;", ""), "random(u8)");
-    misplaced(&step("let y = random(u8) == x;"), "random(u8)");
-    misplaced(&roles("nonce n = 1u8;", ""), "1u8");
-    misplaced(&step("let y = x + random(x);"), "random(x)");
-    misplaced(&step("assert random(x) == x;"), "random(x)");
-    misplaced("fn f(x: u8) -> u8 { return random(x); }", "random(x)");
+    let misplaced = |source: &str, sites: &[&str]| {
+        refused_at(source, Stage::Secrecy, codes::RANDOM_PLACEMENT, sites);
+    };
+    for (stmt, sites) in [
+        ("let r = random(Scalar) + 1;", &["random(Scalar) + 1"][..]),
+        ("secret r = 2 * random(Scalar);", &["2 * random(Scalar)"]),
+        ("let y = x + random(u8);", &["x + random(u8)"]),
+        ("public y: bool = random(u8) == x;", &["random(u8) == x"]),
+        ("let y = !random(bool);", &["!random(bool)"]),
+        ("let y = (random(u8));", &["(random(u8))"]),
+        (
+            "let y = random(u8) + random(u8);",
+            &["random(u8) + random(u8)"],
+        ),
+        ("let R = random(Scalar) * G;", &["random(Scalar) * G"]),
+        ("let y = inv(random(Scalar));", &["inv(random(Scalar))"]),
+        ("let y = b == random([u8; 4]);", &["b == random([u8; 4])"]),
+        ("let y = random([u8; N]) == b;", &["random([u8; N]) == b"]),
+        ("let y = random([u8; 4])[0];", &["random([u8; 4])[0]"]),
+        ("let y = random(Tag) == Tag(b);", &["random(Tag) == Tag(b)"]),
+        ("let y = Tag(random([u8; 4]));", &["Tag(random([u8; 4]))"]),
+        ("nonce k = random(u8) + 1;", &["nonce k = random(u8) + 1;"]),
+        ("let y = f(random(u8));", &["random(u8)"]),
+        ("let y = 1 + f(x + random(u8));", &["random(u8)"]),
+        ("let y = zero(random([u8; 4]));", &["random([u8; 4])"]),
+        (
+            "let y = random(u16) == f(random(u8)) as u16;",
+            &["random(u16) == f(random(u8)) as u16", "random(u8)"],
+        ),
+        (
+            "let y = random(u8) + 1; let z = f(random(u8));",
+            &["random(u8) + 1", "random(u8)"],
+        ),
+    ] {
+        misplaced(&group(stmt, "", ""), sites);
+        misplaced(&group("", stmt, ""), sites);
+    }
     misplaced(
-        "test \"t\" { let x = 1u8; assert random(x) == x; }",
-        "random(x)",
+        &group("", "let mut y = random(u8) + 1;", ""),
+        &["random(u8) + 1"],
     );
+    for (cond, at) in [
+        ("random(u8) == x", "random(u8) == x"),
+        ("random(bool)", "random(bool)"),
+        ("b == random([u8; 4])", "b == random([u8; 4])"),
+        ("random(Scalar) == 1", "random(Scalar) == 1"),
+        ("f(random(u8)) == 1", "random(u8)"),
+    ] {
+        let assertion = format!("assert {cond};");
+        misplaced(&group("", &assertion, ""), &[at]);
+        for (open, close) in [("if on {", "}"), ("for i in 0..2 { { let z = i;", "} }")] {
+            let nested = format!("{open} {assertion} {close}");
+            misplaced(&group("", &nested, ""), &[at]);
+        }
+        misplaced(
+            &group("", "", &format!("verify A {{ {assertion} }}")),
+            &[at],
+        );
+    }
+    for (cond, at) in [
+        ("random(u8) == B.x", "random(u8) == B.x"),
+        ("A.b == random([u8; 4])", "A.b == random([u8; 4])"),
+        ("f(random(u8)) == A.x", "random(u8)"),
+    ] {
+        misplaced(
+            &group("", "", &format!("verify {{ assert {cond}; }}")),
+            &[at],
+        );
+    }
+    misplaced(&group("", "f(random(u8));", ""), &["random(u8)"]);
+    misplaced(
+        &group("", "if on { let y = f(random(u8)); }", ""),
+        &["random(u8)"],
+    );
+}
+
+#[test]
+fn an_earlier_error_hides_a_misplaced_draw() {
+    for (stmt, stage, code, at) in [
+        (
+            "let y = random(u8) + 1u16;",
+            Stage::Type,
+            codes::TYPE_MISMATCH,
+            "random(u8) + 1u16",
+        ),
+        (
+            "let y = random(u8) + 1; let z: u8 = true;",
+            Stage::Type,
+            codes::TYPE_MISMATCH,
+            "true",
+        ),
+        (
+            "let y = random([u16; 4])[0];",
+            Stage::Type,
+            codes::UNSUPPORTED,
+            "[u16; 4]",
+        ),
+        (
+            "let y = random(Missing) + 1;",
+            Stage::Resolve,
+            codes::UNKNOWN_NAME,
+            "Missing",
+        ),
+        (
+            "let y = random(u8) + z;",
+            Stage::Resolve,
+            codes::UNKNOWN_NAME,
+            "z",
+        ),
+    ] {
+        refused(&roles(stmt, ""), stage, code, at);
+    }
+}
+
+#[test]
+fn a_draw_outside_a_protocol_is_an_effect() {
+    let misplaced = |source: &str| refused(source, Stage::Effects, codes::EFFECT, "random(x)");
+    misplaced("fn f(x: u8) -> u8 { return random(x); }");
+    misplaced("fn f(x: u8) -> u8 { return x; } fn g(x: u8) -> u8 { return f(random(x)); }");
+    misplaced("test \"t\" { let x = 1u8; assert random(x) == x; }");
+}
+
+#[test]
+fn a_nonce_without_a_draw_reaches_the_checked_protocol() {
+    let source = "protocol P { role A { nonce k = 5u8; } step s { A { nonce n: u8 = k + 1; } } }";
+    let protocol = accepted(source).protocol.unwrap();
+    let kind = |declaration: &Declaration| match declaration {
+        Declaration::Value { kind, stmt, .. } => {
+            let span = stmt.span();
+            (*kind, source[span.start..span.end].to_string())
+        }
+        Declaration::Draw { .. } => panic!("{declaration:?}"),
+    };
+    let [SetupItem::Declare(k)] = protocol.role_items(0).collect::<Vec<_>>()[..] else {
+        panic!("{:?}", protocol.setup)
+    };
+    assert_eq!(kind(k), (BindingKind::Nonce, "nonce k = 5u8;".into()));
+    let [Action::Block(block)] = &protocol.steps[0].actions[..] else {
+        panic!("{:?}", protocol.steps)
+    };
+    let [Local::Declare(n)] = &block.body[..] else {
+        panic!("{:?}", block.body)
+    };
+    assert_eq!(kind(n), (BindingKind::Nonce, "nonce n: u8 = k + 1;".into()));
+    let source = roles("nonce k: u8 = true;", "");
+    refused(&source, Stage::Type, codes::TYPE_MISMATCH, "true");
+}
+
+#[test]
+fn c110_a_label_inside_a_statement_is_unsupported() {
+    let step = |body: &str| {
+        format!("protocol P {{ role A {{}} step s {{ A {{ let on = true; {body} }} }} }}")
+    };
+    for word in ["nonce", "secret", "public"] {
+        for body in [
+            format!("if on {{ {word} k = random(u8); }}"),
+            format!("if on {{ }} else {{ {word} k: u8 = 1; }}"),
+            format!("for i in 0..2 {{ {word} k = random(u8); }}"),
+            format!("{{ {word} k = random(u8); }}"),
+        ] {
+            let source = step(&body);
+            refused(&source, Stage::Parse, codes::UNSUPPORTED, word);
+        }
+    }
+    accepted(&step(
+        "if on { let mut nonce = 1u8; nonce = 2; let secret = nonce; assert secret == 2; }",
+    ));
 }
 
 #[test]
@@ -296,6 +462,9 @@ fn a_draw_inside_a_statement_is_refused() {
         "if true { let x = random(u8); }",
         "for i in 0..2 { let x = random(u8); }",
         "for i in 0..random(u8) { }",
+        "if random(u8) == 1 { }",
+        "{ let x = random(u8) + 1; }",
+        "random(u8);",
     ] {
         let source = format!("protocol P {{ role A {{}} step s {{ A {{ {body} }} }} }}");
         refused(&source, Stage::Effects, codes::EFFECT, "random(u8)");

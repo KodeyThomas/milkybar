@@ -133,20 +133,28 @@ fn a_binding_hides_the_label_of_an_outer_local_only_in_its_arm() {
 
 #[test]
 fn an_unreleased_subject_reaches_control_and_the_result() {
-    let (_, program) = program(
-        "fn f(e: E, s: u64) -> u64 { return match_012_u64(declassify(e, \"r\"), 0u64, s, 2u64); }",
-    );
-    let Some(Stmt::Return { value: Some(e), .. }) =
-        program.function("f").unwrap().body.stmts.last()
-    else {
-        panic!("a return");
+    let reach = |subject: &str, arm: &str| {
+        let (_, program) = program(&format!(
+            "fn hidden(x: u64) -> secret u64 {{ return x; }}
+            fn sealed(e: E) -> secret E {{ return e; }}
+            fn f(e: E, s: u64) -> u64 {{ return match_012_u64({subject}, 0u64, {arm}, 2u64); }}"
+        ));
+        let Some(Stmt::Return { value: Some(e), .. }) =
+            program.function("f").unwrap().body.stmts.last()
+        else {
+            panic!("a return");
+        };
+        Unreleased::new(&program).reach(e)
     };
-    let unreleased = Unreleased::new(&program);
-    let reach = |secret: &[&str]| unreleased.reach(e, secret.iter().map(|s| s.to_string()));
     let reached = |value, control| Reached { value, control };
-    assert_eq!(reach(&[]), reached(false, false));
-    assert_eq!(reach(&["s"]), reached(true, false));
-    assert_eq!(reach(&["e"]), reached(true, true));
+    assert_eq!(reach("e", "s"), reached(false, false));
+    assert_eq!(reach("e", "hidden(s)"), reached(true, false));
+    for subject in [
+        "sealed(e)",
+        "declassify(sealed(e), \"no release of a message\")",
+    ] {
+        assert_eq!(reach(subject, "s"), reached(true, true), "{subject}");
+    }
 }
 
 #[test]

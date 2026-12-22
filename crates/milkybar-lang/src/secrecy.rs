@@ -428,7 +428,9 @@ impl<N: Clone> Cx<'_, N> {
             | Expr::Bytes { .. }
             | Expr::Unit { .. } => Tree::Leaf(0),
             Expr::Const { ty, .. } => shape(self.prog, ty, Tree::Leaf(0)),
-            Expr::Local { name, .. } => self.env.get(name).cloned().unwrap_or(Tree::Leaf(0)),
+            Expr::Local { name, ty, .. } => {
+                (self.env.get(name).cloned()).unwrap_or_else(|| shape(self.prog, ty, Tree::Leaf(0)))
+            }
             Expr::Unary {
                 operand, ty, span, ..
             } => {
@@ -857,13 +859,13 @@ impl<'a> Unreleased<'a> {
         Self(Analysis::new(prog, true))
     }
 
-    /// The reach of the variables `secret` and of every secret that a label in a type declares.
-    pub fn reach(&self, e: &Expr, secret: impl IntoIterator<Item = String>) -> Reached {
-        let secret = secret.into_iter();
-        let env = secret.map(|name| (name, Tree::Leaf(SECRET))).collect();
+    /// The reach of every secret that a label in a type declares. A plain copy of a variable reads
+    /// none of its fields.
+    pub fn reach(&self, e: &Expr) -> Reached {
         let sum = Summary::new(Vec::new(), Tree::Leaf(0));
-        let mut cx = (self.0).cx(usize::MAX, pos(e.span()), SECRET, env, sum);
-        let value = cx.expr(e).flat() & SECRET != 0;
+        let mut cx = (self.0).cx(usize::MAX, pos(e.span()), SECRET, Env::new(), sum);
+        let copy = matches!(e, Expr::Local { .. });
+        let value = !copy && cx.expr(e).flat() & SECRET != 0;
         Reached {
             value,
             control: cx.sum.steered,
