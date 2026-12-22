@@ -219,6 +219,18 @@ fn an_event_list_is_validated_before_the_root_is_read() {
     for (flags, reason) in [
         ("--event-limit 3", "needs --events"),
         (
+            "--events jobs.events.json --tamper last",
+            "`--tamper` cannot be used with --events",
+        ),
+        (
+            "--events jobs.events.json --drop last",
+            "`--drop` cannot be used with --events",
+        ),
+        (
+            "--events jobs.events.json --trace",
+            "`--trace` cannot be used with --events",
+        ),
+        (
             "--events jobs.events.json --event-limit 0",
             "needs a positive integer",
         ),

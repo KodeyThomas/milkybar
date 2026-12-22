@@ -375,6 +375,137 @@ impl Encoding {
         }
     }
 
+    /// Another value of the same type for the value in `sent`, which differs from it in the first
+    /// component that has another value. None if the type has only one value.
+    pub fn tampered(&self, sent: &[u8]) -> Option<Vec<u8>> {
+        let mut wire = Vec::with_capacity(sent.len());
+        let mut rest = sent;
+        let changed = self.change(&mut rest, &mut wire)?;
+        wire.extend(rest);
+        changed.then_some(wire)
+    }
+
+    /// Whether [`Self::tampered`] has another value for every value of this type.
+    pub fn can_be_tampered(&self) -> bool {
+        self.tampered(&self.example()).is_some()
+    }
+
+    /// Moves a value from `sent` to `wire` up to the component that it changes. None if `sent` is
+    /// malformed there.
+    fn change(&self, sent: &mut &[u8], wire: &mut Vec<u8>) -> Option<bool> {
+        let start = wire.len();
+        match self {
+            Self::Bool => wire.push(u8::from(sent.split_off(..1)?[0] == 0)),
+            Self::Int(_) | Self::Wide(_) => {
+                wire.extend(sent.split_off(..self.len())?);
+                *wire.last_mut()? ^= 1;
+            }
+            Self::Bytes(len) => {
+                wire.extend(sent.split_off(..*len)?);
+                wire[start] ^= 1;
+            }
+            Self::Field { modulus, order } => {
+                let largest = modulus - &1.into();
+                wire.extend(plus_one(sent.split_off(..self.len())?, &largest, *order));
+            }
+            Self::Element(element) => {
+                let sent = sent.split_off(..self.len())?;
+                wire.extend(plus_one(sent, &element.largest_value(), ByteOrder::Big));
+            }
+            Self::Scalar(curve) => {
+                let group = group_id(*curve);
+                let scalar = Fq::from_canonical(group, sent.split_off(..self.len())?)?;
+                wire.extend((scalar + Fq::one(group)).to_bytes());
+            }
+            Self::Point(curve) => {
+                let group = group_id(*curve);
+                let generator = Elem::generator(group);
+                let next = Elem::decode(group, sent.split_off(..self.len())?)? + generator;
+                wire.extend(next.encode().or_else(|| (next + generator).encode())?);
+            }
+            Self::Array(elem, len) => {
+                if elem.len() > 0 {
+                    for _ in 0..*len {
+                        if elem.change(sent, wire)? {
+                            return Some(true);
+                        }
+                    }
+                }
+                return Some(false);
+            }
+            Self::Struct(fields) => {
+                for (_, field) in fields {
+                    if field.change(sent, wire)? {
+                        return Some(true);
+                    }
+                }
+                return Some(false);
+            }
+            Self::Enum(variants) => {
+                let index = sent.split_off(..INDEX_LEN)?;
+                wire.extend(index);
+                let (_, payload) = variants.get(position(index))?;
+                for part in payload {
+                    if part.change(sent, wire)? {
+                        return Some(true);
+                    }
+                }
+                if variants.len() == 1 {
+                    return Some(false);
+                }
+                let next = (position(index) + 1) % variants.len();
+                wire.truncate(start);
+                wire.extend((next as u32).to_be_bytes());
+                wire.extend(variants[next].1.iter().flat_map(Self::example));
+            }
+            Self::Vector(elem, capacity) => {
+                let count = sent.split_off(..COUNT_LEN)?;
+                wire.extend(count);
+                let count = position(count);
+                if elem.len() > 0 {
+                    for _ in 0..count {
+                        if elem.change(sent, wire)? {
+                            return Some(true);
+                        }
+                    }
+                }
+                if *capacity == 0 {
+                    return Some(false);
+                }
+                let count = count.checked_sub(1).unwrap_or(1);
+                wire.truncate(start);
+                wire.extend((count as u32).to_be_bytes());
+                wire.extend(elem.example().repeat(count));
+            }
+        }
+        Some(true)
+    }
+
+    /// The bytes of some value on the wire.
+    fn example(&self) -> Vec<u8> {
+        match self {
+            Self::Point(curve) => {
+                (Elem::generator(group_id(*curve)).encode()).expect("a generator has an encoding")
+            }
+            Self::Array(elem, len) => elem.example().repeat(*len),
+            Self::Struct(fields) => (fields.iter())
+                .flat_map(|(_, field)| field.example())
+                .collect(),
+            Self::Enum(variants) => (variants[0].1.iter())
+                .fold(vec![0; INDEX_LEN], |wire, part| {
+                    [wire, part.example()].concat()
+                }),
+            Self::Vector(..) => vec![0; COUNT_LEN],
+            Self::Bool
+            | Self::Int(_)
+            | Self::Wide(_)
+            | Self::Field { .. }
+            | Self::Element(_)
+            | Self::Scalar(_)
+            | Self::Bytes(_) => vec![0; self.len()],
+        }
+    }
+
     /// The first malformed component of a delivery, as its path below the message.
     pub fn defect(&self, delivered: &[u8]) -> Option<(String, Defect)> {
         let found = delivered.len();
@@ -464,6 +595,25 @@ impl Encoding {
             }
         }
     }
+}
+
+/// The value after this one, or 0 after the largest.
+fn plus_one(value: &[u8], largest: &Integer, order: ByteOrder) -> Vec<u8> {
+    let mut bytes = value.to_vec();
+    if order == ByteOrder::Little {
+        bytes.reverse();
+    }
+    let value = Integer::from_be_bytes(&bytes);
+    let next = if value < *largest {
+        &value + &1.into()
+    } else {
+        Integer::ZERO
+    };
+    bytes = next.to_be_bytes(bytes.len());
+    if order == ByteOrder::Little {
+        bytes.reverse();
+    }
+    bytes
 }
 
 fn group_id(curve: Curve) -> GroupId {
@@ -663,6 +813,54 @@ mod tests {
         ] {
             let encoding = Encoding::parse(text, Some(Curve::Ristretto255)).expect(text);
             assert_eq!(encoding.to_string(), text);
+        }
+    }
+
+    #[test]
+    fn a_tampered_value_is_another_value_of_its_type() {
+        for (text, sent, tampered) in [
+            ("bool-u8", &[1][..], &[0][..]),
+            ("u8", &[7], &[6]),
+            ("u16-be", &[1, 0], &[1, 1]),
+            ("i16-be", &[0xff, 0xff], &[0xff, 0xfe]),
+            ("bytes3", &[4, 5, 6], &[5, 5, 6]),
+            ("field-0x11-be", &[3], &[4]),
+            ("field-0x11-be", &[16], &[0]),
+            ("field-0xd01-le", &[0xff, 1], &[0, 2]),
+            ("residue-0xc-be", &[11], &[0]),
+            ("binary-0x11b-be", &[254], &[255]),
+            ("binary-0x11b-be", &[255], &[0]),
+            ("[u8; 3]", &[1, 2, 3], &[0, 2, 3]),
+            ("{none: {}, on: bool-u8, id: u8}", &[0, 9], &[1, 9]),
+            ("enum(A: u8, B)", &[0, 0, 0, 0, 5], &[0, 0, 0, 0, 4]),
+            ("enum(A: u8, B)", &[0, 0, 0, 1], &[0, 0, 0, 0, 0]),
+            ("enum(A, B: {})", &[0, 0, 0, 0], &[0, 0, 0, 1]),
+            ("vec(u8; 2)", &[0, 0, 0, 0], &[0, 0, 0, 1, 0]),
+            ("vec(u8; 2)", &[0, 0, 0, 2, 8, 9], &[0, 0, 0, 2, 9, 9]),
+            ("vec({}; 2)", &[0, 0, 0, 2], &[0, 0, 0, 1]),
+        ] {
+            let encoding = Encoding::parse(text, None).expect(text);
+            assert_eq!(encoding.defect(sent), None, "{text}");
+            assert_eq!(encoding.tampered(sent).as_deref(), Some(tampered), "{text}");
+            assert_eq!(encoding.defect(tampered), None, "{text}");
+            assert!(encoding.can_be_tampered(), "{text}");
+        }
+        for curve in [Curve::Ristretto255, Curve::Secp256k1] {
+            let minus_generator =
+                Elem::identity(group_id(curve)) - Elem::generator(group_id(curve));
+            let point = Encoding::Point(curve);
+            for sent in [point.example(), minus_generator.encode().unwrap()] {
+                let tampered = point.tampered(&sent).expect("another point");
+                assert_ne!(tampered, sent);
+                assert_eq!(point.defect(&tampered), None);
+            }
+            let scalar = Encoding::Scalar(curve);
+            let one = scalar.tampered(&scalar.example()).unwrap();
+            assert_eq!(one, Fq::one(group_id(curve)).to_bytes());
+        }
+        for text in ["{}", "[u8; 0]", "enum(Only: {})", "vec(u8; 0)", "[{}; 2]"] {
+            let encoding = Encoding::parse(text, None).expect(text);
+            assert!(!encoding.can_be_tampered(), "{text}");
         }
     }
 

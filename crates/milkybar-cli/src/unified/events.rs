@@ -118,7 +118,7 @@ impl Runnable<'_> {
             Some(bytes)
         };
         let mut execute = |symbol: &str, args: &[&[u8]]| {
-            call(&self.entries, symbol, args, profile).map_err(|cause| match cause {
+            call(&self.entries, symbol, args, profile, &mut 0).map_err(|cause| match cause {
                 Cause::Rejected { .. } => Halt::Rejected(cause),
                 Cause::Stopped { ref outcome, .. } if is_exhausted(outcome) => {
                     Halt::Exhausted(cause)
