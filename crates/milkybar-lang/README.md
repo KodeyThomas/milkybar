@@ -322,8 +322,9 @@ type with a built-in `==`; a call of `equal` on one is that `==`.
 
 **Opaque structures.** Only the module that declares one constructs it or uses its fields
 (L0445). It has no message encoding, no entry layout and no sampled inputs, and neither has a type
-that holds one. The exception is the `Residue<M>` of `std/residue.mb`, which a message may hold
-(`preview/residue.rs`). M25 gives it an encoding of its own. An opaque structure has `==` only through an implementation of `Equal`. `Checked::with_items` skips
+that holds one. The exceptions are the `Residue<M>` of `std/residue.mb` and the `Binary<F>` of
+`std/binary.mb`, which a message may hold (`preview/element.rs`). M25 encodes each as the integer that its
+one field stores. An opaque structure has `==` only through an implementation of `Equal`. `Checked::with_items` skips
 these rules, because the generated entries store and load the fields of checked programs.
 
 **Operators** (`check/operator.rs`, M16). An operator on a parameter or a declared type becomes calls of the
