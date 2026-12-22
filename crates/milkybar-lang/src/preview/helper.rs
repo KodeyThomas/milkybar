@@ -1067,7 +1067,7 @@ fn summaries(
     }
     let used: BTreeSet<_> = found.values().flat_map(Summary::fields).collect();
     for name in used {
-        if let Some(Some(Field { ty: None, span })) = bindings.get(name) {
+        if let Some(Some(Field { ty: None, span, .. })) = bindings.get(name) {
             let message = format!(
                 "a helper that uses `{name}`, which is declared without its type, is not supported in the Preview subset"
             );
