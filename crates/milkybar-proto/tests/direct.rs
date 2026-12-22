@@ -469,6 +469,7 @@ const SHAPES: &str = "field F = 251;
 struct Pair { n: i16, on: bool }
 const LEAST: i16 = -3;
 fn small(x: u64) -> bool { assert x < 100; return true; }
+fn text() -> bytes { return b\"ab\"; }
 protocol P {
     role A { secret k: u64 = 7; public p = Pair { n: LEAST, on: true }; let f: F = 250; }
     role B { secret k: u64 = 7; knows A.p; let xs: [u16; 2] = [1, 513]; let f: F = 1; }
@@ -479,6 +480,7 @@ protocol P {
         assert A.k == B.k;
         assert small(A.x) && B.p.n == LEAST && A.p.on;
         assert B.xs[1] == 513 && A.f + B.f == 0;
+        assert text()[A.x - 9] == 97 && len(text()[1..2] + text()) == 3;
     }
 }";
 
@@ -497,6 +499,11 @@ fn a_global_check_reads_every_type_and_secrets_on_both_engines() {
     for (from, to, site) in [
         ("A.k == B.k", "A.k != B.k", "assert A.k != B.k"),
         ("small(A.x)", "small(A.x * 20)", "assert x < 100"),
+        (
+            "text()[A.x - 9] == 97",
+            "text()[A.x - 8] == 97",
+            "assert text()[A.x - 8] == 97 && len(text()[1..2] + text()) == 3",
+        ),
         (
             "A.f + B.f == 0",
             "A.f == B.f",

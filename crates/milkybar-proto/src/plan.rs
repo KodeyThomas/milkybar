@@ -8,7 +8,7 @@ mod walk;
 
 use milkybar_lang::ir::{self, BinOp, Expr, Place, Stmt, UnOp, expr_type};
 use milkybar_lang::preview::{self, BindingKind, Checked, Declaration, Protocol, SetupItem};
-use milkybar_lang::{Diagnostic, SourceMap, Span, Type, codes, pretty_type};
+use milkybar_lang::{Bits, Diagnostic, SourceMap, Span, Type, codes, pretty_type};
 
 use crate::{EntryKind, Origin, Ty};
 pub use direct::{Direct, Repr, Site};
@@ -120,12 +120,32 @@ struct Arranged {
     origins: Vec<Origin>,
 }
 
+#[derive(PartialEq)]
+enum Held {
+    Fixed(Repr),
+    Buffer,
+}
+
+impl Held {
+    fn of(program: &ir::Program, ty: &Type, span: Span) -> Result<Self, Diagnostic> {
+        if *ty == Type::Bytes {
+            Ok(Self::Buffer)
+        } else {
+            repr(program, ty, span).map(Self::Fixed)
+        }
+    }
+}
+
 fn walk(
     e: &Expr,
     visit: &mut impl FnMut(&Expr) -> Result<(), Diagnostic>,
 ) -> Result<(), Diagnostic> {
     match e {
-        Expr::Bool { .. } | Expr::Int { .. } | Expr::Local { .. } | Expr::Const { .. } => {}
+        Expr::Bool { .. }
+        | Expr::Int { .. }
+        | Expr::Bytes { .. }
+        | Expr::Local { .. }
+        | Expr::Const { .. } => {}
         Expr::Unary { operand: e, .. }
         | Expr::Cast { value: e, .. }
         | Expr::Field { base: e, .. }
@@ -139,6 +159,11 @@ fn walk(
         } => {
             walk(lhs, visit)?;
             walk(rhs, visit)?;
+        }
+        Expr::Slice { target, lo, hi, .. } => {
+            for part in [target, lo, hi] {
+                walk(part, visit)?;
+            }
         }
         Expr::Call { args: values, .. }
         | Expr::Builtin { args: values, .. }
@@ -599,7 +624,8 @@ impl Check<'_> {
                 span,
                 ..
             } => {
-                if repr(program, ty, *span)? != repr(program, &expr_type(value), value.span())? {
+                let declared = Held::of(program, ty, *span)?;
+                if declared != Held::of(program, &expr_type(value), value.span())? {
                     return invalid(format!("`{name}` changes type"), *span);
                 }
                 true
@@ -619,7 +645,7 @@ impl Check<'_> {
                 if !mutable {
                     return invalid(format!("`{name}` is not mutable"), *span);
                 }
-                let assigned = repr(program, &expr_type(value), value.span())?;
+                let assigned = Held::of(program, &expr_type(value), value.span())?;
                 self.place(reader, place, locals, *span)? == Some(assigned)
             }
             Stmt::Call(e) => matches!(e, Expr::Call { .. }),
@@ -650,15 +676,17 @@ impl Check<'_> {
         place: &Place,
         locals: &[Local<'_>],
         span: Span,
-    ) -> Result<Option<Repr>, Diagnostic> {
+    ) -> Result<Option<Held>, Diagnostic> {
         let program = &self.checked.program;
         Ok(match place {
             Place::Local { name } => Some(match local(locals, name) {
-                Some(local) => repr(program, local.ty, span)?,
-                None => self.plan.reprs[self.binding(reader, name, span)?].clone(),
+                Some(local) => Held::of(program, local.ty, span)?,
+                None => Held::Fixed(self.plan.reprs[self.binding(reader, name, span)?].clone()),
             }),
-            Place::Index { base, index } => match self.place(reader, base, locals, span)? {
-                Some(Repr::Array(elem, _)) if expr_type(index).is_unsigned() => Some(*elem),
+            Place::Index { index, .. } if !expr_type(index).is_unsigned() => None,
+            Place::Index { base, .. } => match self.place(reader, base, locals, span)? {
+                Some(Held::Fixed(Repr::Array(elem, _))) => Some(Held::Fixed(*elem)),
+                Some(Held::Buffer) => Some(Held::Fixed(Repr::Uint(Bits::B8))),
                 _ => None,
             },
             Place::Field {
@@ -666,12 +694,12 @@ impl Check<'_> {
                 field,
                 field_name,
             } => match self.place(reader, base, locals, span)? {
-                Some(Repr::Struct { mut fields, .. })
+                Some(Held::Fixed(Repr::Struct { mut fields, .. }))
                     if fields
                         .get(*field)
                         .is_some_and(|(name, _)| name == field_name) =>
                 {
-                    Some(fields.swap_remove(*field).1)
+                    Some(Held::Fixed(fields.swap_remove(*field).1))
                 }
                 _ => None,
             },
@@ -731,6 +759,7 @@ impl Check<'_> {
                     BinOp::Add | BinOp::Sub | BinOp::Mul | BinOp::Div if l.is_field() => {
                         l == r && *ty == l
                     }
+                    BinOp::Add if l == Type::Bytes => l == r && *ty == l,
                     _ => l == r && l.is_int() && *ty == l,
                 }
             }
@@ -753,9 +782,20 @@ impl Check<'_> {
                 base, index, ty, ..
             } => {
                 expr_type(index).is_unsigned()
-                    && matches!(expr_type(base), Type::Array(elem, _) if *elem == *ty)
+                    && match expr_type(base) {
+                        Type::Array(elem, _) => *elem == *ty,
+                        Type::Bytes => *ty == Type::U(Bits::B8),
+                        _ => false,
+                    }
             }
-            Expr::Len { target, .. } => matches!(expr_type(target), Type::Array(..)),
+            Expr::Slice { target, lo, hi, .. } => {
+                expr_type(target) == Type::Bytes
+                    && expr_type(lo).is_unsigned()
+                    && expr_type(hi).is_unsigned()
+            }
+            Expr::Len { target, .. } => {
+                matches!(expr_type(target), Type::Array(..) | Type::Bytes)
+            }
             Expr::ArrayLit {
                 elements,
                 elem_ty,
@@ -794,7 +834,7 @@ impl Check<'_> {
             Expr::Builtin {
                 builtin, args, ty, ..
             } => builtin::is_typed(program, *builtin, args, ty),
-            Expr::Bool { .. } => true,
+            Expr::Bool { .. } | Expr::Bytes { .. } => true,
             _ => false,
         };
         if typed {

@@ -2,6 +2,7 @@ lib/lang/chacha20_poly1305.mb: chacha20: block function (RFC 8439 2.3.2): 271592
 lib/lang/chacha20_poly1305.mb: poly1305: RFC 8439 2.5.2: 19738
 lib/lang/chacha20_poly1305.mb: chacha20_poly1305: RFC 8439 2.8.2: 3203524
 lib/lang/chacha20_poly1305.mb: chacha20_poly1305: lengths across block boundaries: 12104024
+lib/lang/collections/count.mb: count_true: none to all of four flags: 2257
 lib/lang/dhkem_x25519_hkdf_sha256.mb: dhkem_x25519_hkdf_sha256: RFC 9180 A.1.1 keys: 843395
 lib/lang/dhkem_x25519_hkdf_sha256.mb: dhkem_x25519_hkdf_sha256: RFC 9180 A.1.1 encapsulation: 1398134
 lib/lang/dhkem_x25519_hkdf_sha256.mb: dhkem_x25519_hkdf_sha256: RFC 9180 A.1.1 decapsulation: 1398134

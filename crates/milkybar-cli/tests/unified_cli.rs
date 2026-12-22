@@ -322,8 +322,8 @@ fn c08_a_false_rule_fails_the_test_and_the_verification_separately() {
 
 #[test]
 fn an_unsupported_type_is_reported_with_the_errors_it_causes() {
-    let ws = Workspace::new("bytes");
-    ws.change("approval.mb", "enabled: bool", "enabled: bytes");
+    let ws = Workspace::new("unsupported");
+    ws.change("approval.mb", "enabled: bool", "enabled: [(); 1]");
     let stream = ws.stream("check approval.mb --unified");
     let codes: Vec<_> = stream.sites().iter().map(|s| (s.0, s.1, s.2)).collect();
     assert_eq!(codes[0], ("type", "L0460", 1));
@@ -860,6 +860,79 @@ protocol P {
     assert_eq!(ws.passes("run o/P --unified"), transcript);
 }
 
+const QUORUM: &str = "protocol Quorum
+  [vote] Board -> Clerk send votes: 01000101
+  [vote] Clerk -> Board send passed: 01
+  verify Board: PASS
+  verify Clerk: PASS
+";
+
+#[test]
+fn a_role_and_a_test_share_a_packaged_or_a_local_module() {
+    let ws = Workspace::new("packaged");
+    let packaged = example("quorum.mb");
+    let library = repo_root().join("lib/lang/collections/count.mb");
+    fs::create_dir(ws.0.join("collections")).unwrap();
+    ws.write(
+        "collections/count.mb",
+        &fs::read_to_string(library).unwrap(),
+    );
+    ws.write("quorum.mb", &packaged);
+    ws.write("local.mb", &packaged.replace("\"std/", "\""));
+
+    for engine in ["", " --interpreter"] {
+        let tested = ws.passes(&format!("test quorum.mb --unified{engine}"));
+        assert!(tested.starts_with("ok: three of four votes approve ("));
+        assert!(tested.ends_with("\nsummary: 1 test(s) passed, 0 failed\n"));
+        let local = ws.passes(&format!("test local.mb --unified{engine}"));
+        assert_eq!(local, tested);
+        let own = ws.passes(&format!("test collections/count.mb --unified{engine}"));
+        assert!(own.starts_with("ok: count_true: none to all of four flags ("));
+    }
+    for (root, out) in [("quorum.mb", "packaged"), ("local.mb", "near")] {
+        ws.passes(&format!("check {root} --unified --all"));
+        assert_eq!(ws.passes(&format!("run {root} --unified")), QUORUM);
+        ws.passes(&format!("build {root} --unified --out {out}"));
+        assert_eq!(ws.passes(&format!("run {out}/Quorum --unified")), QUORUM);
+    }
+}
+
+#[test]
+fn a_local_file_never_replaces_a_packaged_module() {
+    let ws = Workspace::new("conflicting");
+    let packaged = example("quorum.mb");
+    for dir in ["collections", "std/collections"] {
+        fs::create_dir_all(ws.0.join(dir)).unwrap();
+        ws.write(
+            &format!("{dir}/count.mb"),
+            "pub fn count_true(flags: [bool; 4]) -> u64 { return 0; }\n",
+        );
+    }
+    ws.write("quorum.mb", &packaged);
+    ws.passes("test quorum.mb --unified");
+    assert_eq!(ws.passes("run quorum.mb --unified"), QUORUM);
+
+    for (root, prefix) in [("near.mb", "\""), ("nested.mb", "\"./std/")] {
+        ws.write(root, &packaged.replace("\"std/", prefix));
+        let stream = ws.stream(&format!("test {root} --unified"));
+        assert_eq!(stream.sites()[0], ("test", "V0002", 23, 5), "{root}");
+        let stream = ws.stream(&format!("run {root} --unified"));
+        let failed = [("execute", "V0002", 19, 20), ("execute", "V0002", 18, 20)];
+        assert_eq!(stream.sites(), failed, "{root}");
+    }
+
+    ws.write(
+        "std/collections/extra.mb",
+        "pub fn f() -> u8 { return 1; }\n",
+    );
+    ws.write(
+        "missing.mb",
+        "import \"std/collections/extra.mb\" as extra;\ntest \"t\" { assert extra::f() == 1; }\n",
+    );
+    let stream = ws.stream("test missing.mb --unified");
+    assert_eq!(stream.sites(), [("resolve", "L0440", 1, 1)]);
+}
+
 #[test]
 fn a_property_over_a_field_is_unchecked() {
     let ws = Workspace::new("field-property");
@@ -875,6 +948,66 @@ fn a_property_over_a_field_is_unchecked() {
     let stream = ws.stream("test p.mb --unified --interpreter");
     assert_eq!(stream.status("property"), "unsupported");
     let message = "property `zero` is unchecked: inputs like `x: F` cannot be enumerated";
+    assert_eq!(stream.diagnostics[0].message, message);
+}
+
+#[test]
+fn a_buffer_runs_out_of_bounds_and_memory_at_its_own_site() {
+    let ws = Workspace::new("buffers");
+    ws.write(
+        "b.mb",
+        "const NAME: bytes = b\"milky\";
+fn doubled(b: bytes, n: u64) -> bytes {
+    let mut out = b;
+    for i in 0..n { out = out + out; }
+    return out;
+}
+test \"grows\" { assert len(doubled(NAME, 3)) == 40 && doubled(NAME, 1)[5..10] == NAME; }
+test \"slice\" { assert NAME[1..6] == NAME; }
+test \"index\" { assert NAME[5] == 0; }
+test \"memory\" { assert len(doubled(NAME, 40)) == 0; }
+",
+    );
+    for engine in ["", " --interpreter"] {
+        let stream = ws.stream(&format!("test b.mb --unified{engine}"));
+        let sites = stream.sites();
+        let bounds = [("test", "V0001", 8, 23), ("test", "V0001", 9, 23)];
+        assert_eq!(sites[..2], bounds, "{engine}");
+        let [(_, code, line, _)] = sites[2..] else {
+            panic!("{engine}: {sites:?}");
+        };
+        assert_eq!((code, line), ("V0001", 4), "{engine}");
+    }
+}
+
+#[test]
+fn a_buffer_has_no_entry_layout() {
+    let ws = Workspace::new("buffer-entry");
+    ws.write("b.mb", "pub fn whole(b: bytes) -> bytes { return b; }\n");
+    ws.passes("check b.mb --unified");
+    for command in [
+        "check b.mb --unified --all",
+        "build b.mb --unified --entry whole --out o",
+    ] {
+        let stream = ws.stream(command);
+        assert_eq!(stream.status("lower"), "unsupported", "{command}");
+        let messages: Vec<_> = (stream.diagnostics.iter())
+            .map(|d| d.message.as_str())
+            .collect();
+        assert_eq!(
+            messages,
+            [
+                "unsupported entry parameter `b`: a `bytes` has no fixed length",
+                "unsupported entry result: a `bytes` has no fixed length",
+            ],
+            "{command}"
+        );
+    }
+    assert!(!ws.0.join("o").exists());
+    ws.write("p.mb", "property p(b: bytes) { assert b == b; }\n");
+    let stream = ws.stream("test p.mb --unified --interpreter");
+    assert_eq!(stream.status("property"), "unsupported");
+    let message = "property `p` is unchecked: inputs like `b: bytes` cannot be enumerated";
     assert_eq!(stream.diagnostics[0].message, message);
 }
 

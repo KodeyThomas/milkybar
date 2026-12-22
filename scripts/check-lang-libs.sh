@@ -397,13 +397,15 @@ fi
 # WS14 M5: every library must pass `lang check --secrecy`, which fails on any secrecy diagnostic.
 secrecy_libs=0
 secrecy_failed=0
-for lib in lib/lang/*.mb; do
-    name=$(basename "$lib" .mb)
+for lib in $(find lib/lang -name '*.mb' | sort); do
+    name=${lib#lib/lang/}
+    name=${name%.mb}
+    log="$out/secrecy-${name//\//_}.out"
     secrecy_libs=$((secrecy_libs + 1))
-    if ! "$bin" lang check "$lib" --secrecy >"$out/secrecy-$name.out" 2>&1; then
+    if ! "$bin" lang check "$lib" --secrecy >"$log" 2>&1; then
         secrecy_failed=$((secrecy_failed + 1))
         echo "lang-libs: secrecy $name failed:"
-        sed 's/^/    /' "$out/secrecy-$name.out" | head -20
+        sed 's/^/    /' "$log" | head -20
     fi
 done
 tool_failures=$((tool_failures + secrecy_failed))

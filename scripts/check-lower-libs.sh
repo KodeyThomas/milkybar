@@ -70,8 +70,8 @@ root_labels=(
     "Sig-bip340:mbs_bip340.mb"
 )
 labelled_files=$(printf '%s\n' "${root_labels[@]}" | cut -d: -f2)
-for lib in lib/lang/*.mb; do
-    if ! grep -qx "$(basename "$lib")" <<<"$labelled_files"; then
+for lib in $(find lib/lang -name '*.mb' | sort); do
+    if ! grep -qx "${lib#lib/lang/}" <<<"$labelled_files"; then
         check "$lib" "$lib"
     fi
 done
@@ -109,7 +109,7 @@ while IFS=: read -r file _ signature; do
         echo "FAIL ct $name ($file): no wrapper with its \`secret\` parameters in check-lower-libs.sh"
         failures=$((failures + 1))
     fi
-done < <(grep -nE '^fn [a-z_0-9]+\(.*: secret ' lib/lang/*.mb)
+done < <(grep -rnE --include='*.mb' '^fn [a-z_0-9]+\(.*: secret ' lib/lang)
 while IFS='|' read -r flags wrapper; do
     entry=$(sed -E 's/.*fn (ct_[a-z_0-9]+)\(.*/\1/' <<<"$wrapper")
     printf '%s\n' "$wrapper" >"$work/$entry.mb"

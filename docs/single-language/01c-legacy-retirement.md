@@ -20,13 +20,13 @@ A family is one or two reviewable changes. They are listed in the recommended or
 
 ### Modules
 
-The implementation checker, interpreter and lowering already handle everything here. The work is to parse these forms in a unified file and to resolve them across imports. Statements, Labels and Builtins have landed.
+The implementation checker, interpreter and lowering already handle everything here. The work is to parse these forms in a unified file and to resolve them across imports. All five families have landed.
 
 | Family | Adds | Needs | Main risk | Rules |
 |---|---|---|---|---|
 | Types | Integers, arrays, structures and fields. This is P11. | — | See P11 | T1–T4, X1–X6, R6 |
 | Statements | `const`, `table`, `let mut`, assignment, `if`, `for`, functions without a result | Types | Early `return` and scoping differ from the current single-`return` body | G3, X4–X6, E1 |
-| Buffers | `bytes`, `b"..."`, slices, `len`, joining | Statements | Confusing `bytes` with `[u8; N]` | T2, L3, L4, X2, X10–X12 |
+| Buffers | `bytes`, `b"..."`, slices, `len`, joining | Statements | Confusing `bytes` with `[u8; N]`. A byte literal without an expected type is a `Bytes<N>`, which is refused until Bytes lands. A role can compute with a buffer inside a block, but not bind or send one. | T2, L3, L4, X2, X10–X12 |
 | Labels | `secret` and `public` types, `declassify` | Statements | A dropped label hides a leak. A role cannot write a label in a type or a `declassify`. It can bind, but not send, a value with a label from a function or a structure. | E3, E9–E12 |
 | Builtins | The compiler's own functions, such as `checked_add` and `select` | Types | A user function shadowing one. A role cannot bind a `Checked<T>`. `F::new` and `F::value` are refused until a later family needs them. | X7–X9, M22 |
 
@@ -82,15 +82,15 @@ MILKYBAR_BLESS=1 cargo test --release --locked -p milkybar-cli --test legacy_fam
 
 <!-- figures: begin -->
 
-177 protocol roots (135 accepted, 42 rejected on purpose) and 20 modules.
+177 protocol roots (135 accepted, 42 rejected on purpose) and 0 modules.
 
 | Family | Protocols that need it | Unlocked in order | Modules that need it | Unlocked in order |
 |---|---:|---:|---:|---:|
-| Types | 0 | 0 | 20 | 0 |
-| Statements | 0 | 0 | 20 | 0 |
-| Buffers | 0 | 0 | 20 | 7 |
-| Labels | 0 | 0 | 12 | 7 |
-| Builtins | 0 | 0 | 6 | 6 |
+| Types | 0 | 0 | 0 | 0 |
+| Statements | 0 | 0 | 0 | 0 |
+| Buffers | 0 | 0 | 0 | 0 |
+| Labels | 0 | 0 | 0 | 0 |
+| Builtins | 0 | 0 | 0 | 0 |
 | Setup | 177 | 0 | 0 | 0 |
 | Group | 174 | 0 | 0 | 0 |
 | Secrecy | 175 | 6 | 0 | 0 |
@@ -110,10 +110,6 @@ MILKYBAR_BLESS=1 cargo test --release --locked -p milkybar-cli --test legacy_fam
 
 | Families | Roots |
 |---|---|
-| Types, Statements, Buffers | `lib/lang/`: hkdf_sha256, hmac_sha256, keccak, mb_wire, ristretto255, sha256, sha512 |
-| Types, Statements, Buffers, Labels | `lib/lang/`: bip340, chacha20_poly1305, dhkem_x25519_hkdf_sha256, ecdh_secp256k1, ecdsa_secp256k1, mbs_bip340, mbs_ed25519 |
-| Types, Statements, Buffers, Labels, Builtins | `lib/lang/`: ed25519, ed25519_sig, mb_secp256k1, secp256k1, x25519 |
-| Types, Statements, Buffers, Builtins | `lib/lang/`: mb_ristretto255 |
 | Setup, Group, Secrecy | `examples/`: bad_ecdh_leak, bad_mask_cancel, bad_nonce_reuse, bad_secret_leak, bad_unknown_var, schnorr |
 | Setup, Group, Secrecy, Goals, Scan | `examples/checks/`: paired_echo<br>`examples/corpus/`: blind_otp_secure, blinding_inv, chaum_pedersen, elgamal_exchange, linear_secret_relation_leak, multiple_generators_distinct, nonce_bias_two_equations, nonce_fixed_zero, nonce_reuse, nonce_reuse_cross_session_role, okamoto, pedersen_commitment_rerandomize, pedersen_hiding, pedersen_opening, prod3_leak, product_row_single, product_rows_unknown_factor, ratio_composite_divisor, schnorr_interactive, trap_nonce_point_reuse, trap_point_dlog, trap_two_fresh_nonces, vacuous_corrupt_goal<br>`examples/docs/`: chaum_pedersen, elgamal_exchange, pedersen_hiding, pedersen_opening<br>`examples/goals/`: bad_ecdh_leak, bad_mask_cancel, bad_nonce_reuse, schnorr, unbound_echo, unsound_no_challenge<br>`examples/heldout/`: p01_inv_mask, p02_product, p03_related_nonce, p05_shares, p08_point_secret_scalar_mult, p09_cross_session_nonce, p10_inv_eq, p11_square, q01_inv_plus, q02_inv_sum, q06_point_secret, q08_xor_like, q09_point_dl, r01_public_dh_tag, r03_linear_tag, r04_point_tag, r05_mult_tag, r06_inv_tag |
 | Setup, Secrecy, Goals, Scan, Bytes | `examples/bytes/`: halves, short_nonce |
@@ -165,7 +161,9 @@ While the old parser exists, the first part has an exact test. A converted root 
 
 Splitting the sends leaves the output of `run` and `scan` unchanged on every example that has such a send.
 
-No legacy root has been converted. Every protocol needs a family besides Setup. The modules that need only Types and Statements already check under `--unified` and still have to move. Until then, `unified_roots.rs` in `milkybar-cli` converts every root in memory. The unified frontend must accept it, reject it with a paired code, or lack a family that the root needs. A small protocol for each family shows whether the frontend has it, so no root stays skipped after its families land. For an accepted root the test compares entries, deliveries and draws, and the [engine input](#scan) once that exists.
+Every module in `lib/lang` and `examples/lang` is converted in place. The text is valid in both languages, because generated code and the `lang` commands still read it with the old parser. [`preview_library.rs`](../../crates/milkybar-lang/tests/preview_library.rs) requires the same typed program from both frontends. The only changes were `let x: bytes = b"..";` where the type was left out, and another name for a local called `pub`.
+
+No protocol root has been converted, since each one needs a family besides Setup. Until then, `unified_roots.rs` in `milkybar-cli` converts every root in memory. The unified frontend must accept it, reject it with a paired code, or lack a family that the root needs. A small protocol for each family shows whether the frontend has it, so no root stays skipped after its families land. For an accepted root the test compares entries, deliveries and draws, and the [engine input](#scan) once that exists.
 
 The first change that converts a root in place adds the full check, as a test in `milkybar-cli`:
 

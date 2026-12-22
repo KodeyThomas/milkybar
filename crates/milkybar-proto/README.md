@@ -345,7 +345,10 @@ receiver computes; the canonical check is the checker's own `F::from_be_bytes` o
 with `$reinterpret`, a built-in whose name no source can spell: `as` would trap on a
 negative value, and a secret in a role's state may reach no trap. A role cannot bind a
 `Checked<T>`, which has no message layout, but
-its expressions can read `.ok` and `.v` of one, and call every built-in. A value has at most 4,096 parts, counting each array element type once, and
+its expressions can read `.ok` and `.v` of one, and call every built-in. A `bytes` has no
+layout either: an expression or a local of a nested block can hold one, a binding cannot. An
+index into a buffer and a slice count as possible traps in `Flow`, even with constant bounds,
+because the length is known only at run time. A value has at most 4,096 parts, counting each array element type once, and
 takes at most `u32::MAX` bytes; the VM's own limits are lower and are reported when
 lowering. `Ty` only gives the storage of such a value (`Bytes(n)` for anything but
 `bool`), because the layouts are shared with the generator, which has none of these

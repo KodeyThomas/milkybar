@@ -214,18 +214,6 @@ fn shape(prog: &Program, ty: &Type, t: Tree) -> Tree {
     }
 }
 
-fn has_bytes(prog: &Program, ty: &Type) -> bool {
-    match ty {
-        Type::Bytes => true,
-        Type::Array(elem, _) => has_bytes(prog, elem),
-        Type::Struct(id) => prog.structs[*id]
-            .fields
-            .iter()
-            .any(|(_, f)| has_bytes(prog, f)),
-        _ => false,
-    }
-}
-
 fn prim_public(name: &str) -> Option<&'static [usize]> {
     let name = name.rsplit_once("::").map_or(name, |(_, item)| item);
     if !name.starts_with("prim_") {
@@ -443,7 +431,7 @@ impl Cx<'_> {
                     BinOp::Lt | BinOp::Le | BinOp::Gt | BinOp::Ge => {
                         self.sink(l | r, Kind::Order, *span);
                     }
-                    BinOp::Eq | BinOp::Ne if has_bytes(self.prog, &expr_type(lhs)) => {
+                    BinOp::Eq | BinOp::Ne if expr_type(lhs).has_bytes(&self.prog.structs) => {
                         self.sink(l | r, Kind::BytesEq, *span);
                     }
                     BinOp::Add | BinOp::Sub | BinOp::Mul if ty.is_int() && !bound.fits => {
