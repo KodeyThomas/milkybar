@@ -373,7 +373,7 @@ pub enum E { A, B }
             "x: Box<G>, y: Box<lib::F>",
             "same::<Box<G>>(x, y)",
             "L0204",
-            &["p.mb:4:8", g, f, "p.mb:5:4"],
+            &["p.mb:4:8", g, f, "p.mb:7:8", "p.mb:5:4"],
         ),
         (
             "x: Checked<G>",
