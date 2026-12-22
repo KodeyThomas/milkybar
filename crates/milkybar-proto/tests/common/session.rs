@@ -178,7 +178,9 @@ pub fn agrees_on_malformed(direct: &Direct, session: &Session<Site>) {
 
 pub fn load(source: &str) -> Result<Program, Rejected> {
     compile("typed.mb", |path| {
-        (path == "typed.mb").then(|| source.to_string())
+        (path == "typed.mb")
+            .then(|| source.to_string())
+            .or_else(|| milkybar_lang::module::std_file(path))
     })
 }
 

@@ -1512,6 +1512,8 @@ A bound `T: Ring` also supplies every trait that `Ring` requires. A trait reache
 
 `T::Scalar` names the associated type that the bounds of T supply. Reject the name if two different traits supply it. `Module<Scalar = F>` fixes an associated type and `Module<Scalar: Field>` adds a bound to it. After `=`, a type may mention only parameters and associated types declared earlier in the same header or trait. Replace a fixed associated type by its right side before comparing types. The graph that joins each trait to the traits in its requirements and associated-type bounds must be acyclic. Each parameter therefore has a finite set of associated types and replacement terminates.
 
+A label of [E9](#secrecy-labels) on a parameter or result is part of the declared signature. An implementation repeats it.
+
 Only the language implements `PrimeField`, once for each named field, because a field declaration validates its modulus. An associated item asserts no law. M7 is unchanged.
 
 ### Implementations and coherence
@@ -1521,10 +1523,10 @@ Only the language implements `PrimeField`, once for each named field, because a 
 | Condition | Reject |
 |---|---|
 | The module owns the outermost type of an inherent implementation. For a trait implementation it owns that type or the trait. | An implementation of a library trait for a library type in user code |
-| After alias expansion the implementing type is a named or built-in type. Its constant arguments are parameters or numbers. | `impl<T: Ring> Show for T`, an implementation for `Vector<T, N + 1>` |
+| After alias expansion the implementing type is a named or built-in type, but not an array, `()` or `Checked<T>`. Its constant arguments are parameters or numbers, and its type arguments name no associated type. | `impl<T: Ring> Show for T`, an implementation for `Vector<T, N + 1>` or for `[u8; 4]` |
 | Every parameter of the implementation occurs in the implementing type outside associated types. | A parameter used only in the body |
 | Two implementations of one trait never unify, ignoring their bounds and predicates. | Implementations for both `Residue<M>` and `Residue<12>` |
-| Two inherent implementations whose types unify never define the same name. | Two definitions of `Residue::value` |
+| Two inherent implementations whose types unify never define the same name, nor does one define the name of a variant. | Two definitions of `Residue::value` |
 
 Unification treats a type parameter as standing for any type and a constant parameter as standing for any number. At most one implementation therefore matches a concrete type. A `where` predicate that fails for the selected implementation is an error. It never selects another one. To check a bound on a type, select its implementation, then check the bounds on its parameters, including those on associated types such as `P: Modulus<Base: Field>`. A check or an associated item that depends on itself is an error. Together with the limits below, every check ends.
 
@@ -1560,7 +1562,7 @@ If a parameter is still unfixed, reject the call and ask for explicit arguments.
 | `let p: Polynomial<u64, 5> = Polynomial::mul(a, b);` with capacities 3 and 4 | N and M from the operands. The result is then a type error, 6 against 5. |
 | `verified::<Toy>(key, hash, signature)` in [the pairing program](#three-complete-programs) | Explicit, because E occurs only in associated types |
 
-Resolve `Type::name` first to an inherent function. Otherwise consider the functions of traits that the calling module declares, that a directly imported module exports, or that the module declaring Type implements for it. If several traits supply the name, require `Trait::name(...)`, where matching also fixes `Self`. Associated constants such as `P::SIZE` use the same order. Within a generic definition `T::name` and `T::Item::name` consider only what the bounds of T supply.
+Resolve `Type::name` first to an inherent function. Otherwise consider the functions of traits that the calling module declares, that a directly imported module exports, or that the module declaring Type implements for it. A trait of the last kind must be `pub` or belong to the calling module. If several traits supply the name, require `Trait::name(...)`, where matching also fixes `Self`. Associated constants such as `P::SIZE` use the same order. Within a generic definition `T::name` and `T::Item::name` consider only what the bounds of T supply.
 
 ### Operators on user types
 
@@ -1594,7 +1596,7 @@ This parses as `(s * T::generator()) == (nonce + (c * key))`. The products are `
 
 ### Opaque types and equality
 
-**M17. Target.** Only the module that declares an `opaque struct` may construct it with a literal or read its fields. Use it when some field values are not valid members of the type, for example coordinates off a curve. The exporting module then establishes the invariant in its constructors. A structure without `opaque` is transparent and exposes its fields wherever its name is visible.
+**M17. Target.** Only the module that declares an `opaque struct` may construct it with a literal or read its fields. Use it when some field values are not valid members of the type, for example coordinates off a curve. The exporting module then establishes the invariant in its constructors. Nothing else makes such a value from its fields: a property cannot sample one, and an entry neither takes nor returns one. A structure without `opaque` is transparent and exposes its fields wherever its name is visible.
 
 `==` is built in for `bool`, integers, named fields and byte strings. The language supplies it for arrays, distinct types, transparent structures and enums whenever every component has equality, built in or through `Equal`. It compares components in declaration or index order. Every type with built-in or supplied equality satisfies the bound `Equal`. An opaque structure has no equality until its module implements `Equal`. An implementation of `Equal` for a transparent type overlaps the supplied one and is rejected.
 
@@ -3255,6 +3257,8 @@ Use each case as a separate test. Unless stated otherwise each mutation starts f
 | C148 | Target · M22 | In a sequential protocol make one draw per fresh run with the all-zero seed, from the 17-element field, from `Q` and `L` of M25 and from a field modulo 2⁵²¹ − 1 | 12, 1,262 and 1,117, one slot each. The last value ends in hexadecimal `9e1a72004db61f12` and takes two slots. C100 asks the same of an event protocol. |
 | C149 | Target · M22 | For the 17-element field and for one with a modulus above 256 bits evaluate `F::value`, `F::reduce` of a `u8`, a `u256` and a `UInt<1024>`, and `pow` with a `UInt<512>` exponent. Separately call `to_u256`, `F::from_u256` and `F::reduce_wide` for the wide field, and declare its modulus without a certificate. | Exact values in the interpreter and the VM. The three calls and the declaration are rejected. |
 | C150 | Target · T6, X8 | Declare a function, a structure and a constant named `UInt`, then `Int`. Separately write `UInt` without a width as a type. | Every declaration is rejected with L0202 at the name. Then an unknown type. |
+| C164 | Target · M13, M14, M15 | Call a function of a private trait that the module of a type implements, once from that module and once from an importer. Implement a trait without a label that it declares. Implement a trait for `[u8; 3]`. | The importer has no such function. Another signature. An invalid implementing type. |
+| C165 | Target · M17, M25 | From another module construct an `opaque struct`, read a field and assign to one. Send one without `Codec`. Sample a property over one. | Private at each site. No encoding. Unsupported sampling. |
 
 ### Primitives
 

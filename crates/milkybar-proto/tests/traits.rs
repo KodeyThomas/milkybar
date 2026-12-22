@@ -1,0 +1,275 @@
+mod common;
+
+use common::session::{on_both, program};
+use milkybar_lang::{InterpOptions, TrapKind};
+use milkybar_lower::{DifferentialVerdict, InterpTestOutcome, run_tests_differential};
+use milkybar_vm::Profile;
+
+/// How each test ends on both engines, which agree: with the kind of a trap, or without one.
+fn ends(source: &str) -> Vec<Option<TrapKind>> {
+    let report = run_tests_differential(
+        &program(source).checked().program,
+        &Profile::default_profile(),
+        &InterpOptions::default(),
+    );
+    (report.tests.iter())
+        .map(|test| {
+            assert_eq!(test.verdict, DifferentialVerdict::Agree, "{test:?}");
+            match &test.interpreter {
+                Some(InterpTestOutcome::Ok { .. }) => None,
+                Some(InterpTestOutcome::Trap { kind, .. }) => Some(*kind),
+                other => panic!("{}: {other:?}", test.name),
+            }
+        })
+        .collect()
+}
+
+const SUM: &str = "import \"std/algebra.mb\" as algebra;
+field F = 17u256;
+fn sum<T: algebra::Additive, const N: usize>(xs: [T; N]) -> T {
+    let mut acc = T::zero();
+    for i in 0..N { acc = T::add(acc, xs[i]); }
+    return acc;
+}
+";
+
+#[test]
+fn c13_c32_one_sum_serves_every_implementation() {
+    let source = format!(
+        "{SUM}field G = 23u256;
+opaque struct Once {{ v: u8 }}
+impl algebra::Additive for Once {{
+    fn zero() -> Self {{ return Once {{ v: 9 }}; }}
+    fn add(a: Self, b: Self) -> Self {{ assert(false); return a; }}
+}}
+test \"c13: an empty sum adds nothing\" {{
+    let none: [Once; 0] = [];
+    assert(sum(none).v == 9);
+}}
+test \"c32: the sum over F\" {{
+    let xs: [F; 3] = [16, 2, 4];
+    let ys: [G; 4] = [16, 2, 4, 5];
+    let one: [F; 1] = [16];
+    assert(sum(xs) == 5 && sum(ys) == 4 && sum(one) == 16);
+}}
+test \"checked integers\" {{
+    assert(sum([1u8, 2, 3]) == 6 && sum([-1i16, 2, -3]) == -2);
+    let wide: [UInt<512>; 2] = [7, 8];
+    assert(sum(wide) == 15);
+}}
+test \"an addition overflows\" {{ assert(sum([200u8, 100]) == 44); }}"
+    );
+    assert_eq!(
+        ends(&source),
+        [None, None, None, Some(TrapKind::ArithmeticOverflow)]
+    );
+}
+
+#[test]
+fn c65_the_group_of_the_schnorr_program_works_by_named_calls() {
+    let source = "import \"std/algebra.mb\" as algebra;
+field P = 23u256;
+field Zq = 11u256;
+opaque struct Element { value: P }
+impl algebra::Equal for Element {
+    fn equal(a: Self, b: Self) -> bool { return a.value == b.value; }
+}
+impl algebra::Additive for Element {
+    fn zero() -> Self { return Element { value: 1 }; }
+    fn add(a: Self, b: Self) -> Self { return Element { value: a.value * b.value }; }
+}
+impl algebra::AdditiveGroup for Element {
+    fn neg(a: Self) -> Self { return Element { value: pow(a.value, 10u256) }; }
+}
+impl algebra::Module for Element {
+    type Scalar = Zq;
+    fn scale(k: Self::Scalar, x: Self) -> Self {
+        return Element { value: pow(x.value, Zq::value(k)) };
+    }
+}
+impl Element { fn generator() -> Self { return Element { value: 2 }; } }
+fn accepts<T: algebra::Module + algebra::Equal>(
+    g: T, key: T, nonce: T, c: T::Scalar, s: T::Scalar
+) -> bool {
+    return T::equal(T::scale(s, g), T::add(nonce, T::scale(c, key)));
+}
+protocol Knows {
+    role Prover { let g = Element::generator(); let key = Element::scale(7, g); }
+    role Verifier { let g = Element::generator(); let key = Element::scale(7, g); }
+    step commit { Prover { let nonce = Element::scale(3, g); let r = nonce.value; } Prover -> Verifier: r; }
+    step challenge { Verifier { let c: Zq = 5; } Verifier -> Prover: c; }
+    step respond { Prover { let s = 3 + c * 7; } Prover -> Verifier: s; }
+    verify Verifier { assert accepts(g, key, Element { value: r }, c, s); }
+}
+test \"fixed transcript\" {
+    let g = Element::generator();
+    let key = Element::scale(7, g);
+    let nonce = Element::scale(3, g);
+    assert(key.value == 13 && nonce.value == 8);
+    assert(accepts(g, key, nonce, 5, 5) && !accepts(g, key, nonce, 5, 3));
+    assert(Element::equal(Element::add(key, Element::neg(key)), Element::zero()));
+}";
+    assert_eq!(ends(source), [None]);
+    let run = on_both(&program(source), &[]);
+    assert_eq!(run.session().accepted, [false, true]);
+    assert_eq!([run.sent(0), run.sent(1), run.sent(2)], [[8], [5], [5]]);
+}
+
+#[test]
+fn c67_traits_nest_and_an_opaque_type_compares_through_equal() {
+    let source = "import \"std/algebra.mb\" as algebra;
+trait Depth { fn depth() -> u64; }
+struct Leaf {}
+struct Nest<T> { inner: T }
+impl Depth for Leaf { fn depth() -> u64 { return 0; } }
+impl<T: Depth> Depth for Nest<T> { fn depth() -> u64 { return 1 + T::depth(); } }
+type Two = Nest<Nest<Leaf>>;
+opaque struct Turn { v: u8 }
+impl algebra::Equal for Turn {
+    fn equal(a: Self, b: Self) -> bool { return a.v % 4 == b.v % 4; }
+}
+fn same<T: algebra::Equal>(a: T, b: T) -> bool { return T::equal(a, b); }
+struct Pair { a: u8, b: [bool; 2] }
+test \"depth\" { assert(Two::depth() == 2); }
+test \"equal\" {
+    assert(same(Turn { v: 1 }, Turn { v: 5 }) && !same(Turn { v: 1 }, Turn { v: 2 }));
+    let p = Pair { a: 1, b: [true, false] };
+    assert(same(p, p) && !same(p, Pair { a: 1, b: [true, true] }));
+}";
+    assert_eq!(ends(source), [None, None]);
+}
+
+#[test]
+fn a_field_has_an_inverse_and_a_canonical_value() {
+    let wide = "176294205570907903168525235085961847471320173404275294799733057832924615327969 \
+                by { 2^5: 7, 3^59: 2, 1219480277: 2 }";
+    for (modulus, bits) in [("17u256", 256), (wide, 512)] {
+        let source = format!(
+            "import \"std/algebra.mb\" as algebra;
+field F = {modulus};
+fn over<T: algebra::Field>(a: T, b: T) -> Option<T> {{
+    return match T::inverse(b) {{
+        Option::Some(i) => Option::Some(T::mul(a, i)),
+        Option::None => Option::None,
+    }};
+}}
+fn canonical<T: algebra::PrimeField>(x: T) -> UInt<word_bits(T::MODULUS)> {{ return T::value(x); }}
+fn below<T: algebra::PrimeField>(x: T) -> bool {{ return T::value(x) < T::MODULUS; }}
+test \"field\" {{
+    let zero: F = 0;
+    let half = over(1, F::add(F::one(), F::one()));
+    assert(over(half_of(half), half_of(half)) == Option::Some(1) && over(1, zero) == Option::None);
+    let last: UInt<{bits}> = canonical(F::neg(1));
+    assert(last == F::MODULUS - 1 && below(F::neg(1)));
+}}
+fn half_of(x: Option<F>) -> F {{ return match x {{ Option::Some(y) => y, Option::None => 0 }}; }}"
+        );
+        assert_eq!(ends(&source), [None], "{bits}");
+    }
+}
+
+#[test]
+fn associated_items_follow_generic_implementations() {
+    let source = "import \"std/algebra.mb\" as algebra;
+struct V<T, const N: usize> { c: [T; N] }
+impl<T: algebra::Additive, const N: usize> algebra::Additive for V<T, N> {
+    fn zero() -> Self { return V { c: [T::zero(); N] }; }
+    fn add(a: Self, b: Self) -> Self {
+        let mut c = a.c;
+        for i in 0..N { c[i] = T::add(a.c[i], b.c[i]); }
+        return V { c: c };
+    }
+}
+impl<T: algebra::AdditiveGroup, const N: usize> algebra::AdditiveGroup for V<T, N> {
+    fn neg(a: Self) -> Self {
+        let mut c = a.c;
+        for i in 0..N { c[i] = T::neg(a.c[i]); }
+        return V { c: c };
+    }
+}
+impl<T: algebra::Ring, const N: usize> algebra::Module for V<T, N> {
+    type Scalar = T;
+    fn scale(k: Self::Scalar, x: Self) -> Self {
+        let mut c = x.c;
+        for i in 0..N { c[i] = T::mul(T::mul(Self::Scalar::one(), k), x.c[i]); }
+        return V { c: c };
+    }
+}
+impl<T, const N: usize> V<T, N> {
+    fn of(c: [T; N]) -> Self { return V { c: c }; }
+    fn join<const M: usize>(a: Self, b: V<T, M>) -> u64 { return N * 10 + M; }
+}
+trait Wire { const SIZE: usize; fn bytes(x: Self) -> [u8; Self::SIZE]; }
+const TWO: usize = 2;
+struct Id { a: u8, b: u8 }
+impl Wire for Id {
+    const SIZE: usize = TWO;
+    fn bytes(x: Self) -> [u8; Self::SIZE] { return [x.a, x.b]; }
+}
+impl<const N: usize> Wire for V<Id, N> {
+    const SIZE: usize = N * TWO;
+    fn bytes(x: Self) -> [u8; Self::SIZE] {
+        let mut out = [0u8; Self::SIZE];
+        for i in 0..N {
+            let id = Id::bytes(x.c[i]);
+            out[2 * i] = id[0];
+            out[2 * i + 1] = id[1];
+        }
+        return out;
+    }
+}
+struct Frame<T: Wire> { raw: [u8; T::SIZE] }
+fn frame<T: Wire>(x: T) -> Frame<T> { return Frame { raw: T::bytes(x) }; }
+type V3 = V<i16, 3>;
+type Ids = V<Id, 2>;
+const BYTES: u64 = Ids::SIZE + 1;
+test \"module\" {
+    let a: V3 = V::of([1, 2, 3]);
+    let nested = V::of([a, V3::zero()]);
+    assert(V::add(nested, nested).c[0].c[2] == 6);
+    let doubled: V3 = V::scale(2i16, a);
+    assert(doubled == V::add(a, a) && V3::scale(-2, a) == V3::neg(doubled));
+    assert(V::join(a, V::of([1i16, 2])) == 32 && V::join::<2>(a, V::of([1, 2])) == 32);
+}
+test \"wire\" {
+    let f = frame(V::of([Id { a: 1, b: 2 }, Id { a: 3, b: 4 }]));
+    assert(f.raw == [1, 2, 3, 4] && BYTES == 5);
+}";
+    assert_eq!(ends(source), [None, None]);
+}
+
+#[test]
+fn a_header_ties_the_types_of_three_modules_together() {
+    let source = "import \"std/algebra.mb\" as algebra;
+trait Pairing {
+    type Scalar: algebra::PrimeField;
+    type G1: algebra::Module<Scalar = Self::Scalar>;
+    type G2: algebra::Module<Scalar = Self::Scalar> + algebra::Equal;
+    fn pair(p: Self::G1, q: Self::G2) -> Self::G2;
+}
+fn bilinear<E: Pairing>(a: E::Scalar, p: E::G1, q: E::G2) -> bool {
+    let k = E::Scalar::mul(a, E::Scalar::one());
+    return E::G2::equal(E::pair(E::G1::scale(a, p), q), E::G2::scale(k, E::pair(p, q)));
+}
+field F = 17u256;
+opaque struct Line { x: F }
+impl algebra::Equal for Line { fn equal(a: Self, b: Self) -> bool { return a.x == b.x; } }
+impl algebra::Additive for Line {
+    fn zero() -> Self { return Line { x: 0 }; }
+    fn add(a: Self, b: Self) -> Self { return Line { x: a.x + b.x }; }
+}
+impl algebra::AdditiveGroup for Line { fn neg(a: Self) -> Self { return Line { x: -a.x }; } }
+impl algebra::Module for Line {
+    type Scalar = F;
+    fn scale(k: F, a: Self) -> Self { return Line { x: k * a.x }; }
+}
+struct Toy {}
+impl Pairing for Toy {
+    type Scalar = F;
+    type G1 = Line;
+    type G2 = Line;
+    fn pair(p: Line, q: Self::G2) -> Line { return Line { x: p.x * q.x }; }
+}
+test \"bilinear\" { assert(bilinear::<Toy>(3, Line { x: 5 }, Line { x: 7 })); }";
+    assert_eq!(ends(source), [None]);
+}
