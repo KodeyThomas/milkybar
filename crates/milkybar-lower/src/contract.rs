@@ -1,5 +1,6 @@
 use std::collections::{HashMap, HashSet};
 use std::sync::OnceLock;
+use std::sync::atomic::{AtomicUsize, Ordering};
 
 use milkybar_lang::ir;
 use milkybar_vm::Isa;
@@ -15,11 +16,14 @@ const SOURCES: [&str; 4] = [
 
 const _: () = assert!(PRIMS.len() <= 32);
 
+pub(crate) static SCANS: AtomicUsize = AtomicUsize::new(0);
+
 #[derive(Clone, Copy, Debug, Default)]
 pub(crate) struct Precompiles(u32);
 
 impl Precompiles {
     pub(crate) fn of(program: &ir::Program) -> Self {
+        SCANS.fetch_add(1, Ordering::Relaxed);
         let mut items = Items::new(program);
         let bits = PRIMS
             .iter()

@@ -3185,25 +3185,115 @@ fn timing_reports_phases_and_work_counts_only_when_requested() {
             .collect()
     };
     let build = "build approval.mb --unified --out out";
-    let counts = ["count line-tables 2", "count reachability-traversals 3"];
+    let counts = [
+        "count line-tables 2",
+        "count reachability-traversals 3",
+        "count primitive-scans 1",
+        "count artifact-passes 8",
+    ];
     assert_eq!(
         reported(build, "1"),
         [&["check", "analyse", "lower", "emit"][..], &counts].concat()
     );
     assert_eq!(reported(build, "0"), Vec::<String>::new());
 
-    let counts = ["count line-tables 0", "count reachability-traversals 1"];
+    let counts = [
+        "count line-tables 0",
+        "count reachability-traversals 1",
+        "count primitive-scans 1",
+        "count artifact-passes 3",
+    ];
     assert_eq!(
         reported("test approval.mb --unified", "1"),
         [&["check", "analyse", "lower", "execute"][..], &counts].concat()
     );
 
     ws.write("broken.mb", "fn");
-    let counts = ["count line-tables 0", "count reachability-traversals 0"];
+    let counts = [
+        "count line-tables 0",
+        "count reachability-traversals 0",
+        "count primitive-scans 0",
+        "count artifact-passes 0",
+    ];
     assert_eq!(
         reported("build broken.mb --unified --out broken", "1"),
         [&["check"][..], &counts].concat()
     );
+}
+
+#[test]
+fn d9_1_work_does_not_grow_with_the_functions_of_an_artifact() {
+    let ws = Workspace::new("work");
+    let counts = |command: &str| -> Vec<String> {
+        let out = Command::new(env!("CARGO_BIN_EXE_milkybar"))
+            .current_dir(&ws.0)
+            .args(command.split(' '))
+            .env("MILKYBAR_TIMING", "1")
+            .output()
+            .unwrap();
+        assert!(out.status.success(), "{command}: {}", text(&out));
+        (String::from_utf8(out.stderr).unwrap().lines())
+            .filter(|l| l.starts_with("count primitive") || l.starts_with("count artifact"))
+            .map(str::to_string)
+            .collect()
+    };
+    for steps in [1, 2, 16] {
+        let steps: String = (0..steps)
+            .map(|i| format!("step s{i} {{ A {{ let x{i} = 97u8; }} A -> B: x{i}; }}\n"))
+            .collect();
+        ws.write(
+            "steps.mb",
+            &format!("protocol Steps {{ role A {{}} role B {{}}\n{steps}}}\n"),
+        );
+        assert_eq!(
+            counts("check steps.mb --unified --all"),
+            ["count primitive-scans 1", "count artifact-passes 6"]
+        );
+        assert_eq!(
+            counts("build steps.mb --unified --out out"),
+            ["count primitive-scans 1", "count artifact-passes 8"]
+        );
+        fs::remove_dir_all(ws.0.join("out")).unwrap();
+    }
+    for functions in [1, 2, 16] {
+        let source: String = (0..functions)
+            .map(|i| {
+                format!(
+                    "pub fn f{i}() -> bool {{ return true; }}\ntest \"t{i}\" {{ assert(f{i}()); }}\n"
+                )
+            })
+            .collect();
+        ws.write("functions.mb", &source);
+        assert_eq!(
+            counts("check functions.mb --unified --all"),
+            [
+                "count primitive-scans 1".to_string(),
+                format!("count artifact-passes {}", 6 * functions)
+            ]
+        );
+    }
+}
+
+#[test]
+fn d9_4_every_test_run_reads_the_current_sources() {
+    let ws = Workspace::new("current");
+    let command = "test approval_imported.mb --unified";
+    let passed = ws.passes(command);
+    ws.change("rules.mb", "return enabled;", "return !enabled;");
+    let failed = ws.stream(command);
+    assert_eq!(failed.status("test"), "failed");
+    let site = failed.sites();
+    assert_eq!(site.len(), 1, "{failed:?}");
+
+    let root = example("approval_imported.mb");
+    ws.write("approval_imported.mb", &format!("\n\n{root}"));
+    let moved = ws.stream(command);
+    let (stage, code, line, column) = site[0];
+    assert_eq!(moved.sites(), [(stage, code, line + 2, column)]);
+
+    ws.write("approval_imported.mb", &root);
+    ws.change("rules.mb", "return !enabled;", "return enabled;");
+    assert_eq!(ws.passes(command), passed);
 }
 
 #[test]

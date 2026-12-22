@@ -17,6 +17,7 @@ mod diag;
 mod engine;
 mod exec;
 mod flags;
+mod fmt;
 mod fuzz;
 mod json;
 mod lang_audit;
@@ -33,6 +34,9 @@ mod vm_run;
 fn main() {
     let argv: Vec<String> = env::args().collect();
     let (cmd, args) = flags::parse_cli(&argv);
+    if cmd == "fmt" {
+        fmt::main(&args);
+    }
     if cmd == "lsp" {
         if !args.has("--unified") {
             flags::usage(cmd, "`lsp` is a preview command and needs --unified");

@@ -607,6 +607,27 @@ const COMMANDS: &[Command] = &[
     },
     Command {
         group: Group::Unified,
+        path: &["fmt"],
+        summary: "Lay out source without changing its tokens",
+        operands_syntax: "<file.mb>...",
+        operands: (1, usize::MAX),
+        flags: &[
+            UNIFIED_FLAG,
+            opt(
+                "--project",
+                "FILE",
+                "take roots from project FILE, with their imports; operands are targets (default: all)",
+            ),
+            switch(
+                "--check",
+                "write nothing, and print the path of each file that would change",
+            ),
+        ],
+        shared: &[],
+        notes: "Rewrite each file in the one layout of the unified language, which has no options and wraps\nno long line. Tokens and comments stay as they are. `-` reads standard input and writes\nthe result to standard output. A file only has to parse: its imports are not read, and no\nother check is made. A file that does not parse is reported and stays unchanged, and the\nothers are still formatted. With --project the files are the roots of the selected targets\nand the modules they import from the directory of the project file. Exits 1 if a file could not be formatted, or if --check finds\none that would change.",
+    },
+    Command {
+        group: Group::Unified,
         path: &["lsp"],
         summary: "Show diagnostics in an editor (LSP on stdin and stdout)",
         operands_syntax: "",

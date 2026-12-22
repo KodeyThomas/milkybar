@@ -280,8 +280,8 @@ tests, or fails a test. `lang run` remains permissive on empty files.
 `check`, `run`, `test`, `build`, `audit` and `inspect` read a root of the
 [unified language](../../docs/single-language/SPEC.md) when given `--unified`. The
 flag selects the frontend once; a rejected root is never retried as a legacy file.
-`check` and `run` without it are unchanged, and the other four need it, as does the
-[language server](#language-server).
+`check` and `run` without it are unchanged, and the other four need it, as do
+[`fmt`](#milkybar-fmt) and the [language server](#language-server).
 `examples/unified` holds a one-file and a two-file root, `transfer.mb`, which sends
 integers, `checkout.mb`, which sends structures and arrays, `shares.mb`, which computes
 in a prime field, `small_cap.mb`, which states a property, `raffle.mb`, whose roles
@@ -601,8 +601,8 @@ milkybar build --project milkybar.json --unified          # into build/approval 
 milkybar run   --project milkybar.json approval --unified
 ```
 
-`--project` replaces the file operand of the six unified commands, and the operands name targets.
-Without one, `check`, `test` and `build` take every target, in the order of the file, and go on
+`--project` replaces the file operand of these commands and of [`fmt`](#milkybar-fmt), and the operands name targets.
+Without one, `check`, `test`, `build` and `fmt` take every target, in the order of the file, and go on
 after a failure. If several are selected, a line `target NAME: ROOT` precedes the output of each.
 `run`, `audit`, `inspect` and `--json` need exactly one. The exit code is 0 only if every target
 passed.
@@ -620,6 +620,35 @@ says what is wrong, and another `format` or `language` is reported as unsupporte
 project file by itself. The [language server](#language-server) reads the one in the folder
 that the editor names. The rules are
 [O10 to O12](../../docs/single-language/SPEC.md#project-files).
+
+### `milkybar fmt`
+
+```sh
+milkybar fmt src/*.mb --unified                   # rewrite the files
+milkybar fmt src/*.mb --check --unified           # list the files that would change
+milkybar fmt - --unified < approval.mb            # standard input to standard output
+milkybar fmt --project milkybar.json --unified    # every root and its imports
+```
+
+`fmt` gives source the [one layout](../../docs/single-language/11b-formatter.md#layout) of the
+unified language. It has no options and wraps no long line. Tokens and comments stay as they
+are, so a formatted program has the same bytecode, gas and outcomes. A build gets another name,
+because `build.json` records the digest of the source.
+
+A file only has to parse. Its imports are not read, and a type error does not matter. A file that
+does not parse stays unchanged and is reported on stderr as `check` reports it, followed by
+`FILE: parse failed`, or `FILE: parse unsupported` for a form that is not available yet. The
+other files are still formatted.
+
+A changed file is replaced as a whole through a temporary file in its directory. A symlink keeps
+pointing to its target, permissions stay, a read-only file is refused, and an unchanged file is not
+written. The exit code is 0 if every file was formatted, and 1 otherwise. `--check` writes nothing,
+prints the path of each file that would change and exits 1 if there is one. There is no `--json`.
+
+With `--project` the files are the roots of the selected targets, by default of all, and the modules
+that they import, directly or through each other, from the directory of the project file. A module of
+`std/` or outside that directory is neither read nor written. A file inside it that is a symlink to a
+place outside is reported and stays unchanged.
 
 ### Language server
 
