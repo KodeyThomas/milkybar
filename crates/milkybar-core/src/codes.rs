@@ -127,6 +127,7 @@ pub const ENTRY_REJECTED: &str = "V0002";
 pub const ROLE_BLOCKED: &str = "V0003";
 pub const INVALID_ARTIFACT: &str = "V0004";
 pub const NOT_PUBLISHED: &str = "V0005";
+pub const PROPERTY_INCOMPLETE: &str = "V0006";
 pub const DEFAULT_GROUP: &str = "M0200";
 pub const NO_GROUP_VALUE: &str = "M0201";
 pub const UNKNOWN_SCHEME: &str = "M0202";
@@ -822,7 +823,7 @@ orderings take only `Counter`s. An integer literal is a `Counter` where one is e
     Code {
         code: ENTRY_REJECTED,
         title: "assertion failed",
-        explanation: "An `assert` was false while a role entry or a `test` ran. The site is that `assert`, which may be in a called function. A rejected entry discards its writes and sends, and its role stops.",
+        explanation: "An `assert` was false while a role entry, a `test` or a `property` ran. The site is that `assert`, which may be in a called function. A rejected entry discards its writes and sends, and its role stops.",
     },
     Code {
         code: ROLE_BLOCKED,
@@ -838,6 +839,11 @@ orderings take only `Counter`s. An integer literal is a `Counter` where one is e
         code: NOT_PUBLISHED,
         title: "build not published",
         explanation: "The build could not be written, or publishing it would overwrite an input or an unrelated build. The previously selected build is unchanged.",
+    },
+    Code {
+        code: PROPERTY_INCOMPLETE,
+        title: "property not checked for every input",
+        explanation: "Every case that ran satisfied the property, but the case limit ended the run before the last input. Raise it with `--max-cases`, or give the property narrower input types. Inputs are never sampled instead.",
     },
 ];
 
