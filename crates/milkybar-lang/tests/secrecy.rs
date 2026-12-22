@@ -271,3 +271,38 @@ fn checked_and_saturating_builtins_are_not_sinks() {
     fn g(k: secret u64) -> public bool { return checked_add(k, 1u64).ok; }";
     assert_eq!(one(src).0, "L0409");
 }
+
+#[test]
+fn an_inner_binding_leaves_the_outer_label_in_place() {
+    for inner in [
+        "{ let x = 1u64; }",
+        "{ let x: secret u64 = 1u64; }",
+        "if n == 0u64 { let x = n; }",
+        "for x in 0u8..2u8 { }",
+    ] {
+        let (code, _) = one(&format!(
+            "fn f(k: secret u64, n: u64) -> u64 {{
+                let mut x: public u64 = 0u64;
+                {inner}
+                x = k;
+                return x;
+            }}"
+        ));
+        assert_eq!(code, "L0409", "{inner}");
+    }
+    let (code, _) = one("struct P { a: u64, b: public u64 }
+        fn f(k: secret u64) -> u64 {
+            let mut x = P { a: 0u64, b: 0u64 };
+            { let x = 1u64; }
+            x.b = k;
+            return 0u64;
+        }");
+    assert_eq!(code, "L0409");
+    let inner = "fn f(k: secret u64) -> u64 {
+        let mut x = k;
+        { let mut x: public u64 = 0u64; x = 1u64; }
+        x = k;
+        return x;
+    }";
+    assert_eq!(diagnostics(inner), []);
+}
