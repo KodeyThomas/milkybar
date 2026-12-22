@@ -11,7 +11,7 @@ use crate::{InterpOptions, U256, call_function, codes, ir};
 pub(super) const DIRECTORY: &str = "std/groups/";
 
 const DERIVED: &str = "generator::";
-const HASH: &str = "sha256";
+pub(super) const HASH: &str = "sha256";
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Curve {
@@ -67,6 +67,32 @@ impl Curve {
             Self::Ristretto255 => 64,
             Self::Secp256k1 => 48,
         }
+    }
+
+    /// The encoding of a point from the bytes in which a role holds it, or none for an identity
+    /// that has no encoding.
+    pub fn encode_stored(self, stored: &[u8]) -> Option<Vec<u8>> {
+        let library = self.library();
+        let options = InterpOptions {
+            fuel: u64::MAX,
+            ..InterpOptions::default()
+        };
+        let call = |name, arg| {
+            call_function(library, name, vec![arg], &options)
+                .unwrap_or_else(|e| panic!("`{name}` is total on a stored point: {e:?}"))
+        };
+        let byte = |&b: &u8| Value::Int(U256::from_u64(u64::from(b)));
+        let point = call("load", Value::Array(stored.iter().map(byte).collect()));
+        let encodable = library.function("encodable").is_none()
+            || call("encodable", point.clone()) == Value::Bool(true);
+        let Value::Array(encoded) = encodable.then(|| call("encode", point))? else {
+            unreachable!("an encoding is an array of bytes")
+        };
+        let byte = |value: &Value| match value {
+            Value::Int(byte) => byte.as_u64() as u8,
+            _ => unreachable!("an encoding is an array of bytes"),
+        };
+        Some(encoded.iter().map(byte).collect())
     }
 
     fn library(self) -> &'static ir::Program {

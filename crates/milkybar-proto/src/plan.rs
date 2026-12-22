@@ -12,7 +12,8 @@ use milkybar_lang::draws;
 use milkybar_lang::integer::Integer;
 use milkybar_lang::ir::{self, BinOp, Expr, Place, Stmt, UnOp, expr_type};
 use milkybar_lang::preview::{
-    self, BindingKind, Checked, Curve, Declaration, Protocol, SetupItem, group,
+    self, BindingKind, Checked, Curve, Declaration, Protocol, SetupItem, Suite, group,
+    refuse_operand_of_another_group,
 };
 use milkybar_lang::secrecy::Unreleased;
 use milkybar_lang::{Bits, Diagnostic, SourceMap, Span, Type, codes, pretty_type};
@@ -280,6 +281,9 @@ impl Plan {
                 span,
             );
         }
+        let whole = global.iter().flat_map(|global| &global.asserts);
+        let computations = sequence.computations.iter().chain(whole);
+        refuse_operand_of_another_group(program, Suite::of(protocol), computations)?;
         let on_demand = (sequence.transitions.iter())
             .map(|t| on_demand(program, &sequence, &reprs, t))
             .collect::<Result<Vec<_>, _>>()?;

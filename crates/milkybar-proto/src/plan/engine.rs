@@ -13,7 +13,8 @@ use milkybar_core::{codes as engine_codes, span};
 use milkybar_lang::ast::{BinOp, UnOp};
 use milkybar_lang::ir::{self, Arm, Builtin, Expr, FieldFn, Place, Stmt, expr_type};
 use milkybar_lang::preview::{
-    self, BindingKind, Curve, Declaration, GroupLine, Protocol, RoleRef, SetupItem, draw_len, group,
+    self, BindingKind, Curve, Declaration, GroupLine, Protocol, RoleRef, SetupItem, draw_len,
+    group, hashing_functions,
 };
 use milkybar_lang::secrecy::Unreleased;
 use milkybar_lang::{Diagnostic, Severity, Span, Type, codes};
@@ -127,6 +128,20 @@ impl Term {
         }
     }
 
+    fn opaque_call(
+        ty: Option<Ty>,
+        mut args: Vec<ast::Expr>,
+        hashing: Option<&str>,
+        span: Span,
+    ) -> Self {
+        if let Some(function) = hashing.filter(|_| !args.is_empty()) {
+            let hashed = Self::opaque(Some(Ty::BYTES), args, span);
+            let tag = node(ExprKind::String(function.to_string()), span);
+            args = vec![call("hash", vec![tag, hashed.expr], span)];
+        }
+        Self::opaque(ty, args, span)
+    }
+
     fn known(self) -> ast::Expr {
         if self.ty == Some(Ty::Bool) {
             return self.expr;
@@ -140,6 +155,7 @@ struct Inlined {
     result: String,
     args: Vec<String>,
     ty: Option<Ty>,
+    hashing: Option<String>,
     span: Span,
 }
 
@@ -151,7 +167,7 @@ impl Inlined {
     fn opaque(&self) -> ast::Expr {
         let args = self.args.iter();
         let args = args.map(|arg| node(ExprKind::Ident(arg.clone()), self.span));
-        Term::opaque(self.ty, args.collect(), self.span).expr
+        Term::opaque_call(self.ty, args.collect(), self.hashing.as_deref(), self.span).expr
     }
 }
 
@@ -225,6 +241,7 @@ struct Translator<'a> {
     before: Vec<BindingStmt>,
     calls: Vec<Inlined>,
     inlines: bool,
+    hashing: Option<HashSet<String>>,
     names: usize,
     evaluations: usize,
     nodes: usize,
@@ -253,6 +270,7 @@ impl<'a> Translator<'a> {
             before: Vec::new(),
             calls: Vec::new(),
             inlines: true,
+            hashing: None,
             names: 0,
             evaluations: 0,
             nodes: 0,
@@ -334,7 +352,13 @@ impl<'a> Translator<'a> {
             group_spec: self.protocol.groups.iter().find_map(unnamed),
             prims: Vec::new(),
             psks: Vec::new(),
-            hashes: Vec::new(),
+            hashes: (self.protocol.hashes.iter())
+                .map(|line| ast::HashDecl {
+                    name: ident(&line.name.0, line.name.1),
+                    scheme: ident(&line.scheme.0, line.scheme.1),
+                    span: at(line.span),
+                })
+                .collect(),
             fns: Vec::new(),
             roles,
             steps,
@@ -911,6 +935,31 @@ impl<'a> Translator<'a> {
                     return engine(slice, ty);
                 }
             }
+            Expr::Builtin {
+                builtin: Builtin::Hash,
+                args,
+                ty,
+                ..
+            } => {
+                if let ([Expr::Bytes { value, span: at }, operands @ ..], Some(ty)) =
+                    (&args[..], self.engine_type(ty))
+                {
+                    let tag = String::from_utf8_lossy(value).into_owned();
+                    let mut args = vec![node(ExprKind::String(tag), *at)];
+                    for operand in operands {
+                        args.push(self.expr(operand, scope)?.expr);
+                    }
+                    let name = if ty == Ty::Scalar {
+                        "hash_scalar"
+                    } else {
+                        "hash"
+                    };
+                    return Ok(Term {
+                        expr: call(name, args, span),
+                        ty: Some(ty),
+                    });
+                }
+            }
             Expr::Bool { value, .. } => return engine(ExprKind::Bool(*value), Ty::Bool),
             Expr::Declassify { value, .. } => return self.expr(value, scope),
             Expr::Match {
@@ -1028,7 +1077,12 @@ impl<'a> Translator<'a> {
             parts.push(self.value(operand, scope)?.expr);
             Ok(())
         })?;
-        Ok(Term::opaque(self.engine_type(&expr_type(e)), parts, span))
+        let hashing = match e {
+            Expr::Call { name, .. } if self.hashes(name) => Some(&**name),
+            _ => None,
+        };
+        let ty = self.engine_type(&expr_type(e));
+        Ok(Term::opaque_call(ty, parts, hashing, span))
     }
 
     fn matched(
@@ -1095,6 +1149,14 @@ impl<'a> Translator<'a> {
         ))
     }
 
+    fn hashes(&mut self, function: &str) -> bool {
+        let program = self.program;
+        (self
+            .hashing
+            .get_or_insert_with(|| hashing_functions(program)))
+        .contains(function)
+    }
+
     fn inlined(&self, name: &str, scope: Scope) -> Option<(&'a ir::FuncDef, &'a [Stmt], &'a Expr)> {
         let fits = scope.depth < MAX_EXPAND_DEPTH && self.nodes < MAX_EXPAND_NODES;
         let function = (self.program.function(name)).filter(|_| self.inlines && fits)?;
@@ -1158,10 +1220,12 @@ impl<'a> Translator<'a> {
         let (name, ty) = (self.fresh(), result.ty);
         self.bind(name.clone(), result, true, span);
         if !lets.is_empty() {
+            let hashing = self.hashes(&function.name).then(|| function.name.clone());
             self.calls.push(Inlined {
                 result: name.clone(),
                 args: names,
                 ty,
+                hashing,
                 span,
             });
         }

@@ -1,0 +1,26 @@
+// Hash-based Commit-Reveal over secp256k1: the twin of `examples/commit_reveal.mb`
+protocol CommitReveal {
+    group Secp256k1 encoding sec1_compressed hash sha256;
+
+    role Alice {
+        secret choice = random(Scalar);
+        nonce blind = random(Scalar);
+    }
+
+    role Bob {}
+
+    step commit {
+        Alice {
+            let commitment = hash("commit-v1", choice, blind);
+        }
+        Alice -> Bob: commitment;
+    }
+
+    step open {
+        reveal Alice -> Bob: choice, blind;
+    }
+
+    verify Bob {
+        assert hash("commit-v1", choice, blind) == commitment;
+    }
+}

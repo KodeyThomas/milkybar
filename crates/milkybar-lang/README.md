@@ -317,8 +317,9 @@ type with a built-in `==`; a call of `equal` on one is that `==`.
 
 **Opaque structures.** Only the module that declares one constructs it or uses its fields
 (L0445). It has no message encoding, no entry layout and no sampled inputs, and neither has a type
-that holds one. The exception is the `Residue<M>` of `std/residue.mb`, which a message may hold
-(`preview/residue.rs`). M25 gives it an encoding of its own. An opaque structure has `==` only through an implementation of `Equal`. `Checked::with_items` skips
+that holds one. The exceptions are the `Residue<M>` of `std/residue.mb` and the `Binary<F>` of
+`std/binary.mb`, which a message may hold (`preview/element.rs`). M25 encodes each as the integer that its
+one field stores. An opaque structure has `==` only through an implementation of `Equal`. `Checked::with_items` skips
 these rules, because the generated entries store and load the fields of checked programs.
 
 **Operators** (`check/operator.rs`, M16). An operator on a parameter or a declared type becomes calls of the
@@ -390,6 +391,24 @@ other. A slice is an address inside its operand, as a field is.
 
 A byte literal without a context is a `Bytes<N>` (L4), but it has no type of its own when a call
 infers its arguments (M15): `f(b"ab")` fixes no parameter of `f`.
+
+## Hashes in the typed IR
+
+`hash("tag", x, ..)` and `hash_scalar("tag", x, ..)` (Y2 of the unified language specification) are
+`Builtin::Hash`, with the tag as the first argument and the result type telling them apart. A
+function does not know the suite of the protocol that will call it, so the checked program keeps
+this form, which only `preview::expand_hashes` makes executable. It turns each one into calls of
+`std/groups/` for a `Suite`, and frames a `Bytes<N>` after `Builtin::Reinterpret` made it a
+`bytes`. A Secp256k1 point gets a function of its own, `$encoded_N`, whose assertion has the span of
+the operand, so a rejection of the identity names it. Without that step the interpreter stops at a
+hash and the lowering reports it as unsupported.
+
+The parser reads a string only as the tag, and marks such a call as `$hash`, which no source can
+write. The linker then decides what the call is. In a module without a protocol, a function that
+the module declares keeps the name. `H.hash` is `hash` for the name `H` of the `hash` line.
+
+A test, a property and a contract have no suite. Once the program is typed, `preview/hash.rs`
+follows the calls and refuses (`L0464`) each one by which any of them reaches a hash.
 
 ## Bounded collections in the typed IR
 
@@ -2813,6 +2832,12 @@ types and no other name. The first generator is a constant of the
 module. Each further one is a constant `generator::NAME` that the interpreter computes from
 its position among the lines with a name, as in the legacy language. A protocol and one that it
 imports can use different curves.
+
+Hashes. A `hash H = sha256;` line (Y1) stands among the `group` lines. An unknown scheme is
+`M0202`, a second line `M0204`, a wrong tag or operand `M0404` and `hash_scalar` without a group
+`M0201`, as in the legacy language. The names `hash`, `hash_scalar` and `be_bytes` are `L0202` for
+anything that a protocol declares and for the functions of its module.
+[The typed IR](#hashes-in-the-typed-ir) describes what a call becomes.
 
 Warnings in the embedded library are dropped unless the root belongs to it, because a user can
 neither see nor change that text.

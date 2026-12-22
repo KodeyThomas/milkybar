@@ -109,7 +109,7 @@ fn every_form_of_the_group_line_is_accepted() {
         ),
         (
             "group group = Ristretto255;".into(),
-            "role Alice { let hash: Scalar = 2; let encoding = hash * group; }",
+            "role Alice { let curve: Scalar = 2; let encoding = curve * group; }",
         ),
     ] {
         assert_eq!(found(&protocol(&lines, body)), [], "{lines}");
@@ -794,4 +794,13 @@ fn open<A, B>(p: Proof<A, B>) -> A {{ return p.commitment; }}
         assert_eq!(found(&source)[0].1, code, "{source}");
         assert_eq!(found(&source)[0].2, site, "{source}");
     }
+}
+
+#[test]
+fn a_group_module_without_group_types_defines_none() {
+    let library = "import \"std/groups/none.mb\" as g;
+        pub fn f(k: g::Scalar) -> bool { return true; }";
+    let errors = with_helpers(library, "test \"t\" { assert true; }");
+    let codes: Vec<_> = errors.iter().map(|(_, d)| d.code).collect();
+    assert_eq!(codes, [codes::UNKNOWN_NAME]);
 }

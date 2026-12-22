@@ -305,6 +305,9 @@ ways (K2):
   subject, which is evaluated once.
 - `Bytes<N>`, its literals and constants, `++` and slices are those of the tree. Any other
   value of bytes, such as a `[u8; N]`, is opaque.
+- `H.hash(..)` is `hash(..)`, as the legacy parser leaves it. A call that is not inlined, of a
+  function that reaches a `hash`, is an opaque value over a hash of its arguments, so it gets
+  `M0507` as K2 requires.
 - A draw of any other type but `Scalar` is one of `Bytes<N>`, where N is the bytes it reads but at most 64,
   the limit of the analyzer.
 - Each value stored in a mutable variable is a binding `$in_N`, which also depends on the
@@ -352,9 +355,8 @@ root's directory, so two checkouts give the same text.
 without the generator, so that `tests/plan.rs` can compare the two over
 `examples/`: entries, schedule, messages, draws and state fields. Its
 computations are source spans, not typed statements, and it keeps the goals and
-the threat block by reference. A protocol that declares a primitive, a `psk` or
-a `hash` is refused as not compilable. No command routes a legacy file through
-it.
+the threat block by reference. A protocol that declares a primitive or a `psk`
+is refused as not compilable. No command routes a legacy file through it.
 
 `Plan::global` corresponds to `Legacy::global`, which holds the spans of the assertions.
 
@@ -476,6 +478,12 @@ A message without an `enum` or a `Vec` is passed on as it is.
 A `Bytes<N>` is its N bytes in a state, in a buffer and on the wire. The manifest gives it the type
 and the encoding of the legacy language, `Bytes<22>` and `bytes22`, or `Bytes` and `bytes32` for 32
 bytes. The host and the entry's parameter fix the length, so an entry has nothing to check.
+
+A hash stays a `Builtin::Hash` in the plan. `Items::check` turns every one in the entries and in the
+functions they call into calls of the library, for the suite of the root's protocol, before the
+secrecy check. A Secp256k1 identity among the operands rejects the entry there, and that site is
+`AssertKind::Encode(None)`. `bytes_capacity_words` of the manifest is the longest digest input, as
+in a generated one.
 
 A `Vec<T, N>` has the same two forms: a four-byte big-endian count and N elements, with zeros from
 the count on, or on the wire only as many elements as the count says. The host rejects a count
@@ -733,7 +741,7 @@ same, big-endian), `point-ristretto255` (the 32-byte Ristretto encoding),
 byte, `0` or `1`). In a direct program it is the text of an `encoding::Encoding`, which also reads
 it back when a saved build runs and refuses any other text, including the encoding of another
 curve than the manifest's `group`: `bool-u8`, `u8`, `i8`, `uN-be`,
-`iN-be`, `UInt<B>-be`, `Int<B>-be`, `field-0xM-be` or `field-0xM-le`, `residue-0xM-be`, `bytesN`, `[E; n]`,
+`iN-be`, `UInt<B>-be`, `Int<B>-be`, `field-0xM-be` or `field-0xM-le`, `residue-0xM-be`, `binary-0xF-be`, `bytesN`, `[E; n]`,
 `{name: E, ..}` and, for an `enum`,
 `enum(Accepted: u64-be, Pair: (u8, bool-u8), Declined)`, and for a `Vec<E, n>` `vec(E; n)`, each nested freely. The `len` of a
 message is its length in the entry's buffers, which is also the length on the wire

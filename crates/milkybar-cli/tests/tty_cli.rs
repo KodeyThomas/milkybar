@@ -454,6 +454,45 @@ fn terminal_lang_test_reads_like_a_test_runner() {
 }
 
 #[test]
+fn terminal_unified_run_and_test_draw_values_and_gas() {
+    let schnorr = concat!(env!("CARGO_MANIFEST_DIR"), "/../../examples/schnorr.mb");
+    let run = ["run", schnorr, "--unified", "--trace", "--seed", SEED];
+    let run = [&run[..], &["--tamper", "s"]].concat();
+    let plain = [TTY, ("NO_COLOR", "1")];
+    let out = milkybar(&run, &plain);
+    let (table, gas) = (text(&out.stdout), text(&out.stderr));
+    assert!(
+        table.contains("  respond    Prover   -> Verifier  s  ")
+            && table.contains("TAMPERED, sent"),
+        "{table}"
+    );
+    assert!(table.contains("\n  role Prover\n    R  "), "{table}");
+    assert!(
+        table.contains("\n  FAIL verify Verifier  FAIL\n"),
+        "{table}"
+    );
+    assert!(
+        gas.contains("Verifier_verify") && gas.contains(" [#"),
+        "{gas}"
+    );
+    let longest = |table: &str| {
+        let words = table.split(|c: char| !c.is_ascii_hexdigit());
+        words.map(str::len).max()
+    };
+    assert!(longest(&table) < Some(64), "{table}");
+    let full = milkybar(&[&run[..], &["--full-values"]].concat(), &plain);
+    assert_eq!(longest(&text(&full.stdout)), Some(64));
+
+    let tests = text(&milkybar(&["test", MODMUL, "--unified"], &plain).stdout);
+    let (_, bars) = tests.split_once("\ncompiled gas:\n").expect("bars");
+    assert_eq!(
+        bars.lines().filter(|l| l.contains(" [#")).count(),
+        5,
+        "{bars}"
+    );
+}
+
+#[test]
 fn terminal_help_is_colored_and_piped_help_is_not() {
     let piped = text(&milkybar(&["--help"], &[]).stdout);
     let plain = text(&milkybar(&["--help"], &[TTY, ("NO_COLOR", "1")]).stdout);

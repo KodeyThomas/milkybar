@@ -1,0 +1,160 @@
+import "algebra.mb" as algebra;
+
+pub opaque struct Binary<const F: nat> where F >= 2 {
+    value: UInt<256 * ((bit_len(F) + 254) / 256)>
+}
+
+fn exact<const V: nat, const B: usize>() -> UInt<B> {
+    return V;
+}
+
+fn tail<const F: nat, const B: usize, const K: usize>() -> UInt<B> {
+    return (exact::<F, word_bits(F + 1)>() ^ (1 << K)) as UInt<B>;
+}
+
+fn times_x<const B: usize, const K: usize>(a: UInt<B>, tail: UInt<B>) -> UInt<B> {
+    let top = a >> (K - 1);
+    return ((a ^ (top << (K - 1))) << 1) ^ select(top == 1, tail, 0);
+}
+
+fn remainder<const F: nat, const B: usize, const W: usize, const K: usize>(x: UInt<B>) -> UInt<W> {
+    let low = tail::<F, W, K>();
+    let mut acc: UInt<W> = 0;
+    for i in 0..B {
+        let bit = (x >> (B - 1 - i)) & 1 == 1;
+        acc = times_x::<W, K>(acc, low) ^ (bit as UInt<W>);
+    }
+    return acc;
+}
+
+fn product<const F: nat, const B: usize, const K: usize>(a: UInt<B>, b: UInt<B>) -> UInt<B> {
+    let low = tail::<F, B, K>();
+    let mut acc: UInt<B> = 0;
+    for i in 0..K {
+        let bit = (b >> (K - 1 - i)) & 1 == 1;
+        acc = times_x::<B, K>(acc, low) ^ select(bit, a, 0);
+    }
+    return acc;
+}
+
+fn is_below<const B: usize, const K: usize>(x: UInt<B>) -> bool {
+    return x >> K == 0;
+}
+
+fn inverse<const F: nat, const B: usize, const W: usize, const K: usize>(a: UInt<B>) -> Option<UInt<B>> {
+    let mut r = exact::<F, W>();
+    let mut next_r = a as UInt<W>;
+    let mut t: UInt<B> = 0;
+    let mut next_t: UInt<B> = 1;
+    let mut degree: u64 = K;
+    let mut next_degree: u64 = K - 1;
+    for step in 1..2 * K {
+        if degree > 0 {
+            if (next_r >> next_degree) & 1 == 0 {
+                if next_degree > 0 {
+                    next_degree = next_degree - 1;
+                }
+            } else {
+                if next_degree > degree {
+                    let gap = next_degree - degree;
+                    next_r = next_r ^ (r << gap);
+                    next_t = next_t ^ (t << gap);
+                    next_degree = next_degree - 1;
+                } else {
+                    let gap = degree - next_degree;
+                    let rest = r ^ (next_r << gap);
+                    let after = t ^ (next_t << gap);
+                    r = next_r;
+                    t = next_t;
+                    next_r = rest;
+                    next_t = after;
+                    let above = degree - 1;
+                    degree = next_degree;
+                    next_degree = above;
+                }
+            }
+        }
+    }
+    if degree > 0 {
+        return Option::None;
+    }
+    return Option::Some(t);
+}
+
+impl<const F: nat> Binary<F> {
+    pub fn new<const B: usize>(x: UInt<B>) -> Result<Self, algebra::ArithmeticError> {
+        if !is_below::<B, bit_len(F) - 1>(x) {
+            return Result::Err(algebra::ArithmeticError::NotCanonical);
+        }
+        return Result::Ok(Binary { value: x as UInt<256 * ((bit_len(F) + 254) / 256)> });
+    }
+
+    pub fn reduce<const B: usize>(x: UInt<B>) -> Self {
+        return Binary { value: remainder::<F, B, 256 * ((bit_len(F) + 254) / 256), bit_len(F) - 1>(x) };
+    }
+
+    pub fn value(a: Self) -> UInt<256 * ((bit_len(F) + 254) / 256)> {
+        return a.value;
+    }
+}
+
+impl<const F: nat> algebra::Equal for Binary<F> {
+    fn equal(a: Self, b: Self) -> bool {
+        return a.value == b.value;
+    }
+}
+
+impl<const F: nat> algebra::Additive for Binary<F> {
+    fn zero() -> Self {
+        return Binary { value: 0 };
+    }
+    fn add(a: Self, b: Self) -> Self {
+        return Binary { value: a.value ^ b.value };
+    }
+}
+
+impl<const F: nat> algebra::AdditiveGroup for Binary<F> {
+    fn neg(a: Self) -> Self {
+        return a;
+    }
+}
+
+impl<const F: nat> algebra::Semiring for Binary<F> {
+    fn one() -> Self {
+        return Binary { value: 1 };
+    }
+    fn mul(a: Self, b: Self) -> Self {
+        let value = product::<F, 256 * ((bit_len(F) + 254) / 256), bit_len(F) - 1>(a.value, b.value);
+        return Binary { value: value };
+    }
+}
+
+impl<const F: nat> algebra::Ring for Binary<F> {}
+
+impl<const F: nat> algebra::Field for Binary<F> {
+    fn inverse(a: Self) -> Option<Self> {
+        let found = inverse::<F, 256 * ((bit_len(F) + 254) / 256), word_bits(F + 1), bit_len(F) - 1>(a.value);
+        return match found {
+            Option::Some(value) => Option::Some(Binary { value: value }),
+            Option::None => Option::None,
+        };
+    }
+}
+
+const AES: u256 = 0x11Bu256;
+
+type Byte = Binary<AES>;
+
+test "bytes of GF(256)" {
+    let a: Byte = Binary::reduce(0x57u256);
+    let b: Byte = Binary::reduce(0x83u256);
+    assert(Binary::value(a * b) == 0xC1u256);
+    assert(Binary::value(a + b) == 0xD4u256);
+}
+
+test "an element that shares a factor with the modulus has no inverse" {
+    let a: Byte = Binary::reduce(0x53u8);
+    assert(Byte::inverse(a) == Option::Some(Binary::reduce(0xCAu8)));
+    let b: Binary<5> = Binary::reduce(3u8);
+    assert(algebra::Field::inverse(b) == Option::None);
+}

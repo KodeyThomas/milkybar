@@ -655,6 +655,48 @@ test "header" { assert header(b"ab")[2..6] == b"01ab"; }
     }
 }
 
+const COMMIT: &str = r#"fn commit(x: Bytes<32>, b: Bytes<32>) -> Bytes<32> { return hash("commit", x, b); }
+protocol Commit {
+  group G = Secp256k1 encoding sec1_compressed hash sha256;
+  hash H = sha256;
+  role A { secret x = random(Bytes<32>); nonce b = random(Bytes<32>); let P = 2 * G; }
+  role B {}
+  step s { A { let c = commit(x, b); } A -> B: c; A -> B: P; reveal A -> B: x; reveal A -> B: b; }
+  step t { B { let k = hash_scalar("k", P - G, c); } B -> A: k; }
+  verify B { assert c == H.hash("commit", x, b); }
+  verify { assert A.k == hash_scalar("k", G, B.c); }
+}
+"#;
+
+#[test]
+fn hashes_pass_through_all_four_commands_and_never_take_the_identity() {
+    let ws = Workspace::new("hash");
+    let seed = format!("--seed 0x{}", "5a".repeat(32));
+    ws.write("commit.mb", COMMIT);
+    let checked = ws.passes("check commit.mb --unified --all");
+    assert!(checked.ends_with("lower: passed\nverify: passed\n"));
+    ws.passes("build commit.mb --unified --out o");
+    let honest = ws.passes(&format!("run commit.mb --unified {seed}"));
+    assert!(honest.ends_with("  verify B: PASS\n  verify: PASS\n"));
+    assert_eq!(ws.passes(&format!("run o/Commit --unified {seed}")), honest);
+
+    ws.write("commit.mb", &COMMIT.replace("P - G", "P - 2 * G"));
+    ws.passes("build commit.mb --unified --out p");
+    let reason = "a hash input is the identity point, which `sec1_compressed` cannot encode";
+    let rejected = format!("`B_step_t_0` rejected: {reason}");
+    for (root, at) in [
+        ("commit.mb", "--> commit.mb:8:41\n"),
+        ("p/Commit", "(`commit.mb` line 8)\n"),
+    ] {
+        let out = ws.run(&format!("run {root} --unified {seed}"));
+        assert_eq!(out.status.code(), Some(1), "{root}: {}", text(&out));
+        let errors = String::from_utf8(out.stderr).unwrap();
+        for text in ["M0903", &rejected, at] {
+            assert!(errors.contains(text), "{root}: {text}: {errors}");
+        }
+    }
+}
+
 #[test]
 fn a_sampled_input_of_fixed_width_is_shown_as_a_literal() {
     let ws = Workspace::new("sampled-bytes");
@@ -1912,7 +1954,7 @@ const GOALS: &str = "
 
     goal secrecy Prover.x;
     goal soundness Verifier accepts => knows Prover.x;
-    goal agreement Verifier accepts with Prover on { X, R, c, hash };
+    goal agreement Verifier accepts with Prover on { X, R, c, Bool };
 }
 ";
 
@@ -1921,9 +1963,9 @@ fn schnorr_with_goals() -> String {
         .strip_suffix("}\n")
         .expect("the end of the protocol");
     let body = body
-        .replace("let s =", "let hash =")
-        .replace("Verifier: s;", "Verifier: hash;")
-        .replace("assert s *", "assert hash *");
+        .replace("let s =", "let Bool =")
+        .replace("Verifier: s;", "Verifier: Bool;")
+        .replace("assert s *", "assert Bool *");
     format!("{body}{GOALS}")
 }
 
@@ -1951,7 +1993,7 @@ fn c124_goals_change_no_run_and_a_build_records_them() {
     for recorded in [
         "\"kind\": \"secrecy\", \"roles\": [\"Prover\"], \"vars\": [\"x\"]",
         "\"kind\": \"soundness\", \"roles\": [\"Verifier\", \"Prover\"], \"vars\": [\"x\"]",
-        "\"vars\": [\"X\", \"R\", \"c\", \"hash\"], \"injective\": true",
+        "\"vars\": [\"X\", \"R\", \"c\", \"Bool\"], \"injective\": true",
         "\"role\": \"Verifier\", \"sessions\": 2",
         "\"network\": \"active\", \"passive\": false",
         "\"owner\": \"Prover\", \"var\": \"X\", \"after_step\": null",
@@ -4697,6 +4739,150 @@ fn an_unreadable_root_ends_a_complete_stream() {
     assert_eq!(stream.diagnostics[0].site, None);
 }
 
+const FAULTS: &str = "enum Answer { Yes, No(u8) }
+struct Nothing {}
+protocol Faults {
+    role A { public x: u8 = 5; }
+    role B { knows A.x; }
+    step ask { A { let q: [u16; 2] = [1, 2]; let n = Nothing {}; } A -> B: q; A -> B: n; }
+    step reply { B { let r = Answer::Yes; let last = q[0]; } B -> A: r; }
+    step end { A { let q2 = q[0]; } A -> B: q2; }
+    verify B { assert q[0] == 1; }
+}
+";
+
+#[test]
+fn a_fault_changes_each_delivery_of_its_name_from_source_and_build() {
+    let ws = Workspace::new("faults");
+    ws.write("f.mb", FAULTS);
+    ws.passes("build f.mb --unified --out o");
+    let run = |faults: &str, code| {
+        let [source, build] = ["f.mb", "o/Faults"].map(|root| {
+            let out = ws.run(&format!("run {root} --unified {faults}"));
+            assert_eq!(
+                out.status.code(),
+                Some(code),
+                "{root} {faults}: {}",
+                text(&out)
+            );
+            String::from_utf8(out.stdout).unwrap()
+        });
+        assert_eq!(source, build, "{faults}");
+        source
+    };
+    let sent = |step: &str, value: &str| format!("  [{step}] {value}\n");
+    let q = sent("ask", "A -> B send q: 00000002  (TAMPERED, sent 00010002)");
+    let n = sent("ask", "A -> B send n: ");
+    let r = sent(
+        "reply",
+        "B -> A send r: 0000000100  (TAMPERED, sent 00000000)",
+    );
+    let q2 = sent("end", "A -> B send q2: 0001");
+    let failed = "  verify B: FAIL\n";
+    assert_eq!(
+        run("--tamper q --tamper r", 1),
+        format!("protocol Faults\n{q}{n}{r}{q2}{failed}")
+    );
+    let q = sent("ask", "A -> B send q: DROPPED");
+    let r = sent("reply", "B -> A send r: NOT SENT");
+    let q2 = sent("end", "A -> B send q2: NOT SENT");
+    let not_run = "  verify B: NOT RUN\n";
+    assert_eq!(
+        run("--tamper q --drop q", 1),
+        format!("protocol Faults\n{q}{n}{r}{q2}{not_run}")
+    );
+
+    for root in ["f.mb", "o/Faults"] {
+        for (fault, message) in [
+            ("--tamper x", "no step sends a message `x`"),
+            ("--drop missing", "no step sends a message `missing`"),
+            (
+                "--tamper n",
+                "`n` cannot be tampered with: its type has only one value",
+            ),
+        ] {
+            let stream = ws.stream(&format!("run {root} --unified {fault}"));
+            assert_eq!(stream.status("execute"), "failed", "{root} {fault}");
+            assert_eq!(stream.diagnostics[0].code, "L0461", "{root} {fault}");
+            assert_eq!(stream.diagnostics[0].message, message, "{root}");
+        }
+    }
+}
+
+#[test]
+fn a_trace_shows_the_bindings_and_the_gas_of_a_session() {
+    let ws = Workspace::new("trace");
+    ws.write("f.mb", FAULTS);
+    let out = ws.run("run f.mb --unified --trace");
+    assert_eq!(out.status.code(), Some(0), "{}", text(&out));
+    let stdout = String::from_utf8(out.stdout).unwrap();
+    let bindings = "  role A:
+    n =\x20
+    q = 00010002
+    q2 = 0001
+    r = 00000000
+    x = 05
+  role B:
+    last = 0001
+    n =\x20
+    q = 00010002
+    q2 = 0001
+    r = 00000000
+    x = 05
+  verify B: PASS
+";
+    assert!(stdout.ends_with(bindings), "{stdout}");
+    let gas: Vec<(u64, String)> = (String::from_utf8(out.stderr).unwrap().lines())
+        .map(|line| {
+            let mut words = line.strip_prefix("  gas ").unwrap().split_whitespace();
+            let gas = words.next().unwrap().parse().unwrap();
+            (gas, words.next().unwrap().to_string())
+        })
+        .collect();
+    let ((total, last), entries) = gas.split_last().unwrap();
+    assert_eq!((last.as_str(), entries.len()), ("total", 9), "{gas:?}");
+    assert_eq!(entries.iter().map(|(gas, _)| gas).sum::<u64>(), *total);
+    assert!(entries.iter().all(|(gas, _)| *gas > 0), "{gas:?}");
+    let last = &entries.last().unwrap().1;
+    assert_eq!(last, "B_verify");
+
+    ws.write(
+        "none.mb",
+        "protocol None {
+            group G = Secp256k1 encoding sec1_compressed hash sha256;
+            role A { let o = G - G; let p = o + G; }
+        }",
+    );
+    let trace = ws.passes("run none.mb --unified --trace");
+    let generator = "0279be667ef9dcbbac55a06295ce870b07029bfcdb2dce28d959f2815b16f81798";
+    let bindings = format!("  role A:\n    o = the identity point\n    p = {generator}\n");
+    assert_eq!(trace, format!("protocol None\n{bindings}"));
+}
+
+#[test]
+fn a_trace_counts_an_entry_that_draws_on_demand_once() {
+    let ws = Workspace::new("trace-draws");
+    ws.write(
+        "d.mb",
+        "protocol D {
+            role A {}
+            role B {}
+            step s {
+                A { let mut sum = 0u8; for i in 0..3 { let k = random(bool); if k { sum = sum | 1; } } }
+                A -> B: sum;
+            }
+        }",
+    );
+    let out = ws.run(&format!(
+        "run d.mb --unified --trace --seed 0x{}",
+        "5a".repeat(32)
+    ));
+    let stderr = String::from_utf8(out.stderr.clone()).unwrap();
+    assert_eq!(out.status.code(), Some(0), "{}", text(&out));
+    let entries = stderr.lines().filter(|l| l.ends_with(" A_step_s_0"));
+    assert_eq!(entries.count(), 1, "{stderr}");
+}
+
 #[test]
 fn inspection_shows_the_plan_and_the_releases() {
     let ws = Workspace::new("inspect");
@@ -4744,8 +4930,13 @@ fn usage_errors_precede_any_file_access_and_stream() {
             "`--contracts` cannot change a finished build",
         ),
         (
-            "run absent.mb --unified --json --tamper x",
-            "`--tamper` is not available with --unified",
+            "run absent.mb --unified --json --unchecked",
+            "`--unchecked` is not available with --unified",
+        ),
+        ("run . --unified --trace", "`--trace` needs the source"),
+        (
+            "test absent.mb --unified --json --fuel 5",
+            "`--fuel` needs --interpreter",
         ),
         (
             "check absent.mb --unified --json --profile default",

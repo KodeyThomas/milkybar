@@ -1,11 +1,12 @@
+mod element;
 mod goal;
 pub mod group;
+mod hash;
 mod layout;
 mod library;
 mod outline;
 mod parse;
 mod protocol;
-pub mod residue;
 mod role;
 mod setup;
 mod traits;
@@ -27,8 +28,14 @@ use crate::span::{Diagnostic, SourceMap, Span};
 use crate::wide::DEFAULT_INTEGER_BITS;
 use crate::{RESULT, USIZE, check as checker, codes, constant, draws, ir};
 
+pub use element::Element;
 pub use goal::{Claim, Goal, HeldValue, Leak, MAX_SESSIONS, Name, Network, Threat};
 pub use group::{Curve, GroupLine};
+pub(crate) use hash::linked as linked_hash;
+pub use hash::{
+    HashLine, Suite, encodes_operand, expand as expand_hashes, hashing_functions,
+    refuse_operand_of_another_group,
+};
 pub use layout::{Unformatted, format};
 pub use outline::{ParsedModule, Symbol, SymbolKind};
 pub use protocol::{
@@ -223,6 +230,8 @@ pub fn stage_after_parsing(code: &str) -> Stage {
         | codes::PRIVATE_IN_PUBLIC
         | codes::GROUP_CONFLICT
         | codes::GROUP_DECL
+        | codes::UNKNOWN_SCHEME
+        | codes::ONE_HASH
         | codes::UNKNOWN_HOLDER
         | codes::SESSION_COUNTS
         | codes::GOAL_UNCHECKABLE
@@ -252,6 +261,7 @@ struct Names {
 
 enum Group {
     Declared {
+        curve: Curve,
         module: usize,
         generators: HashMap<String, String>,
     },
@@ -263,6 +273,7 @@ struct Scope<'a> {
     names: &'a Names,
     aliases: &'a HashMap<String, Option<usize>>,
     group: Option<Group>,
+    hash: Option<String>,
     locals: Vec<String>,
     type_params: Vec<String>,
     /// Why the clause being linked cannot name `result`, if it cannot.
@@ -287,6 +298,20 @@ impl Scope<'_> {
 
     fn group_types(&self, name: &str) -> Option<&Group> {
         self.group.as_ref().filter(|_| GROUP_TYPES.contains(&name))
+    }
+
+    fn declares(&self, name: &str) -> bool {
+        self.names.functions.contains_key(name)
+            || self.names.types.contains_key(name)
+            || self.names.consts.contains_key(name)
+            || self.aliases.contains_key(name)
+    }
+
+    fn curve(&self) -> Option<Curve> {
+        match self.group.as_ref()? {
+            Group::Declared { curve, .. } => Some(*curve),
+            Group::Failed => None,
+        }
     }
 
     fn generator(&self, name: &str) -> Option<&String> {
@@ -376,6 +401,7 @@ struct Loader<R> {
     draws: Vec<MisplacedDraw>,
     hoisted: Vec<(usize, SetupItem<Stmt, Type>)>,
     misplaced: Vec<Diagnostic>,
+    hashes: bool,
 }
 
 /// The role of every token of one module, whose imports are not read. The scanner numbers the
@@ -449,6 +475,7 @@ pub fn check_within(
         draws: Vec::new(),
         hoisted: Vec::new(),
         misplaced: Vec::new(),
+        hashes: false,
     };
     loader.load(root.to_string(), Span::new(0, 0));
     loader.finish()
@@ -491,6 +518,7 @@ impl<R: FnMut(&str) -> Option<String>> Loader<R> {
         self.parsed.push(ParsedModule::new(&path, &parsed));
         self.unsupported.extend(parsed.unsupported);
         self.errors.extend(parsed.misnamed);
+        self.hashes |= parsed.hashes;
         self.stack.push(path.clone());
         let mut aliases = HashMap::new();
         for import in parsed.imports {
@@ -521,6 +549,13 @@ impl<R: FnMut(&str) -> Option<String>> Loader<R> {
             },
             None => None,
         };
+        if let Some(protocol) = &parsed_protocol {
+            self.errors.extend(hash::check(&protocol.hashes));
+            self.refuse_hash_functions(&parsed.funcs);
+            if protocol.groups.is_empty() && self.hashes && self.stack.len() == 1 {
+                self.load(hash::WITHOUT_GROUP.to_string(), protocol.span);
+            }
+        }
         self.stack.pop();
         let is_root = self.stack.is_empty();
 
@@ -597,17 +632,21 @@ impl<R: FnMut(&str) -> Option<String>> Loader<R> {
             names: &names,
             aliases: &aliases,
             group: None,
+            hash: None,
             locals: Vec::new(),
             type_params: Vec::new(),
             no_result: None,
             roles: Vec::new(),
             global: false,
         };
-        if let Some(protocol) = parsed_protocol.as_ref().filter(|p| !p.groups.is_empty()) {
-            scope.group = Some(match group_module {
-                Some(found) => self.group(found, protocol, scope),
-                None => Group::Failed,
-            });
+        if let Some(protocol) = &parsed_protocol {
+            if !protocol.groups.is_empty() {
+                scope.group = Some(match group_module {
+                    Some(found) => self.group(found, protocol, scope),
+                    None => Group::Failed,
+                });
+            }
+            scope.hash = self.declared_hash(protocol, scope);
         }
         for alias in &parsed.aliases {
             let id = names.types[&alias.name];
@@ -779,13 +818,7 @@ impl<R: FnMut(&str) -> Option<String>> Loader<R> {
         protocol: &Protocol<Stmt, Type>,
         scope: &Scope,
     ) -> Group {
-        let taken = |name: &str| {
-            scope.names.functions.contains_key(name)
-                || scope.names.types.contains_key(name)
-                || scope.names.consts.contains_key(name)
-                || scope.aliases.contains_key(name)
-        };
-        for name in GROUP_TYPES.into_iter().filter(|name| taken(name)) {
+        for name in GROUP_TYPES.into_iter().filter(|name| scope.declares(name)) {
             self.errors.push(
                 Diagnostic::error(
                     codes::DUPLICATE,
@@ -800,7 +833,7 @@ impl<R: FnMut(&str) -> Option<String>> Loader<R> {
         let mut generators = HashMap::new();
         let named = protocol.groups.iter().filter_map(|g| g.generator.as_ref());
         for (index, (name, at)) in named.enumerate() {
-            if LEGACY_TYPES.contains(&name.as_str()) || name == "random" || Builtin::is_item(name) {
+            if is_reserved(name) {
                 self.errors.push(Diagnostic::error(
                     codes::BUILTIN_REDEFINED,
                     format!("`{name}` is a built-in and cannot name a generator"),
@@ -809,9 +842,8 @@ impl<R: FnMut(&str) -> Option<String>> Loader<R> {
                 continue;
             }
             let constant = group::constant(curve, index, &self.ir_name(scope.path, name));
-            let used = taken(name)
-                || protocol.roles.iter().any(|r| r.name == *name)
-                || protocol.steps.iter().any(|s| s.name == *name)
+            let used = scope.declares(name)
+                || protocol.declares(name)
                 || generators.insert(name.clone(), constant.clone()).is_some();
             if used {
                 self.errors.push(Diagnostic::error(
@@ -829,27 +861,35 @@ impl<R: FnMut(&str) -> Option<String>> Loader<R> {
                 });
             }
         }
-        Group::Declared { module, generators }
+        Group::Declared {
+            curve,
+            module,
+            generators,
+        }
     }
 
     fn only_group_types(&mut self, module: usize) -> usize {
         let all = &self.modules[module].types;
-        let types = GROUP_TYPES.map(|name| (name.to_string(), all[name]));
+        let types = GROUP_TYPES.into_iter();
+        let types = types.filter_map(|name| Some((name.to_string(), *all.get(name)?)));
+        let types = types.collect();
         self.modules.push(Names {
-            types: types.into(),
+            types,
             ..Names::default()
         });
         self.modules.len() - 1
     }
 
     fn keep_generator(&mut self, name: &str, at: Span, scope: &Scope) {
-        if scope.generator(name).is_some() {
-            self.errors.push(Diagnostic::error(
-                codes::DUPLICATE,
-                format!("`{name}` is a generator of the protocol"),
-                at,
-            ));
-        }
+        let taken = if scope.generator(name).is_some() {
+            "a generator"
+        } else if scope.hash.as_deref() == Some(name) {
+            "the hash"
+        } else {
+            return;
+        };
+        let message = format!("`{name}` is {taken} of the protocol");
+        (self.errors).push(Diagnostic::error(codes::DUPLICATE, message, at));
     }
 
     fn link_generics(&mut self, generics: &mut Generics, scope: &mut Scope, exported: bool) {
@@ -1306,6 +1346,7 @@ impl<R: FnMut(&str) -> Option<String>> Loader<R> {
                     _ => library.clone().unwrap_or_else(|| name.clone()),
                 };
                 self.link_type_args(&item, type_args, scope, false);
+                let hashes = self.link_hash(name, args, scope, *span);
                 if name == crate::LEN && type_args.is_empty() {
                     self.errors.push(Diagnostic::error(
                         codes::ARITY,
@@ -1317,7 +1358,7 @@ impl<R: FnMut(&str) -> Option<String>> Loader<R> {
                 for arg in &mut *args {
                     self.link_expr(arg, scope, caller, ops);
                 }
-                if Builtin::is_item(name) {
+                if hashes || Builtin::is_item(name) {
                     return;
                 }
                 if (starts_with_param(&scope.type_params, name) && name.contains("::"))
@@ -1807,18 +1848,25 @@ impl<R: FnMut(&str) -> Option<String>> Loader<R> {
             self.program.funcs.push(declaration);
         }
         let mut errors = std::mem::take(&mut self.errors);
+        let properties = {
+            let declared = self.functions.iter().filter(|f| !f.generic).count();
+            declared..declared + self.properties.len()
+        };
         let names_resolved = self.unparsed.is_empty()
             && (errors.iter()).all(|e| stage_after_parsing(e.code) != Stage::Resolve);
         let mut typed = None;
         let mut resolved = None;
         let functions = self.program.funcs.len();
         let unresolved_members = !self.members.is_empty();
-        let declared = self.functions.iter().filter(|f| !f.generic).count();
-        let checked_first = declared + self.properties.len();
         self.program.funcs.append(&mut self.properties);
         if errors.is_empty() {
             match checker::check_mixed(&self.program, &self.protocols, self.max_integer_bits) {
-                Ok(checked) => typed = Some(checked),
+                Ok(checked) => {
+                    if self.hashes {
+                        errors = hash::refuse_without_suite(&checked.program, properties.clone());
+                    }
+                    typed = Some(checked);
+                }
                 Err(found) => errors = found,
             }
         }
@@ -1858,8 +1906,8 @@ impl<R: FnMut(&str) -> Option<String>> Loader<R> {
                 }
                 let imported = program.tests.len() - self.root_tests;
                 let imported_tests = program.tests.drain(..imported).collect();
-                let instantiated = program.funcs.split_off(checked_first);
-                let mut properties = program.funcs.split_off(declared);
+                let instantiated = program.funcs.split_off(properties.end);
+                let mut properties = program.funcs.split_off(properties.start);
                 program.funcs.extend(instantiated);
                 let imported = properties.len() - self.root_properties;
                 let imported_properties = properties.drain(..imported).collect();
@@ -1907,6 +1955,10 @@ impl<R: FnMut(&str) -> Option<String>> Loader<R> {
             unparsed: self.unparsed,
         }
     }
+}
+
+fn is_reserved(name: &str) -> bool {
+    LEGACY_TYPES.contains(&name) || name == "random" || Builtin::is_item(name)
 }
 
 fn cannot_draw(at: Span) -> Diagnostic {
