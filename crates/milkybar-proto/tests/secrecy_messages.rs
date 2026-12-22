@@ -425,6 +425,57 @@ fn k2_a_value_depends_on_all_its_operands() {
 }
 
 #[test]
+fn e9_a_computation_on_a_received_secret_field_needs_a_release() {
+    let program = |body: &str, send: &str| {
+        format!(
+            "struct Key {{ bytes: secret [u8; 2], id: u8 }}
+            fn name(key: Key) -> u8 {{ return key.id; }}
+            fn same(a: Key, b: Key) -> bool {{ return a == b; }}
+            protocol P {{ role A {{ secret x = random([u8; 2]); }} role B {{}} role C {{}}
+                step s {{ A {{ let v = Key {{ bytes: x, id: 3 }};
+                        let u = Key {{ bytes: [1, 2], id: 3 }}; }}
+                    reveal A -> B: v; reveal A -> B: u; B {{ {body} }} {send} }} }}"
+        )
+    };
+    for body in [
+        "let mut z = v; z.id = select(v == u, 1u8, 2u8);",
+        "let mut z = v; z.id = v.bytes[0];",
+        "let mut z = [u, u]; z[0] = v; z[1].id = select(z[0] == u, 1u8, 2u8);",
+        "let z = v == v;",
+        "let z = same(v, u);",
+        "let z = v.bytes;",
+        "let z = [v, u];",
+    ] {
+        only_unified(&program(body, "B -> C: z;"), false, &[("M0501", "z")]);
+        only_unified(&program(body, "reveal B -> C: z;"), true, &[]);
+    }
+    for body in [
+        "let z = v;",
+        "let mut z = v; z = u;",
+        "let z = v.id;",
+        "let z = name(v);",
+    ] {
+        only_unified(&program(body, "B -> C: z;"), true, &[]);
+    }
+    only_unified(&program("assert v == u;", "B -> C: v;"), true, &[]);
+}
+
+#[test]
+fn e3_a_product_with_a_labelled_scalar_is_public() {
+    for block in [
+        "let P = select(hidden(), one, 2 * one) * G;",
+        "let q = select(hidden(), one, 2 * one); let P = q * G;",
+        "let P = B + select(hidden(), one, 2 * one) * G;",
+    ] {
+        let source =
+            alice("", block, "Alice -> Bob: P;") + "fn hidden() -> secret bool { return true; }";
+        let (accepted, found) = found(&source);
+        let codes: Vec<_> = found.iter().map(|(code, _)| *code).collect();
+        assert_eq!((accepted, codes), (true, vec!["M0506"]), "{source}");
+    }
+}
+
+#[test]
 fn k2_an_instance_of_a_generic_function_is_judged_as_its_body() {
     let program = |value: &str, send: &str| {
         format!(

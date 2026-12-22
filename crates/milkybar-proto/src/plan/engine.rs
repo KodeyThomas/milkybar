@@ -1,3 +1,4 @@
+use std::borrow::Cow;
 use std::collections::{BTreeMap, HashMap};
 
 use milkybar_core::analyzer::{self, RESERVED_NAMES};
@@ -16,7 +17,7 @@ use milkybar_lang::secrecy::Unreleased;
 use milkybar_lang::{Diagnostic, Severity, Span, Type, codes};
 
 use super::flow::{Assignments, Root};
-use super::{invalid, operands, returned};
+use super::{invalid, operands, operands_mut, returned};
 
 const SCALAR: &str = "Scalar";
 const POINT: &str = "Point";
@@ -724,7 +725,11 @@ impl<'a> Translator<'a> {
 
     fn value(&mut self, e: &Expr, scope: Scope) -> Result<Term, Diagnostic> {
         let term = self.expr(e, scope)?;
-        let reached = self.declared.reach(e, []);
+        let mut read = Cow::Borrowed(e);
+        if !self.protocol.groups.is_empty() {
+            without_products(read.to_mut());
+        }
+        let reached = self.declared.reach(&read);
         if !(reached.value || reached.control) {
             return Ok(term);
         }
@@ -823,7 +828,8 @@ impl<'a> Translator<'a> {
                             } else {
                                 (k, p)
                             };
-                            return engine(self.binary(BinaryOp::Mul, l, r, scope)?, POINT);
+                            let (l, r) = (self.value(l, scope)?.expr, self.value(r, scope)?.expr);
+                            return engine(binary(BinaryOp::Mul, l, r), POINT);
                         }
                         (
                             "add",
@@ -962,6 +968,16 @@ fn binary(op: BinaryOp, left: ast::Expr, right: ast::Expr) -> ExprKind {
         op,
         left: Box::new(left),
         right: Box::new(right),
+    }
+}
+
+fn without_products(e: &mut Expr) {
+    if group::generator_scalar(e).is_some()
+        && let Expr::Call { args, .. } = e
+    {
+        *e = args.swap_remove(1);
+    } else {
+        operands_mut(e).into_iter().for_each(without_products);
     }
 }
 

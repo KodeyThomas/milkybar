@@ -275,7 +275,7 @@ impl Tracker<'_> {
             secret.extend(roots.iter().cloned());
             Ok(())
         })?;
-        let Reached { value, control } = self.declared.reach(value, []);
+        let Reached { value, control } = self.declared.reach(value);
         if value || control {
             secret.insert(Root::Declared);
         }
