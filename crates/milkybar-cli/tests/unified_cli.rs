@@ -2506,16 +2506,17 @@ test \"other\" { assert K::X != K::Y; }
 #[test]
 fn only_an_input_without_an_enumeration_is_blamed() {
     let ws = Workspace::new("mixed-property");
-    let types = "field Q = 17u256;\nenum Side { L, R }\nenum Held { One(u8), None }\n";
+    let types =
+        "field Q = 17u256; struct Row { q: Q }\nenum Side { L, R }\nenum Held { One(u8), None }\n";
     for (inputs, stage, code, message) in [
         (
-            "o: Side, q: Q",
+            "o: Side, r: Row",
             "lower",
             "L0462",
-            "unsupported parameter type `Q`",
+            "unsupported parameter type `Row`",
         ),
         (
-            "h: Held, o: Side",
+            "h: Held, o: Side, q: Q",
             "lower",
             "L0462",
             "unsupported parameter type `Held`",
@@ -2567,22 +2568,168 @@ property kept(s: Side, x: UInt<512>) {
     }
 }
 
+const ADDITIVE: &str = "trait Additive {
+    fn zero() -> Self;
+    fn add(a: Self, b: Self) -> Self;
+}
+field F = 17u256;
+impl Additive for F {
+    fn zero() -> Self { return 0; }
+    fn add(a: Self, b: Self) -> Self { return a + b; }
+}
+property additive_identity(x: F) {
+    assert F::add(x, F::zero()) == x;
+}
+";
+
 #[test]
-fn a_property_over_a_field_is_unchecked() {
-    let ws = Workspace::new("field-property");
+fn c39_an_interface_property_covers_every_value_of_a_field() {
+    let ws = Workspace::new("c39");
+    ws.write("p.mb", ADDITIVE);
+    ws.passes("check p.mb --unified --all --profile default");
+    for options in ["", " --max-cases 17"] {
+        let (stream, property) = ws.property(options);
+        assert!(stream.ok, "{stream:?}");
+        assert_eq!(counts(&property), ("exhaustive", 17, 17, None));
+        assert_eq!(property.domain.unwrap(), ["x: F from 0 to 16"]);
+    }
+    for engine in ["", " --interpreter"] {
+        let passed = ws.passes(&format!("test p.mb --unified{engine}"));
+        let line = "ok: additive_identity (all 17 case(s) of `x: F`)\n";
+        assert!(passed.contains(line), "{passed}");
+    }
+
+    let (stream, property) = ws.property(" --max-cases 16");
+    assert_eq!(counts(&property), ("incomplete", 16, 16, None));
+    let reason = "the case limit was reached; 16 of 17 case(s) completed";
+    assert_eq!(property.reason.as_deref(), Some(reason));
+    assert_eq!(stream.sites(), [("property", "V0006", 10, 10)]);
+
+    ws.change("p.mb", "return 0;", "return 1;");
+    let (stream, property) = ws.property("");
+    assert_eq!(counts(&property), ("failed", 1, 0, Some(1)));
+    assert_eq!(stream.sites(), [("property", "V0002", 11, 5)]);
+
     ws.write(
         "p.mb",
-        "field F = 17u256;\nproperty zero(x: F) { assert x - x == 0; }\n",
+        &ADDITIVE.replace("return a + b;", "if a == 16 { return b; } return a + b;"),
     );
-    let stream = ws.stream("test p.mb --unified");
-    assert_eq!(stream.status("lower"), "unsupported");
-    assert_eq!(stream.sites(), [("lower", "L0462", 2, 10)]);
-    let message = "unsupported parameter type `F`";
-    assert_eq!(stream.diagnostics[0].message, message);
-    let stream = ws.stream("test p.mb --unified --interpreter");
-    assert_eq!(stream.status("property"), "unsupported");
-    let message = "property `zero` is unchecked: inputs like `x: F` cannot be enumerated";
-    assert_eq!(stream.diagnostics[0].message, message);
+    let (stream, property) = ws.property("");
+    assert_eq!(counts(&property), ("failed", 17, 16, Some(17)));
+    let reason = "for x = 16, the assertion is false; 16 of 17 case(s) completed";
+    assert_eq!(property.reason.as_deref(), Some(reason));
+    assert_eq!(stream.sites(), [("property", "V0002", 11, 5)]);
+}
+
+#[test]
+fn f5_a_complete_property_says_nothing_about_another_implementation() {
+    let ws = Workspace::new("implementations");
+    ws.write(
+        "p.mb",
+        "import \"std/algebra.mb\" as algebra;
+field F = 17u256;
+struct Less { v: F }
+impl algebra::Additive for Less {
+    fn zero() -> Self { return Less { v: 0 }; }
+    fn add(a: Self, b: Self) -> Self { return Less { v: a.v - b.v }; }
+}
+property library(x: F) { assert F::add(F::zero(), x) == x; }
+property local(x: F) { assert Less::add(Less::zero(), Less { v: x }).v == x; }
+",
+    );
+    for engine in ["", " --interpreter"] {
+        let stream = ws.stream(&format!("test p.mb --unified{engine}"));
+        let [library, local] = &stream.properties[..] else {
+            panic!("{stream:?}")
+        };
+        assert_eq!(counts(library), ("exhaustive", 17, 17, None));
+        assert_eq!(counts(local), ("failed", 2, 1, Some(2)));
+        let reason = "for x = 1, the assertion is false; 1 of 17 case(s) completed";
+        assert_eq!(local.reason.as_deref(), Some(reason));
+        assert_eq!(stream.sites(), [("property", "V0002", 9, 24)]);
+    }
+}
+
+#[test]
+fn m7_each_law_of_an_interface_is_its_own_property() {
+    let ws = Workspace::new("laws");
+    let law = |law: &str| {
+        ws.write(
+            "p.mb",
+            &format!("import \"std/algebra.mb\" as algebra;\nfield F = 5u256;\nproperty {law}\n"),
+        );
+        ws.property("")
+    };
+    for (source, attempted, completed) in [
+        (
+            "associative(a: F, b: F, c: F) { assert F::add(F::add(a, b), c) == F::add(a, F::add(b, c)); }",
+            125,
+            125,
+        ),
+        (
+            "distributive(a: F, b: F, c: F) { assert F::mul(a, F::add(b, c)) == F::add(F::mul(a, b), F::mul(a, c)); }",
+            125,
+            125,
+        ),
+        (
+            "opposite(x: F) { assert F::add(x, F::neg(x)) == F::zero(); }",
+            5,
+            5,
+        ),
+        (
+            "inverse(x: F) where x != F::zero() {
+    assert match F::inverse(x) { Option::Some(y) => F::mul(x, y) == F::one(), Option::None => false };
+}",
+            5,
+            4,
+        ),
+        (
+            "integers(x: u8) { assert u8::add(x, u8::zero()) == x; }",
+            256,
+            256,
+        ),
+    ] {
+        let (stream, property) = law(source);
+        assert!(stream.ok, "{source}: {stream:?}");
+        let expected = ("exhaustive", attempted, completed, None);
+        assert_eq!(counts(&property), expected, "{source}");
+    }
+
+    let (stream, property) = law(
+        "reordered(a: u8, b: u8) { assert u8::add(u8::add(a, 255), b) == u8::add(a, u8::add(255, b)); }",
+    );
+    assert_eq!(counts(&property), ("failed", 2, 1, Some(2)));
+    let reason = property.reason.unwrap();
+    let expected = "for a = 0, b = 1, it trapped: ArithmeticOverflow; ";
+    assert!(reason.starts_with(expected), "{reason}");
+    let site = stream.diagnostics[0].site.as_ref().unwrap();
+    assert_eq!(site.path, "std/algebra.mb");
+}
+
+#[test]
+fn a_large_field_runs_up_to_the_case_limit() {
+    let ws = Workspace::new("large-field");
+    let wide =
+        "field F = 116861031711507117942968879996637373555345612423250313509121155759695164604417
+    by { 2^240: 5, 3^2: 5, 7349: 2 };";
+    let word = "\nfield F = 209162349037657851246956028887041 by { 2^100: 13 };";
+    let sizes = ["at least 2^128", "209162349037657851246956028887041"];
+    for (field, size) in [wide, word].into_iter().zip(sizes) {
+        ws.write(
+            "p.mb",
+            &format!("{field}\nproperty square(x: F) {{ assert x * x != 9; }}\n"),
+        );
+        ws.passes("check p.mb --unified --all --profile default");
+        let (stream, property) = ws.property(" --max-cases 3");
+        assert_eq!(counts(&property), ("incomplete", 3, 3, None));
+        let reason = format!("the case limit was reached; 3 of {size} case(s) completed");
+        assert_eq!(property.reason, Some(reason));
+        assert_eq!(stream.sites(), [("property", "V0006", 3, 10)]);
+        let (_, property) = ws.property("");
+        assert_eq!(counts(&property), ("failed", 4, 3, Some(4)));
+        let reason = format!("for x = 3, the assertion is false; 3 of {size} case(s) completed");
+        assert_eq!(property.reason, Some(reason));
+    }
 }
 
 #[test]
@@ -3254,7 +3401,7 @@ fn f3_an_enumeration_records_its_exact_bounds() {
 property two(x: i8, b: bool) where b { assert x == x; }
 property none() { assert 1 < 2; }
 property wide(x: u256) { assert x == x; }
-property over(x: F) { assert x == x; }
+property over(x: [F; 1]) { assert x == x; }
 ",
     );
     let signed = ["x: i8 from -128 to 127", "b: bool from false to true"];

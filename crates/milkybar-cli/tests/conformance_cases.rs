@@ -5,21 +5,13 @@ use std::fs;
 use std::path::Path;
 
 use common::{repo_root, run_at_repo_root};
-use milkybar_lang::preview::Checked;
-use milkybar_lang::property::Domain;
 use milkybar_proto::plan::compile;
 
 const PAGE: &str = "10a-conformance.md";
 
 const SCAN: &str = "Scan of a unified root";
 
-const REFUSED: [(&str, &str, &str, &str); 13] = [
-    (
-        "Properties over a field",
-        "field F = 17u256; ",
-        "property p(x: F) { assert x == x; }",
-        "",
-    ),
+const REFUSED: [(&str, &str, &str, &str); 12] = [
     ("Residues", "fn f(", "x: Residue<12>", ") {}"),
     (
         "Vectors and matrices",
@@ -234,14 +226,6 @@ fn every_listed_test_exists_and_every_named_test_is_listed() {
     }
 }
 
-/// Where a property starts whose inputs cannot be enumerated.
-fn unenumerated(checked: &Checked) -> Option<usize> {
-    let structs = &checked.program.structs;
-    let mut properties = checked.properties.iter();
-    let refused = properties.find(|p| Domain::new(&p.params, structs).is_err());
-    refused.map(|property| property.span.start)
-}
-
 #[test]
 fn what_a_case_waits_for_is_still_refused() {
     let page = page(PAGE);
@@ -260,16 +244,14 @@ fn what_a_case_waits_for_is_still_refused() {
         let result = compile("main.mb", |path| {
             (path == "main.mb").then(|| source.clone())
         });
-        let at = match &result {
-            Err(rejected) => rejected.diagnostics[0].span.start,
-            Ok(program) => unenumerated(program.checked()).unwrap_or_else(|| {
-                panic!("{name} is accepted; cover its cases as {PAGE} describes: {source}")
-            }),
+        let Err(rejected) = result else {
+            panic!("{name} is accepted; cover its cases as {PAGE} describes: {source}")
         };
+        let at = rejected.diagnostics[0].span.start;
         assert!(
             (before.len()..before.len() + construct.len()).contains(&at),
             "{name} is no longer what is refused: {source}\n{:?}",
-            result.err().map(|rejected| rejected.diagnostics)
+            rejected.diagnostics
         );
     }
 }

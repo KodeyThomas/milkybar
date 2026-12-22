@@ -91,7 +91,7 @@ pub fn evaluate(
     let (mut size, mut enumerated) = (None, None);
     let (sampling, covered) = match cases {
         Cases::Enumerated { limit } => {
-            let covered = Domain::new(params, &program.structs).map(|domain| {
+            let covered = Domain::new(program, params).map(|domain| {
                 size = domain.size();
                 enumerated = Some(bounds(program, property, &domain));
                 domain.enumerate(*limit, run)
