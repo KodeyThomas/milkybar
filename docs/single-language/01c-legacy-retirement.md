@@ -20,7 +20,7 @@ A family is one or two reviewable changes. They are listed in the recommended or
 
 ### Modules
 
-The implementation checker, interpreter and lowering already handle everything here. The work is to parse these forms in a unified file and to resolve them across imports.
+The implementation checker, interpreter and lowering already handle everything here. The work is to parse these forms in a unified file and to resolve them across imports. Statements has landed.
 
 | Family | Adds | Needs | Main risk | Rules |
 |---|---|---|---|---|
@@ -71,12 +71,12 @@ MILKYBAR_BLESS=1 cargo test --release --locked -p milkybar-cli --test legacy_fam
 
 <!-- figures: begin -->
 
-177 protocol roots (135 accepted, 42 rejected on purpose) and 25 modules.
+177 protocol roots (135 accepted, 42 rejected on purpose) and 20 modules.
 
 | Family | Protocols that need it | Unlocked in order | Modules that need it | Unlocked in order |
 |---|---:|---:|---:|---:|
-| Types | 0 | 0 | 25 | 0 |
-| Statements | 0 | 0 | 25 | 5 |
+| Types | 0 | 0 | 20 | 0 |
+| Statements | 0 | 0 | 20 | 0 |
 | Buffers | 0 | 0 | 20 | 7 |
 | Labels | 0 | 0 | 12 | 7 |
 | Builtins | 0 | 0 | 6 | 6 |
@@ -99,7 +99,6 @@ MILKYBAR_BLESS=1 cargo test --release --locked -p milkybar-cli --test legacy_fam
 
 | Families | Roots |
 |---|---|
-| Types, Statements | `examples/lang/`: keccak_f, keccak_flat, modmul256, modmul256_ct<br>`lib/lang/`: prims |
 | Types, Statements, Buffers | `lib/lang/`: hkdf_sha256, hmac_sha256, keccak, mb_wire, ristretto255, sha256, sha512 |
 | Types, Statements, Buffers, Labels | `lib/lang/`: bip340, chacha20_poly1305, dhkem_x25519_hkdf_sha256, ecdh_secp256k1, ecdsa_secp256k1, mbs_bip340, mbs_ed25519 |
 | Types, Statements, Buffers, Labels, Builtins | `lib/lang/`: ed25519, ed25519_sig, mb_secp256k1, secp256k1, x25519 |
@@ -153,7 +152,7 @@ While the old parser exists, the first part has an exact test. A converted root 
 
 Splitting the sends leaves the output of `run` and `scan` unchanged on every example that has such a send.
 
-No legacy root can be converted today. Every protocol needs a family besides Setup, and every module needs Statements. There is therefore no conversion check yet. The first change that converts a root adds it, as a test in `milkybar-cli`:
+No legacy root has been converted. Every protocol needs a family besides Setup. The modules that need only Types and Statements already check under `--unified` and still have to move. There is therefore no conversion check yet. The first change that converts a root adds it, as a test in `milkybar-cli`:
 
 1. Replace the example in place, and keep the old text under `crates/milkybar-cli/tests/conversion/` with the same relative path. The test pairs the two files and fails if either is missing.
 2. **Check.** Both are accepted, or both are rejected with the same code at the corresponding statement. Where the two frontends use different codes for one error, list the pair with a reason.

@@ -1,4 +1,5 @@
 mod repr;
+mod stmt;
 
 use std::collections::HashSet;
 
@@ -12,7 +13,6 @@ use milkybar_vm::Profile;
 use super::{Action, Plan, Transition, invalid};
 use crate::artifact::Artifacts;
 use crate::drive::{Draws, Network, Schedule, Session, Stop};
-use crate::emit::CHECKED;
 use crate::generate::field;
 use crate::{
     AssertKind, Backend, Call, Channel, DRAW_LEN, Draw, Entry, EntryKind, Message, NOGROUP, Role,
@@ -21,8 +21,10 @@ use crate::{
 
 pub use repr::Repr;
 use repr::{Offset, Source};
+use stmt::Lowering;
 
 const BACKEND: &Backend = &NOGROUP;
+const PARAMS: [&str; 3] = ["state", "msgs", "rand"];
 
 #[derive(Debug)]
 pub struct Direct<'p> {
@@ -54,7 +56,7 @@ impl<'p> Direct<'p> {
     ) -> Result<Self, Vec<Diagnostic>> {
         let layout = Layout::new(plan);
         let program = layout
-            .items(plan, &checked.program.fields)
+            .items(plan, &checked.program)
             .map_err(|error| vec![error])?
             .check(checked)?;
         Ok(Self {
@@ -70,9 +72,7 @@ impl<'p> Direct<'p> {
             drawn: (plan.sequence.draws.iter())
                 .map(|&binding| plan.reprs[binding].clone())
                 .collect(),
-            secret_checks: (plan.flow.secret_checks.iter())
-                .map(|&id| plan.sequence.computations[id].span())
-                .collect(),
+            secret_checks: plan.flow.secret_checks.clone(),
             wire: (plan.sequence.messages.iter())
                 .map(|m| plan.reprs[m.source].clone())
                 .collect(),
@@ -268,7 +268,7 @@ impl Layout {
         }
     }
 
-    fn items(&self, plan: &Plan, fields: &[ir::FieldDef]) -> Result<Items, Diagnostic> {
+    fn items(&self, plan: &Plan, program: &ir::Program) -> Result<Items, Diagnostic> {
         let mut items = Items::default();
         for (id, (role, reprs)) in self.roles.iter().zip(&self.state).enumerate() {
             let transitions = || plan.sequence.transitions.iter().filter(|t| t.role == id);
@@ -295,7 +295,7 @@ impl Layout {
             for (transition, entry) in transitions().zip(&role.entries) {
                 EntryItem {
                     plan,
-                    fields,
+                    program,
                     role,
                     reprs,
                     transition,
@@ -316,23 +316,33 @@ struct Items {
 
 impl Items {
     fn check(self, checked: &Checked) -> Result<ir::Program, Vec<Diagnostic>> {
+        let consts = &checked.program.consts;
+        let taken = |name: &str, span| {
+            Err(vec![Diagnostic::error(
+                codes::UNSUPPORTED,
+                format!(
+                    "no direct lowering: the name `{name}` is needed for a role's entry but is \
+                     already defined; rename the role, the step or that item"
+                ),
+                span,
+            )])
+        };
+        if !self.funcs.is_empty()
+            && let Some(c) = consts.iter().find(|c| PARAMS.contains(&c.name.as_str()))
+        {
+            return taken(&c.name, c.span);
+        }
         let mut names: HashSet<&str> = (checked.program.funcs.iter().map(|f| &f.name))
             .chain(checked.program.structs.iter().map(|s| &s.name))
             .chain(checked.program.fields.iter().map(|f| &f.name))
+            .chain(consts.iter().map(|c| &c.name))
             .map(String::as_str)
             .collect();
         let items = (self.structs.iter().map(|s| (&s.name, s.span)))
             .chain(self.funcs.iter().map(|f| (&f.name, f.span)));
         for (name, span) in items {
             if !names.insert(name) {
-                return Err(vec![Diagnostic::error(
-                    codes::UNSUPPORTED,
-                    format!(
-                        "no direct lowering: the name `{name}` is needed for a role's entry but is \
-                         already defined; rename the role, the step or that item"
-                    ),
-                    span,
-                )]);
+                return taken(name, span);
             }
         }
         let program = checked.with_items(self.structs, self.funcs)?;
@@ -352,7 +362,7 @@ fn state_name(role: &Role) -> String {
 
 struct EntryItem<'a> {
     plan: &'a Plan,
-    fields: &'a [ir::FieldDef],
+    program: &'a ir::Program,
     role: &'a Role,
     reprs: &'a [Repr],
     transition: &'a Transition,
@@ -513,21 +523,13 @@ impl EntryItem<'_> {
         let mut outbox = self.entry.outbox.iter();
         for action in &self.transition.body {
             match action {
-                Action::Compute(id) => match &s.computations[*id] {
-                    ir::Stmt::Let {
-                        name, value, span, ..
-                    } => stmts.push(
-                        At(*span).set(At(*span).var_place(name), on_state(value, self.fields)?),
-                    ),
-                    ir::Stmt::Assert { cond, span } => {
-                        let mut cond = on_state(cond, self.fields)?;
-                        if self.plan.flow.secret_checks.contains(id) {
-                            cond = At(*span).declassify(cond, CHECKED);
-                        }
-                        stmts.push(Stmt::Assert { cond, span: *span });
-                    }
-                    other => return invalid("this statement has no lowering", other.span()),
-                },
+                Action::Compute(id) => {
+                    let lowering = Lowering {
+                        program: self.program,
+                        secret_checks: &self.plan.flow.secret_checks,
+                    };
+                    stmts.push(lowering.computation(&s.computations[*id])?);
+                }
                 Action::Send(id) => {
                     let message = &s.messages[*id];
                     let Some(slot) = outbox.next() else {
@@ -545,8 +547,8 @@ impl EntryItem<'_> {
     }
 }
 
-fn on_state(e: &ir::Expr, fields: &[ir::FieldDef]) -> Result<Expr, Diagnostic> {
-    let on_state = |e| on_state(e, fields);
+fn on_state(e: &ir::Expr, program: &ir::Program, locals: &[&str]) -> Result<Expr, Diagnostic> {
+    let on_state = |e| on_state(e, program, locals);
     Ok(match e {
         ir::Expr::Int {
             value,
@@ -573,7 +575,7 @@ fn on_state(e: &ir::Expr, fields: &[ir::FieldDef]) -> Result<Expr, Diagnostic> {
             ..
         } => Expr::Call {
             name: if function.is_associated() {
-                format!("{}::{}", fields[*id].name, function.name())
+                format!("{}::{}", program.fields[*id].name, function.name())
             } else {
                 function.name().into()
             },
@@ -590,7 +592,15 @@ fn on_state(e: &ir::Expr, fields: &[ir::FieldDef]) -> Result<Expr, Diagnostic> {
             value: *value,
             span: *span,
         },
+        ir::Expr::Local { name, span, .. } if locals.contains(&name.as_str()) => Expr::Local {
+            name: nested(name),
+            span: *span,
+        },
         ir::Expr::Local { name, span, .. } => At(*span).var(name),
+        ir::Expr::Const { name, span, .. } => Expr::Local {
+            name: name.clone(),
+            span: *span,
+        },
         ir::Expr::Unary {
             op, operand, span, ..
         } => Expr::Unary {
@@ -605,7 +615,7 @@ fn on_state(e: &ir::Expr, fields: &[ir::FieldDef]) -> Result<Expr, Diagnostic> {
             name, args, span, ..
         } => Expr::Call {
             name: name.clone(),
-            args: args.iter().map(on_state).collect::<Result<_, _>>()?,
+            args: (args.iter()).map(on_state).collect::<Result<_, _>>()?,
             span: *span,
         },
         ir::Expr::Field {
@@ -630,7 +640,7 @@ fn on_state(e: &ir::Expr, fields: &[ir::FieldDef]) -> Result<Expr, Diagnostic> {
             span: *span,
         },
         ir::Expr::ArrayLit { elements, span, .. } => Expr::ArrayLit {
-            elements: elements.iter().map(on_state).collect::<Result<_, _>>()?,
+            elements: (elements.iter()).map(on_state).collect::<Result<_, _>>()?,
             span: *span,
         },
         ir::Expr::ArrayRepeat {
@@ -664,13 +674,25 @@ fn labeled(label: Label, len: usize) -> Type {
     Type::Qualified(label, Box::new(bytes(len)))
 }
 
+fn generated(name: &str) -> String {
+    if PARAMS.contains(&name) {
+        name.into()
+    } else {
+        format!("entry::{name}")
+    }
+}
+
+fn nested(name: &str) -> String {
+    format!("local::{name}")
+}
+
 #[derive(Clone, Copy)]
 struct At(Span);
 
 impl At {
     fn param(self, name: &str, ty: Type) -> Param {
         Param {
-            name: name.into(),
+            name: generated(name),
             ty,
             span: self.0,
         }
@@ -694,7 +716,7 @@ impl At {
 
     fn path(self, names: &[&str]) -> Expr {
         let local = Expr::Local {
-            name: names[0].into(),
+            name: generated(names[0]),
             span: self.0,
         };
         names[1..].iter().fold(local, |base, &field| Expr::Field {
@@ -758,7 +780,7 @@ impl At {
 
     fn each(self, index: &str, len: usize, stmts: Vec<Stmt>) -> Stmt {
         Stmt::For {
-            var: index.into(),
+            var: generated(index),
             start: self.int(0, Bits::B64),
             end: self.int(len, Bits::B64),
             body: Block {
@@ -771,7 +793,7 @@ impl At {
 
     fn place(self, names: &[&str]) -> Place {
         let local = Place::Local {
-            name: names[0].into(),
+            name: generated(names[0]),
             span: self.0,
         };
         names[1..].iter().fold(local, |base, &field| Place::Field {
@@ -795,7 +817,7 @@ impl At {
 
     fn declare(self, name: &str, value: Expr) -> Stmt {
         Stmt::Let {
-            name: name.into(),
+            name: generated(name),
             mutable: true,
             ty: None,
             value,
@@ -830,7 +852,11 @@ mod tests {
     fn malformed_entries_fail_the_checker() {
         let program = compile("ping.mb", |_| Some(PING.into())).unwrap();
         let plan = program.plan().unwrap();
-        let items = || Layout::new(plan).items(plan, &[]).unwrap();
+        let items = || {
+            Layout::new(plan)
+                .items(plan, &program.checked().program)
+                .unwrap()
+        };
         assert!(items().check(program.checked()).is_ok());
 
         const AT: At = At(Span { start: 0, end: 0 });

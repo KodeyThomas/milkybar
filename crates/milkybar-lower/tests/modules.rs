@@ -1,8 +1,13 @@
 use std::collections::HashMap;
 
 use milkybar_lang::token::TokenKind;
-use milkybar_lang::{compile, compile_root, lexer, module, parser, stdlib};
-use milkybar_lower::{LowerErrorKind, lower_program, lower_test_drivers};
+use milkybar_lang::{
+    InterpOptions, compile, compile_root, ir, lexer, module, parser, pretty_program, preview,
+    stdlib,
+};
+use milkybar_lower::{
+    LowerErrorKind, TestDifferentialRun, lower_program, lower_test_drivers, run_tests_differential,
+};
 use milkybar_vm::Profile;
 
 const LIB_ROOTS: &[(&str, &str)] = &[
@@ -273,4 +278,52 @@ fn an_imported_function_is_not_an_entry() {
     let err = lower_program(&program, "a.mb::g", &profile()).unwrap_err();
     assert_eq!(err[0].kind, LowerErrorKind::ImportedEntry("a.mb::g".into()));
     assert!(err[0].kind.to_string().contains("L0449"));
+}
+
+#[test]
+fn unified_and_legacy_frontends_agree_on_modules_of_types_and_statements() {
+    let root = concat!(env!("CARGO_MANIFEST_DIR"), "/../..");
+    let read = |path: &str| std::fs::read_to_string(format!("{root}/{path}")).ok();
+    for path in [
+        "examples/lang/keccak_f.mb",
+        "examples/lang/keccak_flat.mb",
+        "examples/lang/modmul256.mb",
+        "examples/lang/modmul256_ct.mb",
+        "lib/lang/prims.mb",
+    ] {
+        let source = read(path).unwrap();
+        let legacy = compile_root(path, read).program.unwrap();
+        let unified = preview::check(path, read).checked.unwrap().program;
+        let typed = |program: &ir::Program| {
+            let text = pretty_program(program);
+            let starts = |line: &str| match line.strip_suffix(" */") {
+                Some(sited) => sited.rsplit_once(':').unwrap().0.to_string(),
+                None => line.to_string(),
+            };
+            let lines: Vec<_> = text.lines().map(starts).collect();
+            let warnings = program.warnings.iter();
+            let warnings: Vec<_> = warnings
+                .map(|w| (w.code, w.message.clone(), w.span.line_col(&source).0))
+                .collect();
+            (lines, warnings)
+        };
+        assert_eq!(typed(&legacy), typed(&unified), "{path}");
+        let options = InterpOptions {
+            fuel: u64::MAX,
+            mem_bytes: u64::MAX,
+            ..InterpOptions::default()
+        };
+        for profile in [Profile::default_profile(), profile()] {
+            let run = |program| {
+                let report = run_tests_differential(program, &profile, &options);
+                assert_eq!(report.agree_count(), program.tests.len(), "{path}");
+                let ends = |t: &TestDifferentialRun| {
+                    format!("{} {:?} {:?}", t.name, t.interpreter, t.compiled)
+                };
+                report.tests.iter().map(ends).collect::<Vec<_>>()
+            };
+            assert!(!legacy.tests.is_empty(), "{path}");
+            assert_eq!(run(&legacy), run(&unified), "{path}");
+        }
+    }
 }

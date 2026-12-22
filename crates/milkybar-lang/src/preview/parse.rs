@@ -1,5 +1,6 @@
 mod field;
 mod setup;
+mod stmt;
 
 use std::collections::HashSet;
 use std::ops::Range;
@@ -7,8 +8,8 @@ use std::ops::Range;
 use milkybar_source::scan::{self, ExprKind, ScanDiagnostic, Token, TokenKind};
 
 use crate::ast::{
-    BinOp, Block, Expr, FieldDecl, FuncDef, Import, Length, Param, Stmt, StructDef, TestDef, Type,
-    UnOp,
+    BinOp, Block, ConstDef, Expr, FieldDecl, FuncDef, Import, Length, Param, Stmt, StructDef,
+    TestDef, Type, UnOp,
 };
 use crate::preview::{Action, Protocol, Role, Step, Verify};
 use crate::span::{Diagnostic, Span};
@@ -24,6 +25,7 @@ pub(super) struct Module {
     pub imports: Vec<Import>,
     pub fields: Vec<FieldDecl>,
     pub structs: Vec<StructDef>,
+    pub consts: Vec<ConstDef>,
     pub funcs: Vec<FuncDef>,
     pub properties: Vec<FuncDef>,
     pub tests: Vec<TestDef>,
@@ -56,10 +58,13 @@ pub(super) fn parse(source: &str, base: usize) -> Result<Module, Vec<Diagnostic>
         pos: 0,
         names: HashSet::new(),
         errors: Vec::new(),
+        depth: 0,
+        returns: false,
         module: Module {
             imports: Vec::new(),
             fields: Vec::new(),
             structs: Vec::new(),
+            consts: Vec::new(),
             funcs: Vec::new(),
             properties: Vec::new(),
             tests: Vec::new(),
@@ -120,12 +125,8 @@ fn unsupported(what: &str, at: Span) -> Diagnostic {
 fn supported(ty: &Type) -> bool {
     match ty {
         Type::Bool | Type::U(_) | Type::Named(_) => true,
-        Type::Array(elem, Length::Literal(_)) => supported(elem),
-        Type::Array(_, Length::Expr(_))
-        | Type::Bytes
-        | Type::Unit
-        | Type::Checked(_)
-        | Type::Qualified(..) => false,
+        Type::Array(elem, _) => supported(elem),
+        Type::Bytes | Type::Unit | Type::Checked(_) | Type::Qualified(..) => false,
     }
 }
 
@@ -161,6 +162,7 @@ fn type_token(token: &Token<'_>) -> Result<Option<token::Token>, Diagnostic> {
 
     let at = span(token.span);
     let kind = match &token.kind {
+        TokenKind::Ident(name) if name == "as" => Kind::As,
         TokenKind::Ident(name) => Kind::Ident(name.clone()),
         TokenKind::Int { .. } | TokenKind::Hex { .. } => {
             let (value, suffix) = integer(token)?;
@@ -179,6 +181,15 @@ fn type_token(token: &Token<'_>) -> Result<Option<token::Token>, Diagnostic> {
         TokenKind::Star => Kind::Star,
         TokenKind::Slash => Kind::Slash,
         TokenKind::Percent => Kind::Percent,
+        TokenKind::PlusPercent => Kind::PlusPercent,
+        TokenKind::MinusPercent => Kind::MinusPercent,
+        TokenKind::StarPercent => Kind::StarPercent,
+        TokenKind::Shl => Kind::Shl,
+        TokenKind::Shr => Kind::Shr,
+        TokenKind::And => Kind::And,
+        TokenKind::Or => Kind::Or,
+        TokenKind::Xor => Kind::Xor,
+        TokenKind::Not => Kind::Not,
         _ => return Ok(None),
     };
     Ok(Some(token::Token::new(kind, at)))
@@ -219,6 +230,8 @@ struct Parser<'s> {
     pos: usize,
     names: HashSet<String>,
     errors: Vec<Diagnostic>,
+    depth: usize,
+    returns: bool,
     module: Module,
 }
 
@@ -413,7 +426,10 @@ impl Parser<'_> {
             },
             ExprKind::ArrayRepeat { element, count } => Expr::ArrayRepeat {
                 element: boxed(element)?,
-                count: count.into(),
+                count: match self.expression(*count)? {
+                    Expr::Int { value, .. } if value.fits_u64() => value.as_u64().into(),
+                    count => Length::Expr(Box::new(count)),
+                },
                 span: at,
             },
             ExprKind::StructLit { name, fields } => Expr::StructLit {
@@ -431,7 +447,12 @@ impl Parser<'_> {
     }
 
     fn expr(&mut self) -> Result<Expr, Diagnostic> {
-        let parsed = scan::parse_expression_at(&self.tokens, self.pos);
+        self.expr_before(true)
+    }
+
+    fn expr_before(&mut self, struct_literals: bool) -> Result<Expr, Diagnostic> {
+        let parsed =
+            scan::parse_expression_within(&self.tokens, self.pos, self.depth, struct_literals);
         self.converted(parsed)
     }
 
@@ -491,10 +512,12 @@ impl Parser<'_> {
                 self.structure(public)?;
             } else if self.word("field") {
                 self.field(public)?;
+            } else if self.word("const") || self.word("table") {
+                self.constant(public)?;
             } else if public {
                 return Err(Diagnostic::error(
                     codes::PUB_MISPLACED,
-                    "only a function, a struct or a field can be `pub`",
+                    "only a function, a struct, a field or a constant can be `pub`",
                     at,
                 ));
             } else if self.word("test") {
@@ -510,10 +533,7 @@ impl Parser<'_> {
                     at,
                 ));
             } else if let TokenKind::Ident(word) = self.kind()
-                && matches!(
-                    word.as_str(),
-                    "const" | "table" | "type" | "enum" | "trait" | "impl"
-                )
+                && matches!(word.as_str(), "type" | "enum" | "trait" | "impl")
             {
                 return Err(unsupported(&format!("a `{word}` item"), at));
             } else {
@@ -547,44 +567,6 @@ impl Parser<'_> {
         Ok(())
     }
 
-    fn statement(&mut self) -> Result<Stmt, Diagnostic> {
-        let at = self.span();
-        if self.word("let") {
-            if self.at_word("mut") && matches!(self.tokens[self.pos + 1].kind, TokenKind::Ident(_))
-            {
-                return Err(unsupported("a mutable binding", self.span()));
-            }
-            let (name, _) = self.name("a binding name")?;
-            let ty = if self.eat(&TokenKind::Colon) {
-                Some(self.ty()?)
-            } else {
-                None
-            };
-            self.expect(&TokenKind::Assign, "`=`")?;
-            let value = self.expr()?;
-            let span = at.merge(self.span());
-            self.expect(&TokenKind::Semicolon, "`;`")?;
-            Ok(Stmt::Let {
-                name,
-                mutable: false,
-                ty,
-                value,
-                span,
-            })
-        } else if self.word("assert") {
-            let cond = self.expr()?;
-            let span = at.merge(cond.span());
-            self.expect(&TokenKind::Semicolon, "`;`")?;
-            Ok(Stmt::Assert { cond, span })
-        } else if let TokenKind::Ident(word) = self.kind()
-            && matches!(word.as_str(), "if" | "for" | "set" | "match" | "while")
-        {
-            Err(unsupported(&format!("a `{word}` statement"), at))
-        } else {
-            Err(self.syntax("`let` or `assert`"))
-        }
-    }
-
     fn structure(&mut self, public: bool) -> Result<(), Diagnostic> {
         let (name, span) = self.item_name("a struct name")?;
         self.expect(&TokenKind::LBrace, "`{`")?;
@@ -602,6 +584,23 @@ impl Parser<'_> {
             public,
             name,
             fields,
+            span,
+        });
+        Ok(())
+    }
+
+    fn constant(&mut self, public: bool) -> Result<(), Diagnostic> {
+        let (name, span) = self.item_name("a constant name")?;
+        self.expect(&TokenKind::Colon, "`:`")?;
+        let ty = self.ty()?;
+        self.expect(&TokenKind::Assign, "`=`")?;
+        let value = self.expr()?;
+        self.expect(&TokenKind::Semicolon, "`;`")?;
+        self.module.consts.push(ConstDef {
+            public,
+            name,
+            ty,
+            value,
             span,
         });
         Ok(())
@@ -628,49 +627,36 @@ impl Parser<'_> {
     fn function(&mut self, public: bool) -> Result<(), Diagnostic> {
         let (name, at) = self.item_name("a function name")?;
         let params = self.params()?;
-        self.expect(&TokenKind::Arrow, "`->`")?;
-        let ret = self.ty()?;
-        self.refuse_clause(&["requires", "ensures"])?;
-        let open = self.span();
-        self.expect(&TokenKind::LBrace, "`{`")?;
-        let mut stmts = Vec::new();
-        while !self.at_word("return") {
-            stmts.push(self.statement()?);
-        }
-        let start = self.span();
-        self.pos += 1;
-        let value = self.expr()?;
-        stmts.push(Stmt::Return {
-            span: start.merge(value.span()),
-            value: Some(value),
-        });
-        self.expect(&TokenKind::Semicolon, "`;`")?;
-        let span = open.merge(self.span());
-        self.expect(&TokenKind::RBrace, "`}` after `return`")?;
+        let ret = if self.eat(&TokenKind::Arrow) {
+            self.ty()?
+        } else {
+            Type::Unit
+        };
+        self.refuse_clause(&["effects", "where", "requires", "ensures"])?;
+        self.returns = true;
+        let body = self.block()?;
+        self.returns = false;
         self.module.funcs.push(FuncDef {
             public,
             name,
             params,
             ret,
-            body: Block { stmts, span },
+            body,
             span: at,
         });
         Ok(())
     }
 
     fn checks(&mut self, item: &str) -> Result<Block, Diagnostic> {
-        let open = self.span();
-        self.expect(&TokenKind::LBrace, "`{`")?;
-        let mut stmts = Vec::new();
-        while *self.kind() != TokenKind::RBrace {
-            stmts.push(self.statement()?);
+        let body = self.block()?;
+        if !stmt::asserts(&body) {
+            return Err(Diagnostic::error(
+                codes::SYNTAX,
+                format!("expected an `assert` in the {item}"),
+                self.previous(),
+            ));
         }
-        if !stmts.iter().any(|s| matches!(s, Stmt::Assert { .. })) {
-            return Err(self.syntax(&format!("an `assert` in the {item}")));
-        }
-        let span = open.merge(self.span());
-        self.pos += 1;
-        Ok(Block { stmts, span })
+        Ok(body)
     }
 
     fn test(&mut self, at: Span) -> Result<(), Diagnostic> {
@@ -742,6 +728,11 @@ impl Parser<'_> {
             TokenKind::Ident(name) => Some(name.as_str()),
             _ => None,
         };
+        let is_value = |name: &str| {
+            ["let", "mut", "const", "table"]
+                .iter()
+                .any(|word| self.declares(word, name))
+        };
         let effect = |at: usize| {
             let name = ident(at)?;
             let (before, after) = (&self.tokens[at - 1].kind, &self.tokens[at + 1].kind);
@@ -754,7 +745,7 @@ impl Parser<'_> {
                 && !self.declares("fn", name);
             let is_role = || {
                 self.declares("role", name)
-                    && !self.declares("let", name)
+                    && !is_value(name)
                     && params.iter().all(|p| p.name != name)
             };
             Some(match name {

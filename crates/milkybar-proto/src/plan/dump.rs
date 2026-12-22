@@ -3,7 +3,7 @@ use std::fmt::{self, Write};
 use milkybar_lang::ir::{self, Block, ByteOrder, Stmt};
 use milkybar_lang::module::relative;
 use milkybar_lang::preview::{Caller, Protocol};
-use milkybar_lang::{Span, Type, pretty_expr, pretty_type};
+use milkybar_lang::{Span, Type, pretty_const, pretty_expr, pretty_place, pretty_type};
 
 use super::{Action, Lifetime, Plan, Program};
 use crate::{NOGROUP, Origin};
@@ -27,6 +27,14 @@ impl fmt::Display for Program {
                 named(program, &def.fields)
             )?;
         }
+        for constant in &program.consts {
+            writeln!(
+                f,
+                "{} at {}",
+                pretty_const(program, constant),
+                self.locate(constant.span)
+            )?;
+        }
         for (id, function) in self.checked.functions.iter().enumerate() {
             let typed = &program.funcs[id];
             writeln!(
@@ -38,7 +46,7 @@ impl fmt::Display for Program {
                 pretty_type(program, &typed.ret),
                 self.locate(function.span)
             )?;
-            self.block(f, &typed.body)?;
+            self.block(f, &typed.body, 1)?;
             for call in self.checked.calls.iter().filter(|c| c.target.0 == id) {
                 let (kind, name) = match &call.caller {
                     Caller::Function(name) => ("function", name),
@@ -58,7 +66,7 @@ impl fmt::Display for Program {
         }
         for test in &self.checked.program.tests {
             writeln!(f, "test {:?} at {}", test.name, self.locate(test.span))?;
-            self.block(f, &test.body)?;
+            self.block(f, &test.body, 1)?;
         }
         for property in &self.checked.properties {
             let at = self.locate(property.span);
@@ -68,7 +76,7 @@ impl fmt::Display for Program {
                 property.name,
                 named(program, &property.params)
             )?;
-            self.block(f, &property.body)?;
+            self.block(f, &property.body, 1)?;
         }
         match self.checked.protocol.as_ref().zip(self.plan.as_ref()) {
             Some((protocol, plan)) => self.protocol(f, protocol, plan),
@@ -92,27 +100,71 @@ impl Program {
         format!("{}:{line}:{column}", relative(root, path))
     }
 
-    fn block(&self, f: &mut fmt::Formatter<'_>, block: &Block) -> fmt::Result {
-        block.stmts.iter().try_for_each(|s| self.statement(f, s))
+    fn block(&self, f: &mut fmt::Formatter<'_>, block: &Block, depth: usize) -> fmt::Result {
+        (block.stmts.iter()).try_for_each(|s| self.statement(f, s, depth))
     }
 
-    fn statement(&self, f: &mut fmt::Formatter<'_>, stmt: &Stmt) -> fmt::Result {
-        let expr = |e| pretty_expr(&self.checked.program, e);
+    fn statement(&self, f: &mut fmt::Formatter<'_>, stmt: &Stmt, depth: usize) -> fmt::Result {
+        let program = &self.checked.program;
+        let expr = |e| pretty_expr(program, e);
         let text = match stmt {
             Stmt::Let {
-                name, ty, value, ..
+                name,
+                mutable,
+                ty,
+                value,
+                ..
             } => format!(
-                "let {name}: {} = {}",
-                pretty_type(&self.checked.program, ty),
+                "let {}{name}: {} = {}",
+                if *mutable { "mut " } else { "" },
+                pretty_type(program, ty),
                 expr(value)
             ),
+            Stmt::Assign { place, value, .. } => {
+                format!("{} = {}", pretty_place(program, place), expr(value))
+            }
+            Stmt::Call(call) => expr(call),
+            Stmt::Block(_) => "block".into(),
+            Stmt::If { cond, .. } => format!("if {}", expr(cond)),
+            Stmt::For {
+                var,
+                ty,
+                start,
+                end,
+                ..
+            } => format!(
+                "for {var}: {} in {}..{}",
+                pretty_type(program, ty),
+                expr(start),
+                expr(end)
+            ),
             Stmt::Assert { cond, .. } => format!("assert {}", expr(cond)),
+            Stmt::Return { value: None, .. } => "return".into(),
             Stmt::Return {
                 value: Some(value), ..
             } => format!("return {}", expr(value)),
-            other => format!("unsupported {other:?}"),
         };
-        writeln!(f, "  {text} at {}", self.locate(stmt.span()))
+        let pad = "  ".repeat(depth);
+        writeln!(f, "{pad}{text} at {}", self.locate(stmt.span()))?;
+        match stmt {
+            Stmt::Block(body) | Stmt::For { body, .. } => self.block(f, body, depth + 1),
+            Stmt::If { then, els, .. } => {
+                self.block(f, then, depth + 1)?;
+                let Some(els) = els else {
+                    return Ok(());
+                };
+                writeln!(f, "{pad}else")?;
+                match &**els {
+                    Stmt::Block(body) => self.block(f, body, depth + 1),
+                    els => self.statement(f, els, depth + 1),
+                }
+            }
+            Stmt::Let { .. }
+            | Stmt::Assign { .. }
+            | Stmt::Call(_)
+            | Stmt::Assert { .. }
+            | Stmt::Return { .. } => Ok(()),
+        }
     }
 
     fn protocol(
@@ -185,7 +237,7 @@ impl Program {
             ids(f, "writes", &t.writes)?;
             for action in &t.body {
                 match *action {
-                    Action::Compute(id) => self.statement(f, &s.computations[id])?,
+                    Action::Compute(id) => self.statement(f, &s.computations[id], 1)?,
                     Action::Send(id) => writeln!(f, "  send {id}")?,
                 }
             }

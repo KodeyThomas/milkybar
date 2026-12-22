@@ -240,7 +240,7 @@ fn scan_show(expr: &milkybar_source::scan::Expr) -> String {
             format!("array:[{}]", elements.join(", "))
         }
         ScanExprKind::ArrayRepeat { element, count } => {
-            format!("repeat:[{}; {count}]", scan_show(element))
+            format!("repeat:[{}; {}]", scan_show(element), scan_show(count))
         }
         ScanExprKind::StructLit { name, fields } => {
             let fields: Vec<_> = fields

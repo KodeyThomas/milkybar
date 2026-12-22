@@ -330,7 +330,9 @@ elements, and a struct as its fields in declaration order. A value of `field F =
 sent as the shortest whole number of bytes that holds `M - 1`, big-endian unless the item
 ends in `encoding little_endian`. The build manifest records it as `field-0xM-be` or
 `field-0xM-le`. A delivery that holds a value of `M` or more, at any depth, is rejected
-and never reduced. An overflow, a zero divisor, an index out of bounds or a narrowing
+and never reduced. Functions, tests and the steps of a role can use `const` and `table`
+items, `let mut`, assignment, `if`, `for` and blocks. `return` is only for functions, and
+a `role` body cannot hold a `let mut`. An overflow, a zero divisor, an index out of bounds or a narrowing
 `as` that does not fit traps, and stops a `run` or fails a `test` at the operation. Any
 other type is `unsupported` and named at its site. The parameters and result of a
 `pub fn` that is built or checked with `--all` must also have an entry layout, which a
