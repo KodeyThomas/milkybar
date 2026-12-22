@@ -6,6 +6,7 @@ mod shape;
 
 use std::cmp::Ordering;
 use std::collections::{BTreeMap, HashMap, HashSet};
+use std::sync::Arc;
 
 use crate::ast::{self, BinOp, UnOp};
 use crate::codes;
@@ -234,7 +235,7 @@ impl<N> Scope<N> {
 
 struct ExprFlow<'s, N> {
     scope: &'s Scope<N>,
-    edges: &'s mut Vec<String>,
+    edges: &'s mut Vec<Arc<str>>,
 }
 
 struct Checker<'a, N> {
@@ -256,7 +257,7 @@ struct Checker<'a, N> {
     bound: Vec<Binding<N>>,
     instance_ids: BTreeMap<(usize, Vec<Argument<N>>), usize>,
     struct_instances: HashMap<usize, StructInstance<N>>,
-    function_ids: BTreeMap<(&'a str, Vec<Argument<N>>), String>,
+    function_ids: BTreeMap<(&'a str, Vec<Argument<N>>), Arc<str>>,
     instance_names: HashSet<String>,
     counted_from: usize,
     instances: Vec<Instance<'a, N>>,
@@ -281,7 +282,7 @@ struct Checker<'a, N> {
 
     top_names: HashSet<String>,
 
-    call_edges: HashMap<String, Vec<String>>,
+    call_edges: HashMap<String, Vec<Arc<str>>>,
 
     const_budget_words: u64,
 
@@ -610,7 +611,7 @@ impl<'a, N: Size> Checker<'a, N> {
             ast::Type::Bytes => Some(Type::Bytes),
             ast::Type::Unit => Some(Type::Unit),
             ast::Type::Array(elem, n) => {
-                let e = self.resolve_type(elem, span)?;
+                let e = self.resolve_element(elem, span)?;
                 Some(Type::Array(Box::new(e), self.length(n)?))
             }
             ast::Type::Checked(inner) => {
@@ -984,7 +985,7 @@ impl<'a, N: Size> Checker<'a, N> {
         b: &ast::Expr,
         expected: &Option<Type<N>>,
         scope: &Scope<N>,
-        edges: &mut Vec<String>,
+        edges: &mut Vec<Arc<str>>,
     ) -> Option<(ir::Expr<N>, ir::Expr<N>)> {
         if self.is_unsuffixed(a, scope) && !self.is_unsuffixed(b, scope) {
             let y = self.check_expr(b, None, scope, edges)?;
@@ -1953,7 +1954,7 @@ impl<'a, N: Size> Checker<'a, N> {
         contract: &ast::Contract,
         ret: &Type<N>,
         scope: &mut Scope<N>,
-        edges: &mut Vec<String>,
+        edges: &mut Vec<Arc<str>>,
     ) -> ir::Contract<N> {
         let requires = self.check_clauses(&contract.requires, scope, edges);
         scope.push();
@@ -1971,7 +1972,7 @@ impl<'a, N: Size> Checker<'a, N> {
         &mut self,
         clauses: &[ast::Clause],
         scope: &Scope<N>,
-        edges: &mut Vec<String>,
+        edges: &mut Vec<Arc<str>>,
     ) -> Vec<ir::Clause<N>> {
         (clauses.iter())
             .filter_map(|clause| {
@@ -2060,7 +2061,7 @@ impl<'a, N: Size> Checker<'a, N> {
         &mut self,
         action: &Action<ast::Stmt, ast::Type>,
         scopes: &mut [Scope<N>],
-        edges: &mut Vec<String>,
+        edges: &mut Vec<Arc<str>>,
     ) -> Option<Action<ir::Stmt<N>, Type<N>>> {
         match action {
             Action::Block(block) => {
@@ -2120,7 +2121,7 @@ impl<'a, N: Size> Checker<'a, N> {
         block: &ast::Block,
         ret_ty: &Type<N>,
         scope: &mut Scope<N>,
-        edges: &mut Vec<String>,
+        edges: &mut Vec<Arc<str>>,
     ) -> ir::Block<N> {
         scope.push();
         let mut stmts = Vec::new();
@@ -2141,7 +2142,7 @@ impl<'a, N: Size> Checker<'a, N> {
         stmt: &ast::Stmt,
         ret_ty: &Type<N>,
         scope: &mut Scope<N>,
-        edges: &mut Vec<String>,
+        edges: &mut Vec<Arc<str>>,
     ) -> Option<ir::Stmt<N>> {
         match stmt {
             ast::Stmt::Let {
@@ -2340,7 +2341,7 @@ impl<'a, N: Size> Checker<'a, N> {
         &mut self,
         place: &ast::Place,
         scope: &Scope<N>,
-        edges: &mut Vec<String>,
+        edges: &mut Vec<Arc<str>>,
     ) -> Option<(ir::Place<N>, Type<N>)> {
         match place {
             ast::Place::Local { name, span } => {
@@ -2434,7 +2435,7 @@ impl<'a, N: Size> Checker<'a, N> {
         e: &ast::Expr,
         expected: Option<Type<N>>,
         scope: &Scope<N>,
-        edges: &mut Vec<String>,
+        edges: &mut Vec<Arc<str>>,
     ) -> Option<ir::Expr<N>> {
         let negated = negated_literal(e, expected.as_ref());
         let node = match e {
@@ -2584,7 +2585,7 @@ impl<'a, N: Size> Checker<'a, N> {
                     return None;
                 }
                 ir::Expr::Call {
-                    name: name.clone(),
+                    name: name.as_str().into(),
                     args: Vec::new(),
                     ret: Type::U(Bits::B16),
                     span: *span,
@@ -2616,7 +2617,7 @@ impl<'a, N: Size> Checker<'a, N> {
                             return None;
                         };
                         self.check_arity(name, signature.params.len(), args.len(), *span)?;
-                        (name.clone(), signature)
+                        (name.as_str().into(), signature)
                     };
                 let mut checked = Vec::with_capacity(args.len());
                 for (a, p) in args.iter().zip(params) {
@@ -2969,6 +2970,11 @@ impl<'a, N: Size> Checker<'a, N> {
         match e {
             ast::Expr::Int { ty, .. } => ty.is_none(),
             ast::Expr::Unary { operand, .. } => self.has_no_suffix(operand, scope),
+            ast::Expr::Binary {
+                op: BinOp::Shl | BinOp::Shr,
+                lhs,
+                ..
+            } => self.has_no_suffix(lhs, scope),
             ast::Expr::Binary { lhs, rhs, .. } => {
                 self.has_no_suffix(lhs, scope) && self.has_no_suffix(rhs, scope)
             }

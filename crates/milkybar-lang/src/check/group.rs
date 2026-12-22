@@ -162,7 +162,7 @@ impl<N: Size> Checker<'_, N> {
         let name = item(name);
         let ret = self.fn_sigs.get(&name)?.ret.clone();
         Some(ir::Expr::Call {
-            name,
+            name: name.into(),
             args,
             ret,
             span,

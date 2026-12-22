@@ -91,7 +91,7 @@ fn diverges(s: &Stmt) -> bool {
 }
 
 fn test(e: &Expr, isa: u64) -> Option<bool> {
-    let is_isa = |e: &Expr| matches!(e, Expr::Call { name, args, .. } if name == TARGET_ISA && args.is_empty());
+    let is_isa = |e: &Expr| matches!(e, Expr::Call { name, args, .. } if **name == *TARGET_ISA && args.is_empty());
     let literal = |e: &Expr| match e {
         Expr::Int { value, .. } => value.to_u64(),
         _ => None,

@@ -82,7 +82,7 @@ impl Calls {
         let Expr::Call { name, span, .. } = e else {
             return;
         };
-        let Some(&callee) = self.guarded.get(name) else {
+        let Some(&callee) = self.guarded.get(&**name) else {
             return;
         };
         let made = &mut self.made;
@@ -90,8 +90,7 @@ impl Calls {
             made.push((callee, *span));
             made.len() - 1
         });
-        name.push(MARK);
-        name.push_str(&call.to_string());
+        *name = format!("{name}{MARK}{call}").into();
     }
 }
 
@@ -113,7 +112,7 @@ fn guard(f: &FuncDef, name: String, call: Option<Span>) -> FuncDef {
         })
         .collect();
     let inner = Expr::Call {
-        name: inner_name(&f.name),
+        name: inner_name(&f.name).into(),
         args,
         ret: f.ret.clone(),
         span,

@@ -1,3 +1,5 @@
+use std::sync::Arc;
+
 use crate::int::IntType;
 use crate::secrecy::Audit;
 use crate::span::{Diagnostic, Span};
@@ -272,7 +274,7 @@ pub enum Expr<N = u64> {
         span: Span,
     },
     Call {
-        name: String,
+        name: Arc<str>,
         args: Vec<Self>,
         ret: Type<N>,
         span: Span,

@@ -181,7 +181,7 @@ use outside a generic function, with a note for each generic item on the way:
 | L0205 | gives a negative or too large length, argument or literal |
 | L0207 | has the wrong number of arguments |
 | L0213 | leaves a parameter open |
-| L0214 | needs more than 4,096 instances, types nested more than 64 levels deep, a constant of more than 4,096 bits or type arguments of more than 4,096 characters |
+| L0214 | needs more than 4,096 instances, types nested more than 64 levels deep, a constant of more than 4,096 bits or type arguments of more than 16,384 characters |
 | L0215 | makes a `where` predicate false |
 
 A generic structure is one level deeper than the deepest of its type arguments

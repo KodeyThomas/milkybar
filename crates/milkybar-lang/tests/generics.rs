@@ -961,6 +961,11 @@ test \"t\" {{
 }}"
     ));
     passes(
+        "const K: u8 = 1;
+const B: bool = K == ((8 >> K) >> K);
+test \"t\" { let b = K == ((8 >> K) >> K); assert(b == B && !b); }",
+    );
+    passes(
         "const K: u8 = 3;\nconst B: bool = 1 + 2 == K && K != 2 + 2;\ntest \"t\" { assert(B); }",
     );
     let source = format!("{ID}test \"t\" {{ assert(id(5) == id(6)); }}");
@@ -1246,8 +1251,8 @@ fn an_expansion_through_types_is_bounded() {
                 "fn f{levels}<T>() -> u64 {{ return 1; }}\ntest \"t\" {{ assert(f0::<u8>() == 1); }}"
             )
     };
-    passes(&doubled(9));
-    let message = "the type arguments of an instance of `P` are longer than 4096 characters";
+    passes(&doubled(11));
+    let message = "the type arguments of an instance of `P` are longer than 16384 characters";
     rejects(&doubled(60), codes::LIMIT, "f0::<u8>()", message);
 }
 
@@ -1443,6 +1448,44 @@ test \"t\" {{ assert(true); }}"
         &format!("fn h(x: A40<{nested}>) -> u64 {{ return 1; }}"),
     );
     assert_eq!(only_error(&around).code, codes::LIMIT);
+}
+
+#[test]
+fn arrays_in_nested_structures_count_as_levels() {
+    let source = |structs: usize, arrays: usize| {
+        let around = |ty: &str| format!("{}{ty}{}", "[".repeat(arrays), "; 1]".repeat(arrays));
+        let mut source = format!("struct A0<T> {{ x: {} }}\n", around("T"));
+        for level in 1..structs {
+            let inner = around(&format!("A{}<T>", level - 1));
+            source += &format!("struct A{level}<T> {{ x: {inner} }}\n");
+        }
+        source += &format!("fn f(x: A{}<u8>) -> u64 {{ return 1; }}\n", structs - 1);
+        source + "test \"t\" { assert(true); }"
+    };
+    assert!(compile(&source(8, 7)).is_ok());
+    for (structs, arrays) in [(8, 8), (60, 240)] {
+        let errors = compile(&source(structs, arrays)).unwrap_err();
+        assert_eq!(errors[0].code, codes::LIMIT, "{errors:?}");
+        assert!(errors[0].message.contains("64 levels"), "{errors:?}");
+    }
+}
+
+#[test]
+fn a_module_path_does_not_lower_the_nesting_limit() {
+    let path = format!("{}/nest.mb", ["directory"; 12].join("/"));
+    let main = |levels: usize| {
+        let nested = format!("{}u8{}", "n::Nest<".repeat(levels), ">".repeat(levels));
+        format!(
+            "import \"{path}\" as n;
+fn f(x: {nested}) -> u64 {{ return 1; }}
+test \"t\" {{ assert(true); }}"
+        )
+    };
+    let module = "pub struct Nest<T> { inner: T }";
+    assert!(unified(&[("main.mb", &main(64)), (&path, module)]).is_ok());
+    let errors = unified(&[("main.mb", &main(65)), (&path, module)]).unwrap_err();
+    assert_eq!(errors[0].code, codes::LIMIT);
+    assert!(errors[0].message.contains("64 levels"), "{errors:?}");
 }
 
 #[test]

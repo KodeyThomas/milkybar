@@ -1,3 +1,6 @@
+use std::fmt::Display;
+use std::sync::Arc;
+
 use super::length::{Item, Order, names_in_arg};
 use super::shape::Shape;
 use super::{Checker, Scope, Signature, is_untyped_int_literal};
@@ -12,7 +15,7 @@ use crate::types::{Bits, Type};
 const MAX_INSTANCES: usize = 4096;
 const MAX_NESTING: usize = 64;
 const MAX_NAT_BITS: u64 = 4096;
-const MAX_TYPE_LEN: usize = 4096;
+const MAX_TYPE_LEN: usize = 1 << 14;
 
 #[derive(Debug, Clone)]
 pub(crate) struct NamedInstance {
@@ -583,7 +586,7 @@ impl<'a, N: Size> Checker<'a, N> {
         expected: Option<&Type<N>>,
         scope: &Scope<N>,
         span: Span,
-    ) -> Option<(String, Signature<N>)> {
+    ) -> Option<(Arc<str>, Signature<N>)> {
         self.check_arity(&f.name, f.params.len(), args.len(), span)?;
         let bound = self.or_operand_error(args, scope, |this| {
             this.call_arguments(f, type_args, args, expected, scope, span)
@@ -605,10 +608,10 @@ impl<'a, N: Size> Checker<'a, N> {
         f: &'a FuncDef,
         bound: Vec<Binding<N>>,
         span: Span,
-    ) -> Option<(String, Signature<N>)> {
+    ) -> Option<(Arc<str>, Signature<N>)> {
         let key = (f.name.as_str(), arguments(&bound));
         if let Some(name) = self.function_ids.get(&key) {
-            return Some((name.clone(), self.fn_sigs[name].clone()));
+            return Some((name.clone(), self.fn_sigs[&**name].clone()));
         }
         let name = self.instance_name(&f.name, &bound);
         if !N::SYMBOLIC {
@@ -619,19 +622,20 @@ impl<'a, N: Size> Checker<'a, N> {
             Some(this.resolve_signature(f))
         })?;
         if N::SYMBOLIC {
-            return Some((f.name.clone(), signature));
+            return Some((f.name.as_str().into(), signature));
         }
         self.fn_labels.insert(name.clone(), labels);
         self.fn_sigs.insert(name.clone(), signature.clone());
-        self.function_ids.insert(key, name.clone());
+        let shared: Arc<str> = name.as_str().into();
+        self.function_ids.insert(key, shared.clone());
         self.instances.push(Instance {
             def: f,
             bound,
-            name: name.clone(),
+            name,
             site: span,
             caller: self.instance,
         });
-        Some((name, signature))
+        Some((shared, signature))
     }
 
     fn deepest(&self, bound: &[Binding<N>]) -> usize {
@@ -658,13 +662,27 @@ impl<'a, N: Size> Checker<'a, N> {
         }
     }
 
-    fn check_depth(&mut self, name: &str, depth: usize, span: Span) -> Option<()> {
+    /// Resolves the type of an element. In a field of an instance this counts the levels on the way
+    /// down, which keeps the descent short before any depth is known.
+    pub(super) fn resolve_element(&mut self, elem: &ast::Type, span: Span) -> Option<Type<N>> {
+        let nested = matches!(elem, ast::Type::Array(..) | ast::Type::Instance(..));
+        if self.nesting == 0 || !nested {
+            return self.resolve_type(elem, span);
+        }
+        self.check_depth("an array", self.nesting + 1, span)?;
+        self.nesting += 1;
+        let resolved = self.resolve_type(elem, span);
+        self.nesting -= 1;
+        resolved
+    }
+
+    fn check_depth(&mut self, what: impl Display, depth: usize, span: Span) -> Option<()> {
         if depth <= MAX_NESTING {
             return Some(());
         }
         self.errors.push(Diagnostic::error(
             codes::LIMIT,
-            format!("`{name}` is nested more than {MAX_NESTING} levels deep"),
+            format!("{what} is nested more than {MAX_NESTING} levels deep"),
             span,
         ));
         None
@@ -697,7 +715,7 @@ impl<'a, N: Size> Checker<'a, N> {
             let message = format!("`{name}` is the name of two instances");
             (codes::DUPLICATE, message)
         } else {
-            self.check_depth(name, depth, span)?;
+            self.check_depth(format_args!("`{name}`"), depth, span)?;
             self.instance_names.insert(name.to_string());
             return Some(());
         };
@@ -827,7 +845,7 @@ impl<'a, N: Size> Checker<'a, N> {
         let mut def = def?;
         let inner = def.fields.iter().map(|(_, ty)| self.depth(ty)).max();
         let depth = depth.max(1 + inner.unwrap_or(0));
-        self.check_depth(&name, depth, span)?;
+        self.check_depth(format_args!("`{name}`"), depth, span)?;
         def.name = name;
         let id = self.structs.len();
         self.structs.push(def);

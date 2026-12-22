@@ -681,7 +681,7 @@ fn on_state(e: &ir::Expr, lowering: &Lowering, locals: &[&str]) -> Result<Expr, 
             name, args, span, ..
         } if released && group::generator_scalar(e).is_some() => {
             let product = Expr::Call {
-                name: name.clone(),
+                name: name.to_string(),
                 type_args: Vec::new(),
                 args: args.iter().map(on_state).collect::<Result<_, _>>()?,
                 span: *span,
@@ -778,7 +778,7 @@ fn on_state(e: &ir::Expr, lowering: &Lowering, locals: &[&str]) -> Result<Expr, 
         ir::Expr::Call {
             name, args, span, ..
         } => Expr::Call {
-            name: name.clone(),
+            name: name.to_string(),
             type_args: Vec::new(),
             args: (args.iter()).map(on_state).collect::<Result<_, _>>()?,
             span: *span,
