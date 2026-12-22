@@ -52,6 +52,13 @@ impl fmt::Display for Program {
                     named(program, &typed.params, &typed.labels.params),
                     pretty_labelled_type(program, &typed.ret, typed.labels.ret),
                 )?;
+                let ir::Contract { requires, ensures } = &typed.contract;
+                for (word, clauses) in [("requires", requires), ("ensures", ensures)] {
+                    for clause in clauses {
+                        let cond = pretty_expr(program, &clause.cond);
+                        writeln!(f, "  {word} {cond} at {}", self.locate(clause.span))?;
+                    }
+                }
                 self.block(f, &typed.body, 1)?;
             }
             for call in self.checked.calls.iter().filter(|c| c.target.0 == id) {
@@ -188,6 +195,14 @@ impl Program {
         let s = &plan.sequence;
         let at = self.locate(protocol.span);
         writeln!(f, "protocol {} at {at}", protocol.name)?;
+        for line in &protocol.groups {
+            let name = line
+                .generator
+                .as_ref()
+                .map(|(name, _)| format!("{name} = "));
+            let (name, curve) = (name.unwrap_or_default(), &line.curve.0);
+            writeln!(f, "group {name}{curve} at {}", self.locate(line.span))?;
+        }
         for (id, role) in protocol.roles.iter().enumerate() {
             writeln!(f, "role {id} {} at {}", role.name, self.locate(role.span))?;
         }

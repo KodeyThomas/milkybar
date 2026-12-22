@@ -1,6 +1,6 @@
 use std::borrow::Cow;
 
-use milkybar_lang::ir::{Block, Builtin, Expr, FieldFn, FuncDef, Labels, Program, Stmt};
+use milkybar_lang::ir::{Block, Builtin, Contract, Expr, FieldFn, FuncDef, Labels, Program, Stmt};
 use milkybar_lang::span::Span;
 use milkybar_lang::types::{StructDef, Type};
 use milkybar_lang::value::Value;
@@ -50,6 +50,7 @@ pub fn flat_entry(func: &FuncDef, program: &Program) -> Option<FuncDef> {
         params: flat.params,
         ret: func.ret.clone(),
         labels: Labels::default(),
+        contract: Contract::default(),
         body: Block {
             stmts,
             span: func.body.span,

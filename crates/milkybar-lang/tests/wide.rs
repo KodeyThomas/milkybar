@@ -758,3 +758,32 @@ fn a_property_draws_and_shows_wide_inputs() {
     let least = |offset: u64| &-power(511) + &offset.into();
     assert_eq!(seen, [0, 1, 2].map(|n| format!("a = 0, b = {}", least(n))));
 }
+
+#[test]
+fn t8_a_contract_and_a_group_protocol_obey_the_integer_limit() {
+    let errors = |max_integer_bits: u64, src: &str| {
+        let source = |path: &str| match path {
+            "m.mb" => Some(src.to_string()),
+            _ => milkybar_lang::module::std_file(path),
+        };
+        let loaded = preview::check_within("m.mb", max_integer_bits, source);
+        let errors = loaded.checked.err().unwrap_or_default();
+        errors.iter().map(|d| d.code).collect::<Vec<_>>()
+    };
+    let group = |item: &str| {
+        format!(
+            "protocol P {{ group G = Ristretto255; role A {{ secret x = random(Scalar); {item} }} }}"
+        )
+    };
+    for src in [
+        "fn f(x: u8) -> bool requires (x as UInt<4352>) > 0 { return true; }",
+        "fn f(x: u8) -> u8 ensures (result as UInt<4352>) > 0 { return x; }",
+        "fn f<const N: usize>(xs: [u8; N]) -> u8 requires (xs[0] as UInt<256 * N>) > 0 { return xs[0]; }
+         test \"t\" { assert f([3u8; 17]) == 3; }",
+        &group("let y: UInt<4352> = 1;"),
+    ] {
+        assert_eq!(errors(DEFAULT_INTEGER_BITS, src), [codes::LIMIT], "{src}");
+        assert_eq!(errors(4352, src), [""; 0], "{src}");
+    }
+    assert_eq!(errors(256, &group("let X = x * G;")), [""; 0]);
+}

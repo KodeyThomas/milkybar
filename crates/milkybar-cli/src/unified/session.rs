@@ -4,6 +4,8 @@ use std::fmt::Write;
 use milkybar_core::codes;
 use milkybar_core::drbg::Sha256CtrDrbg;
 use milkybar_lang::U256;
+use milkybar_lang::contract::source_name;
+use milkybar_lang::ir::Blame;
 use milkybar_lang::value::Value;
 use milkybar_lower::{Manifest, RejectTag, source_trap};
 use milkybar_proto::drive::{Abort, Schedule, Session, Stop};
@@ -78,14 +80,13 @@ impl Cause {
     ) -> (Status, &'static str, String) {
         match self {
             Self::Rejected { symbol, tag } => {
-                let message = if tag.function == *symbol {
-                    format!("`{symbol}` rejected: the assertion is false")
-                } else {
-                    format!(
-                        "`{symbol}` rejected: the assertion in `{}` is false",
-                        tag.function
-                    )
+                let function = source_name(&tag.function);
+                let what = match tag.blame.map(Blame::clause) {
+                    Some(clause) => format!("{clause} of `{function}`"),
+                    None if function == symbol => "assertion".into(),
+                    None => format!("assertion in `{function}`"),
                 };
+                let message = format!("`{symbol}` rejected: the {what} is false");
                 (Status::Failed, codes::ENTRY_REJECTED, message)
             }
             Self::Blocked { role, message } => {

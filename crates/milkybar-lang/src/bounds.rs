@@ -1,8 +1,10 @@
 use std::collections::HashMap;
 
 use crate::constant::Size;
-use crate::ir::{BinOp, Block, Bound, ConstDef, ConstValue, Expr, Place, Stmt, Type};
-use crate::ir::{const_int, expr_type};
+use crate::ir::{
+    BinOp, Block, Bound, ConstDef, ConstValue, Contract, Expr, Place, Stmt, Type, const_int,
+    expr_type,
+};
 use crate::span::Span;
 use crate::u256::U256;
 use crate::wide::{MAX_INTEGER_BITS, Wide};
@@ -15,21 +17,24 @@ pub fn annotate<N: Size>(
     params: &[(String, Type<N>)],
     body: &mut Block<N>,
 ) -> Vec<Span> {
-    let mut analysis = Analysis {
-        consts,
-        locals: params
-            .iter()
-            .map(|(name, ty)| (name.clone(), width(ty)))
-            .collect(),
-        changed: true,
-        passes: 0,
-        needless_wraps: Vec::new(),
-    };
+    let mut analysis = Analysis::new(consts, params);
     while analysis.changed {
         analysis.changed = false;
         analysis.passes += 1;
         analysis.needless_wraps.clear();
         analysis.block(body);
+    }
+    analysis.needless_wraps
+}
+
+pub fn annotate_contract<N: Size>(
+    consts: &[ConstDef<N>],
+    params: &[(String, Type<N>)],
+    contract: &mut Contract<N>,
+) -> Vec<Span> {
+    let mut analysis = Analysis::new(consts, params);
+    for clause in contract.requires.iter_mut().chain(&mut contract.ensures) {
+        analysis.expr(&mut clause.cond);
     }
     analysis.needless_wraps
 }
@@ -117,7 +122,20 @@ struct Analysis<'a, N> {
     needless_wraps: Vec<Span>,
 }
 
-impl<N: Size> Analysis<'_, N> {
+impl<'a, N: Size> Analysis<'a, N> {
+    fn new(consts: &'a [ConstDef<N>], params: &[(String, Type<N>)]) -> Self {
+        Self {
+            consts,
+            locals: params
+                .iter()
+                .map(|(name, ty)| (name.clone(), width(ty)))
+                .collect(),
+            changed: true,
+            passes: 0,
+            needless_wraps: Vec::new(),
+        }
+    }
+
     fn join(&mut self, name: &str, ty: &Type<N>, bits: u32) {
         let grows_slowly = matches!(ty, Type::Wide(_)) && self.passes > EXACT_PASSES;
         let bits = if grows_slowly { UNKNOWN_WIDTH } else { bits };

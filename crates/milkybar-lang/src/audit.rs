@@ -112,7 +112,9 @@ fn enclosing(prog: &ir::Program, span: Span) -> String {
     let holds = |s: Span| s.start <= span.start && span.end <= s.end;
     prog.funcs
         .iter()
-        .find(|f| holds(f.span) || holds(f.body.span))
+        .find(|f| {
+            holds(f.span) || holds(f.body.span) || f.contract.clauses().any(|c| holds(c.span))
+        })
         .map(|f| format!("`{}`", f.name))
         .or_else(|| {
             prog.tests

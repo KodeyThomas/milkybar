@@ -4,14 +4,14 @@ mod stmt;
 use std::collections::HashSet;
 
 use milkybar_lang::ast::{
-    BinOp, Block, Expr, FuncDef, Generics, Param, Place, Stmt, StructDef, Type, UnOp,
+    BinOp, Block, Contract, Expr, FuncDef, Generics, Param, Place, Stmt, StructDef, Type, UnOp,
 };
 use milkybar_lang::integer::Integer;
-use milkybar_lang::ir::Builtin;
-use milkybar_lang::preview::Checked;
+use milkybar_lang::ir::{Builtin, FieldFn};
+use milkybar_lang::preview::{Checked, GroupLine, group};
 use milkybar_lang::wide::WideInt;
 use milkybar_lang::{
-    Bits, Diagnostic, IntType, Label, Severity, SourceMap, Span, codes, ir, secrecy,
+    Bits, Diagnostic, IntType, Label, Severity, SourceMap, Span, codes, contract, ir, secrecy,
 };
 use milkybar_lower::{EntryShape, LowerError, LoweredSet, lower_entries};
 use milkybar_vm::Profile;
@@ -22,14 +22,15 @@ use crate::drive::{Draws, Network, Schedule, Session, Stop};
 use crate::generate::field;
 use crate::{
     AssertKind, Backend, Call, Channel, DRAW_LEN, Draw, Entry, EntryKind, GlobalVerify, Message,
-    NOGROUP, Role, Slot, Var, slots_len,
+    NOGROUP, RISTRETTO255, Role, Slot, Var, slots_len,
 };
 
 pub use repr::Repr;
-use repr::{Offset, Source};
+use repr::{Offset, Source, Target};
 use stmt::Lowering;
 
-const BACKEND: &Backend = &NOGROUP;
+const PRODUCT: &str = "the product of a generator with a drawn scalar is public";
+const INVERSE: &str = "`inv` shows only whether its operand is zero";
 const PARAMS: [&str; 3] = ["state", "msgs", "rand"];
 const ROLE_STATE: &str = "state_";
 
@@ -41,6 +42,8 @@ pub struct Direct<'p> {
     pub schedule: Vec<Call>,
     pub global_verify: Option<GlobalVerify>,
     pub draws: Vec<Draw>,
+    pub(crate) groups: Vec<GroupLine>,
+    pub(crate) backend: &'static Backend,
     pub(crate) state: Vec<Vec<Repr>>,
     pub(crate) wire: Vec<Repr>,
     pub(crate) drawn: Vec<Repr>,
@@ -62,7 +65,13 @@ impl<'p> Direct<'p> {
         checked: &Checked,
         sources: &'p SourceMap,
     ) -> Result<Self, Vec<Diagnostic>> {
-        let layout = Layout::new(plan);
+        let groups = (checked.protocol.as_ref()).map_or_else(Vec::new, |p| p.groups.clone());
+        let backend = if groups.is_empty() {
+            &NOGROUP
+        } else {
+            &RISTRETTO255
+        };
+        let layout = Layout::new(plan, backend);
         let program = layout
             .items(plan, &checked.program)
             .map_err(|error| vec![error])?
@@ -77,6 +86,8 @@ impl<'p> Direct<'p> {
             schedule: layout.schedule,
             global_verify: layout.global_verify,
             draws: layout.draws,
+            groups,
+            backend,
             state: layout.state,
             drawn: (plan.sequence.draws.iter())
                 .map(|&binding| plan.reprs[binding].underlying().clone())
@@ -89,6 +100,14 @@ impl<'p> Direct<'p> {
             receives: plan.sequence.messages.iter().map(|m| m.span).collect(),
             sources,
         })
+    }
+
+    /// The same protocol with the contracts of the functions that its entries call evaluated.
+    pub fn with_contracts(self) -> Self {
+        Self {
+            program: contract::enforce(self.program),
+            ..self
+        }
     }
 
     pub fn program(&self) -> &ir::Program {
@@ -105,7 +124,7 @@ impl<'p> Direct<'p> {
             messages: &self.messages,
             calls: &self.schedule,
             global_verify: self.global_verify.as_ref(),
-            backend: BACKEND,
+            backend: self.backend,
         }
     }
 
@@ -182,7 +201,7 @@ struct Layout {
 }
 
 impl Layout {
-    fn new(plan: &Plan) -> Self {
+    fn new(plan: &Plan, backend: &Backend) -> Self {
         let s = &plan.sequence;
         let mut roles: Vec<Role> = (s.roles.iter())
             .map(|name| Role {
@@ -206,7 +225,7 @@ impl Layout {
                 offset: role.state_len,
                 persistent: false,
             });
-            role.state_len += BACKEND.state_len(ty);
+            role.state_len += backend.state_len(ty);
             role.labels.push(label);
         }
         let mut wires = 0..;
@@ -235,7 +254,7 @@ impl Layout {
             let slots = ids
                 .map(|message| {
                     let offset = len;
-                    len += BACKEND.wire_len(plan.types[s.messages[message].source]);
+                    len += backend.wire_len(plan.types[s.messages[message].source]);
                     Slot { message, offset }
                 })
                 .collect();
@@ -371,7 +390,7 @@ impl Layout {
         }
         let lowering = Lowering {
             program,
-            secret_checks: &plan.flow.secret_checks,
+            flow: &plan.flow,
         };
         for stmt in &global.asserts {
             stmts.push(lowering.computation(stmt)?);
@@ -382,6 +401,7 @@ impl Layout {
             generics: Generics::default(),
             params,
             ret: Type::Unit,
+            contract: Contract::default(),
             body: Block { stmts, span: at.0 },
             span: at.0,
         })
@@ -563,9 +583,9 @@ impl EntryItem<'_> {
         self.body(&mut stmts)?;
         if returns {
             let written = &self.transition.writes;
-            for (v, repr, label) in self.fields(written, !entry.takes_state) {
-                let (value, offset) = (at.var(&v.name), v.offset.into());
-                repr.encode(at, value, label.secret, state, &offset, &mut stmts);
+            for (v, repr, _) in self.fields(written, !entry.takes_state) {
+                let (value, to) = (at.var(&v.name), Target::State(state));
+                repr.encode(at, value, to, &v.offset.into(), &mut stmts);
             }
             stmts.push(Stmt::Return {
                 value: Some(at.path(&["out"])),
@@ -578,6 +598,7 @@ impl EntryItem<'_> {
             generics: Generics::default(),
             params,
             ret,
+            contract: Contract::default(),
             body: Block { stmts, span: at.0 },
             span: at.0,
         });
@@ -652,7 +673,7 @@ impl EntryItem<'_> {
                 Action::Compute(id) => {
                     let lowering = Lowering {
                         program: self.program,
-                        secret_checks: &self.plan.flow.secret_checks,
+                        flow: &self.plan.flow,
                     };
                     stmts.push(lowering.computation(&s.computations[*id])?);
                 }
@@ -665,7 +686,8 @@ impl EntryItem<'_> {
                     let value = at.var(&s.bindings[message.source].name);
                     let repr = &self.plan.reprs[message.source];
                     let offset = Offset::from(slot.offset);
-                    repr.encode(at, value, false, &["out", "outbox"], &offset, stmts);
+                    let to = Target::Wire(&["out", "outbox"]);
+                    repr.encode(at, value, to, &offset, stmts);
                 }
             }
         }
@@ -673,9 +695,43 @@ impl EntryItem<'_> {
     }
 }
 
-fn on_state(e: &ir::Expr, program: &ir::Program, locals: &[&str]) -> Result<Expr, Diagnostic> {
-    let on_state = |e| on_state(e, program, locals);
+fn on_state(e: &ir::Expr, lowering: &Lowering, locals: &[&str]) -> Result<Expr, Diagnostic> {
+    let program = lowering.program;
+    let on_state = |e| on_state(e, lowering, locals);
+    let released = lowering.flow.released.contains(&e.span());
     Ok(match e {
+        ir::Expr::Call {
+            name, args, span, ..
+        } if released && group::generator_scalar(e).is_some() => {
+            let product = Expr::Call {
+                name: name.clone(),
+                const_args: Vec::new(),
+                args: args.iter().map(on_state).collect::<Result<_, _>>()?,
+                span: *span,
+            };
+            At(*span).declassify(product, PRODUCT)
+        }
+        ir::Expr::Builtin {
+            builtin: builtin @ Builtin::Field(_, FieldFn::Inv),
+            args,
+            span,
+            ..
+        } if released => {
+            let at = At(*span);
+            let operand = at.declassify(on_state(&args[0])?, INVERSE);
+            at.call(
+                group::item("conceal"),
+                at.call(builtin.name().into(), operand),
+            )
+        }
+        ir::Expr::Int {
+            value,
+            ty: ir::Type::Field(id),
+            span,
+        } if group::member(&program.fields[*id].name).is_some() => At(*span).call(
+            group::item("Scalar::reduce"),
+            literal((*value).into(), Some(IntType::unsigned(Bits::B256)), *span),
+        ),
         ir::Expr::Int { value, ty, span } => {
             let int = ty.int();
             let value = int.map_or_else(|| (*value).into(), |int| int.value(*value));
@@ -1037,7 +1093,7 @@ mod tests {
         let program = compile("ping.mb", |_| Some(PING.into())).unwrap();
         let plan = program.plan().unwrap();
         let items = || {
-            Layout::new(plan)
+            Layout::new(plan, &NOGROUP)
                 .items(plan, &program.checked().program)
                 .unwrap()
         };

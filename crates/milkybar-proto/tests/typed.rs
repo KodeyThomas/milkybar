@@ -136,7 +136,10 @@ fn on_both(program: &Program, script: Script) -> Run {
 }
 
 fn replayed(program: &Program, script: Script, record: &[u8]) -> Run {
-    let direct = &program.direct().unwrap().unwrap();
+    engines(&program.direct().unwrap().unwrap(), script, record)
+}
+
+fn engines(direct: &Direct, script: Script, record: &[u8]) -> Run {
     let options = InterpOptions::default();
     let interpreted = drive(
         direct,
@@ -2357,5 +2360,35 @@ fn r7_a_check_of_the_whole_protocol_reads_wide_state() {
     for check in ["assert A.n == 9;", "assert A.k == 0;", "assert B.v == 5;"] {
         let run = replayed(&program(&source(check)), &[], &record);
         assert!(matches!(run.session().global, Some(Err(_))), "{check}");
+    }
+}
+
+#[test]
+fn a_role_keeps_the_contracts_of_wide_functions() {
+    let source = format!(
+        "field F = {P257};
+         fn half(x: UInt<512>) -> UInt<512> requires x > 1 << 300 ensures result * 2 == x {{ return x / 2; }}
+         fn inverse(x: F) -> F requires x != 0 ensures result != 1 {{ return inv(x); }}
+         protocol P {{ role A {{}} role B {{}}
+           step s {{ A {{ let x: UInt<512> = 1 << 400; let y: F = 3; }} A -> B: x; A -> B: y;
+             B {{ let h = half(x); let i = inverse(y); }} }}
+           verify B {{ assert h * 2 == x && i * y == 1; }} }}"
+    );
+    let program = program(&source);
+    let direct = program.direct().unwrap().unwrap().with_contracts();
+    let run = engines(&direct, &[], &[]);
+    assert_eq!(run.session().accepted, [false, true]);
+    let number = |n: u64, len| Integer::from(n).to_be_bytes(len);
+    let mut odd = vec![0; 64];
+    (odd[0], odd[63]) = (1, 1);
+    for (message, payload, clause) in [
+        (0, number(9, 64), "requires x > 1 << 300"),
+        (0, odd, "ensures result * 2 == x"),
+        (1, number(0, 33), "requires x != 0"),
+        (1, number(1, 33), "ensures result != 1"),
+    ] {
+        let run = engines(&direct, &[(message, &payload)], &[]);
+        let site = blocked_or_rejected(&run, 1);
+        assert_eq!(text(&source, site.span), clause);
     }
 }

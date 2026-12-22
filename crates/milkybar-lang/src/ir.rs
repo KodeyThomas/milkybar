@@ -79,8 +79,60 @@ pub struct FuncDef<N = u64> {
     pub params: Vec<(String, Type<N>)>,
     pub ret: Type<N>,
     pub labels: Labels,
+    pub contract: Contract<N>,
     pub body: Block<N>,
     pub span: Span,
+}
+
+/// The `requires` and `ensures` clauses of a function. Nothing evaluates them until
+/// `contract::enforce` turns them into assertions.
+#[derive(Debug, Clone)]
+pub struct Contract<N = u64> {
+    pub requires: Vec<Clause<N>>,
+    pub ensures: Vec<Clause<N>>,
+}
+
+impl<N> Default for Contract<N> {
+    fn default() -> Self {
+        Self {
+            requires: Vec::new(),
+            ensures: Vec::new(),
+        }
+    }
+}
+
+impl<N> Contract<N> {
+    pub fn is_empty(&self) -> bool {
+        self.clauses().next().is_none()
+    }
+
+    pub fn clauses(&self) -> impl Iterator<Item = &Clause<N>> {
+        self.requires.iter().chain(&self.ensures)
+    }
+}
+
+#[derive(Debug, Clone)]
+pub struct Clause<N = u64> {
+    pub cond: Expr<N>,
+    pub span: Span,
+}
+
+/// What broke a contract if the assertion that checks one of its clauses is false.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Blame {
+    /// The call that a precondition judges, or none if the host made it.
+    Call(Option<Span>),
+    /// The return that a postcondition judges.
+    Return(Span),
+}
+
+impl Blame {
+    pub fn clause(self) -> &'static str {
+        match self {
+            Self::Call(_) => "precondition",
+            Self::Return(_) => "postcondition",
+        }
+    }
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
@@ -139,6 +191,8 @@ pub enum Stmt<N = u64> {
     },
     Assert {
         cond: Expr<N>,
+        /// Set if this checks a contract clause, which is then at `span`.
+        blame: Option<Blame>,
         span: Span,
     },
 }

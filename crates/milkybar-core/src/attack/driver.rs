@@ -26,6 +26,7 @@ use super::timed::{self, Grant};
 use super::{AttackClaim, AttackOptions, AttackReport, GoalResult, Verdict};
 use crate::ast::{GoalKind, Ident, Protocol, RoleItem, StepItem};
 use crate::codes;
+use crate::drbg::Sha256CtrDrbg;
 use crate::group::{Field, GroupId};
 use crate::span::Diagnostic;
 use crate::term::Value;
@@ -479,6 +480,11 @@ pub(super) fn attack_in<R: RngCore + CryptoRng, F: Field, S: RunSource<F>>(
         .collect();
     let declared = Declared::of(proto).filter(|_| settings.interleave);
     let mut rejected: Vec<Option<Verdict>> = vec![None; proto.goals.len()];
+    let tape = prims.then(|| {
+        let mut seed = [0u8; 32];
+        rng.fill_bytes(&mut seed);
+        seed
+    });
     for idx in 0..configs {
         if results
             .iter()
@@ -515,6 +521,11 @@ pub(super) fn attack_in<R: RngCore + CryptoRng, F: Field, S: RunSource<F>>(
                 }
             }
         }
+        let mut taped = tape.map(Sha256CtrDrbg::new);
+        let mut draws: &mut dyn CryptoRngCore = match &mut taped {
+            Some(taped) => taped,
+            None => &mut *rng,
+        };
         let run = if settings.interleave {
             let source = |k: usize| match config[k] {
                 Opt::Replay(j) => Some(j * nslots + k % nslots),
@@ -528,9 +539,9 @@ pub(super) fn attack_in<R: RngCore + CryptoRng, F: Field, S: RunSource<F>>(
                         proto.span,
                     )
                 })?;
-            src.run_on(rng, settings.sessions, &config, None, None, &events)
+            src.run_on(&mut draws, settings.sessions, &config, None, None, &events)
         } else {
-            src.run(rng, settings.sessions, &config, None, None)
+            src.run(&mut draws, settings.sessions, &config, None, None)
         }
         .map_err(|err| err.diagnostic(proto.span))?;
         menu_explored += 1;

@@ -274,6 +274,16 @@ released anything: whether its value is secret, and whether a secret reaches a b
 trap or another sink of E10 in it or in a function it calls. The second also makes the
 value secret and sets that mark.
 
+The product of a generator with a scalar is public for every scalar (E3), and `inv` stops the run
+only for zero. `Flow` uses both facts only for a scalar that is a draw, or a copy, negation or
+inverse of one, which is zero with probability 2^-252. It follows an expression as if such a
+product were the generator and each `inv` its operand. The product with any other secret is
+`L0460` outside an assertion, because K1 wants the warning M0506 there and the family Secrecy
+brings it. An `inv` of any other value that depends on a draw or a secret sets the mark. A local
+of a nested block counts as such a value. `Flow::released` lists the products and inverses of a
+secret, and the entry releases exactly these: the product itself, and the operand of `inv`, whose
+result `conceal` makes secret again.
+
 An assignment never lowers what a variable depends on. It adds the value, each index used
 and every enclosing condition and loop bound, and a statement with a loop is followed until
 nothing changes. A branch sets the mark by its condition alone, the left operand of `&&` or
@@ -322,6 +332,8 @@ never a program. The secrecy check then runs as it does for `milkybar compile`.
   the user's files. The whole check is `verify_global`, in an artifact of its own, with one
   state parameter `state_ROLE` for each role it reads. It loads only the bindings it reads,
   runs after every other entry and is left out if one of those roles has stopped.
+- `Direct::with_contracts()` gives the same protocol with the contracts of the functions its
+  entries call turned into assertions, by `milkybar_lang::contract::enforce`.
 - `Direct::run_with(exec, draws, network)` also takes the source of the draws. It is asked
   for a draw when an entry that takes it or a later one starts, so the order is that of the
   source, and never for a draw of a role that has stopped. An entry takes all its draws when it starts
@@ -343,7 +355,13 @@ its elements and a struct is its fields in declaration order, without padding. `
 of SPEC M25: its canonical integer in `FieldDef::byte_len` bytes, in the byte order of the
 declaration. That length follows the modulus and not the storage, so a 257-bit modulus gives 33
 bytes. Every `bool` and field value inside a delivery is checked before the receiver computes;
-the canonical check is the checker's own `F::from_be_bytes` or `F::from_le_bytes`. An `iN` is read and written as the `uN` with the same bits. The entry code converts
+the canonical check is the checker's own `F::from_be_bytes` or `F::from_le_bytes`. A `Scalar`
+and a `Point` of a `group` line have the wire and state bytes of
+"Values" above and a 64-byte draw. The functions `encode`, `decode`, `store` and `load` of
+`std/groups/ristretto255.mb` convert a point. An array of them has no layout. Secret and public
+bytes are converted in variables of two names, `kept` and `raw`, since the secrecy check gives
+all variables of a function with one name one label. An `iN` is read and written as the `uN` with
+the same bits. The entry code converts
 with `$reinterpret`, a built-in whose name no source can spell: `as` would trap on a
 negative value, and a secret in a role's state may reach no trap. An integer above 256 bits is
 read and written one `u256` at a time, and the same built-in converts it to and from the array of
@@ -367,7 +385,7 @@ of the whole send. Remove the unread buffers only with the generator's.
 
 `manifest::direct_to_json` writes the same `milkybar-proto-manifest-5` as
 `milkybar compile` for a direct program. `source_map` is empty, because there is no
-generated source to map, the group is `none`, and `files` lists the root and its
+generated source to map, the group is that of the `group` lines or `none`, and `files` lists the root and its
 imports. `tests/direct.rs` compares every other field with the generated manifest.
 
 Two cases differ from the generator. A role that acts but binds nothing runs
@@ -394,6 +412,7 @@ start (SPEC M22 and H15):
 | `bool` | 1 | the low bit |
 | an integer of B bits, at most 512 | B / 8 | the value those bytes have in a message |
 | `[u8; N]`, N from 1 to 64 | N | the bytes |
+| a `Scalar` of a `group` line | 64 | the little-endian integer, reduced modulo the group order |
 | a named field with an encoding of `SIZE` bytes | `SIZE + 16` | the integer in the byte order of the field, reduced modulo m |
 
 Only a field with a `SIZE` above 48 takes more than one slot. For a modulus of 521 bits `SIZE`

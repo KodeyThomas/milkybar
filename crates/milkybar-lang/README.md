@@ -2552,9 +2552,25 @@ words only before a name in a role; elsewhere they are ordinary names. `random(T
 parsed as a draw where it is the complete initializer of a binding and is `L0464`
 anywhere else, unless the module declares a function `random`.
 
+Groups. A `group` line (M21) loads `std/groups/ristretto255.mb` (`preview/group.rs`), and only
+in that protocol do `Scalar` and `Point` name its two types. `Scalar` is a `field`, so its
+operators and literals are those of any field. `check/group.rs` turns each operator on a
+`Point` into a call of that module, so the typed program and everything after it has no new
+expression. Operands are recognised as points by their names before they are checked, because
+the literal in `2 * X` needs its type first. Two points are never compared as structures: many
+coordinates stand for one point. The fields of a `Point` are private (`L0445`) although the
+module declares a plain `struct`, since there are no opaque types yet (M17). For the same
+reason only the library may import `std/groups/`. The first generator is a constant of the
+module. Each further one is a constant `generator::NAME` that the interpreter computes from
+its position among the lines with a name, as in the legacy language. Secp256k1 is `L0460`.
+
+Warnings in the embedded library are dropped unless the root belongs to it, because a user can
+neither see nor change that text.
+
 Effects. `Function::rejects` is the first assertion that evaluating the
 function can reach in source order, directly or through calls, whether or not
-a branch of `&&` or `||` would skip it. Integer operations can also trap, which
+a branch of `&&` or `||` would skip it. Contract clauses do not count, since most runs do
+not evaluate them. Integer operations can also trap, which
 E1 allows in a pure function. Preview has no state, time or draw, so a function
 cannot name one: `now()` is an unresolved function there.
 
@@ -2590,11 +2606,36 @@ a new sampler identifier. `Sampler::new` refuses `bytes`, `Checked<T>`, which no
 construct, distinct types, for which F6 lists no choices, and types of more than 65536 words,
 which would be allocated before any engine limit applies.
 
+Contracts. The `requires` and `ensures` clauses of a function (F2) are checked as `bool`
+expressions in the scope of its parameters, before the body and whether or not anything
+evaluates them. Calls in a clause count for recursion. The linker gives `ensures` a local
+`result` and refuses that name in `requires`, in a function without a result, and for a
+parameter beside an `ensures`. `ir::FuncDef::contract` holds the clauses, and every consumer
+ignores them except the secrecy check, which treats a clause as a condition of `assert`
+(L0408) on the arguments and on the result as a caller sees it. So a program never fails its
+checks only because contracts are evaluated.
+
+`contract::enforce` turns the clauses of a checked program into assertions, so the
+interpreter and the VM evaluate the same ones and need no contract mode of their own:
+
+- `return e;` becomes a block that binds `e`, asserts each postcondition and returns the
+  value. A function that ends without `return` asserts them at its closing brace. An
+  argument that a local of the body hides is copied at the start.
+- A function `f` with preconditions becomes `f@body`. Each call site gets its own function,
+  `f@0`, `f@1` and so on, which asserts the preconditions and calls `f@body`. Only a function
+  can do this in the middle of an expression without changing what is evaluated and in what
+  order, and one per site lets a rejection tag name the call. `f` itself does the same for a
+  call by the host. The names cannot clash, since `@` is in no identifier.
+
+`ir::Blame` in such an assertion is the call or the return at fault. `Outcome::Reject` and
+the rejection tags of `milkybar-lower` carry it.
+
 A property body is scanned for effects (E4) before it is parsed, because `set x = 1;`
 and `A -> B: x;` are not statements of a pure body and `random(u8)` is not an ordinary
 call. Each one is `L0464` at its own token, in stage `effects`. `random` and `now` are
 ordinary names if the module declares a function with that name. The filter is scanned
-with the body. The clauses `requires`, `ensures` and `effects` are `L0460`.
+with the body. A property has no contract, so `requires` and `ensures` are `L0101` there. The
+clause `effects` is `L0460` everywhere.
 
 The shared scanner accepts legacy spellings that G1, L1 and L3 do not: block
 comments, a trailing comma in a call, and string escapes other than `\"` and

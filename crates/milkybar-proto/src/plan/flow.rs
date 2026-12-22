@@ -1,11 +1,13 @@
+use std::borrow::Cow;
 use std::ops::{BitOr, BitOrAssign};
 
-use milkybar_lang::ast::BinOp;
+use milkybar_lang::ast::{BinOp, UnOp};
 use milkybar_lang::ir::{self, Block, Builtin, Expr, FieldFn, Place, Stmt, expr_type};
+use milkybar_lang::preview::group;
 use milkybar_lang::secrecy::{Reached, Unreleased};
 use milkybar_lang::{Diagnostic, Span, Type, codes};
 
-use super::{Action, Global, Sequence, invalid, walk};
+use super::{Action, Global, Sequence, invalid, operands_mut, walk};
 use crate::{Label, Origin};
 
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
@@ -69,6 +71,7 @@ pub struct Flow {
     pub labels: Vec<Label>,
     /// The assertions over a secret, nested ones included.
     pub secret_checks: Vec<Span>,
+    pub released: Vec<Span>,
 }
 
 #[derive(Clone, Copy)]
@@ -117,6 +120,10 @@ struct Tracker<'a> {
     carried: Vec<Taint>,
     stopped: Option<(Taint, Span)>,
     secret_checks: Vec<Span>,
+    released: Vec<Span>,
+    scalar: Option<Type>,
+    uniform: Vec<bool>,
+    asserting: bool,
     changed: bool,
     relabelled: bool,
 }
@@ -128,6 +135,8 @@ pub(super) fn track(
     origins: &[Origin],
 ) -> Result<Flow, Vec<Diagnostic>> {
     let declared = Unreleased::new(program);
+    let scalar = group::item("Scalar");
+    let scalar = program.fields.iter().position(|f| f.name == scalar);
     let mut secret: Vec<_> = (origins.iter())
         .map(|origin| matches!(origin, Origin::Secret | Origin::Nonce))
         .collect();
@@ -142,6 +151,10 @@ pub(super) fn track(
             carried: vec![Taint::ANY; sequence.messages.len()],
             stopped: None,
             secret_checks: Vec::new(),
+            released: Vec::new(),
+            scalar: scalar.map(Type::Field),
+            uniform: vec![false; sequence.bindings.len()],
+            asserting: false,
             changed: false,
             relabelled: false,
         };
@@ -167,6 +180,7 @@ impl Tracker<'_> {
             for &id in &t.draws {
                 let binding = sequence.draws[id];
                 self.taint[binding] = self.labelled(binding, Taint::DRAWN);
+                self.uniform[binding] = true;
             }
             for action in &t.body {
                 let followed = match *action {
@@ -198,6 +212,7 @@ impl Tracker<'_> {
         Flow {
             labels,
             secret_checks: self.secret_checks,
+            released: self.released,
         }
     }
 
@@ -274,7 +289,108 @@ impl Tracker<'_> {
         Ok(self.declared.reach(value, secret))
     }
 
+    fn is_scalar(&self, ty: &Type) -> bool {
+        self.scalar.as_ref() == Some(ty)
+    }
+
+    fn is_inverse(&self, e: &Expr) -> bool {
+        matches!(e, Expr::Builtin { builtin: Builtin::Field(_, FieldFn::Inv), ty, .. } if self.is_scalar(ty))
+    }
+
+    fn is_uniform(&self, reader: Option<usize>, e: &Expr, locals: &Locals<'_>) -> bool {
+        match e {
+            Expr::Local { name, ty, span } if self.is_scalar(ty) => {
+                match self.variable(reader, name, locals, *span) {
+                    Ok(Variable::Binding(id)) => self.uniform[id],
+                    Ok(Variable::Local(_)) | Err(_) => false,
+                }
+            }
+            Expr::Unary {
+                op: UnOp::Neg,
+                operand,
+                ..
+            } => self.is_uniform(reader, operand, locals),
+            Expr::Builtin { args, .. } if self.is_inverse(e) => {
+                self.is_uniform(reader, &args[0], locals)
+            }
+            _ => false,
+        }
+    }
+
+    fn release(&mut self, at: Span) {
+        if !self.released.contains(&at) {
+            self.released.push(at);
+        }
+    }
+
+    fn settle(
+        &mut self,
+        reader: Option<usize>,
+        e: &mut Expr,
+        locals: &Locals<'_>,
+    ) -> Result<(), Diagnostic> {
+        let inverts = self.is_inverse(e);
+        let argument = match e {
+            Expr::Builtin { args, .. } if inverts => &args[0],
+            _ => match group::generator_scalar(e) {
+                Some(k) => k,
+                None => {
+                    for operand in operands_mut(e) {
+                        self.settle(reader, operand, locals)?;
+                    }
+                    return Ok(());
+                }
+            },
+        };
+        let uniform = self.is_uniform(reader, argument, locals);
+        let at = e.span();
+        let (Expr::Builtin { args, .. } | Expr::Call { args, .. }) = e else {
+            return invalid("this expression is not a call", at);
+        };
+        self.settle(reader, &mut args[0], locals)?;
+        if inverts {
+            let taint = self.read(reader, &args[0], locals)?;
+            if taint.secret {
+                self.release(at);
+            }
+            if !uniform {
+                self.stop(taint, at);
+            }
+            *e = args.swap_remove(0);
+            return Ok(());
+        }
+        let taint = self.evaluate_settled(reader, &args[0], locals)?;
+        if taint.secret && !uniform {
+            return if self.asserting {
+                Ok(())
+            } else {
+                Err(unchecked(
+                    "the product of a generator with a secret that is not a draw",
+                    at,
+                ))
+            };
+        }
+        if taint.secret {
+            self.release(at);
+        }
+        *e = args.swap_remove(1);
+        Ok(())
+    }
+
     fn evaluate(
+        &mut self,
+        reader: Option<usize>,
+        value: &Expr,
+        locals: &Locals<'_>,
+    ) -> Result<Taint, Diagnostic> {
+        let mut value = Cow::Borrowed(value);
+        if self.scalar.is_some() {
+            self.settle(reader, value.to_mut(), locals)?;
+        }
+        self.evaluate_settled(reader, &value, locals)
+    }
+
+    fn evaluate_settled(
         &mut self,
         reader: Option<usize>,
         value: &Expr,
@@ -321,7 +437,11 @@ impl Tracker<'_> {
         let stmt = &sequence.computations[id];
         let mut locals = Locals::default();
         if let Stmt::Let {
-            name, value, span, ..
+            name,
+            mutable,
+            value,
+            span,
+            ..
         } = stmt
         {
             let Some(binding) = sequence.binding(role, name) else {
@@ -330,6 +450,7 @@ impl Tracker<'_> {
             let taint = self.evaluate(Some(role), value, &locals)?;
             self.may_hold(binding, taint, value.span())?;
             self.taint[binding] = self.labelled(binding, taint);
+            self.uniform[binding] = !mutable && self.is_uniform(Some(role), value, &locals);
             return Ok(());
         }
         loop {
@@ -388,8 +509,11 @@ impl Tracker<'_> {
             Stmt::Call(e) => {
                 self.evaluate(reader, e, locals)?;
             }
-            Stmt::Assert { cond, span } => {
-                let taint = self.evaluate(reader, cond, locals)?;
+            Stmt::Assert { cond, span, .. } => {
+                self.asserting = true;
+                let taint = self.evaluate(reader, cond, locals);
+                self.asserting = false;
+                let taint = taint?;
                 self.stop(taint, *span);
                 if taint.secret && !self.secret_checks.contains(span) {
                     self.secret_checks.push(*span);
@@ -558,6 +682,7 @@ fn can_trap(e: &Expr) -> bool {
             builtin: Builtin::Select | Builtin::Reinterpret | Builtin::Int(_),
             ..
         } => false,
+        Expr::Call { name, .. } if group::member(name).is_some() => false,
         Expr::Call { .. } | Expr::Cast { .. } | Expr::Slice { .. } => true,
         _ => false,
     }

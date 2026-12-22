@@ -104,6 +104,7 @@ pub struct RejectTag {
     pub function: String,
     pub scope: usize,
     pub span: Span,
+    pub blame: Option<ir::Blame>,
 }
 
 impl RejectTag {
@@ -282,6 +283,7 @@ pub fn entry_manifest(
         params: params.to_vec(),
         ret: ret.clone(),
         labels: ir::Labels::default(),
+        contract: ir::Contract::default(),
         body: ir::Block {
             stmts: Vec::new(),
             span,

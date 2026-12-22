@@ -1,5 +1,6 @@
 use std::fmt::{self, Write};
 
+use milkybar_core::ast::{GroupDecl, Ident};
 use milkybar_core::span::Span;
 use milkybar_lang::U256;
 use milkybar_lang::module::relative;
@@ -8,8 +9,9 @@ use milkybar_vm::Profile;
 use sha2::{Digest, Sha256};
 
 use crate::artifact::Artifacts;
+use crate::generate::declared_curve;
 use crate::plan::{Direct, Repr};
-use crate::{AssertKind, Channel, DRAW_LEN, Entry, EntryKind, Generated, NOGROUP, Ty, slots_len};
+use crate::{AssertKind, Channel, DRAW_LEN, Entry, EntryKind, Generated, Ty, slots_len};
 
 pub const FORMAT: &str = "milkybar-proto-manifest-5";
 
@@ -142,6 +144,21 @@ pub fn to_json(
 }
 
 pub fn direct_to_json(direct: &Direct, a: &Artifacts, profile: &Profile) -> Result<String, String> {
+    let name = |(name, at): &(String, milkybar_lang::Span)| Ident {
+        name: name.clone(),
+        span: Span::new(at.start, at.end),
+    };
+    let groups: Vec<_> = (direct.groups.iter())
+        .filter_map(|line| {
+            Some(GroupDecl {
+                generator: name(line.generator.as_ref()?),
+                curve: name(&line.curve),
+                clauses: None,
+                span: Span::new(line.span.start, line.span.end),
+            })
+        })
+        .collect();
+    let curve = declared_curve(direct.backend, &groups).map_err(|d| d.message)?;
     let g = Generated {
         protocol: direct.protocol.clone(),
         roles: direct.roles.clone(),
@@ -155,8 +172,8 @@ pub fn direct_to_json(direct: &Direct, a: &Artifacts, profile: &Profile) -> Resu
         source: String::new(),
         source_map: Vec::new(),
         bytes_capacity: 1,
-        backend: &NOGROUP,
-        curve: crate::generate::curve(&NOGROUP, &[], &[]).map_err(|d| d.message)?,
+        backend: direct.backend,
+        curve,
         threat: None,
         goals: Vec::new(),
         primitives: Vec::new(),

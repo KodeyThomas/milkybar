@@ -35,7 +35,7 @@ The implementation checker, interpreter and lowering already handle everything h
 | Family | Adds | Needs | Main risk | Rules |
 |---|---|---|---|---|
 | Setup | Role bodies: `secret`, `public`, `nonce`, `let`, `random(T)` and `knows` | Types | Available in unified files for `bool`, integers of at most 512 bits, field values and `[u8; N]`. Draw order. Until Secrecy lands, sending any value that depends on a draw or a secret is refused. | R3, R4, E7 |
-| Group | The `group` line, `Scalar`, `Point`, their operators and `inv`, for Ristretto255 | Setup and all module families, since the arithmetic is in `std/` | Invalid encodings and `inv(0)` must still reject | M16, M19, M21, M25 |
+| Group | The `group` line, `Scalar`, `Point`, their operators and `inv`, for Ristretto255 | Setup and all module families, since the arithmetic is in `std/` | Available in unified files, first in the protocol. The library module of M21 cannot be imported yet, and an array cannot hold a scalar or a point in a role. A product with a generator can be sent if its scalar is public or a draw. Any other secret scalar there is refused until Secrecy reports M0506. Invalid encodings and `inv(0)` must still reject | M16, M19, M21, M25 |
 | Secrecy | `reveal`, and the errors and warnings M0501–M0509 for leaked secrets, reused nonces and unsafe masks | Setup, Group | The highest in this list: a missed flow is a lost check. Build the [engine input](#scan) here and run the existing analyzer on it. Do not write a second set of rules. Keep the `$fn_` names of inlined bindings, since the analyzer uses them to see that a nonce was passed to `hash` by name. | [E3](SPEC.md#labels-in-sequential-protocols), K1, K2 |
 | Goals | `threat` and `goal`: parse, resolve, type-check | Secrecy | A declaration that is parsed and then ignored | [J1–J7](SPEC.md#threats-and-goals), C115–C124 |
 | Scan | [`milkybar scan` on a unified root](#scan) | Goals | Input that differs silently from what the engine gets today | O2, J2, J7 |
@@ -82,7 +82,7 @@ MILKYBAR_BLESS=1 cargo test --release --locked -p milkybar-cli --test legacy_fam
 
 <!-- figures: begin -->
 
-177 protocol roots (135 accepted, 42 rejected on purpose) and 0 modules.
+176 protocol roots (135 accepted, 41 rejected on purpose) and 0 modules.
 
 | Family | Protocols that need it | Unlocked in order | Modules that need it | Unlocked in order |
 |---|---:|---:|---:|---:|
@@ -91,9 +91,9 @@ MILKYBAR_BLESS=1 cargo test --release --locked -p milkybar-cli --test legacy_fam
 | Buffers | 0 | 0 | 0 | 0 |
 | Labels | 0 | 0 | 0 | 0 |
 | Builtins | 0 | 0 | 0 | 0 |
-| Setup | 177 | 0 | 0 | 0 |
-| Group | 174 | 0 | 0 | 0 |
-| Secrecy | 175 | 6 | 0 | 0 |
+| Setup | 176 | 0 | 0 | 0 |
+| Group | 173 | 0 | 0 | 0 |
+| Secrecy | 174 | 5 | 0 | 0 |
 | Goals | 144 | 0 | 0 | 0 |
 | Scan | 144 | 52 | 0 | 0 |
 | Bytes | 96 | 2 | 0 | 0 |
@@ -110,7 +110,7 @@ MILKYBAR_BLESS=1 cargo test --release --locked -p milkybar-cli --test legacy_fam
 
 | Families | Roots |
 |---|---|
-| Setup, Group, Secrecy | `examples/`: bad_ecdh_leak, bad_mask_cancel, bad_nonce_reuse, bad_secret_leak, bad_unknown_var, schnorr |
+| Setup, Group, Secrecy | `examples/`: bad_ecdh_leak, bad_mask_cancel, bad_nonce_reuse, bad_secret_leak, schnorr |
 | Setup, Group, Secrecy, Goals, Scan | `examples/checks/`: paired_echo<br>`examples/corpus/`: blind_otp_secure, blinding_inv, chaum_pedersen, elgamal_exchange, linear_secret_relation_leak, multiple_generators_distinct, nonce_bias_two_equations, nonce_fixed_zero, nonce_reuse, nonce_reuse_cross_session_role, okamoto, pedersen_commitment_rerandomize, pedersen_hiding, pedersen_opening, prod3_leak, product_row_single, product_rows_unknown_factor, ratio_composite_divisor, schnorr_interactive, trap_nonce_point_reuse, trap_point_dlog, trap_two_fresh_nonces, vacuous_corrupt_goal<br>`examples/docs/`: chaum_pedersen, elgamal_exchange, pedersen_hiding, pedersen_opening<br>`examples/goals/`: bad_ecdh_leak, bad_mask_cancel, bad_nonce_reuse, schnorr, unbound_echo, unsound_no_challenge<br>`examples/heldout/`: p01_inv_mask, p02_product, p03_related_nonce, p05_shares, p08_point_secret_scalar_mult, p09_cross_session_nonce, p10_inv_eq, p11_square, q01_inv_plus, q02_inv_sum, q06_point_secret, q08_xor_like, q09_point_dl, r01_public_dh_tag, r03_linear_tag, r04_point_tag, r05_mult_tag, r06_inv_tag |
 | Setup, Secrecy, Goals, Scan, Bytes | `examples/bytes/`: halves, short_nonce |
 | Setup, Group, Secrecy, Goals, Scan, Bytes, Hash | `examples/bytes/`: half_key<br>`examples/concurrent/`: blind_schnorr, musig_2of2, nonce_fold, response_sum, unblind_offset<br>`examples/corpus/`: commit_reveal, commit_reveal_trusted_ok, fs_challenge_binds_decoy, interleaving_dual_confirmation, kex_identity_point_attack, kex_static_auth_fix_ok, key_confusion_unknown_key_share, multiple_generators_mask_trap, nonce_deterministic_reuse, or_proof, or_proof_hvzk_inexpressible, reflection_role_bound_fix_ok, reflection_symmetric, reflection_tag_confirmation, replay_fiat_shamir, replay_fs_verifier_nonce_ok, schnorr_fiat_shamir, trap_salted_commit, vacuous_verify_commuted_tautology, vacuous_verify_tautology, weak_fiat_shamir, weak_fs_alias_challenge, weak_fs_challenge_before_commit, weak_fs_constant_challenge, weak_fs_missing_message_binding, weak_fs_random_mask, weak_fs_statement_not_bound_random, weak_fs_wrapped_challenge<br>`examples/docs/`: constant_challenge, replay_fiat_shamir, trap_salted_commit, vacuous_verify, weak_fiat_shamir<br>`examples/goals/`: blind_schnorr, commit_reveal, half_aggregate, musig_2of2, schnorr_fiat_shamir, two_signers<br>`examples/heldout/`: p04_kdf_public, p06_mitm_dh, p07_hash_of_wire_secret, q03_ecdsa_nonce_reuse, q04_seed_reveal, q05_hash_pad_dh, q07_double_hash, q10_challenge_resp_auth, q11_no_nonce_auth, r02_unbound_field, r07_two_step_relay, r08_dh_mac_bound_tag<br>`examples/primitives/`: hash_commit_group |

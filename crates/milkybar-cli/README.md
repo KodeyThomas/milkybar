@@ -366,6 +366,33 @@ words, cannot be sampled and is `unsupported`. A value of at most 256 bits count
 The JSON record has mode `sample` and a `sampling`
 object with the sampler, the seed and `N`. `--max-cases` cannot be combined with `--samples`.
 
+A function can state what it needs and what it returns. Every `requires` clause goes before
+every `ensures` clause, and only the latter can name `result`:
+
+```text
+fn square(x: u64) -> u64
+    requires x <= 100u64
+    ensures result <= 10000u64
+{
+    return x * x;
+}
+```
+
+Every command type-checks these contracts and checks their secrecy, but nothing evaluates
+them by default: `check`, `test`, `build` and `run` print `unchecked: contract of square`.
+With `--contracts`, `test`, `run` and `build` evaluate them in every function that is
+called, imported ones included. Preconditions run in order before the body, postconditions
+in order at each return. A false one is a failure like a false assertion, never an excluded
+input, and rejects a role entry. The site is the clause, and the related site is the call
+that broke a precondition or the return that broke a postcondition. Evaluating a contract
+costs gas and call depth.
+
+The JSON `property` record and `build.json` give the mode as `contracts`. A build evaluates
+its contracts whenever it runs, so `run DIR` does not take the flag. Its manifests have no
+place for the kind of a clause, so a false one is reported there as an assertion, with the
+line of the clause. `check --all --contracts` lowers and verifies the program that way
+without running it.
+
 Functions, role computations and messages take `bool`, the integers `u8`, `u16`,
 `u32`, `u64`, `u128` and `u256`, their signed counterparts `i8` to `i256`, the
 [wider integers](#integers-above-256-bits) `UInt<B>` and `Int<B>`, arrays
@@ -418,6 +445,24 @@ these. `run` seeds the draws as the legacy `run` does: `--seed HEX`, or a seed f
 printed to stderr as `seed: 0x...`. A protocol without draws prints a seed only if `--seed` gives
 one. The transcript lists the sends of the steps, not the imports.
 
+A protocol that starts with `group G = Ristretto255;` has the types `Scalar` and `Point` and the
+generator `G`:
+
+```text
+group G = Ristretto255;
+role Alice { secret a = random(Scalar); }
+step s { Alice { let A = a * G; } Alice -> Bob: A; }
+```
+
+The other forms are those of the legacy language: `group G = Ristretto255 encoding ristretto255
+hash sha256;`, the same without `G =` for the types alone, and further lines for further
+generators. A mistake in a line is `M0702` or `M0704`. Points have `+`, `-`, `==`, `!=` and the
+product with a scalar, scalars are a field, and an integer literal beside either is a scalar.
+Bind a literal alone as `let c: Scalar = 5;`. `random(Scalar)` takes 64 bytes. A scalar is sent
+as 32 bytes, little-endian, and a point as its 32-byte encoding. A delivery that is not a
+canonical encoding is rejected. `inv(0)` is an error (`M0405`), and `inv` of a value that is zero at run time traps.
+`Secp256k1`, and `Scalar` or `Point` outside a protocol or in an array, are `L0460`.
+
 Steps are optional, and `verify Role {}` accepts whenever the role reaches it. A `verify`
 block without a role checks the final values of several roles, secrets included, after every
 role verification:
@@ -432,7 +477,9 @@ does not run, and the transcript has `verify line N: NOT RUN` for each of its as
 
 The secrecy of messages is not checked yet, so these are refused at the send with `L0460`:
 
-- a value that depends on a draw or a secret, however it was computed;
+- a value that depends on a draw or a secret, however it was computed, except the product of a
+  generator with a public scalar, a draw, or the negation or inverse of a draw. The product with
+  any other secret is refused where it is written;
 - any value, of any role, that is sent in or after an entry in which a draw or a secret can
   stop a role or the run: through an assertion, a branch, a loop bound or an operation that
   can trap.

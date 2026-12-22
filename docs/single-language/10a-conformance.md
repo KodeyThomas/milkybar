@@ -32,6 +32,7 @@ Assert what the case expects, on the interpreter and the VM if the program runs.
 | builtins | [milkybar-lang/tests/preview_builtins.rs](../../crates/milkybar-lang/tests/preview_builtins.rs) |
 | buffers | [milkybar-lang/tests/preview_buffers.rs](../../crates/milkybar-lang/tests/preview_buffers.rs) |
 | shapes | [milkybar-lang/tests/preview_shapes.rs](../../crates/milkybar-lang/tests/preview_shapes.rs) |
+| group | [milkybar-lang/tests/preview_group.rs](../../crates/milkybar-lang/tests/preview_group.rs) |
 | generics | [milkybar-lang/tests/generics.rs](../../crates/milkybar-lang/tests/generics.rs) |
 | wide | [milkybar-lang/tests/wide.rs](../../crates/milkybar-lang/tests/wide.rs) |
 | plan | [milkybar-proto/tests/plan.rs](../../crates/milkybar-proto/tests/plan.rs) |
@@ -60,7 +61,7 @@ Assert what the case expects, on the interpreter and the VM if the program runs.
 | C11 | types `c11_a_distinct_type_is_not_another_one_with_the_same_storage`, typed `c11_a_received_distinct_value_is_not_another_type` | |
 | C12 | typed `c12_a_constant_overflow_is_an_error_and_a_wrapping_one_is_zero` | |
 | C15 | cli `c15_only_a_complete_enumeration_is_exhaustive` (both engines) | |
-| C16 | cli `c16_a_false_assertion_reports_its_input_and_site` (both engines) | The postcondition in contract mode |
+| C16 | cli `c16_a_false_assertion_reports_its_input_and_site` (both engines), cli `c16_a_false_postcondition_reports_its_input_and_return` (both engines, with and without contracts) | |
 | C19 | direct `c19_a_changed_delivery_rejects_without_failing_the_test` | |
 | C25 | typed `c25_a_structure_is_its_fields_in_declaration_order` | |
 | C27 | fields `c27_a_field_wraps_and_a_literal_must_be_canonical`, typed `c27_a_field_wraps_on_the_interpreter_and_the_vm` | |
@@ -93,8 +94,8 @@ Assert what the case expects, on the interpreter and the VM if the program runs.
 | C97 | typed `c97_field_functions_agree_on_the_interpreter_and_the_vm`, labels `c91_every_sink_is_reported_directly_and_through_an_imported_function` (the secret operand) | |
 | C98 | buffers `c98_the_frames_test_and_each_change_to_it`, buffers `x12_a_copy_and_a_slice_never_alias_their_source`, typed `c98_buffers_agree_on_the_interpreter_and_the_vm` | |
 | C99 | buffers `c99_a_literal_takes_its_type_from_the_context_only`, buffers `r6_a_role_neither_sends_nor_draws_a_buffer` | The literal as a `Bytes<3>` |
-| C111 | cli `c111_a_global_check_passes_fails_or_does_not_run`, direct `a_global_check_reads_every_type_and_secrets_on_both_engines` | DiffieHellman itself; the tests use integers |
-| C112 | shapes `c112_names_in_and_outside_a_global_check` | DiffieHellman itself and M0802 for the goal |
+| C111 | cli `c111_diffie_hellman_passes_fails_and_does_not_run`, cli `c111_a_global_check_passes_fails_or_does_not_run`, direct `a_global_check_reads_every_type_and_secrets_on_both_engines` | |
+| C112 | group `c112_names_in_diffie_hellman_keep_their_sites`, shapes `c112_names_in_and_outside_a_global_check` | M0802 for the goal |
 | C113 | cli `c113_a_protocol_without_steps_runs_its_setup_and_its_checks`, roots `c113_c114_a_converted_protocol_keeps_its_verification` | The three examples and their verdicts |
 | C114 | roots `c113_c114_a_converted_protocol_keeps_its_verification`, shapes `empty_blocks_stay_in_the_checked_protocol` | The five examples, their verdicts and M0802 |
 | C146 | typed `c146_every_signed_width_has_the_same_edges_in_constants_and_at_run_time` | |
@@ -122,10 +123,8 @@ A case is listed once, at the first thing it needs. The stages are those of the 
 | State and effects | B5, R1 State | C10, C17, C18, C20–C23, C26, C144, C145 |
 | Handlers | B7 | C14, C24, C40, C84, C100 |
 | Role families | B8, B9 | C47–C52, C80–C83, C85–C89 |
-| Contracts | C3 | C16 |
 | Secrecy | R1 | C101–C110 |
-| Group | R1 | C111–C114 |
-| Goals | R1 Goals, Scan | C115–C124 |
+| Goals | R1 Goals, Scan | C112–C124 |
 | Timed goals | R1 Timed | C125–C129 |
 | Bytes | R1 | C99 |
 | Hash | R1 | C130–C134 |

@@ -73,6 +73,7 @@ pub struct Draft<'a> {
     pub entry: &'a str,
     pub kind: Kind,
     pub profile: &'a Profile,
+    pub contracts: bool,
     pub sources: &'a SourceMap,
     pub files: Vec<Payload>,
     pub manifest: String,
@@ -132,7 +133,7 @@ impl Draft<'_> {
             ("isa", ISA.into()),
             ("gas_schedule", GAS_SCHEDULE.into()),
             ("profile", profile_json(self.profile)),
-            ("contracts", Json::Bool(false)),
+            ("contracts", Json::Bool(self.contracts)),
             ("sources", Json::Arr(sources.collect())),
             ("files", Json::Arr(files.collect())),
             ("manifest", self.manifest.as_str().into()),
@@ -480,9 +481,7 @@ fn load_manifest(dir: &Path, manifest: &[u8]) -> Result<Bundle, Invalid> {
         ],
     )?;
     text(&json, "compiler")?;
-    if flag(&json, "contracts")? {
-        return Err(unsupported("contract mode is not supported".into()));
-    }
+    flag(&json, "contracts")?;
     let kind = match json.get("kind")?.str()? {
         "protocol" => Kind::Protocol,
         "function" => Kind::Function,
@@ -855,6 +854,7 @@ mod tests {
             entry: "f",
             kind: Kind::Function,
             profile,
+            contracts: false,
             sources,
             files: vec![
                 payload("f.mbvm", BYTECODE, lowered.bytes),

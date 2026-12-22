@@ -8,7 +8,7 @@ mod walk;
 
 use milkybar_lang::integer::Integer;
 use milkybar_lang::ir::{self, BinOp, Expr, Place, Stmt, UnOp, expr_type};
-use milkybar_lang::preview::{self, BindingKind, Checked, Declaration, Protocol, SetupItem};
+use milkybar_lang::preview::{self, BindingKind, Checked, Declaration, Protocol, SetupItem, group};
 use milkybar_lang::{Bits, Diagnostic, SourceMap, Span, Type, codes, pretty_type};
 
 use crate::{EntryKind, Origin, Ty};
@@ -107,10 +107,8 @@ fn invalid<T>(reason: impl std::fmt::Display, span: Span) -> Result<T, Diagnosti
 
 fn repr(program: &ir::Program, ty: &Type, span: Span) -> Result<Repr, Diagnostic> {
     Repr::of(ty, program).or_else(|reason| {
-        invalid(
-            format!("type `{}` {reason}", pretty_type(program, ty)),
-            span,
-        )
+        let ty = group::without_module(&pretty_type(program, ty));
+        invalid(format!("type `{ty}` {reason}"), span)
     })
 }
 
@@ -184,6 +182,37 @@ fn walk(
         _ => return invalid("this expression is outside the Preview subset", e.span()),
     }
     visit(e)
+}
+
+fn operands_mut(e: &mut Expr) -> Vec<&mut Expr> {
+    match e {
+        Expr::Unary { operand: e, .. }
+        | Expr::Cast { value: e, .. }
+        | Expr::Field { base: e, .. }
+        | Expr::Len { target: e, .. }
+        | Expr::ArrayRepeat { element: e, .. }
+        | Expr::Declassify { value: e, .. } => vec![e],
+        Expr::Binary { lhs, rhs, .. }
+        | Expr::Index {
+            base: lhs,
+            index: rhs,
+            ..
+        } => vec![lhs, rhs],
+        Expr::Slice { target, lo, hi, .. } => vec![target, lo, hi],
+        Expr::Call { args: values, .. }
+        | Expr::Builtin { args: values, .. }
+        | Expr::ArrayLit {
+            elements: values, ..
+        } => values.iter_mut().collect(),
+        Expr::StructLit { fields, .. } => fields.iter_mut().map(|(.., value)| value).collect(),
+        Expr::Bool { .. }
+        | Expr::Int { .. }
+        | Expr::Wide { .. }
+        | Expr::Bytes { .. }
+        | Expr::Unit { .. }
+        | Expr::Local { .. }
+        | Expr::Const { .. } => Vec::new(),
+    }
 }
 
 impl Plan {

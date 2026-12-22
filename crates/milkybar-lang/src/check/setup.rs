@@ -178,7 +178,7 @@ impl<N: Size> Checker<'_, N> {
                         *ty_span,
                     );
                     self.errors.push(error.with_help(
-                        "draw a `bool`, an integer of at most 512 bits, a field value, 1 to 64 bytes or a distinct type of one of them; draw the components of any other type separately",
+                        "draw a `bool`, an integer of at most 512 bits, a value of a `field`, a `Scalar`, 1 to 64 bytes or a distinct type of one of them; draw the components of any other type separately",
                     ));
                 }
                 self.declare_once(scope, name, ty.clone(), *span);

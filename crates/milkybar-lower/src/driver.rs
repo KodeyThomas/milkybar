@@ -51,6 +51,7 @@ pub fn lower_test_drivers(program: &ir::Program, profile: &Profile) -> Vec<Lower
                 params: Vec::new(),
                 ret: Type::Unit,
                 labels: ir::Labels::default(),
+                contract: ir::Contract::default(),
                 body: test.body,
                 span: test.span,
             });
@@ -75,6 +76,7 @@ pub enum InterpTestOutcome {
     },
     Reject {
         span: Span,
+        blame: Option<ir::Blame>,
         fuel_used: u64,
         mem_used: u64,
     },
@@ -102,10 +104,12 @@ impl InterpTestOutcome {
             },
             InterpRawOutcome::Reject {
                 span,
+                blame,
                 fuel_used,
                 mem_used,
             } => Self::Reject {
                 span: *span,
+                blame: *blame,
                 fuel_used: *fuel_used,
                 mem_used: *mem_used,
             },
@@ -339,14 +343,19 @@ fn judge(
     let agree = match (interpreter, compiled) {
         (InterpTestOutcome::Ok { .. }, CompiledTestOutcome::Return) => Ok(()),
         (
-            InterpTestOutcome::Reject { span, .. },
+            InterpTestOutcome::Reject { span, blame, .. },
             CompiledTestOutcome::Reject {
                 tag: Some(tag),
                 output,
             },
         ) => {
             let _ = output;
-            if tag.span == *span {
+            if tag.blame != *blame {
+                Err(format!(
+                    "blame differs: interpreter {blame:?}, compiled {:?}",
+                    tag.blame
+                ))
+            } else if tag.span == *span {
                 Ok(())
             } else {
                 Err(format!(

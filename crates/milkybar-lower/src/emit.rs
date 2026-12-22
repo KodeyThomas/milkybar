@@ -1066,7 +1066,7 @@ impl<'a> FuncEmitter<'a> {
                 self.returns += 1;
                 Ok(Flow::Diverges)
             }
-            Stmt::Assert { cond, span } => {
+            Stmt::Assert { cond, blame, span } => {
                 let mark = self.mark(self.heap_temps(cond), *span)?;
                 self.eval_expr(cond)?;
                 self.release(mark);
@@ -1079,6 +1079,7 @@ impl<'a> FuncEmitter<'a> {
                     function: self.func_name.clone(),
                     scope: self.func_index,
                     span: *span,
+                    blame: *blame,
                 });
                 self.push_u256(VmU256::from_u64(tag));
                 self.push_u64(0);

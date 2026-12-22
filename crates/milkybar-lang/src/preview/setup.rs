@@ -1,4 +1,4 @@
-use super::RoleRef;
+use super::{RoleRef, group};
 use crate::constant::Size;
 use crate::ir;
 use crate::span::Span;
@@ -60,6 +60,9 @@ pub fn draw_len<N: Size>(
         Type::Wide(int) => {
             let len = int.bits.known()? / 8;
             (len <= MAX_DRAW_BYTES).then_some(len as usize)
+        }
+        Type::Field(id) if group::member(&fields[*id].name) == Some("Scalar") => {
+            Some(MAX_DRAW_BYTES as usize)
         }
         Type::Field(id) => usize::try_from(fields[*id].byte_len() + EXCESS_BYTES).ok(),
         Type::Array(elem, len) if **elem == Type::U(crate::Bits::B8) => {

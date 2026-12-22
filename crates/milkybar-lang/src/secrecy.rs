@@ -2,7 +2,8 @@ use std::collections::{BTreeMap, HashMap, HashSet};
 
 use crate::codes;
 use crate::ir::{
-    BinOp, Block, Builtin, Expr, FieldFn, Label, Labels, Place, Program, Stmt, Type, expr_type,
+    BinOp, Block, Builtin, Clause, Contract, Expr, FieldFn, Label, Labels, Place, Program, Stmt,
+    Type, expr_type,
 };
 use crate::span::{Diagnostic, Span};
 
@@ -16,6 +17,7 @@ enum Kind {
     Loop,
     ShortCircuit,
     Assert,
+    Contract,
     Index,
     Slice,
     Dividend,
@@ -40,7 +42,7 @@ impl Kind {
             Self::Shift | Self::Order => codes::SECRET_SHIFT_OR_ORDER,
             Self::BytesEq => codes::SECRET_BYTES_EQ,
             Self::PrimOperand | Self::PrimVt => codes::SECRET_PRECOMPILE,
-            Self::Assert => codes::SECRET_ASSERT,
+            Self::Assert | Self::Contract => codes::SECRET_ASSERT,
             Self::Checked => codes::SECRET_CHECKED,
             Self::Public => codes::SECRET_TO_PUBLIC,
         }
@@ -52,6 +54,7 @@ impl Kind {
             Self::Loop => "loop bound",
             Self::ShortCircuit => "left operand of `&&`/`||`",
             Self::Assert => "`assert` condition",
+            Self::Contract => "condition of a contract",
             Self::Index => "array or `bytes` index",
             Self::Slice => "slice bound",
             Self::Dividend => "dividend of `/` or `%`",
@@ -73,6 +76,7 @@ impl Kind {
                 "the branch makes control flow and gas depend on the secret"
             }
             Self::Assert => "whether the assert fails is visible",
+            Self::Contract => "whether the contract holds is visible when contracts are evaluated",
             Self::Index | Self::Slice => {
                 "the bounds check and the memory address depend on the secret"
             }
@@ -94,7 +98,7 @@ impl Kind {
 
     fn help(self) -> &'static str {
         match self {
-            Self::Branch | Self::Loop | Self::ShortCircuit | Self::Assert => {
+            Self::Branch | Self::Loop | Self::ShortCircuit | Self::Assert | Self::Contract => {
                 "select with masks, or `declassify(cond, \"reason\")` if this bit may be public"
             }
             Self::Index | Self::Slice => {
@@ -647,6 +651,22 @@ impl<N: Clone> Cx<'_, N> {
             }
         }
     }
+
+    fn contract(&mut self, contract: &Contract<N>, arguments: Env) {
+        self.env = arguments;
+        self.clauses(&contract.requires);
+        let result = self.sum.ret.clone();
+        self.env.insert(crate::RESULT.to_string(), result);
+        self.clauses(&contract.ensures);
+    }
+
+    fn clauses(&mut self, clauses: &[Clause<N>]) {
+        for Clause { cond, span } in clauses {
+            self.stmt = pos(*span);
+            let c = self.expr(cond).flat();
+            self.sink(c, Kind::Contract, cond.span());
+        }
+    }
 }
 
 static UNLABELED: Labels = Labels {
@@ -735,6 +755,10 @@ impl<'a, N: Clone> Analysis<'a, N> {
             0
         };
         let blank = Summary::new(leaves, shape(prog, &ret, Tree::Leaf(ret_secret)));
+        let contract = (prog.funcs.get(func))
+            .map(|f| &f.contract)
+            .filter(|contract| !contract.is_empty())
+            .map(|contract| (contract, env.clone()));
         loop {
             let mut cx = self.cx(func, pos(span), hot, env.clone(), blank.clone());
             cx.types.clone_from(&types);
@@ -743,6 +767,9 @@ impl<'a, N: Clone> Analysis<'a, N> {
             }
             cx.block(body);
             if cx.env == env {
+                if let Some((contract, arguments)) = contract {
+                    cx.contract(contract, arguments);
+                }
                 return cx;
             }
             env = cx.env;

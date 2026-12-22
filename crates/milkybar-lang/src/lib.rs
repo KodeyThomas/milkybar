@@ -4,6 +4,7 @@ pub mod bounds;
 pub mod check;
 pub mod codes;
 pub mod constant;
+pub mod contract;
 pub mod field;
 pub mod int;
 pub mod integer;
@@ -54,6 +55,8 @@ pub(crate) const USIZE: &str = "usize";
 pub(crate) const UINT: &str = "UInt";
 
 pub(crate) const INT: &str = "Int";
+
+pub(crate) const RESULT: &str = "result";
 
 pub(crate) const VALUE: &str = "value";
 
