@@ -243,12 +243,12 @@ pub const REGISTRY: &[Code] = &[
     Code {
         code: LANG_CANNOT_INFER,
         title: "cannot infer a type or constant",
-        explanation: "An empty array literal gives no element type, and a use of a generic function or structure may not fix every constant parameter. Add a type annotation, or write the constants as `name::<3>(..)`.",
+        explanation: "An empty array literal gives no element type, and a use of a generic function or structure may not fix every parameter. An unsuffixed literal fixes no type. Add a type annotation or a suffix, or write every argument as in `name::<u8, 3>(..)`.",
     },
     Code {
         code: LANG_LIMIT,
         title: "compile-time limit exceeded",
-        explanation: "A constant expression expands to more terms than the checker compares or needs larger numbers than it computes with, a constant argument, integer type or field modulus has more bits than the profile allows, or the program needs too many instances of its generic items. The message gives the limit. Name a part of the expression with a `const`, split the definition, or select a profile that allows the width.",
+        explanation: "A constant expression expands to more terms than the checker compares or needs larger numbers than it computes with, a constant argument, integer type or field modulus has more bits than the profile allows, or the program needs too many instances of its generic items or nests their types too deeply. The message gives the limit. Name a part of the expression with a `const`, split the definition, or select a profile that allows the width.",
     },
     Code {
         code: LANG_UNSATISFIED,

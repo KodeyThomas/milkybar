@@ -546,3 +546,45 @@ fn c112_names_in_diffie_hellman_keep_their_sites() {
         assert_eq!(errors(&source)[0].1.span.start, start, "{to}");
     }
 }
+
+#[test]
+fn group_values_are_type_arguments() {
+    let source = |body: &str| {
+        format!(
+            "struct Nest<T> {{ inner: T }}
+struct Proof<A, B> {{ commitment: A, response: B }}
+fn id<T>(x: T) -> T {{ return x; }}
+fn last<T, const N: usize>(xs: [T; N]) -> T {{ return xs[N - 1]; }}
+fn open<A, B>(p: Proof<A, B>) -> A {{ return p.commitment; }}
+{}",
+            alice(body)
+        )
+    };
+    for body in [
+        "let a: Point = id(x * G); let b: Point = id(G * x); let c: Scalar = id(x * x);",
+        "let a: Point = id(X + Y); let b: Point = id(-X); let c = id::<Point>(X) == X;",
+        "let a: Point = last([X, Y, x * G]); let b: Scalar = last([x, 3]);",
+        "let p = Proof { commitment: x * G, response: x }; let a: Point = open(p);",
+        "let p: Proof<Point, Scalar> = Proof { commitment: Y, response: 1 };",
+        "let n = Nest { inner: X }; let a = n.inner == X;",
+    ] {
+        let source = source(body);
+        assert_eq!(found(&source), [], "{source}");
+    }
+    for (body, code, site) in [
+        (
+            "let a: Scalar = id(x * G);",
+            codes::TYPE_MISMATCH,
+            "id(x * G)",
+        ),
+        (
+            "let a = Nest { inner: X }.inner.x;",
+            codes::PRIVATE_ITEM,
+            "Nest { inner: X }.inner.x",
+        ),
+    ] {
+        let source = source(body);
+        assert_eq!(found(&source)[0].1, code, "{source}");
+        assert_eq!(found(&source)[0].2, site, "{source}");
+    }
+}

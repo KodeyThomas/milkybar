@@ -21,6 +21,7 @@ This is the reference for implementing the unified language. It defines what a p
 | Hashes, declared primitives and counters | [Primitives](#primitives) | C130–C145 |
 | Protocols without steps, global and empty verification | [Verification across roles](#verification-across-roles) | C111–C114 |
 | Threat models, goals and timed compromise | [Threats and goals](#threats-and-goals) | C115–C129 |
+| Project files | [Project files](#project-files) | C151–C159 |
 | Participant indices and many-party protocols | [Identity](#which-participant-is-this) to [bounds](#bounds) | C80–C89, C100 and both worked programs |
 
 ## Status
@@ -3172,6 +3173,14 @@ Example **single property record** for four attempts in the `small_cap` example.
 
 **O9.** Retain current nested manifest formats only where they can represent all required semantics. No information may be discarded to squeeze an event plan into a sequential format. For an unrepresentable feature, report unsupported artifact export until a separately versioned nested format is implemented. The Events stage (B7) adds the nested format for event protocols. It records the entry limits of H18. An entry manifest that shares the source map of its artifact uses `milkybar-lower-manifest-3`, and the map uses `milkybar-lower-map-1`. The build lists the map as a `source_map` file. Reject a missing or mismatched map. Schema changes to the closed build envelope require a new manifest version. Publication follows the [safe output plan](01a-outputs.md). A rejected build cannot change the active build.
 
+### Project files
+
+**O10.** A project file is JSON that conforms to [milkybar-project-1](schemas/project-v1.schema.json). It lists targets, each with a root and the entry and profile it is built with. Only `--project` selects one. A command that names a source file never looks for a project file. Validate the whole file before reading any root. Reject a missing or unknown field, a duplicate key, a wrong type, a gas limit without the researcher profile and an empty list of targets as an invalid request under O4. Report another format or language revision as unsupported. A new field requires a new format version.
+
+**O11.** `root` and `out` are relative to the directory of the project file, with forward slashes and without `.`, `..`, an empty part, a backslash or a colon. Imports of a root follow N1. A target name consists of ASCII letters, digits, `-` and `_`, and two names differ in more than case. A target is the same request as the explicit command with its root, entry and profile and the output directory `<out>/<name>`. It publishes the same build, which does not record the project.
+
+**O12.** The operands name the selected targets. Without one, `check`, `test` and `build` select every target, and `run`, `audit` and `inspect` need the project to have only one. An option that the file sets is a usage error. Every other option applies to each selected target. Targets run in the order of the file, also after one failed, and each reports its own stages. The exit status is zero only if every target passed. `--json` requires exactly one selected target, because a stream has one `begin` and one `summary`.
+
 ## Conformance
 
 Use each case as a separate test. Unless stated otherwise each mutation starts from the original fixture. Test both interpreter and VM where execution is supported. Diagnostics must identify the relevant source construct. Exact wording is outside this draft except where an existing compatibility contract applies.
@@ -3278,6 +3287,20 @@ Use each case as a separate test. Unless stated otherwise each mutation starts f
 | C40 | Target · H4 | Replay the four Worker events in order | Outputs 1, 1, 2, then rejection with count 2 |
 | C41 | Target · T4 | Remove the Declined match arm | Non-exhaustive match naming the missing variant |
 | C42 | Target · O3 | Pass a two-coordinate argument to the three-column example across a module boundary | Primary argument site, related matrix declaration, both dimensions |
+
+### Project file cases
+
+| ID | Scope and rule | Input or change | Expected observation |
+|---|---|---|---|
+| C151 | Preview · O10 | Put an invalid `milkybar.json` next to a root and run every command on the root | Output and exit status as without the file |
+| C152 | Preview · O11 | Build targets with and without a profile, two of them with the same entry name, then run the explicit commands | The same build names and bytes. Every build exists. |
+| C153 | Preview · O10 | Add an unknown field at each level, repeat a key, omit each required field, list no targets and give the default profile a gas limit | Each is refused with the field or position, without a stream |
+| C154 | Preview · O10 | Name another format, then another language revision | Unsupported, distinct from an invalid file |
+| C155 | Preview · O11 | Use absolute, climbing, backslash and colon paths. Run a valid project from another directory. | Refused. The result does not depend on the current directory. |
+| C156 | Preview · O11 | Name two targets `cap` and `Cap`, one `a/b` and one with an empty name | Refused in each case |
+| C157 | Preview · O12 | Give a project command `--profile`, then a sampling request | Usage error. Then every target samples with that seed. |
+| C158 | Preview · O12, O5 | Put a type error in the first of three targets. Then test a target without tests. | The other two complete and the exit status is 1. The `test` stage fails. |
+| C159 | Preview · O12, O4 | Pass `--json` with two selected targets, then with one | Usage error without a stream. Then the stream of the explicit command. |
 
 ### Labels, built-ins and buffers
 

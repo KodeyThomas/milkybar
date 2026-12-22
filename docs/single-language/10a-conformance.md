@@ -41,6 +41,7 @@ Assert what the case expects, on the interpreter and the VM if the program runs.
 | setup | [milkybar-proto/tests/setup.rs](../../crates/milkybar-proto/tests/setup.rs) |
 | cli | [milkybar-cli/tests/unified_cli.rs](../../crates/milkybar-cli/tests/unified_cli.rs), the built command |
 | draws | [milkybar-cli/tests/wide_draws_cli.rs](../../crates/milkybar-cli/tests/wide_draws_cli.rs), a source and its build through the built command |
+| project | [milkybar-cli/tests/unified/project.rs](../../crates/milkybar-cli/tests/unified/project.rs), the built command |
 | roots | [milkybar-cli/tests/unified_roots.rs](../../crates/milkybar-cli/tests/unified_roots.rs), a converted protocol against its legacy plan |
 | bundle | [milkybar-cli/src/unified/bundle.rs](../../crates/milkybar-cli/src/unified/bundle.rs) |
 
@@ -82,7 +83,7 @@ Assert what the case expects, on the interpreter and the VM if the program runs.
 | C61 | cli `c61_a_changed_payload_is_rejected_before_execution` | |
 | C62 | cli `c62_an_unknown_or_inconsistent_build_never_runs` | |
 | C63 | statements `c63_an_array_length_outside_usize_is_rejected`, generics `c63_a_nat_is_exact_and_takes_the_type_of_its_context` | The reduction into a residue |
-| C64 | generics `c64_sizes_are_compared_at_the_definition` | The type parameter of `Polynomial<T, N>` |
+| C64 | generics `c64_sizes_are_compared_at_the_definition`, generics `c64_sizes_beside_a_type_parameter_are_compared_at_the_definition` | |
 | C74 | wide `c74_a_named_field_may_have_a_modulus_above_256_bits`, wide `a_wide_modulus_needs_evidence_and_room` (the limit), cli `c45_the_profile_decides_the_widest_integer` (the limit), typed `c74_c77_a_wide_field_value_has_one_encoding` | The modulus 2²⁵⁶ + 1, which is composite and needs a residue |
 | C77 | typed `c77_a_field_value_has_one_encoding`, typed `c74_c77_a_wide_field_value_has_one_encoding` | The rows for residues, fractions and binary fields |
 | C90 | labels `c90_a_label_in_every_position_reaches_the_program`, labels `both_frontends_report_the_same_misplaced_labels_and_reasons` | |
@@ -104,6 +105,15 @@ Assert what the case expects, on the interpreter and the VM if the program runs.
 | C148 | typed `c148_a_field_draw_reduces_sixteen_more_bytes_than_its_encoding`, draws `c148_a_seeded_run_gives_each_draw_the_next_bytes_that_it_reads` | |
 | C149 | typed `c149_field_functions_take_and_return_wide_integers`, wide `a_wide_field_has_roots_bytes_and_values`, wide `a_function_of_u256_does_not_take_a_wide_field`, wide `a_wide_modulus_needs_evidence_and_room` (the errors) | |
 | C150 | builtins `c96_every_declaration_with_a_built_in_name_is_rejected_at_the_name`, wide `a_width_is_a_public_constant_expression` | |
+| C151 | project `d6_1_a_command_on_a_file_never_reads_a_project_file` | |
+| C152 | project `d6_2_a_target_publishes_the_build_of_its_explicit_command` | |
+| C153 | project `d6_3_an_invalid_file_is_refused_at_its_field_or_position` | |
+| C154 | project `d6_4_another_format_or_language_is_unsupported` | |
+| C155 | project `d6_5_paths_are_relative_to_the_project_file` | |
+| C156 | project `d6_6_a_target_name_is_one_portable_directory` | |
+| C157 | project `d6_7_the_file_sets_its_options_and_the_command_the_others` | |
+| C158 | project `d6_8_every_selected_target_runs_after_a_failure` | |
+| C159 | project `d6_9_json_needs_one_target_and_gives_its_stream` | |
 
 C09 and C19 replace a delivery in process, because the preview `run` has no option to change one. The stream reader for C57 to C59 is the test suite's own, because no command reads a stream.
 
@@ -113,7 +123,7 @@ A case is listed once, at the first thing it needs. The stages are those of the 
 
 | Waits for | Stage | Cases |
 |---|---|---|
-| Traits and operators | A5, A6, A11 | C13, C32, C39, C64–C69 |
+| Traits and operators | A6, A11 | C13, C32, C39, C65–C69 |
 | Residues | A7 | C28, C29, C63, C74, C75, C77 |
 | Rational numbers | A8 | C30, C31 |
 | Vectors and matrices | A9 | C33, C34, C42 |

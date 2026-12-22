@@ -452,6 +452,123 @@ fn a_width_is_inferred_and_every_instance_is_checked() {
     }
 }
 
+const GENERIC: &str = "
+    fn id<T>(x: T) -> T { return x; }
+    fn same<T>(x: T, y: T) -> [T; 2] { return [x, y]; }
+    struct Pair<A, B> { a: A, b: B }
+    struct Row<T, const N: usize> { cells: [T; N] }
+    fn swap<A, B>(p: Pair<A, B>) -> Pair<B, A> { return Pair { a: p.b, b: p.a }; }
+    fn first<const N: usize>(r: Row<UInt<N>, 2>) -> UInt<N> { return r.cells[0]; }
+    fn widened<T, const N: usize>(t: T, x: UInt<N>) -> Pair<T, UInt<2 * N>> {
+        return Pair { a: t, b: id::<UInt<2 * N>>(x as UInt<N + N>) };
+    }";
+
+#[test]
+fn a_wide_type_is_a_type_argument() {
+    let source = format!(
+        "{FIELDS} {GENERIC}
+         test \"inferred\" {{
+             let x: UInt<512> = 1 << 300;
+             assert(id(x) == x && id::<UInt<512>>(7) == 7 && id::<UInt<256>>(7) == 7u256);
+             assert(id(x >> 299) == 2 && id(-(1 as Int<512>)) == -1);
+             let sum = checked_add(x, 1);
+             assert(same(sum.v, x)[0] == x + 1 && same(id(X), 1)[0] == X);
+         }}
+         test \"structures\" {{
+             let p = Pair {{ a: 9 as UInt<512>, b: X }};
+             assert(swap(p).a == X && swap(swap(p)) == p && p != Pair {{ a: 8, b: X }});
+             let r: Row<UInt<512>, 2> = Row {{ cells: [1 << 256, 2] }};
+             assert(first(r) >> 256 == 1 && first(Row {{ cells: [3u8, 4] }}) == 3);
+             let deep: Row<Pair<Int<512>, [UInt<768>; 2]>, 1> =
+                 Row {{ cells: [Pair {{ a: -1, b: [1, 1 << 700] }}] }};
+             assert(id(deep) == deep && id(deep).cells[0].b[1] >> 699 == 2);
+         }}
+         test \"widths\" {{
+             let w = widened(true, 3 as UInt<512>);
+             assert(w.a && w.b == 3 as UInt<1024> && widened(1i8, 255u8).b == 255u16);
+         }}"
+    );
+    passes(&source);
+    for program in programs(&source) {
+        let names: Vec<_> = program.funcs.iter().map(|f| f.name.as_str()).collect();
+        for name in ["id<UInt<512>>", "id<P257>", "widened<bool, 512>"] {
+            assert_eq!(names.iter().filter(|n| **n == name).count(), 1, "{names:?}");
+        }
+        assert!(names.contains(&"id<u256>") && !names.contains(&"id<UInt<256>>"));
+        let printed = pretty_program(&program);
+        let instance = "struct Pair<bool, UInt<1024>> { a: bool, b: UInt<1024> }";
+        assert!(printed.contains(instance), "{printed}");
+    }
+}
+
+#[test]
+fn a_wide_type_argument_has_the_limits_and_errors_of_the_type() {
+    for (body, code) in [
+        ("let y = id::<UInt<257>>(1);", codes::OUT_OF_RANGE),
+        ("let y = id::<UInt<UInt<8>>>(1);", codes::TYPE_MISMATCH),
+        ("let y = id::<UInt<512>>(1u8);", codes::TYPE_MISMATCH),
+        ("let y = id::<UInt<4352>>(1);", codes::LIMIT),
+        ("let y = id::<Pair<u8, UInt<4352>>>(1);", codes::LIMIT),
+        ("let y = widened(1u8, 1 as UInt<4096>);", codes::LIMIT),
+    ] {
+        let src = format!("{GENERIC} fn f() -> bool {{ {body} return true; }}");
+        let limit = errors_within(DEFAULT_INTEGER_BITS, &src);
+        assert_eq!(limit[0].code, code, "{body}: {limit:?}");
+    }
+    let src = format!(
+        "{GENERIC} fn f(p: Pair<u8, UInt<4352>>) -> UInt<8192> {{
+             return widened(p, 1 as UInt<4096>).b;
+         }}"
+    );
+    let errors = errors_within(DEFAULT_INTEGER_BITS, &src);
+    assert!(errors.iter().all(|e| e.code == codes::LIMIT), "{errors:?}");
+    let source = |path: &str| (path == "m.mb").then(|| src.clone());
+    assert!(
+        compile_within("m.mb", MAX_INTEGER_BITS, source)
+            .program
+            .is_ok()
+    );
+    let unified = preview::check_within("m.mb", MAX_INTEGER_BITS, source).checked;
+    assert!(unified.is_ok_and(|checked| checked.with_items(Vec::new(), Vec::new()).is_ok()));
+
+    for (item, code) in [
+        (
+            "fn f<T>(x: UInt<T>) -> u8 { return 1; }",
+            codes::NOT_CONSTANT,
+        ),
+        (
+            "fn f<Int>(x: Int) -> Int { return x; }",
+            codes::BUILTIN_REDEFINED,
+        ),
+        (
+            "fn f<T>(x: T) -> UInt<512> { return x; }",
+            codes::TYPE_MISMATCH,
+        ),
+    ] {
+        assert_eq!(only_error(item).code, code, "{item}");
+    }
+}
+
+#[test]
+fn a_label_follows_a_wide_type_argument() {
+    for (body, expected) in [
+        ("return id(k) +% 1;", None),
+        ("return swap(Pair { a: k, b: 1u8 }).b;", None),
+        ("return id(k) + 1;", Some(codes::SECRET_CHECKED)),
+        ("return id(k) / 3;", Some(codes::SECRET_DIVISION)),
+        (
+            "return swap(Pair { a: k, b: 1u8 }).b + 1;",
+            Some(codes::SECRET_CHECKED),
+        ),
+    ] {
+        let src = format!("{GENERIC} fn f(k: secret UInt<512>) -> secret UInt<512> {{ {body} }}");
+        for program in programs(&src) {
+            let found: Vec<_> = secrecy::check(&program).iter().map(|d| d.code).collect();
+            assert_eq!(found, Vec::from_iter(expected), "{body}");
+        }
+    }
+}
+
 #[test]
 fn a_wide_value_counts_indexes_and_is_copied() {
     passes(

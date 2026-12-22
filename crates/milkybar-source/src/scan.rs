@@ -553,7 +553,7 @@ pub enum ExprKind {
     },
     Call {
         name: String,
-        const_args: Vec<Expr>,
+        type_args: Vec<TypeArg>,
         args: Vec<Expr>,
     },
     Field {
@@ -580,6 +580,14 @@ pub enum ExprKind {
         name: String,
         fields: Vec<(String, Expr)>,
     },
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum TypeArg {
+    /// The place of a type that is more than a name. It is not parsed.
+    Type(Span),
+    /// A constant expression, or a name that may also be a type.
+    Const(Expr),
 }
 
 pub fn parse_expression(source: &str) -> Result<Expr, ScanDiagnostic> {
@@ -858,7 +866,7 @@ impl<'t> Parser<'t> {
         }
         if is_sized && self.at(&TokenKind::Lt) {
             let start = self.pos + 1;
-            self.parse_const_args()?;
+            self.parse_type_args()?;
             let width: Vec<_> = (self.tokens[start..self.pos - 1].iter())
                 .map(|token| token.text)
                 .collect();
@@ -925,7 +933,7 @@ impl<'t> Parser<'t> {
                         expr = Expr {
                             kind: ExprKind::Call {
                                 name: format!("{base}.{field}"),
-                                const_args: Vec::new(),
+                                type_args: Vec::new(),
                                 args,
                             },
                             span: start.merge(self.prev_span()),
@@ -987,7 +995,7 @@ impl<'t> Parser<'t> {
                     expr = Expr {
                         kind: ExprKind::Call {
                             name,
-                            const_args: Vec::new(),
+                            type_args: Vec::new(),
                             args,
                         },
                         span,
@@ -1000,22 +1008,96 @@ impl<'t> Parser<'t> {
         Ok(expr)
     }
 
-    fn at_const_args(&self) -> bool {
-        let next = self.tokens.get(self.pos + 1);
-        self.at(&TokenKind::ColonColon) && next.is_some_and(|t| t.kind == TokenKind::Lt)
+    fn at_type_args(&self) -> bool {
+        self.at(&TokenKind::ColonColon) && self.kind_at(1) == Some(&TokenKind::Lt)
     }
 
-    fn parse_const_args(&mut self) -> Result<Vec<Expr>, ScanDiagnostic> {
+    fn kind_at(&self, ahead: usize) -> Option<&TokenKind> {
+        self.tokens.get(self.pos + ahead).map(|t| &t.kind)
+    }
+
+    fn at_type(&self) -> bool {
+        match &self.peek().kind {
+            TokenKind::LBracket => true,
+            TokenKind::LParen => self.kind_at(1) == Some(&TokenKind::RParen),
+            TokenKind::Ident(name) => {
+                let mut end = 1;
+                while self.kind_at(end) == Some(&TokenKind::ColonColon)
+                    && matches!(self.kind_at(end + 1), Some(TokenKind::Ident(_)))
+                {
+                    end += 2;
+                }
+                match self.kind_at(end) {
+                    Some(TokenKind::Lt) => true,
+                    Some(TokenKind::Ident(_) | TokenKind::LBracket) => {
+                        matches!(name.as_str(), "secret" | "public")
+                    }
+                    _ => false,
+                }
+            }
+            _ => false,
+        }
+    }
+
+    fn parse_type_args(&mut self) -> Result<Vec<TypeArg>, ScanDiagnostic> {
         self.expect(&TokenKind::Lt, "`<`")?;
         let mut args = Vec::new();
         loop {
-            args.push(self.parse_binary(SUM_LEVEL)?);
+            if self.at_type() {
+                let (at, closes) = self.skip_type();
+                args.push(TypeArg::Type(at));
+                if closes {
+                    return Ok(args);
+                }
+            } else {
+                args.push(TypeArg::Const(self.parse_binary(SUM_LEVEL)?));
+            }
             if !self.eat(&TokenKind::Comma) {
                 break;
             }
         }
-        self.expect(&TokenKind::Gt, "`>` after constant arguments")?;
+        self.expect(&TokenKind::Gt, "`>` after the arguments")?;
         Ok(args)
+    }
+
+    fn is_after_angle(&self) -> bool {
+        matches!(
+            self.tokens[self.pos - 1].kind,
+            TokenKind::Gt | TokenKind::Shr
+        )
+    }
+
+    /// Moves past a type, and past a `>>` whose second half closes the list around it.
+    fn skip_type(&mut self) -> (Span, bool) {
+        let start = self.peek().span;
+        let (mut angles, mut brackets) = (0usize, 0usize);
+        loop {
+            match self.peek().kind {
+                TokenKind::Lt => angles += 1,
+                TokenKind::Shr if angles == 1 && brackets == 0 => {
+                    let first = self.peek().span.start;
+                    self.pos += 1;
+                    return (start.merge(Span::new(first, first + 1)), true);
+                }
+                TokenKind::Gt if angles > 0 => angles -= 1,
+                TokenKind::Shr if angles > 1 => angles -= 2,
+                TokenKind::LParen if self.is_after_angle() => break,
+                TokenKind::LBracket | TokenKind::LParen => brackets += 1,
+                TokenKind::RBracket | TokenKind::RParen if brackets > 0 => brackets -= 1,
+                TokenKind::Comma | TokenKind::Gt | TokenKind::Shr | TokenKind::Ge
+                    if angles == 0 && brackets == 0 =>
+                {
+                    break;
+                }
+                TokenKind::Semicolon | TokenKind::RBracket | TokenKind::RParen if brackets == 0 => {
+                    break;
+                }
+                TokenKind::Eof | TokenKind::LBrace | TokenKind::RBrace => break,
+                _ => {}
+            }
+            self.pos += 1;
+        }
+        (self.span_from(start), false)
     }
 
     fn parse_args(&mut self) -> Result<Vec<Expr>, ScanDiagnostic> {
@@ -1090,18 +1172,18 @@ impl<'t> Parser<'t> {
                 let start = self.peek().span;
                 self.pos += 1;
                 let mut path = name;
-                while !self.at_const_args() && self.eat(&TokenKind::ColonColon) {
+                while !self.at_type_args() && self.eat(&TokenKind::ColonColon) {
                     let segment = self.expect_ident("a name after `::`")?;
                     path.push_str("::");
                     path.push_str(&segment);
                 }
                 if self.eat(&TokenKind::ColonColon) {
-                    let const_args = self.parse_const_args()?;
+                    let type_args = self.parse_type_args()?;
                     let args = self.parse_args()?;
                     return self.fits(Expr {
                         kind: ExprKind::Call {
                             name: path,
-                            const_args,
+                            type_args,
                             args,
                         },
                         span: self.span_from(start),
@@ -1222,10 +1304,13 @@ fn height(expr: &Expr) -> usize {
             height(base).max(bound(lo)).max(bound(hi))
         }
         ExprKind::Call {
-            const_args, args, ..
+            type_args, args, ..
         } => {
-            let args = const_args.iter().chain(args);
-            args.map(height).max().unwrap_or(0)
+            let constants = type_args.iter().filter_map(|arg| match arg {
+                TypeArg::Const(e) => Some(e),
+                TypeArg::Type(_) => None,
+            });
+            constants.chain(args).map(height).max().unwrap_or(0)
         }
         ExprKind::ArrayLit { elements } => elements.iter().map(height).max().unwrap_or(0),
         ExprKind::StructLit { fields, .. } => {
@@ -1305,15 +1390,22 @@ mod tests {
             ExprKind::Cast { value, ty } => format!("cast:{ty}({})", show(value)),
             ExprKind::Call {
                 name,
-                const_args,
+                type_args,
                 args,
             } => {
-                let show = |args: &[Expr]| args.iter().map(show).collect::<Vec<_>>().join(", ");
-                let const_args = match &const_args[..] {
-                    [] => String::new(),
-                    args => format!("<{}>", show(args)),
+                let type_arg = |arg: &TypeArg| match arg {
+                    TypeArg::Type(at) => format!("type:{}..{}", at.start, at.end),
+                    TypeArg::Const(e) => show(e),
                 };
-                format!("call:{name}{const_args}({})", show(args))
+                let type_args = match &type_args[..] {
+                    [] => String::new(),
+                    args => format!(
+                        "<{}>",
+                        args.iter().map(type_arg).collect::<Vec<_>>().join(", ")
+                    ),
+                };
+                let args: Vec<_> = args.iter().map(show).collect();
+                format!("call:{name}{type_args}({})", args.join(", "))
             }
             ExprKind::Field { base, field } => format!("field:{}.{}", show(base), field),
             ExprKind::Index { base, index } => format!("index:{}[{}]", show(base), show(index)),
@@ -1445,6 +1537,16 @@ mod tests {
             parse("a::f::<N + 1, 2>(x) > y"),
             "(> call:a::f<(+ name:N int:10:1), int:10:2>(name:x) name:y)"
         );
+        for (src, shown) in [
+            ("f::<[T; N], u8>(x)", "type:4..10, name:u8"),
+            ("f::<a::P<Q<3>>>(x)", "type:4..14"),
+            ("f::<P<3>>(x)", "type:4..8"),
+            ("f::<P<Q<3>, 4>, N>(x)", "type:4..14, name:N"),
+            ("f::<()>(x)", "type:4..6"),
+            ("f::<(N + 1) * 2>(x)", "(* (+ name:N int:10:1) int:10:2)"),
+        ] {
+            assert_eq!(parse(src), format!("call:f<{shown}>(name:x)"), "{src}");
+        }
         assert_eq!(parse("(1 + 2) * 3"), "(* (+ int:10:1 int:10:2) int:10:3)");
         assert_eq!(parse("0b101"), "int:2:101");
         assert_eq!(parse(r#"b"\x41""#), "bytes:[65]");
@@ -1463,6 +1565,10 @@ mod tests {
             ("(1", 2),
             ("a [", 3),
             ("1 2", 2),
+            ("f::<P<3>", 8),
+            ("f::<P<3>(1)", 8),
+            ("f::<P<3(1)", 10),
+            ("f::<[T; 3]] >(1)", 10),
             ("f::<>(1)", 4),
             ("f::<N", 5),
             ("f::<N>", 6),

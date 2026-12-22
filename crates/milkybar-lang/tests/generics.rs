@@ -486,7 +486,14 @@ test \"t\" {{ let p: Poly<2>= poly([1, 2]); let q: Poly<1 + 1> = p; assert(p == 
     );
     passes(&source);
     for (source, message) in [
-        ("fn f<N>() -> u64 { return 0; }", "type parameter"),
+        (
+            "fn f<T: Ring>() -> u64 { return 0; }",
+            "a bound on a type parameter",
+        ),
+        (
+            "fn f<>() -> u64 { return 0; }",
+            "a type parameter or `const`",
+        ),
         (
             "fn f<const N: u64>() -> u64 { return 0; }",
             "`usize` or `nat`",
@@ -775,4 +782,879 @@ fn size<const N: usize>(t: Tag<N>) -> u64 { return len(t.name) + N; }\n";
         let errors = unified(&[("main.mb", &source)]).unwrap_err();
         assert_eq!(errors[0].code, code, "{errors:?}");
     }
+}
+
+const FIELDS: &str = "
+field F = 97;
+field G = 97;
+";
+
+const NEST: &str = "
+struct Leaf {}
+struct Nest<T> { inner: T }
+";
+
+const ID: &str = "fn id<T>(x: T) -> T { return x; }\n";
+
+const REVERSE: &str = "
+fn reverse<T, const N: usize>(xs: [T; N]) -> [T; N] {
+    let mut out = xs;
+    for i in 0..N { out[i] = xs[N - 1 - i]; }
+    return out;
+}
+";
+
+fn function_names(checked: &Checked) -> Vec<&str> {
+    let functions = checked.program.funcs.iter();
+    functions.map(|f| f.name.as_str()).collect()
+}
+
+#[test]
+fn one_definition_serves_every_type() {
+    let source = format!(
+        "{FIELDS}{ID}{REVERSE}
+test \"types\" {{
+    let f: [F; 3] = [1, 2, 96];
+    let g: G = 96;
+    assert(reverse(f) == [96, 2, 1] && reverse([g, 0]) == [0, 96]);
+    assert(reverse([true, false]) == [false, true] && reverse(f)[0] + 1 == 0);
+    assert(id(g) + 1 == 0 && id(id(g)) == 96 && id::<u8>(7) == 7);
+}}"
+    );
+    let checked = passes(&source);
+    assert_eq!(
+        function_names(&checked),
+        [
+            "reverse<F, 3>",
+            "reverse<G, 2>",
+            "reverse<bool, 2>",
+            "id<G>",
+            "id<u8>"
+        ]
+    );
+    let instance = &checked.program.funcs[4];
+    let declared = checked.declaration(instance).unwrap();
+    assert!(declared.generic && declared.name == "id" && instance.is_instance());
+}
+
+#[test]
+fn a_type_instance_is_the_function_written_with_its_types() {
+    let body = |header: &str, t: &str, n: &str| {
+        format!(
+            "{header}(xs: [{t}; {n}], last: {t}) -> [{t}; {n} + 1] {{
+    let mut out: [{t}; {n} + 1] = [last; {n} + 1];
+    for i in 0..{n} {{ out[i] = xs[i]; }}
+    return out;
+}}
+test \"t\" {{ assert(push([1u8, 2], 3) == [1, 2, 3]); }}"
+        )
+    };
+    let generic = compile(&body("fn push<Te, const N: usize>", "Te", "N")).unwrap();
+    let written = compile(&body(&format!("{:27}", "fn push"), "u8", "2")).unwrap();
+    assert_eq!(
+        pretty_program(&generic).replace("push<u8, 2>(", "push("),
+        pretty_program(&written)
+    );
+}
+
+#[test]
+fn fields_with_one_modulus_do_not_mix() {
+    let both = "fn both<T>(a: T, b: T) -> [T; 2] { return [a, b]; }";
+    let source = format!(
+        "{FIELDS}{both}
+test \"t\" {{ let f: F = 1; let g: G = 1; let x = both(f, g); assert(true); }}"
+    );
+    rejects(&source, codes::FIELD_MISMATCH, "g", "`F` and `G`");
+    let source = format!(
+        "{FIELDS}{NEST}
+fn wrap(f: F) -> Nest<F> {{ return Nest {{ inner: f }}; }}
+fn other(f: F) -> Nest<G> {{ return wrap(f); }}"
+    );
+    let message = "expected `Nest<G>`, found `Nest<F>`";
+    rejects(&source, codes::TYPE_MISMATCH, "wrap(f)", message);
+}
+
+#[test]
+fn a_type_is_inferred_from_every_operand_that_has_one() {
+    let source = |checks: &str| {
+        format!(
+            "{FIELDS}{NEST}{ID}
+struct Pair<A, B> {{ a: A, b: B }}
+struct Row<T, const N: usize> where N >= 1 {{ cells: [T; N] }}
+const TABLE: Row<u16, 2> = Row {{ cells: [8, 9] }};
+fn swap<A, B>(p: Pair<A, B>) -> Pair<B, A> {{ return Pair {{ a: p.b, b: p.a }}; }}
+fn row<T, const N: usize>(cells: [T; N]) -> Row<T, N> {{ return Row {{ cells: cells }}; }}
+fn fill<T, const N: usize>(x: T) -> [T; N] {{ return [x; N]; }}
+fn or_else<T>(c: Checked<T>, d: T) -> T {{ if c.ok {{ return c.v; }} return d; }}
+fn pick<T>(a: T, b: T, c: bool) -> T {{ if c {{ return a; }} return b; }}
+fn open<T>(x: secret T) -> public T {{ return declassify(x, \"opened\"); }}
+fn bump(x: u8) -> u8 {{ return x + 1; }}
+test \"t\" {{
+    let x = 200u8;
+    let f: F = 96;
+    let xs = [x, 1];
+{checks}
+}}"
+        )
+    };
+    passes(&source(
+        "    assert(swap(Pair { a: f, b: x }).a == x && swap(Pair { a: f, b: x }).b == f);
+    assert(id(x + 1) == 201 && id(1 + x) == 201 && id(x << 1u8) == 144);
+    assert(id(!true) == false && id(x < 3) == false && id(true && false) == false);
+    assert(id(x as u16) + 100 == 300 && id(~x) == 55 && id(-3i8) == -3 && id(-f) == 1);
+    assert(id(bump(x)) == 201 && id(xs[0]) == 200 && id(len(xs)) == 2);
+    assert(id(select(true, 1, x)) == 1 && id(saturating_add(x, 100)) == 255);
+    assert(id(inv(f)) == f && id(F::reduce(98)) == 1 && id(to_u256(f)) == 96);
+    assert(or_else(checked_add(1, 2), 7) + 0u64 == 3 && id(target_isa()) < 100);
+    assert(or_else(checked_add(x, 100), 7) == 7 && or_else(try_inv(f), 0) == f);
+    assert(id(TABLE.cells) == [8, 9] && row(id([x])).cells == [200]);
+    assert(pick(1, x, false) == 200 && id(open(x)) == 200 && id([xs, [3, 4]])[1] == [3, 4]);
+    let filled: [u16; 3] = fill(4);
+    let nested: Nest<Nest<u8>> = Nest { inner: Nest { inner: 5 } };
+    let five: u8 = id(5);
+    assert(filled == [4, 4, 4] && nested.inner.inner == five);",
+    ));
+    for (call, noun) in [
+        ("id(5)", "type `T`"),
+        ("id([1, 2])", "type `T`"),
+        ("id(1 + 2)", "type `T`"),
+        ("fill(x)", "constant `N`"),
+        ("row([])", "type `T`"),
+        ("pick(1, 2, true)", "type `T`"),
+    ] {
+        let source = source(&format!("    let y = {call};\n    assert(true);"));
+        rejects(&source, codes::CANNOT_INFER, call, noun);
+    }
+    let source = source("    let y = Nest { inner: 1 };\n    assert(true);");
+    let site = "Nest { inner: 1 }";
+    rejects(&source, codes::CANNOT_INFER, site, "type `T` of `Nest`");
+}
+
+#[test]
+fn every_match_of_a_type_must_agree() {
+    let both = "fn both<T, const N: usize>(a: [T; N], b: T) -> T { return b; }\n";
+    let test = |body: &str| format!("{both}test \"t\" {{ {body} assert(true); }}");
+    rejects(
+        &test("let y = both([1u8, 2], 3u16);"),
+        codes::TYPE_MISMATCH,
+        "3u16",
+        "expected `u8`, found `u16`",
+    );
+    rejects(
+        &test("let y: u16 = both([1u8, 2], 3);"),
+        codes::TYPE_MISMATCH,
+        "both([1u8, 2], 3)",
+        "expected `u16`, found `u8`",
+    );
+}
+
+#[test]
+fn an_operand_of_equality_without_a_type_takes_the_type_of_the_other() {
+    passes(&format!(
+        "{ID}{NEST}
+fn fill<T, const N: usize>(x: T) -> [T; N] {{ return [x; N]; }}
+test \"t\" {{
+    let x = 5u8;
+    assert(id(5) == x && x == id(5) && 2 + 3 == x);
+    assert(fill(5) == [x, x] && [5, 5] == [x, x] && Nest {{ inner: 5 }} == Nest {{ inner: x }});
+    assert(id(5) != 6u8);
+}}"
+    ));
+    passes(
+        "const K: u8 = 1;
+const B: bool = K == ((8 >> K) >> K);
+test \"t\" { let b = K == ((8 >> K) >> K); assert(b == B && !b); }",
+    );
+    passes(
+        "const K: u8 = 3;\nconst B: bool = 1 + 2 == K && K != 2 + 2;\ntest \"t\" { assert(B); }",
+    );
+    let source = format!("{ID}test \"t\" {{ assert(id(5) == id(6)); }}");
+    rejects(&source, codes::CANNOT_INFER, "id(5)", "type `T` of `id`");
+}
+
+#[test]
+fn explicit_arguments_are_all_written_in_order() {
+    let make = "fn make<T, const N: usize>(x: T) -> [T; N] { return [x; N]; }\n";
+    let source = |call: &str| format!("{NEST}{make}test \"t\" {{ let y = {call}; assert(true); }}");
+    for call in [
+        "make::<u8, 3>(1)",
+        "make::<[u8; 2], 1 + 1>([1, 2])",
+        "make::<Nest<Nest<u8>>, 0>(Nest { inner: Nest { inner: 1 } })",
+        "make::<Checked<u8>, 1>(checked_add(1u8, 2))",
+    ] {
+        passes(&source(call));
+    }
+    for (call, code, site, message) in [
+        (
+            "make::<u8>(1)",
+            codes::ARITY,
+            "make::<u8>(1)",
+            "expects 2 type or constant argument(s), found 1",
+        ),
+        (
+            "make::<3, u8>(1)",
+            codes::TYPE_MISMATCH,
+            "3",
+            "`T` of `make` is a type, found a constant",
+        ),
+        (
+            "make::<u8, [u8; 2]>(1)",
+            codes::TYPE_MISMATCH,
+            "[u8; 2]",
+            "`N` of `make` is a constant, found a type",
+        ),
+        (
+            "make::<Nest<u8, 2>, 1>(1)",
+            codes::ARITY,
+            "Nest<u8, 2>",
+            "expects 1 type argument(s), found 2",
+        ),
+        (
+            "make::<Leaf<u8>, 1>(1)",
+            codes::ARITY,
+            "Leaf<u8>",
+            "type `Leaf` takes no type arguments",
+        ),
+        (
+            "make::<u8, 3>(1u16)",
+            codes::TYPE_MISMATCH,
+            "1u16",
+            "expected `u8`, found `u16`",
+        ),
+        (
+            "make::<secret u8, 3>(1)",
+            codes::QUALIFIER,
+            "secret u8",
+            "`secret` is not allowed here",
+        ),
+    ] {
+        rejects(&source(call), code, site, message);
+    }
+    let source = "fn f(x: u64) -> u64 { return x; }\ntest \"t\" { assert(f::<u64>(1) == 1); }";
+    rejects(source, codes::ARITY, "f::<u64>(1)", "no type arguments");
+}
+
+#[test]
+fn malformed_type_arguments_are_one_error() {
+    for (call, site) in [
+        ("f::<[u8; 2] + 1>(x)", "+"),
+        ("f::<[u8; 2]] >(x)", "]"),
+        ("f::<Nest<u8>(x)", "("),
+        ("f::<Nest<u8> u8>(x)", "u8"),
+        ("f::<>(x)", ">"),
+    ] {
+        let source = format!("fn g(x: u8) -> u8 {{ return {call}; }}");
+        let errors = unified(&[("main.mb", &source)]).unwrap_err();
+        assert_eq!((errors.len(), errors[0].code), (1, codes::SYNTAX), "{call}");
+        assert_eq!(text(&source, errors[0].span), site, "{call}");
+        let errors = compile(&source).unwrap_err();
+        assert_eq!(errors[0].code, codes::SYNTAX, "{call}");
+    }
+}
+
+#[test]
+fn a_definition_uses_only_what_every_type_has() {
+    let source = |body: &str| {
+        format!(
+            "{NEST}
+fn f<T>(x: T, xs: [T; 2], n: Nest<T>, i: u64) -> T {{ {body} return x; }}"
+        )
+    };
+    for body in [
+        "let mut ys = xs; ys[i] = x; let y = ys[0];",
+        "let m = Nest { inner: n }; let y: T = m.inner.inner;",
+        "if i == 0 { return xs[1]; } for k in 0..2 { let y = xs[k]; }",
+        "let count = len(xs);",
+    ] {
+        let source = source(body);
+        assert!(unified(&[("main.mb", &source)]).is_ok(), "{source}");
+        assert!(compile(&source).is_ok(), "{source}");
+    }
+    for (body, code, site) in [
+        ("let y = x + x;", codes::TYPE_MISMATCH, "x + x"),
+        ("let y = -x;", codes::TYPE_MISMATCH, "-x"),
+        ("let y = !x;", codes::TYPE_MISMATCH, "!x"),
+        ("let y = x < x;", codes::TYPE_MISMATCH, "x < x"),
+        ("let y = x == x;", codes::TYPE_MISMATCH, "x == x"),
+        ("let y = xs != xs;", codes::TYPE_MISMATCH, "xs != xs"),
+        ("let y = n == n;", codes::TYPE_MISMATCH, "n == n"),
+        ("let y = x as u64;", codes::TYPE_MISMATCH, "x as u64"),
+        ("let y = i as T;", codes::TYPE_MISMATCH, "i as T"),
+        ("let y = x.inner;", codes::TYPE_MISMATCH, "x.inner"),
+        ("let y = x[0];", codes::TYPE_MISMATCH, "x[0]"),
+        ("let y = len(x);", codes::TYPE_MISMATCH, "len(x)"),
+        ("let y: T = 0;", codes::TYPE_MISMATCH, "0"),
+        ("let y: T = i;", codes::TYPE_MISMATCH, "i"),
+        (
+            "let y = select(true, x, x);",
+            codes::TYPE_MISMATCH,
+            "select(true, x, x)",
+        ),
+        ("let y = T;", codes::UNKNOWN_NAME, "T"),
+        ("let y = T(x);", codes::UNKNOWN_NAME, "T(x)"),
+        (
+            "let y = T { inner: x };",
+            codes::UNKNOWN_NAME,
+            "T { inner: x }",
+        ),
+        ("let y = T::zero();", codes::UNKNOWN_NAME, "T::zero()"),
+        ("let y = [0u8; T];", codes::NOT_CONSTANT, "T"),
+    ] {
+        rejects(&source(body), code, site, "");
+    }
+    let source = "fn f<T>(x: T<u8>) -> u64 { return 0; }";
+    rejects(source, codes::ARITY, "x", "`T` takes no type arguments");
+    let source = "fn f<T, T>(x: T) -> u64 { return 0; }";
+    rejects(source, codes::DUPLICATE, "T", "duplicate parameter name");
+    for name in ["u64", "bytes", "Checked", "select"] {
+        let source = format!("fn f<{name}>(x: u8) -> u8 {{ return x; }}");
+        rejects(&source, codes::BUILTIN_REDEFINED, name, "is a built-in");
+    }
+}
+
+#[test]
+fn a_type_parameter_hides_the_items_of_its_module() {
+    let module = "
+field T = 97;
+struct N { a: u8 }
+pub fn f<T, const N: usize>(x: T, xs: [T; N]) -> [T; N] {
+    let mut ys = xs;
+    if N > 0 { ys[N - 1] = x; }
+    return ys;
+}
+pub fn g(x: u256) -> u256 { return to_u256(T::reduce(x)) + f(1, [0u256; 1])[0]; }";
+    let main = "import \"m.mb\" as m;
+test \"t\" { assert(m::f(7u8, [1, 2]) == [1, 7] && m::g(98) == 2); }";
+    passes_files(&[("main.mb", main), ("m.mb", module)]);
+    for reduce in ["T::reduce(5)", "T::from_u256(5)"] {
+        let source = format!("field T = 97;\nfn f<T>(x: T) -> T {{ let y = {reduce}; return x; }}");
+        rejects(&source, codes::UNKNOWN_NAME, reduce, "type parameter `T`");
+    }
+    passes(
+        "struct N { a: u8 }
+struct Box<T> { value: T }
+struct Line<const N: usize> { value: [u8; N] }
+fn f<const N: usize>(x: Line<N>) -> u64 { return N; }
+test \"t\" {
+    let b: Box<N> = Box { value: N { a: 3 } };
+    assert(b.value.a == 3 && f(Line { value: [1, 2] }) == 2);
+}",
+    );
+}
+
+#[test]
+fn c64_sizes_beside_a_type_parameter_are_compared_at_the_definition() {
+    let product = |result: &str| {
+        format!(
+            "struct Polynomial<T, const N: usize> where N >= 1 {{ coeffs: [T; N] }}
+fn space<T, const N: usize, const M: usize>(
+    a: Polynomial<T, N>, b: Polynomial<T, M>, zero: T
+) -> Polynomial<T, N + M - 1> {{
+    return Polynomial {{ coeffs: [zero; N + M - 1] }};
+}}
+fn again<T, const N: usize, const M: usize>(
+    a: Polynomial<T, N>, b: Polynomial<T, M>, zero: T
+) -> Polynomial<T, {result}> {{
+    return space(a, b, zero);
+}}"
+        )
+    };
+    passes(&format!(
+        "{}
+test \"t\" {{
+    let a = Polynomial {{ coeffs: [1u8, 2, 3] }};
+    assert(again(a, Polynomial {{ coeffs: [4u8, 5, 6, 7] }}, 0).coeffs == [0; 6]);
+}}",
+        product("M - 1 + N")
+    ));
+    let message =
+        "expected `Polynomial<T, (2 * N + 2 * M - 2) / 2>`, found `Polynomial<T, N + M - 1>`";
+    let source = product("2 * (N + M - 1) / 2");
+    rejects(&source, codes::TYPE_MISMATCH, "space(a, b, zero)", message);
+}
+
+#[test]
+fn types_nest_64_levels() {
+    let nested = |levels: usize| {
+        let ty = format!("{}Leaf{}", "Nest<".repeat(levels), ">".repeat(levels));
+        format!("{NEST}fn f(x: {ty}) -> u64 {{ return 1; }}\ntest \"t\" {{ assert(true); }}")
+    };
+    passes(&nested(64));
+    let error = rejects(&nested(65), codes::LIMIT, "x", "more than 64 levels deep");
+    assert!(error.message.starts_with("`Nest<Nest<"), "{error:?}");
+
+    let grown = |levels: usize, ty: &str, value: &str| {
+        let mut source = NEST.to_string();
+        for level in 0..levels {
+            source += &format!(
+                "fn f{level}<T>(x: T) -> u64 {{ return f{}::<{ty}>({value}); }}\n",
+                level + 1
+            );
+        }
+        source
+            + &format!(
+                "fn f{levels}<T>(x: T) -> u64 {{ return 1; }}
+test \"t\" {{ assert(f0(7u8) == 1); }}"
+            )
+    };
+    for (ty, value, levels) in [("Nest<T>", "Nest { inner: x }", 64), ("[T; 1]", "[x]", 65)] {
+        assert!(
+            unified(&[("main.mb", &grown(levels, ty, value))]).is_ok(),
+            "{ty}"
+        );
+        let source = grown(levels + 1, ty, value);
+        let error = rejects(&source, codes::LIMIT, "f0(7u8)", "more than 64 levels deep");
+        let last = notes(&source, &error).pop().unwrap();
+        assert!(last.0.starts_with(&format!("in `f{levels}<")), "{last:?}");
+        let call = format!("f{}::<", levels + 1);
+        assert!(last.1.starts_with(&call) || last.1 == ty, "{last:?}");
+    }
+}
+
+#[test]
+fn an_expansion_through_types_is_bounded() {
+    let source = format!("{NEST}fn f<T>(x: T) -> u64 {{ return f(Nest {{ inner: x }}); }}");
+    rejects(&source, codes::RECURSION, "f", "recursion");
+    let source = "struct A<T> { next: [A<Nest<T>>; 0] }\nstruct Nest<T> { inner: T }";
+    assert_eq!(only_error(source).code, codes::RECURSION);
+    let source = "struct Nest<T> { inner: T }\nstruct A { next: Nest<A> }";
+    assert_eq!(only_error(source).code, codes::RECURSION);
+
+    let tree = |levels: usize| {
+        let mut source = String::from("struct L<T> { a: T }\nstruct R<T> { a: T }\n");
+        for level in 0..levels {
+            let next = level + 1;
+            source += &format!(
+                "fn f{level}<T>() -> u64 {{ return f{next}::<L<T>>() + f{next}::<R<T>>(); }}\n"
+            );
+        }
+        source
+            + &format!(
+                "fn f{levels}<T>() -> u64 {{ return 1; }}\ntest \"t\" {{ assert(f0::<u8>() > 0); }}"
+            )
+    };
+    let checked = unified(&[("main.mb", &tree(10))]).unwrap();
+    assert_eq!(checked.program.funcs.len(), 2047);
+    let error = rejects(&tree(11), codes::LIMIT, "f0::<u8>()", "limit of 4096");
+    assert!(error.message.contains("is one instance more"), "{error:?}");
+
+    let doubled = |levels: usize| {
+        let mut source = String::from("struct P<A, B> {}\n");
+        for level in 0..levels {
+            source += &format!(
+                "fn f{level}<T>() -> u64 {{ return f{}::<P<T, T>>(); }}\n",
+                level + 1
+            );
+        }
+        source
+            + &format!(
+                "fn f{levels}<T>() -> u64 {{ return 1; }}\ntest \"t\" {{ assert(f0::<u8>() == 1); }}"
+            )
+    };
+    passes(&doubled(11));
+    let message = "the type arguments of an instance of `P` are longer than 16384 characters";
+    rejects(&doubled(60), codes::LIMIT, "f0::<u8>()", message);
+}
+
+#[test]
+fn types_cross_modules() {
+    let boxes = "
+struct Hidden { a: u8 }
+pub struct Box<T> { value: T }
+pub fn wrap<T>(x: T) -> Box<T> { return Box { value: x }; }
+pub fn open<T>(b: Box<T>) -> T { return b.value; }
+fn inner<T>(x: T) -> T { return x; }
+pub fn shown(x: u8) -> u8 { return inner(Hidden { a: x }).a; }
+";
+    let main = "import \"box.mb\" as box;
+struct Mine { a: u8 }
+fn twice(b: box::Box<Mine>) -> u8 { return box::open(b).a * 2; }
+test \"t\" {
+    assert(twice(box::wrap(Mine { a: 4 })) == 8 && box::shown(3) == 3);
+    let b: box::Box<box::Box<u8>> = box::wrap(box::wrap(1));
+    assert(box::open::<box::Box<u8>>(b).value == 1);
+}";
+    let checked = passes_files(&[("main.mb", main), ("box.mb", boxes)]);
+    let names = function_names(&checked);
+    assert!(names.contains(&"box.mb::wrap<Mine>"), "{names:?}");
+    assert!(
+        names.contains(&"box.mb::open<box.mb::Box<u8>>"),
+        "{names:?}"
+    );
+    assert!(
+        names.contains(&"box.mb::inner<box.mb::Hidden>"),
+        "{names:?}"
+    );
+
+    let exposed = "struct Hidden { a: u8 }
+pub struct Box<T> { value: T }
+pub fn f(b: [Box<Hidden>; 1]) -> u64 { return 1; }";
+    let main = "import \"p.mb\" as p;\ntest \"t\" { assert(true); }";
+    let files = [("main.mb", main), ("p.mb", exposed)];
+    let errors = unified(&files).unwrap_err();
+    assert_eq!(
+        (errors.len(), errors[0].code),
+        (1, codes::PRIVATE_IN_PUBLIC)
+    );
+    let errors = compile_root("main.mb", |path| find(&files, path))
+        .program
+        .unwrap_err();
+    assert_eq!(
+        (errors.len(), errors[0].code),
+        (1, codes::PRIVATE_IN_PUBLIC)
+    );
+}
+
+#[test]
+fn a_type_parameter_carries_the_secrecy_of_its_argument() {
+    let source = "fn show<T>(x: secret T) -> public T { return x; }";
+    rejects(source, codes::SECRET_TO_PUBLIC, "x", "depends on a secret");
+
+    let keys = format!(
+        "{NEST}{ID}
+struct Key {{ secret_part: secret u64, public_part: u64 }}
+struct prim_box {{ a: u64 }}
+fn wrap<T>(x: T) -> Nest<T> {{ return Nest {{ inner: x }}; }}
+fn steer<T>(x: T, n: u64) -> u64 {{ if n == 0 {{ return 1; }} return 2; }}"
+    );
+    let leaks = |body: &str| {
+        let source = format!("{keys}\n{body}");
+        match unified(&[("main.mb", &source)]) {
+            Ok(checked) => secrecy::check(&checked.program),
+            Err(errors) => errors,
+        }
+    };
+    for generic in ["", "<const N: usize>"] {
+        let body = |field: &str| {
+            format!(
+                "fn f{generic}(k: Key) -> u64 {{
+    let copy = wrap(id(k));
+    if copy.inner.{field} == 1 {{ return 1; }}
+    return 0;
+}}"
+            )
+        };
+        assert!(leaks(&body("public_part")).is_empty(), "{generic}");
+        let found = leaks(&body("secret_part"));
+        assert_eq!(found.len(), 1, "{generic}: {found:?}");
+        assert_eq!(found[0].code, codes::SECRET_BRANCH);
+    }
+    let found = leaks("fn f(k: Key) -> u64 { return steer(k, k.secret_part); }");
+    assert_eq!(found[0].code, codes::SECRET_IN_CALLEE, "{found:?}");
+    let module = (keys.replace("struct", "pub struct")).replace("fn ", "pub fn ");
+    let through_import = |label: &str| {
+        let main = format!(
+            "import \"k.mb\" as k;
+fn f(b: k::prim_box, n: {label} u64) -> u64 {{ return k::steer(b, n); }}"
+        );
+        let checked = unified(&[("main.mb", &main), ("k.mb", &module)]).unwrap();
+        secrecy::check(&checked.program)
+    };
+    let found = through_import("public");
+    assert!(found.is_empty(), "{found:?}");
+    assert_eq!(through_import("secret")[0].code, codes::SECRET_IN_CALLEE);
+}
+
+#[test]
+fn aliases_and_distinct_types_are_type_arguments() {
+    let source = format!(
+        "{NEST}{ID}
+type Id = distinct u64;
+type Two = Nest<Nest<Leaf>>;
+type Ids = Nest<Id>;
+type Bytes4 = [u8; 4];
+fn unwrap<T>(n: Nest<T>) -> T {{ return n.inner; }}
+fn shadow<Id>(x: Id) -> Nest<Id> {{ return Nest {{ inner: x }}; }}
+test \"t\" {{
+    let two: Two = Nest {{ inner: Nest {{ inner: Leaf {{}} }} }};
+    let ids: Ids = Nest {{ inner: Id(7) }};
+    assert(unwrap(unwrap(two)) == Leaf {{}} && unwrap(ids).value == 7);
+    assert(id::<Bytes4>([1, 2, 3, 4])[3] == 4 && id(Id(3)) == Id(3));
+    assert(shadow(5u8).inner == 5 && Ids {{ inner: Id(1) }} == shadow(Id(1)));
+}}"
+    );
+    let checked = unified(&[("main.mb", &source)]).unwrap_or_else(|e| panic!("{e:?}"));
+    runs(&checked.program, &source);
+    let refused = |source: &str| {
+        let errors = unified(&[("main.mb", source)]).unwrap_err();
+        assert_eq!(errors.len(), 1, "{errors:?}");
+        (errors[0].code, text(source, errors[0].span).to_string())
+    };
+    let mixed = format!(
+        "{NEST}type Id = distinct u64;
+fn f(n: Nest<u64>) -> Nest<Id> {{ return n; }}"
+    );
+    assert_eq!(refused(&mixed), (codes::TYPE_MISMATCH, "n".into()));
+    let shadowed = "type T = distinct u64;\nfn f<T>(x: T) -> T { return T(1); }";
+    assert_eq!(refused(shadowed), (codes::UNKNOWN_NAME, "T(1)".into()));
+    let unknown = "type Id = distinct u64;\nfn f(x: u64) -> Id { return Id::<u64>(x); }";
+    assert_eq!(refused(unknown), (codes::ARITY, "Id::<u64>(x)".into()));
+}
+
+#[test]
+fn an_alias_does_not_hide_a_private_type_argument() {
+    let main = "import \"p.mb\" as p;\ntest \"t\" { assert(true); }";
+    for (alias, exposes) in [
+        ("Box<Hidden>", true),
+        ("[Box<Box<Hidden>>; 2]", true),
+        ("Checked<Box<Inner>>", true),
+        ("Box<Box<u8>>", false),
+    ] {
+        let module = format!(
+            "struct Hidden {{ a: u8 }}
+type Inner = Hidden;
+pub struct Box<T> {{ value: T }}
+type Shown = {alias};
+pub fn f(b: Shown) -> u64 {{ return 1; }}"
+        );
+        let checked = unified(&[("main.mb", main), ("p.mb", &module)]);
+        if exposes {
+            let errors = checked.unwrap_err();
+            assert_eq!(errors.len(), 1, "{alias}: {errors:?}");
+            assert_eq!(errors[0].code, codes::PRIVATE_IN_PUBLIC, "{alias}");
+            assert!(errors[0].message.contains("`Hidden`"), "{errors:?}");
+        } else {
+            assert!(checked.is_ok(), "{alias}: {checked:?}");
+        }
+    }
+}
+
+#[test]
+fn the_nesting_of_a_type_does_not_depend_on_its_uses() {
+    let chain = |levels: usize, before: &str| {
+        let mut source = String::from("struct A1<T> { x: T }\n");
+        for level in 2..=levels {
+            source += &format!("struct A{level}<T> {{ x: A{}<T> }}\n", level - 1);
+        }
+        source
+            + &format!(
+                "{before}\nfn g(x: A{levels}<u8>) -> u64 {{ return 1; }}
+test \"t\" {{ assert(true); }}"
+            )
+    };
+    let early = "fn u1(x: A1<u8>) -> u64 { return 1; }\nfn u40(x: A40<u8>) -> u64 { return 1; }";
+    for before in ["", early] {
+        assert!(compile(&chain(64, before)).is_ok());
+        let error = only_error(&chain(65, before));
+        assert_eq!(error.code, codes::LIMIT, "{error:?}");
+        assert!(error.message.contains("64 levels"), "{error:?}");
+    }
+    let mut nested = String::from("u8");
+    for _ in 0..40 {
+        nested = format!("A1<{nested}>");
+    }
+    let around = chain(
+        40,
+        &format!("fn h(x: A40<{nested}>) -> u64 {{ return 1; }}"),
+    );
+    assert_eq!(only_error(&around).code, codes::LIMIT);
+}
+
+#[test]
+fn arrays_in_nested_structures_count_as_levels() {
+    let source = |structs: usize, arrays: usize| {
+        let around = |ty: &str| format!("{}{ty}{}", "[".repeat(arrays), "; 1]".repeat(arrays));
+        let mut source = format!("struct A0<T> {{ x: {} }}\n", around("T"));
+        for level in 1..structs {
+            let inner = around(&format!("A{}<T>", level - 1));
+            source += &format!("struct A{level}<T> {{ x: {inner} }}\n");
+        }
+        source += &format!("fn f(x: A{}<u8>) -> u64 {{ return 1; }}\n", structs - 1);
+        source + "test \"t\" { assert(true); }"
+    };
+    assert!(compile(&source(8, 7)).is_ok());
+    for (structs, arrays) in [(8, 8), (60, 240)] {
+        let errors = compile(&source(structs, arrays)).unwrap_err();
+        assert_eq!(errors[0].code, codes::LIMIT, "{errors:?}");
+        assert!(errors[0].message.contains("64 levels"), "{errors:?}");
+    }
+}
+
+#[test]
+fn a_module_path_does_not_lower_the_nesting_limit() {
+    let path = format!("{}/nest.mb", ["directory"; 12].join("/"));
+    let main = |levels: usize| {
+        let nested = format!("{}u8{}", "n::Nest<".repeat(levels), ">".repeat(levels));
+        format!(
+            "import \"{path}\" as n;
+fn f(x: {nested}) -> u64 {{ return 1; }}
+test \"t\" {{ assert(true); }}"
+        )
+    };
+    let module = "pub struct Nest<T> { inner: T }";
+    assert!(unified(&[("main.mb", &main(64)), (&path, module)]).is_ok());
+    let errors = unified(&[("main.mb", &main(65)), (&path, module)]).unwrap_err();
+    assert_eq!(errors[0].code, codes::LIMIT);
+    assert!(errors[0].message.contains("64 levels"), "{errors:?}");
+}
+
+#[test]
+fn a_definition_counts_only_its_own_instances() {
+    let source = |name: &dyn Fn(usize) -> String| {
+        let mut source = String::from("struct R<T, const N: usize> { x: T }\n");
+        for f in 0..42 {
+            let t = name(f);
+            source += &format!("fn f{f}<{t}>(x: {t}) -> {t} {{\n");
+            for n in 0..100 {
+                source += &format!("let y{n}: R<{t}, {n}> = R {{ x: x }};\n");
+            }
+            source += "return x; }\n";
+        }
+        source + "test \"t\" { assert(f0(1u8) == 1); }"
+    };
+    passes(&source(&|_| "T".into()));
+    passes(&source(&|f| format!("T{f}")));
+}
+
+#[test]
+fn two_instances_never_share_a_name() {
+    let width = "fn width<A, const N: usize, B, C>() -> u64 { return N; }";
+    let main = format!(
+        "import \"u2, a.mb\" as p;
+import \"2, u3, b.mb\" as q;
+import \"u, 1, u2, a.mb\" as r;
+import \"b.mb\" as b;
+struct u {{ e: u8 }}
+struct u2 {{ e: u8 }}
+struct u3 {{ e: u8 }}
+{width}
+test \"one\" {{ assert(width::<u, 1, p::S, q::S>() == 1); }}
+test \"two\" {{ assert(width::<r::S, 2, u3, b::S>() == 2); }}"
+    );
+    let module = "pub struct S { a: u8 }";
+    let files = [
+        ("main.mb", main.as_str()),
+        ("u2, a.mb", module),
+        ("2, u3, b.mb", module),
+        ("u, 1, u2, a.mb", module),
+        ("b.mb", module),
+    ];
+    let alone = main.replace("test \"one\"", "test \"one\" { assert(true); }\n//");
+    let mut only_two = files;
+    only_two[0].1 = &alone;
+    passes_files(&only_two);
+    let errors = unified(&files).unwrap_err();
+    assert_eq!((errors.len(), errors[0].code), (1, codes::DUPLICATE));
+    assert_eq!(text(&main, errors[0].span), "width::<r::S, 2, u3, b::S>()");
+    let source = "struct u8 { x: u64 }
+fn id<T>(x: T) -> T { return x; }
+test \"t\" { assert(id(u8 { x: 3 }).x == 3); assert(id(5u8) == 5); }";
+    rejects(
+        source,
+        codes::DUPLICATE,
+        "id(5u8)",
+        "`id<u8>` is the name of two instances",
+    );
+}
+
+#[test]
+fn the_implementation_audit_reads_type_arguments_and_lists_a_generic_release() {
+    let source = format!(
+        "{ID}{NEST}
+fn unused<T>(x: secret T) -> T {{ return declassify(x, \"never called\"); }}
+fn twice<T>(x: secret T) -> T {{ return declassify(x, \"called twice\"); }}
+fn wrap<T>(x: T) -> Nest<T> {{ return Nest {{ inner: x }}; }}
+test \"t\" {{
+    let p: Nest<u8> = wrap::<u8>(twice(1u8));
+    assert(p.inner == 1 && twice(true) && twice(Leaf {{}}) == Leaf {{}});
+}}"
+    );
+    let bundle = milkybar_lang::audit::Bundle::new([("main.mb", source.as_str())]);
+    let report = bundle.audit(&[]).unwrap();
+    for release in [
+        "in `unused`: \"never called\"",
+        "in `twice`: \"called twice\"",
+    ] {
+        assert_eq!(report.matches(release).count(), 1, "{report}");
+    }
+    assert!(report.ends_with("2 declassification(s), 0 secrecy error(s), 0 warning(s)\n"));
+}
+
+#[test]
+fn a_generic_release_keeps_the_labels_of_its_argument() {
+    let source = |body: &str| {
+        format!(
+            "struct S {{ k: secret u64, p: u64 }}
+fn release<T>(x: T) -> T {{ return declassify(x, \"r\"); }}
+fn g<U>(u: U, s: S) -> public {body} }}"
+        )
+    };
+    let error = only_error(&source("S { return release(s);"));
+    assert_eq!(error.code, codes::SECRET_TO_PUBLIC);
+    let error = only_error(&source(
+        "bool { if release(s) == release(s) { return true; } return false;",
+    ));
+    assert_eq!(error.code, codes::SECRET_BRANCH);
+    assert!(compile(&source("u64 { return release(s).p;")).is_ok());
+}
+
+#[test]
+fn a_primitive_keeps_its_contract_whatever_its_module_or_arguments() {
+    let module = "pub fn prim_modexp(m: u64, x: u64) -> u64 { return x ^ m; }";
+    for path in ["plib.mb", "p<lib.mb"] {
+        let main = format!(
+            "import \"{path}\" as l;\nfn f(s: secret u64) -> u64 {{ return l::prim_modexp(s, 1); }}"
+        );
+        let checked = unified(&[("main.mb", &main), (path, module)]).unwrap();
+        let found = secrecy::check(&checked.program);
+        assert_eq!(found[0].code, codes::SECRET_PRECOMPILE, "{path}: {found:?}");
+    }
+    let source = "fn helper(x: u64) -> u64 { if x == 0 { return 1; } return 0; }
+fn prim_foo<T>(m: u64, x: u64, t: T) -> u64 { return helper(x); }";
+    assert_eq!(only_error(source).code, codes::SECRET_IN_CALLEE);
+}
+
+#[test]
+fn a_private_type_beside_a_parameter_of_its_name_is_still_private() {
+    let main = "import \"m.mb\" as m;\ntest \"t\" { assert(true); }";
+    for item in [
+        "pub fn f<const N: usize>(x: N) -> u64 { return N; }",
+        "pub fn f<const N: usize>(x: Q<N, N>) -> u64 { return N; }",
+        "pub struct Z<const N: usize> { a: Q<N, 3> }",
+    ] {
+        let module = format!(
+            "struct N {{ q: u8 }}\npub struct Q<T, const M: usize> {{ v: [T; M] }}\n{item}"
+        );
+        let files = [("main.mb", main), ("m.mb", module.as_str())];
+        let errors = unified(&files).unwrap_err();
+        assert_eq!(
+            (errors.len(), errors[0].code),
+            (1, codes::PRIVATE_IN_PUBLIC)
+        );
+        let errors = compile_root("main.mb", |path| find(&files, path)).program;
+        let errors = errors.unwrap_err();
+        assert_eq!(
+            (errors.len(), errors[0].code),
+            (1, codes::PRIVATE_IN_PUBLIC)
+        );
+    }
+    let module = "struct N { q: u8 }\npub struct Q<T, const M: usize> { v: [T; M] }
+pub fn f<const N: usize>(x: Q<u8, N>) -> u64 { return N; }
+pub fn g<N>(x: Q<N, 2>) -> N { return x.v[0]; }";
+    let main = "import \"m.mb\" as m;
+test \"t\" { assert(m::f(m::Q { v: [1u8] }) == 1 && m::g(m::Q { v: [true, false] })); }";
+    passes_files(&[("main.mb", main), ("m.mb", module)]);
+}
+
+#[test]
+fn a_parameter_is_not_an_item_of_the_root() {
+    for (module, root, code) in [
+        (
+            "pub struct P<T> { a: [u8; T] }",
+            "const T: u64 = len([m::P { a: [1] }]);",
+            codes::NOT_CONSTANT,
+        ),
+        (
+            "pub fn f<T>(x: u8) -> T { return x as T; }",
+            "field T = 97;",
+            codes::TYPE_MISMATCH,
+        ),
+    ] {
+        let main = format!("import \"m.mb\" as m;\n{root}\ntest \"t\" {{ assert(true); }}");
+        let errors = unified(&[("main.mb", &main), ("m.mb", module)]).unwrap_err();
+        assert_eq!(errors[0].code, code, "{module}: {errors:?}");
+    }
+    let source = format!("{NEST}test \"t\" {{ let n = Nest {{ outer: 1u8 }}; assert(true); }}");
+    let message = "no field `outer` on struct `Nest`";
+    rejects(&source, codes::UNKNOWN_NAME, "Nest { outer: 1u8 }", message);
 }

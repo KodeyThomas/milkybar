@@ -18,8 +18,8 @@ pub enum Type {
     Unit,
     Array(Box<Self>, Length),
     Named(String),
-    /// A generic structure with its constant arguments.
-    Instance(String, Box<[Expr]>),
+    /// A generic structure with its arguments.
+    Instance(String, Box<[TypeArg]>),
     Checked(Box<Self>),
     Qualified(Label, Box<Self>),
 }
@@ -38,6 +38,40 @@ impl Type {
     pub(crate) fn is_named(&self, name: &str) -> bool {
         matches!(self, Self::Named(n) if n == name)
     }
+
+    /// The built-in type that a word alone names.
+    pub(crate) fn scalar(name: &str) -> Option<Self> {
+        match name {
+            "bool" => Some(Self::Bool),
+            "bytes" => Some(Self::Bytes),
+            _ => IntType::from_name(name).map(Self::from),
+        }
+    }
+}
+
+/// An argument of a generic item. A name alone is a `Const` until the linker finds that its
+/// parameter is a type.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum TypeArg {
+    Type(Type, Span),
+    Const(Expr),
+}
+
+impl TypeArg {
+    pub(crate) fn name(&self) -> Option<&str> {
+        match self {
+            Self::Const(Expr::Local { name, .. }) => Some(name),
+            _ => None,
+        }
+    }
+
+    pub(crate) fn make_type(&mut self) {
+        if let Self::Const(Expr::Local { name, span }) = self {
+            let name = std::mem::take(name);
+            let ty = Type::scalar(&name).unwrap_or(Type::Named(name));
+            *self = Self::Type(ty, *span);
+        }
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -54,7 +88,7 @@ impl From<u64> for Length {
 
 #[derive(Debug, Clone, Default)]
 pub struct Generics {
-    pub params: Vec<ConstParam>,
+    pub params: Vec<GenericParam>,
     pub predicates: Vec<Predicate>,
 }
 
@@ -66,13 +100,37 @@ impl Generics {
     pub(crate) fn position(&self, name: &str) -> Option<usize> {
         self.params.iter().position(|p| p.name == name)
     }
+
+    pub(crate) fn has_type(&self, name: &str) -> bool {
+        (self.position(name)).is_some_and(|i| self.params[i].kind == ParamKind::Type)
+    }
+
+    /// The names of the type parameters, or else of the constant ones.
+    pub(crate) fn names(&self, types: bool) -> Vec<String> {
+        (self.params.iter())
+            .filter(|p| (p.kind == ParamKind::Type) == types)
+            .map(|p| p.name.clone())
+            .collect()
+    }
+}
+
+/// Whether `path` is one of `type_params` or starts with it. The linker leaves it to the checker.
+pub(crate) fn starts_with_param(type_params: &[String], path: &str) -> bool {
+    let first = path.split("::").next().unwrap_or(path);
+    type_params.iter().any(|t| t == first)
 }
 
 #[derive(Debug, Clone)]
-pub struct ConstParam {
+pub struct GenericParam {
     pub name: String,
-    pub kind: ConstKind,
+    pub kind: ParamKind,
     pub span: Span,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ParamKind {
+    Type,
+    Const(ConstKind),
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -395,7 +453,7 @@ pub enum Expr {
     },
     Call {
         name: String,
-        const_args: Vec<Self>,
+        type_args: Vec<TypeArg>,
         args: Vec<Self>,
         span: Span,
     },

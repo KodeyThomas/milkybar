@@ -1,4 +1,5 @@
 use std::collections::{HashMap, HashSet};
+use std::sync::Arc;
 use std::sync::atomic::{AtomicUsize, Ordering};
 
 use milkybar_lang::TARGET_ISA;
@@ -145,11 +146,11 @@ pub(crate) fn reachable_functions(
         let inline =
             |name: &str| name == TARGET_ISA || name == runtime::MUL_HI || prims.op(name).is_some();
         for (name, span) in calls.into_iter().filter(|(name, _)| !inline(name)) {
-            match by_name.get(name.as_str()) {
+            match by_name.get(&*name) {
                 Some(&target) => queue.push(target),
                 None => errors.push(LowerError {
                     span,
-                    kind: LowerErrorKind::UnknownFunction(name),
+                    kind: LowerErrorKind::UnknownFunction(name.to_string()),
                 }),
             }
         }
@@ -198,7 +199,7 @@ fn check_block(
     scopes: &mut Scopes,
     ret_ty: &Type,
     block: &ir::Block,
-    calls: &mut Vec<(String, Span)>,
+    calls: &mut Vec<(Arc<str>, Span)>,
     errors: &mut Vec<LowerError>,
 ) {
     scopes.push();
@@ -213,7 +214,7 @@ fn check_stmt(
     scopes: &mut Scopes,
     ret_ty: &Type,
     stmt: &Stmt,
-    calls: &mut Vec<(String, Span)>,
+    calls: &mut Vec<(Arc<str>, Span)>,
     errors: &mut Vec<LowerError>,
 ) {
     match stmt {
@@ -293,7 +294,7 @@ fn check_stmt(
             }
             if let Type::Wide(int) = ty {
                 for name in [runtime::less(int.signed), "next"] {
-                    calls.push((runtime::uint_function(int.words(), name), *span));
+                    calls.push((runtime::uint_function(int.words(), name).into(), *span));
                 }
             }
             scopes.push();
@@ -330,7 +331,7 @@ fn check_place(
     scopes: &mut Scopes,
     place: &Place,
     fallback: Span,
-    calls: &mut Vec<(String, Span)>,
+    calls: &mut Vec<(Arc<str>, Span)>,
     errors: &mut Vec<LowerError>,
 ) -> Option<Type> {
     match place {
@@ -376,11 +377,11 @@ fn check_expr(
     expr: &Expr,
     mode: ValueMode,
     position: ExprPosition,
-    calls: &mut Vec<(String, Span)>,
+    calls: &mut Vec<(Arc<str>, Span)>,
     errors: &mut Vec<LowerError>,
 ) {
     let own = runtime::callees(cx.program, expr);
-    calls.extend(own.into_iter().map(|name| (name, expr.span())));
+    calls.extend(own.into_iter().map(|name| (name.into(), expr.span())));
     match expr {
         Expr::Declassify { value, .. } => check_expr(cx, value, mode, position, calls, errors),
         Expr::Builtin { args, ty, span, .. } => {

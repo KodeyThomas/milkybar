@@ -47,6 +47,7 @@ pub fn flat_entry(func: &FuncDef, program: &Program) -> Option<FuncDef> {
     stmts.push(Stmt::Block(func.body.clone()));
     Some(FuncDef {
         name: func.name.clone(),
+        args_at: func.args_at,
         params: flat.params,
         ret: func.ret.clone(),
         labels: Labels::default(),

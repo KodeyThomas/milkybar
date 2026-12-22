@@ -23,7 +23,7 @@ use crate::json::Json;
 use crate::lower::ReportSites;
 
 const FORMAT: &str = "milkybar-build-1";
-const LANGUAGE: &str = "unified-0.3";
+pub const LANGUAGE: &str = "unified-0.3";
 const ISA: &str = "vm-isa-2";
 const GAS_SCHEDULE: &str = "mb-vm-gas-v2";
 const MANIFEST: &str = "build.json";

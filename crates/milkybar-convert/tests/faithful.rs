@@ -346,12 +346,12 @@ fn same(legacy: &Expr, unified: &scan::Expr) -> bool {
             ExprKind::Call { callee, args },
             Unified::Call {
                 name,
-                const_args,
+                type_args,
                 args: found,
             },
         ) => {
             callee.name == *name
-                && const_args.is_empty()
+                && type_args.is_empty()
                 && args.len() == found.len()
                 && args.iter().zip(found).all(|(a, b)| same(a, b))
         }

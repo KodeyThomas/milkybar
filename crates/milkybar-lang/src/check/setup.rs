@@ -1,3 +1,5 @@
+use std::sync::Arc;
+
 use super::{Checker, LocalInfo, Scope, TypedItem};
 use crate::constant::Size;
 use crate::preview::{BindingKind, Declaration, Protocol, SetupItem, draw_len};
@@ -23,7 +25,7 @@ impl<N: Size> Checker<'_, N> {
         &mut self,
         protocol: &Protocol<ast::Stmt, ast::Type>,
         scopes: &mut [Scope<N>],
-        edges: &mut Vec<String>,
+        edges: &mut Vec<Arc<str>>,
     ) -> Vec<Vec<(usize, TypedItem<N>)>> {
         let items: Vec<_> = protocol.setup.iter().flatten().collect();
         let mut pending = Vec::new();
@@ -91,7 +93,7 @@ impl<N: Size> Checker<'_, N> {
         role: usize,
         item: &Source,
         scopes: &mut [Scope<N>],
-        edges: &mut Vec<String>,
+        edges: &mut Vec<Arc<str>>,
     ) -> Option<TypedItem<N>> {
         match item {
             SetupItem::Declare(declaration) => self
@@ -122,7 +124,7 @@ impl<N: Size> Checker<'_, N> {
         &mut self,
         declaration: &Declaration<ast::Stmt, ast::Type>,
         scope: &mut Scope<N>,
-        edges: &mut Vec<String>,
+        edges: &mut Vec<Arc<str>>,
     ) -> Option<Declaration<ir::Stmt<N>, ir::Type<N>>> {
         match declaration {
             Declaration::Value {

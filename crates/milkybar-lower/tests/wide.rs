@@ -28,7 +28,7 @@ fn integer_type(name: &str) -> Type {
 
 fn range(ty: &Type) -> (Integer, Integer) {
     match ty {
-        Type::Wide(int) => (int.min(), int.max()),
+        &Type::Wide(int) => (int.min(), int.max()),
         _ => {
             let int = ty.int().unwrap();
             (int.value(int.min()), int.value(int.max()))
@@ -382,6 +382,54 @@ fn an_entry_takes_words_and_returns_bytes_from_the_most_significant_end() {
         lowered.manifest.encode_args(&[args[0].clone(), beyond]),
         Err(EncodeError::OutOfRange { index: 1, .. })
     ));
+}
+
+const PAIR: &str = "struct Pair<A, B> { a: A, b: B }
+    fn id<T>(x: T) -> T { return x; }
+    fn swap<A, B>(p: Pair<A, B>) -> Pair<B, A> { return Pair { a: p.b, b: p.a }; }
+    fn squared<T, const N: usize>(t: T, x: UInt<N>) -> Pair<T, UInt<N>> {
+        let y = (x as UInt<4 * N>) * (x as UInt<4 * N>);
+        return Pair { a: t, b: id(y % 1000003) as UInt<N> };
+    }";
+
+#[test]
+fn a_width_inside_an_instance_agrees() {
+    let ends = assert_tests_agree(&format!(
+        "{PAIR}
+         test \"only inside\" {{ assert(squared(true, ~0u256).b == 522290); }}
+         test \"swapped\" {{
+             let p = squared([1i8, -1], 7 as UInt<512>);
+             assert(swap(p).a == 49 && swap(swap(p)) == p);
+         }}
+         test \"overflow\" {{ assert(squared(1u8, 200u8).b == 0); }}"
+    ));
+    assert_eq!(ends, [true, true, false]);
+}
+
+#[test]
+fn equality_of_an_instance_runs_the_same_trace_for_every_secret() {
+    let program = compile_ok(&format!(
+        "{PAIR} fn f(k: secret UInt<512>, x: secret UInt<512>) -> UInt<512> {{
+             let p = swap(Pair {{ a: k, b: 1u8 }});
+             return select(p == swap(Pair {{ a: x, b: 1u8 }}), id(p.b), x);
+         }}"
+    ));
+    let found = secrecy::check(&program);
+    assert!(found.is_empty(), "{found:?}");
+    let profile = Profile::default_profile();
+    let lowered = lower_program(&program, "f", &profile).unwrap();
+    let ty = integer_type("UInt<512>");
+    let values = boundaries(&ty);
+    let mut traces = BTreeSet::new();
+    for (k, x) in values
+        .iter()
+        .flat_map(|k| values.iter().map(move |x| (k, x)))
+    {
+        let args = [k, x].map(|v| value(&ty, v).unwrap());
+        agree(&program, &lowered, &args, &profile).unwrap();
+        traces.insert(trace(&lowered, &args, &profile));
+    }
+    assert_eq!(traces.len(), 1);
 }
 
 #[test]

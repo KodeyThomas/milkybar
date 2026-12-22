@@ -1,9 +1,11 @@
 use milkybar_core::ast::{BinaryOp, ExprKind, UnaryOp};
 use milkybar_core::parser::parse_raw as core_parse_raw;
-use milkybar_lang::ast::{BinOp, Expr, Length, Type, UnOp};
+use milkybar_lang::ast::{BinOp, Expr, Length, Type, TypeArg, UnOp};
 use milkybar_lang::lexer::lex as lang_lex;
 use milkybar_lang::parser::parse as lang_parse;
-use milkybar_source::scan::{BinOp as ScanBinOp, ExprKind as ScanExprKind, UnOp as ScanUnOp};
+use milkybar_source::scan::{
+    BinOp as ScanBinOp, ExprKind as ScanExprKind, TypeArg as ScanTypeArg, UnOp as ScanUnOp,
+};
 
 const LANG_PREFIX: &str = "fn f(a: u64, b: u64) -> u64 { return ";
 const LANG_SUFFIX: &str = "; }";
@@ -68,10 +70,19 @@ fn lang_show(expr: &Expr) -> String {
         }
         Expr::Call {
             name,
-            const_args,
+            type_args,
             args,
             ..
-        } => shown_call(name, const_args, args, lang_show),
+        } => {
+            let type_args = type_args.iter().map(|arg| match arg {
+                TypeArg::Type(_, at) => {
+                    let start = LANG_PREFIX.len();
+                    format!("type:{}..{}", at.start - start, at.end - start)
+                }
+                TypeArg::Const(e) => lang_show(e),
+            });
+            shown_call(name, type_args.collect(), args.iter().map(lang_show))
+        }
         Expr::Field { base, field, .. } => match base.as_ref() {
             Expr::Local { name, .. } => format!("field:{name}.{field}"),
             _ => format!("field:{}.{}", lang_show(base), field),
@@ -220,9 +231,15 @@ fn scan_show(expr: &milkybar_source::scan::Expr) -> String {
         ScanExprKind::Cast { value, ty } => format!("cast:{ty}({})", scan_show(value)),
         ScanExprKind::Call {
             name,
-            const_args,
+            type_args,
             args,
-        } => shown_call(name, const_args, args, scan_show),
+        } => {
+            let type_args = type_args.iter().map(|arg| match arg {
+                ScanTypeArg::Type(at) => format!("type:{}..{}", at.start, at.end),
+                ScanTypeArg::Const(e) => scan_show(e),
+            });
+            shown_call(name, type_args.collect(), args.iter().map(scan_show))
+        }
         ScanExprKind::Field { base, field } => match &base.kind {
             ScanExprKind::Name(name) => format!("field:{name}.{field}"),
             _ => format!("field:{}.{}", scan_show(base), field),
@@ -252,13 +269,13 @@ fn scan_show(expr: &milkybar_source::scan::Expr) -> String {
     }
 }
 
-fn shown_call<E>(name: &str, const_args: &[E], args: &[E], show: fn(&E) -> String) -> String {
-    let list = |args: &[E]| args.iter().map(show).collect::<Vec<_>>().join(", ");
-    let const_args = match const_args {
+fn shown_call(name: &str, type_args: Vec<String>, args: impl Iterator<Item = String>) -> String {
+    let type_args = match &type_args[..] {
         [] => String::new(),
-        args => format!("::<{}>", list(args)),
+        args => format!("::<{}>", args.join(", ")),
     };
-    format!("call:{name}{const_args}({})", list(args))
+    let args: Vec<_> = args.collect();
+    format!("call:{name}{type_args}({})", args.join(", "))
 }
 
 fn scan_symbol(op: ScanBinOp) -> &'static str {
@@ -341,6 +358,9 @@ fn lang_only_operators_agree_with_shared_and_core_rejects_them() {
         "a[0]",
         "f::<3, N + 1>(a) > b",
         "a::f::<(N - 1) * 2>()",
+        "f::<T, [u8; N + 1], a::P<Q<3>, T>>(a) > b",
+        "f::<P<Q<u8>>, (), 2>()",
+        "f::<P<[Q<u8>; 2]>>(a)",
     ] {
         assert_eq!(
             lang_show(&lang_expr(src).unwrap_or_else(|e| panic!("{src}: {e:?}"))),

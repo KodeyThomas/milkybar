@@ -82,7 +82,7 @@ impl<'p> Machine<'p> {
                 value
             }
             (UnOp::Neg, Type::Field(id)) => field::reduce(&-x, &self.program.fields[*id].modulus()),
-            (UnOp::BitNot, Type::Wide(int)) => &int.max() - &x,
+            (UnOp::BitNot, &Type::Wide(int)) => &int.max() - &x,
             _ => return Err(Control::Trap(TrapKind::IndexOutOfBounds, at)),
         };
         self.made(value, words, 0, at)

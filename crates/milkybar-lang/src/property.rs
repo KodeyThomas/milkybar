@@ -250,7 +250,7 @@ impl<'p> Sampler<'p> {
                 Value::Int(int.wrap(int.min().wrapping_add(index)))
             }
             Type::Bool => Value::Bool(!draw_index(U256::ONE, fill).is_zero()),
-            Type::Wide(int) => {
+            &Type::Wide(int) => {
                 let index = draw_wide(&(&int.max() - &int.min()), fill);
                 Value::Wide(Wide {
                     value: &int.min() + &index,
@@ -276,7 +276,9 @@ impl<'p> Sampler<'p> {
                 let fields = &self.program.structs[*id].fields;
                 Value::Struct(fields.iter().map(|(_, ty)| self.draw(ty, fill)).collect())
             }
-            Type::Bytes | Type::Unit => unreachable!("`Sampler::new` refuses `{ty}`"),
+            Type::Bytes | Type::Unit | Type::Param(_) => {
+                unreachable!("`Sampler::new` refuses `{ty}`")
+            }
         }
     }
 }
@@ -295,7 +297,7 @@ fn sampled_words(ty: &Type, program: &ir::Program) -> Option<u64> {
                 (sum <= MAX_INPUT_WORDS).then_some(sum)
             })?
         }
-        Type::Struct(_) | Type::Bytes | Type::Unit => return None,
+        Type::Struct(_) | Type::Bytes | Type::Unit | Type::Param(_) => return None,
     };
     (words <= MAX_INPUT_WORDS).then_some(words)
 }
@@ -333,7 +335,7 @@ fn draw_wide(last: &Integer, fill: &mut impl FnMut(&mut [u8])) -> Integer {
 }
 
 fn advance(value: &mut Value, ty: &Type) -> bool {
-    if let (Value::Wide(x), Type::Wide(int)) = (&mut *value, ty) {
+    if let (Value::Wide(x), &Type::Wide(int)) = (&mut *value, ty) {
         let next = &x.value + &Integer::from(1);
         let is_last = !int.contains(&next);
         x.value = if is_last { int.min() } else { next };

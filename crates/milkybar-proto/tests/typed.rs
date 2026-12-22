@@ -2401,3 +2401,105 @@ fn a_role_keeps_the_contracts_of_wide_functions() {
         assert_eq!(text(&source, site.span), clause);
     }
 }
+
+#[test]
+fn an_instance_with_type_arguments_crosses_a_message_and_state() {
+    let program = program(
+        "field F = 97;
+         struct Pair<A, B> { a: A, b: B }
+         struct Row<T, const N: usize> { cells: [T; N] }
+         fn swap<A, B>(p: Pair<A, B>) -> Pair<B, A> { return Pair { a: p.b, b: p.a }; }
+         fn push<T, const N: usize>(r: Row<T, N>, x: T) -> Row<T, N + 1> {
+           let mut cells = [x; N + 1];
+           for i in 0..N { cells[i] = r.cells[i]; }
+           return Row { cells: cells };
+         }
+         fn or_else<T>(c: Checked<T>, d: T) -> T { if c.ok { return c.v; } return d; }
+         protocol P {
+           role A { let base: Pair<F, [i8; 2]> = Pair { a: 96, b: [-1, 2] }; } role B {}
+           step s { A { let p = swap(base); } A -> B: p; }
+           step t {
+             B {
+               let row: Row<Pair<[i8; 2], F>, 0> = Row { cells: [] };
+               let q = push(push(row, p), swap(swap(p)));
+               let n = or_else::<u16>(checked_mul(256u16, 256), 9);
+             }
+             B -> A: q;
+           }
+           verify A { assert q.cells == [swap(base), p]; }
+           verify B { assert n == 9 && swap(p).a + 1 == 0; }
+         }",
+    );
+    let run = on_both(&program, &[]);
+    assert_eq!(run.sent(0), [0xff, 2, 96]);
+    assert_eq!(run.sent(1), [0xff, 2, 96, 0xff, 2, 96]);
+    assert_eq!(run.session().accepted, [true, true]);
+    let high: Script = &[(0, &[0xff, 2, 97])];
+    let refused = on_both(&program, high);
+    blocked_or_rejected(&refused, 1);
+}
+
+#[test]
+fn a_structure_with_wide_type_arguments_crosses_a_message_and_state() {
+    let program = program(&format!(
+        "field F = {P257};
+         struct Pair<A, B> {{ a: A, b: B }}
+         fn id<T>(x: T) -> T {{ return x; }}
+         fn swap<A, B>(p: Pair<A, B>) -> Pair<B, A> {{ return Pair {{ a: p.b, b: p.a }}; }}
+         fn widened<T, const N: usize>(t: T, x: UInt<N>) -> Pair<T, UInt<2 * N>> {{
+           return Pair {{ a: t, b: x as UInt<2 * N> }};
+         }}
+         protocol P {{
+           role A {{ secret x = random(F); secret w = random(UInt<512>); }}
+           role B {{}}
+           step s {{
+             A {{ let drawn = swap(Pair {{ a: x, b: id(w) }});
+               let p: Pair<UInt<512>, F> = Pair {{ a: 1 << 300, b: -1 }};
+               let q = widened([p], p.a); }}
+             A -> B: p; A -> B: q;
+             B {{ let r = swap(p); let sum = q.b + 1; let kept = id(r.a) + 1 == 0; }}
+             B -> A: r;
+           }}
+           verify A {{ assert swap(r) == p; }}
+           verify B {{ assert kept && q.a[0] == p && sum == (1 << 300) + 1; }}
+         }}"
+    ));
+    let record = unhex(ZERO_SEED_SLOTS);
+    let run = replayed(&program, &[], &record);
+    assert_eq!(run.session().accepted, [true, true]);
+    let (_, x) = Integer::from_be_bytes(&record[..49])
+        .div_rem(&modulus(P257))
+        .unwrap();
+    let (x, w) = (x.to_be_bytes(33), &record[64..128]);
+    let one = Integer::from(1);
+    let a = Integer::power_of_two(300);
+    let b = (&modulus(P257) - &one).to_be_bytes(33);
+    let p = [&a.to_be_bytes(64)[..], &b].concat();
+    let q = [&p[..], &a.to_be_bytes(128)].concat();
+    let r = [&b[..], &a.to_be_bytes(64)].concat();
+    for (message, bytes) in [&p, &q, &r].into_iter().enumerate() {
+        assert_eq!(run.sent(message), bytes, "{message}");
+    }
+    let state = [&x[..], w, w, &x, &p, &q, &r].concat();
+    assert_eq!(run.session().states[0], Some(state));
+    let high = [&p[..64], &modulus(P257).to_be_bytes(33)].concat();
+    let refused = replayed(&program, &[(0, &high)], &record);
+    let site = blocked_or_rejected(&refused, 1);
+    assert_eq!(site.kind, AssertKind::Decode(0));
+}
+
+#[test]
+fn a_generic_item_cannot_take_the_name_of_an_entry() {
+    for (item, name) in [
+        ("struct A_State<T> { x: T }", "A_State"),
+        ("fn A_step_s_0<T>(x: T) -> T { return x; }", "A_step_s_0"),
+    ] {
+        let source = format!(
+            "{item} protocol P {{ role A {{}} role B {{}}
+               step s {{ A {{ let q = 3u64; }} A -> B: q; }} verify B {{ assert q == 3; }} }}"
+        );
+        let error = program(&source).direct().err().unwrap();
+        let message = format!("the name `{name}` is needed for an entry");
+        assert!(format!("{error:?}").contains(&message), "{error:?}");
+    }
+}

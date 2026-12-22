@@ -13,7 +13,7 @@ pub const DEFAULT_INTEGER_BITS: u64 = 4_096;
 const WORD_BITS: u64 = 256;
 
 /// An integer type of more than 256 bits, or one whose width still has a parameter.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub struct WideInt<N = u64> {
     pub signed: bool,
     pub bits: N,

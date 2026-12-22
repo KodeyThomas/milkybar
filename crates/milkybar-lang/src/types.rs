@@ -5,7 +5,7 @@ use crate::integer::Integer;
 use crate::u256::U256;
 use crate::wide::{WideInt, word_bits};
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub enum Bits {
     B8,
     B16,
@@ -93,7 +93,7 @@ impl fmt::Display for Label {
     }
 }
 
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord)]
 pub enum Type<N = u64> {
     U(Bits),
     I(Bits),
@@ -104,6 +104,8 @@ pub enum Type<N = u64> {
     Array(Box<Self>, N),
     Struct(usize),
     Field(usize),
+    /// A type parameter, which only a definition has. A checked program has its arguments.
+    Param(String),
 }
 
 impl<N> From<IntType> for Type<N> {
@@ -177,32 +179,33 @@ impl<N> Type<N> {
 
     /// Whether a value of this type holds a `bytes` at any depth.
     pub fn has_bytes(&self, structs: &[StructDef<N>]) -> bool {
-        fn reaches<N>(ty: &Type<N>, structs: &[StructDef<N>], seen: &mut Vec<usize>) -> bool {
-            match ty {
-                Type::Bytes => true,
-                Type::Array(elem, _) => reaches(elem, structs, seen),
-                Type::Struct(id) if !seen.contains(id) => {
-                    seen.push(*id);
-                    (structs[*id].fields.iter()).any(|(_, field)| reaches(field, structs, seen))
-                }
-                _ => false,
-            }
-        }
-        reaches(self, structs, &mut Vec::new())
+        self.holds(structs, |ty| matches!(ty, Self::Bytes))
     }
 
-    pub fn is_equatable(&self) -> bool {
-        match self {
-            Self::U(_)
-            | Self::I(_)
-            | Self::Wide(_)
-            | Self::Bool
-            | Self::Bytes
-            | Self::Unit
-            | Self::Field(_) => true,
-            Self::Array(elem, _) => elem.is_equatable(),
-            Self::Struct(_) => true,
+    /// Whether `==` compares two values of this type. Nothing says how to compare the values of a
+    /// type parameter.
+    pub fn is_equatable(&self, structs: &[StructDef<N>]) -> bool {
+        !self.holds(structs, |ty| matches!(ty, Self::Param(_)))
+    }
+
+    fn holds(&self, structs: &[StructDef<N>], wanted: fn(&Self) -> bool) -> bool {
+        fn reaches<N>(
+            ty: &Type<N>,
+            structs: &[StructDef<N>],
+            wanted: fn(&Type<N>) -> bool,
+            seen: &mut Vec<usize>,
+        ) -> bool {
+            match ty {
+                Type::Array(elem, _) => reaches(elem, structs, wanted, seen),
+                Type::Struct(id) if !seen.contains(id) => {
+                    seen.push(*id);
+                    let mut fields = structs[*id].fields.iter();
+                    fields.any(|(_, field)| reaches(field, structs, wanted, seen))
+                }
+                _ => wanted(ty),
+            }
         }
+        reaches(self, structs, wanted, &mut Vec::new())
     }
 }
 
@@ -218,6 +221,7 @@ impl<N: fmt::Display> fmt::Display for Type<N> {
             Self::Array(elem, n) => write!(f, "[{elem}; {n}]"),
             Self::Struct(id) => write!(f, "struct#{id}"),
             Self::Field(id) => write!(f, "field#{id}"),
+            Self::Param(name) => f.write_str(name),
         }
     }
 }

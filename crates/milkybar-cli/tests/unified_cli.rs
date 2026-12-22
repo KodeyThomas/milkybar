@@ -2,6 +2,8 @@ mod common;
 #[path = "../src/json.rs"]
 #[allow(dead_code)]
 mod json;
+#[path = "unified/project.rs"]
+mod project;
 #[path = "common/stream.rs"]
 mod stream;
 
@@ -1216,10 +1218,7 @@ fn generic_items_pass_through_all_four_commands() {
     }
     ws.passes("build main.mb --unified --entry six --out o");
     let refused = ws.fails("build main.mb --unified --entry open --out o", 1);
-    assert!(
-        refused.contains("`open` has constant parameters"),
-        "{refused}"
-    );
+    assert!(refused.contains("`open` is generic"), "{refused}");
 
     ws.change("main.mb", "poly::of([2])", "poly::of([])");
     let stream = ws.stream("check main.mb --unified");
@@ -1233,6 +1232,76 @@ fn generic_items_pass_through_all_four_commands() {
     );
     let stream = ws.stream("check leak.mb --unified");
     assert_eq!(stream.sites(), [("secrecy", "L0401", 1, 58)]);
+}
+
+const TYPE_PARAMETERS: &str = "import \"list.mb\" as list;
+field F = 97;
+struct Vote { by: F, yes: bool }
+fn tally(votes: list::List<Vote, 2>) -> F {
+    let mut sum: F = 0;
+    for i in 0..2 { if votes.items[i].yes { sum = sum + votes.items[i].by; } }
+    return sum;
+}
+pub fn last(x: u64) -> u64 { return list::reverse(list::of([x, 1])).items[1]; }
+pub fn same<T>(x: T) -> T { return x; }
+protocol Ballot {
+    role A {}
+    role B {}
+    step send {
+        A { let votes = list::of([Vote { by: 96, yes: true }, Vote { by: 2, yes: true }]); }
+        A -> B: votes;
+        B { let sum = tally(list::reverse(votes)); }
+    }
+    verify B { assert sum == 1 && same(votes.items[0]).by == 96; }
+}
+test \"lists\" { assert(last(7) == 7 && list::reverse(list::of([true, false])).items[1]); }
+";
+
+const LIST: &str = "pub struct List<T, const N: usize> { items: [T; N] }
+pub fn of<T, const N: usize>(items: [T; N]) -> List<T, N> { return List { items: items }; }
+pub fn reverse<T, const N: usize>(xs: List<T, N>) -> List<T, N> {
+    let mut items = xs.items;
+    for i in 0..N { items[i] = xs.items[N - 1 - i]; }
+    return of(items);
+}
+";
+
+const BALLOT: &str = "protocol Ballot
+  [send] A -> B send votes: 60010201
+  verify B: PASS
+";
+
+#[test]
+fn type_parameters_pass_through_all_four_commands() {
+    let ws = Workspace::new("type-parameters");
+    ws.write("main.mb", TYPE_PARAMETERS);
+    ws.write("list.mb", LIST);
+    let checked = ws.passes("check main.mb --unified --all");
+    assert!(checked.ends_with("lower: passed\nverify: passed\n"));
+    for engine in ["", " --interpreter"] {
+        let tested = ws.passes(&format!("test main.mb --unified{engine}"));
+        assert!(tested.ends_with("1 test(s) passed, 0 failed\n"));
+    }
+    assert_eq!(ws.passes("run main.mb --unified"), BALLOT);
+    ws.passes("build main.mb --unified --out o");
+    assert_eq!(ws.passes("run o/Ballot --unified"), BALLOT);
+    ws.passes("build main.mb --unified --entry last --out o");
+    let refused = ws.fails("build main.mb --unified --entry same --out o", 1);
+    assert!(refused.contains("`same` is generic"), "{refused}");
+    let typed = ws.passes("inspect main.mb --unified --ir");
+    for line in [
+        "struct list.mb::List<Vote, 2> { items: [Vote; 2] }",
+        "function 1 pub list.mb::reverse<..> at list.mb:3:8",
+    ] {
+        assert!(typed.lines().any(|l| l == line), "{line}: {typed}");
+    }
+
+    ws.change("main.mb", "list::of([true, false])", "list::of([])");
+    let stream = ws.stream("check main.mb --unified");
+    assert_eq!(stream.sites(), [("type", "L0213", 21, 53)]);
+    ws.change("list.mb", "return of(items);", "return of(items + items);");
+    let stream = ws.stream("check main.mb --unified");
+    assert_eq!(stream.sites()[0], ("type", "L0204", 6, 15));
 }
 
 #[test]
