@@ -627,6 +627,19 @@ const COMMANDS: &[Command] = &[
         notes: "Rewrite each file in the one layout of the unified language, which has no options and wraps\nno long line. Tokens and comments stay as they are. `-` reads standard input and writes\nthe result to standard output. A file only has to parse: its imports are not read, and no\nother check is made. A file that does not parse is reported and stays unchanged, and the\nothers are still formatted. With --project the files are the roots of the selected targets\nand the modules they import from the directory of the project file. Exits 1 if a file could not be formatted, or if --check finds\none that would change.",
     },
     Command {
+        group: Group::Unified,
+        path: &["lsp"],
+        summary: "Show diagnostics in an editor (LSP on stdin and stdout)",
+        operands_syntax: "",
+        operands: (0, 0),
+        flags: &[switch(
+            "--unified",
+            "read the open files as the unified language preview (required)",
+        )],
+        shared: &[],
+        notes: "Speak the Language Server Protocol 3.17 on standard input and output. The editor starts\nthis command. For the text on screen it shows what `check --unified` reports, and it finds\ndocument symbols, definitions of functions and their calls. It checks the open files and the\ntargets of `milkybar.json` in the folder that the editor opens. No test, property or session\nruns, no file is written, and no protocol verdict is given. Exits 0 after `shutdown` and\n`exit`, 1 without `shutdown`, and 2 if a message header is malformed.",
+    },
+    Command {
         group: Group::VmTools,
         path: &["lower", "compile"],
         summary: "Lower an entry to a verified artifact and manifest",

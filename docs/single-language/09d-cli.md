@@ -20,6 +20,7 @@ During preview, expose the new behaviour behind an explicit `--unified` option. 
 | `milkybar inspect FILE --ir` | Display typed definitions and the protocol plan | `lang ir` |
 | `milkybar fmt FILE...` | [Lay out source](11b-formatter.md) without changing a token, or list the files that would change with `--check` | New capability |
 | Any of these with `--project PROJECT [TARGET]...` instead of `FILE` | The same request for each selected target of a [project file](11a-project.md) | New capability |
+| `milkybar lsp` | Show in an editor what `check` reports, see [D8](11c-language-server.md) | New capability |
 
 ## Implementation
 

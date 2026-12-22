@@ -146,7 +146,7 @@ pub fn relative(root: &str, path: &str) -> String {
     }
 }
 
-fn normalise(path: &str) -> Option<String> {
+pub fn normalise(path: &str) -> Option<String> {
     let mut out: Vec<&str> = Vec::new();
     for seg in path.split('/') {
         match seg {
@@ -912,6 +912,17 @@ impl Resolver<'_> {
             Expr::StructLit { name, fields, span } => {
                 *name = self.resolve(name, *span);
                 fields.iter_mut().for_each(|(_, f)| self.expr(f));
+            }
+            Expr::Variant { args, .. } => {
+                for arg in args.iter_mut().flatten() {
+                    self.expr(arg);
+                }
+            }
+            Expr::Match { subject, arms, .. } => {
+                self.expr(subject);
+                for arm in arms {
+                    self.expr(&mut arm.value);
+                }
             }
             Expr::Cast { value, ty, span } => {
                 self.expr(value);

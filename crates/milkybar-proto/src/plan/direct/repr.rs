@@ -2,18 +2,16 @@ use std::borrow::Cow;
 
 use milkybar_lang::ast::{BinOp, Expr, Place, Stmt};
 use milkybar_lang::field::byte_len;
-use milkybar_lang::ir::{ByteOrder, FieldFn};
+use milkybar_lang::ir::{ByteOrder, FieldFn, Variant};
 use milkybar_lang::preview::group;
 use milkybar_lang::{Bits, IntType, REINTERPRET, U256, ast, ir};
 
 use super::At;
-use crate::{DRAW_LEN, RISTRETTO255, Ty};
+use crate::encoding::{Encoding, MAX_DEPTH, MAX_LEN, MAX_PARTS};
+use crate::{DRAW_LEN, Ty};
 
-const MAX_LEN: usize = u32::MAX as usize;
-const MAX_PARTS: usize = 1 << 12;
 const RAW: &str = "raw";
 const KEPT: &str = "kept";
-const FIELD_ENCODING: &str = "field-";
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Repr {
@@ -28,9 +26,11 @@ pub enum Repr {
     Scalar,
     Point,
     Array(Box<Self>, usize),
+    /// A structure, or an `enum` if it has variants, with the fields of `ir::StructDef`.
     Struct {
         name: String,
         distinct: bool,
+        variants: Vec<Variant>,
         fields: Vec<(String, Self)>,
     },
 }
@@ -156,10 +156,21 @@ impl From<IntType> for Repr {
 impl Repr {
     pub(crate) fn of(ty: &ir::Type, program: &ir::Program) -> Result<Self, String> {
         let mut parts = MAX_PARTS;
-        Self::build(ty, program, &mut parts)
+        Self::build(ty, program, &mut parts, MAX_DEPTH)
     }
 
-    fn build(ty: &ir::Type, program: &ir::Program, parts: &mut usize) -> Result<Self, String> {
+    fn build(
+        ty: &ir::Type,
+        program: &ir::Program,
+        parts: &mut usize,
+        depth: usize,
+    ) -> Result<Self, String> {
+        let inside = |ty: &ir::Type, parts: &mut usize| {
+            let depth = depth.checked_sub(1).ok_or_else(|| {
+                format!("nests more than {MAX_DEPTH} levels, the most a value can have")
+            })?;
+            Self::build(ty, program, parts, depth)
+        };
         *parts = (parts.checked_sub(1))
             .ok_or_else(|| format!("has more than {MAX_PARTS} parts, the most a value can have"))?;
         let repr = match ty {
@@ -179,7 +190,7 @@ impl Repr {
             }
             ir::Type::Array(elem, len) => {
                 let len = usize::try_from(*len).map_err(|_| too_long())?;
-                let elem = Self::build(elem, program, parts)?;
+                let elem = inside(elem, parts)?;
                 if matches!(elem, Self::Scalar | Self::Point) {
                     return Err(
                         "holds values of a group, which only a binding of its own can".into(),
@@ -196,11 +207,17 @@ impl Repr {
                     return Ok(Self::Point);
                 }
                 let fields = (def.fields.iter())
-                    .map(|(name, ty)| Ok((name.clone(), Self::build(ty, program, parts)?)))
+                    .map(|(name, ty)| match inside(ty, parts)? {
+                        Self::Point => Err(
+                            "holds a point of a group, which only a binding of its own can".into(),
+                        ),
+                        field => Ok((name.clone(), field)),
+                    })
                     .collect::<Result<_, String>>()?;
                 Self::Struct {
                     name: def.name.clone(),
                     distinct: def.distinct,
+                    variants: def.variants.clone(),
                     fields,
                 }
             }
@@ -262,20 +279,6 @@ impl Repr {
         (repr.name() == name).then(|| repr.draw_len())?
     }
 
-    /// The storage of a message that a manifest describes.
-    pub fn recorded(name: &str, encoding: &str, len: usize) -> Option<Ty> {
-        let is_named = encoding.starts_with(['[', '{']) || encoding.starts_with(FIELD_ENCODING);
-        match (name, IntType::from_name(name)) {
-            _ if is_named => Some(Ty::Bytes(len)),
-            ("Bool", _) => Some(Self::Bool.storage()),
-            ("Scalar" | "Point", _) => ([Self::Scalar, Self::Point].into_iter())
-                .find(|repr| repr.name() == name && repr.encoding() == encoding)
-                .map(|repr| repr.storage()),
-            (_, Some(int)) => Some(Self::from(int).storage()),
-            _ => None,
-        }
-    }
-
     pub fn storage(&self) -> Ty {
         match self {
             Self::Bool => Ty::Bool,
@@ -292,7 +295,7 @@ impl Repr {
         }
     }
 
-    fn source_name(&self) -> Cow<'_, str> {
+    pub(super) fn source_name(&self) -> Cow<'_, str> {
         match self {
             Self::Bool => "bool".into(),
             Self::Scalar | Self::Point => self.storage().name(),
@@ -303,26 +306,36 @@ impl Repr {
         }
     }
 
-    pub fn encoding(&self) -> Cow<'_, str> {
+    pub fn encoding(&self) -> Encoding {
         match self {
-            Self::Bool => "bool-u8".into(),
-            Self::Scalar | Self::Point => RISTRETTO255.encoding(self.storage()),
-            Self::Uint(Bits::B8) | Self::Int(Bits::B8) => self.source_name(),
-            Self::Uint(_) | Self::Int(_) => format!("{}-be", self.source_name()).into(),
-            Self::Field { modulus, order, .. } => {
-                let order = match order {
-                    ByteOrder::Big => "be",
-                    ByteOrder::Little => "le",
+            Self::Bool => Encoding::Bool,
+            Self::Scalar => Encoding::Scalar,
+            Self::Point => Encoding::Point,
+            Self::Uint(bits) => Encoding::Int(IntType::unsigned(*bits)),
+            Self::Int(bits) => Encoding::Int(IntType::signed(*bits)),
+            Self::Field { modulus, order, .. } => Encoding::Field {
+                modulus: *modulus,
+                order: *order,
+            },
+            Self::Array(elem, len) => Encoding::Array(Box::new(elem.encoding()), *len),
+            Self::Struct {
+                variants, fields, ..
+            } if !variants.is_empty() => {
+                let payload = |variant: &Variant| {
+                    let fields = &fields[variant.fields.clone()];
+                    fields.iter().map(|(_, field)| field.encoding()).collect()
                 };
-                format!("{FIELD_ENCODING}{}-{order}", modulus.to_hex()).into()
+                Encoding::Enum(
+                    (variants.iter())
+                        .map(|variant| (variant.name.clone(), payload(variant)))
+                        .collect(),
+                )
             }
-            Self::Array(elem, len) => format!("[{}; {len}]", elem.encoding()).into(),
-            Self::Struct { fields, .. } => {
-                let fields: Vec<_> = (fields.iter())
-                    .map(|(name, field)| format!("{name}: {}", field.encoding()))
-                    .collect();
-                format!("{{{}}}", fields.join(", ")).into()
-            }
+            Self::Struct { fields, .. } => Encoding::Struct(
+                (fields.iter())
+                    .map(|(name, field)| (name.clone(), field.encoding()))
+                    .collect(),
+            ),
         }
     }
 
@@ -445,16 +458,26 @@ impl Repr {
                 stmts.push(at.each(&i, *len, body));
             }
             Self::Array(..) => {}
-            Self::Struct { fields, .. } => {
+            Self::Struct {
+                variants, fields, ..
+            } => {
+                let part = |name: &String| Place::Field {
+                    base: Box::new(to.clone()),
+                    field: name.clone(),
+                    span: at.0,
+                };
                 let mut start = 0;
                 for (name, field) in fields {
-                    let to = Place::Field {
-                        base: Box::new(to.clone()),
-                        field: name.clone(),
-                        span: at.0,
-                    };
-                    field.decode(at, from, &offset.after(start), to, stmts);
+                    field.decode(at, from, &offset.after(start), part(name), stmts);
                     start += field.len();
+                }
+                if matches!(from, Source::Message) && !variants.is_empty() {
+                    let index = value_of(&part(&fields[0].0));
+                    let count = at.int(variants.len(), Bits::B32);
+                    stmts.push(Stmt::Assert {
+                        cond: at.binary(BinOp::Lt, index, count),
+                        span: at.0,
+                    });
                 }
             }
         }

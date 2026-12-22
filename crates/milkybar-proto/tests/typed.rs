@@ -1,14 +1,14 @@
-use milkybar_lang::value::Value;
-use milkybar_lang::{
-    Bits, CallFailure, IntType, InterpOptions, Outcome, Span, TrapKind, U256, codes,
-};
-use milkybar_lower::{DifferentialVerdict, InterpTestOutcome, run_tests_differential, source_trap};
+mod common;
+
+use common::session::{End, Script, blocked_or_rejected, load, on_both, program, text};
+use milkybar_lang::{Bits, IntType, InterpOptions, Span, TrapKind, U256, codes};
+use milkybar_lower::{DifferentialVerdict, InterpTestOutcome, run_tests_differential};
 use milkybar_proto::AssertKind;
-use milkybar_proto::artifact::{Artifacts, Vm};
-use milkybar_proto::drive::{Abort, Session, Stop, interpret};
-use milkybar_proto::plan::{Direct, Plan, Program, Rejected, Site, compile};
-use milkybar_vm::outcome::TrapKind as VmTrapKind;
-use milkybar_vm::{Outcome as VmOutcome, Profile};
+use milkybar_proto::artifact::Vm;
+use milkybar_proto::drive::Abort;
+use milkybar_proto::encoding::Defect;
+use milkybar_proto::plan::{Plan, compile};
+use milkybar_vm::Profile;
 
 const WIDTHS: [Bits; 6] = [
     Bits::B8,
@@ -18,127 +18,6 @@ const WIDTHS: [Bits; 6] = [
     Bits::B128,
     Bits::B256,
 ];
-
-type Script<'a> = &'a [(usize, &'a [u8])];
-
-type Entry = (String, Vec<Vec<u8>>, Result<Vec<u8>, Site>);
-
-#[derive(Debug, PartialEq, Eq)]
-enum End {
-    Finished(Session<Site>),
-    Trapped {
-        symbol: String,
-        kind: TrapKind,
-        span: Span,
-    },
-}
-
-#[derive(Debug, PartialEq, Eq)]
-struct Run {
-    entries: Vec<Entry>,
-    end: End,
-}
-
-impl Run {
-    fn session(&self) -> &Session<Site> {
-        match &self.end {
-            End::Finished(session) => session,
-            trapped => panic!("{trapped:?}"),
-        }
-    }
-
-    fn sent(&self, message: usize) -> &[u8] {
-        self.session().sent[message].as_deref().expect("sent")
-    }
-}
-
-fn drive(
-    direct: &Direct,
-    script: Script,
-    mut exec: impl FnMut(&str, &[&[u8]]) -> Result<Vec<u8>, Stop<Span>>,
-    trap: impl Fn(&str, Vec<Value>) -> (TrapKind, Span),
-) -> Run {
-    let mut entries = Vec::new();
-    let mut trapped = None;
-    let finished = direct.run(
-        |symbol, args| {
-            let result = exec(symbol, args);
-            let outcome = match &result {
-                Ok(out) => Ok(out.clone()),
-                Err(Stop::Reject(span)) => Err(direct.site(*span)),
-                Err(Stop::Fault(_)) => {
-                    let (kind, span) = trap(symbol, args.iter().map(|a| byte_array(a)).collect());
-                    let symbol = symbol.to_string();
-                    trapped = Some(End::Trapped { symbol, kind, span });
-                    return result;
-                }
-            };
-            let args = args.iter().map(|a| a.to_vec()).collect();
-            entries.push((symbol.to_string(), args, outcome));
-            result
-        },
-        &mut |message, sent| {
-            let changed = script.iter().find(|(m, _)| *m == message);
-            Some(changed.map_or(sent, |(_, bytes)| bytes).to_vec())
-        },
-    );
-    let end = match finished {
-        Ok(session) => End::Finished(session),
-        Err(reason) => trapped.unwrap_or_else(|| panic!("{reason}")),
-    };
-    Run { entries, end }
-}
-
-fn byte_array(bytes: &[u8]) -> Value {
-    let byte = |&b: &u8| Value::Int(U256::from_u64(b.into()));
-    Value::Array(bytes.iter().map(byte).collect())
-}
-
-fn vm_trap(artifacts: &Artifacts, profile: &Profile, symbol: &str, args: &[Value]) -> (u8, Span) {
-    let (set, manifest) = artifacts.get(symbol).unwrap();
-    let words = manifest.encode_args(args).unwrap();
-    let outcome = (set.artifact)
-        .execute(manifest.function_index, &words, profile)
-        .unwrap();
-    match outcome {
-        VmOutcome::Trap {
-            kind: VmTrapKind::User(reason),
-            pc,
-            ..
-        } => (reason, set.span_at(pc).expect("a trap has a source site")),
-        other => panic!("{symbol}: {other:?}"),
-    }
-}
-
-fn on_both(program: &Program, script: Script) -> Run {
-    let direct = &program.direct().unwrap().unwrap();
-    let options = InterpOptions::default();
-    let interpreted = drive(
-        direct,
-        script,
-        |symbol, args| interpret(direct.program(), &options, symbol, args),
-        |symbol, args| match milkybar_lang::call_function(direct.program(), symbol, args, &options)
-        {
-            Err(CallFailure::Exit(Outcome::Trap { kind, span, .. })) => (kind, span),
-            other => panic!("{symbol}: {other:?}"),
-        },
-    );
-    for profile in [Profile::default_profile(), Profile::researcher(1 << 30)] {
-        let artifacts = direct.lower(&profile).unwrap();
-        let mut vm = Vm::new(&artifacts, profile.clone());
-        let compiled = drive(
-            direct,
-            script,
-            |symbol, args| vm.execute(symbol, args),
-            |symbol, args| {
-                let (reason, span) = vm_trap(&artifacts, &profile, symbol, &args);
-                (source_trap(reason).expect("a source trap"), span)
-            },
-        );
-        assert_eq!(compiled, interpreted, "{script:?}");
-    }
-    interpreted
-}
 
 fn test_ends(source: &str) -> Vec<(Option<TrapKind>, &str)> {
     let report = run_tests_differential(
@@ -159,20 +38,6 @@ fn test_ends(source: &str) -> Vec<(Option<TrapKind>, &str)> {
             }
         })
         .collect()
-}
-
-fn load(source: &str) -> Result<Program, Rejected> {
-    compile("typed.mb", |path| {
-        (path == "typed.mb").then(|| source.to_string())
-    })
-}
-
-fn program(source: &str) -> Program {
-    load(source).unwrap_or_else(|r| panic!("{source}: {:?}", r.diagnostics))
-}
-
-fn text(source: &str, span: Span) -> &str {
-    &source[span.start..span.end]
 }
 
 fn big_endian(value: U256, bits: Bits) -> Vec<u8> {
@@ -577,13 +442,6 @@ fn malformed_integer_plans_fail_validation() {
     }
 }
 
-fn blocked_or_rejected(run: &Run, role: usize) -> Site {
-    match &run.session().aborted[role] {
-        Some(Abort::Rejected(site)) => *site,
-        other => panic!("role {role}: {other:?}"),
-    }
-}
-
 const RECEIPT: &str = "struct Receipt { number: u16, paid: bool }
     protocol P { role Shop {} role Customer {}
       step s { Shop { let receipt = Receipt { number: 258, paid: true }; }
@@ -803,6 +661,17 @@ fn a_message_without_a_bounded_layout_is_refused() {
             codes::UNSUPPORTED,
             "has more than 4096 parts",
         ),
+        (
+            format!(
+                "protocol P {{ role A {{}} step s {{ A {{ let x: {}u8{} = {}1{}; }} }} }}",
+                "[".repeat(129),
+                "; 1]".repeat(129),
+                "[".repeat(129),
+                "]".repeat(129)
+            ),
+            codes::UNSUPPORTED,
+            "nests more than 128 levels",
+        ),
     ];
     for (source, code, message) in cases {
         let errors = load(&source).expect_err(message).diagnostics;
@@ -856,6 +725,109 @@ fn c77_a_field_value_has_one_encoding() {
             assert_eq!(run.session().accepted, [false, false]);
         }
     }
+}
+
+#[test]
+fn m25_a_malformed_delivery_is_described_by_its_first_malformed_component() {
+    let length = |expected, found| Defect::Length { expected, found };
+    let field = |modulus| Defect::Field {
+        modulus: U256::from_u64(modulus),
+    };
+    let nested = NESTED.replace("g.marks != h.cells_on", "g.marks == h.marks");
+    let grid = |at: usize, byte| {
+        let mut bytes = [1, 1, 2, 0, 3, 4, 1, 5, 6, 0, 7, 8, 1, 2, 3, 4, 1, 0, 1];
+        bytes[at] = byte;
+        bytes.to_vec()
+    };
+    let fields = |changed: &[(usize, u8)]| {
+        let mut bytes = vec![0; 36];
+        for &(at, byte) in changed {
+            bytes[at] = byte;
+        }
+        bytes
+    };
+    let cases: [(&str, usize, Vec<u8>, &str, Defect); 23] = [
+        (RECEIPT, 0, vec![1, 2, 2], "receipt.paid", Defect::Bool(2)),
+        (RECEIPT, 0, vec![1, 2, 1, 0], "receipt", length(3, 4)),
+        (RECEIPT, 0, vec![1, 2], "receipt", length(3, 2)),
+        (RECEIPT, 0, vec![], "receipt", length(3, 0)),
+        (M25, 0, vec![17], "f", field(17)),
+        (M25, 0, vec![0, 16], "f", length(1, 2)),
+        (M25, 1, vec![13, 1], "q", field(3329)),
+        (M25, 2, vec![1, 13], "l", field(3329)),
+        (M25, 3, vec![16, 17], "fs[1]", field(17)),
+        (M25, 3, vec![17, 255], "fs[0]", field(17)),
+        (M25, 4, vec![13, 1, 2], "r.s", field(3329)),
+        (M25, 4, vec![1, 2, 2], "r.ok", Defect::Bool(2)),
+        (M25, 4, vec![1, 2, 2, 0], "r", length(3, 4)),
+        (
+            ORDERS,
+            1,
+            vec![1, 3, 2, 7, 8, 17, 0, 3],
+            "order.paid.value",
+            Defect::Bool(2),
+        ),
+        (
+            ORDERS,
+            1,
+            vec![1, 3, 1, 7, 8, 17, 0, 3],
+            "order.key.value",
+            field(17),
+        ),
+        (&nested, 0, vec![255], "first", Defect::Bool(255)),
+        (&nested, 1, grid(6, 9), "g.cells[1][0].on", Defect::Bool(9)),
+        (&nested, 1, grid(18, 128), "g.marks[2]", Defect::Bool(128)),
+        (&nested, 1, grid(0, 1)[1..].to_vec(), "g", length(19, 18)),
+        (
+            NESTED_FIELDS,
+            0,
+            fields(&[(11, 13), (12, 1), (35, 2)]),
+            "g.cells[0][1].at[1]",
+            field(3329),
+        ),
+        (
+            NESTED_FIELDS,
+            0,
+            fields(&[(29, 1), (31, 1)]),
+            "g.cells[1][1].l",
+            field(65537),
+        ),
+        (
+            NESTED_FIELDS,
+            0,
+            fields(&[(32, 1), (34, 1), (35, 2)]),
+            "g.last",
+            field(65537),
+        ),
+        (
+            NESTED_FIELDS,
+            0,
+            fields(&[(35, 2)]),
+            "g.on",
+            Defect::Bool(2),
+        ),
+    ];
+    for (source, message, bytes, component, defect) in cases {
+        let program = program(source);
+        let direct = program.direct().unwrap().unwrap();
+        let malformed = direct.malformed(message, &bytes).expect(component);
+        assert_eq!(
+            (malformed.component.as_str(), &malformed.defect),
+            (component, &defect),
+            "{bytes:?}"
+        );
+        let run = on_both(&program, &[(message, &bytes)]);
+        let site = blocked_or_rejected(&run, 1);
+        assert_eq!(site.kind, AssertKind::Decode(message), "{bytes:?}");
+    }
+    let program = program(RECEIPT);
+    let direct = program.direct().unwrap().unwrap();
+    assert_eq!(direct.malformed(0, &[255, 255, 1]), None);
+    assert_eq!(
+        direct.malformed(0, &[1, 2, 2]).unwrap().to_string(),
+        "`Customer` rejects `receipt: Receipt` from `Shop`: `receipt.paid` is malformed: \
+         a `bool` is the byte 00 or 01, found 02"
+    );
 }
 
 #[test]
@@ -1851,5 +1823,80 @@ fn a_generic_item_cannot_take_the_name_of_an_entry() {
         let error = program(&source).direct().err().unwrap();
         let message = format!("the name `{name}` is needed for an entry");
         assert!(format!("{error:?}").contains(&message), "{error:?}");
+    }
+}
+
+#[test]
+fn malformed_match_plans_fail_validation() {
+    use milkybar_lang::Type;
+    use milkybar_lang::ir::{Arm, Expr, Stmt, Variant};
+    use milkybar_lang::preview;
+    use milkybar_proto::plan::Program;
+
+    let source = "struct Choice { index: u32, some: u8 }
+        protocol P { role A {} step s { A { let c = Choice { index: 0, some: 1 }; let x = 7u8; let y = 0u8; } } }";
+    let loaded = preview::check("typed.mb", |_| Some(source.to_string()));
+    let mut checked = loaded.checked.unwrap();
+    checked.program.structs[0].variants = [("Some", 1..2), ("None", 2..2)]
+        .map(|(name, fields)| Variant {
+            name: name.into(),
+            fields,
+        })
+        .into();
+    let program = Program::new("typed.mb", loaded.sources, checked).unwrap();
+    let at = Span::new(0, 0);
+    let byte = || Type::U(Bits::B8);
+    let read = |name: &str, ty| Expr::Local {
+        name: name.into(),
+        ty,
+        span: at,
+    };
+    let arms = vec![
+        Arm {
+            variant: 1,
+            bindings: Vec::new(),
+            value: read("x", byte()),
+            span: at,
+        },
+        Arm {
+            variant: 0,
+            bindings: vec![("v".into(), byte())],
+            value: read("v", byte()),
+            span: at,
+        },
+    ];
+    let choice = read("c", Type::Struct(0));
+    type Break = fn(&mut Expr, &mut Vec<Arm>, &mut Type);
+    let cases: [Break; 8] = [
+        |_, arms, _| arms.truncate(1),
+        |_, arms, _| arms[1] = arms[0].clone(),
+        |_, arms, _| arms.push(arms[0].clone()),
+        |_, arms, _| arms[0].variant = 2,
+        |_, arms, _| arms[1].bindings[0].1 = Type::U(Bits::B16),
+        |_, arms, _| arms[0].bindings.push(("w".into(), Type::U(Bits::B8))),
+        |_, _, ty| *ty = Type::Bool,
+        |subject, _, _| {
+            *subject = Expr::Bool {
+                value: true,
+                span: Span::new(0, 0),
+            };
+        },
+    ];
+    for (id, corrupt) in cases.into_iter().enumerate() {
+        let (mut subject, mut arms, mut ty) = (choice.clone(), arms.clone(), byte());
+        corrupt(&mut subject, &mut arms, &mut ty);
+        let mut broken = program.plan().unwrap().clone();
+        let Stmt::Let { value, .. } = &mut broken.sequence.computations[2] else {
+            panic!("a binding");
+        };
+        *value = Expr::Match {
+            subject: Box::new(subject),
+            arms,
+            ty,
+            span: at,
+        };
+        let error = broken.validate("typed.mb", program.checked());
+        let error = error.expect_err(&format!("case {id}"));
+        assert!(error.message.contains("not well typed"), "{id}: {error:?}");
     }
 }

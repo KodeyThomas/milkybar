@@ -1,11 +1,11 @@
 use std::hash::{DefaultHasher, Hash, Hasher};
 use std::process;
 
-use milkybar_lang::ir::{Expr, Label, Program, Stmt, UnOp};
+use milkybar_lang::ir::{Expr, Label, Place, Program, Stmt, UnOp};
 use milkybar_lang::span::Span;
 use milkybar_lang::value::Value;
 use milkybar_lang::{SourceMap, Type, U256};
-use milkybar_lower::{ArgLayout, ArgSpec, Lowered, WORD_BYTES};
+use milkybar_lower::{ArgLayout, ArgSpec, Lowered, WORD_BYTES, expr_children};
 use milkybar_vm::{Event, Observer, Outcome, Profile, U256 as Word};
 
 use crate::lower::{Parsed, function_at, hex_of, parse_arg};
@@ -397,6 +397,26 @@ impl Checker<'_> {
 }
 
 fn declassified_branches(program: &Program) -> Vec<(Span, Span)> {
+    fn subjects(expr: &Expr, out: &mut Vec<(Span, Span)>) {
+        if let Expr::Match { subject, .. } = expr
+            && let Expr::Declassify { span, .. } = **subject
+        {
+            out.push((span, span));
+        }
+        for part in expr_children(expr) {
+            subjects(part, out);
+        }
+    }
+    fn indices(place: &Place, out: &mut Vec<(Span, Span)>) {
+        match place {
+            Place::Local { .. } => {}
+            Place::Index { base, index } => {
+                indices(base, out);
+                subjects(index, out);
+            }
+            Place::Field { base, .. } => indices(base, out),
+        }
+    }
     fn walk(stmts: &[Stmt], out: &mut Vec<(Span, Span)>) {
         for stmt in stmts {
             let cond = match stmt {
@@ -408,7 +428,11 @@ fn declassified_branches(program: &Program) -> Vec<(Span, Span)> {
                     cond
                 }
                 Stmt::Assert { cond, .. } => cond,
-                Stmt::For { body, .. } => {
+                Stmt::For {
+                    start, end, body, ..
+                } => {
+                    subjects(start, out);
+                    subjects(end, out);
                     walk(&body.stmts, out);
                     continue;
                 }
@@ -416,8 +440,23 @@ fn declassified_branches(program: &Program) -> Vec<(Span, Span)> {
                     walk(&block.stmts, out);
                     continue;
                 }
-                _ => continue,
+                Stmt::Assign { place, value, .. } => {
+                    indices(place, out);
+                    subjects(value, out);
+                    continue;
+                }
+                Stmt::Let { value, .. } | Stmt::Call(value) => {
+                    subjects(value, out);
+                    continue;
+                }
+                Stmt::Return { value, .. } => {
+                    if let Some(value) = value {
+                        subjects(value, out);
+                    }
+                    continue;
+                }
             };
+            subjects(cond, out);
             let inner = match cond {
                 Expr::Unary {
                     op: UnOp::Not,
@@ -580,8 +619,60 @@ pub(crate) fn lower_ct(
 }
 
 #[cfg(test)]
+#[path = "../../milkybar-lang/tests/common/variants.rs"]
+mod variants;
+
+#[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_released_subject_splits_the_samples_but_not_a_branch_on_the_result() {
+        let run = |body: &str| {
+            let source = format!(
+                "struct E {{ tag: u32, v: u64 }}
+                fn match_120_u64(e: E, a: u64, b: u64, c: u64) -> u64 {{ return a; }}
+                fn match_120_bool(e: E, a: bool, b: bool, c: bool) -> bool {{ return a; }}
+                fn made(s: u64) -> E {{ return E {{ tag: (s & 1u64) as u32, v: s & 1u64 }}; }}
+                fn f(s: u64, v: u64) -> u64 {{ {body} }}"
+            );
+            let variants = [("A", 1..1), ("B", 1..2), ("C", 2..2)];
+            let program = variants::program(&source, &[("E", &variants)]);
+            let profile = Profile::default_profile();
+            let lowered = milkybar_lower::lower_program(&program, "f", &profile)
+                .unwrap_or_else(|errors| panic!("{errors:?}"));
+            let mut sources = SourceMap::default();
+            sources.add("f.mb", &source);
+            let checker = Checker {
+                lowered: &lowered,
+                sources: &sources,
+                profile: &profile,
+                declassified: declassified_branches(&program),
+            };
+            let inputs: Vec<_> = (0..4)
+                .map(|s| vec![Word::from_u64(s), Word::from_u64(0)])
+                .collect();
+            checker.run(&inputs)
+        };
+        for (body, classes) in [
+            (
+                "return match_120_u64(declassify(made(s), \"r\"), v, 2u64, 3u64);",
+                Some(2),
+            ),
+            ("return match_120_u64(made(s), v, 2u64, 3u64);", None),
+            (
+                "if match_120_bool(declassify(made(s), \"r\"), s == 1u64, false, s == 0u64) { return 1u64; } return 0u64;",
+                None,
+            ),
+        ] {
+            let found = match run(body) {
+                Ok(Run::Clean(classes)) => Some(classes),
+                Ok(Run::Leak(..)) => None,
+                Err((_, why)) => panic!("{body}: {why}"),
+            };
+            assert_eq!(found, classes, "{body}");
+        }
+    }
 
     #[test]
     fn branch_direction_alone_is_a_control_divergence() {

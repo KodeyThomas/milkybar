@@ -7,7 +7,8 @@ use milkybar_lang::preview::group;
 use milkybar_lang::secrecy::{Reached, Unreleased};
 use milkybar_lang::{Diagnostic, Span, Type, codes};
 
-use super::{Action, Global, Sequence, invalid, operands_mut, walk};
+use super::walk::{Bound, Part, local, operands, operands_mut, walk_expr};
+use super::{Action, Global, Sequence, invalid};
 use crate::{Label, Origin};
 
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
@@ -77,12 +78,14 @@ pub struct Flow {
 #[derive(Clone, Copy)]
 enum Variable {
     Local(usize),
+    Arm(Taint),
     Binding(usize),
 }
 
 #[derive(Default)]
 struct Locals<'s> {
     visible: Vec<(&'s str, usize, &'s Type)>,
+    arms: Vec<(String, Taint)>,
     declared: usize,
     taint: Vec<Taint>,
     in_loop: bool,
@@ -92,6 +95,17 @@ impl<'s> Locals<'s> {
     fn restart(&mut self) {
         self.visible.clear();
         self.declared = 0;
+    }
+
+    fn arm(&self, name: &str) -> Option<Taint> {
+        let arm = self.arms.iter().rev().find(|(bound, _)| bound == name);
+        arm.map(|&(_, taint)| taint)
+    }
+
+    fn bind(&mut self, names: &Bound, taint: Taint) -> usize {
+        let outer = self.arms.len();
+        (self.arms).extend(names.iter().map(|(name, _)| (name.clone(), taint)));
+        outer
     }
 
     fn find(&self, name: &str) -> Option<(usize, &'s Type)> {
@@ -231,6 +245,9 @@ impl Tracker<'_> {
         locals: &Locals<'_>,
         span: Span,
     ) -> Result<Variable, Diagnostic> {
+        if let Some(taint) = locals.arm(name) {
+            return Ok(Variable::Arm(taint));
+        }
         if let Some((id, _)) = locals.find(name) {
             return Ok(Variable::Local(id));
         }
@@ -247,15 +264,27 @@ impl Tracker<'_> {
         locals: &Locals<'_>,
     ) -> Result<Taint, Diagnostic> {
         let mut taint = Taint::CLEAN;
-        walk(value, &mut |e| {
-            if let Expr::Local { name, span, .. } = e {
-                taint |= self.held(reader, name, locals, *span)?;
-            }
-            Ok(())
-        })?;
+        self.free(reader, value, locals, &mut |_, held| taint |= held)?;
         let Reached { value, control } = self.reached(reader, value, locals)?;
         taint.secret |= value || control;
         Ok(taint)
+    }
+
+    fn free(
+        &self,
+        reader: Option<usize>,
+        value: &Expr,
+        locals: &Locals<'_>,
+        visit: &mut dyn FnMut(&str, Taint),
+    ) -> Result<(), Diagnostic> {
+        walk_expr(value, &mut Vec::new(), &mut |part, bound| {
+            if let Part::Expr(Expr::Local { name, span, .. }) = part
+                && local(bound, name).is_none()
+            {
+                visit(name, self.held(reader, name, locals, *span)?);
+            }
+            Ok(())
+        })
     }
 
     fn held(
@@ -267,6 +296,7 @@ impl Tracker<'_> {
     ) -> Result<Taint, Diagnostic> {
         Ok(match self.variable(reader, name, locals, span)? {
             Variable::Local(id) => locals.taint[id],
+            Variable::Arm(taint) => taint,
             Variable::Binding(id) => self.taint[id],
         })
     }
@@ -278,13 +308,10 @@ impl Tracker<'_> {
         locals: &Locals<'_>,
     ) -> Result<Reached, Diagnostic> {
         let mut secret = Vec::new();
-        walk(value, &mut |e| {
-            if let Expr::Local { name, span, .. } = e
-                && self.held(reader, name, locals, *span)?.secret
-            {
-                secret.push(name.clone());
+        self.free(reader, value, locals, &mut |name, held| {
+            if held.secret {
+                secret.push(name.to_string());
             }
-            Ok(())
         })?;
         Ok(self.declared.reach(value, secret))
     }
@@ -302,7 +329,7 @@ impl Tracker<'_> {
             Expr::Local { name, ty, span } if self.is_scalar(ty) => {
                 match self.variable(reader, name, locals, *span) {
                     Ok(Variable::Binding(id)) => self.uniform[id],
-                    Ok(Variable::Local(_)) | Err(_) => false,
+                    Ok(Variable::Local(_) | Variable::Arm(_)) | Err(_) => false,
                 }
             }
             Expr::Unary {
@@ -327,7 +354,7 @@ impl Tracker<'_> {
         &mut self,
         reader: Option<usize>,
         e: &mut Expr,
-        locals: &Locals<'_>,
+        locals: &mut Locals<'_>,
     ) -> Result<(), Diagnostic> {
         let inverts = self.is_inverse(e);
         let argument = match e {
@@ -335,8 +362,15 @@ impl Tracker<'_> {
             _ => match group::generator_scalar(e) {
                 Some(k) => k,
                 None => {
-                    for operand in operands_mut(e) {
+                    let matches = matches!(e, Expr::Match { .. });
+                    let mut matched = None;
+                    for (operand, names) in operands_mut(e) {
+                        let outer = locals.bind(names, matched.unwrap_or(Taint::ANY));
                         self.settle(reader, operand, locals)?;
+                        locals.arms.truncate(outer);
+                        if matches && matched.is_none() {
+                            matched = Some(self.read(reader, operand, locals)?);
+                        }
                     }
                     return Ok(());
                 }
@@ -381,7 +415,7 @@ impl Tracker<'_> {
         &mut self,
         reader: Option<usize>,
         value: &Expr,
-        locals: &Locals<'_>,
+        locals: &mut Locals<'_>,
     ) -> Result<Taint, Diagnostic> {
         let mut value = Cow::Borrowed(value);
         if self.scalar.is_some() {
@@ -394,35 +428,52 @@ impl Tracker<'_> {
         &mut self,
         reader: Option<usize>,
         value: &Expr,
-        locals: &Locals<'_>,
+        locals: &mut Locals<'_>,
     ) -> Result<Taint, Diagnostic> {
         let taint = self.read(reader, value, locals)?;
         if taint.is_clean() {
             return Ok(taint);
         }
-        walk(value, &mut |e| {
-            let cause = match e {
-                Expr::Binary {
-                    op: BinOp::And | BinOp::Or,
-                    lhs,
-                    ..
-                } => lhs,
-                Expr::Index { base, index, .. } if matches!(expr_type(base), Type::Array(..)) => {
-                    index
-                }
-                _ if can_trap(e) => e,
-                _ => return Ok(()),
-            };
-            let drawn = self.read(reader, cause, locals)?.drawn;
-            let secret =
-                !matches!(e, Expr::Call { .. }) && self.reached(reader, cause, locals)?.value;
-            self.stop(Taint { drawn, secret }, e.span());
-            Ok(())
-        })?;
+        self.causes(reader, value, locals)?;
         if self.reached(reader, value, locals)?.control {
             self.stop(Taint::SECRET, value.span());
         }
         Ok(taint)
+    }
+
+    fn causes(
+        &mut self,
+        reader: Option<usize>,
+        e: &Expr,
+        locals: &mut Locals<'_>,
+    ) -> Result<(), Diagnostic> {
+        let matched = match e {
+            Expr::Match { subject, .. } => self.read(reader, subject, locals)?,
+            _ => Taint::CLEAN,
+        };
+        operands(e, &mut |operand, names| {
+            let outer = locals.bind(names, matched);
+            self.causes(reader, operand, locals)?;
+            locals.arms.truncate(outer);
+            Ok(())
+        })?;
+        let (cause, at) = match e {
+            Expr::Binary {
+                op: BinOp::And | BinOp::Or,
+                lhs,
+                ..
+            } => (&**lhs, e.span()),
+            Expr::Match { subject, .. } => (&**subject, subject.span()),
+            Expr::Index { base, index, .. } if matches!(expr_type(base), Type::Array(..)) => {
+                (&**index, e.span())
+            }
+            _ if can_trap(e) => (e, e.span()),
+            _ => return Ok(()),
+        };
+        let drawn = self.read(reader, cause, locals)?.drawn;
+        let secret = !matches!(e, Expr::Call { .. }) && self.reached(reader, cause, locals)?.value;
+        self.stop(Taint { drawn, secret }, at);
+        Ok(())
     }
 
     fn stop(&mut self, taint: Taint, at: Span) {
@@ -447,7 +498,7 @@ impl Tracker<'_> {
             let Some(binding) = sequence.binding(role, name) else {
                 return invalid(format!("`{name}` has no binding"), *span);
             };
-            let taint = self.evaluate(Some(role), value, &locals)?;
+            let taint = self.evaluate(Some(role), value, &mut locals)?;
             self.may_hold(binding, taint, value.span())?;
             self.taint[binding] = self.labelled(binding, taint);
             self.uniform[binding] = !mutable && self.is_uniform(Some(role), value, &locals);
@@ -494,6 +545,9 @@ impl Tracker<'_> {
                 let name = self.place(reader, place, locals, &mut taint)?;
                 match self.variable(reader, name, locals, *span)? {
                     Variable::Local(id) => self.changed |= locals.taint[id].raise(taint),
+                    Variable::Arm(_) => {
+                        return invalid(format!("`{name}` is not mutable"), *span);
+                    }
                     Variable::Binding(id) => {
                         self.may_hold(id, taint, value.span())?;
                         if self.taint[id].raise(taint) {
@@ -589,7 +643,7 @@ impl Tracker<'_> {
         &mut self,
         reader: Option<usize>,
         place: &'p Place,
-        locals: &Locals<'_>,
+        locals: &mut Locals<'_>,
         taint: &mut Taint,
     ) -> Result<&'p str, Diagnostic> {
         match place {

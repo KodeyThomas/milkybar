@@ -323,6 +323,7 @@ impl<'t> Parser<'t> {
         Some(StructDef {
             public,
             distinct: false,
+            variants: Vec::new(),
             name,
             generics,
             fields,
@@ -1239,6 +1240,11 @@ fn height(expr: &Expr) -> usize {
         } => tallest_arg(type_args).max(tallest(args)),
         Expr::ArrayLit { elements, .. } => tallest(elements),
         Expr::StructLit { fields, .. } => fields.iter().map(|(_, e)| height(e)).max().unwrap_or(0),
+        Expr::Variant { args, .. } => args.as_deref().map_or(0, tallest),
+        Expr::Match { subject, arms, .. } => {
+            let arms = arms.iter().map(|arm| height(&arm.value));
+            arms.chain([height(subject)]).max().unwrap_or(0)
+        }
         Expr::Int { .. }
         | Expr::Bool { .. }
         | Expr::Bytes { .. }

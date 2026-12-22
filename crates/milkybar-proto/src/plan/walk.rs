@@ -1,7 +1,7 @@
 use milkybar_lang::ir::{Block, Expr, Place, Stmt};
 use milkybar_lang::{Diagnostic, Type};
 
-use super::{invalid, walk};
+use super::invalid;
 
 #[derive(Clone, Copy)]
 pub(super) struct Local<'s> {
@@ -95,7 +95,11 @@ fn walk_block<'s>(
     Ok(())
 }
 
-fn walk_place(place: &Place, locals: &[Local<'_>], visit: Visit<'_>) -> Result<(), Diagnostic> {
+fn walk_place<'s>(
+    place: &'s Place,
+    locals: &mut Vec<Local<'s>>,
+    visit: Visit<'_>,
+) -> Result<(), Diagnostic> {
     match place {
         Place::Local { .. } => Ok(()),
         Place::Index { base, index } => {
@@ -106,6 +110,105 @@ fn walk_place(place: &Place, locals: &[Local<'_>], visit: Visit<'_>) -> Result<(
     }
 }
 
-fn walk_expr(e: &Expr, locals: &[Local<'_>], visit: Visit<'_>) -> Result<(), Diagnostic> {
-    walk(e, &mut |e| visit(Part::Expr(e), locals))
+pub(super) fn walk_expr<'s>(
+    e: &'s Expr,
+    locals: &mut Vec<Local<'s>>,
+    visit: Visit<'_>,
+) -> Result<(), Diagnostic> {
+    operands(e, &mut |operand, bound| {
+        let outer = locals.len();
+        locals.extend(bound.iter().map(|(name, ty)| Local {
+            name,
+            ty,
+            mutable: false,
+        }));
+        walk_expr(operand, locals, visit)?;
+        locals.truncate(outer);
+        Ok(())
+    })?;
+    visit(Part::Expr(e), locals)
+}
+
+pub(super) type Bound = [(String, Type)];
+
+pub(super) fn operands<'s>(
+    e: &'s Expr,
+    visit: &mut dyn FnMut(&'s Expr, &'s Bound) -> Result<(), Diagnostic>,
+) -> Result<(), Diagnostic> {
+    match e {
+        Expr::Bool { .. }
+        | Expr::Int { .. }
+        | Expr::Bytes { .. }
+        | Expr::Local { .. }
+        | Expr::Const { .. } => Ok(()),
+        Expr::Unary { operand: e, .. }
+        | Expr::Cast { value: e, .. }
+        | Expr::Field { base: e, .. }
+        | Expr::Len { target: e, .. }
+        | Expr::ArrayRepeat { element: e, .. } => visit(e, &[]),
+        Expr::Binary { lhs, rhs, .. }
+        | Expr::Index {
+            base: lhs,
+            index: rhs,
+            ..
+        } => {
+            visit(lhs, &[])?;
+            visit(rhs, &[])
+        }
+        Expr::Slice { target, lo, hi, .. } => {
+            [target, lo, hi].into_iter().try_for_each(|e| visit(e, &[]))
+        }
+        Expr::Call { args: values, .. }
+        | Expr::Builtin { args: values, .. }
+        | Expr::ArrayLit {
+            elements: values, ..
+        } => values.iter().try_for_each(|e| visit(e, &[])),
+        Expr::StructLit { fields, .. } => {
+            (fields.iter()).try_for_each(|(_, _, value)| visit(value, &[]))
+        }
+        Expr::Match { subject, arms, .. } => {
+            visit(subject, &[])?;
+            (arms.iter()).try_for_each(|arm| visit(&arm.value, &arm.bindings))
+        }
+        Expr::Unit { .. } | Expr::Declassify { .. } => {
+            invalid("this expression is outside the Preview subset", e.span())
+        }
+    }
+}
+
+pub(super) fn operands_mut(e: &mut Expr) -> Vec<(&mut Expr, &Bound)> {
+    let operands: Vec<&mut Expr> = match e {
+        Expr::Unary { operand: e, .. }
+        | Expr::Cast { value: e, .. }
+        | Expr::Field { base: e, .. }
+        | Expr::Len { target: e, .. }
+        | Expr::ArrayRepeat { element: e, .. }
+        | Expr::Declassify { value: e, .. } => vec![e],
+        Expr::Binary { lhs, rhs, .. }
+        | Expr::Index {
+            base: lhs,
+            index: rhs,
+            ..
+        } => vec![lhs, rhs],
+        Expr::Slice { target, lo, hi, .. } => vec![target, lo, hi],
+        Expr::Call { args: values, .. }
+        | Expr::Builtin { args: values, .. }
+        | Expr::ArrayLit {
+            elements: values, ..
+        } => values.iter_mut().collect(),
+        Expr::StructLit { fields, .. } => fields.iter_mut().map(|(.., value)| value).collect(),
+        Expr::Match { subject, arms, .. } => {
+            let arms = arms.iter_mut().map(|arm| (&mut arm.value, &*arm.bindings));
+            return std::iter::once((&mut **subject, &[][..]))
+                .chain(arms)
+                .collect();
+        }
+        Expr::Bool { .. }
+        | Expr::Int { .. }
+        | Expr::Bytes { .. }
+        | Expr::Unit { .. }
+        | Expr::Local { .. }
+        | Expr::Const { .. } => Vec::new(),
+    };
+    operands.into_iter().map(|e| (e, &[][..])).collect()
 }
