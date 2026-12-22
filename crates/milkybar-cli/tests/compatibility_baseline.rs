@@ -1610,6 +1610,20 @@ static PROTOCOL_EXPECTED: &[ProtocolExpect] = &[
         run: RunExpect::Rejected(("M0004", 9, 31)),
     },
     ProtocolExpect {
+        path: "examples/unified/commit_reveal.mb",
+        check: CheckExpect::Rejected {
+            errors: &[
+                ("M0004", 64, 16),
+                ("M0004", 79, 16),
+                ("M0004", 89, 16),
+                ("M0004", 104, 12),
+            ],
+            warnings: &[],
+        },
+        compile: CompileExpect::Rejected(("M0004", 64, 16)),
+        run: RunExpect::Rejected(("M0004", 64, 16)),
+    },
+    ProtocolExpect {
         path: "examples/unified/jobs.mb",
         check: CheckExpect::Rejected {
             errors: &[("M0101", 1, 1)],
@@ -1668,6 +1682,21 @@ static PROTOCOL_EXPECTED: &[ProtocolExpect] = &[
         },
         compile: CompileExpect::Rejected(("M0004", 2, 19)),
         run: RunExpect::Rejected(("M0004", 2, 19)),
+    },
+    ProtocolExpect {
+        path: "examples/unified/reconstruct.mb",
+        check: CheckExpect::Rejected {
+            errors: &[
+                ("M0004", 46, 27),
+                ("M0004", 46, 28),
+                ("M0004", 51, 60),
+                ("M0004", 74, 16),
+                ("M0004", 102, 12),
+            ],
+            warnings: &[],
+        },
+        compile: CompileExpect::Rejected(("M0004", 46, 27)),
+        run: RunExpect::Rejected(("M0004", 46, 27)),
     },
     ProtocolExpect {
         path: "examples/unified/ring_lwe.mb",

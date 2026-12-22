@@ -1,7 +1,7 @@
-use milkybar_lang::preview::Curve;
+use milkybar_lang::preview::{Curve, Members};
 use milkybar_proto::encoding::Encoding;
 use milkybar_proto::events::{
-    Draw, Entry, Field, Handler, Limits, Machine, POLICY, Role, Route, Trigger,
+    Draw, Entry, Field, Handler, Import, Limits, Machine, POLICY, Role, Route, Trigger,
 };
 use milkybar_proto::{Backend, DRAW_LEN};
 
@@ -14,11 +14,13 @@ const USED_LEN: usize = 8;
 const ROUTE_LEN: u64 = 4;
 const WORD_LEN: usize = 8;
 
-const ENTRY: [&str; 9] = [
+const ENTRY: [&str; 11] = [
     "symbol",
     "function_index",
     "takes_state",
     "takes_now",
+    "takes_index",
+    "takes_sender",
     "max_sends",
     "outbox_len",
     "sends",
@@ -27,7 +29,7 @@ const ENTRY: [&str; 9] = [
 ];
 
 struct Owner<'a> {
-    names: &'a [&'a str],
+    declared: &'a [Declared<'a>],
     id: usize,
     state_len: usize,
     curve: Option<Curve>,
@@ -42,17 +44,43 @@ enum Place<'a> {
     Verify,
 }
 
-fn role(names: &[&str], json: &Json, key: &str) -> Result<usize, String> {
+/// The name of a role and the size of a family.
+#[derive(Clone, Copy)]
+struct Declared<'a> {
+    name: &'a str,
+    size: Option<u64>,
+}
+
+fn role(declared: &[Declared], json: &Json, key: &str) -> Result<usize, String> {
     let name = text(json, key)?;
-    (names.iter().position(|role| *role == name))
+    (declared.iter().position(|role| role.name == name))
         .ok_or_else(|| format!("the manifest names the unknown role `{name}`"))
 }
 
-fn route(names: &[&str], curve: Option<Curve>, json: &Json, key: &str) -> Result<Route, Invalid> {
+/// The members of a role that an endpoint of the manifest names.
+fn members(role: &Declared, json: &Json) -> Result<Members<Option<u64>>, String> {
+    let found = match (json.get("member")?, role.size) {
+        (Json::Null, None) => Some(Members::Only),
+        (Json::Num(member), Some(size)) if *member < size => Some(Members::One(Some(*member))),
+        (Json::Str(word), Some(_)) if word == "every" => Some(Members::Every),
+        (Json::Str(word), Some(_)) if word == "computed" => Some(Members::One(None)),
+        _ => None,
+    };
+    found.ok_or_else(|| format!("the manifest names an unknown member of `{}`", role.name))
+}
+
+fn route(
+    declared: &[Declared],
+    curve: Option<Curve>,
+    json: &Json,
+    key: &str,
+) -> Result<Route, Invalid> {
     let (ty, encoding) = (text(json, "type")?, text(json, "encoding")?);
+    let role = role(declared, json, key)?;
     Ok(Route {
-        role: role(names, json, key)?,
-        ty: ty.to_string(),
+        role,
+        members: members(&declared[role], json)?,
+        ty: ty.into(),
         encoding: Encoding::parse(encoding, curve).ok_or_else(|| {
             unsupported(format!(
                 "a message of type `{ty}` with the encoding `{encoding}` is not supported in a \
@@ -83,8 +111,13 @@ impl Bundle {
             ],
         )?;
         let limits = nested.get("limits")?;
-        closed(limits, "`limits`", &["max_entry_sends", "max_entry_draws"])?;
+        closed(
+            limits,
+            "`limits`",
+            &["max_role_instances", "max_entry_sends", "max_entry_draws"],
+        )?;
         let limits = Limits {
+            max_role_instances: limits.get("max_role_instances")?.num()?,
             max_entry_sends: limits.get("max_entry_sends")?.num()?,
             max_entry_draws: limits.get("max_entry_draws")?.num()?,
         };
@@ -107,22 +140,41 @@ impl Bundle {
             })?),
         };
         self.backend = Backend::of_curve(curve);
-        let declared = nested.get("roles")?.arr()?;
-        let names = (declared.iter())
-            .map(|role| text(role, "name"))
-            .collect::<Result<Vec<_>, _>>()?;
-        if (names.iter().enumerate()).any(|(at, name)| names[..at].contains(name)) {
+        let listed = nested.get("roles")?.arr()?;
+        let declared = (listed.iter())
+            .map(|role| {
+                Ok(Declared {
+                    name: text(role, "name")?,
+                    size: role.get("size")?.opt_num()?,
+                })
+            })
+            .collect::<Result<Vec<_>, String>>()?;
+        let is_repeated = |(at, role): (usize, &Declared)| {
+            declared[..at]
+                .iter()
+                .any(|earlier| earlier.name == role.name)
+        };
+        if declared.iter().enumerate().any(is_repeated) {
             return Err("a role is listed twice".into());
         }
-        let mut roles = Vec::with_capacity(names.len());
-        for (id, json) in declared.iter().enumerate() {
+        let instances = (declared.iter())
+            .map(|role| role.size.unwrap_or(1))
+            .fold(0, u64::saturating_add);
+        if instances > limits.max_role_instances || declared.iter().any(|r| r.size == Some(0)) {
+            return Err("the number of role instances is over the recorded `limits`".into());
+        }
+        let mut roles = Vec::with_capacity(declared.len());
+        for (id, json) in listed.iter().enumerate() {
+            let name = declared[id].name;
             closed(
                 json,
                 "a role",
                 &[
                     "name",
+                    "size",
                     "state_len",
                     "state",
+                    "imports",
                     "artifact",
                     "setup",
                     "handlers",
@@ -130,7 +182,7 @@ impl Bundle {
             )?;
             let state_len = index(json, "state_len")?;
             let owner = Owner {
-                names: &names,
+                declared: &declared,
                 id,
                 state_len,
                 curve,
@@ -152,8 +204,8 @@ impl Bundle {
                         entry: entry(self, json, &["on"], Place::Handler(None))?,
                     },
                     "receive" => {
-                        let from = route(&names, curve, json, "from")?;
-                        let extra = ["on", "from", "var", "type", "encoding"];
+                        let from = route(&declared, curve, json, "from")?;
+                        let extra = ["on", "from", "member", "var", "type", "encoding"];
                         let place = Place::Handler(Some(&from.encoding));
                         Handler {
                             entry: entry(self, json, &extra, place)?,
@@ -166,7 +218,7 @@ impl Bundle {
                     other => return Err(format!("unknown handler kind `{other}`").into()),
                 };
                 if handlers.iter().any(|h| same(&h.trigger, &handler.trigger)) {
-                    return Err(format!("`{}` handles one event twice", names[id]).into());
+                    return Err(format!("`{name}` handles one event twice").into());
                 }
                 handlers.push(handler);
             }
@@ -177,33 +229,37 @@ impl Bundle {
                 return Err(format!("`{path}` is not the artifact in the event manifest").into());
             }
             roles.push(Role {
-                name: names[id].to_string(),
+                name: name.to_string(),
+                size: declared[id].size,
                 state: state(json, state_len)?,
                 state_len,
+                imports: Vec::new(),
                 setup,
                 handlers,
             });
         }
+        for (id, json) in listed.iter().enumerate() {
+            let imports = (json.get("imports")?.arr()?.iter())
+                .map(|import| self::import(&declared, &roles, id, import))
+                .collect::<Result<_, _>>()?;
+            roles[id].imports = imports;
+        }
         let mut verifies = Vec::new();
         for json in nested.get("verifies")?.arr()? {
-            let id = role(&names, json, "role")?;
+            let id = role(&declared, json, "role")?;
             let owner = Owner {
-                names: &names,
+                declared: &declared,
                 id,
                 state_len: roles[id].state_len,
                 curve,
                 limits,
             };
-            let (artifact, _) = artifact(&declared[id])?.unzip();
+            let (artifact, _) = artifact(&listed[id])?.unzip();
             let entry =
                 self.event_entry(files, artifact, json, &["role"], Place::Verify, &owner)?;
             verifies.push((id, entry));
         }
-        self.machine = Some(Machine {
-            protocol: self.entry.clone(),
-            roles,
-            verifies,
-        });
+        self.machine = Some(Machine::new(self.entry.clone(), roles, verifies));
         Ok(())
     }
 
@@ -223,8 +279,8 @@ impl Bundle {
         self.add_entry(files, artifact, &sidecar, symbol)?;
         let sends = (json.get("sends")?.arr()?.iter())
             .map(|send| {
-                closed(send, "a message", &["to", "type", "encoding"])?;
-                route(owner.names, owner.curve, send, "to")
+                closed(send, "a message", &["to", "member", "type", "encoding"])?;
+                route(owner.declared, owner.curve, send, "to")
             })
             .collect::<Result<Vec<_>, _>>()?;
         let mut draws = Vec::new();
@@ -247,6 +303,8 @@ impl Bundle {
             symbol: symbol.to_string(),
             takes_state: flag(json, "takes_state")?,
             takes_now: flag(json, "takes_now")?,
+            takes_index: flag(json, "takes_index")?,
+            takes_sender: flag(json, "takes_sender")?,
             sends,
             outbox_len: index(json, "outbox_len")?,
             draws,
@@ -261,18 +319,26 @@ impl Bundle {
             .sends
             .iter()
             .map(|to| to.encoding.storage_len() as u64);
-        let largest = largest.max().map_or(0, |len| ROUTE_LEN + len);
+        let largest = largest
+            .max()
+            .map_or(0, |len| ROUTE_LEN + WORD_LEN as u64 + len);
         let fits = match entry.outbox_len.checked_sub(USED_LEN) {
             Some(len) => len as u64 <= entry.max_sends * largest,
             None => entry.outbox_len == 0,
         };
         let is_handler = matches!(place, Place::Handler(_));
-        let runs_there = is_handler || (entry.sends.is_empty() && !entry.takes_now);
+        let is_receiver = matches!(place, Place::Handler(Some(_)));
+        let runs_there = (is_handler || (entry.sends.is_empty() && !entry.takes_now))
+            && (is_receiver || !entry.takes_sender);
+        let is_single = owner.declared[owner.id].size.is_none();
         if !fits
             || entry.sends.is_empty() != (entry.outbox_len == 0)
             || entry.takes_state != (owner.state_len > 0 && place != Place::Setup)
             || !runs_there
-            || entry.sends.iter().any(|to| to.role == owner.id)
+            || entry
+                .sends
+                .iter()
+                .any(|to| to.role == owner.id && is_single)
         {
             return Err(format!("`{symbol}` is not a valid entry of its role").into());
         }
@@ -293,6 +359,8 @@ impl Bundle {
             },
             payload,
             if entry.takes_now { WORD_LEN } else { 0 },
+            if entry.takes_index { WORD_LEN } else { 0 },
+            if entry.takes_sender { WORD_LEN } else { 0 },
             entry.rand_len(),
             if draws { WORD_LEN } else { 0 },
         ];
@@ -319,7 +387,11 @@ fn same(a: &Trigger, b: &Trigger) -> bool {
     match (a, b) {
         (Trigger::Timeout, Trigger::Timeout) => true,
         (Trigger::Receive { from: a, .. }, Trigger::Receive { from: b, .. }) => {
-            (a.role, &a.ty) == (b.role, &b.ty)
+            let is_shared = match (a.members, b.members) {
+                (Members::One(a), Members::One(b)) => a == b,
+                _ => true,
+            };
+            (a.role, &a.ty) == (b.role, &b.ty) && is_shared
         }
         _ => false,
     }
@@ -333,6 +405,37 @@ fn artifact(role: &Json) -> Result<Option<(&str, &str)>, String> {
     }
     closed(artifact, "an artifact", &["path", "sha256"])?;
     Ok(Some((text(artifact, "path")?, text(artifact, "sha256")?)))
+}
+
+fn import(declared: &[Declared], roles: &[Role], id: usize, json: &Json) -> Result<Import, String> {
+    closed(json, "an import", &["var", "from", "member", "source"])?;
+    let from = role(declared, json, "from")?;
+    let field = |role: usize, key| {
+        let name = text(json, key)?;
+        (roles[role]
+            .state
+            .iter()
+            .position(|field| field.name == name))
+        .ok_or_else(|| format!("the manifest names the unknown field `{name}`"))
+    };
+    let (field, source) = (field(id, "var")?, field(from, "source")?);
+    let (to, value) = (&roles[id].state[field], &roles[from].state[source]);
+    let (members, count) = match members(&declared[from], json)? {
+        Members::Every => (Members::Every, roles[from].count()),
+        Members::Only => (Members::Only, 1),
+        Members::One(Some(member)) => (Members::One(member), 1),
+        Members::One(None) => return Err(format!("the import `{}` has no source", to.name)),
+    };
+    let is_copy = value.len.checked_mul(count) == Some(to.len);
+    if !is_copy || to.secret || to.persistent || value.secret || value.persistent {
+        return Err(format!("the import `{}` does not fit its source", to.name));
+    }
+    Ok(Import {
+        field,
+        from,
+        members,
+        source,
+    })
 }
 
 fn state(role: &Json, state_len: usize) -> Result<Vec<Field>, String> {

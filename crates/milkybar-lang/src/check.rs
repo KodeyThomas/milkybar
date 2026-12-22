@@ -3,6 +3,7 @@ mod codec;
 mod coherence;
 mod counter;
 mod event;
+mod family;
 mod generic;
 mod goal;
 mod group;
@@ -17,6 +18,7 @@ mod wide;
 
 use std::cmp::Ordering;
 use std::collections::{BTreeMap, HashMap, HashSet};
+use std::rc::Rc;
 use std::sync::Arc;
 
 use crate::ast::{self, BinOp, UnOp};
@@ -30,8 +32,8 @@ use crate::ir::{self, Builtin, ConstValue, FieldFn, IntFn, Modulus};
 use crate::pretty::binop_str;
 use crate::preview::group::member;
 use crate::preview::{
-    Action, Claim, Curve, Local, Protocol, Role, RoleBlock, Send, SetupItem, Step, Verify,
-    linked_hash,
+    Action, Claim, Curve, Local, Protocol, Role, RoleBlock, Send, SetupItem, Step, Template,
+    Verify, linked_hash,
 };
 use crate::secrecy::Audit;
 use crate::span::{Diagnostic, Severity, Span};
@@ -40,6 +42,7 @@ use crate::u256::U256;
 use crate::value::bytes_words;
 use crate::wide::{DEFAULT_INTEGER_BITS, Wide, WideInt};
 
+use family::{Origin, Party};
 use generic::{Argument, Binding, Instance, StructInstance};
 pub(crate) use generic::{NamedInstance, no_arguments};
 use length::Item;
@@ -62,10 +65,11 @@ pub fn check(ast: &ast::Program) -> Result<ir::Program, Vec<Diagnostic>> {
 
 pub(crate) fn check_mixed(
     ast: &ast::Program,
-    protocols: &[Protocol<ast::Stmt, ast::Type>],
+    templates: &[Template],
+    protocols: &[Written],
     max_integer_bits: u64,
 ) -> Result<Mixed, Vec<Diagnostic>> {
-    check_program(ast, None, protocols, max_integer_bits)
+    check_program(ast, None, templates, protocols, max_integer_bits)
 }
 
 pub(crate) fn check_again(
@@ -86,13 +90,15 @@ pub(crate) fn check_again(
 fn check_program(
     ast: &ast::Program,
     field_slots: Option<&[usize]>,
-    protocols: &[Protocol<ast::Stmt, ast::Type>],
+    templates: &[Template],
+    protocols: &[Written],
     max_integer_bits: u64,
 ) -> Result<Mixed, Vec<Diagnostic>> {
     let is_generic = ast.funcs.iter().any(|f| !f.generics.is_empty())
         || ast.structs.iter().any(|s| !s.generics.is_empty())
         || !ast.traits.is_empty()
-        || !ast.impls.is_empty();
+        || !ast.impls.is_empty()
+        || !templates.is_empty();
     if !is_generic {
         return Checker::<u64>::new(ast, field_slots, max_integer_bits).run(protocols);
     }
@@ -100,7 +106,11 @@ fn check_program(
         program: definitions,
         operations,
         ..
-    } = Checker::<NormalForm>::new(ast, field_slots, max_integer_bits).run(protocols)?;
+    } = {
+        let mut checker = Checker::<NormalForm>::new(ast, field_slots, max_integer_bits);
+        checker.templates = templates;
+        checker.run(protocols)?
+    };
     let generic: HashSet<&str> = (ast.funcs.iter().filter(|f| !f.generics.is_empty()))
         .map(|f| f.name.as_str())
         .collect();
@@ -113,6 +123,7 @@ fn check_program(
         return Err(audit.diagnostics);
     }
     let mut checker = Checker::<u64>::new(ast, field_slots, max_integer_bits);
+    checker.templates = templates;
     checker.proven_fields = &definitions.fields;
     checker.operations = operations;
     let mut checked = checker.run(protocols)?;
@@ -126,7 +137,7 @@ pub(crate) fn check_ordered(
     slots: &[usize],
     max_integer_bits: u64,
 ) -> Result<ir::Program, Vec<Diagnostic>> {
-    check_program(ast, Some(slots), &[], max_integer_bits).map(|checked| checked.program)
+    check_program(ast, Some(slots), &[], &[], max_integer_bits).map(|checked| checked.program)
 }
 
 fn unresolved_import(i: &ast::Import) -> Diagnostic {
@@ -205,6 +216,7 @@ fn const_literal<N: Size>(ty: &Type<N>, value: Integer) -> Option<ConstValue> {
     Some(ConstValue::Int(int.word(&value)?, int))
 }
 
+type Written = Protocol<ast::Stmt, ast::Type, ast::Expr>;
 type Typed<N> = Protocol<ir::Stmt<N>, Type<N>>;
 type TypedItem<N> = SetupItem<ir::Stmt<N>, Type<N>>;
 
@@ -237,6 +249,8 @@ struct Scope<N> {
     /// The persistent fields in the outermost frame, which only a `set` changes.
     persistent: HashSet<String>,
     failed: HashSet<String>,
+    /// The imports that no role has made yet.
+    imported: HashSet<String>,
     global: bool,
 }
 
@@ -246,6 +260,7 @@ impl<N> Scope<N> {
             frames: vec![HashMap::new()],
             persistent: HashSet::new(),
             failed: HashSet::new(),
+            imported: HashSet::new(),
             global: false,
         }
     }
@@ -269,6 +284,12 @@ impl<N> Scope<N> {
     }
 
     fn unbound(&self, name: &str, span: Span) -> Diagnostic {
+        if self.imported.contains(name) {
+            let message = format!("a declaration of a role cannot read the import `{name}`");
+            return Diagnostic::error(codes::EFFECT, message, span).with_help(
+                "every role runs its declarations before an import is made; read it in a handler",
+            );
+        }
         let imported = name.contains("::");
         if let Some((role, value)) = name.split_once('.').filter(|_| !imported) {
             return if self.global {
@@ -380,6 +401,9 @@ struct Checker<'a, N> {
     nesting: usize,
     known_instances: &'a [NamedInstance],
     proven_fields: &'a [ir::FieldDef],
+    templates: &'a [Template],
+    /// What the names of roles stand for in the body that is checked.
+    parties: Rc<[Party]>,
 
     fields: Vec<ir::FieldDef>,
     field_ids: HashMap<String, usize>,
@@ -449,6 +473,8 @@ impl<'a, N: Size> Checker<'a, N> {
             nesting: 0,
             known_instances: &[],
             proven_fields: &[],
+            templates: &[],
+            parties: Rc::default(),
             fields: Vec::new(),
             field_ids: HashMap::new(),
             field_ok: Vec::new(),
@@ -469,10 +495,7 @@ impl<'a, N: Size> Checker<'a, N> {
         }
     }
 
-    fn run(
-        mut self,
-        protocols: &[Protocol<ast::Stmt, ast::Type>],
-    ) -> Result<Mixed<N>, Vec<Diagnostic>> {
+    fn run(mut self, protocols: &[Written]) -> Result<Mixed<N>, Vec<Diagnostic>> {
         self.declare_items();
         self.find_groups();
         if self.unsettled {
@@ -492,7 +515,15 @@ impl<'a, N: Size> Checker<'a, N> {
         let mut funcs = self.check_functions();
         self.check_recursion();
         let tests = self.check_tests();
-        let protocols = protocols.iter().map(|p| self.check_protocol(p)).collect();
+        let errors = self.errors.len();
+        self.check_templates();
+        let protocols = if self.errors.len() == errors {
+            (protocols.iter())
+                .filter_map(|p| self.check_protocol(p))
+                .collect()
+        } else {
+            Vec::new()
+        };
         if self.errors.is_empty() {
             funcs.extend(self.check_instances());
             funcs.append(&mut self.supplied_functions);
@@ -2390,11 +2421,21 @@ impl<'a, N: Size> Checker<'a, N> {
         out
     }
 
-    fn check_protocol(&mut self, protocol: &Protocol<ast::Stmt, ast::Type>) -> Typed<N> {
+    /// The typed protocol, or none if its roles do not compose.
+    fn check_protocol(&mut self, protocol: &Written) -> Option<Typed<N>> {
         self.enter_group(&protocol.groups);
         let mut scopes: Vec<Scope<N>> = protocol.roles.iter().map(|_| Scope::new()).collect();
         let mut edges = Vec::new();
-        let setup = self.check_setup(protocol, &mut scopes, &mut edges);
+        let origins = if protocol.event_driven {
+            self.compose(protocol)?
+        } else {
+            Vec::new()
+        };
+        let setup = if protocol.event_driven {
+            vec![self.check_event_setup(protocol, &origins, &mut scopes, &mut edges)]
+        } else {
+            self.check_setup(protocol, &mut scopes, &mut edges)
+        };
         let steps = (protocol.steps.iter())
             .map(|step| {
                 let actions = (step.actions.iter())
@@ -2409,7 +2450,10 @@ impl<'a, N: Size> Checker<'a, N> {
                 }
             })
             .collect();
-        let handlers = self.check_handlers(protocol, &scopes, &mut edges);
+        let handlers = self.check_handlers(protocol, &origins, &scopes, &mut edges);
+        for (origin, scope) in origins.iter().zip(&mut scopes) {
+            Self::forget_index(origin, scope);
+        }
         let reads_every_role = protocol.verifies.iter().any(|v| v.role.is_none())
             || (protocol.goals.iter()).any(|goal| matches!(goal.claim, Claim::Never(_)));
         let mut all_roles = if reads_every_role {
@@ -2438,20 +2482,28 @@ impl<'a, N: Size> Checker<'a, N> {
         let goals = (protocol.goals.iter())
             .filter_map(|goal| self.check_goal(protocol, goal, &scopes, &mut all_roles))
             .collect();
-        Protocol {
+        Some(Protocol {
             name: protocol.name.clone(),
             span: protocol.span,
             groups: protocol.groups.clone(),
             hashes: protocol.hashes.clone(),
-            roles: protocol.roles.clone(),
+            roles: (protocol.roles.iter().enumerate())
+                .map(|(id, role)| Role {
+                    size: origins.get(id).and_then(Origin::size),
+                    index: (origins.get(id).and_then(Origin::index)).map(str::to_string),
+                    ..role.clone()
+                })
+                .collect(),
+            instances: Vec::new(),
             setup,
             steps,
+            event_driven: protocol.event_driven,
             handlers,
             verifies,
             threat: protocol.threat.clone(),
             goals,
             extent: protocol.extent,
-        }
+        })
     }
 
     fn check_action(

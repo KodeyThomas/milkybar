@@ -740,7 +740,7 @@ impl<'a, N: Size> Checker<'a, N> {
         self.function_instance(f, bound, span)
     }
 
-    fn instance_name(&self, item: &str, bound: &[Binding<'_, N>]) -> String {
+    pub(super) fn instance_name(&self, item: &str, bound: &[Binding<'_, N>]) -> String {
         let shown = |b: &Binding<'_, N>| match &b.value {
             Argument::Type(ty) => self.type_str(ty),
             Argument::Const(form) => form.to_string(),
