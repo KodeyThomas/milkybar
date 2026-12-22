@@ -2771,7 +2771,14 @@ an `if`, a `for` or a nested block, `secret`, `public` and `nonce` are `L0460` (
 Draws. `random(T)` is parsed as a draw where it is the complete initializer of a binding,
 unless the module declares a function `random`. In a protocol it is `M0504` in a larger
 initializer, in an assertion and in an
-argument of a call to a declared function, at the site that K1 names. To type the rest of the
+argument of a call to a declared function, at the site that K1 names. A `let` inside an `if`,
+a `for` or a nested block of a step may draw too (E7). The typed program has no statement for
+it: the value of that `let` is a call to a name that no source can spell, which
+`draws::drawn` recognises. `draws::most` gives the largest number of draws that a statement can
+make (H18): it adds along a path, takes the larger branch and multiplies by the iterations of a
+loop. A loop with a draw therefore needs bounds made of literals, constants, lengths of arrays,
+`+`, `-`, `*`, `/`, `%` and casts, and any other bound is `L0206`. A send inside a statement is
+`L0464` (R5). To type the rest of the
 program, the linker binds each such draw to a name that no source can spell, and reports
 `M0504` only if nothing else is wrong, because `secrecy` runs last (O5). The other codes of
 that stage are reported once the draws are in place. Anywhere else a draw
@@ -2831,9 +2838,12 @@ callback on them, so the interpreter and the VM share the order, the counts and 
 limit. It steps through the tuples in place rather than indexing them, since a domain can
 have more inputs than fit an integer. `End::Exhaustive` is reached only by completing the
 last tuple; it is not derived from a count. `Domain::new` refuses an input type without an
-enumeration. `Domain::bounds` gives the first and last value of each input, which a report
-states because a complete run says nothing beyond them. `describe` writes the inputs of a
-case and leaves out each value whose parameter or structure field is labelled `secret` (O3).
+enumeration. A named field runs through its canonical representatives from 0, so a property
+over it checks the laws of an interface for that implementation alone (F5); nothing derives a
+fact about the trait from the result. `Domain::bounds` gives the first and last value of each
+input, which a report states because a complete run says nothing beyond them. `describe`
+writes the inputs of a case and leaves out each value whose parameter or structure field is
+labelled `secret` (O3).
 
 `property::Sampler` makes the inputs of `uniform-v1` (F6-F8) from a byte stream that the
 caller supplies, so this crate needs no generator. Each scalar reads the fewest whole bytes

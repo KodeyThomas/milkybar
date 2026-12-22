@@ -265,6 +265,7 @@ fn render(
                     AssertKind::Decode(m) => ("decode", Some(m)),
                     AssertKind::Encode(m) => ("encode", m),
                     AssertKind::Decrypt => ("decrypt", None),
+                    AssertKind::Draw(_) => return None,
                 };
                 Some(J::Obj(vec![
                     ("tag", t.tag.into()),
