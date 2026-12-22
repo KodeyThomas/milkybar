@@ -290,3 +290,40 @@ fn an_aead_nonce_keeps_holds() {
         );
     }
 }
+
+const PADDED: &str = r#"protocol T { group G = Ristretto255; role Alice {} role Bob { secret x = random(Scalar); } step answer { Bob { secret r = random(Scalar); let d1 = random(Bytes<1>); let d2 = random(Bytes<1>); let w = random(Bytes<32>); let s1 = r + hash_scalar("c", d1 ++ w) * x; let s2 = r + hash_scalar("c", d2 ++ w) * x; } Bob -> Alice: d1; Bob -> Alice: d2; Bob -> Alice: w; reveal Bob -> Alice: s1; reveal Bob -> Alice: s2; } threat { sessions Alice = 1, Bob = 1; network passive; } goal secrecy Bob.x; }"#;
+
+#[test]
+fn one_byte_challenges_padded_with_a_shared_value_are_not_holds() {
+    unknown_at(PADDED, 1057, "Bob.d1", "8 bits");
+    let derived = PADDED.replace(
+        "let w = random(Bytes<32>);",
+        "let w0 = random(Bytes<32>); let w = hash(\"h\", w0);",
+    );
+    unknown_at(&derived, 1057, "Bob.d1", "8 bits");
+}
+
+#[test]
+fn one_byte_challenges_padded_with_a_role_or_received_value_are_not_holds() {
+    let role = PADDED
+        .replace(
+            "role Bob { secret x = random(Scalar); }",
+            "role Bob { secret x = random(Scalar); secret w = random(Bytes<32>); }",
+        )
+        .replace(" let w = random(Bytes<32>);", "");
+    unknown_at(&role, 601, "Bob.d1", "8 bits");
+    let received = PADDED
+        .replace(
+            "step answer {",
+            "step pad { Alice { let w = random(Bytes<32>); } Alice -> Bob: w; } step answer {",
+        )
+        .replace(" let w = random(Bytes<32>);", "")
+        .replace(" Bob -> Alice: w;", "");
+    unknown_at(&received, 601, "Bob.d1", "8 bits");
+}
+
+#[test]
+fn a_one_byte_challenge_padded_with_a_role_value_is_not_holds_across_sessions() {
+    let src = r#"protocol T { group G = Ristretto255; role Alice {} role Bob { secret x = random(Scalar); secret r = random(Scalar); secret w = random(Bytes<32>); } step answer { Bob { let d = random(Bytes<1>); let s = r + hash_scalar("c", d ++ w) * x; } Bob -> Alice: d; Bob -> Alice: w; reveal Bob -> Alice: s; } threat { sessions Alice = 2, Bob = 2; network passive; } goal secrecy Bob.x; }"#;
+    unknown_at(src, 601, "Bob.d", "8 bits");
+}

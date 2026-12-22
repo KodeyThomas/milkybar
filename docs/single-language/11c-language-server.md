@@ -42,7 +42,7 @@ After a change it checks again the roots that loaded the changed file and those 
 | `character` in UTF-8 | 21 | 0 |
 | `character` in UTF-16 | 19 | 0 |
 
-The server selects `utf-8` if the client offers it, because this is the byte offset in the line, and `utf-16` otherwise. It converts only when it reads or writes a message. The protocol also ends a line at a carriage return without a line feed, which L2 does not, so the server counts lines for positions by the protocol's rule.
+The server selects `utf-8` if the client offers it, because this is the byte offset in the line, and `utf-16` otherwise. It converts only when it reads or writes a message. The protocol also ends a line at a carriage return without a line feed. L2 rejects a file with one, and the server places that error by the protocol's rule.
 
 ## Decisions
 
