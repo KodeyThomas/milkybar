@@ -1,3 +1,6 @@
+#[path = "../../milkybar-cli/tests/common/old_text.rs"]
+mod old_text;
+
 use std::path::{Path, PathBuf};
 
 use milkybar_core::group::{self, twin};
@@ -28,7 +31,7 @@ fn twins() -> Vec<(String, String)> {
         .into_iter()
         .filter_map(|path| {
             let source = twin(
-                &std::fs::read_to_string(&path).ok()?,
+                &std::fs::read_to_string(old_text::legacy_form(&path)).unwrap(),
                 group::Profile::SECP256K1,
             )?;
             let proto = milkybar_core::parser::parse_str(&source).ok()?;

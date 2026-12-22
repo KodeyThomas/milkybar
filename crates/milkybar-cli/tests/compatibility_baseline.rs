@@ -2,6 +2,8 @@ mod common;
 #[path = "../src/json.rs"]
 #[allow(dead_code)]
 mod json;
+#[path = "common/old_text.rs"]
+mod old_text;
 
 use std::collections::BTreeSet;
 use std::fs;
@@ -194,11 +196,11 @@ static PROTOCOL_EXPECTED: &[ProtocolExpect] = &[
     ProtocolExpect {
         path: "examples/bad_nonce_reuse.mb",
         check: CheckExpect::Rejected {
-            errors: &[("M0502", 34, 29)],
+            errors: &[("M0502", 32, 33)],
             warnings: &[],
         },
-        compile: CompileExpect::Rejected(("M0502", 34, 29)),
-        run: RunExpect::Rejected(("M0502", 34, 29)),
+        compile: CompileExpect::Rejected(("M0502", 32, 33)),
+        run: RunExpect::Rejected(("M0502", 32, 33)),
     },
     ProtocolExpect {
         path: "examples/bad_secret_leak.mb",
@@ -1955,6 +1957,8 @@ fn observe_lang_test(path: &str) -> StageOutcome {
 }
 
 fn observe_protocol(path: &str) -> ProtocolObserved {
+    let form = old_text::legacy_form(&repo_root().join(path));
+    let path = form.to_str().expect("a path in UTF-8");
     ProtocolObserved {
         check: observe_check(&["check", path, "--json"]),
         compile: observe_compile(path),

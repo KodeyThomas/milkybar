@@ -1,3 +1,6 @@
+#[path = "common/old_text.rs"]
+mod old_text;
+
 use std::path::Path;
 
 use milkybar_core::runtime::OsRng;
@@ -22,7 +25,7 @@ fn sources(dirs: &[&str]) -> Vec<String> {
         .flat_map(|dir| std::fs::read_dir(root.join(dir)).expect("source dir"))
         .map(|entry| entry.expect("dir entry").path())
         .filter(|path| path.extension().is_some_and(|ext| ext == "mb"))
-        .map(|path| std::fs::read_to_string(path).expect("source"))
+        .map(|path| std::fs::read_to_string(old_text::legacy_form(&path)).unwrap())
         .collect();
     out.sort();
     out

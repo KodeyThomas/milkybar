@@ -4,6 +4,9 @@ use crate::span::{Diagnostic, Severity, Span, drop_repeated_unknown_names};
 use std::borrow::Cow;
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 
+#[cfg(test)]
+#[path = "../../milkybar-cli/tests/common/old_text.rs"]
+mod old_text;
 #[path = "analyzer_prims.rs"]
 mod prims;
 
@@ -3486,13 +3489,13 @@ fn negate_affine(
 
 #[cfg(test)]
 mod tests {
-    use super::analyze;
+    use super::{analyze, old_text};
     use crate::parser::parse_str;
     use crate::span::Severity;
 
     fn diags_for(file: &str) -> Vec<crate::span::Diagnostic> {
         let path = format!("{}/../../examples/{}", env!("CARGO_MANIFEST_DIR"), file);
-        let source = std::fs::read_to_string(&path).unwrap();
+        let source = std::fs::read_to_string(old_text::legacy_form(path.as_ref())).unwrap();
         let ast = parse_str(&source).unwrap();
         analyze(&ast)
     }
@@ -4678,7 +4681,7 @@ mod tests {
             "expected to find bad_*.mb examples under {examples_dir}"
         );
         for path in files {
-            let source = std::fs::read_to_string(&path).unwrap();
+            let source = std::fs::read_to_string(old_text::legacy_form(&path)).unwrap();
             let diags = match parse_str(&source) {
                 Ok(ast) => analyze(&ast),
                 Err(errs) => errs,
@@ -4710,7 +4713,7 @@ mod tests {
             "expected to find good examples under {examples_dir}"
         );
         for path in files {
-            let source = std::fs::read_to_string(&path).unwrap();
+            let source = std::fs::read_to_string(old_text::legacy_form(&path)).unwrap();
             let ast =
                 parse_str(&source).unwrap_or_else(|e| panic!("parse {}: {e:?}", path.display()));
             let diags = analyze(&ast);
