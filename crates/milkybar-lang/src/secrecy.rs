@@ -20,6 +20,7 @@ enum Kind {
     Assert,
     Contract,
     Index,
+    Length,
     Slice,
     Dividend,
     Divisor,
@@ -37,7 +38,7 @@ impl Kind {
     fn code(self) -> &'static str {
         match self {
             Self::Branch | Self::Match | Self::Loop | Self::ShortCircuit => codes::SECRET_BRANCH,
-            Self::Index | Self::Slice => codes::SECRET_INDEX,
+            Self::Index | Self::Length | Self::Slice => codes::SECRET_INDEX,
             Self::Dividend | Self::Divisor => codes::SECRET_DIVISION,
             Self::FieldZero => codes::SECRET_FIELD_ZERO,
             Self::Shift | Self::Order => codes::SECRET_SHIFT_OR_ORDER,
@@ -58,6 +59,7 @@ impl Kind {
             Self::Assert => "`assert` condition",
             Self::Contract => "condition of a contract",
             Self::Index => "array or `bytes` index",
+            Self::Length => "length of an indexed `Vec`",
             Self::Slice => "slice bound",
             Self::Dividend => "dividend of `/` or `%`",
             Self::Divisor => "divisor of `/` or `%`",
@@ -81,6 +83,9 @@ impl Kind {
             Self::Contract => "whether the contract holds is visible when contracts are evaluated",
             Self::Index | Self::Slice => {
                 "the bounds check and the memory address depend on the secret"
+            }
+            Self::Length => {
+                "the bounds check depends on the length, which has the label of the `Vec`"
             }
             Self::Dividend => "the host's DIV and MOD take time that depends on the dividend",
             Self::Divisor => "the zero-divisor check is a branch on the secret",
@@ -109,6 +114,9 @@ impl Kind {
             Self::Index | Self::Slice => {
                 "index with a public value, or select every element under masks"
             }
+            Self::Length => {
+                "keep the values in an array, whose length is public, or `declassify` the `Vec`"
+            }
             Self::Dividend | Self::Divisor => "reduce with masked conditional subtractions instead",
             Self::FieldZero => {
                 "use `try_inv`, and `declassify` its `ok` flag if zero has negligible probability"
@@ -131,6 +139,8 @@ impl Kind {
 }
 
 type Pos = (usize, usize);
+
+const NOWHERE: Pos = (0, 0);
 
 fn pos(span: Span) -> Pos {
     (span.start, span.end)
@@ -230,7 +240,7 @@ fn shape<N>(prog: &Program<N>, ty: &Type<N>, t: Tree) -> Tree {
                     })
                     .collect(),
             );
-            if s.is_enum() {
+            if s.has_one_label() {
                 Tree::Leaf(fields.flat())
             } else {
                 fields
@@ -283,7 +293,7 @@ impl Summary {
 
 fn leaves_of<N>(prog: &Program<N>, ty: &Type<N>, leaf: Leaf, out: &mut Vec<Leaf>) -> Tree {
     match ty {
-        Type::Struct(id) if !prog.structs[*id].is_enum() => Tree::Fields(
+        Type::Struct(id) if !prog.structs[*id].has_one_label() => Tree::Fields(
             prog.structs[*id]
                 .fields
                 .iter()
@@ -501,6 +511,9 @@ impl<N: Clone> Cx<'_, N> {
                 let b = self.expr(base);
                 let i = self.expr(index).flat();
                 self.sink(i, Kind::Index, index.span());
+                if self.elem_of_vector(&expr_type(base)).is_some() {
+                    self.sink(b.flat(), Kind::Length, base.span());
+                }
                 b
             }
             Expr::Len { target, .. } => {
@@ -592,6 +605,13 @@ impl<N: Clone> Cx<'_, N> {
         value
     }
 
+    fn elem_of_vector(&self, ty: &Type<N>) -> Option<Type<N>> {
+        let Type::Struct(id) = ty else {
+            return None;
+        };
+        (self.prog.structs[*id].vector()).map(|(elem, _)| elem.clone())
+    }
+
     fn place(&mut self, p: &Place<N>) -> (String, Vec<usize>, Type<N>, bool) {
         match p {
             Place::Local { name } => {
@@ -602,9 +622,16 @@ impl<N: Clone> Cx<'_, N> {
                 let (name, path, ty, public) = self.place(base);
                 let i = self.expr(index).flat();
                 self.sink(i, Kind::Index, index.span());
-                let elem = match ty {
-                    Type::Array(elem, _) => *elem,
-                    _ => Type::U(crate::Bits::B8),
+                let elem = if let Some(elem) = self.elem_of_vector(&ty) {
+                    let held = self.env.get(&name).map_or(0, |t| {
+                        (path.iter()).fold(t.clone(), |t, &i| t.field(i)).flat()
+                    });
+                    self.sink(held, Kind::Length, index.span());
+                    elem
+                } else if let Type::Array(elem, _) = ty {
+                    *elem
+                } else {
+                    Type::U(crate::Bits::B8)
                 };
                 (name, path, elem, public)
             }
@@ -916,6 +943,8 @@ pub(crate) fn audit_only<N: Clone>(
 ) -> Audit {
     let a = Analysis::new(prog, false);
     let mut reports: BTreeMap<Pos, Report> = BTreeMap::new();
+    let mut unplaced = Vec::new();
+    let mut reached_by_call = HashSet::new();
     let mut warnings = Vec::new();
     let mut declassified = Vec::new();
     let all = 0..prog.funcs.len() + prog.tests.len();
@@ -946,11 +975,23 @@ pub(crate) fn audit_only<N: Clone>(
             }
         }
         for r in found {
+            if pos(r.display) == NOWHERE {
+                unplaced.push(r);
+                continue;
+            }
+            if r.site.at == NOWHERE {
+                reached_by_call.insert(r.site.func);
+            }
             let rank = |r: &Report| (r.path.len(), r.site.kind, pos(r.display));
-            match reports.get(&r.site.stmt) {
+            let stmt = if r.site.stmt == NOWHERE {
+                pos(r.display)
+            } else {
+                r.site.stmt
+            };
+            match reports.get(&stmt) {
                 Some(old) if rank(old) <= rank(&r) => {}
                 _ => {
-                    reports.insert(r.site.stmt, r);
+                    reports.insert(stmt, r);
                 }
             }
         }
@@ -965,6 +1006,7 @@ pub(crate) fn audit_only<N: Clone>(
     };
     let mut out: Vec<Diagnostic> = reports
         .into_values()
+        .chain((unplaced.into_iter()).filter(|r| !reached_by_call.contains(&r.site.func)))
         .map(|r| {
             let kind = r.site.kind;
             let sink = Span::new(r.site.at.0, r.site.at.1);
@@ -983,7 +1025,7 @@ pub(crate) fn audit_only<N: Clone>(
                 )
                 .with_note(
                     format!("{} -> the {} in {func}", r.path.join(" -> "), kind.noun()),
-                    Some(sink),
+                    (r.site.at != NOWHERE).then_some(sink),
                 )
             };
             d.with_note(kind.why(), None).with_help(kind.help())

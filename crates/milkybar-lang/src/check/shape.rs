@@ -43,8 +43,7 @@ impl<N: Size> Checker<'_, N> {
                 }
             }
             Expr::Index { base, .. } => match self.shape(base, scope) {
-                Shape::Known(Type::Array(elem, _)) => Shape::Known(*elem),
-                Shape::Known(Type::Bytes) => Shape::Known(Type::U(Bits::B8)),
+                Shape::Known(ty) => self.element(&ty).map_or(Shape::Unknown, Shape::Known),
                 Shape::Array(elem, _) => *elem,
                 _ => Shape::Unknown,
             },

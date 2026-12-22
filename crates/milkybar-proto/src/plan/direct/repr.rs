@@ -29,10 +29,11 @@ pub enum Repr {
     Scalar,
     Point,
     Array(Box<Self>, usize),
-    /// A structure, or an `enum` if it has variants, with the fields of `ir::StructDef`.
+    /// A structure, an `enum` if it has variants or a `Vec`, with the fields of `ir::StructDef`.
     Struct {
         name: String,
         distinct: bool,
+        is_vector: bool,
         variants: Vec<Variant>,
         fields: Vec<(String, Self)>,
     },
@@ -240,7 +241,16 @@ impl Repr {
                         field => Ok((name.clone(), field)),
                     })
                     .collect::<Result<_, String>>()?;
+                if let Some((_, &capacity)) = def.vector()
+                    && u32::try_from(capacity).is_err()
+                {
+                    return Err(format!(
+                        "has a capacity over {}, the most a message can count",
+                        u32::MAX
+                    ));
+                }
                 Self::Struct {
+                    is_vector: def.vector().is_some(),
                     name: def.name.clone(),
                     distinct: def.distinct,
                     variants: def.variants.clone(),
@@ -271,6 +281,27 @@ impl Repr {
 
     fn len(&self) -> usize {
         self.checked_len().expect("bounded when built")
+    }
+
+    fn vector(&self) -> Option<(&Self, usize)> {
+        match self {
+            Self::Struct {
+                is_vector: true,
+                fields,
+                ..
+            } => match &fields[1].1 {
+                Self::Array(elem, capacity) => Some((elem, *capacity)),
+                _ => None,
+            },
+            _ => None,
+        }
+    }
+
+    pub(crate) fn element(&self) -> Option<&Self> {
+        match self {
+            Self::Array(elem, _) => Some(elem),
+            _ => self.vector().map(|(elem, _)| elem),
+        }
     }
 
     pub(super) fn underlying(&self) -> &Self {
@@ -362,6 +393,9 @@ impl Repr {
     }
 
     pub fn encoding(&self) -> Encoding {
+        if let Some((elem, capacity)) = self.vector() {
+            return Encoding::Vector(Box::new(elem.encoding()), capacity);
+        }
         match self {
             Self::Bool => Encoding::Bool,
             Self::Scalar => Encoding::Scalar,
@@ -532,25 +566,37 @@ impl Repr {
             }
             Self::Array(..) => {}
             Self::Struct {
-                variants, fields, ..
+                variants,
+                fields,
+                is_vector,
+                ..
             } => {
                 let part = |name: &String| Place::Field {
                     base: Box::new(to.clone()),
                     field: name.clone(),
                     span: at.0,
                 };
+                let highest = match &fields[..] {
+                    _ if !matches!(from, Source::Message) => None,
+                    [_, (_, Self::Array(_, capacity))] if *is_vector => Some(*capacity),
+                    _ => variants.len().checked_sub(1),
+                };
                 let mut start = 0;
-                for (name, field) in fields {
-                    field.decode(at, from, &offset.after(start), part(name), stmts);
+                for (at_field, (name, field)) in fields.iter().enumerate() {
+                    let offset = offset.after(start);
                     start += field.len();
-                }
-                if matches!(from, Source::Message) && !variants.is_empty() {
-                    let index = value_of(&part(&fields[0].0));
-                    let count = at.int(variants.len(), Bits::B32);
-                    stmts.push(Stmt::Assert {
-                        cond: at.binary(BinOp::Lt, index, count),
+                    let Some(highest) = highest.filter(|_| at_field == 0) else {
+                        field.decode(at, from, &offset, part(name), stmts);
+                        continue;
+                    };
+                    let mut body = vec![at.declare(RAW, field.zero(at))];
+                    field.decode(at, from, &offset, at.place(&[RAW]), &mut body);
+                    body.push(Stmt::Assert {
+                        cond: at.binary(BinOp::Le, at.path(&[RAW]), at.int(highest, Bits::B32)),
                         span: at.0,
                     });
+                    body.push(at.set(part(name), at.path(&[RAW])));
+                    stmts.push(at.block(body));
                 }
             }
         }

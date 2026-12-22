@@ -35,7 +35,8 @@ Each rule belongs to the stage that can first observe it. No new stage is needed
 | H12, staging and atomicity | Role families | Control flow, for sends in branches and loops |
 | H12, queue order and dispatch cost | Scheduling | Role families |
 | H13, sizes and `where` | Role families | Constant generics |
-| H14, option arrays and indexed `set` | Bounded collections | Variants and matching |
+| H14, option arrays | Bounded collections | Variants and matching |
+| H14, indexed `set` | Effects | Persistent fields (R4), bounded collections |
 | E6, E7 and H15 | Effects, then events | See [draws in handlers](05-effects.md#draws-in-handlers) |
 | H16, complete runs and acceptance | Events | Sequential verification entries |
 | H16, incomplete runs | Scheduling | Events |
@@ -45,7 +46,7 @@ Each rule belongs to the stage that can first observe it. No new stage is needed
 | O9, nested event format with the entry limits | Events | — |
 | H18, dispatch and queue bounds | Scheduling | Role families |
 
-The case for each rule is in [C80–C89 and C100](SPEC.md#draft-03-acceptance-cases). C80 and C81 close role families, C83 bounded collections, C84 and C100 effects and C87 scheduling. C88 and C89 are the end-to-end checks and need every stage in the table.
+The case for each rule is in [C80–C89 and C100](SPEC.md#draft-03-acceptance-cases). C80 and C81 close role families, C83 role families and the indexed `set`, C84 and C100 effects and C87 scheduling. C88 and C89 are the end-to-end checks and need every stage in the table.
 
 ## First event fixture
 

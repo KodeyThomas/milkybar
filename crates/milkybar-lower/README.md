@@ -251,6 +251,8 @@ An `enum` is laid out as the structure that represents it (`milkybar-lang`'s REA
 variants. The zeros in the unused payloads make word-by-word equality right. A
 payload that contains `bytes` has no flat layout and is rejected by type.
 
+A `Vec<T, N>` is its length word, then N elements. An index is checked against that word.
+
 `match` copies its subject to a region of its own and compares the first word with
 the variant of each arm but the last, which is the default. A binding is a local at
 its payload's offset in that copy. Each arm leaves one word, the scalar or

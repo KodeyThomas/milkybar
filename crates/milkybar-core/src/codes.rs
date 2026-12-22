@@ -310,7 +310,7 @@ pub const REGISTRY: &[Code] = &[
     Code {
         code: SECRET_INDEX,
         title: "secret index",
-        explanation: "An array or `bytes` index, or a slice bound, depends on a secret, so the memory access pattern leaks it. Scan the whole array and select with a mask.",
+        explanation: "An array or `bytes` index, a slice bound, or a `Vec` that is indexed depends on a secret. The memory access or the bounds check then leaks it. Scan a whole array and select with a mask.",
     },
     Code {
         code: SECRET_DIVISION,

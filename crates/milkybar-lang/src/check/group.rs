@@ -76,10 +76,9 @@ impl<N: Size> Checker<'_, N> {
                 (elements.iter()).any(|element| self.denotes_point(element, scope))
             }
             Expr::ArrayRepeat { element, .. } => self.denotes_point(element, scope),
-            Expr::Local { name, .. } => matches!(
-                scope.lookup(name).map(|info| &info.ty),
-                Some(Type::Array(element, _)) if self.is_point(element)
-            ),
+            Expr::Local { name, .. } => (scope.lookup(name))
+                .and_then(|info| self.element(&info.ty))
+                .is_some_and(|element| self.is_point(&element)),
             _ => false,
         }
     }

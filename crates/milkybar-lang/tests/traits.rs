@@ -1,7 +1,7 @@
 use milkybar_lang::ir::{Expr, Stmt};
 use milkybar_lang::preview::{Caller, Checked, Loaded, check};
 use milkybar_lang::property::{Domain, Sampler};
-use milkybar_lang::{Diagnostic, Span, codes, module, secrecy};
+use milkybar_lang::{Diagnostic, InterpOptions, Outcome, Span, codes, module, run_tests, secrecy};
 
 type Files<'a> = &'a [(&'a str, &'a str)];
 
@@ -840,4 +840,21 @@ field F = M;
 const M: u256 = 17u256;
 fn g() -> u64 { return f(3u256, [0; N]); }";
     accepts(source);
+}
+
+#[test]
+fn a_module_with_an_implementation_keeps_the_bounded_collections() {
+    let source = format!(
+        "{ELEMENT}fn is_empty(xs: Vec<Element, 2>) -> bool {{
+    return match get(xs, 0) {{ Option::None => true, Option::Some(_) => false }};
+}}
+test \"collections\" {{
+    assert is_empty(Vec::empty());
+}}
+"
+    );
+    let checked = accepts(&source);
+    for test in run_tests(&checked.program, &InterpOptions::default()) {
+        assert!(matches!(test.outcome, Outcome::Ok { .. }), "{test:?}");
+    }
 }

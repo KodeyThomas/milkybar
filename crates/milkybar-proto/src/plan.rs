@@ -659,9 +659,9 @@ impl Check<'_> {
             }),
             Place::Index { index, .. } if !expr_type(index).is_unsigned() => None,
             Place::Index { base, .. } => match self.place(reader, base, locals, span)? {
-                Some(Held::Fixed(Repr::Array(elem, _))) => Some(Held::Fixed(*elem)),
+                Some(Held::Fixed(repr)) => repr.element().cloned().map(Held::Fixed),
                 Some(Held::Buffer) => Some(Held::Fixed(Repr::Uint(Bits::B8))),
-                _ => None,
+                None => None,
             },
             Place::Field {
                 base,
@@ -766,6 +766,9 @@ impl Check<'_> {
                     && match expr_type(base) {
                         Type::Array(elem, _) => *elem == *ty,
                         Type::Bytes => *ty == Type::U(Bits::B8),
+                        Type::Struct(id) => (program.structs.get(id))
+                            .and_then(ir::StructDef::vector)
+                            .is_some_and(|(elem, _)| elem == ty),
                         _ => false,
                     }
             }
@@ -843,13 +846,17 @@ impl Check<'_> {
     }
 
     fn callee(&self, name: &str, span: Span) -> Result<&ir::FuncDef, Diagnostic> {
-        let typed = self.checked.program.function(name);
-        let declared = typed.and_then(|f| self.checked.declaration(f));
-        let Some((typed, declared)) = typed.zip(declared) else {
+        let Some(typed) = self.checked.program.function(name) else {
             return invalid(format!("function `{name}` does not exist"), span);
         };
-        if !declared.public && declared.module != self.root {
-            return invalid(format!("function `{name}` is private"), span);
+        match self.checked.declaration(typed) {
+            Some(declared) if !declared.public && declared.module != self.root => {
+                return invalid(format!("function `{name}` is private"), span);
+            }
+            None if !self.checked.is_library(typed) => {
+                return invalid(format!("function `{name}` has no declaration"), span);
+            }
+            _ => {}
         }
         Ok(typed)
     }
