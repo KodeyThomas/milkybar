@@ -266,14 +266,50 @@ fn c113_c114_a_converted_protocol_keeps_its_verification() {
     }
 }
 
+fn accepted_without_goals(path: &str) {
+    let source = std::fs::read_to_string(repo_root().join(path)).expect("example");
+    let (goals, kept): (Vec<_>, Vec<_>) = (source.lines()).partition(|line| {
+        ["goal ", "threat "]
+            .iter()
+            .any(|w| line.trim_start().starts_with(w))
+    });
+    assert!(!goals.is_empty(), "{path}: convert the root instead");
+    accepted(path, &kept.join("\n"));
+}
+
+#[test]
+fn a_converted_protocol_over_hashes_keeps_its_meaning() {
+    for path in [
+        "examples/primitives/hash_commit.mb",
+        "examples/bytes/half_key.mb",
+        "examples/corpus/schnorr_fiat_shamir.mb",
+    ] {
+        accepted_without_goals(path);
+    }
+    let source = r#"protocol Chain {
+        group G = Ristretto255;
+        hash H = sha256;
+        role A { secret x = random(Scalar); public X = x * G; nonce b = random(Bytes<33>); }
+        role B { knows A.X; }
+        step s {
+            A { let c = hash("a\"\\é", x, b); let e = H.hash("e", hash("i", X, 7), 0x01)[0..5]; }
+            A -> B: c, e;
+            B { let k = hash_scalar("k", e, X, c); let same = hash("e", hash("i", X, 7), 0x01)[0..5] == e; }
+            B -> A: k;
+        }
+        verify A { assert k == hash_scalar("k", e, x * G, c); }
+        verify B { assert same; }
+        verify { assert hash("k", A.X) == H.hash("k", B.X); }
+    }"#;
+    accepted("chain.mb", source);
+    let curve = "Secp256k1 encoding sec1_compressed hash sha256;";
+    accepted("chain.mb", &source.replace("Ristretto255;", curve));
+}
+
 #[test]
 fn a_converted_protocol_over_byte_strings_keeps_its_meaning() {
     for path in ["examples/bytes/halves.mb", "examples/bytes/short_nonce.mb"] {
-        let source = std::fs::read_to_string(repo_root().join(path)).expect("example");
-        let (goals, kept): (Vec<_>, Vec<_>) =
-            (source.lines()).partition(|line| line.trim_start().starts_with("goal "));
-        assert!(!goals.is_empty(), "{path}: convert the root instead");
-        accepted(path, &kept.join("\n"));
+        accepted_without_goals(path);
     }
     accepted(
         "frames.mb",
