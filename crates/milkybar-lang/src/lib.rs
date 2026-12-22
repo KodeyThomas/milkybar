@@ -47,6 +47,8 @@ pub const CHECKED: &str = "Checked";
 
 pub(crate) const USIZE: &str = "usize";
 
+pub(crate) const VALUE: &str = "value";
+
 pub fn compile(source: &str) -> Result<ir::Program, Vec<Diagnostic>> {
     compile_root(module::SOURCE, |path| match path {
         module::SOURCE => Some(source.to_string()),

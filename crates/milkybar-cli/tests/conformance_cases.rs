@@ -11,7 +11,7 @@ const PAGE: &str = "10a-conformance.md";
 
 const WITHOUT_A_CONSTRUCT: &str = "Sampling";
 
-const REFUSED: [(&str, &str, &str, &str); 23] = [
+const REFUSED: [(&str, &str, &str, &str); 22] = [
     ("Constant parameters", "fn f", "<const N: usize>", "() {}"),
     (
         "Traits and operators",
@@ -41,7 +41,6 @@ const REFUSED: [(&str, &str, &str, &str); 23] = [
         "import \"std/curve.mb\" as curve;",
         "",
     ),
-    ("Distinct types", "", "type OrderId = distinct u64;", ""),
     (
         "Variants and matching",
         "",

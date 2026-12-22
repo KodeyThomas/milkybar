@@ -241,7 +241,7 @@ fn sampled_words(ty: &Type, structs: &[StructDef]) -> Option<u64> {
     let words = match ty {
         Type::U(_) | Type::I(_) | Type::Bool | Type::Field(_) => 1,
         Type::Array(elem, len) => (sampled_words(elem, structs)?.checked_mul(*len)?).max(1),
-        Type::Struct(id) if !structs[*id].is_checked() => {
+        Type::Struct(id) if !structs[*id].is_checked() && !structs[*id].distinct => {
             (structs[*id].fields.iter()).try_fold(1, |sum, (_, ty)| {
                 let sum = sum + sampled_words(ty, structs)?;
                 (sum <= MAX_INPUT_WORDS).then_some(sum)

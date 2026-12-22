@@ -377,6 +377,7 @@ fn flatten(modules: &[Module]) -> Result<(Program, Vec<usize>, Vec<Diagnostic>),
     let mut out = Program {
         fields: Vec::new(),
         imports: Vec::new(),
+        aliases: Vec::new(),
         structs: Vec::new(),
         consts: Vec::new(),
         funcs: Vec::new(),

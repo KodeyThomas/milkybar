@@ -466,6 +466,44 @@ fn c147_signed_integers_pass_through_all_four_commands() {
     assert_eq!(ws.passes("run o/Drift --unified"), DRIFT);
 }
 
+const TICKETS: &str = "protocol Tickets
+  [issue] Desk -> Guest send first: 0007
+  verify Guest: PASS
+";
+
+#[test]
+fn t2_distinct_types_pass_through_all_four_commands() {
+    let ws = Workspace::new("distinct");
+    let source = "type TicketId = distinct u16;
+type SeatId = distinct u16;
+fn seat(id: SeatId) -> u16 { return id.value; }
+protocol Tickets {
+  role Desk { let first = TicketId(7); secret spare = random(TicketId); }
+  role Guest {}
+  step issue { Desk -> Guest: first; Guest { let seen = seat(SeatId(first.value)); } }
+  verify Guest { assert seen == 7; }
+}
+test \"seats\" { assert seat(SeatId(3)) == 3; }
+";
+    ws.write("tickets.mb", source);
+    let checked = ws.passes("check tickets.mb --unified --all");
+    assert!(checked.ends_with("lower: passed\nverify: passed\n"));
+    let tested = ws.passes("test tickets.mb --unified");
+    assert!(tested.ends_with("1 test(s) passed, 0 failed\n"), "{tested}");
+    assert_eq!(ws.passes("run tickets.mb --unified"), TICKETS);
+    ws.passes("build tickets.mb --unified --out o");
+    assert_eq!(ws.passes("run o/Tickets --unified"), TICKETS);
+
+    ws.write(
+        "wrong.mb",
+        &source.replace("seat(SeatId(3))", "seat(TicketId(3))"),
+    );
+    for command in ["check", "test", "run"] {
+        let stream = ws.stream(&format!("{command} wrong.mb --unified"));
+        assert_eq!(stream.sites(), [("type", "L0204", 10, 28)], "{command}");
+    }
+}
+
 const RAFFLE: &str = "protocol Raffle
   [enter] Player -> Host send fits: 01
   verify Host: PASS

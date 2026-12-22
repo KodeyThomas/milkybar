@@ -27,6 +27,7 @@ Assert what the case expects, on the interpreter and the VM if the program runs.
 | names | [milkybar-lang/tests/preview_resolution.rs](../../crates/milkybar-lang/tests/preview_resolution.rs) |
 | statements | [milkybar-lang/tests/preview_statements.rs](../../crates/milkybar-lang/tests/preview_statements.rs) |
 | fields | [milkybar-lang/tests/preview_fields.rs](../../crates/milkybar-lang/tests/preview_fields.rs) |
+| types | [milkybar-lang/tests/preview_types.rs](../../crates/milkybar-lang/tests/preview_types.rs) |
 | labels | [milkybar-lang/tests/preview_labels.rs](../../crates/milkybar-lang/tests/preview_labels.rs) |
 | builtins | [milkybar-lang/tests/preview_builtins.rs](../../crates/milkybar-lang/tests/preview_builtins.rs) |
 | buffers | [milkybar-lang/tests/preview_buffers.rs](../../crates/milkybar-lang/tests/preview_buffers.rs) |
@@ -52,6 +53,7 @@ Assert what the case expects, on the interpreter and the VM if the program runs.
 | C07 | check `c07_a_skipped_helper_is_type_checked`, check `c07_skipped_rejecting_helper_is_checked_and_not_called`, direct `c07_a_role_skips_or_reaches_an_assertion_in_a_function`, cli `c07_a_skipped_call_does_not_reject` (both engines) | |
 | C08 | direct `c08_a_false_rule_fails_the_test_and_the_verification`, cli `c08_a_false_rule_fails_the_test_and_the_verification_separately`, script | |
 | C09 | direct `c09_an_invalid_boolean_rejects_and_an_absent_one_blocks` | |
+| C11 | types `c11_a_distinct_type_is_not_another_one_with_the_same_storage`, typed `c11_a_received_distinct_value_is_not_another_type` | |
 | C12 | typed `c12_a_constant_overflow_is_an_error_and_a_wrapping_one_is_zero` | |
 | C15 | cli `c15_only_a_complete_enumeration_is_exhaustive` (both engines) | |
 | C16 | cli `c16_a_false_assertion_reports_its_input_and_site` (both engines) | The postcondition in contract mode |
@@ -96,7 +98,6 @@ A case is listed once, at the first thing it needs. The stages are those of the 
 | Polynomials | A10 | C35, C36 |
 | Quotient rings and binary fields | A12 | C70, C76, C79 |
 | Groups and pairings | A13 | C71–C73, C78 |
-| Distinct types | B1 | C11 |
 | Variants and matching | B3 | C41, C91 |
 | State and effects | B5, R1 State | C10, C17, C18, C20–C23, C26, C144, C145 |
 | Handlers | B7 | C14, C24, C40, C84, C100 |
