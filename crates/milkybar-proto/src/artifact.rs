@@ -49,6 +49,23 @@ impl Artifacts {
             .find_map(|set| Some((set, set.entries.iter().find(|m| m.symbol == symbol)?)))
     }
 
+    /// The line of a byte offset in the generated text, or in the sources of roles without one.
+    pub fn place(&self, offset: usize) -> Option<String> {
+        if !self.source.is_empty() {
+            let line = crate::program_line(&self.source, Span::new(offset, offset));
+            let line = Some(line).filter(|&line| line > 0);
+            return line.map(|line| format!("generated line {line}"));
+        }
+        let (start, path, text) = self.sources.file(offset);
+        let at = offset - start;
+        let line = Span::new(at, at).line_col(text).0;
+        Some(if start == 0 {
+            format!("line {line}")
+        } else {
+            format!("line {line} in {path}")
+        })
+    }
+
     pub fn point_wire(&self, raw: &[u8]) -> Result<Vec<u8>, String> {
         let (set, profile) = self
             .point_wire

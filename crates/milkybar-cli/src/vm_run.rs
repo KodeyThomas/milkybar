@@ -216,7 +216,7 @@ pub(crate) fn session(
         faults,
     };
     let run = host.run(&mut RngDraws(rng), &mut net).inspect_err(|u| {
-        match u.line.and_then(|line| g.span_at(line)) {
+        match u.generated_line().and_then(|line| g.span_at(line)) {
             Some(span) => {
                 let d = Diagnostic::error(milkybar_core::codes::VM_STOPPED, u.to_string(), span);
                 eprint!("{}", crate::diag::render(&d, path, source));
