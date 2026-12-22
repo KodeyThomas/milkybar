@@ -373,7 +373,7 @@ fn a_failed_operation_traps() {
 
 #[test]
 fn a_word_outside_the_type_is_not_a_value() {
-    let int = Type::I(Bits::B8).int().unwrap();
+    let int = Type::<u64>::I(Bits::B8).int().unwrap();
     assert!(!int.contains(U256::from_u64(0xff)));
     assert_eq!(int.wrap(U256::from_u64(0xff)), U256::MAX);
 }

@@ -6,11 +6,12 @@ use std::collections::{HashMap, HashSet};
 
 use crate::ast::{self, BinOp, UnOp};
 use crate::codes;
+use crate::constant::Size;
 use crate::field;
 use crate::int::IntType;
 use crate::ir::{self, Builtin, ConstValue, FieldFn, IntFn};
 use crate::pretty::binop_str;
-use crate::preview::{Action, Local, Protocol, RoleBlock, Send, Step, Verify};
+use crate::preview::{Action, Local, Protocol, RoleBlock, Send, SetupItem, Step, Verify};
 use crate::span::{Diagnostic, Span};
 use crate::types::{Bits, Label, Type};
 use crate::u256::U256;
@@ -44,7 +45,7 @@ pub(crate) fn check_mixed(
     ast: &ast::Program,
     protocols: &[Protocol<ast::Stmt, ast::Type>],
 ) -> Result<(ir::Program, Vec<Protocol>), Vec<Diagnostic>> {
-    Checker::new(ast, None).run(protocols)
+    Checker::<u64>::new(ast, None).run(protocols)
 }
 
 pub(crate) fn check_ordered(
@@ -54,7 +55,7 @@ pub(crate) fn check_ordered(
     if !ast.imports.is_empty() {
         return Err(ast.imports.iter().map(unresolved_import).collect());
     }
-    let (program, _) = Checker::new(ast, Some(slots)).run(&[])?;
+    let (program, _) = Checker::<u64>::new(ast, Some(slots)).run(&[])?;
     Ok(program)
 }
 
@@ -76,7 +77,7 @@ fn const_words(v: &ConstValue) -> u64 {
     }
 }
 
-fn const_int_type(v: &ConstValue) -> Option<Type> {
+fn const_int_type<N>(v: &ConstValue) -> Option<Type<N>> {
     match v {
         ConstValue::Int(_, int) => Some((*int).into()),
         ConstValue::Field(_, id) => Some(Type::Field(*id)),
@@ -84,19 +85,30 @@ fn const_int_type(v: &ConstValue) -> Option<Type> {
     }
 }
 
+type Typed<N> = Protocol<ir::Stmt<N>, Type<N>>;
+type TypedItem<N> = SetupItem<ir::Stmt<N>, Type<N>>;
+type Outcome<N> = Result<(ir::Program<N>, Vec<Typed<N>>), Vec<Diagnostic>>;
+
 #[derive(Debug, Clone)]
-struct LocalInfo {
-    ty: Type,
+struct LocalInfo<N> {
+    ty: Type<N>,
     mutable: bool,
 }
 
-#[derive(Debug, Clone, Default)]
-struct Scope {
-    frames: Vec<HashMap<String, LocalInfo>>,
+#[derive(Debug, Clone)]
+struct Scope<N> {
+    frames: Vec<HashMap<String, LocalInfo<N>>>,
     failed: HashSet<String>,
 }
 
-impl Scope {
+impl<N> Scope<N> {
+    fn new() -> Self {
+        Self {
+            frames: vec![HashMap::new()],
+            failed: HashSet::new(),
+        }
+    }
+
     fn push(&mut self) {
         self.frames.push(HashMap::new());
     }
@@ -105,7 +117,7 @@ impl Scope {
         self.frames.pop();
     }
 
-    fn declare(&mut self, name: &str, info: LocalInfo) -> bool {
+    fn declare(&mut self, name: &str, info: LocalInfo<N>) -> bool {
         if let Some(top) = self.frames.last_mut() {
             if top.contains_key(name) {
                 return false;
@@ -120,39 +132,39 @@ impl Scope {
         }
     }
 
-    fn lookup(&self, name: &str) -> Option<&LocalInfo> {
+    fn lookup(&self, name: &str) -> Option<&LocalInfo<N>> {
         self.frames.iter().rev().find_map(|f| f.get(name))
     }
 }
 
-struct ExprFlow<'s> {
-    scope: &'s Scope,
+struct ExprFlow<'s, N> {
+    scope: &'s Scope<N>,
     edges: &'s mut Vec<String>,
 }
 
-struct Checker<'a> {
+struct Checker<'a, N> {
     ast: &'a ast::Program,
     field_slots: Option<&'a [usize]>,
     errors: Vec<Diagnostic>,
     warnings: Vec<Diagnostic>,
 
-    structs: Vec<ir::StructDef>,
+    structs: Vec<ir::StructDef<N>>,
     struct_ids: HashMap<String, usize>,
     struct_decls: Vec<&'a ast::StructDef>,
-    checked: Vec<(Type, usize)>,
+    checked: Vec<(Type<N>, usize)>,
 
     fields: Vec<ir::FieldDef>,
     field_ids: HashMap<String, usize>,
     field_ok: Vec<bool>,
 
-    consts: Vec<ir::ConstDef>,
+    consts: Vec<ir::ConstDef<N>>,
     const_ids: HashMap<String, usize>,
     visible_consts: usize,
 
     settled: HashSet<Item>,
     unsettled: bool,
 
-    fn_sigs: HashMap<String, (Vec<Type>, Type)>,
+    fn_sigs: HashMap<String, (Vec<Type<N>>, Type<N>)>,
     fn_labels: HashMap<String, ir::Labels>,
     fn_spans: HashMap<String, Span>,
     fn_bodies: HashMap<String, (Vec<ast::Param>, ast::Type, &'a ast::Block)>,
@@ -164,7 +176,7 @@ struct Checker<'a> {
     const_budget_words: u64,
 }
 
-impl<'a> Checker<'a> {
+impl<'a, N: Size> Checker<'a, N> {
     fn new(ast: &'a ast::Program, field_slots: Option<&'a [usize]>) -> Self {
         Self {
             ast,
@@ -193,10 +205,7 @@ impl<'a> Checker<'a> {
         }
     }
 
-    fn run(
-        mut self,
-        protocols: &[Protocol<ast::Stmt, ast::Type>],
-    ) -> Result<(ir::Program, Vec<Protocol>), Vec<Diagnostic>> {
+    fn run(mut self, protocols: &[Protocol<ast::Stmt, ast::Type>]) -> Outcome<N> {
         self.declare_items();
         if self.unsettled {
             return Err(self.errors);
@@ -402,7 +411,7 @@ impl<'a> Checker<'a> {
         self.struct_ids.contains_key(name) || self.field_ids.contains_key(name)
     }
 
-    fn resolve_type(&mut self, t: &ast::Type, span: Span) -> Option<Type> {
+    fn resolve_type(&mut self, t: &ast::Type, span: Span) -> Option<Type<N>> {
         match t {
             ast::Type::U(b) => Some(Type::U(*b)),
             ast::Type::I(b) => Some(Type::I(*b)),
@@ -443,7 +452,7 @@ impl<'a> Checker<'a> {
         }
     }
 
-    fn resolve_declared(&mut self, t: &ast::Type, span: Span) -> Option<(Type, Option<Label>)> {
+    fn resolve_declared(&mut self, t: &ast::Type, span: Span) -> Option<(Type<N>, Option<Label>)> {
         let mut label = None;
         let bare = self.unqualified(t, span, &mut label);
         Some((self.resolve_type(&bare, span)?, label))
@@ -476,7 +485,7 @@ impl<'a> Checker<'a> {
         );
     }
 
-    fn checked_type(&mut self, inner: Type) -> Type {
+    fn checked_type(&mut self, inner: Type<N>) -> Type<N> {
         if let Some((_, id)) = self.checked.iter().find(|(t, _)| *t == inner) {
             return Type::Struct(*id);
         }
@@ -490,7 +499,7 @@ impl<'a> Checker<'a> {
         Type::Struct(id)
     }
 
-    fn type_str(&self, t: &Type) -> String {
+    fn type_str(&self, t: &Type<N>) -> String {
         match t {
             Type::Struct(id) => self.structs[*id].name.clone(),
             Type::Field(id) => self.fields[*id].name.clone(),
@@ -499,7 +508,7 @@ impl<'a> Checker<'a> {
         }
     }
 
-    fn type_mismatch(&mut self, expected: &Type, actual: &Type, span: Span) {
+    fn type_mismatch(&mut self, expected: &Type<N>, actual: &Type<N>, span: Span) {
         if expected.is_field() || actual.is_field() {
             return self.field_mismatch(expected, actual, span);
         }
@@ -514,7 +523,7 @@ impl<'a> Checker<'a> {
         ));
     }
 
-    fn field_mismatch(&mut self, expected: &Type, actual: &Type, span: Span) {
+    fn field_mismatch(&mut self, expected: &Type<N>, actual: &Type<N>, span: Span) {
         let (e, a) = (self.type_str(expected), self.type_str(actual));
         let help = match (expected, actual) {
             (Type::Field(_), Type::Field(_)) => {
@@ -544,7 +553,7 @@ impl<'a> Checker<'a> {
         );
     }
 
-    fn signed_operator(&mut self, operator: &str, ty: &Type, span: Span) {
+    fn signed_operator(&mut self, operator: &str, ty: &Type<N>, span: Span) {
         self.errors.push(
             Diagnostic::error(
                 codes::TYPE_MISMATCH,
@@ -557,7 +566,7 @@ impl<'a> Checker<'a> {
         );
     }
 
-    fn check_operand(&mut self, op: BinOp, ty: &Type, span: Span) -> Option<()> {
+    fn check_operand(&mut self, op: BinOp, ty: &Type<N>, span: Span) -> Option<()> {
         if ty.is_field() && !is_field_op(op) {
             self.field_operator(&format!("`{}`", binop_str(op)), span);
             return None;
@@ -759,10 +768,10 @@ impl<'a> Checker<'a> {
         &mut self,
         a: &ast::Expr,
         b: &ast::Expr,
-        expected: &Option<Type>,
-        scope: &Scope,
+        expected: &Option<Type<N>>,
+        scope: &Scope<N>,
         edges: &mut Vec<String>,
-    ) -> Option<(ir::Expr, ir::Expr)> {
+    ) -> Option<(ir::Expr<N>, ir::Expr<N>)> {
         if is_untyped_int_literal(a) && !is_untyped_int_literal(b) {
             let y = self.check_expr(b, None, scope, edges)?;
             let x = self.check_expr(a, Some(ir::expr_type(&y)), scope, edges)?;
@@ -773,7 +782,7 @@ impl<'a> Checker<'a> {
         Some((x, y))
     }
 
-    fn field_result(&mut self, id: usize, f: FieldFn) -> Type {
+    fn field_result(&mut self, id: usize, f: FieldFn) -> Type<N> {
         let output = f.output(id, field::byte_len(self.fields[id].modulus));
         if f.is_fallible() {
             self.checked_type(output)
@@ -787,9 +796,9 @@ impl<'a> Checker<'a> {
         b: Resolved,
         args: &[ast::Expr],
         span: Span,
-        expected: Option<Type>,
-        flow: ExprFlow<'_>,
-    ) -> Option<ir::Expr> {
+        expected: Option<Type<N>>,
+        flow: ExprFlow<'_, N>,
+    ) -> Option<ir::Expr<N>> {
         let (scope, edges) = (flow.scope, flow.edges);
         let arity = |this: &mut Self, name: &str, n: usize| {
             if args.len() == n {
@@ -957,7 +966,7 @@ impl<'a> Checker<'a> {
     fn validate_const(
         &mut self,
         v: ConstValue,
-        ty: &Type,
+        ty: &Type<N>,
         name: &str,
         span: Span,
     ) -> Option<ConstValue> {
@@ -994,7 +1003,7 @@ impl<'a> Checker<'a> {
             | (ConstValue::Bytes(_), Type::Bytes)
             | (ConstValue::Unit, Type::Unit) => Some(v),
             (ConstValue::Array(items), Type::Array(elem, n)) => {
-                if items.len() as u64 != *n {
+                if n.known() != Some(items.len() as u64) {
                     self.const_mismatch(name, ty, span);
                     return None;
                 }
@@ -1009,7 +1018,7 @@ impl<'a> Checker<'a> {
                     self.const_mismatch(name, ty, span);
                     return None;
                 }
-                let field_types: Vec<Type> = self.structs[*id]
+                let field_types: Vec<Type<N>> = self.structs[*id]
                     .fields
                     .iter()
                     .map(|(_, t)| t.clone())
@@ -1027,7 +1036,7 @@ impl<'a> Checker<'a> {
         }
     }
 
-    fn const_mismatch(&mut self, name: &str, ty: &Type, span: Span) {
+    fn const_mismatch(&mut self, name: &str, ty: &Type<N>, span: Span) {
         self.errors.push(Diagnostic::error(
             codes::TYPE_MISMATCH,
             format!(
@@ -1038,7 +1047,7 @@ impl<'a> Checker<'a> {
         ));
     }
 
-    fn eval_const(&mut self, e: &ast::Expr, expected: Option<&Type>) -> Option<ConstValue> {
+    fn eval_const(&mut self, e: &ast::Expr, expected: Option<&Type<N>>) -> Option<ConstValue> {
         if let Some((magnitude, int)) = negated_literal(e, expected) {
             let word = self.int_literal(int, true, magnitude, e.span())?;
             self.charge_const_size(1, e.span())?;
@@ -1236,7 +1245,7 @@ impl<'a> Checker<'a> {
                     Some(Type::Array(elem, _)) => Some((**elem).clone()),
                     _ => None,
                 };
-                let count = self.length(count)?;
+                let count = self.length(count)?.known()?;
                 let v = self.eval_const(element, elem_expected.as_ref())?;
                 let words = const_words(&v)
                     .checked_mul(count)
@@ -1586,7 +1595,7 @@ impl<'a> Checker<'a> {
         folded
     }
 
-    fn annotate_bounds(&mut self, params: &[(String, Type)], body: &mut ir::Block) {
+    fn annotate_bounds(&mut self, params: &[(String, Type<N>)], body: &mut ir::Block<N>) {
         for span in crate::bounds::annotate(&self.consts, params, body) {
             self.warnings.push(
                 Diagnostic::warning(
@@ -1599,14 +1608,13 @@ impl<'a> Checker<'a> {
         }
     }
 
-    fn check_functions(&mut self) -> Vec<ir::FuncDef> {
+    fn check_functions(&mut self) -> Vec<ir::FuncDef<N>> {
         let mut out = Vec::new();
         for f in &self.ast.funcs {
             let Some((param_types, ret)) = self.fn_sigs.get(&f.name).cloned() else {
                 continue;
             };
-            let mut scope = Scope::default();
-            scope.push();
+            let mut scope = Scope::new();
             for (p, t) in f.params.iter().zip(&param_types) {
                 if !scope.declare(
                     &p.name,
@@ -1666,11 +1674,10 @@ impl<'a> Checker<'a> {
         });
     }
 
-    fn check_tests(&mut self) -> Vec<ir::TestDef> {
+    fn check_tests(&mut self) -> Vec<ir::TestDef<N>> {
         let mut out = Vec::new();
         for t in &self.ast.tests {
-            let mut scope = Scope::default();
-            scope.push();
+            let mut scope = Scope::new();
             let mut edges = Vec::new();
             let errors = self.errors.len();
             let mut body = self.check_block(&t.body, &Type::Unit, &mut scope, &mut edges);
@@ -1685,14 +1692,8 @@ impl<'a> Checker<'a> {
         out
     }
 
-    fn check_protocol(&mut self, protocol: &Protocol<ast::Stmt, ast::Type>) -> Protocol {
-        let mut scopes: Vec<Scope> = (protocol.roles.iter())
-            .map(|_| {
-                let mut scope = Scope::default();
-                scope.push();
-                scope
-            })
-            .collect();
+    fn check_protocol(&mut self, protocol: &Protocol<ast::Stmt, ast::Type>) -> Typed<N> {
+        let mut scopes: Vec<Scope<N>> = protocol.roles.iter().map(|_| Scope::new()).collect();
         let mut edges = Vec::new();
         let setup = self.check_setup(protocol, &mut scopes, &mut edges);
         let steps = (protocol.steps.iter())
@@ -1730,9 +1731,9 @@ impl<'a> Checker<'a> {
     fn check_action(
         &mut self,
         action: &Action<ast::Stmt, ast::Type>,
-        scopes: &mut [Scope],
+        scopes: &mut [Scope<N>],
         edges: &mut Vec<String>,
-    ) -> Option<Action> {
+    ) -> Option<Action<ir::Stmt<N>, Type<N>>> {
         match action {
             Action::Block(block) => {
                 let scope = &mut scopes[block.role.id];
@@ -1786,10 +1787,10 @@ impl<'a> Checker<'a> {
     fn check_block(
         &mut self,
         block: &ast::Block,
-        ret_ty: &Type,
-        scope: &mut Scope,
+        ret_ty: &Type<N>,
+        scope: &mut Scope<N>,
         edges: &mut Vec<String>,
-    ) -> ir::Block {
+    ) -> ir::Block<N> {
         scope.push();
         let mut stmts = Vec::new();
         for s in &block.stmts {
@@ -1807,10 +1808,10 @@ impl<'a> Checker<'a> {
     fn check_stmt(
         &mut self,
         stmt: &ast::Stmt,
-        ret_ty: &Type,
-        scope: &mut Scope,
+        ret_ty: &Type<N>,
+        scope: &mut Scope<N>,
         edges: &mut Vec<String>,
-    ) -> Option<ir::Stmt> {
+    ) -> Option<ir::Stmt<N>> {
         match stmt {
             ast::Stmt::Let {
                 name,
@@ -2000,9 +2001,9 @@ impl<'a> Checker<'a> {
     fn check_place(
         &mut self,
         place: &ast::Place,
-        scope: &Scope,
+        scope: &Scope<N>,
         edges: &mut Vec<String>,
-    ) -> Option<(ir::Place, Type)> {
+    ) -> Option<(ir::Place<N>, Type<N>)> {
         match place {
             ast::Place::Local { name, span } => {
                 let Some(info) = scope.lookup(name) else {
@@ -2093,10 +2094,10 @@ impl<'a> Checker<'a> {
     fn check_expr(
         &mut self,
         e: &ast::Expr,
-        expected: Option<Type>,
-        scope: &Scope,
+        expected: Option<Type<N>>,
+        scope: &Scope<N>,
         edges: &mut Vec<String>,
-    ) -> Option<ir::Expr> {
+    ) -> Option<ir::Expr<N>> {
         let negated = negated_literal(e, expected.as_ref());
         let node = match e {
             ast::Expr::Unary { span, .. } if negated.is_some() => {
@@ -2447,7 +2448,7 @@ impl<'a> Checker<'a> {
             }
             ast::Expr::ArrayLit { elements, span } => {
                 if let Some(Type::Array(elem, n)) = &expected {
-                    if elements.len() as u64 != *n {
+                    if n.known() != Some(elements.len() as u64) {
                         self.errors.push(Diagnostic::error(
                             codes::TYPE_MISMATCH,
                             format!(
@@ -2465,7 +2466,7 @@ impl<'a> Checker<'a> {
                     ir::Expr::ArrayLit {
                         elements: checked,
                         elem_ty: (**elem).clone(),
-                        len: *n,
+                        len: n.clone(),
                         span: *span,
                     }
                 } else {
@@ -2482,7 +2483,7 @@ impl<'a> Checker<'a> {
                     for el in &elements[1..] {
                         checked.push(self.check_expr(el, Some(et.clone()), scope, edges)?);
                     }
-                    let len = elements.len() as u64;
+                    let len = (elements.len() as u64).into();
                     ir::Expr::ArrayLit {
                         elements: checked,
                         elem_ty: et,
@@ -2567,9 +2568,9 @@ impl<'a> Checker<'a> {
         &mut self,
         value: U256,
         suffix: Option<IntType>,
-        expected: Option<Type>,
+        expected: Option<Type<N>>,
         span: Span,
-    ) -> Option<ir::Expr> {
+    ) -> Option<ir::Expr<N>> {
         if let (None, Some(Type::Field(id))) = (suffix, &expected) {
             self.field_literal(value, *id, span)?;
             return Some(ir::Expr::Int {
@@ -2586,10 +2587,11 @@ impl<'a> Checker<'a> {
         })
     }
 
-    fn check_const_index(&mut self, index: &ir::Expr, base: &Type) {
+    fn check_const_index(&mut self, index: &ir::Expr<N>, base: &Type<N>) {
         if let Type::Array(_, n) = base
+            && let Some(n) = n.known()
             && let Some(i) = ir::const_int(&self.consts, index)
-            && i >= U256::from_u64(*n)
+            && i >= U256::from_u64(n)
         {
             self.errors.push(Diagnostic::error(
                 codes::OUT_OF_RANGE,
@@ -2599,7 +2601,7 @@ impl<'a> Checker<'a> {
         }
     }
 
-    fn check_const_shift(&mut self, amount: &ir::Expr, ty: &Type) {
+    fn check_const_shift(&mut self, amount: &ir::Expr<N>, ty: &Type<N>) {
         if let Some(int) = ty.int()
             && let Some(k) = ir::const_int(&self.consts, amount)
             && k.shift_amount() >= int.width()
@@ -2621,9 +2623,9 @@ impl<'a> Checker<'a> {
         lhs: &ast::Expr,
         rhs: &ast::Expr,
         span: Span,
-        expected: Option<Type>,
-        flow: ExprFlow<'_>,
-    ) -> Option<ir::Expr> {
+        expected: Option<Type<N>>,
+        flow: ExprFlow<'_, N>,
+    ) -> Option<ir::Expr<N>> {
         let scope = flow.scope;
         let edges = flow.edges;
         match op {
@@ -2920,11 +2922,11 @@ fn is_untyped_int_literal(e: &ast::Expr) -> bool {
     }
 }
 
-fn literal_type(suffix: Option<IntType>, expected: Option<&Type>) -> IntType {
+fn literal_type<N>(suffix: Option<IntType>, expected: Option<&Type<N>>) -> IntType {
     (suffix.or_else(|| expected?.int())).unwrap_or(IntType::unsigned(Bits::B64))
 }
 
-fn negated_literal(e: &ast::Expr, expected: Option<&Type>) -> Option<(U256, IntType)> {
+fn negated_literal<N>(e: &ast::Expr, expected: Option<&Type<N>>) -> Option<(U256, IntType)> {
     let ast::Expr::Unary {
         op: UnOp::Neg,
         operand,
@@ -2951,7 +2953,7 @@ fn size_value(n: u64) -> ConstValue {
     ConstValue::Int(U256::from_u64(n), IntType::unsigned(Bits::B64))
 }
 
-fn literal_width(e: &ast::Expr, expected: &Option<Type>) -> Option<Type> {
+fn literal_width<N: Clone>(e: &ast::Expr, expected: &Option<Type<N>>) -> Option<Type<N>> {
     fn literals_only(e: &ast::Expr) -> bool {
         match e {
             ast::Expr::Int { ty, .. } => ty.is_none(),
@@ -2965,7 +2967,7 @@ fn literal_width(e: &ast::Expr, expected: &Option<Type>) -> Option<Type> {
         .filter(|t| is_numeric(t) && literals_only(e))
 }
 
-fn is_numeric(t: &Type) -> bool {
+fn is_numeric<N>(t: &Type<N>) -> bool {
     t.is_int() || t.is_field()
 }
 
@@ -2973,11 +2975,11 @@ fn is_field_op(op: BinOp) -> bool {
     matches!(op, BinOp::Add | BinOp::Sub | BinOp::Mul | BinOp::Div)
 }
 
-fn block_returns(b: &ir::Block) -> bool {
+fn block_returns<N>(b: &ir::Block<N>) -> bool {
     b.stmts.iter().any(stmt_returns)
 }
 
-fn stmt_returns(s: &ir::Stmt) -> bool {
+fn stmt_returns<N>(s: &ir::Stmt<N>) -> bool {
     match s {
         ir::Stmt::Return { .. } => true,
         ir::Stmt::If { then, els, .. } => {

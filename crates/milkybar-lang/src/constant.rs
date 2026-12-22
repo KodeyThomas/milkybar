@@ -209,6 +209,17 @@ impl NormalForm {
     }
 }
 
+/// The length of an array: a number, or an expression while its parameters are unknown.
+pub trait Size: Clone + Eq + fmt::Display + From<u64> {
+    fn known(&self) -> Option<u64>;
+}
+
+impl Size for u64 {
+    fn known(&self) -> Option<u64> {
+        Some(*self)
+    }
+}
+
 struct Operand<'a>(&'a NormalForm);
 
 impl fmt::Display for Operand<'_> {

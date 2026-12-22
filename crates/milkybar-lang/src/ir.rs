@@ -7,29 +7,29 @@ pub use crate::ast::{BinOp, UnOp};
 pub use crate::types::{ByteOrder, FieldDef, Label, StructDef, Type};
 
 #[derive(Debug, Clone)]
-pub struct Program {
+pub struct Program<N = u64> {
     pub fields: Vec<FieldDef>,
-    pub structs: Vec<StructDef>,
-    pub consts: Vec<ConstDef>,
-    pub funcs: Vec<FuncDef>,
-    pub tests: Vec<TestDef>,
+    pub structs: Vec<StructDef<N>>,
+    pub consts: Vec<ConstDef<N>>,
+    pub funcs: Vec<FuncDef<N>>,
+    pub tests: Vec<TestDef<N>>,
     pub warnings: Vec<Diagnostic>,
 }
 
-impl Program {
-    pub fn function(&self, name: &str) -> Option<&FuncDef> {
+impl<N> Program<N> {
+    pub fn function(&self, name: &str) -> Option<&FuncDef<N>> {
         self.funcs.iter().find(|f| f.name == name)
     }
 
-    pub fn const_by_name(&self, name: &str) -> Option<&ConstDef> {
+    pub fn const_by_name(&self, name: &str) -> Option<&ConstDef<N>> {
         self.consts.iter().find(|c| c.name == name)
     }
 }
 
 #[derive(Debug, Clone)]
-pub struct ConstDef {
+pub struct ConstDef<N = u64> {
     pub name: String,
-    pub ty: Type,
+    pub ty: Type<N>,
     pub value: ConstValue,
     pub span: Span,
 }
@@ -45,7 +45,7 @@ pub enum ConstValue {
     Field(U256, usize),
 }
 
-pub fn const_int(consts: &[ConstDef], e: &Expr) -> Option<U256> {
+pub fn const_int<N>(consts: &[ConstDef<N>], e: &Expr<N>) -> Option<U256> {
     match e {
         Expr::Int { value, .. } => Some(*value),
         Expr::Const { name, .. } => match consts.iter().find(|c| &c.name == name)?.value {
@@ -70,12 +70,12 @@ impl Bound {
 }
 
 #[derive(Debug, Clone)]
-pub struct FuncDef {
+pub struct FuncDef<N = u64> {
     pub name: String,
-    pub params: Vec<(String, Type)>,
-    pub ret: Type,
+    pub params: Vec<(String, Type<N>)>,
+    pub ret: Type<N>,
     pub labels: Labels,
-    pub body: Block,
+    pub body: Block<N>,
     pub span: Span,
 }
 
@@ -86,60 +86,60 @@ pub struct Labels {
 }
 
 #[derive(Debug, Clone)]
-pub struct TestDef {
+pub struct TestDef<N = u64> {
     pub name: String,
-    pub body: Block,
+    pub body: Block<N>,
     pub span: Span,
 }
 
 #[derive(Debug, Clone)]
-pub struct Block {
-    pub stmts: Vec<Stmt>,
+pub struct Block<N = u64> {
+    pub stmts: Vec<Stmt<N>>,
     pub span: Span,
 }
 
 #[derive(Debug, Clone)]
-pub enum Stmt {
+pub enum Stmt<N = u64> {
     Let {
         name: String,
         mutable: bool,
-        ty: Type,
+        ty: Type<N>,
         label: Option<Label>,
-        value: Expr,
+        value: Expr<N>,
         span: Span,
     },
     Assign {
-        place: Place,
-        value: Expr,
+        place: Place<N>,
+        value: Expr<N>,
         span: Span,
     },
-    Call(Expr),
-    Block(Block),
+    Call(Expr<N>),
+    Block(Block<N>),
     If {
-        cond: Expr,
-        then: Block,
+        cond: Expr<N>,
+        then: Block<N>,
         els: Option<Box<Self>>,
         span: Span,
     },
     For {
         var: String,
-        ty: Type,
-        start: Expr,
-        end: Expr,
-        body: Block,
+        ty: Type<N>,
+        start: Expr<N>,
+        end: Expr<N>,
+        body: Block<N>,
         span: Span,
     },
     Return {
-        value: Option<Expr>,
+        value: Option<Expr<N>>,
         span: Span,
     },
     Assert {
-        cond: Expr,
+        cond: Expr<N>,
         span: Span,
     },
 }
 
-impl Stmt {
+impl<N> Stmt<N> {
     pub fn span(&self) -> Span {
         match self {
             Self::Let { span, .. }
@@ -155,13 +155,13 @@ impl Stmt {
 }
 
 #[derive(Debug, Clone)]
-pub enum Place {
+pub enum Place<N = u64> {
     Local {
         name: String,
     },
     Index {
         base: Box<Self>,
-        index: Expr,
+        index: Expr<N>,
     },
     Field {
         base: Box<Self>,
@@ -171,10 +171,10 @@ pub enum Place {
 }
 
 #[derive(Debug, Clone)]
-pub enum Expr {
+pub enum Expr<N = u64> {
     Int {
         value: U256,
-        ty: Type,
+        ty: Type<N>,
         span: Span,
     },
     Bool {
@@ -190,45 +190,45 @@ pub enum Expr {
     },
     Local {
         name: String,
-        ty: Type,
+        ty: Type<N>,
         span: Span,
     },
     Const {
         name: String,
-        ty: Type,
+        ty: Type<N>,
         span: Span,
     },
     Unary {
         op: UnOp,
         operand: Box<Self>,
-        ty: Type,
+        ty: Type<N>,
         span: Span,
     },
     Binary {
         op: BinOp,
         lhs: Box<Self>,
         rhs: Box<Self>,
-        ty: Type,
+        ty: Type<N>,
         bound: Bound,
         span: Span,
     },
     Call {
         name: String,
         args: Vec<Self>,
-        ret: Type,
+        ret: Type<N>,
         span: Span,
     },
     Field {
         base: Box<Self>,
         field: usize,
         field_name: String,
-        ty: Type,
+        ty: Type<N>,
         span: Span,
     },
     Index {
         base: Box<Self>,
         index: Box<Self>,
-        ty: Type,
+        ty: Type<N>,
         span: Span,
     },
     Len {
@@ -237,7 +237,7 @@ pub enum Expr {
     },
     Cast {
         value: Box<Self>,
-        ty: Type,
+        ty: Type<N>,
         bound: Bound,
         span: Span,
     },
@@ -249,14 +249,14 @@ pub enum Expr {
     },
     ArrayLit {
         elements: Vec<Self>,
-        elem_ty: Type,
-        len: u64,
+        elem_ty: Type<N>,
+        len: N,
         span: Span,
     },
     ArrayRepeat {
         element: Box<Self>,
-        count: u64,
-        elem_ty: Type,
+        count: N,
+        elem_ty: Type<N>,
         span: Span,
     },
     Slice {
@@ -273,7 +273,7 @@ pub enum Expr {
     Builtin {
         builtin: Builtin,
         args: Vec<Self>,
-        ty: Type,
+        ty: Type<N>,
         span: Span,
     },
 }
@@ -386,7 +386,7 @@ impl FieldFn {
     }
 
     /// The parameter types for the field `id`, whose values encode as `len` bytes.
-    pub fn params(self, id: usize, len: u64) -> Vec<Type> {
+    pub fn params<N: From<u64> + Clone>(self, id: usize, len: u64) -> Vec<Type<N>> {
         let u256 = Type::U(Bits::B256);
         match self {
             Self::Pow => vec![Type::Field(id), u256],
@@ -399,7 +399,7 @@ impl FieldFn {
     }
 
     /// The result type, inside `Checked` if the function is fallible.
-    pub fn output(self, id: usize, len: u64) -> Type {
+    pub fn output<N: From<u64>>(self, id: usize, len: u64) -> Type<N> {
         match self {
             Self::ToU256 => Type::U(Bits::B256),
             Self::ToLeBytes | Self::ToBeBytes => Type::bytes(len),
@@ -438,7 +438,7 @@ impl Builtin {
     }
 }
 
-impl Expr {
+impl<N> Expr<N> {
     pub fn span(&self) -> Span {
         match self {
             Self::Int { span, .. }
@@ -464,7 +464,7 @@ impl Expr {
     }
 }
 
-pub fn expr_type(e: &Expr) -> Type {
+pub fn expr_type<N: Clone>(e: &Expr<N>) -> Type<N> {
     use crate::types::Bits;
     match e {
         Expr::Int { ty, .. }
@@ -482,8 +482,10 @@ pub fn expr_type(e: &Expr) -> Type {
         Expr::Unit { .. } => Type::Unit,
         Expr::Len { .. } => Type::U(Bits::B64),
         Expr::StructLit { id, .. } => Type::Struct(*id),
-        Expr::ArrayLit { elem_ty, len, .. } => Type::Array(Box::new(elem_ty.clone()), *len),
-        Expr::ArrayRepeat { elem_ty, count, .. } => Type::Array(Box::new(elem_ty.clone()), *count),
+        Expr::ArrayLit { elem_ty, len, .. } => Type::Array(Box::new(elem_ty.clone()), len.clone()),
+        Expr::ArrayRepeat { elem_ty, count, .. } => {
+            Type::Array(Box::new(elem_ty.clone()), count.clone())
+        }
         Expr::Slice { .. } => Type::Bytes,
         Expr::Declassify { value, .. } => expr_type(value),
     }

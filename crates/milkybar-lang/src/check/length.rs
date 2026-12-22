@@ -3,7 +3,7 @@ use std::collections::HashMap;
 use super::{Checker, MAX_CONST_WORDS, Scope};
 use crate::ast::{CertFactor, Expr, FuncDef, Length, Type, UnOp};
 use crate::codes;
-use crate::constant::{self, Fault, NormalForm};
+use crate::constant::{self, Fault, NormalForm, Size};
 use crate::integer::Integer;
 use crate::ir::{self, ConstValue};
 use crate::span::{Diagnostic, Span};
@@ -144,8 +144,8 @@ fn describe(value: &ConstValue) -> &'static str {
     }
 }
 
-impl Checker<'_> {
-    pub(super) fn constant(&self, name: &str) -> Option<&ir::ConstDef> {
+impl<N: Size> Checker<'_, N> {
+    pub(super) fn constant(&self, name: &str) -> Option<&ir::ConstDef<N>> {
         if self
             .const_ids
             .get(name)
@@ -354,7 +354,7 @@ impl Checker<'_> {
         false
     }
 
-    pub(super) fn constant_lengths(&mut self, names: Names<'_>, scope: &Scope) -> Option<()> {
+    pub(super) fn constant_lengths(&mut self, names: Names<'_>, scope: &Scope<N>) -> Option<()> {
         for (name, span) in names {
             if let Some(frame) = scope.frames.iter().rposition(|f| f.contains_key(name)) {
                 let kind = if frame == 0 {
@@ -372,9 +372,9 @@ impl Checker<'_> {
         Some(())
     }
 
-    pub(super) fn length(&mut self, length: &Length) -> Option<u64> {
+    pub(super) fn length(&mut self, length: &Length) -> Option<N> {
         let e = match length {
-            Length::Literal(n) => return Some(*n),
+            Length::Literal(n) => return Some((*n).into()),
             Length::Expr(e) => e,
         };
         let n = self.eval_length(e, names_in(length));
@@ -388,7 +388,7 @@ impl Checker<'_> {
                 ));
             }
         }
-        n
+        n.map(N::from)
     }
 
     fn eval_length(&mut self, e: &Expr, names: Names<'_>) -> Option<u64> {

@@ -1,4 +1,5 @@
-use super::{Checker, LocalInfo, Scope};
+use super::{Checker, LocalInfo, Scope, TypedItem};
+use crate::constant::Size;
 use crate::preview::{BindingKind, Declaration, Protocol, SetupItem, draw_len};
 use crate::span::{Diagnostic, Span};
 use crate::{ast, codes, ir};
@@ -17,13 +18,13 @@ fn bound_name(item: &Source) -> Option<&str> {
     }
 }
 
-impl Checker<'_> {
+impl<N: Size> Checker<'_, N> {
     pub(super) fn check_setup(
         &mut self,
         protocol: &Protocol<ast::Stmt, ast::Type>,
-        scopes: &mut [Scope],
+        scopes: &mut [Scope<N>],
         edges: &mut Vec<String>,
-    ) -> Vec<Vec<(usize, SetupItem)>> {
+    ) -> Vec<Vec<(usize, TypedItem<N>)>> {
         let items: Vec<_> = protocol.setup.iter().flatten().collect();
         let mut pending = Vec::new();
         for &(role, item) in &items {
@@ -89,9 +90,9 @@ impl Checker<'_> {
         &mut self,
         role: usize,
         item: &Source,
-        scopes: &mut [Scope],
+        scopes: &mut [Scope<N>],
         edges: &mut Vec<String>,
-    ) -> Option<SetupItem> {
+    ) -> Option<TypedItem<N>> {
         match item {
             SetupItem::Declare(declaration) => self
                 .check_declaration(declaration, &mut scopes[role], edges)
@@ -120,9 +121,9 @@ impl Checker<'_> {
     pub(super) fn check_declaration(
         &mut self,
         declaration: &Declaration<ast::Stmt, ast::Type>,
-        scope: &mut Scope,
+        scope: &mut Scope<N>,
         edges: &mut Vec<String>,
-    ) -> Option<Declaration> {
+    ) -> Option<Declaration<ir::Stmt<N>, ir::Type<N>>> {
         match declaration {
             Declaration::Value {
                 kind,
@@ -192,7 +193,7 @@ impl Checker<'_> {
         }
     }
 
-    fn declare_once(&mut self, scope: &mut Scope, name: &str, ty: ir::Type, span: Span) {
+    fn declare_once(&mut self, scope: &mut Scope<N>, name: &str, ty: ir::Type<N>, span: Span) {
         if !scope.declare(name, LocalInfo { ty, mutable: false }) {
             self.errors.push(Diagnostic::error(
                 codes::DUPLICATE,
