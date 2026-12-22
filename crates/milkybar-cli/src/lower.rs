@@ -429,7 +429,7 @@ pub fn lower_main(args: &crate::flags::Args) {
         return;
     }
 
-    let (program, sources) = crate::root::compile(&parsed.path);
+    let (program, sources) = crate::root::compile(&parsed.path, profile.max_integer_bits());
     enforce_secrecy(&sources, &program, false);
 
     match parsed.action.as_str() {

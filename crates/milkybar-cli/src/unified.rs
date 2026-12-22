@@ -14,6 +14,7 @@ use milkybar_core::drbg::parse_seed_arg;
 use milkybar_lang::preview::{self, Checked, Loaded};
 use milkybar_lang::property::{Sampler, UNIFORM_V1};
 use milkybar_lang::value::Value;
+use milkybar_lang::wide::DEFAULT_INTEGER_BITS;
 use milkybar_lang::{
     Diagnostic, InterpOptions, Severity, SourceMap, Span, audit, ir, pretty_type, secrecy,
 };
@@ -74,6 +75,15 @@ struct Samples {
 }
 
 impl Action<'_> {
+    fn max_integer_bits(&self) -> u64 {
+        let profile = match self {
+            Self::Check(profile) | Self::Test { profile, .. } => profile.as_ref(),
+            Self::Build { profile, .. } | Self::Run { profile, .. } => Some(profile),
+            Self::Audit | Self::Inspect => None,
+        };
+        profile.map_or(DEFAULT_INTEGER_BITS, Profile::max_integer_bits)
+    }
+
     fn stages(&self, loaded: Option<&Loaded>) -> Vec<Stage> {
         let (tests, properties) = loaded.map_or((0, 0), |l| (l.root_tests, l.root_properties));
         let after: &[Stage] = match self {
@@ -214,7 +224,9 @@ pub fn main(cmd: &str, args: &Args) -> ! {
     let root = crate::root::logical_root(display.to_string());
     let started = Instant::now();
     let loaded = input.map(|(_, text)| {
-        preview::check(&root, |path| crate::root::module_text(&root, &text, path))
+        preview::check_within(&root, action.max_integer_bits(), |path| {
+            crate::root::module_text(&root, &text, path)
+        })
     });
     phase("check", started);
     let stages = action.stages(loaded.as_ref().ok());
@@ -231,10 +243,10 @@ pub fn main(cmd: &str, args: &Args) -> ! {
 }
 
 fn source_finding(d: Diagnostic) -> Finding {
-    let status = if d.code == codes::LANG_UNSUPPORTED {
-        Status::Unsupported
-    } else {
-        Status::Failed
+    let status = match d.code {
+        codes::LANG_UNSUPPORTED => Status::Unsupported,
+        codes::LANG_LIMIT => Status::Limited,
+        _ => Status::Failed,
     };
     Finding::at(status, d)
 }

@@ -79,9 +79,9 @@ pub struct Draft<'a> {
 }
 
 fn profile_json(profile: &Profile) -> Json {
-    let (max_integer_bits, max_role_instances) = match profile.name {
-        ProfileName::Default => (4_096, 1_024),
-        ProfileName::Researcher | ProfileName::Custom => (65_536, 65_536),
+    let max_role_instances = match profile.name {
+        ProfileName::Default => 1_024,
+        ProfileName::Researcher | ProfileName::Custom => 65_536,
     };
     Json::obj([
         ("name", profile.name.as_str().into()),
@@ -92,7 +92,7 @@ fn profile_json(profile: &Profile) -> Json {
         ),
         ("call_depth", profile.call_depth.into()),
         ("memory_bytes", profile.memory_bytes.to_string().into()),
-        ("max_integer_bits", max_integer_bits.into()),
+        ("max_integer_bits", profile.max_integer_bits().into()),
         ("max_role_instances", max_role_instances.into()),
     ])
 }

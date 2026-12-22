@@ -472,3 +472,34 @@ fn profile_too_small_for_verification_is_a_usage_error_without_a_source_line() {
     let _ = std::fs::remove_file(&artifact);
     let _ = std::fs::remove_file(&path);
 }
+
+#[test]
+fn the_profile_decides_the_widest_integer_of_a_legacy_root() {
+    let path = temp_path("widest");
+    std::fs::write(
+        &path,
+        "fn f(x: UInt<4352>) -> UInt<4352> { return x + 1; }\ntest \"t\" { assert(f(1) == 2); }\n",
+    )
+    .expect("write source");
+    let source = path.to_str().expect("utf8 path");
+    let entry = ["--entry", "f", "--arg", "-0"];
+    let researcher = ["--profile", "researcher", "--gas", "1000000000"];
+    let custom = ["--profile", "custom", "--stack", "65536"];
+    for (command, extra) in [
+        (&["lower", "run", source][..], &entry[..]),
+        (&["lower", "run-tests", source], &[]),
+        (&["lang", "test", source], &[]),
+    ] {
+        let narrow = [&["--profile", "default"][..], &custom];
+        for profile in &narrow[..if command[0] == "lang" { 1 } else { 2 }] {
+            let output = run(&[command, profile, extra].concat());
+            let out = text(&output);
+            assert_eq!(output.status.code(), Some(1), "{command:?}: {out}");
+            let error = "error[L0214]: `UInt<4352>` needs 4352 bits, over the limit of 4096 bits";
+            assert!(out.contains(error), "{command:?}: {out}");
+        }
+        let output = run(&[command, &researcher, extra].concat());
+        assert!(output.status.success(), "{command:?}: {}", text(&output));
+    }
+    let _ = std::fs::remove_file(&path);
+}
