@@ -682,6 +682,15 @@ impl<'a> Checker<'a> {
         Some((x, y))
     }
 
+    fn field_result(&mut self, id: usize, f: FieldFn) -> Type {
+        let output = f.output(id, field::byte_len(self.fields[id].modulus));
+        if f.is_fallible() {
+            self.checked_type(output)
+        } else {
+            output
+        }
+    }
+
     fn check_builtin(
         &mut self,
         b: Resolved,
@@ -763,18 +772,9 @@ impl<'a> Checker<'a> {
                 };
                 let mut checked = vec![x];
                 if f == FieldFn::Pow {
-                    checked.push(self.check_expr(&args[1], Some(u256.clone()), scope, edges)?);
+                    checked.push(self.check_expr(&args[1], Some(u256), scope, edges)?);
                 }
-                let bytes = Type::Array(
-                    Box::new(Type::U(Bits::B8)),
-                    field::byte_len(self.fields[id].modulus),
-                );
-                let ty = match f {
-                    FieldFn::TryInv | FieldFn::Sqrt => self.checked_type(Type::Field(id)),
-                    FieldFn::ToU256 => u256,
-                    FieldFn::ToLeBytes | FieldFn::ToBeBytes => bytes,
-                    _ => Type::Field(id),
-                };
+                let ty = self.field_result(id, f);
                 (Builtin::Field(id, f), checked, ty)
             }
             Resolved::Associated(id, Err(member)) => {
@@ -786,26 +786,14 @@ impl<'a> Checker<'a> {
                 return None;
             }
             Resolved::Associated(id, Ok(f)) => {
-                let k = field::byte_len(self.fields[id].modulus);
-                let bytes = |n| Type::Array(Box::new(Type::U(Bits::B8)), n);
-                let params = match f {
-                    FieldFn::ReduceWide => vec![u256.clone(), u256],
-                    FieldFn::FromLeBytes | FieldFn::FromBeBytes => vec![bytes(k)],
-                    FieldFn::ReduceLeBytes | FieldFn::ReduceBeBytes => vec![bytes(2 * k)],
-                    _ => vec![u256],
-                };
+                let params = f.params(id, field::byte_len(self.fields[id].modulus));
                 let name = format!("{}::{}", self.fields[id].name, f.name());
                 arity(self, &name, params.len())?;
                 let mut checked = Vec::with_capacity(args.len());
                 for (a, p) in args.iter().zip(params) {
                     checked.push(self.check_expr(a, Some(p), scope, edges)?);
                 }
-                let ty = match f {
-                    FieldFn::FromU256 | FieldFn::FromLeBytes | FieldFn::FromBeBytes => {
-                        self.checked_type(Type::Field(id))
-                    }
-                    _ => Type::Field(id),
-                };
+                let ty = self.field_result(id, f);
                 (Builtin::Field(id, f), checked, ty)
             }
         };

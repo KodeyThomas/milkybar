@@ -96,6 +96,11 @@ pub enum Type {
 }
 
 impl Type {
+    /// A fixed array of `len` bytes.
+    pub fn bytes(len: u64) -> Self {
+        Self::Array(Box::new(Self::U(Bits::B8)), len)
+    }
+
     pub fn is_int(&self) -> bool {
         matches!(self, Self::U(_))
     }
