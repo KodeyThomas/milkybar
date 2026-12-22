@@ -4,7 +4,7 @@
 //     involved, so no failure event can matter.
 //   secrecy Server.sk: HOLDS in the symbolic model; decryption-failure attacks
 //     on sk are outside it.
-//   secrecy Server.k: ATTACK (in the ideal model), as in kem_static.mb; the
+//   secrecy Server.k: VIOLATED (in the ideal model), as in kem_static.mb; the
 //     value is a decapsulation, so the verdict would also depend on a failure
 //     event.
 // Expected milkybar: HOLDS, HOLDS, UNKNOWN (a probabilistic decapsulation).

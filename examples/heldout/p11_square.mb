@@ -1,4 +1,4 @@
-// Ground truth: secrecy A.x HOLDS, secrecy A.y ATTACK.
+// Ground truth: secrecy A.x HOLDS, secrecy A.y VIOLATED.
 // x: only X = x*G is sent (discrete log). y: d = y + y is sent, so y = d * inv(2).
 protocol P { group G = Ristretto255;
   role A { secret x = random(Scalar); secret y = random(Scalar); }

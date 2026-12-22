@@ -137,7 +137,7 @@ MILKYBAR_BLESS=1 cargo test --release --locked -p milkybar-cli --test legacy_fam
 `scan` takes a `milkybar_core::ast::Protocol` with every helper already inlined. This is frontend work only. The engine and its verdicts do not change.
 
 1. **Build the same input.** Translate the checked program into that `Protocol`: declarations, role items, steps, sends, verification, `threat` and `goals`. Inline module functions as [expand.rs](../../crates/milkybar-core/src/expand.rs) does, with the same limits. Keep source positions, including those in imported files. If a construct has no counterpart, such as a loop or an integer, report every goal as `UNSUPPORTED` and name the construct. Never leave it out.
-2. **Replay on the compiled program.** The replay of an `ATTACK`, and `--engine vm`, read the generator's `Generated` record. Provide the same entries, messages, assertion sites and positions from [direct lowering](09c-lowering.md).
+2. **Replay on the compiled program.** The replay of a `VIOLATED`, and `--engine vm`, read the generator's `Generated` record. Provide the same entries, messages, assertion sites and positions from [direct lowering](09c-lowering.md).
 
 While the old parser exists, the first part has an exact test. A converted root must produce the same `Protocol` as the old one, apart from positions.
 
@@ -159,7 +159,7 @@ No legacy root can be converted today, since every protocol needs Setup and ever
 2. **Check.** Both are accepted, or both are rejected with the same code at the corresponding statement. Where the two frontends use different codes for one error, list the pair with a reason.
 3. **Secrecy.** The same M05xx errors and warnings, for the same names.
 4. **Run.** With one seed, the same outcome, the same failing assertion, and the same step, sender, receiver, name and value for each delivery.
-5. **Scan.** The same engine input, goals, verdicts and replay status. A `HOLDS` or `ATTACK` that becomes `UNKNOWN` fails as well.
+5. **Scan.** The same engine input, goals, verdicts and replay status. A `HOLDS` or `VIOLATED` that becomes `UNKNOWN` fails as well.
 6. Change a sent value, a goal and a `reveal` in a copy, and show that each one fails with the root and the stage.
 
 Rows in `compatibility_baseline.rs` may change position, but not code or outcome. The files `expected*.txt` do not change. `examples/checks/paired_echo.mb` is pinned by a [certificate](../../certs/README.md), so convert it on its own and record the certificate again.

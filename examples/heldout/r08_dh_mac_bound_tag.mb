@@ -1,4 +1,4 @@
-// Ground truth: agreement B accepts with A on {m} ATTACK.
+// Ground truth: agreement B accepts with A on {m} VIOLATED.
 // Attack: as r07 without the step assert; the tag also binds Ap and Bp, which does not help: the
 // attacker delivers Ap' = z*G, picks m' and sends t' = hash("mac", z*Bp, Ap', Bp, m').
 protocol P { group G = Ristretto255; role A { secret a = random(Scalar); } role B { secret b = random(Scalar); }

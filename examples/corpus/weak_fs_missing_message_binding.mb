@@ -6,11 +6,11 @@
 //     public.
 //   Expected verdict — soundness Verifier accepts => knows Prover.x: HOLDS. c binds R, so
 //     standard Schnorr rewinding extracts x from two different challenges.
-//   Expected verdict — agreement Verifier accepts with Prover on { m, R, s }: ATTACK.
+//   Expected verdict — agreement Verifier accepts with Prover on { m, R, s }: VIOLATED.
 //     An active attacker replaces m on the wire (e.g., m -> m+1) while leaving (R, s)
 //     untouched; verification still passes and the verifier accepts a message value no
 //     signer session encoded.
-//   Expected engine: check accepts; secrecy HOLDS; soundness HOLDS; agreement ATTACK.
+//   Expected engine: check accepts; secrecy HOLDS; soundness HOLDS; agreement VIOLATED.
 protocol WeakFSMissingMessageBinding {
     group G = Ristretto255;
 

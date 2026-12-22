@@ -1,12 +1,12 @@
 // Ground truth (derived by hand):
 //   As psk_channel.mb, but the threat corrupts Server, which holds the
 //   pre-shared key k from the start.
-//   secrecy Client.m: ATTACK. The attacker reads m from Server's state after
+//   secrecy Client.m: VIOLATED. The attacker reads m from Server's state after
 //     `open`, or reads k there and
 //     decrypts c = enc(k, n, "hello", m) with n and "hello" from the wire.
-//   secrecy Client.k: ATTACK. Server holds k.
+//   secrecy Client.k: VIOLATED. Server holds k.
 // Both attacks replay on the VM, with lib/lang's ChaCha20-Poly1305.
-// Expected milkybar: ATTACK, ATTACK.
+// Expected milkybar: VIOLATED, VIOLATED.
 protocol PskCorrupt {
     group G = Ristretto255;
     aead E = chacha20_poly1305;

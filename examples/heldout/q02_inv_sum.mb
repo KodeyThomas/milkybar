@@ -1,4 +1,4 @@
-// Ground truth: secrecy A.x ATTACK.
+// Ground truth: secrecy A.x VIOLATED.
 // Attack: k and s = inv(x + k) are on the wire, so x = inv(s) - k.
 protocol P { group G = Ristretto255; role A { secret x = random(Scalar); } role B { }
   step one { A { let k = random(Scalar); let s = inv(x + k); } A -> B: k; A -> B: s; }

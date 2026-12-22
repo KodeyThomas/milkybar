@@ -9,9 +9,9 @@
 //   secrecy Alice.k_eph forward after step exchange: HOLDS. Every long-term
 //     key (sa, sb) is revealed once `exchange` has run; the ephemerals x, y
 //     are not long-term, so x*y*G stays underivable.
-//   secrecy Alice.k_static forward after step exchange: ATTACK. With sa
+//   secrecy Alice.k_static forward after step exchange: VIOLATED. With sa
 //     revealed, sa*SB is computable, so the key is recomputable.
-// Expected milkybar: HOLDS, HOLDS, ATTACK.
+// Expected milkybar: HOLDS, HOLDS, VIOLATED.
 protocol ForwardSecrecy {
     group G = Ristretto255;
 

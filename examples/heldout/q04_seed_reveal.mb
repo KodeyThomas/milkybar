@@ -1,4 +1,4 @@
-// Ground truth: secrecy A.y ATTACK.
+// Ground truth: secrecy A.y VIOLATED.
 // Attack: y = hash_scalar("d", seed) and seed is revealed, so the attacker recomputes y.
 protocol P { group G = Ristretto255; role A { secret seed = random(Scalar); secret y = hash_scalar("d", seed); } role B { }
   step one { reveal A -> B: seed; }

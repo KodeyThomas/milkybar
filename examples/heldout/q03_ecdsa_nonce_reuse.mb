@@ -1,4 +1,4 @@
-// Ground truth: secrecy A.x ATTACK.
+// Ground truth: secrecy A.x VIOLATED.
 // Attack: ECDSA-like s_i = inv(k) * (m_i + r*x) with one k: inv(k) = (s1 - s2) / (m1 - m2), then
 // x = (s1 * k - m1) / r.
 protocol P { group G = Ristretto255; role A { secret x = random(Scalar); } role B { }

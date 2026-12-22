@@ -5,7 +5,7 @@
 //   Expected verdict — secrecy Prover.x: HOLDS. The single response s = k + c*x is masked
 //     by fresh nonce k; c is public and one equation in two unknowns (k, x) does not
 //     determine x.
-//   Expected verdict — soundness Verifier accepts => knows Prover.x: ATTACK. With c a
+//   Expected verdict — soundness Verifier accepts => knows Prover.x: VIOLATED. With c a
 //     public constant, any party can forge for any statement X: pick any scalar s, set
 //     R = s*G - c*X; then s*G == R + c*X verifies without knowing x, and two accepting
 //     transcripts with the same constant challenge do not yield an extractor.

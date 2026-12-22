@@ -6,18 +6,18 @@
 //   Expected verdict — secrecy Alice.a / Bob.b / Alice.K_a: HOLDS. Only points and keyed
 //     hashes are sent; Alice's key uses the trusted static B and her own a, so generic-group
 //     DLP/CDH protects it and K_a is a keyed hash not on the wire.
-//   Expected verdict — secrecy Bob.K_b: ATTACK. An active attacker replaces the delivered
+//   Expected verdict — secrecy Bob.K_b: VIOLATED. An active attacker replaces the delivered
 //     A with its own chosen point A' = z*G (z known). Bob computes
 //     K_b = Hscalar("ku-kdf", b*A') = Hscalar(b*z*G). The attacker knows z and public
 //     B = b*G, so computes z*B = b*A' and derives K_b.
-//   Expected verdict — agreement Bob accepts with Alice on { A, B, tA }: ATTACK. In the
+//   Expected verdict — agreement Bob accepts with Alice on { A, B, tA }: VIOLATED. In the
 //     same key-confusion attack the attacker computes tA' = H("ku-auth", K_b) for its
 //     substituted A' and sends it to Bob; Bob accepts with A' != Alice's A, so no Alice
 //     session holds the accepted tuple. (Fix: pin A via knows and bind identities and
 //     direction in the confirmation tags; see kex_static_auth_fix_ok.mb.)
-//   Expected engine: check accepts; secrecy a/b/K_a HOLDS; secrecy Bob.K_b ATTACK;
+//   Expected engine: check accepts; secrecy a/b/K_a HOLDS; secrecy Bob.K_b VIOLATED;
 //     agreement HOLDS is a false HOLDS (per-slot options cannot place the hash-of-
-//     attacker-key tag tA' on the wire), ground truth ATTACK.
+//     attacker-key tag tA' on the wire), ground truth VIOLATED.
 protocol KeyConfusionUnknownKeyShare {
     group G = Ristretto255;
 

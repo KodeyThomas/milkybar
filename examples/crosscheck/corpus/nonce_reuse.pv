@@ -4,7 +4,7 @@
    a common factor, division by a non-zero factor) as deterministic destructors.
    The protocol model adds a c1 <> c2 guard so the attack uses distinct challenges
    (division by zero excluded; fresh challenges are distinct with overwhelming
-   probability). The found ATTACK is an exact algebraic key-recovery derivation. *)
+   probability). The attack found is an exact algebraic key-recovery derivation. *)
 type scalar.
 fun zero(): scalar.
 fun one(): scalar.

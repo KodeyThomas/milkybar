@@ -2,7 +2,7 @@
 // Adapted from examples/corpus/chaum_pedersen.mb; protocol body unchanged.
 // Note: Milkybar maps both declared generators G and H to the same Ristretto255
 // basepoint, so concretely X == Y and R1 == R2.
-// Expected milkybar: check accepts; secrecy HOLDS, soundness HOLDS, agreement ATTACK.
+// Expected milkybar: check accepts; secrecy HOLDS, soundness HOLDS, agreement VIOLATED.
 protocol ChaumPedersen {
     group G = Ristretto255 encoding ristretto255 hash sha256;
     group H = Ristretto255 encoding ristretto255 hash sha256;
