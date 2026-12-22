@@ -174,7 +174,13 @@ fn every_operator_agrees_with_the_interpreter_at_every_boundary() {
 fn a_quotient_is_right_for_digits_that_mislead_an_estimate() {
     let profile = Profile::default_profile();
     let mut random = Random(0x9e37_79b9_7f4a_7c15);
-    for (name, limbs) in [("UInt<512>", 8), ("Int<512>", 8), ("UInt<1024>", 16)] {
+    for (name, limbs, rounds) in [
+        ("UInt<512>", 8, 1_500),
+        ("Int<512>", 8, 1_500),
+        ("UInt<768>", 12, 1_000),
+        ("UInt<1024>", 16, 1_000),
+        ("UInt<4096>", 64, 100),
+    ] {
         let source = format!(
             "fn div(a: {name}, b: {name}) -> {name} {{ return a / b; }}
              fn rem(a: {name}, b: {name}) -> {name} {{ return a % b; }}"
@@ -184,16 +190,19 @@ fn a_quotient_is_right_for_digits_that_mislead_an_estimate() {
         let Type::Wide(int) = integer_type(name) else {
             panic!("{name}");
         };
-        let mut draw = |len| Wide {
-            value: int.wrap(random.digits(len)),
-            words: int.words(),
-        };
-        for round in 0..1_500 {
-            let (a, b) = (draw(limbs), draw(1 + round % limbs));
-            if b.value.is_zero() {
+        for round in 0..rounds {
+            let len = 1 + round % limbs;
+            let (mut a, b) = (random.digits(limbs), random.digits(len));
+            if b.is_zero() {
                 continue;
             }
-            let args = [a, b].map(Value::Wide);
+            if round % 2 == 0 {
+                a = &(&random.digits(limbs - len) * &b) - &random.next().into();
+            }
+            let args = [a, b].map(|x| {
+                let (value, words) = (int.wrap(x), int.words());
+                Value::Wide(Wide { value, words })
+            });
             for lowered in [&div, &rem] {
                 let _ = agree(&program, lowered, &args, &profile);
             }
@@ -380,27 +389,64 @@ fn an_entry_takes_words_and_returns_bytes_from_the_most_significant_end() {
 #[test]
 fn operations_on_secrets_run_the_same_trace_for_every_value() {
     let profile = Profile::default_profile();
-    for (name, body) in [
+    for (name, ret, body) in [
         (
+            "UInt<512>",
             "UInt<512>",
             "let c = ((a *% b) -% (a +% b)) ^ ((a << 300) | (~b >> 5));
              return select(c == a, c & b, c);",
         ),
-        ("Int<512>", "return ((a *% b) -% (a +% b)) as Int<512>;"),
+        (
+            "UInt<512>",
+            "UInt<768>",
+            "let sum = (a >> 300) + (b >> 257);
+             let low = (sum & (a >> 256)) as u256;
+             let product = (low as UInt<512>) * (b >> 256);
+             return ((product as UInt<768>) << n) | ((a != b) as UInt<768>) ^ (a as UInt<768> >> n);",
+        ),
+        (
+            "UInt<512>",
+            "UInt<512>",
+            "let sum = checked_add(a, b);
+             let difference = checked_sub(a, b);
+             let product = checked_mul(a, saturating_sub(b, a));
+             let v = select(sum.ok, sum.v, saturating_add(a, difference.v));
+             return select(product.ok == difference.ok, v, saturating_mul(a, v));",
+        ),
+        (
+            "UInt<512>",
+            "UInt<512>",
+            "let x = Small::reduce(a);
+             let y = Fe::reduce(b);
+             let z = to_u256(pow(y, a)) ^ to_u256(pow(x, b));
+             return z as UInt<512>;",
+        ),
+        (
+            "Int<512>",
+            "Int<768>",
+            "let c = (a *% b) -% (a +% b);
+             return ((a as Int<768>) -% (c as Int<768>)) *% ((a == b) as Int<768>);",
+        ),
     ] {
-        let source = format!("fn f(a: secret {name}, b: secret {name}) -> {name} {{ {body} }}");
+        let source = format!(
+            "field Small = 17;
+             field Fe = 0x7fffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffed;
+             fn f(a: secret {name}, b: secret {name}, n: u64) -> {ret} {{ {body} }}"
+        );
         let program = compile_ok(&source);
-        assert!(secrecy::check(&program).is_empty(), "{name}");
+        let found = secrecy::check(&program);
+        assert!(found.is_empty(), "{body}: {found:?}");
         let lowered = lower_program(&program, "f", &profile).unwrap();
         let ty = integer_type(name);
         let mut traces = BTreeSet::new();
         for a in &boundaries(&ty) {
             for b in &boundaries(&ty) {
-                let args = [a, b].map(|x| value(&ty, x).unwrap());
+                let [a, b] = [a, b].map(|x| value(&ty, x).unwrap());
+                let args = [a, b, Value::Int(milkybar_lang::U256::from_u64(260))];
                 agree(&program, &lowered, &args, &profile).unwrap();
                 traces.insert(trace(&lowered, &args, &profile));
             }
         }
-        assert_eq!(traces.len(), 1, "{name}");
+        assert_eq!(traces.len(), 1, "{body}");
     }
 }

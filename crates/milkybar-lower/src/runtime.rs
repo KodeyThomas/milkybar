@@ -138,7 +138,18 @@ pub(crate) fn link(program: &ir::Program) -> Option<ir::Program> {
     if widths.is_empty() && fields.is_empty() {
         return None;
     }
+    let runtime = compiled(&widths, &fields);
+    let mut linked = program.clone();
+    linked.consts.extend(runtime.consts);
+    linked.funcs.extend(runtime.funcs.into_iter().map(|mut f| {
+        f.span = Span::new(0, 0);
+        f
+    }));
+    Some(linked)
+}
 
+/// The functions for integers of each number of words and for each field `(id, words, m, z)`.
+fn compiled(widths: &BTreeSet<u64>, fields: &[(usize, u64, &Integer, &Integer)]) -> ir::Program {
     let mut modules = vec![(format!("{PREFIX}word.mb"), WORD.to_string())];
     for words in widths {
         let header = format!("const W: u64 = {words};\n");
@@ -148,7 +159,7 @@ pub(crate) fn link(program: &ir::Program) -> Option<ir::Program> {
         ));
     }
     for (id, words, m, z) in fields {
-        let header = field_header(words, m, z);
+        let header = field_header(*words, m, z);
         modules.push((format!("{PREFIX}field{id}.mb"), with_header(FIELD, &header)));
     }
     let mut root = String::new();
@@ -156,20 +167,12 @@ pub(crate) fn link(program: &ir::Program) -> Option<ir::Program> {
         let _ = writeln!(root, "import \"{path}\" as m{k};");
     }
     modules.push((ROOT.to_string(), root));
-    let runtime = milkybar_lang::compile_within(ROOT, MAX_INTEGER_BITS, |path| {
+    milkybar_lang::compile_within(ROOT, MAX_INTEGER_BITS, |path| {
         let module = modules.iter().find(|(name, _)| name == path);
         module.map(|(_, text)| text.clone())
     })
     .program
-    .unwrap_or_else(|errors| panic!("the runtime does not compile: {errors:?}"));
-
-    let mut linked = program.clone();
-    linked.consts.extend(runtime.consts);
-    linked.funcs.extend(runtime.funcs.into_iter().map(|mut f| {
-        f.span = Span::new(0, 0);
-        f
-    }));
-    Some(linked)
+    .unwrap_or_else(|errors| panic!("the runtime does not compile: {errors:?}"))
 }
 
 /// A module with constants after its one import.
@@ -307,5 +310,54 @@ pub(crate) fn children(expr: &Expr) -> Vec<&Expr> {
         Expr::Call { args, .. } | Expr::Builtin { args, .. } => args.iter().collect(),
         Expr::ArrayLit { elements, .. } => elements.iter().collect(),
         Expr::StructLit { fields, .. } => fields.iter().map(|(_, _, e)| e).collect(),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use milkybar_lang::{Label, compile, secrecy};
+
+    #[test]
+    fn the_runtime_keeps_its_secret_operands_secret() {
+        let m = &Integer::power_of_two(521) - &1.into();
+        let program = compiled(&BTreeSet::from([2, 3, 16]), &[(0, 3, &m, &3.into())]);
+        let found = secrecy::check(&program);
+        assert!(found.is_empty(), "{found:?}");
+
+        let public = |f: &&ir::FuncDef| !f.labels.params.contains(&Some(Label::Secret));
+        let mut public: Vec<_> = (program.funcs.iter().filter(public))
+            .filter_map(|f| f.name.strip_prefix("std/runtime/uint2.mb::"))
+            .collect();
+        public.sort_unstable();
+        let expected = [
+            "div",
+            "idiv",
+            "iless",
+            "imul",
+            "is_negative",
+            "less",
+            "negated_if",
+            "next",
+        ];
+        assert_eq!(public, expected);
+        let field = program.funcs.iter().filter(|f| f.name.contains("field0"));
+        for f in field {
+            assert_eq!(f.labels.params[0], Some(Label::Secret), "{}", f.name);
+        }
+    }
+
+    #[test]
+    fn a_program_without_wide_types_links_nothing() {
+        for (source, links) in [
+            (
+                "field F = 17; fn f(x: i256, y: F) -> u256 { return F::value(y); }",
+                false,
+            ),
+            ("fn f(x: UInt<256>) -> UInt<256> { return x * x; }", false),
+            ("fn f(x: u8) -> bool { return (x as UInt<512>) > 3; }", true),
+        ] {
+            assert_eq!(link(&compile(source).unwrap()).is_some(), links, "{source}");
+        }
     }
 }
