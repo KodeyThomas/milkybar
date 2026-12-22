@@ -14,6 +14,7 @@ use std::borrow::Cow;
 use milkybar_core::group::Profile;
 use milkybar_core::span::Span;
 use milkybar_lang::U256;
+use milkybar_lang::preview;
 
 pub use generate::generate;
 pub use labels::{Label, Origin};
@@ -118,6 +119,14 @@ impl Backend {
         [&RISTRETTO255, &SECP256K1, &NOGROUP]
             .into_iter()
             .find(|b| b.profile == profile)
+    }
+
+    pub fn of_curve(curve: Option<preview::Curve>) -> &'static Self {
+        match curve {
+            Some(preview::Curve::Ristretto255) => &RISTRETTO255,
+            Some(preview::Curve::Secp256k1) => &SECP256K1,
+            None => &NOGROUP,
+        }
     }
 
     pub fn imports(&self, wire: bool) -> String {

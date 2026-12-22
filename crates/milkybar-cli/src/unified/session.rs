@@ -22,6 +22,7 @@ pub struct Runnable<'a> {
     pub entries: HashMap<&'a str, (&'a VerifiedArtifact, &'a Manifest)>,
     pub draw_lens: Vec<usize>,
     pub draw_sites: HashMap<Span, usize>,
+    pub unencodable: HashMap<(&'a str, u64), usize>,
     /// The root line of each assertion over the whole protocol.
     pub global_lines: Vec<String>,
 }
@@ -76,11 +77,22 @@ pub fn describe_stop(what: &str, outcome: &Outcome, profile: &Profile) -> (Statu
 impl Cause {
     pub fn describe(
         &self,
-        schedule: &Schedule,
+        runnable: &Runnable,
         profile: &Profile,
     ) -> (Status, &'static str, String) {
+        let schedule = &runnable.schedule;
         match self {
             Self::Rejected { symbol, tag } => {
+                let unencodable = runnable.unencodable.get(&(symbol.as_str(), tag.tag));
+                if let Some(&message) = unencodable.filter(|_| tag.function == *symbol) {
+                    let var = &schedule.messages[message].var;
+                    let encoding = schedule.backend.profile.encoding.spec().name;
+                    let message = format!(
+                        "`{symbol}` rejected: `{var}` is the identity point, which `{encoding}` \
+                         cannot encode"
+                    );
+                    return (Status::Failed, codes::UNENCODABLE, message);
+                }
                 let function = source_name(&tag.function);
                 let what = match tag.blame.map(Blame::clause) {
                     Some(clause) => format!("{clause} of `{function}`"),

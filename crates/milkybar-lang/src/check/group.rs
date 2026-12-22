@@ -1,13 +1,13 @@
 use super::{Checker, ExprFlow, Scope, binop_str};
 use crate::ast::{BinOp, Expr, UnOp};
 use crate::constant::Size;
-use crate::preview::GroupLine;
-use crate::preview::group::item;
+use crate::preview::{Curve, GroupLine};
 use crate::span::{Diagnostic, Span};
 use crate::types::Type;
 use crate::{codes, ir};
 #[derive(Clone, Copy)]
 pub(super) struct Group {
+    curve: Curve,
     scalar: usize,
     point: usize,
 }
@@ -24,9 +24,10 @@ impl Group {
 
 impl<N: Size> Checker<'_, N> {
     pub(super) fn enter_group(&mut self, lines: &[GroupLine]) {
-        self.group = (!lines.is_empty()).then(|| Group {
-            scalar: self.field_ids[&item("Scalar")],
-            point: self.struct_ids[&item("Point")],
+        self.group = Curve::of(lines).map(|curve| Group {
+            curve,
+            scalar: self.field_ids[&curve.item("Scalar")],
+            point: self.struct_ids[&curve.item("Point")],
         });
     }
 
@@ -157,7 +158,7 @@ impl<N: Size> Checker<'_, N> {
     }
 
     fn operation(&mut self, name: &str, args: Vec<ir::Expr<N>>, span: Span) -> Option<ir::Expr<N>> {
-        let name = item(name);
+        let name = self.group?.curve.item(name);
         let ret = self.fn_sigs.get(&name)?.ret.clone();
         Some(ir::Expr::Call {
             name: name.into(),
