@@ -1022,6 +1022,7 @@ impl Compiler<'_> {
             schedule: direct.session(),
             entries: entries.collect(),
             draw_lens: direct.draws.iter().map(|d| d.len).collect(),
+            draw_sites: direct.draw_sites().collect(),
             unencodable: unencodable.collect(),
             global_lines: global.map(|tag| line(tag).to_string()).collect(),
         };

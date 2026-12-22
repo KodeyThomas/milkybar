@@ -8,6 +8,7 @@ mod sequence;
 mod walk;
 
 use milkybar_core::ast;
+use milkybar_lang::draws;
 use milkybar_lang::integer::Integer;
 use milkybar_lang::ir::{self, BinOp, Expr, Place, Stmt, UnOp, expr_type};
 use milkybar_lang::preview::{
@@ -16,10 +17,11 @@ use milkybar_lang::preview::{
 use milkybar_lang::secrecy::Unreleased;
 use milkybar_lang::{Bits, Diagnostic, SourceMap, Span, Type, codes, pretty_type};
 
-use crate::{EntryKind, Origin, Ty};
+use crate::encoding::MAX_LEN;
+use crate::{DRAW_LEN, EntryKind, Origin, Ty, slots_len};
 pub use direct::{Direct, Malformed, Oversized, Repr, Site};
 pub use flow::Flow;
-pub use sequence::{Action, Binding, Global, Lifetime, Message, Sequence, Transition};
+pub use sequence::{Action, Binding, Drawn, Global, Lifetime, Message, Sequence, Transition};
 use sequence::{Builder, Phase};
 use walk::{Local, Part, local, root, walk_stmt};
 
@@ -262,18 +264,27 @@ impl Plan {
                 compute(program, &mut builder, &mut reprs, role.id, stmt)?;
             }
         }
-        let sequence = builder.finish();
+        let mut sequence = builder.finish();
         let curve = Curve::of(&protocol.groups);
-        if let Some((binding, _)) =
-            (sequence.bindings.iter().zip(&reprs)).find(|(_, repr)| !repr.only_holds_group(curve))
-        {
-            let name = &binding.name;
+        let bound = (sequence.bindings.iter().zip(&reprs)).map(|(b, repr)| (&b.name, repr, b.span));
+        let nested = sequence.draws.iter().filter_map(|drawn| match drawn {
+            Drawn::Local { name, repr, span } => Some((name, repr, *span)),
+            Drawn::Binding(_) => None,
+        });
+        let foreign = (bound.chain(nested)).find(|(_, repr, _)| !repr.only_holds_group(curve));
+        if let Some((name, _, span)) = foreign {
             return invalid(
                 format!(
                     "`{name}` holds a value of a group that no `group` line of the protocol names"
                 ),
-                binding.span,
+                span,
             );
+        }
+        let on_demand = (sequence.transitions.iter())
+            .map(|t| on_demand(program, &sequence, &reprs, t))
+            .collect::<Result<Vec<_>, _>>()?;
+        for (transition, on_demand) in sequence.transitions.iter_mut().zip(on_demand) {
+            transition.on_demand = on_demand;
         }
         Ok(Arranged {
             sequence,
@@ -281,6 +292,13 @@ impl Plan {
             reprs,
             origins,
         })
+    }
+
+    fn drawn_repr<'a>(&'a self, drawn: &'a Drawn) -> &'a Repr {
+        match drawn {
+            Drawn::Binding(binding) => &self.reprs[*binding],
+            Drawn::Local { repr, .. } => repr,
+        }
     }
 
     pub fn validate(&self, root: &str, checked: &Checked) -> Result<(), Diagnostic> {
@@ -297,8 +315,8 @@ impl Plan {
             computed: vec![false; s.computations.len()],
         };
         let start = Span::new(0, 0);
-        let ordered = s.draws.is_sorted() && s.transitions.iter().all(|t| t.draws.is_sorted());
-        if !ordered {
+        let bindings = s.draws.iter().filter_map(Drawn::binding);
+        if !(bindings.is_sorted() && s.transitions.iter().all(|t| t.draws.is_sorted())) {
             return invalid("the draws are out of order", start);
         }
         let layouts = [self.types.len(), self.reprs.len(), self.flow.labels.len()];
@@ -350,6 +368,55 @@ impl Plan {
     }
 }
 
+fn on_demand(
+    program: &ir::Program,
+    sequence: &Sequence<Stmt>,
+    reprs: &[Repr],
+    t: &Transition,
+) -> Result<Option<usize>, Diagnostic> {
+    let is_bound = |&id: &usize| sequence.draws[id].binding().is_some();
+    if t.draws.iter().all(is_bound) {
+        return Ok(None);
+    }
+    let taken = |repr: &Repr| repr.draw_len().map_or(0, slots_len) as u64;
+    let nested = |ty: &Type| Repr::of(ty, program).map_or(0, |repr| taken(&repr));
+    let mut most = 0u64;
+    for action in &t.body {
+        most = most.saturating_add(match *action {
+            Action::Draw(id) => (sequence.draws[id].binding()).map_or(0, |b| taken(&reprs[b])),
+            Action::Compute(id) => {
+                draws::most(&program.consts, &sequence.computations[id], &nested)
+                    .or_else(|at| invalid("a loop that draws has no constant bounds", at))?
+            }
+            Action::Send(_) => 0,
+        });
+    }
+    match usize::try_from(most) {
+        Ok(most) if most <= MAX_LEN => Ok(Some(most.max(DRAW_LEN))),
+        _ => invalid(
+            format!("the draws of an entry can take more than {MAX_LEN} bytes"),
+            t.span,
+        ),
+    }
+}
+
+fn local_draw(program: &ir::Program, part: Part) -> Result<Option<Drawn>, Diagnostic> {
+    match part {
+        Part::Stmt(Stmt::Let {
+            name,
+            ty,
+            value,
+            span,
+            ..
+        }) if draws::drawn(value).is_some() => Ok(Some(Drawn::Local {
+            name: name.clone(),
+            repr: repr(program, ty, *span)?,
+            span: *span,
+        })),
+        _ => Ok(None),
+    }
+}
+
 fn compute(
     program: &ir::Program,
     builder: &mut Builder<Stmt>,
@@ -378,6 +445,9 @@ fn compute(
                 builder.write(entry, binding);
             }
             Part::Expr(_) | Part::Stmt(_) => {}
+        }
+        if let Some(drawn) = local_draw(program, part)? {
+            builder.drawn(entry, drawn);
         }
         Ok(())
     })?;
@@ -478,18 +548,36 @@ impl Check<'_> {
             }
             self.write(t, s.messages[id].target, &mut writes)?;
         }
-        for &id in &t.draws {
-            once(&mut self.drawn, id, "draw", t.span)?;
-            let binding = s.draws[id];
-            self.write(t, binding, &mut writes)?;
-            if self.plan.reprs[binding].draw_len().is_none() {
-                return invalid("a draw has an unsupported type", s.bindings[binding].span);
+        let mut expected = t.draws.iter();
+        let mut draw = |check: &mut Self, drawn: &Drawn, span| {
+            let Some(&id) = expected.next() else {
+                return invalid("an entry makes a draw it does not declare", span);
+            };
+            once(&mut check.drawn, id, "draw", span)?;
+            if s.draws[id] != *drawn {
+                return invalid("the draws are out of order", span);
             }
-        }
+            if check.plan.drawn_repr(drawn).draw_len().is_none() {
+                return invalid("a draw has an unsupported type", span);
+            }
+            Ok(())
+        };
         for action in &t.body {
             match *action {
+                Action::Draw(id) => {
+                    let Some(binding) = s.draws.get(id).and_then(Drawn::binding) else {
+                        return invalid(format!("draw {id} has no binding"), t.span);
+                    };
+                    draw(self, &s.draws[id], s.bindings[binding].span)?;
+                    self.write(t, binding, &mut writes)?;
+                }
                 Action::Compute(id) => {
                     once(&mut self.computed, id, "computation", t.span)?;
+                    let program = &self.checked.program;
+                    walk_stmt(&s.computations[id], &mut Vec::new(), &mut |part, _| {
+                        let drawn = local_draw(program, part)?;
+                        drawn.map_or(Ok(()), |drawn| draw(self, &drawn, t.span))
+                    })?;
                     self.compute(t, &s.computations[id], &mut reads, &mut writes)?;
                 }
                 Action::Send(id) => {
@@ -505,6 +593,12 @@ impl Check<'_> {
                     }
                 }
             }
+        }
+        if expected.next().is_some() {
+            return invalid("an entry declares a draw it does not make", t.span);
+        }
+        if on_demand(&self.checked.program, s, &self.plan.reprs, t)? != t.on_demand {
+            return invalid("an entry has another bound on its draws", t.span);
         }
         if t.kind == EntryKind::Verify && !(writes.is_empty() && t.receives.is_empty()) {
             return invalid("verification changes role state", t.span);
@@ -833,6 +927,7 @@ impl Check<'_> {
             Expr::Call {
                 name, args, ret, ..
             } if builtin::is_target_isa(name, args, ret) => true,
+            Expr::Call { args, .. } if draws::drawn(e).is_some() => args.is_empty(),
             Expr::Call {
                 name,
                 args,

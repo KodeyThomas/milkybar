@@ -1696,6 +1696,54 @@ fn a_draw_or_a_secret_leaves_its_role_only_by_a_release() {
     assert_eq!(stream.sites(), [("secrecy", "M0501", 16, 25)]);
 }
 
+#[test]
+fn c168_a_loop_draws_what_the_same_bindings_draw() {
+    let ws = Workspace::new("nested-draws");
+    let source = |body: &str| {
+        format!(
+            "protocol Dice {{
+  role Dealer {{ let salt = random(u8); }} role Player {{}}
+  step roll {{ Dealer {{ {body} }} Dealer -> Player: total; Player {{ let own = random(u32); }} Player -> Dealer: own; }}
+  verify Player {{ assert total < 1000; }}
+}}
+"
+        )
+    };
+    ws.write(
+        "loop.mb",
+        &source(
+            "let mut total = 0u64;
+  for i in 0..4 { let die = random(u8); total = total + die as u64; if i > 9 { let skipped = random(u64); } }",
+        ),
+    );
+    ws.write(
+        "plain.mb",
+        &source(
+            "let a = random(u8); let b = random(u8); let c = random(u8); let d = random(u8);
+  let total = a as u64 + b as u64 + c as u64 + d as u64;",
+        ),
+    );
+    ws.passes("check loop.mb --unified --all");
+    for seed in [ZERO_SEED, &format!("0x{}", "5a".repeat(32))] {
+        let run = |file: &str| ws.passes(&format!("run {file} --unified --seed {seed}"));
+        assert_eq!(run("loop.mb"), run("plain.mb"));
+    }
+
+    let stream = ws.stream("build loop.mb --unified --out o");
+    let refused = [("lower", "L0460", 4, 19), ("lower", "L0460", 4, 80)];
+    assert_eq!(stream.sites(), refused);
+    assert!(statuses(&stream).contains(&"unsupported"), "{stream:?}");
+    assert!(!ws.0.join("o").exists());
+
+    ws.write(
+        "many.mb",
+        &source("let total = 1; for i in 0..600 { let die = random(u8); }"),
+    );
+    let stream = ws.stream("check many.mb --unified --all");
+    assert_eq!(stream.stages.last().unwrap().1, "limited", "{stream:?}");
+    assert!(stream.diagnostics[0].message.contains("`die` of type `u8`"));
+}
+
 const SCHNORR: &str = "protocol Schnorr {
     group G = Ristretto255;
 

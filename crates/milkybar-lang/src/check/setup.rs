@@ -4,7 +4,7 @@ use super::{Checker, LocalInfo, Scope, TypedItem};
 use crate::constant::Size;
 use crate::preview::{BindingKind, Declaration, Protocol, SetupItem, draw_len};
 use crate::span::{Diagnostic, Span};
-use crate::{ast, codes, ir};
+use crate::{ast, codes, draws, ir};
 
 type Source = SetupItem<ast::Stmt, ast::Type>;
 
@@ -171,18 +171,7 @@ impl<N: Size> Checker<'_, N> {
                         *ty_span,
                     ));
                 }
-                if ty.has_bytes(&self.structs) {
-                    self.unbounded(&ty, "drawn", *ty_span);
-                } else if draw_len(&ty, &self.structs, &self.fields).is_none() {
-                    let error = Diagnostic::error(
-                        codes::UNSUPPORTED,
-                        format!("a draw of type `{}` is not supported", self.type_str(&ty)),
-                        *ty_span,
-                    );
-                    self.errors.push(error.with_help(
-                        "draw a `bool`, an integer of at most 512 bits, a value of a `field`, a `Scalar`, 1 to 64 bytes or a distinct type of one of them; draw the components of any other type separately",
-                    ));
-                }
+                self.check_drawn(&ty, *ty_span);
                 self.declare_once(scope, name, ty.clone(), *span);
                 Some(Declaration::Draw {
                     kind: *kind,
@@ -194,6 +183,31 @@ impl<N: Size> Checker<'_, N> {
                     span: *span,
                 })
             }
+        }
+    }
+
+    pub(super) fn check_drawn(&mut self, ty: &ir::Type<N>, span: Span) {
+        if ty.has_bytes(&self.structs) {
+            self.unbounded(ty, "drawn", span);
+        } else if draw_len(ty, &self.structs, &self.fields).is_none() {
+            let error = Diagnostic::error(
+                codes::UNSUPPORTED,
+                format!("a draw of type `{}` is not supported", self.type_str(ty)),
+                span,
+            );
+            self.errors.push(error.with_help(
+                "draw a `bool`, an integer of at most 512 bits, a value of a `field`, a `Scalar`, 1 to 64 bytes or a distinct type of one of them; draw the components of any other type separately",
+            ));
+        }
+    }
+
+    pub(super) fn check_draw_bounds(&mut self, stmt: &ir::Stmt<N>) {
+        if let Err(at) = draws::most(&self.consts, stmt, &|_| 1) {
+            let message = "a loop that draws needs constant bounds";
+            let error = Diagnostic::error(codes::NOT_CONSTANT, message, at);
+            self.errors.push(error.with_help(
+                "use literals, constants and lengths of arrays, so that the number of draws is bounded before the run",
+            ));
         }
     }
 

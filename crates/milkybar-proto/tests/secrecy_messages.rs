@@ -467,6 +467,21 @@ fn m21_a_role_holds_only_values_of_the_group_of_its_protocol() {
     let line = "group G = Secp256k1 encoding sec1_compressed hash sha256;";
     let program = with_library(&root(line, "lib::key(c)"), library).unwrap();
     assert!(program.direct().is_ok());
+
+    let nested = |line: &str| {
+        format!(
+            "import \"std/groups/secp256k1.mb\" as g; protocol P {{ {line} role A {{}} role B {{}}
+            step s {{ A {{ let on = true; if on {{ let v = random(g::Scalar); assert v == v; }} }}
+                A -> B: on; }} }}"
+        )
+    };
+    for line in ["", "group G = Ristretto255;"] {
+        let errors = with_library(&nested(line), library).unwrap_err();
+        assert_eq!(errors[0].code, codes::UNSUPPORTED, "{errors:?}");
+        assert!(errors[0].message.contains("`v`"), "{errors:?}");
+    }
+    let program = with_library(&nested(line), library).unwrap();
+    assert!(program.direct().is_ok());
 }
 
 const SCREEN: &str = "protocol Screen {

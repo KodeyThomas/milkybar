@@ -1,0 +1,95 @@
+import "algebra.mb" as algebra;
+
+pub struct Polynomial<T, const N: usize> where N >= 1 {
+    coeffs: [T; N]
+}
+
+impl<T, const N: usize> Polynomial<T, N> {
+    pub fn from_coeffs(coeffs: [T; N]) -> Self {
+        return Polynomial { coeffs: coeffs };
+    }
+}
+
+impl<T: algebra::Additive + algebra::Equal, const N: usize> Polynomial<T, N> {
+    pub fn degree(a: Self) -> Option<u64> {
+        let mut found: Option<u64> = Option::None;
+        for i in 0..N {
+            if a.coeffs[i] != T::zero() {
+                found = Option::Some(i);
+            }
+        }
+        return found;
+    }
+}
+
+impl<T: algebra::Semiring, const N: usize> Polynomial<T, N> {
+    pub fn evaluate(a: Self, x: T) -> T {
+        let mut acc = T::zero();
+        for i in 0..N {
+            acc = acc * x + a.coeffs[N - 1 - i];
+        }
+        return acc;
+    }
+
+    pub fn mul<const M: usize>(a: Self, b: Polynomial<T, M>) -> Polynomial<T, N + M - 1> {
+        let mut coeffs = [T::zero(); N + M - 1];
+        for i in 0..N {
+            for j in 0..M {
+                coeffs[i + j] = coeffs[i + j] + a.coeffs[i] * b.coeffs[j];
+            }
+        }
+        return Polynomial::from_coeffs(coeffs);
+    }
+}
+
+impl<T: algebra::Additive, const N: usize> algebra::Additive for Polynomial<T, N> {
+    fn zero() -> Self {
+        return Polynomial { coeffs: [T::zero(); N] };
+    }
+    fn add(a: Self, b: Self) -> Self {
+        let mut coeffs = a.coeffs;
+        for i in 0..N {
+            coeffs[i] = a.coeffs[i] + b.coeffs[i];
+        }
+        return Polynomial { coeffs: coeffs };
+    }
+}
+
+impl<T: algebra::AdditiveGroup, const N: usize> algebra::AdditiveGroup for Polynomial<T, N> {
+    fn neg(a: Self) -> Self {
+        let mut coeffs = a.coeffs;
+        for i in 0..N {
+            coeffs[i] = -a.coeffs[i];
+        }
+        return Polynomial { coeffs: coeffs };
+    }
+}
+
+impl<T: algebra::Ring, const N: usize> algebra::Module for Polynomial<T, N> {
+    type Scalar = T;
+    fn scale(k: Self::Scalar, x: Self) -> Self {
+        let mut coeffs = x.coeffs;
+        for i in 0..N {
+            coeffs[i] = k * x.coeffs[i];
+        }
+        return Polynomial { coeffs: coeffs };
+    }
+}
+
+test "evaluate a quadratic" {
+    let p: Polynomial<u64, 3> = Polynomial::from_coeffs([2, 3, 1]);
+    assert(Polynomial::evaluate(p, 4u64) == 30u64);
+}
+
+test "a product keeps every coefficient" {
+    let a: Polynomial<u64, 2> = Polynomial::from_coeffs([1, 1]);
+    let b: Polynomial<u64, 3> = Polynomial::from_coeffs([1, 2, 1]);
+    assert(Polynomial::mul(a, b).coeffs == [1, 3, 3, 1]);
+}
+
+test "trailing zeros lower the degree" {
+    let p: Polynomial<u64, 3> = Polynomial::from_coeffs([5, 7, 0]);
+    let zero: Polynomial<u64, 3> = Polynomial::zero();
+    assert(Polynomial::degree(p) == Option::Some(1));
+    assert(Polynomial::degree(zero) == Option::None);
+}
