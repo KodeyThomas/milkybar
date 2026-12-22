@@ -2470,9 +2470,17 @@ Role bodies. `Protocol::setup` holds the items of all role bodies in the order t
 They are taken in declaration order. A `knows` whose owner has not yet bound the name
 holds back the rest of its role until the next pass, as in the legacy language. A
 pass without progress is a circular setup. `secret`, `public`, `nonce` and `knows` are
-words only before a name in a role; elsewhere they are ordinary names. `random(T)` is
-parsed as a draw where it is the complete initializer of a binding and is `L0464`
-anywhere else, unless the module declares a function `random`.
+words only before a name in a role; elsewhere they are ordinary names.
+
+Draws. `random(T)` is parsed as a draw where it is the complete initializer of a binding,
+unless the module declares a function `random`. In a protocol it is `M0504` in a larger
+initializer, in an assertion directly in a role block or in a `verify` block, and in an
+argument of a call to a declared function, at the site that K1 names. To type the rest of the
+program, the linker binds each such draw to a name that no source can spell, and reports
+`M0504` only if nothing else is wrong, because `secrecy` runs last (O5). Anywhere else a draw
+is `L0464`. This crate decides no other code from `M0501` to `M0509`. It accepts a `nonce`
+initialized without a draw, as `Declaration::Value`, and records `reveal A -> B: x;` in
+`Send::reveal`.
 
 Groups. A `group` line (M21) loads `std/groups/ristretto255.mb` (`preview/group.rs`), and only
 in that protocol do `Scalar` and `Point` name its two types. `Scalar` is a `field`, so its

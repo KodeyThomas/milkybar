@@ -53,6 +53,7 @@ pub const UNSUPPORTED: &str = "L0460";
 pub const EFFECT: &str = "L0464";
 
 pub const INV_ZERO: &str = "M0405";
+pub const RANDOM_PLACEMENT: &str = "M0504";
 pub const GROUP_CONFLICT: &str = "M0702";
 pub const GROUP_DECL: &str = "M0704";
 
@@ -64,6 +65,7 @@ pub const NEEDLESS_WRAP: &str = "L0428";
 pub fn is_secrecy(code: &str) -> bool {
     (SECRET_BRANCH..=DECLASSIFY_PUBLIC).contains(&code)
         || matches!(code, SECRET_CHECKED | SECRET_FIELD_ZERO)
+        || ("M0501"..="M0509").contains(&code)
 }
 
 pub const ALL: &[&str] = &[
@@ -125,6 +127,7 @@ pub const ALL: &[&str] = &[
     SECRET_CHECKED,
     NEEDLESS_WRAP,
     INV_ZERO,
+    RANDOM_PLACEMENT,
     GROUP_CONFLICT,
     GROUP_DECL,
 ];

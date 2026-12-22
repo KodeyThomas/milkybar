@@ -449,6 +449,19 @@ impl Parser<'_> {
 
     fn expression(&mut self, e: scan::Expr) -> Result<Expr, Diagnostic> {
         let at = span(e.span);
+        if self.in_protocol
+            && let ExprKind::Call {
+                name,
+                const_args,
+                args,
+            } = &e.kind
+            && name == "random"
+            && const_args.is_empty()
+            && let [ty] = &args[..]
+            && !self.declares("fn", "random")
+        {
+            return self.misplaced_draw(ty.span.start, at);
+        }
         let mut boxed = |e: Box<scan::Expr>| self.expression(*e).map(Box::new);
         Ok(match e.kind {
             ExprKind::Bool(value) => Expr::Bool { value, span: at },
