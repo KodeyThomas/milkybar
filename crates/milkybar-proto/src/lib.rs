@@ -1,6 +1,7 @@
 pub mod artifact;
 pub mod drive;
 mod emit;
+pub mod encoding;
 pub mod gaps;
 mod generate;
 mod labels;
@@ -18,6 +19,12 @@ pub use generate::generate;
 pub use labels::{Label, Origin};
 
 pub const DRAW_LEN: usize = 64;
+
+/// How many bytes of an entry's `rand` a draw takes that reads `len` bytes: the whole slots of
+/// `DRAW_LEN` bytes that hold them.
+pub fn slots_len(len: usize) -> usize {
+    len.next_multiple_of(DRAW_LEN)
+}
 
 #[derive(Debug, PartialEq, Eq)]
 pub struct Backend {

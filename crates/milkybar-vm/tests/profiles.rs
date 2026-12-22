@@ -58,6 +58,18 @@ fn named_profiles_and_records() {
 }
 
 #[test]
+fn a_custom_profile_keeps_the_integer_limit_of_its_base() {
+    for (base, bits) in [
+        (Profile::default_profile(), 4_096),
+        (Profile::researcher(1), 65_536),
+    ] {
+        assert_eq!(base.max_integer_bits(), bits);
+        let custom = Profile::custom(&base, Some(8), Some(2), None, Some(9), false).unwrap();
+        assert_eq!(custom.max_integer_bits(), bits);
+    }
+}
+
+#[test]
 fn hard_ceilings_need_the_recorded_override() {
     let cases = [
         (

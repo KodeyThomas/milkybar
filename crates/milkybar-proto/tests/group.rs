@@ -1,12 +1,17 @@
+mod common;
+
+use common::session::agrees_on_malformed;
 use milkybar_core::drbg::Sha256CtrDrbg;
 use milkybar_core::group::{Elem, GroupId};
 use milkybar_core::parser::parse_str;
 use milkybar_core::term::Value;
 use milkybar_host::oracle::{self, RunOptions};
+use milkybar_lang::integer::Integer;
 use milkybar_lang::module::std_file;
 use milkybar_lang::{InterpOptions, Span, codes};
 use milkybar_proto::artifact::{self, Vm};
 use milkybar_proto::drive::{self, Abort, Executor, Interp, Session, interpret};
+use milkybar_proto::encoding::Defect;
 use milkybar_proto::plan::{Direct, Program, Rejected, Site, compile};
 use milkybar_proto::{AssertKind, Channel, DRAW_LEN, Generated, Ty, generate, manifest};
 use milkybar_vm::Profile;
@@ -109,6 +114,9 @@ fn run(direct: &Direct, fill: Option<u8>, script: Script) -> Run {
         &mut |id| Ok(stream.draw(direct.draws[id].len)),
         &mut |id, bytes| deliver(script, id, bytes),
     );
+    if let Ok(session) = &interpreted {
+        agrees_on_malformed(direct, session);
+    }
     let compiled = [Profile::default_profile(), Profile::researcher(1 << 30)].map(|profile| {
         let artifacts = direct.lower(&profile).unwrap();
         let mut vm = Vm::new(&artifacts, profile);
@@ -322,7 +330,12 @@ const ONE_G: &str = "e2f2ae0a6abc4e71a884a961c500515f58e30b6aa582dd8db6a65945e08
 const TWO_G: &str = "6a493210f7499cd17fecb510ae0cea23a110e8d5b901f8acadd3095c73a3b919";
 const ORDER_LESS_ONE: &str = "ecd3f55c1a631258d69cf7a2def9de1400000000000000000000000000000010";
 
-fn check_deliveries(source: &str, refused: &[Vec<u8>], accepted: &[(Vec<u8>, Vec<u8>)]) {
+fn check_deliveries(
+    source: &str,
+    invalid: &Defect,
+    refused: &[Vec<u8>],
+    accepted: &[(Vec<u8>, Vec<u8>)],
+) {
     let program = program(source);
     let direct = program.direct().unwrap().unwrap();
     let honest = run(&direct, None, &[]).session();
@@ -339,6 +352,15 @@ fn check_deliveries(source: &str, refused: &[Vec<u8>], accepted: &[(Vec<u8>, Vec
         assert_eq!(session.sent, [honest.sent[0].clone(), None], "{sent:02x?}");
         assert_eq!(session.aborted[0], Some(Abort::Blocked(1)), "{sent:02x?}");
         assert_eq!(session.accepted, [false, false], "{sent:02x?}");
+        let malformed = direct.malformed(0, sent).unwrap();
+        let (expected, found) = (32, sent.len());
+        let defect = if expected == found {
+            invalid.clone()
+        } else {
+            Defect::Length { expected, found }
+        };
+        assert_eq!(malformed.defect, defect, "{sent:02x?}");
+        assert_eq!(malformed.component, "V", "{sent:02x?}");
     }
     for (sent, reply) in accepted {
         let session = run(&direct, None, &[(0, sent)]).session();
@@ -369,7 +391,7 @@ fn an_invalid_point_rejects_the_receiver_and_any_other_is_a_value() {
     }
     let refused = [invalid.to_vec(), vec![vec![0; 31], vec![0; 33], vec![]]].concat();
     let accepted = [(vec![0; 32], bytes(ONE_G)), (bytes(ONE_G), bytes(TWO_G))];
-    check_deliveries(source, &refused, &accepted);
+    check_deliveries(source, &Defect::Point, &refused, &accepted);
 }
 
 #[test]
@@ -385,7 +407,229 @@ fn a_scalar_message_is_canonical() {
     };
     let refused = [above(1), above(2), vec![0xff; 32], vec![0; 31], vec![0; 33]];
     let accepted = [(top.clone(), vec![0; 32]), (vec![0; 32], edges(1, 0, 0))];
-    check_deliveries(source, &refused, &accepted);
+    check_deliveries(source, &Defect::Scalar, &refused, &accepted);
+}
+
+#[test]
+fn a_malformed_group_value_inside_a_generic_structure_is_named() {
+    let source = "struct Pair<T> { on: bool, a: T, b: T }
+        protocol P { group G = Ristretto255; role A {} role B {}
+        step s { A { let x: Scalar = 5; let p = Pair { on: true, a: x, b: 7 };
+            let all = [p, p]; }
+          A -> B: p; A -> B: all; B { let sum = p.a + p.b; } B -> A: sum; }
+        verify A { assert sum == 12; } }";
+    let program = program(source);
+    let direct = program.direct().unwrap().unwrap();
+    let honest = run(&direct, None, &[]).session();
+    assert_eq!(honest.accepted, [true, false]);
+    for (message, at, component, ty, defect) in [
+        (0, 1, "p.a", "Pair<Scalar>", Defect::Scalar),
+        (0, 33, "p.b", "Pair<Scalar>", Defect::Scalar),
+        (0, 0, "p.on", "Pair<Scalar>", Defect::Bool(255)),
+        (1, 98, "all[1].b", "[Pair<Scalar>; 2]", Defect::Scalar),
+    ] {
+        let mut sent = honest.sent[message].clone().unwrap();
+        let len = if component == "p.on" { 1 } else { 32 };
+        sent[at..at + len].fill(0xff);
+        let session = run(&direct, None, &[(message, &sent)]).session();
+        let Some(Abort::Rejected(site)) = &session.aborted[1] else {
+            panic!("{component}: {:?}", session.aborted);
+        };
+        assert_eq!(site.kind, AssertKind::Decode(message), "{component}");
+        let malformed = direct.malformed(message, &sent).unwrap();
+        assert_eq!(malformed.component, component);
+        assert_eq!((malformed.ty.as_str(), malformed.defect), (ty, defect));
+    }
+}
+
+#[test]
+fn a_point_inside_a_structure_of_a_role_is_refused() {
+    for (value, sent, ty) in [
+        ("Box { v: X }", "A -> B: p;", "Box<Point>"),
+        ("Box { v: X }", "", "Box<Point>"),
+        ("[Box { v: X }; 2]", "A -> B: p;", "[Box<Point>; 2]"),
+        ("Box { v: Box { v: X } }", "", "Box<Box<Point>>"),
+        ("Option::Some(X)", "A -> B: p;", "Option<Point>"),
+        ("[Option::Some(X); 2]", "", "[Option<Point>; 2]"),
+    ] {
+        let source = format!(
+            "struct Box<T> {{ v: T }}
+             protocol P {{ group G = Ristretto255; role A {{}} role B {{}}
+               step s {{ A {{ let X = 2 * G; let p = {value}; }} {sent} }} }}"
+        );
+        let Err(rejected) = load(&source) else {
+            panic!("accepted: {source}");
+        };
+        let [error] = &rejected.diagnostics[..] else {
+            panic!("{:?}", rejected.diagnostics);
+        };
+        assert_eq!(error.code, codes::UNSUPPORTED);
+        let reason = "holds a point of a group, which only a binding of its own can";
+        let message = format!("no protocol plan: type `{ty}` {reason}");
+        assert_eq!(error.message, message);
+    }
+}
+
+#[test]
+fn a_scalar_inside_a_variant_crosses_a_message_and_a_state() {
+    let source = "enum Share<T> { Lost, Held(bool, T), Both([Box<T>; 2]) } struct Box<T> { v: T }
+        protocol P { group G = Ristretto255;
+        role A { let first: Option<Scalar> = Option::None; } role B {}
+        step s { A { let x: Scalar = 5; let some = Option::Some(x); let none: Option<Scalar> = Option::None;
+            let held = Share::Held(true, x);
+            let all = [held, Share::Lost, Share::Both([Box { v: x }, Box { v: 7 }])]; }
+          A -> B: some; A -> B: none; A -> B: held; A -> B: all; }
+        step t { B { let kept = some;
+            let P = match some { Option::Some(k) => k * G, Option::None => G };
+            let sum = match all[2] { Share::Both(b) => b[0].v + b[1].v, Share::Held(on, v) => v, Share::Lost => 0 }; }
+          B -> A: P; B -> A: sum; }
+        verify A { assert P == 5 * G && sum == 12 && first == none; }
+        verify B { assert none == Option::None && kept == Option::Some(5) && all[0] == held; } }";
+    let program = program(source);
+    let direct = program.direct().unwrap().unwrap();
+    let honest = run(&direct, None, &[]).session();
+    assert_eq!(honest.accepted, [true, true]);
+    let index = |i: u8| vec![0, 0, 0, i];
+    let five = edges(5, 0, 0);
+    let held = [index(1), vec![1], five.clone()].concat();
+    let both = [index(2), five.clone(), edges(7, 0, 0)].concat();
+    let some = [index(1), five].concat();
+    let all = [held.clone(), index(0), both].concat();
+    let sent = [some.clone(), index(0), held, all].map(Some);
+    assert_eq!(honest.sent[..4], sent);
+    let a = honest.states[0].as_ref().unwrap();
+    let unused = [index(0), vec![0; 32]].concat();
+    assert_eq!(a[..36], unused);
+    assert_eq!(a[68..140], [some, unused].concat());
+
+    let top = bytes(ORDER_LESS_ONE);
+    let mut order = top.clone();
+    order[0] += 1;
+    let accepted = [index(1), top].concat();
+    let session = run(&direct, None, &[(0, &accepted)]).session();
+    let kept = session.states[1].as_ref().unwrap();
+    assert_eq!(kept[..36], accepted);
+    for (message, at, invalid, component) in [
+        (0, 4, &order, "some.Some.0"),
+        (2, 5, &order, "held.Held.1"),
+        (3, 5, &order, "all[0].Held.1"),
+        (3, 77, &vec![0xff; 32], "all[2].Both.0[1].v"),
+    ] {
+        let mut sent = honest.sent[message].clone().unwrap();
+        sent[at..at + 32].copy_from_slice(invalid);
+        let session = run(&direct, None, &[(message, &sent)]).session();
+        let Some(Abort::Rejected(site)) = &session.aborted[1] else {
+            panic!("{component}: {:?}", session.aborted);
+        };
+        assert_eq!(site.kind, AssertKind::Decode(message), "{component}");
+        assert_eq!(session.states[1], None, "{component}");
+        let malformed = direct.malformed(message, &sent).unwrap();
+        assert_eq!(malformed.component, component);
+        assert_eq!(malformed.defect, Defect::Scalar, "{component}");
+    }
+}
+
+fn secret_result(source: &str) -> Result<bool, String> {
+    let program = load(source).map_err(|r| r.diagnostics[0].message.clone())?;
+    program
+        .direct()
+        .map_err(|errors| errors[0].message.clone())?;
+    let plan = program.plan().unwrap();
+    let bindings = plan.sequence.bindings.iter();
+    let result = bindings.zip(&plan.flow.labels).find(|(b, _)| b.name == "R");
+    Ok(result.unwrap().1.secret)
+}
+
+#[test]
+fn e10_a_match_is_never_less_secret_than_an_if_with_helpers() {
+    let setups = [
+        "secret x = random(Scalar);",
+        "secret x: Scalar = 5;",
+        "let x = random(Scalar);",
+        "public x: Scalar = 5;",
+    ];
+    let arms = [
+        ("n * G", "G"),
+        ("n * n * G", "G"),
+        ("inv(n) * G", "G"),
+        ("x * G", "G"),
+        ("G", "x * G"),
+        ("inv(x)", "c"),
+        ("inv(n)", "c"),
+        ("n", "c"),
+        ("c", "x"),
+        ("c + 1", "c"),
+    ];
+    let compare = |setup: &str, held: &str, sent: &str| {
+        let source = |compute: &str| {
+            format!(
+                "struct Box<T> {{ on: bool, v: T }}
+                 fn on<T>(b: Box<T>) -> bool {{ return b.on; }}
+                 fn value<T>(b: Box<T>) -> T {{ return b.v; }}
+                 protocol P {{ group G = Ristretto255;
+                   role A {{ {setup} public c: Scalar = 3; let ok = true; }} role B {{}}
+                   step s {{ A {{ {compute} }} A -> B: {sent}; }} }}"
+            )
+        };
+        for (some, none) in arms {
+            let matched = source(&format!(
+                "let R = match Option::Some({held}) {{
+                   Option::Some(n) => {some}, Option::None => {none} }};"
+            ));
+            let value = some.split(' ').map(|word| match word {
+                "n" => "value(d)",
+                "inv(n)" => "inv(value(d))",
+                other => other,
+            });
+            let value = value.collect::<Vec<_>>().join(" ");
+            let branched = source(&format!(
+                "let d = Box {{ on: true, v: {held} }}; let mut R = {none};
+                 if on(d) {{ R = {value}; }}"
+            ));
+            match (secret_result(&matched), secret_result(&branched)) {
+                (Ok(secret), Ok(expected)) => assert!(secret || !expected, "{matched}"),
+                (Ok(_), Err(reason)) => panic!("{matched}: {reason}"),
+                (Err(_), _) => {}
+            }
+        }
+    };
+    std::thread::scope(|scope| {
+        for setup in setups {
+            for held in ["x", "c"] {
+                for sent in ["R", "ok"] {
+                    scope.spawn(move || compare(setup, held, sent));
+                }
+            }
+        }
+    });
+}
+
+#[test]
+fn an_arm_binding_is_no_draw_of_the_role_with_the_same_name() {
+    let source = |setup: &str, compute: &str| {
+        format!(
+            "protocol P {{ group G = Ristretto255; role A {{ secret x = random(Scalar); {setup} }} role B {{}}
+               step s {{ A {{ {compute} let on = true; }} A -> B: on; }} }}"
+        )
+    };
+    let known = "secret k: Scalar = 5;";
+    for (compute, reason) in [
+        (
+            "let S = match Option::Some(k) { Option::Some(x) => x * G, Option::None => G };",
+            "the product of a generator with a secret that is not a draw",
+        ),
+        (
+            "let S = match Option::Some(k) { Option::Some(x) => inv(x), Option::None => 1 };",
+            "sending `on`, which a check, a branch or a possible trap",
+        ),
+    ] {
+        let rejected = load(&source(known, compute)).expect_err(compute);
+        let message = &rejected.diagnostics[0].message;
+        assert!(message.starts_with(reason), "{message}");
+    }
+    let public = "public o: Option<u8> = Option::Some(3);";
+    let compute = "let S = match o { Option::Some(n) => x * G, Option::None => inv(x) * G };";
+    assert!(program(&source(public, compute)).direct().is_ok());
 }
 
 #[test]
@@ -526,4 +770,48 @@ fn the_manifest_describes_the_group_as_the_legacy_one_does() {
     assert_eq!(new, old);
     assert_eq!(new.len(), 2);
     assert!(new[0].contains(r#""len": 128"#), "{}", new[0]);
+}
+
+#[test]
+fn m21_a_scalar_keeps_its_draw_beside_wide_values() {
+    let modulus = "116861031711507117942968879996637373555345612423250313509121155759695164604417";
+    let source = format!(
+        "field F = {modulus} by {{ 2^240: 5, 3^2: 5, 7349: 2 }};
+         struct Note {{ f: F, n: Int<512> }}
+         protocol P {{ group G = Ristretto255;
+           role A {{ secret x = random(Scalar); public f = random(F); secret w = random(UInt<512>);
+             public X = x * G; }}
+           role B {{ knows A.f; knows A.X; }}
+           step s {{ A {{ let note = Note {{ f: 258, n: -7 }}; }} A -> B: note;
+             B {{ let sum = note.f + f; let twice = note.n * 2; }} B -> A: twice; }}
+           verify A {{ assert twice == -14; assert X == x * G; }}
+           verify B {{ assert sum - f == 258 && X != G; }} }}"
+    );
+    let program = program(&source);
+    let direct = program.direct().unwrap().unwrap();
+    let lens: Vec<_> = direct.draws.iter().map(|d| d.len).collect();
+    assert_eq!(lens, [64, 49, 64]);
+    let run = run(&direct, None, &[]);
+    let taken = run.taken.clone();
+    let session = run.session();
+    assert_eq!(session.accepted, [true, true]);
+
+    let order = "7237005577332262213973186563042994240857116359379907606001950938285454250989";
+    let reduced = |bytes: &[u8], modulus: &str, len: usize| {
+        let modulus = Integer::parse(modulus, 10).unwrap();
+        let (_, rest) = Integer::from_be_bytes(bytes).div_rem(&modulus).unwrap();
+        rest.to_be_bytes(len)
+    };
+    let mut wide = taken[0].clone();
+    wide.reverse();
+    let mut x = reduced(&wide, order, 32);
+    x.reverse();
+    let f = reduced(&taken[1], modulus, 33);
+    let state = session.states[0].as_ref().unwrap();
+    assert_eq!(state[..129], [&x[..], &f, &taken[2]].concat());
+
+    let profile = Profile::default_profile();
+    let artifacts = direct.lower(&profile).unwrap();
+    let json = manifest::direct_to_json(&direct, &artifacts, &profile).unwrap();
+    assert!(json.contains("\"var\": \"x\", \"step\": null, \"type\": \"Scalar\" }"));
 }

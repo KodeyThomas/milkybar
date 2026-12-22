@@ -5,6 +5,7 @@ use crate::ast::{
     starts_with_param,
 };
 use crate::span::{Diagnostic, SourceMap, Span};
+use crate::wide::DEFAULT_INTEGER_BITS;
 use crate::{USIZE, codes, constant, ir, lexer, parser, stdlib};
 
 pub const SOURCE: &str = "<source>";
@@ -20,9 +21,27 @@ pub fn compile_root(root: &str, resolve: impl FnMut(&str) -> Option<String>) -> 
     compile_bundle(&[], root, resolve)
 }
 
+/// Compiles a module under a profile that allows integers of `max_integer_bits`.
+pub fn compile_within(
+    root: &str,
+    max_integer_bits: u64,
+    resolve: impl FnMut(&str) -> Option<String>,
+) -> Loaded {
+    compile_line(&[], root, max_integer_bits, resolve)
+}
+
 pub fn compile_bundle(
     line: &[&str],
     root: &str,
+    resolve: impl FnMut(&str) -> Option<String>,
+) -> Loaded {
+    compile_line(line, root, DEFAULT_INTEGER_BITS, resolve)
+}
+
+fn compile_line(
+    line: &[&str],
+    root: &str,
+    max_integer_bits: u64,
     resolve: impl FnMut(&str) -> Option<String>,
 ) -> Loaded {
     let mut loader = Loader {
@@ -60,7 +79,7 @@ pub fn compile_bundle(
         flatten(&loader.modules)
             .and_then(|(ast, slots, warnings)| {
                 loader.warnings.extend(warnings);
-                crate::check::check_ordered(&ast, &slots)
+                crate::check::check_ordered(&ast, &slots, max_integer_bits)
             })
             .map_err(|ds| loader.unmangle(ds))
     } else {
@@ -146,7 +165,7 @@ pub fn relative(root: &str, path: &str) -> String {
     }
 }
 
-fn normalise(path: &str) -> Option<String> {
+pub fn normalise(path: &str) -> Option<String> {
     let mut out: Vec<&str> = Vec::new();
     for seg in path.split('/') {
         match seg {
@@ -771,6 +790,7 @@ impl Resolver<'_> {
                 self.ty(t, span);
                 self.length(n);
             }
+            Type::Sized { bits, .. } => self.length(bits),
             Type::Checked(t) | Type::Qualified(_, t) => self.ty(t, span),
             Type::U(_) | Type::I(_) | Type::Bool | Type::Bytes | Type::Unit => {}
         }
@@ -913,6 +933,17 @@ impl Resolver<'_> {
                 *name = self.resolve(name, *span);
                 fields.iter_mut().for_each(|(_, f)| self.expr(f));
             }
+            Expr::Variant { args, .. } => {
+                for arg in args.iter_mut().flatten() {
+                    self.expr(arg);
+                }
+            }
+            Expr::Match { subject, arms, .. } => {
+                self.expr(subject);
+                for arm in arms {
+                    self.expr(&mut arm.value);
+                }
+            }
             Expr::Cast { value, ty, span } => {
                 self.expr(value);
                 self.ty(ty, *span);
@@ -964,7 +995,7 @@ pub(crate) fn names_in<'a>(
                 }
             }
         }
-        Type::U(_) | Type::I(_) | Type::Bool | Type::Bytes | Type::Unit => {}
+        Type::U(_) | Type::I(_) | Type::Sized { .. } | Type::Bool | Type::Bytes | Type::Unit => {}
     }
 }
 

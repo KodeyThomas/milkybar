@@ -494,7 +494,7 @@ fn messages_use_the_names_of_the_program() {
         ("X.at", ["`Point`", "private"]),
         ("random(Point)", ["`Point`", "draw"]),
         ("Scalar::nope(1u256)", ["`nope`", "`Scalar`"]),
-        ("Scalar::reduce(1u8)", ["`u256`", "`u8`"]),
+        ("Scalar::reduce(1i8)", ["`u256`", "`i8`"]),
         (
             "x + 7237005577332262213973186563042994240857116359379907606001950938285454250989",
             ["`Scalar`", "modulus"],
@@ -567,6 +567,7 @@ fn open<A, B>(p: Proof<A, B>) -> A {{ return p.commitment; }}
         "let p = Proof { commitment: x * G, response: x }; let a: Point = open(p);",
         "let p: Proof<Point, Scalar> = Proof { commitment: Y, response: 1 };",
         "let n = Nest { inner: X }; let a = n.inner == X;",
+        "let a = Nest { inner: x } == Nest { inner: 5 };",
     ] {
         let source = source(body);
         assert_eq!(found(&source), [], "{source}");
@@ -581,6 +582,21 @@ fn open<A, B>(p: Proof<A, B>) -> A {{ return p.commitment; }}
             "let a = Nest { inner: X }.inner.x;",
             codes::PRIVATE_ITEM,
             "Nest { inner: X }.inner.x",
+        ),
+        (
+            "let a = Nest { inner: X } == Nest { inner: Y };",
+            codes::TYPE_MISMATCH,
+            "Nest { inner: X } == Nest { inner: Y }",
+        ),
+        (
+            "let a = [Nest { inner: [X] }] != [Nest { inner: [Y] }];",
+            codes::TYPE_MISMATCH,
+            "[Nest { inner: [X] }] != [Nest { inner: [Y] }]",
+        ),
+        (
+            "let a = Option::Some(X) == Option::None;",
+            codes::TYPE_MISMATCH,
+            "Option::Some(X) == Option::None",
         ),
     ] {
         let source = source(body);

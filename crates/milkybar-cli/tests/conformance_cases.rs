@@ -9,14 +9,13 @@ use milkybar_proto::plan::compile;
 
 const PAGE: &str = "10a-conformance.md";
 
-const REFUSED: [(&str, &str, &str, &str); 19] = [
+const REFUSED: [(&str, &str, &str, &str); 17] = [
     (
         "Traits and operators",
         "",
         "trait Zero { fn zero() -> Self; }",
         "",
     ),
-    ("Wide integers", "fn f(", "x: UInt<512>", ") {}"),
     ("Residues", "fn f(", "x: Residue<12>", ") {}"),
     ("Rational numbers", "fn f(", "x: Rational<i8>", ") {}"),
     (
@@ -36,12 +35,6 @@ const REFUSED: [(&str, &str, &str, &str); 19] = [
         "Groups and pairings",
         "",
         "import \"std/curve.mb\" as curve;",
-        "",
-    ),
-    (
-        "Variants and matching",
-        "",
-        "enum Decision { Accepted(u8), Declined }",
         "",
     ),
     (

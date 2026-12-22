@@ -6,6 +6,7 @@ mod error;
 mod flat;
 mod fold;
 mod layout;
+mod runtime;
 mod validate;
 
 use std::borrow::Cow;
@@ -35,6 +36,7 @@ pub use driver::{
 pub use error::{LowerError, LowerErrorKind};
 pub use flat::{flat_args, flat_entry};
 pub use layout::{MAX_LAYOUT_WORDS, WORD_BYTES, ceil_words};
+pub use runtime::expr_children;
 
 pub const TRAP_MISSING_RETURN: u8 = 0x01;
 
@@ -242,8 +244,10 @@ pub struct Lowerer<'a> {
 
 impl<'a> Lowerer<'a> {
     pub fn new(program: &'a ir::Program) -> Self {
+        let program = fold::resolve(program, Isa::V2).map_or(Cow::Borrowed(program), Cow::Owned);
+        let linked = runtime::link(&program);
         Self {
-            program: fold::resolve(program, Isa::V2).map_or(Cow::Borrowed(program), Cow::Owned),
+            program: linked.map_or(program, Cow::Owned),
             prims: OnceCell::new(),
         }
     }

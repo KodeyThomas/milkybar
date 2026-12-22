@@ -1,10 +1,13 @@
-use super::RoleRef;
+use super::{RoleRef, group};
 use crate::constant::Size;
 use crate::ir;
 use crate::span::Span;
 use crate::types::{StructDef, Type};
 
 const MAX_DRAW_BYTES: u64 = 64;
+
+/// How many bytes a draw of a field value reads beyond the length of its encoding.
+pub const FIELD_DRAW_EXCESS: usize = 16;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum BindingKind {
@@ -46,10 +49,25 @@ pub enum SetupItem<S = ir::Stmt, T = Type> {
 }
 
 /// How many bytes `random(ty)` takes from the random stream, or none if `ty` cannot be drawn.
-pub fn draw_len<N: Size>(ty: &Type<N>, structs: &[StructDef<N>]) -> Option<usize> {
+pub fn draw_len<N: Size>(
+    ty: &Type<N>,
+    structs: &[StructDef<N>],
+    fields: &[ir::FieldDef],
+) -> Option<usize> {
     match ty.underlying(structs) {
         Type::Bool => Some(1),
         Type::U(bits) | Type::I(bits) => Some(bits.width() as usize / 8),
+        Type::Wide(int) => {
+            let len = int.bits.known()? / 8;
+            (len <= MAX_DRAW_BYTES).then_some(len as usize)
+        }
+        Type::Field(id) if group::member(&fields[*id].name) == Some("Scalar") => {
+            Some(MAX_DRAW_BYTES as usize)
+        }
+        Type::Field(id) => {
+            let len = usize::try_from(fields[*id].byte_len()).ok()?;
+            len.checked_add(FIELD_DRAW_EXCESS)
+        }
         Type::Array(elem, len) if **elem == Type::U(crate::Bits::B8) => {
             let len = len.known()?;
             (1..=MAX_DRAW_BYTES).contains(&len).then_some(len as usize)

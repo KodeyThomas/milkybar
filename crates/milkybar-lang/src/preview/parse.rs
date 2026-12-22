@@ -11,14 +11,15 @@ use std::ops::Range;
 use milkybar_source::scan::{self, ExprKind, ScanDiagnostic, Token, TokenKind};
 
 use crate::ast::{
-    AliasDef, BinOp, Block, Clause, ConstDef, ConstKind, Contract, Expr, FieldDecl, FuncDef,
+    AliasDef, Arm, BinOp, Block, Clause, ConstDef, ConstKind, Contract, Expr, FieldDecl, FuncDef,
     GenericParam, Generics, Import, Length, Param, ParamKind, Predicate, Stmt, StructDef, TestDef,
     Type, TypeArg, UnOp,
 };
 use crate::int::IntType;
+use crate::integer::Integer;
 use crate::preview::{Action, Protocol, Role, RoleBlock, RoleRef, Send, Step, Verify};
 use crate::span::{Diagnostic, Span};
-use crate::u256::U256;
+use crate::types::{Bits, Variant};
 use crate::{codes, constant, lexer, parser, token};
 
 const RESERVED: &[&str] = &[
@@ -35,6 +36,8 @@ pub(super) struct Module {
     pub properties: Vec<FuncDef>,
     pub tests: Vec<TestDef>,
     pub protocol: Option<Protocol<Stmt, Type>>,
+    /// Where each item is, in source order.
+    pub extents: Vec<Span>,
     pub unsupported: Vec<Diagnostic>,
     pub redefined: Vec<Diagnostic>,
 }
@@ -77,6 +80,7 @@ pub(super) fn parse(source: &str, base: usize) -> Result<Module, Vec<Diagnostic>
             properties: Vec::new(),
             tests: Vec::new(),
             protocol: None,
+            extents: Vec::new(),
             unsupported: Vec::new(),
             redefined: Vec::new(),
         },
@@ -135,7 +139,12 @@ fn unsupported(what: &str, at: Span) -> Diagnostic {
 
 fn supported(ty: &Type) -> bool {
     match ty {
-        Type::Bool | Type::U(_) | Type::I(_) | Type::Bytes | Type::Named(_) => true,
+        Type::Bool
+        | Type::U(_)
+        | Type::I(_)
+        | Type::Sized { .. }
+        | Type::Bytes
+        | Type::Named(_) => true,
         Type::Instance(_, args) => args.iter().all(|arg| match arg {
             TypeArg::Type(ty, _) => supported(ty),
             TypeArg::Const(_) => true,
@@ -242,7 +251,7 @@ fn unescaped(token: &Token<'_>) -> Result<(), Diagnostic> {
     Ok(())
 }
 
-fn integer(token: &Token<'_>) -> Result<(U256, Option<IntType>), Diagnostic> {
+fn integer(token: &Token<'_>) -> Result<(Integer, Option<IntType>), Diagnostic> {
     let (value, suffix) = lexer::integer(token.text).map_err(|errors| {
         let mut error = errors.into_iter().next().expect("a literal has an error");
         let start = token.span.start;
@@ -253,6 +262,14 @@ fn integer(token: &Token<'_>) -> Result<(U256, Option<IntType>), Diagnostic> {
         && let TokenKind::Hex { digits } = &token.kind
     {
         let digits = digits.to_ascii_lowercase();
+        let integer = if value.bit_len() > 256 {
+            "an integer of this size in decimal".to_string()
+        } else {
+            format!(
+                "`{}u64` for an integer, with the suffix of its type",
+                token.text
+            )
+        };
         let padded = format!("{}{digits}", "0".repeat(digits.len() % 2));
         let bytes: String = (padded.as_bytes().chunks(2))
             .map(|pair| format!("\\x{}", String::from_utf8_lossy(pair)))
@@ -262,10 +279,7 @@ fn integer(token: &Token<'_>) -> Result<(U256, Option<IntType>), Diagnostic> {
             format!("`{}` could be an integer or bytes", token.text),
             span(token.span),
         )
-        .with_help(format!(
-            "write `{}u64` for an integer, with the suffix of its type, or `b\"{bytes}\"` for bytes",
-            token.text
-        )));
+        .with_help(format!("write {integer}, or `b\"{bytes}\"` for bytes")));
     }
     Ok((value, suffix))
 }
@@ -556,9 +570,13 @@ impl Parser<'_> {
             },
             ExprKind::ArrayRepeat { element, count } => Expr::ArrayRepeat {
                 element: boxed(element)?,
-                count: match self.expression(*count)? {
-                    Expr::Int { value, .. } if value.fits_u64() => value.as_u64().into(),
-                    count => Length::Expr(Box::new(count)),
+                count: {
+                    let count = self.expression(*count)?;
+                    let literal = match &count {
+                        Expr::Int { value, .. } => value.to_u64(),
+                        _ => None,
+                    };
+                    literal.map_or_else(|| Length::Expr(Box::new(count)), Length::from)
                 },
                 span: at,
             },
@@ -566,6 +584,13 @@ impl Parser<'_> {
                 name,
                 fields: (fields.into_iter())
                     .map(|(field, value)| Ok((field, self.expression(value)?)))
+                    .collect::<Result<_, _>>()?,
+                span: at,
+            },
+            ExprKind::Match { subject, arms } => Expr::Match {
+                subject: boxed(subject)?,
+                arms: (arms.into_iter())
+                    .map(|arm| self.arm(arm))
                     .collect::<Result<_, _>>()?,
                 span: at,
             },
@@ -593,6 +618,18 @@ impl Parser<'_> {
             }
             ExprKind::Str(_) => return Err(unsupported("a string value", at)),
             ExprKind::Unit => return Err(unsupported("the value `()`", at)),
+        })
+    }
+
+    fn arm(&mut self, arm: scan::Arm) -> Result<Arm, Diagnostic> {
+        let (ty, variant) = (arm.variant.rsplit_once("::")).expect("a pattern is qualified");
+        let named = |(name, at)| (name, span(at));
+        Ok(Arm {
+            ty: ty.to_string(),
+            variant: variant.to_string(),
+            bindings: (arm.bindings).map(|names| names.into_iter().map(named).collect()),
+            value: self.expression(arm.value)?,
+            span: span(arm.span),
         })
     }
 
@@ -647,6 +684,8 @@ impl Parser<'_> {
                 self.function(public)?;
             } else if self.word("struct") {
                 self.structure(public)?;
+            } else if self.word("enum") {
+                self.enumeration(public)?;
             } else if self.word("type") {
                 self.type_item(public)?;
             } else if self.word("field") {
@@ -656,7 +695,7 @@ impl Parser<'_> {
             } else if public {
                 return Err(Diagnostic::error(
                     codes::PUB_MISPLACED,
-                    "only a function, a type, a struct, a field or a constant can be `pub`",
+                    "only a function, a type, a struct, an enum, a field or a constant can be `pub`",
                     at,
                 ));
             } else if self.word("test") {
@@ -672,12 +711,13 @@ impl Parser<'_> {
                     at,
                 ));
             } else if let TokenKind::Ident(word) = self.kind()
-                && matches!(word.as_str(), "enum" | "trait" | "impl")
+                && matches!(word.as_str(), "trait" | "impl")
             {
                 return Err(unsupported(&format!("a `{word}` item"), at));
             } else {
                 return Err(self.syntax("a mixed module item"));
             }
+            self.module.extents.push(at.merge(self.previous()));
         }
         Ok(())
     }
@@ -754,12 +794,65 @@ impl Parser<'_> {
         Ok(predicates)
     }
 
-    fn structure(&mut self, public: bool) -> Result<(), Diagnostic> {
-        let (name, span) = self.item_name("a struct name")?;
-        let generics = Generics {
+    fn generics(&mut self) -> Result<Generics, Diagnostic> {
+        Ok(Generics {
             params: self.generic_params()?,
             predicates: self.predicates()?,
-        };
+        })
+    }
+
+    fn enumeration(&mut self, public: bool) -> Result<(), Diagnostic> {
+        let (name, span) = self.item_name("an enum name")?;
+        let generics = self.generics()?;
+        self.expect(&TokenKind::LBrace, "`{`")?;
+        let mut variants: Vec<Variant> = Vec::new();
+        let mut fields = vec![(crate::VARIANT.to_string(), Type::U(Bits::B32), span)];
+        loop {
+            let (variant, at) = self.name("a variant name")?;
+            if variants.iter().any(|v| v.name == variant) {
+                self.errors.push(Diagnostic::error(
+                    codes::DUPLICATE,
+                    format!("duplicate variant `{variant}` in enum `{name}`"),
+                    at,
+                ));
+            }
+            let first = fields.len();
+            if self.eat(&TokenKind::LParen) {
+                loop {
+                    let start = self.span();
+                    let ty = self.ty()?;
+                    let field = format!("{variant}.{}", fields.len() - first);
+                    fields.push((field, ty, start.merge(self.previous())));
+                    if !self.eat(&TokenKind::Comma) {
+                        break;
+                    }
+                }
+                self.expect(&TokenKind::RParen, "`)` after the payload")?;
+            }
+            variants.push(Variant {
+                name: variant,
+                fields: first..fields.len(),
+            });
+            if !self.eat(&TokenKind::Comma) || *self.kind() == TokenKind::RBrace {
+                break;
+            }
+        }
+        self.expect(&TokenKind::RBrace, "`}`")?;
+        self.module.structs.push(StructDef {
+            public,
+            distinct: false,
+            variants,
+            name,
+            generics,
+            fields,
+            span,
+        });
+        Ok(())
+    }
+
+    fn structure(&mut self, public: bool) -> Result<(), Diagnostic> {
+        let (name, span) = self.item_name("a struct name")?;
+        let generics = self.generics()?;
         self.expect(&TokenKind::LBrace, "`{`")?;
         let mut fields = Vec::new();
         while *self.kind() != TokenKind::RBrace {
@@ -774,6 +867,7 @@ impl Parser<'_> {
         self.module.structs.push(StructDef {
             public,
             distinct: false,
+            variants: Vec::new(),
             name,
             generics,
             fields,
@@ -805,6 +899,7 @@ impl Parser<'_> {
             self.module.structs.push(StructDef {
                 public,
                 distinct,
+                variants: Vec::new(),
                 name,
                 generics: Generics::default(),
                 fields: vec![(crate::VALUE.to_string(), ty, ty_span)],

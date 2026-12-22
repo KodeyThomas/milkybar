@@ -1,7 +1,10 @@
 use std::fmt;
+use std::ops::Range;
 
 use crate::int::IntType;
+use crate::integer::Integer;
 use crate::u256::U256;
+use crate::wide::{WideInt, word_bits};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub enum Bits {
@@ -52,6 +55,12 @@ impl Bits {
     pub fn from_name(s: &str) -> Option<Self> {
         Self::ALL.into_iter().find(|b| b.name() == s)
     }
+
+    pub fn from_width(width: u64) -> Option<Self> {
+        Self::ALL
+            .into_iter()
+            .find(|b| u64::from(b.width()) == width)
+    }
 }
 
 impl fmt::Display for Bits {
@@ -89,6 +98,7 @@ impl fmt::Display for Label {
 pub enum Type<N = u64> {
     U(Bits),
     I(Bits),
+    Wide(WideInt<N>),
     Bool,
     Bytes,
     Unit,
@@ -109,6 +119,15 @@ impl<N> From<IntType> for Type<N> {
     }
 }
 
+impl Type {
+    /// Reads an integer type as it is displayed, such as `i8` or `UInt<512>`.
+    pub fn integer(name: &str) -> Option<Self> {
+        IntType::from_name(name)
+            .map(Self::from)
+            .or_else(|| WideInt::from_name(name).map(Self::Wide))
+    }
+}
+
 impl<N> Type<N> {
     /// A fixed array of `len` bytes.
     pub fn bytes(len: u64) -> Self
@@ -118,6 +137,7 @@ impl<N> Type<N> {
         Self::Array(Box::new(Self::U(Bits::B8)), len.into())
     }
 
+    /// The integer type, if a value takes at most 256 bits.
     pub fn int(&self) -> Option<IntType> {
         match *self {
             Self::U(bits) => Some(IntType::unsigned(bits)),
@@ -127,15 +147,15 @@ impl<N> Type<N> {
     }
 
     pub fn is_int(&self) -> bool {
-        self.int().is_some()
+        self.is_unsigned() || self.is_signed()
     }
 
     pub fn is_unsigned(&self) -> bool {
-        matches!(self, Self::U(_))
+        matches!(self, Self::U(_) | Self::Wide(WideInt { signed: false, .. }))
     }
 
     pub fn is_signed(&self) -> bool {
-        matches!(self, Self::I(_))
+        matches!(self, Self::I(_) | Self::Wide(WideInt { signed: true, .. }))
     }
 
     pub fn is_field(&self) -> bool {
@@ -160,22 +180,25 @@ impl<N> Type<N> {
 
     /// Whether a value of this type holds a `bytes` at any depth.
     pub fn has_bytes(&self, structs: &[StructDef<N>]) -> bool {
-        self.holds(structs, |ty| matches!(ty, Self::Bytes))
+        self.holds(structs, &|ty| matches!(ty, Self::Bytes))
     }
 
     /// Whether `==` compares two values of this type. Nothing says how to compare the values of a
     /// type parameter.
     pub fn is_equatable(&self, structs: &[StructDef<N>]) -> bool {
-        !self.holds(structs, |ty| matches!(ty, Self::Param(_)))
+        !self.holds(structs, &|ty| matches!(ty, Self::Param(_)))
     }
 
-    fn holds(&self, structs: &[StructDef<N>], wanted: fn(&Self) -> bool) -> bool {
+    pub(crate) fn holds(&self, structs: &[StructDef<N>], wanted: &dyn Fn(&Self) -> bool) -> bool {
         fn reaches<N>(
             ty: &Type<N>,
             structs: &[StructDef<N>],
-            wanted: fn(&Type<N>) -> bool,
+            wanted: &dyn Fn(&Type<N>) -> bool,
             seen: &mut Vec<usize>,
         ) -> bool {
+            if wanted(ty) {
+                return true;
+            }
             match ty {
                 Type::Array(elem, _) => reaches(elem, structs, wanted, seen),
                 Type::Struct(id) if !seen.contains(id) => {
@@ -183,7 +206,7 @@ impl<N> Type<N> {
                     let mut fields = structs[*id].fields.iter();
                     fields.any(|(_, field)| reaches(field, structs, wanted, seen))
                 }
-                _ => wanted(ty),
+                _ => false,
             }
         }
         reaches(self, structs, wanted, &mut Vec::new())
@@ -195,6 +218,7 @@ impl<N: fmt::Display> fmt::Display for Type<N> {
         match self {
             Self::U(b) => write!(f, "{b}"),
             Self::I(bits) => write!(f, "{}", IntType::signed(*bits)),
+            Self::Wide(int) => write!(f, "{int}"),
             Self::Bool => write!(f, "bool"),
             Self::Bytes => write!(f, "bytes"),
             Self::Unit => write!(f, "()"),
@@ -206,16 +230,30 @@ impl<N: fmt::Display> fmt::Display for Type<N> {
     }
 }
 
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Variant {
+    pub name: String,
+    /// The fields of the structure that hold its payload.
+    pub fields: Range<usize>,
+}
+
 #[derive(Debug, Clone)]
 pub struct StructDef<N = u64> {
     pub name: String,
     /// Whether this is a `distinct` type, whose one field is `value`.
     pub distinct: bool,
+    /// The variants of an `enum`, or none for any other type. The first field of an `enum` is the
+    /// `u32` index of the variant. The fields of every other variant hold zeros.
+    pub variants: Vec<Variant>,
     pub fields: Vec<(String, Type<N>)>,
     pub labels: Vec<Option<Label>>,
 }
 
 impl<N> StructDef<N> {
+    pub fn is_enum(&self) -> bool {
+        !self.variants.is_empty()
+    }
+
     /// Whether this is the built-in `Checked<T>`, which no module can declare or construct.
     pub fn is_checked(&self) -> bool {
         self.name.starts_with("Checked<")
@@ -236,11 +274,64 @@ pub enum ByteOrder {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct FieldDef {
     pub name: String,
-    pub modulus: U256,
+    pub modulus: Modulus,
+    /// The byte order of a value in a message.
+    pub encoding: ByteOrder,
+}
+
+/// A prime and its least quadratic non-residue `z`.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Modulus {
+    Word(WordModulus),
+    Wide { m: Integer, z: Integer },
+}
+
+/// A modulus of at most 256 bits.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct WordModulus {
+    pub m: U256,
     pub z: U256,
     pub n0: u64,
     pub r: U256,
     pub r2: U256,
-    /// The byte order of a value in a message.
-    pub encoding: ByteOrder,
+}
+
+impl FieldDef {
+    pub fn modulus(&self) -> Integer {
+        match &self.modulus {
+            Modulus::Word(word) => word.m.into(),
+            Modulus::Wide { m, .. } => m.clone(),
+        }
+    }
+
+    pub fn is_wide(&self) -> bool {
+        matches!(self.modulus, Modulus::Wide { .. })
+    }
+
+    /// How many bytes a value takes in a message.
+    pub fn byte_len(&self) -> u64 {
+        match &self.modulus {
+            Modulus::Word(word) => u64::from(word.m.bit_len().div_ceil(8)),
+            Modulus::Wide { m, .. } => m.bit_len().div_ceil(8),
+        }
+    }
+
+    /// How many 256-bit words a value takes in storage.
+    pub fn words(&self) -> u64 {
+        match &self.modulus {
+            Modulus::Word(_) => 1,
+            Modulus::Wide { m, .. } => word_bits(m) / 256,
+        }
+    }
+
+    /// The integer type that holds the canonical value.
+    pub fn value_type<N: From<u64>>(&self) -> Type<N> {
+        match &self.modulus {
+            Modulus::Word(_) => Type::U(Bits::B256),
+            Modulus::Wide { m, .. } => Type::Wide(WideInt {
+                signed: false,
+                bits: word_bits(m).into(),
+            }),
+        }
+    }
 }

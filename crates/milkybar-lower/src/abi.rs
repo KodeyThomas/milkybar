@@ -1,18 +1,21 @@
 use std::collections::BTreeMap;
 use std::fmt;
 
+use milkybar_lang::integer::Integer;
 use milkybar_lang::ir;
 use milkybar_lang::types::{StructDef, Type};
 use milkybar_lang::u256::U256 as LangU256;
 use milkybar_lang::value::Value;
+use milkybar_lang::wide::{Wide, WideInt};
 use milkybar_vm::RevertOrigin;
 use milkybar_vm::u256::U256 as VmU256;
 
 use crate::RejectTag;
 use crate::error::{LowerError, LowerErrorKind};
 use crate::layout::{
-    WORD_BYTES, ceil_words, decode_int, encode_int, fixed_byte_array_len, is_scalar, pack_bytes,
+    WORD_BYTES, ceil_words, decode_int, encode_int, fixed_byte_array_len, pack_bytes,
 };
+use crate::runtime::word_slots;
 
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct EntryShape {
@@ -46,9 +49,20 @@ impl EntryShape {
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum ArgLayout {
-    Scalar { ty: Type },
-    FixedBytes { len: u64, packed_words: u64 },
-    Bytes { message_words: u64 },
+    Scalar {
+        ty: Type,
+    },
+    /// The words of an integer in two's complement, most significant first.
+    Wide {
+        int: WideInt,
+    },
+    FixedBytes {
+        len: u64,
+        packed_words: u64,
+    },
+    Bytes {
+        message_words: u64,
+    },
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -56,6 +70,10 @@ pub enum ResultLayout {
     Unit,
     Scalar {
         ty: Type,
+    },
+    /// The bytes of an integer in two's complement, most significant first.
+    Wide {
+        int: WideInt,
     },
     FixedBytes {
         len: u64,
@@ -142,6 +160,25 @@ impl Manifest {
                 ArgLayout::Scalar { ty } => {
                     words.push(encode_scalar(ty, value, index, &spec.name)?);
                 }
+                ArgLayout::Wide { int } => {
+                    let Value::Wide(wide) = value else {
+                        return Err(EncodeError::ArgumentType {
+                            index,
+                            name: spec.name.clone(),
+                            expected: Type::Wide(*int),
+                            found: value_kind(value),
+                        });
+                    };
+                    if !int.contains(&wide.value) {
+                        return Err(EncodeError::OutOfRange {
+                            index,
+                            name: spec.name.clone(),
+                            ty: Type::Wide(*int),
+                        });
+                    }
+                    let slots = word_slots(&wide.value, int.words());
+                    words.extend(slots.iter().rev().map(|word| VmU256(word.limbs)));
+                }
                 ArgLayout::FixedBytes { len, packed_words } => {
                     let bytes = fixed_bytes_from_value(value, *len, index, &spec.name)?;
                     debug_assert_eq!(ceil_words(bytes.len() as u64), *packed_words);
@@ -200,6 +237,19 @@ impl Manifest {
                 }
                 decode_scalar(ty, VmU256::from_be_slice(output))
             }
+            ResultLayout::Wide { int } => {
+                let expected = int.words() * WORD_BYTES;
+                if output.len() as u64 != expected {
+                    return Err(DecodeError::OutputLength {
+                        expected,
+                        found: output.len(),
+                    });
+                }
+                Ok(Value::Wide(Wide {
+                    value: int.wrap(Integer::from_be_bytes(output)),
+                    words: int.words(),
+                }))
+            }
             ResultLayout::FixedBytes { len, .. } => {
                 if output.len() as u64 != *len {
                     return Err(DecodeError::OutputLength {
@@ -249,7 +299,7 @@ fn byte_array(bytes: &[u8]) -> Value {
 
 fn value_kind(value: &Value) -> &'static str {
     match value {
-        Value::Int(_) => "int",
+        Value::Int(_) | Value::Wide(_) => "int",
         Value::Bool(_) => "bool",
         Value::Bytes(_) => "bytes",
         Value::Unit => "unit",
@@ -476,6 +526,9 @@ pub(crate) enum EntryResultPlan {
     Scalar {
         ty: Type,
     },
+    Wide {
+        int: WideInt,
+    },
     FixedBytes {
         ty: Type,
         len: u64,
@@ -499,6 +552,7 @@ impl EntryResultPlan {
         match self {
             Self::Unit => 0,
             Self::Scalar { .. } => 1,
+            Self::Wide { int } => int.words(),
             Self::FixedBytes { packed_words, .. } | Self::ByteStruct { packed_words, .. } => {
                 *packed_words
             }
@@ -509,6 +563,7 @@ impl EntryResultPlan {
     pub fn ret_type(&self) -> Type {
         match self {
             Self::Unit => Type::Unit,
+            Self::Wide { int } => Type::Wide(*int),
             Self::Scalar { ty }
             | Self::FixedBytes { ty, .. }
             | Self::ByteStruct { ty, .. }
@@ -520,6 +575,7 @@ impl EntryResultPlan {
         match self {
             Self::Unit => ResultLayout::Unit,
             Self::Scalar { ty } => ResultLayout::Scalar { ty: ty.clone() },
+            Self::Wide { int } => ResultLayout::Wide { int: *int },
             Self::FixedBytes {
                 len, packed_words, ..
             } => ResultLayout::FixedBytes {
@@ -584,7 +640,7 @@ impl EntryPlan {
 }
 
 pub(crate) fn is_entry_scalar(ty: &Type) -> bool {
-    is_scalar(ty) && !ty.is_field()
+    matches!(ty, Type::U(_) | Type::I(_) | Type::Bool)
 }
 
 fn byte_struct(ty: &Type, structs: &[StructDef]) -> Option<(String, Vec<(String, u64)>)> {
@@ -679,6 +735,7 @@ pub(crate) fn entry_plan(
                 ArgLayout::FixedBytes { len, packed_words }
             }
             _ if is_entry_scalar(ty) => ArgLayout::Scalar { ty: ty.clone() },
+            Type::Wide(int) => ArgLayout::Wide { int: *int },
             _ => {
                 errors.push(LowerError {
                     span: func.span,
@@ -693,6 +750,7 @@ pub(crate) fn entry_plan(
         };
         let words = match &layout {
             ArgLayout::Scalar { .. } => 1,
+            ArgLayout::Wide { int } => int.words(),
             ArgLayout::FixedBytes { packed_words, .. } => *packed_words,
             ArgLayout::Bytes { message_words } => message_words.saturating_add(1),
         };
@@ -734,6 +792,7 @@ pub(crate) fn entry_plan(
         _ if is_entry_scalar(&func.ret) => Some(EntryResultPlan::Scalar {
             ty: func.ret.clone(),
         }),
+        Type::Wide(int) => Some(EntryResultPlan::Wide { int: *int }),
         _ if fixed_byte_array_len(&func.ret).is_some() || byte_struct.is_some() => {
             let len = match &byte_struct {
                 Some((_, fields)) => fields

@@ -343,8 +343,16 @@ atom table; only `aead` has a destructor, and it is a new rule in `know.rs`.
   involves is large. A protocol that feeds a call, an arithmetic operation or a
   comparison with a value under 128 bits (a short draw, or a short slice of a
   draw or a hash) gets no HOLDS: `low_entropy.rs` reports UNKNOWN and names the
-  value, for every goal, on any network. AEAD nonces are exempt, since their
-  uniqueness is already an assumption of the `aead` theory.
+  value, for every goal, on any network. Two such values coincide when the
+  parts in which they differ coincide, so what counts is the width of those
+  parts, not of the whole value: `d1 ++ w` and `d2 ++ w` coincide with the
+  probability of `d1 == d2`. The guard compares every pair of values the
+  protocol consumes and drops the whole draws they share, including through a
+  derived or received value. A role-level draw or a `psk` is shared by every
+  session, so it is also dropped when a value is compared with its copy in
+  another session. Only a whole draw counts as shared; a slice never does.
+  AEAD nonces are exempt, since their uniqueness is already an assumption of
+  the `aead` theory.
 
 ### 2.7 As landed (M15.9): `sig`, `kem` and the probabilistic rule
 

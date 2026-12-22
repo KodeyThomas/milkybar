@@ -19,6 +19,7 @@ pub const NO_EFFECT: &str = "L0212";
 pub const CANNOT_INFER: &str = "L0213";
 pub const LIMIT: &str = "L0214";
 pub const UNSATISFIED: &str = "L0215";
+pub const NON_EXHAUSTIVE: &str = "L0216";
 pub const SECRET_BRANCH: &str = "L0401";
 pub const SECRET_IN_CALLEE: &str = "L0402";
 pub const SECRET_INDEX: &str = "L0403";
@@ -88,6 +89,7 @@ pub const ALL: &[&str] = &[
     CANNOT_INFER,
     LIMIT,
     UNSATISFIED,
+    NON_EXHAUSTIVE,
     SECRET_BRANCH,
     SECRET_IN_CALLEE,
     SECRET_INDEX,

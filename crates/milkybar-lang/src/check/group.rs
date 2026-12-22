@@ -43,10 +43,7 @@ impl<N: Size> Checker<'_, N> {
     }
 
     pub(super) fn is_equatable(&self, ty: &Type<N>) -> bool {
-        match ty {
-            Type::Array(elem, _) => self.is_equatable(elem),
-            _ => ty.is_equatable(&self.structs) && !self.is_point(ty),
-        }
+        ty.is_equatable(&self.structs) && !ty.holds(&self.structs, &|ty| self.is_point(ty))
     }
     pub(super) fn denotes_point(&self, e: &Expr, scope: &Scope<N>) -> bool {
         self.group.is_some()

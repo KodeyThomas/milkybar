@@ -3,6 +3,7 @@ use std::fs;
 use std::process;
 
 use milkybar_core::drbg::{Sha256CtrDrbg, parse_seed_arg};
+use milkybar_lang::wide::DEFAULT_INTEGER_BITS;
 use rand_core::RngCore;
 
 mod attack_header;
@@ -20,6 +21,7 @@ mod fuzz;
 mod json;
 mod lang_audit;
 mod lower;
+mod lsp;
 mod root;
 mod run_view;
 mod style;
@@ -31,6 +33,12 @@ mod vm_run;
 fn main() {
     let argv: Vec<String> = env::args().collect();
     let (cmd, args) = flags::parse_cli(&argv);
+    if cmd == "lsp" {
+        if !args.has("--unified") {
+            flags::usage(cmd, "`lsp` is a preview command and needs --unified");
+        }
+        lsp::main();
+    }
     if unified::requested(cmd, &args) {
         unified::main(cmd, &args);
     }
@@ -640,9 +648,11 @@ fn lang_test(
     let mut files_failed = 0usize;
     let mut tests_passed = 0usize;
     let mut tests_failed = 0usize;
+    let max_integer_bits =
+        vm_profile.map_or(DEFAULT_INTEGER_BITS, milkybar_vm::Profile::max_integer_bits);
     for path in paths {
         let checking = std::time::Instant::now();
-        let (program, sources) = if let Ok(pair) = root::try_compile(path) {
+        let (program, sources) = if let Ok(pair) = root::try_compile(path, max_integer_bits) {
             pair
         } else {
             tty::file_failed(path, "compile failed");
@@ -697,7 +707,7 @@ fn lang_test(
 }
 
 fn lang_check(path: &str, stdin_filename: Option<&str>, secrecy: bool, json: bool) {
-    let (_, source, loaded) = match root::load_source(path, stdin_filename) {
+    let (_, source, loaded) = match root::load_source(path, stdin_filename, DEFAULT_INTEGER_BITS) {
         Ok(loaded) => loaded,
         Err(code) => process::exit(code),
     };
@@ -797,7 +807,7 @@ fn lang_check(path: &str, stdin_filename: Option<&str>, secrecy: bool, json: boo
 }
 
 fn lang_cmd(action: &str, path: &str, options: &milkybar_lang::InterpOptions) {
-    let (program, sources) = root::compile(path);
+    let (program, sources) = root::compile(path, DEFAULT_INTEGER_BITS);
 
     match action {
         "ir" => print!("{}", milkybar_lang::pretty_program(&program)),

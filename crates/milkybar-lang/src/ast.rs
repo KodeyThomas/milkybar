@@ -1,12 +1,18 @@
 use crate::int::IntType;
+use crate::integer::Integer;
 use crate::span::Span;
-use crate::types::{Bits, ByteOrder, Label};
+use crate::types::{Bits, ByteOrder, Label, Variant};
 use crate::u256::U256;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Type {
     U(Bits),
     I(Bits),
+    /// `UInt<bits>` or `Int<bits>`.
+    Sized {
+        signed: bool,
+        bits: Length,
+    },
     Bool,
     Bytes,
     Unit,
@@ -169,6 +175,8 @@ pub struct StructDef {
     pub public: bool,
     /// Whether this is a `distinct` type, whose one field is `value`.
     pub distinct: bool,
+    /// The variants of an `enum`, laid out as in `types::StructDef`.
+    pub variants: Vec<Variant>,
     pub name: String,
     pub generics: Generics,
     pub fields: Vec<(String, Type, Span)>,
@@ -388,6 +396,13 @@ impl BinOp {
         }
     }
 
+    pub(crate) fn needs_unsigned(self) -> bool {
+        matches!(
+            self,
+            Self::Shl | Self::Shr | Self::BitAnd | Self::BitOr | Self::BitXor
+        )
+    }
+
     pub(crate) fn is_comparison(self) -> bool {
         self.compare(&(), &()).is_some()
     }
@@ -408,7 +423,7 @@ impl BinOp {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Expr {
     Int {
-        value: U256,
+        value: Integer,
         ty: Option<IntType>,
         span: Span,
     },
@@ -488,6 +503,30 @@ pub enum Expr {
         reason: String,
         span: Span,
     },
+    /// A variant with its payload, or without parentheses if `args` is absent.
+    Variant {
+        ty: String,
+        variant: String,
+        args: Option<Vec<Self>>,
+        span: Span,
+    },
+    Match {
+        subject: Box<Self>,
+        arms: Vec<Arm>,
+        span: Span,
+    },
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Arm {
+    /// The name of the enum in the pattern.
+    pub ty: String,
+    pub variant: String,
+    /// The names of the payload, or none for a pattern without parentheses.
+    pub bindings: Option<Vec<(String, Span)>>,
+    pub value: Expr,
+    /// The pattern.
+    pub span: Span,
 }
 
 impl Expr {
@@ -509,7 +548,9 @@ impl Expr {
             | Self::ArrayLit { span, .. }
             | Self::ArrayRepeat { span, .. }
             | Self::Slice { span, .. }
-            | Self::Declassify { span, .. } => *span,
+            | Self::Declassify { span, .. }
+            | Self::Variant { span, .. }
+            | Self::Match { span, .. } => *span,
         }
     }
 }

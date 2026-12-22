@@ -37,6 +37,7 @@ pub const LANG_NO_EFFECT: &str = "L0212";
 pub const LANG_CANNOT_INFER: &str = "L0213";
 pub const LANG_LIMIT: &str = "L0214";
 pub const LANG_UNSATISFIED: &str = "L0215";
+pub const LANG_NON_EXHAUSTIVE: &str = "L0216";
 pub const SECRET_BRANCH: &str = "L0401";
 pub const SECRET_IN_CALLEE: &str = "L0402";
 pub const SECRET_INDEX: &str = "L0403";
@@ -158,12 +159,12 @@ pub const REGISTRY: &[Code] = &[
     Code {
         code: LANG_UNEXPECTED_CHAR,
         title: "unexpected character",
-        explanation: "The lexer met a character that starts no token of the implementation language. Remove it.",
+        explanation: "The lexer met a character that starts no token of the implementation language. Remove it. In a unified file it can also be a carriage return without a line feed, which some editors show as a line break. End the line with a line feed or with both.",
     },
     Code {
         code: LANG_BAD_INT_LITERAL,
         title: "bad integer literal",
-        explanation: "An integer literal overflows `u256`, or its suffix names no integer type. Use a smaller literal or a valid suffix such as `u64`.",
+        explanation: "An integer literal needs more than 65,536 bits or has a digit outside its base, or its suffix names no integer type. Use a smaller literal or a valid suffix such as `u64`.",
     },
     Code {
         code: LANG_BAD_ESCAPE,
@@ -203,7 +204,7 @@ pub const REGISTRY: &[Code] = &[
     Code {
         code: LANG_OUT_OF_RANGE,
         title: "value out of range",
-        explanation: "A literal or constant does not fit its type, an array length is negative or does not fit `u64`, or a constant index or shift amount is out of range.",
+        explanation: "A literal or constant does not fit its type, an array length is negative or does not fit `u64`, the width of a `UInt` or `Int` is not 8, 16, 32, 64, 128 or a multiple of 256, or a constant index or shift amount is out of range.",
     },
     Code {
         code: LANG_NOT_CONSTANT,
@@ -248,12 +249,17 @@ pub const REGISTRY: &[Code] = &[
     Code {
         code: LANG_LIMIT,
         title: "compile-time limit exceeded",
-        explanation: "A constant expression expands to more terms than the checker compares, a constant argument is too wide, or the program needs too many instances of its generic items or nests their types too deeply. The message gives the limit. Name a part of the expression with a `const`, or split the definition.",
+        explanation: "A constant expression expands to more terms than the checker compares or needs larger numbers than it computes with, a constant argument, integer type or field modulus has more bits than the profile allows, or the program needs too many instances of its generic items or nests their types too deeply. The message gives the limit. Name a part of the expression with a `const`, split the definition, or select a profile that allows the width.",
     },
     Code {
         code: LANG_UNSATISFIED,
         title: "`where` predicate is false",
         explanation: "The constant arguments of a generic function or structure do not meet its `where` clause. The note gives the predicate. Change the arguments.",
+    },
+    Code {
+        code: LANG_NON_EXHAUSTIVE,
+        title: "`match` without an arm for every variant",
+        explanation: "A `match` needs exactly one arm for each variant of its enum. The message names the variants without one. Add an arm for each.",
     },
     Code {
         code: SECRET_BRANCH,

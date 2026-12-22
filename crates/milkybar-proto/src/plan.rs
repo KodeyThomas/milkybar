@@ -6,12 +6,13 @@ pub mod legacy;
 mod sequence;
 mod walk;
 
+use milkybar_lang::integer::Integer;
 use milkybar_lang::ir::{self, BinOp, Expr, Place, Stmt, UnOp, expr_type};
 use milkybar_lang::preview::{self, BindingKind, Checked, Declaration, Protocol, SetupItem, group};
 use milkybar_lang::{Bits, Diagnostic, SourceMap, Span, Type, codes, pretty_type};
 
 use crate::{EntryKind, Origin, Ty};
-pub use direct::{Direct, Repr, Site};
+pub use direct::{Direct, Malformed, Oversized, Repr, Site};
 pub use flow::Flow;
 pub use sequence::{Action, Binding, Global, Lifetime, Message, Sequence, Transition};
 use sequence::{Builder, Phase};
@@ -131,84 +132,6 @@ impl Held {
         } else {
             repr(program, ty, span).map(Self::Fixed)
         }
-    }
-}
-
-fn walk(
-    e: &Expr,
-    visit: &mut impl FnMut(&Expr) -> Result<(), Diagnostic>,
-) -> Result<(), Diagnostic> {
-    match e {
-        Expr::Bool { .. }
-        | Expr::Int { .. }
-        | Expr::Bytes { .. }
-        | Expr::Local { .. }
-        | Expr::Const { .. } => {}
-        Expr::Unary { operand: e, .. }
-        | Expr::Cast { value: e, .. }
-        | Expr::Field { base: e, .. }
-        | Expr::Len { target: e, .. }
-        | Expr::ArrayRepeat { element: e, .. } => walk(e, visit)?,
-        Expr::Binary { lhs, rhs, .. }
-        | Expr::Index {
-            base: lhs,
-            index: rhs,
-            ..
-        } => {
-            walk(lhs, visit)?;
-            walk(rhs, visit)?;
-        }
-        Expr::Slice { target, lo, hi, .. } => {
-            for part in [target, lo, hi] {
-                walk(part, visit)?;
-            }
-        }
-        Expr::Call { args: values, .. }
-        | Expr::Builtin { args: values, .. }
-        | Expr::ArrayLit {
-            elements: values, ..
-        } => {
-            for value in values {
-                walk(value, visit)?;
-            }
-        }
-        Expr::StructLit { fields, .. } => {
-            for (_, _, value) in fields {
-                walk(value, visit)?;
-            }
-        }
-        _ => return invalid("this expression is outside the Preview subset", e.span()),
-    }
-    visit(e)
-}
-
-fn operands_mut(e: &mut Expr) -> Vec<&mut Expr> {
-    match e {
-        Expr::Unary { operand: e, .. }
-        | Expr::Cast { value: e, .. }
-        | Expr::Field { base: e, .. }
-        | Expr::Len { target: e, .. }
-        | Expr::ArrayRepeat { element: e, .. }
-        | Expr::Declassify { value: e, .. } => vec![e],
-        Expr::Binary { lhs, rhs, .. }
-        | Expr::Index {
-            base: lhs,
-            index: rhs,
-            ..
-        } => vec![lhs, rhs],
-        Expr::Slice { target, lo, hi, .. } => vec![target, lo, hi],
-        Expr::Call { args: values, .. }
-        | Expr::Builtin { args: values, .. }
-        | Expr::ArrayLit {
-            elements: values, ..
-        } => values.iter_mut().collect(),
-        Expr::StructLit { fields, .. } => fields.iter_mut().map(|(.., value)| value).collect(),
-        Expr::Bool { .. }
-        | Expr::Int { .. }
-        | Expr::Bytes { .. }
-        | Expr::Unit { .. }
-        | Expr::Local { .. }
-        | Expr::Const { .. } => Vec::new(),
     }
 }
 
@@ -420,8 +343,10 @@ fn examine(
     global: &mut Global<Stmt>,
     stmt: &Stmt,
 ) -> Result<(), Diagnostic> {
-    walk_stmt(stmt, &mut Vec::new(), &mut |part, _| {
-        if let Part::Expr(Expr::Local { name, span, .. }) = part {
+    walk_stmt(stmt, &mut Vec::new(), &mut |part, locals| {
+        if let Part::Expr(Expr::Local { name, span, .. }) = part
+            && local(locals, name).is_none()
+        {
             let Some(binding) = sequence.resolve(None, name) else {
                 return invalid(format!("`{name}` is not bound by its role"), *span);
             };
@@ -745,8 +670,15 @@ impl Check<'_> {
         let program = &self.checked.program;
         let typed = match e {
             Expr::Int { value, ty, .. } => match ty {
-                Type::Field(id) => (program.fields.get(*id)).is_some_and(|f| *value < f.modulus),
+                Type::Field(id) => (program.fields.get(*id))
+                    .is_some_and(|f| !f.is_wide() && Integer::from(*value) < f.modulus()),
                 _ => ty.int().is_some_and(|int| int.contains(*value)),
+            },
+            Expr::Wide { value, ty, .. } => match ty {
+                Type::Field(id) => (program.fields.get(*id))
+                    .is_some_and(|f| f.is_wide() && !value.is_negative() && *value < f.modulus()),
+                Type::Wide(int) => int.contains(value),
+                _ => false,
             },
             Expr::Const { name, ty, .. } => {
                 (program.consts.iter()).any(|c| c.name == *name && c.ty == *ty)
@@ -862,6 +794,23 @@ impl Check<'_> {
             Expr::Builtin {
                 builtin, args, ty, ..
             } => builtin::is_typed(program, *builtin, args, ty),
+            Expr::Match {
+                subject, arms, ty, ..
+            } => match expr_type(subject) {
+                Type::Struct(id) => program.structs.get(id).is_some_and(|def| {
+                    let mut covered: Vec<_> = arms.iter().map(|arm| arm.variant).collect();
+                    covered.sort_unstable();
+                    def.is_enum()
+                        && covered.into_iter().eq(0..def.variants.len())
+                        && arms.iter().all(|arm| {
+                            let payload = &def.fields[def.variants[arm.variant].fields.clone()];
+                            let bound = arm.bindings.iter().map(|(_, ty)| ty);
+                            bound.eq(payload.iter().map(|(_, ty)| ty))
+                                && expr_type(&arm.value) == *ty
+                        })
+                }),
+                _ => false,
+            },
             Expr::Bool { .. } | Expr::Bytes { .. } => true,
             _ => false,
         };

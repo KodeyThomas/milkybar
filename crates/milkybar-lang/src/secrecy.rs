@@ -2,8 +2,8 @@ use std::collections::{BTreeMap, HashMap, HashSet};
 
 use crate::codes;
 use crate::ir::{
-    BinOp, Block, Builtin, Clause, Contract, Expr, FieldFn, FuncDef, Label, Labels, Place, Program,
-    Stmt, Type, expr_type,
+    Arm, BinOp, Block, Builtin, Clause, Contract, Expr, FieldFn, FuncDef, Label, Labels, Place,
+    Program, Stmt, Type, expr_type,
 };
 use crate::span::{Diagnostic, Span};
 
@@ -14,6 +14,7 @@ const BITS: usize = 128;
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
 enum Kind {
     Branch,
+    Match,
     Loop,
     ShortCircuit,
     Assert,
@@ -35,7 +36,7 @@ enum Kind {
 impl Kind {
     fn code(self) -> &'static str {
         match self {
-            Self::Branch | Self::Loop | Self::ShortCircuit => codes::SECRET_BRANCH,
+            Self::Branch | Self::Match | Self::Loop | Self::ShortCircuit => codes::SECRET_BRANCH,
             Self::Index | Self::Slice => codes::SECRET_INDEX,
             Self::Dividend | Self::Divisor => codes::SECRET_DIVISION,
             Self::FieldZero => codes::SECRET_FIELD_ZERO,
@@ -51,6 +52,7 @@ impl Kind {
     fn noun(self) -> &'static str {
         match self {
             Self::Branch => "`if` condition",
+            Self::Match => "subject of `match`",
             Self::Loop => "loop bound",
             Self::ShortCircuit => "left operand of `&&`/`||`",
             Self::Assert => "`assert` condition",
@@ -72,7 +74,7 @@ impl Kind {
 
     fn why(self) -> &'static str {
         match self {
-            Self::Branch | Self::Loop | Self::ShortCircuit => {
+            Self::Branch | Self::Match | Self::Loop | Self::ShortCircuit => {
                 "the branch makes control flow and gas depend on the secret"
             }
             Self::Assert => "whether the assert fails is visible",
@@ -100,6 +102,9 @@ impl Kind {
         match self {
             Self::Branch | Self::Loop | Self::ShortCircuit | Self::Assert | Self::Contract => {
                 "select with masks, or `declassify(cond, \"reason\")` if this bit may be public"
+            }
+            Self::Match => {
+                "`declassify(value, \"reason\")` if the variant and its payload may be public"
             }
             Self::Index | Self::Slice => {
                 "index with a public value, or select every element under masks"
@@ -214,7 +219,7 @@ fn shape<N>(prog: &Program<N>, ty: &Type<N>, t: Tree) -> Tree {
     match (ty, t) {
         (Type::Struct(id), t) => {
             let s = &prog.structs[*id];
-            Tree::Fields(
+            let fields = Tree::Fields(
                 s.fields
                     .iter()
                     .enumerate()
@@ -224,7 +229,12 @@ fn shape<N>(prog: &Program<N>, ty: &Type<N>, t: Tree) -> Tree {
                         if secret { f.map(&|m| m | SECRET) } else { f }
                     })
                     .collect(),
-            )
+            );
+            if s.is_enum() {
+                Tree::Leaf(fields.flat())
+            } else {
+                fields
+            }
         }
         (Type::Array(elem, _), t) => shape(prog, elem, t),
         (_, t) => Tree::Leaf(t.flat()),
@@ -273,7 +283,7 @@ impl Summary {
 
 fn leaves_of<N>(prog: &Program<N>, ty: &Type<N>, leaf: Leaf, out: &mut Vec<Leaf>) -> Tree {
     match ty {
-        Type::Struct(id) => Tree::Fields(
+        Type::Struct(id) if !prog.structs[*id].is_enum() => Tree::Fields(
             prog.structs[*id]
                 .fields
                 .iter()
@@ -412,9 +422,11 @@ impl<N: Clone> Cx<'_, N> {
 
     fn expr(&mut self, e: &Expr<N>) -> Tree {
         match e {
-            Expr::Int { .. } | Expr::Bool { .. } | Expr::Bytes { .. } | Expr::Unit { .. } => {
-                Tree::Leaf(0)
-            }
+            Expr::Int { .. }
+            | Expr::Wide { .. }
+            | Expr::Bool { .. }
+            | Expr::Bytes { .. }
+            | Expr::Unit { .. } => Tree::Leaf(0),
             Expr::Const { ty, .. } => shape(self.prog, ty, Tree::Leaf(0)),
             Expr::Local { name, .. } => self.env.get(name).cloned().unwrap_or(Tree::Leaf(0)),
             Expr::Unary {
@@ -529,6 +541,14 @@ impl<N: Clone> Cx<'_, N> {
                 }
                 shape(self.prog, ty, Tree::Leaf(all))
             }
+            Expr::Match {
+                subject, arms, ty, ..
+            } => {
+                let label = self.expr(subject).flat();
+                self.sink(label, Kind::Match, subject.span());
+                let result = shape(self.prog, ty, Tree::Leaf(label));
+                (arms.iter()).fold(result, |result, arm| result.join(&self.arm(arm, label)))
+            }
             Expr::Declassify {
                 value,
                 reason,
@@ -551,6 +571,23 @@ impl<N: Clone> Cx<'_, N> {
                 shape(self.prog, &expr_type(value), released)
             }
         }
+    }
+
+    fn arm(&mut self, arm: &Arm<N>, label: Mask) -> Tree {
+        let mut hidden = Vec::with_capacity(arm.bindings.len());
+        for (name, ty) in &arm.bindings {
+            let t = shape(self.prog, ty, Tree::Leaf(label));
+            hidden.push((name, self.env.insert(name.clone(), t)));
+        }
+        let value = self.expr(&arm.value);
+        for (name, outer) in hidden.into_iter().rev() {
+            if let Some(t) = outer {
+                self.env.insert(name.clone(), t);
+            } else {
+                self.env.remove(name);
+            }
+        }
+        value
     }
 
     fn place(&mut self, p: &Place<N>) -> (String, Vec<usize>, Type<N>, bool) {

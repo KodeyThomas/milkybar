@@ -1,6 +1,6 @@
 use std::fmt::Write;
 
-use crate::ir::{self, BinOp, ConstValue, UnOp};
+use crate::ir::{self, BinOp, ConstValue, Modulus, UnOp};
 use crate::types::{Label, Type};
 use crate::u256::U256;
 
@@ -18,19 +18,29 @@ pub fn pretty_program(p: &ir::Program) -> String {
             ir::ByteOrder::Big => "",
             ir::ByteOrder::Little => " encoding little_endian",
         };
-        let _ = writeln!(
-            w.out,
-            "field {} = {}{encoding}; // z = {}",
-            f.name,
-            f.modulus.to_hex(),
-            f.z
-        );
+        let _ = write!(w.out, "field {} = ", f.name);
+        let _ = match &f.modulus {
+            Modulus::Word(word) => {
+                writeln!(w.out, "{}{encoding}; // z = {}", word.m.to_hex(), word.z)
+            }
+            Modulus::Wide { m, z } => writeln!(w.out, "{}{encoding}; // z = {z}", m.to_hex()),
+        };
     }
     if !p.fields.is_empty() {
         w.out.push('\n');
     }
 
     for s in p.structs.iter().filter(|s| !s.is_checked()) {
+        if s.is_enum() {
+            let variants: Vec<String> = (s.variants.iter())
+                .map(|v| {
+                    let payload = s.fields[v.fields.clone()].iter().map(|(_, t)| w.ty(t));
+                    format!("{}{}", v.name, payload_str(payload))
+                })
+                .collect();
+            let _ = writeln!(w.out, "enum {} {{ {} }}", s.name, variants.join(", "));
+            continue;
+        }
         let fields: Vec<String> = s
             .fields
             .iter()
@@ -148,6 +158,7 @@ fn int_str(x: U256, ty: &Type) -> String {
 fn const_str(v: &ConstValue, ty: &Type, structs: &[ir::StructDef]) -> String {
     match (v, ty) {
         (ConstValue::Int(x, _) | ConstValue::Field(x, _), _) => int_str(*x, ty),
+        (ConstValue::Wide(x, _) | ConstValue::WideField(x, _), _) => x.value.to_hex(),
         (ConstValue::Bool(b), _) => b.to_string(),
         (ConstValue::Bytes(b), _) => bytes_str(b),
         (ConstValue::Unit, _) => "()".to_string(),
@@ -156,14 +167,34 @@ fn const_str(v: &ConstValue, ty: &Type, structs: &[ir::StructDef]) -> String {
             format!("[{}]", items.join(", "))
         }
         (ConstValue::Struct(_, items), Type::Struct(id)) => {
+            let def = &structs[*id];
+            if let Some(ConstValue::Int(tag, _)) = items.first()
+                && let Some(variant) = variant_of(def, *tag)
+            {
+                let payload = (variant.fields.clone())
+                    .map(|slot| const_str(&items[slot], &def.fields[slot].1, structs));
+                return format!("{}::{}{}", def.name, variant.name, payload_str(payload));
+            }
             let fields: Vec<String> = items
                 .iter()
-                .zip(&structs[*id].fields)
+                .zip(&def.fields)
                 .map(|(i, (n, t))| format!("{n}: {}", const_str(i, t, structs)))
                 .collect();
-            format!("{} {{ {} }}", structs[*id].name, fields.join(", "))
+            format!("{} {{ {} }}", def.name, fields.join(", "))
         }
         _ => "<?>".to_string(),
+    }
+}
+
+fn variant_of(def: &ir::StructDef, tag: U256) -> Option<&ir::Variant> {
+    def.variants.get(usize::try_from(tag.to_u64()?).ok()?)
+}
+
+fn payload_str(payload: impl ExactSizeIterator<Item = String>) -> String {
+    if payload.len() == 0 {
+        String::new()
+    } else {
+        format!("({})", payload.collect::<Vec<_>>().join(", "))
     }
 }
 
@@ -373,6 +404,7 @@ impl Writer<'_> {
     fn expr(&self, e: &ir::Expr) -> String {
         match e {
             ir::Expr::Int { value, ty, .. } => int_str(*value, ty),
+            ir::Expr::Wide { value, .. } => value.to_hex(),
             ir::Expr::Bool { value, .. } => value.to_string(),
             ir::Expr::Bytes { value, .. } => bytes_str(value),
             ir::Expr::Unit { .. } => "()".to_string(),
@@ -400,7 +432,17 @@ impl Writer<'_> {
             ir::Expr::Cast { value, ty, .. } => {
                 format!("({} as {})", self.expr(value), self.ty(ty))
             }
-            ir::Expr::StructLit { name, fields, .. } => {
+            ir::Expr::StructLit {
+                name, id, fields, ..
+            } => {
+                let value = |slot| fields.iter().find(|(at, ..)| *at == slot).map(|f| &f.2);
+                if let Some(ir::Expr::Int { value: tag, .. }) = value(0)
+                    && let Some(variant) = variant_of(&self.structs[*id], *tag)
+                {
+                    let payload = (variant.fields.clone())
+                        .map(|slot| value(slot).map_or_else(String::new, |v| self.expr(v)));
+                    return format!("{name}::{}{}", variant.name, payload_str(payload));
+                }
                 let fields: Vec<String> = fields
                     .iter()
                     .map(|(_, n, v)| format!("{n}: {}", self.expr(v)))
@@ -426,6 +468,25 @@ impl Writer<'_> {
             }
             ir::Expr::Declassify { value, reason, .. } => {
                 format!("declassify({}, {reason:?})", self.expr(value))
+            }
+            ir::Expr::Match { subject, arms, .. } => {
+                let Type::Struct(id) = ir::expr_type(subject) else {
+                    return "<?>".to_string();
+                };
+                let def = &self.structs[id];
+                let arms: Vec<String> = (arms.iter())
+                    .map(|arm| {
+                        let bindings = arm.bindings.iter().map(|(name, _)| name.clone());
+                        format!(
+                            "{}::{}{} => {}",
+                            def.name,
+                            def.variants[arm.variant].name,
+                            payload_str(bindings),
+                            self.expr(&arm.value)
+                        )
+                    })
+                    .collect();
+                format!("match {} {{ {} }}", self.expr(subject), arms.join(", "))
             }
             ir::Expr::Slice { target, lo, hi, .. } => {
                 format!(

@@ -30,15 +30,19 @@ Assert what the case expects, on the interpreter and the VM if the program runs.
 | types | [milkybar-lang/tests/preview_types.rs](../../crates/milkybar-lang/tests/preview_types.rs) |
 | labels | [milkybar-lang/tests/preview_labels.rs](../../crates/milkybar-lang/tests/preview_labels.rs) |
 | builtins | [milkybar-lang/tests/preview_builtins.rs](../../crates/milkybar-lang/tests/preview_builtins.rs) |
+| variants | [milkybar-lang/tests/preview_variants.rs](../../crates/milkybar-lang/tests/preview_variants.rs) |
 | buffers | [milkybar-lang/tests/preview_buffers.rs](../../crates/milkybar-lang/tests/preview_buffers.rs) |
 | shapes | [milkybar-lang/tests/preview_shapes.rs](../../crates/milkybar-lang/tests/preview_shapes.rs) |
 | group | [milkybar-lang/tests/preview_group.rs](../../crates/milkybar-lang/tests/preview_group.rs) |
 | generics | [milkybar-lang/tests/generics.rs](../../crates/milkybar-lang/tests/generics.rs) |
+| wide | [milkybar-lang/tests/wide.rs](../../crates/milkybar-lang/tests/wide.rs) |
 | plan | [milkybar-proto/tests/plan.rs](../../crates/milkybar-proto/tests/plan.rs) |
 | direct | [milkybar-proto/tests/direct.rs](../../crates/milkybar-proto/tests/direct.rs), every session on the interpreter and on the VM under two profiles |
 | typed | [milkybar-proto/tests/typed.rs](../../crates/milkybar-proto/tests/typed.rs), every test and session on the interpreter and on the VM |
 | setup | [milkybar-proto/tests/setup.rs](../../crates/milkybar-proto/tests/setup.rs) |
+| messages | [milkybar-proto/tests/variants.rs](../../crates/milkybar-proto/tests/variants.rs), every session on the interpreter and on the VM |
 | cli | [milkybar-cli/tests/unified_cli.rs](../../crates/milkybar-cli/tests/unified_cli.rs), the built command |
+| draws | [milkybar-cli/tests/wide_draws_cli.rs](../../crates/milkybar-cli/tests/wide_draws_cli.rs), a source and its build through the built command |
 | project | [milkybar-cli/tests/unified/project.rs](../../crates/milkybar-cli/tests/unified/project.rs), the built command |
 | roots | [milkybar-cli/tests/unified_roots.rs](../../crates/milkybar-cli/tests/unified_roots.rs), a converted protocol against its legacy plan |
 | bundle | [milkybar-cli/src/unified/bundle.rs](../../crates/milkybar-cli/src/unified/bundle.rs) |
@@ -67,6 +71,11 @@ Assert what the case expects, on the interpreter and the VM if the program runs.
 | C27 | fields `c27_a_field_wraps_and_a_literal_must_be_canonical`, typed `c27_a_field_wraps_on_the_interpreter_and_the_vm` | |
 | C37 | cli `c37_excluded_inputs_count_towards_the_case_limit` (both engines) | |
 | C38 | cli `c38_without_its_filter_the_property_traps_at_sixteen` (both engines) | |
+| C41 | variants `c41_a_match_without_an_arm_names_the_variant` | |
+| C43 | wide `c43_a_native_width_is_an_alias_and_other_widths_are_checked`, cli `c43_c44_c46_wide_integers_pass_through_all_four_commands` | |
+| C44 | wide `c44_a_cast_keeps_the_value_or_traps`, typed `c44_a_wide_integer_is_its_twos_complement_in_messages_and_state`, cli `c43_c44_c46_wide_integers_pass_through_all_four_commands` | |
+| C45 | wide `c45_the_profile_limits_the_width`, cli `c45_the_profile_decides_the_widest_integer` | |
+| C46 | wide `c46_an_overflow_traps_and_an_explicit_wrap_does_not`, cli `c43_c44_c46_wide_integers_pass_through_all_four_commands` | |
 | C53 | cli `c53_uniform_v1_draws_the_specified_values` (both engines) | |
 | C54 | cli `c54_every_property_starts_the_stream_again` (both engines) | |
 | C55 | cli `c55_excluded_samples_are_counted_and_never_refilled` (both engines) | |
@@ -78,9 +87,10 @@ Assert what the case expects, on the interpreter and the VM if the program runs.
 | C62 | cli `c62_an_unknown_or_inconsistent_build_never_runs` | |
 | C63 | statements `c63_an_array_length_outside_usize_is_rejected`, generics `c63_a_nat_is_exact_and_takes_the_type_of_its_context` | The reduction into a residue |
 | C64 | generics `c64_sizes_are_compared_at_the_definition`, generics `c64_sizes_beside_a_type_parameter_are_compared_at_the_definition` | |
-| C77 | typed `c77_a_field_value_has_one_encoding` | The rows for residues, fractions and binary fields |
+| C74 | wide `c74_a_named_field_may_have_a_modulus_above_256_bits`, wide `a_wide_modulus_needs_evidence_and_room` (the limit), cli `c45_the_profile_decides_the_widest_integer` (the limit), typed `c74_c77_a_wide_field_value_has_one_encoding` | The modulus 2²⁵⁶ + 1, which is composite and needs a residue |
+| C77 | typed `c77_a_field_value_has_one_encoding`, typed `c74_c77_a_wide_field_value_has_one_encoding` | The rows for residues, fractions and binary fields |
 | C90 | labels `c90_a_label_in_every_position_reaches_the_program`, labels `both_frontends_report_the_same_misplaced_labels_and_reasons` | |
-| C91 | labels `c91_every_sink_is_reported_directly_and_through_an_imported_function`, labels `c91_c94_labels_cross_an_import`, labels `e10_the_comparison_and_each_change_to_it` | The subject of a `match` |
+| C91 | labels `c91_every_sink_is_reported_directly_and_through_an_imported_function`, labels `c91_c94_labels_cross_an_import`, labels `e10_the_comparison_and_each_change_to_it`, variants `c91_the_subject_of_a_match_is_a_sink` | |
 | C92 | labels `c92_labels_follow_fields_elements_and_loops`, labels `e9_each_position_enforces_its_label` (an inner block with the same name) | |
 | C93 | labels `c93_a_release_covers_its_result_only`, labels `both_frontends_report_the_same_misplaced_labels_and_reasons` (reasons and constants) | |
 | C94 | labels `c91_c94_labels_cross_an_import`, labels `e11_the_audit_finds_the_sites_of_every_module` | |
@@ -95,6 +105,9 @@ Assert what the case expects, on the interpreter and the VM if the program runs.
 | C114 | roots `c113_c114_a_converted_protocol_keeps_its_verification`, shapes `empty_blocks_stay_in_the_checked_protocol` | The five examples, their verdicts and M0802 |
 | C146 | typed `c146_every_signed_width_has_the_same_edges_in_constants_and_at_run_time` | |
 | C147 | typed `c147_a_signed_integer_is_its_twos_complement_in_messages_and_state`, typed `c147_every_payload_of_the_right_length_is_a_signed_value`, setup `a_signed_draw_is_the_signed_value_of_its_bytes`, cli `c147_signed_integers_pass_through_all_four_commands` | |
+| C148 | typed `c148_a_field_draw_reduces_sixteen_more_bytes_than_its_encoding`, draws `c148_a_seeded_run_gives_each_draw_the_next_bytes_that_it_reads` | |
+| C149 | typed `c149_field_functions_take_and_return_wide_integers`, wide `a_wide_field_has_roots_bytes_and_values`, wide `a_function_of_u256_does_not_take_a_wide_field`, wide `a_wide_modulus_needs_evidence_and_room` (the errors) | |
+| C150 | builtins `c96_every_declaration_with_a_built_in_name_is_rejected_at_the_name`, wide `a_width_is_a_public_constant_expression` | |
 | C151 | project `d6_1_a_command_on_a_file_never_reads_a_project_file` | |
 | C152 | project `d6_2_a_target_publishes_the_build_of_its_explicit_command` | |
 | C153 | project `d6_3_an_invalid_file_is_refused_at_its_field_or_position` | |
@@ -104,6 +117,8 @@ Assert what the case expects, on the interpreter and the VM if the program runs.
 | C157 | project `d6_7_the_file_sets_its_options_and_the_command_the_others` | |
 | C158 | project `d6_8_every_selected_target_runs_after_a_failure` | |
 | C159 | project `d6_9_json_needs_one_target_and_gives_its_stream` | |
+| C161 | check `c161_a_carriage_return_needs_a_line_feed`, cli `c161_only_unified_commands_reject_a_lone_carriage_return` | |
+| C160 | messages `c160_option_and_result_have_fixed_indices` | |
 
 C09 and C19 replace a delivery in process, because the preview `run` has no option to change one. The stream reader for C57 to C59 is the test suite's own, because no command reads a stream.
 
@@ -114,14 +129,12 @@ A case is listed once, at the first thing it needs. The stages are those of the 
 | Waits for | Stage | Cases |
 |---|---|---|
 | Traits and operators | A6, A11 | C13, C32, C39, C65–C69 |
-| Wide integers | A3 | C43–C46 |
 | Residues | A7 | C28, C29, C63, C74, C75, C77 |
 | Rational numbers | A8 | C30, C31 |
 | Vectors and matrices | A9 | C33, C34, C42 |
 | Polynomials | A10 | C35, C36 |
 | Quotient rings and binary fields | A12 | C70, C76, C79 |
 | Groups and pairings | A13 | C71–C73, C78 |
-| Variants and matching | B3 | C41, C91 |
 | State and effects | B5, R1 State | C10, C17, C18, C20–C23, C26, C144, C145 |
 | Handlers | B7 | C14, C24, C40, C84, C100 |
 | Role families | B8, B9 | C47–C52, C80–C83, C85–C89 |

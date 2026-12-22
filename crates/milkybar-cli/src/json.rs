@@ -58,9 +58,20 @@ impl Json {
     }
 
     pub(crate) fn parse(text: &str) -> Result<Self, String> {
+        Self::read(text, false)
+    }
+
+    /// Reads any JSON. `parse` takes only what a manifest holds. A number that is not a `u64` is
+    /// `Rendered` as it was written, and half a surrogate pair becomes U+FFFD.
+    pub(crate) fn parse_any(text: &str) -> Result<Self, String> {
+        Self::read(text, true)
+    }
+
+    fn read(text: &str, any: bool) -> Result<Self, String> {
         let mut parser = Parser {
             bytes: text.as_bytes(),
             pos: 0,
+            any,
         };
         let value = parser.value(0)?;
         parser.ws();
@@ -139,10 +150,12 @@ impl fmt::Display for Json {
 }
 
 const MAX_DEPTH: usize = 16;
+const MAX_ANY_DEPTH: usize = 128;
 
 struct Parser<'a> {
     bytes: &'a [u8],
     pos: usize,
+    any: bool,
 }
 
 impl Parser<'_> {
@@ -166,7 +179,7 @@ impl Parser<'_> {
     }
 
     fn value(&mut self, depth: usize) -> Result<Json, String> {
-        if depth > MAX_DEPTH {
+        if depth > if self.any { MAX_ANY_DEPTH } else { MAX_DEPTH } {
             return Err("nesting too deep".into());
         }
         match self.peek() {
@@ -200,6 +213,7 @@ impl Parser<'_> {
                 self.pos += 5;
                 Ok(Json::Bool(false))
             }
+            Some(b'-' | b'0'..=b'9') if self.any => self.number(),
             Some(b'0'..=b'9') => {
                 let start = self.pos;
                 while self.bytes.get(self.pos).is_some_and(u8::is_ascii_digit) {
@@ -213,6 +227,57 @@ impl Parser<'_> {
             }
             _ => self.err("a value"),
         }
+    }
+
+    fn number(&mut self) -> Result<Json, String> {
+        let start = self.pos;
+        self.pos += usize::from(self.bytes[start] == b'-');
+        self.digits()?;
+        if self.bytes.get(self.pos) == Some(&b'.') {
+            self.pos += 1;
+            self.digits()?;
+        }
+        if matches!(self.bytes.get(self.pos), Some(b'e' | b'E')) {
+            self.pos += 1;
+            self.pos += usize::from(matches!(self.bytes.get(self.pos), Some(b'+' | b'-')));
+            self.digits()?;
+        }
+        let text = std::str::from_utf8(&self.bytes[start..self.pos]).expect("ASCII");
+        Ok((text.parse()).map_or_else(|_| Json::Rendered(text.into()), Json::Num))
+    }
+
+    fn digits(&mut self) -> Result<(), String> {
+        let start = self.pos;
+        while self.bytes.get(self.pos).is_some_and(u8::is_ascii_digit) {
+            self.pos += 1;
+        }
+        if self.pos == start {
+            return self.err("a digit");
+        }
+        Ok(())
+    }
+
+    fn code_unit(&mut self) -> Result<u32, String> {
+        let unit = (self.bytes.get(self.pos..self.pos + 4))
+            .and_then(|hex| std::str::from_utf8(hex).ok())
+            .and_then(|hex| u32::from_str_radix(hex, 16).ok())
+            .ok_or("bad \\u escape")?;
+        self.pos += 4;
+        Ok(unit)
+    }
+
+    fn paired(&mut self, first: u32) -> char {
+        let start = self.pos;
+        if self.bytes[start..].starts_with(b"\\u") {
+            self.pos += 2;
+            if let Ok(second) = self.code_unit()
+                && let Some(Ok(c)) = char::decode_utf16([first as u16, second as u16]).next()
+            {
+                return c;
+            }
+        }
+        self.pos = start;
+        char::REPLACEMENT_CHARACTER
     }
 
     fn seq<T>(
@@ -259,16 +324,15 @@ impl Parser<'_> {
                         b'n' => '\n',
                         b't' => '\t',
                         b'r' => '\r',
+                        b'b' if self.any => '\u{8}',
+                        b'f' if self.any => '\u{c}',
                         b'u' => {
-                            let c = self
-                                .bytes
-                                .get(self.pos..self.pos + 4)
-                                .and_then(|hex| std::str::from_utf8(hex).ok())
-                                .and_then(|hex| u32::from_str_radix(hex, 16).ok())
-                                .and_then(char::from_u32)
-                                .ok_or("bad \\u escape")?;
-                            self.pos += 4;
-                            c
+                            let unit = self.code_unit()?;
+                            match char::from_u32(unit) {
+                                Some(c) => c,
+                                None if self.any => self.paired(unit),
+                                None => return Err("bad \\u escape".into()),
+                            }
                         }
                         _ => return Err("bad escape".into()),
                     }
@@ -300,6 +364,47 @@ mod tests {
             assert_eq!(printed, object(value.clone()).to_string());
             assert_eq!(Json::parse(&printed), Ok(object(value)));
         }
+    }
+
+    #[test]
+    fn only_a_client_can_send_what_no_manifest_holds() {
+        let deep = format!("{}{}", "[".repeat(40), "]".repeat(40));
+        for (text, read) in [
+            ("-1", "-1"),
+            ("[-20,1.5,2e-3]", "[-20,1.5,2e-3]"),
+            ("99999999999999999999", "99999999999999999999"),
+            (r#""\ud83d\ude00""#, "\"\u{1f600}\""),
+            (r#""\ud83d!""#, "\"\u{fffd}!\""),
+            (r#""\ud83d\u0041""#, "\"\u{fffd}A\""),
+            (r#""\ude00""#, "\"\u{fffd}\""),
+            (r#""\b\f""#, r#""\u0008\u000c""#),
+            (&deep, &deep),
+        ] {
+            assert!(Json::parse(text).is_err(), "a manifest with {text}");
+            assert_eq!(Json::parse_any(text).unwrap().to_string(), read);
+        }
+        for same in [
+            r#"{"a":[1,null,true,{"b":"x\"y\\z\u00e9\n"}],"c":0}"#,
+            "007",
+        ] {
+            let manifest = Json::parse(same);
+            assert!(manifest.is_ok(), "{same}");
+            assert_eq!(Json::parse_any(same), manifest);
+        }
+        for bad in [
+            "-",
+            "1.",
+            "1e",
+            "+1",
+            "[1",
+            r#""\u12""#,
+            r#""\q""#,
+            "{\"a\":1,\"a\":2}",
+        ] {
+            assert!(Json::parse(bad).is_err(), "{bad}");
+            assert!(Json::parse_any(bad).is_err(), "{bad}");
+        }
+        assert!(Json::parse_any(&"[".repeat(100_000)).is_err());
     }
 
     #[test]

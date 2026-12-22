@@ -280,7 +280,8 @@ tests, or fails a test. `lang run` remains permissive on empty files.
 `check`, `run`, `test`, `build`, `audit` and `inspect` read a root of the
 [unified language](../../docs/single-language/SPEC.md) when given `--unified`. The
 flag selects the frontend once; a rejected root is never retried as a legacy file.
-`check` and `run` without it are unchanged, and the other four need it.
+`check` and `run` without it are unchanged, and the other four need it, as does the
+[language server](#language-server).
 `examples/unified` holds a one-file and a two-file root, `transfer.mb`, which sends
 integers, `checkout.mb`, which sends structures and arrays, `shares.mb`, which computes
 in a prime field, `small_cap.mb`, which states a property, `raffle.mb`, whose roles
@@ -318,8 +319,9 @@ property bounded_square(x: u8) where x <= 15u8 {
 ```
 
 `test` runs a property on its inputs one at a time, each in a fresh machine: integers
-upwards from the least value, `false` before `true`, and the last input fastest. A property takes any
-number of `bool` and integer inputs; any other input type is `unsupported`. Every root
+upwards from the least value, `false` before `true`, variants in declaration order, and the last
+input fastest. A property takes any number of `bool` and integer inputs and of `enum` inputs whose
+variants have no payload; any other input type is `unsupported`. Every root
 property runs, even after a failed test.
 
 | Outcome | When | Property reads |
@@ -353,7 +355,8 @@ summary: 1 test(s) passed, 0 failed; 1 of 1 property(s) sampled by uniform-v1 wi
 ```
 
 `--sampler uniform-v1` names the only sampler, which is also the default. It draws `bool`,
-integer and `field` inputs, and arrays and structs of them, uniformly and with replacement.
+integer and `field` inputs, an `enum` without payloads, and arrays and structs of them, uniformly
+and with replacement.
 `--seed` takes `0x` plus 64 lowercase hex digits. Without it, a seed is taken and reported,
 and passing that seed repeats the run. Every property starts the byte stream of the seed
 again, so its inputs do not depend on the other properties. A larger `N` only adds inputs.
@@ -362,7 +365,8 @@ A sampled property is `sampled` if at least one input completed and none failed,
 samples happen to cover the domain. Excluded samples count towards `N` and are not replaced;
 if the filter excludes all of them, the property is `incomplete` with the reason
 `no_admissible_sample`. A `bytes`, `Checked<T>` or `distinct` input, or one of more than 65536
-values, cannot be sampled and is `unsupported`. The JSON record has mode `sample` and a `sampling`
+words, cannot be sampled and is `unsupported`. A value of at most 256 bits counts as one word.
+The JSON record has mode `sample` and a `sampling`
 object with the sampler, the seed and `N`. `--max-cases` cannot be combined with `--samples`.
 
 A function can state what it needs and what it returns. Every `requires` clause goes before
@@ -393,11 +397,13 @@ line of the clause. `check --all --contracts` lowers and verifies the program th
 without running it.
 
 Functions, role computations and messages take `bool`, the integers `u8`, `u16`,
-`u32`, `u64`, `u128` and `u256`, their signed counterparts `i8` to `i256`, arrays
-`[T; N]`, `struct` items and the types of `field` items. An integer is sent as exactly its
-width, big-endian and in two's complement if it is signed, an array as its elements, and a struct as its fields in declaration order. A value of `field F = M;` is
-sent as the shortest whole number of bytes that holds `M - 1`, big-endian unless the item
-ends in `encoding little_endian`. The build manifest records it as `field-0xM-be` or
+`u32`, `u64`, `u128` and `u256`, their signed counterparts `i8` to `i256`, the
+[wider integers](#integers-above-256-bits) `UInt<B>` and `Int<B>`, arrays
+`[T; N]`, `struct` and `enum` items and the types of `field` items. An integer is sent as
+exactly its width, big-endian and in two's complement if it is signed, an array as its
+elements, and a struct as its fields in declaration order. A value of `field F = M;` is sent as the
+shortest whole number of bytes that holds `M - 1`, big-endian unless the item ends in
+`encoding little_endian`. The build manifest records it as `field-0xM-be` or
 `field-0xM-le`. A delivery that holds a value of `M` or more, at any depth, is rejected
 and never reduced. Functions, tests and the steps of a role can use `const` and `table`
 items, `let mut`, assignment, `if`, `for` and blocks. `return` is only for functions, and
@@ -408,6 +414,21 @@ reads its `.ok` and `.v`. `secret T`, `public T` and `declassify(e, "reason")` b
 functions, tests, properties and structures, not to roles. `secrecy` checks them in every
 module, and `build --entry` refuses a function whose result may be secret, because the
 manifest cannot say so.
+
+A value of an `enum` is sent as the number of its variant in declaration order, from zero, in
+four big-endian bytes, followed by the payload of that variant alone. In
+`enum Decision { Accepted(u64), Declined }` the value `Decision::Declined` is `00000001`. A
+delivery with an unknown number, or a payload that is too short, too long or not valid, is
+rejected. In a state and in the buffers of an entry a value takes the room of the payloads of all
+its variants. The transcript shows the bytes sent. The build manifest records the encoding as
+`enum(Accepted: u64-be, Declined)`, with parentheses around a payload of several values, and
+gives the length in the buffers as `len`. A build whose manifest has an unknown encoding is
+`unsupported`. An `enum` cannot be drawn.
+
+An entry of a role holds its state, its draws and the messages it receives or sends in the
+stack words of one frame, 32 bytes to a word. If they do not fit the profile, `check --all`,
+`build` and `run` stop at `verify` as `limited`. The error names the entry, the words it needs,
+the limit and the largest value, at the binding or the message of that value.
 
 A `type` item names a type. `type Count = u64;` is another name for `u64`.
 `type OrderId = distinct u64;` is a new type that no other type can replace:
@@ -424,6 +445,26 @@ fn next(id: OrderId) -> OrderId { return OrderId(id.value + 1); }
 `!=`; no other operator applies. A distinct type is sent and drawn like the type inside it, and
 the manifest names it as the type of the message.
 
+An `enum` item lists variants, each with or without a payload. A `match` evaluates its subject once
+and then only the arm of its variant:
+
+```text
+enum Decision { Accepted(OrderId), Declined }
+
+fn was_accepted(d: Decision) -> bool {
+    return match d {
+        Decision::Accepted(id) => true,
+        Decision::Declined => false,
+    };
+}
+```
+
+Every variant has exactly one arm, there is no wildcard, and all arms have one type. A missing arm is
+`L0216` and names the variant. A variant without a payload takes no parentheses. `Option<T>`, with
+`Option::None` and `Option::Some(x)`, and `Result<T, E>`, with `Result::Ok(x)` and
+`Result::Err(e)`, need no declaration or import. An `Err` rejects nothing by itself.
+A variant value has one label for the whole, so a `match` on a secret is `L0401`.
+
 `bytes` is a buffer of any length, for functions, tests and constants: `b"\x01ab"`, `b[i]`,
 `b[lo..hi]`, `a + b`, `len(b)`, `==` and `b[i] = v;`. An index or a slice out of bounds traps.
 Write the type of a buffer that starts from a literal, `let b: bytes = b"ab";`, because a
@@ -438,10 +479,10 @@ a `bytes`, a struct parameter and an array of anything but `u8` do not.
 The body of a role holds `let`, `secret`, `public` and `nonce` bindings and
 `knows Role.name;` imports, which run once before the steps. `random(T)` is the complete
 initializer of such a binding, there or in a role's part of a step, and draws a `bool`, an
-integer or 1 to 64 bytes. `run` seeds the draws as the legacy `run` does: `--seed HEX`, or
-a seed from the OS, printed to stderr as `seed: 0x...`. A protocol without draws prints a
-seed only if `--seed` gives one. The transcript lists the sends of the steps, not the
-imports.
+integer of at most 512 bits, a value of a `field`, 1 to 64 bytes or a distinct type of one of
+these. `run` seeds the draws as the legacy `run` does: `--seed HEX`, or a seed from the OS,
+printed to stderr as `seed: 0x...`. A protocol without draws prints a seed only if `--seed` gives
+one. The transcript lists the sends of the steps, not the imports.
 
 A protocol that starts with `group G = Ristretto255;` has the types `Scalar` and `Point` and the
 generator `G`:
@@ -511,6 +552,26 @@ With `--json`, `check`, `run`, `test` and `build` write JSON Lines v2 to stdout
 progress to stderr. A usage error writes no stream. All six take `-` with
 `--stdin-filename`; imports resolve relative to that name.
 
+### Integers above 256 bits
+
+`UInt<B>` and `Int<B>` take every multiple of 256 as B, up to the `max_integer_bits` of the
+profile. The same limit holds for the modulus of a `field`.
+
+| Profile | `max_integer_bits` |
+|---|---:|
+| `default` | 4,096 |
+| `researcher` | 65,536 |
+
+A command without `--profile` uses the limit of `default`, and so does the `custom` profile of
+`lower`. A program over the limit is rejected at the declaration with `L0214`, which gives the
+bits it needs and the limit, and the stage is `limited`. A width that no profile has, such as
+257, is an error (`L0205`). `build.json` records the limit of the profile of the build.
+
+Results, the failing input of a property and the arguments that `lower ct` shows are decimal
+above 256 bits. `lower run` and `lower exec` read an integer argument as decimal or `0x`
+hexadecimal and refuse a value that does not fit its type. In a unified file a constant above 256
+bits is written in decimal, because a hexadecimal literal needs a suffix and none exists there.
+
 ### Project files
 
 A project file lists roots with the entry and profile each is built with, so a command and CI
@@ -556,8 +617,74 @@ directory. `out` defaults to `build`, `profile` to `default`, and `entry` to the
 root. The file follows a [closed schema](../../docs/single-language/schemas/project-v1.schema.json)
 and is validated before any root is read. An invalid file is a usage error that
 says what is wrong, and another `format` or `language` is reported as unsupported. No command looks for a
-project file by itself. The rules are
+project file by itself. The [language server](#language-server) reads the one in the folder
+that the editor names. The rules are
 [O10 to O12](../../docs/single-language/SPEC.md#project-files).
+
+### Language server
+
+`milkybar lsp --unified` shows in an editor what `check --unified` reports, for the text on
+screen and before the file is saved. It speaks the
+[Language Server Protocol 3.17](https://microsoft.github.io/language-server-protocol/specifications/lsp/3.17/specification/)
+on stdin and stdout. The editor starts it and needs to know the command and the extension
+`.mb`. In Neovim 0.11:
+
+```lua
+vim.filetype.add({ extension = { mb = "milkybar" } })
+vim.lsp.config("milkybar", { cmd = { "milkybar", "lsp", "--unified" }, filetypes = { "milkybar" } })
+vim.lsp.enable("milkybar")
+```
+
+In Helix, in `languages.toml`:
+
+```toml
+[language-server.milkybar]
+command = "milkybar"
+args = ["lsp", "--unified"]
+
+[[language]]
+name = "milkybar"
+scope = "source.milkybar"
+file-types = ["mb"]
+language-servers = ["milkybar"]
+```
+
+An editor that adds an argument of its own, such as `--stdio`, has to be told not to.
+
+| Message | Answer |
+|---|---|
+| open, change, save, close | the diagnostics of the files that the change affects |
+| `textDocument/documentSymbol` | the items of the module, and the roles and steps of its protocol |
+| `textDocument/definition` | the declaration of the function that a call names, or nothing if it is in `std/`, which has no file |
+| `textDocument/references` | the calls of a function in the roots that are checked |
+
+- The roots are the targets of the [project file](#project-files) `milkybar.json` in each
+  workspace folder, and each open document that no target loads. The editor names the folders,
+  so the server searches for nothing. A target needs no open document. Its entry and profile
+  play no part, because a plain `check` uses neither.
+- A change checks again the roots that load the file and those with an import that was not
+  found. A file that is not open is read from disk, again at each check, and so is the project
+  file. The server does not watch files, so save or edit an open document after a change that
+  another program made.
+- A project file that `--project` would refuse gives no targets, and the editor shows why.
+- A finding that several roots share is shown once. A type of an imported module is named with
+  the path from the root, so two messages that differ only in such paths count as one.
+- The protocol has no field for help, so it ends the message after `help:`. A related site in
+  `std/` ends it after `note:`.
+- A document that does not parse has no symbols. While a module of a root does not parse or a
+  name does not resolve, that root gives no definitions. A type error hides none.
+- One thread reads every message that has arrived, then answers them in order, each from the
+  text at that point. A burst of changes is therefore checked once. A change that arrives during
+  a check waits for the next one. Only a request that is still waiting can be cancelled.
+- Positions are in UTF-8 if the client offers it and in UTF-16 otherwise. A lone carriage return
+  ends a line, as the protocol says, although it does not end a comment.
+- Messages may hold any JSON, unlike manifests, whose reader takes only unsigned integers and
+  the escapes that manifests use. Half a surrogate pair is read as U+FFFD, which is one UTF-16
+  unit as well, so that one bad character does not leave the server with old text.
+
+The server runs no test, property or session, gives no protocol verdict, writes no file and
+opens no connection. It exits 0 after `shutdown` and `exit`, 1 if `shutdown` is missing, and 2
+if a message header is malformed.
 
 ### Builds
 
@@ -580,9 +707,10 @@ selected build of another root or entry.
 
 `run` accepts `DIR/Approval` or one build directory. Before executing anything it
 checks the format, language, ISA and gas schedule versions, the profile, every
-digest, that no path is a symlink or leaves the directory, that both manifests agree
-and that each artifact passes the VM verifier. An unknown version is `unsupported`,
-never read as an older format. The nested manifests are those of `compile`
+digest, that no path is a symlink or leaves the directory, that both manifests agree,
+that each entry takes and returns as many bytes as the protocol manifest gives its state,
+messages and draws, and that each artifact passes the VM verifier. An unknown version is
+`unsupported`, never read as an older format. The nested manifests are those of `compile`
 (`milkybar-lower-manifest-3` for an entry of a protocol, with one
 `milkybar-lower-map-1` per artifact), so `milkybar lower exec` runs a single entry of
 a build. A function build has one entry, which keeps its line table in its

@@ -1,5 +1,5 @@
 mod bundle;
-mod project;
+pub mod project;
 mod property;
 mod report;
 mod session;
@@ -15,8 +15,9 @@ use milkybar_core::codes;
 use milkybar_core::drbg::parse_seed_arg;
 use milkybar_lang::ir::Blame;
 use milkybar_lang::preview::{self, Checked, Loaded};
-use milkybar_lang::property::{Sampler, UNIFORM_V1};
+use milkybar_lang::property::{Domain, Sampler, UNIFORM_V1};
 use milkybar_lang::value::Value;
+use milkybar_lang::wide::DEFAULT_INTEGER_BITS;
 use milkybar_lang::{
     Diagnostic, InterpOptions, Severity, SourceMap, Span, audit, contract, ir, pretty_type, secrecy,
 };
@@ -26,7 +27,7 @@ use milkybar_lower::{
 };
 use milkybar_proto::artifact::Artifacts;
 use milkybar_proto::manifest::{artifact_path, direct_to_json};
-use milkybar_proto::plan::{Direct, Program};
+use milkybar_proto::plan::{Direct, Oversized, Program};
 use milkybar_source::Stage;
 use milkybar_vm::verifier::RejectReason;
 use milkybar_vm::{Outcome, Profile, VerifiedArtifact};
@@ -77,6 +78,15 @@ struct Samples {
 }
 
 impl Action<'_> {
+    fn max_integer_bits(&self) -> u64 {
+        let profile = match self {
+            Self::Check(profile) | Self::Test { profile, .. } => profile.as_ref(),
+            Self::Build { profile, .. } | Self::Run { profile, .. } => Some(profile),
+            Self::Audit | Self::Inspect => None,
+        };
+        profile.map_or(DEFAULT_INTEGER_BITS, Profile::max_integer_bits)
+    }
+
     fn stages(&self, loaded: Option<&Loaded>) -> Vec<Stage> {
         let (tests, properties) = loaded.map_or((0, 0), |l| (l.root_tests, l.root_properties));
         let after: &[Stage] = match self {
@@ -255,7 +265,9 @@ impl<'a> Request<'a> {
         let root = crate::root::logical_root(display.to_string());
         let started = Instant::now();
         let loaded = input.map(|(_, text)| {
-            preview::check(&root, |path| crate::root::module_text(&root, &text, path))
+            preview::check_within(&root, self.action.max_integer_bits(), |path| {
+                crate::root::module_text(&root, &text, path)
+            })
         });
         phase("check", started);
         let stages = self.action.stages(loaded.as_ref().ok());
@@ -263,8 +275,7 @@ impl<'a> Request<'a> {
         match loaded {
             Ok(loaded) => perform(&mut report, &self.action, self.contracts, &root, loaded),
             Err(message) => {
-                let unread = Finding::unplaced(Status::Failed, codes::UNREADABLE_ROOT, message);
-                report.settle(Stage::Parse, &[unread], &SourceMap::default());
+                report.settle(Stage::Parse, &[unread(message)], &SourceMap::default());
             }
         }
         work_counts();
@@ -298,16 +309,20 @@ pub fn main(cmd: &str, args: &Args) -> ! {
     process::exit(status)
 }
 
+pub fn unread(message: String) -> Finding {
+    Finding::unplaced(Status::Failed, codes::UNREADABLE_ROOT, message)
+}
+
 fn source_finding(d: Diagnostic) -> Finding {
-    let status = if d.code == codes::LANG_UNSUPPORTED {
-        Status::Unsupported
-    } else {
-        Status::Failed
+    let status = match d.code {
+        codes::LANG_UNSUPPORTED => Status::Unsupported,
+        codes::LANG_LIMIT => Status::Limited,
+        _ => Status::Failed,
     };
     Finding::at(status, d)
 }
 
-type Findings = Vec<(Stage, Finding)>;
+pub type Findings = Vec<(Stage, Finding)>;
 
 fn analyse(root: &str, loaded: Loaded) -> Result<(Program, Findings), (SourceMap, Findings)> {
     let stage = |d: &Diagnostic| loaded.stage(d);
@@ -335,6 +350,61 @@ fn analyse(root: &str, loaded: Loaded) -> Result<(Program, Findings), (SourceMap
             }
         }
         Err(errors) => Err((loaded.sources, staged(errors).collect())),
+    }
+}
+
+/// The code generated for the role entries, if there is a protocol and it can be generated, and
+/// why it cannot. What that code leaks is added to `findings`.
+fn role_entries<'a>(
+    program: &'a Program,
+    findings: &mut Findings,
+) -> (Option<Direct<'a>>, Vec<Finding>) {
+    let (direct, refused) = match program.direct() {
+        Ok(direct) => (direct, Vec::new()),
+        Err(errors) => (None, errors),
+    };
+    let (leaks, unlowered): (Vec<_>, Vec<_>) =
+        (refused.into_iter()).partition(|d| milkybar_lang::codes::is_secrecy(d.code));
+    findings.extend(leaks.into_iter().map(|mut d| {
+        d.message += " (in the code generated for a role entry)";
+        (Stage::Secrecy, source_finding(d))
+    }));
+    (direct, unlowered.into_iter().map(source_finding).collect())
+}
+
+fn unchecked_entry(mut finding: Finding) -> (Stage, Finding) {
+    finding.diagnostic.severity = Severity::Warning;
+    let message = &mut finding.diagnostic.message;
+    message.insert_str(0, "the secrecy of the role entries is unchecked: ");
+    (Stage::Secrecy, finding)
+}
+
+/// Everything that a `check` without `--all` finds, with the program if it could be planned and
+/// its sources otherwise.
+pub fn plain_check(root: &str, loaded: Loaded) -> (Result<Program, SourceMap>, Findings) {
+    match analyse(root, loaded) {
+        Ok((program, mut findings)) => {
+            let (_, unlowered) = role_entries(&program, &mut findings);
+            findings.extend(unlowered.into_iter().map(unchecked_entry));
+            (Ok(program), findings)
+        }
+        Err((sources, findings)) => (Err(sources), findings),
+    }
+}
+
+fn check(report: &mut Report, root: &str, loaded: Loaded) {
+    let started = Instant::now();
+    match plain_check(root, loaded) {
+        (Ok(program), findings) => {
+            if settle_analysis(report, findings, program.sources()) {
+                phase("analyse", started);
+                leave_unchecked(report, program.checked());
+                leave_contracts_unchecked(report, program.checked());
+            }
+        }
+        (Err(sources), findings) => {
+            settle_analysis(report, findings, &sources);
+        }
     }
 }
 
@@ -431,6 +501,9 @@ fn leave_contracts_unchecked(report: &Report, checked: &Checked) {
 }
 
 fn perform(report: &mut Report, action: &Action, contracts: bool, root: &str, loaded: Loaded) {
+    if matches!(action, Action::Check(None)) {
+        return check(report, root, loaded);
+    }
     let started = Instant::now();
     let (program, mut findings) = match analyse(root, loaded) {
         Ok(analysed) => analysed,
@@ -440,34 +513,19 @@ fn perform(report: &mut Report, action: &Action, contracts: bool, root: &str, lo
         }
     };
     let (sources, checked) = (program.sources(), program.checked());
-    let (direct, refused) = match program.direct() {
-        Ok(direct) => (direct, Vec::new()),
-        Err(errors) => (None, errors),
-    };
-    let (leaks, unlowered): (Vec<_>, Vec<_>) =
-        (refused.into_iter()).partition(|d| milkybar_lang::codes::is_secrecy(d.code));
-    findings.extend(leaks.into_iter().map(|mut d| {
-        d.message += " (in the code generated for a role entry)";
-        (Stage::Secrecy, source_finding(d))
-    }));
+    let (direct, mut unlowered) = role_entries(&program, &mut findings);
     let target = select(action, checked).unwrap_or_else(|refusal| {
         findings.push((Stage::Resolve, refusal));
         Target::Protocol
     });
     let needs_entries = match action {
-        Action::Check(profile) => profile.is_some(),
+        Action::Check(_) => true,
         Action::Build { .. } => matches!(target, Target::Protocol),
         Action::Run { .. } | Action::Audit => true,
         Action::Test { .. } | Action::Inspect => false,
     };
-    let mut unlowered: Vec<_> = unlowered.into_iter().map(source_finding).collect();
     if !needs_entries {
-        findings.extend(unlowered.drain(..).map(|mut finding| {
-            finding.diagnostic.severity = Severity::Warning;
-            let message = &mut finding.diagnostic.message;
-            message.insert_str(0, "the secrecy of the role entries is unchecked: ");
-            (Stage::Secrecy, finding)
-        }));
+        findings.extend(unlowered.drain(..).map(unchecked_entry));
     }
     let audited = checked.audited();
     let print_audit = |direct: Option<&Direct>| {
@@ -510,7 +568,7 @@ fn perform(report: &mut Report, action: &Action, contracts: bool, root: &str, lo
         direct: direct.as_ref(),
     };
     match action {
-        Action::Check(None) => {}
+        Action::Check(None) => unreachable!("a plain check needs no compiler"),
         Action::Check(Some(profile)) => compiler.check(report, unlowered, profile),
         Action::Test {
             profile,
@@ -595,6 +653,29 @@ impl<'a> Lowering<'a> {
         self.lower.push(Finding::at(status, error));
     }
 
+    fn exceeded(&mut self, error: &LowerError, entry: &Oversized) {
+        let message = format!(
+            "`{}` needs {} stack words, but the `{}` profile allows {} per frame; `{}` of type \
+             `{}` takes {} of them",
+            entry.entry,
+            entry.words,
+            self.profile.name.as_str(),
+            self.profile.stack_words_per_frame.min(u16::MAX.into()),
+            entry.value,
+            entry.ty,
+            entry.value_words,
+        );
+        let (code, stage) = if matches!(error.kind, LowerErrorKind::Verification(_)) {
+            (codes::INVALID_ARTIFACT, &mut self.verify)
+        } else {
+            (codes::NOT_LOWERED, &mut self.lower)
+        };
+        let error = Diagnostic::error(code, message, entry.span).with_help(
+            "an entry holds the state and the draws of its role and the messages it receives or sends",
+        );
+        stage.push(Finding::at(Status::Limited, error));
+    }
+
     fn unverified(&self, reason: &RejectReason, span: Option<Span>) -> Finding {
         let over_limit = matches!(
             reason,
@@ -669,7 +750,26 @@ struct Compiler<'a> {
 impl Compiler<'_> {
     fn protocol(&self, lowering: &mut Lowering) -> Option<Artifacts> {
         let protocol = self.checked.protocol.as_ref()?;
-        let artifacts = lowering.accept(self.direct?.lower(lowering.profile), protocol.span)?;
+        let direct = self.direct?;
+        let artifacts = match direct.lower(lowering.profile) {
+            Ok(artifacts) => artifacts,
+            Err(errors) => {
+                let mut exceeded = false;
+                for error in &errors {
+                    match direct.oversized(error) {
+                        Some(entry) if !exceeded => {
+                            lowering.exceeded(error, &entry);
+                            exceeded = true;
+                        }
+                        Some(_) => {}
+                        None => {
+                            lowering.reject(error, error.source_span().unwrap_or(protocol.span));
+                        }
+                    }
+                }
+                return None;
+            }
+        };
         for set in artifacts.all() {
             lowering.verify_set(set);
         }
@@ -692,30 +792,41 @@ impl Compiler<'_> {
         &self.program.funcs[self.first_property()..][..self.checked.properties.len()]
     }
 
-    fn properties(&self, lowering: &mut Lowering, lowerer: &Lowerer) -> HashMap<&str, Lowered> {
+    fn is_enumerable(&self, property: &ir::FuncDef) -> bool {
+        Domain::new(&property.params, &self.program.structs).is_ok()
+    }
+
+    fn is_sampled(&self, property: &ir::FuncDef) -> bool {
+        Sampler::new(self.program, &property.params).is_ok()
+    }
+
+    fn with_flat_properties(
+        &self,
+        has_cases: impl Fn(&ir::FuncDef) -> bool,
+    ) -> Cow<'_, ir::Program> {
+        let mut program = Cow::Borrowed(self.program);
+        for (at, property) in (self.first_property()..).zip(self.property_functions()) {
+            if has_cases(property)
+                && let Some(flat) = flat_entry(property, self.program)
+            {
+                program.to_mut().funcs[at] = flat;
+            }
+        }
+        program
+    }
+
+    fn properties(
+        &self,
+        lowering: &mut Lowering,
+        lowerer: &Lowerer,
+        selected: impl Fn(&ir::FuncDef) -> bool,
+    ) -> HashMap<&str, Lowered> {
         (self.property_functions().iter())
+            .filter(|property| selected(property))
             .filter_map(|property| {
                 let lowered = self.function(lowering, lowerer, &property.name)?;
                 Some((property.name.as_str(), lowered))
             })
-            .collect()
-    }
-
-    fn sampled_properties(&self, lowering: &mut Lowering) -> HashMap<&str, Lowered> {
-        let mut program = self.program.clone();
-        let mut sampled = Vec::new();
-        for (at, property) in (self.first_property()..).zip(self.property_functions()) {
-            if Sampler::new(self.program, &property.params).is_err() {
-                continue;
-            }
-            if let Some(flat) = flat_entry(property, &self.program.structs) {
-                program.funcs[at] = flat;
-            }
-            sampled.push(property.name.as_str());
-        }
-        let lowerer = Lowerer::new(&program);
-        (sampled.into_iter())
-            .filter_map(|name| Some((name, self.function(lowering, &lowerer, name)?)))
             .collect()
     }
 
@@ -734,12 +845,13 @@ impl Compiler<'_> {
     fn check(&self, report: &mut Report, unlowered: Vec<Finding>, profile: &Profile) {
         let mut lowering = Lowering::new(&self.checked.program, profile, unlowered);
         self.protocol(&mut lowering);
-        let lowerer = Lowerer::new(self.program);
+        let program = self.with_flat_properties(|property| self.is_enumerable(property));
+        let lowerer = Lowerer::new(&program);
         for name in exported(self.checked) {
             self.function(&mut lowering, &lowerer, name);
         }
         Self::tests(&mut lowering, &lowerer);
-        self.properties(&mut lowering, &lowerer);
+        self.properties(&mut lowering, &lowerer, |_| true);
         lowering.settle(report, self.sources);
     }
 
@@ -770,13 +882,19 @@ impl Compiler<'_> {
             None => (self.interpret_tests(), Engine::Interpreter(program)),
             Some(profile) => {
                 let mut lowering = Lowering::new(&self.checked.program, profile, Vec::new());
-                let lowerer = Lowerer::new(program);
+                let sampling = samples.is_some();
+                let flat = self.with_flat_properties(|property| {
+                    if sampling {
+                        self.is_sampled(property)
+                    } else {
+                        self.is_enumerable(property)
+                    }
+                });
+                let lowerer = Lowerer::new(&flat);
                 let tests = Self::tests(&mut lowering, &lowerer);
-                let lowered = if samples.is_some() {
-                    self.sampled_properties(&mut lowering)
-                } else {
-                    self.properties(&mut lowering, &lowerer)
-                };
+                let lowered = self.properties(&mut lowering, &lowerer, |property| {
+                    !sampling || self.is_sampled(property)
+                });
                 if !lowering.settle(report, self.sources) {
                     leave_unchecked(report, self.checked);
                     return;

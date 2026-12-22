@@ -242,3 +242,55 @@ fn first(row: Row) -> Seat requires row[0] != Seat(0) ensures result.value < 9 {
         ],
     );
 }
+
+#[test]
+fn contracts_hold_for_wide_integers_and_wide_fields() {
+    let source =
+        "field F = 116861031711507117942968879996637373555345612423250313509121155759695164604417
+    by { 2^240: 5, 3^2: 5, 7349: 2 };
+fn half(x: UInt<512>) -> UInt<512>
+    requires x >= 1 << 300
+    ensures result * 2 == x
+{ return x / 2; }
+fn sum(x: Int<512>, y: Int<512>) -> Int<512> requires x < y ensures result < 0 { return x + y; }
+fn inverse(x: F) -> F
+    requires x != 0
+    ensures result * x == 1 && F::value(result) > 1 << 200
+{ if x == 2 { return x; } return inv(x); }
+fn shown(x: u64) -> bool requires (x as UInt<1024>) << 900 > 1 << 903 { return x > 8; }";
+    table(
+        source,
+        &[
+            ("half(1 << 301) == 1 << 300", None),
+            (
+                "half(1 << 299) > 0",
+                Some(("requires x >= 1 << 300", "half(1 << 299)")),
+            ),
+            (
+                "half((1 << 301) + 1) > 0",
+                Some(("ensures result * 2 == x", "return x / 2")),
+            ),
+            ("half((1 << 511) + ((1 << 511) - 2)) > 0", None),
+            ("sum(-9, 8) == -1", None),
+            ("sum(8, -9) == -1", Some(("requires x < y", "sum(8, -9)"))),
+            (
+                "sum(-9, 9) == 0",
+                Some(("ensures result < 0", "return x + y")),
+            ),
+            ("inverse(3) * 3 == 1 && inverse(-1) == -1", None),
+            ("inverse(0) == 0", Some(("requires x != 0", "inverse(0)"))),
+            (
+                "inverse(2) == 2",
+                Some((
+                    "ensures result * x == 1 && F::value(result) > 1 << 200",
+                    "return x",
+                )),
+            ),
+            ("shown(9)", None),
+            (
+                "shown(8)",
+                Some(("requires (x as UInt<1024>) << 900 > 1 << 903", "shown(8)")),
+            ),
+        ],
+    );
+}
