@@ -1,5 +1,7 @@
 use std::ops::Range;
+use std::rc::Rc;
 
+use milkybar_lang::preview::{MAX_ROLE_INSTANCES, Members};
 use milkybar_vm::Profile;
 use milkybar_vm::profile::ProfileName;
 
@@ -10,16 +12,19 @@ pub const POLICY: &str = "replay-v1";
 pub const DEFAULT_EVENT_LIMIT: u64 = 10_000;
 pub(crate) const USED_LEN: usize = 8;
 pub(crate) const ROUTE_LEN: usize = 4;
+pub(crate) const INDEX_LEN: usize = 8;
 
-/// The most that one entry may send and draw (SPEC H18).
+/// The most instances of a protocol, and the most that one entry may send and draw (SPEC H18).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Limits {
+    pub max_role_instances: u64,
     pub max_entry_sends: u64,
     pub max_entry_draws: u64,
 }
 
 impl Limits {
     pub const LARGEST: Self = Self {
+        max_role_instances: MAX_ROLE_INSTANCES,
         max_entry_sends: 262_144,
         max_entry_draws: 4_096,
     };
@@ -28,6 +33,7 @@ impl Limits {
         match profile.name {
             ProfileName::Researcher => Self::LARGEST,
             ProfileName::Default | ProfileName::Custom => Self {
+                max_role_instances: 1_024,
                 max_entry_sends: 4_096,
                 max_entry_draws: 256,
             },
@@ -35,12 +41,14 @@ impl Limits {
     }
 }
 
-/// One type of message to or from a role.
+/// One type of message to or from the members of a role.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Route {
     pub role: usize,
+    /// One member without an index is one that the sending entry computes.
+    pub members: Members<Option<u64>>,
     /// The type as an event names it.
-    pub ty: String,
+    pub ty: Rc<str>,
     pub encoding: Encoding,
 }
 
@@ -57,14 +65,18 @@ pub struct Draw {
     pub slots: usize,
 }
 
-/// A compiled entry. It takes the state, the payload, the time, the draw slots and the number of
-/// bytes in them that are given, each only if it needs it. It returns the state and the outbox,
-/// which starts with its length in use and holds the index of a route before each message.
+/// A compiled entry, which the members of a family share. It takes the state, the payload, the
+/// time, the index of its instance, that of the sender, the draw slots and the number of bytes in
+/// them that are given, each only if it needs it. It returns the state and the outbox, which
+/// starts with its length in use. Before each message it holds the index of a route, and that of
+/// the receiving member if the route leaves it open.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Entry {
     pub symbol: String,
     pub takes_state: bool,
     pub takes_now: bool,
+    pub takes_index: bool,
+    pub takes_sender: bool,
     pub sends: Vec<Route>,
     pub outbox_len: usize,
     pub draws: Vec<Draw>,
@@ -95,22 +107,54 @@ pub struct Field {
     pub secret: bool,
 }
 
+/// A field of a role that holds what a field of another role has after its setup, or an array of
+/// what it has at each member of a family.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Import {
+    /// The index of the field in the state of its role.
+    pub field: usize,
+    pub from: usize,
+    pub members: Members,
+    /// The index of the field in the state of the role `from`.
+    pub source: usize,
+}
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Role {
     pub name: String,
+    /// The number of members of a family, or none for a single role.
+    pub size: Option<u64>,
     pub state: Vec<Field>,
     pub state_len: usize,
+    pub imports: Vec<Import>,
     pub setup: Option<Entry>,
     pub handlers: Vec<Handler>,
 }
 
-/// An event protocol whose entries are compiled.
+impl Role {
+    /// The number of its instances.
+    pub fn count(&self) -> usize {
+        self.size.map_or(1, |size| size as usize)
+    }
+}
+
+/// A single role or a member of a family.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Instance {
+    pub role: usize,
+    pub member: u64,
+}
+
+/// An event protocol whose entries are compiled. Its instances are numbered by role and then by
+/// member.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Machine {
     pub protocol: String,
     pub roles: Vec<Role>,
     /// The verification blocks in declaration order, each with its role.
     pub verifies: Vec<(usize, Entry)>,
+    /// The number of the first instance of each role, and the number of instances.
+    firsts: Vec<usize>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -170,12 +214,13 @@ pub enum Cause<S> {
     },
 }
 
-/// Where a run stopped: the setup of a role, a dispatch or a verification block, by its index.
+/// Where a run stopped: the setup of an instance, a dispatch, or a verification block for an
+/// instance.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Place {
     Setup(usize),
     Dispatch(usize),
-    Verify(usize),
+    Verify { block: usize, instance: usize },
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -196,7 +241,7 @@ pub enum End<S> {
 pub struct Dispatch {
     /// The position of the event in the input.
     pub event: usize,
-    /// The selected handler: a role and the index in its handlers.
+    /// The receiving instance and the index of the selected handler in its role.
     pub handler: Option<(usize, usize)>,
     /// The draw slots that it consumed, also if it failed.
     pub slots: usize,
@@ -204,17 +249,18 @@ pub struct Dispatch {
     pub sent: Range<usize>,
 }
 
+/// A message from one instance to another. Those of one `send` share their payload.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Message {
     pub from: usize,
     pub to: usize,
-    pub ty: String,
-    pub payload: Vec<u8>,
+    pub ty: Rc<str>,
+    pub payload: Rc<[u8]>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Verdict<S> {
-    /// The role has no verification block.
+    /// The role of the instance has no verification block.
     NoClaim,
     Undecided,
     Accepts,
@@ -223,13 +269,13 @@ pub enum Verdict<S> {
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Run<S> {
-    /// The committed state of each role, or none if its setup did not finish.
+    /// The committed state of each instance, or none if its setup did not finish.
     pub states: Vec<Option<Vec<u8>>>,
     pub setup_slots: usize,
     pub dispatches: Vec<Dispatch>,
     pub messages: Vec<Message>,
     pub end: End<S>,
-    /// For each role.
+    /// For each instance.
     pub verdicts: Vec<Verdict<S>>,
 }
 
@@ -256,19 +302,23 @@ struct Called<S> {
     result: Result<Vec<u8>, Failure<S>>,
 }
 
+#[derive(Default)]
 struct Inputs<'a> {
     state: &'a [u8],
     payload: &'a [u8],
     tick: u64,
+    index: u64,
+    sender: u64,
 }
 
 fn call<S>(entry: &Entry, inputs: &Inputs, host: &mut Host<S>) -> Called<S> {
     let now = inputs.tick.to_be_bytes();
+    let (index, sender) = (inputs.index.to_be_bytes(), inputs.sender.to_be_bytes());
     let mut rand = vec![0; entry.rand_len()];
     let mut given = 0;
     let result = loop {
         let given_bytes = (given as u64).to_be_bytes();
-        let mut args: Vec<&[u8]> = Vec::with_capacity(5);
+        let mut args: Vec<&[u8]> = Vec::with_capacity(7);
         if entry.takes_state {
             args.push(inputs.state);
         }
@@ -277,6 +327,12 @@ fn call<S>(entry: &Entry, inputs: &Inputs, host: &mut Host<S>) -> Called<S> {
         }
         if entry.takes_now {
             args.push(&now);
+        }
+        if entry.takes_index {
+            args.push(&index);
+        }
+        if entry.takes_sender {
+            args.push(&sender);
         }
         if !rand.is_empty() {
             args.extend([&rand[..], &given_bytes]);
@@ -313,25 +369,137 @@ fn call<S>(entry: &Entry, inputs: &Inputs, host: &mut Host<S>) -> Called<S> {
     }
 }
 
-impl Entry {
-    fn outbox(&self, from: usize, outbox: &[u8]) -> Result<Vec<Message>, String> {
-        if self.sends.is_empty() {
+impl Machine {
+    pub fn new(protocol: String, roles: Vec<Role>, verifies: Vec<(usize, Entry)>) -> Self {
+        let mut firsts = Vec::with_capacity(roles.len() + 1);
+        let mut first = 0;
+        firsts.push(first);
+        for role in &roles {
+            first += role.count();
+            firsts.push(first);
+        }
+        Self {
+            protocol,
+            roles,
+            verifies,
+            firsts,
+        }
+    }
+
+    pub fn instance_count(&self) -> usize {
+        self.firsts[self.roles.len()]
+    }
+
+    /// The numbers of the instances of `role`.
+    pub fn instances_of(&self, role: usize) -> Range<usize> {
+        self.firsts[role]..self.firsts[role + 1]
+    }
+
+    /// The instance with this number.
+    pub fn instance(&self, number: usize) -> Instance {
+        let role = self.firsts.partition_point(|&first| first <= number) - 1;
+        Instance {
+            role,
+            member: (number - self.firsts[role]) as u64,
+        }
+    }
+
+    /// The name of an instance as an event writes it.
+    pub fn name(&self, number: usize) -> String {
+        let Instance { role, member } = self.instance(number);
+        let Role { name, size, .. } = &self.roles[role];
+        match size {
+            Some(_) => format!("{name}[{member}]"),
+            None => name.clone(),
+        }
+    }
+
+    /// The number of the instance with this name.
+    fn number(&self, name: &str) -> Option<usize> {
+        let (name, member) = match name.strip_suffix(']') {
+            Some(name) => {
+                let (name, digits) = name.split_once('[')?;
+                let member = digits.parse::<u64>().ok()?;
+                (name, Some(member).filter(|m| m.to_string() == digits))
+            }
+            None => (name, None),
+        };
+        let role = self.roles.iter().position(|role| role.name == name)?;
+        match (self.roles[role].size, member) {
+            (None, None) => Some(self.firsts[role]),
+            (Some(size), Some(member)) if member < size => {
+                Some(self.firsts[role] + member as usize)
+            }
+            _ => None,
+        }
+    }
+
+    /// Selects the receiving instance and its handler for an event by the receiver, kind, sender
+    /// and declared type.
+    pub fn select(&self, event: &Event) -> Option<(usize, usize)> {
+        let to = self.number(&event.to)?;
+        let sender = match &event.input {
+            Input::Timeout => None,
+            Input::Delivery { from, ty, .. } => {
+                let from = self.number(from).filter(|&from| from != to)?;
+                Some((self.instance(from), ty))
+            }
+        };
+        let handlers = &self.roles[self.instance(to).role].handlers;
+        let handler = (handlers.iter()).position(|handler| match (&handler.trigger, sender) {
+            (Trigger::Timeout, None) => true,
+            (Trigger::Receive { from: route, .. }, Some((from, ty))) => {
+                route.role == from.role
+                    && *route.ty == **ty
+                    && match route.members {
+                        Members::Only | Members::Every => true,
+                        Members::One(member) => member == Some(from.member),
+                    }
+            }
+            _ => false,
+        })?;
+        Some((to, handler))
+    }
+
+    /// The messages in the outbox of an entry that the instance `from` ran.
+    fn outbox(&self, entry: &Entry, from: usize, outbox: &[u8]) -> Result<Vec<Message>, String> {
+        if entry.sends.is_empty() {
             return Ok(Vec::new());
         }
-        let bad = || format!("`{}` returned a bad outbox", self.symbol);
+        let bad = || format!("`{}` returned a bad outbox", entry.symbol);
         let (used, _) = outbox.split_first_chunk::<USED_LEN>().ok_or_else(bad)?;
         let used = usize::try_from(u64::from_be_bytes(*used)).map_err(|_| bad())?;
         let mut rest = outbox.get(USED_LEN..used).ok_or_else(bad)?;
         let mut messages = Vec::new();
-        while let Some((route, after)) = rest.split_first_chunk::<ROUTE_LEN>() {
-            let route = (self.sends.get(u32::from_be_bytes(*route) as usize)).ok_or_else(bad)?;
+        while let Some((route, mut after)) = rest.split_first_chunk::<ROUTE_LEN>() {
+            let route = (entry.sends.get(u32::from_be_bytes(*route) as usize)).ok_or_else(bad)?;
+            let members = self.instances_of(route.role);
+            let to = match route.members {
+                Members::Only | Members::Every => members,
+                Members::One(member) => {
+                    let member = match member {
+                        Some(member) => member,
+                        None => {
+                            let index;
+                            (index, after) =
+                                after.split_first_chunk::<INDEX_LEN>().ok_or_else(bad)?;
+                            u64::from_be_bytes(*index)
+                        }
+                    };
+                    let mut members = members;
+                    let to = usize::try_from(member).ok().and_then(|m| members.nth(m));
+                    let to = to.filter(|&to| to != from).ok_or_else(bad)?;
+                    to..to + 1
+                }
+            };
             let (value, after) = (after.split_at_checked(route.encoding.len())).ok_or_else(bad)?;
-            messages.push(Message {
+            let payload: Rc<[u8]> = route.encoding.pack(value).ok_or_else(bad)?.into();
+            messages.extend(to.filter(|&to| to != from).map(|to| Message {
                 from,
-                to: route.role,
+                to,
                 ty: route.ty.clone(),
-                payload: route.encoding.pack(value).ok_or_else(bad)?,
-            });
+                payload: payload.clone(),
+            }));
             rest = after;
         }
         if rest.is_empty() {
@@ -340,27 +508,10 @@ impl Entry {
             Err(bad())
         }
     }
-}
 
-impl Machine {
-    /// Selects the handler for an event by its receiver, kind, sender and declared type.
-    pub fn select(&self, event: &Event) -> Option<(usize, usize)> {
-        let id = |name: &str| self.roles.iter().position(|role| role.name == name);
-        let to = id(&event.to)?;
-        let handler = self.roles[to].handlers.iter().position(|handler| {
-            match (&handler.trigger, &event.input) {
-                (Trigger::Timeout, Input::Timeout) => true,
-                (Trigger::Receive { from: route, .. }, Input::Delivery { from, ty, .. }) => {
-                    Some(route.role) == id(from) && route.ty == *ty
-                }
-                _ => false,
-            }
-        })?;
-        Some((to, handler))
-    }
-
-    /// Runs every setup, then the events by time and position, and then the verification blocks
-    /// if no event is left. An error means that the entries do not fit this machine.
+    /// Runs every setup and import, then the events by time and position, and then the
+    /// verification blocks if no event is left. An error means that the entries do not fit this
+    /// machine.
     pub fn replay<S>(
         &self,
         events: &[Event],
@@ -368,50 +519,34 @@ impl Machine {
         host: &mut Host<S>,
     ) -> Result<Run<S>, String> {
         let claims = |role| self.verifies.iter().any(|(owner, _)| *owner == role);
+        let verdicts = self.roles.iter().enumerate().flat_map(|(id, role)| {
+            let claims = claims(id);
+            (0..role.count()).map(move |_| {
+                if claims {
+                    Verdict::Undecided
+                } else {
+                    Verdict::NoClaim
+                }
+            })
+        });
         let mut run = Run {
-            states: vec![None; self.roles.len()],
+            states: vec![None; self.instance_count()],
             setup_slots: 0,
             dispatches: Vec::new(),
             messages: Vec::new(),
             end: End::Complete,
-            verdicts: (0..self.roles.len())
-                .map(|role| {
-                    if claims(role) {
-                        Verdict::Undecided
-                    } else {
-                        Verdict::NoClaim
-                    }
-                })
-                .collect(),
+            verdicts: verdicts.collect(),
         };
-        let stopped = |at, cause| End::Stopped { at, cause };
-        for (id, role) in self.roles.iter().enumerate() {
-            let Some(setup) = &role.setup else {
-                run.states[id] = Some(Vec::new());
-                continue;
-            };
-            let inputs = Inputs {
-                state: &[],
-                payload: &[],
-                tick: 0,
-            };
-            let called = call(setup, &inputs, host);
-            run.setup_slots += called.slots;
-            match called.result {
-                Ok(state) if state.len() == role.state_len => run.states[id] = Some(state),
-                Ok(_) => return Err(format!("`{}` returned a bad state", setup.symbol)),
-                Err(Failure::Fault(reason)) => return Err(reason),
-                Err(Failure::Cause(cause)) => {
-                    run.end = stopped(Place::Setup(id), cause);
-                    return Ok(run);
-                }
-            }
+        if let Some((at, cause)) = self.set_up(&mut run, host)? {
+            run.end = End::Stopped { at, cause };
+            return Ok(run);
         }
         let mut order: Vec<usize> = (0..events.len()).collect();
         order.sort_by_key(|&event| events[event].tick);
         for (count, event) in (0..limit).zip(&order) {
             if let Some(cause) = self.dispatch(*event, &events[*event], &mut run, host)? {
-                run.end = stopped(Place::Dispatch(count as usize), cause);
+                let at = Place::Dispatch(count as usize);
+                run.end = End::Stopped { at, cause };
                 return Ok(run);
             }
         }
@@ -421,6 +556,60 @@ impl Machine {
         }
         self.verify(&mut run, host)?;
         Ok(run)
+    }
+
+    /// Runs the setup of every instance and then makes the imports.
+    fn set_up<S>(
+        &self,
+        run: &mut Run<S>,
+        host: &mut Host<S>,
+    ) -> Result<Option<(Place, Cause<S>)>, String> {
+        for (id, role) in self.roles.iter().enumerate() {
+            for (index, instance) in (0..).zip(self.instances_of(id)) {
+                let Some(setup) = &role.setup else {
+                    run.states[instance] = Some(Vec::new());
+                    continue;
+                };
+                let inputs = Inputs {
+                    index,
+                    ..Inputs::default()
+                };
+                let called = call(setup, &inputs, host);
+                run.setup_slots += called.slots;
+                match called.result {
+                    Ok(state) if state.len() == role.state_len => {
+                        run.states[instance] = Some(state);
+                    }
+                    Ok(_) => return Err(format!("`{}` returned a bad state", setup.symbol)),
+                    Err(Failure::Fault(reason)) => return Err(reason),
+                    Err(Failure::Cause(cause)) => return Ok(Some((Place::Setup(instance), cause))),
+                }
+            }
+        }
+        for (id, role) in self.roles.iter().enumerate() {
+            for import in &role.imports {
+                let value = self.imported(import, &run.states);
+                let start = role.state[import.field].offset;
+                for state in run.states[self.instances_of(id)].iter_mut().flatten() {
+                    state[start..start + value.len()].copy_from_slice(&value);
+                }
+            }
+        }
+        Ok(None)
+    }
+
+    fn imported(&self, import: &Import, states: &[Option<Vec<u8>>]) -> Vec<u8> {
+        let mut from = self.instances_of(import.from);
+        if let Members::One(member) = import.members {
+            let start = from.start + member as usize;
+            from = start..start + 1;
+        }
+        let Field { offset, len, .. } = self.roles[import.from].state[import.source];
+        let values = states[from].iter().flatten();
+        values
+            .flat_map(|state| &state[offset..offset + len])
+            .copied()
+            .collect()
     }
 
     fn dispatch<S>(
@@ -438,14 +627,22 @@ impl Machine {
             slots: 0,
             sent: first..first,
         });
-        let Some((id, handler)) = selected else {
+        let Some((number, handler)) = selected else {
             return Ok(Some(Cause::Unmatched));
         };
-        let role = &self.roles[id];
+        let instance = self.instance(number);
+        let role = &self.roles[instance.role];
         let Handler { trigger, entry } = &role.handlers[handler];
         let mut payload = Vec::new();
-        if let (Trigger::Receive { name, from }, Input::Delivery { payload: wire, .. }) =
-            (trigger, &event.input)
+        let mut sender = 0;
+        if let (
+            Trigger::Receive { name, from },
+            Input::Delivery {
+                from: source,
+                payload: wire,
+                ..
+            },
+        ) = (trigger, &event.input)
         {
             // The entry itself rejects bytes from which the module of an opaque type reads no value.
             if let Some((path, defect)) = from.encoding.defect(wire, &|_, _| true) {
@@ -454,11 +651,16 @@ impl Machine {
             }
             (from.encoding.unpack(wire, &mut payload))
                 .ok_or_else(|| format!("`{}` has a bad payload", entry.symbol))?;
+            if entry.takes_sender {
+                sender = (self.number(source)).map_or(0, |source| self.instance(source).member);
+            }
         }
         let inputs = Inputs {
-            state: run.states[id].as_deref().unwrap_or_default(),
+            state: run.states[number].as_deref().unwrap_or_default(),
             payload: &payload,
             tick: event.tick,
+            index: instance.member,
+            sender,
         };
         let called = call(entry, &inputs, host);
         let dispatch = run.dispatches.last_mut().expect("pushed above");
@@ -472,40 +674,37 @@ impl Machine {
             return Err(format!("`{}` returned a bad result", entry.symbol));
         }
         let (state, outbox) = out.split_at(role.state_len);
-        run.messages.extend(entry.outbox(id, outbox)?);
+        run.messages.extend(self.outbox(entry, number, outbox)?);
         dispatch.sent.end = run.messages.len();
-        run.states[id] = Some(state.to_vec());
+        run.states[number] = Some(state.to_vec());
         Ok(None)
     }
 
     fn verify<S>(&self, run: &mut Run<S>, host: &mut Host<S>) -> Result<(), String> {
         for (block, (id, entry)) in self.verifies.iter().enumerate() {
-            if matches!(run.verdicts[*id], Verdict::Rejects(_)) {
-                continue;
-            }
-            let inputs = Inputs {
-                state: run.states[*id].as_deref().unwrap_or_default(),
-                payload: &[],
-                tick: 0,
-            };
-            match call(entry, &inputs, host).result {
-                Ok(_) => {
-                    let mut later = self.verifies[block + 1..].iter();
-                    if !later.any(|(owner, _)| owner == id) {
-                        run.verdicts[*id] = Verdict::Accepts;
+            let is_last = !(self.verifies[block + 1..].iter()).any(|(owner, _)| owner == id);
+            for (index, instance) in (0..).zip(self.instances_of(*id)) {
+                if matches!(run.verdicts[instance], Verdict::Rejects(_)) {
+                    continue;
+                }
+                let inputs = Inputs {
+                    state: run.states[instance].as_deref().unwrap_or_default(),
+                    index,
+                    ..Inputs::default()
+                };
+                match call(entry, &inputs, host).result {
+                    Ok(_) if is_last => run.verdicts[instance] = Verdict::Accepts,
+                    Ok(_) => {}
+                    Err(Failure::Cause(Cause::Rejected(site))) => {
+                        run.verdicts[instance] = Verdict::Rejects(site);
                     }
+                    Err(Failure::Cause(cause)) => {
+                        let at = Place::Verify { block, instance };
+                        run.end = End::Stopped { at, cause };
+                        return Ok(());
+                    }
+                    Err(Failure::Fault(reason)) => return Err(reason),
                 }
-                Err(Failure::Cause(Cause::Rejected(site))) => {
-                    run.verdicts[*id] = Verdict::Rejects(site);
-                }
-                Err(Failure::Cause(cause)) => {
-                    run.end = End::Stopped {
-                        at: Place::Verify(block),
-                        cause,
-                    };
-                    return Ok(());
-                }
-                Err(Failure::Fault(reason)) => return Err(reason),
             }
         }
         Ok(())

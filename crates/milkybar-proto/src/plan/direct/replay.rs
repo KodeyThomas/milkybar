@@ -180,7 +180,7 @@ impl Program {
         let protocol = self.checked().protocol.as_ref()?;
         let setup = (protocol.setup.iter().flatten()).filter_map(|(_, item)| match item {
             SetupItem::Declare(declaration) => Some(declaration),
-            SetupItem::Import { .. } => None,
+            SetupItem::Import { .. } | SetupItem::Copy { .. } => None,
         });
         let actions = protocol.steps.iter().flat_map(|step| &step.actions);
         let steps = actions

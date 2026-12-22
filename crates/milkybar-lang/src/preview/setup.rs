@@ -1,8 +1,8 @@
-use super::{RoleRef, group};
+use super::{Members, RoleRef, group};
 use crate::constant::Size;
-use crate::ir;
 use crate::span::Span;
 use crate::types::{StructDef, Type};
+use crate::{ast, ir};
 
 const MAX_DRAW_BYTES: u64 = 64;
 
@@ -41,7 +41,7 @@ pub enum Declaration<S = ir::Stmt, T = Type> {
 }
 
 #[derive(Debug, Clone)]
-pub enum SetupItem<S = ir::Stmt, T = Type> {
+pub enum SetupItem<S = ir::Stmt, T = Type, I = u64> {
     Declare(Declaration<S, T>),
     Import {
         owner: RoleRef,
@@ -49,9 +49,43 @@ pub enum SetupItem<S = ir::Stmt, T = Type> {
         span: Span,
         extent: Span,
     },
+    /// An import of a role with handlers, which holds what `value` is at one endpoint, or an array
+    /// of what it is at each member of a family.
+    Copy {
+        owner: RoleRef,
+        members: Members<I>,
+        value: (String, Span),
+        name: String,
+        name_span: Span,
+        ty: T,
+        ty_span: Span,
+        extent: Span,
+    },
+}
+
+impl<I> SetupItem<ast::Stmt, ast::Type, I> {
+    /// The name it binds.
+    pub(crate) fn name(&self) -> Option<&String> {
+        match self {
+            Self::Declare(Declaration::Value {
+                stmt: ast::Stmt::Let { name, .. },
+                ..
+            })
+            | Self::Declare(Declaration::Draw { name, .. })
+            | Self::Import { name, .. }
+            | Self::Copy { name, .. } => Some(name),
+            Self::Declare(Declaration::Value { .. }) => None,
+        }
+    }
 }
 
 impl<S, T> Declaration<S, T> {
+    pub(crate) fn name_span(&self) -> Span {
+        match self {
+            Self::Value { name_span, .. } | Self::Draw { name_span, .. } => *name_span,
+        }
+    }
+
     pub fn is_persistent(&self) -> bool {
         match self {
             Self::Value { persistent, .. } | Self::Draw { persistent, .. } => *persistent,

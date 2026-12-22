@@ -63,8 +63,9 @@ pub fn fuzz(path: &str, unchecked: bool, request: Request) {
     };
     let Some(plan) = program.plan() else {
         let protocol = program.checked().protocol.as_ref();
-        if let Some(handler) = protocol.and_then(|p| p.handlers.first()) {
-            unavailable("handlers", handler.span);
+        if let Some(protocol) = protocol.filter(|p| p.event_driven) {
+            let at = protocol.handlers.first().map_or(protocol.span, |h| h.span);
+            unavailable("handlers", at);
         }
         let message = "the root module has no protocol to fuzz";
         let nothing = Finding::unplaced(Status::Failed, codes::NO_SELECTION, message);

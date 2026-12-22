@@ -1,5 +1,5 @@
 use milkybar_lang::module::relative;
-use milkybar_lang::preview::Curve;
+use milkybar_lang::preview::{Curve, Members};
 use milkybar_vm::Profile;
 
 use super::{J, artifact_path, hex, sha256_hex};
@@ -21,9 +21,16 @@ pub fn events_to_json(
     }
     let machine = &events.machine;
     let role_name = |id: usize| J::from(machine.roles[id].name.as_str());
+    let member = |members: Members<Option<u64>>| match members {
+        Members::Only => J::Null,
+        Members::One(Some(member)) => member.into(),
+        Members::One(None) => "computed".into(),
+        Members::Every => "every".into(),
+    };
     let route = |route: &Route| {
         vec![
-            ("type", route.ty.as_str().into()),
+            ("member", member(route.members)),
+            ("type", (&*route.ty).into()),
             ("encoding", J::Str(route.encoding.to_string())),
         ]
     };
@@ -38,7 +45,9 @@ pub fn events_to_json(
             let mut tags = manifest.rejection_tags.iter();
             let tag = tags.find(|tag| {
                 tag.function == entry.symbol
-                    && events.draw_at(tag.span).is_some_and(|(id, _)| id == index)
+                    && events
+                        .draw_at(&entry.symbol, tag.span)
+                        .is_some_and(|(id, _)| id == index)
             });
             J::Obj(vec![
                 ("var", draw.var.as_str().into()),
@@ -52,6 +61,8 @@ pub fn events_to_json(
             ("function_index", manifest.function_index.into()),
             ("takes_state", J::Bool(entry.takes_state)),
             ("takes_now", J::Bool(entry.takes_now)),
+            ("takes_index", J::Bool(entry.takes_index)),
+            ("takes_sender", J::Bool(entry.takes_sender)),
             ("max_sends", entry.max_sends.into()),
             ("outbox_len", entry.outbox_len.into()),
             ("sends", J::Arr(sends.collect())),
@@ -90,6 +101,15 @@ pub fn events_to_json(
                 fields.extend(entry(&handler.entry));
                 J::Obj(fields)
             });
+            let imports = role.imports.iter().map(|import| {
+                let source = &machine.roles[import.from].state[import.source];
+                J::Obj(vec![
+                    ("var", role.state[import.field].name.as_str().into()),
+                    ("from", role_name(import.from)),
+                    ("member", member(import.members.map(Some))),
+                    ("source", source.name.as_str().into()),
+                ])
+            });
             let artifact = set.as_ref().map(|set| {
                 J::Obj(vec![
                     ("path", J::Str(artifact_path("", Some(&role.name)))),
@@ -98,8 +118,10 @@ pub fn events_to_json(
             });
             J::Obj(vec![
                 ("name", role.name.as_str().into()),
+                ("size", role.size.into()),
                 ("state_len", role.state_len.into()),
                 ("state", J::Arr(state.collect())),
+                ("imports", J::Arr(imports.collect())),
                 ("artifact", artifact.into()),
                 (
                     "setup",
@@ -149,6 +171,7 @@ pub fn events_to_json(
         (
             "limits",
             J::Obj(vec![
+                ("max_role_instances", limits.max_role_instances.into()),
                 ("max_entry_sends", limits.max_entry_sends.into()),
                 ("max_entry_draws", limits.max_entry_draws.into()),
             ]),

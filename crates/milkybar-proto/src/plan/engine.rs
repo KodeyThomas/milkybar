@@ -637,6 +637,9 @@ impl<'a> Translator<'a> {
                 }));
                 self.roles[role].insert(name.clone(), source);
             }
+            SetupItem::Copy { extent, .. } => {
+                return invalid("a role with steps has an import by value", *extent);
+            }
         }
         Ok(())
     }

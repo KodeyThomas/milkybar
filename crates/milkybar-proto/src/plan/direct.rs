@@ -599,7 +599,7 @@ impl Layout {
             outbox: None,
         };
         for stmt in &global.asserts {
-            stmts.push(lowering.computation(stmt)?);
+            stmts.push(lowering.computation(stmt, &[])?);
         }
         Ok(FuncDef {
             public: false,
@@ -991,7 +991,7 @@ impl EntryItem<'_> {
                         flow: &self.plan.flow,
                         outbox: None,
                     };
-                    stmts.push(lowering.computation(&s.computations[*id])?);
+                    stmts.push(lowering.computation(&s.computations[*id], &[])?);
                 }
                 Action::Send(id) => {
                     let message = &s.messages[*id];
