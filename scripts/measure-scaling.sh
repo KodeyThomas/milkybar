@@ -232,21 +232,23 @@ class Run:
         self.figures = [counts.get(name, -1) for name in WORK] + list(sizes.values())
 
 
-def broken_invariants(fixture, n, run):
-    tables, traversals, scans = run.figures[:3]
+def broken_invariants(fixture, frontend, n, run):
+    tables, traversals, scans, passes = run.figures[: len(WORK)]
     found = {
         "line tables": tables,
         "reachability traversals": traversals,
         "primitive scans": scans,
+        "artifact passes": passes,
         "sidecars": run.sidecars,
         "source maps": run.maps,
     }
+    lowered = 3 if frontend == "unified" else 2
     if fixture == "steps":
-        want = [2, 2 * n, 1, 2 * n, 2]
+        want = [2, 2 * n, 1, 2 * (lowered + (frontend == "unified")), 2 * n, 2]
     elif fixture == "assertions":
-        want = [0, n, 1, 0, 0]
+        want = [0, n, 1, n * lowered, 0, 0]
     else:
-        want = [0, 2 * n, 1, 0, 0]
+        want = [0, 2 * n, 1, 2 * n * lowered, 0, 0]
     for (what, count), expected in zip(found.items(), want):
         if count != expected:
             yield f"{count} {what}, want {expected}"
@@ -272,7 +274,7 @@ def gate():
             measured[fixture, frontend, n] = first.figures
             if (first.files, first.figures) != (second.files, second.figures):
                 failures.append(f"{label}: repeated runs differ")
-            for broken in broken_invariants(fixture, n, first):
+            for broken in broken_invariants(fixture, frontend, n, first):
                 failures.append(f"{label}: {broken}")
     if mode == "check":
         recorded = read_baseline()

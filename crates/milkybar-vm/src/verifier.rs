@@ -534,11 +534,18 @@ pub fn artifact_passes() -> usize {
     PASSES.load(Ordering::Relaxed)
 }
 
-pub fn verify(
-    bytes: &[u8],
-    profile: &Profile,
-    top_entry: Option<usize>,
-) -> Result<VerifiedArtifact, RejectReason> {
+/// The parts of an artifact after every check that does not follow the stack.
+struct Decoded<'a> {
+    isa: Isa,
+    code: &'a [u8],
+    funcs: Vec<FuncMeta>,
+    region_end: Vec<u32>,
+    imports: Vec<Vec<u32>>,
+    callees_first: Vec<usize>,
+    len_at: Vec<u8>,
+}
+
+fn decode<'a>(bytes: &'a [u8], profile: &Profile) -> Result<Decoded<'a>, RejectReason> {
     PASSES.fetch_add(1, Ordering::Relaxed);
     if bytes.len() < HEADER_BYTES {
         return Err(RejectReason::ArtifactTooShort);
@@ -752,8 +759,29 @@ pub fn verify(
         }
     }
     let callees_first = callees_first(&imports)?;
+    Ok(Decoded {
+        isa,
+        code,
+        funcs,
+        region_end,
+        imports,
+        callees_first,
+        len_at,
+    })
+}
 
-    for (fi, f) in funcs.iter().enumerate() {
+impl Decoded<'_> {
+    fn max_height(&self, fi: usize, profile: &Profile) -> Result<u64, RejectReason> {
+        let Self {
+            isa,
+            code,
+            funcs,
+            region_end,
+            imports,
+            len_at,
+            ..
+        } = self;
+        let f = &funcs[fi];
         let start = f.entry_pc as usize;
         let end = region_end[fi] as usize;
         let n_instr = (end - start).max(1);
@@ -866,19 +894,57 @@ pub fn verify(
             }
             pc += len_at[pc] as usize;
         }
-        if f.declared_max_stack as u64 != max_height {
+        Ok(max_height)
+    }
+}
+
+/// The stack height of each function, up to the first one that `verify` rejects.
+pub(crate) fn max_heights(bytes: &[u8], profile: &Profile) -> Vec<u32> {
+    let Ok(decoded) = decode(bytes, profile) else {
+        return Vec::new();
+    };
+    let mut heights = Vec::with_capacity(decoded.funcs.len());
+    for func in 0..decoded.funcs.len() {
+        let Ok(height) = decoded.max_height(func, profile) else {
+            break;
+        };
+        heights.push(height as u32);
+        if height > profile.stack_words_per_frame {
+            break;
+        }
+    }
+    heights
+}
+
+pub fn verify(
+    bytes: &[u8],
+    profile: &Profile,
+    top_entry: Option<usize>,
+) -> Result<VerifiedArtifact, RejectReason> {
+    let decoded = decode(bytes, profile)?;
+    for (func, f) in decoded.funcs.iter().enumerate() {
+        let computed = decoded.max_height(func, profile)?;
+        if u64::from(f.declared_max_stack) != computed {
             return Err(RejectReason::DeclaredMaxStackMismatch {
-                func: fi,
+                func,
                 declared: f.declared_max_stack,
-                computed: max_height,
+                computed,
             });
         }
     }
-
     if let Some(entry) = top_entry {
-        check_top_entry(&funcs, entry)?;
+        check_top_entry(&decoded.funcs, entry)?;
     }
 
+    let Decoded {
+        isa,
+        code,
+        funcs,
+        region_end,
+        imports,
+        callees_first,
+        ..
+    } = decoded;
     let hashes = function_hashes(code, &funcs, &region_end, &imports, &callees_first);
     Ok(VerifiedArtifact {
         code: code.to_vec(),

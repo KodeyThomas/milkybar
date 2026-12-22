@@ -577,3 +577,87 @@ fn an_entry_of_a_verified_artifact_is_rejected_as_if_verified_alone() {
         assert_eq!(artifact.check_top_entry(entry), expected, "entry {entry}");
     }
 }
+
+#[test]
+fn heights_in_one_pass_match_one_function_at_a_time() {
+    use milkybar_vm::VerifiedArtifact;
+    use milkybar_vm::asm::{FuncAsm, Program};
+    type Built = Result<(Vec<u8>, VerifiedArtifact), RejectReason>;
+
+    fn one_at_a_time(p: &Program, funcs: usize, profile: &Profile, entry: Option<usize>) -> Built {
+        let mut declared = vec![0; funcs];
+        loop {
+            let bytes = p.assemble_with_declared(&declared);
+            match verify(&bytes, profile, entry) {
+                Ok(artifact) => return Ok((bytes, artifact)),
+                Err(RejectReason::DeclaredMaxStackMismatch { func, computed, .. }) => {
+                    declared[func] = computed as u32;
+                }
+                Err(reason) => return Err(reason),
+            }
+        }
+    }
+
+    let pushes = |height: usize| {
+        let mut f = FuncAsm::new(0, 0);
+        for _ in 0..height {
+            f.op(PUSH0);
+        }
+        f.op(STOP);
+        f
+    };
+    let after = |op: u8| {
+        let mut f = FuncAsm::new(0, 0);
+        f.op(op).op(STOP);
+        f
+    };
+    let calls = |callee: u32| {
+        let mut f = FuncAsm::new(0, 0);
+        f.call(callee).op(STOP);
+        f
+    };
+    let returns = {
+        let mut f = FuncAsm::new(0, 1);
+        f.op(PUSH0).op(RET);
+        f
+    };
+    let (low, high, tall) = (pushes(1), pushes(8), pushes(9));
+    let (underflow, invalid) = (after(POP), after(0x0F));
+    let (there, back) = (calls(1), calls(0));
+    let cases: [(&str, &[&FuncAsm]); 11] = [
+        ("", &[&low]),
+        ("", &[&high, &low, &high]),
+        ("", &[&returns, &low]),
+        ("DeclaredMaxStackTooLarge", &[&low, &tall, &low]),
+        ("DeclaredMaxStackTooLarge", &[&low, &tall, &underflow]),
+        ("DeclaredMaxStackTooLarge", &[&tall, &tall]),
+        ("StackUnderflow", &[&low, &underflow, &tall]),
+        ("InvalidOpcode", &[&tall, &invalid]),
+        ("InvalidOpcode", &[&underflow, &invalid]),
+        ("CallCycle", &[&there, &back, &tall]),
+        ("CodeLenOutOfRange", &[]),
+    ];
+    let profile = Profile {
+        stack_words_per_frame: 8,
+        ..profile()
+    };
+    for (expected, funcs) in cases {
+        let mut p = Program::new();
+        for &func in funcs {
+            p.push_func(func.clone());
+        }
+        let hashed =
+            |built: Built| built.map(|(bytes, artifact)| (bytes, artifact.artifact_hash()));
+        for entry in [None, Some(0), Some(funcs.len())] {
+            assert_eq!(
+                hashed(p.build_with_bytes(&profile, entry)),
+                hashed(one_at_a_time(&p, funcs.len(), &profile, entry)),
+                "{expected}, entry {entry:?}"
+            );
+        }
+        match p.build(&profile, None) {
+            Ok(_) => assert_eq!(expected, ""),
+            Err(reason) => assert!(matches_reason(&reason, expected), "{reason:?}"),
+        }
+    }
+}

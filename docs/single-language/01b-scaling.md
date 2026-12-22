@@ -34,8 +34,7 @@ lines. Unified files accept none of the three legacy forms yet. The report gives
 runs after one warm-up run, peak memory, output sizes, and the phase times and work counts that
 `MILKYBAR_TIMING=1` prints. The counts are line tables, reachability traversals, scans of a program
 for primitives, and passes over a whole artifact to check it. Use `--steps`, `--assertions`,
-`--functions`, `--runs` and `--warmup` for focused
-comparisons, and `--bin` to measure another build.
+`--functions`, `--runs` and `--warmup` for focused comparisons, and `--bin` to measure another build.
 
 ## Gate
 
@@ -46,11 +45,13 @@ CI runs `scripts/measure-scaling.sh --check`. It runs every fixture twice and fa
   2N entry sidecars and one source map per role
 - N tests do not perform N reachability traversals, or N functions with a test each 2N
 - a program is scanned for primitives more than once
+- the passes over an artifact are not two to lower it, one more to verify it in a unified command and
+  one more to publish it with `build --unified`
 - a work count or an output size differs from [scaling-baseline.txt](../../scripts/scaling-baseline.txt)
 
 An improvement fails too, so that a later regression cannot hide behind an old figure. Record an
 intended change with `--bless` and explain the new figures in the review. `--bless` refuses to record
-a failure of the first three kinds. Wall time and memory are for investigation and never fail the gate.
+a failure of any kind but the last. Wall time and memory are for investigation and never fail the gate.
 
 The legacy rows are the pre-switch figures for the [default switch](10-release.md#default-switch).
 When the legacy commands go, move their last rows into that review.
