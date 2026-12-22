@@ -342,6 +342,11 @@ pub(super) fn attack_in<R: RngCore + CryptoRng, F: Field, S: RunSource<F>>(
                 return Err(err.diagnostic(proto.span));
             }
         };
+        for leak in proto.threat.iter().flat_map(|t| &t.leaks) {
+            if targets(&base, &leak.owner.name, &leak.var.name).is_empty() {
+                return Err(never_holds(&leak.owner, &leak.var));
+            }
+        }
         for g in &proto.goals {
             match &g.kind {
                 GoalKind::Secrecy { owner, var, .. }
