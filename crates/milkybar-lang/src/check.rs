@@ -1,4 +1,5 @@
 mod length;
+mod setup;
 
 use std::collections::{HashMap, HashSet};
 
@@ -38,7 +39,7 @@ pub fn check(ast: &ast::Program) -> Result<ir::Program, Vec<Diagnostic>> {
 pub(crate) fn check_mixed(
     ast: &ast::Program,
     field_slots: &[usize],
-    protocols: &[Protocol<ast::Stmt>],
+    protocols: &[Protocol<ast::Stmt, ast::Type>],
 ) -> Result<(ir::Program, Vec<Protocol>), Vec<Diagnostic>> {
     Checker::new(ast, field_slots).run(protocols)
 }
@@ -191,7 +192,7 @@ impl<'a> Checker<'a> {
 
     fn run(
         mut self,
-        protocols: &[Protocol<ast::Stmt>],
+        protocols: &[Protocol<ast::Stmt, ast::Type>],
     ) -> Result<(ir::Program, Vec<Protocol>), Vec<Diagnostic>> {
         self.declare_items();
         if self.bad_length {
@@ -1595,7 +1596,7 @@ impl<'a> Checker<'a> {
         out
     }
 
-    fn check_protocol(&mut self, protocol: &Protocol<ast::Stmt>) -> Protocol {
+    fn check_protocol(&mut self, protocol: &Protocol<ast::Stmt, ast::Type>) -> Protocol {
         let mut scopes: Vec<Scope> = (protocol.roles.iter())
             .map(|_| {
                 let mut scope = Scope::default();
@@ -1604,6 +1605,7 @@ impl<'a> Checker<'a> {
             })
             .collect();
         let mut edges = Vec::new();
+        let setup = self.check_setup(protocol, &mut scopes, &mut edges);
         let steps = (protocol.steps.iter())
             .map(|step| Step {
                 name: step.name.clone(),
@@ -1626,6 +1628,7 @@ impl<'a> Checker<'a> {
             name: protocol.name.clone(),
             span: protocol.span,
             roles: protocol.roles.clone(),
+            setup,
             steps,
             verifies,
         }
@@ -1633,11 +1636,18 @@ impl<'a> Checker<'a> {
 
     fn check_action(
         &mut self,
-        action: &Action<ast::Stmt>,
+        action: &Action<ast::Stmt, ast::Type>,
         scopes: &mut [Scope],
         edges: &mut Vec<String>,
-    ) -> Option<Action<ir::Stmt>> {
+    ) -> Option<Action> {
         match action {
+            Action::Declare { role, declaration } => {
+                let declaration = self.check_declaration(declaration, &mut scopes[*role], edges)?;
+                Some(Action::Declare {
+                    role: *role,
+                    declaration,
+                })
+            }
             Action::Local { role, stmt } => {
                 let stmt = self.check_stmt(stmt, &Type::Unit, &mut scopes[*role], edges)?;
                 Some(Action::Local { role: *role, stmt })

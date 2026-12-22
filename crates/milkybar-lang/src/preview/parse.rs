@@ -1,4 +1,5 @@
 mod field;
+mod setup;
 
 use std::collections::HashSet;
 use std::ops::Range;
@@ -26,7 +27,7 @@ pub(super) struct Module {
     pub funcs: Vec<FuncDef>,
     pub properties: Vec<FuncDef>,
     pub tests: Vec<TestDef>,
-    pub protocol: Option<Protocol<Stmt>>,
+    pub protocol: Option<Protocol<Stmt, Type>>,
     pub unsupported: Vec<Diagnostic>,
 }
 
@@ -298,6 +299,12 @@ impl Parser<'_> {
     }
 
     fn type_at(&mut self, start: usize) -> Result<(Type, usize), Diagnostic> {
+        if let [first, second, ..] = &self.tokens[start..]
+            && matches!(&first.kind, TokenKind::Ident(name) if name == "Bytes")
+            && second.kind == TokenKind::Lt
+        {
+            return Err(unsupported("type `Bytes<N>`", span(first.span)));
+        }
         let mut tokens = Vec::new();
         let mut depth = 0usize;
         for token in &self.tokens[start..] {
@@ -725,13 +732,15 @@ impl Parser<'_> {
         self.pos
     }
 
+    fn declares(&self, word: &str, name: &str) -> bool {
+        let is = |at: usize, text: &str| matches!(&self.tokens[at].kind, TokenKind::Ident(i) if i == text);
+        (1..self.tokens.len()).any(|at| is(at - 1, word) && is(at, name))
+    }
+
     fn forbidden_effects(&self, body: Range<usize>, params: &[Param]) -> Vec<Diagnostic> {
         let ident = |at: usize| match &self.tokens[at].kind {
             TokenKind::Ident(name) => Some(name.as_str()),
             _ => None,
-        };
-        let declared = |word: &str, name: &str| {
-            (1..self.tokens.len()).any(|at| ident(at - 1) == Some(word) && ident(at) == Some(name))
         };
         let effect = |at: usize| {
             let name = ident(at)?;
@@ -742,10 +751,10 @@ impl Parser<'_> {
             );
             let calls = *after == TokenKind::LParen
                 && *before != TokenKind::ColonColon
-                && !declared("fn", name);
+                && !self.declares("fn", name);
             let is_role = || {
-                declared("role", name)
-                    && !declared("let", name)
+                self.declares("role", name)
+                    && !self.declares("let", name)
                     && params.iter().all(|p| p.name != name)
             };
             Some(match name {
@@ -780,6 +789,7 @@ impl Parser<'_> {
         }
         self.expect(&TokenKind::LBrace, "`{`")?;
         let mut roles: Vec<Role> = Vec::new();
+        let mut items = Vec::new();
         while self.word("role") {
             let (name, span) = self.name("a role name")?;
             if roles.iter().any(|r| r.name == name) {
@@ -790,15 +800,15 @@ impl Parser<'_> {
                 ));
             }
             roles.push(Role { name, span });
-            self.expect(&TokenKind::LBrace, "`{`")?;
-            if !self.eat(&TokenKind::RBrace) {
-                return Err(unsupported("a role declaration body", self.span()));
-            }
+            self.role_body(roles.len() - 1, &mut items)?;
         }
         if roles.is_empty() {
             return Err(self.syntax("`role`"));
         }
-        let mut steps: Vec<Step<Stmt>> = Vec::new();
+        let setup = (items.into_iter())
+            .map(|(role, item)| Ok((role, item.resolve(&roles)?)))
+            .collect::<Result<_, Diagnostic>>()?;
+        let mut steps: Vec<Step<Stmt, Type>> = Vec::new();
         while self.word("step") {
             let (name, at) = self.name("a step name")?;
             if steps.iter().any(|s| s.name == name) {
@@ -842,6 +852,7 @@ impl Parser<'_> {
             name,
             span: at,
             roles,
+            setup: vec![setup],
             steps,
             verifies,
         });
@@ -858,7 +869,7 @@ impl Parser<'_> {
     fn action(
         &mut self,
         roles: &[Role],
-        actions: &mut Vec<Action<Stmt>>,
+        actions: &mut Vec<Action<Stmt, Type>>,
     ) -> Result<(), Diagnostic> {
         let role = self.role(roles)?;
         if self.eat(&TokenKind::Arrow) {
@@ -876,8 +887,8 @@ impl Parser<'_> {
         }
         self.expect(&TokenKind::LBrace, "`{` or `->`")?;
         loop {
-            let stmt = self.statement()?;
-            actions.push(Action::Local { role, stmt });
+            let action = self.local(role)?;
+            actions.push(action);
             if self.eat(&TokenKind::RBrace) {
                 return Ok(());
             }
