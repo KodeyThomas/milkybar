@@ -25,8 +25,6 @@ A protocol that runs from source and from its build should fail in the same way.
 | Failure in an implementation of an operator | The implementation, not the operator that [M16](SPEC.md#operators-on-user-types) names | The map |
 | Blocked role | No place, instead of the send | The entry manifest |
 
-In addition, a build whose entry manifest or map has an unknown format is `failed`. [O7](SPEC.md#persistent-artifact-compatibility) requires `unsupported`, which the outer and the protocol manifest already give.
-
 ## What is delivered
 
 | Part | Rules and cases | Commit | Tests |
@@ -77,7 +75,7 @@ The byte ranges, lines and columns are those of the example. The digest is cut, 
 
 ## Decisions
 
-D5 implements every row. The related sites of calls follow once D4 has landed.
+D5 implements every row. D5-5 is [delivered](#what-is-delivered). The related sites of calls follow once D4 has landed.
 
 | Decision | Rule | Cases |
 |---|---|---|
@@ -105,7 +103,7 @@ D5 implements every row. The related sites of calls follow once D4 has landed.
 
 ## Implementation
 
-1. Report an unknown nested format as `unsupported`. This is independent of the rest and needs no approval, because O7 already requires it.
+1. Report an unknown nested format as `unsupported`. This is [delivered](#what-is-delivered). It needed no approval, because O7 already requires it.
 2. Write and read the two formats in [exec.rs](../../crates/milkybar-cli/src/exec.rs), next to the current ones. Keep one reader for each file and turn both versions into the same value.
 3. Let `run_build` in [unified.rs](../../crates/milkybar-cli/src/unified.rs) place its findings as a run from source does. Both should share the code that turns a cause into a finding, so that they cannot differ. Remove the line from the message where a site replaces it.
 4. After D4, find the open calls of a failed entry by the same second execution, with the sites of the map.
