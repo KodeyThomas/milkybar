@@ -1,0 +1,246 @@
+import "algebra.mb" as algebra;
+
+pub opaque struct Residue<const M: nat> where M >= 2 {
+    value: UInt<word_bits(M)>
+}
+
+pub opaque struct Modular<const B: usize> {
+    value: UInt<B>,
+    modulus: UInt<B>
+}
+
+fn exact<const V: nat, const B: usize>() -> UInt<B> {
+    return V;
+}
+
+fn largest<const M: nat>() -> UInt<word_bits(M)> {
+    return exact::<M - 1, word_bits(M)>();
+}
+
+fn sum<const B: usize>(a: UInt<B>, b: UInt<B>, top: UInt<B>) -> UInt<B> {
+    let room = checked_sub(top -% b, a);
+    return select(room.ok, a +% b, ~room.v);
+}
+
+fn difference<const B: usize>(a: UInt<B>, b: UInt<B>, top: UInt<B>) -> UInt<B> {
+    let left = checked_sub(a, b);
+    return select(left.ok, left.v, left.v +% top +% 1);
+}
+
+fn product<const B: usize, const BITS: usize>(a: UInt<B>, b: UInt<B>, top: UInt<B>) -> UInt<B> {
+    let mut acc: UInt<B> = 0;
+    for i in 0..BITS {
+        acc = sum(acc, acc, top);
+        acc = select((b >> (BITS - 1 - i)) & 1 == 1, sum(acc, a, top), acc);
+    }
+    return acc;
+}
+
+fn remainder<const B: usize, const W: usize>(x: UInt<B>, top: UInt<W>) -> UInt<W> {
+    let mut acc: UInt<W> = 0;
+    for i in 0..B {
+        let bit = (x >> (B - 1 - i)) & 1 == 1;
+        acc = sum(sum(acc, acc, top), bit as UInt<W>, top);
+    }
+    return acc;
+}
+
+fn is_below<const B: usize, const W: usize>(x: UInt<B>, top: UInt<W>) -> bool {
+    if B > W {
+        return x <= top as UInt<B>;
+    }
+    return x as UInt<W> <= top;
+}
+
+impl<const M: nat> Residue<M> {
+    pub fn new<const B: usize>(x: UInt<B>) -> Result<Self, algebra::ArithmeticError> {
+        if !is_below(x, largest::<M>()) {
+            return Result::Err(algebra::ArithmeticError::NotCanonical);
+        }
+        return Result::Ok(Residue { value: x as UInt<word_bits(M)> });
+    }
+
+    pub fn reduce<const B: usize>(x: UInt<B>) -> Self {
+        return Residue { value: remainder(x, largest::<M>()) };
+    }
+
+    pub fn value(a: Self) -> UInt<word_bits(M)> {
+        return a.value;
+    }
+}
+
+impl<const M: nat> algebra::Equal for Residue<M> {
+    fn equal(a: Self, b: Self) -> bool {
+        return a.value == b.value;
+    }
+}
+
+impl<const M: nat> algebra::Additive for Residue<M> {
+    fn zero() -> Self {
+        return Residue { value: 0 };
+    }
+    fn add(a: Self, b: Self) -> Self {
+        return Residue { value: sum(a.value, b.value, largest::<M>()) };
+    }
+}
+
+impl<const M: nat> algebra::AdditiveGroup for Residue<M> {
+    fn neg(a: Self) -> Self {
+        return Residue { value: difference(0, a.value, largest::<M>()) };
+    }
+}
+
+impl<const M: nat> algebra::Semiring for Residue<M> {
+    fn one() -> Self {
+        return Residue { value: 1 };
+    }
+    fn mul(a: Self, b: Self) -> Self {
+        let value = product::<word_bits(M), bit_len(M - 1)>(a.value, b.value, largest::<M>());
+        return Residue { value: value };
+    }
+}
+
+impl<const M: nat> algebra::Ring for Residue<M> {}
+
+impl<const B: usize> Modular<B> {
+    pub fn new(x: UInt<B>, m: UInt<B>) -> Result<Self, algebra::ArithmeticError> {
+        if m < 2 {
+            return Result::Err(algebra::ArithmeticError::InvalidModulus);
+        }
+        if x >= m {
+            return Result::Err(algebra::ArithmeticError::NotCanonical);
+        }
+        return Result::Ok(Modular { value: x, modulus: m });
+    }
+
+    pub fn reduce(x: UInt<B>, m: UInt<B>) -> Result<Self, algebra::ArithmeticError> {
+        if m < 2 {
+            return Result::Err(algebra::ArithmeticError::InvalidModulus);
+        }
+        return Result::Ok(Modular { value: x % m, modulus: m });
+    }
+
+    pub fn value(a: Self) -> UInt<B> {
+        return a.value;
+    }
+
+    pub fn modulus(a: Self) -> UInt<B> {
+        return a.modulus;
+    }
+
+    fn with(a: Self, value: UInt<B>) -> Self {
+        return Modular { value: value, modulus: a.modulus };
+    }
+
+    fn times(a: Self, b: UInt<B>) -> Self {
+        if a.modulus >> (B / 2) == 0 {
+            return Modular::with(a, a.value * b % a.modulus);
+        }
+        return Modular::with(a, product::<B, B>(a.value, b, a.modulus -% 1));
+    }
+
+    pub fn add(a: Self, b: Self) -> Result<Self, algebra::ArithmeticError> {
+        if a.modulus != b.modulus {
+            return Result::Err(algebra::ArithmeticError::ModulusMismatch);
+        }
+        return Result::Ok(Modular::with(a, sum(a.value, b.value, a.modulus -% 1)));
+    }
+
+    pub fn sub(a: Self, b: Self) -> Result<Self, algebra::ArithmeticError> {
+        if a.modulus != b.modulus {
+            return Result::Err(algebra::ArithmeticError::ModulusMismatch);
+        }
+        return Result::Ok(Modular::with(a, difference(a.value, b.value, a.modulus -% 1)));
+    }
+
+    pub fn mul(a: Self, b: Self) -> Result<Self, algebra::ArithmeticError> {
+        if a.modulus != b.modulus {
+            return Result::Err(algebra::ArithmeticError::ModulusMismatch);
+        }
+        return Result::Ok(Modular::times(a, b.value));
+    }
+
+    pub fn equal(a: Self, b: Self) -> Result<bool, algebra::ArithmeticError> {
+        if a.modulus != b.modulus {
+            return Result::Err(algebra::ArithmeticError::ModulusMismatch);
+        }
+        return Result::Ok(a.value == b.value);
+    }
+
+    pub fn neg(a: Self) -> Self {
+        return Modular::with(a, difference(0, a.value, a.modulus -% 1));
+    }
+
+    pub fn pow<const E: usize>(a: Self, e: UInt<E>) -> Self {
+        let mut acc = Modular::with(a, 1);
+        for i in 0..E {
+            acc = Modular::times(acc, acc.value);
+            if (e >> (E - 1 - i)) & 1 == 1 {
+                acc = Modular::times(acc, a.value);
+            }
+        }
+        return acc;
+    }
+
+    pub fn inverse(a: Self) -> Result<Self, algebra::ArithmeticError> {
+        let mut r = a.modulus;
+        let mut next_r = a.value;
+        let mut t: UInt<B> = 0;
+        let mut next_t: UInt<B> = 1;
+        let mut positive = false;
+        for step in 0..2 * B {
+            if next_r != 0 {
+                let quotient = r / next_r;
+                let rest = r % next_r;
+                r = next_r;
+                next_r = rest;
+                let after = t + quotient * next_t;
+                t = next_t;
+                next_t = after;
+                positive = !positive;
+            }
+        }
+        if r != 1 {
+            return Result::Err(algebra::ArithmeticError::NotInvertible);
+        }
+        if positive {
+            return Result::Ok(Modular::with(a, t));
+        }
+        return Result::Ok(Modular::with(a, a.modulus - t));
+    }
+}
+
+fn holds(a: Result<Modular<8>, algebra::ArithmeticError>, value: u8) -> bool {
+    return match a {
+        Result::Ok(a) => a.value == value,
+        Result::Err(e) => false
+    };
+}
+
+fn fails(
+    a: Result<Modular<8>, algebra::ArithmeticError>,
+    error: algebra::ArithmeticError
+) -> bool {
+    return match a {
+        Result::Ok(a) => false,
+        Result::Err(e) => e == error
+    };
+}
+
+test "a residue is the canonical representative" {
+    let hour: Residue<12> = Residue::reduce(11u256);
+    let later: Residue<12> = Residue::reduce(3u8);
+    assert(Residue::value(hour + later) == 2);
+    assert(Residue::value(later - hour) == 4);
+    assert(Residue::value(hour * later) == 9);
+}
+
+test "a value of a runtime modulus carries it" {
+    let a: Modular<8> = Modular { value: 200, modulus: 251 };
+    let b: Modular<8> = Modular { value: 100, modulus: 251 };
+    assert(holds(Modular::add(a, b), 49));
+    assert(holds(Modular::mul(a, b), 171));
+    assert(fails(Modular::add(a, Modular { value: 1, modulus: 3 }), algebra::ArithmeticError::ModulusMismatch));
+    assert(fails(Modular::new(251, 251), algebra::ArithmeticError::NotCanonical));
+    assert(fails(Modular::reduce(5, 1), algebra::ArithmeticError::InvalidModulus));
+}

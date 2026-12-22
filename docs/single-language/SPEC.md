@@ -1301,7 +1301,7 @@ test "field wrap" {
 
 ### Rings and fractions
 
-**M5. Target.** A residue's modulus is part of its type. The library declares `Residue<const M: nat>` with M ≥ 2, up to the profile limit in M22. `Residue::reduce` accepts an unsigned integer of any width and returns the canonical representative in `[0, M)`. `Residue::value` returns it as `UInt<word_bits(M)>`, which is `u256` for every M through 2²⁵⁶. `Residue::new` returns an error on a noncanonical input. The caller supplies the modulus through the expected type. A prime modulus does not give a residue type field operations.
+**M5. Target.** A residue's modulus is part of its type. The library declares `Residue<const M: nat>` with M ≥ 2, up to the profile limit in M22. `Residue::reduce` accepts an unsigned integer of any width and returns the canonical representative in `[0, M)`. `Residue::value` returns it as `UInt<word_bits(M)>`, which is `u256` for every M through 2²⁵⁶. `Residue::new` accepts the same integers and returns `Result<Residue<M>, ArithmeticError>`, with `NotCanonical` for M or more. The caller supplies the modulus through the expected type. A prime modulus does not give a residue type field operations.
 
 ```milkybar
 test "clock arithmetic" {
@@ -1313,6 +1313,8 @@ test "clock arithmetic" {
 ```
 
 `Residue<12>` and `Residue<24>` cannot be added. The library must return the mathematical residue even if the corresponding unchecked host addition would overflow. A profile unable to represent the operation must reject it explicitly.
+
+The module `std/residue.mb` declares `Residue` and the `Modular` of [M23](#runtime-moduli). `ArithmeticError` is an `enum` of `std/algebra.mb`.
 
 **M6. Target.** `Rational::new(n, d)` returns `Result<Rational<I>, ArithmeticError>`. Reduce to lowest terms, with a positive denominator and a unique zero `0/1`. A zero denominator returns `ZeroDenominator`. Arithmetic returns a result, including `DivisionByZero` for division by a zero rational and `OutOfRange` when the canonical answer cannot fit. Canonicalize before deciding that the result is out of range. Equality compares normalized values.
 
