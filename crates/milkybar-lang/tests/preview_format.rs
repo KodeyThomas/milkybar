@@ -373,6 +373,31 @@ fn a_release_is_laid_out_as_a_send() {
 }
 
 #[test]
+fn a_threat_and_goals_have_their_layout() {
+    lays_out(
+        "protocol P{role A{let x=true;}role B{knows A.x;}verify A{}threat{sessions A=2,B=2 ;
+            network   active;leak A . x;}goal secrecy A . x;
+            goal agreement A accepts   with B on{x,x}non_injective;goal soundness A accepts=>knows B.x;
+            goal never{A.x==B.x};}",
+        "protocol P {
+    role A { let x = true; }
+    role B { knows A.x; }
+    verify A {}
+    threat {
+        sessions A = 2, B = 2;
+        network active;
+        leak A.x;
+    }
+    goal secrecy A.x;
+    goal agreement A accepts with B on { x, x } non_injective;
+    goal soundness A accepts => knows B.x;
+    goal never { A.x == B.x };
+}
+",
+    );
+}
+
+#[test]
 fn a_word_is_a_keyword_only_in_its_place() {
     statement("if(a){}", "if (a) {}");
     statement("let x=if(a)+where [0];", "let x = if(a) + where[0];");

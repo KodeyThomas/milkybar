@@ -371,6 +371,12 @@ impl ThreatDecl {
     pub fn corrupts(&self) -> bool {
         !self.corrupt.is_empty() || !self.corrupt_after.is_empty()
     }
+
+    pub fn sessions_of(&self, role: &str) -> u32 {
+        let listed = self.sessions.iter().find(|(r, _)| r.name == role);
+        let count = listed.or_else(|| self.sessions.iter().max_by_key(|(_, count)| *count));
+        count.map_or(1, |(_, count)| *count)
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
