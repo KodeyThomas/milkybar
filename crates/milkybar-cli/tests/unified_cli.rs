@@ -1620,6 +1620,28 @@ fn a_false_contract_rejects_an_entry_of_a_run_and_of_its_build() {
 }
 
 #[test]
+fn a_false_contract_fails_the_check_over_the_whole_protocol() {
+    let ws = Workspace::new("contract_global");
+    let global = "verify { assert half(A.x + B.x - 1) == 3; }";
+    ws.write(
+        "p.mb",
+        &CONTRACT_PROTOCOL.replace("verify B { assert x == 4; }", global),
+    );
+    assert!(
+        ws.passes("run p.mb --unified")
+            .ends_with("  verify: PASS\n")
+    );
+    let stream = ws.stream("run p.mb --unified --contracts");
+    let [rejected] = &stream.diagnostics[..] else {
+        panic!("{stream:?}")
+    };
+    let expected = "the precondition of `half` is false";
+    assert!(rejected.message.ends_with(expected), "{rejected:?}");
+    assert_eq!(rejected.site.as_ref().unwrap().line, 2);
+    assert_eq!(rejected.related[0].line, 11);
+}
+
+#[test]
 fn a_built_function_checks_the_call_of_its_host() {
     let ws = Workspace::new("contract_entry");
     ws.write("p.mb", CONTRACT_PROTOCOL);

@@ -202,7 +202,10 @@ fn element(x: F) -> F requires x != 0 ensures result * x == 1 { return if_one(x)
 fn if_one(x: F) -> F { if x == 1 { return x; } return inv(x); }
 fn swap(p: P) -> P requires p.b[0] ensures result.b[1] == p.b[0] { return P { a: p.a, b: [p.b[1], p.b[0]] }; }
 fn join(b: bytes) -> bytes requires len(b) < 4 ensures len(result) == 2 * len(b) { return b + b; }
-fn long(b: bytes) -> u64 { let c: bytes = join(b); return len(c); }";
+fn long(b: bytes) -> u64 { let c: bytes = join(b); return len(c); }
+type Seat = distinct u8;
+type Row = [Seat; 2];
+fn first(row: Row) -> Seat requires row[0] != Seat(0) ensures result.value < 9 { return row[0]; }";
     table(
         source,
         &[
@@ -221,6 +224,15 @@ fn long(b: bytes) -> u64 { let c: bytes = join(b); return len(c); }";
             (
                 "swap(P { a: 1, b: [false, true] }).b[0]",
                 Some(("requires p.b[0]", "swap(P { a: 1, b: [false, true] })")),
+            ),
+            ("first([Seat(1), Seat(0)]) == Seat(1)", None),
+            (
+                "first([Seat(0), Seat(1)]) == Seat(0)",
+                Some(("requires row[0] != Seat(0)", "first([Seat(0), Seat(1)])")),
+            ),
+            (
+                "first([Seat(9), Seat(1)]) == Seat(9)",
+                Some(("ensures result.value < 9", "return row[0]")),
             ),
             ("long(b\"abc\") == 6", None),
             (
