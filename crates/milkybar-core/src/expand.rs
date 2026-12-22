@@ -1383,7 +1383,7 @@ mod tests {
         assert_eq!(atk.results.len(), 1);
         assert!(
             matches!(atk.results[0].verdict, Verdict::Violated { .. }),
-            "expected soundness ATTACK, got {:?}",
+            "expected soundness VIOLATED, got {:?}",
             atk.results[0].verdict
         );
     }

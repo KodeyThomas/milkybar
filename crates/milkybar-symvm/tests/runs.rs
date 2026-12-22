@@ -152,7 +152,7 @@ fn ast_and_vm_runs_agree_where_both_build() {
 fn kind(v: &Verdict) -> &'static str {
     match v {
         Verdict::Holds(_) => "HOLDS",
-        Verdict::Violated { .. } => "ATTACK",
+        Verdict::Violated { .. } => "VIOLATED",
         Verdict::Unknown(_) => "UNKNOWN",
         Verdict::Unsupported(_) => "UNSUPPORTED",
         Verdict::Vacuous(_) => "VACUOUS",
@@ -177,9 +177,9 @@ fn the_vm_source_fails_closed() {
             return Some(Err(format!("{name}: a gap, yet {v:?}")));
         }
         for (goal, k) in &v {
-            if *k == "ATTACK" && !a.contains(&(goal.clone(), "ATTACK")) {
+            if *k == "VIOLATED" && !a.contains(&(goal.clone(), "VIOLATED")) {
                 return Some(Err(format!(
-                    "{name}: an ATTACK on {goal} the AST engine has not"
+                    "{name}: a VIOLATED on {goal} the AST engine has not"
                 )));
             }
         }
@@ -774,13 +774,13 @@ const CONSTANT_CHALLENGE: &str = r#"protocol T { group G = Ristretto255;
 #[test]
 fn summary_scalar_constants() {
     let cases = [
-        (FIXED_NONCE.to_string(), vec!["ATTACK"]),
-        (OFFSET_RESPONSE.to_string(), vec!["ATTACK"]),
+        (FIXED_NONCE.to_string(), vec!["VIOLATED"]),
+        (OFFSET_RESPONSE.to_string(), vec!["VIOLATED"]),
         (
             OFFSET_RESPONSE.replace("k = 7", "k = inv(2)"),
-            vec!["ATTACK"],
+            vec!["VIOLATED"],
         ),
-        (CONSTANT_CHALLENGE.to_string(), vec!["HOLDS", "ATTACK"]),
+        (CONSTANT_CHALLENGE.to_string(), vec!["HOLDS", "VIOLATED"]),
     ];
     for (src, want) in cases {
         let (proto, summary) = summarized_src(&src);
@@ -852,6 +852,6 @@ fn summary_groupless_hash() {
     let ast = attack(&proto, &options, &mut OsRng).unwrap();
     let vm = vm_attack(&proto, &summary, &options).unwrap();
     let got: Vec<&str> = vm.results.iter().map(|g| kind(&g.verdict)).collect();
-    assert_eq!(got, ["HOLDS", "ATTACK"]);
+    assert_eq!(got, ["HOLDS", "VIOLATED"]);
     assert_eq!(kinds(&vm), kinds(&ast));
 }

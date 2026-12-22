@@ -18,8 +18,8 @@ fn assert_no_verdict_words(output: &Output) {
         "lower CLI must not print HOLDS: {all}"
     );
     assert!(
-        !all.contains("ATTACK"),
-        "lower CLI must not print ATTACK: {all}"
+        !all.contains("VIOLATED"),
+        "lower CLI must not print VIOLATED: {all}"
     );
 }
 

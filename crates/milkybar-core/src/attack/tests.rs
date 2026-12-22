@@ -498,7 +498,7 @@ fn inv_free_corpus_secrecy_verdicts_are_unchanged() {
             }
             let got = match got {
                 Verdict::Holds(_) => "HOLDS",
-                Verdict::Violated { .. } => "ATTACK",
+                Verdict::Violated { .. } => "VIOLATED",
                 Verdict::Unknown(_) => "UNKNOWN",
                 Verdict::Unsupported(_) => "UNSUPPORTED",
                 Verdict::Vacuous(_) => "VACUOUS",

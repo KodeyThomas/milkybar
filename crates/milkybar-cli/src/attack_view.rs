@@ -48,7 +48,7 @@ impl View<'_> {
         for &(r, replay, differ) in rows {
             let (label, slot) = match &r.verdict {
                 Verdict::Holds(_) => ("HOLDS", 0),
-                Verdict::Violated { .. } => ("ATTACK", 1),
+                Verdict::Violated { .. } => ("VIOLATED", 1),
                 Verdict::Unknown(_) => ("UNKNOWN", 2),
                 Verdict::Unsupported(_) => ("UNSUPPORTED", 3),
                 Verdict::Vacuous(_) => ("VACUOUS", 4),
@@ -244,7 +244,7 @@ impl View<'_> {
     fn summary(&self, st: Style, tally: [usize; 5], proved: usize) {
         let labels = [
             ("holds", GREEN, true),
-            ("attack", RED, true),
+            ("violated", RED, true),
             ("unknown", AMBER, true),
             ("unsupported", DIM, false),
             ("vacuous", DIM, false),

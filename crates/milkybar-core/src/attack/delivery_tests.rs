@@ -14,7 +14,7 @@ fn confirmed(src: &str, delivered: &[&str]) {
         ..
     } = v
     else {
-        panic!("expected ATTACK, got {v:?}")
+        panic!("expected VIOLATED, got {v:?}")
     };
     assert!(
         summary.contains("confirmed against concrete values"),

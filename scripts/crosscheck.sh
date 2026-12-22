@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Advisory cross-check of Milkybar verdicts against ProVerif via examples/crosscheck/manifest.tsv.
 # CROSSCHECK_CI=1 requires live verdicts and fails on drift from the table in results.md or a new
-# faithful-row HOLDS-vs-ProVerif-ATTACK contradiction.
+# faithful-row HOLDS-vs-ProVerif-VIOLATED contradiction.
 set -euo pipefail
 
 cd "$(dirname "${BASH_SOURCE[0]}")/.."
@@ -67,7 +67,7 @@ while IFS= read -r pv; do
         /^Verification summary:/ { insummary = 1; next }
         insummary && /^Query / {
             if ($0 ~ / is true\.$/) print "HOLDS"
-            else if ($0 ~ / is false\.$/) print "ATTACK"
+            else if ($0 ~ / is false\.$/) print "VIOLATED"
             else print "UNKNOWN"
         }
     ' "$out" > "$tmp/pv/$(safe_name "$pv").res"
@@ -87,7 +87,7 @@ if [ "$have_mb" -eq 1 ]; then
             head -5 "$out" >&2 || true
             exit 2
         fi
-        sed -n -E 's/^[[:space:]]*line [0-9]+: (.*)[[:space:]][[:space:]](HOLDS|ATTACK|UNKNOWN|UNSUPPORTED|VACUOUS)[[:space:]]*$/\1|\2/p' \
+        sed -n -E 's/^[[:space:]]*line [0-9]+: (.*)[[:space:]][[:space:]](HOLDS|VIOLATED|UNKNOWN|UNSUPPORTED|VACUOUS)[[:space:]]*$/\1|\2/p' \
             "$out" > "$tmp/mb/$(safe_name "$src").res"
     done < "$tmp/sources"
 fi
@@ -112,7 +112,7 @@ while IFS=$'\t' read -r src goal pv qidx model gt mb_stored note; do
     if [ "$qidx" != "-" ]; then
         raw=$(sed -n "${qidx}p" "$pvres" 2>/dev/null || true)
         case "$raw" in
-            HOLDS | ATTACK) pv_verdict=$raw ;;
+            HOLDS | VIOLATED) pv_verdict=$raw ;;
             *) pv_verdict=UNKNOWN ;;
         esac
     fi
@@ -158,28 +158,28 @@ while IFS=$'\t' read -r src goal pv qidx model gt mb_stored note; do
     fi
     if [ "$mb_verdict" = "$gt" ]; then
         mb_status="Milkybar=GT"
-    elif [ "$mb_verdict" = "HOLDS" ] && [ "$gt" = "ATTACK" ]; then
-        mb_status="Milkybar HOLDS vs GT ATTACK (P0 false-HOLDS)"
+    elif [ "$mb_verdict" = "HOLDS" ] && [ "$gt" = "VIOLATED" ]; then
+        mb_status="Milkybar HOLDS vs GT VIOLATED (P0 false-HOLDS)"
     else
         mb_status="Milkybar≠GT ($mb_verdict vs $gt)"
     fi
     status="$mb_status; $pv_status"
 
-    if [ "$mb_verdict" = "HOLDS" ] && [ "$gt" = "ATTACK" ]; then
+    if [ "$mb_verdict" = "HOLDS" ] && [ "$gt" = "VIOLATED" ]; then
         p0_count=$((p0_count + 1))
-        if [ "$model" != "gap" ] && [ "$pv_verdict" = "ATTACK" ]; then
+        if [ "$model" != "gap" ] && [ "$pv_verdict" = "VIOLATED" ]; then
             p0_confirmed=$((p0_confirmed + 1))
-            p0_note="ProVerif=$model ATTACK confirms"
+            p0_note="ProVerif=$model VIOLATED confirms"
         else
             p0_note="not confirmed by a faithful ProVerif model"
         fi
-        printf 'P0 false-HOLDS: %s | %s (Milkybar HOLDS vs ground truth ATTACK; %s)\n' \
+        printf 'P0 false-HOLDS: %s | %s (Milkybar HOLDS vs ground truth VIOLATED; %s)\n' \
             "$src" "$goal" "$p0_note" >> "$p0_file"
-        if [ "$model" != "gap" ] && [ "$pv_verdict" = "ATTACK" ]; then
+        if [ "$model" != "gap" ] && [ "$pv_verdict" = "VIOLATED" ]; then
             status="$status; P0 confirmed"
         fi
     fi
-    if [ "$model" != "gap" ] && [ "$mb_verdict" = "HOLDS" ] && [ "$pv_verdict" = "ATTACK" ]; then
+    if [ "$model" != "gap" ] && [ "$mb_verdict" = "HOLDS" ] && [ "$pv_verdict" = "VIOLATED" ]; then
         holds_vs_pv_attack_total=$((holds_vs_pv_attack_total + 1))
         printf "| \`%s\` | %s | %s | %s | %s | %s | %s |\n" \
             "$src" "$goal" "$mb_verdict" "$pv_show" "$gt" "$model" "$status" >> "$tmp/contradictions.md"
@@ -241,7 +241,7 @@ if [ "$ci_mode" -eq 1 ]; then
 fi
 echo
 if [ "$p0_count" -gt 0 ]; then
-    echo "### P0 false-HOLDS (Milkybar HOLDS, ground truth ATTACK)"
+    echo "### P0 false-HOLDS (Milkybar HOLDS, ground truth VIOLATED)"
     cat "$p0_file"
     echo
 fi
@@ -261,7 +261,7 @@ echo "  ProVerif faithful/proxy rows: $pv_faithful_agree/$pv_faithful_total agre
 gap_rows=$(awk -F'\t' '$6 == "gap" { n++ } END { print n+0 }' "$tmp/rows.tsv")
 echo "  Modelling-gap rows: $gap_rows (not counted as ProVerif verdicts)"
 if [ "$ci_mode" -eq 1 ]; then
-    echo "  Milkybar HOLDS vs ProVerif ATTACK on faithful/proxy rows: $holds_vs_pv_attack_total (known in committed baseline: $known_contradictions; new: $new_contradictions)"
+    echo "  Milkybar HOLDS vs ProVerif VIOLATED on faithful/proxy rows: $holds_vs_pv_attack_total (known in committed baseline: $known_contradictions; new: $new_contradictions)"
     if [ "$table_changed" -eq 1 ]; then
         echo "  Table vs $results_doc: CHANGED (unexpected)"
     else

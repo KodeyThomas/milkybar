@@ -101,7 +101,7 @@ fn exec_reproduces_run_result_and_gas_for_mulmod() {
     assert!(out.status.success(), "{all}");
     assert!(all.contains("gas_used: 187079"), "{all}");
     assert!(all.contains("source: examples/lang/modmul256.mb"), "{all}");
-    assert!(!all.contains("HOLDS") && !all.contains("ATTACK"), "{all}");
+    assert!(!all.contains("HOLDS") && !all.contains("VIOLATED"), "{all}");
     cleanup(&artifact);
 }
 

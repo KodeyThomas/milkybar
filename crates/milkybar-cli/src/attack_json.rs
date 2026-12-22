@@ -196,7 +196,7 @@ mod tests {
         let report = attack(&ast, &AttackOptions::default(), &mut rng).unwrap();
         let r = &report.results[0];
         let json = Json::parse(&super::goal(40, r, None).to_string()).unwrap();
-        assert_eq!(json.get("verdict").unwrap().str(), Ok("ATTACK"));
+        assert_eq!(json.get("verdict").unwrap().str(), Ok("VIOLATED"));
         assert_eq!(json.get("goal").unwrap().str(), Ok("secrecy Prover.x"));
         assert_eq!(json.get("line").unwrap().num(), Ok(40));
         let trace = json.get("attack_trace").unwrap();

@@ -3,7 +3,7 @@
 # the VM"). For every protocol under examples/ (examples/lang excluded) it records how far the
 # pipeline gets (parse, check, generate, type-check, lower for vm-isa-2), the wall time of each
 # stage, one honest run on the VM against `milkybar run`, the AST attack engine's verdicts and
-# time, and the VM replay of every ATTACK trace. Builds a throwaway crate against the workspace
+# time, and the VM replay of every VIOLATED trace. Builds a throwaway crate against the workspace
 # crates; not run in CI.
 # Usage: scripts/measure-vm-coverage.sh [threads]   (a TSV row per protocol on stdout)
 set -euo pipefail
@@ -158,7 +158,7 @@ fn measure(root: &Path, path: &Path) -> String {
     }
     let attack_cell = report.as_ref().map_or_else(
         |d| format!("error {}", d.message),
-        |_| format!("H{} A{} U{} X{} V{}", verdicts[0], verdicts[1], verdicts[2], verdicts[3], verdicts[4]),
+        |_| format!("HOLDS {} VIOLATED {} UNKNOWN {} UNSUPPORTED {} VACUOUS {}", verdicts[0], verdicts[1], verdicts[2], verdicts[3], verdicts[4]),
     );
     row(
         "ok",

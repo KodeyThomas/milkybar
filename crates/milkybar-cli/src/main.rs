@@ -423,7 +423,7 @@ fn attack_cmd(path: &str, args: &flags::Args) {
             let differ = differ.unwrap_or_default();
             let (label, reason) = match &r.verdict {
                 Verdict::Holds(m) => ("HOLDS", m),
-                Verdict::Violated { summary, .. } => ("ATTACK", summary),
+                Verdict::Violated { summary, .. } => ("VIOLATED", summary),
                 Verdict::Unknown(m) => ("UNKNOWN", m),
                 Verdict::Unsupported(m) => ("UNSUPPORTED", m),
                 Verdict::Vacuous(m) => ("VACUOUS", m),

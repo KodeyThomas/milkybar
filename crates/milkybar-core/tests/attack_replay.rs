@@ -186,7 +186,7 @@ fn every_reported_attack_replays_on_the_runtime() {
 fn kind(v: &Verdict) -> &'static str {
     match v {
         Verdict::Holds(_) => "HOLDS",
-        Verdict::Violated { .. } => "ATTACK",
+        Verdict::Violated { .. } => "VIOLATED",
         Verdict::Unknown(_) => "UNKNOWN",
         Verdict::Unsupported(_) => "UNSUPPORTED",
         Verdict::Vacuous(_) => "VACUOUS",
@@ -208,7 +208,7 @@ fn secp256k1_twins_get_the_same_verdicts_and_their_attacks_replay() {
                 .iter()
                 .any(|(f, g, _)| *f == name && *g == b.goal);
             let ok = if expected {
-                (want, got) == ("ATTACK", "UNKNOWN")
+                (want, got) == ("VIOLATED", "UNKNOWN")
             } else {
                 want == got
             };

@@ -71,7 +71,7 @@ pub fn vm_report<R: RngCore + CryptoRng>(
 pub fn kind(v: &Verdict) -> &'static str {
     match v {
         Verdict::Holds(_) => "HOLDS",
-        Verdict::Violated { .. } => "ATTACK",
+        Verdict::Violated { .. } => "VIOLATED",
         Verdict::Unknown(_) => "UNKNOWN",
         Verdict::Unsupported(_) => "UNSUPPORTED",
         Verdict::Vacuous(_) => "VACUOUS",
@@ -110,13 +110,13 @@ pub fn merge(ast: AttackReport, vm: &AttackReport) -> (AttackReport, Vec<Option<
             continue;
         }
         let proved = |k| matches!(k, "HOLDS" | "VACUOUS");
-        let conflict = (ka == "ATTACK" && proved(kv)) || (kv == "ATTACK" && proved(ka));
+        let conflict = (ka == "VIOLATED" && proved(kv)) || (kv == "VIOLATED" && proved(ka));
         let verdict = match (ka, kv) {
             _ if conflict => Verdict::Unknown(format!(
                 "the engines conflict: the AST engine says {ka}, the VM engine {kv}; one of them is wrong"
             )),
-            ("ATTACK", _) => a.verdict.clone(),
-            (_, "ATTACK") => v.verdict.clone(),
+            ("VIOLATED", _) => a.verdict.clone(),
+            (_, "VIOLATED") => v.verdict.clone(),
             _ => Verdict::Unknown(format!(
                 "the engines differ: the AST engine says {ka} ({}), the VM engine {kv} ({})",
                 reason(&a.verdict),
@@ -203,7 +203,10 @@ mod tests {
         let vm = report(vec![holds(), unknown(), unknown(), attack(), attack()]);
         let (merged, d) = merge(ast, &vm);
         let kinds: Vec<_> = merged.results.iter().map(|r| kind(&r.verdict)).collect();
-        assert_eq!(kinds, ["HOLDS", "UNKNOWN", "ATTACK", "UNKNOWN", "UNKNOWN"]);
+        assert_eq!(
+            kinds,
+            ["HOLDS", "UNKNOWN", "VIOLATED", "UNKNOWN", "UNKNOWN"]
+        );
         let conflict: Vec<_> = d.iter().map(|d| d.as_ref().map(|d| d.conflict)).collect();
         assert_eq!(
             conflict,

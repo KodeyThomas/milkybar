@@ -485,7 +485,7 @@ impl<'a> Ctx<'a> {
                     format!("per-role session counts differ; `scan` runs every role for {max} sessions"),
                     t.span,
                 )
-                .with_help("an ATTACK stands only when it holds under the declared counts, and an agreement whose peer runs fewer sessions cannot HOLD"),
+                .with_help("a VIOLATED stands only when it holds under the declared counts, and an agreement whose peer runs fewer sessions cannot HOLD"),
             );
         }
 
