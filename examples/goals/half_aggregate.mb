@@ -30,7 +30,7 @@ protocol HalfAggregate {
             let RA = ka * G;
             let sa = ka + hash_scalar("sig-a", XA, RA) * xa;
         }
-        A -> VA: RA, sa;
+        A -> VA: RA; A -> VA: sa;
     }
 
     step sign_b {
@@ -39,12 +39,12 @@ protocol HalfAggregate {
             let RB = kb * G;
             let sb = kb + hash_scalar("sig-b", XB, RB) * xb;
         }
-        B -> VB: RB, sb;
+        B -> VB: RB; B -> VB: sb;
     }
 
     step aggregate {
-        A -> Agg: RA, sa;
-        B -> Agg: RB, sb;
+        A -> Agg: RA; A -> Agg: sa;
+        B -> Agg: RB; B -> Agg: sb;
         Agg {
             let s = sa + sb;
         }

@@ -46,7 +46,7 @@ protocol MuSig2of2 {
         A {
             let s = ka + c * xa + sb;
         }
-        A -> Verifier: R, s;
+        A -> Verifier: R; A -> Verifier: s;
     }
 
     verify A {

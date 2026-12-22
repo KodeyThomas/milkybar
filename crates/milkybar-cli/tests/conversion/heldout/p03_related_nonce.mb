@@ -1,0 +1,10 @@
+// Ground truth: secrecy A.x VIOLATED.
+// Attack: k2 = k1 + 1, so s2 - s1 = 1 + (c2 - c1) * x with public c1, c2 gives x.
+protocol P { group G = Ristretto255;
+  role A { secret x = random(Scalar); public X = x * G; }
+  role B { knows A.X; }
+  step c { A { nonce k1 = random(Scalar); let k2 = k1 + 1; let R1 = k1 * G; let R2 = k2 * G; } A -> B: R1; A -> B: R2; }
+  step ch { B { let c1 = random(Scalar); let c2 = random(Scalar); } B -> A: c1; B -> A: c2; }
+  step r { A { let s1 = k1 + c1 * x; let s2 = k2 + c2 * x; } A -> B: s1; A -> B: s2; }
+  threat { sessions A = 1, B = 1; network active; }
+  goal secrecy A.x; }

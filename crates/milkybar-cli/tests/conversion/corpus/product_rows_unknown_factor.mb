@@ -1,0 +1,26 @@
+// Ground truth (derived by hand):
+//   `r1 = a*b` and `r2 = c*b` share the unknown factor `b`. Recovering `a` or `c`
+//   needs a quotient of two rows, which the closure never forms; both rows are
+//   degree 2, so they sit outside the affine fragment.
+//   Expected engine: check accepts; secrecy UNKNOWN (fail closed, never HOLDS).
+protocol ProductRowsUnknownFactor {
+    group G = Ristretto255;
+
+    role Alice {
+        secret a = random(Scalar);
+        secret b = random(Scalar);
+        secret c = random(Scalar);
+    }
+
+    role Bob {}
+
+    step publish {
+        Alice {
+            let r1 = a * b;
+            let r2 = c * b;
+        }
+        reveal Alice -> Bob: r1, r2;
+    }
+
+    goal secrecy Alice.a;
+}

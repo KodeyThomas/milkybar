@@ -1,0 +1,29 @@
+// Ground truth (derived by hand):
+//   Alice blinds a secret linear quantity with a single fresh nonce:
+//   blinded = x + r, where x is secret and r is a fresh uniform scalar nonce. This is a
+//   one-time pad over the scalar field; only blinded is sent, and neither r nor x is
+//   revealed or sent separately.
+//   Expected verdict — secrecy Alice.x: HOLDS. For any x, blinded is uniform in the scalar
+//     field because r is uniform, so blinded is information-theoretically independent of x;
+//     symbolically one linear equation in two unknowns (x, r) does not derive x.
+//   Expected verdict — secrecy Alice.r: HOLDS. The same one-time-pad argument hides r;
+//     the attacker sees only blinded = x + r and cannot separate the two unknowns.
+//   Expected engine: check accepts; secrecy HOLDS (x2).
+protocol BlindOtpSecure {
+    role Alice {
+        secret x = random(Scalar);
+        nonce r = random(Scalar);
+    }
+
+    role Bob {}
+
+    step blind {
+        Alice {
+            let blinded = x + r;
+        }
+        Alice -> Bob: blinded;
+    }
+
+    goal secrecy Alice.x;
+    goal secrecy Alice.r;
+}

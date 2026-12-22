@@ -4,12 +4,6 @@ use milkybar_source::Stage;
 
 use crate::common::repo_root;
 
-pub fn waits_for_scan(text: &str) -> bool {
-    let tokens = milkybar_core::lexer::lex(text).ok();
-    let parsed = tokens.and_then(|t| milkybar_core::parser::parse_raw(&t).ok());
-    parsed.is_some_and(|p| p.threat.is_some() || !p.goals.is_empty())
-}
-
 pub type Settled = Result<Program, Vec<Diagnostic>>;
 
 /// Whether the unified frontend accepts `text`, or the syntax or feature that it lacks.

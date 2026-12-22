@@ -45,7 +45,7 @@ protocol Okamoto {
             let s1 = k1 + c * x;
             let s2 = k2 + c * y;
         }
-        Prover -> Verifier: s1, s2;
+        Prover -> Verifier: s1; Prover -> Verifier: s2;
     }
 
     verify Verifier {

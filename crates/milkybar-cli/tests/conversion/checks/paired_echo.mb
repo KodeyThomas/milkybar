@@ -1,0 +1,32 @@
+// Benign echo fixture for the model-check certificate. No secret is revealed,
+// no rejection is exercised, and no attack is demonstrated.
+protocol PairedEcho {
+    group G = Ristretto255;
+
+    role Initiator {
+        nonce n = random(Scalar);
+        public N = n * G;
+    }
+
+    role Responder {
+    }
+
+    step hello {
+        Initiator -> Responder: N;
+    }
+
+    step echo {
+        Responder {
+            let echoed = N;
+        }
+        Responder -> Initiator: echoed;
+    }
+
+    verify Initiator {
+        assert echoed == N;
+    }
+
+    threat { sessions Initiator = 1, Responder = 1; network passive; }
+
+    goal secrecy Initiator.n;
+}

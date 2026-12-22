@@ -42,7 +42,7 @@ protocol ORProof {
             let c1 = c - c0;
             let s1 = k + c1 * x1;
         }
-        Prover -> Verifier: R0, R1, c0, s0, s1;
+        Prover -> Verifier: R0; Prover -> Verifier: R1; Prover -> Verifier: c0; Prover -> Verifier: s0; Prover -> Verifier: s1;
     }
 
     verify Verifier {

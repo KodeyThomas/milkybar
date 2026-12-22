@@ -287,6 +287,11 @@ a number by the time the IR is built. Instances count towards the same limits.
 The traits that supply `T::name` come from the bounds as written, in both passes. The second pass
 finds the same trait and only then the implementation for the concrete type.
 
+**Mismatched arguments.** The first argument that fixes a parameter decides the types of the later
+ones. If a later one disagrees, L0204 is reported there and relates the argument that fixed the
+parameter: the declaration of a local, otherwise the argument itself. For `Matrix::apply(a, x)` that
+is the place that says how many columns `a` has (O3).
+
 **Selection** (`check/traits.rs`). An `impl` is selected by matching its type, without its bounds.
 Then its `where` clause and its bounds are checked, and a failure there is an error, never a reason to try
 another block. A question that needs its own answer is L0210.
@@ -370,6 +375,11 @@ uses it. The variants are `None`, `Some(T)` and `Ok(T)`, `Err(E)`, in this order
 numbers them in a message. The names are not reserved (X8): in a module that declares its own
 `Option`, the name means that declaration. If the root is such a module, the typed program calls
 the library's one `std::Option`.
+
+`Matrix::transpose` works for every element type and for a matrix without rows or columns, so it has
+no element to fill its result with first. In `std/linear.mb`, and nowhere else, the field `unused` of a
+`Vec` is the storage behind it, which holds zeros in `Vec::empty()`. A zero need not be a valid value
+of the element type, so `transpose` overwrites every cell before it returns.
 
 ## Fixed bytes in the typed IR
 
@@ -2832,9 +2842,9 @@ type-checked, but the messages it sends are judged only where it is the root.
 
 Threats and goals. `preview/parse/goal.rs` reads the `threat` block and the goals, and `Protocol`
 keeps them in source order (J1). Their words are contextual. A mistake in the grammar is one of
-`M0101` and `M0104` to `M0106`, and `after step`, `forward` and `healing` are `L0460`. An unknown step
-is reported while its name is at hand. `check/goal.rs` resolves every other name in the final scope
-of its role (J3): `M0304`, `M0802` and, for a value of two types, `M0401`. The expression of `never`
+`M0101` and `M0104` to `M0106`. `check/goal.rs` resolves every name in the final scope
+of its role (J3): `M0304`, `M0802` and, for a value of two types, `M0401`. The value of a `healing`
+goal is looked up when its step has been checked, since a scope then holds only what is bound so far. The expression of `never`
 is checked as an assertion of a global `verify`. No verdict is given here.
 
 Groups. A `group` line (M21) loads `std/groups/ristretto255.mb` or `std/groups/secp256k1.mb`
