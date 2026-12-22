@@ -863,7 +863,7 @@ impl<'a> Translator<'a> {
         }
         let mut parts = Vec::new();
         operands(e, &mut |operand| {
-            parts.push(self.expr(operand, scope)?.expr);
+            parts.push(self.value(operand, scope)?.expr);
             Ok(())
         })?;
         Ok(Term::opaque(self.engine_type(&expr_type(e)), parts, span))
@@ -931,7 +931,7 @@ impl<'a> Translator<'a> {
             ..scope
         };
         let values = (args.iter())
-            .map(|arg| self.expr(arg, inner))
+            .map(|arg| self.value(arg, inner))
             .collect::<Result<Vec<_>, _>>()?;
         let function = self.program.function(name);
         let params = function.iter().flat_map(|f| &f.params);

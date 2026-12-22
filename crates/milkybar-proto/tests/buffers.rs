@@ -42,7 +42,7 @@ fn a_role_keeps_no_buffer_between_entries() {
 }
 
 #[test]
-fn a_buffer_that_depends_on_a_draw_or_a_secret_can_stop_a_later_send() {
+fn a_buffer_of_a_draw_is_public_and_one_of_a_secret_is_not_compared() {
     for (setup, body) in [
         (
             "let x = random([u8; 2]);",
@@ -68,20 +68,23 @@ fn a_buffer_that_depends_on_a_draw_or_a_secret_can_stop_a_later_send() {
             "let n = random(u64);",
             "{ let mut b: bytes = b\"ab\"; b[n] = 1; }",
         ),
-        (
-            "secret k: [u8; 2] = [1, 2];",
-            "{ let mut b: bytes = b\"ab\"; b[0] = k[0]; assert b == b\"ab\"; }",
-        ),
     ] {
-        let source = protocol(setup, body);
-        let errors = load(&source).expect_err(body);
-        assert_eq!(errors.len(), 1, "{body}: {errors:?}");
-        assert_eq!(errors[0].code, codes::UNSUPPORTED, "{body}: {errors:?}");
-        assert!(
-            errors[0].message.starts_with("sending `on`, which a check"),
-            "{body}: {errors:?}"
-        );
+        let program = load(&protocol(setup, body));
+        let program = program.unwrap_or_else(|errors| panic!("{body}: {errors:?}"));
+        assert!(program.direct().is_ok(), "{body}");
+        let errors = load(&protocol(&setup.replace("let ", "secret "), body))
+            .and_then(|program| program.direct().map(|_| ()))
+            .err();
+        let expected = setup.starts_with("let n").then_some(codes::SECRET_INDEX);
+        assert_eq!(errors.map(|e| e[0].code), expected, "{body}");
     }
+    let source = protocol(
+        "secret k: [u8; 2] = [1, 2];",
+        "{ let mut b: bytes = b\"ab\"; b[0] = k[0]; assert b == b\"ab\"; }",
+    );
+    let errors = load(&source).unwrap().direct().expect_err(&source);
+    let found: Vec<_> = errors.iter().map(|e| e.code).collect();
+    assert_eq!(found, [codes::SECRET_BYTES_EQ], "{errors:?}");
 }
 
 #[test]
@@ -94,8 +97,10 @@ fn a_value_read_from_a_secret_buffer_stays_secret() {
         );
         let errors = load(&source).expect_err(value);
         assert_eq!(errors.len(), 1, "{value}: {errors:?}");
-        assert_eq!(errors[0].code, codes::UNSUPPORTED, "{value}: {errors:?}");
-        assert!(errors[0].message.starts_with("sending `v`"), "{errors:?}");
+        assert_eq!(errors[0].code, "M0501", "{value}: {errors:?}");
+        let site = &source[errors[0].span.start..errors[0].span.end];
+        assert_eq!(site, "v", "{value}: {errors:?}");
+        load(&source.replace("A -> B", "reveal A -> B")).expect(value);
     }
 }
 

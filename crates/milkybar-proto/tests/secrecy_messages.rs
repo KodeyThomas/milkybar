@@ -1,11 +1,15 @@
+use std::fmt::Write;
+
 use milkybar_core::ast::Protocol;
+use milkybar_core::drbg::Sha256CtrDrbg;
 use milkybar_core::{analyzer, parser, span};
-use milkybar_lang::{Severity, codes, module};
+use milkybar_lang::{Diagnostic, Severity, codes, module};
 use milkybar_proto::plan::{Program, compile};
+use rand_core::RngCore;
 
 type Found<'s> = (&'static str, &'s str);
 
-fn load(source: &str) -> Result<Program, Vec<milkybar_lang::Diagnostic>> {
+fn load(source: &str) -> Result<Program, Vec<Diagnostic>> {
     compile("main.mb", |path| match path.strip_prefix("std/") {
         Some(_) => module::std_file(path),
         None => (path == "main.mb").then(|| source.to_string()),
@@ -24,15 +28,17 @@ fn found(source: &str) -> (bool, Vec<Found<'_>>) {
     };
     let errors = (diagnostics.iter()).any(|d| d.severity == Severity::Error);
     assert_eq!(accepted, !errors, "{source}: {diagnostics:?}");
-    let found = (diagnostics.iter())
-        .map(|d| {
-            (
-                d.code,
-                source[d.span.start..d.span.end].trim_end_matches(';'),
-            )
-        })
-        .collect();
-    (accepted, found)
+    (accepted, sites(source, &diagnostics))
+}
+
+fn text(source: &str, start: usize, end: usize) -> &str {
+    source[start..end].trim_end_matches(';')
+}
+
+fn sites<'s>(source: &'s str, diagnostics: &[Diagnostic]) -> Vec<Found<'s>> {
+    (diagnostics.iter())
+        .map(|d| (d.code, text(source, d.span.start, d.span.end)))
+        .collect()
 }
 
 fn legacy(source: &str) -> (bool, Vec<Found<'_>>) {
@@ -42,12 +48,7 @@ fn legacy(source: &str) -> (bool, Vec<Found<'_>>) {
         .iter()
         .all(|d| d.severity != span::Severity::Error);
     let found = (diagnostics.iter())
-        .map(|d| {
-            (
-                d.code,
-                source[d.span.start..d.span.end].trim_end_matches(';'),
-            )
-        })
+        .map(|d| (d.code, text(source, d.span.start, d.span.end)))
         .collect();
     (accepted, found)
 }
@@ -355,6 +356,9 @@ fn mixed(body: &str, sends: &str) -> String {
         fn shown(x: u8) -> u8 {{ return declassify(x, \"no release of a message\"); }}
         fn long(x: u8, y: u8) -> u8 {{ let z = x; return z; }}
         fn hidden(x: u8) -> secret u8 {{ return x; }}
+        struct Key {{ bytes: secret [u8; 2], id: u8 }}
+        fn key() -> Key {{ return Key {{ bytes: [7; 2], id: 3 }}; }}
+        fn name(key: Key) -> u8 {{ return key.id; }}
         protocol P {{ role A {{ secret k = random(u8); nonce n = random(u8); let c = random(u8); }}
             role B {{}} role C {{}}
             step s {{ A {{ let on = true; let mut v = 0u8; let mut w = 0u8; let mut xs = [0u8; 4];
@@ -365,38 +369,42 @@ fn mixed(body: &str, sends: &str) -> String {
 
 #[test]
 fn k2_a_value_depends_on_all_its_operands() {
-    for value in [
-        "k ^ k",
-        "k == 1",
-        "!(k == 1)",
-        "on || k == 1",
-        "~k",
-        "[k, 1]",
-        "[k; 3]",
-        "[k, 1][1]",
-        "Pair { a: k, b: 1 }",
-        "Pair { a: k, b: 1 }.b",
-        "id(k)",
-        "first(k, 1)",
-        "long(1, k)",
-        "shown(k)",
+    let unmasked = [
+        "K ^ K",
+        "K == 1",
+        "!(K == 1)",
+        "on || K == 1",
+        "~K",
+        "[K, 1]",
+        "[K; 3]",
+        "[K, 1][1]",
+        "Pair { a: K, b: 1 }",
+        "Pair { a: K, b: 1 }.b",
+        "long(1, K)",
+        "select(K == 1, 1u8, 2u8)",
+        "K as u16",
+        "len([K; 3])",
+    ];
+    let copies = ["K", "id(K)", "first(K, 1)", "twice(K, 1)", "shown(K)"];
+    let declared = [
         "hidden(1)",
         "hidden(c) ^ 1",
-        "select(k == 1, 1u8, 2u8)",
-        "k as u16",
-        "len([k; 3])",
-    ] {
-        let source = mixed(&format!("let r = {value};"), "A -> B: r;");
-        only_unified(&source, false, &[("M0501", "r")]);
-        let source = mixed(&format!("let r = {value};"), "reveal A -> B: r;");
-        only_unified(&source, true, &[]);
-        let nonce = value
-            .replace("(k", "(n")
-            .replace("k)", "n)")
-            .replace("k ", "n ");
-        if nonce != value && !["id(n)", "shown(n)", "first(n, 1)"].contains(&nonce.as_str()) {
-            let source = mixed(&format!("let r = {nonce};"), "reveal A -> B: r;");
-            only_unified(&source, false, &[("M0503", "r")]);
+        "key()",
+        "key().id",
+        "name(key())",
+        "[key().id, 1]",
+    ];
+    for value in unmasked.into_iter().chain(copies).chain(declared) {
+        let binding = |of: &str| format!("let r = {};", value.replace('K', of));
+        let (secret, nonce) = (binding("k"), binding("n"));
+        only_unified(&mixed(&secret, "A -> B: r;"), false, &[("M0501", "r")]);
+        only_unified(&mixed(&secret, "reveal A -> B: r;"), true, &[]);
+        only_unified(&mixed(&nonce, "A -> B: r;"), false, &[("M0501", "r")]);
+        let revealed = mixed(&nonce, "reveal A -> B: r;");
+        if unmasked.contains(&value) {
+            only_unified(&revealed, false, &[("M0503", "r")]);
+        } else {
+            only_unified(&revealed, true, &[]);
         }
     }
     for value in [
@@ -408,11 +416,12 @@ fn k2_a_value_depends_on_all_its_operands() {
         "long(1, c)",
         "c == 1",
     ] {
-        let source = mixed(&format!("let r = {value};"), "A -> B: r;");
-        only_unified(&source, true, &[]);
+        only_unified(
+            &mixed(&format!("let r = {value};"), "A -> B: r;"),
+            true,
+            &[],
+        );
     }
-    let source = mixed("let r = id(n);", "reveal A -> B: r;");
-    only_unified(&source, true, &[]);
 }
 
 #[test]
@@ -552,6 +561,93 @@ fn the_engine_input_is_the_legacy_protocol() {
         let input = &program.plan().unwrap().engine_input;
         let legacy = parser::parse_str(&source).unwrap();
         assert_eq!(without_spans(input), without_spans(&legacy), "{source}");
+    }
+}
+
+struct Generator(Sha256CtrDrbg);
+
+impl Generator {
+    fn pick<'a>(&mut self, options: &[&'a str]) -> &'a str {
+        options[self.0.next_u32() as usize % options.len()]
+    }
+
+    fn scalar(&mut self, bound: &[String], depth: usize) -> String {
+        if depth == 0 {
+            let known = ["x", "k", "j", "c", "one", "(k + x)", "(x - j)"];
+            let own = bound.iter().map(String::as_str);
+            return self
+                .pick(&known.into_iter().chain(own).collect::<Vec<_>>())
+                .into();
+        }
+        let (a, b) = (self.scalar(bound, depth - 1), self.scalar(bound, 0));
+        match self.0.next_u32() % 7 {
+            0 | 1 => format!("({a} + {b})"),
+            2 | 3 => format!("({b} - {a})"),
+            4 => format!("({a} * {b})"),
+            5 => format!("-({a})"),
+            _ => a,
+        }
+    }
+
+    fn block(&mut self) -> String {
+        let mut bound = Vec::new();
+        let mut block = String::new();
+        for id in 0..3 + self.0.next_u32() % 4 {
+            let depth = self.0.next_u32() as usize % 5 / 2;
+            let value = self.scalar(&bound, depth);
+            match self.0.next_u32() % 9 {
+                0 => write!(block, "let v{id} = {value} * G;"),
+                1 => write!(block, "let v{id} = {value} * B - G * one;"),
+                2 => write!(block, "let v{id} = {value} == one * 1;"),
+                3 => write!(block, "secret v{id} = {value} + 0 * one;"),
+                4 => write!(block, "assert {value} * G != {value} * B;"),
+                5 | 6 => write!(block, "let v{id} = k + c * x;"),
+                _ => {
+                    bound.push(format!("v{id}"));
+                    write!(block, "let v{id} = {value} + 0 * one;")
+                }
+            }
+            .unwrap();
+        }
+        let names: Vec<_> = (0..7).map(|id| format!("v{id}")).collect();
+        let held = |name: &&String| block.contains(&format!(" {name} = "));
+        let mut sends: Vec<_> = names.iter().filter(held).map(String::as_str).collect();
+        sends.push("k");
+        let mut actions = String::new();
+        for name in sends {
+            for role in ["Bob", "Carol"] {
+                let reveal = self.pick(&["", "", "", "reveal "]);
+                if self.0.next_u32() % 3 == 0 {
+                    write!(actions, "{reveal}Alice -> {role}: {name};").unwrap();
+                }
+            }
+        }
+        alice("", &format!("let c = random(Scalar); {block}"), &actions)
+    }
+}
+
+#[test]
+fn random_protocols_are_judged_as_their_legacy_twins() {
+    let mut generator = Generator(Sha256CtrDrbg::new([0x31; 32]));
+    let mut seen = std::collections::BTreeMap::new();
+    for _ in 0..100 {
+        let source = generator.block();
+        let (accepted, expected) = legacy(&source);
+        let judged = match load(&source) {
+            Ok(program) => program.plan().unwrap().warnings.clone(),
+            Err(errors) => errors,
+        };
+        assert_eq!(sites(&source, &judged), expected, "{source}");
+        for code in expected
+            .iter()
+            .map(|(code, _)| *code)
+            .chain(accepted.then_some("none"))
+        {
+            *seen.entry(code).or_insert(0) += 1;
+        }
+    }
+    for code in ["M0501", "M0502", "M0503", "M0506", "M0509", "none"] {
+        assert!(seen.get(code).is_some_and(|&n| n > 3), "{code}: {seen:?}");
     }
 }
 
