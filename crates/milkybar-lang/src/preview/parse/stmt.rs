@@ -1,6 +1,6 @@
 use milkybar_source::scan::TokenKind;
 
-use super::{Parser, RESERVED, unsupported};
+use super::{PERSISTENT, Parser, RESERVED, unsupported};
 use crate::ast::{Block, Expr, Stmt};
 use crate::codes;
 use crate::parser::{MAX_DEPTH, place};
@@ -103,12 +103,12 @@ impl Parser<'_> {
             return self.nested(Self::bounded_loop);
         }
         if let TokenKind::Ident(word) = self.kind() {
-            let missing = match word.as_str() {
-                "match" | "while" => self.begins(word),
-                "set" => self.follows(|next| matches!(next, TokenKind::Ident(_))),
-                _ => false,
-            };
-            if missing {
+            if word == "set" && self.follows(|next| matches!(next, TokenKind::Ident(_))) {
+                return Err(unsupported("a `set` statement", at)
+                    .with_note(PERSISTENT, None)
+                    .with_help("write `name = value;` for a `let mut` binding of a step"));
+            }
+            if matches!(word.as_str(), "match" | "while") && self.begins(word) {
                 return Err(unsupported(&format!("a `{word}` statement"), at));
             }
             if !RESERVED.contains(&word.as_str()) {
