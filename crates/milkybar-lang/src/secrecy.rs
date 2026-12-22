@@ -227,6 +227,7 @@ fn has_bytes(prog: &Program, ty: &Type) -> bool {
 }
 
 fn prim_public(name: &str) -> Option<&'static [usize]> {
+    let name = name.rsplit_once("::").map_or(name, |(_, item)| item);
     if !name.starts_with("prim_") {
         None
     } else if name.starts_with("prim_sha") || name.starts_with("prim_keccak") {
@@ -334,7 +335,8 @@ impl Cx<'_> {
                 };
                 self.sink(args.get(i).map_or(0, Tree::flat), kind, span);
             }
-            return Tree::Leaf(all);
+            let declared = (self.index.get(name)).map_or(0, |&f| sums[f].ret.flat() & SECRET);
+            return Tree::Leaf(all | declared);
         }
         let Some(&g) = self.index.get(name) else {
             return Tree::Leaf(all);
@@ -498,7 +500,7 @@ impl Cx<'_> {
                         *span,
                     ));
                 }
-                t.map(&|_| 0)
+                shape(self.prog, &expr_type(value), t.map(&|_| 0))
             }
         }
     }
@@ -544,7 +546,9 @@ impl Cx<'_> {
     }
 
     fn block(&mut self, b: &Block) {
+        let outer = (self.types.clone(), self.public.clone());
         b.stmts.iter().for_each(|s| self.stmt(s));
+        (self.types, self.public) = outer;
     }
 
     fn stmt(&mut self, s: &Stmt) {
@@ -605,8 +609,10 @@ impl Cx<'_> {
                     let b = self.expr(bound).flat();
                     self.sink(b, Kind::Loop, bound.span());
                 }
+                let outer = self.types.clone();
                 self.bind(var, ty, Tree::Leaf(0));
                 self.block(body);
+                self.types = outer;
             }
             Stmt::Return { value, .. } => {
                 if let Some(v) = value {

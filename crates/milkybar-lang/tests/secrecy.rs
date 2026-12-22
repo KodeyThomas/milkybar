@@ -271,3 +271,100 @@ fn checked_and_saturating_builtins_are_not_sinks() {
     fn g(k: secret u64) -> public bool { return checked_add(k, 1u64).ok; }";
     assert_eq!(one(src).0, "L0409");
 }
+
+#[test]
+fn an_inner_binding_leaves_the_outer_label_in_place() {
+    for inner in [
+        "{ let x = 1u64; }",
+        "{ let x: secret u64 = 1u64; }",
+        "if n == 0u64 { let x = n; }",
+        "for x in 0u8..2u8 { }",
+    ] {
+        let (code, _) = one(&format!(
+            "fn f(k: secret u64, n: u64) -> u64 {{
+                let mut x: public u64 = 0u64;
+                {inner}
+                x = k;
+                return x;
+            }}"
+        ));
+        assert_eq!(code, "L0409", "{inner}");
+    }
+    let (code, _) = one("struct P { a: u64, b: public u64 }
+        fn f(k: secret u64) -> u64 {
+            let mut x = P { a: 0u64, b: 0u64 };
+            { let x = 1u64; }
+            x.b = k;
+            return 0u64;
+        }");
+    assert_eq!(code, "L0409");
+    let inner = "fn f(k: secret u64) -> u64 {
+        let mut x = k;
+        { let mut x: public u64 = 0u64; x = 1u64; }
+        x = k;
+        return x;
+    }";
+    assert_eq!(diagnostics(inner), []);
+}
+
+#[test]
+fn an_imported_primitive_keeps_its_operand_rules() {
+    let program = |body: &str| {
+        format!(
+            "import \"std/prims.mb\" as p;
+fn f(k: secret u256) -> u256 {{
+    let c = p::PrimCurve {{ p: 7u256, a: 0u256, b: 7u256 }};
+    let g = p::PrimSw {{ x: 1u256, y: 2u256, z: 1u256 }};
+    {body}
+}}"
+        )
+    };
+    for (body, noun) in [
+        ("return p::prim_sw_smul_vt(c, k, g).p.x;", "scalar"),
+        ("return p::prim_fmul(k, 1u256, 1u256).v;", "modulus"),
+    ] {
+        let source = program(body);
+        let errors = diagnostics(&source);
+        assert_eq!(errors.len(), 1, "{errors:?}");
+        assert_eq!(errors[0].0, "L0407", "{noun}: {errors:?}");
+    }
+    let allowed = program("return p::prim_sw_smul(c, k, g).p.x;");
+    assert_eq!(diagnostics(&allowed), []);
+}
+
+#[test]
+fn a_declared_secret_leaves_a_primitive() {
+    for body in [
+        "-> secret u256 { return a ^ b; }",
+        "-> u256 { let made: secret u256 = 1u256; return made ^ a ^ b; }",
+    ] {
+        let source = format!(
+            "fn prim_fmul(m: u256, a: u256, b: u256) {body}
+            fn f(p: u256) -> bool {{ return prim_fmul(p, p, p) != 0u256 && p == 1u256; }}"
+        );
+        assert_eq!(one(&source).0, "L0401");
+    }
+}
+
+#[test]
+fn a_released_structure_keeps_its_secret_fields() {
+    let released = |value: &str| {
+        format!(
+            "struct Key {{ bytes: secret u64, id: u64 }}
+            fn f(k: Key) -> u64 {{ let v = {value}; if v {{ return 1u64; }} return k.id; }}"
+        )
+    };
+    for value in [
+        "declassify(k, \"wrong\") == declassify(k, \"wrong\")",
+        "declassify([k; 1], \"wrong\")[0u64].bytes == 1u64",
+    ] {
+        assert_eq!(one(&released(value)).0, "L0401");
+    }
+    for value in [
+        "declassify(k.bytes, \"one component\") == 1u64",
+        "declassify(k == k, \"the comparison\")",
+        "declassify(k, \"the identifier\").id == 1u64",
+    ] {
+        assert_eq!(diagnostics(&released(value)), []);
+    }
+}
