@@ -17,6 +17,7 @@ This is the reference for implementing the unified language. It defines what a p
 | Widths, role families, sampling and formats | [Draft 0.3 decisions](#draft-03-decisions) | C43–C62 |
 | Generics, operators, groups and encodings | [Constant parameters](#constant-parameters) to [canonical encodings](#canonical-encodings) | C63–C79 and [the three complete programs](#three-complete-programs) |
 | Hashes, declared primitives and counters | [Primitives](#primitives) | C130–C145 |
+| Protocols without steps, global and empty verification | [Verification across roles](#verification-across-roles) | C111–C114 |
 | Participant indices and many-party protocols | [Identity](#which-participant-is-this) to [bounds](#bounds) | C80–C89, C100 and both worked programs |
 
 ## Status
@@ -543,6 +544,71 @@ struct Receipt { number: u16, paid: bool }
 ```
 
 A receipt with number 258 and `paid = true` encodes as `01 02 01`. Both `01 02 02` and `01 02 01 00` reject. Reject unbounded layouts, recursive layouts and capacities above the count representation at compilation. A mathematical type without a specified codec must be converted explicitly to a supported message type.
+
+### Verification across roles
+
+**R7. Target.** `verify { ... }` without a role name checks a sequential protocol as a whole. It runs after every role verification, wherever it is written among the verification blocks. Several such blocks form one check, in source order. It reads the final values of the roles it names and changes nothing. No role performs it, so it is not part of any role's acceptance and no goal can use it as an acceptance condition. A goal about B accepting still needs a `verify B` block (M0802).
+
+| Situation | Result of the global check |
+|---|---|
+| Every assertion is true | Passes |
+| An assertion is false | Fails at that assertion. Later global assertions do not run. The run fails, but all committed state stays. |
+| A role named in any global block was rejected or blocked, including by its own `verify` | Does not run. Report each of its assertions as not run. |
+| Only a role that no global block names was rejected | Runs. The run still fails for that role. |
+
+Pass the block to `scan` as written. The engine does not evaluate it, but its presence limits which goals it can decide.
+
+**R8. Target.** Inside a global `verify`, `Role.name` reads the binding `name` of that role. The name may be declared in the role, bound at the top level of a step, received or imported with `knows`. It does not reach names local to nested blocks. Resolve the part before the first dot as a role. Further member accesses apply to the value. A bare name there can only refer to a module declaration or a generator. Reading a secret needs no release under E3. `Role.name` is invalid in a step, a role declaration or a `verify Role` block, even for the role itself. `knows`, threat declarations and goals keep their own uses of this form.
+
+```milkybar
+protocol DiffieHellman {
+    group G = Ristretto255;
+
+    role Alice { secret a = random(Scalar); }
+    role Bob { secret b = random(Scalar); }
+
+    step exchange {
+        Alice { let A = a * G; }
+        Bob { let B = b * G; }
+        Alice -> Bob: A;
+        Bob -> Alice: B;
+    }
+
+    step derive {
+        Alice { let left = a * B; }
+        Bob { let right = b * A; }
+    }
+
+    verify { assert Alice.left == Bob.right; }
+}
+```
+
+The check passes under ordinary delivery, although `left` and `right` are secret and never sent. `assert left == right;` in the same block is an unknown name.
+
+### Protocols without steps or assertions
+
+**R9. Target.** Steps are optional, and a verification block may be empty. These productions replace the ones in G1. The added `atom` is legal only where R8 allows it.
+
+```ebnf
+protocol = "protocol", id, "{", role, { role }, { step }, { verify }, "}" ;
+verify   = "verify", [ id ], "{", { check }, "}" ;
+atom     = "true" | "false" | id | id, ".", id | "(", expr, ")" | call ;
+```
+
+A protocol with neither steps nor handlers is sequential. It runs its setup and then its verification, sends nothing, and is checked and scanned like any other. An empty step or an empty role block stays a syntax error.
+
+An empty `verify Role {}` means that the role accepts whenever it reaches verification. This differs from having no block, which gives the role no acceptance condition. An empty global block checks nothing.
+
+An empty or tautological block is legal, and it must stay visible. Never add, remove, merge or simplify an assertion before `scan`. The engine decides what a block constrains, and its verdict stays the same.
+
+| Verification of the accepting role | Verdict today |
+|---|---|
+| `verify Bob {}`, agreement on a value Alice sends | `ATTACK` |
+| `assert true;`, `assert R + G == R + G;` or `assert R + s * G == s * G + R;`, soundness of a Schnorr proof | `ATTACK` |
+| The correct Schnorr equation followed by `assert R == R;` | `UNKNOWN`, although the equation alone gives `HOLDS` |
+| Any block, if the threat model corrupts a role the agreement names | `VACUOUS` |
+
+`VACUOUS` describes the threat model. Do not report it because a block is empty.
 
 ## Execution
 
@@ -2656,6 +2722,15 @@ Use each case as a separate test. Unless stated otherwise each mutation starts f
 | C87 | Target · H18 | Compose CommitReveal under custom profiles with `max_entry_sends` 3 and 4. Run 70 and 71 parties in FIFO at the default event limit. | 3 is rejected with required capacity 4, and 4 is accepted. Complete in 9,730 dispatches, then incomplete at 10,000. |
 | C88 | Target · H10, H14, H16 | Run Reconstruct in FIFO with timeouts to holders 0, 2 and 4. Separately replay shares from 0, 2, 2 and 4. | Six dispatches, `opened` 10, accepting. The duplicate stops the replay at dispatch 3 with two shares and `opened` None. |
 | C89 | Target · H12, H14–H16 | Run CommitReveal in FIFO with the all-zero seed. Separately replay an opening before the last commitment, then one with value 10 against a commitment to 9. | Values 44, 147, 183 after 15 dispatches. Both replays stop at the opening, at dispatches 3 and 4, and never record the opened value. |
+
+### Protocol shapes
+
+| ID | Scope and rule | Input or change | Expected observation |
+|---|---|---|---|
+| C111 | Target · R7 | Run DiffieHellman, then with `!=` in the global block, then with a failing assertion in Bob's `derive` block. Separately let a role fail that the block does not name. | Passes. Fails at the global assertion. Global assertion not run. Global assertion passes and the run fails. |
+| C112 | Target · R7, R8 | In DiffieHellman use a bare `left` in the global block, `Alice.missing`, `Alice.a` in Bob's `derive` block, and `Alice.left` in `verify Alice`. Separately add `goal agreement Alice accepts with Bob on { B };`. | Unknown name twice, `Role.name` not allowed twice, then no acceptance condition for Alice (M0802) |
+| C113 | Target · R9 | Convert `generator_basis_sum_leak`, `corrupt_goal` and `unsupported_goals`, which have no steps. Check, run and scan them. | Accepted. The runs succeed without a message. `ATTACK`, `VACUOUS`, and two times `UNSUPPORTED`. |
+| C114 | Target · R9 | Convert `vacuous_empty_verify`, `vacuous_verify_tautology`, `vacuous_verify_commuted_tautology`, `vacuous_verify` and `vacuous_corrupt_goal`. Then remove the empty block from the first. | Four times `ATTACK`, then `VACUOUS` for both goals. Without the block, M0802. |
 
 ## Draft 0.3 decisions
 
