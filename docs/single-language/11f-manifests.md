@@ -76,7 +76,7 @@ The byte ranges, lines and columns are those of the example. The digest is cut, 
 
 ## Decisions
 
-D5 implements every row. D5-5 is [delivered](#what-is-delivered). The related sites of calls follow once D4 has landed.
+D5 implements every row, with the related sites of calls that [D4](11e-diagnostics.md) gives a run from source. D5-5 is [delivered](#what-is-delivered).
 
 | Decision | Rule | Cases |
 |---|---|---|

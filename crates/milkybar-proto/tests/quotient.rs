@@ -49,8 +49,8 @@ fn ends(tests: &str) -> Vec<Option<Trap>> {
             assert_eq!(test.verdict, DifferentialVerdict::Agree, "{test:?}");
             match &test.interpreter {
                 Some(InterpTestOutcome::Ok { .. }) => None,
-                Some(InterpTestOutcome::Trap { kind, operator, .. }) => {
-                    let operator = operator.expect("an operator of the root");
+                Some(InterpTestOutcome::Trap { kind, open, .. }) => {
+                    let operator = open.operator.expect("an operator of the root");
                     Some((*kind, text(&source, operator).to_string()))
                 }
                 other => panic!("{}: {other:?}", test.name),

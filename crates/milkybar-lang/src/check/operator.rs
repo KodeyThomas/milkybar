@@ -307,6 +307,8 @@ impl<'a, N: Size> Checker<'a, N> {
             _ => false,
         };
         let error = Diagnostic::error(codes::TYPE_MISMATCH, message, span);
+        let named: Vec<_> = left.iter().chain(&right).collect();
+        let error = self.with_declarations(error, &named);
         self.errors.push(error.with_help(if is_mutual {
             "each could be the scalar of the other, so call `Type::scale(k, x)`".to_string()
         } else {
