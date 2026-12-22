@@ -14,7 +14,7 @@ For worked examples see [pure and stateful functions](SPEC.md#effects), [support
 
 - Build on `milkybar-lang`. Keep `milkybar-core` responsible for existing protocol semantics during migration. Give each semantic rule one owner.
 - Keep one source language and two complementary representations. Typed expressions describe local computation. A protocol plan describes which role runs each computation, when it runs and what it can observe.
-- Keep existing `.mb` files and commands working. Preserve independent checks and the VM. Introduce changes to observable semantics separately from refactors.
+- Convert existing `.mb` files to the one language, then [retire the old frontends](01c-legacy-retirement.md). Preserve the meaning of every example, its verdicts, the independent checks and the VM. Introduce changes to observable semantics separately from refactors.
 - Ship a small complete example before introducing general-purpose algebra, event handlers or new numeric widths.
 
 ## Design documents
@@ -37,6 +37,7 @@ For worked examples see [pure and stateful functions](SPEC.md#effects), [support
 | Area | Detailed plan |
 |---|---|
 | Existing compiler risks | [Safe outputs](01a-outputs.md) · [Compilation scaling](01b-scaling.md) |
+| Old syntax | [Legacy retirement](01c-legacy-retirement.md) |
 | Mathematics | [Numeric representation](02a-numbers.md) · [Functional properties](02b-properties.md) |
 | Compiler migration | [Source locations and diagnostics](09a-diagnostics.md) · [Typed program](09b-program.md) · [Direct lowering](09c-lowering.md) · [CLI](09d-cli.md) |
 

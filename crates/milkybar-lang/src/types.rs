@@ -44,8 +44,8 @@ impl Bits {
         Self::B256,
     ];
 
-    pub fn from_width(w: u32) -> Option<Self> {
-        Self::ALL.into_iter().find(|b| b.width() == w)
+    pub fn contains(self, value: U256) -> bool {
+        value.bit_len() <= self.width()
     }
 
     pub fn from_name(s: &str) -> Option<Self> {
@@ -120,15 +120,6 @@ impl Type {
             Self::U(_) | Self::Bool | Self::Bytes | Self::Unit | Self::Field(_) => true,
             Self::Array(elem, _) => elem.is_equatable(),
             Self::Struct(_) => true,
-        }
-    }
-
-    pub fn words(&self) -> u64 {
-        match self {
-            Self::U(_) | Self::Bool | Self::Unit | Self::Field(_) => 1,
-            Self::Bytes => 0,
-            Self::Array(elem, n) => n.saturating_mul(elem.words()),
-            Self::Struct(_) => 1,
         }
     }
 }

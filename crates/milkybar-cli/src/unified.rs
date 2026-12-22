@@ -2,11 +2,12 @@ mod bundle;
 mod report;
 mod session;
 
+use std::fmt::Write;
 use std::path::Path;
 use std::process;
 
 use milkybar_core::codes;
-use milkybar_lang::preview::{self, Checked};
+use milkybar_lang::preview::{self, Checked, Loaded};
 use milkybar_lang::{Diagnostic, InterpOptions, Severity, SourceMap, Span, audit, secrecy};
 use milkybar_lower::{
     LowerError, LowerErrorKind, Lowered, LoweredSet, LoweredTestDriver, lower_program,
@@ -49,17 +50,23 @@ enum Action<'a> {
 }
 
 impl Action<'_> {
-    fn stages(&self) -> Vec<Stage> {
+    fn stages(&self, loaded: Option<&Loaded>) -> Vec<Stage> {
+        let (tests, properties) = loaded.map_or((0, 0), |l| (l.root_tests, l.root_properties));
         let after: &[Stage] = match self {
             Self::Check(None) | Self::Inspect => &[],
             Self::Audit => &[Stage::Lower],
             Self::Check(Some(_)) => &[Stage::Lower, Stage::Verify],
-            Self::Test(None) => &[Stage::Test],
-            Self::Test(Some(_)) => &[Stage::Lower, Stage::Verify, Stage::Test],
+            Self::Test(None) => &[],
+            Self::Test(Some(_)) => &[Stage::Lower, Stage::Verify],
             Self::Build { .. } => &[Stage::Lower, Stage::Verify, Stage::Publish],
             Self::Run(_) => &[Stage::Lower, Stage::Verify, Stage::Execute],
         };
-        [&ANALYSIS, after].concat()
+        let mut stages = [&ANALYSIS, after].concat();
+        if matches!(self, Self::Test(_)) {
+            stages.extend((tests > 0 || properties == 0).then_some(Stage::Test));
+            stages.extend((properties > 0).then_some(Stage::Property));
+        }
+        stages
     }
 }
 
@@ -143,9 +150,13 @@ pub fn main(cmd: &str, args: &Args) -> ! {
         path
     });
     let root = crate::root::logical_root(display.to_string());
-    let mut report = Report::begin(cmd, &root, action.stages(), json);
-    match input {
-        Ok((_, text)) => execute(&mut report, &action, &root, &text),
+    let loaded = input.map(|(_, text)| {
+        preview::check(&root, |path| crate::root::module_text(&root, &text, path))
+    });
+    let stages = action.stages(loaded.as_ref().ok());
+    let mut report = Report::begin(cmd, &root, stages, json);
+    match loaded {
+        Ok(loaded) => execute(&mut report, &action, &root, loaded),
         Err(message) => {
             let unread = Finding::unplaced(Status::Failed, codes::UNREADABLE_ROOT, message);
             report.settle(Stage::Parse, &[unread], &SourceMap::default());
@@ -165,8 +176,7 @@ fn source_finding(d: Diagnostic) -> Finding {
 
 type Findings = Vec<(Stage, Finding)>;
 
-fn load(root: &str, text: &str) -> Result<(Program, Findings), (SourceMap, Findings)> {
-    let loaded = preview::check(root, |path| crate::root::module_text(root, text, path));
+fn analyse(root: &str, loaded: Loaded) -> Result<(Program, Findings), (SourceMap, Findings)> {
     let stage = |d: &Diagnostic| loaded.stage(d);
     let stages: Vec<_> = match &loaded.checked {
         Ok(checked) => checked.program.warnings.iter().map(stage).collect(),
@@ -176,7 +186,7 @@ fn load(root: &str, text: &str) -> Result<(Program, Findings), (SourceMap, Findi
     match loaded.checked {
         Ok(checked) => {
             let mut findings: Findings = staged(checked.program.warnings.clone()).collect();
-            let leaks = secrecy::check(&checked.program).into_iter();
+            let leaks = secrecy::check(&checked.with_properties()).into_iter();
             findings.extend(leaks.map(|d| (Stage::Secrecy, source_finding(d))));
             match Program::new(root, loaded.sources, checked) {
                 Ok(program) => Ok((program, findings)),
@@ -264,9 +274,9 @@ fn select<'a>(action: &Action<'a>, checked: &Checked) -> Result<Target<'a>, Find
     }
 }
 
-fn execute(report: &mut Report, action: &Action, root: &str, text: &str) {
-    let (program, mut findings) = match load(root, text) {
-        Ok(loaded) => loaded,
+fn execute(report: &mut Report, action: &Action, root: &str, loaded: Loaded) {
+    let (program, mut findings) = match analyse(root, loaded) {
+        Ok(analysed) => analysed,
         Err((sources, findings)) => {
             settle_analysis(report, findings, &sources);
             return;
@@ -304,6 +314,14 @@ fn execute(report: &mut Report, action: &Action, root: &str, text: &str) {
     }
     if !settle_analysis(report, findings, sources) {
         return;
+    }
+    if matches!(
+        action,
+        Action::Check(_) | Action::Build { .. } | Action::Run(_)
+    ) {
+        for property in &checked.properties {
+            report.progress(format!("unchecked: property {}", property.name));
+        }
     }
     let compiler = Compiler {
         checked,
@@ -480,15 +498,17 @@ impl Compiler<'_> {
     }
 
     fn test(&self, report: &mut Report, profile: Option<&Profile>) {
-        if self.checked.program.tests.is_empty() {
+        let selects_tests = !self.checked.program.tests.is_empty();
+        let properties = &self.checked.properties;
+        if !selects_tests && properties.is_empty() {
             if profile.is_some() {
-                report.skip(Stage::Lower, "the root module has no tests");
-                report.skip(Stage::Verify, "the root module has no tests");
+                report.skip(Stage::Lower, "the root module has no tests or properties");
+                report.skip(Stage::Verify, "the root module has no tests or properties");
             }
             let nothing = Finding::unplaced(
                 Status::Failed,
                 codes::NO_SELECTION,
-                "the root module has no `test` blocks to run",
+                "the root module has no `test` blocks or properties to run",
             );
             report.settle(Stage::Test, &[nothing], self.sources);
             return;
@@ -520,12 +540,34 @@ impl Compiler<'_> {
                 }
             }
         }
-        report.settle(Stage::Test, &failures, self.sources);
+        if selects_tests {
+            report.settle(Stage::Test, &failures, self.sources);
+        }
         let failed = failures.len();
-        report.progress(format!(
+        let mut summary = format!(
             "summary: {} test(s) passed, {failed} failed",
             total - failed
-        ));
+        );
+        if !properties.is_empty() {
+            self.leave_unchecked(report);
+            let _ = write!(summary, "; {} property(s) unchecked", properties.len());
+        }
+        report.progress(summary);
+    }
+
+    fn leave_unchecked(&self, report: &mut Report) {
+        let reason = "evaluating a property is not supported yet";
+        let findings: Vec<_> = (self.checked.properties.iter())
+            .map(|property| {
+                report.unchecked(&property.name, reason);
+                source_finding(Diagnostic::error(
+                    codes::LANG_UNSUPPORTED,
+                    format!("property `{}` is unchecked: {reason}", property.name),
+                    property.span,
+                ))
+            })
+            .collect();
+        report.settle(Stage::Property, &findings, self.sources);
     }
 
     fn interpret_tests(&self) -> Vec<(String, Result<String, Finding>)> {

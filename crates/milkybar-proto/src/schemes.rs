@@ -4,7 +4,7 @@ use std::sync::{Arc, Mutex, OnceLock};
 use milkybar_core::attack::Schemes;
 use milkybar_lang::value::Value;
 use milkybar_lang::{U256, ir};
-use milkybar_lower::{EntryShape, LoweredSet};
+use milkybar_lower::{EntryShape, LoweredSet, ceil_words};
 use milkybar_vm::{Outcome, Profile};
 
 const SOURCE: &str = r#"import "std/hmac_sha256.mb" as hmac;
@@ -297,8 +297,8 @@ impl KemVm {
 impl Schemes for LangSchemes {
     fn hmac(&self, key: &[u8], msg: &[u8]) -> Option<Vec<u8>> {
         self.cached("s_hmac", &[key, msg], || {
-            let kw = key.len().div_ceil(32) as u64;
-            let mw = msg.len().div_ceil(32) as u64;
+            let kw = ceil_words(key.len() as u64);
+            let mw = ceil_words(msg.len() as u64);
             let shape = EntryShape::new()
                 .with_bytes_arg("key", kw)
                 .with_bytes_arg("msg", mw);
@@ -312,9 +312,9 @@ impl Schemes for LangSchemes {
             if len > 8160 {
                 return None;
             }
-            let pw = prk.len().div_ceil(32) as u64;
-            let iw = info.len().div_ceil(32) as u64;
-            let rw = len.div_ceil(32) as u64;
+            let pw = ceil_words(prk.len() as u64);
+            let iw = ceil_words(info.len() as u64);
+            let rw = ceil_words(len as u64);
             let shape = EntryShape::new()
                 .with_bytes_arg("prk", pw)
                 .with_bytes_arg("info", iw)
@@ -326,9 +326,9 @@ impl Schemes for LangSchemes {
 
     fn seal(&self, key: &[u8], nonce: &[u8], ad: &[u8], m: &[u8]) -> Option<Vec<u8>> {
         self.cached("s_seal", &[key, nonce, ad, m], || {
-            let aw = ad.len().div_ceil(32) as u64;
-            let mw = m.len().div_ceil(32) as u64;
-            let rw = m.len().checked_add(16)?.div_ceil(32) as u64;
+            let aw = ceil_words(ad.len() as u64);
+            let mw = ceil_words(m.len() as u64);
+            let rw = ceil_words(m.len().checked_add(16)? as u64);
             let shape = EntryShape::new()
                 .with_bytes_arg("ad", aw)
                 .with_bytes_arg("m", mw)
@@ -340,9 +340,9 @@ impl Schemes for LangSchemes {
 
     fn open(&self, key: &[u8], nonce: &[u8], ad: &[u8], c: &[u8]) -> Option<Vec<u8>> {
         self.cached("s_open", &[key, nonce, ad, c], || {
-            let aw = ad.len().div_ceil(32) as u64;
-            let cw = c.len().div_ceil(32) as u64;
-            let rw = c.len().saturating_sub(16).div_ceil(32) as u64;
+            let aw = ceil_words(ad.len() as u64);
+            let cw = ceil_words(c.len() as u64);
+            let rw = ceil_words(c.len().saturating_sub(16) as u64);
             let shape = EntryShape::new()
                 .with_bytes_arg("ad", aw)
                 .with_bytes_arg("c", cw)
@@ -376,7 +376,7 @@ impl Schemes for LangSchemes {
             [pk, msg, sig] => vec![array(pk, 32)?, bytes(msg), array(sig, 64)?],
             _ => return None,
         };
-        let words = args.get(1).map_or(0, |m| m.len().div_ceil(32) as u64);
+        let words = args.get(1).map_or(0, |m| ceil_words(m.len() as u64));
         let out = vm.call(name, values, words);
         self.remember(key, out.clone());
         out

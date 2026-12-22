@@ -73,6 +73,7 @@ pub const LANG_UNSUPPORTED: &str = "L0460";
 pub const NO_SELECTION: &str = "L0461";
 pub const NOT_LOWERED: &str = "L0462";
 pub const UNREADABLE_ROOT: &str = "L0463";
+pub const LANG_EFFECT: &str = "L0464";
 pub const INT_OVERFLOW: &str = "M0001";
 pub const UNTERMINATED_STRING: &str = "M0002";
 pub const UNKNOWN_ESCAPE: &str = "M0003";
@@ -418,7 +419,7 @@ pub const REGISTRY: &[Code] = &[
     Code {
         code: NO_SELECTION,
         title: "nothing to run, build or test",
-        explanation: "A `--unified` command needs an item the root module does not have: `run` a protocol, `build` a protocol or the `pub fn` named by `--entry`, `test` a `test` block. Imported items are never selected implicitly.",
+        explanation: "A `--unified` command needs an item the root module does not have: `run` a protocol, `build` a protocol or the `pub fn` named by `--entry`, `test` a `test` block or a `property`. Imported items are never selected implicitly.",
     },
     Code {
         code: NOT_LOWERED,
@@ -429,6 +430,11 @@ pub const REGISTRY: &[Code] = &[
         code: UNREADABLE_ROOT,
         title: "root file cannot be read",
         explanation: "The file named on the command line does not exist, is not readable or is not UTF-8. Fix the path or the file.",
+    },
+    Code {
+        code: LANG_EFFECT,
+        title: "effect not allowed here",
+        explanation: "A `property` only computes and asserts over its inputs. It cannot draw randomness, read the time, read or change the state of a role, or send a message. Take the value as an input of the property.",
     },
     Code {
         code: INT_OVERFLOW,

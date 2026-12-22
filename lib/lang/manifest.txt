@@ -1,0 +1,24 @@
+# The standard library: the path a program imports, then its source file in this directory.
+# Every `.mb` file here is listed once; see "Adding a module" in README.md.
+
+std/bip340.mb                     bip340.mb
+std/chacha20_poly1305.mb          chacha20_poly1305.mb
+std/dhkem_x25519_hkdf_sha256.mb   dhkem_x25519_hkdf_sha256.mb
+std/ecdh_secp256k1.mb             ecdh_secp256k1.mb
+std/ecdsa_secp256k1.mb            ecdsa_secp256k1.mb
+std/ed25519.mb                    ed25519.mb
+std/ed25519_sig.mb                ed25519_sig.mb
+std/hkdf_sha256.mb                hkdf_sha256.mb
+std/hmac_sha256.mb                hmac_sha256.mb
+std/keccak.mb                     keccak.mb
+std/mb_ristretto255.mb            mb_ristretto255.mb
+std/mb_secp256k1.mb               mb_secp256k1.mb
+std/mb_wire.mb                    mb_wire.mb
+std/mbs_bip340.mb                 mbs_bip340.mb
+std/mbs_ed25519.mb                mbs_ed25519.mb
+std/prims.mb                      prims.mb
+std/ristretto255.mb               ristretto255.mb
+std/secp256k1.mb                  secp256k1.mb
+std/sha256.mb                     sha256.mb
+std/sha512.mb                     sha512.mb
+std/x25519.mb                     x25519.mb
