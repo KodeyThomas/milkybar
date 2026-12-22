@@ -80,7 +80,12 @@ fn c21_a_helper_without_the_permission_names_no_field() {
         (error.code, text(&source, error.span)),
         (codes::EFFECT, "counter")
     );
-    assert!(error.message.contains("`increment` is pure"), "{error:?}");
+    assert!(
+        error
+            .message
+            .contains("`increment` has no `effects(state)`"),
+        "{error:?}"
+    );
     assert!(error.help.as_ref().unwrap().contains("effects(state)"));
     let field = error.notes[0].1.unwrap();
     assert_eq!(field.start, source.find("counter").unwrap());
@@ -101,7 +106,10 @@ fn c22_a_pure_helper_cannot_call_one_with_state_even_in_a_dead_branch() {
         (found[0].code, text(&source, found[0].span)),
         (codes::EFFECT, "increment()")
     );
-    assert!(found[0].message.contains("`quiet` is pure"), "{found:?}");
+    assert!(
+        found[0].message.contains("`quiet` has no `effects(state)`"),
+        "{found:?}"
+    );
     let (note, at) = &found[0].notes[0];
     assert_eq!(note, "a helper of `Desk`");
     assert_eq!(text(&source, at.unwrap()), "increment");
@@ -125,8 +133,6 @@ fn c23_a_helper_has_the_permission_state_and_no_other() {
         );
         assert!(error.help.as_ref().unwrap().contains(hint), "{error:?}");
     }
-    let source = changed("effects(state)", "effects(state, time)");
-    assert_eq!(errors(&source)[0].code, codes::UNSUPPORTED);
     let module = format!("fn f() -> u64 effects(state) {{ return 1; }} {TICKETS}");
     let error = errors(&module).swap_remove(0);
     assert_eq!(

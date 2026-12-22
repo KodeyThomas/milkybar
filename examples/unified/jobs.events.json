@@ -1,0 +1,8 @@
+{
+  "format": "milkybar-events-1",
+  "events": [
+    { "tick": 7, "to": "Worker", "on": "receive", "from": "Coordinator", "type": "bool", "payload": "01" },
+    { "tick": 7, "to": "Worker", "on": "timeout" },
+    { "tick": 9, "to": "Worker", "on": "receive", "from": "Coordinator", "type": "bool", "payload": "01" }
+  ]
+}

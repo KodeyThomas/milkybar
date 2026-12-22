@@ -24,7 +24,7 @@ Permit a role to call an ordinary function only when its behaviour is understood
 3. Preserve separate [secrecy checks](../../crates/milkybar-lang/src/secrecy.rs). Pure computation can still depend on a secret. Public visibility of a function never makes its result public. Keep the existing [analyzer](../../crates/milkybar-core/src/analyzer.rs) for the [label checks of sequential protocols](SPEC.md#labels-in-sequential-protocols), as the [Secrecy family](01c-legacy-retirement.md#protocols) plans.
 4. After the pure subset ships, add private role helpers with `effects(state)` and `effects(time)`. Bind the current instance when entering the helper. Keep transport, draws and scheduling explicit in protocol code. The [Tickets example](SPEC.md#stateful-helpers) defines the rollback boundary.
 
-Role helpers with `effects(state)` are available in sequential protocols. A call that changes a field is the whole value of a `let`, an assignment, a `set` or a `return`, or a statement of its own. A field that a helper uses is declared with its type. `effects(time)` waits for handlers, and a helper takes no `<..>` parameters and no contract yet.
+Role helpers with `effects(state)` and `effects(time)` are available, the second only to a handler. A call that changes a field is the whole value of a `let`, an assignment, a `set` or a `return`, or a statement of its own. A field that a helper uses is declared with its type. A helper takes no `<..>` parameters and no contract yet.
 
 ## Draws in handlers
 

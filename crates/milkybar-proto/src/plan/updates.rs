@@ -1,47 +1,70 @@
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
 use milkybar_lang::draws::iterations;
 use milkybar_lang::ir::{self, Block, Stmt};
-use milkybar_lang::preview::helper;
+use milkybar_lang::preview::{Declaration, Protocol, SetupItem, helper};
 use milkybar_lang::{Diagnostic, Span, codes};
 
 use super::walk::root;
 use super::{Action, Lifetime, Sequence};
 
 /// Where each persistent field can have been set so far.
-type Updated<'s> = BTreeMap<&'s str, Span>;
+type Updated<'a> = BTreeMap<&'a str, Span>;
 
-struct Paths<'a, F> {
+struct Entry<'a> {
     program: &'a ir::Program,
-    is_field: F,
+    /// The persistent fields of its role.
+    fields: BTreeSet<&'a str>,
 }
 
 /// Refuses an entry or a role helper that can set one persistent field twice.
 pub(super) fn check(program: &ir::Program, sequence: &Sequence<Stmt>) -> Result<(), Diagnostic> {
     for transition in &sequence.transitions {
-        let is_field = |name: &str| {
-            let binding = sequence.binding(transition.role, name);
-            binding.is_some_and(|id| sequence.bindings[id].lifetime == Lifetime::Persistent)
-        };
-        let paths = Paths { program, is_field };
-        let mut updated = Updated::new();
-        for action in &transition.body {
-            if let Action::Compute(id) = *action {
-                let stmt = &sequence.computations[id];
-                paths.statement(stmt, &mut Vec::new(), &mut updated)?;
-            }
-        }
+        let fields = (sequence.bindings.iter())
+            .filter(|b| b.role == transition.role && b.lifetime == Lifetime::Persistent)
+            .map(|b| b.name.as_str())
+            .collect();
+        let computed = transition.body.iter().filter_map(|action| match action {
+            Action::Compute(id) => Some(&sequence.computations[*id]),
+            _ => None,
+        });
+        Entry { program, fields }.check(computed)?;
     }
+    check_helpers(program)
+}
+
+/// Refuses a handler or a role helper that can set one persistent field twice.
+pub(super) fn check_handlers(program: &ir::Program, protocol: &Protocol) -> Result<(), Diagnostic> {
+    for handler in &protocol.handlers {
+        let persistent = |item| match item {
+            &SetupItem::Declare(
+                Declaration::Value {
+                    persistent: true,
+                    stmt: Stmt::Let { ref name, .. },
+                    ..
+                }
+                | Declaration::Draw {
+                    persistent: true,
+                    ref name,
+                    ..
+                },
+            ) => Some(name.as_str()),
+            _ => None,
+        };
+        let fields = (protocol.role_items(handler.role))
+            .filter_map(persistent)
+            .collect();
+        Entry { program, fields }.check(&handler.body)?;
+    }
+    check_helpers(program)
+}
+
+fn check_helpers(program: &ir::Program) -> Result<(), Diagnostic> {
     for function in &program.funcs {
         let fields = helper::changed_fields(function);
-        let is_field = |name: &str| fields.contains(&name);
-        let paths = Paths { program, is_field };
-        let mut updated = Updated::new();
-        for stmt in &function.body.stmts[fields.len()..] {
-            if paths.statement(stmt, &mut Vec::new(), &mut updated)? {
-                break;
-            }
-        }
+        let body = &function.body.stmts[fields.len()..];
+        let fields = fields.into_iter().collect();
+        Entry { program, fields }.check(body)?;
     }
     Ok(())
 }
@@ -57,23 +80,31 @@ fn repeated(name: &str, at: Span, first: Option<Span>) -> Diagnostic {
     error.with_help("compute the value in a `let mut` binding and change the field once")
 }
 
-impl<F: Fn(&str) -> bool> Paths<'_, F> {
+impl<'a> Entry<'a> {
+    fn check<'s>(&self, body: impl IntoIterator<Item = &'s Stmt>) -> Result<(), Diagnostic> {
+        let (mut locals, mut updated) = (Vec::new(), Updated::new());
+        for stmt in body {
+            if self.statement(stmt, &mut locals, &mut updated)? {
+                break;
+            }
+        }
+        Ok(())
+    }
+
     /// Follows `stmt`, and tells whether every path through it returns.
     fn statement<'s>(
         &self,
         stmt: &'s Stmt,
         locals: &mut Vec<&'s str>,
-        updated: &mut Updated<'s>,
+        updated: &mut Updated<'a>,
     ) -> Result<bool, Diagnostic> {
         match stmt {
             Stmt::Let { name, .. } => locals.push(name),
-            Stmt::Assign { place, span, .. } => {
-                let name = root(place);
-                if !locals.contains(&name)
-                    && (self.is_field)(name)
-                    && let Some(first) = updated.insert(name, *span)
+            Stmt::Assign { place, span, .. } if !locals.contains(&root(place)) => {
+                if let Some(&field) = self.fields.get(root(place))
+                    && let Some(first) = updated.insert(field, *span)
                 {
-                    return Err(repeated(name, *span, Some(first)));
+                    return Err(repeated(field, *span, Some(first)));
                 }
             }
             Stmt::Block(block) => return self.block(block, locals, updated),
@@ -89,8 +120,8 @@ impl<F: Fn(&str) -> bool> Paths<'_, F> {
                 if then_returns {
                     *updated = other;
                 } else if !other_returns {
-                    for (name, at) in other {
-                        updated.entry(name).or_insert(at);
+                    for (field, at) in other {
+                        updated.entry(field).or_insert(at);
                     }
                 }
                 return Ok(then_returns && other_returns);
@@ -108,15 +139,13 @@ impl<F: Fn(&str) -> bool> Paths<'_, F> {
                 locals.pop();
                 let once =
                     returns || iterations(&self.program.consts, start, end).is_some_and(|n| n <= 1);
-                let mut added = updated
-                    .iter()
-                    .filter(|(name, _)| !before.contains_key(*name));
-                if let Some((name, &at)) = added.next().filter(|_| !once) {
-                    return Err(repeated(name, at, None));
+                let mut added = updated.iter().filter(|(id, _)| !before.contains_key(*id));
+                if let Some((&field, &at)) = added.next().filter(|_| !once) {
+                    return Err(repeated(field, at, None));
                 }
             }
             Stmt::Return { .. } => return Ok(true),
-            Stmt::Call(_) | Stmt::Assert { .. } => {}
+            Stmt::Assign { .. } | Stmt::Call(_) | Stmt::Assert { .. } => {}
         }
         Ok(false)
     }
@@ -125,7 +154,7 @@ impl<F: Fn(&str) -> bool> Paths<'_, F> {
         &self,
         block: &'s Block,
         locals: &mut Vec<&'s str>,
-        updated: &mut Updated<'s>,
+        updated: &mut Updated<'a>,
     ) -> Result<bool, Diagnostic> {
         let outer = locals.len();
         let mut returns = false;

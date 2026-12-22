@@ -1,5 +1,6 @@
 use milkybar_source::scan::TokenKind;
 
+use super::event::HandlerItem;
 use super::{Parser, unsupported};
 use crate::ast::{Expr, Stmt, Type};
 use crate::codes;
@@ -52,11 +53,16 @@ impl Parser<'_> {
         &mut self,
         role: usize,
         items: &mut Vec<(usize, RoleItem)>,
+        handlers: &mut Vec<HandlerItem>,
     ) -> Result<(), Diagnostic> {
         self.expect(&TokenKind::LBrace, "`{`")?;
         while !self.eat(&TokenKind::RBrace) {
             if self.word("fn") {
                 self.helper(role)?;
+                continue;
+            }
+            if self.begins_handler(self.pos) {
+                handlers.push(self.handler(role)?);
                 continue;
             }
             let item = self.role_item()?;
@@ -72,6 +78,9 @@ impl Parser<'_> {
             && let Some(at) = self.mutable_name(self.pos + 1)
         {
             return Err(unsupported("a mutable role binding", at));
+        }
+        if self.event_driven {
+            self.refuse_sequential_item()?;
         }
         let persistent = self.at_word("state")
             && self.follows(|next| matches!(next, TokenKind::Ident(_)))
@@ -96,7 +105,11 @@ impl Parser<'_> {
                 extent: at.merge(self.previous()),
             });
         }
-        Err(self.syntax("`let`, `secret`, `public`, `nonce`, `state`, `knows` or `fn`"))
+        Err(self.syntax(if self.event_driven {
+            "`state`, `let`, `secret`, `public`, `fn` or `on`"
+        } else {
+            "`let`, `secret`, `public`, `nonce`, `state`, `knows` or `fn`"
+        }))
     }
 
     pub(super) fn reveals(&self) -> bool {

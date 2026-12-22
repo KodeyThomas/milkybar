@@ -1,3 +1,5 @@
+mod event;
+
 use std::collections::{BTreeMap, HashMap};
 use std::fs;
 use std::io::Write;
@@ -9,7 +11,8 @@ use milkybar_lang::{SourceMap, Type};
 use milkybar_lower::{ArgLayout, Manifest, ResultLayout};
 use milkybar_proto::drive::Schedule;
 use milkybar_proto::encoding::Encoding;
-use milkybar_proto::manifest::sha256_hex;
+use milkybar_proto::events::Machine;
+use milkybar_proto::manifest::{EVENT_FORMAT, FORMAT as FORMAT_OF_STEPS, sha256_hex};
 use milkybar_proto::plan::Repr;
 use milkybar_proto::{
     Backend, Call, Channel, Entry, EntryKind, GlobalVerify, Message, NOGROUP, Role, Slot, slots_len,
@@ -17,8 +20,9 @@ use milkybar_proto::{
 use milkybar_vm::profile::ProfileName;
 use milkybar_vm::{Profile, VerifiedArtifact};
 
+use super::events;
 use super::report::Status;
-use super::session::{Runnable, own_rejections};
+use super::session::{Entries, Runnable, own_rejections};
 use crate::compile::{same_file, staging_directory};
 use crate::exec::{Sidecar, map_path, parse_bundled_sidecar, sidecar_path, verify_artifact};
 use crate::json::Json;
@@ -313,9 +317,33 @@ pub struct Bundle {
     unencodable: HashMap<(String, u64), usize>,
     artifacts: HashMap<String, VerifiedArtifact>,
     parts: HashMap<String, (String, Sidecar)>,
+    machine: Option<Machine>,
+    /// The slots of each draw, by the entry and the tag with which it asks for them.
+    draw_tags: HashMap<(String, u64), usize>,
 }
 
 impl Bundle {
+    /// The build of a protocol with handlers.
+    pub fn events(&self) -> Option<events::Runnable<'_>> {
+        Some(events::Runnable {
+            machine: self.machine.as_ref()?,
+            entries: self.entries(),
+            draws: (self.draw_tags.iter())
+                .map(|((symbol, tag), &slots)| ((symbol.as_str(), *tag), slots))
+                .collect(),
+            backend: self.backend,
+        })
+    }
+
+    fn entries(&self) -> Entries<'_> {
+        (self.parts.iter())
+            .map(|(symbol, (artifact, sidecar))| {
+                let artifact = &self.artifacts[artifact];
+                (symbol.as_str(), (artifact, &sidecar.manifest))
+            })
+            .collect()
+    }
+
     pub fn runnable(&self) -> Runnable<'_> {
         let global = (self.global_verify.iter()).filter_map(|v| self.sidecar(&v.symbol));
         Runnable {
@@ -328,14 +356,7 @@ impl Bundle {
                 backend: self.backend,
                 variants: &self.variants,
             },
-            entries: (self.parts.iter())
-                .map(|(symbol, (artifact, sidecar))| {
-                    (
-                        symbol.as_str(),
-                        (&self.artifacts[artifact], &sidecar.manifest),
-                    )
-                })
-                .collect(),
+            entries: self.entries(),
             draw_lens: self.draws.clone(),
             draw_sites: HashMap::new(),
             unencodable: (self.unencodable.iter())
@@ -422,6 +443,23 @@ fn text<'a>(json: &'a Json, key: &str) -> Result<&'a str, String> {
         return Err(format!("`{key}` is empty"));
     }
     Ok(value)
+}
+
+fn check_goals(nested: &Json) -> Result<(), Invalid> {
+    let threat = nested.get("threat")?;
+    if *threat != Json::Null && !is_known_threat(threat).unwrap_or(false) {
+        return Err(unsupported(
+            "this `threat` is not supported in a unified build".into(),
+        ));
+    }
+    for goal in nested.get("goals")?.arr()? {
+        if !is_known_goal(goal).unwrap_or(false) {
+            return Err(unsupported(
+                "one of the `goals` is not supported in a unified build".into(),
+            ));
+        }
+    }
+    Ok(())
 }
 
 fn is_known_threat(threat: &Json) -> Result<bool, String> {
@@ -590,6 +628,8 @@ fn load_manifest(dir: &Path, manifest: &[u8]) -> Result<Bundle, Invalid> {
         unencodable: HashMap::new(),
         artifacts: HashMap::new(),
         parts: HashMap::new(),
+        machine: None,
+        draw_tags: HashMap::new(),
     };
     let path = text(&json, "manifest")?;
     let files = Files(files);
@@ -603,8 +643,16 @@ fn load_manifest(dir: &Path, manifest: &[u8]) -> Result<Bundle, Invalid> {
         }
         Kind::Protocol => {
             let nested = Json::parse(nested).map_err(|e| format!("`{path}` is malformed: {e}"))?;
-            bundle.check_protocol(&nested, &json)?;
-            bundle.add_protocol(&nested, &files)?;
+            let format = nested.get("format")?.str()?;
+            bundle.check_shared(&nested, &json)?;
+            match format {
+                FORMAT_OF_STEPS => {
+                    check_goals(&nested)?;
+                    bundle.add_protocol(&nested, &files)?;
+                }
+                EVENT_FORMAT => bundle.add_events(&nested, &files)?,
+                _ => unreachable!("checked with the rest of the manifest"),
+            }
         }
     }
     Ok(bundle)
@@ -674,9 +722,9 @@ impl Bundle {
         Ok(())
     }
 
-    fn check_protocol(&self, nested: &Json, outer: &Json) -> Result<(), Invalid> {
+    fn check_shared(&self, nested: &Json, outer: &Json) -> Result<(), Invalid> {
         let format = nested.get("format")?.str()?;
-        if format != milkybar_proto::manifest::FORMAT {
+        if ![FORMAT_OF_STEPS, EVENT_FORMAT].contains(&format) {
             return Err(unsupported(format!(
                 "unsupported protocol manifest format `{format}`"
             )));
@@ -710,19 +758,6 @@ impl Bundle {
         };
         if digests(nested, "files")? != digests(outer, "sources")? {
             return Err("the manifests disagree on the sources".into());
-        }
-        let threat = nested.get("threat")?;
-        if *threat != Json::Null && !is_known_threat(threat).unwrap_or(false) {
-            return Err(unsupported(
-                "this `threat` is not supported in a unified build".into(),
-            ));
-        }
-        for goal in nested.get("goals")?.arr()? {
-            if !is_known_goal(goal).unwrap_or(false) {
-                return Err(unsupported(
-                    "one of the `goals` is not supported in a unified build".into(),
-                ));
-            }
         }
         Ok(())
     }

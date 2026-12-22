@@ -2,15 +2,12 @@ use milkybar_source::scan::TokenKind;
 
 use super::{Parser, builtin, unsupported};
 use crate::codes;
-use crate::preview::helper::Helper;
+use crate::preview::helper::{Helper, STATE, TIME};
 use crate::span::{Diagnostic, Span};
-
-const STATE: &str = "state";
-const TIME: &str = "time";
 
 pub(super) struct Effects {
     pub span: Span,
-    state: bool,
+    names: Vec<String>,
 }
 
 fn invalid(message: String, at: Span, help: &str) -> Diagnostic {
@@ -41,7 +38,7 @@ impl Parser<'_> {
         self.module.unsupported.extend(refused);
         self.module.helpers.push(Helper {
             role,
-            state: effects.is_some_and(|effects| effects.state),
+            effects: effects.map_or_else(Vec::new, |effects| effects.names),
             function,
             extent: start.merge(self.previous()),
         });
@@ -65,7 +62,7 @@ impl Parser<'_> {
                     self.module.misnamed.push(invalid(message, at, help));
                     break;
                 }
-                return Err(self.syntax("`state`"));
+                return Err(self.syntax("`state` or `time`"));
             };
             let name = name.clone();
             self.pos += 1;
@@ -75,12 +72,7 @@ impl Parser<'_> {
                     at,
                     "name each permission once",
                 )),
-                STATE => None,
-                TIME => {
-                    let error = unsupported("the permission `time`", at);
-                    self.module.unsupported.push(error);
-                    None
-                }
+                STATE | TIME => None,
                 _ => Some(invalid(
                     format!("`{name}` is no permission of a helper"),
                     at,
@@ -89,7 +81,7 @@ impl Parser<'_> {
                             "return the value, bind it in a step, and send it with `A -> B: value;`"
                         }
                         "random" => "draw the value in a step, and pass it as an argument",
-                        _ => "a helper can have `effects(state)`",
+                        _ => "a helper can have `effects(state)` and `effects(time)`",
                     },
                 )),
             };
@@ -100,9 +92,6 @@ impl Parser<'_> {
             }
         }
         self.expect(&TokenKind::RParen, "`)` after the permissions")?;
-        Ok(Some(Effects {
-            span: start,
-            state: names.iter().any(|name| name == STATE),
-        }))
+        Ok(Some(Effects { span: start, names }))
     }
 }

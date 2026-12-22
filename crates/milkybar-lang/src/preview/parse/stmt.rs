@@ -112,6 +112,14 @@ impl Parser<'_> {
         if self.begins("for") {
             return self.nested(Self::bounded_loop);
         }
+        if self.in_handler && self.begins("send") {
+            return self.send(at);
+        }
+        if self.in_handler && (self.reveals() || self.follows(|next| *next == TokenKind::Arrow)) {
+            let message = "this send belongs to a protocol with steps";
+            return Err(Diagnostic::error(codes::EFFECT, message, at)
+                .with_help("a handler sends with `send value to Role;`"));
+        }
         if self.in_protocol && (self.reveals() || self.follows(|next| *next == TokenKind::Arrow)) {
             return Err(misplaced_send(at));
         }
@@ -127,7 +135,11 @@ impl Parser<'_> {
                 && self.follows(|next| matches!(next, TokenKind::Ident(_)))
             {
                 let error = unsupported(&format!("a `{word}` inside a statement"), at);
-                return Err(error.with_help("declare it directly in the role block"));
+                return Err(error.with_help(if self.in_handler {
+                    "write `let name: secret T = value;`"
+                } else {
+                    "declare it directly in the role block"
+                }));
             }
             if !RESERVED.contains(&word.as_str()) {
                 return self.assignment_or_call();

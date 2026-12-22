@@ -25,12 +25,6 @@ const REFUSED: &[(&str, &str, &str, &str)] = &[
         "",
     ),
     (
-        "Handlers",
-        "protocol P { role A { ",
-        "on timeout { }",
-        " } role B {} }",
-    ),
-    (
         "Role families",
         "protocol P { role A {} ",
         "role Worker[2] = Counting(desk = A);",

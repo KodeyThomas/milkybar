@@ -1,17 +1,21 @@
 use std::collections::{BTreeSet, HashMap};
 
-use super::{BindingKind, Declaration, Local, Protocol, SetupItem};
+use super::{BindingKind, Declaration, Local, Protocol, SetupItem, Trigger};
 use crate::ast::{Block, Expr, FuncDef, Generics, Param, Place, Stmt, StructDef, Type};
+use crate::events::NOW;
 use crate::span::{Diagnostic, Span};
+use crate::types::Bits;
 use crate::{codes, draws, ir};
 
 const RESULT: &str = "<result>";
+pub(super) const STATE: &str = "state";
+pub(super) const TIME: &str = "time";
 
 /// A function that a role declares.
 pub(super) struct Helper {
     pub role: usize,
-    /// Whether it has `effects(state)`.
-    pub state: bool,
+    /// The permissions in its `effects` list.
+    pub effects: Vec<String>,
     pub function: FuncDef,
     pub extent: Span,
 }
@@ -59,7 +63,7 @@ struct Summary {
     outcome: String,
     params: usize,
     is_unit: bool,
-    state: bool,
+    effects: Vec<String>,
     span: Option<Span>,
     reads: BTreeSet<String>,
     writes: BTreeSet<String>,
@@ -70,6 +74,28 @@ impl Summary {
     fn fields(&self) -> impl Iterator<Item = &String> {
         self.reads.union(&self.writes)
     }
+
+    fn has(&self, effect: &str) -> bool {
+        self.effects.iter().any(|name| name == effect)
+    }
+}
+
+fn is_now(e: &Expr) -> bool {
+    matches!(e, Expr::Call { name, type_args, args, .. }
+        if name == super::TIME && type_args.is_empty() && args.is_empty())
+}
+
+/// Refuses a use of `effect` in a helper whose list `has` does not name it.
+fn lacks(helper: &str, has: &[String], effect: &str, does: &str, at: Span) -> Diagnostic {
+    let message = format!("`{helper}` has no `effects({effect})` and cannot {does}");
+    let list = if has.is_empty() {
+        effect.to_string()
+    } else {
+        [STATE, TIME].join(", ")
+    };
+    Diagnostic::error(codes::EFFECT, message, at).with_help(format!(
+        "write `effects({list})` after the result type of `{helper}`"
+    ))
 }
 
 type Visit<'v> = &'v mut dyn FnMut(&mut Expr, &[String]);
@@ -134,9 +160,10 @@ fn each(e: &mut Expr, locals: &mut Vec<String>, visit: Visit<'_>) {
 struct Survey<'a> {
     role: &'a str,
     helper: &'a str,
-    state: bool,
     bindings: &'a Bindings,
     helpers: &'a BTreeSet<String>,
+    /// Whether `now()` is the time of an event, and no function of the module.
+    reads_time: bool,
     found: Summary,
     refused: bool,
     errors: &'a mut Vec<Diagnostic>,
@@ -161,16 +188,12 @@ impl Survey<'_> {
             &mut self.found.reads
         };
         fields.insert(name.to_string());
-        if !(self.state || std::mem::replace(&mut self.refused, true)) {
+        if !(self.found.has(STATE) || std::mem::replace(&mut self.refused, true)) {
             let does = if writes { "change" } else { "read" };
-            let message = format!(
-                "`{}` is pure and cannot {does} the persistent field `{name}`",
-                self.helper
-            );
+            let does = format!("{does} the persistent field `{name}`");
             self.errors.push(
-                Diagnostic::error(codes::EFFECT, message, at)
-                    .with_note(format!("a field of `{}`", self.role), Some(field.span))
-                    .with_help("write `effects(state)` after the result type of the helper"),
+                lacks(self.helper, &self.found.effects, STATE, &does, at)
+                    .with_note(format!("a field of `{}`", self.role), Some(field.span)),
             );
         }
     }
@@ -184,10 +207,15 @@ impl Survey<'_> {
     }
 
     fn expr(&mut self, e: &mut Expr, locals: &mut Vec<String>) {
-        each(e, locals, &mut |e, locals| match e {
+        each(e, locals, &mut |e, locals| match &*e {
             Expr::Local { name, span } if !locals.contains(name) => self.uses(name, *span, false),
             Expr::Call { name, span, .. } if self.helpers.contains(name) => {
                 self.found.calls.push((name.clone(), *span));
+            }
+            call if self.reads_time && is_now(call) && !self.found.has(TIME) => {
+                let does = "read the time of an event";
+                let error = lacks(self.helper, &self.found.effects, TIME, does, call.span());
+                self.errors.push(error);
             }
             Expr::Match { arms, .. } => {
                 for (name, at) in arms.iter().flat_map(|arm| arm.bindings.iter().flatten()) {
@@ -270,8 +298,25 @@ fn indices(place: &mut Place, visit: &mut dyn FnMut(&mut Expr)) {
 enum Context {
     Setup,
     Step,
+    Handler,
     Helper,
     Verify,
+}
+
+impl Context {
+    fn changes_state(self) -> bool {
+        matches!(self, Self::Step | Self::Handler | Self::Helper)
+    }
+
+    /// The code that runs at no time, if it is such code.
+    fn timeless(self) -> Option<&'static str> {
+        match self {
+            Self::Setup => Some("the body of a role"),
+            Self::Step => Some("a step"),
+            Self::Verify => Some("a verification"),
+            Self::Handler | Self::Helper => None,
+        }
+    }
 }
 
 /// Gives each call of a helper the fields that it uses, and stores the ones that it changed.
@@ -281,6 +326,7 @@ struct Rewriter<'a> {
     /// The role of each helper that this code cannot call.
     foreign: &'a HashMap<String, String>,
     bindings: &'a Bindings,
+    reads_time: bool,
     errors: &'a mut Vec<Diagnostic>,
 }
 
@@ -306,9 +352,21 @@ impl<'a> Rewriter<'a> {
                 self.errors
                     .push(Diagnostic::error(codes::EFFECT, message, at));
                 *e = Expr::Unit { span: at };
+            } else if self.context == Context::Helper && self.reads_time && is_now(e) {
+                *e = now(at);
             }
             return;
         };
+        if let Some(place) = self.context.timeless().filter(|_| helper.has(TIME)) {
+            let message = format!("`{name}` reads the time of an event, which {place} cannot");
+            self.errors.push(
+                Diagnostic::error(codes::EFFECT, message, at)
+                    .with_note("the helper", helper.span)
+                    .with_help("only a handler runs at a time"),
+            );
+            *e = Expr::Unit { span: at };
+            return;
+        }
         if args.len() != helper.params {
             let message = format!(
                 "`{name}` expects {} argument(s), found {}",
@@ -329,6 +387,7 @@ impl<'a> Rewriter<'a> {
             name: field.clone(),
             span: at,
         }));
+        args.extend(helper.has(TIME).then(|| now(at)));
         name.clone_from(&helper.linked);
     }
 
@@ -337,7 +396,7 @@ impl<'a> Rewriter<'a> {
             if let (Expr::Call { name, span, .. }, Some(helper)) = (&*e, self.changing(e)) {
                 let message = format!("`{name}` changes the state of the role");
                 self.errors.push(match self.context {
-                    Context::Step | Context::Helper => Diagnostic::error(
+                    Context::Step | Context::Handler | Context::Helper => Diagnostic::error(
                         codes::UNSUPPORTED,
                         format!("{message}, and a call of it inside an expression is not supported in the Preview subset"),
                         *span,
@@ -354,7 +413,7 @@ impl<'a> Rewriter<'a> {
                             format!("{message}, which {allowed} cannot"),
                             *span,
                         )
-                        .with_help("call it in a step")
+                        .with_help("call it in a step or a handler")
                         .with_note("the helper", helper.span)
                     }
                 });
@@ -365,7 +424,7 @@ impl<'a> Rewriter<'a> {
 
     /// Rewrites the whole value of a statement, which may be a call that changes the state.
     fn value(&mut self, e: &mut Expr, locals: &mut Vec<String>, out: &mut Vec<Stmt>) {
-        let allowed = matches!(self.context, Context::Step | Context::Helper);
+        let allowed = self.context.changes_state();
         let Some(helper) = self.changing(e).filter(|_| allowed) else {
             self.expr(e, locals);
             return;
@@ -398,7 +457,7 @@ impl<'a> Rewriter<'a> {
             span: at,
         });
         out.extend(helper.writes.iter().map(|field| Stmt::Assign {
-            set: self.context == Context::Step,
+            set: self.context != Context::Helper,
             place: Place::Local {
                 name: field.clone(),
                 span: at,
@@ -493,6 +552,16 @@ impl<'a> Rewriter<'a> {
             }
         }
         out.push(stmt);
+    }
+
+    fn handler(&mut self, trigger: &Trigger<Type>, body: &mut Vec<Stmt>) {
+        let mut locals = match trigger {
+            Trigger::Receive { name, .. } => vec![name.clone()],
+            Trigger::Timeout => Vec::new(),
+        };
+        for stmt in std::mem::take(body) {
+            self.stmt(stmt, &mut locals, body);
+        }
     }
 
     fn step(&mut self, body: &mut Vec<Local<Stmt, Type>>) {
@@ -607,6 +676,15 @@ struct All {
     summaries: Vec<HashMap<String, Summary>>,
     foreign: Vec<HashMap<String, String>>,
     bindings: Vec<Bindings>,
+    reads_time: bool,
+}
+
+/// What `now()` reads, in a handler and in a helper that has it as its last parameter.
+fn now(span: Span) -> Expr {
+    Expr::Local {
+        name: NOW.to_string(),
+        span,
+    }
 }
 
 fn rewriter<'a>(
@@ -620,6 +698,7 @@ fn rewriter<'a>(
         helpers: &all.summaries[role],
         foreign: &all.foreign[role],
         bindings: &all.bindings[role],
+        reads_time: all.reads_time,
         errors,
     }
 }
@@ -642,6 +721,7 @@ pub(super) fn expand(
     let mut expanded = Expanded::default();
     let errors = &mut expanded.errors;
     let bindings = bindings(protocol);
+    let reads_time = !is_function(super::TIME);
     let mut roles: Vec<Vec<Helper>> = protocol.roles.iter().map(|_| Vec::new()).collect();
     for helper in helpers {
         let (name, at) = (&helper.function.name, helper.function.span);
@@ -660,7 +740,9 @@ pub(super) fn expand(
         errors.push(Diagnostic::error(codes::DUPLICATE, message, at));
     }
     let summaries: Vec<_> = (roles.iter_mut().zip(&bindings).zip(&protocol.roles))
-        .map(|((helpers, bindings), role)| summaries(&role.name, helpers, bindings, errors))
+        .map(|((helpers, bindings), role)| {
+            summaries(&role.name, helpers, bindings, reads_time, errors)
+        })
         .collect();
     let foreign: Vec<HashMap<String, String>> = (0..roles.len())
         .map(|own| {
@@ -676,6 +758,7 @@ pub(super) fn expand(
         summaries,
         foreign,
         bindings,
+        reads_time,
     };
     for (role, item) in protocol.setup.iter_mut().flatten() {
         if let SetupItem::Declare(Declaration::Value {
@@ -692,6 +775,10 @@ pub(super) fn expand(
             rewriter(&all, &mut expanded.errors, block.role.id, Context::Step)
                 .step(&mut block.body);
         }
+    }
+    for handler in &mut protocol.handlers {
+        rewriter(&all, &mut expanded.errors, handler.role, Context::Handler)
+            .handler(&handler.trigger, &mut handler.body);
     }
     for verify in &mut protocol.verifies {
         if let Some(role) = verify.role {
@@ -721,6 +808,13 @@ pub(super) fn expand(
                     },
                     ty: field.ty.clone().unwrap_or(Type::Unit),
                     span: field.span,
+                });
+            }
+            if summary.has(TIME) {
+                function.params.push(Param {
+                    name: NOW.to_string(),
+                    ty: Type::U(Bits::B64),
+                    span: function.span,
                 });
             }
             if !summary.writes.is_empty() {
@@ -773,26 +867,27 @@ fn summaries(
     role: &str,
     helpers: &mut [Helper],
     bindings: &Bindings,
+    reads_time: bool,
     errors: &mut Vec<Diagnostic>,
 ) -> HashMap<String, Summary> {
     let names: BTreeSet<_> = helpers.iter().map(|h| h.function.name.clone()).collect();
     let mut found = HashMap::with_capacity(helpers.len());
     for Helper {
-        state, function, ..
+        effects, function, ..
     } in &mut *helpers
     {
         let mut survey = Survey {
             role,
             helper: &function.name,
-            state: *state,
             bindings,
             helpers: &names,
+            reads_time,
             found: Summary {
                 linked: linked(role, &function.name),
                 outcome: format!("{}.outcome", linked(role, &function.name)),
                 params: function.params.len(),
                 is_unit: function.ret == Type::Unit,
-                state: *state,
+                effects: std::mem::take(effects),
                 span: Some(function.span),
                 ..Summary::default()
             },
@@ -806,17 +901,20 @@ fn summaries(
         survey.block(&mut function.body, &mut locals);
         found.insert(function.name.clone(), survey.found);
     }
-    for (name, summary) in found.iter().filter(|(_, summary)| !summary.state) {
+    for name in helpers.iter().map(|helper| &helper.function.name) {
+        let summary = &found[name];
+        let missing = |callee: &Summary| {
+            [STATE, TIME]
+                .into_iter()
+                .find(|effect| callee.has(effect) && !summary.has(effect))
+        };
         let mut calls = summary.calls.iter();
-        if let Some((callee, at)) = calls.find(|(callee, _)| found[callee].state) {
-            let message =
-                format!("`{name}` is pure and cannot call `{callee}`, which has `effects(state)`");
+        let refused = calls.find_map(|(callee, at)| Some((callee, *at, missing(&found[callee])?)));
+        if let Some((callee, at, effect)) = refused {
+            let does = format!("call `{callee}`, which has it");
             errors.push(
-                Diagnostic::error(codes::EFFECT, message, *at)
-                    .with_note(format!("a helper of `{role}`"), found[callee].span)
-                    .with_help(format!(
-                        "write `effects(state)` after the result type of `{name}`"
-                    )),
+                lacks(name, &summary.effects, effect, &does, at)
+                    .with_note(format!("a helper of `{role}`"), found[callee].span),
             );
         }
     }
@@ -828,9 +926,9 @@ fn summaries(
                 .iter()
                 .filter_map(|(callee, _)| found.get(callee))
             {
-                let missing = callee.reads.is_subset(&summary.reads)
+                let covered = callee.reads.is_subset(&summary.reads)
                     && callee.writes.is_subset(&summary.writes);
-                if !missing {
+                if !covered {
                     let fields = (callee.reads.clone(), callee.writes.clone());
                     grown.push((name.clone(), fields));
                 }
