@@ -294,6 +294,7 @@ pub fn analyze(proto: &Protocol) -> Vec<Diagnostic> {
     ctx.check_role_entries();
     ctx.process_roles_and_steps();
     ctx.process_verifies();
+    ctx.process_threat();
     ctx.process_goals();
     ctx.finish()
 }
@@ -3226,6 +3227,22 @@ impl<'a> Ctx<'a> {
         self.dlog_warnings_disabled = prev_dlog_warnings_disabled;
     }
 
+    fn process_threat(&mut self) {
+        let Some(threat) = &self.proto.threat else {
+            return;
+        };
+        let sessions = threat.sessions.iter().map(|(role, _)| role);
+        let timed = threat.corrupt_after.iter().map(|c| &c.role);
+        for role in sessions.chain(&threat.corrupt).chain(timed) {
+            self.declared_role(role, "threat");
+        }
+        for leak in &threat.leaks {
+            if self.declared_role(&leak.owner, "threat").is_some() {
+                self.goal_var(&leak.owner, &leak.var);
+            }
+        }
+    }
+
     fn process_goals(&mut self) {
         let proto = self.proto;
         for goal in &proto.goals {
@@ -3318,11 +3335,15 @@ impl<'a> Ctx<'a> {
     }
 
     fn goal_role(&mut self, role: &Ident) -> Option<usize> {
+        self.declared_role(role, "goal")
+    }
+
+    fn declared_role(&mut self, role: &Ident, place: &str) -> Option<usize> {
         let found = self.roles_by_name.get(&role.name).copied();
         if found.is_none() {
             self.error(
                 codes::UNKNOWN_NAME,
-                format!("unknown role `{}` in goal", role.name),
+                format!("unknown role `{}` in {place}", role.name),
                 role.span,
             );
         }
@@ -3585,6 +3606,42 @@ mod tests {
                 ),
             ]
         );
+    }
+
+    #[test]
+    fn threat_names_resolve_to_roles_and_values_they_hold() {
+        let threat = |body: &str| {
+            let src = format!(
+                "protocol P {{ group G = Ristretto255; role A {{ secret x = random(Scalar); public X = x * G; }} \
+                 role B {{}} step s {{ A -> B: X; }} threat {{ {body} }} }}"
+            );
+            let diags = analyze(&parse_str(&src).unwrap());
+            (diags.into_iter().filter(|d| d.severity == Severity::Error))
+                .map(|d| (d.code, d.message, src[d.span.start..d.span.end].to_string()))
+                .collect::<Vec<_>>()
+        };
+        for held in [
+            "leak A.x;",
+            "leak B.X after step s;",
+            "corrupt A; sessions B = 1;",
+        ] {
+            assert_eq!(threat(held), [], "{held}");
+        }
+        for (body, message, site) in [
+            ("leak A.y;", "role `A` never holds a value named `y`", "y"),
+            (
+                "leak B.x after step s;",
+                "role `B` never holds a value named `x`",
+                "x",
+            ),
+            ("leak C.x;", "unknown role `C` in threat", "C"),
+            ("corrupt C;", "unknown role `C` in threat", "C"),
+            ("corrupt C after step s;", "unknown role `C` in threat", "C"),
+            ("sessions C = 1;", "unknown role `C` in threat", "C"),
+        ] {
+            let error = (crate::codes::UNKNOWN_NAME, message.into(), site.into());
+            assert_eq!(threat(body), [error], "{body}");
+        }
     }
 
     #[test]
